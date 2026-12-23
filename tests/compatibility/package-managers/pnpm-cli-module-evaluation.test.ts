@@ -9,11 +9,15 @@ import {
 } from "../../../packages/node-runtime/src/index.ts";
 
 const repoRoot = new URL("../../..", import.meta.url).pathname;
-const installed = JSON.parse(fs.readFileSync(new URL("../../fixtures/package-managers/cli/pnpm/9.15.9/installed.json", import.meta.url), "utf8"));
+const installed = JSON.parse(
+  fs.readFileSync(new URL("../../fixtures/package-managers/cli/pnpm/9.15.9/installed.json", import.meta.url), "utf8")
+);
 const registry = new CliRegistry([installed]);
 const entry = registry.resolve("pnpm");
 const mountRoot = "/workspace";
-const workspace = new MemoryPackageManagerWorkspace(readMounts(repoRoot, mountRoot, "tests/fixtures/package-managers/cli/pnpm/9.15.9/package"));
+const workspace = new MemoryPackageManagerWorkspace(
+  readMounts(repoRoot, mountRoot, "tests/fixtures/package-managers/cli/pnpm/9.15.9/package")
+);
 const evaluate = createAsyncCliModuleEvaluator({
   root: mountRoot,
   reader: workspace,

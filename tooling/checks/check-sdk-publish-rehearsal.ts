@@ -22,17 +22,11 @@ assert.ok(fs.existsSync(packageTarball), "packaged SDK tarball is required");
 
 const cache = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-sdk-publish-"));
 try {
-  const rehearsal = spawnSync("npm", [
-    "pack",
-    packageRoot,
-    "--dry-run",
-    "--ignore-scripts",
-    "--json",
-    "--pack-destination",
-    cache,
-    "--cache",
-    cache
-  ], { encoding: "utf8", env: { ...process.env, npm_config_loglevel: "error" }, timeout: 30_000 });
+  const rehearsal = spawnSync(
+    "npm",
+    ["pack", packageRoot, "--dry-run", "--ignore-scripts", "--json", "--pack-destination", cache, "--cache", cache],
+    { encoding: "utf8", env: { ...process.env, npm_config_loglevel: "error" }, timeout: 30_000 }
+  );
   assert.equal(rehearsal.status, 0, rehearsal.stderr || rehearsal.stdout);
   const [output] = JSON.parse(rehearsal.stdout);
   assert.equal(output.name, "@nuriteo/sdk");

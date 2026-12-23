@@ -25,8 +25,7 @@ if (
 
 const commonEnvironment = {
   ...process.env,
-  CARGO_TARGET_DIR:
-    process.env.CARGO_TARGET_DIR ?? path.join(os.tmpdir(), "nuriteo-gate002-target"),
+  CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? path.join(os.tmpdir(), "nuriteo-gate002-target"),
   CI: "true",
   NEXT_TELEMETRY_DISABLED: "1",
   NURITEO_INTERNAL_API_URL: "http://127.0.0.1:8080"
@@ -47,12 +46,7 @@ const phases = [
     ["clippy", "--workspace", "--all-targets", "--all-features", "--offline", "--", "-D", "warnings"],
     600_000
   ),
-  commandPhase(
-    "Rust workspace tests",
-    "cargo",
-    ["test", "--workspace", "--all-features", "--offline"],
-    600_000
-  ),
+  commandPhase("Rust workspace tests", "cargo", ["test", "--workspace", "--all-features", "--offline"], 600_000),
   commandPhase("API client contracts", node, ["test/run.ts"], 120_000, "packages/api-client"),
   commandPhase("API client typecheck", node, [tsc, "-p", "tsconfig.json", "--noEmit"], 120_000, "packages/api-client"),
   commandPhase(

@@ -15,7 +15,11 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: (await getMessages()).workspacePages.project.access.title };
 }
 
-export default async function AccessSettingsPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
+export default async function AccessSettingsPage({
+  params
+}: {
+  readonly params: Promise<{ projectId: string; workspaceId: string }>;
+}) {
   const { projectId, workspaceId } = await params;
   const { client, project, workspace } = await loadProjectContext(workspaceId, projectId);
   const a = (await getMessages()).workspacePages.project.access;
@@ -23,7 +27,9 @@ export default async function AccessSettingsPage({ params }: { readonly params: 
     return (
       <>
         <SectionHeader title={a.title} />
-        <Panel><EmptyState title={a.personalTitle}>{a.personalDescription}</EmptyState></Panel>
+        <Panel>
+          <EmptyState title={a.personalTitle}>{a.personalDescription}</EmptyState>
+        </Panel>
       </>
     );
   }
@@ -34,7 +40,10 @@ export default async function AccessSettingsPage({ params }: { readonly params: 
       listDirectProjectRoles(client, { owner, projectId, pageSize: 100 }),
       listOrganizationMembers(client, workspace.ownerId)
     ]);
-    roleManagement = { grants: grants.data.items, members: members.data.items.map(({ displayName, role, userId }) => ({ displayName, role, userId })) };
+    roleManagement = {
+      grants: grants.data.items,
+      members: members.data.items.map(({ displayName, role, userId }) => ({ displayName, role, userId }))
+    };
   } catch (error) {
     if (!(error instanceof ApiError) || (error.status !== 403 && error.status !== 404)) throw error;
   }
@@ -42,7 +51,9 @@ export default async function AccessSettingsPage({ params }: { readonly params: 
     <>
       <SectionHeader description={a.description} title={a.title} />
       {roleManagement === undefined ? (
-        <Panel><EmptyState title={a.hiddenTitle}>{a.hiddenDescription}</EmptyState></Panel>
+        <Panel>
+          <EmptyState title={a.hiddenTitle}>{a.hiddenDescription}</EmptyState>
+        </Panel>
       ) : (
         <ProjectAccess
           initialEtag={project.etag}

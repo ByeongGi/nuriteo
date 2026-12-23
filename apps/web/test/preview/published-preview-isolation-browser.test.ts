@@ -19,7 +19,7 @@ const publicRoot = path.join(webRoot, "public");
 const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-published-preview-"));
 await build({
   bundle: true,
-    plugins: [monacoFilePaths],
+  plugins: [monacoFilePaths],
   entryPoints: [path.join(webRoot, "test/fixtures/published-preview.tsx")],
   format: "esm",
   jsx: "automatic",
@@ -35,8 +35,14 @@ fs.writeFileSync(
 const signingKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 const exampleId = "ExESEhISEhISEhISEhISEhISEhISEhISEhISEhISEgA";
 const archive = createPublicArchive([
-  { path: "index.html", data: '<!doctype html><main id="public-preview">loading</main><script type="module" src="/src/main.js"></script>\n' },
-  { path: "package.json", data: '{"name":"published-preview","private":true,"scripts":{"dev":"vite --host 127.0.0.1"},"devDependencies":{"vite":"^6.2.0"}}\n' },
+  {
+    path: "index.html",
+    data: '<!doctype html><main id="public-preview">loading</main><script type="module" src="/src/main.js"></script>\n'
+  },
+  {
+    path: "package.json",
+    data: '{"name":"published-preview","private":true,"scripts":{"dev":"vite --host 127.0.0.1"},"devDependencies":{"vite":"^6.2.0"}}\n'
+  },
   { path: "src/main.js", data: 'document.querySelector("#public-preview").textContent = "immutable public preview";\n' }
 ]);
 const archiveDigest = createHash("sha256").update(archive).digest("base64url");
@@ -54,14 +60,16 @@ const server = http.createServer((request, response) => {
   if (host === "app.localhost") {
     if (pathname === `/api/v1/published-examples/${exampleId}/versions/3/content`) {
       requests.push(requestRecord("content", request));
-      response.writeHead(200, {
-        "Cache-Control": "no-store",
-        "Content-Length": String(archive.byteLength),
-        "Content-Type": "application/vnd.nuriteo.published-project-bundle",
-        "Cross-Origin-Resource-Policy": "same-origin",
-        ETag: `"published-content-v3-${archiveDigest}"`,
-        "X-Content-Type-Options": "nosniff"
-      }).end(archive);
+      response
+        .writeHead(200, {
+          "Cache-Control": "no-store",
+          "Content-Length": String(archive.byteLength),
+          "Content-Type": "application/vnd.nuriteo.published-project-bundle",
+          "Cross-Origin-Resource-Policy": "same-origin",
+          ETag: `"published-content-v3-${archiveDigest}"`,
+          "X-Content-Type-Options": "nosniff"
+        })
+        .end(archive);
       return;
     }
     if (pathname === "/api/runtime-preview/public-bindings" && request.method === "POST") {
@@ -86,14 +94,23 @@ const server = http.createServer((request, response) => {
     }
     if (pathname === "/runtime-preview/bootstrap") {
       response.writeHead(200, previewHeaders("text/html; charset=utf-8"));
-      response.end(previewBootstrapDocument({
-        applicationOrigin,
-        binding: binding.label,
-        runtimeId: binding.runtimeId
-      }));
+      response.end(
+        previewBootstrapDocument({
+          applicationOrigin,
+          binding: binding.label,
+          runtimeId: binding.runtimeId
+        })
+      );
       return;
     }
-    if (["/runtime-preview/bootstrap.js", "/runtime-preview/console-bridge.js", "/runtime-preview/hmr.js", "/runtime-preview/sw.js"].includes(pathname)) {
+    if (
+      [
+        "/runtime-preview/bootstrap.js",
+        "/runtime-preview/console-bridge.js",
+        "/runtime-preview/hmr.js",
+        "/runtime-preview/sw.js"
+      ].includes(pathname)
+    ) {
       response.writeHead(200, {
         ...previewHeaders("text/javascript; charset=utf-8"),
         "Service-Worker-Allowed": "/"
@@ -136,14 +153,22 @@ try {
   assert.equal(await firstFrame.evaluate(() => localStorage.getItem("nuriteo-account-secret")), null);
   assert.equal(await firstFrame.evaluate(() => sessionStorage.getItem("nuriteo-session-secret")), null);
   assert.equal(await firstFrame.evaluate(() => globalThis.crossOriginIsolated), true);
-  assert.equal(await firstFrame.evaluate(() => navigator.serviceWorker.controller?.scriptURL), `${firstOrigin}/runtime-preview/sw.js`);
+  assert.equal(
+    await firstFrame.evaluate(() => navigator.serviceWorker.controller?.scriptURL),
+    `${firstOrigin}/runtime-preview/sw.js`
+  );
   await firstFrame.evaluate(() => localStorage.setItem("public-preview-marker", "first-origin-only"));
 
   await page.getByRole("button", { name: "미리보기 종료" }).click();
   await page.getByRole("button", { name: "격리 미리보기 실행" }).waitFor({ timeout: 10_000 });
-  await page.waitForFunction(() => (window as unknown as {
-    __nuriteoPublicPreviewProbe: { activeWorkers: number };
-  }).__nuriteoPublicPreviewProbe.activeWorkers === 0);
+  await page.waitForFunction(
+    () =>
+      (
+        window as unknown as {
+          __nuriteoPublicPreviewProbe: { activeWorkers: number };
+        }
+      ).__nuriteoPublicPreviewProbe.activeWorkers === 0
+  );
   await page.getByRole("button", { name: "격리 미리보기 실행" }).click();
   const secondUrl = await waitForPreviewUrl(page, firstUrl);
   const secondOrigin = new URL(secondUrl).origin;
@@ -151,9 +176,14 @@ try {
   await secondFrame.getByText("immutable public preview").waitFor({ timeout: 20_000 });
   assert.notEqual(secondOrigin, firstOrigin, "each public run must receive a fresh storage and Service Worker origin");
   assert.equal(await secondFrame.evaluate(() => localStorage.getItem("public-preview-marker")), null);
-  assert.equal(await secondFrame.evaluate(() => navigator.serviceWorker.controller?.scriptURL), `${secondOrigin}/runtime-preview/sw.js`);
+  assert.equal(
+    await secondFrame.evaluate(() => navigator.serviceWorker.controller?.scriptURL),
+    `${secondOrigin}/runtime-preview/sw.js`
+  );
 
-  for (const request of requests.filter((item) => item.kind === "content" || item.kind === "binding" || item.kind === "preview")) {
+  for (const request of requests.filter(
+    (item) => item.kind === "content" || item.kind === "binding" || item.kind === "preview"
+  )) {
     assert.equal(request.cookie, undefined, `${request.kind} request leaked application cookies`);
     assert.equal(request.authorization, undefined, `${request.kind} request leaked Authorization`);
     assert.equal(request.csrf, undefined, `${request.kind} request leaked CSRF`);
@@ -164,14 +194,19 @@ try {
 
   await page.getByRole("button", { name: "미리보기 종료" }).click();
   await page.getByRole("button", { name: "격리 미리보기 실행" }).waitFor({ timeout: 10_000 });
-  await page.waitForFunction(() => (window as unknown as {
-    __nuriteoPublicPreviewProbe: { activeWorkers: number };
-  }).__nuriteoPublicPreviewProbe.activeWorkers === 0);
+  await page.waitForFunction(
+    () =>
+      (
+        window as unknown as {
+          __nuriteoPublicPreviewProbe: { activeWorkers: number };
+        }
+      ).__nuriteoPublicPreviewProbe.activeWorkers === 0
+  );
   assert.deepEqual(pageErrors, []);
   console.log("PUB-003 public Preview isolation browser matrix ok");
 } finally {
   await browser.close();
-  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   fs.rmSync(fixtureRoot, { force: true, recursive: true });
 }
 
@@ -180,21 +215,23 @@ async function issuePublicBinding(request: http.IncomingMessage, response: http.
   for await (const chunk of request) chunks.push(Buffer.from(chunk));
   const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
   if (
-    request.headers.origin !== applicationOrigin
-    || request.headers["content-type"] !== "application/json"
-    || parsed.publicId !== exampleId
-    || parsed.versionNumber !== 3
-    || !Number.isInteger(parsed.port)
+    request.headers.origin !== applicationOrigin ||
+    request.headers["content-type"] !== "application/json" ||
+    parsed.publicId !== exampleId ||
+    parsed.versionNumber !== 3 ||
+    !Number.isInteger(parsed.port)
   ) {
     response.writeHead(403).end("rejected");
     return;
   }
   const binding = await issueSignedPreviewBinding(signingKey, parsed.port as number, Date.now(), 5_000);
   response.writeHead(201, { "Cache-Control": "no-store", "Content-Type": "application/json" });
-  response.end(JSON.stringify({
-    runtimeId: binding.runtimeId,
-    ttlMs: Math.max(1, binding.expiresAt - Date.now())
-  }));
+  response.end(
+    JSON.stringify({
+      runtimeId: binding.runtimeId,
+      ttlMs: Math.max(1, binding.expiresAt - Date.now())
+    })
+  );
 }
 
 function requestRecord(kind: string, request: http.IncomingMessage) {
@@ -244,16 +281,23 @@ function contentType(file: string): string {
 }
 
 async function waitForPreviewUrl(page: import("@playwright/test").Page, previous?: string): Promise<string> {
-  await page.waitForFunction((oldValue) => {
-    const value = document.querySelector("[data-public-preview-url]")?.getAttribute("data-public-preview-url");
-    return value !== null && value !== oldValue;
-  }, previous ?? null, { timeout: 30_000 });
+  await page.waitForFunction(
+    (oldValue) => {
+      const value = document.querySelector("[data-public-preview-url]")?.getAttribute("data-public-preview-url");
+      return value !== null && value !== oldValue;
+    },
+    previous ?? null,
+    { timeout: 30_000 }
+  );
   const value = await page.locator("[data-public-preview-url]").getAttribute("data-public-preview-url");
   assert(value);
   return value;
 }
 
-async function waitForFrame(page: import("@playwright/test").Page, origin: string): Promise<import("@playwright/test").Frame> {
+async function waitForFrame(
+  page: import("@playwright/test").Page,
+  origin: string
+): Promise<import("@playwright/test").Frame> {
   const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
     const frame = page.frames().find((candidate) => {
@@ -269,20 +313,31 @@ async function waitForFrame(page: import("@playwright/test").Page, origin: strin
   throw new Error(`Preview frame at ${origin} was not attached`);
 }
 
-interface ArchiveFile { readonly data: string; readonly path: string }
+interface ArchiveFile {
+  readonly data: string;
+  readonly path: string;
+}
 
 function createPublicArchive(files: readonly ArchiveFile[]): Buffer {
   const manifestFiles = files.map((file) => {
     const data = Buffer.from(file.data);
-    return { path: file.path, kind: "text", mode: "0644", sizeBytes: data.byteLength, sha256: createHash("sha256").update(data).digest("hex") };
+    return {
+      path: file.path,
+      kind: "text",
+      mode: "0644",
+      sizeBytes: data.byteLength,
+      sha256: createHash("sha256").update(data).digest("hex")
+    };
   });
-  const manifest = Buffer.from(`${JSON.stringify({
-    format: "nuriteo-published-bundle-v1",
-    schemaVersion: 1,
-    fileCount: files.length,
-    logicalBytes: files.reduce((total, file) => total + Buffer.byteLength(file.data), 0),
-    files: manifestFiles
-  })}\n`);
+  const manifest = Buffer.from(
+    `${JSON.stringify({
+      format: "nuriteo-published-bundle-v1",
+      schemaVersion: 1,
+      fileCount: files.length,
+      logicalBytes: files.reduce((total, file) => total + Buffer.byteLength(file.data), 0),
+      files: manifestFiles
+    })}\n`
+  );
   const chunks = [tarEntry("manifest.json", manifest, 0o644, "0")];
   files.forEach((file, index) => {
     const sequence = index.toString().padStart(8, "0");
@@ -305,7 +360,10 @@ function tarEntry(name: string, content: Buffer, mode: number, type: "0" | "x"):
   header[156] = type.charCodeAt(0);
   header.write("ustar\0", 257);
   header.write("00", 263);
-  const checksum = [...header].reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, "0");
+  const checksum = [...header]
+    .reduce((sum, byte) => sum + byte, 0)
+    .toString(8)
+    .padStart(6, "0");
   header.write(checksum, 148);
   header[154] = 0;
   header[155] = 0x20;

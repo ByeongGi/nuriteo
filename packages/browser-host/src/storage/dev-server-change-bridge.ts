@@ -1,7 +1,4 @@
-import type {
-  ProjectWorkspaceEditorChangeEvent,
-  ProjectWorkspaceEditorChangeKind
-} from "./editor-bridge.ts";
+import type { ProjectWorkspaceEditorChangeEvent, ProjectWorkspaceEditorChangeKind } from "./editor-bridge.ts";
 
 export type ProjectWorkspaceDevServerChangeKind =
   | "ignored"
@@ -47,7 +44,8 @@ export function createProjectWorkspaceDevServerChangeBridge<Result = unknown>(
   target: ProjectWorkspaceDevServerChangeTarget<Result>,
   options: ProjectWorkspaceDevServerChangeBridgeOptions = {}
 ): ProjectWorkspaceDevServerChangeBridge<Result> {
-  const sourcePattern = options.sourcePattern || /^(?!.*(?:^|\/)(?:node_modules|\.pnpm-store)(?:\/|$)).+\.(?:css|[cm]?[jt]sx?)$/;
+  const sourcePattern =
+    options.sourcePattern || /^(?!.*(?:^|\/)(?:node_modules|\.pnpm-store)(?:\/|$)).+\.(?:css|[cm]?[jt]sx?)$/;
   return (event) => {
     const relativePath = relativeSourcePath(event, options.root);
     const base = {

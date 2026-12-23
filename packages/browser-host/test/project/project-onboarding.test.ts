@@ -49,7 +49,10 @@ const yarnField = detectPackageScripts({
 assert.equal(yarnField.packageManager, "yarn");
 assert.equal(yarnField.packageManagerSource, "packageManager-field");
 assert.equal(yarnField.installCommand, "yarn install");
-assert.equal(yarnField.diagnostics.some((entry) => entry.code === "ERR_IMPORT_UNSUPPORTED_PACKAGE_MANAGER"), false);
+assert.equal(
+  yarnField.diagnostics.some((entry) => entry.code === "ERR_IMPORT_UNSUPPORTED_PACKAGE_MANAGER"),
+  false
+);
 
 const yarnLock = detectPackageScripts({
   packageJsonText: JSON.stringify({ scripts: { dev: "vite" } }),
@@ -80,8 +83,8 @@ assert.equal(brokenZip.diagnostics[0]?.code, "ERR_IMPORT_ARCHIVE_FORMAT");
 
 const tooLarge = importProjectZip(new Uint8Array(16), { maxBytes: 8 });
 assert.ok(
-  tooLarge.diagnostics[0]?.code === "ERR_IMPORT_FILE_TOO_LARGE"
-    || tooLarge.diagnostics[0]?.code === "ERR_ABUSE_ARCHIVE_SIZE",
+  tooLarge.diagnostics[0]?.code === "ERR_IMPORT_FILE_TOO_LARGE" ||
+    tooLarge.diagnostics[0]?.code === "ERR_ABUSE_ARCHIVE_SIZE",
   `unexpected oversized archive diagnostic: ${tooLarge.diagnostics[0]?.code}`
 );
 
@@ -103,15 +106,16 @@ const fakeZip = exportProjectZip({
       })
     },
     { path: "pnpm-lock.yaml", data: "lockfileVersion: '9.0'\n" },
-    { path: "index.html", data: "<div id=\"app\"></div>\n" }
+    { path: "index.html", data: '<div id="app"></div>\n' }
   ]
 });
 
 const github = await importPublicGitHubRepo("owner/repo", {
-  fetchImpl: async () => new Response(fakeZip, {
-    status: 200,
-    headers: { "content-type": "application/zip" }
-  })
+  fetchImpl: async () =>
+    new Response(fakeZip, {
+      status: 200,
+      headers: { "content-type": "application/zip" }
+    })
 });
 assert.equal(github.diagnostics.length, 0);
 assert.ok(github.files.some((file) => file.path === "package.json"));

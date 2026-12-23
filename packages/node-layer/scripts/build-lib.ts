@@ -32,4 +32,6 @@ for (const [id, rel] of Object.entries(DEPS)) sources[id] = fs.readFileSync(path
 fs.mkdirSync(path.dirname(outPath), { recursive: true });
 fs.writeFileSync(outPath, encodeLibTable(sources));
 const bytes = fs.statSync(outPath).size;
-console.log(`wrote ${path.relative(process.cwd(), outPath)}: ${Object.keys(sources).length} modules, ${(bytes / 1e6).toFixed(2)} MB`);
+console.log(
+  `wrote ${path.relative(process.cwd(), outPath)}: ${Object.keys(sources).length} modules, ${(bytes / 1e6).toFixed(2)} MB`
+);

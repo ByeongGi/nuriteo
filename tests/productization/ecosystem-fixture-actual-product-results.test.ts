@@ -2,8 +2,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 
 const matrix = JSON.parse(fs.readFileSync(new URL("../../compat/ecosystem-fixtures.json", import.meta.url), "utf8"));
-const results = JSON.parse(fs.readFileSync(new URL("../../compat/ecosystem-fixture-actual-product-results.json", import.meta.url), "utf8"));
-const rescoreConfig = JSON.parse(fs.readFileSync(new URL("../../compat/ecosystem-rescore-config.json", import.meta.url), "utf8"));
+const results = JSON.parse(
+  fs.readFileSync(new URL("../../compat/ecosystem-fixture-actual-product-results.json", import.meta.url), "utf8")
+);
+const rescoreConfig = JSON.parse(
+  fs.readFileSync(new URL("../../compat/ecosystem-rescore-config.json", import.meta.url), "utf8")
+);
 
 assert.equal(results.schemaVersion, 1);
 assert.equal(results.source, "compat/ecosystem-fixtures.json");
@@ -13,7 +17,10 @@ assert.equal(results.inputContract.executionHost, "node-worker-thread");
 assert.equal(results.inputContract.nodeVersion, rescoreConfig.runtime.node);
 assert.equal(results.inputContract.npmVersion, rescoreConfig.runtime.npm);
 assert.equal(results.inputContract.pnpmVersion, rescoreConfig.runtime.pnpm);
-assert.deepEqual(results.results.map((result) => result.id), rescoreConfig.publicFixtureIds);
+assert.deepEqual(
+  results.results.map((result) => result.id),
+  rescoreConfig.publicFixtureIds
+);
 assert.equal(results.summary.total, results.results.length);
 assert.equal(results.summary.milestoneB, "pass");
 assert.equal(results.summary.passCount, 10);

@@ -35,12 +35,14 @@ export const ko = {
     backToWorkspaceList: "워크스페이스 목록으로",
     backToOperations: "운영 현황으로",
     loadFailedTitle: "화면을 불러오지 못했습니다",
-    loadFailedDescription: "일시적인 문제일 수 있습니다. 이미 저장한 작업은 그대로 있지만, 저장하지 않은 입력은 다시 작성해야 할 수 있습니다.",
+    loadFailedDescription:
+      "일시적인 문제일 수 있습니다. 이미 저장한 작업은 그대로 있지만, 저장하지 않은 입력은 다시 작성해야 할 수 있습니다.",
     notFoundTitle: "페이지를 찾을 수 없습니다",
     notFoundDescription: "주소가 바뀌었거나 삭제되었을 수 있습니다. 볼 권한이 없는 페이지도 이렇게 표시됩니다.",
     referenceForAdmin: "관리자에게 문의할 때 알려 주세요. 오류 번호",
     homeUnavailableTitle: "NURITEO에 연결할 수 없습니다",
-    homeUnavailableDescription: "서버가 시작 중이거나 잠시 응답하지 않습니다. 저장된 프로젝트와 설정은 그대로 있습니다. 잠시 후 다시 시도하세요.",
+    homeUnavailableDescription:
+      "서버가 시작 중이거나 잠시 응답하지 않습니다. 저장된 프로젝트와 설정은 그대로 있습니다. 잠시 후 다시 시도하세요.",
     workspaceUnavailableTitle: "워크스페이스를 일시적으로 사용할 수 없습니다",
     workspaceUnavailableDescription: "서버와 연결하지 못했습니다. 저장된 작업은 그대로입니다. 잠시 후 다시 시도하세요."
   },
@@ -93,11 +95,14 @@ export const ko = {
     browseExamples: "공개 예제 둘러보기",
     featuresLabel: "NURITEO의 특징",
     featureBrowserTitle: "브라우저만 있으면 됩니다",
-    featureBrowserDescription: "Node.js나 편집기를 설치하지 않아도 됩니다. 프로젝트를 열면 코드와 실행 결과를 한 화면에서 봅니다.",
+    featureBrowserDescription:
+      "Node.js나 편집기를 설치하지 않아도 됩니다. 프로젝트를 열면 코드와 실행 결과를 한 화면에서 봅니다.",
     featureSelfHostedTitle: "우리 서버에 보관합니다",
-    featureSelfHostedDescription: "코드와 계정은 조직이 직접 운영하는 서버에 저장됩니다. 외부 서비스에 가입할 필요가 없습니다.",
+    featureSelfHostedDescription:
+      "코드와 계정은 조직이 직접 운영하는 서버에 저장됩니다. 외부 서비스에 가입할 필요가 없습니다.",
     featureTeamTitle: "팀과 함께 씁니다",
-    featureTeamDescription: "워크스페이스에 동료를 초대하고 프로젝트마다 볼 수 있는 사람과 고칠 수 있는 사람을 정합니다.",
+    featureTeamDescription:
+      "워크스페이스에 동료를 초대하고 프로젝트마다 볼 수 있는 사람과 고칠 수 있는 사람을 정합니다.",
     previewCaption: "Studio에서 코드를 고치고 실행 결과를 확인하는 화면 예시",
     previewProject: "고객 포털",
     previewSaved: "저장됨",
@@ -178,7 +183,8 @@ export const ko = {
     metadataTitle: "로그인",
     title: "로그인",
     reauthenticationTitle: "다시 로그인해 주세요",
-    reauthenticationDescription: "중요한 작업을 하기 전에 본인인지 한 번 더 확인합니다. 로그인하면 보던 화면으로 돌아갑니다.",
+    reauthenticationDescription:
+      "중요한 작업을 하기 전에 본인인지 한 번 더 확인합니다. 로그인하면 보던 화면으로 돌아갑니다.",
     returnWithoutSignIn: "로그인하지 않고 돌아가기",
     help: "계정이 없거나 비밀번호를 잊었다면 관리자에게 문의하세요.",
     activated: "계정을 만들었습니다. 방금 정한 비밀번호로 로그인하세요.",
@@ -196,7 +202,8 @@ export const ko = {
     invalidCredentials: "이메일 또는 비밀번호가 맞지 않습니다. 다시 입력하세요.",
     serverFailed: "서버 문제로 로그인하지 못했습니다. 잠시 후 다시 시도하세요.",
     unavailableTitle: "지금은 로그인할 수 없습니다",
-    unavailableDescription: "서버가 잠시 응답하지 않습니다. 계정과 저장된 작업에는 영향이 없습니다. 잠시 후 다시 시도하세요.",
+    unavailableDescription:
+      "서버가 잠시 응답하지 않습니다. 계정과 저장된 작업에는 영향이 없습니다. 잠시 후 다시 시도하세요.",
     checkingSession: "세션을 확인하는 중"
   },
   relativeTime: {
@@ -225,10 +232,10 @@ export const ko = {
       "express-chat": "방을 나눠 대화하는 채팅 서버. 새 메시지가 바로 도착하고 대화가 파일에 남습니다."
     },
     groups: {
-      "framework": "프레임워크",
-      "backend": "백엔드",
-      "basic": "기본",
-      "example": "예제"
+      framework: "프레임워크",
+      backend: "백엔드",
+      basic: "기본",
+      example: "예제"
     },
     legend: "시작 템플릿",
     recommended: "추천",
@@ -298,7 +305,8 @@ export const ko = {
     emptyArchivedTitle: "보관된 프로젝트가 없습니다",
     emptyArchivedDescription: "프로젝트 설정에서 보관한 프로젝트가 여기에 모입니다. 언제든 복원할 수 있습니다.",
     emptyMemberTitle: "볼 수 있는 프로젝트가 없습니다",
-    emptyMemberDescription: "소유자가 나에게 직접 권한을 준 프로젝트가 여기에 표시됩니다. 팀으로 받은 프로젝트는 팀 화면에서 열 수 있습니다.",
+    emptyMemberDescription:
+      "소유자가 나에게 직접 권한을 준 프로젝트가 여기에 표시됩니다. 팀으로 받은 프로젝트는 팀 화면에서 열 수 있습니다.",
     emptyTitle: "첫 프로젝트를 만들어 보세요",
     emptyDescription: "브라우저에서 바로 코드를 쓰고 실행합니다. 설치할 것은 없습니다.",
     startOptionsLabel: "시작하는 방법",
@@ -392,15 +400,18 @@ export const ko = {
     },
     header: {
       collaborateOnly: "공동 편집만",
-      collaborateOnlyTitle: "이 브라우저의 다른 탭이 실행과 서버 저장을 맡고 있습니다. 여기서 고친 내용은 공동 편집으로 그 탭에 반영됩니다.",
+      collaborateOnlyTitle:
+        "이 브라우저의 다른 탭이 실행과 서버 저장을 맡고 있습니다. 여기서 고친 내용은 공동 편집으로 그 탭에 반영됩니다.",
       saveDetails: "저장 상태 자세히 보기",
       saveStepsTitle: "저장은 두 단계입니다",
       stepLocalTitle: "1. 로컬 초안에 적용",
       stepLocalApplying: "적용하는 중",
       stepLocalApplied: "적용됨",
-      stepLocalDescription: "편집하면 자동으로 적용되어 미리보기에 보입니다. 이 탭에만 있으므로 새로고침하거나 탭을 닫으면 사라집니다.",
+      stepLocalDescription:
+        "편집하면 자동으로 적용되어 미리보기에 보입니다. 이 탭에만 있으므로 새로고침하거나 탭을 닫으면 사라집니다.",
       stepServerTitle: "2. 서버에 저장",
-      stepServerDescription: "위의 ‘서버에 저장’ 버튼이나 {shortcut}를 눌러야 프로젝트에 남습니다. 다음에 열면 서버에 저장한 내용이 나옵니다.",
+      stepServerDescription:
+        "위의 ‘서버에 저장’ 버튼이나 {shortcut}를 눌러야 프로젝트에 남습니다. 다음에 열면 서버에 저장한 내용이 나옵니다.",
       readOnly: "읽기 전용",
       editable: "편집 가능",
       exitFocus: "집중 모드 끝내기",

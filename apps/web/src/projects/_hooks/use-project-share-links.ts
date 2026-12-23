@@ -9,7 +9,11 @@ import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { shareExpiryInstant, shareLinkUrl, type ShareExpiryChoice } from "@/projects/_utils/project-share-links.ts";
 import { ApiError } from "@/services/http/api.ts";
-import { createProjectShareLink, listProjectShareLinks, revokeProjectShareLink } from "@/services/project-sharing/api.ts";
+import {
+  createProjectShareLink,
+  listProjectShareLinks,
+  revokeProjectShareLink
+} from "@/services/project-sharing/api.ts";
 
 import type { ProjectOwner, ProjectShareLink, ProjectShareScope } from "@nuriteo/api-client";
 
@@ -18,7 +22,11 @@ interface Feedback {
   readonly text: string;
 }
 
-export function useProjectShareLinks(owner: ProjectOwner, projectId: string, initialLinks: readonly ProjectShareLink[]) {
+export function useProjectShareLinks(
+  owner: ProjectOwner,
+  projectId: string,
+  initialLinks: readonly ProjectShareLink[]
+) {
   const t = useMessages();
   const [links, setLinks] = useState(initialLinks);
   const [scope, setScope] = useState<ProjectShareScope>("anyone");
@@ -39,12 +47,16 @@ export function useProjectShareLinks(owner: ProjectOwner, projectId: string, ini
     setCreatedUrl(undefined);
     try {
       const client = createBrowserApiClient();
-      const result = await createProjectShareLink(client, {
-        owner,
-        projectId,
-        scope,
-        expiresAt: shareExpiryInstant(expiry, Date.now())
-      }, { csrfToken: readCsrfCredential() });
+      const result = await createProjectShareLink(
+        client,
+        {
+          owner,
+          projectId,
+          scope,
+          expiresAt: shareExpiryInstant(expiry, Date.now())
+        },
+        { csrfToken: readCsrfCredential() }
+      );
       setCreatedUrl(shareLinkUrl(globalThis.location.origin, result.data.token));
       setLinks((current) => [result.data.link, ...current]);
     } catch (cause) {

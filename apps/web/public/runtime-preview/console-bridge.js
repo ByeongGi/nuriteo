@@ -34,22 +34,28 @@
     lastKey = key;
     lastAt = now;
     sent += 1;
-    window.parent.postMessage({
-      level,
-      message: clippedMessage,
-      stack: clippedStack,
-      type: "nuriteo-preview:console",
-      version: 1
-    }, window.location.origin);
-    if (sent === MAX_EVENTS) {
-      sent += 1;
-      window.parent.postMessage({
-        level: "warn",
-        message: "미리보기 콘솔 항목이 너무 많아 이후 항목은 생략합니다.",
-        stack: "",
+    window.parent.postMessage(
+      {
+        level,
+        message: clippedMessage,
+        stack: clippedStack,
         type: "nuriteo-preview:console",
         version: 1
-      }, window.location.origin);
+      },
+      window.location.origin
+    );
+    if (sent === MAX_EVENTS) {
+      sent += 1;
+      window.parent.postMessage(
+        {
+          level: "warn",
+          message: "미리보기 콘솔 항목이 너무 많아 이후 항목은 생략합니다.",
+          stack: "",
+          type: "nuriteo-preview:console",
+          version: 1
+        },
+        window.location.origin
+      );
     }
   }
 
@@ -68,7 +74,11 @@
   for (const level of ["debug", "error", "info", "log", "warn"]) {
     const original = typeof console[level] === "function" ? console[level].bind(console) : null;
     console[level] = (...args) => {
-      try { original?.(...args); } catch { /* keep collecting after a broken console sink */ }
+      try {
+        original?.(...args);
+      } catch {
+        /* keep collecting after a broken console sink */
+      }
       const error = args.find((arg) => arg instanceof Error);
       emit(level, args.map(formatValue).join(" "), error instanceof Error ? error.stack || "" : "");
     };

@@ -25,7 +25,8 @@ const stateStyles = tv({
     title: "m-0 text-xl font-semibold tracking-[-0.02em] text-balance [word-break:keep-all]",
     description: "m-0 text-sm leading-relaxed text-muted-foreground text-pretty [word-break:keep-all]",
     actions: "mt-3 flex flex-wrap items-center justify-center gap-2",
-    reference: "m-0 mt-3 text-xs text-subtle-foreground [&_code]:select-all [&_code]:font-mono [&_code]:[overflow-wrap:anywhere]"
+    reference:
+      "m-0 mt-3 text-xs text-subtle-foreground [&_code]:select-all [&_code]:font-mono [&_code]:[overflow-wrap:anywhere]"
   },
   variants: {
     embedded: {
@@ -39,7 +40,14 @@ const stateStyles = tv({
   defaultVariants: { embedded: false }
 });
 
-export function SystemState({ actions, alert = false, description, embedded = false, reference, title }: SystemStateProps) {
+export function SystemState({
+  actions,
+  alert = false,
+  description,
+  embedded = false,
+  reference,
+  title
+}: SystemStateProps) {
   const styles = stateStyles({ embedded });
   const t = useMessages();
   const Title = embedded ? "h2" : "h1";
@@ -48,7 +56,11 @@ export function SystemState({ actions, alert = false, description, embedded = fa
       <Title className={styles.title()}>{title}</Title>
       <p className={styles.description()}>{description}</p>
       <div className={styles.actions()}>{actions}</div>
-      {reference ? <p className={styles.reference()}>{t.errors.referenceForAdmin} <code>{reference}</code></p> : null}
+      {reference ? (
+        <p className={styles.reference()}>
+          {t.errors.referenceForAdmin} <code>{reference}</code>
+        </p>
+      ) : null}
     </div>
   );
   if (embedded) return <section className={styles.page()}>{body}</section>;
@@ -64,7 +76,11 @@ export function NotFoundState({ homeHref = "/", homeLabel }: Readonly<{ homeHref
   const t = useMessages();
   return (
     <SystemState
-      actions={<Link className={buttonVariants({ className: "no-underline", variant: "primary" })} href={homeHref}>{homeLabel ?? t.errors.goHome}</Link>}
+      actions={
+        <Link className={buttonVariants({ className: "no-underline", variant: "primary" })} href={homeHref}>
+          {homeLabel ?? t.errors.goHome}
+        </Link>
+      }
       description={t.errors.notFoundDescription}
       title={t.errors.notFoundTitle}
     />

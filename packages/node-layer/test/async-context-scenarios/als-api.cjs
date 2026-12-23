@@ -1,4 +1,4 @@
-const { AsyncLocalStorage, AsyncResource, executionAsyncResource } = require("node:async_hooks");
+const { AsyncLocalStorage, AsyncResource } = require("node:async_hooks");
 const als = new AsyncLocalStorage();
 const other = new AsyncLocalStorage();
 const get = () => `${als.getStore() ?? "-"}/${other.getStore() ?? "-"}`;
@@ -20,13 +20,29 @@ als.run("a", () => {
 });
 als.run("c", () => {
   log("bound in c", bound());
-  log("snapshot in c", snap(() => get()));
-  log("resource in c", res.runInAsyncScope(() => get()));
+  log(
+    "snapshot in c",
+    snap(() => get())
+  );
+  log(
+    "resource in c",
+    res.runInAsyncScope(() => get())
+  );
   log("resource bind in c", boundRes());
   log("AsyncResource.bind in c", AsyncResource.bind(() => get())());
 });
-log("run returns", als.run("r", () => 42), get());
-try { als.run("t", () => { throw new Error("boom"); }); } catch (e) { log("run throws", e.message, get()); }
+log(
+  "run returns",
+  als.run("r", () => 42),
+  get()
+);
+try {
+  als.run("t", () => {
+    throw new Error("boom");
+  });
+} catch (e) {
+  log("run throws", e.message, get());
+}
 als.disable();
 log("disabled", get());
 als.run("d", () => log("run after disable", get()));
@@ -35,7 +51,12 @@ als.run("e", async () => {
   log("after await", get());
   setTimeout(() => {
     log("timer", get());
-    log("bound later", bound(), "snapshot later", snap(() => get()));
+    log(
+      "bound later",
+      bound(),
+      "snapshot later",
+      snap(() => get())
+    );
   }, 1);
 });
 const alsNoDefault = new AsyncLocalStorage({ defaultValue: "dflt", name: "named" });

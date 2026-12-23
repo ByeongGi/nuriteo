@@ -1,4 +1,4 @@
-const { AsyncLocalStorage, AsyncResource } = require("node:async_hooks");
+const { AsyncLocalStorage } = require("node:async_hooks");
 const { EventEmitter, EventEmitterAsyncResource, once } = require("node:events");
 const timers = require("node:timers/promises");
 const als = new AsyncLocalStorage();
@@ -13,25 +13,53 @@ als.run("create", () => {
   asyncEmitter.on("ev", () => mark("EventEmitterAsyncResource listener (created in create)"));
   pending = new Promise((resolve) => setTimeout(() => resolve(), 5));
   pending.then(() => mark("then registered in create"));
-  thenable = { then(resolve) { mark("thenable.then called"); resolve(1); } };
+  thenable = {
+    then(resolve) {
+      mark("thenable.then called");
+      resolve(1);
+    }
+  };
 });
-process.on("unhandledRejection", (error) => { mark(`unhandledRejection handler (${error.message})`); });
-process.on("uncaughtException", (error) => { mark(`uncaughtException handler (${error.message})`); });
-als.run("emit", () => { emitter.emit("ev"); asyncEmitter.emit("ev"); });
-als.run("rejected", () => { Promise.reject(new Error("r1")); });
-als.run("rejected-in-then", () => { Promise.resolve().then(() => { throw new Error("r2"); }); });
-als.run("thrown", () => { setTimeout(() => { throw new Error("t1"); }, 2); });
+process.on("unhandledRejection", (error) => {
+  mark(`unhandledRejection handler (${error.message})`);
+});
+process.on("uncaughtException", (error) => {
+  mark(`uncaughtException handler (${error.message})`);
+});
+als.run("emit", () => {
+  emitter.emit("ev");
+  asyncEmitter.emit("ev");
+});
+als.run("rejected", () => {
+  Promise.reject(new Error("r1"));
+});
+als.run("rejected-in-then", () => {
+  Promise.resolve().then(() => {
+    throw new Error("r2");
+  });
+});
+als.run("thrown", () => {
+  setTimeout(() => {
+    throw new Error("t1");
+  }, 2);
+});
 als.run("s", async () => {
   queueMicrotask(() => mark("queueMicrotask"));
   process.nextTick(() => mark("nextTick"));
   setTimeout(() => mark("setTimeout"), 1);
   setImmediate(() => mark("setImmediate"));
-  const interval = setInterval(() => { mark("setInterval"); clearInterval(interval); }, 1);
+  const interval = setInterval(() => {
+    mark("setInterval");
+    clearInterval(interval);
+  }, 1);
   await timers.setTimeout(2);
   mark("after timers/promises setTimeout");
   await timers.setImmediate();
   mark("after timers/promises setImmediate");
-  for await (const _ of timers.setInterval(1)) { mark("in timers/promises setInterval"); break; }
+  for await (const _ of timers.setInterval(1)) {
+    mark("in timers/promises setInterval");
+    break;
+  }
   mark("after timers/promises setInterval");
 });
 als.run("awaiter", async () => {

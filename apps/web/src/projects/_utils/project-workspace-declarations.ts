@@ -10,7 +10,8 @@ const NODE_STAND_INS = [
   "declare namespace NodeJS { type ErrnoException = any; type ProcessEnv = any; type Timeout = any; }"
 ];
 /** The same for the global `React` namespace a listed @types/react brings. */
-const REACT_STAND_IN = "declare namespace React { type CSSProperties = any; type ReactElement = any; type ReactNode = any; }";
+const REACT_STAND_IN =
+  "declare namespace React { type CSSProperties = any; type ReactElement = any; type ReactNode = any; }";
 
 /**
  * next/navigation before Next is installed: every export as `any`, except the ones that end a
@@ -23,7 +24,17 @@ const NEXT_NAVIGATION_STAND_IN = [
   "  export function unauthorized(): never;",
   "  export function redirect(url: string, type?: any): never;",
   "  export function permanentRedirect(url: string, type?: any): never;",
-  ...["useRouter", "usePathname", "useSearchParams", "useParams", "useSelectedLayoutSegment", "useSelectedLayoutSegments", "useServerInsertedHTML", "unstable_rethrow", "unstable_isUnrecognizedActionError"].map((name) => `  export const ${name}: any;`),
+  ...[
+    "useRouter",
+    "usePathname",
+    "useSearchParams",
+    "useParams",
+    "useSelectedLayoutSegment",
+    "useSelectedLayoutSegments",
+    "useServerInsertedHTML",
+    "unstable_rethrow",
+    "unstable_isUnrecognizedActionError"
+  ].map((name) => `  export const ${name}: any;`),
   "  export const RedirectType: any;",
   "  export const ReadonlyURLSearchParams: any;",
   "  export type ReadonlyURLSearchParams = any;",
@@ -37,15 +48,27 @@ const NEXT_NAVIGATION_STAND_IN = [
  * so a typed package keeps only `x/*`, which applies just where resolution finds nothing.
  * `typed` is undefined until packages are installed.
  */
-export function workspaceDeclarations(manifestText: string | undefined, installed: ReadonlySet<string> | undefined): string {
+export function workspaceDeclarations(
+  manifestText: string | undefined,
+  installed: ReadonlySet<string> | undefined
+): string {
   const typed = installed ?? new Set<string>();
   const missingTypes = installed === undefined ? typePackagesFromManifest(manifestText) : [];
   const moduleNames = packageNamesFromManifest(manifestText);
   const declarations = [
     ...(missingTypes.includes("@types/node") ? NODE_STAND_INS : []),
     ...(missingTypes.includes("@types/react") ? [REACT_STAND_IN] : []),
-    ...(typed.has("react") ? [] : ["declare namespace JSX {", "  interface IntrinsicAttributes { key?: any; }", "  interface IntrinsicElements { [elementName: string]: any; }", "}"]),
-    ...["css", "less", "scss", "sass", "svg", "png", "jpg", "jpeg", "gif", "webp"].map((extension) => `declare module \"*.${extension}\";`)
+    ...(typed.has("react")
+      ? []
+      : [
+          "declare namespace JSX {",
+          "  interface IntrinsicAttributes { key?: any; }",
+          "  interface IntrinsicElements { [elementName: string]: any; }",
+          "}"
+        ]),
+    ...["css", "less", "scss", "sass", "svg", "png", "jpg", "jpeg", "gif", "webp"].map(
+      (extension) => `declare module "*.${extension}";`
+    )
   ];
   if (installed === undefined && moduleNames.includes("svelte")) declarations.push('declare module "*.svelte";');
   if (installed === undefined && moduleNames.includes("next")) declarations.push(...NEXT_NAVIGATION_STAND_IN);

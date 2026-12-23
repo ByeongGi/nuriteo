@@ -37,14 +37,21 @@ const pickerStyles = tv({
  * the virtual kernel off, the kernel-only templates are not offered. Search hides options rather
  * than unmounting them, so the chosen template is still submitted with the form.
  */
-export function ProjectTemplatePicker({ disabled, virtualKernel }: Readonly<{ disabled: boolean; virtualKernel: boolean }>) {
+export function ProjectTemplatePicker({
+  disabled,
+  virtualKernel
+}: Readonly<{ disabled: boolean; virtualKernel: boolean }>) {
   const styles = pickerStyles();
   const radio = radioGroupStyles({ layout: "columns" });
   const t = useMessages();
   const p = t.templatePicker;
   const [query, setQuery] = useState("");
   const templates = availableProjectTemplates(virtualKernel);
-  const visible = new Set(templates.filter((template) => matchesTemplateQuery(template, query, p.descriptions[template.id])).map((template) => template.id));
+  const visible = new Set(
+    templates
+      .filter((template) => matchesTemplateQuery(template, query, p.descriptions[template.id]))
+      .map((template) => template.id)
+  );
   return (
     <fieldset className={styles.root()} disabled={disabled}>
       <legend className={styles.legend()}>{p.legend}</legend>
@@ -61,7 +68,13 @@ export function ProjectTemplatePicker({ disabled, virtualKernel }: Readonly<{ di
           }}
         />
       ) : null}
-      <RadioGroupRoot className={styles.root()} defaultValue={DEFAULT_PROJECT_TEMPLATE} disabled={disabled} name="templateId" required>
+      <RadioGroupRoot
+        className={styles.root()}
+        defaultValue={DEFAULT_PROJECT_TEMPLATE}
+        disabled={disabled}
+        name="templateId"
+        required
+      >
         {PROJECT_TEMPLATE_GROUPS.map((group) => {
           const members = templates.filter((template) => template.group === group.id);
           if (members.length === 0) return null;
@@ -72,13 +85,21 @@ export function ProjectTemplatePicker({ disabled, virtualKernel }: Readonly<{ di
               <div className={radio.group()}>
                 {members.map((template) => (
                   <label className={radio.option()} hidden={!visible.has(template.id)} key={template.id}>
-                    <RadioControl className={radio.control()} value={template.id}><RadioIndicator className={radio.indicator()} /></RadioControl>
+                    <RadioControl className={radio.control()} value={template.id}>
+                      <RadioIndicator className={radio.indicator()} />
+                    </RadioControl>
                     <span className={styles.body()}>
-                      <span aria-hidden="true" className={styles.icon()}>{template.mark}</span>
+                      <span aria-hidden="true" className={styles.icon()}>
+                        {template.mark}
+                      </span>
                       <span className={radio.copy()}>
                         <span className={radio.optionLabel({ className: styles.name() })}>
                           {template.name}
-                          {template.id === DEFAULT_PROJECT_TEMPLATE ? <Badge size="sm" tone="accent" variant="status">{p.recommended}</Badge> : null}
+                          {template.id === DEFAULT_PROJECT_TEMPLATE ? (
+                            <Badge size="sm" tone="accent" variant="status">
+                              {p.recommended}
+                            </Badge>
+                          ) : null}
                         </span>
                         <span className={radio.optionDescription()}>{p.descriptions[template.id]}</span>
                       </span>
@@ -90,7 +111,11 @@ export function ProjectTemplatePicker({ disabled, virtualKernel }: Readonly<{ di
           );
         })}
       </RadioGroupRoot>
-      {visible.size === 0 ? <p className={styles.empty()} role="status">{formatMessage(p.empty, { query })}</p> : null}
+      {visible.size === 0 ? (
+        <p className={styles.empty()} role="status">
+          {formatMessage(p.empty, { query })}
+        </p>
+      ) : null}
       <p className={styles.hint()}>{p.hint}</p>
     </fieldset>
   );

@@ -9,7 +9,11 @@ import { ProjectHistoryPanel } from "@/projects/_components/project-history-pane
 
 import type { ProjectHistoryState } from "@/projects/_components/project-history-panel.tsx";
 
-export function ProjectHistoryScreen({ initialState, project, projectEtag }: Readonly<{ initialState: ProjectHistoryState; project: Project; projectEtag: string }>) {
+export function ProjectHistoryScreen({
+  initialState,
+  project,
+  projectEtag
+}: Readonly<{ initialState: ProjectHistoryState; project: Project; projectEtag: string }>) {
   const { currentProject, etag, reloadProject, updateHead } = useHistoryScreen(project, projectEtag);
   const h = useMessages().workspacePages.project.history;
 

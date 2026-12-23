@@ -240,15 +240,30 @@ waitFor('port').then(async (text) => {
 `;
 
 const CASES: readonly Case[] = [
-  { name: "ws", files: { ...modules, "server.js": wsServer, "client.js": wsClient }, procs: [{ main: "server.js" }, { main: "client.js" }], timeoutMs: 60_000 },
-  { name: "sirv", files: { ...modules, "server.js": sirvServer, "client.js": sirvClient }, procs: [{ main: "server.js" }, { main: "client.js" }], timeoutMs: 60_000 },
+  {
+    name: "ws",
+    files: { ...modules, "server.js": wsServer, "client.js": wsClient },
+    procs: [{ main: "server.js" }, { main: "client.js" }],
+    timeoutMs: 60_000
+  },
+  {
+    name: "sirv",
+    files: { ...modules, "server.js": sirvServer, "client.js": sirvClient },
+    procs: [{ main: "server.js" }, { main: "client.js" }],
+    timeoutMs: 60_000
+  },
   {
     name: "grpc",
     files: { ...http2Modules, "greeter.proto": greeterProto, "server.js": grpcServer, "client.js": grpcClient },
     procs: [{ main: "server.js" }, { main: "client.js" }],
     timeoutMs: 60_000
   },
-  { name: "undici-h2c", files: { ...http2Modules, "server.js": undiciServer, "client.js": undiciClient }, procs: [{ main: "server.js" }, { main: "client.js" }], timeoutMs: 60_000 }
+  {
+    name: "undici-h2c",
+    files: { ...http2Modules, "server.js": undiciServer, "client.js": undiciClient },
+    procs: [{ main: "server.js" }, { main: "client.js" }],
+    timeoutMs: 60_000
+  }
 ];
 
 await runCases("net packages", CASES);

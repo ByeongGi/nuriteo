@@ -77,7 +77,10 @@ export const NODE_PROFILE = Object.freeze({
       status: "partial",
       source: "browser-native-js",
       implementedBy: "packages/node-runtime/src/builtins/crypto.ts",
-      tests: Object.freeze(["packages/node-runtime/test/builtins/secondary-builtins.test.ts", "tests/compatibility/package-managers/fetcher.test.ts"])
+      tests: Object.freeze([
+        "packages/node-runtime/test/builtins/secondary-builtins.test.ts",
+        "tests/compatibility/package-managers/fetcher.test.ts"
+      ])
     }),
     dns: Object.freeze({
       status: "partial",
@@ -241,37 +244,37 @@ export const NODE_PROFILE = Object.freeze({
     "node:v8": Object.freeze(["browser-native-js:v8"]),
     "node:wasi": Object.freeze(["browser-wasi-facade"]),
     "node:worker_threads": Object.freeze(["browser-unsupported-diagnostic"]),
-    "async_hooks": Object.freeze(["node:async_hooks"]),
-    "child_process": Object.freeze(["node:child_process"]),
-    "crypto": Object.freeze(["node:crypto"]),
-    "fs": Object.freeze(["node:fs"]),
+    async_hooks: Object.freeze(["node:async_hooks"]),
+    child_process: Object.freeze(["node:child_process"]),
+    crypto: Object.freeze(["node:crypto"]),
+    fs: Object.freeze(["node:fs"]),
     "fs/promises": Object.freeze(["node:fs/promises"]),
-    "dns": Object.freeze(["node:dns"]),
+    dns: Object.freeze(["node:dns"]),
     "dns/promises": Object.freeze(["node:dns/promises"]),
-    "http": Object.freeze(["node:http"]),
-    "http2": Object.freeze(["node:http2"]),
-    "https": Object.freeze(["node:https"]),
-    "module": Object.freeze(["node:module"]),
-    "net": Object.freeze(["node:net"]),
-    "os": Object.freeze(["node:os"]),
-    "path": Object.freeze(["node:path"]),
+    http: Object.freeze(["node:http"]),
+    http2: Object.freeze(["node:http2"]),
+    https: Object.freeze(["node:https"]),
+    module: Object.freeze(["node:module"]),
+    net: Object.freeze(["node:net"]),
+    os: Object.freeze(["node:os"]),
+    path: Object.freeze(["node:path"]),
     "path/posix": Object.freeze(["node:path/posix"]),
-    "perf_hooks": Object.freeze(["node:perf_hooks"]),
-    "process": Object.freeze(["node:process"]),
-    "querystring": Object.freeze(["node:querystring"]),
-    "readline": Object.freeze(["node:readline"]),
-    "stream": Object.freeze(["node:stream"]),
+    perf_hooks: Object.freeze(["node:perf_hooks"]),
+    process: Object.freeze(["node:process"]),
+    querystring: Object.freeze(["node:querystring"]),
+    readline: Object.freeze(["node:readline"]),
+    stream: Object.freeze(["node:stream"]),
     "stream/promises": Object.freeze(["node:stream/promises"]),
-    "string_decoder": Object.freeze(["node:string_decoder"]),
-    "timers": Object.freeze(["node:timers"]),
+    string_decoder: Object.freeze(["node:string_decoder"]),
+    timers: Object.freeze(["node:timers"]),
     "timers/promises": Object.freeze(["node:timers/promises"]),
-    "tls": Object.freeze(["node:tls"]),
-    "tty": Object.freeze(["node:tty"]),
-    "url": Object.freeze(["node:url"]),
-    "util": Object.freeze(["node:util"]),
-    "v8": Object.freeze(["node:v8"]),
-    "wasi": Object.freeze(["node:wasi"]),
-    "worker_threads": Object.freeze(["node:worker_threads"])
+    tls: Object.freeze(["node:tls"]),
+    tty: Object.freeze(["node:tty"]),
+    url: Object.freeze(["node:url"]),
+    util: Object.freeze(["node:util"]),
+    v8: Object.freeze(["node:v8"]),
+    wasi: Object.freeze(["node:wasi"]),
+    worker_threads: Object.freeze(["node:worker_threads"])
   })
 });
 
@@ -279,9 +282,7 @@ type BuiltinName = keyof typeof NODE_PROFILE.builtins;
 
 export function getBuiltinProfile(specifier: string): (typeof NODE_PROFILE.builtins)[BuiltinName] | null {
   const normalized = specifier.startsWith("node:") ? specifier.slice(5) : specifier;
-  return normalized in NODE_PROFILE.builtins
-    ? NODE_PROFILE.builtins[normalized as BuiltinName]
-    : null;
+  return normalized in NODE_PROFILE.builtins ? NODE_PROFILE.builtins[normalized as BuiltinName] : null;
 }
 
 export function getUnsupportedBuiltins(): Array<{ name: string; source: string }> {

@@ -13,13 +13,20 @@ export default utility({
     { key: "s", short: "s", long: "strip", help: "don't expand symlinks" },
     { key: "s", long: "no-symlinks", help: "don't expand symlinks" },
     { key: "q", short: "q", long: "quiet", help: "suppress most error messages" },
-    { key: "relative-to", long: "relative-to", arg: "required", value: "DIR", help: "print the resolved path relative to DIR" },
+    {
+      key: "relative-to",
+      long: "relative-to",
+      arg: "required",
+      value: "DIR",
+      help: "print the resolved path relative to DIR"
+    },
     { key: "z", short: "z", long: "zero", help: "end each output line with NUL, not newline" }
   ],
   main(run) {
     const { options, operands, sys } = run;
     if (operands.length === 0) run.usage("missing operand");
-    const existence: Existence = options.last("e", "m") === "e" ? "all" : options.last("e", "m") === "m" ? "none" : "all-but-last";
+    const existence: Existence =
+      options.last("e", "m") === "e" ? "all" : options.last("e", "m") === "m" ? "none" : "all-but-last";
     const links = !options.has("s");
     const here = sys.getcwd(4096);
     const resolve = (path: string): string | undefined => {

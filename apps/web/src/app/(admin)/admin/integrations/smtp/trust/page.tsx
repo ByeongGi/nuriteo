@@ -22,6 +22,13 @@ export default async function SmtpTrustPage() {
       return <SmtpTrustScreen collection={undefined} />;
     }
     const copy = (await getMessages()).admin.pages.integrationsSmtpTrust;
-    return <EntryUnavailable title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/integrations/smtp/trust" />;
+    return (
+      <EntryUnavailable
+        title={copy.unavailableTitle}
+        description={copy.unavailableDescription}
+        reference={safeRequestReference(error)}
+        retryHref="/admin/integrations/smtp/trust"
+      />
+    );
   }
 }

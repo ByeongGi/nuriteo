@@ -51,7 +51,10 @@ export type RuntimeHooks = {
   readonly commonJsNamespace: (path: Filename, names: readonly string[]) => unknown[];
   readonly builtinNamespace: (name: string, names: readonly string[]) => unknown[];
   readonly requireJson: (path: Filename) => unknown;
-  readonly instantiateWasm: (url: string, imports: WebAssembly.Imports) => Promise<WebAssembly.WebAssemblyInstantiatedSource>;
+  readonly instantiateWasm: (
+    url: string,
+    imports: WebAssembly.Imports
+  ) => Promise<WebAssembly.WebAssemblyInstantiatedSource>;
   /** Starts a module body (or a CommonJS facade's require) in the async context of the `import()` evaluating it. */
   readonly enter: () => void;
   /** Counts a load the served code started itself (a prelink's imports) as pending until it settles. */
@@ -103,7 +106,10 @@ export function translateLinkError(error: unknown): unknown {
   if (!(error instanceof SyntaxError)) return error;
   const match = LINK_ERROR.exec(error.message)?.[1];
   // The engine gives a link error no stack; Node prints at least the name and message.
-  if (match === undefined) return error.stack === undefined || error.stack === "" ? Object.assign(error, { stack: `${error.name}: ${error.message}` }) : error;
+  if (match === undefined)
+    return error.stack === undefined || error.stack === ""
+      ? Object.assign(error, { stack: `${error.name}: ${error.message}` })
+      : error;
   const url = new HostUrl(match, "http://vk.invalid");
   const target = parseModuleUrl(url.pathname, url.search);
   return target?.kind === "unresolved" ? toError(target.failure) : error;
@@ -111,10 +117,12 @@ export function translateLinkError(error: unknown): unknown {
 
 function attributesOf(options: unknown): ImportAttributes {
   if (options === undefined) return [];
-  if (typeof options !== "object" || options === null) throw new TypeError("The second argument of import() must be an object");
+  if (typeof options !== "object" || options === null)
+    throw new TypeError("The second argument of import() must be an object");
   const attributes: unknown = Reflect.get(options, "with") ?? Reflect.get(options, "assert");
   if (attributes === undefined) return [];
-  if (typeof attributes !== "object" || attributes === null) throw new TypeError("The 'with' option of import() must be an object");
+  if (typeof attributes !== "object" || attributes === null)
+    throw new TypeError("The 'with' option of import() must be an object");
   return Object.entries(attributes).map(([key, value]) => {
     if (typeof value !== "string") throw new TypeError(`Import attribute value must be a string`);
     return [key, value] as const;
@@ -141,7 +149,13 @@ function propertyValues(target: unknown, names: readonly string[]): unknown[] {
 function esModuleInterop(namespace: object): object {
   const interop: object = Object.create(null);
   for (const key of [...Object.keys(namespace), "__esModule"].sort()) {
-    Object.defineProperty(interop, key, key === "__esModule" ? { value: true, enumerable: true } : { get: () => Reflect.get(namespace, key), enumerable: true });
+    Object.defineProperty(
+      interop,
+      key,
+      key === "__esModule"
+        ? { value: true, enumerable: true }
+        : { get: () => Reflect.get(namespace, key), enumerable: true }
+    );
   }
   Object.defineProperty(interop, Symbol.toStringTag, { value: "Module" });
   return Object.freeze(interop);
@@ -177,20 +191,27 @@ export class EsmRuntime implements EsmLoader {
     this.#onEntryLinked = options.onEntryLinked ?? (() => undefined);
     this.#rewriteSource = options.rewriteSource;
     this.#asyncContext = options.asyncContext;
-    this.substitutionEnv = this.#resolver.substitutions === null ? {} : substitutionEnvironment(this.#resolver.substitutions);
+    this.substitutionEnv =
+      this.#resolver.substitutions === null ? {} : substitutionEnvironment(this.#resolver.substitutions);
   }
 
   /** Makes the hooks reachable from transformed modules. Call once per worker, before the first import. */
   install(): this {
     // Not enumerable: Node's test/common reports every enumerable global it does not know as a leak.
-    Object.defineProperty(globalThis, "__vk_rt", { value: this.hooks(), configurable: true, writable: true, enumerable: false });
+    Object.defineProperty(globalThis, "__vk_rt", {
+      value: this.hooks(),
+      configurable: true,
+      writable: true,
+      enumerable: false
+    });
     return this;
   }
 
   /** The object transformed code calls as `__vk_rt`. */
   hooks(): RuntimeHooks {
     return {
-      dynamicImport: (specifier: unknown, options: unknown, parent: string) => this.importModule(String(specifier), parent, options),
+      dynamicImport: (specifier: unknown, options: unknown, parent: string) =>
+        this.importModule(String(specifier), parent, options),
       meta: (parent: string) => this.meta(parent),
       register: (path: string, namespace: object) => {
         this.#namespaces.set(path, namespace);
@@ -210,7 +231,8 @@ export class EsmRuntime implements EsmLoader {
         return [builtin, ...propertyValues(builtin, names)];
       },
       requireJson: (path: string) => this.#commonJs.requireFile(path),
-      instantiateWasm: (url: string, imports: WebAssembly.Imports) => WebAssembly.instantiateStreaming(hostFetch(new HostUrl(url, this.#origin)), imports),
+      instantiateWasm: (url: string, imports: WebAssembly.Imports) =>
+        WebAssembly.instantiateStreaming(hostFetch(new HostUrl(url, this.#origin)), imports),
       loading: (pending) => this.#onLoad(pending)
     };
   }
@@ -243,7 +265,11 @@ export class EsmRuntime implements EsmLoader {
     const outcome = this.resolve({ specifier, parent, mode: "import" });
     if (!outcome.ok) {
       const { failure } = outcome;
-      if ((failure.code === "ERR_MODULE_NOT_FOUND" || failure.code === "ERR_UNSUPPORTED_DIR_IMPORT") && failure.url !== undefined) return failure.url;
+      if (
+        (failure.code === "ERR_MODULE_NOT_FOUND" || failure.code === "ERR_UNSUPPORTED_DIR_IMPORT") &&
+        failure.url !== undefined
+      )
+        return failure.url;
       throw toError(failure);
     }
     const { resolution } = outcome;
@@ -280,12 +306,18 @@ export class EsmRuntime implements EsmLoader {
     }
   }
 
-  async #importModule(specifier: string, parent: Filename | undefined, options: unknown, context: unknown): Promise<object> {
+  async #importModule(
+    specifier: string,
+    parent: Filename | undefined,
+    options: unknown,
+    context: unknown
+  ): Promise<object> {
     const attributes = attributesOf(options);
     const outcome = this.resolve({ specifier, parent, mode: "import" });
     if (!outcome.ok) throw toError(outcome.failure);
     const { resolution } = outcome;
-    if (resolution.kind === "file" && resolution.search === "" && this.#adopted.has(resolution.path)) return this.#namespaces.get(resolution.path) ?? {};
+    if (resolution.kind === "file" && resolution.search === "" && this.#adopted.has(resolution.path))
+      return this.#namespaces.get(resolution.path) ?? {};
     const target = importTarget(resolution, attributes, null, this.#conditions);
     if (target.kind === "failure") throw toError(target.failure);
     try {
@@ -313,11 +345,18 @@ export class EsmRuntime implements EsmLoader {
       const scan = scanEsm(parsed.imports);
       const targets = scan.statics.map((site): StaticTarget => {
         const outcome = this.resolve({ specifier: site.specifier, parent, mode: "import" });
-        const target = outcome.ok ? importTarget(outcome.resolution, site.attributes ?? [], site.phase, this.#conditions) : ({ kind: "failure", failure: outcome.failure } as const);
+        const target = outcome.ok
+          ? importTarget(outcome.resolution, site.attributes ?? [], site.phase, this.#conditions)
+          : ({ kind: "failure", failure: outcome.failure } as const);
         const url = target.kind === "url" ? target.url : moduleUrl({ kind: "unresolved", failure: target.failure });
-        return { url: url.startsWith("data:") ? url : new HostUrl(url, this.#origin).href, blankAttributes: target.kind === "url" && target.blankAttributes };
+        return {
+          url: url.startsWith("data:") ? url : new HostUrl(url, this.#origin).href,
+          blankAttributes: target.kind === "url" && target.blankAttributes
+        };
       });
-      for (const [at, target] of targets.entries()) if (target.url.startsWith("data:")) targets[at] = { ...target, url: await rewriteDataModule(target.url, this.#rewriteSource) };
+      for (const [at, target] of targets.entries())
+        if (target.url.startsWith("data:"))
+          targets[at] = { ...target, url: await rewriteDataModule(target.url, this.#rewriteSource) };
       code = renderEsm(source, scan, targets, { path: parent, url: null, prelink: null });
     }
     try {
@@ -340,7 +379,12 @@ export class EsmRuntime implements EsmLoader {
 
   async #runMain(filename: Filename): Promise<object> {
     try {
-      return await import(new HostUrl(moduleUrl({ kind: "module", path: filename, search: "", conditions: this.#conditions }), this.#origin).href);
+      return await import(
+        new HostUrl(
+          moduleUrl({ kind: "module", path: filename, search: "", conditions: this.#conditions }),
+          this.#origin
+        ).href
+      );
     } catch (error) {
       throw translateLinkError(error);
     }
@@ -365,7 +409,8 @@ export class EsmRuntime implements EsmLoader {
 
   requireModule(filename: Filename, parent: Filename | undefined): unknown {
     const namespace = this.requireNamespace(filename, parent);
-    if (Object.prototype.hasOwnProperty.call(namespace, "module.exports")) return Reflect.get(namespace, "module.exports");
+    if (Object.prototype.hasOwnProperty.call(namespace, "module.exports"))
+      return Reflect.get(namespace, "module.exports");
     if (!Object.prototype.hasOwnProperty.call(namespace, "default")) return namespace;
     let interop = this.#interop.get(filename);
     if (interop === undefined) {
@@ -379,14 +424,18 @@ export class EsmRuntime implements EsmLoader {
     const scope = runSync(this.#resolver.packageScope(filename), this.#fs);
     const name = scope?.name;
     const entry = name === undefined ? undefined : this.#resolver.substitutions?.get(name);
-    const owner = name === undefined ? "" : ` (package ${name}${scope?.version === undefined ? "" : `@${scope.version}`})`;
+    const owner =
+      name === undefined ? "" : ` (package ${name}${scope?.version === undefined ? "" : `@${scope.version}`})`;
     const why =
       entry !== undefined
         ? `"${name}" should have been replaced by "${entry.replacement.package}" at resolution; something required its native file directly.`
         : name === undefined
           ? "No package owns it, so no substitute applies."
           : `"${name}" has no entry in the substitution table, so it runs here only if it falls back to a wasm build on its own.`;
-    return Object.assign(new Error(`Cannot load native addon ${filename}${owner}: native addons cannot run in the browser kernel. ${why}`), { code: "ERR_DLOPEN_FAILED" });
+    return Object.assign(
+      new Error(`Cannot load native addon ${filename}${owner}: native addons cannot run in the browser kernel. ${why}`),
+      { code: "ERR_DLOPEN_FAILED" }
+    );
   }
 
   /** Namespaces registered so far; for tests and measurements. */

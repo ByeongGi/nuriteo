@@ -21,8 +21,9 @@ declare global {
 
 const files: Record<string, string> = {
   ".github/workflows/ci.yml": "name: CI\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    stepz: []\n",
-  "package.json": "{\n  \"name\": 1,\n  \"version\": \"1.0.0\"\n}\n",
-  "src/App.vue": "<template>\n  <p>{{ message }}</p>\n</template>\n<script setup lang=\"ts\">\nconst message: string = \"hi\";\n</script>\n<style scoped>\np { color: red; }\n</style>\n",
+  "package.json": '{\n  "name": 1,\n  "version": "1.0.0"\n}\n',
+  "src/App.vue":
+    '<template>\n  <p>{{ message }}</p>\n</template>\n<script setup lang="ts">\nconst message: string = "hi";\n</script>\n<style scoped>\np { color: red; }\n</style>\n',
   "src/notes.txt": "first line\nsecond line\n",
   "src/styles.css": ".title {\n  colr: red;\n  color: #ff0000;\n}\n"
 };
@@ -60,6 +61,12 @@ function Fixture() {
   );
 }
 
-window.__editorLanguagesProbe = { diagnostics: [], monaco, open: () => undefined, setKeybindings: () => undefined, value: files["src/styles.css"] ?? "" };
+window.__editorLanguagesProbe = {
+  diagnostics: [],
+  monaco,
+  open: () => undefined,
+  setKeybindings: () => undefined,
+  value: files["src/styles.css"] ?? ""
+};
 const root = document.getElementById("root");
 if (root) createRoot(root).render(<Fixture />);

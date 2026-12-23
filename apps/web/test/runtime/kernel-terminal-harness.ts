@@ -23,20 +23,36 @@ import { KERNEL_PREVIEW_ROOT, kernelPreviewResponse } from "../../src/runtime/ke
 import { issueSignedPreviewBinding, verifySignedPreviewBinding } from "../../src/lib/preview/signed-binding.ts";
 import { parsePreviewHost } from "../../src/runtime/preview-origin-contract.ts";
 import { isPackageCacheHost, packageCacheHeaders } from "../../src/runtime/kernel/package-cache-origin.ts";
-import { parseRuntimeHost, RUNTIME_FRAME_PATH, RUNTIME_ISOLATION_HEADERS, runtimeFrameHeaders, runtimeHostLabel, verifyRuntimeHostLabel } from "../../src/runtime/kernel/runtime-origin.ts";
+import {
+  parseRuntimeHost,
+  RUNTIME_FRAME_PATH,
+  RUNTIME_ISOLATION_HEADERS,
+  runtimeFrameHeaders,
+  runtimeHostLabel,
+  verifyRuntimeHostLabel
+} from "../../src/runtime/kernel/runtime-origin.ts";
 import "./kernel-terminal-harness-globals.ts";
 
 const webRoot = path.resolve(import.meta.dirname, "../..");
 const publicRoot = path.join(webRoot, "public");
 /** Build output and browser profiles; one directory per checkout, so two checkouts never share one. */
-export const SCRATCH = process.env["VK_PRODUCT_SCRATCH"] ?? path.join(os.tmpdir(), `nuriteo-web-kernel-${createHash("sha256").update(webRoot).digest("hex").slice(0, 12)}`);
+export const SCRATCH =
+  process.env["VK_PRODUCT_SCRATCH"] ??
+  path.join(os.tmpdir(), `nuriteo-web-kernel-${createHash("sha256").update(webRoot).digest("hex").slice(0, 12)}`);
 
 const CHROME = process.env["NURITEO_CHROME_PATH"] ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 
 /** Builds the app's runtime assets (both runtimes) and the fixture page, once per run. */
 export async function buildFixture(): Promise<string> {
-  execFileSync(process.execPath, ["--experimental-strip-types", "tooling/build-runtime-assets.ts"], { cwd: webRoot, stdio: ["ignore", "ignore", "inherit"] });
-  execFileSync(process.execPath, ["--experimental-strip-types", "tooling/build-kernel-runtime-assets.ts"], { cwd: webRoot, stdio: ["ignore", "ignore", "inherit"], env: { ...process.env, NURITEO_VIRTUAL_KERNEL: "1" } });
+  execFileSync(process.execPath, ["--experimental-strip-types", "tooling/build-runtime-assets.ts"], {
+    cwd: webRoot,
+    stdio: ["ignore", "ignore", "inherit"]
+  });
+  execFileSync(process.execPath, ["--experimental-strip-types", "tooling/build-kernel-runtime-assets.ts"], {
+    cwd: webRoot,
+    stdio: ["ignore", "ignore", "inherit"],
+    env: { ...process.env, NURITEO_VIRTUAL_KERNEL: "1" }
+  });
   const fixtureRoot = path.join(SCRATCH, "kernel-fixture");
   fs.mkdirSync(fixtureRoot, { recursive: true });
   await build({
@@ -55,11 +71,20 @@ export async function buildFixture(): Promise<string> {
   // does (studio-ide-styles.ts). Unbounded, the fit addon sizes the rows from the terminal's own
   // height and, once its output scrolls, grows it without end, redrawing the prompt on every resize.
   const terminalBound = '<style>[data-terminal-backend="kernel"]{height:480px;overflow:hidden}</style>';
-  fs.writeFileSync(path.join(fixtureRoot, "index.html"), `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css">${terminalBound}<div id="root" style="height:100vh"></div><script type="module" src="/fixture.js"></script>\n`);
+  fs.writeFileSync(
+    path.join(fixtureRoot, "index.html"),
+    `<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css">${terminalBound}<div id="root" style="height:100vh"></div><script type="module" src="/fixture.js"></script>\n`
+  );
   return fixtureRoot;
 }
 
-type PackEntry = { readonly p: string; readonly k: "d" | "f" | "l"; readonly n?: number; readonly t?: string; readonly m?: number };
+type PackEntry = {
+  readonly p: string;
+  readonly k: "d" | "f" | "l";
+  readonly n?: number;
+  readonly t?: string;
+  readonly m?: number;
+};
 
 /** A directory tree as one body: a u32 manifest length, the JSON manifest, then every file's bytes in order. */
 function pack(dir: string, mount: string): Buffer {
@@ -172,7 +197,10 @@ function sendFile(response: http.ServerResponse, root: string, pathname: string)
 
 /** A runtime origin, as the middleware serves one: the kernel frame's document and the kernel's files. */
 async function serveRuntime(response: http.ServerResponse, url: URL, label: string, appOrigin: string): Promise<void> {
-  if (url.pathname === RUNTIME_FRAME_PATH && label === (await runtimeHostLabel(TEST_RUNTIME_SIGNING_KEY, FIXTURE_USER, HOSTILE_PROJECT))) {
+  if (
+    url.pathname === RUNTIME_FRAME_PATH &&
+    label === (await runtimeHostLabel(TEST_RUNTIME_SIGNING_KEY, FIXTURE_USER, HOSTILE_PROJECT))
+  ) {
     response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
     for (const [name, value] of Object.entries(RUNTIME_ISOLATION_HEADERS)) response.setHeader(name, value);
     response.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -182,7 +210,8 @@ async function serveRuntime(response: http.ServerResponse, url: URL, label: stri
   response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
   response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   for (const [name, value] of Object.entries(RUNTIME_ISOLATION_HEADERS)) response.setHeader(name, value);
-  const headers = url.pathname === RUNTIME_FRAME_PATH ? runtimeFrameHeaders(appOrigin) : kernelRuntimeHeaders(url.pathname);
+  const headers =
+    url.pathname === RUNTIME_FRAME_PATH ? runtimeFrameHeaders(appOrigin) : kernelRuntimeHeaders(url.pathname);
   if (!(await verifyRuntimeHostLabel(TEST_RUNTIME_SIGNING_KEY, label)) || headers === undefined) {
     response.writeHead(404).end("not found");
     return;
@@ -196,21 +225,39 @@ async function serveRuntime(response: http.ServerResponse, url: URL, label: stri
 }
 
 /** The app's POST /api/runtime-preview/bindings, without the project check the API makes: origin, CSRF, then a signed binding. */
-async function issueBinding(request: http.IncomingMessage, response: http.ServerResponse, appOrigin: string, ttlMs?: number): Promise<void> {
+async function issueBinding(
+  request: http.IncomingMessage,
+  response: http.ServerResponse,
+  appOrigin: string,
+  ttlMs?: number
+): Promise<void> {
   const chunks: Buffer[] = [];
   for await (const chunk of request) chunks.push(chunk as Buffer);
   const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { port?: unknown };
   const csrf = /nuriteo_dev_csrf=([^;]+)/u.exec(request.headers.cookie ?? "")?.[1];
-  if (request.headers.origin !== appOrigin || csrf === undefined || request.headers["x-csrf-token"] !== csrf || typeof body.port !== "number") {
+  if (
+    request.headers.origin !== appOrigin ||
+    csrf === undefined ||
+    request.headers["x-csrf-token"] !== csrf ||
+    typeof body.port !== "number"
+  ) {
     response.writeHead(403).end();
     return;
   }
   const binding = await issueSignedPreviewBinding(TEST_SIGNING_KEY, body.port, Date.now(), ttlMs);
-  response.writeHead(201, { "Content-Type": "application/json", "Cache-Control": "no-store" }).end(JSON.stringify({ runtimeId: binding.runtimeId, ttlMs: Math.max(1, binding.expiresAt - Date.now()) }));
+  response
+    .writeHead(201, { "Content-Type": "application/json", "Cache-Control": "no-store" })
+    .end(JSON.stringify({ runtimeId: binding.runtimeId, ttlMs: Math.max(1, binding.expiresAt - Date.now()) }));
 }
 
 /** A signed preview host with the kernel on, as the middleware serves it. */
-async function servePreview(request: http.IncomingMessage, response: http.ServerResponse, url: URL, binding: { readonly runtimeId: string; readonly port: number }, appOrigin: string): Promise<void> {
+async function servePreview(
+  request: http.IncomingMessage,
+  response: http.ServerResponse,
+  url: URL,
+  binding: { readonly runtimeId: string; readonly port: number },
+  appOrigin: string
+): Promise<void> {
   response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
   response.setHeader("Cross-Origin-Opener-Policy", "same-origin");
   response.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
@@ -230,13 +277,17 @@ async function servePreview(request: http.IncomingMessage, response: http.Server
 }
 
 /** `previewTtlMs` shortens how long a preview binding is served, for a test of what still works after it. */
-export async function startServer(fixtureRoot: string, options: { readonly previewTtlMs?: number } = {}): Promise<FixtureServer> {
+export async function startServer(
+  fixtureRoot: string,
+  options: { readonly previewTtlMs?: number } = {}
+): Promise<FixtureServer> {
   const requests: string[] = [];
   const runtimeRequests: string[] = [];
   const probes: { cookie: string; site: string }[] = [];
   const previewRequests: string[] = [];
   let appOrigin = "";
-  const runtimeOrigin = async (project = DEFAULT_PROJECT): Promise<string> => `http://${await runtimeHostLabel(TEST_RUNTIME_SIGNING_KEY, FIXTURE_USER, project)}.${RUNTIME_DOMAIN}:${new URL(appOrigin).port}`;
+  const runtimeOrigin = async (project = DEFAULT_PROJECT): Promise<string> =>
+    `http://${await runtimeHostLabel(TEST_RUNTIME_SIGNING_KEY, FIXTURE_USER, project)}.${RUNTIME_DOMAIN}:${new URL(appOrigin).port}`;
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url ?? "/", "http://localhost");
     const hostname = (request.headers.host ?? "").replace(/:\d+$/u, "");
@@ -248,7 +299,8 @@ export async function startServer(fixtureRoot: string, options: { readonly previ
         return;
       }
       response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
-      for (const [name, value] of Object.entries({ ...RUNTIME_ISOLATION_HEADERS, ...headers })) response.setHeader(name, value);
+      for (const [name, value] of Object.entries({ ...RUNTIME_ISOLATION_HEADERS, ...headers }))
+        response.setHeader(name, value);
       sendFile(response, publicRoot, url.pathname);
       return;
     }
@@ -294,25 +346,42 @@ export async function startServer(fixtureRoot: string, options: { readonly previ
     }
     if (url.pathname === "/") {
       // The Studio page's server names the project's runtime origin.
-      const page = fs.readFileSync(path.join(fixtureRoot, "index.html"), "utf8").replace("<div id=\"root\"", `<div id="root" data-runtime-origin="${await runtimeOrigin(url.searchParams.get("project") ?? undefined)}"`);
+      const page = fs
+        .readFileSync(path.join(fixtureRoot, "index.html"), "utf8")
+        .replace(
+          '<div id="root"',
+          `<div id="root" data-runtime-origin="${await runtimeOrigin(url.searchParams.get("project") ?? undefined)}"`
+        );
       response.setHeader("Content-Type", TYPES[".html"] ?? "text/html");
-      response.setHeader("Set-Cookie", [`${SESSION_COOKIE}; Path=/; SameSite=Lax; HttpOnly`, `nuriteo_dev_csrf=${CSRF}; Path=/; SameSite=Strict`]);
+      response.setHeader("Set-Cookie", [
+        `${SESSION_COOKIE}; Path=/; SameSite=Lax; HttpOnly`,
+        `nuriteo_dev_csrf=${CSRF}; Path=/; SameSite=Strict`
+      ]);
       response.end(page);
       return;
     }
     if (url.pathname === "/preview-window") {
       // The document and policy of src/app/(studio)/preview-window/route.ts, around the shipped preview-window.js.
-      response.setHeader("Content-Security-Policy", `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-src http://*.${PREVIEW_DOMAIN}:${new URL(appOrigin).port}; base-uri 'none'; form-action 'none'`);
+      response.setHeader(
+        "Content-Security-Policy",
+        `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-src http://*.${PREVIEW_DOMAIN}:${new URL(appOrigin).port}; base-uri 'none'; form-action 'none'`
+      );
       response.setHeader("Referrer-Policy", "no-referrer");
       response.setHeader("Content-Type", TYPES[".html"] ?? "text/html");
-      response.end('<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>preview</title></head><body><main id="preview-window"><p>connecting</p></main><script src="/preview-window.js"></script></body></html>');
+      response.end(
+        '<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>preview</title></head><body><main id="preview-window"><p>connecting</p></main><script src="/preview-window.js"></script></body></html>'
+      );
       return;
     }
     if (url.pathname === "/preview-window.js") {
       sendFile(response, publicRoot, url.pathname);
       return;
     }
-    const root = url.pathname.startsWith("/runtime/") ? publicRoot : url.pathname.startsWith("/node_modules/monaco-editor/") ? webRoot : fixtureRoot;
+    const root = url.pathname.startsWith("/runtime/")
+      ? publicRoot
+      : url.pathname.startsWith("/node_modules/monaco-editor/")
+        ? webRoot
+        : fixtureRoot;
     if (url.pathname.endsWith("preview-sw.js")) response.setHeader("Service-Worker-Allowed", "/");
     sendFile(response, root, url.pathname);
   });
@@ -340,7 +409,8 @@ export async function startServer(fixtureRoot: string, options: { readonly previ
  * on: a frame on another site gets the storage a person's browser gives it. A later
  * --disable-features replaces the earlier one.
  */
-const PLAYWRIGHT_DISABLED_FEATURES = "AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,DialMediaRouteProvider,GlobalMediaControls,HttpsUpgrades,LensOverlay,MediaRouter,PaintHolding,BlockOriginHeaderModificationOnRedirect,Translate,AutoDeElevate,OptimizationHints";
+const PLAYWRIGHT_DISABLED_FEATURES =
+  "AvoidUnnecessaryBeforeUnloadCheckSync,DestroyProfileOnBrowserClose,DialMediaRouteProvider,GlobalMediaControls,HttpsUpgrades,LensOverlay,MediaRouter,PaintHolding,BlockOriginHeaderModificationOnRedirect,Translate,AutoDeElevate,OptimizationHints";
 
 const LAUNCH = {
   headless: true,
@@ -359,7 +429,9 @@ export async function privateContext(): Promise<{ readonly context: BrowserConte
 }
 
 /** A profile on disk, where OPFS is as fast as for a person's own browser. */
-export async function profileContext(dir: string): Promise<{ readonly context: BrowserContext; close(): Promise<void> }> {
+export async function profileContext(
+  dir: string
+): Promise<{ readonly context: BrowserContext; close(): Promise<void> }> {
   const context = await chromium.launchPersistentContext(dir, { ...LAUNCH, viewport: VIEWPORT });
   return { context, close: () => context.close() };
 }
@@ -367,9 +439,15 @@ export async function profileContext(dir: string): Promise<{ readonly context: B
 /** Waits until the Studio has opened the saved project. */
 export async function studioReady(page: Page): Promise<void> {
   try {
-    await page.getByRole("navigation", { name: "프로젝트 파일" }).getByRole("button", { name: "notes.txt", exact: true }).waitFor({ timeout: 60_000 });
+    await page
+      .getByRole("navigation", { name: "프로젝트 파일" })
+      .getByRole("button", { name: "notes.txt", exact: true })
+      .waitFor({ timeout: 60_000 });
   } catch (error) {
-    throw new Error(`the Studio did not open the project:\n${(await page.locator("body").innerText()).slice(0, 2000)}`, { cause: error });
+    throw new Error(
+      `the Studio did not open the project:\n${(await page.locator("body").innerText()).slice(0, 2000)}`,
+      { cause: error }
+    );
   }
 }
 
@@ -385,14 +463,21 @@ export async function kernelScreen(page: Page, timeout = 60_000): Promise<void> 
     await page.locator('[data-terminal-backend="kernel"]').waitFor({ timeout });
   } catch (error) {
     const state = await page.evaluate(() => JSON.stringify(window.__kernelJourney.kernel?.getState() ?? "no kernel"));
-    const panel = await page.locator('[aria-label="하단 도구 패널"]').innerText().catch(() => "(no panel)");
-    throw new Error(`no kernel terminal: state ${state}; panel ${JSON.stringify(panel.slice(0, 600))}`, { cause: error });
+    const panel = await page
+      .locator('[aria-label="하단 도구 패널"]')
+      .innerText()
+      .catch(() => "(no panel)");
+    throw new Error(`no kernel terminal: state ${state}; panel ${JSON.stringify(panel.slice(0, 600))}`, {
+      cause: error
+    });
   }
 }
 
 /** Everything terminal tab `id` printed, collected from its shell on the page. */
 export async function followTerminal(page: Page, id = 1): Promise<void> {
-  await page.waitForFunction(() => window.__kernelJourney.kernel?.getState().status === "ready", undefined, { timeout: 60_000 });
+  await page.waitForFunction(() => window.__kernelJourney.kernel?.getState().status === "ready", undefined, {
+    timeout: 60_000
+  });
   await page.evaluate(async (tab) => {
     const kernel = window.__kernelJourney.kernel;
     if (kernel === undefined) throw new Error("no kernel");
@@ -407,7 +492,10 @@ export async function followTerminal(page: Page, id = 1): Promise<void> {
 }
 
 export async function screen(page: Page, id = 1): Promise<string> {
-  return page.evaluate((tab) => (window as unknown as { __screens?: Record<number, string> }).__screens?.[tab] ?? "", id);
+  return page.evaluate(
+    (tab) => (window as unknown as { __screens?: Record<number, string> }).__screens?.[tab] ?? "",
+    id
+  );
 }
 
 const PROMPT = /\$ $/u;
@@ -424,7 +512,9 @@ export async function until(page: Page, from: number, pattern: RegExp, timeout =
     if (Date.now() - started > timeout) {
       const saved = path.join(SCRATCH, "last-terminal.txt");
       fs.writeFileSync(saved, seen);
-      throw new Error(`${pattern} and a prompt never appeared; the terminal output is in ${saved}; it ends ${JSON.stringify(seen.slice(-600))}`);
+      throw new Error(
+        `${pattern} and a prompt never appeared; the terminal output is in ${saved}; it ends ${JSON.stringify(seen.slice(-600))}`
+      );
     }
     await page.waitForTimeout(25);
   }
@@ -444,28 +534,39 @@ export async function type(page: Page, command: string): Promise<number> {
 }
 
 /** Copies a host directory into the kernel at `mount`, as if a package manager had installed it there. */
-export async function seed(page: Page, dir: string, mount: string): Promise<{ readonly files: number; readonly ms: number }> {
-  return page.evaluate(async ({ dir: source, mount: target }) => {
-    const workbench = window.__kernelJourney.kernel?.workbench;
-    if (workbench === undefined) throw new Error("no workbench");
-    const body = new Uint8Array(await (await fetch(`/pack?dir=${encodeURIComponent(source)}&mount=${encodeURIComponent(target)}`)).arrayBuffer());
-    const started = performance.now();
-    const length = new DataView(body.buffer).getUint32(0, true);
-    const entries: { p: string; k: "d" | "f" | "l"; n?: number; t?: string; m?: number }[] = JSON.parse(new TextDecoder().decode(body.subarray(4, 4 + length)));
-    await workbench.makeDirectory(target);
-    let at = 4 + length;
-    let files = 0;
-    for (const entry of entries) {
-      if (entry.k === "d") await workbench.makeDirectory(entry.p);
-      else if (entry.k === "l") await workbench.symlink(entry.t ?? "", entry.p);
-      else {
-        await workbench.writeFile(entry.p, body.subarray(at, at + (entry.n ?? 0)), entry.m);
-        at += entry.n ?? 0;
-        files += 1;
+export async function seed(
+  page: Page,
+  dir: string,
+  mount: string
+): Promise<{ readonly files: number; readonly ms: number }> {
+  return page.evaluate(
+    async ({ dir: source, mount: target }) => {
+      const workbench = window.__kernelJourney.kernel?.workbench;
+      if (workbench === undefined) throw new Error("no workbench");
+      const body = new Uint8Array(
+        await (await fetch(`/pack?dir=${encodeURIComponent(source)}&mount=${encodeURIComponent(target)}`)).arrayBuffer()
+      );
+      const started = performance.now();
+      const length = new DataView(body.buffer).getUint32(0, true);
+      const entries: { p: string; k: "d" | "f" | "l"; n?: number; t?: string; m?: number }[] = JSON.parse(
+        new TextDecoder().decode(body.subarray(4, 4 + length))
+      );
+      await workbench.makeDirectory(target);
+      let at = 4 + length;
+      let files = 0;
+      for (const entry of entries) {
+        if (entry.k === "d") await workbench.makeDirectory(entry.p);
+        else if (entry.k === "l") await workbench.symlink(entry.t ?? "", entry.p);
+        else {
+          await workbench.writeFile(entry.p, body.subarray(at, at + (entry.n ?? 0)), entry.m);
+          at += entry.n ?? 0;
+          files += 1;
+        }
       }
-    }
-    return { files, ms: performance.now() - started };
-  }, { dir, mount });
+      return { files, ms: performance.now() - started };
+    },
+    { dir, mount }
+  );
 }
 
 /** The pane's iframe, once the pane shows a preview origin. */
@@ -495,15 +596,21 @@ export async function openInStudio(page: Page, file: string): Promise<void> {
   await ((await input.count()) > 0 ? input : page.locator(".monaco-editor textarea").first()).focus();
 }
 
-export async function workspaceText(page: Page, file: string, accept: (text: string) => boolean, timeout = 10_000): Promise<string> {
+export async function workspaceText(
+  page: Page,
+  file: string,
+  accept: (text: string) => boolean,
+  timeout = 10_000
+): Promise<string> {
   for (const started = Date.now(); ; await delay(50)) {
-    const text = (await page.evaluate((path) => {
-      try {
-        return window.__kernelJourney.adapter?.workspace.readText(path);
-      } catch {
-        return undefined;
-      }
-    }, file)) ?? "";
+    const text =
+      (await page.evaluate((path) => {
+        try {
+          return window.__kernelJourney.adapter?.workspace.readText(path);
+        } catch {
+          return undefined;
+        }
+      }, file)) ?? "";
     if (accept(text)) return text;
     if (Date.now() - started > timeout) throw new Error(`${file} in the workspace is ${JSON.stringify(text)}`);
   }
@@ -532,10 +639,16 @@ async function checkProject(page: Page): Promise<string[]> {
       if (model.getLanguageId() !== "typescript" && model.getLanguageId() !== "javascript") continue;
       const uri = model.uri.toString();
       const worker = await service(model.uri);
-      for (const diagnostic of [...await worker.getSyntacticDiagnostics(uri), ...await worker.getSemanticDiagnostics(uri)]) {
+      for (const diagnostic of [
+        ...(await worker.getSyntacticDiagnostics(uri)),
+        ...(await worker.getSemanticDiagnostics(uri))
+      ]) {
         if (ignored.includes(diagnostic.code)) continue;
-        const text = typeof diagnostic.messageText === "string" ? diagnostic.messageText : diagnostic.messageText.messageText;
-        problems.push(`${model.uri.path.split("/").slice(3).join("/")}:${model.getPositionAt(diagnostic.start ?? 0).lineNumber} ${text}`);
+        const text =
+          typeof diagnostic.messageText === "string" ? diagnostic.messageText : diagnostic.messageText.messageText;
+        problems.push(
+          `${model.uri.path.split("/").slice(3).join("/")}:${model.getPositionAt(diagnostic.start ?? 0).lineNumber} ${text}`
+        );
       }
     }
     return problems;

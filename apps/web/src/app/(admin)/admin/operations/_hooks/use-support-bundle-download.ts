@@ -42,7 +42,11 @@ export function useSupportBundleDownload(preview: AdminSupportBundlePreview) {
 }
 
 function isSupportBundle(value: unknown, format: string): value is { schemaVersion: 1; format: string } {
-  return typeof value === "object" && value !== null && !Array.isArray(value) &&
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
     (value as Record<string, unknown>).schemaVersion === 1 &&
-    (value as Record<string, unknown>).format === format;
+    (value as Record<string, unknown>).format === format
+  );
 }

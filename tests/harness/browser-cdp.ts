@@ -8,15 +8,20 @@ const chromePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/C
 
 function getJson(url) {
   return new Promise((resolve, reject) => {
-    http.get(url, (res) => {
-      let body = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => body += chunk);
-      res.on("end", () => {
-        try { resolve(JSON.parse(body)); }
-        catch (error) { reject(error); }
-      });
-    }).on("error", reject);
+    http
+      .get(url, (res) => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => (body += chunk));
+        res.on("end", () => {
+          try {
+            resolve(JSON.parse(body));
+          } catch (error) {
+            reject(error);
+          }
+        });
+      })
+      .on("error", reject);
   });
 }
 
@@ -25,10 +30,13 @@ function putJson(url) {
     const req = http.request(url, { method: "PUT" }, (res) => {
       let body = "";
       res.setEncoding("utf8");
-      res.on("data", (chunk) => body += chunk);
+      res.on("data", (chunk) => (body += chunk));
       res.on("end", () => {
-        try { resolve(JSON.parse(body)); }
-        catch (error) { reject(error); }
+        try {
+          resolve(JSON.parse(body));
+        } catch (error) {
+          reject(error);
+        }
       });
     });
     req.on("error", reject);
@@ -39,8 +47,11 @@ function putJson(url) {
 async function waitForVersion(port) {
   const deadline = Date.now() + 10000;
   while (Date.now() < deadline) {
-    try { return await getJson(`http://127.0.0.1:${port}/json/version`); }
-    catch { await new Promise((resolve) => setTimeout(resolve, 100)); }
+    try {
+      return await getJson(`http://127.0.0.1:${port}/json/version`);
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
   }
   throw new Error("Chrome remote debugging endpoint did not start");
 }
@@ -85,14 +96,18 @@ export async function withChromePage(callback) {
   if (!fs.existsSync(chromePath)) throw new Error(`Chrome not found at ${chromePath}`);
   const debugPort = 9500 + (process.pid % 1000);
   const userDataDir = path.join(os.tmpdir(), `nuriteo-harness-${process.pid}-${Date.now()}`);
-  const chrome = spawn(chromePath, [
-    "--headless=new",
-    `--remote-debugging-port=${debugPort}`,
-    `--user-data-dir=${userDataDir}`,
-    "--no-first-run",
-    "--disable-background-networking",
-    "about:blank"
-  ], { stdio: ["ignore", "ignore", "ignore"] });
+  const chrome = spawn(
+    chromePath,
+    [
+      "--headless=new",
+      `--remote-debugging-port=${debugPort}`,
+      `--user-data-dir=${userDataDir}`,
+      "--no-first-run",
+      "--disable-background-networking",
+      "about:blank"
+    ],
+    { stdio: ["ignore", "ignore", "ignore"] }
+  );
 
   try {
     await waitForVersion(debugPort);

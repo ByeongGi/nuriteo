@@ -3,7 +3,13 @@
 import type { EmailDelivery, EmailDeliveryCollection, EmailDeliveryState } from "@nuriteo/api-client";
 import Link from "next/link";
 
-import { ConsoleFeedback, RecordRow, Rows, StatusSummary, listPagination } from "#src/app/(admin)/admin/operations/_components/console-parts.tsx";
+import {
+  ConsoleFeedback,
+  RecordRow,
+  Rows,
+  StatusSummary,
+  listPagination
+} from "#src/app/(admin)/admin/operations/_components/console-parts.tsx";
 import { formatDateTime } from "#src/app/(admin)/admin/operations/_utils/format.ts";
 import { useEmailDeliveryConsole } from "#src/app/(admin)/admin/operations/email-deliveries/_hooks/use-email-delivery-console.ts";
 import type { EmailDeliveryAction } from "#src/app/(admin)/admin/operations/email-deliveries/_hooks/use-email-delivery-console.ts";
@@ -36,7 +42,10 @@ function lookup(table: object, key: string): string | undefined {
 export function EmailDeliveryConsole({ initial }: { readonly initial: EmailDeliveryCollection }) {
   const t = useMessages();
   const copy = t.admin.emailDeliveries;
-  const stateOptions = (Object.keys(STATE_TONES) as EmailDeliveryState[]).map((value) => ({ value, label: copy.states[value].label }));
+  const stateOptions = (Object.keys(STATE_TONES) as EmailDeliveryState[]).map((value) => ({
+    value,
+    label: copy.states[value].label
+  }));
   const {
     cancelConfirmation,
     collection,
@@ -69,7 +78,17 @@ export function EmailDeliveryConsole({ initial }: { readonly initial: EmailDeliv
       <Panel
         flush
         title={copy.history}
-        actions={<SelectField className="w-44" label={copy.stateLabel} labelHidden options={stateOptions} value={state} disabled={mutation.isPending} onValueChange={(next) => void selectState(next as EmailDeliveryState)} />}
+        actions={
+          <SelectField
+            className="w-44"
+            label={copy.stateLabel}
+            labelHidden
+            options={stateOptions}
+            value={state}
+            disabled={mutation.isPending}
+            onValueChange={(next) => void selectState(next as EmailDeliveryState)}
+          />
+        }
         footer={listPagination({
           busy: mutation.isPending,
           hasNext: pageIndex < pages.length - 1 || collection.nextCursor !== null,
@@ -80,27 +99,70 @@ export function EmailDeliveryConsole({ initial }: { readonly initial: EmailDeliv
           page: pageIndex + 1
         })}
       >
-        {collection.items.length === 0
-          ? <EmptyState title={formatMessage(copy.emptyTitle, { state: copy.states[state].label })}>{copy.states[state].empty}</EmptyState>
-          : <Rows>{collection.items.map((delivery) => <DeliveryRow delivery={delivery} disabled={mutation.isPending} key={delivery.id} onAction={requestConfirmation} />)}</Rows>}
+        {collection.items.length === 0 ? (
+          <EmptyState title={formatMessage(copy.emptyTitle, { state: copy.states[state].label })}>
+            {copy.states[state].empty}
+          </EmptyState>
+        ) : (
+          <Rows>
+            {collection.items.map((delivery) => (
+              <DeliveryRow
+                delivery={delivery}
+                disabled={mutation.isPending}
+                key={delivery.id}
+                onAction={requestConfirmation}
+              />
+            ))}
+          </Rows>
+        )}
       </Panel>
-      <DeliveryConfirmation busy={mutation.isPending} confirmation={confirmation} onCancel={cancelConfirmation} onConfirm={() => void confirm()} />
+      <DeliveryConfirmation
+        busy={mutation.isPending}
+        confirmation={confirmation}
+        onCancel={cancelConfirmation}
+        onConfirm={() => void confirm()}
+      />
     </Page>
   );
 }
 
-function DeliveryRow({ delivery, disabled, onAction }: {
+function DeliveryRow({
+  delivery,
+  disabled,
+  onAction
+}: {
   readonly delivery: EmailDelivery;
   readonly disabled: boolean;
   readonly onAction: (action: EmailDeliveryAction) => void;
 }) {
   const t = useMessages();
   const copy = t.admin.emailDeliveries;
-  const failure = delivery.errorClass === null ? undefined : lookup(copy.failures, delivery.errorClass) ?? copy.unknownFailure;
+  const failure =
+    delivery.errorClass === null ? undefined : (lookup(copy.failures, delivery.errorClass) ?? copy.unknownFailure);
   const cancelable = delivery.state === "pending" || delivery.state === "retry_wait";
   let action;
-  if (delivery.state === "dead_letter") action = <Button type="button" aria-label={formatMessage(copy.retryLabel, { email: delivery.recipientEmail })} disabled={disabled} onClick={() => onAction({ delivery, operation: "retry" })}>{copy.retry}</Button>;
-  if (cancelable) action = <Button type="button" aria-label={formatMessage(copy.cancelLabel, { email: delivery.recipientEmail })} disabled={disabled} onClick={() => onAction({ delivery, operation: "cancel" })}>{copy.cancel}</Button>;
+  if (delivery.state === "dead_letter")
+    action = (
+      <Button
+        type="button"
+        aria-label={formatMessage(copy.retryLabel, { email: delivery.recipientEmail })}
+        disabled={disabled}
+        onClick={() => onAction({ delivery, operation: "retry" })}
+      >
+        {copy.retry}
+      </Button>
+    );
+  if (cancelable)
+    action = (
+      <Button
+        type="button"
+        aria-label={formatMessage(copy.cancelLabel, { email: delivery.recipientEmail })}
+        disabled={disabled}
+        onClick={() => onAction({ delivery, operation: "cancel" })}
+      >
+        {copy.cancel}
+      </Button>
+    );
   return (
     <RecordRow
       actions={action}
@@ -113,15 +175,28 @@ function DeliveryRow({ delivery, disabled, onAction }: {
       ]}
     >
       <span className="grid min-w-0 flex-1 gap-0.5">
-        <span className="flex flex-wrap items-center gap-2 font-medium text-foreground [overflow-wrap:anywhere]">{delivery.recipientEmail}<Badge size="sm" tone={STATE_TONES[delivery.state]} variant="status">{copy.states[delivery.state].label}</Badge></span>
-        <span className="text-muted-foreground">{lookup(copy.templates, delivery.templateId) ?? copy.notification} · <time dateTime={delivery.updatedAt}>{formatDateTime(delivery.updatedAt, t)}</time></span>
+        <span className="flex flex-wrap items-center gap-2 font-medium text-foreground [overflow-wrap:anywhere]">
+          {delivery.recipientEmail}
+          <Badge size="sm" tone={STATE_TONES[delivery.state]} variant="status">
+            {copy.states[delivery.state].label}
+          </Badge>
+        </span>
+        <span className="text-muted-foreground">
+          {lookup(copy.templates, delivery.templateId) ?? copy.notification} ·{" "}
+          <time dateTime={delivery.updatedAt}>{formatDateTime(delivery.updatedAt, t)}</time>
+        </span>
         {failure ? <span className="text-danger">{failure}.</span> : null}
       </span>
     </RecordRow>
   );
 }
 
-function DeliveryConfirmation({ busy, confirmation, onCancel, onConfirm }: {
+function DeliveryConfirmation({
+  busy,
+  confirmation,
+  onCancel,
+  onConfirm
+}: {
   readonly busy: boolean;
   readonly confirmation: EmailDeliveryAction | undefined;
   readonly onCancel: () => void;

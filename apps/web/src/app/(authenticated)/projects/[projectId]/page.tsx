@@ -18,7 +18,5 @@ export default async function LegacyProjectPage({ params, searchParams }: Props)
   const workspaceId = typeof query.workspace === "string" ? query.workspace : undefined;
   if (workspaceId === undefined || workspaceId.length === 0) redirect("/workspaces");
 
-  redirect(
-    `/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/studio`
-  );
+  redirect(`/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/studio`);
 }

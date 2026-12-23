@@ -26,18 +26,51 @@ const DNS_ESETSRVPENDING = -1000;
 
 /** ares_strerror, indexed by ARES_* code. */
 const ARES_MESSAGES = [
-  "Successful completion", "DNS server returned answer with no data", "DNS server claims query was misformatted",
-  "DNS server returned general failure", "Domain name not found", "DNS server does not implement requested operation",
-  "DNS server refused query", "Misformatted DNS query", "Misformatted domain name", "Unsupported address family",
-  "Misformatted DNS reply", "Could not contact DNS servers", "Timeout while contacting DNS servers", "End of file",
-  "Error reading file", "Out of memory", "Channel is being destroyed", "Misformatted string", "Illegal flags specified",
-  "Given hostname is not numeric", "Illegal hints flags specified", "c-ares library initialization not yet performed",
-  "Error loading iphlpapi.dll", "Could not find GetNetworkParams function", "DNS query cancelled",
-  "Invalid service name or number", "No DNS servers were configured"
+  "Successful completion",
+  "DNS server returned answer with no data",
+  "DNS server claims query was misformatted",
+  "DNS server returned general failure",
+  "Domain name not found",
+  "DNS server does not implement requested operation",
+  "DNS server refused query",
+  "Misformatted DNS query",
+  "Misformatted domain name",
+  "Unsupported address family",
+  "Misformatted DNS reply",
+  "Could not contact DNS servers",
+  "Timeout while contacting DNS servers",
+  "End of file",
+  "Error reading file",
+  "Out of memory",
+  "Channel is being destroyed",
+  "Misformatted string",
+  "Illegal flags specified",
+  "Given hostname is not numeric",
+  "Illegal hints flags specified",
+  "c-ares library initialization not yet performed",
+  "Error loading iphlpapi.dll",
+  "Could not find GetNetworkParams function",
+  "DNS query cancelled",
+  "Invalid service name or number",
+  "No DNS servers were configured"
 ];
 
 /** The ChannelWrap query methods (QUERY_TYPES in src/cares_wrap.h); getHostByAddr is separate. */
-const QUERIES = ["queryAny", "queryA", "queryAaaa", "queryCaa", "queryCname", "queryMx", "queryNaptr", "queryNs", "queryPtr", "querySrv", "querySoa", "queryTlsa", "queryTxt"] as const;
+const QUERIES = [
+  "queryAny",
+  "queryA",
+  "queryAaaa",
+  "queryCaa",
+  "queryCname",
+  "queryMx",
+  "queryNaptr",
+  "queryNs",
+  "queryPtr",
+  "querySrv",
+  "querySoa",
+  "queryTlsa",
+  "queryTxt"
+] as const;
 
 /**
  * The code a query reports: ECONNREFUSED is c-ares's answer when no server can be reached.
@@ -69,7 +102,10 @@ function syntheticAddresses(name: string): { readonly v4: Address; readonly v6: 
   const high = fnv1a(name, 0x1b873593);
   const v4 = `198.${18 + ((low >>> 16) & 1)}.${(low >>> 8) & 0xff}.${low & 0xff}`;
   const words = [high >>> 16, high & 0xffff, low >>> 16, low & 0xffff].map((word) => word.toString(16));
-  return { v4: { text: v4, family: 4 }, v6: { text: ntop6(pton6(`${SYNTHETIC_V6_PREFIX}:${words.join(":")}`) ?? new Uint8Array(16)), family: 6 } };
+  return {
+    v4: { text: v4, family: 4 },
+    v6: { text: ntop6(pton6(`${SYNTHETIC_V6_PREFIX}:${words.join(":")}`) ?? new Uint8Array(16)), family: 6 }
+  };
 }
 type HostLine = { readonly address: Address; readonly names: readonly string[] };
 type Lookup = { readonly status: 0; readonly addresses: readonly Address[] } | { readonly status: number };
@@ -112,7 +148,7 @@ function pton6(text: string): Uint8Array | undefined {
 function ntop6(bytes: Uint8Array): string {
   const words = Array.from({ length: 8 }, (_value, at) => ((bytes[at * 2] ?? 0) << 8) | (bytes[at * 2 + 1] ?? 0));
   let best = { at: -1, length: 0 };
-  for (let at = 0; at < 8; ) {
+  for (let at = 0; at < 8;) {
     let end = at;
     while (end < 8 && words[end] === 0) end += 1;
     if (end - at > best.length) best = { at, length: end - at };
@@ -139,9 +175,18 @@ function parseIP(text: string): Address | undefined {
 function inetAton(text: string): string | undefined {
   const parts = text.split(".");
   if (parts.length > 4) return undefined;
-  const values = parts.map((part) => (/^0x[0-9a-f]+$/i.test(part) ? Number.parseInt(part.slice(2), 16) : /^0[0-7]*$/.test(part) ? Number.parseInt(part, 8) : /^[1-9]\d*$/.test(part) ? Number(part) : Number.NaN));
+  const values = parts.map((part) =>
+    /^0x[0-9a-f]+$/i.test(part)
+      ? Number.parseInt(part.slice(2), 16)
+      : /^0[0-7]*$/.test(part)
+        ? Number.parseInt(part, 8)
+        : /^[1-9]\d*$/.test(part)
+          ? Number(part)
+          : Number.NaN
+  );
   const last = values.pop();
-  if (last === undefined || Number.isNaN(last) || values.some((value) => Number.isNaN(value) || value > 255)) return undefined;
+  if (last === undefined || Number.isNaN(last) || values.some((value) => Number.isNaN(value) || value > 255))
+    return undefined;
   if (last >= 2 ** (8 * (4 - values.length))) return undefined;
   let word = last;
   values.forEach((value, at) => (word += value * 2 ** (8 * (3 - at))));
@@ -241,17 +286,23 @@ export function caresBinding(rt: Runtime, network: NetworkMode = "offline"): Bin
     const v4 = inetAton(hostname);
     if (v4 !== undefined) {
       if (family !== 6) return { status: 0, addresses: [{ text: v4, family: 4 }] };
-      return hints & AI.V4MAPPED ? { status: 0, addresses: [mapped({ text: v4, family: 4 })] } : { status: uv("EAI_ADDRFAMILY") };
+      return hints & AI.V4MAPPED
+        ? { status: 0, addresses: [mapped({ text: v4, family: 4 })] }
+        : { status: uv("EAI_ADDRFAMILY") };
     }
     const v6 = pton6(hostname);
     if (v6 !== undefined) {
       const zone = hostname.includes("%") ? hostname.slice(hostname.indexOf("%")) : "";
-      return family === 4 ? { status: uv("EAI_ADDRFAMILY") } : { status: 0, addresses: [{ text: ntop6(v6) + zone, family: 6 }] };
+      return family === 4
+        ? { status: uv("EAI_ADDRFAMILY") }
+        : { status: 0, addresses: [{ text: ntop6(v6) + zone, family: 6 }] };
     }
     const found = fromHosts(hostname, family, hints);
     if (found.length > 0) return { status: 0, addresses: found };
     if (!sendableName(hostname)) return { status: uv("EAI_NONAME") };
-    return network === "bridge" && hostname.includes(".") ? bridged(hostname.replace(/\.$/, "").toLowerCase(), family, hints) : { status: uv("EAI_AGAIN") };
+    return network === "bridge" && hostname.includes(".")
+      ? bridged(hostname.replace(/\.$/, "").toLowerCase(), family, hints)
+      : { status: uv("EAI_AGAIN") };
   }
 
   class GetAddrInfoReqWrap extends AsyncWrap {
@@ -297,7 +348,8 @@ export function caresBinding(rt: Runtime, network: NetworkMode = "offline"): Bin
         return family;
       };
       const family = familyOf(first);
-      if (second !== undefined && familyOf(second) === family) throw codedError(TypeError, "ERR_INVALID_ARG_VALUE", `Cannot specify two IPv${family} addresses.`);
+      if (second !== undefined && familyOf(second) === family)
+        throw codedError(TypeError, "ERR_INVALID_ARG_VALUE", `Cannot specify two IPv${family} addresses.`);
     }
 
     cancel(): void {
@@ -310,17 +362,23 @@ export function caresBinding(rt: Runtime, network: NetworkMode = "offline"): Bin
       const entries: { ips: string[]; names: string[] }[] = [];
       for (const line of hosts()) {
         const lower = new Set(line.names.map((name) => name.toLowerCase()));
-        const entry = entries.find((e) => e.names.some((name) => lower.has(name.toLowerCase()))) ?? entries.find((e) => e.ips.includes(line.address.text));
+        const entry =
+          entries.find((e) => e.names.some((name) => lower.has(name.toLowerCase()))) ??
+          entries.find((e) => e.ips.includes(line.address.text));
         if (entry === undefined) {
           entries.push({ ips: [line.address.text], names: [...line.names] });
           continue;
         }
         if (!entry.ips.includes(line.address.text)) entry.ips.push(line.address.text);
-        for (const name of line.names) if (!entry.names.some((known) => known.toLowerCase() === name.toLowerCase())) entry.names.push(name);
+        for (const name of line.names)
+          if (!entry.names.some((known) => known.toLowerCase() === name.toLowerCase())) entry.names.push(name);
       }
       const entry = ip === undefined ? undefined : entries.find((e) => e.ips.includes(ip.text));
       const name = ip === undefined ? undefined : synthesized.get(ip.text);
-      this.#start(request, entry !== undefined ? [0, entry.names.slice(1)] : name !== undefined ? [0, [name]] : ["ENOTFOUND"]);
+      this.#start(
+        request,
+        entry !== undefined ? [0, entry.names.slice(1)] : name !== undefined ? [0, [name]] : ["ENOTFOUND"]
+      );
       return 0;
     }
 
@@ -373,7 +431,10 @@ export function caresBinding(rt: Runtime, network: NetworkMode = "offline"): Bin
     ChannelWrap,
     getaddrinfo(request: object, hostname: string, family: number, hints: number, order: number): number {
       const result = resolve(toAscii(hostname), family, hints);
-      complete(request, "addresses" in result ? [0, ordered(result.addresses, order).map((a) => a.text)] : [result.status, null]);
+      complete(
+        request,
+        "addresses" in result ? [0, ordered(result.addresses, order).map((a) => a.text)] : [result.status, null]
+      );
       return 0;
     },
     /** getnameinfo with NI_NAMEREQD: the first hosts line holding the address, else the resolver's EAI_AGAIN. The kernel has no /etc/services, so the service stays numeric. */
@@ -392,6 +453,7 @@ export function caresBinding(rt: Runtime, network: NetworkMode = "offline"): Bin
       if (fastBuffer === undefined) throw new Error("internal/buffer has no FastBuffer");
       return new fastBuffer(bytes.buffer, 0, bytes.byteLength);
     },
-    strerror: (code: number): string => (code === DNS_ESETSRVPENDING ? "There are pending queries." : (ARES_MESSAGES[code] ?? "unknown"))
+    strerror: (code: number): string =>
+      code === DNS_ESETSRVPENDING ? "There are pending queries." : (ARES_MESSAGES[code] ?? "unknown")
   };
 }

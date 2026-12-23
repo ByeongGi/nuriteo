@@ -58,7 +58,8 @@ function retSizedTails(table: Table): string[] {
     let prefix = 0;
     for (const { arg } of outputs.slice(0, -1)) {
       const struct = arg.struct === undefined ? undefined : table.structs[arg.struct];
-      if (arg.dir !== "out" || arg.type !== "struct" || struct === undefined) throw new Error(`${call.name}: ${arg.name} precedes a ret-sized output without a fixed size`);
+      if (arg.dir !== "out" || arg.type !== "struct" || struct === undefined)
+        throw new Error(`${call.name}: ${arg.name} precedes a ret-sized output without a fixed size`);
       prefix += struct.size;
     }
     const unit = last.arg.type === "bytes" ? 1 : table.structs[last.arg.struct ?? ""]?.size;

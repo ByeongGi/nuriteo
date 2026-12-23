@@ -172,11 +172,11 @@ async function downloadBundle(
   }
   const declaredLength = parseDecimalHeader(response.headers.get("content-length"));
   if (
-    declaredLength !== descriptor.physicalBytes
-    || response.headers.get("etag") !== descriptor.etag
-    || !isMediaType(response.headers.get("content-type"), "application/octet-stream")
-    || response.headers.get("x-content-type-options")?.toLowerCase() !== "nosniff"
-    || !hasNoStore(response.headers.get("cache-control"))
+    declaredLength !== descriptor.physicalBytes ||
+    response.headers.get("etag") !== descriptor.etag ||
+    !isMediaType(response.headers.get("content-type"), "application/octet-stream") ||
+    response.headers.get("x-content-type-options")?.toLowerCase() !== "nosniff" ||
+    !hasNoStore(response.headers.get("cache-control"))
   ) {
     cancel(response.body);
     throw failure("RESUME_INTEGRITY_FAILED", "Saved Project content did not pass integrity checks.");
@@ -198,35 +198,48 @@ async function downloadBundle(
 }
 
 function parseDescriptor(value: unknown, identity: ProjectContentIdentity): ProjectContentDescriptor {
-  const record = exactRecord(value, [
-    "bundleId", "checksum", "checksumAlgorithm", "downloadUrl", "etag", "fileCount", "format",
-    "logicalBytes", "physicalBytes", "projectId", "projectVersion"
-  ], "RESUME_DESCRIPTOR_INVALID");
+  const record = exactRecord(
+    value,
+    [
+      "bundleId",
+      "checksum",
+      "checksumAlgorithm",
+      "downloadUrl",
+      "etag",
+      "fileCount",
+      "format",
+      "logicalBytes",
+      "physicalBytes",
+      "projectId",
+      "projectVersion"
+    ],
+    "RESUME_DESCRIPTOR_INVALID"
+  );
   const descriptor = record as unknown as ProjectContentDescriptor;
   const etag = typeof descriptor.etag === "string" ? descriptor.etag.match(CONTENT_ETAG) : null;
   if (
-    descriptor.projectId !== identity.projectId
-    || typeof descriptor.bundleId !== "string"
-    || !UUID_V7.test(descriptor.bundleId)
-    || descriptor.checksumAlgorithm !== "sha-256"
-    || typeof descriptor.checksum !== "string"
-    || !BASE64URL_SHA256.test(descriptor.checksum)
-    || etag === null
-    || etag[2] !== descriptor.checksum
-    || !isPositiveSafeInteger(descriptor.projectVersion)
-    || etag[1] !== String(descriptor.projectVersion)
-    || !isPositiveSafeInteger(descriptor.physicalBytes)
-    || !isNonNegativeSafeInteger(descriptor.logicalBytes)
-    || !isNonNegativeSafeInteger(descriptor.fileCount)
-    || descriptor.format !== "project-bundle-v1"
-    || descriptor.downloadUrl !== `${contentPath(identity)}/${descriptor.bundleId}`
+    descriptor.projectId !== identity.projectId ||
+    typeof descriptor.bundleId !== "string" ||
+    !UUID_V7.test(descriptor.bundleId) ||
+    descriptor.checksumAlgorithm !== "sha-256" ||
+    typeof descriptor.checksum !== "string" ||
+    !BASE64URL_SHA256.test(descriptor.checksum) ||
+    etag === null ||
+    etag[2] !== descriptor.checksum ||
+    !isPositiveSafeInteger(descriptor.projectVersion) ||
+    etag[1] !== String(descriptor.projectVersion) ||
+    !isPositiveSafeInteger(descriptor.physicalBytes) ||
+    !isNonNegativeSafeInteger(descriptor.logicalBytes) ||
+    !isNonNegativeSafeInteger(descriptor.fileCount) ||
+    descriptor.format !== "project-bundle-v1" ||
+    descriptor.downloadUrl !== `${contentPath(identity)}/${descriptor.bundleId}`
   ) {
     throw failure("RESUME_DESCRIPTOR_INVALID", "Saved Project metadata is malformed.");
   }
   if (
-    descriptor.physicalBytes > MAX_RESUME_PHYSICAL_BYTES
-    || descriptor.logicalBytes > MAX_RESUME_LOGICAL_BYTES
-    || descriptor.fileCount > MAX_RESUME_FILES
+    descriptor.physicalBytes > MAX_RESUME_PHYSICAL_BYTES ||
+    descriptor.logicalBytes > MAX_RESUME_LOGICAL_BYTES ||
+    descriptor.fileCount > MAX_RESUME_FILES
   ) {
     throw failure("RESUME_LIMIT_EXCEEDED", "Saved Project content exceeds this browser workspace limit.");
   }
@@ -241,12 +254,13 @@ function parseProjectBundleV1(
   const reader = new TarReader(bytes);
   const manifestEntry = reader.readEntry();
   if (
-    manifestEntry === null
-    || manifestEntry.name !== "manifest.json"
-    || manifestEntry.type !== "0"
-    || manifestEntry.mode !== 0o644
-    || manifestEntry.bytes.byteLength > PROJECT_BUNDLE_MAX_MANIFEST_BYTES
-  ) integrityFailure();
+    manifestEntry === null ||
+    manifestEntry.name !== "manifest.json" ||
+    manifestEntry.type !== "0" ||
+    manifestEntry.mode !== 0o644 ||
+    manifestEntry.bytes.byteLength > PROJECT_BUNDLE_MAX_MANIFEST_BYTES
+  )
+    integrityFailure();
   const manifest = parseManifest(manifestEntry.bytes, descriptor, identity);
   const files: ResumedProjectFile[] = [];
   for (const [index, manifestFile] of manifest.files.entries()) {
@@ -255,17 +269,18 @@ function parseProjectBundleV1(
     const entry = reader.readEntry();
     const expectedArchivePath = `files/${manifestFile.path}`;
     if (
-      pax === null
-      || pax.name !== `PaxHeaders/${sequence}`
-      || pax.type !== "x"
-      || pax.mode !== 0o644
-      || decodePaxPath(pax.bytes) !== expectedArchivePath
-      || entry === null
-      || entry.name !== `files/${sequence}`
-      || entry.type !== "0"
-      || entry.mode !== Number.parseInt(manifestFile.mode, 8)
-      || entry.bytes.byteLength !== manifestFile.sizeBytes
-    ) integrityFailure();
+      pax === null ||
+      pax.name !== `PaxHeaders/${sequence}` ||
+      pax.type !== "x" ||
+      pax.mode !== 0o644 ||
+      decodePaxPath(pax.bytes) !== expectedArchivePath ||
+      entry === null ||
+      entry.name !== `files/${sequence}` ||
+      entry.type !== "0" ||
+      entry.mode !== Number.parseInt(manifestFile.mode, 8) ||
+      entry.bytes.byteLength !== manifestFile.sizeBytes
+    )
+      integrityFailure();
     const digest = new IncrementalSha256();
     try {
       digest.update(entry.bytes);
@@ -274,14 +289,20 @@ function parseProjectBundleV1(
       digest.dispose();
     }
     if (manifestFile.kind === "text") {
-      try { decoder.decode(entry.bytes); } catch { integrityFailure(); }
+      try {
+        decoder.decode(entry.bytes);
+      } catch {
+        integrityFailure();
+      }
     }
-    files.push(Object.freeze({
-      path: manifestFile.path,
-      kind: manifestFile.kind,
-      executable: manifestFile.mode === "0755",
-      bytes: Uint8Array.from(entry.bytes)
-    }));
+    files.push(
+      Object.freeze({
+        path: manifestFile.path,
+        kind: manifestFile.kind,
+        executable: manifestFile.mode === "0755",
+        bytes: Uint8Array.from(entry.bytes)
+      })
+    );
   }
   reader.finish();
   return Object.freeze(files);
@@ -295,7 +316,9 @@ interface ManifestFile {
   readonly sha256: string;
 }
 
-interface ParsedManifest { readonly files: readonly ManifestFile[] }
+interface ParsedManifest {
+  readonly files: readonly ManifestFile[];
+}
 
 function parseManifest(
   bytes: Uint8Array,
@@ -311,34 +334,40 @@ function parseManifest(
     if (error instanceof ProjectContentError) throw error;
     integrityFailure();
   }
-  const record = exactRecord(value, ["fileCount", "files", "format", "logicalBytes", "project", "schemaVersion"], "RESUME_INTEGRITY_FAILED");
+  const record = exactRecord(
+    value,
+    ["fileCount", "files", "format", "logicalBytes", "project", "schemaVersion"],
+    "RESUME_INTEGRITY_FAILED"
+  );
   const project = exactRecord(record.project, ["id", "storageScopeId"], "RESUME_INTEGRITY_FAILED");
   if (
-    record.format !== "project-bundle-v1"
-    || record.schemaVersion !== 1
-    || record.fileCount !== descriptor.fileCount
-    || record.logicalBytes !== descriptor.logicalBytes
-    || project.id !== identity.projectId
-    || project.storageScopeId !== identity.storageScopeId
-    || !Array.isArray(record.files)
-    || record.files.length !== descriptor.fileCount
-  ) integrityFailure();
+    record.format !== "project-bundle-v1" ||
+    record.schemaVersion !== 1 ||
+    record.fileCount !== descriptor.fileCount ||
+    record.logicalBytes !== descriptor.logicalBytes ||
+    project.id !== identity.projectId ||
+    project.storageScopeId !== identity.storageScopeId ||
+    !Array.isArray(record.files) ||
+    record.files.length !== descriptor.fileCount
+  )
+    integrityFailure();
   const files: ManifestFile[] = [];
   let logicalBytes = 0;
   let previousPath: string | undefined;
   for (const input of record.files) {
     const file = exactRecord(input, ["kind", "mode", "path", "sha256", "sizeBytes"], "RESUME_INTEGRITY_FAILED");
     if (
-      typeof file.path !== "string"
-      || !isSafeResumePath(file.path)
-      || (file.kind !== "text" && file.kind !== "binary")
-      || (file.mode !== "0644" && file.mode !== "0755")
-      || !isNonNegativeSafeInteger(file.sizeBytes)
-      || file.sizeBytes > MAX_RESUME_FILE_BYTES
-      || typeof file.sha256 !== "string"
-      || !/^[0-9a-f]{64}$/u.test(file.sha256)
-      || (previousPath !== undefined && compareUtf8(previousPath, file.path) >= 0)
-    ) integrityFailure();
+      typeof file.path !== "string" ||
+      !isSafeResumePath(file.path) ||
+      (file.kind !== "text" && file.kind !== "binary") ||
+      (file.mode !== "0644" && file.mode !== "0755") ||
+      !isNonNegativeSafeInteger(file.sizeBytes) ||
+      file.sizeBytes > MAX_RESUME_FILE_BYTES ||
+      typeof file.sha256 !== "string" ||
+      !/^[0-9a-f]{64}$/u.test(file.sha256) ||
+      (previousPath !== undefined && compareUtf8(previousPath, file.path) >= 0)
+    )
+      integrityFailure();
     logicalBytes = checkedAdd(logicalBytes, file.sizeBytes);
     previousPath = file.path;
     files.push(file as unknown as ManifestFile);
@@ -351,13 +380,20 @@ function isSafeResumePath(path: string): boolean {
   return isProjectPathWithinLimits(path);
 }
 
-interface TarEntry { readonly bytes: Uint8Array; readonly mode: number; readonly name: string; readonly type: "0" | "x" }
+interface TarEntry {
+  readonly bytes: Uint8Array;
+  readonly mode: number;
+  readonly name: string;
+  readonly type: "0" | "x";
+}
 
 class TarReader {
   readonly #bytes: Uint8Array;
   #offset = 0;
 
-  constructor(bytes: Uint8Array) { this.#bytes = bytes; }
+  constructor(bytes: Uint8Array) {
+    this.#bytes = bytes;
+  }
 
   readEntry(): TarEntry | null {
     if (this.#offset + TAR_BLOCK_BYTES > this.#bytes.byteLength) integrityFailure();
@@ -382,9 +418,10 @@ class TarReader {
 
   finish(): void {
     if (
-      this.#bytes.byteLength - this.#offset !== TAR_BLOCK_BYTES * 2
-      || !this.#bytes.subarray(this.#offset).every((byte) => byte === 0)
-    ) integrityFailure();
+      this.#bytes.byteLength - this.#offset !== TAR_BLOCK_BYTES * 2 ||
+      !this.#bytes.subarray(this.#offset).every((byte) => byte === 0)
+    )
+      integrityFailure();
   }
 }
 
@@ -401,7 +438,9 @@ async function readBounded(
   const preallocated = options.preallocate === true ? new Uint8Array(maximum) : undefined;
   const chunks: Uint8Array[] = [];
   let length = 0;
-  const abort = () => { void reader.cancel(); };
+  const abort = () => {
+    void reader.cancel();
+  };
   signal?.addEventListener("abort", abort, { once: true });
   try {
     while (true) {
@@ -435,7 +474,12 @@ async function readBounded(
 }
 
 function exactRecord(value: unknown, keys: readonly string[], code: ProjectContentErrorCode): Record<string, unknown> {
-  if (value === null || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) {
+  if (
+    value === null ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    Object.getPrototypeOf(value) !== Object.prototype
+  ) {
     throw failure(code, "Saved Project content did not pass integrity checks.");
   }
   const actual = Object.keys(value).sort();
@@ -448,11 +492,12 @@ function exactRecord(value: unknown, keys: readonly string[], code: ProjectConte
 
 function validateIdentity(identity: ProjectContentIdentity): void {
   if (
-    (identity.ownerType !== "organization" && identity.ownerType !== "user")
-    || !UUID_V7.test(identity.ownerId)
-    || !UUID_V7.test(identity.projectId)
-    || !UUID_V7.test(identity.storageScopeId)
-  ) throw failure("RESUME_DESCRIPTOR_INVALID", "Project identity is malformed.");
+    (identity.ownerType !== "organization" && identity.ownerType !== "user") ||
+    !UUID_V7.test(identity.ownerId) ||
+    !UUID_V7.test(identity.projectId) ||
+    !UUID_V7.test(identity.storageScopeId)
+  )
+    throw failure("RESUME_DESCRIPTOR_INVALID", "Project identity is malformed.");
 }
 
 function contentPath(identity: ProjectContentIdentity): string {
@@ -485,7 +530,9 @@ function staleDescriptor(): ProjectContentError {
 }
 
 function isStaleDescriptor(error: unknown): boolean {
-  return error instanceof ProjectContentError && error.message === "The saved Project changed while it was being resumed.";
+  return (
+    error instanceof ProjectContentError && error.message === "The saved Project changed while it was being resumed."
+  );
 }
 
 function integrityFailure(): never {
@@ -500,14 +547,22 @@ function assertNotAborted(signal: AbortSignal | undefined): void {
   if (signal?.aborted) throw failure("RESUME_ABORTED", "Saved Project resume was cancelled.");
 }
 
-function cancel(stream: ReadableStream<Uint8Array> | null): void { void stream?.cancel().catch(() => undefined); }
+function cancel(stream: ReadableStream<Uint8Array> | null): void {
+  void stream?.cancel().catch(() => undefined);
+}
 
 function isMediaType(value: string | null, expected: string): boolean {
   return value !== null && !value.includes(",") && value.split(";", 1)[0]?.trim().toLowerCase() === expected;
 }
 
 function hasNoStore(value: string | null): boolean {
-  return value !== null && value.toLowerCase().split(",").some((directive) => directive.trim() === "no-store");
+  return (
+    value !== null &&
+    value
+      .toLowerCase()
+      .split(",")
+      .some((directive) => directive.trim() === "no-store")
+  );
 }
 
 function parseDecimalHeader(value: string | null): number | undefined {
@@ -532,7 +587,11 @@ function checkedAdd(left: number, right: number): number {
 
 function readString(bytes: Uint8Array): string {
   const end = bytes.indexOf(0);
-  try { return decoder.decode(end === -1 ? bytes : bytes.subarray(0, end)); } catch { integrityFailure(); }
+  try {
+    return decoder.decode(end === -1 ? bytes : bytes.subarray(0, end));
+  } catch {
+    integrityFailure();
+  }
 }
 
 function readOctal(bytes: Uint8Array): number {
@@ -579,7 +638,11 @@ function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
 
 function decodePaxPath(bytes: Uint8Array): string {
   let record: string;
-  try { record = decoder.decode(bytes); } catch { integrityFailure(); }
+  try {
+    record = decoder.decode(bytes);
+  } catch {
+    integrityFailure();
+  }
   const separator = record.indexOf(" ");
   if (separator < 1 || !/^[1-9]\d*$/u.test(record.slice(0, separator))) integrityFailure();
   if (Number(record.slice(0, separator)) !== bytes.byteLength) integrityFailure();

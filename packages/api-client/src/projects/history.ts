@@ -1,11 +1,6 @@
 import { mutationOptions } from "../browser-mutation.ts";
 import type { BrowserMutationOptions } from "../browser-mutation.ts";
-import {
-  type ApiResult,
-  type DomainRequestOptions,
-  invalidResponse,
-  validatedResult
-} from "../domain.ts";
+import { type ApiResult, type DomainRequestOptions, invalidResponse, validatedResult } from "../domain.ts";
 import { ApiConfigurationError } from "../errors.ts";
 import type { ProjectOwner } from "./projects.ts";
 import type { ApiClient, ApiResponse } from "../types.ts";
@@ -141,12 +136,7 @@ export async function createProjectVersion(
   );
   if (response.status !== 200 && response.status !== 201) throw invalidResponse(response);
   const result = parseResponse(response, (value) =>
-    parseProjectVersionCreate(
-      value,
-      context.projectId,
-      name,
-      projectVersionFromEtag(projectEtag)
-    )
+    parseProjectVersionCreate(value, context.projectId, name, projectVersionFromEtag(projectEtag))
   );
   if ((response.status === 200) !== result.data.idempotentRetry) throw invalidResponse(response);
   return { ...result, replayed: response.status === 200 };
@@ -162,9 +152,7 @@ export async function listProjectVersions(
   const query = new URLSearchParams({ pageSize: String(pageSize) });
   if (input.cursor !== undefined) query.set("cursor", validateCursor(input.cursor));
   const response = await client.get<unknown>(`${context.path}/versions?${query.toString()}`, options);
-  return validatedResult(response, (value) =>
-    parseProjectVersionCollection(value, context.projectId, pageSize)
-  );
+  return validatedResult(response, (value) => parseProjectVersionCollection(value, context.projectId, pageSize));
 }
 
 export async function listRecoveryCheckpoints(
@@ -236,10 +224,7 @@ function parseProjectVersionCreate(
 ): ProjectVersionCreate {
   const record = readExactRecord(value, ["idempotentRetry", "version"]);
   const version = parseProjectVersion(record.version, projectId);
-  if (
-    version.name !== expectedName ||
-    BigInt(version.sourceProjectVersion) !== expectedSourceProjectVersion
-  ) {
+  if (version.name !== expectedName || BigInt(version.sourceProjectVersion) !== expectedSourceProjectVersion) {
     throw new TypeError("mismatched Project Version create response");
   }
   return {
@@ -248,24 +233,28 @@ function parseProjectVersionCreate(
   };
 }
 
-function parseProjectVersionCollection(
-  value: unknown,
-  projectId: string,
-  pageSize: number
-): ProjectVersionCollection {
+function parseProjectVersionCollection(value: unknown, projectId: string, pageSize: number): ProjectVersionCollection {
   const record = readExactRecord(value, ["items", "nextCursor"]);
   return {
-    items: readBoundedArray(record, "items", pageSize).map((item) =>
-      parseProjectVersion(item, projectId)
-    ),
+    items: readBoundedArray(record, "items", pageSize).map((item) => parseProjectVersion(item, projectId)),
     nextCursor: readNullableCursor(record, "nextCursor")
   };
 }
 
 function parseProjectVersion(value: unknown, projectId: string): ProjectVersion {
   const record = readExactRecord(value, [
-    "bundleId", "createdAt", "createdByUserId", "fileCount", "format", "id",
-    "logicalBytes", "name", "physicalBytes", "projectId", "sha256", "sourceProjectVersion"
+    "bundleId",
+    "createdAt",
+    "createdByUserId",
+    "fileCount",
+    "format",
+    "id",
+    "logicalBytes",
+    "name",
+    "physicalBytes",
+    "projectId",
+    "sha256",
+    "sourceProjectVersion"
   ]);
   const parsed: ProjectVersion = {
     id: readUuidV7(record, "id"),
@@ -300,8 +289,17 @@ function parseRecoveryCollection(value: unknown, projectId: string): RecoveryChe
 
 function parseRecoveryCheckpoint(value: unknown, projectId: string): RecoveryCheckpoint {
   const record = readExactRecord(value, [
-    "bundleId", "createdAt", "createdByUserId", "fileCount", "format", "id",
-    "logicalBytes", "physicalBytes", "position", "projectId", "sha256"
+    "bundleId",
+    "createdAt",
+    "createdByUserId",
+    "fileCount",
+    "format",
+    "id",
+    "logicalBytes",
+    "physicalBytes",
+    "position",
+    "projectId",
+    "sha256"
   ]);
   const parsed: RecoveryCheckpoint = {
     id: readUuidV7(record, "id"),
@@ -322,8 +320,13 @@ function parseRecoveryCheckpoint(value: unknown, projectId: string): RecoveryChe
 
 function parsePromotion(value: unknown): ProjectHistoryPromotion {
   const record = readExactRecord(value, [
-    "bundleId", "changed", "idempotentRetry", "operationId", "projectVersion",
-    "referenceId", "referenceKind"
+    "bundleId",
+    "changed",
+    "idempotentRetry",
+    "operationId",
+    "projectVersion",
+    "referenceId",
+    "referenceKind"
   ]);
   return {
     operationId: readUuidV7(record, "operationId"),
@@ -360,7 +363,8 @@ function historyContext(input: ProjectHistoryInput): { readonly path: `/${string
 
 function validateOwner(owner: ProjectOwner): ProjectOwner {
   if (
-    typeof owner !== "object" || owner === null ||
+    typeof owner !== "object" ||
+    owner === null ||
     (owner.ownerType !== "user" && owner.ownerType !== "organization")
   ) {
     throw new ApiConfigurationError("The Project owner is invalid.");
@@ -410,8 +414,14 @@ function validateVersionName(value: string): string {
 }
 
 function validVersionName(value: unknown): value is string {
-  return typeof value === "string" && value === value.normalize("NFC") && value === value.trim() &&
-    [...value].length >= 1 && [...value].length <= 200 && !/\p{Cc}/u.test(value);
+  return (
+    typeof value === "string" &&
+    value === value.normalize("NFC") &&
+    value === value.trim() &&
+    [...value].length >= 1 &&
+    [...value].length <= 200 &&
+    !/\p{Cc}/u.test(value)
+  );
 }
 
 function validateReferenceKind(value: HistoricalReferenceKind): HistoricalReferenceKind {
@@ -431,8 +441,10 @@ function validatePageSize(value: number | undefined): number {
 
 function validateCursor(value: string): string {
   if (
-    typeof value !== "string" || value.length === 0 ||
-    textEncoder.encode(value).byteLength > MAX_CURSOR_BYTES || /[\u0000-\u0020\u007f]/u.test(value)
+    typeof value !== "string" ||
+    value.length === 0 ||
+    textEncoder.encode(value).byteLength > MAX_CURSOR_BYTES ||
+    /[\u0000-\u0020\u007f]/u.test(value)
   ) {
     throw new ApiConfigurationError("The Project Version cursor is invalid.");
   }
@@ -454,11 +466,7 @@ function readFormat(record: Record<string, unknown>): "project-bundle-v1" {
   return readEnum(record, "format", ["project-bundle-v1"] as const);
 }
 
-function readNonNegativeInteger(
-  record: Record<string, unknown>,
-  key: string,
-  maximum: number
-): number {
+function readNonNegativeInteger(record: Record<string, unknown>, key: string, maximum: number): number {
   const value = record[key];
   if (!Number.isSafeInteger(value) || (value as number) < 0 || (value as number) > maximum) {
     throw new TypeError("invalid integer");

@@ -28,14 +28,19 @@ function PageTabs({ items, label }: Readonly<{ items: readonly PageTab[]; label:
     const navigation = navigationRef.current;
     const current = navigation?.querySelector<HTMLElement>("[aria-current=page]");
     if (!navigation || !current) return;
-    navigation.scrollLeft = current.offsetLeft - navigation.offsetLeft - (navigation.clientWidth - current.offsetWidth) / 2;
+    navigation.scrollLeft =
+      current.offsetLeft - navigation.offsetLeft - (navigation.clientWidth - current.offsetWidth) / 2;
   }, [pathname]);
 
   return (
     <nav ref={navigationRef} aria-label={label} data-slot="page-tabs" className={styles.root()}>
       {items.map((item) => {
         const current = pathname === item.href || (item.exact !== true && pathname.startsWith(`${item.href}/`));
-        return <Link aria-current={current ? "page" : undefined} className={styles.link()} href={item.href} key={item.href}>{item.label}</Link>;
+        return (
+          <Link aria-current={current ? "page" : undefined} className={styles.link()} href={item.href} key={item.href}>
+            {item.label}
+          </Link>
+        );
       })}
     </nav>
   );

@@ -6,10 +6,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export async function DELETE(
-  request: Request,
-  { params }: { params: Promise<{ invitationId: string }> }
-) {
+export async function DELETE(request: Request, { params }: { params: Promise<{ invitationId: string }> }) {
   const { invitationId } = await params;
   const safeInvitationId = uuidPathSegment(invitationId);
   if (safeInvitationId === undefined) return invalidCollaborationRoute(request);

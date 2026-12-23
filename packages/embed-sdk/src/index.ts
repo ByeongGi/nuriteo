@@ -34,12 +34,20 @@ export interface OpenOptions extends EmbedUrlOptions {
  * Replaces the element (or the element with that id) with an iframe showing the source, waits for
  * the embedded Studio to answer, and returns a handle to drive it.
  */
-export function embedProject(elementOrId: HTMLElement | string, source: ProjectSource, options: EmbedOptions): Promise<NuriteoVM> {
+export function embedProject(
+  elementOrId: HTMLElement | string,
+  source: ProjectSource,
+  options: EmbedOptions
+): Promise<NuriteoVM> {
   return embedUrlInto(elementOrId, embedUrl(options.origin, source, options), options);
 }
 
 /** Embeds a public GitHub repository through the instance's GitHub import route. */
-export function embedGithubProject(elementOrId: HTMLElement | string, repository: string, options: EmbedOptions): Promise<NuriteoVM> {
+export function embedGithubProject(
+  elementOrId: HTMLElement | string,
+  repository: string,
+  options: EmbedOptions
+): Promise<NuriteoVM> {
   return embedUrlInto(elementOrId, githubUrl(options.origin, repository, options, true), options);
 }
 

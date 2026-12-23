@@ -124,15 +124,17 @@ function actionsForDiagnostic(diagnostic: RuntimeDiagnostic): RuntimeRecoveryAct
 
 function isUnsupportedDiagnostic(diagnostic: RuntimeDiagnostic): boolean {
   const text = `${diagnostic.code} ${diagnostic.message} ${diagnostic.remediation || ""}`.toLowerCase();
-  return text.includes("unsupported")
-    || text.includes("native addon")
-    || text.includes("docker")
-    || text.includes("sync-require-of-async-esm")
-    || text.includes("async-binding-namespace-not-ready")
-    || text.includes("err_require_async_module")
-    || text.includes("class extends value undefined")
-    || text.includes("tcp db")
-    || text.includes("tcp database");
+  return (
+    text.includes("unsupported") ||
+    text.includes("native addon") ||
+    text.includes("docker") ||
+    text.includes("sync-require-of-async-esm") ||
+    text.includes("async-binding-namespace-not-ready") ||
+    text.includes("err_require_async_module") ||
+    text.includes("class extends value undefined") ||
+    text.includes("tcp db") ||
+    text.includes("tcp database")
+  );
 }
 
 function primaryMessageFor(diagnostics: readonly RuntimeDiagnostic[], hasUnsupported: boolean): string {

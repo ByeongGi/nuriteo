@@ -1,4 +1,3 @@
-
 import { constantsBuiltin } from "../builtins/constants.ts";
 import { EventEmitter } from "../builtins/events.ts";
 import { normalize } from "../builtins/path.ts";
@@ -7,7 +6,6 @@ import { Readable, Writable } from "../builtins/stream.ts";
 import type { WorkspaceModuleReader } from "../modules/index.ts";
 import type { RuntimeFsBinding, RuntimeFsData } from "../types.ts";
 import type { CliEvaluationFsWriteResult } from "./cli-evaluator.ts";
-
 
 export function bindCliFsStream<T extends Record<string, unknown>>(target: T, stream: Readable | Writable): T {
   Object.assign(target, stream);
@@ -145,10 +143,15 @@ export interface CliFileHandleFs {
   fchmodSync(fd: number, mode: number): void;
   fchownSync(fd: number, uid: number, gid: number): void;
   fsyncSync(fd: number): void;
-  readSync(fd: number, buffer?: Uint8Array, offset?: number, length?: number, position?: number | null): Uint8Array | number;
+  readSync(
+    fd: number,
+    buffer?: Uint8Array,
+    offset?: number,
+    length?: number,
+    position?: number | null
+  ): Uint8Array | number;
   writeSync(fd: number, data: RuntimeFsData): number;
 }
-
 
 export interface CliRmOptions {
   force?: boolean;
@@ -193,11 +196,13 @@ export interface CliFsDebugBinding {
 }
 
 export function getCliFsWatchSummary(fs: RuntimeFsBinding): CliEvaluationFsWriteResult {
-  return (fs as RuntimeFsBinding & CliFsDebugBinding).__debugWatchSummary?.() ?? {
-    statWatcherCount: 0,
-    watcherCount: 0,
-    watchedPaths: []
-  };
+  return (
+    (fs as RuntimeFsBinding & CliFsDebugBinding).__debugWatchSummary?.() ?? {
+      statWatcherCount: 0,
+      watcherCount: 0,
+      watchedPaths: []
+    }
+  );
 }
 
 export interface CliWatchOptions {
@@ -229,7 +234,6 @@ export type CliFsStatWatcher = EventEmitter & {
   ref(): CliFsStatWatcher;
   unref(): CliFsStatWatcher;
 };
-
 
 export function createCliFsWatcher(path: string, listener?: CliWatchListener): CliFsWatcher {
   const watcher = new EventEmitter() as CliFsWatcher;
@@ -384,10 +388,11 @@ export function openMode(flags: string | number): CliOpenMode {
   if (typeof flags === "number") {
     return {
       truncate: (flags & constantsBuiltin.O_TRUNC) === constantsBuiltin.O_TRUNC,
-      writable: (flags & constantsBuiltin.O_WRONLY) === constantsBuiltin.O_WRONLY
-        || (flags & constantsBuiltin.O_RDWR) === constantsBuiltin.O_RDWR
-        || (flags & constantsBuiltin.O_CREAT) === constantsBuiltin.O_CREAT
-        || (flags & constantsBuiltin.O_APPEND) === constantsBuiltin.O_APPEND
+      writable:
+        (flags & constantsBuiltin.O_WRONLY) === constantsBuiltin.O_WRONLY ||
+        (flags & constantsBuiltin.O_RDWR) === constantsBuiltin.O_RDWR ||
+        (flags & constantsBuiltin.O_CREAT) === constantsBuiltin.O_CREAT ||
+        (flags & constantsBuiltin.O_APPEND) === constantsBuiltin.O_APPEND
     };
   }
   return {
@@ -396,7 +401,12 @@ export function openMode(flags: string | number): CliOpenMode {
   };
 }
 
-export function initialOpenBytes(reader: WorkspaceModuleReader, path: string, mode: CliOpenMode, encoder: TextEncoder): Uint8Array {
+export function initialOpenBytes(
+  reader: WorkspaceModuleReader,
+  path: string,
+  mode: CliOpenMode,
+  encoder: TextEncoder
+): Uint8Array {
   if (mode.truncate) return new Uint8Array();
   try {
     return readWorkspaceBytes(reader, path, encoder);

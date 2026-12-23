@@ -12,5 +12,9 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function AcceptOrganizationInvitationPage() {
   const t = await getMessages();
-  return <Suspense fallback={<WorkspacePageLoading cardCount={1} label={t.accountPages.invitation.loading} />}><AcceptInvitation /></Suspense>;
+  return (
+    <Suspense fallback={<WorkspacePageLoading cardCount={1} label={t.accountPages.invitation.loading} />}>
+      <AcceptInvitation />
+    </Suspense>
+  );
 }

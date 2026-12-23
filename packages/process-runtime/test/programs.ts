@@ -9,7 +9,6 @@ export { BIN };
 
 const { at: AT, open: O, signal: SIG, termios: T } = SYSCALL_FLAGS;
 
-
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -20,7 +19,8 @@ export function writeAll(sys: Sys, fd: number, data: string | Uint8Array): void 
 
 export function readAll(sys: Sys, fd: number): string {
   let text = "";
-  for (let chunk = sys.read(fd, 65_536); chunk.byteLength > 0; chunk = sys.read(fd, 65_536)) text += decoder.decode(chunk, { stream: true });
+  for (let chunk = sys.read(fd, 65_536); chunk.byteLength > 0; chunk = sys.read(fd, 65_536))
+    text += decoder.decode(chunk, { stream: true });
   return text + decoder.decode();
 }
 
@@ -117,7 +117,10 @@ const tree: Program = ({ sys, argv, image }) => {
   }
   const [read, write] = sys.pipe2(O.O_CLOEXEC);
   const children = Array.from({ length: fanout }, () =>
-    sys.nuriteo_spawn(AT.AT_FDCWD, image.path, { argv: ["tree", String(depth - 1), String(fanout)], actions: [{ kind: "dup2", from: write, to: 1 }] })
+    sys.nuriteo_spawn(AT.AT_FDCWD, image.path, {
+      argv: ["tree", String(depth - 1), String(fanout)],
+      actions: [{ kind: "dup2", from: write, to: 1 }]
+    })
   );
   sys.close(write);
   const counts = readAll(sys, read).trim().split("\n").map(Number);
@@ -139,7 +142,11 @@ const clock: Program = ({ sys }) => {
   const entered = performance.timeOrigin + performance.now();
   sys.getppid();
   const answered = performance.timeOrigin + performance.now();
-  writeAll(sys, 1, `${JSON.stringify({ begun: Number(Reflect.get(globalThis, "begunAt") ?? 0), loaded: Number(Reflect.get(globalThis, "loadedAt") ?? 0), entered, answered })}\n`);
+  writeAll(
+    sys,
+    1,
+    `${JSON.stringify({ begun: Number(Reflect.get(globalThis, "begunAt") ?? 0), loaded: Number(Reflect.get(globalThis, "loadedAt") ?? 0), entered, answered })}\n`
+  );
   return 0;
 };
 
@@ -208,5 +215,25 @@ const tty: Program = ({ sys, argv, signals }: ProgramContext) => {
 
 /** Built-ins by the path the kernel resolves them to. */
 export const PROGRAMS: ReadonlyMap<string, Program> = systemPrograms(
-  new Map(Object.entries({ echo, cat, yes, sleep, args, fail, vanish, block, survive, interrupted, tree, orphan, clock, quit, residue, shared, tty }).map(([name, program]) => [`${BIN}/${name}`, program]))
+  new Map(
+    Object.entries({
+      echo,
+      cat,
+      yes,
+      sleep,
+      args,
+      fail,
+      vanish,
+      block,
+      survive,
+      interrupted,
+      tree,
+      orphan,
+      clock,
+      quit,
+      residue,
+      shared,
+      tty
+    }).map(([name, program]) => [`${BIN}/${name}`, program])
+  )
 );

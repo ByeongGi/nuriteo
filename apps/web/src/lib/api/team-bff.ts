@@ -35,10 +35,7 @@ export function invalidTeamRoute(request: Request): Response {
   return invalidCollaborationRoute(request, "/api/v1/organizations/teams");
 }
 
-export function teamCollectionPath(
-  request: Request,
-  organizationId: string
-): `/api/v1/${string}` | undefined {
+export function teamCollectionPath(request: Request, organizationId: string): `/api/v1/${string}` | undefined {
   const organization = uuidPathSegment(organizationId);
   if (organization === undefined) return undefined;
   const path = `/api/v1/organizations/${organization}/teams` as const;
@@ -94,15 +91,10 @@ export function teamLocation(organizationId: string): (value: string) => boolean
 
 function teamCollectionPathWithoutQuery(organizationId: string): `/api/v1/${string}` | undefined {
   const organization = uuidPathSegment(organizationId);
-  return organization === undefined
-    ? undefined
-    : `/api/v1/organizations/${organization}/teams`;
+  return organization === undefined ? undefined : `/api/v1/organizations/${organization}/teams`;
 }
 
-function teamPathWithoutQuery(
-  organizationId: string,
-  teamId: string
-): `/api/v1/${string}` | undefined {
+function teamPathWithoutQuery(organizationId: string, teamId: string): `/api/v1/${string}` | undefined {
   const collection = teamCollectionPathWithoutQuery(organizationId);
   const team = uuidPathSegment(teamId);
   return collection === undefined || team === undefined ? undefined : `${collection}/${team}`;
@@ -125,7 +117,9 @@ function listPath(request: Request, path: `/api/v1/${string}`): `/api/v1/${strin
   const cursor = source.get("cursor");
   if (
     cursor !== null &&
-    (cursor.length === 0 || new TextEncoder().encode(cursor).byteLength > MAX_CURSOR_BYTES || /[\u0000-\u0020\u007f]/u.test(cursor))
+    (cursor.length === 0 ||
+      new TextEncoder().encode(cursor).byteLength > MAX_CURSOR_BYTES ||
+      /[\u0000-\u0020\u007f]/u.test(cursor))
   ) {
     return undefined;
   }

@@ -71,9 +71,11 @@ function fixedFinder(patterns: readonly string[], icase: boolean, frame: Frame):
         continue;
       }
       let at = hay.indexOf(needle, from);
-      while (frame === "word" && at !== -1 && (isWord(hay, at - 1) || isWord(hay, at + needle.length))) at = at + 1 > hay.length ? -1 : hay.indexOf(needle, at + 1);
+      while (frame === "word" && at !== -1 && (isWord(hay, at - 1) || isWord(hay, at + needle.length)))
+        at = at + 1 > hay.length ? -1 : hay.indexOf(needle, at + 1);
       if (at === -1) continue;
-      if (best === undefined || at < best.start || (at === best.start && at + needle.length > best.end)) best = { start: at, end: at + needle.length };
+      if (best === undefined || at < best.start || (at === best.start && at + needle.length > best.end))
+        best = { start: at, end: at + needle.length };
     }
     return best;
   };
@@ -96,7 +98,11 @@ function regexFinder(run: Run, patterns: readonly string[], extended: boolean, i
 const NEVER: Finder = { test: () => false, find: () => undefined };
 
 /** Per-file line state: the before-context ring, the after-context countdown, the last line printed. */
-type Context = { readonly before: { line: string; number: number; offset: number }[]; afterLeft: number; lastPrinted: number };
+type Context = {
+  readonly before: { line: string; number: number; offset: number }[];
+  afterLeft: number;
+  lastPrinted: number;
+};
 
 /** Prints and counts one file's selected lines; the number selected. */
 class Searcher {
@@ -113,7 +119,8 @@ class Searcher {
   prefix(name: string, sep: string, number: number, offset: number): string {
     const { config } = this;
     let text = "";
-    if (config.withFilename) text += paint(config, SGR.file, name) + (config.nullAfterName ? "\0" : paint(config, SGR.sep, sep));
+    if (config.withFilename)
+      text += paint(config, SGR.file, name) + (config.nullAfterName ? "\0" : paint(config, SGR.sep, sep));
     if (config.number) text += paint(config, SGR.line, String(number)) + paint(config, SGR.sep, sep);
     if (config.byteOffset) text += paint(config, SGR.line, String(offset)) + paint(config, SGR.sep, sep);
     return text;
@@ -123,7 +130,7 @@ class Searcher {
     const { config } = this;
     let text = "";
     let from = 0;
-    for (let at = 0; at <= line.length; ) {
+    for (let at = 0; at <= line.length;) {
       const found = config.finder.find(line, at);
       if (found === undefined) break;
       if (found.end === found.start) {
@@ -143,19 +150,25 @@ class Searcher {
     this.printedAny = true;
     context.lastPrinted = number;
     const highlight = config.color && selected !== config.invert;
-    run.out.bin(this.prefix(name, selected ? ":" : "-", number, offset) + (highlight ? this.highlighted(line) : line) + config.eol);
+    run.out.bin(
+      this.prefix(name, selected ? ":" : "-", number, offset) + (highlight ? this.highlighted(line) : line) + config.eol
+    );
   }
 
   only(name: string, line: string, number: number, offset: number): void {
     const { config, run } = this;
-    for (let at = 0; at <= line.length; ) {
+    for (let at = 0; at <= line.length;) {
       const found = config.finder.find(line, at);
       if (found === undefined) return;
       if (found.end === found.start) {
         at = found.end + 1;
         continue;
       }
-      run.out.bin(this.prefix(name, ":", number, offset + found.start) + paint(config, SGR.match, line.slice(found.start, found.end)) + config.eol);
+      run.out.bin(
+        this.prefix(name, ":", number, offset + found.start) +
+          paint(config, SGR.match, line.slice(found.start, found.end)) +
+          config.eol
+      );
       at = found.end;
     }
   }
@@ -253,7 +266,8 @@ function contextLength(run: Run, value: string | undefined): number {
 export default utility({
   name: "grep",
   usage: "[OPTION]... PATTERNS [FILE]...",
-  summary: "Search for PATTERNS in each FILE. Lines and patterns are bytes in the C locale: '.' and brackets match single bytes, -i folds ASCII letters only.",
+  summary:
+    "Search for PATTERNS in each FILE. Lines and patterns are bytes in the C locale: '.' and brackets match single bytes, -i folds ASCII letters only.",
   usageStatus: 2,
   usageHint: "Usage: grep [OPTION]... PATTERNS [FILE]...\nTry 'grep --help' for more information.\n",
   digits: "C",
@@ -276,34 +290,94 @@ export default utility({
     { key: "n", short: "n", long: "line-number", help: "print line number with output lines" },
     { key: "H", short: "H", long: "with-filename", help: "print file name with output lines" },
     { key: "h", short: "h", long: "no-filename", help: "suppress the file name prefix on output" },
-    { key: "label", long: "label", arg: "required", value: "LABEL", help: "use LABEL as the standard input file name prefix" },
+    {
+      key: "label",
+      long: "label",
+      arg: "required",
+      value: "LABEL",
+      help: "use LABEL as the standard input file name prefix"
+    },
     { key: "o", short: "o", long: "only-matching", help: "show only nonempty parts of lines that match" },
     { key: "q", short: "q", long: "quiet", help: "suppress all normal output" },
     { key: "q", long: "silent", help: "same as --quiet" },
-    { key: "binary-files", long: "binary-files", arg: "required", value: "TYPE", help: "assume that binary files are TYPE; TYPE is 'binary', 'text', or 'without-match'" },
+    {
+      key: "binary-files",
+      long: "binary-files",
+      arg: "required",
+      value: "TYPE",
+      help: "assume that binary files are TYPE; TYPE is 'binary', 'text', or 'without-match'"
+    },
     { key: "a", short: "a", long: "text", help: "equivalent to --binary-files=text" },
     { key: "I", short: "I", help: "equivalent to --binary-files=without-match" },
-    { key: "d", short: "d", long: "directories", arg: "required", value: "ACTION", help: "how to handle directories; ACTION is 'read', 'recurse', or 'skip'" },
+    {
+      key: "d",
+      short: "d",
+      long: "directories",
+      arg: "required",
+      value: "ACTION",
+      help: "how to handle directories; ACTION is 'read', 'recurse', or 'skip'"
+    },
     { key: "r", short: "r", long: "recursive", help: "like --directories=recurse" },
     { key: "R", short: "R", long: "dereference-recursive", help: "likewise, but follow all symlinks" },
-    { key: "include", long: "include", arg: "required", value: "GLOB", help: "search only files that match GLOB (a file pattern)" },
+    {
+      key: "include",
+      long: "include",
+      arg: "required",
+      value: "GLOB",
+      help: "search only files that match GLOB (a file pattern)"
+    },
     { key: "exclude", long: "exclude", arg: "required", value: "GLOB", help: "skip files that match GLOB" },
-    { key: "exclude-dir", long: "exclude-dir", arg: "required", value: "GLOB", help: "skip directories that match GLOB" },
+    {
+      key: "exclude-dir",
+      long: "exclude-dir",
+      arg: "required",
+      value: "GLOB",
+      help: "skip directories that match GLOB"
+    },
     { key: "L", short: "L", long: "files-without-match", help: "print only names of FILEs with no selected lines" },
     { key: "l", short: "l", long: "files-with-matches", help: "print only names of FILEs with selected lines" },
     { key: "c", short: "c", long: "count", help: "print only a count of selected lines per FILE" },
     { key: "Z", short: "Z", long: "null", help: "print 0 byte after FILE name" },
-    { key: "B", short: "B", long: "before-context", arg: "required", value: "NUM", help: "print NUM lines of leading context" },
-    { key: "A", short: "A", long: "after-context", arg: "required", value: "NUM", help: "print NUM lines of trailing context" },
-    { key: "C", short: "C", long: "context", arg: "required", value: "NUM", help: "print NUM lines of output context; -NUM is the same" },
-    { key: "color", long: "color", arg: "optional", value: "WHEN", help: "use markers to highlight the matching strings; WHEN is 'always', 'never', or 'auto'" },
+    {
+      key: "B",
+      short: "B",
+      long: "before-context",
+      arg: "required",
+      value: "NUM",
+      help: "print NUM lines of leading context"
+    },
+    {
+      key: "A",
+      short: "A",
+      long: "after-context",
+      arg: "required",
+      value: "NUM",
+      help: "print NUM lines of trailing context"
+    },
+    {
+      key: "C",
+      short: "C",
+      long: "context",
+      arg: "required",
+      value: "NUM",
+      help: "print NUM lines of output context; -NUM is the same"
+    },
+    {
+      key: "color",
+      long: "color",
+      arg: "optional",
+      value: "WHEN",
+      help: "use markers to highlight the matching strings; WHEN is 'always', 'never', or 'auto'"
+    },
     { key: "color", long: "colour", arg: "optional", value: "WHEN", help: "same as --color" },
     { key: "U", short: "U", long: "binary", help: "(ignored)" },
     { key: "line-buffered", long: "line-buffered", help: "flush output on every line" }
   ],
   main(run) {
     const { options } = run;
-    const syntaxes = new Set(options.given.filter(([key]) => key === "E" || key === "F" || key === "G").map(([key]) => key));
+    const syntaxes = new Set(
+      options.given.filter(([key]) => key === "E" || key === "F" || key === "G").map(([key]) => key)
+    );
     if (syntaxes.size > 1) run.fail("conflicting matchers specified", 2);
     const syntax = [...syntaxes][0] ?? "G";
     const operands = [...run.operands];
@@ -331,22 +405,50 @@ export default utility({
     }
     const icase = options.last("i", "no-i") === "i";
     const frame: Frame = options.has("x") ? "line" : options.has("w") ? "word" : "none";
-    const finder = patterns.length === 0 ? NEVER : syntax === "F" ? fixedFinder(patterns, icase, frame) : regexFinder(run, patterns, syntax === "E", icase, frame);
+    const finder =
+      patterns.length === 0
+        ? NEVER
+        : syntax === "F"
+          ? fixedFinder(patterns, icase, frame)
+          : regexFinder(run, patterns, syntax === "E", icase, frame);
 
     const directoriesValue = options.value("d") ?? "read";
-    if (!["read", "skip", "recurse"].includes(directoriesValue)) run.fail(`invalid argument '${directoriesValue}' for '--directories'`, 2);
+    if (!["read", "skip", "recurse"].includes(directoriesValue))
+      run.fail(`invalid argument '${directoriesValue}' for '--directories'`, 2);
     const recursive = options.has("r") || options.has("R") || directoriesValue === "recurse";
     const binaryValue = options.last("a", "I", "binary-files");
-    const binaryType = binaryValue === "a" ? "text" : binaryValue === "I" ? "without-match" : (options.value("binary-files") ?? "binary");
-    if (binaryType !== "binary" && binaryType !== "text" && binaryType !== "without-match") return run.fail("unknown binary-files type", 2);
+    const binaryType =
+      binaryValue === "a"
+        ? "text"
+        : binaryValue === "I"
+          ? "without-match"
+          : (options.value("binary-files") ?? "binary");
+    if (binaryType !== "binary" && binaryType !== "text" && binaryType !== "without-match")
+      return run.fail("unknown binary-files type", 2);
     const colorWhen = options.value("color") ?? (options.has("color") ? "auto" : "never");
-    const color = colorWhen === "always" || colorWhen === "yes" || colorWhen === "force" || ((colorWhen === "auto" || colorWhen === "tty" || colorWhen === "if-tty") && run.isatty(1) && run.env["TERM"] !== "dumb");
+    const color =
+      colorWhen === "always" ||
+      colorWhen === "yes" ||
+      colorWhen === "force" ||
+      ((colorWhen === "auto" || colorWhen === "tty" || colorWhen === "if-tty") &&
+        run.isatty(1) &&
+        run.env["TERM"] !== "dumb");
     const maxValue = options.value("m");
     if (maxValue !== undefined && !/^-?\d+$/.test(maxValue)) run.fail("invalid max count", 2);
     const max = maxValue === undefined || Number(maxValue) < 0 ? Infinity : Number(maxValue);
     const both = contextLength(run, options.value("C"));
     const modeKey = options.last("c", "l", "L");
-    const mode: Mode = options.has("q") ? "quiet" : modeKey === "l" ? "with" : modeKey === "L" ? "without" : modeKey === "c" ? "count" : options.has("o") ? "only" : "lines";
+    const mode: Mode = options.has("q")
+      ? "quiet"
+      : modeKey === "l"
+        ? "with"
+        : modeKey === "L"
+          ? "without"
+          : modeKey === "c"
+            ? "count"
+            : options.has("o")
+              ? "only"
+              : "lines";
 
     const files = operands.length === 0 ? [recursive ? "." : "-"] : operands;
     const implicitDot = operands.length === 0 && recursive;
@@ -357,7 +459,9 @@ export default utility({
         return false;
       }
     };
-    const withFilename = options.last("H", "h") === "H" || (!options.has("h") && (files.length > 1 || (recursive && (implicitDot || isDirectory(files[0] as string)))));
+    const withFilename =
+      options.last("H", "h") === "H" ||
+      (!options.has("h") && (files.length > 1 || (recursive && (implicitDot || isDirectory(files[0] as string)))));
     const config: Config = {
       finder,
       invert: options.has("v"),
@@ -392,7 +496,8 @@ export default utility({
     };
     const baseName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
     const wanted = (name: string) =>
-      (config.include.length === 0 || config.include.some((glob) => fnmatch(glob, name))) && !config.exclude.some((glob) => fnmatch(glob, name));
+      (config.include.length === 0 || config.include.some((glob) => fnmatch(glob, name))) &&
+      !config.exclude.some((glob) => fnmatch(glob, name));
 
     const searchFile = (path: string, display: string) => {
       let fd: number;
@@ -409,9 +514,12 @@ export default utility({
         }
         const count = searcher.search(fd, display);
         if (count > 0) anySelected = true;
-        const name = (text: string) => run.out.bin(`${paint(config, SGR.file, text)}${config.nullAfterName ? "\0" : "\n"}`);
+        const name = (text: string) =>
+          run.out.bin(`${paint(config, SGR.file, text)}${config.nullAfterName ? "\0" : "\n"}`);
         if (config.mode === "count") {
-          run.out.bin(`${config.withFilename ? paint(config, SGR.file, display) + (config.nullAfterName ? "\0" : paint(config, SGR.sep, ":")) : ""}${Math.max(count, 0)}\n`);
+          run.out.bin(
+            `${config.withFilename ? paint(config, SGR.file, display) + (config.nullAfterName ? "\0" : paint(config, SGR.sep, ":")) : ""}${Math.max(count, 0)}\n`
+          );
         } else if (config.mode === "with" && count > 0) name(display);
         else if (config.mode === "without" && count <= 0) {
           name(display);
@@ -436,8 +544,17 @@ export default utility({
         let type = entry.type;
         if (type === DT.UNKNOWN || (type === DT.LNK && config.follow)) {
           try {
-            const mode = run.sys.newfstatat(AT.AT_FDCWD, childPath, config.follow ? 0 : AT.AT_SYMLINK_NOFOLLOW).st_mode & MODE.S_IFMT;
-            type = mode === MODE.S_IFDIR ? DT.DIR : mode === MODE.S_IFREG ? DT.REG : mode === MODE.S_IFLNK ? DT.LNK : DT.UNKNOWN;
+            const mode =
+              run.sys.newfstatat(AT.AT_FDCWD, childPath, config.follow ? 0 : AT.AT_SYMLINK_NOFOLLOW).st_mode &
+              MODE.S_IFMT;
+            type =
+              mode === MODE.S_IFDIR
+                ? DT.DIR
+                : mode === MODE.S_IFREG
+                  ? DT.REG
+                  : mode === MODE.S_IFLNK
+                    ? DT.LNK
+                    : DT.UNKNOWN;
           } catch (error) {
             report(childDisplay, error);
             continue;
@@ -456,7 +573,8 @@ export default utility({
       }
       if (config.directories !== "read" && isDirectory(file)) {
         if (config.directories === "skip") continue;
-        if (!config.excludeDir.some((glob) => fnmatch(glob, baseName(file.replace(/\/+$/, "")))) || implicitDot) walk(file, implicitDot ? "" : file);
+        if (!config.excludeDir.some((glob) => fnmatch(glob, baseName(file.replace(/\/+$/, "")))) || implicitDot)
+          walk(file, implicitDot ? "" : file);
         continue;
       }
       if ((config.include.length > 0 || config.exclude.length > 0) && !wanted(baseName(file))) continue;

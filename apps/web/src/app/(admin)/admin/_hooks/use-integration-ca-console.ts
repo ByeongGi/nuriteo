@@ -13,7 +13,11 @@ import type { IntegrationCaBundle, IntegrationCaCollection, IntegrationCaType } 
 import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import type { Messages } from "#src/i18n/messages/index.ts";
 
-export function useIntegrationCaConsole(initialCollection: IntegrationCaCollection | undefined, type: IntegrationCaType, integrationId: string) {
+export function useIntegrationCaConsole(
+  initialCollection: IntegrationCaCollection | undefined,
+  type: IntegrationCaType,
+  integrationId: string
+) {
   const t = useMessages();
   const caCopy = t.admin.integrations.ca.hook;
   const [items, setItems] = useState<readonly IntegrationCaBundle[] | undefined>(initialCollection?.items);
@@ -50,7 +54,7 @@ export function useIntegrationCaConsole(initialCollection: IntegrationCaCollecti
     try {
       const result = await stageIntegrationCa(createBrowserApiClient(), type, integrationId, version, pem, {
         csrfToken: readCsrfCredential(),
-        idempotencyKey: crypto.randomUUID(),
+        idempotencyKey: crypto.randomUUID()
       });
       setItems((current) => [result.data, ...(current ?? []).filter((item) => item.state !== "candidate")]);
       setVersion(result.data.version);
@@ -68,7 +72,7 @@ export function useIntegrationCaConsole(initialCollection: IntegrationCaCollecti
     try {
       await activateIntegrationCa(createBrowserApiClient(), type, integrationId, candidate.id, candidate.version, {
         csrfToken: readCsrfCredential(),
-        idempotencyKey: crypto.randomUUID(),
+        idempotencyKey: crypto.randomUUID()
       });
       await load();
       setMessage({ error: false, text: caCopy.activated });

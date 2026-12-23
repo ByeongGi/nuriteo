@@ -44,7 +44,12 @@ const DIRENT_TYPE: ReadonlyMap<number, number> = new Map([
 type FsRequest = { oncomplete?: (...args: unknown[]) => unknown; readonly bigint?: boolean };
 type Request = FsRequest | symbol | undefined;
 
-type FsFailure = { readonly errno: number; readonly syscall: string; readonly path?: Path | undefined; readonly dest?: Path | undefined };
+type FsFailure = {
+  readonly errno: number;
+  readonly syscall: string;
+  readonly path?: Path | undefined;
+  readonly dest?: Path | undefined;
+};
 
 class FsError extends Error {
   readonly failure: FsFailure;
@@ -75,12 +80,14 @@ function uvExceptionOf(rt: Runtime): (failure: FsFailure) => Error {
     const errors = Object(requireBuiltin(rt, "internal/errors"));
     const UVException: unknown = Reflect.get(errors, "UVException");
     if (!isCallable(UVException)) return new Error(`${failure.syscall} failed: errno ${failure.errno}`);
-    const made: unknown = Reflect.construct(UVException, [{
-      errno: -failure.errno,
-      syscall: failure.syscall,
-      path: failure.path === undefined ? undefined : pathText(failure.path),
-      dest: failure.dest === undefined ? undefined : pathText(failure.dest)
-    }]);
+    const made: unknown = Reflect.construct(UVException, [
+      {
+        errno: -failure.errno,
+        syscall: failure.syscall,
+        path: failure.path === undefined ? undefined : pathText(failure.path),
+        dest: failure.dest === undefined ? undefined : pathText(failure.dest)
+      }
+    ]);
     return made instanceof Error ? made : new Error(String(made));
   };
 }
@@ -171,7 +178,8 @@ function readEntries(sys: Runtime["kernel"]["sys"], fd: number): { name: string;
   return entries;
 }
 
-const promisesSymbol = (rt: Runtime): symbol => rt.perIsolateSymbols["fs_use_promises_symbol"] ?? Symbol("fs_use_promises_symbol");
+const promisesSymbol = (rt: Runtime): symbol =>
+  rt.perIsolateSymbols["fs_use_promises_symbol"] ?? Symbol("fs_use_promises_symbol");
 
 export function fsBinding(rt: Runtime): BindingObject {
   const { sys } = rt.kernel;
@@ -243,7 +251,8 @@ export function fsBinding(rt: Runtime): BindingObject {
    * stat, ENOENT only for sync lstat; async lstat ignores the flag (AfterStat).
    */
   function stat(syscall: string, follow: boolean) {
-    const missing = (errno: number, request: Request): boolean => errno === 2 || (errno === 20 && (follow || request !== undefined));
+    const missing = (errno: number, request: Request): boolean =>
+      errno === 2 || (errno === 20 && (follow || request !== undefined));
     return (path: Path, useBigint: boolean, request: Request, throwIfNoEntry?: unknown): unknown => {
       const tolerate = throwIfNoEntry === false && (follow || request === undefined);
       return settle(request, () => {
@@ -268,7 +277,12 @@ export function fsBinding(rt: Runtime): BindingObject {
    * calls, and a descriptor a stream handle already watches (one watcher per descriptor) read at once.
    */
   const waitingReads = new Map<number, (() => void)[]>();
-  function whenReadable<T>(fd: number, position: unknown, request: Request, read: () => T | Promise<T> | undefined): T | Promise<T> | undefined {
+  function whenReadable<T>(
+    fd: number,
+    position: unknown,
+    request: Request,
+    read: () => T | Promise<T> | undefined
+  ): T | Promise<T> | undefined {
     const queued = waitingReads.get(fd);
     if (queued === undefined) {
       if (request === undefined || positionOf(position) !== null || loop.watching(fd)) return read();
@@ -355,7 +369,11 @@ export function fsBinding(rt: Runtime): BindingObject {
     try {
       // libuv's uv_fs_scandir sorts with strcmp.
       const entries = readEntries(sys, fd).sort((a, b) => compareBytes(a.raw, b.raw));
-      return { names: entries.map((entry) => entry.name), raw: entries.map((entry) => entry.raw), types: entries.map((entry) => entry.type) };
+      return {
+        names: entries.map((entry) => entry.name),
+        raw: entries.map((entry) => entry.raw),
+        types: entries.map((entry) => entry.type)
+      };
     } finally {
       sys.close(fd);
     }
@@ -423,7 +441,12 @@ export function fsBinding(rt: Runtime): BindingObject {
     const from = sys.openat(AT.AT_FDCWD, source, O.O_RDONLY | O.O_CLOEXEC, 0);
     try {
       const st = sys.fstat(from);
-      const to = sys.openat(AT.AT_FDCWD, dest, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC | (exclusive ? O.O_EXCL : 0), st.st_mode & 0o7777);
+      const to = sys.openat(
+        AT.AT_FDCWD,
+        dest,
+        O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC | (exclusive ? O.O_EXCL : 0),
+        st.st_mode & 0o7777
+      );
       try {
         for (;;) {
           const chunk = sys.read(from, Math.max(FIRST_READ, Math.min(st.st_size, READ_CHUNK)));
@@ -500,8 +523,10 @@ export function fsBinding(rt: Runtime): BindingObject {
         if (type === UV_DIRENT_UNKNOWN || type === UV_DIRENT_LINK) {
           const child = appendComponent(path, name);
           try {
-            if (type === UV_DIRENT_UNKNOWN) type = direntTypeOfMode(sys.newfstatat(AT.AT_FDCWD, child, AT.AT_SYMLINK_NOFOLLOW).st_mode);
-            if (type === UV_DIRENT_LINK) isDir = (sys.newfstatat(AT.AT_FDCWD, child, 0).st_mode & S.S_IFMT) === S.S_IFDIR;
+            if (type === UV_DIRENT_UNKNOWN)
+              type = direntTypeOfMode(sys.newfstatat(AT.AT_FDCWD, child, AT.AT_SYMLINK_NOFOLLOW).st_mode);
+            if (type === UV_DIRENT_LINK)
+              isDir = (sys.newfstatat(AT.AT_FDCWD, child, 0).st_mode & S.S_IFMT) === S.S_IFDIR;
           } catch (error) {
             if (!(error instanceof SyscallError)) throw error;
           }
@@ -854,7 +879,16 @@ export function fsBinding(rt: Runtime): BindingObject {
     readonly #options: CpOptions;
     #scheduled = false;
 
-    constructor(src: Path, dest: Path, force: unknown, dereference: unknown, errorOnExist: unknown, verbatimSymlinks: unknown, preserveTimestamps: unknown, _mode: number) {
+    constructor(
+      src: Path,
+      dest: Path,
+      force: unknown,
+      dereference: unknown,
+      errorOnExist: unknown,
+      verbatimSymlinks: unknown,
+      preserveTimestamps: unknown,
+      _mode: number
+    ) {
       super();
       this.#src = pathText(src);
       this.#dest = pathText(dest);
@@ -877,7 +911,10 @@ export function fsBinding(rt: Runtime): BindingObject {
       } catch (error) {
         if (!(error instanceof CpError)) throw error;
         const failure = error.failure;
-        args = failure.kind === "special" ? [null, failure.file, failure.path] : [cpException(failure), undefined, undefined];
+        args =
+          failure.kind === "special"
+            ? [null, failure.file, failure.path]
+            : [cpException(failure), undefined, undefined];
       }
       finishJob(this, args);
     }
@@ -892,8 +929,14 @@ export function fsBinding(rt: Runtime): BindingObject {
     bigintStatFsValues,
     FSReqCallback,
     FileHandle,
-    StatWatcher: statWatcherClass(rt, { stat: (path) => statPath(path, true), pack: packStat, statValues, bigintStatValues }),
-    access: (path: Path, mode: number, request: Request) => settle(request, () => op("access", path, () => sys.faccessat(AT.AT_FDCWD, path, mode))),
+    StatWatcher: statWatcherClass(rt, {
+      stat: (path) => statPath(path, true),
+      pack: packStat,
+      statValues,
+      bigintStatValues
+    }),
+    access: (path: Path, mode: number, request: Request) =>
+      settle(request, () => op("access", path, () => sys.faccessat(AT.AT_FDCWD, path, mode))),
     existsSync(path: Path): boolean {
       try {
         sys.faccessat(AT.AT_FDCWD, path, 0);
@@ -905,7 +948,10 @@ export function fsBinding(rt: Runtime): BindingObject {
     open: (path: Path, flags: number, mode: number, request: Request) =>
       settle(request, () => op("open", path, () => sys.openat(AT.AT_FDCWD, path, flags | O.O_CLOEXEC, mode))),
     openFileHandle: (path: Path, flags: number, mode: number, request: Request) =>
-      settle(request, () => new FileHandle(op("open", path, () => sys.openat(AT.AT_FDCWD, path, flags | O.O_CLOEXEC, mode)))),
+      settle(
+        request,
+        () => new FileHandle(op("open", path, () => sys.openat(AT.AT_FDCWD, path, flags | O.O_CLOEXEC, mode)))
+      ),
     close(fd: number, request: Request) {
       const valid = fdArg(fd);
       return settle(request, () => op("close", undefined, () => sys.close(valid)));
@@ -925,23 +971,32 @@ export function fsBinding(rt: Runtime): BindingObject {
     },
     readBuffers(fd: number, buffers: readonly ArrayBufferView[], position: unknown, request: Request) {
       fdArg(fd);
-      return whenReadable(fd, position, request, () => settle(request, () =>
-        op("read", undefined, () => {
-          const at = positionOf(position);
-          // uv__fs_read reads into at most IOV_MAX buffers; the caller sees a short read.
-          const lengths = buffers.slice(0, IOV_MAX).map((buffer) => buffer.byteLength);
-          const parts = at === null ? sys.readv(fd, lengths) : sys.preadv(fd, lengths, at);
-          let total = 0;
-          parts.forEach((part, index) => {
-            const target = buffers[index];
-            if (target !== undefined) bytesOf(target).set(part);
-            total += part.byteLength;
-          });
-          return total;
-        })
-      ));
+      return whenReadable(fd, position, request, () =>
+        settle(request, () =>
+          op("read", undefined, () => {
+            const at = positionOf(position);
+            // uv__fs_read reads into at most IOV_MAX buffers; the caller sees a short read.
+            const lengths = buffers.slice(0, IOV_MAX).map((buffer) => buffer.byteLength);
+            const parts = at === null ? sys.readv(fd, lengths) : sys.preadv(fd, lengths, at);
+            let total = 0;
+            parts.forEach((part, index) => {
+              const target = buffers[index];
+              if (target !== undefined) bytesOf(target).set(part);
+              total += part.byteLength;
+            });
+            return total;
+          })
+        )
+      );
     },
-    writeBuffer(fd: number, buffer: ArrayBufferView, offset: number, length: number, position: unknown, request: Request) {
+    writeBuffer(
+      fd: number,
+      buffer: ArrayBufferView,
+      offset: number,
+      length: number,
+      position: unknown,
+      request: Request
+    ) {
       fdArg(fd);
       return settle(request, () =>
         op("write", undefined, () => {
@@ -961,10 +1016,14 @@ export function fsBinding(rt: Runtime): BindingObject {
           let next = 0;
           let total = 0;
           while (next < views.length) {
-            let written = at === null ? sys.writev(fd, views.slice(next, next + IOV_MAX)) : sys.pwritev(fd, views.slice(next, next + IOV_MAX), at + total);
+            let written =
+              at === null
+                ? sys.writev(fd, views.slice(next, next + IOV_MAX))
+                : sys.pwritev(fd, views.slice(next, next + IOV_MAX), at + total);
             if (written === 0) break;
             total += written;
-            while (next < views.length && written >= (views[next]?.byteLength ?? 0)) written -= views[next++]?.byteLength ?? 0;
+            while (next < views.length && written >= (views[next]?.byteLength ?? 0))
+              written -= views[next++]?.byteLength ?? 0;
             const partial = views[next];
             if (written > 0 && partial !== undefined) views[next] = partial.subarray(written);
           }
@@ -1004,14 +1063,29 @@ export function fsBinding(rt: Runtime): BindingObject {
     lstat: stat("lstat", false),
     fstat(fd: number, useBigint: boolean, request: Request) {
       const valid = fdArg(fd);
-      return settle(request, () => statResult(request, useBigint, op("fstat", undefined, () => statFd(valid))));
+      return settle(request, () =>
+        statResult(
+          request,
+          useBigint,
+          op("fstat", undefined, () => statFd(valid))
+        )
+      );
     },
     statfs(path: Path, useBigint: boolean, request: Request) {
       return settle(request, () => {
         const st = op("statfs", path, () => sys.statfs(path));
-        const values = [st.f_type, st.f_bsize, st.f_blocks, st.f_bfree, st.f_bavail, st.f_files, st.f_ffree].map(Number);
+        const values = [st.f_type, st.f_bsize, st.f_blocks, st.f_bfree, st.f_bavail, st.f_files, st.f_ffree].map(
+          Number
+        );
         const big = bigintOf(request, useBigint);
-        const into = request === undefined ? (big ? bigintStatFsValues : statFsValues) : big ? new BigInt64Array(7) : new Float64Array(7);
+        const into =
+          request === undefined
+            ? big
+              ? bigintStatFsValues
+              : statFsValues
+            : big
+              ? new BigInt64Array(7)
+              : new Float64Array(7);
         values.forEach((value, index) => {
           if (into instanceof BigInt64Array) into[index] = BigInt(value);
           else into[index] = value;
@@ -1032,9 +1106,16 @@ export function fsBinding(rt: Runtime): BindingObject {
       );
     },
     mkdtemp: (prefix: Path, encoding: string | undefined, request: Request) =>
-      settle(request, () => encodePath(op("mkdtemp", `${pathText(prefix)}XXXXXX`, () => mkdtemp(pathText(prefix))), encoding)),
-    rmdir: (path: Path, request: Request) => settle(request, () => op("rmdir", path, () => sys.unlinkat(AT.AT_FDCWD, path, AT.AT_REMOVEDIR))),
-    unlink: (path: Path, request: Request) => settle(request, () => op("unlink", path, () => sys.unlinkat(AT.AT_FDCWD, path, 0))),
+      settle(request, () =>
+        encodePath(
+          op("mkdtemp", `${pathText(prefix)}XXXXXX`, () => mkdtemp(pathText(prefix))),
+          encoding
+        )
+      ),
+    rmdir: (path: Path, request: Request) =>
+      settle(request, () => op("rmdir", path, () => sys.unlinkat(AT.AT_FDCWD, path, AT.AT_REMOVEDIR))),
+    unlink: (path: Path, request: Request) =>
+      settle(request, () => op("unlink", path, () => sys.unlinkat(AT.AT_FDCWD, path, 0))),
     rename: (from: Path, to: Path, request: Request) =>
       settle(request, () => op("rename", from, () => sys.renameat2(AT.AT_FDCWD, from, AT.AT_FDCWD, to, 0), to)),
     rmSync(path: Path, _maxRetries: number, recursive: boolean) {
@@ -1053,28 +1134,53 @@ export function fsBinding(rt: Runtime): BindingObject {
     symlink: (target: Path, path: Path, _flags: number, request: Request) =>
       settle(request, () => op("symlink", target, () => sys.symlinkat(target, AT.AT_FDCWD, path), path)),
     readlink: (path: Path, encoding: string | undefined, request: Request) =>
-      settle(request, () => encodePath(op("readlink", path, () => sys.readlinkat(AT.AT_FDCWD, path, PATH_MAX)), encoding)),
+      settle(request, () =>
+        encodePath(
+          op("readlink", path, () => sys.readlinkat(AT.AT_FDCWD, path, PATH_MAX)),
+          encoding
+        )
+      ),
     link: (existing: Path, path: Path, request: Request) =>
       settle(request, () => op("link", existing, () => sys.linkat(AT.AT_FDCWD, existing, AT.AT_FDCWD, path, 0), path)),
-    ftruncate: validFd((fd, length: number, request: Request) => settle(request, () => op("ftruncate", undefined, () => sys.ftruncate(fd, length)))),
+    ftruncate: validFd((fd, length: number, request: Request) =>
+      settle(request, () => op("ftruncate", undefined, () => sys.ftruncate(fd, length)))
+    ),
     fsync: validFd((fd, request: Request) => settle(request, () => op("fsync", undefined, () => sys.fsync(fd)))),
-    fdatasync: validFd((fd, request: Request) => settle(request, () => op("fdatasync", undefined, () => sys.fdatasync(fd)))),
-    chmod: (path: Path, mode: number, request: Request) => settle(request, () => op("chmod", path, () => sys.fchmodat(AT.AT_FDCWD, path, mode))),
-    fchmod: validFd((fd, mode: number, request: Request) => settle(request, () => op("fchmod", undefined, () => sys.fchmod(fd, mode)))),
+    fdatasync: validFd((fd, request: Request) =>
+      settle(request, () => op("fdatasync", undefined, () => sys.fdatasync(fd)))
+    ),
+    chmod: (path: Path, mode: number, request: Request) =>
+      settle(request, () => op("chmod", path, () => sys.fchmodat(AT.AT_FDCWD, path, mode))),
+    fchmod: validFd((fd, mode: number, request: Request) =>
+      settle(request, () => op("fchmod", undefined, () => sys.fchmod(fd, mode)))
+    ),
     chown: (path: Path, uid: number, gid: number, request: Request) =>
       settle(request, () => op("chown", path, () => sys.fchownat(AT.AT_FDCWD, path, uid, gid, 0))),
     lchown: (path: Path, uid: number, gid: number, request: Request) =>
-      settle(request, () => op("lchown", path, () => sys.fchownat(AT.AT_FDCWD, path, uid, gid, AT.AT_SYMLINK_NOFOLLOW))),
-    fchown: validFd((fd, uid: number, gid: number, request: Request) => settle(request, () => op("fchown", undefined, () => sys.fchown(fd, uid, gid)))),
+      settle(request, () =>
+        op("lchown", path, () => sys.fchownat(AT.AT_FDCWD, path, uid, gid, AT.AT_SYMLINK_NOFOLLOW))
+      ),
+    fchown: validFd((fd, uid: number, gid: number, request: Request) =>
+      settle(request, () => op("fchown", undefined, () => sys.fchown(fd, uid, gid)))
+    ),
     utimes: (path: Path, atime: number, mtime: number, request: Request) =>
       settle(request, () => op("utime", path, () => sys.utimensat(AT.AT_FDCWD, path, times(atime, mtime), 0))),
     lutimes: (path: Path, atime: number, mtime: number, request: Request) =>
-      settle(request, () => op("lutime", path, () => sys.utimensat(AT.AT_FDCWD, path, times(atime, mtime), AT.AT_SYMLINK_NOFOLLOW))),
+      settle(request, () =>
+        op("lutime", path, () => sys.utimensat(AT.AT_FDCWD, path, times(atime, mtime), AT.AT_SYMLINK_NOFOLLOW))
+      ),
     futimes: validFd((fd, atime: number, mtime: number, request: Request) =>
-      settle(request, () => op("futime", undefined, () => sys.utimensat(fd, null, times(atime, mtime), 0)))),
+      settle(request, () => op("futime", undefined, () => sys.utimensat(fd, null, times(atime, mtime), 0)))
+    ),
     realpath: (path: Path, encoding: string | undefined, request: Request) =>
-      settle(request, () => encodePath(op("realpath", path, () => realpath(pathText(path))), encoding)),
-    copyFile: (source: Path, dest: Path, mode: number, request: Request) => settle(request, () => copyFile(source, dest, mode)),
+      settle(request, () =>
+        encodePath(
+          op("realpath", path, () => realpath(pathText(path))),
+          encoding
+        )
+      ),
+    copyFile: (source: Path, dest: Path, mode: number, request: Request) =>
+      settle(request, () => copyFile(source, dest, mode)),
     ReadFileJob,
     WriteFileJob,
     CpDirJob,
@@ -1091,8 +1197,18 @@ export function fsBinding(rt: Runtime): BindingObject {
     cpSyncCheckPaths: (src: Path, dest: Path, dereference: unknown, recursive: unknown) =>
       cpSync(() => cp.checkPaths(pathText(src), pathText(dest), dereference === true, recursive === true)),
     cpSyncOverrideFile: (src: Path, dest: Path, mode: unknown, preserveTimestamps: unknown) =>
-      cpSync(() => cp.overrideFile(pathText(src), pathText(dest), typeof mode === "number" ? mode : 0, preserveTimestamps === true)),
-    cpSyncCopyDir: (src: Path, dest: Path, force: unknown, dereference: unknown, errorOnExist: unknown, verbatimSymlinks: unknown, preserveTimestamps: unknown) =>
+      cpSync(() =>
+        cp.overrideFile(pathText(src), pathText(dest), typeof mode === "number" ? mode : 0, preserveTimestamps === true)
+      ),
+    cpSyncCopyDir: (
+      src: Path,
+      dest: Path,
+      force: unknown,
+      dereference: unknown,
+      errorOnExist: unknown,
+      verbatimSymlinks: unknown,
+      preserveTimestamps: unknown
+    ) =>
       cpSync(() =>
         cp.copyDirRecursive(pathText(src), pathText(dest), {
           force: force === true,
@@ -1115,7 +1231,11 @@ export function fsBinding(rt: Runtime): BindingObject {
       }
     },
     legacyMainResolve: notImplemented("fs", "legacyMainResolve", "the ES module loader is another unit"),
-    getFormatOfExtensionlessFile: notImplemented("fs", "getFormatOfExtensionlessFile", "the ES module loader is another unit")
+    getFormatOfExtensionlessFile: notImplemented(
+      "fs",
+      "getFormatOfExtensionlessFile",
+      "the ES module loader is another unit"
+    )
   };
 }
 
@@ -1138,7 +1258,9 @@ export function fsDirBinding(rt: Runtime): BindingObject {
         op("readdir", undefined, () => {
           if (this.#pending.length === 0) this.#pending.push(...readEntries(sys, this.#fd));
           if (this.#pending.length === 0) return null;
-          return this.#pending.splice(0, Math.max(1, bufferSize)).flatMap((entry) => [encodePath(entry.raw, encoding), entry.type]);
+          return this.#pending
+            .splice(0, Math.max(1, bufferSize))
+            .flatMap((entry) => [encodePath(entry.raw, encoding), entry.type]);
         })
       );
     }
@@ -1148,7 +1270,9 @@ export function fsDirBinding(rt: Runtime): BindingObject {
   }
 
   const open = (path: Path): DirHandle =>
-    new DirHandle(op("opendir", path, () => sys.openat(AT.AT_FDCWD, path, O.O_RDONLY | O.O_DIRECTORY | O.O_CLOEXEC, 0)));
+    new DirHandle(
+      op("opendir", path, () => sys.openat(AT.AT_FDCWD, path, O.O_RDONLY | O.O_DIRECTORY | O.O_CLOEXEC, 0))
+    );
   return {
     opendir: (path: Path, _encoding: string, request: Request) => settle(request, () => open(path)),
     opendirSync: (path: Path) => settle(undefined, () => open(path))

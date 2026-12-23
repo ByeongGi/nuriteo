@@ -30,9 +30,25 @@ export const ENVIRONMENT_VARIABLE_LIMITS = {
 
 /** Names the Studio runtime sets itself; the server refuses them. */
 export const RESERVED_ENVIRONMENT_NAMES: ReadonlySet<string> = new Set([
-  "PATH", "HOME", "PWD", "OLDPWD", "SHELL", "SHLVL", "USER", "LOGNAME", "TERM", "LANG",
-  "HOSTNAME", "TMPDIR", "PORT", "INIT_CWD", "NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS",
-  "LD_PRELOAD", "LD_LIBRARY_PATH"
+  "PATH",
+  "HOME",
+  "PWD",
+  "OLDPWD",
+  "SHELL",
+  "SHLVL",
+  "USER",
+  "LOGNAME",
+  "TERM",
+  "LANG",
+  "HOSTNAME",
+  "TMPDIR",
+  "PORT",
+  "INIT_CWD",
+  "NODE_OPTIONS",
+  "NODE_PATH",
+  "NODE_EXTRA_CA_CERTS",
+  "LD_PRELOAD",
+  "LD_LIBRARY_PATH"
 ]);
 export const RESERVED_ENVIRONMENT_PREFIXES: readonly string[] = ["NURITEO_", "npm_", "__NEXT_", "__INTERNAL_"];
 
@@ -99,7 +115,8 @@ export function environmentNameProblem(name: string): EnvironmentNameProblem | u
     typeof name !== "string" ||
     !ENVIRONMENT_NAME.test(name) ||
     textEncoder.encode(name).byteLength > ENVIRONMENT_VARIABLE_LIMITS.maxNameBytes
-  ) return "invalid";
+  )
+    return "invalid";
   if (RESERVED_ENVIRONMENT_NAMES.has(name) || RESERVED_ENVIRONMENT_PREFIXES.some((prefix) => name.startsWith(prefix))) {
     return "reserved";
   }
@@ -133,7 +150,11 @@ export async function importEnvironmentVariables(
   input: ImportEnvironmentInput,
   options: BrowserMutationOptions
 ): Promise<ApiResult<ProjectEnvironment>> {
-  if (!Array.isArray(input.items) || input.items.length === 0 || input.items.length > ENVIRONMENT_VARIABLE_LIMITS.maxVariables) {
+  if (
+    !Array.isArray(input.items) ||
+    input.items.length === 0 ||
+    input.items.length > ENVIRONMENT_VARIABLE_LIMITS.maxVariables
+  ) {
     throw new ApiConfigurationError("The environment import is invalid.");
   }
   const kind = validateKind(input.kind);
@@ -219,7 +240,11 @@ function readName(record: Record<string, unknown>): string {
 /** Values may span lines (a PEM key, say); only NUL and oversize values are invalid. */
 function readValue(record: Record<string, unknown>, key: string): string {
   const value = record[key];
-  if (typeof value !== "string" || value.includes("\u0000") || textEncoder.encode(value).byteLength > ENVIRONMENT_VARIABLE_LIMITS.maxValueBytes) {
+  if (
+    typeof value !== "string" ||
+    value.includes("\u0000") ||
+    textEncoder.encode(value).byteLength > ENVIRONMENT_VARIABLE_LIMITS.maxValueBytes
+  ) {
     throw new TypeError("invalid value");
   }
   return value;
@@ -230,7 +255,8 @@ function assertUniqueNames(items: readonly { readonly name: string }[]): void {
 }
 
 function validateName(name: string): string {
-  if (environmentNameProblem(name) !== undefined) throw new ApiConfigurationError("The environment variable name is invalid.");
+  if (environmentNameProblem(name) !== undefined)
+    throw new ApiConfigurationError("The environment variable name is invalid.");
   return name;
 }
 
@@ -252,7 +278,11 @@ function validateValue(value: string, kind: EnvironmentVariableKind): string {
 }
 
 function projectPath({ owner, projectId }: ProjectEnvironmentInput): `/${string}` {
-  if (typeof owner !== "object" || owner === null || (owner.ownerType !== "user" && owner.ownerType !== "organization")) {
+  if (
+    typeof owner !== "object" ||
+    owner === null ||
+    (owner.ownerType !== "user" && owner.ownerType !== "organization")
+  ) {
     throw new ApiConfigurationError("The Project owner is invalid.");
   }
   let ownerId: string;

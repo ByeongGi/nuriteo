@@ -39,7 +39,7 @@ export function readWholeFile(sys: Sys, path: Path): Uint8Array {
   const fd = sys.openat(AT.AT_FDCWD, path, O.O_RDONLY | O.O_CLOEXEC, 0);
   try {
     const parts = [first.buf];
-    for (let offset = first.buf.byteLength; ; ) {
+    for (let offset = first.buf.byteLength; ;) {
       const part = sys.pread64(fd, size > offset ? Math.min(size - offset, READ_CHUNK) : FIRST_READ, offset);
       if (part.byteLength === 0) break;
       parts.push(part);

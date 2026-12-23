@@ -9,8 +9,12 @@ import { Native, NativeBuffer } from "../src/native.ts";
 import { NATIVE_PATH } from "./harness.ts";
 
 const runs = Number(process.argv[2] ?? 5);
-const algorithms = (process.argv[3] ?? "md5,sha1,sha256,sha512,sha3-256,shake256,blake2b512,blake2s256,ripemd160,sm3").split(",");
-const native = new Native(new WebAssembly.Module(fs.readFileSync(NATIVE_PATH)), {}, (into) => crypto.randomFillSync(into));
+const algorithms = (
+  process.argv[3] ?? "md5,sha1,sha256,sha512,sha3-256,shake256,blake2b512,blake2s256,ripemd160,sm3"
+).split(",");
+const native = new Native(new WebAssembly.Module(fs.readFileSync(NATIVE_PATH)), {}, (into) =>
+  crypto.randomFillSync(into)
+);
 const wasm = native.exports;
 const call = (name: string, ...args: number[]): number => {
   const fn = (wasm as unknown as Record<string, ((...values: number[]) => number) | undefined>)[name];
@@ -20,7 +24,12 @@ const call = (name: string, ...args: number[]): number => {
 const io = new NativeBuffer(native);
 const CHUNK = 1 << 20;
 const scratch = native.alloc(64);
-const zigIds = new Map(new TextDecoder().decode(native.view(wasm.hash_names(), wasm.hash_names_len())).split("\0").map((name, id) => [name, id] as const));
+const zigIds = new Map(
+  new TextDecoder()
+    .decode(native.view(wasm.hash_names(), wasm.hash_names_len()))
+    .split("\0")
+    .map((name, id) => [name, id] as const)
+);
 
 /** The EVP_MD for `name` and its OpenSSL name, which is also crypto.zig's name for it. */
 function resolve(name: string): { md: number; opensslName: string } {
@@ -63,9 +72,12 @@ for (const algorithm of algorithms) {
   for (const size of [16, 1024, 64 * 1024, 16 * 1024 * 1024]) {
     const data = crypto.randomBytes(size);
     const expected = crypto.createHash(algorithm).update(data).digest();
-    const sides: [string, (data: Uint8Array) => Uint8Array][] = [["openssl", (input) => evp(md, input, expected.byteLength)]];
+    const sides: [string, (data: Uint8Array) => Uint8Array][] = [
+      ["openssl", (input) => evp(md, input, expected.byteLength)]
+    ];
     if (id !== undefined) sides.push(["zig", (input) => zig(id, input, expected.byteLength)]);
-    for (const [side, run] of sides) if (!expected.equals(run(data))) throw new Error(`${side} ${algorithm} differs from host Node`);
+    for (const [side, run] of sides)
+      if (!expected.equals(run(data))) throw new Error(`${side} ${algorithm} differs from host Node`);
     const iterations = size === 16 ? 20000 : Math.max(2, Math.ceil((32 << 20) / size));
     const times = new Map<string, number[]>(sides.map(([side]) => [side, []]));
     for (let r = 0; r < runs; r += 1) {

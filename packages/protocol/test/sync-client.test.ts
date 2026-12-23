@@ -3,22 +3,14 @@ import { Worker } from "node:worker_threads";
 
 import { encodeRequest } from "../src/codec.ts";
 import { ERROR_CODES, OPCODES } from "../src/generated.ts";
-import {
-  createSyncChannel,
-  openSyncChannel,
-  requestSync,
-  SyncChannelError,
-  SYNC_STATE
-} from "../src/sync-client.ts";
+import { createSyncChannel, openSyncChannel, requestSync, SyncChannelError, SYNC_STATE } from "../src/sync-client.ts";
 import type { DecodedFrame, ErrorCode } from "../src/types.ts";
 
 const syncClientUrl = new URL("../src/sync-client.ts", import.meta.url).href;
 
 type ServerMode = "normal" | "stale" | "terminal" | "failed";
 
-type WorkerResult =
-  | { ok: true }
-  | { ok: false; name: string; code?: ErrorCode; message: string };
+type WorkerResult = { ok: true } | { ok: false; name: string; code?: ErrorCode; message: string };
 
 function spawnServer(mode: ServerMode, channel: SharedArrayBuffer): Worker {
   const source = `
@@ -81,46 +73,60 @@ async function withServer<T>(
   }
 }
 
-const normal = await withServer<DecodedFrame>("normal", (channel) => requestSync(channel, {
-  requestId: 1,
-  generation: 7,
-  pid: 3,
-  opcode: OPCODES.ping,
-  payload: "ping"
-}));
-assert.equal(new TextDecoder().decode(normal.result.payload), "pong");
-assert.equal(normal.serverResult.ok, true);
-
-const stale = await withServer("stale", (channel) => {
-  assertSyncError(() => requestSync(channel, {
-    requestId: 2,
+const normal = await withServer<DecodedFrame>("normal", (channel) =>
+  requestSync(channel, {
+    requestId: 1,
     generation: 7,
     pid: 3,
     opcode: OPCODES.ping,
     payload: "ping"
-  }), ERROR_CODES.EBADMSG);
+  })
+);
+assert.equal(new TextDecoder().decode(normal.result.payload), "pong");
+assert.equal(normal.serverResult.ok, true);
+
+const stale = await withServer("stale", (channel) => {
+  assertSyncError(
+    () =>
+      requestSync(channel, {
+        requestId: 2,
+        generation: 7,
+        pid: 3,
+        opcode: OPCODES.ping,
+        payload: "ping"
+      }),
+    ERROR_CODES.EBADMSG
+  );
 });
 assert.equal(stale.serverResult.ok, true);
 
 const terminal = await withServer("terminal", (channel) => {
-  assertSyncError(() => requestSync(channel, {
-    requestId: 3,
-    generation: 8,
-    pid: 3,
-    opcode: OPCODES.ping,
-    payload: "ping"
-  }), ERROR_CODES.EBADMSG);
+  assertSyncError(
+    () =>
+      requestSync(channel, {
+        requestId: 3,
+        generation: 8,
+        pid: 3,
+        opcode: OPCODES.ping,
+        payload: "ping"
+      }),
+    ERROR_CODES.EBADMSG
+  );
 });
 assert.equal(terminal.serverResult.ok, true);
 
 const failed = await withServer("failed", (channel) => {
-  assertSyncError(() => requestSync(channel, {
-    requestId: 4,
-    generation: 9,
-    pid: 3,
-    opcode: OPCODES.ping,
-    payload: "ping"
-  }), ERROR_CODES.EBADMSG);
+  assertSyncError(
+    () =>
+      requestSync(channel, {
+        requestId: 4,
+        generation: 9,
+        pid: 3,
+        opcode: OPCODES.ping,
+        payload: "ping"
+      }),
+    ERROR_CODES.EBADMSG
+  );
 });
 assert.equal(failed.serverResult.ok, true);
 
@@ -167,12 +173,16 @@ assert.equal(publishingResult.ok, true);
 assert.equal(Atomics.load(publishingOpened.control, 0), SYNC_STATE.response);
 
 const smallChannel = createSyncChannel(64);
-assertSyncError(() => requestSync(smallChannel, {
-  requestId: 7,
-  generation: 12,
-  pid: 3,
-  opcode: OPCODES.ping,
-  payload: new Uint8Array(128)
-}), ERROR_CODES.E2BIG);
+assertSyncError(
+  () =>
+    requestSync(smallChannel, {
+      requestId: 7,
+      generation: 12,
+      pid: 3,
+      opcode: OPCODES.ping,
+      payload: new Uint8Array(128)
+    }),
+  ERROR_CODES.E2BIG
+);
 
 console.log("sync client test ok");

@@ -20,11 +20,17 @@ export interface PrettierEngine {
 }
 
 /** The plugins of Prettier 3's browser build the bundled copy also loads, by file. */
-const PROJECT_PLUGIN_FILES = ["babel", "estree", "typescript", "postcss", "html", "markdown", "yaml", "graphql"].map((name) => `node_modules/prettier/plugins/${name}.mjs`);
+const PROJECT_PLUGIN_FILES = ["babel", "estree", "typescript", "postcss", "html", "markdown", "yaml", "graphql"].map(
+  (name) => `node_modules/prettier/plugins/${name}.mjs`
+);
 const PROJECT_MANIFEST = "node_modules/prettier/package.json";
 const PROJECT_STANDALONE = "node_modules/prettier/standalone.mjs";
 
-type RequestBody = PrettierWorkerRequest extends infer Request ? Request extends unknown ? Omit<Request, "id"> : never : never;
+type RequestBody = PrettierWorkerRequest extends infer Request
+  ? Request extends unknown
+    ? Omit<Request, "id">
+    : never
+  : never;
 
 let worker: Worker | undefined;
 let nextRequestId = 1;
@@ -42,7 +48,8 @@ function prettierWorker(): Worker {
     pending.delete(event.data.id);
   });
   worker.addEventListener("error", () => {
-    for (const resolve of pending.values()) resolve({ id: 0, kind: "failed", message: activeCopy?.prettierWorkerFailed ?? "Prettier" });
+    for (const resolve of pending.values())
+      resolve({ id: 0, kind: "failed", message: activeCopy?.prettierWorkerFailed ?? "Prettier" });
     pending.clear();
     worker?.terminate();
     worker = undefined;
@@ -79,8 +86,19 @@ export async function formatWithPrettier(input: {
       break;
   }
   const project = await projectBuild(input.projectKey);
-  const reply = await request({ build: project?.key ?? "bundled", kind: "format", options: config.options, path: input.path, text: input.text });
-  if (reply.kind === "formatted") return { kind: "formatted", text: reply.text, engine: { source: project === undefined ? "bundled" : "project", version: reply.version } };
+  const reply = await request({
+    build: project?.key ?? "bundled",
+    kind: "format",
+    options: config.options,
+    path: input.path,
+    text: input.text
+  });
+  if (reply.kind === "formatted")
+    return {
+      kind: "formatted",
+      text: reply.text,
+      engine: { source: project === undefined ? "bundled" : "project", version: reply.version }
+    };
   if (reply.kind === "failed") {
     return {
       kind: "failed",
@@ -104,7 +122,7 @@ async function projectBuild(projectKey: string): Promise<{ readonly key: string 
     loaded = loadProjectBuild(read, key);
     projectBuilds.set(key, loaded);
   }
-  return await loaded ? { key } : undefined;
+  return (await loaded) ? { key } : undefined;
 }
 
 async function installedPrettierVersion(read: ReadPackageFiles): Promise<string | undefined> {

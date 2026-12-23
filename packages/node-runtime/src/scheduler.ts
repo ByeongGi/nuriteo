@@ -107,10 +107,11 @@ export class RuntimeScheduler {
         continue;
       }
 
-      const hasPendingWork = this.nextTicks.length > 0
-        || this.promiseJobs.length > 0
-        || this.timers.some((entry) => this.liveness.refs.has(entry.handle.id))
-        || this.immediates.some((entry) => this.liveness.refs.has(entry.handle.id));
+      const hasPendingWork =
+        this.nextTicks.length > 0 ||
+        this.promiseJobs.length > 0 ||
+        this.timers.some((entry) => this.liveness.refs.has(entry.handle.id)) ||
+        this.immediates.some((entry) => this.liveness.refs.has(entry.handle.id));
       if (!hasPendingWork) break;
 
       if (this.timers.length > 0) {

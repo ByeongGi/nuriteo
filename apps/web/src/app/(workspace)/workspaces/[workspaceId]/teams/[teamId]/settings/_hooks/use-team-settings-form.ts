@@ -34,10 +34,16 @@ export function useTeamSettingsForm(organizationId: string, team: Team, teamEtag
       setError(undefined);
       setStatus(undefined);
       try {
-        await renameTeam(createBrowserApiClient(), { organizationId, teamId: team.id, etag: teamEtag, displayName: parsed.data.displayName }, { csrfToken: readCsrfCredential() });
+        await renameTeam(
+          createBrowserApiClient(),
+          { organizationId, teamId: team.id, etag: teamEtag, displayName: parsed.data.displayName },
+          { csrfToken: readCsrfCredential() }
+        );
         setStatus(w.teams.settings.nameSaved);
         router.refresh();
-      } catch (cause) { setError(teamErrorMessage(cause, w)); }
+      } catch (cause) {
+        setError(teamErrorMessage(cause, w));
+      }
     });
   }
 

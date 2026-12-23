@@ -32,8 +32,16 @@ export class Accounts {
   readonly groups: readonly Group[];
 
   constructor(sys: Sys) {
-    this.users = rows(sys, "/etc/passwd").map(([name = "", , uid = "", gid = ""]) => ({ name, uid: Number(uid), gid: Number(gid) }));
-    this.groups = rows(sys, "/etc/group").map(([name = "", , gid = "", members = ""]) => ({ name, gid: Number(gid), members: members === "" ? [] : members.split(",") }));
+    this.users = rows(sys, "/etc/passwd").map(([name = "", , uid = "", gid = ""]) => ({
+      name,
+      uid: Number(uid),
+      gid: Number(gid)
+    }));
+    this.groups = rows(sys, "/etc/group").map(([name = "", , gid = "", members = ""]) => ({
+      name,
+      gid: Number(gid),
+      members: members === "" ? [] : members.split(",")
+    }));
   }
 
   byUid(uid: number): User | undefined {

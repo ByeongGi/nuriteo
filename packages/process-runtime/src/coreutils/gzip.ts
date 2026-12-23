@@ -32,7 +32,11 @@ const OPTIONS: readonly Opt[] = [
   { key: "S", short: "S", long: "suffix", arg: "required", value: "SUF", help: "use suffix SUF on compressed files" },
   { key: "t", short: "t", long: "test", help: "test compressed file integrity" },
   { key: "v", short: "v", long: "verbose", help: "verbose mode" },
-  ...Array.from({ length: 9 }, (_, index): Opt => ({ key: `level${index + 1}`, short: String(index + 1), help: index === 0 ? "compress faster" : index === 8 ? "compress better" : `compression level ${index + 1}` })),
+  ...Array.from({ length: 9 }, (_, index): Opt => ({
+    key: `level${index + 1}`,
+    short: String(index + 1),
+    help: index === 0 ? "compress faster" : index === 8 ? "compress better" : `compression level ${index + 1}`
+  })),
   { key: "level1", long: "fast", help: "same as -1" },
   { key: "level9", long: "best", help: "same as -9" }
 ];
@@ -143,11 +147,18 @@ function ratio(saved: number, total: number): string {
   return `${value.toFixed(1).padStart(5)}%`;
 }
 
-const gzipMain = (forced: { readonly mode?: Mode; readonly stdout?: boolean }) =>
+const gzipMain =
+  (forced: { readonly mode?: Mode; readonly stdout?: boolean }) =>
   async (run: Run): Promise<number> => {
     const { options } = run;
     const levelKey = options.last(...Array.from({ length: 9 }, (_, index) => `level${index + 1}`));
-    const mode: Mode = options.has("l") ? "list" : options.has("t") ? "test" : options.has("d") ? "decompress" : (forced.mode ?? "compress");
+    const mode: Mode = options.has("l")
+      ? "list"
+      : options.has("t")
+        ? "test"
+        : options.has("d")
+          ? "decompress"
+          : (forced.mode ?? "compress");
     const settings: Settings = {
       mode,
       stdout: options.has("c") || forced.stdout === true,
@@ -189,18 +200,35 @@ function stdin(run: Run, settings: Settings, outcome: Outcome): void {
   }
   if (settings.mode === "compress") {
     const writer = new GzipWriter({ level: settings.level }, (data) => run.out.bytes(data));
-    for (let chunk = run.sys.read(0, READ_SIZE); chunk.byteLength > 0; chunk = run.sys.read(0, READ_SIZE)) writer.push(chunk);
+    for (let chunk = run.sys.read(0, READ_SIZE); chunk.byteLength > 0; chunk = run.sys.read(0, READ_SIZE))
+      writer.push(chunk);
     writer.end();
     run.out.flush();
     return;
   }
   const source = new ByteSource(reader(run, 0));
-  decompressTo(run, settings, source, "stdin", settings.mode === "test" ? () => undefined : (data) => run.out.bytes(data), outcome, true);
+  decompressTo(
+    run,
+    settings,
+    source,
+    "stdin",
+    settings.mode === "test" ? () => undefined : (data) => run.out.bytes(data),
+    outcome,
+    true
+  );
   run.out.flush();
 }
 
 /** Decompresses `source`; false when it failed (the error is reported). */
-function decompressTo(run: Run, settings: Settings, source: ByteSource, label: string, sink: (data: Uint8Array) => void, outcome: Outcome, passThrough: boolean): { header: { name: string | undefined; mtime: number } } | undefined {
+function decompressTo(
+  run: Run,
+  settings: Settings,
+  source: ByteSource,
+  label: string,
+  sink: (data: Uint8Array) => void,
+  outcome: Outcome,
+  passThrough: boolean
+): { header: { name: string | undefined; mtime: number } } | undefined {
   try {
     const result = gunzip(source, sink);
     if (result.trailing !== undefined) {
@@ -235,7 +263,8 @@ function decompressedName(path: string, suffix: string): string | undefined {
   const candidates: readonly (readonly [string, string])[] = [[suffix, ""], ...SUFFIXES];
   const lower = path.toLowerCase();
   for (const [from, to] of candidates) {
-    if (lower.endsWith(from.toLowerCase()) && path.length > from.length && path[path.length - from.length - 1] !== "/") return path.slice(0, path.length - from.length) + to;
+    if (lower.endsWith(from.toLowerCase()) && path.length > from.length && path[path.length - from.length - 1] !== "/")
+      return path.slice(0, path.length - from.length) + to;
   }
   return undefined;
 }
@@ -333,18 +362,31 @@ function file(run: Run, settings: Settings, given: string, outcome: Outcome, inR
 
 function toStdout(run: Run, settings: Settings, input: number, path: string, stat: Stat, outcome: Outcome): void {
   if (settings.mode === "compress") {
-    const writer = new GzipWriter({ level: settings.level, name: settings.name ? base(path) : undefined, mtime: settings.name ? stat.st_mtime : 0 }, (data) => run.out.bytes(data));
-    for (let chunk = run.sys.read(input, READ_SIZE); chunk.byteLength > 0; chunk = run.sys.read(input, READ_SIZE)) writer.push(chunk);
+    const writer = new GzipWriter(
+      { level: settings.level, name: settings.name ? base(path) : undefined, mtime: settings.name ? stat.st_mtime : 0 },
+      (data) => run.out.bytes(data)
+    );
+    for (let chunk = run.sys.read(input, READ_SIZE); chunk.byteLength > 0; chunk = run.sys.read(input, READ_SIZE))
+      writer.push(chunk);
     writer.end();
     run.out.flush();
     return;
   }
   const source = new ByteSource(reader(run, input));
-  const done = decompressTo(run, settings, source, path, settings.mode === "test" ? () => undefined : (data) => run.out.bytes(data), outcome, true);
+  const done = decompressTo(
+    run,
+    settings,
+    source,
+    path,
+    settings.mode === "test" ? () => undefined : (data) => run.out.bytes(data),
+    outcome,
+    true
+  );
   if (done === undefined && settings.force && settings.stdout && outcome.status === 0) {
     // Not gzip data under `-f -c`: copy the file as it is.
     run.sys.lseek(input, 0, 0);
-    for (let chunk = run.sys.read(input, READ_SIZE); chunk.byteLength > 0; chunk = run.sys.read(input, READ_SIZE)) run.out.bytes(chunk);
+    for (let chunk = run.sys.read(input, READ_SIZE); chunk.byteLength > 0; chunk = run.sys.read(input, READ_SIZE))
+      run.out.bytes(chunk);
   }
   run.out.flush();
 }
@@ -390,34 +432,74 @@ function create(run: Run, settings: Settings, output: string, outcome: Outcome):
 }
 
 /** The output takes the input's mode and times, then the input goes unless kept. */
-function finishFile(run: Run, settings: Settings, fd: number, input: string, output: string, stat: Stat, mtime: { sec: number; nsec: number }): void {
+function finishFile(
+  run: Run,
+  settings: Settings,
+  fd: number,
+  input: string,
+  output: string,
+  stat: Stat,
+  mtime: { sec: number; nsec: number }
+): void {
   const { sys } = run;
   sys.fchmod(fd, stat.st_mode & 0o7777);
   sys.close(fd);
-  sys.utimensat(AT.AT_FDCWD, output, [{ tv_sec: stat.st_atime, tv_nsec: stat.st_atime_nsec }, { tv_sec: mtime.sec, tv_nsec: mtime.nsec }], 0);
+  sys.utimensat(
+    AT.AT_FDCWD,
+    output,
+    [
+      { tv_sec: stat.st_atime, tv_nsec: stat.st_atime_nsec },
+      { tv_sec: mtime.sec, tv_nsec: mtime.nsec }
+    ],
+    0
+  );
   if (!settings.keep) sys.unlinkat(AT.AT_FDCWD, input, 0);
 }
 
-function compressFile(run: Run, settings: Settings, input: number, path: string, output: string, stat: Stat, outcome: Outcome): void {
+function compressFile(
+  run: Run,
+  settings: Settings,
+  input: number,
+  path: string,
+  output: string,
+  stat: Stat,
+  outcome: Outcome
+): void {
   const fd = create(run, settings, output, outcome);
   if (fd === undefined) return;
   const sink = fdSink(run, fd);
   let compressed = 0;
-  const writer = new GzipWriter({ level: settings.level, name: settings.name ? base(path) : undefined, mtime: settings.name ? stat.st_mtime : 0 }, (data) => {
-    compressed += data.length;
-    sink.write(data);
-  });
-  for (let chunk = run.sys.read(input, READ_SIZE); chunk.byteLength > 0; chunk = run.sys.read(input, READ_SIZE)) writer.push(chunk);
+  const writer = new GzipWriter(
+    { level: settings.level, name: settings.name ? base(path) : undefined, mtime: settings.name ? stat.st_mtime : 0 },
+    (data) => {
+      compressed += data.length;
+      sink.write(data);
+    }
+  );
+  for (let chunk = run.sys.read(input, READ_SIZE); chunk.byteLength > 0; chunk = run.sys.read(input, READ_SIZE))
+    writer.push(chunk);
   writer.end();
   sink.flush();
   finishFile(run, settings, fd, path, output, stat, { sec: stat.st_mtime, nsec: stat.st_mtime_nsec });
   if (settings.verbose) {
     const header = 10 + (settings.name ? base(path).length + 1 : 0) + 8;
-    writeAll(run.sys, 2, utf8(`${path}:\t${ratio(stat.st_size - (compressed - header), stat.st_size)} -- replaced with ${output}\n`));
+    writeAll(
+      run.sys,
+      2,
+      utf8(`${path}:\t${ratio(stat.st_size - (compressed - header), stat.st_size)} -- replaced with ${output}\n`)
+    );
   }
 }
 
-function decompressFile(run: Run, settings: Settings, input: number, path: string, output: string, stat: Stat, outcome: Outcome): void {
+function decompressFile(
+  run: Run,
+  settings: Settings,
+  input: number,
+  path: string,
+  output: string,
+  stat: Stat,
+  outcome: Outcome
+): void {
   const { sys } = run;
   // The header comes first: with -N it names the output.
   const source = new ByteSource(reader(run, input));
@@ -461,9 +543,13 @@ function decompressFile(run: Run, settings: Settings, input: number, path: strin
     return;
   }
   sink.flush();
-  const mtime = settings.name && done.header.mtime !== 0 ? { sec: done.header.mtime, nsec: 0 } : { sec: stat.st_mtime, nsec: stat.st_mtime_nsec };
+  const mtime =
+    settings.name && done.header.mtime !== 0
+      ? { sec: done.header.mtime, nsec: 0 }
+      : { sec: stat.st_mtime, nsec: stat.st_mtime_nsec };
   finishFile(run, settings, fd, path, target, stat, mtime);
-  if (settings.verbose) writeAll(sys, 2, utf8(`${path}:\t${ratio(size - stat.st_size, size)} -- replaced with ${target}\n`));
+  if (settings.verbose)
+    writeAll(sys, 2, utf8(`${path}:\t${ratio(size - stat.st_size, size)} -- replaced with ${target}\n`));
 }
 
 function list(run: Run, settings: Settings, operands: readonly string[], outcome: Outcome): number {
@@ -508,7 +594,9 @@ function list(run: Run, settings: Settings, operands: readonly string[], outcome
       if (flags & 2) header += 2;
       const uncompressed = new DataView(data.buffer).getUint32(total - 4, true);
       const name = operand === "-" ? "" : (decompressedName(operand, settings.suffix) ?? operand);
-      run.out.text(`${String(total).padStart(19)} ${String(uncompressed).padStart(19)} ${ratio(uncompressed - (total - header - 8), uncompressed)} ${name}\n`);
+      run.out.text(
+        `${String(total).padStart(19)} ${String(uncompressed).padStart(19)} ${ratio(uncompressed - (total - header - 8), uncompressed)} ${name}\n`
+      );
       totalIn += total;
       totalOut += uncompressed;
       listed += 1;
@@ -516,7 +604,10 @@ function list(run: Run, settings: Settings, operands: readonly string[], outcome
       if (fd !== 0) run.sys.close(fd);
     }
   }
-  if (listed > 1) run.out.text(`${String(totalIn).padStart(19)} ${String(totalOut).padStart(19)} ${ratio(totalOut - totalIn, totalOut)} (totals)\n`);
+  if (listed > 1)
+    run.out.text(
+      `${String(totalIn).padStart(19)} ${String(totalOut).padStart(19)} ${ratio(totalOut - totalIn, totalOut)} (totals)\n`
+    );
   return outcome.status;
 }
 
@@ -524,7 +615,8 @@ function program(name: string, forced: { readonly mode?: Mode; readonly stdout?:
   return utility({
     name,
     usage: "[OPTION]... [FILE]...",
-    summary: "Compress or uncompress FILEs (by default, compress FILES in-place). With no FILE, or when FILE is -, read standard input.",
+    summary:
+      "Compress or uncompress FILEs (by default, compress FILES in-place). With no FILE, or when FILE is -, read standard input.",
     options: OPTIONS,
     usageHint: "Try `gzip --help' for more information.\n",
     main: gzipMain(forced)

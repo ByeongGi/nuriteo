@@ -1,13 +1,13 @@
-'use strict';
+"use strict";
 // HTTP/2 over TLS between two processes: createSecureServer (allowHTTP1), http2.connect over ALPN h2,
 // and an https (HTTP/1.1) client served by the same server through the allowHTTP1 fallback.
-const http2 = require('http2');
-const fs = require('fs');
-const { spawn } = require('child_process');
-const key = fs.readFileSync('keys/agent1-key.pem');
-const cert = fs.readFileSync('keys/agent1-cert.pem');
+const http2 = require("http2");
+const fs = require("fs");
+const { spawn } = require("child_process");
+const key = fs.readFileSync("keys/agent1-key.pem");
+const cert = fs.readFileSync("keys/agent1-cert.pem");
 const server = http2.createSecureServer({ key, cert, allowHTTP1: true }, (req, res) => {
-  res.setHeader('x-alpn', req.socket.alpnProtocol || String(req.stream && req.stream.session.alpnProtocol));
+  res.setHeader("x-alpn", req.socket.alpnProtocol || String(req.stream && req.stream.session.alpnProtocol));
   res.end(JSON.stringify({ version: req.httpVersion, method: req.method, path: req.url }));
 });
 server.listen(0, () => {
@@ -31,8 +31,12 @@ server.listen(0, () => {
     });
     req.end('payload');
   `;
-  const p = spawn(process.execPath, ['-e', child], { stdio: ['ignore', 'pipe', 'inherit'] });
-  let out = '';
-  p.stdout.on('data', (d) => out += d);
-  p.on('close', (code) => { console.log('child', code); console.log(out.trim()); server.close(); });
+  const p = spawn(process.execPath, ["-e", child], { stdio: ["ignore", "pipe", "inherit"] });
+  let out = "";
+  p.stdout.on("data", (d) => (out += d));
+  p.on("close", (code) => {
+    console.log("child", code);
+    console.log(out.trim());
+    server.close();
+  });
 });

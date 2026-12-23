@@ -50,7 +50,11 @@ function testLocaleResolution(): void {
 
   assert.equal(negotiateLocale("en-US,en;q=0.9,ko;q=0.8"), "en");
   assert.equal(negotiateLocale("ko-KR,ko;q=0.9,en-US;q=0.8"), "ko");
-  assert.equal(negotiateLocale("fr-FR,fr;q=0.9,ko;q=0.5,en;q=0.4"), "ko", "the first supported language by quality wins");
+  assert.equal(
+    negotiateLocale("fr-FR,fr;q=0.9,ko;q=0.5,en;q=0.4"),
+    "ko",
+    "the first supported language by quality wins"
+  );
   assert.equal(negotiateLocale("en;q=0.2, ko;q=0.7"), "ko", "quality outranks order");
   assert.equal(negotiateLocale("ko;q=0, en"), "en", "q=0 means not acceptable");
   assert.equal(negotiateLocale("fr, de"), undefined);
@@ -67,33 +71,54 @@ function testLocaleResolution(): void {
   assert.equal(resolveLocale({ acceptLanguage: "en-US,en;q=0.9" }), "ko");
   assert.equal(resolveLocale({ acceptLanguage: "en-US,en;q=0.9", fallback: "browser" }), "en");
   assert.equal(resolveLocale({ acceptLanguage: "fr", fallback: "browser" }), "ko");
-  assert.equal(resolveLocale({ acceptLanguage: "ko", fallback: "en" }), "en", "a fixed instance default ignores the browser");
+  assert.equal(
+    resolveLocale({ acceptLanguage: "ko", fallback: "en" }),
+    "en",
+    "a fixed instance default ignores the browser"
+  );
   // The account's choice beats everything else.
   assert.equal(resolveLocale({ acceptLanguage: "en-US", cookie: "ko", fallback: "browser" }), "ko");
   assert.equal(resolveLocale({ acceptLanguage: "ko-KR", cookie: "en", fallback: "ko" }), "en");
-  assert.equal(resolveLocale({ acceptLanguage: "en-US", cookie: "xx", fallback: "browser" }), "en", "a forged cookie is ignored");
+  assert.equal(
+    resolveLocale({ acceptLanguage: "en-US", cookie: "xx", fallback: "browser" }),
+    "en",
+    "a forged cookie is ignored"
+  );
 
   assert.equal(localeCookie("en"), "nuriteo-locale=en; Path=/; Max-Age=31536000; SameSite=Lax");
 }
 
 function testFormatting(): void {
   assert.equal(formatMessage(en.shell.unreadNotifications, { count: 3 }), "Unread notifications: 3");
-  assert.equal(formatMessage(ko.workspaceSwitcher.triggerLabel, { kind: "개인 워크스페이스", name: "나" }), "나 개인 워크스페이스, 워크스페이스 전환");
+  assert.equal(
+    formatMessage(ko.workspaceSwitcher.triggerLabel, { kind: "개인 워크스페이스", name: "나" }),
+    "나 개인 워크스페이스, 워크스페이스 전환"
+  );
   assert.equal(formatMessage("{a} and {missing}", { a: 1 }), "1 and {missing}", "a missing value stays visible");
 }
 
 function testLocalizedSource(): void {
   assert.equal(localizeSource("<p>{t.shell.menu}</p>"), "<p>메뉴</p>");
   assert.equal(localizeSource("label={t.signIn.email}"), 'label="이메일"');
-  assert.equal(localizeSource("const h = t.studio.header;\n<span>{h.preview}</span>"), "const h = t.studio.header;\n<span>미리보기</span>");
-  assert.equal(localizeSource("formatMessage(t.shell.unreadNotifications, x)"), 'formatMessage("읽지 않은 알림 {count}개", x)');
+  assert.equal(
+    localizeSource("const h = t.studio.header;\n<span>{h.preview}</span>"),
+    "const h = t.studio.header;\n<span>미리보기</span>"
+  );
+  assert.equal(
+    localizeSource("formatMessage(t.shell.unreadNotifications, x)"),
+    'formatMessage("읽지 않은 알림 {count}개", x)'
+  );
   assert.equal(localizeSource("{t.shell.notAKey}"), "{t.shell.notAKey}");
 }
 
 function testRootLayoutFollowsLocale(): void {
   const layout = fs.readFileSync(path.join(webRoot, "src/app/layout.tsx"), "utf8");
   assert.match(layout, /<html lang=\{locale\}/u, "<html lang> follows the resolved locale");
-  assert.match(layout, /<Providers locale=\{locale\} messages=\{t\}>/u, "the client tree gets only the request's dictionary");
+  assert.match(
+    layout,
+    /<Providers locale=\{locale\} messages=\{t\}>/u,
+    "the client tree gets only the request's dictionary"
+  );
   const provider = fs.readFileSync(path.join(webRoot, "src/i18n/i18n-provider.tsx"), "utf8");
   assert.doesNotMatch(provider, /messages\/en\.ts/u, "client bundles do not import the English dictionary");
 }

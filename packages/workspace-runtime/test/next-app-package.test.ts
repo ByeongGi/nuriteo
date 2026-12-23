@@ -10,7 +10,7 @@ const archive = tar({
     type: "module",
     exports: { ".": { import: { default: "./index.js" } } }
   }),
-  "package/index.js": "export default function ms(value) { return value === \"2s\" ? 2000 : 0; }\n"
+  "package/index.js": 'export default function ms(value) { return value === "2s" ? 2000 : 0; }\n'
 });
 const fetched: string[] = [];
 const packageFetch: typeof fetch = async (input, init) => {
@@ -44,7 +44,9 @@ Object.defineProperty(navigatorValue, "serviceWorker", {
   value: {
     addEventListener() {},
     removeEventListener() {},
-    async register() { return {}; },
+    async register() {
+      return {};
+    },
     ready: Promise.resolve({})
   }
 });
@@ -71,11 +73,14 @@ try {
   controller.saveTextFile("package.json", `${JSON.stringify(manifest, null, 2)}\n`);
   const synced = await controller.syncDeclaredPackages();
   assert.deepEqual(synced.added, ["ms@2.1.3"]);
-  assert.deepEqual(fetched.map((url) => new URL(url).pathname), ["/ms", "/ms.tgz"]);
+  assert.deepEqual(
+    fetched.map((url) => new URL(url).pathname),
+    ["/ms", "/ms.tgz"]
+  );
 
   controller.saveTextFile(
     "app/page.tsx",
-    "import ms from \"ms\";\nexport default function Page() { return <p>{String(ms(\"2s\"))}</p>; }\n"
+    'import ms from "ms";\nexport default function Page() { return <p>{String(ms("2s"))}</p>; }\n'
   );
   const served = workflow.preview("/app/page.js");
   assert.equal(served.statusCode, 200);

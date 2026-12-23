@@ -20,7 +20,13 @@ const READS_PER_WAKE = 32;
 export const UV_EOF = -4095;
 
 /** src/stream_base.h `StreamBaseStateFields` (Node 26 adds kLastWriteErr). */
-export const STREAM_STATE = { kReadBytesOrError: 0, kArrayBufferOffset: 1, kBytesWritten: 2, kLastWriteWasAsync: 3, kLastWriteErr: 4 } as const;
+export const STREAM_STATE = {
+  kReadBytesOrError: 0,
+  kArrayBufferOffset: 1,
+  kBytesWritten: 2,
+  kLastWriteWasAsync: 3,
+  kLastWriteErr: 4
+} as const;
 
 /** What every stream handle in one process shares: the kernel, the loop, and `streamBaseState`. */
 export type StreamContext = { readonly sys: Sys; readonly loop: Loop; readonly state: Int32Array };
@@ -59,7 +65,11 @@ export class WriteWrap extends AsyncWrap {
  * WriteWrap is made, and handed back only when the write went asynchronous; a write that finished
  * or failed at once returns its status. kLastWriteErr records the status either way.
  */
-export function jsWrite(state: Int32Array, request: unknown, write: (request: StreamRequest) => number): number | StreamRequest {
+export function jsWrite(
+  state: Int32Array,
+  request: unknown,
+  write: (request: StreamRequest) => number
+): number | StreamRequest {
   const lazy = (typeof request !== "object" && typeof request !== "function") || request === null;
   const req = lazy ? new WriteWrap() : (request as StreamRequest);
   state[STREAM_STATE.kLastWriteWasAsync] = 0;
@@ -415,7 +425,8 @@ export class StreamHandle extends AsyncWrap {
     const { loop } = this.ctx;
     loop.post(() => {
       const oncomplete = completionOf(request, status);
-      if (oncomplete !== undefined) loop.callback(asResource(request), () => Reflect.apply(oncomplete, request, [status, this, undefined]));
+      if (oncomplete !== undefined)
+        loop.callback(asResource(request), () => Reflect.apply(oncomplete, request, [status, this, undefined]));
     });
   }
 
@@ -447,7 +458,9 @@ export class StreamHandle extends AsyncWrap {
       case "connecting": {
         const fd = this.#fd;
         let status = 0;
-        const failed = uvResult(() => (status = readIntOption(this.ctx.sys.getsockopt(fd, SO.SOL_SOCKET, SO.SO_ERROR, 4))));
+        const failed = uvResult(
+          () => (status = readIntOption(this.ctx.sys.getsockopt(fd, SO.SOL_SOCKET, SO.SO_ERROR, 4)))
+        );
         if (failed === 0 && status === ERRNO.EINPROGRESS) return;
         this.#finishConnect(failed !== 0 ? failed : -status);
         return;
@@ -549,7 +562,10 @@ export class StreamHandle extends AsyncWrap {
       this.#watched = events;
     }
     // Requests in flight keep the loop alive even through an unref'd handle, as uv__has_active_reqs does.
-    const alive = (this.#refed && (phase === "listening" || (phase === "stream" && this.#wantRead))) || phase === "connecting" || pendingWrites;
+    const alive =
+      (this.#refed && (phase === "listening" || (phase === "stream" && this.#wantRead))) ||
+      phase === "connecting" ||
+      pendingWrites;
     if (alive !== loop.hasRef(this)) {
       if (alive) loop.ref(this);
       else loop.unref(this);

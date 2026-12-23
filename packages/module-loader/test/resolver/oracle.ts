@@ -10,11 +10,18 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
 type Pair = { readonly mode: "import" | "require"; readonly parent: string; readonly specifier: string };
-export type Answer = { readonly ok: true; readonly value: string } | { readonly ok: false; readonly code: string; readonly message: string };
+export type Answer =
+  | { readonly ok: true; readonly value: string }
+  | { readonly ok: false; readonly code: string; readonly message: string };
 
 const internal = createRequire(import.meta.url);
 const resolveModule: unknown = internal("internal/modules/esm/resolve");
-if (typeof resolveModule !== "object" || resolveModule === null || !("defaultResolve" in resolveModule) || typeof resolveModule.defaultResolve !== "function") {
+if (
+  typeof resolveModule !== "object" ||
+  resolveModule === null ||
+  !("defaultResolve" in resolveModule) ||
+  typeof resolveModule.defaultResolve !== "function"
+) {
   throw new Error("run with --expose-internals");
 }
 const defaultResolve = resolveModule.defaultResolve;

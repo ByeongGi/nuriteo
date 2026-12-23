@@ -54,7 +54,8 @@ try {
   await sys.mkdirat(AT.AT_FDCWD, GUEST_CWD, 0o755);
   const hostPairs = fixturePairs(hostRoot);
   // The fixture's parent directory differs too (a temp dir on the host, /workspace in the kernel); requests that leave the root name it.
-  const neutral = (value: unknown, root: string) => JSON.parse(JSON.stringify(value).replaceAll(root, "<root>").replaceAll(path.dirname(root), "<parent>"));
+  const neutral = (value: unknown, root: string) =>
+    JSON.parse(JSON.stringify(value).replaceAll(root, "<root>").replaceAll(path.dirname(root), "<parent>"));
   const node = askNode(hostPairs, hostCwd).map((answer) => neutral(answer, hostRoot));
   const resolver = new Resolver({ conditions: NODE_DEFAULT_CONDITIONS, substitutions: null, cwd: GUEST_CWD });
   const files = asyncKernelFs(sys);
@@ -65,7 +66,9 @@ try {
   }
   const mismatches = compare(hostPairs, node, ours);
   assert.deepEqual(mismatches, [], "the kernel filesystem resolves as the host does");
-  check(`kernel filesystem: ${hostPairs.length} fixture pairs over ${copied} copied entries resolve as host Node, through ${resolver.stats.fsRequests} async syscalls`);
+  check(
+    `kernel filesystem: ${hostPairs.length} fixture pairs over ${copied} copied entries resolve as host Node, through ${resolver.stats.fsRequests} async syscalls`
+  );
 } finally {
   await shutdown(kernel);
   fs.rmSync(hostRoot, { recursive: true, force: true });

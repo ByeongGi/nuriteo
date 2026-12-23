@@ -31,7 +31,8 @@ export function resolvePreviewOriginConfiguration(
 ): PreviewOriginConfiguration {
   const externalUrl = parseExternalUrl(environment.NURITEO_EXTERNAL_URL);
   const baseDomain = normalizeBaseDomain(environment.NURITEO_PREVIEW_BASE_DOMAIN);
-  if (!externalUrl || !baseDomain) return disabled("PREVIEW_CONFIGURATION_INVALID", "Preview origin configuration is invalid.");
+  if (!externalUrl || !baseDomain)
+    return disabled("PREVIEW_CONFIGURATION_INVALID", "Preview origin configuration is invalid.");
 
   const loopback = isLoopbackHostname(externalUrl.hostname) && baseDomain.endsWith(".localhost");
   if (!loopback && (externalUrl.protocol !== "https:" || environment.NURITEO_PREVIEW_WILDCARD_READY !== "true")) {
@@ -108,19 +109,25 @@ export function parseInternalPreviewUrl(
   const encodedProjectId = match?.[1];
   const port = Number(match?.[2]);
   let projectId: string | undefined;
-  try { projectId = encodedProjectId === undefined ? undefined : decodeURIComponent(encodedProjectId); } catch { projectId = undefined; }
-  if (!match
-      || !projectId
-      || projectId !== expectedProjectId
-      || encodedProjectId !== encodeURIComponent(expectedProjectId)
-      || url.origin !== applicationOrigin.origin
-      || url.username
-      || url.password
-      || url.search
-      || url.hash
-      || !Number.isInteger(port)
-      || port < 1
-      || port > 65_535) {
+  try {
+    projectId = encodedProjectId === undefined ? undefined : decodeURIComponent(encodedProjectId);
+  } catch {
+    projectId = undefined;
+  }
+  if (
+    !match ||
+    !projectId ||
+    projectId !== expectedProjectId ||
+    encodedProjectId !== encodeURIComponent(expectedProjectId) ||
+    url.origin !== applicationOrigin.origin ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    !Number.isInteger(port) ||
+    port < 1 ||
+    port > 65_535
+  ) {
     throw new Error("invalid internal Preview URL");
   }
   return { baseUrl: url.href, port, projectId };
@@ -130,9 +137,19 @@ function parseExternalUrl(value: string | undefined): URL | null {
   if (!value) return null;
   try {
     const url = new URL(value);
-    if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password || url.pathname !== "/" || url.search || url.hash) return null;
+    if (
+      (url.protocol !== "http:" && url.protocol !== "https:") ||
+      url.username ||
+      url.password ||
+      url.pathname !== "/" ||
+      url.search ||
+      url.hash
+    )
+      return null;
     return url;
-  } catch { return null; }
+  } catch {
+    return null;
+  }
 }
 
 function normalizeBaseDomain(value: string | undefined): string | null {
@@ -142,9 +159,14 @@ function normalizeBaseDomain(value: string | undefined): string | null {
 }
 
 function isLoopbackHostname(hostname: string): boolean {
-  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || hostname.endsWith(".localhost");
+  return (
+    hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || hostname.endsWith(".localhost")
+  );
 }
 
-function disabled(code: DisabledPreviewOriginConfiguration["code"], message: string): DisabledPreviewOriginConfiguration {
+function disabled(
+  code: DisabledPreviewOriginConfiguration["code"],
+  message: string
+): DisabledPreviewOriginConfiguration {
   return { status: "disabled", code, message };
 }

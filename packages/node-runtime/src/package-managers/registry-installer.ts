@@ -39,9 +39,12 @@ interface PackageManifest {
 
 interface RegistryMetadata {
   "dist-tags"?: Record<string, string>;
-  versions?: Record<string, PackageManifest & {
-    dist?: { integrity?: string; tarball?: string };
-  }>;
+  versions?: Record<
+    string,
+    PackageManifest & {
+      dist?: { integrity?: string; tarball?: string };
+    }
+  >;
 }
 
 interface PackageRequest {
@@ -71,9 +74,9 @@ export class RegistryPackageInstaller {
     const manifestPath = join(request.cwd, "package.json");
     const manifest = this.#readManifest(manifestPath);
     const excluded = new Set(request.exclude ?? []);
-    const requested = (request.packages?.length
-      ? request.packages.map(parsePackageRequest)
-      : manifestRequests(manifest)).filter((item) => !excluded.has(item.name));
+    const requested = (
+      request.packages?.length ? request.packages.map(parsePackageRequest) : manifestRequests(manifest)
+    ).filter((item) => !excluded.has(item.name));
 
     if (request.packages?.length && request.save !== false) {
       const field = request.save ?? "dependencies";
@@ -110,9 +113,8 @@ export class RegistryPackageInstaller {
       pushUnique(reused, rootPackage);
       return;
     }
-    const target = parentPackageRoot && rootPackage
-      ? join(parentPackageRoot, "node_modules", request.name)
-      : rootTarget;
+    const target =
+      parentPackageRoot && rootPackage ? join(parentPackageRoot, "node_modules", request.name) : rootTarget;
     const existing = target === rootTarget ? rootPackage : this.#readInstalledPackage(target);
     if (existing && isReusable(existing, request.range)) {
       pushUnique(reused, existing);
@@ -127,10 +129,12 @@ export class RegistryPackageInstaller {
       const version = resolveVersion(metadata, request.range);
       const manifest = metadata.versions?.[version];
       const tarball = manifest?.dist?.tarball;
-      if (!manifest || !tarball) throw installError("ENOVERSION", `No registry tarball for ${request.name}@${request.range}`);
+      if (!manifest || !tarball)
+        throw installError("ENOVERSION", `No registry tarball for ${request.name}@${request.range}`);
 
       const response = await this.#fetch(tarball, signal ? { signal } : undefined);
-      if (!response.ok) throw installError("EFETCH", `Unable to download ${request.name}@${version}: HTTP ${response.status}`);
+      if (!response.ok)
+        throw installError("EFETCH", `Unable to download ${request.name}@${version}: HTTP ${response.status}`);
       const archive = new Uint8Array(await response.arrayBuffer());
       if (manifest.dist?.integrity && integritySha512(archive) !== manifest.dist.integrity) {
         throw installError("EINTEGRITY", `Integrity mismatch for ${request.name}@${version}`);
@@ -174,7 +178,7 @@ export class RegistryPackageInstaller {
       ...(signal ? { signal } : {})
     });
     if (!response.ok) throw installError("EFETCH", `Unable to resolve ${name}: HTTP ${response.status}`);
-    const metadata = await response.json() as RegistryMetadata;
+    const metadata = (await response.json()) as RegistryMetadata;
     this.#metadata.set(name, metadata);
     return metadata;
   }
@@ -193,9 +197,8 @@ export class RegistryPackageInstaller {
 
   #linkBins(nodeModulesRoot: string, packageRoot: string, manifest: PackageManifest): void {
     if (!manifest.bin) return;
-    const bins = typeof manifest.bin === "string"
-      ? { [unscopedName(manifest.name ?? "package")]: manifest.bin }
-      : manifest.bin;
+    const bins =
+      typeof manifest.bin === "string" ? { [unscopedName(manifest.name ?? "package")]: manifest.bin } : manifest.bin;
     for (const [name, path] of Object.entries(bins)) {
       if (!path || path.startsWith("/") || path.split("/").includes("..")) continue;
       this.#workspace.symlink(join(packageRoot, path), join(nodeModulesRoot, ".bin", name));
@@ -216,7 +219,10 @@ export class RegistryPackageInstaller {
     try {
       return JSON.parse(this.#workspace.readText(path)) as PackageManifest;
     } catch (error) {
-      throw installError("EBADMANIFEST", `Unable to read ${path}: ${error instanceof Error ? error.message : String(error)}`);
+      throw installError(
+        "EBADMANIFEST",
+        `Unable to read ${path}: ${error instanceof Error ? error.message : String(error)}`
+      );
     }
   }
 }
@@ -260,7 +266,9 @@ export function parsePackageRequest(specifier: string): PackageRequest {
 function resolveVersion(metadata: RegistryMetadata, range: string): string {
   const tag = metadata["dist-tags"]?.[range];
   if (tag && metadata.versions?.[tag]) return tag;
-  const versions = Object.keys(metadata.versions ?? {}).sort(compareVersions).reverse();
+  const versions = Object.keys(metadata.versions ?? {})
+    .sort(compareVersions)
+    .reverse();
   const version = versions.find((candidate) => satisfies(candidate, range));
   if (!version) throw installError("ENOVERSION", `No version satisfies ${range}`);
   return version;
@@ -270,7 +278,11 @@ function satisfies(version: string, range: string): boolean {
   const normalized = range.trim();
   if (!normalized || normalized === "*" || normalized === "latest") return true;
   if (normalized.includes("||")) return normalized.split("||").some((part) => satisfies(version, part));
-  if (normalized.includes(" ")) return normalized.split(/\s+/u).filter(Boolean).every((part) => satisfies(version, part));
+  if (normalized.includes(" "))
+    return normalized
+      .split(/\s+/u)
+      .filter(Boolean)
+      .every((part) => satisfies(version, part));
   const actual = parseVersion(version);
   if (!actual) return version === normalized;
   const operator = normalized.match(/^(\^|~|>=|<=|>|<|=)?\s*(\d+)(?:\.(\d+|x|X|\*))?(?:\.(\d+|x|X|\*))?/u);
@@ -278,7 +290,8 @@ function satisfies(version: string, range: string): boolean {
   const [, prefix = "", majorValue, minorValue, patchValue] = operator;
   const expected = [Number(majorValue), wildcardNumber(minorValue), wildcardNumber(patchValue)] as const;
   if (prefix === "^") {
-    const upper = expected[0] > 0 ? [expected[0] + 1, 0, 0] : expected[1] > 0 ? [0, expected[1] + 1, 0] : [0, 0, expected[2] + 1];
+    const upper =
+      expected[0] > 0 ? [expected[0] + 1, 0, 0] : expected[1] > 0 ? [0, expected[1] + 1, 0] : [0, 0, expected[2] + 1];
     return compareTuple(actual, expected) >= 0 && compareTuple(actual, upper) < 0;
   }
   if (prefix === "~") {

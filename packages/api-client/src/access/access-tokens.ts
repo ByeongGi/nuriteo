@@ -1,11 +1,6 @@
 import { mutationOptions } from "../browser-mutation.ts";
 import type { BrowserMutationOptions } from "../browser-mutation.ts";
-import {
-  type ApiResult,
-  type DomainRequestOptions,
-  validatedResult,
-  validatedResultForStatus
-} from "../domain.ts";
+import { type ApiResult, type DomainRequestOptions, validatedResult, validatedResultForStatus } from "../domain.ts";
 import type { ApiClient } from "../types.ts";
 import {
   readBoundedArray,
@@ -20,14 +15,7 @@ import {
 
 const KINDS = ["personal", "project"] as const;
 const STATUSES = ["active", "revoked", "expired"] as const;
-const SCOPES = [
-  "project:read",
-  "project:write",
-  "project:publish",
-  "project:manage",
-  "git:read",
-  "git:write"
-] as const;
+const SCOPES = ["project:read", "project:write", "project:publish", "project:manage", "git:read", "git:write"] as const;
 
 export type AccessTokenKind = (typeof KINDS)[number];
 export type AccessTokenStatus = (typeof STATUSES)[number];
@@ -142,8 +130,19 @@ function parseIssuedAccessToken(value: unknown): IssuedAccessToken {
 
 function parseAccessToken(value: unknown): AccessToken {
   const record = readExactRecord(value, [
-    "createdAt", "expiresAt", "id", "kind", "lastApiCategory", "lastUsedAt", "name",
-    "prefix", "projectId", "recentSourceIps", "revokedAt", "scopes", "status"
+    "createdAt",
+    "expiresAt",
+    "id",
+    "kind",
+    "lastApiCategory",
+    "lastUsedAt",
+    "name",
+    "prefix",
+    "projectId",
+    "recentSourceIps",
+    "revokedAt",
+    "scopes",
+    "status"
   ]);
   const kind = readEnum(record, "kind", KINDS);
   const projectId = readNullableUuidV7(record, "projectId");
@@ -153,9 +152,7 @@ function parseAccessToken(value: unknown): AccessToken {
     kind,
     name: readBoundedString(record, "name", 480, { maxCharacters: 120 }),
     projectId,
-    scopes: readBoundedArray(record, "scopes", SCOPES.length).map((scope) =>
-      readEnum({ scope }, "scope", SCOPES)
-    ),
+    scopes: readBoundedArray(record, "scopes", SCOPES.length).map((scope) => readEnum({ scope }, "scope", SCOPES)),
     status: readEnum(record, "status", STATUSES),
     prefix: readBoundedString(record, "prefix", 64),
     createdAt: readUtcTimestamp(record, "createdAt"),
@@ -163,9 +160,7 @@ function parseAccessToken(value: unknown): AccessToken {
     revokedAt: readNullableUtcTimestamp(record, "revokedAt"),
     lastUsedAt: readNullableUtcTimestamp(record, "lastUsedAt"),
     lastApiCategory: nullableString(record, "lastApiCategory", 64),
-    recentSourceIps: readBoundedArray(record, "recentSourceIps", 5).map((ip) =>
-      readBoundedString({ ip }, "ip", 45)
-    )
+    recentSourceIps: readBoundedArray(record, "recentSourceIps", 5).map((ip) => readBoundedString({ ip }, "ip", 45))
   };
 }
 

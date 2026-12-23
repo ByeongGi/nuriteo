@@ -33,10 +33,7 @@ async function testUrlHeadersJsonBodyAndRequestId(): Promise<void> {
     fetch: async (input, init) => {
       receivedUrl = String(input);
       receivedInit = init;
-      return Response.json(
-        { id: "project-1" },
-        { status: 201, headers: { "x-request-id": "request-123" } }
-      );
+      return Response.json({ id: "project-1" }, { status: 201, headers: { "x-request-id": "request-123" } });
     }
   });
 
@@ -103,9 +100,7 @@ async function testProblemDetailsAndSafeErrors(): Promise<void> {
       })
   });
 
-  const error = await captureError(
-    client.post("/projects", { credential: "payload-do-not-leak" })
-  );
+  const error = await captureError(client.post("/projects", { credential: "payload-do-not-leak" }));
   assert.ok(error instanceof ApiError);
   assert.equal(error.status, 422);
   assert.equal(error.code, "VALIDATION_FAILED");
@@ -221,21 +216,12 @@ async function testTimerAndListenerCleanup(): Promise<void> {
 }
 
 async function testConfigurationBoundaries(): Promise<void> {
-  assert.throws(
-    () => createApiClient({ baseUrl: "https://user:secret@example.test" }),
-    ApiConfigurationError
-  );
+  assert.throws(() => createApiClient({ baseUrl: "https://user:secret@example.test" }), ApiConfigurationError);
   assert.throws(() => createApiClient({ timeoutMs: 0 }), ApiConfigurationError);
-  assert.throws(
-    () => createApiClient({ maxResponseBytes: 16_777_217 }),
-    ApiConfigurationError
-  );
+  assert.throws(() => createApiClient({ maxResponseBytes: 16_777_217 }), ApiConfigurationError);
 
   const client = createApiClient({ fetch: async () => Response.json({}) });
-  await assert.rejects(
-    client.get("/../private"),
-    (error) => error instanceof ApiConfigurationError
-  );
+  await assert.rejects(client.get("/../private"), (error) => error instanceof ApiConfigurationError);
   await assert.rejects(
     client.post("/projects", 1n),
     (error) => error instanceof ApiClientError && error.kind === "serialization"

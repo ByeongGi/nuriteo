@@ -69,13 +69,23 @@ export function toError(failure: ResolutionFailure): Error & { code: string } {
   });
 }
 
-function fail(code: ResolutionCode, message: string, errorClass: ErrorClass = "Error", extra: Partial<ResolutionFailure> = {}): ResolutionError {
+function fail(
+  code: ResolutionCode,
+  message: string,
+  errorClass: ErrorClass = "Error",
+  extra: Partial<ResolutionFailure> = {}
+): ResolutionError {
   return new ResolutionError({ code, message, errorClass, ...extra });
 }
 
 export const errors = {
   moduleNotFound(path: string, base: string, exactUrl: string | null): ResolutionError {
-    return fail("ERR_MODULE_NOT_FOUND", `Cannot find ${exactUrl === null ? "package" : "module"} '${path}' imported from ${base}`, "Error", exactUrl === null ? {} : { url: exactUrl });
+    return fail(
+      "ERR_MODULE_NOT_FOUND",
+      `Cannot find ${exactUrl === null ? "package" : "module"} '${path}' imported from ${base}`,
+      "Error",
+      exactUrl === null ? {} : { url: exactUrl }
+    );
   },
   packagePathNotExported(pkgPath: string, subpath: string, base: string | undefined): ResolutionError {
     const from = base === undefined ? "" : ` imported from ${base}`;
@@ -94,12 +104,27 @@ export const errors = {
     );
   },
   unsupportedDirImport(path: string, base: string, exactUrl: string): ResolutionError {
-    return fail("ERR_UNSUPPORTED_DIR_IMPORT", `Directory import '${path}' is not supported resolving ES modules imported from ${base}`, "Error", { url: exactUrl });
+    return fail(
+      "ERR_UNSUPPORTED_DIR_IMPORT",
+      `Directory import '${path}' is not supported resolving ES modules imported from ${base}`,
+      "Error",
+      { url: exactUrl }
+    );
   },
   invalidModuleSpecifier(request: string, reason: string, base: string | undefined): ResolutionError {
-    return fail("ERR_INVALID_MODULE_SPECIFIER", `Invalid module "${request}" ${reason}${base === undefined ? "" : ` imported from ${base}`}`, "TypeError");
+    return fail(
+      "ERR_INVALID_MODULE_SPECIFIER",
+      `Invalid module "${request}" ${reason}${base === undefined ? "" : ` imported from ${base}`}`,
+      "TypeError"
+    );
   },
-  invalidPackageTarget(pkgPath: string, key: string, target: unknown, isImport: boolean, base: string | undefined): ResolutionError {
+  invalidPackageTarget(
+    pkgPath: string,
+    key: string,
+    target: unknown,
+    isImport: boolean,
+    base: string | undefined
+  ): ResolutionError {
     const shown = typeof target === "object" && target !== null ? JSON.stringify(target, null, "") : String(target);
     // Node stringifies the target before building the message, so the hint applies to any non-"./" target.
     const relError = !isImport && shown.length > 0 && !shown.startsWith("./");
@@ -114,10 +139,16 @@ export const errors = {
   },
   /** Node 26 src/node_modules.cc GetPackageJSON: a package.json that exists but cannot be read. */
   unreadablePackageConfig(path: string, failure: ReadFailure): ResolutionError {
-    return fail("ERR_INVALID_PACKAGE_CONFIG", `Cannot read package config ${path}: ${uvMessage(failure.code, failure.errno)}.`);
+    return fail(
+      "ERR_INVALID_PACKAGE_CONFIG",
+      `Cannot read package config ${path}: ${uvMessage(failure.code, failure.errno)}.`
+    );
   },
   invalidPackageConfig(path: string, base: string | undefined, message: string | undefined): ResolutionError {
-    return fail("ERR_INVALID_PACKAGE_CONFIG", `Invalid package config ${path}${base === undefined ? "" : ` while importing ${base}`}${message === undefined ? "" : `. ${message}`}`);
+    return fail(
+      "ERR_INVALID_PACKAGE_CONFIG",
+      `Invalid package config ${path}${base === undefined ? "" : ` while importing ${base}`}${message === undefined ? "" : `. ${message}`}`
+    );
   },
   unsupportedResolveRequest(specifier: string, base: string): ResolutionError {
     return fail(
@@ -134,7 +165,10 @@ export const errors = {
     return fail("MODULE_NOT_FOUND", `Cannot find module '${request}'`);
   },
   cjsInvalidMain(filename: string): ResolutionError {
-    return fail("MODULE_NOT_FOUND", `Cannot find module '${filename}'. Please verify that the package.json has a valid "main" entry`);
+    return fail(
+      "MODULE_NOT_FOUND",
+      `Cannot find module '${filename}'. Please verify that the package.json has a valid "main" entry`
+    );
   },
   fileUrl(code: "ERR_INVALID_FILE_URL_PATH" | "ERR_INVALID_URL_SCHEME", message: string): ResolutionError {
     return fail(code, message, "TypeError");

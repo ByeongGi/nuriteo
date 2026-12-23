@@ -48,9 +48,7 @@ function assertExisting(relativePath: string, label: string): void {
   assert(fs.existsSync(resolveRepositoryPath(relativePath)), `${label} does not exist: ${relativePath}`);
 }
 
-const inventory = JSON.parse(
-  fs.readFileSync(resolveRepositoryPath(relativeManifest), "utf8")
-) as Inventory;
+const inventory = JSON.parse(fs.readFileSync(resolveRepositoryPath(relativeManifest), "utf8")) as Inventory;
 
 assert.equal(inventory.schemaVersion, 1);
 assert.equal(inventory.taskId, "LEG-001");
@@ -61,10 +59,7 @@ assert.equal(inventory.cleanupCompletedAt, "2026-10-11");
 assert.equal(inventory.baselineManifest, "release/gates/self-hosted-rc-baseline.json");
 assertExisting(inventory.baselineManifest, "RC baseline manifest");
 
-assert.deepEqual(
-  inventory.policy.productionSurfaces,
-  ["apps/web", "crates/nuriteo-server", "packages/api-client"]
-);
+assert.deepEqual(inventory.policy.productionSurfaces, ["apps/web", "crates/nuriteo-server", "packages/api-client"]);
 assert.equal(inventory.policy.targetRuntimePackage, "packages/workspace-runtime");
 assert.equal(inventory.policy.removalTask, "LEG-002");
 assert.equal(inventory.policy.cleanupTask, "LEG-003");
@@ -92,7 +87,11 @@ for (const replacement of inventory.replacements) {
   assert.match(replacement.nextAction, /^[a-z][a-z-]+$/u, `${replacement.id} next action is invalid`);
 
   if (replacement.nextTask === "LEG-002") {
-    assert.equal(fs.existsSync(resolveRepositoryPath(replacement.source)), false, `${replacement.id} legacy source must be removed`);
+    assert.equal(
+      fs.existsSync(resolveRepositoryPath(replacement.source)),
+      false,
+      `${replacement.id} legacy source must be removed`
+    );
     assertExisting(replacement.target, `${replacement.id} replacement target`);
   } else {
     assert.equal(replacement.state, "cleaned");
@@ -100,7 +99,8 @@ for (const replacement of inventory.replacements) {
   }
   if (replacement.secondaryTarget) assertExisting(replacement.secondaryTarget, `${replacement.id} secondary target`);
   if (replacement.generatedTarget) assertExisting(replacement.generatedTarget, `${replacement.id} generated target`);
-  if (replacement.testFixtureTarget) assertExisting(replacement.testFixtureTarget, `${replacement.id} test fixture target`);
+  if (replacement.testFixtureTarget)
+    assertExisting(replacement.testFixtureTarget, `${replacement.id} test fixture target`);
 }
 
 const webManifest = JSON.parse(fs.readFileSync(resolveRepositoryPath("apps/web/package.json"), "utf8")) as {
@@ -114,7 +114,7 @@ assert.match(assetBuilder, /packages\/workspace-runtime\/assets/u, "asset builde
 assert.doesNotMatch(assetBuilder, /apps\/preview-service/u);
 
 console.log(
-  `self-hosted legacy replacement inventory ok (${inventory.replacements.length} paths, `
-  + `${inventory.replacements.filter(({ state }) => state !== "cleaned").length} source migrations and `
-  + `${inventory.replacements.filter(({ state }) => state === "cleaned").length} cleanups complete)`
+  `self-hosted legacy replacement inventory ok (${inventory.replacements.length} paths, ` +
+    `${inventory.replacements.filter(({ state }) => state !== "cleaned").length} source migrations and ` +
+    `${inventory.replacements.filter(({ state }) => state === "cleaned").length} cleanups complete)`
 );

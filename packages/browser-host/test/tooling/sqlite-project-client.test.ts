@@ -21,9 +21,15 @@ class FakeWorker {
     });
   }
 
-  addEventListener(type, listener) { this.listeners[type].add(listener); }
-  removeEventListener(type, listener) { this.listeners[type].delete(listener); }
-  terminate() { this.terminated = true; }
+  addEventListener(type, listener) {
+    this.listeners[type].add(listener);
+  }
+  removeEventListener(type, listener) {
+    this.listeners[type].delete(listener);
+  }
+  terminate() {
+    this.terminated = true;
+  }
 }
 
 const worker = new FakeWorker();
@@ -42,6 +48,8 @@ assert.ok(worker.messages.every((message) => message.projectId === "project-a" &
 client.close();
 assert.equal(worker.terminated, true);
 await assert.rejects(client.readValues(), { code: "ESQLITECLOSED" });
-assert.throws(() => createSqliteProjectClient({ projectId: "../escape", createWorker: () => new FakeWorker() }), { code: "ESQLITEPROJECT" });
+assert.throws(() => createSqliteProjectClient({ projectId: "../escape", createWorker: () => new FakeWorker() }), {
+  code: "ESQLITEPROJECT"
+});
 
 console.log("sqlite project client test ok");

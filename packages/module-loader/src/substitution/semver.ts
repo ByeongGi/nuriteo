@@ -44,17 +44,34 @@ function term(text: string): Comparator[] | null {
   switch (op) {
     case "":
     case "=":
-      return wildcard(minor) || wildcard(patch) ? [{ op: ">=", version: low }, { op: "<", version: upper }] : [{ op: "=", version: low }];
+      return wildcard(minor) || wildcard(patch)
+        ? [
+            { op: ">=", version: low },
+            { op: "<", version: upper }
+          ]
+        : [{ op: "=", version: low }];
     case "^": {
-      const ceiling: Version = M > 0 || wildcard(minor) ? nextMajor : m > 0 || wildcard(patch) ? nextMinor : [M, m, p + 1];
-      return [{ op: ">=", version: low }, { op: "<", version: ceiling }];
+      const ceiling: Version =
+        M > 0 || wildcard(minor) ? nextMajor : m > 0 || wildcard(patch) ? nextMinor : [M, m, p + 1];
+      return [
+        { op: ">=", version: low },
+        { op: "<", version: ceiling }
+      ];
     }
     case "~":
-      return [{ op: ">=", version: low }, { op: "<", version: wildcard(minor) ? nextMajor : nextMinor }];
+      return [
+        { op: ">=", version: low },
+        { op: "<", version: wildcard(minor) ? nextMajor : nextMinor }
+      ];
     case ">=":
       return [{ op: ">=", version: low }];
     case ">":
-      return [{ op: wildcard(minor) || wildcard(patch) ? ">=" : ">", version: wildcard(minor) || wildcard(patch) ? upper : low }];
+      return [
+        {
+          op: wildcard(minor) || wildcard(patch) ? ">=" : ">",
+          version: wildcard(minor) || wildcard(patch) ? upper : low
+        }
+      ];
     case "<":
       return [{ op: "<", version: low }];
     case "<=":
@@ -68,7 +85,10 @@ export function parseRange(text: string): Range | null {
   const alternatives: Comparator[][] = [];
   for (const alternative of text.split("||")) {
     const comparators: Comparator[] = [];
-    for (const part of alternative.trim().replace(/(\^|~|>=|<=|>|<|=)\s+/g, "$1").split(/\s+/)) {
+    for (const part of alternative
+      .trim()
+      .replace(/(\^|~|>=|<=|>|<|=)\s+/g, "$1")
+      .split(/\s+/)) {
       if (part === "") continue;
       const expanded = term(part);
       if (expanded === null) return null;
@@ -99,7 +119,11 @@ export function satisfies(versionText: string, range: Range): boolean {
   const parsed = parseVersion(versionText);
   if (parsed === null) return false;
   return range.some((comparators) => {
-    if (parsed.prerelease && !comparators.some((comparator) => comparator.op === "=" && compare(comparator.version, parsed.version) === 0)) return false;
+    if (
+      parsed.prerelease &&
+      !comparators.some((comparator) => comparator.op === "=" && compare(comparator.version, parsed.version) === 0)
+    )
+      return false;
     return comparators.every((comparator) => holds(comparator, parsed.version));
   });
 }

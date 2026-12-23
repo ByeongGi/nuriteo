@@ -11,9 +11,18 @@ import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
 import { describeDotenvProblem, parseDotenv } from "@/projects/_utils/project-environment.ts";
-import { deleteEnvironmentVariable, importEnvironmentVariables, writeEnvironmentVariable } from "@/services/projects/api.ts";
+import {
+  deleteEnvironmentVariable,
+  importEnvironmentVariables,
+  writeEnvironmentVariable
+} from "@/services/projects/api.ts";
 
-import type { EnvironmentVariable, EnvironmentVariableKind, ProjectEnvironment, ProjectOwner } from "@nuriteo/api-client";
+import type {
+  EnvironmentVariable,
+  EnvironmentVariableKind,
+  ProjectEnvironment,
+  ProjectOwner
+} from "@nuriteo/api-client";
 import type { FormEvent } from "react";
 
 export interface ProjectEnvironmentTarget {
@@ -74,7 +83,10 @@ export function useProjectEnvironment(target: ProjectEnvironmentTarget, initial:
     const value = String(data.get("value") ?? "");
     const nameProblem = environmentNameProblem(name);
     if (nameProblem !== undefined) {
-      setFeedback({ error: true, text: w.project.environment.errors[nameProblem === "reserved" ? "RESERVED" : "INVALID"] });
+      setFeedback({
+        error: true,
+        text: w.project.environment.errors[nameProblem === "reserved" ? "RESERVED" : "INVALID"]
+      });
       return;
     }
     if (kind === "secret" && value === "") {
@@ -85,11 +97,18 @@ export function useProjectEnvironment(target: ProjectEnvironmentTarget, initial:
     await mutation.run(async () => {
       setFeedback(undefined);
       try {
-        const result = await writeEnvironmentVariable(createBrowserApiClient(), { ...target, name, kind, value }, { csrfToken: readCsrfCredential() });
+        const result = await writeEnvironmentVariable(
+          createBrowserApiClient(),
+          { ...target, name, kind, value },
+          { csrfToken: readCsrfCredential() }
+        );
         setEnvironment(result.data);
         form.reset();
         startEditing(undefined);
-        setFeedback({ error: false, text: formatMessage(replacing ? w.project.environment.replaced : w.project.environment.added, { name }) });
+        setFeedback({
+          error: false,
+          text: formatMessage(replacing ? w.project.environment.replaced : w.project.environment.added, { name })
+        });
       } catch (error) {
         setFeedback({ error: true, text: environmentErrorMessage(error, w) });
       }
@@ -103,8 +122,15 @@ export function useProjectEnvironment(target: ProjectEnvironmentTarget, initial:
     await mutation.run(async () => {
       setFeedback(undefined);
       try {
-        await deleteEnvironmentVariable(createBrowserApiClient(), { ...target, name: variable.name }, { csrfToken: readCsrfCredential() });
-        setEnvironment((current) => ({ ...current, items: current.items.filter((item) => item.name !== variable.name) }));
+        await deleteEnvironmentVariable(
+          createBrowserApiClient(),
+          { ...target, name: variable.name },
+          { csrfToken: readCsrfCredential() }
+        );
+        setEnvironment((current) => ({
+          ...current,
+          items: current.items.filter((item) => item.name !== variable.name)
+        }));
         if (editing?.name === variable.name) startEditing(undefined);
         setFeedback({ error: false, text: formatMessage(w.project.environment.deleted, { name: variable.name }) });
       } catch (error) {
@@ -119,15 +145,22 @@ export function useProjectEnvironment(target: ProjectEnvironmentTarget, initial:
     await mutation.run(async () => {
       setFeedback(undefined);
       try {
-        const result = await importEnvironmentVariables(createBrowserApiClient(), {
-          ...target,
-          kind: importAsSecret ? "secret" : "plain",
-          overwrite,
-          items: parsed.entries
-        }, { csrfToken: readCsrfCredential() });
+        const result = await importEnvironmentVariables(
+          createBrowserApiClient(),
+          {
+            ...target,
+            kind: importAsSecret ? "secret" : "plain",
+            overwrite,
+            items: parsed.entries
+          },
+          { csrfToken: readCsrfCredential() }
+        );
         setEnvironment(result.data);
         setDotenv("");
-        setFeedback({ error: false, text: `${formatMessage(w.project.environment.imported, { count: parsed.entries.length })}${overwrite ? "" : w.project.environment.importKeptExisting}` });
+        setFeedback({
+          error: false,
+          text: `${formatMessage(w.project.environment.imported, { count: parsed.entries.length })}${overwrite ? "" : w.project.environment.importKeptExisting}`
+        });
       } catch (error) {
         setFeedback({ error: true, text: environmentErrorMessage(error, w) });
       }

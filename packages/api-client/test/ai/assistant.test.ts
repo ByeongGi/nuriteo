@@ -34,7 +34,7 @@ async function settingsContract(): Promise<void> {
   const client = createApiClient({
     fetch: async (input, init) => {
       calls.push({ url: String(input), init });
-      return Response.json(settingsPayload(), { headers: { etag: "\"ai-settings-v3\"" } });
+      return Response.json(settingsPayload(), { headers: { etag: '"ai-settings-v3"' } });
     }
   });
   const read = await getAiSettings(client);
@@ -43,21 +43,26 @@ async function settingsContract(): Promise<void> {
   assert.equal(read.data.usageLast24h.requests, 0);
   assert.equal(calls[0]?.url, "/api/v1/admin/ai-settings");
 
-  await updateAiSettings(client, 3, {
-    enabled: true,
-    provider: "anthropic",
-    baseUrl: null,
-    model: "claude-opus-5-5",
-    maxOutputTokens: 16000,
-    requestsPerHour: 60,
-    tokensPerDay: 2_000_000,
-    inlineCompletionEnabled: false,
-    apiKey: "sk-test"
-  }, { csrfToken: CSRF });
+  await updateAiSettings(
+    client,
+    3,
+    {
+      enabled: true,
+      provider: "anthropic",
+      baseUrl: null,
+      model: "claude-opus-5-5",
+      maxOutputTokens: 16000,
+      requestsPerHour: 60,
+      tokensPerDay: 2_000_000,
+      inlineCompletionEnabled: false,
+      apiKey: "sk-test"
+    },
+    { csrfToken: CSRF }
+  );
   const put = calls[1]!;
   assert.equal(put.init?.method, "PUT");
   const headers = new Headers(put.init?.headers);
-  assert.equal(headers.get("if-match"), "\"ai-settings-v3\"");
+  assert.equal(headers.get("if-match"), '"ai-settings-v3"');
   assert.equal(headers.get("x-csrf-token"), CSRF);
   assert.deepEqual(JSON.parse(String(put.init?.body)).apiKey, "sk-test");
 
@@ -94,20 +99,28 @@ async function statusAndCompletionContract(): Promise<void> {
   const status = await getAiStatus(client);
   assert.equal(status.data.enabled, true);
   assert.equal(status.data.usage.tokensToday, 500);
-  const completion = await requestAiCompletion(client, {
-    owner: OWNER, projectId: PROJECT_ID, path: "src/a.ts", prefix: "function f() {", suffix: "}"
-  }, { csrfToken: CSRF });
+  const completion = await requestAiCompletion(
+    client,
+    {
+      owner: OWNER,
+      projectId: PROJECT_ID,
+      path: "src/a.ts",
+      prefix: "function f() {",
+      suffix: "}"
+    },
+    { csrfToken: CSRF }
+  );
   assert.equal(completion.data.completion, "return 1;");
   assert.equal(calls[1], `/api/v1/workspaces/users/${USER_ID}/projects/${PROJECT_ID}/ai/completions`);
 }
 
 function parserHandlesChunkBoundaries(): void {
   const stream = [
-    "event: delta\ndata: {\"text\":\"안녕\"}\n\n",
+    'event: delta\ndata: {"text":"안녕"}\n\n',
     ": keep-alive\n\n",
-    "event: edit\r\ndata: {\"edit\":{\"op\":\"delete\",\"path\":\"old.txt\"}}\r\n\r\n",
-    "event: usage\ndata: {\"inputTokens\":10,\"outputTokens\":3}\n\n",
-    "event: done\ndata: {\"stopReason\":\"end_turn\"}"
+    'event: edit\r\ndata: {"edit":{"op":"delete","path":"old.txt"}}\r\n\r\n',
+    'event: usage\ndata: {"inputTokens":10,"outputTokens":3}\n\n',
+    'event: done\ndata: {"stopReason":"end_turn"}'
   ].join("");
   for (const size of [1, 2, 3, 7, 64, stream.length]) {
     const parser = createAiChatEventParser();
@@ -116,12 +129,16 @@ function parserHandlesChunkBoundaries(): void {
       events.push(...parser.push(stream.slice(index, index + size)));
     }
     events.push(...parser.finish());
-    assert.deepEqual(events, [
-      { type: "delta", text: "안녕" },
-      { type: "edit", edit: { op: "delete", path: "old.txt" } },
-      { type: "usage", inputTokens: 10, outputTokens: 3 },
-      { type: "done", stopReason: "end_turn" }
-    ], `chunk size ${size}`);
+    assert.deepEqual(
+      events,
+      [
+        { type: "delta", text: "안녕" },
+        { type: "edit", edit: { op: "delete", path: "old.txt" } },
+        { type: "usage", inputTokens: 10, outputTokens: 3 },
+        { type: "done", stopReason: "end_turn" }
+      ],
+      `chunk size ${size}`
+    );
   }
 }
 
@@ -131,16 +148,22 @@ function parserRejectsMalformedEvents(): void {
   assert.deepEqual(parser.push("event: delta\ndata: nope\n\n"), [
     { type: "error", code: "AI_RESPONSE_INVALID", message: "The response stream was malformed." }
   ]);
-  assert.deepEqual(parser.push("event: error\ndata: {\"code\":\"AI_PROVIDER_AUTH\",\"message\":\"bad key\"}\n\n"), [
+  assert.deepEqual(parser.push('event: error\ndata: {"code":"AI_PROVIDER_AUTH","message":"bad key"}\n\n'), [
     { type: "error", code: "AI_PROVIDER_AUTH", message: "bad key" }
   ]);
-  assert.equal(parser.push("event: error\ndata: {\"code\":\"WHO\",\"message\":\"x\"}\n\n")[0]?.type, "error");
+  assert.equal(parser.push('event: error\ndata: {"code":"WHO","message":"x"}\n\n')[0]?.type, "error");
 }
 
 function editParsing(): void {
-  assert.deepEqual(parseAiFileEdit({ op: "patch", path: "a.ts", blocks: [{ search: "a", replace: "b" }], description: "fix" }), {
-    op: "patch", path: "a.ts", blocks: [{ search: "a", replace: "b" }], description: "fix"
-  });
+  assert.deepEqual(
+    parseAiFileEdit({ op: "patch", path: "a.ts", blocks: [{ search: "a", replace: "b" }], description: "fix" }),
+    {
+      op: "patch",
+      path: "a.ts",
+      blocks: [{ search: "a", replace: "b" }],
+      description: "fix"
+    }
+  );
   assert.throws(() => parseAiFileEdit({ op: "patch", path: "a.ts", blocks: [] }));
   assert.throws(() => parseAiFileEdit({ op: "patch", path: "a.ts", blocks: [{ search: "", replace: "b" }] }));
   assert.throws(() => parseAiFileEdit({ op: "create", path: "a.ts" }));
@@ -151,50 +174,79 @@ function editParsing(): void {
 async function chatStreamContract(): Promise<void> {
   let captured: { url: string; init: RequestInit | undefined } | undefined;
   const encoder = new TextEncoder();
-  const chunks = ["event: delta\ndata: {\"te", "xt\":\"hi\"}\n\nevent: done\ndata: {\"stopReason\":\"end_turn\"}\n\n"];
+  const chunks = ['event: delta\ndata: {"te', 'xt":"hi"}\n\nevent: done\ndata: {"stopReason":"end_turn"}\n\n'];
   const fetch: typeof globalThis.fetch = async (input, init) => {
     captured = { url: String(input), init };
-    return new Response(new ReadableStream({
-      start(controller) {
-        for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
-        controller.close();
-      }
-    }), { headers: { "content-type": "text/event-stream" } });
+    return new Response(
+      new ReadableStream({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+          controller.close();
+        }
+      }),
+      { headers: { "content-type": "text/event-stream" } }
+    );
   };
   const events: AiChatEvent[] = [];
-  for await (const event of streamAiChat(OWNER, PROJECT_ID, { messages: [{ role: "user", content: "hello" }] }, { csrfToken: CSRF, fetch })) {
+  for await (const event of streamAiChat(
+    OWNER,
+    PROJECT_ID,
+    { messages: [{ role: "user", content: "hello" }] },
+    { csrfToken: CSRF, fetch }
+  )) {
     events.push(event);
   }
-  assert.deepEqual(events, [{ type: "delta", text: "hi" }, { type: "done", stopReason: "end_turn" }]);
+  assert.deepEqual(events, [
+    { type: "delta", text: "hi" },
+    { type: "done", stopReason: "end_turn" }
+  ]);
   assert.equal(captured?.url, `/api/v1/workspaces/users/${USER_ID}/projects/${PROJECT_ID}/ai/chat`);
   assert.equal(new Headers(captured?.init?.headers).get("x-csrf-token"), CSRF);
 
-  const truncated: typeof globalThis.fetch = async () => new Response("event: delta\ndata: {\"text\":\"a\"}\n\n", {
-    headers: { "content-type": "text/event-stream; charset=utf-8" }
-  });
+  const truncated: typeof globalThis.fetch = async () =>
+    new Response('event: delta\ndata: {"text":"a"}\n\n', {
+      headers: { "content-type": "text/event-stream; charset=utf-8" }
+    });
   const interrupted: AiChatEvent[] = [];
-  for await (const event of streamAiChat(OWNER, PROJECT_ID, { messages: [{ role: "user", content: "x" }] }, { csrfToken: CSRF, fetch: truncated })) {
+  for await (const event of streamAiChat(
+    OWNER,
+    PROJECT_ID,
+    { messages: [{ role: "user", content: "x" }] },
+    { csrfToken: CSRF, fetch: truncated }
+  )) {
     interrupted.push(event);
   }
   assert.equal(interrupted.at(-1)?.type, "error");
 }
 
 async function chatProblemBeforeStream(): Promise<void> {
-  const fetch: typeof globalThis.fetch = async () => Response.json({
-    type: "/docs/problems/rate-limited",
-    title: "Rate limit exceeded",
-    status: 429,
-    detail: "x",
-    instance: "/api/v1/x",
-    code: "RATE_LIMITED",
-    request_id: "req-1",
-    errors: []
-  }, { status: 429, headers: { "content-type": "application/problem+json" } });
-  await assert.rejects(async () => {
-    for await (const _ of streamAiChat(OWNER, PROJECT_ID, { messages: [{ role: "user", content: "x" }] }, { csrfToken: CSRF, fetch })) {
-      // drain
-    }
-  }, (error: unknown) => error instanceof ApiError && error.status === 429 && error.code === "RATE_LIMITED");
+  const fetch: typeof globalThis.fetch = async () =>
+    Response.json(
+      {
+        type: "/docs/problems/rate-limited",
+        title: "Rate limit exceeded",
+        status: 429,
+        detail: "x",
+        instance: "/api/v1/x",
+        code: "RATE_LIMITED",
+        request_id: "req-1",
+        errors: []
+      },
+      { status: 429, headers: { "content-type": "application/problem+json" } }
+    );
+  await assert.rejects(
+    async () => {
+      for await (const _ of streamAiChat(
+        OWNER,
+        PROJECT_ID,
+        { messages: [{ role: "user", content: "x" }] },
+        { csrfToken: CSRF, fetch }
+      )) {
+        // drain
+      }
+    },
+    (error: unknown) => error instanceof ApiError && error.status === 429 && error.code === "RATE_LIMITED"
+  );
 }
 
 async function invalidChatRequestsFailBeforeFetch(): Promise<void> {
@@ -210,7 +262,12 @@ async function invalidChatRequestsFailBeforeFetch(): Promise<void> {
   await assert.rejects(run([{ role: "assistant", content: "x" }]), ApiConfigurationError);
   await assert.rejects(run([{ role: "user", content: "x".repeat(70_000) }]), ApiConfigurationError);
   await assert.rejects(async () => {
-    for await (const _ of streamAiChat({ ownerType: "user", ownerId: "bad" }, PROJECT_ID, { messages: [{ role: "user", content: "x" }] }, { csrfToken: CSRF, fetch })) {
+    for await (const _ of streamAiChat(
+      { ownerType: "user", ownerId: "bad" },
+      PROJECT_ID,
+      { messages: [{ role: "user", content: "x" }] },
+      { csrfToken: CSRF, fetch }
+    )) {
       // drain
     }
   }, ApiConfigurationError);

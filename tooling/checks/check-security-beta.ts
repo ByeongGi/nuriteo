@@ -15,8 +15,14 @@ const checklist = readJson("compat/security-beta-checklist.json");
 assert(checklist.schemaVersion === 1, "unexpected security beta checklist schema");
 assert(checklist.gate === "SG27", "security beta checklist must target SG27");
 assert(checklist.status === "pass", "security beta checklist status must be pass");
-assert(Array.isArray(checklist.unresolvedHighRisk) && checklist.unresolvedHighRisk.length === 0, "unresolved high-risk items must be empty");
-assert(Array.isArray(checklist.items) && checklist.items.length >= 7, "security beta checklist must include core items");
+assert(
+  Array.isArray(checklist.unresolvedHighRisk) && checklist.unresolvedHighRisk.length === 0,
+  "unresolved high-risk items must be empty"
+);
+assert(
+  Array.isArray(checklist.items) && checklist.items.length >= 7,
+  "security beta checklist must include core items"
+);
 
 for (const item of checklist.items) {
   assert(item.status === "pass", `checklist item not pass: ${item.id}`);
@@ -33,9 +39,18 @@ for (const requiredPath of checklist.requiredPaths) {
 
 const headersSource = fs.readFileSync("packages/browser-host/src/security/headers.ts", "utf8");
 assert(headersSource.includes("validateRuntimeHeaders"), "CSP/COOP/COEP validator export missing");
-assert(headersSource.includes("Cross-Origin-Opener-Policy") || headersSource.includes("cross-origin-opener-policy"), "COOP validation missing");
-assert(headersSource.includes("Cross-Origin-Embedder-Policy") || headersSource.includes("cross-origin-embedder-policy"), "COEP validation missing");
-assert(headersSource.includes("content-security-policy") || headersSource.includes("Content-Security-Policy"), "CSP validation missing");
+assert(
+  headersSource.includes("Cross-Origin-Opener-Policy") || headersSource.includes("cross-origin-opener-policy"),
+  "COOP validation missing"
+);
+assert(
+  headersSource.includes("Cross-Origin-Embedder-Policy") || headersSource.includes("cross-origin-embedder-policy"),
+  "COEP validation missing"
+);
+assert(
+  headersSource.includes("content-security-policy") || headersSource.includes("Content-Security-Policy"),
+  "CSP validation missing"
+);
 
 const credentialsSource = fs.readFileSync("packages/browser-host/src/security/credentials.ts", "utf8");
 assert(credentialsSource.includes("redactSecrets"), "credential redaction helper missing");
@@ -60,16 +75,25 @@ assert(abuseSource.includes("assertAbuseAllowed"), "assertAbuseAllowed helper mi
 
 const zipSource = fs.readFileSync("packages/browser-host/src/onboarding/zip-adapter.ts", "utf8");
 assert(zipSource.includes("checkAbuse"), "zip import must call checkAbuse");
-assert(zipSource.includes('kind: "archive"') || zipSource.includes("kind: \"archive\""), "zip import must check archive abuse kind");
+assert(
+  zipSource.includes('kind: "archive"') || zipSource.includes('kind: "archive"'),
+  "zip import must check archive abuse kind"
+);
 
 const spawnSource = fs.readFileSync("packages/browser-host/src/process/spawn.ts", "utf8");
 assert(spawnSource.includes("assertAbuseAllowed"), "HostProcessTable must call assertAbuseAllowed");
-assert(spawnSource.includes('kind: "worker-spawn"') || spawnSource.includes("kind: \"worker-spawn\""), "HostProcessTable must check worker-spawn abuse");
+assert(
+  spawnSource.includes('kind: "worker-spawn"') || spawnSource.includes('kind: "worker-spawn"'),
+  "HostProcessTable must check worker-spawn abuse"
+);
 
 const reliabilitySource = fs.readFileSync("packages/workspace-runtime/src/reliability.ts", "utf8");
 assert(reliabilitySource.includes("assertAbuseAllowed"), "preview reliability must call assertAbuseAllowed");
 assert(reliabilitySource.includes("guardLoopIterations"), "preview reliability must guard loop iterations");
-assert(reliabilitySource.includes("guardMemoryGrowth") || reliabilitySource.includes("memory-growth"), "preview reliability must guard memory growth");
+assert(
+  reliabilitySource.includes("guardMemoryGrowth") || reliabilitySource.includes("memory-growth"),
+  "preview reliability must guard memory growth"
+);
 const supportBundleSource = fs.readFileSync("packages/browser-host/src/observability/support-bundle.ts", "utf8");
 assert(supportBundleSource.includes("cookie"), "support bundle redaction must cover cookies");
 assert(supportBundleSource.includes("redactRuntimeLog"), "support bundle log redaction missing");
@@ -79,9 +103,12 @@ assert(previewRelaySource.includes("ESTALESESSION"), "preview forgery defense mi
 assert(previewRelaySource.includes("origin"), "preview relay must bind origin");
 
 const security = await import(pathToFileURL(path.resolve("packages/browser-host/src/security/index.ts")).href);
-const observability = await import(pathToFileURL(path.resolve("packages/browser-host/src/observability/support-bundle.ts")).href);
+const observability = await import(
+  pathToFileURL(path.resolve("packages/browser-host/src/observability/support-bundle.ts")).href
+);
 
-assert.equal = (actual, expected, message) => assert(actual === expected, message || `expected ${expected}, got ${actual}`);
+assert.equal = (actual, expected, message) =>
+  assert(actual === expected, message || `expected ${expected}, got ${actual}`);
 
 const denied = security.checkAbuse({
   kind: "worker-spawn",
@@ -98,7 +125,10 @@ const allowed = security.checkAbuse({
 assert(allowed.decision === "allow", "abuse check must allow archive at limit");
 assert(allowed.diagnostic === null, "allowed abuse check must not attach diagnostic");
 
-assert(security.redactSecrets("token=npm_secret_token", ["npm_secret_token"]) === "token=[REDACTED]", "redactSecrets inline assertion failed");
+assert(
+  security.redactSecrets("token=npm_secret_token", ["npm_secret_token"]) === "token=[REDACTED]",
+  "redactSecrets inline assertion failed"
+);
 
 const headers = security.createRuntimeHeaderSet();
 const validation = security.validateRuntimeHeaders({

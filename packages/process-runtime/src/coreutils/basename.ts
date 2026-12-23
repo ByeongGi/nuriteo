@@ -14,7 +14,14 @@ export default utility({
   summary: "Print NAME with any leading directory components removed. If specified, also remove a trailing SUFFIX.",
   options: [
     { key: "a", short: "a", long: "multiple", help: "support multiple arguments and treat each as a NAME" },
-    { key: "s", short: "s", long: "suffix", arg: "required", value: "SUFFIX", help: "remove a trailing SUFFIX; implies -a" },
+    {
+      key: "s",
+      short: "s",
+      long: "suffix",
+      arg: "required",
+      value: "SUFFIX",
+      help: "remove a trailing SUFFIX; implies -a"
+    },
     { key: "z", short: "z", long: "zero", help: "end each output line with NUL, not newline" }
   ],
   main(run) {

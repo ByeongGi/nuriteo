@@ -18,7 +18,10 @@ type Address =
   | { readonly kind: "step"; readonly first: number; readonly step: number }
   | ({ readonly kind: "regex" } & Pattern);
 
-type RangeEnd = Address | { readonly kind: "plus"; readonly count: number } | { readonly kind: "multiple"; readonly of: number };
+type RangeEnd =
+  | Address
+  | { readonly kind: "plus"; readonly count: number }
+  | { readonly kind: "multiple"; readonly of: number };
 
 type Part =
   | { readonly kind: "text"; readonly text: string }
@@ -57,7 +60,13 @@ type Command = Body & {
 };
 
 /** Where an error in the script is: GNU names the `-e` expression and char, or the file and line. */
-type Source = { readonly start: number; readonly text: string; readonly where: { readonly kind: "expression"; readonly index: number } | { readonly kind: "file"; readonly name: string } };
+type Source = {
+  readonly start: number;
+  readonly text: string;
+  readonly where:
+    | { readonly kind: "expression"; readonly index: number }
+    | { readonly kind: "file"; readonly name: string };
+};
 
 class ScriptError extends Error {
   readonly status: number;
@@ -108,7 +117,13 @@ class Parser {
   at = 0;
   readonly commands: Command[] = [];
 
-  constructor(sources: readonly Source[], extended: boolean, sandbox: boolean, writers: Map<string, Writer>, openWriter: (path: string) => Writer) {
+  constructor(
+    sources: readonly Source[],
+    extended: boolean,
+    sandbox: boolean,
+    writers: Map<string, Writer>,
+    openWriter: (path: string) => Writer
+  ) {
     this.sources = sources;
     this.sandbox = sandbox;
     this.text = sources.map((source) => source.text).join("\n");
@@ -119,13 +134,16 @@ class Parser {
 
   fail(message: string): never {
     const position = this.at;
-    const source = [...this.sources].reverse().find((candidate) => candidate.start <= Math.max(0, position - 1)) ?? this.sources[0];
+    const source =
+      [...this.sources].reverse().find((candidate) => candidate.start <= Math.max(0, position - 1)) ?? this.sources[0];
     if (source === undefined) throw new ScriptError(message);
     if (source.where.kind === "file") {
       const line = this.text.slice(source.start, Math.max(source.start, position - 1)).split("\n").length;
       throw new ScriptError(`file ${source.where.name} line ${line}: ${message}`);
     }
-    throw new ScriptError(`-e expression #${source.where.index}, char ${Math.min(position, source.start + source.text.length + 1) - source.start}: ${message}`);
+    throw new ScriptError(
+      `-e expression #${source.where.index}, char ${Math.min(position, source.start + source.text.length + 1) - source.start}: ${message}`
+    );
   }
 
   peek(): string | undefined {
@@ -172,7 +190,13 @@ class Parser {
   regex(body: string, icase: boolean, multiline: boolean): Pattern {
     if (body === "") return { matcher: undefined };
     try {
-      return { matcher: new Matcher(parseRegex(utf8Bin(body), { extended: this.extended, icase, escapes: true }), "none", multiline) };
+      return {
+        matcher: new Matcher(
+          parseRegex(utf8Bin(body), { extended: this.extended, icase, escapes: true }),
+          "none",
+          multiline
+        )
+      };
     } catch (error) {
       if (!(error instanceof RegexError)) throw error;
       if (error.message.startsWith("character class syntax")) throw new ScriptError(error.message, 4);
@@ -321,7 +345,11 @@ class Parser {
         } else if (radix !== undefined) {
           const width = radix === 16 ? 2 : 3;
           let digits = "";
-          while (digits.length < width && body[at + 1] !== undefined && !Number.isNaN(parseInt(body[at + 1] as string, radix))) {
+          while (
+            digits.length < width &&
+            body[at + 1] !== undefined &&
+            !Number.isNaN(parseInt(body[at + 1] as string, radix))
+          ) {
             at += 1;
             digits += body[at];
           }
@@ -379,7 +407,15 @@ class Parser {
     }
     if (write === undefined) {
       const char = this.peek();
-      if (char !== undefined && char !== "\n" && char !== ";" && char !== " " && char !== "\t" && char !== "}" && char !== "#") {
+      if (
+        char !== undefined &&
+        char !== "\n" &&
+        char !== ";" &&
+        char !== " " &&
+        char !== "\t" &&
+        char !== "}" &&
+        char !== "#"
+      ) {
         this.at += 1;
         this.fail("unknown option to `s'");
       }
@@ -388,7 +424,9 @@ class Parser {
     const replacement = this.replacement(utf8Bin(replacementBody));
     const groups = pattern.matcher?.regex.groups;
     if (groups !== undefined) {
-      for (const part of replacement) if (part.kind === "group" && part.group > groups) this.fail(`invalid reference \\${part.group} on \`s' command's RHS`);
+      for (const part of replacement)
+        if (part.kind === "group" && part.group > groups)
+          this.fail(`invalid reference \\${part.group} on \`s' command's RHS`);
     }
     if (write === undefined) this.end();
     return { name: "s", ...pattern, replacement, global, nth: nth ?? 1, print, write };
@@ -439,7 +477,7 @@ class Parser {
         return { name: "}" };
       case ":": {
         const label = this.label();
-        if (label === "") this.fail("\":\" lacks a label");
+        if (label === "") this.fail('":" lacks a label');
         return { name: ":", label };
       }
       case "b":
@@ -519,9 +557,17 @@ class Parser {
       const name = this.next();
       if (name === undefined || name === "\n" || name === ";") this.fail("missing command");
       if (!COMMANDS.includes(name)) this.fail(`unknown command: \`${name}'`);
-      if (first?.kind === "zero" && (last === undefined || last.kind !== "regex")) this.fail("invalid usage of line address 0");
+      if (first?.kind === "zero" && (last === undefined || last.kind !== "regex"))
+        this.fail("invalid usage of line address 0");
       if (this.sandbox && "rRwW".includes(name)) this.fail("e/r/w commands disabled in sandbox mode");
-      if (first !== undefined && NO_ADDRESS.has(name)) this.fail(name === "}" ? "unexpected `}'" : name === "#" ? "comments don't accept any addresses" : ": doesn't want any addresses");
+      if (first !== undefined && NO_ADDRESS.has(name))
+        this.fail(
+          name === "}"
+            ? "unexpected `}'"
+            : name === "#"
+              ? "comments don't accept any addresses"
+              : ": doesn't want any addresses"
+        );
       if (last !== undefined && ONE_ADDRESS.has(name)) this.fail("command only uses one address");
       if (name === "#") {
         while (this.peek() !== undefined && this.peek() !== "\n") this.at += 1;
@@ -545,7 +591,8 @@ class Parser {
     const labels = new Map<string, number>();
     this.commands.forEach((command, index) => {
       if (command.name === ":") {
-        if (labels.has(command.label)) throw new ScriptError(`-e expression #1, char 0: duplicate label \`${command.label}'`);
+        if (labels.has(command.label))
+          throw new ScriptError(`-e expression #1, char 0: duplicate label \`${command.label}'`);
         labels.set(command.label, index);
       }
     });
@@ -607,7 +654,8 @@ class Input {
       const file = this.files[this.fileIndex] as string;
       try {
         this.#fd = openInput(this.run.sys, file);
-        if (this.#fd !== 0 && (this.run.sys.fstat(this.#fd).st_mode & MODE.S_IFMT) === MODE.S_IFDIR) this.run.fail(`read error on ${file}: Is a directory`, 4);
+        if (this.#fd !== 0 && (this.run.sys.fstat(this.#fd).st_mode & MODE.S_IFMT) === MODE.S_IFDIR)
+          this.run.fail(`read error on ${file}: Is a directory`, 4);
         this.#lines = lines(this.run.sys, this.#fd, this.eol);
       } catch (error) {
         if (errnoOf(error) === undefined) throw error;
@@ -654,7 +702,16 @@ class Input {
 }
 
 function escapeForL(text: string, width: number): string {
-  const names: Readonly<Record<string, string>> = { "\\": "\\\\", "\x07": "\\a", "\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\v": "\\v" };
+  const names: Readonly<Record<string, string>> = {
+    "\\": "\\\\",
+    "\x07": "\\a",
+    "\b": "\\b",
+    "\f": "\\f",
+    "\n": "\\n",
+    "\r": "\\r",
+    "\t": "\\t",
+    "\v": "\\v"
+  };
   let out = "";
   let column = 0;
   for (const char of text) {
@@ -705,13 +762,46 @@ export default utility({
   options: [
     { key: "n", short: "n", long: "quiet", help: "suppress automatic printing of pattern space" },
     { key: "n", long: "silent", help: "same as --quiet" },
-    { key: "e", short: "e", long: "expression", arg: "required", value: "script", help: "add the script to the commands to be executed" },
-    { key: "f", short: "f", long: "file", arg: "required", value: "script-file", help: "add the contents of script-file to the commands to be executed" },
-    { key: "i", short: "i", long: "in-place", arg: "optional", value: "SUFFIX", help: "edit files in place (makes backup if SUFFIX supplied)" },
-    { key: "l", short: "l", long: "line-length", arg: "required", value: "N", help: "specify the desired line-wrap length for the `l' command" },
+    {
+      key: "e",
+      short: "e",
+      long: "expression",
+      arg: "required",
+      value: "script",
+      help: "add the script to the commands to be executed"
+    },
+    {
+      key: "f",
+      short: "f",
+      long: "file",
+      arg: "required",
+      value: "script-file",
+      help: "add the contents of script-file to the commands to be executed"
+    },
+    {
+      key: "i",
+      short: "i",
+      long: "in-place",
+      arg: "optional",
+      value: "SUFFIX",
+      help: "edit files in place (makes backup if SUFFIX supplied)"
+    },
+    {
+      key: "l",
+      short: "l",
+      long: "line-length",
+      arg: "required",
+      value: "N",
+      help: "specify the desired line-wrap length for the `l' command"
+    },
     { key: "E", short: "E", long: "regexp-extended", help: "use extended regular expressions in the script" },
     { key: "E", short: "r", help: "same as -E" },
-    { key: "s", short: "s", long: "separate", help: "consider files as separate rather than as a single continuous long stream" },
+    {
+      key: "s",
+      short: "s",
+      long: "separate",
+      help: "consider files as separate rather than as a single continuous long stream"
+    },
     { key: "sandbox", long: "sandbox", help: "operate in sandbox mode (disable r/R/w/W commands)" },
     { key: "u", short: "u", long: "unbuffered", help: "flush the output buffers more often" },
     { key: "z", short: "z", long: "null-data", help: "separate lines by NUL characters" }
@@ -750,7 +840,8 @@ export default utility({
     const separate = inPlace || options.has("s");
     const eol = options.has("z") ? "\0" : "\n";
     const lineLength = options.has("l") ? Number(options.value("l")) : 70;
-    if (!Number.isInteger(lineLength) || lineLength < 0) return run.fail(`invalid line length: ${options.value("l") ?? ""}`, 1);
+    if (!Number.isInteger(lineLength) || lineLength < 0)
+      return run.fail(`invalid line length: ${options.value("l") ?? ""}`, 1);
     const stdout = new Sink(run.out);
     if (options.has("u")) run.out.line = true;
 
@@ -777,7 +868,9 @@ export default utility({
     if (inPlace && operands.length === 0) return run.fail("no input files", 1);
     const input = new Input(run, operands.length === 0 ? ["-"] : operands, eol, separate);
     let sink = stdout;
-    let pendingInPlace: { readonly file: string; readonly temp: string; readonly out: Output; readonly fd: number } | undefined;
+    let pendingInPlace:
+      | { readonly file: string; readonly temp: string; readonly out: Output; readonly fd: number }
+      | undefined;
     const finishInPlace = () => {
       if (pendingInPlace === undefined) return;
       const { file, temp, out, fd } = pendingInPlace;
@@ -821,7 +914,11 @@ export default utility({
     let replaced = false;
     let exitStatus: number | undefined;
     const readers = new Map<string, Generator<string> | null>();
-    let append: ({ readonly kind: "text"; readonly text: string } | { readonly kind: "file"; readonly file: string } | { readonly kind: "line"; readonly line: string })[] = [];
+    let append: (
+      | { readonly kind: "text"; readonly text: string }
+      | { readonly kind: "file"; readonly file: string }
+      | { readonly kind: "line"; readonly line: string }
+    )[] = [];
 
     const matcherOf = (found: Pattern): Matcher => {
       const matcher = found.matcher ?? lastMatcher;
@@ -838,7 +935,9 @@ export default utility({
         case "zero":
           return false;
         case "step":
-          return address.step <= 0 ? lineNumber === address.first : lineNumber >= address.first && (lineNumber - address.first) % address.step === 0;
+          return address.step <= 0
+            ? lineNumber === address.first
+            : lineNumber >= address.first && (lineNumber - address.first) % address.step === 0;
         case "regex":
           return matcherOf(address).test(pattern);
       }
@@ -869,7 +968,8 @@ export default utility({
     const flushAppends = () => {
       for (const item of append) {
         if (item.kind === "text") sink.write(item.text);
-        else if (item.kind === "line") sink.line(item.line.endsWith(eol) ? item.line.slice(0, -1) : item.line, item.line.endsWith(eol), eol);
+        else if (item.kind === "line")
+          sink.line(item.line.endsWith(eol) ? item.line.slice(0, -1) : item.line, item.line.endsWith(eol), eol);
         else {
           try {
             const fd = openInput(sys, item.file);
@@ -1070,7 +1170,9 @@ export default utility({
               }
               count += 1;
               if (count >= command.nth) {
-                out += pattern.slice(at, found.start) + replace(command.replacement, pattern.slice(found.start, found.end), found.groups);
+                out +=
+                  pattern.slice(at, found.start) +
+                  replace(command.replacement, pattern.slice(found.start, found.end), found.groups);
                 did = true;
               } else out += pattern.slice(at, found.end);
               previousEnd = found.end;

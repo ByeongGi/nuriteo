@@ -17,7 +17,12 @@ type Opened = { readonly store: StorageStore; readonly settle: () => Promise<voi
 
 type Backend = { readonly name: string; readonly dir: string; readonly open: (packCap?: number) => Promise<Opened> };
 
-async function mount(device: StorageDevice, release: () => void, packCap = 0, settle = async () => {}): Promise<Opened> {
+async function mount(
+  device: StorageDevice,
+  release: () => void,
+  packCap = 0,
+  settle = async () => {}
+): Promise<Opened> {
   const store = await StorageStore.instantiate(wasm, device);
   store.open(packCap);
   return {
@@ -51,7 +56,12 @@ function backends(test: string): Backend[] {
       dir: slotDir,
       open: async (cap) => {
         const device = await SlotDevice.open(nodeSlotDirectory(slotDir));
-        return mount(device, () => device.close(), cap, () => device.refill());
+        return mount(
+          device,
+          () => device.close(),
+          cap,
+          () => device.refill()
+        );
       }
     }
   ];
@@ -92,7 +102,11 @@ await test("a committed tree survives reopen with an identical manifest", async 
   store.put("/app/src/empty.ts", "file");
   store.put("/app/dist", "dir");
   store.put("/app/node_modules/.bin/vite", "symlink", text("../vite/bin/vite.js"));
-  store.put("/app/node_modules/vite/bin/vite.js", "file", new Uint8Array(300_000).map((_, i) => i * 7));
+  store.put(
+    "/app/node_modules/vite/bin/vite.js",
+    "file",
+    new Uint8Array(300_000).map((_, i) => i * 7)
+  );
   store.put("/app/src/index.ts", "file", text("export const x = 2;\n"));
   store.put("/app/tmp.txt", "file", text("gone"));
   store.rename("/app/src/index.ts", "/app/src/main.ts");
@@ -169,7 +183,8 @@ await test("compaction after deleting half the files retires packs and keeps the
 
   const second = await backend.open(packCap);
   assert.equal(second.store.manifest(), before);
-  for (let i = 1; i < 200; i += 2) assert.deepEqual(second.store.get(`/files/${i}.bin`), body(i), `file ${i} after compaction`);
+  for (let i = 1; i < 200; i += 2)
+    assert.deepEqual(second.store.get(`/files/${i}.bin`), body(i), `file ${i} after compaction`);
   second.close();
 });
 
@@ -191,7 +206,10 @@ await test(
       opened.store.checkpoint();
       await opened.settle();
     }
-    assert.ok(slotFiles(backend.dir).length <= settled + 2, `40 checkpoints kept the pool at ${slotFiles(backend.dir).length} slot files (was ${settled})`);
+    assert.ok(
+      slotFiles(backend.dir).length <= settled + 2,
+      `40 checkpoints kept the pool at ${slotFiles(backend.dir).length} slot files (was ${settled})`
+    );
     const before = opened.store.manifest();
     opened.close();
     const again = await backend.open();

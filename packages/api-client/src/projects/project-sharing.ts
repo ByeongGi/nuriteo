@@ -30,7 +30,17 @@ const PROJECT_SLUG = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
 const IDEMPOTENCY_KEY = /^[A-Za-z0-9._:-]{8,128}$/u;
 const SHARE_SCOPES = ["anyone", "organization"] as const;
 const SHARE_STATES = ["active", "expired", "revoked"] as const;
-const PROJECT_TEMPLATES = ["vite-react", "next-app", "vite-vue", "vite-svelte", "vite-vanilla", "node-express", "next-dashboard", "react-kanban", "express-chat"] as const;
+const PROJECT_TEMPLATES = [
+  "vite-react",
+  "next-app",
+  "vite-vue",
+  "vite-svelte",
+  "vite-vanilla",
+  "node-express",
+  "next-dashboard",
+  "react-kanban",
+  "express-chat"
+] as const;
 const OWNER_TYPES = ["user", "organization"] as const;
 const ORIGIN_KINDS = ["project", "published-example"] as const;
 const MAX_SHARE_LINKS = 50;
@@ -79,8 +89,7 @@ export interface ShareLinkTokenInput {
   readonly token: string;
 }
 
-export interface DuplicateSharedProjectInput
-  extends ShareLinkTokenInput, ProjectDuplicateDestination {}
+export interface DuplicateSharedProjectInput extends ShareLinkTokenInput, ProjectDuplicateDestination {}
 
 export interface ProjectOriginSourceProject {
   readonly id: string;
@@ -170,12 +179,7 @@ export async function duplicateSharedProject(
   input: DuplicateSharedProjectInput,
   options: BrowserMutationOptions
 ): Promise<ProjectDuplicateResult> {
-  return postDuplicate(
-    client,
-    `/project-share-links/${validateToken(input.token)}/duplicates`,
-    input,
-    options
-  );
+  return postDuplicate(client, `/project-share-links/${validateToken(input.token)}/duplicates`, input, options);
 }
 
 export async function getProjectOrigin(
@@ -192,10 +196,7 @@ export async function listProjectShareLinks(
   input: SharingProjectInput,
   options: DomainRequestOptions = {}
 ): Promise<ApiResult<ProjectShareLinkCollection>> {
-  return validatedResult(
-    await client.get<unknown>(shareLinksPath(input), options),
-    parseShareLinkCollection
-  );
+  return validatedResult(await client.get<unknown>(shareLinksPath(input), options), parseShareLinkCollection);
 }
 
 export async function createProjectShareLink(
@@ -292,7 +293,15 @@ function parseDuplicate(value: unknown): ProjectDuplicate {
 
 function parseDuplicatedProject(value: unknown): DuplicatedProject {
   const record = readExactRecord(value, [
-    "createdAt", "id", "name", "ownerId", "ownerType", "slug", "state", "updatedAt", "version"
+    "createdAt",
+    "id",
+    "name",
+    "ownerId",
+    "ownerType",
+    "slug",
+    "state",
+    "updatedAt",
+    "version"
   ]);
   const createdAt = readUtcTimestamp(record, "createdAt");
   const updatedAt = readUtcTimestamp(record, "updatedAt");
@@ -319,7 +328,11 @@ function parseOriginView(value: unknown): ProjectOriginView {
 
 function parseOrigin(value: unknown): ProjectOrigin {
   const record = readExactRecord(value, [
-    "duplicatedAt", "kind", "sourceName", "sourceProject", "sourcePublicId",
+    "duplicatedAt",
+    "kind",
+    "sourceName",
+    "sourceProject",
+    "sourcePublicId",
     "sourceVersionNumber"
   ]);
   const kind = readEnum(record, "kind", ORIGIN_KINDS);
@@ -329,13 +342,12 @@ function parseOrigin(value: unknown): ProjectOrigin {
     sourceName: record.sourceName === null ? null : readName(record, "sourceName"),
     sourceProject: record.sourceProject === null ? null : parseSourceProject(record.sourceProject),
     sourcePublicId: record.sourcePublicId === null ? null : readPublicId(record, "sourcePublicId"),
-    sourceVersionNumber: record.sourceVersionNumber === null
-      ? null
-      : readPositiveInteger(record, "sourceVersionNumber")
+    sourceVersionNumber: record.sourceVersionNumber === null ? null : readPositiveInteger(record, "sourceVersionNumber")
   };
-  const consistent = kind === "project"
-    ? origin.sourcePublicId === null && origin.sourceVersionNumber === null
-    : origin.sourceProject === null && origin.sourcePublicId !== null;
+  const consistent =
+    kind === "project"
+      ? origin.sourcePublicId === null && origin.sourceVersionNumber === null
+      : origin.sourceProject === null && origin.sourcePublicId !== null;
   if (!consistent) {
     throw new TypeError("invalid Project origin");
   }
@@ -369,8 +381,14 @@ function parseCreatedShareLink(value: unknown): CreatedProjectShareLink {
 
 function parseShareLink(value: unknown): ProjectShareLink {
   const record = readExactRecord(value, [
-    "createdAt", "createdByDisplayName", "expiresAt", "id", "lastAccessedAt", "revokedAt",
-    "scope", "state"
+    "createdAt",
+    "createdByDisplayName",
+    "expiresAt",
+    "id",
+    "lastAccessedAt",
+    "revokedAt",
+    "scope",
+    "state"
   ]);
   const link: ProjectShareLink = {
     id: readUuidV7(record, "id"),
@@ -380,9 +398,10 @@ function parseShareLink(value: unknown): ProjectShareLink {
     expiresAt: readNullableUtcTimestamp(record, "expiresAt"),
     revokedAt: readNullableUtcTimestamp(record, "revokedAt"),
     lastAccessedAt: readNullableUtcTimestamp(record, "lastAccessedAt"),
-    createdByDisplayName: record.createdByDisplayName === null
-      ? null
-      : readBoundedString(record, "createdByDisplayName", 800, { maxCharacters: 200 })
+    createdByDisplayName:
+      record.createdByDisplayName === null
+        ? null
+        : readBoundedString(record, "createdByDisplayName", 800, { maxCharacters: 200 })
   };
   if ((link.state === "revoked") !== (link.revokedAt !== null)) {
     throw new TypeError("invalid share link lifecycle");
@@ -391,9 +410,7 @@ function parseShareLink(value: unknown): ProjectShareLink {
 }
 
 function parseSharedProject(value: unknown): SharedProject {
-  const record = readExactRecord(value, [
-    "expiresAt", "hasContent", "name", "scope", "template", "version"
-  ]);
+  const record = readExactRecord(value, ["expiresAt", "hasContent", "name", "scope", "template", "version"]);
   return {
     name: readName(record, "name"),
     template: readEnum(record, "template", PROJECT_TEMPLATES),
@@ -507,4 +524,3 @@ function validateIdempotencyKey(value: string): string {
   }
   return value;
 }
-

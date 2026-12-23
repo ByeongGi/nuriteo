@@ -78,7 +78,7 @@ export class PortInbox {
       const view = new DataView(this.buffer);
       const entries: InboxEntry[] = [];
       const end = Atomics.load(this.#words, WORD.end);
-      for (let at = Atomics.load(this.#words, WORD.start); at < end; ) {
+      for (let at = Atomics.load(this.#words, WORD.start); at < end;) {
         const length = view.getUint32(at + 4, true);
         entries.push({ seq: view.getUint32(at, true), bytes: new Uint8Array(this.buffer, at + 8, length).slice() });
         at += 8 + ((length + 3) & ~3);
@@ -110,7 +110,8 @@ export type PortBoxBuffers = readonly [SharedArrayBuffer, SharedArrayBuffer];
 export const boxBuffers = (boxes: PortBoxes): PortBoxBuffers => [boxes.inbox.buffer, boxes.outbox.buffer];
 
 export function parseBoxBuffers(value: unknown): PortBoxes | undefined {
-  if (!Array.isArray(value) || !(value[0] instanceof SharedArrayBuffer) || !(value[1] instanceof SharedArrayBuffer)) return undefined;
+  if (!Array.isArray(value) || !(value[0] instanceof SharedArrayBuffer) || !(value[1] instanceof SharedArrayBuffer))
+    return undefined;
   return { inbox: new PortInbox(value[0]), outbox: new PortInbox(value[1]) };
 }
 

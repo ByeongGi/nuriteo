@@ -11,7 +11,9 @@ import {
   UnsupportedRuntimeFeatureError
 } from "../../packages/browser-host/src/index.ts";
 
-const matrix = JSON.parse(fs.readFileSync(new URL("../../compat/unsupported-diagnostics.json", import.meta.url), "utf8"));
+const matrix = JSON.parse(
+  fs.readFileSync(new URL("../../compat/unsupported-diagnostics.json", import.meta.url), "utf8")
+);
 
 assert.equal(matrix.schemaVersion, 1);
 assert.equal(matrix.scope.productRuntime, "browser-guest-node-runtime");

@@ -18,13 +18,19 @@ fs.mkdirSync(outputRoot, { recursive: true });
 const vendoredUris = new Map(EDITOR_SCHEMAS.map((schema) => [schema.uri, schema.uri]));
 // SchemaStore schemas name each other by file name relative to either host.
 for (const schema of EDITOR_SCHEMAS) {
-  for (const alias of [schema.source, schema.uri, schema.uri.replace("://json.", "://www."), schema.uri.replace("://www.", "://json.")]) vendoredUris.set(alias, schema.uri);
+  for (const alias of [
+    schema.source,
+    schema.uri,
+    schema.uri.replace("://json.", "://www."),
+    schema.uri.replace("://www.", "://json.")
+  ])
+    vendoredUris.set(alias, schema.uri);
 }
 
 for (const schema of EDITOR_SCHEMAS) {
   const response = await fetch(schema.source);
   if (!response.ok) throw new Error(`${schema.source}: HTTP ${response.status}`);
-  const document = await response.json() as Record<string, unknown>;
+  const document = (await response.json()) as Record<string, unknown>;
   document.$id = schema.uri;
   const dropped = new Set<string>();
   rewriteReferences(document, schema.source, dropped);

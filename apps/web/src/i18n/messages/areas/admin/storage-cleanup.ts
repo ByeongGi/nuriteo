@@ -45,7 +45,8 @@ export const storageCleanup = defineMessages(
     none: "None",
     limitNote: "Only {count} files are checked at a time, so there may be more.",
     failed: "Could not check again. The numbers above are from the previous check.",
-    gcDisabledNote: "Unused files are not deleted on their own. To free space, turn on automatic cleanup in the cleanup settings.",
+    gcDisabledNote:
+      "Unused files are not deleted on their own. To free space, turn on automatic cleanup in the cleanup settings.",
     idleNote: "Unused files are deleted automatically once their retention passes. Nothing to do.",
     pendingNote: "They will be deleted at the next automatic cleanup. Nothing else to do."
   }

@@ -1,3 +1,5 @@
 import { redirect } from "next/navigation";
 
-export default function LegacySettingsPage() { redirect("/admin/system/settings"); }
+export default function LegacySettingsPage() {
+  redirect("/admin/system/settings");
+}

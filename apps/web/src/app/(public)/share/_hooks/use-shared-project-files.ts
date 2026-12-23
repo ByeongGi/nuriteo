@@ -10,16 +10,16 @@ import type { Messages } from "#src/i18n/messages/index.ts";
 import type { PublicPreviewContentError } from "@/published-example/public-preview-content.ts";
 import type { RuntimeBundleFile } from "@/runtime/runtime-adapter.ts";
 
-const contentFeature = createRetryableLazyFeature(
-  () => import("@/published-example/public-preview-content.ts")
-);
+const contentFeature = createRetryableLazyFeature(() => import("@/published-example/public-preview-content.ts"));
 
 type FilesState =
   | { readonly status: "loading" }
   | { readonly status: "ready"; readonly files: readonly RuntimeBundleFile[] }
   | { readonly status: "failed"; readonly error: unknown };
 
-type SharedFilesState = Exclude<FilesState, { readonly status: "failed" }> | { readonly status: "failed"; readonly message: string };
+type SharedFilesState =
+  | Exclude<FilesState, { readonly status: "failed" }>
+  | { readonly status: "failed"; readonly message: string };
 
 /** Downloads the shared bundle once; the viewer and the preview both read these files. */
 export function useSharedProjectFiles(token: string, hasContent: boolean) {
@@ -32,7 +32,8 @@ export function useSharedProjectFiles(token: string, hasContent: boolean) {
     if (!hasContent) return;
     const controller = new AbortController();
     setState({ status: "loading" });
-    void contentFeature.load()
+    void contentFeature
+      .load()
       .then((content) => content.loadSharedProjectContent(token, { signal: controller.signal }))
       .then((content) => {
         if (controller.signal.aborted) return;
@@ -45,7 +46,8 @@ export function useSharedProjectFiles(token: string, hasContent: boolean) {
     return () => controller.abort();
   }, [attempt, hasContent, token]);
 
-  const shown: SharedFilesState = state.status === "failed" ? { status: "failed", message: contentErrorMessage(state.error, s) } : state;
+  const shown: SharedFilesState =
+    state.status === "failed" ? { status: "failed", message: contentErrorMessage(state.error, s) } : state;
   return { retry: () => setAttempt((value) => value + 1), selectedPath, setSelectedPath, state: shown };
 }
 

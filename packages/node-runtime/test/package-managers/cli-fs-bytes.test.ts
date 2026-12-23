@@ -16,7 +16,9 @@ fs.writeFileSync("/workspace/append.bin", ALL.subarray(0, 128));
 fs.appendFileSync("/workspace/append.bin", ALL.subarray(128));
 assert.deepEqual(readBack("/workspace/append.bin"), [...ALL], "appendFileSync onto a binary file");
 
-await new Promise<void>((resolve, reject) => fs.appendFile("/workspace/append-new.bin", ALL, (error?: Error | null) => (error ? reject(error) : resolve())));
+await new Promise<void>((resolve, reject) =>
+  fs.appendFile("/workspace/append-new.bin", ALL, (error?: Error | null) => (error ? reject(error) : resolve()))
+);
 assert.deepEqual(readBack("/workspace/append-new.bin"), [...ALL], "appendFile to a new file");
 
 workspace.writeBytes("/workspace/source.bin", ALL);
@@ -38,7 +40,11 @@ await new Promise<void>((resolve, reject) => {
   appending.on("error", reject);
   appending.end(ALL);
 });
-assert.deepEqual(readBack("/workspace/append.bin"), [...ALL, ...ALL], "createWriteStream with flags 'a' onto a binary file");
+assert.deepEqual(
+  readBack("/workspace/append.bin"),
+  [...ALL, ...ALL],
+  "createWriteStream with flags 'a' onto a binary file"
+);
 
 const fd = fs.openSync("/workspace/open.bin", "w");
 fs.writeSync(fd, ALL);
@@ -47,6 +53,12 @@ assert.deepEqual(readBack("/workspace/open.bin"), [...ALL], "writeSync through a
 
 fs.writeFileSync("/workspace/text.txt", "héllo ✓");
 fs.appendFileSync("/workspace/text.txt", " 끝");
-assert.equal(new TextDecoder().decode(workspace.readBytes("/workspace/text.txt")), "héllo ✓ 끝", "strings are written as UTF-8");
+assert.equal(
+  new TextDecoder().decode(workspace.readBytes("/workspace/text.txt")),
+  "héllo ✓ 끝",
+  "strings are written as UTF-8"
+);
 
-console.log("cli-fs bytes: writeFileSync, appendFileSync, appendFile, copyFileSync, createWriteStream and writeSync keep bytes 0x00-0xff");
+console.log(
+  "cli-fs bytes: writeFileSync, appendFileSync, appendFile, copyFileSync, createWriteStream and writeSync keep bytes 0x00-0xff"
+);

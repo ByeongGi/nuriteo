@@ -35,11 +35,23 @@ export default async function EmbedProjectPage({ params }: Props) {
     const client = await createServerApiClient();
     const mfa = await getMfaStatus(client);
     if (mfa.data.restricted) {
-      return <EmbedMessage title={e.mfaTitle} description={e.mfaDescription} actionHref="/mfa" actionLabel={t.embed.frame.openNuriteo} />;
+      return (
+        <EmbedMessage
+          title={e.mfaTitle}
+          description={e.mfaDescription}
+          actionHref="/mfa"
+          actionLabel={t.embed.frame.openNuriteo}
+        />
+      );
     }
-    const workspace = (await getCurrentWorkspaces(client)).data.workspaces.find((item) => item.storageScopeId === workspaceId);
+    const workspace = (await getCurrentWorkspaces(client)).data.workspaces.find(
+      (item) => item.storageScopeId === workspaceId
+    );
     if (workspace === undefined) return <ProjectUnavailable e={e} />;
-    const project = await getProject(client, { owner: { ownerType: workspace.ownerType, ownerId: workspace.ownerId }, projectId });
+    const project = await getProject(client, {
+      owner: { ownerType: workspace.ownerType, ownerId: workspace.ownerId },
+      projectId
+    });
     return (
       <EmbedProjectStudio
         {...runtimeAssetRevisionProps()}
@@ -63,7 +75,8 @@ export default async function EmbedProjectPage({ params }: Props) {
         />
       );
     }
-    if (error instanceof ApiError && (error.status === 403 || error.status === 404)) return <ProjectUnavailable e={e} />;
+    if (error instanceof ApiError && (error.status === 403 || error.status === 404))
+      return <ProjectUnavailable e={e} />;
     return <EmbedMessage title={e.projectUnavailableTitle} description={e.serverBusy} />;
   }
 }

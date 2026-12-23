@@ -46,7 +46,8 @@ await withRuntimeLab(async (page, baseUrl) => {
   if (!processFailure.message.includes("Process worker failed")) {
     throw new Error(`missing process failure message: ${JSON.stringify(processFailure)}`);
   }
-  if (processFailure.status !== "stopped") throw new Error(`runtime did not stop after process failure: ${processFailure.status}`);
+  if (processFailure.status !== "stopped")
+    throw new Error(`runtime did not stop after process failure: ${processFailure.status}`);
 
   const systemFailure = await page.evaluate(async () => {
     try {
@@ -59,14 +60,16 @@ await withRuntimeLab(async (page, baseUrl) => {
   if (!systemFailure.message.includes("System worker failed")) {
     throw new Error(`missing system failure message: ${JSON.stringify(systemFailure)}`);
   }
-  if (systemFailure.status !== "stopped") throw new Error(`runtime did not stop after system failure: ${systemFailure.status}`);
+  if (systemFailure.status !== "stopped")
+    throw new Error(`runtime did not stop after system failure: ${systemFailure.status}`);
 
   await page.evaluate(async () => {
     await globalThis.__runtimeLab.boot();
     await globalThis.__runtimeLab.teardown();
     await globalThis.__runtimeLab.teardown();
   });
-  if (await page.locator("#status").textContent() !== "stopped") throw new Error("repeated teardown did not settle stopped status");
+  if ((await page.locator("#status").textContent()) !== "stopped")
+    throw new Error("repeated teardown did not settle stopped status");
 
   const watchdog = await page.evaluate(async () => {
     const { BrowserRuntimeSupervisor } = await import("/packages/browser-host/src/supervisor.ts");
@@ -102,10 +105,12 @@ await withRuntimeLab(async (page, baseUrl) => {
   if (!watchdog.timeoutMessage?.includes("process worker request timeout")) {
     throw new Error(`browser watchdog did not report timeout: ${JSON.stringify(watchdog)}`);
   }
-  if (watchdog.afterTimeout.status !== "stopped"
-      || watchdog.afterTimeout.metrics.activeWorkers !== 0
-      || watchdog.afterTimeout.metrics.pendingRequests !== 0
-      || watchdog.afterTimeout.metrics.watchdogTerminations !== 1) {
+  if (
+    watchdog.afterTimeout.status !== "stopped" ||
+    watchdog.afterTimeout.metrics.activeWorkers !== 0 ||
+    watchdog.afterTimeout.metrics.pendingRequests !== 0 ||
+    watchdog.afterTimeout.metrics.watchdogTerminations !== 1
+  ) {
     throw new Error(`browser watchdog did not release runtime resources: ${JSON.stringify(watchdog)}`);
   }
   if (watchdog.recovered.status !== "ready" || watchdog.recovered.metrics.bootCount !== 2) {

@@ -46,7 +46,8 @@ export function installKey(inputs: InstallInputs): string {
     hash.update(length);
     if (bytes !== undefined) hash.update(bytes);
   };
-  for (const text of [`nuriteo-install/${SNAPSHOT_FORMAT}`, inputs.platform, inputs.arch, inputs.node, inputs.npm]) field(Buffer.from(text, "utf8"));
+  for (const text of [`nuriteo-install/${SNAPSHOT_FORMAT}`, inputs.platform, inputs.arch, inputs.node, inputs.npm])
+    field(Buffer.from(text, "utf8"));
   field(inputs.manifest);
   field(inputs.lockfile);
   field(inputs.npmrc);
@@ -68,7 +69,10 @@ export function npmVersion(pathVariable: string | undefined): string {
     if (directory === "") continue;
     try {
       const cli = fs.realpathSync(path.join(directory, "npm"));
-      const manifest = JSON.parse(fs.readFileSync(path.join(path.dirname(cli), "..", "package.json"), "utf8")) as { name?: unknown; version?: unknown };
+      const manifest = JSON.parse(fs.readFileSync(path.join(path.dirname(cli), "..", "package.json"), "utf8")) as {
+        name?: unknown;
+        version?: unknown;
+      };
       if (manifest.name === "npm" && typeof manifest.version === "string") return manifest.version;
     } catch {
       continue;
@@ -82,7 +86,15 @@ export function readInputs(project: string, npm: string): InstallInputs | undefi
   const manifest = readOptional(path.join(project, "package.json"));
   const lockfile = readOptional(path.join(project, "package-lock.json"));
   if (manifest === undefined || lockfile === undefined) return undefined;
-  return { platform: process.platform, arch: process.arch, node: process.versions.node, npm, manifest, lockfile, npmrc: readOptional(path.join(project, ".npmrc")) };
+  return {
+    platform: process.platform,
+    arch: process.arch,
+    node: process.versions.node,
+    npm,
+    manifest,
+    lockfile,
+    npmrc: readOptional(path.join(project, ".npmrc"))
+  };
 }
 
 /** The key node_modules says it holds, or undefined. */
@@ -130,7 +142,10 @@ export function treeComplete(project: string): boolean {
 export function installUnfinished(project: string): boolean {
   const modules = path.join(project, "node_modules");
   if (!fs.existsSync(modules)) return false;
-  return fs.existsSync(path.join(modules, INSTALLING)) || (markedKey(project) === undefined && !fs.existsSync(path.join(modules, ".package-lock.json")));
+  return (
+    fs.existsSync(path.join(modules, INSTALLING)) ||
+    (markedKey(project) === undefined && !fs.existsSync(path.join(modules, ".package-lock.json")))
+  );
 }
 
 /**
@@ -145,7 +160,9 @@ export function installUnfinished(project: string): boolean {
 export function removeUnrecordedPackages(project: string): string[] {
   let recorded: Record<string, { version?: unknown; link?: unknown }>;
   try {
-    const lock = JSON.parse(fs.readFileSync(path.join(project, "node_modules/.package-lock.json"), "utf8")) as { packages?: unknown };
+    const lock = JSON.parse(fs.readFileSync(path.join(project, "node_modules/.package-lock.json"), "utf8")) as {
+      packages?: unknown;
+    };
     if (typeof lock.packages !== "object" || lock.packages === null) return [];
     recorded = lock.packages as typeof recorded;
   } catch {
@@ -173,11 +190,17 @@ export function removeUnrecordedPackages(project: string): string[] {
       // dependency) is not, and npm records it without one too.
       let manifest: { version?: unknown } | undefined;
       try {
-        manifest = JSON.parse(fs.readFileSync(path.join(project, location, "package.json"), "utf8")) as { version?: unknown };
+        manifest = JSON.parse(fs.readFileSync(path.join(project, location, "package.json"), "utf8")) as {
+          version?: unknown;
+        };
       } catch {
         manifest = undefined;
       }
-      if (record === undefined || manifest === undefined || (typeof record.version === "string" && record.version !== manifest.version)) {
+      if (
+        record === undefined ||
+        manifest === undefined ||
+        (typeof record.version === "string" && record.version !== manifest.version)
+      ) {
         fs.rmSync(path.join(project, location), { recursive: true, force: true });
         removed.push(location);
         continue;
@@ -191,7 +214,9 @@ export function removeUnrecordedPackages(project: string): string[] {
 
 /** Removes the trees an interrupted restoreSnapshot left beside node_modules. */
 function removeUnfinishedRestore(project: string): void {
-  for (const name of fs.readdirSync(project)) if (/^\.node_modules\.(?:restoring|replaced)-\d+$/u.test(name)) fs.rmSync(path.join(project, name), { recursive: true, force: true });
+  for (const name of fs.readdirSync(project))
+    if (/^\.node_modules\.(?:restoring|replaced)-\d+$/u.test(name))
+      fs.rmSync(path.join(project, name), { recursive: true, force: true });
 }
 
 /** Copies the tree at `from` to `to` as hard links: directories and symlinks are made anew, files share inodes. */
@@ -216,8 +241,12 @@ type SnapshotRecord = { readonly key: string; readonly usedAt: number; readonly 
 
 function readRecord(directory: string): SnapshotRecord | undefined {
   try {
-    const record = JSON.parse(fs.readFileSync(path.join(directory, SNAPSHOT_RECORD), "utf8")) as Partial<SnapshotRecord>;
-    return typeof record.key === "string" && typeof record.usedAt === "number" && typeof record.files === "number" ? { key: record.key, usedAt: record.usedAt, files: record.files } : undefined;
+    const record = JSON.parse(
+      fs.readFileSync(path.join(directory, SNAPSHOT_RECORD), "utf8")
+    ) as Partial<SnapshotRecord>;
+    return typeof record.key === "string" && typeof record.usedAt === "number" && typeof record.files === "number"
+      ? { key: record.key, usedAt: record.usedAt, files: record.files }
+      : undefined;
   } catch {
     return undefined;
   }
@@ -247,7 +276,9 @@ export function saveSnapshot(project: string, root: string, key: string, now = D
   const building = path.join(root, `.building-${key}-${process.pid}`);
   fs.rmSync(building, { recursive: true, force: true });
   fs.mkdirSync(building);
-  const files = linkTree(path.join(project, "node_modules"), path.join(building, "node_modules"), (name) => CACHE_DIRECTORIES.has(name));
+  const files = linkTree(path.join(project, "node_modules"), path.join(building, "node_modules"), (name) =>
+    CACHE_DIRECTORIES.has(name)
+  );
   const record = { key, usedAt: now, files };
   writeRecord(building, record);
   const final = path.join(root, key);
@@ -258,7 +289,12 @@ export function saveSnapshot(project: string, root: string, key: string, now = D
 }
 
 /** Replaces node_modules with the snapshot for `key`; undefined when there is none, or when files are missing from it, which discards it. */
-export function restoreSnapshot(project: string, root: string, key: string, now = Date.now()): SnapshotRecord | undefined {
+export function restoreSnapshot(
+  project: string,
+  root: string,
+  key: string,
+  now = Date.now()
+): SnapshotRecord | undefined {
   const record = findSnapshot(root, key);
   if (record === undefined) return undefined;
   const modules = path.join(project, "node_modules");
@@ -266,7 +302,10 @@ export function restoreSnapshot(project: string, root: string, key: string, now 
   const outgoing = path.join(project, `.node_modules.replaced-${process.pid}`);
   fs.rmSync(incoming, { recursive: true, force: true });
   const source = path.join(root, key);
-  if (!fs.existsSync(path.join(source, "node_modules")) || linkTree(path.join(source, "node_modules"), incoming) !== record.files) {
+  if (
+    !fs.existsSync(path.join(source, "node_modules")) ||
+    linkTree(path.join(source, "node_modules"), incoming) !== record.files
+  ) {
     fs.rmSync(incoming, { recursive: true, force: true });
     removeSnapshot(source);
     return undefined;
@@ -307,7 +346,11 @@ export function removeUnfinishedSwc(project: string): number {
     if (["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return 0;
     throw error;
   }
-  const unfinished = names.filter((name) => name.startsWith("swc-wasm-") && ["package.json", "wasm.js", "wasm_bg.wasm"].some((file) => !fs.existsSync(path.join(scope, name, file))));
+  const unfinished = names.filter(
+    (name) =>
+      name.startsWith("swc-wasm-") &&
+      ["package.json", "wasm.js", "wasm_bg.wasm"].some((file) => !fs.existsSync(path.join(scope, name, file)))
+  );
   for (const name of unfinished) fs.rmSync(path.join(scope, name), { recursive: true, force: true });
   return unfinished.length;
 }
@@ -331,23 +374,31 @@ export async function runInstall(args: readonly string[], context: InstallEnviro
   const project = context.cwd;
   const root = snapshotRoot(context.env);
   const npm = npmVersion(context.env["PATH"]);
-  if (removeUnfinishedSwc(project) > 0) context.log("nuriteo-install: 받다가 끊긴 Next.js SWC를 지웠습니다. next가 다시 내려받습니다");
+  if (removeUnfinishedSwc(project) > 0)
+    context.log("nuriteo-install: 받다가 끊긴 Next.js SWC를 지웠습니다. next가 다시 내려받습니다");
   removeUnfinishedRestore(project);
   const unfinished = installUnfinished(project);
   const unrecorded = unfinished ? [] : removeUnrecordedPackages(project);
-  if (unrecorded.length > 0) context.log(`nuriteo-install: 끝나지 않은 npm 실행이 남긴 패키지를 지웠습니다: ${unrecorded.map((location) => location.replace(/^node_modules\//u, "")).join(", ")}`);
+  if (unrecorded.length > 0)
+    context.log(
+      `nuriteo-install: 끝나지 않은 npm 실행이 남긴 패키지를 지웠습니다: ${unrecorded.map((location) => location.replace(/^node_modules\//u, "")).join(", ")}`
+    );
   // Arguments name packages or change how npm installs: npm decides, and the snapshot follows.
   const before = args.length === 0 ? readInputs(project, npm) : undefined;
   if (before !== undefined) {
     const key = installKey(before);
     if (!unfinished && markedKey(project) === key && treeComplete(project)) {
-      context.log(`nuriteo-install: node_modules가 package.json, package-lock.json과 맞아 설치를 건너뜁니다 (스냅샷 ${short(key)})`);
+      context.log(
+        `nuriteo-install: node_modules가 package.json, package-lock.json과 맞아 설치를 건너뜁니다 (스냅샷 ${short(key)})`
+      );
       return 0;
     }
     const started = Date.now();
     const restored = restoreSnapshot(project, root, key);
     if (restored !== undefined) {
-      context.log(`nuriteo-install: 설치 스냅샷 ${short(key)}에서 node_modules를 되살렸습니다 (파일 ${restored.files}개, ${Date.now() - started} ms)`);
+      context.log(
+        `nuriteo-install: 설치 스냅샷 ${short(key)}에서 node_modules를 되살렸습니다 (파일 ${restored.files}개, ${Date.now() - started} ms)`
+      );
       return 0;
     }
   }
@@ -372,10 +423,14 @@ export async function runInstall(args: readonly string[], context: InstallEnviro
     const started = Date.now();
     mark(project, key);
     const saved = saveSnapshot(project, root, key);
-    context.log(`nuriteo-install: 설치 스냅샷 ${short(key)}을 남겼습니다 (파일 ${saved.files}개, ${Date.now() - started} ms)`);
+    context.log(
+      `nuriteo-install: 설치 스냅샷 ${short(key)}을 남겼습니다 (파일 ${saved.files}개, ${Date.now() - started} ms)`
+    );
   } catch (error) {
     // The install itself succeeded; a snapshot is only a shortcut for next time.
-    context.log(`nuriteo-install: 설치 스냅샷을 남기지 못했습니다: ${error instanceof Error ? error.message : String(error)}`);
+    context.log(
+      `nuriteo-install: 설치 스냅샷을 남기지 못했습니다: ${error instanceof Error ? error.message : String(error)}`
+    );
   }
   return 0;
 }

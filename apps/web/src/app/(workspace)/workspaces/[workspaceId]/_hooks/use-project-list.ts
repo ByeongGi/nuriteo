@@ -19,10 +19,13 @@ export function useProjectList(initialCollection: ProjectCollection, state: Proj
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const paginationAbort = useRef<AbortController | undefined>(undefined);
   const normalizedQuery = deferredProjectQuery.trim().toLocaleLowerCase("ko-KR");
-  const visibleProjects = useMemo(() => normalizedQuery === ""
-    ? projects
-    : projects.filter((item) => `${item.name} ${item.slug}`.toLocaleLowerCase("ko-KR").includes(normalizedQuery)),
-  [normalizedQuery, projects]);
+  const visibleProjects = useMemo(
+    () =>
+      normalizedQuery === ""
+        ? projects
+        : projects.filter((item) => `${item.name} ${item.slug}`.toLocaleLowerCase("ko-KR").includes(normalizedQuery)),
+    [normalizedQuery, projects]
+  );
 
   useEffect(() => () => paginationAbort.current?.abort(), []);
   useEffect(() => {
@@ -39,7 +42,11 @@ export function useProjectList(initialCollection: ProjectCollection, state: Proj
     setError(undefined);
     try {
       const owner = { ownerType: workspace.ownerType, ownerId: workspace.ownerId };
-      const result = await listProjects(createBrowserApiClient(), { owner, state, pageSize: 50, cursor }, { signal: controller.signal });
+      const result = await listProjects(
+        createBrowserApiClient(),
+        { owner, state, pageSize: 50, cursor },
+        { signal: controller.signal }
+      );
       setProjects((items) => [...items, ...result.data.items]);
       setCursor(result.data.nextCursor);
     } catch (cause) {

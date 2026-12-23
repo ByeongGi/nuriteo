@@ -8,7 +8,11 @@ import type * as Monaco from "monaco-editor";
 
 import type { ComponentLanguage } from "@/projects/_utils/project-component-grammars.ts";
 
-export const COMPONENT_LANGUAGES: readonly { readonly alias: string; readonly extension: string; readonly id: ComponentLanguage }[] = [
+export const COMPONENT_LANGUAGES: readonly {
+  readonly alias: string;
+  readonly extension: string;
+  readonly id: ComponentLanguage;
+}[] = [
   { alias: "Vue", extension: ".vue", id: "vue" },
   { alias: "Svelte", extension: ".svelte", id: "svelte" },
   { alias: "Astro", extension: ".astro", id: "astro" }
@@ -26,14 +30,19 @@ export function installComponentLanguages(monaco: typeof Monaco): void {
         { close: "}", open: "{" },
         { close: "]", open: "[" },
         { close: ")", open: "(" },
-        { close: "\"", open: "\"" },
+        { close: '"', open: '"' },
         { close: "'", open: "'" },
         { close: "-->", notIn: ["comment", "string"], open: "<!--" }
       ],
-      brackets: [["<!--", "-->"], ["{", "}"], ["(", ")"], ["[", "]"]],
+      brackets: [
+        ["<!--", "-->"],
+        ["{", "}"],
+        ["(", ")"],
+        ["[", "]"]
+      ],
       comments: { blockComment: ["<!--", "-->"] },
       surroundingPairs: [
-        { close: "\"", open: "\"" },
+        { close: '"', open: '"' },
         { close: "'", open: "'" },
         { close: "}", open: "{" },
         { close: ">", open: "<" }
@@ -41,21 +50,26 @@ export function installComponentLanguages(monaco: typeof Monaco): void {
       wordPattern: /(-?\d*\.\d\w*)|([^`~!@$^&*()=+[{\]}\\|;:'",.<>/\s]+)/gu
     });
     monaco.languages.registerTokensProviderFactory(language.id, {
-      create: async () => (await import("@/projects/_utils/project-component-grammars.ts")).componentGrammar(language.id)
+      create: async () =>
+        (await import("@/projects/_utils/project-component-grammars.ts")).componentGrammar(language.id)
     });
-    monaco.html.registerHTMLLanguageService(language.id, {}, {
-      colors: true,
-      completionItems: true,
-      diagnostics: false,
-      documentFormattingEdits: false,
-      documentHighlights: true,
-      documentRangeFormattingEdits: false,
-      documentSymbols: true,
-      foldingRanges: true,
-      hovers: true,
-      links: true,
-      rename: true,
-      selectionRanges: true
-    });
+    monaco.html.registerHTMLLanguageService(
+      language.id,
+      {},
+      {
+        colors: true,
+        completionItems: true,
+        diagnostics: false,
+        documentFormattingEdits: false,
+        documentHighlights: true,
+        documentRangeFormattingEdits: false,
+        documentSymbols: true,
+        foldingRanges: true,
+        hovers: true,
+        links: true,
+        rename: true,
+        selectionRanges: true
+      }
+    );
   }
 }

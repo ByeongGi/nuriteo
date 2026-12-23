@@ -77,7 +77,8 @@ const mutants: readonly Mutant[] = [
       {
         file: store,
         find: "        write_super(&mut self.dev, sup)?;\n        self.super_seq = sup.seq;",
-        replace: "        write_super(&mut self.dev, sup)?;\n        self.dev.flush(&ckpt)?;\n        self.super_seq = sup.seq;"
+        replace:
+          "        write_super(&mut self.dev, sup)?;\n        self.dev.flush(&ckpt)?;\n        self.super_seq = sup.seq;"
       }
     ]
   },
@@ -124,17 +125,26 @@ const mutants: readonly Mutant[] = [
       {
         file: store,
         find: "        self.emit_data();\n        let freed = self.image.tree.apply(&op)?;\n        let freed = self.forget_inodes(freed);\n        self.log(",
-        replace: "        let freed = self.image.tree.apply(&op)?;\n        let freed = self.forget_inodes(freed);\n        self.log("
+        replace:
+          "        let freed = self.image.tree.apply(&op)?;\n        let freed = self.forget_inodes(freed);\n        self.log("
       }
     ]
   },
   {
     name: "rename leaves a moved file listed under its old directory",
-    edits: [{ file: tree, find: "            inode.parents.remove(from);\n            inode.parents.add(to);\n", replace: "" }]
+    edits: [
+      { file: tree, find: "            inode.parents.remove(from);\n            inode.parents.add(to);\n", replace: "" }
+    ]
   },
   {
     name: "a removed directory held open does not keep its parent",
-    edits: [{ file: tree, find: "            if held {\n                p.refs += 1;\n            }\n", replace: "            let _ = held;\n" }]
+    edits: [
+      {
+        file: tree,
+        find: "            if held {\n                p.refs += 1;\n            }\n",
+        replace: "            let _ = held;\n"
+      }
+    ]
   },
   {
     name: "maintenance compacts every qualifying pack in one step",
@@ -152,7 +162,9 @@ const mutants: readonly Mutant[] = [
   },
   {
     name: "a write keeps the read windows it overlaps",
-    edits: [{ file: cache, find: "        self.forget(name, off, off.saturating_add(data.len() as u64));\n", replace: "" }]
+    edits: [
+      { file: cache, find: "        self.forget(name, off, off.saturating_add(data.len() as u64));\n", replace: "" }
+    ]
   },
   {
     name: "a truncate keeps the read windows past the new end",
@@ -160,25 +172,63 @@ const mutants: readonly Mutant[] = [
   },
   {
     name: "read-ahead keeps doubling after a read jumps elsewhere",
-    edits: [{ file: cache, find: "            Some(a) if a.name == name && a.next == at => a.size * 2,\n            _ => FIRST_WINDOW,", replace: "            Some(a) => a.size * 2,\n            None => FIRST_WINDOW," }]
+    edits: [
+      {
+        file: cache,
+        find: "            Some(a) if a.name == name && a.next == at => a.size * 2,\n            _ => FIRST_WINDOW,",
+        replace: "            Some(a) => a.size * 2,\n            None => FIRST_WINDOW,"
+      }
+    ]
   },
   {
     name: "a process exit does not commit",
-    edits: [{ file: `${core}/task/control.rs`, find: "        self.vfs.commit().ok();\n        self.notify_exit(pid, status);", replace: "        self.notify_exit(pid, status);" }]
+    edits: [
+      {
+        file: `${core}/task/control.rs`,
+        find: "        self.vfs.commit().ok();\n        self.notify_exit(pid, status);",
+        replace: "        self.notify_exit(pid, status);"
+      }
+    ]
   },
   {
     name: "syncfs commits nothing",
-    edits: [{ file: `${core}/syscall/io.rs`, find: "        if self.vfs.mount_entry(mount).fs == Fs::Memfs(Backing::Storage) {\n            self.vfs.commit()?;\n        }", replace: "        let _ = mount;" }]
+    edits: [
+      {
+        file: `${core}/syscall/io.rs`,
+        find: "        if self.vfs.mount_entry(mount).fs == Fs::Memfs(Backing::Storage) {\n            self.vfs.commit()?;\n        }",
+        replace: "        let _ = mount;"
+      }
+    ]
   },
   {
     name: "seeding replaces entries the root already holds",
-    edits: [{ file: `${core}/vfs/seed.rs`, find: "        (_, Some(_)) => {}\n", replace: "        (Seed::File(_, _, contents), Some(file)) => {\n            vfs.truncate(file, 0, now)?;\n            vfs.write(file, 0, contents.as_bytes(), now)?;\n        }\n        (_, Some(_)) => {}\n" }]
+    edits: [
+      {
+        file: `${core}/vfs/seed.rs`,
+        find: "        (_, Some(_)) => {}\n",
+        replace:
+          "        (Seed::File(_, _, contents), Some(file)) => {\n            vfs.truncate(file, 0, now)?;\n            vfs.write(file, 0, contents.as_bytes(), now)?;\n        }\n        (_, Some(_)) => {}\n"
+      }
+    ]
   }
 ];
 
 const CARGO_RUNS: readonly (readonly string[])[] = [
   ["test", "--release", "-p", "system-storage"],
-  ["test", "--release", "-p", "system-core", "--features", "kernel", "--test", "reboot", "--test", "system", "--test", "programs"]
+  [
+    "test",
+    "--release",
+    "-p",
+    "system-core",
+    "--features",
+    "kernel",
+    "--test",
+    "reboot",
+    "--test",
+    "system",
+    "--test",
+    "programs"
+  ]
 ];
 
 function test(): { readonly ok: boolean; readonly failed: string; readonly why: string; readonly seconds: number } {
@@ -187,7 +237,8 @@ function test(): { readonly ok: boolean; readonly failed: string; readonly why: 
   const run = { status: runs.every((one) => one.status === 0) ? 0 : 1 };
   const output = runs.map((one) => `${one.stdout}\n${one.stderr}`).join("\n");
   const failed = [...output.matchAll(/^test (\S+) \.\.\. FAILED$/gm)].map((m) => m[1]).join(", ");
-  const why = output.match(/panicked at [^\n]*\n([^\n]*)/)?.[1] ?? output.match(/^error(\[E\d+\])?: [^\n]*/m)?.[0] ?? "";
+  const why =
+    output.match(/panicked at [^\n]*\n([^\n]*)/)?.[1] ?? output.match(/^error(\[E\d+\])?: [^\n]*/m)?.[0] ?? "";
   return { ok: run.status === 0, failed, why: why.slice(0, 160), seconds: (performance.now() - started) / 1000 };
 }
 
@@ -215,8 +266,15 @@ try {
     for (const edit of mutant.edits) {
       if (!originals.has(edit.file)) originals.set(edit.file, fs.readFileSync(edit.file, "utf8"));
       const text = fs.readFileSync(edit.file, "utf8");
-      assert.equal(text.split(edit.find).length, 2, `${mutant.name}: the text to replace occurs exactly once in ${edit.file}`);
-      fs.writeFileSync(edit.file, text.replace(edit.find, () => edit.replace));
+      assert.equal(
+        text.split(edit.find).length,
+        2,
+        `${mutant.name}: the text to replace occurs exactly once in ${edit.file}`
+      );
+      fs.writeFileSync(
+        edit.file,
+        text.replace(edit.find, () => edit.replace)
+      );
     }
     const result = test();
     restore();

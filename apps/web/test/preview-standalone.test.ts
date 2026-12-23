@@ -11,7 +11,10 @@ import { issueSignedPreviewBinding } from "../src/lib/preview/signed-binding.ts"
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const standaloneDirectory = path.join(webRoot, ".next/standalone/apps/web");
-assert.ok(fs.existsSync(path.join(standaloneDirectory, "server.js")), "run the production Web build before this fixture");
+assert.ok(
+  fs.existsSync(path.join(standaloneDirectory, "server.js")),
+  "run the production Web build before this fixture"
+);
 const temporaryDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-preview-standalone-"));
 const signingKey = randomBytes(32).toString("base64url");
 const signingKeyFile = path.join(temporaryDirectory, "preview-signing-key");
@@ -27,12 +30,20 @@ try {
     assert.match(response.body, /runtime-preview\/bootstrap\.js/u);
     assert.equal(response.headers["cross-origin-opener-policy"], "same-origin");
 
-    const unsigned = await request(instance.port, `r-${"a".repeat(45)}-p4173.preview.localhost:${instance.port}`, "/runtime-preview/bootstrap");
+    const unsigned = await request(
+      instance.port,
+      `r-${"a".repeat(45)}-p4173.preview.localhost:${instance.port}`,
+      "/runtime-preview/bootstrap"
+    );
     assert.equal(unsigned.status, 404);
     assert.equal(unsigned.headers["cache-control"], "no-store");
 
     const expiredBinding = await issueSignedPreviewBinding(signingKey, 4173, Date.now() - 30_000, 1_000);
-    const expired = await request(instance.port, `r-${expiredBinding.runtimeId}-p4173.preview.localhost:${instance.port}`, "/runtime-preview/bootstrap");
+    const expired = await request(
+      instance.port,
+      `r-${expiredBinding.runtimeId}-p4173.preview.localhost:${instance.port}`,
+      "/runtime-preview/bootstrap"
+    );
     assert.equal(expired.status, 410);
     assert.equal(expired.headers["cache-control"], "no-store");
   } finally {
@@ -71,27 +82,38 @@ async function ready(port: number, child: ReturnType<typeof spawn>): Promise<boo
     try {
       const response = await request(port, `app.localhost:${port}`, "/sign-in");
       if (response.status < 500) return true;
-    } catch { /* starting */ }
+    } catch {
+      /* starting */
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   return false;
 }
 
-async function request(port: number, host: string, requestPath: string): Promise<{
+async function request(
+  port: number,
+  host: string,
+  requestPath: string
+): Promise<{
   body: string;
   headers: http.IncomingHttpHeaders;
   status: number;
 }> {
   return await new Promise((resolve, reject) => {
-    const requestValue = http.request({ headers: { host }, hostname: "127.0.0.1", path: requestPath, port }, (response) => {
-      const chunks: Buffer[] = [];
-      response.on("data", (chunk: Buffer) => chunks.push(chunk));
-      response.once("end", () => resolve({
-        body: Buffer.concat(chunks).toString("utf8"),
-        headers: response.headers,
-        status: response.statusCode ?? 0
-      }));
-    });
+    const requestValue = http.request(
+      { headers: { host }, hostname: "127.0.0.1", path: requestPath, port },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on("data", (chunk: Buffer) => chunks.push(chunk));
+        response.once("end", () =>
+          resolve({
+            body: Buffer.concat(chunks).toString("utf8"),
+            headers: response.headers,
+            status: response.statusCode ?? 0
+          })
+        );
+      }
+    );
     requestValue.once("error", reject);
     requestValue.end();
   });

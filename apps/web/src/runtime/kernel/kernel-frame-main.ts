@@ -7,9 +7,21 @@
 import { KernelWorkbench, WorkbenchError } from "@nuriteo/browser-host/kernel";
 import type { KernelTerminal, WorkbenchAssets, WorkbenchFailure } from "@nuriteo/browser-host/kernel";
 
-import { FRAME_PROTOCOL_VERSION, FRAME_READY, isConnect, ownedBytes, parseRequest, ProtocolError } from "#src/runtime/kernel/kernel-frame-protocol.ts";
+import {
+  FRAME_PROTOCOL_VERSION,
+  FRAME_READY,
+  isConnect,
+  ownedBytes,
+  parseRequest,
+  ProtocolError
+} from "#src/runtime/kernel/kernel-frame-protocol.ts";
 import type { FrameEvent, FrameRequest } from "#src/runtime/kernel/kernel-frame-protocol.ts";
-import { KERNEL_RUNTIME_FILES, KERNEL_RUNTIME_MANIFEST, KERNEL_RUNTIME_ROOT, parseKernelRuntimeManifest } from "#src/runtime/kernel/kernel-runtime-assets.ts";
+import {
+  KERNEL_RUNTIME_FILES,
+  KERNEL_RUNTIME_MANIFEST,
+  KERNEL_RUNTIME_ROOT,
+  parseKernelRuntimeManifest
+} from "#src/runtime/kernel/kernel-runtime-assets.ts";
 import { isKernelOnlyName } from "#src/runtime/kernel/workspace-sync.ts";
 
 function describe(error: unknown): string {
@@ -23,7 +35,8 @@ function asFailure(error: unknown): WorkbenchFailure {
 async function loadAssets(project: string): Promise<WorkbenchAssets> {
   const response = await fetch(KERNEL_RUNTIME_MANIFEST, { cache: "no-store" });
   const manifest = response.ok ? parseKernelRuntimeManifest(await response.json()) : null;
-  if (manifest === null) throw new WorkbenchError({ kind: "assets", message: "the kernel runtime manifest is missing" });
+  if (manifest === null)
+    throw new WorkbenchError({ kind: "assets", message: "the kernel runtime manifest is missing" });
   const base = new URL(`${KERNEL_RUNTIME_ROOT}/${manifest.revision}/`, location.origin);
   const url = (file: string) => new URL(file, base).href;
   const processWorker = new URL(KERNEL_RUNTIME_FILES.processWorker, base);
@@ -106,7 +119,9 @@ class Session {
     }
   }
 
-  async #answer(request: Extract<FrameRequest, { id: number }>): Promise<{ readonly value: unknown; readonly transfer: Transferable[] }> {
+  async #answer(
+    request: Extract<FrameRequest, { id: number }>
+  ): Promise<{ readonly value: unknown; readonly transfer: Transferable[] }> {
     const none = { value: null, transfer: [] };
     switch (request.op) {
       case "boot": {
@@ -147,7 +162,9 @@ class Session {
         const watch = this.#next++;
         const stop =
           request.op === "watch-tree"
-            ? await this.#running().watchTree(request.root, isKernelOnlyName, (path) => this.#post({ kind: "changed", watch, path }))
+            ? await this.#running().watchTree(request.root, isKernelOnlyName, (path) =>
+                this.#post({ kind: "changed", watch, path })
+              )
             : await this.#running().watchEntries(request.path, () => this.#post({ kind: "changed", watch }));
         this.#watches.set(watch, stop);
         return { value: watch, transfer: [] };
@@ -159,7 +176,12 @@ class Session {
         return none;
       }
       case "terminal-open": {
-        const terminal = await this.#running().openTerminal({ cols: request.cols, rows: request.rows, cwd: request.cwd, env: request.env });
+        const terminal = await this.#running().openTerminal({
+          cols: request.cols,
+          rows: request.rows,
+          cwd: request.cwd,
+          env: request.env
+        });
         const id = this.#next++;
         this.#terminals.set(id, terminal);
         terminal.onOutput((bytes) => {
@@ -228,7 +250,14 @@ if (app !== undefined) {
   let connected = false;
   addEventListener("message", (event: MessageEvent) => {
     const port = event.ports[0];
-    if (connected || event.source !== window.parent || event.origin !== app || !isConnect(event.data) || port === undefined) return;
+    if (
+      connected ||
+      event.source !== window.parent ||
+      event.origin !== app ||
+      !isConnect(event.data) ||
+      port === undefined
+    )
+      return;
     connected = true;
     new Session(port);
   });

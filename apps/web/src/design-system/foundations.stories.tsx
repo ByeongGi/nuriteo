@@ -32,11 +32,15 @@ const statusTokens: Token[] = [
   { label: "Info", token: "--n-color-status-info" }
 ];
 
-const hanjiTokens: Token[] = [50, 100, 200, 300, 400, 500, 600, 700, 800, 850, 900, 950]
-  .map((step) => ({ label: String(step), token: `--n-ref-color-hanji-${step}` as const }));
+const hanjiTokens: Token[] = [50, 100, 200, 300, 400, 500, 600, 700, 800, 850, 900, 950].map((step) => ({
+  label: String(step),
+  token: `--n-ref-color-hanji-${step}` as const
+}));
 
-const cheonghwaTokens: Token[] = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950]
-  .map((step) => ({ label: String(step), token: `--n-ref-color-cheonghwa-${step}` as const }));
+const cheonghwaTokens: Token[] = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950].map((step) => ({
+  label: String(step),
+  token: `--n-ref-color-cheonghwa-${step}` as const
+}));
 
 const spacingTokens: Token[] = [
   { label: "1 · 4px", token: "--n-ref-space-1" },
@@ -126,34 +130,84 @@ function ProductPreview() {
   return (
     <section className="foundation-product-preview" aria-label="Hanji and Cheonghwa product preview">
       <aside>
-        <div className="foundation-product-preview__brand"><span>N</span> Nuriteo</div>
+        <div className="foundation-product-preview__brand">
+          <span>N</span> Nuriteo
+        </div>
         <nav aria-label="미리보기 탐색">
-          <a className="is-active" href="#preview">개요</a>
-          <a href="#preview">프로젝트 <span>12</span></a>
+          <a className="is-active" href="#preview">
+            개요
+          </a>
+          <a href="#preview">
+            프로젝트 <span>12</span>
+          </a>
           <a href="#preview">활동</a>
           <a href="#preview">설정</a>
         </nav>
         <div className="foundation-product-preview__person">
           <span>BK</span>
-          <div><strong>병기</strong><small>워크스페이스 소유자</small></div>
+          <div>
+            <strong>병기</strong>
+            <small>워크스페이스 소유자</small>
+          </div>
         </div>
       </aside>
       <div id="preview">
         <header>
-          <div><span>워크스페이스</span><h2>프로젝트 개요</h2></div>
-          <Button size="sm" variant="primary">새 프로젝트</Button>
+          <div>
+            <span>워크스페이스</span>
+            <h2>프로젝트 개요</h2>
+          </div>
+          <Button size="sm" variant="primary">
+            새 프로젝트
+          </Button>
         </header>
         <div className="foundation-product-preview__metrics">
-          <article><span>진행 중인 프로젝트</span><strong>12</strong><small>이번 주 +2</small></article>
-          <article><span>배포</span><strong>48</strong><small>성공률 96%</small></article>
-          <article><span>팀 멤버</span><strong>8</strong><small>현재 3명 접속</small></article>
+          <article>
+            <span>진행 중인 프로젝트</span>
+            <strong>12</strong>
+            <small>이번 주 +2</small>
+          </article>
+          <article>
+            <span>배포</span>
+            <strong>48</strong>
+            <small>성공률 96%</small>
+          </article>
+          <article>
+            <span>팀 멤버</span>
+            <strong>8</strong>
+            <small>현재 3명 접속</small>
+          </article>
         </div>
         <section className="foundation-product-preview__table">
-          <header><div><h3>최근 프로젝트</h3><p>워크스페이스의 최근 변경 사항</p></div><Button size="sm" variant="ghost">전체 보기</Button></header>
-          <div className="foundation-product-preview__row foundation-product-preview__row--heading"><span>프로젝트</span><span>상태</span><span>업데이트</span></div>
-          <div className="foundation-product-preview__row"><strong>런타임 편집기</strong><span className="is-success">정상</span><time>2분 전</time></div>
-          <div className="foundation-product-preview__row"><strong>미리보기 서비스</strong><span className="is-progress">빌드 중</span><time>18분 전</time></div>
-          <div className="foundation-product-preview__row"><strong>디자인 시스템</strong><span className="is-neutral">초안</span><time>1시간 전</time></div>
+          <header>
+            <div>
+              <h3>최근 프로젝트</h3>
+              <p>워크스페이스의 최근 변경 사항</p>
+            </div>
+            <Button size="sm" variant="ghost">
+              전체 보기
+            </Button>
+          </header>
+          <div className="foundation-product-preview__row foundation-product-preview__row--heading">
+            <span>프로젝트</span>
+            <span>상태</span>
+            <span>업데이트</span>
+          </div>
+          <div className="foundation-product-preview__row">
+            <strong>런타임 편집기</strong>
+            <span className="is-success">정상</span>
+            <time>2분 전</time>
+          </div>
+          <div className="foundation-product-preview__row">
+            <strong>미리보기 서비스</strong>
+            <span className="is-progress">빌드 중</span>
+            <time>18분 전</time>
+          </div>
+          <div className="foundation-product-preview__row">
+            <strong>디자인 시스템</strong>
+            <span className="is-neutral">초안</span>
+            <time>1시간 전</time>
+          </div>
         </section>
       </div>
     </section>
@@ -169,8 +223,8 @@ function ColorPattern() {
           <h2 id="color-pattern-title">한국 제품의 절제된 색 사용 패턴</h2>
         </div>
         <p>
-          중립색으로 정보 밀도를 받치고, 코발트 블루 한 점으로 다음 행동을 명확히 합니다.
-          색의 수보다 역할과 대비를 먼저 설계합니다.
+          중립색으로 정보 밀도를 받치고, 코발트 블루 한 점으로 다음 행동을 명확히 합니다. 색의 수보다 역할과 대비를 먼저
+          설계합니다.
         </p>
       </header>
       <ol>
@@ -196,7 +250,11 @@ function ColorPattern() {
   );
 }
 
-function Section({ children, description, title }: Readonly<{
+function Section({
+  children,
+  description,
+  title
+}: Readonly<{
   children: ReactNode;
   description: string;
   title: string;
@@ -221,9 +279,7 @@ function FoundationsOverview() {
       <header className="foundation-showcase__hero">
         <p>NURITEO DESIGN SYSTEM · HANJI + CHEONGHWA</p>
         <h1>한국의 푸른색을 현대 SaaS 문법으로.</h1>
-        <p>
-          소프트 블루의 여백과 청화 코발트의 집중도를 Tailwind 토큰과 안정적인 컴포넌트 API로 연결합니다.
-        </p>
+        <p>소프트 블루의 여백과 청화 코발트의 집중도를 Tailwind 토큰과 안정적인 컴포넌트 API로 연결합니다.</p>
       </header>
 
       <ProductPreview />
@@ -242,19 +298,25 @@ function FoundationsOverview() {
           <div>
             <h3>Background</h3>
             <ul className="foundation-swatches">
-              {backgroundTokens.map((token) => <ColorSwatch key={token.token} {...token} />)}
+              {backgroundTokens.map((token) => (
+                <ColorSwatch key={token.token} {...token} />
+              ))}
             </ul>
           </div>
           <div>
             <h3>Foreground & action</h3>
             <ul className="foundation-swatches">
-              {foregroundTokens.map((token) => <ColorSwatch key={token.token} {...token} />)}
+              {foregroundTokens.map((token) => (
+                <ColorSwatch key={token.token} {...token} />
+              ))}
             </ul>
           </div>
           <div>
             <h3>Status</h3>
             <ul className="foundation-swatches">
-              {statusTokens.map((token) => <ColorSwatch key={token.token} {...token} />)}
+              {statusTokens.map((token) => (
+                <ColorSwatch key={token.token} {...token} />
+              ))}
             </ul>
           </div>
         </div>

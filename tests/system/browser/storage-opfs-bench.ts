@@ -14,7 +14,8 @@ const chromePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/C
 const wasmPath = new URL("../../../target/wasm32-unknown-unknown/release/system_storage_wasm.wasm", import.meta.url);
 if (!fs.existsSync(wasmPath)) throw new Error(`${wasmPath.pathname} is missing; run pnpm build:storage-wasm`);
 const treeRoot = process.env.BENCH_TREE;
-if (treeRoot === undefined || !fs.existsSync(treeRoot)) throw new Error("set BENCH_TREE to a node_modules directory to load");
+if (treeRoot === undefined || !fs.existsSync(treeRoot))
+  throw new Error("set BENCH_TREE to a node_modules directory to load");
 const runs = Number(process.env.RUNS ?? 5);
 const packCap = Number(process.env.PACK_CAP ?? 8 << 20);
 
@@ -34,7 +35,8 @@ function walk(dir: string, prefix: string, out: TreeEntry[]): void {
   for (const dirent of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     const full = path.join(dir, dirent.name);
     const at = `${prefix}/${dirent.name}`;
-    if (dirent.isSymbolicLink()) out.push({ path: at, kind: "symlink", data: new TextEncoder().encode(fs.readlinkSync(full)) });
+    if (dirent.isSymbolicLink())
+      out.push({ path: at, kind: "symlink", data: new TextEncoder().encode(fs.readlinkSync(full)) });
     else if (dirent.isDirectory()) {
       out.push({ path: at, kind: "dir", data: new Uint8Array(0) });
       walk(full, at, out);
@@ -49,7 +51,12 @@ const halfFiles = files.filter((_, i) => i % 2 === 0);
 const tree = packTree(entries);
 const halfTree = packTree(halfFiles);
 const sourceBytes = files.reduce((sum, file) => sum + file.data.length, 0);
-const expected = new Map(entries.map((entry) => [entry.path, entry.kind === "dir" ? "d" : `${entry.kind === "file" ? "f" : "l"} ${entry.data.length} ${crc32c(entry.data)}`]));
+const expected = new Map(
+  entries.map((entry) => [
+    entry.path,
+    entry.kind === "dir" ? "d" : `${entry.kind === "file" ? "f" : "l"} ${entry.data.length} ${crc32c(entry.data)}`
+  ])
+);
 
 function mismatches(manifest: string): string[] {
   const seen = new Map<string, string>();
@@ -99,12 +106,20 @@ try {
     if (message.type() === "error") console.error(`page: ${message.text()}`);
   });
   const serve = (pattern: string, body: Buffer | Uint8Array, type: string) =>
-    page.route(pattern, (route) => route.fulfill({ body: Buffer.from(body), headers: { "Content-Type": type, "Cross-Origin-Resource-Policy": "same-origin" } }));
+    page.route(pattern, (route) =>
+      route.fulfill({
+        body: Buffer.from(body),
+        headers: { "Content-Type": type, "Cross-Origin-Resource-Policy": "same-origin" }
+      })
+    );
   await serve("**/system_storage_wasm.wasm", fs.readFileSync(wasmPath), "application/wasm");
   // Playwright sends a fulfilled body over its pipe in one message, which a tree of a few hundred
   // MB overflows; the page fetches the tree in pieces instead.
   const PIECE = 32 << 20;
-  for (const [name, bytes] of [["bench-tree", tree], ["bench-half-tree", halfTree]] as const) {
+  for (const [name, bytes] of [
+    ["bench-tree", tree],
+    ["bench-half-tree", halfTree]
+  ] as const) {
     await page.route(`**/${name}/*`, (route) => {
       const piece = Number(new URL(route.request().url()).pathname.split("/").pop());
       if (piece * PIECE >= bytes.length) return route.fulfill({ status: 404 });
@@ -209,7 +224,12 @@ try {
             memoryAfterOpen: fromCheckpoint.memoryAfterOpen
           },
           readAll: { ms: readAll.ms, files: readAll.value.files, bytes: readAll.value.bytes },
-          compact: { ms: compact.ms, retired: compact.value, packsBefore: packsBeforeCompact, packsAfter: packsAfterCompact },
+          compact: {
+            ms: compact.ms,
+            retired: compact.value,
+            packsBefore: packsBeforeCompact,
+            packsAfter: packsAfterCompact
+          },
           ticked: { putMs: tickPut.ms, finalCommitMs: tickCommit.ms, policyCommits: tickPut.value.commits },
           manifests: { written, replay: replayManifest, compacted: compactedManifest, ticked: tickedManifest },
           leftover: left.includes(project)
@@ -230,7 +250,11 @@ try {
   const summary = (pick: (r: (typeof results)[number]) => number) => {
     const values = results.map(pick).sort((a, b) => a - b);
     const round = (n: number) => Math.round(n * 100) / 100;
-    return { median: round(values[Math.floor(values.length / 2)] ?? 0), min: round(values[0] ?? 0), max: round(values.at(-1) ?? 0) };
+    return {
+      median: round(values[Math.floor(values.length / 2)] ?? 0),
+      min: round(values[0] ?? 0),
+      max: round(values.at(-1) ?? 0)
+    };
   };
   const inodes = results[0]?.stats.inodes ?? 1;
   console.log(

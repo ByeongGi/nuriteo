@@ -36,12 +36,16 @@ export function useProjectGeneralSettings(initialEtag: string, initialProject: P
     await mutation.run(async () => {
       setFeedback(undefined);
       try {
-        const result = await renameProject(createBrowserApiClient(), {
-          owner: { ownerType: project.ownerType, ownerId: project.ownerId },
-          projectId: project.id,
-          etag,
-          name
-        }, { csrfToken: readCsrfCredential() });
+        const result = await renameProject(
+          createBrowserApiClient(),
+          {
+            owner: { ownerType: project.ownerType, ownerId: project.ownerId },
+            projectId: project.id,
+            etag,
+            name
+          },
+          { csrfToken: readCsrfCredential() }
+        );
         setProject(result.data);
         setEtag(result.etag);
         setFeedback({ error: false, text: w.project.general.nameSaved });

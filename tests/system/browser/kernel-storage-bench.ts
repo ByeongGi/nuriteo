@@ -18,13 +18,16 @@ import { pathToFileURL } from "node:url";
 import { requireTree } from "../../../packages/module-loader/test/browser/test-inputs.ts";
 
 const chromePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-const wasmPath = process.env.KERNEL_WASM ? pathToFileURL(path.resolve(process.env.KERNEL_WASM)) : new URL("../../../target/wasm32-unknown-unknown/release/kernel_wasm.wasm", import.meta.url);
+const wasmPath = process.env.KERNEL_WASM
+  ? pathToFileURL(path.resolve(process.env.KERNEL_WASM))
+  : new URL("../../../target/wasm32-unknown-unknown/release/kernel_wasm.wasm", import.meta.url);
 if (!fs.existsSync(wasmPath)) throw new Error(`${wasmPath.pathname} is missing; run pnpm build:kernel-wasm`);
 const TREE = process.env.TREE ?? `${requireTree("vite-react-kernel")}/node_modules`;
 const runs = Number(process.env.RUNS ?? 5);
 const durationMs = Number(process.env.DURATION_MS ?? 400);
 const PROFILE = process.env.PROFILE ?? "persistent";
-if (PROFILE !== "persistent" && PROFILE !== "incognito") throw new Error(`PROFILE must be persistent or incognito, not ${PROFILE}`);
+if (PROFILE !== "persistent" && PROFILE !== "incognito")
+  throw new Error(`PROFILE must be persistent or incognito, not ${PROFILE}`);
 
 function packTree(root: string): Buffer {
   const dirs: string[] = [];
@@ -58,7 +61,8 @@ const server = spawn(process.execPath, [new URL("../../fixtures/runtime-lab/serv
 const [line] = await once(server.stdout, "data");
 const baseUrl = String(line).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
 if (!baseUrl) throw new Error(`could not parse runtime-lab URL from ${line}`);
-const profileDir = PROFILE === "persistent" ? fs.mkdtempSync(path.join(os.tmpdir(), "vk-storage-bench-profile-")) : undefined;
+const profileDir =
+  PROFILE === "persistent" ? fs.mkdtempSync(path.join(os.tmpdir(), "vk-storage-bench-profile-")) : undefined;
 const context =
   profileDir === undefined
     ? await (await chromium.launch({ headless: true, executablePath: chromePath })).newContext()
@@ -67,11 +71,16 @@ const context =
 try {
   const page = await context.newPage();
   const headers = { "Cross-Origin-Resource-Policy": "same-origin" };
-  await page.route("**/kernel_wasm.wasm", (route) => route.fulfill({ body: fs.readFileSync(wasmPath), headers: { ...headers, "Content-Type": "application/wasm" } }));
+  await page.route("**/kernel_wasm.wasm", (route) =>
+    route.fulfill({ body: fs.readFileSync(wasmPath), headers: { ...headers, "Content-Type": "application/wasm" } })
+  );
   const PART = 32 << 20;
   await page.route("**/bench-tree/*", (route) => {
     const index = Number(new URL(route.request().url()).pathname.split("/").pop());
-    route.fulfill({ body: tree.subarray(index * PART, (index + 1) * PART), headers: { ...headers, "Content-Type": "application/octet-stream" } });
+    route.fulfill({
+      body: tree.subarray(index * PART, (index + 1) * PART),
+      headers: { ...headers, "Content-Type": "application/octet-stream" }
+    });
   });
   page.on("console", (message) => console.error(`page: ${message.text()}`));
   page.on("crash", () => console.error("page: the renderer crashed"));
@@ -139,7 +148,16 @@ try {
             worker.addEventListener("message", listener);
           });
         const warm = next("warm");
-        worker.postMessage({ script: "bench", endpoint: opened.endpoint, op, file, size: 4096, warmupMs: 150, durationMs, batch: 64 });
+        worker.postMessage({
+          script: "bench",
+          endpoint: opened.endpoint,
+          op,
+          file,
+          size: 4096,
+          warmupMs: 150,
+          durationMs,
+          batch: 64
+        });
         await warm;
         const result = next("result");
         worker.postMessage({ kind: "go" });
@@ -177,7 +195,9 @@ try {
           const before = await kernel.client.storageStats();
           const snapshot = before.device === undefined ? undefined : structuredClone(before.device);
           const copy = packed.slice(0);
-          const loaded = await guest(kernel.client, { script: "unpack", root: "/workspace/node_modules", tree: copy }, [copy]);
+          const loaded = await guest(kernel.client, { script: "unpack", root: "/workspace/node_modules", tree: copy }, [
+            copy
+          ]);
           const syncStarted = performance.now();
           await kernel.client.sync();
           const syncMs = performance.now() - syncStarted;
@@ -243,12 +263,16 @@ try {
   console.log(`\nsummary over ${runs} alternating runs of ${TREE} in a ${PROFILE} profile: median (min-max)`);
   for (const backend of ["memfs", "opfs"]) {
     const mine = rows.filter((row) => row.backend === backend);
-    const keys = [...new Set(mine.flatMap((row) => Object.keys(row)))].filter((key) => !["run", "backend", "files", "mib", "checksum", "rebootChecksum"].includes(key));
+    const keys = [...new Set(mine.flatMap((row) => Object.keys(row)))].filter(
+      (key) => !["run", "backend", "files", "mib", "checksum", "rebootChecksum"].includes(key)
+    );
     const cells = keys.map((key) => {
       const values = mine.map((row) => row[key]).filter((value): value is number => typeof value === "number");
       return `${key} ${median(values)} (${Math.min(...values)}-${Math.max(...values)})`;
     });
-    const checksums = new Set(mine.flatMap((row) => [row.checksum, row.rebootChecksum]).filter((value) => value !== undefined));
+    const checksums = new Set(
+      mine.flatMap((row) => [row.checksum, row.rebootChecksum]).filter((value) => value !== undefined)
+    );
     console.log(`${backend}: ${cells.join(", ")}; checksums ${[...checksums].join(",")}`);
   }
 } finally {

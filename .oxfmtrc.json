@@ -1,0 +1,20 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 120,
+  "trailingComma": "none",
+  "ignorePatterns": [
+    "tests/fixtures/**",
+    "compat/**",
+    "apps/docs/public/**",
+    "packages/browser-host/examples/**",
+    "apps/web/next-env.d.ts",
+    "**/third_party/**",
+    "**/vendor/**",
+    "**/generated/**",
+    "**/generated.ts",
+    "**/*.generated.ts",
+    "packages/protocol/src/syscall-abi.ts",
+    "packages/process-runtime/src/coreutils/lib/terminfo-data.ts",
+    "**/*.{md,mdx,json,jsonc,json5,yml,yaml,toml,css,scss,less,html,vue,graphql,hbs,handlebars}"
+  ]
+}

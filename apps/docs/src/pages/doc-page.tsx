@@ -6,7 +6,15 @@ import { cn } from "@/lib/utils.ts";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible.tsx";
 import { ScrollArea } from "@/components/ui/scroll-area.tsx";
 import { Separator } from "@/components/ui/separator.tsx";
-import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet.tsx";
+import {
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger
+} from "@/components/ui/sheet.tsx";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table.tsx";
 import { catalog } from "../content/catalog.ts";
 import { normalizePath, pageHref } from "../content/paths.ts";
@@ -42,12 +50,20 @@ export function DocPage() {
 
   return (
     <>
-      <main id="docs-content" className={cn("min-w-0 px-5 pt-7 pb-16 docs-sidebar:px-10 docs-sidebar:pt-10", headings.length === 0 && "docs-outline:col-span-2")}>
+      <main
+        id="docs-content"
+        className={cn(
+          "min-w-0 px-5 pt-7 pb-16 docs-sidebar:px-10 docs-sidebar:pt-10",
+          headings.length === 0 && "docs-outline:col-span-2"
+        )}
+      >
         <header className="mb-8">
           <Breadcrumb entry={entry} lang={lang} />
           {wide ? <p className="mb-3 text-sm text-muted-foreground">{copy.eyebrow}</p> : null}
           <h1 className={titleClass}>{copy.title}</h1>
-          <p className="m-0 text-lg text-pretty text-muted-foreground"><RichText text={copy.lead} /></p>
+          <p className="m-0 text-lg text-pretty text-muted-foreground">
+            <RichText text={copy.lead} />
+          </p>
         </header>
         {headings.length > 0 ? (
           <Collapsible className="mb-8 rounded-lg border docs-outline:hidden">
@@ -62,14 +78,24 @@ export function DocPage() {
             <BlockView block={block} index={blockIndex} />
           </div>
         ))}
-        {entry.playground && !copy.blocks.some((block) => block.type === "playground") ? <div className="my-10"><SdkPlayground /></div> : null}
-        <nav className="mt-16 grid gap-3 border-t border-border pt-6 sm:grid-cols-2" aria-label={lang === "ko" ? "이전 다음" : "Previous and next"}>
+        {entry.playground && !copy.blocks.some((block) => block.type === "playground") ? (
+          <div className="my-10">
+            <SdkPlayground />
+          </div>
+        ) : null}
+        <nav
+          className="mt-16 grid gap-3 border-t border-border pt-6 sm:grid-cols-2"
+          aria-label={lang === "ko" ? "이전 다음" : "Previous and next"}
+        >
           {previous ? <PagerLink entry={previous} lang={lang} direction="prev" /> : <span />}
           {next ? <PagerLink entry={next} lang={lang} direction="next" /> : null}
         </nav>
       </main>
       {headings.length > 0 ? (
-        <aside className="sticky top-header hidden max-h-[calc(100vh-var(--spacing-header))] self-start overflow-auto border-l border-border px-8 pt-10 pb-8 docs-outline:block" aria-label={onThisPage}>
+        <aside
+          className="sticky top-header hidden max-h-[calc(100vh-var(--spacing-header))] self-start overflow-auto border-l border-border px-8 pt-10 pb-8 docs-outline:block"
+          aria-label={onThisPage}
+        >
           <p className="mb-3 text-xs font-medium text-muted-foreground">{onThisPage}</p>
           <PageOutline headings={headings} />
         </aside>
@@ -83,7 +109,10 @@ export function DocSectionNav() {
   const path = normalizePath(useLocation().pathname);
   const sections = groupCatalog(lang);
   return (
-    <nav className="hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto docs-sections:flex" aria-label={lang === "ko" ? "문서 구역" : "Documentation sections"}>
+    <nav
+      className="hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto docs-sections:flex"
+      aria-label={lang === "ko" ? "문서 구역" : "Documentation sections"}
+    >
       {sections.map((section) => {
         const active = section.entries.some((entry) => entry.path === path);
         return (
@@ -121,14 +150,18 @@ export function DocSidebar() {
       <div className="border-b border-border bg-surface px-5 py-3 docs-sidebar:hidden">
         <Sheet open={open} onOpenChange={setOpen}>
           <SheetTrigger asChild>
-            <Button className="w-full justify-start" variant="outline" type="button">{contents}</Button>
+            <Button className="w-full justify-start" variant="outline" type="button">
+              {contents}
+            </Button>
           </SheetTrigger>
           <SheetContent side="left" aria-describedby={undefined}>
             <SheetHeader>
               <SheetTitle>{contents}</SheetTitle>
               <SheetDescription>{contents}</SheetDescription>
               <SheetClose asChild>
-                <Button variant="ghost" size="sm" type="button">{lang === "ko" ? "닫기" : "Close"}</Button>
+                <Button variant="ghost" size="sm" type="button">
+                  {lang === "ko" ? "닫기" : "Close"}
+                </Button>
               </SheetClose>
             </SheetHeader>
             <ScrollArea className="min-h-0 flex-1">
@@ -162,7 +195,9 @@ function SidebarLinks({ lang, path }: { lang: Lang; path: string }) {
       {groupCatalog(lang).map((section, index) => (
         <section key={section.title}>
           {index > 0 ? <Separator className="my-4" /> : null}
-          {section.entries.length > 1 && section.title !== section.entries[0][lang].nav ? <h2 className="mb-1 px-3 text-xs font-semibold text-muted-foreground">{section.title}</h2> : null}
+          {section.entries.length > 1 && section.title !== section.entries[0][lang].nav ? (
+            <h2 className="mb-1 px-3 text-xs font-semibold text-muted-foreground">{section.title}</h2>
+          ) : null}
           {section.entries.map((entry) => {
             const current = path === entry.path;
             return (
@@ -194,7 +229,13 @@ export function DocControls() {
       <Button variant="outline" size="sm" type="button" onClick={toggleLang}>
         {lang === "ko" ? "English" : "한국어"}
       </Button>
-      <Button variant="outline" size="sm" type="button" onClick={cycleTheme} aria-label={lang === "ko" ? "테마 바꾸기" : "Change theme"}>
+      <Button
+        variant="outline"
+        size="sm"
+        type="button"
+        onClick={cycleTheme}
+        aria-label={lang === "ko" ? "테마 바꾸기" : "Change theme"}
+      >
         {themeLabel(lang, theme)}
       </Button>
     </div>
@@ -210,13 +251,28 @@ function wideTitle(home: boolean): string {
 function BlockView({ block, index }: { block: Block; index: number }) {
   switch (block.type) {
     case "p":
-      return <p className="mb-4 text-pretty"><RichText text={block.text} /></p>;
+      return (
+        <p className="mb-4 text-pretty">
+          <RichText text={block.text} />
+        </p>
+      );
     case "h2":
-      return <h2 id={headingId(block.text, index)} className="mt-12 mb-4 scroll-mt-scroll-offset text-xl font-semibold tracking-tight text-pretty">{block.text}</h2>;
+      return (
+        <h2
+          id={headingId(block.text, index)}
+          className="mt-12 mb-4 scroll-mt-scroll-offset text-xl font-semibold tracking-tight text-pretty"
+        >
+          {block.text}
+        </h2>
+      );
     case "ul":
       return (
         <ul className="mb-6 list-disc pl-5 [&_li+li]:mt-1.5">
-          {block.items.map((item) => <li key={item}><RichText text={item} /></li>)}
+          {block.items.map((item) => (
+            <li key={item}>
+              <RichText text={item} />
+            </li>
+          ))}
         </ul>
       );
     case "code":
@@ -229,9 +285,13 @@ function BlockView({ block, index }: { block: Block; index: number }) {
       return <ContainerCases />;
     case "callout":
       return (
-        <aside className={`mb-6 border-l-2 px-4 py-3 text-sm ${block.tone === "limit" ? "border-warning bg-warning-subtle" : "border-info bg-info-subtle"}`}>
+        <aside
+          className={`mb-6 border-l-2 px-4 py-3 text-sm ${block.tone === "limit" ? "border-warning bg-warning-subtle" : "border-info bg-info-subtle"}`}
+        >
           {block.title ? <p className="mb-1 font-medium text-foreground">{block.title}</p> : null}
-          <p className="m-0"><RichText text={block.text} /></p>
+          <p className="m-0">
+            <RichText text={block.text} />
+          </p>
         </aside>
       );
     case "steps":
@@ -239,10 +299,17 @@ function BlockView({ block, index }: { block: Block; index: number }) {
         <ol className="mb-8 list-none p-0">
           {block.items.map((item, stepIndex) => (
             <li key={item.title} className="grid grid-cols-[1.75rem_minmax(0,1fr)] gap-3 pb-6">
-              <span className="mt-0.5 grid size-7 place-items-center rounded-full border border-strong-border text-sm text-foreground tabular-nums" aria-hidden="true">{stepIndex + 1}</span>
+              <span
+                className="mt-0.5 grid size-7 place-items-center rounded-full border border-strong-border text-sm text-foreground tabular-nums"
+                aria-hidden="true"
+              >
+                {stepIndex + 1}
+              </span>
               <div>
                 <p className="m-0 font-medium">{item.title}</p>
-                <p className="mt-1 mb-0 text-sm text-pretty text-muted-foreground"><RichText text={item.text} /></p>
+                <p className="mt-1 mb-0 text-sm text-pretty text-muted-foreground">
+                  <RichText text={item.text} />
+                </p>
               </div>
             </li>
           ))}
@@ -264,8 +331,12 @@ function BlockView({ block, index }: { block: Block; index: number }) {
           <TableBody>
             {block.rows.map((row) => (
               <TableRow key={row[0]}>
-                <TableCell className={`align-top ${monoCell(row[0]) ? "font-mono text-sm" : "font-medium"}`}><RichText text={row[0]} /></TableCell>
-                <TableCell><RichText text={row[1]} /></TableCell>
+                <TableCell className={`align-top ${monoCell(row[0]) ? "font-mono text-sm" : "font-medium"}`}>
+                  <RichText text={row[0]} />
+                </TableCell>
+                <TableCell>
+                  <RichText text={row[1]} />
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -280,11 +351,18 @@ function BlockView({ block, index }: { block: Block; index: number }) {
 
 function ExampleFrame({ block, index }: { block: Extract<Block, { type: "example" }>; index: number }) {
   return (
-    <figure id={headingId(block.title, index)} className="mb-8 scroll-mt-scroll-offset overflow-hidden rounded-lg border border-border bg-surface">
+    <figure
+      id={headingId(block.title, index)}
+      className="mb-8 scroll-mt-scroll-offset overflow-hidden rounded-lg border border-border bg-surface"
+    >
       <figcaption className="border-b border-border px-4 py-4">
         <p className="m-0 font-medium text-foreground">{block.title}</p>
-        <p className="mt-2 mb-0 text-sm text-pretty text-muted-foreground"><RichText text={block.text} /></p>
-        <p className="mt-3 mb-0 border-t border-muted-border pt-3 text-sm text-pretty text-foreground"><RichText text={block.result} /></p>
+        <p className="mt-2 mb-0 text-sm text-pretty text-muted-foreground">
+          <RichText text={block.text} />
+        </p>
+        <p className="mt-3 mb-0 border-t border-muted-border pt-3 text-sm text-pretty text-foreground">
+          <RichText text={block.result} />
+        </p>
       </figcaption>
       <CodeBlock text={block.code} embedded />
     </figure>
@@ -304,11 +382,12 @@ function LinkList({ items }: { items: DocLink[] }) {
 }
 
 function PagerLink({ entry, lang, direction }: { entry: DocEntry; lang: Lang; direction: "prev" | "next" }) {
-  const label = direction === "prev"
-    ? (lang === "ko" ? "이전" : "Previous")
-    : (lang === "ko" ? "다음" : "Next");
+  const label = direction === "prev" ? (lang === "ko" ? "이전" : "Previous") : lang === "ko" ? "다음" : "Next";
   return (
-    <Link className={`block rounded-md px-3 py-3 no-underline hover:bg-hover ${direction === "next" ? "sm:text-right" : ""}`} to={pageHref(entry.path)}>
+    <Link
+      className={`block rounded-md px-3 py-3 no-underline hover:bg-hover ${direction === "next" ? "sm:text-right" : ""}`}
+      to={pageHref(entry.path)}
+    >
       <span className="text-sm text-muted-foreground">{label}</span>
       <span className="mt-1 block font-medium text-foreground">{entry[lang].nav}</span>
     </Link>
@@ -318,7 +397,9 @@ function PagerLink({ entry, lang, direction }: { entry: DocEntry; lang: Lang; di
 function MissingPage({ lang }: { lang: Lang }) {
   return (
     <main className="max-w-[42rem] px-7 py-11">
-      <h1 className="mb-4 text-2xl font-semibold tracking-tight">{lang === "ko" ? "이 주소의 문서가 없습니다." : "This page is not in the docs."}</h1>
+      <h1 className="mb-4 text-2xl font-semibold tracking-tight">
+        {lang === "ko" ? "이 주소의 문서가 없습니다." : "This page is not in the docs."}
+      </h1>
       <Button variant="link" className="h-auto px-0" asChild>
         <Link to="/">{lang === "ko" ? "소개로 돌아가기" : "Back to the overview"}</Link>
       </Button>
@@ -330,10 +411,16 @@ function ApiList({ items, index }: { items: ApiItem[]; index: number }) {
   return (
     <div className="mb-8">
       {items.map((item, itemIndex) => (
-        <section key={item.name} id={apiHeadingId(item.name, index, itemIndex)} className="scroll-mt-scroll-offset border-t border-border py-5">
+        <section
+          key={item.name}
+          id={apiHeadingId(item.name, index, itemIndex)}
+          className="scroll-mt-scroll-offset border-t border-border py-5"
+        >
           <h3 className="m-0 font-mono text-sm font-medium">{item.name}</h3>
           <p className="mt-2 mb-2 overflow-auto font-mono text-xs text-muted-foreground">{item.signature}</p>
-          <p className="m-0 text-sm"><RichText text={item.text} /></p>
+          <p className="m-0 text-sm">
+            <RichText text={item.text} />
+          </p>
         </section>
       ))}
     </div>
@@ -348,7 +435,9 @@ function Breadcrumb({ entry, lang }: { entry: DocEntry; lang: Lang }) {
   const label = lang === "ko" ? "현재 위치" : "Breadcrumb";
   return (
     <nav className="mb-3 text-sm text-muted-foreground" aria-label={label}>
-      <Link className="text-muted-foreground no-underline hover:text-foreground" to={pageHref(first.path)}>{section.title}</Link>
+      <Link className="text-muted-foreground no-underline hover:text-foreground" to={pageHref(first.path)}>
+        {section.title}
+      </Link>
       <span aria-hidden="true"> / </span>
       <span className="text-foreground">{entry[lang].nav}</span>
     </nav>
@@ -362,8 +451,17 @@ function docLink(to: string, className: string, label: string, detail?: string) 
       {detail ? <span className="mt-1 block text-sm font-normal text-muted-foreground">{detail}</span> : null}
     </>
   );
-  if (to.startsWith("/")) return <Link className={className} to={pageHref(to)}>{body}</Link>;
-  return <a className={className} href={to}>{body}</a>;
+  if (to.startsWith("/"))
+    return (
+      <Link className={className} to={pageHref(to)}>
+        {body}
+      </Link>
+    );
+  return (
+    <a className={className} href={to}>
+      {body}
+    </a>
+  );
 }
 
 function PageOutline({ headings }: { headings: { id: string; text: string; depth: 0 | 1 }[] }) {
@@ -376,12 +474,15 @@ function PageOutline({ headings }: { headings: { id: string; text: string; depth
       return node ? [node] : [];
     });
     if (nodes.length === 0) return;
-    const observer = new IntersectionObserver((entries) => {
-      const visible = entries
-        .filter((entry) => entry.isIntersecting)
-        .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
-      if (visible) setCurrent(visible.target.id);
-    }, { rootMargin: outlineRootMargin(), threshold: 0 });
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((entry) => entry.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
+        if (visible) setCurrent(visible.target.id);
+      },
+      { rootMargin: outlineRootMargin(), threshold: 0 }
+    );
     for (const node of nodes) observer.observe(node);
     return () => observer.disconnect();
   }, [headingIds]);
@@ -438,7 +539,10 @@ function monoCell(value: string): boolean {
 }
 
 function headingId(text: string, index: number): string {
-  const slug = text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
+  const slug = text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "-")
+    .replace(/^-|-$/g, "");
   return `${slug || "section"}-${index}`;
 }
 
@@ -452,5 +556,3 @@ function groupCatalog(lang: Lang) {
   }
   return sections;
 }
-
-

@@ -5,7 +5,9 @@ export class BindingNotImplementedError extends Error {
   readonly member: string;
 
   constructor(binding: string, member: string, reason?: string) {
-    super(`internalBinding('${binding}').${member} is not implemented by the node layer${reason === undefined ? "" : `: ${reason}`}`);
+    super(
+      `internalBinding('${binding}').${member} is not implemented by the node layer${reason === undefined ? "" : `: ${reason}`}`
+    );
     this.name = "BindingNotImplementedError";
     this.binding = binding;
     this.member = member;

@@ -14,12 +14,10 @@ export default async function NewOrganizationWorkspacePage() {
   const m = (await getMessages()).accountPages.workspaceCreate;
   return (
     <Page>
-      <PageHeader
-        back={{ href: "/workspaces", label: m.back }}
-        description={m.description}
-        title={m.title}
-      />
-      <PageForm><WorkspaceCreateForm /></PageForm>
+      <PageHeader back={{ href: "/workspaces", label: m.back }} description={m.description} title={m.title} />
+      <PageForm>
+        <WorkspaceCreateForm />
+      </PageForm>
     </Page>
   );
 }

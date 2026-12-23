@@ -42,7 +42,14 @@ export default async function SharedProjectPage({ params }: Props) {
     if (error instanceof ApiError && error.status === 401) {
       return (
         <SystemState
-          actions={<Link className={buttonVariants({ className: "no-underline", variant: "primary" })} href={signInHref(returnTo)}>{s.signInAndView}</Link>}
+          actions={
+            <Link
+              className={buttonVariants({ className: "no-underline", variant: "primary" })}
+              href={signInHref(returnTo)}
+            >
+              {s.signInAndView}
+            </Link>
+          }
           description={s.signInRequiredDescription}
           title={s.signInRequiredTitle}
         />
@@ -51,7 +58,11 @@ export default async function SharedProjectPage({ params }: Props) {
     if (error instanceof ApiError && error.status === 404) {
       return (
         <SystemState
-          actions={<Link className={buttonVariants({ className: "no-underline", variant: "primary" })} href="/">{s.goHome}</Link>}
+          actions={
+            <Link className={buttonVariants({ className: "no-underline", variant: "primary" })} href="/">
+              {s.goHome}
+            </Link>
+          }
           description={s.linkUnavailableDescription}
           title={s.linkUnavailableTitle}
         />

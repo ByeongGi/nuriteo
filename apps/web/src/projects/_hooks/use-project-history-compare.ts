@@ -24,12 +24,25 @@ export function useProjectHistoryCompare(projectId: string) {
   const [comparing, setComparing] = useState(false);
   const [error, setError] = useState<string>();
 
-  async function compare(from: { readonly reference: ProjectTreeReference; readonly label: string }, to: { readonly reference: ProjectTreeReference; readonly label: string }) {
+  async function compare(
+    from: { readonly reference: ProjectTreeReference; readonly label: string },
+    to: { readonly reference: ProjectTreeReference; readonly label: string }
+  ) {
     setComparing(true);
     setError(undefined);
     try {
-      const result = await compareProjectTrees(createBrowserApiClient(), { projectId, from: from.reference, to: to.reference });
-      setComparison({ from: from.reference, fromLabel: from.label, to: to.reference, toLabel: to.label, files: result.data });
+      const result = await compareProjectTrees(createBrowserApiClient(), {
+        projectId,
+        from: from.reference,
+        to: to.reference
+      });
+      setComparison({
+        from: from.reference,
+        fromLabel: from.label,
+        to: to.reference,
+        toLabel: to.label,
+        files: result.data
+      });
     } catch (cause) {
       setComparison(undefined);
       setError(changeFailureMessage(cause, t));

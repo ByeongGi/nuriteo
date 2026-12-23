@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 
-import { AsyncClient, attachChannel, ERRNO, KernelDiedError, ParkClient, SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
+import {
+  AsyncClient,
+  attachChannel,
+  ERRNO,
+  KernelDiedError,
+  ParkClient,
+  SyscallError
+} from "../../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { asyncSys, parkSys } from "../../../protocol/src/sys/index.ts";
 import { bootKernel, Guest, message, shutdown, sleep, withTimeout } from "./harness.ts";
@@ -46,8 +53,15 @@ async function sleeping(sys: Sys, pid: number): Promise<void> {
 
 /** Threads asleep in a syscall, from `/proc/loadavg`'s runnable/total field: what shows a thread that is not a process's main one. */
 async function sleepingThreads(sys: Sys): Promise<number> {
-  const [running, total] = (decoder.decode((await sys.nuriteo_readfile(AT.AT_FDCWD, "/proc/loadavg", 0, 256)).buf).split(" ")[3] ?? "").split("/").map(Number);
-  assert.ok(running !== undefined && total !== undefined && Number.isInteger(running) && Number.isInteger(total), "loadavg lists runnable/total threads");
+  const [running, total] = (
+    decoder.decode((await sys.nuriteo_readfile(AT.AT_FDCWD, "/proc/loadavg", 0, 256)).buf).split(" ")[3] ?? ""
+  )
+    .split("/")
+    .map(Number);
+  assert.ok(
+    running !== undefined && total !== undefined && Number.isInteger(running) && Number.isInteger(total),
+    "loadavg lists runnable/total threads"
+  );
   return total - running;
 }
 
@@ -60,7 +74,11 @@ async function sleepingThreads(sys: Sys): Promise<number> {
   assert.equal(result["pread"], "kernel", "pread64 at an offset");
   assert.equal(result["size"], 12);
   assert.equal(Number(result["mode"]) & S_IFMT, 0o100_000, "regular file");
-  assert.deepEqual(result["names"], [`..:${DT.DT_DIR}`, `.:${DT.DT_DIR}`, `a.txt:${DT.DT_REG}`], "getdents64 lists the directory");
+  assert.deepEqual(
+    result["names"],
+    [`..:${DT.DT_DIR}`, `.:${DT.DT_DIR}`, `a.txt:${DT.DT_REG}`],
+    "getdents64 lists the directory"
+  );
   assert.equal(result["readlink"], "b.txt");
   assert.equal(result["followedSize"], 12, "stat follows the symlink to the renamed file");
   assert.equal(Number(result["lstatMode"]) & S_IFMT, 0o120_000, "AT_SYMLINK_NOFOLLOW sees the link");
@@ -89,23 +107,45 @@ async function sleepingThreads(sys: Sys): Promise<number> {
   await main.close(fd);
   const reader = new Guest("readText", await kernel.client.spawn(), { path: "/workspace/shared.txt" });
   assert.equal((await reader.result())["text"], "from the main thread", "worker reads what the main thread wrote");
-  const writer = new Guest("writeText", await kernel.client.spawn(), { path: "/workspace/shared.txt", text: "from a worker" });
+  const writer = new Guest("writeText", await kernel.client.spawn(), {
+    path: "/workspace/shared.txt",
+    text: "from a worker"
+  });
   await writer.result();
   const back = await main.nuriteo_readfile(AT.AT_FDCWD, "/workspace/shared.txt", 0, 1024);
   assert.equal(new TextDecoder().decode(back.buf), "from a worker", "main thread reads what a worker wrote");
-  await assert.rejects(main.openat(AT.AT_FDCWD, "/workspace/none", O.O_RDONLY, 0), (error) => error instanceof SyscallError && error.errno === ERRNO.ENOENT);
+  await assert.rejects(
+    main.openat(AT.AT_FDCWD, "/workspace/none", O.O_RDONLY, 0),
+    (error) => error instanceof SyscallError && error.errno === ERRNO.ENOENT
+  );
   check("main-thread async client and a worker see the same file");
 
   const marker = 0x5a;
   const secret = await main.openat(AT.AT_FDCWD, "/workspace/secret", O.O_CREAT | O.O_RDWR, 0o600);
   await main.write(secret, new Uint8Array(64 * 1024).fill(marker));
   await main.lseek(secret, 0, 0);
-  assert.equal((await main.read(secret, 64 * 1024)).byteLength, 64 * 1024, "another process reads its secret through the kernel");
+  assert.equal(
+    (await main.read(secret, 64 * 1024)).byteLength,
+    64 * 1024,
+    "another process reads its secret through the kernel"
+  );
   await main.close(secret);
-  const prober = new Guest("tails", await kernel.client.spawn(), { path: "/workspace/shared.txt", size: 64 * 1024, marker });
+  const prober = new Guest("tails", await kernel.client.spawn(), {
+    path: "/workspace/shared.txt",
+    size: 64 * 1024,
+    marker
+  });
   const probed = await prober.result();
-  assert.deepEqual(probed["honest"], { text: "from a worker", leaked: false }, "a read leaves no byte of an earlier frame in the unwritten part of its buffer");
-  assert.deepEqual(probed["shifted"], { text: "from a worker", leaked: false }, "a frame laid out unlike the encoder's is copied whole and leaks nothing either");
+  assert.deepEqual(
+    probed["honest"],
+    { text: "from a worker", leaked: false },
+    "a read leaves no byte of an earlier frame in the unwritten part of its buffer"
+  );
+  assert.deepEqual(
+    probed["shifted"],
+    { text: "from a worker", leaked: false },
+    "a frame laid out unlike the encoder's is copied whole and leaks nothing either"
+  );
   await prober.terminate();
   check("a large read of a short file returns its bytes and nothing an earlier call left in the kernel");
 
@@ -130,21 +170,41 @@ async function sleepingThreads(sys: Sys): Promise<number> {
     const dir = await main.openat(AT.AT_FDCWD, "/workspace/names", O.O_RDONLY | O.O_DIRECTORY, 0);
     const listed = await main.getdents64(dir, 4096);
     await main.close(dir);
-    assert.ok(listed.some((entry) => Buffer.from(entry.d_name_bytes).equals(odd)), "getdents64 hands back a non-UTF-8 name byte for byte");
-    assert.ok(listed.some((entry) => entry.d_name === "link"), "a UTF-8 name still decodes to a string");
-    assert.deepEqual(await main.readlinkat(AT.AT_FDCWD, under(bytes("link")), 256), target, "readlinkat returns the target's bytes");
+    assert.ok(
+      listed.some((entry) => Buffer.from(entry.d_name_bytes).equals(odd)),
+      "getdents64 hands back a non-UTF-8 name byte for byte"
+    );
+    assert.ok(
+      listed.some((entry) => entry.d_name === "link"),
+      "a UTF-8 name still decodes to a string"
+    );
+    assert.deepEqual(
+      await main.readlinkat(AT.AT_FDCWD, under(bytes("link")), 256),
+      target,
+      "readlinkat returns the target's bytes"
+    );
     await main.renameat2(AT.AT_FDCWD, under(odd), AT.AT_FDCWD, under(moved), 0);
     assert.equal((await main.newfstatat(AT.AT_FDCWD, under(moved), 0)).st_size, 0, "the renamed name stats");
     const cwd = await main.getcwd_bytes(4096);
     await main.chdir(under(odd, bytes("-dir")));
-    assert.deepEqual(await main.getcwd_bytes(4096), under(odd, bytes("-dir")), "getcwd_bytes returns a non-UTF-8 directory byte for byte");
+    assert.deepEqual(
+      await main.getcwd_bytes(4096),
+      under(odd, bytes("-dir")),
+      "getcwd_bytes returns a non-UTF-8 directory byte for byte"
+    );
     await main.chdir(cwd);
     check("getdents64, readlinkat, rename, stat, and getcwd keep non-UTF-8 names byte for byte");
   }
 
   const huge = await main.openat(AT.AT_FDCWD, "/workspace/huge", O.O_CREAT | O.O_RDWR, 0o644);
-  await assert.rejects(main.ftruncate(huge, 2 ** 31), (error) => error instanceof SyscallError && !(error instanceof KernelDiedError) && error.errno === ERRNO.EFBIG);
-  await assert.rejects(main.pwrite64(huge, new Uint8Array(8), 2 ** 31), (error) => error instanceof SyscallError && error.errno === ERRNO.EFBIG);
+  await assert.rejects(
+    main.ftruncate(huge, 2 ** 31),
+    (error) => error instanceof SyscallError && !(error instanceof KernelDiedError) && error.errno === ERRNO.EFBIG
+  );
+  await assert.rejects(
+    main.pwrite64(huge, new Uint8Array(8), 2 ** 31),
+    (error) => error instanceof SyscallError && error.errno === ERRNO.EFBIG
+  );
   await main.ftruncate(huge, 1 << 20);
   assert.equal((await main.fstat(huge)).st_size, 1 << 20, "a file within the limit grows and the kernel keeps serving");
   await main.close(huge);
@@ -162,7 +222,11 @@ async function sleepingThreads(sys: Sys): Promise<number> {
   // Asleep in read before the writer exists: whatever it reads, the writer wrote after it blocked.
   await sleeping(observer, readerChannel.task);
   assert.equal(reader.inbox.failure, undefined);
-  const writer = new Guest("pipeWrite", await kernel.client.thread(readerChannel.task), { fd: pipe["writeEnd"], size: MiB, seed: 7 });
+  const writer = new Guest("pipeWrite", await kernel.client.thread(readerChannel.task), {
+    fd: pipe["writeEnd"],
+    size: MiB,
+    seed: 7
+  });
   const [read, wrote] = await Promise.all([reader.result(), writer.result()]);
   assert.equal(wrote["written"], MiB, "a 1 MiB write through a 64 KiB pipe returns the full count");
   assert.equal(read["total"], MiB, "reader drained every byte, then saw EOF when the writer closed");
@@ -174,9 +238,17 @@ async function sleepingThreads(sys: Sys): Promise<number> {
   const parkedPipe = await parkedReader.next("pipe");
   await sleeping(observer, parkedReaderChannel.task);
   const overfill = 64 * 1024 + 1_277;
-  const filler = new Guest("pipeWrite", await kernel.client.thread(parkedReaderChannel.task), { fd: parkedPipe["writeEnd"], size: overfill, seed: 9 });
+  const filler = new Guest("pipeWrite", await kernel.client.thread(parkedReaderChannel.task), {
+    fd: parkedPipe["writeEnd"],
+    size: overfill,
+    seed: 9
+  });
   const [drained, filled] = await Promise.all([parkedReader.result(), filler.result()]);
-  assert.equal(filled["written"], overfill, "a write that parks and finishes within its own submit still gets its reply");
+  assert.equal(
+    filled["written"],
+    overfill,
+    "a write that parks and finishes within its own submit still gets its reply"
+  );
   assert.equal(drained["total"], overfill);
   check("a write that fills the pipe, wakes a parked reader, and finishes before its submit returns");
   await Promise.all([parkedReader, filler].map((done) => done.terminate()));
@@ -189,16 +261,28 @@ async function sleepingThreads(sys: Sys): Promise<number> {
   assert.equal(synced["pid"], epollChannel.task);
   const poker = new Guest("eventfdWrite", await kernel.client.thread(epollChannel.task), { fd: ready["efd"] });
   assert.equal((await poker.result())["written"], 8);
-  assert.deepEqual((await parked.result())["events"], [{ events: SYSCALL_FLAGS.epoll.EPOLLIN, data: "42" }], "eventfd write from another worker woke the parked epoll_pwait");
+  assert.deepEqual(
+    (await parked.result())["events"],
+    [{ events: SYSCALL_FLAGS.epoll.EPOLLIN, data: "42" }],
+    "eventfd write from another worker woke the parked epoll_pwait"
+  );
   check("epoll_pwait parked on the park slot during sync calls; woken by an eventfd write from another worker");
 
   const timed = new Guest("timeouts", await kernel.client.spawn(), { sleepMs: 50, epollMs: 30 });
   const timing = await timed.result(HANG_MS);
   // A timer must not fire early; how late it fires depends on the machine, so only a hang fails here.
-  assert.ok(Number(timing["nanosleepMs"]) >= 50, `nanosleep(50 ms) returned early, after ${Number(timing["nanosleepMs"]).toFixed(1)} ms`);
-  assert.ok(Number(timing["epollMs"]) >= 30, `epoll_pwait(30 ms) returned early, after ${Number(timing["epollMs"]).toFixed(1)} ms`);
+  assert.ok(
+    Number(timing["nanosleepMs"]) >= 50,
+    `nanosleep(50 ms) returned early, after ${Number(timing["nanosleepMs"]).toFixed(1)} ms`
+  );
+  assert.ok(
+    Number(timing["epollMs"]) >= 30,
+    `epoll_pwait(30 ms) returned early, after ${Number(timing["epollMs"]).toFixed(1)} ms`
+  );
   assert.equal(timing["epollCount"], 0);
-  check(`timeouts from real wake_at timers: nanosleep 50 ms took ${Number(timing["nanosleepMs"]).toFixed(1)} ms, epoll_pwait 30 ms took ${Number(timing["epollMs"]).toFixed(1)} ms`);
+  check(
+    `timeouts from real wake_at timers: nanosleep 50 ms took ${Number(timing["nanosleepMs"]).toFixed(1)} ms, epoll_pwait 30 ms took ${Number(timing["epollMs"]).toFixed(1)} ms`
+  );
   await Promise.all([reader, writer, parked, poker, timed].map((done) => done.terminate()));
   await shutdown(kernel);
 }
@@ -244,8 +328,16 @@ async function sleepingThreads(sys: Sys): Promise<number> {
   const main = asyncSys(new AsyncClient(mainChannel));
   const [readEnd] = await main.pipe2(0);
   const mainEpoll = await main.epoll_create1(0);
-  const mainRead = main.read(readEnd, 1).then(() => "resolved", (error: unknown) => (error instanceof KernelDiedError ? error.name : String(error)));
-  const mainPark = parkSys(new ParkClient(mainChannel)).epoll_pwait(mainEpoll, 1, -1, null).then(() => "resolved", (error: unknown) => (error instanceof Error ? error.name : String(error)));
+  const mainRead = main.read(readEnd, 1).then(
+    () => "resolved",
+    (error: unknown) => (error instanceof KernelDiedError ? error.name : String(error))
+  );
+  const mainPark = parkSys(new ParkClient(mainChannel))
+    .epoll_pwait(mainEpoll, 1, -1, null)
+    .then(
+      () => "resolved",
+      (error: unknown) => (error instanceof Error ? error.name : String(error))
+    );
   // Each waiter's sync read is asleep in the kernel when it dies. (The main thread's waits are on its
   // async and park slots, which /proc does not show; they fail the same whether or not they arrived.
   // `main`'s async slot is taken by its read, so another client reads /proc.)
@@ -277,9 +369,21 @@ async function sleepingThreads(sys: Sys): Promise<number> {
   const results = await Promise.all(
     Array.from({ length: pairs }, async (_pair, index) => {
       const writerChannel = await kernel.client.spawn();
-      const writer = new Guest("stress", writerChannel, { index: index * 2, role: "writer", seed: 100 + index, streamSeed: 900 + index, streamBytes });
+      const writer = new Guest("stress", writerChannel, {
+        index: index * 2,
+        role: "writer",
+        seed: 100 + index,
+        streamSeed: 900 + index,
+        streamBytes
+      });
       const pipe = await writer.next("pipe");
-      const reader = new Guest("stress", await kernel.client.thread(writerChannel.task), { index: index * 2 + 1, role: "reader", seed: 200 + index, readEnd: pipe["readEnd"], streamBytes });
+      const reader = new Guest("stress", await kernel.client.thread(writerChannel.task), {
+        index: index * 2 + 1,
+        role: "reader",
+        seed: 200 + index,
+        readEnd: pipe["readEnd"],
+        streamBytes
+      });
       const done = await Promise.all([writer.result(60_000), reader.result(60_000)]);
       await Promise.all([writer.terminate(), reader.terminate()]);
       return done;
@@ -288,14 +392,21 @@ async function sleepingThreads(sys: Sys): Promise<number> {
   let mismatches = 0;
   let cycles = 0;
   for (const [wrote, read] of results) {
-    if (wrote["streamChecksum"] !== read["streamChecksum"] || wrote["streamBytes"] !== streamBytes || read["streamBytes"] !== streamBytes) mismatches += 1;
+    if (
+      wrote["streamChecksum"] !== read["streamChecksum"] ||
+      wrote["streamBytes"] !== streamBytes ||
+      read["streamBytes"] !== streamBytes
+    )
+      mismatches += 1;
     mismatches += Number(wrote["fileMismatches"]) + Number(read["fileMismatches"]);
     cycles += Number(wrote["fileCycles"]) + Number(read["fileCycles"]);
   }
   assert.equal(mismatches, 0, "every pipe stream and file round trip matched its checksum");
   assert.ok(cycles > 0);
   const stats = await kernel.client.stats();
-  check(`stress: 8 workers, ${pairs} pipes x ${streamBytes / MiB} MiB, ${cycles} file round trips, 0 mismatches, ${stats.calls} calls in ${(performance.now() - started).toFixed(0)} ms`);
+  check(
+    `stress: 8 workers, ${pairs} pipes x ${streamBytes / MiB} MiB, ${cycles} file round trips, 0 mismatches, ${stats.calls} calls in ${(performance.now() - started).toFixed(0)} ms`
+  );
   assert.deepEqual([...(await kernel.client.enosysCounts())], [], "no test call reached an unimplemented syscall");
   await shutdown(kernel);
 }

@@ -1,3 +1,1 @@
-export {
-  getSetupStatus
-} from "@nuriteo/api-client";
+export { getSetupStatus } from "@nuriteo/api-client";

@@ -22,15 +22,16 @@ export function SmtpTrustScreen({ collection }: SmtpTrustScreenProps) {
   const copy = t.admin.integrations.smtp;
   return (
     <Page>
-      <PageHeader
-        title={copy.title}
-        description={copy.description}
-      />
+      <PageHeader title={copy.title} description={copy.description} />
       {collection === undefined ? (
         <Panel flush>
           <EmptyState
             title={copy.setupFirst}
-            action={<Link className={buttonVariants({ variant: "primary" })} href="/admin/system/settings">{copy.openSettings}</Link>}
+            action={
+              <Link className={buttonVariants({ variant: "primary" })} href="/admin/system/settings">
+                {copy.openSettings}
+              </Link>
+            }
           >
             {copy.setupBody}
           </EmptyState>

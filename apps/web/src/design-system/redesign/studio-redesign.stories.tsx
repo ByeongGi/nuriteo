@@ -56,7 +56,11 @@ function StudioFixture({
   );
 }
 
-async function startTemplate({ canvas }: { canvas: { getByRole: (role: string, options: { name: string }) => HTMLElement } }) {
+async function startTemplate({
+  canvas
+}: {
+  canvas: { getByRole: (role: string, options: { name: string }) => HTMLElement };
+}) {
   await waitFor(() => canvas.getByRole("button", { name: "미리보기 실행" }));
 }
 
@@ -109,7 +113,9 @@ export const SaveConflict: Story = {
 };
 
 export const ReadOnly: Story = {
-  render: () => <StudioFixture fixtureProject={{ ...project, archivedAt: "2026-10-22T02:00:00.000Z", state: "archived" }} />
+  render: () => (
+    <StudioFixture fixtureProject={{ ...project, archivedAt: "2026-10-22T02:00:00.000Z", state: "archived" }} />
+  )
 };
 
 export const RuntimeFailure: Story = {

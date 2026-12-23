@@ -1,5 +1,9 @@
 import { join } from "../builtins/path.ts";
-import { runInstallTransaction, type InstallTransactionOptions, type InstallTransactionResult } from "./install-transaction.ts";
+import {
+  runInstallTransaction,
+  type InstallTransactionOptions,
+  type InstallTransactionResult
+} from "./install-transaction.ts";
 import type { PackageManagerWorkspaceReader, PackageManagerWorkspaceWriter } from "./workspace.ts";
 
 export interface YarnInstallPlanOptions {
@@ -45,19 +49,14 @@ export function createYarnInstallPlan(options: YarnInstallPlanOptions): YarnInst
   const manifest = readJson<PackageJson>(options.reader, join(cwd, "package.json"));
   const lockfilePath = join(cwd, "yarn.lock");
   const lockfile = options.reader.readText(lockfilePath);
-  const dependencies = Object.entries(manifest.dependencies || {})
-    .filter(([, specifier]) => specifier.startsWith("file:"));
+  const dependencies = Object.entries(manifest.dependencies || {}).filter(([, specifier]) =>
+    specifier.startsWith("file:")
+  );
   const links = dependencies.map(([name, specifier]) => {
     const targetRelative = specifier.slice("file:".length);
     const targetPath = join(cwd, targetRelative);
     const dependencyManifest = readJson<PackageJson>(options.reader, join(targetPath, "package.json"));
-    return createYarnInstallLink(
-      cwd,
-      name,
-      targetPath,
-      dependencyManifest.bin,
-      options.linkStrategy || "symlink"
-    );
+    return createYarnInstallLink(cwd, name, targetPath, dependencyManifest.bin, options.linkStrategy || "symlink");
   });
   const missingLinks = dependencies
     .filter(([name, specifier]) => !hasYarnLockEntry(lockfile, name, specifier))
@@ -82,7 +81,9 @@ export function applyYarnInstallPlan(
   options: YarnInstallApplyOptions = {}
 ): YarnInstallApplyResult {
   if (!plan.frozenLockfile.valid) {
-    throw new Error(`Cannot apply Yarn install plan with invalid frozen lockfile: ${plan.frozenLockfile.missingLinks.join(", ")}`);
+    throw new Error(
+      `Cannot apply Yarn install plan with invalid frozen lockfile: ${plan.frozenLockfile.missingLinks.join(", ")}`
+    );
   }
   const operations: Array<() => void> = [() => writer.mkdir(dirname(plan.links[0]?.linkPath || "/node_modules"))];
   const binLinks: YarnInstallApplyResult["binLinks"] = [];

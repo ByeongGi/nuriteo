@@ -3,11 +3,7 @@ import { Corner, Scrollbar, Root, Thumb, Viewport } from "@radix-ui/react-scroll
 
 import { cn } from "@/lib/utils.ts";
 
-function ScrollArea({
-  className,
-  children,
-  ...props
-}: ComponentProps<typeof Root>) {
+function ScrollArea({ className, children, ...props }: ComponentProps<typeof Root>) {
   return (
     <Root className={cn("relative overflow-hidden", className)} {...props}>
       <Viewport className="size-full rounded-[inherit]">{children}</Viewport>
@@ -17,11 +13,7 @@ function ScrollArea({
   );
 }
 
-function ScrollBar({
-  className,
-  orientation = "vertical",
-  ...props
-}: ComponentProps<typeof Scrollbar>) {
+function ScrollBar({ className, orientation = "vertical", ...props }: ComponentProps<typeof Scrollbar>) {
   return (
     <Scrollbar
       orientation={orientation}

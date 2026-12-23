@@ -53,14 +53,12 @@ assert.deepEqual(rollback.pointerUpdates, {
 });
 
 assert.equal(assertFingerprintNoDrift(fingerprint, structuredClone(fingerprint)), true);
-assert.throws(
-  () => assertFingerprintNoDrift(fingerprint, previousFingerprint),
-  /fingerprint drift/
-);
+assert.throws(() => assertFingerprintNoDrift(fingerprint, previousFingerprint), /fingerprint drift/);
 
 assert.equal(migrationContract.currentSchemaVersion, policy.migrationContract.currentSchemaVersion);
 assert.throws(
-  () => migrationContract.migrate({ schemaVersion: 2, projectId: "x", generation: 1, files: [], savedAt: "", byteSize: 0 }),
+  () =>
+    migrationContract.migrate({ schemaVersion: 2, projectId: "x", generation: 1, files: [], savedAt: "", byteSize: 0 }),
   /unsupported ProjectSnapshot schemaVersion/
 );
 

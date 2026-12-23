@@ -47,8 +47,14 @@ const options: Case[] = [
   { name: "recursive-n", script: "grep -rn 'deep a' ." },
   { name: "recursive-include", script: "grep -r --include='*.js' log dir; grep -r --include='*.txt' 'deep a' ." },
   { name: "recursive-exclude", script: "grep -r --exclude='*.js' e dir" },
-  { name: "recursive-exclude-dir", script: "grep -r --exclude-dir=sub log dir; grep -r --exclude-dir=sub deep dir; echo $?" },
-  { name: "recursive-symlink", script: "grep -r 'deep b' .; grep -R 'deep b' dirlink; grep -rc alpha link; grep -R zzz . ; echo $?" },
+  {
+    name: "recursive-exclude-dir",
+    script: "grep -r --exclude-dir=sub log dir; grep -r --exclude-dir=sub deep dir; echo $?"
+  },
+  {
+    name: "recursive-symlink",
+    script: "grep -r 'deep b' .; grep -R 'deep b' dirlink; grep -rc alpha link; grep -R zzz . ; echo $?"
+  },
   { name: "recursive-h", script: "grep -rh deep dir" },
   { name: "recursive-file-operand", script: "grep -r alpha a.txt" },
   { name: "directory-operand", script: "grep alpha dir a.txt; echo $?" },
@@ -62,7 +68,10 @@ const options: Case[] = [
   { name: "binary-quiet-count", script: "grep -l x bin.dat; grep -q x bin.dat; echo $?" },
   { name: "binary-stdin", script: "grep b", stdin: "ab\u0000c\n" },
   { name: "binary-after-text", script: "cat > f; grep a f", stdin: "a\nb\n\u0000a\n" },
-  { name: "binary-option", script: "grep --binary-files=without-match x bin.dat a.txt; echo $?; grep -I x bin.dat; echo $?" },
+  {
+    name: "binary-option",
+    script: "grep --binary-files=without-match x bin.dat a.txt; echo $?; grep -I x bin.dat; echo $?"
+  },
   { name: "null-data", script: "grep -z t | cat -A", stdin: "one\u0000two\u0000three" },
   { name: "null-after-name", script: "grep -lZ a a.txt b.txt | cat -A; grep -cZ a a.txt b.txt | cat -A" },
   { name: "crlf", script: "grep 'line$' crlf.txt; echo $?; grep -c 'line' crlf.txt" },
@@ -73,7 +82,11 @@ const options: Case[] = [
   { name: "color-always", script: "grep --color=always -nb beta a.txt b.txt | cat -A" },
   { name: "color-always-o", script: "grep --colour=always -o 'l' a.txt | cat -A" },
   { name: "color-never", script: "grep --color=never alpha a.txt" },
-  { name: "color-context", script: "grep --color=always -A1 -e alpha -e gamma a.txt lines.txt | cat -A; grep --color=always -v -C1 beta a.txt | cat -A" },
+  {
+    name: "color-context",
+    script:
+      "grep --color=always -A1 -e alpha -e gamma a.txt lines.txt | cat -A; grep --color=always -v -C1 beta a.txt | cat -A"
+  },
   { name: "fixed", script: "grep -F 'a.b' ", stdin: "a.b\naxb\n" },
   { name: "fixed-multi", script: "grep -F -e fig -e pear words.txt" },
   { name: "fixed-icase-word", script: "grep -Fiw banana words.txt" },
@@ -88,7 +101,11 @@ const options: Case[] = [
   { name: "count-invert-max", script: "grep -c -v -m2 a a.txt b.txt" },
   { name: "options-after-operands", script: "grep alpha a.txt -n" },
   { name: "double-dash", script: "grep -- -3 words.txt" },
-  { name: "long-options", script: "grep --ignore-case --line-number --count BANANA words.txt; grep --invert-match --files-with-matches zz a.txt" },
+  {
+    name: "long-options",
+    script:
+      "grep --ignore-case --line-number --count BANANA words.txt; grep --invert-match --files-with-matches zz a.txt"
+  },
   { name: "readonly-file", script: "grep locked ro/locked.txt" },
   { name: "symlink-file", script: "grep alpha link; grep x broken; echo $?" },
   { name: "help", script: "grep --help >/dev/null; echo $?" }
@@ -114,7 +131,12 @@ const regex: Case[] = [
   { name: "re-bracket-negated-close", script: "grep -o '[^]a]*'", stdin: "]bc]a\n" },
   { name: "re-bracket-backslash", script: "grep -o '[\\n]'", stdin: "a\\nb\n" },
   { name: "re-bracket-classes", script: "grep -o '[[:digit:][:upper:]]\\+'", stdin: "abc12DEf\n" },
-  { name: "re-bracket-all-classes", script: "grep -c '[[:alpha:]][[:alnum:]][[:lower:]][[:upper:]][[:space:]][[:blank:]][[:punct:]][[:print:]][[:graph:]][[:xdigit:]][[:cntrl:]]'", stdin: "ab1cD \t!xyF\u0001\n" },
+  {
+    name: "re-bracket-all-classes",
+    script:
+      "grep -c '[[:alpha:]][[:alnum:]][[:lower:]][[:upper:]][[:space:]][[:blank:]][[:punct:]][[:print:]][[:graph:]][[:xdigit:]][[:cntrl:]]'",
+    stdin: "ab1cD \t!xyF\u0001\n"
+  },
   { name: "re-bracket-range", script: "grep -o '[a-c-]\\+'", stdin: "xa-bcd-\n" },
   { name: "re-bracket-equiv-coll", script: "grep -o '[[=a=][.b.]]\\+'", stdin: "xabbay\n" },
   { name: "re-bracket-dash-range", script: "grep -o '[%--]'", stdin: "a-b%\n" },
@@ -125,7 +147,11 @@ const regex: Case[] = [
   { name: "re-bad-group", script: "grep 'a\\(' a.txt; echo $?; grep -E 'a(' a.txt; echo $?", stderr: "exact" },
   { name: "re-bad-close-bre", script: "grep 'a\\)' a.txt; echo $?", stderr: "exact" },
   { name: "re-ere-close-literal", script: "grep -E 'a)'", stdin: "a)\n" },
-  { name: "re-bad-interval", script: "grep 'a\\{1' a.txt; echo $?; grep 'a\\{x\\}' a.txt; echo $?; grep -E 'a{2,1}' a.txt; echo $?", stderr: "exact" },
+  {
+    name: "re-bad-interval",
+    script: "grep 'a\\{1' a.txt; echo $?; grep 'a\\{x\\}' a.txt; echo $?; grep -E 'a{2,1}' a.txt; echo $?",
+    stderr: "exact"
+  },
   { name: "re-too-big", script: "grep -E 'a{99999}' a.txt; echo $?", stderr: "exact" },
   { name: "re-trailing-backslash", script: "grep 'a\\' a.txt; echo $?", stderr: "exact" },
   { name: "re-backref", script: "grep '\\(.\\)\\1'", stdin: "abc\nabbc\n" },
@@ -155,7 +181,6 @@ const regex: Case[] = [
 ];
 
 export const CASES: readonly Case[] = [...options, ...regex];
-
 
 export const DEVIATIONS = {
   "re-leftmost-longest-group":

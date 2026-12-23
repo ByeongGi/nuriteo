@@ -16,21 +16,15 @@ const fromInstructions = instructions.filter((line) => line.startsWith("FROM "))
 
 assert(fromInstructions.length === 2, "server image must have exactly builder and runtime stages");
 assert(
-  /^FROM docker\.io\/library\/rust:1\.97\.1-slim-bookworm@sha256:[0-9a-f]{64} AS builder$/.test(
-    fromInstructions[0]
-  ),
+  /^FROM docker\.io\/library\/rust:1\.97\.1-slim-bookworm@sha256:[0-9a-f]{64} AS builder$/.test(fromInstructions[0]),
   "builder must pin the Rust 1.97.1 Bookworm multi-arch digest"
 );
 assert(
-  /^FROM gcr\.io\/distroless\/cc-debian13:nonroot@sha256:[0-9a-f]{64} AS runtime$/.test(
-    fromInstructions[1]
-  ),
+  /^FROM gcr\.io\/distroless\/cc-debian13:nonroot@sha256:[0-9a-f]{64} AS runtime$/.test(fromInstructions[1]),
   "runtime must pin the non-root distroless multi-arch digest"
 );
 assert(
-  instructions.includes(
-    "RUN cargo build --locked --release --package nuriteo-server --bin nuriteo-server"
-  ),
+  instructions.includes("RUN cargo build --locked --release --package nuriteo-server --bin nuriteo-server"),
   "release build must use Cargo.lock and select only the server binary"
 );
 assert(
@@ -48,9 +42,7 @@ assert(
   "builder must copy the compile-time upgrade compatibility gate"
 );
 assert(
-  instructions.includes(
-    "COPY --from=builder /build/target/release/nuriteo-server /usr/local/bin/nuriteo-server"
-  ),
+  instructions.includes("COPY --from=builder /build/target/release/nuriteo-server /usr/local/bin/nuriteo-server"),
   "runtime stage must copy only the release server binary"
 );
 assert(instructions.includes("USER 65532:65532"), "runtime user must be the numeric non-root identity");
@@ -117,10 +109,13 @@ for (const requiredPath of [
   assert(fs.existsSync(requiredPath), `missing build input: ${requiredPath}`);
 }
 
-const migrationIncludes = [...fs.readFileSync(migrationsSourcePath, "utf8").matchAll(
-  /include_str!\("\.\.\/\.\.\/migrations\/(\d{4}_[a-z0-9_]+\.sql)"\)/gu
-)].map((match) => match[1]);
-const migrationFiles = fs.readdirSync("crates/nuriteo-server/migrations")
+const migrationIncludes = [
+  ...fs
+    .readFileSync(migrationsSourcePath, "utf8")
+    .matchAll(/include_str!\("\.\.\/\.\.\/migrations\/(\d{4}_[a-z0-9_]+\.sql)"\)/gu)
+].map((match) => match[1]);
+const migrationFiles = fs
+  .readdirSync("crates/nuriteo-server/migrations")
   .filter((name) => name.endsWith(".sql"))
   .sort();
 assert(migrationIncludes.length > 0, "server must embed at least one migration");

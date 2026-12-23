@@ -57,9 +57,16 @@ server.on('connection', () => { connections += 1; });
 server.listen(${PORT});
 `;
 
-async function text(http: GuestHttp, request: Partial<GuestRequest> & { readonly target: string }): Promise<{ status: number; headers: readonly (readonly [string, string])[]; body: string }> {
+async function text(
+  http: GuestHttp,
+  request: Partial<GuestRequest> & { readonly target: string }
+): Promise<{ status: number; headers: readonly (readonly [string, string])[]; body: string }> {
   const response = await http.request(PORT, { method: "GET", headers: [], ...request });
-  return { status: response.head.status, headers: response.head.headers, body: await new Response(response.body).text() };
+  return {
+    status: response.head.status,
+    headers: response.head.headers,
+    body: await new Response(response.body).text()
+  };
 }
 
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -74,7 +81,8 @@ try {
   const guest = session.run({ argv: ["/workspace/http-server.js"], timeoutMs: 180_000 });
   await withTimeout(
     (async () => {
-      while (!events.some((event) => event.listening && event.addr.family !== "unix" && event.addr.port === PORT)) await delay(5);
+      while (!events.some((event) => event.listening && event.addr.family !== "unix" && event.addr.port === PORT))
+        await delay(5);
     })(),
     30_000,
     "the guest's port event"
@@ -87,14 +95,28 @@ try {
     ["a=1", "b=2"],
     "repeated headers survive in order"
   );
-  for (const method of ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"]) assert.equal((await text(http, { method, target: "/" })).body, `hello ${method}`);
+  for (const method of ["POST", "PUT", "DELETE", "PATCH", "OPTIONS"])
+    assert.equal((await text(http, { method, target: "/" })).body, `hello ${method}`);
   const head = await http.request(PORT, { method: "HEAD", target: "/", headers: [] });
   assert.equal(head.head.status, 200);
   assert.equal((await new Response(head.body).arrayBuffer()).byteLength, 0, "HEAD has no body");
   console.log("  ok methods, HEAD, repeated headers");
 
-  const echo = JSON.parse((await text(http, { method: "POST", target: "/echo", headers: [["x-test", "yes"]], body: new TextEncoder().encode("abc") })).body) as Record<string, unknown>;
-  assert.deepEqual([echo["host"], echo["x"], echo["length"]], [`localhost:${PORT}`, "yes", 3], "Host is localhost:<port> and headers go through");
+  const echo = JSON.parse(
+    (
+      await text(http, {
+        method: "POST",
+        target: "/echo",
+        headers: [["x-test", "yes"]],
+        body: new TextEncoder().encode("abc")
+      })
+    ).body
+  ) as Record<string, unknown>;
+  assert.deepEqual(
+    [echo["host"], echo["x"], echo["length"]],
+    [`localhost:${PORT}`, "yes", 3],
+    "Host is localhost:<port> and headers go through"
+  );
 
   const upload = new Uint8Array(TEN_MB).map((_value, index) => (index * 7) % 256);
   const streamed = JSON.parse(
@@ -111,7 +133,11 @@ try {
       })
     ).body
   ) as Record<string, unknown>;
-  assert.deepEqual([streamed["te"], streamed["length"], streamed["sha256"]], ["chunked", TEN_MB, createHash("sha256").update(upload).digest("hex")], "a 10 MB streamed upload arrives whole, chunked");
+  assert.deepEqual(
+    [streamed["te"], streamed["length"], streamed["sha256"]],
+    ["chunked", TEN_MB, createHash("sha256").update(upload).digest("hex")],
+    "a 10 MB streamed upload arrives whole, chunked"
+  );
   console.log("  ok a 10 MB streamed upload");
 
   for (const variant of ["?length", ""]) {
@@ -122,12 +148,19 @@ try {
   }
   console.log("  ok a 10 MB download, content-length and chunked");
 
-  assert.equal((await text(http, { target: "/hints" })).body, "after hints", "a 103 before the final response is skipped");
+  assert.equal(
+    (await text(http, { target: "/hints" })).body,
+    "after hints",
+    "a 103 before the final response is skipped"
+  );
   const empty = await text(http, { target: "/empty" });
   const cached = await text(http, { target: "/cached" });
   const redirect = await text(http, { target: "/redirect" });
   assert.deepEqual([empty.status, empty.body, cached.status, cached.body, redirect.status], [204, "", 304, "", 302]);
-  assert.ok(redirect.headers.some(([name, value]) => name === "location" && value === "/echo"), "redirects pass through");
+  assert.ok(
+    redirect.headers.some(([name, value]) => name === "location" && value === "/echo"),
+    "redirects pass through"
+  );
   console.log("  ok 1xx, 204, 304, redirects");
 
   const controller = new AbortController();
@@ -145,7 +178,10 @@ try {
   console.log(`  ok keep-alive: 20 requests, 0 new connections (stats ${JSON.stringify(http.stats)})`);
 
   const many = await Promise.all(Array.from({ length: 50 }, () => text(http, { target: "/" })));
-  assert.ok(many.every((response) => response.body === "hello GET"), "50 concurrent requests");
+  assert.ok(
+    many.every((response) => response.body === "hello GET"),
+    "50 concurrent requests"
+  );
   console.log("  ok 50 concurrent requests");
 
   assert.equal((await text(http, { target: "/close" })).body, "bye");

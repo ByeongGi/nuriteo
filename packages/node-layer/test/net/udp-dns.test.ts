@@ -255,12 +255,18 @@ const CASES: readonly Case[] = [
   {
     name: "udp-127.0.0.1",
     files: { "server.js": udpServer, "client.js": udpClient },
-    procs: [{ main: "server.js", args: ["127.0.0.1"] }, { main: "client.js", args: ["127.0.0.1", "1,0,1000,9000"] }]
+    procs: [
+      { main: "server.js", args: ["127.0.0.1"] },
+      { main: "client.js", args: ["127.0.0.1", "1,0,1000,9000"] }
+    ]
   },
   {
     name: "udp-::1",
     files: { "server.js": udpServer, "client.js": udpClient },
-    procs: [{ main: "server.js", args: ["::1"] }, { main: "client.js", args: ["::1", "1,0,1000,9000"] }]
+    procs: [
+      { main: "server.js", args: ["::1"] },
+      { main: "client.js", args: ["::1", "1,0,1000,9000"] }
+    ]
   },
   { name: "udp-connected", files: { "main.js": connected }, procs: [{ main: "main.js" }] },
   { name: "udp-in-use", files: { "main.js": inUse }, procs: [{ main: "main.js" }] },
@@ -269,7 +275,10 @@ const CASES: readonly Case[] = [
   {
     name: "udp-60000-between-processes",
     files: { "server.js": udpServer, "client.js": udpClient },
-    procs: [{ main: "server.js", args: ["::1"] }, { main: "client.js", args: ["::1", "60000"] }],
+    procs: [
+      { main: "server.js", args: ["::1"] },
+      { main: "client.js", args: ["::1", "60000"] }
+    ],
     reference: "linux"
   },
   { name: "udp-off-loopback", files: { "main.js": offLoopback }, procs: [{ main: "main.js" }], reference: "linux" },

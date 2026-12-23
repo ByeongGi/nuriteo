@@ -19,8 +19,9 @@ export interface ProjectHealthReport {
 }
 
 export function createProjectHealthCheck(input: ProjectHealthInput): ProjectHealthReport {
-  const packageJson = input.files.find((file) => normalize(file.path) === "package.json"
-    || normalize(file.path).endsWith("/package.json"));
+  const packageJson = input.files.find(
+    (file) => normalize(file.path) === "package.json" || normalize(file.path).endsWith("/package.json")
+  );
   const detection = detectPackageScripts({
     packageJsonText: packageJson?.data ?? null,
     files: input.files.map((file) => file.path),

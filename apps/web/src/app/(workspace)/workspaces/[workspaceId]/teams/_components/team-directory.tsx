@@ -15,7 +15,11 @@ import { Page } from "@/components/ui/page.tsx";
 import { Panel } from "@/components/ui/panel.tsx";
 import { SearchField } from "@/components/ui/search-field.tsx";
 
-export function TeamDirectory({ canCreateTeam, teams, workspaceId }: Readonly<{
+export function TeamDirectory({
+  canCreateTeam,
+  teams,
+  workspaceId
+}: Readonly<{
   canCreateTeam: boolean;
   teams: readonly Team[];
   workspaceId: string;
@@ -24,15 +28,30 @@ export function TeamDirectory({ canCreateTeam, teams, workspaceId }: Readonly<{
   const base = `/workspaces/${encodeURIComponent(workspaceId)}/teams`;
   const w = useMessages().workspacePages;
   const d = useMessages().workspacePages.teams.directory;
-  const newTeam = canCreateTeam ? <Link className={buttonVariants({ variant: "primary" })} href={`${base}/new`}>{d.newTeam}</Link> : undefined;
+  const newTeam = canCreateTeam ? (
+    <Link className={buttonVariants({ variant: "primary" })} href={`${base}/new`}>
+      {d.newTeam}
+    </Link>
+  ) : undefined;
 
   return (
     <Page>
-      <PageHeader actions={teams.length === 0 ? undefined : newTeam} description={d.description} title={w.teams.title} />
+      <PageHeader
+        actions={teams.length === 0 ? undefined : newTeam}
+        description={d.description}
+        title={w.teams.title}
+      />
       {teams.length >= SEARCHABLE_LIST_SIZE ? (
-        <SearchField label={d.searchLabel} placeholder={w.common.searchByNameOrAddress} value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
+        <SearchField
+          label={d.searchLabel}
+          placeholder={w.common.searchByNameOrAddress}
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+        />
       ) : null}
-      <p className="sr-only" role="status">{formatMessage(d.visibleCount, { total: teams.length, visible: visibleTeams.length })}</p>
+      <p className="sr-only" role="status">
+        {formatMessage(d.visibleCount, { total: teams.length, visible: visibleTeams.length })}
+      </p>
       {teams.length === 0 && (
         <Panel>
           <EmptyState action={newTeam} title={canCreateTeam ? d.emptyCreateTitle : d.emptyViewTitle}>
@@ -41,7 +60,9 @@ export function TeamDirectory({ canCreateTeam, teams, workspaceId }: Readonly<{
         </Panel>
       )}
       {teams.length > 0 && visibleTeams.length === 0 ? (
-        <Panel><EmptyState title={w.common.noSearchResults}>{d.noResultsDescription}</EmptyState></Panel>
+        <Panel>
+          <EmptyState title={w.common.noSearchResults}>{d.noResultsDescription}</EmptyState>
+        </Panel>
       ) : null}
       {visibleTeams.length > 0 ? (
         <Panel flush title={formatMessage(d.countTitle, { count: visibleTeams.length })}>

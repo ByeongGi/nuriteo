@@ -36,9 +36,7 @@ await main().catch((error: unknown) => {
 
 function safeDiagnostic(error: unknown): string {
   const raw = error instanceof Error ? `${error.name}: ${error.message}` : "unknown browser failure";
-  let safe = raw
-    .replace(/https?:\/\/\S+/gu, "[url]")
-    .replace(/nrt_(?:inv|org_inv)_[A-Za-z0-9._-]+/gu, "[token]");
+  let safe = raw.replace(/https?:\/\/\S+/gu, "[url]").replace(/nrt_(?:inv|org_inv)_[A-Za-z0-9._-]+/gu, "[token]");
   for (const secret of [adminPassword, inviteePassword, storageAccessKey, storageSecretKey]) {
     safe = safe.split(secret).join("[secret]");
   }
@@ -74,10 +72,7 @@ async function main(): Promise<void> {
   console.log(`compose bundled relay browser ${phase} phase passed`);
 }
 
-async function saveJourney(
-  browser: Awaited<ReturnType<typeof chromium.launch>>,
-  ledger: Ledger
-): Promise<void> {
+async function saveJourney(browser: Awaited<ReturnType<typeof chromium.launch>>, ledger: Ledger): Promise<void> {
   const admin = await browser.newContext();
   const adminPage = await observedPage(admin, ledger);
   journeyStage = "admin-sign-in";
@@ -137,10 +132,7 @@ async function saveJourney(
   assert.ok(workspaceHref);
   const storageScope = new URL(workspaceHref, origin).searchParams.get("workspace");
   assert.match(storageScope ?? "", /^[0-9a-f-]{36}$/u);
-  await Promise.all([
-    inviteePage.waitForURL(`**/workspaces?workspace=${storageScope}`),
-    workspaceLink.click()
-  ]);
+  await Promise.all([inviteePage.waitForURL(`**/workspaces?workspace=${storageScope}`), workspaceLink.click()]);
 
   journeyStage = "project-create";
   await adminPage.goto(`${origin}/projects?workspace=${storageScope}`, { waitUntil: "networkidle" });
@@ -157,8 +149,10 @@ async function saveJourney(
   });
   await adminPage.getByLabel("Role").selectOption("write");
   await adminPage.getByRole("button", { name: "Grant role" }).click();
-  await adminPage.locator("li", { hasText: inviteeDisplayName })
-    .getByText(`${inviteeDisplayName} · Organization member`, { exact: true }).waitFor();
+  await adminPage
+    .locator("li", { hasText: inviteeDisplayName })
+    .getByText(`${inviteeDisplayName} · Organization member`, { exact: true })
+    .waitFor();
 
   journeyStage = "project-open";
   await inviteePage.goto(projectUrl, { waitUntil: "networkidle" });
@@ -238,21 +232,23 @@ async function runPreviewAndSave(page: Page, ledger: Ledger): Promise<void> {
   journeyStage = "preview-hmr-status";
   await page.getByText("Local Draft saved · HMR applied", { exact: false }).waitFor({ timeout: 10_000 });
   journeyStage = "preview-hmr-dom";
-  await previewFrame.getByRole("button", { name: "saved through the bundled relay:1" })
-    .waitFor({ timeout: 20_000 });
+  await previewFrame.getByRole("button", { name: "saved through the bundled relay:1" }).waitFor({ timeout: 20_000 });
 
   journeyStage = "relay-save-arm";
-  const createResponsePromise = page.waitForResponse((response) =>
-    response.request().method() === "POST" && response.url().endsWith("/save-sessions")
+  const createResponsePromise = page.waitForResponse(
+    (response) => response.request().method() === "POST" && response.url().endsWith("/save-sessions")
   );
-  const uploadResponsePromise = page.waitForResponse((response) =>
-    response.request().method() === "PUT"
-      && response.url().includes("/save-sessions/")
-      && response.url().endsWith("/upload")
-  ).then(
-    (response) => ({ response } as const),
-    (error: unknown) => ({ error } as const)
-  );
+  const uploadResponsePromise = page
+    .waitForResponse(
+      (response) =>
+        response.request().method() === "PUT" &&
+        response.url().includes("/save-sessions/") &&
+        response.url().endsWith("/upload")
+    )
+    .then(
+      (response) => ({ response }) as const,
+      (error: unknown) => ({ error }) as const
+    );
   journeyStage = "relay-save-submit";
   await page.getByRole("button", { name: "Save to server" }).click();
   journeyStage = "relay-save-create-response";
@@ -263,7 +259,9 @@ async function runPreviewAndSave(page: Page, ledger: Ledger): Promise<void> {
   if ("error" in uploadOutcome) {
     const statuses = await page.locator('[role="status"]').allTextContents();
     const alerts = await page.locator('[role="alert"]').allTextContents();
-    throw new Error(`relay upload response missing; status=${statuses.join(" | ").slice(0, 240)}; alert=${alerts.join(" | ").slice(0, 240)}; createStatus=${createResponse.status()}`);
+    throw new Error(
+      `relay upload response missing; status=${statuses.join(" | ").slice(0, 240)}; alert=${alerts.join(" | ").slice(0, 240)}; createStatus=${createResponse.status()}`
+    );
   }
   const uploadResponse = uploadOutcome.response;
   journeyStage = "relay-save-upload-response";
@@ -272,7 +270,8 @@ async function runPreviewAndSave(page: Page, ledger: Ledger): Promise<void> {
   journeyStage = "relay-save-status";
   // Creating the Project yields v1, the write grant yields v2, and this Save
   // must commit the next canonical Project version.
-  await page.getByText("Server Save v3 complete · Local Draft is current", { exact: true })
+  await page
+    .getByText("Server Save v3 complete · Local Draft is current", { exact: true })
     .waitFor({ timeout: 30_000 });
 
   journeyStage = "relay-save-capability";
@@ -283,7 +282,10 @@ async function runPreviewAndSave(page: Page, ledger: Ledger): Promise<void> {
     uploadUrl.pathname,
     /^\/api\/v1\/workspaces\/organizations\/[0-9a-f-]{36}\/projects\/[0-9a-f-]{36}\/save-sessions\/[0-9a-f-]{36}\/upload$/u
   );
-  assert.equal(ledger.requests.some((request) => request.url.includes("/parts/receipts")), false);
+  assert.equal(
+    ledger.requests.some((request) => request.url.includes("/parts/receipts")),
+    false
+  );
   assertNoPrivateStorageMaterial(uploadRequest.url());
 
   journeyStage = "relay-save-ledger";
@@ -291,7 +293,10 @@ async function runPreviewAndSave(page: Page, ledger: Ledger): Promise<void> {
   const previewRequests = ledger.requests.filter((request) => request.url.startsWith(`${previewOrigin}/`));
   const previewResponses = ledger.responses.filter((response) => response.url.startsWith(`${previewOrigin}/`));
   assert.ok(previewRequests.length > 0, "isolated Preview request ledger must not be empty");
-  assert.ok(previewResponses.some((response) => response.status === 200), "isolated Preview must return HTTP 200");
+  assert.ok(
+    previewResponses.some((response) => response.status === 200),
+    "isolated Preview must return HTTP 200"
+  );
   for (const request of previewRequests) {
     assert.equal("cookie" in request.headers, false, "Preview request carried an application cookie");
     assert.equal("authorization" in request.headers, false, "Preview request carried Authorization");
@@ -300,10 +305,7 @@ async function runPreviewAndSave(page: Page, ledger: Ledger): Promise<void> {
   assertNoPrivateStorageMaterial(await previewFrame.locator("body").innerText());
 }
 
-async function resumeJourney(
-  browser: Awaited<ReturnType<typeof chromium.launch>>,
-  ledger: Ledger
-): Promise<void> {
+async function resumeJourney(browser: Awaited<ReturnType<typeof chromium.launch>>, ledger: Ledger): Promise<void> {
   journeyStage = "resume-state";
   const state = JSON.parse(fs.readFileSync(stateFile, "utf8")) as {
     editedSource: string;
@@ -322,32 +324,38 @@ async function resumeJourney(
   journeyStage = "resume-project-submit";
   await page.getByRole("button", { name: "Resume saved Project" }).click();
   journeyStage = "resume-project-ready";
-  const resumeOutcome = await page.waitForFunction(() => {
-    const text = document.body.innerText;
-    if (/Server Save v[1-9][0-9]* is ready in this browser\./u.test(text)) return "ready";
-    if (text.includes("failed integrity verification")) return "integrity-failed";
-    if (text.includes("no longer available to this account")) return "content-unavailable";
-    if (text.includes("could not be resumed")) return "resume-failed";
-    const runtimeFailure = text.match(/browser workspace could not be started safely\. \(RUNTIME_([A-Z0-9_]+)\)/u);
-    if (runtimeFailure) return `runtime-${runtimeFailure[1].toLowerCase().replaceAll("_", "-")}`;
-    if (text.includes("browser workspace could not be started safely")) return "runtime-failed";
-    return null;
-  }, undefined, { timeout: 30_000 }).then(
-    (handle) => handle.jsonValue(),
-    async (error: unknown) => {
-      const statuses = await page.locator('[role="status"]').allTextContents();
-      const alerts = await page.locator('[role="alert"]').allTextContents();
-      const recentResponses = ledger.responses.slice(-12).map((response) => {
-        const url = new URL(response.url);
-        return `${response.status} ${url.pathname}`;
-      });
-      throw new Error(
-        `resume readiness timed out; status=${statuses.join(" | ").slice(0, 320)}; `
-        + `alert=${alerts.join(" | ").slice(0, 320)}; responses=${recentResponses.join(", ")}`,
-        { cause: error }
-      );
-    }
-  );
+  const resumeOutcome = await page
+    .waitForFunction(
+      () => {
+        const text = document.body.innerText;
+        if (/Server Save v[1-9][0-9]* is ready in this browser\./u.test(text)) return "ready";
+        if (text.includes("failed integrity verification")) return "integrity-failed";
+        if (text.includes("no longer available to this account")) return "content-unavailable";
+        if (text.includes("could not be resumed")) return "resume-failed";
+        const runtimeFailure = text.match(/browser workspace could not be started safely\. \(RUNTIME_([A-Z0-9_]+)\)/u);
+        if (runtimeFailure) return `runtime-${runtimeFailure[1].toLowerCase().replaceAll("_", "-")}`;
+        if (text.includes("browser workspace could not be started safely")) return "runtime-failed";
+        return null;
+      },
+      undefined,
+      { timeout: 30_000 }
+    )
+    .then(
+      (handle) => handle.jsonValue(),
+      async (error: unknown) => {
+        const statuses = await page.locator('[role="status"]').allTextContents();
+        const alerts = await page.locator('[role="alert"]').allTextContents();
+        const recentResponses = ledger.responses.slice(-12).map((response) => {
+          const url = new URL(response.url);
+          return `${response.status} ${url.pathname}`;
+        });
+        throw new Error(
+          `resume readiness timed out; status=${statuses.join(" | ").slice(0, 320)}; ` +
+            `alert=${alerts.join(" | ").slice(0, 320)}; responses=${recentResponses.join(", ")}`,
+          { cause: error }
+        );
+      }
+    );
   journeyStage = `resume-project-${String(resumeOutcome)}`;
   assert.equal(resumeOutcome, "ready");
   journeyStage = "resume-project-source";
@@ -361,12 +369,7 @@ async function resumeJourney(
   await closeObservedContext(context, ledger);
 }
 
-async function signIn(
-  page: Page,
-  email: string,
-  password: string,
-  navigate: boolean
-): Promise<void> {
+async function signIn(page: Page, email: string, password: string, navigate: boolean): Promise<void> {
   if (navigate) await page.goto(`${origin}/sign-in`, { waitUntil: "domcontentloaded" });
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
@@ -377,7 +380,8 @@ async function signIn(
 async function observedPage(context: BrowserContext, ledger: Ledger): Promise<Page> {
   const page = await context.newPage();
   page.on("request", (request) => {
-    const pending = request.allHeaders()
+    const pending = request
+      .allHeaders()
       .then((headers) => {
         ledger.requests.push({ headers, method: request.method(), url: request.url() });
       })

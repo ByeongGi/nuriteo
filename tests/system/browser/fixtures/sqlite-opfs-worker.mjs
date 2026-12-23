@@ -37,7 +37,8 @@ self.addEventListener("message", async (event) => {
         db.exec("DROP TABLE IF EXISTS durability_fixture");
         db.exec("CREATE TABLE durability_fixture (value TEXT NOT NULL)");
         db.exec("BEGIN");
-        for (const value of values) db.exec({ sql: "INSERT INTO durability_fixture VALUES (?)", bind: [String(value)] });
+        for (const value of values)
+          db.exec({ sql: "INSERT INTO durability_fixture VALUES (?)", bind: [String(value)] });
         db.exec("COMMIT");
         db.exec("BEGIN; INSERT INTO durability_fixture VALUES ('rolled-back'); ROLLBACK;");
       }

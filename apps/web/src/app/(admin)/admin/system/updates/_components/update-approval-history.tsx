@@ -1,6 +1,11 @@
 "use client";
 
-import { ConsoleFeedback, RecordRow, Rows, listPagination } from "#src/app/(admin)/admin/operations/_components/console-parts.tsx";
+import {
+  ConsoleFeedback,
+  RecordRow,
+  Rows,
+  listPagination
+} from "#src/app/(admin)/admin/operations/_components/console-parts.tsx";
 import { formatDateTime } from "#src/app/(admin)/admin/operations/_utils/format.ts";
 import { useUpdateApprovalHistory } from "#src/app/(admin)/admin/system/updates/_hooks/use-update-readiness-console.ts";
 import { updateValueLabel } from "#src/app/(admin)/admin/system/updates/_utils/update-copy.ts";
@@ -45,8 +50,12 @@ export function UpdateApprovalHistory({ history }: { readonly history: AdminUpda
                 ]}
               >
                 <span className="grid min-w-0 flex-1 gap-0.5">
-                  <span className="font-medium">{formatMessage(historyCopy.approved, { target: updateValueLabel(item.targetRelease, t) })}</span>
-                  <time className="text-muted-foreground" dateTime={item.occurredAt}>{formatDateTime(item.occurredAt, t)}</time>
+                  <span className="font-medium">
+                    {formatMessage(historyCopy.approved, { target: updateValueLabel(item.targetRelease, t) })}
+                  </span>
+                  <time className="text-muted-foreground" dateTime={item.occurredAt}>
+                    {formatDateTime(item.occurredAt, t)}
+                  </time>
                 </span>
               </RecordRow>
             ))}

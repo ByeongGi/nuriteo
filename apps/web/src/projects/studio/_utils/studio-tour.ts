@@ -23,7 +23,10 @@ export const STUDIO_TOUR_STEPS: readonly StudioTourStep[] = [
 ];
 
 /** A step's title and description in the reader's language. */
-export function studioTourCopy(target: StudioTourTarget, t: Pick<Messages, "studioSession"> = ko): { readonly description: string; readonly title: string } {
+export function studioTourCopy(
+  target: StudioTourTarget,
+  t: Pick<Messages, "studioSession"> = ko
+): { readonly description: string; readonly title: string } {
   const copy = t.studioSession.tour;
   return { description: copy[`${target}Description`], title: copy[`${target}Title`] };
 }

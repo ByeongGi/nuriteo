@@ -9,14 +9,20 @@ import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
 import { ApiError } from "@/services/http/api.ts";
-import { activateOidcProvider, createOidcProvider, deleteOidcProvider, disableOidcProvider, rotateOidcProviderSecret, updateOidcProvider } from "@/services/oidc/api.ts";
+import {
+  activateOidcProvider,
+  createOidcProvider,
+  deleteOidcProvider,
+  disableOidcProvider,
+  rotateOidcProviderSecret,
+  updateOidcProvider
+} from "@/services/oidc/api.ts";
 
 import type { AreaFeedback } from "@/app/(admin)/admin/_components/admin-notice.tsx";
 import type { FormEvent } from "react";
 import type { OidcProvider } from "@nuriteo/api-client";
 import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import type { Messages } from "#src/i18n/messages/index.ts";
-
 
 export type OidcProviderArea = "danger" | "details" | "secret" | "status";
 
@@ -47,7 +53,9 @@ export function useNewOidcProvider() {
         const result = await createOidcProvider(createBrowserApiClient(), parsed.data, options());
         form.reset();
         router.replace(`/admin/authentication/oidc/${result.data.id}`);
-      } catch (cause) { setError(createFailure(cause, oidcCopy)); }
+      } catch (cause) {
+        setError(createFailure(cause, oidcCopy));
+      }
     });
   }
 
@@ -67,8 +75,12 @@ export function useOidcProvider(initialProvider: OidcProvider) {
   async function run(area: OidcProviderArea, action: () => Promise<OidcProvider>, success: string) {
     await mutation.run(async () => {
       setFeedback(undefined);
-      try { setProvider(await action()); setFeedback({ area, error: false, text: success }); }
-      catch (error) { setFeedback({ area, error: true, text: providerFailure(error, oidcCopy) }); }
+      try {
+        setProvider(await action());
+        setFeedback({ area, error: false, text: success });
+      } catch (error) {
+        setFeedback({ area, error: true, text: providerFailure(error, oidcCopy) });
+      }
       setDialog(undefined);
     });
   }
@@ -84,18 +96,46 @@ export function useOidcProvider(initialProvider: OidcProvider) {
       setFeedback({ area: "details", error: true, text: parsed.error.issues[0]?.message ?? oidcCopy.invalid });
       return;
     }
-    await run("details", async () => (await updateOidcProvider(createBrowserApiClient(), provider.id, provider.configVersion, parsed.data, options())).data, oidcCopy.saved);
+    await run(
+      "details",
+      async () =>
+        (
+          await updateOidcProvider(
+            createBrowserApiClient(),
+            provider.id,
+            provider.configVersion,
+            parsed.data,
+            options()
+          )
+        ).data,
+      oidcCopy.saved
+    );
   }
 
   async function rotate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
-    const parsed = createOidcProviderSchemas(t).oidcProviderSecretSchema.safeParse({ clientSecret: String(new FormData(form).get("clientSecret") ?? "") });
+    const parsed = createOidcProviderSchemas(t).oidcProviderSecretSchema.safeParse({
+      clientSecret: String(new FormData(form).get("clientSecret") ?? "")
+    });
     if (!parsed.success) {
       setFeedback({ area: "secret", error: true, text: parsed.error.issues[0]?.message ?? oidcCopy.invalid });
       return;
     }
-    await run("secret", async () => (await rotateOidcProviderSecret(createBrowserApiClient(), provider.id, provider.configVersion, parsed.data.clientSecret, options())).data, oidcCopy.rotated);
+    await run(
+      "secret",
+      async () =>
+        (
+          await rotateOidcProviderSecret(
+            createBrowserApiClient(),
+            provider.id,
+            provider.configVersion,
+            parsed.data.clientSecret,
+            options()
+          )
+        ).data,
+      oidcCopy.rotated
+    );
     form.reset();
   }
 
@@ -105,18 +145,40 @@ export function useOidcProvider(initialProvider: OidcProvider) {
       try {
         await deleteOidcProvider(createBrowserApiClient(), provider.id, provider.configVersion, options());
         router.replace("/admin/authentication/oidc");
-      } catch (error) { setFeedback({ area: "danger", error: true, text: providerFailure(error, oidcCopy) }); }
+      } catch (error) {
+        setFeedback({ area: "danger", error: true, text: providerFailure(error, oidcCopy) });
+      }
       setDialog(undefined);
     });
   }
 
   return {
-    activate: () => void run("status", async () => (await activateOidcProvider(createBrowserApiClient(), provider.id, provider.configVersion, callbackUrl(window.location.origin, provider.id), options())).data, oidcCopy.activated),
+    activate: () =>
+      void run(
+        "status",
+        async () =>
+          (
+            await activateOidcProvider(
+              createBrowserApiClient(),
+              provider.id,
+              provider.configVersion,
+              callbackUrl(window.location.origin, provider.id),
+              options()
+            )
+          ).data,
+        oidcCopy.activated
+      ),
     busy: mutation.isPending,
     callbackUrl: origin === undefined ? undefined : callbackUrl(origin, provider.id),
     closeDialog: () => setDialog(undefined),
     dialog,
-    disable: () => void run("status", async () => (await disableOidcProvider(createBrowserApiClient(), provider.id, provider.configVersion, options())).data, oidcCopy.disabled),
+    disable: () =>
+      void run(
+        "status",
+        async () =>
+          (await disableOidcProvider(createBrowserApiClient(), provider.id, provider.configVersion, options())).data,
+        oidcCopy.disabled
+      ),
     feedback,
     openDialog: setDialog,
     provider,

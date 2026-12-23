@@ -20,8 +20,8 @@ export function useWorkspaceCatalog(workspaces: readonly Workspace[]) {
     for (const workspace of workspaces) {
       if (workspace.ownerType === "user") personalCount += 1;
       const matchesType = filter === "all" || workspace.ownerType === filter;
-      const matchesQuery = normalizedQuery === ""
-        || workspace.displayLabel.toLocaleLowerCase("ko-KR").includes(normalizedQuery);
+      const matchesQuery =
+        normalizedQuery === "" || workspace.displayLabel.toLocaleLowerCase("ko-KR").includes(normalizedQuery);
       if (matchesType && matchesQuery) filteredWorkspaces.push(workspace);
     }
 

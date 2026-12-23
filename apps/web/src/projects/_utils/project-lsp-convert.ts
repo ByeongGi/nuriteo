@@ -23,22 +23,72 @@ export interface LspMonacoEnums {
   readonly CompletionItemInsertTextRule: { readonly InsertAsSnippet: number };
   readonly CompletionItemKind: Readonly<Record<string, number | string>>;
   readonly CompletionItemTag: { readonly Deprecated: number };
-  readonly MarkerSeverity: { readonly Error: number; readonly Hint: number; readonly Info: number; readonly Warning: number };
+  readonly MarkerSeverity: {
+    readonly Error: number;
+    readonly Hint: number;
+    readonly Info: number;
+    readonly Warning: number;
+  };
   readonly SymbolKind: Readonly<Record<string, number | string>>;
 }
 
 /** LSP CompletionItemKind 1…25, by the name Monaco's enum also uses. */
 const LSP_COMPLETION_KIND_NAMES = [
-  "Text", "Method", "Function", "Constructor", "Field", "Variable", "Class", "Interface", "Module", "Property",
-  "Unit", "Value", "Enum", "Keyword", "Snippet", "Color", "File", "Reference", "Folder", "EnumMember",
-  "Constant", "Struct", "Event", "Operator", "TypeParameter"
+  "Text",
+  "Method",
+  "Function",
+  "Constructor",
+  "Field",
+  "Variable",
+  "Class",
+  "Interface",
+  "Module",
+  "Property",
+  "Unit",
+  "Value",
+  "Enum",
+  "Keyword",
+  "Snippet",
+  "Color",
+  "File",
+  "Reference",
+  "Folder",
+  "EnumMember",
+  "Constant",
+  "Struct",
+  "Event",
+  "Operator",
+  "TypeParameter"
 ] as const;
 
 /** LSP SymbolKind 1…26; Monaco's SymbolKind has the same names. */
 const LSP_SYMBOL_KIND_NAMES = [
-  "File", "Module", "Namespace", "Package", "Class", "Method", "Property", "Field", "Constructor", "Enum",
-  "Interface", "Function", "Variable", "Constant", "String", "Number", "Boolean", "Array", "Object", "Key",
-  "Null", "EnumMember", "Struct", "Event", "Operator", "TypeParameter"
+  "File",
+  "Module",
+  "Namespace",
+  "Package",
+  "Class",
+  "Method",
+  "Property",
+  "Field",
+  "Constructor",
+  "Enum",
+  "Interface",
+  "Function",
+  "Variable",
+  "Constant",
+  "String",
+  "Number",
+  "Boolean",
+  "Array",
+  "Object",
+  "Key",
+  "Null",
+  "EnumMember",
+  "Struct",
+  "Event",
+  "Operator",
+  "TypeParameter"
 ] as const;
 
 const LSP_SNIPPET_FORMAT = 2;
@@ -64,8 +114,11 @@ export function toLspRange(range: Monaco.IRange): Range {
   };
 }
 
-export function toMonacoCompletionKind(kind: number | undefined, enums: LspMonacoEnums): Monaco.languages.CompletionItemKind {
-  const name = kind === undefined ? "Text" : LSP_COMPLETION_KIND_NAMES[kind - 1] ?? "Text";
+export function toMonacoCompletionKind(
+  kind: number | undefined,
+  enums: LspMonacoEnums
+): Monaco.languages.CompletionItemKind {
+  const name = kind === undefined ? "Text" : (LSP_COMPLETION_KIND_NAMES[kind - 1] ?? "Text");
   const value = enums.CompletionItemKind[name];
   return (typeof value === "number" ? value : enums.CompletionItemKind.Text) as Monaco.languages.CompletionItemKind;
 }
@@ -75,7 +128,9 @@ export function toMonacoSymbolKind(kind: number, enums: LspMonacoEnums): Monaco.
   return (typeof value === "number" ? value : enums.SymbolKind.Variable) as Monaco.languages.SymbolKind;
 }
 
-export function toMonacoMarkdown(contents: MarkupContent | MarkedString | readonly MarkedString[]): Monaco.IMarkdownString[] {
+export function toMonacoMarkdown(
+  contents: MarkupContent | MarkedString | readonly MarkedString[]
+): Monaco.IMarkdownString[] {
   if (isMarkedStringList(contents)) return contents.flatMap((content) => toMonacoMarkdown(content));
   if (typeof contents === "string") return contents.length === 0 ? [] : [{ value: contents }];
   if ("kind" in contents) {
@@ -85,7 +140,9 @@ export function toMonacoMarkdown(contents: MarkupContent | MarkedString | readon
   return [{ value: `\`\`\`${contents.language}\n${contents.value}\n\`\`\`` }];
 }
 
-function isMarkedStringList(contents: MarkupContent | MarkedString | readonly MarkedString[]): contents is readonly MarkedString[] {
+function isMarkedStringList(
+  contents: MarkupContent | MarkedString | readonly MarkedString[]
+): contents is readonly MarkedString[] {
   return Array.isArray(contents);
 }
 
@@ -110,7 +167,11 @@ export function toMonacoCompletionList(
   };
 }
 
-export function toMonacoCompletionItem(item: CompletionItem, defaultRange: Monaco.IRange, enums: LspMonacoEnums): Monaco.languages.CompletionItem {
+export function toMonacoCompletionItem(
+  item: CompletionItem,
+  defaultRange: Monaco.IRange,
+  enums: LspMonacoEnums
+): Monaco.languages.CompletionItem {
   const edit = item.textEdit;
   const suggestion: Monaco.languages.CompletionItem = {
     insertText: edit?.newText ?? item.insertText ?? item.label,
@@ -118,7 +179,8 @@ export function toMonacoCompletionItem(item: CompletionItem, defaultRange: Monac
     label: item.label,
     range: edit === undefined ? defaultRange : completionRange(edit)
   };
-  if (item.insertTextFormat === LSP_SNIPPET_FORMAT) suggestion.insertTextRules = enums.CompletionItemInsertTextRule.InsertAsSnippet;
+  if (item.insertTextFormat === LSP_SNIPPET_FORMAT)
+    suggestion.insertTextRules = enums.CompletionItemInsertTextRule.InsertAsSnippet;
   if (item.detail !== undefined) suggestion.detail = item.detail;
   if (item.documentation !== undefined) {
     const [documentation] = toMonacoMarkdown(item.documentation);
@@ -128,8 +190,10 @@ export function toMonacoCompletionItem(item: CompletionItem, defaultRange: Monac
   if (item.filterText !== undefined) suggestion.filterText = item.filterText;
   if (item.preselect !== undefined) suggestion.preselect = item.preselect;
   if (item.commitCharacters !== undefined) suggestion.commitCharacters = item.commitCharacters;
-  if (item.additionalTextEdits !== undefined) suggestion.additionalTextEdits = item.additionalTextEdits.map(toMonacoTextEdit);
-  if (item.deprecated === true || item.tags?.includes(LSP_DEPRECATED_TAG)) suggestion.tags = [enums.CompletionItemTag.Deprecated as Monaco.languages.CompletionItemTag];
+  if (item.additionalTextEdits !== undefined)
+    suggestion.additionalTextEdits = item.additionalTextEdits.map(toMonacoTextEdit);
+  if (item.deprecated === true || item.tags?.includes(LSP_DEPRECATED_TAG))
+    suggestion.tags = [enums.CompletionItemTag.Deprecated as Monaco.languages.CompletionItemTag];
   return suggestion;
 }
 
@@ -142,12 +206,23 @@ export function toMonacoTextEdit(edit: TextEdit): Monaco.languages.TextEdit {
   return { range: toMonacoRange(edit.range), text: edit.newText };
 }
 
-export function toMonacoDocumentSymbols(result: readonly (DocumentSymbol | SymbolInformation)[] | null, enums: LspMonacoEnums): Monaco.languages.DocumentSymbol[] {
+export function toMonacoDocumentSymbols(
+  result: readonly (DocumentSymbol | SymbolInformation)[] | null,
+  enums: LspMonacoEnums
+): Monaco.languages.DocumentSymbol[] {
   if (result === null) return [];
   return result.map((symbol) => {
     if ("location" in symbol) {
       const range = toMonacoRange(symbol.location.range);
-      return { detail: "", kind: toMonacoSymbolKind(symbol.kind, enums), name: symbol.name, range, selectionRange: range, tags: [], ...(symbol.containerName === undefined ? {} : { containerName: symbol.containerName }) };
+      return {
+        detail: "",
+        kind: toMonacoSymbolKind(symbol.kind, enums),
+        name: symbol.name,
+        range,
+        selectionRange: range,
+        tags: [],
+        ...(symbol.containerName === undefined ? {} : { containerName: symbol.containerName })
+      };
     }
     return toMonacoDocumentSymbol(symbol, enums);
   });

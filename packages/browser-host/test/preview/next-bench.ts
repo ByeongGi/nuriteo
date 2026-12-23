@@ -25,7 +25,16 @@ const CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 /** Waits this long on the host after the first page before editing, as the guest test's other steps take that long. */
 const SETTLE_MS = Number(process.env["VK_NEXT_BENCH_SETTLE_MS"] ?? 0);
 const SIDES = process.env["VK_NEXT_BENCH_SIDES"] ?? "host,guest";
-const STEPS = ["install", "devReady", "devFirstPage", "fastRefresh", "serverEdit", "build", "startReady", "startFirstPage"] as const;
+const STEPS = [
+  "install",
+  "devReady",
+  "devFirstPage",
+  "fastRefresh",
+  "serverEdit",
+  "build",
+  "startReady",
+  "startFirstPage"
+] as const;
 type Timings = Partial<Record<(typeof STEPS)[number], number>>;
 
 const packages = requirePins(NEXT_FIXTURE);
@@ -36,11 +45,18 @@ const registryUrl = registry.url;
 
 function copyFixture(into: string): void {
   fs.rmSync(into, { recursive: true, force: true });
-  fs.cpSync(NEXT_FIXTURE, into, { recursive: true, filter: (from) => !/\/(node_modules|\.next)(\/|$)|tarballs\.json$|README\.md$/.test(from) });
+  fs.cpSync(NEXT_FIXTURE, into, {
+    recursive: true,
+    filter: (from) => !/\/(node_modules|\.next)(\/|$)|tarballs\.json$|README\.md$/.test(from)
+  });
 }
 
 /** Runs to exit without blocking this process's event loop, which serves the registry. */
-function execute(args: readonly string[], cwd: string, env: NodeJS.ProcessEnv): Promise<{ code: number | null; output: string }> {
+function execute(
+  args: readonly string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv
+): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve) => {
     const child = spawn(NODE_BIN, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let output = "";
@@ -76,7 +92,10 @@ function stop(child: ChildProcess): Promise<void> {
 async function pageTimings(page: Page, url: string): Promise<number> {
   const started = Date.now();
   await page.goto(url);
-  await page.waitForFunction(() => document.querySelector("#title")?.textContent === "hello from next", undefined, { polling: 100, timeout: 300_000 });
+  await page.waitForFunction(() => document.querySelector("#title")?.textContent === "hello from next", undefined, {
+    polling: 100,
+    timeout: 300_000
+  });
   return Date.now() - started;
 }
 
@@ -125,7 +144,12 @@ async function hostRun(run: number): Promise<Timings> {
   timings.install = Date.now() - installStart;
 
   const next = path.join(dir, "node_modules/next/dist/bin/next");
-  const dev = spawn(NODE_BIN, [next, "dev", "--webpack", "--port", String(HOST_PORT)], { cwd: dir, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const dev = spawn(NODE_BIN, [next, "dev", "--webpack", "--port", String(HOST_PORT)], {
+    cwd: dir,
+    env,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
   const devStart = Date.now();
   await waitForLine(dev, /Ready in/);
   timings.devReady = Date.now() - devStart;
@@ -133,10 +157,14 @@ async function hostRun(run: number): Promise<Timings> {
   try {
     const page = await browser.newPage();
     timings.devFirstPage = await pageTimings(page, `http://localhost:${HOST_PORT}/`);
-    await page.waitForFunction(() => {
-      document.querySelector<HTMLButtonElement>("#counter")?.click();
-      return /^count:[1-9]/.test(document.querySelector("#counter")?.textContent ?? "");
-    }, undefined, { polling: 250, timeout: 120_000 });
+    await page.waitForFunction(
+      () => {
+        document.querySelector<HTMLButtonElement>("#counter")?.click();
+        return /^count:[1-9]/.test(document.querySelector("#counter")?.textContent ?? "");
+      },
+      undefined,
+      { polling: 250, timeout: 120_000 }
+    );
     await page.waitForTimeout(SETTLE_MS);
     const counter = path.join(dir, "app/counter.tsx");
     const original = fs.readFileSync(counter, "utf8");
@@ -162,7 +190,12 @@ async function hostRun(run: number): Promise<Timings> {
   if (build.code !== 0) throw new Error(`host next build: ${build.output}`);
   timings.build = Date.now() - buildStart;
 
-  const start = spawn(NODE_BIN, [next, "start", "--port", String(HOST_PORT + 1)], { cwd: dir, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const start = spawn(NODE_BIN, [next, "start", "--port", String(HOST_PORT + 1)], {
+    cwd: dir,
+    env,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"]
+  });
   const startAt = Date.now();
   await waitForLine(start, /Ready in/);
   timings.startReady = Date.now() - startAt;
@@ -206,7 +239,10 @@ async function guestRun(run: number): Promise<Timings & { peakBytes: number }> {
 
 const summary = (values: readonly number[]): string => {
   const sorted = [...values].sort((a, b) => a - b);
-  const median = sorted.length % 2 === 1 ? (sorted[(sorted.length - 1) / 2] ?? 0) : ((sorted[sorted.length / 2 - 1] ?? 0) + (sorted[sorted.length / 2] ?? 0)) / 2;
+  const median =
+    sorted.length % 2 === 1
+      ? (sorted[(sorted.length - 1) / 2] ?? 0)
+      : ((sorted[sorted.length / 2 - 1] ?? 0) + (sorted[sorted.length / 2] ?? 0)) / 2;
   return `${median.toFixed(0)} (${(sorted[0] ?? 0).toFixed(0)}..${(sorted.at(-1) ?? 0).toFixed(0)})`;
 };
 
@@ -222,7 +258,10 @@ try {
     console.log(`run ${run}: host ${JSON.stringify(host.at(-1))}\n       guest ${JSON.stringify(guest.at(-1))}`);
   }
   console.log(`\n${RUNS} runs each, median (min..max) in ms`);
-  for (const step of STEPS) console.log(`  ${step.padEnd(15)} host ${summary(host.map((t) => t[step] ?? NaN)).padEnd(22)} guest ${summary(guest.map((t) => t[step] ?? NaN))}`);
+  for (const step of STEPS)
+    console.log(
+      `  ${step.padEnd(15)} host ${summary(host.map((t) => t[step] ?? NaN)).padEnd(22)} guest ${summary(guest.map((t) => t[step] ?? NaN))}`
+    );
   console.log(`  guest tab peak resident memory: ${summary(guest.map((t) => t.peakBytes / 2 ** 20))} MiB`);
 } finally {
   await registry.close();

@@ -20,11 +20,20 @@ export async function PublicExamplesScreen({ examples }: PublicExamplesScreenPro
       <PageHeader title={e.title} description={e.description} />
       {examples.length === 0 ? (
         <Panel flush>
-          <EmptyState title={e.emptyTitle} action={<Link className={buttonVariants({ className: "no-underline", variant: "primary" })} href="/workspaces">{e.goToMyWorkspaces}</Link>}>
+          <EmptyState
+            title={e.emptyTitle}
+            action={
+              <Link className={buttonVariants({ className: "no-underline", variant: "primary" })} href="/workspaces">
+                {e.goToMyWorkspaces}
+              </Link>
+            }
+          >
             {e.emptyDescription}
           </EmptyState>
         </Panel>
-      ) : <ExamplesGallery examples={examples} />}
+      ) : (
+        <ExamplesGallery examples={examples} />
+      )}
     </Page>
   );
 }

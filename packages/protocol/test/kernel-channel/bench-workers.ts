@@ -1,6 +1,14 @@
 import { parentPort, workerData } from "node:worker_threads";
 
-import { attachChannel, done, FRAME, FRAME_FIELD, input, KernelServer, SyncClient } from "../../src/kernel-channel/index.ts";
+import {
+  attachChannel,
+  done,
+  FRAME,
+  FRAME_FIELD,
+  input,
+  KernelServer,
+  SyncClient
+} from "../../src/kernel-channel/index.ts";
 import type { KernelHandler } from "../../src/kernel-channel/index.ts";
 import { endpoint, message, num, str } from "./harness.ts";
 
@@ -21,7 +29,10 @@ function runKernel(port: NonNullable<typeof parentPort>): void {
   const scratchWords = new Int32Array(scratch.buffer);
   const handler: KernelHandler<never> = {
     handle(_task, _slot, { bytes: frame }) {
-      const inLen = (frame[FRAME_FIELD.inLen] ?? 0) | ((frame[FRAME_FIELD.inLen + 1] ?? 0) << 8) | ((frame[FRAME_FIELD.inLen + 2] ?? 0) << 16);
+      const inLen =
+        (frame[FRAME_FIELD.inLen] ?? 0) |
+        ((frame[FRAME_FIELD.inLen + 1] ?? 0) << 8) |
+        ((frame[FRAME_FIELD.inLen + 2] ?? 0) << 16);
       scratch.set(frame.subarray(FRAME.headerLength, FRAME.headerLength + inLen));
       return done(payloadSum(scratchWords, inLen >> 2) >>> 0);
     },
@@ -30,7 +41,11 @@ function runKernel(port: NonNullable<typeof parentPort>): void {
   };
   port.on("message", (value: unknown) => {
     const kind = str(value, "kind");
-    if (kind === "open") port.postMessage({ kind: "opened", channels: Array.from({ length: num(value, "count") }, () => server.openChannel()) });
+    if (kind === "open")
+      port.postMessage({
+        kind: "opened",
+        channels: Array.from({ length: num(value, "count") }, () => server.openChannel())
+      });
     else if (kind === "stop") server.stop();
   });
   server.run(handler).then(() => port.postMessage({ kind: "stopped", stats: { ...server.stats } }));

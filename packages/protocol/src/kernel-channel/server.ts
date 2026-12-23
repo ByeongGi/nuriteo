@@ -111,7 +111,10 @@ export class KernelServer<HostEvent> {
    * Opens a channel for `task`. A kernel that numbers its own tasks passes the id it created;
    * without one the server numbers channels itself.
    */
-  openChannel(capacity: Readonly<Record<SlotName, number>> = DEFAULT_CAPACITY, task: TaskId = this.#allocateTask()): OpenedChannel {
+  openChannel(
+    capacity: Readonly<Record<SlotName, number>> = DEFAULT_CAPACITY,
+    task: TaskId = this.#allocateTask()
+  ): OpenedChannel {
     if (this.#byTask.has(task)) throw new Error(`task ${task} already has an open channel`);
     const bit = this.#freeBits.at(-1);
     if (bit === undefined) throw new RangeError(`all ${this.#byBit.length} channels are open`);
@@ -341,7 +344,10 @@ export class KernelServer<HostEvent> {
 
 function respond(channel: Channel, slot: Slot, ret: number): void {
   writeRet(slot.frame.view, ret);
-  if (Atomics.compareExchange(channel.words, slot.stateIndex, SLOT_STATE.request, SLOT_STATE.response) === SLOT_STATE.request) {
+  if (
+    Atomics.compareExchange(channel.words, slot.stateIndex, SLOT_STATE.request, SLOT_STATE.response) ===
+    SLOT_STATE.request
+  ) {
     Atomics.notify(channel.words, slot.stateIndex, 1);
   }
 }

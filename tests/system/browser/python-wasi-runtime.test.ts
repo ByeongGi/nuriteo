@@ -37,35 +37,56 @@ try {
   await page.goto(`${server.url}/tests/harness/browser-runner.html`, { waitUntil: "load" });
   const result = await page.evaluate(async () => {
     const worker = new Worker("/tests/system/browser/fixtures/python-wasi-worker.mjs", { type: "module" });
-    const request = (message, timeoutMs = 30_000) => new Promise((resolve, reject) => {
-      const id = crypto.randomUUID();
-      const timeout = setTimeout(() => reject(new Error(`Python browser ${message.action || "run"} timed out`)), timeoutMs);
-      const onMessage = (event) => {
-        if (event.data?.id !== id) return;
-        clearTimeout(timeout);
-        worker.removeEventListener("message", onMessage);
-        resolve(event.data);
-      };
-      worker.addEventListener("message", onMessage);
-      worker.postMessage({ id, action: "run", ...message });
-    });
+    const request = (message, timeoutMs = 30_000) =>
+      new Promise((resolve, reject) => {
+        const id = crypto.randomUUID();
+        const timeout = setTimeout(
+          () => reject(new Error(`Python browser ${message.action || "run"} timed out`)),
+          timeoutMs
+        );
+        const onMessage = (event) => {
+          if (event.data?.id !== id) return;
+          clearTimeout(timeout);
+          worker.removeEventListener("message", onMessage);
+          resolve(event.data);
+        };
+        worker.addEventListener("message", onMessage);
+        worker.postMessage({ id, action: "run", ...message });
+      });
     const files = {
       "helper.py": "VALUE = 42\n",
-      "main.py": "import json, sys\nfrom helper import VALUE\nopen('/workspace/project/result.txt', 'w').write(str(VALUE))\nprint(json.dumps({'value': VALUE}))\nsys.stderr.write('stderr-ok\\n')\n",
-      "network.py": "import socket\ntry:\n socket.create_connection(('127.0.0.1', 9), timeout=0.1)\nexcept Exception as error:\n print(type(error).__name__)\nelse:\n raise RuntimeError('network unexpectedly available')\n",
+      "main.py":
+        "import json, sys\nfrom helper import VALUE\nopen('/workspace/project/result.txt', 'w').write(str(VALUE))\nprint(json.dumps({'value': VALUE}))\nsys.stderr.write('stderr-ok\\n')\n",
+      "network.py":
+        "import socket\ntry:\n socket.create_connection(('127.0.0.1', 9), timeout=0.1)\nexcept Exception as error:\n print(type(error).__name__)\nelse:\n raise RuntimeError('network unexpectedly available')\n",
       "output.py": "print('x' * 2048)\n",
       "spin.py": "while True:\n pass\n"
     };
     const startedAt = performance.now();
     const memoryRejected = await request({ files, script: "main.py", limits: { memoryBytes: 128 * 1024 * 1024 } });
-    const main = await request({ files, script: "main.py", readBack: "result.txt", limits: { memoryBytes: 256 * 1024 * 1024 } }, 90_000);
+    const main = await request(
+      { files, script: "main.py", readBack: "result.txt", limits: { memoryBytes: 256 * 1024 * 1024 } },
+      90_000
+    );
     const network = await request({ files, script: "network.py", limits: { memoryBytes: 256 * 1024 * 1024 } }, 90_000);
-    const output = await request({ files, script: "output.py", limits: { memoryBytes: 256 * 1024 * 1024, outputBytes: 1024 } }, 90_000);
-    const timeout = await request({ files, script: "spin.py", limits: { memoryBytes: 256 * 1024 * 1024, timeoutMs: 100 } }, 90_000);
+    const output = await request(
+      { files, script: "output.py", limits: { memoryBytes: 256 * 1024 * 1024, outputBytes: 1024 } },
+      90_000
+    );
+    const timeout = await request(
+      { files, script: "spin.py", limits: { memoryBytes: 256 * 1024 * 1024, timeoutMs: 100 } },
+      90_000
+    );
     worker.terminate();
 
     const cancellationWorker = new Worker("/tests/system/browser/fixtures/python-wasi-worker.mjs", { type: "module" });
-    cancellationWorker.postMessage({ id: crypto.randomUUID(), action: "run", files, script: "spin.py", limits: { memoryBytes: 256 * 1024 * 1024 } });
+    cancellationWorker.postMessage({
+      id: crypto.randomUUID(),
+      action: "run",
+      files,
+      script: "spin.py",
+      limits: { memoryBytes: 256 * 1024 * 1024 }
+    });
     await new Promise((resolve) => setTimeout(resolve, 100));
     cancellationWorker.terminate();
     return {
@@ -84,7 +105,7 @@ try {
   assert.equal(result.memoryRejected.ok, false);
   assert.equal(result.memoryRejected.code, "EPYTHONMEMORYLIMIT");
   assert.equal(result.main.ok, true, result.main.error);
-  assert.equal(result.main.stdout, "{\"value\": 42}\n");
+  assert.equal(result.main.stdout, '{"value": 42}\n');
   assert.equal(result.main.stderr, "stderr-ok\n");
   assert.equal(result.main.readBack, "42");
   assert.equal(result.main.packageSha256, PACKAGE_SHA256);

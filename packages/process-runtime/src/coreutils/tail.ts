@@ -24,7 +24,11 @@ function regular(stat: Stat): boolean {
 /** Copies `fd` from `start` to its end with pread; returns where it ended. */
 function copyFrom(run: Run, fd: number, start: number): number {
   let pos = start;
-  for (let chunk = run.sys.pread64(fd, READ_SIZE, pos); chunk.byteLength > 0; chunk = run.sys.pread64(fd, READ_SIZE, pos)) {
+  for (
+    let chunk = run.sys.pread64(fd, READ_SIZE, pos);
+    chunk.byteLength > 0;
+    chunk = run.sys.pread64(fd, READ_SIZE, pos)
+  ) {
     run.out.bytes(chunk);
     pos += chunk.byteLength;
   }
@@ -54,7 +58,12 @@ function lastLinesStart(run: Run, fd: number, size: number, count: number, delim
 
 /** Initial output of a regular file; returns the offset following starts from. */
 function tailRegular(run: Run, fd: number, size: number, mode: Mode, delimiter: number): number {
-  if (mode.unit === "bytes") return copyFrom(run, fd, mode.fromStart ? Math.min(size, Math.max(mode.count - 1, 0)) : Math.max(0, size - mode.count));
+  if (mode.unit === "bytes")
+    return copyFrom(
+      run,
+      fd,
+      mode.fromStart ? Math.min(size, Math.max(mode.count - 1, 0)) : Math.max(0, size - mode.count)
+    );
   if (!mode.fromStart) return copyFrom(run, fd, lastLinesStart(run, fd, size, mode.count, delimiter));
   return tailStream(run, fd, mode, String.fromCharCode(delimiter));
 }
@@ -135,7 +144,15 @@ function alive(run: Run, pid: number | undefined): boolean {
 }
 
 /** Follows `files` until none is left to follow (descriptor mode) or `pid` ends. */
-function follow(run: Run, files: Followed[], byName: boolean, interval: number, pid: number | undefined, headers: boolean, lastShown: { index: number }): void {
+function follow(
+  run: Run,
+  files: Followed[],
+  byName: boolean,
+  interval: number,
+  pid: number | undefined,
+  headers: boolean,
+  lastShown: { index: number }
+): void {
   const show = (index: number) => {
     if (headers && lastShown.index !== index) run.out.text(`\n==> ${(files[index] as Followed).name} <==\n`);
     lastShown.index = index;
@@ -192,15 +209,43 @@ const tail = utility({
     "Print the last 10 lines of each FILE to standard output; with more than one FILE, precede each with a header.\nWith no FILE, or when FILE is -, read standard input. NUM may have a multiplier suffix: b 512, kB 1000, K 1024, MB 1000*1000, M 1024*1024, and so on; -NUM is -n NUM.\nFollowing polls each regular FILE every -s seconds; pipes are not followed.",
   digits: "n",
   options: [
-    { key: "c", short: "c", long: "bytes", arg: "required", value: "[+]NUM", help: "output the last NUM bytes; or use -c +NUM to output starting with byte NUM of each file" },
-    { key: "f", short: "f", long: "follow", arg: "optional", value: "{name|descriptor}", help: "output appended data as the file grows; -f and --follow mean --follow=descriptor" },
+    {
+      key: "c",
+      short: "c",
+      long: "bytes",
+      arg: "required",
+      value: "[+]NUM",
+      help: "output the last NUM bytes; or use -c +NUM to output starting with byte NUM of each file"
+    },
+    {
+      key: "f",
+      short: "f",
+      long: "follow",
+      arg: "optional",
+      value: "{name|descriptor}",
+      help: "output appended data as the file grows; -f and --follow mean --follow=descriptor"
+    },
     { key: "F", short: "F", help: "same as --follow=name --retry" },
-    { key: "n", short: "n", long: "lines", arg: "required", value: "[+]NUM", help: "output the last NUM lines, instead of the last 10; or use -n +NUM to skip NUM-1 lines at the start" },
+    {
+      key: "n",
+      short: "n",
+      long: "lines",
+      arg: "required",
+      value: "[+]NUM",
+      help: "output the last NUM lines, instead of the last 10; or use -n +NUM to skip NUM-1 lines at the start"
+    },
     { key: "pid", long: "pid", arg: "required", value: "PID", help: "with -f, terminate after process ID, PID dies" },
     { key: "q", short: "q", long: "quiet", help: "never output headers giving file names" },
     { key: "q", long: "silent", help: "same as --quiet" },
     { key: "retry", long: "retry", help: "keep trying to open a file if it is inaccessible" },
-    { key: "s", short: "s", long: "sleep-interval", arg: "required", value: "N", help: "with -f, sleep for approximately N seconds (default 1.0) between iterations" },
+    {
+      key: "s",
+      short: "s",
+      long: "sleep-interval",
+      arg: "required",
+      value: "N",
+      help: "with -f, sleep for approximately N seconds (default 1.0) between iterations"
+    },
     { key: "v", short: "v", long: "verbose", help: "always output headers giving file names" },
     { key: "z", short: "z", long: "zero-terminated", help: "line delimiter is NUL, not newline" }
   ],
@@ -219,7 +264,9 @@ const tail = utility({
     }
     const followMode = options.has("F") ? "name" : options.has("f") ? (options.value("f") ?? "descriptor") : undefined;
     if (followMode !== undefined && followMode !== "name" && followMode !== "descriptor") {
-      run.fail(`invalid argument ${quote(followMode)} for '--follow'\nValid arguments are:\n  - 'descriptor'\n  - 'name'\nTry 'tail --help' for more information.`);
+      run.fail(
+        `invalid argument ${quote(followMode)} for '--follow'\nValid arguments are:\n  - 'descriptor'\n  - 'name'\nTry 'tail --help' for more information.`
+      );
     }
     const interval = seconds(run, options.value("s"));
     const pidText = options.value("pid");
@@ -244,7 +291,8 @@ const tail = utility({
         continue;
       }
       const fd = file.fd;
-      if (headers) run.out.text(`${lastShown.index === -1 ? "" : "\n"}==> ${operand === "-" ? "standard input" : operand} <==\n`);
+      if (headers)
+        run.out.text(`${lastShown.index === -1 ? "" : "\n"}==> ${operand === "-" ? "standard input" : operand} <==\n`);
       lastShown.index = followed.length;
       let keep = false;
       try {
@@ -274,7 +322,13 @@ function obsolete(argv: readonly string[]): readonly string[] {
   if (match === null || argv.length > 3 || (match[1] === "-" && match[3] === "" && match[4] === "")) return argv;
   const [, sign = "", digits = "", unit = "", follows = ""] = match;
   const value = `${sign === "+" ? "+" : ""}${digits}${unit === "b" ? "b" : ""}`;
-  return [argv[0] as string, unit === "c" || unit === "b" ? "-c" : "-n", value, ...(follows === "f" ? ["-f"] : []), ...argv.slice(2)];
+  return [
+    argv[0] as string,
+    unit === "c" || unit === "b" ? "-c" : "-n",
+    value,
+    ...(follows === "f" ? ["-f"] : []),
+    ...argv.slice(2)
+  ];
 }
 
 const program: Program = (context) => {

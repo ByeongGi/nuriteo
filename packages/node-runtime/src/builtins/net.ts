@@ -87,7 +87,11 @@ export class Server extends EventEmitter {
     return this;
   }
 
-  listen(portOrOptions: number | { host?: string; port?: number }, hostOrCallback?: string | (() => void), callback?: () => void): this {
+  listen(
+    portOrOptions: number | { host?: string; port?: number },
+    hostOrCallback?: string | (() => void),
+    callback?: () => void
+  ): this {
     if (typeof portOrOptions === "number") this.#port = portOrOptions;
     else {
       this.#port = portOrOptions.port ?? 0;

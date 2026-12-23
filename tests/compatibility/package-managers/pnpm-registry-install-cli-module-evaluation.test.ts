@@ -11,21 +11,25 @@ import {
 } from "../../../packages/node-runtime/src/index.ts";
 
 const repoRoot = new URL("../../..", import.meta.url).pathname;
-const installed = JSON.parse(fs.readFileSync(new URL("../../fixtures/package-managers/cli/pnpm/9.15.9/installed.json", import.meta.url), "utf8"));
+const installed = JSON.parse(
+  fs.readFileSync(new URL("../../fixtures/package-managers/cli/pnpm/9.15.9/installed.json", import.meta.url), "utf8")
+);
 const registry = new CliRegistry([installed]);
 const entry = registry.resolve("pnpm");
 const mountRoot = "/workspace";
 const tarball = createTar([
   {
     path: "package/package.json",
-    body: new TextEncoder().encode(JSON.stringify({
-      name: "fixture-registry",
-      version: "1.0.0",
-      main: "index.js",
-      bin: {
-        "fixture-registry": "cli.js"
-      }
-    }))
+    body: new TextEncoder().encode(
+      JSON.stringify({
+        name: "fixture-registry",
+        version: "1.0.0",
+        main: "index.js",
+        bin: {
+          "fixture-registry": "cli.js"
+        }
+      })
+    )
   },
   {
     path: "package/index.js",
@@ -95,12 +99,24 @@ try {
   assert.equal(result.exitCode, 0);
   assert.equal(requestCount >= 1, true);
   assert.equal(workspace.exists("/workspace/project/node_modules/fixture-registry/package.json"), true);
-  assert.equal(workspace.readText("/workspace/project/node_modules/fixture-registry/index.js"), "module.exports = 'registry-ok';\n");
+  assert.equal(
+    workspace.readText("/workspace/project/node_modules/fixture-registry/index.js"),
+    "module.exports = 'registry-ok';\n"
+  );
   assert.equal(workspace.exists("/workspace/project/node_modules/.bin/fixture-registry"), true);
-  assert.match(workspace.readlink("/workspace/project/node_modules/fixture-registry"), /node_modules\/\.pnpm\/fixture-registry@http/);
-  assert.match(workspace.readText("/workspace/project/pnpm-lock.yaml"), /specifier: http:\/\/127\.0\.0\.1:\d+\/fixture-registry-1\.0\.0\.tgz/);
+  assert.match(
+    workspace.readlink("/workspace/project/node_modules/fixture-registry"),
+    /node_modules\/\.pnpm\/fixture-registry@http/
+  );
+  assert.match(
+    workspace.readText("/workspace/project/pnpm-lock.yaml"),
+    /specifier: http:\/\/127\.0\.0\.1:\d+\/fixture-registry-1\.0\.0\.tgz/
+  );
   assert.match(workspace.readText("/workspace/project/node_modules/.modules.yaml"), /packageManager: pnpm@9\.15\.9/);
-  assert.match(workspace.readText("/workspace/project/node_modules/.pnpm/lock.yaml"), /fixture-registry@http:\/\/127\.0\.0\.1:\d+\/fixture-registry-1\.0\.0\.tgz/);
+  assert.match(
+    workspace.readText("/workspace/project/node_modules/.pnpm/lock.yaml"),
+    /fixture-registry@http:\/\/127\.0\.0\.1:\d+\/fixture-registry-1\.0\.0\.tgz/
+  );
 } finally {
   await new Promise((resolve) => server.close(resolve));
 }
@@ -140,11 +156,14 @@ function createTar(entries) {
     header[156] = "0".charCodeAt(0);
     writeString(header, 257, 6, "ustar");
     writeString(header, 263, 2, "00");
-    const checksum = header.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, "0");
+    const checksum = header
+      .reduce((sum, byte) => sum + byte, 0)
+      .toString(8)
+      .padStart(6, "0");
     writeString(header, 148, 6, checksum);
     header[154] = 0;
     header[155] = 0x20;
-    chunks.push(header, entry.body, new Uint8Array((512 - entry.body.byteLength % 512) % 512));
+    chunks.push(header, entry.body, new Uint8Array((512 - (entry.body.byteLength % 512)) % 512));
   }
   chunks.push(new Uint8Array(1024));
   const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);

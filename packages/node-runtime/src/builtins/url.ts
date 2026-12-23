@@ -54,18 +54,27 @@ export function urlToHttpOptions(value: string | URL): {
     href: url.href
   };
   if (url.port) options.port = Number(url.port);
-  if (url.username || url.password) options.auth = `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`;
+  if (url.username || url.password)
+    options.auth = `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`;
   return options;
 }
 
 export function parse(value: string, parseQueryStringOption = false): UrlParseResult {
   const parsed = new URL(value, "resolve://");
   const isRelative = parsed.protocol === "resolve:";
-  const pathname = parsed.pathname === "/" && isRelative && !value.startsWith("/") ? null : decodeURIComponent(parsed.pathname);
+  const pathname =
+    parsed.pathname === "/" && isRelative && !value.startsWith("/") ? null : decodeURIComponent(parsed.pathname);
   const search = parsed.search || null;
-  const query = parseQueryStringOption ? parseQueryString(search ? search.slice(1) : "") : (search ? search.slice(1) : null);
+  const query = parseQueryStringOption
+    ? parseQueryString(search ? search.slice(1) : "")
+    : search
+      ? search.slice(1)
+      : null;
   return {
-    auth: parsed.username || parsed.password ? `${decodeURIComponent(parsed.username)}:${decodeURIComponent(parsed.password)}` : null,
+    auth:
+      parsed.username || parsed.password
+        ? `${decodeURIComponent(parsed.username)}:${decodeURIComponent(parsed.password)}`
+        : null,
     hash: parsed.hash || null,
     host: isRelative ? null : parsed.host || null,
     hostname: isRelative ? null : parsed.hostname || null,
@@ -88,7 +97,13 @@ export function format(value: Partial<UrlParseResult> | URL): string {
   const protocol = value.protocol ?? "";
   const slashes = value.slashes || host ? "//" : "";
   const pathname = value.pathname ?? "";
-  const search = value.search ?? (value.query && typeof value.query === "object" ? `?${stringifyQueryString(value.query)}` : value.query ? `?${value.query}` : "");
+  const search =
+    value.search ??
+    (value.query && typeof value.query === "object"
+      ? `?${stringifyQueryString(value.query)}`
+      : value.query
+        ? `?${value.query}`
+        : "");
   const hash = value.hash ?? "";
   return `${protocol}${slashes}${auth}${host}${pathname}${search}${hash}`;
 }

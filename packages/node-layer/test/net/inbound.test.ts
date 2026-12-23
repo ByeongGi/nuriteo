@@ -103,16 +103,29 @@ try {
   const guest = session.run({ argv: ["/workspace/inbound-server.js"], timeoutMs: 120_000 });
   await withTimeout(
     (async () => {
-      while (![PORT, PORT + 2].every((port) => events.some((event) => event.listening && event.addr.family === "inet" && event.addr.port === port))) await delay(5);
+      while (
+        ![PORT, PORT + 2].every((port) =>
+          events.some((event) => event.listening && event.addr.family === "inet" && event.addr.port === port)
+        )
+      )
+        await delay(5);
     })(),
     30_000,
     "the guest's port event"
   );
   const listed = await net.listeners();
-  assert.ok(listed.some((event) => event.addr.family === "inet" && event.addr.address === "127.0.0.1" && event.addr.port === PORT), "listeners() names the guest's socket");
+  assert.ok(
+    listed.some(
+      (event) => event.addr.family === "inet" && event.addr.address === "127.0.0.1" && event.addr.port === PORT
+    ),
+    "listeners() names the guest's socket"
+  );
   console.log("  ok a port event and listeners() name the guest's listener");
 
-  await assert.rejects(net.connect(PORT + 1), (error: unknown) => error instanceof ConnectionRefused && error.errno === 111);
+  await assert.rejects(
+    net.connect(PORT + 1),
+    (error: unknown) => error instanceof ConnectionRefused && error.errno === 111
+  );
   console.log("  ok connecting where nothing listens is refused with ECONNREFUSED");
 
   const neighbour = await net.connect(PORT + 2);
@@ -121,8 +134,14 @@ try {
   const bound = new KernelNetClient(await session.kernel.client.netPort(PORT));
   const boundEvents: PortEvent[] = [];
   bound.onPortEvent((event) => boundEvents.push(event));
-  assert.deepEqual((await bound.listeners()).map((event) => event.addr.family === "unix" ? 0 : event.addr.port), [PORT]);
-  await assert.rejects(bound.connect(PORT + 2), (error: unknown) => error instanceof ConnectionRefused && error.errno === 111);
+  assert.deepEqual(
+    (await bound.listeners()).map((event) => (event.addr.family === "unix" ? 0 : event.addr.port)),
+    [PORT]
+  );
+  await assert.rejects(
+    bound.connect(PORT + 2),
+    (error: unknown) => error instanceof ConnectionRefused && error.errno === 111
+  );
   assert.ok((await ask(bound, "status")).startsWith("{"), "the bound port still reaches its own listener");
   console.log("  ok a port granted for one guest port lists and reaches that port alone; its neighbour is refused");
 
@@ -130,7 +149,10 @@ try {
   await big.write(encoder.encode(`big ${BIG}\n`));
   await delay(1_500);
   const stalled = await status(net);
-  assert.ok(!stalled.bigDone && stalled.bigWritten < BIG / 2, `a reader that does not read stalls the guest's write: ${JSON.stringify(stalled)}`);
+  assert.ok(
+    !stalled.bigDone && stalled.bigWritten < BIG / 2,
+    `a reader that does not read stalls the guest's write: ${JSON.stringify(stalled)}`
+  );
   const started = performance.now();
   const bytes = await readAll(big);
   const ms = performance.now() - started;
@@ -138,7 +160,9 @@ try {
   for (let i = 0; i < bytes.byteLength; i += 4093) assert.equal(bytes[i], i % 251, `byte ${i}`);
   big.end();
   assert.equal(await big.done, "closed");
-  console.log(`  ok 16 MiB down with the guest stalled at ${stalled.bigWritten} bytes while unread, then ${(BIG / 1048576 / (ms / 1000)).toFixed(1)} MiB/s`);
+  console.log(
+    `  ok 16 MiB down with the guest stalled at ${stalled.bigWritten} bytes while unread, then ${(BIG / 1048576 / (ms / 1000)).toFixed(1)} MiB/s`
+  );
 
   const sink = await net.connect(PORT);
   await sink.write(encoder.encode("sink 1500\n"));
@@ -153,10 +177,15 @@ try {
   })();
   await delay(1_000);
   const before = await status(net);
-  assert.ok(!before.sinkStarted && wrote < BIG / 2, `a guest that does not read stalls the uploader: wrote ${wrote}, ${JSON.stringify(before)}`);
+  assert.ok(
+    !before.sinkStarted && wrote < BIG / 2,
+    `a guest that does not read stalls the uploader: wrote ${wrote}, ${JSON.stringify(before)}`
+  );
   await upload;
   assert.equal(decoder.decode(await readAll(sink)), String(BIG + 0), "the guest received every uploaded byte");
-  console.log(`  ok 16 MiB up with the uploader stalled at ${wrote < BIG ? "<" : ""}${(before.sinkReceived / 1024) | 0} KiB taken while the guest paused`);
+  console.log(
+    `  ok 16 MiB up with the uploader stalled at ${wrote < BIG ? "<" : ""}${(before.sinkReceived / 1024) | 0} KiB taken while the guest paused`
+  );
 
   const half = await net.connect(PORT);
   await half.write(encoder.encode("halfclose\nsome bytes"));
@@ -185,7 +214,10 @@ try {
   console.log("  ok a client reset reaches the guest as ECONNRESET");
 
   const many = await Promise.all(Array.from({ length: 50 }, () => ask(net, "status")));
-  assert.ok(many.every((text) => text.startsWith("{")), "50 concurrent connections each got an answer");
+  assert.ok(
+    many.every((text) => text.startsWith("{")),
+    "50 concurrent connections each got an answer"
+  );
   console.log("  ok 50 concurrent connections");
 
   assert.equal(await ask(net, "exit"), "bye");
@@ -193,13 +225,17 @@ try {
   assert.equal(exited.code, 0, exited.stderr);
   await withTimeout(
     (async () => {
-      while (!events.some((event) => !event.listening && event.addr.family === "inet" && event.addr.port === PORT)) await delay(5);
+      while (!events.some((event) => !event.listening && event.addr.family === "inet" && event.addr.port === PORT))
+        await delay(5);
     })(),
     5_000,
     "the port going away"
   );
   assert.equal((await net.listeners()).length, 0);
-  assert.ok(boundEvents.length > 0 && boundEvents.every((event) => event.addr.family !== "unix" && event.addr.port === PORT), "the bound port hears only its own port's events");
+  assert.ok(
+    boundEvents.length > 0 && boundEvents.every((event) => event.addr.family !== "unix" && event.addr.port === PORT),
+    "the bound port hears only its own port's events"
+  );
   bound.close();
   console.log("  ok the listener closing reaches the client as a port event");
 } finally {

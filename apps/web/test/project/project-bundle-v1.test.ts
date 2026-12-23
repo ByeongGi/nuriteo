@@ -2,10 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 
-import {
-  writeValidatedProjectBundleV1,
-  type ProjectBundleV1SourceFile
-} from "../../src/bundles/project-bundle-v1.ts";
+import { writeValidatedProjectBundleV1, type ProjectBundleV1SourceFile } from "../../src/bundles/project-bundle-v1.ts";
 import { validateProjectBundleV1Projection } from "../../src/bundles/project-bundle-v1-validation.ts";
 
 const decoder = new TextDecoder();
@@ -17,7 +14,7 @@ const fixtureFiles: readonly ProjectBundleV1SourceFile[] = [
     path: "src/éxample.ts",
     kind: "text",
     executable: false,
-    bytes: encoder.encode("export const greeting = \"안녕 🌱\";\n")
+    bytes: encoder.encode('export const greeting = "안녕 🌱";\n')
   },
   {
     path: "assets/pixel.bin",
@@ -87,7 +84,7 @@ assert.deepEqual(
   [
     { path: "files/assets/pixel.bin", mode: 0o644, bytes: [0, 255, 1, 2, 13, 10, 128] },
     { path: "files/scripts/start.sh", mode: 0o755, bytes: [...encoder.encode("#!/bin/sh\nprintf 'ready\\n'\n")] },
-    { path: "files/src/éxample.ts", mode: 0o644, bytes: [...encoder.encode("export const greeting = \"안녕 🌱\";\n")] }
+    { path: "files/src/éxample.ts", mode: 0o644, bytes: [...encoder.encode('export const greeting = "안녕 🌱";\n')] }
   ]
 );
 
@@ -95,7 +92,11 @@ const golden = JSON.parse(
   await readFile(new URL("../fixtures/project-bundle-v1.golden.json", import.meta.url), "utf8")
 ) as { archiveBytes: number; archiveSha256: string };
 assert.equal(canonical.bytes.byteLength, golden.archiveBytes);
-assert.equal(createHash("sha256").update(canonical.bytes).digest("hex"), golden.archiveSha256, "canonical archive bytes changed");
+assert.equal(
+  createHash("sha256").update(canonical.bytes).digest("hex"),
+  golden.archiveSha256,
+  "canonical archive bytes changed"
+);
 
 await assert.rejects(
   writeValidatedProjectBundleV1({
@@ -125,7 +126,10 @@ const utf8Order = await writeValidatedProjectBundleV1({
     { path: "z.txt", kind: "text", executable: false, bytes: Uint8Array.of() }
   ]
 });
-assert.deepEqual(utf8Order.manifest.files.map((file) => file.path), ["z.txt", "é.txt"]);
+assert.deepEqual(
+  utf8Order.manifest.files.map((file) => file.path),
+  ["z.txt", "é.txt"]
+);
 
 function compileTimeValidatedBoundary(): void {
   // @ts-expect-error BND-002 must brand raw workspace projections before production use.
@@ -136,9 +140,10 @@ void compileTimeValidatedBoundary;
 const productionSources = await readTypeScriptFiles(new URL("../../src/", import.meta.url));
 for (const source of productionSources) {
   if (
-    source.url.endsWith("/bundles/project-bundle-v1.ts")
-    || source.url.endsWith("/bundles/project-bundle-v1-validation.ts")
-  ) continue;
+    source.url.endsWith("/bundles/project-bundle-v1.ts") ||
+    source.url.endsWith("/bundles/project-bundle-v1-validation.ts")
+  )
+    continue;
   if (source.url.endsWith("/save/project-save.ts")) {
     assert.match(source.contents, /validateProjectBundleV1Projection/u);
     assert.match(source.contents, /const projection = projectCurrentTree\(input, currentTree\.files\)/u);
@@ -168,7 +173,10 @@ function parsePaxArchive(bytes: Uint8Array): ParsedFile[] {
     const storedChecksum = readOctal(header.subarray(148, 156));
     const checksumHeader = Uint8Array.from(header);
     checksumHeader.fill(0x20, 148, 156);
-    assert.equal(checksumHeader.reduce((sum, byte) => sum + byte, 0), storedChecksum);
+    assert.equal(
+      checksumHeader.reduce((sum, byte) => sum + byte, 0),
+      storedChecksum
+    );
 
     const name = readString(header.subarray(0, 100));
     const mode = readOctal(header.subarray(100, 108));
@@ -193,7 +201,11 @@ function parsePaxArchive(bytes: Uint8Array): ParsedFile[] {
   }
 
   assert.equal(paxPath, undefined, "pax path must be consumed by a regular file");
-  assert.equal(bytes.subarray(offset).every((byte) => byte === 0), true, "archive must end with zero blocks");
+  assert.equal(
+    bytes.subarray(offset).every((byte) => byte === 0),
+    true,
+    "archive must end with zero blocks"
+  );
   assert.ok(bytes.byteLength - offset >= 1024, "archive must contain two end blocks");
   return files;
 }
@@ -222,7 +234,7 @@ async function readTypeScriptFiles(directory: URL): Promise<Array<{ url: string;
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const url = new URL(entry.name + (entry.isDirectory() ? "/" : ""), directory);
     if (entry.isDirectory()) {
-      sources.push(...await readTypeScriptFiles(url));
+      sources.push(...(await readTypeScriptFiles(url)));
     } else if (entry.name.endsWith(".ts") || entry.name.endsWith(".tsx")) {
       sources.push({ url: url.pathname, contents: await readFile(url, "utf8") });
     }

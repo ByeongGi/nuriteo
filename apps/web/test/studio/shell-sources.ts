@@ -21,5 +21,7 @@ const studioShellSources = [
 ];
 
 export function readStudioShellSources(): string {
-  return studioShellSources.map((relative) => localizeSource(fs.readFileSync(path.join(webRoot, relative), "utf8"))).join("\n");
+  return studioShellSources
+    .map((relative) => localizeSource(fs.readFileSync(path.join(webRoot, relative), "utf8")))
+    .join("\n");
 }

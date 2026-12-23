@@ -18,6 +18,13 @@ export default async function AdminMfaPolicyPage() {
     return <MfaPolicyEditor key={policy.data.version} initial={policy.data} view="policy" />;
   } catch (error) {
     const copy = (await getMessages()).admin.pages.authenticationMfa;
-    return <EntryUnavailable title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/authentication/mfa" />;
+    return (
+      <EntryUnavailable
+        title={copy.unavailableTitle}
+        description={copy.unavailableDescription}
+        reference={safeRequestReference(error)}
+        retryHref="/admin/authentication/mfa"
+      />
+    );
   }
 }

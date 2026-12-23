@@ -37,7 +37,11 @@ const activation = createApiClient({ baseUrl, fetch: publicBrowser.fetch });
 
 await createSession(admin, { email: adminEmail, password: adminPassword });
 
-const firstActivation = await issueActivationInvitation(admin, { email: memberEmail }, { csrfToken: adminBrowser.csrfToken() });
+const firstActivation = await issueActivationInvitation(
+  admin,
+  { email: memberEmail },
+  { csrfToken: adminBrowser.csrfToken() }
+);
 assert.equal(firstActivation.data.delivery, "copy_once");
 const firstActivationToken = tokenFrom(firstActivation.data.activationUrl.consume(), "/activate");
 const replacementActivation = await reissueActivationInvitation(
@@ -49,7 +53,10 @@ assert.equal(replacementActivation.data.delivery, "copy_once");
 const activationToken = tokenFrom(replacementActivation.data.activationUrl.consume(), "/activate");
 assert.notEqual(firstActivationToken, activationToken);
 const activationList = await listActivationInvitations(admin);
-assert.equal(activationList.data.items.some((item) => item.id === firstActivation.data.id && item.status === "superseded"), true);
+assert.equal(
+  activationList.data.items.some((item) => item.id === firstActivation.data.id && item.status === "superseded"),
+  true
+);
 assert.doesNotMatch(JSON.stringify(activationList), /activation_url|token|digest/u);
 
 await activateAccount(activation, {
@@ -91,7 +98,12 @@ await acceptOrganizationInvitation(member, acceptToken, { csrfToken: memberBrows
 
 const workspaces = await getCurrentWorkspaces(member);
 assert.equal(workspaces.data.workspaces.length, 2);
-assert.equal(workspaces.data.workspaces.some((workspace) => workspace.ownerType === "organization" && workspace.ownerId === organization.data.id), true);
+assert.equal(
+  workspaces.data.workspaces.some(
+    (workspace) => workspace.ownerType === "organization" && workspace.ownerId === organization.data.id
+  ),
+  true
+);
 const members = await listOrganizationMembers(admin, organization.data.id);
 assert.deepEqual(members.data.items.map((item) => item.role).toSorted(), ["member", "owner"]);
 await changeOrganizationMemberRole(
@@ -138,13 +150,22 @@ const declineToken = tokenFrom(declineInvitation.data.acceptUrl.consume(), "/org
 const declined = await declineOrganizationInvitation(member, declineToken, { csrfToken: memberBrowser.csrfToken() });
 assert.equal(declined.data.status, "declined");
 const safeInvitations = await listOrganizationInvitations(admin, declineOrganization.data.id);
-assert.equal(safeInvitations.data.items.some((item) => item.status === "declined"), true);
+assert.equal(
+  safeInvitations.data.items.some((item) => item.status === "declined"),
+  true
+);
 assert.doesNotMatch(JSON.stringify(safeInvitations), /acceptUrl|token|digest/u);
 
-assert.doesNotMatch(JSON.stringify({ activationList, organization, workspaces, members, safeInvitations }), /nrt_session_|nrt_csrf_|set-cookie|do-not-log/u);
+assert.doesNotMatch(
+  JSON.stringify({ activationList, organization, workspaces, members, safeInvitations }),
+  /nrt_session_|nrt_csrf_|set-cookie|do-not-log/u
+);
 console.log("api client organization live contract ok");
 
-function createFixtureBrowser(origin: string): { readonly csrfToken: () => string; readonly fetch: typeof globalThis.fetch } {
+function createFixtureBrowser(origin: string): {
+  readonly csrfToken: () => string;
+  readonly fetch: typeof globalThis.fetch;
+} {
   const cookies = new Map<string, string>();
   return {
     fetch: async (input, init) => {

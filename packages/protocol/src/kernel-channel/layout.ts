@@ -136,7 +136,10 @@ export function attachChannel(endpoint: ChannelEndpoint): Channel {
   if (!(channel instanceof SharedArrayBuffer) || !(doorbell instanceof SharedArrayBuffer)) {
     throw new ChannelLayoutError("a channel endpoint needs two SharedArrayBuffers");
   }
-  if (channel.byteLength < CONTROL_BYTES || doorbell.byteLength < (DOORBELL_WORD.pending + 1) * Int32Array.BYTES_PER_ELEMENT) {
+  if (
+    channel.byteLength < CONTROL_BYTES ||
+    doorbell.byteLength < (DOORBELL_WORD.pending + 1) * Int32Array.BYTES_PER_ELEMENT
+  ) {
     throw new ChannelLayoutError("channel or doorbell buffer has the wrong size");
   }
   const words = new Int32Array(channel, 0, CONTROL_WORDS);

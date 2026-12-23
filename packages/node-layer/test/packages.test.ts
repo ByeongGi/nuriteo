@@ -227,33 +227,83 @@ function seededTree(): Record<string, string | Uint8Array> {
     "tree/docs/readme.md": "readme\n".repeat(200),
     "tree/big.bin": bin,
     [long]: "long path entry needs a pax header\n",
-    "input/ugly.js": "const   x= {a:1,b:[1,2,3],   c:function( y ){return y*2}};\nasync function  f(){ await   Promise.all([x.c(1),x.c(2)]) ; return `t${x.a}` }\nclass A extends B{ #p=1; static s(){ return this?.#p ?? 0 } }\n",
+    "input/ugly.js":
+      "const   x= {a:1,b:[1,2,3],   c:function( y ){return y*2}};\nasync function  f(){ await   Promise.all([x.c(1),x.c(2)]) ; return `t${x.a}` }\nclass A extends B{ #p=1; static s(){ return this?.#p ?? 0 } }\n",
     "input/ugly.md": "Title\n===\n\n* one\n* two\n\n\n|a|b|\n|-|-|\n|1|2|\n"
   };
 }
 
 const INVOCATIONS: readonly Invocation[] = [
-  { name: "semver-range-sort", argv: ["node_modules/semver/bin/semver.js", "-r", ">=1.2.0 <3.0.0", "2.9.9", "1.0.0", "1.2.3", "3.0.0", "1.10.0", "2.0.0-beta.1"] },
+  {
+    name: "semver-range-sort",
+    argv: [
+      "node_modules/semver/bin/semver.js",
+      "-r",
+      ">=1.2.0 <3.0.0",
+      "2.9.9",
+      "1.0.0",
+      "1.2.3",
+      "3.0.0",
+      "1.10.0",
+      "2.0.0-beta.1"
+    ]
+  },
   { name: "semver-increment", argv: ["node_modules/semver/bin/semver.js", "-i", "preminor", "--preid", "rc", "1.2.3"] },
-  { name: "semver-coerce-loose", argv: ["node_modules/semver/bin/semver.js", "--coerce", "-l", "v2.3 is out", "=1.4.x"] },
+  {
+    name: "semver-coerce-loose",
+    argv: ["node_modules/semver/bin/semver.js", "--coerce", "-l", "v2.3 is out", "=1.4.x"]
+  },
   { name: "semver-no-match", argv: ["node_modules/semver/bin/semver.js", "-r", "^9", "1.0.0", "2.0.0"], expectCode: 1 },
-  { name: "minimist", argv: ["scripts/minimist.js", "-v", "--name=x", "-abc", "--no-color", "--num", "42", "-n", "y", "pos1", "--", "--raw", "-z"] },
+  {
+    name: "minimist",
+    argv: [
+      "scripts/minimist.js",
+      "-v",
+      "--name=x",
+      "-abc",
+      "--no-color",
+      "--num",
+      "42",
+      "-n",
+      "y",
+      "pos1",
+      "--",
+      "--raw",
+      "-z"
+    ]
+  },
   { name: "glob", argv: ["scripts/glob.js"] },
   { name: "fast-glob", argv: ["scripts/fast-glob.js"] },
   { name: "tar-create", argv: ["scripts/tar-create.js"] },
   { name: "tar-extract", argv: ["scripts/tar-extract.js"] },
   { name: "tar-gzip", argv: ["scripts/tar-gzip.js"] },
-  { name: "acorn-typescript-plugin", argv: ["scripts/acorn.js", "node_modules/prettier/plugins/typescript.js"], timeoutMs: 120_000 },
-  { name: "acorn-prettier-esm", argv: ["scripts/acorn.js", "node_modules/prettier/index.mjs", "module"], timeoutMs: 120_000 },
-  { name: "acorn-cli", argv: ["node_modules/acorn/bin/acorn", "--ecma2024", "--locations", "node_modules/minimist/index.js"] },
+  {
+    name: "acorn-typescript-plugin",
+    argv: ["scripts/acorn.js", "node_modules/prettier/plugins/typescript.js"],
+    timeoutMs: 120_000
+  },
+  {
+    name: "acorn-prettier-esm",
+    argv: ["scripts/acorn.js", "node_modules/prettier/index.mjs", "module"],
+    timeoutMs: 120_000
+  },
+  {
+    name: "acorn-cli",
+    argv: ["node_modules/acorn/bin/acorn", "--ecma2024", "--locations", "node_modules/minimist/index.js"]
+  },
   { name: "jwt-and-aes-gcm", argv: ["scripts/jwt.js"], timeoutMs: 120_000 },
-  { name: "prettier-standalone", argv: ["scripts/prettier-standalone.js", "input/ugly.js", "input/ugly.md", "node_modules/minimist/index.js"], timeoutMs: 120_000 },
+  {
+    name: "prettier-standalone",
+    argv: ["scripts/prettier-standalone.js", "input/ugly.js", "input/ugly.md", "node_modules/minimist/index.js"],
+    timeoutMs: 120_000
+  },
   {
     name: "prettier-cli",
     argv: ["node_modules/prettier/bin/prettier.cjs", "input/ugly.js"],
     timeoutMs: 120_000,
     gap: {
-      reason: "prettier's CLI loads its ES module entry with import(), which needs the browser's module service; Chrome runs it and matches host Node (packages/module-loader/test/browser/node-esm.test.ts)",
+      reason:
+        "prettier's CLI loads its ES module entry with import(), which needs the browser's module service; Chrome runs it and matches host Node (packages/module-loader/test/browser/node-esm.test.ts)",
       stderr: /ERR_NODE_LAYER_ESM_NOT_SUPPORTED/
     }
   }
@@ -275,7 +325,9 @@ function listTree(root: string): string[] {
 async function seedGuest(session: Session, files: Readonly<Record<string, string | Uint8Array>>): Promise<number> {
   const entries = Object.entries(files);
   for (let i = 0; i < entries.length; i += BATCH) {
-    await session.plumber.writeFiles(Object.fromEntries(entries.slice(i, i + BATCH).map(([rel, data]) => [`${GUEST_DIR}/${rel}`, data])));
+    await session.plumber.writeFiles(
+      Object.fromEntries(entries.slice(i, i + BATCH).map(([rel, data]) => [`${GUEST_DIR}/${rel}`, data]))
+    );
   }
   return entries.length;
 }
@@ -303,7 +355,8 @@ function runOnHost(dir: string, invocation: Invocation): HostRun {
 
 const nodeModules = path.join(PACKAGES, "node_modules");
 const workspace: Record<string, string | Uint8Array> = { ...SCRIPTS, ...seededTree() };
-for (const rel of listTree(nodeModules)) workspace[`node_modules/${rel}`] = fs.readFileSync(path.join(nodeModules, rel));
+for (const rel of listTree(nodeModules))
+  workspace[`node_modules/${rel}`] = fs.readFileSync(path.join(nodeModules, rel));
 
 const hostDir = fs.mkdtempSync(path.join(os.tmpdir(), "node-layer-pkgs-"));
 seedHost(hostDir, workspace);
@@ -317,11 +370,17 @@ try {
   const seedStart = performance.now();
   const count = await seedGuest(session, workspace);
   console.log(`seeded ${count} files into ${GUEST_DIR} in ${(performance.now() - seedStart).toFixed(0)} ms`);
-  console.log("timings are single runs: layer = session.run wall time (worker boot included), host = spawnSync wall time");
+  console.log(
+    "timings are single runs: layer = session.run wall time (worker boot included), host = spawnSync wall time"
+  );
   for (const invocation of INVOCATIONS) {
     if (only !== undefined && invocation.name !== only) continue;
     const start = performance.now();
-    const layer: GuestRun = await session.run({ argv: invocation.argv, cwd: GUEST_DIR, timeoutMs: invocation.timeoutMs ?? 60_000 });
+    const layer: GuestRun = await session.run({
+      argv: invocation.argv,
+      cwd: GUEST_DIR,
+      timeoutMs: invocation.timeoutMs ?? 60_000
+    });
     const layerMs = performance.now() - start;
     const host = runOnHost(hostDir, invocation);
     for (const [name, members] of Object.entries(layer.missing)) {
@@ -345,7 +404,9 @@ try {
       console.log(`  ok ${invocation.name} (${host.stdout.length} stdout chars) [${timing}]`);
     } catch (error) {
       failures.push(invocation.name);
-      console.log(`  FAIL ${invocation.name} [${timing}]: ${error instanceof Error ? error.message.slice(0, 3000) : String(error)}`);
+      console.log(
+        `  FAIL ${invocation.name} [${timing}]: ${error instanceof Error ? error.message.slice(0, 3000) : String(error)}`
+      );
       if (layer.stderr !== "") console.log(`    layer stderr: ${layer.stderr.slice(0, 2000)}`);
     }
   }
@@ -353,7 +414,13 @@ try {
   await session.close();
   fs.rmSync(hostDir, { recursive: true, force: true });
 }
-const union = [...missing].filter(([, members]) => members.size > 0).map(([name, members]) => `${name}: ${[...members].sort().join(", ")}`);
-console.log(`binding members read but not provided (union):\n    ${union.length > 0 ? union.join("\n    ") : "(none)"}`);
-console.log(`invocations: ${passed} passed, ${gaps.length} recorded gaps, ${failures.length} failed${failures.length > 0 ? ` (${failures.join(", ")})` : ""}`);
+const union = [...missing]
+  .filter(([, members]) => members.size > 0)
+  .map(([name, members]) => `${name}: ${[...members].sort().join(", ")}`);
+console.log(
+  `binding members read but not provided (union):\n    ${union.length > 0 ? union.join("\n    ") : "(none)"}`
+);
+console.log(
+  `invocations: ${passed} passed, ${gaps.length} recorded gaps, ${failures.length} failed${failures.length > 0 ? ` (${failures.join(", ")})` : ""}`
+);
 if (failures.length > 0) process.exitCode = 1;

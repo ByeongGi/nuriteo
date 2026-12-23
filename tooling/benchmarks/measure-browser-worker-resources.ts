@@ -10,29 +10,34 @@ import { REQUIRED_RUNTIME_HEADERS } from "../../packages/browser-host/src/securi
 const root = path.resolve(new URL("../..", import.meta.url).pathname);
 const chromePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const iterations = Number.parseInt(process.env.BROWSER_WORKER_RESOURCE_ITERATIONS || "30", 10);
-assert(Number.isSafeInteger(iterations) && iterations >= 10 && iterations <= 1000, "iteration count must be between 10 and 1000");
+assert(
+  Number.isSafeInteger(iterations) && iterations >= 10 && iterations <= 1000,
+  "iteration count must be between 10 and 1000"
+);
 
 const server = await createServer({
   root,
   publicDir: path.join(root, "packages/workspace-runtime/assets"),
   configFile: false,
   server: { host: "127.0.0.1", port: 0 },
-  plugins: [{
-    name: "worker-resource-security-headers",
-    configureServer(vite) {
-      vite.middlewares.use((request, response, next) => {
-        response.setHeader("Cross-Origin-Opener-Policy", REQUIRED_RUNTIME_HEADERS.coop);
-        response.setHeader("Cross-Origin-Embedder-Policy", REQUIRED_RUNTIME_HEADERS.coep);
-        response.setHeader("Content-Security-Policy", REQUIRED_RUNTIME_HEADERS.csp);
-        if (request.url === "/worker-resource-probe") {
-          response.setHeader("Content-Type", "text/html");
-          response.end("<!doctype html><html><body>Worker resource probe</body></html>");
-          return;
-        }
-        next();
-      });
+  plugins: [
+    {
+      name: "worker-resource-security-headers",
+      configureServer(vite) {
+        vite.middlewares.use((request, response, next) => {
+          response.setHeader("Cross-Origin-Opener-Policy", REQUIRED_RUNTIME_HEADERS.coop);
+          response.setHeader("Cross-Origin-Embedder-Policy", REQUIRED_RUNTIME_HEADERS.coep);
+          response.setHeader("Content-Security-Policy", REQUIRED_RUNTIME_HEADERS.csp);
+          if (request.url === "/worker-resource-probe") {
+            response.setHeader("Content-Type", "text/html");
+            response.end("<!doctype html><html><body>Worker resource probe</body></html>");
+            return;
+          }
+          next();
+        });
+      }
     }
-  }]
+  ]
 });
 
 await server.listen();
@@ -46,22 +51,26 @@ try {
   const cdp = await browser.newBrowserCDPSession();
   const workerTargets = async () => {
     const targets = (await cdp.send("Target.getTargets")).targetInfos;
-    return targets.filter((target) => target.type === "worker" && target.url.includes("/packages/workers/process-worker.ts")).length;
+    return targets.filter(
+      (target) => target.type === "worker" && target.url.includes("/packages/workers/process-worker.ts")
+    ).length;
   };
   const baselineTargets = await workerTargets();
-  const memoryProbe = async () => page.evaluate(async () => {
-    if (typeof performance.measureUserAgentSpecificMemory !== "function") {
-      return { available: false, reason: "measureUserAgentSpecificMemory unavailable" };
-    }
-    try {
-      const result = await performance.measureUserAgentSpecificMemory();
-      return { available: true, bytes: result.bytes, breakdownCount: result.breakdown.length };
-    } catch (error) {
-      return { available: false, reason: error instanceof Error ? error.name : String(error) };
-    }
-  });
+  const memoryProbe = async () =>
+    page.evaluate(async () => {
+      if (typeof performance.measureUserAgentSpecificMemory !== "function") {
+        return { available: false, reason: "measureUserAgentSpecificMemory unavailable" };
+      }
+      try {
+        const result = await performance.measureUserAgentSpecificMemory();
+        return { available: true, bytes: result.bytes, breakdownCount: result.breakdown.length };
+      } catch (error) {
+        return { available: false, reason: error instanceof Error ? error.name : String(error) };
+      }
+    });
   const before = await memoryProbe();
-  const runWorker = (fail) => page.evaluate(async (forceFailure) => {
+  const runWorker = (fail) =>
+    page.evaluate(async (forceFailure) => {
       const worker = new Worker("/packages/workers/process-worker.ts", { type: "module" });
       const channel = new MessageChannel();
       try {
@@ -98,7 +107,11 @@ try {
       forcedFailures += 1;
     }
     const outcome = await runWorker(false);
-    assert.equal(outcome.type, "resource-policy-result", `worker resource policy probe failed at iteration ${i}: ${JSON.stringify(outcome)}`);
+    assert.equal(
+      outcome.type,
+      "resource-policy-result",
+      `worker resource policy probe failed at iteration ${i}: ${JSON.stringify(outcome)}`
+    );
     assert.equal(outcome.limitBytes, 2 * 1024 * 1024 * 1024, `worker WASM memory policy drifted at iteration ${i}`);
     assert.equal(outcome.maximumPages, 32768, `worker WASM page limit drifted at iteration ${i}`);
     assert.equal(outcome.boundedMemoryBytes, 64 * 1024, `worker bounded WASM allocation failed at iteration ${i}`);
@@ -112,12 +125,21 @@ try {
     remainingTargets = await workerTargets();
   }
   assert.equal(remainingTargets, baselineTargets, "Chrome retained a process-worker target after teardown");
-  assert.equal(await page.evaluate(() => globalThis.crossOriginIsolated), true, "page was not responsive after worker churn");
+  assert.equal(
+    await page.evaluate(() => globalThis.crossOriginIsolated),
+    true,
+    "page was not responsive after worker churn"
+  );
   const after = await memoryProbe();
 
   const result = {
     schemaVersion: 1,
-    date: new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()),
+    date: new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Seoul",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit"
+    }).format(new Date()),
     status: "pass-with-product-resource-contract",
     executionHost: "strict-csp-headless-chrome",
     workerEntrypoint: "/packages/workers/process-worker.ts",
@@ -136,10 +158,16 @@ try {
       workspaceLimitBytes: 256 * 1024 * 1024,
       watchdog: "terminates the system/process worker pair on timeout or worker error"
     },
-    jsHeapHardCap: { status: "unavailable-not-claimed", reason: "No Web Worker API enforces a per-Worker V8 heap ceiling; page memory measurement is observational only." }
+    jsHeapHardCap: {
+      status: "unavailable-not-claimed",
+      reason: "No Web Worker API enforces a per-Worker V8 heap ceiling; page memory measurement is observational only."
+    }
   };
   if (process.argv.includes("--write-results")) {
-    fs.writeFileSync(path.join(root, "compat/browser-worker-resource-results.json"), `${JSON.stringify(result, null, 2)}\n`);
+    fs.writeFileSync(
+      path.join(root, "compat/browser-worker-resource-results.json"),
+      `${JSON.stringify(result, null, 2)}\n`
+    );
   }
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 } finally {

@@ -3,7 +3,11 @@ import * as monaco from "monaco-editor";
 import { editorLanguageForPath } from "@/projects/_utils/project-editor-language.ts";
 import { jsonDeclaration, jsonDeclarationPath } from "@/projects/_utils/project-json-declarations.ts";
 import { selectTypeScriptModelPaths } from "@/projects/_utils/project-typescript-models.ts";
-import { packageNamesFromManifest, projectTypeScriptOptionsFromWorkspace, resolveModulePaths } from "@/projects/_utils/project-typescript-options.ts";
+import {
+  packageNamesFromManifest,
+  projectTypeScriptOptionsFromWorkspace,
+  resolveModulePaths
+} from "@/projects/_utils/project-typescript-options.ts";
 import { workspaceDeclarations } from "@/projects/_utils/project-workspace-declarations.ts";
 import type { ProjectTypeScriptOptions } from "@/projects/_utils/project-typescript-options.ts";
 import type { PackageTypes } from "#src/runtime/kernel/package-types.ts";
@@ -140,17 +144,24 @@ function setProjectJsonFiles(projectKey: string, files: ReadonlyMap<string, stri
 function syncExtraLibs(): void {
   // The root spelled as in the models' names, the rest unencoded (`@types`), as the language service
   // spells the node_modules paths it derives from a model's name.
-  const projects = [...[...packageTypesByProject].map(([projectKey, types]) => [projectKey, types.files] as const), ...jsonFilesByProject];
+  const projects = [
+    ...[...packageTypesByProject].map(([projectKey, types]) => [projectKey, types.files] as const),
+    ...jsonFilesByProject
+  ];
   const libs = projects.flatMap(([projectKey, files]) => {
     const root = monacoModelUri(projectKey, "").toString();
     return [...files].map(([path, content]) => ({ content, filePath: `${root}${path}` }));
   });
-  for (const defaults of [monaco.typescript.typescriptDefaults, monaco.typescript.javascriptDefaults]) defaults.setExtraLibs(libs);
+  for (const defaults of [monaco.typescript.typescriptDefaults, monaco.typescript.javascriptDefaults])
+    defaults.setExtraLibs(libs);
 }
 
 function syncWorkspaceDeclarations(projectKey: string): monaco.Uri {
   const declarationUri = monacoModelUri(projectKey, WORKSPACE_DECLARATIONS_PATH);
-  const declarationValue = workspaceDeclarations(manifestByProject.get(projectKey), packageTypesByProject.get(projectKey)?.typed);
+  const declarationValue = workspaceDeclarations(
+    manifestByProject.get(projectKey),
+    packageTypesByProject.get(projectKey)?.typed
+  );
   const declarationModel = monaco.editor.getModel(declarationUri);
   if (declarationModel === null) {
     monaco.editor.createModel(declarationValue, "typescript", declarationUri);
@@ -302,5 +313,3 @@ function monacoModelUri(projectKey: string, path: string): monaco.Uri {
 function isModelAttachedToEditor(model: monaco.editor.ITextModel): boolean {
   return monaco.editor.getEditors().some((editor) => editor.getModel() === model);
 }
-
-

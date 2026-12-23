@@ -20,7 +20,8 @@ const OPTIONS: readonly Opt[] = [
 const rm = utility({
   name: "rm",
   usage: "[OPTION]... [FILE]...",
-  summary: "Remove (unlink) the FILE(s). Refuses to remove '/', '.' and '..' recursively. Without -f, asks before removing a write-protected file when standard input is a terminal.",
+  summary:
+    "Remove (unlink) the FILE(s). Refuses to remove '/', '.' and '..' recursively. Without -f, asks before removing a write-protected file when standard input is a terminal.",
   options: OPTIONS,
   main(run) {
     const { options, operands, sys } = run;
@@ -44,7 +45,8 @@ const rm = utility({
           run.error(`refusing to remove '.' or '..' directory: skipping ${quote(operand)}`);
           continue;
         }
-        const resolved = tryStat(sys, operand, false) === undefined ? undefined : canonicalize(sys, operand, "none", here);
+        const resolved =
+          tryStat(sys, operand, false) === undefined ? undefined : canonicalize(sys, operand, "none", here);
         if (resolved === "/") {
           run.error(`it is dangerous to operate recursively on ${quote(operand)}`);
           run.error("use --no-preserve-root to override this failsafe");
@@ -66,10 +68,17 @@ const rm = utility({
 const program: Program = (context) => {
   const end = context.argv.indexOf("--");
   for (const [index, arg] of context.argv.entries()) {
-    if (index === 0 || (end !== -1 && index >= end) || !arg.startsWith("-") || arg === "-" || arg.startsWith("--")) continue;
+    if (index === 0 || (end !== -1 && index >= end) || !arg.startsWith("-") || arg === "-" || arg.startsWith("--"))
+      continue;
     const bad = [...arg.slice(1)].find((char) => !OPTIONS.some((opt) => opt.short === char));
     if (bad === undefined || tryStat(context.sys, arg, false) === undefined) continue;
-    writeAll(context.sys, 2, utf8(`rm: invalid option -- '${bad}'\nTry 'rm ./${arg}' to remove the file ${quote(arg)}.\nTry 'rm --help' for more information.\n`));
+    writeAll(
+      context.sys,
+      2,
+      utf8(
+        `rm: invalid option -- '${bad}'\nTry 'rm ./${arg}' to remove the file ${quote(arg)}.\nTry 'rm --help' for more information.\n`
+      )
+    );
     return 1;
   }
   return rm(context);

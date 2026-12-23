@@ -18,7 +18,7 @@ export function WEXITSTATUS(status: number): number {
 
 /** glibc's test: the low seven bits hold a signal, neither 0 (exited) nor 0x7f (stopped). */
 export function WIFSIGNALED(status: number): boolean {
-  return (((((status & 0x7f) + 1) << 24) >> 24) >> 1) > 0;
+  return ((((status & 0x7f) + 1) << 24) >> 24) >> 1 > 0;
 }
 
 export function WTERMSIG(status: number): number {

@@ -12,37 +12,84 @@ import type { Allocator, OpenSSL } from "./openssl.ts";
 
 export const KEY_TYPE = { secret: 0, public: 1, private: 2 } as const;
 const KEY_FORMAT = { der: 0, pem: 1, jwk: 2, rawPublic: 3, rawPrivate: 4, rawSeed: 5, store: 6 } as const;
-const EVP_PKEY = { RSA: 6, RSA2: 19, RSA_PSS: 912, DSA: 116, DH: 28, EC: 408, ED25519: 1087, ED448: 1088, X25519: 1034, X448: 1035 } as const;
+const EVP_PKEY = {
+  RSA: 6,
+  RSA2: 19,
+  RSA_PSS: 912,
+  DSA: 116,
+  DH: 28,
+  EC: 408,
+  ED25519: 1087,
+  ED448: 1088,
+  X25519: 1034,
+  X448: 1035
+} as const;
 
 /** GetAsymmetricKeyType's names; post-quantum ones come from native/pqc.cc. */
 const KEY_TYPE_NAMES: ReadonlyMap<number, string> = new Map([
-  [EVP_PKEY.RSA, "rsa"], [EVP_PKEY.RSA_PSS, "rsa-pss"], [EVP_PKEY.DSA, "dsa"], [EVP_PKEY.DH, "dh"], [EVP_PKEY.EC, "ec"],
-  [EVP_PKEY.ED25519, "ed25519"], [EVP_PKEY.ED448, "ed448"], [EVP_PKEY.X25519, "x25519"], [EVP_PKEY.X448, "x448"]
+  [EVP_PKEY.RSA, "rsa"],
+  [EVP_PKEY.RSA_PSS, "rsa-pss"],
+  [EVP_PKEY.DSA, "dsa"],
+  [EVP_PKEY.DH, "dh"],
+  [EVP_PKEY.EC, "ec"],
+  [EVP_PKEY.ED25519, "ed25519"],
+  [EVP_PKEY.ED448, "ed448"],
+  [EVP_PKEY.X25519, "x25519"],
+  [EVP_PKEY.X448, "x448"]
 ]);
 
 type Family = "other" | "eddsa" | "xdh" | "mldsa" | "mlkem" | "slhdsa";
 /** ncrypto::KeyAlgorithm: its canonical name, family, whether it has a key type name, and its EVP_PKEY id. */
-export type KeyAlgorithm = { readonly name: string; readonly family: Family; readonly keyTypeName: string | undefined; readonly id: number };
-const algorithm = (name: string, family: Family, id: number, hasKeyType = true): KeyAlgorithm => ({ name, family, id, keyTypeName: hasKeyType ? name.toLowerCase() : undefined });
+export type KeyAlgorithm = {
+  readonly name: string;
+  readonly family: Family;
+  readonly keyTypeName: string | undefined;
+  readonly id: number;
+};
+const algorithm = (name: string, family: Family, id: number, hasKeyType = true): KeyAlgorithm => ({
+  name,
+  family,
+  id,
+  keyTypeName: hasKeyType ? name.toLowerCase() : undefined
+});
 /** ncrypto's kKeyAlgorithms, in its order. All are available in the layer's OpenSSL 3.5. */
 export const KEY_ALGORITHMS: readonly KeyAlgorithm[] = [
-  algorithm("RSA", "other", EVP_PKEY.RSA), algorithm("RSA-PSS", "other", EVP_PKEY.RSA_PSS), algorithm("DSA", "other", EVP_PKEY.DSA),
-  algorithm("DH", "other", EVP_PKEY.DH), algorithm("EC", "other", EVP_PKEY.EC), algorithm("Ed25519", "eddsa", EVP_PKEY.ED25519),
-  algorithm("Ed448", "eddsa", EVP_PKEY.ED448), algorithm("X25519", "xdh", EVP_PKEY.X25519), algorithm("X448", "xdh", EVP_PKEY.X448),
+  algorithm("RSA", "other", EVP_PKEY.RSA),
+  algorithm("RSA-PSS", "other", EVP_PKEY.RSA_PSS),
+  algorithm("DSA", "other", EVP_PKEY.DSA),
+  algorithm("DH", "other", EVP_PKEY.DH),
+  algorithm("EC", "other", EVP_PKEY.EC),
+  algorithm("Ed25519", "eddsa", EVP_PKEY.ED25519),
+  algorithm("Ed448", "eddsa", EVP_PKEY.ED448),
+  algorithm("X25519", "xdh", EVP_PKEY.X25519),
+  algorithm("X448", "xdh", EVP_PKEY.X448),
   algorithm("SM2", "other", 1172, false),
-  algorithm("ML-DSA-44", "mldsa", 1457), algorithm("ML-DSA-65", "mldsa", 1458), algorithm("ML-DSA-87", "mldsa", 1459),
-  algorithm("ML-KEM-512", "mlkem", 1454), algorithm("ML-KEM-768", "mlkem", 1455), algorithm("ML-KEM-1024", "mlkem", 1456),
-  algorithm("SLH-DSA-SHA2-128f", "slhdsa", 1461), algorithm("SLH-DSA-SHA2-128s", "slhdsa", 1460), algorithm("SLH-DSA-SHA2-192f", "slhdsa", 1463),
-  algorithm("SLH-DSA-SHA2-192s", "slhdsa", 1462), algorithm("SLH-DSA-SHA2-256f", "slhdsa", 1465), algorithm("SLH-DSA-SHA2-256s", "slhdsa", 1464),
-  algorithm("SLH-DSA-SHAKE-128f", "slhdsa", 1467), algorithm("SLH-DSA-SHAKE-128s", "slhdsa", 1466), algorithm("SLH-DSA-SHAKE-192f", "slhdsa", 1469),
-  algorithm("SLH-DSA-SHAKE-192s", "slhdsa", 1468), algorithm("SLH-DSA-SHAKE-256f", "slhdsa", 1471), algorithm("SLH-DSA-SHAKE-256s", "slhdsa", 1470)
+  algorithm("ML-DSA-44", "mldsa", 1457),
+  algorithm("ML-DSA-65", "mldsa", 1458),
+  algorithm("ML-DSA-87", "mldsa", 1459),
+  algorithm("ML-KEM-512", "mlkem", 1454),
+  algorithm("ML-KEM-768", "mlkem", 1455),
+  algorithm("ML-KEM-1024", "mlkem", 1456),
+  algorithm("SLH-DSA-SHA2-128f", "slhdsa", 1461),
+  algorithm("SLH-DSA-SHA2-128s", "slhdsa", 1460),
+  algorithm("SLH-DSA-SHA2-192f", "slhdsa", 1463),
+  algorithm("SLH-DSA-SHA2-192s", "slhdsa", 1462),
+  algorithm("SLH-DSA-SHA2-256f", "slhdsa", 1465),
+  algorithm("SLH-DSA-SHA2-256s", "slhdsa", 1464),
+  algorithm("SLH-DSA-SHAKE-128f", "slhdsa", 1467),
+  algorithm("SLH-DSA-SHAKE-128s", "slhdsa", 1466),
+  algorithm("SLH-DSA-SHAKE-192f", "slhdsa", 1469),
+  algorithm("SLH-DSA-SHAKE-192s", "slhdsa", 1468),
+  algorithm("SLH-DSA-SHAKE-256f", "slhdsa", 1471),
+  algorithm("SLH-DSA-SHAKE-256s", "slhdsa", 1470)
 ];
 /** KeyAlgorithm::FromName: a canonical name, ignoring ASCII case. */
 export const keyAlgorithmFromName = (name: string): KeyAlgorithm | undefined => {
   const lower = name.toLowerCase();
   return KEY_ALGORITHMS.find((entry) => entry.name.toLowerCase() === lower);
 };
-export const isPqc = (entry: KeyAlgorithm): boolean => entry.family === "mldsa" || entry.family === "mlkem" || entry.family === "slhdsa";
+export const isPqc = (entry: KeyAlgorithm): boolean =>
+  entry.family === "mldsa" || entry.family === "mlkem" || entry.family === "slhdsa";
 export const isOkp = (entry: KeyAlgorithm): boolean => entry.family === "eddsa" || entry.family === "xdh";
 /** KeyAlgorithm::seedSize. */
 const seedSize = (entry: KeyAlgorithm): number => (entry.family === "mldsa" ? 32 : entry.family === "mlkem" ? 64 : 0);
@@ -58,7 +105,11 @@ const hexBytes = (hex: string): Uint8Array => {
 };
 
 const BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-const BASE64_VALUES: ReadonlyMap<string, number> = new Map([...[...BASE64_ALPHABET].map((char, i) => [char, i] as const), ["-", 62], ["_", 63]]);
+const BASE64_VALUES: ReadonlyMap<string, number> = new Map([
+  ...[...BASE64_ALPHABET].map((char, i) => [char, i] as const),
+  ["-", 62],
+  ["_", 63]
+]);
 
 /** StringBytes::Write with BASE64: either alphabet, unknown characters skipped, stopping at padding. */
 export function decodeBase64(text: string): Uint8Array {
@@ -121,9 +172,20 @@ const NIST_SIG_OIDS = new Map<number, string>([
   [17, "ml-dsa-44"],
   [18, "ml-dsa-65"],
   [19, "ml-dsa-87"],
-  ...["sha2-128s", "sha2-128f", "sha2-192s", "sha2-192f", "sha2-256s", "sha2-256f", "shake-128s", "shake-128f", "shake-192s", "shake-192f", "shake-256s", "shake-256f"].map(
-    (name, index): [number, string] => [20 + index, `slh-dsa-${name}`]
-  )
+  ...[
+    "sha2-128s",
+    "sha2-128f",
+    "sha2-192s",
+    "sha2-192f",
+    "sha2-256s",
+    "sha2-256f",
+    "shake-128s",
+    "shake-128f",
+    "shake-192s",
+    "shake-192f",
+    "shake-256s",
+    "shake-256f"
+  ].map((name, index): [number, string] => [20 + index, `slh-dsa-${name}`])
 ]);
 const NIST_KEM_OIDS = new Map<number, string>([
   [1, "ml-kem-512"],
@@ -131,7 +193,11 @@ const NIST_KEM_OIDS = new Map<number, string>([
   [3, "ml-kem-1024"]
 ]);
 
-export type KeyArg = { readonly key: number; readonly owned: boolean; readonly handle: KeyObjectHandleLike | undefined };
+export type KeyArg = {
+  readonly key: number;
+  readonly owned: boolean;
+  readonly handle: KeyObjectHandleLike | undefined;
+};
 
 export type KeyObjectHandleLike = {
   readonly keyType: number;
@@ -150,7 +216,8 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
   };
 
   /** ByteSource::FromStringOrBuffer. */
-  const stringOrBuffer = (value: unknown): Uint8Array => (typeof value === "string" ? new TextEncoder().encode(value) : deps.bufferBytes(value));
+  const stringOrBuffer = (value: unknown): Uint8Array =>
+    typeof value === "string" ? new TextEncoder().encode(value) : deps.bufferBytes(value);
 
   class KeyObjectHandle implements KeyObjectHandleLike {
     #type: number = KEY_TYPE.secret;
@@ -187,7 +254,9 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
         this.#adopt(openssl.call("oc_key_share", arg.key, type ?? openssl.call("oc_key_type", arg.key)));
         return;
       }
-      this.#adopt(type === undefined || openssl.call("oc_key_type", arg.key) === type ? arg.key : shareAndFree(arg.key, type));
+      this.#adopt(
+        type === undefined || openssl.call("oc_key_type", arg.key) === type ? arg.key : shareAndFree(arg.key, type)
+      );
     }
 
     get keyType(): number {
@@ -272,7 +341,12 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
     /** EVPKeyPointer::getKeyTypeName: the algorithm's lowercase name, undefined for one without (SM2) or none. */
     getAsymmetricKeyType(): string | undefined {
       const id = openssl.call("oc_key_id", this.key);
-      return KEY_TYPE_NAMES.get(id) ?? KEY_ALGORITHMS.find((entry) => entry.id === id)?.keyTypeName ?? pqcTypeName(id) ?? this.#typeFromSpki();
+      return (
+        KEY_TYPE_NAMES.get(id) ??
+        KEY_ALGORITHMS.find((entry) => entry.id === id)?.keyTypeName ??
+        pqcTypeName(id) ??
+        this.#typeFromSpki()
+      );
     }
 
     /**
@@ -308,12 +382,22 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
     exportJwk(target: Record<string, unknown>, handleRsaPss: unknown): Record<string, unknown> {
       if (this.#type === KEY_TYPE.secret) {
         Object.defineProperty(target, "kty", { value: "oct", writable: true, enumerable: true, configurable: true });
-        Object.defineProperty(target, "k", { value: encodeBase64Url(this.secret), writable: true, enumerable: true, configurable: true });
+        Object.defineProperty(target, "k", {
+          value: encodeBase64Url(this.secret),
+          writable: true,
+          enumerable: true,
+          configurable: true
+        });
         return target;
       }
       ok(openssl.call("oc_key_export_jwk", this.key, handleRsaPss === true ? 1 : 0));
       for (const [name, tag, value] of readProps(take())) {
-        Object.defineProperty(target, name, { value: tag === "x" ? encodeBase64Url(hexBytes(value)) : value, writable: true, enumerable: true, configurable: true });
+        Object.defineProperty(target, name, {
+          value: tag === "x" ? encodeBase64Url(hexBytes(value)) : value,
+          writable: true,
+          enumerable: true,
+          configurable: true
+        });
       }
       return target;
     }
@@ -373,7 +457,8 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
     /** ExportECPrivatePkcs8: Ec::ExportPrivatePkcs8, the key as unencrypted PKCS#8 DER with its public point. */
     exportECPrivatePkcs8(): Uint8Array {
       check(this.#type === KEY_TYPE.private, "exportECPrivatePkcs8 takes a private key");
-      if (openssl.call("oc_key_id", this.key) !== EVP_PKEY.EC) throw nodeError("ERR_CRYPTO_OPERATION_FAILED", "Failed to export EC private key");
+      if (openssl.call("oc_key_id", this.key) !== EVP_PKEY.EC)
+        throw nodeError("ERR_CRYPTO_OPERATION_FAILED", "Failed to export EC private key");
       if (openssl.call("oc_key_export_private", this.key, KEY_FORMAT.der, 1, 0, 0, -1) === 0) {
         openssl.call("oc_error_clear");
         throw nodeError("ERR_CRYPTO_OPERATION_FAILED", "Failed to export EC private key");
@@ -458,7 +543,14 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
   const formatAndType = (args: readonly unknown[], at: number, generate: boolean): Encoding => {
     if (args[at] === undefined) {
       check(generate && args[at + 1] === undefined, "key encoding");
-      return { keyObject: true, format: KEY_FORMAT.der, type: 1, ecPointForm: 4, cipher: undefined, passphrase: undefined };
+      return {
+        keyObject: true,
+        format: KEY_FORMAT.der,
+        type: 1,
+        ecPointForm: 4,
+        cipher: undefined,
+        passphrase: undefined
+      };
     }
     const format = args[at];
     check(typeof format === "number", "key format");
@@ -476,14 +568,21 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
   };
 
   /** GetPublicKeyEncodingFromJs: two slots. */
-  const publicEncoding = (args: readonly unknown[], at: number, generate: boolean): Encoding => formatAndType(args, at, generate);
+  const publicEncoding = (args: readonly unknown[], at: number, generate: boolean): Encoding =>
+    formatAndType(args, at, generate);
 
   /** GetPrivateKeyEncodingFromJs: format, type, then (outside input) a cipher, then a passphrase. */
-  const privateEncoding = (args: readonly unknown[], at: number, input: boolean, generate = false): Encoding & { readonly next: number } => {
+  const privateEncoding = (
+    args: readonly unknown[],
+    at: number,
+    input: boolean,
+    generate = false
+  ): Encoding & { readonly next: number } => {
     const base = formatAndType(args, at, generate);
     let next = at + 2;
     if (base.keyObject) return { ...base, next: next + (input ? 0 : 1) + 1 };
-    if (base.format === KEY_FORMAT.rawPrivate || base.format === KEY_FORMAT.rawSeed) return { ...base, next: next + (input ? 0 : 1) + 1 };
+    if (base.format === KEY_FORMAT.rawPrivate || base.format === KEY_FORMAT.rawSeed)
+      return { ...base, next: next + (input ? 0 : 1) + 1 };
     let cipher: string | undefined;
     if (!input) {
       const value = args[next];
@@ -492,7 +591,8 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
     }
     const pass = args[next];
     const passphrase = deps.isBufferSource(pass) ? deps.bufferBytes(pass).slice() : undefined;
-    if (passphrase !== undefined && passphrase.byteLength > 0x7fffffff) throw nodeError("ERR_OUT_OF_RANGE", "passphrase is too big");
+    if (passphrase !== undefined && passphrase.byteLength > 0x7fffffff)
+      throw nodeError("ERR_OUT_OF_RANGE", "passphrase is too big");
     return { ...base, cipher, passphrase, next: next + 1 };
   };
 
@@ -503,19 +603,40 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
   const KEY_SLOTS = 5;
 
   /** GetPrivateKeyFromJs: an OpenSSL STORE URI, a JWK, raw bytes, PEM or DER bytes, or a KeyObjectHandle; five slots from `at`. */
-  const parsePrivate = (args: readonly unknown[], at: number, allowKeyObject: boolean): KeyArg & { readonly next: number } => {
+  const parsePrivate = (
+    args: readonly unknown[],
+    at: number,
+    allowKeyObject: boolean
+  ): KeyArg & { readonly next: number } => {
     const data = args[at];
     const format = args[at + 1];
     const next = at + KEY_SLOTS;
     if (typeof data === "object" && data !== null && !deps.isBufferSource(data) && !(data instanceof KeyObjectHandle)) {
-      if (format === KEY_FORMAT.store) return { key: loadFromStore(data as Record<string, unknown>, args[at + 3]), owned: true, handle: undefined, next };
-      if (format === KEY_FORMAT.jwk) return { key: importJwk(data as Record<string, unknown>), owned: true, handle: undefined, next };
+      if (format === KEY_FORMAT.store)
+        return {
+          key: loadFromStore(data as Record<string, unknown>, args[at + 3]),
+          owned: true,
+          handle: undefined,
+          next
+        };
+      if (format === KEY_FORMAT.jwk)
+        return { key: importJwk(data as Record<string, unknown>), owned: true, handle: undefined, next };
     }
     if (typeof data === "string" || deps.isBufferSource(data)) {
-      if (format === KEY_FORMAT.rawPrivate || format === KEY_FORMAT.rawSeed) return { key: importRawKey(args, at), owned: true, handle: undefined, next };
+      if (format === KEY_FORMAT.rawPrivate || format === KEY_FORMAT.rawSeed)
+        return { key: importRawKey(args, at), owned: true, handle: undefined, next };
       const bytes = stringOrBuffer(data);
       const encoding = privateEncoding(args, at + 1, true);
-      const key = openssl.scoped((a) => openssl.call("oc_key_parse_private", a.bytes(bytes), bytes.byteLength, encoding.format, encoding.type, ...passArgs(a, encoding.passphrase)));
+      const key = openssl.scoped((a) =>
+        openssl.call(
+          "oc_key_parse_private",
+          a.bytes(bytes),
+          bytes.byteLength,
+          encoding.format,
+          encoding.type,
+          ...passArgs(a, encoding.passphrase)
+        )
+      );
       ok(key);
       return { key, owned: true, handle: undefined, next };
     }
@@ -525,12 +646,17 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
   };
 
   /** GetPublicOrPrivateKeyFromJs: five slots from `at`; a STORE URI only when `allowStore`. */
-  const parsePublicOrPrivate = (args: readonly unknown[], at: number, allowStore = false): KeyArg & { readonly next: number } => {
+  const parsePublicOrPrivate = (
+    args: readonly unknown[],
+    at: number,
+    allowStore = false
+  ): KeyArg & { readonly next: number } => {
     const data = args[at];
     const format = args[at + 1];
     const next = at + KEY_SLOTS;
     if (typeof data === "object" && data !== null && !deps.isBufferSource(data) && !(data instanceof KeyObjectHandle)) {
-      if (format === KEY_FORMAT.jwk) return { key: importJwk(data as Record<string, unknown>), owned: true, handle: undefined, next };
+      if (format === KEY_FORMAT.jwk)
+        return { key: importJwk(data as Record<string, unknown>), owned: true, handle: undefined, next };
       if (format === KEY_FORMAT.store) {
         if (allowStore) return parsePrivate(args, at, false);
         throw nodeError("ERR_INVALID_ARG_VALUE", "URLs for OpenSSL STORE loaders are only accepted for private keys");
@@ -544,7 +670,14 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
       if (bytes.byteLength > 0x7fffffff) throw nodeError("ERR_OUT_OF_RANGE", "keyData is too big");
       const encoding = privateEncoding(args, at + 1, true);
       const key = openssl.scoped((a) =>
-        openssl.call("oc_key_parse_public_or_private", a.bytes(bytes), bytes.byteLength, encoding.format, encoding.type, ...passArgs(a, encoding.passphrase))
+        openssl.call(
+          "oc_key_parse_public_or_private",
+          a.bytes(bytes),
+          bytes.byteLength,
+          encoding.format,
+          encoding.type,
+          ...passArgs(a, encoding.passphrase)
+        )
       );
       ok(key);
       return { key, owned: true, handle: undefined, next };
@@ -585,12 +718,36 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
     let key: number;
     if (entry.name === "EC") {
       const curve = typeof args[at + 4] === "string" ? (args[at + 4] as string) : "";
-      if (openssl.scoped((a) => openssl.call("oc_curve_id", a.string(curve))) === 0) throw nodeError("ERR_CRYPTO_INVALID_CURVE");
-      key = openssl.scoped((a) => openssl.call(isPublic ? "oc_key_init_ec_raw" : "oc_key_init_ec_private_raw", a.string(curve), a.bytes(bytes), bytes.byteLength));
+      if (openssl.scoped((a) => openssl.call("oc_curve_id", a.string(curve))) === 0)
+        throw nodeError("ERR_CRYPTO_INVALID_CURVE");
+      key = openssl.scoped((a) =>
+        openssl.call(
+          isPublic ? "oc_key_init_ec_raw" : "oc_key_init_ec_private_raw",
+          a.string(curve),
+          a.bytes(bytes),
+          bytes.byteLength
+        )
+      );
     } else if (isOkp(entry)) {
-      key = openssl.scoped((a) => openssl.call("oc_key_init_ed_raw", entry.id, a.bytes(bytes), bytes.byteLength, isPublic ? KEY_TYPE.public : KEY_TYPE.private));
+      key = openssl.scoped((a) =>
+        openssl.call(
+          "oc_key_init_ed_raw",
+          entry.id,
+          a.bytes(bytes),
+          bytes.byteLength,
+          isPublic ? KEY_TYPE.public : KEY_TYPE.private
+        )
+      );
     } else {
-      key = openssl.scoped((a) => openssl.call("oc_key_init_pqc_raw", a.string(entry.name), a.bytes(bytes), bytes.byteLength, isPublic ? KEY_TYPE.public : KEY_TYPE.private));
+      key = openssl.scoped((a) =>
+        openssl.call(
+          "oc_key_init_pqc_raw",
+          a.string(entry.name),
+          a.bytes(bytes),
+          bytes.byteLength,
+          isPublic ? KEY_TYPE.public : KEY_TYPE.private
+        )
+      );
     }
     if (key === 0) invalid();
     return key;
@@ -604,14 +761,19 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
     }
     return take();
   };
-  const sameBytes = (a: Uint8Array | undefined, b: Uint8Array): boolean => a !== undefined && a.byteLength === b.byteLength && a.every((byte, i) => byte === b[i]);
+  const sameBytes = (a: Uint8Array | undefined, b: Uint8Array): boolean =>
+    a !== undefined && a.byteLength === b.byteLength && a.every((byte, i) => byte === b[i]);
 
   /** ImportJWKRawKey: an OKP (crv, x, d) or AKP (alg, pub, priv) JWK, through EVPKeyPointer::NewRawJwk. */
   const importJwkRaw = (jwk: Record<string, unknown>, akp: boolean): number => {
-    const [nameValue, publicValue, privateValue] = akp ? [jwk["alg"], jwk["pub"], jwk["priv"]] : [jwk["crv"], jwk["x"], jwk["d"]];
+    const [nameValue, publicValue, privateValue] = akp
+      ? [jwk["alg"], jwk["pub"], jwk["priv"]]
+      : [jwk["crv"], jwk["x"], jwk["d"]];
     const invalidKey = akp ? "Invalid JWK AKP key" : "Invalid JWK OKP key";
-    const validMaterial = typeof publicValue === "string" && (privateValue === undefined || typeof privateValue === "string");
-    if (!akp && (typeof nameValue !== "string" || !validMaterial)) throw nodeError("ERR_CRYPTO_INVALID_JWK", invalidKey);
+    const validMaterial =
+      typeof publicValue === "string" && (privateValue === undefined || typeof privateValue === "string");
+    if (!akp && (typeof nameValue !== "string" || !validMaterial))
+      throw nodeError("ERR_CRYPTO_INVALID_JWK", invalidKey);
     const name = typeof nameValue === "string" ? nameValue : "";
     const entry = keyAlgorithmFromName(name);
     if (entry === undefined || (akp ? !isPqc(entry) : !isOkp(entry)) || entry.name !== name) {
@@ -623,8 +785,12 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
     const material = isPrivate ? decodeBase64(privateValue) : publicBytes;
     const type = isPrivate ? KEY_TYPE.private : KEY_TYPE.public;
     const key = isOkp(entry)
-      ? openssl.scoped((a) => openssl.call("oc_key_init_ed_raw", entry.id, a.bytes(material), material.byteLength, type))
-      : openssl.scoped((a) => openssl.call("oc_key_init_pqc_raw", a.string(entry.name), a.bytes(material), material.byteLength, type));
+      ? openssl.scoped((a) =>
+          openssl.call("oc_key_init_ed_raw", entry.id, a.bytes(material), material.byteLength, type)
+        )
+      : openssl.scoped((a) =>
+          openssl.call("oc_key_init_pqc_raw", a.string(entry.name), a.bytes(material), material.byteLength, type)
+        );
     if (key === 0) {
       openssl.call("oc_error_clear");
       throw nodeError("ERR_CRYPTO_INVALID_JWK", invalidKey);
@@ -671,13 +837,24 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
   const importJwkEc = (jwk: Record<string, unknown>): number => {
     const crv = jwk["crv"];
     if (typeof crv !== "string") throw nodeError("ERR_CRYPTO_INVALID_JWK", "Invalid JWK EC key");
-    if (openssl.scoped((a) => openssl.call("oc_curve_id", a.string(crv))) === 0) throw nodeError("ERR_CRYPTO_INVALID_CURVE");
+    if (openssl.scoped((a) => openssl.call("oc_curve_id", a.string(crv))) === 0)
+      throw nodeError("ERR_CRYPTO_INVALID_CURVE");
     const [x, y, d] = [jwk["x"], jwk["y"], jwk["d"]];
-    if (typeof x !== "string" || typeof y !== "string" || (d !== undefined && typeof d !== "string")) throw nodeError("ERR_CRYPTO_INVALID_JWK", "Invalid JWK EC key");
+    if (typeof x !== "string" || typeof y !== "string" || (d !== undefined && typeof d !== "string"))
+      throw nodeError("ERR_CRYPTO_INVALID_JWK", "Invalid JWK EC key");
     const [xb, yb] = [decodeBase64(x), decodeBase64(y)];
     const db = typeof d === "string" ? decodeBase64(d) : undefined;
     const key = openssl.scoped((a) =>
-      openssl.call("oc_key_from_jwk_ec", a.string(crv), a.bytes(xb), xb.byteLength, a.bytes(yb), yb.byteLength, db === undefined ? 0 : a.bytes(db), db === undefined ? -1 : db.byteLength)
+      openssl.call(
+        "oc_key_from_jwk_ec",
+        a.string(crv),
+        a.bytes(xb),
+        xb.byteLength,
+        a.bytes(yb),
+        yb.byteLength,
+        db === undefined ? 0 : a.bytes(db),
+        db === undefined ? -1 : db.byteLength
+      )
     );
     ok(key);
     if (db !== undefined) {
@@ -686,8 +863,11 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
       let matches = false;
       if (fromJwk !== undefined) {
         const coordinate = (fromJwk.byteLength - 1) / 2;
-        const scalar = db.byteLength >= coordinate ? db : Uint8Array.from([...new Uint8Array(coordinate - db.byteLength), ...db]);
-        const derived = openssl.scoped((a) => openssl.call("oc_key_init_ec_private_raw", a.string(crv), a.bytes(scalar), scalar.byteLength));
+        const scalar =
+          db.byteLength >= coordinate ? db : Uint8Array.from([...new Uint8Array(coordinate - db.byteLength), ...db]);
+        const derived = openssl.scoped((a) =>
+          openssl.call("oc_key_init_ec_private_raw", a.string(crv), a.bytes(scalar), scalar.byteLength)
+        );
         if (derived !== 0) {
           matches = openssl.call("oc_key_ec_raw", derived, 0, 4) !== 0 && sameBytes(take(), fromJwk);
           openssl.call("oc_key_free", derived);
@@ -724,7 +904,8 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
     const uri = store["uri"];
     check(typeof uri === "string", "a STORE descriptor has a uri");
     const passphrase = deps.isBufferSource(pass) ? deps.bufferBytes(pass).slice() : undefined;
-    if (passphrase !== undefined && passphrase.byteLength > 0x7fffffff) throw nodeError("ERR_OUT_OF_RANGE", "passphrase is too big");
+    if (passphrase !== undefined && passphrase.byteLength > 0x7fffffff)
+      throw nodeError("ERR_OUT_OF_RANGE", "passphrase is too big");
     const failed = (): never => {
       throw nodeError("ERR_CRYPTO_OPERATION_FAILED", "Failed to load private key through an OpenSSL STORE loader");
     };
@@ -737,12 +918,20 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
     } catch {
       return failed();
     }
-    const attempts: [number, number][] = [[KEY_FORMAT.pem, 1], [KEY_FORMAT.der, 1], [KEY_FORMAT.der, 3], [KEY_FORMAT.der, 0]];
+    const attempts: [number, number][] = [
+      [KEY_FORMAT.pem, 1],
+      [KEY_FORMAT.der, 1],
+      [KEY_FORMAT.der, 3],
+      [KEY_FORMAT.der, 0]
+    ];
     for (const [format, type] of attempts) {
-      const key = openssl.scoped((a) => openssl.call("oc_key_parse_private", a.bytes(bytes), bytes.byteLength, format, type, ...passArgs(a, passphrase)));
+      const key = openssl.scoped((a) =>
+        openssl.call("oc_key_parse_private", a.bytes(bytes), bytes.byteLength, format, type, ...passArgs(a, passphrase))
+      );
       if (key !== 0) return key;
       const error = openssl.takeError();
-      if (error !== undefined && (error as { code?: unknown }).code === "ERR_MISSING_PASSPHRASE") throw nodeError("ERR_MISSING_PASSPHRASE", "Passphrase required for encrypted key");
+      if (error !== undefined && (error as { code?: unknown }).code === "ERR_MISSING_PASSPHRASE")
+        throw nodeError("ERR_MISSING_PASSPHRASE", "Passphrase required for encrypted key");
     }
     throw nodeError("ERR_CRYPTO_OPERATION_FAILED", "No private key found through the OpenSSL STORE loader");
   };
@@ -756,7 +945,8 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
     }
   };
 
-  const encodeKeyBytes = (bytes: Uint8Array, format: number): unknown => (format === KEY_FORMAT.pem ? new TextDecoder().decode(bytes) : deps.toBuffer(bytes));
+  const encodeKeyBytes = (bytes: Uint8Array, format: number): unknown =>
+    format === KEY_FORMAT.pem ? new TextDecoder().decode(bytes) : deps.toBuffer(bytes);
 
   /** ToEncodedPublicKey. */
   const encodePublic = (handle: KeyObjectHandle, encoding: Encoding): unknown => {
@@ -773,18 +963,34 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
     if (encoding.format === KEY_FORMAT.jwk) return handle.exportJwk({}, false);
     ok(
       openssl.scoped((a) =>
-        openssl.call("oc_key_export_private", handle.key, encoding.format, encoding.type, encoding.cipher === undefined ? 0 : a.string(encoding.cipher), ...passArgs(a, encoding.passphrase))
+        openssl.call(
+          "oc_key_export_private",
+          handle.key,
+          encoding.format,
+          encoding.type,
+          encoding.cipher === undefined ? 0 : a.string(encoding.cipher),
+          ...passArgs(a, encoding.passphrase)
+        )
       )
     );
     const bytes = take();
-    return encoding.format === KEY_FORMAT.rawPrivate || encoding.format === KEY_FORMAT.rawSeed ? deps.toBuffer(bytes) : encodeKeyBytes(bytes, encoding.format);
+    return encoding.format === KEY_FORMAT.rawPrivate || encoding.format === KEY_FORMAT.rawSeed
+      ? deps.toBuffer(bytes)
+      : encodeKeyBytes(bytes, encoding.format);
   };
 
   /** A key pair job's encodings: public format and type, then private format, type, cipher, passphrase. */
-  const pairEncodings = (args: readonly unknown[], at: number): { publicEncoding: Encoding; privateEncoding: Encoding } => {
+  const pairEncodings = (
+    args: readonly unknown[],
+    at: number
+  ): { publicEncoding: Encoding; privateEncoding: Encoding } => {
     const pub = publicEncoding(args, at, true);
     const priv = privateEncoding(args, at + 2, false, true);
-    if (!priv.keyObject && priv.cipher !== undefined && openssl.scoped((a) => openssl.call("oc_cipher_info", a.string(priv.cipher ?? ""), 0, 0, 0, 0, 0, a.ints(5))) === 0) {
+    if (
+      !priv.keyObject &&
+      priv.cipher !== undefined &&
+      openssl.scoped((a) => openssl.call("oc_cipher_info", a.string(priv.cipher ?? ""), 0, 0, 0, 0, 0, a.ints(5))) === 0
+    ) {
       throw nodeError("ERR_CRYPTO_UNKNOWN_CIPHER");
     }
     openssl.call("oc_out_release");
@@ -792,15 +998,30 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
   };
 
   /** KeyPairGenTraits::AdditionalConfig's tail: in WebCrypto mode, no encodings. */
-  type PairConfig = { readonly encodings: ReturnType<typeof pairEncodings> | undefined; readonly webCrypto: WebCryptoKeyGenConfig | undefined };
+  type PairConfig = {
+    readonly encodings: ReturnType<typeof pairEncodings> | undefined;
+    readonly webCrypto: WebCryptoKeyGenConfig | undefined;
+  };
   /** WebCryptoKeyGenConfig: the algorithm dictionary, usage masks, and extractable flag of a WebCrypto key generation. */
-  type WebCryptoKeyGenConfig = { readonly algorithm: object; readonly publicUsages: number; readonly privateUsages: number; readonly extractable: boolean };
+  type WebCryptoKeyGenConfig = {
+    readonly algorithm: object;
+    readonly publicUsages: number;
+    readonly privateUsages: number;
+    readonly extractable: boolean;
+  };
 
   /** KeyGenJob::New's tail after AdditionalConfig: the encodings, or (kCryptoJobWebCrypto) the CryptoKey parameters. */
   const pairConfig = (mode: number, args: readonly unknown[], at: number): PairConfig => {
     if (mode !== JOB.webCrypto) return { encodings: pairEncodings(args, at), webCrypto: undefined };
     const [algorithm, publicUsages, privateUsages, extractable] = [args[at], args[at + 1], args[at + 2], args[at + 3]];
-    check(typeof algorithm === "object" && algorithm !== null && typeof publicUsages === "number" && typeof privateUsages === "number" && typeof extractable === "boolean", "WebCrypto key pair arguments");
+    check(
+      typeof algorithm === "object" &&
+        algorithm !== null &&
+        typeof publicUsages === "number" &&
+        typeof privateUsages === "number" &&
+        typeof extractable === "boolean",
+      "WebCrypto key pair arguments"
+    );
     return { encodings: undefined, webCrypto: { algorithm, publicUsages, privateUsages, extractable } };
   };
 
@@ -819,11 +1040,20 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
         const result = {};
         Object.defineProperty(result, "publicKey", {
           value: newCryptoKey(handle.withType(KEY_TYPE.public), webCrypto.algorithm, webCrypto.publicUsages, true),
-          writable: true, enumerable: true, configurable: true
+          writable: true,
+          enumerable: true,
+          configurable: true
         });
         Object.defineProperty(result, "privateKey", {
-          value: newCryptoKey(handle.withType(KEY_TYPE.private), webCrypto.algorithm, webCrypto.privateUsages, webCrypto.extractable),
-          writable: true, enumerable: true, configurable: true
+          value: newCryptoKey(
+            handle.withType(KEY_TYPE.private),
+            webCrypto.algorithm,
+            webCrypto.privateUsages,
+            webCrypto.extractable
+          ),
+          writable: true,
+          enumerable: true,
+          configurable: true
         });
         return result;
       }
@@ -847,7 +1077,10 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
     constructor(mode: unknown, ...args: unknown[]) {
       const jobMode = checkMode(mode);
       const [variant, bits, exponent] = args;
-      check(typeof variant === "number" && typeof bits === "number" && typeof exponent === "number", "RsaKeyPairGenJob arguments");
+      check(
+        typeof variant === "number" && typeof bits === "number" && typeof exponent === "number",
+        "RsaKeyPairGenJob arguments"
+      );
       const pss = variant === 1;
       let md = 0;
       let mgf1 = 0;
@@ -863,7 +1096,13 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
         at = 6;
       }
       const config = pairConfig(jobMode, args, at);
-      this.#run = () => keyPairJob(this, jobMode, () => openssl.call("oc_keygen_rsa", pss ? 1 : 0, bits, exponent >>> 0, md, mgf1, saltlen), config);
+      this.#run = () =>
+        keyPairJob(
+          this,
+          jobMode,
+          () => openssl.call("oc_keygen_rsa", pss ? 1 : 0, bits, exponent >>> 0, md, mgf1, saltlen),
+          config
+        );
     }
     run(): unknown {
       return this.#run();
@@ -882,7 +1121,8 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
       // A missing param_encoding is OPENSSL_EC_NAMED_CURVE.
       const paramEncoding = encoding === undefined || encoding === null ? 1 : encoding;
       check(typeof paramEncoding === "number", "EcKeyPairGenJob param_encoding");
-      if (paramEncoding !== 0 && paramEncoding !== 1) throw nodeError("ERR_OUT_OF_RANGE", "Invalid param_encoding specified");
+      if (paramEncoding !== 0 && paramEncoding !== 1)
+        throw nodeError("ERR_OUT_OF_RANGE", "Invalid param_encoding specified");
       const config = pairConfig(jobMode, args, 2);
       this.#run = () => keyPairJob(this, jobMode, () => openssl.call("oc_keygen_ec", nid, paramEncoding), config);
     }
@@ -903,8 +1143,15 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
       const [name] = args;
       check(typeof name === "string", "NamedKeyPairGenJob name");
       const entry = keyAlgorithmFromName(name);
-      if (entry === undefined || (!isOkp(entry) && !isPqc(entry)) || (jobMode !== JOB.webCrypto && name !== entry.keyTypeName)) {
-        throw nodeError("ERR_INVALID_ARG_VALUE", `The argument 'type' must be a supported key type. Received '${name}'`);
+      if (
+        entry === undefined ||
+        (!isOkp(entry) && !isPqc(entry)) ||
+        (jobMode !== JOB.webCrypto && name !== entry.keyTypeName)
+      ) {
+        throw nodeError(
+          "ERR_INVALID_ARG_VALUE",
+          `The argument 'type' must be a supported key type. Received '${name}'`
+        );
       }
       const config = pairConfig(jobMode, args, 1);
       this.#run = () => keyPairJob(this, jobMode, () => openssl.call("oc_keygen_nid", entry.id), config);
@@ -938,7 +1185,8 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
       let at: number;
       const first = args[0];
       if (typeof first === "string") {
-        if (openssl.scoped((a) => openssl.call("oc_dh_group_exists", a.string(first))) === 0) throw nodeError("ERR_CRYPTO_UNKNOWN_DH_GROUP");
+        if (openssl.scoped((a) => openssl.call("oc_dh_group_exists", a.string(first))) === 0)
+          throw nodeError("ERR_CRYPTO_UNKNOWN_DH_GROUP");
         generate = () => openssl.scoped((a) => openssl.call("oc_keygen_dh", a.string(first), 0, -1, 0, 2));
         at = 1;
       } else {
@@ -950,7 +1198,8 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
         } else {
           const prime = deps.bufferBytes(first).slice();
           if (prime.byteLength > 0x7fffffff) throw nodeError("ERR_OUT_OF_RANGE", "prime is too big");
-          generate = () => openssl.scoped((a) => openssl.call("oc_keygen_dh", 0, a.bytes(prime), prime.byteLength, 0, generator));
+          generate = () =>
+            openssl.scoped((a) => openssl.call("oc_keygen_dh", 0, a.bytes(prime), prime.byteLength, 0, generator));
         }
         at = 2;
       }
@@ -970,13 +1219,21 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
     ondone: unknown = undefined;
     readonly #mode: number;
     readonly #bits: number;
-    readonly #webCrypto: { readonly algorithm: object; readonly usages: number; readonly extractable: boolean } | undefined;
+    readonly #webCrypto:
+      | { readonly algorithm: object; readonly usages: number; readonly extractable: boolean }
+      | undefined;
     constructor(mode: unknown, bits: unknown, algorithm?: unknown, usages?: unknown, extractable?: unknown) {
       this.#mode = checkMode(mode);
       check(typeof bits === "number" && bits >= 0 && Number.isInteger(bits), "SecretKeyGenJob bits");
       this.#bits = bits;
       if (this.#mode === JOB.webCrypto) {
-        check(typeof algorithm === "object" && algorithm !== null && typeof usages === "number" && typeof extractable === "boolean", "WebCrypto secret key arguments");
+        check(
+          typeof algorithm === "object" &&
+            algorithm !== null &&
+            typeof usages === "number" &&
+            typeof extractable === "boolean",
+          "WebCrypto secret key arguments"
+        );
         this.#webCrypto = { algorithm, usages, extractable };
       }
     }
@@ -986,9 +1243,12 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
         const bytes = new Uint8Array(webCrypto === undefined ? Math.floor(this.#bits / 8) : Math.ceil(this.#bits / 8));
         deps.fillRandom(bytes);
         const remainder = this.#bits % 8;
-        if (webCrypto !== undefined && remainder !== 0) bytes[bytes.length - 1] = (bytes[bytes.length - 1] ?? 0) & ((0xff << (8 - remainder)) & 0xff);
+        if (webCrypto !== undefined && remainder !== 0)
+          bytes[bytes.length - 1] = (bytes[bytes.length - 1] ?? 0) & ((0xff << (8 - remainder)) & 0xff);
         const handle = KeyObjectHandle.fromSecret(bytes);
-        return webCrypto === undefined ? handle : newCryptoKey(handle, webCrypto.algorithm, webCrypto.usages, webCrypto.extractable);
+        return webCrypto === undefined
+          ? handle
+          : newCryptoKey(handle, webCrypto.algorithm, webCrypto.usages, webCrypto.extractable);
       });
     }
   }
@@ -1011,13 +1271,19 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
   let keyObjectConstructors: readonly unknown[] | undefined;
 
   /** NativeCryptoKey::Create: new InternalCryptoKey(handle, algorithm, usagesMask, extractable), loading internal/crypto/keys first if need be. */
-  const newCryptoKey = (handle: KeyObjectHandle, algorithm: object, usagesMask: number, extractable: boolean): object => {
+  const newCryptoKey = (
+    handle: KeyObjectHandle,
+    algorithm: object,
+    usagesMask: number,
+    extractable: boolean
+  ): object => {
     if (internalCryptoKey === undefined) requireBuiltin(rt, "internal/crypto/keys");
     check(internalCryptoKey !== undefined, "createCryptoKeyClass has not run");
     return new internalCryptoKey(handle, algorithm, usagesMask >>> 0, extractable);
   };
 
-  const invalidThis = (type: string): Error => codedError(TypeError, "ERR_INVALID_THIS", `Value of "this" must be of type ${type}`);
+  const invalidThis = (type: string): Error =>
+    codedError(TypeError, "ERR_INVALID_THIS", `Value of "this" must be of type ${type}`);
 
   return {
     KeyObjectHandle,
@@ -1035,7 +1301,10 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
       SecretKeyGenJob,
       getCurves(): string[] {
         openssl.call("oc_get_curves");
-        return new TextDecoder().decode(take()).split("\0").filter((name) => name !== "");
+        return new TextDecoder()
+          .decode(take())
+          .split("\0")
+          .filter((name) => name !== "");
       },
       /** IsKeyAlgorithmAvailable: KeyAlgorithm::FromName(name)->isAvailable(). */
       isKeyAlgorithmAvailable(name: unknown): boolean {
@@ -1081,7 +1350,13 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
               seed: seed === undefined ? undefined : deps.bufferBytes(seed).slice()
             };
             if (algorithm !== undefined) {
-              check(typeof algorithm === "object" && algorithm !== null && typeof usagesMask === "number" && typeof extractable === "boolean", "CryptoKey slots");
+              check(
+                typeof algorithm === "object" &&
+                  algorithm !== null &&
+                  typeof usagesMask === "number" &&
+                  typeof extractable === "boolean",
+                "CryptoKey slots"
+              );
               fields.algorithm = algorithm;
               fields.usagesMask = usagesMask >>> 0;
               fields.extractable = extractable;
@@ -1090,7 +1365,10 @@ export function keyMembers(rt: Runtime, openssl: OpenSSL, deps: KeyDeps) {
           }
         }
         const result: unknown = Reflect.apply(callback, undefined, [NativeCryptoKey]);
-        check(Array.isArray(result) && typeof result[1] === "function" && internalCryptoKey === undefined, "createCryptoKeyClass's callback result");
+        check(
+          Array.isArray(result) && typeof result[1] === "function" && internalCryptoKey === undefined,
+          "createCryptoKeyClass's callback result"
+        );
         internalCryptoKey = result[1] as new (...args: unknown[]) => object;
         return result;
       },

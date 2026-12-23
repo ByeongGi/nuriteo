@@ -15,7 +15,10 @@ export const CASES: readonly Case[] = [
   { name: "no-target-directory", script: "ln -sT a.txt dir/empty; echo status $?", stderr: "exact" },
   { name: "target-directory", script: "ln -t dir/empty a.txt b.txt && ls dir/empty" },
   { name: "verbose", script: "ln -sv a.txt l && ln -v a.txt h" },
-  { name: "relative", script: "ln -sr dir/sub/deep.txt r && ln -sr a.txt dir/sub/r && stat -c '%N' r dir/sub/r && cat dir/sub/r" },
+  {
+    name: "relative",
+    script: "ln -sr dir/sub/deep.txt r && ln -sr a.txt dir/sub/r && stat -c '%N' r dir/sub/r && cat dir/sub/r"
+  },
   { name: "relative-into-dir", script: "ln -sr a.txt dir/sub && stat -c '%N' dir/sub/a.txt" },
   { name: "hard-dir", script: "ln dir h; echo status $?", stderr: "exact" },
   { name: "hard-missing", script: "ln nope h; echo status $?", stderr: "exact" },

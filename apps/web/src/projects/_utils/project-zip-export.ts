@@ -37,13 +37,17 @@ export interface ProjectZip {
 /** Whether a Project path stays out of a download; only folder names count, not file names. */
 export function isExcludedFromDownload(path: string, options: Pick<ProjectZipOptions, "excludeBuildOutputs">): boolean {
   const directories = path.split("/").slice(0, -1);
-  return directories.some((segment) =>
-    ALWAYS_EXCLUDED_DIRECTORIES.includes(segment)
-    || (options.excludeBuildOutputs && BUILD_OUTPUT_DIRECTORIES.includes(segment))
+  return directories.some(
+    (segment) =>
+      ALWAYS_EXCLUDED_DIRECTORIES.includes(segment) ||
+      (options.excludeBuildOutputs && BUILD_OUTPUT_DIRECTORIES.includes(segment))
   );
 }
 
-export async function createProjectZip(files: readonly Pick<RuntimeBundleFile, "path" | "bytes">[], options: ProjectZipOptions): Promise<ProjectZip> {
+export async function createProjectZip(
+  files: readonly Pick<RuntimeBundleFile, "path" | "bytes">[],
+  options: ProjectZipOptions
+): Promise<ProjectZip> {
   const included = files.filter((file) => !isExcludedFromDownload(file.path, options));
   const root = safeRootFolder(options.rootFolder);
   const bytes = await writeZipArchive(
@@ -60,6 +64,9 @@ export function projectZipFileName(rootFolder: string, source: "draft" | "saved"
 }
 
 function safeRootFolder(value: string): string {
-  const cleaned = value.trim().replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/gu, "-").replace(/^\.+/u, "");
+  const cleaned = value
+    .trim()
+    .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/gu, "-")
+    .replace(/^\.+/u, "");
   return cleaned || "project";
 }

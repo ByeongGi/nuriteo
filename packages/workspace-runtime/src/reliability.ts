@@ -1,14 +1,6 @@
 import { createMemoryOpfs } from "../../browser-host/src/storage/opfs.ts";
-import {
-  createQuotaManagedOpfs,
-  QuotaManagedOpfs,
-  StorageQuotaError
-} from "../../browser-host/src/storage/quota.ts";
-import {
-  createStorageLease,
-  StorageLease,
-  StorageLeaseError
-} from "../../browser-host/src/storage/lease.ts";
+import { createQuotaManagedOpfs, QuotaManagedOpfs, StorageQuotaError } from "../../browser-host/src/storage/quota.ts";
+import { createStorageLease, StorageLease, StorageLeaseError } from "../../browser-host/src/storage/lease.ts";
 import type { StorageLeaseHandle, StorageQuotaUsage } from "../../browser-host/src/storage/types.ts";
 import {
   createRuntimeRecoveryActionExecutor,
@@ -134,10 +126,13 @@ export function createPreviewReliabilitySession(
   }
 
   function guardMemoryGrowth(bytes: number): void {
-    assertAbuseAllowed({
-      kind: "memory-growth",
-      memoryGrowthBytes: (lastQuotaUsage?.usedBytes || storage.usage().usedBytes) + bytes
-    }, abusePolicy);
+    assertAbuseAllowed(
+      {
+        kind: "memory-growth",
+        memoryGrowthBytes: (lastQuotaUsage?.usedBytes || storage.usage().usedBytes) + bytes
+      },
+      abusePolicy
+    );
   }
 
   function guardLoopIterations(iterations: number): void {

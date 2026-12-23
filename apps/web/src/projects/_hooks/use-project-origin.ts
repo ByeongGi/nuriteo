@@ -24,9 +24,8 @@ export function useProjectOrigin(owner: ProjectOwner, projectId: string): Projec
       .then(async (result) => {
         const origin = result.data.origin;
         if (origin === null) return;
-        const workspaces = origin.sourceProject === null
-          ? []
-          : (await getCurrentWorkspaces(client, options)).data.workspaces;
+        const workspaces =
+          origin.sourceProject === null ? [] : (await getCurrentWorkspaces(client, options)).data.workspaces;
         if (!controller.signal.aborted) setSummary(projectOriginSummary(origin, workspaces, t));
       })
       .catch(() => undefined);

@@ -7,12 +7,7 @@ export class OneTimeUrl {
     this.#value = value;
   }
 
-  static parse(
-    value: unknown,
-    expectedPath: string,
-    status: number,
-    requestId: string | undefined
-  ): OneTimeUrl {
+  static parse(value: unknown, expectedPath: string, status: number, requestId: string | undefined): OneTimeUrl {
     if (typeof value !== "string" || value.length > 2_048) {
       throw new ApiInvalidResponseError(status, requestId);
     }
@@ -56,13 +51,12 @@ export class OneTimeUrl {
 }
 
 export function isTokenForPath(value: string, path: string): boolean {
-  const prefix = path === "/activate"
-    ? "nrt_inv_"
-    : path === "/organization-invitations/accept"
-      ? "nrt_org_inv_"
-      : undefined;
-  return prefix !== undefined &&
+  const prefix =
+    path === "/activate" ? "nrt_inv_" : path === "/organization-invitations/accept" ? "nrt_org_inv_" : undefined;
+  return (
+    prefix !== undefined &&
     value.length === prefix.length + 43 &&
     value.startsWith(prefix) &&
-    /^[A-Za-z0-9_-]+$/u.test(value.slice(prefix.length));
+    /^[A-Za-z0-9_-]+$/u.test(value.slice(prefix.length))
+  );
 }

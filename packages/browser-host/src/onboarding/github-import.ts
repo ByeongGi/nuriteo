@@ -25,12 +25,14 @@ export async function importPublicGitHubRepo(
     return {
       files: [],
       rootPrefix: "",
-      diagnostics: [{
-        code: "ERR_IMPORT_NETWORK",
-        level: "error",
-        message: error instanceof Error ? error.message : "Invalid GitHub URL.",
-        recoveryHint: "Use a public GitHub repository URL such as https://github.com/owner/repo."
-      }]
+      diagnostics: [
+        {
+          code: "ERR_IMPORT_NETWORK",
+          level: "error",
+          message: error instanceof Error ? error.message : "Invalid GitHub URL.",
+          recoveryHint: "Use a public GitHub repository URL such as https://github.com/owner/repo."
+        }
+      ]
     };
   }
 
@@ -39,12 +41,14 @@ export async function importPublicGitHubRepo(
     return {
       files: [],
       rootPrefix: "",
-      diagnostics: [{
-        code: "ERR_IMPORT_NETWORK",
-        level: "error",
-        message: "fetch is unavailable in this environment.",
-        recoveryHint: "Import from zip or template instead."
-      }]
+      diagnostics: [
+        {
+          code: "ERR_IMPORT_NETWORK",
+          level: "error",
+          message: "fetch is unavailable in this environment.",
+          recoveryHint: "Import from zip or template instead."
+        }
+      ]
     };
   }
 
@@ -58,23 +62,27 @@ export async function importPublicGitHubRepo(
       return {
         files: [],
         rootPrefix: "",
-        diagnostics: [{
-          code: "ERR_IMPORT_NETWORK",
-          level: "error",
-          message: `GitHub archive download failed with HTTP ${response.status}.`,
-          recoveryHint: "Confirm the repository is public and the branch/tag exists."
-        }]
+        diagnostics: [
+          {
+            code: "ERR_IMPORT_NETWORK",
+            level: "error",
+            message: `GitHub archive download failed with HTTP ${response.status}.`,
+            recoveryHint: "Confirm the repository is public and the branch/tag exists."
+          }
+        ]
       };
     }
     const bytes = new Uint8Array(await response.arrayBuffer());
     return importProjectZip(bytes, options.maxBytes !== undefined ? { maxBytes: options.maxBytes } : {});
   } catch (error) {
-    const diagnostics: OnboardingDiagnostic[] = [{
-      code: "ERR_IMPORT_NETWORK",
-      level: "error",
-      message: error instanceof Error ? error.message : "GitHub archive download failed.",
-      recoveryHint: "Check network access or import a zip instead."
-    }];
+    const diagnostics: OnboardingDiagnostic[] = [
+      {
+        code: "ERR_IMPORT_NETWORK",
+        level: "error",
+        message: error instanceof Error ? error.message : "GitHub archive download failed.",
+        recoveryHint: "Check network access or import a zip instead."
+      }
+    ];
     return { files: [], rootPrefix: "", diagnostics };
   }
 }
@@ -85,9 +93,7 @@ export function parseGitHubRepoUrl(input: string, defaultRef = "main"): GitHubRe
   let repo = "";
   let ref = defaultRef;
 
-  const https = trimmed.match(
-    /^https?:\/\/github\.com\/([^/]+)\/([^/#?]+)(?:\/(?:tree|blob)\/([^/#?]+))?/i
-  );
+  const https = trimmed.match(/^https?:\/\/github\.com\/([^/]+)\/([^/#?]+)(?:\/(?:tree|blob)\/([^/#?]+))?/i);
   const ssh = trimmed.match(/^git@github\.com:([^/]+)\/([^/#?]+)$/i);
   const shorthand = trimmed.match(/^([^/]+)\/([^/#?]+)$/);
 

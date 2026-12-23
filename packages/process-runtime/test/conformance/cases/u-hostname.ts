@@ -11,5 +11,6 @@ export const CASES: readonly Case[] = [
 ];
 
 export const DEVIATIONS: Deviations = {
-  "bad-option": "the reference hostname (net-tools) prints its whole usage on stdout and exits 255; ours reports a usage error on stderr and exits 1, as the coreutils do"
+  "bad-option":
+    "the reference hostname (net-tools) prints its whole usage on stdout and exits 255; ours reports a usage error on stderr and exits 1, as the coreutils do"
 };

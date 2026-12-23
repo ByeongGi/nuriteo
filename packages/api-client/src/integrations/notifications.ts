@@ -1,10 +1,6 @@
 import { mutationOptions } from "../browser-mutation.ts";
 import type { BrowserMutationOptions } from "../browser-mutation.ts";
-import {
-  type ApiResult,
-  type DomainRequestOptions,
-  validatedResult
-} from "../domain.ts";
+import { type ApiResult, type DomainRequestOptions, validatedResult } from "../domain.ts";
 import type { ApiClient } from "../types.ts";
 import {
   readBoolean,
@@ -89,10 +85,7 @@ export async function listNotifications(
 ): Promise<ApiResult<NotificationInbox>> {
   const parameters = pageParameters(input.cursor, input.limit);
   if (input.archived === true) parameters.set("archived", "true");
-  return validatedResult(
-    await client.get<unknown>(`/notifications${query(parameters)}`, options),
-    parseInbox
-  );
+  return validatedResult(await client.get<unknown>(`/notifications${query(parameters)}`, options), parseInbox);
 }
 
 export async function updateNotificationStatus(
@@ -205,8 +198,16 @@ function parseInbox(value: unknown): NotificationInbox {
 
 function parseInboxItem(value: unknown): NotificationInboxItem {
   const record = readExactRecord(value, [
-    "actionState", "classification", "eventCode", "id", "occurredAt", "occurrenceCount",
-    "status", "summary", "title", "version"
+    "actionState",
+    "classification",
+    "eventCode",
+    "id",
+    "occurredAt",
+    "occurrenceCount",
+    "status",
+    "summary",
+    "title",
+    "version"
   ]);
   return {
     id: readUuidV7(record, "id"),
@@ -224,7 +225,12 @@ function parseInboxItem(value: unknown): NotificationInboxItem {
 
 function parsePreferences(value: unknown): NotificationPreferences {
   const record = readExactRecord(value, [
-    "accountAccess", "collaboration", "criticalSecurity", "operations", "smtpConfigured", "version"
+    "accountAccess",
+    "collaboration",
+    "criticalSecurity",
+    "operations",
+    "smtpConfigured",
+    "version"
   ]);
   if (record.criticalSecurity !== true) throw new TypeError("critical security preference cannot be disabled");
   return {
@@ -248,8 +254,19 @@ function parseDeliveryCollection(value: unknown): EmailDeliveryCollection {
 
 function parseDelivery(value: unknown): EmailDelivery {
   const record = readExactRecord(value, [
-    "attemptCount", "availableAt", "classification", "errorClass", "id", "recipientEmail",
-    "resourceId", "resourceType", "smtpCode", "state", "templateId", "updatedAt", "version"
+    "attemptCount",
+    "availableAt",
+    "classification",
+    "errorClass",
+    "id",
+    "recipientEmail",
+    "resourceId",
+    "resourceType",
+    "smtpCode",
+    "state",
+    "templateId",
+    "updatedAt",
+    "version"
   ]);
   return {
     id: readUuidV7(record, "id"),

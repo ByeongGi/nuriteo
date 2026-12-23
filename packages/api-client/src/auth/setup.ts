@@ -1,8 +1,4 @@
-import {
-  type ApiResult,
-  type DomainRequestOptions,
-  validatedResult
-} from "../domain.ts";
+import { type ApiResult, type DomainRequestOptions, validatedResult } from "../domain.ts";
 import type { ApiClient } from "../types.ts";
 import { readBoolean, readExactRecord } from "../validation.ts";
 

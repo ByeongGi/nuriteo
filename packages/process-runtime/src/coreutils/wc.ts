@@ -98,7 +98,8 @@ export default utility({
     const named = run.operands.length > 0;
     const operands = named ? run.operands : ["-"];
     const columns = width(run, operands, selected);
-    const line = (counts: Counts, name: string | undefined) => `${selected.map((counter) => String(counts[counter]).padStart(columns)).join(" ")}${name === undefined ? "" : ` ${name}`}\n`;
+    const line = (counts: Counts, name: string | undefined) =>
+      `${selected.map((counter) => String(counts[counter]).padStart(columns)).join(" ")}${name === undefined ? "" : ` ${name}`}\n`;
     const total: Counts = { l: 0, w: 0, m: 0, c: 0, L: 0 };
     for (const operand of operands) {
       let fd: number;
@@ -117,7 +118,8 @@ export default utility({
         closeInput(run.sys, fd);
       }
       const counts = tally.counts();
-      for (const counter of COUNTERS) total[counter] = counter === "L" ? Math.max(total.L, counts.L) : total[counter] + counts[counter];
+      for (const counter of COUNTERS)
+        total[counter] = counter === "L" ? Math.max(total.L, counts.L) : total[counter] + counts[counter];
       run.out.text(line(counts, named ? operand : undefined));
     }
     if (operands.length > 1) run.out.text(line(total, "total"));

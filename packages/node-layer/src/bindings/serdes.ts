@@ -145,7 +145,9 @@ const isErrorBrand = (Error as { isError?: (value: unknown) => boolean }).isErro
 /** Objects V8 has a dedicated type for but no way to clone. */
 const isUncloneable = (value: object): boolean => {
   const tag = builtinTag(value);
-  return /^(?:Arguments|Promise|WeakMap|WeakSet|WeakRef|FinalizationRegistry|Generator|AsyncGenerator|Module)$|Iterator|^Intl\./.test(tag);
+  return /^(?:Arguments|Promise|WeakMap|WeakSet|WeakRef|FinalizationRegistry|Generator|AsyncGenerator|Module)$|Iterator|^Intl\./.test(
+    tag
+  );
 };
 
 type Kind =
@@ -190,7 +192,8 @@ function kindOf(value: object): Kind {
   return KINDS.find(([, accepts]) => accepts(value))?.[0] ?? "object";
 }
 
-const isSmi = (value: number): boolean => Number.isInteger(value) && value >= -0x8000_0000 && value <= 0x7fff_ffff && !Object.is(value, -0);
+const isSmi = (value: number): boolean =>
+  Number.isInteger(value) && value >= -0x8000_0000 && value <= 0x7fff_ffff && !Object.is(value, -0);
 
 const ARRAY_INDEX = /^(?:0|[1-9]\d*)$/;
 const arrayIndex = (key: string): number | undefined => {
@@ -294,7 +297,10 @@ function writeBigIntBody(w: Writer, value: bigint): void {
   for (let rest = negative ? -value : value; rest > 0n; rest >>= 8n) bytes.push(Number(rest & 0xffn));
   const byteLength = Math.ceil(bytes.length / 8) * 8;
   writeVarint(w, byteLength * 2 + (negative ? 1 : 0));
-  writeBytes(w, Uint8Array.from({ length: byteLength }, (_unused, i) => bytes[i] ?? 0));
+  writeBytes(
+    w,
+    Uint8Array.from({ length: byteLength }, (_unused, i) => bytes[i] ?? 0)
+  );
 }
 
 type SerializerState = {
@@ -393,7 +399,13 @@ function packedElements(array: readonly unknown[]): "doubles" | "elements" | und
   let smis = true;
   for (let i = 0; i < array.length; i++) {
     const descriptor = Object.getOwnPropertyDescriptor(array, i);
-    if (descriptor === undefined || !("value" in descriptor) || descriptor.writable !== true || descriptor.enumerable !== true || descriptor.configurable !== true)
+    if (
+      descriptor === undefined ||
+      !("value" in descriptor) ||
+      descriptor.writable !== true ||
+      descriptor.enumerable !== true ||
+      descriptor.configurable !== true
+    )
       return undefined;
     const value: unknown = descriptor.value;
     if (typeof value !== "number") numbers = false;
@@ -422,7 +434,11 @@ function writeArray(s: SerializerState, array: unknown[]): void {
       writeDouble(w, array[i] as number);
     } else writeValue(s, array[i]);
   }
-  const written = writeProperties(s, array, Object.keys(array).filter((key) => arrayIndex(key) === undefined));
+  const written = writeProperties(
+    s,
+    array,
+    Object.keys(array).filter((key) => arrayIndex(key) === undefined)
+  );
   writeByte(w, TAG.endDenseArray);
   writeVarint(w, written);
   writeVarint(w, length);
@@ -474,7 +490,11 @@ function writeView(s: SerializerState, view: ArrayBufferView): void {
   writeByte(w, VIEW_TAGS.get(name) ?? TAG.padding);
   writeVarint(w, view.byteOffset);
   writeVarint(w, tracking ? 0 : view.byteLength);
-  writeVarint(w, (tracking ? VIEW_FLAG.lengthTracking : 0) | (resizable && buffer instanceof ArrayBuffer ? VIEW_FLAG.backedByResizable : 0));
+  writeVarint(
+    w,
+    (tracking ? VIEW_FLAG.lengthTracking : 0) |
+      (resizable && buffer instanceof ArrayBuffer ? VIEW_FLAG.backedByResizable : 0)
+  );
 }
 
 function writeError(s: SerializerState, error: Error): void {
@@ -526,17 +546,29 @@ const WRITERS: { readonly [K in Kind]: (s: SerializerState, value: object) => vo
   regExp: (s, value) => {
     writeByte(s.writer, TAG.regExp);
     writeString(s.writer, Reflect.apply(intrinsic.regExpSource, value, []) as string);
-    writeVarint(s.writer, REGEXP_FLAGS.reduce((bits, [, bit, get]) => (Reflect.apply(get, value, []) === true ? bits | bit : bits), 0));
+    writeVarint(
+      s.writer,
+      REGEXP_FLAGS.reduce((bits, [, bit, get]) => (Reflect.apply(get, value, []) === true ? bits | bit : bits), 0)
+    );
   },
   map: (s, value) =>
-    writeCollection(s, TAG.beginMap, TAG.endMap, [...(Reflect.apply(intrinsic.mapEntries, value, []) as Iterable<[unknown, unknown]>)].flat(1)),
-  set: (s, value) => writeCollection(s, TAG.beginSet, TAG.endSet, [...(Reflect.apply(intrinsic.setValues, value, []) as Iterable<unknown>)]),
+    writeCollection(
+      s,
+      TAG.beginMap,
+      TAG.endMap,
+      [...(Reflect.apply(intrinsic.mapEntries, value, []) as Iterable<[unknown, unknown]>)].flat(1)
+    ),
+  set: (s, value) =>
+    writeCollection(s, TAG.beginSet, TAG.endSet, [
+      ...(Reflect.apply(intrinsic.setValues, value, []) as Iterable<unknown>)
+    ]),
   error: (s, value) => writeError(s, value as Error),
   numberObject: (s, value) => {
     writeByte(s.writer, TAG.numberObject);
     writeDouble(s.writer, Reflect.apply(intrinsic.numberValue, value, []) as number);
   },
-  booleanObject: (s, value) => writeByte(s.writer, Reflect.apply(intrinsic.booleanValue, value, []) === true ? TAG.trueObject : TAG.falseObject),
+  booleanObject: (s, value) =>
+    writeByte(s.writer, Reflect.apply(intrinsic.booleanValue, value, []) === true ? TAG.trueObject : TAG.falseObject),
   stringObject: (s, value) => {
     writeByte(s.writer, TAG.stringObject);
     writeString(s.writer, Reflect.apply(intrinsic.stringValue, value, []) as string);
@@ -621,7 +653,8 @@ function remember<T extends object>(r: ReaderState, object: T): T {
 
 const fromCodes = (codes: ArrayLike<number>): string => {
   let text = "";
-  for (let at = 0; at < codes.length; at += 0x2000) text += String.fromCharCode(...Array.prototype.slice.call(codes, at, at + 0x2000));
+  for (let at = 0; at < codes.length; at += 0x2000)
+    text += String.fromCharCode(...Array.prototype.slice.call(codes, at, at + 0x2000));
   return text;
 };
 
@@ -702,11 +735,15 @@ function readView(r: ReaderState, buffer: ArrayBuffer | SharedArrayBuffer): Arra
   const byteOffset = readVarint(r);
   const byteLength = readVarint(r);
   const flags = r.version >= 14 ? readVarint(r) : 0;
-  const ctor = name === undefined ? undefined : (Reflect.get(globalThis, name) as (ViewConstructor & { BYTES_PER_ELEMENT?: number }) | undefined);
+  const ctor =
+    name === undefined
+      ? undefined
+      : (Reflect.get(globalThis, name) as (ViewConstructor & { BYTES_PER_ELEMENT?: number }) | undefined);
   if (ctor === undefined || byteOffset + byteLength > buffer.byteLength) throw new Malformed();
   const size = ctor.BYTES_PER_ELEMENT ?? 1;
   if (byteOffset % size !== 0 || byteLength % size !== 0) throw new Malformed();
-  const view = flags & VIEW_FLAG.lengthTracking ? new ctor(buffer, byteOffset) : new ctor(buffer, byteOffset, byteLength / size);
+  const view =
+    flags & VIEW_FLAG.lengthTracking ? new ctor(buffer, byteOffset) : new ctor(buffer, byteOffset, byteLength / size);
   return remember(r, view);
 }
 
@@ -735,7 +772,8 @@ function readHostObject(r: ReaderState): object {
   const hook = Reflect.get(r.self, "_readHostObject") as unknown;
   if (typeof hook !== "function") throw new Malformed();
   const object: unknown = Reflect.apply(hook, r.self, []);
-  if ((typeof object !== "object" && typeof object !== "function") || object === null) throw new TypeError("readHostObject must return an object");
+  if ((typeof object !== "object" && typeof object !== "function") || object === null)
+    throw new TypeError("readHostObject must return an object");
   r.objects.set(id, object);
   return object;
 }
@@ -752,27 +790,39 @@ const READERS: ReadonlyMap<number, (r: ReaderState) => unknown> = new Map<number
   [TAG.null, () => null],
   [TAG.true, () => true],
   [TAG.false, () => false],
-  [TAG.int32, (r) => {
-    const zigzag = readVarint(r);
-    return (zigzag >>> 1) ^ -(zigzag & 1);
-  }],
+  [
+    TAG.int32,
+    (r) => {
+      const zigzag = readVarint(r);
+      return (zigzag >>> 1) ^ -(zigzag & 1);
+    }
+  ],
   [TAG.uint32, readVarint],
   [TAG.double, readDouble],
   [TAG.bigint, readBigIntBody],
-  [TAG.verifyObjectCount, (r) => {
-    readVarint(r);
-    return readValue(r);
-  }],
-  [TAG.objectReference, (r) => {
-    const object = r.objects.get(readVarint(r));
-    if (object === undefined) throw new Malformed();
-    return object;
-  }],
-  [TAG.beginObject, (r) => {
-    const object = remember(r, {});
-    readProperties(r, object, TAG.endObject);
-    return object;
-  }],
+  [
+    TAG.verifyObjectCount,
+    (r) => {
+      readVarint(r);
+      return readValue(r);
+    }
+  ],
+  [
+    TAG.objectReference,
+    (r) => {
+      const object = r.objects.get(readVarint(r));
+      if (object === undefined) throw new Malformed();
+      return object;
+    }
+  ],
+  [
+    TAG.beginObject,
+    (r) => {
+      const object = remember(r, {});
+      readProperties(r, object, TAG.endObject);
+      return object;
+    }
+  ],
   [TAG.beginDenseArray, (r) => readArray(r, true)],
   [TAG.beginSparseArray, (r) => readArray(r, false)],
   [TAG.date, (r) => remember(r, new Date(readDouble(r)))],
@@ -781,47 +831,64 @@ const READERS: ReadonlyMap<number, (r: ReaderState) => unknown> = new Map<number
   [TAG.numberObject, (r) => remember(r, Object(readDouble(r)) as object)],
   [TAG.bigintObject, (r) => remember(r, Object(readBigIntBody(r)) as object)],
   [TAG.stringObject, (r) => remember(r, Object(readString(r)) as object)],
-  [TAG.regExp, (r) => {
-    const source = readString(r);
-    const bits = readVarint(r);
-    const flags = REGEXP_FLAGS.filter(([, bit]) => bits & bit).map(([flag]) => flag).join("");
-    try {
-      return remember(r, new RegExp(source, flags));
-    } catch {
-      throw new Malformed();
-    }
-  }],
-  [TAG.beginMap, (r) => {
-    const map = remember(r, new Map<unknown, unknown>());
-    let key: { value: unknown } | undefined;
-    readCollection(r, TAG.endMap, (value) => {
-      if (key === undefined) key = { value };
-      else {
-        Reflect.apply(intrinsic.mapSet, map, [key.value, value]);
-        key = undefined;
+  [
+    TAG.regExp,
+    (r) => {
+      const source = readString(r);
+      const bits = readVarint(r);
+      const flags = REGEXP_FLAGS.filter(([, bit]) => bits & bit)
+        .map(([flag]) => flag)
+        .join("");
+      try {
+        return remember(r, new RegExp(source, flags));
+      } catch {
+        throw new Malformed();
       }
-    });
-    return map;
-  }],
-  [TAG.beginSet, (r) => {
-    const set = remember(r, new Set<unknown>());
-    readCollection(r, TAG.endSet, (value) => Reflect.apply(intrinsic.setAdd, set, [value]));
-    return set;
-  }],
-  [TAG.arrayBuffer, (r) => {
-    const bytes = readBytes(r, readVarint(r));
-    const buffer = new ArrayBuffer(bytes.length);
-    new Uint8Array(buffer).set(bytes);
-    return remember(r, buffer);
-  }],
-  [TAG.resizableArrayBuffer, (r) => {
-    const byteLength = readVarint(r);
-    const maxByteLength = readVarint(r);
-    if (byteLength > maxByteLength) throw new Malformed();
-    const buffer = new ArrayBuffer(byteLength, { maxByteLength });
-    new Uint8Array(buffer).set(readBytes(r, byteLength));
-    return remember(r, buffer);
-  }],
+    }
+  ],
+  [
+    TAG.beginMap,
+    (r) => {
+      const map = remember(r, new Map<unknown, unknown>());
+      let key: { value: unknown } | undefined;
+      readCollection(r, TAG.endMap, (value) => {
+        if (key === undefined) key = { value };
+        else {
+          Reflect.apply(intrinsic.mapSet, map, [key.value, value]);
+          key = undefined;
+        }
+      });
+      return map;
+    }
+  ],
+  [
+    TAG.beginSet,
+    (r) => {
+      const set = remember(r, new Set<unknown>());
+      readCollection(r, TAG.endSet, (value) => Reflect.apply(intrinsic.setAdd, set, [value]));
+      return set;
+    }
+  ],
+  [
+    TAG.arrayBuffer,
+    (r) => {
+      const bytes = readBytes(r, readVarint(r));
+      const buffer = new ArrayBuffer(bytes.length);
+      new Uint8Array(buffer).set(bytes);
+      return remember(r, buffer);
+    }
+  ],
+  [
+    TAG.resizableArrayBuffer,
+    (r) => {
+      const byteLength = readVarint(r);
+      const maxByteLength = readVarint(r);
+      if (byteLength > maxByteLength) throw new Malformed();
+      const buffer = new ArrayBuffer(byteLength, { maxByteLength });
+      new Uint8Array(buffer).set(readBytes(r, byteLength));
+      return remember(r, buffer);
+    }
+  ],
   // A SharedArrayBuffer id (`u`) needs a delegate Node's deserializer lacks, so it is malformed here too.
   [TAG.arrayBufferTransfer, readTransferred],
   [TAG.hostObject, readHostObject],
@@ -854,7 +921,13 @@ const isSharedArrayBuffer = branded(intrinsic.sharedArrayBufferByteLength);
 
 export function serdesBinding(requireBuiltin: (id: string) => unknown): BindingObject {
   class Serializer {
-    readonly #s: SerializerState = { self: this, writer: newWriter(), ids: new Map(), transfers: new Map(), hostViews: false };
+    readonly #s: SerializerState = {
+      self: this,
+      writer: newWriter(),
+      ids: new Map(),
+      transfers: new Map(),
+      hostViews: false
+    };
 
     writeHeader(): void {
       writeByte(this.#s.writer, TAG.version);
@@ -893,7 +966,8 @@ export function serdesBinding(requireBuiltin: (id: string) => unknown): BindingO
     }
 
     writeRawBytes(source: unknown): void {
-      if (!ArrayBuffer.isView(source)) throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", "source must be a TypedArray or a DataView");
+      if (!ArrayBuffer.isView(source))
+        throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", "source must be a TypedArray or a DataView");
       writeBytes(this.#s.writer, new Uint8Array(source.buffer, source.byteOffset, source.byteLength));
     }
 
@@ -907,7 +981,8 @@ export function serdesBinding(requireBuiltin: (id: string) => unknown): BindingO
     readonly #r: ReaderState;
 
     constructor(buffer: unknown) {
-      if (!ArrayBuffer.isView(buffer)) throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", "buffer must be a TypedArray or a DataView");
+      if (!ArrayBuffer.isView(buffer))
+        throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", "buffer must be a TypedArray or a DataView");
       this.buffer = buffer;
       this.#r = {
         self: this,
@@ -940,7 +1015,11 @@ export function serdesBinding(requireBuiltin: (id: string) => unknown): BindingO
 
     transferArrayBuffer(id: unknown, arrayBuffer: unknown): void {
       const transferId = Number(id) >>> 0;
-      if (typeof arrayBuffer !== "object" || arrayBuffer === null || !(isArrayBuffer(arrayBuffer) || isSharedArrayBuffer(arrayBuffer)))
+      if (
+        typeof arrayBuffer !== "object" ||
+        arrayBuffer === null ||
+        !(isArrayBuffer(arrayBuffer) || isSharedArrayBuffer(arrayBuffer))
+      )
         throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", "arrayBuffer must be an ArrayBuffer or SharedArrayBuffer");
       this.#r.transfers.set(transferId, arrayBuffer as ArrayBuffer | SharedArrayBuffer);
     }
@@ -994,7 +1073,9 @@ const IPC_VIEW_NAME = new Map(IPC_VIEW_TYPES.map(([name, index]) => [index, name
 
 type SerdesClasses = {
   readonly Serializer: new () => Record<string, (...args: unknown[]) => unknown>;
-  readonly Deserializer: new (buffer: ArrayBufferView) => Record<string, (...args: unknown[]) => unknown> & { buffer: ArrayBufferView };
+  readonly Deserializer: new (
+    buffer: ArrayBufferView
+  ) => Record<string, (...args: unknown[]) => unknown> & { buffer: ArrayBufferView };
 };
 
 /**
@@ -1046,7 +1127,8 @@ export function ipcSerdesBinding(serdes: BindingObject, requireBuiltin: (id: str
         const tag = deserializer["readUint32"]!() as number;
         if (tag === IPC_NOT_VIEW_TAG) {
           const value = deserializer["readValue"]!();
-          if ((typeof value !== "object" && typeof value !== "function") || value === null) throw invalidState("Host object must be an object");
+          if ((typeof value !== "object" && typeof value !== "function") || value === null)
+            throw invalidState("Host object must be an object");
           return value;
         }
         if (tag !== IPC_VIEW_TAG) throw invalidState("Invalid host object tag");
@@ -1056,12 +1138,20 @@ export function ipcSerdesBinding(serdes: BindingObject, requireBuiltin: (id: str
         const name = IPC_VIEW_NAME.get(index);
         const Ctor =
           index === IPC_BUFFER_INDEX
-            ? (requireBuiltin("internal/buffer") as { FastBuffer: new (buffer: ArrayBufferLike, offset: number, length: number) => ArrayBufferView }).FastBuffer
+            ? (
+                requireBuiltin("internal/buffer") as {
+                  FastBuffer: new (buffer: ArrayBufferLike, offset: number, length: number) => ArrayBufferView;
+                }
+              ).FastBuffer
             : index === 9
               ? DataView
               : name === undefined
                 ? undefined
-                : (Reflect.get(globalThis, name) as (new (buffer: ArrayBufferLike, offset: number, length: number) => ArrayBufferView) & { BYTES_PER_ELEMENT: number } | undefined);
+                : (Reflect.get(globalThis, name) as
+                    | ((new (buffer: ArrayBufferLike, offset: number, length: number) => ArrayBufferView) & {
+                        BYTES_PER_ELEMENT: number;
+                      })
+                    | undefined);
         if (Ctor === undefined) throw invalidState("Invalid host object type index");
         const perElement = (Ctor as { BYTES_PER_ELEMENT?: number }).BYTES_PER_ELEMENT ?? 1;
         // The payload's own bytes when aligned for the type, else an aligned copy in a fresh ArrayBuffer.

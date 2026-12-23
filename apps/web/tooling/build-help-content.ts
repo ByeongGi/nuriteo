@@ -4,7 +4,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { collectHelpPages, GENERATED_HELP_CONTENT_PATH, renderHelpContentModule } from "../src/help/help-content-build.ts";
+import {
+  collectHelpPages,
+  GENERATED_HELP_CONTENT_PATH,
+  renderHelpContentModule
+} from "../src/help/help-content-build.ts";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const docsRoot = path.resolve(webRoot, "../../docs/user");

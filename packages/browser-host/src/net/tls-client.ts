@@ -26,7 +26,10 @@ export class TlsHandshakeFailed extends Error {
 }
 
 /** A connector over one instance of node-native.wasm; `random` fills bytes from a CSPRNG. */
-export function tlsClients(module: WebAssembly.Module, random: (into: Uint8Array<ArrayBuffer>) => void = (into) => crypto.getRandomValues(into)): TlsConnect {
+export function tlsClients(
+  module: WebAssembly.Module,
+  random: (into: Uint8Array<ArrayBuffer>) => void = (into) => crypto.getRandomValues(into)
+): TlsConnect {
   const handshakes = new Map<number, () => void>();
   const native = new Native(
     module,
@@ -48,13 +51,15 @@ export function tlsClients(module: WebAssembly.Module, random: (into: Uint8Array
     (into) => {
       // Chunks of at most 64 KiB (getRandomValues' limit), into a buffer of our own.
       const bytes = new Uint8Array(into.byteLength);
-      for (let at = 0; at < bytes.byteLength; at += 65536) random(bytes.subarray(at, Math.min(at + 65536, bytes.byteLength)));
+      for (let at = 0; at < bytes.byteLength; at += 65536)
+        random(bytes.subarray(at, Math.min(at + 65536, bytes.byteLength)));
       into.set(bytes);
     }
   );
   const openssl = new OpenSSL(native);
   const context = openssl.call("oc_sc_new", 0);
-  if (openssl.scoped((a) => openssl.call("oc_sc_init", context, a.string("TLS_client_method"), 0, 0)) === 0) openssl.fail();
+  if (openssl.scoped((a) => openssl.call("oc_sc_init", context, a.string("TLS_client_method"), 0, 0)) === 0)
+    openssl.fail();
   let nextId = 1;
 
   return async (connection, servername) => {

@@ -6,7 +6,10 @@ import type { Runtime } from "../runtime.ts";
 import { resourceFor } from "./async-wrap.ts";
 
 /** What a port needs of its thread's runtime; it exists before the runtime does. */
-export type PortContext = Pick<Runtime, "host" | "loop" | "perIsolateSymbols" | "perContextExports" | "privateSymbols"> & {
+export type PortContext = Pick<
+  Runtime,
+  "host" | "loop" | "perIsolateSymbols" | "perContextExports" | "privateSymbols"
+> & {
   /** The codec for inbox messages, once Node's v8 module can be loaded; undefined before. */
   readonly codec: () => MessageCodec | undefined;
 };
@@ -22,14 +25,23 @@ type Control =
   | { readonly [CONTROL]: "close" }
   | { readonly [CONTROL]: "fin"; readonly code?: number }
   | { readonly [CONTROL]: "bell" }
-  | { readonly [CONTROL]: "msg"; readonly seq: number; readonly data: unknown; readonly boxes: readonly (PortBoxBuffers | null)[] };
+  | {
+      readonly [CONTROL]: "msg";
+      readonly seq: number;
+      readonly data: unknown;
+      readonly boxes: readonly (PortBoxBuffers | null)[];
+    };
 
 function control(data: unknown): Control | undefined {
   return typeof data === "object" && data !== null && Object.hasOwn(data, CONTROL) ? (data as Control) : undefined;
 }
 
 /** `close` is the entangled end's close, queued behind the messages it sent first. */
-type Message = { readonly data: unknown; readonly ports: readonly object[]; readonly type: "message" | "messageerror" | "close" };
+type Message = {
+  readonly data: unknown;
+  readonly ports: readonly object[];
+  readonly type: "message" | "messageerror" | "close";
+};
 
 /**
  * One end as Node sees it. `queue` is Node's incoming queue: messages the engine delivered that
@@ -54,9 +66,11 @@ type PortState = {
 const PLAIN_SCAN_LIMIT = 10_000;
 
 /** An ArrayBuffer a transfer can detach: a copy in the inbox stands for it (see #send). */
-const movableBuffer = (item: object): item is ArrayBuffer => item instanceof ArrayBuffer && !item.detached && !item.resizable;
+const movableBuffer = (item: object): item is ArrayBuffer =>
+  item instanceof ArrayBuffer && !item.detached && !item.resizable;
 
-const nodeError = (Base: ErrorConstructor, code: string, message: string): Error => Object.assign(new Base(message), { code });
+const nodeError = (Base: ErrorConstructor, code: string, message: string): Error =>
+  Object.assign(new Base(message), { code });
 
 /**
  * Node's MessagePort, MessageChannel and BroadcastChannel over the engine's (design 8.7): each
@@ -167,7 +181,12 @@ export class PortHub {
     this.#host.listen(
       endpoint,
       (data, ports) => this.#received(endpoint, state, data, ports),
-      () => this.#enqueue(endpoint, state, { data: new Error("Message could not be deserialized"), ports: [], type: "messageerror" })
+      () =>
+        this.#enqueue(endpoint, state, {
+          data: new Error("Message could not be deserialized"),
+          ports: [],
+          type: "messageerror"
+        })
     );
     this.#rt.loop.ref(endpoint);
     const oninit = this.#rt.perIsolateSymbols["oninit"];
@@ -195,7 +214,9 @@ export class PortHub {
     this.#pull(port, state);
     const message = state.queue.shift();
     if (message?.type === "close") this.close(port, false);
-    return message === undefined || message.type === "close" ? this.#rt.perIsolateSymbols["no_message_symbol"] : message.data;
+    return message === undefined || message.type === "close"
+      ? this.#rt.perIsolateSymbols["no_message_symbol"]
+      : message.data;
   }
 
   stop(port: object): void {
@@ -208,7 +229,8 @@ export class PortHub {
     const state = this.#states.get(port);
     if (state === undefined) return;
     this.#pull(port, state);
-    for (let message = state.queue.shift(); message !== undefined; message = state.queue.shift()) this.#dispatch(port, message);
+    for (let message = state.queue.shift(); message !== undefined; message = state.queue.shift())
+      this.#dispatch(port, message);
   }
 
   close(port: object, notifyPeer: boolean): void {
@@ -216,7 +238,8 @@ export class PortHub {
     if (state === undefined || state.closed) return;
     const peer = this.#localPeer(port);
     const peerState = peer === undefined ? undefined : this.#states.get(peer);
-    if (notifyPeer && peer !== undefined && peerState?.receiving === true) this.#enqueue(peer, peerState, { data: undefined, ports: [], type: "close" });
+    if (notifyPeer && peer !== undefined && peerState?.receiving === true)
+      this.#enqueue(peer, peerState, { data: undefined, ports: [], type: "close" });
     else if (notifyPeer && peer !== undefined) this.close(peer, false);
     else if (notifyPeer && state.kind === "port") this.#host.post(port, { [CONTROL]: "close" }, []);
     // A closing handle keeps the loop alive in libuv, but the close a peer hears arrives as a
@@ -237,7 +260,9 @@ export class PortHub {
 
   /** The ends whose entangled ports went out through `port` and are still open here. */
   peersSentThrough(port: object): object[] {
-    return (this.#sentThrough.get(port) ?? []).map((sent) => this.#peers.get(sent)).filter((peer): peer is object => peer !== undefined && this.#open.has(peer));
+    return (this.#sentThrough.get(port) ?? [])
+      .map((sent) => this.#peers.get(sent))
+      .filter((peer): peer is object => peer !== undefined && this.#open.has(peer));
   }
 
   /** Calls `onFin` with the code once `port` receives its peer thread's last message. */
@@ -259,7 +284,8 @@ export class PortHub {
 
   #state(port: object): PortState {
     const state = this.#states.get(port);
-    if (state === undefined) throw nodeError(TypeError, "ERR_INVALID_THIS", 'Value of "this" must be of type MessagePort');
+    if (state === undefined)
+      throw nodeError(TypeError, "ERR_INVALID_THIS", 'Value of "this" must be of type MessagePort');
     return state;
   }
 
@@ -361,7 +387,11 @@ export class PortHub {
     state.dispatchQueued = true;
     this.#rt.loop.post(() => {
       state.dispatchQueued = false;
-      for (let budget = Math.max(state.queue.length, 1000); budget > 0 && state.receiving && !state.closed; budget -= 1) {
+      for (
+        let budget = Math.max(state.queue.length, 1000);
+        budget > 0 && state.receiving && !state.closed;
+        budget -= 1
+      ) {
         const message = state.queue.shift();
         if (message === undefined) break;
         this.#dispatch(port, message);
@@ -374,24 +404,36 @@ export class PortHub {
     if (message.type === "close") return this.close(port, false);
     const emitMessage = this.#rt.perContextExports["emitMessage"];
     if (typeof emitMessage !== "function") return;
-    this.#rt.loop.callback(resourceFor(port), () => Reflect.apply(emitMessage, port, [message.data, message.ports, message.type]));
+    this.#rt.loop.callback(resourceFor(port), () =>
+      Reflect.apply(emitMessage, port, [message.data, message.ports, message.type])
+    );
   }
 
   #post(port: object, args: readonly unknown[]): boolean | undefined {
     const state = this.#state(port);
-    if (args.length === 0) throw nodeError(TypeError, "ERR_MISSING_ARGS", "Not enough arguments to MessagePort.postMessage");
+    if (args.length === 0)
+      throw nodeError(TypeError, "ERR_MISSING_ARGS", "Not enough arguments to MessagePort.postMessage");
     const transfer = this.#transferList(args[1]);
     if (transfer.includes(port)) throw this.#domException("Transfer list contains source port", "DataCloneError");
     for (const [index, item] of transfer.entries()) {
       if (transfer.indexOf(item) === index) continue;
-      throw this.#domException(`Transfer list contains duplicate ${item instanceof ArrayBuffer ? "ArrayBuffer" : "MessagePort"}`, "DataCloneError");
+      throw this.#domException(
+        `Transfer list contains duplicate ${item instanceof ArrayBuffer ? "ArrayBuffer" : "MessagePort"}`,
+        "DataCloneError"
+      );
     }
     for (const item of transfer) {
-      if (this.#states.get(item)?.closed === true) throw this.#domException("MessagePort in transfer list is already detached", "DataCloneError");
+      if (this.#states.get(item)?.closed === true)
+        throw this.#domException("MessagePort in transfer list is already detached", "DataCloneError");
     }
     const untransferable = this.#rt.privateSymbols["untransferable_object_private_symbol"];
     for (const item of transfer) {
-      if (untransferable !== undefined && typeof item === "object" && item !== null && Reflect.get(item, untransferable) === true) {
+      if (
+        untransferable !== undefined &&
+        typeof item === "object" &&
+        item !== null &&
+        Reflect.get(item, untransferable) === true
+      ) {
         throw this.#domException("An ArrayBuffer is marked as untransferable", "DataCloneError");
       }
     }
@@ -407,7 +449,9 @@ export class PortHub {
         const [data, ...moved] = this.#host.clone([args[0], ...sent], transfer) as [unknown, ...object[]];
         for (const moving of sent) this.#forwardQueued(moving);
         const peerState = this.#states.get(peer);
-        const ports = moved.map((each, index) => this.adopt(each, "port", sent[index] === undefined ? null : this.boxesOf(sent[index])));
+        const ports = moved.map((each, index) =>
+          this.adopt(each, "port", sent[index] === undefined ? null : this.boxesOf(sent[index]))
+        );
         if (peerState !== undefined) this.#enqueue(peer, peerState, { data, ports, type: "message" });
       }
     } catch (error) {
@@ -459,7 +503,14 @@ export class PortHub {
         if (item.buffer instanceof SharedArrayBuffer) return false;
         continue;
       }
-      if (item instanceof WebAssembly.Module || item instanceof WebAssembly.Memory || item instanceof WebAssembly.Instance || item instanceof WebAssembly.Table || item instanceof WebAssembly.Global) return false;
+      if (
+        item instanceof WebAssembly.Module ||
+        item instanceof WebAssembly.Memory ||
+        item instanceof WebAssembly.Instance ||
+        item instanceof WebAssembly.Table ||
+        item instanceof WebAssembly.Global
+      )
+        return false;
       if (item instanceof Map) for (const [key, entry] of item) pending.push(key, entry);
       else if (item instanceof Set) for (const entry of item) pending.push(entry);
       else for (const key of Object.keys(item)) pending.push((item as Record<string, unknown>)[key]);
@@ -493,7 +544,8 @@ export class PortHub {
   /** node_messaging.cc's reading of postMessage's second argument: an iterable, or options with `transfer`. */
   #transferList(value: unknown): object[] {
     if (value === undefined || value === null) return [];
-    if (typeof value !== "object") throw nodeError(TypeError, "ERR_INVALID_ARG_TYPE", "Optional transferList argument must be an iterable");
+    if (typeof value !== "object")
+      throw nodeError(TypeError, "ERR_INVALID_ARG_TYPE", "Optional transferList argument must be an iterable");
     if (Symbol.iterator in value) return this.#iterate(value, "Optional transferList argument must be an iterable");
     const list: unknown = (value as { transfer?: unknown }).transfer;
     if (list === undefined) return [];
@@ -518,13 +570,22 @@ export class PortHub {
   }
 
   #domException(message: string, name: string): Error {
-    const GuestDOMException = this.#rt.perContextExports["DOMException"] as new (message: string, name: string) => Error;
+    const GuestDOMException = this.#rt.perContextExports["DOMException"] as new (
+      message: string,
+      name: string
+    ) => Error;
     return new GuestDOMException(message, name);
   }
 
   /** The engine's DOMException becomes the guest realm's, with the same name and message. */
   #guestError(error: unknown): unknown {
-    if (typeof error === "object" && error !== null && "name" in error && "message" in error && Object.prototype.toString.call(error) === "[object DOMException]") {
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "name" in error &&
+      "message" in error &&
+      Object.prototype.toString.call(error) === "[object DOMException]"
+    ) {
       return this.#domException(String(error.message), String(error.name));
     }
     return error;
@@ -539,12 +600,20 @@ export function messagingBinding(rt: Runtime): BindingObject {
     setDeserializerCreateObjectFunction() {},
     structuredClone: (value: unknown, options?: StructuredSerializeOptions) => rt.host.structuredClone(value, options),
     exposeLazyDOMExceptionProperty(target: object) {
-      Object.defineProperty(target, "DOMException", { configurable: true, writable: true, enumerable: false, value: domException() });
+      Object.defineProperty(target, "DOMException", {
+        configurable: true,
+        writable: true,
+        enumerable: false,
+        value: domException()
+      });
     }
   };
   Object.defineProperty(binding, "DOMException", { get: domException, enumerable: true });
   // Node 26 CreatePerContextProperties: the per-context scripts' QuotaExceededError, a DOMException subclass.
-  Object.defineProperty(binding, "QuotaExceededError", { get: () => Reflect.get(rt.perContextExports, "QuotaExceededError"), enumerable: true });
+  Object.defineProperty(binding, "QuotaExceededError", {
+    get: () => Reflect.get(rt.perContextExports, "QuotaExceededError"),
+    enumerable: true
+  });
   if (hub === undefined) {
     // A Node worker's own ports are not the engine's; MessagePort stays a class with nothing behind it.
     return Object.assign(binding, {
@@ -560,7 +629,12 @@ export function messagingBinding(rt: Runtime): BindingObject {
   return Object.assign(binding, {
     MessagePort: hub.MessagePort,
     MessageChannel: function MessageChannel(this: { port1: object; port2: object }, ...rest: unknown[]) {
-      if (new.target === undefined) throw nodeError(TypeError, "ERR_CONSTRUCT_CALL_REQUIRED", "Class constructor MessageChannel cannot be invoked without 'new'");
+      if (new.target === undefined)
+        throw nodeError(
+          TypeError,
+          "ERR_CONSTRUCT_CALL_REQUIRED",
+          "Class constructor MessageChannel cannot be invoked without 'new'"
+        );
       void rest;
       const [one, two] = hub.channel();
       this.port1 = hub.adopt(one);
@@ -571,11 +645,17 @@ export function messagingBinding(rt: Runtime): BindingObject {
     checkMessagePort: (value: unknown) => hub.isPort(value),
     drainMessagePort: (port: object) => hub.drain(port),
     moveMessagePortToContext: (port: object) => {
-      if (hub.isClosed(port)) throw nodeError(Error, "ERR_CLOSED_MESSAGE_PORT", "Cannot send data on closed MessagePort");
-      throw nodeError(Error, "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED", "moveMessagePortToContext needs a second realm, which a worker cannot create (design 8.5)");
+      if (hub.isClosed(port))
+        throw nodeError(Error, "ERR_CLOSED_MESSAGE_PORT", "Cannot send data on closed MessagePort");
+      throw nodeError(
+        Error,
+        "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED",
+        "moveMessagePortToContext needs a second realm, which a worker cannot create (design 8.5)"
+      );
     },
     receiveMessageOnPort: (port: object) => {
-      if (!hub.isPort(port)) throw nodeError(TypeError, "ERR_INVALID_ARG_TYPE", 'The "port" argument must be a MessagePort instance');
+      if (!hub.isPort(port))
+        throw nodeError(TypeError, "ERR_INVALID_ARG_TYPE", 'The "port" argument must be a MessagePort instance');
       return hub.receive(port);
     }
   });

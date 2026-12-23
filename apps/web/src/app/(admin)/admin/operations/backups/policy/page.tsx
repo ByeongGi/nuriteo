@@ -18,6 +18,14 @@ export default async function BackupPolicyPage() {
     return <BackupPolicyForm initial={backups.data} />;
   } catch (error) {
     const copy = (await getMessages()).admin.pages.operationsBackupsPolicy;
-    return <EntryUnavailable embedded title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/operations/backups/policy" />;
+    return (
+      <EntryUnavailable
+        embedded
+        title={copy.unavailableTitle}
+        description={copy.unavailableDescription}
+        reference={safeRequestReference(error)}
+        retryHref="/admin/operations/backups/policy"
+      />
+    );
   }
 }

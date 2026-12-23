@@ -11,7 +11,11 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: (await getMessages()).workspacePages.project.tabs.tokens };
 }
 
-export default async function ProjectTokensPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
+export default async function ProjectTokensPage({
+  params
+}: {
+  readonly params: Promise<{ projectId: string; workspaceId: string }>;
+}) {
   const { projectId, workspaceId } = await params;
   const { client } = await loadProjectContext(workspaceId, projectId);
   const target = { kind: "project", projectId } as const;

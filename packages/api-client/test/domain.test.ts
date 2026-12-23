@@ -46,10 +46,7 @@ async function testSessionRequestContracts(): Promise<void> {
   assert.deepEqual(login, { status: 204, requestId: undefined });
   assert.equal(calls[0]?.url, "/api/v1/auth/sessions");
   assert.equal(calls[0]?.init?.method, "POST");
-  assert.equal(
-    calls[0]?.init?.body,
-    JSON.stringify({ email: "admin@example.test", password })
-  );
+  assert.equal(calls[0]?.init?.body, JSON.stringify({ email: "admin@example.test", password }));
   assert.equal(new Headers(calls[0]?.init?.headers).get("content-type"), "application/json");
   assert.doesNotMatch(JSON.stringify(login), /must-not-escape|set-cookie/u);
 
@@ -59,9 +56,10 @@ async function testSessionRequestContracts(): Promise<void> {
   assert.equal(calls[1]?.url, "/api/v1/auth/session");
   assert.equal(calls[1]?.init?.method, "DELETE");
   const logoutHeaders = new Headers(calls[1]?.init?.headers);
-  assert.deepEqual([...logoutHeaders.keys()].filter((name) => name === "x-csrf-token"), [
-    "x-csrf-token"
-  ]);
+  assert.deepEqual(
+    [...logoutHeaders.keys()].filter((name) => name === "x-csrf-token"),
+    ["x-csrf-token"]
+  );
   assert.equal(logoutHeaders.get("x-csrf-token"), csrfToken);
   assert.equal(logoutHeaders.has("cookie"), false);
   assert.equal(logoutHeaders.has("origin"), false);
@@ -157,7 +155,14 @@ async function testInvalidPayloadsFailClosed(): Promise<void> {
     { workspaces: [], extra: true },
     { workspaces: [{ ownerType: "team", ownerId: USER_ID, displayLabel: "T", storageScopeId: SCOPE_ID }] },
     { workspaces: [{ ownerType: "user", ownerId: "bad", displayLabel: "T", storageScopeId: SCOPE_ID }] },
-    { workspaces: Array.from({ length: 129 }, () => ({ ownerType: "user", ownerId: USER_ID, displayLabel: "T", storageScopeId: SCOPE_ID })) }
+    {
+      workspaces: Array.from({ length: 129 }, () => ({
+        ownerType: "user",
+        ownerId: USER_ID,
+        displayLabel: "T",
+        storageScopeId: SCOPE_ID
+      }))
+    }
   ];
   for (const value of invalidWorkspaceValues) {
     const client = createApiClient({ fetch: async () => Response.json(value) });

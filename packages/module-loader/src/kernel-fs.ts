@@ -10,7 +10,14 @@ import type { AsyncSys, Stat, Sys } from "../../protocol/src/sys/index.ts";
 import type { AsyncFs, EntryKind, LinkKind, ReadFailure, SyncFs } from "./fs.ts";
 
 const { at: AT, open: O, mode: MODE } = SYSCALL_FLAGS;
-const ABSENT = new Set<number>([ERRNO.ENOENT, ERRNO.ENOTDIR, ERRNO.ELOOP, ERRNO.EACCES, ERRNO.ENAMETOOLONG, ERRNO.EISDIR]);
+const ABSENT = new Set<number>([
+  ERRNO.ENOENT,
+  ERRNO.ENOTDIR,
+  ERRNO.ELOOP,
+  ERRNO.EACCES,
+  ERRNO.ENAMETOOLONG,
+  ERRNO.EISDIR
+]);
 /** What Node 26's package.json reader (src/node_modules.cc GetPackageJSON) takes as "no file here". */
 const NO_FILE = new Set<number>([ERRNO.ENOENT, ERRNO.ENOTDIR, ERRNO.EISDIR]);
 const ERRNO_NAME = new Map<number, string>(Object.entries(ERRNO).map(([name, errno]) => [errno, name]));
@@ -53,7 +60,9 @@ function unreadable(error: unknown): null | ReadFailure {
  */
 const CHUNK = 1 << 20;
 
-export function syncKernelFs(sys: Sys): SyncFs & { identity(path: string): string | null; read(path: string): FileRead | null } {
+export function syncKernelFs(
+  sys: Sys
+): SyncFs & { identity(path: string): string | null; read(path: string): FileRead | null } {
   const statOf = (path: string, flags: number): Stat | null => {
     try {
       return sys.newfstatat(AT.AT_FDCWD, path, flags);
@@ -83,7 +92,7 @@ export function syncKernelFs(sys: Sys): SyncFs & { identity(path: string): strin
     bytes.set(first.buf);
     const fd = sys.openat(AT.AT_FDCWD, path, O.O_RDONLY | O.O_CLOEXEC, 0);
     try {
-      for (let at = first.buf.byteLength; at < size; ) {
+      for (let at = first.buf.byteLength; at < size;) {
         const part = sys.pread64(fd, Math.min(CHUNK, size - at), at);
         if (part.byteLength === 0) break;
         bytes.set(part, at);
@@ -132,7 +141,10 @@ export function syncKernelFs(sys: Sys): SyncFs & { identity(path: string): strin
   };
 }
 
-export type AsyncFileStore = AsyncFs & { identity(path: string): Promise<string | null>; read(path: string): Promise<FileRead | null> };
+export type AsyncFileStore = AsyncFs & {
+  identity(path: string): Promise<string | null>;
+  read(path: string): Promise<FileRead | null>;
+};
 
 export function asyncKernelFs(sys: AsyncSys): AsyncFileStore {
   const statOf = async (path: string, flags: number): Promise<Stat | null> => {
@@ -164,7 +176,7 @@ export function asyncKernelFs(sys: AsyncSys): AsyncFileStore {
     bytes.set(first.buf);
     const fd = await sys.openat(AT.AT_FDCWD, path, O.O_RDONLY | O.O_CLOEXEC, 0);
     try {
-      for (let at = first.buf.byteLength; at < size; ) {
+      for (let at = first.buf.byteLength; at < size;) {
         const part = await sys.pread64(fd, Math.min(CHUNK, size - at), at);
         if (part.byteLength === 0) break;
         bytes.set(part, at);

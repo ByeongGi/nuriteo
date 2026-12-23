@@ -50,11 +50,24 @@ export type NodeRun = {
   readonly page: { readonly lateMs: number; readonly longestMs: number };
 };
 /** Wall-clock marks a process of the marked runner posts (node-layer/test/marked-process-worker.ts). */
-export type SpawnMarks = { readonly begun: number; readonly loaded: number; readonly entered: number; readonly exited: number };
+export type SpawnMarks = {
+  readonly begun: number;
+  readonly loaded: number;
+  readonly entered: number;
+  readonly exited: number;
+};
 /** One spawn: from the `nuriteo_spawn` call to `wait4`'s return, and the marks between, on the shared wall clock. */
 export type SpawnSample = { readonly start: number; readonly reaped: number; readonly marks?: SpawnMarks };
-export type SpawnBatch = { readonly samples: readonly SpawnSample[]; readonly errors: number; readonly firstError?: string };
-export type HostStats = HostTimings & { readonly served: Record<string, number>; readonly cacheEntries: number; readonly cacheBytes: number };
+export type SpawnBatch = {
+  readonly samples: readonly SpawnSample[];
+  readonly errors: number;
+  readonly firstError?: string;
+};
+export type HostStats = HostTimings & {
+  readonly served: Record<string, number>;
+  readonly cacheEntries: number;
+  readonly cacheBytes: number;
+};
 export type TreeEntry =
   | { readonly kind: "dir"; readonly mode: number }
   | { readonly kind: "file"; readonly mode: number; readonly sha256: string }
@@ -78,7 +91,11 @@ let service: ModuleService | undefined;
 let serviceWorkerUrl = "/sw.js";
 
 async function startHelperWorker(client: KernelWorkerClient): Promise<ModuleService> {
-  return startModuleService({ endpoint: (await client.spawn()).endpoint, serviceWorkerUrl, helperWorkerUrl: "/packages/module-loader/src/helper/helper-worker.ts" });
+  return startModuleService({
+    endpoint: (await client.spawn()).endpoint,
+    serviceWorkerUrl,
+    helperWorkerUrl: "/packages/module-loader/src/helper/helper-worker.ts"
+  });
 }
 
 /**
@@ -103,28 +120,36 @@ function watchPageThread(): () => { readonly lateMs: number; readonly longestMs:
 }
 let disconnect: (() => void) | undefined;
 const spawnMarks = new Map<string, SpawnMarks>();
-new BroadcastChannel("vk-spawn-marks").addEventListener("message", (event: MessageEvent<SpawnMarks & { readonly id: string }>) => {
-  const { id, ...marks } = event.data;
-  spawnMarks.set(id, marks);
-});
+new BroadcastChannel("vk-spawn-marks").addEventListener(
+  "message",
+  (event: MessageEvent<SpawnMarks & { readonly id: string }>) => {
+    const { id, ...marks } = event.data;
+    spawnMarks.set(id, marks);
+  }
+);
 let lastMark = 0;
 /** Two threads of the page's process, so stdout and stderr drain at once without one blocking read queuing behind the other. */
 let readers: readonly [AsyncSys, AsyncSys] | undefined;
 
-function booted(): { readonly kernel: KernelWorkerClient; readonly sys: AsyncSys; readonly readers: readonly [AsyncSys, AsyncSys] } {
+function booted(): {
+  readonly kernel: KernelWorkerClient;
+  readonly sys: AsyncSys;
+  readonly readers: readonly [AsyncSys, AsyncSys];
+} {
   if (kernel === undefined || sys === undefined || readers === undefined) throw new Error("vk.boot() first");
   return { kernel, sys, readers };
 }
 
 function pageHost(): RecordingHost {
-  if (host === undefined) throw new Error("this probe needs vk.boot({ helper: \"page\" })");
+  if (host === undefined) throw new Error('this probe needs vk.boot({ helper: "page" })');
   return host;
 }
 
 async function drain(from: AsyncSys, owner: AsyncSys, fd: number): Promise<string> {
   const decoder = new TextDecoder();
   let text = "";
-  for (let part = await from.read(fd, 65536); part.byteLength > 0; part = await from.read(fd, 65536)) text += decoder.decode(part.slice(), { stream: true });
+  for (let part = await from.read(fd, 65536); part.byteLength > 0; part = await from.read(fd, 65536))
+    text += decoder.decode(part.slice(), { stream: true });
   await owner.close(fd);
   return text + decoder.decode();
 }
@@ -150,7 +175,7 @@ async function writeFile(target: AsyncSys, path: string, bytes: Uint8Array, mode
   try {
     // O_CREAT's mode applies only to a new file.
     await target.fchmod(fd, mode);
-    for (let done = 0; done < bytes.byteLength; ) done += await target.write(fd, bytes.subarray(done));
+    for (let done = 0; done < bytes.byteLength;) done += await target.write(fd, bytes.subarray(done));
   } finally {
     await target.close(fd);
   }
@@ -164,19 +189,31 @@ const vk = {
       onMessage: (listener) => worker.addEventListener("message", (event) => listener(event.data))
     });
     const native = await WebAssembly.compileStreaming(fetch("/packages/node-layer/native/node-native.wasm"));
-    const lib = shareLibTable(new Uint8Array(await (await fetch("/packages/node-layer/dist/node-lib.bin")).arrayBuffer()));
-    const entry = new URL(options.processWorker ?? "/packages/node-layer/dist/test-process-worker.js", location.href).href;
-    const network = options.network === undefined ? undefined : { native, ...(options.network.policy === undefined ? {} : { policy: options.network.policy }) };
+    const lib = shareLibTable(
+      new Uint8Array(await (await fetch("/packages/node-layer/dist/node-lib.bin")).arrayBuffer())
+    );
+    const entry = new URL(options.processWorker ?? "/packages/node-layer/dist/test-process-worker.js", location.href)
+      .href;
+    const network =
+      options.network === undefined
+        ? undefined
+        : { native, ...(options.network.policy === undefined ? {} : { policy: options.network.policy }) };
     client.onNetEvent((event) => netEvents.push(event));
     await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), {
-      runner: { entry, programs: [...PROGRAM_PATHS], shared: { native, lib, ...(network === undefined ? {} : { network: "bridge" }) }, ...(options.warm === undefined ? {} : { warm: options.warm }) },
+      runner: {
+        entry,
+        programs: [...PROGRAM_PATHS],
+        shared: { native, lib, ...(network === undefined ? {} : { network: "bridge" }) },
+        ...(options.warm === undefined ? {} : { warm: options.warm })
+      },
       ...(network === undefined ? {} : { network }),
       ...(options.storage === undefined ? {} : { storage: options.storage })
     });
     kernel = client;
     const opened = await client.spawn();
     sys = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
-    const thread = async (): Promise<AsyncSys> => asyncSys(new AsyncClient(attachChannel((await client.thread(opened.task)).endpoint)));
+    const thread = async (): Promise<AsyncSys> =>
+      asyncSys(new AsyncClient(attachChannel((await client.thread(opened.task)).endpoint)));
     readers = [await thread(), await thread()];
     for (let fd = 0; fd < 3; fd += 1) await sys.openat(AT.AT_FDCWD, "/dev/null", O.O_RDWR, 0);
     const container = navigator.serviceWorker;
@@ -190,19 +227,30 @@ const vk = {
       disconnect = connectServiceWorker((port) => servePort(created, port), container);
       await container.register(serviceWorkerUrl, { type: "module", scope: "/" });
       await container.ready;
-      if (container.controller === null) await new Promise((resolve) => container.addEventListener("controllerchange", resolve, { once: true }));
+      if (container.controller === null)
+        await new Promise((resolve) => container.addEventListener("controllerchange", resolve, { once: true }));
     }
     return { isolated: crossOriginIsolated, controlled: container.controller !== null };
   },
 
   /** `node ...argv` as a kernel process with piped stdout and stderr; resolves when it exits. */
-  node(argv: readonly string[], options: { readonly cwd?: string; readonly env?: readonly string[] } = {}): Promise<NodeRun> {
+  node(
+    argv: readonly string[],
+    options: { readonly cwd?: string; readonly env?: readonly string[] } = {}
+  ): Promise<NodeRun> {
     return vk.exec(NODE_PATH, ["node", ...argv], options);
   },
 
   /** The program at `path` with `argv`, stdout and stderr piped; resolves when it exits. */
-  async exec(path: string, argv: readonly string[], options: { readonly cwd?: string; readonly env?: readonly string[] } = {}): Promise<NodeRun> {
-    const { sys: main, readers: [outSide, errSide] } = booted();
+  async exec(
+    path: string,
+    argv: readonly string[],
+    options: { readonly cwd?: string; readonly env?: readonly string[] } = {}
+  ): Promise<NodeRun> {
+    const {
+      sys: main,
+      readers: [outSide, errSide]
+    } = booted();
     const [outRead, outWrite] = await main.pipe2(O.O_CLOEXEC);
     const [errRead, errWrite] = await main.pipe2(O.O_CLOEXEC);
     const started = performance.now();
@@ -234,7 +282,10 @@ const vk = {
     count: number,
     options: { readonly cwd?: string; readonly env?: readonly string[]; readonly stdout?: string } = {}
   ): Promise<SpawnBatch> {
-    const { sys: main, readers: [outSide, errSide] } = booted();
+    const {
+      sys: main,
+      readers: [outSide, errSide]
+    } = booted();
     const timed: { readonly id: string; readonly start: number; readonly reaped: number }[] = [];
     let errors = 0;
     let firstError: string | undefined;
@@ -258,7 +309,11 @@ const vk = {
       const [stdout, stderr] = await Promise.all([drain(outSide, main, outRead), drain(errSide, main, errRead)]);
       const status = waitStatus((await outSide.wait4(pid, 0)).wstatus ?? 0);
       const reaped = performance.timeOrigin + performance.now();
-      if (status.kind !== "exited" || status.code !== 0 || (options.stdout !== undefined && stdout !== options.stdout)) {
+      if (
+        status.kind !== "exited" ||
+        status.code !== 0 ||
+        (options.stdout !== undefined && stdout !== options.stdout)
+      ) {
         errors += 1;
         firstError ??= `${argv.join(" ")}: ${JSON.stringify(status)} stdout ${JSON.stringify(stdout.slice(0, 200))} stderr ${JSON.stringify(stderr.slice(0, 400))}`;
       }
@@ -275,10 +330,21 @@ const vk = {
   },
 
   /** `count` spawns of `path` at once, on the page's /dev/null descriptors; ms from the first spawn to each reap, in pid order, and the failures. */
-  async burst(path: string, argv: readonly string[], count: number): Promise<{ readonly reaped: readonly number[]; readonly errors: number }> {
-    const { sys: main, readers: [waiter] } = booted();
+  async burst(
+    path: string,
+    argv: readonly string[],
+    count: number
+  ): Promise<{ readonly reaped: readonly number[]; readonly errors: number }> {
+    const {
+      sys: main,
+      readers: [waiter]
+    } = booted();
     const started = performance.now();
-    const pids = await Promise.all(Array.from({ length: count }, () => main.nuriteo_spawn(AT.AT_FDCWD, path, { argv: [...argv], envp: ["PATH=/usr/bin:/bin"] })));
+    const pids = await Promise.all(
+      Array.from({ length: count }, () =>
+        main.nuriteo_spawn(AT.AT_FDCWD, path, { argv: [...argv], envp: ["PATH=/usr/bin:/bin"] })
+      )
+    );
     const reaped: number[] = [];
     let errors = 0;
     for (const pid of pids) {
@@ -290,10 +356,22 @@ const vk = {
   },
 
   /** What a long session could accumulate: the kernel's heap and what the host holds for processes. */
-  async counters(): Promise<{ readonly kernelHeap: number; readonly processes: number; readonly channels: number; readonly runners: number; readonly threads: number }> {
+  async counters(): Promise<{
+    readonly kernelHeap: number;
+    readonly processes: number;
+    readonly channels: number;
+    readonly runners: number;
+    readonly threads: number;
+  }> {
     const { kernel: client } = booted();
     const [storage, snapshot] = await Promise.all([client.storageStats(), client.processes()]);
-    return { kernelHeap: storage.heapBytes, processes: snapshot.processes.length, channels: snapshot.channels, runners: snapshot.runners, threads: snapshot.threads };
+    return {
+      kernelHeap: storage.heapBytes,
+      processes: snapshot.processes.length,
+      channels: snapshot.channels,
+      runners: snapshot.runners,
+      threads: snapshot.threads
+    };
   },
 
   async readText(path: string): Promise<string> {
@@ -302,7 +380,8 @@ const vk = {
     const decoder = new TextDecoder();
     let text = "";
     try {
-      for (let part = await target.read(fd, 65536); part.byteLength > 0; part = await target.read(fd, 65536)) text += decoder.decode(part.slice(), { stream: true });
+      for (let part = await target.read(fd, 65536); part.byteLength > 0; part = await target.read(fd, 65536))
+        text += decoder.decode(part.slice(), { stream: true });
     } finally {
       await target.close(fd);
     }
@@ -310,9 +389,14 @@ const vk = {
   },
 
   /** Copies a host directory (served packed by the test server) to `mount` in the kernel. */
-  async load(dir: string, mount: string): Promise<{ readonly files: number; readonly links: number; readonly bytes: number; readonly ms: number }> {
+  async load(
+    dir: string,
+    mount: string
+  ): Promise<{ readonly files: number; readonly links: number; readonly bytes: number; readonly ms: number }> {
     const { sys: target } = booted();
-    const body = new Uint8Array(await (await fetch(`/pack?dir=${encodeURIComponent(dir)}&mount=${encodeURIComponent(mount)}`)).arrayBuffer());
+    const body = new Uint8Array(
+      await (await fetch(`/pack?dir=${encodeURIComponent(dir)}&mount=${encodeURIComponent(mount)}`)).arrayBuffer()
+    );
     const started = performance.now();
     const manifestLength = new DataView(body.buffer).getUint32(0, true);
     const entries: PackEntry[] = JSON.parse(new TextDecoder().decode(body.subarray(4, 4 + manifestLength)));
@@ -343,8 +427,14 @@ const vk = {
       const fd = await target.openat(AT.AT_FDCWD, `${dir}/${relative}`, O.O_RDONLY | O.O_DIRECTORY | O.O_CLOEXEC, 0);
       const names: { name: string; directory: boolean }[] = [];
       try {
-        for (let batch = await target.getdents64(fd, 65536); batch.length > 0; batch = await target.getdents64(fd, 65536)) {
-          for (const entry of batch) if (entry.d_name !== "." && entry.d_name !== "..") names.push({ name: entry.d_name, directory: entry.d_type === 4 });
+        for (
+          let batch = await target.getdents64(fd, 65536);
+          batch.length > 0;
+          batch = await target.getdents64(fd, 65536)
+        ) {
+          for (const entry of batch)
+            if (entry.d_name !== "." && entry.d_name !== "..")
+              names.push({ name: entry.d_name, directory: entry.d_type === 4 });
         }
       } finally {
         await target.close(fd);
@@ -358,13 +448,21 @@ const vk = {
         const file = await target.openat(AT.AT_FDCWD, `${dir}/${path}`, O.O_RDONLY | O.O_CLOEXEC, 0);
         const parts: Uint8Array<ArrayBuffer>[] = [];
         try {
-          for (let part = await target.read(file, 1 << 20); part.byteLength > 0; part = await target.read(file, 1 << 20)) parts.push(new Uint8Array(part));
+          for (
+            let part = await target.read(file, 1 << 20);
+            part.byteLength > 0;
+            part = await target.read(file, 1 << 20)
+          )
+            parts.push(new Uint8Array(part));
         } finally {
           await target.close(file);
         }
         const bytes = new Uint8Array(await new Blob(parts).arrayBuffer());
         const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-        out[path] = { sha256: [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join(""), size: bytes.byteLength };
+        out[path] = {
+          sha256: [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join(""),
+          size: bytes.byteLength
+        };
       }
     };
     await walk("");
@@ -387,10 +485,19 @@ const vk = {
     const { sys: target } = booted();
     const out: Record<string, TreeEntry> = {};
     const walk = async (relative: string): Promise<void> => {
-      const fd = await target.openat(AT.AT_FDCWD, relative === "" ? dir : `${dir}/${relative}`, O.O_RDONLY | O.O_DIRECTORY | O.O_CLOEXEC, 0);
+      const fd = await target.openat(
+        AT.AT_FDCWD,
+        relative === "" ? dir : `${dir}/${relative}`,
+        O.O_RDONLY | O.O_DIRECTORY | O.O_CLOEXEC,
+        0
+      );
       const names: string[] = [];
       try {
-        for (let batch = await target.getdents64(fd, 65536); batch.length > 0; batch = await target.getdents64(fd, 65536)) {
+        for (
+          let batch = await target.getdents64(fd, 65536);
+          batch.length > 0;
+          batch = await target.getdents64(fd, 65536)
+        ) {
           for (const entry of batch) if (entry.d_name !== "." && entry.d_name !== "..") names.push(entry.d_name);
         }
       } finally {
@@ -405,17 +512,29 @@ const vk = {
           out[path] = { kind: "dir", mode: stat.st_mode & 0o7777 };
           await walk(path);
         } else if (type === 0o120000) {
-          out[path] = { kind: "link", target: new TextDecoder().decode((await target.readlinkat(AT.AT_FDCWD, full, 4096)).slice()) };
+          out[path] = {
+            kind: "link",
+            target: new TextDecoder().decode((await target.readlinkat(AT.AT_FDCWD, full, 4096)).slice())
+          };
         } else {
           const file = await target.openat(AT.AT_FDCWD, full, O.O_RDONLY | O.O_CLOEXEC, 0);
           const parts: Uint8Array<ArrayBuffer>[] = [];
           try {
-            for (let part = await target.read(file, 1 << 20); part.byteLength > 0; part = await target.read(file, 1 << 20)) parts.push(new Uint8Array(part));
+            for (
+              let part = await target.read(file, 1 << 20);
+              part.byteLength > 0;
+              part = await target.read(file, 1 << 20)
+            )
+              parts.push(new Uint8Array(part));
           } finally {
             await target.close(file);
           }
           const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", await new Blob(parts).arrayBuffer()));
-          out[path] = { kind: "file", mode: stat.st_mode & 0o7777, sha256: [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join("") };
+          out[path] = {
+            kind: "file",
+            mode: stat.st_mode & 0o7777,
+            sha256: [...hash].map((byte) => byte.toString(16).padStart(2, "0")).join("")
+          };
         }
       }
     };
@@ -434,7 +553,10 @@ const vk = {
   },
 
   /** `node ...argv` left running, its stdout and stderr appended to `log`; resolves to its pid. */
-  async spawnNode(argv: readonly string[], options: { readonly cwd?: string; readonly env?: readonly string[]; readonly log: string }): Promise<number> {
+  async spawnNode(
+    argv: readonly string[],
+    options: { readonly cwd?: string; readonly env?: readonly string[]; readonly log: string }
+  ): Promise<number> {
     const { sys: main } = booted();
     const log = await main.openat(AT.AT_FDCWD, options.log, O.O_WRONLY | O.O_CREAT | O.O_APPEND | O.O_CLOEXEC, 0o644);
     const pid = await main.nuriteo_spawn(AT.AT_FDCWD, NODE_PATH, {
@@ -495,7 +617,12 @@ const vk = {
   /** As `write`, for a binary file: `base64` holds its bytes. */
   async writeBytes(path: string, base64: string, mode = 0o644): Promise<void> {
     const { sys: target } = booted();
-    await writeFile(target, path, Uint8Array.from(atob(base64), (char) => char.charCodeAt(0)), mode);
+    await writeFile(
+      target,
+      path,
+      Uint8Array.from(atob(base64), (char) => char.charCodeAt(0)),
+      mode
+    );
     host?.invalidate({ kind: "content", path });
     service?.invalidate({ kind: "content", path });
   },
@@ -503,22 +630,44 @@ const vk = {
   async hostStats(): Promise<HostStats> {
     if (service !== undefined) return (await service.stats()) as HostStats;
     const helper = pageHost();
-    return { ...helper.timings, served: Object.fromEntries(helper.served), cacheEntries: helper.cacheEntries, cacheBytes: helper.cacheBytes };
+    return {
+      ...helper.timings,
+      served: Object.fromEntries(helper.served),
+      cacheEntries: helper.cacheEntries,
+      cacheBytes: helper.cacheBytes
+    };
   },
 
   /**
    * Replays the requests the current helper answered, one at a time, on a fresh helper: the
    * phase timings are then exclusive. Runs the list twice, cold then warm.
    */
-  async replay(): Promise<{ readonly requests: number; readonly cold: Record<string, number>; readonly warm: Record<string, number> }> {
+  async replay(): Promise<{
+    readonly requests: number;
+    readonly cold: Record<string, number>;
+    readonly warm: Record<string, number>;
+  }> {
     const { sys: target } = booted();
     const recorded = pageHost();
     const replayed = new ModuleHost({ files: asyncKernelFs(target), resolver: new Resolver() });
     const pass = async (): Promise<Record<string, number>> => {
-      Object.assign(replayed.timings, { loads: 0, loadMs: 0, cacheHits: 0, readMs: 0, resolveMs: 0, transformMs: 0, readBytes: 0, servedBytes: 0 });
+      Object.assign(replayed.timings, {
+        loads: 0,
+        loadMs: 0,
+        cacheHits: 0,
+        readMs: 0,
+        resolveMs: 0,
+        transformMs: 0,
+        readBytes: 0,
+        servedBytes: 0
+      });
       const started = performance.now();
       for (const request of recorded.requests) await replayed.load(request);
-      return { wallMs: performance.now() - started, ...replayed.timings, transformOnlyMs: replayed.timings.transformMs - replayed.timings.resolveMs };
+      return {
+        wallMs: performance.now() - started,
+        ...replayed.timings,
+        transformOnlyMs: replayed.timings.transformMs - replayed.timings.resolveMs
+      };
     };
     const cold = await pass();
     const warm = await pass();
@@ -536,7 +685,13 @@ const vk = {
   },
 
   /** One large file through the helper and through the service worker: the copy-heavy path. */
-  async largeFileProbe(path: string): Promise<{ readonly bytes: number; readonly helperRawMs: number; readonly helperReadMs: number; readonly fetchRawMs: number; readonly helperModuleMs: number }> {
+  async largeFileProbe(path: string): Promise<{
+    readonly bytes: number;
+    readonly helperRawMs: number;
+    readonly helperReadMs: number;
+    readonly fetchRawMs: number;
+    readonly helperModuleMs: number;
+  }> {
     const helper = pageHost();
     const raw = new URL(`/__vfs-raw${path}`, location.origin);
     const module = new URL(`/__vfs${path}`, location.origin);
@@ -551,12 +706,27 @@ const vk = {
     const fresh = new ModuleHost({ files: asyncKernelFs(booted().sys), resolver: new Resolver() });
     started = performance.now();
     await fresh.load({ pathname: module.pathname, search: "" });
-    return { bytes: response.body.byteLength, helperRawMs, helperReadMs, fetchRawMs, helperModuleMs: performance.now() - started };
+    return {
+      bytes: response.body.byteLength,
+      helperRawMs,
+      helperReadMs,
+      fetchRawMs,
+      helperModuleMs: performance.now() - started
+    };
   },
 
   resetHostStats(): void {
     const helper = pageHost();
-    Object.assign(helper.timings, { loads: 0, loadMs: 0, cacheHits: 0, readMs: 0, resolveMs: 0, transformMs: 0, readBytes: 0, servedBytes: 0 });
+    Object.assign(helper.timings, {
+      loads: 0,
+      loadMs: 0,
+      cacheHits: 0,
+      readMs: 0,
+      resolveMs: 0,
+      transformMs: 0,
+      readBytes: 0,
+      servedBytes: 0
+    });
     helper.served.clear();
     helper.requests.length = 0;
   },
@@ -576,11 +746,23 @@ const vk = {
     disconnect = connectServiceWorker((port) => servePort(created, port), navigator.serviceWorker);
   },
 
-  swStats(): Promise<{ readonly id: string; readonly requests: number; readonly portRequests: number; readonly retries: number; readonly respondMs: number }> {
+  swStats(): Promise<{
+    readonly id: string;
+    readonly requests: number;
+    readonly portRequests: number;
+    readonly retries: number;
+    readonly respondMs: number;
+  }> {
     const controller = navigator.serviceWorker.controller;
     if (controller === null) throw new Error("page is not controlled");
     const channel = new MessageChannel();
-    const reply = new Promise<{ id: string; requests: number; portRequests: number; retries: number; respondMs: number }>((resolve) => {
+    const reply = new Promise<{
+      id: string;
+      requests: number;
+      portRequests: number;
+      retries: number;
+      respondMs: number;
+    }>((resolve) => {
       channel.port1.onmessage = (event) => resolve(event.data);
     });
     controller.postMessage({ type: "vk-test-stats" }, [channel.port2]);

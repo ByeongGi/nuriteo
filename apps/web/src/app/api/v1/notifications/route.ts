@@ -16,7 +16,9 @@ function validInboxQuery(parameters: URLSearchParams) {
   const archived = parameters.get("archived");
   const cursor = parameters.get("cursor");
   const limit = parameters.get("limit");
-  return (archived === null || archived === "true" || archived === "false")
-    && (cursor === null || /^[A-Za-z0-9_-]{1,2048}$/u.test(cursor))
-    && (limit === null || /^(?:[1-9]|[1-9]\d|100)$/u.test(limit));
+  return (
+    (archived === null || archived === "true" || archived === "false") &&
+    (cursor === null || /^[A-Za-z0-9_-]{1,2048}$/u.test(cursor)) &&
+    (limit === null || /^(?:[1-9]|[1-9]\d|100)$/u.test(limit))
+  );
 }

@@ -27,13 +27,17 @@ export function createFsBinding(channel: SharedArrayBuffer, options: RuntimeFsBi
   let nextRequestId = options.firstRequestId ?? 1000;
 
   function syscall(opcode: Opcode, payload: FsPayload = {}): FsSyscallResult {
-    const response = requestSync(channel, {
-      requestId: nextRequestId++,
-      generation,
-      pid,
-      opcode,
-      payload: JSON.stringify(payload)
-    }, { timeoutMs });
+    const response = requestSync(
+      channel,
+      {
+        requestId: nextRequestId++,
+        generation,
+        pid,
+        opcode,
+        payload: JSON.stringify(payload)
+      },
+      { timeoutMs }
+    );
     const text = decoder.decode(response.payload);
     const body = (text ? JSON.parse(text) : {}) as FsSyscallResult;
     if (response.status === STATUS.error) {

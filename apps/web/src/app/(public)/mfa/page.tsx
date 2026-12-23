@@ -5,10 +5,7 @@ import { redirect } from "next/navigation";
 
 import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { signInHref } from "@/app/(public)/sign-in/_utils/return-to.ts";
-import {
-  isExplicitlySignedOut,
-  safeRequestReference
-} from "#src/lib/api/presentation-error.ts";
+import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 import { getMessages } from "#src/i18n/server.ts";
 
@@ -35,4 +32,3 @@ export default async function LegacyMfaPage() {
 
   redirect(status.data.localAccount && !status.data.enrolled ? "/mfa/setup" : "/mfa/challenge");
 }
-

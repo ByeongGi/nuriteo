@@ -53,7 +53,12 @@ export class SystemWasmVirtualPty {
       const payload = new Uint8Array(4 + bytes.byteLength - offset);
       new DataView(payload.buffer).setUint32(0, this.#masterFd, true);
       payload.set(bytes.subarray(offset), 4);
-      const response = this.#client.request({ generation: 1, opcode: OPCODES["pty.write"], pid: this.#hostPid, payload });
+      const response = this.#client.request({
+        generation: 1,
+        opcode: OPCODES["pty.write"],
+        pid: this.#hostPid,
+        payload
+      });
       assertLength(response, 4, "PTY write response");
       const written = readU32(response, 0);
       if (written === 0) throw new SystemWasmError(ERROR_CODES.EAGAIN, "PTY write made no progress");
@@ -78,7 +83,12 @@ export class SystemWasmVirtualPty {
       const payload = new Uint8Array(4 + bytes.byteLength - offset);
       new DataView(payload.buffer).setUint32(0, this.#slaveFd, true);
       payload.set(bytes.subarray(offset), 4);
-      const response = this.#client.request({ generation: 1, opcode: OPCODES["pty.write"], pid: this.#guestPid, payload });
+      const response = this.#client.request({
+        generation: 1,
+        opcode: OPCODES["pty.write"],
+        pid: this.#guestPid,
+        payload
+      });
       assertLength(response, 4, "PTY output write response");
       const written = readU32(response, 0);
       if (written === 0) throw new SystemWasmError(ERROR_CODES.EAGAIN, "PTY output write made no progress");

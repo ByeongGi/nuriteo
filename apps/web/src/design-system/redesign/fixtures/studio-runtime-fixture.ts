@@ -15,12 +15,17 @@ interface StudioRuntimeFixtureOptions {
 type RuntimeFeature = typeof import("#src/runtime/runtime-adapter.ts");
 
 export function createStudioRuntimeFeatureLoader(options: StudioRuntimeFixtureOptions) {
-  return async (): Promise<RuntimeFeature> => ({
-    createRuntimeAdapter: () => createStudioRuntimeAdapter(options)
-  }) as RuntimeFeature;
+  return async (): Promise<RuntimeFeature> =>
+    ({
+      createRuntimeAdapter: () => createStudioRuntimeAdapter(options)
+    }) as RuntimeFeature;
 }
 
-function createStudioRuntimeAdapter({ fileCount = 4, mode = "ready", projectId }: StudioRuntimeFixtureOptions): RuntimeAdapter {
+function createStudioRuntimeAdapter({
+  fileCount = 4,
+  mode = "ready",
+  projectId
+}: StudioRuntimeFixtureOptions): RuntimeAdapter {
   const listeners = new Set<(state: RuntimeViewState) => void>();
   const workspaceText = createWorkspaceFiles(fileCount);
   let state = runtimeState(projectId, "idle", "none", []);
@@ -55,16 +60,13 @@ function createStudioRuntimeAdapter({ fileCount = 4, mode = "ready", projectId }
 
   const adapter: RuntimeAdapter = {
     async mount() {
-      emit(runtimeState(
-        projectId,
-        "ready",
-        mode === "conflict" ? "conflict" : "writer",
-        initialDiagnostics(mode)
-      ));
+      emit(runtimeState(projectId, "ready", mode === "conflict" ? "conflict" : "writer", initialDiagnostics(mode)));
     },
     subscribe(listener) {
       listeners.add(listener);
-      return () => { listeners.delete(listener); };
+      return () => {
+        listeners.delete(listener);
+      };
     },
     getState: () => copyRuntimeState(state),
     terminal: {
@@ -93,7 +95,13 @@ function createStudioRuntimeAdapter({ fileCount = 4, mode = "ready", projectId }
     },
     workflow: {
       async start() {
-        emit({ ...state, diagnostics: [], hmrState: "connected", previewUrl: "/__fixture-preview/", workflowPhase: "hmr_connected" });
+        emit({
+          ...state,
+          diagnostics: [],
+          hmrState: "connected",
+          previewUrl: "/__fixture-preview/",
+          workflowPhase: "hmr_connected"
+        });
         return copyRuntimeState(state);
       },
       stopPreview: () => true,

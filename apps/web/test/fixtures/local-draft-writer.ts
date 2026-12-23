@@ -20,13 +20,22 @@ let releaseRawLock: (() => void) | null = null;
 
 window.__localDraftWriterFixture = {
   async acquire(namespace) {
-    lease = createLocalDraftWriterLease({ namespace, onLost: () => { lost += 1; } });
+    lease = createLocalDraftWriterLease({
+      namespace,
+      onLost: () => {
+        lost += 1;
+      }
+    });
     return lease.acquire();
   },
   async holdRaw(namespace) {
     let markAcquired!: () => void;
-    const acquired = new Promise<void>((resolve) => { markAcquired = resolve; });
-    const hold = new Promise<void>((resolve) => { releaseRawLock = resolve; });
+    const acquired = new Promise<void>((resolve) => {
+      markAcquired = resolve;
+    });
+    const hold = new Promise<void>((resolve) => {
+      releaseRawLock = resolve;
+    });
     void navigator.locks.request(`nuriteo:local-draft:${namespace}`, async () => {
       markAcquired();
       await hold;

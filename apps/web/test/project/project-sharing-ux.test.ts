@@ -3,11 +3,25 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { initialSharedPath, sharedFileView, workspaceFileList } from "../../src/app/(public)/share/_utils/shared-files.ts";
+import {
+  initialSharedPath,
+  sharedFileView,
+  workspaceFileList
+} from "../../src/app/(public)/share/_utils/shared-files.ts";
 import { projectDuplicateSchema } from "../../src/projects/_schema/project-duplicate.ts";
-import { duplicateError, duplicateIdempotencyKey, suggestedDuplicateName, suggestedDuplicateSlug } from "../../src/projects/_utils/project-duplicate.ts";
+import {
+  duplicateError,
+  duplicateIdempotencyKey,
+  suggestedDuplicateName,
+  suggestedDuplicateSlug
+} from "../../src/projects/_utils/project-duplicate.ts";
 import { projectOriginSummary } from "../../src/projects/_utils/project-origin.ts";
-import { shareExpiryChoice, shareExpiryInstant, shareLinkUrl, sortShareLinks } from "../../src/projects/_utils/project-share-links.ts";
+import {
+  shareExpiryChoice,
+  shareExpiryInstant,
+  shareLinkUrl,
+  sortShareLinks
+} from "../../src/projects/_utils/project-share-links.ts";
 import { ApiError } from "../../src/services/http/api.ts";
 import { localizeSource } from "../i18n/localized-source.ts";
 
@@ -32,7 +46,10 @@ function duplicateDefaultsAreValidInput(): void {
   assert.equal(suggestedDuplicateName("앱"), "앱 복제본");
   assert.equal(suggestedDuplicateName("x".repeat(198)), "x".repeat(198));
   for (const name of ["My App", "x".repeat(80), "---"]) {
-    assert.ok(projectDuplicateSchema.safeParse({ slug: suggestedDuplicateSlug(name), name: suggestedDuplicateName(name) }).success);
+    assert.ok(
+      projectDuplicateSchema.safeParse({ slug: suggestedDuplicateSlug(name), name: suggestedDuplicateName(name) })
+        .success
+    );
   }
   // The BFF only forwards 16-128 characters from [A-Za-z0-9._-].
   assert.match(duplicateIdempotencyKey(), /^[A-Za-z0-9._-]{16,128}$/u);
@@ -41,27 +58,51 @@ function duplicateDefaultsAreValidInput(): void {
 function duplicateErrorsExplainTheSource(): void {
   const notFound = new ApiError(404, undefined, undefined);
   assert.match(duplicateError(notFound, { kind: "share-link", token: `nrt_share_${"A".repeat(43)}` }), /폐기|만료/u);
-  assert.match(duplicateError(notFound, { kind: "project", owner: { ownerType: "user", ownerId: SOURCE_ID }, projectId: SOURCE_ID }), /권한/u);
+  assert.match(
+    duplicateError(notFound, {
+      kind: "project",
+      owner: { ownerType: "user", ownerId: SOURCE_ID },
+      projectId: SOURCE_ID
+    }),
+    /권한/u
+  );
 }
 
 function originLinksOnlyWhereTheViewerCanGo(): void {
-  const workspaces = [{ ownerType: "organization", ownerId: ORGANIZATION_ID, displayLabel: "Org", storageScopeId: SCOPE_ID }] as const;
+  const workspaces = [
+    { ownerType: "organization", ownerId: ORGANIZATION_ID, displayLabel: "Org", storageScopeId: SCOPE_ID }
+  ] as const;
   const base = { duplicatedAt: "2026-12-01T00:00:00Z", sourcePublicId: null, sourceVersionNumber: null } as const;
-  assert.deepEqual(projectOriginSummary({
-    ...base,
-    kind: "project",
-    sourceName: "Source",
-    sourceProject: { id: SOURCE_ID, ownerType: "organization", ownerId: ORGANIZATION_ID }
-  }, workspaces), { href: `/workspaces/${SCOPE_ID}/projects/${SOURCE_ID}/studio`, label: "Source" });
-  assert.deepEqual(projectOriginSummary({ ...base, kind: "project", sourceName: "Gone", sourceProject: null }, workspaces), { href: null, label: "Gone" });
-  assert.deepEqual(projectOriginSummary({
-    kind: "published-example",
-    duplicatedAt: base.duplicatedAt,
-    sourceName: null,
-    sourceProject: null,
-    sourcePublicId: PUBLIC_ID,
-    sourceVersionNumber: 2
-  }, []), { href: `/examples/${PUBLIC_ID}/versions/2`, label: "공개 예제 · 버전 2" });
+  assert.deepEqual(
+    projectOriginSummary(
+      {
+        ...base,
+        kind: "project",
+        sourceName: "Source",
+        sourceProject: { id: SOURCE_ID, ownerType: "organization", ownerId: ORGANIZATION_ID }
+      },
+      workspaces
+    ),
+    { href: `/workspaces/${SCOPE_ID}/projects/${SOURCE_ID}/studio`, label: "Source" }
+  );
+  assert.deepEqual(
+    projectOriginSummary({ ...base, kind: "project", sourceName: "Gone", sourceProject: null }, workspaces),
+    { href: null, label: "Gone" }
+  );
+  assert.deepEqual(
+    projectOriginSummary(
+      {
+        kind: "published-example",
+        duplicatedAt: base.duplicatedAt,
+        sourceName: null,
+        sourceProject: null,
+        sourcePublicId: PUBLIC_ID,
+        sourceVersionNumber: 2
+      },
+      []
+    ),
+    { href: `/examples/${PUBLIC_ID}/versions/2`, label: "공개 예제 · 버전 2" }
+  );
 }
 
 function shareLinkHelpers(): void {
@@ -71,11 +112,21 @@ function shareLinkHelpers(): void {
   assert.equal(shareExpiryChoice("bogus"), "none");
   const token = `nrt_share_${"A".repeat(43)}`;
   assert.equal(shareLinkUrl("https://app.example", token), `https://app.example/share/${token}`);
-  const link = { createdAt: "2026-12-01T00:00:00Z", createdByDisplayName: null, expiresAt: null, lastAccessedAt: null, revokedAt: null, scope: "anyone" } as const;
-  assert.deepEqual(sortShareLinks([
-    { ...link, id: "a", state: "revoked", revokedAt: "2026-12-02T00:00:00Z" },
-    { ...link, id: "b", state: "active" }
-  ]).map((item) => item.id), ["b", "a"]);
+  const link = {
+    createdAt: "2026-12-01T00:00:00Z",
+    createdByDisplayName: null,
+    expiresAt: null,
+    lastAccessedAt: null,
+    revokedAt: null,
+    scope: "anyone"
+  } as const;
+  assert.deepEqual(
+    sortShareLinks([
+      { ...link, id: "a", state: "revoked", revokedAt: "2026-12-02T00:00:00Z" },
+      { ...link, id: "b", state: "active" }
+    ]).map((item) => item.id),
+    ["b", "a"]
+  );
 }
 
 function sharedFilesOpenAFamiliarEntry(): void {
@@ -98,7 +149,10 @@ function uiContract(): void {
   assert.match(studio, /프로젝트 복제/u);
   assert.match(studio, /settings\/share/u);
   assert.match(read("src/app/(workspace)/workspaces/[workspaceId]/_components/project-list.tsx"), /프로젝트 복제/u);
-  assert.match(read("src/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/layout.tsx"), /settings\/share/u);
+  assert.match(
+    read("src/app/(workspace)/workspaces/[workspaceId]/projects/[projectId]/layout.tsx"),
+    /settings\/share/u
+  );
   const viewer = read("src/app/(public)/share/_components/shared-project-viewer.tsx");
   assert.match(viewer, /canWrite=\{false\}/u);
   assert.match(viewer, /readOnly\n/u);

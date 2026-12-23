@@ -122,7 +122,7 @@ function formatV6(bytes: Uint8Array): string {
     return `::ffff:${[...bytes.subarray(12, 16)].join(".")}`;
   }
   let best = { at: -1, length: 1 };
-  for (let at = 0; at < 8; ) {
+  for (let at = 0; at < 8;) {
     let end = at;
     while (end < 8 && words[end] === 0) end += 1;
     if (end - at > best.length) best = { at, length: end - at };
@@ -267,7 +267,7 @@ export function encodeControl(messages: readonly ControlMessage[]): Uint8Array {
 export function decodeControl(bytes: Uint8Array): ControlMessage[] {
   const view = fields(bytes);
   const found: ControlMessage[] = [];
-  for (let at = 0; at + CMSG_HEADER <= bytes.byteLength; ) {
+  for (let at = 0; at + CMSG_HEADER <= bytes.byteLength;) {
     const length = Number(view.getBigUint64(at, true));
     if (length < CMSG_HEADER || at + length > bytes.byteLength) break;
     const level = view.getInt32(at + 8, true);
@@ -275,9 +275,17 @@ export function decodeControl(bytes: Uint8Array): ControlMessage[] {
     const data = bytes.slice(at + CMSG_HEADER, at + length);
     const values = fields(data);
     if (level === SO.SOL_SOCKET && kind === SO.SCM_RIGHTS) {
-      found.push({ type: "rights", fds: Array.from({ length: data.byteLength >> 2 }, (_value, index) => values.getInt32(index * 4, true)) });
+      found.push({
+        type: "rights",
+        fds: Array.from({ length: data.byteLength >> 2 }, (_value, index) => values.getInt32(index * 4, true))
+      });
     } else if (level === SO.SOL_SOCKET && kind === SO.SCM_CREDENTIALS && data.byteLength >= 12) {
-      found.push({ type: "credentials", pid: values.getInt32(0, true), uid: values.getUint32(4, true), gid: values.getUint32(8, true) });
+      found.push({
+        type: "credentials",
+        pid: values.getInt32(0, true),
+        uid: values.getUint32(4, true),
+        gid: values.getUint32(8, true)
+      });
     } else {
       found.push({ type: "other", level, kind, data });
     }
@@ -347,8 +355,13 @@ export function receivedMessage(result: CallResult, index: number): ReceivedMess
     return kept;
   });
   const name =
-    nameBuffer === undefined || namelen === 0 ? null : decodeSockaddr(sliceShared(nameBuffer, 0, Math.min(namelen, nameBuffer.byteLength)));
-  const control = controlBuffer === undefined ? [] : decodeControl(sliceShared(controlBuffer, 0, Math.min(controllen, controlBuffer.byteLength)));
+    nameBuffer === undefined || namelen === 0
+      ? null
+      : decodeSockaddr(sliceShared(nameBuffer, 0, Math.min(namelen, nameBuffer.byteLength)));
+  const control =
+    controlBuffer === undefined
+      ? []
+      : decodeControl(sliceShared(controlBuffer, 0, Math.min(controllen, controlBuffer.byteLength)));
   return { count: result.value, name, iov, control, flags: view.getInt32(MSGHDR.flags, true) };
 }
 
@@ -356,10 +369,11 @@ export function receivedMessage(result: CallResult, index: number): ReceivedMess
 export function inotifyEvents(bytes: Uint8Array): InotifyEvent[] {
   const view = fields(bytes);
   const events: InotifyEvent[] = [];
-  for (let at = 0; at + INOTIFY_HEADER <= bytes.byteLength; ) {
+  for (let at = 0; at + INOTIFY_HEADER <= bytes.byteLength;) {
     const length = view.getUint32(at + 12, true);
     const end = at + INOTIFY_HEADER + length;
-    if (end > bytes.byteLength) throw new RangeError(`inotify event at ${at} runs past the ${bytes.byteLength}-byte buffer`);
+    if (end > bytes.byteLength)
+      throw new RangeError(`inotify event at ${at} runs past the ${bytes.byteLength}-byte buffer`);
     const name = cbytes(bytes.slice(at + INOTIFY_HEADER, end));
     events.push({
       wd: view.getInt32(at, true),

@@ -3,7 +3,13 @@
  * sides: the Debian container (from a host directory this module materializes) and the kernel.
  */
 export type Entry =
-  | { readonly kind: "file"; readonly path: string; readonly data: string | Uint8Array; readonly mode?: number; readonly mtime?: number }
+  | {
+      readonly kind: "file";
+      readonly path: string;
+      readonly data: string | Uint8Array;
+      readonly mode?: number;
+      readonly mtime?: number;
+    }
   | { readonly kind: "dir"; readonly path: string; readonly mode?: number; readonly mtime?: number }
   | { readonly kind: "symlink"; readonly path: string; readonly target: string };
 

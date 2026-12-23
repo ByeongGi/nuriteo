@@ -30,19 +30,22 @@ try {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input : input.url);
     assert.equal(url.pathname, `/api/v1/published-examples/${publicId}/versions/3`);
     coreRequests.push({ credentials: init?.credentials, headers: new Headers(init?.headers) });
-    return Response.json({
-      publicId,
-      name: "Public Preview",
-      visibility: "public",
-      versionNumber: 3,
-      publishedAt: "2026-10-08T00:00:00Z"
-    }, { headers: { "content-type": "application/json" } });
+    return Response.json(
+      {
+        publicId,
+        name: "Public Preview",
+        visibility: "public",
+        versionNumber: 3,
+        publishedAt: "2026-10-08T00:00:00Z"
+      },
+      { headers: { "content-type": "application/json" } }
+    );
   };
 
   const response = await POST(bindingRequest());
   assert.equal(response.status, 201);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  const body = await response.json() as { runtimeId: string; ttlMs: number };
+  const body = (await response.json()) as { runtimeId: string; ttlMs: number };
   assert.match(body.runtimeId, /^[a-z2-7]{45}$/u);
   assert.ok(body.ttlMs > 0 && body.ttlMs <= 30_000);
   const firstCookie = cookiePair(response);
@@ -67,33 +70,38 @@ try {
     if (headers.get("x-nuriteo-preview-abuse-key") === firstAbuseKey) {
       return problemResponse(429, "RATE_LIMITED");
     }
-    return Response.json({
-      publicId,
-      name: "Public Preview",
-      visibility: "public",
-      versionNumber: 3,
-      publishedAt: "2026-10-08T00:00:00Z"
-    }, { headers: { "content-type": "application/json" } });
+    return Response.json(
+      {
+        publicId,
+        name: "Public Preview",
+        visibility: "public",
+        versionNumber: 3,
+        publishedAt: "2026-10-08T00:00:00Z"
+      },
+      { headers: { "content-type": "application/json" } }
+    );
   };
   const limited = await POST(bindingRequest(firstCookie));
   assert.equal(limited.status, 429);
-  assert.equal((await limited.json() as { code: string }).code, "PUBLIC_PREVIEW_BINDING_RATE_LIMITED");
+  assert.equal(((await limited.json()) as { code: string }).code, "PUBLIC_PREVIEW_BINDING_RATE_LIMITED");
   const independent = await POST(bindingRequest(secondCookie));
   assert.equal(independent.status, 201, "one anonymous client must not throttle another");
 
   const coreRequestCount = coreRequests.length;
-  const rejected = await POST(new Request(`${applicationOrigin}/api/runtime-preview/public-bindings`, {
-    body: JSON.stringify({ port: 4173, publicId, versionNumber: 3 }),
-    headers: { "content-type": "application/json", origin: "https://attacker.example" },
-    method: "POST"
-  }));
+  const rejected = await POST(
+    new Request(`${applicationOrigin}/api/runtime-preview/public-bindings`, {
+      body: JSON.stringify({ port: 4173, publicId, versionNumber: 3 }),
+      headers: { "content-type": "application/json", origin: "https://attacker.example" },
+      method: "POST"
+    })
+  );
   assert.equal(rejected.status, 403);
   assert.equal(coreRequests.length, coreRequestCount, "rejected origins must not reach Core");
 
   globalThis.fetch = async () => problemResponse(404, "PUBLISHED_EXAMPLE_NOT_FOUND");
   const missing = await POST(bindingRequest());
   assert.equal(missing.status, 404);
-  assert.equal((await missing.json() as { code: string }).code, "PUBLIC_PREVIEW_NOT_FOUND");
+  assert.equal(((await missing.json()) as { code: string }).code, "PUBLIC_PREVIEW_NOT_FOUND");
 } finally {
   globalThis.fetch = originalFetch;
   restoreEnvironment("NURITEO_EXTERNAL_URL", originalEnvironment.externalUrl);
@@ -124,16 +132,19 @@ function cookiePair(response: Response): string {
 }
 
 function problemResponse(status: number, code: string): Response {
-  return Response.json({
-    code,
-    detail: "rejected",
-    errors: [],
-    instance: "/api/v1",
-    request_id: "public-preview-test",
-    status,
-    title: "Rejected",
-    type: "about:blank"
-  }, { headers: { "content-type": "application/problem+json" }, status });
+  return Response.json(
+    {
+      code,
+      detail: "rejected",
+      errors: [],
+      instance: "/api/v1",
+      request_id: "public-preview-test",
+      status,
+      title: "Rejected",
+      type: "about:blank"
+    },
+    { headers: { "content-type": "application/problem+json" }, status }
+  );
 }
 
 function restoreEnvironment(name: string, value: string | undefined): void {

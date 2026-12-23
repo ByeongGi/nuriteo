@@ -3,7 +3,14 @@ import type { WasmAdapterManifest, WasmAdapterReplacement } from "../types.ts";
 
 export type WasmAdapterPolicyAction =
   | { packageName: string; action: "allow-js" }
-  | { packageName: string; action: "use-wasm"; adapterName?: string; wasmPackage: string; fallbackPolicy: "prefer-wasm" | "deny-native" | "allow-js"; status?: string };
+  | {
+      packageName: string;
+      action: "use-wasm";
+      adapterName?: string;
+      wasmPackage: string;
+      fallbackPolicy: "prefer-wasm" | "deny-native" | "allow-js";
+      status?: string;
+    };
 
 export class WasmAdapterPolicy {
   manifest: WasmAdapterManifest;
@@ -56,7 +63,10 @@ export function verifyWasmAdapterManifest(manifest: WasmAdapterManifest): void {
       throw new WasmAdapterError(`unknown replacement adapter: ${replacement.adapterName}`, "ENOADAPTER");
     }
     if (replacement.wasmPackage && !replacement.fallbackPolicy) {
-      throw new WasmAdapterError(`missing fallback policy for WASM package: ${replacement.wasmPackage}`, "ENATIVEADDON");
+      throw new WasmAdapterError(
+        `missing fallback policy for WASM package: ${replacement.wasmPackage}`,
+        "ENATIVEADDON"
+      );
     }
   }
 }

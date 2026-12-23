@@ -10,7 +10,24 @@ import assert from "node:assert/strict";
 import path from "node:path";
 
 import { requireTree } from "../../../../packages/module-loader/test/browser/test-inputs.ts";
-import { BROKEN_WORKER_PROJECT, buildFixture, followTerminal, kernelScreen, openInStudio, openTerminal, privateContext, screen, seed, STANDINS, STANDINS_PATH, startServer, studioReady, type, until, waitForPrompt } from "./kernel-terminal-harness.ts";
+import {
+  BROKEN_WORKER_PROJECT,
+  buildFixture,
+  followTerminal,
+  kernelScreen,
+  openInStudio,
+  openTerminal,
+  privateContext,
+  screen,
+  seed,
+  STANDINS,
+  STANDINS_PATH,
+  startServer,
+  studioReady,
+  type,
+  until,
+  waitForPrompt
+} from "./kernel-terminal-harness.ts";
 
 const VITE_PROJECT = requireTree("vite-smallest");
 let checks = 0;
@@ -45,7 +62,10 @@ try {
   check("node -e runs Node v26 in the kernel");
 
   // axios asks for WorkerGlobalScope and then reads self, and prefers XMLHttpRequest over node:http when it finds one.
-  mark = await type(page, `node -p "[typeof self, typeof WorkerGlobalScope, typeof XMLHttpRequest, typeof FileReader, typeof Response, typeof WebSocket].join()"`);
+  mark = await type(
+    page,
+    `node -p "[typeof self, typeof WorkerGlobalScope, typeof XMLHttpRequest, typeof FileReader, typeof Response, typeof WebSocket].join()"`
+  );
   await until(page, mark, /\r\nundefined,undefined,undefined,undefined,function,function\r\n/u);
   check("Node code finds none of the browser worker's own interfaces, and keeps the web APIs Node has");
 
@@ -57,36 +77,69 @@ try {
   await until(page, mark, /\r\n11\.21\.3\r\n/u);
   check("npm is on the terminal's PATH: npm --version prints 11.21.3, the npm Node v26.15.1 ships");
 
-  mark = await type(page, "echo made by the shell > from-shell.txt && mkdir -p gen/deep && echo deep > gen/deep/file.txt");
+  mark = await type(
+    page,
+    "echo made by the shell > from-shell.txt && mkdir -p gen/deep && echo deep > gen/deep/file.txt"
+  );
   await waitForPrompt(page, mark);
-  await page.waitForFunction(() => {
-    const files = window.__kernelJourney.adapter?.workspace.getState().files.map((file) => file.path) ?? [];
-    return files.includes("from-shell.txt") && files.includes("gen/deep/file.txt");
-  }, undefined, { timeout: 10_000 });
-  await page.getByRole("navigation", { name: "프로젝트 파일" }).getByRole("button", { name: "from-shell.txt", exact: true }).waitFor({ timeout: 10_000 });
+  await page.waitForFunction(
+    () => {
+      const files = window.__kernelJourney.adapter?.workspace.getState().files.map((file) => file.path) ?? [];
+      return files.includes("from-shell.txt") && files.includes("gen/deep/file.txt");
+    },
+    undefined,
+    { timeout: 10_000 }
+  );
+  await page
+    .getByRole("navigation", { name: "프로젝트 파일" })
+    .getByRole("button", { name: "from-shell.txt", exact: true })
+    .waitFor({ timeout: 10_000 });
   check("files a shell command writes appear in the editor's file tree");
 
   {
     const seeded = await seed(page, path.join(VITE_PROJECT, "node_modules"), "/workspace/node_modules");
-    await page.evaluate(async ([file, text]) => window.__kernelJourney.kernel?.workbench?.writeFile(file, new TextEncoder().encode(text)), [STANDINS_PATH, STANDINS] as const);
+    await page.evaluate(
+      async ([file, text]) => window.__kernelJourney.kernel?.workbench?.writeFile(file, new TextEncoder().encode(text)),
+      [STANDINS_PATH, STANDINS] as const
+    );
     console.log(`    node_modules in the kernel: ${seeded.files} files in ${(seeded.ms / 1000).toFixed(1)} s`);
     mark = await type(page, `NODE_OPTIONS="-r ${STANDINS_PATH}" node_modules/.bin/vite build`);
     const built = await until(page, mark, /built in [\d.]+\s*m?s/u, 300_000);
     assert.doesNotMatch(built, /error/iu, built);
-    await page.waitForFunction(() => {
-      const files = window.__kernelJourney.adapter?.workspace.getState().files.map((file) => file.path) ?? [];
-      return files.includes("dist/index.html") && files.some((file) => /^dist\/assets\/index-[\w-]+\.js$/u.test(file));
-    }, undefined, { timeout: 15_000 });
+    await page.waitForFunction(
+      () => {
+        const files = window.__kernelJourney.adapter?.workspace.getState().files.map((file) => file.path) ?? [];
+        return (
+          files.includes("dist/index.html") && files.some((file) => /^dist\/assets\/index-[\w-]+\.js$/u.test(file))
+        );
+      },
+      undefined,
+      { timeout: 15_000 }
+    );
     const emitted = await page.evaluate(() => {
       const workspace = window.__kernelJourney.adapter?.workspace;
       const script = workspace?.getState().files.find((file) => /^dist\/assets\/index-[\w-]+\.js$/u.test(file.path));
-      return { html: workspace?.readText("dist/index.html") ?? "", script: script === undefined ? "" : workspace?.readText(script.path) ?? "" };
+      return {
+        html: workspace?.readText("dist/index.html") ?? "",
+        script: script === undefined ? "" : (workspace?.readText(script.path) ?? "")
+      };
     });
     assert.match(emitted.html, /<script type="module" crossorigin src="\/assets\/index-[\w-]+\.js"><\/script>/u);
     assert.match(emitted.script, /built by vite in the kernel/u);
-    await page.getByRole("navigation", { name: "프로젝트 파일" }).getByRole("button", { name: "dist", exact: true }).waitFor({ timeout: 10_000 });
-    assert.equal(await page.evaluate(() => window.__kernelJourney.adapter?.workspace.getState().files.some((file) => file.path.startsWith("node_modules/"))), false, "node_modules stays in the kernel");
-    check("node_modules/.bin/vite build runs in the terminal and its dist/ appears in the editor's file tree, node_modules does not");
+    await page
+      .getByRole("navigation", { name: "프로젝트 파일" })
+      .getByRole("button", { name: "dist", exact: true })
+      .waitFor({ timeout: 10_000 });
+    assert.equal(
+      await page.evaluate(() =>
+        window.__kernelJourney.adapter?.workspace.getState().files.some((file) => file.path.startsWith("node_modules/"))
+      ),
+      false,
+      "node_modules stays in the kernel"
+    );
+    check(
+      "node_modules/.bin/vite build runs in the terminal and its dist/ appears in the editor's file tree, node_modules does not"
+    );
   }
 
   {
@@ -107,7 +160,10 @@ const raw = (name) => { for (let o = Object.getPrototypeOf(globalThis); o; o = O
   channel.close();
   console.log("REACH " + JSON.stringify(out));
 })();`;
-    await page.evaluate(([file, text]) => window.__kernelJourney.kernel?.workbench?.writeFile(file, new TextEncoder().encode(text)), ["/home/user/reach.cjs", script] as const);
+    await page.evaluate(
+      ([file, text]) => window.__kernelJourney.kernel?.workbench?.writeFile(file, new TextEncoder().encode(text)),
+      ["/home/user/reach.cjs", script] as const
+    );
     await page.evaluate(() => {
       const heard: unknown[] = [];
       (window as unknown as { __heard: unknown[] }).__heard = heard;
@@ -115,36 +171,76 @@ const raw = (name) => { for (let o = Object.getPrototypeOf(globalThis); o; o = O
     });
     mark = await type(page, "node /home/user/reach.cjs");
     const reach = JSON.parse(/REACH (\{.*\})/u.exec(await until(page, mark, /REACH \{.*\}/u))?.[1] ?? "{}");
-    assert.deepEqual(reach, { xhr: "refused", fetch: "refused", opfs: "refused", indexedDB: "refused", caches: "refused", appScript: "refused" });
+    assert.deepEqual(reach, {
+      xhr: "refused",
+      fetch: "refused",
+      opfs: "refused",
+      indexedDB: "refused",
+      caches: "refused",
+      appScript: "refused"
+    });
     await page.waitForTimeout(300);
-    assert.deepEqual(await page.evaluate(() => (window as unknown as { __heard: unknown[] }).__heard), [], "a guest's BroadcastChannel does not reach the app's tabs");
-    check("guest code cannot reach the app's origin over XHR or fetch, the origin's OPFS, IndexedDB or Cache Storage, the app's scripts, or its BroadcastChannels");
+    assert.deepEqual(
+      await page.evaluate(() => (window as unknown as { __heard: unknown[] }).__heard),
+      [],
+      "a guest's BroadcastChannel does not reach the app's tabs"
+    );
+    check(
+      "guest code cannot reach the app's origin over XHR or fetch, the origin's OPFS, IndexedDB or Cache Storage, the app's scripts, or its BroadcastChannels"
+    );
   }
 
   {
     const outbound: string[] = [];
     await context.route(/^https?:\/\/(?!127\.0\.0\.1[:/])(?![^/]*localhost[:/])/u, async (route) => {
       outbound.push(`${route.request().method()} ${route.request().url()}`);
-      await route.fulfill({ status: 200, headers: { "access-control-allow-origin": "*", "content-type": "application/json" }, body: '{"name":"from-the-test"}' });
+      await route.fulfill({
+        status: 200,
+        headers: { "access-control-allow-origin": "*", "content-type": "application/json" },
+        body: '{"name":"from-the-test"}'
+      });
     });
-    const fetchFrom = (url: string) => `node -e "fetch('${url}').then(async (r) => console.log('NET', r.status, (await r.text()).trim()))"`;
+    const fetchFrom = (url: string) =>
+      `node -e "fetch('${url}').then(async (r) => console.log('NET', r.status, (await r.text()).trim()))"`;
     mark = await type(page, fetchFrom("https://registry.npmjs.org/left-pad"));
     assert.match(await until(page, mark, /NET \d+ .*/u), /NET 200 \{"name":"from-the-test"\}/u);
     mark = await type(page, fetchFrom("https://example.com/"));
-    assert.match(await until(page, mark, /NET \d+ .*/u), /NET 403 \{"error":"example\.com is not on the network allowlist \(allowed: registry\.npmjs\.org, fonts\.googleapis\.com, fonts\.gstatic\.com\)","from":"nuriteo fetch relay"\}/u);
-    assert.deepEqual(outbound, ["GET https://registry.npmjs.org/left-pad"], "only the allowed host reached the browser's network");
+    assert.match(
+      await until(page, mark, /NET \d+ .*/u),
+      /NET 403 \{"error":"example\.com is not on the network allowlist \(allowed: registry\.npmjs\.org, fonts\.googleapis\.com, fonts\.gstatic\.com\)","from":"nuriteo fetch relay"\}/u
+    );
+    assert.deepEqual(
+      outbound,
+      ["GET https://registry.npmjs.org/left-pad"],
+      "only the allowed host reached the browser's network"
+    );
     await context.unrouteAll();
-    check("guest fetches leave the kernel through the relay: registry.npmjs.org is reached, any host off the default allowlist (npm, Google Fonts) gets the relay's 403");
+    check(
+      "guest fetches leave the kernel through the relay: registry.npmjs.org is reached, any host off the default allowlist (npm, Google Fonts) gets the relay's 403"
+    );
   }
 
   await openInStudio(page, "notes.txt");
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.type("second draft from the editor");
-  await page.waitForFunction(() => window.__kernelJourney.adapter?.workspace.readText("notes.txt") === "second draft from the editor", undefined, { timeout: 10_000 }).catch(async (error: unknown) => {
-    const editor = await page.locator(".monaco-editor .view-lines").first().innerText();
-    const state = await page.evaluate(() => ({ text: window.__kernelJourney.adapter?.workspace.readText("notes.txt"), access: window.__kernelJourney.adapter?.getState().localDraftAccess, focus: document.activeElement?.className }));
-    throw new Error(`the editor's text never reached the workspace: editor ${JSON.stringify(editor)} ${JSON.stringify(state)}`, { cause: error });
-  });
+  await page
+    .waitForFunction(
+      () => window.__kernelJourney.adapter?.workspace.readText("notes.txt") === "second draft from the editor",
+      undefined,
+      { timeout: 10_000 }
+    )
+    .catch(async (error: unknown) => {
+      const editor = await page.locator(".monaco-editor .view-lines").first().innerText();
+      const state = await page.evaluate(() => ({
+        text: window.__kernelJourney.adapter?.workspace.readText("notes.txt"),
+        access: window.__kernelJourney.adapter?.getState().localDraftAccess,
+        focus: document.activeElement?.className
+      }));
+      throw new Error(
+        `the editor's text never reached the workspace: editor ${JSON.stringify(editor)} ${JSON.stringify(state)}`,
+        { cause: error }
+      );
+    });
   for (let attempt = 0; ; attempt += 1) {
     mark = await type(page, "cat notes.txt; echo");
     const seen = await until(page, mark, /\r\n[^\r\n]*\r\n/u);
@@ -162,8 +258,16 @@ const raw = (name) => { for (let o = Object.getPrototypeOf(globalThis); o; o = O
   await waitForPrompt(page);
   mark = await type(page, "cat notes.txt; echo; cat gen/deep/file.txt; ls dist");
   await until(page, mark, /second draft from the editor[\s\S]*deep[\s\S]*assets[\s\S]*index\.html/u);
-  assert.equal(await page.evaluate(() => window.__kernelJourney.adapter?.workspace.readText("notes.txt")), "second draft from the editor", "the unsaved edit the kernel kept is back in the editor");
-  assert.deepEqual(await page.evaluate(() => window.__kernelJourney.kernel?.getState()), { status: "ready", notices: [] }, "no conflict: the server copy did not change");
+  assert.equal(
+    await page.evaluate(() => window.__kernelJourney.adapter?.workspace.readText("notes.txt")),
+    "second draft from the editor",
+    "the unsaved edit the kernel kept is back in the editor"
+  );
+  assert.deepEqual(
+    await page.evaluate(() => window.__kernelJourney.kernel?.getState()),
+    { status: "ready", notices: [] },
+    "no conflict: the server copy did not change"
+  );
   check("after a reload the kernel's files are still there and the unsaved edit is back in the editor");
 
   mark = await type(page, "history | grep -c '^ *[0-9]*  npm --version$'");
@@ -174,7 +278,9 @@ const raw = (name) => { for (let o = Object.getPrototypeOf(globalThis); o; o = O
   await second.goto(`${server.origin}/`);
   await studioReady(second);
   await openTerminal(second);
-  await second.getByText("이 프로젝트의 터미널이 다른 탭에서 열려 있습니다", { exact: false }).waitFor({ timeout: 30_000 });
+  await second
+    .getByText("이 프로젝트의 터미널이 다른 탭에서 열려 있습니다", { exact: false })
+    .waitFor({ timeout: 30_000 });
   check("a second tab on the same project says the terminal is open in another tab");
   await second.close();
 
@@ -196,20 +302,34 @@ const raw = (name) => { for (let o = Object.getPrototypeOf(globalThis); o; o = O
     await studioReady(failing);
     await openTerminal(failing);
     await kernelScreen(failing);
-    await failing.waitForFunction(() => document.querySelector('[data-terminal-backend="kernel"]')?.textContent?.includes("셸을 시작하지 못했습니다"), undefined, { timeout: 30_000 });
+    await failing.waitForFunction(
+      () =>
+        document.querySelector('[data-terminal-backend="kernel"]')?.textContent?.includes("셸을 시작하지 못했습니다"),
+      undefined,
+      { timeout: 30_000 }
+    );
     check("a process worker that fails to load shows a message in the terminal instead of hanging");
 
     const isolated = await broken.newPage();
     await isolated.goto(`${server.origin}/?isolation=off&project=0199ee6c-c777-7000-8000-00000000c0f2`);
     assert.equal(await isolated.evaluate(() => crossOriginIsolated), false);
     const failure = await isolated.evaluate(async () => {
-      const kernel = new window.__kernelJourney.StudioKernel({ projectKey: "not-isolated", runtimeOrigin: document.getElementById("root")?.dataset["runtimeOrigin"], workspace: () => undefined, onWorkspaceChanged: () => undefined });
+      const kernel = new window.__kernelJourney.StudioKernel({
+        projectKey: "not-isolated",
+        runtimeOrigin: document.getElementById("root")?.dataset["runtimeOrigin"],
+        workspace: () => undefined,
+        onWorkspaceChanged: () => undefined
+      });
       await kernel.start();
       return kernel.getState();
     });
     assert.deepEqual(failure, { status: "failed", failure: { kind: "not-isolated" } });
-    await isolated.getByText("브라우저 워크스페이스를 안전하게 시작하지 못했습니다", { exact: false }).waitFor({ timeout: 30_000 });
-    check("without cross-origin isolation the kernel reports not-isolated (the shipped runtime already stops the Studio first)");
+    await isolated
+      .getByText("브라우저 워크스페이스를 안전하게 시작하지 못했습니다", { exact: false })
+      .waitFor({ timeout: 30_000 });
+    check(
+      "without cross-origin isolation the kernel reports not-isolated (the shipped runtime already stops the Studio first)"
+    );
     await broken.close();
   }
 

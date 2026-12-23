@@ -86,7 +86,13 @@ type ResolvedBrowserRuntimeSupervisorOptions = BrowserRuntimeSupervisorOptions &
 };
 
 function isReadyMessage(data: RuntimeMessageData): data is ReadyMessage {
-  return data.type === "ready" && typeof data.protocolVersion === "number" && typeof data.role === "string" && typeof data.details === "object" && data.details !== null;
+  return (
+    data.type === "ready" &&
+    typeof data.protocolVersion === "number" &&
+    typeof data.role === "string" &&
+    typeof data.details === "object" &&
+    data.details !== null
+  );
 }
 
 function isRunResult(data: RuntimeMessageData): data is RuntimeRunResult {
@@ -161,22 +167,28 @@ export class BrowserRuntimeSupervisor {
       channel = new MessageChannel();
 
       const processReady = this.#waitForWorker(processWorker, "process", bootOptions);
-      processWorker.postMessage({
-        type: "boot",
-        fail: Boolean(bootOptions.forceProcessFailure),
-        port: channel.port2,
-        syncChannel,
-        systemWasmUrl: this.#options.systemWasmUrl ? String(this.#options.systemWasmUrl) : undefined
-      }, [channel.port2]);
+      processWorker.postMessage(
+        {
+          type: "boot",
+          fail: Boolean(bootOptions.forceProcessFailure),
+          port: channel.port2,
+          syncChannel,
+          systemWasmUrl: this.#options.systemWasmUrl ? String(this.#options.systemWasmUrl) : undefined
+        },
+        [channel.port2]
+      );
       const processResult = await processReady;
 
       const systemReady = this.#waitForWorker(systemWorker, "system", bootOptions);
-      systemWorker.postMessage({
-        type: "boot",
-        fail: Boolean(bootOptions.forceSystemFailure),
-        port: channel.port1,
-        syncChannel
-      }, [channel.port1]);
+      systemWorker.postMessage(
+        {
+          type: "boot",
+          fail: Boolean(bootOptions.forceSystemFailure),
+          port: channel.port1,
+          syncChannel
+        },
+        [channel.port1]
+      );
       const result = await systemReady;
       result.details.processReady = processResult.details;
       this.#status = "ready";
@@ -186,9 +198,7 @@ export class BrowserRuntimeSupervisor {
       closeMessageChannel(channel);
       this.#status = "failed";
       await this.teardown();
-      throw error instanceof RuntimeBootError
-        ? error
-        : new RuntimeBootError("Runtime boot failed", error);
+      throw error instanceof RuntimeBootError ? error : new RuntimeBootError("Runtime boot failed", error);
     }
   }
 
@@ -221,33 +231,42 @@ export class BrowserRuntimeSupervisor {
       throw new RuntimeBootError(`Cannot run program while status is ${this.#status}`);
     }
     try {
-      const admission = assertBrowserRuntimeResourceAdmission({
-        ...options.resourceEstimate,
-        sourceBytes: new TextEncoder().encode(source).byteLength
-      }, this.#options.memoryLimitBytes);
+      const admission = assertBrowserRuntimeResourceAdmission(
+        {
+          ...options.resourceEstimate,
+          sourceBytes: new TextEncoder().encode(source).byteLength
+        },
+        this.#options.memoryLimitBytes
+      );
       this.#metrics.lastAdmissionBytes = admission.totalBytes;
     } catch (error) {
       if (error instanceof BrowserRuntimeResourceError) this.#metrics.admissionRejections += 1;
       throw error;
     }
-    return this.#sendProcessRequest({
-      type: "run",
-      source,
-      entrypoint: options.entrypoint,
-      generation: options.generation || 2,
-      pid: options.pid || 1,
-      timeoutMs: options.syscallTimeoutMs || Math.max(1000, (options.timeoutMs || this.#options.timeoutMs) - 1000)
-    }, options.timeoutMs || this.#options.timeoutMs);
+    return this.#sendProcessRequest(
+      {
+        type: "run",
+        source,
+        entrypoint: options.entrypoint,
+        generation: options.generation || 2,
+        pid: options.pid || 1,
+        timeoutMs: options.syscallTimeoutMs || Math.max(1000, (options.timeoutMs || this.#options.timeoutMs) - 1000)
+      },
+      options.timeoutMs || this.#options.timeoutMs
+    );
   }
 
   systemMetrics(options: RuntimeSystemMetricsOptions = {}): Promise<MessageDetails> {
     if (this.#status !== "ready") {
       throw new RuntimeBootError(`Cannot read system metrics while status is ${this.#status}`);
     }
-    return this.#sendSystemRequest({
-      type: "get-metrics",
-      requestId: options.requestId || Date.now()
-    }, options.timeoutMs || this.#options.timeoutMs);
+    return this.#sendSystemRequest(
+      {
+        type: "get-metrics",
+        requestId: options.requestId || Date.now()
+      },
+      options.timeoutMs || this.#options.timeoutMs
+    );
   }
 
   #createWorker(url: string | URL | undefined, name: string): Worker {
@@ -405,6 +424,14 @@ export class BrowserRuntimeSupervisor {
 
 function closeMessageChannel(channel: MessageChannel | null): void {
   if (!channel) return;
-  try { channel.port1.close(); } catch { /* a transferred port may already be detached */ }
-  try { channel.port2.close(); } catch { /* a transferred port may already be detached */ }
+  try {
+    channel.port1.close();
+  } catch {
+    /* a transferred port may already be detached */
+  }
+  try {
+    channel.port2.close();
+  } catch {
+    /* a transferred port may already be detached */
+  }
 }

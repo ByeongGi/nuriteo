@@ -34,25 +34,31 @@ export function useNotificationCenter(initialActive: NotificationInbox, initialA
   const [feedback, setFeedback] = useState<{ readonly error: boolean; readonly text: string }>();
   const collection = view === "active" ? active : archived;
   const normalizedQuery = deferredQuery.trim().toLocaleLowerCase("ko-KR");
-  const visibleItems = useMemo(() => collection.items.filter((item) => {
-    if (classification !== "all" && item.classification !== classification) return false;
-    const { summary, title } = notificationCopy(item, t);
-    return normalizedQuery === "" || `${title} ${summary}`.toLocaleLowerCase("ko-KR").includes(normalizedQuery);
-  }), [classification, collection.items, normalizedQuery, t]);
+  const visibleItems = useMemo(
+    () =>
+      collection.items.filter((item) => {
+        if (classification !== "all" && item.classification !== classification) return false;
+        const { summary, title } = notificationCopy(item, t);
+        return normalizedQuery === "" || `${title} ${summary}`.toLocaleLowerCase("ko-KR").includes(normalizedQuery);
+      }),
+    [classification, collection.items, normalizedQuery, t]
+  );
 
   function reconcileItem(item: NotificationInboxItem) {
     setActive((current) => ({
       ...current,
-      items: item.status === "archived"
-        ? current.items.filter((candidate) => candidate.id !== item.id)
-        : replaceOrPrepend(current.items, item),
+      items:
+        item.status === "archived"
+          ? current.items.filter((candidate) => candidate.id !== item.id)
+          : replaceOrPrepend(current.items, item),
       unreadCount: unreadAfter(current, item)
     }));
     setArchived((current) => ({
       ...current,
-      items: item.status === "archived"
-        ? replaceOrPrepend(current.items, item)
-        : current.items.filter((candidate) => candidate.id !== item.id)
+      items:
+        item.status === "archived"
+          ? replaceOrPrepend(current.items, item)
+          : current.items.filter((candidate) => candidate.id !== item.id)
     }));
   }
 
@@ -60,12 +66,9 @@ export function useNotificationCenter(initialActive: NotificationInbox, initialA
     await mutation.run(async () => {
       setFeedback(undefined);
       try {
-        const result = await updateNotificationStatus(
-          createBrowserApiClient(),
-          item,
-          status,
-          { csrfToken: readCsrfCredential() }
-        );
+        const result = await updateNotificationStatus(createBrowserApiClient(), item, status, {
+          csrfToken: readCsrfCredential()
+        });
         reconcileItem(result.data);
         // The unread count in the application shell is rendered on the server.
         router.refresh();
@@ -155,7 +158,10 @@ function unreadAfter(current: NotificationInbox, item: NotificationInboxItem) {
   return Math.max(0, current.unreadCount - removedUnread + addedUnread);
 }
 
-function notificationFailure(error: unknown, m: Messages["accountPages"]["notifications"]): { readonly error: true; readonly text: string } {
+function notificationFailure(
+  error: unknown,
+  m: Messages["accountPages"]["notifications"]
+): { readonly error: true; readonly text: string } {
   if (error instanceof ApiError && error.code === "COMMIT_OUTCOME_UNKNOWN") {
     return { error: true, text: m.errors.outcomeUnknown };
   }

@@ -16,7 +16,8 @@ import { createFallbackWorkspaceReader, createNodeFsWorkspaceReader } from "../s
 
 const root = path.resolve(new URL("../..", import.meta.url).pathname);
 const resultsPath = path.join(root, "compat/public-fixture-browser-worker-results.json");
-if (!process.env.NURITEO_FIXTURE_PREP_ROOT) throw new Error("NURITEO_FIXTURE_PREP_ROOT is required; run the pinned public fixture preparation workflow first");
+if (!process.env.NURITEO_FIXTURE_PREP_ROOT)
+  throw new Error("NURITEO_FIXTURE_PREP_ROOT is required; run the pinned public fixture preparation workflow first");
 const preparedRoot = path.resolve(process.env.NURITEO_FIXTURE_PREP_ROOT);
 const fixtureId = "vite-official-template-react";
 const revision = "1544bb1b7ac92f775e9d0dea97954c99cc6cbd43";
@@ -34,9 +35,12 @@ const vitePackageArtifact = createVitePackageArtifactFromWorkspace({
   packageRoot: "/vendor/vite",
   reader: createNodeFsWorkspaceReader({ root: viteRoot, virtualRoot: "/vendor/vite" })
 });
-const readers = [createNodeFsWorkspaceReader({ root: nodeModulesRoot, virtualRoot: "/workspace/project/node_modules" })];
+const readers = [
+  createNodeFsWorkspaceReader({ root: nodeModulesRoot, virtualRoot: "/workspace/project/node_modules" })
+];
 const pnpmHoistedRoot = path.join(nodeModulesRoot, ".pnpm/node_modules");
-if (fs.existsSync(pnpmHoistedRoot)) readers.push(createNodeFsWorkspaceReader({ root: pnpmHoistedRoot, virtualRoot: "/workspace/project/node_modules" }));
+if (fs.existsSync(pnpmHoistedRoot))
+  readers.push(createNodeFsWorkspaceReader({ root: pnpmHoistedRoot, virtualRoot: "/workspace/project/node_modules" }));
 const dependencyArtifacts = createViteDependencyArtifactClosureFromWorkspace({
   manager: "pnpm",
   nodeModulesRoot: "/workspace/project/node_modules",
@@ -57,29 +61,33 @@ for (const relative of mountedFixtureFiles) {
 }
 workflow.install();
 const initialSnapshot = workspace.snapshot();
-const editedAppSource = workspace.readText(`${projectRoot}/src/App.jsx`).replace("Count is {count}", "Browser HMR count is {count}");
+const editedAppSource = workspace
+  .readText(`${projectRoot}/src/App.jsx`)
+  .replace("Count is {count}", "Browser HMR count is {count}");
 
 const server = await createServer({
   root,
   publicDir: path.join(root, "packages/workspace-runtime/assets"),
   configFile: false,
   server: { host: "127.0.0.1", port: 0 },
-  plugins: [{
-    name: "public-fixture-worker-security-headers",
-    configureServer(vite) {
-      vite.middlewares.use((request, response, next) => {
-        response.setHeader("Cross-Origin-Opener-Policy", REQUIRED_RUNTIME_HEADERS.coop);
-        response.setHeader("Cross-Origin-Embedder-Policy", REQUIRED_RUNTIME_HEADERS.coep);
-        response.setHeader("Content-Security-Policy", REQUIRED_RUNTIME_HEADERS.csp);
-        if (request.url === "/public-fixture-worker-smoke") {
-          response.setHeader("Content-Type", "text/html");
-          response.end("<!doctype html><html><body>Public fixture worker smoke</body></html>");
-          return;
-        }
-        next();
-      });
+  plugins: [
+    {
+      name: "public-fixture-worker-security-headers",
+      configureServer(vite) {
+        vite.middlewares.use((request, response, next) => {
+          response.setHeader("Cross-Origin-Opener-Policy", REQUIRED_RUNTIME_HEADERS.coop);
+          response.setHeader("Cross-Origin-Embedder-Policy", REQUIRED_RUNTIME_HEADERS.coep);
+          response.setHeader("Content-Security-Policy", REQUIRED_RUNTIME_HEADERS.csp);
+          if (request.url === "/public-fixture-worker-smoke") {
+            response.setHeader("Content-Type", "text/html");
+            response.end("<!doctype html><html><body>Public fixture worker smoke</body></html>");
+            return;
+          }
+          next();
+        });
+      }
     }
-  }]
+  ]
 });
 
 await server.listen();
@@ -109,7 +117,8 @@ try {
 
   const browserCdp = await browser.newBrowserCDPSession();
   const workerTargetsBefore = await processWorkerTargetCount(browserCdp);
-  const dev = await page.evaluate(async ({ editedAppSource, projectRoot, snapshot }) => {
+  const dev = await page.evaluate(
+    async ({ editedAppSource, projectRoot, snapshot }) => {
       const worker = new Worker("/packages/workers/process-worker.ts", { type: "module" });
       const pending = [];
       const waiters = [];
@@ -145,9 +154,10 @@ try {
         });
         const response = await waitFor((message) => message?.type === "cli:http:response" && message.id === requestId);
         if (response.error) throw new Error(response.error);
-        const body = typeof response.response?.body === "string"
-          ? response.response.body
-          : new TextDecoder().decode(response.response?.body || new Uint8Array());
+        const body =
+          typeof response.response?.body === "string"
+            ? response.response.body
+            : new TextDecoder().decode(response.response?.body || new Uint8Array());
         return { body, statusCode: response.response?.statusCode ?? 0 };
       };
       try {
@@ -162,7 +172,12 @@ try {
           request: {
             args: ["--host", "127.0.0.1"],
             cwd: projectRoot,
-            entry: { name: "vite", version: "8.2.0", mode: "esm", entry: `${projectRoot}/node_modules/vite/bin/vite.js` }
+            entry: {
+              name: "vite",
+              version: "8.2.0",
+              mode: "esm",
+              entry: `${projectRoot}/node_modules/vite/bin/vite.js`
+            }
           },
           workspaceSnapshot: snapshot
         });
@@ -170,9 +185,15 @@ try {
         if (resultMessage.error) throw new Error(resultMessage.error);
         const port = resultMessage.result?.bridgedServerPorts?.[0];
         if (!port) {
-          const generatedConfig = resultMessage.result?.workspaceSnapshot?.files?.find((file) => file.path.includes("/.vite-temp/"));
-          const generatedSource = generatedConfig ? atob(generatedConfig.data).slice(0, 2000) : "<missing generated config>";
-          throw new Error(`Vite dev returned no bridged port: ${resultMessage.result?.stderr || "<no stderr>"}\n${generatedSource}`);
+          const generatedConfig = resultMessage.result?.workspaceSnapshot?.files?.find((file) =>
+            file.path.includes("/.vite-temp/")
+          );
+          const generatedSource = generatedConfig
+            ? atob(generatedConfig.data).slice(0, 2000)
+            : "<missing generated config>";
+          throw new Error(
+            `Vite dev returned no bridged port: ${resultMessage.result?.stderr || "<no stderr>"}\n${generatedSource}`
+          );
         }
         const index = await request(port, 10, "/");
         const beforeEdit = await request(port, 11, "/src/App.jsx");
@@ -187,7 +208,11 @@ try {
         });
         const connected = await waitFor((message) => {
           if (message?.type !== "cli:ws:message" || message.id !== 13) return false;
-          try { return JSON.parse(message.data)?.type === "connected"; } catch { return false; }
+          try {
+            return JSON.parse(message.data)?.type === "connected";
+          } catch {
+            return false;
+          }
         });
         worker.postMessage({
           data: editedAppSource,
@@ -223,120 +248,140 @@ try {
       } finally {
         worker.terminate();
       }
-    }, { editedAppSource, projectRoot, snapshot: initialSnapshot });
+    },
+    { editedAppSource, projectRoot, snapshot: initialSnapshot }
+  );
 
   await waitForWorkerTargets(browserCdp, workerTargetsBefore);
-  const build = await page.evaluate(async ({ projectRoot, snapshot }) => {
-    const worker = new Worker("/packages/workers/process-worker.ts", { type: "module" });
-    try {
-      const message = await new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error("Vite build worker timed out")), 60000);
-        worker.addEventListener("message", (event) => {
-          if (event.data?.type !== "cli:result" || event.data.id !== 2) return;
-          clearTimeout(timeout);
-          resolve(event.data);
+  const build = await page.evaluate(
+    async ({ projectRoot, snapshot }) => {
+      const worker = new Worker("/packages/workers/process-worker.ts", { type: "module" });
+      try {
+        const message = await new Promise((resolve, reject) => {
+          const timeout = setTimeout(() => reject(new Error("Vite build worker timed out")), 60000);
+          worker.addEventListener("message", (event) => {
+            if (event.data?.type !== "cli:result" || event.data.id !== 2) return;
+            clearTimeout(timeout);
+            resolve(event.data);
+          });
+          worker.addEventListener("error", (event) => {
+            clearTimeout(timeout);
+            reject(new Error(event.message));
+          });
+          worker.postMessage({
+            exitTimeoutMs: 45000,
+            id: 2,
+            readyTimeoutMs: 30000,
+            request: {
+              args: ["build", "--minify=false"],
+              cwd: projectRoot,
+              entry: {
+                name: "vite",
+                version: "8.2.0",
+                mode: "esm",
+                entry: `${projectRoot}/node_modules/vite/bin/vite.js`
+              }
+            },
+            root: "/workspace",
+            settleTicks: 12,
+            settleTimeoutMs: 100,
+            type: "cli:evaluate",
+            workspaceSnapshot: snapshot
+          });
         });
-        worker.addEventListener("error", (event) => {
-          clearTimeout(timeout);
-          reject(new Error(event.message));
-        });
-        worker.postMessage({
-          exitTimeoutMs: 45000,
-          id: 2,
-          readyTimeoutMs: 30000,
-          request: {
-            args: ["build", "--minify=false"],
-            cwd: projectRoot,
-            entry: { name: "vite", version: "8.2.0", mode: "esm", entry: `${projectRoot}/node_modules/vite/bin/vite.js` }
-          },
-          root: "/workspace",
-          settleTicks: 12,
-          settleTimeoutMs: 100,
-          type: "cli:evaluate",
-          workspaceSnapshot: snapshot
-        });
-      });
-      if (message.error) throw new Error(message.error);
-      const distFiles = message.result.workspaceSnapshot.files
-        .filter((file) => file.path.startsWith(`${projectRoot}/dist/`))
-        .map((file) => ({ bytes: atob(file.data).length, path: file.path }));
-      return {
-        distFiles,
-        exitCode: message.result.exitCode,
-        stderr: message.result.stderr || "",
-        stdout: message.result.stdout || "",
-        workspaceSnapshot: message.result.workspaceSnapshot
-      };
-    } finally {
-      worker.terminate();
-    }
-  }, { projectRoot, snapshot: initialSnapshot });
+        if (message.error) throw new Error(message.error);
+        const distFiles = message.result.workspaceSnapshot.files
+          .filter((file) => file.path.startsWith(`${projectRoot}/dist/`))
+          .map((file) => ({ bytes: atob(file.data).length, path: file.path }));
+        return {
+          distFiles,
+          exitCode: message.result.exitCode,
+          stderr: message.result.stderr || "",
+          stdout: message.result.stdout || "",
+          workspaceSnapshot: message.result.workspaceSnapshot
+        };
+      } finally {
+        worker.terminate();
+      }
+    },
+    { projectRoot, snapshot: initialSnapshot }
+  );
 
   await waitForWorkerTargets(browserCdp, workerTargetsBefore);
   assert.ok(build.distFiles.length > 0, `Vite build produced no dist files\n${build.stdout}\n${build.stderr}`);
-  const preview = await page.evaluate(async ({ projectRoot, snapshot }) => {
-    const worker = new Worker("/packages/workers/process-worker.ts", { type: "module" });
-    try {
-      const resultMessage = await new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error("Vite preview worker timed out")), 60000);
-        worker.addEventListener("message", (event) => {
-          if (event.data?.type !== "cli:result" || event.data.id !== 3) return;
-          clearTimeout(timeout);
-          resolve(event.data);
+  const preview = await page.evaluate(
+    async ({ projectRoot, snapshot }) => {
+      const worker = new Worker("/packages/workers/process-worker.ts", { type: "module" });
+      try {
+        const resultMessage = await new Promise((resolve, reject) => {
+          const timeout = setTimeout(() => reject(new Error("Vite preview worker timed out")), 60000);
+          worker.addEventListener("message", (event) => {
+            if (event.data?.type !== "cli:result" || event.data.id !== 3) return;
+            clearTimeout(timeout);
+            resolve(event.data);
+          });
+          worker.addEventListener("error", (event) => {
+            clearTimeout(timeout);
+            reject(new Error(event.message));
+          });
+          worker.postMessage({
+            bridgeLoopbackServer: true,
+            id: 3,
+            readyTimeoutMs: 30000,
+            request: {
+              args: ["preview", "--host", "127.0.0.1"],
+              cwd: projectRoot,
+              entry: {
+                name: "vite",
+                version: "8.2.0",
+                mode: "esm",
+                entry: `${projectRoot}/node_modules/vite/bin/vite.js`
+              }
+            },
+            root: "/workspace",
+            settleTicks: 12,
+            settleTimeoutMs: 3000,
+            type: "cli:evaluate",
+            workspaceSnapshot: snapshot
+          });
         });
-        worker.addEventListener("error", (event) => {
-          clearTimeout(timeout);
-          reject(new Error(event.message));
-        });
+        if (resultMessage.error) throw new Error(resultMessage.error);
+        const port = resultMessage.result?.bridgedServerPorts?.[0];
+        if (!port)
+          throw new Error(`Vite preview returned no bridged port: ${resultMessage.result?.stderr || "<no stderr>"}`);
         worker.postMessage({
-          bridgeLoopbackServer: true,
-          id: 3,
-          readyTimeoutMs: 30000,
-          request: {
-            args: ["preview", "--host", "127.0.0.1"],
-            cwd: projectRoot,
-            entry: { name: "vite", version: "8.2.0", mode: "esm", entry: `${projectRoot}/node_modules/vite/bin/vite.js` }
-          },
-          root: "/workspace",
-          settleTicks: 12,
-          settleTimeoutMs: 3000,
-          type: "cli:evaluate",
-          workspaceSnapshot: snapshot
+          evaluationId: 3,
+          id: 30,
+          port,
+          request: { headers: {}, method: "GET", path: "/" },
+          type: "cli:http:request"
         });
-      });
-      if (resultMessage.error) throw new Error(resultMessage.error);
-      const port = resultMessage.result?.bridgedServerPorts?.[0];
-      if (!port) throw new Error(`Vite preview returned no bridged port: ${resultMessage.result?.stderr || "<no stderr>"}`);
-      worker.postMessage({
-        evaluationId: 3,
-        id: 30,
-        port,
-        request: { headers: {}, method: "GET", path: "/" },
-        type: "cli:http:request"
-      });
-      const responseMessage = await new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error("Vite preview response timed out")), 30000);
-        worker.addEventListener("message", (event) => {
-          if (event.data?.type !== "cli:http:response" || event.data.id !== 30) return;
-          clearTimeout(timeout);
-          resolve(event.data);
+        const responseMessage = await new Promise((resolve, reject) => {
+          const timeout = setTimeout(() => reject(new Error("Vite preview response timed out")), 30000);
+          worker.addEventListener("message", (event) => {
+            if (event.data?.type !== "cli:http:response" || event.data.id !== 30) return;
+            clearTimeout(timeout);
+            resolve(event.data);
+          });
         });
-      });
-      if (responseMessage.error) throw new Error(responseMessage.error);
-      const body = typeof responseMessage.response?.body === "string"
-        ? responseMessage.response.body
-        : new TextDecoder().decode(responseMessage.response?.body || new Uint8Array());
-      return {
-        body,
-        exitCode: resultMessage.result?.exitCode,
-        port,
-        statusCode: responseMessage.response?.statusCode ?? 0,
-        stderr: resultMessage.result?.stderr || ""
-      };
-    } finally {
-      worker.terminate();
-    }
-  }, { projectRoot, snapshot: build.workspaceSnapshot });
+        if (responseMessage.error) throw new Error(responseMessage.error);
+        const body =
+          typeof responseMessage.response?.body === "string"
+            ? responseMessage.response.body
+            : new TextDecoder().decode(responseMessage.response?.body || new Uint8Array());
+        return {
+          body,
+          exitCode: resultMessage.result?.exitCode,
+          port,
+          statusCode: responseMessage.response?.statusCode ?? 0,
+          stderr: resultMessage.result?.stderr || ""
+        };
+      } finally {
+        worker.terminate();
+      }
+    },
+    { projectRoot, snapshot: build.workspaceSnapshot }
+  );
 
   await waitForWorkerTargets(browserCdp, workerTargetsBefore);
   const workerTargetsAfter = await processWorkerTargetCount(browserCdp);
@@ -399,7 +444,8 @@ function walkRelativeFiles(directory, relative = "") {
   for (const entry of fs.readdirSync(path.join(directory, relative), { withFileTypes: true })) {
     if (!relative && entry.name === "node_modules") continue;
     const child = path.posix.join(relative, entry.name);
-    if (entry.isDirectory() || (entry.isSymbolicLink() && fs.statSync(path.join(directory, child)).isDirectory())) files.push(...walkRelativeFiles(directory, child));
+    if (entry.isDirectory() || (entry.isSymbolicLink() && fs.statSync(path.join(directory, child)).isDirectory()))
+      files.push(...walkRelativeFiles(directory, child));
     else files.push(child);
   }
   return files.sort();
@@ -407,16 +453,16 @@ function walkRelativeFiles(directory, relative = "") {
 
 async function processWorkerTargetCount(cdp) {
   const { targetInfos } = await cdp.send("Target.getTargets");
-  return targetInfos.filter((target) => target.type === "worker" && (
-    target.url.includes("process-worker") ||
-    target.url.includes("wasi-worker-browser")
-  )).length;
+  return targetInfos.filter(
+    (target) =>
+      target.type === "worker" && (target.url.includes("process-worker") || target.url.includes("wasi-worker-browser"))
+  ).length;
 }
 
 async function waitForWorkerTargets(cdp, expected) {
   const deadline = Date.now() + 10000;
   while (Date.now() < deadline) {
-    if (await processWorkerTargetCount(cdp) === expected) return;
+    if ((await processWorkerTargetCount(cdp)) === expected) return;
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   assert.equal(await processWorkerTargetCount(cdp), expected, "process/WASI workers leaked after termination");

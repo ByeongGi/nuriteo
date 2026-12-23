@@ -31,7 +31,10 @@ console.log(JSON.stringify({
 
 type Readers = { readonly turbo: string | null } & Record<string, number | string | null>;
 
-async function readers(cpuCount: number | undefined, env: Readonly<Record<string, string>> = DEFAULT_ENV): Promise<Readers> {
+async function readers(
+  cpuCount: number | undefined,
+  env: Readonly<Record<string, string>> = DEFAULT_ENV
+): Promise<Readers> {
   const session = await openSession(cpuCount === undefined ? {} : { cpuCount });
   try {
     const run = await session.run({ argv: ["-e", READERS], env });
@@ -44,16 +47,24 @@ async function readers(cpuCount: number | undefined, env: Readonly<Record<string
 
 function assertAgree(seen: Readers, cpus: number): void {
   const counts = Object.entries(seen).filter(([key]) => key !== "turbo");
-  assert.deepEqual(Object.fromEntries(counts), Object.fromEntries(counts.map(([key]) => [key, cpus])), `every reader sees ${cpus} CPUs`);
+  assert.deepEqual(
+    Object.fromEntries(counts),
+    Object.fromEntries(counts.map(([key]) => [key, cpus])),
+    `every reader sees ${cpus} CPUs`
+  );
 }
 
 // Node's own navigator.hardwareConcurrency is the host's available parallelism, as a browser's is.
 const host = await readers(undefined);
 assertAgree(host, os.availableParallelism());
 assert.equal(host.turbo, "2", "Node starts with TURBO_TASKS_AVAILABLE_PARALLELISM=2");
-console.log(`  ok without cpuCount every reader sees the host's ${os.availableParallelism()} CPUs, and Turbopack's thread count defaults to 2`);
+console.log(
+  `  ok without cpuCount every reader sees the host's ${os.availableParallelism()} CPUs, and Turbopack's thread count defaults to 2`
+);
 
 const three = await readers(3, { ...DEFAULT_ENV, TURBO_TASKS_AVAILABLE_PARALLELISM: "6" });
 assertAgree(three, 3);
 assert.equal(three.turbo, "6", "the process's own environment overrides the default");
-console.log("  ok with cpuCount 3 every reader sees 3 CPUs, and a TURBO_TASKS_AVAILABLE_PARALLELISM the process sets wins");
+console.log(
+  "  ok with cpuCount 3 every reader sees 3 CPUs, and a TURBO_TASKS_AVAILABLE_PARALLELISM the process sets wins"
+);

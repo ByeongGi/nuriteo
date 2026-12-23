@@ -8,11 +8,70 @@ import { MemoryPackageManagerWorkspace, type PackageManagerWorkspaceMount } from
 
 import type { CliRunResult, RuntimeEnv } from "../types.ts";
 import type { WorkspaceModuleReader } from "../modules/index.ts";
-import { createViteHmrUpdate, previewJsonModuleSource, resolveInstalledPreviewSpecifier, shouldKeepInstalledPackage, type ViteProductHmrSocket, type ViteProductHmrUpdate } from "./vite-workflow.ts";
-import { JSX_RUNTIME_SHIM, REACT_DOM_SHIM, REACT_SHIM, assertNextDevCommand, assertNextStartCommand, commandArgs, createNextMounts, escapeHtml, toRuntimeHttpResponse } from "./next-workflow-files.ts";
-import { assertNextBuildCommand, buildAppRouterBootstrap, contentTypeForPath, decodeBase64, hmrLabelForSource, normalizePackageArtifactPath, normalizeRoutePath, normalizeServedPath, readNextPackageBinPath, toResponseBody, transformModule, transformServedModule } from "./next-workflow-files.ts";
+import {
+  createViteHmrUpdate,
+  previewJsonModuleSource,
+  resolveInstalledPreviewSpecifier,
+  shouldKeepInstalledPackage,
+  type ViteProductHmrSocket,
+  type ViteProductHmrUpdate
+} from "./vite-workflow.ts";
+import {
+  JSX_RUNTIME_SHIM,
+  REACT_DOM_SHIM,
+  REACT_SHIM,
+  assertNextDevCommand,
+  assertNextStartCommand,
+  commandArgs,
+  createNextMounts,
+  escapeHtml,
+  toRuntimeHttpResponse
+} from "./next-workflow-files.ts";
+import {
+  assertNextBuildCommand,
+  buildAppRouterBootstrap,
+  contentTypeForPath,
+  decodeBase64,
+  hmrLabelForSource,
+  normalizePackageArtifactPath,
+  normalizeRoutePath,
+  normalizeServedPath,
+  readNextPackageBinPath,
+  toResponseBody,
+  transformModule,
+  transformServedModule
+} from "./next-workflow-files.ts";
 
-export { createNextPackageArtifactFromWorkspace, createNextDependencyArtifactFromWorkspace, createNextMounts, buildAppRouterBootstrap, transformModule, transformServedModule, assertNextDevCommand, assertNextBuildCommand, assertNextStartCommand, commandArgs, readNextPackageBinPath, normalizePackageArtifactPath, collectPackageMounts, workspaceReaderExists, isBinaryPackageMount, readWorkspaceBytes, encodeBase64, decodeBase64, normalizeServedPath, normalizeRoutePath, contentTypeForPath, hmrLabelForSource, escapeHtml, toRuntimeHttpResponse, toResponseBody, REACT_SHIM, JSX_RUNTIME_SHIM, REACT_DOM_SHIM } from "./next-workflow-files.ts";
+export {
+  createNextPackageArtifactFromWorkspace,
+  createNextDependencyArtifactFromWorkspace,
+  createNextMounts,
+  buildAppRouterBootstrap,
+  transformModule,
+  transformServedModule,
+  assertNextDevCommand,
+  assertNextBuildCommand,
+  assertNextStartCommand,
+  commandArgs,
+  readNextPackageBinPath,
+  normalizePackageArtifactPath,
+  collectPackageMounts,
+  workspaceReaderExists,
+  isBinaryPackageMount,
+  readWorkspaceBytes,
+  encodeBase64,
+  decodeBase64,
+  normalizeServedPath,
+  normalizeRoutePath,
+  contentTypeForPath,
+  hmrLabelForSource,
+  escapeHtml,
+  toRuntimeHttpResponse,
+  toResponseBody,
+  REACT_SHIM,
+  JSX_RUNTIME_SHIM,
+  REACT_DOM_SHIM
+} from "./next-workflow-files.ts";
 
 export type NextProductPackageManager = "npm" | "pnpm" | "yarn";
 
@@ -178,7 +237,9 @@ export class NextProductWorkflow {
     if (!this.#hasDependencyArtifact("react-dom")) this.#installFixturePackage("react-dom");
     this.#installDependencyArtifacts();
     return {
-      packages: [...new Set(["next", "react", "react-dom", ...this.dependencyArtifacts.map((artifact) => artifact.name)])],
+      packages: [
+        ...new Set(["next", "react", "react-dom", ...this.dependencyArtifacts.map((artifact) => artifact.name)])
+      ],
       manager: this.manager,
       nextPackageSource: this.nextPackageArtifact ? "mounted-artifact" : "stub"
     };
@@ -220,8 +281,8 @@ export class NextProductWorkflow {
     const portsBeforeExecution = new Set(this.network.listeners.keys());
     let readOutput = () => ({ stderr: "", stdout: "" });
     const command = args[0];
-    const runsNativeBuild = command === "build"
-      && this.workspace.exists(join(this.projectRoot, "node_modules/next/dist/build/index.js"));
+    const runsNativeBuild =
+      command === "build" && this.workspace.exists(join(this.projectRoot, "node_modules/next/dist/build/index.js"));
     const result = await createAsyncCliModuleEvaluator({
       ...(runsNativeBuild ? { exitTimeoutMs: 120_000, waitForExit: true } : {}),
       loopbackNetwork: this.network,
@@ -412,7 +473,11 @@ export class NextProductWorkflow {
     if (requestPath === "/app/layout.js" || requestPath === "/app/layout.tsx") {
       return this.#serveLayoutModule();
     }
-    if (requestPath.startsWith("/node_modules/") || requestPath.startsWith("/app/") || requestPath.startsWith("/src/")) {
+    if (
+      requestPath.startsWith("/node_modules/") ||
+      requestPath.startsWith("/app/") ||
+      requestPath.startsWith("/src/")
+    ) {
       const served = this.#readServedSource(requestPath);
       if (served) return served;
       return { statusCode: 404, body: "Not found" };
@@ -509,7 +574,7 @@ export class NextProductWorkflow {
     const prefix = `${this.projectRoot}/`;
     const files = [...this.workspace.files.keys()]
       .filter((path) => path === outputRoot || path.startsWith(`${outputRoot}/`))
-      .map((path) => path.startsWith(prefix) ? path.slice(prefix.length) : path)
+      .map((path) => (path.startsWith(prefix) ? path.slice(prefix.length) : path))
       .sort();
     const indexHtml = join(outputRoot, "server/app/index.html");
     return {
@@ -524,10 +589,7 @@ export class NextProductWorkflow {
     const html = this.#renderDocument("/");
     this.workspace.mkdir(join(this.projectRoot, "out"));
     this.workspace.writeText(join(this.projectRoot, "out/index.html"), html);
-    this.workspace.writeText(
-      join(this.projectRoot, "out/_next/static/chunks/app.js"),
-      this.#serveAppBootstrap().body
-    );
+    this.workspace.writeText(join(this.projectRoot, "out/_next/static/chunks/app.js"), this.#serveAppBootstrap().body);
     return {
       files: ["out/index.html", "out/_next/static/chunks/app.js"],
       distSmoke: html,
@@ -554,8 +616,11 @@ export class NextProductWorkflow {
       source: this.#devServerSource,
       cliEntrypoint: this.#devServerCliEntrypoint,
       processPid: this.#devProcess?.process.pid ?? (this.#devServerSource === "cli-execution" ? this.#port : null),
-      processStarted: this.#devProcess?.started ?? (this.#devServerSource === "cli-execution" && this.#devServerCommand !== null),
-      processExited: this.#devProcess?.process.exited ?? (this.#devServerSource === "cli-execution" && this.#devServerCommand !== null && !this.#running),
+      processStarted:
+        this.#devProcess?.started ?? (this.#devServerSource === "cli-execution" && this.#devServerCommand !== null),
+      processExited:
+        this.#devProcess?.process.exited ??
+        (this.#devServerSource === "cli-execution" && this.#devServerCommand !== null && !this.#running),
       moduleTransform: this.#moduleTransform
     };
   }
@@ -572,9 +637,7 @@ export class NextProductWorkflow {
   #renderDocument(routePath = "/"): string {
     const title = this.#readTitle(routePath);
     const pagePath = this.#resolvePagePathForRoute(routePath);
-    const pageModule = pagePath
-      ? pagePath.slice(this.projectRoot.length).replace(/\.(?:tsx?|jsx)$/u, ".js")
-      : null;
+    const pageModule = pagePath ? pagePath.slice(this.projectRoot.length).replace(/\.(?:tsx?|jsx)$/u, ".js") : null;
     const globalsHref = this.workspace.exists(join(this.projectRoot, "app/globals.css"))
       ? '<link rel="stylesheet" href="/app/globals.css" />'
       : "";
@@ -593,9 +656,9 @@ export class NextProductWorkflow {
     });
     return [
       "<!doctype html>",
-      "<html lang=\"en\">",
+      '<html lang="en">',
       "<head>",
-      "<meta charset=\"UTF-8\" />",
+      '<meta charset="UTF-8" />',
       `<title>${escapeHtml(title)}</title>`,
       `<script type="importmap">${importMap}</script>`,
       globalsHref,
@@ -605,7 +668,7 @@ export class NextProductWorkflow {
       `<div id="app"><main><h1>${escapeHtml(title)}</h1><p>Next.js Preview</p></main></div>`,
       `<script>window.__NEXT_PREVIEW_ROUTE__=${JSON.stringify(routePath)};</script>`,
       `<script>window.__NEXT_PREVIEW_PAGE_MODULE__=${JSON.stringify(pageModule)};</script>`,
-      "<script type=\"module\" src=\"/_next/static/chunks/app.js\"></script>",
+      '<script type="module" src="/_next/static/chunks/app.js"></script>',
       "</body></html>"
     ].join("");
   }
@@ -630,26 +693,32 @@ export class NextProductWorkflow {
     return {
       statusCode: 200,
       headers: { "content-type": "text/javascript; charset=utf-8" },
-      body: transformModule(layoutPath, this.workspace.readText(layoutPath), (specifier) => this.#resolvePreviewSpecifier(specifier), {
-        importerPath: layoutPath,
-        projectRoot: this.projectRoot,
-        workspace: this.workspace
-      })
+      body: transformModule(
+        layoutPath,
+        this.workspace.readText(layoutPath),
+        (specifier) => this.#resolvePreviewSpecifier(specifier),
+        {
+          importerPath: layoutPath,
+          projectRoot: this.projectRoot,
+          workspace: this.workspace
+        }
+      )
     };
   }
 
   #resolvePagePathForRoute(routePath: string): string | null {
     const normalized = normalizeRoutePath(routePath);
-    const candidates = normalized === "/"
-      ? ["app/page.tsx", "app/page.jsx", "app/page.js", "pages/index.tsx", "pages/index.jsx", "pages/index.js"]
-      : [
-        `app${normalized}/page.tsx`,
-        `app${normalized}/page.jsx`,
-        `app${normalized}/page.js`,
-        `pages${normalized}.tsx`,
-        `pages${normalized}.jsx`,
-        `pages${normalized}.js`
-      ];
+    const candidates =
+      normalized === "/"
+        ? ["app/page.tsx", "app/page.jsx", "app/page.js", "pages/index.tsx", "pages/index.jsx", "pages/index.js"]
+        : [
+            `app${normalized}/page.tsx`,
+            `app${normalized}/page.jsx`,
+            `app${normalized}/page.js`,
+            `pages${normalized}.tsx`,
+            `pages${normalized}.jsx`,
+            `pages${normalized}.js`
+          ];
     for (const relative of candidates) {
       const absolute = join(this.projectRoot, relative);
       if (this.workspace.exists(absolute)) return absolute;
@@ -671,9 +740,7 @@ export class NextProductWorkflow {
     try {
       const pagePath = this.#resolvePagePathForRoute(routePath) || this.#resolvePagePath();
       const page = this.workspace.readText(pagePath);
-      return page.match(/<h1[^>]*>([^<]+)<\/h1>/)?.[1]
-        || page.match(/title:\s*["']([^"']+)["']/)?.[1]
-        || "Next.js";
+      return page.match(/<h1[^>]*>([^<]+)<\/h1>/)?.[1] || page.match(/title:\s*["']([^"']+)["']/)?.[1] || "Next.js";
     } catch {
       return "Next.js";
     }
@@ -785,19 +852,22 @@ export class NextProductWorkflow {
     if (this.#shouldKeepInstalledPackage(pkg)) return;
     const packageRoot = join(this.projectRoot, "node_modules", pkg);
     if (pkg === "next") {
-      this.workspace.writeText(join(packageRoot, "package.json"), JSON.stringify({
-        name: "next",
-        nuriteoFixture: true,
-        version: "15.5.26",
-        type: "module",
-        bin: { next: "dist/bin/next.cjs" },
-        exports: {
-          ".": "./index.js",
-          "./link": "./link.js",
-          "./navigation": "./navigation.js",
-          "./image": "./image.js"
-        }
-      }));
+      this.workspace.writeText(
+        join(packageRoot, "package.json"),
+        JSON.stringify({
+          name: "next",
+          nuriteoFixture: true,
+          version: "15.5.26",
+          type: "module",
+          bin: { next: "dist/bin/next.cjs" },
+          exports: {
+            ".": "./index.js",
+            "./link": "./link.js",
+            "./navigation": "./navigation.js",
+            "./image": "./image.js"
+          }
+        })
+      );
       this.workspace.writeText(
         join(packageRoot, "dist/bin/next.cjs"),
         [
@@ -813,23 +883,23 @@ export class NextProductWorkflow {
       this.workspace.writeText(
         join(packageRoot, "link.js"),
         [
-          "import { jsx as _jsx } from \"react/jsx-runtime\";",
+          'import { jsx as _jsx } from "react/jsx-runtime";',
           "function previewBase() {",
           "  const match = location.pathname.match(/^(.*?\\/__preview\\/[^/]+\\/\\d+)/);",
-          "  return match ? match[1] : \"\";",
+          '  return match ? match[1] : "";',
           "}",
-          "export default function Link({ href = \"#\", children, ...props }) {",
-          "  return _jsx(\"a\", {",
+          'export default function Link({ href = "#", children, ...props }) {',
+          '  return _jsx("a", {',
           "    ...props,",
           "    href,",
           "    children,",
           "    onClick(event) {",
           "      if (props.onClick) props.onClick(event);",
           "      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;",
-          "      if (typeof href !== \"string\" || href.startsWith(\"http\") || href.startsWith(\"mailto:\")) return;",
+          '      if (typeof href !== "string" || href.startsWith("http") || href.startsWith("mailto:")) return;',
           "      event.preventDefault();",
           "      const base = previewBase();",
-          "      const next = href.startsWith(\"/\") ? href : `/${href}`;",
+          '      const next = href.startsWith("/") ? href : `/${href}`;',
           "      location.assign(`${base}${next}${location.search}`);",
           "    }",
           "  });",
@@ -842,16 +912,16 @@ export class NextProductWorkflow {
         [
           "function previewBase() {",
           "  const match = location.pathname.match(/^(.*?\\/__preview\\/[^/]+\\/\\d+)/);",
-          "  return match ? match[1] : \"\";",
+          '  return match ? match[1] : "";',
           "}",
           "function currentRoute() {",
           "  const match = location.pathname.match(/\\/__preview\\/[^/]+\\/\\d+(\\/.*)?$/);",
-          "  return match && match[1] ? match[1] : \"/\";",
+          '  return match && match[1] ? match[1] : "/";',
           "}",
           "export function useRouter() {",
           "  return {",
-          "    push(href) { location.assign(`${previewBase()}${href.startsWith(\"/\") ? href : `/${href}`}${location.search}`); },",
-          "    replace(href) { location.replace(`${previewBase()}${href.startsWith(\"/\") ? href : `/${href}`}${location.search}`); },",
+          '    push(href) { location.assign(`${previewBase()}${href.startsWith("/") ? href : `/${href}`}${location.search}`); },',
+          '    replace(href) { location.replace(`${previewBase()}${href.startsWith("/") ? href : `/${href}`}${location.search}`); },',
           "    back() { history.back(); },",
           "    prefetch() {}",
           "  };",
@@ -863,30 +933,36 @@ export class NextProductWorkflow {
       );
       this.workspace.writeText(
         join(packageRoot, "image.js"),
-        "import { jsx as _jsx } from \"react/jsx-runtime\";\nexport default function Image({ src = \"\", alt = \"\", ...props }) { return _jsx(\"img\", { src, alt, ...props }); }\n"
+        'import { jsx as _jsx } from "react/jsx-runtime";\nexport default function Image({ src = "", alt = "", ...props }) { return _jsx("img", { src, alt, ...props }); }\n'
       );
       return;
     }
     if (pkg === "react") {
-      this.workspace.writeText(join(packageRoot, "package.json"), JSON.stringify({
-        name: "react",
-        nuriteoFixture: true,
-        version: "19.0.0",
-        type: "module",
-        exports: { ".": "./index.js", "./jsx-runtime": "./jsx-runtime.js", "./jsx-dev-runtime": "./jsx-runtime.js" }
-      }));
+      this.workspace.writeText(
+        join(packageRoot, "package.json"),
+        JSON.stringify({
+          name: "react",
+          nuriteoFixture: true,
+          version: "19.0.0",
+          type: "module",
+          exports: { ".": "./index.js", "./jsx-runtime": "./jsx-runtime.js", "./jsx-dev-runtime": "./jsx-runtime.js" }
+        })
+      );
       this.workspace.writeText(join(packageRoot, "index.js"), REACT_SHIM);
       this.workspace.writeText(join(packageRoot, "jsx-runtime.js"), JSX_RUNTIME_SHIM);
       return;
     }
     if (pkg === "react-dom") {
-      this.workspace.writeText(join(packageRoot, "package.json"), JSON.stringify({
-        name: "react-dom",
-        nuriteoFixture: true,
-        version: "19.0.0",
-        type: "module",
-        exports: { ".": "./client.js", "./client": "./client.js" }
-      }));
+      this.workspace.writeText(
+        join(packageRoot, "package.json"),
+        JSON.stringify({
+          name: "react-dom",
+          nuriteoFixture: true,
+          version: "19.0.0",
+          type: "module",
+          exports: { ".": "./client.js", "./client": "./client.js" }
+        })
+      );
       this.workspace.writeText(join(packageRoot, "client.js"), REACT_DOM_SHIM);
     }
   }
@@ -897,4 +973,3 @@ export class NextProductWorkflow {
     }
   }
 }
-

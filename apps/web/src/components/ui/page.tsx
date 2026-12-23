@@ -12,7 +12,9 @@ const pageStyles = tv({
 
 /** Every signed-in screen shares this column, so titles never move between screens. */
 function Page({ className, ...props }: ComponentProps<"main">) {
-  return <main data-slot="page" id="main-content" tabIndex={-1} className={pageStyles().page({ className })} {...props} />;
+  return (
+    <main data-slot="page" id="main-content" tabIndex={-1} className={pageStyles().page({ className })} {...props} />
+  );
 }
 
 /** Caps the line length of a single-column form inside a page. */

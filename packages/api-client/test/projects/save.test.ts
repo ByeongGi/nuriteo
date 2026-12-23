@@ -99,11 +99,7 @@ async function testSaveLifecycleWireContract(): Promise<void> {
     bundleId: BUNDLE_ID,
     projectVersion: 2
   });
-  await abortSaveSession(
-    client,
-    { owner: OWNER, projectId: PROJECT_ID, sessionId: SESSION_ID },
-    { csrfToken: CSRF }
-  );
+  await abortSaveSession(client, { owner: OWNER, projectId: PROJECT_ID, sessionId: SESSION_ID }, { csrfToken: CSRF });
 
   assert.equal(calls[0]?.url, `${PROJECT_PATH}/save-sessions`);
   assert.equal(calls[0]?.init.method, "POST");
@@ -184,18 +180,22 @@ async function testMultipartWireContract(): Promise<void> {
   assert.deepEqual(reconciled.data, { state: "notCommitted" });
 
   const createBody = JSON.parse(String(calls[0]?.init.body)) as { parts: unknown[] };
-  assert.deepEqual(createBody.parts, parts.map((part) => ({
-    partNumber: part.partNumber,
-    expectedBytes: part.expectedBytes,
-    sha256: DIGEST_BASE64
-  })));
+  assert.deepEqual(
+    createBody.parts,
+    parts.map((part) => ({
+      partNumber: part.partNumber,
+      expectedBytes: part.expectedBytes,
+      sha256: DIGEST_BASE64
+    }))
+  );
   assert.equal(calls[1]?.url, `${PROJECT_PATH}/save-sessions/${SESSION_ID}/parts`);
   assert.equal(calls[2]?.url, `${PROJECT_PATH}/save-sessions/${SESSION_ID}/parts/receipts`);
 
   const mismatchedCapability = createApiClient({
-    fetch: async () => jsonResponse(capabilities.map((item, index) =>
-      index === 0 ? capability(item.expectedBytes, OTHER_DIGEST_BASE64) : item
-    ))
+    fetch: async () =>
+      jsonResponse(
+        capabilities.map((item, index) => (index === 0 ? capability(item.expectedBytes, OTHER_DIGEST_BASE64) : item))
+      )
   });
   await assert.rejects(
     issueSaveParts(
@@ -232,42 +232,48 @@ async function testUploadCapabilityBoundary(): Promise<void> {
   assert.equal(headers.get("content-length"), null, "the Browser owns Content-Length");
   assert.equal(headers.get("x-amz-checksum-sha256"), DIGEST_BASE64);
 
-  const rejected = await captureError(uploadSaveCapability(signed, part, body, {
-    fetch: async () => new Response(null, { status: 503 })
-  }));
+  const rejected = await captureError(
+    uploadSaveCapability(signed, part, body, {
+      fetch: async () => new Response(null, { status: 503 })
+    })
+  );
   assert.ok(rejected instanceof ProjectTransferError);
   assert.equal(rejected.phase, "upload");
   assert.equal(rejected.kind, "rejected");
   assert.equal(rejected.retryable, true);
   assert.doesNotMatch(JSON.stringify(rejected), /signature|storage\.example/u);
 
-  const missingEtag = await captureError(uploadSaveCapability(signed, part, body, {
-    fetch: async () => new Response(null, { status: 200 })
-  }));
+  const missingEtag = await captureError(
+    uploadSaveCapability(signed, part, body, {
+      fetch: async () => new Response(null, { status: 200 })
+    })
+  );
   assert.ok(missingEtag instanceof ProjectTransferError);
   assert.equal(missingEtag.phase, "upload");
   assert.equal(missingEtag.kind, "invalid-response");
   assert.match(missingEtag.message, /upload response/u);
 
-  const ambiguousEtag = await captureError(uploadSaveCapability(signed, part, body, {
-    fetch: async () => new Response(null, { status: 200, headers: { etag: '"one", "two"' } })
-  }));
+  const ambiguousEtag = await captureError(
+    uploadSaveCapability(signed, part, body, {
+      fetch: async () => new Response(null, { status: 200, headers: { etag: '"one", "two"' } })
+    })
+  );
   assert.ok(ambiguousEtag instanceof ProjectTransferError);
   assert.equal(ambiguousEtag.kind, "invalid-response");
 
-  const mismatchedResponseChecksum = await captureError(uploadSaveCapability(signed, part, body, {
-    fetch: async () => new Response(null, {
-      status: 200,
-      headers: { etag: '"object-etag"', "x-amz-checksum-sha256": OTHER_DIGEST_BASE64 }
+  const mismatchedResponseChecksum = await captureError(
+    uploadSaveCapability(signed, part, body, {
+      fetch: async () =>
+        new Response(null, {
+          status: 200,
+          headers: { etag: '"object-etag"', "x-amz-checksum-sha256": OTHER_DIGEST_BASE64 }
+        })
     })
-  }));
+  );
   assert.ok(mismatchedResponseChecksum instanceof ProjectTransferError);
   assert.equal(mismatchedResponseChecksum.kind, "integrity");
 
-  await assert.rejects(
-    uploadSaveCapability(signed, { ...part, sha256: "0".repeat(64) }, body),
-    ApiConfigurationError
-  );
+  await assert.rejects(uploadSaveCapability(signed, { ...part, sha256: "0".repeat(64) }, body), ApiConfigurationError);
 
   for (const url of [
     "http://storage.example.test/bucket?signature=secret",
@@ -323,16 +329,20 @@ async function testRelayUploadCapabilityBoundary(): Promise<void> {
   const relayClient = createApiClient({
     fetch: async () => jsonResponse(saveSession("single", relay), 201)
   });
-  const created = await createSaveSession(relayClient, {
-    owner: OWNER,
-    projectId: PROJECT_ID,
-    projectEtag: '"project-v1"',
-    idempotencyKey: "save-client-relay-identity-0001",
-    physicalBytes: body.size,
-    logicalBytes: body.size,
-    fileCount: 1,
-    sha256: DIGEST_HEX
-  }, { csrfToken: CSRF });
+  const created = await createSaveSession(
+    relayClient,
+    {
+      owner: OWNER,
+      projectId: PROJECT_ID,
+      projectEtag: '"project-v1"',
+      idempotencyKey: "save-client-relay-identity-0001",
+      physicalBytes: body.size,
+      logicalBytes: body.size,
+      fileCount: 1,
+      sha256: DIGEST_HEX
+    },
+    { csrfToken: CSRF }
+  );
   assert.equal(created.data.upload?.transport, "relay");
   assert.equal(created.data.upload?.path, relay.path);
 
@@ -341,18 +351,22 @@ async function testRelayUploadCapabilityBoundary(): Promise<void> {
   const issueClient = createApiClient({
     fetch: async () => jsonResponse([multipartCapability])
   });
-  const issued = await issueSaveParts(issueClient, {
-    owner: OWNER,
-    projectId: PROJECT_ID,
-    sessionId: SESSION_ID,
-    parts: [multipartPart]
-  }, { csrfToken: CSRF });
+  const issued = await issueSaveParts(
+    issueClient,
+    {
+      owner: OWNER,
+      projectId: PROJECT_ID,
+      sessionId: SESSION_ID,
+      parts: [multipartPart]
+    },
+    { csrfToken: CSRF }
+  );
   assert.equal(issued.data[0]?.transport, "relay");
   assert.equal(issued.data[0]?.path, multipartCapability.path);
-  assert.deepEqual(issued.data[0]?.headers.map((header) => header.name), [
-    "content-type",
-    "x-nuriteo-content-sha256"
-  ]);
+  assert.deepEqual(
+    issued.data[0]?.headers.map((header) => header.name),
+    ["content-type", "x-nuriteo-content-sha256"]
+  );
 
   let failedFetches = 0;
   const neverFetch = async () => {
@@ -367,21 +381,17 @@ async function testRelayUploadCapabilityBoundary(): Promise<void> {
     { ...relay, path: relay.path.replace(PROJECT_ID, USER_ID) },
     { ...relay, expectedBytes: body.size + 1 },
     { ...relay, headers: [...relay.headers, { name: "x-amz-checksum-sha256", value: DIGEST_BASE64 }] },
-    { ...relay, headers: relay.headers.map((header) => (
-      header.name.toLowerCase() === "x-nuriteo-content-sha256"
-        ? { ...header, value: OTHER_DIGEST_BASE64 }
-        : header
-    )) },
+    {
+      ...relay,
+      headers: relay.headers.map((header) =>
+        header.name.toLowerCase() === "x-nuriteo-content-sha256" ? { ...header, value: OTHER_DIGEST_BASE64 } : header
+      )
+    },
     { ...relay, extra: true }
   ];
   for (const malformed of malformedCapabilities) {
     await assert.rejects(
-      uploadSaveCapability(
-        malformed as RelaySaveUploadCapability,
-        part,
-        body,
-        { ...relayOptions, fetch: neverFetch }
-      ),
+      uploadSaveCapability(malformed as RelaySaveUploadCapability, part, body, { ...relayOptions, fetch: neverFetch }),
       ApiConfigurationError
     );
   }
@@ -411,31 +421,38 @@ async function testRelayUploadCapabilityBoundary(): Promise<void> {
   assert.equal(failedFetches, 0, "malformed or mixed transport data must fail before fetch");
 
   let rejectedCalls = 0;
-  const rejected = await captureError(uploadSaveCapability(relay, part, body, {
-    ...relayOptions,
-    fetch: async () => {
-      rejectedCalls += 1;
-      return Response.json({
-        type: "/docs/problems/upload",
-        title: "Upload rejected",
-        status: 503,
-        detail: "The relay is unavailable.",
-        instance: relay.path,
-        code: "UPLOAD_UNAVAILABLE",
-        request_id: "request-relay-upload",
-        errors: []
-      }, { status: 503, headers: { "content-type": "application/problem+json" } });
-    }
-  }));
+  const rejected = await captureError(
+    uploadSaveCapability(relay, part, body, {
+      ...relayOptions,
+      fetch: async () => {
+        rejectedCalls += 1;
+        return Response.json(
+          {
+            type: "/docs/problems/upload",
+            title: "Upload rejected",
+            status: 503,
+            detail: "The relay is unavailable.",
+            instance: relay.path,
+            code: "UPLOAD_UNAVAILABLE",
+            request_id: "request-relay-upload",
+            errors: []
+          },
+          { status: 503, headers: { "content-type": "application/problem+json" } }
+        );
+      }
+    })
+  );
   assert.ok(rejected instanceof ApiError);
   assert.equal(rejected.status, 503);
   assert.equal(rejectedCalls, 1, "a non-replayable upload must never retry automatically");
   assert.doesNotMatch(String(rejected), /csrf|checksum|signature|secret/iu);
 
-  const malformedSuccess = await captureError(uploadSaveCapability(relay, part, body, {
-    ...relayOptions,
-    fetch: async () => new Response(null, { status: 200 })
-  }));
+  const malformedSuccess = await captureError(
+    uploadSaveCapability(relay, part, body, {
+      ...relayOptions,
+      fetch: async () => new Response(null, { status: 200 })
+    })
+  );
   assert.ok(malformedSuccess instanceof ProjectTransferError);
   assert.equal(malformedSuccess.kind, "invalid-response");
 }
@@ -445,51 +462,65 @@ async function testHardTransferDeadlines(): Promise<void> {
   const part: SavePart = { partNumber: 1, expectedBytes: body.size, sha256: DIGEST_HEX };
   let resolveUpload: (response: Response) => void = () => undefined;
   let uploadBodyCancelled = false;
-  const uploadFetch = new Promise<Response>((resolve) => { resolveUpload = resolve; });
-  const uploadError = await captureWithin(uploadSaveCapability(
-    capability(body.size, DIGEST_BASE64),
-    part,
-    body,
-    { timeoutMs: 10, fetch: () => uploadFetch }
-  ));
+  const uploadFetch = new Promise<Response>((resolve) => {
+    resolveUpload = resolve;
+  });
+  const uploadError = await captureWithin(
+    uploadSaveCapability(capability(body.size, DIGEST_BASE64), part, body, { timeoutMs: 10, fetch: () => uploadFetch })
+  );
   assert.ok(uploadError instanceof ProjectTransferError);
   assert.equal(uploadError.kind, "timeout");
-  resolveUpload(new Response(new ReadableStream<Uint8Array>({
-    cancel() { uploadBodyCancelled = true; }
-  }), {
-    status: 200,
-    headers: { etag: '"late-upload"' }
-  }));
+  resolveUpload(
+    new Response(
+      new ReadableStream<Uint8Array>({
+        cancel() {
+          uploadBodyCancelled = true;
+        }
+      }),
+      {
+        status: 200,
+        headers: { etag: '"late-upload"' }
+      }
+    )
+  );
   await nextTurn();
   assert.equal(uploadBodyCancelled, true, "a late upload response body must be cancelled");
 
   const bytes = new TextEncoder().encode("downloaded project bundle");
   const descriptor = contentDescriptor(bytes);
   let rejectFetch: (reason: unknown) => void = () => undefined;
-  const ignoredDownloadFetch = new Promise<Response>((_resolve, reject) => { rejectFetch = reject; });
-  const fetchTimeout = await captureWithin(downloadProjectContent(descriptor, {
-    timeoutMs: 10,
-    sink: noOpSink(),
-    fetch: () => ignoredDownloadFetch
-  }));
+  const ignoredDownloadFetch = new Promise<Response>((_resolve, reject) => {
+    rejectFetch = reject;
+  });
+  const fetchTimeout = await captureWithin(
+    downloadProjectContent(descriptor, {
+      timeoutMs: 10,
+      sink: noOpSink(),
+      fetch: () => ignoredDownloadFetch
+    })
+  );
   assert.ok(fetchTimeout instanceof ProjectTransferError);
   assert.equal(fetchTimeout.kind, "timeout");
   rejectFetch(new Error("late fetch rejection"));
   await nextTurn();
 
   let sinkAbortCalled = false;
-  const sinkTimeout = await captureWithin(downloadProjectContent(descriptor, {
-    timeoutMs: 10,
-    sink: {
-      async write() { return new Promise<void>(() => undefined); },
-      async complete() {},
-      async abort() {
-        sinkAbortCalled = true;
-        return new Promise<void>(() => undefined);
-      }
-    },
-    fetch: async () => binaryResponse(bytes, descriptor)
-  }));
+  const sinkTimeout = await captureWithin(
+    downloadProjectContent(descriptor, {
+      timeoutMs: 10,
+      sink: {
+        async write() {
+          return new Promise<void>(() => undefined);
+        },
+        async complete() {},
+        async abort() {
+          sinkAbortCalled = true;
+          return new Promise<void>(() => undefined);
+        }
+      },
+      fetch: async () => binaryResponse(bytes, descriptor)
+    })
+  );
   assert.ok(sinkTimeout instanceof ProjectTransferError);
   assert.equal(sinkTimeout.kind, "timeout");
   await nextTurn();
@@ -541,23 +572,29 @@ async function testDownloadFailuresAndCoreErrors(): Promise<void> {
   const sink: ProjectContentSink<void> = {
     async write() {},
     async complete() {},
-    async abort(error) { aborts.push(error); }
+    async abort(error) {
+      aborts.push(error);
+    }
   };
   const corrupt = Uint8Array.from(bytes);
   corrupt[0] = (corrupt[0] ?? 0) ^ 0xff;
-  const integrity = await captureError(downloadProjectContent(descriptor, {
-    sink,
-    fetch: async () => binaryResponse(corrupt, descriptor)
-  }));
+  const integrity = await captureError(
+    downloadProjectContent(descriptor, {
+      sink,
+      fetch: async () => binaryResponse(corrupt, descriptor)
+    })
+  );
   assert.ok(integrity instanceof ProjectTransferError);
   assert.equal(integrity.kind, "integrity");
   assert.equal(aborts.at(-1)?.kind, "integrity");
 
-  const tooLarge = await captureError(downloadProjectContent(descriptor, {
-    sink,
-    maxBytes: bytes.byteLength - 1,
-    fetch: async () => assert.fail("oversized descriptor must fail before fetch")
-  }));
+  const tooLarge = await captureError(
+    downloadProjectContent(descriptor, {
+      sink,
+      maxBytes: bytes.byteLength - 1,
+      fetch: async () => assert.fail("oversized descriptor must fail before fetch")
+    })
+  );
   assert.ok(tooLarge instanceof ProjectTransferError);
   assert.equal(tooLarge.kind, "too-large");
 
@@ -571,32 +608,45 @@ async function testDownloadFailuresAndCoreErrors(): Promise<void> {
     request_id: "request-save-download",
     errors: []
   };
-  const coreError = await captureError(downloadProjectContent(descriptor, {
-    sink,
-    fetch: async () => Response.json(problem, {
-      status: 503,
-      headers: { "content-type": "application/problem+json" }
+  const coreError = await captureError(
+    downloadProjectContent(descriptor, {
+      sink,
+      fetch: async () =>
+        Response.json(problem, {
+          status: 503,
+          headers: { "content-type": "application/problem+json" }
+        })
     })
-  }));
+  );
   assert.ok(coreError instanceof ApiError);
   assert.equal(coreError.code, "COMMIT_OUTCOME_UNKNOWN");
   assert.equal(coreError.retryable, true);
 
   let invalidMetadataBodyCancelled = false;
-  const invalidMetadata = await captureError(downloadProjectContent(descriptor, {
-    sink,
-    fetch: async () => new Response(new ReadableStream<Uint8Array>({
-      start(controller) { controller.enqueue(Uint8Array.from(bytes)); },
-      cancel() { invalidMetadataBodyCancelled = true; }
-    }), {
-      status: 200,
-      headers: {
-        "content-type": "text/plain",
-        "content-length": String(bytes.byteLength),
-        etag: descriptor.etag
-      }
+  const invalidMetadata = await captureError(
+    downloadProjectContent(descriptor, {
+      sink,
+      fetch: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(Uint8Array.from(bytes));
+            },
+            cancel() {
+              invalidMetadataBodyCancelled = true;
+            }
+          }),
+          {
+            status: 200,
+            headers: {
+              "content-type": "text/plain",
+              "content-length": String(bytes.byteLength),
+              etag: descriptor.etag
+            }
+          }
+        )
     })
-  }));
+  );
   assert.ok(invalidMetadata instanceof ProjectTransferError);
   assert.equal(invalidMetadata.kind, "invalid-response");
   assert.equal(invalidMetadataBodyCancelled, true);
@@ -605,9 +655,10 @@ async function testDownloadFailuresAndCoreErrors(): Promise<void> {
   const pending = downloadProjectContent(descriptor, {
     sink,
     signal: controller.signal,
-    fetch: async (_input, init) => new Promise((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => reject(new Error("abort secret")), { once: true });
-    })
+    fetch: async (_input, init) =>
+      new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("abort secret")), { once: true });
+      })
   });
   controller.abort("do-not-leak");
   const aborted = await captureError(pending);
@@ -637,26 +688,24 @@ async function testInputAndResponseValidation(): Promise<void> {
     ApiConfigurationError
   );
   await assert.rejects(
-    createSaveSession(neverFetch, {
-      ...baseInput,
-      physicalBytes: 64 * 1024 * 1024 + 1
-    }, { csrfToken: CSRF }),
+    createSaveSession(
+      neverFetch,
+      {
+        ...baseInput,
+        physicalBytes: 64 * 1024 * 1024 + 1
+      },
+      { csrfToken: CSRF }
+    ),
     ApiConfigurationError
   );
 
   const malformedSession = createApiClient({
     fetch: async () => jsonResponse({ ...saveSession("single", capability(6, DIGEST_BASE64)), secret: true }, 201)
   });
-  await assert.rejects(
-    createSaveSession(malformedSession, baseInput, { csrfToken: CSRF }),
-    ApiInvalidResponseError
-  );
+  await assert.rejects(createSaveSession(malformedSession, baseInput, { csrfToken: CSRF }), ApiInvalidResponseError);
 
   const mismatchedSingleCapability = createApiClient({
-    fetch: async () => jsonResponse(
-      saveSession("single", capability(6, OTHER_DIGEST_BASE64)),
-      201
-    )
+    fetch: async () => jsonResponse(saveSession("single", capability(6, OTHER_DIGEST_BASE64)), 201)
   });
   await assert.rejects(
     createSaveSession(mismatchedSingleCapability, baseInput, { csrfToken: CSRF }),
@@ -664,13 +713,14 @@ async function testInputAndResponseValidation(): Promise<void> {
   );
 
   const plaintextSingleCapability = createApiClient({
-    fetch: async () => jsonResponse(
-      saveSession("single", {
-        ...capability(6, DIGEST_BASE64),
-        url: "http://127.0.0.1:9000/bucket?signature=secret"
-      }),
-      201
-    )
+    fetch: async () =>
+      jsonResponse(
+        saveSession("single", {
+          ...capability(6, DIGEST_BASE64),
+          url: "http://127.0.0.1:9000/bucket?signature=secret"
+        }),
+        201
+      )
   });
   await assert.rejects(
     createSaveSession(plaintextSingleCapability, baseInput, { csrfToken: CSRF }),
@@ -738,11 +788,7 @@ function capability(expectedBytes: number, checksum: string): DirectSaveUploadCa
   };
 }
 
-function relayCapability(
-  kind: "single" | "part",
-  part: SavePart,
-  checksum: string
-): RelaySaveUploadCapability {
+function relayCapability(kind: "single" | "part", part: SavePart, checksum: string): RelaySaveUploadCapability {
   const base = `${PROJECT_PATH}/save-sessions/${SESSION_ID}/upload`;
   return {
     transport: "relay",
@@ -780,31 +826,30 @@ function binaryResponse(
 ): Response {
   let offset = 0;
   const boundaries = [...splitAt, bytes.byteLength];
-  return new Response(new ReadableStream<Uint8Array>({
-    pull(controller) {
-      const boundary = boundaries.shift();
-      if (boundary === undefined) {
-        controller.close();
-        return;
+  return new Response(
+    new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const boundary = boundaries.shift();
+        if (boundary === undefined) {
+          controller.close();
+          return;
+        }
+        controller.enqueue(Uint8Array.from(bytes.subarray(offset, boundary)));
+        offset = boundary;
       }
-      controller.enqueue(Uint8Array.from(bytes.subarray(offset, boundary)));
-      offset = boundary;
+    }),
+    {
+      status: 200,
+      headers: {
+        "content-type": "application/octet-stream",
+        "content-length": String(bytes.byteLength),
+        etag: descriptor.etag
+      }
     }
-  }), {
-    status: 200,
-    headers: {
-      "content-type": "application/octet-stream",
-      "content-length": String(bytes.byteLength),
-      etag: descriptor.etag
-    }
-  });
+  );
 }
 
-function jsonResponse(
-  body: unknown,
-  status = 200,
-  headers: HeadersInit = {}
-): Response {
+function jsonResponse(body: unknown, status = 200, headers: HeadersInit = {}): Response {
   return Response.json(body, {
     status,
     headers: { "content-type": "application/json", ...Object.fromEntries(new Headers(headers)) }

@@ -14,17 +14,13 @@ try {
   for (const artifact of artifacts.values()) {
     const destination = path.join(root, artifact.path);
     fs.mkdirSync(path.dirname(destination), { recursive: true });
-    const content = artifact.kind === "oci-digest"
-      ? `sha256:${artifact.id.charCodeAt(0).toString(16).padStart(2, "0").repeat(32)}\n`
-      : `${artifact.id}\n`;
+    const content =
+      artifact.kind === "oci-digest"
+        ? `sha256:${artifact.id.charCodeAt(0).toString(16).padStart(2, "0").repeat(32)}\n`
+        : `${artifact.id}\n`;
     fs.writeFileSync(destination, content);
   }
-  const manifest = buildManifest(
-    inventory,
-    root,
-    "a".repeat(40),
-    "2026-10-11T00:00:00.000Z",
-  );
+  const manifest = buildManifest(inventory, root, "a".repeat(40), "2026-10-11T00:00:00.000Z");
   fs.writeFileSync(path.join(root, "release-manifest.json"), `${JSON.stringify(manifest)}\n`);
   assert.deepEqual(verifyManifest(manifest, inventory, root), { artifacts: 36, bundles: 2 });
   assert.equal(manifest.artifacts.filter(({ kind }) => kind === "oci-image").length, 6);

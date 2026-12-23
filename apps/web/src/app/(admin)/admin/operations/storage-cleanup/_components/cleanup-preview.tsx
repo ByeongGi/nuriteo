@@ -29,21 +29,39 @@ export function StorageCleanupPreview({ initial }: { readonly initial: AdminPoli
         description={copy.description}
       />
       <StatusSummary
-        actions={<>
-          <Button type="button" onClick={refresh} disabled={mutation.isPending}>{mutation.isPending ? copy.checking : copy.recheck}</Button>
-          <Button render={<Link href="/admin/system/settings?category=object_storage" />}>{copy.settings}</Button>
-        </>}
+        actions={
+          <>
+            <Button type="button" onClick={refresh} disabled={mutation.isPending}>
+              {mutation.isPending ? copy.checking : copy.recheck}
+            </Button>
+            <Button render={<Link href="/admin/system/settings?category=object_storage" />}>{copy.settings}</Button>
+          </>
+        }
         badge={preview.gcEnabled ? copy.gcOn : copy.gcOff}
         tone={preview.gcEnabled ? "success" : "warning"}
         title={candidates === 0 ? copy.nothing : formatMessage(copy.candidates, { amount })}
         description={cleanupNote(preview, t)}
       >
-        <Facts items={[
-          { label: copy.files, value: amount },
-          { label: copy.space, value: reachedLimit ? formatMessage(copy.spaceAtLeast, { size: formatBytes(preview.expectedReclaimBytes, t) }) : formatBytes(preview.expectedReclaimBytes, t) },
-          { label: copy.grace, value: preview.gracePeriodSeconds === 0 ? copy.none : formatDuration(preview.gracePeriodSeconds, t) }
-        ]} />
-        {reachedLimit ? <p className="m-0 text-sm text-muted-foreground">{formatMessage(copy.limitNote, { count: formatCount(preview.batchLimit, t) })}</p> : null}
+        <Facts
+          items={[
+            { label: copy.files, value: amount },
+            {
+              label: copy.space,
+              value: reachedLimit
+                ? formatMessage(copy.spaceAtLeast, { size: formatBytes(preview.expectedReclaimBytes, t) })
+                : formatBytes(preview.expectedReclaimBytes, t)
+            },
+            {
+              label: copy.grace,
+              value: preview.gracePeriodSeconds === 0 ? copy.none : formatDuration(preview.gracePeriodSeconds, t)
+            }
+          ]}
+        />
+        {reachedLimit ? (
+          <p className="m-0 text-sm text-muted-foreground">
+            {formatMessage(copy.limitNote, { count: formatCount(preview.batchLimit, t) })}
+          </p>
+        ) : null}
         {failure ? <ConsoleFeedback error>{copy.failed}</ConsoleFeedback> : null}
       </StatusSummary>
     </Page>

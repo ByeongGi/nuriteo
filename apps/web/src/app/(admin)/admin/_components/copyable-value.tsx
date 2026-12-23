@@ -17,8 +17,15 @@ export function CopyableValue({ description, label, value }: CopyableValueProps)
     <div className="grid min-w-0 gap-1.5">
       <span className="text-sm font-medium text-foreground">{label}</span>
       <div className="flex min-w-0 gap-2 max-[40rem]:flex-col">
-        <output aria-label={label} className="min-w-0 flex-1 select-all rounded-md bg-subtle px-3 py-2.5 font-mono text-xs leading-5 text-foreground [overflow-wrap:anywhere]">{value}</output>
-        <Button className="shrink-0" onClick={() => void copy(value)}>{result === "copied" ? text.copied : text.copy}</Button>
+        <output
+          aria-label={label}
+          className="min-w-0 flex-1 select-all rounded-md bg-subtle px-3 py-2.5 font-mono text-xs leading-5 text-foreground [overflow-wrap:anywhere]"
+        >
+          {value}
+        </output>
+        <Button className="shrink-0" onClick={() => void copy(value)}>
+          {result === "copied" ? text.copied : text.copy}
+        </Button>
       </div>
       {description === undefined ? null : <p className="m-0 text-xs text-muted-foreground">{description}</p>}
       <p className={result === "failed" ? "m-0 text-xs text-danger" : "sr-only"} aria-live="polite">

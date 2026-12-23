@@ -18,8 +18,8 @@ const project = createProjectWorkspaceStore({
 });
 
 project.acquireWriter("writer-a");
-project.writeText("package.json", "{\"name\":\"app\"}\n");
-project.writeText("/workspace/app/src/main.js", "console.log(\"hello\")\n");
+project.writeText("package.json", '{"name":"app"}\n');
+project.writeText("/workspace/app/src/main.js", 'console.log("hello")\n');
 
 const saved = project.save({
   owner: "writer-a",
@@ -33,10 +33,10 @@ const snapshot = project.snapshot();
 assert.equal(snapshot.projectId, "project-a");
 assert.equal(snapshot.root, "/workspace/app");
 assert.equal(snapshot.metadata.packageManager, "pnpm");
-assert.deepEqual(snapshot.files.map((file) => file.path), [
-  "/workspace/app/package.json",
-  "/workspace/app/src/main.js"
-]);
+assert.deepEqual(
+  snapshot.files.map((file) => file.path),
+  ["/workspace/app/package.json", "/workspace/app/src/main.js"]
+);
 
 const restored = createProjectWorkspaceStore({
   projectId: "project-a",
@@ -45,7 +45,7 @@ const restored = createProjectWorkspaceStore({
   lease
 });
 assert.deepEqual(restored.loadLatest(), snapshot);
-assert.equal(restored.readText("src/main.js"), "console.log(\"hello\")\n");
+assert.equal(restored.readText("src/main.js"), 'console.log("hello")\n');
 
 opfs.writeFile("projects/project-a/2.tmp", { broken: true });
 assert.deepEqual(restored.recoverLatest(), snapshot);

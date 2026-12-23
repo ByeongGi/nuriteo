@@ -69,7 +69,11 @@ const commands: Case[] = [
   { name: "quit-append", script: "sed '1{a after\nq}' a.txt" },
   { name: "line-number", script: "sed -n '$=' lines.txt; sed = a.txt" },
   { name: "list", script: "sed -n l tabs.txt crlf.txt" },
-  { name: "list-wrap", script: "sed -n 'l;l 10;l 0'", stdin: "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz\n" },
+  {
+    name: "list-wrap",
+    script: "sed -n 'l;l 10;l 0'",
+    stdin: "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz\n"
+  },
   { name: "list-bytes", script: "sed -n l utf8.txt; sed -n '1l' bin.dat" },
   { name: "list-option", script: "sed -n -l 8 l a.txt lines.txt" },
   { name: "block", script: "sed -n '/b/{p;p}' a.txt; sed '/a/{s/a/A/;s/l/L/}' a.txt" },
@@ -82,7 +86,7 @@ const commands: Case[] = [
   { name: "read-line", script: "sed 'R b.txt' a.txt lines.txt" },
   { name: "write-file", script: "sed -n '/a/w out' a.txt words.txt; cat out; sed -n 'W out2' a.txt; cat out2" },
   { name: "zap", script: "sed 'z;s/^$/E/' a.txt" },
-  { name: "filename", script: "sed -n '1F' a.txt; sed 1F" , stdin: "x\n" },
+  { name: "filename", script: "sed -n '1F' a.txt; sed 1F", stdin: "x\n" },
   { name: "comments", script: "sed -n '# comment\n/b/p # trailing\n'", stdin: abc },
   { name: "hash-n", script: "sed '#n\n2p' a.txt" },
   { name: "semicolons-spaces", script: "sed -n ' 2 p ; 3 ! d ; p ' a.txt" },
@@ -138,13 +142,22 @@ const errors: Case[] = [
   { name: "err-missing-label", script: "sed 'b nowhere' a.txt; echo $?", stderr: "exact" },
   { name: "err-bad-reference", script: "sed 's/x/\\1/' a.txt; echo $?", stderr: "exact" },
   { name: "err-bad-backref", script: "sed 's/\\(a\\)\\2/x/' a.txt; echo $?", stderr: "exact" },
-  { name: "err-regex-unmatched", script: "sed -E 's/(a/x/' a.txt; echo $?; sed -E 's/a{1/X/' a.txt; echo $?", stderr: "exact" },
+  {
+    name: "err-regex-unmatched",
+    script: "sed -E 's/(a/x/' a.txt; echo $?; sed -E 's/a{1/X/' a.txt; echo $?",
+    stderr: "exact"
+  },
   { name: "err-class-syntax", script: "sed 's/[:alpha:]/X/' a.txt; echo $?", stderr: "exact" },
   { name: "err-zero-address", script: "sed -n '0p' a.txt; echo $?; sed -n '0,5p' a.txt; echo $?", stderr: "exact" },
   { name: "err-s-zero", script: "sed 's/a/b/0' a.txt; echo $?", stderr: "exact" },
   { name: "err-multiple-g", script: "sed 's/a/b/gg' a.txt; echo $?", stderr: "exact" },
   { name: "err-script-file-missing", script: "sed -f nope a.txt; echo $?", stderr: "exact" },
-  { name: "err-script-file-line", script: "cat > s.sed; sed -f s.sed a.txt; echo $?", stdin: "p\nk\n", stderr: "exact" },
+  {
+    name: "err-script-file-line",
+    script: "cat > s.sed; sed -f s.sed a.txt; echo $?",
+    stdin: "p\nk\n",
+    stderr: "exact"
+  },
   { name: "err-no-script", script: "sed; echo $?" },
   { name: "err-bad-option", script: "sed -k p a.txt; echo $?" },
   { name: "err-text-missing", script: "sed a a.txt; echo $?", stderr: "exact" },
@@ -162,7 +175,11 @@ const regex: Case[] = [
   { name: "re-ere-anchor-escaped", script: "sed -E 's/a\\^b/X/; s/c\\$d/Y/'", stdin: "a^b c$d\n" },
   { name: "re-bracket-specials", script: "sed 's/[]]/R/; s/[\\\\]/B/; s/[.*]/S/g; s/[a-]/D/g'", stdin: "]\\.*-a\n" },
   { name: "re-bracket-escapes", script: "sed 'N;s/[\\n]/<nl>/; s/[\\t]/<tab>/'", stdin: "a\tb\nc\n" },
-  { name: "re-bracket-classes", script: "sed 's/[[:digit:]]\\+/N/g; s/[[:upper:][:space:]]/_/g'", stdin: "ab12 CD 345\n" },
+  {
+    name: "re-bracket-classes",
+    script: "sed 's/[[:digit:]]\\+/N/g; s/[[:upper:][:space:]]/_/g'",
+    stdin: "ab12 CD 345\n"
+  },
   { name: "re-bracket-negated", script: "sed 's/[^a-c]/./g'", stdin: "abcdef\n" },
   { name: "re-backref", script: "sed -n '/\\(.\\)\\1/p'", stdin: "ab\naab\nabb\n" },
   { name: "re-backref-ere", script: "sed -E 's/(.)(.)\\2\\1/<&>/'", stdin: "xabbay\n" },

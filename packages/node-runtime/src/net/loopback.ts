@@ -1,5 +1,15 @@
 import { parseHttpRequest, parseHttpResponse, serializeHttpRequest, serializeHttpResponse } from "./http-parser.ts";
-import type { LoopbackErrorCode, LoopbackFetchOptions, LoopbackHandler, LoopbackListener, LoopbackNetworkOptions, LoopbackWebSocketHandler, LoopbackWebSocketOptions, RuntimeHttpResponse, RuntimeWebSocket } from "./types.ts";
+import type {
+  LoopbackErrorCode,
+  LoopbackFetchOptions,
+  LoopbackHandler,
+  LoopbackListener,
+  LoopbackNetworkOptions,
+  LoopbackWebSocketHandler,
+  LoopbackWebSocketOptions,
+  RuntimeHttpResponse,
+  RuntimeWebSocket
+} from "./types.ts";
 
 export class LoopbackNetworkError extends Error {
   code: LoopbackErrorCode;
@@ -20,9 +30,18 @@ export class LoopbackNetwork {
     this.listeners = new Map();
   }
 
-  listen(port: number, handler: LoopbackHandler, options: { websocket?: LoopbackWebSocketHandler } = {}): { port: number; close: () => void } {
+  listen(
+    port: number,
+    handler: LoopbackHandler,
+    options: { websocket?: LoopbackWebSocketHandler } = {}
+  ): { port: number; close: () => void } {
     if (this.listeners.has(port)) throw new LoopbackNetworkError(`port in use: ${port}`, "EADDRINUSE");
-    const listener = { port, handler, ...(options.websocket ? { websocketHandler: options.websocket } : {}), closed: false };
+    const listener = {
+      port,
+      handler,
+      ...(options.websocket ? { websocketHandler: options.websocket } : {}),
+      closed: false
+    };
     this.listeners.set(port, listener);
     return {
       port,
@@ -59,9 +78,8 @@ export class LoopbackNetwork {
     if (options.signal?.aborted) throw new LoopbackNetworkError("client aborted", "ECONNABORTED");
 
     const responseBody = response.body || "";
-    const bodyBytes = typeof responseBody === "string"
-      ? new TextEncoder().encode(responseBody).byteLength
-      : responseBody.byteLength;
+    const bodyBytes =
+      typeof responseBody === "string" ? new TextEncoder().encode(responseBody).byteLength : responseBody.byteLength;
     const raw = serializeHttpResponse({ ...response, body: "" });
     if (raw.length + bodyBytes > (options.maxBytes ?? this.maxBytes)) {
       throw new LoopbackNetworkError("response exceeded max bytes", "ETOOBIG");
@@ -74,7 +92,8 @@ export class LoopbackNetwork {
     const port = Number(parsed.port || 80);
     const listener = this.listeners.get(port);
     if (!listener || listener.closed) throw new LoopbackNetworkError(`connection refused: ${port}`, "ECONNREFUSED");
-    if (!listener.websocketHandler) throw new LoopbackNetworkError(`websocket upgrade unavailable: ${port}`, "ENOUPGRADE");
+    if (!listener.websocketHandler)
+      throw new LoopbackNetworkError(`websocket upgrade unavailable: ${port}`, "ENOUPGRADE");
 
     const protocol = options.protocol || "";
     const [clientSocket, serverSocket] = createLoopbackWebSocketPair(protocol);

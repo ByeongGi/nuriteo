@@ -77,7 +77,13 @@ export type KernelCommand =
  */
 export type KernelEvent =
   | { readonly kind: "reply"; readonly id: number; readonly ok: true; readonly value: unknown }
-  | { readonly kind: "reply"; readonly id: number; readonly ok: false; readonly message: string; readonly failure?: BootFailure }
+  | {
+      readonly kind: "reply";
+      readonly id: number;
+      readonly ok: false;
+      readonly message: string;
+      readonly failure?: BootFailure;
+    }
   | { readonly kind: "died"; readonly message: string }
   | ({ readonly kind: "port" } & PortEvent)
   | { readonly kind: "watch"; readonly watch: number; readonly event: InotifyEvent }
@@ -96,7 +102,8 @@ function fields(value: unknown): Fields {
 
 function integer(record: Fields, key: string): number {
   const value = record[key];
-  if (typeof value !== "number" || !Number.isInteger(value)) throw new TypeError(`kernel worker message needs integer ${key}`);
+  if (typeof value !== "number" || !Number.isInteger(value))
+    throw new TypeError(`kernel worker message needs integer ${key}`);
   return value;
 }
 
@@ -106,7 +113,8 @@ function optionalInteger(record: Fields, key: string): number | undefined {
 
 function wasmSource(value: unknown): KernelWasmSource {
   if (value instanceof WebAssembly.Module || value instanceof ArrayBuffer) return value;
-  if (value instanceof Uint8Array && value.buffer instanceof ArrayBuffer) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  if (value instanceof Uint8Array && value.buffer instanceof ArrayBuffer)
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   throw new TypeError("boot needs a WebAssembly.Module or the module bytes");
 }
 
@@ -157,7 +165,8 @@ export function parseCommand(value: unknown): KernelCommand {
       return { kind, id: integer(record, "id"), watch: integer(record, "watch") };
     case "net": {
       const port = record["port"];
-      if (typeof port !== "object" || port === null || typeof (port as MessagePort).postMessage !== "function") throw new TypeError("net needs a transferred MessagePort");
+      if (typeof port !== "object" || port === null || typeof (port as MessagePort).postMessage !== "function")
+        throw new TypeError("net needs a transferred MessagePort");
       if (record["only"] === undefined) return { kind, id: integer(record, "id"), port: port as MessagePort };
       const only = integer(record, "only");
       if (only < 1 || only > 65_535) throw new TypeError("net only needs a TCP port");
@@ -180,7 +189,8 @@ function storageConfig(value: unknown): StorageConfig {
 }
 
 function strings(value: unknown, what: string): readonly string[] {
-  if (!Array.isArray(value) || !value.every((item) => typeof item === "string")) throw new TypeError(`${what} must be a list of strings`);
+  if (!Array.isArray(value) || !value.every((item) => typeof item === "string"))
+    throw new TypeError(`${what} must be a list of strings`);
   return value;
 }
 
@@ -191,7 +201,11 @@ function allowEntries(value: unknown): readonly AllowEntry[] {
     if (typeof entry === "string") return entry;
     const rule = fields(entry);
     if (typeof rule["host"] !== "string") throw new TypeError("a host rule needs a host name");
-    return { host: rule["host"], methods: strings(rule["methods"], "a host rule's methods").map((method) => method.toUpperCase()), paths: strings(rule["paths"], "a host rule's paths") };
+    return {
+      host: rule["host"],
+      methods: strings(rule["methods"], "a host rule's methods").map((method) => method.toUpperCase()),
+      paths: strings(rule["paths"], "a host rule's paths")
+    };
   });
 }
 
@@ -201,20 +215,32 @@ function networkConfig(value: unknown): NetworkConfig & { readonly policy: Relay
   const { native } = record;
   if (!(native instanceof WebAssembly.Module)) throw new TypeError("network needs node-native.wasm compiled");
   const packageCache = record["packageCache"];
-  if (packageCache !== undefined && (typeof packageCache !== "object" || packageCache === null || typeof (packageCache as MessagePort).postMessage !== "function")) throw new TypeError("packageCache needs a transferred MessagePort");
+  if (
+    packageCache !== undefined &&
+    (typeof packageCache !== "object" ||
+      packageCache === null ||
+      typeof (packageCache as MessagePort).postMessage !== "function")
+  )
+    throw new TypeError("packageCache needs a transferred MessagePort");
   const policy = record["policy"] === undefined ? {} : fields(record["policy"]);
   const relay = policy["serverRelay"] === undefined ? undefined : fields(policy["serverRelay"]);
-  if (relay !== undefined && typeof relay["endpoint"] !== "string") throw new TypeError("serverRelay needs an endpoint URL");
+  if (relay !== undefined && typeof relay["endpoint"] !== "string")
+    throw new TypeError("serverRelay needs an endpoint URL");
   return {
     native,
     ...(packageCache === undefined ? {} : { packageCache: packageCache as MessagePort }),
     policy: {
       allow: policy["allow"] === undefined ? DEFAULT_POLICY.allow : allowEntries(policy["allow"]),
-      methods: policy["methods"] === undefined ? DEFAULT_POLICY.methods : strings(policy["methods"], "methods").map((method) => method.toUpperCase()),
+      methods:
+        policy["methods"] === undefined
+          ? DEFAULT_POLICY.methods
+          : strings(policy["methods"], "methods").map((method) => method.toUpperCase()),
       headersTimeoutMs: optionalInteger(policy, "headersTimeoutMs") ?? DEFAULT_POLICY.headersTimeoutMs,
       maxRequestBody: optionalInteger(policy, "maxRequestBody") ?? DEFAULT_POLICY.maxRequestBody,
       allowPrivateNetwork: policy["allowPrivateNetwork"] === true,
-      ...(relay === undefined ? {} : { serverRelay: { endpoint: String(relay["endpoint"]), hosts: strings(relay["hosts"], "serverRelay hosts") } })
+      ...(relay === undefined
+        ? {}
+        : { serverRelay: { endpoint: String(relay["endpoint"]), hosts: strings(relay["hosts"], "serverRelay hosts") } })
     }
   };
 }
@@ -229,7 +255,8 @@ function runnerConfig(value: unknown): RunnerConfig {
   const record = fields(value);
   const { entry, programs, shared } = record;
   if (typeof entry !== "string") throw new TypeError("runner needs an entry module URL");
-  if (!Array.isArray(programs) || !programs.every((path) => typeof path === "string")) throw new TypeError("runner programs must be paths");
+  if (!Array.isArray(programs) || !programs.every((path) => typeof path === "string"))
+    throw new TypeError("runner programs must be paths");
   const warm = optionalInteger(record, "warm");
   return { entry, programs, ...(shared === undefined ? {} : { shared }), ...(warm === undefined ? {} : { warm }) };
 }
@@ -245,7 +272,8 @@ export function parseSnapshot(value: unknown): ProcessSnapshot {
     processes: processes.map((entry: unknown) => {
       const process = fields(entry);
       const { tasks } = process;
-      if (!Array.isArray(tasks) || !tasks.every((task) => typeof task === "number")) throw new TypeError("process tasks must be numbers");
+      if (!Array.isArray(tasks) || !tasks.every((task) => typeof task === "number"))
+        throw new TypeError("process tasks must be numbers");
       return { pid: integer(process, "pid"), tasks, runner: process["runner"] === true };
     })
   };
@@ -268,20 +296,39 @@ function nameBytes(value: unknown): Uint8Array {
 
 function inotifyEvent(value: unknown): InotifyEvent {
   const record = fields(value);
-  return { wd: integer(record, "wd"), mask: integer(record, "mask"), cookie: integer(record, "cookie"), name: String(record["name"]), name_bytes: nameBytes(record["name_bytes"]) };
+  return {
+    wd: integer(record, "wd"),
+    mask: integer(record, "mask"),
+    cookie: integer(record, "cookie"),
+    name: String(record["name"]),
+    name_bytes: nameBytes(record["name_bytes"])
+  };
 }
 
 export function parseEvent(value: unknown): KernelEvent {
   const record = fields(value);
   if (record["kind"] === "died") return { kind: "died", message: String(record["message"]) };
-  if (record["kind"] === "port") return { kind: "port", addr: sockAddr(record["addr"]), pid: integer(record, "pid"), listening: record["listening"] === true };
-  if (record["kind"] === "watch") return { kind: "watch", watch: integer(record, "watch"), event: inotifyEvent(record["event"]) };
+  if (record["kind"] === "port")
+    return {
+      kind: "port",
+      addr: sockAddr(record["addr"]),
+      pid: integer(record, "pid"),
+      listening: record["listening"] === true
+    };
+  if (record["kind"] === "watch")
+    return { kind: "watch", watch: integer(record, "watch"), event: inotifyEvent(record["event"]) };
   if (record["kind"] === "net") return { kind: "net", event: fields(record["event"]) as RelayEvent };
   if (record["kind"] !== "reply") throw new TypeError(`unknown kernel event ${String(record["kind"])}`);
   const id = integer(record, "id");
   if (record["ok"] === true) return { kind: "reply", id, ok: true, value: record["value"] };
   const failure = bootFailure(record["failure"]);
-  return { kind: "reply", id, ok: false, message: String(record["message"]), ...(failure === undefined ? {} : { failure }) };
+  return {
+    kind: "reply",
+    id,
+    ok: false,
+    message: String(record["message"]),
+    ...(failure === undefined ? {} : { failure })
+  };
 }
 
 export function parseOpened(value: unknown): OpenedChannel {
@@ -289,14 +336,20 @@ export function parseOpened(value: unknown): OpenedChannel {
   const task = integer(record, "task");
   const endpoint = fields(record["endpoint"]);
   const { channel, doorbell } = endpoint;
-  if (!(channel instanceof SharedArrayBuffer) || !(doorbell instanceof SharedArrayBuffer)) throw new TypeError("opened channel needs two SharedArrayBuffers");
+  if (!(channel instanceof SharedArrayBuffer) || !(doorbell instanceof SharedArrayBuffer))
+    throw new TypeError("opened channel needs two SharedArrayBuffers");
   if (!isTaskId(task)) throw new TypeError(`opened channel has invalid task ${task}`);
   return { task, endpoint: { channel, doorbell } };
 }
 
 export function parseStats(value: unknown): KernelServerStats {
   const record = fields(value);
-  return { calls: integer(record, "calls"), parks: integer(record, "parks"), spinHits: integer(record, "spinHits"), yields: integer(record, "yields") };
+  return {
+    calls: integer(record, "calls"),
+    parks: integer(record, "parks"),
+    spinHits: integer(record, "spinHits"),
+    yields: integer(record, "yields")
+  };
 }
 
 /** The kernel's live heap and, when `/` persists, every device call it made so far. */
@@ -305,14 +358,18 @@ export type StorageStats = { readonly heapBytes: number; readonly device: Device
 export function parseStorageStats(value: unknown): StorageStats {
   const record = fields(value);
   const device = record["device"];
-  return { heapBytes: integer(record, "heapBytes"), device: device === null || device === undefined ? undefined : (fields(device) as DeviceTimings) };
+  return {
+    heapBytes: integer(record, "heapBytes"),
+    device: device === null || device === undefined ? undefined : (fields(device) as DeviceTimings)
+  };
 }
 
 export function parseCounts(value: unknown): Map<number, number> {
   if (!Array.isArray(value)) throw new TypeError("enosys counts must be an array");
   const counts = new Map<number, number>();
   for (const entry of value) {
-    if (!Array.isArray(entry) || typeof entry[0] !== "number" || typeof entry[1] !== "number") throw new TypeError("enosys count entries are [number, count] pairs");
+    if (!Array.isArray(entry) || typeof entry[0] !== "number" || typeof entry[1] !== "number")
+      throw new TypeError("enosys count entries are [number, count] pairs");
     counts.set(entry[0], entry[1]);
   }
   return counts;

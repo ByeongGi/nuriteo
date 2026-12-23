@@ -1,5 +1,20 @@
-import { BLOCKED, done, EXITED, FRAME, FRAME_FIELD, isTaskId, KernelServer, retSizedTailStart } from "../../../protocol/src/kernel-channel/index.ts";
-import type { KernelHandler, OpenedChannel, Outcome, SlotName, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
+import {
+  BLOCKED,
+  done,
+  EXITED,
+  FRAME,
+  FRAME_FIELD,
+  isTaskId,
+  KernelServer,
+  retSizedTailStart
+} from "../../../protocol/src/kernel-channel/index.ts";
+import type {
+  KernelHandler,
+  OpenedChannel,
+  Outcome,
+  SlotName,
+  TaskId
+} from "../../../protocol/src/kernel-channel/index.ts";
 import type { FrameView } from "../../../protocol/src/kernel-channel/frame.ts";
 import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import type { InotifyEvent, SockAddr } from "../../../protocol/src/sys/socket.ts";
@@ -95,7 +110,10 @@ const { inotify: IN } = SYSCALL_FLAGS;
 
 type Subscription = { readonly path: string; readonly listeners: Map<WatchListener, number> };
 
-const SLOT_NAME: Readonly<Record<number, SlotName>> = Object.freeze({ [SLOT_NUMBER.sync]: "sync", [SLOT_NUMBER.park]: "park" });
+const SLOT_NAME: Readonly<Record<number, SlotName>> = Object.freeze({
+  [SLOT_NUMBER.sync]: "sync",
+  [SLOT_NUMBER.park]: "park"
+});
 
 /** Rounds a kernel deadline up to the next microsecond so the server never fires before the kernel's clock agrees. */
 function deadlineMs(deadlineNs: bigint): number {
@@ -107,12 +125,17 @@ function monotonicNs(): bigint {
 }
 
 function u32At(frame: Uint8Array, at: number): number {
-  return ((frame[at] ?? 0) | ((frame[at + 1] ?? 0) << 8) | ((frame[at + 2] ?? 0) << 16) | ((frame[at + 3] ?? 0) << 24)) >>> 0;
+  return (
+    ((frame[at] ?? 0) | ((frame[at + 1] ?? 0) << 8) | ((frame[at + 2] ?? 0) << 16) | ((frame[at + 3] ?? 0) << 24)) >>> 0
+  );
 }
 
 /** The bytes the header claims, capped at the slot; the kernel rejects a frame that lies. */
 function frameLength(frame: Uint8Array): number {
-  return Math.min(FRAME.headerLength + u32At(frame, FRAME_FIELD.inLen) + u32At(frame, FRAME_FIELD.outLen), frame.byteLength);
+  return Math.min(
+    FRAME.headerLength + u32At(frame, FRAME_FIELD.inLen) + u32At(frame, FRAME_FIELD.outLen),
+    frame.byteLength
+  );
 }
 
 function outputStart(frame: Uint8Array): number {
@@ -242,12 +265,18 @@ export class KernelHost implements KernelHandler<HostEvent> {
 
   /** Creates a process under `parent` and opens its channel. */
   spawn(parent: number = INIT_TASK): OpenedChannel {
-    return this.#open(this.#call(() => this.#module.createProcess(parent)), `parent task ${parent}`);
+    return this.#open(
+      this.#call(() => this.#module.createProcess(parent)),
+      `parent task ${parent}`
+    );
   }
 
   /** Adds a thread to the process of `sibling` and opens its channel. */
   thread(sibling: number): OpenedChannel {
-    return this.#open(this.#call(() => this.#module.createThread(sibling)), `sibling task ${sibling}`);
+    return this.#open(
+      this.#call(() => this.#module.createThread(sibling)),
+      `sibling task ${sibling}`
+    );
   }
 
   /**
@@ -356,7 +385,8 @@ export class KernelHost implements KernelHandler<HostEvent> {
 
   #unionWith(path: string, mask: number): number {
     for (const subscription of this.#subscriptions.values()) {
-      if (subscription.path === path) return [...subscription.listeners.values()].reduce((union, bits) => union | bits, mask);
+      if (subscription.path === path)
+        return [...subscription.listeners.values()].reduce((union, bits) => union | bits, mask);
     }
     return mask;
   }
@@ -413,7 +443,8 @@ export class KernelHost implements KernelHandler<HostEvent> {
 
   #complete(reply: Reply): void {
     const slot = SLOT_NAME[reply.slot];
-    if (!isTaskId(reply.task) || slot === undefined) throw new Error(`kernel completed unknown task ${reply.task} slot ${reply.slot}`);
+    if (!isTaskId(reply.task) || slot === undefined)
+      throw new Error(`kernel completed unknown task ${reply.task} slot ${reply.slot}`);
     this.server.complete(reply.task, slot, reply.ret, reply.output);
   }
 

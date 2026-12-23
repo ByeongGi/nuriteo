@@ -172,7 +172,9 @@ export interface StudioShellData {
   readonly manifestAbortRef: StudioMutableRef<AbortController | null>;
   readonly matchFileCase: boolean;
   readonly matchingFiles: readonly RuntimeWorkspaceFile[];
-  readonly onProjectCommit: ((result: { readonly projectEtag: string; readonly projectVersion: number }) => void) | undefined;
+  readonly onProjectCommit:
+    | ((result: { readonly projectEtag: string; readonly projectVersion: number }) => void)
+    | undefined;
   readonly onProjectReload: (() => Promise<void> | void) | undefined;
   readonly openPaths: readonly string[];
   readonly packageSyncGenerationRef: StudioMutableRef<number>;
@@ -353,7 +355,10 @@ export interface StudioShellSession extends StudioShellData {
   persistSplitDraft: (adapter?: RuntimeAdapter) => void;
   postPreviewNavigation: (path: string) => void;
   readBufferedText: (adapter: RuntimeAdapter, path: string) => string;
-  recordPreviewConsole: (entry: { level: StudioConsoleEntry["level"]; message: string; stack: string }, source?: StudioConsoleEntry["source"]) => void;
+  recordPreviewConsole: (
+    entry: { level: StudioConsoleEntry["level"]; message: string; stack: string },
+    source?: StudioConsoleEntry["source"]
+  ) => void;
   recoverPreview: (staleBridge: SubdomainPreviewBridge, internalPreviewUrl: string) => void;
   refreshPreview: () => void;
   releaseAdapter: () => Promise<void>;
@@ -372,7 +377,11 @@ export interface StudioShellSession extends StudioShellData {
   stopTerminalProcess: (terminalId: string) => void;
   stopWorkspace: () => Promise<void>;
   submitPreviewAddress: (event: FormEvent<HTMLFormElement>) => void;
-  swapPreviewBridge: (adapter: RuntimeAdapter, internalPreviewUrl: string, expectedBridge?: SubdomainPreviewBridge) => Promise<boolean>;
+  swapPreviewBridge: (
+    adapter: RuntimeAdapter,
+    internalPreviewUrl: string,
+    expectedBridge?: SubdomainPreviewBridge
+  ) => Promise<boolean>;
   toggleSplit: () => void;
 }
 

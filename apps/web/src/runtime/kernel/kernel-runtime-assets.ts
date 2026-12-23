@@ -36,7 +36,12 @@ export function parseKernelRuntimeManifest(value: unknown): KernelRuntimeManifes
   if (typeof value !== "object" || value === null) return null;
   const { schemaVersion, revision, files, programs } = value as Record<string, unknown>;
   if (schemaVersion !== 1 || typeof revision !== "string" || !REVISION.test(revision)) return null;
-  if (!Array.isArray(files) || !Array.isArray(programs) || !programs.every((program) => typeof program === "string" && program.startsWith("/"))) return null;
+  if (
+    !Array.isArray(files) ||
+    !Array.isArray(programs) ||
+    !programs.every((program) => typeof program === "string" && program.startsWith("/"))
+  )
+    return null;
   return value as KernelRuntimeManifest;
 }
 
@@ -47,7 +52,8 @@ export function parseKernelRuntimeManifest(value: unknown): KernelRuntimeManifes
  * origin itself (`'self'`) keeps the header the same for every host, so an immutable cache entry
  * cannot carry another host's policy.
  */
-export const PROCESS_WORKER_CSP = "default-src 'none'; script-src 'self' data: 'unsafe-eval' 'wasm-unsafe-eval'; connect-src 'none'";
+export const PROCESS_WORKER_CSP =
+  "default-src 'none'; script-src 'self' data: 'unsafe-eval' 'wasm-unsafe-eval'; connect-src 'none'";
 
 /** Headers for a request under /kernel-runtime/ on a runtime origin; undefined for any other path. */
 export function kernelRuntimeHeaders(pathname: string): Record<string, string> | undefined {

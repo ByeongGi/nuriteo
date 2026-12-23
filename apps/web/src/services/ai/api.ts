@@ -1,7 +1,1 @@
-export {
-  getAiSettings,
-  getAiStatus,
-  requestAiCompletion,
-  streamAiChat,
-  updateAiSettings
-} from "@nuriteo/api-client";
+export { getAiSettings, getAiStatus, requestAiCompletion, streamAiChat, updateAiSettings } from "@nuriteo/api-client";

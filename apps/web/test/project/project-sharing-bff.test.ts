@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 
 import { POST as duplicateProject } from "../../src/app/api/v1/workspaces/[ownerType]/[ownerId]/projects/[projectId]/duplicates/route.ts";
 import { GET as projectOrigin } from "../../src/app/api/v1/workspaces/[ownerType]/[ownerId]/projects/[projectId]/origin/route.ts";
-import { GET as listShareLinks, POST as createShareLink } from "../../src/app/api/v1/workspaces/[ownerType]/[ownerId]/projects/[projectId]/share-links/route.ts";
+import {
+  GET as listShareLinks,
+  POST as createShareLink
+} from "../../src/app/api/v1/workspaces/[ownerType]/[ownerId]/projects/[projectId]/share-links/route.ts";
 import { DELETE as revokeShareLink } from "../../src/app/api/v1/workspaces/[ownerType]/[ownerId]/projects/[projectId]/share-links/[linkId]/route.ts";
 import { GET as sharedProject } from "../../src/app/api/v1/project-share-links/[token]/route.ts";
 import { GET as sharedContent } from "../../src/app/api/v1/project-share-links/[token]/content/route.ts";
@@ -49,10 +52,10 @@ async function duplicatesForwardBrowserProofsAndOnlyProjectLocations(): Promise<
   assert.equal(direct.headers.get("location"), COPY_LOCATION);
   const viaLink = await duplicateShared(mutation(`/api/v1/project-share-links/${TOKEN}/duplicates`), tokenParams);
   assert.equal(viaLink.status, 201);
-  assert.deepEqual(calls.map(({ url }) => url), [
-    `http://core-api:8080${PROJECT}/duplicates`,
-    `http://core-api:8080/api/v1/project-share-links/${TOKEN}/duplicates`
-  ]);
+  assert.deepEqual(
+    calls.map(({ url }) => url),
+    [`http://core-api:8080${PROJECT}/duplicates`, `http://core-api:8080/api/v1/project-share-links/${TOKEN}/duplicates`]
+  );
   for (const { headers } of calls) {
     assert.equal(headers.get("x-csrf-token"), CSRF);
     assert.equal(headers.get("idempotency-key"), IDEMPOTENCY_KEY);
@@ -63,7 +66,10 @@ async function duplicatesForwardBrowserProofsAndOnlyProjectLocations(): Promise<
   assert.equal(unsafe.headers.get("location"), null);
 
   let fetched = false;
-  globalThis.fetch = async () => { fetched = true; return Response.json({}); };
+  globalThis.fetch = async () => {
+    fetched = true;
+    return Response.json({});
+  };
   const withoutKey = mutation(`${PROJECT}/duplicates`);
   withoutKey.headers.delete("idempotency-key");
   assert.equal((await duplicateProject(withoutKey, projectParams)).status, 428);
@@ -138,7 +144,10 @@ async function sharedContentIsBoundedAndCookieScoped(): Promise<void> {
 
 async function malformedTokensNeverReachCore(): Promise<void> {
   let fetched = false;
-  globalThis.fetch = async () => { fetched = true; return Response.json({}); };
+  globalThis.fetch = async () => {
+    fetched = true;
+    return Response.json({});
+  };
   const bad = { params: Promise.resolve({ token: "nrt_share_../../admin" }) };
   assert.equal((await sharedProject(get("/api/v1/project-share-links/x"), bad)).status, 400);
   assert.equal((await sharedContent(get("/api/v1/project-share-links/x/content"), bad)).status, 400);
@@ -152,11 +161,15 @@ function get(path: string): Request {
   });
 }
 
-function mutation(path: string, body: unknown = {
-  destinationOwner: { ownerType: "user", ownerId: OWNER_ID },
-  slug: "copy",
-  name: "Copy"
-}, method = "POST"): Request {
+function mutation(
+  path: string,
+  body: unknown = {
+    destinationOwner: { ownerType: "user", ownerId: OWNER_ID },
+    slug: "copy",
+    name: "Copy"
+  },
+  method = "POST"
+): Request {
   const headers = new Headers({
     cookie: COOKIE,
     host: "nuriteo.example.test",

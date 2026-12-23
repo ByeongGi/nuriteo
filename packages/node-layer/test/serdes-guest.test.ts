@@ -57,7 +57,9 @@ try {
   try {
     const layer = await runOnLayer(session, FORK_ADVANCED);
     assertMatchesHost(FORK_ADVANCED, layer, runOnHost(hostRoot, FORK_ADVANCED));
-    console.log(`serdes guest: fork with serialization 'advanced' round-tripped a Map of a BigInt and a Date: ${layer.stdout.trim().split("\n").join(" | ")}`);
+    console.log(
+      `serdes guest: fork with serialization 'advanced' round-tripped a Map of a BigInt and a Date: ${layer.stdout.trim().split("\n").join(" | ")}`
+    );
   } finally {
     fs.rmSync(hostRoot, { recursive: true, force: true });
   }

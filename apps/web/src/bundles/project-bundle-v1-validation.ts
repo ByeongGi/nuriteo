@@ -1,9 +1,6 @@
 import { PROJECT_CONTENT_LIMITS } from "@nuriteo/workspace-runtime/project-limits";
 
-import type {
-  ProjectBundleV1SourceFile,
-  ValidatedProjectBundleV1Projection
-} from "#src/bundles/project-bundle-v1.ts";
+import type { ProjectBundleV1SourceFile, ValidatedProjectBundleV1Projection } from "#src/bundles/project-bundle-v1.ts";
 
 const MEBIBYTE = 1024 * 1024;
 const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
@@ -167,15 +164,20 @@ export function validateProjectBundleV1Projection(
       );
     }
     if (admitted.length >= limits.maxFiles) {
-      throw new ProjectBundleValidationError("FILE_COUNT_EXCEEDED", "Project Bundle file count exceeds the configured limit.");
+      throw new ProjectBundleValidationError(
+        "FILE_COUNT_EXCEEDED",
+        "Project Bundle file count exceeds the configured limit."
+      );
     }
     logicalBytes = checkedLogicalAdd(logicalBytes, file.bytes.byteLength, limits.maxLogicalBytes);
-    admitted.push(Object.freeze({
-      path: file.path,
-      kind: file.kind,
-      executable: file.executable,
-      bytes: Uint8Array.from(file.bytes)
-    }));
+    admitted.push(
+      Object.freeze({
+        path: file.path,
+        kind: file.kind,
+        executable: file.executable,
+        bytes: Uint8Array.from(file.bytes)
+      })
+    );
   }
 
   return Object.freeze({
@@ -188,27 +190,33 @@ export function validateProjectBundleV1Projection(
 function parseProjection(input: unknown): RawProjectBundleV1Projection {
   const record = requireExactDataObject(input, ["files", "projectId", "storageScopeId"], "INVALID_INPUT");
   if (
-    typeof record.projectId !== "string"
-    || typeof record.storageScopeId !== "string"
-    || !UUID_V7.test(record.projectId)
-    || !UUID_V7.test(record.storageScopeId)
-    || !Array.isArray(record.files)
+    typeof record.projectId !== "string" ||
+    typeof record.storageScopeId !== "string" ||
+    !UUID_V7.test(record.projectId) ||
+    !UUID_V7.test(record.storageScopeId) ||
+    !Array.isArray(record.files)
   ) {
     throw new ProjectBundleValidationError("INVALID_INPUT", "Project Bundle projection is malformed.");
   }
   const fileInputs = record.files;
   if (fileInputs.length > MAX_SCANNED_FILES) {
-    throw new ProjectBundleValidationError("FILE_COUNT_EXCEEDED", "Workspace projection exceeds the bounded scan limit.");
+    throw new ProjectBundleValidationError(
+      "FILE_COUNT_EXCEEDED",
+      "Workspace projection exceeds the bounded scan limit."
+    );
   }
   const arrayKeys = Reflect.ownKeys(fileInputs);
-  const exactArrayKeys = arrayKeys.length === fileInputs.length + 1
-    && arrayKeys.every((key) => key === "length" || (
-      typeof key === "string"
-      && Number.isSafeInteger(Number(key))
-      && Number(key) >= 0
-      && Number(key) < fileInputs.length
-      && String(Number(key)) === key
-    ));
+  const exactArrayKeys =
+    arrayKeys.length === fileInputs.length + 1 &&
+    arrayKeys.every(
+      (key) =>
+        key === "length" ||
+        (typeof key === "string" &&
+          Number.isSafeInteger(Number(key)) &&
+          Number(key) >= 0 &&
+          Number(key) < fileInputs.length &&
+          String(Number(key)) === key)
+    );
   if (!exactArrayKeys) {
     throw new ProjectBundleValidationError("INVALID_INPUT", "Project Bundle files array has unexpected properties.");
   }
@@ -225,15 +233,16 @@ function parseProjection(input: unknown): RawProjectBundleV1Projection {
 
 function parseFile(input: unknown, index: number): ProjectBundleV1SourceFile {
   const record = requireExactDataObject(input, ["bytes", "executable", "kind", "path"], "INVALID_INPUT", index);
-  const sharedBytes = typeof SharedArrayBuffer !== "undefined"
-    && record.bytes instanceof Uint8Array
-    && record.bytes.buffer instanceof SharedArrayBuffer;
+  const sharedBytes =
+    typeof SharedArrayBuffer !== "undefined" &&
+    record.bytes instanceof Uint8Array &&
+    record.bytes.buffer instanceof SharedArrayBuffer;
   if (
-    typeof record.path !== "string"
-    || (record.kind !== "text" && record.kind !== "binary")
-    || typeof record.executable !== "boolean"
-    || !(record.bytes instanceof Uint8Array)
-    || sharedBytes
+    typeof record.path !== "string" ||
+    (record.kind !== "text" && record.kind !== "binary") ||
+    typeof record.executable !== "boolean" ||
+    !(record.bytes instanceof Uint8Array) ||
+    sharedBytes
   ) {
     throw new ProjectBundleValidationError("INVALID_INPUT", "Project Bundle file projection is malformed.", index);
   }
@@ -258,9 +267,10 @@ function requireExactDataObject(
   const descriptors = Object.getOwnPropertyDescriptors(input);
   const ownKeys = Reflect.ownKeys(input);
   const keys = ownKeys.filter((key): key is string => typeof key === "string").sort();
-  const exactKeys = ownKeys.length === expectedKeys.length
-    && keys.length === expectedKeys.length
-    && keys.every((key, index) => key === expectedKeys[index]);
+  const exactKeys =
+    ownKeys.length === expectedKeys.length &&
+    keys.length === expectedKeys.length &&
+    keys.every((key, index) => key === expectedKeys[index]);
   const dataOnly = Object.values(descriptors).every((descriptor) => "value" in descriptor);
   if ((prototype !== Object.prototype && prototype !== null) || !exactKeys || !dataOnly) {
     throw new ProjectBundleValidationError(code, "Project Bundle input object is malformed.", fileIndex);
@@ -283,7 +293,10 @@ function resolveLimits(overrides: ProjectBundleAdmissionLimitOverrides): Project
     const value = resolved[key];
     const { min, max } = bounds[key];
     if (!Number.isSafeInteger(value) || value < min || value > max) {
-      throw new ProjectBundleValidationError("INVALID_LIMITS", "Project Bundle admission limits are outside product bounds.");
+      throw new ProjectBundleValidationError(
+        "INVALID_LIMITS",
+        "Project Bundle admission limits are outside product bounds."
+      );
     }
   }
   return resolved;
@@ -297,14 +310,19 @@ function requireExactLimitObject(input: ProjectBundleAdmissionLimitOverrides): P
   const descriptors = Object.getOwnPropertyDescriptors(input);
   const prototype = Object.getPrototypeOf(input);
   const ownKeys = Reflect.ownKeys(input);
-  const valid = (prototype === Object.prototype || prototype === null)
-    && ownKeys.every((key) => typeof key === "string" && allowed.includes(key))
-    && Object.values(descriptors).every((descriptor) => "value" in descriptor);
-  if (!valid) throw new ProjectBundleValidationError("INVALID_LIMITS", "Project Bundle admission limits are malformed.");
+  const valid =
+    (prototype === Object.prototype || prototype === null) &&
+    ownKeys.every((key) => typeof key === "string" && allowed.includes(key)) &&
+    Object.values(descriptors).every((descriptor) => "value" in descriptor);
+  if (!valid)
+    throw new ProjectBundleValidationError("INVALID_LIMITS", "Project Bundle admission limits are malformed.");
   return input;
 }
 
-function normalizeFiles(files: readonly ProjectBundleV1SourceFile[], limits: ProjectBundleAdmissionLimits): NormalizedFile[] {
+function normalizeFiles(
+  files: readonly ProjectBundleV1SourceFile[],
+  limits: ProjectBundleAdmissionLimits
+): NormalizedFile[] {
   const normalized = files.map((file, sourceIndex) => ({
     ...file,
     sourceIndex,
@@ -322,33 +340,57 @@ function normalizeFiles(files: readonly ProjectBundleV1SourceFile[], limits: Pro
 function normalizePath(path: string, limits: ProjectBundleAdmissionLimits, fileIndex: number): string {
   assertScalarString(path, "INVALID_PATH", fileIndex);
   if (path.startsWith("/") || /^[A-Za-z]:\//u.test(path) || path.includes("\\")) {
-    throw new ProjectBundleValidationError("INVALID_PATH", "Project Bundle path must be relative POSIX syntax.", fileIndex);
+    throw new ProjectBundleValidationError(
+      "INVALID_PATH",
+      "Project Bundle path must be relative POSIX syntax.",
+      fileIndex
+    );
   }
   const normalized = path.normalize("NFC");
   const segments = normalized.split("/");
   const invalidSegment = segments.some((segment) => !segment || segment === "." || segment === "..");
   if (invalidSegment || segments.length > limits.maxDepth) {
-    throw new ProjectBundleValidationError("INVALID_PATH", "Project Bundle path has invalid segments or depth.", fileIndex);
+    throw new ProjectBundleValidationError(
+      "INVALID_PATH",
+      "Project Bundle path has invalid segments or depth.",
+      fileIndex
+    );
   }
   if (encoder.encode(normalized).byteLength > limits.maxPathBytes) {
-    throw new ProjectBundleValidationError("INVALID_PATH", "Project Bundle path exceeds the configured byte limit.", fileIndex);
+    throw new ProjectBundleValidationError(
+      "INVALID_PATH",
+      "Project Bundle path exceeds the configured byte limit.",
+      fileIndex
+    );
   }
   if (segments.some((segment) => encoder.encode(segment).byteLength > DEFAULT_LIMITS.maxSegmentBytes)) {
-    throw new ProjectBundleValidationError("INVALID_PATH", "Project Bundle path segment exceeds the product byte limit.", fileIndex);
+    throw new ProjectBundleValidationError(
+      "INVALID_PATH",
+      "Project Bundle path segment exceeds the product byte limit.",
+      fileIndex
+    );
   }
   return normalized;
 }
 
 function assertScalarString(value: string, code: ProjectBundleValidationErrorCode, fileIndex?: number): void {
   if (!value || /[\u0000-\u001f\u007f]/u.test(value)) {
-    throw new ProjectBundleValidationError(code, "Project Bundle string is empty or contains a control character.", fileIndex);
+    throw new ProjectBundleValidationError(
+      code,
+      "Project Bundle string is empty or contains a control character.",
+      fileIndex
+    );
   }
   for (let index = 0; index < value.length; index += 1) {
     const unit = value.charCodeAt(index);
     if (unit >= 0xd800 && unit <= 0xdbff) {
       const trailing = value.charCodeAt(index + 1);
       if (!(trailing >= 0xdc00 && trailing <= 0xdfff)) {
-        throw new ProjectBundleValidationError(code, "Project Bundle string contains an unpaired surrogate.", fileIndex);
+        throw new ProjectBundleValidationError(
+          code,
+          "Project Bundle string contains an unpaired surrogate.",
+          fileIndex
+        );
       }
       index += 1;
     } else if (unit >= 0xdc00 && unit <= 0xdfff) {
@@ -361,13 +403,21 @@ function parseRootIgnore(files: readonly NormalizedFile[]): readonly IgnoreRule[
   const ignoreFile = files.find((file) => file.path === ROOT_IGNORE_PATH);
   if (!ignoreFile) return [];
   if (ignoreFile.kind !== "text" || ignoreFile.bytes.byteLength > DEFAULT_LIMITS.maxFileBytes) {
-    throw new ProjectBundleValidationError("INVALID_IGNORE_FILE", "Root .nuriteoignore is not a bounded text file.", ignoreFile.sourceIndex);
+    throw new ProjectBundleValidationError(
+      "INVALID_IGNORE_FILE",
+      "Root .nuriteoignore is not a bounded text file.",
+      ignoreFile.sourceIndex
+    );
   }
   let contents: string;
   try {
     contents = strictDecoder.decode(ignoreFile.bytes);
   } catch {
-    throw new ProjectBundleValidationError("INVALID_IGNORE_FILE", "Root .nuriteoignore is not valid UTF-8.", ignoreFile.sourceIndex);
+    throw new ProjectBundleValidationError(
+      "INVALID_IGNORE_FILE",
+      "Root .nuriteoignore is not valid UTF-8.",
+      ignoreFile.sourceIndex
+    );
   }
   const rules: IgnoreRule[] = [];
   for (const line of contents.split(/\r?\n/u)) {
@@ -375,12 +425,20 @@ function parseRootIgnore(files: readonly NormalizedFile[]): readonly IgnoreRule[
     if (!rule) continue;
     rules.push(rule);
     if (rules.length > MAX_IGNORE_PATTERNS) {
-      throw new ProjectBundleValidationError("INVALID_IGNORE_FILE", "Root .nuriteoignore has too many patterns.", ignoreFile.sourceIndex);
+      throw new ProjectBundleValidationError(
+        "INVALID_IGNORE_FILE",
+        "Root .nuriteoignore has too many patterns.",
+        ignoreFile.sourceIndex
+      );
     }
   }
   const candidatePaths = files.reduce((total, file) => total + file.path.split("/").length, 0);
   if (rules.length * candidatePaths > MAX_IGNORE_MATCH_EVALUATIONS) {
-    throw new ProjectBundleValidationError("INVALID_IGNORE_FILE", "Root .nuriteoignore exceeds the bounded match budget.", ignoreFile.sourceIndex);
+    throw new ProjectBundleValidationError(
+      "INVALID_IGNORE_FILE",
+      "Root .nuriteoignore exceeds the bounded match budget.",
+      ignoreFile.sourceIndex
+    );
   }
   return rules;
 }
@@ -413,7 +471,10 @@ function parseIgnoreLine(rawLine: string): IgnoreRule | null {
   const containsSlash = pattern.includes("/");
   const glob = globToRegex(pattern);
   if (glob.wildcards > MAX_IGNORE_WILDCARDS) {
-    throw new ProjectBundleValidationError("INVALID_IGNORE_PATTERN", "A .nuriteoignore pattern has too many wildcards.");
+    throw new ProjectBundleValidationError(
+      "INVALID_IGNORE_PATTERN",
+      "A .nuriteoignore pattern has too many wildcards."
+    );
   }
   const prefix = anchored || containsSlash ? "^" : "(?:^|/)";
   try {
@@ -448,7 +509,8 @@ function globToRegex(pattern: string): { source: string; wildcards: number } {
     const character = pattern[index]!;
     if (character === "\\") {
       const escaped = pattern[index + 1];
-      if (escaped === undefined) throw new ProjectBundleValidationError("INVALID_IGNORE_PATTERN", "A .nuriteoignore escape is incomplete.");
+      if (escaped === undefined)
+        throw new ProjectBundleValidationError("INVALID_IGNORE_PATTERN", "A .nuriteoignore escape is incomplete.");
       output += escapeRegex(escaped);
       index += 1;
     } else if (character === "*") {
@@ -516,7 +578,11 @@ function parseCharacterClass(pattern: string, startIndex: number): { regex: stri
     const character = body[index]!;
     if (character === "\\") {
       const literal = body[index + 1];
-      if (literal === undefined) throw new ProjectBundleValidationError("INVALID_IGNORE_PATTERN", "A .nuriteoignore character class escape is incomplete.");
+      if (literal === undefined)
+        throw new ProjectBundleValidationError(
+          "INVALID_IGNORE_PATTERN",
+          "A .nuriteoignore character class escape is incomplete."
+        );
       regexBody += escapeCharacterClass(literal);
       index += 1;
     } else if (character === "-" && index > 0 && index < body.length - 1) {
@@ -529,9 +595,7 @@ function parseCharacterClass(pattern: string, startIndex: number): { regex: stri
 }
 
 function escapeCharacterClass(value: string): string {
-  return value === "\\" || value === "]" || value === "[" || value === "^" || value === "-"
-    ? `\\${value}`
-    : value;
+  return value === "\\" || value === "]" || value === "[" || value === "^" || value === "-" ? `\\${value}` : value;
 }
 
 function escapeRegex(value: string): string {
@@ -560,12 +624,16 @@ function isSystemExcluded(path: string): boolean {
   if (segments.some((segment) => directoryNames.some((name) => name === segment))) return true;
   const directories = segments.slice(0, -1);
   const directoryPath = directories.join("/");
-  if (SYSTEM_EXCLUSIONS.directoryPaths.some((excluded) =>
-    directoryPath === excluded
-      || directoryPath.startsWith(`${excluded}/`)
-      || directoryPath.includes(`/${excluded}/`)
-      || directoryPath.endsWith(`/${excluded}`)
-  )) return true;
+  if (
+    SYSTEM_EXCLUSIONS.directoryPaths.some(
+      (excluded) =>
+        directoryPath === excluded ||
+        directoryPath.startsWith(`${excluded}/`) ||
+        directoryPath.includes(`/${excluded}/`) ||
+        directoryPath.endsWith(`/${excluded}`)
+    )
+  )
+    return true;
 
   const basename = segments.at(-1)!;
   if (isCredentialEnvironmentFile(basename)) return true;
@@ -583,7 +651,10 @@ function isCredentialEnvironmentFile(basename: string): boolean {
 function checkedLogicalAdd(current: number, next: number, limit: number): number {
   const total = current + next;
   if (!Number.isSafeInteger(total) || total > limit) {
-    throw new ProjectBundleValidationError("LOGICAL_SIZE_EXCEEDED", "Project Bundle logical bytes exceed the configured limit.");
+    throw new ProjectBundleValidationError(
+      "LOGICAL_SIZE_EXCEEDED",
+      "Project Bundle logical bytes exceed the configured limit."
+    );
   }
   return total;
 }

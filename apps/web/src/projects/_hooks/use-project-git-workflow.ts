@@ -47,34 +47,55 @@ export function useProjectGitWorkflow({ onRemoteChange, projectId, remote, remot
   const [pendingSwitch, setPendingSwitch] = useState<string>();
   const [pendingRevert, setPendingRevert] = useState<string>();
 
-  const loadChanges = useCallback(async (signal?: AbortSignal) => {
-    setChangesError(undefined);
-    try {
-      const result = await listProjectChanges(createBrowserApiClient(), projectId, signal === undefined ? {} : { signal });
-      setChanges(result.data);
-    } catch (error) {
-      if (signal?.aborted !== true) setChangesError(changeFailureMessage(error, t));
-    }
-  }, [projectId, t]);
+  const loadChanges = useCallback(
+    async (signal?: AbortSignal) => {
+      setChangesError(undefined);
+      try {
+        const result = await listProjectChanges(
+          createBrowserApiClient(),
+          projectId,
+          signal === undefined ? {} : { signal }
+        );
+        setChanges(result.data);
+      } catch (error) {
+        if (signal?.aborted !== true) setChangesError(changeFailureMessage(error, t));
+      }
+    },
+    [projectId, t]
+  );
 
-  const loadBranches = useCallback(async (signal?: AbortSignal) => {
-    setBranchesError(undefined);
-    try {
-      const result = await listGitBranches(createBrowserApiClient(), projectId, signal === undefined ? {} : { signal });
-      setBranches(result.data.branches);
-    } catch (error) {
-      if (signal?.aborted !== true) setBranchesError(gitFailureMessage(error, t));
-    }
-  }, [projectId, t]);
+  const loadBranches = useCallback(
+    async (signal?: AbortSignal) => {
+      setBranchesError(undefined);
+      try {
+        const result = await listGitBranches(
+          createBrowserApiClient(),
+          projectId,
+          signal === undefined ? {} : { signal }
+        );
+        setBranches(result.data.branches);
+      } catch (error) {
+        if (signal?.aborted !== true) setBranchesError(gitFailureMessage(error, t));
+      }
+    },
+    [projectId, t]
+  );
 
-  const loadPullRequests = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const result = await listGitPullRequests(createBrowserApiClient(), projectId, signal === undefined ? {} : { signal });
-      setPullRequests(result.data);
-    } catch {
-      // The list is supplementary; the create form still works without it.
-    }
-  }, [projectId]);
+  const loadPullRequests = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const result = await listGitPullRequests(
+          createBrowserApiClient(),
+          projectId,
+          signal === undefined ? {} : { signal }
+        );
+        setPullRequests(result.data);
+      } catch {
+        // The list is supplementary; the create form still works without it.
+      }
+    },
+    [projectId]
+  );
 
   // Reload whenever the linked branch or commit moves (pull, push, switch).
   useEffect(() => {
@@ -104,13 +125,18 @@ export function useProjectGitWorkflow({ onRemoteChange, projectId, remote, remot
     if (remoteEtag === undefined) return;
     await run(async () => {
       try {
-        const result = await switchGitBranch(createBrowserApiClient(), {
-          projectId, etag: remoteEtag, branch, discardChanges
-        }, { csrfToken: readCsrfCredential() });
+        const result = await switchGitBranch(
+          createBrowserApiClient(),
+          {
+            projectId,
+            etag: remoteEtag,
+            branch,
+            discardChanges
+          },
+          { csrfToken: readCsrfCredential() }
+        );
         onRemoteChange(result.data.remote, result.etag);
-        return discardChanges
-          ? formatMessage(r.switchedDiscarded, { branch })
-          : formatMessage(r.switched, { branch });
+        return discardChanges ? formatMessage(r.switchedDiscarded, { branch }) : formatMessage(r.switched, { branch });
       } catch (error) {
         throw new GitWorkflowError(gitWorkflowFailureMessage(error, "switch", t));
       }
@@ -122,16 +148,28 @@ export function useProjectGitWorkflow({ onRemoteChange, projectId, remote, remot
     if (remoteEtag === undefined) return;
     const form = event.currentTarget;
     const input = new FormData(form);
-    const parsed = gitCreateBranchSchema.safeParse({ name: String(input.get("name") ?? ""), checkout: input.get("checkout") === "on" });
+    const parsed = gitCreateBranchSchema.safeParse({
+      name: String(input.get("name") ?? ""),
+      checkout: input.get("checkout") === "on"
+    });
     if (!parsed.success) {
-      await run(async () => { throw new GitWorkflowError(parsed.error.issues[0]?.message ?? r.checkInput); });
+      await run(async () => {
+        throw new GitWorkflowError(parsed.error.issues[0]?.message ?? r.checkInput);
+      });
       return;
     }
     await run(async () => {
       try {
-        const result = await createGitBranch(createBrowserApiClient(), {
-          projectId, etag: remoteEtag, name: parsed.data.name, checkout: parsed.data.checkout
-        }, { csrfToken: readCsrfCredential() });
+        const result = await createGitBranch(
+          createBrowserApiClient(),
+          {
+            projectId,
+            etag: remoteEtag,
+            name: parsed.data.name,
+            checkout: parsed.data.checkout
+          },
+          { csrfToken: readCsrfCredential() }
+        );
         onRemoteChange(result.data, result.etag);
         form.reset();
         void loadBranches();
@@ -149,7 +187,11 @@ export function useProjectGitWorkflow({ onRemoteChange, projectId, remote, remot
     if (remoteEtag === undefined) return;
     await run(async () => {
       try {
-        await revertProjectChanges(createBrowserApiClient(), { projectId, etag: remoteEtag, paths: [path] }, { csrfToken: readCsrfCredential() });
+        await revertProjectChanges(
+          createBrowserApiClient(),
+          { projectId, etag: remoteEtag, paths: [path] },
+          { csrfToken: readCsrfCredential() }
+        );
         await loadChanges();
         return formatMessage(r.reverted, { path });
       } catch (error) {
@@ -168,12 +210,18 @@ export function useProjectGitWorkflow({ onRemoteChange, projectId, remote, remot
       targetBranch: String(input.get("targetBranch") ?? "")
     });
     if (!parsed.success) {
-      await run(async () => { throw new GitWorkflowError(parsed.error.issues[0]?.message ?? r.checkInput); });
+      await run(async () => {
+        throw new GitWorkflowError(parsed.error.issues[0]?.message ?? r.checkInput);
+      });
       return;
     }
     await run(async () => {
       try {
-        const result = await createGitPullRequest(createBrowserApiClient(), { projectId, ...parsed.data }, { csrfToken: readCsrfCredential() });
+        const result = await createGitPullRequest(
+          createBrowserApiClient(),
+          { projectId, ...parsed.data },
+          { csrfToken: readCsrfCredential() }
+        );
         setPullRequests((items) => [result.data, ...items.filter((item) => item.id !== result.data.id)]);
         form.reset();
         return formatMessage(r.pullRequestOpened, { number: result.data.number });

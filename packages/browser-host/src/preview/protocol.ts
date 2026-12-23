@@ -48,7 +48,12 @@ export function previewPortOf(url: URL): number | undefined {
 }
 
 /** The lab's preview origin for `port`: one origin per guest port under `domain`. */
-export function previewOrigin(port: number, domain: string, scheme: "http" | "https" = "http", listen?: number): string {
+export function previewOrigin(
+  port: number,
+  domain: string,
+  scheme: "http" | "https" = "http",
+  listen?: number
+): string {
   return `${scheme}://p${port}.${domain}${listen === undefined ? "" : `:${listen}`}`;
 }
 

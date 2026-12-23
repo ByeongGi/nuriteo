@@ -46,21 +46,35 @@ export function ProjectGitWorkflow({ isPending, onRemoteChange, projectId, provi
   return (
     <>
       <Panel
-        actions={<Button disabled={isPending} size="sm" onClick={() => void workflow.loadChanges()}>{c.refresh}</Button>}
+        actions={
+          <Button disabled={isPending} size="sm" onClick={() => void workflow.loadChanges()}>
+            {c.refresh}
+          </Button>
+        }
         description={workflow.changes === undefined ? c.baseFallback : changeBaseDescription(workflow.changes.base, t)}
         title={c.title}
       >
         {workflow.changesError === undefined ? null : <Feedback tone="error">{workflow.changesError}</Feedback>}
-        {workflow.changes === undefined && workflow.changesError === undefined ? <p className="m-0 text-sm text-muted-foreground" role="status">{c.comparing}</p> : null}
+        {workflow.changes === undefined && workflow.changesError === undefined ? (
+          <p className="m-0 text-sm text-muted-foreground" role="status">
+            {c.comparing}
+          </p>
+        ) : null}
         {workflow.changes !== undefined && (
           <>
-            <p className="m-0 text-sm text-foreground" role="status">{changeSummary(workflow.changes.files, t)}</p>
+            <p className="m-0 text-sm text-foreground" role="status">
+              {changeSummary(workflow.changes.files, t)}
+            </p>
             <p className="m-0 text-xs text-muted-foreground">{c.savedOnly}</p>
             <ProjectChangesView
               emptyText={c.empty}
               files={workflow.changes.files}
               loadFile={workflow.loadFile}
-              revert={workflow.changes.base.kind === "git" ? { disabled: isPending, onRevert: workflow.setPendingRevert } : undefined}
+              revert={
+                workflow.changes.base.kind === "git"
+                  ? { disabled: isPending, onRevert: workflow.setPendingRevert }
+                  : undefined
+              }
               sideLabels={[c.lastSyncedCommit, c.serverSave]}
             />
           </>
@@ -93,12 +107,17 @@ export function ProjectGitWorkflow({ isPending, onRemoteChange, projectId, provi
       <ConfirmationDialog
         busy={isPending}
         confirmLabel={c.switchConfirm}
-        description={formatMessage(c.switchDescription, { branch: workflow.pendingSwitch ?? "", count: workflow.uncommittedCount })}
+        description={formatMessage(c.switchDescription, {
+          branch: workflow.pendingSwitch ?? "",
+          count: workflow.uncommittedCount
+        })}
         open={workflow.pendingSwitch !== undefined}
         title={formatMessage(c.switchTitle, { branch: workflow.pendingSwitch ?? "" })}
         tone="danger"
         onCancel={() => workflow.setPendingSwitch(undefined)}
-        onConfirm={() => { if (workflow.pendingSwitch !== undefined) void workflow.switchBranch(workflow.pendingSwitch, true); }}
+        onConfirm={() => {
+          if (workflow.pendingSwitch !== undefined) void workflow.switchBranch(workflow.pendingSwitch, true);
+        }}
       />
       <ConfirmationDialog
         busy={isPending}
@@ -108,13 +127,24 @@ export function ProjectGitWorkflow({ isPending, onRemoteChange, projectId, provi
         title={formatMessage(c.revertTitle, { path: workflow.pendingRevert ?? "" })}
         tone="danger"
         onCancel={() => workflow.setPendingRevert(undefined)}
-        onConfirm={() => { if (workflow.pendingRevert !== undefined) void workflow.revertFile(workflow.pendingRevert); }}
+        onConfirm={() => {
+          if (workflow.pendingRevert !== undefined) void workflow.revertFile(workflow.pendingRevert);
+        }}
       />
     </>
   );
 }
 
-function BranchesPanel({ branches, canWrite, error, isPending, onCreate, onRefresh, onSwitch, remote }: Readonly<{
+function BranchesPanel({
+  branches,
+  canWrite,
+  error,
+  isPending,
+  onCreate,
+  onRefresh,
+  onSwitch,
+  remote
+}: Readonly<{
   branches: readonly GitBranch[] | undefined;
   canWrite: boolean;
   error: string | undefined;
@@ -128,25 +158,51 @@ function BranchesPanel({ branches, canWrite, error, isPending, onCreate, onRefre
   const b = useMessages().gitWorkflow.branches;
   return (
     <Panel
-      actions={<Button disabled={isPending} size="sm" onClick={onRefresh}>{t.gitWorkflow.changes.refresh}</Button>}
+      actions={
+        <Button disabled={isPending} size="sm" onClick={onRefresh}>
+          {t.gitWorkflow.changes.refresh}
+        </Button>
+      }
       description={b.description}
       title={b.title}
     >
       {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
-      {branches === undefined && error === undefined ? <p className="m-0 text-sm text-muted-foreground" role="status">{b.loading}</p> : null}
+      {branches === undefined && error === undefined ? (
+        <p className="m-0 text-sm text-muted-foreground" role="status">
+          {b.loading}
+        </p>
+      ) : null}
       <BranchList branches={branches} isPending={isPending} remote={remote} onSwitch={onSwitch} />
       {canWrite ? (
         <form aria-busy={isPending} className="grid gap-3" onSubmit={onCreate}>
-          <TextField autoCapitalize="none" autoComplete="off" description={formatMessage(b.newBranchDescription, { branch: remote.branch })} disabled={isPending} label={b.newBranchName} maxLength={255} name="name" placeholder="feature/login" required spellCheck={false} />
+          <TextField
+            autoCapitalize="none"
+            autoComplete="off"
+            description={formatMessage(b.newBranchDescription, { branch: remote.branch })}
+            disabled={isPending}
+            label={b.newBranchName}
+            maxLength={255}
+            name="name"
+            placeholder="feature/login"
+            required
+            spellCheck={false}
+          />
           <CheckboxField defaultChecked disabled={isPending} label={b.checkout} name="checkout" />
-          <Button className="justify-self-start" disabled={isPending} type="submit">{b.create}</Button>
+          <Button className="justify-self-start" disabled={isPending} type="submit">
+            {b.create}
+          </Button>
         </form>
       ) : null}
     </Panel>
   );
 }
 
-function BranchList({ branches, isPending, onSwitch, remote }: Readonly<{
+function BranchList({
+  branches,
+  isPending,
+  onSwitch,
+  remote
+}: Readonly<{
   branches: readonly GitBranch[] | undefined;
   isPending: boolean;
   remote: GitRemote;
@@ -156,18 +212,34 @@ function BranchList({ branches, isPending, onSwitch, remote }: Readonly<{
   if (branches === undefined) return null;
   if (branches.length === 0) return <EmptyState title={b.emptyTitle}>{b.emptyBody}</EmptyState>;
   return (
-    <ul aria-label={b.listLabel} className="m-0 grid max-h-64 list-none overflow-y-auto rounded-md border border-muted-border p-0">
+    <ul
+      aria-label={b.listLabel}
+      className="m-0 grid max-h-64 list-none overflow-y-auto rounded-md border border-muted-border p-0"
+    >
       {branches.map((branch) => {
         const linked = branch.name === remote.branch;
         return (
-          <li className="flex min-h-12 items-center justify-between gap-3 px-3 py-2 [&+&]:border-t [&+&]:border-muted-border" key={branch.name}>
+          <li
+            className="flex min-h-12 items-center justify-between gap-3 px-3 py-2 [&+&]:border-t [&+&]:border-muted-border"
+            key={branch.name}
+          >
             <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate font-mono text-sm" title={branch.name}>{branch.name}</span>
-              {linked && <Badge size="sm" tone="success" variant="status">{b.linked}</Badge>}
+              <span className="truncate font-mono text-sm" title={branch.name}>
+                {branch.name}
+              </span>
+              {linked && (
+                <Badge size="sm" tone="success" variant="status">
+                  {b.linked}
+                </Badge>
+              )}
             </span>
             <span className="flex shrink-0 items-center gap-3">
               <span className="font-mono text-xs text-muted-foreground">{branch.headSha.slice(0, 7)}</span>
-              {!linked && <Button disabled={isPending} size="sm" onClick={() => onSwitch(branch.name)}>{b.switch}</Button>}
+              {!linked && (
+                <Button disabled={isPending} size="sm" onClick={() => onSwitch(branch.name)}>
+                  {b.switch}
+                </Button>
+              )}
             </span>
           </li>
         );
@@ -176,7 +248,15 @@ function BranchList({ branches, isPending, onSwitch, remote }: Readonly<{
   );
 }
 
-function PullRequestPanel({ branches, canWrite, isPending, noun, onCreate, pullRequests, remote }: Readonly<{
+function PullRequestPanel({
+  branches,
+  canWrite,
+  isPending,
+  noun,
+  onCreate,
+  pullRequests,
+  remote
+}: Readonly<{
   branches: readonly GitBranch[] | undefined;
   canWrite: boolean;
   isPending: boolean;
@@ -187,28 +267,62 @@ function PullRequestPanel({ branches, canWrite, isPending, noun, onCreate, pullR
 }>) {
   const p = useMessages().gitWorkflow.pullRequests;
   const targets = (branches ?? []).filter((branch) => branch.name !== remote.branch);
-  const defaultTarget = targets.find((branch) => branch.name === "main" || branch.name === "master")?.name ?? targets[0]?.name ?? "";
+  const defaultTarget =
+    targets.find((branch) => branch.name === "main" || branch.name === "master")?.name ?? targets[0]?.name ?? "";
   return (
     <Panel description={formatMessage(p.description, { branch: remote.branch, noun })} title={noun}>
       {pullRequests.length === 0 ? null : (
-        <ul aria-label={formatMessage(p.listLabel, { noun })} className="m-0 grid list-none rounded-md border border-muted-border p-0">
+        <ul
+          aria-label={formatMessage(p.listLabel, { noun })}
+          className="m-0 grid list-none rounded-md border border-muted-border p-0"
+        >
           {pullRequests.map((request) => (
-            <li className="flex min-h-14 items-center justify-between gap-3 px-3 py-2 [&+&]:border-t [&+&]:border-muted-border" key={request.id}>
+            <li
+              className="flex min-h-14 items-center justify-between gap-3 px-3 py-2 [&+&]:border-t [&+&]:border-muted-border"
+              key={request.id}
+            >
               <span className="grid min-w-0 gap-0.5">
-                <a className="truncate text-sm font-semibold text-link hover:underline" href={request.webUrl} rel="noopener noreferrer" target="_blank">#{request.number} {request.title}</a>
-                <span className="truncate font-mono text-xs text-muted-foreground">{request.sourceBranch} → {request.targetBranch}</span>
+                <a
+                  className="truncate text-sm font-semibold text-link hover:underline"
+                  href={request.webUrl}
+                  rel="noopener noreferrer"
+                  target="_blank"
+                >
+                  #{request.number} {request.title}
+                </a>
+                <span className="truncate font-mono text-xs text-muted-foreground">
+                  {request.sourceBranch} → {request.targetBranch}
+                </span>
               </span>
-              <Badge size="sm" tone={PULL_REQUEST_TONE[request.state]} variant="status">{p[request.state]}</Badge>
+              <Badge size="sm" tone={PULL_REQUEST_TONE[request.state]} variant="status">
+                {p[request.state]}
+              </Badge>
             </li>
           ))}
         </ul>
       )}
-      <PullRequestForm canWrite={canWrite} defaultTarget={defaultTarget} isPending={isPending} noun={noun} remoteBranch={remote.branch} targets={targets} onCreate={onCreate} />
+      <PullRequestForm
+        canWrite={canWrite}
+        defaultTarget={defaultTarget}
+        isPending={isPending}
+        noun={noun}
+        remoteBranch={remote.branch}
+        targets={targets}
+        onCreate={onCreate}
+      />
     </Panel>
   );
 }
 
-function PullRequestForm({ canWrite, defaultTarget, isPending, noun, onCreate, remoteBranch, targets }: Readonly<{
+function PullRequestForm({
+  canWrite,
+  defaultTarget,
+  isPending,
+  noun,
+  onCreate,
+  remoteBranch,
+  targets
+}: Readonly<{
   canWrite: boolean;
   defaultTarget: string;
   isPending: boolean;
@@ -222,10 +336,19 @@ function PullRequestForm({ canWrite, defaultTarget, isPending, noun, onCreate, r
   if (targets.length === 0) return <p className="m-0 text-sm text-muted-foreground">{p.noTargets}</p>;
   return (
     <form aria-busy={isPending} className="grid gap-4" key={`${remoteBranch}:${defaultTarget}`} onSubmit={onCreate}>
-      <SelectField defaultValue={defaultTarget} disabled={isPending} label={p.targetBranch} name="targetBranch" options={targets.map((branch) => ({ label: branch.name, value: branch.name }))} required />
+      <SelectField
+        defaultValue={defaultTarget}
+        disabled={isPending}
+        label={p.targetBranch}
+        name="targetBranch"
+        options={targets.map((branch) => ({ label: branch.name, value: branch.name }))}
+        required
+      />
       <TextField autoComplete="off" disabled={isPending} label={p.title} maxLength={256} name="title" required />
       <TextareaField disabled={isPending} label={p.body} maxLength={60_000} name="body" />
-      <Button className="justify-self-start" disabled={isPending} type="submit">{formatMessage(p.submit, { noun })}</Button>
+      <Button className="justify-self-start" disabled={isPending} type="submit">
+        {formatMessage(p.submit, { noun })}
+      </Button>
     </form>
   );
 }

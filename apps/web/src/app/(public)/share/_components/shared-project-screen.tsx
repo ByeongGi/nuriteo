@@ -34,32 +34,41 @@ export function SharedProjectScreen({ previewConfiguration, project, token }: Sh
   const styles = examplesStyles();
   const { retry, selectedPath, setSelectedPath, state } = useSharedProjectFiles(token, project.hasContent);
   const loadedFiles = state.status === "ready" ? state.files : undefined;
-  const source = useMemo<IsolatedPreviewSource>(() => ({
-    displayName: project.name,
-    subject: s.subject,
-    async loadFiles(signal) {
-      if (loadedFiles !== undefined) return loadedFiles;
-      const content = await import("@/published-example/public-preview-content.ts");
-      return (await content.loadSharedProjectContent(token, { signal })).files;
-    },
-    bindPreview(bridgeModule, options) {
-      return bridgeModule.createShareLinkPreviewBridge({ ...options, token });
-    }
-  }), [loadedFiles, project.name, s.subject, token]);
+  const source = useMemo<IsolatedPreviewSource>(
+    () => ({
+      displayName: project.name,
+      subject: s.subject,
+      async loadFiles(signal) {
+        if (loadedFiles !== undefined) return loadedFiles;
+        const content = await import("@/published-example/public-preview-content.ts");
+        return (await content.loadSharedProjectContent(token, { signal })).files;
+      },
+      bindPreview(bridgeModule, options) {
+        return bridgeModule.createShareLinkPreviewBridge({ ...options, token });
+      }
+    }),
+    [loadedFiles, project.name, s.subject, token]
+  );
   const preview = useIsolatedPreview({ previewConfiguration, source });
   const returnTo = `/share/${token}`;
 
   return (
     <Page>
-      <PageHeader
-        title={project.name}
-        description={sharedDescription(project, s, locale)}
-      />
+      <PageHeader title={project.name} description={sharedDescription(project, s, locale)} />
       <Panel flush title={s.files}>
-        {state.status === "loading" ? <p className="m-0 p-5 text-sm text-muted-foreground" role="status">{s.loadingFiles}</p> : null}
+        {state.status === "loading" ? (
+          <p className="m-0 p-5 text-sm text-muted-foreground" role="status">
+            {s.loadingFiles}
+          </p>
+        ) : null}
         {state.status === "failed" ? <SharedFilesFailure message={state.message} onRetry={retry} /> : null}
         {state.status === "ready" ? (
-          <SharedProjectViewer files={state.files} onSelect={setSelectedPath} projectKey={`share:${project.version}`} selectedPath={selectedPath} />
+          <SharedProjectViewer
+            files={state.files}
+            onSelect={setSelectedPath}
+            projectKey={`share:${project.version}`}
+            selectedPath={selectedPath}
+          />
         ) : null}
       </Panel>
       <div className={styles.layout()}>
@@ -72,7 +81,11 @@ export function SharedProjectScreen({ previewConfiguration, project, token }: Sh
             preview={preview}
             subject={s.subject}
           />
-        ) : <Panel title={s.previewTitle}><p className={styles.text()}>{s.noContent}</p></Panel>}
+        ) : (
+          <Panel title={s.previewTitle}>
+            <p className={styles.text()}>{s.noContent}</p>
+          </Panel>
+        )}
         <div className={styles.side()}>
           <Panel title={s.forkTitle} description={s.forkDescription}>
             <DuplicateProjectForm
@@ -83,7 +96,14 @@ export function SharedProjectScreen({ previewConfiguration, project, token }: Sh
           </Panel>
           {project.hasContent ? (
             <Panel title={s.downloadTitle} description={s.downloadDescription}>
-              <a className={buttonVariants({ className: styles.download() })} download="nuriteo-shared-project.tar" href={`/api/v1/project-share-links/${token}/content`} rel="noreferrer">{s.download}</a>
+              <a
+                className={buttonVariants({ className: styles.download() })}
+                download="nuriteo-shared-project.tar"
+                href={`/api/v1/project-share-links/${token}/content`}
+                rel="noreferrer"
+              >
+                {s.download}
+              </a>
             </Panel>
           ) : null}
         </div>
@@ -95,7 +115,11 @@ export function SharedProjectScreen({ previewConfiguration, project, token }: Sh
 function sharedDescription(project: SharedProject, s: Messages["publicPages"]["share"], locale: Locale): string {
   const parts = [s.readOnly, project.scope === "organization" ? s.sharedWithOrganization : s.sharedWithLink];
   if (project.expiresAt !== null) {
-    parts.push(formatMessage(s.expiresAt, { date: new Intl.DateTimeFormat(locale, DATE_OPTIONS).format(new Date(project.expiresAt)) }));
+    parts.push(
+      formatMessage(s.expiresAt, {
+        date: new Intl.DateTimeFormat(locale, DATE_OPTIONS).format(new Date(project.expiresAt))
+      })
+    );
   }
   return parts.join(" · ");
 }

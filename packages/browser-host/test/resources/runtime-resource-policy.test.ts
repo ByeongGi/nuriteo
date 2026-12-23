@@ -8,19 +8,23 @@ import {
 } from "../../../browser-host/src/resources/index.ts";
 import { BrowserRuntimeSupervisor } from "../../../browser-host/src/supervisor.ts";
 
-const admission = assertBrowserRuntimeResourceAdmission({
-  artifactBytes: 8,
-  sourceBytes: 4,
-  wasmMemoryBytes: 16,
-  workspaceBytes: 32
-}, 64);
+const admission = assertBrowserRuntimeResourceAdmission(
+  {
+    artifactBytes: 8,
+    sourceBytes: 4,
+    wasmMemoryBytes: 16,
+    workspaceBytes: 32
+  },
+  64
+);
 assert.equal(admission.totalBytes, 60);
 assert.throws(
   () => assertBrowserRuntimeResourceAdmission({ workspaceBytes: 65 }, 64),
-  (error) => error instanceof BrowserRuntimeResourceError
-    && error.code === "ERUNTIME_MEMORY_ADMISSION"
-    && error.observedBytes === 65
-    && error.limitBytes === 64
+  (error) =>
+    error instanceof BrowserRuntimeResourceError &&
+    error.code === "ERUNTIME_MEMORY_ADMISSION" &&
+    error.observedBytes === 65 &&
+    error.limitBytes === 64
 );
 assert.throws(
   () => assertBrowserRuntimeResourceAdmission({ artifactBytes: -1 }),
@@ -60,21 +64,26 @@ class MockWorker {
   }
 
   removeEventListener(type: string, listener: Listener): void {
-    this.listeners.set(type, (this.listeners.get(type) || []).filter((entry) => entry !== listener));
+    this.listeners.set(
+      type,
+      (this.listeners.get(type) || []).filter((entry) => entry !== listener)
+    );
   }
 
   postMessage(message: { type?: string; [key: string]: unknown }): void {
     this.messages.push(message);
     if (message.type === "boot") {
       if (MockWorker.hangBoot) return;
-      queueMicrotask(() => this.emit("message", {
-        data: {
-          type: "ready",
-          protocolVersion: 1,
-          role: this.name.includes("system") ? "system" : "process",
-          details: {}
-        }
-      } as MessageEvent));
+      queueMicrotask(() =>
+        this.emit("message", {
+          data: {
+            type: "ready",
+            protocolVersion: 1,
+            role: this.name.includes("system") ? "system" : "process",
+            details: {}
+          }
+        } as MessageEvent)
+      );
       return;
     }
     if (message.type === "run" && !this.hangRuns) {
@@ -114,7 +123,10 @@ try {
   const partiallyCreated = MockWorker.instances.at(-1)!;
   assert.equal(partiallyCreated.name, "nuriteo-system");
   assert.equal(partiallyCreated.terminated, true);
-  assert.equal([...partiallyCreated.listeners.values()].every((listeners) => listeners.length === 0), true);
+  assert.equal(
+    [...partiallyCreated.listeners.values()].every((listeners) => listeners.length === 0),
+    true
+  );
   assert.equal(partial.metrics.activeWorkers, 0);
   MockWorker.throwOnName = null;
 
@@ -139,7 +151,10 @@ try {
   assert.equal(supervisor.metrics.activeWorkers, 0);
   assert.equal(supervisor.metrics.pendingRequests, 0);
   assert.equal(supervisor.metrics.watchdogTerminations, 1);
-  assert.equal(MockWorker.instances.every((worker) => worker.terminated), true);
+  assert.equal(
+    MockWorker.instances.every((worker) => worker.terminated),
+    true
+  );
 
   await supervisor.boot({ disableSyncChannel: true });
   MockWorker.instances.at(-1)!.hangRuns = false;
@@ -158,8 +173,12 @@ try {
   await cancelled.teardown();
   await assert.rejects(pendingBoot, /boot cancelled/);
   assert.equal(cancelled.metrics.teardownCount, 1, "boot catch must not double-count explicit teardown");
-  assert.equal(MockWorker.instances.slice(-2).every((worker) =>
-    [...worker.listeners.values()].every((listeners) => listeners.length === 0)), true);
+  assert.equal(
+    MockWorker.instances
+      .slice(-2)
+      .every((worker) => [...worker.listeners.values()].every((listeners) => listeners.length === 0)),
+    true
+  );
 } finally {
   Object.defineProperty(globalThis, "SharedArrayBuffer", { configurable: true, value: originalSharedArrayBuffer });
   if (originalWorker) Object.defineProperty(globalThis, "Worker", { configurable: true, value: originalWorker });

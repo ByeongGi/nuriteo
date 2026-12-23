@@ -31,10 +31,18 @@ function windows(pageOrigin = PAGE) {
     }
   };
   const studioSelf = {
-    addEventListener: (type: string, listener: (event: MessageEvent) => void) => studioEvents.addEventListener(type, listener as EventListener),
-    removeEventListener: (type: string, listener: (event: MessageEvent) => void) => studioEvents.removeEventListener(type, listener as EventListener)
+    addEventListener: (type: string, listener: (event: MessageEvent) => void) =>
+      studioEvents.addEventListener(type, listener as EventListener),
+    removeEventListener: (type: string, listener: (event: MessageEvent) => void) =>
+      studioEvents.removeEventListener(type, listener as EventListener)
   };
-  return { pageEvents, pageWindow, studioSelf, studioWindow, frame: { contentWindow: studioWindow } as unknown as HTMLIFrameElement };
+  return {
+    pageEvents,
+    pageWindow,
+    studioSelf,
+    studioWindow,
+    frame: { contentWindow: studioWindow } as unknown as HTMLIFrameElement
+  };
 }
 
 /** A message event whose source is a plain object (Node's MessageEvent accepts only ports). */
@@ -55,7 +63,10 @@ function installPageGlobals(pageEvents: EventTarget) {
 }
 
 function studio(writable = true) {
-  const files = new Map<string, string>([["index.js", "console.log(1)"], ["README.md", "# hi"]]);
+  const files = new Map<string, string>([
+    ["index.js", "console.log(1)"],
+    ["README.md", "# hi"]
+  ]);
   const calls: string[] = [];
   const handlers: EmbedHostHandlers = {
     writable: () => writable,
@@ -80,7 +91,12 @@ async function connected(allowlist: OriginAllowlist = [PAGE], options: { readonl
   const wires = windows();
   const restore = installPageGlobals(wires.pageEvents);
   const state = studio(options.writable ?? true);
-  const stop = startEmbedHost({ self: wires.studioSelf, parent: wires.pageWindow, allowlist, handlers: state.handlers });
+  const stop = startEmbedHost({
+    self: wires.studioSelf,
+    parent: wires.pageWindow,
+    allowlist,
+    handlers: state.handlers
+  });
   return { ...wires, ...state, restore, stop };
 }
 
@@ -97,10 +113,19 @@ test("the SDK drives a Studio end to end", async () => {
     await vm.setView("preview");
     assert.deepEqual(context.calls, ["open:index.js,src/new.js", "view:preview"]);
     assert.equal(await vm.preview.getUrl(), "https://p-123.preview.example.com/");
-    await assert.rejects(vm.editor.openFile("missing.js"), (error: unknown) => error instanceof EmbedProtocolError && error.code === "NOT_FOUND");
-    await assert.rejects(vm.applyFsDiff({ create: { "../escape": "x" } }), (error: unknown) => error instanceof EmbedProtocolError && error.code === "BAD_REQUEST");
+    await assert.rejects(
+      vm.editor.openFile("missing.js"),
+      (error: unknown) => error instanceof EmbedProtocolError && error.code === "NOT_FOUND"
+    );
+    await assert.rejects(
+      vm.applyFsDiff({ create: { "../escape": "x" } }),
+      (error: unknown) => error instanceof EmbedProtocolError && error.code === "BAD_REQUEST"
+    );
     vm.destroy();
-    await assert.rejects(vm.getFsSnapshot(), (error: unknown) => error instanceof EmbedProtocolError && error.code === "FAILED");
+    await assert.rejects(
+      vm.getFsSnapshot(),
+      (error: unknown) => error instanceof EmbedProtocolError && error.code === "FAILED"
+    );
   } finally {
     context.stop();
     context.restore();
@@ -112,7 +137,10 @@ test("a read-only Studio refuses writes", async () => {
   try {
     const vm = await connect(context.frame, { origin: STUDIO, connectTimeoutMs: 2_000 });
     assert.equal(vm.writable, false);
-    await assert.rejects(vm.applyFsDiff({ create: { "a.js": "" } }), (error: unknown) => error instanceof EmbedProtocolError && error.code === "READ_ONLY");
+    await assert.rejects(
+      vm.applyFsDiff({ create: { "a.js": "" } }),
+      (error: unknown) => error instanceof EmbedProtocolError && error.code === "READ_ONLY"
+    );
     assert.equal(context.files.has("a.js"), false);
     vm.destroy();
   } finally {
@@ -163,14 +191,18 @@ test("the host answers only its parent window and only to the sender's origin", 
     parentOrigin: PAGE,
     handlers: state.handlers
   });
-  const send = (data: unknown, origin: string, source: unknown) => studioEvents.dispatchEvent(messageEvent(data, origin, source));
+  const send = (data: unknown, origin: string, source: unknown) =>
+    studioEvents.dispatchEvent(messageEvent(data, origin, source));
   send(createRequest(1, "getFsSnapshot", {}), PAGE, stranger);
   send(createRequest(2, "getFsSnapshot", {}), "null", parent);
   send({ channel: "nuriteo-embed", version: 1, kind: "request", id: 3, method: "getFsSnapshot" }, PAGE, parent);
   send(createRequest(4, "getFsSnapshot", {}), PAGE, parent);
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(posted.length, 2, "a ready event and one answer");
-  assert.deepEqual(posted[0], { message: { channel: "nuriteo-embed", version: 1, kind: "event", event: "ready" }, origin: PAGE });
+  assert.deepEqual(posted[0], {
+    message: { channel: "nuriteo-embed", version: 1, kind: "event", event: "ready" },
+    origin: PAGE
+  });
   assert.equal(posted[1]?.origin, PAGE);
   assert.equal((posted[1]?.message as { id: number }).id, 4);
   stop();
@@ -183,11 +215,20 @@ test("a page with fewer capabilities says so and refuses the rest", async () => 
   const wires = windows();
   const restore = installPageGlobals(wires.pageEvents);
   const state = studio(false);
-  const stop = startEmbedHost({ self: wires.studioSelf, parent: wires.pageWindow, allowlist: "*", handlers: state.handlers, capabilities: [] });
+  const stop = startEmbedHost({
+    self: wires.studioSelf,
+    parent: wires.pageWindow,
+    allowlist: "*",
+    handlers: state.handlers,
+    capabilities: []
+  });
   try {
     const vm = await connect(wires.frame, { origin: STUDIO, connectTimeoutMs: 2_000 });
     assert.deepEqual(vm.capabilities, ["handshake"]);
-    await assert.rejects(vm.getFsSnapshot(), (error: unknown) => error instanceof EmbedProtocolError && error.code === "UNSUPPORTED_METHOD");
+    await assert.rejects(
+      vm.getFsSnapshot(),
+      (error: unknown) => error instanceof EmbedProtocolError && error.code === "UNSUPPORTED_METHOD"
+    );
     vm.destroy();
   } finally {
     stop();

@@ -8,11 +8,25 @@ import { Button } from "#src/components/ui/button.tsx";
 import { formatMessage } from "#src/i18n/format.ts";
 import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import type { Messages } from "#src/i18n/messages/ko.ts";
-import { fitTerminal, guardRenderServiceDimensions, terminalOptions, terminalTheme } from "@/projects/_components/project-terminal-view.tsx";
+import {
+  fitTerminal,
+  guardRenderServiceDimensions,
+  terminalOptions,
+  terminalTheme
+} from "@/projects/_components/project-terminal-view.tsx";
 import { setProjectPackageReader } from "@/projects/_utils/project-package-files.ts";
-import { applyRuntimeFileChanges, hotUpdateChangedFiles } from "@/projects/studio/_components/studio-terminal-session.tsx";
+import {
+  applyRuntimeFileChanges,
+  hotUpdateChangedFiles
+} from "@/projects/studio/_components/studio-terminal-session.tsx";
 import type { StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
-import type { StudioKernel, StudioKernelFailure, StudioKernelNotice, StudioKernelStorage, StudioTerminal } from "#src/runtime/kernel/studio-kernel.ts";
+import type {
+  StudioKernel,
+  StudioKernelFailure,
+  StudioKernelNotice,
+  StudioKernelStorage,
+  StudioTerminal
+} from "#src/runtime/kernel/studio-kernel.ts";
 
 /**
  * Turns the Studio terminal into a shell on the virtual kernel (NURITEO_VIRTUAL_KERNEL=1). The
@@ -89,7 +103,9 @@ export function useStudioKernel(session: StudioShellSession): StudioKernel | und
       cancelled = true;
       if (created === undefined) return;
       setProjectPackageReader(editorKey, undefined);
-      void import("@/projects/_utils/project-monaco-workspace.ts").then(({ setProjectPackageTypes }) => setProjectPackageTypes(editorKey, undefined));
+      void import("@/projects/_utils/project-monaco-workspace.ts").then(({ setProjectPackageTypes }) =>
+        setProjectPackageTypes(editorKey, undefined)
+      );
       if (latest.current.kernelRef.current === created) latest.current.kernelRef.current = undefined;
       setKernel(undefined);
       void created.dispose();
@@ -141,12 +157,28 @@ export function StudioKernelTerminal({ beforeCommand, kernel, sessionId, session
     const canRestart = state.failure.kind !== "not-isolated" && state.failure.kind !== "unavailable";
     const restartLabel = state.failure.kind === "held-elsewhere" ? k.recheck : k.restart;
     return (
-      <div className="grid min-h-0 flex-1 content-start gap-2 bg-surface px-3 py-2 text-sm" role="alert" aria-label={formatMessage(k.errorRegion, { name: sessionName })}>
+      <div
+        className="grid min-h-0 flex-1 content-start gap-2 bg-surface px-3 py-2 text-sm"
+        role="alert"
+        aria-label={formatMessage(k.errorRegion, { name: sessionName })}
+      >
         <p className="m-0">{failureMessage(state.failure, k)}</p>
         {canRestart ? (
           <div className="flex gap-2">
-            <Button type="button" size="sm" variant="primary" disabled={restarting} onClick={() => restart("persistent")}>{restartLabel}</Button>
-            {state.failure.kind === "storage" && <Button type="button" size="sm" variant="ghost" disabled={restarting} onClick={() => restart("memory")}>{k.openWithoutSaving}</Button>}
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              disabled={restarting}
+              onClick={() => restart("persistent")}
+            >
+              {restartLabel}
+            </Button>
+            {state.failure.kind === "storage" && (
+              <Button type="button" size="sm" variant="ghost" disabled={restarting} onClick={() => restart("memory")}>
+                {k.openWithoutSaving}
+              </Button>
+            )}
           </div>
         ) : null}
       </div>
@@ -156,11 +188,24 @@ export function StudioKernelTerminal({ beforeCommand, kernel, sessionId, session
     <div className="flex min-h-0 flex-1 flex-col">
       {state.status === "ready" && state.notices.length > 0 ? (
         <ul className="m-0 grid list-none gap-1 bg-surface px-3 pt-2 text-xs text-warning" aria-label={k.syncNotices}>
-          {state.notices.map((notice) => <li key={notice.kind}>{noticeMessage(notice, k)}</li>)}
+          {state.notices.map((notice) => (
+            <li key={notice.kind}>{noticeMessage(notice, k)}</li>
+          ))}
         </ul>
       ) : null}
-      {state.status === "starting" ? <p className="m-0 bg-surface px-3 pt-2 text-sm" role="status">{k.starting}</p> : null}
-      {state.status === "ready" ? <KernelTerminalScreen beforeCommand={beforeCommand} kernel={kernel} sessionId={sessionId} sessionName={sessionName} /> : null}
+      {state.status === "starting" ? (
+        <p className="m-0 bg-surface px-3 pt-2 text-sm" role="status">
+          {k.starting}
+        </p>
+      ) : null}
+      {state.status === "ready" ? (
+        <KernelTerminalScreen
+          beforeCommand={beforeCommand}
+          kernel={kernel}
+          sessionId={sessionId}
+          sessionName={sessionName}
+        />
+      ) : null}
     </div>
   );
 }
@@ -200,7 +245,11 @@ function KernelTerminalScreen({ beforeCommand, kernel, sessionId, sessionName }:
             (status) => {
               if (disposed || shell !== opened) return;
               ended = true;
-              terminal.write(status.kind === "exited" && status.code === START_FAILED && !opened.printed ? shellFailed(kernelMessagesRef.current) : shellEnded(kernelMessagesRef.current));
+              terminal.write(
+                status.kind === "exited" && status.code === START_FAILED && !opened.printed
+                  ? shellFailed(kernelMessagesRef.current)
+                  : shellEnded(kernelMessagesRef.current)
+              );
               void kernel.closeTerminal(sessionId);
             },
             // The kernel died; the panel shows that instead.
@@ -233,12 +282,16 @@ function KernelTerminalScreen({ beforeCommand, kernel, sessionId, sessionName }:
       });
     });
     const resizeSubscription = terminal.onResize(({ cols, rows }) => shell?.resize({ cols, rows }));
-    const updateTheme = () => { terminal.options.theme = terminalTheme(); };
+    const updateTheme = () => {
+      terminal.options.theme = terminalTheme();
+    };
     const themeObserver = new MutationObserver(updateTheme);
     themeObserver.observe(document.documentElement, { attributeFilter: ["data-theme-mode"], attributes: true });
     const colorScheme = globalThis.matchMedia("(prefers-color-scheme: dark)");
     colorScheme.addEventListener("change", updateTheme);
-    const resizeObserver = new ResizeObserver(() => { if (!disposed) fitTerminal(terminal, fitAddon); });
+    const resizeObserver = new ResizeObserver(() => {
+      if (!disposed) fitTerminal(terminal, fitAddon);
+    });
     resizeObserver.observe(host);
     const fitFrame = requestAnimationFrame(() => fitTerminal(terminal, fitAddon));
     return () => {
@@ -256,7 +309,13 @@ function KernelTerminalScreen({ beforeCommand, kernel, sessionId, sessionName }:
   // The fit counts rows over the host's whole height, so the padding is on its parent.
   return (
     <div className="flex min-h-0 flex-1 bg-surface px-3 py-2">
-      <div ref={hostRef} className="min-w-0 flex-1 overflow-hidden" role="application" aria-label={formatMessage(k.console, { name: sessionName })} data-terminal-backend="kernel" />
+      <div
+        ref={hostRef}
+        className="min-w-0 flex-1 overflow-hidden"
+        role="application"
+        aria-label={formatMessage(k.console, { name: sessionName })}
+        data-terminal-backend="kernel"
+      />
     </div>
   );
 }

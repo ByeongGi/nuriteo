@@ -21,7 +21,7 @@ const workspace = new MemoryPackageManagerWorkspace([
   },
   {
     path: "/workspace/scripts/build.js",
-    data: "console.log(\"fixture-bin:hello\")\n"
+    data: 'console.log("fixture-bin:hello")\n'
   },
   {
     path: "/workspace/scripts/native.js",
@@ -41,7 +41,7 @@ const workspace = new MemoryPackageManagerWorkspace([
   },
   {
     path: "/workspace/packages/native/install.js",
-    data: "console.log(\"fixture-bin:hello\")\n"
+    data: 'console.log("fixture-bin:hello")\n'
   },
   {
     path: "/workspace/node_modules/.bin/native-tool",

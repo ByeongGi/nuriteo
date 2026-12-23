@@ -68,7 +68,11 @@ class ProcessWritableStdio extends EventEmitter {
     this.isTTY = isTTY;
   }
 
-  write(chunk: unknown, encodingOrCallback?: ProcessWriteEncoding | ProcessWriteCallback, callback?: ProcessWriteCallback): boolean {
+  write(
+    chunk: unknown,
+    encodingOrCallback?: ProcessWriteEncoding | ProcessWriteCallback,
+    callback?: ProcessWriteCallback
+  ): boolean {
     const accepted = this.#writeChunk(chunk);
     this.emit("data", chunk);
     const writeCallback = typeof encodingOrCallback === "function" ? encodingOrCallback : callback;
@@ -184,11 +188,11 @@ export class BrowserProcess extends EventEmitter {
 
   binding(name: string): unknown {
     if (name === "natives") {
-      return Object.freeze(Object.fromEntries(
-        builtinModules
-          .filter((moduleName) => !moduleName.startsWith("node:"))
-          .map((moduleName) => [moduleName, ""])
-      ));
+      return Object.freeze(
+        Object.fromEntries(
+          builtinModules.filter((moduleName) => !moduleName.startsWith("node:")).map((moduleName) => [moduleName, ""])
+        )
+      );
     }
     if (name === "constants") {
       const errno = Object.freeze({
@@ -219,31 +223,37 @@ export class BrowserProcess extends EventEmitter {
     else this.#cwd = path;
   }
 
-  hrtime = Object.assign((previous?: [number, number]): [number, number] => {
-    const now = performance.now();
-    const seconds = Math.floor(now / 1000);
-    const nanoseconds = Math.floor((now - seconds * 1000) * 1_000_000);
-    if (!previous) return [seconds, nanoseconds];
-    let diffSeconds = seconds - previous[0];
-    let diffNanoseconds = nanoseconds - previous[1];
-    if (diffNanoseconds < 0) {
-      diffSeconds -= 1;
-      diffNanoseconds += 1_000_000_000;
+  hrtime = Object.assign(
+    (previous?: [number, number]): [number, number] => {
+      const now = performance.now();
+      const seconds = Math.floor(now / 1000);
+      const nanoseconds = Math.floor((now - seconds * 1000) * 1_000_000);
+      if (!previous) return [seconds, nanoseconds];
+      let diffSeconds = seconds - previous[0];
+      let diffNanoseconds = nanoseconds - previous[1];
+      if (diffNanoseconds < 0) {
+        diffSeconds -= 1;
+        diffNanoseconds += 1_000_000_000;
+      }
+      return [diffSeconds, diffNanoseconds];
+    },
+    {
+      bigint: (): bigint => BigInt(Math.floor(performance.now() * 1_000_000))
     }
-    return [diffSeconds, diffNanoseconds];
-  }, {
-    bigint: (): bigint => BigInt(Math.floor(performance.now() * 1_000_000))
-  });
+  );
 
-  memoryUsage = Object.assign(() => ({
-    arrayBuffers: 0,
-    external: 0,
-    heapTotal: 1_073_741_824,
-    heapUsed: 67_108_864,
-    rss: 134_217_728
-  }), {
-    rss: () => 134_217_728
-  });
+  memoryUsage = Object.assign(
+    () => ({
+      arrayBuffers: 0,
+      external: 0,
+      heapTotal: 1_073_741_824,
+      heapUsed: 67_108_864,
+      rss: 134_217_728
+    }),
+    {
+      rss: () => 134_217_728
+    }
+  );
 
   exit(code = 0): never | undefined {
     this.exitCode = code;
@@ -296,7 +306,6 @@ export class BrowserProcess extends EventEmitter {
     if (mask !== undefined) this.#umask = mask;
     return previous;
   }
-
 }
 
 export const processBuiltin = new BrowserProcess();

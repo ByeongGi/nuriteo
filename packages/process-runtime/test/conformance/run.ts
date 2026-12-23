@@ -38,7 +38,8 @@ async function writeFile(sys: AsyncSys, file: string, data: string | Uint8Array,
 async function readFile(sys: AsyncSys, file: string): Promise<Buffer> {
   const fd = await sys.openat(AT.AT_FDCWD, file, O.O_RDONLY | O.O_CLOEXEC, 0);
   const parts: Buffer[] = [];
-  for (let chunk = await sys.read(fd, 65_536); chunk.byteLength > 0; chunk = await sys.read(fd, 65_536)) parts.push(Buffer.from(chunk));
+  for (let chunk = await sys.read(fd, 65_536); chunk.byteLength > 0; chunk = await sys.read(fd, 65_536))
+    parts.push(Buffer.from(chunk));
   await sys.close(fd);
   return Buffer.concat(parts);
 }
@@ -76,7 +77,8 @@ async function runCase(lane: HostProcess, id: string, entry: Case): Promise<Outc
   await writeFile(sys, input, caseStdin(entry));
   const shell = entry.shell ?? "sh";
   // A tty case's stdin is a fresh pty's slave and its session's controlling terminal, as under script(1).
-  const master = entry.tty === true ? await sys.openat(AT.AT_FDCWD, "/dev/ptmx", O.O_RDWR | O.O_NOCTTY | O.O_CLOEXEC, 0) : undefined;
+  const master =
+    entry.tty === true ? await sys.openat(AT.AT_FDCWD, "/dev/ptmx", O.O_RDWR | O.O_NOCTTY | O.O_CLOEXEC, 0) : undefined;
   let stdin = input;
   if (master !== undefined) {
     await sys.ioctl(master, "TIOCSPTLCK", new Uint8Array(4));
@@ -88,7 +90,9 @@ async function runCase(lane: HostProcess, id: string, entry: Case): Promise<Outc
     ...(master === undefined ? { pgroup: 0 } : { setsid: true }),
     sigdefault: ALL_SIGNALS,
     actions: [
-      master === undefined ? { kind: "open", fd: 0, path: stdin, flags: O.O_RDONLY, mode: 0 } : { kind: "open", fd: 0, path: stdin, flags: O.O_RDWR, mode: 0 },
+      master === undefined
+        ? { kind: "open", fd: 0, path: stdin, flags: O.O_RDONLY, mode: 0 }
+        : { kind: "open", fd: 0, path: stdin, flags: O.O_RDWR, mode: 0 },
       { kind: "open", fd: 1, path: `${IO}/${id}.out`, flags: O.O_WRONLY | O.O_CREAT | O.O_TRUNC, mode: 0o644 },
       { kind: "open", fd: 2, path: `${IO}/${id}.err`, flags: O.O_WRONLY | O.O_CREAT | O.O_TRUNC, mode: 0o644 },
       { kind: "chdir", path: dir }
@@ -125,7 +129,10 @@ async function runCase(lane: HostProcess, id: string, entry: Case): Promise<Outc
 function difference(entry: Case, expected: Expected, got: Outcome): string | undefined {
   const reasons: string[] = [];
   const stdout = expectedStdout(expected);
-  if (!stdout.equals(got.stdout)) reasons.push(`stdout\n    want ${JSON.stringify(stdout.toString("latin1"))}\n    got  ${JSON.stringify(got.stdout.toString("latin1"))}`);
+  if (!stdout.equals(got.stdout))
+    reasons.push(
+      `stdout\n    want ${JSON.stringify(stdout.toString("latin1"))}\n    got  ${JSON.stringify(got.stdout.toString("latin1"))}`
+    );
   if (expected.status !== got.status) reasons.push(`status want ${expected.status} got ${got.status}`);
   if (entry.stderr === "exact" ? expected.stderr !== got.stderr : (expected.stderr === "") !== (got.stderr === "")) {
     reasons.push(`stderr\n    want ${JSON.stringify(expected.stderr)}\n    got  ${JSON.stringify(got.stderr)}`);
@@ -146,7 +153,9 @@ const started = performance.now();
 for (const group of groups) {
   const expected = readExpected(group.name);
   if (expected === undefined) throw new Error(`no expected/${group.name}.json; run generate.ts ${group.name}`);
-  const cases = group.cases.filter((entry) => filter === undefined || entry.name.includes(filter) || entry.script.includes(filter));
+  const cases = group.cases.filter(
+    (entry) => filter === undefined || entry.name.includes(filter) || entry.script.includes(filter)
+  );
   let passed = 0;
   let known = 0;
   const unexpected: string[] = [];
@@ -174,9 +183,12 @@ for (const group of groups) {
     })
   );
   for (const failure of unexpected) console.log(`FAIL ${group.name}/${failure}`);
-  for (const name of healed) console.log(`note ${group.name}/${name} is listed as a deviation but now matches; remove it from DEVIATIONS`);
+  for (const name of healed)
+    console.log(`note ${group.name}/${name} is listed as a deviation but now matches; remove it from DEVIATIONS`);
   failures += unexpected.length;
-  summary.push(`${group.name}: ${passed}/${cases.length} match${known > 0 ? `, ${known} known deviations` : ""}${unexpected.length > 0 ? `, ${unexpected.length} FAILED` : ""}`);
+  summary.push(
+    `${group.name}: ${passed}/${cases.length} match${known > 0 ? `, ${known} known deviations` : ""}${unexpected.length > 0 ? `, ${unexpected.length} FAILED` : ""}`
+  );
 }
 for (const lane of lanes) await machine.client.release(lane.pid);
 await shutdown(machine);

@@ -9,18 +9,54 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { findSnapshot, INSTALLING, installKey, installUnfinished, KEEP_SNAPSHOTS, linkTree, MARKER, markedKey, npmVersion, prune, removeUnfinishedSwc, removeUnrecordedPackages, restoreSnapshot, runInstall, saveSnapshot, SNAPSHOT_FORMAT } from "../src/install-snapshot.ts";
+import {
+  findSnapshot,
+  INSTALLING,
+  installKey,
+  installUnfinished,
+  KEEP_SNAPSHOTS,
+  linkTree,
+  MARKER,
+  markedKey,
+  npmVersion,
+  prune,
+  removeUnfinishedSwc,
+  removeUnrecordedPackages,
+  restoreSnapshot,
+  runInstall,
+  saveSnapshot,
+  SNAPSHOT_FORMAT
+} from "../src/install-snapshot.ts";
 import type { InstallInputs } from "../src/install-snapshot.ts";
 
-const base: InstallInputs = { platform: "linux", arch: "wasm32", node: "26.15.1", npm: "11.21.3", manifest: Buffer.from("{}"), lockfile: Buffer.from("{}"), npmrc: undefined };
+const base: InstallInputs = {
+  platform: "linux",
+  arch: "wasm32",
+  node: "26.15.1",
+  npm: "11.21.3",
+  manifest: Buffer.from("{}"),
+  lockfile: Buffer.from("{}"),
+  npmrc: undefined
+};
 const key = installKey(base);
 assert.match(key, /^[0-9a-f]{64}$/u);
 assert.equal(installKey({ ...base }), key, "the same inputs give the same key");
-for (const [field, changed] of Object.entries({ platform: "darwin", arch: "arm64", node: "26.15.2", npm: "11.22.0", manifest: Buffer.from('{"a":1}'), lockfile: Buffer.from('{"b":1}'), npmrc: Buffer.from("") })) {
+for (const [field, changed] of Object.entries({
+  platform: "darwin",
+  arch: "arm64",
+  node: "26.15.2",
+  npm: "11.22.0",
+  manifest: Buffer.from('{"a":1}'),
+  lockfile: Buffer.from('{"b":1}'),
+  npmrc: Buffer.from("")
+})) {
   assert.notEqual(installKey({ ...base, [field]: changed }), key, `${field} is part of the key`);
 }
 // Length prefixes: moving bytes between fields is a different key.
-assert.notEqual(installKey({ ...base, manifest: Buffer.from("{}{"), lockfile: Buffer.from("}") }), installKey({ ...base, manifest: Buffer.from("{}"), lockfile: Buffer.from("{}") }));
+assert.notEqual(
+  installKey({ ...base, manifest: Buffer.from("{}{"), lockfile: Buffer.from("}") }),
+  installKey({ ...base, manifest: Buffer.from("{}"), lockfile: Buffer.from("{}") })
+);
 assert.equal(SNAPSHOT_FORMAT, 2);
 console.log("  ok the install key covers package.json, the lockfile, .npmrc, platform, Node and npm");
 
@@ -54,19 +90,25 @@ let npmStatus = 0;
 function fakeNpm(args: readonly string[]): number {
   npmRuns.push([...args]);
   if (npmStatus !== 0) return npmStatus;
-  const manifest = JSON.parse(fs.readFileSync(path.join(project, "package.json"), "utf8")) as { dependencies: Dependencies };
+  const manifest = JSON.parse(fs.readFileSync(path.join(project, "package.json"), "utf8")) as {
+    dependencies: Dependencies;
+  };
   const packages: Record<string, unknown> = { "": { dependencies: manifest.dependencies } };
   for (const [name, version] of Object.entries(manifest.dependencies)) {
     packages[`node_modules/${name}`] = { version };
     if (fs.existsSync(path.join(project, "node_modules", name, "package.json"))) continue;
-    write(path.join(project, "node_modules", name, "package.json"), JSON.stringify({ name, version, bin: `${name}.js` }));
+    write(
+      path.join(project, "node_modules", name, "package.json"),
+      JSON.stringify({ name, version, bin: `${name}.js` })
+    );
     write(path.join(project, "node_modules", name, `${name}.js`), `console.log("${name}@${version}")\n`);
     fs.mkdirSync(path.join(project, "node_modules/.bin"), { recursive: true });
     fs.rmSync(path.join(project, "node_modules/.bin", name), { force: true });
     fs.symlinkSync(`../${name}/${name}.js`, path.join(project, "node_modules/.bin", name));
   }
   for (const entry of fs.readdirSync(path.join(project, "node_modules"), { withFileTypes: true })) {
-    if (entry.isDirectory() && !entry.name.startsWith(".") && !(entry.name in manifest.dependencies)) fs.rmSync(path.join(project, "node_modules", entry.name), { recursive: true });
+    if (entry.isDirectory() && !entry.name.startsWith(".") && !(entry.name in manifest.dependencies))
+      fs.rmSync(path.join(project, "node_modules", entry.name), { recursive: true });
   }
   packages["node_modules/fsevents"] = { version: "2.3.3", optional: true };
   write(path.join(project, "package-lock.json"), `${JSON.stringify({ lockfileVersion: 3, packages }, null, 2)}\n`);
@@ -74,8 +116,15 @@ function fakeNpm(args: readonly string[]): number {
   return 0;
 }
 const logs: string[] = [];
-const run = (args: readonly string[] = []): Promise<number> => runInstall(args, { cwd: project, env: { HOME: home, PATH }, log: (line) => logs.push(line), npmInstall: async (npmArgs) => fakeNpm(npmArgs) });
-const manifest = (dependencies: Dependencies): void => write(path.join(project, "package.json"), JSON.stringify({ name: "app", dependencies }));
+const run = (args: readonly string[] = []): Promise<number> =>
+  runInstall(args, {
+    cwd: project,
+    env: { HOME: home, PATH },
+    log: (line) => logs.push(line),
+    npmInstall: async (npmArgs) => fakeNpm(npmArgs)
+  });
+const manifest = (dependencies: Dependencies): void =>
+  write(path.join(project, "package.json"), JSON.stringify({ name: "app", dependencies }));
 
 try {
   // First run: no lockfile yet, so npm installs; then a snapshot of what it laid out.
@@ -87,9 +136,17 @@ try {
   const snapshot = findSnapshot(root, first);
   assert.ok(snapshot !== undefined && snapshot.files >= 4);
   const installed = fs.statSync(path.join(project, "node_modules/react/package.json"));
-  assert.equal(fs.statSync(path.join(root, first, "node_modules/react/package.json")).ino, installed.ino, "the snapshot shares the installed file's inode");
+  assert.equal(
+    fs.statSync(path.join(root, first, "node_modules/react/package.json")).ino,
+    installed.ino,
+    "the snapshot shares the installed file's inode"
+  );
   assert.ok(installed.nlink >= 2);
-  assert.equal(fs.readlinkSync(path.join(root, first, "node_modules/.bin/react")), "../react/react.js", "links are kept as links");
+  assert.equal(
+    fs.readlinkSync(path.join(root, first, "node_modules/.bin/react")),
+    "../react/react.js",
+    "links are kept as links"
+  );
   assert.match(logs.at(-1) ?? "", /설치 스냅샷 [0-9a-f]{12}을 남겼습니다/u);
   console.log("  ok a first install runs npm and leaves a hard-linked snapshot keyed by the result");
 
@@ -174,7 +231,10 @@ try {
   assert.ok(installUnfinished(project), "npm's hidden lockfile is missing");
   assert.equal(await run(), 0);
   assert.ok(fs.existsSync(code), "the half-unpacked package was installed again");
-  assert.ok(fs.existsSync(path.join(root, markedKey(project) ?? "", "node_modules/react/react.js")), "and the snapshot has all of it");
+  assert.ok(
+    fs.existsSync(path.join(root, markedKey(project) ?? "", "node_modules/react/react.js")),
+    "and the snapshot has all of it"
+  );
   assert.ok(!installUnfinished(project));
 
   // The same over a tree that was whole before, whose hidden lockfile is still there: npm ended by SIGINT.
@@ -184,15 +244,26 @@ try {
   assert.equal(await run(), 130);
   npmStatus = 0;
   fs.rmSync(code);
-  assert.ok(fs.existsSync(path.join(project, "node_modules/.package-lock.json")) && fs.existsSync(path.join(project, "node_modules", INSTALLING)));
+  assert.ok(
+    fs.existsSync(path.join(project, "node_modules/.package-lock.json")) &&
+      fs.existsSync(path.join(project, "node_modules", INSTALLING))
+  );
   assert.equal(await run(), 0);
   assert.ok(fs.existsSync(code));
-  assert.ok(!fs.existsSync(path.join(project, "node_modules", INSTALLING)) && !fs.existsSync(path.join(root, markedKey(project) ?? "", "node_modules", INSTALLING)));
+  assert.ok(
+    !fs.existsSync(path.join(project, "node_modules", INSTALLING)) &&
+      !fs.existsSync(path.join(root, markedKey(project) ?? "", "node_modules", INSTALLING))
+  );
   // npm exits 1 for a signal as for a failure; the program tells them apart by the signal it got itself.
   const interruptedNpm = path.join(scratch, "interrupted");
   write(path.join(interruptedNpm, "npm"), "#!/bin/sh\necho started\ntrap 'exit 1' INT\nwhile :; do sleep 0.1; done\n");
   fs.chmodSync(path.join(interruptedNpm, "npm"), 0o755);
-  const tool = spawn(process.execPath, [path.resolve(import.meta.dirname, "../src/install-snapshot-main.ts")], { cwd: project, detached: true, stdio: ["ignore", "pipe", "ignore"], env: { ...process.env, HOME: home, PATH: `${interruptedNpm}:${process.env["PATH"] ?? ""}` } });
+  const tool = spawn(process.execPath, [path.resolve(import.meta.dirname, "../src/install-snapshot-main.ts")], {
+    cwd: project,
+    detached: true,
+    stdio: ["ignore", "pipe", "ignore"],
+    env: { ...process.env, HOME: home, PATH: `${interruptedNpm}:${process.env["PATH"] ?? ""}` }
+  });
   manifest({ react: "19.3.1", vite: "8.0.0", zod: "4.1.0" });
   await once(tool.stdout, "data");
   process.kill(-(tool.pid ?? assert.fail("no pid")), "SIGINT");
@@ -220,7 +291,10 @@ try {
   write(path.join(project, "node_modules/.vite/deps/x.js"), "");
   fs.symlinkSync("../src", path.join(project, "node_modules/local-link"));
   assert.deepEqual(removeUnrecordedPackages(project), ["node_modules/react", "node_modules/zod"]);
-  assert.ok(fs.existsSync(path.join(project, "node_modules/.vite/deps/x.js")) && fs.lstatSync(path.join(project, "node_modules/local-link")).isSymbolicLink());
+  assert.ok(
+    fs.existsSync(path.join(project, "node_modules/.vite/deps/x.js")) &&
+      fs.lstatSync(path.join(project, "node_modules/local-link")).isSymbolicLink()
+  );
   fs.rmSync(path.join(project, "node_modules/local-link"));
   // A git or file dependency may have no version; npm records it without one, and it stays.
   const lockPath = path.join(project, "node_modules/.package-lock.json");
@@ -245,8 +319,13 @@ try {
   assert.match(logs.join("\n"), /끝나지 않은 npm 실행이 남긴 패키지를 지웠습니다: react, zod/u);
   assert.equal(npmRuns.length, npmBefore, "the snapshot of the recorded tree put react back");
   assert.ok(fs.existsSync(code) && !fs.existsSync(path.join(project, "node_modules/zod")));
-  assert.equal(JSON.parse(fs.readFileSync(path.join(project, "node_modules/react/package.json"), "utf8")).version, "19.3.1");
-  console.log("  ok packages an npm run cut short unpacked over a finished tree are removed, and the recorded tree comes back");
+  assert.equal(
+    JSON.parse(fs.readFileSync(path.join(project, "node_modules/react/package.json"), "utf8")).version,
+    "19.3.1"
+  );
+  console.log(
+    "  ok packages an npm run cut short unpacked over a finished tree are removed, and the recorded tree comes back"
+  );
 
   // A snapshot missing files (its removal was cut short) is discarded, never restored in part.
   const partial = markedKey(project) ?? assert.fail("no key");
@@ -260,17 +339,25 @@ try {
   assert.equal(await run(), 0);
   assert.equal(npmRuns.length, runsBefore + 1, "npm installs instead");
   assert.ok(fs.existsSync(code));
-  assert.deepEqual(fs.readdirSync(project).filter((name) => name.startsWith(".node_modules.")), [], "what an interrupted restore left is removed");
+  assert.deepEqual(
+    fs.readdirSync(project).filter((name) => name.startsWith(".node_modules.")),
+    [],
+    "what an interrupted restore left is removed"
+  );
   console.log("  ok a snapshot with missing files is discarded and npm installs");
   fs.rmSync(root, { recursive: true });
 
   // Pruning keeps the most recently used snapshots and clears half-built ones.
   fs.mkdirSync(root, { recursive: true });
   fakeNpm([]);
-  for (let at = 0; at < KEEP_SNAPSHOTS + 2; at += 1) saveSnapshot(project, root, `${String(at).padStart(64, "0")}`, 1000 + at);
+  for (let at = 0; at < KEEP_SNAPSHOTS + 2; at += 1)
+    saveSnapshot(project, root, `${String(at).padStart(64, "0")}`, 1000 + at);
   fs.mkdirSync(path.join(root, ".building-dead-1"));
   prune(root);
-  assert.deepEqual(fs.readdirSync(root).sort(), Array.from({ length: KEEP_SNAPSHOTS }, (_value, at) => String(at + 2).padStart(64, "0")));
+  assert.deepEqual(
+    fs.readdirSync(root).sort(),
+    Array.from({ length: KEEP_SNAPSHOTS }, (_value, at) => String(at + 2).padStart(64, "0"))
+  );
   console.log("  ok snapshots are pruned to the most recently used");
 
   // linkTree refuses to merge into an existing directory, so a restore never mixes two trees.

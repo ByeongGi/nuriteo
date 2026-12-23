@@ -7,7 +7,12 @@
 import { IndexedDbTarballStore, MemoryTarballStore, PackageCacheService } from "@nuriteo/browser-host/package-cache";
 import type { TarballStore } from "@nuriteo/browser-host/package-cache";
 
-import { CACHE_PROTOCOL_VERSION, CACHE_READY, isCacheConnect, parseControlRequest } from "#src/runtime/kernel/package-cache-frame.ts";
+import {
+  CACHE_PROTOCOL_VERSION,
+  CACHE_READY,
+  isCacheConnect,
+  parseControlRequest
+} from "#src/runtime/kernel/package-cache-frame.ts";
 import type { CacheControlReply } from "#src/runtime/kernel/package-cache-frame.ts";
 
 /** The app's origin, as the URL names it and the browser's ancestor list confirms (the CSP admits only it). */
@@ -40,7 +45,8 @@ function control(port: MessagePort, service: PackageCacheService): void {
     }
     void (request.op === "clear" ? service.clear() : service.usage()).then(
       (usage) => port.postMessage({ id: request.id, ok: true, usage } satisfies CacheControlReply),
-      (error: unknown) => port.postMessage({ id: request.id, ok: false, message: String(error) } satisfies CacheControlReply)
+      (error: unknown) =>
+        port.postMessage({ id: request.id, ok: false, message: String(error) } satisfies CacheControlReply)
     );
   });
   port.start();
@@ -52,7 +58,14 @@ if (app !== undefined) {
   let connected = false;
   addEventListener("message", (event: MessageEvent) => {
     const port = event.ports[0];
-    if (connected || event.source !== window.parent || event.origin !== app || !isCacheConnect(event.data) || port === undefined) return;
+    if (
+      connected ||
+      event.source !== window.parent ||
+      event.origin !== app ||
+      !isCacheConnect(event.data) ||
+      port === undefined
+    )
+      return;
     connected = true;
     void service.then((ready) => control(port, ready));
   });

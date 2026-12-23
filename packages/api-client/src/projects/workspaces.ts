@@ -1,15 +1,6 @@
-import {
-  type ApiResult,
-  type DomainRequestOptions,
-  validatedResult
-} from "../domain.ts";
+import { type ApiResult, type DomainRequestOptions, validatedResult } from "../domain.ts";
 import type { ApiClient } from "../types.ts";
-import {
-  readBoundedArray,
-  readBoundedString,
-  readExactRecord,
-  readUuidV7
-} from "../validation.ts";
+import { readBoundedArray, readBoundedString, readExactRecord, readUuidV7 } from "../validation.ts";
 
 const MAX_WORKSPACES = 128;
 
@@ -50,12 +41,7 @@ function parseWorkspaceCollection(value: unknown): WorkspaceCollection {
 }
 
 function parseWorkspace(value: unknown): Workspace {
-  const workspace = readExactRecord(value, [
-    "displayLabel",
-    "ownerId",
-    "ownerType",
-    "storageScopeId"
-  ]);
+  const workspace = readExactRecord(value, ["displayLabel", "ownerId", "ownerType", "storageScopeId"]);
   const ownerType = readBoundedString(workspace, "ownerType", 32);
   if (ownerType !== "user" && ownerType !== "organization") {
     throw new TypeError("invalid Workspace owner type");

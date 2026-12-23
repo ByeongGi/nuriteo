@@ -6,7 +6,9 @@ import {
   runViteProductWorkflow
 } from "../../../../packages/node-runtime/src/frameworks/vite-workflow.ts";
 
-const support = JSON.parse(fs.readFileSync(new URL("../../../../compat/framework-product-support.json", import.meta.url), "utf8"));
+const support = JSON.parse(
+  fs.readFileSync(new URL("../../../../compat/framework-product-support.json", import.meta.url), "utf8")
+);
 
 const cases = [
   { framework: "vite-vue", template: "vue-runtime", packageName: "vue" },

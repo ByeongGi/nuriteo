@@ -135,7 +135,12 @@ waitFor('port').then(async (text) => {
 `;
 
 const CASES: readonly Case[] = [
-  { name: "http", files: { "server.js": server, "client.js": client }, procs: [{ main: "server.js" }, { main: "client.js" }], timeoutMs: 60_000 }
+  {
+    name: "http",
+    files: { "server.js": server, "client.js": client },
+    procs: [{ main: "server.js" }, { main: "client.js" }],
+    timeoutMs: 60_000
+  }
 ];
 
 await runCases("http", CASES);

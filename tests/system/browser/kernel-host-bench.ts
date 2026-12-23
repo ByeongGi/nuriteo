@@ -21,7 +21,10 @@ const browser = await chromium.launch({ headless: true, executablePath: chromePa
 try {
   const page = await browser.newPage();
   await page.route("**/kernel_wasm.wasm", (route) =>
-    route.fulfill({ body: fs.readFileSync(wasmPath), headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" } })
+    route.fulfill({
+      body: fs.readFileSync(wasmPath),
+      headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
+    })
   );
   await page.goto(baseUrl, { waitUntil: "load" });
   const report = await page.evaluate(
@@ -31,14 +34,15 @@ try {
       const { asyncSys } = await import("/packages/protocol/src/sys/index.ts");
       const { SYSCALL_FLAGS } = await import("/packages/protocol/src/syscall-abi.ts");
       const { open: O, at: AT } = SYSCALL_FLAGS;
-      const next = (worker, kind) => new Promise((resolve) => {
-        const listener = (event) => {
-          if (event.data.kind !== kind) return;
-          worker.removeEventListener("message", listener);
-          resolve(event.data);
-        };
-        worker.addEventListener("message", listener);
-      });
+      const next = (worker, kind) =>
+        new Promise((resolve) => {
+          const listener = (event) => {
+            if (event.data.kind !== kind) return;
+            worker.removeEventListener("message", listener);
+            resolve(event.data);
+          };
+          worker.addEventListener("message", listener);
+        });
       const kernelWorker = new Worker("/packages/browser-host/src/kernel/kernel-worker.ts", { type: "module" });
       const kernel = new KernelWorkerClient({
         postMessage: (command) => kernelWorker.postMessage(command),
@@ -61,7 +65,16 @@ try {
         for (let index = 0; index < clients; index += 1) {
           const opened = await kernel.spawn();
           const worker = new Worker("/packages/browser-host/test/kernel/browser/guest.ts", { type: "module" });
-          worker.postMessage({ script: "bench", endpoint: opened.endpoint, op, file, size, warmupMs: 150, durationMs, batch: 64 });
+          worker.postMessage({
+            script: "bench",
+            endpoint: opened.endpoint,
+            op,
+            file,
+            size,
+            warmupMs: 150,
+            durationMs,
+            batch: 64
+          });
           workers.push({ worker, task: opened.task });
         }
         await Promise.all(workers.map(({ worker }) => next(worker, "warm")));
@@ -74,7 +87,12 @@ try {
         const means = results.flatMap((result) => result.means);
         const calls = results.reduce((sum, result) => sum + result.calls, 0);
         const elapsed = Math.max(...results.map((result) => result.elapsedMs));
-        return { median: quantile(means, 0.5), p99: quantile(means, 0.99), rate: (calls / elapsed) * 1000, wrong: results.reduce((sum, result) => sum + result.wrong, 0) };
+        return {
+          median: quantile(means, 0.5),
+          p99: quantile(means, 0.99),
+          rate: (calls / elapsed) * 1000,
+          wrong: results.reduce((sum, result) => sum + result.wrong, 0)
+        };
       };
       const ops = ["getpid", "newfstatat", "openReadClose", "readfile"];
       const clientCounts = [1, 2, 4, 8];
@@ -98,16 +116,24 @@ try {
   );
   const median = (values) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
   const spread = (values) => `${Math.min(...values).toFixed(2)}-${Math.max(...values).toFixed(2)}`;
-  console.log(`Chrome micro (isolated ${report.isolated}): ${runs} runs x ${durationMs} ms per cell; per-call means of 64-call batches (Chrome timers are 5 µs coarse)`);
-  console.log("op | clients | median µs (range of run medians) | p99 of batch means µs (range) | total calls/s | wrong");
+  console.log(
+    `Chrome micro (isolated ${report.isolated}): ${runs} runs x ${durationMs} ms per cell; per-call means of 64-call batches (Chrome timers are 5 µs coarse)`
+  );
+  console.log(
+    "op | clients | median µs (range of run medians) | p99 of batch means µs (range) | total calls/s | wrong"
+  );
   for (const [key, cells] of Object.entries(report.samples)) {
     const [op, clients] = key.split("/");
     const medians = cells.map((cell) => cell.median);
     const p99s = cells.map((cell) => cell.p99);
-    console.log(`${op} | ${clients} | ${median(medians).toFixed(2)} (${spread(medians)}) | ${median(p99s).toFixed(2)} (${spread(p99s)}) | ${(median(cells.map((cell) => cell.rate)) / 1e6).toFixed(2)}M | ${cells.reduce((sum, cell) => sum + cell.wrong, 0)}`);
+    console.log(
+      `${op} | ${clients} | ${median(medians).toFixed(2)} (${spread(medians)}) | ${median(p99s).toFixed(2)} (${spread(p99s)}) | ${(median(cells.map((cell) => cell.rate)) / 1e6).toFixed(2)}M | ${cells.reduce((sum, cell) => sum + cell.wrong, 0)}`
+    );
   }
   console.log(`ENOSYS during the bench: ${JSON.stringify(report.enosys)}`);
-  console.log(`main-thread async getpid: median ${median(report.mainMeans).toFixed(2)} µs/call (${spread(report.mainMeans)}) over ${runs} x 2000 calls`);
+  console.log(
+    `main-thread async getpid: median ${median(report.mainMeans).toFixed(2)} µs/call (${spread(report.mainMeans)}) over ${runs} x 2000 calls`
+  );
 } finally {
   await browser.close();
   server.kill("SIGTERM");

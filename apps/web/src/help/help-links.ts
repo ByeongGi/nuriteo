@@ -16,7 +16,8 @@ export function resolveHelpHref(href: string): { readonly external: boolean; rea
   const [path = "", anchor] = href.split("#", 2);
   const hash = anchor === undefined ? "" : `#${anchor}`;
   const page = /^\.\/([A-Za-z0-9-]+)\.md$/u.exec(path);
-  if (page) return { external: false, href: page[1] === "README" ? `/help${hash}` : `${helpPageHref(page[1] ?? "")}${hash}` };
+  if (page)
+    return { external: false, href: page[1] === "README" ? `/help${hash}` : `${helpPageHref(page[1] ?? "")}${hash}` };
 
   const segments = [...DOCS_USER_PATH];
   for (const segment of path.split("/")) {

@@ -44,89 +44,133 @@ async function managementContract(): Promise<void> {
     exampleResponse({ version: versionTwo, generation: 2 }, 201, 2),
     exampleResponse({ ...example(3), activeVersionId: NEXT_VERSION_ID }, 200, 3),
     exampleResponse({ ...example(4), activeVersionId: NEXT_VERSION_ID, visibility: "unlisted" }, 200, 4),
-    exampleResponse({
-      ...example(5),
-      activeVersionId: NEXT_VERSION_ID,
-      visibility: "unlisted",
-      state: "unpublished",
-      unpublishedAt: "2026-10-08T01:00:00Z",
-      updatedAt: "2026-10-08T01:00:00Z"
-    }, 200, 5),
+    exampleResponse(
+      {
+        ...example(5),
+        activeVersionId: NEXT_VERSION_ID,
+        visibility: "unlisted",
+        state: "unpublished",
+        unpublishedAt: "2026-10-08T01:00:00Z",
+        updatedAt: "2026-10-08T01:00:00Z"
+      },
+      200,
+      5
+    ),
     exampleResponse({ ...example(6), activeVersionId: NEXT_VERSION_ID, visibility: "unlisted" }, 200, 6),
     new Response(null, { status: 204 })
   ];
   const client = recordingClient(calls, queue);
 
-  const createdResult = await createPublishedExample(client, {
-    owner: OWNER,
-    projectId: PROJECT_ID,
-    projectVersionId: PROJECT_VERSION_ID,
-    name: "Example",
-    visibility: "public"
-  }, { csrfToken: CSRF });
-  const added = await addPublishedExampleVersion(client, {
-    owner: OWNER,
-    projectId: PROJECT_ID,
-    exampleId: EXAMPLE_ID,
-    projectVersionId: NEXT_PROJECT_VERSION_ID,
-    etag: createdResult.etag
-  }, { csrfToken: CSRF });
-  const selected = await selectPublishedExampleActiveVersion(client, {
-    owner: OWNER,
-    projectId: PROJECT_ID,
-    exampleId: EXAMPLE_ID,
-    versionId: NEXT_VERSION_ID,
-    etag: added.etag
-  }, { csrfToken: CSRF });
-  const hidden = await setPublishedExampleVisibility(client, {
-    owner: OWNER,
-    projectId: PROJECT_ID,
-    exampleId: EXAMPLE_ID,
-    visibility: "unlisted",
-    etag: selected.etag
-  }, { csrfToken: CSRF });
-  const unpublished = await unpublishPublishedExample(client, {
-    owner: OWNER,
-    projectId: PROJECT_ID,
-    exampleId: EXAMPLE_ID,
-    etag: hidden.etag
-  }, { csrfToken: CSRF });
-  const republished = await republishPublishedExample(client, {
-    owner: OWNER,
-    projectId: PROJECT_ID,
-    exampleId: EXAMPLE_ID,
-    etag: unpublished.etag
-  }, { csrfToken: CSRF });
-  await deletePublishedExample(client, {
-    owner: OWNER,
-    projectId: PROJECT_ID,
-    exampleId: EXAMPLE_ID,
-    name: "Example",
-    etag: republished.etag
-  }, { csrfToken: CSRF });
+  const createdResult = await createPublishedExample(
+    client,
+    {
+      owner: OWNER,
+      projectId: PROJECT_ID,
+      projectVersionId: PROJECT_VERSION_ID,
+      name: "Example",
+      visibility: "public"
+    },
+    { csrfToken: CSRF }
+  );
+  const added = await addPublishedExampleVersion(
+    client,
+    {
+      owner: OWNER,
+      projectId: PROJECT_ID,
+      exampleId: EXAMPLE_ID,
+      projectVersionId: NEXT_PROJECT_VERSION_ID,
+      etag: createdResult.etag
+    },
+    { csrfToken: CSRF }
+  );
+  const selected = await selectPublishedExampleActiveVersion(
+    client,
+    {
+      owner: OWNER,
+      projectId: PROJECT_ID,
+      exampleId: EXAMPLE_ID,
+      versionId: NEXT_VERSION_ID,
+      etag: added.etag
+    },
+    { csrfToken: CSRF }
+  );
+  const hidden = await setPublishedExampleVisibility(
+    client,
+    {
+      owner: OWNER,
+      projectId: PROJECT_ID,
+      exampleId: EXAMPLE_ID,
+      visibility: "unlisted",
+      etag: selected.etag
+    },
+    { csrfToken: CSRF }
+  );
+  const unpublished = await unpublishPublishedExample(
+    client,
+    {
+      owner: OWNER,
+      projectId: PROJECT_ID,
+      exampleId: EXAMPLE_ID,
+      etag: hidden.etag
+    },
+    { csrfToken: CSRF }
+  );
+  const republished = await republishPublishedExample(
+    client,
+    {
+      owner: OWNER,
+      projectId: PROJECT_ID,
+      exampleId: EXAMPLE_ID,
+      etag: unpublished.etag
+    },
+    { csrfToken: CSRF }
+  );
+  await deletePublishedExample(
+    client,
+    {
+      owner: OWNER,
+      projectId: PROJECT_ID,
+      exampleId: EXAMPLE_ID,
+      name: "Example",
+      etag: republished.etag
+    },
+    { csrfToken: CSRF }
+  );
 
   assert.equal(createdResult.location, managementItemPath());
-  assert.deepEqual(calls.map((call) => [call.method, call.url, call.body, call.etag]), [
-    ["POST", managementCollectionPath(), {
-      projectVersionId: PROJECT_VERSION_ID, name: "Example", visibility: "public"
-    }, null],
-    ["POST", `${managementItemPath()}/versions`, {
-      projectVersionId: NEXT_PROJECT_VERSION_ID
-    }, '"published-example-v1"'],
-    ["POST", `${managementItemPath()}/active-version`, { versionId: NEXT_VERSION_ID }, '"published-example-v2"'],
-    ["PATCH", managementItemPath(), { visibility: "unlisted" }, '"published-example-v3"'],
-    ["POST", `${managementItemPath()}/unpublish`, undefined, '"published-example-v4"'],
-    ["POST", `${managementItemPath()}/republish`, undefined, '"published-example-v5"'],
-    ["DELETE", managementItemPath(), { name: "Example" }, '"published-example-v6"']
-  ]);
+  assert.deepEqual(
+    calls.map((call) => [call.method, call.url, call.body, call.etag]),
+    [
+      [
+        "POST",
+        managementCollectionPath(),
+        {
+          projectVersionId: PROJECT_VERSION_ID,
+          name: "Example",
+          visibility: "public"
+        },
+        null
+      ],
+      [
+        "POST",
+        `${managementItemPath()}/versions`,
+        {
+          projectVersionId: NEXT_PROJECT_VERSION_ID
+        },
+        '"published-example-v1"'
+      ],
+      ["POST", `${managementItemPath()}/active-version`, { versionId: NEXT_VERSION_ID }, '"published-example-v2"'],
+      ["PATCH", managementItemPath(), { visibility: "unlisted" }, '"published-example-v3"'],
+      ["POST", `${managementItemPath()}/unpublish`, undefined, '"published-example-v4"'],
+      ["POST", `${managementItemPath()}/republish`, undefined, '"published-example-v5"'],
+      ["DELETE", managementItemPath(), { name: "Example" }, '"published-example-v6"']
+    ]
+  );
   assert.ok(calls.every((call) => call.csrf === CSRF));
 }
 
 async function publicContractAndFailClosedProjection(): Promise<void> {
-  assert.equal(
-    publicPublishedExampleContentPath({ publicId: PUBLIC_ID }),
-    `/published-examples/${PUBLIC_ID}/content`
-  );
+  assert.equal(publicPublishedExampleContentPath({ publicId: PUBLIC_ID }), `/published-examples/${PUBLIC_ID}/content`);
   assert.equal(
     publicPublishedExampleContentPath({ publicId: PUBLIC_ID, versionNumber: 3 }),
     `/published-examples/${PUBLIC_ID}/versions/3/content`
@@ -149,13 +193,23 @@ async function publicContractAndFailClosedProjection(): Promise<void> {
   ]);
 
   for (const field of [
-    "id", "projectId", "projectVersionId", "bundleId", "userId", "storageId",
-    "activeVersionId", "generation", "createdAt", "updatedAt", "unpublishedAt"
+    "id",
+    "projectId",
+    "projectVersionId",
+    "bundleId",
+    "userId",
+    "storageId",
+    "activeVersionId",
+    "generation",
+    "createdAt",
+    "updatedAt",
+    "unpublishedAt"
   ]) {
     await assert.rejects(
-      () => getPublicPublishedExample(single({ ...publicExample(), [field]: "internal" }), {
-        publicId: PUBLIC_ID
-      }),
+      () =>
+        getPublicPublishedExample(single({ ...publicExample(), [field]: "internal" }), {
+          publicId: PUBLIC_ID
+        }),
       ApiInvalidResponseError
     );
   }
@@ -164,10 +218,11 @@ async function publicContractAndFailClosedProjection(): Promise<void> {
     ApiInvalidResponseError
   );
   await assert.rejects(
-    () => getPublicPublishedExampleVersion(single(publicExample()), {
-      publicId: PUBLIC_ID,
-      versionNumber: 2
-    }),
+    () =>
+      getPublicPublishedExampleVersion(single(publicExample()), {
+        publicId: PUBLIC_ID,
+        versionNumber: 2
+      }),
     ApiInvalidResponseError
   );
 }
@@ -186,57 +241,77 @@ async function forkContractAndFailClosedProjection(): Promise<void> {
     }
   });
 
-  const created = await forkPublishedExample(client, {
-    publicId: PUBLIC_ID,
-    destinationOwner: OWNER,
-    slug: "forked-example",
-    name: "Forked Example",
-    idempotencyKey: "browser-fork-request-01"
-  }, { csrfToken: CSRF });
-  const retried = await forkPublishedExample(client, {
-    publicId: PUBLIC_ID,
-    versionNumber: 3,
-    destinationOwner: OWNER,
-    slug: "forked-example",
-    name: "Forked Example",
-    idempotencyKey: "browser-fork-request-02"
-  }, { csrfToken: CSRF });
+  const created = await forkPublishedExample(
+    client,
+    {
+      publicId: PUBLIC_ID,
+      destinationOwner: OWNER,
+      slug: "forked-example",
+      name: "Forked Example",
+      idempotencyKey: "browser-fork-request-01"
+    },
+    { csrfToken: CSRF }
+  );
+  const retried = await forkPublishedExample(
+    client,
+    {
+      publicId: PUBLIC_ID,
+      versionNumber: 3,
+      destinationOwner: OWNER,
+      slug: "forked-example",
+      name: "Forked Example",
+      idempotencyKey: "browser-fork-request-02"
+    },
+    { csrfToken: CSRF }
+  );
 
   assert.equal(created.location, location);
   assert.equal(created.data.idempotentRetry, false);
   assert.equal(retried.data.idempotentRetry, true);
-  assert.deepEqual(calls.map(({ url, init }) => ({
-    url,
-    body: JSON.parse(String(init?.body)),
-    csrf: new Headers(init?.headers).get("x-csrf-token"),
-    idempotency: new Headers(init?.headers).get("idempotency-key")
-  })), [
-    {
-      url: `/api/v1/published-examples/${PUBLIC_ID}/forks`,
-      body: { destinationOwner: OWNER, slug: "forked-example", name: "Forked Example" },
-      csrf: CSRF,
-      idempotency: "browser-fork-request-01"
-    },
-    {
-      url: `/api/v1/published-examples/${PUBLIC_ID}/versions/3/forks`,
-      body: { destinationOwner: OWNER, slug: "forked-example", name: "Forked Example" },
-      csrf: CSRF,
-      idempotency: "browser-fork-request-02"
-    }
-  ]);
+  assert.deepEqual(
+    calls.map(({ url, init }) => ({
+      url,
+      body: JSON.parse(String(init?.body)),
+      csrf: new Headers(init?.headers).get("x-csrf-token"),
+      idempotency: new Headers(init?.headers).get("idempotency-key")
+    })),
+    [
+      {
+        url: `/api/v1/published-examples/${PUBLIC_ID}/forks`,
+        body: { destinationOwner: OWNER, slug: "forked-example", name: "Forked Example" },
+        csrf: CSRF,
+        idempotency: "browser-fork-request-01"
+      },
+      {
+        url: `/api/v1/published-examples/${PUBLIC_ID}/versions/3/forks`,
+        body: { destinationOwner: OWNER, slug: "forked-example", name: "Forked Example" },
+        csrf: CSRF,
+        idempotency: "browser-fork-request-02"
+      }
+    ]
+  );
 
   for (const field of [
-    "sourceExampleId", "sourceExampleVersionId", "sourceBundleId", "projectVersionId",
-    "storageScopeId", "idempotencyKey"
+    "sourceExampleId",
+    "sourceExampleVersionId",
+    "sourceBundleId",
+    "projectVersionId",
+    "storageScopeId",
+    "idempotencyKey"
   ]) {
     await assert.rejects(
-      () => forkPublishedExample(single({ ...active, [field]: "internal" }), {
-        publicId: PUBLIC_ID,
-        destinationOwner: OWNER,
-        slug: "forked-example",
-        name: "Forked Example",
-        idempotencyKey: "browser-fork-request-03"
-      }, { csrfToken: CSRF }),
+      () =>
+        forkPublishedExample(
+          single({ ...active, [field]: "internal" }),
+          {
+            publicId: PUBLIC_ID,
+            destinationOwner: OWNER,
+            slug: "forked-example",
+            name: "Forked Example",
+            idempotencyKey: "browser-fork-request-03"
+          },
+          { csrfToken: CSRF }
+        ),
       ApiInvalidResponseError
     );
   }
@@ -244,37 +319,59 @@ async function forkContractAndFailClosedProjection(): Promise<void> {
 
 async function invalidRequestsFailBeforeFetch(): Promise<void> {
   let fetched = false;
-  const client = createApiClient({ fetch: async () => { fetched = true; return json({}); } });
+  const client = createApiClient({
+    fetch: async () => {
+      fetched = true;
+      return json({});
+    }
+  });
   await assert.rejects(
-    () => createPublishedExample(client, {
-      owner: OWNER, projectId: PROJECT_ID, projectVersionId: PROJECT_VERSION_ID,
-      name: " Example", visibility: "public"
-    }, { csrfToken: CSRF }),
+    () =>
+      createPublishedExample(
+        client,
+        {
+          owner: OWNER,
+          projectId: PROJECT_ID,
+          projectVersionId: PROJECT_VERSION_ID,
+          name: " Example",
+          visibility: "public"
+        },
+        { csrfToken: CSRF }
+      ),
     ApiConfigurationError
   );
   await assert.rejects(
-    () => unpublishPublishedExample(client, {
-      owner: OWNER, projectId: PROJECT_ID, exampleId: EXAMPLE_ID,
-      etag: 'W/"published-example-v1"'
-    }, { csrfToken: CSRF }),
+    () =>
+      unpublishPublishedExample(
+        client,
+        {
+          owner: OWNER,
+          projectId: PROJECT_ID,
+          exampleId: EXAMPLE_ID,
+          etag: 'W/"published-example-v1"'
+        },
+        { csrfToken: CSRF }
+      ),
     ApiConfigurationError
   );
   await assert.rejects(
     () => getPublicPublishedExample(client, { publicId: `${PUBLIC_ID.slice(0, -1)}B` }),
     ApiConfigurationError
   );
+  await assert.rejects(() => listPublicPublishedExamples(client, { limit: 101 }), ApiConfigurationError);
   await assert.rejects(
-    () => listPublicPublishedExamples(client, { limit: 101 }),
-    ApiConfigurationError
-  );
-  await assert.rejects(
-    () => forkPublishedExample(client, {
-      publicId: PUBLIC_ID,
-      destinationOwner: OWNER,
-      slug: "Forked Example",
-      name: "Forked Example",
-      idempotencyKey: "short"
-    }, { csrfToken: CSRF }),
+    () =>
+      forkPublishedExample(
+        client,
+        {
+          publicId: PUBLIC_ID,
+          destinationOwner: OWNER,
+          slug: "Forked Example",
+          name: "Forked Example",
+          idempotencyKey: "short"
+        },
+        { csrfToken: CSRF }
+      ),
     ApiConfigurationError
   );
   assert.equal(fetched, false);
@@ -295,11 +392,7 @@ function example(generation: number) {
   };
 }
 
-function version(
-  versionNumber: number,
-  id = VERSION_ID,
-  projectVersionId = PROJECT_VERSION_ID
-) {
+function version(versionNumber: number, id = VERSION_ID, projectVersionId = PROJECT_VERSION_ID) {
   return { id, projectVersionId, versionNumber, createdAt: "2026-10-08T00:00:00Z" };
 }
 
@@ -354,12 +447,7 @@ function recordingClient(calls: RequestCall[], queue: Response[]) {
   });
 }
 
-function exampleResponse(
-  payload: unknown,
-  status: number,
-  generation: number,
-  location?: string
-): Response {
+function exampleResponse(payload: unknown, status: number, generation: number, location?: string): Response {
   return json(payload, status, {
     etag: `"published-example-v${generation}"`,
     ...(location === undefined ? {} : { location })

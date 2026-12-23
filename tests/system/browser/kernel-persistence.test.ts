@@ -24,7 +24,10 @@ const project = `kernel-e2e-${Date.now()}`;
 async function kernelPage(): Promise<Page> {
   const page = await context.newPage();
   await page.route("**/kernel_wasm.wasm", (route) =>
-    route.fulfill({ body: fs.readFileSync(wasmPath), headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" } })
+    route.fulfill({
+      body: fs.readFileSync(wasmPath),
+      headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
+    })
   );
   await page.goto(baseUrl!, { waitUntil: "load" });
   await installHelpers(page);
@@ -62,7 +65,8 @@ async function installHelpers(page: Page): Promise<void> {
       const started = performance.now();
       for (let attempts = 1; ; attempts += 1) {
         const booted = await boot(project);
-        if (booted.failure !== "held-elsewhere" || performance.now() - started >= retryMs) return { ...booted, attempts, waitedMs: performance.now() - started };
+        if (booted.failure !== "held-elsewhere" || performance.now() - started >= retryMs)
+          return { ...booted, attempts, waitedMs: performance.now() - started };
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
     };
@@ -75,7 +79,7 @@ async function installHelpers(page: Page): Promise<void> {
       const size = (await sys.newfstatat(AT.AT_FDCWD, file, 0)).st_size;
       const fd = await sys.openat(AT.AT_FDCWD, file, O.O_RDONLY, 0);
       const out = new Uint8Array(size);
-      for (let at = 0; at < size; ) {
+      for (let at = 0; at < size;) {
         const chunk = await sys.read(fd, Math.min(1 << 16, size - at));
         if (chunk.length === 0) break;
         out.set(chunk, at);
@@ -94,13 +98,27 @@ async function installHelpers(page: Page): Promise<void> {
     };
     const identity = async (sys, file) => {
       const st = await sys.newfstatat(AT.AT_FDCWD, file, AT.AT_SYMLINK_NOFOLLOW);
-      return [st.st_ino, st.st_mode, st.st_nlink, st.st_size, st.st_mtime, st.st_mtime_nsec, st.st_ctime, st.st_ctime_nsec].map(String).join(" ");
+      return [
+        st.st_ino,
+        st.st_mode,
+        st.st_nlink,
+        st.st_size,
+        st.st_mtime,
+        st.st_mtime_nsec,
+        st.st_ctime,
+        st.st_ctime_nsec
+      ]
+        .map(String)
+        .join(" ");
     };
     const names = async (sys, dir) => {
       const fd = await sys.openat(AT.AT_FDCWD, dir, O.O_RDONLY | O.O_DIRECTORY, 0);
       const entries = await sys.getdents64(fd, 65_536);
       await sys.close(fd);
-      return entries.map((entry) => entry.d_name).filter((name) => name !== "." && name !== "..").sort();
+      return entries
+        .map((entry) => entry.d_name)
+        .filter((name) => name !== "." && name !== "..")
+        .sort();
     };
     const checksum = (bytes) => bytes.reduce((sum, byte, i) => (sum + byte * (i + 1)) >>> 0, 0);
     globalThis.vk = { AT, O, boot, bootRetrying, writeFile, readFile, exists, identity, names, checksum, decode };
@@ -123,8 +141,19 @@ try {
     await writeFile(sys, "/workspace/app/big.bin", big);
     await sys.symlinkat("src/main.ts", AT.AT_FDCWD, "/workspace/app/entry");
     await client.sync();
-    const files = ["/workspace/app/package.json", "/workspace/app/src/main.ts", "/workspace/app/big.bin", "/workspace/app/entry", "/bin/tool"];
-    return { identities: await Promise.all(files.map((file) => identity(sys, file))), files, bigSum: checksum(big), isolated: globalThis.crossOriginIsolated };
+    const files = [
+      "/workspace/app/package.json",
+      "/workspace/app/src/main.ts",
+      "/workspace/app/big.bin",
+      "/workspace/app/entry",
+      "/bin/tool"
+    ];
+    return {
+      identities: await Promise.all(files.map((file) => identity(sys, file))),
+      files,
+      bigSum: checksum(big),
+      isolated: globalThis.crossOriginIsolated
+    };
   }, project);
   assert.equal(written.isolated, true, "the page is cross-origin isolated");
 
@@ -158,7 +187,9 @@ try {
   assert.equal(reloaded.main, "console.log(1)\n");
   assert.equal(reloaded.bigSum, written.bigSum, "the 2.5 MB file reads back intact");
   assert.deepEqual(reloaded.bin, ["tool"], "the placeholder installed on both boots is there once and unchanged");
-  console.log(`kernel-persistence: reload kept the tree and the placeholder (reboot after ${reloaded.attempts} attempt(s), ${reloaded.waitedMs.toFixed(0)} ms)`);
+  console.log(
+    `kernel-persistence: reload kept the tree and the placeholder (reboot after ${reloaded.attempts} attempt(s), ${reloaded.waitedMs.toFixed(0)} ms)`
+  );
 
   const unsynced = await page.evaluate(async () => {
     const { writeFile } = globalThis.vk;
@@ -175,7 +206,10 @@ try {
     const { bootRetrying, exists, writeFile } = globalThis.vk;
     const { client, sys, failure } = await bootRetrying(project, 5000);
     if (failure !== undefined) throw new Error(`boot after the second reload failed: ${failure}`);
-    const out = { timed: await exists(sys, "/workspace/app/timed.txt"), unhooked: await exists(sys, "/workspace/app/unhooked.txt") };
+    const out = {
+      timed: await exists(sys, "/workspace/app/timed.txt"),
+      unhooked: await exists(sys, "/workspace/app/unhooked.txt")
+    };
     client.syncOnPageHide();
     await writeFile(sys, "/workspace/app/late.txt", new TextEncoder().encode("pagehide"));
     return out;

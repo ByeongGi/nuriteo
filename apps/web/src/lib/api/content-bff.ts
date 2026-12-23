@@ -69,7 +69,12 @@ export async function forwardProjectContentDownload(
     });
   } catch {
     const aborted = deadlineExpired || request.signal.aborted;
-    return problem(aborted ? 504 : 502, aborted ? "BFF_DEADLINE_EXCEEDED" : "BFF_UPSTREAM_UNAVAILABLE", requestId, path);
+    return problem(
+      aborted ? 504 : 502,
+      aborted ? "BFF_DEADLINE_EXCEEDED" : "BFF_UPSTREAM_UNAVAILABLE",
+      requestId,
+      path
+    );
   } finally {
     headerTimeout.removeEventListener("abort", abortForDeadline);
     request.signal.removeEventListener("abort", abortForRequest);
@@ -82,13 +87,13 @@ export async function forwardProjectContentDownload(
   const declaredLength = decimalHeader(upstream.headers.get("content-length"));
   const upstreamEtag = upstream.headers.get("etag");
   if (
-    declaredLength === undefined
-    || declaredLength < 1
-    || declaredLength > PROJECT_BUNDLE_MAX_BYTES
-    || upstreamEtag !== etag
-    || mediaType(upstream.headers.get("content-type")) !== "application/octet-stream"
-    || upstream.headers.get("x-content-type-options")?.toLowerCase() !== "nosniff"
-    || upstream.body === null
+    declaredLength === undefined ||
+    declaredLength < 1 ||
+    declaredLength > PROJECT_BUNDLE_MAX_BYTES ||
+    upstreamEtag !== etag ||
+    mediaType(upstream.headers.get("content-type")) !== "application/octet-stream" ||
+    upstream.headers.get("x-content-type-options")?.toLowerCase() !== "nosniff" ||
+    upstream.body === null
   ) {
     cancel(upstream.body);
     return problem(502, "BFF_UPSTREAM_RESPONSE_REJECTED", requestId, path);
@@ -101,7 +106,7 @@ export async function forwardProjectContentDownload(
   return new Response(body, {
     headers: {
       "cache-control": "private, no-store",
-      "content-disposition": "attachment; filename=\"nuriteo-project-bundle.tar\"",
+      "content-disposition": 'attachment; filename="nuriteo-project-bundle.tar"',
       "content-length": String(declaredLength),
       "content-type": "application/octet-stream",
       etag: upstreamEtag,
@@ -139,7 +144,10 @@ function boundedStream(
   const abortForDeadline = () => abortStream(deadline.totalTimeout.reason);
   const resetIdleTimer = () => {
     if (idleTimer !== undefined) clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => abortStream(new DOMException("The content stream was idle.", "TimeoutError")), deadline.idleTimeoutMs);
+    idleTimer = setTimeout(
+      () => abortStream(new DOMException("The content stream was idle.", "TimeoutError")),
+      deadline.idleTimeoutMs
+    );
   };
   return new ReadableStream<Uint8Array>({
     start(controller) {
@@ -207,23 +215,30 @@ function sameOrigin(request: Request): string | undefined {
   const expected = `${protocol}://${host}`;
   if (supplied === null) return expected;
   if (supplied.length > 512 || supplied.includes(",")) return undefined;
-  try { return new URL(supplied).origin === supplied && supplied === expected ? supplied : undefined; } catch { return undefined; }
+  try {
+    return new URL(supplied).origin === supplied && supplied === expected ? supplied : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function problem(status: number, code: string, requestId: string, instance: string): Response {
-  return Response.json({
-    type: "about:blank",
-    title: "Request rejected",
-    status,
-    detail: "The request could not be completed.",
-    instance,
-    code,
-    request_id: requestId,
-    errors: []
-  }, {
-    headers: { "cache-control": "no-store", "content-type": "application/problem+json" },
-    status
-  });
+  return Response.json(
+    {
+      type: "about:blank",
+      title: "Request rejected",
+      status,
+      detail: "The request could not be completed.",
+      instance,
+      code,
+      request_id: requestId,
+      errors: []
+    },
+    {
+      headers: { "cache-control": "no-store", "content-type": "application/problem+json" },
+      status
+    }
+  );
 }
 
 function requestIdFor(request: Request): string {
@@ -244,4 +259,6 @@ function mediaType(value: string | null): string | undefined {
   return value === null || value.includes(",") ? undefined : value.split(";", 1)[0]?.trim().toLowerCase();
 }
 
-function cancel(stream: ReadableStream<Uint8Array> | null): void { void stream?.cancel().catch(() => undefined); }
+function cancel(stream: ReadableStream<Uint8Array> | null): void {
+  void stream?.cancel().catch(() => undefined);
+}

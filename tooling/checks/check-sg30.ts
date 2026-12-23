@@ -10,9 +10,17 @@ function assert(condition, message) {
 
 const decision = readJson("release/gates/launch-decision.json");
 const allowed = new Set(decision.allowedDecisions || []);
-assert(allowed.has("private-beta-ready") && allowed.has("public-beta-ready") && allowed.has("hold"), "allowed decisions incomplete");
+assert(
+  allowed.has("private-beta-ready") && allowed.has("public-beta-ready") && allowed.has("hold"),
+  "allowed decisions incomplete"
+);
 assert(allowed.has(decision.decision), `decision must be one of ${[...allowed].join("|")}`);
-assert(decision.decision === "private-beta-ready" || decision.decision === "public-beta-ready" || decision.decision === "hold", "invalid decision value");
+assert(
+  decision.decision === "private-beta-ready" ||
+    decision.decision === "public-beta-ready" ||
+    decision.decision === "hold",
+  "invalid decision value"
+);
 
 assert(decision.milestones["S-A"]?.status === "pass", "S-A must pass for any beta decision");
 if (decision.decision === "private-beta-ready") {

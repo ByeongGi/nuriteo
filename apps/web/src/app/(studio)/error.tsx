@@ -10,8 +10,8 @@ interface StudioErrorProps {
 
 export default function StudioError({ error, reset }: StudioErrorProps) {
   const t = useMessages();
-  const reference = error.digest && /^[A-Za-z0-9_-]{1,128}$/u.test(error.digest)
-    ? error.digest
-    : undefined;
-  return <ErrorView homeHref="/workspaces" homeLabel={t.errors.backToWorkspaces} onRetry={reset} reference={reference} />;
+  const reference = error.digest && /^[A-Za-z0-9_-]{1,128}$/u.test(error.digest) ? error.digest : undefined;
+  return (
+    <ErrorView homeHref="/workspaces" homeLabel={t.errors.backToWorkspaces} onRetry={reset} reference={reference} />
+  );
 }

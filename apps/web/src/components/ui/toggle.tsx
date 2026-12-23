@@ -17,7 +17,13 @@ const toggleVariants = tv({
 type ToggleProps = TogglePrimitive.Props & VariantProps<typeof toggleVariants>;
 
 function Toggle({ className, size, ...props }: ToggleProps) {
-  return <TogglePrimitive data-slot="toggle" className={resolveComponentClassName(className, (override) => toggleVariants({ className: override, size }))} {...props} />;
+  return (
+    <TogglePrimitive
+      data-slot="toggle"
+      className={resolveComponentClassName(className, (override) => toggleVariants({ className: override, size }))}
+      {...props}
+    />
+  );
 }
 
 export { Toggle, toggleVariants };

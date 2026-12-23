@@ -58,8 +58,10 @@ export function reconcile(baseline: Digests, workspace: Digests, kernel: Digests
     const inKernel = kernel.get(path);
     const base = baseline.get(path);
     if (inWorkspace === inKernel) continue;
-    if (inKernel === base) actions.push({ kind: inWorkspace === undefined ? "delete-in-kernel" : "to-kernel", path, conflict: false });
-    else if (inWorkspace === base) actions.push({ kind: inKernel === undefined ? "delete-in-workspace" : "to-workspace", path, conflict: false });
+    if (inKernel === base)
+      actions.push({ kind: inWorkspace === undefined ? "delete-in-kernel" : "to-kernel", path, conflict: false });
+    else if (inWorkspace === base)
+      actions.push({ kind: inKernel === undefined ? "delete-in-workspace" : "to-workspace", path, conflict: false });
     else actions.push({ kind: inKernel === undefined ? "to-kernel" : "to-workspace", path, conflict: true });
   }
   return actions;
@@ -84,7 +86,9 @@ export function asText(bytes: Uint8Array): string | null {
 
 /** The persisted baseline: the server content the kernel last agreed with. */
 export function encodeBaseline(baseline: Digests): Uint8Array {
-  return new TextEncoder().encode(`${JSON.stringify({ version: 1, files: Object.fromEntries([...baseline].sort(([left], [right]) => (left < right ? -1 : 1))) })}\n`);
+  return new TextEncoder().encode(
+    `${JSON.stringify({ version: 1, files: Object.fromEntries([...baseline].sort(([left], [right]) => (left < right ? -1 : 1))) })}\n`
+  );
 }
 
 export function decodeBaseline(bytes: Uint8Array | null): Map<string, string> {

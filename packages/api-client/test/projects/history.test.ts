@@ -11,10 +11,7 @@ import {
   reconcileProjectHistory,
   restoreProjectHistory
 } from "../../src/index.ts";
-import type {
-  HistoricalReferenceKind,
-  ProjectOwner
-} from "../../src/index.ts";
+import type { HistoricalReferenceKind, ProjectOwner } from "../../src/index.ts";
 
 const OWNER_ID = "018f22c4-3cb2-7cc8-98d8-b4f7f753f7bb";
 const PROJECT_ID = "018f22c4-3cb8-7f31-b579-f044c9502bb7";
@@ -52,22 +49,30 @@ async function testHistoryWireContract(): Promise<void> {
     }
   });
 
-  const created = await createProjectVersion(client, {
-    owner: OWNER,
-    projectId: PROJECT_ID,
-    name: "Release 1",
-    projectEtag: '"project-v2"',
-    idempotencyKey: KEY
-  }, { csrfToken: CSRF });
+  const created = await createProjectVersion(
+    client,
+    {
+      owner: OWNER,
+      projectId: PROJECT_ID,
+      name: "Release 1",
+      projectEtag: '"project-v2"',
+      idempotencyKey: KEY
+    },
+    { csrfToken: CSRF }
+  );
   assert.equal(created.status, 201);
   assert.equal(created.replayed, false);
-  const replay = await createProjectVersion(client, {
-    owner: OWNER,
-    projectId: PROJECT_ID,
-    name: "Release 1",
-    projectEtag: '"project-v2"',
-    idempotencyKey: KEY
-  }, { csrfToken: CSRF });
+  const replay = await createProjectVersion(
+    client,
+    {
+      owner: OWNER,
+      projectId: PROJECT_ID,
+      name: "Release 1",
+      projectEtag: '"project-v2"',
+      idempotencyKey: KEY
+    },
+    { csrfToken: CSRF }
+  );
   assert.equal(replay.status, 200);
   assert.equal(replay.replayed, true);
 
@@ -82,14 +87,18 @@ async function testHistoryWireContract(): Promise<void> {
   const checkpoints = await listRecoveryCheckpoints(client, { owner: OWNER, projectId: PROJECT_ID });
   assert.equal(checkpoints.data.items[0]?.position, 1);
 
-  const restored = await restoreProjectHistory(client, {
-    owner: OWNER,
-    projectId: PROJECT_ID,
-    referenceKind: "version",
-    referenceId: VERSION_ID,
-    projectEtag: '"project-v2"',
-    idempotencyKey: KEY
-  }, { csrfToken: CSRF });
+  const restored = await restoreProjectHistory(
+    client,
+    {
+      owner: OWNER,
+      projectId: PROJECT_ID,
+      referenceKind: "version",
+      referenceId: VERSION_ID,
+      projectEtag: '"project-v2"',
+      idempotencyKey: KEY
+    },
+    { csrfToken: CSRF }
+  );
   assert.equal(restored.projectEtag, '"project-v3"');
   assert.equal(restored.data.changed, true);
   const reconciled = await reconcileProjectHistory(client, {
@@ -105,10 +114,7 @@ async function testHistoryWireContract(): Promise<void> {
   assert.equal(createHeaders.get("if-match"), '"project-v2"');
   assert.equal(createHeaders.get("idempotency-key"), KEY);
   assert.equal(createHeaders.get("x-csrf-token"), CSRF);
-  assert.equal(
-    calls[2]?.url,
-    `${PROJECT_PATH}/versions?pageSize=2&cursor=nrt_project_cursor_current`
-  );
+  assert.equal(calls[2]?.url, `${PROJECT_PATH}/versions?pageSize=2&cursor=nrt_project_cursor_current`);
   assert.equal(calls[3]?.url, `${PROJECT_PATH}/recovery-checkpoints`);
   assert.equal(calls[4]?.url, `${PROJECT_PATH}/history/restore`);
   assert.deepEqual(JSON.parse(String(calls[4]?.init.body)), {
@@ -136,10 +142,11 @@ async function testStrictRuntimeValidation(): Promise<void> {
   }
 
   const oversizedPage = createApiClient({
-    fetch: async () => jsonResponse({
-      items: [version(), { ...version(), id: RECOVERY_ID }],
-      nextCursor: null
-    })
+    fetch: async () =>
+      jsonResponse({
+        items: [version(), { ...version(), id: RECOVERY_ID }],
+        nextCursor: null
+      })
   });
   await assert.rejects(
     listProjectVersions(oversizedPage, { owner: OWNER, projectId: PROJECT_ID, pageSize: 1 }),
@@ -154,13 +161,17 @@ async function testStrictRuntimeValidation(): Promise<void> {
       fetch: async () => jsonResponse({ version: responseVersion, idempotentRetry: false }, 201)
     });
     await assert.rejects(
-      createProjectVersion(mismatchedCreate, {
-        owner: OWNER,
-        projectId: PROJECT_ID,
-        name: "Release 1",
-        projectEtag: '"project-v2"',
-        idempotencyKey: KEY
-      }, { csrfToken: CSRF }),
+      createProjectVersion(
+        mismatchedCreate,
+        {
+          owner: OWNER,
+          projectId: PROJECT_ID,
+          name: "Release 1",
+          projectEtag: '"project-v2"',
+          idempotencyKey: KEY
+        },
+        { csrfToken: CSRF }
+      ),
       ApiInvalidResponseError
     );
   }
@@ -171,30 +182,37 @@ async function testStrictRuntimeValidation(): Promise<void> {
     { items: [version()], nextCursor: "cursor with space" }
   ]) {
     const client = createApiClient({ fetch: async () => jsonResponse(body) });
-    await assert.rejects(
-      listProjectVersions(client, { owner: OWNER, projectId: PROJECT_ID }),
-      ApiInvalidResponseError
-    );
+    await assert.rejects(listProjectVersions(client, { owner: OWNER, projectId: PROJECT_ID }), ApiInvalidResponseError);
   }
 
   const wrongEtag = createApiClient({
     fetch: async () => jsonResponse(promotion("version", VERSION_ID), 200, { etag: '"project-v4"' })
   });
   await assert.rejects(
-    restoreProjectHistory(wrongEtag, {
-      owner: OWNER, projectId: PROJECT_ID, referenceKind: "version", referenceId: VERSION_ID,
-      projectEtag: '"project-v2"', idempotencyKey: KEY
-    }, { csrfToken: CSRF }),
+    restoreProjectHistory(
+      wrongEtag,
+      {
+        owner: OWNER,
+        projectId: PROJECT_ID,
+        referenceKind: "version",
+        referenceId: VERSION_ID,
+        projectEtag: '"project-v2"',
+        idempotencyKey: KEY
+      },
+      { csrfToken: CSRF }
+    ),
     ApiInvalidResponseError
   );
 }
 
 async function testRequestBoundsBeforeNetwork(): Promise<void> {
   let calls = 0;
-  const client = createApiClient({ fetch: async () => {
-    calls += 1;
-    return jsonResponse({});
-  } });
+  const client = createApiClient({
+    fetch: async () => {
+      calls += 1;
+      return jsonResponse({});
+    }
+  });
   const listBase = { owner: OWNER, projectId: PROJECT_ID };
   for (const pageSize of [0, 101, 1.5]) {
     await assert.rejects(listProjectVersions(client, { ...listBase, pageSize }), ApiConfigurationError);
@@ -209,25 +227,33 @@ async function testRequestBoundsBeforeNetwork(): Promise<void> {
     referenceId: VERSION_ID,
     projectEtag: '"project-v2"'
   };
-  for (const idempotencyKey of ["short", "x".repeat(129), "unsafe key value"] ) {
+  for (const idempotencyKey of ["short", "x".repeat(129), "unsafe key value"]) {
     await assert.rejects(
       restoreProjectHistory(client, { ...restoreBase, idempotencyKey }, { csrfToken: CSRF }),
       ApiConfigurationError
     );
   }
   await assert.rejects(
-    restoreProjectHistory(client, { ...restoreBase, referenceId: BUNDLE_ID.replace("7d1f", "4d1f"), idempotencyKey: KEY }, { csrfToken: CSRF }),
+    restoreProjectHistory(
+      client,
+      { ...restoreBase, referenceId: BUNDLE_ID.replace("7d1f", "4d1f"), idempotencyKey: KEY },
+      { csrfToken: CSRF }
+    ),
     ApiConfigurationError
   );
   for (const name of ["e\u0301", "unsafe\u0085name"]) {
     await assert.rejects(
-      createProjectVersion(client, {
-        owner: OWNER,
-        projectId: PROJECT_ID,
-        name,
-        projectEtag: '"project-v2"',
-        idempotencyKey: KEY
-      }, { csrfToken: CSRF }),
+      createProjectVersion(
+        client,
+        {
+          owner: OWNER,
+          projectId: PROJECT_ID,
+          name,
+          projectEtag: '"project-v2"',
+          idempotencyKey: KEY
+        },
+        { csrfToken: CSRF }
+      ),
       ApiConfigurationError
     );
   }
@@ -242,14 +268,20 @@ async function testApiErrorPreservation(): Promise<void> {
     [412, "PRECONDITION_FAILED"]
   ] as const) {
     const client = createApiClient({ fetch: async () => problemResponse(status, code) });
-    const error = await captureError(restoreProjectHistory(client, {
-      owner: OWNER,
-      projectId: PROJECT_ID,
-      referenceKind: "recovery",
-      referenceId: RECOVERY_ID,
-      projectEtag: '"project-v2"',
-      idempotencyKey: KEY
-    }, { csrfToken: CSRF }));
+    const error = await captureError(
+      restoreProjectHistory(
+        client,
+        {
+          owner: OWNER,
+          projectId: PROJECT_ID,
+          referenceKind: "recovery",
+          referenceId: RECOVERY_ID,
+          projectEtag: '"project-v2"',
+          idempotencyKey: KEY
+        },
+        { csrfToken: CSRF }
+      )
+    );
     assert.ok(error instanceof ApiError);
     assert.equal(error.status, status);
     assert.equal(error.code, code);
@@ -280,11 +312,7 @@ function recovery() {
   return { ...base, id: RECOVERY_ID, position: 1 };
 }
 
-function promotion(
-  referenceKind: HistoricalReferenceKind,
-  referenceId: string,
-  idempotentRetry = false
-) {
+function promotion(referenceKind: HistoricalReferenceKind, referenceId: string, idempotentRetry = false) {
   return {
     operationId: OPERATION_ID,
     referenceKind,
@@ -304,22 +332,25 @@ function jsonResponse(body: unknown, status = 200, headers: HeadersInit = {}): R
 }
 
 function problemResponse(status: number, code: string): Response {
-  return new Response(JSON.stringify({
-    type: "about:blank",
-    title: "History error",
-    status,
-    detail: "The history request failed.",
-    instance: "/api/v1/history/restore",
-    code,
-    request_id: "request-history-error",
-    errors: []
-  }), {
-    status,
-    headers: {
-      "content-type": "application/problem+json",
-      "x-request-id": "request-history-error"
+  return new Response(
+    JSON.stringify({
+      type: "about:blank",
+      title: "History error",
+      status,
+      detail: "The history request failed.",
+      instance: "/api/v1/history/restore",
+      code,
+      request_id: "request-history-error",
+      errors: []
+    }),
+    {
+      status,
+      headers: {
+        "content-type": "application/problem+json",
+        "x-request-id": "request-history-error"
+      }
     }
-  });
+  );
 }
 
 async function captureError(promise: Promise<unknown>): Promise<unknown> {

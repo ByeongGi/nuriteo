@@ -33,7 +33,11 @@ export function useWorkspaceNameForm(organizationId: string, etag: string) {
       setError(undefined);
       setStatus(undefined);
       try {
-        await updateOrganization(createBrowserApiClient(), { organizationId, displayName: parsed.data.displayName, etag }, { csrfToken: readCsrfCredential() });
+        await updateOrganization(
+          createBrowserApiClient(),
+          { organizationId, displayName: parsed.data.displayName, etag },
+          { csrfToken: readCsrfCredential() }
+        );
         setStatus(w.workspaceSettings.nameSaved);
         router.refresh();
       } catch (cause) {

@@ -3,6 +3,9 @@ import type { DeploymentRouteParams } from "#src/lib/api/deploy-bff.ts";
 
 export const dynamic = "force-dynamic";
 
-export async function DELETE(request: Request, context: { readonly params: Promise<DeploymentRouteParams> }): Promise<Response> {
+export async function DELETE(
+  request: Request,
+  context: { readonly params: Promise<DeploymentRouteParams> }
+): Promise<Response> {
   return forwardSiteRequest(request, deploymentRoutePath(request, await context.params, ""), "DELETE");
 }

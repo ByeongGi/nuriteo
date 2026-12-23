@@ -15,16 +15,20 @@ export function normalize(path: string): string {
 }
 
 export function join(...paths: string[]): string {
-  return normalize(paths.filter((item) => {
-    assertPath(item);
-    return item.length > 0;
-  }).join("/"));
+  return normalize(
+    paths
+      .filter((item) => {
+        assertPath(item);
+        return item.length > 0;
+      })
+      .join("/")
+  );
 }
 
 export function resolve(...paths: string[]): string {
   let resolved = "";
   for (let index = paths.length - 1; index >= -1 && !resolved.startsWith("/"); index -= 1) {
-    const next = index >= 0 ? paths[index] ?? "" : "/";
+    const next = index >= 0 ? (paths[index] ?? "") : "/";
     assertPath(next);
     if (next.length > 0) resolved = resolved ? `${next}/${resolved}` : next;
   }
@@ -79,7 +83,13 @@ export function parse(path: string): { root: string; dir: string; base: string; 
   return { root, dir, base, ext, name: ext ? base.slice(0, -ext.length) : base };
 }
 
-export function format(pathObject: { dir?: string; root?: string; base?: string; name?: string; ext?: string }): string {
+export function format(pathObject: {
+  dir?: string;
+  root?: string;
+  base?: string;
+  name?: string;
+  ext?: string;
+}): string {
   const dir = pathObject.dir || pathObject.root || "";
   const base = pathObject.base || `${pathObject.name || ""}${pathObject.ext || ""}`;
   return dir ? join(dir, base) : base;
@@ -104,8 +114,17 @@ export const pathBuiltin = {
   ...posix,
   posix,
   win32: posix
-} as typeof posix & { default: typeof posix & { posix: typeof posix; win32: typeof posix }; posix: typeof posix; win32: typeof posix };
-Object.defineProperty(pathBuiltin, "default", { configurable: true, enumerable: false, value: pathBuiltin, writable: true });
+} as typeof posix & {
+  default: typeof posix & { posix: typeof posix; win32: typeof posix };
+  posix: typeof posix;
+  win32: typeof posix;
+};
+Object.defineProperty(pathBuiltin, "default", {
+  configurable: true,
+  enumerable: false,
+  value: pathBuiltin,
+  writable: true
+});
 
 function normalizeParts(parts: string[], allowAboveRoot: boolean): string[] {
   const output: string[] = [];

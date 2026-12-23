@@ -54,11 +54,18 @@ try {
   fs.mkdirSync(binaryDirectory);
   fs.mkdirSync(certificates);
   const fakeSkopeo = path.join(binaryDirectory, "skopeo");
-  fs.writeFileSync(fakeSkopeo, `#!/bin/sh\nprintf '%s\\n' "$*" >>"$SKOPEO_LOG"\ncase " $* " in *" inspect "*) printf '{"Digest":"${digest}"}\\n';; esac\n`);
+  fs.writeFileSync(
+    fakeSkopeo,
+    `#!/bin/sh\nprintf '%s\\n' "$*" >>"$SKOPEO_LOG"\ncase " $* " in *" inspect "*) printf '{"Digest":"${digest}"}\\n';; esac\n`
+  );
   fs.chmodSync(fakeSkopeo, 0o755);
-  result = run(path.join(bundle, "scripts/import-images"), [bundle, "registry.internal:5443", "nuriteo", certificates], {
-    env: { ...process.env, PATH: `${binaryDirectory}:${process.env.PATH}`, SKOPEO_LOG: log },
-  });
+  result = run(
+    path.join(bundle, "scripts/import-images"),
+    [bundle, "registry.internal:5443", "nuriteo", certificates],
+    {
+      env: { ...process.env, PATH: `${binaryDirectory}:${process.env.PATH}`, SKOPEO_LOG: log }
+    }
+  );
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim().split("\n").length, 6);
   const calls = fs.readFileSync(log, "utf8");
@@ -68,17 +75,43 @@ try {
   assert.equal((calls.match(/--cert-dir/gu) || []).length, 6);
   assert.doesNotMatch(calls, /tls-verify|docker\.io|ghcr\.io/u);
 
-  result = run(path.join(bundle, "scripts/import-images"), [bundle, "https://registry.internal", "nuriteo", certificates], {
-    env: { ...process.env, PATH: `${binaryDirectory}:${process.env.PATH}`, SKOPEO_LOG: log },
-  });
+  result = run(
+    path.join(bundle, "scripts/import-images"),
+    [bundle, "https://registry.internal", "nuriteo", certificates],
+    {
+      env: { ...process.env, PATH: `${binaryDirectory}:${process.env.PATH}`, SKOPEO_LOG: log }
+    }
+  );
   assert.notEqual(result.status, 0, "registry URL must fail closed");
-  result = run(path.join(bundle, "scripts/render-config"), [bundle, "registry.internal\nimageRegistry: attacker", "nuriteo", path.join(temporary, "unsafe")]);
+  result = run(path.join(bundle, "scripts/render-config"), [
+    bundle,
+    "registry.internal\nimageRegistry: attacker",
+    "nuriteo",
+    path.join(temporary, "unsafe")
+  ]);
   assert.notEqual(result.status, 0, "registry YAML injection must fail closed");
-  result = run(path.join(bundle, "scripts/verify-install"), [bundle, "registry.internal:5443", "nuriteo", path.join(temporary, "missing-egress")]);
+  result = run(path.join(bundle, "scripts/verify-install"), [
+    bundle,
+    "registry.internal:5443",
+    "nuriteo",
+    path.join(temporary, "missing-egress")
+  ]);
   assert.notEqual(result.status, 0, "an empty egress allowlist must fail closed");
-  result = run(path.join(bundle, "scripts/verify-install"), [bundle, "registry.internal:5443", "nuriteo", path.join(temporary, "unbounded-egress"), "0.0.0.0/0"]);
+  result = run(path.join(bundle, "scripts/verify-install"), [
+    bundle,
+    "registry.internal:5443",
+    "nuriteo",
+    path.join(temporary, "unbounded-egress"),
+    "0.0.0.0/0"
+  ]);
   assert.notEqual(result.status, 0, "an unbounded egress route must fail closed");
-  result = run(path.join(bundle, "scripts/verify-install"), [bundle, "registry.internal:5443", "nuriteo", path.join(temporary, "invalid-egress"), "999.1.1.1/33"]);
+  result = run(path.join(bundle, "scripts/verify-install"), [
+    bundle,
+    "registry.internal:5443",
+    "nuriteo",
+    path.join(temporary, "invalid-egress"),
+    "999.1.1.1/33"
+  ]);
   assert.notEqual(result.status, 0, "an invalid egress CIDR must fail closed");
 
   const compose = path.join(bundle, "core/compose/compose.yaml");

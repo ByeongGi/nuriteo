@@ -27,10 +27,7 @@ export interface WorkspacePackageLifecycleResult extends WorkspacePackageScriptR
   packagePath: string;
 }
 
-export function readWorkspacePackageScript(
-  workflow: ProductWorkflow,
-  name: string
-): WorkspacePackageScript {
+export function readWorkspacePackageScript(workflow: ProductWorkflow, name: string): WorkspacePackageScript {
   const manifest = parseJsonText(workflow.workspace.readText(join(workflow.projectRoot, "package.json"))) as {
     scripts?: Record<string, string>;
   };
@@ -137,11 +134,8 @@ export async function executeWorkspacePackageLifecycles(
           continue;
         }
         skipPipeTail = false;
-        const command = parsePackageScriptCommand(
-          step.argv,
-          workflow.projectRoot,
-          packagePath,
-          (path) => workflow.workspace.exists(path)
+        const command = parsePackageScriptCommand(step.argv, workflow.projectRoot, packagePath, (path) =>
+          workflow.workspace.exists(path)
         );
         const result = await executePackageScriptCommand(workflow, event, command, stdin, packagePath);
         stderr += result.stderr;
@@ -271,7 +265,11 @@ function parsePackageScriptCommand(
   };
 }
 
-function extractRedirect(argv: readonly string[], projectRoot: string, cwd = projectRoot): {
+function extractRedirect(
+  argv: readonly string[],
+  projectRoot: string,
+  cwd = projectRoot
+): {
   args: readonly string[];
   redirect: string | null;
 } {

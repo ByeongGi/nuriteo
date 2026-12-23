@@ -11,7 +11,11 @@ export interface OriginalPosition {
   column: number;
 }
 
-export function originalPositionFor(map: SourceMapLike, generatedLine: number, generatedColumn: number): OriginalPosition | null {
+export function originalPositionFor(
+  map: SourceMapLike,
+  generatedLine: number,
+  generatedColumn: number
+): OriginalPosition | null {
   let sourceIndex = 0;
   let originalLine = 0;
   let originalColumn = 0;

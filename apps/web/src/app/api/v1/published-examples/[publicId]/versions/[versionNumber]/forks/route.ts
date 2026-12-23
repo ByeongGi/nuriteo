@@ -1,11 +1,5 @@
-import {
-  forwardCollaborationMutation,
-  invalidCollaborationRoute
-} from "#src/lib/api/collaboration-bff.ts";
-import {
-  publicIdPathSegment,
-  publicVersionPathSegment
-} from "#src/lib/published-example-path.ts";
+import { forwardCollaborationMutation, invalidCollaborationRoute } from "#src/lib/api/collaboration-bff.ts";
+import { publicIdPathSegment, publicVersionPathSegment } from "#src/lib/published-example-path.ts";
 
 interface Context {
   readonly params: Promise<{
@@ -14,17 +8,14 @@ interface Context {
   }>;
 }
 
-const PROJECT_LOCATION = /^\/api\/v1\/workspaces\/(?:users|organizations)\/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/projects\/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const PROJECT_LOCATION =
+  /^\/api\/v1\/workspaces\/(?:users|organizations)\/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/projects\/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
 export async function POST(request: Request, context: Context): Promise<Response> {
   const { publicId, versionNumber } = await context.params;
   const safePublicId = publicIdPathSegment(publicId);
   const safeVersion = publicVersionPathSegment(versionNumber);
-  if (
-    safePublicId === undefined ||
-    safeVersion === undefined ||
-    new URL(request.url).search !== ""
-  ) {
+  if (safePublicId === undefined || safeVersion === undefined || new URL(request.url).search !== "") {
     return invalidCollaborationRoute(request, "/api/v1/published-examples/versions/forks");
   }
   return forwardCollaborationMutation(request, {

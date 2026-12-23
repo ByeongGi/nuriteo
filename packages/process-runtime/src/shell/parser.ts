@@ -3,7 +3,23 @@
  * does: one complete command at a time (`next`), so a syntax error on a later line does not stop
  * earlier lines from running and an alias defined on one line applies to the next.
  */
-import type { AndOr, Assignment, CaseItem, Command, Compound, CondExpr, List, ListItem, ParamOp, Pipeline, Redirect, RedirOp, Simple, Word, WordPart } from "./ast.ts";
+import type {
+  AndOr,
+  Assignment,
+  CaseItem,
+  Command,
+  Compound,
+  CondExpr,
+  List,
+  ListItem,
+  ParamOp,
+  Pipeline,
+  Redirect,
+  RedirOp,
+  Simple,
+  Word,
+  WordPart
+} from "./ast.ts";
 
 export class ShellSyntaxError extends Error {
   readonly line: number;
@@ -36,10 +52,47 @@ type Token =
 
 /** A here-document waiting for its body, which starts after the next newline token. */
 type PendingHeredoc = { readonly delimiter: string; readonly strip: boolean; readonly expand: boolean; body: Word };
+type PeekedToken = { readonly pos: number; readonly token: Token; readonly end: number; readonly endLine: number };
 
-const RESERVED = new Set(["if", "then", "else", "elif", "fi", "do", "done", "case", "esac", "while", "until", "for", "{", "}", "!", "in"]);
+const RESERVED = new Set([
+  "if",
+  "then",
+  "else",
+  "elif",
+  "fi",
+  "do",
+  "done",
+  "case",
+  "esac",
+  "while",
+  "until",
+  "for",
+  "{",
+  "}",
+  "!",
+  "in"
+]);
 const BASH_RESERVED = new Set(["[[", "]]", "function"]);
-const OPERATORS = ["&&", "||", ";;", "<<-", "<<", "<&", "<>", ">>", ">&", ">|", "<", ">", "&", "|", ";", "(", ")", "\n"];
+const OPERATORS = [
+  "&&",
+  "||",
+  ";;",
+  "<<-",
+  "<<",
+  "<&",
+  "<>",
+  ">>",
+  ">&",
+  ">|",
+  "<",
+  ">",
+  "&",
+  "|",
+  ";",
+  "(",
+  ")",
+  "\n"
+];
 const BASH_OPERATORS = ["&>>", "&>", "|&", ";&", "<<<"];
 const REDIRECTS = new Set<string>(["<", ">", ">>", ">|", "<>", "<&", ">&", "<<", "<<-", "<<<", "&>", "&>>"]);
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -71,7 +124,7 @@ export class Parser {
   readonly #aliases: ReadonlyMap<string, string>;
   readonly #heredocsContinue: boolean;
   #pending: PendingHeredoc[] = [];
-  #peeked: { readonly pos: number; readonly token: Token; readonly end: number; readonly endLine: number } | undefined;
+  #peeked: PeekedToken | undefined;
   /** Aliases being expanded, each until the cursor passes the end of its text. */
   #expanding: { readonly name: string; readonly end: number }[] = [];
   /** A trailing blank in an alias value makes the word starting here a command-name position too. */
@@ -140,18 +193,13 @@ export class Parser {
 
   #consume(): Token {
     const token = this.#peek();
-    const peeked = this.#peeked as NonNullable<typeof this.peeked>;
+    const peeked = this.#peeked as PeekedToken;
     this.#pos = peeked.end;
     this.line = peeked.endLine;
     this.#peeked = undefined;
     if (token.kind === "op" && token.op === "\n") this.#readHeredocs();
     this.#expanding = this.#expanding.filter((guard) => guard.end > this.#pos);
     return token;
-  }
-
-  // Lets `#consume` name the cache's type without repeating it.
-  private get peeked(): { readonly pos: number; readonly token: Token; readonly end: number; readonly endLine: number } | undefined {
-    return this.#peeked;
   }
 
   #isOp(op: string): boolean {
@@ -235,7 +283,7 @@ export class Parser {
         break;
       }
       if (mode === "word" && METACHARS.includes(char)) break;
-      if (mode === "dquote" && char === "\"") break;
+      if (mode === "dquote" && char === '"') break;
       if ((mode === "brace" || mode === "brace-pattern") && char === "}") break;
       if (mode === "brace-pattern" && char === "/") break;
       if (char === "\n") this.line += 1;
@@ -251,7 +299,7 @@ export class Parser {
           this.#pos += 1;
           continue;
         }
-        const escapes = mode === "dquote" ? "$`\"\\" : mode === "heredoc" || mode === "arith" ? "$`\\" : undefined;
+        const escapes = mode === "dquote" ? '$`"\\' : mode === "heredoc" || mode === "arith" ? "$`\\" : undefined;
         if (escapes !== undefined && !escapes.includes(next)) {
           text += "\\";
           this.#pos += 1;
@@ -272,7 +320,7 @@ export class Parser {
         this.#pos = close + 1;
         continue;
       }
-      if (char === "\"" && mode !== "dquote" && mode !== "heredoc") {
+      if (char === '"' && mode !== "dquote" && mode !== "heredoc") {
         flush();
         this.#pos += 1;
         const inner = this.#word("dquote");
@@ -395,7 +443,13 @@ export class Parser {
       }
       this.#pos += 1;
       const arith = (text: string): Word => [{ kind: "text", text, quoted: false }];
-      return { kind: "param", name, op, arg: arith(offset), ...(length === undefined ? {} : { replacement: arith(length) }) };
+      return {
+        kind: "param",
+        name,
+        op,
+        arg: arith(offset),
+        ...(length === undefined ? {} : { replacement: arith(length) })
+      };
     }
     if (op === "/" || op === "//" || op === "/#" || op === "/%") {
       const pattern = this.#word("brace-pattern");
@@ -436,7 +490,7 @@ export class Parser {
       if (char === "`") break;
       if (char === "\\") {
         const next = src[at + 1];
-        if (next === "$" || next === "`" || next === "\\" || (inDquote && next === "\"")) {
+        if (next === "$" || next === "`" || next === "\\" || (inDquote && next === '"')) {
           inner += next;
           at += 2;
           continue;
@@ -471,7 +525,21 @@ export class Parser {
       }
       const esc = src[this.#pos] ?? "";
       this.#pos += 1;
-      const simple: Record<string, string> = { n: "\n", t: "\t", r: "\r", a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", v: "\v", "\\": "\\", "'": "'", "\"": "\"", "?": "?" };
+      const simple: Record<string, string> = {
+        n: "\n",
+        t: "\t",
+        r: "\r",
+        a: "\x07",
+        b: "\b",
+        e: "\x1b",
+        E: "\x1b",
+        f: "\f",
+        v: "\v",
+        "\\": "\\",
+        "'": "'",
+        '"': '"',
+        "?": "?"
+      };
       if (esc in simple) out += simple[esc];
       else if (/[0-7]/.test(esc)) {
         const digits = (esc + src.slice(this.#pos, this.#pos + 2)).match(/^[0-7]{1,3}/)?.[0] ?? esc;
@@ -510,7 +578,8 @@ export class Parser {
         body += terminated ? `${lineText}\n` : lineText;
       }
       if (body === "\0done") continue;
-      if (this.#heredocsContinue) this.#incomplete(`here-document delimited by end-of-file (wanted \`${heredoc.delimiter}')`);
+      if (this.#heredocsContinue)
+        this.#incomplete(`here-document delimited by end-of-file (wanted \`${heredoc.delimiter}')`);
       heredoc.body = this.#heredocWord(body, heredoc.expand);
     }
   }
@@ -533,7 +602,8 @@ export class Parser {
       if (!topLevel) this.#skipNewlines();
       const token = this.#peek();
       if (token.kind === "eof") break;
-      if (token.kind === "op" && (token.op === ")" || token.op === ";;" || token.op === ";&" || token.op === "\n")) break;
+      if (token.kind === "op" && (token.op === ")" || token.op === ";;" || token.op === ";&" || token.op === "\n"))
+        break;
       const reserved = this.#peekReserved();
       if (reserved !== undefined && stops.has(reserved)) break;
       const andOr = this.#andOr();
@@ -587,7 +657,12 @@ export class Parser {
       const token = this.#peek();
       if (token.kind !== "op" || (token.op !== "|" && token.op !== "|&")) break;
       this.#consume();
-      if (token.op === "|&") commands[commands.length - 1] = withRedirect(commands[commands.length - 1] as Command, { fd: 2, op: ">&", target: [{ kind: "text", text: "1", quoted: false }] });
+      if (token.op === "|&")
+        commands[commands.length - 1] = withRedirect(commands[commands.length - 1] as Command, {
+          fd: 2,
+          op: ">&",
+          target: [{ kind: "text", text: "1", quoted: false }]
+        });
       this.#skipNewlines();
       commands.push(this.#command());
     }
@@ -600,7 +675,11 @@ export class Parser {
     if (token.kind === "eof") this.#unexpected(token);
     if (token.kind === "op") {
       if (token.op === "(") {
-        if (this.#bash && this.#src[this.#pos + (this.#src.slice(this.#pos).search(/\S/))] === "(" && this.#src.slice(this.#pos).trimStart().startsWith("((")) {
+        if (
+          this.#bash &&
+          this.#src[this.#pos + this.#src.slice(this.#pos).search(/\S/)] === "(" &&
+          this.#src.slice(this.#pos).trimStart().startsWith("((")
+        ) {
           const arith = this.#arithCommand();
           if (arith !== undefined) return arith;
         }
@@ -706,7 +785,8 @@ export class Parser {
           }
           this.#skipNewlines();
           const body = this.#command();
-          if (body.kind === "simple" || body.kind === "function") this.#error(`"${name}" body is not a compound command`);
+          if (body.kind === "simple" || body.kind === "function")
+            this.#error(`"${name}" body is not a compound command`);
           return { kind: "function", line, name, body };
         }
         default:
@@ -817,7 +897,8 @@ export class Parser {
   #cond(line: number): Compound {
     this.#consume();
     const words = (): Token => this.#peek();
-    const text = (token: Token): string | undefined => (token.kind === "word" ? literalText(token.word) : token.kind === "op" ? token.op : undefined);
+    const text = (token: Token): string | undefined =>
+      token.kind === "word" ? literalText(token.word) : token.kind === "op" ? token.op : undefined;
     const primary = (): CondExpr => {
       const token = words();
       const head = text(token);
@@ -843,7 +924,12 @@ export class Parser {
       }
       const op = words();
       const opText = text(op);
-      if (opText !== undefined && ["==", "=", "!=", "=~", "<", ">", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-nt", "-ot", "-ef"].includes(opText)) {
+      if (
+        opText !== undefined &&
+        ["==", "=", "!=", "=~", "<", ">", "-eq", "-ne", "-lt", "-le", "-gt", "-ge", "-nt", "-ot", "-ef"].includes(
+          opText
+        )
+      ) {
         this.#consume();
         if (opText === "=~") {
           const right = this.#condRegex();
@@ -891,7 +977,7 @@ export class Parser {
       if (depth === 0 && (char === " " || char === "\t")) break;
       if (char === "(") depth += 1;
       if (char === ")") depth -= 1;
-      if (char === "'" || char === "\"" || char === "$" || char === "\\") {
+      if (char === "'" || char === '"' || char === "$" || char === "\\") {
         const save = this.#pos;
         const word = this.#word("word");
         if (this.#pos === save) this.#pos += 1;
@@ -937,7 +1023,12 @@ export class Parser {
       const delimiter = quotedRemoved(target.word);
       const heredoc: PendingHeredoc = { delimiter, strip: op === "<<-", expand: !quoted, body: [] };
       this.#pending.push(heredoc);
-      const redirect = { fd, op, heredoc: { expand: !quoted } } as { fd: number | undefined; op: RedirOp; heredoc: { expand: boolean }; target: Word };
+      const redirect = { fd, op, heredoc: { expand: !quoted } } as {
+        fd: number | undefined;
+        op: RedirOp;
+        heredoc: { expand: boolean };
+        target: Word;
+      };
       Object.defineProperty(redirect, "target", { enumerable: true, get: () => heredoc.body });
       return redirect;
     }
@@ -971,7 +1062,11 @@ export class Parser {
       }
       const declaration = words.length > 0 && isDeclaration(words[0]);
       const assignment = declaration ? this.#assignment(token.word) : undefined;
-      words.push(assignment === undefined ? this.#tilde(token.word, false) : [{ kind: "text", text: `${assignment.name}=`, quoted: false }, ...assignment.value]);
+      words.push(
+        assignment === undefined
+          ? this.#tilde(token.word, false)
+          : [{ kind: "text", text: `${assignment.name}=`, quoted: false }, ...assignment.value]
+      );
       this.#consume();
     }
     if (assignments.length === 0 && words.length === 0 && redirects.length === 0) this.#unexpected(this.#peek());
@@ -986,7 +1081,10 @@ export class Parser {
     if (match === null) return undefined;
     const [all, name = "", plus] = match;
     const rest = head.text.slice(all.length);
-    const value: WordPart[] = [...(rest === "" ? [] : [{ kind: "text" as const, text: rest, quoted: false }]), ...word.slice(1)];
+    const value: WordPart[] = [
+      ...(rest === "" ? [] : [{ kind: "text" as const, text: rest, quoted: false }]),
+      ...word.slice(1)
+    ];
     return { name, value: this.#tilde(value, true), ...(plus === "+" ? { append: true } : {}) };
   }
 

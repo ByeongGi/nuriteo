@@ -42,14 +42,12 @@ async function proxiesOneBoundedCookieFreeBundle(): Promise<void> {
     PUBLIC_ID,
     "3"
   );
-  assert.equal(
-    upstreamUrl,
-    `http://core-api:8080/api/v1/published-examples/${PUBLIC_ID}/versions/3/content`
-  );
+  assert.equal(upstreamUrl, `http://core-api:8080/api/v1/published-examples/${PUBLIC_ID}/versions/3/content`);
   assert.equal(upstreamInit?.credentials, "omit");
-  assert.deepEqual([...new Headers(upstreamInit?.headers).entries()], [
-    ["accept", "application/vnd.nuriteo.published-project-bundle"]
-  ]);
+  assert.deepEqual(
+    [...new Headers(upstreamInit?.headers).entries()],
+    [["accept", "application/vnd.nuriteo.published-project-bundle"]]
+  );
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.equal(response.headers.get("set-cookie"), null);
@@ -73,15 +71,16 @@ async function rejectsRangeWithoutContactingCore(): Promise<void> {
 }
 
 async function rejectsMalformedUpstreamBoundary(): Promise<void> {
-  globalThis.fetch = async () => new Response(new Uint8Array([1]), {
-    headers: {
-      "content-length": "1",
-      "content-type": "text/html",
-      "cross-origin-resource-policy": "same-origin",
-      etag: CONTENT_ETAG,
-      "x-content-type-options": "nosniff"
-    }
-  });
+  globalThis.fetch = async () =>
+    new Response(new Uint8Array([1]), {
+      headers: {
+        "content-length": "1",
+        "content-type": "text/html",
+        "cross-origin-resource-policy": "same-origin",
+        etag: CONTENT_ETAG,
+        "x-content-type-options": "nosniff"
+      }
+    });
   const response = await publicExampleContentResponse(
     new Request(`https://app.example/api/v1/published-examples/${PUBLIC_ID}/content`),
     PUBLIC_ID

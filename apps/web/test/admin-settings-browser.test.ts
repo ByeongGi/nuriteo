@@ -122,17 +122,15 @@ const core = http.createServer(async (request, response) => {
       diagnostics: [{ component: "dependencies", state: "degraded", code: "object_storage" }]
     });
   }
-  if (
-    request.method === "POST" &&
-    requestPath === "/api/v1/admin/settings/invitations.default_expiry_hours/impact"
-  ) {
+  if (request.method === "POST" && requestPath === "/api/v1/admin/settings/invitations.default_expiry_hours/impact") {
     const body = await jsonBody(request);
     observedPreviews.push(body);
     if (session !== "admin") return sendProblem(response, 403, "ADMIN_REQUIRED");
     if (header(request, "x-csrf-token") !== csrfToken) return sendProblem(response, 403, "CSRF_REJECTED");
     return sendJson(response, {
       key: "invitations.default_expiry_hours",
-      direction: isRecord(body) && typeof body.value === "number" && body.value < settingValue ? "decrease" : "increase",
+      direction:
+        isRecord(body) && typeof body.value === "number" && body.value < settingValue ? "decrease" : "increase",
       applyScope: "new_resources",
       affectedResources: 4,
       nonCompliantResources: 0,
@@ -141,10 +139,7 @@ const core = http.createServer(async (request, response) => {
       automaticallyDeletesExistingData: false
     });
   }
-  if (
-    request.method === "PATCH" &&
-    requestPath === "/api/v1/admin/settings/invitations.default_expiry_hours"
-  ) {
+  if (request.method === "PATCH" && requestPath === "/api/v1/admin/settings/invitations.default_expiry_hours") {
     const body = await jsonBody(request);
     observedMutations.push({
       body,
@@ -213,10 +208,10 @@ try {
     await page.getByText("0.1.0-beta.1", { exact: true }).waitFor();
     await page.getByText("invitations.default_expiry_hours", { exact: true }).waitFor();
 
-    const settingsLink = page.getByRole("navigation", { name: "시스템 관리" })
+    const settingsLink = page
+      .getByRole("navigation", { name: "시스템 관리" })
       .getByRole("link", { name: "인스턴스 설정" });
-    const updatesLink = page.getByRole("navigation", { name: "시스템 관리" })
-      .getByRole("link", { name: "버전 관리" });
+    const updatesLink = page.getByRole("navigation", { name: "시스템 관리" }).getByRole("link", { name: "버전 관리" });
     assert.equal(await settingsLink.getAttribute("aria-current"), "page");
     await updatesLink.focus();
     await page.keyboard.press("Tab");
@@ -260,12 +255,13 @@ try {
     await refreshedInvitationForm.getByText("적용하면 이렇게 바뀝니다").waitFor();
     assert.equal(await refreshedInvitationForm.getByLabel("초대 유효 기간").inputValue(), "168");
     await refreshedInvitationForm.getByRole("button", { name: "변경 적용" }).click();
-    await refreshedInvitationForm.getByRole("status").filter({ hasText: "초대 유효 기간 설정을 저장했습니다." }).waitFor();
+    await refreshedInvitationForm
+      .getByRole("status")
+      .filter({ hasText: "초대 유효 기간 설정을 저장했습니다." })
+      .waitFor();
     assert.equal(settingValue, 168);
 
-    await page.getByRole("navigation", { name: "시스템 관리" })
-      .getByRole("link", { name: "운영 현황" })
-      .click();
+    await page.getByRole("navigation", { name: "시스템 관리" }).getByRole("link", { name: "운영 현황" }).click();
     await page.getByRole("heading", { level: 1, name: "운영 현황" }).waitFor();
     assert.equal(await page.getByText("오브젝트 스토리지에 연결할 수 없습니다", { exact: true }).count(), 1);
     assert.equal(await page.getByText("1 GB", { exact: true }).count(), 1);
@@ -277,17 +273,15 @@ try {
     ]);
     assert.match(download.suggestedFilename(), /^nuriteo-support-.+\.json$/u);
     assert.equal(
-      await page.getByRole("navigation", { name: "시스템 관리" })
+      await page
+        .getByRole("navigation", { name: "시스템 관리" })
         .getByRole("link", { name: "운영 현황" })
         .getAttribute("aria-current"),
       "page"
     );
     assert.doesNotMatch(await page.locator("main").innerText(), /s3:\/\/|postgres:\/\/|object_key=/u);
     await page.setViewportSize({ width: 390, height: 844 });
-    assert.equal(
-      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
-      true
-    );
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
 
     const member = await browser.newContext({ viewport: { width: 390, height: 844 } });
     await member.addCookies([{ name: "nuriteo_dev_session", value: "member", url: origin }]);
@@ -336,11 +330,12 @@ function valueSetting(
   version = 1,
   defaultValue: string | number | boolean | null = value
 ) {
-  const constraint = typeof value === "number"
-    ? { kind: "unsigned_integer", minimum: 1, maximum: 10_000 }
-    : typeof value === "boolean"
-      ? { kind: "boolean" }
-      : { kind: "enumeration", allowed: [String(value)] };
+  const constraint =
+    typeof value === "number"
+      ? { kind: "unsigned_integer", minimum: 1, maximum: 10_000 }
+      : typeof value === "boolean"
+        ? { kind: "boolean" }
+        : { kind: "enumeration", allowed: [String(value)] };
   return {
     key,
     value,
@@ -356,17 +351,13 @@ function currentUser(session: "admin" | "member") {
   const admin = session === "admin";
   return {
     user: {
-      id: admin
-        ? "0199ee6c-c777-7000-8000-000000010001"
-        : "0199ee6c-c777-7000-8000-000000010101",
+      id: admin ? "0199ee6c-c777-7000-8000-000000010001" : "0199ee6c-c777-7000-8000-000000010101",
       email: admin ? "admin@example.test" : "member@example.test",
       display_name: admin ? "Instance Administrator" : "Team Member",
       is_instance_admin: admin
     },
     session: {
-      id: admin
-        ? "0199ee6c-c777-7000-8000-000000010002"
-        : "0199ee6c-c777-7000-8000-000000010102",
+      id: admin ? "0199ee6c-c777-7000-8000-000000010002" : "0199ee6c-c777-7000-8000-000000010102",
       last_seen_at: "2026-10-07T00:00:00.000Z",
       idle_expires_at: "2026-10-07T01:00:00.000Z",
       absolute_expires_at: "2026-10-08T00:00:00.000Z"
@@ -404,16 +395,18 @@ function sendJson(response: http.ServerResponse, value: unknown): void {
 function sendProblem(response: http.ServerResponse, status: number, code: string): void {
   response.statusCode = status;
   response.setHeader("content-type", "application/problem+json");
-  response.end(JSON.stringify({
-    type: "about:blank",
-    title: "Request rejected",
-    status,
-    detail: "The request could not be completed.",
-    instance: "/api/v1/admin/settings",
-    code,
-    request_id: "admin-settings-browser",
-    errors: []
-  }));
+  response.end(
+    JSON.stringify({
+      type: "about:blank",
+      title: "Request rejected",
+      status,
+      detail: "The request could not be completed.",
+      instance: "/api/v1/admin/settings",
+      code,
+      request_id: "admin-settings-browser",
+      errors: []
+    })
+  );
 }
 
 async function listen(server: http.Server): Promise<void> {
@@ -430,7 +423,7 @@ async function reservePort(): Promise<number> {
   assert.ok(address && typeof address !== "string");
   const port = address.port;
   await new Promise<void>((resolve, reject) => {
-    reservation.close((error) => error ? reject(error) : resolve());
+    reservation.close((error) => (error ? reject(error) : resolve()));
   });
   return port;
 }

@@ -11,7 +11,8 @@ export const PACKAGE_CACHE_HOSTS: readonly string[] = ["registry.npmjs.org"];
 export const MAX_TARBALL_BYTES = 64 << 20;
 
 /** A tarball's place on a registry: `/<name>/-/<file>.tgz` or `/@<scope>/<name>/-/<file>.tgz`. */
-const TARBALL_PATH = /^\/(?:@[A-Za-z0-9~][\w.~-]*(?:\/|%2[Ff]))?[A-Za-z0-9~][\w.~-]*\/-\/[A-Za-z0-9~@][\w.~@%-]*\.tgz$/u;
+const TARBALL_PATH =
+  /^\/(?:@[A-Za-z0-9~][\w.~-]*(?:\/|%2[Ff]))?[A-Za-z0-9~][\w.~-]*\/-\/[A-Za-z0-9~@][\w.~@%-]*\.tgz$/u;
 
 /**
  * The cache key of a URL the shared cache may hold, or undefined for any other URL. Only plain
@@ -26,7 +27,15 @@ export function tarballKey(url: string | URL): string | undefined {
   } catch {
     return undefined;
   }
-  if (parsed.protocol !== "https:" || parsed.port !== "" || parsed.username !== "" || parsed.password !== "" || parsed.search !== "" || parsed.hash !== "") return undefined;
+  if (
+    parsed.protocol !== "https:" ||
+    parsed.port !== "" ||
+    parsed.username !== "" ||
+    parsed.password !== "" ||
+    parsed.search !== "" ||
+    parsed.hash !== ""
+  )
+    return undefined;
   if (!PACKAGE_CACHE_HOSTS.includes(parsed.hostname)) return undefined;
   // `new URL` resolves dot segments; an encoded one (`%2e`) would survive it, so refuse any.
   if (/%2e/iu.test(parsed.pathname) || !TARBALL_PATH.test(parsed.pathname)) return undefined;
@@ -35,7 +44,8 @@ export function tarballKey(url: string | URL): string | undefined {
 
 function base64(bytes: Uint8Array): string {
   let binary = "";
-  for (let at = 0; at < bytes.byteLength; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  for (let at = 0; at < bytes.byteLength; at += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
   return btoa(binary);
 }
 
@@ -55,10 +65,18 @@ export async function matchesIntegrity(bytes: Uint8Array<ArrayBuffer>, integrity
  * stored by the cache itself; `suspect` reports a tarball whose digest did not match, which the
  * cache checks again on its own and drops only if it is corrupt.
  */
-export type CacheRequest = { readonly kind: "get"; readonly id: number; readonly url: string } | { readonly kind: "suspect"; readonly url: string };
+export type CacheRequest =
+  | { readonly kind: "get"; readonly id: number; readonly url: string }
+  | { readonly kind: "suspect"; readonly url: string };
 
 export type CacheReply =
-  | { readonly kind: "tarball"; readonly id: number; readonly body: ArrayBuffer; readonly integrity: string; readonly source: "cache" | "network" }
+  | {
+      readonly kind: "tarball";
+      readonly id: number;
+      readonly body: ArrayBuffer;
+      readonly integrity: string;
+      readonly source: "cache" | "network";
+    }
   | { readonly kind: "miss"; readonly id: number; readonly reason: string };
 
 type Fields = Readonly<Record<string, unknown>>;
@@ -83,14 +101,26 @@ export function parseCacheReply(value: unknown): CacheReply | undefined {
   const record = fields(value);
   if (record === undefined || !isId(record["id"])) return undefined;
   const id = record["id"];
-  if (record["kind"] === "miss") return { kind: "miss", id, reason: typeof record["reason"] === "string" ? record["reason"].slice(0, 500) : "" };
+  if (record["kind"] === "miss")
+    return { kind: "miss", id, reason: typeof record["reason"] === "string" ? record["reason"].slice(0, 500) : "" };
   const { body, integrity, source } = record;
-  if (record["kind"] !== "tarball" || !(body instanceof ArrayBuffer) || body.byteLength > MAX_TARBALL_BYTES || typeof integrity !== "string" || (source !== "cache" && source !== "network")) return undefined;
+  if (
+    record["kind"] !== "tarball" ||
+    !(body instanceof ArrayBuffer) ||
+    body.byteLength > MAX_TARBALL_BYTES ||
+    typeof integrity !== "string" ||
+    (source !== "cache" && source !== "network")
+  )
+    return undefined;
   return { kind: "tarball", id, body, integrity, source };
 }
 
 /** A tarball the cache handed over, its digest checked. */
-export type CachedTarball = { readonly body: Uint8Array<ArrayBuffer>; readonly integrity: string; readonly source: "cache" | "network" };
+export type CachedTarball = {
+  readonly body: Uint8Array<ArrayBuffer>;
+  readonly integrity: string;
+  readonly source: "cache" | "network";
+};
 
 /**
  * A kernel's end of the port to the shared cache. `get` never throws: a cache that is gone, slow,

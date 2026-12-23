@@ -27,7 +27,10 @@ const result = await loadPublicPreviewContent(
 );
 assert.equal(observedInit?.credentials, "omit");
 assert.equal(new Headers(observedInit?.headers).get("accept"), "application/vnd.nuriteo.published-project-bundle");
-assert.deepEqual(result.files.map((file) => file.path), ["package.json", "src/main.ts"]);
+assert.deepEqual(
+  result.files.map((file) => file.path),
+  ["package.json", "src/main.ts"]
+);
 assert.equal(new TextDecoder().decode(result.files[1]?.bytes), 'document.body.textContent = "public-preview";\n');
 
 await assert.rejects(
@@ -35,8 +38,7 @@ await assert.rejects(
     { publicId, versionNumber },
     { fetch: async () => publicResponse(archive, versionNumber, { etagChecksum: "A".repeat(43) }) }
   ),
-  (error: unknown) => error instanceof PublicPreviewContentError
-    && error.code === "PUBLIC_PREVIEW_INTEGRITY_FAILED"
+  (error: unknown) => error instanceof PublicPreviewContentError && error.code === "PUBLIC_PREVIEW_INTEGRITY_FAILED"
 );
 
 let oversizedCancelled = false;
@@ -44,15 +46,22 @@ await assert.rejects(
   loadPublicPreviewContent(
     { publicId, versionNumber },
     {
-      fetch: async () => new Response(new ReadableStream({ cancel() { oversizedCancelled = true; } }), {
-        headers: publicHeaders(new Uint8Array([1]), versionNumber, {
-          contentLength: MAX_PUBLIC_PREVIEW_PHYSICAL_BYTES + 1
-        })
-      })
+      fetch: async () =>
+        new Response(
+          new ReadableStream({
+            cancel() {
+              oversizedCancelled = true;
+            }
+          }),
+          {
+            headers: publicHeaders(new Uint8Array([1]), versionNumber, {
+              contentLength: MAX_PUBLIC_PREVIEW_PHYSICAL_BYTES + 1
+            })
+          }
+        )
     }
   ),
-  (error: unknown) => error instanceof PublicPreviewContentError
-    && error.code === "PUBLIC_PREVIEW_LIMIT_EXCEEDED"
+  (error: unknown) => error instanceof PublicPreviewContentError && error.code === "PUBLIC_PREVIEW_LIMIT_EXCEEDED"
 );
 assert.equal(oversizedCancelled, true);
 
@@ -62,8 +71,7 @@ await assert.rejects(
     { publicId, versionNumber },
     { fetch: async () => publicResponse(privateIdentityArchive, versionNumber) }
   ),
-  (error: unknown) => error instanceof PublicPreviewContentError
-    && error.code === "PUBLIC_PREVIEW_INTEGRITY_FAILED"
+  (error: unknown) => error instanceof PublicPreviewContentError && error.code === "PUBLIC_PREVIEW_INTEGRITY_FAILED"
 );
 
 // Share links reuse the same parser with their own path, ETag kind and credentials.
@@ -79,45 +87,51 @@ const shared = await loadSharedProjectContent(shareToken, {
 });
 assert.equal(sharedUrl, `/api/v1/project-share-links/${shareToken}/content`);
 assert.equal(sharedInit?.credentials, "same-origin");
-assert.deepEqual(shared.files.map((file) => file.path), ["package.json", "src/main.ts"]);
+assert.deepEqual(
+  shared.files.map((file) => file.path),
+  ["package.json", "src/main.ts"]
+);
 await assert.rejects(
   loadSharedProjectContent(shareToken, { fetch: async () => publicResponse(archive, 9) }),
-  (error: unknown) => error instanceof PublicPreviewContentError
-    && error.code === "PUBLIC_PREVIEW_INTEGRITY_FAILED"
+  (error: unknown) => error instanceof PublicPreviewContentError && error.code === "PUBLIC_PREVIEW_INTEGRITY_FAILED"
 );
 await assert.rejects(
   loadSharedProjectContent(shareToken, { fetch: async () => new Response(null, { status: 404 }) }),
-  (error: unknown) => error instanceof PublicPreviewContentError
-    && error.code === "PUBLIC_PREVIEW_CONTENT_UNAVAILABLE"
+  (error: unknown) => error instanceof PublicPreviewContentError && error.code === "PUBLIC_PREVIEW_CONTENT_UNAVAILABLE"
 );
 await assert.rejects(
   loadSharedProjectContent("nrt_share_../x", { fetch: async () => sharedResponse(archive, 9) }),
   PublicPreviewContentError
 );
 // A shared tree larger than the public preview cap is still readable.
-const largeShared = publicArchive(Array.from({ length: 300 }, (_, index) => ({
-  path: `src/file-${String(index).padStart(3, "0")}.ts`,
-  kind: "text" as const,
-  mode: "0644" as const,
-  bytes: bytes(`export const value${index} = ${index};\n`)
-})));
-assert.equal((await loadSharedProjectContent(shareToken, { fetch: async () => sharedResponse(largeShared, 2) })).files.length, 300);
+const largeShared = publicArchive(
+  Array.from({ length: 300 }, (_, index) => ({
+    path: `src/file-${String(index).padStart(3, "0")}.ts`,
+    kind: "text" as const,
+    mode: "0644" as const,
+    bytes: bytes(`export const value${index} = ${index};\n`)
+  }))
+);
+assert.equal(
+  (await loadSharedProjectContent(shareToken, { fetch: async () => sharedResponse(largeShared, 2) })).files.length,
+  300
+);
 
 function sharedResponse(body: Uint8Array, version: number): Response {
   const headers = new Headers(publicHeaders(body, version, {}));
   headers.set("etag", `"shared-content-v${version}-${createHash("sha256").update(body).digest("base64url")}"`);
-  return new Response(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer, { headers });
+  return new Response(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer, {
+    headers
+  });
 }
 
-function publicResponse(
-  body: Uint8Array,
-  version: number,
-  options: { readonly etagChecksum?: string } = {}
-): Response {
+function publicResponse(body: Uint8Array, version: number, options: { readonly etagChecksum?: string } = {}): Response {
   return new Response(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength) as ArrayBuffer, {
-    headers: publicHeaders(body, version, options.etagChecksum === undefined
-      ? {}
-      : { etagChecksum: options.etagChecksum })
+    headers: publicHeaders(
+      body,
+      version,
+      options.etagChecksum === undefined ? {} : { etagChecksum: options.etagChecksum }
+    )
   });
 }
 
@@ -126,8 +140,7 @@ function publicHeaders(
   version: number,
   options: { readonly contentLength?: number; readonly etagChecksum?: string }
 ): HeadersInit {
-  const checksum = options.etagChecksum
-    ?? createHash("sha256").update(body).digest("base64url");
+  const checksum = options.etagChecksum ?? createHash("sha256").update(body).digest("base64url");
   return {
     "cache-control": "no-store",
     "content-length": String(options.contentLength ?? body.byteLength),
@@ -182,7 +195,10 @@ function entry(name: string, content: Uint8Array, mode: number, type: "0" | "x")
   header[156] = type.charCodeAt(0);
   header.set(bytes("ustar\0"), 257);
   header.set(bytes("00"), 263);
-  const checksum = header.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, "0");
+  const checksum = header
+    .reduce((sum, byte) => sum + byte, 0)
+    .toString(8)
+    .padStart(6, "0");
   header.set(bytes(checksum), 148);
   header[154] = 0;
   header[155] = 0x20;

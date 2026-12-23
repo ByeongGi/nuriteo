@@ -28,7 +28,10 @@ export const CASES: readonly Case[] = [
   { name: "readonly-dest-dir", script: "mv a.txt ro; echo status $?", stderr: "exact" },
   { name: "keeps-mtime", script: "mv old.txt x && stat -c '%Y %a' x" },
   { name: "dir-onto-existing-dir-name", script: "mkdir -p t/sub && mv dir/sub t; echo status $?", stderr: "exact" },
-  { name: "dir-replaces-empty-dir", script: "mkdir -p t/sub && mv t/sub dir/empty/ && mkdir t/sub && mv t/sub dir/empty; ls -R dir/empty" },
+  {
+    name: "dir-replaces-empty-dir",
+    script: "mkdir -p t/sub && mv t/sub dir/empty/ && mkdir t/sub && mv t/sub dir/empty; ls -R dir/empty"
+  },
   { name: "no-operands", script: "mv; echo status $?", stderr: "exact" },
   { name: "bad-option", script: "mv -z a b; echo status $?", stderr: "exact" }
 ];

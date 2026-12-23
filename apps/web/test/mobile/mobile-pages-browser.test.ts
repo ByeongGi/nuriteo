@@ -15,7 +15,9 @@ const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.
 const nextDirectory = process.env.NURITEO_NEXT_DIST_DIR ?? ".next";
 // A checkout nested in another repository (a git worktree) traces from the outer root, so the
 // standalone app sits deeper; find it rather than assume the usual place.
-const standaloneWeb = findStandaloneWeb(path.join(webRoot, nextDirectory, "standalone")) ?? path.join(webRoot, nextDirectory, "standalone/apps/web");
+const standaloneWeb =
+  findStandaloneWeb(path.join(webRoot, nextDirectory, "standalone")) ??
+  path.join(webRoot, nextDirectory, "standalone/apps/web");
 const serverEntry = path.join(standaloneWeb, "server.js");
 const userId = "0199ee6c-c777-7000-8000-00000000d001";
 const projectId = "0199ee6c-c777-7000-8000-00000000d201";
@@ -23,7 +25,10 @@ const csrf = `nrt_csrf_${"m".repeat(43)}`;
 const now = "2026-12-01T00:00:00.000Z";
 
 assert.ok(fs.existsSync(serverEntry), "Run the production build before this browser check.");
-fs.cpSync(path.join(webRoot, nextDirectory, "static"), path.join(standaloneWeb, ".next/static"), { force: true, recursive: true });
+fs.cpSync(path.join(webRoot, nextDirectory, "static"), path.join(standaloneWeb, ".next/static"), {
+  force: true,
+  recursive: true
+});
 
 const project = {
   archivedAt: null,
@@ -45,12 +50,38 @@ const core = http.createServer((request, response) => {
   const requestPath = request.url ?? "/";
   const pathname = new URL(requestPath, "http://core").pathname;
   response.setHeader("cache-control", "no-store");
-  if (!request.headers.cookie?.includes("nuriteo_dev_session=user")) return problem(response, 401, "AUTHENTICATION_REQUIRED");
-  if (pathname === "/api/v1/me") return json(response, { user: { id: userId, email: "mobile@example.test", display_name: "Mobile User", is_instance_admin: false }, session: { id: "0199ee6c-c777-7000-8000-00000000d011", last_seen_at: now, idle_expires_at: "2026-12-01T01:00:00.000Z", absolute_expires_at: "2026-12-02T00:00:00.000Z" } });
-  if (pathname === "/api/v1/mfa") return json(response, { localAccount: true, enrolled: false, pendingEnrollment: false, recoveryCodesRemaining: 0, policyMode: "off", gracePeriodDays: 7, required: false, deadlineAt: null, restricted: false, notificationState: "none" });
-  if (pathname.startsWith("/api/v1/notifications")) return json(response, { items: [], nextCursor: null, unreadCount: 0 });
+  if (!request.headers.cookie?.includes("nuriteo_dev_session=user"))
+    return problem(response, 401, "AUTHENTICATION_REQUIRED");
+  if (pathname === "/api/v1/me")
+    return json(response, {
+      user: { id: userId, email: "mobile@example.test", display_name: "Mobile User", is_instance_admin: false },
+      session: {
+        id: "0199ee6c-c777-7000-8000-00000000d011",
+        last_seen_at: now,
+        idle_expires_at: "2026-12-01T01:00:00.000Z",
+        absolute_expires_at: "2026-12-02T00:00:00.000Z"
+      }
+    });
+  if (pathname === "/api/v1/mfa")
+    return json(response, {
+      localAccount: true,
+      enrolled: false,
+      pendingEnrollment: false,
+      recoveryCodesRemaining: 0,
+      policyMode: "off",
+      gracePeriodDays: 7,
+      required: false,
+      deadlineAt: null,
+      restricted: false,
+      notificationState: "none"
+    });
+  if (pathname.startsWith("/api/v1/notifications"))
+    return json(response, { items: [], nextCursor: null, unreadCount: 0 });
   if (pathname === "/api/v1/maintenance") return json(response, { readOnly: false, phase: "idle" });
-  if (pathname === "/api/v1/me/workspaces") return json(response, { workspaces: [{ ownerType: "user", ownerId: userId, displayLabel: "Mobile Personal", storageScopeId: userId }] });
+  if (pathname === "/api/v1/me/workspaces")
+    return json(response, {
+      workspaces: [{ ownerType: "user", ownerId: userId, displayLabel: "Mobile Personal", storageScopeId: userId }]
+    });
   const collection = `/api/v1/workspaces/users/${userId}/projects`;
   if (pathname === collection) return json(response, { items: [project], nextCursor: null });
   if (pathname === `${collection}/${projectId}`) {
@@ -107,7 +138,10 @@ async function checkDevice(browser: Browser, device: BrowserContextOptions, labe
       const directory = process.env.NURITEO_SCREENSHOT_DIR;
       if (directory !== undefined) {
         fs.mkdirSync(directory, { recursive: true });
-        await page.screenshot({ fullPage: true, path: path.join(directory, `${label}-${entry.path}`.replaceAll(/[^a-z0-9]+/giu, "-") + ".png") });
+        await page.screenshot({
+          fullPage: true,
+          path: path.join(directory, `${label}-${entry.path}`.replaceAll(/[^a-z0-9]+/giu, "-") + ".png")
+        });
       }
     } finally {
       await context.close();
@@ -121,9 +155,13 @@ try {
   const safari = await webkit.launch({ headless: true });
   try {
     const failures = [
-      ...await checkDevice(chrome, devices["Pixel 7"]!, "Chromium Pixel 7"),
-      ...await checkDevice(chrome, { ...devices["Pixel 7"]!, viewport: { height: 667, width: 375 }, screen: { height: 667, width: 375 } }, "Chromium 375px"),
-      ...await checkDevice(safari, devices["iPhone 15"]!, "WebKit iPhone 15")
+      ...(await checkDevice(chrome, devices["Pixel 7"]!, "Chromium Pixel 7")),
+      ...(await checkDevice(
+        chrome,
+        { ...devices["Pixel 7"]!, viewport: { height: 667, width: 375 }, screen: { height: 667, width: 375 } },
+        "Chromium 375px"
+      )),
+      ...(await checkDevice(safari, devices["iPhone 15"]!, "WebKit iPhone 15"))
     ];
     assert.deepEqual(failures, [], failures.join("\n"));
     if (unknownRequests.size > 0) console.log(`stub Core answered 404 to: ${[...unknownRequests].sort().join(", ")}`);
@@ -137,16 +175,90 @@ try {
   core.close();
 }
 
-function json(response: http.ServerResponse, value: unknown, status = 200) { response.statusCode = status; response.setHeader("content-type", "application/json"); response.end(JSON.stringify(value)); }
-function problem(response: http.ServerResponse, status: number, code: string) { response.statusCode = status; response.setHeader("content-type", "application/problem+json"); response.end(JSON.stringify({ type: "about:blank", title: "Rejected", status, detail: "The request could not be completed.", instance: "/api/v1", code, request_id: "mobile-pages-request", errors: [] })); }
-async function listen(server: http.Server): Promise<void> { await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); }); }
-async function reservePort(): Promise<number> { const server = http.createServer(); await listen(server); const address = server.address(); assert.ok(address && typeof address !== "string"); await new Promise<void>((resolve) => server.close(() => resolve())); return address.port; }
-async function startWeb(port: number) { for (let attempt = 0; attempt < 5; attempt += 1) { const webPort = await reservePort(); const origin = `http://127.0.0.1:${webPort}`; const child = spawn(process.execPath, [serverEntry], { cwd: standaloneWeb, env: { ...process.env, HOSTNAME: "127.0.0.1", NURITEO_INTERNAL_API_URL: `http://127.0.0.1:${port}`, PORT: String(webPort) }, stdio: "ignore" }); try { await ready(origin, child); return { child, origin }; } catch { await stopChild(child); } } throw new Error("standalone Web did not bind after bounded retries"); }
-async function ready(origin: string, child: ReturnType<typeof spawn>) { const deadline = Date.now() + 15_000; while (Date.now() < deadline) { if (child.exitCode !== null) throw new Error("standalone exited"); try { const response = await fetch(`${origin}/sign-in`, { redirect: "manual" }); if (response.status < 500) return; } catch { /* starting */ } await new Promise((resolve) => setTimeout(resolve, 100)); } throw new Error("standalone readiness timed out"); }
-async function stopChild(child: ReturnType<typeof spawn>) { if (child.exitCode !== null) return; child.kill("SIGTERM"); const exited = new Promise<boolean>((resolve) => child.once("exit", () => resolve(true))); if (await Promise.race([exited, new Promise<false>((resolve) => setTimeout(() => resolve(false), 2_000))])) return; child.kill("SIGKILL"); await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 1_000))]); }
+function json(response: http.ServerResponse, value: unknown, status = 200) {
+  response.statusCode = status;
+  response.setHeader("content-type", "application/json");
+  response.end(JSON.stringify(value));
+}
+function problem(response: http.ServerResponse, status: number, code: string) {
+  response.statusCode = status;
+  response.setHeader("content-type", "application/problem+json");
+  response.end(
+    JSON.stringify({
+      type: "about:blank",
+      title: "Rejected",
+      status,
+      detail: "The request could not be completed.",
+      instance: "/api/v1",
+      code,
+      request_id: "mobile-pages-request",
+      errors: []
+    })
+  );
+}
+async function listen(server: http.Server): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+}
+async function reservePort(): Promise<number> {
+  const server = http.createServer();
+  await listen(server);
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return address.port;
+}
+async function startWeb(port: number) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const webPort = await reservePort();
+    const origin = `http://127.0.0.1:${webPort}`;
+    const child = spawn(process.execPath, [serverEntry], {
+      cwd: standaloneWeb,
+      env: {
+        ...process.env,
+        HOSTNAME: "127.0.0.1",
+        NURITEO_INTERNAL_API_URL: `http://127.0.0.1:${port}`,
+        PORT: String(webPort)
+      },
+      stdio: "ignore"
+    });
+    try {
+      await ready(origin, child);
+      return { child, origin };
+    } catch {
+      await stopChild(child);
+    }
+  }
+  throw new Error("standalone Web did not bind after bounded retries");
+}
+async function ready(origin: string, child: ReturnType<typeof spawn>) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) throw new Error("standalone exited");
+    try {
+      const response = await fetch(`${origin}/sign-in`, { redirect: "manual" });
+      if (response.status < 500) return;
+    } catch {
+      /* starting */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("standalone readiness timed out");
+}
+async function stopChild(child: ReturnType<typeof spawn>) {
+  if (child.exitCode !== null) return;
+  child.kill("SIGTERM");
+  const exited = new Promise<boolean>((resolve) => child.once("exit", () => resolve(true)));
+  if (await Promise.race([exited, new Promise<false>((resolve) => setTimeout(() => resolve(false), 2_000))])) return;
+  child.kill("SIGKILL");
+  await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 1_000))]);
+}
 function findStandaloneWeb(directory: string): string | undefined {
   if (!fs.existsSync(directory)) return undefined;
-  if (directory.endsWith(`${path.sep}apps${path.sep}web`) && fs.existsSync(path.join(directory, "server.js"))) return directory;
+  if (directory.endsWith(`${path.sep}apps${path.sep}web`) && fs.existsSync(path.join(directory, "server.js")))
+    return directory;
   for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name === "node_modules") continue;
     const found = findStandaloneWeb(path.join(directory, entry.name));

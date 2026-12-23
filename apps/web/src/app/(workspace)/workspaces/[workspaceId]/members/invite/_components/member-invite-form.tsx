@@ -30,9 +30,19 @@ export function MemberInviteForm({ organizationId }: Readonly<{ organizationId: 
             spellCheck={false}
             type="text"
           />
-          <SelectField defaultValue="member" description={w.roles.help} disabled={isPending} label={w.invite.roleLabel} name="role" options={memberRoleOptions(w)} required />
+          <SelectField
+            defaultValue="member"
+            description={w.roles.help}
+            disabled={isPending}
+            label={w.invite.roleLabel}
+            name="role"
+            options={memberRoleOptions(w)}
+            required
+          />
           {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
-          <Button className="justify-self-start" disabled={isPending} type="submit" variant="primary">{isPending ? w.invite.inviting : w.invite.submit}</Button>
+          <Button className="justify-self-start" disabled={isPending} type="submit" variant="primary">
+            {isPending ? w.invite.inviting : w.invite.submit}
+          </Button>
         </form>
       </Panel>
     </>

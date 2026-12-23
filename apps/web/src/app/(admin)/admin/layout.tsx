@@ -9,10 +9,7 @@ import { Suspense } from "react";
 import type { ReactNode } from "react";
 
 import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
-import {
-  isExplicitlySignedOut,
-  safeRequestReference
-} from "#src/lib/api/presentation-error.ts";
+import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 import { parseThemeMode, THEME_COOKIE_NAME } from "#src/lib/theme.ts";
 import { AdminAccessRequired } from "#src/app/(admin)/admin/_components/admin-access-required.tsx";
@@ -43,9 +40,7 @@ async function AdminSessionBoundary({ children }: Readonly<{ children: ReactNode
     const t = await getMessages();
     if (mfa.data.restricted) redirect("/mfa");
     if (!current.data.user.is_instance_admin) {
-      return (
-        <AdminAccessRequired description={t.admin.shell.adminOnly} />
-      );
+      return <AdminAccessRequired description={t.admin.shell.adminOnly} />;
     }
 
     const cookieStore = await cookies();

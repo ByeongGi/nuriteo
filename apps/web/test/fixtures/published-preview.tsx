@@ -31,19 +31,20 @@ class TrackingWorker extends NativeWorker {
 window.__nuriteoPublicPreviewProbe = { activeWorkers: 0, createdWorkers: 0 };
 Object.defineProperty(globalThis, "Worker", { configurable: true, value: TrackingWorker });
 
-const previewConfiguration = location.hostname === "app.localhost"
-  ? {
-      status: "enabled" as const,
-      applicationOrigin: location.origin,
-      baseDomain: "preview.localhost",
-      protocol: location.protocol as "http:" | "https:",
-      publicPort: location.port
-    }
-  : {
-      status: "disabled" as const,
-      code: "PREVIEW_CONFIGURATION_INVALID" as const,
-      message: "Preview origin configuration is invalid."
-    };
+const previewConfiguration =
+  location.hostname === "app.localhost"
+    ? {
+        status: "enabled" as const,
+        applicationOrigin: location.origin,
+        baseDomain: "preview.localhost",
+        protocol: location.protocol as "http:" | "https:",
+        publicPort: location.port
+      }
+    : {
+        status: "disabled" as const,
+        code: "PREVIEW_CONFIGURATION_INVALID" as const,
+        message: "Preview origin configuration is invalid."
+      };
 
 createRoot(document.getElementById("root")!).render(
   <PublishedExamplePreview

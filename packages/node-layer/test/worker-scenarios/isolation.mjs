@@ -1,7 +1,8 @@
 import { Worker } from "node:worker_threads";
 
 globalThis.__vkResidue = "main";
-const code = 'const { parentPort } = require("node:worker_threads"); parentPort.postMessage(typeof globalThis.__vkResidue); globalThis.__vkResidue = "worker";';
+const code =
+  'const { parentPort } = require("node:worker_threads"); parentPort.postMessage(typeof globalThis.__vkResidue); globalThis.__vkResidue = "worker";';
 const run = () =>
   new Promise((resolve, reject) => {
     const worker = new Worker(code, { eval: true });

@@ -34,7 +34,8 @@ function buffers(text: string): Uint8Array[] {
 
 function parts(text: string): [string, string, string] {
   const [name, iov, control, ...rest] = text.split("/");
-  if (name === undefined || iov === undefined || control === undefined || rest.length > 0) throw new Error(`bad msghdr op ${text}`);
+  if (name === undefined || iov === undefined || control === undefined || rest.length > 0)
+    throw new Error(`bad msghdr op ${text}`);
   return [name, iov, control];
 }
 
@@ -119,7 +120,10 @@ const prlimit = decodeRequest(golden("prlimit64: input then output"));
 assert.equal(prlimit.nr, 261);
 assert.equal(prlimit.tid, 2);
 assert.deepEqual(prlimit.args, [0n, 7n, 80n, 96n, 0n, 0n]);
-assert.deepEqual([...prlimit.input(80n, 16)], Array.from({ length: 16 }, (_value, index) => index + 1));
+assert.deepEqual(
+  [...prlimit.input(80n, 16)],
+  Array.from({ length: 16 }, (_value, index) => index + 1)
+);
 assert.equal(prlimit.output(96n, 16).byteLength, 16);
 assert.equal(prlimit.input(0n, 0).byteLength, 0, "zero-length region at NULL is allowed");
 
@@ -145,10 +149,20 @@ assertFrameErrno(
   "data region above maxDataLength"
 );
 assertFrameErrno(() => encodeRequest({ nr: 1, tid: 1, args: [0, 0, 0, 0, 0, 0, 0] }), ERRNO.EINVAL, "seven arguments");
-assertFrameErrno(() => encodeRequest({ nr: 1, tid: 1, args: [2 ** 53] }), ERRNO.EINVAL, "unsafe number must be a bigint");
+assertFrameErrno(
+  () => encodeRequest({ nr: 1, tid: 1, args: [2 ** 53] }),
+  ERRNO.EINVAL,
+  "unsafe number must be a bigint"
+);
 
 const shared = new Uint8Array(new SharedArrayBuffer(64), 8, 40).map((_byte, at) => at + 1);
-for (const [start, end] of [[0, 40], [3, 40], [5, 5], [7, 21], [16, 17]] as const) {
+for (const [start, end] of [
+  [0, 40],
+  [3, 40],
+  [5, 5],
+  [7, 21],
+  [16, 17]
+] as const) {
   const copy = sliceShared(shared, start, end);
   assert.deepEqual([...copy], [...shared.subarray(start, end)], `sliceShared(${start}, ${end}) copies the same bytes`);
   shared[start] = 0;

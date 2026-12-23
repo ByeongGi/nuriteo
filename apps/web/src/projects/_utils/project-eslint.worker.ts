@@ -22,9 +22,16 @@ let typescriptParser: Promise<object> | undefined;
 
 async function handle(request: EslintWorkerRequest): Promise<EslintWorkerReply> {
   try {
-    const parser = request.language === "typescript" ? await (typescriptParser ??= import("@typescript-eslint/parser")) : undefined;
+    const parser =
+      request.language === "typescript" ? await (typescriptParser ??= import("@typescript-eslint/parser")) : undefined;
     const { id, ...body } = request;
-    const result = lintWithDefaults({ globals: projectGlobals, linter, recommended: js.configs.recommended.rules, request: body, typescriptParser: parser });
+    const result = lintWithDefaults({
+      globals: projectGlobals,
+      linter,
+      recommended: js.configs.recommended.rules,
+      request: body,
+      typescriptParser: parser
+    });
     return { id, ignoredRules: result.ignoredRules, kind: "linted", messages: result.messages };
   } catch (error) {
     return { id: request.id, kind: "failed", message: error instanceof Error ? error.message : String(error) };

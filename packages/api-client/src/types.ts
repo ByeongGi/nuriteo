@@ -56,10 +56,7 @@ export interface ApiClient {
     path: `/${string}`,
     options?: ApiRequestOptions<TBody>
   ): Promise<ApiResponse<TResponse>>;
-  get<TResponse>(
-    path: `/${string}`,
-    options?: BodylessRequestOptions
-  ): Promise<ApiResponse<TResponse>>;
+  get<TResponse>(path: `/${string}`, options?: BodylessRequestOptions): Promise<ApiResponse<TResponse>>;
   post<TResponse, TBody = unknown>(
     path: `/${string}`,
     body?: TBody,
@@ -75,8 +72,5 @@ export interface ApiClient {
     body?: TBody,
     options?: Omit<ApiRequestOptions<TBody>, "body">
   ): Promise<ApiResponse<TResponse>>;
-  delete<TResponse>(
-    path: `/${string}`,
-    options?: BodylessRequestOptions
-  ): Promise<ApiResponse<TResponse>>;
+  delete<TResponse>(path: `/${string}`, options?: BodylessRequestOptions): Promise<ApiResponse<TResponse>>;
 }

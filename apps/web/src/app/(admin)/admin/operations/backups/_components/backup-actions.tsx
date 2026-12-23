@@ -29,20 +29,33 @@ export function BackupActions({ initial }: { readonly initial: AdminBackupConsol
       <Panel flush title={copy.title} description={copy.description}>
         <Rows>
           <Row title={copy.backupNow} description={copy.backupNowDescription}>
-            <Button type="button" variant="primary" disabled={mutation.isPending} onClick={() => void run("create")}>{copy.backupNow}</Button>
+            <Button type="button" variant="primary" disabled={mutation.isPending} onClick={() => void run("create")}>
+              {copy.backupNow}
+            </Button>
           </Row>
           <Row title={copy.drill} description={copy.drillDescription}>
-            <Button type="button" disabled={mutation.isPending} onClick={() => void run("drill")}>{copy.runDrill}</Button>
+            <Button type="button" disabled={mutation.isPending} onClick={() => void run("drill")}>
+              {copy.runDrill}
+            </Button>
           </Row>
         </Rows>
       </Panel>
       {state.pruneCandidates === 0 ? (
-        <Panel title={copy.prune}><p className="m-0 text-sm text-muted-foreground">{copy.nothingToPrune}</p></Panel>
+        <Panel title={copy.prune}>
+          <p className="m-0 text-sm text-muted-foreground">{copy.nothingToPrune}</p>
+        </Panel>
       ) : (
         <Panel flush title={copy.prune} tone="danger">
           <Rows>
             <Row title={formatMessage(copy.expiredTitle, { count: expired })} description={copy.pruneDescription}>
-              <Button type="button" variant="danger" disabled={mutation.isPending} onClick={() => setConfirmingPrune(true)}>{formatMessage(copy.deleteCount, { count: expired })}</Button>
+              <Button
+                type="button"
+                variant="danger"
+                disabled={mutation.isPending}
+                onClick={() => setConfirmingPrune(true)}
+              >
+                {formatMessage(copy.deleteCount, { count: expired })}
+              </Button>
             </Row>
           </Rows>
         </Panel>

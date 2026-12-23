@@ -8,7 +8,12 @@ export const PORT_REQUEST = "vk-module-port-request";
 /** Window client to service worker, with the port in `ports[0]`. */
 export const PORT_GRANT = "vk-module-port";
 
-export type LoadRequest = { readonly kind: "load"; readonly id: number; readonly pathname: string; readonly search: string };
+export type LoadRequest = {
+  readonly kind: "load";
+  readonly id: number;
+  readonly pathname: string;
+  readonly search: string;
+};
 export type LoadReply = {
   readonly kind: "loaded";
   readonly id: number;
@@ -33,9 +38,21 @@ export function parseLoadReply(value: unknown): LoadReply | null {
   const data = record(value);
   if (data === null || data["kind"] !== "loaded") return null;
   const { id, status, contentType, body } = data;
-  if (typeof id !== "number" || typeof status !== "number" || typeof contentType !== "string" || !(body instanceof Uint8Array)) return null;
+  if (
+    typeof id !== "number" ||
+    typeof status !== "number" ||
+    typeof contentType !== "string" ||
+    !(body instanceof Uint8Array)
+  )
+    return null;
   if (!(body.buffer instanceof ArrayBuffer)) return null;
-  return { kind: "loaded", id, status, contentType, body: new Uint8Array(body.buffer, body.byteOffset, body.byteLength) };
+  return {
+    kind: "loaded",
+    id,
+    status,
+    contentType,
+    body: new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
+  };
 }
 
 export function isMessageOfType(value: unknown, type: string): boolean {

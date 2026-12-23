@@ -9,7 +9,11 @@ import { CliRegistry, createPnpmRunner } from "../../../packages/node-runtime/sr
 
 const root = new URL("../../..", import.meta.url).pathname;
 const fixture = path.join(root, "tests/fixtures/package-managers/workspaces/pnpm");
-const installed = ["pnpm"].map((name) => JSON.parse(fs.readFileSync(path.join(root, `tests/fixtures/package-managers/cli/${name}/9.15.9/installed.json`), "utf8")));
+const installed = ["pnpm"].map((name) =>
+  JSON.parse(
+    fs.readFileSync(path.join(root, `tests/fixtures/package-managers/cli/${name}/9.15.9/installed.json`), "utf8")
+  )
+);
 const registry = new CliRegistry(installed);
 const pnpm = createPnpmRunner({
   registry,
@@ -48,7 +52,13 @@ try {
   assert.equal(exec.exitCode, 0, exec.stderr);
   assert.equal(exec.stdout.trim(), "fixture-bin:hello");
 
-  const interrupted = runNativePnpm(registry.resolve("pnpm"), workdir, ["install", "--frozen-lockfile"], { PNPM_FIXTURE_DELAY_PREINSTALL: "1" }, { timeout: 100 });
+  const interrupted = runNativePnpm(
+    registry.resolve("pnpm"),
+    workdir,
+    ["install", "--frozen-lockfile"],
+    { PNPM_FIXTURE_DELAY_PREINSTALL: "1" },
+    { timeout: 100 }
+  );
   assert.equal(interrupted.error?.code, "ETIMEDOUT");
   fs.rmSync(path.join(workdir, "node_modules"), { recursive: true, force: true });
   const recovered = pnpm.install(workdir, ["--frozen-lockfile", "--store-dir", storeDir, "--offline"]);
@@ -89,4 +99,3 @@ function runNativePnpm(entry, cwd, args, env = {}, options = {}) {
     args
   };
 }
-

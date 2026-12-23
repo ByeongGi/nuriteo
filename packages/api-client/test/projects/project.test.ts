@@ -101,7 +101,12 @@ async function testLifecycleContracts(): Promise<void> {
   );
 
   assertCalls(calls, [
-    ["POST", projectCollection(PERSONAL_OWNER), { slug: "example-project", name: "Example", templateId: "next-app" }, undefined],
+    [
+      "POST",
+      projectCollection(PERSONAL_OWNER),
+      { slug: "example-project", name: "Example", templateId: "next-app" },
+      undefined
+    ],
     ["GET", projectLocation(PERSONAL_OWNER), undefined, undefined],
     ["PATCH", projectLocation(PERSONAL_OWNER), { name: "Renamed" }, '"project-v1"'],
     ["POST", `${projectLocation(PERSONAL_OWNER)}/archive`, undefined, '"project-v2"'],
@@ -215,7 +220,11 @@ async function testListAndRuntimeValidation(): Promise<void> {
     roleMutationResponse({ changed: false, grant: directRole("read", 1), projectVersion: 1 }, 200, 1),
     jsonResponse({ items: [{ ...directRole("read", 1), organizationId: USER_ID }], nextCursor: null }),
     jsonResponse({ items: [{ ...directRole("read", 1), projectId: USER_ID }], nextCursor: null }),
-    roleMutationResponse({ changed: true, grant: { ...directRole("read", 1), userId: USER_ID }, projectVersion: 2 }, 201, 2)
+    roleMutationResponse(
+      { changed: true, grant: { ...directRole("read", 1), userId: USER_ID }, projectVersion: 2 },
+      201,
+      2
+    )
   ];
   for (const response of invalidResponses.slice(0, 4)) {
     await assert.rejects(
@@ -224,10 +233,10 @@ async function testListAndRuntimeValidation(): Promise<void> {
     );
   }
   await assert.rejects(
-    getProject(
-      responseClient(projectResponse({ ...project(1), id: OTHER_PROJECT_ID }, 200, '"project-v1"')),
-      { owner: PERSONAL_OWNER, projectId: PROJECT_ID }
-    ),
+    getProject(responseClient(projectResponse({ ...project(1), id: OTHER_PROJECT_ID }, 200, '"project-v1"')), {
+      owner: PERSONAL_OWNER,
+      projectId: PROJECT_ID
+    }),
     ApiInvalidResponseError
   );
   await assert.rejects(
@@ -244,32 +253,41 @@ async function testListAndRuntimeValidation(): Promise<void> {
     ApiInvalidResponseError
   );
   const archivedThenUpdated = await getProject(
-    responseClient(projectResponse({
-      ...project(3),
-      state: "archived",
-      archivedAt: "2026-10-04T01:00:00Z",
-      updatedAt: "2026-10-04T02:00:00Z"
-    }, 200, '"project-v3"')),
+    responseClient(
+      projectResponse(
+        {
+          ...project(3),
+          state: "archived",
+          archivedAt: "2026-10-04T01:00:00Z",
+          updatedAt: "2026-10-04T02:00:00Z"
+        },
+        200,
+        '"project-v3"'
+      )
+    ),
     { owner: PERSONAL_OWNER, projectId: PROJECT_ID }
   );
   assert.equal(archivedThenUpdated.data.updatedAt, "2026-10-04T02:00:00Z");
   await assert.rejects(
     getProject(
-      responseClient(projectResponse({
-        ...project(3),
-        state: "archived",
-        archivedAt: "2026-10-04T02:00:00Z",
-        updatedAt: "2026-10-04T01:00:00Z"
-      }, 200, '"project-v3"')),
+      responseClient(
+        projectResponse(
+          {
+            ...project(3),
+            state: "archived",
+            archivedAt: "2026-10-04T02:00:00Z",
+            updatedAt: "2026-10-04T01:00:00Z"
+          },
+          200,
+          '"project-v3"'
+        )
+      ),
       { owner: PERSONAL_OWNER, projectId: PROJECT_ID }
     ),
     ApiInvalidResponseError
   );
   for (const response of invalidResponses.slice(4, 6)) {
-    await assert.rejects(
-      listProjects(responseClient(response), { owner: PERSONAL_OWNER }),
-      ApiInvalidResponseError
-    );
+    await assert.rejects(listProjects(responseClient(response), { owner: PERSONAL_OWNER }), ApiInvalidResponseError);
   }
   await assert.rejects(
     revokeDirectProjectRole(
@@ -328,16 +346,61 @@ async function testRequestValidationFailsBeforeFetch(): Promise<void> {
     () => listProjects(client, { owner: PERSONAL_OWNER, cursor: "" }),
     () => listProjects(client, { owner: PERSONAL_OWNER, cursor: "opaque cursor" }),
     () => getProject(client, { owner: PERSONAL_OWNER, projectId: "not-a-uuid" }),
-    () => renameProject(client, { owner: PERSONAL_OWNER, projectId: PROJECT_ID, name: "Renamed", etag: 'W/"project-v1"' }, { csrfToken: CSRF }),
-    () => archiveProject(client, { owner: PERSONAL_OWNER, projectId: PROJECT_ID, etag: '"project-v01"' }, { csrfToken: CSRF }),
-    () => archiveProject(client, { owner: PERSONAL_OWNER, projectId: PROJECT_ID, etag: '"project-v0"' }, { csrfToken: CSRF }),
-    () => archiveProject(client, { owner: PERSONAL_OWNER, projectId: PROJECT_ID, etag: '"project-v9223372036854775807"' }, { csrfToken: CSRF }),
-    () => archiveProject(client, { owner: PERSONAL_OWNER, projectId: PROJECT_ID, etag: `"project-v${"9".repeat(500)}"` }, { csrfToken: CSRF }),
-    () => createProject(client, { owner: PERSONAL_OWNER, slug: "Bad-Slug", name: "Name", templateId: "vite-react" }, { csrfToken: CSRF }),
-    () => createProject(client, { owner: PERSONAL_OWNER, slug: "valid-slug", name: "Name", templateId: "unknown" as never }, { csrfToken: CSRF }),
-    () => deleteProject(client, { owner: PERSONAL_OWNER, projectId: PROJECT_ID, name: " Name", etag: '"project-v1"' }, { csrfToken: CSRF }),
+    () =>
+      renameProject(
+        client,
+        { owner: PERSONAL_OWNER, projectId: PROJECT_ID, name: "Renamed", etag: 'W/"project-v1"' },
+        { csrfToken: CSRF }
+      ),
+    () =>
+      archiveProject(
+        client,
+        { owner: PERSONAL_OWNER, projectId: PROJECT_ID, etag: '"project-v01"' },
+        { csrfToken: CSRF }
+      ),
+    () =>
+      archiveProject(
+        client,
+        { owner: PERSONAL_OWNER, projectId: PROJECT_ID, etag: '"project-v0"' },
+        { csrfToken: CSRF }
+      ),
+    () =>
+      archiveProject(
+        client,
+        { owner: PERSONAL_OWNER, projectId: PROJECT_ID, etag: '"project-v9223372036854775807"' },
+        { csrfToken: CSRF }
+      ),
+    () =>
+      archiveProject(
+        client,
+        { owner: PERSONAL_OWNER, projectId: PROJECT_ID, etag: `"project-v${"9".repeat(500)}"` },
+        { csrfToken: CSRF }
+      ),
+    () =>
+      createProject(
+        client,
+        { owner: PERSONAL_OWNER, slug: "Bad-Slug", name: "Name", templateId: "vite-react" },
+        { csrfToken: CSRF }
+      ),
+    () =>
+      createProject(
+        client,
+        { owner: PERSONAL_OWNER, slug: "valid-slug", name: "Name", templateId: "unknown" as never },
+        { csrfToken: CSRF }
+      ),
+    () =>
+      deleteProject(
+        client,
+        { owner: PERSONAL_OWNER, projectId: PROJECT_ID, name: " Name", etag: '"project-v1"' },
+        { csrfToken: CSRF }
+      ),
     () => listDirectProjectRoles(client, { owner: PERSONAL_OWNER, projectId: PROJECT_ID }),
-    () => grantDirectProjectRole(client, { owner: ORGANIZATION_OWNER, projectId: PROJECT_ID, userId: MEMBER_ID, role: "admin", etag: '"project-v1"' }, { csrfToken: "line\nbreak" })
+    () =>
+      grantDirectProjectRole(
+        client,
+        { owner: ORGANIZATION_OWNER, projectId: PROJECT_ID, userId: MEMBER_ID, role: "admin", etag: '"project-v1"' },
+        { csrfToken: "line\nbreak" }
+      )
   ];
   for (const operation of operations) {
     await assert.rejects(operation(), ApiConfigurationError);
@@ -370,25 +433,16 @@ async function testProblemAbortAndTimeoutPassthrough(): Promise<void> {
       { csrfToken: CSRF }
     ),
     (error) =>
-      error instanceof ApiError &&
-      error.code === "COMMIT_OUTCOME_UNKNOWN" &&
-      error.problem?.detail === problem.detail
+      error instanceof ApiError && error.code === "COMMIT_OUTCOME_UNKNOWN" && error.problem?.detail === problem.detail
   );
   assert.equal(attempts, 1);
 
   const abort = new AbortController();
   const pending = createApiClient({ fetch: pendingFetch });
-  const aborted = getProject(
-    pending,
-    { owner: PERSONAL_OWNER, projectId: PROJECT_ID },
-    { signal: abort.signal }
-  );
+  const aborted = getProject(pending, { owner: PERSONAL_OWNER, projectId: PROJECT_ID }, { signal: abort.signal });
   abort.abort("secret abort reason");
   await assert.rejects(aborted, ApiAbortError);
-  await assert.rejects(
-    listProjects(pending, { owner: PERSONAL_OWNER }, { timeoutMs: 1 }),
-    ApiTimeoutError
-  );
+  await assert.rejects(listProjects(pending, { owner: PERSONAL_OWNER }, { timeoutMs: 1 }), ApiTimeoutError);
 }
 
 interface RequestCall {
@@ -415,12 +469,7 @@ function jsonResponse(body: unknown, status = 200, headers?: HeadersInit): Respo
   return Response.json(body, { status, ...(headers === undefined ? {} : { headers }) });
 }
 
-function projectResponse(
-  body: unknown,
-  status: number,
-  etag: string,
-  location?: string
-): Response {
+function projectResponse(body: unknown, status: number, etag: string, location?: string): Response {
   return jsonResponse(body, status, {
     etag,
     ...(location === undefined ? {} : { location })
@@ -478,10 +527,7 @@ function assertCalls(
     const call = calls[index];
     assert.equal(call?.init?.method, method);
     assert.equal(call?.url, url);
-    assert.deepEqual(
-      call?.init?.body === undefined ? undefined : JSON.parse(String(call.init.body)),
-      body
-    );
+    assert.deepEqual(call?.init?.body === undefined ? undefined : JSON.parse(String(call.init.body)), body);
     const headers = new Headers(call?.init?.headers);
     assert.equal(headers.get("if-match") ?? undefined, etag);
     assert.equal(headers.has("origin"), false);

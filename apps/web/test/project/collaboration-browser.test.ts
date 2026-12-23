@@ -7,10 +7,7 @@ import { fileURLToPath } from "node:url";
 
 import { chromium } from "@playwright/test";
 
-import {
-  createSecretSafeOutputDiagnostics,
-  secretSafeFailureCategory
-} from "../secret-safe-output.ts";
+import { createSecretSafeOutputDiagnostics, secretSafeFailureCategory } from "../secret-safe-output.ts";
 import type { OutputStreamName } from "../secret-safe-output.ts";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -126,23 +123,38 @@ const core = http.createServer(async (request, response) => {
   }
   if (request.method === "GET" && requestPath.startsWith("/api/v1/admin/activation-invitations")) {
     if (session !== "admin") return sendProblem(response, 403, "FORBIDDEN");
-    return sendJson(response, { items: activated ? [{ ...activationRecord(), status: "accepted", accepted_at: now }] : [activationRecord()], nextCursor: null });
+    return sendJson(response, {
+      items: activated ? [{ ...activationRecord(), status: "accepted", accepted_at: now }] : [activationRecord()],
+      nextCursor: null
+    });
   }
   if (request.method === "POST" && requestPath === "/api/v1/admin/activation-invitations") {
     if (session !== "admin") return sendProblem(response, 403, "FORBIDDEN");
     const body = await jsonBody(request);
     if (body.email === "mail-queued@example.test") {
-      return sendJson(response, {
-        ...activationRecord(),
-        email: body.email,
-        id: "0199ee6c-c777-7000-8000-000000009302",
-        delivery: "email_queued",
-        activation_url: null
-      }, 201);
+      return sendJson(
+        response,
+        {
+          ...activationRecord(),
+          email: body.email,
+          id: "0199ee6c-c777-7000-8000-000000009302",
+          delivery: "email_queued",
+          activation_url: null
+        },
+        201
+      );
     }
     activationIssueCount += 1;
     await new Promise((resolve) => setTimeout(resolve, 75));
-    return sendJson(response, { ...activationRecord(), delivery: "copy_once", activation_url: `${publicOrigin}/activate?token=${activationToken}` }, 201);
+    return sendJson(
+      response,
+      {
+        ...activationRecord(),
+        delivery: "copy_once",
+        activation_url: `${publicOrigin}/activate?token=${activationToken}`
+      },
+      201
+    );
   }
   if (request.method === "POST" && requestPath === "/api/v1/organizations") {
     if (session !== "admin") return sendProblem(response, 403, "FORBIDDEN");
@@ -155,7 +167,10 @@ const core = http.createServer(async (request, response) => {
     response.setHeader("etag", '"org-v1"');
     return sendJson(response, organization());
   }
-  if (request.method === "GET" && requestPath.startsWith(`/api/v1/workspaces/organizations/${organizationId}/projects?`)) {
+  if (
+    request.method === "GET" &&
+    requestPath.startsWith(`/api/v1/workspaces/organizations/${organizationId}/projects?`)
+  ) {
     return sendJson(response, { items: [], nextCursor: null });
   }
   if (request.method === "GET" && requestPath === `/api/v1/organizations/${organizationId}/members`) {
@@ -180,11 +195,15 @@ const core = http.createServer(async (request, response) => {
     assert.ok(body.role === "member" || body.role === "owner");
     if (body.email === "mail-queued@example.test") {
       const invitation = newOrganizationInvitation(body.role);
-      return sendJson(response, {
-        ...invitation,
-        delivery: "email_queued",
-        acceptUrl: null
-      }, 201);
+      return sendJson(
+        response,
+        {
+          ...invitation,
+          delivery: "email_queued",
+          acceptUrl: null
+        },
+        201
+      );
     }
     assert.equal(body.email, "invitee@example.test");
     return issueOrganizationInvitation(response, body.role);
@@ -193,7 +212,9 @@ const core = http.createServer(async (request, response) => {
     observedIfMatch = request.headers["if-match"];
     return sendProblem(response, 412, "ORGANIZATION_VERSION_STALE");
   }
-  const memberMutation = requestPath.match(new RegExp(`^/api/v1/organizations/${organizationId}/members/([^/]+)$`, "u"));
+  const memberMutation = requestPath.match(
+    new RegExp(`^/api/v1/organizations/${organizationId}/members/([^/]+)$`, "u")
+  );
   if (memberMutation?.[1] && request.method === "PATCH") {
     const body = await jsonBody(request);
     const member = members.find((item) => item.userId === memberMutation[1]);
@@ -213,7 +234,9 @@ const core = http.createServer(async (request, response) => {
     response.end();
     return;
   }
-  const reissue = requestPath.match(new RegExp(`^/api/v1/organizations/${organizationId}/invitations/([^/]+)/reissue$`, "u"));
+  const reissue = requestPath.match(
+    new RegExp(`^/api/v1/organizations/${organizationId}/invitations/([^/]+)/reissue$`, "u")
+  );
   if (request.method === "POST" && reissue?.[1]) {
     const existing = organizationInvitations.find((item) => item.id === reissue[1]);
     assert.ok(existing);
@@ -325,9 +348,14 @@ try {
     await inviteePage.getByRole("button", { name: "계정 활성화" }).click();
     await Promise.race([
       inviteePage.waitForURL("**/sign-in?activated=1"),
-      inviteePage.locator(".form-error").waitFor().then(async () => {
-        throw new Error(`activation failed safely: ${await inviteePage.locator(".form-error").textContent()}; ${inviteeApiResponses.join(", ")}`);
-      })
+      inviteePage
+        .locator(".form-error")
+        .waitFor()
+        .then(async () => {
+          throw new Error(
+            `activation failed safely: ${await inviteePage.locator(".form-error").textContent()}; ${inviteeApiResponses.join(", ")}`
+          );
+        })
     ]);
     assert.equal(inviteePage.url().includes("token="), false);
     journeyStage = "authenticate-invitee";
@@ -348,7 +376,9 @@ try {
     await adminPage.getByLabel("워크스페이스 주소").fill("alpha");
     journeyStage = "create-organization-submit";
     const [organizationResponse] = await Promise.all([
-      adminPage.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/v1/organizations")),
+      adminPage.waitForResponse(
+        (response) => response.request().method() === "POST" && response.url().endsWith("/api/v1/organizations")
+      ),
       adminPage.getByRole("button", { name: "워크스페이스 만들기" }).click()
     ]);
     if (organizationResponse.status() !== 201) journeyStage = "create-organization-response-status";
@@ -375,26 +405,33 @@ try {
       await adminPage.goto(`${workspaceUrl}/members/invitations`, { waitUntil: "networkidle" });
     };
     const showAllInvitations = () => adminPage.getByRole("button", { name: /^전체/u }).click();
-    const pendingInvitation = adminPage.getByRole("list", { name: "워크스페이스 초대" }).locator("li").filter({ hasText: "수락 대기" });
+    const pendingInvitation = adminPage
+      .getByRole("list", { name: "워크스페이스 초대" })
+      .locator("li")
+      .filter({ hasText: "수락 대기" });
     await openInviteForm();
     const inviteeEmail = adminPage.getByLabel("초대할 이메일");
     assert.equal(await inviteeEmail.getAttribute("type"), "text");
     assert.equal(await inviteeEmail.getAttribute("inputmode"), "email");
     assert.equal(await inviteeEmail.evaluate((input: HTMLInputElement) => input.maxLength), -1);
-    const inviteeEmailHelp = await inviteeEmail.evaluate((input) =>
-      document.getElementById(input.getAttribute("aria-describedby") ?? "")?.textContent);
+    const inviteeEmailHelp = await inviteeEmail.evaluate(
+      (input) => document.getElementById(input.getAttribute("aria-describedby") ?? "")?.textContent
+    );
     assert.match(inviteeEmailHelp ?? "", /누리터 로그인에 쓰는 이메일/u);
     assert.equal(await adminPage.getByLabel("Invitee user ID").count(), 0);
 
-    const legacyStatus = await adminPage.evaluate(async ({ csrfToken: csrf, inviteeId: userId, organizationId: id }) => {
-      const response = await fetch(`/api/v1/organizations/${id}/invitations`, {
-        body: JSON.stringify({ email: "invitee@example.test", inviteeUserId: userId, role: "member" }),
-        credentials: "same-origin",
-        headers: { "content-type": "application/json", "x-csrf-token": csrf },
-        method: "POST"
-      });
-      return response.status;
-    }, { csrfToken, inviteeId, organizationId });
+    const legacyStatus = await adminPage.evaluate(
+      async ({ csrfToken: csrf, inviteeId: userId, organizationId: id }) => {
+        const response = await fetch(`/api/v1/organizations/${id}/invitations`, {
+          body: JSON.stringify({ email: "invitee@example.test", inviteeUserId: userId, role: "member" }),
+          credentials: "same-origin",
+          headers: { "content-type": "application/json", "x-csrf-token": csrf },
+          method: "POST"
+        });
+        return response.status;
+      },
+      { csrfToken, inviteeId, organizationId }
+    );
     assert.equal(legacyStatus, 400);
     assert.equal(organizationIssueCount, 0);
 
@@ -412,9 +449,7 @@ try {
     for (const invalidKind of ["too-long", "control"] as const) {
       const requestsBefore = invitationBffRequestCount;
       await adminPage.locator('input[name="email"]').evaluate((input: HTMLInputElement, kind) => {
-        input.value = kind === "too-long"
-          ? "x".repeat(321)
-          : `x${String.fromCharCode(1)}@example.test`;
+        input.value = kind === "too-long" ? "x".repeat(321) : `x${String.fromCharCode(1)}@example.test`;
         input.form?.requestSubmit();
       }, invalidKind);
       await adminPage.getByRole("alert").filter({ hasText: "요청을 완료하지 못했습니다" }).waitFor();
@@ -430,7 +465,10 @@ try {
       await adminPage.getByLabel("초대할 이메일").fill(unicodeEmail);
       await adminPage.getByRole("button", { name: "초대하기" }).click();
       await waitForCondition(() => observedUnavailableEmails.includes(unicodeEmail));
-      await adminPage.getByRole("alert").filter({ hasText: "사용할 수 없는 계정이거나 이미 초대 또는 참여한 계정" }).waitFor();
+      await adminPage
+        .getByRole("alert")
+        .filter({ hasText: "사용할 수 없는 계정이거나 이미 초대 또는 참여한 계정" })
+        .waitFor();
       assert.equal(invitationBffRequestCount, requestsBefore + 1);
       assert.equal(organizationIssueCount, 0);
       await adminPage.reload({ waitUntil: "networkidle" });
@@ -438,7 +476,9 @@ try {
 
     await adminPage.getByLabel("초대할 이메일").fill("unavailable@example.test");
     await adminPage.getByRole("button", { name: "초대하기" }).click();
-    const unavailableError = adminPage.getByRole("alert").filter({ hasText: "사용할 수 없는 계정이거나 이미 초대 또는 참여한 계정" });
+    const unavailableError = adminPage
+      .getByRole("alert")
+      .filter({ hasText: "사용할 수 없는 계정이거나 이미 초대 또는 참여한 계정" });
     await unavailableError.waitFor();
     assert.equal((await unavailableError.textContent())?.includes("unavailable@example.test"), false);
     assert.equal(organizationIssueCount, 0);
@@ -473,8 +513,10 @@ try {
     journeyStage = "validate-revoked-invitation";
     await inviteePage.goto(revokedUrl, { waitUntil: "networkidle" });
     const revokedAccept = inviteePage.getByRole("button", { name: "초대 수락" });
-    if (await revokedAccept.count() !== 1) {
-      throw new Error(`revoked invitation page did not render: ${inviteePage.url()} ${await inviteePage.locator("body").innerText()}`);
+    if ((await revokedAccept.count()) !== 1) {
+      throw new Error(
+        `revoked invitation page did not render: ${inviteePage.url()} ${await inviteePage.locator("body").innerText()}`
+      );
     }
     await revokedAccept.click();
     const terminalError = inviteePage.getByRole("alert").filter({ hasText: "더 이상 사용할 수 없습니다" });
@@ -549,7 +591,9 @@ try {
     const shared = inviteePage.getByRole("listitem").filter({ hasText: "Alpha Organization" });
     await shared.getByText("조직 워크스페이스", { exact: false }).waitFor();
     assert.equal(await shared.getByRole("link").getAttribute("href"), `/workspaces/${sharedScopeId}`);
-    await inviteePage.goto(`${publicOrigin}/organizations?organization=${organizationId}`, { waitUntil: "networkidle" });
+    await inviteePage.goto(`${publicOrigin}/organizations?organization=${organizationId}`, {
+      waitUntil: "networkidle"
+    });
     assert.equal(inviteePage.url(), `${workspaceUrl}/members`);
     await inviteePage.getByText("초대와 역할 변경은 소유자가 할 수 있습니다", { exact: false }).waitFor();
     assert.equal(await inviteePage.getByRole("link", { name: "멤버 초대" }).count(), 0);
@@ -566,7 +610,7 @@ try {
     await adminPage.getByRole("status").filter({ hasText: "역할을 저장했습니다" }).waitFor();
     assert.equal(memberRoleChangeCount, 1);
     await adminPage.reload({ waitUntil: "networkidle" });
-    assert.match(await role.textContent() ?? "", /소유자/u);
+    assert.match((await role.textContent()) ?? "", /소유자/u);
     await adminPage.getByRole("button", { name: "멤버 제외" }).click();
     assert.equal(memberDeleteCount, 0, "removal must wait for the confirmation");
     await adminPage.getByRole("alertdialog").getByRole("button", { name: "멤버 제외" }).click();
@@ -649,16 +693,49 @@ interface OrganizationInvitation {
 }
 
 function activationRecord() {
-  return { id: activationId, email: "invitee@example.test", status: "pending", created_at: now, expires_at: later, accepted_at: null, revoked_at: null, superseded_at: null, replacement_id: null };
+  return {
+    id: activationId,
+    email: "invitee@example.test",
+    status: "pending",
+    created_at: now,
+    expires_at: later,
+    accepted_at: null,
+    revoked_at: null,
+    superseded_at: null,
+    replacement_id: null
+  };
 }
 
 function organization() {
-  return { id: organizationId, slug: "alpha", displayName: "Alpha Organization", status: "active", createdAt: now, updatedAt: now, archivedAt: null, version: 1 };
+  return {
+    id: organizationId,
+    slug: "alpha",
+    displayName: "Alpha Organization",
+    status: "active",
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: null,
+    version: 1
+  };
 }
 
 function newOrganizationInvitation(role: "owner" | "member" = "member"): OrganizationInvitation {
   invitationSequence += 1;
-  return { id: `0199ee6c-c777-7000-8000-${String(9400 + invitationSequence).padStart(12, "0")}`, organizationId, inviteeUserId: inviteeId, proposedRole: role, status: "pending", createdAt: now, expiresAt: later, acceptedAt: null, declinedAt: null, expiredAt: null, revokedAt: null, supersededAt: null, replacementId: null };
+  return {
+    id: `0199ee6c-c777-7000-8000-${String(9400 + invitationSequence).padStart(12, "0")}`,
+    organizationId,
+    inviteeUserId: inviteeId,
+    proposedRole: role,
+    status: "pending",
+    createdAt: now,
+    expiresAt: later,
+    acceptedAt: null,
+    declinedAt: null,
+    expiredAt: null,
+    revokedAt: null,
+    supersededAt: null,
+    replacementId: null
+  };
 }
 
 function invitationToken(invitation: OrganizationInvitation): string {
@@ -668,7 +745,11 @@ function invitationToken(invitation: OrganizationInvitation): string {
 function issuedOrganizationInvitation(invitation: OrganizationInvitation) {
   const token = invitationToken(invitation);
   addForbiddenServerValue(token);
-  return { ...invitation, delivery: "copy_once", acceptUrl: `${publicOrigin}/organization-invitations/accept?token=${token}` };
+  return {
+    ...invitation,
+    delivery: "copy_once",
+    acceptUrl: `${publicOrigin}/organization-invitations/accept?token=${token}`
+  };
 }
 
 function issueOrganizationInvitation(response: http.ServerResponse, role: "owner" | "member") {
@@ -686,12 +767,36 @@ function sessionFrom(cookie: string | undefined): Session | undefined {
 
 function currentUser(session: Session) {
   const admin = session === "admin";
-  return { user: { id: admin ? adminId : inviteeId, email: admin ? "admin@example.test" : "invitee@example.test", display_name: admin ? "Instance Administrator" : "Invited Teammate", is_instance_admin: admin }, session: { id: admin ? "0199ee6c-c777-7000-8000-000000009002" : "0199ee6c-c777-7000-8000-000000009102", last_seen_at: now, idle_expires_at: "2026-10-04T01:00:00.000Z", absolute_expires_at: "2026-10-05T00:00:00.000Z" } };
+  return {
+    user: {
+      id: admin ? adminId : inviteeId,
+      email: admin ? "admin@example.test" : "invitee@example.test",
+      display_name: admin ? "Instance Administrator" : "Invited Teammate",
+      is_instance_admin: admin
+    },
+    session: {
+      id: admin ? "0199ee6c-c777-7000-8000-000000009002" : "0199ee6c-c777-7000-8000-000000009102",
+      last_seen_at: now,
+      idle_expires_at: "2026-10-04T01:00:00.000Z",
+      absolute_expires_at: "2026-10-05T00:00:00.000Z"
+    }
+  };
 }
 
 function workspaces(session: Session) {
-  const personal = { ownerType: "user", ownerId: session === "admin" ? adminId : inviteeId, displayLabel: session === "admin" ? "Admin Personal" : "Invitee Personal", storageScopeId: session === "admin" ? "0199ee6c-c777-7000-8000-000000009003" : "0199ee6c-c777-7000-8000-000000009103" };
-  const shared = { ownerType: "organization", ownerId: organizationId, displayLabel: "Alpha Organization", storageScopeId: sharedScopeId };
+  const personal = {
+    ownerType: "user",
+    ownerId: session === "admin" ? adminId : inviteeId,
+    displayLabel: session === "admin" ? "Admin Personal" : "Invitee Personal",
+    storageScopeId:
+      session === "admin" ? "0199ee6c-c777-7000-8000-000000009003" : "0199ee6c-c777-7000-8000-000000009103"
+  };
+  const shared = {
+    ownerType: "organization",
+    ownerId: organizationId,
+    displayLabel: "Alpha Organization",
+    storageScopeId: sharedScopeId
+  };
   if (!organizationCreated) return [personal];
   if (session === "admin" || members.some((member) => member.userId === inviteeId)) return [personal, shared];
   return [personal];
@@ -725,7 +830,18 @@ function sendJson(response: http.ServerResponse, value: unknown, status = 200) {
 function sendProblem(response: http.ServerResponse, status: number, code: string) {
   response.statusCode = status;
   response.setHeader("content-type", "application/problem+json");
-  response.end(JSON.stringify({ type: "about:blank", title: "Request rejected", status, detail: "The request could not be completed.", instance: "/api/v1", code, request_id: "collaboration-browser-request", errors: [] }));
+  response.end(
+    JSON.stringify({
+      type: "about:blank",
+      title: "Request rejected",
+      status,
+      detail: "The request could not be completed.",
+      instance: "/api/v1",
+      code,
+      request_id: "collaboration-browser-request",
+      errors: []
+    })
+  );
 }
 
 async function jsonBody(request: http.IncomingMessage): Promise<Record<string, unknown>> {
@@ -735,7 +851,10 @@ async function jsonBody(request: http.IncomingMessage): Promise<Record<string, u
 }
 
 async function listen(server: http.Server): Promise<void> {
-  await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
 }
 
 async function reservePort(): Promise<number> {
@@ -743,7 +862,7 @@ async function reservePort(): Promise<number> {
   await listen(reservation);
   const address = reservation.address();
   assert.ok(address && typeof address !== "string");
-  await new Promise<void>((resolve, reject) => reservation.close((error) => error ? reject(error) : resolve()));
+  await new Promise<void>((resolve, reject) => reservation.close((error) => (error ? reject(error) : resolve())));
   return address.port;
 }
 
@@ -762,7 +881,10 @@ async function startStandaloneWeb(corePort: number) {
       },
       stdio: ["ignore", "pipe", "pipe"]
     });
-    for (const [name, stream] of [["stdout", child.stdout], ["stderr", child.stderr]] as const) {
+    for (const [name, stream] of [
+      ["stdout", child.stdout],
+      ["stderr", child.stderr]
+    ] as const) {
       stream.on("data", (chunk: Buffer) => {
         serverOutput.record(name satisfies OutputStreamName, chunk);
       });
@@ -789,7 +911,9 @@ async function waitUntilReady(origin: string, child: ReturnType<typeof spawn>): 
     try {
       const response = await fetch(`${origin}/sign-in`, { redirect: "manual" });
       if (response.status < 500) return;
-    } catch { /* standalone is starting */ }
+    } catch {
+      /* standalone is starting */
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error("standalone server did not become ready");

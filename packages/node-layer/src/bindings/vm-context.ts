@@ -9,19 +9,73 @@ import { DYNAMIC_IMPORT_HOOK } from "../esm.ts";
 
 /** The global names a fresh V8 context has: ECMA-262 and ECMA-402, plus WebAssembly. */
 const INTRINSICS = new Set([
-  "globalThis", "Infinity", "NaN", "undefined", "eval", "isFinite", "isNaN", "parseFloat", "parseInt",
-  "decodeURI", "decodeURIComponent", "encodeURI", "encodeURIComponent", "escape", "unescape",
-  "AggregateError", "Array", "ArrayBuffer", "Atomics", "BigInt", "BigInt64Array", "BigUint64Array", "Boolean",
-  "DataView", "Date", "Error", "EvalError", "FinalizationRegistry", "Float16Array", "Float32Array", "Float64Array",
-  "Function", "Int8Array", "Int16Array", "Int32Array", "Iterator", "JSON", "Map", "Math", "Number", "Object",
-  "Promise", "Proxy", "RangeError", "ReferenceError", "Reflect", "RegExp", "Set", "SharedArrayBuffer", "String",
-  "Symbol", "SyntaxError", "TypeError", "Uint8Array", "Uint8ClampedArray", "Uint16Array", "Uint32Array",
-  "URIError", "WeakMap", "WeakRef", "WeakSet", "Intl", "WebAssembly"
+  "globalThis",
+  "Infinity",
+  "NaN",
+  "undefined",
+  "eval",
+  "isFinite",
+  "isNaN",
+  "parseFloat",
+  "parseInt",
+  "decodeURI",
+  "decodeURIComponent",
+  "encodeURI",
+  "encodeURIComponent",
+  "escape",
+  "unescape",
+  "AggregateError",
+  "Array",
+  "ArrayBuffer",
+  "Atomics",
+  "BigInt",
+  "BigInt64Array",
+  "BigUint64Array",
+  "Boolean",
+  "DataView",
+  "Date",
+  "Error",
+  "EvalError",
+  "FinalizationRegistry",
+  "Float16Array",
+  "Float32Array",
+  "Float64Array",
+  "Function",
+  "Int8Array",
+  "Int16Array",
+  "Int32Array",
+  "Iterator",
+  "JSON",
+  "Map",
+  "Math",
+  "Number",
+  "Object",
+  "Promise",
+  "Proxy",
+  "RangeError",
+  "ReferenceError",
+  "Reflect",
+  "RegExp",
+  "Set",
+  "SharedArrayBuffer",
+  "String",
+  "Symbol",
+  "SyntaxError",
+  "TypeError",
+  "Uint8Array",
+  "Uint8ClampedArray",
+  "Uint16Array",
+  "Uint32Array",
+  "URIError",
+  "WeakMap",
+  "WeakRef",
+  "WeakSet",
+  "Intl",
+  "WebAssembly"
 ]);
 
 /** Names the runner below binds for itself; a script cannot see them through the context. */
 const RUNNER = "__vk_vm_";
-
 
 /**
  * Runs `code` with the context in front of the scope. Top-level `var` and function declarations of
@@ -35,14 +89,31 @@ const runner = Function(
   `with (${RUNNER}scope) { var ${RUNNER}result = eval(${RUNNER}code); return [${RUNNER}result, eval(${RUNNER}names)]; }`
 ) as (this: object, scope: object, code: string, names: string) => [unknown, unknown[]];
 
-type Parse = (source: string) => { body: readonly { type: string; kind?: string; id?: { name: string } | null; declarations?: readonly { id: unknown }[] }[] } | undefined;
+type Parse = (source: string) =>
+  | {
+      body: readonly {
+        type: string;
+        kind?: string;
+        id?: { name: string } | null;
+        declarations?: readonly { id: unknown }[];
+      }[];
+    }
+  | undefined;
 
 function patternNames(pattern: unknown, into: string[]): void {
   if (typeof pattern !== "object" || pattern === null) return;
-  const node = pattern as { type: string; name?: string; elements?: unknown[]; properties?: { value?: unknown; argument?: unknown }[]; left?: unknown; argument?: unknown };
+  const node = pattern as {
+    type: string;
+    name?: string;
+    elements?: unknown[];
+    properties?: { value?: unknown; argument?: unknown }[];
+    left?: unknown;
+    argument?: unknown;
+  };
   if (node.type === "Identifier" && node.name !== undefined) into.push(node.name);
   else if (node.type === "ArrayPattern") for (const element of node.elements ?? []) patternNames(element, into);
-  else if (node.type === "ObjectPattern") for (const property of node.properties ?? []) patternNames(property.value ?? property.argument, into);
+  else if (node.type === "ObjectPattern")
+    for (const property of node.properties ?? []) patternNames(property.value ?? property.argument, into);
   else if (node.type === "AssignmentPattern") patternNames(node.left, into);
   else if (node.type === "RestElement") patternNames(node.argument, into);
 }
@@ -53,7 +124,8 @@ function declaredNames(code: string, parse: Parse): string[] {
   const names: string[] = [];
   for (const statement of program?.body ?? []) {
     if (statement.type === "FunctionDeclaration" && statement.id) names.push(statement.id.name);
-    if (statement.type === "VariableDeclaration" && statement.kind === "var") for (const declarator of statement.declarations ?? []) patternNames(declarator.id, names);
+    if (statement.type === "VariableDeclaration" && statement.kind === "var")
+      for (const declarator of statement.declarations ?? []) patternNames(declarator.id, names);
   }
   return names;
 }
@@ -81,7 +153,8 @@ export class VmContexts {
     Object.defineProperty(context, this.#marker, { value: { name }, enumerable: false, configurable: true });
     const entry: { proxy: object; hidden: ReadonlySet<string> } = { proxy: {}, hidden: new Set() };
     entry.proxy = new Proxy(context, {
-      has: (_target, key) => typeof key === "string" && !key.startsWith(RUNNER) && !this.#hooks.has(key) && !entry.hidden.has(key),
+      has: (_target, key) =>
+        typeof key === "string" && !key.startsWith(RUNNER) && !this.#hooks.has(key) && !entry.hidden.has(key),
       get: (target, key, receiver) => {
         if (typeof key !== "string" || Reflect.has(target, key)) return Reflect.get(target, key, receiver);
         if (key === "globalThis") return entry.proxy;

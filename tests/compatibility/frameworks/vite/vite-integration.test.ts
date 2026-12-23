@@ -50,11 +50,16 @@ async function runViteFixture(fixture, manager) {
   let completed = false;
   try {
     copyFixture(fixture.path, workdir);
-    const installArgs = manager === "npm"
-      ? ["install", "--cache", path.join(workdir, ".npm-cache")]
-      : ["install", "--frozen-lockfile=false", "--store-dir", path.join(workdir, ".pnpm-store")];
+    const installArgs =
+      manager === "npm"
+        ? ["install", "--cache", path.join(workdir, ".npm-cache")]
+        : ["install", "--frozen-lockfile=false", "--store-dir", path.join(workdir, ".pnpm-store")];
     const install = runInstallWithRecovery(manager, workdir, installArgs);
-    assert.equal(install.status, 0, `${manager} install failed in ${workdir}\nstdout:\n${install.stdout}\nstderr:\n${install.stderr}`);
+    assert.equal(
+      install.status,
+      0,
+      `${manager} install failed in ${workdir}\nstdout:\n${install.stdout}\nstderr:\n${install.stderr}`
+    );
 
     const dev = spawnPackageManager(manager, workdir, ["run", "dev", "--", "--port", "0", "--strictPort"]);
     const devUrl = await waitForViteUrl(dev);
@@ -63,7 +68,7 @@ async function runViteFixture(fixture, manager) {
       const page = await devBrowser.newPage();
       await page.goto(devUrl, { waitUntil: "networkidle" });
       await page.waitForFunction(() => document.querySelector("#app")?.textContent === "alpha:1");
-      fs.writeFileSync(path.join(workdir, fixture.messageFile), "export const label = \"beta\";\n");
+      fs.writeFileSync(path.join(workdir, fixture.messageFile), 'export const label = "beta";\n');
       await page.waitForFunction(() => document.querySelector("#app")?.textContent === "beta:1");
       const state = await page.evaluate(() => globalThis.__fixtureState?.count);
       assert.equal(state, 1);
@@ -100,9 +105,10 @@ async function runViteFixture(fixture, manager) {
 }
 
 function runPackageManager(manager, cwd, args) {
-  const entry = manager === "npm"
-    ? path.join(root, "tests/fixtures/package-managers/cli/npm/10.9.2/package/bin/npm-cli.js")
-    : path.join(root, "tests/fixtures/package-managers/cli/pnpm/9.15.9/package/bin/pnpm.cjs");
+  const entry =
+    manager === "npm"
+      ? path.join(root, "tests/fixtures/package-managers/cli/npm/10.9.2/package/bin/npm-cli.js")
+      : path.join(root, "tests/fixtures/package-managers/cli/pnpm/9.15.9/package/bin/pnpm.cjs");
   return spawnSync(process.execPath, [entry, ...args], {
     cwd,
     env: {
@@ -120,9 +126,10 @@ function runPackageManager(manager, cwd, args) {
 }
 
 function spawnPackageManager(manager, cwd, args) {
-  const entry = manager === "npm"
-    ? path.join(root, "tests/fixtures/package-managers/cli/npm/10.9.2/package/bin/npm-cli.js")
-    : path.join(root, "tests/fixtures/package-managers/cli/pnpm/9.15.9/package/bin/pnpm.cjs");
+  const entry =
+    manager === "npm"
+      ? path.join(root, "tests/fixtures/package-managers/cli/npm/10.9.2/package/bin/npm-cli.js")
+      : path.join(root, "tests/fixtures/package-managers/cli/pnpm/9.15.9/package/bin/pnpm.cjs");
   return spawn(process.execPath, [entry, ...args], {
     cwd,
     env: {
@@ -191,10 +198,7 @@ async function waitForViteUrl(child) {
 
 async function onceExit(child) {
   if (child.exitCode !== null || child.signalCode !== null) return;
-  await Promise.race([
-    once(child, "exit"),
-    new Promise((resolve) => setTimeout(resolve, 1000))
-  ]);
+  await Promise.race([once(child, "exit"), new Promise((resolve) => setTimeout(resolve, 1000))]);
 }
 
 async function serveDirectory(dir) {
@@ -225,11 +229,13 @@ async function serveDirectory(dir) {
 }
 
 function mime(extension) {
-  return {
-    ".html": "text/html; charset=utf-8",
-    ".js": "text/javascript; charset=utf-8",
-    ".css": "text/css; charset=utf-8"
-  }[extension] || "application/octet-stream";
+  return (
+    {
+      ".html": "text/html; charset=utf-8",
+      ".js": "text/javascript; charset=utf-8",
+      ".css": "text/css; charset=utf-8"
+    }[extension] || "application/octet-stream"
+  );
 }
 
 function copyFixture(source, target) {

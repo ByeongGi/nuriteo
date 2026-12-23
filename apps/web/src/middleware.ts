@@ -10,7 +10,13 @@ import { KERNEL_RUNTIME_ROOT, kernelRuntimeHeaders } from "#src/runtime/kernel/k
 import { KERNEL_PREVIEW_ROOT, kernelPreviewResponse } from "#src/runtime/kernel/kernel-preview-origin.ts";
 import { isPackageCacheHost, packageCacheHeaders } from "#src/runtime/kernel/package-cache-origin.ts";
 import { virtualKernelSetup } from "#src/runtime/kernel/runtime-config.ts";
-import { parseRuntimeHost, RUNTIME_FRAME_PATH, RUNTIME_ISOLATION_HEADERS, runtimeFrameHeaders, verifyRuntimeHostLabel } from "#src/runtime/kernel/runtime-origin.ts";
+import {
+  parseRuntimeHost,
+  RUNTIME_FRAME_PATH,
+  RUNTIME_ISOLATION_HEADERS,
+  runtimeFrameHeaders,
+  verifyRuntimeHostLabel
+} from "#src/runtime/kernel/runtime-origin.ts";
 import { parsePreviewHost } from "#src/runtime/preview-origin-contract.ts";
 
 const PREVIEW_ASSET_PREFIX = "/runtime-preview/";
@@ -33,19 +39,20 @@ export async function middleware(request: NextRequest): Promise<Response> {
   const binding = parsePreviewHost(hostname, configuration.baseDomain);
   if (!binding) {
     if (mightBePreview) return previewErrorResponse(null, 404);
-    if (request.nextUrl.pathname.startsWith(PREVIEW_ASSET_PREFIX)) return applicationResponse(new NextResponse(null, { status: 404 }));
+    if (request.nextUrl.pathname.startsWith(PREVIEW_ASSET_PREFIX))
+      return applicationResponse(new NextResponse(null, { status: 404 }));
     return applicationRequestResponse(request);
   }
-  const verification = await verifySignedPreviewBinding(
-    previewSigningKey() ?? "",
-    binding.runtimeId,
-    binding.port
-  );
+  const verification = await verifySignedPreviewBinding(previewSigningKey() ?? "", binding.runtimeId, binding.port);
   if (verification !== "valid") return previewErrorResponse(null, verification === "expired" ? 410 : 404);
   if (request.nextUrl.pathname === "/runtime-preview/bootstrap") {
     return previewResponse(NextResponse.next());
   }
-  if (request.nextUrl.pathname === "/runtime-preview/bootstrap.js" || request.nextUrl.pathname === "/runtime-preview/hmr.js" || request.nextUrl.pathname === "/runtime-preview/console-bridge.js") {
+  if (
+    request.nextUrl.pathname === "/runtime-preview/bootstrap.js" ||
+    request.nextUrl.pathname === "/runtime-preview/hmr.js" ||
+    request.nextUrl.pathname === "/runtime-preview/console-bridge.js"
+  ) {
     return previewResponse(NextResponse.next());
   }
   if (request.nextUrl.pathname === "/runtime-preview/sw.js") {
@@ -76,9 +83,15 @@ async function sitesHostResponse(request: NextRequest, hostname: string): Promis
 
 /** The virtual kernel's preview on a verified preview host (kernel-preview-origin.ts). */
 function kernelPreview(request: NextRequest, applicationOrigin: string): NextResponse {
-  const answer = kernelPreviewResponse(request.nextUrl.pathname, request.headers.get("sec-fetch-dest"), applicationOrigin);
+  const answer = kernelPreviewResponse(
+    request.nextUrl.pathname,
+    request.headers.get("sec-fetch-dest"),
+    applicationOrigin
+  );
   if (answer.kind === "not-found") return previewErrorResponse(null, 404);
-  const response = previewResponse(answer.kind === "file" ? NextResponse.next() : new NextResponse(answer.body, { status: 200 }));
+  const response = previewResponse(
+    answer.kind === "file" ? NextResponse.next() : new NextResponse(answer.body, { status: 200 })
+  );
   for (const [name, value] of Object.entries(answer.headers)) response.headers.set(name, value);
   return response;
 }
@@ -99,17 +112,23 @@ function applicationResponse(response: NextResponse): NextResponse {
 }
 
 function applicationRequestResponse(request: NextRequest): NextResponse {
-  const realtime = realtimeProxyDecision(request.nextUrl.pathname, request.headers.get("upgrade"), process.env.NURITEO_INTERNAL_API_URL);
-  if (realtime?.kind === "rewrite") return NextResponse.rewrite(realtime.url);
-  if (realtime?.kind === "refuse") return new NextResponse(null, { status: realtime.status, headers: realtime.status === 426 ? { Upgrade: "websocket" } : {} });
-  const requestHeaders = new Headers(request.headers);
-  requestHeaders.set(
-    "x-nuriteo-request-path",
-    `${request.nextUrl.pathname}${request.nextUrl.search}`
+  const realtime = realtimeProxyDecision(
+    request.nextUrl.pathname,
+    request.headers.get("upgrade"),
+    process.env.NURITEO_INTERNAL_API_URL
   );
+  if (realtime?.kind === "rewrite") return NextResponse.rewrite(realtime.url);
+  if (realtime?.kind === "refuse")
+    return new NextResponse(null, {
+      status: realtime.status,
+      headers: realtime.status === 426 ? { Upgrade: "websocket" } : {}
+    });
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nuriteo-request-path", `${request.nextUrl.pathname}${request.nextUrl.search}`);
   // The kernel's files are served on runtime origins only: guest code never runs on the app's origin.
   const { pathname } = request.nextUrl;
-  if (pathname.startsWith(`${KERNEL_RUNTIME_ROOT}/`) || pathname.startsWith(`${KERNEL_PREVIEW_ROOT}/`)) return applicationResponse(new NextResponse(null, { status: 404 }));
+  if (pathname.startsWith(`${KERNEL_RUNTIME_ROOT}/`) || pathname.startsWith(`${KERNEL_PREVIEW_ROOT}/`))
+    return applicationResponse(new NextResponse(null, { status: 404 }));
   const response = applicationResponse(NextResponse.next({ request: { headers: requestHeaders } }));
   // Only /embed/ pages may be framed by other sites (embed-policy.ts).
   for (const [name, value] of Object.entries(frameHeaders(pathname))) response.headers.set(name, value);
@@ -125,25 +144,38 @@ async function runtimeHostResponse(request: NextRequest, hostname: string): Prom
   const setup = virtualKernelSetup();
   if (setup.status === "misconfigured") {
     // Refused at startup too (instrumentation.ts); a runtime host never falls through to the app.
-    return setup.baseDomain !== null && (hostname === setup.baseDomain || hostname.endsWith(`.${setup.baseDomain}`)) ? runtimeResponse(new NextResponse(null, { status: 503 }), { "Cache-Control": "no-store" }) : undefined;
+    return setup.baseDomain !== null && (hostname === setup.baseDomain || hostname.endsWith(`.${setup.baseDomain}`))
+      ? runtimeResponse(new NextResponse(null, { status: 503 }), { "Cache-Control": "no-store" })
+      : undefined;
   }
   if (setup.status !== "ready") return undefined;
   const configuration = setup.origin;
   if (isPackageCacheHost(hostname, configuration.baseDomain)) {
     const cacheHeaders = packageCacheHeaders(request.nextUrl.pathname, configuration.applicationOrigin);
-    return cacheHeaders === undefined ? runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" }) : runtimeResponse(NextResponse.next(), cacheHeaders);
+    return cacheHeaders === undefined
+      ? runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" })
+      : runtimeResponse(NextResponse.next(), cacheHeaders);
   }
   const label = parseRuntimeHost(hostname, configuration.baseDomain);
-  if (label === null) return hostname.endsWith(`.${configuration.baseDomain}`) ? runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" }) : undefined;
-  if (!(await verifyRuntimeHostLabel(setup.signingKey, label))) return runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" });
+  if (label === null)
+    return hostname.endsWith(`.${configuration.baseDomain}`)
+      ? runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" })
+      : undefined;
+  if (!(await verifyRuntimeHostLabel(setup.signingKey, label)))
+    return runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" });
   const { pathname } = request.nextUrl;
-  const headers = pathname === RUNTIME_FRAME_PATH ? runtimeFrameHeaders(configuration.applicationOrigin) : kernelRuntimeHeaders(pathname);
-  if (headers === undefined) return runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" });
+  const headers =
+    pathname === RUNTIME_FRAME_PATH
+      ? runtimeFrameHeaders(configuration.applicationOrigin)
+      : kernelRuntimeHeaders(pathname);
+  if (headers === undefined)
+    return runtimeResponse(new NextResponse(null, { status: 404 }), { "Cache-Control": "no-store" });
   return runtimeResponse(NextResponse.next(), headers);
 }
 
 function runtimeResponse(response: NextResponse, headers: Readonly<Record<string, string>>): NextResponse {
-  for (const [name, value] of Object.entries({ ...RUNTIME_ISOLATION_HEADERS, ...headers })) response.headers.set(name, value);
+  for (const [name, value] of Object.entries({ ...RUNTIME_ISOLATION_HEADERS, ...headers }))
+    response.headers.set(name, value);
   return response;
 }
 

@@ -42,11 +42,19 @@ async function filtersInvalidCorrelationHeaders(): Promise<void> {
     await reader.read();
     return new Response(null, { status: 204 });
   };
-  const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(Uint8Array.of(1)); controller.close(); } });
-  const response = await forwardSaveUploadRequest(uploadRequest(body, "1", {
-    traceparent: "00-invalid",
-    "x-request-id": "invalid request id"
-  }), CONTEXT);
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(Uint8Array.of(1));
+      controller.close();
+    }
+  });
+  const response = await forwardSaveUploadRequest(
+    uploadRequest(body, "1", {
+      traceparent: "00-invalid",
+      "x-request-id": "invalid request id"
+    }),
+    CONTEXT
+  );
   assert.equal(response.status, 204);
   assert.equal(forwarded.get("traceparent"), null);
   assert.equal(forwarded.get("x-request-id"), null);
@@ -62,11 +70,16 @@ async function forwardsACanonicalMultipartPart(): Promise<void> {
     assert.equal((await reader.read()).done, true);
     return new Response(null, { status: 204 });
   };
-  const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(Uint8Array.of(7)); controller.close(); } });
-  const response = await forwardSaveUploadRequest(
-    uploadRequest(body, "1", {}, partPath),
-    { ...CONTEXT, partNumber: "7" }
-  );
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(Uint8Array.of(7));
+      controller.close();
+    }
+  });
+  const response = await forwardSaveUploadRequest(uploadRequest(body, "1", {}, partPath), {
+    ...CONTEXT,
+    partNumber: "7"
+  });
   assert.equal(response.status, 204);
   assert.equal(receivedPath, `http://core.internal:8080${partPath}`);
 }
@@ -74,31 +87,38 @@ async function forwardsACanonicalMultipartPart(): Promise<void> {
 async function streamsWithoutBufferingOrAmbientHeaders(): Promise<void> {
   let sourceController!: ReadableStreamDefaultController<Uint8Array>;
   const source = new ReadableStream<Uint8Array>({
-    start(controller) { sourceController = controller; }
+    start(controller) {
+      sourceController = controller;
+    }
   });
   sourceController.enqueue(Uint8Array.of(1));
   let firstChunk!: () => void;
-  const receivedFirstChunk = new Promise<void>((resolve) => { firstChunk = resolve; });
+  const receivedFirstChunk = new Promise<void>((resolve) => {
+    firstChunk = resolve;
+  });
   let forwardedInit: (RequestInit & { duplex?: string }) | undefined;
   globalThis.fetch = async (_input, init) => {
     forwardedInit = init;
     const reader = (init?.body as ReadableStream<Uint8Array>).getReader();
     const first = await reader.read();
-    assert.deepEqual([...first.value ?? []], [1]);
+    assert.deepEqual([...(first.value ?? [])], [1]);
     firstChunk();
     const second = await reader.read();
-    assert.deepEqual([...second.value ?? []], [2, 3]);
+    assert.deepEqual([...(second.value ?? [])], [2, 3]);
     assert.equal((await reader.read()).done, true);
     return new Response(null, { status: 204, headers: { "x-request-id": "core-upload" } });
   };
 
-  const responsePromise = forwardSaveUploadRequest(uploadRequest(source, "3", {
-    authorization: "Bearer must-not-forward",
-    expect: "100-continue",
-    traceparent: "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
-    "x-request-id": "browser-upload",
-    "x-not-forwarded": "private"
-  }), CONTEXT);
+  const responsePromise = forwardSaveUploadRequest(
+    uploadRequest(source, "3", {
+      authorization: "Bearer must-not-forward",
+      expect: "100-continue",
+      traceparent: "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+      "x-request-id": "browser-upload",
+      "x-not-forwarded": "private"
+    }),
+    CONTEXT
+  );
   await receivedFirstChunk;
   assert.equal(forwardedInit?.duplex, "half");
   const headers = new Headers(forwardedInit?.headers);
@@ -129,10 +149,15 @@ async function rejectsBeforeReadingTheBody(): Promise<void> {
     dispatched = true;
     return new Response(null, { status: 204 });
   };
-  const unread = () => new ReadableStream<Uint8Array>(
-    { pull() { reads += 1; } },
-    { highWaterMark: 0 }
-  );
+  const unread = () =>
+    new ReadableStream<Uint8Array>(
+      {
+        pull() {
+          reads += 1;
+        }
+      },
+      { highWaterMark: 0 }
+    );
   const cases = [
     uploadRequest(unread(), "03"),
     uploadRequest(unread(), "3", { origin: "https://attacker.test" }),
@@ -148,10 +173,10 @@ async function rejectsBeforeReadingTheBody(): Promise<void> {
   assert.equal(dispatched, false);
   assert.equal(reads, 0);
 
-  const invalidPart = await forwardSaveUploadRequest(
-    uploadRequest(unread(), "3", {}, `${PATH}/parts/01`),
-    { ...CONTEXT, partNumber: "01" }
-  );
+  const invalidPart = await forwardSaveUploadRequest(uploadRequest(unread(), "3", {}, `${PATH}/parts/01`), {
+    ...CONTEXT,
+    partNumber: "01"
+  });
   assert.equal(invalidPart.status, 400);
   assert.equal(reads, 0);
 
@@ -172,18 +197,40 @@ async function rejectsLengthViolations(): Promise<void> {
   globalThis.fetch = async (_input, init) => {
     dispatched += 1;
     const reader = (init?.body as ReadableStream<Uint8Array>).getReader();
-    while (!(await reader.read()).done) { /* drain without buffering */ }
+    while (!(await reader.read()).done) {
+      /* drain without buffering */
+    }
     return new Response(null, { status: 204 });
   };
-  const short = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(Uint8Array.of(1, 2)); controller.close(); } });
-  const long = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(Uint8Array.of(1, 2, 3, 4)); controller.close(); } });
+  const short = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(Uint8Array.of(1, 2));
+      controller.close();
+    }
+  });
+  const long = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(Uint8Array.of(1, 2, 3, 4));
+      controller.close();
+    }
+  });
   assert.equal((await forwardSaveUploadRequest(uploadRequest(short, "3"), CONTEXT)).status, 502);
   assert.equal((await forwardSaveUploadRequest(uploadRequest(long, "3"), CONTEXT)).status, 502);
   assert.equal(dispatched, 2);
 
   let reads = 0;
-  const oversized = new ReadableStream<Uint8Array>({ pull() { reads += 1; } }, { highWaterMark: 0 });
-  assert.equal((await forwardSaveUploadRequest(uploadRequest(oversized, String(64 * 1024 * 1024 + 1)), CONTEXT)).status, 422);
+  const oversized = new ReadableStream<Uint8Array>(
+    {
+      pull() {
+        reads += 1;
+      }
+    },
+    { highWaterMark: 0 }
+  );
+  assert.equal(
+    (await forwardSaveUploadRequest(uploadRequest(oversized, String(64 * 1024 * 1024 + 1)), CONTEXT)).status,
+    422
+  );
   assert.equal(reads, 0);
   assert.equal(dispatched, 2);
 }
@@ -191,16 +238,23 @@ async function rejectsLengthViolations(): Promise<void> {
 async function cancelsAnEarlyRejectedUpload(): Promise<void> {
   let cancelled = false;
   const source = new ReadableStream<Uint8Array>({
-    pull(controller) { controller.enqueue(Uint8Array.of(1)); },
-    cancel() { cancelled = true; }
+    pull(controller) {
+      controller.enqueue(Uint8Array.of(1));
+    },
+    cancel() {
+      cancelled = true;
+    }
   });
   globalThis.fetch = async (_input, init) => {
     const reader = (init?.body as ReadableStream<Uint8Array>).getReader();
     await reader.read();
-    return Response.json({ code: "REJECTED" }, {
-      status: 403,
-      headers: { "content-type": "application/problem+json" }
-    });
+    return Response.json(
+      { code: "REJECTED" },
+      {
+        status: 403,
+        headers: { "content-type": "application/problem+json" }
+      }
+    );
   };
   const response = await forwardSaveUploadRequest(uploadRequest(source, "3"), CONTEXT);
   assert.equal(response.status, 403);
@@ -230,8 +284,12 @@ async function preservesAnActualEarlyHttpProblem(): Promise<void> {
   let cancelled = false;
   let controller!: ReadableStreamDefaultController<Uint8Array>;
   const source = new ReadableStream<Uint8Array>({
-    start(value) { controller = value; },
-    cancel() { cancelled = true; }
+    start(value) {
+      controller = value;
+    },
+    cancel() {
+      cancelled = true;
+    }
   });
   controller.enqueue(Uint8Array.of(1));
   try {
@@ -248,11 +306,17 @@ async function preservesAnActualEarlyHttpProblem(): Promise<void> {
 
 async function classifiesAnUpstreamConnectionFailure(): Promise<void> {
   let cancelled = false;
-  const source = new ReadableStream<Uint8Array>({ cancel() { cancelled = true; } });
-  globalThis.fetch = async () => { throw new TypeError("connection refused"); };
+  const source = new ReadableStream<Uint8Array>({
+    cancel() {
+      cancelled = true;
+    }
+  });
+  globalThis.fetch = async () => {
+    throw new TypeError("connection refused");
+  };
   const response = await forwardSaveUploadRequest(uploadRequest(source, "3"), CONTEXT);
   assert.equal(response.status, 502);
-  assert.equal((await response.json() as { code: string }).code, "BFF_UPSTREAM_UNAVAILABLE");
+  assert.equal(((await response.json()) as { code: string }).code, "BFF_UPSTREAM_UNAVAILABLE");
   assert.equal(cancelled, true);
 }
 
@@ -290,19 +354,24 @@ async function classifiesAbortAndTimeoutWithoutRetry(): Promise<void> {
 }
 
 async function boundsAnOversizedCoreError(): Promise<void> {
-  globalThis.fetch = async () => new Response(new Uint8Array(64 * 1024 + 1), {
-    status: 503,
-    headers: { "content-type": "application/problem+json" }
-  });
+  globalThis.fetch = async () =>
+    new Response(new Uint8Array(64 * 1024 + 1), {
+      status: 503,
+      headers: { "content-type": "application/problem+json" }
+    });
   const source = new ReadableStream<Uint8Array>();
   const response = await forwardSaveUploadRequest(uploadRequest(source, "3"), CONTEXT);
   assert.equal(response.status, 502);
-  assert.equal((await response.json() as { code: string }).code, "BFF_UPSTREAM_RESPONSE_REJECTED");
+  assert.equal(((await response.json()) as { code: string }).code, "BFF_UPSTREAM_RESPONSE_REJECTED");
 }
 
 async function boundsAFalseSuccessWithoutBodyDrain(): Promise<void> {
   let cancelled = false;
-  const source = new ReadableStream<Uint8Array>({ cancel() { cancelled = true; } });
+  const source = new ReadableStream<Uint8Array>({
+    cancel() {
+      cancelled = true;
+    }
+  });
   globalThis.fetch = async () => new Response(null, { status: 204 });
   const deadline = new AbortController();
   const responsePromise = forwardSaveUploadRequest(uploadRequest(source, "3"), CONTEXT, deadline.signal);

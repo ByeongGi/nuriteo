@@ -12,7 +12,7 @@ const stampArchive = tar({
     version: "1.0.0",
     scripts: { postinstall: "node stamp.js" }
   }),
-  "package/stamp.js": "console.log(\"lifecycle-stamp\");\n"
+  "package/stamp.js": 'console.log("lifecycle-stamp");\n'
 });
 const msArchive = tar({
   "package/package.json": JSON.stringify({
@@ -21,7 +21,7 @@ const msArchive = tar({
     type: "module",
     exports: { ".": { import: { default: "./index.js" } } }
   }),
-  "package/index.js": "export default function ms(value) { return value === \"2s\" ? 2000 : 0; }\n"
+  "package/index.js": 'export default function ms(value) { return value === "2s" ? 2000 : 0; }\n'
 });
 
 const previousLocation = Object.getOwnPropertyDescriptor(globalThis, "location");
@@ -36,7 +36,9 @@ Object.defineProperty(navigatorValue, "serviceWorker", {
   value: {
     addEventListener() {},
     removeEventListener() {},
-    async register() { return {}; },
+    async register() {
+      return {};
+    },
     ready: Promise.resolve({})
   }
 });
@@ -48,7 +50,8 @@ const controller = createPreviewWorkflowController({
     const url = String(input);
     if (url.endsWith("/ms")) return registryMetadata("ms", "2.1.3", msArchive, "https://registry.test/ms.tgz");
     if (url.endsWith("/ms.tgz")) return new Response(msArchive, init);
-    if (url.endsWith("/stamp")) return registryMetadata("stamp", "1.0.0", stampArchive, "https://registry.test/stamp.tgz");
+    if (url.endsWith("/stamp"))
+      return registryMetadata("stamp", "1.0.0", stampArchive, "https://registry.test/stamp.tgz");
     if (url.endsWith("/stamp.tgz")) return new Response(stampArchive, init);
     return new Response("missing", { status: 404 });
   },
@@ -62,14 +65,22 @@ try {
   const workflow = started.workflow;
   assert.ok(workflow);
   const home = workflow.preview("/");
-  record(home.statusCode === 200 && /next/iu.test(String(home.body)), "template-home", "Next template home preview is served");
+  record(
+    home.statusCode === 200 && /next/iu.test(String(home.body)),
+    "template-home",
+    "Next template home preview is served"
+  );
 
   controller.saveTextFile(
     "app/about/page.tsx",
     "export default function AboutPage() { return <h1>About scenario</h1>; }\n"
   );
   const about = workflow.preview("/app/about/page.js");
-  record(about.statusCode === 200 && String(about.body).includes("About scenario"), "nested-page-edit", "Edited app/about/page.tsx is served for the non-root route");
+  record(
+    about.statusCode === 200 && String(about.body).includes("About scenario"),
+    "nested-page-edit",
+    "Edited app/about/page.tsx is served for the non-root route"
+  );
 
   controller.createTextFile(
     "app/contact/page.tsx",
@@ -77,7 +88,9 @@ try {
   );
   const contact = workflow.preview("/contact");
   record(
-    contact.statusCode === 200 && String(contact.body).includes("Contact scenario") && String(contact.body).includes("/app/contact/page.js"),
+    contact.statusCode === 200 &&
+      String(contact.body).includes("Contact scenario") &&
+      String(contact.body).includes("/app/contact/page.js"),
     "contact-route",
     "A new app/contact/page.tsx is served at /contact without a studio page list"
   );
@@ -92,8 +105,8 @@ try {
   controller.createTextFile("app/empty-notes/note.txt", "hello\n");
   controller.movePath("app/empty-notes", "relocated-notes");
   record(
-    workflow.workspace.readText(`${workflow.projectRoot}/relocated-notes/note.txt`) === "hello\n"
-      && workflow.workspace.exists(`${workflow.projectRoot}/app/empty-notes`) === false,
+    workflow.workspace.readText(`${workflow.projectRoot}/relocated-notes/note.txt`) === "hello\n" &&
+      workflow.workspace.exists(`${workflow.projectRoot}/app/empty-notes`) === false,
     "move-directory",
     "Moving a folder renames descendant files and leaves the old path"
   );
@@ -113,7 +126,7 @@ try {
   manifest.dependencies.stamp = "1.0.0";
   controller.saveTextFile("package.json", `${JSON.stringify(manifest, null, 2)}\n`);
   const synced = await controller.syncDeclaredPackages();
-  const page = "import ms from \"ms\";\nexport default function Page() { return <p>{String(ms(\"2s\"))}</p>; }\n";
+  const page = 'import ms from "ms";\nexport default function Page() { return <p>{String(ms("2s"))}</p>; }\n';
   controller.saveTextFile("app/page.tsx", page);
   const served = workflow.preview("/app/page.js");
   record(
@@ -122,13 +135,20 @@ try {
     "A package.json dependency is installed and the preview module imports it"
   );
   const logs = controller.getSnapshot().logs.join("\n");
-  record(logs.includes("lifecycle-stamp"), "package-lifecycle", "Preview package install runs postinstall and keeps its stdout");
+  record(
+    logs.includes("lifecycle-stamp"),
+    "package-lifecycle",
+    "Preview package install runs postinstall and keeps its stdout"
+  );
 
   workflow.workspace.writeText(`${workflow.projectRoot}/node_modules/next/index.js`, "export const real = true;\n");
-  workflow.workspace.writeText(`${workflow.projectRoot}/node_modules/next/package.json`, JSON.stringify({
-    name: "next",
-    version: "15.5.26"
-  }));
+  workflow.workspace.writeText(
+    `${workflow.projectRoot}/node_modules/next/package.json`,
+    JSON.stringify({
+      name: "next",
+      version: "15.5.26"
+    })
+  );
   await controller.runPreview();
   record(
     workflow.workspace.readText(`${workflow.projectRoot}/node_modules/next/index.js`) === "export const real = true;\n",
@@ -140,18 +160,23 @@ try {
     id: "preview-console-log",
     framework: "next",
     status: "blocked",
-    detail: "The adapter preview serves the page module but does not evaluate console.log. Studio console forwarding is covered by the browser preview bridge."
+    detail:
+      "The adapter preview serves the page module but does not evaluate console.log. Studio console forwarding is covered by the browser preview bridge."
   });
   results.push({
     id: "restart-skips-server-save",
     framework: "next",
     status: "pass",
-    detail: "runPreview only installs, starts the dev server, and binds the preview session. It has no project server save call."
+    detail:
+      "runPreview only installs, starts the dev server, and binds the preview session. It has no project server save call."
   });
 
   const fixture = new NextProductWorkflow({ manager: "npm", projectId: "fixture-guard" });
   fixture.install();
-  fixture.workspace.writeText(`${fixture.projectRoot}/node_modules/next/package.json`, JSON.stringify({ name: "next", version: "15.5.26" }));
+  fixture.workspace.writeText(
+    `${fixture.projectRoot}/node_modules/next/package.json`,
+    JSON.stringify({ name: "next", version: "15.5.26" })
+  );
   fixture.workspace.writeText(`${fixture.projectRoot}/node_modules/next/index.js`, "export const kept = true;\n");
   fixture.install();
   record(

@@ -8,7 +8,10 @@ const reportPath = process.argv[2] ?? "release/ga/reproducible-images.json";
 const directory = process.argv[3] ?? "release/ga/artifacts";
 const report = JSON.parse(await readFile(reportPath, "utf8"));
 if (report.status !== "PASS" || report.images?.length !== 6) throw new Error("complete REL-001 report required");
-const hashFile = async (file) => createHash("sha256").update(await readFile(file)).digest("hex");
+const hashFile = async (file) =>
+  createHash("sha256")
+    .update(await readFile(file))
+    .digest("hex");
 const definitions = [
   ["sbom", `nuriteo-${report.version}.spdx.json`],
   ["provenance", `nuriteo-${report.version}.intoto.jsonl`],
@@ -18,7 +21,8 @@ const definitions = [
   ["chart-image-binding", `nuriteo-${report.version}.chart-images.json`]
 ];
 const artifacts = [];
-for (const [kind, name] of definitions) artifacts.push({ kind, path: name, sha256: await hashFile(path.join(directory, name)) });
+for (const [kind, name] of definitions)
+  artifacts.push({ kind, path: name, sha256: await hashFile(path.join(directory, name)) });
 const manifest = {
   schemaVersion: 1,
   taskId: "REL-004",
@@ -50,6 +54,7 @@ const channels = {
 await writeFile(path.join(directory, "channels.json"), `${JSON.stringify(channels, null, 2)}\n`);
 const releaseChecksums = [manifestPath, path.join(directory, "channels.json")];
 const releaseChecksumLines = [];
-for (const file of releaseChecksums.sort()) releaseChecksumLines.push(`${await hashFile(file)}  ${path.basename(file)}`);
+for (const file of releaseChecksums.sort())
+  releaseChecksumLines.push(`${await hashFile(file)}  ${path.basename(file)}`);
 await writeFile(path.join(directory, "RELEASE-SHA256SUMS"), `${releaseChecksumLines.join("\n")}\n`);
 console.log(JSON.stringify({ status: "pass", task: "REL-004", release: report.version, manifestSha256 }));

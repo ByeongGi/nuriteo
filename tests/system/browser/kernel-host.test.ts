@@ -33,14 +33,15 @@ try {
     const { asyncSys } = await import("/packages/protocol/src/sys/index.ts");
     const { SYSCALL_FLAGS } = await import("/packages/protocol/src/syscall-abi.ts");
     const { open: O, at: AT } = SYSCALL_FLAGS;
-    const next = (worker, kind) => new Promise((resolve) => {
-      const listener = (event) => {
-        if (event.data.kind !== kind) return;
-        worker.removeEventListener("message", listener);
-        resolve(event.data);
-      };
-      worker.addEventListener("message", listener);
-    });
+    const next = (worker, kind) =>
+      new Promise((resolve) => {
+        const listener = (event) => {
+          if (event.data.kind !== kind) return;
+          worker.removeEventListener("message", listener);
+          resolve(event.data);
+        };
+        worker.addEventListener("message", listener);
+      });
     const guest = () => new Worker("/packages/browser-host/test/kernel/browser/guest.ts", { type: "module" });
 
     const kernelWorker = new Worker("/packages/browser-host/src/kernel/kernel-worker.ts", { type: "module" });
@@ -63,7 +64,12 @@ try {
 
     const fileWorker = guest();
     const fileChannel = await kernel.spawn();
-    fileWorker.postMessage({ script: "file", endpoint: fileChannel.endpoint, path: "/workspace/from-worker.txt", text: "written by a worker" });
+    fileWorker.postMessage({
+      script: "file",
+      endpoint: fileChannel.endpoint,
+      path: "/workspace/from-worker.txt",
+      text: "written by a worker"
+    });
     const file = await next(fileWorker, "result");
     const fromWorker = await main.nuriteo_readfile(AT.AT_FDCWD, "/workspace/from-worker.txt", 0, 1024);
     const fromMain = await main.nuriteo_readfile(AT.AT_FDCWD, "/workspace/from-main.txt", 0, 1024);
@@ -73,7 +79,12 @@ try {
     reader.postMessage({ script: "pipeRead", endpoint: readerChannel.endpoint });
     const { writeEnd } = await next(reader, "pipe");
     const writer = guest();
-    writer.postMessage({ script: "pipeWrite", endpoint: (await kernel.thread(readerChannel.task)).endpoint, fd: writeEnd, text: "through a kernel pipe" });
+    writer.postMessage({
+      script: "pipeWrite",
+      endpoint: (await kernel.thread(readerChannel.task)).endpoint,
+      fd: writeEnd,
+      text: "through a kernel pipe"
+    });
     const [read, wrote] = await Promise.all([next(reader, "result"), next(writer, "result")]);
 
     const started = performance.now();
@@ -109,7 +120,9 @@ try {
   assert.equal(result.read, "through a kernel pipe", "two workers exchanged bytes through a kernel pipe and saw EOF");
   assert.equal(result.blockingWaits, 0, "main thread never called Atomics.wait");
   assert.deepEqual(result.enosys, []);
-  console.log(`kernel-host browser smoke ok: wasm kernel in a worker, 2 client workers + main thread, main-thread getpid ${result.mainMicrosPerCall.toFixed(2)} µs/call`);
+  console.log(
+    `kernel-host browser smoke ok: wasm kernel in a worker, 2 client workers + main thread, main-thread getpid ${result.mainMicrosPerCall.toFixed(2)} µs/call`
+  );
 } finally {
   await browser.close();
   server.kill("SIGTERM");

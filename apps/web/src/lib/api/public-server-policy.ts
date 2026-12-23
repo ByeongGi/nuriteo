@@ -23,10 +23,7 @@ export function createPublicApiClient(options: PublicApiClientOptions): ApiClien
   });
 }
 
-export async function fetchPublicBinary(
-  options: PublicApiClientOptions,
-  path: `/${string}`
-): Promise<Response> {
+export async function fetchPublicBinary(options: PublicApiClientOptions, path: `/${string}`): Promise<Response> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_SERVER_API_TIMEOUT_MS;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);

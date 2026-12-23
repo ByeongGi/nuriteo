@@ -19,7 +19,9 @@ export function ProductBrand({ href = "/" }: Readonly<{ href?: string }>) {
   const t = useMessages();
   return (
     <Link aria-label={t.common.brandHome} className={styles.brand()} href={href}>
-      <span aria-hidden="true" className={styles.brandMark()}>N</span>
+      <span aria-hidden="true" className={styles.brandMark()}>
+        N
+      </span>
       <span>NURITEO</span>
     </Link>
   );
@@ -33,7 +35,9 @@ export function ProductEntryShell({ children, description, footer, title, titleI
       <ProductBrand />
       <section className={styles.card()} aria-labelledby={titleId}>
         <header className={styles.header()}>
-          <h1 className={styles.title()} id={titleId}>{title}</h1>
+          <h1 className={styles.title()} id={titleId}>
+            {title}
+          </h1>
           {description === undefined ? null : <p className={styles.description()}>{description}</p>}
         </header>
         {children}

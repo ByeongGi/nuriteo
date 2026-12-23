@@ -7,16 +7,34 @@ import { Button } from "#src/components/ui/button.tsx";
 import { Input } from "#src/components/ui/input.tsx";
 import { formatMessage } from "#src/i18n/format.ts";
 import { useMessages } from "#src/i18n/i18n-provider.tsx";
-import { appendStudioConsole, freshServerLogLines, studioConsoleSourceLabel } from "@/projects/studio/_utils/preview-console.ts";
+import {
+  appendStudioConsole,
+  freshServerLogLines,
+  studioConsoleSourceLabel
+} from "@/projects/studio/_utils/preview-console.ts";
 import type { StudioConsoleEntry } from "@/projects/studio/_utils/preview-console.ts";
 import { StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { StudioIconButton } from "@/projects/studio/_components/studio-icon-button.tsx";
-import { PreviewStage, PreviewViewportBar, PreviewViewportToggle, usePreviewStageSize } from "@/projects/studio/_components/studio-preview-viewport.tsx";
+import {
+  PreviewStage,
+  PreviewViewportBar,
+  PreviewViewportToggle,
+  usePreviewStageSize
+} from "@/projects/studio/_components/studio-preview-viewport.tsx";
 import { DEFAULT_PREVIEW_VIEWPORT, previewLayout } from "@/projects/studio/_utils/preview-viewport.ts";
 import { studioSplitterStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { previewConsoleLevelLabel, previewConsoleTone } from "@/projects/studio/_utils/studio-shell-labels.ts";
-import { PREVIEW_WINDOW_CLOSED_POLL_MS, PREVIEW_WINDOW_CONNECT_TIMEOUT_MS, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
-import { createPreviewHistory, movePreviewHistory, normalizePreviewAddress, recordPreviewHistory } from "#src/runtime/preview-address.ts";
+import {
+  PREVIEW_WINDOW_CLOSED_POLL_MS,
+  PREVIEW_WINDOW_CONNECT_TIMEOUT_MS,
+  type StudioShellSession
+} from "@/projects/studio/_utils/studio-shell-session.ts";
+import {
+  createPreviewHistory,
+  movePreviewHistory,
+  normalizePreviewAddress,
+  recordPreviewHistory
+} from "#src/runtime/preview-address.ts";
 import { hotUpdatePreviewBridges } from "#src/runtime/preview-hot-update.ts";
 import { createPreviewWindowUrl } from "#src/runtime/preview-origin-contract.ts";
 import type { RuntimeAdapter } from "#src/runtime/runtime-adapter.ts";
@@ -94,10 +112,7 @@ export function useStudioPreview(session: StudioShellSession): void {
     if (!frameWindow || !isolatedPreviewUrl) return;
     setError(undefined);
     setPreviewRefreshFailed(false);
-    frameWindow.postMessage(
-      { type: "nuriteo-preview:reload", version: 1 },
-      new URL(isolatedPreviewUrl).origin
-    );
+    frameWindow.postMessage({ type: "nuriteo-preview:reload", version: 1 }, new URL(isolatedPreviewUrl).origin);
     moveMuteFrame(previewHistory.entries[previewHistory.index] ?? "/");
   }
 
@@ -119,10 +134,7 @@ export function useStudioPreview(session: StudioShellSession): void {
   function postPreviewNavigation(path: string): void {
     const frameWindow = previewFrameRef.current?.contentWindow;
     if (!frameWindow || !isolatedPreviewUrl) return;
-    frameWindow.postMessage(
-      { path, type: "nuriteo-preview:navigate", version: 1 },
-      new URL(isolatedPreviewUrl).origin
-    );
+    frameWindow.postMessage({ path, type: "nuriteo-preview:navigate", version: 1 }, new URL(isolatedPreviewUrl).origin);
     moveMuteFrame(path);
   }
 
@@ -246,13 +258,18 @@ export function useStudioPreview(session: StudioShellSession): void {
     }
   }
 
-  function recordPreviewConsole(entry: { level: StudioConsoleEntry["level"]; message: string; stack: string }, source: StudioConsoleEntry["source"] = "page"): void {
+  function recordPreviewConsole(
+    entry: { level: StudioConsoleEntry["level"]; message: string; stack: string },
+    source: StudioConsoleEntry["source"] = "page"
+  ): void {
     if (unmountedRef.current) return;
     const message = entry.message.trim();
     if (!message) return;
     const id = previewConsoleIdRef.current + 1;
     previewConsoleIdRef.current = id;
-    setPreviewConsole((current) => appendStudioConsole(current, { id, level: entry.level, message, source, stack: entry.stack }));
+    setPreviewConsole((current) =>
+      appendStudioConsole(current, { id, level: entry.level, message, source, stack: entry.stack })
+    );
     if (source === "page" && entry.level === "error") {
       setIsTerminalOpen(true);
       setBottomPanel("console");
@@ -275,7 +292,10 @@ export function useStudioPreview(session: StudioShellSession): void {
         const path = initialPathRef.current;
         initialPathRef.current = undefined;
         if (path === undefined || path === "/" || created === undefined || unmountedRef.current) return;
-        previewFrameRef.current?.contentWindow?.postMessage({ path, type: "nuriteo-preview:navigate", version: 1 }, new URL(created.url).origin);
+        previewFrameRef.current?.contentWindow?.postMessage(
+          { path, type: "nuriteo-preview:navigate", version: 1 },
+          new URL(created.url).origin
+        );
         setPreviewAddress(path);
       },
       onDiagnostic() {
@@ -354,13 +374,16 @@ export function useStudioPreview(session: StudioShellSession): void {
         activeBridge = createdBridge;
         previewWindowBridgesRef.current.add(createdBridge);
         createdBridge.attach(popup, previewConfiguration.applicationOrigin);
-        popup.postMessage({
-          type: "nuriteo-preview-window:initialize",
-          previewWindowId,
-          projectName: project.name,
-          url: createdBridge.url,
-          version: 1
-        }, previewConfiguration.applicationOrigin);
+        popup.postMessage(
+          {
+            type: "nuriteo-preview-window:initialize",
+            previewWindowId,
+            projectName: project.name,
+            url: createdBridge.url,
+            version: 1
+          },
+          previewConfiguration.applicationOrigin
+        );
         connectionTimeout = setTimeout(() => {
           if (createdBridge === activeBridge) void reconnect();
         }, PREVIEW_WINDOW_CONNECT_TIMEOUT_MS);
@@ -375,7 +398,13 @@ export function useStudioPreview(session: StudioShellSession): void {
       }
     };
     const receive = (event: MessageEvent) => {
-      if (event.source !== popup || event.origin !== previewConfiguration.applicationOrigin || typeof event.data !== "object" || event.data === null) return;
+      if (
+        event.source !== popup ||
+        event.origin !== previewConfiguration.applicationOrigin ||
+        typeof event.data !== "object" ||
+        event.data === null
+      )
+        return;
       const type = (event.data as Record<string, unknown>).type;
       const receivedPreviewWindowId = (event.data as Record<string, unknown>).previewWindowId;
       const version = (event.data as Record<string, unknown>).version;
@@ -405,18 +434,11 @@ export function useStudioPreview(session: StudioShellSession): void {
     if (!unmountedRef.current) setIsolatedPreviewUrl(undefined);
     await previousBridge?.dispose();
 
-    if (
-      unmountedRef.current
-      || adapterRef.current !== adapter
-      || previewBridgeOperationRef.current !== operation
-    ) return false;
+    if (unmountedRef.current || adapterRef.current !== adapter || previewBridgeOperationRef.current !== operation)
+      return false;
 
     const createdBridge = await createPreviewBridge(internalPreviewUrl);
-    if (
-      unmountedRef.current
-      || adapterRef.current !== adapter
-      || previewBridgeOperationRef.current !== operation
-    ) {
+    if (unmountedRef.current || adapterRef.current !== adapter || previewBridgeOperationRef.current !== operation) {
       await createdBridge.dispose();
       return false;
     }
@@ -440,7 +462,9 @@ export function useStudioPreview(session: StudioShellSession): void {
           setError(p.recoverFailed);
         }
       }
-    })().finally(() => { previewRecoveryRef.current = null; });
+    })().finally(() => {
+      previewRecoveryRef.current = null;
+    });
     previewRecoveryRef.current = recovery;
   }
   useEffect(() => {
@@ -469,29 +493,78 @@ function PreviewPlaceholder({ session }: { readonly session: StudioShellSession 
   const { css, isRunningPreview, kernelPreview, previewConfiguration, runtime } = session;
   const p = useMessages().studioSession.preview;
   if (previewConfiguration.status === "disabled") {
-    return <div className={css.empty()} role="status"><strong>{p.unavailableTitle}</strong><p>{previewConfiguration.message} {p.sameOriginDisabled}</p></div>;
+    return (
+      <div className={css.empty()} role="status">
+        <strong>{p.unavailableTitle}</strong>
+        <p>
+          {previewConfiguration.message} {p.sameOriginDisabled}
+        </p>
+      </div>
+    );
   }
-  if (kernelPreview !== undefined) return <KernelPreviewPlaceholder className={css.empty()} pane={kernelPreview.pane} />;
+  if (kernelPreview !== undefined)
+    return <KernelPreviewPlaceholder className={css.empty()} pane={kernelPreview.pane} />;
   if (isRunningPreview) {
-    return <div className={css.empty()} role="status"><strong>{p.preparingTitle}</strong><p>{p.preparingBody}</p></div>;
+    return (
+      <div className={css.empty()} role="status">
+        <strong>{p.preparingTitle}</strong>
+        <p>{p.preparingBody}</p>
+      </div>
+    );
   }
   if (runtime.previewUrl) {
-    return <div className={css.empty()} role="status"><strong>{p.connectingTitle}</strong><p>{p.connectingBody}</p></div>;
+    return (
+      <div className={css.empty()} role="status">
+        <strong>{p.connectingTitle}</strong>
+        <p>{p.connectingBody}</p>
+      </div>
+    );
   }
-  return <div className={css.empty()}><strong>{p.offTitle}</strong><p>{p.offBody}</p></div>;
+  return (
+    <div className={css.empty()}>
+      <strong>{p.offTitle}</strong>
+      <p>{p.offBody}</p>
+    </div>
+  );
 }
 
-function KernelPreviewPlaceholder({ className, pane }: { readonly className: string; readonly pane: KernelPreviewPane }) {
+function KernelPreviewPlaceholder({
+  className,
+  pane
+}: {
+  readonly className: string;
+  readonly pane: KernelPreviewPane;
+}) {
   const p = useMessages().studioSession.preview;
   switch (pane.status) {
     case "connecting":
-      return <div className={className} role="status"><strong>{p.connectingTitle}</strong><p>{formatMessage(p.connectingPort, { port: pane.port })}</p></div>;
+      return (
+        <div className={className} role="status">
+          <strong>{p.connectingTitle}</strong>
+          <p>{formatMessage(p.connectingPort, { port: pane.port })}</p>
+        </div>
+      );
     case "stopped":
-      return <div className={className} role="status"><strong>{p.stoppedTitle}</strong><p>{formatMessage(p.stoppedPort, { port: pane.port })}</p></div>;
+      return (
+        <div className={className} role="status">
+          <strong>{p.stoppedTitle}</strong>
+          <p>{formatMessage(p.stoppedPort, { port: pane.port })}</p>
+        </div>
+      );
     case "failed":
-      return <div className={className} role="alert"><strong>{p.openFailedTitle}</strong><p>{formatMessage(p.openFailedPort, { port: pane.port })}</p></div>;
+      return (
+        <div className={className} role="alert">
+          <strong>{p.openFailedTitle}</strong>
+          <p>{formatMessage(p.openFailedPort, { port: pane.port })}</p>
+        </div>
+      );
     default:
-      return <div className={className} role="status"><strong>{p.noServerTitle}</strong><p>{p.noServerBody}</p></div>;
+      return (
+        <div className={className} role="status">
+          <strong>{p.noServerTitle}</strong>
+          <p>{p.noServerBody}</p>
+        </div>
+      );
   }
 }
 
@@ -537,31 +610,97 @@ export function StudioPreviewPanel({ session }: { readonly session: StudioShellS
   const isPhone = studioLayout === "phone";
   const viewport = isPhone ? FIT_PREVIEW_VIEWPORT : previewViewport;
   const layout = previewLayout(viewport, stageSize);
-  const runButton = <Button className="min-h-8 px-2.5" aria-label={previewRunLabel} type="button" size="sm" onClick={toggleRunningPreview}>{isRunningPreview ? null : <StudioIcon name="play" />}{runLabel}</Button>;
+  const runButton = (
+    <Button
+      className="min-h-8 px-2.5"
+      aria-label={previewRunLabel}
+      type="button"
+      size="sm"
+      onClick={toggleRunningPreview}
+    >
+      {isRunningPreview ? null : <StudioIcon name="play" />}
+      {runLabel}
+    </Button>
+  );
   return (
     <section className={css.utility()} aria-label={p.panel} data-studio-tour="preview">
-      <div className={studioSplitterStyles({ edge: "left" })} role="separator" aria-label={p.resizeWidth} aria-orientation="vertical" aria-valuemin={320} aria-valuemax={720} aria-valuenow={previewWidth} onPointerDown={(event) => beginHorizontalResize("preview", event)} />
+      <div
+        className={studioSplitterStyles({ edge: "left" })}
+        role="separator"
+        aria-label={p.resizeWidth}
+        aria-orientation="vertical"
+        aria-valuemin={320}
+        aria-valuemax={720}
+        aria-valuenow={previewWidth}
+        onPointerDown={(event) => beginHorizontalResize("preview", event)}
+      />
       <section className={css.preview()} aria-label={p.preview} data-preview-url={isolatedPreviewUrl}>
         <div className={css.previewToolbar()}>
           <div className={css.previewControls()}>
-            <StudioIconButton icon="back" label={p.back} disabled={!hasIsolatedPreview || previewHistory.index === 0} onClick={() => movePreview(-1)} />
-            <StudioIconButton icon="forward" label={p.forward} disabled={!hasIsolatedPreview || previewHistory.index >= previewHistory.entries.length - 1} onClick={() => movePreview(1)} />
-            <StudioIconButton icon="refresh" label={p.refresh} disabled={isRunningPreview || !hasIsolatedPreview} onClick={refreshPreview} />
+            <StudioIconButton
+              icon="back"
+              label={p.back}
+              disabled={!hasIsolatedPreview || previewHistory.index === 0}
+              onClick={() => movePreview(-1)}
+            />
+            <StudioIconButton
+              icon="forward"
+              label={p.forward}
+              disabled={!hasIsolatedPreview || previewHistory.index >= previewHistory.entries.length - 1}
+              onClick={() => movePreview(1)}
+            />
+            <StudioIconButton
+              icon="refresh"
+              label={p.refresh}
+              disabled={isRunningPreview || !hasIsolatedPreview}
+              onClick={refreshPreview}
+            />
           </div>
-          <form className={css.previewAddress()} title={isolatedPreviewUrl ?? runtime.previewUrl ?? undefined} onSubmit={submitPreviewAddress}>
-            <Input className={css.previewAddressInput()} aria-label={p.address} value={hasIsolatedPreview ? previewAddress : ""} disabled={!hasIsolatedPreview} spellCheck={false} autoCapitalize="off" autoCorrect="off" placeholder={p.addressPlaceholder} onFocus={() => { previewAddressEditingRef.current = true; }} onBlur={() => { previewAddressEditingRef.current = false; setPreviewAddress(previewHistory.entries[previewHistory.index] ?? "/"); }} onChange={(event) => setPreviewAddress(event.currentTarget.value)} />
+          <form
+            className={css.previewAddress()}
+            title={isolatedPreviewUrl ?? runtime.previewUrl ?? undefined}
+            onSubmit={submitPreviewAddress}
+          >
+            <Input
+              className={css.previewAddressInput()}
+              aria-label={p.address}
+              value={hasIsolatedPreview ? previewAddress : ""}
+              disabled={!hasIsolatedPreview}
+              spellCheck={false}
+              autoCapitalize="off"
+              autoCorrect="off"
+              placeholder={p.addressPlaceholder}
+              onFocus={() => {
+                previewAddressEditingRef.current = true;
+              }}
+              onBlur={() => {
+                previewAddressEditingRef.current = false;
+                setPreviewAddress(previewHistory.entries[previewHistory.index] ?? "/");
+              }}
+              onChange={(event) => setPreviewAddress(event.currentTarget.value)}
+            />
           </form>
           {!isPhone && <PreviewViewportToggle session={session} />}
-          {hasIsolatedPreview
-            ? <StudioIconButton icon="external" label={p.openWindow} onClick={openPreviewWindow} />
-            : runButton}
+          {hasIsolatedPreview ? (
+            <StudioIconButton icon="external" label={p.openWindow} onClick={openPreviewWindow} />
+          ) : (
+            runButton
+          )}
           {!isPhone && <StudioIconButton icon="close" label={p.close} onClick={() => setIsPreviewOpen(false)} />}
         </div>
         {!isPhone && <PreviewViewportBar layout={layout} session={session} />}
         {hasIsolatedPreview && (
           <div className={css.previewFrame()}>
             <PreviewStage layout={layout} stageRef={stageRef} viewport={viewport}>
-              <iframe className="block size-full border-0 bg-white" ref={attachPreviewFrame} title={formatMessage(p.frameTitle, { name: project.name })} src={isolatedPreviewUrl} sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals allow-popups" allow="cross-origin-isolated" referrerPolicy="no-referrer" />
+              <iframe
+                className="block size-full border-0 bg-white"
+                ref={attachPreviewFrame}
+                title={formatMessage(p.frameTitle, { name: project.name })}
+                src={isolatedPreviewUrl}
+                sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals allow-popups"
+                allow="cross-origin-isolated"
+                referrerPolicy="no-referrer"
+              />
             </PreviewStage>
             {kernelPreview?.pane.status === "restarting" && (
               <div className={css.previewStopped()} role="status">
@@ -573,7 +712,9 @@ export function StudioPreviewPanel({ session }: { readonly session: StudioShellS
               <div className={css.previewStopped()} role="alert">
                 <strong>{p.stoppedTitleFull}</strong>
                 <p>{p.refreshUnavailable}</p>
-                <Button type="button" size="sm" onClick={toggleRunningPreview}>{restartLabel}</Button>
+                <Button type="button" size="sm" onClick={toggleRunningPreview}>
+                  {restartLabel}
+                </Button>
               </div>
             )}
           </div>
@@ -597,7 +738,10 @@ export function StudioPreviewConsole({ session }: { readonly session: StudioShel
             const levelLabel = previewConsoleLevelLabel(entry.level, t);
             return (
               <li className={css.consoleEntry()} key={entry.id}>
-                <p className={previewConsoleTone(entry.level, entry.source)}>{levelLabel ? <strong className="mr-2 font-sans font-semibold">{levelLabel}</strong> : null}<span>{entry.message}</span></p>
+                <p className={previewConsoleTone(entry.level, entry.source)}>
+                  {levelLabel ? <strong className="mr-2 font-sans font-semibold">{levelLabel}</strong> : null}
+                  <span>{entry.message}</span>
+                </p>
                 <small>{studioConsoleSourceLabel(entry.source, t)}</small>
                 {entry.stack && entry.stack !== entry.message ? <pre>{entry.stack}</pre> : null}
               </li>
@@ -614,24 +758,58 @@ export function StudioPreviewConsoleActions({ session }: { readonly session: Stu
   const { bottomPanel, previousServerLogsRef, runtime, setPreviewConsole } = session;
   const p = useMessages().studioSession.preview;
   if (bottomPanel !== "console") return null;
-  return <StudioIconButton icon="clear" label={p.clearConsole} onClick={() => { previousServerLogsRef.current = runtime.serverLogs; setPreviewConsole([]); }} />;
+  return (
+    <StudioIconButton
+      icon="clear"
+      label={p.clearConsole}
+      onClick={() => {
+        previousServerLogsRef.current = runtime.serverLogs;
+        setPreviewConsole([]);
+      }}
+    />
+  );
 }
 
 export function StudioPreviewPorts({ session }: { readonly session: StudioShellSession }) {
-  const { bottomPanel, css, kernelPreview, openKernelPreviewWindow, openPreviewWindow, runtime, stopPreviewPort } = session;
+  const { bottomPanel, css, kernelPreview, openKernelPreviewWindow, openPreviewWindow, runtime, stopPreviewPort } =
+    session;
   const p = useMessages().studioSession.preview;
   if (bottomPanel !== "ports") return null;
   if (kernelPreview !== undefined) {
-    if (kernelPreview.ports.length === 0) return <div className={css.panelBody()}><p className={css.panelEmpty()}>{p.noPorts}</p></div>;
+    if (kernelPreview.ports.length === 0)
+      return (
+        <div className={css.panelBody()}>
+          <p className={css.panelEmpty()}>{p.noPorts}</p>
+        </div>
+      );
     return (
       <div className={css.panelBody()}>
         <ul className={css.runtimeList()} aria-label={p.openPorts}>
           {kernelPreview.ports.map((port) => (
             <li key={port}>
-              <div className="grid min-w-0"><strong>{formatMessage(p.devServerPort, { port })}</strong><span>{p.portOn}</span></div>
+              <div className="grid min-w-0">
+                <strong>{formatMessage(p.devServerPort, { port })}</strong>
+                <span>{p.portOn}</span>
+              </div>
               <div className="flex shrink-0 gap-1">
-                <Button className={css.runtimeAction()} type="button" size="sm" variant="ghost" onClick={() => openKernelPreviewWindow(port)}>{p.openInBrowser}</Button>
-                <Button className={css.runtimeAction()} type="button" size="sm" aria-label={formatMessage(p.stopPort, { port })} onClick={() => void stopPreviewPort(port)}>{p.stop}</Button>
+                <Button
+                  className={css.runtimeAction()}
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => openKernelPreviewWindow(port)}
+                >
+                  {p.openInBrowser}
+                </Button>
+                <Button
+                  className={css.runtimeAction()}
+                  type="button"
+                  size="sm"
+                  aria-label={formatMessage(p.stopPort, { port })}
+                  onClick={() => void stopPreviewPort(port)}
+                >
+                  {p.stop}
+                </Button>
               </div>
             </li>
           ))}
@@ -639,16 +817,42 @@ export function StudioPreviewPorts({ session }: { readonly session: StudioShellS
       </div>
     );
   }
-  if (runtime.ports.length === 0) return <div className={css.panelBody()}><p className={css.panelEmpty()}>{p.noPorts}</p></div>;
+  if (runtime.ports.length === 0)
+    return (
+      <div className={css.panelBody()}>
+        <p className={css.panelEmpty()}>{p.noPorts}</p>
+      </div>
+    );
   return (
     <div className={css.panelBody()}>
       <ul className={css.runtimeList()} aria-label={p.openPorts}>
         {runtime.ports.map((port) => (
           <li key={port.port}>
-            <div className="grid min-w-0"><strong>{port.label} · localhost:{port.port}</strong><span>{port.status === "running" ? p.portOn : p.portOff}</span></div>
+            <div className="grid min-w-0">
+              <strong>
+                {port.label} · localhost:{port.port}
+              </strong>
+              <span>{port.status === "running" ? p.portOn : p.portOff}</span>
+            </div>
             <div className="flex shrink-0 gap-1">
-              <Button className={css.runtimeAction()} type="button" size="sm" variant="ghost" onClick={openPreviewWindow}>{p.openInBrowser}</Button>
-              <Button className={css.runtimeAction()} type="button" size="sm" aria-label={formatMessage(p.stopPort, { port: port.port })} onClick={() => void stopPreviewPort(port.port)}>{p.stop}</Button>
+              <Button
+                className={css.runtimeAction()}
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={openPreviewWindow}
+              >
+                {p.openInBrowser}
+              </Button>
+              <Button
+                className={css.runtimeAction()}
+                type="button"
+                size="sm"
+                aria-label={formatMessage(p.stopPort, { port: port.port })}
+                onClick={() => void stopPreviewPort(port.port)}
+              >
+                {p.stop}
+              </Button>
             </div>
           </li>
         ))}

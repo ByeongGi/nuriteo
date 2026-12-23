@@ -41,7 +41,8 @@ if (!check && !enabled) {
 
 function run(command: string, args: readonly string[]): void {
   const result = spawnSync(command, args, { cwd: repositoryRoot, stdio: ["ignore", "ignore", "inherit"] });
-  if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} exited with ${result.status ?? result.signal}`);
+  if (result.status !== 0)
+    throw new Error(`${command} ${args.join(" ")} exited with ${result.status ?? result.signal}`);
 }
 
 async function bundle(entry: string): Promise<Uint8Array> {
@@ -62,7 +63,9 @@ async function bundle(entry: string): Promise<Uint8Array> {
   const output = result.outputFiles[0];
   if (output === undefined) throw new Error(`no bundle for ${entry}`);
   // A static import a browser cannot resolve fails the whole worker before it runs a line.
-  const staticImports = [...output.text.matchAll(/(?:^|[;}])\s*import\s*[\w{*][^;]*?from\s*["']([^"']+)["']/gu)].map((match) => match[1]);
+  const staticImports = [...output.text.matchAll(/(?:^|[;}])\s*import\s*[\w{*][^;]*?from\s*["']([^"']+)["']/gu)].map(
+    (match) => match[1]
+  );
   if (staticImports.length > 0) throw new Error(`${entry} still imports ${staticImports.join(", ")} statically`);
   return output.contents;
 }
@@ -87,7 +90,8 @@ async function guestProgram(entry: string): Promise<Uint8Array> {
 }
 
 // The Web image compiles the kernel in a Rust stage and copies the wasm in (deploy/docker/web.Dockerfile).
-if (process.env["NURITEO_KERNEL_WASM_PREBUILT"] !== "1") run("cargo", ["build", "-p", "kernel-wasm", "--release", "--target", "wasm32-unknown-unknown"]);
+if (process.env["NURITEO_KERNEL_WASM_PREBUILT"] !== "1")
+  run("cargo", ["build", "-p", "kernel-wasm", "--release", "--target", "wasm32-unknown-unknown"]);
 run(process.execPath, ["packages/node-layer/scripts/build-lib.ts"]);
 run(process.execPath, ["packages/node-layer/scripts/build-worker.ts"]);
 run(process.execPath, ["packages/node-layer/scripts/build-npm-image.ts"]);
@@ -100,7 +104,10 @@ const assets = new Map<string, Uint8Array>([
   [KERNEL_RUNTIME_FILES.nodeLib, read("packages/node-layer/dist/node-lib.bin")],
   [KERNEL_RUNTIME_FILES.nodeNative, read("packages/node-layer/native/node-native.wasm")],
   [KERNEL_RUNTIME_FILES.moduleHelper, await bundle("packages/module-loader/src/helper/helper-worker.ts")],
-  [KERNEL_RUNTIME_FILES.moduleServiceWorker, await bundle("packages/module-loader/src/service-worker/module-service-worker.ts")],
+  [
+    KERNEL_RUNTIME_FILES.moduleServiceWorker,
+    await bundle("packages/module-loader/src/service-worker/module-service-worker.ts")
+  ],
   [KERNEL_RUNTIME_FILES.npmImage, read("packages/node-layer/dist/npm-image.bin")],
   [KERNEL_RUNTIME_FILES.installTool, await guestProgram("packages/node-layer/src/install-snapshot-main.ts")],
   [KERNEL_RUNTIME_FILES.kernelFrame, await bundle("apps/web/src/runtime/kernel/kernel-frame-main.ts")],
@@ -127,7 +134,9 @@ const cacheDocument = `<!doctype html>\n<meta charset="utf-8">\n<title>nuriteo p
 const cachePath = path.join(webRoot, "public", PACKAGE_CACHE_PATH);
 
 if (check) {
-  const onDisk = fs.existsSync(path.join(outputRoot, "manifest.json")) ? parseKernelRuntimeManifest(JSON.parse(fs.readFileSync(path.join(outputRoot, "manifest.json"), "utf8"))) : null;
+  const onDisk = fs.existsSync(path.join(outputRoot, "manifest.json"))
+    ? parseKernelRuntimeManifest(JSON.parse(fs.readFileSync(path.join(outputRoot, "manifest.json"), "utf8")))
+    : null;
   const stale: string[] = [];
   if (onDisk === null) stale.push("manifest.json is missing or invalid");
   else if (onDisk.revision !== revision) stale.push(`manifest revision ${onDisk.revision} is not ${revision}`);
@@ -135,17 +144,23 @@ if (check) {
   if (!fs.existsSync(cachePath) || fs.readFileSync(cachePath, "utf8") !== cacheDocument) stale.push(PACKAGE_CACHE_PATH);
   for (const [file, bytes] of previewAssets) {
     const target = path.join(previewRoot, file);
-    if (!fs.existsSync(target) || sha256(fs.readFileSync(target)) !== sha256(bytes)) stale.push(`${KERNEL_PREVIEW_ROOT}/${file}`);
+    if (!fs.existsSync(target) || sha256(fs.readFileSync(target)) !== sha256(bytes))
+      stale.push(`${KERNEL_PREVIEW_ROOT}/${file}`);
   }
   for (const file of files) {
     const target = path.join(outputRoot, revision, file.path);
-    if (!fs.existsSync(target) || sha256(fs.readFileSync(target)) !== file.sha256) stale.push(`${revision}/${file.path}`);
+    if (!fs.existsSync(target) || sha256(fs.readFileSync(target)) !== file.sha256)
+      stale.push(`${revision}/${file.path}`);
   }
   if (stale.length > 0) {
-    console.error(`kernel runtime assets are stale; run NURITEO_VIRTUAL_KERNEL=1 pnpm --filter @nuriteo/web runtime:kernel-assets\n  ${stale.join("\n  ")}`);
+    console.error(
+      `kernel runtime assets are stale; run NURITEO_VIRTUAL_KERNEL=1 pnpm --filter @nuriteo/web runtime:kernel-assets\n  ${stale.join("\n  ")}`
+    );
     process.exit(1);
   }
-  console.log(`kernel runtime assets ${revision} match their sources (${files.length} files, ${programs.length} programs)`);
+  console.log(
+    `kernel runtime assets ${revision} match their sources (${files.length} files, ${programs.length} programs)`
+  );
   process.exit(0);
 }
 

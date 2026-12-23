@@ -25,7 +25,7 @@ assert.throws(
   (error) => error.code === "ELEASEHELD"
 );
 
-firstTab.writeText("package.json", "{\"name\":\"before-crash\"}\n");
+firstTab.writeText("package.json", '{"name":"before-crash"}\n');
 const firstSave = firstTab.save({ owner: "tab-a", metadata: { name: "Before Crash" } });
 assert.equal(firstSave.generation, 1);
 
@@ -44,13 +44,13 @@ const reloaded = createProjectWorkspaceStore({
 });
 const recovered = reloaded.recoverLatest();
 assert.equal(recovered.metadata.name, "Before Crash");
-assert.equal(reloaded.readText("package.json"), "{\"name\":\"before-crash\"}\n");
+assert.equal(reloaded.readText("package.json"), '{"name":"before-crash"}\n');
 assert.equal(opfs.readFile("projects/project-recovery/CURRENT").generation, 1);
 
 now += 101;
 secondTab.acquireWriter("tab-b");
 secondTab.recoverLatest();
-secondTab.writeText("package.json", "{\"name\":\"after-recovery\"}\n");
+secondTab.writeText("package.json", '{"name":"after-recovery"}\n');
 const secondSave = secondTab.save({ owner: "tab-b", metadata: { name: "After Recovery" } });
 assert.equal(secondSave.generation, 2);
 assert.throws(
@@ -65,6 +65,6 @@ const reopened = createProjectWorkspaceStore({
   lease
 });
 assert.equal(reopened.loadLatest().metadata.name, "After Recovery");
-assert.equal(reopened.readText("package.json"), "{\"name\":\"after-recovery\"}\n");
+assert.equal(reopened.readText("package.json"), '{"name":"after-recovery"}\n');
 
 console.log("browser host project recovery test ok");

@@ -24,8 +24,15 @@ const HOST_NPM = path.resolve(path.dirname(HOST_NODE), "../lib/node_modules/npm/
 const REGISTRY = "https://registry.npmjs.org/";
 const SETS: Record<string, Record<string, unknown>> = {
   ms: { name: "set-ms", version: "1.0.0", private: true, dependencies: { ms: "2.1.3" } },
-  "vite-react": JSON.parse(fs.readFileSync(path.resolve(import.meta.dirname, "../../../../tests/fixtures/vite-react/package.json"), "utf8")) as Record<string, unknown>,
-  next15: { name: "set-next15", version: "1.0.0", private: true, dependencies: { next: "^15", react: "^19", "react-dom": "^19" } }
+  "vite-react": JSON.parse(
+    fs.readFileSync(path.resolve(import.meta.dirname, "../../../../tests/fixtures/vite-react/package.json"), "utf8")
+  ) as Record<string, unknown>,
+  next15: {
+    name: "set-next15",
+    version: "1.0.0",
+    private: true,
+    dependencies: { next: "^15", react: "^19", "react-dom": "^19" }
+  }
 };
 const set = process.env["SET"] ?? "ms";
 const rounds = Number(process.env["ROUNDS"] ?? "1");
@@ -48,7 +55,12 @@ function hostTree(dir: string, relative = "", out: Tree = {}): Tree {
     else if (stat.isDirectory()) {
       out[child] = { kind: "dir", mode: stat.mode & 0o7777 };
       hostTree(dir, child, out);
-    } else out[child] = { kind: "file", mode: stat.mode & 0o7777, sha256: crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex") };
+    } else
+      out[child] = {
+        kind: "file",
+        mode: stat.mode & 0o7777,
+        sha256: crypto.createHash("sha256").update(fs.readFileSync(full)).digest("hex")
+      };
   }
   return out;
 }
@@ -65,7 +77,14 @@ function diffTrees(host: Tree, guest: Tree): string[] {
 
 type Timing = Record<string, number>;
 
-function hostInstall(round: number): { readonly ms: number; readonly status: number | null; readonly timing: Timing; readonly tree: Tree; readonly lock: string; readonly stderr: string } {
+function hostInstall(round: number): {
+  readonly ms: number;
+  readonly status: number | null;
+  readonly timing: Timing;
+  readonly tree: Tree;
+  readonly lock: string;
+  readonly stderr: string;
+} {
   const app = path.join(SCRATCH, "host", set, "app");
   const home = path.join(SCRATCH, "host", "home");
   const npmCache = path.join(SCRATCH, "host", "cache", set);
@@ -87,11 +106,25 @@ function hostInstall(round: number): { readonly ms: number; readonly status: num
     npm_config_update_notifier: "false"
   };
   const started = performance.now();
-  const run = spawnSync(HOST_NODE, [HOST_NPM, "install", "--os=linux", "--cpu=wasm32", "--timing", `--logs-dir=${logs}`], { cwd: app, env, encoding: "utf8" });
+  const run = spawnSync(
+    HOST_NODE,
+    [HOST_NPM, "install", "--os=linux", "--cpu=wasm32", "--timing", `--logs-dir=${logs}`],
+    { cwd: app, env, encoding: "utf8" }
+  );
   const ms = performance.now() - started;
   const timingFile = fs.readdirSync(logs).find((file) => file.endsWith("timing.json"));
-  const timing = timingFile === undefined ? {} : ((JSON.parse(fs.readFileSync(path.join(logs, timingFile), "utf8")) as { timers: Timing }).timers ?? {});
-  return { ms, status: run.status, timing, tree: hostTree(path.join(app, "node_modules")), lock: fs.readFileSync(path.join(app, "package-lock.json"), "utf8"), stderr: run.stderr };
+  const timing =
+    timingFile === undefined
+      ? {}
+      : ((JSON.parse(fs.readFileSync(path.join(logs, timingFile), "utf8")) as { timers: Timing }).timers ?? {});
+  return {
+    ms,
+    status: run.status,
+    timing,
+    tree: hostTree(path.join(app, "node_modules")),
+    lock: fs.readFileSync(path.join(app, "package-lock.json"), "utf8"),
+    stderr: run.stderr
+  };
 }
 
 /** Wall time some fetch was in flight: the union of every request's interval. */
@@ -108,9 +141,18 @@ function busyMs(intervals: readonly (readonly [number, number])[]): number {
 
 const profileDir = path.join(SCRATCH, "chrome-profile");
 // A fixed page origin: the registry's CDN keys its cache on the Origin header, so a new origin misses it.
-const session = await openSession({ network: {}, storage: { kind: "opfs", project: `npm-${set}` } }, { runtimeCache: "immutable", port: Number(process.env["PORT"] ?? "4317") }, { profileDir });
+const session = await openSession(
+  { network: {}, storage: { kind: "opfs", project: `npm-${set}` } },
+  { runtimeCache: "immutable", port: Number(process.env["PORT"] ?? "4317") },
+  { profileDir }
+);
 const { page } = session;
-const sh = (command: string, cwd = GUEST_APP): Promise<NodeRun> => page.evaluate(([line, env, dir]) => window.vk.exec("/bin/sh", ["sh", "-c", line], { cwd: dir, env }), [command, GUEST_ENV, cwd] as const);
+const sh = (command: string, cwd = GUEST_APP): Promise<NodeRun> =>
+  page.evaluate(([line, env, dir]) => window.vk.exec("/bin/sh", ["sh", "-c", line], { cwd: dir, env }), [
+    command,
+    GUEST_ENV,
+    cwd
+  ] as const);
 const cdp = await session.browser.newBrowserCDPSession();
 
 /** Resident memory of every Chrome process, sampled every 250 ms while `work` runs: the peak sum. */
@@ -120,7 +162,10 @@ async function peakRss<T>(work: () => Promise<T>): Promise<{ readonly value: T; 
   let peak = 0;
   const timer = setInterval(() => {
     const ps = spawnSync("ps", ["-o", "rss=", "-p", pids], { encoding: "utf8" });
-    peak = Math.max(peak, ps.stdout.split("\n").reduce((sum, line) => sum + (Number(line.trim()) || 0), 0));
+    peak = Math.max(
+      peak,
+      ps.stdout.split("\n").reduce((sum, line) => sum + (Number(line.trim()) || 0), 0)
+    );
   }, 250);
   try {
     return { value: await work(), peakMb: peak / 1024 };
@@ -129,8 +174,22 @@ async function peakRss<T>(work: () => Promise<T>): Promise<{ readonly value: T; 
   }
 }
 
-type ProfileNode = { readonly id: number; readonly callFrame: { readonly functionName: string; readonly url: string; readonly lineNumber: number } };
-type TraceEvent = { readonly name: string; readonly pid: number; readonly tid: number; readonly id?: string; readonly args?: { readonly data?: { readonly cpuProfile?: { readonly nodes?: ProfileNode[]; readonly samples?: number[] }; readonly timeDeltas?: number[] } } };
+type ProfileNode = {
+  readonly id: number;
+  readonly callFrame: { readonly functionName: string; readonly url: string; readonly lineNumber: number };
+};
+type TraceEvent = {
+  readonly name: string;
+  readonly pid: number;
+  readonly tid: number;
+  readonly id?: string;
+  readonly args?: {
+    readonly data?: {
+      readonly cpuProfile?: { readonly nodes?: ProfileNode[]; readonly samples?: number[] };
+      readonly timeDeltas?: number[];
+    };
+  };
+};
 
 /** Self time per function on each thread, from the V8 sampling profiler's chunks in a Chrome trace. */
 function profileBreakdown(trace: Buffer): string[] {
@@ -149,7 +208,10 @@ function profileBreakdown(trace: Buffer): string[] {
     self.set(profile, totals);
     samples.forEach((id, index) => {
       const frame = known.get(id)?.callFrame;
-      const key = frame === undefined ? "?" : `${frame.functionName || "(anonymous)"} ${(frame.url ?? "").replace(/^.*\/(node_modules|packages)\//, "$1/")}:${frame.lineNumber}`;
+      const key =
+        frame === undefined
+          ? "?"
+          : `${frame.functionName || "(anonymous)"} ${(frame.url ?? "").replace(/^.*\/(node_modules|packages)\//, "$1/")}:${frame.lineNumber}`;
       totals.set(key, (totals.get(key) ?? 0) + (deltas[index] ?? 0) / 1000);
     });
   }
@@ -157,7 +219,12 @@ function profileBreakdown(trace: Buffer): string[] {
     const sum = [...totals.values()].reduce((a, b) => a + b, 0);
     if (sum < 500) return [];
     const top = [...totals.entries()].sort((a, b) => b[1] - a[1]).slice(0, 25);
-    return [`profile ${profile}: ${sum.toFixed(0)} ms sampled`, ...top.map(([key, ms]) => `  ${ms.toFixed(0).padStart(6)} ms ${((ms / sum) * 100).toFixed(1).padStart(5)}% ${key}`)];
+    return [
+      `profile ${profile}: ${sum.toFixed(0)} ms sampled`,
+      ...top.map(
+        ([key, ms]) => `  ${ms.toFixed(0).padStart(6)} ms ${((ms / sum) * 100).toFixed(1).padStart(5)}% ${key}`
+      )
+    ];
   });
 }
 
@@ -165,14 +232,21 @@ try {
   await page.evaluate(() => window.vk.installNpm());
   for (let round = 1; round <= rounds; round += 1) {
     const host = hostInstall(round);
-    await sh(`rm -rf ${GUEST_APP} /tmp/npm-logs${cache === "cold" ? " /home/user/.npm/_cacache" : ""} && mkdir -p ${GUEST_APP}`, "/workspace");
-    await page.evaluate(([file, text]) => window.vk.write(file, text), [`${GUEST_APP}/package.json`, `${JSON.stringify(manifest, null, 2)}\n`] as const);
+    await sh(
+      `rm -rf ${GUEST_APP} /tmp/npm-logs${cache === "cold" ? " /home/user/.npm/_cacache" : ""} && mkdir -p ${GUEST_APP}`,
+      "/workspace"
+    );
+    await page.evaluate(([file, text]) => window.vk.write(file, text), [
+      `${GUEST_APP}/package.json`,
+      `${JSON.stringify(manifest, null, 2)}\n`
+    ] as const);
     await page.evaluate(() => window.vk.sync());
     await page.evaluate(() => window.vk.takeNetEvents());
     const before = await page.evaluate(() => Promise.all([window.vk.kernelStats(), window.vk.storageStats()]));
     const startedAt = Date.now();
     const tracing = process.env["TRACE"] === "1" && round === 1;
-    if (tracing) await session.browser.startTracing(page, { categories: ["disabled-by-default-v8.cpu_profiler", "toplevel"] });
+    if (tracing)
+      await session.browser.startTracing(page, { categories: ["disabled-by-default-v8.cpu_profiler", "toplevel"] });
     const { value: guest, peakMb } = await peakRss(() => sh("npm install --timing --logs-dir=/tmp/npm-logs"));
     if (tracing) {
       const breakdown = profileBreakdown(await session.browser.stopTracing());
@@ -185,7 +259,9 @@ try {
     const timingText = (await sh("cat /tmp/npm-logs/*timing.json", "/workspace")).stdout;
     const guestTiming = timingText === "" ? {} : ((JSON.parse(timingText) as { timers: Timing }).timers ?? {});
     const guestTree = await page.evaluate((dir) => window.vk.tree(dir), `${GUEST_APP}/node_modules`);
-    const guestLock = await page.evaluate((file) => window.vk.readText(file), `${GUEST_APP}/package-lock.json`).catch(() => "");
+    const guestLock = await page
+      .evaluate((file) => window.vk.readText(file), `${GUEST_APP}/package-lock.json`)
+      .catch(() => "");
     const differences = diffTrees(host.tree, guestTree);
     const device = (stats: (typeof before)[1]) => Object.values(stats.device ?? {}).reduce((sum, op) => sum + op.ms, 0);
     const summary = {
@@ -193,7 +269,12 @@ try {
       cache,
       round,
       at: new Date(startedAt).toISOString(),
-      host: { ms: Math.round(host.ms), status: host.status, timing: host.timing, entries: Object.keys(host.tree).length },
+      host: {
+        ms: Math.round(host.ms),
+        status: host.status,
+        timing: host.timing,
+        entries: Object.keys(host.tree).length
+      },
       guest: {
         ms: Math.round(guest.ms),
         status: guest.status,
@@ -202,7 +283,9 @@ try {
         requests: fetched.length,
         refused: events.length - fetched.length,
         bytes: fetched.reduce((sum, event) => sum + event.bytes, 0),
-        networkBusyMs: Math.round(busyMs(fetched.map((event) => [event.startedAt, event.startedAt + event.totalMs] as const))),
+        networkBusyMs: Math.round(
+          busyMs(fetched.map((event) => [event.startedAt, event.startedAt + event.totalMs] as const))
+        ),
         kernelCalls: after[0].calls - before[0].calls,
         deviceMs: Math.round(device(after[1]) - device(before[1])),
         peakChromeRssMb: Math.round(peakMb),
@@ -214,10 +297,27 @@ try {
       guestStderr: guest.stderr.slice(-2000),
       hostStderr: host.stderr.slice(-1000)
     };
-    const requests = fetched.map((event) => ({ url: event.url.replace(REGISTRY, "/"), status: event.status, startedAt: Math.round(event.startedAt), headersMs: Math.round(event.headersMs), totalMs: Math.round(event.totalMs), bytes: event.bytes }));
+    const requests = fetched.map((event) => ({
+      url: event.url.replace(REGISTRY, "/"),
+      status: event.status,
+      startedAt: Math.round(event.startedAt),
+      headersMs: Math.round(event.headersMs),
+      totalMs: Math.round(event.totalMs),
+      bytes: event.bytes
+    }));
     fs.appendFileSync(path.join(results, `${set}-${cache}.jsonl`), `${JSON.stringify({ ...summary, requests })}\n`);
-    console.log(JSON.stringify({ ...summary, host: { ...summary.host, timing: undefined }, guest: { ...summary.guest, timing: undefined } }));
-    if (differences.length > 0 || !summary.sameLock) fs.writeFileSync(path.join(results, `${set}-${cache}-${round}-diff.txt`), `${differences.join("\n")}\n--- host lock\n${host.lock}\n--- guest lock\n${guestLock}\n`);
+    console.log(
+      JSON.stringify({
+        ...summary,
+        host: { ...summary.host, timing: undefined },
+        guest: { ...summary.guest, timing: undefined }
+      })
+    );
+    if (differences.length > 0 || !summary.sameLock)
+      fs.writeFileSync(
+        path.join(results, `${set}-${cache}-${round}-diff.txt`),
+        `${differences.join("\n")}\n--- host lock\n${host.lock}\n--- guest lock\n${guestLock}\n`
+      );
   }
   if (process.env["AFTER"] !== undefined) {
     const fixture = path.resolve(import.meta.dirname, "../../../../tests/fixtures", set);
@@ -227,18 +327,38 @@ try {
     }
     for (const command of process.env["AFTER"].split(";")) {
       const run = await sh(command);
-      console.log(`$ ${command}: ${JSON.stringify(run.status)} in ${run.ms.toFixed(0)} ms\n${run.stdout.slice(-1500)}\n${run.stderr.slice(-1500)}`);
+      console.log(
+        `$ ${command}: ${JSON.stringify(run.status)} in ${run.ms.toFixed(0)} ms\n${run.stdout.slice(-1500)}\n${run.stderr.slice(-1500)}`
+      );
     }
     if (process.env["BUILD"] === "1") {
       // The host builds natively (its own platform's rolldown and lightningcss); the design records wasm and native output as identical.
       const hostApp = path.join(SCRATCH, "host", `${set}-native`);
       fs.rmSync(hostApp, { recursive: true, force: true });
       fs.cpSync(path.resolve(import.meta.dirname, "../../../../tests/fixtures", set), hostApp, { recursive: true });
-      const hostEnv = { HOME: path.join(SCRATCH, "host", "home"), PATH: `${path.dirname(HOST_NODE)}:/usr/bin:/bin`, npm_config_userconfig: path.join(SCRATCH, "host", "empty-userconfig"), npm_config_globalconfig: path.join(SCRATCH, "host", "empty-globalconfig"), npm_config_cache: path.join(SCRATCH, "host", "cache", set), npm_config_registry: REGISTRY, npm_config_audit: "false", npm_config_update_notifier: "false" };
+      const hostEnv = {
+        HOME: path.join(SCRATCH, "host", "home"),
+        PATH: `${path.dirname(HOST_NODE)}:/usr/bin:/bin`,
+        npm_config_userconfig: path.join(SCRATCH, "host", "empty-userconfig"),
+        npm_config_globalconfig: path.join(SCRATCH, "host", "empty-globalconfig"),
+        npm_config_cache: path.join(SCRATCH, "host", "cache", set),
+        npm_config_registry: REGISTRY,
+        npm_config_audit: "false",
+        npm_config_update_notifier: "false"
+      };
       spawnSync(HOST_NODE, [HOST_NPM, "install"], { cwd: hostApp, encoding: "utf8", env: hostEnv });
-      const built = spawnSync(HOST_NODE, ["node_modules/vite/bin/vite.js", "build"], { cwd: hostApp, encoding: "utf8", env: { PATH: hostEnv.PATH } });
-      const differences = diffTrees(hostTree(path.join(hostApp, "dist")), await page.evaluate((dir) => window.vk.tree(dir), `${GUEST_APP}/dist`));
-      console.log(`host vite build: ${built.status}; dist differences: ${differences.length}\n${differences.slice(0, 10).join("\n")}`);
+      const built = spawnSync(HOST_NODE, ["node_modules/vite/bin/vite.js", "build"], {
+        cwd: hostApp,
+        encoding: "utf8",
+        env: { PATH: hostEnv.PATH }
+      });
+      const differences = diffTrees(
+        hostTree(path.join(hostApp, "dist")),
+        await page.evaluate((dir) => window.vk.tree(dir), `${GUEST_APP}/dist`)
+      );
+      console.log(
+        `host vite build: ${built.status}; dist differences: ${differences.length}\n${differences.slice(0, 10).join("\n")}`
+      );
     }
   }
 } finally {

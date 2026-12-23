@@ -66,7 +66,11 @@ export class Signals {
       (options.restart === true ? bits(SIG.SA_RESTART) : 0n) |
       (options.once === true ? bits(SIG.SA_RESETHAND) : 0n) |
       (options.nodefer === true ? bits(SIG.SA_NODEFER) : 0n);
-    this.#sys.rt_sigaction(signal, { sa_handler: token, sa_flags: flags, sa_restorer: 0n, sa_mask: options.mask ?? 0n }, SIGSET_SIZE);
+    this.#sys.rt_sigaction(
+      signal,
+      { sa_handler: token, sa_flags: flags, sa_restorer: 0n, sa_mask: options.mask ?? 0n },
+      SIGSET_SIZE
+    );
   }
 
   ignore(signal: number): void {

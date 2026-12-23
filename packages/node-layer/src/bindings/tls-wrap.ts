@@ -37,7 +37,11 @@ const CLEAR_OUT_CHUNK = 16384;
 const SSL_TLSEXT_ERR_OK = 1;
 const SSL_TLSEXT_ERR_NOACK = 3;
 /** X509_V_ERR_* for GetValidationErrorReason's hint. */
-const X509_V_ERR = { UNABLE_TO_GET_ISSUER_CERT: 2, DEPTH_ZERO_SELF_SIGNED_CERT: 18, UNABLE_TO_VERIFY_LEAF_SIGNATURE: 21 } as const;
+const X509_V_ERR = {
+  UNABLE_TO_GET_ISSUER_CERT: 2,
+  DEPTH_ZERO_SELF_SIGNED_CERT: 18,
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: 21
+} as const;
 
 type Parent = StreamHandle & Record<string, unknown>;
 type Mode = "pending" | "real" | "bridge";
@@ -136,14 +140,20 @@ class ClientHelloParser {
       const parsed = this.#parseClientHello(data);
       if (parsed === undefined) return this.end();
       ({ session, servername, ticket } = parsed);
-      if (session === undefined || session.size > 32 || session.offset + session.size > data.byteLength) return this.end();
+      if (session === undefined || session.size > 32 || session.offset + session.size > data.byteLength)
+        return this.end();
     }
     this.#state = "paused";
-    const sessionId = session === undefined ? new Uint8Array(0) : data.slice(session.offset, session.offset + session.size);
+    const sessionId =
+      session === undefined ? new Uint8Array(0) : data.slice(session.offset, session.offset + session.size);
     this.#onHello?.({ sessionId, servername, hasTicket: ticket !== undefined && ticket !== 0 });
   }
 
-  #parseClientHello(data: Uint8Array): { session: { offset: number; size: number }; servername: Uint8Array | undefined; ticket: number | undefined } | undefined {
+  #parseClientHello(
+    data: Uint8Array
+  ):
+    | { session: { offset: number; size: number }; servername: Uint8Array | undefined; ticket: number | undefined }
+    | undefined {
     const avail = data.byteLength;
     const u16 = (at: number): number => ((data[at] ?? 0) << 8) + (data[at + 1] ?? 0);
     const sessionOffset = this.#bodyOffset + 4 + 2 + 32;
@@ -171,7 +181,7 @@ class ClientHelloParser {
         if (length >= 2) {
           const namesLength = ((ext[0] ?? 0) << 8) + (ext[1] ?? 0);
           if (namesLength + 2 <= length) {
-            for (let offset = 2; offset < 2 + namesLength; ) {
+            for (let offset = 2; offset < 2 + namesLength;) {
               if (offset + 3 > length || ext[offset] !== 0) break;
               const nameLength = ((ext[offset + 1] ?? 0) << 8) + (ext[offset + 2] ?? 0);
               offset += 3;
@@ -203,7 +213,8 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
     if (fastBuffer === undefined) throw new Error("internal/buffer has no FastBuffer");
     return fastBuffer;
   };
-  const toBuffer = (bytes: Uint8Array): Uint8Array => new (FastBuffer())(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const toBuffer = (bytes: Uint8Array): Uint8Array =>
+    new (FastBuffer())(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const later = (wrap: AsyncWrap, run: () => void): void => loop.post(() => loop.callback(wrap, run));
   /**
    * Callback scopes open while a socket's read is fed through TLS. In Node the parent's read reaches
@@ -411,7 +422,9 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
 
     // Node 26's StreamBase writes: lib/ passes null for a WriteWrap made here (see jsWrite).
     writeBuffer(request: StreamRequest | null, data: ArrayBufferView): number | StreamRequest {
-      return jsWrite(state, request, (req) => this.#write(req, [bytesOf(data)], () => this.#parent.writeBuffer(req, data) as number));
+      return jsWrite(state, request, (req) =>
+        this.#write(req, [bytesOf(data)], () => this.#parent.writeBuffer(req, data) as number)
+      );
     }
 
     writev(request: StreamRequest | null, chunks: readonly unknown[], allBuffers: boolean): number | StreamRequest {
@@ -421,26 +434,40 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
       } else {
         for (let i = 0; i < chunks.length; i += 2) {
           const chunk = chunks[i];
-          parts.push(ArrayBuffer.isView(chunk) ? bytesOf(chunk) : encodeString(String(chunk), encodingNamed(String(chunks[i + 1]))));
+          parts.push(
+            ArrayBuffer.isView(chunk)
+              ? bytesOf(chunk)
+              : encodeString(String(chunk), encodingNamed(String(chunks[i + 1])))
+          );
         }
       }
-      return jsWrite(state, request, (req) => this.#write(req, parts, () => this.#parent.writev(req, chunks, allBuffers) as number));
+      return jsWrite(state, request, (req) =>
+        this.#write(req, parts, () => this.#parent.writev(req, chunks, allBuffers) as number)
+      );
     }
 
     writeUtf8String(request: StreamRequest | null, value: string): number | StreamRequest {
-      return jsWrite(state, request, (req) => this.#write(req, [encodeString(value, "utf8")], () => this.#parent.writeUtf8String(req, value) as number));
+      return jsWrite(state, request, (req) =>
+        this.#write(req, [encodeString(value, "utf8")], () => this.#parent.writeUtf8String(req, value) as number)
+      );
     }
 
     writeLatin1String(request: StreamRequest | null, value: string): number | StreamRequest {
-      return jsWrite(state, request, (req) => this.#write(req, [encodeString(value, "latin1")], () => this.#parent.writeLatin1String(req, value) as number));
+      return jsWrite(state, request, (req) =>
+        this.#write(req, [encodeString(value, "latin1")], () => this.#parent.writeLatin1String(req, value) as number)
+      );
     }
 
     writeAsciiString(request: StreamRequest | null, value: string): number | StreamRequest {
-      return jsWrite(state, request, (req) => this.#write(req, [encodeString(value, "ascii")], () => this.#parent.writeAsciiString(req, value) as number));
+      return jsWrite(state, request, (req) =>
+        this.#write(req, [encodeString(value, "ascii")], () => this.#parent.writeAsciiString(req, value) as number)
+      );
     }
 
     writeUcs2String(request: StreamRequest | null, value: string): number | StreamRequest {
-      return jsWrite(state, request, (req) => this.#write(req, [encodeString(value, "utf16le")], () => this.#parent.writeUcs2String(req, value) as number));
+      return jsWrite(state, request, (req) =>
+        this.#write(req, [encodeString(value, "utf16le")], () => this.#parent.writeUcs2String(req, value) as number)
+      );
     }
 
     /** StreamBase::Write over DoWrite, which TLSWrap always completes asynchronously. */
@@ -606,7 +633,8 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
       const oncomplete = request.oncomplete;
       // A WriteWrap lib/ has not been handed yet keeps the status for lib/ to replay.
       if (!isCallable(oncomplete)) (request as { writeStatus?: unknown }).writeStatus = status;
-      if (isCallable(oncomplete)) runInFrame(AsyncWrap.frameOf(this), () => Reflect.apply(oncomplete, request, [status, this, error]));
+      if (isCallable(oncomplete))
+        runInFrame(AsyncWrap.frameOf(this), () => Reflect.apply(oncomplete, request, [status, this, error]));
     }
 
     #sslError(): { error: Error | undefined; message: string } {
@@ -639,7 +667,10 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
         if (chunk === undefined) break;
         let current = 0;
         while (current < chunk.byteLength) {
-          const avail = this.#userBuffer === undefined ? chunk.byteLength - current : Math.min(this.#userBuffer.byteLength, chunk.byteLength - current);
+          const avail =
+            this.#userBuffer === undefined
+              ? chunk.byteLength - current
+              : Math.min(this.#userBuffer.byteLength, chunk.byteLength - current);
           this.#emitRead(avail, chunk.subarray(current, current + avail));
           // The guest can destroy the connection in its read callback.
           if (this.#ssl === 0) return;
@@ -691,7 +722,8 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
           this.#currentEmptyWrite = request;
           const inner = { oncomplete: (status: number) => this.#onStreamAfterWrite(status) };
           const err = this.#parent.writeBuffer(inner, new Uint8Array(0));
-          if (err === 0 && state[STREAM_STATE.kLastWriteWasAsync] === 0) this.#setImmediate(() => this.#onStreamAfterWrite(0));
+          if (err === 0 && state[STREAM_STATE.kLastWriteWasAsync] === 0)
+            this.#setImmediate(() => this.#onStreamAfterWrite(0));
           return 0;
         }
       }
@@ -837,7 +869,12 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
 
     setVerifyMode(requestCert: unknown, rejectUnauthorized: unknown): void {
       if (this.#ssl === 0) return;
-      this.#call("oc_tls_set_verify_mode", this.#ssl, requestCert === true ? 1 : 0, rejectUnauthorized === true ? 1 : 0);
+      this.#call(
+        "oc_tls_set_verify_mode",
+        this.#ssl,
+        requestCert === true ? 1 : 0,
+        rejectUnauthorized === true ? 1 : 0
+      );
     }
 
     enableSessionCallbacks(): void {
@@ -846,7 +883,11 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
       this.#hello.start(
         (hello: ClientHello) =>
           this.#make("onclienthello", [
-            { sessionId: toBuffer(hello.sessionId), servername: hello.servername === undefined ? "" : latin1(hello.servername), tlsTicket: hello.hasTicket }
+            {
+              sessionId: toBuffer(hello.sessionId),
+              servername: hello.servername === undefined ? "" : latin1(hello.servername),
+              tlsTicket: hello.hasTicket
+            }
           ]),
         () => this.#cycle()
       );
@@ -893,7 +934,8 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
     }
 
     certCbDone(): void {
-      if (!this.#waitingCertCb || !this.#certCbRunning) throw new Error("tls_wrap: certCbDone() without a certificate callback");
+      if (!this.#waitingCertCb || !this.#certCbRunning)
+        throw new Error("tls_wrap: certCbDone() without a certificate callback");
       const context: unknown = Reflect.get(this, "sni_context");
       const entry = typeof context === "object" && context !== null ? tls().contexts.get(context) : undefined;
       if (entry !== undefined) {
@@ -911,7 +953,8 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
     setALPNProtocols(protocols: unknown): void {
       if (!(protocols instanceof Uint8Array)) throw new TypeError("Must give a Buffer as first argument");
       const names: string[] = [];
-      for (let at = 0; at < protocols.byteLength; at += 1 + (protocols[at] ?? 0)) names.push(latin1(protocols.subarray(at + 1, at + 1 + (protocols[at] ?? 0))));
+      for (let at = 0; at < protocols.byteLength; at += 1 + (protocols[at] ?? 0))
+        names.push(latin1(protocols.subarray(at + 1, at + 1 + (protocols[at] ?? 0))));
       this.#alpn = names;
       if (this.#ssl === 0) return;
       const openssl = tls().openssl;
@@ -939,7 +982,8 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
     }
 
     setServername(name: unknown): void {
-      if (typeof name !== "string" || this.#started || this.#isServer) throw new Error("tls_wrap: setServername takes a string, on a client before start()");
+      if (typeof name !== "string" || this.#started || this.#isServer)
+        throw new Error("tls_wrap: setServername takes a string, on a client before start()");
       this.#servername = name;
       if (this.#ssl === 0) return;
       const openssl = tls().openssl;
@@ -952,7 +996,9 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
       if (this.#ssl === 0) return;
       const bytes = bytesOf(session);
       const openssl = tls().openssl;
-      const result = openssl.scoped((a) => openssl.call("oc_tls_set_session", this.#ssl, a.bytes(bytes), bytes.byteLength));
+      const result = openssl.scoped((a) =>
+        openssl.call("oc_tls_set_session", this.#ssl, a.bytes(bytes), bytes.byteLength)
+      );
       if (result === -1) throw new Error("SSL_set_session error");
     }
 
@@ -980,7 +1026,9 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
       let reason = base;
       if (reason === "") return null;
       const suggest =
-        err === X509_V_ERR.UNABLE_TO_VERIFY_LEAF_SIGNATURE || err === X509_V_ERR.DEPTH_ZERO_SELF_SIGNED_CERT || (err === X509_V_ERR.UNABLE_TO_GET_ISSUER_CERT && !useSystemCa());
+        err === X509_V_ERR.UNABLE_TO_VERIFY_LEAF_SIGNATURE ||
+        err === X509_V_ERR.DEPTH_ZERO_SELF_SIGNED_CERT ||
+        (err === X509_V_ERR.UNABLE_TO_GET_ISSUER_CERT && !useSystemCa());
       if (suggest) reason += "; if the root CA is installed locally, try running Node.js with --use-system-ca";
       const error = new Error(reason);
       if (code !== "") Object.assign(error, { code });
@@ -988,9 +1036,12 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
     }
 
     getCipher(): Record<string, string | undefined> | undefined {
-      if (this.#mode === "bridge") return { name: "BROWSER_FETCH_BRIDGE", standardName: "BROWSER_FETCH_BRIDGE", version: "TLSv1.3" };
+      if (this.#mode === "bridge")
+        return { name: "BROWSER_FETCH_BRIDGE", standardName: "BROWSER_FETCH_BRIDGE", version: "TLSv1.3" };
       if (this.#ssl === 0 || tls().openssl.call("oc_tls_cipher", this.#ssl) === 0) return undefined;
-      const [name, standardName, version] = latin1(tls().openssl.takeOut()).split("\0").map((value) => (value === "\x01" ? undefined : value));
+      const [name, standardName, version] = latin1(tls().openssl.takeOut())
+        .split("\0")
+        .map((value) => (value === "\x01" ? undefined : value));
       return { name, standardName, version };
     }
 
@@ -1010,7 +1061,8 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
         const size = a.ints(1);
         const kind = openssl.call("oc_tls_ephemeral_key", this.#ssl, size);
         if (kind === 1) Object.assign(info, { type: "DH", size: openssl.native.i32(size) });
-        if (kind === 2) Object.assign(info, { type: "ECDH", name: latin1(openssl.takeOut()), size: openssl.native.i32(size) });
+        if (kind === 2)
+          Object.assign(info, { type: "ECDH", name: latin1(openssl.takeOut()), size: openssl.native.i32(size) });
         // Node 26: the negotiated group when the peer's key is none of those (X25519MLKEM768).
         if (kind === 3) Object.assign(info, { type: "TLSGroup", name: latin1(openssl.takeOut()) });
       });
@@ -1035,7 +1087,8 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
 
     exportKeyingMaterial(length: unknown, label: unknown, context: unknown): Uint8Array {
       if (this.#mode === "bridge") throw codedError(Error, NOT_BRIDGED, "the fetch bridge has no TLS keys to export");
-      if (typeof length !== "number" || typeof label !== "string") throw new Error("tls_wrap: exportKeyingMaterial(length, label[, context])");
+      if (typeof length !== "number" || typeof label !== "string")
+        throw new Error("tls_wrap: exportKeyingMaterial(length, label[, context])");
       const openssl = tls().openssl;
       const labelBytes = new TextEncoder().encode(label);
       const contextBytes = context === undefined ? undefined : bytesOf(context as ArrayBufferView);
@@ -1070,7 +1123,8 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
 
     setOCSPResponse(response?: unknown): void {
       if (arguments.length < 1) throw codedError(TypeError, "ERR_MISSING_ARGS", "OCSP response argument is mandatory");
-      if (!ArrayBuffer.isView(response)) throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", "OCSP response must be a buffer");
+      if (!ArrayBuffer.isView(response))
+        throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", "OCSP response must be a buffer");
       this.#ocspResponse = bytesOf(response).slice();
     }
 
@@ -1082,7 +1136,9 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
       if (typeof hint !== "string") throw new Error("tls_wrap: setPskIdentityHint takes a string");
       const openssl = tls().openssl;
       if (openssl.scoped((a) => openssl.call("oc_tls_set_psk_hint", this.#ssl, a.string(hint))) === 1) return;
-      this.#make("onerror", [codedError(Error, "ERR_TLS_PSK_SET_IDENTITY_HINT_FAILED", "Failed to set PSK identity hint")]);
+      this.#make("onerror", [
+        codedError(Error, "ERR_TLS_PSK_SET_IDENTITY_HINT_FAILED", "Failed to set PSK identity hint")
+      ]);
     }
 
     writesIssuedByPrevListenerDone(): void {
@@ -1103,7 +1159,8 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
       const x509 = this.#x509();
       try {
         const objects = pointers.map((pointer) => x509.legacyOf(pointer));
-        for (let i = 0; i + 1 < objects.length; i += 1) (objects[i] as Record<string, unknown>)["issuerCertificate"] = objects[i + 1];
+        for (let i = 0; i + 1 < objects.length; i += 1)
+          (objects[i] as Record<string, unknown>)["issuerCertificate"] = objects[i + 1];
         const last = objects[objects.length - 1];
         if (selfLoop && last !== undefined) last["issuerCertificate"] = last;
         return objects[0];
@@ -1180,7 +1237,15 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
       this.#bridgeStarted = true;
       const entry = tls().contexts.get(this.#context);
       if (entry !== undefined && tls().openssl.call("oc_sc_has_identity", entry.pointer) === 1) {
-        later(this, () => this.#make("onerror", [codedError(Error, NOT_BRIDGED, "client certificates need TLS to the server itself; the browser's fetch, which reaches hosts outside the kernel, cannot present one")]));
+        later(this, () =>
+          this.#make("onerror", [
+            codedError(
+              Error,
+              NOT_BRIDGED,
+              "client certificates need TLS to the server itself; the browser's fetch, which reaches hosts outside the kernel, cannot present one"
+            )
+          ])
+        );
         return;
       }
       this.#parent.writeLatin1String({}, `${TLS_BRIDGE_PREAMBLE}${this.#servername ?? ""}\n`);
@@ -1221,7 +1286,10 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
       const peer: Record<string, unknown> = {};
       const named = this.#parent["getpeername"];
       if (isCallable(named)) Reflect.apply(named, this.#parent, [peer]);
-      const names = [this.#servername === undefined ? undefined : `DNS:${this.#servername}`, typeof peer["address"] === "string" ? `IP Address:${peer["address"]}` : undefined].filter((name) => name !== undefined);
+      const names = [
+        this.#servername === undefined ? undefined : `DNS:${this.#servername}`,
+        typeof peer["address"] === "string" ? `IP Address:${peer["address"]}` : undefined
+      ].filter((name) => name !== undefined);
       const cert: Record<string, unknown> = {
         subject: { CN: this.#servername ?? String(peer["address"] ?? "") },
         issuer: { O: TLS_BRIDGE_ISSUER },
@@ -1245,7 +1313,8 @@ export function tlsWrapBinding(rt: Runtime, native: () => Native): BindingObject
     TLSWrap,
     HAVE_SSL_TRACE: 0,
     wrap(handle: unknown, context: unknown, isServer: unknown, hasActiveWrite: unknown): TLSWrap {
-      if (typeof handle !== "object" || handle === null || !("isStreamBase" in handle)) throw new TypeError("tls_wrap.wrap() needs a stream handle");
+      if (typeof handle !== "object" || handle === null || !("isStreamBase" in handle))
+        throw new TypeError("tls_wrap.wrap() needs a stream handle");
       if (typeof context !== "object" || context === null) throw new TypeError("tls_wrap.wrap() needs a SecureContext");
       return new TLSWrap(handle as Parent, context, isServer === true, hasActiveWrite === true);
     }

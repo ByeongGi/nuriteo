@@ -6,9 +6,7 @@ export interface AdminMaintenanceStatus {
   readonly writeAdmissionOpen: boolean;
 }
 
-export async function getAdminMaintenanceStatus(
-  client: ApiClient
-): Promise<AdminMaintenanceStatus> {
+export async function getAdminMaintenanceStatus(client: ApiClient): Promise<AdminMaintenanceStatus> {
   const response = await client.get<AdminMaintenanceStatus>("/admin/maintenance");
   return response.data;
 }

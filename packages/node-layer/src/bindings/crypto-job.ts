@@ -21,13 +21,16 @@ export type JobHost = { ondone: unknown };
 
 /** GetCryptoJobMode: a uint32 no greater than kCryptoJobWebCrypto. */
 export function jobMode(value: unknown): number {
-  if (value !== JOB.async && value !== JOB.sync && value !== JOB.webCrypto) throw new Error("crypto binding: mode must be a CryptoJobMode");
+  if (value !== JOB.async && value !== JOB.sync && value !== JOB.webCrypto)
+    throw new Error("crypto binding: mode must be a CryptoJobMode");
   return value;
 }
 
 /** CreateWebCryptoJobError: new DOMException(message, { name: 'OperationError', cause }). */
 export function webCryptoJobError(rt: Runtime, cause: unknown): unknown {
-  const DOMException = rt.perContextExports["DOMException"] as (new (message: string, options: object) => Error) | undefined;
+  const DOMException = rt.perContextExports["DOMException"] as
+    | (new (message: string, options: object) => Error)
+    | undefined;
   if (typeof DOMException !== "function") return cause;
   return new DOMException("The operation failed for an operation-specific reason", { name: "OperationError", cause });
 }
@@ -70,7 +73,13 @@ function resolveWebCrypto(resolve: (value: unknown) => void, reject: (error: unk
  * returning a promise is async only (the browser's SubtleCrypto). `webCryptoResult` turns the
  * result into what the WebCrypto mode resolves with, when that differs from the async result.
  */
-export function runJob(rt: Runtime, job: JobHost, mode: number, work: () => unknown, webCryptoResult?: (result: unknown) => unknown): unknown {
+export function runJob(
+  rt: Runtime,
+  job: JobHost,
+  mode: number,
+  work: () => unknown,
+  webCryptoResult?: (result: unknown) => unknown
+): unknown {
   if (mode === JOB.sync) {
     try {
       const result = work();

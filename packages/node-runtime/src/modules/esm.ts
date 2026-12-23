@@ -1,7 +1,24 @@
 import type { EsmRecord } from "./cache.ts";
 import type { ModuleRuntime } from "./runtime.ts";
 import type { EsmContext, RuntimeNamespace, RuntimeValue } from "../types.ts";
-import { collectDeclarationExports, collectDefaultDeclarationExport, hasAnonymousDefaultDeclarationExport, isPromiseLike, prepareSyncEsmSource, protectImportExportLinesInsideLiterals, restoreImportMetaInStringLiterals, rewriteDefaultAndNamedImport, rewriteDefaultAndNamespaceImport, rewriteDestructuredConstExport, rewriteNamedExport, rewriteNamedImportBindings, rewriteNamedReExport, rewriteNamespaceReExport, rewriteStarReExport, stripBlockComments } from "./esm-eval-free.ts";
+import {
+  collectDeclarationExports,
+  collectDefaultDeclarationExport,
+  hasAnonymousDefaultDeclarationExport,
+  isPromiseLike,
+  prepareSyncEsmSource,
+  protectImportExportLinesInsideLiterals,
+  restoreImportMetaInStringLiterals,
+  rewriteDefaultAndNamedImport,
+  rewriteDefaultAndNamespaceImport,
+  rewriteDestructuredConstExport,
+  rewriteNamedExport,
+  rewriteNamedImportBindings,
+  rewriteNamedReExport,
+  rewriteNamespaceReExport,
+  rewriteStarReExport,
+  stripBlockComments
+} from "./esm-eval-free.ts";
 
 export async function evaluateEsm(runtime: ModuleRuntime, url: string): Promise<RuntimeNamespace> {
   const canonicalUrl = runtime.cache.canonicalize(url);
@@ -53,7 +70,6 @@ export async function evaluateEsm(runtime: ModuleRuntime, url: string): Promise<
   return namespace;
 }
 
-
 export function evaluateEsmSync(runtime: ModuleRuntime, url: string): RuntimeNamespace {
   const canonicalUrl = runtime.cache.canonicalize(url);
   const existing = runtime.cache.esm.get(canonicalUrl);
@@ -104,8 +120,12 @@ export function evaluateEsmSync(runtime: ModuleRuntime, url: string): RuntimeNam
   return namespace;
 }
 
-
-function defineBinding(namespace: RuntimeNamespace, bindings: Map<string, () => RuntimeValue>, name: string, getter: () => RuntimeValue): void {
+function defineBinding(
+  namespace: RuntimeNamespace,
+  bindings: Map<string, () => RuntimeValue>,
+  name: string,
+  getter: () => RuntimeValue
+): void {
   bindings.set(name, getter);
   if (!Object.prototype.hasOwnProperty.call(namespace, name)) {
     Object.defineProperty(namespace, name, {
@@ -114,7 +134,6 @@ function defineBinding(namespace: RuntimeNamespace, bindings: Map<string, () => 
     });
   }
 }
-
 
 export function cjsNamespace(exports: RuntimeValue): RuntimeNamespace {
   const namespace: RuntimeNamespace = {};
@@ -134,8 +153,11 @@ export function cjsNamespace(exports: RuntimeValue): RuntimeNamespace {
   return namespace;
 }
 
-
-function compileEsmSource(source: string, filename: string, globals: Record<string, RuntimeValue>): (context: EsmContext) => Promise<void> {
+function compileEsmSource(
+  source: string,
+  filename: string,
+  globals: Record<string, RuntimeValue>
+): (context: EsmContext) => Promise<void> {
   return createEsmSourceCompiler({
     filename,
     globals,
@@ -144,11 +166,17 @@ function compileEsmSource(source: string, filename: string, globals: Record<stri
   });
 }
 
-
-function compileEsmSourceSync(source: string, filename: string, globals: Record<string, RuntimeValue>): (context: EsmContext) => void {
-  return createSyncEsmSourceCompiler(prepareSyncEsmSource(source, importMetaRewriteModeFor(filename)), filename, globals);
+function compileEsmSourceSync(
+  source: string,
+  filename: string,
+  globals: Record<string, RuntimeValue>
+): (context: EsmContext) => void {
+  return createSyncEsmSourceCompiler(
+    prepareSyncEsmSource(source, importMetaRewriteModeFor(filename)),
+    filename,
+    globals
+  );
 }
-
 
 function createEsmSourceCompiler(options: {
   filename: string;
@@ -157,16 +185,28 @@ function createEsmSourceCompiler(options: {
   preparedSource: string;
 }): (context: EsmContext) => Promise<void> {
   const { filename, globals, originalSource, preparedSource } = options;
-  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (...args: string[]) => (context: {
-    dynamicImport: (specifier: string) => Promise<RuntimeNamespace>;
-    exportConst: (name: string, value: RuntimeValue) => void;
-    exportLive: (name: string, getter: () => RuntimeValue) => void;
-  }, process: RuntimeValue, global: RuntimeValue, console: RuntimeValue, globalThis: RuntimeValue) => Promise<void>;
-  let compiled: (context: {
-    dynamicImport: (specifier: string) => Promise<RuntimeNamespace>;
-    exportConst: (name: string, value: RuntimeValue) => void;
-    exportLive: (name: string, getter: () => RuntimeValue) => void;
-  }, process: RuntimeValue, global: RuntimeValue, console: RuntimeValue, globalThis: RuntimeValue) => Promise<void>;
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (...args: string[]) => (
+    context: {
+      dynamicImport: (specifier: string) => Promise<RuntimeNamespace>;
+      exportConst: (name: string, value: RuntimeValue) => void;
+      exportLive: (name: string, getter: () => RuntimeValue) => void;
+    },
+    process: RuntimeValue,
+    global: RuntimeValue,
+    console: RuntimeValue,
+    globalThis: RuntimeValue
+  ) => Promise<void>;
+  let compiled: (
+    context: {
+      dynamicImport: (specifier: string) => Promise<RuntimeNamespace>;
+      exportConst: (name: string, value: RuntimeValue) => void;
+      exportLive: (name: string, getter: () => RuntimeValue) => void;
+    },
+    process: RuntimeValue,
+    global: RuntimeValue,
+    console: RuntimeValue,
+    globalThis: RuntimeValue
+  ) => Promise<void>;
   try {
     compiled = new AsyncFunction(
       "__context",
@@ -181,21 +221,47 @@ function createEsmSourceCompiler(options: {
       if (error instanceof SyntaxError && error.message.includes("import.meta")) {
         const fallbackIndex = preparedSource.search(/import[\s\S]{0,32}meta/);
         const line = fallbackIndex >= 0 ? preparedSource.slice(0, fallbackIndex).split("\n").length : null;
-        const snippet = fallbackIndex >= 0 ? preparedSource.slice(Math.max(0, fallbackIndex - 80), fallbackIndex + 160).replace(/\s+/g, " ").trim() : null;
-        throw new SyntaxError(`${error.message} while compiling ${filename}${line ? ` near transformed line ${line}` : ""}${snippet ? `: ${snippet}` : ""}`);
+        const snippet =
+          fallbackIndex >= 0
+            ? preparedSource
+                .slice(Math.max(0, fallbackIndex - 80), fallbackIndex + 160)
+                .replace(/\s+/g, " ")
+                .trim()
+            : null;
+        throw new SyntaxError(
+          `${error.message} while compiling ${filename}${line ? ` near transformed line ${line}` : ""}${snippet ? `: ${snippet}` : ""}`
+        );
       }
       throw error;
     }
     const evalFreeCompiler = compileEvalFreeEsmSource(originalSource, globals);
     if (evalFreeCompiler) return evalFreeCompiler;
-    throw new Error(`ECLICSPUNSUPPORTED: browser worker CSP blocks dynamic ESM evaluation for this module: ${filename}`);
+    throw new Error(
+      `ECLICSPUNSUPPORTED: browser worker CSP blocks dynamic ESM evaluation for this module: ${filename}`
+    );
   }
-  return (context) => compiled(context, globals.process, globals.global, globals.console ?? console, globals.globalThis ?? globals.global);
+  return (context) =>
+    compiled(
+      context,
+      globals.process,
+      globals.global,
+      globals.console ?? console,
+      globals.globalThis ?? globals.global
+    );
 }
 
-
-function createSyncEsmSourceCompiler(source: string, filename: string, globals: Record<string, RuntimeValue>): (context: EsmContext) => void {
-  let compiled: (context: EsmContext, process: RuntimeValue, global: RuntimeValue, console: RuntimeValue, globalThis: RuntimeValue) => void;
+function createSyncEsmSourceCompiler(
+  source: string,
+  filename: string,
+  globals: Record<string, RuntimeValue>
+): (context: EsmContext) => void {
+  let compiled: (
+    context: EsmContext,
+    process: RuntimeValue,
+    global: RuntimeValue,
+    console: RuntimeValue,
+    globalThis: RuntimeValue
+  ) => void;
   try {
     compiled = new Function(
       "__context",
@@ -204,18 +270,33 @@ function createSyncEsmSourceCompiler(source: string, filename: string, globals: 
       "__console",
       "__globalThis",
       `${prepareEsmRuntimeGlobals(source, "importNamespace")}\n//# sourceURL=${filename}`
-    ) as (context: EsmContext, process: RuntimeValue, global: RuntimeValue, console: RuntimeValue, globalThis: RuntimeValue) => void;
+    ) as (
+      context: EsmContext,
+      process: RuntimeValue,
+      global: RuntimeValue,
+      console: RuntimeValue,
+      globalThis: RuntimeValue
+    ) => void;
   } catch (error) {
     if (error instanceof SyntaxError && /await is only valid|Unexpected reserved word/i.test(error.message)) {
       throw new Error(`ERR_REQUIRE_ASYNC_MODULE: ${filename}`);
     }
     throw error;
   }
-  return (context) => compiled(context, globals.process, globals.global, globals.console ?? console, globals.globalThis ?? globals.global);
+  return (context) =>
+    compiled(
+      context,
+      globals.process,
+      globals.global,
+      globals.console ?? console,
+      globals.globalThis ?? globals.global
+    );
 }
 
-
-function prepareEsmRuntimeGlobals(source: string, importHook: "dynamicImport" | "importNamespace" = "dynamicImport"): string {
+function prepareEsmRuntimeGlobals(
+  source: string,
+  importHook: "dynamicImport" | "importNamespace" = "dynamicImport"
+): string {
   const injections = [
     `const __import = __context.${importHook};`,
     "const __exportConst = __context.exportConst;",
@@ -225,23 +306,33 @@ function prepareEsmRuntimeGlobals(source: string, importHook: "dynamicImport" | 
   if (!declaresLexicalBinding(source, "global")) injections.push("const global = __global;");
   if (!declaresLexicalBinding(source, "globalThis")) injections.push("const globalThis = __globalThis;");
   if (!declaresLexicalBinding(source, "console")) injections.push("const console = __console;");
-  if (!declaresLexicalBinding(source, "Buffer")) injections.push("const Buffer = __global?.Buffer ?? __globalThis?.Buffer;");
-  if (!declaresLexicalBinding(source, "setTimeout")) injections.push("const setTimeout = __global?.setTimeout ?? __globalThis?.setTimeout;");
-  if (!declaresLexicalBinding(source, "clearTimeout")) injections.push("const clearTimeout = __global?.clearTimeout ?? __globalThis?.clearTimeout;");
-  if (!declaresLexicalBinding(source, "setInterval")) injections.push("const setInterval = __global?.setInterval ?? __globalThis?.setInterval;");
-  if (!declaresLexicalBinding(source, "clearInterval")) injections.push("const clearInterval = __global?.clearInterval ?? __globalThis?.clearInterval;");
-  if (!declaresLexicalBinding(source, "setImmediate")) injections.push("const setImmediate = __global?.setImmediate ?? __globalThis?.setImmediate;");
-  if (!declaresLexicalBinding(source, "clearImmediate")) injections.push("const clearImmediate = __global?.clearImmediate ?? __globalThis?.clearImmediate;");
+  if (!declaresLexicalBinding(source, "Buffer"))
+    injections.push("const Buffer = __global?.Buffer ?? __globalThis?.Buffer;");
+  if (!declaresLexicalBinding(source, "setTimeout"))
+    injections.push("const setTimeout = __global?.setTimeout ?? __globalThis?.setTimeout;");
+  if (!declaresLexicalBinding(source, "clearTimeout"))
+    injections.push("const clearTimeout = __global?.clearTimeout ?? __globalThis?.clearTimeout;");
+  if (!declaresLexicalBinding(source, "setInterval"))
+    injections.push("const setInterval = __global?.setInterval ?? __globalThis?.setInterval;");
+  if (!declaresLexicalBinding(source, "clearInterval"))
+    injections.push("const clearInterval = __global?.clearInterval ?? __globalThis?.clearInterval;");
+  if (!declaresLexicalBinding(source, "setImmediate"))
+    injections.push("const setImmediate = __global?.setImmediate ?? __globalThis?.setImmediate;");
+  if (!declaresLexicalBinding(source, "clearImmediate"))
+    injections.push("const clearImmediate = __global?.clearImmediate ?? __globalThis?.clearImmediate;");
   return `${injections.join("\n")}\n${source}`;
 }
 
-
-function compileEvalFreeEsmSource(source: string, globals: Record<string, RuntimeValue>): ((context: EsmContext) => Promise<void>) | null {
+function compileEvalFreeEsmSource(
+  source: string,
+  globals: Record<string, RuntimeValue>
+): ((context: EsmContext) => Promise<void>) | null {
   const sourceWithoutShebang = stripShebang(source);
   const importRecords = collectEvalFreeImports(sourceWithoutShebang);
   const functions = collectEvalFreeFunctions(sourceWithoutShebang);
   const topLevel = removeEvalFreeImports(removeEvalFreeFunctionBlocks(sourceWithoutShebang, functions));
-  if (importRecords.length === 0 && functions.length === 0 && !containsEvalFreeExecutableStatement(topLevel)) return null;
+  if (importRecords.length === 0 && functions.length === 0 && !containsEvalFreeExecutableStatement(topLevel))
+    return null;
 
   return async (context) => {
     const scope = new Map<string, RuntimeValue>();
@@ -269,13 +360,11 @@ function compileEvalFreeEsmSource(source: string, globals: Record<string, Runtim
   };
 }
 
-
 interface EvalFreeImportRecord {
   bindings: { imported: string; local: string }[];
   kind: "default" | "named" | "side-effect";
   specifier: string;
 }
-
 
 interface EvalFreeFunctionRecord {
   body: string;
@@ -285,7 +374,6 @@ interface EvalFreeFunctionRecord {
   params: string[];
   start: number;
 }
-
 
 function collectEvalFreeImports(source: string): EvalFreeImportRecord[] {
   const records: EvalFreeImportRecord[] = [];
@@ -323,14 +411,12 @@ function collectEvalFreeImports(source: string): EvalFreeImportRecord[] {
   return records;
 }
 
-
 function removeEvalFreeImports(source: string): string {
   return source
     .replace(/^[ \t]*import\s+[A-Za-z_$][\w$]*\s+from\s+["'][^"']+["'];?[ \t]*$/gm, "")
     .replace(/^[ \t]*import\s+\{[^}\n]+\}\s+from\s+["'][^"']+["'];?[ \t]*$/gm, "")
     .replace(/^[ \t]*import\s+["'][^"']+["'];?[ \t]*$/gm, "");
 }
-
 
 function collectEvalFreeFunctions(source: string): EvalFreeFunctionRecord[] {
   const records: EvalFreeFunctionRecord[] = [];
@@ -347,14 +433,16 @@ function collectEvalFreeFunctions(source: string): EvalFreeFunctionRecord[] {
       end: bodyEnd + 1,
       exported: Boolean(match[1]),
       name,
-      params: (match[3] || "").split(",").map((param) => param.trim()).filter(Boolean),
+      params: (match[3] || "")
+        .split(",")
+        .map((param) => param.trim())
+        .filter(Boolean),
       start: match.index
     });
     pattern.lastIndex = bodyEnd + 1;
   }
   return records;
 }
-
 
 function removeEvalFreeFunctionBlocks(source: string, functions: readonly EvalFreeFunctionRecord[]): string {
   let output = "";
@@ -366,11 +454,9 @@ function removeEvalFreeFunctionBlocks(source: string, functions: readonly EvalFr
   return output + source.slice(cursor);
 }
 
-
 function containsEvalFreeExecutableStatement(source: string): boolean {
   return /(?:^|[;\n])\s*(?:if\s*\(|[A-Za-z_$][\w$]*\s*\(|global(?:This)?\.__[A-Za-z_$][\w$]*\?\.\()/.test(source);
 }
-
 
 async function executeEvalFreeFunction(
   fn: EvalFreeFunctionRecord,
@@ -383,7 +469,6 @@ async function executeEvalFreeFunction(
   fn.params.forEach((param, index) => scope.set(param, args[index]));
   return executeEvalFreeStatements(fn.body, scope, globals, context);
 }
-
 
 async function executeEvalFreeStatements(
   source: string,
@@ -401,7 +486,11 @@ async function executeEvalFreeStatements(
   }
 
   for (const assignment of collectGlobalAssignments(remaining)) {
-    setEvalFreeGlobalValue(globals, assignment.name, evaluateEvalFreeExpression(assignment.expression, scope, globals, context));
+    setEvalFreeGlobalValue(
+      globals,
+      assignment.name,
+      evaluateEvalFreeExpression(assignment.expression, scope, globals, context)
+    );
   }
 
   for (const declaration of collectEvalFreeDeclarations(remaining)) {
@@ -411,16 +500,19 @@ async function executeEvalFreeStatements(
   for (const call of collectGlobalHookCalls(remaining)) {
     const handler = getEvalFreeGlobalValue(globals, call.name);
     if (typeof handler === "function") {
-      (handler as (...args: RuntimeValue[]) => RuntimeValue)(evaluateEvalFreeObjectLiteral(call.argument, scope, globals));
+      (handler as (...args: RuntimeValue[]) => RuntimeValue)(
+        evaluateEvalFreeObjectLiteral(call.argument, scope, globals)
+      );
     }
   }
 
   for (const call of collectEvalFreeFunctionCalls(remaining)) {
     const callable = scope.get(call.name);
     if (typeof callable !== "function") continue;
-    await (callable as (...args: RuntimeValue[]) => RuntimeValue | Promise<RuntimeValue>)(...call.args.map((arg) => evaluateEvalFreeExpression(arg, scope, globals, context)));
+    await (callable as (...args: RuntimeValue[]) => RuntimeValue | Promise<RuntimeValue>)(
+      ...call.args.map((arg) => evaluateEvalFreeExpression(arg, scope, globals, context))
+    );
   }
-
 
   for (const clause of remaining.matchAll(/^[ \t]*export\s+\{([^}\n]+)\};?[ \t]*$/gm)) {
     for (const binding of (clause[1] || "").split(",")) {
@@ -429,12 +521,12 @@ async function executeEvalFreeStatements(
     }
   }
   const defaultExport = remaining.match(/^[ \t]*export\s+default\s+([^;\n]+);?[ \t]*$/m);
-  if (defaultExport?.[1]) context.exportConst("default", evaluateEvalFreeExpression(defaultExport[1], scope, globals, context));
+  if (defaultExport?.[1])
+    context.exportConst("default", evaluateEvalFreeExpression(defaultExport[1], scope, globals, context));
 
   const returnExpression = remaining.match(/\breturn\s+([^;\n]+);?/);
   return returnExpression?.[1] ? evaluateEvalFreeExpression(returnExpression[1], scope, globals, context) : undefined;
 }
-
 
 function collectEvalFreeDeclarations(source: string): { expression: string; name: string }[] {
   return [...source.matchAll(/^[ \t]*(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([\s\S]*?);[ \t]*$/gm)]
@@ -442,8 +534,9 @@ function collectEvalFreeDeclarations(source: string): { expression: string; name
     .filter((declaration) => declaration.name.length > 0);
 }
 
-
-function extractProcessArgvConditional(source: string): { argument: string; end: number; start: number; whenFalse: string; whenTrue: string } | null {
+function extractProcessArgvConditional(
+  source: string
+): { argument: string; end: number; start: number; whenFalse: string; whenTrue: string } | null {
   const match = /if\s*\(\s*process\.argv\.includes\(\s*["']([^"']+)["']\s*\)\s*\)\s*\{/.exec(source);
   if (!match?.[1]) return null;
   const trueOpen = (match.index ?? 0) + match[0].length - 1;
@@ -463,7 +556,6 @@ function extractProcessArgvConditional(source: string): { argument: string; end:
   };
 }
 
-
 function collectGlobalHookCalls(source: string): { argument: string; name: string }[] {
   const calls: { argument: string; name: string }[] = [];
   const pattern = /global(?:This)?\.(__(?:[A-Za-z_$][\w$]*))\?\.\(\s*\{/g;
@@ -479,7 +571,6 @@ function collectGlobalHookCalls(source: string): { argument: string; name: strin
   return calls;
 }
 
-
 function collectGlobalAssignments(source: string): { expression: string; name: string }[] {
   return [...source.matchAll(/global(?:This)?\.(__(?:[A-Za-z_$][\w$]*))\s*=\s*([^;\n]+);?/g)]
     .map((match) => ({
@@ -488,7 +579,6 @@ function collectGlobalAssignments(source: string): { expression: string; name: s
     }))
     .filter((assignment) => assignment.name.length > 0 && assignment.expression.length > 0);
 }
-
 
 function getEvalFreeGlobalValue(globals: Record<string, RuntimeValue>, name: string): RuntimeValue {
   const globalObject = globals.global;
@@ -502,7 +592,6 @@ function getEvalFreeGlobalValue(globals: Record<string, RuntimeValue>, name: str
   return globals[name];
 }
 
-
 function setEvalFreeGlobalValue(globals: Record<string, RuntimeValue>, name: string, value: RuntimeValue): void {
   const globalObject = globals.global;
   const globalThisObject = globals.globalThis;
@@ -514,7 +603,6 @@ function setEvalFreeGlobalValue(globals: Record<string, RuntimeValue>, name: str
   }
   globals[name] = value;
 }
-
 
 function collectEvalFreeFunctionCalls(source: string): { args: string[]; name: string }[] {
   const calls: { args: string[]; name: string }[] = [];
@@ -532,8 +620,11 @@ function collectEvalFreeFunctionCalls(source: string): { args: string[]; name: s
   return calls;
 }
 
-
-function evaluateEvalFreeObjectLiteral(source: string, scope: Map<string, RuntimeValue>, globals: Record<string, RuntimeValue>): Record<string, RuntimeValue> {
+function evaluateEvalFreeObjectLiteral(
+  source: string,
+  scope: Map<string, RuntimeValue>,
+  globals: Record<string, RuntimeValue>
+): Record<string, RuntimeValue> {
   const inner = source.trim().replace(/^\{/, "").replace(/\}$/, "");
   const result: Record<string, RuntimeValue> = {};
   for (const property of splitTopLevelComma(inner)) {
@@ -544,15 +635,22 @@ function evaluateEvalFreeObjectLiteral(source: string, scope: Map<string, Runtim
     }
     const separator = property.indexOf(":");
     if (separator < 0) continue;
-    const key = property.slice(0, separator).trim().replace(/^["']|["']$/g, "");
+    const key = property
+      .slice(0, separator)
+      .trim()
+      .replace(/^["']|["']$/g, "");
     if (!key) continue;
     result[key] = evaluateEvalFreeExpression(property.slice(separator + 1).trim(), scope, globals);
   }
   return result;
 }
 
-
-function evaluateEvalFreeExpression(source: string, scope: Map<string, RuntimeValue>, globals: Record<string, RuntimeValue>, context?: EsmContext): RuntimeValue {
+function evaluateEvalFreeExpression(
+  source: string,
+  scope: Map<string, RuntimeValue>,
+  globals: Record<string, RuntimeValue>,
+  context?: EsmContext
+): RuntimeValue {
   const expression = source.trim();
   const stringMatch = expression.match(/^(["'`])([\s\S]*)\1$/);
   if (stringMatch) return unescapeJsString(stringMatch[2] || "");
@@ -561,9 +659,12 @@ function evaluateEvalFreeExpression(source: string, scope: Map<string, RuntimeVa
   if (expression === "false") return false;
   if (expression === "undefined") return undefined;
   if (expression.startsWith("[") && expression.endsWith("]")) {
-    return splitTopLevelComma(expression.slice(1, -1)).map((item) => evaluateEvalFreeExpression(item, scope, globals, context));
+    return splitTopLevelComma(expression.slice(1, -1)).map((item) =>
+      evaluateEvalFreeExpression(item, scope, globals, context)
+    );
   }
-  if (expression.startsWith("{") && expression.endsWith("}")) return evaluateEvalFreeObjectLiteral(expression, scope, globals);
+  if (expression.startsWith("{") && expression.endsWith("}"))
+    return evaluateEvalFreeObjectLiteral(expression, scope, globals);
   const dynamicImportMatch = expression.match(/^import\(\s*(["'])([^"']+)\1\s*\)(?:\.then\([^)]*\))?$/);
   if (dynamicImportMatch?.[2] && context) return context.dynamicImport(dynamicImportMatch[2]);
   const numberEnvMatch = expression.match(/^Number\(\s*process\.env\.([A-Za-z_$][\w$]*)\s*\|\|\s*(\d+)\s*\)$/);
@@ -575,7 +676,9 @@ function evaluateEvalFreeExpression(source: string, scope: Map<string, RuntimeVa
   if (callMatch?.[1]) {
     const callable = scope.get(callMatch[1]);
     if (typeof callable === "function") {
-      return (callable as (...args: RuntimeValue[]) => RuntimeValue)(...splitTopLevelComma(callMatch[2] || "").map((arg) => evaluateEvalFreeExpression(arg, scope, globals, context)));
+      return (callable as (...args: RuntimeValue[]) => RuntimeValue)(
+        ...splitTopLevelComma(callMatch[2] || "").map((arg) => evaluateEvalFreeExpression(arg, scope, globals, context))
+      );
     }
   }
   const memberCallMatch = expression.match(/^([A-Za-z_$][\w$]*)\.([A-Za-z_$][\w$]*)\((.*)\)$/);
@@ -584,7 +687,12 @@ function evaluateEvalFreeExpression(source: string, scope: Map<string, RuntimeVa
     if (typeof target === "object" && target !== null) {
       const method = (target as Record<string, RuntimeValue>)[memberCallMatch[2]];
       if (typeof method === "function") {
-        return (method as (...args: RuntimeValue[]) => RuntimeValue).call(target, ...splitTopLevelComma(memberCallMatch[3] || "").map((arg) => evaluateEvalFreeExpression(arg, scope, globals, context)));
+        return (method as (...args: RuntimeValue[]) => RuntimeValue).call(
+          target,
+          ...splitTopLevelComma(memberCallMatch[3] || "").map((arg) =>
+            evaluateEvalFreeExpression(arg, scope, globals, context)
+          )
+        );
       }
     }
   }
@@ -597,16 +705,13 @@ function evaluateEvalFreeExpression(source: string, scope: Map<string, RuntimeVa
   return undefined;
 }
 
-
 function findMatchingBrace(source: string, openIndex: number): number {
   return findMatchingDelimiter(source, openIndex, "{", "}");
 }
 
-
 function findMatchingParen(source: string, openIndex: number): number {
   return findMatchingDelimiter(source, openIndex, "(", ")");
 }
-
 
 function findMatchingDelimiter(source: string, openIndex: number, openChar: string, closeChar: string): number {
   let depth = 0;
@@ -619,7 +724,11 @@ function findMatchingDelimiter(source: string, openIndex: number, openChar: stri
         escaped = false;
       } else if (char === "\\") {
         escaped = true;
-      } else if ((state === "single" && char === "'") || (state === "double" && char === "\"") || (state === "template" && char === "`")) {
+      } else if (
+        (state === "single" && char === "'") ||
+        (state === "double" && char === '"') ||
+        (state === "template" && char === "`")
+      ) {
         state = "normal";
       }
       continue;
@@ -628,7 +737,7 @@ function findMatchingDelimiter(source: string, openIndex: number, openChar: stri
       state = "single";
       continue;
     }
-    if (char === "\"") {
+    if (char === '"') {
       state = "double";
       continue;
     }
@@ -645,7 +754,6 @@ function findMatchingDelimiter(source: string, openIndex: number, openChar: stri
   return -1;
 }
 
-
 function splitTopLevelComma(source: string): string[] {
   const parts: string[] = [];
   let start = 0;
@@ -658,11 +766,16 @@ function splitTopLevelComma(source: string): string[] {
     if (state !== "normal") {
       if (escaped) escaped = false;
       else if (char === "\\") escaped = true;
-      else if ((state === "single" && char === "'") || (state === "double" && char === "\"") || (state === "template" && char === "`")) state = "normal";
+      else if (
+        (state === "single" && char === "'") ||
+        (state === "double" && char === '"') ||
+        (state === "template" && char === "`")
+      )
+        state = "normal";
       continue;
     }
     if (char === "'") state = "single";
-    else if (char === "\"") state = "double";
+    else if (char === '"') state = "double";
     else if (char === "`") state = "template";
     else if (char === "{") braceDepth += 1;
     else if (char === "}") braceDepth -= 1;
@@ -679,17 +792,14 @@ function splitTopLevelComma(source: string): string[] {
   return parts;
 }
 
-
 function isDynamicCodeBlocked(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   return /unsafe-eval|Content Security Policy|Code generation from strings|call to eval/i.test(error.message);
 }
 
-
 function stripShebang(source: string): string {
   return source.startsWith("#!") ? `//${source.slice(2)}` : source;
 }
-
 
 function unescapeJsString(value: string): string {
   return value
@@ -700,7 +810,6 @@ function unescapeJsString(value: string): string {
     .replaceAll("\\'", "'")
     .replaceAll('\\"', '"');
 }
-
 
 function declaresLexicalBinding(source: string, name: string): boolean {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -720,9 +829,7 @@ function declaresLexicalBinding(source: string, name: string): boolean {
   return false;
 }
 
-
 export type ImportMetaRewriteMode = "preserve-string-literals" | "vite-bundle";
-
 
 function importMetaRewriteModeFor(filename: string): ImportMetaRewriteMode {
   return filename.includes("/node_modules/vite/") || filename.includes("/node_modules/rolldown/")
@@ -730,32 +837,60 @@ function importMetaRewriteModeFor(filename: string): ImportMetaRewriteMode {
     : "preserve-string-literals";
 }
 
-
-export function prepareEsmSource(source: string, importMetaRewriteMode: ImportMetaRewriteMode = "preserve-string-literals"): string {
+export function prepareEsmSource(
+  source: string,
+  importMetaRewriteMode: ImportMetaRewriteMode = "preserve-string-literals"
+): string {
   const literalProtection = protectImportExportLinesInsideLiterals(stripBlockComments(source));
   const sourceWithoutBlockComments = literalProtection.source;
   const declarationExports = collectDeclarationExports(sourceWithoutBlockComments);
-  const defaultDeclarationExport = collectDefaultDeclarationExport(sourceWithoutBlockComments) ?? (hasAnonymousDefaultDeclarationExport(sourceWithoutBlockComments) ? "__default_export__" : null);
+  const defaultDeclarationExport =
+    collectDefaultDeclarationExport(sourceWithoutBlockComments) ??
+    (hasAnonymousDefaultDeclarationExport(sourceWithoutBlockComments) ? "__default_export__" : null);
   const prepared = sourceWithoutBlockComments
     .replace(/^#!.*(?:\n|$)/, "")
-    .replace(/^[ \t]*import\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s+["']([^"']+)["'];?[ \t]*$/gm, "const $1 = await __import(\"$2\");")
-    .replace(/^[ \t]*import\s+([A-Za-z_$][\w$]*)\s*,\s*\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s+["']([^"']+)["'];?[ \t]*$/gm, (_match, defaultName: string, namespaceName: string, specifier: string) => {
-      return rewriteDefaultAndNamespaceImport(defaultName, namespaceName, specifier);
-    })
-    .replace(/^[ \t]*import\s+([A-Za-z_$][\w$]*)\s*,\s*\{([\s\S]*?)\}\s+from\s+["']([^"']+)["'];?[ \t]*$/gm, (_match, defaultName: string, named: string, specifier: string) => {
-      return rewriteDefaultAndNamedImport(defaultName, named, specifier);
-    })
-    .replace(/^[ \t]*import\s+\{([\s\S]*?)\}\s+from\s+["']([^"']+)["'];?[ \t]*$/gm, (_match, named: string, specifier: string) => {
-      return `const { ${rewriteNamedImportBindings(named)} } = await __import("${specifier}");`;
-    })
-    .replace(/^[ \t]*import\s+([A-Za-z_$][\w$]*)\s+from\s+["']([^"']+)["'];?[ \t]*$/gm, "const $1 = (await __import(\"$2\")).default;")
-    .replace(/^[ \t]*import\s+["']([^"']+)["'];?[ \t]*$/gm, "await __import(\"$1\");")
+    .replace(
+      /^[ \t]*import\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s+["']([^"']+)["'];?[ \t]*$/gm,
+      'const $1 = await __import("$2");'
+    )
+    .replace(
+      /^[ \t]*import\s+([A-Za-z_$][\w$]*)\s*,\s*\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s+["']([^"']+)["'];?[ \t]*$/gm,
+      (_match, defaultName: string, namespaceName: string, specifier: string) => {
+        return rewriteDefaultAndNamespaceImport(defaultName, namespaceName, specifier);
+      }
+    )
+    .replace(
+      /^[ \t]*import\s+([A-Za-z_$][\w$]*)\s*,\s*\{([\s\S]*?)\}\s+from\s+["']([^"']+)["'];?[ \t]*$/gm,
+      (_match, defaultName: string, named: string, specifier: string) => {
+        return rewriteDefaultAndNamedImport(defaultName, named, specifier);
+      }
+    )
+    .replace(
+      /^[ \t]*import\s+\{([\s\S]*?)\}\s+from\s+["']([^"']+)["'];?[ \t]*$/gm,
+      (_match, named: string, specifier: string) => {
+        return `const { ${rewriteNamedImportBindings(named)} } = await __import("${specifier}");`;
+      }
+    )
+    .replace(
+      /^[ \t]*import\s+([A-Za-z_$][\w$]*)\s+from\s+["']([^"']+)["'];?[ \t]*$/gm,
+      'const $1 = (await __import("$2")).default;'
+    )
+    .replace(/^[ \t]*import\s+["']([^"']+)["'];?[ \t]*$/gm, 'await __import("$1");')
     .replace(/(?<![.$\w])import\s*\(/g, "__import(")
-    .replace(/^[ \t]*export\s+const\s+\{([^}]+)\}\s*=\s*([^;\n]+);?[ \t]*$/gm, (_match, destructuring: string, expression: string) => {
-      return rewriteDestructuredConstExport(destructuring, expression);
-    })
-    .replace(/^[ \t]*export\s+const\s+([A-Za-z_$][\w$]*)\s*=\s*([^;\n]+);?[ \t]*$/gm, "const $1 = $2;\n__exportConst(\"$1\", $1);")
-    .replace(/^[ \t]*export\s+(let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;\n]+);?[ \t]*$/gm, "$1 $2 = $3;\n__exportLive(\"$2\", () => $2);")
+    .replace(
+      /^[ \t]*export\s+const\s+\{([^}]+)\}\s*=\s*([^;\n]+);?[ \t]*$/gm,
+      (_match, destructuring: string, expression: string) => {
+        return rewriteDestructuredConstExport(destructuring, expression);
+      }
+    )
+    .replace(
+      /^[ \t]*export\s+const\s+([A-Za-z_$][\w$]*)\s*=\s*([^;\n]+);?[ \t]*$/gm,
+      'const $1 = $2;\n__exportConst("$1", $1);'
+    )
+    .replace(
+      /^[ \t]*export\s+(let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;\n]+);?[ \t]*$/gm,
+      '$1 $2 = $3;\n__exportLive("$2", () => $2);'
+    )
     .replace(/^[ \t]*export\s+default\s+async\s+function\s+([A-Za-z_$][\w$]*)\s*\(/gm, "async function $1(")
     .replace(/^[ \t]*export\s+default\s+function\s+([A-Za-z_$][\w$]*)\s*\(/gm, "function $1(")
     .replace(/^[ \t]*export\s+default\s+class\s+([A-Za-z_$][\w$]*)\b/gm, "class $1")
@@ -765,17 +900,26 @@ export function prepareEsmSource(source: string, importMetaRewriteMode: ImportMe
     .replace(/^[ \t]*export\s+async\s+function\s+([A-Za-z_$][\w$]*)\s*\(/gm, "async function $1(")
     .replace(/^[ \t]*export\s+function\s+([A-Za-z_$][\w$]*)\s*\(/gm, "function $1(")
     .replace(/^[ \t]*export\s+class\s+([A-Za-z_$][\w$]*)\b/gm, "class $1")
-    .replace(/^[ \t]*export\s+default\s+([A-Za-z_$][\w$]*\([\s\S]*?\n[ \t]*(?:[\}\]]\)|\)));?[ \t]*$/gm, "const __default_export__ = $1;\n__exportConst(\"default\", __default_export__);")
-    .replace(/^[ \t]*export\s+default\s+([^;\n]+);?[ \t]*$/gm, "__exportConst(\"default\", $1);")
-    .replace(/^[ \t]*export\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s+["']([^"']+)["'];?[ \t]*$/gm, (_match, name: string, specifier: string) => {
-      return rewriteNamespaceReExport(name, specifier);
-    })
+    .replace(
+      /^[ \t]*export\s+default\s+([A-Za-z_$][\w$]*\([\s\S]*?\n[ \t]*(?:[}\]]\)|\)));?[ \t]*$/gm,
+      'const __default_export__ = $1;\n__exportConst("default", __default_export__);'
+    )
+    .replace(/^[ \t]*export\s+default\s+([^;\n]+);?[ \t]*$/gm, '__exportConst("default", $1);')
+    .replace(
+      /^[ \t]*export\s+\*\s+as\s+([A-Za-z_$][\w$]*)\s+from\s+["']([^"']+)["'];?[ \t]*$/gm,
+      (_match, name: string, specifier: string) => {
+        return rewriteNamespaceReExport(name, specifier);
+      }
+    )
     .replace(/^[ \t]*export\s+\*\s+from\s+["']([^"']+)["'];?[ \t]*$/gm, (_match, specifier: string) => {
       return rewriteStarReExport(specifier);
     })
-    .replace(/^[ \t]*export\s+\{([^}]+)\}\s+from\s+["']([^"']+)["'];?[ \t]*$/gm, (_match, clause: string, specifier: string) => {
-      return rewriteNamedReExport(clause, specifier);
-    })
+    .replace(
+      /^[ \t]*export\s+\{([^}]+)\}\s+from\s+["']([^"']+)["'];?[ \t]*$/gm,
+      (_match, clause: string, specifier: string) => {
+        return rewriteNamedReExport(clause, specifier);
+      }
+    )
     .replace(/^[ \t]*export\s+\{([^}]+)\};?[ \t]*$/gm, (_match, clause: string) => {
       return rewriteNamedExport(clause);
     })
@@ -784,12 +928,9 @@ export function prepareEsmSource(source: string, importMetaRewriteMode: ImportMe
     ...declarationExports.map((name) => `__exportConst("${name}", ${name});`),
     ...(defaultDeclarationExport ? [`__exportConst("default", ${defaultDeclarationExport});`] : [])
   ];
-  const output = postExports.length > 0
-    ? `${prepared}\n${postExports.join("\n")}`
-    : prepared;
+  const output = postExports.length > 0 ? `${prepared}\n${postExports.join("\n")}` : prepared;
   return rewriteImportMetaReferences(literalProtection.restore(output), importMetaRewriteMode);
 }
-
 
 /**
  * Build-time companion for the CSP-safe module registry. The returned source
@@ -800,18 +941,15 @@ export function prepareEsmSourceForStaticFactory(source: string, filename: strin
   return prepareEsmSource(source, importMetaRewriteModeFor(filename));
 }
 
-
 export function prepareEsmStaticFactoryBody(source: string, filename: string): string {
   return prepareEsmRuntimeGlobals(prepareEsmSource(source, importMetaRewriteModeFor(filename)));
 }
-
 
 function rewriteImportMetaReferences(source: string, mode: ImportMetaRewriteMode): string {
   const rewritten = source.replace(/\bimport\.meta\b/g, "__context.importMeta");
   if (mode === "vite-bundle") return restoreViteImportMetaAnalysisSentinels(rewritten);
   return restoreImportMetaInStringLiterals(rewritten);
 }
-
 
 function restoreViteImportMetaAnalysisSentinels(source: string): string {
   // Vite treats import.meta expressions as source text in define keys, filters,

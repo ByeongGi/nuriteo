@@ -13,7 +13,8 @@ import { openSession } from "./harness.ts";
 
 const runs = Number(process.argv[2] ?? 7);
 const packagesDir = process.argv[3] ?? requireTree("node-layer-bench");
-if (!fs.existsSync(path.join(packagesDir, "node_modules/lodash"))) throw new Error(`${packagesDir}/node_modules/lodash is missing`);
+if (!fs.existsSync(path.join(packagesDir, "node_modules/lodash")))
+  throw new Error(`${packagesDir}/node_modules/lodash is missing`);
 
 const PROGRAMS = {
   hello: "console.log(JSON.stringify({ firstLineAt: Date.now(), heapUsed: process.memoryUsage().heapUsed }));",
@@ -71,14 +72,21 @@ const record = (key: string, sample: Sample): void => {
 try {
   const seeded = seedFiles(path.join(packagesDir, "node_modules"));
   const entries = Object.entries(seeded);
-  for (let i = 0; i < entries.length; i += 200) await session.plumber.writeFiles(Object.fromEntries(entries.slice(i, i + 200)));
-  await session.plumber.writeFiles(Object.fromEntries(Object.entries(PROGRAMS).map(([name, source]) => [`/workspace/bench/${name}.js`, source])));
+  for (let i = 0; i < entries.length; i += 200)
+    await session.plumber.writeFiles(Object.fromEntries(entries.slice(i, i + 200)));
+  await session.plumber.writeFiles(
+    Object.fromEntries(Object.entries(PROGRAMS).map(([name, source]) => [`/workspace/bench/${name}.js`, source]))
+  );
 
   for (let run = 0; run < runs; run += 1) {
     for (const name of Object.keys(PROGRAMS)) {
       const before = Date.now();
       const statsBefore = await session.kernel.client.stats();
-      const layer = await session.run({ argv: [`/workspace/bench/${name}.js`], cwd: "/workspace/bench", timeoutMs: 120_000 });
+      const layer = await session.run({
+        argv: [`/workspace/bench/${name}.js`],
+        cwd: "/workspace/bench",
+        timeoutMs: 120_000
+      });
       const statsAfter = await session.kernel.client.stats();
       if (layer.code !== 0) throw new Error(`${name} failed on the layer: ${layer.stderr}`);
       const out: Sample = JSON.parse(layer.stdout);
@@ -96,7 +104,10 @@ try {
       const host = spawnSync(process.execPath, [`${name}.js`], { cwd: hostDir, encoding: "utf8", maxBuffer: 1 << 26 });
       if (host.status !== 0) throw new Error(`${name} failed on host Node: ${host.stderr}`);
       const hostOut: Sample = JSON.parse(host.stdout);
-      record(`host ${name}`, { ...hostOut, ...(name === "hello" ? { spawnToFirstLineMs: Number(hostOut["firstLineAt"]) - hostBefore } : {}) });
+      record(`host ${name}`, {
+        ...hostOut,
+        ...(name === "hello" ? { spawnToFirstLineMs: Number(hostOut["firstLineAt"]) - hostBefore } : {})
+      });
     }
   }
 } finally {
@@ -106,7 +117,9 @@ try {
 
 const summary: Record<string, Record<string, string>> = {};
 for (const [key, list] of Object.entries(samples)) {
-  const fields = Object.keys(list[0] ?? {}).filter((field) => typeof list[0]?.[field] === "number" && field !== "firstLineAt" && field !== "hash");
+  const fields = Object.keys(list[0] ?? {}).filter(
+    (field) => typeof list[0]?.[field] === "number" && field !== "firstLineAt" && field !== "hash"
+  );
   summary[key] = Object.fromEntries(
     fields.map((field) => {
       const values = list.map((sample) => Number(sample[field])).sort((a, b) => a - b);
@@ -115,7 +128,14 @@ for (const [key, list] of Object.entries(samples)) {
     })
   );
 }
-console.log(`runs per cell: ${runs}, load average ${os.loadavg().map((x) => x.toFixed(2)).join(" ")}, ${os.cpus().length} cores`);
+console.log(
+  `runs per cell: ${runs}, load average ${os
+    .loadavg()
+    .map((x) => x.toFixed(2))
+    .join(" ")}, ${os.cpus().length} cores`
+);
 console.log(JSON.stringify(summary, null, 1));
 const check = (key: string, field: string): string => String(samples[key]?.[0]?.[field]);
-console.log(`same results: walk files ${check("layer walk", "files")} vs ${check("host walk", "files")}, hash ${check("layer walk", "hash")} vs ${check("host walk", "hash")}; modules ${check("layer requireGraph", "modules")} vs ${check("host requireGraph", "modules")}`);
+console.log(
+  `same results: walk files ${check("layer walk", "files")} vs ${check("host walk", "files")}, hash ${check("layer walk", "hash")} vs ${check("host walk", "hash")}; modules ${check("layer requireGraph", "modules")} vs ${check("host requireGraph", "modules")}`
+);

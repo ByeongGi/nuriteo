@@ -54,8 +54,8 @@ export const performance = Object.freeze({
     return entry;
   },
   measure(name: string, startMark?: string, endMark?: string): PerformanceEntry {
-    const startTime = startMark ? findMark(startMark)?.startTime ?? now() : 0;
-    const endTime = endMark ? findMark(endMark)?.startTime ?? now() : now();
+    const startTime = startMark ? (findMark(startMark)?.startTime ?? now()) : 0;
+    const endTime = endMark ? (findMark(endMark)?.startTime ?? now()) : now();
     const entry = createEntry(name, "measure", startTime, Math.max(0, endTime - startTime));
     entries.push(entry);
     return entry;

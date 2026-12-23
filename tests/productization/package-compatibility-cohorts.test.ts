@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-const matrix = JSON.parse(fs.readFileSync(new URL("../../compat/package-compatibility-cohorts.json", import.meta.url), "utf8"));
+const matrix = JSON.parse(
+  fs.readFileSync(new URL("../../compat/package-compatibility-cohorts.json", import.meta.url), "utf8")
+);
 
 assert.equal(matrix.schemaVersion, 1);
 assert.equal(matrix.scope.productRuntime, "browser-guest-node-runtime");
@@ -27,7 +29,11 @@ for (const cohort of matrix.cohorts) {
   assert.ok(cohort.packages.length > 0, `${cohort.id} must list packages`);
   assert.ok(cohort.evidence.length > 0, `${cohort.id} must list evidence`);
   for (const evidence of cohort.evidence) {
-    assert.equal(fs.existsSync(new URL(`../../${evidence}`, import.meta.url)), true, `${cohort.id} evidence missing: ${evidence}`);
+    assert.equal(
+      fs.existsSync(new URL(`../../${evidence}`, import.meta.url)),
+      true,
+      `${cohort.id} evidence missing: ${evidence}`
+    );
   }
 }
 

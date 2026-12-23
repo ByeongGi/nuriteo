@@ -29,7 +29,15 @@ interface Props {
  * random ids, the source's files instead of a saved project, and the source's public preview
  * binding. Edits stay in this frame; nothing is saved.
  */
-export function EmbedPublicStudio({ allowlist, name, openHref, previewConfiguration, runtimeAssetRevision, source, version }: Props) {
+export function EmbedPublicStudio({
+  allowlist,
+  name,
+  openHref,
+  previewConfiguration,
+  runtimeAssetRevision,
+  source,
+  version
+}: Props) {
   const [project] = useState(() => throwawayProject(name, version));
 
   async function loadContent(_identity: unknown, options: { readonly signal?: AbortSignal } = {}) {
@@ -64,7 +72,11 @@ export function EmbedPublicStudio({ allowlist, name, openHref, previewConfigurat
       ...(options.onRecoveryRequired === undefined ? {} : { onRecoveryRequired: options.onRecoveryRequired })
     };
     return source.kind === "example"
-      ? bridges.createPublishedExamplePreviewBridge({ ...common, publicId: source.publicId, versionNumber: source.versionNumber })
+      ? bridges.createPublishedExamplePreviewBridge({
+          ...common,
+          publicId: source.publicId,
+          versionNumber: source.versionNumber
+        })
       : bridges.createShareLinkPreviewBridge({ ...common, token: source.token });
   };
 

@@ -17,7 +17,10 @@ export interface FsPromisesBuiltin {
   lstat(path: string): Promise<ReturnType<RuntimeFsBinding["statSync"]>>;
   open(path: string, flags?: string | number): Promise<FsPromisesFileHandle>;
   opendir(path: string): Promise<unknown>;
-  readFile(path: string, options?: "utf8" | "utf-8" | { encoding?: "utf8" | "utf-8" | null }): Promise<string | Uint8Array>;
+  readFile(
+    path: string,
+    options?: "utf8" | "utf-8" | { encoding?: "utf8" | "utf-8" | null }
+  ): Promise<string | Uint8Array>;
   readlink(path: string): Promise<string>;
   readdir(path: string, options?: { withFileTypes?: boolean }): Promise<unknown[]>;
   rename(source: string, target: string): Promise<void>;
@@ -33,15 +36,18 @@ export interface FsPromisesBuiltin {
 export function createFsPromisesBuiltin(fs: RuntimeFsBinding): FsPromisesBuiltin {
   return Object.freeze({
     async access(path: string, _mode?: number): Promise<void> {
-      const maybeAccessSync = (fs as RuntimeFsBinding & { accessSync?: (path: string, mode?: number) => void }).accessSync;
+      const maybeAccessSync = (fs as RuntimeFsBinding & { accessSync?: (path: string, mode?: number) => void })
+        .accessSync;
       if (maybeAccessSync) maybeAccessSync(path, _mode);
       else fs.statSync(path);
     },
 
     async appendFile(path: string, data: RuntimeFsData): Promise<void> {
-      const maybeAppendFileSync = (fs as RuntimeFsBinding & {
-        appendFileSync?: (path: string, data: RuntimeFsData) => void;
-      }).appendFileSync;
+      const maybeAppendFileSync = (
+        fs as RuntimeFsBinding & {
+          appendFileSync?: (path: string, data: RuntimeFsData) => void;
+        }
+      ).appendFileSync;
       if (!maybeAppendFileSync) throw new Error("fs.appendFile is not supported by this binding");
       maybeAppendFileSync(path, data);
     },
@@ -55,9 +61,11 @@ export function createFsPromisesBuiltin(fs: RuntimeFsBinding): FsPromisesBuiltin
     },
 
     async copyFile(source: string, target: string): Promise<void> {
-      const maybeCopyFileSync = (fs as RuntimeFsBinding & {
-        copyFileSync?: (source: string, target: string) => void;
-      }).copyFileSync;
+      const maybeCopyFileSync = (
+        fs as RuntimeFsBinding & {
+          copyFileSync?: (source: string, target: string) => void;
+        }
+      ).copyFileSync;
       if (!maybeCopyFileSync) throw new Error("fs.copyFile is not supported by this binding");
       maybeCopyFileSync(source, target);
     },
@@ -75,19 +83,23 @@ export function createFsPromisesBuiltin(fs: RuntimeFsBinding): FsPromisesBuiltin
     },
 
     async link(source: string, target: string): Promise<void> {
-      const maybeLinkSync = (fs as RuntimeFsBinding & {
-        linkSync?: (source: string, target: string) => void;
-      }).linkSync;
+      const maybeLinkSync = (
+        fs as RuntimeFsBinding & {
+          linkSync?: (source: string, target: string) => void;
+        }
+      ).linkSync;
       if (!maybeLinkSync) throw new Error("fs.link is not supported by this binding");
       maybeLinkSync(source, target);
     },
 
     async lchmod(path: string, mode: number | string): Promise<void> {
-      callMetadataSync(fs, "lchmodSync", [path, mode], () => fs.lstatSync ? fs.lstatSync(path) : fs.statSync(path));
+      callMetadataSync(fs, "lchmodSync", [path, mode], () => (fs.lstatSync ? fs.lstatSync(path) : fs.statSync(path)));
     },
 
     async lchown(path: string, uid: number, gid: number): Promise<void> {
-      callMetadataSync(fs, "lchownSync", [path, uid, gid], () => fs.lstatSync ? fs.lstatSync(path) : fs.statSync(path));
+      callMetadataSync(fs, "lchownSync", [path, uid, gid], () =>
+        fs.lstatSync ? fs.lstatSync(path) : fs.statSync(path)
+      );
     },
 
     async mkdir(path: string, _options?: { recursive?: boolean }): Promise<void> {
@@ -111,9 +123,11 @@ export function createFsPromisesBuiltin(fs: RuntimeFsBinding): FsPromisesBuiltin
     },
 
     async opendir(path: string): Promise<unknown> {
-      const maybeOpendirSync = (fs as RuntimeFsBinding & {
-        opendirSync?: (path: string) => unknown;
-      }).opendirSync;
+      const maybeOpendirSync = (
+        fs as RuntimeFsBinding & {
+          opendirSync?: (path: string) => unknown;
+        }
+      ).opendirSync;
       if (!maybeOpendirSync) throw new Error("fs.opendir is not supported by this binding");
       return maybeOpendirSync(path);
     },
@@ -127,25 +141,31 @@ export function createFsPromisesBuiltin(fs: RuntimeFsBinding): FsPromisesBuiltin
     },
 
     async readlink(path: string): Promise<string> {
-      const maybeReadlinkSync = (fs as RuntimeFsBinding & {
-        readlinkSync?: (path: string) => string;
-      }).readlinkSync;
+      const maybeReadlinkSync = (
+        fs as RuntimeFsBinding & {
+          readlinkSync?: (path: string) => string;
+        }
+      ).readlinkSync;
       if (!maybeReadlinkSync) throw new Error("fs.readlink is not supported by this binding");
       return maybeReadlinkSync(path);
     },
 
     async readdir(path: string, options?: { withFileTypes?: boolean }): Promise<unknown[]> {
-      const maybeReaddirSync = (fs as RuntimeFsBinding & {
-        readdirSync?: (path: string, options?: { withFileTypes?: boolean }) => unknown[];
-      }).readdirSync;
+      const maybeReaddirSync = (
+        fs as RuntimeFsBinding & {
+          readdirSync?: (path: string, options?: { withFileTypes?: boolean }) => unknown[];
+        }
+      ).readdirSync;
       if (!maybeReaddirSync) throw new Error("fs.readdir is not supported by this binding");
       return maybeReaddirSync(path, options);
     },
 
     async rename(source: string, target: string): Promise<void> {
-      const maybeRenameSync = (fs as RuntimeFsBinding & {
-        renameSync?: (source: string, target: string) => void;
-      }).renameSync;
+      const maybeRenameSync = (
+        fs as RuntimeFsBinding & {
+          renameSync?: (source: string, target: string) => void;
+        }
+      ).renameSync;
       if (!maybeRenameSync) throw new Error("fs.rename is not supported by this binding");
       maybeRenameSync(source, target);
     },
@@ -163,9 +183,11 @@ export function createFsPromisesBuiltin(fs: RuntimeFsBinding): FsPromisesBuiltin
     },
 
     async symlink(target: string, path: string, type?: string): Promise<void> {
-      const maybeSymlinkSync = (fs as RuntimeFsBinding & {
-        symlinkSync?: (target: string, path: string, type?: string) => void;
-      }).symlinkSync;
+      const maybeSymlinkSync = (
+        fs as RuntimeFsBinding & {
+          symlinkSync?: (target: string, path: string, type?: string) => void;
+        }
+      ).symlinkSync;
       if (!maybeSymlinkSync) throw new Error("fs.symlink is not supported by this binding");
       maybeSymlinkSync(target, path, type);
     },
@@ -175,9 +197,11 @@ export function createFsPromisesBuiltin(fs: RuntimeFsBinding): FsPromisesBuiltin
     },
 
     async utimes(path: string, atime: Date | number | string, mtime: Date | number | string): Promise<void> {
-      const maybeUtimesSync = (fs as RuntimeFsBinding & {
-        utimesSync?: (path: string, atime: Date | number | string, mtime: Date | number | string) => void;
-      }).utimesSync;
+      const maybeUtimesSync = (
+        fs as RuntimeFsBinding & {
+          utimesSync?: (path: string, atime: Date | number | string, mtime: Date | number | string) => void;
+        }
+      ).utimesSync;
       if (maybeUtimesSync) {
         maybeUtimesSync(path, atime, mtime);
         return;
@@ -223,9 +247,11 @@ function createFsPromisesFileHandle(fd: number, fs: RuntimeFsBinding): FsPromise
 }
 
 function removeSync(fs: RuntimeFsBinding, path: string, options: { force?: boolean; recursive?: boolean } = {}): void {
-  const maybeRmSync = (fs as RuntimeFsBinding & {
-    rmSync?: (path: string, options?: { force?: boolean; recursive?: boolean }) => void;
-  }).rmSync;
+  const maybeRmSync = (
+    fs as RuntimeFsBinding & {
+      rmSync?: (path: string, options?: { force?: boolean; recursive?: boolean }) => void;
+    }
+  ).rmSync;
   if (maybeRmSync) {
     maybeRmSync(path, options);
     return;

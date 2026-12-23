@@ -32,7 +32,10 @@ async function procPids(): Promise<number[]> {
   const { control } = session;
   const dir = await control.openat(AT.AT_FDCWD, "/proc", O.O_RDONLY | O.O_DIRECTORY | O.O_CLOEXEC, 0);
   try {
-    return (await control.getdents64(dir, 65_536)).map((entry) => Number(entry.d_name)).filter((pid) => Number.isInteger(pid) && pid > 0).sort((a, b) => a - b);
+    return (await control.getdents64(dir, 65_536))
+      .map((entry) => Number(entry.d_name))
+      .filter((pid) => Number.isInteger(pid) && pid > 0)
+      .sort((a, b) => a - b);
   } finally {
     await control.close(dir);
   }
@@ -60,7 +63,11 @@ try {
         assert.ok(waited < 5_000, "every process worker's exit arrives");
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
-      assert.deepEqual(await session.kernel.client.processes(), snapshotBefore, "the host has no process, channel, or worker left over");
+      assert.deepEqual(
+        await session.kernel.client.processes(),
+        snapshotBefore,
+        "the host has no process, channel, or worker left over"
+      );
     });
   }
 } finally {
@@ -68,5 +75,7 @@ try {
   fs.rmSync(hostRoot, { recursive: true, force: true });
 }
 
-console.log(`node processes: ${passed} passed, ${failures.length} failed${failures.length > 0 ? ` (${failures.join(", ")})` : ""}`);
+console.log(
+  `node processes: ${passed} passed, ${failures.length} failed${failures.length > 0 ? ` (${failures.join(", ")})` : ""}`
+);
 if (failures.length > 0) process.exitCode = 1;

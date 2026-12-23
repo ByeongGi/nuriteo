@@ -56,11 +56,32 @@ async function load(sys: AsyncSys, from: string, root: string): Promise<number> 
 }
 
 const machine = await bootMachine();
-const container = spawnSync("podman", ["run", "-d", "--rm", "--user", "1000:1000", "-v", `${path.resolve(treeDir)}:/work:ro`, "--tmpfs", "/tmp:rw,exec,mode=1777", IMAGE, "sleep", "3600"], { encoding: "utf8" });
+const container = spawnSync(
+  "podman",
+  [
+    "run",
+    "-d",
+    "--rm",
+    "--user",
+    "1000:1000",
+    "-v",
+    `${path.resolve(treeDir)}:/work:ro`,
+    "--tmpfs",
+    "/tmp:rw,exec,mode=1777",
+    IMAGE,
+    "sleep",
+    "3600"
+  ],
+  { encoding: "utf8" }
+);
 if (container.status !== 0) throw new Error(`podman run: ${container.stderr}`);
 const containerId = container.stdout.trim();
 // Read from tmpfs, not the virtiofs share of the host directory, as the kernel reads from memory.
-const copied = spawnSync("podman", ["exec", containerId, "sh", "-c", "mkdir -p /tmp/bench && cp -a /work/node_modules /tmp/bench/"], { encoding: "utf8" });
+const copied = spawnSync(
+  "podman",
+  ["exec", containerId, "sh", "-c", "mkdir -p /tmp/bench && cp -a /work/node_modules /tmp/bench/"],
+  { encoding: "utf8" }
+);
 if (copied.status !== 0) throw new Error(`copy into the container: ${copied.stderr}`);
 try {
   const started = performance.now();
@@ -74,11 +95,19 @@ try {
     const pid = await machine.shell.nuriteo_spawn(AT.AT_FDCWD, "/bin/sh", {
       argv: ["sh", "-c", script],
       envp: ["PATH=/usr/bin:/bin", "LC_ALL=C"],
-      actions: [{ kind: "dup2", from: write, to: 1 }, { kind: "chdir", path: "/tmp/bench" }]
+      actions: [
+        { kind: "dup2", from: write, to: 1 },
+        { kind: "chdir", path: "/tmp/bench" }
+      ]
     });
     await machine.shell.close(write);
     let out = "";
-    for (let chunk = await machine.reader.read(read, 65_536); chunk.byteLength > 0; chunk = await machine.reader.read(read, 65_536)) out += new TextDecoder().decode(chunk.slice());
+    for (
+      let chunk = await machine.reader.read(read, 65_536);
+      chunk.byteLength > 0;
+      chunk = await machine.reader.read(read, 65_536)
+    )
+      out += new TextDecoder().decode(chunk.slice());
     const status = await wait(machine, pid);
     const ms = performance.now() - begin;
     await machine.shell.close(read);
@@ -87,14 +116,22 @@ try {
   };
   const inContainer = (script: string): { ms: number; out: string } => {
     const wrapped = `cd /tmp/bench && s=$(date +%s%N) && out=$(LC_ALL=C sh -c "$1") && e=$(date +%s%N) && echo $(( (e - s) / 1000 )) && printf '%s\\n' "$out"`;
-    const result = spawnSync("podman", ["exec", containerId, "sh", "-c", wrapped, "sh", script], { encoding: "utf8", maxBuffer: 1 << 28 });
+    const result = spawnSync("podman", ["exec", containerId, "sh", "-c", wrapped, "sh", script], {
+      encoding: "utf8",
+      maxBuffer: 1 << 28
+    });
     if (result.status !== 0) throw new Error(`container ${script}: ${result.stderr}`);
     const [micros = "0", ...rest] = result.stdout.split("\n");
     return { ms: Number(micros) / 1000, out: rest.join("\n") };
   };
   const host = (script: string): { ms: number; out: string } => {
     const begin = performance.now();
-    const result = spawnSync("/bin/sh", ["-c", script], { cwd: treeDir, encoding: "utf8", env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }, maxBuffer: 1 << 28 });
+    const result = spawnSync("/bin/sh", ["-c", script], {
+      cwd: treeDir,
+      encoding: "utf8",
+      env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
+      maxBuffer: 1 << 28
+    });
     const ms = performance.now() - begin;
     if (result.status !== 0) throw new Error(`host ${script}: ${result.stderr}`);
     return { ms, out: result.stdout };
@@ -119,7 +156,9 @@ try {
       times.host.push(h.ms);
       outputs.add(`kernel ${k.out.trim()} | dash ${c.out.trim()} | host ${h.out.trim()}`);
     }
-    console.log(`${name}\n  kernel ${stats(times.kernel)}\n  dash+GNU ${stats(times["dash+GNU"])}\n  host ${stats(times.host)}\n  outputs ${[...outputs].join(" ; ")}`);
+    console.log(
+      `${name}\n  kernel ${stats(times.kernel)}\n  dash+GNU ${stats(times["dash+GNU"])}\n  host ${stats(times.host)}\n  outputs ${[...outputs].join(" ; ")}`
+    );
   }
 } finally {
   spawnSync("podman", ["stop", "-t", "0", containerId]);

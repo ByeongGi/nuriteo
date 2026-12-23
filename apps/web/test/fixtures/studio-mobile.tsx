@@ -8,7 +8,11 @@ import type { SubdomainPreviewBridge } from "../../src/runtime/subdomain-preview
 // Lets the test stand in for the on-screen keyboard: iOS and Android shrink the visual viewport.
 const keyboard = new URLSearchParams(location.search).get("keyboard");
 if (keyboard !== null) {
-  const viewport = Object.assign(new EventTarget(), { height: globalThis.innerHeight, offsetTop: 0, width: globalThis.innerWidth });
+  const viewport = Object.assign(new EventTarget(), {
+    height: globalThis.innerHeight,
+    offsetTop: 0,
+    width: globalThis.innerWidth
+  });
   Object.defineProperty(globalThis, "visualViewport", { configurable: true, value: viewport });
   Object.assign(globalThis, {
     __openKeyboard(height: number, offsetTop: number) {
@@ -42,8 +46,15 @@ const previewConfiguration = {
   publicPort: location.port
 };
 
-async function createFixturePreviewBridge(options: { readonly internalPreviewUrl: string }): Promise<SubdomainPreviewBridge> {
-  return { attach() {}, async dispose() {}, hotUpdate() {}, url: options.internalPreviewUrl } as unknown as SubdomainPreviewBridge;
+async function createFixturePreviewBridge(options: {
+  readonly internalPreviewUrl: string;
+}): Promise<SubdomainPreviewBridge> {
+  return {
+    attach() {},
+    async dispose() {},
+    hotUpdate() {},
+    url: options.internalPreviewUrl
+  } as unknown as SubdomainPreviewBridge;
 }
 
 function Fixture() {

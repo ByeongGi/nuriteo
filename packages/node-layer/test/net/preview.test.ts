@@ -39,7 +39,11 @@ server.listen(${PORT});
 const ports: PortEvent[] = [];
 let relay: TestRelay | undefined;
 const host = await ProcessHost.boot(kernelWasmBytes(), {
-  factory: await nodeWorkerRunners({ entry: RUNNER_ENTRY.href, programs: new Set(PROGRAM_PATHS), shared: { native: nativeModule } }),
+  factory: await nodeWorkerRunners({
+    entry: RUNNER_ENTRY.href,
+    programs: new Set(PROGRAM_PATHS),
+    shared: { native: nativeModule }
+  }),
   onPortEvent: (event) => ports.push(event),
   relay: (net) => (relay = new TestRelay(net, []))
 });
@@ -71,7 +75,12 @@ try {
     if (!(error instanceof SyscallError && error.errno === ERRNO.EEXIST)) throw error;
   }
   await writeFile("/workspace/preview.js", SERVER);
-  const log = await shell.openat(AT.AT_FDCWD, "/tmp/preview.log", O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, 0o644);
+  const log = await shell.openat(
+    AT.AT_FDCWD,
+    "/tmp/preview.log",
+    O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC,
+    0o644
+  );
   const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, NODE_PATH, {
     argv: ["node", "/workspace/preview.js"],
     envp: Object.entries(DEFAULT_ENV).map(([key, value]) => `${key}=${value}`),
@@ -86,17 +95,31 @@ try {
   };
   await withTimeout(
     (async () => {
-      while (!ports.some((event) => event.pid === pid && event.listening)) await new Promise((resolve) => setTimeout(resolve, 5));
+      while (!ports.some((event) => event.pid === pid && event.listening))
+        await new Promise((resolve) => setTimeout(resolve, 5));
     })(),
     20_000,
     "the guest's port event"
   ).catch(() => failed("no port event"));
   const announced = ports.find((event) => event.pid === pid && event.listening);
-  assert.deepEqual(announced?.addr, { family: "inet6", address: "::", port: PORT, flowinfo: 0, scopeId: 0 }, "server.listen(port) listens on the dual-stack wildcard");
+  assert.deepEqual(
+    announced?.addr,
+    { family: "inet6", address: "::", port: PORT, flowinfo: 0, scopeId: 0 },
+    "server.listen(port) listens on the dual-stack wildcard"
+  );
   if (relay === undefined) throw new Error("the host made no relay");
-  const visitor = relay.dial({ family: "inet", address: "127.0.0.1", port: PORT }, { family: "inet", address: "10.0.2.2", port: 40_000 });
-  visitor.send(encoder.encode("POST /preview?x=1 HTTP/1.1\r\nHost: localhost:5173\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"));
-  await visitor.until(() => visitor.guestEnded, "the response and the guest's end of stream", 20_000).catch(() => failed(`no complete response (got ${JSON.stringify(visitor.text())})`));
+  const visitor = relay.dial(
+    { family: "inet", address: "127.0.0.1", port: PORT },
+    { family: "inet", address: "10.0.2.2", port: 40_000 }
+  );
+  visitor.send(
+    encoder.encode(
+      "POST /preview?x=1 HTTP/1.1\r\nHost: localhost:5173\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello"
+    )
+  );
+  await visitor
+    .until(() => visitor.guestEnded, "the response and the guest's end of stream", 20_000)
+    .catch(() => failed(`no complete response (got ${JSON.stringify(visitor.text())})`));
   const response = visitor.text();
   assert.match(response, /^HTTP\/1\.1 200 OK\r\n/, "a status line");
   assert.match(response, /\r\ncontent-type: text\/plain\r\n/i);
@@ -106,7 +129,11 @@ try {
     `the body names the request and the preview's address: ${JSON.stringify(response)}`
   );
   const reaped = await withTimeout(shell.wait4(pid, 0), 20_000, "the guest's exit");
-  assert.deepEqual(reaped.wstatus === null ? null : waitStatus(reaped.wstatus), { kind: "exited", code: 0 }, "the guest exits once its server closed");
+  assert.deepEqual(
+    reaped.wstatus === null ? null : waitStatus(reaped.wstatus),
+    { kind: "exited", code: 0 },
+    "the guest exits once its server closed"
+  );
   await withTimeout(
     (async () => {
       while (ports.at(-1)?.listening !== false) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -114,7 +141,9 @@ try {
     5_000,
     "the port going away"
   );
-  console.log("  ok the preview sent an HTTP request into a guest http.createServer through KernelNet.accept and read the response");
+  console.log(
+    "  ok the preview sent an HTTP request into a guest http.createServer through KernelNet.accept and read the response"
+  );
 } finally {
   clearInterval(keepAlive);
   host.kernel.server.stop();

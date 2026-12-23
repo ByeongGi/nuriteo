@@ -54,7 +54,11 @@ export class ClientHttp2Session extends EventEmitter {
   }
 }
 
-export function connect(authority: string | URL, _options?: Http2ConnectOptions, listener?: () => void): ClientHttp2Session {
+export function connect(
+  authority: string | URL,
+  _options?: Http2ConnectOptions,
+  listener?: () => void
+): ClientHttp2Session {
   const session = new ClientHttp2Session(authority);
   if (listener) session.once("connect", listener);
   queueMicrotask(() => session.destroy(new UnsupportedHttp2Error(authority)));

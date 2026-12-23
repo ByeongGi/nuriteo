@@ -24,9 +24,15 @@ export function useRemoveMember(member: OrganizationMember, organizationId: stri
       setError(undefined);
       setIsConfirming(false);
       try {
-        await removeOrganizationMember(createBrowserApiClient(), { organizationId, userId: member.userId }, { csrfToken: readCsrfCredential() });
+        await removeOrganizationMember(
+          createBrowserApiClient(),
+          { organizationId, userId: member.userId },
+          { csrfToken: readCsrfCredential() }
+        );
         router.push(base);
-      } catch (cause) { setError(collaborationError(cause, "organization-member", messages)); }
+      } catch (cause) {
+        setError(collaborationError(cause, "organization-member", messages));
+      }
     });
   }
 

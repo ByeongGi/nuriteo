@@ -1,3 +1,1 @@
-export {
-  getCurrentWorkspaces
-} from "@nuriteo/api-client";
+export { getCurrentWorkspaces } from "@nuriteo/api-client";

@@ -11,14 +11,8 @@ const serverClient = read("src/lib/api/server-client.ts");
 const serverPolicy = read("src/lib/api/server-policy.ts");
 
 assert.match(browserClient, /^"use client";/u);
-const browserDependencySource = [
-  browserClient,
-  ...findFiles(apiClientRoot, ".ts").map(readAbsolute)
-].join("\n");
-assert.doesNotMatch(
-  browserDependencySource,
-  /process\.env|NURITEO_INTERNAL_API_URL|next\/headers|server-only/u
-);
+const browserDependencySource = [browserClient, ...findFiles(apiClientRoot, ".ts").map(readAbsolute)].join("\n");
+assert.doesNotMatch(browserDependencySource, /process\.env|NURITEO_INTERNAL_API_URL|next\/headers|server-only/u);
 assert.match(serverClient, /import "server-only"/u);
 assert.match(serverPolicy, /import "server-only"/u);
 assert.match(serverClient, /process\.env\[INTERNAL_API_URL_ENV\]/u);

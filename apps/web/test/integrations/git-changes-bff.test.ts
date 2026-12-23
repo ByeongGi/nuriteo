@@ -6,7 +6,12 @@ import { fileURLToPath } from "node:url";
 import { ApiError } from "@nuriteo/api-client";
 
 import { forwardProjectChangeRead, forwardProjectGitMutation } from "../../src/lib/api/project-changes-bff.ts";
-import { changeFailureMessage, changeSummary, diffSideText, unreadableSideMessage } from "../../src/projects/_utils/project-changes.ts";
+import {
+  changeFailureMessage,
+  changeSummary,
+  diffSideText,
+  unreadableSideMessage
+} from "../../src/projects/_utils/project-changes.ts";
 import { parseTreeReferenceValue, treeReferenceValue } from "../../src/projects/_utils/project-history.ts";
 import { localizeSource } from "../i18n/localized-source.ts";
 
@@ -41,7 +46,12 @@ async function forwardsChangeReadsWithOnlyAllowedQuery(): Promise<void> {
     return Response.json({ ok: true });
   };
   await forwardProjectChangeRead(get(`/api/v1/projects/${PROJECT_ID}/changes`), context(), "/changes", []);
-  await forwardProjectChangeRead(get(`/api/v1/projects/${PROJECT_ID}/changes/file?path=src%2Fapp.tsx`), context(), "/changes/file", ["path"]);
+  await forwardProjectChangeRead(
+    get(`/api/v1/projects/${PROJECT_ID}/changes/file?path=src%2Fapp.tsx`),
+    context(),
+    "/changes/file",
+    ["path"]
+  );
   await forwardProjectChangeRead(
     get(`/api/v1/projects/${PROJECT_ID}/history/compare/file?from=version:${VERSION_ID}&to=current&path=a b.txt`),
     context(),
@@ -61,7 +71,9 @@ async function rejectsMalformedChangeReads(): Promise<void> {
     dispatched = true;
     return new Response();
   };
-  const cases: Array<[string, Parameters<typeof forwardProjectChangeRead>[2], Parameters<typeof forwardProjectChangeRead>[3], string?]> = [
+  const cases: Array<
+    [string, Parameters<typeof forwardProjectChangeRead>[2], Parameters<typeof forwardProjectChangeRead>[3], string?]
+  > = [
     ["/changes?extra=1", "/changes", []],
     ["/changes/file", "/changes/file", ["path"]],
     ["/changes/file?path=a&path=b", "/changes/file", ["path"]],
@@ -71,7 +83,12 @@ async function rejectsMalformedChangeReads(): Promise<void> {
     ["/changes", "/changes", [], "not-a-uuid"]
   ];
   for (const [suffix, upstream, keys, projectId] of cases) {
-    const response = await forwardProjectChangeRead(get(`/api/v1/projects/${PROJECT_ID}${suffix}`), context(projectId), upstream, keys);
+    const response = await forwardProjectChangeRead(
+      get(`/api/v1/projects/${PROJECT_ID}${suffix}`),
+      context(projectId),
+      upstream,
+      keys
+    );
     assert.equal(response.status, 400, suffix);
   }
   assert.equal(dispatched, false);
@@ -86,7 +103,11 @@ async function forwardsFencedGitMutations(): Promise<void> {
     return Response.json({ ok: true }, { headers: { etag: `"git-remote-${SHA}"` } });
   };
   for (const suffix of ["/git/switch", "/git/branches", "/changes/revert"] as const) {
-    const response = await forwardProjectGitMutation(post(`/api/v1/projects/${PROJECT_ID}${suffix}`, `"git-remote-${SHA}"`), context(), suffix);
+    const response = await forwardProjectGitMutation(
+      post(`/api/v1/projects/${PROJECT_ID}${suffix}`, `"git-remote-${SHA}"`),
+      context(),
+      suffix
+    );
     assert.equal(response.status, 200, suffix);
     assert.equal(upstreamUrl, `http://core.internal:8080/api/v1/projects/${PROJECT_ID}${suffix}`);
     assert.equal(upstreamHeaders.get("if-match"), `"git-remote-${SHA}"`);
@@ -98,7 +119,11 @@ async function forwardsFencedGitMutations(): Promise<void> {
     dispatched = true;
     return new Response();
   };
-  const wrongEtag = await forwardProjectGitMutation(post(`/api/v1/projects/${PROJECT_ID}/git/switch`, '"project-v2"'), context(), "/git/switch");
+  const wrongEtag = await forwardProjectGitMutation(
+    post(`/api/v1/projects/${PROJECT_ID}/git/switch`, '"project-v2"'),
+    context(),
+    "/git/switch"
+  );
   assert.equal(wrongEtag.status, 428);
   const crossOrigin = await forwardProjectGitMutation(
     post(`/api/v1/projects/${PROJECT_ID}/changes/revert`, `"git-remote-${SHA}"`, "https://attacker.example.test"),
@@ -122,7 +147,10 @@ function testChangeCopy(): void {
   assert.equal(diffSideText({ kind: "absent", text: null }), "");
   assert.equal(diffSideText({ kind: "text", text: "x\n" }), "x\n");
   assert.equal(diffSideText({ kind: "binary", text: null }), undefined);
-  assert.match(unreadableSideMessage({ kind: "binary", text: null }, { kind: "absent", text: null }) ?? "", /바이너리/u);
+  assert.match(
+    unreadableSideMessage({ kind: "binary", text: null }, { kind: "absent", text: null }) ?? "",
+    /바이너리/u
+  );
   assert.match(unreadableSideMessage({ kind: "text", text: "" }, { kind: "too_large", text: null }) ?? "", /256 KiB/u);
   assert.equal(unreadableSideMessage({ kind: "text", text: "" }, { kind: "absent", text: null }), undefined);
   assert.match(changeFailureMessage(new ApiError(409, "conflict", undefined)), /서버 저장본이 바뀌었습니다/u);
@@ -140,10 +168,21 @@ function testUiContract(): void {
   assert.match(panel, /<ProjectGitWorkflow/u);
   assert.match(panel, /name="branch"/u);
   const workflow = localizeSource(read("src/projects/_components/project-git-workflow.tsx"));
-  for (const text of ["변경 사항", "브랜치 만들기", "변경을 버리고 전환", "합칠 대상 브랜치", "병합됨", "이 파일 되돌리기"]) {
-    assert.ok(workflow.includes(text) || localizeSource(read("src/projects/_components/project-changes-view.tsx")).includes(text)
-      // Pull request state labels are looked up by state, so they live only in the dictionary.
-      || read("src/i18n/messages/areas/git-workflow.ts").includes(text), text);
+  for (const text of [
+    "변경 사항",
+    "브랜치 만들기",
+    "변경을 버리고 전환",
+    "합칠 대상 브랜치",
+    "병합됨",
+    "이 파일 되돌리기"
+  ]) {
+    assert.ok(
+      workflow.includes(text) ||
+        localizeSource(read("src/projects/_components/project-changes-view.tsx")).includes(text) ||
+        // Pull request state labels are looked up by state, so they live only in the dictionary.
+        read("src/i18n/messages/areas/git-workflow.ts").includes(text),
+      text
+    );
   }
   assert.match(workflow, /rel="noopener noreferrer"/u);
   const hook = read("src/projects/_hooks/use-project-git-workflow.ts");
@@ -158,7 +197,8 @@ function testUiContract(): void {
   assert.match(history, /onCompare=\{compareWithCurrent\}/u);
   // Action labels live in the admin dictionary; the copy helper looks them up by code.
   const audit = read("src/i18n/messages/areas/admin/audit-log.ts");
-  for (const code of ["git.branch_created", "git.branch_switched", "git.changes_reverted", "git.pull_request_created"]) assert.ok(audit.includes(`"${code}"`), code);
+  for (const code of ["git.branch_created", "git.branch_switched", "git.changes_reverted", "git.pull_request_created"])
+    assert.ok(audit.includes(`"${code}"`), code);
   for (const route of [
     "src/app/api/v1/projects/[projectId]/git/branches/route.ts",
     "src/app/api/v1/projects/[projectId]/git/switch/route.ts",
@@ -168,11 +208,14 @@ function testUiContract(): void {
     "src/app/api/v1/projects/[projectId]/changes/revert/route.ts",
     "src/app/api/v1/projects/[projectId]/history/compare/route.ts",
     "src/app/api/v1/projects/[projectId]/history/compare/file/route.ts"
-  ]) assert.match(read(route), /export const dynamic = "force-dynamic"/u, route);
+  ])
+    assert.match(read(route), /export const dynamic = "force-dynamic"/u, route);
 }
 
 function get(pathAndQuery: string): Request {
-  return new Request(`${ORIGIN}${pathAndQuery}`, { headers: { cookie: "nrt_session=opaque", host: "nuriteo.example.test" } });
+  return new Request(`${ORIGIN}${pathAndQuery}`, {
+    headers: { cookie: "nrt_session=opaque", host: "nuriteo.example.test" }
+  });
 }
 
 function post(pathname: string, etag: string, origin = ORIGIN): Request {

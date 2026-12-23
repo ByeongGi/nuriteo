@@ -23,11 +23,24 @@ type Rules = {
 };
 
 const GNU_FLAGS: Readonly<Record<string, string>> = {
-  d: "-+ 0'I", i: "-+ 0'I", u: "-+ 0'I",
-  o: "-+ #0", x: "-+ #0", X: "-+ #0",
-  f: "-+ #0'I", F: "-+ #0'I", g: "-+ #0'I", G: "-+ #0'I",
-  e: "-+ #0", E: "-+ #0", a: "-+ #0", A: "-+ #0",
-  c: "-+ ", s: "-+ ", b: "", q: ""
+  d: "-+ 0'I",
+  i: "-+ 0'I",
+  u: "-+ 0'I",
+  o: "-+ #0",
+  x: "-+ #0",
+  X: "-+ #0",
+  f: "-+ #0'I",
+  F: "-+ #0'I",
+  g: "-+ #0'I",
+  G: "-+ #0'I",
+  e: "-+ #0",
+  E: "-+ #0",
+  a: "-+ #0",
+  A: "-+ #0",
+  c: "-+ ",
+  s: "-+ ",
+  b: "",
+  q: ""
 };
 
 const RULES: Readonly<Record<Dialect, Rules>> = {
@@ -68,7 +81,17 @@ class Fatal {
   }
 }
 
-const SIMPLE_ESCAPES: Readonly<Record<string, string>> = { "\\": "\\", a: "\x07", b: "\b", e: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+const SIMPLE_ESCAPES: Readonly<Record<string, string>> = {
+  "\\": "\\",
+  a: "\x07",
+  b: "\b",
+  e: "\x1b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  v: "\v"
+};
 const OCTAL = /^[0-7]{1,3}/;
 const HEX = /^[0-9a-fA-F]{1,2}/;
 
@@ -108,14 +131,19 @@ function universal(text: string, at: number, length: number): Escape {
   if ((code < 0xa0 && code !== 0x24 && code !== 0x40 && code !== 0x60) || (code >= 0xd800 && code <= 0xdfff)) {
     throw new Fatal(`invalid universal character name ${text.slice(at, at + 2 + length)}`);
   }
-  const bytes = code < 0xa0 ? String.fromCharCode(code) : code <= 0xffff ? `\\u${code.toString(16).toUpperCase().padStart(4, "0")}` : `\\U${code.toString(16).toUpperCase().padStart(8, "0")}`;
+  const bytes =
+    code < 0xa0
+      ? String.fromCharCode(code)
+      : code <= 0xffff
+        ? `\\u${code.toString(16).toUpperCase().padStart(4, "0")}`
+        : `\\U${code.toString(16).toUpperCase().padStart(8, "0")}`;
   return { bytes, next: at + 2 + length };
 }
 
 /** `%b`'s argument with its escapes expanded; `stopped` when it held `\c`. */
 function expandArgument(text: string, dialect: Dialect): { readonly bytes: string; readonly stopped: boolean } {
   let bytes = "";
-  for (let at = 0; at < text.length; ) {
+  for (let at = 0; at < text.length;) {
     if (text[at] !== "\\") {
       bytes += text[at];
       at += 1;
@@ -168,10 +196,14 @@ function directive(format: string, at: number, dialect: Dialect): Directive {
   if (dialect === "gnu") while (index < format.length && "hlLjzt".includes(format[index] as string)) index += 1;
   const conversion = format[index];
   const text = format.slice(at, index + 1);
-  if (conversion === undefined) throw new Fatal(dialect === "gnu" ? `${text}: invalid conversion specification` : "missing format character");
+  if (conversion === undefined)
+    throw new Fatal(dialect === "gnu" ? `${text}: invalid conversion specification` : "missing format character");
   const bare = width === undefined && precision === undefined && flags === "";
-  const accepted = rules.accepts(conversion, flags, precision !== undefined) && (dialect === "dash" || !"bq".includes(conversion) || bare);
-  if (!accepted) throw new Fatal(dialect === "gnu" ? `${text}: invalid conversion specification` : `${text}: invalid directive`);
+  const accepted =
+    rules.accepts(conversion, flags, precision !== undefined) &&
+    (dialect === "dash" || !"bq".includes(conversion) || bare);
+  if (!accepted)
+    throw new Fatal(dialect === "gnu" ? `${text}: invalid conversion specification` : `${text}: invalid directive`);
   return { text, flags, width, precision, conversion, next: index + 1 };
 }
 
@@ -216,7 +248,8 @@ class Arguments {
       this.complain(`${localeQuote(arg)}: ${RULES.gnu.messages.notNumeric}`);
       return 0;
     }
-    if (arg.length > 2) this.#report(binText(`warning: ${arg.slice(2)}: character(s) following character constant have been ignored`));
+    if (arg.length > 2)
+      this.#report(binText(`warning: ${arg.slice(2)}: character(s) following character constant have been ignored`));
     return arg.charCodeAt(1);
   }
 
@@ -262,7 +295,13 @@ function numeric(prefix: string, digits: string, width: number, flags: string, z
   return (prefix + digits).padStart(width);
 }
 
-function formatInteger(value: bigint, conversion: string, flags: string, width: number, precision: number | undefined): string {
+function formatInteger(
+  value: bigint,
+  conversion: string,
+  flags: string,
+  width: number,
+  precision: number | undefined
+): string {
   const negative = value < 0n;
   const magnitude = negative ? -value : value;
   const radix = conversion === "o" ? 8 : conversion === "x" || conversion === "X" ? 16 : 10;
@@ -270,7 +309,8 @@ function formatInteger(value: bigint, conversion: string, flags: string, width: 
   if (conversion === "X") digits = digits.toUpperCase();
   if (precision !== undefined) digits = precision === 0 && magnitude === 0n ? "" : digits.padStart(precision, "0");
   let prefix = "";
-  if (conversion === "d" || conversion === "i") prefix = negative ? "-" : flags.includes("+") ? "+" : flags.includes(" ") ? " " : "";
+  if (conversion === "d" || conversion === "i")
+    prefix = negative ? "-" : flags.includes("+") ? "+" : flags.includes(" ") ? " " : "";
   else if (flags.includes("#")) {
     if (conversion === "o" && !digits.startsWith("0")) digits = `0${digits}`;
     if ((conversion === "x" || conversion === "X") && magnitude !== 0n) prefix = conversion === "x" ? "0x" : "0X";
@@ -278,8 +318,19 @@ function formatInteger(value: bigint, conversion: string, flags: string, width: 
   return numeric(prefix, digits, width, flags, precision === undefined);
 }
 
-export function formatFloat(value: Float, conversion: string, flags: string, width: number, precision: number | undefined, float: BinaryFormat): string {
-  const spec: FloatSpec = { conversion: conversion as FloatSpec["conversion"], precision, alternate: flags.includes("#") };
+export function formatFloat(
+  value: Float,
+  conversion: string,
+  flags: string,
+  width: number,
+  precision: number | undefined,
+  float: BinaryFormat
+): string {
+  const spec: FloatSpec = {
+    conversion: conversion as FloatSpec["conversion"],
+    precision,
+    alternate: flags.includes("#")
+  };
   const sign = value.negative ? "-" : flags.includes("+") ? "+" : flags.includes(" ") ? " " : "";
   const body = formatMagnitude(value, spec, float);
   if (/^0[xX]/.test(body)) return numeric(sign + body.slice(0, 2), body.slice(2), width, flags, true);
@@ -287,18 +338,28 @@ export function formatFloat(value: Float, conversion: string, flags: string, wid
 }
 
 const SHELL_SAFE = /^[A-Za-z0-9%+,\-./:@\]_{}~#]$/;
-const SHELL_ESCAPES: Readonly<Record<string, string>> = { "\x07": "\\a", "\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\v": "\\v" };
+const SHELL_ESCAPES: Readonly<Record<string, string>> = {
+  "\x07": "\\a",
+  "\b": "\\b",
+  "\f": "\\f",
+  "\n": "\\n",
+  "\r": "\\r",
+  "\t": "\\t",
+  "\v": "\\v"
+};
 
 /** `%q`: GNU's shell-escape quoting, with `$'...'` for unprintable bytes. */
 export function shellQuote(text: string): string {
   if (text === "") return "''";
   const printable = (char: string) => char >= " " && char <= "~";
-  const plain = [...text].every((char, index) => SHELL_SAFE.test(char) && !((char === "~" || char === "#") && index === 0));
+  const plain = [...text].every(
+    (char, index) => SHELL_SAFE.test(char) && !((char === "~" || char === "#") && index === 0)
+  );
   if (plain) return text;
   const unprintable = [...text].some((char) => !printable(char));
   if (!unprintable && text.includes("'") && !/[$`"\\!]/.test(text)) return `"${text}"`;
   let body = "'";
-  for (let at = 0; at < text.length; ) {
+  for (let at = 0; at < text.length;) {
     const char = text[at] as string;
     if (char === "'") {
       body += "'\\''";
@@ -327,14 +388,15 @@ function star(args: Arguments, dialect: Dialect, what: "field width" | "precisio
   if (arg === undefined) return 0;
   args.next -= 1;
   const value = args.integer(true);
-  if (dialect === "gnu" && (value > INT_MAX || value < -INT_MAX - 1n) && !(what === "precision" && value < 0n)) throw new Fatal(`invalid ${what}: ${localeQuote(arg)}`);
+  if (dialect === "gnu" && (value > INT_MAX || value < -INT_MAX - 1n) && !(what === "precision" && value < 0n))
+    throw new Fatal(`invalid ${what}: ${localeQuote(arg)}`);
   return Number(BigInt.asIntN(32, value));
 }
 
 /** One pass over the format, appending to `out`. */
 function pass(format: string, args: Arguments, dialect: Dialect, out: (bytes: string) => void): void {
   const rules = RULES[dialect];
-  for (let at = 0; at < format.length; ) {
+  for (let at = 0; at < format.length;) {
     const char = format[at] as string;
     if (char === "\\") {
       const found = escape(format, at, dialect, false);
@@ -404,7 +466,13 @@ function pass(format: string, args: Arguments, dialect: Dialect, out: (bytes: st
  * output (a byte string) to `write` as it is produced so diagnostics interleave as they do in C.
  * Returns the status: 0, 1 after a bad number or a GNU fatal error, 2 after a dash fatal error.
  */
-export function printfTo(format: string, args: readonly string[], dialect: Dialect, write: (bytes: string) => void, report: (message: string) => void): number {
+export function printfTo(
+  format: string,
+  args: readonly string[],
+  dialect: Dialect,
+  write: (bytes: string) => void,
+  report: (message: string) => void
+): number {
   const bytes = utf8Bin(format);
   const values = new Arguments(args.map(utf8Bin), dialect, report);
   try {
@@ -414,7 +482,8 @@ export function printfTo(format: string, args: readonly string[], dialect: Diale
       if (values.next === before || !values.remaining) break;
     }
     const first = values.first;
-    if (dialect === "gnu" && values.next === 0 && first !== undefined) report(binText(`warning: ignoring excess arguments, starting with ${localeQuote(first)}`));
+    if (dialect === "gnu" && values.next === 0 && first !== undefined)
+      report(binText(`warning: ignoring excess arguments, starting with ${localeQuote(first)}`));
   } catch (error) {
     if (error instanceof Stop) return values.failed ? 1 : 0;
     if (!(error instanceof Fatal)) throw error;
@@ -426,7 +495,12 @@ export function printfTo(format: string, args: readonly string[], dialect: Diale
 }
 
 /** `printfTo` collected: `output` is a byte string; `report` gets each diagnostic without the program-name prefix. */
-export function formatPrintf(format: string, args: readonly string[], dialect: Dialect, report: (message: string) => void): { readonly output: string; readonly status: number } {
+export function formatPrintf(
+  format: string,
+  args: readonly string[],
+  dialect: Dialect,
+  report: (message: string) => void
+): { readonly output: string; readonly status: number } {
   let output = "";
   const status = printfTo(format, args, dialect, (bytes) => (output += bytes), report);
   return { output, status };

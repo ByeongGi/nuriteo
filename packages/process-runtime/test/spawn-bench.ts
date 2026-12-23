@@ -25,15 +25,24 @@ export async function sampleSpawns(shell: AsyncSys, reader: AsyncSys, count: num
   for (let index = 0; index < count; index += 1) {
     const [read, write] = await shell.pipe2(O.O_CLOEXEC);
     const start = now();
-    const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/clock`, { argv: ["clock"], actions: [{ kind: "dup2", from: write, to: 1 }] });
+    const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/clock`, {
+      argv: ["clock"],
+      actions: [{ kind: "dup2", from: write, to: 1 }]
+    });
     const spawned = now();
     await shell.close(write);
     let text = "";
-    for (let chunk = await reader.read(read, 4096); chunk.byteLength > 0; chunk = await reader.read(read, 4096)) text += decoder.decode(chunk.slice());
+    for (let chunk = await reader.read(read, 4096); chunk.byteLength > 0; chunk = await reader.read(read, 4096))
+      text += decoder.decode(chunk.slice());
     await reader.wait4(pid, 0);
     const reaped = now();
     await shell.close(read);
-    const marks = JSON.parse(text) as { readonly begun: number; readonly loaded: number; readonly entered: number; readonly answered: number };
+    const marks = JSON.parse(text) as {
+      readonly begun: number;
+      readonly loaded: number;
+      readonly entered: number;
+      readonly answered: number;
+    };
     samples.push({
       spawnCall: spawned - start,
       workerStart: marks.begun - start,
@@ -54,7 +63,9 @@ export function percentile(values: readonly number[], fraction: number): number 
 }
 
 /** Median and p99 of each phase. */
-export function summarize(samples: readonly SpawnSample[]): Record<keyof SpawnSample, { readonly median: number; readonly p99: number }> {
+export function summarize(
+  samples: readonly SpawnSample[]
+): Record<keyof SpawnSample, { readonly median: number; readonly p99: number }> {
   const keys = Object.keys(samples[0] ?? {}) as (keyof SpawnSample)[];
   return Object.fromEntries(
     keys.map((key) => {

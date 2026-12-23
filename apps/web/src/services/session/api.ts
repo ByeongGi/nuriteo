@@ -1,5 +1,1 @@
-export {
-  createSession,
-  deleteSession,
-  getCurrentUser
-} from "@nuriteo/api-client";
+export { createSession, deleteSession, getCurrentUser } from "@nuriteo/api-client";

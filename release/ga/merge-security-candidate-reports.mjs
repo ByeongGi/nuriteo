@@ -16,8 +16,9 @@ for (const summary of summaries) {
   }
   if (roles.has(summary.role)) throw new Error(`duplicate security role: ${summary.role}`);
   roles.add(summary.role);
-  const candidate = reproducibility.images.find((image) =>
-    image.role === summary.role && image.platform === "linux/arm64");
+  const candidate = reproducibility.images.find(
+    (image) => image.role === summary.role && image.platform === "linux/arm64"
+  );
   if (!candidate || candidate.digest !== summary.digest) {
     throw new Error(`security digest is outside REL-001: ${summary.role}`);
   }
@@ -29,10 +30,14 @@ const report = {
   schemaVersion: 1,
   taskId: "SEC-004",
   status: "PASS",
-  scannedAt: summaries.map(({ scannedAt }) => scannedAt).sort().at(-1),
+  scannedAt: summaries
+    .map(({ scannedAt }) => scannedAt)
+    .sort()
+    .at(-1),
   sourceCommit: reproducibility.sourceCommit,
   scanner: policy.scanner,
-  images: summaries.sort((left, right) => left.role.localeCompare(right.role))
+  images: summaries
+    .sort((left, right) => left.role.localeCompare(right.role))
     .map(({ status: _status, scannedAt: _scannedAt, sourceCommit: _sourceCommit, ...image }) => image)
 };
 await writeFile(outputPath, `${JSON.stringify(report, null, 2)}\n`);

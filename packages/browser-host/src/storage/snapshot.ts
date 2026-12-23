@@ -1,6 +1,15 @@
 import { createMemoryOpfs } from "./opfs.ts";
 import { createStorageLease } from "./lease.ts";
-import type { JsonValue, OpfsLike, SnapshotMarker, SnapshotRecord, SnapshotSaveOptions, SnapshotSaveResult, SnapshotStoreErrorCode, SnapshotStoreOptions } from "./types.ts";
+import type {
+  JsonValue,
+  OpfsLike,
+  SnapshotMarker,
+  SnapshotRecord,
+  SnapshotSaveOptions,
+  SnapshotSaveResult,
+  SnapshotStoreErrorCode,
+  SnapshotStoreOptions
+} from "./types.ts";
 
 export class SnapshotStoreError extends Error {
   code: SnapshotStoreErrorCode;
@@ -116,5 +125,9 @@ export function digestSnapshot(value: JsonValue): string {
 function canonical(value: JsonValue): JsonValue {
   if (Array.isArray(value)) return value.map(canonical);
   if (!value || typeof value !== "object") return value;
-  return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key] ?? null)]));
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, canonical(value[key] ?? null)])
+  );
 }

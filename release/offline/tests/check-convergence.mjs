@@ -47,7 +47,7 @@ try {
     ["verify", "release/offline/scripts/verify"],
     ["verify-install", "release/offline/scripts/verify-install"],
     ["nuriteo-license", "LICENSE"],
-    ["nuriteo-notice", "NOTICE"],
+    ["nuriteo-notice", "NOTICE"]
   ]);
 
   for (const artifact of artifacts.values()) {
@@ -93,7 +93,7 @@ try {
     "registry.internal:5443",
     "nuriteo",
     install,
-    "10.40.12.0/24",
+    "10.40.12.0/24"
   ]);
 
   const plan = JSON.parse(fs.readFileSync(path.join(install, "install-plan.json"), "utf8"));
@@ -108,36 +108,45 @@ try {
 
   if (rcArchiveDirectory && rcManifest) {
     for (const { role, digest } of rcManifest.images) {
-      const inspected = JSON.parse(run("skopeo", ["inspect", `oci-archive:${path.join(rcArchiveDirectory, `${role}.oci.tar`)}`]));
+      const inspected = JSON.parse(
+        run("skopeo", ["inspect", `oci-archive:${path.join(rcArchiveDirectory, `${role}.oci.tar`)}`])
+      );
       assert.equal(inspected.Digest, digest, `RC archive digest drift: ${role}`);
     }
   }
 
-  const compatibility = JSON.parse(fs.readFileSync(path.join(bundle, "core/configuration/self-hosted-upgrade-compatibility-v1.json"), "utf8"));
+  const compatibility = JSON.parse(
+    fs.readFileSync(path.join(bundle, "core/configuration/self-hosted-upgrade-compatibility-v1.json"), "utf8")
+  );
   assert.equal(compatibility.releaseLineage, inventory.releaseLineage);
   assert.equal(compatibility.support.upgradeTo, inventory.release);
   assert.equal(compatibility.support.failurePolicy, "stop-before-mutation");
 
-  for (const forbidden of ["apps/preview-service", "packages/service-backend", "examples/runtime-lab"] ) {
-    assert(!manifest.artifacts.some(({ path: artifactPath }) => artifactPath.includes(forbidden)), `legacy artifact leaked: ${forbidden}`);
+  for (const forbidden of ["apps/preview-service", "packages/service-backend", "examples/runtime-lab"]) {
+    assert(
+      !manifest.artifacts.some(({ path: artifactPath }) => artifactPath.includes(forbidden)),
+      `legacy artifact leaked: ${forbidden}`
+    );
   }
 
-  console.log(JSON.stringify({
-    status: "pass",
-    task: "RC-005",
-    sourceCommit,
-    releaseLineage: manifest.releaseLineage,
-    release: manifest.release,
-    inventorySha256: manifest.inventorySha256,
-    artifacts: manifest.artifacts.length,
-    bundles: manifest.bundles.length,
-    workloadImages: plan.workloadImages.length,
-    defaultDeny: plan.networkPolicy.defaultDeny,
-    canonicalSurfaces: ["apps/web", "crates/nuriteo-server", "packages/workspace-runtime"],
-    staleLegacyReferences: 0,
-    coreImagePayloads: rcArchiveDirectory ? "actual" : "synthetic",
-    optionalQuickstartPayloads: "synthetic",
-  }));
+  console.log(
+    JSON.stringify({
+      status: "pass",
+      task: "RC-005",
+      sourceCommit,
+      releaseLineage: manifest.releaseLineage,
+      release: manifest.release,
+      inventorySha256: manifest.inventorySha256,
+      artifacts: manifest.artifacts.length,
+      bundles: manifest.bundles.length,
+      workloadImages: plan.workloadImages.length,
+      defaultDeny: plan.networkPolicy.defaultDeny,
+      canonicalSurfaces: ["apps/web", "crates/nuriteo-server", "packages/workspace-runtime"],
+      staleLegacyReferences: 0,
+      coreImagePayloads: rcArchiveDirectory ? "actual" : "synthetic",
+      optionalQuickstartPayloads: "synthetic"
+    })
+  );
 } finally {
   fs.rmSync(temporary, { recursive: true, force: true });
 }

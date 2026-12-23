@@ -22,23 +22,42 @@ export interface AreaFeedback<Area extends string> {
   readonly text: string;
 }
 
-export function AdminNotice({ action, children, tone }: {
+export function AdminNotice({
+  action,
+  children,
+  tone
+}: {
   readonly action?: ReactNode;
   readonly children: ReactNode;
   readonly tone: "danger" | "neutral" | "success" | "warning";
 }) {
-  return <div className={noticeStyles({ tone })} role={noticeRoles[tone]}><span className="min-w-0 flex-1 basis-56 text-pretty">{children}</span>{action}</div>;
+  return (
+    <div className={noticeStyles({ tone })} role={noticeRoles[tone]}>
+      <span className="min-w-0 flex-1 basis-56 text-pretty">{children}</span>
+      {action}
+    </div>
+  );
 }
 
-export function AdminResultNotice({ action, result }: {
+export function AdminResultNotice({
+  action,
+  result
+}: {
   readonly action?: ReactNode;
   readonly result: { readonly error: boolean; readonly text: string } | undefined;
 }) {
   if (result === undefined) return null;
-  return <AdminNotice action={action} tone={result.error ? "danger" : "success"}>{result.text}</AdminNotice>;
+  return (
+    <AdminNotice action={action} tone={result.error ? "danger" : "success"}>
+      {result.text}
+    </AdminNotice>
+  );
 }
 
-export function AdminAreaNotice<Area extends string>({ area, feedback }: {
+export function AdminAreaNotice<Area extends string>({
+  area,
+  feedback
+}: {
   readonly area: NoInfer<Area>;
   readonly feedback: AreaFeedback<Area> | undefined;
 }) {

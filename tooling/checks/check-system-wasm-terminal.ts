@@ -13,7 +13,10 @@ assert.ok(fs.existsSync(productPath), "missing preview system WASM asset");
 const build = fs.readFileSync(buildPath);
 const product = fs.readFileSync(productPath);
 assert.ok(build.equals(product), "preview system WASM is stale; rebuild and copy the generated artifact");
-assert.ok(product.byteLength > 0 && product.byteLength <= 2 * 1024 * 1024, "preview system WASM size is outside the release bound");
+assert.ok(
+  product.byteLength > 0 && product.byteLength <= 2 * 1024 * 1024,
+  "preview system WASM size is outside the release bound"
+);
 
 const digest = crypto.createHash("sha256").update(product).digest("hex");
 assert.match(digest, /^[a-f0-9]{64}$/);

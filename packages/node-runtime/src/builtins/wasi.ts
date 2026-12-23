@@ -234,7 +234,9 @@ function fillRandom(bytes: Uint8Array): void {
   const cryptoLike = globalThis.crypto;
   if (cryptoLike && typeof cryptoLike.getRandomValues === "function") {
     for (let offset = 0; offset < bytes.length; offset += 65536) {
-      cryptoLike.getRandomValues(bytes.subarray(offset, Math.min(offset + 65536, bytes.length)) as Uint8Array<ArrayBuffer>);
+      cryptoLike.getRandomValues(
+        bytes.subarray(offset, Math.min(offset + 65536, bytes.length)) as Uint8Array<ArrayBuffer>
+      );
     }
     return;
   }

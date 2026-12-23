@@ -49,12 +49,10 @@ export function collaborationError(
     if (error.code === "REAUTHENTICATION_REQUIRED") return m.reauthenticate;
     if (error.status === 403) return m.forbidden;
     if (error.status === 412 || error.status === 428) return m.organizationChanged;
-    const terminalValidation = error.status === 422 && error.fieldErrors.some(
-      (field) => field.path === "invitation" || field.path === "token"
-    );
+    const terminalValidation =
+      error.status === 422 && error.fieldErrors.some((field) => field.path === "invitation" || field.path === "token");
     if (
-      (operation === "activation-invitation-terminal" ||
-        operation === "organization-invitation-terminal") &&
+      (operation === "activation-invitation-terminal" || operation === "organization-invitation-terminal") &&
       (error.status === 409 || error.status === 410 || terminalValidation)
     ) {
       return m.invitationUnavailable;
@@ -65,10 +63,7 @@ export function collaborationError(
     if (operation === "organization-member" && error.status === 409) {
       return m.lastOwner;
     }
-    if (
-      operation === "organization-invitation-issue" &&
-      (error.status === 404 || error.status === 409)
-    ) {
+    if (operation === "organization-invitation-issue" && (error.status === 404 || error.status === 409)) {
       return m.invitationCannotIssue;
     }
     if (error.status === 400 || error.status === 422) return m.invalidInput;
@@ -76,7 +71,11 @@ export function collaborationError(
   return m.generic;
 }
 
-export function projectError(error: unknown, operation: CollaborationOperation, t: Pick<Messages, "projectPanels"> = ko): ProjectFailure {
+export function projectError(
+  error: unknown,
+  operation: CollaborationOperation,
+  t: Pick<Messages, "projectPanels"> = ko
+): ProjectFailure {
   const m = t.projectPanels.security;
   if (error instanceof ApiError) {
     if (error.code === "REAUTHENTICATION_REQUIRED") return { message: m.reauthenticate, reconcile: false };

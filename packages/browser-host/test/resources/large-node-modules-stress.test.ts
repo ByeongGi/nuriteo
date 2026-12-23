@@ -1,9 +1,18 @@
 import assert from "node:assert/strict";
-import { createMemoryOpfs, createQuotaManagedOpfs, createProjectWorkspaceStore } from "../../../browser-host/src/index.ts";
-import { MemoryPackageManagerWorkspace, WorkspaceMemoryLimitError } from "../../../node-runtime/src/package-managers/workspace.ts";
+import {
+  createMemoryOpfs,
+  createQuotaManagedOpfs,
+  createProjectWorkspaceStore
+} from "../../../browser-host/src/index.ts";
+import {
+  MemoryPackageManagerWorkspace,
+  WorkspaceMemoryLimitError
+} from "../../../node-runtime/src/package-managers/workspace.ts";
 
 const policy = JSON.parse(
-  await import("node:fs").then((fs) => fs.readFileSync(new URL("../../../../compat/runtime-reliability-policy.json", import.meta.url), "utf8"))
+  await import("node:fs").then((fs) =>
+    fs.readFileSync(new URL("../../../../compat/runtime-reliability-policy.json", import.meta.url), "utf8")
+  )
 );
 const fileCount = Number(process.env.LARGE_NODE_MODULES_FILES || policy.soak.largeNodeModulesFileCount || 2500);
 assert.ok(fileCount >= 500, "stress file count too small");

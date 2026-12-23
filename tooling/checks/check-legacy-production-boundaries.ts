@@ -22,12 +22,15 @@ const sourceExtensions = new Set([
   ".css",
   ".scss",
   ".sass",
-  ".less",
+  ".less"
 ]);
 const ignoredDirectories = new Set([".git", ".next", "dist", "node_modules", "target"]);
 
 function normalize(value: string): string {
-  return value.replaceAll("\\", "/").replace(/^file:\/\//, "").split(/[?#]/, 1)[0];
+  return value
+    .replaceAll("\\", "/")
+    .replace(/^file:\/\//, "")
+    .split(/[?#]/, 1)[0];
 }
 
 function isWithin(relativePath: string, root: string): boolean {
@@ -36,13 +39,11 @@ function isWithin(relativePath: string, root: string): boolean {
 
 function forbiddenTarget(specifier: string, importer: string): string | undefined {
   const normalized = normalize(specifier);
-  const forbiddenPackage = forbiddenPackages.find(
-    (name) => normalized === name || normalized.startsWith(`${name}/`),
-  );
+  const forbiddenPackage = forbiddenPackages.find((name) => normalized === name || normalized.startsWith(`${name}/`));
   if (forbiddenPackage) return forbiddenPackage;
 
   const literalRoot = legacyRoots.find(
-    (root) => normalized === root || normalized.includes(`/${root}`) || normalized.startsWith(`${root}/`),
+    (root) => normalized === root || normalized.includes(`/${root}`) || normalized.startsWith(`${root}/`)
   );
   if (literalRoot) return literalRoot;
 
@@ -63,7 +64,7 @@ function extractSourceSpecifiers(source: string): string[] {
     /\bnew\s+URL\s*\(\s*["']([^"']+)["']/g,
     /\binclude(?:_str|_bytes)?!\s*\(\s*["']([^"']+)["']\s*\)/g,
     /#\s*\[\s*path\s*=\s*["']([^"']+)["']\s*\]/g,
-    /@import\s+(?:url\(\s*)?["']([^"']+)["']/g,
+    /@import\s+(?:url\(\s*)?["']([^"']+)["']/g
   ];
 
   return patterns.flatMap((pattern) => [...source.matchAll(pattern)].map((match) => match[1]));
@@ -81,9 +82,7 @@ function inspectPathConfiguration(file: string): string[] {
 
   return specifiers.flatMap((specifier) => {
     const target = forbiddenTarget(specifier, file);
-    return target
-      ? [`${normalize(path.relative(repositoryRoot, file))}: path alias ${specifier} -> ${target}`]
-      : [];
+    return target ? [`${normalize(path.relative(repositoryRoot, file))}: path alias ${specifier} -> ${target}`] : [];
   });
 }
 
@@ -113,9 +112,7 @@ function inspectSource(file: string): string[] {
   const source = fs.readFileSync(file, "utf8");
   return extractSourceSpecifiers(source).flatMap((specifier) => {
     const target = forbiddenTarget(specifier, file);
-    return target
-      ? [`${normalize(path.relative(repositoryRoot, file))}: import ${specifier} -> ${target}`]
-      : [];
+    return target ? [`${normalize(path.relative(repositoryRoot, file))}: import ${specifier} -> ${target}`] : [];
   });
 }
 
@@ -146,7 +143,7 @@ const syntheticImporter = path.join(repositoryRoot, "apps/web/src/example.ts");
 assert.equal(forbiddenTarget("@nuriteo/service-backend", syntheticImporter), "@nuriteo/service-backend");
 assert.equal(
   forbiddenTarget("../../../packages/service-backend/src/index.ts", syntheticImporter),
-  "packages/service-backend",
+  "packages/service-backend"
 );
 assert.equal(forbiddenTarget("../../preview-service/src/App.tsx", syntheticImporter), "apps/preview-service");
 assert.equal(forbiddenTarget("@nuriteo/preview-service", syntheticImporter), "@nuriteo/preview-service");
@@ -158,14 +155,14 @@ assert.deepEqual(
     const app = import("../../preview-service/src/App.tsx", { with: { type: "module" } });
     import { createPreviewWorkflowController } from "@nuriteo/workspace-runtime";
   `),
-  ["@nuriteo/service-backend", "@nuriteo/workspace-runtime", "../../preview-service/src/App.tsx"],
+  ["@nuriteo/service-backend", "@nuriteo/workspace-runtime", "../../preview-service/src/App.tsx"]
 );
 
 const violations = productionRoots.flatMap(inspectProductionRoot);
 assert.equal(
   violations.length,
   0,
-  `new production code must not depend on reference-only implementations:\n${violations.join("\n")}`,
+  `new production code must not depend on reference-only implementations:\n${violations.join("\n")}`
 );
 
 console.log("legacy production boundary check passed");

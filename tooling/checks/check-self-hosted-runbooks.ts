@@ -13,13 +13,10 @@ const manifest = JSON.parse(fs.readFileSync("release/gates/self-hosted-runbooks-
 assert.equal(manifest.schemaVersion, 1);
 assert.equal(manifest.taskId, "SUP-003");
 assert.equal(manifest.releaseLineage, "nuriteo-self-hosted-v1");
-assert.deepEqual(manifest.runbooks.map(({ id }) => id), [
-  "install-compose",
-  "install-helm",
-  "upgrade-rollback",
-  "backup-restore",
-  "incident-triage"
-]);
+assert.deepEqual(
+  manifest.runbooks.map(({ id }) => id),
+  ["install-compose", "install-helm", "upgrade-rollback", "backup-restore", "incident-triage"]
+);
 assert.equal(new Set(manifest.runbooks.map(({ id }) => id)).size, manifest.runbooks.length);
 
 const document = fs.readFileSync(manifest.document, "utf8");
@@ -38,6 +35,7 @@ for (const term of [
   "빈 DB와 빈 bucket",
   "request reference/operation ID",
   "임시 cluster/container/volume"
-]) assert.ok(document.includes(term), `runbook safety boundary missing: ${term}`);
+])
+  assert.ok(document.includes(term), `runbook safety boundary missing: ${term}`);
 
 console.log(JSON.stringify({ status: "pass", task: manifest.taskId, runbooks: manifest.runbooks.length }));

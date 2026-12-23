@@ -24,7 +24,8 @@ import { TabsIndicator, TabsList, TabsPanel, TabsRoot, TabsTab } from "@/compone
 
 const notificationCenterStyles = tv({
   slots: {
-    toolbar: "grid items-center gap-3 border-b border-border px-5 py-4 md:grid-cols-[minmax(14rem,1fr)_auto] max-[48rem]:px-4",
+    toolbar:
+      "grid items-center gap-3 border-b border-border px-5 py-4 md:grid-cols-[minmax(14rem,1fr)_auto] max-[48rem]:px-4",
     list: "m-0 grid list-none divide-y divide-border p-0",
     item: "flex min-w-0 flex-wrap items-start justify-between gap-x-6 gap-y-3 px-5 py-4 max-[48rem]:px-4",
     copy: "grid min-w-0 flex-1 basis-72 gap-1",
@@ -58,7 +59,11 @@ export function NotificationCenter({ initialActive, initialArchived }: Notificat
       <PageHeader
         title={m.title}
         description={active.unreadCount > 0 ? formatMessage(m.unreadCount, { count: active.unreadCount }) : undefined}
-        actions={<Link className={buttonVariants({ className: "no-underline" })} href="/account/notifications">{m.emailSettings}</Link>}
+        actions={
+          <Link className={buttonVariants({ className: "no-underline" })} href="/account/notifications">
+            {m.emailSettings}
+          </Link>
+        }
       />
       <SystemStateFeedback feedback={feedback} />
       {neverNotified ? (
@@ -73,7 +78,9 @@ export function NotificationCenter({ initialActive, initialArchived }: Notificat
             <TabsIndicator />
           </TabsList>
           <TabsPanel value={view} aria-busy={center.isFiltering}>
-            <Panel flush><NotificationList center={center} /></Panel>
+            <Panel flush>
+              <NotificationList center={center} />
+            </Panel>
           </TabsPanel>
         </TabsRoot>
       )}
@@ -84,7 +91,19 @@ export function NotificationCenter({ initialActive, initialArchived }: Notificat
 function NotificationList({ center }: Readonly<{ center: NotificationCenterState }>) {
   const m = useMessages().accountPages.notifications;
   const styles = notificationCenterStyles();
-  const { classification, clearFilters, collection, isPending, loadMore, query, setClassification, setQuery, showFilters, view, visibleItems } = center;
+  const {
+    classification,
+    clearFilters,
+    collection,
+    isPending,
+    loadMore,
+    query,
+    setClassification,
+    setQuery,
+    showFilters,
+    view,
+    visibleItems
+  } = center;
   const noResultHint = collection.nextCursor === null ? m.noMatchHint : m.notLoadedHint;
   const loadMoreLabel = isPending ? m.loadingMore : m.loadMore;
 
@@ -97,7 +116,12 @@ function NotificationList({ center }: Readonly<{ center: NotificationCenterState
     <>
       {showFilters ? (
         <div className={styles.toolbar()} role="group" aria-label={m.findLabel}>
-          <SearchField label={m.searchLabel} value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder={m.searchPlaceholder} />
+          <SearchField
+            label={m.searchLabel}
+            value={query}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+            placeholder={m.searchPlaceholder}
+          />
           <SegmentedControl
             aria-label={m.classificationLabel}
             value={classification}
@@ -118,19 +142,26 @@ function NotificationList({ center }: Readonly<{ center: NotificationCenterState
         </EmptyState>
       ) : (
         <ol className={styles.list()} aria-live="polite">
-          {visibleItems.map((item) => <NotificationItem center={center} item={item} key={item.id} />)}
+          {visibleItems.map((item) => (
+            <NotificationItem center={center} item={item} key={item.id} />
+          ))}
         </ol>
       )}
       {collection.nextCursor === null ? null : (
         <div className="border-t border-border px-5 py-4 text-center max-[48rem]:px-4">
-          <Button disabled={isPending} onClick={loadMore}>{loadMoreLabel}</Button>
+          <Button disabled={isPending} onClick={loadMore}>
+            {loadMoreLabel}
+          </Button>
         </div>
       )}
     </>
   );
 }
 
-function NotificationItem({ center, item }: Readonly<{ center: NotificationCenterState; item: NotificationInboxItem }>) {
+function NotificationItem({
+  center,
+  item
+}: Readonly<{ center: NotificationCenterState; item: NotificationInboxItem }>) {
   const t = useMessages();
   const m = t.accountPages.notifications;
   const locale = useLocale();
@@ -142,35 +173,73 @@ function NotificationItem({ center, item }: Readonly<{ center: NotificationCente
       <div className={styles.copy()}>
         <div className={styles.heading()}>
           <h2 className={styles.title()}>{title}</h2>
-          {item.status === "unread" ? <Badge size="sm" tone="accent" variant="status">{m.newBadge}</Badge> : null}
-          {item.actionState === "none" || actionTone === undefined ? null : <Badge size="sm" tone={actionTone} variant="status">{m.actionStates[item.actionState]}</Badge>}
+          {item.status === "unread" ? (
+            <Badge size="sm" tone="accent" variant="status">
+              {m.newBadge}
+            </Badge>
+          ) : null}
+          {item.actionState === "none" || actionTone === undefined ? null : (
+            <Badge size="sm" tone={actionTone} variant="status">
+              {m.actionStates[item.actionState]}
+            </Badge>
+          )}
         </div>
         <p className={styles.summary()}>{summary}</p>
         <p className={styles.meta()}>
-          {m.classifications[item.classification]} · <time dateTime={item.occurredAt}>{formatDate(item.occurredAt, locale)}</time>
+          {m.classifications[item.classification]} ·{" "}
+          <time dateTime={item.occurredAt}>{formatDate(item.occurredAt, locale)}</time>
           {item.occurrenceCount > 1 ? ` · ${formatMessage(m.occurrences, { count: item.occurrenceCount })}` : null}
         </p>
       </div>
       <div className={styles.actions()}>
-        {action !== undefined && item.actionState === "pending" ? <Link className={buttonVariants({ className: "no-underline" })} href={action.href}>{action.label}</Link> : null}
+        {action !== undefined && item.actionState === "pending" ? (
+          <Link className={buttonVariants({ className: "no-underline" })} href={action.href}>
+            {action.label}
+          </Link>
+        ) : null}
         <NotificationActions center={center} item={item} />
       </div>
     </li>
   );
 }
 
-function NotificationActions({ center, item }: Readonly<{ center: NotificationCenterState; item: NotificationInboxItem }>) {
+function NotificationActions({
+  center,
+  item
+}: Readonly<{ center: NotificationCenterState; item: NotificationInboxItem }>) {
   const m = useMessages().accountPages.notifications;
   const { changeStatus, isPending } = center;
   if (item.status === "archived") {
-    return <Button disabled={isPending} onClick={() => changeStatus(item, "read")}>{m.restore}</Button>;
+    return (
+      <Button disabled={isPending} onClick={() => changeStatus(item, "read")}>
+        {m.restore}
+      </Button>
+    );
   }
   return (
     <>
-      {item.status === "unread"
-        ? <Button disabled={isPending} onClick={() => changeStatus(item, "read")}>{m.markRead}</Button>
-        : <Button className="max-[48rem]:-ml-4" variant="ghost" disabled={isPending} onClick={() => changeStatus(item, "unread")}>{m.markUnread}</Button>}
-      <Button aria-label={m.archiveAria} variant="ghost" disabled={isPending} onClick={() => changeStatus(item, "archived")}>{m.archiveButton}</Button>
+      {item.status === "unread" ? (
+        <Button disabled={isPending} onClick={() => changeStatus(item, "read")}>
+          {m.markRead}
+        </Button>
+      ) : (
+        <Button
+          className="max-[48rem]:-ml-4"
+          variant="ghost"
+          disabled={isPending}
+          onClick={() => changeStatus(item, "unread")}
+        >
+          {m.markUnread}
+        </Button>
+      )}
+      <Button
+        aria-label={m.archiveAria}
+        variant="ghost"
+        disabled={isPending}
+        onClick={() => changeStatus(item, "archived")}
+      >
+        {m.archiveButton}
+      </Button>
     </>
   );
 }

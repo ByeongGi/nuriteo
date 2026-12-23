@@ -65,9 +65,7 @@ async function keepsTheFixedVersionInTheUpstreamPath(): Promise<void> {
     params: Promise.resolve({ publicId: PUBLIC_ID, versionNumber: "3" })
   });
   assert.equal(response.status, 200);
-  assert.deepEqual(urls, [
-    `http://core-api:8080/api/v1/published-examples/${PUBLIC_ID}/versions/3/forks`
-  ]);
+  assert.deepEqual(urls, [`http://core-api:8080/api/v1/published-examples/${PUBLIC_ID}/versions/3/forks`]);
 }
 
 async function rejectsMissingOrNonExactBrowserProofs(): Promise<void> {
@@ -89,10 +87,7 @@ async function rejectsMissingOrNonExactBrowserProofs(): Promise<void> {
   assert.equal(fetches, 0);
 }
 
-function forkRequest(
-  suffix = "/forks",
-  overrides: Record<string, string> = {}
-): Request {
+function forkRequest(suffix = "/forks", overrides: Record<string, string> = {}): Request {
   const headers = new Headers({
     authorization: "Bearer must-not-cross-the-bff",
     cookie: "nuriteo_dev_session=browser-session; nuriteo_dev_csrf=browser-csrf",
@@ -122,21 +117,24 @@ function forkRequest(
 }
 
 function forkResponse(idempotentRetry: boolean, status: number): Response {
-  return Response.json({
-    project: {
-      id: PROJECT_ID,
-      ownerType: "user",
-      ownerId: OWNER_ID,
-      slug: "safe-fork",
-      name: "Safe fork",
-      state: "active",
-      version: 1,
-      createdAt: "2026-10-08T00:00:00Z",
-      updatedAt: "2026-10-08T00:00:00Z"
+  return Response.json(
+    {
+      project: {
+        id: PROJECT_ID,
+        ownerType: "user",
+        ownerId: OWNER_ID,
+        slug: "safe-fork",
+        name: "Safe fork",
+        state: "active",
+        version: 1,
+        createdAt: "2026-10-08T00:00:00Z",
+        updatedAt: "2026-10-08T00:00:00Z"
+      },
+      sourceVersionNumber: 3,
+      idempotentRetry
     },
-    sourceVersionNumber: 3,
-    idempotentRetry
-  }, { headers: { location: projectLocation() }, status });
+    { headers: { location: projectLocation() }, status }
+  );
 }
 
 function projectLocation(): string {

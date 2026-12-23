@@ -75,7 +75,15 @@ export function readLink(sys: Sys, path: string): string {
   return text(sys.readlinkat(AT.AT_FDCWD, path, 4096));
 }
 
-const TYPE_CHAR: Readonly<Record<FileType, string>> = { file: "-", dir: "d", symlink: "l", char: "c", block: "b", fifo: "p", socket: "s" };
+const TYPE_CHAR: Readonly<Record<FileType, string>> = {
+  file: "-",
+  dir: "d",
+  symlink: "l",
+  char: "c",
+  block: "b",
+  fifo: "p",
+  socket: "s"
+};
 
 /** `rwxr-xr-x` with setuid, setgid and sticky folded in, as `ls -l` shows the permission bits. */
 export function permString(mode: number): string {
@@ -84,7 +92,11 @@ export function permString(mode: number): string {
     const x = bits & 1 ? (special ? on : "x") : special ? off : "-";
     return `${bits & 4 ? "r" : "-"}${bits & 2 ? "w" : "-"}${x}`;
   };
-  return triple(6, (mode & M.S_ISUID) !== 0, "s", "S") + triple(3, (mode & M.S_ISGID) !== 0, "s", "S") + triple(0, (mode & M.S_ISVTX) !== 0, "t", "T");
+  return (
+    triple(6, (mode & M.S_ISUID) !== 0, "s", "S") +
+    triple(3, (mode & M.S_ISGID) !== 0, "s", "S") +
+    triple(0, (mode & M.S_ISVTX) !== 0, "t", "T")
+  );
 }
 
 /** `-rwxr-xr-x`: the type letter, then `permString`. */
@@ -194,7 +206,8 @@ export class Names {
     try {
       for (const line of text(readAll(this.#sys, opened)).split("\n")) {
         const [name, , id] = line.split(":");
-        if (name !== undefined && name !== "" && id !== undefined && /^\d+$/.test(id) && !table.has(Number(id))) table.set(Number(id), name);
+        if (name !== undefined && name !== "" && id !== undefined && /^\d+$/.test(id) && !table.has(Number(id)))
+          table.set(Number(id), name);
       }
     } finally {
       this.#sys.close(opened);
@@ -299,7 +312,6 @@ export function relativePath(from: string, to: string): string {
 export function cwd(sys: Sys): string {
   return sys.getcwd(4096);
 }
-
 
 /** The process umask, read without changing it. */
 export function currentUmask(sys: Sys): number {

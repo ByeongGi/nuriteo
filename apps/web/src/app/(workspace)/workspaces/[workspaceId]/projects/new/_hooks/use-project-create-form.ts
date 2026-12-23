@@ -13,7 +13,13 @@ import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { PROJECT_ARCHIVE_FIELD } from "@/projects/_components/project-zip-import-field.tsx";
 import { useProjectMutation } from "@/projects/_hooks/use-project-mutation.ts";
-import { inferProjectTemplate, PROJECT_IMPORT_LIMITS, ProjectImportError, projectImportErrorMessage, readProjectZip } from "@/projects/_utils/project-file-import.ts";
+import {
+  inferProjectTemplate,
+  PROJECT_IMPORT_LIMITS,
+  ProjectImportError,
+  projectImportErrorMessage,
+  readProjectZip
+} from "@/projects/_utils/project-file-import.ts";
 import { formatByteLimit } from "@/projects/_utils/project-limits.ts";
 import { projectStudioHref } from "@/projects/_utils/project-links.ts";
 import { createProject } from "@/services/projects/api.ts";
@@ -56,12 +62,16 @@ export function useProjectCreateForm(workspace: Workspace) {
     await mutate("project-create", async () => {
       setPhase("creating");
       const client = createBrowserApiClient();
-      const result = await createProject(client, {
-        owner: { ownerType: workspace.ownerType, ownerId: workspace.ownerId },
-        slug: parsed.data.slug,
-        name: parsed.data.name,
-        templateId: parsed.data.templateId
-      }, { csrfToken: readCsrfCredential() });
+      const result = await createProject(
+        client,
+        {
+          owner: { ownerType: workspace.ownerType, ownerId: workspace.ownerId },
+          slug: parsed.data.slug,
+          name: parsed.data.name,
+          templateId: parsed.data.templateId
+        },
+        { csrfToken: readCsrfCredential() }
+      );
       const href = projectStudioHref(workspace.storageScopeId, result.data.id);
       if (imported !== undefined) {
         setPhase("uploading");
@@ -82,7 +92,11 @@ export function useProjectCreateForm(workspace: Workspace) {
 }
 
 /** Returns the archive's files, or a message to show when the archive cannot be used. */
-async function readArchiveField(value: FormDataEntryValue | null, c: WorkspacePagesMessages["project"]["create"], t: Pick<Messages, "projectPanels">): Promise<readonly RuntimeBundleFile[] | string> {
+async function readArchiveField(
+  value: FormDataEntryValue | null,
+  c: WorkspacePagesMessages["project"]["create"],
+  t: Pick<Messages, "projectPanels">
+): Promise<readonly RuntimeBundleFile[] | string> {
   if (!(value instanceof File) || value.size === 0) return c.zipRequired;
   if (value.size > PROJECT_IMPORT_LIMITS.maxArchiveBytes) {
     return formatMessage(c.zipTooLarge, { limit: formatByteLimit(PROJECT_IMPORT_LIMITS.maxArchiveBytes) });
@@ -95,7 +109,11 @@ async function readArchiveField(value: FormDataEntryValue | null, c: WorkspacePa
 }
 
 /** Saves the imported files as the new Project's first version, through the same Save path Studio uses. */
-async function saveImportedFiles(project: Project, projectEtag: string, files: readonly RuntimeBundleFile[]): Promise<void> {
+async function saveImportedFiles(
+  project: Project,
+  projectEtag: string,
+  files: readonly RuntimeBundleFile[]
+): Promise<void> {
   const { saveCurrentProject } = await import("#src/save/project-save.ts");
   await saveCurrentProject({
     client: createBrowserApiClient(),

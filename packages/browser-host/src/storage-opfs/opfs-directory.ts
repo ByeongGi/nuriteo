@@ -2,7 +2,10 @@ import type { SlotDirectory, SyncHandle } from "./slot-device.ts";
 
 type OpfsDirectoryHandle = {
   readonly getDirectoryHandle: (name: string, options?: { create?: boolean }) => Promise<OpfsDirectoryHandle>;
-  readonly getFileHandle: (name: string, options?: { create?: boolean }) => Promise<{ createSyncAccessHandle: () => Promise<SyncHandle> }>;
+  readonly getFileHandle: (
+    name: string,
+    options?: { create?: boolean }
+  ) => Promise<{ createSyncAccessHandle: () => Promise<SyncHandle> }>;
   readonly removeEntry: (name: string, options?: { recursive?: boolean }) => Promise<void>;
   readonly keys: () => AsyncIterable<string>;
 };

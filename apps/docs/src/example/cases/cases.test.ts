@@ -27,7 +27,10 @@ for (const kind of containerCaseKinds) {
   const entry = project.files.find((file) => file.path === project.entry);
   assert.ok(entry, `${kind} entry`);
   assert.match(entry.contents, new RegExp(markers[kind]));
-  assert.equal(project.files.some((file) => file.path.startsWith("/")), false);
+  assert.equal(
+    project.files.some((file) => file.path.startsWith("/")),
+    false
+  );
 }
 
 const spa = await loadContainerCase("spa");
@@ -63,16 +66,31 @@ assert.ok(escaped);
 assert.equal(escaped.includes("'</script>'"), false);
 assert.equal(caseDirectory("spa"), "src/");
 assert.equal(caseDirectory("next"), "app/");
-assert.deepEqual(filesWithPrefix(spa.files, "src/").map((file) => file.path), ["src/main.js"]);
-assert.deepEqual(filesWithPrefix(next.files, caseDirectory("next")).map((file) => file.path), ["app/layout.tsx", "app/page.tsx"]);
-assert.equal(filesWithPrefix(spa.files, "src/").some((file) => file.path === "package.json"), false);
+assert.deepEqual(
+  filesWithPrefix(spa.files, "src/").map((file) => file.path),
+  ["src/main.js"]
+);
+assert.deepEqual(
+  filesWithPrefix(next.files, caseDirectory("next")).map((file) => file.path),
+  ["app/layout.tsx", "app/page.tsx"]
+);
+assert.equal(
+  filesWithPrefix(spa.files, "src/").some((file) => file.path === "package.json"),
+  false
+);
 
 const scratch = new Map<string, string>();
 const scratchFs = memoryFilesystem(scratch);
 const written = await writeFilesInOrder(scratchFs, spa.files);
-assert.deepEqual(written, spa.files.map((file) => workspacePath(file.path)));
+assert.deepEqual(
+  written,
+  spa.files.map((file) => workspacePath(file.path))
+);
 const spaRoot = await scratchFs.readdir("/workspace");
-assert.deepEqual(spaRoot.map((entry) => entry.path), ["/workspace/index.html", "/workspace/package.json", "/workspace/src"]);
+assert.deepEqual(
+  spaRoot.map((entry) => entry.path),
+  ["/workspace/index.html", "/workspace/package.json", "/workspace/src"]
+);
 assert.equal(spaRoot.find((entry) => entry.path === "/workspace/src")?.type, "directory");
 
 let missingError: unknown;
@@ -99,13 +117,16 @@ const filesystem = memoryFilesystem(files);
 const page = await filesystem.readFile(workspacePath(next.entry));
 assert.match(String(page), /next-ready/);
 const root = await filesystem.readdir("/workspace");
-assert.deepEqual(root.map((entry) => entry.path), ["/workspace/app", "/workspace/package.json"]);
+assert.deepEqual(
+  root.map((entry) => entry.path),
+  ["/workspace/app", "/workspace/package.json"]
+);
 assert.equal(root.find((entry) => entry.path === "/workspace/app")?.type, "directory");
 const app = await filesystem.readdir("/workspace/app");
-assert.deepEqual(app.map((entry) => `${entry.type}:${entry.path}`), [
-  "file:/workspace/app/layout.tsx",
-  "file:/workspace/app/page.tsx"
-]);
+assert.deepEqual(
+  app.map((entry) => `${entry.type}:${entry.path}`),
+  ["file:/workspace/app/layout.tsx", "file:/workspace/app/page.tsx"]
+);
 assert.deepEqual(listWorkspace(files, "/workspace/src"), []);
 
 console.log("container cases ok");

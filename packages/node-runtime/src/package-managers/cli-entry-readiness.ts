@@ -100,7 +100,10 @@ function blocked(entry: string, mode: CliEntryModuleMode, reason: CliEntryReadin
 
 function hasTopLevelImportSyntax(source: string): boolean {
   const withoutShebang = source.replace(/^#!.*(?:\n|$)/, "");
-  return /^\s*import\s+(?:["'{*]|\w)/m.test(withoutShebang) || /^\s*export\s+(?:\{|\*|default|const|let|var|function|class)/m.test(withoutShebang);
+  return (
+    /^\s*import\s+(?:["'{*]|\w)/m.test(withoutShebang) ||
+    /^\s*export\s+(?:\{|\*|default|const|let|var|function|class)/m.test(withoutShebang)
+  );
 }
 
 function findNearestPackageType(reader: PackageManagerWorkspaceReader, entryPath: string): string | null {

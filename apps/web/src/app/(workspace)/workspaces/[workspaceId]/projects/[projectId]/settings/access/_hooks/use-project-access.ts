@@ -23,7 +23,13 @@ export interface ProjectAccessInput {
   readonly projectId: string;
 }
 
-export function useProjectAccess({ initialEtag, initialGrants, members, organizationId, projectId }: ProjectAccessInput) {
+export function useProjectAccess({
+  initialEtag,
+  initialGrants,
+  members,
+  organizationId,
+  projectId
+}: ProjectAccessInput) {
   const { error, isPending, mutate, needsReconciliation, reconcile } = useProjectMutation();
   const messages = useMessages();
   const w = useMessages().workspacePages;
@@ -47,8 +53,12 @@ export function useProjectAccess({ initialEtag, initialGrants, members, organiza
     event.preventDefault();
     const role = roleValue(new FormData(event.currentTarget).get("role"));
     const selectedMember = members.find((member) => member.userId === selectedMemberId);
-    if (selectedMember === undefined || selectedMember.role === "owner" ||
-      !hasUniqueMemberLabel(selectedMember) || grantedUserIds.has(selectedMember.userId)) {
+    if (
+      selectedMember === undefined ||
+      selectedMember.role === "owner" ||
+      !hasUniqueMemberLabel(selectedMember) ||
+      grantedUserIds.has(selectedMember.userId)
+    ) {
       setSelectedMemberId("");
       return;
     }
@@ -59,12 +69,21 @@ export function useProjectAccess({ initialEtag, initialGrants, members, organiza
     }
     setStatus(undefined);
     await mutate("project-role", async () => {
-      const result = await grantDirectProjectRole(createBrowserApiClient(), { ...target, userId: parsed.data.userId, role: parsed.data.role }, { csrfToken: readCsrfCredential() });
+      const result = await grantDirectProjectRole(
+        createBrowserApiClient(),
+        { ...target, userId: parsed.data.userId, role: parsed.data.role },
+        { csrfToken: readCsrfCredential() }
+      );
       const { grant } = result.data;
       if (grant !== null) setGrants((items) => [...items, grant]);
       setSelectedMemberId("");
       setEtag(result.etag);
-      setStatus(formatMessage(w.project.access.granted, { name: selectedMember.displayName, role: projectRoleLabel(parsed.data.role, messages) }));
+      setStatus(
+        formatMessage(w.project.access.granted, {
+          name: selectedMember.displayName,
+          role: projectRoleLabel(parsed.data.role, messages)
+        })
+      );
     });
   }
 
@@ -73,10 +92,16 @@ export function useProjectAccess({ initialEtag, initialGrants, members, organiza
     if (member === undefined || !hasUniqueMemberLabel(member) || grant.role === role) return;
     setStatus(undefined);
     await mutate("project-role", async () => {
-      const result = await changeDirectProjectRole(createBrowserApiClient(), { ...target, userId: grant.userId, role }, { csrfToken: readCsrfCredential() });
+      const result = await changeDirectProjectRole(
+        createBrowserApiClient(),
+        { ...target, userId: grant.userId, role },
+        { csrfToken: readCsrfCredential() }
+      );
       applyGrant(grant.userId, result.data.grant);
       setEtag(result.etag);
-      setStatus(formatMessage(w.project.access.changed, { name: member.displayName, role: projectRoleLabel(role, messages) }));
+      setStatus(
+        formatMessage(w.project.access.changed, { name: member.displayName, role: projectRoleLabel(role, messages) })
+      );
     });
   }
 
@@ -86,17 +111,25 @@ export function useProjectAccess({ initialEtag, initialGrants, members, organiza
     setPendingRevocation(undefined);
     setStatus(undefined);
     await mutate("project-role", async () => {
-      const result = await revokeDirectProjectRole(createBrowserApiClient(), { ...target, userId: grant.userId }, { csrfToken: readCsrfCredential() });
+      const result = await revokeDirectProjectRole(
+        createBrowserApiClient(),
+        { ...target, userId: grant.userId },
+        { csrfToken: readCsrfCredential() }
+      );
       applyGrant(grant.userId, result.data.grant);
       setEtag(result.etag);
-      setStatus(formatMessage(w.project.access.revoked, { name: memberByUserId.get(grant.userId)?.displayName ?? w.project.access.unknownMember }));
+      setStatus(
+        formatMessage(w.project.access.revoked, {
+          name: memberByUserId.get(grant.userId)?.displayName ?? w.project.access.unknownMember
+        })
+      );
     });
   }
 
   function applyGrant(userId: string, next: DirectProjectRole | null) {
     setGrants((items) => {
       if (next === null) return items.filter((item) => item.userId !== userId);
-      return items.map((item) => item.userId === userId ? next : item);
+      return items.map((item) => (item.userId === userId ? next : item));
     });
   }
 

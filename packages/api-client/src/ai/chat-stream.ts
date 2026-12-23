@@ -32,7 +32,12 @@ export interface AiPatchBlock {
 export type AiFileEdit =
   | { readonly op: "create"; readonly path: string; readonly content: string; readonly description?: string }
   | { readonly op: "replace"; readonly path: string; readonly content: string; readonly description?: string }
-  | { readonly op: "patch"; readonly path: string; readonly blocks: readonly AiPatchBlock[]; readonly description?: string }
+  | {
+      readonly op: "patch";
+      readonly path: string;
+      readonly blocks: readonly AiPatchBlock[];
+      readonly description?: string;
+    }
   | { readonly op: "delete"; readonly path: string; readonly description?: string };
 
 export type AiChatEvent =
@@ -124,14 +129,20 @@ export function parseAiFileEdit(value: unknown): AiFileEdit {
   if (!isRecord(value)) throw new TypeError("invalid edit");
   const path = readEditString(value, "path", AI_LIMITS.maxPathBytes);
   if (path.length === 0) throw new TypeError("invalid path");
-  const description = value.description === undefined || value.description === null
-    ? undefined
-    : readEditString(value, "description", 4_096);
+  const description =
+    value.description === undefined || value.description === null
+      ? undefined
+      : readEditString(value, "description", 4_096);
   const withDescription = description === undefined ? {} : { description };
   switch (value.op) {
     case "create":
     case "replace":
-      return { op: value.op, path, content: readEditString(value, "content", MAX_EDIT_CONTENT_BYTES), ...withDescription };
+      return {
+        op: value.op,
+        path,
+        content: readEditString(value, "content", MAX_EDIT_CONTENT_BYTES),
+        ...withDescription
+      };
     case "delete":
       return { op: "delete", path, ...withDescription };
     case "patch": {
@@ -163,8 +174,12 @@ export function validateAiChatRequest(request: AiChatRequest): string {
     messages.length === 0 ||
     messages.length > AI_LIMITS.maxMessages ||
     messages.at(-1)?.role !== "user" ||
-    messages.some((message) => (message.role !== "user" && message.role !== "assistant") ||
-      typeof message.content !== "string" || byteLength(message.content) > AI_LIMITS.maxMessageBytes) ||
+    messages.some(
+      (message) =>
+        (message.role !== "user" && message.role !== "assistant") ||
+        typeof message.content !== "string" ||
+        byteLength(message.content) > AI_LIMITS.maxMessageBytes
+    ) ||
     (request.context?.fileTree?.length ?? 0) > AI_LIMITS.maxFileTreePaths ||
     (request.context?.attachments?.length ?? 0) > AI_LIMITS.maxAttachments
   ) {
@@ -291,7 +306,7 @@ function toEvent(name: string, payload: unknown): AiChatEvent | undefined {
       return { type: "usage", inputTokens: count(payload.inputTokens), outputTokens: count(payload.outputTokens) };
     case "error": {
       const code = AI_ERROR_CODES.includes(payload.code as AiErrorCode)
-        ? payload.code as AiErrorCode
+        ? (payload.code as AiErrorCode)
         : "AI_RESPONSE_INVALID";
       const message = typeof payload.message === "string" ? payload.message.slice(0, 2_000) : "";
       return { type: "error", code, message };

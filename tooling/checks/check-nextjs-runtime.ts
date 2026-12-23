@@ -32,8 +32,18 @@ assert.equal(security.wasmSwc.version, compatibility.nextVersion);
 assert.equal(security.wasmSwc.package, compatibility.packageFacts.wasmSwcPackage);
 assert.equal(security.wasmSwc.versionMatched, true);
 assert.equal(security.wasmSwc.nativeNodeAddonsSupported, false);
-assert.match(lockfile, new RegExp(`next@${escapeRegExp(security.next.version)}:\\n    resolution: \\{integrity: ${escapeRegExp(security.next.lockfileIntegrity)}\\}`));
-assert.match(lockfile, new RegExp(`'@next/swc-wasm-nodejs@${escapeRegExp(security.wasmSwc.version)}':\\n    resolution: \\{integrity: ${escapeRegExp(security.wasmSwc.lockfileIntegrity)}\\}`));
+assert.match(
+  lockfile,
+  new RegExp(
+    `next@${escapeRegExp(security.next.version)}:\\n    resolution: \\{integrity: ${escapeRegExp(security.next.lockfileIntegrity)}\\}`
+  )
+);
+assert.match(
+  lockfile,
+  new RegExp(
+    `'@next/swc-wasm-nodejs@${escapeRegExp(security.wasmSwc.version)}':\\n    resolution: \\{integrity: ${escapeRegExp(security.wasmSwc.lockfileIntegrity)}\\}`
+  )
+);
 
 assert.equal(browserWorker.executionHost, "strict-csp-headless-chrome");
 assert.equal(browserWorker.nextVersion, compatibility.nextVersion);
@@ -65,7 +75,9 @@ assert.equal(compatibility.security.status, "pass");
 assert.equal(compatibility.packageFacts.nativeAddonPolicy, "unsupported");
 assert.equal(compatibility.packageFacts.wasmSwcIntegrity, security.wasmSwc.lockfileIntegrity);
 
-console.log("Next.js runtime product gate ok: maintained release, strict-CSP browser worker, and security evidence pass");
+console.log(
+  "Next.js runtime product gate ok: maintained release, strict-CSP browser worker, and security evidence pass"
+);
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

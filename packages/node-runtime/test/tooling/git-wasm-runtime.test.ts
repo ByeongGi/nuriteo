@@ -3,7 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 
-import { createGitWasmProjectAdapter, createIntegrityPinnedWasmGitRuntime } from "../../../node-runtime/src/tooling/index.ts";
+import {
+  createGitWasmProjectAdapter,
+  createIntegrityPinnedWasmGitRuntime
+} from "../../../node-runtime/src/tooling/index.ts";
 
 const WASM_SHA256 = "5cd5df122c066f63c1a940e66fb126a0a35f44b7c0f1c9801b1c1007078eb0f9";
 const require = createRequire(import.meta.url);
@@ -72,10 +75,13 @@ assert.match((await reopened.log(1)).stdout, /^[a-f0-9]{40} initial project snap
 const elapsedMs = performance.now() - startedAt;
 assert(elapsedMs < 5000, `Git WASM local and reopen fixture exceeded 5000ms: ${elapsedMs.toFixed(1)}ms`);
 
-await assert.rejects(createIntegrityPinnedWasmGitRuntime({
-  expectedWasmSha256: "0".repeat(64),
-  loadWasm: () => wasmBytes,
-  snapshot
-}), { code: "EGITINTEGRITY" });
+await assert.rejects(
+  createIntegrityPinnedWasmGitRuntime({
+    expectedWasmSha256: "0".repeat(64),
+    loadWasm: () => wasmBytes,
+    snapshot
+  }),
+  { code: "EGITINTEGRITY" }
+);
 
 console.log(`Git WASM runtime test ok (${elapsedMs.toFixed(1)}ms, ${wasmBytes.byteLength} bytes)`);

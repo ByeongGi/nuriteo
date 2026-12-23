@@ -21,7 +21,9 @@ const CLASSES: Readonly<Record<string, readonly number[]>> = {
   graph: GRAPH,
   lower: ALPHA_LOWER,
   print: range(32, 126),
-  punct: GRAPH.filter((byte) => !(byte >= 48 && byte <= 57) && !(byte >= 65 && byte <= 90) && !(byte >= 97 && byte <= 122)),
+  punct: GRAPH.filter(
+    (byte) => !(byte >= 48 && byte <= 57) && !(byte >= 65 && byte <= 90) && !(byte >= 97 && byte <= 122)
+  ),
   space: [9, 10, 11, 12, 13, 32],
   upper: ALPHA_UPPER,
   xdigit: [...DIGITS, ...range(65, 70), ...range(97, 102)]
@@ -49,7 +51,10 @@ function byteAt(run: Run, text: string, at: number): { byte: number; next: numbe
   if (octal !== null) {
     let digits = octal[0];
     if (parseInt(digits, 8) > 255) {
-      run.error(`warning: the ambiguous octal escape \\${digits} is being\n\tinterpreted as the 2-byte sequence \\0${digits.slice(0, 2)}, ${digits[2] as string}`, run.status);
+      run.error(
+        `warning: the ambiguous octal escape \\${digits} is being\n\tinterpreted as the 2-byte sequence \\0${digits.slice(0, 2)}, ${digits[2] as string}`,
+        run.status
+      );
       digits = digits.slice(0, 2);
     }
     return { byte: parseInt(digits, 8), next: at + 1 + digits.length };
@@ -60,7 +65,7 @@ function byteAt(run: Run, text: string, at: number): { byte: number; next: numbe
 /** Parses a SET into elements; `second` allows `[c*n]` and is where case classes must align. */
 function parseSet(run: Run, text: string, second: boolean): Element[] {
   const elements: Element[] = [];
-  for (let at = 0; at < text.length; ) {
+  for (let at = 0; at < text.length;) {
     const bracket = text[at] === "[" ? /^\[(?::([a-z]+):|=(\\?.)=)\]/.exec(text.slice(at)) : null;
     if (bracket !== null) {
       const name = bracket[1];
@@ -113,7 +118,13 @@ function expand(elements: readonly Element[], fill = 0): number[] {
 }
 
 /** SET2 as translation reads it: case classes aligned with SET1's, `[c*]` filling, the last byte repeated. */
-function translation(set1: readonly Element[], set1Bytes: readonly number[], set2: readonly Element[], truncate: boolean, complement: boolean): number[] {
+function translation(
+  set1: readonly Element[],
+  set1Bytes: readonly number[],
+  set2: readonly Element[],
+  truncate: boolean,
+  complement: boolean
+): number[] {
   const starts = (elements: readonly Element[]) => {
     let at = 0;
     return elements.map((element) => {
@@ -127,7 +138,14 @@ function translation(set1: readonly Element[], set1Bytes: readonly number[], set
   set2.forEach((element, index) => {
     if (element.kind !== "case") return;
     const opposite = element.name === "upper" ? "lower" : "upper";
-    const aligned = !complement && set1.some((other, at) => other.kind === "case" && (other.name === opposite || other.name === element.name) && set1Starts[at] === set2Starts[index]);
+    const aligned =
+      !complement &&
+      set1.some(
+        (other, at) =>
+          other.kind === "case" &&
+          (other.name === opposite || other.name === element.name) &&
+          set1Starts[at] === set2Starts[index]
+      );
     if (!aligned) throw new SetError("misaligned [:upper:] and/or [:lower:] construct");
   });
   const fixed = expand(set2, 0).length;
@@ -147,7 +165,12 @@ export default utility({
     { key: "c", short: "c", long: "complement", help: "use the complement of STRING1" },
     { key: "c", short: "C", help: "same as -c" },
     { key: "d", short: "d", long: "delete", help: "delete bytes in STRING1, do not translate" },
-    { key: "s", short: "s", long: "squeeze-repeats", help: "replace each sequence of a repeated byte that is listed in the last specified STRING with a single occurrence of that byte" },
+    {
+      key: "s",
+      short: "s",
+      long: "squeeze-repeats",
+      help: "replace each sequence of a repeated byte that is listed in the last specified STRING with a single occurrence of that byte"
+    },
     { key: "t", short: "t", long: "truncate-set1", help: "first truncate STRING1 to length of STRING2" }
   ],
   main(run) {
@@ -157,9 +180,18 @@ export default utility({
     const complement = options.has("c");
     const translating = !del && operands.length === 2;
     if (operands.length === 0) run.usage("missing operand");
-    if (!del && !squeeze && operands.length === 1) run.usage(`missing operand after ${localeQuote(utf8Bin(operands[0] as string))}\nTwo strings must be given when translating.`);
-    if (del && squeeze && operands.length === 1) run.usage(`missing operand after ${localeQuote(utf8Bin(operands[0] as string))}\nTwo strings must be given when both deleting and squeezing repeats.`);
-    if (del && !squeeze && operands.length > 1) run.usage(`extra operand ${localeQuote(utf8Bin(operands[1] as string))}\nOnly one string may be given when deleting without squeezing repeats.`);
+    if (!del && !squeeze && operands.length === 1)
+      run.usage(
+        `missing operand after ${localeQuote(utf8Bin(operands[0] as string))}\nTwo strings must be given when translating.`
+      );
+    if (del && squeeze && operands.length === 1)
+      run.usage(
+        `missing operand after ${localeQuote(utf8Bin(operands[0] as string))}\nTwo strings must be given when both deleting and squeezing repeats.`
+      );
+    if (del && !squeeze && operands.length > 1)
+      run.usage(
+        `extra operand ${localeQuote(utf8Bin(operands[1] as string))}\nOnly one string may be given when deleting without squeezing repeats.`
+      );
     if (operands.length > 2) run.usage(`extra operand ${localeQuote(utf8Bin(operands[2] as string))}`);
     const map = Uint8Array.from({ length: 256 }, (_, byte) => byte);
     const deleted = new Uint8Array(256);
@@ -173,12 +205,16 @@ export default utility({
       }
       const set2 = operands.length === 2 ? parseSet(run, utf8Bin(operands[1] as string), true) : undefined;
       if (set2 !== undefined && !translating) {
-        if (set2.some((element) => element.kind === "case")) throw new SetError("misaligned [:upper:] and/or [:lower:] construct");
+        if (set2.some((element) => element.kind === "case"))
+          throw new SetError("misaligned [:upper:] and/or [:lower:] construct");
       }
       if (set2 !== undefined && translating) {
         const raw = utf8Bin(operands[1] as string);
         const classes = [...raw.matchAll(/\[:([a-z]+):\]/g)].map((match) => match[1] as string);
-        if (classes.some((name) => name !== "upper" && name !== "lower")) throw new SetError("when translating, the only character classes that may appear in\nstring2 are 'upper' and 'lower'");
+        if (classes.some((name) => name !== "upper" && name !== "lower"))
+          throw new SetError(
+            "when translating, the only character classes that may appear in\nstring2 are 'upper' and 'lower'"
+          );
         const set2Bytes = translation(set1, set1Bytes, set2, options.has("t"), complement);
         const pairs = options.has("t") ? Math.min(set1Bytes.length, set2Bytes.length) : set1Bytes.length;
         for (let at = 0; at < pairs; at += 1) map[set1Bytes[at] as number] = set2Bytes[at] as number;

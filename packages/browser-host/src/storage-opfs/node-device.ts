@@ -47,7 +47,7 @@ export class NodeDevice implements StorageDevice {
 
   write = (name: string, off: number, data: Uint8Array): void => {
     const fd = this.fd(name);
-    for (let done = 0; done < data.length; ) done += fs.writeSync(fd, data, done, data.length - done, off + done);
+    for (let done = 0; done < data.length;) done += fs.writeSync(fd, data, done, data.length - done, off + done);
   };
 
   truncate = (name: string, len: number): void => {

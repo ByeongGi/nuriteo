@@ -48,7 +48,8 @@ function confirm(run: Run, path: string, stat: Stat, settings: RemoveSettings, d
   const kind = typeName(stat);
   if (descend) return settings.interactive !== "always" || ask(run, `descend into directory ${quote(path)}?`);
   const locked = writeProtected(run, path, stat);
-  if (settings.interactive === "always") return ask(run, `remove ${locked ? "write-protected " : ""}${kind} ${quote(path)}?`);
+  if (settings.interactive === "always")
+    return ask(run, `remove ${locked ? "write-protected " : ""}${kind} ${quote(path)}?`);
   return !locked || ask(run, `remove write-protected ${kind} ${quote(path)}?`);
 }
 
@@ -58,7 +59,8 @@ export function remove(run: Run, path: string, settings: RemoveSettings): boolea
   try {
     stat = statPath(run.sys, path, false);
   } catch (error) {
-    if (!(settings.force && errnoOf(error) === ERRNO.ENOENT)) run.error(`cannot remove ${quote(path)}: ${strerror(error)}`);
+    if (!(settings.force && errnoOf(error) === ERRNO.ENOENT))
+      run.error(`cannot remove ${quote(path)}: ${strerror(error)}`);
     return false;
   }
   if (isDir(stat)) {

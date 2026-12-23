@@ -9,7 +9,13 @@ import type { VariantProps } from "tailwind-variants";
 
 import { Calendar } from "#src/components/ui/calendar.tsx";
 import { fieldVariants } from "#src/components/ui/field.tsx";
-import { PopoverPopup, PopoverPortal, PopoverPositioner, PopoverRoot, PopoverTrigger } from "#src/components/ui/popover.tsx";
+import {
+  PopoverPopup,
+  PopoverPortal,
+  PopoverPositioner,
+  PopoverRoot,
+  PopoverTrigger
+} from "#src/components/ui/popover.tsx";
 import { useLocale, useMessages } from "#src/i18n/i18n-provider.tsx";
 
 const DATE_LOCALES = { en: enUS, ko } as const;
@@ -51,10 +57,7 @@ function DatePickerField({
   const [open, setOpen] = useState(false);
   const [visibleMonth, setVisibleMonth] = useState(() => value ?? min ?? new Date());
   const styles = fieldVariants({ density, layout });
-  const disabledDates = [
-    ...(min ? [{ before: min }] : []),
-    ...(max ? [{ after: max }] : [])
-  ];
+  const disabledDates = [...(min ? [{ before: min }] : []), ...(max ? [{ after: max }] : [])];
 
   return (
     <Field.Root data-slot="field" className={styles.root({ className })} disabled={disabled} name={name}>
@@ -114,14 +117,25 @@ function DatePickerField({
 function CalendarIcon() {
   return (
     <svg aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" fill="none" viewBox="0 0 16 16">
-      <path d="M4.5 1.75v2.5m7-2.5v2.5M2.25 6h11.5m-10.5-3h9.5a1 1 0 0 1 1 1v8.75a1 1 0 0 1-1 1h-9.5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.25" />
+      <path
+        d="M4.5 1.75v2.5m7-2.5v2.5M2.25 6h11.5m-10.5-3h9.5a1 1 0 0 1 1 1v8.75a1 1 0 0 1-1 1h-9.5a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.25"
+      />
     </svg>
   );
 }
 
 function ChevronIcon() {
   return (
-    <svg aria-hidden="true" className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[popup-open]:rotate-180" fill="none" viewBox="0 0 16 16">
+    <svg
+      aria-hidden="true"
+      className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[popup-open]:rotate-180"
+      fill="none"
+      viewBox="0 0 16 16"
+    >
       <path d="m4 6 4 4 4-4" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" />
     </svg>
   );

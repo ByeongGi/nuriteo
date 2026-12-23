@@ -82,8 +82,22 @@ const head = utility({
     "Print the first 10 lines of each FILE to standard output; with more than one FILE, precede each with a header.\nWith no FILE, or when FILE is -, read standard input. NUM may have a multiplier suffix: b 512, kB 1000, K 1024, MB 1000*1000, M 1024*1024, and so on for G T P E Z Y R Q; -NUM is -n NUM.",
   digits: "n",
   options: [
-    { key: "c", short: "c", long: "bytes", arg: "required", value: "[-]NUM", help: "print the first NUM bytes of each file; with the leading '-', print all but the last NUM bytes" },
-    { key: "n", short: "n", long: "lines", arg: "required", value: "[-]NUM", help: "print the first NUM lines instead of the first 10; with the leading '-', print all but the last NUM lines" },
+    {
+      key: "c",
+      short: "c",
+      long: "bytes",
+      arg: "required",
+      value: "[-]NUM",
+      help: "print the first NUM bytes of each file; with the leading '-', print all but the last NUM bytes"
+    },
+    {
+      key: "n",
+      short: "n",
+      long: "lines",
+      arg: "required",
+      value: "[-]NUM",
+      help: "print the first NUM lines instead of the first 10; with the leading '-', print all but the last NUM lines"
+    },
     { key: "q", short: "q", long: "quiet", help: "never print headers giving file names" },
     { key: "q", long: "silent", help: "same as --quiet" },
     { key: "v", short: "v", long: "verbose", help: "always print headers giving file names" },

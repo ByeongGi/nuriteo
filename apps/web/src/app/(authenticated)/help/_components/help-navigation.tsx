@@ -9,7 +9,12 @@ export async function HelpNavigation({ current }: Readonly<{ current: string }>)
   const m = (await getMessages()).accountPages.help;
   return (
     <nav aria-label={m.tocLabel} className="sticky top-8 grid content-start gap-0.5 self-start max-[60rem]:static">
-      <Link className="rounded-md px-3 py-2 text-sm font-medium text-muted-foreground no-underline hover:bg-hover hover:text-foreground" href="/help">{m.home}</Link>
+      <Link
+        className="rounded-md px-3 py-2 text-sm font-medium text-muted-foreground no-underline hover:bg-hover hover:text-foreground"
+        href="/help"
+      >
+        {m.home}
+      </Link>
       {HELP_PAGES.map((page) => (
         <Link
           aria-current={page.slug === current ? "page" : undefined}

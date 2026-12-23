@@ -7,7 +7,9 @@ export default async function ExamplesLoading() {
   const styles = examplesStyles();
   return (
     <Page aria-busy="true">
-      <span className="sr-only" aria-live="polite">{t.publicPages.examples.loadingList}</span>
+      <span className="sr-only" aria-live="polite">
+        {t.publicPages.examples.loadingList}
+      </span>
       <div className={styles.loadingLine({ className: styles.loadingTitle() })} aria-hidden="true" />
       <div className={styles.grid()} aria-hidden="true">
         <div className={styles.loadingCard()} />

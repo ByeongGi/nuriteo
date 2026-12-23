@@ -2,14 +2,21 @@ import { join } from "../builtins/path.ts";
 
 import { type RuntimeHttpResponse } from "../net/index.ts";
 
-
 import { type PackageManagerWorkspaceMount } from "../package-managers/workspace.ts";
 import { transpileTypeScript } from "../transforms/typescript.ts";
 
 import type { WorkspaceModuleReader } from "../modules/index.ts";
 import { finishPreviewModule } from "./vite-workflow.ts";
-import type { NextPackageManifest, NextProductPackageArtifact, NextProductPackageArtifactFromWorkspaceOptions } from "./next-workflow.ts";
-import type { NextProductDependencyArtifact, NextProductDependencyArtifactFromWorkspaceOptions, NextProductPreviewResult } from "./next-workflow.ts";
+import type {
+  NextPackageManifest,
+  NextProductPackageArtifact,
+  NextProductPackageArtifactFromWorkspaceOptions
+} from "./next-workflow.ts";
+import type {
+  NextProductDependencyArtifact,
+  NextProductDependencyArtifactFromWorkspaceOptions,
+  NextProductPreviewResult
+} from "./next-workflow.ts";
 
 export function createNextPackageArtifactFromWorkspace(
   options: NextProductPackageArtifactFromWorkspaceOptions
@@ -43,7 +50,7 @@ export function createNextDependencyArtifactFromWorkspace(
   return {
     mounts: collectPackageMounts(options.reader, packageRoot),
     name,
-    ...((options.version || manifest.version) ? { version: options.version || manifest.version } : {})
+    ...(options.version || manifest.version ? { version: options.version || manifest.version } : {})
   };
 }
 
@@ -51,41 +58,46 @@ export function createNextMounts(projectRoot: string, title: string) {
   return [
     {
       path: join(projectRoot, "package.json"),
-      data: JSON.stringify({
-        name: "next-app",
-        private: true,
-        version: "0.0.0",
-        scripts: {
-          dev: "next dev",
-          build: "next build",
-          start: "next start"
-        },
-        dependencies: {
-          next: "15.5.26",
-          react: "^19.0.0",
-          "react-dom": "^19.0.0"
-        },
-        devDependencies: {
-          "@types/node": "^22.0.0",
-          "@types/react": "^19.0.0",
-          "@types/react-dom": "^19.0.0",
-          typescript: "^5.7.2"
-        }
-      }, null, 2) + "\n"
+      data:
+        JSON.stringify(
+          {
+            name: "next-app",
+            private: true,
+            version: "0.0.0",
+            scripts: {
+              dev: "next dev",
+              build: "next build",
+              start: "next start"
+            },
+            dependencies: {
+              next: "15.5.26",
+              react: "^19.0.0",
+              "react-dom": "^19.0.0"
+            },
+            devDependencies: {
+              "@types/node": "^22.0.0",
+              "@types/react": "^19.0.0",
+              "@types/react-dom": "^19.0.0",
+              typescript: "^5.7.2"
+            }
+          },
+          null,
+          2
+        ) + "\n"
     },
     {
       path: join(projectRoot, "app/layout.tsx"),
       data: [
         "export const metadata = {",
         `  title: ${JSON.stringify(title)},`,
-        "  description: \"Next.js App Router preview\",",
+        '  description: "Next.js App Router preview",',
         "};",
         "",
         "export default function RootLayout({",
         "  children,",
         "}: Readonly<{ children: React.ReactNode }>) {",
         "  return (",
-        "    <html lang=\"en\">",
+        '    <html lang="en">',
         "      <body>{children}</body>",
         "    </html>",
         "  );",
@@ -96,14 +108,14 @@ export function createNextMounts(projectRoot: string, title: string) {
     {
       path: join(projectRoot, "app/page.tsx"),
       data: [
-        "import Link from \"next/link\";",
+        'import Link from "next/link";',
         "",
         "export default function Page() {",
         "  return (",
         "    <main>",
         `      <h1>${title}</h1>`,
         "      <p>Edit <code>app/page.tsx</code> to get started.</p>",
-        "      <p><Link href=\"/about\">About</Link></p>",
+        '      <p><Link href="/about">About</Link></p>',
         "    </main>",
         "  );",
         "}",
@@ -113,14 +125,14 @@ export function createNextMounts(projectRoot: string, title: string) {
     {
       path: join(projectRoot, "app/about/page.tsx"),
       data: [
-        "import Link from \"next/link\";",
+        'import Link from "next/link";',
         "",
         "export default function AboutPage() {",
         "  return (",
         "    <main>",
         "      <h1>About</h1>",
         "      <p>Multi-route App Router preview.</p>",
-        "      <p><Link href=\"/\">Home</Link></p>",
+        '      <p><Link href="/">Home</Link></p>',
         "    </main>",
         "  );",
         "}",
@@ -129,59 +141,64 @@ export function createNextMounts(projectRoot: string, title: string) {
     },
     {
       path: join(projectRoot, "next-env.d.ts"),
-      data: "/// <reference types=\"next\" />\n/// <reference types=\"next/image-types/global\" />\n"
+      data: '/// <reference types="next" />\n/// <reference types="next/image-types/global" />\n'
     },
     {
       path: join(projectRoot, "tsconfig.json"),
-      data: JSON.stringify({
-        compilerOptions: {
-          target: "ES2017",
-          lib: ["dom", "dom.iterable", "esnext"],
-          allowJs: true,
-          skipLibCheck: true,
-          strict: true,
-          noEmit: true,
-          esModuleInterop: true,
-          module: "esnext",
-          moduleResolution: "bundler",
-          resolveJsonModule: true,
-          isolatedModules: true,
-          jsx: "preserve",
-          incremental: true,
-          plugins: [{ name: "next" }],
-          paths: { "@/*": ["./*"] }
-        },
-        include: ["next-env.d.ts", "**/*.ts", "**/*.tsx"],
-        exclude: ["node_modules"]
-      }, null, 2) + "\n"
+      data:
+        JSON.stringify(
+          {
+            compilerOptions: {
+              target: "ES2017",
+              lib: ["dom", "dom.iterable", "esnext"],
+              allowJs: true,
+              skipLibCheck: true,
+              strict: true,
+              noEmit: true,
+              esModuleInterop: true,
+              module: "esnext",
+              moduleResolution: "bundler",
+              resolveJsonModule: true,
+              isolatedModules: true,
+              jsx: "preserve",
+              incremental: true,
+              plugins: [{ name: "next" }],
+              paths: { "@/*": ["./*"] }
+            },
+            include: ["next-env.d.ts", "**/*.ts", "**/*.tsx"],
+            exclude: ["node_modules"]
+          },
+          null,
+          2
+        ) + "\n"
     }
   ];
 }
 
 export function buildAppRouterBootstrap(): string {
   return [
-    "import { createRoot } from \"react-dom/client\";",
-    "import { jsx as __mountJsx } from \"react/jsx-runtime\";",
+    'import { createRoot } from "react-dom/client";',
+    'import { jsx as __mountJsx } from "react/jsx-runtime";',
     "",
-    "const hotUpdate = new URL(import.meta.url).searchParams.get(\"nuriteo_hmr\");",
+    'const hotUpdate = new URL(import.meta.url).searchParams.get("nuriteo_hmr");',
     "",
     "function versionedModuleUrl(value) {",
     "  const url = new URL(value, import.meta.url);",
-    "  if (hotUpdate) url.searchParams.set(\"nuriteo_hmr\", hotUpdate);",
+    '  if (hotUpdate) url.searchParams.set("nuriteo_hmr", hotUpdate);',
     "  return url.href;",
     "}",
     "",
     "function currentRoute() {",
-    "  if (typeof window !== \"undefined\" && window.__NEXT_PREVIEW_ROUTE__) return window.__NEXT_PREVIEW_ROUTE__;",
+    '  if (typeof window !== "undefined" && window.__NEXT_PREVIEW_ROUTE__) return window.__NEXT_PREVIEW_ROUTE__;',
     "  const match = location.pathname.match(/\\/__preview\\/[^/]+\\/\\d+(\\/.*)?$/);",
-    "  return match && match[1] ? match[1] : \"/\";",
+    '  return match && match[1] ? match[1] : "/";',
     "}",
     "",
     "function pageModuleUrl(route) {",
-    "  if (typeof window !== \"undefined\" && window.__NEXT_PREVIEW_PAGE_MODULE__) {",
+    '  if (typeof window !== "undefined" && window.__NEXT_PREVIEW_PAGE_MODULE__) {',
     "    return versionedModuleUrl(window.__NEXT_PREVIEW_PAGE_MODULE__);",
     "  }",
-    "  if (!route || route === \"/\") return versionedModuleUrl(\"/app/page.js\");",
+    '  if (!route || route === "/") return versionedModuleUrl("/app/page.js");',
     "  return versionedModuleUrl(`/app${route}/page.js`);",
     "}",
     "",
@@ -190,16 +207,16 @@ export function buildAppRouterBootstrap(): string {
     "  const pageMod = await import(pageModuleUrl(route));",
     "  let Layout = ({ children }) => children;",
     "  try {",
-    "    const layoutMod = await import(versionedModuleUrl(\"../../../app/layout.js\"));",
+    '    const layoutMod = await import(versionedModuleUrl("../../../app/layout.js"));',
     "    if (layoutMod?.default) Layout = layoutMod.default;",
     "  } catch {}",
     "  const Page = pageMod.default;",
-    "  const target = document.getElementById(\"app\") || document.getElementById(\"root\");",
+    '  const target = document.getElementById("app") || document.getElementById("root");',
     "  if (!target || !Page) return;",
     "  const pageTree = __mountJsx(Page, {});",
     "  // Root layout often returns <html>/<body>; unwrap to children for iframe mount.",
     "  const wrapped = __mountJsx(Layout, { children: pageTree });",
-    "  const view = (wrapped && wrapped.type === \"html\")",
+    '  const view = (wrapped && wrapped.type === "html")',
     "    ? (wrapped.props?.children?.props?.children ?? wrapped.props?.children ?? pageTree)",
     "    : wrapped;",
     "  const root = globalThis.__NURITEO_NEXT_PREVIEW_ROOT__ ||= createRoot(target);",
@@ -207,7 +224,7 @@ export function buildAppRouterBootstrap(): string {
     "}",
     "",
     "mount().catch((error) => {",
-    "  const target = document.getElementById(\"app\") || document.getElementById(\"root\");",
+    '  const target = document.getElementById("app") || document.getElementById("root");',
     "  if (target) target.textContent = String(error && error.message || error);",
     "  console.error(error);",
     "});",
@@ -268,7 +285,10 @@ export function normalizePackageArtifactPath(path: string): string {
   return path.replace(/^\/+/, "");
 }
 
-export function collectPackageMounts(reader: WorkspaceModuleReader, packageRoot: string): PackageManagerWorkspaceMount[] {
+export function collectPackageMounts(
+  reader: WorkspaceModuleReader,
+  packageRoot: string
+): PackageManagerWorkspaceMount[] {
   const mounts: PackageManagerWorkspaceMount[] = [];
   for (const file of walkWorkspaceFiles(reader, packageRoot)) {
     const path = file.slice(packageRoot.length + 1);
@@ -313,9 +333,11 @@ export function readWorkspaceBytes(reader: WorkspaceModuleReader, path: string):
 }
 
 export function encodeBase64(bytes: Uint8Array): string {
-  const bufferCtor = (globalThis as typeof globalThis & {
-    Buffer?: { from(value: Uint8Array): { toString(encoding: "base64"): string } };
-  }).Buffer;
+  const bufferCtor = (
+    globalThis as typeof globalThis & {
+      Buffer?: { from(value: Uint8Array): { toString(encoding: "base64"): string } };
+    }
+  ).Buffer;
   if (bufferCtor) return bufferCtor.from(bytes).toString("base64");
   if (typeof btoa === "function") {
     const encoded: string[] = [];
@@ -330,9 +352,11 @@ export function encodeBase64(bytes: Uint8Array): string {
 }
 
 export function decodeBase64(value: string): Uint8Array {
-  const bufferCtor = (globalThis as typeof globalThis & {
-    Buffer?: { from(value: string, encoding: "base64"): Uint8Array };
-  }).Buffer;
+  const bufferCtor = (
+    globalThis as typeof globalThis & {
+      Buffer?: { from(value: string, encoding: "base64"): Uint8Array };
+    }
+  ).Buffer;
   if (bufferCtor) return new Uint8Array(bufferCtor.from(value, "base64"));
   if (typeof atob === "function") {
     const binary = atob(value);
@@ -363,13 +387,11 @@ export function contentTypeForPath(path: string): string {
 }
 
 export function hmrLabelForSource(path: string, source: string): string {
-  return source.match(/<h1[^>]*>([^<]+)<\/h1>/)?.[1]
-    || path.split("/").filter(Boolean).at(-1)
-    || path;
+  return source.match(/<h1[^>]*>([^<]+)<\/h1>/)?.[1] || path.split("/").filter(Boolean).at(-1) || path;
 }
 
 export function escapeHtml(value: string): string {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;");
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 
 export function toRuntimeHttpResponse(preview: NextProductPreviewResult): RuntimeHttpResponse {

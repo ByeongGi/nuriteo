@@ -17,7 +17,18 @@ const NOT_FOUND = 127;
 const SIGNALED = 128;
 
 const SPACE = " \t\n\v\f\r";
-const ESCAPES: Readonly<Record<string, string>> = { f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\", '"': '"', "'": "'", $: "$", "#": "#" };
+const ESCAPES: Readonly<Record<string, string>> = {
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  v: "\v",
+  "\\": "\\",
+  '"': '"',
+  "'": "'",
+  $: "$",
+  "#": "#"
+};
 
 /**
  * `-S STRING` as GNU env splits it, so that `#!/usr/bin/env -S node --flag` works: whitespace
@@ -57,7 +68,8 @@ export function splitString(text: string, env: Readonly<Record<string, string>>)
     if (char === "$") {
       const close = text.indexOf("}", at);
       const name = text[at + 1] === "{" && close !== -1 ? text.slice(at + 2, close) : "";
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) fail(`only \${VARNAME} expansion is supported, error at: ${text.slice(at)}`);
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name))
+        fail(`only \${VARNAME} expansion is supported, error at: ${text.slice(at)}`);
       word = (word ?? "") + (env[name] ?? "");
       at = close;
       continue;
@@ -107,10 +119,18 @@ function request(run: Run): { readonly env: Record<string, string>; readonly com
 }
 
 /** A registered program to run in this process, or a spawned child. */
-type Target = { readonly kind: "program"; readonly program: Program; readonly path: string } | { readonly kind: "child"; readonly pid: number };
+type Target =
+  | { readonly kind: "program"; readonly program: Program; readonly path: string }
+  | { readonly kind: "child"; readonly pid: number };
 
 /** Resolves `command[0]` as `execvp` would; throws the lookup's or the spawn's `SyscallError`. */
-function start(sys: Sys, programs: Programs, command: readonly string[], envp: readonly string[], path: string | undefined): Target {
+function start(
+  sys: Sys,
+  programs: Programs,
+  command: readonly string[],
+  envp: readonly string[],
+  path: string | undefined
+): Target {
   const found = searchPath(sys, command[0] ?? "", path);
   const program = programs.get(found);
   if (program !== undefined) return { kind: "program", program, path: found };
@@ -127,16 +147,36 @@ export function envProgram(programs: () => Programs): Program {
   const program = utility({
     name: "env",
     usage: "[OPTION]... [-] [NAME=VALUE]... [COMMAND [ARG]...]",
-    summary: "Set each NAME to VALUE in the environment and run COMMAND; with no COMMAND, print the resulting environment.",
+    summary:
+      "Set each NAME to VALUE in the environment and run COMMAND; with no COMMAND, print the resulting environment.",
     usageStatus: FAILED,
     stopAtOperand: true,
     split: { key: "S", words: (value) => splitString(value, environment) },
     options: [
-      { key: "i", short: "i", long: "ignore-environment", help: "start with an empty environment (a lone - operand does the same)" },
+      {
+        key: "i",
+        short: "i",
+        long: "ignore-environment",
+        help: "start with an empty environment (a lone - operand does the same)"
+      },
       { key: "0", short: "0", long: "null", help: "end each output line with NUL, not newline" },
-      { key: "u", short: "u", long: "unset", arg: "required", value: "NAME", help: "remove variable from the environment" },
+      {
+        key: "u",
+        short: "u",
+        long: "unset",
+        arg: "required",
+        value: "NAME",
+        help: "remove variable from the environment"
+      },
       { key: "C", short: "C", long: "chdir", arg: "required", value: "DIR", help: "change working directory to DIR" },
-      { key: "S", short: "S", long: "split-string", arg: "required", value: "S", help: "process and split S into separate arguments; used to pass multiple arguments on shebang lines" }
+      {
+        key: "S",
+        short: "S",
+        long: "split-string",
+        arg: "required",
+        value: "S",
+        help: "process and split S into separate arguments; used to pass multiple arguments on shebang lines"
+      }
     ],
     main(run) {
       const { sys, options } = run;
@@ -145,7 +185,11 @@ export function envProgram(programs: () => Programs): Program {
       if (file === undefined) {
         if (options.has("C")) run.usage("must specify command with --chdir (-C)");
         const end = options.has("0") ? "\0" : "\n";
-        run.out.text(Object.entries(env).map(([name, value]) => `${name}=${value}${end}`).join(""));
+        run.out.text(
+          Object.entries(env)
+            .map(([name, value]) => `${name}=${value}${end}`)
+            .join("")
+        );
         return 0;
       }
       if (options.has("0")) run.usage("cannot specify --null (-0) with command");
@@ -168,7 +212,13 @@ export function envProgram(programs: () => Programs): Program {
       }
       run.out.flush();
       const { context } = run;
-      if (target.kind === "program") return target.program({ ...context, argv: command, env, image: { ...context.image, path: target.path, argv: command, envp } });
+      if (target.kind === "program")
+        return target.program({
+          ...context,
+          argv: command,
+          env,
+          image: { ...context.image, path: target.path, argv: command, envp }
+        });
       const { wstatus } = sys.wait4(target.pid, 0);
       if (wstatus === null) throw new Error(`wait4 ${target.pid} returned no status`);
       const status = waitStatus(wstatus);

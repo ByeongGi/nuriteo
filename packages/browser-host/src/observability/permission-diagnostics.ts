@@ -8,11 +8,13 @@ export interface PermissionRecoveryDiagnostic {
   supportBundle: RuntimeSupportBundle;
 }
 
-export type PermissionDiagnosticInput = PermissionDeniedError | {
-  code?: string;
-  message?: string;
-  request?: PermissionRequest;
-};
+export type PermissionDiagnosticInput =
+  | PermissionDeniedError
+  | {
+      code?: string;
+      message?: string;
+      request?: PermissionRequest;
+    };
 
 export function createPermissionDeniedDiagnostic(input: PermissionDiagnosticInput): RuntimeDiagnostic {
   const request = input.request;

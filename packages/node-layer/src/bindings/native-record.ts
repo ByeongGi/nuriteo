@@ -2,7 +2,14 @@
 // strings may hold any byte (X.509 names, legacy certificate objects).
 const utf8 = new TextDecoder();
 
-export type RecordValue = undefined | boolean | number | string | Uint8Array | RecordValue[] | { [name: string]: RecordValue };
+export type RecordValue =
+  | undefined
+  | boolean
+  | number
+  | string
+  | Uint8Array
+  | RecordValue[]
+  | { [name: string]: RecordValue };
 
 /** Decodes the values of `bytes`; `toBuffer` makes the binding's Buffers. */
 export function readRecord(bytes: Uint8Array, toBuffer: (bytes: Uint8Array) => Uint8Array): RecordValue[] {

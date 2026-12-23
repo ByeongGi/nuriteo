@@ -19,22 +19,22 @@ interface LoadingShellProps {
   readonly showBodyLine?: boolean | undefined;
 }
 
-function LoadingShell({
-  cardCount = 3,
-  label,
-  showBodyLine = false
-}: LoadingShellProps) {
+function LoadingShell({ cardCount = 3, label, showBodyLine = false }: LoadingShellProps) {
   const styles = loadingShellStyles();
 
   return (
     <>
-      <span className="sr-only" aria-live="polite">{label}</span>
+      <span className="sr-only" aria-live="polite">
+        {label}
+      </span>
       <div className={styles.root()} aria-hidden="true">
         <span className={styles.line({ className: styles.shortLine() })} />
         <span className={styles.line({ className: styles.titleLine() })} />
         {showBodyLine ? <span className={styles.line()} /> : null}
         <div className={styles.grid()}>
-          {Array.from({ length: cardCount }, (_, index) => <div className={styles.card()} key={index} />)}
+          {Array.from({ length: cardCount }, (_, index) => (
+            <div className={styles.card()} key={index} />
+          ))}
         </div>
       </div>
     </>

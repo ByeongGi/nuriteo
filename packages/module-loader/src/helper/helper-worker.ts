@@ -21,7 +21,11 @@ addEventListener("message", (event: MessageEvent<unknown>) => {
   switch (command.kind) {
     case "init":
       // The guests it serves are Node processes, whose ES modules carry the node layer's await rewrite.
-      host ??= new ModuleHost({ files: asyncKernelFs(asyncSys(new AsyncClient(attachChannel(command.endpoint)))), resolver: new Resolver(), rewriteSource: moduleAwaitRewrite(globalThis.indexedDB) });
+      host ??= new ModuleHost({
+        files: asyncKernelFs(asyncSys(new AsyncClient(attachChannel(command.endpoint)))),
+        resolver: new Resolver(),
+        rewriteSource: moduleAwaitRewrite(globalThis.indexedDB)
+      });
       return;
     case "port": {
       const port = event.ports[0];
@@ -33,7 +37,16 @@ addEventListener("message", (event: MessageEvent<unknown>) => {
       return;
     case "stats": {
       const reply = event.ports[0];
-      reply?.postMessage(host === undefined ? null : { ...host.timings, served: Object.fromEntries(host.served), cacheEntries: host.cacheEntries, cacheBytes: host.cacheBytes });
+      reply?.postMessage(
+        host === undefined
+          ? null
+          : {
+              ...host.timings,
+              served: Object.fromEntries(host.served),
+              cacheEntries: host.cacheEntries,
+              cacheBytes: host.cacheBytes
+            }
+      );
       return;
     }
   }

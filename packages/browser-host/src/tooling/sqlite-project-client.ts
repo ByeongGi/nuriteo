@@ -59,7 +59,8 @@ export class SqliteProjectClient {
   }
 
   #request(input: Pick<SqliteWorkerMessage, "action" | "values">): Promise<SqliteWorkerResponse> {
-    if (this.#closed) return Promise.reject(Object.assign(new Error("SQLite project client is closed"), { code: "ESQLITECLOSED" }));
+    if (this.#closed)
+      return Promise.reject(Object.assign(new Error("SQLite project client is closed"), { code: "ESQLITECLOSED" }));
     const id = globalThis.crypto?.randomUUID?.() ?? `sqlite-${Date.now()}-${Math.random()}`;
     return new Promise((resolve, reject) => {
       const cleanup = () => {
@@ -70,7 +71,10 @@ export class SqliteProjectClient {
       const onMessage = (event: { data: SqliteWorkerResponse }) => {
         if (event.data?.id !== id) return;
         cleanup();
-        if (!event.data.ok) reject(Object.assign(new Error(event.data.error || "SQLite worker request failed"), { code: "ESQLITEWORKER" }));
+        if (!event.data.ok)
+          reject(
+            Object.assign(new Error(event.data.error || "SQLite worker request failed"), { code: "ESQLITEWORKER" })
+          );
         else resolve(event.data);
       };
       const onError = (event: { message?: string }) => {
@@ -79,7 +83,11 @@ export class SqliteProjectClient {
       };
       const timeout = setTimeout(() => {
         cleanup();
-        reject(Object.assign(new Error(`SQLite worker request timed out after ${this.#timeoutMs}ms`), { code: "ESQLITETIMEOUT" }));
+        reject(
+          Object.assign(new Error(`SQLite worker request timed out after ${this.#timeoutMs}ms`), {
+            code: "ESQLITETIMEOUT"
+          })
+        );
       }, this.#timeoutMs);
       this.#worker.addEventListener("message", onMessage);
       this.#worker.addEventListener("error", onError, { once: true });

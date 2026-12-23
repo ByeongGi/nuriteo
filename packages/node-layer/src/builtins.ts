@@ -7,7 +7,8 @@ export type BuiltinSources = Readonly<Record<string, string>>;
 function parametersOf(id: string): readonly string[] {
   if (id === "internal/bootstrap/realm") return ["process", "getLinkedBinding", "getInternalBinding", "primordials"];
   if (id.startsWith("internal/per_context/")) return ["exports", "primordials", "privateSymbols", "perIsolateSymbols"];
-  if (id.startsWith("internal/main/") || id.startsWith("internal/bootstrap/")) return ["process", "require", "internalBinding", "primordials"];
+  if (id.startsWith("internal/main/") || id.startsWith("internal/bootstrap/"))
+    return ["process", "require", "internalBinding", "primordials"];
   return ["exports", "require", "module", "process", "internalBinding", "primordials"];
 }
 
@@ -18,7 +19,9 @@ function parametersOf(id: string): readonly string[] {
 export function compileWrapped(parameters: readonly string[], source: string, sourceURL: string): BuiltinFunction {
   // `(0, eval)` stays an indirect (global-scope) eval through bundling; an alias can be folded into a direct one.
   const indirectEval = (code: string): unknown => (0, eval)(code);
-  const compiled: unknown = indirectEval(`(function (${parameters.join(", ")}) {${source}\n})\n//# sourceURL=${sourceURL}`);
+  const compiled: unknown = indirectEval(
+    `(function (${parameters.join(", ")}) {${source}\n})\n//# sourceURL=${sourceURL}`
+  );
   if (!isCallable(compiled)) throw new TypeError(`${sourceURL} did not compile to a function`);
   return compiled;
 }

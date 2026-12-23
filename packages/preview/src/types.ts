@@ -62,7 +62,14 @@ export interface PreviewTraceSink {
   };
 }
 
-export type PreviewErrorCode = "EBADMESSAGE" | "ENOCLIENT" | "ENOSERVER" | "ESTALESESSION" | "ETIMEOUT" | "EUNKNOWN" | (string & {});
+export type PreviewErrorCode =
+  | "EBADMESSAGE"
+  | "ENOCLIENT"
+  | "ENOSERVER"
+  | "ESTALESESSION"
+  | "ETIMEOUT"
+  | "EUNKNOWN"
+  | (string & {});
 
 export interface PreviewDiagnostic {
   at: number;

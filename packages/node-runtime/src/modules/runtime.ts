@@ -2,7 +2,13 @@ import { ModuleCache } from "./cache.ts";
 import { evaluateCjs } from "./cjs.ts";
 import { evaluateEsm, evaluateEsmSync } from "./esm.ts";
 import { ModuleResolver } from "./resolver.ts";
-import type { ModuleDefinition, ModuleDefinitionMap, ModuleRuntimeOptions, RuntimeNamespace, RuntimeValue } from "../types.ts";
+import type {
+  ModuleDefinition,
+  ModuleDefinitionMap,
+  ModuleRuntimeOptions,
+  RuntimeNamespace,
+  RuntimeValue
+} from "../types.ts";
 import { builtinModules } from "../builtins/module.ts";
 
 export class ModuleRuntime {

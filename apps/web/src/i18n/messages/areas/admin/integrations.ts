@@ -29,7 +29,8 @@ export const integrations = defineMessages(
       registered: "등록한 인증서",
       pem: "CA 인증서 (PEM)",
       newPem: "새 CA 인증서 (PEM)",
-      pemDescription: "-----BEGIN CERTIFICATE-----로 시작하는 텍스트를 붙여 넣으세요. 최대 1MiB, 인증서 64개까지 등록할 수 있습니다.",
+      pemDescription:
+        "-----BEGIN CERTIFICATE-----로 시작하는 텍스트를 붙여 넣으세요. 최대 1MiB, 인증서 64개까지 등록할 수 있습니다.",
       notYet: "저장해도 바로 적용되지 않습니다. 실제 연결을 확인한 뒤 활성화해야 적용됩니다.",
       save: "인증서 저장",
       validUntil: "{date}까지 유효",
@@ -39,12 +40,14 @@ export const integrations = defineMessages(
     },
     smtp: {
       title: "SMTP 인증서",
-      description: "회사 메일 서버가 내부 인증 기관(CA)의 인증서를 쓸 때만 필요합니다. 공인 인증서를 쓰면 등록하지 않아도 됩니다.",
+      description:
+        "회사 메일 서버가 내부 인증 기관(CA)의 인증서를 쓸 때만 필요합니다. 공인 인증서를 쓰면 등록하지 않아도 됩니다.",
       setupFirst: "먼저 메일 서버를 설정하세요",
       openSettings: "인스턴스 설정 열기",
       setupBody: "SMTP 서버 주소와 보안 방식을 저장하면 이 화면에서 인증서를 등록할 수 있습니다.",
       private: "사설 인증서",
-      customTrusted: "메일을 보낼 때 등록한 인증서로 서버를 확인합니다. 새 인증서를 저장해도 적용하기 전까지는 기존 인증서를 계속 씁니다.",
+      customTrusted:
+        "메일을 보낼 때 등록한 인증서로 서버를 확인합니다. 새 인증서를 저장해도 적용하기 전까지는 기존 인증서를 계속 씁니다.",
       publicOnly: "지금은 공인 인증서만 신뢰합니다."
     }
   },
@@ -58,7 +61,8 @@ export const integrations = defineMessages(
     ca: {
       rejected: "The CA bundle or the live integration preflight was rejected.",
       hook: {
-        connectFailed: "Could not connect to the server with this certificate. Check the PEM format, validity period and server address.",
+        connectFailed:
+          "Could not connect to the server with this certificate. Check the PEM format, validity period and server address.",
         staged: "Saved the certificate. Now check the connection and apply it.",
         activated: "Checked the connection and applied the certificate.",
         reauth: "For security, sign in again and retry the certificate change.",
@@ -70,7 +74,8 @@ export const integrations = defineMessages(
       },
       private: "Private certificate",
       optional: "Private certificate (optional)",
-      whenNeeded: "Register one only if the server uses a certificate from your organization's internal certificate authority (CA). Not needed for public certificates.",
+      whenNeeded:
+        "Register one only if the server uses a certificate from your organization's internal certificate authority (CA). Not needed for public certificates.",
       loading: "Loading certificates…",
       reload: "Reload",
       registered: "Registered certificates",
@@ -86,12 +91,14 @@ export const integrations = defineMessages(
     },
     smtp: {
       title: "SMTP certificates",
-      description: "Needed only if your mail server uses a certificate from an internal certificate authority (CA). Not needed for public certificates.",
+      description:
+        "Needed only if your mail server uses a certificate from an internal certificate authority (CA). Not needed for public certificates.",
       setupFirst: "Set up the mail server first",
       openSettings: "Open instance settings",
       setupBody: "Once the SMTP server address and security are saved, you can register certificates here.",
       private: "Private certificate",
-      customTrusted: "Sending mail checks the server against the registered certificate. A newly saved certificate is not used until it is applied.",
+      customTrusted:
+        "Sending mail checks the server against the registered certificate. A newly saved certificate is not used until it is applied.",
       publicOnly: "Only public certificates are trusted right now."
     }
   }

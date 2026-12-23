@@ -3,11 +3,26 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createMemoryOpfs, createOpfsPackageWorkspace } from "../../../browser-host/src/index.ts";
-import { CliRegistry, createGuestRuntimeProcessRunner, createNpmRunner, createPnpmRunner } from "../../../node-runtime/src/index.ts";
+import {
+  CliRegistry,
+  createGuestRuntimeProcessRunner,
+  createNpmRunner,
+  createPnpmRunner
+} from "../../../node-runtime/src/index.ts";
 
 const root = new URL("../../../..", import.meta.url).pathname;
-const npmInstalled = JSON.parse(fs.readFileSync(new URL("../../../../tests/fixtures/package-managers/cli/npm/10.9.2/installed.json", import.meta.url), "utf8"));
-const pnpmInstalled = JSON.parse(fs.readFileSync(new URL("../../../../tests/fixtures/package-managers/cli/pnpm/9.15.9/installed.json", import.meta.url), "utf8"));
+const npmInstalled = JSON.parse(
+  fs.readFileSync(
+    new URL("../../../../tests/fixtures/package-managers/cli/npm/10.9.2/installed.json", import.meta.url),
+    "utf8"
+  )
+);
+const pnpmInstalled = JSON.parse(
+  fs.readFileSync(
+    new URL("../../../../tests/fixtures/package-managers/cli/pnpm/9.15.9/installed.json", import.meta.url),
+    "utf8"
+  )
+);
 const registry = new CliRegistry([npmInstalled, pnpmInstalled]);
 
 const npmWorkspace = createOpfsPackageWorkspace({ opfs: createMemoryOpfs(), root: "npm-project" });
@@ -32,7 +47,10 @@ assert.equal(npmInstall.bootMode, "install-plan-application");
 assert.equal(npmWorkspace.exists("/workspace/node_modules/fixture-bin/package.json"), true);
 assert.equal(npmWorkspace.exists("/workspace/node_modules/.bin/fixture-hello"), true);
 npmWorkspace.symlink("/workspace/packages/fixture-bin", "/workspace/node_modules/fixture-bin-link");
-assert.equal(npmWorkspace.readText("/workspace/node_modules/fixture-bin-link/package.json").includes("fixture-bin"), true);
+assert.equal(
+  npmWorkspace.readText("/workspace/node_modules/fixture-bin-link/package.json").includes("fixture-bin"),
+  true
+);
 npmWorkspace.remove("/workspace/node_modules");
 assert.equal(npmWorkspace.exists("/workspace/node_modules/fixture-bin/package.json"), false);
 assert.equal(npmWorkspace.exists("/workspace/node_modules/.bin/fixture-hello"), false);

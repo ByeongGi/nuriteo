@@ -137,6 +137,12 @@ export function isKernelOnlyTemplate(id: ProjectTemplateId): boolean {
  * is the description in the viewer's language, so its words match too.
  */
 export function matchesTemplateQuery(template: ProjectTemplateOption, query: string, shownDescription = ""): boolean {
-  const haystack = [template.name, template.description, shownDescription, ...template.keywords].join(" ").toLowerCase();
-  return query.toLowerCase().split(/\s+/u).filter(Boolean).every((word) => haystack.includes(word));
+  const haystack = [template.name, template.description, shownDescription, ...template.keywords]
+    .join(" ")
+    .toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/u)
+    .filter(Boolean)
+    .every((word) => haystack.includes(word));
 }

@@ -1,5 +1,11 @@
 import { ShellRuntime, createShellRuntime } from "./runtime.ts";
-import type { ShellJobSnapshot, ShellRunResult, ShellRuntimeOptions, ShellTerminalControl, ShellTerminalSize } from "./types.ts";
+import type {
+  ShellJobSnapshot,
+  ShellRunResult,
+  ShellRuntimeOptions,
+  ShellTerminalControl,
+  ShellTerminalSize
+} from "./types.ts";
 
 export type TerminalEntryStatus = "running" | "completed" | "cancelled";
 

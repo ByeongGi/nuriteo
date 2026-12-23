@@ -53,7 +53,8 @@ function decorate(run: Run, data: string, state: Lines): string {
 export default utility({
   name: "cat",
   usage: "[OPTION]... [FILE]...",
-  summary: "Concatenate FILE(s) to standard output. With no FILE, or when FILE is -, read standard input. Bytes pass through unchanged.",
+  summary:
+    "Concatenate FILE(s) to standard output. With no FILE, or when FILE is -, read standard input. Bytes pass through unchanged.",
   options: [
     { key: "A", short: "A", long: "show-all", help: "equivalent to -vET" },
     { key: "b", short: "b", long: "number-nonblank", help: "number nonempty output lines, overrides -n" },

@@ -31,14 +31,19 @@ export const viewport: Viewport = {
 export default async function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
   const [cookieStore, requestHeaders] = await Promise.all([cookies(), headers()]);
   // An embed's ?theme= wins over the viewer's saved theme, without changing it.
-  const themeMode = embedThemeMode(requestHeaders.get("x-nuriteo-request-path")) ?? parseThemeMode(cookieStore.get(THEME_COOKIE_NAME)?.value);
+  const themeMode =
+    embedThemeMode(requestHeaders.get("x-nuriteo-request-path")) ??
+    parseThemeMode(cookieStore.get(THEME_COOKIE_NAME)?.value);
   const [locale, t] = await Promise.all([getLocale(), getMessages()]);
 
   return (
     <html lang={locale} data-theme-mode={themeMode}>
       <body>
         <Providers locale={locale} messages={t}>
-          <a className="fixed top-2 left-2 z-[var(--n-z-toast)] -translate-y-[150%] rounded-md bg-raised px-3 py-2 text-foreground focus:translate-y-0 focus:shadow-overlay" href="#main-content">
+          <a
+            className="fixed top-2 left-2 z-[var(--n-z-toast)] -translate-y-[150%] rounded-md bg-raised px-3 py-2 text-foreground focus:translate-y-0 focus:shadow-overlay"
+            href="#main-content"
+          >
             {t.common.skipToContent}
           </a>
           <div className="isolate min-h-screen">

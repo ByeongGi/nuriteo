@@ -7,7 +7,8 @@ import { ProcessGone, runProcess } from "./runner.ts";
 import type { Faults, HostLink, Process, Programs } from "./runner.ts";
 
 function strings(value: unknown, what: string): string[] {
-  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) throw new TypeError(`launch ${what} must be strings`);
+  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string"))
+    throw new TypeError(`launch ${what} must be strings`);
   return value;
 }
 
@@ -21,17 +22,25 @@ function imageKind(value: unknown): ImageKind {
 export function parseLaunch(value: unknown): Launch {
   if (typeof value !== "object" || value === null) throw new TypeError("launch must be an object");
   const { pid, task, endpoint, image, shared, thread } = value as Record<string, unknown>;
-  if (typeof pid !== "number" || typeof task !== "number" || !isTaskId(task)) throw new TypeError("launch needs a pid and a task id");
-  if (typeof endpoint !== "object" || endpoint === null || typeof image !== "object" || image === null) throw new TypeError("launch needs an endpoint and an image");
+  if (typeof pid !== "number" || typeof task !== "number" || !isTaskId(task))
+    throw new TypeError("launch needs a pid and a task id");
+  if (typeof endpoint !== "object" || endpoint === null || typeof image !== "object" || image === null)
+    throw new TypeError("launch needs an endpoint and an image");
   const { channel, doorbell } = endpoint as Record<string, unknown>;
-  if (!(channel instanceof SharedArrayBuffer) || !(doorbell instanceof SharedArrayBuffer)) throw new TypeError("launch endpoint needs two SharedArrayBuffers");
+  if (!(channel instanceof SharedArrayBuffer) || !(doorbell instanceof SharedArrayBuffer))
+    throw new TypeError("launch endpoint needs two SharedArrayBuffers");
   const fields = image as Record<string, unknown>;
   if (typeof fields["path"] !== "string") throw new TypeError("launch image needs a path");
   return {
     pid,
     task,
     endpoint: { channel, doorbell },
-    image: { path: fields["path"], argv: strings(fields["argv"], "argv"), envp: strings(fields["envp"], "envp"), kind: imageKind(fields["kind"]) },
+    image: {
+      path: fields["path"],
+      argv: strings(fields["argv"], "argv"),
+      envp: strings(fields["envp"], "envp"),
+      kind: imageKind(fields["kind"])
+    },
     shared,
     ...(thread === undefined ? {} : { thread })
   };
@@ -47,7 +56,11 @@ export async function runWorker(programs: Programs): Promise<never> {
     if (attached === undefined) throw error;
     attached.fail(error);
   };
-  let faults: Faults = { error: fail, unhandledRejection: (_promise, reason) => fail(reason), rejectionHandled: () => undefined };
+  let faults: Faults = {
+    error: fail,
+    unhandledRejection: (_promise, reason) => fail(reason),
+    rejectionHandled: () => undefined
+  };
   const trapFaults = (trapped: Faults): void => {
     faults = trapped;
   };

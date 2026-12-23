@@ -31,7 +31,10 @@ export const EMBED_ALLOWED_ORIGINS_ENV = "NURITEO_EMBED_ALLOWED_ORIGINS";
 export const EMBED_PATH_PREFIX = "/embed/";
 const MAX_ALLOWED_ORIGINS = 32;
 
-type OriginSetting = { readonly kind: "any" } | { readonly kind: "none" } | { readonly kind: "list"; readonly origins: readonly string[] };
+type OriginSetting =
+  | { readonly kind: "any" }
+  | { readonly kind: "none" }
+  | { readonly kind: "list"; readonly origins: readonly string[] };
 
 /** Parses the setting; anything malformed fails closed to "none". */
 export function parseEmbedOriginSetting(value: string | undefined): OriginSetting {
@@ -50,16 +53,21 @@ export function parseEmbedOriginSetting(value: string | undefined): OriginSettin
 function exactOrigin(value: string): string | undefined {
   try {
     const url = new URL(value);
-    if ((url.protocol !== "https:" && url.protocol !== "http:") || url.origin !== value.replace(/\/$/u, "")) return undefined;
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || url.origin !== value.replace(/\/$/u, ""))
+      return undefined;
     return url.origin;
   } catch {
     return undefined;
   }
 }
 
-export function embedPolicy(kind: EmbedSourceKind, env: Readonly<Record<string, string | undefined>> = process.env): EmbedPolicy {
+export function embedPolicy(
+  kind: EmbedSourceKind,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): EmbedPolicy {
   const setting = parseEmbedOriginSetting(env[EMBED_ALLOWED_ORIGINS_ENV]);
-  if (setting.kind === "list") return { frameAncestors: ["'self'", ...setting.origins].join(" "), allowlist: setting.origins };
+  if (setting.kind === "list")
+    return { frameAncestors: ["'self'", ...setting.origins].join(" "), allowlist: setting.origins };
   if (setting.kind === "any" && kind === "public") return { frameAncestors: "*", allowlist: "*" };
   return { frameAncestors: "'self'", allowlist: [] };
 }
@@ -71,13 +79,19 @@ export function embedSourceKind(pathname: string): EmbedSourceKind | undefined {
 }
 
 /** Framing headers for an application page. */
-export function frameHeaders(pathname: string, env: Readonly<Record<string, string | undefined>> = process.env): Readonly<Record<string, string>> {
+export function frameHeaders(
+  pathname: string,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): Readonly<Record<string, string>> {
   const kind = embedSourceKind(pathname);
   if (kind === undefined) {
     return { "Content-Security-Policy": "frame-ancestors 'self'", "X-Frame-Options": "SAMEORIGIN" };
   }
   // A cross-origin-isolated page (COEP require-corp) may embed the Studio only with CORP cross-origin.
-  return { "Content-Security-Policy": `frame-ancestors ${embedPolicy(kind, env).frameAncestors}`, "Cross-Origin-Resource-Policy": "cross-origin" };
+  return {
+    "Content-Security-Policy": `frame-ancestors ${embedPolicy(kind, env).frameAncestors}`,
+    "Cross-Origin-Resource-Policy": "cross-origin"
+  };
 }
 
 /**
@@ -86,7 +100,10 @@ export function frameHeaders(pathname: string, env: Readonly<Record<string, stri
  * preview runs guest code on its own signed origin and holds no session, so this widens nothing
  * the guest could not already do.
  */
-export function previewFrameAncestors(applicationOrigin: string, env: Readonly<Record<string, string | undefined>> = process.env): string {
+export function previewFrameAncestors(
+  applicationOrigin: string,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): string {
   const { allowlist } = embedPolicy("public", env);
   if (allowlist === "*") return "*";
   return [applicationOrigin, ...allowlist.filter((origin) => origin !== applicationOrigin)].join(" ");

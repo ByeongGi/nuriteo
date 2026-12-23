@@ -53,7 +53,11 @@ const MONACO_TOKEN_SCOPES: readonly (readonly [string, readonly string[]])[] = [
 
 const HEX_COLOR = /^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/iu;
 
-export function parseVsCodeTheme(text: string, fallbackName?: string, t: Pick<Messages, "studioFeatures"> = ko): VsCodeThemeResult {
+export function parseVsCodeTheme(
+  text: string,
+  fallbackName?: string,
+  t: Pick<Messages, "studioFeatures"> = ko
+): VsCodeThemeResult {
   const e = t.studioFeatures.editor;
   let parsed: unknown;
   try {
@@ -67,7 +71,10 @@ export function parseVsCodeTheme(text: string, fallbackName?: string, t: Pick<Me
   if (Object.keys(colors).length === 0 && tokenColors.length === 0) {
     return { message: e.themeNotColorTheme, ok: false };
   }
-  const name = typeof parsed.name === "string" && parsed.name.trim().length > 0 ? parsed.name.trim() : fallbackName ?? e.themeFallbackName;
+  const name =
+    typeof parsed.name === "string" && parsed.name.trim().length > 0
+      ? parsed.name.trim()
+      : (fallbackName ?? e.themeFallbackName);
   return {
     ok: true,
     theme: {
@@ -93,13 +100,17 @@ function workbenchColors(source: Readonly<Record<string, unknown>>): Record<stri
 
 function readTokenColor(entry: unknown): TokenColor[] {
   if (!isRecord(entry) || !isRecord(entry.settings)) return [];
-  return [{
-    background: normalizeColor(entry.settings.background),
-    fontStyle: typeof entry.settings.fontStyle === "string" ? entry.settings.fontStyle : undefined,
-    foreground: normalizeColor(entry.settings.foreground),
-    // A selector like `source.ts keyword` applies its last segment; that is the part Monaco can match.
-    scopes: scopeSelectors(entry.scope).map((item) => item.trim().split(/\s+/u).at(-1) ?? "").filter((item) => item.length > 0)
-  }];
+  return [
+    {
+      background: normalizeColor(entry.settings.background),
+      fontStyle: typeof entry.settings.fontStyle === "string" ? entry.settings.fontStyle : undefined,
+      foreground: normalizeColor(entry.settings.foreground),
+      // A selector like `source.ts keyword` applies its last segment; that is the part Monaco can match.
+      scopes: scopeSelectors(entry.scope)
+        .map((item) => item.trim().split(/\s+/u).at(-1) ?? "")
+        .filter((item) => item.length > 0)
+    }
+  ];
 }
 
 function scopeSelectors(scope: unknown): string[] {
@@ -162,7 +173,9 @@ export function normalizeColor(value: unknown): string | undefined {
 }
 
 function luminance(color: string): number {
-  const [red = 0, green = 0, blue = 0] = [1, 3, 5].map((start) => Number.parseInt(color.slice(start, start + 2), 16) / 255);
+  const [red = 0, green = 0, blue = 0] = [1, 3, 5].map(
+    (start) => Number.parseInt(color.slice(start, start + 2), 16) / 255
+  );
   return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
 }
 

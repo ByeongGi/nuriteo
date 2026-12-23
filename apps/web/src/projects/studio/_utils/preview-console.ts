@@ -17,7 +17,10 @@ export function studioConsoleSourceLabel(source: StudioConsoleSource, t: Pick<Me
   return source === "server" ? t.studioSession.labels.consoleSourceServer : t.studioSession.labels.consoleSourcePage;
 }
 
-export function appendStudioConsole(current: readonly StudioConsoleEntry[], entry: StudioConsoleEntry): readonly StudioConsoleEntry[] {
+export function appendStudioConsole(
+  current: readonly StudioConsoleEntry[],
+  entry: StudioConsoleEntry
+): readonly StudioConsoleEntry[] {
   const next = [...current, entry];
   const page = next.filter((item) => item.source === "page").slice(-CONSOLE_SOURCE_CAP);
   const server = next.filter((item) => item.source === "server").slice(-CONSOLE_SOURCE_CAP);

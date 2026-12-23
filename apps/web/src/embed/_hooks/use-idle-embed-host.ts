@@ -23,7 +23,14 @@ export function useIdleEmbedHost(allowlist: OriginAllowlist, enabled = true): vo
       allowlist: allowlist === "*" ? "*" : [globalThis.location.origin, ...allowlist],
       parentOrigin: globalThis.location.ancestorOrigins?.[0],
       capabilities: [],
-      handlers: { writable: () => false, getFsSnapshot: nothingRuns, applyFsDiff: nothingRuns, openFile: nothingRuns, getPreviewUrl: () => null, setView: nothingRuns }
+      handlers: {
+        writable: () => false,
+        getFsSnapshot: nothingRuns,
+        applyFsDiff: nothingRuns,
+        openFile: nothingRuns,
+        getPreviewUrl: () => null,
+        setView: nothingRuns
+      }
     });
   }, [allowlist, enabled]);
 }

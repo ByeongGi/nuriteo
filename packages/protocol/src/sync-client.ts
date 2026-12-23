@@ -1,6 +1,14 @@
 import { decodeRequest, decodeResponse, encodeRequest, encodeResponse, WireCodecError } from "./codec.ts";
 import { ERROR_CODES, HEADER_LENGTH, MAX_PAYLOAD_LENGTH, OPCODES, STATUS } from "./generated.ts";
-import type { DecodedFrame, ErrorCode, FramePayload, OpenedSyncChannel, SyncRequestHandler, SyncRequestOptions, Status } from "./types.ts";
+import type {
+  DecodedFrame,
+  ErrorCode,
+  FramePayload,
+  OpenedSyncChannel,
+  SyncRequestHandler,
+  SyncRequestOptions,
+  Status
+} from "./types.ts";
 
 export const SYNC_CONTROL_INTS = 8;
 export const SYNC_CONTROL_BYTES = SYNC_CONTROL_INTS * 4;
@@ -48,7 +56,11 @@ export function openSyncChannel(buffer: SharedArrayBuffer): OpenedSyncChannel {
   };
 }
 
-export function requestSync(channel: SharedArrayBuffer, request: Parameters<typeof encodeRequest>[0], options: SyncRequestOptions = {}): DecodedFrame {
+export function requestSync(
+  channel: SharedArrayBuffer,
+  request: Parameters<typeof encodeRequest>[0],
+  options: SyncRequestOptions = {}
+): DecodedFrame {
   const opened = openSyncChannel(channel);
   const frame = encodeRequest(request);
   const generation = request.generation;
@@ -141,11 +153,19 @@ export function waitForRequest(channel: SharedArrayBuffer, options: SyncRequestO
   }
 }
 
-export function respondSync(channel: SharedArrayBuffer, request: DecodedFrame, payload: FramePayload = new Uint8Array()): void {
+export function respondSync(
+  channel: SharedArrayBuffer,
+  request: DecodedFrame,
+  payload: FramePayload = new Uint8Array()
+): void {
   writeResponse(channel, request, STATUS.ok, payload);
 }
 
-export function respondErrorSync(channel: SharedArrayBuffer, request: DecodedFrame, payload: FramePayload = new Uint8Array()): void {
+export function respondErrorSync(
+  channel: SharedArrayBuffer,
+  request: DecodedFrame,
+  payload: FramePayload = new Uint8Array()
+): void {
   writeResponse(channel, request, STATUS.error, payload);
 }
 
@@ -180,7 +200,11 @@ export function markTerminal(channel: SharedArrayBuffer): void {
   Atomics.notify(opened.control, INDEX_STATE);
 }
 
-export function handleOneRequest(channel: SharedArrayBuffer, handler: SyncRequestHandler, options: SyncRequestOptions = {}): DecodedFrame {
+export function handleOneRequest(
+  channel: SharedArrayBuffer,
+  handler: SyncRequestHandler,
+  options: SyncRequestOptions = {}
+): DecodedFrame {
   const request = waitForRequest(channel, options);
   const payload = handler(request);
   respondSync(channel, request, payload);
@@ -188,12 +212,16 @@ export function handleOneRequest(channel: SharedArrayBuffer, handler: SyncReques
 }
 
 export function handlePingRequest(channel: SharedArrayBuffer, options: SyncRequestOptions = {}): DecodedFrame {
-  return handleOneRequest(channel, (request) => {
-    if (request.opcode !== OPCODES.ping) {
-      throw new SyncChannelError(ERROR_CODES.ENOSYS, `unsupported syscall opcode ${request.opcode}`);
-    }
-    return new TextEncoder().encode("pong");
-  }, options);
+  return handleOneRequest(
+    channel,
+    (request) => {
+      if (request.opcode !== OPCODES.ping) {
+        throw new SyncChannelError(ERROR_CODES.ENOSYS, `unsupported syscall opcode ${request.opcode}`);
+      }
+      return new TextEncoder().encode("pong");
+    },
+    options
+  );
 }
 
 function assertCapacity(opened: OpenedSyncChannel, byteLength: number): void {

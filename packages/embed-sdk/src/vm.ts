@@ -1,9 +1,4 @@
-import {
-  EmbedProtocolError,
-  SUPPORTED_EMBED_PROTOCOL_VERSIONS,
-  createRequest,
-  parseEmbedReply
-} from "./protocol.ts";
+import { EmbedProtocolError, SUPPORTED_EMBED_PROTOCOL_VERSIONS, createRequest, parseEmbedReply } from "./protocol.ts";
 import type {
   EmbedHandshakeResult,
   EmbedMethod,
@@ -38,7 +33,8 @@ const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 export class NuriteoVM {
   readonly editor = {
     /** Opens one or more files as tabs and shows the first. */
-    openFile: (path: string | readonly string[]): Promise<void> => this.call("editor.openFile", { path }).then(() => undefined)
+    openFile: (path: string | readonly string[]): Promise<void> =>
+      this.call("editor.openFile", { path }).then(() => undefined)
   };
 
   readonly preview = {
@@ -126,14 +122,29 @@ export class EmbedChannel implements MessageChannelLike {
     for (;;) {
       if (this.#closed) throw new EmbedProtocolError("FAILED", "the connection was closed");
       const remaining = deadline - Date.now();
-      if (remaining <= 0) throw new EmbedProtocolError("TIMEOUT", "the embedded Studio did not answer; check the origin option and the instance's allowed embedding origins");
-      const ready = new Promise<void>((resolve) => { this.#ready = resolve; });
-      const attempt = this.#send("handshake", { versions: SUPPORTED_EMBED_PROTOCOL_VERSIONS }, Math.min(remaining, HANDSHAKE_INTERVAL_MS * 4));
+      if (remaining <= 0)
+        throw new EmbedProtocolError(
+          "TIMEOUT",
+          "the embedded Studio did not answer; check the origin option and the instance's allowed embedding origins"
+        );
+      const ready = new Promise<void>((resolve) => {
+        this.#ready = resolve;
+      });
+      const attempt = this.#send(
+        "handshake",
+        { versions: SUPPORTED_EMBED_PROTOCOL_VERSIONS },
+        Math.min(remaining, HANDSHAKE_INTERVAL_MS * 4)
+      );
       // A ready event means the page just loaded: retry at once instead of waiting out the interval.
       const outcome = await Promise.race([
-        attempt.then((result) => ({ result }), (error: unknown) => ({ error })),
+        attempt.then(
+          (result) => ({ result }),
+          (error: unknown) => ({ error })
+        ),
         ready.then(() => ({ ready: true as const })),
-        new Promise<{ readonly retry: true }>((resolve) => setTimeout(() => resolve({ retry: true }), HANDSHAKE_INTERVAL_MS))
+        new Promise<{ readonly retry: true }>((resolve) =>
+          setTimeout(() => resolve({ retry: true }), HANDSHAKE_INTERVAL_MS)
+        )
       ]);
       if ("result" in outcome) {
         const result = outcome.result as EmbedHandshakeResult;
@@ -142,7 +153,8 @@ export class EmbedChannel implements MessageChannelLike {
         }
         return result;
       }
-      if ("error" in outcome && outcome.error instanceof EmbedProtocolError && outcome.error.code !== "TIMEOUT") throw outcome.error;
+      if ("error" in outcome && outcome.error instanceof EmbedProtocolError && outcome.error.code !== "TIMEOUT")
+        throw outcome.error;
     }
   }
 
@@ -164,7 +176,8 @@ export class EmbedChannel implements MessageChannelLike {
   #send(method: EmbedMethod, params: unknown, timeoutMs: number): Promise<unknown> {
     if (this.#closed) return Promise.reject(new EmbedProtocolError("FAILED", "the connection was closed"));
     const target = this.#frame.contentWindow;
-    if (target === null) return Promise.reject(new EmbedProtocolError("NOT_READY", "the iframe is not in the document"));
+    if (target === null)
+      return Promise.reject(new EmbedProtocolError("NOT_READY", "the iframe is not in the document"));
     const id = this.#nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {

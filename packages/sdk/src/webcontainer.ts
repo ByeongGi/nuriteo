@@ -58,9 +58,8 @@ export class NuriteoWebContainer {
     this.coep = options.coep || "require-corp";
     this.workdir = `/${normalizeSegment(options.workdirName || "workspace")}`;
     this.lifecycle = options.lifecycle;
-    this.services = options.services instanceof NuriteoServices
-      ? options.services
-      : new NuriteoServices(options.services);
+    this.services =
+      options.services instanceof NuriteoServices ? options.services : new NuriteoServices(options.services);
     this.fs = new NuriteoWebContainerFileSystem(this.services);
   }
 
@@ -78,13 +77,20 @@ export class NuriteoWebContainer {
         this.#booted = true;
         return this;
       }
-      try { await this.lifecycle?.teardown(); } catch { /* preserve the boot failure */ }
+      try {
+        await this.lifecycle?.teardown();
+      } catch {
+        /* preserve the boot failure */
+      }
       throw new SdkError("ESDK_LIFECYCLE_FAILED", "WebContainer boot failed", error);
     }
     return this;
   }
 
-  async mount(input: NuriteoFileSystemTree | NuriteoMountSnapshot, options: { mountPoint?: string } = {}): Promise<void> {
+  async mount(
+    input: NuriteoFileSystemTree | NuriteoMountSnapshot,
+    options: { mountPoint?: string } = {}
+  ): Promise<void> {
     const root = normalizePath(options.mountPoint || this.workdir);
     if (isSnapshot(input)) {
       for (const file of input.files) {
@@ -197,12 +203,14 @@ async function mountTree(fs: NuriteoWebContainerFileSystem, root: string, tree: 
 }
 
 function isSnapshot(value: NuriteoFileSystemTree | NuriteoMountSnapshot): value is NuriteoMountSnapshot {
-  return "schemaVersion" in value
-    && value.schemaVersion === 1
-    && "format" in value
-    && value.format === "nuriteo-mount"
-    && "files" in value
-    && Array.isArray(value.files);
+  return (
+    "schemaVersion" in value &&
+    value.schemaVersion === 1 &&
+    "format" in value &&
+    value.format === "nuriteo-mount" &&
+    "files" in value &&
+    Array.isArray(value.files)
+  );
 }
 
 function isSnapshotLike(value: NuriteoFileSystemTree | NuriteoMountSnapshot): boolean {

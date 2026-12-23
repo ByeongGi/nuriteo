@@ -50,7 +50,10 @@ export function installYamlLanguage(monaco: typeof Monaco): void {
   installed = true;
   const start = () => {
     if (client !== undefined) return;
-    const worker = new Worker(new URL("./project-yaml.worker.ts", import.meta.url), { name: "yaml-language-server", type: "module" });
+    const worker = new Worker(new URL("./project-yaml.worker.ts", import.meta.url), {
+      name: "yaml-language-server",
+      type: "module"
+    });
     worker.addEventListener("error", (event) => console.warn("YAML language server stopped", event.message));
     client = startLanguageClient(monaco, {
       configuration: yamlServerConfiguration,

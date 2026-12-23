@@ -12,7 +12,15 @@ export function StudioTourReset({ userId }: Readonly<{ userId: string }>) {
   const [done, setDone] = useState(false);
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <Button type="button" onClick={() => { resetStudioTour(userId); setDone(true); }}>{h.tourReset}</Button>
+      <Button
+        type="button"
+        onClick={() => {
+          resetStudioTour(userId);
+          setDone(true);
+        }}
+      >
+        {h.tourReset}
+      </Button>
       <p className="m-0 text-sm text-muted-foreground" role="status">
         {done ? h.tourResetDone : h.tourResetHint}
       </p>

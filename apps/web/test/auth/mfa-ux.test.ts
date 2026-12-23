@@ -26,10 +26,26 @@ try {
 async function policyContract(): Promise<void> {
   let dispatched: { body: string; headers: Headers; url: string } | undefined;
   globalThis.fetch = async (input, init) => {
-    dispatched = { body: Buffer.from(init?.body as ArrayBuffer).toString("utf8"), headers: new Headers(init?.headers), url: String(input) };
-    return Response.json({ mode: "administrators", gracePeriodDays: 0, version: 2, affectedUsers: 1, immediatelyRestrictedUsers: 0, enrolledLocalAdministrators: 1 }, { headers: { etag: '"mfa-policy-v2"' } });
+    dispatched = {
+      body: Buffer.from(init?.body as ArrayBuffer).toString("utf8"),
+      headers: new Headers(init?.headers),
+      url: String(input)
+    };
+    return Response.json(
+      {
+        mode: "administrators",
+        gracePeriodDays: 0,
+        version: 2,
+        affectedUsers: 1,
+        immediatelyRestrictedUsers: 0,
+        enrolledLocalAdministrators: 1
+      },
+      { headers: { etag: '"mfa-policy-v2"' } }
+    );
   };
-  const response = await patchPolicy(request("/api/v1/admin/mfa-policy", { mode: "administrators", gracePeriodDays: 0 }, '"mfa-policy-v1"'));
+  const response = await patchPolicy(
+    request("/api/v1/admin/mfa-policy", { mode: "administrators", gracePeriodDays: 0 }, '"mfa-policy-v1"')
+  );
   assert.equal(response.status, 200);
   assert.equal(dispatched?.url, "http://core.internal:8080/api/v1/admin/mfa-policy");
   assert.equal(dispatched?.headers.get("if-match"), '"mfa-policy-v1"');
@@ -38,17 +54,25 @@ async function policyContract(): Promise<void> {
   assert.equal(dispatched?.body, JSON.stringify({ mode: "administrators", gracePeriodDays: 0 }));
 
   for (const etag of [undefined, 'W/"mfa-policy-v1"', '"mfa-policy-v0"', '"setting-v1"']) {
-    const rejected = await patchPolicy(request("/api/v1/admin/mfa-policy", { mode: "administrators", gracePeriodDays: 0 }, etag));
+    const rejected = await patchPolicy(
+      request("/api/v1/admin/mfa-policy", { mode: "administrators", gracePeriodDays: 0 }, etag)
+    );
     assert.equal(rejected.status, 428);
   }
 }
 
 async function rotatedSessionContract(): Promise<void> {
-  globalThis.fetch = async () => { throw new TypeError("response lost"); };
+  globalThis.fetch = async () => {
+    throw new TypeError("response lost");
+  };
   const unknown = await challenge(request("/api/v1/mfa/challenge", { code: "123456" }));
   assert.equal(unknown.status, 503);
   assert.equal((await unknown.json()).code, "COMMIT_OUTCOME_UNKNOWN");
-  globalThis.fetch = async () => new Response(null, { status: 204, headers: { "set-cookie": "nuriteo_dev_session=rotated; HttpOnly; SameSite=Strict; Path=/" } });
+  globalThis.fetch = async () =>
+    new Response(null, {
+      status: 204,
+      headers: { "set-cookie": "nuriteo_dev_session=rotated; HttpOnly; SameSite=Strict; Path=/" }
+    });
   const response = await challenge(request("/api/v1/mfa/challenge", { code: "123456" }));
   assert.equal(response.status, 204);
   assert.match(response.headers.get("set-cookie") ?? "", /rotated/u);
@@ -105,4 +129,6 @@ function request(pathname: string, body: unknown, etag?: string): Request {
   });
 }
 
-function read(relativePath: string): string { return localizeSource(fs.readFileSync(path.join(webRoot, relativePath), "utf8")); }
+function read(relativePath: string): string {
+  return localizeSource(fs.readFileSync(path.join(webRoot, relativePath), "utf8"));
+}

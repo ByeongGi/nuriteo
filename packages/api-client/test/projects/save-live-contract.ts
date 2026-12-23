@@ -108,11 +108,13 @@ const granted = await grantDirectProjectRole(
 );
 
 const sourceBytes = new TextEncoder().encode("saved through the CLIENT-004 Browser contract\n");
-const bundle = await writeValidatedProjectBundleV1(validateProjectBundleV1Projection({
-  projectId: project.data.id,
-  storageScopeId: project.data.storageScopeId,
-  files: [{ path: "src/message.txt", kind: "text", executable: false, bytes: sourceBytes }]
-}));
+const bundle = await writeValidatedProjectBundleV1(
+  validateProjectBundleV1Projection({
+    projectId: project.data.id,
+    storageScopeId: project.data.storageScopeId,
+    files: [{ path: "src/message.txt", kind: "text", executable: false, bytes: sourceBytes }]
+  })
+);
 const bundleDigest = createHash("sha256").update(bundle.bytes).digest("hex");
 const saveInput = {
   owner,
@@ -301,21 +303,27 @@ async function uploadLiveCapability(
     assert.deepEqual(result, { transport: "relay" });
     return undefined;
   } catch (error) {
-    const apiError = error instanceof ApiError || (
-      typeof error === "object" && error !== null &&
-      "status" in error && "code" in error && "requestId" in error
-    ) ? error as ApiError : undefined;
+    const apiError =
+      error instanceof ApiError ||
+      (typeof error === "object" && error !== null && "status" in error && "code" in error && "requestId" in error)
+        ? (error as ApiError)
+        : undefined;
     if (apiError !== undefined) {
-      console.error(JSON.stringify({
-        stage: identity.uploadMode === "single" ? "relay-single-upload" : "relay-part-upload",
-        endpoint: identity.uploadMode === "single" ? ".../save-sessions/{session}/upload" : ".../save-sessions/{session}/parts/{part}",
-        partNumber: part.partNumber,
-        physicalBytes: body.size,
-        status: apiError.status,
-        code: apiError.code,
-        detail: apiError.problem?.detail,
-        requestId: apiError.requestId
-      }));
+      console.error(
+        JSON.stringify({
+          stage: identity.uploadMode === "single" ? "relay-single-upload" : "relay-part-upload",
+          endpoint:
+            identity.uploadMode === "single"
+              ? ".../save-sessions/{session}/upload"
+              : ".../save-sessions/{session}/parts/{part}",
+          partNumber: part.partNumber,
+          physicalBytes: body.size,
+          status: apiError.status,
+          code: apiError.code,
+          detail: apiError.problem?.detail,
+          requestId: apiError.requestId
+        })
+      );
     }
     throw error;
   }
@@ -354,11 +362,13 @@ async function runMultipartJourney(): Promise<void> {
       bytes
     };
   });
-  const multipartBundle = await writeValidatedProjectBundleV1(validateProjectBundleV1Projection({
-    projectId: multipartProject.data.id,
-    storageScopeId: multipartProject.data.storageScopeId,
-    files
-  }));
+  const multipartBundle = await writeValidatedProjectBundleV1(
+    validateProjectBundleV1Projection({
+      projectId: multipartProject.data.id,
+      storageScopeId: multipartProject.data.storageScopeId,
+      files
+    })
+  );
   assert.ok(multipartBundle.bytes.byteLength > 64 * 1024 * 1024);
   const multipartDigest = createHash("sha256").update(multipartBundle.bytes).digest("hex");
   const parts: SavePart[] = [];
@@ -372,31 +382,39 @@ async function runMultipartJourney(): Promise<void> {
     });
     offset = end;
   }
-  const createdMultipart = await createSaveSession(member, {
-    owner,
-    projectId: multipartProject.data.id,
-    projectEtag: grantedMultipart.etag,
-    idempotencyKey: `client-007-${expectedTransport}-multipart-0001`,
-    physicalBytes: multipartBundle.bytes.byteLength,
-    logicalBytes: multipartBundle.manifest.logicalBytes,
-    fileCount: multipartBundle.manifest.fileCount,
-    sha256: multipartDigest,
-    parts
-  }, { csrfToken: memberBrowser.csrfToken() });
+  const createdMultipart = await createSaveSession(
+    member,
+    {
+      owner,
+      projectId: multipartProject.data.id,
+      projectEtag: grantedMultipart.etag,
+      idempotencyKey: `client-007-${expectedTransport}-multipart-0001`,
+      physicalBytes: multipartBundle.bytes.byteLength,
+      logicalBytes: multipartBundle.manifest.logicalBytes,
+      fileCount: multipartBundle.manifest.fileCount,
+      sha256: multipartDigest,
+      parts
+    },
+    { csrfToken: memberBrowser.csrfToken() }
+  );
   assert.equal(createdMultipart.data.uploadMode, "multipart");
   assert.equal(createdMultipart.data.upload, null);
-  const receiptCallsBefore = memberBrowser.requests.filter(
-    (request) => request.url.includes("/parts/receipts")
-  ).length;
+  const receiptCallsBefore = memberBrowser.requests.filter((request) => request.url.includes("/parts/receipts")).length;
   let receiptBatches = 0;
   for (let offset = 0; offset < parts.length; offset += SAVE_PART_BATCH_LIMIT) {
     const batch = parts.slice(offset, offset + SAVE_PART_BATCH_LIMIT);
-    const capabilities = (await issueSaveParts(member, {
-      owner,
-      projectId: multipartProject.data.id,
-      sessionId: createdMultipart.data.sessionId,
-      parts: batch
-    }, { csrfToken: memberBrowser.csrfToken() })).data;
+    const capabilities = (
+      await issueSaveParts(
+        member,
+        {
+          owner,
+          projectId: multipartProject.data.id,
+          sessionId: createdMultipart.data.sessionId,
+          parts: batch
+        },
+        { csrfToken: memberBrowser.csrfToken() }
+      )
+    ).data;
     assert.equal(capabilities.length, batch.length);
     const receipts: SaveUploadReceipt[] = [];
     for (let index = 0; index < batch.length; index += 1) {
@@ -406,18 +424,12 @@ async function runMultipartJourney(): Promise<void> {
       assert.equal(capability.transport, expectedTransport);
       const start = (part.partNumber - 1) * SAVE_MULTIPART_PART_BYTES;
       const bytes = multipartBundle.bytes.subarray(start, start + part.expectedBytes);
-      const receipt = await uploadLiveCapability(
-        capability,
-        part,
-        blobFrom(bytes),
-        memberBrowser,
-        {
-          owner,
-          projectId: multipartProject.data.id,
-          sessionId: createdMultipart.data.sessionId,
-          uploadMode: "multipart"
-        }
-      );
+      const receipt = await uploadLiveCapability(capability, part, blobFrom(bytes), memberBrowser, {
+        owner,
+        projectId: multipartProject.data.id,
+        sessionId: createdMultipart.data.sessionId,
+        uploadMode: "multipart"
+      });
       if (expectedTransport === "direct") {
         assert.ok(receipt);
         receipts.push(receipt);
@@ -426,30 +438,36 @@ async function runMultipartJourney(): Promise<void> {
       }
     }
     if (expectedTransport === "direct") {
-      const recorded = await recordSaveReceipts(member, {
-        owner,
-        projectId: multipartProject.data.id,
-        sessionId: createdMultipart.data.sessionId,
-        receipts
-      }, { csrfToken: memberBrowser.csrfToken() });
+      const recorded = await recordSaveReceipts(
+        member,
+        {
+          owner,
+          projectId: multipartProject.data.id,
+          sessionId: createdMultipart.data.sessionId,
+          receipts
+        },
+        { csrfToken: memberBrowser.csrfToken() }
+      );
       assert.equal(recorded.status, 204);
       receiptBatches += 1;
     }
   }
-  const receiptCallsAfter = memberBrowser.requests.filter(
-    (request) => request.url.includes("/parts/receipts")
-  ).length;
+  const receiptCallsAfter = memberBrowser.requests.filter((request) => request.url.includes("/parts/receipts")).length;
   if (expectedTransport === "direct") {
     assert.equal(receiptCallsAfter, receiptCallsBefore + receiptBatches);
   } else {
     assert.equal(receiptCallsAfter, receiptCallsBefore, "relay upload must not submit a client receipt");
   }
-  const completedMultipart = await completeSaveSession(member, {
-    owner,
-    projectId: multipartProject.data.id,
-    sessionId: createdMultipart.data.sessionId,
-    uploadMode: "multipart"
-  }, { csrfToken: memberBrowser.csrfToken() });
+  const completedMultipart = await completeSaveSession(
+    member,
+    {
+      owner,
+      projectId: multipartProject.data.id,
+      sessionId: createdMultipart.data.sessionId,
+      uploadMode: "multipart"
+    },
+    { csrfToken: memberBrowser.csrfToken() }
+  );
   const descriptor = await getProjectContentDescriptor(member, {
     owner,
     projectId: multipartProject.data.id
@@ -461,9 +479,15 @@ async function runMultipartJourney(): Promise<void> {
     fetch: memberBrowser.fetch,
     maxBytes: descriptor.data.physicalBytes,
     sink: {
-      async write(chunk) { received += chunk.byteLength; },
-      async complete() { return received; },
-      async abort() { received = 0; }
+      async write(chunk) {
+        received += chunk.byteLength;
+      },
+      async complete() {
+        return received;
+      },
+      async abort() {
+        received = 0;
+      }
     }
   });
   assert.equal(downloaded.receivedBytes, multipartBundle.bytes.byteLength);
@@ -524,9 +548,7 @@ function createFixtureBrowser(origin: string): {
   const requests: Array<{ readonly method: string; readonly url: string }> = [];
   return {
     fetch: async (input, init) => {
-      const requestUrl = typeof input === "string" && input.startsWith("/")
-        ? `${origin}${input}`
-        : input;
+      const requestUrl = typeof input === "string" && input.startsWith("/") ? `${origin}${input}` : input;
       requests.push({ method: init?.method ?? "GET", url: String(requestUrl) });
       const headers = new Headers(init?.headers);
       if (cookies.size > 0) {

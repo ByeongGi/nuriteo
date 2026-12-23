@@ -22,7 +22,9 @@ export type PackageConfig = {
 };
 
 /** A package scope lookup that found nothing still reports the last path it tried, as Node does. */
-export type PackageScope = { readonly exists: true; readonly config: PackageConfig } | { readonly exists: false; readonly pjsonPath: string };
+export type PackageScope =
+  | { readonly exists: true; readonly config: PackageConfig }
+  | { readonly exists: false; readonly pjsonPath: string };
 
 export type PackageJsonCache = Map<string, PackageConfig | null>;
 
@@ -43,7 +45,15 @@ export function parsePackageJson(pjsonPath: string, text: string): PackageConfig
     return "invalid";
   }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return { pjsonPath, name: undefined, main: undefined, type: "none", exports: undefined, imports: undefined, version: undefined };
+    return {
+      pjsonPath,
+      name: undefined,
+      main: undefined,
+      type: "none",
+      exports: undefined,
+      imports: undefined,
+      version: undefined
+    };
   }
   const type = field(parsed, "type");
   return {
@@ -63,7 +73,11 @@ export type ReadContext = { readonly specifier?: string; readonly base?: string 
  * `modulesBinding.readPackageJSON`: null when there is no file; a file that cannot be read or parsed
  * throws ERR_INVALID_PACKAGE_CONFIG. A read failure is not cached, as Node does not cache it.
  */
-export function* readPackageJson(cache: PackageJsonCache, pjsonPath: string, context: ReadContext = {}): Effect<PackageConfig | null> {
+export function* readPackageJson(
+  cache: PackageJsonCache,
+  pjsonPath: string,
+  context: ReadContext = {}
+): Effect<PackageConfig | null> {
   const cached = cache.get(pjsonPath);
   if (cached !== undefined) return cached;
   const text = yield* readText(pjsonPath);
@@ -74,7 +88,10 @@ export function* readPackageJson(cache: PackageJsonCache, pjsonPath: string, con
   if (typeof text !== "string") throw errors.unreadablePackageConfig(pjsonPath, text);
   const config = parsePackageJson(pjsonPath, text);
   if (config === "invalid") {
-    const importing = context.specifier !== undefined && context.base !== undefined ? ` while importing "${context.specifier}" from ${context.base}` : "";
+    const importing =
+      context.specifier !== undefined && context.base !== undefined
+        ? ` while importing "${context.specifier}" from ${context.base}`
+        : "";
     throw errors.invalidPackageConfig(`${pjsonPath}${importing}.`, undefined, undefined);
   }
   cache.set(pjsonPath, config);

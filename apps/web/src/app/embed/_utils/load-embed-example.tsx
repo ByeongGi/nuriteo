@@ -29,6 +29,13 @@ export async function renderEmbedExample(load: () => Promise<PublicPublishedExam
     if (error instanceof ApiError && error.status === 404) {
       return <EmbedMessage title={e.exampleNotFoundTitle} description={e.exampleNotFoundDescription} />;
     }
-    return <EmbedMessage title={e.exampleFailedTitle} description={e.exampleFailedDescription} actionHref={openHref} actionLabel={t.embed.frame.openInNuriteo} />;
+    return (
+      <EmbedMessage
+        title={e.exampleFailedTitle}
+        description={e.exampleFailedDescription}
+        actionHref={openHref}
+        actionLabel={t.embed.frame.openInNuriteo}
+      />
+    );
   }
 }

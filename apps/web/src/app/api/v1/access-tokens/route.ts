@@ -4,7 +4,10 @@ export const dynamic = "force-dynamic";
 
 export function GET(request: Request) {
   return forwardCollaborationMutation(request, {
-    method: "GET", path: "/api/v1/access-tokens", requireCsrf: false, withBody: false
+    method: "GET",
+    path: "/api/v1/access-tokens",
+    requireCsrf: false,
+    withBody: false
   });
 }
 

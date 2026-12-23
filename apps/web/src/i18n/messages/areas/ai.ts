@@ -7,7 +7,8 @@ export const ai = defineMessages(
       title: "AI 어시스턴트",
       clear: "대화 지우기",
       unavailable: "AI 어시스턴트를 사용할 수 없습니다. 인스턴스 관리자가 시스템 관리의 AI 어시스턴트에서 켜야 합니다.",
-      empty: "열린 파일과 선택 영역을 참고해 코드를 설명하거나 고칩니다. 파일을 바꾸자는 제안은 변경 내용을 확인한 뒤 적용할 때만 로컬 초안에 반영됩니다.",
+      empty:
+        "열린 파일과 선택 영역을 참고해 코드를 설명하거나 고칩니다. 파일을 바꾸자는 제안은 변경 내용을 확인한 뒤 적용할 때만 로컬 초안에 반영됩니다.",
       preparingDiff: "변경 내용을 준비하는 중…",
       preparingAnswer: "답변을 준비하는 중…",
       proposals: "제안한 파일 변경",
@@ -83,11 +84,13 @@ export const ai = defineMessages(
       unavailableTitle: "AI 설정을 일시적으로 불러올 수 없습니다",
       unavailableDescription: "저장된 설정과 API 키는 바뀌지 않았습니다.",
       title: "AI 어시스턴트",
-      description: "Studio에서 코드를 설명하고 고치는 AI 어시스턴트를 설정합니다. 켜기 전에는 사용자에게 보이지 않습니다.",
+      description:
+        "Studio에서 코드를 설명하고 고치는 AI 어시스턴트를 설정합니다. 켜기 전에는 사용자에게 보이지 않습니다.",
       missingKey: "API 키가 없어 AI 어시스턴트를 쓸 수 없습니다. 아래에서 API 키를 저장하세요.",
       usagePanel: "사용 설정",
       enabled: "AI 어시스턴트 사용",
-      enabledDescription: "켜면 프로젝트를 편집할 수 있는 사용자가 Studio에서 AI 패널을 쓸 수 있습니다. 보낸 코드와 대화는 선택한 제공자에게 전달됩니다.",
+      enabledDescription:
+        "켜면 프로젝트를 편집할 수 있는 사용자가 Studio에서 AI 패널을 쓸 수 있습니다. 보낸 코드와 대화는 선택한 제공자에게 전달됩니다.",
       provider: "제공자",
       providerOpenAi: "OpenAI 호환",
       baseUrlAnthropic: "비워 두면 Anthropic 기본 주소를 씁니다. 프록시를 거칠 때만 입력하세요.",
@@ -101,11 +104,13 @@ export const ai = defineMessages(
       tokensPerDay: "사용자별 일일 토큰",
       tokensPerDayDescription: "한 사용자가 하루(UTC 기준) 동안 쓸 수 있는 입력과 출력 토큰의 합입니다.",
       inlineCompletion: "인라인 완성 사용",
-      inlineCompletionDescription: "편집기에서 입력하는 동안 이어질 코드를 제안합니다. 요청이 많아지므로 한도를 함께 확인하세요. 사용자는 Studio에서 개별로 끌 수 있습니다.",
+      inlineCompletionDescription:
+        "편집기에서 입력하는 동안 이어질 코드를 제안합니다. 요청이 많아지므로 한도를 함께 확인하세요. 사용자는 Studio에서 개별로 끌 수 있습니다.",
       saving: "저장 중…",
       saveSettings: "설정 저장",
       keyPanel: "API 키",
-      keyPanelDescription: "키는 암호화해 저장하며 저장한 뒤에는 다시 볼 수 없습니다. 키를 바꾸거나 지우려면 최근에 다시 로그인해야 합니다.",
+      keyPanelDescription:
+        "키는 암호화해 저장하며 저장한 뒤에는 다시 볼 수 없습니다. 키를 바꾸거나 지우려면 최근에 다시 로그인해야 합니다.",
       keyStatus: "상태",
       keySaved: "저장됨",
       keyNone: "없음",
@@ -153,8 +158,10 @@ export const ai = defineMessages(
     panel: {
       title: "AI assistant",
       clear: "Clear conversation",
-      unavailable: "The AI assistant isn't available. An instance administrator must turn it on under AI assistant in system administration.",
-      empty: "Explains or changes code using the open file and selection. Proposed file changes reach the local draft only when you review and apply them.",
+      unavailable:
+        "The AI assistant isn't available. An instance administrator must turn it on under AI assistant in system administration.",
+      empty:
+        "Explains or changes code using the open file and selection. Proposed file changes reach the local draft only when you review and apply them.",
       preparingDiff: "Preparing the changes…",
       preparingAnswer: "Preparing an answer…",
       proposals: "Proposed file changes",
@@ -211,8 +218,10 @@ export const ai = defineMessages(
       missingDelete: "There's no file to delete.",
       missingPatch: "There's no file to change.",
       blockLabel: " (block {index})",
-      searchNotFound: "Couldn't find the code to replace in the file{block}. The file may have changed in the meantime.",
-      searchAmbiguous: "The code to replace appears in several places in the file, so its position is ambiguous{block}.",
+      searchNotFound:
+        "Couldn't find the code to replace in the file{block}. The file may have changed in the meantime.",
+      searchAmbiguous:
+        "The code to replace appears in several places in the file, so its position is ambiguous{block}.",
       opCreate: "New file",
       opDelete: "Delete",
       opPatch: "Partial edit",
@@ -230,11 +239,13 @@ export const ai = defineMessages(
       unavailableTitle: "AI settings are temporarily unavailable",
       unavailableDescription: "The saved settings and API key are unchanged.",
       title: "AI assistant",
-      description: "Set up the AI assistant that explains and changes code in Studio. Users don't see it until it's turned on.",
+      description:
+        "Set up the AI assistant that explains and changes code in Studio. Users don't see it until it's turned on.",
       missingKey: "The AI assistant can't be used without an API key. Save an API key below.",
       usagePanel: "Usage",
       enabled: "Use the AI assistant",
-      enabledDescription: "When on, users who can edit a project can use the AI panel in Studio. Code and conversations they send go to the selected provider.",
+      enabledDescription:
+        "When on, users who can edit a project can use the AI panel in Studio. Code and conversations they send go to the selected provider.",
       provider: "Provider",
       providerOpenAi: "OpenAI-compatible",
       baseUrlAnthropic: "Leave empty to use Anthropic's default address. Enter one only when going through a proxy.",
@@ -248,11 +259,13 @@ export const ai = defineMessages(
       tokensPerDay: "Tokens per user per day",
       tokensPerDayDescription: "The total input and output tokens one user can use in a day (UTC).",
       inlineCompletion: "Use inline completion",
-      inlineCompletionDescription: "Suggests the next code while typing in the editor. This adds requests, so check the limits too. Users can turn it off for themselves in Studio.",
+      inlineCompletionDescription:
+        "Suggests the next code while typing in the editor. This adds requests, so check the limits too. Users can turn it off for themselves in Studio.",
       saving: "Saving…",
       saveSettings: "Save settings",
       keyPanel: "API key",
-      keyPanelDescription: "The key is stored encrypted and can't be viewed after saving. Changing or deleting it requires a recent sign-in.",
+      keyPanelDescription:
+        "The key is stored encrypted and can't be viewed after saving. Changing or deleting it requires a recent sign-in.",
       keyStatus: "Status",
       keySaved: "Saved",
       keyNone: "None",

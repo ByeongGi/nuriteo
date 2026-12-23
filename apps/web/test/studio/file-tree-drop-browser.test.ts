@@ -20,27 +20,35 @@ interface DropRecord {
 }
 
 declare global {
-  interface Window { __fileTreeDrop: { drops: DropRecord[]; moves: string[]; uploadTargets: string[] } }
+  interface Window {
+    __fileTreeDrop: { drops: DropRecord[]; moves: string[]; uploadTargets: string[] };
+  }
 }
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-file-tree-drop-"));
 await build({
   bundle: true,
-    plugins: [monacoFilePaths],
+  plugins: [monacoFilePaths],
   entryPoints: [path.join(webRoot, "test/fixtures/file-tree-drop.tsx")],
   format: "esm",
   jsx: "automatic",
   outfile: path.join(fixtureRoot, "fixture.js"),
   platform: "browser",
   target: "es2022",
-  define: { "process.env.NODE_ENV": "\"production\"" }
+  define: { "process.env.NODE_ENV": '"production"' }
 });
-fs.writeFileSync(path.join(fixtureRoot, "index.html"), '<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="/fixture.js"></script>\n');
+fs.writeFileSync(
+  path.join(fixtureRoot, "index.html"),
+  '<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="/fixture.js"></script>\n'
+);
 
 const server = http.createServer((request, response) => {
   const file = new URL(request.url ?? "/", "http://localhost").pathname === "/" ? "index.html" : "fixture.js";
-  response.setHeader("Content-Type", file.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8");
+  response.setHeader(
+    "Content-Type",
+    file.endsWith(".js") ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8"
+  );
   response.end(fs.readFileSync(path.join(fixtureRoot, file)));
 });
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -48,10 +56,16 @@ const address = server.address();
 assert(address && typeof address !== "string");
 
 /** A DataTransfer that carries files, as a drop from the operating system does. */
-function osFiles(page: Page, files: readonly { readonly name: string; readonly content: string | readonly number[] }[]): Promise<JSHandle<DataTransfer>> {
+function osFiles(
+  page: Page,
+  files: readonly { readonly name: string; readonly content: string | readonly number[] }[]
+): Promise<JSHandle<DataTransfer>> {
   return page.evaluateHandle((input) => {
     const transfer = new DataTransfer();
-    for (const file of input) transfer.items.add(new File([typeof file.content === "string" ? file.content : new Uint8Array(file.content)], file.name));
+    for (const file of input)
+      transfer.items.add(
+        new File([typeof file.content === "string" ? file.content : new Uint8Array(file.content)], file.name)
+      );
     return transfer;
   }, files);
 }
@@ -72,10 +86,14 @@ try {
   await page.getByRole("button", { name: "src", exact: true }).waitFor();
 
   // Files dropped on a folder land in that folder; text and binary are told apart, and conflicts are found.
-  await drop(page, "lib", await osFiles(page, [
-    { name: "util.ts", content: "export const updated = true;\n" },
-    { name: "logo.png", content: [0x89, 0x50, 0x4e, 0x47, 0xff, 0x00] }
-  ]));
+  await drop(
+    page,
+    "lib",
+    await osFiles(page, [
+      { name: "util.ts", content: "export const updated = true;\n" },
+      { name: "logo.png", content: [0x89, 0x50, 0x4e, 0x47, 0xff, 0x00] }
+    ])
+  );
   await page.waitForFunction(() => window.__fileTreeDrop.drops.length === 1);
   assert.deepEqual(await page.evaluate(() => window.__fileTreeDrop.drops[0]), {
     target: "src/lib",
@@ -97,19 +115,35 @@ try {
   assert.equal(await page.evaluate(() => window.__fileTreeDrop.drops[2]?.target), "");
 
   // Limits come back as Korean messages.
-  await drop(page, "src", await osFiles(page, [{ name: "huge.bin", content: "x".repeat(PROJECT_CONTENT_LIMITS.maxFileBytes + 1) }]));
+  await drop(
+    page,
+    "src",
+    await osFiles(page, [{ name: "huge.bin", content: "x".repeat(PROJECT_CONTENT_LIMITS.maxFileBytes + 1) }])
+  );
   await page.waitForFunction(() => window.__fileTreeDrop.drops.length === 4);
-  assert.match(String(await page.evaluate(() => window.__fileTreeDrop.drops[3]?.error)), /파일이 너무 큽니다: src\/huge\.bin/u);
+  assert.match(
+    String(await page.evaluate(() => window.__fileTreeDrop.drops[3]?.error)),
+    /파일이 너무 큽니다: src\/huge\.bin/u
+  );
 
   // Dragging inside the tree still moves, and is not mistaken for an upload.
-  await page.getByRole("button", { name: "main.ts", exact: true }).dragTo(page.getByRole("button", { name: "lib", exact: true }));
+  await page
+    .getByRole("button", { name: "main.ts", exact: true })
+    .dragTo(page.getByRole("button", { name: "lib", exact: true }));
   assert.deepEqual(await page.evaluate(() => window.__fileTreeDrop.moves), ["src/main.ts->src/lib"]);
   assert.equal(await page.evaluate(() => window.__fileTreeDrop.drops.length), 4);
 
   // A file row takes a dragged file for its own folder, not for the Project root.
-  await page.getByRole("button", { name: "package.json", exact: true }).dragTo(page.getByRole("button", { name: "util.ts", exact: true }));
-  await page.getByRole("button", { name: "util.ts", exact: true }).dragTo(page.getByRole("button", { name: "main.ts", exact: true }));
-  assert.deepEqual(await page.evaluate(() => window.__fileTreeDrop.moves.slice(1)), ["package.json->src/lib", "src/lib/util.ts->src"]);
+  await page
+    .getByRole("button", { name: "package.json", exact: true })
+    .dragTo(page.getByRole("button", { name: "util.ts", exact: true }));
+  await page
+    .getByRole("button", { name: "util.ts", exact: true })
+    .dragTo(page.getByRole("button", { name: "main.ts", exact: true }));
+  assert.deepEqual(await page.evaluate(() => window.__fileTreeDrop.moves.slice(1)), [
+    "package.json->src/lib",
+    "src/lib/util.ts->src"
+  ]);
 
   // The folder menu offers an upload into that folder.
   await page.getByRole("button", { name: "lib", exact: true }).click({ button: "right" });

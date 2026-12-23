@@ -18,6 +18,13 @@ export default async function GitProvidersPage() {
     return <GitProviderList providers={providers.data} />;
   } catch (error) {
     const copy = (await getMessages()).admin.pages.integrationsGit;
-    return <EntryUnavailable title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/integrations/git" />;
+    return (
+      <EntryUnavailable
+        title={copy.unavailableTitle}
+        description={copy.unavailableDescription}
+        reference={safeRequestReference(error)}
+        retryHref="/admin/integrations/git"
+      />
+    );
   }
 }

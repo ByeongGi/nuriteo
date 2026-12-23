@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { createWasmAdapterPolicy, createWasmAdapterRegistry, rejectNativeAddon, verifyWasmAdapterManifest } from "../../../node-runtime/src/index.ts";
+import {
+  createWasmAdapterPolicy,
+  createWasmAdapterRegistry,
+  rejectNativeAddon,
+  verifyWasmAdapterManifest
+} from "../../../node-runtime/src/index.ts";
 
 const root = new URL("../../../..", import.meta.url).pathname;
 const manifest = JSON.parse(fs.readFileSync(path.join(root, "compat/manifests/wasm-adapters.json"), "utf8"));
@@ -37,7 +42,10 @@ const asyncImports = createWasmAdapterRegistry(manifest, {
 });
 assert.equal((await asyncImports.instantiate("system-wasm")).instance.exports.nuriteo_abi_version(), 1);
 assert.equal(importProviderCalled, true);
-assert.equal((await asyncImports.workerAsset("system-wasm", "thread-worker.js")).href, "https://example.test/vendor/thread-worker.js");
+assert.equal(
+  (await asyncImports.workerAsset("system-wasm", "thread-worker.js")).href,
+  "https://example.test/vendor/thread-worker.js"
+);
 await assert.rejects(
   createWasmAdapterRegistry(manifest).workerAsset("system-wasm", "worker.js"),
   (error) => error.code === "ENOWORKERASSETRESOLVER"
@@ -51,7 +59,10 @@ await assert.rejects(
 );
 
 await assert.rejects(
-  createWasmAdapterRegistry({ ...manifest, adapters: [{ ...manifest.adapters[0], exports: { missing: "function" } }] }, { root }).instantiate("system-wasm"),
+  createWasmAdapterRegistry(
+    { ...manifest, adapters: [{ ...manifest.adapters[0], exports: { missing: "function" } }] },
+    { root }
+  ).instantiate("system-wasm"),
   (error) => error.code === "EBADWASMEXPORT"
 );
 
@@ -64,7 +75,10 @@ const policy = createWasmAdapterPolicy(manifest);
 assert.equal(policy.resolvePackage("@rolldown/binding-darwin-arm64").wasmPackage, "@rolldown/binding-wasm32-wasi");
 assert.equal(policy.resolvePackage("@rolldown/binding-darwin-arm64").fallbackPolicy, "prefer-wasm");
 assert.equal(policy.resolvePackage("@esbuild/darwin-arm64").wasmPackage, "esbuild-wasm");
-assert.equal(policy.resolvePackage("@esbuild/darwin-arm64").status, "candidate-until-esbuild-wasm-artifact-is-integrity-pinned");
+assert.equal(
+  policy.resolvePackage("@esbuild/darwin-arm64").status,
+  "candidate-until-esbuild-wasm-artifact-is-integrity-pinned"
+);
 assert.equal(policy.resolvePackage("postcss").action, "allow-js");
 assert.throws(
   () => policy.resolvePackage("lightningcss-darwin-arm64"),

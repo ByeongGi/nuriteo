@@ -22,13 +22,18 @@ type ParserObject = Record<number, unknown> & {
   execute(data: Uint8Array): number | Error | undefined;
   close(): void;
 };
-type ParserClass = (new () => ParserObject) & Readonly<Record<"REQUEST" | "kOnHeaders" | "kOnHeadersComplete" | "kOnBody" | "kOnMessageComplete", number>>;
+type ParserClass = (new () => ParserObject) &
+  Readonly<Record<"REQUEST" | "kOnHeaders" | "kOnHeadersComplete" | "kOnBody" | "kOnMessageComplete", number>>;
 
 const MAX_HEADER_SIZE = 65_536;
 
 /** Makes request parsers over one instance of node-native.wasm. */
 export function requestParsers(module: WebAssembly.Module): (events: RequestEvents) => RequestParser {
-  const classes = httpParserClasses(new Native(module), { newBuffer: (length) => new Uint8Array(length), maxHeaderSize: () => MAX_HEADER_SIZE, nowNs: () => performance.now() * 1e6 });
+  const classes = httpParserClasses(new Native(module), {
+    newBuffer: (length) => new Uint8Array(length),
+    maxHeaderSize: () => MAX_HEADER_SIZE,
+    nowNs: () => performance.now() * 1e6
+  });
   const Parser = classes.HTTPParser as unknown as ParserClass;
   return (events) => new RequestParser(Parser, classes.methods, events);
 }
@@ -46,7 +51,17 @@ export class RequestParser {
       flushed.push(...headers);
       flushedUrl += url;
     };
-    parser[Parser.kOnHeadersComplete] = (_major: number, _minor: number, headers: string[] | undefined, method: number, url: string | undefined, _status: unknown, _message: unknown, upgrade: boolean, keepAlive: boolean) => {
+    parser[Parser.kOnHeadersComplete] = (
+      _major: number,
+      _minor: number,
+      headers: string[] | undefined,
+      method: number,
+      url: string | undefined,
+      _status: unknown,
+      _message: unknown,
+      upgrade: boolean,
+      keepAlive: boolean
+    ) => {
       const raw = headers ?? flushed;
       const pairs: [string, string][] = [];
       for (let at = 0; at + 1 < raw.length; at += 2) pairs.push([raw[at] ?? "", raw[at + 1] ?? ""]);

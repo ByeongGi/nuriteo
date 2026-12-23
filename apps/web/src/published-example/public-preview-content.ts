@@ -87,13 +87,16 @@ export async function loadPublicPreviewContent(
   options: ContentRequestOptions = {}
 ): Promise<PublicPreviewContent> {
   validateIdentity(identity);
-  return loadBundleContent({
-    credentials: "omit",
-    etagPattern: CONTENT_ETAG,
-    expectedVersion: identity.versionNumber,
-    limits: PUBLIC_PREVIEW_LIMITS,
-    path: contentPath(identity)
-  }, options);
+  return loadBundleContent(
+    {
+      credentials: "omit",
+      etagPattern: CONTENT_ETAG,
+      expectedVersion: identity.versionNumber,
+      limits: PUBLIC_PREVIEW_LIMITS,
+      path: contentPath(identity)
+    },
+    options
+  );
 }
 
 /**
@@ -106,12 +109,15 @@ export async function loadSharedProjectContent(
   options: ContentRequestOptions = {}
 ): Promise<PublicPreviewContent> {
   if (!SHARE_TOKEN.test(token)) integrityFailure();
-  return loadBundleContent({
-    credentials: "same-origin",
-    etagPattern: SHARED_CONTENT_ETAG,
-    limits: SHARED_PROJECT_LIMITS,
-    path: `/api/v1/project-share-links/${token}/content`
-  }, options);
+  return loadBundleContent(
+    {
+      credentials: "same-origin",
+      etagPattern: SHARED_CONTENT_ETAG,
+      limits: SHARED_PROJECT_LIMITS,
+      path: `/api/v1/project-share-links/${token}/content`
+    },
+    options
+  );
 }
 
 async function loadBundleContent(
@@ -137,9 +143,7 @@ async function loadBundleContent(
   if (!response.ok) {
     cancel(response.body);
     throw failure(
-      response.status === 404
-        ? "PUBLIC_PREVIEW_CONTENT_UNAVAILABLE"
-        : "PUBLIC_PREVIEW_DOWNLOAD_FAILED",
+      response.status === 404 ? "PUBLIC_PREVIEW_CONTENT_UNAVAILABLE" : "PUBLIC_PREVIEW_DOWNLOAD_FAILED",
       response.status === 404
         ? "This published version is no longer available."
         : "Published Preview content could not be downloaded."
@@ -150,16 +154,16 @@ async function loadBundleContent(
   const etag = response.headers.get("etag");
   const etagMatch = etag?.match(source.etagPattern) ?? null;
   if (
-    physicalBytes === undefined
-    || physicalBytes < 1
-    || physicalBytes > limits.physicalBytes
-    || etagMatch === null
-    || (source.expectedVersion !== undefined && etagMatch[1] !== String(source.expectedVersion))
-    || mediaType(response.headers.get("content-type")) !== "application/vnd.nuriteo.published-project-bundle"
-    || response.headers.get("x-content-type-options")?.toLowerCase() !== "nosniff"
-    || response.headers.get("cross-origin-resource-policy")?.toLowerCase() !== "same-origin"
-    || !hasNoStore(response.headers.get("cache-control"))
-    || response.body === null
+    physicalBytes === undefined ||
+    physicalBytes < 1 ||
+    physicalBytes > limits.physicalBytes ||
+    etagMatch === null ||
+    (source.expectedVersion !== undefined && etagMatch[1] !== String(source.expectedVersion)) ||
+    mediaType(response.headers.get("content-type")) !== "application/vnd.nuriteo.published-project-bundle" ||
+    response.headers.get("x-content-type-options")?.toLowerCase() !== "nosniff" ||
+    response.headers.get("cross-origin-resource-policy")?.toLowerCase() !== "same-origin" ||
+    !hasNoStore(response.headers.get("cache-control")) ||
+    response.body === null
   ) {
     cancel(response.body);
     throw failure(
@@ -174,12 +178,7 @@ async function loadBundleContent(
 
   const digest = new IncrementalSha256();
   try {
-    const bytes = await readBounded(
-      response.body,
-      physicalBytes,
-      options.signal,
-      (chunk) => digest.update(chunk)
-    );
+    const bytes = await readBounded(response.body, physicalBytes, options.signal, (chunk) => digest.update(chunk));
     const checksum = hexToBase64Url(digest.finishHex());
     if (bytes.byteLength !== physicalBytes || checksum !== etagMatch[2]) integrityFailure();
     return Object.freeze({ etag: etag as string, files: parsePublicBundle(bytes, limits) });
@@ -200,12 +199,13 @@ function parsePublicBundle(bytes: Uint8Array, limits: BundleContentLimits): read
   const reader = new TarReader(bytes);
   const manifestEntry = reader.readEntry();
   if (
-    manifestEntry === null
-    || manifestEntry.name !== "manifest.json"
-    || manifestEntry.type !== "0"
-    || manifestEntry.mode !== 0o644
-    || manifestEntry.bytes.byteLength > MAX_MANIFEST_BYTES
-  ) integrityFailure();
+    manifestEntry === null ||
+    manifestEntry.name !== "manifest.json" ||
+    manifestEntry.type !== "0" ||
+    manifestEntry.mode !== 0o644 ||
+    manifestEntry.bytes.byteLength > MAX_MANIFEST_BYTES
+  )
+    integrityFailure();
   const manifest = parseManifest(manifestEntry.bytes, limits);
   const files: RuntimeBundleFile[] = [];
   for (const [index, manifestFile] of manifest.files.entries()) {
@@ -213,17 +213,18 @@ function parsePublicBundle(bytes: Uint8Array, limits: BundleContentLimits): read
     const pax = reader.readEntry();
     const entry = reader.readEntry();
     if (
-      pax === null
-      || pax.name !== `PaxHeaders/${sequence}`
-      || pax.type !== "x"
-      || pax.mode !== 0o644
-      || decodePaxPath(pax.bytes) !== `files/${manifestFile.path}`
-      || entry === null
-      || entry.name !== `files/${sequence}`
-      || entry.type !== "0"
-      || entry.mode !== Number.parseInt(manifestFile.mode, 8)
-      || entry.bytes.byteLength !== manifestFile.sizeBytes
-    ) integrityFailure();
+      pax === null ||
+      pax.name !== `PaxHeaders/${sequence}` ||
+      pax.type !== "x" ||
+      pax.mode !== 0o644 ||
+      decodePaxPath(pax.bytes) !== `files/${manifestFile.path}` ||
+      entry === null ||
+      entry.name !== `files/${sequence}` ||
+      entry.type !== "0" ||
+      entry.mode !== Number.parseInt(manifestFile.mode, 8) ||
+      entry.bytes.byteLength !== manifestFile.sizeBytes
+    )
+      integrityFailure();
     const digest = new IncrementalSha256();
     try {
       digest.update(entry.bytes);
@@ -238,11 +239,13 @@ function parsePublicBundle(bytes: Uint8Array, limits: BundleContentLimits): read
         integrityFailure();
       }
     }
-    files.push(Object.freeze({
-      bytes: Uint8Array.from(entry.bytes),
-      kind: manifestFile.kind,
-      path: manifestFile.path
-    }));
+    files.push(
+      Object.freeze({
+        bytes: Uint8Array.from(entry.bytes),
+        kind: manifestFile.kind,
+        path: manifestFile.path
+      })
+    );
   }
   reader.finish();
   return Object.freeze(files);
@@ -260,15 +263,16 @@ function parseManifest(bytes: Uint8Array, limits: BundleContentLimits): { readon
   }
   const record = exactRecord(value, ["fileCount", "files", "format", "logicalBytes", "schemaVersion"]);
   if (
-    record.format !== "nuriteo-published-bundle-v1"
-    || record.schemaVersion !== 1
-    || !isNonNegativeSafeInteger(record.fileCount)
-    || record.fileCount > limits.files
-    || !isNonNegativeSafeInteger(record.logicalBytes)
-    || record.logicalBytes > limits.logicalBytes
-    || !Array.isArray(record.files)
-    || record.files.length !== record.fileCount
-  ) limitOrIntegrityFailure(record, limits);
+    record.format !== "nuriteo-published-bundle-v1" ||
+    record.schemaVersion !== 1 ||
+    !isNonNegativeSafeInteger(record.fileCount) ||
+    record.fileCount > limits.files ||
+    !isNonNegativeSafeInteger(record.logicalBytes) ||
+    record.logicalBytes > limits.logicalBytes ||
+    !Array.isArray(record.files) ||
+    record.files.length !== record.fileCount
+  )
+    limitOrIntegrityFailure(record, limits);
 
   const files: ManifestFile[] = [];
   let logicalBytes = 0;
@@ -276,15 +280,15 @@ function parseManifest(bytes: Uint8Array, limits: BundleContentLimits): { readon
   for (const input of record.files) {
     const file = exactRecord(input, ["kind", "mode", "path", "sha256", "sizeBytes"]);
     if (
-      typeof file.path !== "string"
-      || !isSafePath(file.path)
-      || (file.kind !== "text" && file.kind !== "binary")
-      || (file.mode !== "0644" && file.mode !== "0755")
-      || !isNonNegativeSafeInteger(file.sizeBytes)
-      || file.sizeBytes > limits.fileBytes
-      || typeof file.sha256 !== "string"
-      || !/^[0-9a-f]{64}$/u.test(file.sha256)
-      || (previousPath !== undefined && compareUtf8(previousPath, file.path) >= 0)
+      typeof file.path !== "string" ||
+      !isSafePath(file.path) ||
+      (file.kind !== "text" && file.kind !== "binary") ||
+      (file.mode !== "0644" && file.mode !== "0755") ||
+      !isNonNegativeSafeInteger(file.sizeBytes) ||
+      file.sizeBytes > limits.fileBytes ||
+      typeof file.sha256 !== "string" ||
+      !/^[0-9a-f]{64}$/u.test(file.sha256) ||
+      (previousPath !== undefined && compareUtf8(previousPath, file.path) >= 0)
     ) {
       if (typeof file.sizeBytes === "number" && file.sizeBytes > limits.fileBytes) {
         throw limitFailure();
@@ -302,9 +306,10 @@ function parseManifest(bytes: Uint8Array, limits: BundleContentLimits): { readon
 
 function limitOrIntegrityFailure(record: Record<string, unknown>, limits: BundleContentLimits): never {
   if (
-    (typeof record.fileCount === "number" && record.fileCount > limits.files)
-    || (typeof record.logicalBytes === "number" && record.logicalBytes > limits.logicalBytes)
-  ) throw limitFailure();
+    (typeof record.fileCount === "number" && record.fileCount > limits.files) ||
+    (typeof record.logicalBytes === "number" && record.logicalBytes > limits.logicalBytes)
+  )
+    throw limitFailure();
   integrityFailure();
 }
 
@@ -348,9 +353,10 @@ class TarReader {
 
   finish(): void {
     if (
-      this.#bytes.byteLength - this.#offset !== TAR_BLOCK_BYTES * 2
-      || !this.#bytes.subarray(this.#offset).every((byte) => byte === 0)
-    ) integrityFailure();
+      this.#bytes.byteLength - this.#offset !== TAR_BLOCK_BYTES * 2 ||
+      !this.#bytes.subarray(this.#offset).every((byte) => byte === 0)
+    )
+      integrityFailure();
   }
 }
 
@@ -363,7 +369,9 @@ async function readBounded(
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
-  const abort = () => { void reader.cancel(); };
+  const abort = () => {
+    void reader.cancel();
+  };
   signal?.addEventListener("abort", abort, { once: true });
   try {
     while (true) {
@@ -395,11 +403,8 @@ async function readBounded(
 }
 
 function validateIdentity(identity: PublicPreviewContentIdentity): void {
-  if (
-    !PUBLIC_ID.test(identity.publicId)
-    || !Number.isSafeInteger(identity.versionNumber)
-    || identity.versionNumber < 1
-  ) integrityFailure();
+  if (!PUBLIC_ID.test(identity.publicId) || !Number.isSafeInteger(identity.versionNumber) || identity.versionNumber < 1)
+    integrityFailure();
 }
 
 function contentPath(identity: PublicPreviewContentIdentity): string {
@@ -408,19 +413,21 @@ function contentPath(identity: PublicPreviewContentIdentity): string {
 
 function isSafePath(path: string): boolean {
   if (
-    path.length === 0
-    || path !== path.normalize("NFC")
-    || path.startsWith("/")
-    || path.includes("\\")
-    || /[\u0000-\u001f\u007f]/u.test(path)
-    || encoder.encode(path).byteLength > 512
-  ) return false;
+    path.length === 0 ||
+    path !== path.normalize("NFC") ||
+    path.startsWith("/") ||
+    path.includes("\\") ||
+    /[\u0000-\u001f\u007f]/u.test(path) ||
+    encoder.encode(path).byteLength > 512
+  )
+    return false;
   const segments = path.split("/");
-  return segments.length <= 32 && segments.every((segment) =>
-    segment.length > 0
-    && segment !== "."
-    && segment !== ".."
-    && encoder.encode(segment).byteLength <= 255
+  return (
+    segments.length <= 32 &&
+    segments.every(
+      (segment) =>
+        segment.length > 0 && segment !== "." && segment !== ".." && encoder.encode(segment).byteLength <= 255
+    )
   );
 }
 
@@ -445,17 +452,11 @@ function assertNotAborted(signal: AbortSignal | undefined): void {
 }
 
 function integrityFailure(): never {
-  throw failure(
-    "PUBLIC_PREVIEW_INTEGRITY_FAILED",
-    "Published Preview content did not pass integrity checks."
-  );
+  throw failure("PUBLIC_PREVIEW_INTEGRITY_FAILED", "Published Preview content did not pass integrity checks.");
 }
 
 function limitFailure(): PublicPreviewContentError {
-  return failure(
-    "PUBLIC_PREVIEW_LIMIT_EXCEEDED",
-    "This example is too large to run safely in the browser."
-  );
+  return failure("PUBLIC_PREVIEW_LIMIT_EXCEEDED", "This example is too large to run safely in the browser.");
 }
 
 function failure(code: PublicPreviewContentErrorCode, message: string): PublicPreviewContentError {
@@ -478,8 +479,13 @@ function mediaType(value: string | null): string | undefined {
 }
 
 function hasNoStore(value: string | null): boolean {
-  return value !== null
-    && value.toLowerCase().split(",").some((directive) => directive.trim() === "no-store");
+  return (
+    value !== null &&
+    value
+      .toLowerCase()
+      .split(",")
+      .some((directive) => directive.trim() === "no-store")
+  );
 }
 
 function isNonNegativeSafeInteger(value: unknown): value is number {
@@ -540,8 +546,7 @@ function writeCanonicalOctal(target: Uint8Array, offset: number, length: number,
 }
 
 function equalBytes(left: Uint8Array, right: Uint8Array): boolean {
-  return left.byteLength === right.byteLength
-    && left.every((byte, index) => byte === right[index]);
+  return left.byteLength === right.byteLength && left.every((byte, index) => byte === right[index]);
 }
 
 function decodePaxPath(bytes: Uint8Array): string {

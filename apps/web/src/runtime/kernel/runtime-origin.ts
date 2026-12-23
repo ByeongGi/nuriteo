@@ -14,22 +14,40 @@ const DNS_NAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0
 const SIGNING_KEY = /^[A-Za-z0-9_-]{43}$/u;
 const encoder = new TextEncoder();
 
-export type RuntimeOriginProblem = "same-site" | "preview-same-site" | "overlaps-preview" | "single-label" | "wildcard-not-ready" | "invalid";
+export type RuntimeOriginProblem =
+  | "same-site"
+  | "preview-same-site"
+  | "overlaps-preview"
+  | "single-label"
+  | "wildcard-not-ready"
+  | "invalid";
 
 export type RuntimeOriginConfiguration =
-  | { readonly status: "enabled"; readonly applicationOrigin: string; readonly baseDomain: string; readonly protocol: "http:" | "https:"; readonly publicPort: string; readonly development: boolean }
+  | {
+      readonly status: "enabled";
+      readonly applicationOrigin: string;
+      readonly baseDomain: string;
+      readonly protocol: "http:" | "https:";
+      readonly publicPort: string;
+      readonly development: boolean;
+    }
   /** No runtime domain: a loopback app (`development`) runs without a kernel; anywhere else this is a misconfiguration. */
   | { readonly status: "not-configured"; readonly development: boolean }
   | { readonly status: "refused"; readonly problem: RuntimeOriginProblem; readonly baseDomain: string | null };
 
 /** What the operator reads when a configuration is refused. */
 export const RUNTIME_ORIGIN_PROBLEMS: Readonly<Record<RuntimeOriginProblem, string>> = Object.freeze({
-  "same-site": "NURITEO_RUNTIME_BASE_DOMAIN must be a registrable domain of its own: it may not equal the application host, contain it, sit under it, or share its last two DNS labels",
-  "preview-same-site": "NURITEO_PREVIEW_BASE_DOMAIN must not share a site with the application host when the virtual kernel runs guest previews: it may not equal the application host, contain it, sit under it, or share its last two DNS labels",
-  "overlaps-preview": "NURITEO_RUNTIME_BASE_DOMAIN and NURITEO_PREVIEW_BASE_DOMAIN must not be equal or nested in each other",
+  "same-site":
+    "NURITEO_RUNTIME_BASE_DOMAIN must be a registrable domain of its own: it may not equal the application host, contain it, sit under it, or share its last two DNS labels",
+  "preview-same-site":
+    "NURITEO_PREVIEW_BASE_DOMAIN must not share a site with the application host when the virtual kernel runs guest previews: it may not equal the application host, contain it, sit under it, or share its last two DNS labels",
+  "overlaps-preview":
+    "NURITEO_RUNTIME_BASE_DOMAIN and NURITEO_PREVIEW_BASE_DOMAIN must not be equal or nested in each other",
   "single-label": "NURITEO_RUNTIME_BASE_DOMAIN must have at least two DNS labels outside loopback development",
-  "wildcard-not-ready": "the runtime origin needs an https NURITEO_EXTERNAL_URL and NURITEO_RUNTIME_WILDCARD_READY=true once wildcard DNS, TLS and proxy routing for *.<NURITEO_RUNTIME_BASE_DOMAIN> work",
-  invalid: "NURITEO_EXTERNAL_URL must be an http(s) origin and NURITEO_RUNTIME_BASE_DOMAIN a lowercase DNS name of at most 190 characters"
+  "wildcard-not-ready":
+    "the runtime origin needs an https NURITEO_EXTERNAL_URL and NURITEO_RUNTIME_WILDCARD_READY=true once wildcard DNS, TLS and proxy routing for *.<NURITEO_RUNTIME_BASE_DOMAIN> work",
+  invalid:
+    "NURITEO_EXTERNAL_URL must be an http(s) origin and NURITEO_RUNTIME_BASE_DOMAIN a lowercase DNS name of at most 190 characters"
 });
 
 /**
@@ -39,23 +57,45 @@ export const RUNTIME_ORIGIN_PROBLEMS: Readonly<Record<RuntimeOriginProblem, stri
  * the other's hosts. Loopback development is a loopback app with a `.localhost` runtime domain over
  * http; anything else needs https and NURITEO_RUNTIME_WILDCARD_READY=true, as the preview domain does.
  */
-export function resolveRuntimeOriginConfiguration(environment: Readonly<Record<string, string | undefined>>): RuntimeOriginConfiguration {
+export function resolveRuntimeOriginConfiguration(
+  environment: Readonly<Record<string, string | undefined>>
+): RuntimeOriginConfiguration {
   const rawDomain = normalizeDomain(environment["NURITEO_RUNTIME_BASE_DOMAIN"]);
   const external = environment["NURITEO_EXTERNAL_URL"];
   const app = external !== undefined && URL.canParse(external) ? new URL(external) : null;
-  if (app === null || (app.protocol !== "http:" && app.protocol !== "https:") || app.pathname !== "/" || app.search !== "" || app.username !== "" || app.password !== "" || app.hash !== "") {
+  if (
+    app === null ||
+    (app.protocol !== "http:" && app.protocol !== "https:") ||
+    app.pathname !== "/" ||
+    app.search !== "" ||
+    app.username !== "" ||
+    app.password !== "" ||
+    app.hash !== ""
+  ) {
     return rawDomain === "" ? { status: "not-configured", development: false } : refused("invalid", null);
   }
   if (rawDomain === "") return { status: "not-configured", development: isLoopback(app.hostname) };
   if (!DNS_NAME.test(rawDomain) || rawDomain.length > 190) return refused("invalid", null);
   if (sameSite(app.hostname, rawDomain)) return refused("same-site", rawDomain);
   const previewDomain = normalizeDomain(environment["NURITEO_PREVIEW_BASE_DOMAIN"]);
-  if (previewDomain !== "" && (previewDomain === rawDomain || previewDomain.endsWith(`.${rawDomain}`) || rawDomain.endsWith(`.${previewDomain}`))) return refused("overlaps-preview", rawDomain);
+  if (
+    previewDomain !== "" &&
+    (previewDomain === rawDomain || previewDomain.endsWith(`.${rawDomain}`) || rawDomain.endsWith(`.${previewDomain}`))
+  )
+    return refused("overlaps-preview", rawDomain);
   if (previewDomain !== "" && sameSite(app.hostname, previewDomain)) return refused("preview-same-site", rawDomain);
   const development = isLoopback(app.hostname) && rawDomain.endsWith(".localhost");
   if (!development && !rawDomain.includes(".")) return refused("single-label", rawDomain);
-  if (!development && (app.protocol !== "https:" || environment["NURITEO_RUNTIME_WILDCARD_READY"] !== "true")) return refused("wildcard-not-ready", rawDomain);
-  return { status: "enabled", applicationOrigin: app.origin, baseDomain: rawDomain, protocol: app.protocol, publicPort: app.port, development };
+  if (!development && (app.protocol !== "https:" || environment["NURITEO_RUNTIME_WILDCARD_READY"] !== "true"))
+    return refused("wildcard-not-ready", rawDomain);
+  return {
+    status: "enabled",
+    applicationOrigin: app.origin,
+    baseDomain: rawDomain,
+    protocol: app.protocol,
+    publicPort: app.port,
+    development
+  };
 }
 
 function normalizeDomain(value: string | undefined): string {
@@ -67,7 +107,9 @@ function refused(problem: RuntimeOriginProblem, baseDomain: string | null): Runt
 }
 
 function isLoopback(hostname: string): boolean {
-  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || hostname.endsWith(".localhost");
+  return (
+    hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]" || hostname.endsWith(".localhost")
+  );
 }
 
 /**
@@ -104,19 +146,41 @@ export type RuntimeSigningKey =
  * tests run unchanged; the purpose prefixes in the MAC input keep the two uses apart even then.
  * Anywhere else the key is required and must differ from the preview key, which Core also holds.
  */
-export function chooseRuntimeSigningKey(runtime: string | null | undefined, preview: string | undefined, development: boolean): RuntimeSigningKey {
+export function chooseRuntimeSigningKey(
+  runtime: string | null | undefined,
+  preview: string | undefined,
+  development: boolean
+): RuntimeSigningKey {
   if (runtime === null) {
-    if (!development) return { status: "invalid", problem: "NURITEO_RUNTIME_SIGNING_KEY_FILE is required: a file holding 32 random bytes as unpadded base64url, used only for runtime origins" };
-    return validRuntimeSigningKey(preview) ? { status: "ok", key: preview, source: "preview-in-development" } : { status: "missing" };
+    if (!development)
+      return {
+        status: "invalid",
+        problem:
+          "NURITEO_RUNTIME_SIGNING_KEY_FILE is required: a file holding 32 random bytes as unpadded base64url, used only for runtime origins"
+      };
+    return validRuntimeSigningKey(preview)
+      ? { status: "ok", key: preview, source: "preview-in-development" }
+      : { status: "missing" };
   }
-  if (!validRuntimeSigningKey(runtime)) return { status: "invalid", problem: "NURITEO_RUNTIME_SIGNING_KEY_FILE must be an absolute path to a readable file holding 32 random bytes as unpadded base64url (43 characters)" };
-  if (runtime === preview) return { status: "invalid", problem: "NURITEO_RUNTIME_SIGNING_KEY_FILE must hold a different key from NURITEO_PREVIEW_SIGNING_KEY_FILE" };
+  if (!validRuntimeSigningKey(runtime))
+    return {
+      status: "invalid",
+      problem:
+        "NURITEO_RUNTIME_SIGNING_KEY_FILE must be an absolute path to a readable file holding 32 random bytes as unpadded base64url (43 characters)"
+    };
+  if (runtime === preview)
+    return {
+      status: "invalid",
+      problem: "NURITEO_RUNTIME_SIGNING_KEY_FILE must hold a different key from NURITEO_PREVIEW_SIGNING_KEY_FILE"
+    };
   return { status: "ok", key: runtime, source: "runtime" };
 }
 
 async function hmac(signingKey: string, parts: readonly (string | Uint8Array)[]): Promise<Uint8Array> {
   if (!SIGNING_KEY.test(signingKey)) throw new Error("invalid runtime signing key");
-  const key = await crypto.subtle.importKey("raw", base64Url(signingKey), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("raw", base64Url(signingKey), { name: "HMAC", hash: "SHA-256" }, false, [
+    "sign"
+  ]);
   const chunks = parts.map((part) => (typeof part === "string" ? encoder.encode(part) : part));
   const input = new Uint8Array(chunks.reduce((total, chunk) => total + chunk.byteLength, 0));
   let at = 0;
@@ -133,7 +197,8 @@ async function hostMac(signingKey: string, id: Uint8Array): Promise<Uint8Array> 
 
 /** The runtime origin's first DNS label for `userId`'s view of `projectId`. */
 export async function runtimeHostLabel(signingKey: string, userId: string, projectId: string): Promise<string> {
-  if (userId.includes("\0") || projectId.includes("\0") || userId === "" || projectId === "") throw new Error("invalid runtime binding");
+  if (userId.includes("\0") || projectId.includes("\0") || userId === "" || projectId === "")
+    throw new Error("invalid runtime binding");
   const id = (await hmac(signingKey, ["nuriteo/kernel-runtime/v1\0", userId, "\0", projectId])).slice(0, ID_BYTES);
   const mac = await hostMac(signingKey, id);
   const both = new Uint8Array(ID_BYTES + MAC_BYTES);
@@ -149,7 +214,8 @@ export async function verifyRuntimeHostLabel(signingKey: string, label: string):
   if (decoded === null || decoded.byteLength !== ID_BYTES + MAC_BYTES || !SIGNING_KEY.test(signingKey)) return false;
   const expected = await hostMac(signingKey, decoded.subarray(0, ID_BYTES));
   let difference = 0;
-  for (let index = 0; index < MAC_BYTES; index += 1) difference |= (expected[index] ?? 0) ^ (decoded[ID_BYTES + index] ?? 0);
+  for (let index = 0; index < MAC_BYTES; index += 1)
+    difference |= (expected[index] ?? 0) ^ (decoded[ID_BYTES + index] ?? 0);
   return difference === 0;
 }
 
@@ -162,7 +228,10 @@ export function parseRuntimeHost(hostname: string, baseDomain: string): string |
   return LABEL.test(label) ? label : null;
 }
 
-export function runtimeOrigin(configuration: Extract<RuntimeOriginConfiguration, { status: "enabled" }>, label: string): string {
+export function runtimeOrigin(
+  configuration: Extract<RuntimeOriginConfiguration, { status: "enabled" }>,
+  label: string
+): string {
   return `${configuration.protocol}//${label}.${configuration.baseDomain}${configuration.publicPort === "" ? "" : `:${configuration.publicPort}`}`;
 }
 
@@ -176,7 +245,9 @@ export function runtimeFrameHeaders(applicationOrigin: string): Record<string, s
 }
 
 /** Headers every response on a runtime host carries, beside the app's COOP and COEP. */
-export const RUNTIME_ISOLATION_HEADERS: Readonly<Record<string, string>> = Object.freeze({ "Cross-Origin-Resource-Policy": "cross-origin" });
+export const RUNTIME_ISOLATION_HEADERS: Readonly<Record<string, string>> = Object.freeze({
+  "Cross-Origin-Resource-Policy": "cross-origin"
+});
 
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz234567";
 

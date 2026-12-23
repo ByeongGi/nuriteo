@@ -35,11 +35,23 @@ export const ACTOR_STATE = Object.freeze({
   done: 3
 });
 
-export const STEPPED_OPERATIONS = Object.freeze(["load", "store", "add", "or", "exchange", "compareExchange", "notify", "waitAsync"] as const);
+export const STEPPED_OPERATIONS = Object.freeze([
+  "load",
+  "store",
+  "add",
+  "or",
+  "exchange",
+  "compareExchange",
+  "notify",
+  "waitAsync"
+] as const);
 export type SteppedOperation = (typeof STEPPED_OPERATIONS)[number];
 
 /** Two steps of different actors commute unless they touch one word and one of them changes it or wakes its waiters. */
-export function dependent(a: { readonly operation: SteppedOperation; readonly target: number }, b: { readonly operation: SteppedOperation; readonly target: number }): boolean {
+export function dependent(
+  a: { readonly operation: SteppedOperation; readonly target: number },
+  b: { readonly operation: SteppedOperation; readonly target: number }
+): boolean {
   const reads = (operation: SteppedOperation) => operation === "load" || operation === "waitAsync";
   return a.target === b.target && !(reads(a.operation) && reads(b.operation));
 }
@@ -89,12 +101,20 @@ export function stepAtomics(control: Int32Array, index: number): Stepping {
   // The channel code uses only Int32Array words.
   Object.assign(Atomics, {
     load: (words: Int32Array, at: number) => (turnstile("load", words, at), real.load(words, at)),
-    store: (words: Int32Array, at: number, value: number) => (turnstile("store", words, at), real.store(words, at, value)),
+    store: (words: Int32Array, at: number, value: number) => (
+      turnstile("store", words, at),
+      real.store(words, at, value)
+    ),
     add: (words: Int32Array, at: number, value: number) => (turnstile("add", words, at), real.add(words, at, value)),
     or: (words: Int32Array, at: number, value: number) => (turnstile("or", words, at), real.or(words, at, value)),
-    exchange: (words: Int32Array, at: number, value: number) => (turnstile("exchange", words, at), real.exchange(words, at, value)),
-    compareExchange: (words: Int32Array, at: number, expected: number, replacement: number) =>
-      (turnstile("compareExchange", words, at), real.compareExchange(words, at, expected, replacement)),
+    exchange: (words: Int32Array, at: number, value: number) => (
+      turnstile("exchange", words, at),
+      real.exchange(words, at, value)
+    ),
+    compareExchange: (words: Int32Array, at: number, expected: number, replacement: number) => (
+      turnstile("compareExchange", words, at),
+      real.compareExchange(words, at, expected, replacement)
+    ),
     notify: (words: Int32Array, at: number, count?: number): number => {
       const isStepped = turnstile("notify", words, at);
       const woke = real.notify(words, at, count);

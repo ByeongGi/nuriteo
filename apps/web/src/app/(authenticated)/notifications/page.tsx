@@ -20,12 +20,7 @@ export default async function NotificationsPage() {
       listNotifications(client, { limit: 25 }),
       listNotifications(client, { archived: true, limit: 25 })
     ]);
-    return (
-      <NotificationCenter
-        initialActive={active.data}
-        initialArchived={archived.data}
-      />
-    );
+    return <NotificationCenter initialActive={active.data} initialArchived={archived.data} />;
   } catch (error) {
     return (
       <EntryUnavailable

@@ -19,7 +19,10 @@ export function servePort(host: ModuleHost, port: MessagePort): void {
   };
 }
 
-type ServiceWorkerTarget = { readonly scriptURL?: string; postMessage(message: unknown, transfer: Transferable[]): void };
+type ServiceWorkerTarget = {
+  readonly scriptURL?: string;
+  postMessage(message: unknown, transfer: Transferable[]): void;
+};
 
 /** Takes one end of a new channel and answers load requests on it. */
 export type PortServer = (port: MessagePort) => void;
@@ -31,7 +34,9 @@ function grant(serve: PortServer, target: ServiceWorkerTarget): void {
 }
 
 function isServiceWorkerTarget(value: unknown): value is ServiceWorkerTarget {
-  return typeof value === "object" && value !== null && "postMessage" in value && typeof value.postMessage === "function";
+  return (
+    typeof value === "object" && value !== null && "postMessage" in value && typeof value.postMessage === "function"
+  );
 }
 
 /**
@@ -40,10 +45,15 @@ function isServiceWorkerTarget(value: unknown): value is ServiceWorkerTarget {
  * window, and a page must not serve its kernel's files to another page's guests. Returns a
  * function that stops listening.
  */
-export function connectServiceWorker(serve: PortServer, container: ServiceWorkerContainer, scriptURL?: string): () => void {
+export function connectServiceWorker(
+  serve: PortServer,
+  container: ServiceWorkerContainer,
+  scriptURL?: string
+): () => void {
   const ours = (target: ServiceWorkerTarget): boolean => scriptURL === undefined || target.scriptURL === scriptURL;
   const listener = (event: MessageEvent) => {
-    if (isMessageOfType(event.data, PORT_REQUEST) && isServiceWorkerTarget(event.source) && ours(event.source)) grant(serve, event.source);
+    if (isMessageOfType(event.data, PORT_REQUEST) && isServiceWorkerTarget(event.source) && ours(event.source))
+      grant(serve, event.source);
   };
   container.addEventListener("message", listener);
   if (container.controller !== null && ours(container.controller)) grant(serve, container.controller);

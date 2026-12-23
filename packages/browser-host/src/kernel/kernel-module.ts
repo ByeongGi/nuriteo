@@ -58,7 +58,12 @@ export type KernelServices = {
 export type BootFailure = "held-elsewhere" | "corrupt" | "version" | "device" | "seed";
 
 /** `kernel_boot`'s return values, in crates/kernel-wasm/src/lib.rs. */
-const BOOT_STATUS: Readonly<Record<number, BootFailure>> = Object.freeze({ 1: "corrupt", 2: "version", 3: "device", 4: "seed" });
+const BOOT_STATUS: Readonly<Record<number, BootFailure>> = Object.freeze({
+  1: "corrupt",
+  2: "version",
+  3: "device",
+  4: "seed"
+});
 
 export class KernelBootError extends Error {
   readonly failure: BootFailure;
@@ -166,7 +171,16 @@ const EXPORTED_FUNCTIONS = [
 ] as const;
 
 /** Byte offsets of `ReplyHeader` in crates/kernel-wasm/src/lib.rs. */
-const REPLY = Object.freeze({ ret: 0, task: 8, slot: 12, output: 16, outputLen: 20, pending: 24, frame: 28, frameLen: 32 });
+const REPLY = Object.freeze({
+  ret: 0,
+  task: 8,
+  slot: 12,
+  output: 16,
+  outputLen: 20,
+  pending: 24,
+  frame: 28,
+  frameLen: 32
+});
 const ENOSYS_RECORD_BYTES = 16;
 /** Up to this many bytes a word loop beats creating a view for `TypedArray.set` (measured, V8). */
 const WORD_COPY_LIMIT = 384;
@@ -181,7 +195,10 @@ const utf8 = new TextEncoder();
 type PanicCell = { message: string | undefined };
 
 function hasExports(exports: WebAssembly.Exports): exports is WebAssembly.Exports & Exports {
-  return exports["memory"] instanceof WebAssembly.Memory && EXPORTED_FUNCTIONS.every((name) => typeof exports[name] === "function");
+  return (
+    exports["memory"] instanceof WebAssembly.Memory &&
+    EXPORTED_FUNCTIONS.every((name) => typeof exports[name] === "function")
+  );
 }
 
 function wallClockNs(): bigint {
@@ -230,7 +247,8 @@ export class KernelModule {
         now_ns: wallClockNs,
         monotonic_ns: services.monotonicNs,
         random: (ptr: number, len: number) => {
-          for (let at = 0; at < len; at += RANDOM_CHUNK) crypto.getRandomValues(bytes(ptr + at, Math.min(RANDOM_CHUNK, len - at)));
+          for (let at = 0; at < len; at += RANDOM_CHUNK)
+            crypto.getRandomValues(bytes(ptr + at, Math.min(RANDOM_CHUNK, len - at)));
         },
         wake_at_ns: services.wakeAt,
         cpu_count: () => services.cpuCount,
@@ -249,12 +267,17 @@ export class KernelModule {
         net_recv_ready: (conn: number) => services.network?.netRecvReady(conn),
         net_reset: (conn: number) => services.network?.netReset(conn),
         port_event: (pid: number, listening: number, ptr: number, len: number) =>
-          services.network?.portEvent({ addr: decodeSockaddr(bytes(ptr, len).slice()), pid, listening: listening !== 0 })
+          services.network?.portEvent({
+            addr: decodeSockaddr(bytes(ptr, len).slice()),
+            pid,
+            listening: listening !== 0
+          })
       },
       storage_device: deviceImports(
         services.storage ?? NO_DEVICE,
         () => {
-          if (memory === undefined) throw new KernelModuleError("the kernel called the device before instantiation finished");
+          if (memory === undefined)
+            throw new KernelModuleError("the kernel called the device before instantiation finished");
           return memory;
         },
         (error) => {
@@ -347,7 +370,8 @@ export class KernelModule {
     const output = view.getUint32(at + REPLY.output, true);
     const ret = view.getInt32(at + REPLY.ret + 4, true) * TWO_POW_32 + view.getUint32(at + REPLY.ret, true);
     const frameLength = view.getUint32(at + REPLY.frameLen, true);
-    const outputLength = frameLength === 0 ? 0 : replyOutputLength(this.#bytes, view.getUint32(at + REPLY.frame, true), frameLength, ret);
+    const outputLength =
+      frameLength === 0 ? 0 : replyOutputLength(this.#bytes, view.getUint32(at + REPLY.frame, true), frameLength, ret);
     return {
       task: view.getUint32(at + REPLY.task, true),
       slot: view.getUint32(at + REPLY.slot, true),
@@ -456,7 +480,11 @@ export class KernelModule {
     return Array.from({ length: records }, (_value, index) => {
       const record = at + index * LISTENER_RECORD_BYTES;
       const length = view.getUint32(record + 4, true);
-      return { pid: view.getUint32(record, true), addr: decodeSockaddr(this.#bytes.slice(record + 8, record + 8 + length)), listening: true };
+      return {
+        pid: view.getUint32(record, true),
+        addr: decodeSockaddr(this.#bytes.slice(record + 8, record + 8 + length)),
+        listening: true
+      };
     });
   }
 

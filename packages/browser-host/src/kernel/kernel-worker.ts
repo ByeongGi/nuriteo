@@ -5,7 +5,13 @@ import { SlotDevice } from "../storage-opfs/slot-device.ts";
 import { InboundNet } from "../net/inbound.ts";
 import { KernelBootError } from "./kernel-module.ts";
 import { parseCommand } from "./kernel-worker-protocol.ts";
-import type { KernelCommand, KernelEvent, NetworkConfig, RunnerConfig, StorageConfig } from "./kernel-worker-protocol.ts";
+import type {
+  KernelCommand,
+  KernelEvent,
+  NetworkConfig,
+  RunnerConfig,
+  StorageConfig
+} from "./kernel-worker-protocol.ts";
 import type { KernelNet, NetRelay } from "./kernel-host.ts";
 import { ProcessHost, SpawnRefused } from "./process-host.ts";
 import type { RunnerFactory } from "./process-host.ts";
@@ -42,7 +48,12 @@ async function runners(config: RunnerConfig | undefined): Promise<RunnerFactory>
       throw new SpawnRefused(ENOSYS, "the kernel was booted without a process runner");
     };
   }
-  const options = { entry: config.entry, programs: new Set(config.programs), shared: config.shared, ...(config.warm === undefined ? {} : { warm: config.warm }) };
+  const options = {
+    entry: config.entry,
+    programs: new Set(config.programs),
+    shared: config.shared,
+    ...(config.warm === undefined ? {} : { warm: config.warm })
+  };
   return isNode ? nodeWorkerRunners(options) : browserWorkerRunners(options);
 }
 
@@ -96,11 +107,21 @@ async function openStorage(config: StorageConfig): Promise<OpenedStorage> {
 }
 
 /** The fetch relay, loaded only by a kernel booted with a network; its events go to the page. */
-async function outboundRelay(network: NetworkConfig, post: (event: KernelEvent) => void): Promise<(net: KernelNet) => NetRelay> {
-  const [{ FetchRelay }, { DEFAULT_POLICY }, { PackageCacheClient }] = await Promise.all([import("../net/fetch-relay.ts"), import("../net/relay-policy.ts"), import("../net/package-cache.ts")]);
+async function outboundRelay(
+  network: NetworkConfig,
+  post: (event: KernelEvent) => void
+): Promise<(net: KernelNet) => NetRelay> {
+  const [{ FetchRelay }, { DEFAULT_POLICY }, { PackageCacheClient }] = await Promise.all([
+    import("../net/fetch-relay.ts"),
+    import("../net/relay-policy.ts"),
+    import("../net/package-cache.ts")
+  ]);
   const pageOrigin = typeof location === "object" ? location.origin : undefined;
   const policy = { ...DEFAULT_POLICY, ...network.policy };
-  const packageCache = network.packageCache === undefined ? undefined : new PackageCacheClient(network.packageCache, { timeoutMs: policy.headersTimeoutMs });
+  const packageCache =
+    network.packageCache === undefined
+      ? undefined
+      : new PackageCacheClient(network.packageCache, { timeoutMs: policy.headersTimeoutMs });
   return (net) =>
     new FetchRelay(net, {
       native: network.native,
@@ -135,7 +156,10 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
       deviceTimings = timed?.timings;
       let booted: ProcessHost;
       try {
-        const network = command.network === undefined || packageCachePort === undefined ? command.network : { ...command.network, packageCache: packageCachePort };
+        const network =
+          command.network === undefined || packageCachePort === undefined
+            ? command.network
+            : { ...command.network, packageCache: packageCachePort };
         const outbound = network === undefined ? undefined : await outboundRelay(network, port.post);
         booted = await ProcessHost.boot(command.wasm, {
           ...(command.cpuCount === undefined ? {} : { cpuCount: command.cpuCount }),
@@ -186,7 +210,10 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
     case "watch": {
       lastWatch += 1;
       const watch = lastWatch;
-      watches.set(watch, running().kernel.watch(command.path, command.mask, (event) => port.post({ kind: "watch", watch, event })));
+      watches.set(
+        watch,
+        running().kernel.watch(command.path, command.mask, (event) => port.post({ kind: "watch", watch, event }))
+      );
       return watch;
     }
     case "net":

@@ -15,7 +15,8 @@ const MAX_TEMPLATE_FILES = PROJECT_CONTENT_LIMITS.maxFiles;
 const MAX_TEMPLATE_FILE_BYTES = PROJECT_CONTENT_LIMITS.maxFileBytes;
 const MAX_TEMPLATE_TOTAL_BYTES = PROJECT_CONTENT_LIMITS.maxTotalBytes;
 
-type WorkspaceController = Pick<PreviewWorkflowController,
+type WorkspaceController = Pick<
+  PreviewWorkflowController,
   | "loadTemplate"
   | "exportTreeJson"
   | "importProjectFiles"
@@ -68,9 +69,7 @@ function copyWorkspaceState(value: RuntimeWorkspaceState): RuntimeWorkspaceState
   return { ...value, directories: [...value.directories], files: value.files.map((file) => ({ ...file })) };
 }
 
-function decodeRuntimeBundleFiles(
-  files: readonly RuntimeBundleFile[]
-): {
+function decodeRuntimeBundleFiles(files: readonly RuntimeBundleFile[]): {
   files: Array<{ path: string; kind: "text" | "binary"; bytes: Uint8Array }>;
   text: Map<string, string>;
   totalBytes: number;
@@ -86,9 +85,9 @@ function decodeRuntimeBundleFiles(
   let previousPath: string | undefined;
   for (const file of files) {
     if (
-      !isSafeRuntimeBundlePath(file.path)
-      || (file.kind !== "text" && file.kind !== "binary")
-      || file.bytes.byteLength > MAX_TEMPLATE_FILE_BYTES
+      !isSafeRuntimeBundlePath(file.path) ||
+      (file.kind !== "text" && file.kind !== "binary") ||
+      file.bytes.byteLength > MAX_TEMPLATE_FILE_BYTES
     ) {
       throw new Error("Saved Project contains an unsupported Runtime file.");
     }
@@ -111,14 +110,12 @@ function verifyRuntimeBundleRoundTrip(
   expected: readonly { path: string; kind: "text" | "binary"; bytes: Uint8Array }[],
   actual: readonly { path: string; kind: "text" | "binary"; bytes: Uint8Array }[]
 ): void {
-  if (actual.length !== expected.length) throw new Error("Runtime materialization changed the verified Project file set.");
+  if (actual.length !== expected.length)
+    throw new Error("Runtime materialization changed the verified Project file set.");
   for (const [index, file] of expected.entries()) {
     const candidate = actual[index];
-    if (
-      candidate?.path !== file.path
-      || candidate.kind !== file.kind
-      || !equalBytes(candidate.bytes, file.bytes)
-    ) throw new Error("Runtime materialization changed verified Project bytes.");
+    if (candidate?.path !== file.path || candidate.kind !== file.kind || !equalBytes(candidate.bytes, file.bytes))
+      throw new Error("Runtime materialization changed verified Project bytes.");
   }
 }
 
@@ -149,12 +146,8 @@ export function diffRuntimeFiles(
   after: ReadonlyMap<string, Uint8Array>
 ): RuntimeTerminalFileChange[] {
   const paths = new Set([...before.keys(), ...after.keys()]);
-  const created = [...paths]
-    .filter((path) => !before.has(path) && after.has(path))
-    .sort(compareUtf8Paths);
-  const deleted = [...paths]
-    .filter((path) => before.has(path) && !after.has(path))
-    .sort(compareUtf8Paths);
+  const created = [...paths].filter((path) => !before.has(path) && after.has(path)).sort(compareUtf8Paths);
+  const deleted = [...paths].filter((path) => before.has(path) && !after.has(path)).sort(compareUtf8Paths);
   const changes: RuntimeTerminalFileChange[] = [];
   const renamedCreations = new Set<string>();
   const renamedDeletions = new Set<string>();
@@ -236,8 +229,19 @@ function flattenTemplateTree(tree: FileSystemTree): {
 }
 
 type PlannedWorkspaceWrite =
-  | { readonly kind: "text"; readonly path: string; readonly bytes: Uint8Array; readonly text: string; readonly previousKind: "text" | "binary" | undefined }
-  | { readonly kind: "binary"; readonly path: string; readonly bytes: Uint8Array; readonly previousKind: "text" | "binary" | undefined };
+  | {
+      readonly kind: "text";
+      readonly path: string;
+      readonly bytes: Uint8Array;
+      readonly text: string;
+      readonly previousKind: "text" | "binary" | undefined;
+    }
+  | {
+      readonly kind: "binary";
+      readonly path: string;
+      readonly bytes: Uint8Array;
+      readonly previousKind: "text" | "binary" | undefined;
+    };
 
 /**
  * Checks a batch of file writes against the Local Draft limits before any of
@@ -258,19 +262,26 @@ function planWorkspaceWrites(
   let totalBytes = state.totalBytes;
   for (const file of files) {
     if (
-      !isSafeRuntimeBundlePath(file.path)
-      || seen.has(file.path)
-      || (file.kind !== "text" && file.kind !== "binary")
-      || file.bytes.byteLength > MAX_TEMPLATE_FILE_BYTES
-      || state.files.some((candidate) => candidate.path.startsWith(`${file.path}/`) || file.path.startsWith(`${candidate.path}/`))
-    ) return undefined;
+      !isSafeRuntimeBundlePath(file.path) ||
+      seen.has(file.path) ||
+      (file.kind !== "text" && file.kind !== "binary") ||
+      file.bytes.byteLength > MAX_TEMPLATE_FILE_BYTES ||
+      state.files.some(
+        (candidate) => candidate.path.startsWith(`${file.path}/`) || file.path.startsWith(`${candidate.path}/`)
+      )
+    )
+      return undefined;
     seen.add(file.path);
     const previous = existing.get(file.path);
     const bytes = Uint8Array.from(file.bytes);
     const previousKind = previous?.kind;
     if (file.kind === "text" && previousKind !== "binary") {
       let text: string;
-      try { text = strictDecoder.decode(bytes); } catch { return undefined; }
+      try {
+        text = strictDecoder.decode(bytes);
+      } catch {
+        return undefined;
+      }
       writes.push({ kind: "text", path: file.path, bytes, text, previousKind });
     } else {
       writes.push({ kind: "binary", path: file.path, bytes, previousKind });
@@ -299,8 +310,9 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
 
   function synchronize(current: Owner): void {
     if (!host.isCurrent(current) || workspaceState.status !== "ready") return;
-    const exported = [...current.controller.exportProjectFiles()]
-      .sort((left, right) => compareUtf8Paths(left.path, right.path));
+    const exported = [...current.controller.exportProjectFiles()].sort((left, right) =>
+      compareUtf8Paths(left.path, right.path)
+    );
     const decoded = decodeRuntimeBundleFiles(exported);
     workspaceText = decoded.text;
     workspaceState = {
@@ -399,7 +411,9 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
         );
       }
     },
-    getState() { return copyWorkspaceState(workspaceState); },
+    getState() {
+      return copyWorkspaceState(workspaceState);
+    },
     exportBundleFiles() {
       const current = host.requireReady();
       return current.controller.exportProjectFiles();
@@ -407,33 +421,40 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
     snapshotBundleFiles() {
       return { revision: workspaceRevision, files: workspace.exportBundleFiles() };
     },
-    currentRevision() { return workspaceRevision; },
+    currentRevision() {
+      return workspaceRevision;
+    },
     readText(path) {
       host.requireReady();
       const content = workspaceText.get(path);
-      if (content === undefined) throw new RuntimeAdapterError("RUNTIME_FILE_UNAVAILABLE", "The selected text file is unavailable.");
+      if (content === undefined)
+        throw new RuntimeAdapterError("RUNTIME_FILE_UNAVAILABLE", "The selected text file is unavailable.");
       return content;
     },
     createText(path, content = "") {
       const current = host.requireReady();
-      if (host.localDraftAccess() !== "writer") throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
+      if (host.localDraftAccess() !== "writer")
+        throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
       const sizeBytes = new TextEncoder().encode(content).byteLength;
       if (
-        workspaceState.status !== "ready"
-        || !isSafeRuntimeBundlePath(path)
-        || workspaceState.files.some((file) => file.path === path)
-        || workspaceState.files.length >= MAX_TEMPLATE_FILES
-        || sizeBytes > MAX_TEMPLATE_FILE_BYTES
-        || workspaceState.totalBytes + sizeBytes > MAX_TEMPLATE_TOTAL_BYTES
-      ) throw new RuntimeAdapterError("RUNTIME_FILE_CREATE_FAILED", "The Project file could not be created safely.");
+        workspaceState.status !== "ready" ||
+        !isSafeRuntimeBundlePath(path) ||
+        workspaceState.files.some((file) => file.path === path) ||
+        workspaceState.files.length >= MAX_TEMPLATE_FILES ||
+        sizeBytes > MAX_TEMPLATE_FILE_BYTES ||
+        workspaceState.totalBytes + sizeBytes > MAX_TEMPLATE_TOTAL_BYTES
+      )
+        throw new RuntimeAdapterError("RUNTIME_FILE_CREATE_FAILED", "The Project file could not be created safely.");
       try {
         const snapshot = current.controller.createTextFile(path, content);
         workspaceText.set(path, content);
         workspaceState = {
           ...workspaceState,
           totalBytes: workspaceState.totalBytes + sizeBytes,
-          files: [...workspaceState.files, { path, name: path.split("/").at(-1) ?? path, kind: "text" as const, sizeBytes }]
-            .sort((left, right) => left.path.localeCompare(right.path))
+          files: [
+            ...workspaceState.files,
+            { path, name: path.split("/").at(-1) ?? path, kind: "text" as const, sizeBytes }
+          ].sort((left, right) => left.path.localeCompare(right.path))
         };
         markWorkspaceMutation();
         host.applySnapshot(current, snapshot);
@@ -444,9 +465,17 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
     },
     createDirectory(path) {
       const current = host.requireReady();
-      if (host.localDraftAccess() !== "writer") throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
-      if (workspaceState.status !== "ready" || !isSafeRuntimeBundlePath(path) || workspaceState.files.some((file) => file.path === path)) {
-        throw new RuntimeAdapterError("RUNTIME_FILE_CREATE_FAILED", "The Project directory could not be created safely.");
+      if (host.localDraftAccess() !== "writer")
+        throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
+      if (
+        workspaceState.status !== "ready" ||
+        !isSafeRuntimeBundlePath(path) ||
+        workspaceState.files.some((file) => file.path === path)
+      ) {
+        throw new RuntimeAdapterError(
+          "RUNTIME_FILE_CREATE_FAILED",
+          "The Project directory could not be created safely."
+        );
       }
       try {
         const snapshot = current.controller.createDirectory(path);
@@ -460,18 +489,29 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
         host.applySnapshot(current, snapshot);
         return host.publicState();
       } catch {
-        throw new RuntimeAdapterError("RUNTIME_FILE_CREATE_FAILED", "The Project directory could not be created safely.");
+        throw new RuntimeAdapterError(
+          "RUNTIME_FILE_CREATE_FAILED",
+          "The Project directory could not be created safely."
+        );
       }
     },
     movePath(from, to) {
       const current = host.requireReady();
-      if (host.localDraftAccess() !== "writer") throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
-      if (workspaceState.status !== "ready" || !isSafeRuntimeBundlePath(from) || !isSafeRuntimeBundlePath(to) || from === to || to.startsWith(`${from}/`)) {
+      if (host.localDraftAccess() !== "writer")
+        throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
+      if (
+        workspaceState.status !== "ready" ||
+        !isSafeRuntimeBundlePath(from) ||
+        !isSafeRuntimeBundlePath(to) ||
+        from === to ||
+        to.startsWith(`${from}/`)
+      ) {
         throw new RuntimeAdapterError("RUNTIME_FILE_RENAME_FAILED", "The Project path could not be moved safely.");
       }
       try {
         const snapshot = current.controller.movePath(from, to);
-        const rewrite = (path: string) => path === from || path.startsWith(`${from}/`) ? `${to}${path.slice(from.length)}` : path;
+        const rewrite = (path: string) =>
+          path === from || path.startsWith(`${from}/`) ? `${to}${path.slice(from.length)}` : path;
         const nextText = new Map<string, string>();
         for (const [path, content] of workspaceText) nextText.set(rewrite(path), content);
         workspaceText = nextText;
@@ -494,14 +534,16 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
     },
     renameText(from, to) {
       const current = host.requireReady();
-      if (host.localDraftAccess() !== "writer") throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
+      if (host.localDraftAccess() !== "writer")
+        throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
       const content = workspaceText.get(from);
       if (
-        workspaceState.status !== "ready"
-        || !workspaceState.files.some((file) => file.path === from)
-        || !isSafeRuntimeBundlePath(to)
-        || workspaceState.files.some((file) => file.path === to)
-      ) throw new RuntimeAdapterError("RUNTIME_FILE_RENAME_FAILED", "The Project file could not be renamed safely.");
+        workspaceState.status !== "ready" ||
+        !workspaceState.files.some((file) => file.path === from) ||
+        !isSafeRuntimeBundlePath(to) ||
+        workspaceState.files.some((file) => file.path === to)
+      )
+        throw new RuntimeAdapterError("RUNTIME_FILE_RENAME_FAILED", "The Project file could not be renamed safely.");
       try {
         const snapshot = current.controller.renameFile(from, to);
         workspaceText.delete(from);
@@ -509,7 +551,7 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
         workspaceState = {
           ...workspaceState,
           files: workspaceState.files
-            .map((file) => file.path === from ? { ...file, path: to, name: to.split("/").at(-1) ?? to } : file)
+            .map((file) => (file.path === from ? { ...file, path: to, name: to.split("/").at(-1) ?? to } : file))
             .sort((left, right) => left.path.localeCompare(right.path))
         };
         markWorkspaceMutation();
@@ -521,7 +563,8 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
     },
     deleteText(path) {
       const current = host.requireReady();
-      if (host.localDraftAccess() !== "writer") throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
+      if (host.localDraftAccess() !== "writer")
+        throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
       const file = workspaceState.files.find((candidate) => candidate.path === path);
       if (workspaceState.status !== "ready" || file === undefined) {
         throw new RuntimeAdapterError("RUNTIME_FILE_DELETE_FAILED", "The Project file could not be deleted safely.");
@@ -543,11 +586,17 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
     },
     deletePath(path) {
       const current = host.requireReady();
-      if (host.localDraftAccess() !== "writer") throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
+      if (host.localDraftAccess() !== "writer")
+        throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
       const matches = (candidate: string) => candidate === path || candidate.startsWith(`${path}/`);
-      const removing = workspaceState.status === "ready" ? workspaceState.files.filter((file) => matches(file.path)) : [];
+      const removing =
+        workspaceState.status === "ready" ? workspaceState.files.filter((file) => matches(file.path)) : [];
       const removingDirectory = workspaceState.status === "ready" && workspaceState.directories.some(matches);
-      if (workspaceState.status !== "ready" || !isSafeRuntimeBundlePath(path) || (removing.length === 0 && !removingDirectory)) {
+      if (
+        workspaceState.status !== "ready" ||
+        !isSafeRuntimeBundlePath(path) ||
+        (removing.length === 0 && !removingDirectory)
+      ) {
         throw new RuntimeAdapterError("RUNTIME_FILE_DELETE_FAILED", "The Project path could not be deleted safely.");
       }
       try {
@@ -568,7 +617,8 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
     },
     writeFiles(files) {
       const current = host.requireReady();
-      if (host.localDraftAccess() !== "writer") throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
+      if (host.localDraftAccess() !== "writer")
+        throw new RuntimeAdapterError("ELEASEHELD", "Another tab owns this Local Draft writer lease.");
       const planned = planWorkspaceWrites(workspaceState, files);
       if (planned === undefined) {
         throw new RuntimeAdapterError("RUNTIME_FILE_CREATE_FAILED", "The Project files could not be written safely.");
@@ -580,9 +630,10 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
             if (write.previousKind === "text") current.controller.deleteFile(write.path);
             snapshot = current.controller.writeBinaryFile(write.path, write.bytes);
           } else {
-            snapshot = write.previousKind === "text"
-              ? current.controller.saveTextFile(write.path, write.text)
-              : current.controller.createTextFile(write.path, write.text);
+            snapshot =
+              write.previousKind === "text"
+                ? current.controller.saveTextFile(write.path, write.text)
+                : current.controller.createTextFile(write.path, write.text);
           }
         }
       } catch {
@@ -601,7 +652,12 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
         totalBytes: planned.totalBytes,
         files: [
           ...workspaceState.files.filter((file) => !written.has(file.path)),
-          ...planned.writes.map((write) => ({ path: write.path, name: write.path.split("/").at(-1) ?? write.path, kind: write.kind, sizeBytes: write.bytes.byteLength }))
+          ...planned.writes.map((write) => ({
+            path: write.path,
+            name: write.path.split("/").at(-1) ?? write.path,
+            kind: write.kind,
+            sizeBytes: write.bytes.byteLength
+          }))
         ].sort((left, right) => left.path.localeCompare(right.path))
       };
       markWorkspaceMutation();
@@ -629,7 +685,7 @@ export function createRuntimeWorkspace<Owner extends RuntimeWorkspaceOwner>(
         workspaceState = {
           ...workspaceState,
           totalBytes: nextTotal,
-          files: workspaceState.files.map((file) => file.path === path ? { ...file, sizeBytes } : file)
+          files: workspaceState.files.map((file) => (file.path === path ? { ...file, sizeBytes } : file))
         };
         markWorkspaceMutation();
         host.applySnapshot(current, snapshot);

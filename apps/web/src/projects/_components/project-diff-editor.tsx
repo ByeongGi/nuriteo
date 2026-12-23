@@ -6,7 +6,11 @@ import { useEffect, useState } from "react";
 // Configures the bundled Monaco loader, workers and themes before the diff editor mounts.
 import "@/projects/_components/project-monaco-editor.tsx";
 import { editorLanguageForPath } from "@/projects/_utils/project-editor-language.ts";
-import { EDITOR_THEME_CHANGE_EVENT, parseEditorThemePreference, readEditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
+import {
+  EDITOR_THEME_CHANGE_EVENT,
+  parseEditorThemePreference,
+  readEditorThemePreference
+} from "@/projects/_utils/project-editor-theme.ts";
 import { resolveProjectMonacoTheme } from "@/projects/_utils/project-monaco-theme.ts";
 import type { DiffLayout } from "@/projects/_utils/project-changes.ts";
 
@@ -24,14 +28,21 @@ export function ProjectDiffEditor({ layout, modified, original, path }: Props) {
   useEffect(() => {
     const applyTheme = (event: Event) => {
       const requested = event instanceof CustomEvent && typeof event.detail === "string" ? event.detail : undefined;
-      setTheme(resolveProjectMonacoTheme(event instanceof CustomEvent ? parseEditorThemePreference(requested) : readEditorThemePreference()));
+      setTheme(
+        resolveProjectMonacoTheme(
+          event instanceof CustomEvent ? parseEditorThemePreference(requested) : readEditorThemePreference()
+        )
+      );
     };
     globalThis.addEventListener(EDITOR_THEME_CHANGE_EVENT, applyTheme);
     return () => globalThis.removeEventListener(EDITOR_THEME_CHANGE_EVENT, applyTheme);
   }, []);
 
   return (
-    <div className="h-[28rem] min-h-64 overflow-hidden rounded-md border border-muted-border" data-testid="project-diff-editor">
+    <div
+      className="h-[28rem] min-h-64 overflow-hidden rounded-md border border-muted-border"
+      data-testid="project-diff-editor"
+    >
       <DiffEditor
         language={editorLanguageForPath(path)}
         modified={modified}

@@ -20,13 +20,17 @@ import { harvest } from "./corpus.ts";
 import type { Pair } from "./corpus.ts";
 import type { Answer } from "./oracle.ts";
 
-export const NODE_DEFAULT_CONDITIONS = { import: ["node", "import", "module-sync", "node-addons"], require: ["require", "node", "node-addons", "module-sync"] };
+export const NODE_DEFAULT_CONDITIONS = {
+  import: ["node", "import", "module-sync", "node-addons"],
+  require: ["require", "node", "node-addons", "module-sync"]
+};
 
 export function format(pair: Pair, outcome: ResolveOutcome): Answer {
   if (!outcome.ok) return { ok: false, code: outcome.failure.code, message: outcome.failure.message };
   const { resolution } = outcome;
   if (resolution.kind === "url") return { ok: true, value: resolution.url };
-  if (resolution.kind === "builtin") return { ok: true, value: pair.mode === "require" ? pair.specifier : `node:${resolution.name}` };
+  if (resolution.kind === "builtin")
+    return { ok: true, value: pair.mode === "require" ? pair.specifier : `node:${resolution.name}` };
   if (pair.mode === "require") return { ok: true, value: resolution.path };
   const url = pathToFileUrl(resolution.path);
   url.search = resolution.search;
@@ -35,12 +39,16 @@ export function format(pair: Pair, outcome: ResolveOutcome): Answer {
 }
 
 export function askNode(pairs: readonly Pair[], cwd: string = process.cwd()): Answer[] {
-  const run = spawnSync(process.execPath, ["--expose-internals", "--no-warnings", new URL("./oracle.ts", import.meta.url).pathname], {
-    input: JSON.stringify(pairs),
-    maxBuffer: 1 << 30,
-    cwd,
-    env: { ...process.env, NODE_PATH: "" }
-  });
+  const run = spawnSync(
+    process.execPath,
+    ["--expose-internals", "--no-warnings", new URL("./oracle.ts", import.meta.url).pathname],
+    {
+      input: JSON.stringify(pairs),
+      maxBuffer: 1 << 30,
+      cwd,
+      env: { ...process.env, NODE_PATH: "" }
+    }
+  );
   if (run.status !== 0) throw new Error(`oracle failed: ${run.stderr.toString()}`);
   return JSON.parse(run.stdout.toString());
 }
@@ -77,17 +85,30 @@ if (import.meta.main) {
   const nodeMs = performance.now() - started;
   const resolver = new Resolver({ conditions: NODE_DEFAULT_CONDITIONS, substitutions: null, cwd: process.cwd() });
   const ourStarted = performance.now();
-  const ours = pairs.map((pair) => format(pair, resolver.resolveSync({ specifier: pair.specifier, parent: pair.parent, mode: pair.mode }, hostFs)));
+  const ours = pairs.map((pair) =>
+    format(pair, resolver.resolveSync({ specifier: pair.specifier, parent: pair.parent, mode: pair.mode }, hostFs))
+  );
   const ourMs = performance.now() - ourStarted;
   const mismatches = compare(pairs, node, ours);
   const classes = new Map<string, number>();
   for (const mismatch of mismatches) classes.set(classify(mismatch), (classes.get(classify(mismatch)) ?? 0) + 1);
   const byMode = (mode: Pair["mode"]) => pairs.filter((pair) => pair.mode === mode).length;
   const failures = node.filter((answer) => !answer.ok).length;
-  console.log(`pairs ${pairs.length} (import ${byMode("import")}, require ${byMode("require")}; node errors ${failures})`);
-  console.log(`match ${pairs.length - mismatches.length}/${pairs.length} = ${(((pairs.length - mismatches.length) / pairs.length) * 100).toFixed(3)}%`);
-  console.log(`time: node oracle ${nodeMs.toFixed(0)} ms (includes process start), ours ${ourMs.toFixed(0)} ms, fs requests ${resolver.stats.fsRequests}`);
-  for (const [name, count] of [...classes].sort((a, b) => b[1] - a[1])) console.log(`  ${String(count).padStart(6)}  ${name}`);
+  console.log(
+    `pairs ${pairs.length} (import ${byMode("import")}, require ${byMode("require")}; node errors ${failures})`
+  );
+  console.log(
+    `match ${pairs.length - mismatches.length}/${pairs.length} = ${(((pairs.length - mismatches.length) / pairs.length) * 100).toFixed(3)}%`
+  );
+  console.log(
+    `time: node oracle ${nodeMs.toFixed(0)} ms (includes process start), ours ${ourMs.toFixed(0)} ms, fs requests ${resolver.stats.fsRequests}`
+  );
+  for (const [name, count] of [...classes].sort((a, b) => b[1] - a[1]))
+    console.log(`  ${String(count).padStart(6)}  ${name}`);
   for (const mismatch of mismatches.slice(0, 40)) console.log(JSON.stringify(mismatch));
-  if (out !== undefined) fs.writeFileSync(out, JSON.stringify({ pairs: pairs.length, mismatches, classes: Object.fromEntries(classes) }, null, 1));
+  if (out !== undefined)
+    fs.writeFileSync(
+      out,
+      JSON.stringify({ pairs: pairs.length, mismatches, classes: Object.fromEntries(classes) }, null, 1)
+    );
 }

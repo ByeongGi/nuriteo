@@ -35,7 +35,9 @@ const EDIT_MARKER = "edited in a 2,000-file Project";
 
 const files = largeProjectFiles();
 const logicalBytes = files.reduce((total, file) => total + file.bytes.byteLength, 0);
-const archive = await writeValidatedProjectBundleV1(validateProjectBundleV1Projection({ projectId, storageScopeId: scopeId, files }));
+const archive = await writeValidatedProjectBundleV1(
+  validateProjectBundleV1Projection({ projectId, storageScopeId: scopeId, files })
+);
 const checksum = createHash("sha256").update(archive.bytes).digest("base64url");
 const etag = `"content-v7-${checksum}"`;
 const projectPath = `/api/v1/workspaces/users/${userId}/projects/${projectId}`;
@@ -43,12 +45,29 @@ const downloadPath = `${projectPath}/content/${bundleId}`;
 const savePath = `${projectPath}/save-sessions`;
 const requests: string[] = [];
 const uploadedParts = new Map<number, Buffer>();
-let saveRequest: { physicalBytes: number; logicalBytes: number; fileCount: number; sha256: string; parts: { partNumber: number; expectedBytes: number; sha256: string }[] } | undefined;
+let saveRequest:
+  | {
+      physicalBytes: number;
+      logicalBytes: number;
+      fileCount: number;
+      sha256: string;
+      parts: { partNumber: number; expectedBytes: number; sha256: string }[];
+    }
+  | undefined;
 let projectVersion = 7;
 
-assert.ok(fs.existsSync(serverEntry), "Run the production build (pnpm --filter @nuriteo/web build) before this browser check.");
-fs.cpSync(path.join(webRoot, ".next/static"), path.join(standaloneWeb, ".next/static"), { force: true, recursive: true });
-fs.cpSync(path.join(webRoot, "public/runtime"), path.join(standaloneWeb, "public/runtime"), { force: true, recursive: true });
+assert.ok(
+  fs.existsSync(serverEntry),
+  "Run the production build (pnpm --filter @nuriteo/web build) before this browser check."
+);
+fs.cpSync(path.join(webRoot, ".next/static"), path.join(standaloneWeb, ".next/static"), {
+  force: true,
+  recursive: true
+});
+fs.cpSync(path.join(webRoot, "public/runtime"), path.join(standaloneWeb, "public/runtime"), {
+  force: true,
+  recursive: true
+});
 
 const coreFailures: string[] = [];
 const core = http.createServer((request, response) => {
@@ -64,19 +83,36 @@ async function handleCore(request: http.IncomingMessage, response: http.ServerRe
   response.setHeader("cache-control", "private, no-store");
   response.setHeader("x-request-id", "large-project-browser");
   if (!request.headers.cookie?.includes("nuriteo_dev_session=large")) return problem(response, 401);
-  if (request.method === "GET" && requestPath === "/api/v1/me") return json(response, {
-    user: { id: userId, email: "large@example.test", display_name: "Large User", is_instance_admin: false },
-    session: { id: sessionId, last_seen_at: now, idle_expires_at: "2026-12-21T01:00:00.000Z", absolute_expires_at: "2026-12-22T00:00:00.000Z" }
-  });
-  if (request.method === "GET" && requestPath === "/api/v1/me/workspaces") return json(response, {
-    workspaces: [{ ownerType: "user", ownerId: userId, displayLabel: "Large Personal", storageScopeId: scopeId }]
-  });
-  if (request.method === "GET" && requestPath === "/api/v1/mfa") return json(response, {
-    localAccount: true, enrolled: false, pendingEnrollment: false, recoveryCodesRemaining: 0, policyMode: "off",
-    gracePeriodDays: 7, required: false, deadlineAt: null, restricted: false, notificationState: "none"
-  });
+  if (request.method === "GET" && requestPath === "/api/v1/me")
+    return json(response, {
+      user: { id: userId, email: "large@example.test", display_name: "Large User", is_instance_admin: false },
+      session: {
+        id: sessionId,
+        last_seen_at: now,
+        idle_expires_at: "2026-12-21T01:00:00.000Z",
+        absolute_expires_at: "2026-12-22T00:00:00.000Z"
+      }
+    });
+  if (request.method === "GET" && requestPath === "/api/v1/me/workspaces")
+    return json(response, {
+      workspaces: [{ ownerType: "user", ownerId: userId, displayLabel: "Large Personal", storageScopeId: scopeId }]
+    });
+  if (request.method === "GET" && requestPath === "/api/v1/mfa")
+    return json(response, {
+      localAccount: true,
+      enrolled: false,
+      pendingEnrollment: false,
+      recoveryCodesRemaining: 0,
+      policyMode: "off",
+      gracePeriodDays: 7,
+      required: false,
+      deadlineAt: null,
+      restricted: false,
+      notificationState: "none"
+    });
   const collection = `/api/v1/workspaces/users/${userId}/projects`;
-  if (request.method === "GET" && requestPath.startsWith(`${collection}?`)) return json(response, { items: [project()], nextCursor: null });
+  if (request.method === "GET" && requestPath.startsWith(`${collection}?`))
+    return json(response, { items: [project()], nextCursor: null });
   if (request.method === "GET" && requestPath === projectPath) {
     response.setHeader("etag", `"project-v${projectVersion}"`);
     return json(response, project());
@@ -84,15 +120,23 @@ async function handleCore(request: http.IncomingMessage, response: http.ServerRe
   if (request.method === "GET" && requestPath === `${projectPath}/content`) {
     response.setHeader("etag", etag);
     return json(response, {
-      projectId, projectVersion: 7, bundleId, etag, checksumAlgorithm: "sha-256", checksum,
-      physicalBytes: archive.bytes.byteLength, logicalBytes: archive.manifest.logicalBytes,
-      fileCount: archive.manifest.fileCount, format: "project-bundle-v1", downloadUrl: downloadPath
+      projectId,
+      projectVersion: 7,
+      bundleId,
+      etag,
+      checksumAlgorithm: "sha-256",
+      checksum,
+      physicalBytes: archive.bytes.byteLength,
+      logicalBytes: archive.manifest.logicalBytes,
+      fileCount: archive.manifest.fileCount,
+      format: "project-bundle-v1",
+      downloadUrl: downloadPath
     });
   }
   if (request.method === "GET" && requestPath === downloadPath) {
     assert.equal(request.headers["if-match"], etag);
     response.statusCode = 200;
-    response.setHeader("content-disposition", "attachment; filename=\"nuriteo-project-bundle.tar\"");
+    response.setHeader("content-disposition", 'attachment; filename="nuriteo-project-bundle.tar"');
     response.setHeader("content-length", String(archive.bytes.byteLength));
     response.setHeader("content-type", "application/octet-stream");
     response.setHeader("etag", etag);
@@ -105,15 +149,31 @@ async function handleCore(request: http.IncomingMessage, response: http.ServerRe
     saveRequest = JSON.parse((await body(request)).toString("utf8")) as NonNullable<typeof saveRequest>;
     // A bundle up to 64 MiB goes up in one request, a larger one in 16 MiB parts.
     const single = saveRequest.parts.length === 0;
-    return json(response, {
-      expiresAt: "2026-12-21T12:00:00Z", idempotentRetry: false, partCount: single ? 1 : saveRequest.parts.length,
-      sessionId: saveSessionId, uploadMode: single ? "single" : "multipart",
-      upload: single ? relayCapability(`${savePath}/${saveSessionId}/upload`, saveRequest.sha256, saveRequest.physicalBytes) : null
-    }, 201);
+    return json(
+      response,
+      {
+        expiresAt: "2026-12-21T12:00:00Z",
+        idempotentRetry: false,
+        partCount: single ? 1 : saveRequest.parts.length,
+        sessionId: saveSessionId,
+        uploadMode: single ? "single" : "multipart",
+        upload: single
+          ? relayCapability(`${savePath}/${saveSessionId}/upload`, saveRequest.sha256, saveRequest.physicalBytes)
+          : null
+      },
+      201
+    );
   }
   if (request.method === "POST" && requestPath === `${savePath}/${saveSessionId}/parts`) {
-    const { parts } = JSON.parse((await body(request)).toString("utf8")) as { parts: { partNumber: number; expectedBytes: number; sha256: string }[] };
-    return json(response, parts.map((part) => relayCapability(`${savePath}/${saveSessionId}/upload/parts/${part.partNumber}`, part.sha256, part.expectedBytes)));
+    const { parts } = JSON.parse((await body(request)).toString("utf8")) as {
+      parts: { partNumber: number; expectedBytes: number; sha256: string }[];
+    };
+    return json(
+      response,
+      parts.map((part) =>
+        relayCapability(`${savePath}/${saveSessionId}/upload/parts/${part.partNumber}`, part.sha256, part.expectedBytes)
+      )
+    );
   }
   if (request.method === "PUT" && requestPath === `${savePath}/${saveSessionId}/upload`) {
     const bytes = await body(request);
@@ -123,7 +183,10 @@ async function handleCore(request: http.IncomingMessage, response: http.ServerRe
     response.end();
     return;
   }
-  const partUpload = request.method === "PUT" ? new RegExp(`^${savePath}/${saveSessionId}/upload/parts/(\\d+)$`, "u").exec(requestPath) : null;
+  const partUpload =
+    request.method === "PUT"
+      ? new RegExp(`^${savePath}/${saveSessionId}/upload/parts/(\\d+)$`, "u").exec(requestPath)
+      : null;
   if (partUpload) {
     const bytes = await body(request);
     const partNumber = Number(partUpload[1]);
@@ -181,16 +244,24 @@ try {
       await cdp.send("Profiler.start");
     }
     const started = Date.now();
-    await page.goto(`${standalone.origin}/projects/${projectId}/studio?workspace=${scopeId}`, { waitUntil: "domcontentloaded" });
+    await page.goto(`${standalone.origin}/projects/${projectId}/studio?workspace=${scopeId}`, {
+      waitUntil: "domcontentloaded"
+    });
     try {
       await page.getByText("이 브라우저에 서버 저장본 v7을 준비했습니다.").waitFor({ timeout: 180_000 });
     } catch (error) {
       const visibleText = (await page.locator("body").innerText()).slice(0, 4_096);
-      throw new Error(`The large Project did not open.\nRequests:\n${requests.slice(-20).join("\n")}\nPage:\n${visibleText}`, { cause: error });
+      throw new Error(
+        `The large Project did not open.\nRequests:\n${requests.slice(-20).join("\n")}\nPage:\n${visibleText}`,
+        { cause: error }
+      );
     }
     const openMs = Date.now() - started;
     if (profileDir !== undefined) {
-      fs.writeFileSync(path.join(profileDir, "open.cpuprofile"), JSON.stringify((await cdp.send("Profiler.stop")).profile));
+      fs.writeFileSync(
+        path.join(profileDir, "open.cpuprofile"),
+        JSON.stringify((await cdp.send("Profiler.stop")).profile)
+      );
       await cdp.send("Profiler.start");
     }
     const openPeakRss = memory.takePeak();
@@ -211,39 +282,52 @@ try {
     const editStarted = Date.now();
     await page.keyboard.type(`// ${EDIT_MARKER}\n`);
     // The Save hashes and packs the whole Project; a Playwright click would wait on the busy page.
-    await page.getByRole("button", { name: "서버에 저장", exact: true }).evaluate((button: HTMLButtonElement) => button.click());
+    await page
+      .getByRole("button", { name: "서버에 저장", exact: true })
+      .evaluate((button: HTMLButtonElement) => button.click());
     try {
       await page.getByText("서버 저장 v8 완료 · 로컬 초안과 일치", { exact: true }).waitFor({ timeout: 180_000 });
     } catch (error) {
       const visibleText = (await page.locator("body").innerText()).slice(0, 4_096);
-      throw new Error(`The large Project did not save.\nCore failures:\n${coreFailures.join("\n")}\nRequests:\n${requests.slice(-20).join("\n")}\nPage:\n${visibleText}`, { cause: error });
+      throw new Error(
+        `The large Project did not save.\nCore failures:\n${coreFailures.join("\n")}\nRequests:\n${requests.slice(-20).join("\n")}\nPage:\n${visibleText}`,
+        { cause: error }
+      );
     }
     const saveMs = Date.now() - editStarted;
     const savePeakRss = memory.takePeak();
-    if (profileDir !== undefined) fs.writeFileSync(path.join(profileDir, "save.cpuprofile"), JSON.stringify((await cdp.send("Profiler.stop")).profile));
+    if (profileDir !== undefined)
+      fs.writeFileSync(
+        path.join(profileDir, "save.cpuprofile"),
+        JSON.stringify((await cdp.send("Profiler.stop")).profile)
+      );
     assert.deepEqual(errors, []);
 
     assert.ok(saveRequest, "the Studio must create a Save session");
     assert.equal(saveRequest.fileCount, FILE_COUNT);
     assert.equal(uploadedParts.size, Math.max(1, saveRequest.parts.length));
-    const uploaded = Buffer.concat([...uploadedParts.entries()].sort(([left], [right]) => left - right).map(([, bytes]) => bytes));
+    const uploaded = Buffer.concat(
+      [...uploadedParts.entries()].sort(([left], [right]) => left - right).map(([, bytes]) => bytes)
+    );
     assert.equal(uploaded.byteLength, saveRequest.physicalBytes);
     assert.ok(uploaded.includes(Buffer.from(EDIT_MARKER)), "the saved bundle must hold the edit");
     assert.ok(uploaded.includes(Buffer.from("files/zz-binary/blob-19.bin")), "the saved bundle must hold every file");
 
-    console.log(JSON.stringify({
-      files: FILE_COUNT,
-      logicalMiB: round(logicalBytes / 1024 / 1024),
-      bundleMiB: round(archive.bytes.byteLength / 1024 / 1024),
-      openSeconds: round(openMs / 1000),
-      rendererRssPeakDuringOpenMiB: round(openPeakRss / 1024 / 1024),
-      rendererRssAfterOpenMiB: round(openRss / 1024 / 1024),
-      pageJsHeapAfterOpenMiB: round(openHeap.usedSize / 1024 / 1024),
-      pageArrayBuffersAfterOpenMiB: round(openHeap.backingStorageSize / 1024 / 1024),
-      editAndSaveSeconds: round(saveMs / 1000),
-      rendererRssPeakDuringSaveMiB: round(savePeakRss / 1024 / 1024),
-      saveParts: Math.max(1, saveRequest.parts.length)
-    }));
+    console.log(
+      JSON.stringify({
+        files: FILE_COUNT,
+        logicalMiB: round(logicalBytes / 1024 / 1024),
+        bundleMiB: round(archive.bytes.byteLength / 1024 / 1024),
+        openSeconds: round(openMs / 1000),
+        rendererRssPeakDuringOpenMiB: round(openPeakRss / 1024 / 1024),
+        rendererRssAfterOpenMiB: round(openRss / 1024 / 1024),
+        pageJsHeapAfterOpenMiB: round(openHeap.usedSize / 1024 / 1024),
+        pageArrayBuffersAfterOpenMiB: round(openHeap.backingStorageSize / 1024 / 1024),
+        editAndSaveSeconds: round(saveMs / 1000),
+        rendererRssPeakDuringSaveMiB: round(savePeakRss / 1024 / 1024),
+        saveParts: Math.max(1, saveRequest.parts.length)
+      })
+    );
     await context.close();
   } finally {
     memory.stop();
@@ -262,17 +346,21 @@ console.log(`large Project browser check passed: ${FILE_COUNT} files opened, edi
  */
 function largeProjectFiles() {
   const result: { path: string; kind: "text" | "binary"; executable: boolean; bytes: Uint8Array }[] = [];
-  const text = (filePath: string, value: string) => result.push({ path: filePath, kind: "text", executable: false, bytes: new TextEncoder().encode(value) });
-  text("package.json", "{\"scripts\":{\"dev\":\"vite\"},\"dependencies\":{\"vite\":\"6.1.0\"}}\n");
+  const text = (filePath: string, value: string) =>
+    result.push({ path: filePath, kind: "text", executable: false, bytes: new TextEncoder().encode(value) });
+  text("package.json", '{"scripts":{"dev":"vite"},"dependencies":{"vite":"6.1.0"}}\n');
   text("src/main.tsx", "document.querySelector('#app')!.textContent = 'large project';\n");
   const binaryCount = 20;
-  const binaryBytes = Math.floor(TARGET_BYTES * 0.4 / binaryCount);
+  const binaryBytes = Math.floor((TARGET_BYTES * 0.4) / binaryCount);
   const sourceCount = FILE_COUNT - result.length - binaryCount;
   const sourceBytes = Math.floor((TARGET_BYTES * 0.6) / sourceCount);
   for (let index = 0; index < sourceCount; index += 1) {
     const folder = `packages/pkg-${String(index % 40).padStart(2, "0")}/src/module-${String(Math.floor(index / 40) % 10)}`;
     const line = `export const value${index} = ${JSON.stringify("x".repeat(60))};\n`;
-    text(`${folder}/file-${String(index).padStart(4, "0")}.ts`, line.repeat(Math.max(1, Math.floor(sourceBytes / line.length))));
+    text(
+      `${folder}/file-${String(index).padStart(4, "0")}.ts`,
+      line.repeat(Math.max(1, Math.floor(sourceBytes / line.length)))
+    );
   }
   for (let index = 0; index < binaryCount; index += 1) {
     const bytes = new Uint8Array(binaryBytes);
@@ -285,9 +373,11 @@ function largeProjectFiles() {
 }
 
 /** The page's own heap after a full collection: JS objects and ArrayBuffer contents apart. */
-async function pageHeap(cdp: import("@playwright/test").CDPSession): Promise<{ usedSize: number; backingStorageSize: number }> {
+async function pageHeap(
+  cdp: import("@playwright/test").CDPSession
+): Promise<{ usedSize: number; backingStorageSize: number }> {
   await cdp.send("HeapProfiler.collectGarbage");
-  const usage = await cdp.send("Runtime.getHeapUsage") as { usedSize: number; backingStorageSize?: number };
+  const usage = (await cdp.send("Runtime.getHeapUsage")) as { usedSize: number; backingStorageSize?: number };
   return { usedSize: usage.usedSize, backingStorageSize: usage.backingStorageSize ?? 0 };
 }
 
@@ -302,15 +392,26 @@ function rendererMemorySampler(cdp: import("@playwright/test").CDPSession) {
     const pids = processInfo.filter((info) => info.type === "renderer").map((info) => String(info.id));
     if (pids.length === 0) return 0;
     const output = execFileSync("ps", ["-o", "rss=", "-p", pids.join(",")], { encoding: "utf8" });
-    const bytes = output.split("\n").filter(Boolean).reduce((total, line) => total + Number(line.trim()) * 1024, 0);
+    const bytes = output
+      .split("\n")
+      .filter(Boolean)
+      .reduce((total, line) => total + Number(line.trim()) * 1024, 0);
     peak = Math.max(peak, bytes);
     return bytes;
   };
-  const timer = setInterval(() => { sample().catch(() => undefined); }, 250);
+  const timer = setInterval(() => {
+    sample().catch(() => undefined);
+  }, 250);
   return {
     sample,
-    takePeak(): number { const value = peak; peak = 0; return value; },
-    stop(): void { clearInterval(timer); }
+    takePeak(): number {
+      const value = peak;
+      peak = 0;
+      return value;
+    },
+    stop(): void {
+      clearInterval(timer);
+    }
   };
 }
 
@@ -318,7 +419,8 @@ function rendererMemorySampler(cdp: import("@playwright/test").CDPSession) {
 function findStandaloneWeb(root: string): string {
   const direct = path.join(root, "apps/web");
   if (fs.existsSync(path.join(direct, "server.js")) || !fs.existsSync(root)) return direct;
-  const found = fs.readdirSync(root, { recursive: true, encoding: "utf8" })
+  const found = fs
+    .readdirSync(root, { recursive: true, encoding: "utf8" })
     .find((entry) => entry.endsWith(`apps${path.sep}web${path.sep}server.js`) && !entry.includes("node_modules"));
   return found === undefined ? direct : path.dirname(path.join(root, found));
 }
@@ -336,27 +438,107 @@ function relayCapability(capabilityPath: string, sha256: string, expectedBytes: 
   };
 }
 
-function round(value: number): number { return Math.round(value * 10) / 10; }
+function round(value: number): number {
+  return Math.round(value * 10) / 10;
+}
 function project() {
-  return { id: projectId, ownerType: "user", ownerId: userId, storageScopeId: scopeId, templateId: "vite-react", slug: "large-project", name: "Large Project", state: "active", createdAt: now, updatedAt: now, archivedAt: null, version: projectVersion };
+  return {
+    id: projectId,
+    ownerType: "user",
+    ownerId: userId,
+    storageScopeId: scopeId,
+    templateId: "vite-react",
+    slug: "large-project",
+    name: "Large Project",
+    state: "active",
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: null,
+    version: projectVersion
+  };
 }
 async function body(request: http.IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   return Buffer.concat(chunks);
 }
-function json(response: http.ServerResponse, value: unknown, status = 200) { response.statusCode = status; response.setHeader("content-type", "application/json"); response.end(JSON.stringify(value)); }
-function problem(response: http.ServerResponse, status: number) { response.statusCode = status; response.setHeader("content-type", "application/problem+json"); response.end(JSON.stringify({ type: "about:blank", title: "Rejected", status, detail: "Rejected.", instance: "/api/v1", code: "REJECTED", request_id: "large-project-browser", errors: [] })); }
-async function listen(server: http.Server): Promise<void> { await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); }); }
-async function reservePort(): Promise<number> { const server = http.createServer(); await listen(server); const address = server.address(); assert.ok(address && typeof address !== "string"); await new Promise<void>((resolve) => server.close(() => resolve())); return address.port; }
+function json(response: http.ServerResponse, value: unknown, status = 200) {
+  response.statusCode = status;
+  response.setHeader("content-type", "application/json");
+  response.end(JSON.stringify(value));
+}
+function problem(response: http.ServerResponse, status: number) {
+  response.statusCode = status;
+  response.setHeader("content-type", "application/problem+json");
+  response.end(
+    JSON.stringify({
+      type: "about:blank",
+      title: "Rejected",
+      status,
+      detail: "Rejected.",
+      instance: "/api/v1",
+      code: "REJECTED",
+      request_id: "large-project-browser",
+      errors: []
+    })
+  );
+}
+async function listen(server: http.Server): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+}
+async function reservePort(): Promise<number> {
+  const server = http.createServer();
+  await listen(server);
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return address.port;
+}
 async function startWeb(corePort: number) {
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const port = await reservePort();
     const origin = `http://127.0.0.1:${port}`;
-    const child = spawn(process.execPath, [serverEntry], { cwd: standaloneWeb, env: { ...process.env, HOSTNAME: "127.0.0.1", NURITEO_INTERNAL_API_URL: `http://127.0.0.1:${corePort}`, PORT: String(port) }, stdio: "ignore" });
-    try { await ready(origin, child); return { child, origin }; } catch { await stopChild(child); }
+    const child = spawn(process.execPath, [serverEntry], {
+      cwd: standaloneWeb,
+      env: {
+        ...process.env,
+        HOSTNAME: "127.0.0.1",
+        NURITEO_INTERNAL_API_URL: `http://127.0.0.1:${corePort}`,
+        PORT: String(port)
+      },
+      stdio: "ignore"
+    });
+    try {
+      await ready(origin, child);
+      return { child, origin };
+    } catch {
+      await stopChild(child);
+    }
   }
   throw new Error("standalone Web did not bind after bounded retries");
 }
-async function ready(origin: string, child: ReturnType<typeof spawn>) { const deadline = Date.now() + 15_000; while (Date.now() < deadline) { if (child.exitCode !== null) throw new Error("standalone exited"); try { const response = await fetch(`${origin}/sign-in`, { redirect: "manual" }); if (response.status < 500) return; } catch { /* starting */ } await new Promise((resolve) => setTimeout(resolve, 100)); } throw new Error("standalone readiness timed out"); }
-async function stopChild(child: ReturnType<typeof spawn>) { if (child.exitCode !== null) return; child.kill("SIGTERM"); const exited = new Promise<boolean>((resolve) => child.once("exit", () => resolve(true))); if (await Promise.race([exited, new Promise<false>((resolve) => setTimeout(() => resolve(false), 2_000))])) return; child.kill("SIGKILL"); await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 1_000))]); }
+async function ready(origin: string, child: ReturnType<typeof spawn>) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) throw new Error("standalone exited");
+    try {
+      const response = await fetch(`${origin}/sign-in`, { redirect: "manual" });
+      if (response.status < 500) return;
+    } catch {
+      /* starting */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("standalone readiness timed out");
+}
+async function stopChild(child: ReturnType<typeof spawn>) {
+  if (child.exitCode !== null) return;
+  child.kill("SIGTERM");
+  const exited = new Promise<boolean>((resolve) => child.once("exit", () => resolve(true)));
+  if (await Promise.race([exited, new Promise<false>((resolve) => setTimeout(() => resolve(false), 2_000))])) return;
+  child.kill("SIGKILL");
+  await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 1_000))]);
+}

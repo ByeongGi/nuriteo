@@ -4,9 +4,7 @@ function resolveComponentClassName<State>(
   className: StatefulClassName<State>,
   resolve: (override?: string) => string
 ): string | ((state: State) => string) {
-  return typeof className === "function"
-    ? (state) => resolve(className(state))
-    : resolve(className);
+  return typeof className === "function" ? (state) => resolve(className(state)) : resolve(className);
 }
 
 export { resolveComponentClassName };

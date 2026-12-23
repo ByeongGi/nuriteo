@@ -22,13 +22,29 @@ import { attachEditorKeybindings } from "@/projects/_utils/project-editor-keybin
 import { editorLanguageForPath } from "@/projects/_utils/project-editor-language.ts";
 import { DEFAULT_EDITOR_SETTINGS } from "@/projects/_utils/project-editor-settings.ts";
 import type { EditorSettings } from "@/projects/_utils/project-editor-settings.ts";
-import { attachEslint, formatEditorForSave, installProjectEditorTooling, setProjectToolingCopy, setProjectToolingReader, trackToolingModel } from "@/projects/_utils/project-editor-tooling.ts";
+import {
+  attachEslint,
+  formatEditorForSave,
+  installProjectEditorTooling,
+  setProjectToolingCopy,
+  setProjectToolingReader,
+  trackToolingModel
+} from "@/projects/_utils/project-editor-tooling.ts";
 import { EDITOR_THEME_CHANGE_EVENT, parseEditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
 import type { EditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
 import { installJsonLanguage } from "@/projects/_utils/project-json-language.ts";
 import { registerMarkdownOutline } from "@/projects/_utils/project-markdown-outline.ts";
-import { defineImportedMonacoTheme, defineProjectMonacoThemes, resolveProjectMonacoTheme } from "@/projects/_utils/project-monaco-theme.ts";
-import { configureMonacoTypeScript, disposeProjectMonacoWorkspace, monacoModelPath, syncProjectMonacoWorkspace } from "@/projects/_utils/project-monaco-workspace.ts";
+import {
+  defineImportedMonacoTheme,
+  defineProjectMonacoThemes,
+  resolveProjectMonacoTheme
+} from "@/projects/_utils/project-monaco-theme.ts";
+import {
+  configureMonacoTypeScript,
+  disposeProjectMonacoWorkspace,
+  monacoModelPath,
+  syncProjectMonacoWorkspace
+} from "@/projects/_utils/project-monaco-workspace.ts";
 import { installYamlLanguage } from "@/projects/_utils/project-yaml-language.ts";
 import { textReplacement } from "@/projects/_utils/text-replacement.ts";
 import type { RuntimeWorkspaceFile } from "#src/runtime/runtime-adapter.ts";
@@ -65,18 +81,40 @@ if (typeof globalThis.Worker !== "undefined") {
   globalThis.MonacoEnvironment = {
     getWorker(_moduleId: string, label: string) {
       if (label === "json") {
-        return new Worker(new URL("../../../node_modules/monaco-editor/esm/vs/language/json/json.worker.js", import.meta.url), { type: "module" });
+        return new Worker(
+          new URL("../../../node_modules/monaco-editor/esm/vs/language/json/json.worker.js", import.meta.url),
+          { type: "module" }
+        );
       }
       if (label === "css" || label === "scss" || label === "less") {
-        return new Worker(new URL("../../../node_modules/monaco-editor/esm/vs/language/css/css.worker.js", import.meta.url), { type: "module" });
+        return new Worker(
+          new URL("../../../node_modules/monaco-editor/esm/vs/language/css/css.worker.js", import.meta.url),
+          { type: "module" }
+        );
       }
-      if (label === "html" || label === "handlebars" || label === "razor" || label === "vue" || label === "svelte" || label === "astro") {
-        return new Worker(new URL("../../../node_modules/monaco-editor/esm/vs/language/html/html.worker.js", import.meta.url), { type: "module" });
+      if (
+        label === "html" ||
+        label === "handlebars" ||
+        label === "razor" ||
+        label === "vue" ||
+        label === "svelte" ||
+        label === "astro"
+      ) {
+        return new Worker(
+          new URL("../../../node_modules/monaco-editor/esm/vs/language/html/html.worker.js", import.meta.url),
+          { type: "module" }
+        );
       }
       if (label === "typescript" || label === "javascript") {
-        return new Worker(new URL("../../../node_modules/monaco-editor/esm/vs/language/typescript/ts.worker.js", import.meta.url), { type: "module" });
+        return new Worker(
+          new URL("../../../node_modules/monaco-editor/esm/vs/language/typescript/ts.worker.js", import.meta.url),
+          { type: "module" }
+        );
       }
-      return new Worker(new URL("../../../node_modules/monaco-editor/esm/vs/editor/editor.worker.js", import.meta.url), { type: "module" });
+      return new Worker(
+        new URL("../../../node_modules/monaco-editor/esm/vs/editor/editor.worker.js", import.meta.url),
+        { type: "module" }
+      );
     }
   };
 }
@@ -147,7 +185,26 @@ export interface EditorPositionRequest {
   readonly requestId: number;
 }
 
-export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_EDITOR_SETTINGS, formatRequestId, inlineCompletion, layout = "desktop", onChange, onSelectionChange, onDiagnosticsChange, path, priorityPaths = [], projectKey, readOnly, readWorkspaceText, revealPosition, saveFormatterRef, themePreference, value, workspaceFiles }: Props) {
+export function ProjectMonacoEditor({
+  collaboration,
+  editorSettings = DEFAULT_EDITOR_SETTINGS,
+  formatRequestId,
+  inlineCompletion,
+  layout = "desktop",
+  onChange,
+  onSelectionChange,
+  onDiagnosticsChange,
+  path,
+  priorityPaths = [],
+  projectKey,
+  readOnly,
+  readWorkspaceText,
+  revealPosition,
+  saveFormatterRef,
+  themePreference,
+  value,
+  workspaceFiles
+}: Props) {
   const editorText = useMessages().projectPanels.editor;
   const toolingCopy = useMessages().embed.tooling;
   const featureText = useMessages().studioFeatures.editor;
@@ -189,42 +246,55 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
 
   useEffect(() => {
     if (!mountedEditor || !hasInlineCompletion) return;
-    const provider = monaco.languages.registerInlineCompletionsProvider({ pattern: "**" }, {
-      async provideInlineCompletions(model, position, _context, token) {
-        const source = inlineCompletionRef.current;
-        if (!source || model !== mountedEditor.getModel()) return { items: [] };
-        const controller = new AbortController();
-        const cancellation = token.onCancellationRequested(() => controller.abort());
-        try {
-          await new Promise((resolve) => setTimeout(resolve, INLINE_COMPLETION_DELAY_MS));
-          if (token.isCancellationRequested) return { items: [] };
-          const offset = model.getOffsetAt(position);
-          const value = model.getValue();
-          const text = await source({
-            language: model.getLanguageId(),
-            path: pathRef.current,
-            prefix: value.slice(Math.max(0, offset - INLINE_PREFIX_CHARACTERS), offset),
-            signal: controller.signal,
-            suffix: value.slice(offset, offset + INLINE_SUFFIX_CHARACTERS)
-          });
-          if (token.isCancellationRequested || text.length === 0) return { items: [] };
-          return { items: [{ insertText: text, range: new monaco.Range(position.lineNumber, position.column, position.lineNumber, position.column) }] };
-        } catch {
-          return { items: [] };
-        } finally {
-          cancellation.dispose();
+    const provider = monaco.languages.registerInlineCompletionsProvider(
+      { pattern: "**" },
+      {
+        async provideInlineCompletions(model, position, _context, token) {
+          const source = inlineCompletionRef.current;
+          if (!source || model !== mountedEditor.getModel()) return { items: [] };
+          const controller = new AbortController();
+          const cancellation = token.onCancellationRequested(() => controller.abort());
+          try {
+            await new Promise((resolve) => setTimeout(resolve, INLINE_COMPLETION_DELAY_MS));
+            if (token.isCancellationRequested) return { items: [] };
+            const offset = model.getOffsetAt(position);
+            const value = model.getValue();
+            const text = await source({
+              language: model.getLanguageId(),
+              path: pathRef.current,
+              prefix: value.slice(Math.max(0, offset - INLINE_PREFIX_CHARACTERS), offset),
+              signal: controller.signal,
+              suffix: value.slice(offset, offset + INLINE_SUFFIX_CHARACTERS)
+            });
+            if (token.isCancellationRequested || text.length === 0) return { items: [] };
+            return {
+              items: [
+                {
+                  insertText: text,
+                  range: new monaco.Range(position.lineNumber, position.column, position.lineNumber, position.column)
+                }
+              ]
+            };
+          } catch {
+            return { items: [] };
+          } finally {
+            cancellation.dispose();
+          }
+        },
+        disposeInlineCompletions() {
+          // Items hold no resources.
         }
-      },
-      disposeInlineCompletions() {
-        // Items hold no resources.
       }
-    });
+    );
     return () => provider.dispose();
   }, [hasInlineCompletion, mountedEditor]);
   const [theme, setTheme] = useState(() => resolveProjectMonacoTheme(themePreference));
   const lintEnabledRef = useRef(editorSettings.lint);
   lintEnabledRef.current = editorSettings.lint;
-  const workspacePaths = useMemo(() => workspaceFiles === undefined ? undefined : new Set(workspaceFiles.map((file) => file.path)), [workspaceFiles]);
+  const workspacePaths = useMemo(
+    () => (workspaceFiles === undefined ? undefined : new Set(workspaceFiles.map((file) => file.path))),
+    [workspaceFiles]
+  );
   const keybindingStatusRef = useRef<HTMLDivElement>(null);
   const keybindings = editorSettings.keybindings;
 
@@ -291,19 +361,27 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
     });
   }, [priorityPaths, projectKey, readWorkspaceText, workspaceFiles]);
 
-  useEffect(() => () => {
-    if (synchronizesWorkspace) disposeProjectMonacoWorkspace(projectKey);
-  }, [projectKey, synchronizesWorkspace]);
+  useEffect(
+    () => () => {
+      if (synchronizesWorkspace) disposeProjectMonacoWorkspace(projectKey);
+    },
+    [projectKey, synchronizesWorkspace]
+  );
 
   // The editor that holds the workspace's file list tells Prettier and ESLint which files exist.
   useEffect(() => {
     if (workspacePaths === undefined || readWorkspaceText === undefined) return;
-    setProjectToolingReader(projectKey, (filePath) => workspacePaths.has(filePath) ? readWorkspaceText(filePath) : undefined);
+    setProjectToolingReader(projectKey, (filePath) =>
+      workspacePaths.has(filePath) ? readWorkspaceText(filePath) : undefined
+    );
   }, [projectKey, readWorkspaceText, workspacePaths]);
 
-  useEffect(() => () => {
-    if (synchronizesWorkspace) setProjectToolingReader(projectKey, undefined);
-  }, [projectKey, synchronizesWorkspace]);
+  useEffect(
+    () => () => {
+      if (synchronizesWorkspace) setProjectToolingReader(projectKey, undefined);
+    },
+    [projectKey, synchronizesWorkspace]
+  );
 
   useEffect(() => {
     const model = mountedEditor?.getModel();
@@ -316,7 +394,8 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
   onDiagnosticsChangeRef.current = onDiagnosticsChange;
   useEffect(() => {
     const model = mountedEditor?.getModel();
-    if (model) onDiagnosticsChangeRef.current?.(editorDiagnostics(monaco.editor.getModelMarkers({ resource: model.uri })));
+    if (model)
+      onDiagnosticsChangeRef.current?.(editorDiagnostics(monaco.editor.getModelMarkers({ resource: model.uri })));
   }, [mountedEditor, path, projectKey]);
 
   const eslintRef = useRef<ReturnType<typeof attachEslint> | null>(null);
@@ -395,7 +474,10 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
     // Monaco keeps a byte order mark out of the text; `true` counts it, so it is never typed in.
     const replacement = textReplacement(model.getValue(undefined, true), nextValue);
     if (!replacement) return;
-    const range = monaco.Range.fromPositions(model.getPositionAt(replacement.index), model.getPositionAt(replacement.index + replacement.remove));
+    const range = monaco.Range.fromPositions(
+      model.getPositionAt(replacement.index),
+      model.getPositionAt(replacement.index + replacement.remove)
+    );
     appliesExternalValueRef.current = true;
     try {
       model.pushEditOperations(editor.getSelections(), [{ range, text: replacement.insert }], () => null);
@@ -428,10 +510,16 @@ export function ProjectMonacoEditor({ collaboration, editorSettings = DEFAULT_ED
       <Editor
         height={keybindings === "default" ? "100%" : `calc(100% - ${KEYBINDING_STATUS_HEIGHT}px)`}
         language={editorLanguageForPath(path)}
-        loading={<div className="grid h-full place-items-center bg-surface text-sm text-muted-foreground" role="status">{editorText.loading}</div>}
+        loading={
+          <div className="grid h-full place-items-center bg-surface text-sm text-muted-foreground" role="status">
+            {editorText.loading}
+          </div>
+        }
         defaultValue={value}
         // The value Monaco reports leaves out a byte order mark, which the file keeps.
-        onChange={(nextValue) => emitChange(editorRef.current?.getModel()?.getValue(undefined, true) ?? nextValue ?? "")}
+        onChange={(nextValue) =>
+          emitChange(editorRef.current?.getModel()?.getValue(undefined, true) ?? nextValue ?? "")
+        }
         onValidate={(markers) => onDiagnosticsChange?.(editorDiagnostics(markers))}
         onMount={onMount}
         options={{
@@ -471,7 +559,11 @@ function editorDiagnostics(markers: readonly monaco.editor.IMarker[]): EditorDia
   }));
 }
 
-function editorOptions(settings: EditorSettings, isCompact: boolean, layout: StudioLayout): monaco.editor.IStandaloneEditorConstructionOptions {
+function editorOptions(
+  settings: EditorSettings,
+  isCompact: boolean,
+  layout: StudioLayout
+): monaco.editor.IStandaloneEditorConstructionOptions {
   return {
     ...desktopEditorOptions(settings, isCompact),
     ...(layout === "desktop" ? {} : touchEditorOptions(layout))
@@ -483,7 +575,9 @@ function editorOptions(settings: EditorSettings, isCompact: boolean, layout: Stu
  * and smooth caret and scroll animations lag behind a finger. A phone also gives up the gutter and
  * soft-wraps, since it has no room to scroll sideways.
  */
-function touchEditorOptions(layout: Exclude<StudioLayout, "desktop">): monaco.editor.IStandaloneEditorConstructionOptions {
+function touchEditorOptions(
+  layout: Exclude<StudioLayout, "desktop">
+): monaco.editor.IStandaloneEditorConstructionOptions {
   const phone = layout === "phone";
   return {
     cursorSmoothCaretAnimation: "off",
@@ -495,16 +589,21 @@ function touchEditorOptions(layout: Exclude<StudioLayout, "desktop">): monaco.ed
     scrollbar: { horizontalScrollbarSize: TOUCH_SCROLLBAR_SIZE, verticalScrollbarSize: TOUCH_SCROLLBAR_SIZE },
     smoothScrolling: false,
     stickyScroll: { enabled: false },
-    ...(phone ? {
-      folding: false,
-      glyphMargin: false,
-      lineNumbersMinChars: PHONE_LINE_NUMBER_CHARACTERS,
-      wordWrap: "on"
-    } : {})
+    ...(phone
+      ? {
+          folding: false,
+          glyphMargin: false,
+          lineNumbersMinChars: PHONE_LINE_NUMBER_CHARACTERS,
+          wordWrap: "on"
+        }
+      : {})
   };
 }
 
-function desktopEditorOptions(settings: EditorSettings, isCompact: boolean): monaco.editor.IStandaloneEditorConstructionOptions {
+function desktopEditorOptions(
+  settings: EditorSettings,
+  isCompact: boolean
+): monaco.editor.IStandaloneEditorConstructionOptions {
   return {
     accessibilitySupport: "auto",
     automaticLayout: true,

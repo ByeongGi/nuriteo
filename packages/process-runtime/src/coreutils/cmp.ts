@@ -55,7 +55,12 @@ const octal = (byte: number) => byte.toString(8).padStart(3);
 function byteCount(text: string): number | undefined {
   const found = /^(0x[0-9a-fA-F]+|0[0-7]*|[1-9]\d*)([kKMGTPEZY]?(iB|B)?|[bcw])?$/.exec(text);
   if (found === null) return undefined;
-  const value = found[1]?.startsWith("0x") === true ? parseInt(found[1].slice(2), 16) : found[1]?.startsWith("0") === true ? parseInt(found[1], 8) : Number(found[1]);
+  const value =
+    found[1]?.startsWith("0x") === true
+      ? parseInt(found[1].slice(2), 16)
+      : found[1]?.startsWith("0") === true
+        ? parseInt(found[1], 8)
+        : Number(found[1]);
   const suffix = found[2] ?? "";
   if (suffix === "b") return value * 512;
   if (suffix === "c") return value;
@@ -69,12 +74,20 @@ function byteCount(text: string): number | undefined {
 export default utility({
   name: "cmp",
   usage: "[OPTION]... FILE1 [FILE2 [SKIP1 [SKIP2]]]",
-  summary: "Compare two files byte by byte. The optional SKIP1 and SKIP2 specify the number of bytes to skip at the beginning of each file (zero by default). Exit 0 if inputs are the same, 1 if different, 2 if trouble.",
+  summary:
+    "Compare two files byte by byte. The optional SKIP1 and SKIP2 specify the number of bytes to skip at the beginning of each file (zero by default). Exit 0 if inputs are the same, 1 if different, 2 if trouble.",
   usageStatus: 2,
   usageHint: "cmp: Try 'cmp --help' for more information.\n",
   options: [
     { key: "b", short: "b", long: "print-bytes", help: "print differing bytes" },
-    { key: "i", short: "i", long: "ignore-initial", arg: "required", value: "SKIP", help: "skip first SKIP bytes of both inputs; SKIP1:SKIP2 skips differently" },
+    {
+      key: "i",
+      short: "i",
+      long: "ignore-initial",
+      arg: "required",
+      value: "SKIP",
+      help: "skip first SKIP bytes of both inputs; SKIP1:SKIP2 skips differently"
+    },
     { key: "l", short: "l", long: "verbose", help: "output byte numbers and differing byte values" },
     { key: "n", short: "n", long: "bytes", arg: "required", value: "LIMIT", help: "compare at most LIMIT bytes" },
     { key: "s", short: "s", long: "quiet", help: "suppress all normal output" },
@@ -126,7 +139,11 @@ export default utility({
           return 2;
         }
         streams.push(new Stream(run, name, fd));
-        sizes.push((stat.st_mode & MODE.S_IFMT) === MODE.S_IFREG ? Math.max(0, stat.st_size - (skips[streams.length - 1] as number)) : Infinity);
+        sizes.push(
+          (stat.st_mode & MODE.S_IFMT) === MODE.S_IFREG
+            ? Math.max(0, stat.st_size - (skips[streams.length - 1] as number))
+            : Infinity
+        );
       }
       const [a, b] = streams as [Stream, Stream];
       a.skip(skips[0] as number);
@@ -147,7 +164,10 @@ export default utility({
           if (!silent) {
             if (offset === 0) run.error(`EOF on ${ended.name} which is empty`);
             else if (list) run.error(`EOF on ${ended.name} after byte ${offset}`);
-            else run.error(`EOF on ${ended.name} after byte ${offset}, ${previous === 10 ? `line ${lines - 1}` : `in line ${lines}`}`);
+            else
+              run.error(
+                `EOF on ${ended.name} after byte ${offset}, ${previous === 10 ? `line ${lines - 1}` : `in line ${lines}`}`
+              );
           }
           return 1;
         }
@@ -162,11 +182,17 @@ export default utility({
             if (silent) return 1;
             if (!list) {
               const detail = printBytes ? ` is ${octal(x)} ${shown(x)} ${octal(y)} ${shown(y)}` : "";
-              run.out.bin(`${names[0]} ${names[1]} differ: ${printBytes ? "byte" : "char"} ${position}, line ${lines}${detail}\n`);
+              run.out.bin(
+                `${names[0]} ${names[1]} differ: ${printBytes ? "byte" : "char"} ${position}, line ${lines}${detail}\n`
+              );
               return 1;
             }
             differed = true;
-            run.out.bin(printBytes ? `${String(position).padStart(width)} ${octal(x)} ${shown(x).padEnd(4)} ${octal(y)} ${shown(y)}\n` : `${String(position).padStart(width)} ${octal(x)} ${octal(y)}\n`);
+            run.out.bin(
+              printBytes
+                ? `${String(position).padStart(width)} ${octal(x)} ${shown(x).padEnd(4)} ${octal(y)} ${shown(y)}\n`
+                : `${String(position).padStart(width)} ${octal(x)} ${octal(y)}\n`
+            );
           }
           if (x === 10) lines += 1;
           previous = x;

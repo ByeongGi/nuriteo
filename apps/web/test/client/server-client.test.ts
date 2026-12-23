@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 
-import {
-  ApiConfigurationError,
-  ApiResponseTooLargeError,
-  ApiTimeoutError
-} from "@nuriteo/api-client";
+import { ApiConfigurationError, ApiResponseTooLargeError, ApiTimeoutError } from "@nuriteo/api-client";
 
 import {
   DEFAULT_SERVER_API_TIMEOUT_MS,
@@ -49,11 +45,14 @@ function testForwardedHeaderValidation(): void {
       "x-request-id": "edge:request-01"
     })
   );
-  assert.deepEqual([...valid.entries()], [
-    ["cookie", "session=request-a"],
-    ["traceparent", VALID_TRACEPARENT],
-    ["x-request-id", "edge:request-01"]
-  ]);
+  assert.deepEqual(
+    [...valid.entries()],
+    [
+      ["cookie", "session=request-a"],
+      ["traceparent", VALID_TRACEPARENT],
+      ["x-request-id", "edge:request-01"]
+    ]
+  );
 
   for (const [name, value] of [
     ["x-request-id", "contains a space"],
@@ -72,10 +71,7 @@ function testForwardedHeaderValidation(): void {
     }
   };
   assert.equal(selectForwardedHeaders(unsafeCookieHeaders).has("cookie"), false);
-  assert.equal(
-    selectForwardedHeaders(new Headers({ cookie: `session=${"x".repeat(8_193)}` })).has("cookie"),
-    false
-  );
+  assert.equal(selectForwardedHeaders(new Headers({ cookie: `session=${"x".repeat(8_193)}` })).has("cookie"), false);
 }
 
 async function testStrictOutboundHeadersAndNoStore(): Promise<void> {
@@ -117,13 +113,16 @@ async function testStrictOutboundHeadersAndNoStore(): Promise<void> {
   assert.equal(receivedInit?.cache, "no-store");
   assert.equal(receivedInit?.credentials, "omit");
   const headers = new Headers(receivedInit?.headers);
-  assert.deepEqual([...headers.entries()], [
-    ["accept", "application/json, application/problem+json, text/plain"],
-    ["content-type", "application/json"],
-    ["cookie", "session=trusted-request"],
-    ["traceparent", VALID_TRACEPARENT],
-    ["x-request-id", "trusted-request-id"]
-  ]);
+  assert.deepEqual(
+    [...headers.entries()],
+    [
+      ["accept", "application/json, application/problem+json, text/plain"],
+      ["content-type", "application/json"],
+      ["cookie", "session=trusted-request"],
+      ["traceparent", VALID_TRACEPARENT],
+      ["x-request-id", "trusted-request-id"]
+    ]
+  );
 }
 
 async function testConcurrentRequestIsolation(): Promise<void> {
@@ -133,7 +132,8 @@ async function testConcurrentRequestIsolation(): Promise<void> {
     releaseFirstRequest = resolve;
   });
 
-  const createFetch = (shouldWait: boolean): typeof globalThis.fetch =>
+  const createFetch =
+    (shouldWait: boolean): typeof globalThis.fetch =>
     async (_input, init) => {
       if (shouldWait) {
         await firstRequestBlocked;

@@ -9,7 +9,11 @@ export type ResponseHead = {
 };
 
 /** How a response body ends (RFC 9112 section 6.3). */
-export type Framing = { readonly kind: "none" } | { readonly kind: "length"; readonly bytes: number } | { readonly kind: "chunked" } | { readonly kind: "close" };
+export type Framing =
+  | { readonly kind: "none" }
+  | { readonly kind: "length"; readonly bytes: number }
+  | { readonly kind: "chunked" }
+  | { readonly kind: "close" };
 
 export class HttpParseError extends Error {
   constructor(message: string) {
@@ -32,7 +36,17 @@ const encoder = new TextEncoder();
 const latin1 = new TextDecoder("latin1");
 
 /** Hop-by-hop fields (RFC 9110 section 7.6.1) and fields this client frames itself. */
-export const HOP_BY_HOP: ReadonlySet<string> = new Set(["connection", "keep-alive", "proxy-connection", "transfer-encoding", "te", "trailer", "upgrade", "proxy-authenticate", "proxy-authorization"]);
+export const HOP_BY_HOP: ReadonlySet<string> = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-connection",
+  "transfer-encoding",
+  "te",
+  "trailer",
+  "upgrade",
+  "proxy-authenticate",
+  "proxy-authorization"
+]);
 
 export function serializeHead(method: string, target: string, headers: HeaderList): Uint8Array {
   let head = `${method} ${target} HTTP/1.1\r\n`;
@@ -154,27 +168,55 @@ export function parseHead(bytes: Uint8Array): ResponseHead {
   const headers: [string, string][] = [];
   for (const line of lines.slice(1)) {
     const colon = line.indexOf(":");
-    if (colon <= 0 || /[\s]/.test(line.slice(0, colon))) throw new HttpParseError(`bad header line ${JSON.stringify(line)}`);
+    if (colon <= 0 || /[\s]/.test(line.slice(0, colon)))
+      throw new HttpParseError(`bad header line ${JSON.stringify(line)}`);
     headers.push([line.slice(0, colon).toLowerCase(), line.slice(colon + 1).trim()]);
   }
-  const tokens = headers.filter(([name]) => name === "connection").flatMap(([, value]) => value.toLowerCase().split(",").map((token) => token.trim()));
+  const tokens = headers
+    .filter(([name]) => name === "connection")
+    .flatMap(([, value]) =>
+      value
+        .toLowerCase()
+        .split(",")
+        .map((token) => token.trim())
+    );
   const http11 = statusLine[1] === "1";
-  return { status: Number(statusLine[2]), statusText: statusLine[3] ?? "", headers, keepAlive: http11 ? !tokens.includes("close") : tokens.includes("keep-alive") };
+  return {
+    status: Number(statusLine[2]),
+    statusText: statusLine[3] ?? "",
+    headers,
+    keepAlive: http11 ? !tokens.includes("close") : tokens.includes("keep-alive")
+  };
 }
 
 /** The body framing of a response to `method` (RFC 9112 section 6.3, in its order). */
 export function framingOf(method: string, head: ResponseHead): Framing {
-  if (method === "HEAD" || head.status === 204 || head.status === 304 || (head.status >= 100 && head.status < 200)) return { kind: "none" };
-  const encodings = head.headers.filter(([name]) => name === "transfer-encoding").flatMap(([, value]) => value.toLowerCase().split(",").map((token) => token.trim()));
+  if (method === "HEAD" || head.status === 204 || head.status === 304 || (head.status >= 100 && head.status < 200))
+    return { kind: "none" };
+  const encodings = head.headers
+    .filter(([name]) => name === "transfer-encoding")
+    .flatMap(([, value]) =>
+      value
+        .toLowerCase()
+        .split(",")
+        .map((token) => token.trim())
+    );
   if (encodings.length > 0) {
     if (encodings.at(-1) === "chunked") return { kind: "chunked" };
     return { kind: "close" };
   }
-  const lengths = [...new Set(head.headers.filter(([name]) => name === "content-length").flatMap(([, value]) => value.split(",").map((token) => token.trim())))];
+  const lengths = [
+    ...new Set(
+      head.headers
+        .filter(([name]) => name === "content-length")
+        .flatMap(([, value]) => value.split(",").map((token) => token.trim()))
+    )
+  ];
   if (lengths.length > 1) throw new HttpParseError(`conflicting content-length ${lengths.join(", ")}`);
   if (lengths.length === 1) {
     const bytes = Number(lengths[0]);
-    if (!/^\d+$/.test(lengths[0] ?? "") || !Number.isSafeInteger(bytes)) throw new HttpParseError(`bad content-length ${lengths[0]}`);
+    if (!/^\d+$/.test(lengths[0] ?? "") || !Number.isSafeInteger(bytes))
+      throw new HttpParseError(`bad content-length ${lengths[0]}`);
     return { kind: "length", bytes };
   }
   return { kind: "close" };
@@ -184,7 +226,11 @@ export function framingOf(method: string, head: ResponseHead): Framing {
  * A response body as a stream. `settled` gets `true` once the body ended on its framing with the
  * connection still usable, `false` when it ended any other way (cancel, error, close-delimited).
  */
-export function bodyStream(reader: ByteReader, framing: Framing, settled: (reusable: boolean) => void): ReadableStream<Uint8Array> {
+export function bodyStream(
+  reader: ByteReader,
+  framing: Framing,
+  settled: (reusable: boolean) => void
+): ReadableStream<Uint8Array> {
   let remaining = framing.kind === "length" ? framing.bytes : 0;
   let chunkLeft = 0;
   let finished = false;
@@ -241,7 +287,8 @@ export function bodyStream(reader: ByteReader, framing: Framing, settled: (reusa
               }
               const chunk = await take(chunkLeft);
               chunkLeft -= chunk.byteLength;
-              if (chunkLeft === 0 && (await reader.line()) !== "") throw new HttpParseError("chunk data longer than its size");
+              if (chunkLeft === 0 && (await reader.line()) !== "")
+                throw new HttpParseError("chunk data longer than its size");
               controller.enqueue(chunk);
               return;
             }

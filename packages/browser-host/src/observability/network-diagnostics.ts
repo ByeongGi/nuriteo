@@ -62,7 +62,8 @@ function isDirectTcpDatabaseRequest(input: RuntimeNetworkDiagnosticInput): boole
 }
 
 function isDatabaseEndpoint(input: RuntimeNetworkDiagnosticInput): boolean {
-  const endpoint = `${input.host || ""}:${input.port || ""} ${input.resource || ""} ${input.command || ""}`.toLowerCase();
+  const endpoint =
+    `${input.host || ""}:${input.port || ""} ${input.resource || ""} ${input.command || ""}`.toLowerCase();
   if (input.port !== undefined && databasePorts.has(input.port)) return true;
   return databaseTokens.some((token) => endpoint.includes(token));
 }
@@ -87,4 +88,14 @@ function networkResource(input: RuntimeNetworkDiagnosticInput): string {
 
 const databasePorts = new Set([3306, 5432, 6379, 27017, 9200]);
 const databaseProtocols = new Set(["mysql:", "postgres:", "postgresql:", "redis:", "mongodb:", "mariadb:"]);
-const databaseTokens = ["database", "postgres", "postgresql", "mysql", "mariadb", "redis", "mongodb", "mongo", "elasticsearch"];
+const databaseTokens = [
+  "database",
+  "postgres",
+  "postgresql",
+  "mysql",
+  "mariadb",
+  "redis",
+  "mongodb",
+  "mongo",
+  "elasticsearch"
+];

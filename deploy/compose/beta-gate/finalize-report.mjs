@@ -23,8 +23,8 @@ const databaseLineage = required("NURITEO_BETA_GATE_DATABASE_LINEAGE");
 const objectLineage = required("NURITEO_BETA_GATE_OBJECT_LINEAGE");
 const allEvidencePasses = evidenceItems.every((item) => item.status === "PASS");
 const sameComposeProject = evidenceItems.every((item) => item.composeProject === composeProject);
-const sameDatabaseLineage = evidenceItems.every((item) =>
-  item.databaseLineage === databaseLineage && item.objectLineage === objectLineage
+const sameDatabaseLineage = evidenceItems.every(
+  (item) => item.databaseLineage === databaseLineage && item.objectLineage === objectLineage
 );
 const cleanInstall = stages["clean-install"]?.status === "PASS";
 const secretScanPassed = stages["secret-scan"]?.status === "PASS";
@@ -32,15 +32,23 @@ if (!allEvidencePasses || !sameComposeProject || !sameDatabaseLineage || !cleanI
   throw new Error("aggregate attestation cannot be derived from stage evidence");
 }
 const report = {
-  schemaVersion: 1, gate: "GATE-005", verdict: allEvidencePasses ? "self-hosted-beta-ready" : "blocked",
-  cleanInstall, sameComposeProject, sameDatabaseLineage, secretsFound: !secretScanPassed,
+  schemaVersion: 1,
+  gate: "GATE-005",
+  verdict: allEvidencePasses ? "self-hosted-beta-ready" : "blocked",
+  cleanInstall,
+  sameComposeProject,
+  sameDatabaseLineage,
+  secretsFound: !secretScanPassed,
   run: {
-    composeProject, databaseLineage, objectLineage,
+    composeProject,
+    databaseLineage,
+    objectLineage,
     containerIds: JSON.parse(fs.readFileSync(required("NURITEO_BETA_GATE_CONTAINER_LEDGER"), "utf8"))
   },
   releaseLineage: {
     alphaBaselineCommit: contract.alphaBaselineCommit,
-    releaseCommit: required("NURITEO_BETA_GATE_RELEASE_COMMIT"), workingTreeClean: true,
+    releaseCommit: required("NURITEO_BETA_GATE_RELEASE_COMMIT"),
+    workingTreeClean: true,
     images: JSON.parse(fs.readFileSync(required("NURITEO_BETA_GATE_IMAGE_LEDGER"), "utf8"))
   },
   stages

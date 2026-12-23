@@ -1,5 +1,1 @@
-export {
-  activateIntegrationCa,
-  listIntegrationCas,
-  stageIntegrationCa
-} from "@nuriteo/api-client";
+export { activateIntegrationCa, listIntegrationCas, stageIntegrationCa } from "@nuriteo/api-client";

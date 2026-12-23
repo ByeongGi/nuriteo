@@ -101,12 +101,9 @@ export function useProjectGitPanel(project: Project) {
       return;
     }
     await run(async () => {
-      const result = await connectGitProvider(
-        createBrowserApiClient(),
-        parsed.data.providerId,
-        parsed.data.token,
-        { csrfToken: readCsrfCredential() }
-      );
+      const result = await connectGitProvider(createBrowserApiClient(), parsed.data.providerId, parsed.data.token, {
+        csrfToken: readCsrfCredential()
+      });
       setConnections((items) => [...items, result.data]);
       form.reset();
       return g.connected;
@@ -129,7 +126,7 @@ export function useProjectGitPanel(project: Project) {
         parsed.data.token,
         { csrfToken: readCsrfCredential() }
       );
-      setConnections((items) => items.map((item) => item.id === connection.id ? result.data : item));
+      setConnections((items) => items.map((item) => (item.id === connection.id ? result.data : item)));
       form.reset();
       return g.rotated;
     });
@@ -162,11 +159,15 @@ export function useProjectGitPanel(project: Project) {
       return;
     }
     await run(async () => {
-      const result = await importGitRepository(createBrowserApiClient(), {
-        projectId: project.id,
-        repositoryUrl: parsed.data.repositoryUrl,
-        branch: parsed.data.branch
-      }, { csrfToken: readCsrfCredential() });
+      const result = await importGitRepository(
+        createBrowserApiClient(),
+        {
+          projectId: project.id,
+          repositoryUrl: parsed.data.repositoryUrl,
+          branch: parsed.data.branch
+        },
+        { csrfToken: readCsrfCredential() }
+      );
       setRemote(result.data.remote);
       setRemoteEtag(result.etag);
       return g.imported;
@@ -176,12 +177,9 @@ export function useProjectGitPanel(project: Project) {
   async function pull() {
     if (remoteEtag === undefined) return;
     await run(async () => {
-      const result = await pullGitRemote(
-        createBrowserApiClient(),
-        project.id,
-        remoteEtag,
-        { csrfToken: readCsrfCredential() }
-      );
+      const result = await pullGitRemote(createBrowserApiClient(), project.id, remoteEtag, {
+        csrfToken: readCsrfCredential()
+      });
       setRemote(result.data.remote);
       setRemoteEtag(result.etag);
       return result.data.changedObjects === 0 ? g.upToDate : g.pulled;
@@ -203,12 +201,16 @@ export function useProjectGitPanel(project: Project) {
     }
     const targetBranch = parsed.data.branch === remote?.branch ? undefined : parsed.data.branch;
     await run(async () => {
-      const result = await commitAndPushGitRemote(createBrowserApiClient(), {
-        projectId: project.id,
-        etag: remoteEtag,
-        commitMessage: parsed.data.commitMessage,
-        branch: targetBranch
-      }, { csrfToken: readCsrfCredential() });
+      const result = await commitAndPushGitRemote(
+        createBrowserApiClient(),
+        {
+          projectId: project.id,
+          etag: remoteEtag,
+          commitMessage: parsed.data.commitMessage,
+          branch: targetBranch
+        },
+        { csrfToken: readCsrfCredential() }
+      );
       setRemote(result.data.remote);
       setRemoteEtag(result.etag);
       form.reset();
@@ -221,9 +223,8 @@ export function useProjectGitPanel(project: Project) {
 
   const connectedProviderIds = new Set(connections.map((connection) => connection.providerId));
   const availableProviders = providers.filter((provider) => !connectedProviderIds.has(provider.id));
-  const activeProvider = remote === undefined
-    ? undefined
-    : providers.find((provider) => provider.id === remote.providerId);
+  const activeProvider =
+    remote === undefined ? undefined : providers.find((provider) => provider.id === remote.providerId);
 
   function updateRemote(next: GitRemote, etag: string) {
     setRemote(next);

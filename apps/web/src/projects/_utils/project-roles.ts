@@ -6,7 +6,9 @@ import type { Messages } from "#src/i18n/messages/ko.ts";
 
 const PROJECT_ROLES = ["read", "write", "admin"] as const;
 
-export function projectRoleOptions(t: Pick<Messages, "projectPanels"> = ko): readonly { readonly value: ProjectRole; readonly label: string }[] {
+export function projectRoleOptions(
+  t: Pick<Messages, "projectPanels"> = ko
+): readonly { readonly value: ProjectRole; readonly label: string }[] {
   return PROJECT_ROLES.map((value) => ({ value, label: t.projectPanels.roles[value] }));
 }
 
@@ -29,8 +31,14 @@ export function roleValue(value: FormDataEntryValue | null): ProjectRole {
   return value === "admin" || value === "write" ? value : "read";
 }
 
-export function organizationMemberLabel(member: OrganizationMemberOption, t: Pick<Messages, "projectPanels"> = ko): string {
-  return formatMessage(t.projectPanels.roles.memberLabel, { name: member.displayName, role: organizationRoleLabel(member.role, t) });
+export function organizationMemberLabel(
+  member: OrganizationMemberOption,
+  t: Pick<Messages, "projectPanels"> = ko
+): string {
+  return formatMessage(t.projectPanels.roles.memberLabel, {
+    name: member.displayName,
+    role: organizationRoleLabel(member.role, t)
+  });
 }
 
 export function createProjectRoleDirectory(
@@ -80,9 +88,10 @@ export function directGrantMemberLabel(
   const r = t.projectPanels.roles;
   const member = memberByUserId.get(grant.userId);
   if (member !== undefined && hasUniqueMemberLabel(member)) return organizationMemberLabel(member, t);
-  const baseLabel = member === undefined
-    ? r.unknownMember
-    : formatMessage(r.duplicateName, { label: organizationMemberLabel(member, t) });
+  const baseLabel =
+    member === undefined
+      ? r.unknownMember
+      : formatMessage(r.duplicateName, { label: organizationMemberLabel(member, t) });
   const belongsToSameGroup = (candidate: DirectProjectRole): boolean => {
     const candidateMember = memberByUserId.get(candidate.userId);
     return member === undefined

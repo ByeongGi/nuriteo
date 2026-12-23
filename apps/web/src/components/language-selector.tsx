@@ -18,7 +18,12 @@ interface LanguageSelectorProps {
  * Saves the chosen language in a cookie and re-renders the server components, so the root
  * layout's `<html lang>` and every dictionary switch without a full reload.
  */
-export function LanguageSelector({ className, description, labelHidden = false, triggerClassName }: LanguageSelectorProps) {
+export function LanguageSelector({
+  className,
+  description,
+  labelHidden = false,
+  triggerClassName
+}: LanguageSelectorProps) {
   const t = useMessages();
   const current = useLocale();
   const router = useRouter();

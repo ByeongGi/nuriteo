@@ -9,10 +9,24 @@ export type ProjectSource = "template" | "zip";
 export function createProjectCreateSchema(t: Pick<Messages, "projectCreate">) {
   return z.object({
     name: z.string().min(1, t.projectCreate.nameRequired).max(200, t.projectCreate.nameTooLong),
-    slug: z.string()
+    slug: z
+      .string()
       .min(1, t.projectCreate.slugRequired)
       .max(63, t.projectCreate.slugTooLong)
       .regex(projectSlugPattern, t.projectCreate.slugPattern),
-    templateId: z.enum(["vite-react", "next-app", "vite-vue", "vite-svelte", "vite-vanilla", "node-express", "next-dashboard", "react-kanban", "express-chat"], t.projectCreate.templateRequired)
+    templateId: z.enum(
+      [
+        "vite-react",
+        "next-app",
+        "vite-vue",
+        "vite-svelte",
+        "vite-vanilla",
+        "node-express",
+        "next-dashboard",
+        "react-kanban",
+        "express-chat"
+      ],
+      t.projectCreate.templateRequired
+    )
   });
 }

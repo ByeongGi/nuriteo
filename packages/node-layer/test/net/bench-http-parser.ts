@@ -42,7 +42,8 @@ fs.writeFileSync(file, SCRIPT);
 const session = await openSession();
 const samples: Record<string, Record<string, number[]>> = { host: {}, layer: {} };
 const record = (side: string, line: string): void => {
-  for (const [shape, us] of Object.entries(JSON.parse(line) as Record<string, number>)) (samples[side]![shape] ??= []).push(us);
+  for (const [shape, us] of Object.entries(JSON.parse(line) as Record<string, number>))
+    (samples[side]![shape] ??= []).push(us);
 };
 try {
   await session.plumber.writeFiles({ "/workspace/bench-http-parser.js": SCRIPT });
@@ -50,7 +51,11 @@ try {
     const host = spawnSync(process.execPath, [file], { encoding: "utf8" });
     if (host.status !== 0) throw new Error(`host: ${host.stderr}`);
     record("host", host.stdout.trim());
-    const layer = await session.run({ argv: ["/workspace/bench-http-parser.js"], cwd: "/workspace", timeoutMs: 120_000 });
+    const layer = await session.run({
+      argv: ["/workspace/bench-http-parser.js"],
+      cwd: "/workspace",
+      timeoutMs: 120_000
+    });
     if (layer.code !== 0) throw new Error(`layer: ${layer.stderr}`);
     record("layer", layer.stdout.trim());
   }
@@ -65,6 +70,9 @@ const summary = (values: number[]): string => {
 for (const shape of Object.keys(samples["host"]!)) {
   const host = samples["host"]![shape]!;
   const layer = samples["layer"]![shape]!;
-  const ratio = [...layer].sort((a, b) => a - b)[layer.length >> 1]! / [...host].sort((a, b) => a - b)[host.length >> 1]!;
-  console.log(`${shape}: host ${summary(host)}; layer ${summary(layer)}; layer/host ${ratio.toFixed(2)}x over ${ROUNDS} rounds`);
+  const ratio =
+    [...layer].sort((a, b) => a - b)[layer.length >> 1]! / [...host].sort((a, b) => a - b)[host.length >> 1]!;
+  console.log(
+    `${shape}: host ${summary(host)}; layer ${summary(layer)}; layer/host ${ratio.toFixed(2)}x over ${ROUNDS} rounds`
+  );
 }

@@ -4,7 +4,7 @@ import type { WorkspacePagesMessages } from "#src/i18n/messages/areas/workspace-
 
 function projectRole(w: Pick<WorkspacePagesMessages, "teams">) {
   return z.preprocess(
-    (value) => value == null || value === "" ? "read" : value,
+    (value) => (value == null || value === "" ? "read" : value),
     z.enum(["read", "write", "admin"], w.teams.projects.selectProjectRole)
   );
 }

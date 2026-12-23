@@ -22,13 +22,27 @@ assert(fixtures.scope.fixtureCount === 20, "fixture catalog must have 20 entries
 assert(fixtures.fixtures.length === 20, "fixture list length must be 20");
 assert(service.summary.total === 20, "service workflow results must cover 20 fixtures");
 assert(service.summary.total === service.results.length, "service workflow total must match its result list");
-assert(service.summary.pass === service.results.filter((result) => result.status === "pass").length, "service pass count is stale");
-assert(service.summary.hold === service.results.filter((result) => result.status === "hold").length, "service hold count is stale");
-assert(service.summary.passOrHold === service.summary.pass + service.summary.hold, "service pass-or-hold count is stale");
-for (const result of service.results.filter((entry) => entry.source === "compat/ecosystem-fixture-actual-product-results.json")) {
+assert(
+  service.summary.pass === service.results.filter((result) => result.status === "pass").length,
+  "service pass count is stale"
+);
+assert(
+  service.summary.hold === service.results.filter((result) => result.status === "hold").length,
+  "service hold count is stale"
+);
+assert(
+  service.summary.passOrHold === service.summary.pass + service.summary.hold,
+  "service pass-or-hold count is stale"
+);
+for (const result of service.results.filter(
+  (entry) => entry.source === "compat/ecosystem-fixture-actual-product-results.json"
+)) {
   const measured = actualPublic.results.find((entry) => entry.id === result.id);
   assert(measured, `service public fixture ${result.id} is missing measured evidence`);
-  assert(result.status === measured.status && result.score === measured.score, `service public fixture ${result.id} drifted from measured evidence`);
+  assert(
+    result.status === measured.status && result.score === measured.score,
+    `service public fixture ${result.id} drifted from measured evidence`
+  );
 }
 assert(service.summary.passOrHold >= 14, "SG25 requires >=14 pass or documented hold");
 assert(service.summary.sg25 === "pass", "service workflow SG25 summary must pass");
@@ -45,14 +59,23 @@ assert(svelte?.validation === "actual-worker-backed", "Svelte must have actual w
 assert(vue?.grade === "supported", "Vue must be supported");
 assert(svelte?.grade === "supported", "Svelte must be supported");
 assert(next?.grade === "product-preview", "Next.js public grade must record the adapter preview claim");
-assert(webpack?.grade === "supported" && webpack.validation === "actual-browser-worker", "Webpack must retain strict-CSP browser-worker support");
-assert(rspack?.grade === "supported" && rspack.validation === "actual-browser-worker", "Rspack must retain strict-CSP browser-worker support");
+assert(
+  webpack?.grade === "supported" && webpack.validation === "actual-browser-worker",
+  "Webpack must retain strict-CSP browser-worker support"
+);
+assert(
+  rspack?.grade === "supported" && rspack.validation === "actual-browser-worker",
+  "Rspack must retain strict-CSP browser-worker support"
+);
 assert(nextjs.publicGrade === "product-preview", "nextjs-compatibility publicGrade must be product-preview");
 assert(nextjs.fullRuntimeGrade === "product-supported", "full Next.js runtime must remain product-supported");
 assert(nextjs.productSupportClaim === true, "Next.js adapter product support must be claimed");
 assert(nextjs.browserWorker.status === "pass", "full Next.js runtime must retain strict-CSP browser-worker evidence");
 assert(nextBrowserWorker.preflight.status === "pass", "Next.js browser-worker preflight must pass");
-assert(nextSecurity.status === "pass" && nextSecurity.next.releaseSecurityEligible === true, "Next.js fixture must remain on the maintained security baseline");
+assert(
+  nextSecurity.status === "pass" && nextSecurity.next.releaseSecurityEligible === true,
+  "Next.js fixture must remain on the maintained security baseline"
+);
 assert(
   nextjs.capabilities.some((entry) => entry.id === "next-app-router-dev" && entry.status === "supported"),
   "full Next.js CLI dev evidence must remain supported"

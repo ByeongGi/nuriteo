@@ -15,7 +15,10 @@ export interface RuntimeDiagnostic {
   column: number | null;
 }
 
-export function transpileTypeScript(source: string, options: TypeScriptTransformOptions = {}): {
+export function transpileTypeScript(
+  source: string,
+  options: TypeScriptTransformOptions = {}
+): {
   code: string;
   map: unknown;
   diagnostics: RuntimeDiagnostic[];
@@ -37,16 +40,17 @@ export function transpileTypeScript(source: string, options: TypeScriptTransform
   const sourceMapText = result.sourceMapText || "";
   return {
     code: result.outputText,
-    map: sourceMapText ? JSON.parse(sourceMapText) as unknown : null,
+    map: sourceMapText ? (JSON.parse(sourceMapText) as unknown) : null,
     diagnostics: normalizeDiagnostics(result.diagnostics || [])
   };
 }
 
 export function normalizeDiagnostics(diagnostics: readonly ts.Diagnostic[]): RuntimeDiagnostic[] {
   return diagnostics.map((diagnostic) => {
-    const position = diagnostic.file && typeof diagnostic.start === "number"
-      ? diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start)
-      : null;
+    const position =
+      diagnostic.file && typeof diagnostic.start === "number"
+        ? diagnostic.file.getLineAndCharacterOfPosition(diagnostic.start)
+        : null;
     const output: RuntimeDiagnostic = {
       code: diagnostic.code,
       category: ts.DiagnosticCategory[diagnostic.category],

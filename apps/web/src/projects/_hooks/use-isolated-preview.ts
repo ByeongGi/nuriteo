@@ -17,15 +17,9 @@ const RUNTIME_BOOT_TIMEOUT_MS = 10_000;
 const RUNTIME_RELAY_TIMEOUT_MS = 10_000;
 const RUNTIME_MEMORY_LIMIT_BYTES = 512 * 1024 * 1024;
 
-const runtimeFeature = createRetryableLazyFeature(
-  () => import("@/runtime/runtime-adapter.ts")
-);
-const bridgeFeature = createRetryableLazyFeature(
-  () => import("@/runtime/subdomain-preview-bridge.ts")
-);
-const assetFeature = createRetryableLazyFeature(
-  () => import("@/runtime/runtime-assets.ts")
-);
+const runtimeFeature = createRetryableLazyFeature(() => import("@/runtime/runtime-adapter.ts"));
+const bridgeFeature = createRetryableLazyFeature(() => import("@/runtime/subdomain-preview-bridge.ts"));
+const assetFeature = createRetryableLazyFeature(() => import("@/runtime/runtime-assets.ts"));
 export type BridgeFeature = Awaited<ReturnType<typeof bridgeFeature.load>>;
 
 interface PublicRuntimeBinding {
@@ -62,11 +56,7 @@ type PreviewStatus = "idle" | "loading" | "running" | "stopping";
  * Runs files in a throwaway in-browser runtime behind an isolated preview
  * origin. Nothing is saved and no account credential reaches the preview.
  */
-export function useIsolatedPreview({
-  assetRevision,
-  previewConfiguration,
-  source
-}: IsolatedPreviewInput) {
+export function useIsolatedPreview({ assetRevision, previewConfiguration, source }: IsolatedPreviewInput) {
   const p = useMessages().projectPanels.preview;
   const adapterRef = useRef<RuntimeAdapter | undefined>(undefined);
   const bridgeRef = useRef<SubdomainPreviewBridge | undefined>(undefined);
@@ -222,11 +212,12 @@ export function useIsolatedPreview({
     binding: PublicRuntimeBinding
   ): void {
     if (
-      recoveryRef.current !== null
-      || bridgeRef.current !== staleBridge
-      || adapterRef.current === undefined
-      || unmountedRef.current
-    ) return;
+      recoveryRef.current !== null ||
+      bridgeRef.current !== staleBridge ||
+      adapterRef.current === undefined ||
+      unmountedRef.current
+    )
+      return;
     const operation = operationRef.current;
     const adapter = adapterRef.current;
     const recovery = (async () => {
@@ -234,29 +225,23 @@ export function useIsolatedPreview({
       setPreviewUrl(undefined);
       setError(undefined);
       await staleBridge.dispose();
-      if (
-        unmountedRef.current
-        || operationRef.current !== operation
-        || adapterRef.current !== adapter
-      ) return;
+      if (unmountedRef.current || operationRef.current !== operation || adapterRef.current !== adapter) return;
       const nextBridge = await createBridge(bridgeModule, binding);
-      if (
-        unmountedRef.current
-        || operationRef.current !== operation
-        || adapterRef.current !== adapter
-      ) {
+      if (unmountedRef.current || operationRef.current !== operation || adapterRef.current !== adapter) {
         await nextBridge.dispose();
         return;
       }
       bridgeRef.current = nextBridge;
       setPreviewUrl(nextBridge.url);
-    })().catch(() => {
-      if (!unmountedRef.current && operationRef.current === operation) {
-        setError(p.reconnectFailed);
-      }
-    }).finally(() => {
-      recoveryRef.current = null;
-    });
+    })()
+      .catch(() => {
+        if (!unmountedRef.current && operationRef.current === operation) {
+          setError(p.reconnectFailed);
+        }
+      })
+      .finally(() => {
+        recoveryRef.current = null;
+      });
     recoveryRef.current = recovery;
   }
 
@@ -295,6 +280,9 @@ const CONTENT_ERROR_KEYS = {
 
 function previewErrorMessage(error: unknown, subject: string, p: PreviewMessages): string {
   const code = (error as Partial<PublicPreviewContentError> | undefined)?.code;
-  const key = code !== undefined && Object.hasOwn(CONTENT_ERROR_KEYS, code) ? CONTENT_ERROR_KEYS[code as keyof typeof CONTENT_ERROR_KEYS] : "failed";
+  const key =
+    code !== undefined && Object.hasOwn(CONTENT_ERROR_KEYS, code)
+      ? CONTENT_ERROR_KEYS[code as keyof typeof CONTENT_ERROR_KEYS]
+      : "failed";
   return formatMessage(p[key], { subject });
 }

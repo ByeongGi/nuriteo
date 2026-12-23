@@ -23,14 +23,33 @@ const integrity = args.includes("--integrity");
 const tarballArg = args.includes("--tarball") ? args[args.indexOf("--tarball") + 1] : undefined;
 
 /** As node.gyp builds them for a target without SIMD (deps/zlib/zlib.gyp CPU_NO_SIMD branch). */
-const ZLIB_SOURCES = ["adler32", "compress", "cpu_features", "crc32", "deflate", "infback", "inffast", "inflate", "inftrees", "trees", "uncompr", "zutil"].map(
-  (name) => `deps/zlib/${name}.c`
-);
+const ZLIB_SOURCES = [
+  "adler32",
+  "compress",
+  "cpu_features",
+  "crc32",
+  "deflate",
+  "infback",
+  "inffast",
+  "inflate",
+  "inftrees",
+  "trees",
+  "uncompr",
+  "zutil"
+].map((name) => `deps/zlib/${name}.c`);
 /** As deps/llhttp/llhttp.gyp lists them. */
 const LLHTTP_SOURCES = ["llhttp", "api", "http"].map((name) => `deps/llhttp/src/${name}.c`);
 const DEFINES = ["CPU_NO_SIMD", "HAVE_HIDDEN", "XXH_NAMESPACE=ZSTD_", "ZSTD_DISABLE_ASM"];
 const INCLUDES = ["deps/zlib", "deps/brotli/c/include", "deps/zstd/lib", "deps/zstd/lib/common", "deps/llhttp/include"];
-const CRYPTO_EXPORTS = ["hash_names", "hash_names_len", "hash_new", "hash_update", "hash_digest", "hash_copy", "hash_free"];
+const CRYPTO_EXPORTS = [
+  "hash_names",
+  "hash_names_len",
+  "hash_new",
+  "hash_update",
+  "hash_digest",
+  "hash_copy",
+  "hash_free"
+];
 /**
  * OpenSSL as node.gyp builds it without assembly (deps/openssl/openssl.gyp with openssl_no_asm.gypi):
  * the linux-elf no-asm configuration, which is the 32-bit little-endian one wasm32 matches, with the
@@ -40,8 +59,21 @@ const CRYPTO_EXPORTS = ["hash_names", "hash_names_len", "hash_new", "hash_update
  */
 const OPENSSL_ARCH = "deps/openssl/config/archs/linux-elf/no-asm";
 const OPENSSL_DEFINES = [
-  "NDEBUG", "OPENSSL_USE_NODELETE", "L_ENDIAN", "OPENSSL_BUILDING_OPENSSL", "BROTLI", "ZLIB", "ZSTD", "OPENSSL_PIC", "OPENSSL_NO_ASM", "OPENSSL_NO_HW",
-  "OPENSSL_API_COMPAT=0x10100001L", "STATIC_LEGACY", 'OPENSSLDIR="/etc/ssl"', 'ENGINESDIR="/dev/null"', 'MODULESDIR="/dev/null"',
+  "NDEBUG",
+  "OPENSSL_USE_NODELETE",
+  "L_ENDIAN",
+  "OPENSSL_BUILDING_OPENSSL",
+  "BROTLI",
+  "ZLIB",
+  "ZSTD",
+  "OPENSSL_PIC",
+  "OPENSSL_NO_ASM",
+  "OPENSSL_NO_HW",
+  "OPENSSL_API_COMPAT=0x10100001L",
+  "STATIC_LEGACY",
+  'OPENSSLDIR="/etc/ssl"',
+  'ENGINESDIR="/dev/null"',
+  'MODULESDIR="/dev/null"',
   "OPENSSL_AES_CONST_TIME"
 ];
 /**
@@ -51,24 +83,55 @@ const OPENSSL_DEFINES = [
  * TCP Fast Open with it, and dgram takes DTLS, QUIC (with qlog), and SCTP (Configure's @disable_cascades).
  */
 const OPENSSL_DISABLED = [
-  "OPENSSL_NO_SECURE_MEMORY", "OPENSSL_NO_SOCK", "OPENSSL_NO_DGRAM", "OPENSSL_NO_TFO", "OPENSSL_NO_DTLS", "OPENSSL_NO_DTLS1",
-  "OPENSSL_NO_DTLS1_2", "OPENSSL_NO_QUIC", "OPENSSL_NO_QLOG", "OPENSSL_NO_SCTP", "OPENSSL_NO_UI_CONSOLE", "OPENSSL_NO_THREAD_POOL", "OPENSSL_NO_DEFAULT_THREAD_POOL"
+  "OPENSSL_NO_SECURE_MEMORY",
+  "OPENSSL_NO_SOCK",
+  "OPENSSL_NO_DGRAM",
+  "OPENSSL_NO_TFO",
+  "OPENSSL_NO_DTLS",
+  "OPENSSL_NO_DTLS1",
+  "OPENSSL_NO_DTLS1_2",
+  "OPENSSL_NO_QUIC",
+  "OPENSSL_NO_QLOG",
+  "OPENSSL_NO_SCTP",
+  "OPENSSL_NO_UI_CONSOLE",
+  "OPENSSL_NO_THREAD_POOL",
+  "OPENSSL_NO_DEFAULT_THREAD_POOL"
 ];
 /** What ssl/build.info, ssl/quic/build.info, and ssl/rio/build.info compile only without no-quic. */
 const OPENSSL_QUIC_ONLY = (file: string): boolean =>
   (file.startsWith("deps/openssl/openssl/ssl/quic/") && !/\/quic_tls(_api)?\.c$/.test(file)) ||
-  ["ssl/priority_queue.c", "ssl/rio/rio_notifier.c", "ssl/rio/poll_builder.c"].some((name) => file === `deps/openssl/openssl/${name}`);
+  ["ssl/priority_queue.c", "ssl/rio/rio_notifier.c", "ssl/rio/poll_builder.c"].some(
+    (name) => file === `deps/openssl/openssl/${name}`
+  );
 const OPENSSL_INCLUDES = [
-  OPENSSL_ARCH + "/include", OPENSSL_ARCH + "/crypto", OPENSSL_ARCH + "/crypto/include/internal", OPENSSL_ARCH + "/providers/common/include",
-  ...["", "/include", "/crypto", "/crypto/include", "/crypto/modes", "/crypto/ec/curve448", "/crypto/ec/curve448/arch_32", "/providers/common/include",
-    "/providers/fips/include", "/providers/implementations/include"].map((dir) => `deps/openssl/openssl${dir}`),
+  OPENSSL_ARCH + "/include",
+  OPENSSL_ARCH + "/crypto",
+  OPENSSL_ARCH + "/crypto/include/internal",
+  OPENSSL_ARCH + "/providers/common/include",
+  ...[
+    "",
+    "/include",
+    "/crypto",
+    "/crypto/include",
+    "/crypto/modes",
+    "/crypto/ec/curve448",
+    "/crypto/ec/curve448/arch_32",
+    "/providers/common/include",
+    "/providers/fips/include",
+    "/providers/implementations/include"
+  ].map((dir) => `deps/openssl/openssl${dir}`),
   "deps/openssl/config",
-  "deps/zlib", "deps/brotli/c/include", "deps/zstd/lib"
+  "deps/zlib",
+  "deps/brotli/c/include",
+  "deps/zstd/lib"
 ];
 /** crypto/thread/build.info's no-thread-pool branch compiles api.c alone. */
-const OPENSSL_THREAD_POOL = ["crypto/thread/internal.c", "crypto/thread/arch.c", "crypto/thread/arch/thread_posix.c", "crypto/thread/arch/thread_none.c"].map(
-  (file) => `deps/openssl/openssl/${file}`
-);
+const OPENSSL_THREAD_POOL = [
+  "crypto/thread/internal.c",
+  "crypto/thread/arch.c",
+  "crypto/thread/arch/thread_posix.c",
+  "crypto/thread/arch/thread_none.c"
+].map((file) => `deps/openssl/openssl/${file}`);
 /** The glue over OpenSSL and ncrypto, each file the part of Node's src/crypto it names (glue.h is what they share). */
 const GLUE_CXX = ["openssl.cc", "x509.cc", "tls.cc", "pqc.cc", "digest.cc"];
 
@@ -80,7 +143,12 @@ const CXX_FLAGS = ["-std=c++20", "-fno-exceptions", "-fno-rtti"];
  */
 const NCRYPTO_API_COMPAT = "OPENSSL_API_COMPAT=(OPENSSL_CONFIGURED_API<30000?OPENSSL_CONFIGURED_API:30000)";
 const NCRYPTO_DEFINES = ["NCRYPTO_BSSL_LIBDECREPIT_MISSING=1", NCRYPTO_API_COMPAT, "OPENSSL_NO_DEPRECATED"];
-const NCRYPTO_ENGINE_DEFINES = ["NCRYPTO_BSSL_LIBDECREPIT_MISSING=1", NCRYPTO_API_COMPAT, "OPENSSL_SUPPRESS_DEPRECATED", "NCRYPTO_ENGINE_COMPAT=1"];
+const NCRYPTO_ENGINE_DEFINES = [
+  "NCRYPTO_BSSL_LIBDECREPIT_MISSING=1",
+  NCRYPTO_API_COMPAT,
+  "OPENSSL_SUPPRESS_DEPRECATED",
+  "NCRYPTO_ENGINE_COMPAT=1"
+];
 /**
  * The glue reaches below ncrypto into OpenSSL calls that 3.0 deprecated (the TLS ticket key callback,
  * engines), so it is compiled at the 1.1.1 API level openssl.gyp builds OpenSSL itself with.
@@ -95,7 +163,23 @@ const GLUE_DEFINES = ["NCRYPTO_BSSL_LIBDECREPIT_MISSING=1", "OPENSSL_API_COMPAT=
 const NGHTTP2_DEFINES = ["_U_=", "BUILDING_NGHTTP2", "NGHTTP2_STATICLIB", "HAVE_CONFIG_H"];
 const NGHTTP2_INCLUDES = ["deps/nghttp2/lib/includes"];
 
-const HTTP_PARSER_EXPORTS = ["hp_create", "hp_table", "hp_destroy", "hp_init", "hp_execute", "hp_errno_name", "hp_error_reason", "hp_pause", "hp_resume", "hp_remove", "hp_methods", "hp_methods_len", "hp_all_methods", "hp_all_methods_len", "hp_set_max_header_pairs"];
+const HTTP_PARSER_EXPORTS = [
+  "hp_create",
+  "hp_table",
+  "hp_destroy",
+  "hp_init",
+  "hp_execute",
+  "hp_errno_name",
+  "hp_error_reason",
+  "hp_pause",
+  "hp_resume",
+  "hp_remove",
+  "hp_methods",
+  "hp_methods_len",
+  "hp_all_methods",
+  "hp_all_methods_len",
+  "hp_set_max_header_pairs"
+];
 
 function sha256(bytes: Uint8Array): string {
   return crypto.createHash("sha256").update(bytes).digest("hex");
@@ -112,7 +196,9 @@ function gypSources(gyp: string, list: string, prefix: string): string[] {
 /** libssl's and libcrypto's sources as the linux-elf no-asm openssl.gypi lists them, without the thread pool. */
 function opensslSources(source: string): string[] {
   const gypi = fs.readFileSync(path.join(source, OPENSSL_ARCH, "openssl.gypi"), "utf8").replace(/#.*$/gm, "");
-  const listed = [...gypi.matchAll(/'([^']+\.c)'/g)].map((match) => `deps/openssl/${(match[1] ?? "").replace(/^\.\//, "")}`);
+  const listed = [...gypi.matchAll(/'([^']+\.c)'/g)].map(
+    (match) => `deps/openssl/${(match[1] ?? "").replace(/^\.\//, "")}`
+  );
   const skipped = new Set(OPENSSL_THREAD_POOL);
   return [...new Set(listed)].filter((file) => !skipped.has(file) && !OPENSSL_QUIC_ONLY(file));
 }
@@ -126,7 +212,10 @@ function opensslOverlay(source: string, overlay: string): void {
   if (!configuration.includes(threads)) throw new Error("configuration.h changed shape");
   const disabled = OPENSSL_DISABLED.map((name) => `# ifndef ${name}\n#  define ${name}\n# endif\n`).join("");
   fs.mkdirSync(path.join(overlay, "openssl"), { recursive: true });
-  fs.writeFileSync(path.join(overlay, "openssl/configuration.h"), configuration.replace(threads, "").replace(anchor, disabled + anchor));
+  fs.writeFileSync(
+    path.join(overlay, "openssl/configuration.h"),
+    configuration.replace(threads, "").replace(anchor, disabled + anchor)
+  );
   // wasm32-wasi cannot load shared objects: crypto/dso's DSO_NONE branch, as on platforms without dlopen.
   const dsoConf = fs.readFileSync(path.join(source, OPENSSL_ARCH, "include/crypto/dso_conf.h"), "utf8");
   const dlfcn = "# define DSO_DLFCN\n# define HAVE_DLFCN_H\n";
@@ -140,7 +229,9 @@ function opensslOverlay(source: string, overlay: string): void {
 /** OPENSSL_VERSION_TEXT's version from deps/openssl/openssl/VERSION.dat. */
 function opensslVersion(source: string): string {
   const data = fs.readFileSync(path.join(source, "deps/openssl/openssl/VERSION.dat"), "utf8");
-  return ["MAJOR", "MINOR", "PATCH"].map((part) => new RegExp(`^${part}=(\\d+)$`, "m").exec(data)?.[1] ?? "?").join(".");
+  return ["MAJOR", "MINOR", "PATCH"]
+    .map((part) => new RegExp(`^${part}=(\\d+)$`, "m").exec(data)?.[1] ?? "?")
+    .join(".");
 }
 
 /** NGHTTP2_VERSION from deps/nghttp2/lib/includes/nghttp2/nghttp2ver.h. */
@@ -158,7 +249,9 @@ function zlibVersion(source: string): string {
 /** LLHTTP_VERSION_MAJOR.MINOR.PATCH from deps/llhttp/include/llhttp.h. */
 function llhttpVersion(source: string): string {
   const header = fs.readFileSync(path.join(source, "deps/llhttp/include/llhttp.h"), "utf8");
-  return ["MAJOR", "MINOR", "PATCH"].map((part) => new RegExp(`#define LLHTTP_VERSION_${part} (\\d+)`).exec(header)?.[1] ?? "?").join(".");
+  return ["MAJOR", "MINOR", "PATCH"]
+    .map((part) => new RegExp(`#define LLHTTP_VERSION_${part} (\\d+)`).exec(header)?.[1] ?? "?")
+    .join(".");
 }
 
 async function fetchTarball(into: string): Promise<string> {
@@ -188,15 +281,21 @@ function provenance(
     `- Size: ${wasm.byteLength} bytes`,
     `- Toolchain: Zig ${ZIG_VERSION} (\`zig build-exe -target wasm32-wasi -O ReleaseFast -fstrip\`, wasi-libc as Zig bundles it)`,
     `- C sources: ${sources} files from ${NODE_RELEASE.tarballUrl} (sha256 ${tarballSha}), unmodified:`,
-    "  deps/zlib (Chromium's zlib " + zlibVersion + " fork, the CPU_NO_SIMD file set of zlib.gyp), deps/brotli (the brotli_sources of brotli.gyp),",
-    "  deps/zstd (the zstd_sources of zstd.gyp), deps/llhttp (llhttp " + llhttpVersion + ", the llhttp_sources of llhttp.gyp),",
+    "  deps/zlib (Chromium's zlib " +
+      zlibVersion +
+      " fork, the CPU_NO_SIMD file set of zlib.gyp), deps/brotli (the brotli_sources of brotli.gyp),",
+    "  deps/zstd (the zstd_sources of zstd.gyp), deps/llhttp (llhttp " +
+      llhttpVersion +
+      ", the llhttp_sources of llhttp.gyp),",
     "  compiled with " + DEFINES.map((define) => `-D${define}`).join(" ") + ".",
     `- nghttp2 ${nghttp2.version}: the ${nghttp2.sources} nghttp2_sources of deps/nghttp2/nghttp2.gyp from the same tarball, unmodified, with its`,
     "  lib/includes/config.h, compiled with " + NGHTTP2_DEFINES.map((define) => `-D${define}`).join(" ") + ".",
     `- OpenSSL ${openssl.version}: ${openssl.sources} libssl and libcrypto files from the same tarball's deps/openssl, unmodified, as the`,
     `  ${OPENSSL_ARCH} openssl.gypi lists them without the thread pool and QUIC, compiled with`,
     "  " + OPENSSL_DEFINES.map((define) => `-D${define}`).join(" ") + ".",
-    "  Its configuration.h is that directory's without OPENSSL_THREADS and with " + OPENSSL_DISABLED.join(", ") + " defined,",
+    "  Its configuration.h is that directory's without OPENSSL_THREADS and with " +
+      OPENSSL_DISABLED.join(", ") +
+      " defined,",
     "  and its dso_conf.h selects DSO_NONE;",
     "  both are written by the build. Its crypto/comp builds over the zlib, brotli, and zstd above, as openssl.gyp links them.",
     "  deps/ncrypto/ncrypto.cc (Node's OpenSSL wrapper) and engine.cc are compiled unmodified as C++20 with ncrypto.gyp's OpenSSL 3",
@@ -219,9 +318,12 @@ function provenance(
 }
 
 function verifyIntegrity(): void {
-  const recorded = /^- sha256: ([0-9a-f]{64})$/m.exec(fs.readFileSync(path.join(nativeDir, "PROVENANCE.md"), "utf8"))?.[1];
+  const recorded = /^- sha256: ([0-9a-f]{64})$/m.exec(
+    fs.readFileSync(path.join(nativeDir, "PROVENANCE.md"), "utf8")
+  )?.[1];
   const actual = sha256(new Uint8Array(fs.readFileSync(wasmPath)));
-  if (recorded !== actual) throw new Error(`node-native.wasm is ${actual}; PROVENANCE.md records ${recorded ?? "no hash"}`);
+  if (recorded !== actual)
+    throw new Error(`node-native.wasm is ${actual}; PROVENANCE.md records ${recorded ?? "no hash"}`);
   console.log(`node-native.wasm matches PROVENANCE.md: ${actual}`);
 }
 
@@ -233,9 +335,12 @@ async function main(): Promise<void> {
   try {
     const tarball = await fetchTarball(work);
     const tarballSha = sha256(fs.readFileSync(tarball));
-    if (tarballSha !== NODE_RELEASE.tarballSha256) throw new Error(`tarball sha256 ${tarballSha}, expected ${NODE_RELEASE.tarballSha256}`);
+    if (tarballSha !== NODE_RELEASE.tarballSha256)
+      throw new Error(`tarball sha256 ${tarballSha}, expected ${NODE_RELEASE.tarballSha256}`);
     const top = `node-${NODE_RELEASE.version}`;
-    const deps = ["zlib", "brotli", "zstd", "llhttp", "nghttp2", "openssl", "ncrypto"].map((dep) => `${top}/deps/${dep}`);
+    const deps = ["zlib", "brotli", "zstd", "llhttp", "nghttp2", "openssl", "ncrypto"].map(
+      (dep) => `${top}/deps/${dep}`
+    );
     execFileSync("tar", ["-xzf", tarball, "-C", work, ...deps, `${top}/src/node_root_certs.h`]);
     const source = path.join(work, top);
     const overlay = path.join(work, "openssl-overlay");
@@ -319,12 +424,26 @@ async function main(): Promise<void> {
     const wasm = new Uint8Array(fs.readFileSync(out));
     if (check) {
       const committed = new Uint8Array(fs.readFileSync(wasmPath));
-      if (sha256(committed) !== sha256(wasm)) throw new Error(`node-native.wasm differs from a rebuild: committed ${sha256(committed)}, rebuilt ${sha256(wasm)}`);
+      if (sha256(committed) !== sha256(wasm))
+        throw new Error(
+          `node-native.wasm differs from a rebuild: committed ${sha256(committed)}, rebuilt ${sha256(wasm)}`
+        );
       console.log(`node-native.wasm matches a rebuild: ${sha256(wasm)}`);
       return;
     }
     fs.writeFileSync(wasmPath, wasm);
-    fs.writeFileSync(path.join(nativeDir, "PROVENANCE.md"), provenance(wasm, tarballSha, sources.length, zlibVersion(source), llhttpVersion(source), { version: nghttp2Version(source), sources: nghttp2.length }, { version: opensslVersion(source), sources: openssl.length }));
+    fs.writeFileSync(
+      path.join(nativeDir, "PROVENANCE.md"),
+      provenance(
+        wasm,
+        tarballSha,
+        sources.length,
+        zlibVersion(source),
+        llhttpVersion(source),
+        { version: nghttp2Version(source), sources: nghttp2.length },
+        { version: opensslVersion(source), sources: openssl.length }
+      )
+    );
     console.log(`wrote ${path.relative(process.cwd(), wasmPath)}: ${wasm.byteLength} bytes, sha256 ${sha256(wasm)}`);
   } finally {
     fs.rmSync(work, { recursive: true, force: true });

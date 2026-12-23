@@ -4,14 +4,14 @@ import type { Metadata } from "next";
 import { redirect, unstable_rethrow } from "next/navigation";
 
 import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
-import {
-  isExplicitlySignedOut,
-  safeRequestReference
-} from "#src/lib/api/presentation-error.ts";
+import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { getMessages } from "#src/i18n/server.ts";
 import type { Messages } from "#src/i18n/messages/index.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
-import { EmptyWorkspaceScreen, WorkspaceScreen } from "@/app/(authenticated)/workspaces/_components/workspace-catalog.tsx";
+import {
+  EmptyWorkspaceScreen,
+  WorkspaceScreen
+} from "@/app/(authenticated)/workspaces/_components/workspace-catalog.tsx";
 
 export async function generateMetadata(): Promise<Metadata> {
   return { title: (await getMessages()).workspaces.metadataTitle };
@@ -54,7 +54,11 @@ export default async function WorkspacesPage({ searchParams }: WorkspacesPagePro
   }
 }
 
-function invitationResult(invitation: string | string[] | undefined, joined: string | string[] | undefined, t: Messages): string | undefined {
+function invitationResult(
+  invitation: string | string[] | undefined,
+  joined: string | string[] | undefined,
+  t: Messages
+): string | undefined {
   if (joined === "1") return t.workspaces.invitationAccepted;
   if (invitation === "declined") return t.workspaces.invitationDeclined;
   return undefined;

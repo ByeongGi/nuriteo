@@ -12,7 +12,9 @@ export function AdminAccessRequired({ description }: { readonly description: str
   return (
     <Page>
       <PageHeader title={t.admin.shell.accessRequiredTitle} description={description} />
-      <Link className={buttonVariants({ className: "justify-self-start", variant: "primary" })} href="/workspaces">{t.admin.shell.backToWorkspaces}</Link>
+      <Link className={buttonVariants({ className: "justify-self-start", variant: "primary" })} href="/workspaces">
+        {t.admin.shell.backToWorkspaces}
+      </Link>
     </Page>
   );
 }

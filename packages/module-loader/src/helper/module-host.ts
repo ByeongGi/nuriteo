@@ -18,7 +18,14 @@ import { renderEsm, scanEsm } from "../transform/esm.ts";
 import type { EsmScan, StaticSite, StaticTarget } from "../transform/esm.ts";
 import { rewriteDataModule } from "../transform/source-rewrite.ts";
 import type { SourceRewrite } from "../transform/source-rewrite.ts";
-import { builtinFacade, commonJsFacade, jsonFacade, prelinkModule, unresolvedModule, wasmFacade } from "../transform/facades.ts";
+import {
+  builtinFacade,
+  commonJsFacade,
+  jsonFacade,
+  prelinkModule,
+  unresolvedModule,
+  wasmFacade
+} from "../transform/facades.ts";
 import { initLexers, parseCjs, parseEsm } from "../transform/lexers.ts";
 import { readWasmInterface } from "../transform/wasm.ts";
 import { importTarget } from "../import-target.ts";
@@ -47,7 +54,12 @@ export type HostTimings = {
 };
 
 /** What one file's literal `require` calls reach: ES modules, and CommonJS files to scan in turn. */
-type RequireScan = { readonly identity: string; readonly generation: number; readonly modules: readonly string[]; readonly commonJs: readonly string[] };
+type RequireScan = {
+  readonly identity: string;
+  readonly generation: number;
+  readonly modules: readonly string[];
+  readonly commonJs: readonly string[];
+};
 
 /**
  * A `require("literal")` call, also through an alias a bundler or `createRequire` made
@@ -72,14 +84,19 @@ function javascript(code: string): ModuleResponse {
   return { status: 200, contentType: JS, body: encoder.encode(code) };
 }
 
-function failure(code: ResolutionFailure["code"], message: string, errorClass: ResolutionFailure["errorClass"] = "Error"): ResolutionFailure {
+function failure(
+  code: ResolutionFailure["code"],
+  message: string,
+  errorClass: ResolutionFailure["errorClass"] = "Error"
+): ResolutionFailure {
   return { code, message, errorClass };
 }
 
 /** The bytes as a whole, unshared buffer that can be transferred; copies only when they are not one. */
 function owned(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
   const { buffer } = bytes;
-  if (buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === buffer.byteLength) return new Uint8Array(buffer);
+  if (buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === buffer.byteLength)
+    return new Uint8Array(buffer);
   return new Uint8Array(bytes);
 }
 
@@ -87,7 +104,13 @@ function link(target: ModuleUrl): StaticTarget {
   return { url: moduleUrl(target), blankAttributes: false };
 }
 
-const RAW_TYPES: Readonly<Record<string, string>> = { ".wasm": "application/wasm", ".json": "application/json", ".js": JS, ".mjs": JS, ".cjs": JS };
+const RAW_TYPES: Readonly<Record<string, string>> = {
+  ".wasm": "application/wasm",
+  ".json": "application/json",
+  ".js": JS,
+  ".mjs": JS,
+  ".cjs": JS
+};
 
 export type ModuleHostOptions = {
   readonly files: AsyncFileStore;
@@ -97,7 +120,16 @@ export type ModuleHostOptions = {
 };
 
 export class ModuleHost {
-  readonly timings: HostTimings = { loads: 0, loadMs: 0, cacheHits: 0, readMs: 0, resolveMs: 0, transformMs: 0, readBytes: 0, servedBytes: 0 };
+  readonly timings: HostTimings = {
+    loads: 0,
+    loadMs: 0,
+    cacheHits: 0,
+    readMs: 0,
+    resolveMs: 0,
+    transformMs: 0,
+    readBytes: 0,
+    servedBytes: 0
+  };
   /** Responses by what they served: a module format, "builtin", "raw", or "error" for a module that fails to link. */
   readonly served = new Map<string, number>();
   readonly #files: AsyncFileStore;
@@ -152,7 +184,11 @@ export class ModuleHost {
     let response: ModuleResponse;
     switch (target?.kind) {
       case undefined:
-        response = { status: 404, contentType: "text/plain; charset=utf-8", body: encoder.encode(`not a module URL: ${request.pathname}`) };
+        response = {
+          status: 404,
+          contentType: "text/plain; charset=utf-8",
+          body: encoder.encode(`not a module URL: ${request.pathname}`)
+        };
         break;
       case "builtin":
         response = this.#builtin(target.name);
@@ -175,7 +211,8 @@ export class ModuleHost {
     }
     this.timings.servedBytes += response.body.byteLength;
     this.timings.loadMs += performance.now() - started;
-    if (target?.kind !== "module") this.#count(target === null ? "error" : target.kind === "unresolved" ? "error" : target.kind);
+    if (target?.kind !== "module")
+      this.#count(target === null ? "error" : target.kind === "unresolved" ? "error" : target.kind);
     return response;
   }
 
@@ -185,7 +222,10 @@ export class ModuleHost {
 
   #builtin(name: string): ModuleResponse {
     const names = NODE_BUILTINS.exports[name];
-    if (names === undefined) return javascript(unresolvedModule(failure("ERR_UNKNOWN_BUILTIN_MODULE", `No such built-in module: node:${name}`)));
+    if (names === undefined)
+      return javascript(
+        unresolvedModule(failure("ERR_UNKNOWN_BUILTIN_MODULE", `No such built-in module: node:${name}`))
+      );
     return javascript(builtinFacade(name, names));
   }
 
@@ -193,9 +233,14 @@ export class ModuleHost {
     const started = performance.now();
     const file = await this.#files.read(path);
     this.timings.readMs += performance.now() - started;
-    if (file === null) return { status: 404, contentType: "text/plain; charset=utf-8", body: encoder.encode(`ENOENT ${path}`) };
+    if (file === null)
+      return { status: 404, contentType: "text/plain; charset=utf-8", body: encoder.encode(`ENOENT ${path}`) };
     this.timings.readBytes += file.bytes.byteLength;
-    return { status: 200, contentType: RAW_TYPES[extname(path)] ?? "application/octet-stream", body: owned(file.bytes) };
+    return {
+      status: 200,
+      contentType: RAW_TYPES[extname(path)] ?? "application/octet-stream",
+      body: owned(file.bytes)
+    };
   }
 
   async #fresh(entry: CacheEntry): Promise<boolean> {
@@ -216,7 +261,8 @@ export class ModuleHost {
     const generation = this.#resolver.generation;
     const inputs = new Map<string, string>();
     const response = await this.#build(path, search, conditions, inputs);
-    if (inputs.size > 0) this.#cache.set(key, { generation, inputs, response: { ...response, body: response.body.slice() } });
+    if (inputs.size > 0)
+      this.#cache.set(key, { generation, inputs, response: { ...response, body: response.body.slice() } });
     return response;
   }
 
@@ -230,7 +276,12 @@ export class ModuleHost {
     return file.bytes;
   }
 
-  async #resolve(specifier: string, parent: string, mode: "import" | "require", conditions: readonly string[] = []): Promise<ResolveOutcome> {
+  async #resolve(
+    specifier: string,
+    parent: string,
+    mode: "import" | "require",
+    conditions: readonly string[] = []
+  ): Promise<ResolveOutcome> {
     const started = performance.now();
     try {
       return await this.#resolverFor(conditions).resolveAsync({ specifier, parent, mode }, this.#files);
@@ -239,7 +290,12 @@ export class ModuleHost {
     }
   }
 
-  async #build(path: string, search: string, conditions: readonly string[], inputs: Map<string, string>): Promise<ModuleResponse> {
+  async #build(
+    path: string,
+    search: string,
+    conditions: readonly string[],
+    inputs: Map<string, string>
+  ): Promise<ModuleResponse> {
     const bytes = await this.#read(path, inputs);
     if (bytes === null) {
       return javascript(unresolvedModule(failure("ERR_MODULE_NOT_FOUND", `Cannot find module '${path}'`)));
@@ -258,10 +314,16 @@ export class ModuleHost {
         response = javascript(jsonFacade(path));
         break;
       case "commonjs":
-      {
-        const source = decoder.decode(bytes);
-        response = javascript(commonJsFacade(path, [...(await this.#commonJsNames(path, source, inputs, new Set()))], await this.#prelink(path, source, conditions)));
-      }
+        {
+          const source = decoder.decode(bytes);
+          response = javascript(
+            commonJsFacade(
+              path,
+              [...(await this.#commonJsNames(path, source, inputs, new Set()))],
+              await this.#prelink(path, source, conditions)
+            )
+          );
+        }
         break;
       case "wasm":
         response = await this.#wasm(path, bytes, conditions);
@@ -279,7 +341,11 @@ export class ModuleHost {
     return scope?.type ?? "none";
   }
 
-  #decide(decision: FormatDecision, bytes: Uint8Array, path: string): "module" | "commonjs" | "json" | "wasm" | ResolutionFailure {
+  #decide(
+    decision: FormatDecision,
+    bytes: Uint8Array,
+    path: string
+  ): "module" | "commonjs" | "json" | "wasm" | ResolutionFailure {
     switch (decision.kind) {
       case "format":
         return decision.format === "addon"
@@ -293,7 +359,11 @@ export class ModuleHost {
         return "error" in parsed || !parsed.hasModuleSyntax ? "commonjs" : "module";
       }
       case "unknown-extension":
-        return failure("ERR_UNKNOWN_FILE_EXTENSION", `Unknown file extension "${decision.extension}" for ${path}`, "TypeError");
+        return failure(
+          "ERR_UNKNOWN_FILE_EXTENSION",
+          `Unknown file extension "${decision.extension}" for ${path}`,
+          "TypeError"
+        );
     }
   }
 
@@ -307,14 +377,22 @@ export class ModuleHost {
     // One at a time: the syscall client runs calls in order anyway, and this keeps phase timings exclusive.
     const targets: StaticTarget[] = [];
     for (const site of scan.statics) targets.push(await this.#staticTarget(site, path, conditions));
-    return javascript(renderEsm(source, scan, targets, { path, url: moduleUrl({ kind: "module", path, search, conditions }), prelink: await this.#prelink(path, source, conditions, true) }));
+    return javascript(
+      renderEsm(source, scan, targets, {
+        path,
+        url: moduleUrl({ kind: "module", path, search, conditions }),
+        prelink: await this.#prelink(path, source, conditions, true)
+      })
+    );
   }
 
   async #staticTarget(site: StaticSite, parent: string, conditions: readonly string[]): Promise<StaticTarget> {
     const outcome = await this.#resolve(site.specifier, parent, "import", conditions);
     if (!outcome.ok) return link({ kind: "unresolved", failure: outcome.failure });
     const target = importTarget(outcome.resolution, site.attributes ?? [], site.phase, conditions);
-    return target.kind === "url" ? { url: await rewriteDataModule(target.url, this.#rewriteSource), blankAttributes: target.blankAttributes } : link({ kind: "unresolved", failure: target.failure });
+    return target.kind === "url"
+      ? { url: await rewriteDataModule(target.url, this.#rewriteSource), blankAttributes: target.blankAttributes }
+      : link({ kind: "unresolved", failure: target.failure });
   }
 
   /**
@@ -346,7 +424,10 @@ export class ModuleHost {
       for (const next of scan.commonJs) if (!seen.has(next)) (seen.add(next), pending.push(next));
     }
     if (modules.size === 0) return null;
-    return moduleUrl({ kind: "prelink", urls: [...modules].sort().map((module) => moduleUrl({ kind: "module", path: module, search: "", conditions })) });
+    return moduleUrl({
+      kind: "prelink",
+      urls: [...modules].sort().map((module) => moduleUrl({ kind: "module", path: module, search: "", conditions }))
+    });
   }
 
   /** The directory of the package.json that scopes `path`, with a trailing slash, or null outside any. */
@@ -358,7 +439,12 @@ export class ModuleHost {
   async #requireScan(path: string, known: string | null, conditions: readonly string[]): Promise<RequireScan | null> {
     const key = `${path}\0${conditions.join(",")}`;
     const cached = this.#requireScans.get(key);
-    if (cached !== undefined && cached.generation === this.#resolver.generation && (await this.#files.identity(path)) === cached.identity) return cached;
+    if (
+      cached !== undefined &&
+      cached.generation === this.#resolver.generation &&
+      (await this.#files.identity(path)) === cached.identity
+    )
+      return cached;
     const file = await this.#files.read(path);
     if (file === null) return null;
     const source = known ?? decoder.decode(file.bytes);
@@ -384,7 +470,8 @@ export class ModuleHost {
       requireFormat(path, () => this.#packageType(path)),
       this.#files
     );
-    if (decision.kind === "format") return decision.format === "module" || decision.format === "commonjs" ? decision.format : null;
+    if (decision.kind === "format")
+      return decision.format === "module" || decision.format === "commonjs" ? decision.format : null;
     if (decision.kind !== "detect") return null;
     const file = await this.#files.read(path);
     if (file === null) return null;
@@ -393,7 +480,12 @@ export class ModuleHost {
   }
 
   /** Node's `cjsPreparseModuleExports`: the lexer's names plus, transitively, those of re-exported CommonJS files. */
-  async #commonJsNames(path: string, source: string, inputs: Map<string, string>, seen: Set<string>): Promise<Set<string>> {
+  async #commonJsNames(
+    path: string,
+    source: string,
+    inputs: Map<string, string>,
+    seen: Set<string>
+  ): Promise<Set<string>> {
     seen.add(path);
     const { exports, reexports } = parseCjs(source, path);
     const names = new Set(exports);
@@ -415,7 +507,11 @@ export class ModuleHost {
     const shape = readWasmInterface(bytes);
     const imports: { module: string; url: string }[] = [];
     for (const module of shape.importModules) {
-      const target = await this.#staticTarget({ specifier: module, start: 0, end: 0, statementEnd: 0, attributes: null, phase: null }, path, conditions);
+      const target = await this.#staticTarget(
+        { specifier: module, start: 0, end: 0, statementEnd: 0, attributes: null, phase: null },
+        path,
+        conditions
+      );
       imports.push({ module, url: target.url });
     }
     return javascript(wasmFacade(moduleUrl({ kind: "raw", path }), imports, shape.exports));

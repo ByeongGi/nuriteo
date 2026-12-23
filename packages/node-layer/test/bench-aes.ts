@@ -10,7 +10,9 @@ import { Worker, isMainThread, parentPort, workerData } from "node:worker_thread
 import { Native } from "../src/native.ts";
 import { NATIVE_PATH } from "./harness.ts";
 
-const SIZES = (process.env.SIZES ?? "256,512,1024,2048,4096,8192,16384,65536,262144,1048576,4194304,16777216,67108864").split(",").map(Number);
+const SIZES = (process.env.SIZES ?? "256,512,1024,2048,4096,8192,16384,65536,262144,1048576,4194304,16777216,67108864")
+  .split(",")
+  .map(Number);
 /** Variant numbers of AESKeyVariant for 256-bit keys, and the WebCrypto parameters for each. */
 const MODES = [
   { name: "AES-CTR", variant: 2, bits: 128 },
@@ -23,7 +25,9 @@ type Spread = { med: number; min: number; max: number };
 type Row = { mode: string; size: number; openssl: Spread; engine: Spread };
 
 async function measure(runs: number): Promise<Row[]> {
-  const native = new Native(new WebAssembly.Module(fs.readFileSync(NATIVE_PATH)), {}, (into) => crypto.randomFillSync(into));
+  const native = new Native(new WebAssembly.Module(fs.readFileSync(NATIVE_PATH)), {}, (into) =>
+    crypto.randomFillSync(into)
+  );
   const call = (name: string, ...args: number[]): number => {
     const fn = (native.exports as unknown as Record<string, ((...values: number[]) => number) | undefined>)[name];
     if (fn === undefined) throw new Error(`node-native.wasm has no ${name}`);
@@ -42,18 +46,26 @@ async function measure(runs: number): Promise<Row[]> {
     const viaOpenSSL = (input: Uint8Array): ArrayBuffer => {
       const pointers = [copyIn(key), copyIn(iv.subarray(0, ivLength)), copyIn(new Uint8Array(0)), copyIn(input)];
       const [k, v, a, d] = pointers as [number, number, number, number];
-      if (call("oc_aes_cipher", mode.variant, 1, k, key.byteLength, v, ivLength, mode.bits, a, 0, d, input.byteLength) !== 1) throw new Error("oc_aes_cipher failed");
+      if (
+        call("oc_aes_cipher", mode.variant, 1, k, key.byteLength, v, ivLength, mode.bits, a, 0, d, input.byteLength) !==
+        1
+      )
+        throw new Error("oc_aes_cipher failed");
       const out = native.view(call("oc_out_ptr"), call("oc_out_len")).slice().buffer;
       call("oc_out_release");
       for (const pointer of pointers) call("oc_free", pointer);
       return out;
     };
-    const params = mode.name === "AES-CTR" ? { name: mode.name, counter: iv, length: 128 } : { name: mode.name, iv: iv.subarray(0, ivLength) };
+    const params =
+      mode.name === "AES-CTR"
+        ? { name: mode.name, counter: iv, length: 128 }
+        : { name: mode.name, iv: iv.subarray(0, ivLength) };
     const viaEngine = async (input: Uint8Array): Promise<ArrayBuffer> =>
       crypto.subtle.encrypt(params, await crypto.subtle.importKey("raw", key, mode.name, false, ["encrypt"]), input);
     for (const size of SIZES) {
       const input = new Uint8Array(crypto.randomBytes(size));
-      if (!Buffer.from(viaOpenSSL(input)).equals(Buffer.from(await viaEngine(input)))) throw new Error(`${mode.name} ${size}: the two sides differ`);
+      if (!Buffer.from(viaOpenSSL(input)).equals(Buffer.from(await viaEngine(input))))
+        throw new Error(`${mode.name} ${size}: the two sides differ`);
       const iterations = Math.max(1, Math.min(200, Math.round((4 << 20) / size)));
       const times: Record<"openssl" | "engine", number[]> = { openssl: [], engine: [] };
       for (let run = 0; run < runs; run += 1) {
@@ -68,7 +80,11 @@ async function measure(runs: number): Promise<Row[]> {
       }
       const spread = (values: number[]): Spread => {
         const sorted = [...values].sort((a, b) => a - b);
-        return { med: sorted[sorted.length >> 1] ?? Number.NaN, min: sorted[0] ?? Number.NaN, max: sorted.at(-1) ?? Number.NaN };
+        return {
+          med: sorted[sorted.length >> 1] ?? Number.NaN,
+          min: sorted[0] ?? Number.NaN,
+          max: sorted.at(-1) ?? Number.NaN
+        };
       };
       rows.push({ mode: mode.name, size, openssl: spread(times.openssl), engine: spread(times.engine) });
     }
@@ -83,10 +99,15 @@ if (isMainThread) {
     worker.once("message", resolve);
     worker.once("error", reject);
   });
-  console.log(`${runs} runs per side, alternating, in a Node ${process.version} worker; 256-bit keys; per-call ms as median (fastest..slowest run)`);
+  console.log(
+    `${runs} runs per side, alternating, in a Node ${process.version} worker; 256-bit keys; per-call ms as median (fastest..slowest run)`
+  );
   for (const row of rows) {
-    const rate = (time: Spread): string => `${(row.size / time.med / 1000).toFixed(1).padStart(8)} MB/s ${time.med.toFixed(4).padStart(10)} ms (${time.min.toFixed(4)}..${time.max.toFixed(4)})`;
-    console.log(`${row.mode} ${String(row.size).padStart(9)} B  openssl ${rate(row.openssl)} | engine ${rate(row.engine)} | engine/openssl ${(row.engine.med / row.openssl.med).toFixed(3)}`);
+    const rate = (time: Spread): string =>
+      `${(row.size / time.med / 1000).toFixed(1).padStart(8)} MB/s ${time.med.toFixed(4).padStart(10)} ms (${time.min.toFixed(4)}..${time.max.toFixed(4)})`;
+    console.log(
+      `${row.mode} ${String(row.size).padStart(9)} B  openssl ${rate(row.openssl)} | engine ${rate(row.engine)} | engine/openssl ${(row.engine.med / row.openssl.med).toFixed(3)}`
+    );
   }
   await worker.terminate();
 } else {

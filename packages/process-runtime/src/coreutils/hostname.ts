@@ -27,7 +27,8 @@ function canonical(run: Run, host: string): string {
 export default utility({
   name: "hostname",
   usage: "[-s|-f|-d]",
-  summary: "Print the host name. Setting it is refused: only root may, and the kernel's user is not root. -f and -d read /etc/hosts; there is no DNS.",
+  summary:
+    "Print the host name. Setting it is refused: only root may, and the kernel's user is not root. -f and -d read /etc/hosts; there is no DNS.",
   options: [
     { key: "s", short: "s", long: "short", help: "short host name" },
     { key: "f", short: "f", long: "fqdn", help: "long host name (FQDN)" },

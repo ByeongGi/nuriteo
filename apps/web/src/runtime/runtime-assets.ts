@@ -34,7 +34,9 @@ export async function resolveRuntimeAssetRevision(
     }
     const body = await readBoundedText(response, MANIFEST_MAX_BYTES);
     let manifest: unknown;
-    try { manifest = JSON.parse(body); } catch {
+    try {
+      manifest = JSON.parse(body);
+    } catch {
       throw new RuntimeAssetError("RUNTIME_ASSET_MANIFEST_INVALID", "Runtime asset metadata is invalid.");
     }
     if (!isManifest(manifest)) {
@@ -68,11 +70,13 @@ function validateRevision(value: string): string {
 }
 
 function isManifest(value: unknown): value is RuntimeAssetManifest {
-  return typeof value === "object"
-    && value !== null
-    && Object.getPrototypeOf(value) === Object.prototype
-    && Reflect.get(value, "schemaVersion") === 1
-    && typeof Reflect.get(value, "revision") === "string";
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Object.getPrototypeOf(value) === Object.prototype &&
+    Reflect.get(value, "schemaVersion") === 1 &&
+    typeof Reflect.get(value, "revision") === "string"
+  );
 }
 
 async function readBoundedText(response: Response, maxBytes: number): Promise<string> {

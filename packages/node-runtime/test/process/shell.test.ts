@@ -34,17 +34,14 @@ const shell = createShellRuntime({
   }
 });
 
-assert.deepEqual(
-  await shell.run("echo 'hello world' | upper"),
-  {
-    stdout: "HELLO WORLD\n",
-    stderr: "",
-    exitCode: 0,
-    files: {
-      "/workspace/my app/node_modules/.bin/hello": "#!/usr/bin/env node\nconsole.log('from-bin')\n"
-    }
+assert.deepEqual(await shell.run("echo 'hello world' | upper"), {
+  stdout: "HELLO WORLD\n",
+  stderr: "",
+  exitCode: 0,
+  files: {
+    "/workspace/my app/node_modules/.bin/hello": "#!/usr/bin/env node\nconsole.log('from-bin')\n"
   }
-);
+});
 
 const redirected = await shell.run("echo ok > 'out file.txt'");
 assert.equal(redirected.exitCode, 0);
@@ -59,7 +56,7 @@ assert.equal(failed.exitCode, 2);
 assert.equal(failed.stdout, "");
 assert.equal(failed.stderr, "nope\n");
 
-const sh = await shell.run("sh -c \"echo nested\"");
+const sh = await shell.run('sh -c "echo nested"');
 assert.equal(sh.stdout, "nested\n");
 
 const outputChunks = [];
@@ -72,7 +69,7 @@ assert.equal(pipedOutput.stdout, "STREAM ME\n");
 assert.deepEqual(outputChunks, [{ stream: "stdout", data: "STREAM ME\n" }]);
 
 const nestedOutputChunks = [];
-const nestedOutput = await shell.run("sh -c \"echo nested-output\"", {
+const nestedOutput = await shell.run('sh -c "echo nested-output"', {
   onOutput(chunk) {
     nestedOutputChunks.push(chunk);
   }
@@ -131,13 +128,26 @@ const failedPipeThenList = await shell.run("false | echo hi; echo after");
 assert.equal(failedPipeThenList.exitCode, 0);
 assert.equal(failedPipeThenList.stdout, "after\n");
 assert.equal(failedPipeThenList.stderr, "nope\n");
-console.log(`shell or operator pipeOr=${JSON.stringify(pipeFallback.stdout)} pipeOrExit=${pipeFallback.exitCode} skippedPipe=${JSON.stringify(skippedPipe.stdout)} skippedPipeExit=${skippedPipe.exitCode}`);
-console.log(`shell command list listed=${JSON.stringify(listed.stdout)} listedExit=${listed.exitCode} afterFailure=${JSON.stringify(listedAfterFailure.stdout)} afterFailureExit=${listedAfterFailure.exitCode} listedPipe=${JSON.stringify(listedPipe.stdout)} skippedThenList=${JSON.stringify(skippedThenList.stdout)} failedPipeThenList=${JSON.stringify(failedPipeThenList.stdout)}`);
+console.log(
+  `shell or operator pipeOr=${JSON.stringify(pipeFallback.stdout)} pipeOrExit=${pipeFallback.exitCode} skippedPipe=${JSON.stringify(skippedPipe.stdout)} skippedPipeExit=${skippedPipe.exitCode}`
+);
+console.log(
+  `shell command list listed=${JSON.stringify(listed.stdout)} listedExit=${listed.exitCode} afterFailure=${JSON.stringify(listedAfterFailure.stdout)} afterFailureExit=${listedAfterFailure.exitCode} listedPipe=${JSON.stringify(listedPipe.stdout)} skippedThenList=${JSON.stringify(skippedThenList.stdout)} failedPipeThenList=${JSON.stringify(failedPipeThenList.stdout)}`
+);
 // Syntax the terminal shell still does not run keeps its diagnostic code.
-for (const command of ["echo $((1 + 2))", "( echo sub )", "{ echo block; }", "echo ${NAME:-fallback}", "echo hi 3> fd3"]) {
+for (const command of [
+  "echo $((1 + 2))",
+  "( echo sub )",
+  "{ echo block; }",
+  "echo ${NAME:-fallback}",
+  "echo hi 3> fd3"
+]) {
   await assert.rejects(
     () => shell.run(command),
-    (error) => error instanceof ShellSyntaxError && error.code === "ERR_NURITEO_UNSUPPORTED_SHELL_SYNTAX" && /unsupported shell syntax/.test(error.message),
+    (error) =>
+      error instanceof ShellSyntaxError &&
+      error.code === "ERR_NURITEO_UNSUPPORTED_SHELL_SYNTAX" &&
+      /unsupported shell syntax/.test(error.message),
     command
   );
 }
@@ -146,10 +156,17 @@ for (const command of ["echo $((1 + 2))", "( echo sub )", "{ echo block; }", "ec
 assert.equal((await shell.run("echo $(echo inner) and `echo tick`")).stdout, "inner and tick\n");
 assert.equal((await shell.run("echo \"[$(echo 'a  b')]\" [$(echo 'a  b')]")).stdout, "[a  b] [a b]\n");
 assert.equal((await shell.run("echo $(echo $(echo nested))")).stdout, "nested\n");
-assert.equal((await shell.run("echo $NAME ${NAME} '$NAME' \"$NAME\" \\$NAME")).stdout, "nuriteo nuriteo $NAME nuriteo $NAME\n");
+assert.equal(
+  (await shell.run("echo $NAME ${NAME} '$NAME' \"$NAME\" \\$NAME")).stdout,
+  "nuriteo nuriteo $NAME nuriteo $NAME\n"
+);
 assert.equal((await shell.run("false; echo $?")).stdout, "2\n");
 const substitutedCd = await shell.run("echo $(cd /workspace; envcheck) $(envcheck)");
-assert.equal(substitutedCd.stdout, "nuriteo:/workspace nuriteo:/workspace/my app\n", "a cd inside $(...) stays in the substitution");
+assert.equal(
+  substitutedCd.stdout,
+  "nuriteo:/workspace nuriteo:/workspace/my app\n",
+  "a cd inside $(...) stays in the substitution"
+);
 assert.equal((await shell.run("GREETING=hi; echo $GREETING")).stdout, "hi\n");
 assert.equal((await shell.run("NAME=temporary envcheck; echo $NAME")).stdout, "temporary:/workspace/my app\nnuriteo\n");
 const missingCommand = await shell.run("no-such-command || echo fallback");
@@ -177,18 +194,25 @@ const order = await shell.run("false 2>&1 > order.txt");
 assert.equal(order.stdout, "nope\n", "2>&1 before > sends stderr where stdout went first, the terminal, as in sh");
 assert.equal(shell.files.get("/workspace/my app/order.txt"), "");
 assert.equal((await shell.run("echo warn >&2")).stderr, "warn\n");
-assert.equal((await shell.run("cat <<< \"$NAME here\"")).stdout, "nuriteo here\n");
+assert.equal((await shell.run('cat <<< "$NAME here"')).stdout, "nuriteo here\n");
 const outside = await shell.run("echo nope > /etc/outside.txt");
 assert.equal(outside.exitCode, 0, "no filesystem root: the shell keeps the file");
-const rooted = createShellRuntime({ cwd: "/workspace/app", filesystemRoot: "/workspace/app", commands: { echo: ({ argv }) => ({ stdout: `${argv.slice(1).join(" ")}\n`, stderr: "", exitCode: 0 }) } });
+const rooted = createShellRuntime({
+  cwd: "/workspace/app",
+  filesystemRoot: "/workspace/app",
+  commands: { echo: ({ argv }) => ({ stdout: `${argv.slice(1).join(" ")}\n`, stderr: "", exitCode: 0 }) }
+});
 const escaped = await rooted.run("echo nope > ../escape.txt");
 assert.equal(escaped.exitCode, 1);
 assert.equal(escaped.stderr, "sh: ../escape.txt: Permission denied\n");
 
 // Here-documents: expanded, quoted delimiters, <<- tab stripping, and commands after the body.
-assert.equal((await shell.run("cat <<EOF\nhello $NAME\n$(echo sub) `echo tick`\nEOF")).stdout, "hello nuriteo\nsub tick\n");
+assert.equal(
+  (await shell.run("cat <<EOF\nhello $NAME\n$(echo sub) `echo tick`\nEOF")).stdout,
+  "hello nuriteo\nsub tick\n"
+);
 assert.equal((await shell.run("cat <<'EOF'\nkept $NAME $(echo no)\nEOF")).stdout, "kept $NAME $(echo no)\n");
-assert.equal((await shell.run("cat <<\"END\"\n`not run`\nEND")).stdout, "`not run`\n");
+assert.equal((await shell.run('cat <<"END"\n`not run`\nEND')).stdout, "`not run`\n");
 assert.equal((await shell.run("cat <<-EOF\n\t\tindented\n\tEOF")).stdout, "indented\n");
 assert.equal((await shell.run("cat <<EOF | upper\nshout\nEOF\necho after")).stdout, "SHOUT\nafter\n");
 assert.equal((await shell.run("cat <<A; cat <<B\nfirst\nA\nsecond\nB")).stdout, "first\nsecond\n");
@@ -197,7 +221,7 @@ assert.equal(commandLineIncomplete("cat <<EOF"), true);
 assert.equal(commandLineIncomplete("cat <<EOF\nbody"), true);
 assert.equal(commandLineIncomplete("cat <<EOF\nbody\nEOF"), false);
 assert.equal(commandLineIncomplete("echo 'open"), true);
-assert.equal(commandLineIncomplete("echo \"$(echo"), true);
+assert.equal(commandLineIncomplete('echo "$(echo'), true);
 assert.equal(commandLineIncomplete("echo ok |"), true);
 assert.equal(commandLineIncomplete("echo ok &&"), true);
 assert.equal(commandLineIncomplete("echo ok \\"), true);
@@ -216,24 +240,40 @@ console.log(`shell grammar substitution=${JSON.stringify(substitutedCd.stdout)} 
 const completion = {
   cwd: "/workspace/app",
   commands: ["echo", "envcheck", "npm", "pnpm"],
-  paths: ["/workspace/app/package.json", "/workspace/app/src/main.ts", "/workspace/app/src/menu.ts", "/workspace/app/scripts/build.js", "/workspace/app/.env"],
+  paths: [
+    "/workspace/app/package.json",
+    "/workspace/app/src/main.ts",
+    "/workspace/app/src/menu.ts",
+    "/workspace/app/scripts/build.js",
+    "/workspace/app/.env"
+  ],
   scripts: ["dev", "build:web", "build:server"]
 };
 assert.deepEqual(completeCommandLine("ec", completion), { replace: 2, candidates: ["echo "] });
 assert.deepEqual(completeCommandLine("echo hi | env", completion), { replace: 3, candidates: ["envcheck "] });
-assert.deepEqual(completeCommandLine("hist", completion), { replace: 4, candidates: ["history "] }, "builtins complete too");
+assert.deepEqual(
+  completeCommandLine("hist", completion),
+  { replace: 4, candidates: ["history "] },
+  "builtins complete too"
+);
 assert.deepEqual(completeCommandLine("cat s", completion), { replace: 1, candidates: ["scripts/", "src/"] });
 assert.deepEqual(completeCommandLine("cat src/ma", completion), { replace: 6, candidates: ["src/main.ts "] });
-assert.deepEqual(completeCommandLine("cat src/m", completion), { replace: 5, candidates: ["src/main.ts", "src/menu.ts"] });
+assert.deepEqual(completeCommandLine("cat src/m", completion), {
+  replace: 5,
+  candidates: ["src/main.ts", "src/menu.ts"]
+});
 assert.deepEqual(completeCommandLine("cat .e", completion), { replace: 2, candidates: [".env "] });
 assert.deepEqual(completeCommandLine("cat ../app/scr", completion), { replace: 10, candidates: ["../app/scripts/"] });
 assert.deepEqual(completeCommandLine("npm run d", completion), { replace: 1, candidates: ["dev "] });
-assert.deepEqual(completeCommandLine("npm run build", completion), { replace: 5, candidates: ["build:server", "build:web"] });
+assert.deepEqual(completeCommandLine("npm run build", completion), {
+  replace: 5,
+  candidates: ["build:server", "build:web"]
+});
 assert.deepEqual(completeCommandLine("pnpm bu", completion), { replace: 2, candidates: ["build:server", "build:web"] });
 assert.deepEqual(completeCommandLine("pnpm ad", completion), { replace: 2, candidates: ["add "] });
 assert.deepEqual(completeCommandLine("npm i", completion), { replace: 1, candidates: ["init", "install"] });
-assert.equal((await shell.run("echo '$() & ; ||'" )).stdout, "$() & ; ||\n");
-assert.equal((await shell.run("echo 'value;not-an-operator'" )).stdout, "value;not-an-operator\n");
+assert.equal((await shell.run("echo '$() & ; ||'")).stdout, "$() & ; ||\n");
+assert.equal((await shell.run("echo 'value;not-an-operator'")).stdout, "value;not-an-operator\n");
 
 assert.equal((await shell.run("echo marker > src/keep")).exitCode, 0);
 await shell.run("cd packages/../src");
@@ -259,11 +299,9 @@ const terminal = createTerminalSession({
     },
     wait({ signal }) {
       return new Promise((resolve) => {
-        signal?.addEventListener(
-          "abort",
-          () => resolve({ stdout: "", stderr: "stopped\n", exitCode: 130 }),
-          { once: true }
-        );
+        signal?.addEventListener("abort", () => resolve({ stdout: "", stderr: "stopped\n", exitCode: 130 }), {
+          once: true
+        });
       });
     },
     streamonly({ output }) {
@@ -313,12 +351,16 @@ const interactive = createTerminalSession({
       return new Promise((resolve) => {
         const stopInput = terminal.onInput((data) => controls.push(["input", data]));
         const stopResize = terminal.onResize((size) => controls.push(["resize", size]));
-        signal.addEventListener("abort", () => {
-          controls.push(["signal", signal.reason]);
-          stopInput();
-          stopResize();
-          resolve({ stdout: "", stderr: "interrupted\n", exitCode: 130 });
-        }, { once: true });
+        signal.addEventListener(
+          "abort",
+          () => {
+            controls.push(["signal", signal.reason]);
+            stopInput();
+            stopResize();
+            resolve({ stdout: "", stderr: "interrupted\n", exitCode: 130 });
+          },
+          { once: true }
+        );
       });
     }
   }
@@ -338,7 +380,9 @@ assert.deepEqual(interactive.snapshot().size, { cols: 132, rows: 40 });
 const terminated = createTerminalSession({
   commands: {
     wait({ signal }) {
-      return new Promise((resolve) => signal.addEventListener("abort", () => resolve({ stdout: "", stderr: "", exitCode: 0 }), { once: true }));
+      return new Promise((resolve) =>
+        signal.addEventListener("abort", () => resolve({ stdout: "", stderr: "", exitCode: 0 }), { once: true })
+      );
     }
   }
 });
@@ -360,11 +404,18 @@ const bounded = createTerminalSession({
   commands: {
     flood({ terminal, signal }) {
       terminal?.onInput(() => undefined);
-      return new Promise((resolve) => signal?.addEventListener("abort", () => resolve({
-        stdout: "1234567890",
-        stderr: "",
-        exitCode: 130
-      }), { once: true }));
+      return new Promise((resolve) =>
+        signal?.addEventListener(
+          "abort",
+          () =>
+            resolve({
+              stdout: "1234567890",
+              stderr: "",
+              exitCode: 130
+            }),
+          { once: true }
+        )
+      );
     }
   }
 });
@@ -400,17 +451,38 @@ const settle = () => new Promise((resolve) => setImmediate(resolve));
 const startedJob = await jobShell.run("slow one &");
 assert.equal(startedJob.exitCode, 0);
 assert.equal(startedJob.stderr, "[1] 1000\n");
-assert.deepEqual(jobShell.jobs().map((job) => [job.id, job.pid, job.command, job.state]), [[1, 1000, "slow one", "running"]]);
-assert.equal((await jobShell.run("echo foreground; echo $!")).stdout, "foreground\n1000\n", "the prompt is free while the job runs");
+assert.deepEqual(
+  jobShell.jobs().map((job) => [job.id, job.pid, job.command, job.state]),
+  [[1, 1000, "slow one", "running"]]
+);
+assert.equal(
+  (await jobShell.run("echo foreground; echo $!")).stdout,
+  "foreground\n1000\n",
+  "the prompt is free while the job runs"
+);
 await jobShell.run("slow two &");
-assert.equal((await jobShell.run("jobs")).stdout, "[1]-  Running                 slow one &\n[2]+  Running                 slow two &\n");
+assert.equal(
+  (await jobShell.run("jobs")).stdout,
+  "[1]-  Running                 slow one &\n[2]+  Running                 slow two &\n"
+);
 assert.equal((await jobShell.run("jobs -p")).stdout, "1000\n1001\n");
 assert.equal((await jobShell.run("bg %1")).stderr, "bg: job 1 already in background\n");
 gates.get("one")();
 await settle();
-assert.ok(jobChunks.some((chunk) => chunk.entryId === startedJob.entry.id && chunk.stream === "stdout" && chunk.data === "one done\n"), "job output reaches the terminal after its run returned");
-assert.ok(jobChunks.some((chunk) => chunk.stream === "stderr" && chunk.data === "[1]+  Done  slow one\n"), JSON.stringify(jobChunks));
-assert.deepEqual(jobShell.jobs().map((job) => job.id), [2]);
+assert.ok(
+  jobChunks.some(
+    (chunk) => chunk.entryId === startedJob.entry.id && chunk.stream === "stdout" && chunk.data === "one done\n"
+  ),
+  "job output reaches the terminal after its run returned"
+);
+assert.ok(
+  jobChunks.some((chunk) => chunk.stream === "stderr" && chunk.data === "[1]+  Done  slow one\n"),
+  JSON.stringify(jobChunks)
+);
+assert.deepEqual(
+  jobShell.jobs().map((job) => job.id),
+  [2]
+);
 
 const foregrounded = jobShell.run("fg %2");
 await settle();
@@ -418,7 +490,11 @@ gates.get("two")(3);
 const foregroundResult = await foregrounded;
 assert.equal(foregroundResult.stdout, "slow two\n");
 assert.equal(foregroundResult.exitCode, 3, "fg waits for the job and takes its exit code");
-assert.equal(jobChunks.some((chunk) => /Done.*slow two|Exit.*slow two/.test(chunk.data)), false, "a job fg waited for is not reported again");
+assert.equal(
+  jobChunks.some((chunk) => /Done.*slow two|Exit.*slow two/.test(chunk.data)),
+  false,
+  "a job fg waited for is not reported again"
+);
 
 await jobShell.run("slow three &");
 const killed = await jobShell.run("kill %1");

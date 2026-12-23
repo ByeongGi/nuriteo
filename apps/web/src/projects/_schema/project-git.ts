@@ -46,4 +46,3 @@ export const {
   gitPullRequestSchema,
   gitRotateTokenSchema
 } = gitSchemas();
-

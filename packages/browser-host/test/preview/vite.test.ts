@@ -39,8 +39,20 @@ const entryOf = (dir: string): string => {
 };
 
 async function devServer(page: Page, mount: string, port: number, host?: string): Promise<number> {
-  const argv = ["-r", STANDINS, VITE, "--port", String(port), "--strictPort", ...(host === undefined ? [] : ["--host", host])];
-  return page.evaluate(([args, cwd, log]) => window.vk.spawnNode(args, { cwd, log }), [argv, mount, `/tmp/vite-${port}.log`] as const);
+  const argv = [
+    "-r",
+    STANDINS,
+    VITE,
+    "--port",
+    String(port),
+    "--strictPort",
+    ...(host === undefined ? [] : ["--host", host])
+  ];
+  return page.evaluate(([args, cwd, log]) => window.vk.spawnNode(args, { cwd, log }), [
+    argv,
+    mount,
+    `/tmp/vite-${port}.log`
+  ] as const);
 }
 
 /** Resolves with the wall-clock time `selector`'s text first matches `pattern` in `frame`, watched from inside it. */
@@ -69,7 +81,10 @@ try {
     await loadTree(page, SIRV, "/workspace/sirv-app");
     logs.push("/tmp/sirv.log");
     await page.evaluate(() =>
-      window.vk.spawnNode(["-e", "require('node:http').createServer(require('sirv')('dist', { etag: true })).listen(4000)"], { cwd: "/workspace/sirv-app", log: "/tmp/sirv.log" })
+      window.vk.spawnNode(
+        ["-e", "require('node:http').createServer(require('sirv')('dist', { etag: true })).listen(4000)"],
+        { cwd: "/workspace/sirv-app", log: "/tmp/sirv.log" }
+      )
     );
     await page.evaluate(() => window.preview.open(4000));
     const frame = await session.frame(4000);
@@ -80,12 +95,24 @@ try {
       const first = await fetch(script);
       const etag = first.headers.get("etag");
       const second = await fetch(script, { headers: { "if-none-match": etag ?? "" } });
-      return { type: first.headers.get("content-type"), length: (await first.arrayBuffer()).byteLength, etag, revalidated: second.status };
+      return {
+        type: first.headers.get("content-type"),
+        length: (await first.arrayBuffer()).byteLength,
+        etag,
+        revalidated: second.status
+      };
     });
-    const builtScript = /src="([^"]+\.js)"/.exec(fs.readFileSync(path.join(SIRV, "dist/index.html"), "utf8"))?.[1] ?? "";
-    assert.equal(asset.length, fs.statSync(path.join(SIRV, "dist", builtScript)).size, "the built script arrives whole");
+    const builtScript =
+      /src="([^"]+\.js)"/.exec(fs.readFileSync(path.join(SIRV, "dist/index.html"), "utf8"))?.[1] ?? "";
+    assert.equal(
+      asset.length,
+      fs.statSync(path.join(SIRV, "dist", builtScript)).size,
+      "the built script arrives whole"
+    );
     assert.equal(asset.revalidated, 304);
-    check(`sirv serves a built app: it renders "${text}", ${builtScript} arrives whole as ${asset.type}, and revalidates with 304`);
+    check(
+      `sirv serves a built app: it renders "${text}", ${builtScript} arrives whole as ${asset.type}, and revalidates with 304`
+    );
   }
 
   await page.evaluate(([file, text]) => window.vk.write(file, text), [STANDINS, STANDIN_SOURCE] as const);
@@ -97,15 +124,36 @@ try {
     await devServer(page, mount, 5174);
     await page.evaluate(() => window.preview.open(5174));
     const frame = await session.frame(5174);
-    await frame.waitForFunction(() => document.querySelector("#app")?.textContent === "hello from vite", undefined, { polling: 100, timeout: 120_000 });
-    await frame.waitForFunction(() => Reflect.get(globalThis, "__vite_is_modern_browser") !== undefined || document.querySelector("script[src='/@vite/client']") !== null, undefined, { polling: 100, timeout: 10_000 });
+    await frame.waitForFunction(() => document.querySelector("#app")?.textContent === "hello from vite", undefined, {
+      polling: 100,
+      timeout: 120_000
+    });
+    await frame.waitForFunction(
+      () =>
+        Reflect.get(globalThis, "__vite_is_modern_browser") !== undefined ||
+        document.querySelector("script[src='/@vite/client']") !== null,
+      undefined,
+      { polling: 100, timeout: 10_000 }
+    );
     const entry = entryOf(SMALLEST);
     const source = fs.readFileSync(path.join(SMALLEST, entry), "utf8");
     await frame.evaluate(() => Reflect.set(globalThis, "__before", true));
-    await page.evaluate(([file, text]) => window.vk.write(file, text), [`${mount}${entry}`, source.replace("hello from vite", "edited by the test")] as const);
-    await frame.waitForFunction(() => document.querySelector("#app")?.textContent === "edited by the test", undefined, { polling: 100, timeout: 60_000 });
-    assert.equal(await frame.evaluate(() => Reflect.get(globalThis, "__before")), undefined, "an edit to a module without an HMR boundary reloads the page");
-    check(`smallest project: Vite's dev server on localhost renders in the preview, and an edit to ${entry} reloads it over the HMR WebSocket`);
+    await page.evaluate(([file, text]) => window.vk.write(file, text), [
+      `${mount}${entry}`,
+      source.replace("hello from vite", "edited by the test")
+    ] as const);
+    await frame.waitForFunction(() => document.querySelector("#app")?.textContent === "edited by the test", undefined, {
+      polling: 100,
+      timeout: 60_000
+    });
+    assert.equal(
+      await frame.evaluate(() => Reflect.get(globalThis, "__before")),
+      undefined,
+      "an edit to a module without an HMR boundary reloads the page"
+    );
+    check(
+      `smallest project: Vite's dev server on localhost renders in the preview, and an edit to ${entry} reloads it over the HMR WebSocket`
+    );
   }
 
   {
@@ -118,7 +166,10 @@ try {
     const message = path.join(path.dirname(entryOf(REACT)), "message.js");
     const original = fs.readFileSync(path.join(REACT, message), "utf8");
     const label = /label = "([^"]+)"/.exec(original)?.[1] ?? "";
-    await frame.waitForFunction((expected) => document.querySelector("#app")?.textContent === expected, `${label}:1`, { polling: 100, timeout: 120_000 });
+    await frame.waitForFunction((expected) => document.querySelector("#app")?.textContent === expected, `${label}:1`, {
+      polling: 100,
+      timeout: 120_000
+    });
     check(`React fixture: Vite's dev server renders "${label}:1" in the preview`);
 
     await frame.evaluate(() => {
@@ -127,30 +178,52 @@ try {
     });
     const sent = Date.now();
     const updated = textChange(frame, "#app", "^beta:7$");
-    await page.evaluate(([file, text]) => window.vk.write(file, text), [`${mount}${message}`, original.replace(`"${label}"`, '"beta"')] as const);
+    await page.evaluate(([file, text]) => window.vk.write(file, text), [
+      `${mount}${message}`,
+      original.replace(`"${label}"`, '"beta"')
+    ] as const);
     const landed = await updated;
     assert.equal(await frame.evaluate(() => Reflect.get(globalThis, "__noReload")), true, "the page was not reloaded");
-    check(`React fixture: an edit to ${message} re-renders "beta:7" through HMR in ${landed - sent} ms, state kept and no reload`);
+    check(
+      `React fixture: an edit to ${message} re-renders "beta:7" through HMR in ${landed - sent} ms, state kept and no reload`
+    );
 
     // A plain .js module is served untransformed even when it does not parse (host Vite 8 too);
     // JSX goes through the transform, so a JSX syntax error is what Vite reports in its overlay.
     const entry = entryOf(REACT);
     const entrySource = fs.readFileSync(path.join(REACT, entry), "utf8");
     await delay(1_100);
-    await page.evaluate(([file, text]) => window.vk.write(file, text), [`${mount}${entry}`, `${entrySource}\nconst broken = <div>;\n`] as const);
+    await page.evaluate(([file, text]) => window.vk.write(file, text), [
+      `${mount}${entry}`,
+      `${entrySource}\nconst broken = <div>;\n`
+    ] as const);
     await frame.waitForSelector("vite-error-overlay", { state: "attached", timeout: 30_000 });
-    const overlay = await frame.evaluate(() => document.querySelector("vite-error-overlay")?.shadowRoot?.textContent ?? "");
+    const overlay = await frame.evaluate(
+      () => document.querySelector("vite-error-overlay")?.shadowRoot?.textContent ?? ""
+    );
     assert.match(overlay, new RegExp(path.basename(entry).replace(".", "\\.")), "the overlay names the broken file");
     await delay(1_100);
     await page.evaluate(([file, text]) => window.vk.write(file, text), [`${mount}${entry}`, entrySource] as const);
-    await frame.waitForFunction(() => document.querySelector("vite-error-overlay") === null && /^beta:\d+$/.test(document.querySelector("#app")?.textContent ?? ""), undefined, { polling: 100, timeout: 60_000 });
-    check(`React fixture: a JSX syntax error in ${entry} shows Vite's overlay naming it, and fixing it renders the app again`);
+    await frame.waitForFunction(
+      () =>
+        document.querySelector("vite-error-overlay") === null &&
+        /^beta:\d+$/.test(document.querySelector("#app")?.textContent ?? ""),
+      undefined,
+      { polling: 100, timeout: 60_000 }
+    );
+    check(
+      `React fixture: a JSX syntax error in ${entry} shows Vite's overlay naming it, and fixing it renders the app again`
+    );
     await page.evaluate(([file, text]) => window.vk.write(file, text), [`${mount}${message}`, original] as const);
   }
 } catch (error) {
   console.log(session.console.join("\n"));
-  for (const frame of page.frames()) console.log(`--- frame ${frame.url()}: ${await frame.evaluate(() => document.body?.innerText.slice(0, 300)).catch(String)}`);
-  for (const log of logs) console.log(`--- ${log}\n${await page.evaluate((file) => window.vk.readText(file), log).catch(() => "")}`);
+  for (const frame of page.frames())
+    console.log(
+      `--- frame ${frame.url()}: ${await frame.evaluate(() => document.body?.innerText.slice(0, 300)).catch(String)}`
+    );
+  for (const log of logs)
+    console.log(`--- ${log}\n${await page.evaluate((file) => window.vk.readText(file), log).catch(() => "")}`);
   throw error;
 } finally {
   await session.close();

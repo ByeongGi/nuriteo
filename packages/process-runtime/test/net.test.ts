@@ -29,7 +29,10 @@ const ports: PortEvent[] = [];
 const relayAddress: SockAddr = { family: "inet", address: "192.0.2.7", port: 7 };
 let relay: TestRelay | undefined;
 const host = await ProcessHost.boot(new Uint8Array(fs.readFileSync(KERNEL_WASM)), {
-  factory: await nodeWorkerRunners({ entry: new URL("./net-worker.ts", import.meta.url).href, programs: new Set(NET_PROGRAMS.keys()) }),
+  factory: await nodeWorkerRunners({
+    entry: new URL("./net-worker.ts", import.meta.url).href,
+    programs: new Set(NET_PROGRAMS.keys())
+  }),
   onPortEvent: (event) => ports.push(event),
   relay: (net) => {
     relay = new TestRelay(net, [relayAddress]);
@@ -79,7 +82,11 @@ async function json(child: Child, ms = 20_000): Promise<Record<string, unknown>>
 
 async function exited(pid: number): Promise<void> {
   const reaped = await withTimeout(reader.wait4(pid, 0), 20_000, `wait4 ${pid}`);
-  assert.deepEqual(reaped.wstatus === null ? null : waitStatus(reaped.wstatus), { kind: "exited", code: 0 }, `pid ${pid} exits cleanly`);
+  assert.deepEqual(
+    reaped.wstatus === null ? null : waitStatus(reaped.wstatus),
+    { kind: "exited", code: 0 },
+    `pid ${pid} exits cleanly`
+  );
 }
 
 function portOf(report: Record<string, unknown>): number {
@@ -101,18 +108,27 @@ for (const address of ["127.0.0.1", "::1"]) {
   assert.equal(result["received"], 5 * MiB, "every byte came back");
   assert.equal(result["intact"], true, "in order and unchanged");
   assert.equal(result["eof"], true, "the echo ended its stream after ours");
-  assert.ok(Number(result["stalls"]) > 0, `the writer hit a full buffer and waited (${String(result["stalls"])} times)`);
+  assert.ok(
+    Number(result["stalls"]) > 0,
+    `the writer hit a full buffer and waited (${String(result["stalls"])} times)`
+  );
   const done = await json(server);
   assert.equal(done["echoed"], 5 * MiB);
   await exited(server.pid);
   await exited(peer.pid);
-  check(`TCP echo over ${address}: non-blocking connect, 5 MiB both ways under backpressure in ${ms.toFixed(0)} ms (${String(result["stalls"])} stalls)`);
+  check(
+    `TCP echo over ${address}: non-blocking connect, 5 MiB both ways under backpressure in ${ms.toFixed(0)} ms (${String(result["stalls"])} stalls)`
+  );
 }
 
 {
   const refused = await run(["tcp-client", "127.0.0.1", "9", "0"]);
   const result = await json(refused);
-  assert.deepEqual(result, { connectErrno: ERRNO.EINPROGRESS, writable: true, soError: ERRNO.ECONNREFUSED }, "a refused connect wakes epoll and reports through SO_ERROR");
+  assert.deepEqual(
+    result,
+    { connectErrno: ERRNO.EINPROGRESS, writable: true, soError: ERRNO.ECONNREFUSED },
+    "a refused connect wakes epoll and reports through SO_ERROR"
+  );
   await exited(refused.pid);
   check("a non-blocking connect to a closed loopback port: EINPROGRESS, then EPOLLOUT and SO_ERROR = ECONNREFUSED");
 }
@@ -156,16 +172,30 @@ for (const address of ["127.0.0.1", "::1"]) {
     5_000,
     "the port event"
   );
-  assert.deepEqual(ports.at(-1), { addr: { family: "inet", address: "0.0.0.0", port: 5173 }, pid: server.pid, listening: true }, "a wildcard listener is announced with its process");
+  assert.deepEqual(
+    ports.at(-1),
+    { addr: { family: "inet", address: "0.0.0.0", port: 5173 }, pid: server.pid, listening: true },
+    "a wildcard listener is announced with its process"
+  );
   assert.deepEqual(host.kernel.net.listeners(), [ports.at(-1)]);
-  const visitor = testRelay.dial({ family: "inet", address: "127.0.0.1", port: 5173 }, { family: "inet", address: "10.0.2.2", port: 40_000 });
+  const visitor = testRelay.dial(
+    { family: "inet", address: "127.0.0.1", port: 5173 },
+    { family: "inet", address: "10.0.2.2", port: 40_000 }
+  );
   visitor.send(encoder.encode("preview\n"));
   await visitor.until(() => visitor.text().includes("\n"), "the greeting");
-  assert.equal(visitor.text(), `hello preview, from ${JSON.stringify({ family: "inet", address: "10.0.2.2", port: 40_000 })}\n`);
+  assert.equal(
+    visitor.text(),
+    `hello preview, from ${JSON.stringify({ family: "inet", address: "10.0.2.2", port: 40_000 })}\n`
+  );
   visitor.send(encoder.encode("bye"));
   visitor.end();
   const served = await json(server);
-  assert.deepEqual(served, { served: "preview", peer: { family: "inet", address: "10.0.2.2", port: 40_000 }, rest: "bye" });
+  assert.deepEqual(served, {
+    served: "preview",
+    peer: { family: "inet", address: "10.0.2.2", port: 40_000 },
+    rest: "bye"
+  });
   await visitor.until(() => visitor.guestEnded, "the guest's end of stream");
   await exited(server.pid);
   await withTimeout(
@@ -177,13 +207,25 @@ for (const address of ["127.0.0.1", "::1"]) {
   );
   assert.equal(ports.at(-1)?.pid, server.pid);
   assert.deepEqual(host.kernel.net.listeners(), []);
-  assert.throws(() => testRelay.dial({ family: "inet", address: "127.0.0.1", port: 5173 }, { family: "inet", address: "10.0.2.2", port: 1 }), (error: unknown) => (error as { errno?: number }).errno === ERRNO.ECONNREFUSED);
+  assert.throws(
+    () =>
+      testRelay.dial(
+        { family: "inet", address: "127.0.0.1", port: 5173 },
+        { family: "inet", address: "10.0.2.2", port: 1 }
+      ),
+    (error: unknown) => (error as { errno?: number }).errno === ERRNO.ECONNREFUSED
+  );
   check("a guest listener's port event reaches the host, and a host client talks to it through the relay and back");
 }
 
 {
   const shortBefore = testRelay.shortGives;
-  const peer = await run(["tcp-client", relayAddress.family === "inet" ? relayAddress.address : "", "7", String(2 * MiB)]);
+  const peer = await run([
+    "tcp-client",
+    relayAddress.family === "inet" ? relayAddress.address : "",
+    "7",
+    String(2 * MiB)
+  ]);
   const result = await json(peer, 60_000);
   assert.equal(result["soError"], 0, "the relay connected");
   assert.equal(result["received"], 2 * MiB);
@@ -193,9 +235,15 @@ for (const address of ["127.0.0.1", "::1"]) {
   assert.deepEqual(testRelay.connects.at(-1), relayAddress);
   await exited(peer.pid);
   const unreachable = await run(["tcp-client", "192.0.2.8", "7", "0"]);
-  assert.deepEqual(await json(unreachable), { connectErrno: ERRNO.EINPROGRESS, writable: true, soError: ERRNO.ECONNREFUSED });
+  assert.deepEqual(await json(unreachable), {
+    connectErrno: ERRNO.EINPROGRESS,
+    writable: true,
+    soError: ERRNO.ECONNREFUSED
+  });
   await exited(unreachable.pid);
-  check(`an outbound connect through the relay: 2 MiB echoed with ${testRelay.shortGives - shortBefore} short gives, a refusal reported through SO_ERROR`);
+  check(
+    `an outbound connect through the relay: 2 MiB echoed with ${testRelay.shortGives - shortBefore} short gives, a refusal reported through SO_ERROR`
+  );
 }
 
 {
@@ -223,7 +271,10 @@ for (const address of ["127.0.0.1", "::1"]) {
   ];
   assert.deepEqual(summary(events), expected, "the guest sees create, modify, close, rename, delete in order");
   const [from, to] = [events[3], events[4]];
-  assert.ok(from !== undefined && to !== undefined && from.cookie !== 0 && from.cookie === to.cookie, "the rename's halves share a cookie");
+  assert.ok(
+    from !== undefined && to !== undefined && from.cookie !== 0 && from.cookie === to.cookie,
+    "the rename's halves share a cookie"
+  );
   await withTimeout(
     (async () => {
       while (seen.length < expected.length) await new Promise((resolve) => setTimeout(resolve, 5));
@@ -248,7 +299,11 @@ for (const address of ["127.0.0.1", "::1"]) {
   });
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(woken, false, "FUTEX_WAIT blocks while the word holds the expected value");
-  assert.equal(await waker.futex(word, FX.FUTEX_WAKE | FX.FUTEX_PRIVATE_FLAG, 1, null, null, 0), 1, "FUTEX_WAKE wakes the one waiter");
+  assert.equal(
+    await waker.futex(word, FX.FUTEX_WAKE | FX.FUTEX_PRIVATE_FLAG, 1, null, null, 0),
+    1,
+    "FUTEX_WAKE wakes the one waiter"
+  );
   assert.equal(await withTimeout(parked, 5_000, "the woken waiter"), 0);
   await assert.rejects(
     waiter.futex({ addr: 0x1000n, value: 1 }, FX.FUTEX_WAIT | FX.FUTEX_PRIVATE_FLAG, 0, null, null, 0),
@@ -263,8 +318,14 @@ for (const address of ["127.0.0.1", "::1"]) {
   );
   const waited = performance.now() - started;
   assert.ok(waited >= 45, `the timeout waited ${waited.toFixed(1)} ms`);
-  assert.equal(await waker.futex(word, FX.FUTEX_WAKE | FX.FUTEX_PRIVATE_FLAG, 1, null, null, 0), 0, "nobody is left waiting");
-  check(`futex between two threads of one process: wait, wake, EAGAIN, and a 50 ms timeout after ${waited.toFixed(0)} ms`);
+  assert.equal(
+    await waker.futex(word, FX.FUTEX_WAKE | FX.FUTEX_PRIVATE_FLAG, 1, null, null, 0),
+    0,
+    "nobody is left waiting"
+  );
+  check(
+    `futex between two threads of one process: wait, wake, EAGAIN, and a 50 ms timeout after ${waited.toFixed(0)} ms`
+  );
 }
 
 host.kernel.server.stop();

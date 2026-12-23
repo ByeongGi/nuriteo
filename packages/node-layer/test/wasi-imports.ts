@@ -77,7 +77,8 @@ const wanted = functionImports(new Uint8Array(fs.readFileSync(wasmPath)), "wasi_
 const session = await openSession();
 let provided: Record<string, number>;
 try {
-  const code = "const { WASI } = require('wasi'); const w = new WASI({ version: 'preview1' }).wasiImport; console.log(JSON.stringify(Object.fromEntries(Object.keys(w).map((k) => [k, w[k].length]))));";
+  const code =
+    "const { WASI } = require('wasi'); const w = new WASI({ version: 'preview1' }).wasiImport; console.log(JSON.stringify(Object.fromEntries(Object.keys(w).map((k) => [k, w[k].length]))));";
   const run = await session.run({ argv: ["--no-warnings", "-e", code] });
   if (run.code !== 0) throw new Error(`guest node exited ${run.code}: ${run.stderr}`);
   provided = JSON.parse(run.stdout) as Record<string, number>;
@@ -90,7 +91,11 @@ for (const [field, { params }] of [...wanted].sort(([a], [b]) => a.localeCompare
   const length = provided[field];
   const ok = length === params;
   if (!ok) missing += 1;
-  console.log(`${ok ? "ok  " : "MISS"} ${field}(${params} params)${ok ? "" : length === undefined ? ": not provided" : `: provided with ${length}`}`);
+  console.log(
+    `${ok ? "ok  " : "MISS"} ${field}(${params} params)${ok ? "" : length === undefined ? ": not provided" : `: provided with ${length}`}`
+  );
 }
-console.log(`${wanted.size - missing} of ${wanted.size} wasi_snapshot_preview1 imports provided with the module's arity; the binding has ${Object.keys(provided).length}`);
+console.log(
+  `${wanted.size - missing} of ${wanted.size} wasi_snapshot_preview1 imports provided with the module's arity; the binding has ${Object.keys(provided).length}`
+);
 process.exitCode = missing === 0 ? 0 : 1;

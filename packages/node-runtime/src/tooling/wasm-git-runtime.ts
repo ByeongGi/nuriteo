@@ -49,7 +49,10 @@ export class IntegrityPinnedWasmGitRuntime implements GitWasmRuntime {
     const bytes = copyBytes(await options.loadWasm());
     const actual = await sha256Hex(bytes);
     if (actual !== options.expectedWasmSha256) {
-      throw runtimeError("EGITINTEGRITY", `Git WASM integrity mismatch: expected ${options.expectedWasmSha256}, received ${actual}`);
+      throw runtimeError(
+        "EGITINTEGRITY",
+        `Git WASM integrity mismatch: expected ${options.expectedWasmSha256}, received ${actual}`
+      );
     }
     const { default: initialize } = await import("wasm-git/lg2.js");
     let runtime: IntegrityPinnedWasmGitRuntime | null = null;
@@ -103,7 +106,11 @@ export class IntegrityPinnedWasmGitRuntime implements GitWasmRuntime {
       if (typeof value.status !== "number") throw error;
       exitCode = value.status;
     }
-    if (request.operation.command === "init" || request.operation.command === "add" || request.operation.command === "commit") {
+    if (
+      request.operation.command === "init" ||
+      request.operation.command === "add" ||
+      request.operation.command === "commit"
+    ) {
       await this.#persistProject();
     }
     return {
@@ -118,7 +125,8 @@ export class IntegrityPinnedWasmGitRuntime implements GitWasmRuntime {
 
   #ensureProject(projectRoot: string): void {
     if (this.#projectRoot !== null) {
-      if (this.#projectRoot !== projectRoot) throw runtimeError("EGITPROJECTPATH", "Git runtime cannot switch project roots");
+      if (this.#projectRoot !== projectRoot)
+        throw runtimeError("EGITPROJECTPATH", "Git runtime cannot switch project roots");
       return;
     }
     this.#projectRoot = normalize(projectRoot);
@@ -147,11 +155,18 @@ export class IntegrityPinnedWasmGitRuntime implements GitWasmRuntime {
   }
 }
 
-export function createIntegrityPinnedWasmGitRuntime(options: WasmGitRuntimeOptions): Promise<IntegrityPinnedWasmGitRuntime> {
+export function createIntegrityPinnedWasmGitRuntime(
+  options: WasmGitRuntimeOptions
+): Promise<IntegrityPinnedWasmGitRuntime> {
   return IntegrityPinnedWasmGitRuntime.create(options);
 }
 
-function collectFiles(fs: EmscriptenFileSystem, root: string, relativeRoot: string, output: Map<string, Uint8Array>): void {
+function collectFiles(
+  fs: EmscriptenFileSystem,
+  root: string,
+  relativeRoot: string,
+  output: Map<string, Uint8Array>
+): void {
   const directory = relativeRoot ? join(root, relativeRoot) : root;
   for (const name of fs.readdir(directory)) {
     if (name === "." || name === "..") continue;

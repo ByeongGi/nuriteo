@@ -20,7 +20,16 @@ import { SearchField } from "@/components/ui/search-field.tsx";
 import { SectionHeader } from "@/components/ui/section-header.tsx";
 import { Feedback } from "@/projects/_components/feedback.tsx";
 
-export function TeamMemberManager({ canInviteMembers, canManage, currentUserId, members, organizationId, organizationMembers, team, workspaceId }: Readonly<{
+export function TeamMemberManager({
+  canInviteMembers,
+  canManage,
+  currentUserId,
+  members,
+  organizationId,
+  organizationMembers,
+  team,
+  workspaceId
+}: Readonly<{
   canInviteMembers: boolean;
   canManage: boolean;
   currentUserId: string;
@@ -30,7 +39,21 @@ export function TeamMemberManager({ canInviteMembers, canManage, currentUserId, 
   team: Team;
   workspaceId: string;
 }>) {
-  const { add, availableMembers, changeRole, error, isPending, names, pendingRemoval, query, remove, setPendingRemoval, setQuery, status, visibleMembers } = useTeamMemberManager({ members, organizationId, organizationMembers, team });
+  const {
+    add,
+    availableMembers,
+    changeRole,
+    error,
+    isPending,
+    names,
+    pendingRemoval,
+    query,
+    remove,
+    setPendingRemoval,
+    setQuery,
+    status,
+    visibleMembers
+  } = useTeamMemberManager({ members, organizationId, organizationMembers, team });
   const w = useMessages().workspacePages;
   const m = useMessages().workspacePages.teams.members;
   const nameOf = (member: TeamMember) => names.get(member.userId) ?? m.unknownMember;
@@ -38,14 +61,19 @@ export function TeamMemberManager({ canInviteMembers, canManage, currentUserId, 
   const showAddForm = canManage && availableMembers.length > 0;
   const showAllMembersAdded = canManage && availableMembers.length === 0;
   const inviteHint = canInviteMembers ? m.inviteHint : "";
-  const footer = showAllMembersAdded
-    ? (
-      <>
-        <span>{m.allInTeam}{inviteHint}</span>
-        {canInviteMembers && <Link className={buttonVariants()} href={`/workspaces/${encodeURIComponent(workspaceId)}/members/invite`}>{w.common.inviteMember}</Link>}
-      </>
-    )
-    : undefined;
+  const footer = showAllMembersAdded ? (
+    <>
+      <span>
+        {m.allInTeam}
+        {inviteHint}
+      </span>
+      {canInviteMembers && (
+        <Link className={buttonVariants()} href={`/workspaces/${encodeURIComponent(workspaceId)}/members/invite`}>
+          {w.common.inviteMember}
+        </Link>
+      )}
+    </>
+  ) : undefined;
 
   return (
     <>
@@ -54,26 +82,49 @@ export function TeamMemberManager({ canInviteMembers, canManage, currentUserId, 
       {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
       {showAddForm && (
         <Panel title={m.addMember}>
-          <form aria-busy={isPending} className="grid items-start gap-3 sm:[&>[data-slot=button]]:mt-[1.5625rem] sm:grid-cols-[minmax(0,1fr)_minmax(9rem,.4fr)_auto]" onSubmit={add}>
-            <SelectField disabled={isPending} label={w.common.workspaceMember} name="userId" options={availableMembers.map((member) => ({ value: member.userId, label: names.get(member.userId) ?? member.displayName }))} placeholder={w.common.selectMember} required />
-            <SelectField defaultValue="member" disabled={isPending} label={m.teamRole} name="role" options={teamRoleOptions(w)} />
-            <Button disabled={isPending} type="submit" variant="primary">{m.addMember}</Button>
+          <form
+            aria-busy={isPending}
+            className="grid items-start gap-3 sm:[&>[data-slot=button]]:mt-[1.5625rem] sm:grid-cols-[minmax(0,1fr)_minmax(9rem,.4fr)_auto]"
+            onSubmit={add}
+          >
+            <SelectField
+              disabled={isPending}
+              label={w.common.workspaceMember}
+              name="userId"
+              options={availableMembers.map((member) => ({
+                value: member.userId,
+                label: names.get(member.userId) ?? member.displayName
+              }))}
+              placeholder={w.common.selectMember}
+              required
+            />
+            <SelectField
+              defaultValue="member"
+              disabled={isPending}
+              label={m.teamRole}
+              name="role"
+              options={teamRoleOptions(w)}
+            />
+            <Button disabled={isPending} type="submit" variant="primary">
+              {m.addMember}
+            </Button>
           </form>
         </Panel>
       )}
       {members.length >= SEARCHABLE_LIST_SIZE && (
-        <SearchField label={m.searchLabel} placeholder={w.common.searchByName} value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
+        <SearchField
+          label={m.searchLabel}
+          placeholder={w.common.searchByName}
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+        />
       )}
       {visibleMembers.length === 0 ? (
         <Panel>
           <EmptyMembers canManage={canManage} hasMembers={members.length > 0} />
         </Panel>
       ) : (
-        <Panel
-          flush
-          footer={footer}
-          title={formatMessage(m.countTitle, { count: visibleMembers.length })}
-        >
+        <Panel flush footer={footer} title={formatMessage(m.countTitle, { count: visibleMembers.length })}>
           <RowList label={m.listLabel}>
             {visibleMembers.map((member) => (
               <TeamMemberRow
@@ -95,7 +146,11 @@ export function TeamMemberManager({ canInviteMembers, canManage, currentUserId, 
         confirmLabel={m.removeFromTeam}
         description={m.removeDescription}
         open={pendingRemoval !== undefined}
-        title={pendingRemoval === undefined ? m.removeTitle : formatMessage(m.removeNamedTitle, { name: nameOf(pendingRemoval) })}
+        title={
+          pendingRemoval === undefined
+            ? m.removeTitle
+            : formatMessage(m.removeNamedTitle, { name: nameOf(pendingRemoval) })
+        }
         onCancel={() => setPendingRemoval(undefined)}
         onConfirm={() => void remove()}
       />
@@ -105,12 +160,21 @@ export function TeamMemberManager({ canInviteMembers, canManage, currentUserId, 
 
 function EmptyMembers({ canManage, hasMembers }: Readonly<{ canManage: boolean; hasMembers: boolean }>) {
   const w = useMessages().workspacePages;
-  if (hasMembers) return <EmptyState title={w.common.noSearchResults}>{w.teams.members.noResultsDescription}</EmptyState>;
+  if (hasMembers)
+    return <EmptyState title={w.common.noSearchResults}>{w.teams.members.noResultsDescription}</EmptyState>;
   const guidance = canManage ? w.teams.members.emptyManage : w.teams.members.emptyView;
   return <EmptyState title={w.teams.members.emptyTitle}>{guidance}</EmptyState>;
 }
 
-function TeamMemberRow({ canManage, isCurrentUser, isPending, member, name, onChangeRole, onRemove }: Readonly<{
+function TeamMemberRow({
+  canManage,
+  isCurrentUser,
+  isPending,
+  member,
+  name,
+  onChangeRole,
+  onRemove
+}: Readonly<{
   canManage: boolean;
   isCurrentUser: boolean;
   isPending: boolean;
@@ -120,17 +184,40 @@ function TeamMemberRow({ canManage, isCurrentUser, isPending, member, name, onCh
   onRemove: () => void;
 }>) {
   const w = useMessages().workspacePages;
-  const end = canManage
-    ? (
-      <>
-        <SelectField className="min-w-32" disabled={isPending} label={formatMessage(w.teams.members.rowRoleLabel, { name })} labelHidden options={teamRoleOptions(w)} value={member.role} onValueChange={onChangeRole} />
-        {!isCurrentUser && <Button aria-label={formatMessage(w.teams.members.rowRemoveLabel, { name })} disabled={isPending} variant="ghost" onClick={onRemove}>{w.teams.members.remove}</Button>}
-      </>
-    )
-    : <span className="text-sm text-muted-foreground">{teamRoleLabel(member.role, w)}</span>;
+  const end = canManage ? (
+    <>
+      <SelectField
+        className="min-w-32"
+        disabled={isPending}
+        label={formatMessage(w.teams.members.rowRoleLabel, { name })}
+        labelHidden
+        options={teamRoleOptions(w)}
+        value={member.role}
+        onValueChange={onChangeRole}
+      />
+      {!isCurrentUser && (
+        <Button
+          aria-label={formatMessage(w.teams.members.rowRemoveLabel, { name })}
+          disabled={isPending}
+          variant="ghost"
+          onClick={onRemove}
+        >
+          {w.teams.members.remove}
+        </Button>
+      )}
+    </>
+  ) : (
+    <span className="text-sm text-muted-foreground">{teamRoleLabel(member.role, w)}</span>
+  );
   return (
     <Row
-      badges={isCurrentUser ? <Badge size="sm" tone="accent" variant="status">{w.common.me}</Badge> : undefined}
+      badges={
+        isCurrentUser ? (
+          <Badge size="sm" tone="accent" variant="status">
+            {w.common.me}
+          </Badge>
+        ) : undefined
+      }
       end={end}
       name={name}
       wide={canManage}

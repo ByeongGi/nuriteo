@@ -129,10 +129,17 @@ async function guestClient(page: Page, args: readonly string[]): Promise<Sample>
 }
 
 /** Wall time from navigation to `#app` showing `label:<n>`, and how many resources the page fetched. */
-async function loadPage(navigate: () => Promise<Frame | Page>, label: string): Promise<{ ms: number; resources: number }> {
+async function loadPage(
+  navigate: () => Promise<Frame | Page>,
+  label: string
+): Promise<{ ms: number; resources: number }> {
   const started = Date.now();
   const target = await navigate();
-  await target.waitForFunction((expected) => new RegExp(`^${expected}:\\d+$`).test(document.querySelector("#app")?.textContent ?? ""), label, { polling: 10, timeout: 120_000 });
+  await target.waitForFunction(
+    (expected) => new RegExp(`^${expected}:\\d+$`).test(document.querySelector("#app")?.textContent ?? ""),
+    label,
+    { polling: 10, timeout: 120_000 }
+  );
   const ms = Date.now() - started;
   return { ms, resources: await target.evaluate(() => performance.getEntriesByType("resource").length) };
 }
@@ -187,7 +194,13 @@ let hostVite: ChildProcess | undefined;
 const session = await openPreviewSession({ profile: path.join(OUT, "profile") });
 const { page } = session;
 const hostPage = await session.context.newPage();
-const message = path.join(path.dirname(/<script[^>]*type="module"[^>]*src="([^"]+)"/.exec(fs.readFileSync(path.join(REACT, "index.html"), "utf8"))?.[1] ?? "/src/main.jsx"), "message.js");
+const message = path.join(
+  path.dirname(
+    /<script[^>]*type="module"[^>]*src="([^"]+)"/.exec(fs.readFileSync(path.join(REACT, "index.html"), "utf8"))?.[1] ??
+      "/src/main.jsx"
+  ),
+  "message.js"
+);
 const original = fs.readFileSync(path.join(REACT, message), "utf8");
 const label = /label = "([^"]+)"/.exec(original)?.[1] ?? "";
 const mount = `/workspace/${path.basename(REACT)}`;
@@ -197,7 +210,10 @@ try {
   await page.evaluate(([file, text]) => window.vk.write(file, text), ["/workspace/bench-server.js", SERVER] as const);
   await page.evaluate(([file, text]) => window.vk.write(file, text), ["/workspace/bench-client.js", CLIENT] as const);
   await page.evaluate(([file, text]) => window.vk.write(file, text), [STANDINS, STANDIN_SOURCE] as const);
-  await page.evaluate((port) => window.vk.spawnNode(["/workspace/bench-server.js", String(port)], { log: "/tmp/bench-server.log" }), GUEST_PORT);
+  await page.evaluate(
+    (port) => window.vk.spawnNode(["/workspace/bench-server.js", String(port)], { log: "/tmp/bench-server.log" }),
+    GUEST_PORT
+  );
   await page.evaluate((port) => window.preview.open(port), GUEST_PORT);
   const frame = await session.frame(GUEST_PORT);
   await frame.waitForSelector("text=bench", { timeout: 60_000 });
@@ -215,12 +231,35 @@ try {
 
   const startGuestVite = async (): Promise<void> => {
     if (guestVite !== 0) await page.evaluate((pid) => window.vk.kill(pid), guestVite);
-    guestVite = await page.evaluate(([cwd]) => window.vk.spawnNode(["-r", "/workspace/vk-standins.cjs", "node_modules/vite/bin/vite.js", "--port", "5173", "--strictPort", "--host", "127.0.0.1"], { cwd, log: "/tmp/bench-vite.log" }), [mount] as const);
-    await until(async () => (await page.evaluate(() => window.vk.netPort().then(() => true))) && (await frame.evaluate(async () => (await fetch("/small")).ok)));
+    guestVite = await page.evaluate(
+      ([cwd]) =>
+        window.vk.spawnNode(
+          [
+            "-r",
+            "/workspace/vk-standins.cjs",
+            "node_modules/vite/bin/vite.js",
+            "--port",
+            "5173",
+            "--strictPort",
+            "--host",
+            "127.0.0.1"
+          ],
+          { cwd, log: "/tmp/bench-vite.log" }
+        ),
+      [mount] as const
+    );
+    await until(
+      async () =>
+        (await page.evaluate(() => window.vk.netPort().then(() => true))) &&
+        (await frame.evaluate(async () => (await fetch("/small")).ok))
+    );
   };
   const startHostVite = async (): Promise<void> => {
     hostVite?.kill("SIGKILL");
-    hostVite = startHost(["node_modules/vite/bin/vite.js", "--port", String(HOST_VITE), "--strictPort", "--host", "127.0.0.1"], hostReact);
+    hostVite = startHost(
+      ["node_modules/vite/bin/vite.js", "--port", String(HOST_VITE), "--strictPort", "--host", "127.0.0.1"],
+      hostReact
+    );
     await until(async () => (await fetch(`http://127.0.0.1:${HOST_VITE}/`)).ok);
   };
 
@@ -228,12 +267,22 @@ try {
     const sides = round % 2 === 0 ? (["preview", "guest", "host"] as const) : (["host", "guest", "preview"] as const);
     for (const concurrency of [1, 16]) {
       for (const side of sides) {
-        const sample = side === "preview" ? await pageRps(frame, SMALL_REQUESTS, concurrency) : side === "host" ? await pageRps(hostPage, SMALL_REQUESTS, concurrency) : await guestClient(page, ["rps", String(SMALL_REQUESTS), String(concurrency)]);
+        const sample =
+          side === "preview"
+            ? await pageRps(frame, SMALL_REQUESTS, concurrency)
+            : side === "host"
+              ? await pageRps(hostPage, SMALL_REQUESTS, concurrency)
+              : await guestClient(page, ["rps", String(SMALL_REQUESTS), String(concurrency)]);
         record(`rps c=${concurrency} ${side}`, sample);
       }
     }
     for (const side of sides) {
-      const sample = side === "preview" ? await pageDownload(frame, HUNDRED_MB) : side === "host" ? await pageDownload(hostPage, HUNDRED_MB) : await guestClient(page, ["download", String(HUNDRED_MB)]);
+      const sample =
+        side === "preview"
+          ? await pageDownload(frame, HUNDRED_MB)
+          : side === "host"
+            ? await pageDownload(hostPage, HUNDRED_MB)
+            : await guestClient(page, ["download", String(HUNDRED_MB)]);
       record(`100 MB ms ${side}`, sample);
     }
 
@@ -254,7 +303,15 @@ try {
           return vite;
         }, label);
         await new Promise((resolve) => setTimeout(resolve, 1_100));
-        const latency = await hmr(vite, () => page.evaluate(([file, body]) => window.vk.write(file, body), [`${mount}${message}`, original.replace(`"${label}"`, `"${text}"`)] as const), text);
+        const latency = await hmr(
+          vite,
+          () =>
+            page.evaluate(([file, body]) => window.vk.write(file, body), [
+              `${mount}${message}`,
+              original.replace(`"${label}"`, `"${text}"`)
+            ] as const),
+          text
+        );
         record("dev page cold ms preview", cold.ms);
         record("dev page warm ms preview", warm.ms);
         record("dev page resources preview", warm.resources);
@@ -273,7 +330,11 @@ try {
           return tab;
         }, label);
         await new Promise((resolve) => setTimeout(resolve, 1_100));
-        const latency = await hmr(tab, () => fs.writeFileSync(path.join(hostReact, message), original.replace(`"${label}"`, `"${text}"`)), text);
+        const latency = await hmr(
+          tab,
+          () => fs.writeFileSync(path.join(hostReact, message), original.replace(`"${label}"`, `"${text}"`)),
+          text
+        );
         await tab.close();
         record("dev page cold ms host", cold.ms);
         record("dev page warm ms host", warm.ms);
@@ -297,9 +358,22 @@ try {
     const mid = sorted.length >> 1;
     return sorted.length % 2 === 1 ? (sorted[mid] ?? Number.NaN) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
   };
-  const summary = [...results].map(([name, values]) => ({ name, runs: values.length, median: median(values), min: Math.min(...values), max: Math.max(...values), errors: errors.get(name) ?? 0 }));
-  fs.writeFileSync(path.join(OUT, "results.json"), JSON.stringify({ rounds: ROUNDS, summary, samples: Object.fromEntries(results), swStats, sharedProbe }, null, 2));
-  for (const row of summary) console.log(`  ${row.name.padEnd(28)} median ${row.median.toFixed(1).padStart(9)}  range ${row.min.toFixed(1)}..${row.max.toFixed(1)}  runs ${row.runs}  errors ${row.errors}`);
+  const summary = [...results].map(([name, values]) => ({
+    name,
+    runs: values.length,
+    median: median(values),
+    min: Math.min(...values),
+    max: Math.max(...values),
+    errors: errors.get(name) ?? 0
+  }));
+  fs.writeFileSync(
+    path.join(OUT, "results.json"),
+    JSON.stringify({ rounds: ROUNDS, summary, samples: Object.fromEntries(results), swStats, sharedProbe }, null, 2)
+  );
+  for (const row of summary)
+    console.log(
+      `  ${row.name.padEnd(28)} median ${row.median.toFixed(1).padStart(9)}  range ${row.min.toFixed(1)}..${row.max.toFixed(1)}  runs ${row.runs}  errors ${row.errors}`
+    );
   console.log(`  service worker: ${JSON.stringify(swStats)}`);
   console.log(`  SharedArrayBuffer to the service worker: ${sharedProbe}`);
 } catch (error) {

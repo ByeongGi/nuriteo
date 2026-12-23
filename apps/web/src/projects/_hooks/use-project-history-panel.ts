@@ -27,12 +27,7 @@ import {
 } from "@/services/projects/api.ts";
 
 import type { FormEvent } from "react";
-import type {
-  HistoricalReferenceKind,
-  Project,
-  ProjectVersion,
-  RecoveryCheckpoint
-} from "@nuriteo/api-client";
+import type { HistoricalReferenceKind, Project, ProjectVersion, RecoveryCheckpoint } from "@nuriteo/api-client";
 
 interface HistoryReference {
   readonly id: string;
@@ -73,9 +68,11 @@ export function useProjectHistoryPanel({
   const [isMutating, setIsMutating] = useState(false);
   const [pendingRestore, setPendingRestore] = useState<HistoryReference>();
   const [restoredHead, setRestoredHead] = useState<RestoredProjectHead>();
-  const [status, setStatus] = useState(initialState === undefined
-    ? h.loadingStatus
-    : historyLoadedStatus(initialState.versions.length, initialState.recovery.length, t));
+  const [status, setStatus] = useState(
+    initialState === undefined
+      ? h.loadingStatus
+      : historyLoadedStatus(initialState.versions.length, initialState.recovery.length, t)
+  );
   const [error, setError] = useState<string>();
   const [stale, setStale] = useState(false);
   const createAttempt = useRef<{ readonly key: string; readonly signature: string } | null>(null);
@@ -98,26 +95,40 @@ export function useProjectHistoryPanel({
     setIsLoading(true);
     setError(undefined);
     void Promise.all([
-      listProjectVersions(createBrowserApiClient(), {
-        owner, projectId: project.id, pageSize: VERSION_PAGE_SIZE
-      }, { signal: controller.signal }),
-      listRecoveryCheckpoints(createBrowserApiClient(), {
-        owner, projectId: project.id
-      }, { signal: controller.signal })
-    ]).then(([versionResult, recoveryResult]) => {
-      if (controller.signal.aborted) return;
-      setVersions(versionResult.data.items);
-      setCursor(versionResult.data.nextCursor);
-      setRecovery(sortRecoveryCheckpoints(recoveryResult.data.items));
-      setStatus(historyLoadedStatus(versionResult.data.items.length, recoveryResult.data.items.length, t));
-    }).catch((cause: unknown) => {
-      if (!controller.signal.aborted) {
-        setError(historyFailureMessage(cause, "read", t));
-        setStatus(h.loadFailedStatus);
-      }
-    }).finally(() => {
-      if (!controller.signal.aborted) setIsLoading(false);
-    });
+      listProjectVersions(
+        createBrowserApiClient(),
+        {
+          owner,
+          projectId: project.id,
+          pageSize: VERSION_PAGE_SIZE
+        },
+        { signal: controller.signal }
+      ),
+      listRecoveryCheckpoints(
+        createBrowserApiClient(),
+        {
+          owner,
+          projectId: project.id
+        },
+        { signal: controller.signal }
+      )
+    ])
+      .then(([versionResult, recoveryResult]) => {
+        if (controller.signal.aborted) return;
+        setVersions(versionResult.data.items);
+        setCursor(versionResult.data.nextCursor);
+        setRecovery(sortRecoveryCheckpoints(recoveryResult.data.items));
+        setStatus(historyLoadedStatus(versionResult.data.items.length, recoveryResult.data.items.length, t));
+      })
+      .catch((cause: unknown) => {
+        if (!controller.signal.aborted) {
+          setError(historyFailureMessage(cause, "read", t));
+          setStatus(h.loadFailedStatus);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setIsLoading(false);
+      });
     return () => controller.abort();
   }, [initialState, project.id, project.ownerId, project.ownerType, t]);
 
@@ -132,7 +143,10 @@ export function useProjectHistoryPanel({
     setError(undefined);
     try {
       const result = await listProjectVersions(createBrowserApiClient(), {
-        owner, projectId: project.id, pageSize: VERSION_PAGE_SIZE, cursor
+        owner,
+        projectId: project.id,
+        pageSize: VERSION_PAGE_SIZE,
+        cursor
       });
       setVersions((current) => appendUniqueVersions(current, result.data.items));
       setCursor(result.data.nextCursor);
@@ -164,13 +178,17 @@ export function useProjectHistoryPanel({
     }
     const key = createAttempt.current.key;
     try {
-      const result = await createProjectVersion(createBrowserApiClient(), {
-        owner,
-        projectId: project.id,
-        name,
-        projectEtag,
-        idempotencyKey: key
-      }, { csrfToken: readCsrfCredential() });
+      const result = await createProjectVersion(
+        createBrowserApiClient(),
+        {
+          owner,
+          projectId: project.id,
+          name,
+          projectEtag,
+          idempotencyKey: key
+        },
+        { csrfToken: readCsrfCredential() }
+      );
       setVersions((current) => appendUniqueVersions([result.data.version], current));
       createAttempt.current = null;
       form.reset();
@@ -192,7 +210,7 @@ export function useProjectHistoryPanel({
     setError(undefined);
     setStale(false);
     setStatus(formatMessage(h.restoringStatus, { label: reference.label }));
-    const key = restoreAttemptKey.current ??= idempotencyKey("restore");
+    const key = (restoreAttemptKey.current ??= idempotencyKey("restore"));
     try {
       const input = {
         owner,
@@ -211,7 +229,9 @@ export function useProjectHistoryPanel({
         if (!outcomeMayBeUnknown(cause)) throw cause;
         setStatus(h.reconcilingStatus);
         result = await reconcileProjectHistory(createBrowserApiClient(), {
-          owner, projectId: project.id, idempotencyKey: key
+          owner,
+          projectId: project.id,
+          idempotencyKey: key
         });
       }
       onProjectCommit({ projectEtag: result.projectEtag, projectVersion: result.data.projectVersion });

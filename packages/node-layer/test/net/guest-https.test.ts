@@ -59,16 +59,30 @@ const net = new KernelNetClient(await session.kernel.client.netPort());
 const events: PortEvent[] = [];
 net.onPortEvent((event) => events.push(event));
 const http = new GuestHttp(net, { tls: tlsClients(nativeModule) });
-const text = async (port: number, target: string, init: { method?: string; body?: Uint8Array } = {}): Promise<string> => {
-  const response = await http.request(port, { method: init.method ?? "GET", target, headers: [], body: init.body ?? null });
+const text = async (
+  port: number,
+  target: string,
+  init: { method?: string; body?: Uint8Array } = {}
+): Promise<string> => {
+  const response = await http.request(port, {
+    method: init.method ?? "GET",
+    target,
+    headers: [],
+    body: init.body ?? null
+  });
   return new Response(response.body).text();
 };
 try {
-  await session.plumber.writeFiles({ "/workspace/https-server.js": SERVER, "/workspace/k/key.pem": read("agent1-key.pem"), "/workspace/k/cert.pem": read("agent1-cert.pem") });
+  await session.plumber.writeFiles({
+    "/workspace/https-server.js": SERVER,
+    "/workspace/k/key.pem": read("agent1-key.pem"),
+    "/workspace/k/cert.pem": read("agent1-cert.pem")
+  });
   const guest = session.run({ argv: ["/workspace/https-server.js"], timeoutMs: 120_000 });
   await withTimeout(
     (async () => {
-      const listening = (port: number): boolean => events.some((event) => event.listening && event.addr.family !== "unix" && event.addr.port === port);
+      const listening = (port: number): boolean =>
+        events.some((event) => event.listening && event.addr.family !== "unix" && event.addr.port === port);
       while (!(listening(HTTPS_PORT) && listening(HTTP_PORT))) await delay(5);
     })(),
     30_000,
@@ -76,19 +90,42 @@ try {
   );
 
   assert.equal(await text(HTTP_PORT, "/"), "plain hello");
-  assert.equal(await text(HTTPS_PORT, "/"), "secure hello GET TLSv1.3", "the first request finds out the port speaks TLS");
+  assert.equal(
+    await text(HTTPS_PORT, "/"),
+    "secure hello GET TLSv1.3",
+    "the first request finds out the port speaks TLS"
+  );
   const connectsBefore = http.stats.connects;
   assert.equal(await text(HTTPS_PORT, "/again"), "secure hello GET TLSv1.3");
   assert.equal(http.stats.connects, connectsBefore, "later requests reuse the TLS connection");
   const body = crypto.randomBytes(200_000);
-  const echo = JSON.parse(await text(HTTPS_PORT, "/echo", { method: "POST", body: new Uint8Array(body) })) as Record<string, unknown>;
-  assert.deepEqual(echo, { sha256: crypto.createHash("sha256").update(body).digest("hex"), proto: "TLSv1.3", alpn: "http/1.1", sni: "localhost" });
-  const big = new Uint8Array(await (await http.request(HTTPS_PORT, { method: "GET", target: "/big", headers: [] }).then((response) => new Response(response.body))).arrayBuffer());
+  const echo = JSON.parse(await text(HTTPS_PORT, "/echo", { method: "POST", body: new Uint8Array(body) })) as Record<
+    string,
+    unknown
+  >;
+  assert.deepEqual(echo, {
+    sha256: crypto.createHash("sha256").update(body).digest("hex"),
+    proto: "TLSv1.3",
+    alpn: "http/1.1",
+    sni: "localhost"
+  });
+  const big = new Uint8Array(
+    await (
+      await http
+        .request(HTTPS_PORT, { method: "GET", target: "/big", headers: [] })
+        .then((response) => new Response(response.body))
+    ).arrayBuffer()
+  );
   assert.equal(big.byteLength, 3 * 1024 * 1024);
-  assert.ok(big.every((byte, i) => byte === i % 251), "3 MiB over TLS byte for byte");
+  assert.ok(
+    big.every((byte, i) => byte === i % 251),
+    "3 MiB over TLS byte for byte"
+  );
   assert.equal(await text(HTTPS_PORT, "/errors"), "1", "only the first, plaintext attempt failed on the TLS server");
   assert.equal(await text(HTTP_PORT, "/plain-again"), "plain hello");
-  console.log("ok guest-https: the preview client finds a guest's https port, speaks TLS 1.3 to it (POST 200 kB, GET 3 MiB), and leaves plaintext ports alone");
+  console.log(
+    "ok guest-https: the preview client finds a guest's https port, speaks TLS 1.3 to it (POST 200 kB, GET 3 MiB), and leaves plaintext ports alone"
+  );
   await guest.catch(() => undefined);
 } finally {
   net.close();

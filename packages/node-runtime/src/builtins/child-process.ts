@@ -53,11 +53,12 @@ export function execFile(
   _optionsOrCallback?: SpawnOptions | ExecCallback,
   maybeCallback?: ExecCallback
 ): ChildProcess {
-  const callback = typeof argsOrCallback === "function"
-    ? argsOrCallback
-    : typeof _optionsOrCallback === "function"
-      ? _optionsOrCallback
-      : maybeCallback;
+  const callback =
+    typeof argsOrCallback === "function"
+      ? argsOrCallback
+      : typeof _optionsOrCallback === "function"
+        ? _optionsOrCallback
+        : maybeCallback;
   const child = spawn(file, Array.isArray(argsOrCallback) ? argsOrCallback : []);
   if (callback) {
     child.once("error", (error) => callback(error as Error, "", ""));

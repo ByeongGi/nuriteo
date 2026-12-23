@@ -19,7 +19,7 @@ const table: readonly (readonly [name: string, script: string, stdin?: string])[
   ["e-function-or", "set -e; f() { false; echo in-f; return 1; }; f || echo rescued; echo survived"],
   ["e-cmdsub-assignment", "set -e; x=$(false); echo never"],
   ["e-cmdsub-arg", "set -e; echo $(false) still; echo survived"],
-  ["e-cmdsub-inner", "set -e; x=$(false; echo inner); echo \"[$x]\""],
+  ["e-cmdsub-inner", 'set -e; x=$(false; echo inner); echo "[$x]"'],
   ["e-loop-body", "set -e; for i in 1 2; do echo $i; false; done; echo never"],
   ["e-case", "set -e; case a in a) false;; esac; echo never"],
   ["e-return-status", "set -e; f() { return 2; }; f; echo never"],
@@ -47,14 +47,14 @@ const table: readonly (readonly [name: string, script: string, stdin?: string])[
   ["glob-star-dir", "echo */"],
   ["glob-absolute", "cd dir; echo $PWD/s*"],
   ["glob-quoted", "echo '*.txt' \"*.txt\" \\*.txt"],
-  ["glob-partly-quoted", "echo \"a\"*.txt"],
+  ["glob-partly-quoted", 'echo "a"*.txt'],
   ["glob-var", "p='*.js'; cd dir; echo $p \"$p\""],
   ["glob-var-bracket", "p='[xy].*'; cd dir; echo $p"],
   ["glob-space-names", "echo space*"],
-  ["glob-for", "for f in *.txt; do echo \"<$f>\"; done"],
+  ["glob-for", 'for f in *.txt; do echo "<$f>"; done'],
   ["glob-sorted", "touch B b a C; echo [aAbBcC]"],
   ["glob-noglob", "set -f; echo *.txt; set +f; echo [a].txt"],
-  ["glob-in-assignment-literal", "x=*.txt; echo \"$x\""],
+  ["glob-in-assignment-literal", 'x=*.txt; echo "$x"'],
   ["glob-cmdsub-result", "echo $(echo '*.json' ) ; cd dir; echo $(echo '*.json')"],
   ["glob-escaped-in-var", "touch 'q*q'; p='q\\*q'; echo $p"],
   ["glob-symlink", "echo link* dirlink/*.js"],
@@ -63,11 +63,18 @@ const table: readonly (readonly [name: string, script: string, stdin?: string])[
   ["glob-bracket-unclosed", "echo [ab"],
   ["glob-trailing-slash-file", "echo a.tx*/"],
   ["glob-case-sensitive", "echo A*.txt"],
-  ["glob-many", "mkdir many; cd many; i=0; while [ $i -lt 50 ]; do : > f$i; i=$((i+1)); done; set -- f*; echo $#; echo $1 $2 $3"],
+  [
+    "glob-many",
+    "mkdir many; cd many; i=0; while [ $i -lt 50 ]; do : > f$i; i=$((i+1)); done; set -- f*; echo $#; echo $1 $2 $3"
+  ]
 ];
 
 export const DEVIATIONS = {
   pipefail: "dash 0.5.12 rejects -o pipefail; this shell supports it as the brief's extension"
 };
 
-export const CASES: readonly Case[] = table.map(([name, script, stdin]) => ({ name, script, ...(stdin === undefined ? {} : { stdin }) }));
+export const CASES: readonly Case[] = table.map(([name, script, stdin]) => ({
+  name,
+  script,
+  ...(stdin === undefined ? {} : { stdin })
+}));

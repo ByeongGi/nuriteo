@@ -33,7 +33,14 @@ export function ExamplesGallery({ examples }: { readonly examples: readonly Publ
     <>
       {showSearch || showVisibility ? (
         <div className={styles.toolbar()} role="group" aria-label={e.filtersLabel}>
-          {showSearch && <SearchField label={e.searchLabel} value={query} onChange={onQueryChange} placeholder={e.searchPlaceholder} />}
+          {showSearch && (
+            <SearchField
+              label={e.searchLabel}
+              value={query}
+              onChange={onQueryChange}
+              placeholder={e.searchPlaceholder}
+            />
+          )}
           {showVisibility && (
             <SegmentedControl
               aria-label={e.visibilityLabel}
@@ -49,14 +56,22 @@ export function ExamplesGallery({ examples }: { readonly examples: readonly Publ
           )}
         </div>
       ) : null}
-      <p className="sr-only" aria-live="polite" aria-atomic="true">{isFiltering ? "" : formatMessage(e.resultCount, { count: visibleExamples.length })}</p>
+      <p className="sr-only" aria-live="polite" aria-atomic="true">
+        {isFiltering ? "" : formatMessage(e.resultCount, { count: visibleExamples.length })}
+      </p>
       {visibleExamples.length === 0 ? (
         <Panel flush>
-          <EmptyState title={e.noMatchTitle} action={<Button onClick={clearFilters}>{e.clearFilters}</Button>}>{e.noMatchDescription}</EmptyState>
+          <EmptyState title={e.noMatchTitle} action={<Button onClick={clearFilters}>{e.clearFilters}</Button>}>
+            {e.noMatchDescription}
+          </EmptyState>
         </Panel>
       ) : (
         <ul className={styles.grid()} aria-label={e.listLabel} aria-busy={isFiltering}>
-          {visibleExamples.map((example) => <li className="grid" key={example.publicId}><ExampleCard example={example} /></li>)}
+          {visibleExamples.map((example) => (
+            <li className="grid" key={example.publicId}>
+              <ExampleCard example={example} />
+            </li>
+          ))}
         </ul>
       )}
     </>

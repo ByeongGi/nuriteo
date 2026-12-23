@@ -1,8 +1,4 @@
-import {
-  ApiError,
-  ApiInvalidResponseError,
-  ApiResponseTooLargeError
-} from "@nuriteo/api-client";
+import { ApiError, ApiInvalidResponseError, ApiResponseTooLargeError } from "@nuriteo/api-client";
 
 const SAFE_REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/u;
 

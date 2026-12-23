@@ -23,7 +23,9 @@ function TableRow({ className, ...props }: ComponentProps<"tr">) {
 }
 
 function TableHead({ className, ...props }: ComponentProps<"th">) {
-  return <th className={cn("h-10 px-3 text-left align-middle font-medium text-muted-foreground", className)} {...props} />;
+  return (
+    <th className={cn("h-10 px-3 text-left align-middle font-medium text-muted-foreground", className)} {...props} />
+  );
 }
 
 function TableCell({ className, ...props }: ComponentProps<"td">) {

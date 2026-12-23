@@ -19,7 +19,10 @@ export const CASES: readonly Case[] = [
   { name: "date-creates", script: "touch -d @86400 x && stat -c '%Y %s' x" },
   { name: "stamp-full", script: "touch -t 202001020304.05 a.txt && stat -c '%Y' a.txt" },
   { name: "stamp-no-seconds", script: "touch -t 202001020304 a.txt && stat -c '%Y' a.txt" },
-  { name: "stamp-two-digit-year", script: "touch -t 9901020304 a.txt && touch -t 6801020304 b.txt && stat -c '%Y' a.txt b.txt" },
+  {
+    name: "stamp-two-digit-year",
+    script: "touch -t 9901020304 a.txt && touch -t 6801020304 b.txt && stat -c '%Y' a.txt b.txt"
+  },
   { name: "stamp-invalid", script: "touch -t 2020 a.txt; echo status $?", stderr: "exact" },
   { name: "stamp-invalid-month", script: "touch -t 202013020304 a.txt; echo status $?", stderr: "exact" },
   { name: "reference", script: "touch -r old.txt a.txt && stat -c '%Y %X' a.txt" },

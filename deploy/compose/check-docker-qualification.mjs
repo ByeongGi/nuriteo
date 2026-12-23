@@ -60,7 +60,10 @@ assert.doesNotMatch(runner, /docker (?:compose )?logs\b/u);
 assert.doesNotMatch(runner, /cat "\$raw_log"|tee .*raw/u);
 assert.match(runner, /FNR == 1 \{ delete aliases \}/u);
 assert.match(runner, /if \(!\(image in aliases\) && index\(image, "\$"\) == 0\) print image/u);
-assert.match(runner, /pinned_build_images \\\n+    "\$self_test_root\/Dockerfile\.one" "\$self_test_root\/Dockerfile\.two"/u);
+assert.match(
+  runner,
+  /pinned_build_images \\\n+    "\$self_test_root\/Dockerfile\.one" "\$self_test_root\/Dockerfile\.two"/u
+);
 
 const placeholderStart = runner.indexOf("with_placeholder_compose_environment() {");
 const placeholderEnd = runner.indexOf("\n}\n\nself_test()", placeholderStart);
@@ -78,7 +81,15 @@ for (const variable of requiredComposeVariables) {
 
 assert.match(fixture, /run_browser_phase save/u);
 assert.match(fixture, /run_browser_phase resume/u);
-assert.match(fixture, /echo 'compose relay acceptance ok \(clean install, invite, organization workspace, isolated preview, save, restart, fresh-context resume, persistence, drifted CORS and failed-one-shot dependency gates\)'/u);
-assert.match(fixture, /echo 'compose relay acceptance ok \(clean install, invite, organization workspace, isolated preview, save, restart, fresh-context resume, persistence, targeted drifted-CORS and failed-one-shot rejection \(provider compatibility\)\)'/u);
+assert.match(
+  fixture,
+  /echo 'compose relay acceptance ok \(clean install, invite, organization workspace, isolated preview, save, restart, fresh-context resume, persistence, drifted CORS and failed-one-shot dependency gates\)'/u
+);
+assert.match(
+  fixture,
+  /echo 'compose relay acceptance ok \(clean install, invite, organization workspace, isolated preview, save, restart, fresh-context resume, persistence, targeted drifted-CORS and failed-one-shot rejection \(provider compatibility\)\)'/u
+);
 
-console.log("Docker Compose v2 qualification workflow contract ok (manual actual lane, bounded allowlisted diagnostics)");
+console.log(
+  "Docker Compose v2 qualification workflow contract ok (manual actual lane, bounded allowlisted diagnostics)"
+);

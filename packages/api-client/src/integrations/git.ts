@@ -1,11 +1,6 @@
 import { mutationOptions } from "../browser-mutation.ts";
 import type { BrowserMutationOptions } from "../browser-mutation.ts";
-import {
-  invalidResponse,
-  requireNoContent,
-  validatedResult,
-  validatedResultForStatus
-} from "../domain.ts";
+import { invalidResponse, requireNoContent, validatedResult, validatedResultForStatus } from "../domain.ts";
 import type { ApiEmptyResult, ApiResult, DomainRequestOptions } from "../domain.ts";
 import type { ProjectOwner } from "../projects/projects.ts";
 import type { ApiClient, ApiResponse } from "../types.ts";
@@ -20,13 +15,7 @@ import {
   readUuidV7
 } from "../validation.ts";
 
-const PROVIDER_KINDS = [
-  "github",
-  "github_enterprise",
-  "gitlab",
-  "gitlab_self_managed",
-  "generic"
-] as const;
+const PROVIDER_KINDS = ["github", "github_enterprise", "gitlab", "gitlab_self_managed", "generic"] as const;
 const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 const CONNECTION_ETAG = /^"git-connection-v([1-9]\d*)"$/u;
 const REMOTE_ETAG = /^"git-remote-((?:[0-9a-f]{40}|[0-9a-f]{64}))"$/u;
@@ -175,34 +164,84 @@ export interface GitOperationResult extends ApiResult<GitOperation> {
   readonly etag: string;
 }
 
-export async function listGitProvidersForAdmin(client: ApiClient, options: DomainRequestOptions = {}): Promise<ApiResult<readonly GitProviderAdmin[]>> {
-  return validatedResult(await client.get<unknown>("/admin/git-providers", options), (value) => parseBoundedCollection(value, parseAdminProvider));
+export async function listGitProvidersForAdmin(
+  client: ApiClient,
+  options: DomainRequestOptions = {}
+): Promise<ApiResult<readonly GitProviderAdmin[]>> {
+  return validatedResult(await client.get<unknown>("/admin/git-providers", options), (value) =>
+    parseBoundedCollection(value, parseAdminProvider)
+  );
 }
 
-export async function createGitProvider(client: ApiClient, input: GitProviderAdminInput, options: BrowserMutationOptions): Promise<ApiResult<GitProviderAdmin>> {
-  return validatedResultForStatus(await client.post<unknown, GitProviderAdminInput>("/admin/git-providers", input, mutationOptions(options)), 201, parseAdminProvider);
+export async function createGitProvider(
+  client: ApiClient,
+  input: GitProviderAdminInput,
+  options: BrowserMutationOptions
+): Promise<ApiResult<GitProviderAdmin>> {
+  return validatedResultForStatus(
+    await client.post<unknown, GitProviderAdminInput>("/admin/git-providers", input, mutationOptions(options)),
+    201,
+    parseAdminProvider
+  );
 }
 
-export function updateGitProvider(client: ApiClient, id: string, version: number, input: GitProviderAdminUpdate, options: BrowserMutationOptions): Promise<ApiResult<GitProviderAdmin>> {
+export function updateGitProvider(
+  client: ApiClient,
+  id: string,
+  version: number,
+  input: GitProviderAdminUpdate,
+  options: BrowserMutationOptions
+): Promise<ApiResult<GitProviderAdmin>> {
   return mutateProvider(client, "PATCH", id, version, input, options);
 }
 
-export function activateGitProvider(client: ApiClient, id: string, version: number, options: BrowserMutationOptions): Promise<ApiResult<GitProviderAdmin>> {
+export function activateGitProvider(
+  client: ApiClient,
+  id: string,
+  version: number,
+  options: BrowserMutationOptions
+): Promise<ApiResult<GitProviderAdmin>> {
   return mutateProvider(client, "POST", id, version, undefined, options, "/activate");
 }
 
-export function disableGitProvider(client: ApiClient, id: string, version: number, options: BrowserMutationOptions): Promise<ApiResult<GitProviderAdmin>> {
+export function disableGitProvider(
+  client: ApiClient,
+  id: string,
+  version: number,
+  options: BrowserMutationOptions
+): Promise<ApiResult<GitProviderAdmin>> {
   return mutateProvider(client, "POST", id, version, undefined, options, "/disable");
 }
 
-export async function deleteGitProvider(client: ApiClient, id: string, version: number, options: BrowserMutationOptions): Promise<ApiEmptyResult> {
-  return requireNoContent(await client.delete<unknown>(`/admin/git-providers/${parseUuidInput(id)}`, mutationOptions(options, providerEtag(version))));
+export async function deleteGitProvider(
+  client: ApiClient,
+  id: string,
+  version: number,
+  options: BrowserMutationOptions
+): Promise<ApiEmptyResult> {
+  return requireNoContent(
+    await client.delete<unknown>(
+      `/admin/git-providers/${parseUuidInput(id)}`,
+      mutationOptions(options, providerEtag(version))
+    )
+  );
 }
 
-async function mutateProvider(client: ApiClient, method: "PATCH" | "POST", id: string, version: number, body: unknown, options: BrowserMutationOptions, suffix = ""): Promise<ApiResult<GitProviderAdmin>> {
+async function mutateProvider(
+  client: ApiClient,
+  method: "PATCH" | "POST",
+  id: string,
+  version: number,
+  body: unknown,
+  options: BrowserMutationOptions,
+  suffix = ""
+): Promise<ApiResult<GitProviderAdmin>> {
   const path = `/admin/git-providers/${parseUuidInput(id)}${suffix}` as `/${string}`;
   const request = mutationOptions(options, providerEtag(version));
-  const response = method === "PATCH" ? await client.patch<unknown, unknown>(path, body, request) : await client.post<unknown, unknown>(path, body, request);
+  const response =
+    method === "PATCH"
+      ? await client.patch<unknown, unknown>(path, body, request)
+      : await client.post<unknown, unknown>(path, body, request);
   return validatedResult(response, parseAdminProvider);
 }
 
@@ -212,16 +251,40 @@ function providerEtag(version: number): Headers {
 }
 
 function parseAdminProvider(value: unknown): GitProviderAdmin {
-  const record = readExactRecord(value, ["allowsRead", "allowsWrite", "apiBaseUrl", "configVersion", "displayName", "host", "id", "kind", "oauthAuthorizationUrl", "oauthClientId", "oauthTokenUrl", "port", "state", "validatedAt"]);
-  if (typeof record.allowsRead !== "boolean" || typeof record.allowsWrite !== "boolean") throw new TypeError("invalid Git provider permissions");
-  const nullable = (key: string, maximum: number) => record[key] === null ? null : readBoundedString(record, key, maximum);
+  const record = readExactRecord(value, [
+    "allowsRead",
+    "allowsWrite",
+    "apiBaseUrl",
+    "configVersion",
+    "displayName",
+    "host",
+    "id",
+    "kind",
+    "oauthAuthorizationUrl",
+    "oauthClientId",
+    "oauthTokenUrl",
+    "port",
+    "state",
+    "validatedAt"
+  ]);
+  if (typeof record.allowsRead !== "boolean" || typeof record.allowsWrite !== "boolean")
+    throw new TypeError("invalid Git provider permissions");
+  const nullable = (key: string, maximum: number) =>
+    record[key] === null ? null : readBoundedString(record, key, maximum);
   return {
-    id: readUuidV7(record, "id"), displayName: readBoundedString(record, "displayName", 800, { maxCharacters: 200 }),
-    kind: readEnum(record, "kind", PROVIDER_KINDS), host: readBoundedString(record, "host", 253),
-    port: readPositiveInteger(record, "port", 65_535), apiBaseUrl: readBoundedString(record, "apiBaseUrl", 2_048),
-    oauthAuthorizationUrl: nullable("oauthAuthorizationUrl", 2_048), oauthTokenUrl: nullable("oauthTokenUrl", 2_048),
-    oauthClientId: nullable("oauthClientId", 1_024), state: readEnum(record, "state", ["active", "disabled"] as const),
-    allowsRead: record.allowsRead, allowsWrite: record.allowsWrite, configVersion: readPositiveInteger(record, "configVersion"),
+    id: readUuidV7(record, "id"),
+    displayName: readBoundedString(record, "displayName", 800, { maxCharacters: 200 }),
+    kind: readEnum(record, "kind", PROVIDER_KINDS),
+    host: readBoundedString(record, "host", 253),
+    port: readPositiveInteger(record, "port", 65_535),
+    apiBaseUrl: readBoundedString(record, "apiBaseUrl", 2_048),
+    oauthAuthorizationUrl: nullable("oauthAuthorizationUrl", 2_048),
+    oauthTokenUrl: nullable("oauthTokenUrl", 2_048),
+    oauthClientId: nullable("oauthClientId", 1_024),
+    state: readEnum(record, "state", ["active", "disabled"] as const),
+    allowsRead: record.allowsRead,
+    allowsWrite: record.allowsWrite,
+    configVersion: readPositiveInteger(record, "configVersion"),
     validatedAt: record.validatedAt === null ? null : readUtcTimestamp(record, "validatedAt")
   };
 }
@@ -366,9 +429,10 @@ export async function commitAndPushGitRemote(
   },
   options: BrowserMutationOptions
 ): Promise<GitOperationResult> {
-  const body = input.branch === undefined
-    ? { commitMessage: input.commitMessage }
-    : { commitMessage: input.commitMessage, branch: validateBranch(input.branch) };
+  const body =
+    input.branch === undefined
+      ? { commitMessage: input.commitMessage }
+      : { commitMessage: input.commitMessage, branch: validateBranch(input.branch) };
   const response = await client.post<unknown, { commitMessage: string; branch?: string }>(
     `/projects/${parseUuidInput(input.projectId)}/git/commit-push`,
     body,
@@ -403,7 +467,12 @@ export async function createGitBranch(
 
 export async function switchGitBranch(
   client: ApiClient,
-  input: { readonly projectId: string; readonly etag: string; readonly branch: string; readonly discardChanges: boolean },
+  input: {
+    readonly projectId: string;
+    readonly etag: string;
+    readonly branch: string;
+    readonly discardChanges: boolean;
+  },
   options: BrowserMutationOptions
 ): Promise<GitOperationResult> {
   const response = await client.post<unknown, { branch: string; discardChanges: boolean }>(
@@ -432,7 +501,8 @@ export async function createGitPullRequest(
 ): Promise<ApiResult<GitPullRequest>> {
   const title = input.title.trim();
   if (title.length === 0 || [...title].length > 256) throw new TypeError("invalid pull request title");
-  if (new TextEncoder().encode(input.body).byteLength > MAX_PULL_REQUEST_BODY_BYTES) throw new TypeError("invalid pull request body");
+  if (new TextEncoder().encode(input.body).byteLength > MAX_PULL_REQUEST_BODY_BYTES)
+    throw new TypeError("invalid pull request body");
   const response = await client.post<unknown, { title: string; body: string; targetBranch: string }>(
     `/projects/${parseUuidInput(input.projectId)}/git/pull-requests`,
     { title, body: input.body, targetBranch: validateBranch(input.targetBranch) },
@@ -490,12 +560,18 @@ function validateBranch(value: string): string {
 
 /** Mirrors the server's branch-name rule (a subset of `git check-ref-format`). */
 export function isValidGitBranchName(value: string): boolean {
-  return value.length > 0 &&
+  return (
+    value.length > 0 &&
     new TextEncoder().encode(value).byteLength <= 255 &&
-    !value.startsWith("/") && !value.endsWith("/") &&
-    !value.startsWith(".") && !value.endsWith(".") &&
-    !value.endsWith(".lock") && !value.includes("..") && !value.includes("@{") &&
-    !/[\u0000-\u0020\u007f~^:?*\[\\]/u.test(value);
+    !value.startsWith("/") &&
+    !value.endsWith("/") &&
+    !value.startsWith(".") &&
+    !value.endsWith(".") &&
+    !value.endsWith(".lock") &&
+    !value.includes("..") &&
+    !value.includes("@{") &&
+    !/[\u0000-\u0020\u007f~^:?*[\\]/u.test(value)
+  );
 }
 
 function parseBoundedCollection<T>(value: unknown, parse: (value: unknown) => T): readonly T[] {
@@ -577,9 +653,10 @@ function parseOpenedRepository(value: unknown): OpenedGitRepository {
     name: readBoundedString(record, "name", 800, { maxCharacters: 200 }),
     referenceKind: readEnum(record, "referenceKind", ["branch", "tag"] as const),
     referenceName: readBoundedString(record, "referenceName", 1_024),
-    subpath: record["subpath"] === null || record["subpath"] === undefined
-      ? null
-      : readBoundedString(record, "subpath", 1_024),
+    subpath:
+      record["subpath"] === null || record["subpath"] === undefined
+        ? null
+        : readBoundedString(record, "subpath", 1_024),
     headSha: readSha(record, "headSha"),
     fileCount: readNonNegativeInteger(record, "fileCount"),
     skippedEntries: readNonNegativeInteger(record, "skippedEntries"),
@@ -588,13 +665,7 @@ function parseOpenedRepository(value: unknown): OpenedGitRepository {
 }
 
 function parseOperation(value: unknown): GitOperation {
-  const record = readExactRecord(value, [
-    "changedObjects",
-    "headSha",
-    "previousHeadSha",
-    "remote",
-    "transferredBytes"
-  ]);
+  const record = readExactRecord(value, ["changedObjects", "headSha", "previousHeadSha", "remote", "transferredBytes"]);
   return {
     remote: parseRemote(record.remote),
     previousHeadSha: record.previousHeadSha === null ? null : readSha(record, "previousHeadSha"),

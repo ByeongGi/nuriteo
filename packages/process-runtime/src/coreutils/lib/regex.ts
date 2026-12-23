@@ -124,7 +124,11 @@ function byteEscape(pattern: string, at: number): { readonly byte: number; reado
 }
 
 /** A bracket expression from `start` (just after `[`): its atom and the index after `]`. */
-function bracket(pattern: string, start: number, syntax: RegexSyntax): { readonly source: string; readonly end: number } {
+function bracket(
+  pattern: string,
+  start: number,
+  syntax: RegexSyntax
+): { readonly source: string; readonly end: number } {
   const unmatched = () => new RegexError("Unmatched [, [^, [:, [., or [=");
   const set = new Uint8Array(256);
   let at = start;
@@ -180,7 +184,8 @@ function bracket(pattern: string, start: number, syntax: RegexSyntax): { readonl
     throw new RegexError("character class syntax is [[:space:]], not [:space:]");
   }
   if (syntax.icase === true) {
-    for (let byte = 65; byte <= 90; byte += 1) if (set[byte] === 1 || set[byte + 32] === 1) set[byte] = set[byte + 32] = 1;
+    for (let byte = 65; byte <= 90; byte += 1)
+      if (set[byte] === 1 || set[byte + 32] === 1) set[byte] = set[byte + 32] = 1;
   }
   if (negate) for (let byte = 0; byte < 256; byte += 1) set[byte] = set[byte] === 1 ? 0 : 1;
   return { source: setSource(set), end: at + 1 };
@@ -289,14 +294,18 @@ class Parser {
     }
     const low = found[1] === "" ? 0 : Number(found[1]);
     const high = found[2] === undefined ? low : found[3] === "" ? undefined : Number(found[3]);
-    if (low > RE_DUP_MAX || (high !== undefined && high > RE_DUP_MAX)) throw new RegexError("Regular expression too big");
+    if (low > RE_DUP_MAX || (high !== undefined && high > RE_DUP_MAX))
+      throw new RegexError("Regular expression too big");
     if (high !== undefined && high < low) throw new RegexError("Invalid content of \\{\\}");
     this.at = bodyStart + found[0].length;
     return { quantifier: `{${low},${high ?? ""}}`, name: "{...}" };
   }
 
   /** One atom. `anchorStart` says whether a BRE `*` after it would still be at the start. */
-  atom(depth: number, start: boolean): { readonly source: string; readonly atom: boolean; readonly anchorStart: boolean } {
+  atom(
+    depth: number,
+    start: boolean
+  ): { readonly source: string; readonly atom: boolean; readonly anchorStart: boolean } {
     const { pattern, syntax, icase } = this;
     const extended = syntax.extended;
     const char = pattern[this.at] as string;
@@ -366,7 +375,10 @@ class Parser {
     return plain(literal(next.charCodeAt(0), icase));
   }
 
-  group(depth: number, width: number): { readonly source: string; readonly atom: boolean; readonly anchorStart: boolean } {
+  group(
+    depth: number,
+    width: number
+  ): { readonly source: string; readonly atom: boolean; readonly anchorStart: boolean } {
     this.at += width;
     this.groups += 1;
     const number = this.groups;
@@ -437,7 +449,16 @@ export class Matcher {
     this.#alone ??=
       alternatives.length < 2
         ? []
-        : alternatives.map((_, index) => new RegExp(framed(alternatives.map((source, other) => (other === index ? source : `(?!)${source}`)), this.#frame), `y${this.#flags}`));
+        : alternatives.map(
+            (_, index) =>
+              new RegExp(
+                framed(
+                  alternatives.map((source, other) => (other === index ? source : `(?!)${source}`)),
+                  this.#frame
+                ),
+                `y${this.#flags}`
+              )
+          );
     return this.#alone;
   }
 

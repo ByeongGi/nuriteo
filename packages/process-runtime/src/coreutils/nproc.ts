@@ -18,7 +18,9 @@ function bits(mask: Uint8Array): number {
 function installed(run: Run): number {
   const fd = openInput(run.sys, "/proc/cpuinfo");
   try {
-    return text(readAll(run.sys, fd)).split("\n").filter((line) => /^processor\s*:/.test(line)).length;
+    return text(readAll(run.sys, fd))
+      .split("\n")
+      .filter((line) => /^processor\s*:/.test(line)).length;
   } finally {
     run.sys.close(fd);
   }
@@ -33,7 +35,8 @@ function openmp(value: string | undefined): number | undefined {
 export default utility({
   name: "nproc",
   usage: "[OPTION]...",
-  summary: "Print the number of processing units available to the current process (its CPU affinity), which may be less than the number installed. OMP_NUM_THREADS and OMP_THREAD_LIMIT apply as in GNU nproc.",
+  summary:
+    "Print the number of processing units available to the current process (its CPU affinity), which may be less than the number installed. OMP_NUM_THREADS and OMP_THREAD_LIMIT apply as in GNU nproc.",
   options: [
     { key: "all", long: "all", help: "print the number of installed processors" },
     { key: "ignore", long: "ignore", arg: "required", value: "N", help: "if possible, exclude N processing units" }

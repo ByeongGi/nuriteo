@@ -2,7 +2,11 @@ import type { Case } from "../cases.ts";
 
 /** A case diffing two made-up files `x` and `y`, sent as stdin split at a line `--`. */
 function pair(name: string, options: string, x: string, y: string): Case {
-  return { name, script: `cat > in; sed -n '/^--$/q;p' in > x; sed '0,/^--$/d' in > y; diff ${options} x y; echo $?`, stdin: `${x}--\n${y}` };
+  return {
+    name,
+    script: `cat > in; sed -n '/^--$/q;p' in > x; sed '0,/^--$/d' in > y; diff ${options} x y; echo $?`,
+    stdin: `${x}--\n${y}`
+  };
 }
 
 export const CASES: readonly Case[] = [
@@ -21,17 +25,48 @@ export const CASES: readonly Case[] = [
   pair("empty-left", "", "", "a\nb\n"),
   pair("empty-right", "", "a\nb\n", ""),
   { name: "noeol-both", script: "cat > c; diff noeol.txt c; echo $?", stdin: "first\nno newline at END" },
-  { name: "noeol-left", script: "cat > c; diff noeol.txt c; echo $?; diff c noeol.txt; echo $?", stdin: "first\nno newline at end\n" },
-  { name: "noeol-unified", script: "cat > c; diff -u --label x --label y c noeol.txt; echo $?", stdin: "first\nno newline at end\n" },
-  { name: "noeol-context", script: "cat > c; diff -u --label x --label y noeol.txt c; echo $?", stdin: "zero\nfirst\nno newline at end" },
-  pair("unified", "-u --label old --label new", "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n", "1\n2\n3\nfour\n5\n6\n7\n8\n9\n10\n"),
-  pair("unified-merge", "-u --label x --label y", "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n", "1\n2x\n3\n4\n5\n6\n7\n8x\n9\n10\n11\n12\n"),
-  pair("unified-apart", "-u --label x --label y", "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n", "1x\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14x\n"),
+  {
+    name: "noeol-left",
+    script: "cat > c; diff noeol.txt c; echo $?; diff c noeol.txt; echo $?",
+    stdin: "first\nno newline at end\n"
+  },
+  {
+    name: "noeol-unified",
+    script: "cat > c; diff -u --label x --label y c noeol.txt; echo $?",
+    stdin: "first\nno newline at end\n"
+  },
+  {
+    name: "noeol-context",
+    script: "cat > c; diff -u --label x --label y noeol.txt c; echo $?",
+    stdin: "zero\nfirst\nno newline at end"
+  },
+  pair(
+    "unified",
+    "-u --label old --label new",
+    "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n",
+    "1\n2\n3\nfour\n5\n6\n7\n8\n9\n10\n"
+  ),
+  pair(
+    "unified-merge",
+    "-u --label x --label y",
+    "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n",
+    "1\n2x\n3\n4\n5\n6\n7\n8x\n9\n10\n11\n12\n"
+  ),
+  pair(
+    "unified-apart",
+    "-u --label x --label y",
+    "1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14\n",
+    "1x\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n13\n14x\n"
+  ),
   pair("unified-context-1", "-U 1 --label x --label y", "1\n2\n3\n4\n5\n6\n7\n", "1\n2\n3\nX\n5\n6\n7\n"),
   pair("unified-context-0", "-U0 --label x --label y", "1\n2\n3\n4\n5\n", "1\n2\nX\n4\n5\nY\n"),
   pair("unified-empty", "-u --label x --label y", "", "a\n"),
   pair("unified-delete-all", "-u --label x --label y", "a\nb\n", ""),
-  { name: "unified-noeol", script: "cat > c; diff -u --label x --label y noeol.txt c; echo $?", stdin: "first\nno newline" },
+  {
+    name: "unified-noeol",
+    script: "cat > c; diff -u --label x --label y noeol.txt c; echo $?",
+    stdin: "first\nno newline"
+  },
   pair("ignore-case", "-i", "Hello\nWorld\n", "hello\nthere\n"),
   pair("ignore-all-space", "-w", "a b\n  c\nd\n", "ab\nc \ne\n"),
   pair("ignore-space-change", "-b", "a  b\nc\nd \n", "a b\nc  \n d\n"),
@@ -53,7 +88,11 @@ export const CASES: readonly Case[] = [
   { name: "dirs-not-recursive", script: "diff dir dirlink; echo $?; diff ro dir; echo $?" },
   { name: "recursive", script: "cat > dir/sub/deep.txt; diff -r dir dirlink; echo $?", stdin: "deep alpha\n" },
   { name: "recursive-only", script: "diff -r dir/sub ro; echo $?" },
-  { name: "recursive-unified", script: "cat > dir/sub/deep.txt; diff -ru dirlink/sub dir/sub | sed 's/\t.*//'; echo $?", stdin: "deep alpha\nnew\n" },
+  {
+    name: "recursive-unified",
+    script: "cat > dir/sub/deep.txt; diff -ru dirlink/sub dir/sub | sed 's/\t.*//'; echo $?",
+    stdin: "deep alpha\nnew\n"
+  },
   { name: "recursive-new-file", script: "diff -rN dir/sub ro | sed 's/\t.*//'; echo $?" },
   { name: "recursive-brief", script: "diff -rq dir/sub ro; echo $?" },
   { name: "too-few", script: "diff a.txt; echo $?", stderr: "exact" },

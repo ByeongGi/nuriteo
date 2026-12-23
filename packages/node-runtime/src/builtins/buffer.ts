@@ -7,13 +7,22 @@ const textDecoder = new TextDecoder();
 const hexDigits = "0123456789abcdef";
 
 export class BrowserBuffer extends Uint8Array {
-  static from(value: string | ArrayBuffer | SharedArrayBuffer | ArrayBufferView | ArrayLike<number> | Iterable<number>, encodingOrMap?: BufferEncoding | number | ((value: number, index: number) => number), lengthOrThisArg?: number | unknown): BrowserBuffer {
+  static from(
+    value: string | ArrayBuffer | SharedArrayBuffer | ArrayBufferView | ArrayLike<number> | Iterable<number>,
+    encodingOrMap?: BufferEncoding | number | ((value: number, index: number) => number),
+    lengthOrThisArg?: number | unknown
+  ): BrowserBuffer {
     const encoding = typeof encodingOrMap === "string" ? encodingOrMap : "utf8";
     if (typeof value === "string") return new BrowserBuffer(decodeString(value, encoding));
-    if ((value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer)) && typeof encodingOrMap === "number") {
+    if (
+      (value instanceof ArrayBuffer ||
+        (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer)) &&
+      typeof encodingOrMap === "number"
+    ) {
       const offset = Math.max(0, encodingOrMap);
       const available = Math.max(0, value.byteLength - offset);
-      const length = typeof lengthOrThisArg === "number" ? Math.min(available, Math.max(0, lengthOrThisArg)) : available;
+      const length =
+        typeof lengthOrThisArg === "number" ? Math.min(available, Math.max(0, lengthOrThisArg)) : available;
       return new BrowserBuffer(value as ArrayBuffer, offset, length);
     }
     if (value instanceof ArrayBuffer) return new BrowserBuffer(value.slice(0));
@@ -25,10 +34,16 @@ export class BrowserBuffer extends Uint8Array {
     }
     const source = value as ArrayLike<number> | Iterable<number>;
     if (isIterable(source)) {
-      const bytes = typeof encodingOrMap === "function" ? Uint8Array.from(source, encodingOrMap, lengthOrThisArg) : Uint8Array.from(source);
+      const bytes =
+        typeof encodingOrMap === "function"
+          ? Uint8Array.from(source, encodingOrMap, lengthOrThisArg)
+          : Uint8Array.from(source);
       return new BrowserBuffer(bytes);
     }
-    const bytes = typeof encodingOrMap === "function" ? Uint8Array.from(source, encodingOrMap, lengthOrThisArg) : Uint8Array.from(source);
+    const bytes =
+      typeof encodingOrMap === "function"
+        ? Uint8Array.from(source, encodingOrMap, lengthOrThisArg)
+        : Uint8Array.from(source);
     return new BrowserBuffer(bytes);
   }
 
@@ -52,7 +67,10 @@ export class BrowserBuffer extends Uint8Array {
     return value.byteLength;
   }
 
-  static concat(list: Array<Uint8Array | BrowserBuffer>, totalLength = list.reduce((sum, item) => sum + item.byteLength, 0)): BrowserBuffer {
+  static concat(
+    list: Array<Uint8Array | BrowserBuffer>,
+    totalLength = list.reduce((sum, item) => sum + item.byteLength, 0)
+  ): BrowserBuffer {
     const output = new BrowserBuffer(assertSize(totalLength));
     let offset = 0;
     for (const item of list) {
@@ -81,7 +99,12 @@ export class BrowserBuffer extends Uint8Array {
     return textDecoder.decode(view);
   }
 
-  write(value: string, offset = 0, lengthOrEncoding?: number | BufferEncoding, maybeEncoding: BufferEncoding = "utf8"): number {
+  write(
+    value: string,
+    offset = 0,
+    lengthOrEncoding?: number | BufferEncoding,
+    maybeEncoding: BufferEncoding = "utf8"
+  ): number {
     const length = typeof lengthOrEncoding === "number" ? lengthOrEncoding : this.byteLength - offset;
     const encoding = typeof lengthOrEncoding === "string" ? lengthOrEncoding : maybeEncoding;
     const bytes = decodeString(value, encoding);
@@ -201,14 +224,23 @@ export class BrowserBuffer extends Uint8Array {
 Object.defineProperty(BrowserBuffer, Symbol.species, { value: Uint8Array });
 
 export type BufferConstructor = typeof BrowserBuffer & {
-  (value: number | string | ArrayBuffer | SharedArrayBuffer | ArrayBufferView | ArrayLike<number> | Iterable<number>, encodingOrOffset?: BufferEncoding | number, length?: number): BrowserBuffer;
+  (
+    value: number | string | ArrayBuffer | SharedArrayBuffer | ArrayBufferView | ArrayLike<number> | Iterable<number>,
+    encodingOrOffset?: BufferEncoding | number,
+    length?: number
+  ): BrowserBuffer;
 };
 
-const BufferFacade = function Buffer(value: number | string | ArrayBuffer | SharedArrayBuffer | ArrayBufferView | ArrayLike<number> | Iterable<number>, encodingOrOffset?: BufferEncoding | number, length?: number): BrowserBuffer {
+const BufferFacade = function Buffer(
+  value: number | string | ArrayBuffer | SharedArrayBuffer | ArrayBufferView | ArrayLike<number> | Iterable<number>,
+  encodingOrOffset?: BufferEncoding | number,
+  length?: number
+): BrowserBuffer {
   if (typeof value === "number") return BrowserBuffer.alloc(value);
   if (value instanceof ArrayBuffer && typeof encodingOrOffset === "number") {
     const offset = Math.max(0, encodingOrOffset);
-    const byteLength = typeof length === "number" ? Math.min(value.byteLength - offset, Math.max(0, length)) : value.byteLength - offset;
+    const byteLength =
+      typeof length === "number" ? Math.min(value.byteLength - offset, Math.max(0, length)) : value.byteLength - offset;
     return new BrowserBuffer(value, offset, byteLength);
   }
   return BrowserBuffer.from(value, typeof encodingOrOffset === "string" ? encodingOrOffset : undefined);
@@ -299,7 +331,10 @@ function decodeBase64(value: string): Uint8Array {
   if (nativeBuffer && nativeBuffer !== BrowserBuffer && nativeBuffer !== Buffer) {
     return new Uint8Array(globalThis.Buffer.from(value, "base64"));
   }
-  const alphabet = value.replaceAll("-", "+").replaceAll("_", "/").replace(/[^A-Za-z0-9+/]/g, "");
+  const alphabet = value
+    .replaceAll("-", "+")
+    .replaceAll("_", "/")
+    .replace(/[^A-Za-z0-9+/]/g, "");
   const normalized = alphabet.length % 4 === 1 ? alphabet.slice(0, -1) : alphabet;
   const binary = atob(normalized);
   const output = new Uint8Array(binary.length);

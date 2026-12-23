@@ -27,8 +27,13 @@ export function useMfaPolicyEditor(initial: MfaPolicy) {
   const [impact, setImpact] = useState<MfaPolicyImpact>();
   const [targets, setTargets] = useState<readonly MfaResetTarget[]>();
   const [selectedTarget, setSelectedTarget] = useState<MfaResetTarget>();
-  const [feedback, setFeedback] = useState<{ readonly error: boolean; readonly text: string; readonly reconcile?: boolean }>();
-  const previewIsCurrent = impact?.mode === mode && impact.gracePeriodDays === graceDays && impact.policyVersion === policy.version;
+  const [feedback, setFeedback] = useState<{
+    readonly error: boolean;
+    readonly text: string;
+    readonly reconcile?: boolean;
+  }>();
+  const previewIsCurrent =
+    impact?.mode === mode && impact.gracePeriodDays === graceDays && impact.policyVersion === policy.version;
 
   function changeMode(nextMode: MfaPolicyMode) {
     setMode(nextMode);
@@ -110,7 +115,9 @@ export function useMfaPolicyEditor(initial: MfaPolicy) {
 
   async function search(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const parsed = createMfaResetSearchSchema(t).safeParse({ query: String(new FormData(event.currentTarget).get("query") ?? "") });
+    const parsed = createMfaResetSearchSchema(t).safeParse({
+      query: String(new FormData(event.currentTarget).get("query") ?? "")
+    });
     if (!parsed.success) {
       setFeedback({ error: true, text: parsed.error.issues[0]?.message ?? mfaCopy.queryShort });
       return;
@@ -148,16 +155,26 @@ export function useMfaPolicyEditor(initial: MfaPolicy) {
   };
 }
 
-function policyFailure(error: unknown, mfaCopy: Messages["admin"]["mfaPolicy"]["hook"]): { readonly error: true; readonly text: string; readonly reconcile?: boolean } {
-  if (error instanceof ApiError && (error.status === 412 || error.status === 428)) return { error: true, text: mfaCopy.conflict, reconcile: true };
-  if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED") return { error: true, text: mfaCopy.reauthPolicy };
+function policyFailure(
+  error: unknown,
+  mfaCopy: Messages["admin"]["mfaPolicy"]["hook"]
+): { readonly error: true; readonly text: string; readonly reconcile?: boolean } {
+  if (error instanceof ApiError && (error.status === 412 || error.status === 428))
+    return { error: true, text: mfaCopy.conflict, reconcile: true };
+  if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED")
+    return { error: true, text: mfaCopy.reauthPolicy };
   if (error instanceof ApiError && error.status === 403) return { error: true, text: mfaCopy.forbiddenPolicy };
   return { error: true, text: mfaCopy.unchanged };
 }
 
-function resetFailure(error: unknown, mfaCopy: Messages["admin"]["mfaPolicy"]["hook"]): { readonly error: true; readonly text: string } {
-  if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED") return { error: true, text: mfaCopy.reauth };
+function resetFailure(
+  error: unknown,
+  mfaCopy: Messages["admin"]["mfaPolicy"]["hook"]
+): { readonly error: true; readonly text: string } {
+  if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED")
+    return { error: true, text: mfaCopy.reauth };
   if (error instanceof ApiError && error.status === 403) return { error: true, text: mfaCopy.forbiddenReset };
-  if (error instanceof ApiError && (error.status === 409 || error.status === 412)) return { error: true, text: mfaCopy.changedUser };
+  if (error instanceof ApiError && (error.status === 409 || error.status === 412))
+    return { error: true, text: mfaCopy.changedUser };
   return { error: true, text: mfaCopy.failed };
 }

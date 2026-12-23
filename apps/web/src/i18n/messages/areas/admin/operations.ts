@@ -15,7 +15,8 @@ export const operations = defineMessages(
     attentionDescription: "아래 항목부터 확인하세요.",
     asOf: "{time} 한국 시간 기준",
     issuesTitle: "확인이 필요한 항목",
-    issuesDescription: "상세 엔드포인트, 자격 증명과 내부 오류 내용은 표시하지 않습니다. 자세한 원인은 서버 로그에서 확인하세요.",
+    issuesDescription:
+      "상세 엔드포인트, 자격 증명과 내부 오류 내용은 표시하지 않습니다. 자세한 원인은 서버 로그에서 확인하세요.",
     checksTitle: "점검 항목",
     checksFooter: "백업과 이메일 전송 상태는 이 결과에 포함되지 않습니다.",
     checkBackups: "백업 확인",
@@ -107,7 +108,8 @@ export const operations = defineMessages(
     },
     supportBundle: {
       title: "진단 파일",
-      description: "도움을 요청할 때 첨부할 수 있는 JSON 파일입니다. 이 기기에만 저장되며 어떤 정보도 자동으로 업로드되지 않습니다.",
+      description:
+        "도움을 요청할 때 첨부할 수 있는 JSON 파일입니다. 이 기기에만 저장되며 어떤 정보도 자동으로 업로드되지 않습니다.",
       preparing: "준비 중…",
       download: "진단 파일 다운로드",
       failed: "진단 파일을 만들지 못했습니다. 잠시 뒤 다시 시도하세요.",
@@ -124,7 +126,8 @@ export const operations = defineMessages(
         "Project source, Bundles, and object payloads": "프로젝트 소스와 저장된 파일",
         "terminal output and runtime console text": "터미널과 콘솔 출력",
         "environment values, cookies, tokens, and authorization headers": "환경 변수, 쿠키, 토큰, 인증 헤더",
-        "OIDC claims, private keys, CA PEM, and integration authentication material": "로그인 정보, 비밀 키, 인증서, 연동 자격 증명",
+        "OIDC claims, private keys, CA PEM, and integration authentication material":
+          "로그인 정보, 비밀 키, 인증서, 연동 자격 증명",
         "request bodies, response bodies, and database application records": "요청과 응답 내용, 데이터베이스 기록"
       }
     }
@@ -143,7 +146,8 @@ export const operations = defineMessages(
     attentionDescription: "Start with the items below.",
     asOf: "As of {time} KST",
     issuesTitle: "Needs attention",
-    issuesDescription: "Endpoints, credentials and internal error details are not shown. Check the server logs for the cause.",
+    issuesDescription:
+      "Endpoints, credentials and internal error details are not shown. Check the server logs for the cause.",
     checksTitle: "Checks",
     checksFooter: "Backup and email delivery status are not part of this result.",
     checkBackups: "Check backups",
@@ -235,7 +239,8 @@ export const operations = defineMessages(
     },
     supportBundle: {
       title: "Diagnostic file",
-      description: "A JSON file you can attach when asking for help. It is saved only on this device, and nothing is uploaded automatically.",
+      description:
+        "A JSON file you can attach when asking for help. It is saved only on this device, and nothing is uploaded automatically.",
       preparing: "Preparing…",
       download: "Download diagnostic file",
       failed: "Could not create the diagnostic file. Try again in a moment.",
@@ -251,9 +256,12 @@ export const operations = defineMessages(
         "bounded diagnostic codes and operation ID": "Diagnostic codes and operation ID",
         "Project source, Bundles, and object payloads": "Project source and stored files",
         "terminal output and runtime console text": "Terminal and console output",
-        "environment values, cookies, tokens, and authorization headers": "Environment variables, cookies, tokens and authorization headers",
-        "OIDC claims, private keys, CA PEM, and integration authentication material": "Sign-in claims, private keys, certificates and integration credentials",
-        "request bodies, response bodies, and database application records": "Request and response bodies, and database records"
+        "environment values, cookies, tokens, and authorization headers":
+          "Environment variables, cookies, tokens and authorization headers",
+        "OIDC claims, private keys, CA PEM, and integration authentication material":
+          "Sign-in claims, private keys, certificates and integration credentials",
+        "request bodies, response bodies, and database application records":
+          "Request and response bodies, and database records"
       }
     }
   }

@@ -41,7 +41,11 @@ function show(port: number, urls: ReadonlyMap<number, string>): KernelPreviewPan
 }
 
 /** The pane for `ports` when the current one has nothing to show: the lowest listening port, or waiting. */
-function settle(ports: readonly number[], urls: ReadonlyMap<number, string>, otherwise: KernelPreviewPane): KernelPreviewPane {
+function settle(
+  ports: readonly number[],
+  urls: ReadonlyMap<number, string>,
+  otherwise: KernelPreviewPane
+): KernelPreviewPane {
   const port = ports[0];
   return port === undefined ? otherwise : show(port, urls);
 }
@@ -74,13 +78,20 @@ export function nextKernelPreview(state: KernelPreviewState, input: KernelPrevie
     }
     case "minted": {
       const next = new Map(urls).set(input.port, input.url);
-      const shown = pane.status === "connecting" && pane.port === input.port ? { status: "showing" as const, port: input.port, url: input.url } : pane;
+      const shown =
+        pane.status === "connecting" && pane.port === input.port
+          ? { status: "showing" as const, port: input.port, url: input.url }
+          : pane;
       return { ...state, urls: next, pane: shown };
     }
     case "mint-failed":
-      return pane.status === "connecting" && pane.port === input.port ? { ...state, pane: { status: "failed", port: input.port } } : state;
+      return pane.status === "connecting" && pane.port === input.port
+        ? { ...state, pane: { status: "failed", port: input.port } }
+        : state;
     case "grace-over":
-      return pane.status === "restarting" && pane.port === input.port ? { ...state, pane: settle(state.ports, urls, { status: "stopped", port: pane.port }) } : state;
+      return pane.status === "restarting" && pane.port === input.port
+        ? { ...state, pane: settle(state.ports, urls, { status: "stopped", port: pane.port }) }
+        : state;
     default: {
       const exhaustive: never = input;
       throw new Error(`unhandled input ${JSON.stringify(exhaustive)}`);

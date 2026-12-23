@@ -18,6 +18,13 @@ export default async function AdminMfaResetPage() {
     return <MfaPolicyEditor key={policy.data.version} initial={policy.data} view="reset" />;
   } catch (error) {
     const copy = (await getMessages()).admin.pages.accessMfaReset;
-    return <EntryUnavailable title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/access/mfa-reset" />;
+    return (
+      <EntryUnavailable
+        title={copy.unavailableTitle}
+        description={copy.unavailableDescription}
+        reference={safeRequestReference(error)}
+        retryHref="/admin/access/mfa-reset"
+      />
+    );
   }
 }

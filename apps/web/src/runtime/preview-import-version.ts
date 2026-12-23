@@ -39,6 +39,8 @@ export function previewModuleRefreshPath(paths: readonly string[]): string {
 }
 
 function isPreviewSourceModule(path: string): boolean {
-  return !path.split("/").some((segment) => segment === "node_modules" || segment === ".pnpm-store")
-    && /\.(?:css|[cm]?[jt]sx?)$/iu.test(path);
+  return (
+    !path.split("/").some((segment) => segment === "node_modules" || segment === ".pnpm-store") &&
+    /\.(?:css|[cm]?[jt]sx?)$/iu.test(path)
+  );
 }

@@ -3,17 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  getPublicPublishedExample,
-  publicPublishedExampleContentPath
-} from "@nuriteo/api-client";
+import { getPublicPublishedExample, publicPublishedExampleContentPath } from "@nuriteo/api-client";
 
 import { createPublicApiClient } from "../../src/lib/api/public-server-policy.ts";
 import { localizeSource } from "../i18n/localized-source.ts";
-import {
-  publicIdPathSegment,
-  publicVersionPathSegment
-} from "../../src/lib/published-example-path.ts";
+import { publicIdPathSegment, publicVersionPathSegment } from "../../src/lib/published-example-path.ts";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const PUBLIC_ID = "ExESEhISEhISEhISEhISEhISEhISEhISEhISEhISEgA";
@@ -54,9 +48,10 @@ async function testCookieFreePublicClient(): Promise<void> {
   assert.equal(receivedInit?.cache, "no-store");
   assert.equal(receivedInit?.credentials, "omit");
   assert.equal(receivedInit?.redirect, "error");
-  assert.deepEqual([...new Headers(receivedInit?.headers).entries()], [
-    ["accept", "application/json, application/problem+json, text/plain"]
-  ]);
+  assert.deepEqual(
+    [...new Headers(receivedInit?.headers).entries()],
+    [["accept", "application/json, application/problem+json, text/plain"]]
+  );
 }
 
 async function testCookieFreePublicBinaryFetch(): Promise<void> {
@@ -75,15 +70,13 @@ async function testCookieFreePublicBinaryFetch(): Promise<void> {
     },
     path
   );
-  assert.equal(
-    receivedUrl,
-    `http://core-api:8080/api/v1/published-examples/${PUBLIC_ID}/versions/3/content`
-  );
+  assert.equal(receivedUrl, `http://core-api:8080/api/v1/published-examples/${PUBLIC_ID}/versions/3/content`);
   assert.equal(receivedInit?.credentials, "omit");
   assert.equal(receivedInit?.redirect, "error");
-  assert.deepEqual([...new Headers(receivedInit?.headers).entries()], [
-    ["accept", "application/vnd.nuriteo.published-project-bundle"]
-  ]);
+  assert.deepEqual(
+    [...new Headers(receivedInit?.headers).entries()],
+    [["accept", "application/vnd.nuriteo.published-project-bundle"]]
+  );
 }
 
 function testPublicRouteValidation(): void {
@@ -119,8 +112,14 @@ function testReadOnlyPublicExperienceBoundary(): void {
   assert.match(forkHook, /readCsrfCredential/u);
   assert.match(forkHook, /published-example-fork-\$\{crypto\.randomUUID\(\)\}/u);
   assert.match(shell, /원본의 권한, Git 연결, 환경값은 들어 있지 않습니다/u);
-  assert.match(shell, /\/api\/v1\/published-examples\/\$\{example\.publicId\}\/versions\/\$\{example\.versionNumber\}\/content/u);
-  assert.doesNotMatch(`${gallery}\n${galleryScreen}\n${detail}\n${version}\n${shell}`, /ProjectIdeShell|createServerApiClient|cookies\(|headers\(/u);
+  assert.match(
+    shell,
+    /\/api\/v1\/published-examples\/\$\{example\.publicId\}\/versions\/\$\{example\.versionNumber\}\/content/u
+  );
+  assert.doesNotMatch(
+    `${gallery}\n${galleryScreen}\n${detail}\n${version}\n${shell}`,
+    /ProjectIdeShell|createServerApiClient|cookies\(|headers\(/u
+  );
   assert.doesNotMatch(publicClient, /next\/headers|next\/cookies|createServerApiClient/u);
   assert.match(workspaceRoute, /path: "\/api\/v1\/me\/workspaces"/u);
   assert.match(workspaceRoute, /requireCsrf: false/u);

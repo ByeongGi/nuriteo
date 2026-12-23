@@ -19,16 +19,21 @@ const STYLE_LANGS = [
 
 export function componentGrammar(language: ComponentLanguage): Monaco.languages.IMonarchLanguage {
   const singleBraceExpressions = language !== "vue";
-  const expressionStart: Rule[] = language === "vue"
-    ? [[/\{\{/u, { next: "@expression", nextEmbedded: "javascript", token: "delimiter.bracket" }]]
-    : [
-        [/(\{)([#:/@][\w-]*)/u, ["delimiter.bracket", { next: "@expression", nextEmbedded: "javascript", token: "keyword" }]],
-        [/\{/u, { next: "@expression", nextEmbedded: "javascript", token: "delimiter.bracket" }]
-      ];
+  const expressionStart: Rule[] =
+    language === "vue"
+      ? [[/\{\{/u, { next: "@expression", nextEmbedded: "javascript", token: "delimiter.bracket" }]]
+      : [
+          [
+            /(\{)([#:/@][\w-]*)/u,
+            ["delimiter.bracket", { next: "@expression", nextEmbedded: "javascript", token: "keyword" }]
+          ],
+          [/\{/u, { next: "@expression", nextEmbedded: "javascript", token: "delimiter.bracket" }]
+        ];
   const expressionEnd = language === "vue" ? /\}\}/u : /\}/u;
-  const frontmatter: Rule[] = language === "astro"
-    ? [[/^---\s*$/u, { next: "@frontmatter", nextEmbedded: "typescript", token: "delimiter" }]]
-    : [];
+  const frontmatter: Rule[] =
+    language === "astro"
+      ? [[/^---\s*$/u, { next: "@frontmatter", nextEmbedded: "typescript", token: "delimiter" }]]
+      : [];
 
   return {
     defaultToken: "",
@@ -53,15 +58,16 @@ export function componentGrammar(language: ComponentLanguage): Monaco.languages.
         [/[^-]+/u, "comment.content"],
         [/./u, "comment.content"]
       ],
-      expression: [
-        [expressionEnd, { next: "@pop", nextEmbedded: "@pop", token: "@rematch" }]
-      ],
-      frontmatter: [
-        [/^---\s*$/u, { next: "@pop", nextEmbedded: "@pop", token: "delimiter" }]
-      ],
+      expression: [[expressionEnd, { next: "@pop", nextEmbedded: "@pop", token: "@rematch" }]],
+      frontmatter: [[/^---\s*$/u, { next: "@pop", nextEmbedded: "@pop", token: "delimiter" }]],
       tag: [
         [/\/?>/u, "delimiter", "@pop"],
-        ...(singleBraceExpressions ? [[/\{/u, { next: "@expression", nextEmbedded: "javascript", token: "delimiter.bracket" }] satisfies Rule, [/\}/u, "delimiter.bracket"] satisfies Rule] : []),
+        ...(singleBraceExpressions
+          ? [
+              [/\{/u, { next: "@expression", nextEmbedded: "javascript", token: "delimiter.bracket" }] satisfies Rule,
+              [/\}/u, "delimiter.bracket"] satisfies Rule
+            ]
+          : []),
         [/"[^"]*"/u, "attribute.value"],
         [/'[^']*'/u, "attribute.value"],
         [/[\w:@#.-]+/u, "attribute.name"],
@@ -69,7 +75,16 @@ export function componentGrammar(language: ComponentLanguage): Monaco.languages.
         [/[ \t\r\n]+/u, ""]
       ],
       scriptTag: [
-        [SCRIPT_LANG, ["attribute.name", "delimiter", "attribute.value", "attribute.value", { switchTo: "@scriptTag.typescript", token: "attribute.value" }]],
+        [
+          SCRIPT_LANG,
+          [
+            "attribute.name",
+            "delimiter",
+            "attribute.value",
+            "attribute.value",
+            { switchTo: "@scriptTag.typescript", token: "attribute.value" }
+          ]
+        ],
         [/"[^"]*"/u, "attribute.value"],
         [/'[^']*'/u, "attribute.value"],
         [/[\w:-]+/u, "attribute.name"],
@@ -78,11 +93,18 @@ export function componentGrammar(language: ComponentLanguage): Monaco.languages.
         [/[ \t\r\n]+/u, ""],
         [/(<\/)(script\s*)(>)/u, ["delimiter", "tag", { next: "@pop", token: "delimiter" }]]
       ],
-      scriptBody: [
-        [/<\/script/u, { next: "@pop", nextEmbedded: "@pop", token: "@rematch" }]
-      ],
+      scriptBody: [[/<\/script/u, { next: "@pop", nextEmbedded: "@pop", token: "@rematch" }]],
       styleTag: [
-        ...STYLE_LANGS.map(([pattern, embedded]): Rule => [pattern, ["attribute.name", "delimiter", "attribute.value", "attribute.value", { switchTo: `@styleTag.${embedded}`, token: "attribute.value" }]]),
+        ...STYLE_LANGS.map(([pattern, embedded]): Rule => [
+          pattern,
+          [
+            "attribute.name",
+            "delimiter",
+            "attribute.value",
+            "attribute.value",
+            { switchTo: `@styleTag.${embedded}`, token: "attribute.value" }
+          ]
+        ]),
         [/"[^"]*"/u, "attribute.value"],
         [/'[^']*'/u, "attribute.value"],
         [/[\w:-]+/u, "attribute.name"],
@@ -91,9 +113,7 @@ export function componentGrammar(language: ComponentLanguage): Monaco.languages.
         [/[ \t\r\n]+/u, ""],
         [/(<\/)(style\s*)(>)/u, ["delimiter", "tag", { next: "@pop", token: "delimiter" }]]
       ],
-      styleBody: [
-        [/<\/style/u, { next: "@pop", nextEmbedded: "@pop", token: "@rematch" }]
-      ]
+      styleBody: [[/<\/style/u, { next: "@pop", nextEmbedded: "@pop", token: "@rematch" }]]
     }
   };
 }

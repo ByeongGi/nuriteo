@@ -4,7 +4,13 @@
  * case's main.js in turn in one process, calls its default export, and prints one Outcome per
  * case as a JSON line.
  */
-export type RunError = { readonly name: string; readonly code: unknown; readonly message: string; readonly stack: string; readonly causes: readonly string[] };
+export type RunError = {
+  readonly name: string;
+  readonly code: unknown;
+  readonly message: string;
+  readonly stack: string;
+  readonly causes: readonly string[];
+};
 export type Outcome = { readonly ok: true; readonly value: string } | { readonly ok: false; readonly error: RunError };
 
 export const RUNNER = "__runner.mjs";

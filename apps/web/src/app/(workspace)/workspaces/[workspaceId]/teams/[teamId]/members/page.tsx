@@ -11,16 +11,39 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: (await getMessages()).workspacePages.teams.members.metadataTitle };
 }
 
-export default async function TeamMembersPage({ params }: { readonly params: Promise<{ workspaceId: string; teamId: string }> }) {
+export default async function TeamMembersPage({
+  params
+}: {
+  readonly params: Promise<{ workspaceId: string; teamId: string }>;
+}) {
   const { teamId, workspaceId } = await params;
   const href = `/workspaces/${encodeURIComponent(workspaceId)}/teams/${encodeURIComponent(teamId)}/members`;
   const w = (await getMessages()).workspacePages;
   try {
     const context = await loadTeamContext(workspaceId, teamId);
-    return <TeamMemberManager canInviteMembers={context.canInviteMembers} canManage={context.canManageMembers} currentUserId={context.currentUserId} members={context.members} organizationId={context.organization.id} organizationMembers={context.organizationMembers} team={context.team} workspaceId={workspaceId} />;
+    return (
+      <TeamMemberManager
+        canInviteMembers={context.canInviteMembers}
+        canManage={context.canManageMembers}
+        currentUserId={context.currentUserId}
+        members={context.members}
+        organizationId={context.organization.id}
+        organizationMembers={context.organizationMembers}
+        team={context.team}
+        workspaceId={workspaceId}
+      />
+    );
   } catch (error) {
     unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
-    return <EntryUnavailable embedded title={w.teams.members.loadFailed} description={w.common.tryAgainLater} reference={safeRequestReference(error)} retryHref={href} />;
+    return (
+      <EntryUnavailable
+        embedded
+        title={w.teams.members.loadFailed}
+        description={w.common.tryAgainLater}
+        reference={safeRequestReference(error)}
+        retryHref={href}
+      />
+    );
   }
 }

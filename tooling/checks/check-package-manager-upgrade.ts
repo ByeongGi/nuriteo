@@ -83,16 +83,20 @@ function validateNpm(manifest) {
   const { candidate } = validateCommon("npm", manifest);
   const tempManifestDir = writeTempManifestDir("npm", promotedManifest(manifest, candidate));
   const tempVendorDir = fs.mkdtempSync(path.join(os.tmpdir(), "npm-candidate-vendor-"));
-  const vendor = spawnSync(process.execPath, [
-    "tooling/generators/vendor-cli.ts",
-    "--manifest-dir",
-    tempManifestDir,
-    "--from-tarballs",
-    tarballDir,
-    "--out-dir",
-    tempVendorDir,
-    "npm"
-  ], { cwd: root, encoding: "utf8" });
+  const vendor = spawnSync(
+    process.execPath,
+    [
+      "tooling/generators/vendor-cli.ts",
+      "--manifest-dir",
+      tempManifestDir,
+      "--from-tarballs",
+      tarballDir,
+      "--out-dir",
+      tempVendorDir,
+      "npm"
+    ],
+    { cwd: root, encoding: "utf8" }
+  );
   assert(vendor.status === 0, `npm candidate vendor failed: ${vendor.stderr || vendor.stdout}`);
   const installed = JSON.parse(vendor.stdout).installed[0];
   const version = spawnSync(process.execPath, [installed.entry, "--version"], { encoding: "utf8" });
@@ -102,11 +106,17 @@ function validateNpm(manifest) {
 
 function validatePnpm(manifest) {
   const { candidate, extracted } = validateCommon("pnpm", manifest);
-  assert(candidate.runtimeDecision === "hold-browser-promotion", "pnpm 12 candidate must stay on browser promotion hold");
+  assert(
+    candidate.runtimeDecision === "hold-browser-promotion",
+    "pnpm 12 candidate must stay on browser promotion hold"
+  );
   const placeholder = fs.readFileSync(path.join(extracted, candidate.entry.replace(/^\//, "")), "utf8");
   const nodeWrapper = fs.readFileSync(path.join(extracted, "package/bin/pnpm.mjs"), "utf8");
   assert(placeholder.includes("exec node"), "pnpm candidate no longer uses the expected shell handoff");
-  assert(nodeWrapper.includes("node:child_process"), "pnpm candidate wrapper must expose child_process/native-binary pressure");
+  assert(
+    nodeWrapper.includes("node:child_process"),
+    "pnpm candidate wrapper must expose child_process/native-binary pressure"
+  );
   assert(nodeWrapper.includes("nativeBinary"), "pnpm candidate wrapper must expose native-binary pressure");
 }
 
@@ -116,4 +126,6 @@ const pnpmManifest = readJson(path.join(manifestsDir, "pnpm.json"));
 validateNpm(npmManifest);
 validatePnpm(pnpmManifest);
 
-console.log(`package manager upgrade rehearsal ok: npm ${npmManifest.version} -> ${npmManifest.rehearsalCandidate.version}; pnpm ${pnpmManifest.version} -> ${pnpmManifest.rehearsalCandidate.version} held`);
+console.log(
+  `package manager upgrade rehearsal ok: npm ${npmManifest.version} -> ${npmManifest.rehearsalCandidate.version}; pnpm ${pnpmManifest.version} -> ${pnpmManifest.rehearsalCandidate.version} held`
+);

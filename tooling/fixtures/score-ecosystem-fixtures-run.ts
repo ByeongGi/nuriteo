@@ -4,7 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { resolveViteHmrUrl } from "../../packages/preview/src/index.ts";
 import { createFallbackWorkspaceReader, createNodeFsWorkspaceReader } from "../shared/fs-workspace-reader.ts";
 import { NodeThreadCliEvaluationWorker } from "../../packages/workers/node-thread-cli-worker.ts";
-import { actualWorkerTimeoutMs, args, matrix, results } from "./score-ecosystem-fixtures.ts";
+import { actualWorkerTimeoutMs, matrix } from "./score-ecosystem-fixtures.ts";
 
 export function actualExecutionPort(execution) {
   const registered = execution.serverRegistrations?.find((registration) => typeof registration.port === "number")?.port;
@@ -12,7 +12,6 @@ export function actualExecutionPort(execution) {
   const stdoutPort = String(execution.stdout || "").match(/http:\/\/127\.0\.0\.1:(\d+)\//)?.[1];
   return stdoutPort ? Number(stdoutPort) : 5173;
 }
-
 
 function workerCliOptions() {
   return {
@@ -23,21 +22,23 @@ function workerCliOptions() {
   };
 }
 
-
 export function executeActualCli(workflow, args) {
   const timeoutMs = actualWorkerTimeoutMs + 5000;
   let timeout = null;
   const execution = workflow.executeRealCli(args, {}, workerCliOptions());
   const guard = new Promise((_, reject) => {
     timeout = setTimeout(() => {
-      reject(new Error(`EACTUALCLITIMEOUT: actual product CLI scoring did not settle within ${timeoutMs}ms for ${args.join(" ")}`));
+      reject(
+        new Error(
+          `EACTUALCLITIMEOUT: actual product CLI scoring did not settle within ${timeoutMs}ms for ${args.join(" ")}`
+        )
+      );
     }, timeoutMs);
   });
   return Promise.race([execution, guard]).finally(() => {
     if (timeout) clearTimeout(timeout);
   });
 }
-
 
 export function withTimeout(promise, timeoutMs, message) {
   let timeout = null;
@@ -48,7 +49,6 @@ export function withTimeout(promise, timeoutMs, message) {
     if (timeout) clearTimeout(timeout);
   });
 }
-
 
 export function summarizeWorkspaceDistArtifacts(snapshot, projectRoot) {
   const prefix = `${projectRoot}/dist/`;
@@ -65,7 +65,6 @@ export function summarizeWorkspaceDistArtifacts(snapshot, projectRoot) {
   };
 }
 
-
 export function parseHmrMessageType(message) {
   try {
     return JSON.parse(message).type || null;
@@ -73,7 +72,6 @@ export function parseHmrMessageType(message) {
     return null;
   }
 }
-
 
 export function headersForFetchPath(path) {
   if (path.startsWith("/@vite/") || path.startsWith("/@id/") || /\.[cm]?[jt]sx?(?:$|\?)/.test(path)) {
@@ -93,27 +91,24 @@ export function headersForFetchPath(path) {
   };
 }
 
-
-function uniqueNames(values) {
-  return [...new Set(values.filter((value) => typeof value === "string" && value.length > 0))].sort();
-}
-
-
 export function createDependencyReader(nodeModulesRoot) {
-  const readers = [createNodeFsWorkspaceReader({
-    root: nodeModulesRoot,
-    virtualRoot: "/workspace/project/node_modules"
-  })];
+  const readers = [
+    createNodeFsWorkspaceReader({
+      root: nodeModulesRoot,
+      virtualRoot: "/workspace/project/node_modules"
+    })
+  ];
   const pnpmHoistedRoot = path.join(nodeModulesRoot, ".pnpm/node_modules");
   if (fs.existsSync(pnpmHoistedRoot)) {
-    readers.push(createNodeFsWorkspaceReader({
-      root: pnpmHoistedRoot,
-      virtualRoot: "/workspace/project/node_modules"
-    }));
+    readers.push(
+      createNodeFsWorkspaceReader({
+        root: pnpmHoistedRoot,
+        virtualRoot: "/workspace/project/node_modules"
+      })
+    );
   }
   return createFallbackWorkspaceReader(readers);
 }
-
 
 export function criterion(id, passed, result) {
   const spec = matrix.scoringRubric.criteria.find((entry) => entry.id === id);
@@ -128,7 +123,6 @@ export function criterion(id, passed, result) {
   };
 }
 
-
 export function summarize(results) {
   const passCount = results.filter((result) => result.status === "pass").length;
   return {
@@ -138,14 +132,12 @@ export function summarize(results) {
   };
 }
 
-
 export function classifyScore(score, unsupportedBlocker) {
   if (unsupportedBlocker) return "unsupported";
   if (score >= 80) return "pass";
   if (score >= 50) return "partial-pass";
   return "hold";
 }
-
 
 export function summarizeFailures(results) {
   const counts = {};
@@ -159,11 +151,11 @@ export function summarizeFailures(results) {
   return Object.fromEntries(Object.entries(counts).sort(([left], [right]) => left.localeCompare(right)));
 }
 
-
 function classifyFailure(id, result) {
   const text = `${result.stdout || ""}\n${result.stderr || ""}`.toLowerCase();
   if (text.includes("err_pnpm_ignored_builds")) return "package-manager-ignored-build-scripts";
-  if (text.includes("preview did not become ready") || text.includes("preview returned http")) return "dev-preview-unavailable";
+  if (text.includes("preview did not become ready") || text.includes("preview returned http"))
+    return "dev-preview-unavailable";
   if (id === "edit-hmr" && text.includes("skipped hmr")) return "dev-preview-unavailable";
   if (id === "edit-hmr" && text.includes("hmr socket failed")) return "hmr-socket-connect-failed";
   if (id === "edit-hmr" && text.includes("hmr socket did not open")) return "hmr-socket-connect-failed";
@@ -173,13 +165,11 @@ function classifyFailure(id, result) {
   return `${id}-command-failed`;
 }
 
-
 export function runCommandString(command, cwd) {
   const [bin, ...argv] = command.split(/\s+/).filter(Boolean);
   if (!bin) throw new Error(`empty command for ${cwd}`);
   return run(bin, argv, cwd);
 }
-
 
 export function run(bin, argv, cwd) {
   return spawnSync(bin, argv, {
@@ -190,7 +180,6 @@ export function run(bin, argv, cwd) {
   });
 }
 
-
 export function errorResult(error) {
   return {
     status: 1,
@@ -198,7 +187,6 @@ export function errorResult(error) {
     stderr: error instanceof Error ? error.stack || error.message : String(error)
   };
 }
-
 
 export async function runDevPreviewAndHmr(command, cwd) {
   const [bin, ...argv] = command.split(/\s+/).filter(Boolean);
@@ -256,7 +244,6 @@ export async function runDevPreviewAndHmr(command, cwd) {
   }
 }
 
-
 async function runEditHmr(previewUrl, cwd) {
   const target = findEditableSource(cwd);
   if (!target) {
@@ -294,7 +281,6 @@ async function runEditHmr(previewUrl, cwd) {
   }
 }
 
-
 async function stopChildProcess(child) {
   if (child.exitCode !== null || child.signalCode) return;
   killChildProcess(child, "SIGTERM");
@@ -303,7 +289,6 @@ async function stopChildProcess(child) {
   killChildProcess(child, "SIGKILL");
   await waitForExit(child, 1000);
 }
-
 
 function killChildProcess(child, signal) {
   try {
@@ -314,7 +299,6 @@ function killChildProcess(child, signal) {
   }
 }
 
-
 function waitForExit(child, timeoutMs) {
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(false), timeoutMs);
@@ -324,7 +308,6 @@ function waitForExit(child, timeoutMs) {
     });
   });
 }
-
 
 async function waitForPreview(urlProvider) {
   const deadline = Date.now() + 15000;
@@ -342,12 +325,10 @@ async function waitForPreview(urlProvider) {
   throw new Error(`preview did not become ready: ${lastError instanceof Error ? lastError.message : "timeout"}`);
 }
 
-
 function firstPreviewUrl(stdout, stderr) {
   const match = `${stdout}\n${stderr}`.match(/https?:\/\/(?:localhost|127\.0\.0\.1):\d+\/?/);
   return match?.[0] || null;
 }
-
 
 function findEditableSource(cwd) {
   const candidates = [
@@ -363,25 +344,22 @@ function findEditableSource(cwd) {
   return candidates.map((candidate) => path.join(cwd, candidate)).find((candidate) => fs.existsSync(candidate)) || null;
 }
 
-
 function sourceModuleUrl(previewUrl, relativePath) {
   const url = new URL(relativePath.replaceAll("\\", "/"), previewUrl);
   url.searchParams.set("t", String(Date.now()));
   return url.href;
 }
 
-
 async function resolveHmrUrl(previewUrl) {
   const parsed = new URL(previewUrl);
   const clientUrl = new URL("/@vite/client", parsed);
   try {
-    const source = await fetch(clientUrl).then((response) => response.ok ? response.text() : "");
+    const source = await fetch(clientUrl).then((response) => (response.ok ? response.text() : ""));
     return resolveViteHmrUrl({ previewUrl, clientSource: source }).url;
   } catch {
     return resolveViteHmrUrl({ previewUrl }).url;
   }
 }
-
 
 function connectHmrSocket(url) {
   return new Promise((resolve, reject) => {
@@ -390,43 +368,47 @@ function connectHmrSocket(url) {
       socket.close();
       reject(new Error(`HMR socket did not open: ${url}`));
     }, 5000);
-    socket.addEventListener("open", () => {
-      clearTimeout(timeout);
-      resolve(socket);
-    }, { once: true });
-    socket.addEventListener("error", () => {
-      clearTimeout(timeout);
-      reject(new Error(`HMR socket failed: ${url}`));
-    }, { once: true });
+    socket.addEventListener(
+      "open",
+      () => {
+        clearTimeout(timeout);
+        resolve(socket);
+      },
+      { once: true }
+    );
+    socket.addEventListener(
+      "error",
+      () => {
+        clearTimeout(timeout);
+        reject(new Error(`HMR socket failed: ${url}`));
+      },
+      { once: true }
+    );
   });
 }
-
 
 function waitForHmrUpdate(socket) {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("HMR update was not observed after source edit.")), 10000);
     socket.addEventListener("message", (event) => {
       const data = String(event.data);
-      if (!data.includes("\"update\"")) return;
+      if (!data.includes('"update"')) return;
       clearTimeout(timeout);
       resolve(data);
     });
   });
 }
 
-
 function tail(value = "") {
   const lines = value.split(/\r?\n/).filter(Boolean);
   return lines.slice(-20).join("\n");
 }
-
 
 export function defaultOutputForMode(scoreMode) {
   if (scoreMode === "product-adapter") return "compat/ecosystem-fixture-product-results.json";
   if (scoreMode === "product-actual") return "compat/ecosystem-fixture-actual-product-results.json";
   return "compat/ecosystem-fixture-results.json";
 }
-
 
 export function readPackageVersion(packageRoot) {
   try {
@@ -435,7 +417,6 @@ export function readPackageVersion(packageRoot) {
     return null;
   }
 }
-
 
 export function valueAfter(name) {
   const prefix = `${name}=`;

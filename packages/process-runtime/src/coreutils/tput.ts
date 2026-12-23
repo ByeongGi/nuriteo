@@ -45,7 +45,13 @@ export default utility({
     "Print the terminfo capability CAPNAME for the terminal type TERM (default $TERM), expanding PARAMETERs into it. Built-in types: xterm-256color, xterm and dumb. Booleans answer through the status: 0 present, 1 absent; 3 means an unknown terminal, 4 an unknown capability. 'clear' and 'longname' are supported; init and reset are not.",
   usageStatus: USAGE,
   options: [
-    { key: "T", short: "T", arg: "required", value: "TERM", help: "use this instead of $TERM; also ignore LINES and COLUMNS" },
+    {
+      key: "T",
+      short: "T",
+      arg: "required",
+      value: "TERM",
+      help: "use this instead of $TERM; also ignore LINES and COLUMNS"
+    },
     { key: "x", short: "x", help: "do not try to clear scrollback" }
   ],
   main(run) {
@@ -76,7 +82,12 @@ export default utility({
     }
     const string = entry.strings[cap];
     if (string !== undefined) {
-      run.out.bin(tparm(string, args.map((arg) => (/^-?\d+$/.test(arg) ? Number(arg) : arg))));
+      run.out.bin(
+        tparm(
+          string,
+          args.map((arg) => (/^-?\d+$/.test(arg) ? Number(arg) : arg))
+        )
+      );
       return 0;
     }
     if (CAPABILITIES.has(cap)) return ABSENT;

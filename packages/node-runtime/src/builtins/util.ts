@@ -63,14 +63,14 @@ export function parseEnv(content: string): Record<string, string> {
     if (key === undefined || rawValue === undefined) continue;
     let value = rawValue.trim();
     const quote = value[0];
-    if ((quote === "\"" || quote === "'") && value.endsWith(quote)) {
+    if ((quote === '"' || quote === "'") && value.endsWith(quote)) {
       value = value.slice(1, -1);
-      if (quote === "\"") {
+      if (quote === '"') {
         value = value
           .replaceAll("\\n", "\n")
           .replaceAll("\\r", "\r")
           .replaceAll("\\t", "\t")
-          .replaceAll("\\\"", "\"")
+          .replaceAll('\\"', '"')
           .replaceAll("\\\\", "\\");
       }
     } else {
@@ -83,7 +83,8 @@ export function parseEnv(content: string): Record<string, string> {
 }
 
 export function inherits(ctor: Function, superCtor: Function): void {
-  if (typeof ctor !== "function" || typeof superCtor !== "function") throw new TypeError("ctor and superCtor must be functions");
+  if (typeof ctor !== "function" || typeof superCtor !== "function")
+    throw new TypeError("ctor and superCtor must be functions");
   Object.setPrototypeOf(ctor.prototype, superCtor.prototype);
   Object.defineProperty(ctor, "super_", {
     configurable: true,
@@ -94,12 +95,13 @@ export function inherits(ctor: Function, superCtor: Function): void {
 }
 
 export function promisify(fn: (...args: unknown[]) => void): (...args: unknown[]) => Promise<unknown> {
-  return (...args) => new Promise((resolve, reject) => {
-    fn(...args, (error: unknown, value: unknown) => {
-      if (error) reject(error);
-      else resolve(value);
+  return (...args) =>
+    new Promise((resolve, reject) => {
+      fn(...args, (error: unknown, value: unknown) => {
+        if (error) reject(error);
+        else resolve(value);
+      });
     });
-  });
 }
 
 export function callbackify(fn: (...args: unknown[]) => Promise<unknown>): (...args: unknown[]) => void {
@@ -126,14 +128,15 @@ export const types = Object.freeze({
   isRegExp: (value: RuntimeValue): value is RegExp => value instanceof RegExp,
   isArrayBuffer: (value: RuntimeValue): value is ArrayBuffer => value instanceof ArrayBuffer,
   isAnyArrayBuffer: (value: RuntimeValue): value is ArrayBuffer | SharedArrayBuffer =>
-    value instanceof ArrayBuffer ||
-    (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer),
-  isTypedArray: (value: RuntimeValue): value is ArrayBufferView => ArrayBuffer.isView(value) && !(value instanceof DataView),
+    value instanceof ArrayBuffer || (typeof SharedArrayBuffer !== "undefined" && value instanceof SharedArrayBuffer),
+  isTypedArray: (value: RuntimeValue): value is ArrayBufferView =>
+    ArrayBuffer.isView(value) && !(value instanceof DataView),
   isBoxedPrimitive: (value: RuntimeValue): boolean =>
     /^\[object (?:Boolean|Number|String|Symbol|BigInt)\]$/.test(Object.prototype.toString.call(value)),
   isNativeError: (value: RuntimeValue): value is Error => value instanceof Error,
   isProxy: (_value: RuntimeValue): boolean => false,
-  isPromise: (value: RuntimeValue): value is Promise<unknown> => Boolean(value && typeof (value as Promise<unknown>).then === "function")
+  isPromise: (value: RuntimeValue): value is Promise<unknown> =>
+    Boolean(value && typeof (value as Promise<unknown>).then === "function")
 });
 
 export const utilBuiltin = Object.freeze({

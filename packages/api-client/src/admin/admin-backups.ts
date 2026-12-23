@@ -90,11 +90,15 @@ export async function listAdminBackupOperations(
   const parameters = new URLSearchParams();
   if (cursor !== undefined) parameters.set("cursor", readUuidCursor(cursor));
   if (limit !== undefined) {
-    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new TypeError("invalid backup operation page limit");
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)
+      throw new TypeError("invalid backup operation page limit");
     parameters.set("limit", String(limit));
   }
   return validatedResult(
-    await client.get<unknown>(`/admin/backups/operations${parameters.size === 0 ? "" : `?${parameters.toString()}`}`, requestOptions),
+    await client.get<unknown>(
+      `/admin/backups/operations${parameters.size === 0 ? "" : `?${parameters.toString()}`}`,
+      requestOptions
+    ),
     parseOperationCollection
   );
 }
@@ -143,9 +147,21 @@ function parseOperationCollection(value: unknown): AdminBackupOperationCollectio
 
 function parsePolicy(value: unknown): AdminBackupPolicy {
   const record = readExact(value, [
-    "criticalAfterFailures", "dailyRetention", "drillFrequency", "drillTime", "drillTimezone",
-    "enabled", "failedRetentionDays", "intervalHours", "monthlyRetention", "multipartCleanupHours", "scheduleTime", "scheduleTimezone",
-    "version", "warningAfterHours", "weeklyRetention"
+    "criticalAfterFailures",
+    "dailyRetention",
+    "drillFrequency",
+    "drillTime",
+    "drillTimezone",
+    "enabled",
+    "failedRetentionDays",
+    "intervalHours",
+    "monthlyRetention",
+    "multipartCleanupHours",
+    "scheduleTime",
+    "scheduleTimezone",
+    "version",
+    "warningAfterHours",
+    "weeklyRetention"
   ]);
   return {
     enabled: readBoolean(record, "enabled"),
@@ -167,7 +183,15 @@ function parsePolicy(value: unknown): AdminBackupPolicy {
 }
 
 function parseRestorePoint(value: unknown) {
-  const record = readExact(value, ["completedAt", "id", "objectCount", "payloadBytes", "releaseVersion", "retainedAs", "schemaVersion"]);
+  const record = readExact(value, [
+    "completedAt",
+    "id",
+    "objectCount",
+    "payloadBytes",
+    "releaseVersion",
+    "retainedAs",
+    "schemaVersion"
+  ]);
   return {
     id: readUuidV7(record, "id"),
     releaseVersion: readBoundedString(record, "releaseVersion", 128),
@@ -176,14 +200,25 @@ function parseRestorePoint(value: unknown) {
     payloadBytes: readDecimal(record, "payloadBytes"),
     completedAt: readUtcTimestamp(record, "completedAt"),
     retainedAs: readBoundedArray(record, "retainedAs", 4).map((item) => {
-      if (typeof item !== "string" || !["daily", "weekly", "monthly", "pinned"].includes(item)) throw new TypeError("invalid retention class");
+      if (typeof item !== "string" || !["daily", "weekly", "monthly", "pinned"].includes(item))
+        throw new TypeError("invalid retention class");
       return item;
     })
   };
 }
 
 function parseOperation(value: unknown) {
-  const record = readExact(value, ["backupId", "completedAt", "failureCode", "id", "kind", "requestedAt", "source", "startedAt", "state"]);
+  const record = readExact(value, [
+    "backupId",
+    "completedAt",
+    "failureCode",
+    "id",
+    "kind",
+    "requestedAt",
+    "source",
+    "startedAt",
+    "state"
+  ]);
   return {
     id: readUuidV7(record, "id"),
     kind: readEnum(record, "kind", OPERATION_KINDS),
@@ -210,13 +245,15 @@ function readExact(value: unknown, keys: readonly string[]) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new TypeError("invalid record");
   const record = value as Record<string, unknown>;
   const actual = Object.keys(record).toSorted();
-  if (actual.length !== keys.length || actual.some((key, index) => key !== [...keys].toSorted()[index])) throw new TypeError("invalid fields");
+  if (actual.length !== keys.length || actual.some((key, index) => key !== [...keys].toSorted()[index]))
+    throw new TypeError("invalid fields");
   return record;
 }
 
 function readNonNegative(record: Record<string, unknown>, key: string, maximum = Number.MAX_SAFE_INTEGER) {
   const value = record[key];
-  if (!Number.isSafeInteger(value) || (value as number) < 0 || (value as number) > maximum) throw new TypeError("invalid integer");
+  if (!Number.isSafeInteger(value) || (value as number) < 0 || (value as number) > maximum)
+    throw new TypeError("invalid integer");
   return value as number;
 }
 

@@ -45,7 +45,8 @@ const project = {
 
 const SAVED: Readonly<Record<string, string>> = {
   "package.json": `${JSON.stringify({ name: "vite-smallest", private: true, type: "module", devDependencies: { vite: "8.3.0", "@rolldown/binding-wasm32-wasi": "1.2.19" } }, null, 2)}\n`,
-  "index.html": '<!doctype html>\n<html><head><title>kernel</title></head><body><div id="app"></div><script type="module" src="/src/main.js"></script></body></html>\n',
+  "index.html":
+    '<!doctype html>\n<html><head><title>kernel</title></head><body><div id="app"></div><script type="module" src="/src/main.js"></script></body></html>\n',
   "src/main.js": "document.querySelector('#app').textContent = 'built by vite in the kernel';\n",
   "notes.txt": "first draft\n"
 };
@@ -60,7 +61,9 @@ function bulkFiles(): Record<string, string> {
   const files: Record<string, string> = {};
   for (let index = 0; index < count; index += 1) {
     const line = `export const value${index} = ${JSON.stringify("x".repeat(60))};\n`;
-    files[`packages/pkg-${index % 40}/src/file-${String(index).padStart(4, "0")}.ts`] = line.repeat(Math.max(1, Math.floor(total / count / line.length)));
+    files[`packages/pkg-${index % 40}/src/file-${String(index).padStart(4, "0")}.ts`] = line.repeat(
+      Math.max(1, Math.floor(total / count / line.length))
+    );
   }
   return files;
 }
@@ -69,20 +72,38 @@ const BULK = bulkFiles();
 const named = document.getElementById("root")?.dataset["runtimeOrigin"];
 const runtimeOrigin = named === undefined || query.get("runtime") === "none" ? {} : { runtimeOrigin: named };
 
-const previewConfiguration = query.get("preview") === "on"
-  ? { status: "enabled" as const, applicationOrigin: location.origin, baseDomain: "preview.localhost", protocol: "http:" as const, publicPort: location.port }
-  : { status: "disabled" as const, code: "PREVIEW_WILDCARD_NOT_READY" as const, message: "fixture" };
+const previewConfiguration =
+  query.get("preview") === "on"
+    ? {
+        status: "enabled" as const,
+        applicationOrigin: location.origin,
+        baseDomain: "preview.localhost",
+        protocol: "http:" as const,
+        publicPort: location.port
+      }
+    : { status: "disabled" as const, code: "PREVIEW_WILDCARD_NOT_READY" as const, message: "fixture" };
 
 function Fixture() {
-  return <ProjectIdeShell
+  return (
+    <ProjectIdeShell
       previewConfiguration={previewConfiguration}
       project={project}
       projectEtag='"kernel-v1"'
       resumeProjectContentLoader={loadResumeFeature}
       runtimeFeatureLoader={loadRuntimeFeature}
-      {...(query.get("kernel") === "off" ? {} : { virtualKernel: { ...runtimeOrigin, onKernel: (kernel: StudioKernel) => { window.__kernelJourney.kernel = kernel; } } })}
+      {...(query.get("kernel") === "off"
+        ? {}
+        : {
+            virtualKernel: {
+              ...runtimeOrigin,
+              onKernel: (kernel: StudioKernel) => {
+                window.__kernelJourney.kernel = kernel;
+              }
+            }
+          })}
       workspaceScope={project.ownerId}
-    />;
+    />
+  );
 }
 
 async function loadRuntimeFeature() {
@@ -101,7 +122,9 @@ async function loadResumeFeature() {
       if (template !== null) throw Object.assign(new Error("no saved content"), { code: "RESUME_NOT_SAVED" });
       const encoder = new TextEncoder();
       // A saved bundle lists its paths in UTF-8 order.
-      const files = Object.entries({ ...SAVED, ...BULK }).sort(([left], [right]) => (left < right ? -1 : 1)).map(([path, text]) => ({ path, kind: "text" as const, executable: false, bytes: encoder.encode(text) }));
+      const files = Object.entries({ ...SAVED, ...BULK })
+        .sort(([left], [right]) => (left < right ? -1 : 1))
+        .map(([path, text]) => ({ path, kind: "text" as const, executable: false, bytes: encoder.encode(text) }));
       const bytes = files.reduce((total, file) => total + file.bytes.byteLength, 0);
       return {
         descriptor: {

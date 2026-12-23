@@ -20,10 +20,7 @@ import {
   validateRuntimeHeaders
 } from "../../../browser-host/src/index.ts";
 import { createPreviewReliabilitySession } from "../../../workspace-runtime/src/reliability.ts";
-import {
-  createPreviewRelay,
-  createPreviewSessionRegistry
-} from "../../../preview/src/index.ts";
+import { createPreviewRelay, createPreviewSessionRegistry } from "../../../preview/src/index.ts";
 
 const policy = createAbuseLimitPolicy({
   maxWorkerSpawn: 2,
@@ -115,10 +112,7 @@ const drifted = validateRuntimeHeaders({
 assert.equal(drifted.status, "fail");
 assert.ok(drifted.issues.some((issue) => issue.header === "cross-origin-embedder-policy"));
 
-assert.equal(
-  redactRuntimeLog("Cookie: sid=super-secret; theme=dark"),
-  "Cookie: [REDACTED]"
-);
+assert.equal(redactRuntimeLog("Cookie: sid=super-secret; theme=dark"), "Cookie: [REDACTED]");
 assert.equal(redactRuntimeLog("cookie=session=abc123"), "cookie=[REDACTED]");
 assert.match(redactRuntimeLog("_auth=registry-basic-auth"), /_auth=\[REDACTED\]/);
 
@@ -173,7 +167,10 @@ await assert.rejects(
   }),
   (error) => error.code === "ESTALESESSION"
 );
-assert.equal(sessions.get(session.sessionId, { origin: "https://preview.local", projectId: "project-a" })?.sessionId, session.sessionId);
+assert.equal(
+  sessions.get(session.sessionId, { origin: "https://preview.local", projectId: "project-a" })?.sessionId,
+  session.sessionId
+);
 
 // Product call sites: zip import and worker spawn must deny without crashing the service.
 const oversizedArchive = new Uint8Array(policy.maxArchiveBytes + 1);

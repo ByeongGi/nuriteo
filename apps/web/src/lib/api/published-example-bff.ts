@@ -9,10 +9,7 @@ import {
 } from "@nuriteo/api-client";
 import type { PublicPublishedExample } from "@nuriteo/api-client";
 
-import {
-  publicIdPathSegment,
-  publicVersionPathSegment
-} from "#src/lib/published-example-path.ts";
+import { publicIdPathSegment, publicVersionPathSegment } from "#src/lib/published-example-path.ts";
 import { boundedContentStream } from "#src/lib/api/content-bff.ts";
 import { createPublicServerApiClient } from "#src/lib/api/public-server-client.ts";
 import { fetchPublicBinary } from "#src/lib/api/public-server-policy.ts";
@@ -42,10 +39,7 @@ export async function publicExampleListResponse(request: Request): Promise<Respo
   }
 }
 
-export async function publicExampleResponse(
-  request: Request,
-  publicId: string
-): Promise<Response> {
+export async function publicExampleResponse(request: Request, publicId: string): Promise<Response> {
   if (request.method !== "GET" || publicIdPathSegment(publicId) === undefined) {
     return publicProblem(400, "PUBLIC_EXAMPLE_REQUEST_REJECTED");
   }
@@ -63,11 +57,7 @@ export async function publicExampleVersionResponse(
   rawVersionNumber: string
 ): Promise<Response> {
   const versionNumber = publicVersionPathSegment(rawVersionNumber);
-  if (
-    request.method !== "GET" ||
-    publicIdPathSegment(publicId) === undefined ||
-    versionNumber === undefined
-  ) {
+  if (request.method !== "GET" || publicIdPathSegment(publicId) === undefined || versionNumber === undefined) {
     return publicProblem(400, "PUBLIC_EXAMPLE_REQUEST_REJECTED");
   }
   try {
@@ -86,9 +76,7 @@ export async function publicExampleContentResponse(
   publicId: string,
   rawVersionNumber?: string
 ): Promise<Response> {
-  const versionNumber = rawVersionNumber === undefined
-    ? undefined
-    : publicVersionPathSegment(rawVersionNumber);
+  const versionNumber = rawVersionNumber === undefined ? undefined : publicVersionPathSegment(rawVersionNumber);
   if (
     request.method !== "GET" ||
     request.headers.has("range") ||
@@ -97,22 +85,22 @@ export async function publicExampleContentResponse(
   ) {
     return publicProblem(request.headers.has("range") ? 416 : 400, "PUBLIC_CONTENT_REQUEST_REJECTED");
   }
-  const path = versionNumber === undefined
-    ? publicPublishedExampleContentPath({ publicId })
-    : publicPublishedExampleContentPath({ publicId, versionNumber });
+  const path =
+    versionNumber === undefined
+      ? publicPublishedExampleContentPath({ publicId })
+      : publicPublishedExampleContentPath({ publicId, versionNumber });
   try {
-    const upstream = await fetchPublicBinary(
-      { internalApiUrl: process.env.NURITEO_INTERNAL_API_URL },
-      path
-    );
+    const upstream = await fetchPublicBinary({ internalApiUrl: process.env.NURITEO_INTERNAL_API_URL }, path);
     if (!upstream.ok) {
       return publicProblem(
-        upstream.status === 404 ? 404 : (function () {
-    if (upstream.status === 416) {
-        return (416);
-    }
-    return (502);
-})(),
+        upstream.status === 404
+          ? 404
+          : (function () {
+              if (upstream.status === 416) {
+                return 416;
+              }
+              return 502;
+            })(),
         upstream.status === 404 ? "PUBLIC_CONTENT_NOT_FOUND" : "PUBLIC_CONTENT_UPSTREAM_FAILED"
       );
     }
@@ -141,7 +129,7 @@ export async function publicExampleContentResponse(
       {
         headers: {
           "cache-control": "no-store",
-          "content-disposition": "attachment; filename=\"nuriteo-published-example.tar\"",
+          "content-disposition": 'attachment; filename="nuriteo-published-example.tar"',
           "content-length": String(contentLength),
           "content-type": contentType,
           "cross-origin-resource-policy": "same-origin",
@@ -162,7 +150,10 @@ function validListQuery(parameters: URLSearchParams): boolean {
   return limit === null || /^(?:[1-9]|[1-9]\d|100)$/u.test(limit);
 }
 
-function publicJson(data: PublicPublishedExample | { readonly items: readonly PublicPublishedExample[] }, requestId?: string): Response {
+function publicJson(
+  data: PublicPublishedExample | { readonly items: readonly PublicPublishedExample[] },
+  requestId?: string
+): Response {
   const headers = new Headers({
     "cache-control": "public, max-age=0, must-revalidate",
     "content-type": "application/json; charset=utf-8"
@@ -175,12 +166,15 @@ function publicJson(data: PublicPublishedExample | { readonly items: readonly Pu
 
 function publicApiFailure(error: unknown): Response {
   if (error instanceof ApiError) {
-    const status = error.status === 404 ? 404 : (function () {
-    if (error.status === 429) {
-        return (429);
-    }
-    return (502);
-})();
+    const status =
+      error.status === 404
+        ? 404
+        : (function () {
+            if (error.status === 429) {
+              return 429;
+            }
+            return 502;
+          })();
     return publicProblem(status, status === 404 ? "PUBLIC_EXAMPLE_NOT_FOUND" : "PUBLIC_EXAMPLE_UPSTREAM_FAILED");
   }
   return publicProblem(502, "PUBLIC_EXAMPLE_UPSTREAM_FAILED");

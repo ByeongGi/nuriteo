@@ -41,19 +41,63 @@ assert.equal(actualIntegrity, version.dist.integrity);
 
 const output = required("NURITEO_GATE_ASSERTION_DIRECTORY");
 fs.mkdirSync(output, { recursive: true, mode: 0o700 });
-fs.writeFileSync(path.join(output, "git-integration.assertions.json"), `${JSON.stringify([
-  { kind: "api", name: "live Core Git connection performed smart-HTTPS import, pull, commit and push, then rejected a non-fast-forward", status: "PASS" },
-  { kind: "api", name: "temporary Git provider completed create, update and delete while administrative responses stayed no-store and credential-redacted", status: "PASS" },
-  { kind: "database", name: "Git remote and the import/pull canonical Working Head materializations retained the original database lineage", status: "PASS" },
-  { kind: "object", name: "the verified Git Working Head Bundle exists in the original S3 object lineage", status: "PASS" },
-])}\n`, { mode: 0o600 });
-fs.writeFileSync(path.join(output, "registry-integration.assertions.json"), `${JSON.stringify([
-  { kind: "api", name: "live Core Registry lifecycle activated custom-CA token connections and mapped the exact npm scope", status: "PASS" },
-  { kind: "api", name: "temporary Registry completed create, rename, token rotation and delete without returning the token and with no-store responses", status: "PASS" },
-  { kind: "process", name: "actual package metadata and tarball integrity were fetched from the selected Registry", status: "PASS" },
-  { kind: "api", name: "disabled exact scope failed closed without contacting the active default Registry", status: "PASS" },
-  { kind: "database", name: "Registry operations preserved every pre-existing clean-install sentinel", status: "PASS" },
-])}\n`, { mode: 0o600 });
+fs.writeFileSync(
+  path.join(output, "git-integration.assertions.json"),
+  `${JSON.stringify([
+    {
+      kind: "api",
+      name: "live Core Git connection performed smart-HTTPS import, pull, commit and push, then rejected a non-fast-forward",
+      status: "PASS"
+    },
+    {
+      kind: "api",
+      name: "temporary Git provider completed create, update and delete while administrative responses stayed no-store and credential-redacted",
+      status: "PASS"
+    },
+    {
+      kind: "database",
+      name: "Git remote and the import/pull canonical Working Head materializations retained the original database lineage",
+      status: "PASS"
+    },
+    {
+      kind: "object",
+      name: "the verified Git Working Head Bundle exists in the original S3 object lineage",
+      status: "PASS"
+    }
+  ])}\n`,
+  { mode: 0o600 }
+);
+fs.writeFileSync(
+  path.join(output, "registry-integration.assertions.json"),
+  `${JSON.stringify([
+    {
+      kind: "api",
+      name: "live Core Registry lifecycle activated custom-CA token connections and mapped the exact npm scope",
+      status: "PASS"
+    },
+    {
+      kind: "api",
+      name: "temporary Registry completed create, rename, token rotation and delete without returning the token and with no-store responses",
+      status: "PASS"
+    },
+    {
+      kind: "process",
+      name: "actual package metadata and tarball integrity were fetched from the selected Registry",
+      status: "PASS"
+    },
+    {
+      kind: "api",
+      name: "disabled exact scope failed closed without contacting the active default Registry",
+      status: "PASS"
+    },
+    {
+      kind: "database",
+      name: "Registry operations preserved every pre-existing clean-install sentinel",
+      status: "PASS"
+    }
+  ])}\n`,
+  { mode: 0o600 }
+);
 
 function required(name) {
   const value = process.env[name]?.trim();

@@ -2,7 +2,11 @@ import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
 
 import { ProjectFileTree } from "../../src/projects/_components/project-file-tree.tsx";
-import { planProjectUpload, ProjectImportError, readUploadCandidates } from "../../src/projects/_utils/project-file-import.ts";
+import {
+  planProjectUpload,
+  ProjectImportError,
+  readUploadCandidates
+} from "../../src/projects/_utils/project-file-import.ts";
 import type { ProjectUploadCandidate } from "../../src/projects/_utils/project-file-import.ts";
 
 interface DropRecord {
@@ -13,7 +17,9 @@ interface DropRecord {
 }
 
 declare global {
-  interface Window { __fileTreeDrop: { drops: DropRecord[]; moves: string[]; uploadTargets: string[] } }
+  interface Window {
+    __fileTreeDrop: { drops: DropRecord[]; moves: string[]; uploadTargets: string[] };
+  }
 }
 
 window.__fileTreeDrop = { drops: [], moves: [], uploadTargets: [] };
@@ -29,9 +35,16 @@ async function recordDrop(target: string, candidates: Promise<readonly ProjectUp
   try {
     const read = await readUploadCandidates(await candidates, target);
     const plan = planProjectUpload(files, read.files);
-    window.__fileTreeDrop.drops.push({ target, files: read.files.map((file) => ({ path: file.path, kind: file.kind, size: file.bytes.byteLength })), conflicts: plan.conflicts });
+    window.__fileTreeDrop.drops.push({
+      target,
+      files: read.files.map((file) => ({ path: file.path, kind: file.kind, size: file.bytes.byteLength })),
+      conflicts: plan.conflicts
+    });
   } catch (error) {
-    window.__fileTreeDrop.drops.push({ target, error: error instanceof ProjectImportError ? error.message : String(error) });
+    window.__fileTreeDrop.drops.push({
+      target,
+      error: error instanceof ProjectImportError ? error.message : String(error)
+    });
   }
 }
 
@@ -39,7 +52,9 @@ function Fixture() {
   const [canWrite, setCanWrite] = useState(true);
   return (
     <main>
-      <button type="button" onClick={() => setCanWrite(false)}>읽기 전용으로</button>
+      <button type="button" onClick={() => setCanWrite(false)}>
+        읽기 전용으로
+      </button>
       <ProjectFileTree
         canWrite={canWrite}
         directories={[]}

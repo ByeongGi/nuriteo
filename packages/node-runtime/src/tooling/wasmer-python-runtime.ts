@@ -20,7 +20,11 @@ export interface WasmerPythonRuntimeOptions {
 }
 
 interface WasmerSandbox {
-  command(name: string, args: string[], options?: { cwd?: string; env?: Readonly<Record<string, string>> }): {
+  command(
+    name: string,
+    args: string[],
+    options?: { cwd?: string; env?: Readonly<Record<string, string>> }
+  ): {
     run(options: { stdin: string; timeoutMs: number; outputBytes: number; check: false }): Promise<{
       exitCode: number;
       reason: string;
@@ -113,7 +117,8 @@ export class IntegrityPinnedWasmerPythonRuntime implements PythonWasiRuntime {
         outputBytes: request.limits.stdioBytes,
         check: false
       });
-      if (output.reason === "timeout") throw runtimeError("EPYTHONTIMEOUT", `Python execution exceeded ${request.limits.timeoutMs} ms`);
+      if (output.reason === "timeout")
+        throw runtimeError("EPYTHONTIMEOUT", `Python execution exceeded ${request.limits.timeoutMs} ms`);
       if (output.stdout.truncated || output.stderr.truncated) {
         throw runtimeError("EPYTHONSTDIOLIMIT", `Python output exceeds ${request.limits.stdioBytes} bytes`);
       }
@@ -173,7 +178,8 @@ function normalizeSnapshotPath(path: string): string {
 async function verifiedBytes(bytes: Uint8Array, expected: string, label: string): Promise<Uint8Array<ArrayBuffer>> {
   const copy = copyBytes(bytes);
   const actual = await sha256Hex(copy);
-  if (actual !== expected) throw runtimeError("EPYTHONINTEGRITY", `${label} integrity mismatch: expected ${expected}, received ${actual}`);
+  if (actual !== expected)
+    throw runtimeError("EPYTHONINTEGRITY", `${label} integrity mismatch: expected ${expected}, received ${actual}`);
   return copy;
 }
 

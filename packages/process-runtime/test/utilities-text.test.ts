@@ -78,7 +78,9 @@ try {
   {
     const watched = await spawn(machine, ["tail", "-f", "-s", "0.05", log], { path: "/usr/bin/tail" });
     await watched.stdout.next();
-    const tail = await spawn(machine, ["tail", "-f", "-s", "0.05", `--pid=${watched.pid}`, "-n", "1", log], { path: "/usr/bin/tail" });
+    const tail = await spawn(machine, ["tail", "-f", "-s", "0.05", `--pid=${watched.pid}`, "-n", "1", log], {
+      path: "/usr/bin/tail"
+    });
     assert.equal(await tail.stdout.next(), "replaced");
     await machine.shell.kill(watched.pid, SIG.SIGTERM);
     await wait(machine, watched.pid);

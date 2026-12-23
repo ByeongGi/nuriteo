@@ -6,10 +6,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export async function POST(
-  request: Request,
-  { params }: { params: Promise<{ deliveryId: string }> }
-) {
+export async function POST(request: Request, { params }: { params: Promise<{ deliveryId: string }> }) {
   const deliveryId = uuidPathSegment((await params).deliveryId);
   if (deliveryId === undefined) return invalidCollaborationRoute(request);
   return forwardCollaborationMutation(request, {

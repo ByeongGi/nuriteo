@@ -50,7 +50,11 @@ function seconds(): bigint {
   return BigInt(Math.floor(Date.now() / 1000));
 }
 
-function guarded<T extends number | bigint>(fail: (code: number) => T, onError: (error: unknown) => void, call: () => T): T {
+function guarded<T extends number | bigint>(
+  fail: (code: number) => T,
+  onError: (error: unknown) => void,
+  call: () => T
+): T {
   try {
     return call();
   } catch (error) {
@@ -60,7 +64,11 @@ function guarded<T extends number | bigint>(fail: (code: number) => T, onError: 
 }
 
 /** The `storage_device` import module a wasm store calls `device` through; `onError` sees each failure before it becomes an error code. */
-export function deviceImports(device: StorageDevice, memory: () => WebAssembly.Memory, onError: (error: unknown) => void): WebAssembly.ModuleImports {
+export function deviceImports(
+  device: StorageDevice,
+  memory: () => WebAssembly.Memory,
+  onError: (error: unknown) => void
+): WebAssembly.ModuleImports {
   const bytes = (ptr: number, len: number) => new Uint8Array(memory().buffer, ptr, len);
   const name = (ptr: number, len: number) => decoder.decode(bytes(ptr, len));
   const code = (call: () => number) => guarded((c) => c, onError, call);
@@ -111,7 +119,9 @@ export class StorageStore {
       )
     };
     const instance =
-      source instanceof WebAssembly.Module ? await WebAssembly.instantiate(source, imports) : (await WebAssembly.instantiate(source, imports)).instance;
+      source instanceof WebAssembly.Module
+        ? await WebAssembly.instantiate(source, imports)
+        : (await WebAssembly.instantiate(source, imports)).instance;
     const exports = instance.exports as unknown as Exports;
     memory = exports.memory;
     store = new StorageStore(exports);

@@ -43,11 +43,38 @@ export class IncompleteCommandError extends ShellSyntaxError {}
 
 type Token =
   | { readonly kind: "word"; readonly word: WordPart[]; readonly start: number; readonly end: number }
-  | { readonly kind: "op"; readonly op: string; readonly start: number; readonly end: number; readonly fd?: number; readonly heredoc?: MutableHeredoc };
+  | {
+      readonly kind: "op";
+      readonly op: string;
+      readonly start: number;
+      readonly end: number;
+      readonly fd?: number;
+      readonly heredoc?: MutableHeredoc;
+    };
 
 type MutableHeredoc = { body: Word; readonly delimiter: string; readonly strip: boolean; readonly expand: boolean };
 
-const OPERATORS = ["&&", "||", ";;", "&>>", "&>", "<<<", "<<-", "<<", ">>", ">&", "<&", ">|", "|", ";", "&", "<", ">", "(", ")"];
+const OPERATORS = [
+  "&&",
+  "||",
+  ";;",
+  "&>>",
+  "&>",
+  "<<<",
+  "<<-",
+  "<<",
+  ">>",
+  ">&",
+  "<&",
+  ">|",
+  "|",
+  ";",
+  "&",
+  "<",
+  ">",
+  "(",
+  ")"
+];
 const REDIRECTIONS = new Set(["&>>", "&>", "<<<", "<<-", "<<", ">>", ">&", "<&", ">|", "<", ">"]);
 const WORD_END = /[\s|&;<>()]/;
 
@@ -100,7 +127,13 @@ class Lexer {
         this.#pos += op.length;
         let fd: number | undefined;
         const last = tokens.at(-1);
-        if (REDIRECTIONS.has(op) && !op.startsWith("&") && last?.kind === "word" && last.end === start && last.word.length === 1) {
+        if (
+          REDIRECTIONS.has(op) &&
+          !op.startsWith("&") &&
+          last?.kind === "word" &&
+          last.end === start &&
+          last.word.length === 1
+        ) {
           const [part] = last.word;
           if (part?.kind === "text" && !part.quoted && /^[0-9]$/.test(part.text)) {
             fd = Number(part.text);
@@ -112,7 +145,13 @@ class Lexer {
           tokens.push({ kind: "op", op, start, end: this.#pos, ...(fd === undefined ? {} : { fd }), heredoc });
           continue;
         }
-        tokens.push({ kind: "op", op: op === ">|" ? ">" : op, start, end: this.#pos, ...(fd === undefined ? {} : { fd }) });
+        tokens.push({
+          kind: "op",
+          op: op === ">|" ? ">" : op,
+          start,
+          end: this.#pos,
+          ...(fd === undefined ? {} : { fd })
+        });
         continue;
       }
       const start = this.#pos;
@@ -148,7 +187,7 @@ class Lexer {
         this.#pos = end + 1;
         continue;
       }
-      if (char === "\"") {
+      if (char === '"') {
         flush();
         this.#pos += 1;
         parts.push(...this.#quoted("dquote"));
@@ -206,14 +245,14 @@ class Lexer {
       if (text !== "") parts.push({ kind: "text", text, quoted: true });
       text = "";
     };
-    const escapes = mode === "dquote" ? "$`\"\\\n" : "$`\\\n";
+    const escapes = mode === "dquote" ? '$`"\\\n' : "$`\\\n";
     for (;;) {
       if (this.#pos >= src.length) {
         if (mode === "dquote") incomplete("unterminated quote");
         break;
       }
       const char = src[this.#pos] as string;
-      if (mode === "dquote" && char === "\"") {
+      if (mode === "dquote" && char === '"') {
         this.#pos += 1;
         break;
       }
@@ -297,9 +336,9 @@ class Lexer {
         this.#pos = end + 1;
         continue;
       }
-      if (char === "\"") {
+      if (char === '"') {
         this.#pos += 1;
-        while (this.#pos < src.length && src[this.#pos] !== "\"") this.#pos += src[this.#pos] === "\\" ? 2 : 1;
+        while (this.#pos < src.length && src[this.#pos] !== '"') this.#pos += src[this.#pos] === "\\" ? 2 : 1;
         if (this.#pos >= src.length) incomplete("unterminated quote");
         this.#pos += 1;
         continue;
@@ -346,7 +385,7 @@ class Lexer {
     let quoted = false;
     while (this.#pos < src.length && !WORD_END.test(src[this.#pos] as string)) {
       const char = src[this.#pos] as string;
-      if (char === "'" || char === "\"") {
+      if (char === "'" || char === '"') {
         const end = src.indexOf(char, this.#pos + 1);
         if (end === -1) incomplete("unterminated quote");
         delimiter += src.slice(this.#pos + 1, end);
@@ -476,7 +515,8 @@ function redirection(op: string, fd: number | undefined, target: WordPart[]): Re
     const [part] = target;
     const to = target.length === 1 && part?.kind === "text" && !part.quoted ? part.text : undefined;
     const from = fd ?? 1;
-    if ((to === "1" || to === "2") && (from === 1 || from === 2)) return { kind: "dup", fd: from, to: to === "1" ? 1 : 2 };
+    if ((to === "1" || to === "2") && (from === 1 || from === 2))
+      return { kind: "dup", fd: from, to: to === "1" ? 1 : 2 };
     if (to === undefined || /^[0-9]+$/.test(to)) unsupported(`descriptor duplication ${from}>&${to ?? "…"}`);
     if (fd !== undefined) unsupported(`descriptor duplication ${from}>&${to}`);
     return { kind: "both", op: ">", target };

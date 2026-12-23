@@ -15,16 +15,23 @@ export interface AuditEventPage {
 }
 
 export function parseAuditEventCollection(value: unknown): AuditEventPage {
-  if (!isRecord(value) || !Array.isArray(value.items) || value.items.length > 100) throw new TypeError("invalid audit event collection");
+  if (!isRecord(value) || !Array.isArray(value.items) || value.items.length > 100)
+    throw new TypeError("invalid audit event collection");
   const nextCursor = value.nextCursor;
-  if (nextCursor !== null && (typeof nextCursor !== "string" || nextCursor.length === 0 || nextCursor.length > 2048)) throw new TypeError("invalid audit event cursor");
+  if (nextCursor !== null && (typeof nextCursor !== "string" || nextCursor.length === 0 || nextCursor.length > 2048))
+    throw new TypeError("invalid audit event cursor");
   return {
     items: value.items.map((item) => {
       if (!isRecord(item)) throw new TypeError("invalid audit event");
       return {
-        id: text(item.id), occurredAt: text(item.occurredAt), actorDisplayName: nullableText(item.actorDisplayName),
-        actorId: text(item.actorId), actionCode: text(item.actionCode), targetType: text(item.targetType),
-        targetId: text(item.targetId), result: text(item.result)
+        id: text(item.id),
+        occurredAt: text(item.occurredAt),
+        actorDisplayName: nullableText(item.actorDisplayName),
+        actorId: text(item.actorId),
+        actionCode: text(item.actionCode),
+        targetType: text(item.targetType),
+        targetId: text(item.targetId),
+        result: text(item.result)
       };
     }),
     nextCursor
@@ -36,7 +43,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function text(value: unknown): string {
-  if (typeof value !== "string" || value.length === 0 || value.length > 2048) throw new TypeError("invalid audit event field");
+  if (typeof value !== "string" || value.length === 0 || value.length > 2048)
+    throw new TypeError("invalid audit event field");
   return value;
 }
 

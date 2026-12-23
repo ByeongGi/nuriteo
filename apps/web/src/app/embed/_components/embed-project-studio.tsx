@@ -19,7 +19,10 @@ interface Props {
 
 /** A project the signed-in viewer can read, in the embedded Studio. Saving works as in the Studio. */
 export function EmbedProjectStudio(props: Props) {
-  const { commitProject, etag, openCount, project, reopenProject } = useProjectStudioScreen(props.project, props.projectEtag);
+  const { commitProject, etag, openCount, project, reopenProject } = useProjectStudioScreen(
+    props.project,
+    props.projectEtag
+  );
   return (
     <EmbedStudioFrame
       key={`${props.workspaceScope}:${project.id}:${project.state}:${openCount}`}

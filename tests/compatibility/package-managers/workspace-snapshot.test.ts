@@ -18,7 +18,10 @@ workspace.symlink("/workspace/vendor", "/workspace/vendor-link");
 workspace.writeText("/workspace/src/index.js", "export const ok = true;\n");
 
 const snapshot = workspace.snapshot();
-assert.equal(snapshot.files.every((file) => file.encoding === "base64"), true);
+assert.equal(
+  snapshot.files.every((file) => file.encoding === "base64"),
+  true
+);
 assert.deepEqual(snapshot.links, [{ path: "/workspace/vendor-link", target: "/workspace/vendor" }]);
 assert.equal(snapshot.directories.includes("/workspace/empty"), true);
 

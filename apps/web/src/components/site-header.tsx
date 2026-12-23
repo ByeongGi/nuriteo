@@ -39,13 +39,23 @@ export function SiteHeader({ themeMode }: SiteHeaderProps) {
     <header className={styles.root()} data-slot="site-header">
       <div className={styles.inner()}>
         <Link className={styles.brand()} href="/" aria-label={t.common.brandHome}>
-          <span className={styles.mark()} aria-hidden="true">N</span>
+          <span className={styles.mark()} aria-hidden="true">
+            N
+          </span>
           <span className={styles.brandName()}>NURITEO</span>
         </Link>
         <div className={styles.actions()}>
           <nav aria-label={t.siteHeader.publicMenu} className={styles.navigation()}>
-            <Link aria-current={isExamples ? "page" : undefined} className={buttonVariants({ className: styles.link(), variant: "ghost" })} href="/examples">{t.siteHeader.examples}</Link>
-            <Link className={buttonVariants({ className: styles.link(), variant: "ghost" })} href="/workspaces">{t.siteHeader.myWorkspaces}</Link>
+            <Link
+              aria-current={isExamples ? "page" : undefined}
+              className={buttonVariants({ className: styles.link(), variant: "ghost" })}
+              href="/examples"
+            >
+              {t.siteHeader.examples}
+            </Link>
+            <Link className={buttonVariants({ className: styles.link(), variant: "ghost" })} href="/workspaces">
+              {t.siteHeader.myWorkspaces}
+            </Link>
           </nav>
           <LanguageSelector labelHidden />
           <ThemeSelector initialMode={themeMode} />

@@ -1,14 +1,12 @@
-import {
-  forwardCollaborationMutation,
-  invalidCollaborationRoute
-} from "#src/lib/api/collaboration-bff.ts";
+import { forwardCollaborationMutation, invalidCollaborationRoute } from "#src/lib/api/collaboration-bff.ts";
 import { publicIdPathSegment } from "#src/lib/published-example-path.ts";
 
 interface Context {
   readonly params: Promise<{ readonly publicId: string }>;
 }
 
-const PROJECT_LOCATION = /^\/api\/v1\/workspaces\/(?:users|organizations)\/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/projects\/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const PROJECT_LOCATION =
+  /^\/api\/v1\/workspaces\/(?:users|organizations)\/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/projects\/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 
 export async function POST(request: Request, context: Context): Promise<Response> {
   const { publicId } = await context.params;

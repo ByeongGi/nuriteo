@@ -12,7 +12,14 @@ export function updateValueLabel(value: string, t: UpdateMessages = ko): string 
   return lookup<string>(t.admin.updates.values, value) ?? value;
 }
 
-export function blockerCopy(blocker: AdminUpdateBlocker, t: UpdateMessages = ko): { readonly action: string; readonly title: string } {
-  return lookup<{ readonly action: string; readonly title: string }>(t.admin.updates.blockers, blocker.code)
-    ?? { title: blocker.summary, action: blocker.operatorAction };
+export function blockerCopy(
+  blocker: AdminUpdateBlocker,
+  t: UpdateMessages = ko
+): { readonly action: string; readonly title: string } {
+  return (
+    lookup<{ readonly action: string; readonly title: string }>(t.admin.updates.blockers, blocker.code) ?? {
+      title: blocker.summary,
+      action: blocker.operatorAction
+    }
+  );
 }

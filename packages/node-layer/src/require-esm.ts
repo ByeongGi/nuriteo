@@ -38,7 +38,9 @@ const IMPORT = "__vkd_";
 export class RequireAsyncModuleError extends Error {
   readonly code = "ERR_REQUIRE_ASYNC_MODULE";
   constructor(filename: string) {
-    super(`require() cannot be used on an ESM graph with top-level await. Use import() instead. To see where the top-level await comes from, use --experimental-print-required-tla.\n  From ${filename}`);
+    super(
+      `require() cannot be used on an ESM graph with top-level await. Use import() instead. To see where the top-level await comes from, use --experimental-print-required-tla.\n  From ${filename}`
+    );
     this.name = "Error";
   }
 }
@@ -67,10 +69,18 @@ const nameOf = (node: unknown): string => {
 
 function patternNames(pattern: unknown, into: Set<string>): void {
   if (typeof pattern !== "object" || pattern === null) return;
-  const node = pattern as { type: string; name?: string; elements?: unknown[]; properties?: { value?: unknown; argument?: unknown }[]; left?: unknown; argument?: unknown };
+  const node = pattern as {
+    type: string;
+    name?: string;
+    elements?: unknown[];
+    properties?: { value?: unknown; argument?: unknown }[];
+    left?: unknown;
+    argument?: unknown;
+  };
   if (node.type === "Identifier") into.add(String(node.name));
   else if (node.type === "ArrayPattern") for (const element of node.elements ?? []) patternNames(element, into);
-  else if (node.type === "ObjectPattern") for (const property of node.properties ?? []) patternNames(property.value ?? property.argument, into);
+  else if (node.type === "ObjectPattern")
+    for (const property of node.properties ?? []) patternNames(property.value ?? property.argument, into);
   else if (node.type === "AssignmentPattern") patternNames(node.left, into);
   else if (node.type === "RestElement") patternNames(node.argument, into);
 }
@@ -130,10 +140,19 @@ export class RequireEsm {
     const exported = new Map<string, string>();
     const stars: number[] = [];
     const edits: { at: number; end: number; text: string }[] = [];
-    const blank = (node: Node): void => void edits.push({ at: node.start, end: node.end, text: source.slice(node.start, node.end).replace(/[^\n]/g, " ") });
+    const blank = (node: Node): void =>
+      void edits.push({
+        at: node.start,
+        end: node.end,
+        text: source.slice(node.start, node.end).replace(/[^\n]/g, " ")
+      });
     const live = (local: string): string => {
       const binding = imported.get(local);
-      return binding === undefined ? local : binding[1] === "*" ? `${IMPORTS}[${binding[0]}]` : `${IMPORTS}[${binding[0]}][${JSON.stringify(binding[1])}]`;
+      return binding === undefined
+        ? local
+        : binding[1] === "*"
+          ? `${IMPORTS}[${binding[0]}]`
+          : `${IMPORTS}[${binding[0]}][${JSON.stringify(binding[1])}]`;
     };
 
     for (const statement of program.body) {
@@ -160,7 +179,8 @@ export class RequireEsm {
         if (declaration !== null) {
           edits.push({ at: statement.start, end: declaration.start, text: "" });
           const names = new Set<string>();
-          if (declaration.type === "VariableDeclaration") for (const declarator of declaration["declarations"] as Node[]) patternNames(declarator["id"], names);
+          if (declaration.type === "VariableDeclaration")
+            for (const declarator of declaration["declarations"] as Node[]) patternNames(declarator["id"], names);
           else names.add((declaration["id"] as Identifier).name);
           for (const name of names) exported.set(name, name);
           continue;
@@ -169,7 +189,10 @@ export class RequireEsm {
         const index = from === null ? -1 : sourceIndex(String(from.value));
         for (const specifier of statement["specifiers"] as Node[]) {
           const local = nameOf(specifier["local"]);
-          exported.set(nameOf(specifier["exported"]), index < 0 ? live(local) : `${IMPORTS}[${index}][${JSON.stringify(local)}]`);
+          exported.set(
+            nameOf(specifier["exported"]),
+            index < 0 ? live(local) : `${IMPORTS}[${index}][${JSON.stringify(local)}]`
+          );
         }
         blank(statement);
       } else if (statement.type === "ExportDefaultDeclaration") {
@@ -180,7 +203,8 @@ export class RequireEsm {
           exported.set("default", id.name);
         } else {
           edits.push({ at: statement.start, end: declaration.start, text: `var ${DEFAULT} = ` });
-          if (declaration.type === "FunctionDeclaration" || declaration.type === "ClassDeclaration") edits.push({ at: declaration.end, end: declaration.end, text: ";" });
+          if (declaration.type === "FunctionDeclaration" || declaration.type === "ClassDeclaration")
+            edits.push({ at: declaration.end, end: declaration.end, text: ";" });
           exported.set("default", DEFAULT);
         }
       }
@@ -188,15 +212,25 @@ export class RequireEsm {
 
     const shadowed = new Set<string>();
     this.#host.fullAncestor(program, (node, _state, ancestors) => {
-      const inner = ancestors.slice(0, -1).some((ancestor) => FUNCTION_TYPES.has(ancestor.type) || ancestor.type === "BlockStatement" || ancestor.type === "CatchClause" || ancestor.type === "ClassBody");
+      const inner = ancestors
+        .slice(0, -1)
+        .some(
+          (ancestor) =>
+            FUNCTION_TYPES.has(ancestor.type) ||
+            ancestor.type === "BlockStatement" ||
+            ancestor.type === "CatchClause" ||
+            ancestor.type === "ClassBody"
+        );
       if (node.type === "VariableDeclarator" && inner) patternNames(node["id"], shadowed);
       if (FUNCTION_TYPES.has(node.type)) {
         for (const param of (node["params"] as Node[] | undefined) ?? []) patternNames(param, shadowed);
         if (node.type !== "FunctionDeclaration" || inner) patternNames(node["id"], shadowed);
       }
-      if ((node.type === "ClassDeclaration" && inner) || node.type === "ClassExpression") patternNames(node["id"], shadowed);
+      if ((node.type === "ClassDeclaration" && inner) || node.type === "ClassExpression")
+        patternNames(node["id"], shadowed);
       if (node.type === "CatchClause") patternNames(node["param"], shadowed);
-      if (node.type === "MetaProperty" && (node["meta"] as Identifier).name === "import") edits.push({ at: node.start, end: node.end, text: META });
+      if (node.type === "MetaProperty" && (node["meta"] as Identifier).name === "import")
+        edits.push({ at: node.start, end: node.end, text: META });
     });
     this.#host.fullAncestor(program, (node, _state, ancestors) => {
       if (node.type !== "Identifier") return;
@@ -221,7 +255,10 @@ export class RequireEsm {
       at = edit.end;
     }
     body += source.slice(at);
-    const snapshots = [...imported.keys()].filter((name) => shadowed.has(name)).map((name) => `const ${name} = ${live(name)};`).join("");
+    const snapshots = [...imported.keys()]
+      .filter((name) => shadowed.has(name))
+      .map((name) => `const ${name} = ${live(name)};`)
+      .join("");
     const getters = [...exported].map(([name, read]) => `${JSON.stringify(name)}: () => ${read}`).join(", ");
     const wrapped = `(function (${IMPORTS}, ${META}, ${DEFINE}, ${IMPORT}) {"use strict";${DEFINE}({${getters}});${snapshots}${body}\n})`;
     const compiled = this.#compile(this.#host.finish(wrapped, filename), filename);
@@ -230,9 +267,12 @@ export class RequireEsm {
     const define = (getters: Record<string, () => unknown>): void => {
       for (const index of stars) {
         const star = namespaces[index] ?? {};
-        for (const key of Object.keys(star)) if (key !== "default" && !(key in getters)) Object.defineProperty(namespace, key, { get: () => Reflect.get(star, key), enumerable: true });
+        for (const key of Object.keys(star))
+          if (key !== "default" && !(key in getters))
+            Object.defineProperty(namespace, key, { get: () => Reflect.get(star, key), enumerable: true });
       }
-      for (const [key, get] of Object.entries(getters).sort(([a], [b]) => (a < b ? -1 : 1))) Object.defineProperty(namespace, key, { get, enumerable: true });
+      for (const [key, get] of Object.entries(getters).sort(([a], [b]) => (a < b ? -1 : 1)))
+        Object.defineProperty(namespace, key, { get, enumerable: true });
       Object.preventExtensions(namespace);
     };
     compiled(namespaces, this.#host.meta(filename), define, this.#host.dynamicImport(filename));

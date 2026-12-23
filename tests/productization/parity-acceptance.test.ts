@@ -17,7 +17,10 @@ assert.equal(acceptance.releaseDecision, "release-candidate-ready-for-scoped-bro
 assert.equal(publicMatrix.gate.status, "pass");
 assert.equal(publicMatrix.projectFixtures.status, "sg25-service-workflow-pass");
 assert.equal(actualResults.summary.milestoneB, "pass");
-assert.equal(actualResults.summary.passCount, acceptance.scope.included.find((item) => item.area === "Actual public Vite React ecosystem fixture gate").actualPass);
+assert.equal(
+  actualResults.summary.passCount,
+  acceptance.scope.included.find((item) => item.area === "Actual public Vite React ecosystem fixture gate").actualPass
+);
 
 for (const item of acceptance.scope.included) {
   assert.match(item.status, /product-supported/);
@@ -30,7 +33,10 @@ for (const item of acceptance.scope.excluded) {
   assert.ok(["unsupported", "not-claimed"].includes(item.status), `${item.area} has unexpected status: ${item.status}`);
   for (const evidence of item.evidence) assertPathExists(evidence, `${item.area} evidence missing`);
   if (item.status === "unsupported") {
-    assert.ok(unsupportedCodes.has(item.requiredErrorCode), `${item.area} diagnostic must be covered by unsupported matrix`);
+    assert.ok(
+      unsupportedCodes.has(item.requiredErrorCode),
+      `${item.area} diagnostic must be covered by unsupported matrix`
+    );
     assert.match(acceptanceDoc, new RegExp(escapeRegExp(item.requiredErrorCode)));
   }
 }

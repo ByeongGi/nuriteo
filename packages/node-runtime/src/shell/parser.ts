@@ -45,21 +45,19 @@ function assertSupportedSyntax(input: string): void {
   ];
   for (const [pattern, feature] of unsupported) {
     if (pattern.test(syntax)) {
-      throw new ShellSyntaxError(
-        `unsupported shell syntax: ${feature}; supported forms are ${supportedForms}`
-      );
+      throw new ShellSyntaxError(`unsupported shell syntax: ${feature}; supported forms are ${supportedForms}`);
     }
   }
 }
 
 function unquotedSyntax(input: string): string {
-  let quote: "'" | "\"" | null = null;
+  let quote: "'" | '"' | null = null;
   let result = "";
   for (const char of input) {
     if (quote) {
       if (char === quote) quote = null;
       result += " ";
-    } else if (char === "'" || char === "\"") {
+    } else if (char === "'" || char === '"') {
       quote = char;
       result += " ";
     } else {
@@ -72,7 +70,7 @@ function unquotedSyntax(input: string): string {
 export function tokenize(input: string): string[] {
   const tokens: string[] = [];
   let current = "";
-  let quote: "'" | "\"" | null = null;
+  let quote: "'" | '"' | null = null;
 
   for (let index = 0; index < input.length; index += 1) {
     const char = input[index] ?? "";
@@ -81,7 +79,7 @@ export function tokenize(input: string): string[] {
       else current += char;
       continue;
     }
-    if (char === "'" || char === "\"") {
+    if (char === "'" || char === '"') {
       quote = char;
       continue;
     }

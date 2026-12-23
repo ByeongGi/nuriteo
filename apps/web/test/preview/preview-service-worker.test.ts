@@ -17,7 +17,9 @@ async function settle(done: () => boolean): Promise<void> {
 const owner = {
   id: "bootstrap-client",
   url: `${origin}/runtime-preview/bootstrap`,
-  postMessage(value: unknown) { ownerMessages.push(value); }
+  postMessage(value: unknown) {
+    ownerMessages.push(value);
+  }
 };
 const hmrClients = [
   { url: `${origin}/`, messages: [] as unknown[] },
@@ -26,18 +28,30 @@ const hmrClients = [
 ].map((client) => ({
   url: client.url,
   messages: client.messages,
-  postMessage(value: unknown) { client.messages.push(value); }
+  postMessage(value: unknown) {
+    client.messages.push(value);
+  }
 }));
 const registration = {
   active: null,
-  async unregister() { return true; }
+  async unregister() {
+    return true;
+  }
 };
 const workerGlobal = {
-  addEventListener(type: string, listener: (event: Record<string, unknown>) => void) { listeners.set(type, listener); },
+  addEventListener(type: string, listener: (event: Record<string, unknown>) => void) {
+    listeners.set(type, listener);
+  },
   clients: {
-    async claim() { return undefined; },
-    async get(id: string) { return id === owner.id ? owner : undefined; },
-    async matchAll() { return hmrClients; }
+    async claim() {
+      return undefined;
+    },
+    async get(id: string) {
+      return id === owner.id ? owner : undefined;
+    },
+    async matchAll() {
+      return hmrClients;
+    }
   },
   location: new URL(`${origin}/runtime-preview/sw.js`),
   registration,
@@ -115,7 +129,9 @@ const burstResponses: Array<Promise<Response>> = [];
 for (let index = 0; index < 20; index += 1) {
   listeners.get("fetch")?.({
     request: new Request(`${origin}/mod-${index}`),
-    respondWith(value: Promise<Response>) { burstResponses.push(value); }
+    respondWith(value: Promise<Response>) {
+      burstResponses.push(value);
+    }
   });
 }
 await settle(() => burstMessages.length >= 8);
@@ -135,22 +151,29 @@ while (burstMessages.length > 0 || burstResponses.length < 20) {
   }
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
-assert.deepEqual(await Promise.all(burstResponses.map(async (response) => (await response).status)), Array.from({ length: 20 }, () => 200));
+assert.deepEqual(
+  await Promise.all(burstResponses.map(async (response) => (await response).status)),
+  Array.from({ length: 20 }, () => 200)
+);
 
 const overflowResponses: Array<Promise<Response>> = [];
 for (let index = 0; index < 8 + 1024 + 1; index += 1) {
   listeners.get("fetch")?.({
     request: new Request(`${origin}/overflow-${index}`),
-    respondWith(value: Promise<Response>) { overflowResponses.push(value); }
+    respondWith(value: Promise<Response>) {
+      overflowResponses.push(value);
+    }
   });
 }
 await new Promise((resolve) => setTimeout(resolve, 0));
 const overflowStatus = await Promise.race([
-  Promise.any(overflowResponses.map(async (response) => {
-    const status = (await response).status;
-    if (status !== 429) return new Promise<number>(() => undefined);
-    return status;
-  })),
+  Promise.any(
+    overflowResponses.map(async (response) => {
+      const status = (await response).status;
+      if (status !== 429) return new Promise<number>(() => undefined);
+      return status;
+    })
+  ),
   new Promise<number>((resolve) => setTimeout(() => resolve(0), 500))
 ]);
 assert.equal(overflowStatus, 429);
@@ -179,10 +202,21 @@ const previewCaches = {
   }
 };
 const cacheGlobal = {
-  addEventListener(type: string, listener: (event: Record<string, unknown>) => void) { cacheListeners.set(type, listener); },
-  clients: { async claim() { return undefined; } },
+  addEventListener(type: string, listener: (event: Record<string, unknown>) => void) {
+    cacheListeners.set(type, listener);
+  },
+  clients: {
+    async claim() {
+      return undefined;
+    }
+  },
   location: new URL(`${origin}/runtime-preview/sw.js`),
-  registration: { active: null, async unregister() { return true; } },
+  registration: {
+    active: null,
+    async unregister() {
+      return true;
+    }
+  },
   skipWaiting: async () => undefined
 };
 vm.runInNewContext(fs.readFileSync(new URL("../../public/runtime-preview/sw.js", import.meta.url), "utf8"), {
@@ -202,14 +236,20 @@ vm.runInNewContext(fs.readFileSync(new URL("../../public/runtime-preview/sw.js",
   setTimeout
 });
 const installDone = new Promise<void>((resolve, reject) => {
-  cacheListeners.get("install")?.({ waitUntil(value: Promise<void>) { value.then(resolve, reject); } });
+  cacheListeners.get("install")?.({
+    waitUntil(value: Promise<void>) {
+      value.then(resolve, reject);
+    }
+  });
 });
 await installDone;
 assert.equal(cachedAssets.has("/runtime-preview/console-bridge.js"), true);
 let consoleBridgeResponse: Promise<Response> | undefined;
 cacheListeners.get("fetch")?.({
   request: new Request(`${origin}/runtime-preview/console-bridge.js`),
-  respondWith(value: Promise<Response>) { consoleBridgeResponse = value; }
+  respondWith(value: Promise<Response>) {
+    consoleBridgeResponse = value;
+  }
 });
 assert.equal(await (await consoleBridgeResponse)?.text(), `cached:${origin}/runtime-preview/console-bridge.js`);
 
@@ -228,17 +268,24 @@ const consoleWindow = {
   }
 };
 const previewConsole = {
-  error(..._args: unknown[]) { /* original sink */ },
-  log(..._args: unknown[]) { /* original sink */ }
+  error(..._args: unknown[]) {
+    /* original sink */
+  },
+  log(..._args: unknown[]) {
+    /* original sink */
+  }
 };
-vm.runInNewContext(fs.readFileSync(new URL("../../public/runtime-preview/console-bridge.js", import.meta.url), "utf8"), {
-  Date,
-  Error,
-  JSON,
-  String,
-  console: previewConsole,
-  window: consoleWindow
-});
+vm.runInNewContext(
+  fs.readFileSync(new URL("../../public/runtime-preview/console-bridge.js", import.meta.url), "utf8"),
+  {
+    Date,
+    Error,
+    JSON,
+    String,
+    console: previewConsole,
+    window: consoleWindow
+  }
+);
 previewConsole.error("studio-console-check");
 previewConsole.error("studio-console-check");
 const failure = new Error("render failed");
@@ -257,7 +304,7 @@ assert.equal(consoleMessages[1]?.value.message, "render failed");
 assert.match(String(consoleMessages[1]?.value.stack), /render failed/u);
 assert.equal(consoleMessages[2]?.value.message, "rejected-promise");
 assert.equal(consoleMessages[3]?.value.level, "log");
-assert.equal(consoleMessages[3]?.value.message, "studio-log-check {\"ok\":true}");
+assert.equal(consoleMessages[3]?.value.message, 'studio-log-check {"ok":true}');
 
 async function relayFetch(status: number, body: unknown, method: "GET" | "HEAD"): Promise<Response> {
   let responsePromise: Promise<Response> | undefined;
@@ -266,7 +313,9 @@ async function relayFetch(status: number, body: unknown, method: "GET" | "HEAD")
   });
   listeners.get("fetch")?.({
     request: new Request(`${origin}/fixture`, { method }),
-    respondWith(value: Promise<Response>) { responsePromise = value; }
+    respondWith(value: Promise<Response>) {
+      responsePromise = value;
+    }
   });
   const request = await requestMessage;
   channel.port2.postMessage({

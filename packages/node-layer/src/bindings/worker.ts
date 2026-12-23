@@ -7,14 +7,25 @@ import type { ThreadPayload } from "../threads.ts";
 import { AsyncWrap } from "./async-wrap.ts";
 
 /** node_worker.h's resource limit slots. */
-const LIMITS = { kMaxYoungGenerationSizeMb: 0, kMaxOldGenerationSizeMb: 1, kCodeRangeSizeMb: 2, kStackSizeMb: 3, kTotalResourceLimitCount: 4 } as const;
+const LIMITS = {
+  kMaxYoungGenerationSizeMb: 0,
+  kMaxOldGenerationSizeMb: 1,
+  kCodeRangeSizeMb: 2,
+  kStackSizeMb: 3,
+  kTotalResourceLimitCount: 4
+} as const;
 /** How long a parent waits, after the exit code, for the last messages on the other ports a thread was given. */
 const FIN_GRACE_MS = 200;
 
 /** Where a started thread stands, from its parent's side. */
 type WorkerPhase =
   | { readonly kind: "created" }
-  | { readonly kind: "running"; code: number | undefined; readonly awaiting: Set<object>; grace: { cancel(): void } | undefined }
+  | {
+      readonly kind: "running";
+      code: number | undefined;
+      readonly awaiting: Set<object>;
+      grace: { cancel(): void } | undefined;
+    }
   | { readonly kind: "exited" };
 
 /**
@@ -57,7 +68,15 @@ export function workerBinding(rt: Runtime): BindingObject {
     #phase: WorkerPhase = { kind: "created" };
     #refed = true;
 
-    constructor(_url: unknown, env: unknown, execArgv: unknown, resourceLimits: unknown, _trackUnmanagedFds: unknown, isInternal: unknown, name: unknown) {
+    constructor(
+      _url: unknown,
+      env: unknown,
+      execArgv: unknown,
+      resourceLimits: unknown,
+      _trackUnmanagedFds: unknown,
+      isInternal: unknown,
+      name: unknown
+    ) {
       super();
       this.threadId = Atomics.add(shared.ids, 0, 1) + 1;
       this.threadName = String(name);
@@ -69,7 +88,8 @@ export function workerBinding(rt: Runtime): BindingObject {
       else this.#env = { ...((env ?? rt.process["env"]) as Record<string, string>) };
       this.#execArgv = Array.isArray(execArgv) ? execArgv.map(String) : rt.config.execArgv;
       this.invalidExecArgv = invalidOptions(this.#execArgv);
-      this.#limits = resourceLimits instanceof Float64Array ? resourceLimits : new Float64Array(LIMITS.kTotalResourceLimitCount);
+      this.#limits =
+        resourceLimits instanceof Float64Array ? resourceLimits : new Float64Array(LIMITS.kTotalResourceLimitCount);
       this.#isInternal = isInternal === true;
     }
 

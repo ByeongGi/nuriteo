@@ -2,9 +2,11 @@ import { defineMessages } from "#src/i18n/define-messages.ts";
 
 export const registries = defineMessages(
   {
-    invalid: "연결 정보가 맞지 않거나 서버에 연결할 수 없습니다. 저장소 주소와 접근 토큰을 확인하고, 내부 인증서를 쓰는 서버라면 사설 인증서를 등록하세요.",
+    invalid:
+      "연결 정보가 맞지 않거나 서버에 연결할 수 없습니다. 저장소 주소와 접근 토큰을 확인하고, 내부 인증서를 쓰는 서버라면 사설 인증서를 등록하세요.",
     hook: {
-      invalid: "연결 정보가 맞지 않거나 서버에 연결할 수 없습니다. 저장소 주소와 접근 토큰을 확인하고, 내부 인증서를 쓰는 서버라면 사설 인증서를 등록하세요.",
+      invalid:
+        "연결 정보가 맞지 않거나 서버에 연결할 수 없습니다. 저장소 주소와 접근 토큰을 확인하고, 내부 인증서를 쓰는 서버라면 사설 인증서를 등록하세요.",
       renamed: "저장소 이름을 변경했습니다.",
       rotated: "토큰을 교체했습니다. 이제 위에서 연결을 확인하고 활성화하세요.",
       scopeMapped: "{scope} 패키지는 이제 이 저장소에서만 받습니다.",
@@ -25,7 +27,8 @@ export const registries = defineMessages(
       title: "패키지 저장소",
       add: "패키지 저장소 추가",
       description: "프로젝트가 npm 패키지를 받아 올 저장소를 관리합니다.",
-      missingDefault: "기본 저장소가 없습니다. 스코프를 연결하지 않은 패키지는 받을 수 없으니 사용 중인 저장소 하나를 기본 저장소로 지정하세요.",
+      missingDefault:
+        "기본 저장소가 없습니다. 스코프를 연결하지 않은 패키지는 받을 수 없으니 사용 중인 저장소 하나를 기본 저장소로 지정하세요.",
       emptyTitle: "아직 연결한 패키지 저장소가 없습니다",
       emptyBody: "npm과 호환되는 저장소를 추가하면 회사 내부 패키지를 프로젝트에서 설치할 수 있습니다.",
       list: "패키지 저장소 목록",
@@ -58,18 +61,23 @@ export const registries = defineMessages(
       disabling: "비활성화 중…",
       disable: "비활성화",
       deleteConfirmTitle: "{name}을(를) 삭제할까요?",
-      deleteConfirmDescription: "연결 정보, 접근 토큰과 스코프 연결 {count}개가 영구적으로 삭제됩니다. 다시 쓰려면 처음부터 등록해야 합니다.",
+      deleteConfirmDescription:
+        "연결 정보, 접근 토큰과 스코프 연결 {count}개가 영구적으로 삭제됩니다. 다시 쓰려면 처음부터 등록해야 합니다.",
       deleting: "삭제 중…",
       checkTitle: "연결을 확인하면 사용할 수 있습니다",
-      checkDescription: "저장된 주소와 토큰으로 실제로 연결해 봅니다. 성공하면 바로 활성화되고, 실패하면 아무것도 바뀌지 않습니다.",
+      checkDescription:
+        "저장된 주소와 토큰으로 실제로 연결해 봅니다. 성공하면 바로 활성화되고, 실패하면 아무것도 바뀌지 않습니다.",
       activate: "연결 확인 후 활성화",
       defaultTitle: "기본 저장소로 사용 중입니다",
-      defaultDescription: "스코프를 따로 연결하지 않은 모든 패키지를 이 저장소에서 받습니다. 이름이나 토큰을 바꾸려면 먼저 비활성화하세요.",
+      defaultDescription:
+        "스코프를 따로 연결하지 않은 모든 패키지를 이 저장소에서 받습니다. 이름이나 토큰을 바꾸려면 먼저 비활성화하세요.",
       scopedTitle: "연결한 스코프에 사용 중입니다",
-      scopedDescription: "아래에 연결한 스코프의 패키지만 이 저장소에서 받습니다. 이름이나 토큰을 바꾸려면 먼저 비활성화하세요.",
+      scopedDescription:
+        "아래에 연결한 스코프의 패키지만 이 저장소에서 받습니다. 이름이나 토큰을 바꾸려면 먼저 비활성화하세요.",
       setDefault: "기본 저장소로 지정",
       scopes: "연결한 스코프",
-      scopesDescription: "@company/button처럼 스코프가 붙은 패키지를 이 저장소에서만 받습니다. 저장소에 문제가 생겨도 다른 저장소에서 대신 받지 않습니다.",
+      scopesDescription:
+        "@company/button처럼 스코프가 붙은 패키지를 이 저장소에서만 받습니다. 저장소에 문제가 생겨도 다른 저장소에서 대신 받지 않습니다.",
       scopeList: "연결한 스코프 목록",
       addScope: "추가할 스코프",
       addScopeDescription: "다른 저장소에 연결된 스코프를 입력하면 이 저장소로 옮겨집니다.",
@@ -82,9 +90,11 @@ export const registries = defineMessages(
     }
   },
   {
-    invalid: "The connection details are wrong or the server cannot be reached. Check the registry address and access token, and register a private certificate if the server uses an internal one.",
+    invalid:
+      "The connection details are wrong or the server cannot be reached. Check the registry address and access token, and register a private certificate if the server uses an internal one.",
     hook: {
-      invalid: "The connection details are wrong or the server cannot be reached. Check the registry address and access token, and register a private certificate if the server uses an internal one.",
+      invalid:
+        "The connection details are wrong or the server cannot be reached. Check the registry address and access token, and register a private certificate if the server uses an internal one.",
       renamed: "Renamed the registry.",
       rotated: "Replaced the token. Now check the connection above and activate it.",
       scopeMapped: "{scope} packages now come only from this registry.",
@@ -105,7 +115,8 @@ export const registries = defineMessages(
       title: "Package registries",
       add: "Add a package registry",
       description: "Manage the registries projects fetch npm packages from.",
-      missingDefault: "There is no default registry. Packages without a mapped scope cannot be fetched, so set one active registry as the default.",
+      missingDefault:
+        "There is no default registry. Packages without a mapped scope cannot be fetched, so set one active registry as the default.",
       emptyTitle: "No package registries connected yet",
       emptyBody: "Add an npm-compatible registry to install your organization's internal packages in projects.",
       list: "Package registry list",
@@ -138,18 +149,23 @@ export const registries = defineMessages(
       disabling: "Deactivating…",
       disable: "Deactivate",
       deleteConfirmTitle: "Delete {name}?",
-      deleteConfirmDescription: "The connection details, access token and {count} scope mappings are deleted permanently. To use it again, register it from scratch.",
+      deleteConfirmDescription:
+        "The connection details, access token and {count} scope mappings are deleted permanently. To use it again, register it from scratch.",
       deleting: "Deleting…",
       checkTitle: "Check the connection to start using it",
-      checkDescription: "Tries a real connection with the saved address and token. On success it is activated right away; on failure nothing changes.",
+      checkDescription:
+        "Tries a real connection with the saved address and token. On success it is activated right away; on failure nothing changes.",
       activate: "Check connection and activate",
       defaultTitle: "In use as the default registry",
-      defaultDescription: "All packages without a mapped scope come from this registry. Deactivate it first to change the name or token.",
+      defaultDescription:
+        "All packages without a mapped scope come from this registry. Deactivate it first to change the name or token.",
       scopedTitle: "In use for mapped scopes",
-      scopedDescription: "Only packages in the scopes mapped below come from this registry. Deactivate it first to change the name or token.",
+      scopedDescription:
+        "Only packages in the scopes mapped below come from this registry. Deactivate it first to change the name or token.",
       setDefault: "Set as default",
       scopes: "Mapped scopes",
-      scopesDescription: "Scoped packages like @company/button come only from this registry. If it has problems, they are not fetched from another registry instead.",
+      scopesDescription:
+        "Scoped packages like @company/button come only from this registry. If it has problems, they are not fetched from another registry instead.",
       scopeList: "Mapped scope list",
       addScope: "Scope to add",
       addScopeDescription: "Entering a scope mapped to another registry moves it to this one.",

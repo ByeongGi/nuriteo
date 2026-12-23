@@ -38,7 +38,9 @@ export function ThemeMenuGroup({ initialMode }: Readonly<{ initialMode: ThemeMod
       <MenuGroupLabel>{t.theme.label}</MenuGroupLabel>
       {THEME_MODES.map((themeMode) => (
         <MenuRadioItem key={themeMode} value={themeMode}>
-          <span className="grid size-4 place-items-center"><MenuRadioItemIndicator>✓</MenuRadioItemIndicator></span>
+          <span className="grid size-4 place-items-center">
+            <MenuRadioItemIndicator>✓</MenuRadioItemIndicator>
+          </span>
           <span>{themeLabel(themeMode, t)}</span>
         </MenuRadioItem>
       ))}

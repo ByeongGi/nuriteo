@@ -76,15 +76,19 @@ const compareUnsigned = (a: Uint8Array, b: Uint8Array): number => {
 function check(condition: boolean, what: string): asserts condition {
   if (!condition) throw new Error(`crypto binding: ${what}`);
 }
-const isInt32 = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= INT_MIN && value <= INT_MAX;
-const isUint32 = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+const isInt32 = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= INT_MIN && value <= INT_MAX;
+const isUint32 = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
 
 export function signMembers(rt: Runtime, openssl: OpenSSL, keys: Keys, deps: SignDeps): Record<string, unknown> {
   const take = (): Uint8Array => openssl.takeOut();
   const ok = (result: number): void => {
     if (result === 0) openssl.fail();
   };
-  const finalizer = new FinalizationRegistry<readonly [string, number]>(([free, pointer]) => openssl.call(free as `oc_${string}`, pointer));
+  const finalizer = new FinalizationRegistry<readonly [string, number]>(([free, pointer]) =>
+    openssl.call(free as `oc_${string}`, pointer)
+  );
   /** A glue object freed with `free` when `owner` is collected. */
   const own = (owner: object, free: `oc_${string}`, pointer: number): number => {
     finalizer.register(owner, [free, pointer]);
@@ -137,7 +141,11 @@ export function signMembers(rt: Runtime, openssl: OpenSSL, keys: Keys, deps: Sig
     sign(...args: unknown[]): Uint8Array {
       const key = keys.parsePrivate(args, 0, true);
       return keys.withKey(key, (pointer) => {
-        const [padding, saltLength, encoding] = [optionalInt(args[key.next]), optionalInt(args[key.next + 1]), sigEncoding(args[key.next + 2])];
+        const [padding, saltLength, encoding] = [
+          optionalInt(args[key.next]),
+          optionalInt(args[key.next + 1]),
+          sigEncoding(args[key.next + 2])
+        ];
         ok(openssl.call("oc_sign_final", this.state, pointer, padding, saltLength, encoding));
         return deps.toBuffer(take());
       });
@@ -150,8 +158,23 @@ export function signMembers(rt: Runtime, openssl: OpenSSL, keys: Keys, deps: Sig
       return keys.withKey(key, (pointer) => {
         const signature = deps.bufferBytes(args[key.next]);
         if (signature.byteLength > INT_MAX) throw nodeError("ERR_OUT_OF_RANGE", "buffer is too big");
-        const [padding, saltLength, encoding] = [optionalInt(args[key.next + 1]), optionalInt(args[key.next + 2]), sigEncoding(args[key.next + 3])];
-        const result = openssl.scoped((a) => openssl.call("oc_verify_final", this.state, pointer, a.bytes(signature), signature.byteLength, padding, saltLength, encoding));
+        const [padding, saltLength, encoding] = [
+          optionalInt(args[key.next + 1]),
+          optionalInt(args[key.next + 2]),
+          sigEncoding(args[key.next + 3])
+        ];
+        const result = openssl.scoped((a) =>
+          openssl.call(
+            "oc_verify_final",
+            this.state,
+            pointer,
+            a.bytes(signature),
+            signature.byteLength,
+            padding,
+            saltLength,
+            encoding
+          )
+        );
         if (result === -1) openssl.fail();
         return result === 1;
       });
@@ -248,7 +271,8 @@ export function signMembers(rt: Runtime, openssl: OpenSSL, keys: Keys, deps: Sig
   }
 
   /** Whether node-native.wasm's oc_pkey_cipher takes the MGF1 digest name as a ninth argument. */
-  const cipherTakesMgf1 = (): boolean => (openssl.wasm as unknown as Record<string, (...args: number[]) => number>)["oc_pkey_cipher"]!.length >= 9;
+  const cipherTakesMgf1 = (): boolean =>
+    (openssl.wasm as unknown as Record<string, (...args: number[]) => number>)["oc_pkey_cipher"]!.length >= 9;
   const digestOf = (name: string): number => openssl.scoped((a) => openssl.call("oc_digest_by_name", a.string(name)));
 
   /**
@@ -272,7 +296,10 @@ export function signMembers(rt: Runtime, openssl: OpenSSL, keys: Keys, deps: Sig
           if (md === 0) throw nodeError("ERR_OSSL_EVP_INVALID_DIGEST", "Invalid digest used");
           // Without the native argument OpenSSL uses the OAEP digest (SHA-1 by default) for MGF1.
           if (!cipherTakesMgf1() && md !== digestOf(typeof hash === "string" ? hash : "sha1")) {
-            throw nodeError("ERR_FEATURE_UNAVAILABLE_ON_PLATFORM", "mgf1Hash other than oaepHash needs a rebuilt node-native.wasm (oc_pkey_cipher's mgf1_hash)");
+            throw nodeError(
+              "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
+              "mgf1Hash other than oaepHash needs a rebuilt node-native.wasm (oc_pkey_cipher's mgf1_hash)"
+            );
           }
         }
         ok(
@@ -308,7 +335,9 @@ export function signMembers(rt: Runtime, openssl: OpenSSL, keys: Keys, deps: Sig
     }
     computeSecret(key: unknown): Uint8Array | string {
       const bytes = deps.bufferBytes(key);
-      const result = openssl.scoped((a) => openssl.call("oc_ecdh_compute_secret", this.#ecdh, a.bytes(bytes), bytes.byteLength));
+      const result = openssl.scoped((a) =>
+        openssl.call("oc_ecdh_compute_secret", this.#ecdh, a.bytes(bytes), bytes.byteLength)
+      );
       ok(result);
       if (result === 2) return "ERR_CRYPTO_ECDH_INVALID_PUBLIC_KEY";
       return deps.toBuffer(take());
@@ -384,7 +413,8 @@ export function signMembers(rt: Runtime, openssl: OpenSSL, keys: Keys, deps: Sig
       if (args.length !== 2) throw nodeError("ERR_MISSING_ARGS", "Constructor must have two arguments");
       const [prime, generator] = args;
       if (isInt32(prime)) {
-        if (prime >= 2 && !isInt32(generator)) throw nodeError("ERR_INVALID_ARG_TYPE", "Second argument must be an int32");
+        if (prime >= 2 && !isInt32(generator))
+          throw nodeError("ERR_INVALID_ARG_TYPE", "Second argument must be an int32");
         super(openssl.call("oc_dh_new_size", prime, isInt32(generator) ? generator : 0));
         return;
       }
@@ -398,7 +428,14 @@ export function signMembers(rt: Runtime, openssl: OpenSSL, keys: Keys, deps: Sig
       }
       super(
         openssl.scoped((a) =>
-          openssl.call("oc_dh_new_prime", a.bytes(p), p.byteLength, isInt32(generator) ? generator : 0, g === undefined ? 0 : a.bytes(g), g === undefined ? -1 : g.byteLength)
+          openssl.call(
+            "oc_dh_new_prime",
+            a.bytes(p),
+            p.byteLength,
+            isInt32(generator) ? generator : 0,
+            g === undefined ? 0 : a.bytes(g),
+            g === undefined ? -1 : g.byteLength
+          )
         )
       );
     }
@@ -465,7 +502,15 @@ export function signMembers(rt: Runtime, openssl: OpenSSL, keys: Keys, deps: Sig
   class RSACipherJob {
     ondone: unknown = undefined;
     readonly #run: () => unknown;
-    constructor(mode: number, cipherMode: unknown, handle: unknown, data: unknown, variant: unknown, hash: unknown, label: unknown) {
+    constructor(
+      mode: number,
+      cipherMode: unknown,
+      handle: unknown,
+      data: unknown,
+      variant: unknown,
+      hash: unknown,
+      label: unknown
+    ) {
       const key = keys.handleOf(handle);
       check(key !== undefined, "RSACipherJob key");
       const input = deps.bufferBytes(data).slice();
@@ -526,11 +571,16 @@ export function signMembers(rt: Runtime, openssl: OpenSSL, keys: Keys, deps: Sig
             runJob(rt, this, jobMode, () => {
               try {
                 void keep;
-                const result = openssl.scoped((a) => openssl.call("oc_kem", key.key, decapsulate ? 1 : 0, a.bytes(ciphertext), ciphertext.byteLength, 0));
+                const result = openssl.scoped((a) =>
+                  openssl.call("oc_kem", key.key, decapsulate ? 1 : 0, a.bytes(ciphertext), ciphertext.byteLength, 0)
+                );
                 if (result === 0) {
                   // NodeCryptoError::{EN,DE}CAPSULATION_FAILED with ERR_CRYPTO_OPERATION_FAILED; OpenSSL's queue is dropped.
                   openssl.call("oc_clear_errors");
-                  throw nodeError("ERR_CRYPTO_OPERATION_FAILED", decapsulate ? "Decapsulation failed" : "Encapsulation failed");
+                  throw nodeError(
+                    "ERR_CRYPTO_OPERATION_FAILED",
+                    decapsulate ? "Decapsulation failed" : "Encapsulation failed"
+                  );
                 }
                 const out = take();
                 if (decapsulate) return deps.toBuffer(out);
@@ -568,7 +618,17 @@ export function signMembers(rt: Runtime, openssl: OpenSSL, keys: Keys, deps: Sig
       const bytes = deps.bufferBytes(key);
       if (bytes.byteLength > INT_MAX) throw nodeError("ERR_OUT_OF_RANGE", "key is too big");
       if (bytes.byteLength === 0) return "";
-      ok(openssl.scoped((a) => openssl.call("oc_ecdh_convert_key", a.bytes(bytes), bytes.byteLength, a.string(String(curve)), Number(form) >>> 0)));
+      ok(
+        openssl.scoped((a) =>
+          openssl.call(
+            "oc_ecdh_convert_key",
+            a.bytes(bytes),
+            bytes.byteLength,
+            a.string(String(curve)),
+            Number(form) >>> 0
+          )
+        )
+      );
       return deps.toBuffer(take());
     },
     DiffieHellman,

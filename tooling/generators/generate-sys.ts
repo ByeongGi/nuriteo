@@ -26,7 +26,13 @@ type Call = {
 };
 
 /** `encoding: "bytes"` marks a u8[N] field that holds raw bytes rather than a C string. */
-type Field = { readonly name: string; readonly type: string; readonly offset: number; readonly size: number; readonly encoding?: "bytes" };
+type Field = {
+  readonly name: string;
+  readonly type: string;
+  readonly offset: number;
+  readonly size: number;
+  readonly encoding?: "bytes";
+};
 type Struct = { readonly size: number; readonly fields: readonly Field[] };
 
 type Table = {
@@ -90,14 +96,59 @@ const header = `${notice}
 // sockaddr_storage room and decodes the length the kernel stored; a data call (recvfrom) may
 // report none and then yields null. getsockopt takes the option's capacity and returns its bytes.`;
 
-const scalarReaders: Readonly<Record<string, { readonly type: string; readonly width: number; readonly read: (at: string) => string; readonly write: (at: string, value: string) => string }>> = {
-  u8: { type: "number", width: 1, read: (at) => `view.getUint8(${at})`, write: (at, value) => `view.setUint8(${at}, ${value});` },
-  u16: { type: "number", width: 2, read: (at) => `view.getUint16(${at}, true)`, write: (at, value) => `view.setUint16(${at}, ${value}, true);` },
-  i16: { type: "number", width: 2, read: (at) => `view.getInt16(${at}, true)`, write: (at, value) => `view.setInt16(${at}, ${value}, true);` },
-  u32: { type: "number", width: 4, read: (at) => `view.getUint32(${at}, true)`, write: (at, value) => `view.setUint32(${at}, ${value}, true);` },
-  i32: { type: "number", width: 4, read: (at) => `view.getInt32(${at}, true)`, write: (at, value) => `view.setInt32(${at}, ${value}, true);` },
-  u64: { type: "bigint", width: 8, read: (at) => `u64(view, ${at})`, write: (at, value) => `setU64(view, ${at}, ${value});` },
-  i64: { type: "number", width: 8, read: (at) => `i64(view, ${at})`, write: (at, value) => `setI64(view, ${at}, ${value});` }
+const scalarReaders: Readonly<
+  Record<
+    string,
+    {
+      readonly type: string;
+      readonly width: number;
+      readonly read: (at: string) => string;
+      readonly write: (at: string, value: string) => string;
+    }
+  >
+> = {
+  u8: {
+    type: "number",
+    width: 1,
+    read: (at) => `view.getUint8(${at})`,
+    write: (at, value) => `view.setUint8(${at}, ${value});`
+  },
+  u16: {
+    type: "number",
+    width: 2,
+    read: (at) => `view.getUint16(${at}, true)`,
+    write: (at, value) => `view.setUint16(${at}, ${value}, true);`
+  },
+  i16: {
+    type: "number",
+    width: 2,
+    read: (at) => `view.getInt16(${at}, true)`,
+    write: (at, value) => `view.setInt16(${at}, ${value}, true);`
+  },
+  u32: {
+    type: "number",
+    width: 4,
+    read: (at) => `view.getUint32(${at}, true)`,
+    write: (at, value) => `view.setUint32(${at}, ${value}, true);`
+  },
+  i32: {
+    type: "number",
+    width: 4,
+    read: (at) => `view.getInt32(${at}, true)`,
+    write: (at, value) => `view.setInt32(${at}, ${value}, true);`
+  },
+  u64: {
+    type: "bigint",
+    width: 8,
+    read: (at) => `u64(view, ${at})`,
+    write: (at, value) => `setU64(view, ${at}, ${value});`
+  },
+  i64: {
+    type: "number",
+    width: 8,
+    read: (at) => `i64(view, ${at})`,
+    write: (at, value) => `setI64(view, ${at}, ${value});`
+  }
 };
 
 /** Variable-length output records: the struct each record holds and the field carrying its length. */
@@ -131,7 +182,11 @@ function fieldDecode(field: Field): Decoded[] {
   return [{ name: field.name, ...scalarFieldDecode(field) }];
 }
 
-function scalarFieldDecode(field: Field): { readonly type: string; readonly value: string; readonly usesView: boolean } {
+function scalarFieldDecode(field: Field): {
+  readonly type: string;
+  readonly value: string;
+  readonly usesView: boolean;
+} {
   const array = /^(\w+)\[(\d+)\]$/.exec(field.type);
   if (array === null) {
     const reader = scalar(field.type);
@@ -139,10 +194,18 @@ function scalarFieldDecode(field: Field): { readonly type: string; readonly valu
   }
   const [, element = "", count = ""] = array;
   if (element === "u8" && field.encoding === "bytes") {
-    return { type: "Uint8Array", value: `bytes.slice(${field.offset}, ${field.offset + Number(count)})`, usesView: false };
+    return {
+      type: "Uint8Array",
+      value: `bytes.slice(${field.offset}, ${field.offset + Number(count)})`,
+      usesView: false
+    };
   }
   if (element === "u8") {
-    return { type: "string", value: `cstr(bytes.subarray(${field.offset}, ${field.offset + Number(count)}))`, usesView: false };
+    return {
+      type: "string",
+      value: `cstr(bytes.subarray(${field.offset}, ${field.offset + Number(count)}))`,
+      usesView: false
+    };
   }
   const reader = scalar(element);
   return {
@@ -167,7 +230,8 @@ ${decoded.map((entry) => `      ${entry.name}: ${entry.value}`).join(",\n")}
   let encode = "";
   if (encodable) {
     const writes = layout.fields.map((field) => {
-      if (field.encoding === "bytes") return `    bytes.set(value.${field.name}.subarray(0, ${field.size}), ${field.offset});`;
+      if (field.encoding === "bytes")
+        return `    bytes.set(value.${field.name}.subarray(0, ${field.size}), ${field.offset});`;
       if (!(field.type in scalarReaders)) throw new Error(`${name}.${field.name}: cannot encode ${field.type}`);
       return `    ${scalar(field.type).write(`${field.offset}`, `value.${field.name}`)}`;
     });
@@ -248,7 +312,11 @@ function planArgs(call: Call): Planned {
       if (target.type === "bytes" && target.dir === "out" && cap !== undefined) return { frame: `${cap}` };
       if (target.type === "struct_array" && target.dir === "inout") return { frame: `${target.name}.length` };
       if (target.type === "bytes" && target.dir === "out") {
-        return { param: `${name}: number`, variable: (room) => `const ${name}_ = fit(${name}, ${room});`, frame: `${name}_` };
+        return {
+          param: `${name}: number`,
+          variable: (room) => `const ${name}_ = fit(${name}, ${room});`,
+          frame: `${name}_`
+        };
       }
       if (target.type === "struct_array" && target.dir === "out") {
         const type = structOf(call, target);
@@ -264,7 +332,12 @@ function planArgs(call: Call): Planned {
       case "ignored":
         return { frame: "0" };
       case "path":
-        return { param: `${name}: Path`, pre: `const ${name}_ = cstring(${name});`, fixed: `${name}_.byteLength`, frame: `input(${name}_)` };
+        return {
+          param: `${name}: Path`,
+          pre: `const ${name}_ = cstring(${name});`,
+          fixed: `${name}_.byteLength`,
+          frame: `input(${name}_)`
+        };
       case "path_or_null":
         return {
           param: `${name}: Path | null`,
@@ -316,7 +389,10 @@ function planArgs(call: Call): Planned {
           outputs.push({
             name,
             type: `${type}[]`,
-            decode: (index) => ({ value: `structs(outputAt(result, ${index}), ${name}Count, ${type})`, pre: `const ${name}Count = outputAt(result, ${index}).byteLength / ${type}.size;` })
+            decode: (index) => ({
+              value: `structs(outputAt(result, ${index}), ${name}Count, ${type})`,
+              pre: `const ${name}Count = outputAt(result, ${index}).byteLength / ${type}.size;`
+            })
           });
           return {
             param: `${name}: readonly ${type}[]`,
@@ -345,14 +421,26 @@ function planArgs(call: Call): Planned {
               frame: `${name}_ === null ? 0 : input(${name}_)`
             };
           }
-          return { param: `${name}: ${type}`, pre: `const ${name}_ = ${type}.encode(${name});`, fixed: `${name}_.byteLength`, frame: `input(${name}_)` };
+          return {
+            param: `${name}: ${type}`,
+            pre: `const ${name}_ = ${type}.encode(${name});`,
+            fixed: `${name}_.byteLength`,
+            frame: `input(${name}_)`
+          };
         }
         if (arg.written === "on EINTR") return { frame: "0" };
-        outputs.push(whenWritten(arg, { name, type, decode: (index) => ({ value: `${type}.decode(outputAt(result, ${index}))` }) }));
+        outputs.push(
+          whenWritten(arg, { name, type, decode: (index) => ({ value: `${type}.decode(outputAt(result, ${index}))` }) })
+        );
         return { fixed: `${type}.size`, frame: `output(${type}.size)` };
       }
       case "spawn_block":
-        return { param: `${name}: SpawnBlock`, pre: `const ${name}_ = spawnBlock(${name});`, fixed: `${name}_.byteLength`, frame: `input(${name}_)` };
+        return {
+          param: `${name}: SpawnBlock`,
+          pre: `const ${name}_ = spawnBlock(${name});`,
+          fixed: `${name}_.byteLength`,
+          frame: `input(${name}_)`
+        };
       case "sockaddr":
         if (arg.nullable) {
           return {
@@ -362,7 +450,12 @@ function planArgs(call: Call): Planned {
             frame: `${name}_ === null ? 0 : input(${name}_)`
           };
         }
-        return { param: `${name}: SockAddr`, pre: `const ${name}_ = encodeSockaddr(${name});`, fixed: `${name}_.byteLength`, frame: `input(${name}_)` };
+        return {
+          param: `${name}: SockAddr`,
+          pre: `const ${name}_ = encodeSockaddr(${name});`,
+          fixed: `${name}_.byteLength`,
+          frame: `input(${name}_)`
+        };
       case "sockaddr_out": {
         const reported = call.ret === "count";
         outputs.push({
@@ -377,7 +470,12 @@ function planArgs(call: Call): Planned {
         return { param: `${name}: Uint8Array`, fixed: `${name}.byteLength`, frame: `input(${name})` };
       case "sockopt_out": {
         const length = arg.lenArg ?? "";
-        outputs.push({ name, type: "Uint8Array", decode: (index) => ({ value: `sizedOut(result, ${index})` }), spans: 2 });
+        outputs.push({
+          name,
+          type: "Uint8Array",
+          decode: (index) => ({ value: `sizedOut(result, ${index})` }),
+          spans: 2
+        });
         return { frame: `output(Math.max(${length}, 0))` };
       }
       case "msghdr_in":
@@ -395,7 +493,11 @@ function planArgs(call: Call): Planned {
           rest: true,
           consumesRet: true
         });
-        return { param: `${name}: ReceiveRequest`, variable: (room) => `const ${name}_ = messageOut(${name}, ${room});`, frame: `${name}_` };
+        return {
+          param: `${name}: ReceiveRequest`,
+          variable: (room) => `const ${name}_ = messageOut(${name}, ${room});`,
+          frame: `${name}_`
+        };
       case "futex_word": {
         const type = structOf(call, arg);
         if (arg.nullable) {
@@ -406,7 +508,12 @@ function planArgs(call: Call): Planned {
             frame: `${name}_ === null ? 0 : input(${name}_)`
           };
         }
-        return { param: `${name}: ${type}`, pre: `const ${name}_ = ${type}.encode(${name});`, fixed: `${name}_.byteLength`, frame: `input(${name}_)` };
+        return {
+          param: `${name}: ${type}`,
+          pre: `const ${name}_ = ${type}.encode(${name});`,
+          fixed: `${name}_.byteLength`,
+          frame: `input(${name}_)`
+        };
       }
       case "futex_timeout":
         return {
@@ -420,7 +527,11 @@ function planArgs(call: Call): Planned {
       case "ioctl_request":
         return { param: "...request: IoctlRequest", frame: "IOCTL[request[0]].request" };
       case "ioctl_arg":
-        outputs.push({ name, type: "Uint8Array", decode: () => ({ value: "result.outputs[0]?.slice() ?? new Uint8Array()" }) });
+        outputs.push({
+          name,
+          type: "Uint8Array",
+          decode: () => ({ value: "result.outputs[0]?.slice() ?? new Uint8Array()" })
+        });
         return { frame: "ioctlArg(request)" };
       default:
         if (arg.type === "off") return { param: `${name}: number`, next: (n) => `${name} + ${n}`, frame: name };
@@ -453,7 +564,12 @@ function planBytes(call: Call, arg: Arg, outputs: Output[]): Plan {
     } else if (records === "cstr") {
       output = { name, type: "string", decode: (index) => ({ value: `cstr(${bytes(index)})` }), consumesRet: true };
     } else if (records === "cbytes") {
-      output = { name, type: "Uint8Array", decode: (index) => ({ value: `cbytes(${bytes(index)})` }), consumesRet: true };
+      output = {
+        name,
+        type: "Uint8Array",
+        decode: (index) => ({ value: `cbytes(${bytes(index)})` }),
+        consumesRet: true
+      };
     } else {
       const kind = recordKinds[records];
       if (kind === undefined) throw new Error(`${call.name}.${name}: unknown records ${records}`);
@@ -470,14 +586,21 @@ function planBytes(call: Call, arg: Arg, outputs: Output[]): Plan {
     return { frame: `output(${size.arg}_)` };
   }
   const length = size.fixed ?? size.max;
-  if (length === undefined) throw new Error(`${call.name}.${name}: a fully written output needs a fixed or capped size`);
+  if (length === undefined)
+    throw new Error(`${call.name}.${name}: a fully written output needs a fixed or capped size`);
   const fixed = fixedRecords(call, arg, length);
-  outputs.push(whenWritten(arg, { name, type: fixed.type, decode: (index) => fixed.decode(`outputAt(result, ${index})`) }));
+  outputs.push(
+    whenWritten(arg, { name, type: fixed.type, decode: (index) => fixed.decode(`outputAt(result, ${index})`) })
+  );
   return { fixed: `${length}`, frame: `output(${length})` };
 }
 
 /** How a fixed-size output decodes, by its `records` kind: raw bytes, i32s, a u64, or a taken signal. */
-function fixedRecords(call: Call, arg: Arg, length: number): { readonly type: string; readonly decode: (bytes: string) => { readonly pre?: string; readonly value: string } } {
+function fixedRecords(
+  call: Call,
+  arg: Arg,
+  length: number
+): { readonly type: string; readonly decode: (bytes: string) => { readonly pre?: string; readonly value: string } } {
   const name = arg.name;
   switch (arg.records) {
     case undefined:
@@ -498,7 +621,9 @@ function fixedRecords(call: Call, arg: Arg, length: number): { readonly type: st
     case "nuriteo_signal":
       return {
         type: "TakenSignal",
-        decode: (bytes) => ({ value: `{ ...NuriteoSignal.decode(${bytes}), info: Siginfo.decode(${bytes}.subarray(SIGNAL_INFO_OFFSET)) }` })
+        decode: (bytes) => ({
+          value: `{ ...NuriteoSignal.decode(${bytes}), info: Siginfo.decode(${bytes}.subarray(SIGNAL_INFO_OFFSET)) }`
+        })
       };
     default:
       throw new Error(`${call.name}.${name}: records ${arg.records} need a ret-sized output`);
@@ -513,7 +638,9 @@ function whenWritten(arg: Arg, output: Output): Output {
     type: `${output.type} | null`,
     decode: (index) => {
       const decoded = output.decode(index);
-      return { value: `result.value > 0 ? ${decoded.pre === undefined ? decoded.value : `(() => { ${decoded.pre} return ${decoded.value}; })()`} : null` };
+      return {
+        value: `result.value > 0 ? ${decoded.pre === undefined ? decoded.value : `(() => { ${decoded.pre} return ${decoded.value}; })()`} : null`
+      };
     }
   };
 }
@@ -556,10 +683,7 @@ function callTs(call: Call, planned: Planned): { readonly signature: string; rea
       returnType = only?.type ?? "never";
       expression = only?.value ?? "";
     } else {
-      const entries = [
-        ...(yieldsRet ? [{ name: retName, type: "number", value: "result.value" }] : []),
-        ...decoded
-      ];
+      const entries = [...(yieldsRet ? [{ name: retName, type: "number", value: "result.value" }] : []), ...decoded];
       returnType = `{ ${entries.map((entry) => `readonly ${entry.name}: ${entry.type}`).join("; ")} }`;
       expression = `{ ${entries.map((entry) => `${entry.name}: ${entry.value}`).join(", ")} }`;
     }

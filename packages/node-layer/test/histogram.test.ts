@@ -75,9 +75,15 @@ try {
   const guest = await session.run({ argv: ["-e", SCRIPT] });
   assert.equal(guest.code, 0, guest.stderr);
   const guestLines = guest.stdout.trimEnd().split("\n");
-  const differing = hostLines.flatMap((line, i) => (guestLines[i] === line ? [] : [`host:  ${line}\nguest: ${guestLines[i] ?? "(missing)"}`]));
+  const differing = hostLines.flatMap((line, i) =>
+    guestLines[i] === line ? [] : [`host:  ${line}\nguest: ${guestLines[i] ?? "(missing)"}`]
+  );
   assert.equal(guestLines.length, hostLines.length, "guest printed as many query results as host Node");
-  assert.deepEqual(differing, [], `guest histogram queries differ from host Node:\n${differing.slice(0, 20).join("\n")}`);
+  assert.deepEqual(
+    differing,
+    [],
+    `guest histogram queries differ from host Node:\n${differing.slice(0, 20).join("\n")}`
+  );
   console.log(`histogram: ${hostLines.length} query results identical to host Node`);
 } finally {
   await session.close();

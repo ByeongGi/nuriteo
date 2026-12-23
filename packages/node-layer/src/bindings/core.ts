@@ -141,12 +141,17 @@ export function typesBinding(): BindingObject {
     isStringObject,
     isSymbolObject,
     isBoxedPrimitive: (value: unknown) =>
-      isNumberObject(value) || isStringObject(value) || isBooleanObject(value) || isBigIntObject(value) || isSymbolObject(value),
+      isNumberObject(value) ||
+      isStringObject(value) ||
+      isBooleanObject(value) ||
+      isBigIntObject(value) ||
+      isSymbolObject(value),
     isNativeError: (value: unknown) => value instanceof Error || tag(value) === "[object Error]",
     isRegExp: branded(getterOf(RegExp.prototype, "source")),
     isAsyncFunction: (value: unknown) => typeof value === "function" && /^\[object Async/.test(tag(value)),
     isGeneratorFunction: (value: unknown) => typeof value === "function" && /GeneratorFunction\]$/.test(tag(value)),
-    isGeneratorObject: (value: unknown) => tag(value) === "[object Generator]" || tag(value) === "[object AsyncGenerator]",
+    isGeneratorObject: (value: unknown) =>
+      tag(value) === "[object Generator]" || tag(value) === "[object AsyncGenerator]",
     // Plain JS has no brand check for promises; `then` would mark a rejection handled.
     isPromise: (value: unknown) => value instanceof Promise,
     isMap: branded(getterOf(Map.prototype, "size")),
@@ -184,7 +189,12 @@ export function utilBinding(rt: Runtime): BindingObject {
      * `source` is a module id whose named export `key` each property is, or (Node 26) a map from
      * each key to a module id whose whole exports object the property is.
      */
-    defineLazyProperties(target: object, source: string | Readonly<Record<string, string>>, keys: readonly string[], enumerable = true) {
+    defineLazyProperties(
+      target: object,
+      source: string | Readonly<Record<string, string>>,
+      keys: readonly string[],
+      enumerable = true
+    ) {
       for (const key of keys) {
         let value: unknown;
         let loaded = false;
@@ -209,7 +219,9 @@ export function utilBinding(rt: Runtime): BindingObject {
       }
     },
     getOwnNonIndexProperties(object: object, filter: number): (string | symbol)[] {
-      const keys = Reflect.ownKeys(object).filter((key) => typeof key === "symbol" || !INDEX.test(key) || Number(key) >= 2 ** 32 - 1);
+      const keys = Reflect.ownKeys(object).filter(
+        (key) => typeof key === "symbol" || !INDEX.test(key) || Number(key) >= 2 ** 32 - 1
+      );
       return keys.filter((key) => {
         if (typeof key === "string" && filter & UTIL_CONSTANTS.SKIP_STRINGS) return false;
         if (typeof key === "symbol" && filter & UTIL_CONSTANTS.SKIP_SYMBOLS) return false;
@@ -474,7 +486,16 @@ export function configBinding(): BindingObject {
   };
 }
 
-const OPTION_TYPES = { kNoOp: 0, kV8Option: 1, kBoolean: 2, kInteger: 3, kUInteger: 4, kString: 5, kHostPort: 6, kStringList: 7 } as const;
+const OPTION_TYPES = {
+  kNoOp: 0,
+  kV8Option: 1,
+  kBoolean: 2,
+  kInteger: 3,
+  kUInteger: 4,
+  kString: 5,
+  kHostPort: 6,
+  kStringList: 7
+} as const;
 const TYPE_CODE: Record<string, number> = {
   noop: OPTION_TYPES.kNoOp,
   v8: OPTION_TYPES.kV8Option,
@@ -497,7 +518,11 @@ const TLS_CIPHER_LIST_DEFAULT =
 function optionValues(overrides: ReadonlyMap<string, CliOptionValue>): Record<string, unknown> {
   const values = Object.create(null) as Record<string, unknown>;
   const copy = (value: CliOptionValue): unknown =>
-    Array.isArray(value) ? [...value] : typeof value === "object" && value !== null ? { __proto__: null, ...value } : value;
+    Array.isArray(value)
+      ? [...value]
+      : typeof value === "object" && value !== null
+        ? { __proto__: null, ...value }
+        : value;
   for (const option of CLI_OPTIONS) {
     values[option.name] = option.name === "--abort-on-uncaught-exception" ? false : copy(option.value);
     if (option.type === "boolean") values[`--no${option.name.slice(1)}`] = option.value !== true;
@@ -525,13 +550,23 @@ export function optionsBinding(rt: Runtime): BindingObject {
       options: new Map(
         CLI_OPTIONS.map((option) => [
           option.name,
-          { helpText: option.helpText, envVarSettings: option.envVarSettings, type: TYPE_CODE[option.type] ?? 0, defaultIsTrue: option.defaultIsTrue }
+          {
+            helpText: option.helpText,
+            envVarSettings: option.envVarSettings,
+            type: TYPE_CODE[option.type] ?? 0,
+            defaultIsTrue: option.defaultIsTrue
+          }
         ])
       ),
       aliases: new Map(CLI_ALIASES.map(([name, expansion]) => [name, [...expansion]]))
     }),
     getOptionsAsFlags: () => [],
-    getEmbedderOptions: () => ({ shouldNotRegisterESMLoader: false, noGlobalSearchPaths: false, noBrowserGlobals: false, hasEmbedderPreload: false }),
+    getEmbedderOptions: () => ({
+      shouldNotRegisterESMLoader: false,
+      noGlobalSearchPaths: false,
+      noBrowserGlobals: false,
+      hasEmbedderPreload: false
+    }),
     getEnvOptionsInputType: () => new Map(),
     getNamespaceOptionsInputType: () => new Map()
   };
@@ -552,7 +587,13 @@ export type PerformanceEntries = {
   /** Whether an observer of `type` (a PERFORMANCE_ENTRY_TYPES name) exists. */
   readonly observed: (type: (typeof PERFORMANCE_ENTRY_TYPES)[number]) => boolean;
   /** Calls lib/'s observerCallback; `start` is a host clock time in milliseconds. */
-  readonly notify: (name: string, type: string, start: number, duration: number, details: Record<string, unknown>) => void;
+  readonly notify: (
+    name: string,
+    type: string,
+    start: number,
+    duration: number,
+    details: Record<string, unknown>
+  ) => void;
 };
 
 const performanceEntriesOf = new WeakMap<Runtime, PerformanceEntries>();
@@ -597,7 +638,10 @@ export function performanceBinding(rt: Runtime, startNow: number): BindingObject
     notify: (name, type, start, duration, details) => {
       const callback = observerCallback;
       // MakeSyncCallback on the global object, with no resource of its own.
-      if (isCallable(callback)) rt.loop.callback(null, () => Reflect.apply(callback, undefined, [name, type, start - startNow, duration, details]));
+      if (isCallable(callback))
+        rt.loop.callback(null, () =>
+          Reflect.apply(callback, undefined, [name, type, start - startNow, duration, details])
+        );
     }
   });
   return {
@@ -640,7 +684,8 @@ export function inspectorBinding(): BindingObject {
     url: () => undefined,
     waitForDebugger: () => false,
     console: {},
-    consoleCall: (_inspectorMethod: unknown, nodeMethod: (...args: unknown[]) => unknown, ...args: unknown[]) => nodeMethod(...args),
+    consoleCall: (_inspectorMethod: unknown, nodeMethod: (...args: unknown[]) => unknown, ...args: unknown[]) =>
+      nodeMethod(...args),
     setConsoleExtensionInstaller() {},
     registerAsyncHook() {},
     setupNetworkTracking() {},
@@ -660,7 +705,12 @@ export function asyncContextFrameBinding(): BindingObject {
  * calls back, no channel gets an index, and the status notifications have no callback to reach.
  */
 export function diagnosticsChannelBinding(): BindingObject {
-  return { subscribers: new Uint32Array(1024), linkNativeChannel() {}, notifyChannelActive() {}, notifyChannelInactive() {} };
+  return {
+    subscribers: new Uint32Array(1024),
+    linkNativeChannel() {},
+    notifyChannelActive() {},
+    notifyChannelInactive() {}
+  };
 }
 
 /**
@@ -672,8 +722,14 @@ export function permissionBinding(): BindingObject {
     has: () => true,
     drop(_scope: unknown, reference?: unknown) {
       if (reference === undefined || reference === null) return;
-      const length = typeof reference === "string" ? new TextEncoder().encode(reference).byteLength : ArrayBuffer.isView(reference) ? reference.byteLength : String(reference).length;
-      if (length === 0) throw codedError(TypeError, "ERR_INVALID_ARG_VALUE", 'The "reference" argument must not be empty');
+      const length =
+        typeof reference === "string"
+          ? new TextEncoder().encode(reference).byteLength
+          : ArrayBuffer.isView(reference)
+            ? reference.byteLength
+            : String(reference).length;
+      if (length === 0)
+        throw codedError(TypeError, "ERR_INVALID_ARG_VALUE", 'The "reference" argument must not be empty');
     }
   };
 }

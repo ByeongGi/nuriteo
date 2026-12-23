@@ -70,7 +70,9 @@ function dependencyNames(manifestText: string | undefined): readonly string[] {
   return [...names].toSorted();
 }
 
-export function projectTypeScriptOptionsFromWorkspace(readText: (path: string) => string | undefined): ProjectTypeScriptOptions {
+export function projectTypeScriptOptionsFromWorkspace(
+  readText: (path: string) => string | undefined
+): ProjectTypeScriptOptions {
   const root = tsconfigChain(readText, "tsconfig.json");
   const sourceConfig = root[0] === undefined ? undefined : referencedSourceConfig(root[0], readText);
   const chain = sourceConfig === undefined ? root : [...tsconfigChain(readText, sourceConfig), ...root];
@@ -87,9 +89,19 @@ export function projectTypeScriptOptionsFromWorkspace(readText: (path: string) =
  */
 function referencedSourceConfig(source: string, readText: (path: string) => string | undefined): string | undefined {
   const root = parseJsonRecord(source);
-  if (root === undefined || !Array.isArray(root.files) || root.files.length > 0 || root.include !== undefined || !Array.isArray(root.references)) return undefined;
+  if (
+    root === undefined ||
+    !Array.isArray(root.files) ||
+    root.files.length > 0 ||
+    root.include !== undefined ||
+    !Array.isArray(root.references)
+  )
+    return undefined;
   const configs = root.references.flatMap((reference: unknown) => {
-    const path = isRecord(reference) && typeof reference.path === "string" ? normalizeRelativePath("tsconfig.json", reference.path) : undefined;
+    const path =
+      isRecord(reference) && typeof reference.path === "string"
+        ? normalizeRelativePath("tsconfig.json", reference.path)
+        : undefined;
     return path !== undefined && /^[^/]+\.json$/u.test(path) && readText(path) !== undefined ? [path] : [];
   });
   return configs.find((path) => includesSource(readText(path))) ?? configs[0];
@@ -126,12 +138,20 @@ function applyCompilerOptions(base: ProjectTypeScriptOptions, source: string): P
   const target = targetOption(compilerOptions.target);
   return {
     allowJs: booleanOption(compilerOptions, "allowJs", base.allowJs),
-    allowSyntheticDefaultImports: booleanOption(compilerOptions, "allowSyntheticDefaultImports", base.allowSyntheticDefaultImports),
+    allowSyntheticDefaultImports: booleanOption(
+      compilerOptions,
+      "allowSyntheticDefaultImports",
+      base.allowSyntheticDefaultImports
+    ),
     baseUrl: typeof compilerOptions.baseUrl === "string" ? compilerOptions.baseUrl : base.baseUrl,
     checkJs: booleanOption(compilerOptions, "checkJs", base.checkJs),
     esModuleInterop: booleanOption(compilerOptions, "esModuleInterop", base.esModuleInterop),
     experimentalDecorators: booleanOption(compilerOptions, "experimentalDecorators", base.experimentalDecorators),
-    forceConsistentCasingInFileNames: booleanOption(compilerOptions, "forceConsistentCasingInFileNames", base.forceConsistentCasingInFileNames),
+    forceConsistentCasingInFileNames: booleanOption(
+      compilerOptions,
+      "forceConsistentCasingInFileNames",
+      base.forceConsistentCasingInFileNames
+    ),
     isolatedModules: booleanOption(compilerOptions, "isolatedModules", base.isolatedModules),
     jsx: jsx ?? base.jsx,
     lib: lib === undefined ? base.lib : lib,
@@ -177,7 +197,9 @@ function normalizeRelativePath(fromFile: string, specifier: string): string | un
 
 function parseJsonRecord(source: string): JsonRecord | undefined {
   try {
-    const parsed: unknown = JSON.parse(stripJsonComments(source.replace(/^\uFEFF/u, "")).replace(/,(\s*[}\]])/gu, "$1"));
+    const parsed: unknown = JSON.parse(
+      stripJsonComments(source.replace(/^\uFEFF/u, "")).replace(/,(\s*[}\]])/gu, "$1")
+    );
     return isRecord(parsed) ? parsed : undefined;
   } catch {
     return undefined;
@@ -187,7 +209,7 @@ function parseJsonRecord(source: string): JsonRecord | undefined {
 export function stripJsonComments(source: string): string {
   let result = "";
   let index = 0;
-  let quote: "\"" | "'" | null = null;
+  let quote: '"' | "'" | null = null;
   while (index < source.length) {
     const current = source[index] ?? "";
     const next = source[index + 1];
@@ -202,7 +224,7 @@ export function stripJsonComments(source: string): string {
       index += 1;
       continue;
     }
-    if (current === "\"" || current === "'") {
+    if (current === '"' || current === "'") {
       quote = current;
       result += current;
       index += 1;
@@ -226,7 +248,14 @@ export function stripJsonComments(source: string): string {
 }
 
 function jsxOption(value: unknown): ProjectTypeScriptOptions["jsx"] | undefined {
-  if (value === "preserve" || value === "react" || value === "react-jsx" || value === "react-jsxdev" || value === "react-native") return value;
+  if (
+    value === "preserve" ||
+    value === "react" ||
+    value === "react-jsx" ||
+    value === "react-jsxdev" ||
+    value === "react-native"
+  )
+    return value;
   return undefined;
 }
 
@@ -234,7 +263,16 @@ function moduleOption(value: unknown): ProjectTypeScriptOptions["module"] | unde
   if (typeof value !== "string") return undefined;
   const normalized = value.toLocaleLowerCase();
   if (normalized === "commonjs") return "commonjs";
-  if (normalized === "es2015" || normalized === "es2020" || normalized === "es2022" || normalized === "esnext" || normalized === "node16" || normalized === "nodenext" || normalized === "preserve") return "esnext";
+  if (
+    normalized === "es2015" ||
+    normalized === "es2020" ||
+    normalized === "es2022" ||
+    normalized === "esnext" ||
+    normalized === "node16" ||
+    normalized === "nodenext" ||
+    normalized === "preserve"
+  )
+    return "esnext";
   return undefined;
 }
 
@@ -248,7 +286,8 @@ function targetOption(value: unknown): ProjectTypeScriptOptions["target"] | unde
   if (normalized === "es2018") return "es2018";
   if (normalized === "es2019") return "es2019";
   if (normalized === "es2020") return "es2020";
-  if (normalized === "es2021" || normalized === "es2022" || normalized === "es2023" || normalized === "esnext") return "esnext";
+  if (normalized === "es2021" || normalized === "es2022" || normalized === "es2023" || normalized === "esnext")
+    return "esnext";
   return undefined;
 }
 
@@ -281,10 +320,22 @@ function isRecord(value: unknown): value is JsonRecord {
  * but the editor's TypeScript has no tsconfig.json and its files live under `projectUrl`, so an
  * alias such as `@/*` would resolve from the root and never find a file.
  */
-export function resolveModulePaths(options: Pick<ProjectTypeScriptOptions, "baseUrl" | "paths">, projectUrl: string): Pick<ProjectTypeScriptOptions, "baseUrl" | "paths"> {
-  const baseUrl = options.baseUrl === undefined ? undefined : new URL(`${options.baseUrl.replace(/\/+$/u, "") || "."}/`, projectUrl).href;
-  const paths = options.paths === undefined
-    ? undefined
-    : Object.fromEntries(Object.entries(options.paths).map(([alias, targets]) => [alias, targets.map((target) => new URL(target, baseUrl ?? projectUrl).href)]));
+export function resolveModulePaths(
+  options: Pick<ProjectTypeScriptOptions, "baseUrl" | "paths">,
+  projectUrl: string
+): Pick<ProjectTypeScriptOptions, "baseUrl" | "paths"> {
+  const baseUrl =
+    options.baseUrl === undefined
+      ? undefined
+      : new URL(`${options.baseUrl.replace(/\/+$/u, "") || "."}/`, projectUrl).href;
+  const paths =
+    options.paths === undefined
+      ? undefined
+      : Object.fromEntries(
+          Object.entries(options.paths).map(([alias, targets]) => [
+            alias,
+            targets.map((target) => new URL(target, baseUrl ?? projectUrl).href)
+          ])
+        );
   return { baseUrl, paths };
 }

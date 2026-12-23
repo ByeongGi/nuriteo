@@ -84,7 +84,14 @@ const NGHTTP2_SESSION_SERVER = 0;
 
 /** node_http2_state.h: Http2SettingsIndex, and Http2OptionsIndex for what the JS side applies. */
 const IDX_SETTINGS_COUNT = 7;
-const IDX_OPTIONS = { MAX_HEADER_LIST_PAIRS: 5, MAX_OUTSTANDING_PINGS: 6, MAX_OUTSTANDING_SETTINGS: 7, MAX_SESSION_MEMORY: 8, CONNECTION_WINDOW_SIZE: 13, FLAGS: 14 } as const;
+const IDX_OPTIONS = {
+  MAX_HEADER_LIST_PAIRS: 5,
+  MAX_OUTSTANDING_PINGS: 6,
+  MAX_OUTSTANDING_SETTINGS: 7,
+  MAX_SESSION_MEMORY: 8,
+  CONNECTION_WINDOW_SIZE: 13,
+  FLAGS: 14
+} as const;
 /** http2.c's Http2OptionsIndex predates Node 26's CONNECTION_WINDOW_SIZE: its FLAGS is index 13. */
 const NATIVE_IDX_OPTIONS_FLAGS = 13;
 /** node_http2.h kDefaultConnectionWindowSize. */
@@ -103,8 +110,20 @@ const SETTINGS_ORDER: readonly (readonly [number, number])[] = [
 const DEFAULT_SETTINGS = [4096, 1, 65535, 16384, 0xffffffff, 65535, 0];
 
 /** SessionJSFields: three u8 fields, then two u32 fields with their defaults. */
-const FIELDS = { kBitfield: 0, kSessionPriorityListenerCount: 1, kSessionFrameErrorListenerCount: 2, kSessionMaxInvalidFrames: 4, kSessionMaxRejectedStreams: 8, kSessionUint8FieldCount: 12 } as const;
-const BITS = { kSessionHasRemoteSettingsListeners: 0, kSessionRemoteSettingsIsUpToDate: 1, kSessionHasPingListeners: 2, kSessionHasAltsvcListeners: 3 } as const;
+const FIELDS = {
+  kBitfield: 0,
+  kSessionPriorityListenerCount: 1,
+  kSessionFrameErrorListenerCount: 2,
+  kSessionMaxInvalidFrames: 4,
+  kSessionMaxRejectedStreams: 8,
+  kSessionUint8FieldCount: 12
+} as const;
+const BITS = {
+  kSessionHasRemoteSettingsListeners: 0,
+  kSessionRemoteSettingsIsUpToDate: 1,
+  kSessionHasPingListeners: 2,
+  kSessionHasAltsvcListeners: 3
+} as const;
 
 /** native/http2.c's frame table slots. */
 const F = { TYPE: 0, FLAGS: 1, ID: 2, LENGTH: 3, A: 4, B: 5, C: 6, D: 7, SEND: 8 } as const;
@@ -135,7 +154,11 @@ type JsCallbacks = {
 };
 
 /** NgHttp2StreamWrite: bytes on their way out, and the request to complete once they are on the socket. */
-type Outgoing = { readonly bytes: Uint8Array; readonly request: StreamRequest | undefined; readonly stream: Http2StreamLike | undefined };
+type Outgoing = {
+  readonly bytes: Uint8Array;
+  readonly request: StreamRequest | undefined;
+  readonly stream: Http2StreamLike | undefined;
+};
 type Http2StreamLike = AsyncWrap & { readonly id: () => number };
 
 /** A stream handle lib/ hands to consume(): a TCP socket, a pipe, or a TLS socket. */
@@ -171,7 +194,11 @@ function translateError(code: number): number {
 /** A V8 OneByteString of `length` bytes. */
 function latin1(bytes: Uint8Array): string {
   let text = "";
-  for (let at = 0; at < bytes.byteLength; at += 8192) text += String.fromCharCode.apply(null, bytes.subarray(at, Math.min(at + 8192, bytes.byteLength)) as unknown as number[]);
+  for (let at = 0; at < bytes.byteLength; at += 8192)
+    text += String.fromCharCode.apply(
+      null,
+      bytes.subarray(at, Math.min(at + 8192, bytes.byteLength)) as unknown as number[]
+    );
   return text;
 }
 
@@ -214,16 +241,25 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     native.provide({
       http2: {
         begin_headers: (h: number, id: number, category: number) => of(h).onBeginHeaders(id, category),
-        header: (h: number, id: number, name: number, nameLength: number, value: number, valueLength: number, flags: number) =>
-          of(h).onHeader(id, name, nameLength, value, valueLength, flags),
+        header: (
+          h: number,
+          id: number,
+          name: number,
+          nameLength: number,
+          value: number,
+          valueLength: number,
+          flags: number
+        ) => of(h).onHeader(id, name, nameLength, value, valueLength, flags),
         frame_recv: (h: number) => of(h).onFrameReceive(),
         invalid_frame: (h: number, code: number) => of(h).onInvalidFrame(code),
         stream_close: (h: number, id: number, code: number) => of(h).onStreamClose(id, code >>> 0),
         data_chunk: (h: number, id: number, data: number, length: number) => of(h).onDataChunk(id, data, length),
-        frame_not_send: (h: number, streamId: number, frameId: number, type: number, code: number) => of(h).onFrameNotSent(streamId, frameId, type, code),
+        frame_not_send: (h: number, streamId: number, frameId: number, type: number, code: number) =>
+          of(h).onFrameNotSent(streamId, frameId, type, code),
         goaway_sent: (h: number) => of(h).onGoawaySent(),
         error: (h: number, code: number) => of(h).onNghttpError(code),
-        send_data: (h: number, id: number, framehd: number, length: number, padding: number) => of(h).onSendData(id, framehd, length, padding),
+        send_data: (h: number, id: number, framehd: number, length: number, padding: number) =>
+          of(h).onSendData(id, framehd, length, padding),
         read_data: (h: number, id: number, length: number, flags: number) => of(h).onReadData(id, length, flags)
       }
     });
@@ -320,7 +356,10 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
   /** WriteWrap::Done: the request's oncomplete with (status, stream handle, undefined). */
   const writeDone = (request: StreamRequest, status: number, handle: AsyncWrap): void => {
     const oncomplete = completionOf(request, status);
-    if (oncomplete !== undefined) makeCallback(asResource(request) ?? handle, () => Reflect.apply(oncomplete, request, [status, handle, undefined]));
+    if (oncomplete !== undefined)
+      makeCallback(asResource(request) ?? handle, () =>
+        Reflect.apply(oncomplete, request, [status, handle, undefined])
+      );
   };
 
   /** The request a session's own socket writes complete through. */
@@ -456,14 +495,27 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     readonly #maxHeaderPairs: number;
     readonly #maxPings: number;
     readonly #maxSettings: number;
-    readonly stats = { start: rt.host.clock.now(), frameCount: 0, dataSent: 0, dataReceived: 0, streamCount: 0, pingRtt: 0, maxConcurrentStreams: 0, streamAverageDuration: 0 };
+    readonly stats = {
+      start: rt.host.clock.now(),
+      frameCount: 0,
+      dataSent: 0,
+      dataReceived: 0,
+      streamCount: 0,
+      pingRtt: 0,
+      maxConcurrentStreams: 0,
+      streamAverageDuration: 0
+    };
 
     constructor(type: unknown) {
       super();
       this.#type = Number(type) | 0;
       const flags = optionsBuffer[IDX_OPTIONS.FLAGS] ?? 0;
-      const option = (index: number, fallback: number): number => (flags & (1 << index) ? (optionsBuffer[index] ?? fallback) : fallback);
-      this.#maxSessionMemory = flags & (1 << IDX_OPTIONS.MAX_SESSION_MEMORY) ? (optionsBuffer[IDX_OPTIONS.MAX_SESSION_MEMORY] ?? 0) * 1_000_000 : DEFAULT_MAX_SESSION_MEMORY;
+      const option = (index: number, fallback: number): number =>
+        flags & (1 << index) ? (optionsBuffer[index] ?? fallback) : fallback;
+      this.#maxSessionMemory =
+        flags & (1 << IDX_OPTIONS.MAX_SESSION_MEMORY)
+          ? (optionsBuffer[IDX_OPTIONS.MAX_SESSION_MEMORY] ?? 0) * 1_000_000
+          : DEFAULT_MAX_SESSION_MEMORY;
       const pairs = option(IDX_OPTIONS.MAX_HEADER_LIST_PAIRS, DEFAULT_MAX_HEADER_LIST_PAIRS);
       this.#maxHeaderPairs = Math.max(pairs, this.#type === NGHTTP2_SESSION_SERVER ? 4 : 1);
       this.#maxPings = option(IDX_OPTIONS.MAX_OUTSTANDING_PINGS, DEFAULT_MAX_PINGS);
@@ -473,7 +525,11 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       fields.setUint32(FIELDS.kSessionMaxRejectedStreams, 100, true);
       // FetchAllowedRemoteCustomSettings: bit 16 marks a setting the peer has not sent yet.
       const extra = settingsBuffer[IDX_SETTINGS_COUNT + 1] ?? 0;
-      for (let i = 0; i < extra; i += 1) this.#remoteCustom.push({ id: ((settingsBuffer[IDX_SETTINGS_COUNT + 2 + i * 2] ?? 0) & 0xffff) | (1 << 16), value: 0 });
+      for (let i = 0; i < extra; i += 1)
+        this.#remoteCustom.push({
+          id: ((settingsBuffer[IDX_SETTINGS_COUNT + 2 + i * 2] ?? 0) & 0xffff) | (1 << 16),
+          value: 0
+        });
       const { native } = nativeHere();
       const options = native.alloc((NATIVE_IDX_OPTIONS_FLAGS + 1) * 4);
       const nativeOptions = new Uint32Array(native.exports.memory.buffer, options, NATIVE_IDX_OPTIONS_FLAGS + 1);
@@ -484,7 +540,11 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       if (this.#h === 0) throw new RangeError("node-native.wasm could not create an HTTP/2 session");
       // Node 26's Http2Session constructor: the connection's local window is set before anything is
       // advertised, from options.connectionWindowSize or 65535, as nghttp2_session_set_local_window_size.
-      wasmCall("h2_set_local_window_size", this.#h, option(IDX_OPTIONS.CONNECTION_WINDOW_SIZE, DEFAULT_CONNECTION_WINDOW_SIZE) | 0);
+      wasmCall(
+        "h2_set_local_window_size",
+        this.#h,
+        option(IDX_OPTIONS.CONNECTION_WINDOW_SIZE, DEFAULT_CONNECTION_WINDOW_SIZE) | 0
+      );
       this.#input = new NativeBuffer(native);
       sessions.set(this.#h, this);
       finalizer.register(this, this.#h, this);
@@ -616,7 +676,8 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
 
     consume(handle: unknown): void {
       scope(() => {
-        if (typeof handle !== "object" || handle === null || !isCallable(Reflect.get(handle, "writev"))) throw new TypeError("http2: consume() needs a stream handle");
+        if (typeof handle !== "object" || handle === null || !isCallable(Reflect.get(handle, "writev")))
+          throw new TypeError("http2: consume() needs a stream handle");
         const socket = handle as ConsumedStream;
         this.#socket = socket;
         this.#previousOnread = socket.onread;
@@ -666,7 +727,9 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
         this.#memory += SETTINGS_SIZE;
         this.h2scope(() => {
           this.#updateLocalCustomSettings(settings.entries);
-          this.with(0, (h) => wasmCall("h2_submit_settings", h, settingsInWasm(settings.entries), settings.entries.length));
+          this.with(0, (h) =>
+            wasmCall("h2_submit_settings", h, settingsInWasm(settings.entries), settings.entries.length)
+          );
         });
         this.#settings.push(settings);
         return true;
@@ -701,7 +764,17 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
           const { native, scratch } = nativeHere();
           const pointer = native.copyIn(scratch, block.bytes);
           const id = this.with(NG.ERR_SESSION_CLOSING, (h) =>
-            wasmCall("h2_submit_request", h, Number(parent) | 0, Number(weight) | 0, exclusive === true ? 1 : 0, pointer, block.bytes.byteLength - 1, block.count, flags & STREAM_OPTION_EMPTY_PAYLOAD ? 1 : 0)
+            wasmCall(
+              "h2_submit_request",
+              h,
+              Number(parent) | 0,
+              Number(weight) | 0,
+              exclusive === true ? 1 : 0,
+              pointer,
+              block.bytes.byteLength - 1,
+              block.count,
+              flags & STREAM_OPTION_EMPTY_PAYLOAD ? 1 : 0
+            )
           );
           if (id > 0) stream = Http2Stream.create(this, id, NG.HCAT_HEADERS, flags);
           return id;
@@ -715,7 +788,9 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     }
 
     setLocalWindowSize(size: unknown): number {
-      return scope(() => this.with(0, (h) => this.h2scope(() => wasmCall("h2_set_local_window_size", h, Number(size) | 0))));
+      return scope(() =>
+        this.with(0, (h) => this.h2scope(() => wasmCall("h2_set_local_window_size", h, Number(size) | 0)))
+      );
     }
 
     updateChunksSent(): number {
@@ -751,7 +826,9 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
           const bytes = new Uint8Array(text.length + 1);
           bytes.set(latin1Bytes(text));
           const { native, scratch } = nativeHere();
-          this.with(0, (h) => wasmCall("h2_submit_origin", h, native.copyIn(scratch, bytes), text.length, Number(count) >>> 0));
+          this.with(0, (h) =>
+            wasmCall("h2_submit_origin", h, native.copyIn(scratch, bytes), text.length, Number(count) >>> 0)
+          );
         })
       );
     }
@@ -766,7 +843,9 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
           both.set(v, o.byteLength);
           const { native, scratch } = nativeHere();
           const pointer = native.copyIn(scratch, both);
-          this.with(0, (h) => wasmCall("h2_submit_altsvc", h, Number(id) | 0, pointer, o.byteLength, pointer + o.byteLength, v.byteLength));
+          this.with(0, (h) =>
+            wasmCall("h2_submit_altsvc", h, Number(id) | 0, pointer, o.byteLength, pointer + o.byteLength, v.byteLength)
+          );
         })
       );
     }
@@ -776,7 +855,8 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     /** Http2Settings::Update: the current values, then the additional settings this side tracks. */
     #refreshSettings(local: boolean): void {
       this.with(undefined, (h) => {
-        for (const [index, id] of SETTINGS_ORDER) settingsBuffer[index] = wasmCall(local ? "h2_local_setting" : "h2_remote_setting", h, id) >>> 0;
+        for (const [index, id] of SETTINGS_ORDER)
+          settingsBuffer[index] = wasmCall(local ? "h2_local_setting" : "h2_remote_setting", h, id) >>> 0;
       });
       const custom = local ? this.#localCustom : this.#remoteCustom;
       let count = 0;
@@ -978,7 +1058,9 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
      */
     #flushingBeforeClose(): boolean {
       if (!this.#gracefulClose || this.#h === 0) return false;
-      return wasmCall("h2_want_read", this.#h) === 0 && (wasmCall("h2_want_write", this.#h) !== 0 || this.#writeInProgress);
+      return (
+        wasmCall("h2_want_read", this.#h) === 0 && (wasmCall("h2_want_write", this.#h) !== 0 || this.#writeInProgress)
+      );
     }
 
     /**
@@ -1043,7 +1125,11 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       this.#chunksSent += 1;
       this.#writeInProgress = true;
       const request = new SessionWriteWrap((status) => this.#afterWrite(status));
-      const err = socket.writev(request, this.#outgoing.map((write) => write.bytes), true);
+      const err = socket.writev(
+        request,
+        this.#outgoing.map((write) => write.bytes),
+        true
+      );
       const async = err === 0 && streamBaseState[STREAM_STATE.kLastWriteWasAsync] !== 0;
       if (!async) {
         this.#writeInProgress = false;
@@ -1083,7 +1169,8 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
         this.#outgoing = [];
         this.#outgoingLength = 0;
         // Node passes 0 here whatever the socket said (a TODO in node_http2.cc).
-        for (const write of done) if (write.request !== undefined && write.stream !== undefined) writeDone(write.request, 0, write.stream);
+        for (const write of done)
+          if (write.request !== undefined && write.stream !== undefined) writeDone(write.request, 0, write.stream);
       }
       if (this.#pendingRst.length > 0) {
         const ids = this.#pendingRst;
@@ -1127,7 +1214,8 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       const stream = this.#streams.get(id);
       if (stream === undefined) {
         if (!this.#canAddStream()) {
-          if (this.#rejectedStreams++ > this.#field32(FIELDS.kSessionMaxRejectedStreams)) return NG.ERR_CALLBACK_FAILURE;
+          if (this.#rejectedStreams++ > this.#field32(FIELDS.kSessionMaxRejectedStreams))
+            return NG.ERR_CALLBACK_FAILURE;
           wasmCall("h2_submit_rst_stream", this.#h, id, NG.ENHANCE_YOUR_CALM);
           return NG.ERR_TEMPORAL_CALLBACK_FAILURE;
         }
@@ -1142,7 +1230,10 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     onHeader(id: number, name: number, nameLength: number, value: number, valueLength: number, flags: number): number {
       const stream = this.#streams.get(id);
       if (stream === undefined) return NG.ERR_TEMPORAL_CALLBACK_FAILURE;
-      if (!stream.isDestroyed() && !stream.addHeader(latin1(view(name, nameLength)), latin1(view(value, valueLength)), flags)) {
+      if (
+        !stream.isDestroyed() &&
+        !stream.addHeader(latin1(view(name, nameLength)), latin1(view(value, valueLength)), flags)
+      ) {
         stream.submitRstStream(NG.ENHANCE_YOUR_CALM);
         return NG.ERR_TEMPORAL_CALLBACK_FAILURE;
       }
@@ -1192,7 +1283,8 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
           const count = frame[F.A] ?? 0;
           const entries = frame[F.B] ?? 0;
           const origins: string[] = [];
-          for (let i = 0; i < count; i += 1) origins.push(latin1(view(native.u32(entries + i * 8), native.u32(entries + i * 8 + 4))));
+          for (let i = 0; i < count; i += 1)
+            origins.push(latin1(view(native.u32(entries + i * 8), native.u32(entries + i * 8 + 4))));
           this.#callJs(callbacks().origin, this, [origins]);
           break;
         }
@@ -1226,7 +1318,8 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
 
     #handleSettings(flags: number, count: number, entries: number): void {
       if (!(flags & NG.FLAG_ACK)) {
-        this.fields[FIELDS.kBitfield] = (this.fields[FIELDS.kBitfield] ?? 0) & ~(1 << BITS.kSessionRemoteSettingsIsUpToDate);
+        this.fields[FIELDS.kBitfield] =
+          (this.fields[FIELDS.kBitfield] ?? 0) & ~(1 << BITS.kSessionRemoteSettingsIsUpToDate);
         if (this.#remoteCustom.length > 0) {
           const data = new DataView(nativeHere().native.exports.memory.buffer);
           for (let i = 0; i < count; i += 1) {
@@ -1274,7 +1367,12 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
         this.#customRecvError = "ERR_HTTP2_TOO_MANY_INVALID_FRAMES";
         return 1;
       }
-      if (code < NG.ERR_FATAL || code === NG.ERR_STREAM_CLOSED || code === NG.ERR_FLOW_CONTROL || code === NG.ERR_PROTO) {
+      if (
+        code < NG.ERR_FATAL ||
+        code === NG.ERR_STREAM_CLOSED ||
+        code === NG.ERR_FLOW_CONTROL ||
+        code === NG.ERR_PROTO
+      ) {
         this.#callJs(callbacks().error, this, [code]);
       }
       return 0;
@@ -1320,7 +1418,8 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     }
 
     onGoawaySent(): void {
-      if (!this.#closing && !this.#destroyed && !this.#gracefulClose && !this.#goawayInitiated) this.#internalGoawaySent = true;
+      if (!this.#closing && !this.#destroyed && !this.#gracefulClose && !this.#goawayInitiated)
+        this.#internalGoawaySent = true;
     }
 
     onNghttpError(code: number): void {
@@ -1334,7 +1433,8 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       this.#copyOutgoing(view(framehd, 9));
       if (padding > 0) this.#copyOutgoing(new Uint8Array([padding - 1]));
       for (const write of stream.takeOutbound(length)) this.#pushOutgoing({ ...write, stream });
-      if (padding > 1) this.#pushOutgoing({ bytes: new Uint8Array(padding - 1), request: undefined, stream: undefined });
+      if (padding > 1)
+        this.#pushOutgoing({ bytes: new Uint8Array(padding - 1), request: undefined, stream: undefined });
       return 0;
     }
 
@@ -1414,12 +1514,19 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
 
     constructor(key?: unknown, session?: Http2Session, id?: number, category?: number) {
       super();
-      if (key !== CREATE || session === undefined || id === undefined || category === undefined) throw new TypeError("Illegal constructor");
+      if (key !== CREATE || session === undefined || id === undefined || category === undefined)
+        throw new TypeError("Illegal constructor");
       this.#session = session;
       this.#id = id;
       this.category = category;
       this.#maxHeaderPairs = session.maxHeaderPairs === 0 ? DEFAULT_MAX_HEADER_LIST_PAIRS : session.maxHeaderPairs;
-      this.#maxHeaderLength = Math.min(session.with(MAX_MAX_HEADER_LIST_SIZE, (h) => wasmCall("h2_local_setting", h, NG.SETTINGS_MAX_HEADER_LIST_SIZE) >>> 0), MAX_MAX_HEADER_LIST_SIZE);
+      this.#maxHeaderLength = Math.min(
+        session.with(
+          MAX_MAX_HEADER_LIST_SIZE,
+          (h) => wasmCall("h2_local_setting", h, NG.SETTINGS_MAX_HEADER_LIST_SIZE) >>> 0
+        ),
+        MAX_MAX_HEADER_LIST_SIZE
+      );
     }
 
     /** Http2Stream::New. */
@@ -1469,7 +1576,17 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       scope(() => {
         if (this.#destroyed) return;
         this.#session.h2scope(() =>
-          this.#session.with(0, (h) => wasmCall("h2_submit_priority", h, this.#id, Number(parent) | 0, Number(weight) | 0, exclusive === true ? 1 : 0, silent === true ? 1 : 0))
+          this.#session.with(0, (h) =>
+            wasmCall(
+              "h2_submit_priority",
+              h,
+              this.#id,
+              Number(parent) | 0,
+              Number(weight) | 0,
+              exclusive === true ? 1 : 0,
+              silent === true ? 1 : 0
+            )
+          )
         );
       });
     }
@@ -1482,7 +1599,9 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
         const ret = this.#session.h2scope(() => {
           const { native, scratch } = nativeHere();
           const pointer = native.copyIn(scratch, block.bytes);
-          const id = this.#session.with(NG.ERR_SESSION_CLOSING, (h) => wasmCall("h2_submit_push_promise", h, this.#id, pointer, block.bytes.byteLength - 1, block.count));
+          const id = this.#session.with(NG.ERR_SESSION_CLOSING, (h) =>
+            wasmCall("h2_submit_push_promise", h, this.#id, pointer, block.bytes.byteLength - 1, block.count)
+          );
           if (id > 0) stream = Http2Stream.create(this.#session, id, NG.HCAT_HEADERS, Number(options) | 0);
           return id;
         });
@@ -1510,7 +1629,15 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
           const { native, scratch } = nativeHere();
           const pointer = native.copyIn(scratch, block.bytes);
           return this.#session.with(NG.ERR_SESSION_CLOSING, (h) =>
-            wasmCall("h2_submit_response", h, this.#id, pointer, block.bytes.byteLength - 1, block.count, flags & STREAM_OPTION_EMPTY_PAYLOAD ? 1 : 0)
+            wasmCall(
+              "h2_submit_response",
+              h,
+              this.#id,
+              pointer,
+              block.bytes.byteLength - 1,
+              block.count,
+              flags & STREAM_OPTION_EMPTY_PAYLOAD ? 1 : 0
+            )
           );
         });
       });
@@ -1573,7 +1700,11 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       } else {
         for (let i = 0; i < chunks.length; i += 2) {
           const chunk = chunks[i];
-          parts.push(ArrayBuffer.isView(chunk) ? bytesOf(chunk) : encodeString(String(chunk), encodingNamed(String(chunks[i + 1]))));
+          parts.push(
+            ArrayBuffer.isView(chunk)
+              ? bytesOf(chunk)
+              : encodeString(String(chunk), encodingNamed(String(chunks[i + 1])))
+          );
         }
       }
       return jsWrite(streamBaseState, request, (req) => this.#write(req, parts));
@@ -1632,7 +1763,9 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       return this.#session.h2scope(() => {
         const { native, scratch } = nativeHere();
         const pointer = native.copyIn(scratch, block.bytes);
-        return this.#session.with(NG.ERR_SESSION_CLOSING, (h) => wasmCall(name, h, this.#id, pointer, block.bytes.byteLength - 1, block.count));
+        return this.#session.with(NG.ERR_SESSION_CLOSING, (h) =>
+          wasmCall(name, h, this.#id, pointer, block.bytes.byteLength - 1, block.count)
+        );
       });
     }
 
@@ -1693,7 +1826,12 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     addHeader(name: string, value: string, flags: number): boolean {
       if (name.length === 0) return true;
       const length = name.length + value.length + 32;
-      if (!this.#session.hasMemoryFor(length) || this.#headers.length / 2 === this.#maxHeaderPairs || this.#headersLength + length > this.#maxHeaderLength) return false;
+      if (
+        !this.#session.hasMemoryFor(length) ||
+        this.#headers.length / 2 === this.#maxHeaderPairs ||
+        this.#headersLength + length > this.#maxHeaderLength
+      )
+        return false;
       if (this.#firstHeader === 0) this.#firstHeader = rt.host.clock.now();
       this.#headers.push(name, value);
       if (flags & NG.NV_FLAG_NO_INDEX) this.#sensitive.push(name);
@@ -1753,8 +1891,10 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
      */
     consumeInbound(value: unknown): void {
       if (this.#destroyed || this.#session.isDestroyed()) return;
-      if (typeof value !== "number") throw new TypeError("http2: consumeInbound expects a number (CHECK(args[0]->IsNumber()))");
-      if (!Number.isFinite(value) || value < 0 || Math.floor(value) !== value || value > Number.MAX_SAFE_INTEGER) return;
+      if (typeof value !== "number")
+        throw new TypeError("http2: consumeInbound expects a number (CHECK(args[0]->IsNumber()))");
+      if (!Number.isFinite(value) || value < 0 || Math.floor(value) !== value || value > Number.MAX_SAFE_INTEGER)
+        return;
       if (value >= this.#inboundUnconsumed) return;
       const consumed = this.#inboundUnconsumed - value;
       let memory = consumed;
@@ -1808,7 +1948,9 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     /** FlushRstStream: Node 26 sends it for a destroyed stream too (Destroy marks it first), and drops it from the pending list. */
     flushRstStream(): void {
       this.#session.removePendingRst(this.#id);
-      this.#session.h2scope(() => this.#session.with(0, (h) => wasmCall("h2_submit_rst_stream", h, this.#id, this.#code)));
+      this.#session.h2scope(() =>
+        this.#session.with(0, (h) => wasmCall("h2_submit_rst_stream", h, this.#id, this.#code))
+      );
     }
 
     /** OnSendData's side: `length` bytes from the head of the queue, splitting a chunk if needed. */
@@ -1880,7 +2022,8 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
     sessionStats,
     ...FIELDS,
     ...BITS,
-    nghttp2ErrorString: (code: unknown): string => nativeHere().native.cString(wasmCall("h2_strerror", Number(code) | 0)),
+    nghttp2ErrorString: (code: unknown): string =>
+      nativeHere().native.cString(wasmCall("h2_strerror", Number(code) | 0)),
     refreshDefaultSettings: (): void => {
       let flags = 0;
       DEFAULT_SETTINGS.forEach((value, index) => {
@@ -1901,9 +2044,34 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
       return bufferCopy(native.view(out, written));
     },
     setCallbackFunctions: (...fns: unknown[]): void => {
-      if (fns.length !== 11 || !fns.every(isCallable)) throw new TypeError("http2: setCallbackFunctions() needs 11 functions");
-      const [error, priority, settings, ping, headers, frameError, goawayData, altsvc, origin, streamTrailers, streamClose] = fns as Function[];
-      js = { error, priority, settings, ping, headers, frameError, goawayData, altsvc, origin, streamTrailers, streamClose } as JsCallbacks;
+      if (fns.length !== 11 || !fns.every(isCallable))
+        throw new TypeError("http2: setCallbackFunctions() needs 11 functions");
+      const [
+        error,
+        priority,
+        settings,
+        ping,
+        headers,
+        frameError,
+        goawayData,
+        altsvc,
+        origin,
+        streamTrailers,
+        streamClose
+      ] = fns as Function[];
+      js = {
+        error,
+        priority,
+        settings,
+        ping,
+        headers,
+        frameError,
+        goawayData,
+        altsvc,
+        origin,
+        streamTrailers,
+        streamClose
+      } as JsCallbacks;
     },
     Http2Stream,
     Http2Session,
@@ -1915,7 +2083,9 @@ export function http2Binding(rt: Runtime, nativeOf: () => Native): BindingObject
 /** The constants object as Initialize builds it: NODE_DEFINE_HIDDEN_CONSTANT ones are not enumerable. */
 function http2Constants(): Record<string, number | string> {
   const constants: Record<string, number | string> = {};
-  for (const [name, value] of Object.entries(HTTP2_HIDDEN_CONSTANTS)) Object.defineProperty(constants, name, { value, enumerable: false, writable: false, configurable: false });
-  for (const [name, value] of Object.entries(HTTP2_CONSTANTS)) Object.defineProperty(constants, name, { value, enumerable: true, writable: false, configurable: false });
+  for (const [name, value] of Object.entries(HTTP2_HIDDEN_CONSTANTS))
+    Object.defineProperty(constants, name, { value, enumerable: false, writable: false, configurable: false });
+  for (const [name, value] of Object.entries(HTTP2_CONSTANTS))
+    Object.defineProperty(constants, name, { value, enumerable: true, writable: false, configurable: false });
   return constants;
 }

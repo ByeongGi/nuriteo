@@ -20,7 +20,8 @@ export default async function EmbedExampleVersionPage({ params }: Props) {
   const versionNumber = publicVersionPathSegment(rawVersionNumber);
   if (publicIdPathSegment(publicId) === undefined || versionNumber === undefined) notFound();
   return renderEmbedExample(
-    async () => (await getPublicPublishedExampleVersion(createPublicServerApiClient(), { publicId, versionNumber })).data,
+    async () =>
+      (await getPublicPublishedExampleVersion(createPublicServerApiClient(), { publicId, versionNumber })).data,
     `/examples/${encodeURIComponent(publicId)}/versions/${versionNumber}`
   );
 }

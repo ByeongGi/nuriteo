@@ -33,8 +33,18 @@ function keccakP1600x12(state: Uint32Array, scratch: Uint32Array): void {
   for (let round = 0; round < 12; round += 1) {
     // theta
     for (let x = 0; x < 5; x += 1) {
-      c[2 * x] = (state[2 * x] ?? 0) ^ (state[2 * x + 10] ?? 0) ^ (state[2 * x + 20] ?? 0) ^ (state[2 * x + 30] ?? 0) ^ (state[2 * x + 40] ?? 0);
-      c[2 * x + 1] = (state[2 * x + 1] ?? 0) ^ (state[2 * x + 11] ?? 0) ^ (state[2 * x + 21] ?? 0) ^ (state[2 * x + 31] ?? 0) ^ (state[2 * x + 41] ?? 0);
+      c[2 * x] =
+        (state[2 * x] ?? 0) ^
+        (state[2 * x + 10] ?? 0) ^
+        (state[2 * x + 20] ?? 0) ^
+        (state[2 * x + 30] ?? 0) ^
+        (state[2 * x + 40] ?? 0);
+      c[2 * x + 1] =
+        (state[2 * x + 1] ?? 0) ^
+        (state[2 * x + 11] ?? 0) ^
+        (state[2 * x + 21] ?? 0) ^
+        (state[2 * x + 31] ?? 0) ^
+        (state[2 * x + 41] ?? 0);
     }
     for (let x = 0; x < 5; x += 1) {
       const before = 2 * ((x + 4) % 5);
@@ -128,7 +138,12 @@ function lengthEncode(value: number): Uint8Array {
 }
 
 /** KT128 (TurboSHAKE128, 32-byte chaining values) or KT256 (TurboSHAKE256, 64-byte) of `message`. */
-export function kangarooTwelve(bits: 128 | 256, message: Uint8Array, customization: Uint8Array, length: number): Uint8Array {
+export function kangarooTwelve(
+  bits: 128 | 256,
+  message: Uint8Array,
+  customization: Uint8Array,
+  length: number
+): Uint8Array {
   const rate = RATE[bits];
   const cvLength = bits === 128 ? 32 : 64;
   const encoded = lengthEncode(customization.byteLength);

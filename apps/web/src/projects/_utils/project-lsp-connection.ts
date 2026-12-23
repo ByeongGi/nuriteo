@@ -81,7 +81,11 @@ export function createLspConnection(endpoint: LspMessageEndpoint): LspConnection
       const result = await handler(params);
       post({ id, jsonrpc: "2.0", result: result ?? null });
     } catch (error) {
-      post({ error: { code: LSP_INTERNAL_ERROR, message: error instanceof Error ? error.message : String(error) }, id, jsonrpc: "2.0" });
+      post({
+        error: { code: LSP_INTERNAL_ERROR, message: error instanceof Error ? error.message : String(error) },
+        id,
+        jsonrpc: "2.0"
+      });
     }
   }
 
@@ -108,7 +112,8 @@ export function createLspConnection(endpoint: LspMessageEndpoint): LspConnection
       if (disposed) return;
       disposed = true;
       endpoint.removeEventListener("message", listener);
-      for (const request of pending.values()) request.reject(new LspResponseError(LSP_REQUEST_CANCELLED, "Connection disposed"));
+      for (const request of pending.values())
+        request.reject(new LspResponseError(LSP_REQUEST_CANCELLED, "Connection disposed"));
       pending.clear();
     },
     onNotification(method, handler) {

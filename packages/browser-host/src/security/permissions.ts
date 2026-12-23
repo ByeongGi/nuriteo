@@ -71,9 +71,7 @@ export class PermissionManager {
   }
 
   entries(scope?: PermissionScope): PermissionAuditEntry[] {
-    return this.auditLog
-      .filter((entry) => scope === undefined || entry.scope === scope)
-      .map((entry) => ({ ...entry }));
+    return this.auditLog.filter((entry) => scope === undefined || entry.scope === scope).map((entry) => ({ ...entry }));
   }
 
   #decision(request: PermissionRequest): PermissionDecision {

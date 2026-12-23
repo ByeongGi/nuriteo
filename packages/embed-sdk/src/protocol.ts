@@ -35,12 +35,12 @@ export interface EmbedHandshakeResult {
 
 /** Method name → [params, result]. */
 export interface EmbedMethodMap {
-  "handshake": [{ readonly versions: readonly number[] }, EmbedHandshakeResult];
-  "getFsSnapshot": [Record<string, never>, FsSnapshot];
-  "applyFsDiff": [FsDiff, null];
+  handshake: [{ readonly versions: readonly number[] }, EmbedHandshakeResult];
+  getFsSnapshot: [Record<string, never>, FsSnapshot];
+  applyFsDiff: [FsDiff, null];
   "editor.openFile": [{ readonly path: string | readonly string[] }, null];
   "preview.getUrl": [Record<string, never>, string | null];
-  "setView": [{ readonly view: EmbedView }, null];
+  setView: [{ readonly view: EmbedView }, null];
 }
 
 export type EmbedMethod = keyof EmbedMethodMap;
@@ -85,7 +85,12 @@ export interface EmbedRequest<M extends EmbedMethod = EmbedMethod> extends Envel
 
 export type EmbedResponse =
   | (Envelope & { readonly kind: "response"; readonly id: number; readonly ok: true; readonly result: unknown })
-  | (Envelope & { readonly kind: "response"; readonly id: number; readonly ok: false; readonly error: EmbedErrorPayload });
+  | (Envelope & {
+      readonly kind: "response";
+      readonly id: number;
+      readonly ok: false;
+      readonly error: EmbedErrorPayload;
+    });
 
 export interface EmbedEvent extends Envelope {
   readonly kind: "event";
@@ -122,10 +127,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isEnvelope(value: unknown): value is Record<string, unknown> & Envelope {
-  return isRecord(value)
-    && value.channel === EMBED_CHANNEL
-    && typeof value.version === "number"
-    && SUPPORTED_EMBED_PROTOCOL_VERSIONS.includes(value.version);
+  return (
+    isRecord(value) &&
+    value.channel === EMBED_CHANNEL &&
+    typeof value.version === "number" &&
+    SUPPORTED_EMBED_PROTOCOL_VERSIONS.includes(value.version)
+  );
 }
 
 function isMessageId(value: unknown): value is number {
@@ -167,7 +174,8 @@ export class EmbedProtocolError extends Error {
 export function normalizeProjectPath(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim().replace(/^\.?\/+/u, "");
-  if (trimmed.length === 0 || new TextEncoder().encode(trimmed).byteLength > EMBED_LIMITS.maxPathBytes) return undefined;
+  if (trimmed.length === 0 || new TextEncoder().encode(trimmed).byteLength > EMBED_LIMITS.maxPathBytes)
+    return undefined;
   if (/[\u0000-\u001f\u007f\\]/u.test(trimmed)) return undefined;
   const segments = trimmed.split("/");
   if (segments.some((segment) => segment.length === 0 || segment === "." || segment === "..")) return undefined;
@@ -181,7 +189,8 @@ export function validateParams<M extends EmbedMethod>(method: M, params: unknown
   switch (method) {
     case "handshake": {
       const versions = params.versions;
-      if (!Array.isArray(versions) || !versions.every((version) => Number.isSafeInteger(version))) throw bad("versions must be integers");
+      if (!Array.isArray(versions) || !versions.every((version) => Number.isSafeInteger(version)))
+        throw bad("versions must be integers");
       return { versions } as EmbedParams<M>;
     }
     case "getFsSnapshot":

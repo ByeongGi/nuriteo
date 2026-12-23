@@ -1,17 +1,114 @@
 import { mutationOptions } from "../browser-mutation.ts";
 
 import type { BrowserMutationOptions } from "../browser-mutation.ts";
-import { type ApiEmptyResult, type ApiResult, type DomainRequestOptions, invalidResponse, requireNoContent, validatedResult } from "../domain.ts";
+import {
+  type ApiEmptyResult,
+  type ApiResult,
+  type DomainRequestOptions,
+  invalidResponse,
+  requireNoContent,
+  validatedResult
+} from "../domain.ts";
 import { ApiConfigurationError, ApiError } from "../errors.ts";
 import { IncrementalSha256 } from "../incremental-sha256.ts";
 import type { ProjectOwner } from "./projects.ts";
 import type { ApiClient } from "../types.ts";
 
-
-import { abortSink, apiErrorFromRawResponse, bytesToBase64Url, cancelBody, cancelReader, hexToBase64, isRetryableStatus, normalizeBaseUrl, normalizeTransferFailure, normalizeTransferLimit, parseContentDescriptor, parseReconciliation, parseSaveCommit, parseSaveSession, parseUploadCapability, partRequest, projectTransferMessage, readCount, readRelayUploadExpectation, readTransferSize, requireSingleHeader, saveContext, saveSessionContext, transferAbortError, uploadCapabilityChecksum, validateContentDescriptorInput, validateDownloadResponse, validateIdempotencyKey, validatePartBatch, validateParts, validateProjectEtag, validateReceiptEtag, validateSha256Hex, validateUploadCapabilityInput, validateUploadPart, withTransferDeadline } from "./saves-validate.ts";
+import {
+  abortSink,
+  apiErrorFromRawResponse,
+  bytesToBase64Url,
+  cancelBody,
+  cancelReader,
+  hexToBase64,
+  isRetryableStatus,
+  normalizeBaseUrl,
+  normalizeTransferFailure,
+  normalizeTransferLimit,
+  parseContentDescriptor,
+  parseReconciliation,
+  parseSaveCommit,
+  parseSaveSession,
+  parseUploadCapability,
+  partRequest,
+  projectTransferMessage,
+  readCount,
+  readRelayUploadExpectation,
+  readTransferSize,
+  requireSingleHeader,
+  saveContext,
+  saveSessionContext,
+  transferAbortError,
+  uploadCapabilityChecksum,
+  validateContentDescriptorInput,
+  validateDownloadResponse,
+  validateIdempotencyKey,
+  validatePartBatch,
+  validateParts,
+  validateProjectEtag,
+  validateReceiptEtag,
+  validateSha256Hex,
+  validateUploadCapabilityInput,
+  validateUploadPart,
+  withTransferDeadline
+} from "./saves-validate.ts";
 
 export type { UploadCapabilityExpectation, RelayUploadExpectation } from "./saves-validate.ts";
-export { validateUploadPart, validatePartBatch, saveContext, saveSessionContext, validateOwner, validateUuid, validateProjectEtag, validateIdempotencyKey, validateSha256Hex, readTransferSize, readCount, validateParts, partRequest, parseSaveSession, parseUploadCapability, parseDirectUploadCapability, parseRelayUploadCapability, parseUploadHeaders, validateDirectUploadHeaders, validateRelayUploadHeaders, validateUploadCapabilityInput, validateCapabilityUrl, validateRelayPath, relayUploadPath, readRelayUploadExpectation, validateTransferOptionKeys, parseSaveCommit, parseReconciliation, parseContentDescriptor, validateContentDescriptorInput, readNonNegativeInteger, validateReceiptEtag, requireSingleHeader, normalizeTransferLimit, normalizeTransferTimeout, normalizeBaseUrl, withTransferDeadline, uploadCapabilityChecksum, transferAbortError, normalizeTransferFailure, validateDownloadResponse, apiErrorFromRawResponse, readProblemDetails, parseFieldViolations, cancelBody, cancelReader, abortSink, hexToBase64, bytesToBase64, bytesToBase64Url, decodeBase64Checksum, isRetryableStatus, projectTransferMessage } from "./saves-validate.ts";
+export {
+  validateUploadPart,
+  validatePartBatch,
+  saveContext,
+  saveSessionContext,
+  validateOwner,
+  validateUuid,
+  validateProjectEtag,
+  validateIdempotencyKey,
+  validateSha256Hex,
+  readTransferSize,
+  readCount,
+  validateParts,
+  partRequest,
+  parseSaveSession,
+  parseUploadCapability,
+  parseDirectUploadCapability,
+  parseRelayUploadCapability,
+  parseUploadHeaders,
+  validateDirectUploadHeaders,
+  validateRelayUploadHeaders,
+  validateUploadCapabilityInput,
+  validateCapabilityUrl,
+  validateRelayPath,
+  relayUploadPath,
+  readRelayUploadExpectation,
+  validateTransferOptionKeys,
+  parseSaveCommit,
+  parseReconciliation,
+  parseContentDescriptor,
+  validateContentDescriptorInput,
+  readNonNegativeInteger,
+  validateReceiptEtag,
+  requireSingleHeader,
+  normalizeTransferLimit,
+  normalizeTransferTimeout,
+  normalizeBaseUrl,
+  withTransferDeadline,
+  uploadCapabilityChecksum,
+  transferAbortError,
+  normalizeTransferFailure,
+  validateDownloadResponse,
+  apiErrorFromRawResponse,
+  readProblemDetails,
+  parseFieldViolations,
+  cancelBody,
+  cancelReader,
+  abortSink,
+  hexToBase64,
+  bytesToBase64,
+  bytesToBase64Url,
+  decodeBase64Checksum,
+  isRetryableStatus,
+  projectTransferMessage
+} from "./saves-validate.ts";
 
 export const UUID_V7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 export const PROJECT_ETAG = /^"project-v([1-9]\d*)"$/u;
@@ -45,10 +142,7 @@ export const DIRECT_UPLOAD_HEADERS = new Set([
   "x-amz-checksum-sha256",
   "x-amz-sdk-checksum-algorithm"
 ]);
-export const RELAY_UPLOAD_HEADERS = new Set([
-  "content-type",
-  "x-nuriteo-content-sha256"
-]);
+export const RELAY_UPLOAD_HEADERS = new Set(["content-type", "x-nuriteo-content-sha256"]);
 const BROWSER_MANAGED_UPLOAD_HEADERS = new Set(["content-length", "host"]);
 
 export interface SaveProjectInput {
@@ -101,9 +195,7 @@ export interface RelaySaveUploadCapability {
   readonly expectedBytes: number;
 }
 
-export type SaveUploadCapability =
-  | DirectSaveUploadCapability
-  | RelaySaveUploadCapability;
+export type SaveUploadCapability = DirectSaveUploadCapability | RelaySaveUploadCapability;
 
 export interface SaveSession {
   readonly sessionId: string;
@@ -209,9 +301,9 @@ export interface RelayUploadIdentity extends SaveSessionInput {
   readonly uploadMode: SaveUploadMode;
 }
 
-export type UploadSaveCapabilityOptions<
-  Capability extends SaveUploadCapability = SaveUploadCapability
-> = [Capability] extends [DirectSaveUploadCapability]
+export type UploadSaveCapabilityOptions<Capability extends SaveUploadCapability = SaveUploadCapability> = [
+  Capability
+] extends [DirectSaveUploadCapability]
   ? TransferRequestOptions
   : TransferRequestOptions & RelayUploadIdentity;
 
@@ -225,9 +317,7 @@ export interface RelaySaveUploadResult {
 }
 
 export type SaveUploadResult<Capability extends SaveUploadCapability = SaveUploadCapability> =
-  Capability extends DirectSaveUploadCapability
-    ? DirectSaveUploadResult
-    : RelaySaveUploadResult;
+  Capability extends DirectSaveUploadCapability ? DirectSaveUploadResult : RelaySaveUploadResult;
 
 export interface DownloadProjectContentOptions<Result> extends TransferRequestOptions {
   readonly baseUrl?: string;
@@ -239,10 +329,7 @@ export interface DownloadProjectContentOptions<Result> extends TransferRequestOp
 /** The chunk passed to write is borrowed only until the returned promise settles. */
 export interface ProjectContentSink<Result> {
   write(chunk: Uint8Array, signal: AbortSignal | undefined): Promise<void>;
-  complete(
-    descriptor: ProjectContentDescriptor,
-    signal: AbortSignal | undefined
-  ): Promise<Result>;
+  complete(descriptor: ProjectContentDescriptor, signal: AbortSignal | undefined): Promise<Result>;
   abort(reason: ProjectTransferError): Promise<void>;
 }
 
@@ -284,13 +371,7 @@ export async function createSaveSession(
     })
   );
   if (response.status !== 200 && response.status !== 201) throw invalidResponse(response);
-  const data = parseSaveSession(
-    response,
-    context,
-    physicalBytes,
-    parts.length,
-    bundleChecksum
-  );
+  const data = parseSaveSession(response, context, physicalBytes, parts.length, bundleChecksum);
   if ((response.status === 200) !== data.idempotentRetry) throw invalidResponse(response);
   return {
     data,
@@ -316,23 +397,25 @@ export async function issueSaveParts(
     if (!Array.isArray(value) || value.length !== parts.length || value.length > SAVE_MAX_PARTS) {
       throw invalidResponse(response);
     }
-    return Object.freeze(value.map((item, index) => {
-      const part = parts[index];
-      if (part === undefined) throw invalidResponse(response);
-      const capability = parseUploadCapability(item, {
-        context,
-        sessionId: context.sessionId,
-        partNumber: part.partNumber,
-        uploadKind: "part"
-      });
-      if (
-        capability.expectedBytes !== part.expectedBytes ||
-        uploadCapabilityChecksum(capability) !== hexToBase64(part.sha256)
-      ) {
-        throw invalidResponse(response);
-      }
-      return capability;
-    }));
+    return Object.freeze(
+      value.map((item, index) => {
+        const part = parts[index];
+        if (part === undefined) throw invalidResponse(response);
+        const capability = parseUploadCapability(item, {
+          context,
+          sessionId: context.sessionId,
+          partNumber: part.partNumber,
+          uploadKind: "part"
+        });
+        if (
+          capability.expectedBytes !== part.expectedBytes ||
+          uploadCapabilityChecksum(capability) !== hexToBase64(part.sha256)
+        ) {
+          throw invalidResponse(response);
+        }
+        return capability;
+      })
+    );
   });
 }
 
@@ -448,18 +531,15 @@ export async function uploadSaveCapability<Capability extends SaveUploadCapabili
     }
     let response: Response;
     try {
-      response = await fetchImplementation(
-        capability.transport === "direct" ? capability.url : capability.path,
-        {
-          method: "PUT",
-          body,
-          headers,
-          credentials: capability.transport === "direct" ? "omit" : "same-origin",
-          redirect: "error",
-          referrerPolicy: "no-referrer",
-          signal
-        }
-      );
+      response = await fetchImplementation(capability.transport === "direct" ? capability.url : capability.path, {
+        method: "PUT",
+        body,
+        headers,
+        credentials: capability.transport === "direct" ? "omit" : "same-origin",
+        redirect: "error",
+        referrerPolicy: "no-referrer",
+        signal
+      });
     } catch {
       if (signal.aborted) throw transferAbortError("upload", signal);
       throw new ProjectTransferError("upload", "transport", { retryable: true });
@@ -604,4 +684,3 @@ export async function downloadProjectContent<Result>(
     throw error instanceof ApiError ? error : transferError;
   }
 }
-

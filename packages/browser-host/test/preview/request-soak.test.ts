@@ -48,13 +48,17 @@ const freePort = (): Promise<number> =>
   new Promise((resolve, reject) => {
     const server = net.createServer().listen(0, "127.0.0.1", () => {
       const address = server.address();
-      server.close(() => (typeof address === "object" && address !== null ? resolve(address.port) : reject(new Error("no port"))));
+      server.close(() =>
+        typeof address === "object" && address !== null ? resolve(address.port) : reject(new Error("no port"))
+      );
     });
   });
 
 /** The browser's own CDP endpoint: every worker, nested ones included, can be collected and weighed. */
 async function browserCdp(port: number) {
-  const { webSocketDebuggerUrl } = (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as { webSocketDebuggerUrl: string };
+  const { webSocketDebuggerUrl } = (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as {
+    webSocketDebuggerUrl: string;
+  };
   const socket = new WebSocket(webSocketDebuggerUrl);
   await new Promise((resolve, reject) => {
     socket.onopen = resolve;
@@ -69,19 +73,25 @@ async function browserCdp(port: number) {
   const send = (method: string, params: object = {}, sessionId?: string): Promise<unknown> =>
     new Promise((resolve, reject) => {
       const id = next++;
-      waiting.set(id, (message) => (message.error === undefined ? resolve(message.result) : reject(new Error(`${method}: ${message.error.message}`))));
+      waiting.set(id, (message) =>
+        message.error === undefined ? resolve(message.result) : reject(new Error(`${method}: ${message.error.message}`))
+      );
       socket.send(JSON.stringify({ id, method, params, ...(sessionId === undefined ? {} : { sessionId }) }));
     });
   const sessions = new Map<string, string>();
   return {
     /** Collects garbage in every worker, then returns each one's used heap by target id. */
     async collectedWorkerHeaps(): Promise<Map<string, number>> {
-      const { targetInfos } = (await send("Target.getTargets")) as { targetInfos: { targetId: string; type: string }[] };
+      const { targetInfos } = (await send("Target.getTargets")) as {
+        targetInfos: { targetId: string; type: string }[];
+      };
       const heaps = new Map<string, number>();
       for (const target of targetInfos.filter((info) => info.type === "worker")) {
         let sessionId = sessions.get(target.targetId);
         if (sessionId === undefined) {
-          sessionId = ((await send("Target.attachToTarget", { targetId: target.targetId, flatten: true })) as { sessionId: string }).sessionId;
+          sessionId = (
+            (await send("Target.attachToTarget", { targetId: target.targetId, flatten: true })) as { sessionId: string }
+          ).sessionId;
           sessions.set(target.targetId, sessionId);
         }
         await send("HeapProfiler.collectGarbage", {}, sessionId);
@@ -118,7 +128,9 @@ try {
       for (let i = 0; i < n; i += 1) await (await fetch(`/page?${i}`)).text();
     }, count);
     sent += count;
-    const { live, served } = await frame.evaluate(async () => (await (await fetch("/records")).json()) as { live: number; served: number });
+    const { live, served } = await frame.evaluate(
+      async () => (await (await fetch("/records")).json()) as { live: number; served: number }
+    );
     const heaps = await cdp.collectedWorkerHeaps();
     // The server's worker: the one that came with it and holds the most.
     serverTarget ??= [...heaps].filter(([id]) => !before.has(id)).sort((a, b) => b[1] - a[1])[0]?.[0];
@@ -128,9 +140,18 @@ try {
     first ??= { server, kernelHeap, sent };
     last = { server, kernelHeap, live, served };
     const at = `after ${sent} requests`;
-    assert.ok(live <= LIVE_RECORDS, `${at}: the server's async_hooks records ${live} live resources; destroy must retire the rest`);
-    assert.ok(server - first.server <= SERVER_HEAP_GROWTH, `${at}: the server's worker heap grew ${MiB(server - first.server)} MiB since the first checkpoint`);
-    assert.ok(kernelHeap - first.kernelHeap <= KERNEL_HEAP_GROWTH, `${at}: the kernel heap grew ${kernelHeap - first.kernelHeap} bytes since the first checkpoint`);
+    assert.ok(
+      live <= LIVE_RECORDS,
+      `${at}: the server's async_hooks records ${live} live resources; destroy must retire the rest`
+    );
+    assert.ok(
+      server - first.server <= SERVER_HEAP_GROWTH,
+      `${at}: the server's worker heap grew ${MiB(server - first.server)} MiB since the first checkpoint`
+    );
+    assert.ok(
+      kernelHeap - first.kernelHeap <= KERNEL_HEAP_GROWTH,
+      `${at}: the kernel heap grew ${kernelHeap - first.kernelHeap} bytes since the first checkpoint`
+    );
   }
   assert.ok(first !== undefined);
   check(

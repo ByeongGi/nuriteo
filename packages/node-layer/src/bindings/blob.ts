@@ -24,7 +24,10 @@ class BlobHandle {
     return new BlobHandle(this.#bytes.slice(start, end));
   }
 
-  getReader(): { pull(callback: (status: number, buffer?: ArrayBuffer) => void): void; setWakeup(wakeup: () => void): void } {
+  getReader(): {
+    pull(callback: (status: number, buffer?: ArrayBuffer) => void): void;
+    setWakeup(wakeup: () => void): void;
+  } {
     let done = false;
     return {
       pull: (callback) => {

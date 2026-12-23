@@ -3,9 +3,7 @@ import assert from "node:assert/strict";
 import { createApiClient, getSetupStatus } from "../../src/index.ts";
 
 const baseUrl = requiredEnvironment("NURITEO_CLIENT_TEST_BASE_URL");
-const expected = parseBoolean(
-  requiredEnvironment("NURITEO_CLIENT_TEST_BOOTSTRAP_REQUIRED")
-);
+const expected = parseBoolean(requiredEnvironment("NURITEO_CLIENT_TEST_BOOTSTRAP_REQUIRED"));
 const client = createApiClient({ baseUrl });
 
 const result = await getSetupStatus(client);

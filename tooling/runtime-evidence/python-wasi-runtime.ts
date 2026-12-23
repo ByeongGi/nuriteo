@@ -36,23 +36,29 @@ assert.equal(sha256(sdkWasmBytes), SDK_WASM_SHA256);
 
 const project = new Map<string, string | Uint8Array>([
   ["helper.py", "VALUE = 42\n"],
-  ["main.py", [
-    "import json, sys",
-    "from helper import VALUE",
-    "with open('/workspace/project/result.txt', 'w') as target:",
-    "    target.write(str(VALUE))",
-    "print(json.dumps({'value': VALUE}))",
-    "sys.stderr.write('stderr-ok\\n')"
-  ].join("\n")],
-  ["network.py", [
-    "import socket",
-    "try:",
-    "    socket.create_connection(('127.0.0.1', 9), timeout=0.1)",
-    "except Exception as error:",
-    "    print(type(error).__name__)",
-    "else:",
-    "    raise RuntimeError('network unexpectedly available')"
-  ].join("\n")],
+  [
+    "main.py",
+    [
+      "import json, sys",
+      "from helper import VALUE",
+      "with open('/workspace/project/result.txt', 'w') as target:",
+      "    target.write(str(VALUE))",
+      "print(json.dumps({'value': VALUE}))",
+      "sys.stderr.write('stderr-ok\\n')"
+    ].join("\n")
+  ],
+  [
+    "network.py",
+    [
+      "import socket",
+      "try:",
+      "    socket.create_connection(('127.0.0.1', 9), timeout=0.1)",
+      "except Exception as error:",
+      "    print(type(error).__name__)",
+      "else:",
+      "    raise RuntimeError('network unexpectedly available')"
+    ].join("\n")
+  ],
   ["output.py", "print('x' * 2048)\n"],
   ["spin.py", "while True:\n    pass\n"]
 ]);
@@ -65,14 +71,16 @@ const snapshot = {
     for (const [name, bytes] of files) project.set(name, bytes);
   }
 };
-const createRuntime = async () => await createIntegrityPinnedWasmerPythonRuntime({
-  expectedPackageSha256: PYTHON_PACKAGE_SHA256,
-  expectedSdkWasmSha256: SDK_WASM_SHA256,
-  loadPackage: () => packageBytes,
-  loadSdkWasm: () => sdkWasmBytes,
-  snapshot,
-  createClient: ({ wasm, outputBytes }) => new Wasmer({ cache: false, wasm, outputBytes }) as unknown as WasmerPythonClient
-});
+const createRuntime = async () =>
+  await createIntegrityPinnedWasmerPythonRuntime({
+    expectedPackageSha256: PYTHON_PACKAGE_SHA256,
+    expectedSdkWasmSha256: SDK_WASM_SHA256,
+    loadPackage: () => packageBytes,
+    loadSdkWasm: () => sdkWasmBytes,
+    snapshot,
+    createClient: ({ wasm, outputBytes }) =>
+      new Wasmer({ cache: false, wasm, outputBytes }) as unknown as WasmerPythonClient
+  });
 
 const startedAt = performance.now();
 const python = createPythonWasiProjectAdapter({
@@ -83,7 +91,7 @@ const python = createPythonWasiProjectAdapter({
 });
 const output = await python.runScript("main.py", { env: { PYTHONUTF8: "1" } });
 assert.equal(output.exitCode, 0);
-assert.equal(output.stdout, "{\"value\": 42}\n");
+assert.equal(output.stdout, '{"value": 42}\n');
 assert.equal(output.stderr, "stderr-ok\n");
 assert.equal(new TextDecoder().decode(project.get("result.txt") as Uint8Array), "42");
 
@@ -127,17 +135,28 @@ await assert.rejects(timed.runScript("spin.py"), { code: "EPYTHONTIMEOUT" });
 
 const elapsedMs = performance.now() - startedAt;
 assert(elapsedMs < 30_000, `Python WASIX runtime evidence exceeded 30000ms: ${elapsedMs.toFixed(1)}ms`);
-console.log(JSON.stringify({
-  status: "pass-with-memory-enforcement-blocked",
-  pythonPackage: PYTHON_PACKAGE,
-  packageSha256: PYTHON_PACKAGE_SHA256,
-  packageBytes: packageBytes.byteLength,
-  sdkWasmSha256: SDK_WASM_SHA256,
-  sdkWasmBytes: sdkWasmBytes.byteLength,
-  elapsedMs: Number(elapsedMs.toFixed(1)),
-  verified: ["stdlib import", "project read/write", "stdout", "stderr", "stdio limit", "network disabled", "cancellation", "timeout"],
-  blocker: "Wasmer SDK does not expose a per-sandbox peak-memory limit or measurement"
-}));
+console.log(
+  JSON.stringify({
+    status: "pass-with-memory-enforcement-blocked",
+    pythonPackage: PYTHON_PACKAGE,
+    packageSha256: PYTHON_PACKAGE_SHA256,
+    packageBytes: packageBytes.byteLength,
+    sdkWasmSha256: SDK_WASM_SHA256,
+    sdkWasmBytes: sdkWasmBytes.byteLength,
+    elapsedMs: Number(elapsedMs.toFixed(1)),
+    verified: [
+      "stdlib import",
+      "project read/write",
+      "stdout",
+      "stderr",
+      "stdio limit",
+      "network disabled",
+      "cancellation",
+      "timeout"
+    ],
+    blocker: "Wasmer SDK does not expose a per-sandbox peak-memory limit or measurement"
+  })
+);
 
 function sha256(bytes: Uint8Array): string {
   return crypto.createHash("sha256").update(bytes).digest("hex");

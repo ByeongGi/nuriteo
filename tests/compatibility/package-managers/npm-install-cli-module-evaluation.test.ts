@@ -9,7 +9,9 @@ import {
 } from "../../../packages/node-runtime/src/index.ts";
 
 const repoRoot = new URL("../../..", import.meta.url).pathname;
-const installed = JSON.parse(fs.readFileSync(new URL("../../fixtures/package-managers/cli/npm/10.9.2/installed.json", import.meta.url), "utf8"));
+const installed = JSON.parse(
+  fs.readFileSync(new URL("../../fixtures/package-managers/cli/npm/10.9.2/installed.json", import.meta.url), "utf8")
+);
 const registry = new CliRegistry([installed]);
 const entry = registry.resolve("npm");
 const mountRoot = "/workspace";
@@ -133,16 +135,24 @@ assert.match(result.stdout, /added 4 packages/);
 assert.equal(workspace.exists("/workspace/project/node_modules"), true);
 assert.equal(workspace.exists("/workspace/project/node_modules/local-dep/package.json"), true);
 assert.equal(workspace.exists("/workspace/project/node_modules/.bin/local-dep"), true);
-assert.equal(workspace.readText("/workspace/project/node_modules/local-dep/lifecycle-marker.txt"), "local-dep:installed\n");
+assert.equal(
+  workspace.readText("/workspace/project/node_modules/local-dep/lifecycle-marker.txt"),
+  "local-dep:installed\n"
+);
 assert.equal(workspace.exists("/workspace/project/node_modules/fixture-peer-consumer/package.json"), true);
 assert.equal(workspace.exists("/workspace/project/node_modules/fixture-peer-provider/package.json"), true);
 assert.equal(workspace.exists("/workspace/project/node_modules/fixture-optional/package.json"), true);
-assert.equal(workspace.readText("/workspace/project/node_modules/fixture-optional/optional-marker.txt"), "fixture-optional:installed\n");
+assert.equal(
+  workspace.readText("/workspace/project/node_modules/fixture-optional/optional-marker.txt"),
+  "fixture-optional:installed\n"
+);
 const lockfile = JSON.parse(workspace.readText("/workspace/project/package-lock.json"));
 assert.equal(lockfile.lockfileVersion, 3);
 assert.equal(lockfile.packages["node_modules/local-dep"].link, true);
 assert.equal(lockfile.packages["node_modules/fixture-peer-consumer"].link, true);
-const peerConsumerManifest = JSON.parse(workspace.readText("/workspace/project/node_modules/fixture-peer-consumer/package.json"));
+const peerConsumerManifest = JSON.parse(
+  workspace.readText("/workspace/project/node_modules/fixture-peer-consumer/package.json")
+);
 assert.equal(peerConsumerManifest.peerDependencies["fixture-peer-provider"], "^1.0.0");
 assert.equal(lockfile.packages[""].optionalDependencies["fixture-optional"], "file:../fixture-optional");
 
@@ -166,11 +176,17 @@ assert.equal(ciResult.exitCode, 0);
 assert.match(ciResult.stdout, /added 4 packages/);
 assert.equal(workspace.exists("/workspace/project/node_modules/local-dep/package.json"), true);
 assert.equal(workspace.exists("/workspace/project/node_modules/.bin/local-dep"), true);
-assert.equal(workspace.readText("/workspace/project/node_modules/local-dep/lifecycle-marker.txt"), "local-dep:installed\n");
+assert.equal(
+  workspace.readText("/workspace/project/node_modules/local-dep/lifecycle-marker.txt"),
+  "local-dep:installed\n"
+);
 assert.equal(workspace.exists("/workspace/project/node_modules/fixture-peer-consumer/package.json"), true);
 assert.equal(workspace.exists("/workspace/project/node_modules/fixture-peer-provider/package.json"), true);
 assert.equal(workspace.exists("/workspace/project/node_modules/fixture-optional/package.json"), true);
-assert.equal(workspace.readText("/workspace/project/node_modules/fixture-optional/optional-marker.txt"), "fixture-optional:installed\n");
+assert.equal(
+  workspace.readText("/workspace/project/node_modules/fixture-optional/optional-marker.txt"),
+  "fixture-optional:installed\n"
+);
 
 console.log("npm install cli module evaluation test ok");
 

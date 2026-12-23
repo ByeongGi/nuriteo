@@ -16,7 +16,9 @@ import { monacoFilePaths } from "./editor-esbuild-plugins.ts";
  */
 
 declare global {
-  interface Window { __realtimeFixture?: { text: () => string } }
+  interface Window {
+    __realtimeFixture?: { text: () => string };
+  }
 }
 
 interface CoreFixture {
@@ -40,7 +42,7 @@ const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../.
 const bundleRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-realtime-browser-"));
 await build({
   bundle: true,
-    plugins: [monacoFilePaths],
+  plugins: [monacoFilePaths],
   entryPoints: [path.join(webRoot, "test/fixtures/realtime-collaboration.tsx")],
   format: "esm",
   jsx: "automatic",
@@ -49,10 +51,15 @@ await build({
   platform: "browser",
   target: "es2022"
 });
-const stylesheet = fs.existsSync(path.join(bundleRoot, "fixture.css")) ? '<link rel="stylesheet" href="/fixture.css">' : "";
+const stylesheet = fs.existsSync(path.join(bundleRoot, "fixture.css"))
+  ? '<link rel="stylesheet" href="/fixture.css">'
+  : "";
 const globals = fs.readFileSync(path.join(webRoot, "src/styles/globals.css"), "utf8");
 const cursorStyles = globals.slice(globals.indexOf("/* Collaborators' cursors"));
-fs.writeFileSync(path.join(bundleRoot, "index.html"), `<!doctype html><meta charset="utf-8">${stylesheet}<style>${cursorStyles}</style><div id="root"></div><script type="module" src="/fixture.js"></script>\n`);
+fs.writeFileSync(
+  path.join(bundleRoot, "index.html"),
+  `<!doctype html><meta charset="utf-8">${stylesheet}<style>${cursorStyles}</style><div id="root"></div><script type="module" src="/fixture.js"></script>\n`
+);
 
 const server = http.createServer((request, response) => {
   const pathname = new URL(request.url ?? "/", "http://localhost").pathname;
@@ -63,7 +70,10 @@ const server = http.createServer((request, response) => {
     response.end();
     return;
   }
-  response.setHeader("content-type", file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html");
+  response.setHeader(
+    "content-type",
+    file.endsWith(".js") ? "text/javascript" : file.endsWith(".css") ? "text/css" : "text/html"
+  );
   response.end(fs.readFileSync(target));
 });
 await new Promise<void>((resolve) => server.listen(pagePort, "127.0.0.1", resolve));
@@ -82,7 +92,7 @@ try {
   assert.equal(await reader.getByTestId("status").textContent(), "live:false");
 
   // The first writer seeded the file; the others received its text rather than their own copy.
-  for (const page of [owner, reader]) await waitForText(page, "export const greeting = \"hello\";");
+  for (const page of [owner, reader]) await waitForText(page, 'export const greeting = "hello";');
   assert.equal(countOf(await textOf(owner), "export const greeting"), 1);
 
   // Edits travel both ways.
@@ -129,10 +139,15 @@ async function openCollaborator(session: string): Promise<Page> {
   await context.addCookies([{ domain: "localhost", name: "nuriteo_dev_session", path: "/", value: session }]);
   const page = await context.newPage();
   page.on("pageerror", (error) => console.error(`page error: ${error.message} ${error.stack ?? ""}`));
-  page.on("console", (message) => { if (message.type() === "error") console.error(`console: ${message.text()}`); });
+  page.on("console", (message) => {
+    if (message.type() === "error") console.error(`console: ${message.text()}`);
+  });
   const ws = `ws://localhost:${core.port}${core.path}`;
   await page.goto(`http://localhost:${pagePort}/?ws=${encodeURIComponent(ws)}`);
-  await page.getByTestId("status").filter({ hasText: /^live:/u }).waitFor({ timeout: 20_000 });
+  await page
+    .getByTestId("status")
+    .filter({ hasText: /^live:/u })
+    .waitFor({ timeout: 20_000 });
   await page.locator(".monaco-editor .view-lines").waitFor();
   return page;
 }
@@ -143,9 +158,14 @@ async function textOf(page: Page): Promise<string> {
 
 async function waitForText(page: Page, fragment: string): Promise<void> {
   try {
-    await page.waitForFunction((expected) => window.__realtimeFixture?.text().includes(expected) ?? false, fragment, { timeout: 10_000 });
+    await page.waitForFunction((expected) => window.__realtimeFixture?.text().includes(expected) ?? false, fragment, {
+      timeout: 10_000
+    });
   } catch (error) {
-    throw new Error(`${JSON.stringify(fragment)} never appeared; the page holds ${JSON.stringify(await textOf(page))}`, { cause: error });
+    throw new Error(
+      `${JSON.stringify(fragment)} never appeared; the page holds ${JSON.stringify(await textOf(page))}`,
+      { cause: error }
+    );
   }
 }
 

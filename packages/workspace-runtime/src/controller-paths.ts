@@ -1,10 +1,13 @@
 import { parseJsonText } from "./json-text.ts";
 import { ProjectWorkspaceStore } from "../../browser-host/src/storage/index.ts";
 
-
-import type { FileSystemTree, PreviewProjectFile, PreviewProjectFileInput, ProductWorkflow } from "./controller-contracts.ts";
+import type {
+  FileSystemTree,
+  PreviewProjectFile,
+  PreviewProjectFileInput,
+  ProductWorkflow
+} from "./controller-contracts.ts";
 import { isProjectPathWithinLimits, PROJECT_CONTENT_LIMITS } from "./project-limits.ts";
-
 
 export interface NormalizedRelayResponse {
   status: number;
@@ -31,7 +34,10 @@ export function isAdapterFrameworkFixture(workflow: ProductWorkflow): boolean {
     const manifestPath = `${workflow.projectRoot}/node_modules/${name}/package.json`;
     if (!workflow.workspace.exists(manifestPath)) continue;
     try {
-      const manifest = parseJsonText(workflow.workspace.readText(manifestPath)) as { nuriteoFixture?: unknown; version?: unknown };
+      const manifest = parseJsonText(workflow.workspace.readText(manifestPath)) as {
+        nuriteoFixture?: unknown;
+        version?: unknown;
+      };
       if (manifest.nuriteoFixture === true || manifest.version === "product-fixture") return true;
     } catch {
       return true;
@@ -46,7 +52,9 @@ export function readLockedDependencyVersions(workflow: ProductWorkflow): Map<str
   const packageLock = `${root}/package-lock.json`;
   if (workflow.workspace.exists(packageLock)) {
     try {
-      const parsed = parseJsonText(workflow.workspace.readText(packageLock)) as { packages?: Record<string, { version?: string }> };
+      const parsed = parseJsonText(workflow.workspace.readText(packageLock)) as {
+        packages?: Record<string, { version?: string }>;
+      };
       for (const [path, entry] of Object.entries(parsed.packages ?? {})) {
         const marker = "node_modules/";
         const index = path.lastIndexOf(marker);
@@ -74,13 +82,15 @@ export function readLockedDependencyVersions(workflow: ProductWorkflow): Map<str
 }
 
 export function isBrowserToolchainPackage(name: string): boolean {
-  return name === "vite"
-    || name === "typescript"
-    || name === "esbuild"
-    || name === "tsx"
-    || name.startsWith("@types/")
-    || name.startsWith("@vitejs/")
-    || name.startsWith("@sveltejs/vite-plugin");
+  return (
+    name === "vite" ||
+    name === "typescript" ||
+    name === "esbuild" ||
+    name === "tsx" ||
+    name.startsWith("@types/") ||
+    name.startsWith("@vitejs/") ||
+    name.startsWith("@sveltejs/vite-plugin")
+  );
 }
 
 export function normalizeExportPrefix(path?: string): string {
@@ -88,9 +98,7 @@ export function normalizeExportPrefix(path?: string): string {
   return path.replace(/^\/+|\/+$/g, "").replace(/^\.\//, "");
 }
 
-export function validateImportedProjectFiles(
-  files: readonly PreviewProjectFileInput[]
-): PreviewProjectFile[] {
+export function validateImportedProjectFiles(files: readonly PreviewProjectFileInput[]): PreviewProjectFile[] {
   if (files.length > MAX_IMPORTED_PROJECT_FILES) {
     throw new Error("Imported Project exceeds the Runtime file limit");
   }

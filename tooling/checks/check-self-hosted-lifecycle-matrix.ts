@@ -23,7 +23,9 @@ const matrix = JSON.parse(fs.readFileSync("release/gates/self-hosted-v1-lifecycl
   commonNegativeCases: string[];
   finalArtifactBoundary: string;
 };
-const compatibility = JSON.parse(fs.readFileSync("release/gates/self-hosted-upgrade-compatibility-v1.json", "utf8")) as {
+const compatibility = JSON.parse(
+  fs.readFileSync("release/gates/self-hosted-upgrade-compatibility-v1.json", "utf8")
+) as {
   support: { direction: string; downgrade: string };
   schema: { sourceMigration: number };
   objects: { existingObjectPolicy: string; rewritePolicy: string };
@@ -34,8 +36,12 @@ const support = JSON.parse(fs.readFileSync("release/gates/self-hosted-v1-support
 assert.equal(matrix.schemaVersion, 1);
 assert.equal(matrix.taskId, "QUAL-003");
 assert.equal(matrix.status, "pass");
-assert.deepEqual(matrix.sources.map(({ id }) => id), ["self-hosted-beta-gate-005", "1.0.0-rc.1"]);
-const currentMigrations = fs.readdirSync("crates/nuriteo-server/migrations")
+assert.deepEqual(
+  matrix.sources.map(({ id }) => id),
+  ["self-hosted-beta-gate-005", "1.0.0-rc.1"]
+);
+const currentMigrations = fs
+  .readdirSync("crates/nuriteo-server/migrations")
   .filter((name) => /^\d{4}_.+\.sql$/u.test(name))
   .map((name) => Number(name.slice(0, 4)));
 const currentMigration = Math.max(...currentMigrations);
@@ -72,4 +78,11 @@ const upgrade = support.support.find(({ id }) => id === "SHV1-UPGRADE");
 assert.equal(upgrade?.status, "qualified");
 assert.ok(upgrade?.evidence.includes("release/gates/self-hosted-v1-lifecycle-matrix.json"));
 
-console.log(JSON.stringify({ status: "pass", task: matrix.taskId, sources: matrix.sources.length, targetMigration: currentMigration }));
+console.log(
+  JSON.stringify({
+    status: "pass",
+    task: matrix.taskId,
+    sources: matrix.sources.length,
+    targetMigration: currentMigration
+  })
+);

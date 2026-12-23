@@ -93,26 +93,33 @@ await withRuntimeLab(async (page, baseUrl) => {
       container: { fetch: async () => ({ statusCode: 200, body: "ok" }) }
     });
     const relay = createPreviewRelay({ sessions });
-    observed.previewForgery = await relay.request({
-      sessionId: session.sessionId,
-      origin: "https://evil.example",
-      projectId: "project-a"
-    }).then(() => "allowed").catch((error) => error.code);
+    observed.previewForgery = await relay
+      .request({
+        sessionId: session.sessionId,
+        origin: "https://evil.example",
+        projectId: "project-a"
+      })
+      .then(() => "allowed")
+      .catch((error) => error.code);
 
     return observed;
   });
 
   if (!result.crossOriginIsolated) throw new Error("runtime route is not cross-origin isolated");
   if (result.dynamicImportSelf !== true) throw new Error("same-origin module import was not allowed");
-  if (result.codeGeneration !== "EvalError") throw new Error(`code generation was not blocked: ${result.codeGeneration}`);
+  if (result.codeGeneration !== "EvalError")
+    throw new Error(`code generation was not blocked: ${result.codeGeneration}`);
   if (result.sameOriginFetch !== true) throw new Error("same-origin fetch was not allowed");
-  if (result.crossOriginFetch !== "TypeError") throw new Error(`cross-origin fetch was not blocked: ${result.crossOriginFetch}`);
-  if (result.sameOriginWorker !== "created") throw new Error(`same-origin worker was not allowed: ${result.sameOriginWorker}`);
+  if (result.crossOriginFetch !== "TypeError")
+    throw new Error(`cross-origin fetch was not blocked: ${result.crossOriginFetch}`);
+  if (result.sameOriginWorker !== "created")
+    throw new Error(`same-origin worker was not allowed: ${result.sameOriginWorker}`);
   if (result.blobWorker === "created") throw new Error("blob worker was allowed despite worker-src self");
   if (result.storageKeys.local.length || result.storageKeys.session.length || result.storageKeys.cookie) {
     throw new Error(`runtime origin stored product secrets: ${JSON.stringify(result.storageKeys)}`);
   }
-  if (result.previewForgery !== "ESTALESESSION") throw new Error(`preview forgery was not rejected: ${result.previewForgery}`);
+  if (result.previewForgery !== "ESTALESESSION")
+    throw new Error(`preview forgery was not rejected: ${result.previewForgery}`);
 });
 
 console.log("browser isolation test ok");

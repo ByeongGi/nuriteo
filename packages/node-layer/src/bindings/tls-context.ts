@@ -25,19 +25,27 @@ const latin1 = (bytes: Uint8Array): string => {
   for (let at = 0; at < bytes.byteLength; at += 8192) text += String.fromCharCode(...bytes.subarray(at, at + 8192));
   return text;
 };
-const isInt32 = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= -0x80000000 && value <= 0x7fffffff;
+const isInt32 = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= -0x80000000 && value <= 0x7fffffff;
 
 /** src/crypto/crypto_context.h's ticket key indices, which SecureContext carries as constants. */
 /** TLS1_3_VERSION. */
 const TLS1_3_VERSION = 0x304;
 
-const TICKET_KEY = { kTicketKeyReturnIndex: 0, kTicketKeyHMACIndex: 1, kTicketKeyAESIndex: 2, kTicketKeyNameIndex: 3, kTicketKeyIVIndex: 4 } as const;
+const TICKET_KEY = {
+  kTicketKeyReturnIndex: 0,
+  kTicketKeyHMACIndex: 1,
+  kTicketKeyAESIndex: 2,
+  kTicketKeyNameIndex: 3,
+  kTicketKeyIVIndex: 4
+} as const;
 
 export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextDeps): BindingObject {
   const { openssl } = tls;
   const native = openssl.native;
   /** Whether node-native.wasm has an export (the ones Node 26's certificate compression needs are newer). */
-  const hasExport = (name: string): boolean => typeof (native.exports as unknown as Record<string, unknown>)[name] === "function";
+  const hasExport = (name: string): boolean =>
+    typeof (native.exports as unknown as Record<string, unknown>)[name] === "function";
   const finalizer = new FinalizationRegistry<number>((pointer) => openssl.call("oc_sc_free", pointer));
 
   /** ByteSource::FromStringOrBuffer for LoadBIO: undefined for a value LoadBIO does not load. */
@@ -63,7 +71,10 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
     const env = rt.config.env;
     const files = [env["SSL_CERT_FILE"] ?? "/etc/ssl/cert.pem"];
     const dir = env["SSL_CERT_DIR"] ?? "/etc/ssl/certs";
-    const fs = requireBuiltin(rt, "fs") as { readdirSync: (path: string) => string[]; statSync: (path: string) => { isFile(): boolean } };
+    const fs = requireBuiltin(rt, "fs") as {
+      readdirSync: (path: string) => string[];
+      statSync: (path: string) => { isFile(): boolean };
+    };
     try {
       for (const name of fs.readdirSync(dir)) {
         const file = `${dir}/${name}`;
@@ -108,10 +119,12 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
     if (extra !== undefined && extra !== "") {
       const err = addPemFile(extra);
       if (err !== 0) {
-        const text = latin1(openssl.scoped(() => {
-          openssl.call("oc_error_string", err);
-          return openssl.takeOut();
-        }));
+        const text = latin1(
+          openssl.scoped(() => {
+            openssl.call("oc_error_string", err);
+            return openssl.takeOut();
+          })
+        );
         stderr(`Warning: Ignoring extra certs from \`${extra}\`, load failed: ${text}\n`);
       }
     }
@@ -130,7 +143,7 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
   const derList = (bytes: Uint8Array): Uint8Array[] => {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const list: Uint8Array[] = [];
-    for (let at = 0; at + 4 <= bytes.byteLength; ) {
+    for (let at = 0; at + 4 <= bytes.byteLength;) {
       const size = view.getUint32(at, true);
       list.push(bytes.slice(at + 4, at + 4 + size));
       at += 4 + size;
@@ -138,7 +151,8 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
     return list;
   };
   const derToPem = (der: Uint8Array): string => {
-    if (openssl.scoped((a) => openssl.call("oc_der_to_pem", a.bytes(der), der.byteLength)) === 0) throw nodeOperationFailed("X509 to PEM conversion");
+    if (openssl.scoped((a) => openssl.call("oc_der_to_pem", a.bytes(der), der.byteLength)) === 0)
+      throw nodeOperationFailed("X509 to PEM conversion");
     return latin1(openssl.takeOut());
   };
   const nodeOperationFailed = (message: string): Error => codedError(Error, "ERR_CRYPTO_OPERATION_FAILED", message);
@@ -166,7 +180,8 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
 
     constructor() {
       const callbacks = {
-        ticketKey: (name: number, iv: number, enc: boolean, hmacOut: number, aesOut: number): number => this.#ticketKey(name, iv, enc, hmacOut, aesOut)
+        ticketKey: (name: number, iv: number, enc: boolean, hmacOut: number, aesOut: number): number =>
+          this.#ticketKey(name, iv, enc, hmacOut, aesOut)
       };
       this.#pointer = openssl.call("oc_sc_new", tls.registerContext(callbacks));
       // The callbacks object lives as long as the context (registerContext keeps a weak reference).
@@ -185,7 +200,9 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
     #ticketKey(name: number, iv: number, enc: boolean, hmacOut: number, aesOut: number): number {
       const callback = Reflect.get(this, "onticketkeycallback");
       if (typeof callback !== "function") return -1;
-      const args = [native.view(name, 16).slice(), native.view(iv, 16).slice(), enc].map((value) => (value instanceof Uint8Array ? deps.toBuffer(value) : value));
+      const args = [native.view(name, 16).slice(), native.view(iv, 16).slice(), enc].map((value) =>
+        value instanceof Uint8Array ? deps.toBuffer(value) : value
+      );
       // MakeCallback with no async context of its own: the root frame.
       const result: unknown = runInFrame(undefined, () => Reflect.apply(callback, this, args));
       if (!Array.isArray(result)) return -1;
@@ -198,7 +215,13 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
       if (enc) {
         const nameValue: unknown = result[TICKET_KEY.kTicketKeyNameIndex];
         const ivValue: unknown = result[TICKET_KEY.kTicketKeyIVIndex];
-        if (!ArrayBuffer.isView(nameValue) || !ArrayBuffer.isView(ivValue) || nameValue.byteLength !== 16 || ivValue.byteLength !== 16) return -1;
+        if (
+          !ArrayBuffer.isView(nameValue) ||
+          !ArrayBuffer.isView(ivValue) ||
+          nameValue.byteLength !== 16 ||
+          ivValue.byteLength !== 16
+        )
+          return -1;
         native.view(name, 16).set(deps.bufferBytes(nameValue));
         native.view(iv, 16).set(deps.bufferBytes(ivValue));
       }
@@ -210,7 +233,13 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
     init(secureProtocol: unknown, minVersion: unknown, maxVersion: unknown): void {
       check(isInt32(minVersion) && isInt32(maxVersion), "init takes int32 versions");
       const ok = openssl.scoped((a) =>
-        openssl.call("oc_sc_init", this.#pointer, typeof secureProtocol === "string" ? a.string(secureProtocol) : 0, minVersion, maxVersion)
+        openssl.call(
+          "oc_sc_init",
+          this.#pointer,
+          typeof secureProtocol === "string" ? a.string(secureProtocol) : 0,
+          minVersion,
+          maxVersion
+        )
       );
       if (ok === 0) openssl.fail();
     }
@@ -221,7 +250,13 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
       if (bytes === undefined) return;
       const pass = typeof passphrase === "string" ? encoder.encode(passphrase) : undefined;
       const ok = openssl.scoped((a) =>
-        openssl.call("oc_sc_set_key", this.#pointer, ...withBytes(a, bytes), pass === undefined ? 0 : a.bytes(pass), pass === undefined ? -1 : pass.byteLength)
+        openssl.call(
+          "oc_sc_set_key",
+          this.#pointer,
+          ...withBytes(a, bytes),
+          pass === undefined ? 0 : a.bytes(pass),
+          pass === undefined ? -1 : pass.byteLength
+        )
       );
       if (ok === 0) openssl.fail();
     }
@@ -230,7 +265,8 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
       check(arguments.length >= 1, "setCert needs a certificate");
       const bytes = loadable(cert);
       if (bytes === undefined) return;
-      if (openssl.scoped((a) => openssl.call("oc_sc_set_cert", this.#pointer, ...withBytes(a, bytes))) === 0) openssl.fail();
+      if (openssl.scoped((a) => openssl.call("oc_sc_set_cert", this.#pointer, ...withBytes(a, bytes))) === 0)
+        openssl.fail();
     }
 
     addCACert(cert: unknown): void {
@@ -260,7 +296,8 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
       this.#flushRoots();
       const bytes = loadable(crl);
       if (bytes === undefined) return;
-      if (openssl.scoped((a) => openssl.call("oc_sc_add_crl", this.#pointer, ...withBytes(a, bytes))) === 0) openssl.fail();
+      if (openssl.scoped((a) => openssl.call("oc_sc_add_crl", this.#pointer, ...withBytes(a, bytes))) === 0)
+        openssl.fail();
     }
 
     addRootCerts(): void {
@@ -269,7 +306,8 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
 
     #ciphers(which: number, text: unknown, what: string): void {
       check(typeof text === "string", `${what} takes a string`);
-      if (openssl.scoped((a) => openssl.call("oc_sc_set_ciphers", this.#pointer, which, a.string(text))) === 0) openssl.fail();
+      if (openssl.scoped((a) => openssl.call("oc_sc_set_ciphers", this.#pointer, which, a.string(text))) === 0)
+        openssl.fail();
     }
 
     setCipherSuites(ciphers: unknown): void {
@@ -286,7 +324,8 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
 
     setECDHCurve(curve: unknown): void {
       check(typeof curve === "string", "setECDHCurve takes a string");
-      if (openssl.scoped((a) => openssl.call("oc_sc_set_ecdh_curve", this.#pointer, a.string(curve))) === 0) openssl.fail();
+      if (openssl.scoped((a) => openssl.call("oc_sc_set_ecdh_curve", this.#pointer, a.string(curve))) === 0)
+        openssl.fail();
     }
 
     setDHParam(dh: unknown): string | undefined {
@@ -329,7 +368,10 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
     setSessionIdContext(context: unknown): void {
       check(typeof context === "string", "setSessionIdContext takes a string");
       const bytes = encoder.encode(context);
-      if (openssl.scoped((a) => openssl.call("oc_sc_set_session_id_context", this.#pointer, ...withBytes(a, bytes))) === 1) return;
+      if (
+        openssl.scoped((a) => openssl.call("oc_sc_set_session_id_context", this.#pointer, ...withBytes(a, bytes))) === 1
+      )
+        return;
       throw new TypeError(latin1(openssl.takeOut()));
     }
 
@@ -347,19 +389,31 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
      * brotli 2, zstd 3) a byte each. Only for a context whose protocol range reaches TLS 1.3.
      */
     setCertificateCompression(packed: unknown): void {
-      check(typeof packed === "number" && Number.isInteger(packed) && packed >= 0 && packed <= 0xffffffff, "setCertificateCompression takes a uint32");
+      check(
+        typeof packed === "number" && Number.isInteger(packed) && packed >= 0 && packed <= 0xffffffff,
+        "setCertificateCompression takes a uint32"
+      );
       const maxProto = openssl.call("oc_sc_get_proto", this.#pointer, 1);
       if (maxProto !== 0 && maxProto < TLS1_3_VERSION) {
-        throw codedError(TypeError, "ERR_INVALID_ARG_VALUE", "certificateCompression requires a TLS protocol range that includes TLSv1.3");
+        throw codedError(
+          TypeError,
+          "ERR_INVALID_ARG_VALUE",
+          "certificateCompression requires a TLS protocol range that includes TLSv1.3"
+        );
       }
       if (!hasExport("oc_sc_set_cert_compression")) {
-        throw codedError(Error, "ERR_CRYPTO_UNSUPPORTED_OPERATION", "Certificate compression is not supported by this OpenSSL build");
+        throw codedError(
+          Error,
+          "ERR_CRYPTO_UNSUPPORTED_OPERATION",
+          "Certificate compression is not supported by this OpenSSL build"
+        );
       }
       if (openssl.call("oc_sc_set_cert_compression", this.#pointer, packed >>> 0) === 0) openssl.fail();
     }
 
     loadPKCS12(pfx?: unknown, passphrase?: unknown): void {
-      if (arguments.length < 1) throw codedError(TypeError, "ERR_MISSING_ARGS", "PFX certificate argument is mandatory");
+      if (arguments.length < 1)
+        throw codedError(TypeError, "ERR_MISSING_ARGS", "PFX certificate argument is mandatory");
       // The CA certificates it holds go into the context's own copy of the root store.
       this.#flushRoots();
       const bytes = loadable(pfx);
@@ -370,7 +424,13 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
         pass = deps.bufferBytes(passphrase);
       }
       const result = openssl.scoped((a) =>
-        openssl.call("oc_sc_load_pkcs12", this.#pointer, ...withBytes(a, bytes), pass === undefined ? 0 : a.bytes(pass), pass === undefined ? -1 : pass.byteLength)
+        openssl.call(
+          "oc_sc_load_pkcs12",
+          this.#pointer,
+          ...withBytes(a, bytes),
+          pass === undefined ? 0 : a.bytes(pass),
+          pass === undefined ? -1 : pass.byteLength
+        )
       );
       if (result === 0) openssl.fail();
       if (result === -1) throw new Error(latin1(openssl.takeOut()));
@@ -419,16 +479,26 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
     }
 
     get _external(): never {
-      throw codedError(Error, "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED", "SecureContext._external (a raw SSL_CTX pointer for addons) has no meaning in the node layer");
+      throw codedError(
+        Error,
+        "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED",
+        "SecureContext._external (a raw SSL_CTX pointer for addons) has no meaning in the node layer"
+      );
     }
   }
 
   /** setEngineKey's failure for an engine OpenSSL cannot find (crypto_context.cc with an empty CryptoErrorList). */
   const engineNotFound = (id: string): never => {
     if (openssl.scoped((a) => openssl.call("oc_engine", a.string(id), -1)) === 1) {
-      throw codedError(Error, "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED", `OpenSSL engine "${id}" exists, but engine keys are not implemented by the node layer`);
+      throw codedError(
+        Error,
+        "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED",
+        `OpenSSL engine "${id}" exists, but engine keys are not implemented by the node layer`
+      );
     }
-    const stack = latin1(openssl.takeOut()).split("\0").filter((line) => line !== "");
+    const stack = latin1(openssl.takeOut())
+      .split("\0")
+      .filter((line) => line !== "");
     if (stack.length === 0) throw new Error(`Engine "${id}" was not found`);
     const error = new Error(stack[stack.length - 1]);
     if (stack.length > 1) Object.assign(error, { opensslErrorStack: stack.slice(0, -1) });
@@ -488,7 +558,8 @@ export function tlsContextMembers(rt: Runtime, tls: TlsShared, deps: TlsContextD
       const ders: Uint8Array[] = [];
       for (const cert of certs) {
         const bytes = loadable(cert);
-        if (bytes === undefined) throw codedError(Error, "ERR_CRYPTO_OPERATION_FAILED", "Failed to load certificate data");
+        if (bytes === undefined)
+          throw codedError(Error, "ERR_CRYPTO_OPERATION_FAILED", "Failed to load certificate data");
         if (openssl.scoped((a) => openssl.call("oc_pem_certs", ...withBytes(a, bytes))) === 0) openssl.fail();
         ders.push(...derList(openssl.takeOut()));
       }

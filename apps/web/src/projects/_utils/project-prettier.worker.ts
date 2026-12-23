@@ -42,7 +42,7 @@ function loadBundled(): Promise<LoadedPrettier> {
 async function importSource(source: string): Promise<object> {
   const url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
   try {
-    return await import(/* webpackIgnore: true */ url) as object;
+    return (await import(/* webpackIgnore: true */ url)) as object;
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -52,7 +52,8 @@ function loadProjectBuild(key: string, standalone: string, plugins: readonly str
   let loading = projectBuilds.get(key);
   if (loading === undefined) {
     loading = Promise.all([importSource(standalone), ...plugins.map(importSource)]).then(([prettier, ...loaded]) => {
-      if (prettier === undefined || typeof (prettier as Partial<PrettierApi>).format !== "function") throw new Error("not a Prettier build");
+      if (prettier === undefined || typeof (prettier as Partial<PrettierApi>).format !== "function")
+        throw new Error("not a Prettier build");
       return { plugins: loaded, prettier: prettier as PrettierApi };
     });
     projectBuilds.set(key, loading);
@@ -73,7 +74,11 @@ async function handle(request: PrettierWorkerRequest): Promise<PrettierWorkerRep
   const loaded = request.build === "bundled" ? await loadBundled() : await projectBuilds.get(request.build);
   if (loaded === undefined) return { id: request.id, kind: "failed", message: "project Prettier is not loaded" };
   try {
-    const formatted = await loaded.prettier.format(request.text, { ...request.options, filepath: request.path, plugins: loaded.plugins });
+    const formatted = await loaded.prettier.format(request.text, {
+      ...request.options,
+      filepath: request.path,
+      plugins: loaded.plugins
+    });
     return { id: request.id, kind: "formatted", text: formatted, version: loaded.prettier.version };
   } catch (error) {
     const start = isRecord(error) && isRecord(error.loc) && isRecord(error.loc.start) ? error.loc.start : undefined;

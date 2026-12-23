@@ -35,7 +35,15 @@ const GCM_TAG_BYTES: ReadonlySet<number> = new Set([4, 8, 12, 13, 14, 15, 16]);
 
 /** Bytes the job owns: never a view of a SharedArrayBuffer, which SubtleCrypto refuses. */
 type Owned = Uint8Array<ArrayBuffer>;
-type AesJob = { readonly variant: number; readonly encrypt: boolean; readonly key: Owned; readonly iv: Owned | undefined; readonly bits: number; readonly aad: Owned; readonly input: Owned };
+type AesJob = {
+  readonly variant: number;
+  readonly encrypt: boolean;
+  readonly key: Owned;
+  readonly iv: Owned | undefined;
+  readonly bits: number;
+  readonly aad: Owned;
+  readonly input: Owned;
+};
 
 /**
  * The engine's SubtleCrypto parameters for a job whose result is the same as AES_Cipher's and
@@ -45,7 +53,13 @@ type AesJob = { readonly variant: number; readonly encrypt: boolean; readonly ke
  */
 function engineAesParams(job: AesJob): AesCtrParams | AesCbcParams | AesGcmParams | undefined {
   const mode = AES_MODE[Math.floor(job.variant / 3)];
-  if (job.variant % 3 === 1 || job.key.byteLength !== 16 + 8 * (job.variant % 3) || job.iv === undefined || job.input.byteLength < ENGINE_AES_MIN_BYTES) return undefined;
+  if (
+    job.variant % 3 === 1 ||
+    job.key.byteLength !== 16 + 8 * (job.variant % 3) ||
+    job.iv === undefined ||
+    job.input.byteLength < ENGINE_AES_MIN_BYTES
+  )
+    return undefined;
   const iv = job.iv;
   switch (mode) {
     case "AES-CBC":
@@ -55,10 +69,13 @@ function engineAesParams(job: AesJob): AesCtrParams | AesCbcParams | AesGcmParam
       let counter = 0n;
       for (const byte of iv) counter = (counter << 8n) | BigInt(byte);
       const room = (1n << BigInt(job.bits)) - (counter & ((1n << BigInt(job.bits)) - 1n));
-      return BigInt(Math.ceil(job.input.byteLength / 16)) <= room ? { name: mode, counter: iv, length: job.bits } : undefined;
+      return BigInt(Math.ceil(job.input.byteLength / 16)) <= room
+        ? { name: mode, counter: iv, length: job.bits }
+        : undefined;
     }
     case "AES-GCM":
-      if (!GCM_TAG_BYTES.has(job.bits) || iv.byteLength === 0 || (!job.encrypt && job.input.byteLength < job.bits)) return undefined;
+      if (!GCM_TAG_BYTES.has(job.bits) || iv.byteLength === 0 || (!job.encrypt && job.input.byteLength < job.bits))
+        return undefined;
       return { name: mode, iv, additionalData: job.aad, tagLength: job.bits * 8 };
     default:
       return undefined;
@@ -89,7 +106,8 @@ export type SecretKeyDeps = {
 };
 
 const arrayBuffer = (bytes: Uint8Array): ArrayBuffer => bytes.slice().buffer;
-const isUint32 = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+const isUint32 = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
 
 function check(condition: boolean, what: string): asserts condition {
   if (!condition) throw new Error(`crypto binding: ${what}`);
@@ -145,7 +163,10 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
     constructor(mode: unknown, algorithm: unknown, domainSeparation: unknown, length: unknown, data: unknown) {
       const jobKind = jobMode(mode);
       check(algorithm === "TurboSHAKE128" || algorithm === "TurboSHAKE256", "TurboSHAKE variant");
-      check(isUint32(domainSeparation) && domainSeparation >= 0x01 && domainSeparation <= 0x7f, "TurboSHAKE domain separation");
+      check(
+        isUint32(domainSeparation) && domainSeparation >= 0x01 && domainSeparation <= 0x7f,
+        "TurboSHAKE domain separation"
+      );
       check(isUint32(length), "TurboSHAKE output length");
       const input = sized(data, "data is too big");
       const bits = algorithm === "TurboSHAKE128" ? 128 : 256;
@@ -183,7 +204,14 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
     readonly #data: Uint8Array;
     readonly #signature: Uint8Array | undefined;
     /** (mode, sign or verify, hash name, KeyObjectHandle, data[, signature]). */
-    constructor(mode: unknown, signMode: number, algorithm: string, handle: unknown, data: unknown, signature?: unknown) {
+    constructor(
+      mode: unknown,
+      signMode: number,
+      algorithm: string,
+      handle: unknown,
+      data: unknown,
+      signature?: unknown
+    ) {
       this.#mode = jobMode(mode);
       this.#sign = signMode === 0;
       this.#hmac = deps.hmacJob(algorithm);
@@ -197,7 +225,8 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
         if (this.#sign) return arrayBuffer(mac);
         const signature = this.#signature ?? new Uint8Array(0);
         let difference = signature.byteLength ^ mac.byteLength;
-        for (let i = 0; i < Math.min(mac.byteLength, signature.byteLength); i += 1) difference |= (mac[i] ?? 0) ^ (signature[i] ?? 0);
+        for (let i = 0; i < Math.min(mac.byteLength, signature.byteLength); i += 1)
+          difference |= (mac[i] ?? 0) ^ (signature[i] ?? 0);
         return difference === 0;
       });
     }
@@ -207,7 +236,16 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
   class AESCipherJob {
     ondone: unknown = undefined;
     readonly #run: () => unknown;
-    constructor(mode: unknown, cipherMode: unknown, handle: unknown, data: unknown, variant: unknown, iv?: unknown, length?: unknown, additionalData?: unknown) {
+    constructor(
+      mode: unknown,
+      cipherMode: unknown,
+      handle: unknown,
+      data: unknown,
+      variant: unknown,
+      iv?: unknown,
+      length?: unknown,
+      additionalData?: unknown
+    ) {
       const jobKind = jobMode(mode);
       const key = secretOf(handle).slice();
       const input = sized(data, "data is too large");
@@ -258,7 +296,13 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
       const job: AesJob = { variant, encrypt, key, iv: ivBytes, bits, aad, input };
       // A failure in the engine (a bad tag or padding, a parameter it refuses) runs the job again in
       // OpenSSL, which fails or succeeds as Node does and gives the error Node gives.
-      this.#run = () => runJob(rt, this, jobKind, () => (jobKind !== JOB.sync ? engineAes(rt.host.subtle, job)?.catch(inOpenSSL) : undefined) ?? inOpenSSL());
+      this.#run = () =>
+        runJob(
+          rt,
+          this,
+          jobKind,
+          () => (jobKind !== JOB.sync ? engineAes(rt.host.subtle, job)?.catch(inOpenSSL) : undefined) ?? inOpenSSL()
+        );
     }
     run(): unknown {
       return this.#run();
@@ -277,12 +321,27 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
       if (iv.byteLength > INT_MAX) throw nodeError("ERR_OUT_OF_RANGE", "iv is too large");
       if (iv.byteLength !== 12) throw nodeError("ERR_CRYPTO_INVALID_IV");
       const ivCopy = iv.slice();
-      const aad = rest.length > 1 && deps.isBufferSource(rest[1]) ? sized(rest[1], "additional data is too large") : new Uint8Array(0);
+      const aad =
+        rest.length > 1 && deps.isBufferSource(rest[1])
+          ? sized(rest[1], "additional data is too large")
+          : new Uint8Array(0);
       const encrypt = cipherMode === CIPHER_ENCRYPT ? 1 : 0;
       this.#run = () =>
         runJob(rt, this, jobKind, () =>
           cipherResult(
-            openssl.scoped((a) => openssl.call("oc_chacha20_poly1305", encrypt, a.bytes(key), key.byteLength, a.bytes(ivCopy), a.bytes(aad), aad.byteLength, a.bytes(input), input.byteLength))
+            openssl.scoped((a) =>
+              openssl.call(
+                "oc_chacha20_poly1305",
+                encrypt,
+                a.bytes(key),
+                key.byteLength,
+                a.bytes(ivCopy),
+                a.bytes(aad),
+                aad.byteLength,
+                a.bytes(input),
+                input.byteLength
+              )
+            )
           )
         );
     }
@@ -295,7 +354,16 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
   class KmacJob {
     ondone: unknown = undefined;
     readonly #run: () => unknown;
-    constructor(mode: unknown, signMode: unknown, handle: unknown, algorithm: unknown, customization: unknown, length: unknown, data: unknown, signature?: unknown) {
+    constructor(
+      mode: unknown,
+      signMode: unknown,
+      handle: unknown,
+      algorithm: unknown,
+      customization: unknown,
+      length: unknown,
+      data: unknown,
+      signature?: unknown
+    ) {
       const jobKind = jobMode(mode);
       const key = secretOf(handle).slice();
       check(algorithm === "KMAC128" || algorithm === "KMAC256", "KMAC variant");
@@ -308,14 +376,25 @@ export function secretKeyMembers(rt: Runtime, openssl: OpenSSL, deps: SecretKeyD
           // KmacTraits::DeriveBits returns false, with no error of its own, for a length not in whole bytes.
           if (length % 8 !== 0) throwJobFailure(openssl);
           const ok = openssl.scoped((a) =>
-            openssl.call("oc_kmac", algorithm === "KMAC256" ? 1 : 0, a.bytes(key), key.byteLength, a.bytes(custom), custom.byteLength, length / 8, a.bytes(input), input.byteLength)
+            openssl.call(
+              "oc_kmac",
+              algorithm === "KMAC256" ? 1 : 0,
+              a.bytes(key),
+              key.byteLength,
+              a.bytes(custom),
+              custom.byteLength,
+              length / 8,
+              a.bytes(input),
+              input.byteLength
+            )
           );
           if (ok === 0) throwJobFailure(openssl);
           const mac = openssl.takeOut();
           if (signMode === 0) return mac.buffer;
           // KmacTraits::EncodeOutput: equal sizes, and equal bytes unless both are empty.
           let difference = mac.byteLength === expected.byteLength ? 0 : 1;
-          for (let i = 0; i < Math.min(mac.byteLength, expected.byteLength); i += 1) difference |= (mac[i] ?? 0) ^ (expected[i] ?? 0);
+          for (let i = 0; i < Math.min(mac.byteLength, expected.byteLength); i += 1)
+            difference |= (mac[i] ?? 0) ^ (expected[i] ?? 0);
           return difference === 0;
         });
     }

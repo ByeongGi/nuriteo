@@ -46,7 +46,11 @@ export function useProjectLifecycle(initialProject: Project, initialEtag: string
     setIsConfirmingDelete(false);
     setStatus(undefined);
     await mutate("project-delete", async () => {
-      await deleteProject(createBrowserApiClient(), { owner, projectId: project.id, etag, name: project.name }, { csrfToken: readCsrfCredential() });
+      await deleteProject(
+        createBrowserApiClient(),
+        { owner, projectId: project.id, etag, name: project.name },
+        { csrfToken: readCsrfCredential() }
+      );
       router.replace(projectHref(workspaceId, "active"));
     });
   }

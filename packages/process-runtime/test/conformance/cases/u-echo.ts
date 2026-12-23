@@ -16,6 +16,9 @@ export const CASES: readonly Case[] = [
   { name: "not-options", script: String.raw`${E} -nx a; ${E} -- a; ${E} - a; ${E} a -n; ${E} -e- x` },
   { name: "help-with-more", script: `${E} --help x; ${E} --version x` },
   { name: "help-status", script: `${E} --help >/dev/null; echo $?; ${E} --version >/dev/null; echo $?` },
-  { name: "posix-correct", script: String.raw`POSIXLY_CORRECT=1 ${E} -n 'a\tb'; POSIXLY_CORRECT=1 ${E} -e 'a\tb'; POSIXLY_CORRECT=1 ${E} -ne x; POSIXLY_CORRECT=1 ${E} --help; POSIXLY_CORRECT=1 ${E} 'a\cb' c` },
+  {
+    name: "posix-correct",
+    script: String.raw`POSIXLY_CORRECT=1 ${E} -n 'a\tb'; POSIXLY_CORRECT=1 ${E} -e 'a\tb'; POSIXLY_CORRECT=1 ${E} -ne x; POSIXLY_CORRECT=1 ${E} --help; POSIXLY_CORRECT=1 ${E} 'a\cb' c`
+  },
   { name: "utf8", script: `${E} café ☃` }
 ];

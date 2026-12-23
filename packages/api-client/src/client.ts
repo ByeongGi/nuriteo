@@ -79,9 +79,7 @@ async function requestApi<TResponse, TBody>(
   requestOptions: ApiRequestOptions<TBody>
 ): Promise<ApiResponse<TResponse>> {
   const timeoutMs = normalizeTimeout(requestOptions.timeoutMs ?? clientOptions.timeoutMs);
-  const maxResponseBytes = normalizeMaxResponseBytes(
-    requestOptions.maxResponseBytes ?? clientOptions.maxResponseBytes
-  );
+  const maxResponseBytes = normalizeMaxResponseBytes(requestOptions.maxResponseBytes ?? clientOptions.maxResponseBytes);
   const externalSignal = requestOptions.signal;
   if (externalSignal?.aborted) {
     throw new ApiAbortError();
@@ -107,15 +105,9 @@ async function requestApi<TResponse, TBody>(
     const body = serializeBody(requestOptions.body);
     const response = await clientOptions.fetch(createRequestUrl(clientOptions.baseUrl, path), {
       method,
-      headers: createHeaders(
-        clientOptions.defaultHeaders,
-        requestOptions.headers,
-        body !== undefined
-      ),
+      headers: createHeaders(clientOptions.defaultHeaders, requestOptions.headers, body !== undefined),
       ...(body === undefined ? {} : { body }),
-      ...(clientOptions.credentials === undefined
-        ? {}
-        : { credentials: clientOptions.credentials }),
+      ...(clientOptions.credentials === undefined ? {} : { credentials: clientOptions.credentials }),
       signal: controller.signal
     });
 
@@ -143,22 +135,14 @@ function prepareClientOptions(options: ApiClientOptions): PreparedClientOptions 
     credentials: options.credentials,
     defaultHeaders: options.defaultHeaders,
     fetch: options.fetch ?? globalThis.fetch,
-    maxResponseBytes: normalizeMaxResponseBytes(
-      options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES
-    ),
+    maxResponseBytes: normalizeMaxResponseBytes(options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES),
     timeoutMs: normalizeTimeout(options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS)
   };
 }
 
 function normalizeMaxResponseBytes(maxResponseBytes: number): number {
-  if (
-    !Number.isInteger(maxResponseBytes) ||
-    maxResponseBytes < 1 ||
-    maxResponseBytes > MAX_RESPONSE_BYTES
-  ) {
-    throw new ApiConfigurationError(
-      `The API response limit must be an integer from 1 to ${MAX_RESPONSE_BYTES} bytes.`
-    );
+  if (!Number.isInteger(maxResponseBytes) || maxResponseBytes < 1 || maxResponseBytes > MAX_RESPONSE_BYTES) {
+    throw new ApiConfigurationError(`The API response limit must be an integer from 1 to ${MAX_RESPONSE_BYTES} bytes.`);
   }
   return maxResponseBytes;
 }
@@ -187,11 +171,7 @@ function normalizeBaseUrl(baseUrl: string | undefined): string {
 }
 
 function normalizeTimeout(timeoutMs: number): number {
-  if (
-    !Number.isInteger(timeoutMs) ||
-    timeoutMs < 1 ||
-    timeoutMs > MAX_REQUEST_TIMEOUT_MS
-  ) {
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_REQUEST_TIMEOUT_MS) {
     throw new ApiConfigurationError(
       `The API timeout must be an integer from 1 to ${MAX_REQUEST_TIMEOUT_MS} milliseconds.`
     );
@@ -206,19 +186,12 @@ function createRequestUrl(baseUrl: string, path: string): string {
 
 function validateRequestPath(path: string): void {
   const pathname = path.split("?", 1)[0] ?? "";
-  if (
-    !path.startsWith("/") ||
-    path.startsWith("//") ||
-    path.includes("#") ||
-    /[\u0000-\u001f\u007f]/u.test(path)
-  ) {
+  if (!path.startsWith("/") || path.startsWith("//") || path.includes("#") || /[\u0000-\u001f\u007f]/u.test(path)) {
     throw new ApiConfigurationError("The API request path is invalid.");
   }
 
   try {
-    const hasTraversal = pathname
-      .split("/")
-      .some((segment) => [".", ".."].includes(decodeURIComponent(segment)));
+    const hasTraversal = pathname.split("/").some((segment) => [".", ".."].includes(decodeURIComponent(segment)));
     if (hasTraversal) {
       throw new ApiConfigurationError("The API request path is invalid.");
     }
@@ -261,10 +234,7 @@ function serializeBody(body: unknown): string | undefined {
   }
 }
 
-async function parseResponse<TResponse>(
-  response: Response,
-  maxResponseBytes: number
-): Promise<ApiResponse<TResponse>> {
+async function parseResponse<TResponse>(response: Response, maxResponseBytes: number): Promise<ApiResponse<TResponse>> {
   const requestId = readRequestId(response.headers);
   if (response.status === 204) {
     return createResponse(undefined as TResponse, response, requestId);
@@ -437,9 +407,7 @@ function parseFieldViolations(value: unknown): readonly FieldViolation[] {
     const path = readString(item, "path");
     const code = readString(item, "code");
     const detail = readString(item, "detail");
-    return path === undefined || code === undefined || detail === undefined
-      ? []
-      : [{ path, code, detail }];
+    return path === undefined || code === undefined || detail === undefined ? [] : [{ path, code, detail }];
   });
 }
 

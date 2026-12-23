@@ -15,7 +15,8 @@ export const appNavigationStyles = tv({
     link: "group flex min-h-9 min-w-0 items-center gap-2.5 rounded-md px-2.5 text-sm font-medium text-muted-foreground no-underline transition-colors hover:bg-hover hover:text-foreground aria-[current=page]:bg-active aria-[current=page]:font-semibold aria-[current=page]:text-foreground [@media(max-height:60rem)_and_(min-width:48.0625rem)]:min-h-8 max-[48rem]:min-h-11",
     icon: "size-4 shrink-0 text-subtle-foreground group-aria-[current=page]:text-primary",
     text: "min-w-0 flex-1 truncate",
-    badge: "grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-primary px-1.5 text-xs font-semibold text-on-primary"
+    badge:
+      "grid h-5 min-w-5 shrink-0 place-items-center rounded-full bg-primary px-1.5 text-xs font-semibold text-on-primary"
   }
 });
 
@@ -32,12 +33,18 @@ export interface AppNavigationSection {
 }
 
 function matchLength(pathname: string, item: AppNavigationItem): number {
-  return Math.max(0, ...(item.matches ?? [item.href])
-    .filter((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
-    .map((prefix) => prefix.length));
+  return Math.max(
+    0,
+    ...(item.matches ?? [item.href])
+      .filter((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
+      .map((prefix) => prefix.length)
+  );
 }
 
-export function AppNavigation({ label, sections }: Readonly<{
+export function AppNavigation({
+  label,
+  sections
+}: Readonly<{
   label: string;
   sections: readonly AppNavigationSection[];
 }>) {
@@ -54,7 +61,12 @@ export function AppNavigation({ label, sections }: Readonly<{
         <section aria-label={section.label} className={styles.section()} key={section.label ?? section.items[0]?.href}>
           {section.label === undefined ? null : <h2 className={styles.label()}>{section.label}</h2>}
           {section.items.map((item) => (
-            <Link aria-current={item === current ? "page" : undefined} className={styles.link()} href={item.href} key={item.href}>
+            <Link
+              aria-current={item === current ? "page" : undefined}
+              className={styles.link()}
+              href={item.href}
+              key={item.href}
+            >
               <AppIcon className={styles.icon()} name={item.icon} />
               <span className={styles.text()}>{item.label}</span>
             </Link>

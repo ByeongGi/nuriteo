@@ -24,7 +24,13 @@ export interface RuntimeWebSocket {
   send(data: string): void;
 }
 
-export type LoopbackErrorCode = "EADDRINUSE" | "ECONNABORTED" | "ECONNREFUSED" | "ENOUPGRADE" | "ETOOBIG" | (string & {});
+export type LoopbackErrorCode =
+  | "EADDRINUSE"
+  | "ECONNABORTED"
+  | "ECONNREFUSED"
+  | "ENOUPGRADE"
+  | "ETOOBIG"
+  | (string & {});
 
 export type LoopbackHandler = (
   request: RuntimeHttpRequest,

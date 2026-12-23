@@ -22,14 +22,23 @@ const ProjectMonacoEditor = dynamic(
 
 function PreparingCode() {
   const s = useMessages().publicPages.share;
-  return <div className="grid h-full place-items-center text-sm text-muted-foreground" role="status">{s.preparingCode}</div>;
+  return (
+    <div className="grid h-full place-items-center text-sm text-muted-foreground" role="status">
+      {s.preparingCode}
+    </div>
+  );
 }
 
 const NO_PATHS: ReadonlySet<string> = new Set();
 const NO_DIRECTORIES: readonly string[] = [];
 const ignore = () => undefined;
 
-export function SharedProjectViewer({ files, onSelect, projectKey, selectedPath }: Readonly<{
+export function SharedProjectViewer({
+  files,
+  onSelect,
+  projectKey,
+  selectedPath
+}: Readonly<{
   files: readonly RuntimeBundleFile[];
   onSelect: (path: string) => void;
   projectKey: string;
@@ -47,7 +56,10 @@ export function SharedProjectViewer({ files, onSelect, projectKey, selectedPath 
 
   return (
     <div className="grid h-[min(36rem,70vh)] min-h-80 grid-cols-[minmax(12rem,16rem)_minmax(0,1fr)] max-[48rem]:h-auto max-[48rem]:grid-cols-1">
-      <nav aria-label={s.files} className="min-h-0 overflow-auto border-r border-border p-2 max-[48rem]:max-h-64 max-[48rem]:border-r-0 max-[48rem]:border-b">
+      <nav
+        aria-label={s.files}
+        className="min-h-0 overflow-auto border-r border-border p-2 max-[48rem]:max-h-64 max-[48rem]:border-r-0 max-[48rem]:border-b"
+      >
         {/* canWrite=false keeps every mutating tree action disabled; the handlers are never reached. */}
         <ProjectFileTree
           canWrite={false}
@@ -68,8 +80,13 @@ export function SharedProjectViewer({ files, onSelect, projectKey, selectedPath 
           selectedPath={selectedPath}
         />
       </nav>
-      <section aria-label={selectedPath ?? s.fileContent} className="grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)] max-[48rem]:h-[28rem]">
-        <p className="m-0 truncate border-b border-border px-3 py-2 font-mono text-xs text-muted-foreground">{selectedPath ?? s.chooseFile}</p>
+      <section
+        aria-label={selectedPath ?? s.fileContent}
+        className="grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)] max-[48rem]:h-[28rem]"
+      >
+        <p className="m-0 truncate border-b border-border px-3 py-2 font-mono text-xs text-muted-foreground">
+          {selectedPath ?? s.chooseFile}
+        </p>
         {view.kind === "text" && selectedPath !== undefined ? (
           <ProjectMonacoEditor
             onChange={ignore}
@@ -81,7 +98,11 @@ export function SharedProjectViewer({ files, onSelect, projectKey, selectedPath 
             workspaceFiles={workspaceFiles}
           />
         ) : null}
-        {view.kind === "binary" ? <p className="m-0 p-5 text-sm text-muted-foreground">{formatMessage(s.binaryFile, { size: view.sizeBytes.toLocaleString(locale) })}</p> : null}
+        {view.kind === "binary" ? (
+          <p className="m-0 p-5 text-sm text-muted-foreground">
+            {formatMessage(s.binaryFile, { size: view.sizeBytes.toLocaleString(locale) })}
+          </p>
+        ) : null}
         {view.kind === "missing" ? <p className="m-0 p-5 text-sm text-muted-foreground">{s.chooseFileHint}</p> : null}
       </section>
     </div>
@@ -93,7 +114,9 @@ export function SharedFilesFailure({ message, onRetry }: Readonly<{ message: str
   return (
     <div className="grid gap-3 p-5">
       <SystemStateMessage tone="danger">{message}</SystemStateMessage>
-      <Button className="justify-self-start" onClick={onRetry}>{t.common.retry}</Button>
+      <Button className="justify-self-start" onClick={onRetry}>
+        {t.common.retry}
+      </Button>
     </div>
   );
 }

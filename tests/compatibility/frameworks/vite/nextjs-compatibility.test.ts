@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-const matrix = JSON.parse(fs.readFileSync(new URL("../../../../compat/nextjs-compatibility.json", import.meta.url), "utf8"));
+const matrix = JSON.parse(
+  fs.readFileSync(new URL("../../../../compat/nextjs-compatibility.json", import.meta.url), "utf8")
+);
 
 assert.equal(matrix.schemaVersion, 5);
 assert.equal(matrix.nextVersion, "15.5.26");

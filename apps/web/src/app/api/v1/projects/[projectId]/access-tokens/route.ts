@@ -16,7 +16,10 @@ export async function GET(request: Request, context: { params: Promise<{ project
   const resolved = await path(request, context);
   if ("error" in resolved) return resolved.error;
   return forwardCollaborationMutation(request, {
-    method: "GET", path: resolved.value, requireCsrf: false, withBody: false
+    method: "GET",
+    path: resolved.value,
+    requireCsrf: false,
+    withBody: false
   });
 }
 

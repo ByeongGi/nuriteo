@@ -26,7 +26,8 @@ function link(run: Run, source: string, dest: string): void {
     if (existing !== undefined) {
       if (isDir(existing)) return run.error(`${quotef(dest)}: cannot overwrite directory`);
       const same = tryStat(sys, source, false);
-      if (same !== undefined && sameFile(same, existing)) return run.error(`${quote(source)} and ${quote(dest)} are the same file`);
+      if (same !== undefined && sameFile(same, existing))
+        return run.error(`${quote(source)} and ${quote(dest)} are the same file`);
       try {
         sys.unlinkat(AT.AT_FDCWD, dest, 0);
       } catch (error) {
@@ -53,14 +54,28 @@ function link(run: Run, source: string, dest: string): void {
 
 export default utility({
   name: "ln",
-  usage: "[OPTION]... [-T] TARGET LINK_NAME\n  or:  ln [OPTION]... TARGET\n  or:  ln [OPTION]... TARGET... DIRECTORY\n  or:  ln [OPTION]... -t DIRECTORY TARGET...",
-  summary: "Create a link to TARGET with the name LINK_NAME, or links to each TARGET in DIRECTORY. Hard links by default.",
+  usage:
+    "[OPTION]... [-T] TARGET LINK_NAME\n  or:  ln [OPTION]... TARGET\n  or:  ln [OPTION]... TARGET... DIRECTORY\n  or:  ln [OPTION]... -t DIRECTORY TARGET...",
+  summary:
+    "Create a link to TARGET with the name LINK_NAME, or links to each TARGET in DIRECTORY. Hard links by default.",
   options: [
     { key: "f", short: "f", long: "force", help: "remove existing destination files" },
-    { key: "n", short: "n", long: "no-dereference", help: "treat LINK_NAME as a normal file if it is a symbolic link to a directory" },
+    {
+      key: "n",
+      short: "n",
+      long: "no-dereference",
+      help: "treat LINK_NAME as a normal file if it is a symbolic link to a directory"
+    },
     { key: "r", short: "r", long: "relative", help: "with -s, create links relative to link location" },
     { key: "s", short: "s", long: "symbolic", help: "make symbolic links instead of hard links" },
-    { key: "t", short: "t", long: "target-directory", arg: "required", value: "DIRECTORY", help: "specify the DIRECTORY in which to create the links" },
+    {
+      key: "t",
+      short: "t",
+      long: "target-directory",
+      arg: "required",
+      value: "DIRECTORY",
+      help: "specify the DIRECTORY in which to create the links"
+    },
     { key: "T", short: "T", long: "no-target-directory", help: "treat LINK_NAME as a normal file always" },
     { key: "v", short: "v", long: "verbose", help: "print name of each linked file" }
   ],
@@ -87,7 +102,12 @@ export default utility({
       const stat = attempt(() => statPath(sys, directory, true));
       if ("errno" in stat) return run.fail(`target ${quote(directory)}: ${errnoText(stat.errno)}`);
       if (!isDir(stat)) run.fail(`target ${quote(directory)}: Not a directory`);
-      for (const source of sources) link(run, source, directory === "." && into === undefined ? lastComponent(source) : joinPath(directory, lastComponent(source)));
+      for (const source of sources)
+        link(
+          run,
+          source,
+          directory === "." && into === undefined ? lastComponent(source) : joinPath(directory, lastComponent(source))
+        );
       return 0;
     }
     if (operands.length > 2) run.usage(`extra operand ${quote(operands[2] as string)}`);

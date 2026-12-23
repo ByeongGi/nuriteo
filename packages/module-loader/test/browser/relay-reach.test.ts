@@ -11,7 +11,15 @@ import { openSession } from "./harness.ts";
 import { startFakeRegistry } from "./npm-registry.ts";
 
 const lan = await startFakeRegistry("registry.localhost");
-const session = await openSession({ network: { policy: { allow: ["registry.npmjs.org", "registry.localhost", "127.0.0.1", "localhost", "169.254.169.254"] } } }, {}, { ignoreHTTPSErrors: true });
+const session = await openSession(
+  {
+    network: {
+      policy: { allow: ["registry.npmjs.org", "registry.localhost", "127.0.0.1", "localhost", "169.254.169.254"] }
+    }
+  },
+  {},
+  { ignoreHTTPSErrors: true }
+);
 const { page } = session;
 const appHost = new URL(session.server.url).host;
 
@@ -48,17 +56,44 @@ try {
   assert.deepEqual(run.status, { kind: "exited", code: 0 }, run.stderr);
   const reach = JSON.parse(run.stdout) as Record<string, string>;
   const site = appHost.split(":")[0];
-  assert.equal(reach["appOrigin"], `HTTP/1.1 403 Forbidden ${site} is on the page's own site (${site}), which guests may not reach`);
-  assert.equal(reach["appOriginByName"], "HTTP/1.1 403 Forbidden localhost is a loopback or private-network host, which guests may not reach");
-  assert.equal(reach["lanRegistry"], "403 registry.localhost is a loopback or private-network host, which guests may not reach");
-  assert.equal(reach["rfc1918"], "HTTP/1.1 403 Forbidden 192.168.1.1 is a loopback or private-network host, which guests may not reach");
-  assert.equal(reach["metadata"], "HTTP/1.1 403 Forbidden 169.254.169.254 is a loopback or private-network host, which guests may not reach");
-  assert.equal(reach["ipv6Loopback"], "HTTP/1.1 403 Forbidden ::1 is a loopback or private-network host, which guests may not reach");
-  assert.equal(reach["loopbackStaysInKernel"], "error ECONNREFUSED", "the page's own address is the kernel's loopback, where nothing listens");
+  assert.equal(
+    reach["appOrigin"],
+    `HTTP/1.1 403 Forbidden ${site} is on the page's own site (${site}), which guests may not reach`
+  );
+  assert.equal(
+    reach["appOriginByName"],
+    "HTTP/1.1 403 Forbidden localhost is a loopback or private-network host, which guests may not reach"
+  );
+  assert.equal(
+    reach["lanRegistry"],
+    "403 registry.localhost is a loopback or private-network host, which guests may not reach"
+  );
+  assert.equal(
+    reach["rfc1918"],
+    "HTTP/1.1 403 Forbidden 192.168.1.1 is a loopback or private-network host, which guests may not reach"
+  );
+  assert.equal(
+    reach["metadata"],
+    "HTTP/1.1 403 Forbidden 169.254.169.254 is a loopback or private-network host, which guests may not reach"
+  );
+  assert.equal(
+    reach["ipv6Loopback"],
+    "HTTP/1.1 403 Forbidden ::1 is a loopback or private-network host, which guests may not reach"
+  );
+  assert.equal(
+    reach["loopbackStaysInKernel"],
+    "error ECONNREFUSED",
+    "the page's own address is the kernel's loopback, where nothing listens"
+  );
   assert.equal(lan.requests.length, 0, "nothing reached the private-network server");
   const events = await page.evaluate(() => window.vk.takeNetEvents());
-  assert.ok(events.length === 6 && events.every((event) => event.kind === "blocked" && event.status === 403), JSON.stringify(events));
-  check("through the relay a guest reaches neither the page's site, localhost, *.localhost, RFC 1918, link-local metadata, nor IPv6 loopback, even with each on the allowlist; the page's address is the kernel's own loopback");
+  assert.ok(
+    events.length === 6 && events.every((event) => event.kind === "blocked" && event.status === 403),
+    JSON.stringify(events)
+  );
+  check(
+    "through the relay a guest reaches neither the page's site, localhost, *.localhost, RFC 1918, link-local metadata, nor IPv6 loopback, even with each on the allowlist; the page's address is the kernel's own loopback"
+  );
 } finally {
   await session.close();
   await lan.close();

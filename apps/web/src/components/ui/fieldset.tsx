@@ -14,12 +14,24 @@ const fieldsetStyles = tv({
 
 function FieldsetRoot({ className, ...props }: Fieldset.Root.Props) {
   const styles = fieldsetStyles();
-  return <Fieldset.Root data-slot="fieldset" className={resolveComponentClassName(className, (override) => styles.root({ className: override }))} {...props} />;
+  return (
+    <Fieldset.Root
+      data-slot="fieldset"
+      className={resolveComponentClassName(className, (override) => styles.root({ className: override }))}
+      {...props}
+    />
+  );
 }
 
 function FieldsetLegend({ className, ...props }: Fieldset.Legend.Props) {
   const styles = fieldsetStyles();
-  return <Fieldset.Legend data-slot="fieldset-legend" className={resolveComponentClassName(className, (override) => styles.legend({ className: override }))} {...props} />;
+  return (
+    <Fieldset.Legend
+      data-slot="fieldset-legend"
+      className={resolveComponentClassName(className, (override) => styles.legend({ className: override }))}
+      {...props}
+    />
+  );
 }
 
 export { FieldsetLegend, FieldsetRoot, fieldsetStyles };

@@ -7,15 +7,31 @@
 import { WorkbenchError } from "@nuriteo/browser-host/kernel";
 import type { PortEvent, TerminalOptions, TerminalSize, TreeEntry, WaitStatus } from "@nuriteo/browser-host/kernel";
 
-import { FRAME_CONNECT, FRAME_PROTOCOL_VERSION, isReady, parseEvent, ProtocolError, replies } from "#src/runtime/kernel/kernel-frame-protocol.ts";
-import type { FrameEvent, FrameRequest, FrameStats, FrameStorage, FsChange } from "#src/runtime/kernel/kernel-frame-protocol.ts";
+import {
+  FRAME_CONNECT,
+  FRAME_PROTOCOL_VERSION,
+  isReady,
+  parseEvent,
+  ProtocolError,
+  replies
+} from "#src/runtime/kernel/kernel-frame-protocol.ts";
+import type {
+  FrameEvent,
+  FrameRequest,
+  FrameStats,
+  FrameStorage,
+  FsChange
+} from "#src/runtime/kernel/kernel-frame-protocol.ts";
 import type { PackageCacheFrame } from "#src/runtime/kernel/package-cache-frame.ts";
 import { RUNTIME_FRAME_PATH } from "#src/runtime/kernel/runtime-origin.ts";
 
 /** A cold frame loads its document and script before it says it is ready. */
 const READY_TIMEOUT_MS = 30_000;
 
-type Pending = { readonly resolve: (event: Extract<FrameEvent, { kind: "reply"; ok: true }>) => void; readonly reject: (error: Error) => void };
+type Pending = {
+  readonly resolve: (event: Extract<FrameEvent, { kind: "reply"; ok: true }>) => void;
+  readonly reject: (error: Error) => void;
+};
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
 export type FramedWorkbenchOptions = {
@@ -127,10 +143,16 @@ export class FramedWorkbench {
     try {
       await ready;
       const channel = new MessageChannel();
-      frame.contentWindow?.postMessage({ kind: FRAME_CONNECT, version: FRAME_PROTOCOL_VERSION }, runtime.origin, [channel.port2]);
+      frame.contentWindow?.postMessage({ kind: FRAME_CONNECT, version: FRAME_PROTOCOL_VERSION }, runtime.origin, [
+        channel.port2
+      ]);
       const workbench = new FramedWorkbench(frame, channel.port1);
       const packageCache = options.packageCache?.kernelPort();
-      await workbench.call({ op: "boot", storage: options.storage, project: options.project }, replies.none, packageCache === undefined ? [] : [packageCache]);
+      await workbench.call(
+        { op: "boot", storage: options.storage, project: options.project },
+        replies.none,
+        packageCache === undefined ? [] : [packageCache]
+      );
       return workbench;
     } catch (error) {
       frame.remove();
@@ -149,11 +171,18 @@ export class FramedWorkbench {
   }
 
   /** @internal Sends a request and parses its reply with `parse`. */
-  async call<T>(request: DistributiveOmit<Extract<FrameRequest, { id: number }>, "id">, parse: (value: unknown) => T, transfer: Transferable[] = []): Promise<T> {
+  async call<T>(
+    request: DistributiveOmit<Extract<FrameRequest, { id: number }>, "id">,
+    parse: (value: unknown) => T,
+    transfer: Transferable[] = []
+  ): Promise<T> {
     return parse((await this.#request(request, transfer)).value);
   }
 
-  #request(request: DistributiveOmit<Extract<FrameRequest, { id: number }>, "id">, transfer: Transferable[] = []): Promise<Extract<FrameEvent, { kind: "reply"; ok: true }>> {
+  #request(
+    request: DistributiveOmit<Extract<FrameRequest, { id: number }>, "id">,
+    transfer: Transferable[] = []
+  ): Promise<Extract<FrameEvent, { kind: "reply"; ok: true }>> {
     if (this.#closed) return Promise.reject(new Error("the kernel frame is closed"));
     const id = this.#nextId++;
     const reply = Promise.withResolvers<Extract<FrameEvent, { kind: "reply"; ok: true }>>();
@@ -220,7 +249,16 @@ export class FramedWorkbench {
   }
 
   async openTerminal(options: TerminalOptions): Promise<FramedTerminal> {
-    const id = await this.call({ op: "terminal-open", cols: options.cols, rows: options.rows, cwd: options.cwd ?? "/", env: [...(options.env ?? [])] }, replies.handle);
+    const id = await this.call(
+      {
+        op: "terminal-open",
+        cols: options.cols,
+        rows: options.rows,
+        cwd: options.cwd ?? "/",
+        env: [...(options.env ?? [])]
+      },
+      replies.handle
+    );
     const terminal = new FramedTerminal(this, id);
     this.#terminals.set(id, terminal);
     void terminal.exited.finally(() => this.#terminals.delete(id)).catch(() => undefined);
@@ -249,7 +287,10 @@ export class FramedWorkbench {
   /** Writes the whole file, creating missing parent directories; `mode` applies to a new file. */
   writeFile(path: string, bytes: Uint8Array, mode?: number): Promise<void> {
     // Copied, never transferred: the bytes may be the workspace's own.
-    return this.call({ op: "write", path, bytes: new Uint8Array(bytes), ...(mode === undefined ? {} : { mode }) }, replies.none);
+    return this.call(
+      { op: "write", path, bytes: new Uint8Array(bytes), ...(mode === undefined ? {} : { mode }) },
+      replies.none
+    );
   }
 
   makeDirectory(path: string): Promise<void> {
@@ -278,7 +319,10 @@ export class FramedWorkbench {
     return this.#watch({ op: "watch-entries", path }, () => onChange());
   }
 
-  async #watch(request: { op: "watch-tree"; root: string } | { op: "watch-entries"; path: string }, listener: (path?: string) => void): Promise<() => Promise<void>> {
+  async #watch(
+    request: { op: "watch-tree"; root: string } | { op: "watch-entries"; path: string },
+    listener: (path?: string) => void
+  ): Promise<() => Promise<void>> {
     const watch = await this.call(request, replies.handle);
     this.#watches.set(watch, listener);
     return async () => {
@@ -333,7 +377,11 @@ export class FramedWorkbench {
   /** Commits `/`, stops the kernel and its workers, and removes the frame. */
   async close(): Promise<void> {
     if (this.#closed) return;
-    await Promise.race([this.call({ op: "close" }, replies.none), this.died, new Promise((resolve) => setTimeout(resolve, 3_000))]).catch(() => undefined);
+    await Promise.race([
+      this.call({ op: "close" }, replies.none),
+      this.died,
+      new Promise((resolve) => setTimeout(resolve, 3_000))
+    ]).catch(() => undefined);
     this.#closed = true;
     this.#port.close();
     this.#frame.remove();

@@ -15,7 +15,10 @@ import { editorSchemaByUri } from "@/projects/_utils/project-editor-schemas.ts";
 // The server reads process.env for its version; a worker has no `process`.
 if (typeof globalThis.process === "undefined") Object.assign(globalThis, { process: { env: {} } });
 
-const connection = createConnection(new BrowserMessageReader(globalThis as unknown as Worker), new BrowserMessageWriter(globalThis as unknown as Worker));
+const connection = createConnection(
+  new BrowserMessageReader(globalThis as unknown as Worker),
+  new BrowserMessageWriter(globalThis as unknown as Worker)
+);
 
 async function requestSchema(uri: string): Promise<string> {
   const schema = editorSchemaByUri(uri.split("#")[0] ?? uri);
@@ -27,4 +30,10 @@ const workspaceContext = {
   resolveRelativePath: (relativePath: string, resource: string) => new URL(relativePath, resource).toString()
 };
 
-new YAMLServerInit(connection, new SettingsState(), workspaceContext, requestSchema, new TelemetryImpl(connection)).start();
+new YAMLServerInit(
+  connection,
+  new SettingsState(),
+  workspaceContext,
+  requestSchema,
+  new TelemetryImpl(connection)
+).start();

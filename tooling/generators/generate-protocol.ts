@@ -31,7 +31,7 @@ function rustConstants(moduleName, entries, typeName, moduleDoc) {
   const constants = Object.entries(entries)
     .map(
       ([name, value]) =>
-        `    /// \`${name}\` value in the \`${moduleName}\` table.\n    pub const ${rustName(name)}: ${typeName} = ${value};`,
+        `    /// \`${name}\` value in the \`${moduleName}\` table.\n    pub const ${rustName(name)}: ${typeName} = ${value};`
     )
     .join("\n");
   return `/// ${moduleDoc}\npub mod ${moduleName} {\n${constants}\n}`;
@@ -118,7 +118,7 @@ const flagTypes = {
   termios: "u32",
   socket: "u32",
   inotify: "u32",
-  futex: "u32",
+  futex: "u32"
 };
 
 function flagType(group, value) {
@@ -157,7 +157,10 @@ function rustStruct(name, layout) {
     })
     .join("\n");
   const offsets = layout.fields
-    .map((field) => `    /// Byte offset of \`${field.name}\`.\n    pub const OFFSET_${field.name.toUpperCase()}: usize = ${field.offset};`)
+    .map(
+      (field) =>
+        `    /// Byte offset of \`${field.name}\`.\n    pub const OFFSET_${field.name.toUpperCase()}: usize = ${field.offset};`
+    )
     .join("\n");
   const encode = scalars
     .map((field) => {
@@ -165,7 +168,8 @@ function rustStruct(name, layout) {
       if (count === null) {
         return `        out[${field.offset}..${field.offset + field.size}].copy_from_slice(&self.${field.name}.to_le_bytes());`;
       }
-      if (scalar === "u8") return `        out[${field.offset}..${field.offset + field.size}].copy_from_slice(&self.${field.name});`;
+      if (scalar === "u8")
+        return `        out[${field.offset}..${field.offset + field.size}].copy_from_slice(&self.${field.name});`;
       const width = scalarSizes[scalar];
       return `        for (index, value) in self.${field.name}.iter().enumerate() {\n            let at = ${arrayOffset(field.offset, width)};\n            out[at..at + ${width}].copy_from_slice(&value.to_le_bytes());\n        }`;
     })
@@ -241,7 +245,7 @@ const argKinds = {
   getrandom_flags: { type: "GetrandomFlags", decode: (a) => `GetrandomFlags::decode(${a})?` },
   clock_id: { type: "ClockId", decode: (a) => `ClockId::decode(${a})?` },
   statx_mask: { type: "StatxMask", decode: (a) => `StatxMask::decode(${a})?` },
-  timespec_pair_or_null: { type: "Option<[Timespec; 2]>", decode: (a) => `r.timespec_pair_or_null(${a})?` },
+  timespec_pair_or_null: { type: "Option<[Timespec; 2]>", decode: (a) => `r.timespec_pair_or_null(${a})?` }
 };
 
 /** Argument types that only size or accompany another argument and get no field of their own. */
@@ -281,13 +285,17 @@ function ioctlRequestType(call, arg) {
   const variants = Object.entries(arg.requests).map(([name, shape]) => {
     const variant = ioctlVariant(name);
     if (shape === null) {
-      return { name, doc: `    /// \`${name}\`; the argument is unused.\n    ${variant},`, decode: `ioctl::${name} => IoctlRequest::${variant},` };
+      return {
+        name,
+        doc: `    /// \`${name}\`; the argument is unused.\n    ${variant},`,
+        decode: `ioctl::${name} => IoctlRequest::${variant},`
+      };
     }
     if (shape.dir === "value") {
       return {
         name,
         doc: `    /// \`${name}\` with its argument passed by value.\n    ${variant}(i64),`,
-        decode: `ioctl::${name} => IoctlRequest::${variant}(a[${valueIndex}]),`,
+        decode: `ioctl::${name} => IoctlRequest::${variant}(a[${valueIndex}]),`
       };
     }
     const length = regionLength(call, shape);
@@ -298,7 +306,7 @@ function ioctlRequestType(call, arg) {
     return {
       name,
       doc: `    /// \`${name}\` with its ${shape.dir === "in" ? "input" : "output"} bytes.\n    ${variant}(${type}),`,
-      decode: `ioctl::${name} => IoctlRequest::${variant}(${decode}),`,
+      decode: `ioctl::${name} => IoctlRequest::${variant}(${decode}),`
     };
   });
   const definition = `/// An \`ioctl\` request with its argument decoded by request number.
@@ -349,11 +357,16 @@ function argField(call, arg, index) {
   }
   if (arg.type === "sockaddr") {
     const length = `a[${argIndex(call, arg.size.arg)}]`;
-    if (arg.nullable) return { type: "Option<&'f [u8]>", borrows: true, decode: `r.sockaddr_or_null(${raw}, ${length})?` };
+    if (arg.nullable)
+      return { type: "Option<&'f [u8]>", borrows: true, decode: `r.sockaddr_or_null(${raw}, ${length})?` };
     return { type: "&'f [u8]", borrows: true, decode: `r.sockaddr(${raw}, ${length})?` };
   }
   if (arg.type === "sockaddr_out" || arg.type === "sockopt_out") {
-    return { type: "Option<SizedOut<'f>>", borrows: true, decode: `r.sized_out(${raw}, a[${argIndex(call, arg.lenArg)}])?` };
+    return {
+      type: "Option<SizedOut<'f>>",
+      borrows: true,
+      decode: `r.sized_out(${raw}, a[${argIndex(call, arg.lenArg)}])?`
+    };
   }
   if (arg.type === "sockopt_in") {
     return { type: "&'f [u8]", borrows: true, decode: `r.option_in(${raw}, a[${argIndex(call, arg.size.arg)}])?` };
@@ -372,12 +385,20 @@ function argField(call, arg, index) {
     return { type: "FutexTimeout", decode: `r.futex_timeout(a[${argIndex(call, arg.op)}], ${raw})?` };
   }
   if (arg.type === "spawn_block") {
-    return { type: "SpawnRequest<'f>", borrows: true, decode: `r.spawn_block(${raw}, a[${argIndex(call, arg.size.arg)}])?` };
+    return {
+      type: "SpawnRequest<'f>",
+      borrows: true,
+      decode: `r.spawn_block(${raw}, a[${argIndex(call, arg.size.arg)}])?`
+    };
   }
   if (arg.type === "struct_array") {
     if (arg.dir === "in") throw new Error(`${call.name}.${arg.name}: input struct arrays are not supported`);
     const count = `a[${argIndex(call, arg.count.arg)}]`;
-    return { type: "&'f mut [u8]", borrows: true, decode: `r.array(${raw}, ${count}, ${structName(arg.struct)}::SIZE)?` };
+    return {
+      type: "&'f mut [u8]",
+      borrows: true,
+      decode: `r.array(${raw}, ${count}, ${structName(arg.struct)}::SIZE)?`
+    };
   }
   if (arg.type === "struct" && arg.dir === "in") {
     const typeName = structName(arg.struct);
@@ -386,7 +407,8 @@ function argField(call, arg, index) {
   }
   if (arg.type === "bytes" || arg.type === "struct") {
     const length = regionLength(call, arg);
-    if (arg.dir === "in") return { type: "&'f [u8]", borrows: true, decode: nullable(arg, raw, `r.input(${raw}, ${length})?`) };
+    if (arg.dir === "in")
+      return { type: "&'f [u8]", borrows: true, decode: nullable(arg, raw, `r.input(${raw}, ${length})?`) };
     const type = arg.nullable ? "Option<&'f mut [u8]>" : "&'f mut [u8]";
     return { type, borrows: true, decode: nullable(arg, raw, `r.output(${raw}, ${length})?`) };
   }
@@ -410,7 +432,9 @@ function checkCall(call) {
 for (const call of table.syscalls) checkCall({ args: [], ...call });
 
 const callTypes = implemented.map((call) => {
-  const fields = call.args.map((arg, index) => ({ arg, field: argField(call, arg, index) })).filter((entry) => entry.field);
+  const fields = call.args
+    .map((arg, index) => ({ arg, field: argField(call, arg, index) }))
+    .filter((entry) => entry.field);
   const borrows = fields.some((entry) => entry.field.borrows);
   return { call, fields, borrows, variant: pascal(call.name), argsType: `${pascal(call.name)}Args` };
 });
@@ -419,7 +443,9 @@ const argStructs = callTypes
   .filter((entry) => entry.fields.length > 0)
   .map((entry) => {
     const lifetime = entry.borrows ? "<'f>" : "";
-    const fields = entry.fields.map(({ arg, field }) => `    /// \`${arg.name}\` argument.\n    pub ${fieldName(arg.name)}: ${field.type},`).join("\n");
+    const fields = entry.fields
+      .map(({ arg, field }) => `    /// \`${arg.name}\` argument.\n    pub ${fieldName(arg.name)}: ${field.type},`)
+      .join("\n");
     return `/// Arguments of \`${entry.call.name}\`.\n#[derive(Debug)]\npub struct ${entry.argsType}${lifetime} {\n${fields}\n}`;
   })
   .join("\n\n");
@@ -437,24 +463,54 @@ const syscallVariants = callTypes
   .join("\n");
 
 const nrArms = callTypes
-  .map((entry) => `            Self::${entry.variant}${entry.fields.length ? "(_)" : ""} => nr::${rustName(entry.call.name)},`)
+  .map(
+    (entry) =>
+      `            Self::${entry.variant}${entry.fields.length ? "(_)" : ""} => nr::${rustName(entry.call.name)},`
+  )
   .join("\n");
 
 const decodeArms = callTypes
   .map((entry) => {
     const constName = `nr::${rustName(entry.call.name)}`;
     if (entry.fields.length === 0) return `        ${constName} => Syscall::${entry.variant},`;
-    const fields = entry.fields.map(({ arg, field }) => `            ${fieldName(arg.name)}: ${field.decode},`).join("\n");
+    const fields = entry.fields
+      .map(({ arg, field }) => `            ${fieldName(arg.name)}: ${field.decode},`)
+      .join("\n");
     return `        ${constName} => Syscall::${entry.variant}(${entry.argsType} {\n${fields}\n        }),`;
   })
   .join("\n");
 
 const typeImportNames = [
-  "AccessMode", "AtFlags", "ClockId", "CloseRangeFlags", "DirFd", "Dup3Flags", "EpollCreateFlags", "EventFdFlags",
-  "FcntlCmd", "Fd", "FutexTimeout", "GetrandomFlags", "Mode", "MsgIn", "MsgOut", "OpenFlags", "PathArg", "PipeFlags", "RenameFlags", "SizedOut", "SpawnRequest", "StatxMask",
-  "Whence", "owner_id", "sint", "uint",
+  "AccessMode",
+  "AtFlags",
+  "ClockId",
+  "CloseRangeFlags",
+  "DirFd",
+  "Dup3Flags",
+  "EpollCreateFlags",
+  "EventFdFlags",
+  "FcntlCmd",
+  "Fd",
+  "FutexTimeout",
+  "GetrandomFlags",
+  "Mode",
+  "MsgIn",
+  "MsgOut",
+  "OpenFlags",
+  "PathArg",
+  "PipeFlags",
+  "RenameFlags",
+  "SizedOut",
+  "SpawnRequest",
+  "StatxMask",
+  "Whence",
+  "owner_id",
+  "sint",
+  "uint"
 ];
-const decoderText = callTypes.flatMap((entry) => entry.fields.map(({ field }) => `${field.type} ${field.decode}`)).join("\n");
+const decoderText = callTypes
+  .flatMap((entry) => entry.fields.map(({ field }) => `${field.type} ${field.decode}`))
+  .join("\n");
 const typeImports = typeImportNames.filter((name) => new RegExp(`\\b${name}\\b`).test(decoderText)).join(", ");
 
 const errnoEntries = Object.entries(table.errno);
@@ -557,7 +613,9 @@ ${errnoEntries.map(([name]) => `            Self::${name} => "${name}",`).join("
 
 ${flagModules}
 
-${Object.entries(table.structs).map(([name, layout]) => rustStruct(name, layout)).join("\n\n")}
+${Object.entries(table.structs)
+  .map(([name, layout]) => rustStruct(name, layout))
+  .join("\n\n")}
 
 fn field<const N: usize>(bytes: &[u8], offset: usize) -> [u8; N] {
     let mut out = [0; N];
@@ -656,7 +714,10 @@ const libcFlagChecks = Object.entries(table.flags)
   .flatMap(([group, entries]) =>
     Object.entries(entries)
       .filter(([name]) => !libcSkips.has(`${group}.${name}`))
-      .map(([name, value]) => `    assert_eq!(abi::${group}::${name}, libc::${name} as ${flagType(group, value)}, "${name}");`),
+      .map(
+        ([name, value]) =>
+          `    assert_eq!(abi::${group}::${name}, libc::${name} as ${flagType(group, value)}, "${name}");`
+      )
   )
   .join("\n");
 const libcStructChecks = Object.entries(table.structs)
@@ -671,7 +732,7 @@ const libcStructChecks = Object.entries(table.structs)
       .filter((field) => field.libc !== null)
       .map(
         (field) =>
-          `    assert_eq!(offset_of!(libc::${libcName}, ${field.libc ?? field.name}), abi::${typeName}::OFFSET_${field.name.toUpperCase()}, "${name}.${field.name}");`,
+          `    assert_eq!(offset_of!(libc::${libcName}, ${field.libc ?? field.name}), abi::${typeName}::OFFSET_${field.name.toUpperCase()}, "${name}.${field.name}");`
       )
       .join("\n");
     return `${sizeCheck}${fields}`;
@@ -722,7 +783,7 @@ const outputs = [
   ["packages/protocol/syscall-status.md", statusMd],
   ["crates/system-conformance/tests/abi_matches_libc.rs", libcTest],
   ["packages/protocol/src/kernel-channel/generated.ts", kernelChannelTs(table)],
-  ["packages/protocol/src/sys/generated.ts", sysTs(table)],
+  ["packages/protocol/src/sys/generated.ts", sysTs(table)]
 ];
 
 if (checkOnly) {
@@ -731,7 +792,9 @@ if (checkOnly) {
     return !fs.existsSync(target) || fs.readFileSync(target, "utf8") !== content;
   });
   if (stale.length > 0) {
-    console.error(`stale generated files; run pnpm generate:protocol:\n${stale.map(([file]) => `  ${file}`).join("\n")}`);
+    console.error(
+      `stale generated files; run pnpm generate:protocol:\n${stale.map(([file]) => `  ${file}`).join("\n")}`
+    );
     process.exit(1);
   }
   console.log(`protocol generated files are current (${outputs.length} files)`);

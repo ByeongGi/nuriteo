@@ -94,7 +94,17 @@ export class Jobs implements JobControl {
   }
 
   #create(pids: readonly number[], text: string): Job {
-    const job: Job = { id: this.#nextId, pgid: pids[0] as number, pids, text, state: "running", ends: new Map(), killedBy: new Map(), modes: undefined, notified: false };
+    const job: Job = {
+      id: this.#nextId,
+      pgid: pids[0] as number,
+      pids,
+      text,
+      state: "running",
+      ends: new Map(),
+      killedBy: new Map(),
+      modes: undefined,
+      notified: false
+    };
     this.#nextId += 1;
     this.#jobs.push(job);
     return job;
@@ -111,7 +121,16 @@ export class Jobs implements JobControl {
   }
 
   resetSignal(signal: number): void {
-    const handled: readonly number[] = [SIG.SIGINT, SIG.SIGQUIT, SIG.SIGTERM, SIG.SIGTSTP, SIG.SIGTTIN, SIG.SIGTTOU, SIG.SIGWINCH, SIG.SIGHUP];
+    const handled: readonly number[] = [
+      SIG.SIGINT,
+      SIG.SIGQUIT,
+      SIG.SIGTERM,
+      SIG.SIGTSTP,
+      SIG.SIGTTIN,
+      SIG.SIGTTOU,
+      SIG.SIGWINCH,
+      SIG.SIGHUP
+    ];
     if (handled.includes(signal)) installSignals(this.#shell, this, undefined);
     else this.#shell.context.signals.reset(signal);
   }
@@ -220,7 +239,8 @@ export class Jobs implements JobControl {
         const last = job.ends.get(lastPid) as number;
         const signal = job.killedBy.get(lastPid);
         // bash: "Done", "Exit N", or the signal's text ("Terminated", "Killed", ...).
-        const word = signal !== undefined ? (signalText(signal) ?? `Signal ${signal}`) : last === 0 ? "Done" : `Exit ${last}`;
+        const word =
+          signal !== undefined ? (signalText(signal) ?? `Signal ${signal}`) : last === 0 ? "Done" : `Exit ${last}`;
         this.#shell.writeErr(`[${job.id}]${this.#mark(job)}  ${word.padEnd(24)}${job.text}\n`);
         this.#remove(job);
       } else if (job.state === "stopped") {
@@ -261,7 +281,10 @@ export class Jobs implements JobControl {
           continue;
         }
         const state = job.state === "running" ? "Running" : job.state === "stopped" ? "Stopped" : "Done";
-        this.#shell.write(1, `[${job.id}]${this.#mark(job)}  ${long ? `${job.pgid} ` : ""}${state.padEnd(24)}${job.text}\n`);
+        this.#shell.write(
+          1,
+          `[${job.id}]${this.#mark(job)}  ${long ? `${job.pgid} ` : ""}${state.padEnd(24)}${job.text}\n`
+        );
       }
       return 0;
     }
@@ -372,7 +395,10 @@ function updateSize(shell: Shell): void {
 async function expandPrompt(shell: Shell, text: string): Promise<string> {
   const home = shell.getVar("HOME");
   const pwd = shell.getVar("PWD") ?? shell.sys.getcwd(4096);
-  const short = home !== undefined && home !== "/" && (pwd === home || pwd.startsWith(`${home}/`)) ? `~${pwd.slice(home.length)}` : pwd;
+  const short =
+    home !== undefined && home !== "/" && (pwd === home || pwd.startsWith(`${home}/`))
+      ? `~${pwd.slice(home.length)}`
+      : pwd;
   const uname = shell.sys.uname();
   const escaped = text.replace(/\\([uhHwW$neat\\[\]])/g, (_, code: string) => {
     switch (code) {
@@ -444,7 +470,11 @@ function listDir(sys: Sys, dir: string): { name: string; directory: boolean; exe
         } catch (error) {
           if (errno(error) === undefined) throw error;
         }
-        out.push({ name: entry.d_name, directory: (mode & 0o170000) === 0o040000, executable: (mode & 0o170000) === 0o100000 && (mode & 0o111) !== 0 });
+        out.push({
+          name: entry.d_name,
+          directory: (mode & 0o170000) === 0o040000,
+          executable: (mode & 0o170000) === 0o100000 && (mode & 0o111) !== 0
+        });
       }
     }
   } finally {
@@ -498,22 +528,38 @@ function completer(shell: Shell): (before: string) => Completion {
     const managed = word.includes("/") ? undefined : managerWords(shell, head);
     if (managed !== undefined) {
       const candidates = managed.filter((name) => name.startsWith(word)).sort();
-      return { replace: raw.length, candidates: candidates.length === 1 ? [`${escapeWord(candidates[0] as string)} `] : candidates.map(escapeWord) };
+      return {
+        replace: raw.length,
+        candidates: candidates.length === 1 ? [`${escapeWord(candidates[0] as string)} `] : candidates.map(escapeWord)
+      };
     }
     const commandPosition = /(^|[;&|(]|&&|\|\|)\s*$/.test(head) && !word.includes("/");
     if (commandPosition) {
-      const names = new Set<string>([...shell.builtins.special.keys(), ...shell.builtins.regular.keys(), ...shell.state.functions.keys(), ...shell.state.aliases.keys()]);
-      for (const dir of (shell.getVar("PATH") ?? "").split(":")) for (const entry of listDir(shell.sys, dir)) if (entry.executable) names.add(entry.name);
+      const names = new Set<string>([
+        ...shell.builtins.special.keys(),
+        ...shell.builtins.regular.keys(),
+        ...shell.state.functions.keys(),
+        ...shell.state.aliases.keys()
+      ]);
+      for (const dir of (shell.getVar("PATH") ?? "").split(":"))
+        for (const entry of listDir(shell.sys, dir)) if (entry.executable) names.add(entry.name);
       const candidates = [...names].filter((name) => name.startsWith(word)).sort();
-      return { replace: raw.length, candidates: candidates.length === 1 ? [`${escapeWord(candidates[0] as string)} `] : candidates.map(escapeWord) };
+      return {
+        replace: raw.length,
+        candidates: candidates.length === 1 ? [`${escapeWord(candidates[0] as string)} `] : candidates.map(escapeWord)
+      };
     }
     const slash = word.lastIndexOf("/");
     const dir = slash === -1 ? "" : word.slice(0, slash + 1);
     const prefix = word.slice(slash + 1);
     const home = shell.getVar("HOME") ?? "";
     const base = dir.startsWith("~/") ? `${home}/${dir.slice(2)}` : dir;
-    const entries = listDir(shell.sys, base).filter((entry) => entry.name.startsWith(prefix) && (prefix.startsWith(".") || !entry.name.startsWith(".")));
-    const candidates = entries.sort((a, b) => (a.name < b.name ? -1 : 1)).map((entry) => `${escapeWord(dir + entry.name)}${entry.directory ? "/" : ""}`);
+    const entries = listDir(shell.sys, base).filter(
+      (entry) => entry.name.startsWith(prefix) && (prefix.startsWith(".") || !entry.name.startsWith("."))
+    );
+    const candidates = entries
+      .sort((a, b) => (a.name < b.name ? -1 : 1))
+      .map((entry) => `${escapeWord(dir + entry.name)}${entry.directory ? "/" : ""}`);
     if (candidates.length === 1 && !(candidates[0] as string).endsWith("/")) candidates[0] += " ";
     return { replace: raw.length, candidates };
   };
@@ -545,11 +591,18 @@ function takeTerminal(shell: Shell): void {
 }
 
 function loadHistory(shell: Shell, editor: LineEditor): string | undefined {
-  const file = shell.getVar("HISTFILE") ?? (shell.getVar("HOME") === undefined ? undefined : `${shell.getVar("HOME")}/.sh_history`);
+  const file =
+    shell.getVar("HISTFILE") ??
+    (shell.getVar("HOME") === undefined ? undefined : `${shell.getVar("HOME")}/.sh_history`);
   if (file === undefined) return undefined;
   try {
     const text = decoder.decode(shell.sys.nuriteo_readfile(AT.AT_FDCWD, file, 0, 1 << 22).buf.slice());
-    editor.history.push(...text.split("\n").filter((line) => line !== "").slice(-HISTORY_LIMIT));
+    editor.history.push(
+      ...text
+        .split("\n")
+        .filter((line) => line !== "")
+        .slice(-HISTORY_LIMIT)
+    );
   } catch (error) {
     if (errno(error) === undefined) throw error;
   }
@@ -662,7 +715,10 @@ export async function interactive(shell: Shell, source: string | undefined): Pro
     for (;;) {
       jobs?.reap();
       shell.interrupted = false;
-      const prompt = await expandPrompt(shell, pending === "" ? (shell.getVar("PS1") ?? "$ ") : (shell.getVar("PS2") ?? "> "));
+      const prompt = await expandPrompt(
+        shell,
+        pending === "" ? (shell.getVar("PS1") ?? "$ ") : (shell.getVar("PS2") ?? "> ")
+      );
       let line: string | undefined;
       if (editor !== undefined && shellModes !== undefined) {
         // The modes as they are now, as readline saves them before each line: what a command
@@ -801,4 +857,3 @@ function isTerminal(sys: Sys, fd: number): boolean {
     return false;
   }
 }
-

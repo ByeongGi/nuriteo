@@ -4,16 +4,10 @@ import { getPublicPublishedExampleVersion } from "@/services/published-examples/
 import { NextResponse } from "next/server.js";
 
 import { createPublicServerApiClient } from "#src/lib/api/public-server-client.ts";
-import {
-  publicIdPathSegment,
-  publicVersionPathSegment
-} from "#src/lib/published-example-path.ts";
+import { publicIdPathSegment, publicVersionPathSegment } from "#src/lib/published-example-path.ts";
 import { previewOriginConfiguration, previewSigningKey } from "#src/lib/preview/config.ts";
 import { publicPreviewClientIdentity } from "#src/lib/preview/public-client-identity.ts";
-import {
-  issueSignedPreviewBinding,
-  validPreviewSigningKey
-} from "#src/lib/preview/signed-binding.ts";
+import { issueSignedPreviewBinding, validPreviewSigningKey } from "#src/lib/preview/signed-binding.ts";
 
 const MAX_BODY_BYTES = 256;
 const DEADLINE_MS = 5_000;
@@ -28,8 +22,8 @@ export async function POST(request: Request): Promise<NextResponse> {
     return problem(503, "PUBLIC_PREVIEW_NOT_CONFIGURED");
   }
   if (
-    request.headers.get("origin") !== configuration.applicationOrigin
-    || request.headers.get("content-type") !== "application/json"
+    request.headers.get("origin") !== configuration.applicationOrigin ||
+    request.headers.get("content-type") !== "application/json"
   ) {
     cancel(request.body);
     return problem(403, "PUBLIC_PREVIEW_BINDING_REJECTED");
@@ -82,7 +76,10 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 }
 
-async function readInput(request: Request, signal: AbortSignal): Promise<{
+async function readInput(
+  request: Request,
+  signal: AbortSignal
+): Promise<{
   readonly port: number;
   readonly publicId: string;
   readonly versionNumber: number;
@@ -130,15 +127,16 @@ async function readInput(request: Request, signal: AbortSignal): Promise<{
   }
   if (!isExactRecord(value, ["port", "publicId", "versionNumber"])) return null;
   if (
-    typeof value.publicId !== "string"
-    || publicIdPathSegment(value.publicId) === undefined
-    || typeof value.versionNumber !== "number"
-    || publicVersionPathSegment(String(value.versionNumber)) === undefined
-    || typeof value.port !== "number"
-    || !Number.isInteger(value.port)
-    || value.port < 1
-    || value.port > 65_535
-  ) return null;
+    typeof value.publicId !== "string" ||
+    publicIdPathSegment(value.publicId) === undefined ||
+    typeof value.versionNumber !== "number" ||
+    publicVersionPathSegment(String(value.versionNumber)) === undefined ||
+    typeof value.port !== "number" ||
+    !Number.isInteger(value.port) ||
+    value.port < 1 ||
+    value.port > 65_535
+  )
+    return null;
   return {
     port: value.port,
     publicId: value.publicId,
@@ -172,8 +170,7 @@ function isExactRecord(value: unknown, keys: readonly string[]): value is Record
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   const actual = Object.keys(value).sort();
   const expected = [...keys].sort();
-  return actual.length === expected.length
-    && actual.every((key, index) => key === expected[index]);
+  return actual.length === expected.length && actual.every((key, index) => key === expected[index]);
 }
 
 function cancel(stream: ReadableStream<Uint8Array> | null): void {

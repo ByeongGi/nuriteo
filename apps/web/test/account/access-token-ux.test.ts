@@ -32,23 +32,35 @@ async function forwardsCredentialLifecycleSafely() {
     calls.push({ url: String(input), headers: new Headers(init?.headers), method: String(init?.method) });
     return Response.json({ ok: true }, { status: init?.method === "POST" ? 201 : 200 });
   };
-  const issue = await issuePersonal(mutationRequest("/api/v1/access-tokens", "POST", { name: "CLI", scopes: ["project:read"] }));
-  const revoke = await revokePersonal(mutationRequest(`/api/v1/access-tokens/${TOKEN}`, "DELETE"), { params: Promise.resolve({ tokenId: TOKEN }) });
-  const rotate = await rotateProject(mutationRequest(`/api/v1/projects/${PROJECT}/access-tokens/${TOKEN}/rotate`, "POST", {}), { params: Promise.resolve({ projectId: PROJECT, tokenId: TOKEN }) });
+  const issue = await issuePersonal(
+    mutationRequest("/api/v1/access-tokens", "POST", { name: "CLI", scopes: ["project:read"] })
+  );
+  const revoke = await revokePersonal(mutationRequest(`/api/v1/access-tokens/${TOKEN}`, "DELETE"), {
+    params: Promise.resolve({ tokenId: TOKEN })
+  });
+  const rotate = await rotateProject(
+    mutationRequest(`/api/v1/projects/${PROJECT}/access-tokens/${TOKEN}/rotate`, "POST", {}),
+    { params: Promise.resolve({ projectId: PROJECT, tokenId: TOKEN }) }
+  );
   assert.equal(issue.status, 201);
   assert.equal(revoke.status, 200);
   assert.equal(rotate.status, 201);
-  assert.deepEqual(calls.map(({ method, url }) => [method, url]), [
-    ["POST", "http://core.internal:8080/api/v1/access-tokens"],
-    ["DELETE", `http://core.internal:8080/api/v1/access-tokens/${TOKEN}`],
-    ["POST", `http://core.internal:8080/api/v1/projects/${PROJECT}/access-tokens/${TOKEN}/rotate`]
-  ]);
+  assert.deepEqual(
+    calls.map(({ method, url }) => [method, url]),
+    [
+      ["POST", "http://core.internal:8080/api/v1/access-tokens"],
+      ["DELETE", `http://core.internal:8080/api/v1/access-tokens/${TOKEN}`],
+      ["POST", `http://core.internal:8080/api/v1/projects/${PROJECT}/access-tokens/${TOKEN}/rotate`]
+    ]
+  );
   assert.ok(calls.every(({ headers }) => headers.get("x-csrf-token") === CSRF));
   assert.ok(calls.every(({ headers }) => headers.get("authorization") === null));
 }
 
 async function mutationAmbiguityRequiresReconciliation() {
-  globalThis.fetch = async () => { throw new TypeError("response lost"); };
+  globalThis.fetch = async () => {
+    throw new TypeError("response lost");
+  };
   const response = await issuePersonal(mutationRequest("/api/v1/access-tokens", "POST", { name: "CLI", scopes: [] }));
   assert.equal(response.status, 503);
   assert.equal((await response.json()).code, "COMMIT_OUTCOME_UNKNOWN");
@@ -65,7 +77,7 @@ function sourceContracts() {
   assert.match(console, /토큰 값을 다시 확인할 수 없습니다/u);
   assert.match(console, /REAUTHENTICATION_REQUIRED/u);
   assert.match(console, /토큰 작업을 수행할 권한이 없습니다/u);
-  assert.match(console, /<EmptyState title="아직 토큰이 없습니다" action=/u);
+  assert.match(console, /<EmptyState\s+title="아직 토큰이 없습니다"\s+action=/u);
   assert.match(console, /navigator\.clipboard\.writeText/u);
   assert.match(page, /redirect\("\/account\/tokens"\)/u);
   assert.match(page, /settings\/tokens/u);
@@ -89,5 +101,7 @@ function mutationRequest(pathname: string, method: "DELETE" | "POST", body?: unk
   });
 }
 
-function read(relative: string) { return localizeSource(fs.readFileSync(path.join(root, relative), "utf8")); }
+function read(relative: string) {
+  return localizeSource(fs.readFileSync(path.join(root, relative), "utf8"));
+}
 export {};

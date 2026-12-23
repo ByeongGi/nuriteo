@@ -112,7 +112,15 @@ export function SdkPlayground() {
         <div className="border-b docs-sidebar:border-r docs-sidebar:border-b-0">
           <CodeEditor key={editorKey} initialText={sample} label={copy.editorLabel} onChange={setSource} />
         </div>
-        <Workspace copy={copy} error={error} isolated={isolated} isolatedNote={isolatedLimit[lang]} pending={pending} ran={ran} result={result} />
+        <Workspace
+          copy={copy}
+          error={error}
+          isolated={isolated}
+          isolatedNote={isolatedLimit[lang]}
+          pending={pending}
+          ran={ran}
+          result={result}
+        />
       </div>
     </Card>
   );
@@ -181,12 +189,22 @@ function Workspace({
         <p className="m-0 text-xs font-semibold text-muted-foreground">{copy.workspace}</p>
         <p className="m-0 text-xs text-muted-foreground">{pending ? copy.updating : status}</p>
       </div>
-      {isolated ? null : <Alert className="mb-3"><AlertDescription>{isolatedNote}</AlertDescription></Alert>}
-      {error ? <Alert className="mb-3" variant="destructive"><AlertDescription>{error}</AlertDescription></Alert> : null}
+      {isolated ? null : (
+        <Alert className="mb-3">
+          <AlertDescription>{isolatedNote}</AlertDescription>
+        </Alert>
+      )}
+      {error ? (
+        <Alert className="mb-3" variant="destructive">
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
+      ) : null}
       {note !== null ? (
         <Card className="mb-4 shadow-none">
           <p className="m-0 text-xs text-muted-foreground">{copy.sandboxResult}</p>
-          <p className="m-0 mt-2 font-mono text-2xl" data-sandbox-result="">{note}</p>
+          <p className="m-0 mt-2 font-mono text-2xl" data-sandbox-result="">
+            {note}
+          </p>
         </Card>
       ) : null}
       {file && value !== null ? (
@@ -196,7 +214,9 @@ function Workspace({
             {size !== null ? <p className="m-0 text-xs text-muted-foreground">{size} B</p> : null}
           </div>
           <Separator />
-          <pre className="m-0 px-3 py-3 font-mono text-sm leading-relaxed"><code>{value}</code></pre>
+          <pre className="m-0 px-3 py-3 font-mono text-sm leading-relaxed">
+            <code>{value}</code>
+          </pre>
           <Separator />
           <p className="m-0 px-3 py-2 text-xs text-muted-foreground">{copy.fileLabel}</p>
         </Card>
@@ -204,11 +224,17 @@ function Workspace({
       {result !== undefined ? (
         <>
           <p className="m-0 mb-2 text-xs font-semibold text-muted-foreground">{copy.returned}</p>
-          <pre className="m-0 overflow-auto font-mono text-sm leading-relaxed text-foreground"><code>{JSON.stringify(result, null, 2)}</code></pre>
+          <pre className="m-0 overflow-auto font-mono text-sm leading-relaxed text-foreground">
+            <code>{JSON.stringify(result, null, 2)}</code>
+          </pre>
         </>
       ) : null}
-      {ran && !error && result === undefined ? <p className="m-0 text-sm text-muted-foreground">{copy.emptyReturn}</p> : null}
-      {isolated && !error && !ran ? <p className="m-0 text-sm text-muted-foreground">{pending ? copy.updating : copy.idle}</p> : null}
+      {ran && !error && result === undefined ? (
+        <p className="m-0 text-sm text-muted-foreground">{copy.emptyReturn}</p>
+      ) : null}
+      {isolated && !error && !ran ? (
+        <p className="m-0 text-sm text-muted-foreground">{pending ? copy.updating : copy.idle}</p>
+      ) : null}
     </div>
   );
 }

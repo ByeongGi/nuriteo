@@ -2,7 +2,10 @@ import { createFailedMessage, createReadyMessage } from "../protocol/src/message
 import { OPCODES } from "../protocol/src/generated.ts";
 import { requestSync } from "../protocol/src/sync-client.ts";
 import { runNodeProgram } from "../node-runtime/src/bootstrap.ts";
-import { createCliEvaluationHttpBridge, evaluateCliModuleWorkerMessage } from "../node-runtime/src/package-managers/cli-evaluator.ts";
+import {
+  createCliEvaluationHttpBridge,
+  evaluateCliModuleWorkerMessage
+} from "../node-runtime/src/package-managers/cli-evaluator.ts";
 import { MemoryPackageManagerWorkspace } from "../node-runtime/src/package-managers/workspace.ts";
 import { createProcessWorkerRuntime } from "../browser-host/src/process/worker-runtime.ts";
 import { SystemWasmClient } from "../browser-host/src/process/system-wasm-client.ts";
@@ -54,16 +57,16 @@ function loadSystemWasm(url) {
   if (systemWasmLoading) return;
   systemWasmLoading = true;
   void SystemWasmClient.load(new URL(url || "/runtime/system_wasm.wasm", self.location.origin))
-  .then((client) => {
-    systemWasm = client;
-    for (const message of pendingSystemMessages.splice(0)) handleWorkerMessage(message);
-  })
-  .catch((error) => {
-    systemWasmError = error instanceof Error ? error : new Error(String(error));
-    for (const message of pendingSystemMessages.splice(0)) {
-      postSystemWasmFailure(message, systemWasmError);
-    }
-  });
+    .then((client) => {
+      systemWasm = client;
+      for (const message of pendingSystemMessages.splice(0)) handleWorkerMessage(message);
+    })
+    .catch((error) => {
+      systemWasmError = error instanceof Error ? error : new Error(String(error));
+      for (const message of pendingSystemMessages.splice(0)) {
+        postSystemWasmFailure(message, systemWasmError);
+      }
+    });
 }
 const processRuntime = createProcessWorkerRuntime({
   createVirtualPty(mode, size) {
@@ -124,12 +127,14 @@ function handleWorkerMessage(message) {
           });
         }
       };
-      self.postMessage(createReadyMessage("process", {
-        crossOriginIsolated: self.crossOriginIsolated,
-        sharedArrayBuffer: typeof SharedArrayBuffer,
-        webAssemblyMemoryLimitBytes: wasmMemoryPolicy.limitBytes,
-        webAssemblyMaximumPages: wasmMemoryPolicy.maximumPages
-      }));
+      self.postMessage(
+        createReadyMessage("process", {
+          crossOriginIsolated: self.crossOriginIsolated,
+          sharedArrayBuffer: typeof SharedArrayBuffer,
+          webAssemblyMemoryLimitBytes: wasmMemoryPolicy.limitBytes,
+          webAssemblyMaximumPages: wasmMemoryPolicy.maximumPages
+        })
+      );
     } catch (error) {
       self.postMessage(createFailedMessage("process", error));
     }
@@ -219,16 +224,23 @@ async function evaluateCli(message) {
   cliBundlerInvalidators.delete(message.id);
   cliWasiFileWriters.delete(message.id);
   try {
-    const pinnedRuntime = message.request?.entry?.name === "yarn"
-      ? { precompiledCjsFactories: await loadPinnedYarnFactories(message) }
-      : message.request?.entry?.name === "next"
-        ? await loadPinnedNextFactories(message)
-      : isPinnedViteEntrypoint(message.request?.entry)
-        ? await loadPinnedViteFactories(message)
-      : isPinnedBundlerEntrypoint(message.request?.entry)
-        ? await loadPinnedBundlerFactories(message)
-        : {};
-    const { invalidateBundler, readRolldownWasiDirectory, readRspackWasiDirectory, writeRspackWasiFile, ...pinnedFactories } = pinnedRuntime;
+    const pinnedRuntime =
+      message.request?.entry?.name === "yarn"
+        ? { precompiledCjsFactories: await loadPinnedYarnFactories(message) }
+        : message.request?.entry?.name === "next"
+          ? await loadPinnedNextFactories(message)
+          : isPinnedViteEntrypoint(message.request?.entry)
+            ? await loadPinnedViteFactories(message)
+            : isPinnedBundlerEntrypoint(message.request?.entry)
+              ? await loadPinnedBundlerFactories(message)
+              : {};
+    const {
+      invalidateBundler,
+      readRolldownWasiDirectory,
+      readRspackWasiDirectory,
+      writeRspackWasiFile,
+      ...pinnedFactories
+    } = pinnedRuntime;
     if (invalidateBundler) cliBundlerInvalidators.set(message.id, invalidateBundler);
     if (writeRspackWasiFile) cliWasiFileWriters.set(message.id, writeRspackWasiFile);
     const httpBridge = message.bridgeLoopbackServer ? createCliEvaluationHttpBridge() : null;
@@ -269,29 +281,31 @@ function createCliNestedWorkerPort(request) {
   const ready = workerUrl.pathname.endsWith(".ts")
     ? Promise.resolve(new Worker(workerUrl, { type: "module" }))
     : fetch(workerUrl).then(async (response) => {
-      if (!response.ok) throw new Error("CLI nested worker file is missing");
-      return createModuleWorkerFromSource(await response.text(), new URL("./", workerUrl).href);
+        if (!response.ok) throw new Error("CLI nested worker file is missing");
+        return createModuleWorkerFromSource(await response.text(), new URL("./", workerUrl).href);
+      });
+  void ready
+    .then((created) => {
+      if (terminated) {
+        created.terminate();
+        return;
+      }
+      worker = created;
+      created.addEventListener("message", (event) => {
+        for (const listener of messageListeners) listener(event.data);
+      });
+      created.addEventListener("error", (event) => {
+        const error = new Error(event.message || "CLI nested worker failed");
+        for (const listener of errorListeners) listener(error);
+      });
+      created.postMessage({ type: "cli:nested:init", request });
+      for (const value of pending) created.postMessage(value);
+      pending.length = 0;
+    })
+    .catch((error) => {
+      const wrapped = error instanceof Error ? error : new Error(String(error));
+      for (const listener of errorListeners) listener(wrapped);
     });
-  void ready.then((created) => {
-    if (terminated) {
-      created.terminate();
-      return;
-    }
-    worker = created;
-    created.addEventListener("message", (event) => {
-      for (const listener of messageListeners) listener(event.data);
-    });
-    created.addEventListener("error", (event) => {
-      const error = new Error(event.message || "CLI nested worker failed");
-      for (const listener of errorListeners) listener(error);
-    });
-    created.postMessage({ type: "cli:nested:init", request });
-    for (const value of pending) created.postMessage(value);
-    pending.length = 0;
-  }).catch((error) => {
-    const wrapped = error instanceof Error ? error : new Error(String(error));
-    for (const listener of errorListeners) listener(wrapped);
-  });
   return {
     postMessage(value) {
       if (terminated) return;
@@ -328,8 +342,10 @@ function createModuleWorkerFromSource(source, assetBase) {
 }
 
 function isPinnedBundlerEntrypoint(entry) {
-  return (entry?.name === "webpack" && entry.entry?.endsWith("/node_modules/webpack-cli/bin/cli.js"))
-    || (entry?.name === "rspack" && entry.entry?.endsWith("/node_modules/@rspack/cli/bin/rspack.js"));
+  return (
+    (entry?.name === "webpack" && entry.entry?.endsWith("/node_modules/webpack-cli/bin/cli.js")) ||
+    (entry?.name === "rspack" && entry.entry?.endsWith("/node_modules/@rspack/cli/bin/rspack.js"))
+  );
 }
 
 async function loadPinnedBundlerFactories(message) {
@@ -344,13 +360,25 @@ async function loadPinnedBundlerFactories(message) {
   await verifyStaticAsset(factoryUrl, expected.factorySha256, `ERR_${lane.toUpperCase()}_CSP_FACTORY_INTEGRITY`);
   const workspaceResponse = await fetch(workspaceUrl, { cache: "no-store" });
   const workspaceBytes = new Uint8Array(await workspaceResponse.arrayBuffer());
-  if (!workspaceResponse.ok || await sha256(workspaceBytes) !== expected.workspaceSha256) {
+  if (!workspaceResponse.ok || (await sha256(workspaceBytes)) !== expected.workspaceSha256) {
     throw new Error(`ERR_${lane.toUpperCase()}_CSP_WORKSPACE_INTEGRITY`);
   }
   if (lane === "rspack") {
-    await verifyStaticAsset(new URL("rspack-wasi-binding.mjs", assetRoot), expected.bindingSha256, "ERR_RSPACK_WASI_BINDING_INTEGRITY");
-    await verifyStaticAsset(new URL("assets/rspack.wasm", assetRoot), expected.wasmSha256, "ERR_RSPACK_WASI_MODULE_INTEGRITY");
-    await verifyStaticAsset(new URL("assets/wasi-worker-browser.mjs", assetRoot), expected.workerSha256, "ERR_RSPACK_WASI_WORKER_INTEGRITY");
+    await verifyStaticAsset(
+      new URL("rspack-wasi-binding.mjs", assetRoot),
+      expected.bindingSha256,
+      "ERR_RSPACK_WASI_BINDING_INTEGRITY"
+    );
+    await verifyStaticAsset(
+      new URL("assets/rspack.wasm", assetRoot),
+      expected.wasmSha256,
+      "ERR_RSPACK_WASI_MODULE_INTEGRITY"
+    );
+    await verifyStaticAsset(
+      new URL("assets/wasi-worker-browser.mjs", assetRoot),
+      expected.workerSha256,
+      "ERR_RSPACK_WASI_WORKER_INTEGRITY"
+    );
     message.request.env = { ...(message.request.env || {}), RSPACK_BINDING: "@rspack/binding-wasm32-wasi" };
   } else {
     message.request.env = {
@@ -360,25 +388,37 @@ async function loadPinnedBundlerFactories(message) {
     };
   }
   const factories = await import(/* @vite-ignore */ factoryUrl.href);
-  if (factories.bundler !== lane || factories.version !== expected.version || factories.snapshotSha256 !== expected.workspaceSha256) {
+  if (
+    factories.bundler !== lane ||
+    factories.version !== expected.version ||
+    factories.snapshotSha256 !== expected.workspaceSha256
+  ) {
     throw new Error(`ERR_${lane.toUpperCase()}_CSP_FACTORY_MISMATCH`);
   }
-  if (factories.skippedModules?.length !== 0 || typeof factories.cjsFactories !== "object" || typeof factories.esmFactories !== "object") {
+  if (
+    factories.skippedModules?.length !== 0 ||
+    typeof factories.cjsFactories !== "object" ||
+    typeof factories.esmFactories !== "object"
+  ) {
     throw new Error(`ERR_${lane.toUpperCase()}_CSP_FACTORY_EXPORTS`);
   }
-  if (typeof factories.invalidateBundler !== "function") throw new Error(`ERR_${lane.toUpperCase()}_CSP_FACTORY_EXPORTS`);
+  if (typeof factories.invalidateBundler !== "function")
+    throw new Error(`ERR_${lane.toUpperCase()}_CSP_FACTORY_EXPORTS`);
   const packageSnapshot = JSON.parse(await gunzipUtf8(workspaceBytes));
   const workspace = MemoryPackageManagerWorkspace.fromSnapshot(message.workspaceSnapshot);
   for (const directory of packageSnapshot.directories) workspace.mkdir(directory);
   for (const file of packageSnapshot.files) workspace.writeBytes(file.path, decodeBase64(file.data));
   for (const [path, expectedHash] of Object.entries(factories.sourceSha256 || {})) {
-    if (await sha256(workspace.readBytes(path)) !== expectedHash) throw new Error(`ERR_${lane.toUpperCase()}_CSP_SOURCE_INTEGRITY: ${path}`);
+    if ((await sha256(workspace.readBytes(path))) !== expectedHash)
+      throw new Error(`ERR_${lane.toUpperCase()}_CSP_SOURCE_INTEGRITY: ${path}`);
   }
   message.workspaceSnapshot = workspace.snapshot();
   if (lane === "rspack") {
-    if (typeof factories.mountWorkspaceIntoRspackWasi !== "function"
-      || typeof factories.readRspackWasiDirectory !== "function"
-      || typeof factories.writeRspackWasiFile !== "function") {
+    if (
+      typeof factories.mountWorkspaceIntoRspackWasi !== "function" ||
+      typeof factories.readRspackWasiDirectory !== "function" ||
+      typeof factories.writeRspackWasiFile !== "function"
+    ) {
       throw new Error("ERR_RSPACK_WASI_FS_BRIDGE");
     }
     factories.mountWorkspaceIntoRspackWasi(message.workspaceSnapshot);
@@ -387,10 +427,12 @@ async function loadPinnedBundlerFactories(message) {
     precompiledCjsFactories: factories.cjsFactories,
     precompiledEsmFactories: factories.esmFactories,
     invalidateBundler: factories.invalidateBundler,
-    ...(lane === "rspack" ? {
-      readRspackWasiDirectory: factories.readRspackWasiDirectory,
-      writeRspackWasiFile: factories.writeRspackWasiFile
-    } : {})
+    ...(lane === "rspack"
+      ? {
+          readRspackWasiDirectory: factories.readRspackWasiDirectory,
+          writeRspackWasiFile: factories.writeRspackWasiFile
+        }
+      : {})
   };
 }
 
@@ -411,22 +453,30 @@ async function loadPinnedNextFactories(message) {
   const entry = message.request.entry.entry;
   if (!entry.endsWith("/dist/bin/next")) throw new Error("ERR_NEXT_CSP_UNEXPECTED_ENTRY");
   const workspace = MemoryPackageManagerWorkspace.fromSnapshot(message.workspaceSnapshot);
-  if (await sha256(workspace.readBytes(entry)) !== NEXT_ENTRY_SHA256) {
+  if ((await sha256(workspace.readBytes(entry))) !== NEXT_ENTRY_SHA256) {
     throw new Error("ERR_NEXT_CSP_ENTRY_INTEGRITY");
   }
   const factoryUrl = new URL("../../vendor/next-cli-15.5.26.mjs", self.location.href);
   const factoryResponse = await fetch(factoryUrl, { cache: "no-store" });
-  if (!factoryResponse.ok || await sha256(new Uint8Array(await factoryResponse.arrayBuffer())) !== NEXT_FACTORY_SHA256) {
+  if (
+    !factoryResponse.ok ||
+    (await sha256(new Uint8Array(await factoryResponse.arrayBuffer()))) !== NEXT_FACTORY_SHA256
+  ) {
     throw new Error("ERR_NEXT_CSP_FACTORY_INTEGRITY");
   }
   const factories = await import(/* @vite-ignore */ factoryUrl.href);
-  if (factories.nextVersion !== "15.5.26" || typeof factories.sourceSha256 !== "object" ||
-      typeof factories.cjsFactories !== "object" || typeof factories.esmFactories !== "object") {
+  if (
+    factories.nextVersion !== "15.5.26" ||
+    typeof factories.sourceSha256 !== "object" ||
+    typeof factories.cjsFactories !== "object" ||
+    typeof factories.esmFactories !== "object"
+  ) {
     throw new Error("ERR_NEXT_CSP_FACTORY_MISMATCH");
   }
   for (const [path, expected] of Object.entries(factories.sourceSha256)) {
     const actual = await sha256(workspace.readBytes(path));
-    if (actual !== expected) throw new Error(`ERR_NEXT_CSP_SOURCE_INTEGRITY: ${path} expected=${expected} actual=${actual}`);
+    if (actual !== expected)
+      throw new Error(`ERR_NEXT_CSP_SOURCE_INTEGRITY: ${path} expected=${expected} actual=${actual}`);
   }
   return {
     precompiledCjsFactories: factories.cjsFactories,
@@ -443,22 +493,46 @@ async function loadPinnedViteFactories(message) {
   const entry = message.request.entry.entry;
   if (!entry.endsWith("/node_modules/vite/bin/vite.js")) throw new Error("ERR_VITE_CSP_UNEXPECTED_ENTRY");
   const assetRoot = new URL("../../vendor/vite-8.2.0/", self.location.href);
-  await verifyStaticAsset(new URL("vite-cli-static-factories.mjs", assetRoot), VITE_FACTORY_SHA256, "ERR_VITE_CSP_FACTORY_INTEGRITY");
-  await verifyStaticAsset(new URL("rolldown-wasi-binding.mjs", assetRoot), ROLLDOWN_WASI_BINDING_SHA256, "ERR_ROLLDOWN_WASI_BINDING_INTEGRITY");
-  await verifyStaticAsset(new URL("assets/rolldown-binding.wasm", assetRoot), ROLLDOWN_WASI_MODULE_SHA256, "ERR_ROLLDOWN_WASI_MODULE_INTEGRITY");
-  await verifyStaticAsset(new URL(ROLLDOWN_WASI_WORKER_PATH, assetRoot), ROLLDOWN_WASI_WORKER_SHA256, "ERR_ROLLDOWN_WASI_WORKER_INTEGRITY");
+  await verifyStaticAsset(
+    new URL("vite-cli-static-factories.mjs", assetRoot),
+    VITE_FACTORY_SHA256,
+    "ERR_VITE_CSP_FACTORY_INTEGRITY"
+  );
+  await verifyStaticAsset(
+    new URL("rolldown-wasi-binding.mjs", assetRoot),
+    ROLLDOWN_WASI_BINDING_SHA256,
+    "ERR_ROLLDOWN_WASI_BINDING_INTEGRITY"
+  );
+  await verifyStaticAsset(
+    new URL("assets/rolldown-binding.wasm", assetRoot),
+    ROLLDOWN_WASI_MODULE_SHA256,
+    "ERR_ROLLDOWN_WASI_MODULE_INTEGRITY"
+  );
+  await verifyStaticAsset(
+    new URL(ROLLDOWN_WASI_WORKER_PATH, assetRoot),
+    ROLLDOWN_WASI_WORKER_SHA256,
+    "ERR_ROLLDOWN_WASI_WORKER_INTEGRITY"
+  );
   const factories = await import(/* @vite-ignore */ new URL("vite-cli-static-factories.mjs", assetRoot).href);
-  if (factories.fixtureRevision !== "1544bb1b7ac92f775e9d0dea97954c99cc6cbd43" || factories.viteVersion !== "8.2.0" || factories.rolldownVersion !== "1.2.8") {
+  if (
+    factories.fixtureRevision !== "1544bb1b7ac92f775e9d0dea97954c99cc6cbd43" ||
+    factories.viteVersion !== "8.2.0" ||
+    factories.rolldownVersion !== "1.2.8"
+  ) {
     throw new Error("ERR_VITE_CSP_FACTORY_MISMATCH");
   }
   const workspace = MemoryPackageManagerWorkspace.fromSnapshot(message.workspaceSnapshot);
   for (const [path, expected] of Object.entries(factories.sourceSha256 || {})) {
-    if (await sha256(workspace.readBytes(path)) !== expected) throw new Error(`ERR_VITE_CSP_SOURCE_INTEGRITY: ${path}`);
+    if ((await sha256(workspace.readBytes(path))) !== expected)
+      throw new Error(`ERR_VITE_CSP_SOURCE_INTEGRITY: ${path}`);
   }
   if (typeof factories.cjsFactories !== "object" || typeof factories.esmFactories !== "object") {
     throw new Error("ERR_VITE_CSP_FACTORY_EXPORTS");
   }
-  if (typeof factories.mountWorkspaceIntoRolldownWasi !== "function" || typeof factories.readRolldownWasiDirectory !== "function") {
+  if (
+    typeof factories.mountWorkspaceIntoRolldownWasi !== "function" ||
+    typeof factories.readRolldownWasiDirectory !== "function"
+  ) {
     throw new Error("ERR_ROLLDOWN_WASI_FS_BRIDGE");
   }
   factories.mountWorkspaceIntoRolldownWasi(message.workspaceSnapshot);
@@ -471,7 +545,7 @@ async function loadPinnedViteFactories(message) {
 
 async function verifyStaticAsset(url, expectedSha256, code) {
   const response = await fetch(url, { cache: "no-store" });
-  if (!response.ok || await sha256(new Uint8Array(await response.arrayBuffer())) !== expectedSha256) {
+  if (!response.ok || (await sha256(new Uint8Array(await response.arrayBuffer()))) !== expectedSha256) {
     throw new Error(code);
   }
 }
@@ -482,13 +556,18 @@ async function loadPinnedYarnFactories(message) {
   if (!entry.endsWith("/bin/yarn.js")) throw new Error("ERR_YARN_CSP_UNEXPECTED_ENTRY");
   const bundle = entry.slice(0, -"bin/yarn.js".length) + "lib/cli.js";
   const workspace = MemoryPackageManagerWorkspace.fromSnapshot(message.workspaceSnapshot);
-  if (await sha256(workspace.readBytes(entry)) !== YARN_ENTRY_SHA256 ||
-      await sha256(workspace.readBytes(bundle)) !== YARN_BUNDLE_SHA256) {
+  if (
+    (await sha256(workspace.readBytes(entry))) !== YARN_ENTRY_SHA256 ||
+    (await sha256(workspace.readBytes(bundle))) !== YARN_BUNDLE_SHA256
+  ) {
     throw new Error("ERR_YARN_CSP_BUNDLE_INTEGRITY");
   }
   const factoryUrl = new URL("../../vendor/yarn-cli-1.22.22.mjs", self.location.href);
   const factoryResponse = await fetch(factoryUrl, { cache: "no-store" });
-  if (!factoryResponse.ok || await sha256(new Uint8Array(await factoryResponse.arrayBuffer())) !== YARN_FACTORY_SHA256) {
+  if (
+    !factoryResponse.ok ||
+    (await sha256(new Uint8Array(await factoryResponse.arrayBuffer()))) !== YARN_FACTORY_SHA256
+  ) {
     throw new Error("ERR_YARN_CSP_FACTORY_INTEGRITY");
   }
   const { sourceSha256, evaluateYarnCjs } = await import(/* @vite-ignore */ factoryUrl.href);
@@ -499,16 +578,19 @@ async function loadPinnedYarnFactories(message) {
     [bundle]: evaluateYarnCjs,
     [entry]: (context, globals) => {
       const cli = context.require(bundle);
-      if (!cli.autoRun) Promise.resolve(cli.default()).catch((error) => {
-        globals.console.error(error?.stack || error?.message || error);
-        globals.process.exitCode = 1;
-      });
+      if (!cli.autoRun)
+        Promise.resolve(cli.default()).catch((error) => {
+          globals.console.error(error?.stack || error?.message || error);
+          globals.process.exitCode = 1;
+        });
     }
   };
 }
 
 async function sha256(bytes) {
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("");
 }
 
 async function handleCliHttpRequest(message) {

@@ -56,7 +56,10 @@ export class ZlibPassThrough extends PassThrough {
   }
 
   protected override _transform(chunk: RuntimeValue, encoding: string, callback: (error?: Error | null) => void): void {
-    const bytes = typeof chunk === "string" ? BrowserBuffer.from(chunk, encoding as "utf8") : BrowserBuffer.from(chunk as Uint8Array);
+    const bytes =
+      typeof chunk === "string"
+        ? BrowserBuffer.from(chunk, encoding as "utf8")
+        : BrowserBuffer.from(chunk as Uint8Array);
     if (this.#inputBytes + bytes.byteLength > MAX_STREAM_INPUT_BYTES) {
       callback(new Error("zlib stream input exceeds 32 MiB"));
       return;

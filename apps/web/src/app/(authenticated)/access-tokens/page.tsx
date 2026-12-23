@@ -22,9 +22,7 @@ export default async function LegacyAccessTokensPage({
   const workspaceId = singleValue(query.workspace);
   if (workspaceId === undefined) redirect("/workspaces");
 
-  redirect(
-    `/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/settings/tokens`
-  );
+  redirect(`/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/settings/tokens`);
 }
 
 function singleValue(value: string | readonly string[] | undefined): string | undefined {

@@ -52,9 +52,16 @@ module.exports = new Proxy({}, {
 type Call = { readonly id: number; readonly name: string; readonly args: unknown[] };
 type WorkerOptions = { readonly workerData?: unknown } & Record<string, unknown>;
 type WorkerThreads = {
-  Worker: new (filename: unknown, options?: WorkerOptions) => { on(event: "message", listener: (message: unknown) => void): unknown; postMessage(message: unknown): void };
+  Worker: new (
+    filename: unknown,
+    options?: WorkerOptions
+  ) => { on(event: "message", listener: (message: unknown) => void): unknown; postMessage(message: unknown): void };
 };
-type Fs = { writeFileSync(file: string, text: string): void; renameSync(from: string, to: string): void; readFileSync(file: string, encoding: "utf8"): string };
+type Fs = {
+  writeFileSync(file: string, text: string): void;
+  renameSync(from: string, to: string): void;
+  readFileSync(file: string, encoding: "utf8"): string;
+};
 
 /** Whether this process loads the WASI bindings for Turbopack, as next-bundler.ts set it up. */
 export function usesTurbopackWasi(env: Readonly<Record<string, string | undefined>>): boolean {

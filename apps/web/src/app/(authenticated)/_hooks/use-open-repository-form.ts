@@ -41,14 +41,18 @@ export function useOpenRepositoryForm(route: RepositoryRoute, workspaces: readon
     setError(undefined);
     setSessionEnded(false);
     try {
-      const result = await openGitRepository(createBrowserApiClient(), {
-        host: route.host,
-        repository: route.repository,
-        treePath: route.treePath,
-        destinationOwner: { ownerType: workspace.ownerType, ownerId: workspace.ownerId },
-        slug: parsed.data.slug,
-        name: parsed.data.name
-      }, { csrfToken: readCsrfCredential() });
+      const result = await openGitRepository(
+        createBrowserApiClient(),
+        {
+          host: route.host,
+          repository: route.repository,
+          treePath: route.treePath,
+          destinationOwner: { ownerType: workspace.ownerType, ownerId: workspace.ownerId },
+          slug: parsed.data.slug,
+          name: parsed.data.name
+        },
+        { csrfToken: readCsrfCredential() }
+      );
       router.push(
         `/workspaces/${encodeURIComponent(result.data.storageScopeId)}/projects/${encodeURIComponent(result.data.projectId)}/studio`
       );

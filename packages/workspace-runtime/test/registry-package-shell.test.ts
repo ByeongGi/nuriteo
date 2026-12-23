@@ -12,7 +12,8 @@ const archive = tar({
     scripts: { postinstall: "node postinstall.cjs" }
   }),
   "package/cli.cjs": "#!/usr/bin/env node\nconsole.log('answer:42');\n",
-  "package/postinstall.cjs": "const fs = require('node:fs');\nfs.writeFileSync('installed.txt', 'lifecycle-ready');\nconsole.log('postinstall:ready');\n"
+  "package/postinstall.cjs":
+    "const fs = require('node:fs');\nfs.writeFileSync('installed.txt', 'lifecycle-ready');\nconsole.log('postinstall:ready');\n"
 });
 const nativeArchive = tar({
   "package/package.json": JSON.stringify({
@@ -65,10 +66,7 @@ controller.createTextFile(
   "scripts/direct-node.cjs",
   "const fs = require('node:fs');\nfs.writeFileSync('direct-node.txt', process.argv[2]);\nconsole.log('direct:' + process.argv[2]);\n"
 );
-const directNode = await controller.runShellCommand(
-  "node scripts/direct-node.cjs browser",
-  "registry-terminal"
-);
+const directNode = await controller.runShellCommand("node scripts/direct-node.cjs browser", "registry-terminal");
 assert.equal(directNode.exitCode, 0, directNode.stderr);
 assert.equal(directNode.stdout, "direct:browser\n");
 assert.equal(controller.getSnapshot().project!.readText("direct-node.txt"), "browser");
@@ -123,7 +121,7 @@ const dateFnsArchive = tar({
     module: "index.js",
     exports: { ".": { import: { default: "./index.js" } } }
   }),
-  "package/index.js": "export function format() { return \"formatted\"; }\n"
+  "package/index.js": 'export function format() { return "formatted"; }\n'
 });
 const dateFetch: typeof fetch = async (input) => {
   const url = String(input);
@@ -153,10 +151,15 @@ dateController.saveTextFile("package.json", `${JSON.stringify(dateManifest, null
 const dateInstall = await dateController.runShellCommand("npm install", "date-fns-terminal");
 assert.equal(dateInstall.exitCode, 0, dateInstall.stderr);
 assert.equal(
-  JSON.parse(dateController.getSnapshot().workflow!.workspace.readText("/workspace/app/node_modules/date-fns/package.json")).version,
+  JSON.parse(
+    dateController.getSnapshot().workflow!.workspace.readText("/workspace/app/node_modules/date-fns/package.json")
+  ).version,
   "4.4.0"
 );
-dateController.saveTextFile("src/App.tsx", "import { format } from \"date-fns\";\nexport default function App() { return format(new Date(), \"yyyy\"); }\n");
+dateController.saveTextFile(
+  "src/App.tsx",
+  'import { format } from "date-fns";\nexport default function App() { return format(new Date(), "yyyy"); }\n'
+);
 const dateWorkflow = dateController.getSnapshot().workflow!;
 dateWorkflow.startDevServerFromPackageScript("dev");
 const served = dateWorkflow.preview("/src/App.tsx");
@@ -168,7 +171,9 @@ dateController.saveTextFile("package.json", `${JSON.stringify(dateManifest, null
 const devDependencyInstall = await dateController.runShellCommand("npm install", "date-fns-dev-terminal");
 assert.equal(devDependencyInstall.exitCode, 0, devDependencyInstall.stderr);
 assert.equal(
-  JSON.parse(dateController.getSnapshot().workflow!.workspace.readText("/workspace/app/node_modules/date-fns/package.json")).version,
+  JSON.parse(
+    dateController.getSnapshot().workflow!.workspace.readText("/workspace/app/node_modules/date-fns/package.json")
+  ).version,
   "4.4.0"
 );
 const devServed = dateWorkflow.preview("/src/App.tsx");
@@ -186,7 +191,9 @@ npmController.importProjectFiles(npmFiles, "npm project");
 const npmInstall = await npmController.runShellCommand("npm install", "npm-lockfile-terminal");
 assert.equal(npmInstall.exitCode, 0, npmInstall.stderr);
 assert.equal(
-  JSON.parse(npmController.getSnapshot().workflow!.workspace.readText("/workspace/app/node_modules/date-fns/package.json")).version,
+  JSON.parse(
+    npmController.getSnapshot().workflow!.workspace.readText("/workspace/app/node_modules/date-fns/package.json")
+  ).version,
   "4.4.0"
 );
 npmController.dispose();

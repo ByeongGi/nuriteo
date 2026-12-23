@@ -8,7 +8,11 @@ import { Page } from "#src/components/ui/page.tsx";
 import { getMessages } from "#src/i18n/server.ts";
 
 /** Frame of the member list and the invitation list. Only owners can see or send invitations. */
-export async function MembersPage({ canManage, children, workspaceId }: Readonly<{
+export async function MembersPage({
+  canManage,
+  children,
+  workspaceId
+}: Readonly<{
   canManage: boolean;
   children: ReactNode;
   workspaceId: string;
@@ -18,7 +22,13 @@ export async function MembersPage({ canManage, children, workspaceId }: Readonly
   return (
     <Page>
       <PageHeader
-        actions={canManage ? <Link className={buttonVariants({ variant: "primary" })} href={`${base}/invite`}>{w.common.inviteMember}</Link> : undefined}
+        actions={
+          canManage ? (
+            <Link className={buttonVariants({ variant: "primary" })} href={`${base}/invite`}>
+              {w.common.inviteMember}
+            </Link>
+          ) : undefined
+        }
         description={canManage ? w.members.descriptionOwner : w.members.descriptionMember}
         title={w.members.title}
       />

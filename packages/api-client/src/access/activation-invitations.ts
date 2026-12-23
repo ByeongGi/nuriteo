@@ -24,13 +24,7 @@ import {
 } from "../validation.ts";
 
 const MAX_INVITATIONS = 100;
-const ACTIVATION_STATUSES = [
-  "pending",
-  "accepted",
-  "expired",
-  "revoked",
-  "superseded"
-] as const;
+const ACTIVATION_STATUSES = ["pending", "accepted", "expired", "revoked", "superseded"] as const;
 
 export type ActivationInvitationStatus = (typeof ACTIVATION_STATUSES)[number];
 
@@ -51,10 +45,11 @@ export interface ActivationInvitationCollection {
   readonly nextCursor: string | null;
 }
 
-export type IssuedActivationInvitation = ActivationInvitation & (
-  | { readonly delivery: "copy_once"; readonly activationUrl: OneTimeUrl }
-  | { readonly delivery: "email_queued"; readonly activationUrl: null }
-);
+export type IssuedActivationInvitation = ActivationInvitation &
+  (
+    | { readonly delivery: "copy_once"; readonly activationUrl: OneTimeUrl }
+    | { readonly delivery: "email_queued"; readonly activationUrl: null }
+  );
 
 export interface IssueActivationInvitationInput {
   readonly email: string;
@@ -97,7 +92,10 @@ export async function listActivationInvitations(
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) throw new TypeError("invalid invitation page limit");
     parameters.set("limit", String(limit));
   }
-  const response = await client.get<unknown>(`/admin/activation-invitations${parameters.size === 0 ? "" : `?${parameters.toString()}`}`, requestOptions);
+  const response = await client.get<unknown>(
+    `/admin/activation-invitations${parameters.size === 0 ? "" : `?${parameters.toString()}`}`,
+    requestOptions
+  );
   return validatedResult(response, parseCollection);
 }
 
@@ -148,10 +146,7 @@ export async function activateAccount(
   return requireNoContent(response);
 }
 
-function issuedResult(
-  response: ApiResponse<unknown>,
-  status: 200 | 201
-): ApiResult<IssuedActivationInvitation> {
+function issuedResult(response: ApiResponse<unknown>, status: 200 | 201): ApiResult<IssuedActivationInvitation> {
   return validatedResultForStatus(response, status, (value) => {
     const record = readExactRecord(value, [
       "accepted_at",
@@ -175,12 +170,7 @@ function issuedResult(
     return {
       ...invitation,
       delivery,
-      activationUrl: OneTimeUrl.parse(
-        record.activation_url,
-        "/activate",
-        response.status,
-        response.requestId
-      )
+      activationUrl: OneTimeUrl.parse(record.activation_url, "/activate", response.status, response.requestId)
     };
   });
 }
@@ -230,9 +220,7 @@ function validateActivationLifecycle(value: ActivationInvitation): void {
   if (Date.parse(value.created_at) >= Date.parse(value.expires_at)) {
     throw new TypeError("invalid invitation time order");
   }
-  const terminals = [value.accepted_at, value.revoked_at, value.superseded_at].filter(
-    (item) => item !== null
-  ).length;
+  const terminals = [value.accepted_at, value.revoked_at, value.superseded_at].filter((item) => item !== null).length;
   const valid =
     (value.status === "pending" && terminals === 0 && value.replacement_id === null) ||
     (value.status === "expired" && terminals === 0 && value.replacement_id === null) ||
@@ -244,13 +232,8 @@ function validateActivationLifecycle(value: ActivationInvitation): void {
   }
 }
 
-function expiryBody(
-  base: Record<string, unknown>,
-  expiresInSeconds: number | undefined
-): Record<string, unknown> {
-  return expiresInSeconds === undefined
-    ? base
-    : { ...base, expires_in_seconds: expiresInSeconds };
+function expiryBody(base: Record<string, unknown>, expiresInSeconds: number | undefined): Record<string, unknown> {
+  return expiresInSeconds === undefined ? base : { ...base, expires_in_seconds: expiresInSeconds };
 }
 
 function validatedId(value: string): string {

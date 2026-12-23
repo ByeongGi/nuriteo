@@ -17,9 +17,7 @@ import {
 import { createFallbackWorkspaceReader, createNodeFsWorkspaceReader } from "../shared/fs-workspace-reader.ts";
 
 const repositoryRoot = path.resolve(new URL("../..", import.meta.url).pathname);
-const preparedRoot = process.env.NURITEO_FIXTURE_PREP_ROOT
-  ? path.resolve(process.env.NURITEO_FIXTURE_PREP_ROOT)
-  : "";
+const preparedRoot = process.env.NURITEO_FIXTURE_PREP_ROOT ? path.resolve(process.env.NURITEO_FIXTURE_PREP_ROOT) : "";
 if (!preparedRoot) throw new Error("NURITEO_FIXTURE_PREP_ROOT is required");
 
 const fixtureRevision = "1544bb1b7ac92f775e9d0dea97954c99cc6cbd43";
@@ -28,7 +26,10 @@ const rolldownVersion = "1.2.8";
 const fixtureCheckout = path.join(preparedRoot, "fixtures/vite-official-template-react");
 const nodeModulesRoot = path.join(preparedRoot, "toolchain/node_modules");
 const viteRoot = path.join(nodeModulesRoot, "vite");
-assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixtureCheckout, encoding: "utf8" }).trim(), fixtureRevision);
+assert.equal(
+  execFileSync("git", ["rev-parse", "HEAD"], { cwd: fixtureCheckout, encoding: "utf8" }).trim(),
+  fixtureRevision
+);
 assert.equal(JSON.parse(fs.readFileSync(path.join(viteRoot, "package.json"), "utf8")).version, viteVersion);
 
 const projectRoot = "/workspace/project";
@@ -85,7 +86,7 @@ for (const filename of [...workspace.files.keys()].sort()) {
   const transformJsxModule = (source) => {
     const imports = source.split("\\n").filter((line) => {
       const text = line.trim();
-      return text.startsWith("import ") && !/\\.(?:css|png|jpe?g|gif|svg|webp)(?:['\"]|$)/.test(text);
+      return text.startsWith("import ") && !/\\.(?:css|png|jpe?g|gif|svg|webp)(?:['"]|$)/.test(text);
     }).join("\\n");
     if (/export\\s+default|function\\s+App\\b/.test(source)) return \`${"${imports}"}\\nfunction App() { return null; }\\nexport default App;\\n\`;
     return \`${"${imports}"}\\nexport {};\\n\`;
@@ -157,16 +158,18 @@ await build({
   configFile: false,
   publicDir: false,
   root: bindingRoot,
-  plugins: [{
-    name: "nuriteo-rolldown-wasi-static-url",
-    enforce: "pre",
-    transform(source, id) {
-      if (id !== path.join(bindingRoot, "rolldown-binding.wasi-browser.js")) return null;
-      const expression = "new URL('./rolldown-binding.wasm32-wasi.wasm', import.meta.url).href";
-      assert.equal(source.split(expression).length - 1, 1, "unexpected Rolldown WASI URL expression");
-      return source.replace(expression, JSON.stringify(`/vendor/vite-${viteVersion}/assets/rolldown-binding.wasm`));
+  plugins: [
+    {
+      name: "nuriteo-rolldown-wasi-static-url",
+      enforce: "pre",
+      transform(source, id) {
+        if (id !== path.join(bindingRoot, "rolldown-binding.wasi-browser.js")) return null;
+        const expression = "new URL('./rolldown-binding.wasm32-wasi.wasm', import.meta.url).href";
+        assert.equal(source.split(expression).length - 1, 1, "unexpected Rolldown WASI URL expression");
+        return source.replace(expression, JSON.stringify(`/vendor/vite-${viteVersion}/assets/rolldown-binding.wasm`));
+      }
     }
-  }],
+  ],
   build: {
     assetsInlineLimit: 0,
     emptyOutDir: true,
@@ -193,7 +196,8 @@ fs.copyFileSync(
 );
 
 const factoryPath = path.join(outputRoot, "vite-cli-static-factories.mjs");
-const factorySource = normalizeGeneratedWhitespace(`// Generated from the pinned Vite ${viteVersion} dependency closure. Do not edit by hand.
+const factorySource =
+  normalizeGeneratedWhitespace(`// Generated from the pinned Vite ${viteVersion} dependency closure. Do not edit by hand.
 import * as rolldownWasiBinding from "./rolldown-wasi-binding.mjs";
 
 export const fixtureRevision = ${JSON.stringify(fixtureRevision)};
@@ -252,13 +256,19 @@ const files = walkFiles(outputRoot).map((file) => ({
   bytes: fs.statSync(file).size,
   sha256: sha256(fs.readFileSync(file))
 }));
-process.stdout.write(`${JSON.stringify({
-  cjsFactoryCount: cjsFactories.length,
-  dependencyArtifactCount: dependencyArtifacts.length,
-  esmFactoryCount: esmFactories.length,
-  excluded,
-  files
-}, null, 2)}\n`);
+process.stdout.write(
+  `${JSON.stringify(
+    {
+      cjsFactoryCount: cjsFactories.length,
+      dependencyArtifactCount: dependencyArtifacts.length,
+      esmFactoryCount: esmFactories.length,
+      excluded,
+      files
+    },
+    null,
+    2
+  )}\n`
+);
 
 function resolvePackageRoot(root: string, name: string, version: string): string {
   const direct = path.join(root, name);
@@ -271,9 +281,30 @@ function resolvePackageRoot(root: string, name: string, version: string): string
 
 function validateCjsFactory(body: string, filename: string): void {
   try {
-    new Function("exports", "require", "module", "__filename", "__dirname", "__process", "__global", "__console", "__globalThis", "__Buffer", "__dynamicImport", "__setTimeout", "__clearTimeout", "__setInterval", "__clearInterval", "__setImmediate", "__clearImmediate", body);
+    new Function(
+      "exports",
+      "require",
+      "module",
+      "__filename",
+      "__dirname",
+      "__process",
+      "__global",
+      "__console",
+      "__globalThis",
+      "__Buffer",
+      "__dynamicImport",
+      "__setTimeout",
+      "__clearTimeout",
+      "__setInterval",
+      "__clearInterval",
+      "__setImmediate",
+      "__clearImmediate",
+      body
+    );
   } catch (error) {
-    throw new SyntaxError(`Invalid generated CommonJS factory for ${filename}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new SyntaxError(
+      `Invalid generated CommonJS factory for ${filename}: ${error instanceof Error ? error.message : String(error)}`
+    );
   }
 }
 
@@ -289,14 +320,20 @@ function validateEsmFactory(body: string): boolean {
 
 function indent(value: string, spaces: number): string {
   const prefix = " ".repeat(spaces);
-  return value.split("\n").map((line) => `${prefix}${line}`).join("\n");
+  return value
+    .split("\n")
+    .map((line) => `${prefix}${line}`)
+    .join("\n");
 }
 
 function normalizeGeneratedWhitespace(value: string): string {
-  return value.split("\n").map((line) => {
-    const indent = line.match(/^[ \t]*/)?.[0] || "";
-    return `${indent.replaceAll("\t", "  ")}${line.slice(indent.length)}`.trimEnd();
-  }).join("\n");
+  return value
+    .split("\n")
+    .map((line) => {
+      const indent = line.match(/^[ \t]*/)?.[0] || "";
+      return `${indent.replaceAll("\t", "  ")}${line.slice(indent.length)}`.trimEnd();
+    })
+    .join("\n");
 }
 
 function sha256(value: crypto.BinaryLike): string {

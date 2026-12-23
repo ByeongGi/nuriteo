@@ -11,7 +11,14 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import fs from "node:fs";
 
-import { buildFixture, openTerminal, profileContext, SCRATCH, startServer, studioReady } from "./kernel-terminal-harness.ts";
+import {
+  buildFixture,
+  openTerminal,
+  profileContext,
+  SCRATCH,
+  startServer,
+  studioReady
+} from "./kernel-terminal-harness.ts";
 
 const BULK_FILES = Number(process.env["BULK_FILES"] ?? "2000");
 const BULK_BYTES = Number(process.env["BULK_BYTES"] ?? String(100 * 1024 * 1024));
@@ -32,7 +39,10 @@ try {
 
   const kernelStarted = Date.now();
   await openTerminal(page);
-  await page.waitForFunction(() => window.__kernelJourney.kernel?.getState().status === "ready", undefined, { timeout: 600_000, polling: 100 });
+  await page.waitForFunction(() => window.__kernelJourney.kernel?.getState().status === "ready", undefined, {
+    timeout: 600_000,
+    polling: 100
+  });
   const kernelMs = Date.now() - kernelStarted;
   const navigationToKernelMs = Date.now() - navigated;
   const inKernel = await page.evaluate(async (file) => {
@@ -51,20 +61,31 @@ try {
     if (adapter === undefined) throw new Error("no adapter");
     adapter.workspace.writeText(file, `${adapter.workspace.readText(file)}// pushed\n`);
   }, EDITED);
-  await page.waitForFunction(async (file) => {
-    const bytes = await window.__kernelJourney.kernel?.workbench?.readFile(`/workspace/${file}`);
-    return bytes !== null && bytes !== undefined && new TextDecoder().decode(bytes).endsWith("// pushed\n");
-  }, EDITED, { timeout: 120_000, polling: 50 });
+  await page.waitForFunction(
+    async (file) => {
+      const bytes = await window.__kernelJourney.kernel?.workbench?.readFile(`/workspace/${file}`);
+      return bytes !== null && bytes !== undefined && new TextDecoder().decode(bytes).endsWith("// pushed\n");
+    },
+    EDITED,
+    { timeout: 120_000, polling: 50 }
+  );
   const pushMs = Date.now() - pushStarted;
 
   await page.waitForTimeout(2_000);
   const memory = await page.evaluate(async () => {
     type Breakdown = { bytes: number; attribution: { url: string; scope: string }[] };
-    const measured = (await (performance as unknown as { measureUserAgentSpecificMemory(): Promise<{ breakdown: Breakdown[] }> }).measureUserAgentSpecificMemory()).breakdown;
-    const window = measured.filter((entry) => entry.attribution.some((owner) => owner.scope === "Window")).reduce((total, entry) => total + entry.bytes, 0);
+    const measured = (
+      await (
+        performance as unknown as { measureUserAgentSpecificMemory(): Promise<{ breakdown: Breakdown[] }> }
+      ).measureUserAgentSpecificMemory()
+    ).breakdown;
+    const window = measured
+      .filter((entry) => entry.attribution.some((owner) => owner.scope === "Window"))
+      .reduce((total, entry) => total + entry.bytes, 0);
     return { page: window, all: measured.reduce((total, entry) => total + entry.bytes, 0) };
   });
-  const kernelHeap = (await page.evaluate(async () => window.__kernelJourney.kernel?.workbench?.kernelHeapBytes())) ?? 0;
+  const kernelHeap =
+    (await page.evaluate(async () => window.__kernelJourney.kernel?.workbench?.kernelHeapBytes())) ?? 0;
 
   // A reload finds the files in OPFS already and compares both sides before it is ready.
   await page.evaluate(() => window.__kernelJourney.kernel?.workbench?.sync());
@@ -72,22 +93,27 @@ try {
   await page.reload();
   await studioReady(page);
   await openTerminal(page);
-  await page.waitForFunction(() => window.__kernelJourney.kernel?.getState().status === "ready", undefined, { timeout: 600_000, polling: 100 });
+  await page.waitForFunction(() => window.__kernelJourney.kernel?.getState().status === "ready", undefined, {
+    timeout: 600_000,
+    polling: 100
+  });
   const reloadToKernelMs = Date.now() - reloaded;
   const mib = (bytes: number) => Math.round(bytes / 1024 / 1024);
-  console.log(JSON.stringify({
-    files: BULK_FILES,
-    logicalMiB: mib(BULK_BYTES),
-    studioOpenSeconds: openMs / 1000,
-    terminalToKernelReadySeconds: kernelMs / 1000,
-    navigationToKernelReadySeconds: navigationToKernelMs / 1000,
-    reloadToKernelReadySeconds: reloadToKernelMs / 1000,
-    filesInKernel: inKernel.listed,
-    editToKernelSeconds: pushMs / 1000,
-    pageMemoryMiB: mib(memory.page),
-    measuredMemoryMiB: mib(memory.all),
-    kernelHeapMiB: mib(kernelHeap)
-  }));
+  console.log(
+    JSON.stringify({
+      files: BULK_FILES,
+      logicalMiB: mib(BULK_BYTES),
+      studioOpenSeconds: openMs / 1000,
+      terminalToKernelReadySeconds: kernelMs / 1000,
+      navigationToKernelReadySeconds: navigationToKernelMs / 1000,
+      reloadToKernelReadySeconds: reloadToKernelMs / 1000,
+      filesInKernel: inKernel.listed,
+      editToKernelSeconds: pushMs / 1000,
+      pageMemoryMiB: mib(memory.page),
+      measuredMemoryMiB: mib(memory.all),
+      kernelHeapMiB: mib(kernelHeap)
+    })
+  );
 } finally {
   await close();
   await server.close();

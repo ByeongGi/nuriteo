@@ -12,12 +12,27 @@ import { Panel } from "@/components/ui/panel.tsx";
 import { Feedback } from "@/projects/_components/feedback.tsx";
 import { ProjectFailure } from "@/projects/_components/project-failure.tsx";
 
-export function ProjectLifecycle({ initialEtag, initialProject, workspaceId }: Readonly<{
+export function ProjectLifecycle({
+  initialEtag,
+  initialProject,
+  workspaceId
+}: Readonly<{
   initialEtag: string;
   initialProject: Project;
   workspaceId: string;
 }>) {
-  const { changeLifecycle, error, isConfirmingDelete, isPending, needsReconciliation, project, reconcile, remove, setIsConfirmingDelete, status } = useProjectLifecycle(initialProject, initialEtag, workspaceId);
+  const {
+    changeLifecycle,
+    error,
+    isConfirmingDelete,
+    isPending,
+    needsReconciliation,
+    project,
+    reconcile,
+    remove,
+    setIsConfirmingDelete,
+    status
+  } = useProjectLifecycle(initialProject, initialEtag, workspaceId);
   const l = useMessages().workspacePages.project.lifecycle;
 
   return (
@@ -26,15 +41,26 @@ export function ProjectLifecycle({ initialEtag, initialProject, workspaceId }: R
       <ProjectFailure error={error} needsReconciliation={needsReconciliation} onReconcile={reconcile} />
       {project.state === "active" ? (
         <Panel description={l.archiveDescription} title={l.archiveTitle}>
-          <Button className="justify-self-start" disabled={isPending} onClick={() => void changeLifecycle("archive")}>{l.archive}</Button>
+          <Button className="justify-self-start" disabled={isPending} onClick={() => void changeLifecycle("archive")}>
+            {l.archive}
+          </Button>
         </Panel>
       ) : (
         <Panel description={l.restoreDescription} title={l.restoreTitle}>
-          <Button className="justify-self-start" disabled={isPending} onClick={() => void changeLifecycle("restore")}>{l.restore}</Button>
+          <Button className="justify-self-start" disabled={isPending} onClick={() => void changeLifecycle("restore")}>
+            {l.restore}
+          </Button>
         </Panel>
       )}
       <Panel description={l.deleteDescription} title={l.deleteTitle} tone="danger">
-        <Button className="justify-self-start" disabled={isPending} variant="danger" onClick={() => setIsConfirmingDelete(true)}>{l.delete}</Button>
+        <Button
+          className="justify-self-start"
+          disabled={isPending}
+          variant="danger"
+          onClick={() => setIsConfirmingDelete(true)}
+        >
+          {l.delete}
+        </Button>
       </Panel>
       <ConfirmationDialog
         busy={isPending}

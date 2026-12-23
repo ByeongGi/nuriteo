@@ -28,7 +28,11 @@ export type HostPorts = {
   /** Starts delivery; messages wait in the engine until then and travel with a transferred port. */
   readonly start: (endpoint: object) => void;
   readonly close: (endpoint: object) => void;
-  readonly listen: (endpoint: object, onMessage: (data: unknown, ports: readonly object[]) => void, onError: () => void) => void;
+  readonly listen: (
+    endpoint: object,
+    onMessage: (data: unknown, ports: readonly object[]) => void,
+    onError: () => void
+  ) => void;
   /** The engine's structured clone with transfer, for a message between two ends in this thread. */
   readonly clone: (value: unknown, transfer: readonly object[]) => unknown;
 };
@@ -58,7 +62,18 @@ export type HostSubtle = Pick<SubtleCrypto, "importKey" | "encrypt" | "decrypt">
 
 /** Captures the web APIs both kinds of worker share; call before the guest bootstrap runs. */
 export function captureHost(): Host {
-  const { performance, setTimeout, clearTimeout, MessageChannel, TextEncoder, URL, atob, btoa, queueMicrotask, structuredClone } = globalThis;
+  const {
+    performance,
+    setTimeout,
+    clearTimeout,
+    MessageChannel,
+    TextEncoder,
+    URL,
+    atob,
+    btoa,
+    queueMicrotask,
+    structuredClone
+  } = globalThis;
   const clock: HostClock = { now: () => performance.now(), timeOrigin: performance.timeOrigin };
   const engineSubtle = (globalThis as { crypto?: { subtle?: SubtleCrypto } }).crypto?.subtle;
   const channel = new MessageChannel();
@@ -169,7 +184,9 @@ export function hideWorkerScope(): void {
     for (const name of Reflect.ownKeys(owner)) {
       const descriptor = Object.getOwnPropertyDescriptor(owner, name);
       if (descriptor?.configurable !== true) continue;
-      const extra = typeof name === "string" && ((WORKER_SCOPE_EXTRA as readonly string[]).includes(name) || (owner === globalThis && browserOnly(name)));
+      const extra =
+        typeof name === "string" &&
+        ((WORKER_SCOPE_EXTRA as readonly string[]).includes(name) || (owner === globalThis && browserOnly(name)));
       if (!shared && (descriptor.enumerable === true || extra)) Reflect.deleteProperty(owner, name);
       else if (shared && descriptor.enumerable === true) Object.defineProperty(owner, name, { enumerable: false });
     }
@@ -184,6 +201,7 @@ export function hideWorkerScope(): void {
  */
 export function hideHostWebStorage(): void {
   for (const name of ["Storage", "localStorage", "sessionStorage"]) {
-    if (Object.getOwnPropertyDescriptor(globalThis, name)?.configurable === true) Reflect.deleteProperty(globalThis, name);
+    if (Object.getOwnPropertyDescriptor(globalThis, name)?.configurable === true)
+      Reflect.deleteProperty(globalThis, name);
   }
 }

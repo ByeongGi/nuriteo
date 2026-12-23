@@ -112,8 +112,7 @@ export function detectPackageScripts(input: DetectPackageScriptsInput = {}): Pac
     }
   }
 
-  const installCommand = overrides.installCommand
-    || `${packageManager} install`;
+  const installCommand = overrides.installCommand || `${packageManager} install`;
   const devScript = overrides.devScript ?? pickScript(scripts, ["dev", "start"]);
   const buildScript = overrides.buildScript ?? pickScript(scripts, ["build"]);
 
@@ -189,7 +188,9 @@ function normalizeScripts(scripts: Record<string, string> | undefined): Record<s
   return out;
 }
 
-function parsePackageManagerField(value: string | undefined): SupportedPackageManager | "bun" | "unsupported-yarn" | null {
+function parsePackageManagerField(
+  value: string | undefined
+): SupportedPackageManager | "bun" | "unsupported-yarn" | null {
   if (!value) return null;
   const name = value.split("@")[0]?.trim().toLowerCase();
   if (name === "yarn") {

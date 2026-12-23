@@ -14,16 +14,26 @@ const messageStyles = tv({
 });
 
 /** Says what just happened next to the control that caused it. Failures interrupt; the rest wait their turn. */
-export function SystemStateMessage({ children, id, tone }: Readonly<{
+export function SystemStateMessage({
+  children,
+  id,
+  tone
+}: Readonly<{
   children: ReactNode;
   id?: string;
   tone: "danger" | "info" | "success" | "warning";
 }>) {
-  return <div className={messageStyles({ tone })} id={id} role={tone === "danger" ? "alert" : "status"}>{children}</div>;
+  return (
+    <div className={messageStyles({ tone })} id={id} role={tone === "danger" ? "alert" : "status"}>
+      {children}
+    </div>
+  );
 }
 
 /** The outcome of the last action, or nothing before one ran. */
-export function SystemStateFeedback({ feedback }: Readonly<{
+export function SystemStateFeedback({
+  feedback
+}: Readonly<{
   feedback: { readonly error: boolean; readonly text: string } | undefined;
 }>) {
   if (feedback === undefined) return null;

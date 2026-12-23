@@ -26,7 +26,11 @@ export type Session = {
  */
 export type LaunchOptions = { readonly profileDir?: string; readonly ignoreHTTPSErrors?: boolean };
 
-export async function openSession(boot: BootOptions = {}, serverOptions: ServerOptions = {}, launch: LaunchOptions = {}): Promise<Session> {
+export async function openSession(
+  boot: BootOptions = {},
+  serverOptions: ServerOptions = {},
+  launch: LaunchOptions = {}
+): Promise<Session> {
   const server = await startServer(serverOptions);
   const options = { headless: true, ...(chromePath === undefined ? {} : { executablePath: chromePath }) };
   const contextOptions = launch.ignoreHTTPSErrors === true ? { ignoreHTTPSErrors: true } : {};
@@ -74,7 +78,11 @@ export function loadTree(page: Page, dir: string, mount: string) {
 }
 
 /** `node ...argv` in the kernel, from `cwd`; stdout, stderr, the wait status and wall time. */
-export function runNode(page: Page, argv: readonly string[], options: { readonly cwd?: string; readonly env?: readonly string[] } = {}): Promise<NodeRun> {
+export function runNode(
+  page: Page,
+  argv: readonly string[],
+  options: { readonly cwd?: string; readonly env?: readonly string[] } = {}
+): Promise<NodeRun> {
   return page.evaluate(([args, opts]) => window.vk.node(args, opts), [argv, options] as const);
 }
 

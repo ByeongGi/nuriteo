@@ -12,7 +12,11 @@ const emptyStateStyles = tv({
   }
 });
 
-function EmptyState({ action, children, title }: Readonly<{
+function EmptyState({
+  action,
+  children,
+  title
+}: Readonly<{
   action?: ReactNode;
   children: ReactNode;
   title: string;

@@ -12,9 +12,7 @@ interface GlobalErrorProps {
 }
 
 export default function GlobalError({ error, reset }: GlobalErrorProps) {
-  const reference = error.digest && /^[A-Za-z0-9_-]{1,128}$/u.test(error.digest)
-    ? error.digest
-    : undefined;
+  const reference = error.digest && /^[A-Za-z0-9_-]{1,128}$/u.test(error.digest) ? error.digest : undefined;
   // The root layout and its provider are gone here, so read the chosen language straight from the cookie.
   const locale = chosenLocale() ?? DEFAULT_LOCALE;
 

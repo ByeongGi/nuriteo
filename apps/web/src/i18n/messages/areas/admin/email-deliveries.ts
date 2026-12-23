@@ -3,11 +3,13 @@ import { defineMessages } from "#src/i18n/define-messages.ts";
 export const emailDeliveries = defineMessages(
   {
     title: "이메일 전송",
-    description: "초대와 보안 알림이 잘 전달됐는지 확인하고, 보내지 못한 이메일을 다시 보냅니다. 이메일 본문은 표시하지 않습니다.",
+    description:
+      "초대와 보안 알림이 잘 전달됐는지 확인하고, 보내지 못한 이메일을 다시 보냅니다. 이메일 본문은 표시하지 않습니다.",
     smtpSettings: "SMTP 설정 보기",
     smtpOffBadge: "이메일 꺼짐",
     smtpOffTitle: "지금은 이메일을 보낼 수 없습니다",
-    smtpOffDescription: "메일 서버(SMTP)가 연결되어 있지 않습니다. 앱 안의 알림은 계속 전달되며, 초대는 링크를 직접 전달해야 합니다.",
+    smtpOffDescription:
+      "메일 서버(SMTP)가 연결되어 있지 않습니다. 앱 안의 알림은 계속 전달되며, 초대는 링크를 직접 전달해야 합니다.",
     history: "전송 내역",
     stateLabel: "전송 상태",
     pages: "이메일 전송 내역 페이지 이동",
@@ -28,10 +30,12 @@ export const emailDeliveries = defineMessages(
     back: "돌아가기",
     canceling: "취소하는 중…",
     cancelTitle: "이 이메일을 보내지 않을까요?",
-    cancelDescription: "{email} 주소로 보낼 이메일을 취소합니다. 되돌릴 수 없습니다. 초대나 계정은 그대로 유지됩니다. 최근 관리자 재인증이 필요합니다.",
+    cancelDescription:
+      "{email} 주소로 보낼 이메일을 취소합니다. 되돌릴 수 없습니다. 초대나 계정은 그대로 유지됩니다. 최근 관리자 재인증이 필요합니다.",
     requesting: "요청하는 중…",
     retryTitle: "이메일을 다시 보낼까요?",
-    retryDescription: "{email} 주소로 다시 보냅니다. 이미 받은 경우 같은 이메일이 한 번 더 도착할 수 있습니다. 최근 관리자 재인증이 필요합니다.",
+    retryDescription:
+      "{email} 주소로 다시 보냅니다. 이미 받은 경우 같은 이메일이 한 번 더 도착할 수 있습니다. 최근 관리자 재인증이 필요합니다.",
     states: {
       dead_letter: {
         label: "보내지 못함",
@@ -86,11 +90,13 @@ export const emailDeliveries = defineMessages(
   },
   {
     title: "Email delivery",
-    description: "Check that invitations and security notifications were delivered, and resend email that failed. Message bodies are not shown.",
+    description:
+      "Check that invitations and security notifications were delivered, and resend email that failed. Message bodies are not shown.",
     smtpSettings: "View SMTP settings",
     smtpOffBadge: "Email off",
     smtpOffTitle: "Email cannot be sent right now",
-    smtpOffDescription: "No mail server (SMTP) is connected. In-app notifications still arrive, and invitation links must be shared directly.",
+    smtpOffDescription:
+      "No mail server (SMTP) is connected. In-app notifications still arrive, and invitation links must be shared directly.",
     history: "Delivery history",
     stateLabel: "Delivery status",
     pages: "Email delivery history pages",
@@ -111,10 +117,12 @@ export const emailDeliveries = defineMessages(
     back: "Back",
     canceling: "Cancelling…",
     cancelTitle: "Cancel this email?",
-    cancelDescription: "Cancels the email to {email}. This cannot be undone. Invitations and accounts are not affected. Requires a recent administrator re-authentication.",
+    cancelDescription:
+      "Cancels the email to {email}. This cannot be undone. Invitations and accounts are not affected. Requires a recent administrator re-authentication.",
     requesting: "Requesting…",
     retryTitle: "Resend this email?",
-    retryDescription: "Sends it to {email} again. If it already arrived, the same email may arrive twice. Requires a recent administrator re-authentication.",
+    retryDescription:
+      "Sends it to {email} again. If it already arrived, the same email may arrive twice. Requires a recent administrator re-authentication.",
     states: {
       dead_letter: {
         label: "Failed",

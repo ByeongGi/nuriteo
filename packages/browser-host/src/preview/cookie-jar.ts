@@ -67,7 +67,12 @@ export function pathMatches(requestPath: string, cookiePath: string): boolean {
  * from the guest (`fromScript` false) or from page script through `document.cookie` (true, which
  * cannot set `HttpOnly`). Undefined when the cookie is to be ignored.
  */
-export function parseSetCookie(header: string, requestPath: string, now: number, fromScript = false): Cookie | undefined {
+export function parseSetCookie(
+  header: string,
+  requestPath: string,
+  now: number,
+  fromScript = false
+): Cookie | undefined {
   const [pair = "", ...attributes] = header.split(";");
   const equals = pair.indexOf("=");
   const name = (equals < 0 ? "" : pair.slice(0, equals)).trim();
@@ -165,7 +170,9 @@ export class CookieJar {
   /** The `Cookie` header for a request to `requestPath`, or undefined when no cookie applies. */
   async header(requestPath: string, site: RequestSite, now = Date.now()): Promise<string | undefined> {
     const cookies = await this.#matching(requestPath, now, (cookie) => sendable(cookie, site));
-    return cookies.length === 0 ? undefined : cookies.map((cookie) => `${cookie.name === "" ? "" : `${cookie.name}=`}${cookie.value}`).join("; ");
+    return cookies.length === 0
+      ? undefined
+      : cookies.map((cookie) => `${cookie.name === "" ? "" : `${cookie.name}=`}${cookie.value}`).join("; ");
   }
 
   /** What `document.cookie` reads in a page at `documentPath`: the cookies that are not HttpOnly. */
@@ -248,7 +255,10 @@ export function indexedDbCookies(factory: IDBFactory, name = "vk-preview-cookies
     });
   };
   return {
-    load: async () => ((await run("readonly", (store) => store.getAll())) as Cookie[]).filter((cookie) => typeof cookie?.name === "string" && typeof cookie.path === "string"),
+    load: async () =>
+      ((await run("readonly", (store) => store.getAll())) as Cookie[]).filter(
+        (cookie) => typeof cookie?.name === "string" && typeof cookie.path === "string"
+      ),
     put: async (cookie) => void (await run("readwrite", (store) => store.put(cookie))),
     remove: async (cookieName, path) => void (await run("readwrite", (store) => store.delete([cookieName, path])))
   };

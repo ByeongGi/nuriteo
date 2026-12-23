@@ -29,16 +29,26 @@ const INVITATION_STATUS_TONE: Record<OrganizationInvitation["status"], "accent" 
 };
 
 function dateFormatter(w: WorkspacePagesMessages) {
-  return new Intl.DateTimeFormat(w.common.dateLocale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" });
+  return new Intl.DateTimeFormat(w.common.dateLocale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Asia/Seoul"
+  });
 }
 
-export function InvitationDirectory({ invitations, members, organizationId, workspaceId }: Readonly<{
+export function InvitationDirectory({
+  invitations,
+  members,
+  organizationId,
+  workspaceId
+}: Readonly<{
   invitations: readonly OrganizationInvitation[];
   members: readonly OrganizationMember[];
   organizationId: string;
   workspaceId: string;
 }>) {
-  const { error, filter, isPending, oneTimeUrl, pendingCount, reissue, revoke, setFilter, status, visibleInvitations } = useInvitationDirectory(invitations, organizationId);
+  const { error, filter, isPending, oneTimeUrl, pendingCount, reissue, revoke, setFilter, status, visibleInvitations } =
+    useInvitationDirectory(invitations, organizationId);
   const inviteHref = `/workspaces/${encodeURIComponent(workspaceId)}/members/invite`;
   const w = useMessages().workspacePages;
   const nameByUserId = new Map(members.map((member) => [member.userId, member.displayName] as const));
@@ -52,19 +62,33 @@ export function InvitationDirectory({ invitations, members, organizationId, work
         <SegmentedControl
           aria-label={w.invitations.filterLabel}
           className="w-fit max-w-full"
-          options={[{ value: "pending", label: formatMessage(w.invitations.filterPending, { count: pendingCount }) }, { value: "all", label: formatMessage(w.invitations.filterAll, { count: invitations.length }) }]}
+          options={[
+            { value: "pending", label: formatMessage(w.invitations.filterPending, { count: pendingCount }) },
+            { value: "all", label: formatMessage(w.invitations.filterAll, { count: invitations.length }) }
+          ]}
           value={filter}
           onValueChange={setFilter}
         />
       )}
       {visibleInvitations.length === 0 ? (
         <Panel>
-          <EmptyState action={<Link className={buttonVariants()} href={inviteHref}>{w.invitations.inviteAction}</Link>} title={w.invitations.emptyTitle}>
+          <EmptyState
+            action={
+              <Link className={buttonVariants()} href={inviteHref}>
+                {w.invitations.inviteAction}
+              </Link>
+            }
+            title={w.invitations.emptyTitle}
+          >
             {w.invitations.emptyDescription}
           </EmptyState>
         </Panel>
       ) : (
-        <Panel description={w.invitations.reissueNote} flush title={formatMessage(w.invitations.countTitle, { count: visibleInvitations.length })}>
+        <Panel
+          description={w.invitations.reissueNote}
+          flush
+          title={formatMessage(w.invitations.countTitle, { count: visibleInvitations.length })}
+        >
           <RowList label={w.invitations.listLabel}>
             {visibleInvitations.map((invitation) => (
               <InvitationRow
@@ -73,7 +97,10 @@ export function InvitationDirectory({ invitations, members, organizationId, work
                 key={invitation.id}
                 reissue={reissue}
                 revoke={revoke}
-                inviteeName={nameByUserId.get(invitation.inviteeUserId) ?? formatMessage(w.invitations.unknownAccount, { id: invitation.inviteeUserId.slice(-8) })}
+                inviteeName={
+                  nameByUserId.get(invitation.inviteeUserId) ??
+                  formatMessage(w.invitations.unknownAccount, { id: invitation.inviteeUserId.slice(-8) })
+                }
               />
             ))}
           </RowList>
@@ -83,7 +110,13 @@ export function InvitationDirectory({ invitations, members, organizationId, work
   );
 }
 
-function InvitationRow({ invitation, inviteeName, isPending, reissue, revoke }: Readonly<{
+function InvitationRow({
+  invitation,
+  inviteeName,
+  isPending,
+  reissue,
+  revoke
+}: Readonly<{
   invitation: OrganizationInvitation;
   inviteeName: string;
   isPending: boolean;
@@ -94,16 +127,30 @@ function InvitationRow({ invitation, inviteeName, isPending, reissue, revoke }: 
   const formatter = dateFormatter(w);
   const actions = (
     <>
-      <Button disabled={isPending} onClick={() => void reissue(invitation)}>{w.invitations.reissue}</Button>
-      <Button disabled={isPending} variant="ghost" onClick={() => void revoke(invitation)}>{w.invitations.revoke}</Button>
+      <Button disabled={isPending} onClick={() => void reissue(invitation)}>
+        {w.invitations.reissue}
+      </Button>
+      <Button disabled={isPending} variant="ghost" onClick={() => void revoke(invitation)}>
+        {w.invitations.revoke}
+      </Button>
     </>
   );
   return (
     <Row
-      badges={<Badge size="sm" tone={INVITATION_STATUS_TONE[invitation.status]} variant="status">{w.invitations.status[invitation.status]}</Badge>}
+      badges={
+        <Badge size="sm" tone={INVITATION_STATUS_TONE[invitation.status]} variant="status">
+          {w.invitations.status[invitation.status]}
+        </Badge>
+      }
       end={invitation.status === "pending" ? actions : undefined}
-      meta={formatMessage(w.invitations.rowMeta, { created: formatter.format(new Date(invitation.createdAt)), expires: formatter.format(new Date(invitation.expiresAt)) })}
-      name={formatMessage(w.invitations.rowName, { name: inviteeName, role: memberRoleLabel(invitation.proposedRole, w) })}
+      meta={formatMessage(w.invitations.rowMeta, {
+        created: formatter.format(new Date(invitation.createdAt)),
+        expires: formatter.format(new Date(invitation.expiresAt))
+      })}
+      name={formatMessage(w.invitations.rowName, {
+        name: inviteeName,
+        role: memberRoleLabel(invitation.proposedRole, w)
+      })}
       wide
     />
   );

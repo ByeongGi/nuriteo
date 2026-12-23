@@ -29,7 +29,11 @@ export function parseMode(text: string): ModeChange | undefined {
     const match = /^([ugoa]*)((?:[-+=](?:[ugo]|[rwxXst]*))+)$/.exec(part);
     if (match === null) return undefined;
     const [, who = "", rest = ""] = match;
-    const ops = [...rest.matchAll(/([-+=])([ugo]|[rwxXst]*)/g)].map(([, op = "+", perms = ""]): Op => (/^[ugo]$/.test(perms) ? { op: op as Op["op"], perms: "", copy: perms as "u" | "g" | "o" } : { op: op as Op["op"], perms }));
+    const ops = [...rest.matchAll(/([-+=])([ugo]|[rwxXst]*)/g)].map(([, op = "+", perms = ""]): Op =>
+      /^[ugo]$/.test(perms)
+        ? { op: op as Op["op"], perms: "", copy: perms as "u" | "g" | "o" }
+        : { op: op as Op["op"], perms }
+    );
     clauses.push({ who: [...who].reduce((mask, char) => mask | (WHO[char] ?? 0), 0), ops });
   }
   return { kind: "symbolic", clauses };

@@ -51,16 +51,17 @@ assert(manifest.releaseLineage === "nuriteo-self-hosted-v1", "unexpected release
 assert(/^[0-9a-f]{40}$/u.test(manifest.baselineCommit), "baselineCommit must be a full Git SHA");
 assert(/^\d{4}-\d{2}-\d{2}$/u.test(manifest.recordedAt), "recordedAt must use YYYY-MM-DD");
 assert(
-  manifest.sourceGate.id === "GATE-005"
-    && manifest.sourceGate.status === "PASS"
-    && manifest.sourceGate.verdict === "self-hosted-beta-ready",
+  manifest.sourceGate.id === "GATE-005" &&
+    manifest.sourceGate.status === "PASS" &&
+    manifest.sourceGate.verdict === "self-hosted-beta-ready",
   "Beta gate must be self-hosted-beta-ready"
 );
 assert(/^[0-9a-f]{40}$/u.test(manifest.sourceGate.releaseCommit), "source release commit must be full SHA");
 assert(manifest.freeze.state === "feature-frozen", "RC baseline must be feature frozen");
 assert(manifest.freeze.changePolicy.length >= 80, "feature-freeze change policy is incomplete");
 assert(
-  JSON.stringify(manifest.freeze.allowedTaskPrefixes) === JSON.stringify(["BKP", "MNT", "UPG", "K8S", "AIR", "LEG", "RC", "GATE"]),
+  JSON.stringify(manifest.freeze.allowedTaskPrefixes) ===
+    JSON.stringify(["BKP", "MNT", "UPG", "K8S", "AIR", "LEG", "RC", "GATE"]),
   "RC change lanes drifted"
 );
 
@@ -91,7 +92,8 @@ const migrationPaths = baselineCommitPresent
       .split("\n")
       .filter((path) => /\/\d{4}_.+\.sql$/u.test(path))
       .sort()
-  : fs.readdirSync(migrationDirectory)
+  : fs
+      .readdirSync(migrationDirectory)
       .filter((name) => /^\d{4}_.+\.sql$/u.test(name))
       .filter((name) => {
         const version = Number(name.slice(0, 4));
@@ -120,10 +122,10 @@ assert(manifest.contracts.openapi.version === "1.0.0", "unexpected public API ve
 assert(manifest.contracts.openapi.compatibility === "additive-within-v1", "unexpected API compatibility policy");
 assert(manifest.contracts.bundleFormat === "project-bundle-v1", "unexpected Bundle format");
 assert(
-  manifest.contracts.betaAcceptance.requiredStages === 18
-    && manifest.contracts.betaAcceptance.sameComposeProject
-    && manifest.contracts.betaAcceptance.sameDatabaseLineage
-    && manifest.contracts.betaAcceptance.secretScan === "PASS",
+  manifest.contracts.betaAcceptance.requiredStages === 18 &&
+    manifest.contracts.betaAcceptance.sameComposeProject &&
+    manifest.contracts.betaAcceptance.sameDatabaseLineage &&
+    manifest.contracts.betaAcceptance.secretScan === "PASS",
   "Beta acceptance contract is incomplete"
 );
 
@@ -147,11 +149,16 @@ for (const artifact of manifest.artifacts) {
   }
   artifactEntries.push(`${artifact.path}\0${artifact.sha256}`);
 }
-assert(sha256(artifactEntries.join("\n")) === manifest.artifactAggregateSha256, "artifact aggregate fingerprint mismatch");
+assert(
+  sha256(artifactEntries.join("\n")) === manifest.artifactAggregateSha256,
+  "artifact aggregate fingerprint mismatch"
+);
 
 const openapiPath = "crates/nuriteo-server/tests/fixtures/openapi-v1.json";
 const openapi = JSON.parse(
-  (baselineCommitPresent ? gitBytes(manifest.baselineCommit, openapiPath) : fs.readFileSync(openapiPath)).toString("utf8")
+  (baselineCommitPresent ? gitBytes(manifest.baselineCommit, openapiPath) : fs.readFileSync(openapiPath)).toString(
+    "utf8"
+  )
 ) as { openapi?: string; info?: { version?: string } };
 assert(openapi.openapi === manifest.contracts.openapi.specification, "OpenAPI snapshot specification drift");
 assert(openapi.info?.version === manifest.contracts.openapi.version, "OpenAPI snapshot version drift");
@@ -171,14 +178,15 @@ for (const image of manifest.images) {
 
 const gateEvidencePath = "docs/implementation/self-hosted/evidence/GATE-005.md";
 if (baselineCommitPresent || fs.existsSync(gateEvidencePath)) {
-  const gateEvidence = (baselineCommitPresent ? gitBytes(manifest.baselineCommit, gateEvidencePath) : fs.readFileSync(gateEvidencePath))
-    .toString("utf8");
+  const gateEvidence = (
+    baselineCommitPresent ? gitBytes(manifest.baselineCommit, gateEvidencePath) : fs.readFileSync(gateEvidencePath)
+  ).toString("utf8");
   assert(gateEvidence.includes("- 상태: `PASS`"), "frozen GATE-005 evidence is not PASS");
   assert(gateEvidence.includes(manifest.sourceGate.releaseCommit), "GATE-005 evidence release commit drifted");
   assert(gateEvidence.includes(manifest.sourceGate.verdict), "GATE-005 verdict drifted");
 }
 
 console.log(
-  `self-hosted RC baseline ok (${migration.count} migrations, ${manifest.artifacts.length} artifacts, `
-  + `${manifest.images.length} images, ${manifest.contracts.bundleFormat}, feature-frozen)`
+  `self-hosted RC baseline ok (${migration.count} migrations, ${manifest.artifacts.length} artifacts, ` +
+    `${manifest.images.length} images, ${manifest.contracts.bundleFormat}, feature-frozen)`
 );

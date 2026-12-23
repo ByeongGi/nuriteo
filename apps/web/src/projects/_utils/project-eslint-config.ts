@@ -6,7 +6,15 @@
  * literally (`.eslintrc*`, package.json `eslintConfig`, and the object-literal entries of
  * `eslint.config.*`; imported configs and plugins are left out).
  */
-import { exportedConfigObjects, exportedObjectLiteral, isConfigRecord, isIgnoredByRules, matchesGlob, parseFlatYaml, parseRelaxedJson } from "@/projects/_utils/project-config-text.ts";
+import {
+  exportedConfigObjects,
+  exportedObjectLiteral,
+  isConfigRecord,
+  isIgnoredByRules,
+  matchesGlob,
+  parseFlatYaml,
+  parseRelaxedJson
+} from "@/projects/_utils/project-config-text.ts";
 import type { ConfigRecord } from "@/projects/_utils/project-config-text.ts";
 import type { ReadProjectText } from "@/projects/_utils/project-prettier-config.ts";
 
@@ -19,20 +27,35 @@ export type EslintFileLanguage = "javascript" | "typescript";
 export type EslintSetup =
   | { readonly kind: "off"; readonly reason: "no-eslint" | "ignored" | "unsupported-file" }
   | {
-    readonly kind: "on";
-    /** The project's config file; undefined when only the dependency says the project uses ESLint. */
-    readonly configPath: string | undefined;
-    readonly jsx: boolean;
-    readonly language: EslintFileLanguage;
-    /** Core-rule settings the project's static config adds over the defaults. */
-    readonly rules: Readonly<Record<string, EslintRuleSetting>>;
-    readonly sourceType: "commonjs" | "module";
-  };
+      readonly kind: "on";
+      /** The project's config file; undefined when only the dependency says the project uses ESLint. */
+      readonly configPath: string | undefined;
+      readonly jsx: boolean;
+      readonly language: EslintFileLanguage;
+      /** Core-rule settings the project's static config adds over the defaults. */
+      readonly rules: Readonly<Record<string, EslintRuleSetting>>;
+      readonly sourceType: "commonjs" | "module";
+    };
 
-const FLAT_CONFIG_FILES = ["eslint.config.js", "eslint.config.mjs", "eslint.config.cjs", "eslint.config.ts", "eslint.config.mts", "eslint.config.cts"] as const;
-const LEGACY_CONFIG_FILES = [".eslintrc.js", ".eslintrc.cjs", ".eslintrc.yaml", ".eslintrc.yml", ".eslintrc.json", ".eslintrc"] as const;
+const FLAT_CONFIG_FILES = [
+  "eslint.config.js",
+  "eslint.config.mjs",
+  "eslint.config.cjs",
+  "eslint.config.ts",
+  "eslint.config.mts",
+  "eslint.config.cts"
+] as const;
+const LEGACY_CONFIG_FILES = [
+  ".eslintrc.js",
+  ".eslintrc.cjs",
+  ".eslintrc.yaml",
+  ".eslintrc.yml",
+  ".eslintrc.json",
+  ".eslintrc"
+] as const;
 /** What ESLint and the usual build tools leave out of linting. */
-const DEFAULT_IGNORES = "node_modules/\n.git/\ndist/\nbuild/\ncoverage/\n.next/\n.nuxt/\n.output/\n.svelte-kit/\n*.min.js\n";
+const DEFAULT_IGNORES =
+  "node_modules/\n.git/\ndist/\nbuild/\ncoverage/\n.next/\n.nuxt/\n.output/\n.svelte-kit/\n*.min.js\n";
 const LANGUAGE_BY_EXTENSION: Readonly<Record<string, EslintFileLanguage>> = {
   cjs: "javascript",
   cts: "typescript",
@@ -43,7 +66,14 @@ const LANGUAGE_BY_EXTENSION: Readonly<Record<string, EslintFileLanguage>> = {
   ts: "typescript",
   tsx: "typescript"
 };
-const LEVEL_BY_SEVERITY: Readonly<Record<string, EslintRuleLevel>> = { "0": "off", "1": "warn", "2": "error", error: "error", off: "off", warn: "warn" };
+const LEVEL_BY_SEVERITY: Readonly<Record<string, EslintRuleLevel>> = {
+  "0": "off",
+  "1": "warn",
+  "2": "error",
+  error: "error",
+  off: "off",
+  warn: "warn"
+};
 
 export function eslintLanguageForPath(path: string): EslintFileLanguage | undefined {
   const extension = path.split("/").at(-1)?.split(".").at(-1)?.toLowerCase();
@@ -64,7 +94,12 @@ export function resolveEslintSetup(path: string, readText: ReadProjectText): Esl
     kind: "on",
     language,
     rules: rulesFor(path, config.entries),
-    sourceType: extension === "cjs" || extension === "cts" || config.entries.some((entry) => entry.script && appliesTo(entry, path)) ? "commonjs" : "module"
+    sourceType:
+      extension === "cjs" ||
+      extension === "cts" ||
+      config.entries.some((entry) => entry.script && appliesTo(entry, path))
+        ? "commonjs"
+        : "module"
   };
 }
 
@@ -118,11 +153,17 @@ function flatConfig(path: string, objects: readonly ConfigRecord[]): ProjectEsli
 }
 
 function legacyConfig(path: string, record: ConfigRecord): ProjectEslintConfig {
-  const overrides = (Array.isArray(record.overrides) ? record.overrides : []).filter(isConfigRecord).flatMap((override) => {
-    const files = stringList(override.files);
-    return files.length === 0 ? [] : [{ files, rules: override.rules, script: declaresScript(override) }];
-  });
-  return { entries: [{ files: [], rules: record.rules, script: declaresScript(record) }, ...overrides], ignores: stringList(record.ignorePatterns), path };
+  const overrides = (Array.isArray(record.overrides) ? record.overrides : [])
+    .filter(isConfigRecord)
+    .flatMap((override) => {
+      const files = stringList(override.files);
+      return files.length === 0 ? [] : [{ files, rules: override.rules, script: declaresScript(override) }];
+    });
+  return {
+    entries: [{ files: [], rules: record.rules, script: declaresScript(record) }, ...overrides],
+    ignores: stringList(record.ignorePatterns),
+    path
+  };
 }
 
 function legacyConfigRecord(name: string, source: string): ConfigRecord | undefined {
@@ -159,7 +200,9 @@ export function coreRules(value: unknown): Record<string, EslintRuleSetting> {
 }
 
 function declaresScript(record: ConfigRecord): boolean {
-  return [record.parserOptions, record.languageOptions].some((options) => isConfigRecord(options) && (options.sourceType === "script" || options.sourceType === "commonjs"));
+  return [record.parserOptions, record.languageOptions].some(
+    (options) => isConfigRecord(options) && (options.sourceType === "script" || options.sourceType === "commonjs")
+  );
 }
 
 function stringList(value: unknown): readonly string[] {

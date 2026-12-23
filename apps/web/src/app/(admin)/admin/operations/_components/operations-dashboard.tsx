@@ -12,7 +12,12 @@ import type { ReactNode } from "react";
 
 import { Facts, Row, Rows, StatusSummary } from "#src/app/(admin)/admin/operations/_components/console-parts.tsx";
 import { SupportBundleDownload } from "#src/app/(admin)/admin/operations/_components/support-bundle-download.tsx";
-import { formatAge, formatBytes, formatCount, formatDateTime } from "#src/app/(admin)/admin/operations/_utils/format.ts";
+import {
+  formatAge,
+  formatBytes,
+  formatCount,
+  formatDateTime
+} from "#src/app/(admin)/admin/operations/_utils/format.ts";
 import { Badge } from "#src/components/ui/badge.tsx";
 import { Button } from "#src/components/ui/button.tsx";
 import { PageHeader } from "#src/components/ui/page-header.tsx";
@@ -48,14 +53,32 @@ export function OperationsDashboard({ operations }: { readonly operations: Admin
         badge={copy.states[operations.overallState]}
         tone={STATE_TONES[operations.overallState]}
         title={nominal ? copy.nominalTitle : copy.attentionTitle}
-        description={<>{nominal ? copy.nominalDescription : copy.attentionDescription} <time dateTime={operations.generatedAt}>{formatMessage(copy.asOf, { time: formatDateTime(operations.generatedAt, t) })}</time></>}
+        description={
+          <>
+            {nominal ? copy.nominalDescription : copy.attentionDescription}{" "}
+            <time dateTime={operations.generatedAt}>
+              {formatMessage(copy.asOf, { time: formatDateTime(operations.generatedAt, t) })}
+            </time>
+          </>
+        }
       />
 
       {issues.length > 0 ? (
         <Panel flush title={copy.issuesTitle} description={copy.issuesDescription}>
           <Rows>
             {issues.map((issue) => (
-              <Row key={issue.title} title={<><StateBadge state={issue.state} /><span>{issue.title}</span></>} description={issue.description}>{issue.action}</Row>
+              <Row
+                key={issue.title}
+                title={
+                  <>
+                    <StateBadge state={issue.state} />
+                    <span>{issue.title}</span>
+                  </>
+                }
+                description={issue.description}
+              >
+                {issue.action}
+              </Row>
             ))}
           </Rows>
         </Panel>
@@ -64,16 +87,20 @@ export function OperationsDashboard({ operations }: { readonly operations: Admin
       <Panel
         flush
         title={copy.checksTitle}
-        footer={<>
-          <span>{copy.checksFooter}</span>
-          <span className="flex flex-wrap gap-2">
-            <Button render={<Link href="/admin/operations/backups" />}>{copy.checkBackups}</Button>
-            <Button render={<Link href="/admin/operations/email-deliveries" />}>{copy.checkEmail}</Button>
-          </span>
-        </>}
+        footer={
+          <>
+            <span>{copy.checksFooter}</span>
+            <span className="flex flex-wrap gap-2">
+              <Button render={<Link href="/admin/operations/backups" />}>{copy.checkBackups}</Button>
+              <Button render={<Link href="/admin/operations/email-deliveries" />}>{copy.checkEmail}</Button>
+            </span>
+          </>
+        }
       >
         <Rows>
-          <Row title={copy.dependenciesTitle} description={copy.dependenciesDescription}><StateBadge state={operations.dependencies.state} /></Row>
+          <Row title={copy.dependenciesTitle} description={copy.dependenciesDescription}>
+            <StateBadge state={operations.dependencies.state} />
+          </Row>
           <Row title={copy.cleanupTitle} description={cleanupDescription(operations.cleanup, t)}>
             <Button render={<Link href="/admin/operations/storage-cleanup" />}>{copy.viewCleanup}</Button>
             <StateBadge state={operations.cleanup.state} />
@@ -92,23 +119,30 @@ export function OperationsDashboard({ operations }: { readonly operations: Admin
 
 function StateBadge({ state }: { readonly state: AdminOperationsState }) {
   const t = useMessages();
-  return <Badge size="sm" tone={STATE_TONES[state]} variant="status">{t.admin.operations.states[state]}</Badge>;
+  return (
+    <Badge size="sm" tone={STATE_TONES[state]} variant="status">
+      {t.admin.operations.states[state]}
+    </Badge>
+  );
 }
 
 function Usage({ usage }: { readonly usage: AdminUsage }) {
   const t = useMessages();
   const usageCopy = t.admin.operations.usage;
-  if (usage.state === "unavailable") return <p className="m-0 text-sm text-muted-foreground">{usageCopy.unavailable}</p>;
+  if (usage.state === "unavailable")
+    return <p className="m-0 text-sm text-muted-foreground">{usageCopy.unavailable}</p>;
   return (
     <>
-      <Facts items={[
-        { label: usageCopy.users, value: count(usage.activeUsers, usageCopy.peopleCount, t) },
-        { label: usageCopy.organizations, value: count(usage.activeOrganizations, usageCopy.itemCount, t) },
-        { label: usageCopy.projects, value: count(usage.activeProjects, usageCopy.itemCount, t) },
-        { label: usageCopy.bundles, value: count(usage.verifiedBundles, usageCopy.itemCount, t) },
-        { label: usageCopy.storage, value: bytes(usage.trackedPhysicalBytes, t) },
-        { label: usageCopy.reserved, value: bytes(usage.reservedBytes, t) }
-      ]} />
+      <Facts
+        items={[
+          { label: usageCopy.users, value: count(usage.activeUsers, usageCopy.peopleCount, t) },
+          { label: usageCopy.organizations, value: count(usage.activeOrganizations, usageCopy.itemCount, t) },
+          { label: usageCopy.projects, value: count(usage.activeProjects, usageCopy.itemCount, t) },
+          { label: usageCopy.bundles, value: count(usage.verifiedBundles, usageCopy.itemCount, t) },
+          { label: usageCopy.storage, value: bytes(usage.trackedPhysicalBytes, t) },
+          { label: usageCopy.reserved, value: bytes(usage.reservedBytes, t) }
+        ]}
+      />
       <p className="m-0 text-sm text-muted-foreground">{usageCopy.note}</p>
     </>
   );
@@ -124,9 +158,10 @@ function findIssues({ cleanup, dependencies, usage }: AdminOperations, t: Messag
     issues.push({
       state: cleanup.state,
       title: cleanup.state === "unavailable" ? issuesCopy.cleanupUnavailableTitle : issuesCopy.cleanupBackloggedTitle,
-      description: cleanup.state === "unavailable"
-        ? issuesCopy.cleanupUnavailableDescription
-        : formatMessage(issuesCopy.cleanupBackloggedDescription, { summary: cleanupDescription(cleanup, t) })
+      description:
+        cleanup.state === "unavailable"
+          ? issuesCopy.cleanupUnavailableDescription
+          : formatMessage(issuesCopy.cleanupBackloggedDescription, { summary: cleanupDescription(cleanup, t) })
     });
   }
   if (usage.state !== "nominal") {
@@ -139,15 +174,23 @@ function cleanupDescription(cleanup: AdminCleanupQueue, t: Messages): string {
   const cleanupCopy = t.admin.operations.cleanup;
   if (cleanup.state === "unavailable") return cleanupCopy.unavailable;
   const counts = [
-    [cleanupCopy.failed, cleanup.failedCount], [cleanupCopy.retrying, cleanup.retryCount], [cleanupCopy.running, cleanup.runningCount], [cleanupCopy.queued, cleanup.queueDepth]
+    [cleanupCopy.failed, cleanup.failedCount],
+    [cleanupCopy.retrying, cleanup.retryCount],
+    [cleanupCopy.running, cleanup.runningCount],
+    [cleanupCopy.queued, cleanup.queueDepth]
   ] as const;
-  const active = counts.filter(([, value]) => value !== null && value > 0).map(([label, value]) => formatMessage(cleanupCopy.count, { count: formatCount(value ?? 0, t), label }));
+  const active = counts
+    .filter(([, value]) => value !== null && value > 0)
+    .map(([label, value]) => formatMessage(cleanupCopy.count, { count: formatCount(value ?? 0, t), label }));
   if (active.length === 0) return cleanupCopy.empty;
   const age = cleanup.oldestEligibleAgeSeconds;
   return `${active.join(", ")}.${age === null ? "" : formatMessage(cleanupCopy.oldest, { age: formatAge(age, t) })}`;
 }
 
-function dependencyIssue(category: AdminDependencyCategory | null, t: Messages): { readonly description: string; readonly title: string } {
+function dependencyIssue(
+  category: AdminDependencyCategory | null,
+  t: Messages
+): { readonly description: string; readonly title: string } {
   const dependenciesCopy = t.admin.operations.dependencies;
   if (category === null) return dependenciesCopy.unknown;
   return dependenciesCopy[category];

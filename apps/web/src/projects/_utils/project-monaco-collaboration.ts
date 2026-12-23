@@ -31,7 +31,11 @@ const REMOTE_STYLE_ELEMENT_ID = "nuriteo-remote-cursor-styles";
 const DEFAULT_REMOTE_COLOR = "#2563eb";
 const HEX_COLOR = /^#[0-9a-f]{6}$/iu;
 
-export function bindMonacoText(editor: monaco.editor.IStandaloneCodeEditor, text: Y.Text, awareness: Awareness): MonacoTextBinding | undefined {
+export function bindMonacoText(
+  editor: monaco.editor.IStandaloneCodeEditor,
+  text: Y.Text,
+  awareness: Awareness
+): MonacoTextBinding | undefined {
   const model = editor.getModel();
   const doc = text.doc;
   if (!model || !doc) return undefined;
@@ -69,7 +73,13 @@ export function bindMonacoText(editor: monaco.editor.IStandaloneCodeEditor, text
           edits.push({ range: monaco.Range.fromPositions(position, position), text: operation.insert });
           // Offsets below refer to the text before these edits, so inserted text is not counted.
         } else if (operation.delete !== undefined) {
-          edits.push({ range: monaco.Range.fromPositions(model.getPositionAt(index), model.getPositionAt(index + operation.delete)), text: "" });
+          edits.push({
+            range: monaco.Range.fromPositions(
+              model.getPositionAt(index),
+              model.getPositionAt(index + operation.delete)
+            ),
+            text: ""
+          });
           index += operation.delete;
         }
       }
@@ -99,10 +109,15 @@ export function bindMonacoText(editor: monaco.editor.IStandaloneCodeEditor, text
   const publishSelection = () => {
     if (editor.getModel() !== model) return;
     const selection = relativeSelection(editor, model, text);
-    awareness.setLocalStateField("selection", selection ? {
-      anchor: Y.relativePositionToJSON(selection.anchor),
-      head: Y.relativePositionToJSON(selection.head)
-    } : null);
+    awareness.setLocalStateField(
+      "selection",
+      selection
+        ? {
+            anchor: Y.relativePositionToJSON(selection.anchor),
+            head: Y.relativePositionToJSON(selection.head)
+          }
+        : null
+    );
   };
   const selectionListener = editor.onDidChangeCursorSelection(publishSelection);
   const blurListener = editor.onDidBlurEditorText(() => awareness.setLocalStateField("selection", null));
@@ -127,7 +142,10 @@ export function bindMonacoText(editor: monaco.editor.IStandaloneCodeEditor, text
       if (!selection.isEmpty()) {
         next.push({
           range: selection,
-          options: { className: `nuriteo-remote-selection nuriteo-remote-selection-${clientId}`, stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges }
+          options: {
+            className: `nuriteo-remote-selection nuriteo-remote-selection-${clientId}`,
+            stickiness: monaco.editor.TrackedRangeStickiness.NeverGrowsWhenTypingAtEdges
+          }
         });
       }
       const headPosition = selection.getPosition();
@@ -165,7 +183,11 @@ export function bindMonacoText(editor: monaco.editor.IStandaloneCodeEditor, text
   };
 }
 
-function relativeSelection(editor: monaco.editor.IStandaloneCodeEditor, model: monaco.editor.ITextModel, text: Y.Text): RelativeSelection | undefined {
+function relativeSelection(
+  editor: monaco.editor.IStandaloneCodeEditor,
+  model: monaco.editor.ITextModel,
+  text: Y.Text
+): RelativeSelection | undefined {
   const selection = editor.getSelection();
   if (!selection) return undefined;
   const anchorOffset = model.getOffsetAt(selection.getSelectionStart());
@@ -176,7 +198,11 @@ function relativeSelection(editor: monaco.editor.IStandaloneCodeEditor, model: m
   };
 }
 
-function absoluteSelection(model: monaco.editor.ITextModel, text: Y.Text, selection: RelativeSelection): monaco.Selection | undefined {
+function absoluteSelection(
+  model: monaco.editor.ITextModel,
+  text: Y.Text,
+  selection: RelativeSelection
+): monaco.Selection | undefined {
   const doc = text.doc;
   if (!doc) return undefined;
   const anchor = Y.createAbsolutePositionFromRelativePosition(selection.anchor, doc);
@@ -184,7 +210,12 @@ function absoluteSelection(model: monaco.editor.ITextModel, text: Y.Text, select
   if (!anchor || !head || anchor.type !== text || head.type !== text) return undefined;
   const anchorPosition = model.getPositionAt(anchor.index);
   const headPosition = model.getPositionAt(head.index);
-  return new monaco.Selection(anchorPosition.lineNumber, anchorPosition.column, headPosition.lineNumber, headPosition.column);
+  return new monaco.Selection(
+    anchorPosition.lineNumber,
+    anchorPosition.column,
+    headPosition.lineNumber,
+    headPosition.column
+  );
 }
 
 function readRelativePosition(value: unknown): Y.RelativePosition | undefined {
@@ -222,7 +253,9 @@ function writeRemoteCursorStyles(awareness: Awareness): void {
 
 function cssString(value: string): string {
   const escaped = [...value]
-    .map((character) => /^[\p{L}\p{N} _.-]$/u.test(character) ? character : `\\${(character.codePointAt(0) ?? 0).toString(16)} `)
+    .map((character) =>
+      /^[\p{L}\p{N} _.-]$/u.test(character) ? character : `\\${(character.codePointAt(0) ?? 0).toString(16)} `
+    )
     .join("");
   return `"${escaped}"`;
 }

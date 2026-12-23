@@ -44,12 +44,25 @@ export function AccessTokenConsole({ embedded = false, initialTokens, target }: 
     <>
       {embedded ? null : <SectionHeader title={m.sectionTitle} description={m.sectionDescription} />}
       {issued === undefined ? null : (
-        <IssuedToken issued={issued} key={issued.token.id} message={message} onCopy={() => void tokenConsole.copyIssued()} onDismiss={tokenConsole.dismissIssued} />
+        <IssuedToken
+          issued={issued}
+          key={issued.token.id}
+          message={message}
+          onCopy={() => void tokenConsole.copyIssued()}
+          onDismiss={tokenConsole.dismissIssued}
+        />
       )}
       {isIssuing || issued !== undefined ? null : message}
-      {isIssuing
-        ? <TokenIssueForm feedback={message} pending={isPending} onCancel={tokenConsole.cancelIssuing} onSubmit={tokenConsole.issue} />
-        : <TokenList tokenConsole={tokenConsole} />}
+      {isIssuing ? (
+        <TokenIssueForm
+          feedback={message}
+          pending={isPending}
+          onCancel={tokenConsole.cancelIssuing}
+          onSubmit={tokenConsole.issue}
+        />
+      ) : (
+        <TokenList tokenConsole={tokenConsole} />
+      )}
       <ConfirmationDialog
         busy={isPending}
         confirmLabel={isPending ? m.processing : dialog.confirmLabel}
@@ -64,7 +77,12 @@ export function AccessTokenConsole({ embedded = false, initialTokens, target }: 
   );
 }
 
-function IssuedToken({ issued, message, onCopy, onDismiss }: Readonly<{
+function IssuedToken({
+  issued,
+  message,
+  onCopy,
+  onDismiss
+}: Readonly<{
   issued: IssuedAccessToken;
   message: ReactNode;
   onCopy: () => void;
@@ -73,9 +91,17 @@ function IssuedToken({ issued, message, onCopy, onDismiss }: Readonly<{
   const m = useMessages().accountPages.tokens;
   const styles = tokenConsoleStyles();
   return (
-    <section className={styles.secret()} aria-labelledby="issued-token-title" aria-describedby="issued-token-description" ref={focusWhenShown} tabIndex={-1}>
+    <section
+      className={styles.secret()}
+      aria-labelledby="issued-token-title"
+      aria-describedby="issued-token-description"
+      ref={focusWhenShown}
+      tabIndex={-1}
+    >
       <div className={styles.secretHeading()}>
-        <h2 className={styles.secretTitle()} id="issued-token-title">{m.issuedTitle}</h2>
+        <h2 className={styles.secretTitle()} id="issued-token-title">
+          {m.issuedTitle}
+        </h2>
         <p className={styles.secretDescription()} id="issued-token-description">
           {formatMessage(m.issuedLead, { name: issued.token.name })} <strong>{m.issuedOnce}</strong> {m.issuedAfter}
         </p>
@@ -83,7 +109,9 @@ function IssuedToken({ issued, message, onCopy, onDismiss }: Readonly<{
       <code className={styles.secretCode()}>{issued.plaintext}</code>
       {message}
       <div className={styles.actions()}>
-        <Button variant="primary" onClick={onCopy}>{m.copy}</Button>
+        <Button variant="primary" onClick={onCopy}>
+          {m.copy}
+        </Button>
         <Button onClick={onDismiss}>{m.dismiss}</Button>
       </div>
     </section>
@@ -97,12 +125,33 @@ function focusWhenShown(element: HTMLElement | null) {
 function TokenList({ tokenConsole }: Readonly<{ tokenConsole: TokenConsole }>) {
   const m = useMessages().accountPages.tokens;
   const styles = tokenConsoleStyles();
-  const { activeTokens, isFiltering, isPending, issued, openIssuing, query, setPendingAction, setQuery, setStatusFilter, showFilters, statusFilter, tokens, visibleTokens } = tokenConsole;
+  const {
+    activeTokens,
+    isFiltering,
+    isPending,
+    issued,
+    openIssuing,
+    query,
+    setPendingAction,
+    setQuery,
+    setStatusFilter,
+    showFilters,
+    statusFilter,
+    tokens,
+    visibleTokens
+  } = tokenConsole;
 
   if (tokens.length === 0) {
     return (
       <Panel flush>
-        <EmptyState title={m.emptyTitle} action={<Button variant="primary" onClick={openIssuing}>{m.newToken}</Button>}>
+        <EmptyState
+          title={m.emptyTitle}
+          action={
+            <Button variant="primary" onClick={openIssuing}>
+              {m.newToken}
+            </Button>
+          }
+        >
           {m.emptyBody}
         </EmptyState>
       </Panel>
@@ -114,11 +163,22 @@ function TokenList({ tokenConsole }: Readonly<{ tokenConsole: TokenConsole }>) {
       flush
       title={m.listTitle}
       description={m.listDescription}
-      actions={issued === undefined ? <Button variant="primary" onClick={openIssuing}>{m.newToken}</Button> : undefined}
+      actions={
+        issued === undefined ? (
+          <Button variant="primary" onClick={openIssuing}>
+            {m.newToken}
+          </Button>
+        ) : undefined
+      }
     >
       {showFilters ? (
         <div className={styles.toolbar()} role="group" aria-label={m.findLabel}>
-          <SearchField label={m.searchLabel} value={query} onChange={(event) => setQuery(event.currentTarget.value)} placeholder={m.searchPlaceholder} />
+          <SearchField
+            label={m.searchLabel}
+            value={query}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+            placeholder={m.searchPlaceholder}
+          />
           <SegmentedControl
             aria-label={m.statusLabel}
             value={statusFilter}
@@ -133,17 +193,28 @@ function TokenList({ tokenConsole }: Readonly<{ tokenConsole: TokenConsole }>) {
         </div>
       ) : null}
       {visibleTokens.length === 0 ? (
-        <EmptyState title={m.noMatchTitle} action={<Button onClick={tokenConsole.clearFilters}>{m.clearFilters}</Button>}>{m.noMatchBody}</EmptyState>
+        <EmptyState
+          title={m.noMatchTitle}
+          action={<Button onClick={tokenConsole.clearFilters}>{m.clearFilters}</Button>}
+        >
+          {m.noMatchBody}
+        </EmptyState>
       ) : (
         <ul className={styles.list()} aria-busy={isFiltering}>
-          {visibleTokens.map((token) => <TokenRow disabled={isPending} key={token.id} onAction={setPendingAction} token={token} />)}
+          {visibleTokens.map((token) => (
+            <TokenRow disabled={isPending} key={token.id} onAction={setPendingAction} token={token} />
+          ))}
         </ul>
       )}
     </Panel>
   );
 }
 
-function TokenRow({ disabled, onAction, token }: Readonly<{
+function TokenRow({
+  disabled,
+  onAction,
+  token
+}: Readonly<{
   disabled: boolean;
   onAction: TokenConsole["setPendingAction"];
   token: AccessToken;
@@ -151,18 +222,38 @@ function TokenRow({ disabled, onAction, token }: Readonly<{
   const m = useMessages().accountPages.tokens;
   const locale = useLocale();
   const styles = tokenConsoleStyles();
-  const lastUsed = token.lastUsedAt === null ? m.neverUsed : formatMessage(m.lastUsed, { date: formatDate(token.lastUsedAt, locale) });
+  const lastUsed =
+    token.lastUsedAt === null ? m.neverUsed : formatMessage(m.lastUsed, { date: formatDate(token.lastUsedAt, locale) });
   return (
     <li className={styles.item()}>
       <div className={styles.itemCopy()}>
-        <div className={styles.itemHeading()}><strong className={styles.itemTitle()}>{token.name}</strong><TokenStatus status={token.status} /></div>
-        <span className={styles.itemMeta()}>{describeScopes(token.scopes, m)} · {describeExpiry(token, m, locale)}</span>
-        <span className={styles.itemMeta()}><code>{token.prefix}…</code> · {lastUsed}</span>
+        <div className={styles.itemHeading()}>
+          <strong className={styles.itemTitle()}>{token.name}</strong>
+          <TokenStatus status={token.status} />
+        </div>
+        <span className={styles.itemMeta()}>
+          {describeScopes(token.scopes, m)} · {describeExpiry(token, m, locale)}
+        </span>
+        <span className={styles.itemMeta()}>
+          <code>{token.prefix}…</code> · {lastUsed}
+        </span>
       </div>
       {token.status === "active" ? (
         <div className={styles.actions()}>
-          <Button aria-label={formatMessage(m.rotateAria, { name: token.name })} disabled={disabled} onClick={() => onAction({ action: "rotate", token })}>{m.rotateButton}</Button>
-          <Button aria-label={formatMessage(m.revokeAria, { name: token.name })} disabled={disabled} onClick={() => onAction({ action: "revoke", token })}>{m.revokeButton}</Button>
+          <Button
+            aria-label={formatMessage(m.rotateAria, { name: token.name })}
+            disabled={disabled}
+            onClick={() => onAction({ action: "rotate", token })}
+          >
+            {m.rotateButton}
+          </Button>
+          <Button
+            aria-label={formatMessage(m.revokeAria, { name: token.name })}
+            disabled={disabled}
+            onClick={() => onAction({ action: "revoke", token })}
+          >
+            {m.revokeButton}
+          </Button>
         </div>
       ) : null}
     </li>
@@ -172,8 +263,17 @@ function TokenRow({ disabled, onAction, token }: Readonly<{
 function TokenStatus({ status }: Readonly<{ status: AccessToken["status"] }>) {
   const m = useMessages().accountPages.tokens;
   if (status === "revoked") return <Badge size="sm">{m.revoked}</Badge>;
-  if (status === "expired") return <Badge size="sm" tone="warning" variant="status">{m.expired}</Badge>;
-  return <Badge size="sm" tone="success" variant="status">{m.active}</Badge>;
+  if (status === "expired")
+    return (
+      <Badge size="sm" tone="warning" variant="status">
+        {m.expired}
+      </Badge>
+    );
+  return (
+    <Badge size="sm" tone="success" variant="status">
+      {m.active}
+    </Badge>
+  );
 }
 
 function describeScopes(scopes: AccessToken["scopes"], m: TokenMessages): string {

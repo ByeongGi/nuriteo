@@ -26,7 +26,10 @@ type Case = { readonly name: string; readonly dir: string; readonly mount: strin
 const CASES: readonly Case[] = [
   ["a module worker: online, workerData, message, exit", "basic.mjs"],
   ["eval CommonJS worker: argv, env, execArgv, resourceLimits", "eval.cjs"],
-  ["transfer and share: ports, ArrayBuffer, SharedArrayBuffer, WebAssembly.Memory and Module; untransferable and clone errors", "transfer.mjs"],
+  [
+    "transfer and share: ports, ArrayBuffer, SharedArrayBuffer, WebAssembly.Memory and Module; untransferable and clone errors",
+    "transfer.mjs"
+  ],
   ["uncaught errors, rejections, process.exit, terminate of a spinning worker, exit handlers", "errors.cjs"],
   ["four workers summing a SharedArrayBuffer with Atomics", "pool.mjs"],
   ["BroadcastChannel, environment data, nested worker, unref, stdout and stderr options, SHARE_ENV", "misc.mjs"],
@@ -66,7 +69,16 @@ const ROLLDOWN_PROBE = [
 for (const [file, text] of Object.entries(POOL_FILES)) fs.writeFileSync(path.join(pools, file), text);
 fs.writeFileSync(path.join(vite, "vk-rolldown-probe.mjs"), ROLLDOWN_PROBE);
 
-const cases = [...CASES, ...PACKAGE_CASES, { name: "Rolldown's wasm binding through createRequire, then transformSync", dir: vite, mount: "/workspace/vite", file: "vk-rolldown-probe.mjs" }];
+const cases = [
+  ...CASES,
+  ...PACKAGE_CASES,
+  {
+    name: "Rolldown's wasm binding through createRequire, then transformSync",
+    dir: vite,
+    mount: "/workspace/vite",
+    file: "vk-rolldown-probe.mjs"
+  }
+];
 
 const session = await openSession();
 const { page } = session;
@@ -84,11 +96,21 @@ try {
   const before = await page.evaluate(() => window.vk.processes());
   const workersBefore = await workerTargets();
   for (const scenario of cases) {
-    const host = spawnSync(process.execPath, [scenario.file], { cwd: scenario.dir, encoding: "utf8", env: { PATH: process.env["PATH"] ?? "", HOME: os.tmpdir(), NAPI_RS_FORCE_WASI: "true" } });
+    const host = spawnSync(process.execPath, [scenario.file], {
+      cwd: scenario.dir,
+      encoding: "utf8",
+      env: { PATH: process.env["PATH"] ?? "", HOME: os.tmpdir(), NAPI_RS_FORCE_WASI: "true" }
+    });
     const run = await runNode(page, [scenario.file], { cwd: scenario.mount });
     const ours = { code: run.status.kind === "exited" ? run.status.code : null, stdout: run.stdout };
-    assert.deepEqual(ours, { code: host.status, stdout: host.stdout }, `${scenario.name}\nchrome stderr: ${run.stderr}\nnode stderr: ${host.stderr}`);
-    check(`${scenario.name}: status ${ours.code} and ${ours.stdout.split("\n").length - 1} stdout lines as host Node (${run.ms.toFixed(0)} ms)`);
+    assert.deepEqual(
+      ours,
+      { code: host.status, stdout: host.stdout },
+      `${scenario.name}\nchrome stderr: ${run.stderr}\nnode stderr: ${host.stderr}`
+    );
+    check(
+      `${scenario.name}: status ${ours.code} and ${ours.stdout.split("\n").length - 1} stdout lines as host Node (${run.ms.toFixed(0)} ms)`
+    );
   }
   // A thread's channel closes a few kernel turns after its exit; give the host a moment.
   let after = await page.evaluate(() => window.vk.processes());
@@ -104,7 +126,9 @@ try {
     workersAfter = await workerTargets();
   }
   assert.equal(workersAfter, workersBefore, "no Web Worker left in Chrome");
-  check(`leaks: host snapshot equal before and after (${after.processes.length} processes, ${after.threads} threads, ${after.channels} channels, ${after.runners} runners); Chrome has ${workersAfter} worker targets before and after`);
+  check(
+    `leaks: host snapshot equal before and after (${after.processes.length} processes, ${after.threads} threads, ${after.channels} channels, ${after.runners} runners); Chrome has ${workersAfter} worker targets before and after`
+  );
 } finally {
   await session.close();
   for (const file of Object.keys(POOL_FILES)) fs.rmSync(path.join(pools, file), { force: true });

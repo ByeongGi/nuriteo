@@ -24,11 +24,9 @@ const {
   recordRecoveryOutcome
 } = await import(pathToFileURL(path.join(root, "packages/workspace-runtime/src/observability.ts")).href);
 
-const {
-  createRuntimeRecoveryActionExecutor,
-  createRuntimeRecoveryPlan,
-  createRuntimeSupportBundle
-} = await import(pathToFileURL(path.join(root, "packages/browser-host/src/observability/index.ts")).href);
+const { createRuntimeRecoveryActionExecutor, createRuntimeRecoveryPlan, createRuntimeSupportBundle } = await import(
+  pathToFileURL(path.join(root, "packages/browser-host/src/observability/index.ts")).href
+);
 
 assert.equal(catalog.gate, "SG28");
 assert.deepEqual([...SUPPORT_ERROR_CATEGORIES], catalog.categories);
@@ -98,9 +96,12 @@ assert.equal(classifySupportBundle(reused), "preview");
 assert.equal(classifySupportBundle(importSupportBundle(reused)), "preview");
 
 const ranked = aggregateFailureCategories([
-  exportSupportBundle({ diagnostics: [{ code: "EOPFSQUOTA", severity: "error", message: "q", source: "storage" }] }).bundle,
-  exportSupportBundle({ diagnostics: [{ code: "EOPFSQUOTA", severity: "error", message: "q2", source: "storage" }] }).bundle,
-  exportSupportBundle({ diagnostics: [{ code: "ESTALESESSION", severity: "error", message: "p", source: "preview" }] }).bundle
+  exportSupportBundle({ diagnostics: [{ code: "EOPFSQUOTA", severity: "error", message: "q", source: "storage" }] })
+    .bundle,
+  exportSupportBundle({ diagnostics: [{ code: "EOPFSQUOTA", severity: "error", message: "q2", source: "storage" }] })
+    .bundle,
+  exportSupportBundle({ diagnostics: [{ code: "ESTALESESSION", severity: "error", message: "p", source: "preview" }] })
+    .bundle
 ]);
 assert.equal(ranked[0].category, "quota");
 assert.equal(ranked[0].count, 2);
@@ -144,9 +145,18 @@ const executor = createRuntimeRecoveryActionExecutor({
   }
 });
 
-assert.equal((await executor.execute(recoveryPlan.actions.find((action) => action.kind === "clear-cache"))).status, "handled");
-assert.equal((await executor.execute({ kind: "reset-runtime", label: "Restart dev server", reason: "test" })).status, "handled");
-assert.equal((await executor.execute({ kind: "retry", label: "Retry install", reason: "test", command: "npm install" })).status, "handled");
+assert.equal(
+  (await executor.execute(recoveryPlan.actions.find((action) => action.kind === "clear-cache"))).status,
+  "handled"
+);
+assert.equal(
+  (await executor.execute({ kind: "reset-runtime", label: "Restart dev server", reason: "test" })).status,
+  "handled"
+);
+assert.equal(
+  (await executor.execute({ kind: "retry", label: "Retry install", reason: "test", command: "npm install" })).status,
+  "handled"
+);
 assert.deepEqual(calls, ["clear-cache", "reset-runtime", "retry"]);
 
 const metrics = createRuntimeMetricsSnapshot({
@@ -188,7 +198,10 @@ assert.equal(fixture.category, "package-manager");
 assert.equal(fixture.traceIds.build, workflowTrace.traceIdFor("build"));
 assert.equal(fixture.metrics.installTimeMs, 1500);
 assert.ok(fixture.recoveryOutcomes.length >= 4);
-assert.equal(fixture.supportBundle.diagnostics.some((entry) => entry.code === "ERR_PM_REAL_CLI_EVALUATION_REQUIRED"), true);
+assert.equal(
+  fixture.supportBundle.diagnostics.some((entry) => entry.code === "ERR_PM_REAL_CLI_EVALUATION_REQUIRED"),
+  true
+);
 
 console.log(
   `observability-support.test.ts ok categories=${SUPPORT_ERROR_CATEGORIES.length} stages=${WORKFLOW_STAGES.length}`

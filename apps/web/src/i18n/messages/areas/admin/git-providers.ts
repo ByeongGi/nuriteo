@@ -28,7 +28,8 @@ export const gitProviders = defineMessages(
       activeDescription: "마지막 연결 확인: {time}. 연결 정보나 권한을 바꾸려면 먼저 비활성화하세요.",
       disable: "비활성화",
       checkTitle: "연결을 확인하면 사용할 수 있습니다",
-      checkDescription: "저장된 정보로 서버에 실제로 연결해 봅니다. 성공하면 바로 활성화되고, 실패하면 아무것도 바뀌지 않습니다.",
+      checkDescription:
+        "저장된 정보로 서버에 실제로 연결해 봅니다. 성공하면 바로 활성화되고, 실패하면 아무것도 바뀌지 않습니다.",
       activate: "연결 확인 후 활성화",
       connection: "연결 정보",
       kind: "종류",
@@ -46,10 +47,12 @@ export const gitProviders = defineMessages(
       disableFirst: "먼저 비활성화해야 삭제할 수 있습니다.",
       delete: "삭제",
       disableConfirmTitle: "{name} 연결을 중단할까요?",
-      disableConfirmDescription: "이 제공자를 쓰는 프로젝트에서 원격 Git 작업이 중단될 수 있습니다. 연결 정보는 유지되며 다시 활성화할 수 있습니다.",
+      disableConfirmDescription:
+        "이 제공자를 쓰는 프로젝트에서 원격 Git 작업이 중단될 수 있습니다. 연결 정보는 유지되며 다시 활성화할 수 있습니다.",
       disabling: "비활성화 중…",
       deleteConfirmTitle: "{name}을(를) 삭제할까요?",
-      deleteConfirmDescription: "연결 정보와 등록한 사설 인증서가 영구적으로 삭제됩니다. 다시 쓰려면 처음부터 등록해야 합니다.",
+      deleteConfirmDescription:
+        "연결 정보와 등록한 사설 인증서가 영구적으로 삭제됩니다. 다시 쓰려면 처음부터 등록해야 합니다.",
       deleting: "삭제 중…",
       name: "이름",
       nameDescription: "프로젝트에서 Git을 연결할 때 표시됩니다.",
@@ -78,9 +81,11 @@ export const gitProviders = defineMessages(
     }
   },
   {
-    invalid: "Could not complete it. Check the server address, API address, OAuth details and access permissions, then try again.",
+    invalid:
+      "Could not complete it. Check the server address, API address, OAuth details and access permissions, then try again.",
     hook: {
-      invalid: "Could not complete it. Check the server address, API address, OAuth details and access permissions, then try again.",
+      invalid:
+        "Could not complete it. Check the server address, API address, OAuth details and access permissions, then try again.",
       saved: "Saved the connection details. Now check the connection above and activate it.",
       activated: "Connection checked. Projects can use it now.",
       disabled: "Deactivated. You can change the connection details now.",
@@ -97,14 +102,17 @@ export const gitProviders = defineMessages(
       emptyTitle: "No Git providers connected yet",
       emptyBody: "Add GitHub, GitLab or your own Git server so people can connect projects to remote repositories.",
       list: "Git provider list",
-      newDescription: "Saving does not show it in projects yet. Check the connection on the next page, then activate it.",
+      newDescription:
+        "Saving does not show it in projects yet. Check the connection on the next page, then activate it.",
       saving: "Saving…",
       saveContinue: "Save and continue",
       activeTitle: "Available to projects",
-      activeDescription: "Last connection check: {time}. Deactivate it first to change the connection details or permissions.",
+      activeDescription:
+        "Last connection check: {time}. Deactivate it first to change the connection details or permissions.",
       disable: "Deactivate",
       checkTitle: "Check the connection to start using it",
-      checkDescription: "Tries a real connection with the saved details. On success it is activated right away; on failure nothing changes.",
+      checkDescription:
+        "Tries a real connection with the saved details. On success it is activated right away; on failure nothing changes.",
       activate: "Check connection and activate",
       connection: "Connection details",
       kind: "Type",
@@ -122,10 +130,12 @@ export const gitProviders = defineMessages(
       disableFirst: "Deactivate it first to delete it.",
       delete: "Delete",
       disableConfirmTitle: "Disconnect {name}?",
-      disableConfirmDescription: "Remote Git work in projects using this provider may stop. The connection details are kept, and you can reactivate it.",
+      disableConfirmDescription:
+        "Remote Git work in projects using this provider may stop. The connection details are kept, and you can reactivate it.",
       disabling: "Deactivating…",
       deleteConfirmTitle: "Delete {name}?",
-      deleteConfirmDescription: "The connection details and registered private certificates are deleted permanently. To use it again, register it from scratch.",
+      deleteConfirmDescription:
+        "The connection details and registered private certificates are deleted permanently. To use it again, register it from scratch.",
       deleting: "Deleting…",
       name: "Name",
       nameDescription: "Shown when connecting Git in a project.",
@@ -133,7 +143,8 @@ export const gitProviders = defineMessages(
       allowReadDescription: "Fetches repository contents and branches.",
       allowWrite: "Allow write",
       allowWriteDescription: "Pushes commits and branches to the remote repository. Read must be allowed too.",
-      officialClientIdDescription: "Issued when you register an OAuth app with {service}. The server address is set to {host} automatically.",
+      officialClientIdDescription:
+        "Issued when you register an OAuth app with {service}. The server address is set to {host} automatically.",
       hostDescription: "Enter it without https://.",
       port: "Port",
       apiUrlDescription: "Connection checks send requests to this address.",

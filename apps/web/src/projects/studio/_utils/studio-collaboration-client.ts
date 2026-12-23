@@ -124,7 +124,9 @@ export class StudioCollaboration {
 
   subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);
-    return () => { this.#listeners.delete(listener); };
+    return () => {
+      this.#listeners.delete(listener);
+    };
   };
 
   getSnapshot = (): CollaborationSnapshot => this.#snapshot;
@@ -212,7 +214,11 @@ export class StudioCollaboration {
       this.#socket = undefined;
       for (const file of this.#files.values()) {
         file.phase = "opening";
-        awarenessProtocol.removeAwarenessStates(file.awareness, [...file.awareness.getStates().keys()].filter((id) => id !== file.doc.clientID), REMOTE);
+        awarenessProtocol.removeAwarenessStates(
+          file.awareness,
+          [...file.awareness.getStates().keys()].filter((id) => id !== file.doc.clientID),
+          REMOTE
+        );
       }
       if (FINAL_CLOSE_CODES.has(event.code)) {
         // Editing continues locally; nothing is shared any more.
@@ -245,7 +251,13 @@ export class StudioCollaboration {
       case "welcome":
         this.#attempt = 0;
         this.#maxDocs = message.limits.maxDocs;
-        this.#update({ canEdit: message.canEdit, connectionId: message.connectionId, endedReason: undefined, self: message.self, status: "live" });
+        this.#update({
+          canEdit: message.canEdit,
+          connectionId: message.connectionId,
+          endedReason: undefined,
+          self: message.self,
+          status: "live"
+        });
         for (const path of this.#files.keys()) this.#send({ type: "open", path });
         if (this.#focus !== null) this.#send({ type: "focus", path: this.#focus });
         this.#reconcileFiles();
@@ -315,7 +327,8 @@ export class StudioCollaboration {
       if (syncType === syncProtocol.messageYjsSyncStep1 && this.#snapshot.canEdit === true) {
         this.#sendFrame(frame.path, encoding.toUint8Array(encoder));
       }
-      if (syncType === syncProtocol.messageYjsSyncStep2 && file.phase === "awaiting-state") this.#becomeReady(frame.path, file);
+      if (syncType === syncProtocol.messageYjsSyncStep2 && file.phase === "awaiting-state")
+        this.#becomeReady(frame.path, file);
     } else if (messageType === MESSAGE_AWARENESS) {
       awarenessProtocol.applyAwarenessUpdate(file.awareness, decoding.readVarUint8Array(decoder), REMOTE);
     }
@@ -395,7 +408,10 @@ export class StudioCollaboration {
       if (transaction.origin !== REMOTE || this.#files.get(path)?.phase !== "ready") return;
       this.#host.applyRemoteText(path, text.toString());
     };
-    const onAwareness = ({ added, removed, updated }: { added: number[]; removed: number[]; updated: number[] }, origin: unknown) => {
+    const onAwareness = (
+      { added, removed, updated }: { added: number[]; removed: number[]; updated: number[] },
+      origin: unknown
+    ) => {
       if (origin === REMOTE) return;
       const changed = [...added, ...updated, ...removed];
       const current = this.#files.get(path);
@@ -435,11 +451,13 @@ export class StudioCollaboration {
   }
 
   #send(message: ClientMessage): void {
-    if (this.#socket?.readyState === WebSocket.OPEN && this.#snapshot.status === "live") this.#socket.send(JSON.stringify(message));
+    if (this.#socket?.readyState === WebSocket.OPEN && this.#snapshot.status === "live")
+      this.#socket.send(JSON.stringify(message));
   }
 
   #sendFrame(path: string, message: Uint8Array): void {
-    if (this.#socket?.readyState === WebSocket.OPEN && this.#snapshot.status === "live") this.#socket.send(encodeDocFrame(path, message));
+    if (this.#socket?.readyState === WebSocket.OPEN && this.#snapshot.status === "live")
+      this.#socket.send(encodeDocFrame(path, message));
   }
 
   #update(patch: Partial<CollaborationSnapshot>): void {

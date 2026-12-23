@@ -41,19 +41,65 @@ type DigestExports = {
 
 /** The values node_crypto.cc defines on the binding, as host Node v26.15.1 reports them. */
 export const CRYPTO_BINDING_CONSTANTS: Readonly<Record<string, number>> = {
-  kKeyVariantAES_CTR_128: 0, kKeyVariantAES_CTR_192: 1, kKeyVariantAES_CTR_256: 2, kKeyVariantAES_CBC_128: 3, kKeyVariantAES_CBC_192: 4,
-  kKeyVariantAES_CBC_256: 5, kKeyVariantAES_GCM_128: 6, kKeyVariantAES_GCM_192: 7, kKeyVariantAES_GCM_256: 8, kKeyVariantAES_KW_128: 9,
-  kKeyVariantAES_KW_192: 10, kKeyVariantAES_KW_256: 11, kKeyVariantAES_OCB_128: 12, kKeyVariantAES_OCB_192: 13, kKeyVariantAES_OCB_256: 14,
-  kWebCryptoCipherEncrypt: 0, kWebCryptoCipherDecrypt: 1, OPENSSL_EC_NAMED_CURVE: 1, OPENSSL_EC_EXPLICIT_CURVE: 0,
-  kWebCryptoKeyFormatRaw: 0, kWebCryptoKeyFormatPKCS8: 1, kWebCryptoKeyFormatSPKI: 2, kWebCryptoKeyFormatJWK: 3,
-  kKeyEncodingPKCS1: 0, kKeyEncodingPKCS8: 1, kKeyEncodingSPKI: 2, kKeyEncodingSEC1: 3,
-  kKeyFormatDER: 0, kKeyFormatPEM: 1, kKeyFormatJWK: 2, kKeyFormatRawPublic: 3, kKeyFormatRawPrivate: 4, kKeyFormatRawSeed: 5, kKeyFormatStore: 6,
-  kKeyTypeSecret: 0, kKeyTypePublic: 1, kKeyTypePrivate: 2, kSigEncDER: 0, kSigEncP1363: 1,
-  kKeyVariantRSA_SSA_PKCS1_v1_5: 0, kKeyVariantRSA_PSS: 1, kKeyVariantRSA_OAEP: 2, kSignJobModeSign: 0, kSignJobModeVerify: 1,
-  RSA_PKCS1_PSS_PADDING: 6, kCryptoJobAsync: 0, kCryptoJobSync: 1, kCryptoJobWebCrypto: 2,
-  X509_CHECK_FLAG_ALWAYS_CHECK_SUBJECT: 1, X509_CHECK_FLAG_NEVER_CHECK_SUBJECT: 32, X509_CHECK_FLAG_NO_WILDCARDS: 2,
-  X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS: 4, X509_CHECK_FLAG_MULTI_LABEL_WILDCARDS: 8, X509_CHECK_FLAG_SINGLE_LABEL_SUBDOMAINS: 16,
-  kTypeArgon2d: 0, kTypeArgon2i: 1, kTypeArgon2id: 2, kKEMEncapsulate: 0, kKEMDecapsulate: 1
+  kKeyVariantAES_CTR_128: 0,
+  kKeyVariantAES_CTR_192: 1,
+  kKeyVariantAES_CTR_256: 2,
+  kKeyVariantAES_CBC_128: 3,
+  kKeyVariantAES_CBC_192: 4,
+  kKeyVariantAES_CBC_256: 5,
+  kKeyVariantAES_GCM_128: 6,
+  kKeyVariantAES_GCM_192: 7,
+  kKeyVariantAES_GCM_256: 8,
+  kKeyVariantAES_KW_128: 9,
+  kKeyVariantAES_KW_192: 10,
+  kKeyVariantAES_KW_256: 11,
+  kKeyVariantAES_OCB_128: 12,
+  kKeyVariantAES_OCB_192: 13,
+  kKeyVariantAES_OCB_256: 14,
+  kWebCryptoCipherEncrypt: 0,
+  kWebCryptoCipherDecrypt: 1,
+  OPENSSL_EC_NAMED_CURVE: 1,
+  OPENSSL_EC_EXPLICIT_CURVE: 0,
+  kWebCryptoKeyFormatRaw: 0,
+  kWebCryptoKeyFormatPKCS8: 1,
+  kWebCryptoKeyFormatSPKI: 2,
+  kWebCryptoKeyFormatJWK: 3,
+  kKeyEncodingPKCS1: 0,
+  kKeyEncodingPKCS8: 1,
+  kKeyEncodingSPKI: 2,
+  kKeyEncodingSEC1: 3,
+  kKeyFormatDER: 0,
+  kKeyFormatPEM: 1,
+  kKeyFormatJWK: 2,
+  kKeyFormatRawPublic: 3,
+  kKeyFormatRawPrivate: 4,
+  kKeyFormatRawSeed: 5,
+  kKeyFormatStore: 6,
+  kKeyTypeSecret: 0,
+  kKeyTypePublic: 1,
+  kKeyTypePrivate: 2,
+  kSigEncDER: 0,
+  kSigEncP1363: 1,
+  kKeyVariantRSA_SSA_PKCS1_v1_5: 0,
+  kKeyVariantRSA_PSS: 1,
+  kKeyVariantRSA_OAEP: 2,
+  kSignJobModeSign: 0,
+  kSignJobModeVerify: 1,
+  RSA_PKCS1_PSS_PADDING: 6,
+  kCryptoJobAsync: 0,
+  kCryptoJobSync: 1,
+  kCryptoJobWebCrypto: 2,
+  X509_CHECK_FLAG_ALWAYS_CHECK_SUBJECT: 1,
+  X509_CHECK_FLAG_NEVER_CHECK_SUBJECT: 32,
+  X509_CHECK_FLAG_NO_WILDCARDS: 2,
+  X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS: 4,
+  X509_CHECK_FLAG_MULTI_LABEL_WILDCARDS: 8,
+  X509_CHECK_FLAG_SINGLE_LABEL_SUBDOMAINS: 16,
+  kTypeArgon2d: 0,
+  kTypeArgon2i: 1,
+  kTypeArgon2id: 2,
+  kKEMEncapsulate: 0,
+  kKEMDecapsulate: 1
 };
 
 /** Bytes per trip through wasm memory or the kernel's getrandom. */
@@ -62,7 +108,11 @@ const CHUNK = 1 << 20;
 /** node::ParseEncoding: a case-insensitive name, or `fallback` for anything else. */
 const ENCODING_NAMES: ReadonlyMap<string, Encoding> = new Map([
   ...ENCODINGS.map((name) => [name, name] as const),
-  ["utf-8", "utf8"], ["ucs2", "utf16le"], ["ucs-2", "utf16le"], ["utf-16le", "utf16le"], ["binary", "latin1"]
+  ["utf-8", "utf8"],
+  ["ucs2", "utf16le"],
+  ["ucs-2", "utf16le"],
+  ["utf-16le", "utf16le"],
+  ["binary", "latin1"]
 ]);
 function parseEncoding(value: unknown, fallback: Encoding): Encoding {
   if (typeof value !== "string") return fallback;
@@ -78,9 +128,13 @@ function opensslError(packed: string, library: string, reason: string, code: str
 
 const isView = (value: unknown): value is ArrayBufferView => ArrayBuffer.isView(value);
 const isBufferSource = (value: unknown): value is ArrayBufferView | ArrayBufferLike =>
-  isView(value) || value instanceof ArrayBuffer || (typeof SharedArrayBuffer === "function" && value instanceof SharedArrayBuffer);
-const sourceBytes = (value: ArrayBufferView | ArrayBufferLike): Uint8Array => (isView(value) ? bytesOf(value) : new Uint8Array(value));
-const isUint32 = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+  isView(value) ||
+  value instanceof ArrayBuffer ||
+  (typeof SharedArrayBuffer === "function" && value instanceof SharedArrayBuffer);
+const sourceBytes = (value: ArrayBufferView | ArrayBufferLike): Uint8Array =>
+  isView(value) ? bytesOf(value) : new Uint8Array(value);
+const isUint32 = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
 
 function check(condition: boolean, what: string): asserts condition {
   if (!condition) throw new Error(`crypto binding: ${what}`);
@@ -90,7 +144,13 @@ function check(condition: boolean, what: string): asserts condition {
  * An EVP_MD: EVP_MD_size, the output length HashInit and OneShotDigest default to, its XOF flag,
  * and the native/crypto.zig algorithm that runs it, if any.
  */
-type Digest = { readonly md: number; readonly size: number; readonly length: number; readonly xof: boolean; readonly zig: number | undefined };
+type Digest = {
+  readonly md: number;
+  readonly size: number;
+  readonly length: number;
+  readonly xof: boolean;
+  readonly zig: number | undefined;
+};
 /** A running digest: native/crypto.zig's state or an EVP_MD_CTX. */
 type DigestState = { readonly zig: boolean; readonly handle: number };
 
@@ -106,11 +166,16 @@ function initCryptoOnce(rt: Runtime): void {
     process?.stderr?.write?.(text);
   };
   if (Number(option("--secure-heap") ?? 0) !== 0) stderr("Unable to initialize openssl secure heap.\n");
-  const explicit = typeof option("--openssl-config") === "string" && option("--openssl-config") !== "" ? String(option("--openssl-config")) : rt.config.env["OPENSSL_CONF"];
+  const explicit =
+    typeof option("--openssl-config") === "string" && option("--openssl-config") !== ""
+      ? String(option("--openssl-config"))
+      : rt.config.env["OPENSSL_CONF"];
   const file = explicit !== undefined && explicit !== "" ? explicit : "/etc/ssl/openssl.cnf";
   let text: string;
   try {
-    text = new TextDecoder().decode((requireBuiltin(rt, "fs") as { readFileSync: (path: string) => Uint8Array }).readFileSync(file));
+    text = new TextDecoder().decode(
+      (requireBuiltin(rt, "fs") as { readFileSync: (path: string) => Uint8Array }).readFileSync(file)
+    );
   } catch {
     // CONF_MFLAGS_IGNORE_MISSING_FILE: a missing file is no error.
     return;
@@ -120,7 +185,11 @@ function initCryptoOnce(rt: Runtime): void {
   if (explicit === undefined || explicit === "") {
     if (!new RegExp(`^\\s*${section}\\s*=`, "m").test(text)) return;
   }
-  throw codedError(Error, "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED", `the OpenSSL configuration file ${file} is not loaded by the node layer`);
+  throw codedError(
+    Error,
+    "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED",
+    `the OpenSSL configuration file ${file} is not loaded by the node layer`
+  );
 }
 
 export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
@@ -128,10 +197,17 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
   const { exports: wasm } = native;
   const io = new NativeBuffer(native);
   const dg = native.exports as unknown as DigestExports;
-  const stateFinalizer = new FinalizationRegistry<DigestState>((state) => (state.zig ? wasm.hash_free(state.handle) : dg.oc_dg_ctx_free(state.handle)));
+  const stateFinalizer = new FinalizationRegistry<DigestState>((state) =>
+    state.zig ? wasm.hash_free(state.handle) : dg.oc_dg_ctx_free(state.handle)
+  );
   const hmacFinalizer = new FinalizationRegistry<number>((ctx) => dg.oc_dg_hmac_free(ctx));
 
-  const zigIds = new Map(String.fromCharCode(...native.view(wasm.hash_names(), wasm.hash_names_len())).split("\0").filter(Boolean).map((name, id) => [name, id] as const));
+  const zigIds = new Map(
+    String.fromCharCode(...native.view(wasm.hash_names(), wasm.hash_names_len()))
+      .split("\0")
+      .filter(Boolean)
+      .map((name, id) => [name, id] as const)
+  );
   const digests = new Map<number, Digest>();
   const scratchInts = native.alloc(12);
   /** The binding's view of an EVP_MD, read once. */
@@ -139,7 +215,13 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     let digest = digests.get(md);
     if (digest === undefined) {
       const name = native.cString(dg.oc_dg_info(md, scratchInts));
-      digest = { md, size: native.i32(scratchInts), length: native.i32(scratchInts + 4), xof: native.i32(scratchInts + 8) !== 0, zig: zigIds.get(name) };
+      digest = {
+        md,
+        size: native.i32(scratchInts),
+        length: native.i32(scratchInts + 4),
+        xof: native.i32(scratchInts + 8) !== 0,
+        zig: zigIds.get(name)
+      };
       digests.set(md, digest);
     }
     return digest;
@@ -165,7 +247,12 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     check(isBufferSource(value), "expected an ArrayBuffer or ArrayBufferView");
     return sourceBytes(value);
   };
-  const keys = keyMembers(rt, openssl, { bufferBytes, isBufferSource, toBuffer: (bytes) => toBuffer(bytes), fillRandom: (into) => fillRandom(into) });
+  const keys = keyMembers(rt, openssl, {
+    bufferBytes,
+    isBufferSource,
+    toBuffer: (bytes) => toBuffer(bytes),
+    fillRandom: (into) => fillRandom(into)
+  });
   /** A secret KeyObjectHandle's or KeyObject's bytes. */
   const secretOfKey = (value: unknown): Uint8Array => {
     const handle = keys.handleOf(value);
@@ -173,7 +260,8 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     return handle.secret;
   };
   /** StringBytes::Encode: a new Buffer for BUFFER, else a string. */
-  const encodeOutput = (bytes: Uint8Array, encoding: Encoding): Uint8Array | string => (encoding === "buffer" ? toBuffer(bytes.slice()) : decodeBytes(bytes, encoding));
+  const encodeOutput = (bytes: Uint8Array, encoding: Encoding): Uint8Array | string =>
+    encoding === "buffer" ? toBuffer(bytes.slice()) : decodeBytes(bytes, encoding);
 
   /** The bytes Decode<T> hands a hash or HMAC update: a string in its encoding, else the view's bytes. */
   const inputBytes = (data: unknown, encoding: unknown): Uint8Array => {
@@ -203,7 +291,8 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
       if (value === undefined) continue;
       const bytes = bufferBytes(value);
       if (bytes.byteLength > 0x7fffffff) throw codedError(RangeError, "ERR_OUT_OF_RANGE", "digest option is too big");
-      if (bytes.includes(0)) throw codedError(TypeError, "ERR_INVALID_ARG_VALUE", "Digest options must not contain null bytes");
+      if (bytes.includes(0))
+        throw codedError(TypeError, "ERR_INVALID_ARG_VALUE", "Digest options must not contain null bytes");
       given = true;
     }
     return given;
@@ -227,7 +316,8 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     }
     return { zig: state.zig, handle };
   };
-  const freeState = (state: DigestState): void => (state.zig ? wasm.hash_free(state.handle) : dg.oc_dg_ctx_free(state.handle));
+  const freeState = (state: DigestState): void =>
+    state.zig ? wasm.hash_free(state.handle) : dg.oc_dg_ctx_free(state.handle);
   const update = (state: DigestState, bytes: Uint8Array): boolean => {
     for (let at = 0; at < bytes.byteLength; at += CHUNK) {
       const part = bytes.subarray(at, Math.min(at + CHUNK, bytes.byteLength));
@@ -275,7 +365,13 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
       // Hash::HashInit: a length other than the digest's is an XOF's alone.
       let length = xofLen === undefined ? digest.length : digest.size;
       if (xofLen !== undefined && xofLen !== length) {
-        if (!digest.xof) throw opensslError("030000B2", "digital envelope routines", "not XOF or invalid length", "ERR_OSSL_EVP_NOT_XOF_OR_INVALID_LENGTH");
+        if (!digest.xof)
+          throw opensslError(
+            "030000B2",
+            "digital envelope routines",
+            "not XOF or invalid length",
+            "ERR_OSSL_EVP_NOT_XOF_OR_INVALID_LENGTH"
+          );
         length = xofLen;
       }
       const from = original === undefined ? undefined : original.#state;
@@ -349,7 +445,7 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
 
   /** ncrypto::CSPRNG: the kernel's getrandom, a frame at a time. */
   const fillRandom = (into: Uint8Array): void => {
-    for (let at = 0; at < into.byteLength; ) {
+    for (let at = 0; at < into.byteLength;) {
       const bytes = rt.kernel.sys.getrandom(Math.min(into.byteLength - at, CHUNK), 0);
       into.set(bytes, at);
       at += bytes.byteLength;
@@ -365,7 +461,12 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
   const fillTarget = (buffer: unknown, offset: unknown, size: unknown): Uint8Array => {
     check(isBufferSource(buffer), "buffer must be an ArrayBuffer or ArrayBufferView");
     check(isUint32(offset) && isUint32(size), "offset and size must be uint32");
-    if (isImmutable(buffer)) throw codedError(TypeError, "ERR_INVALID_ARG_VALUE", "The 'buf' argument must not be backed by an immutable ArrayBuffer");
+    if (isImmutable(buffer))
+      throw codedError(
+        TypeError,
+        "ERR_INVALID_ARG_VALUE",
+        "The 'buf' argument must not be backed by an immutable ArrayBuffer"
+      );
     const bytes = sourceBytes(buffer);
     check(offset + size <= bytes.byteLength, "range out of bounds");
     return bytes.subarray(offset, offset + size);
@@ -398,17 +499,20 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     // HashTraits::AdditionalConfig, then DeriveBits.
     digestJob: (algorithm, lengthBits) => {
       const digest = digestByName(algorithm);
-      if (digest === undefined) throw codedError(TypeError, "ERR_CRYPTO_INVALID_DIGEST", `Invalid digest: ${algorithm}`);
+      if (digest === undefined)
+        throw codedError(TypeError, "ERR_CRYPTO_INVALID_DIGEST", `Invalid digest: ${algorithm}`);
       let length = digest.size;
       if (isUint32(lengthBits)) {
         length = Math.floor(lengthBits / 8);
-        if (length !== digest.size && !digest.xof) throw codedError(TypeError, "ERR_CRYPTO_INVALID_DIGEST", "Digest method not supported");
+        if (length !== digest.size && !digest.xof)
+          throw codedError(TypeError, "ERR_CRYPTO_INVALID_DIGEST", "Digest method not supported");
       }
       return (data) => (length > 0 ? digestOf(digest, data, length) : new Uint8Array(0));
     },
     // HmacTraits::AdditionalConfig, then DeriveBits.
     hmacJob: (algorithm) => {
-      if (digestByName(algorithm) === undefined) throw codedError(TypeError, "ERR_CRYPTO_INVALID_DIGEST", `Invalid digest: ${algorithm}`);
+      if (digestByName(algorithm) === undefined)
+        throw codedError(TypeError, "ERR_CRYPTO_INVALID_DIGEST", `Invalid digest: ${algorithm}`);
       return (key, data) => {
         const mac = new Hmac();
         mac.init(algorithm, key);
@@ -428,7 +532,9 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
     inputBytes,
     toBuffer,
     deprecate: (message, code) => {
-      const process = Reflect.get(globalThis, "process") as { emitWarning?: (message: string, type: string, code: string) => void } | undefined;
+      const process = Reflect.get(globalThis, "process") as
+        | { emitWarning?: (message: string, type: string, code: string) => void }
+        | undefined;
       process?.emitWarning?.(message, "DeprecationWarning", code);
     }
   });
@@ -507,17 +613,23 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
       let size = digest.xof ? digest.length : digest.size;
       if (length !== undefined) {
         check(isUint32(length), "outputLength must be a uint32");
-        if (!digest.xof && length !== digest.size) throw new Error(`Output length ${length} is invalid for ${String(algorithm)}, which does not support XOF`);
+        if (!digest.xof && length !== digest.size)
+          throw new Error(`Output length ${length} is invalid for ${String(algorithm)}, which does not support XOF`);
         size = length;
       }
       if (size === 0 && !options) return encodeOutput(new Uint8Array(0), encoding);
       // CShakeOptions::Initialize: no cSHAKE below OpenSSL 4.0.
       if (options) throw new Error("Digest options are not supported");
-      return encodeOutput(digestOf(digest, typeof input === "string" ? encodeString(input, "utf8") : inputBytes(input, undefined), size), encoding);
+      return encodeOutput(
+        digestOf(digest, typeof input === "string" ? encodeString(input, "utf8") : inputBytes(input, undefined), size),
+        encoding
+      );
     },
     getHashes: (): string[] => {
       openssl.call("oc_dg_hashes");
-      return String.fromCharCode(...openssl.takeOut()).split("\0").slice(0, -1);
+      return String.fromCharCode(...openssl.takeOut())
+        .split("\0")
+        .slice(0, -1);
     },
     getCachedAliases: (): Record<string, number> => {
       openssl.call("oc_dg_cached_aliases");
@@ -527,11 +639,26 @@ export function cryptoBinding(rt: Runtime, native: Native): BindingObject {
       return aliases;
     },
     timingSafeEqual(buf1: unknown, buf2: unknown): boolean {
-      if (!isBufferSource(buf1)) throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", 'The "buf1" argument must be an instance of ArrayBuffer, Buffer, TypedArray, or DataView.');
-      if (!isBufferSource(buf2)) throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", 'The "buf2" argument must be an instance of ArrayBuffer, Buffer, TypedArray, or DataView.');
+      if (!isBufferSource(buf1))
+        throw codedError(
+          TypeError,
+          "ERR_INVALID_ARG_TYPE",
+          'The "buf1" argument must be an instance of ArrayBuffer, Buffer, TypedArray, or DataView.'
+        );
+      if (!isBufferSource(buf2))
+        throw codedError(
+          TypeError,
+          "ERR_INVALID_ARG_TYPE",
+          'The "buf2" argument must be an instance of ArrayBuffer, Buffer, TypedArray, or DataView.'
+        );
       const a = sourceBytes(buf1);
       const b = sourceBytes(buf2);
-      if (a.byteLength !== b.byteLength) throw codedError(RangeError, "ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH", "Input buffers must have the same byte length");
+      if (a.byteLength !== b.byteLength)
+        throw codedError(
+          RangeError,
+          "ERR_CRYPTO_TIMING_SAFE_EQUAL_LENGTH",
+          "Input buffers must have the same byte length"
+        );
       let difference = 0;
       for (let i = 0; i < a.byteLength; i += 1) difference |= (a[i] ?? 0) ^ (b[i] ?? 0);
       return difference === 0;

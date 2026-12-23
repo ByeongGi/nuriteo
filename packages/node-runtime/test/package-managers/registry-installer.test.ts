@@ -4,10 +4,12 @@ import { integritySha512 } from "../../src/network/crypto.ts";
 import { createRegistryPackageInstaller, parsePackageRequest } from "../../src/package-managers/registry-installer.ts";
 import { MemoryPackageManagerWorkspace } from "../../src/package-managers/workspace.ts";
 
-const workspace = new MemoryPackageManagerWorkspace([{
-  path: "/workspace/package.json",
-  data: JSON.stringify({ name: "registry-test", dependencies: { "fixture-tool": "^2.0.0" } })
-}]);
+const workspace = new MemoryPackageManagerWorkspace([
+  {
+    path: "/workspace/package.json",
+    data: JSON.stringify({ name: "registry-test", dependencies: { "fixture-tool": "^2.0.0" } })
+  }
+]);
 
 const depArchive = tar({
   "package/package.json": JSON.stringify({ name: "fixture-dep", version: "1.2.0", main: "index.js" }),
@@ -28,8 +30,10 @@ const calls: string[] = [];
 const fetchMock: typeof fetch = async (input) => {
   const url = String(input);
   calls.push(url);
-  if (url.endsWith("/fixture-tool")) return Response.json(metadata("fixture-tool", "2.1.0", "https://tar.test/fixture-tool.tgz", toolArchive));
-  if (url.endsWith("/fixture-dep")) return Response.json(metadata("fixture-dep", "1.2.0", "https://tar.test/fixture-dep.tgz", depArchive));
+  if (url.endsWith("/fixture-tool"))
+    return Response.json(metadata("fixture-tool", "2.1.0", "https://tar.test/fixture-tool.tgz", toolArchive));
+  if (url.endsWith("/fixture-dep"))
+    return Response.json(metadata("fixture-dep", "1.2.0", "https://tar.test/fixture-dep.tgz", depArchive));
   if (url === "https://tar.test/fixture-tool.tgz") return new Response(toolArchive);
   if (url === "https://tar.test/fixture-dep.tgz") return new Response(depArchive);
   return new Response("not found", { status: 404 });
@@ -37,16 +41,28 @@ const fetchMock: typeof fetch = async (input) => {
 
 const installer = createRegistryPackageInstaller({ fetch: fetchMock, workspace });
 const first = await installer.install({ cwd: "/workspace" });
-assert.deepEqual(first.installed.map(({ name, version }) => ({ name, version })), [
-  { name: "fixture-tool", version: "2.1.0" },
-  { name: "fixture-dep", version: "1.2.0" }
-]);
-assert.equal(workspace.readText("/workspace/node_modules/fixture-tool/index.js"), "module.exports = require('fixture-dep');\n");
-assert.equal(workspace.readlink("/workspace/node_modules/.bin/fixture-cli"), "/workspace/node_modules/fixture-tool/cli.js");
+assert.deepEqual(
+  first.installed.map(({ name, version }) => ({ name, version })),
+  [
+    { name: "fixture-tool", version: "2.1.0" },
+    { name: "fixture-dep", version: "1.2.0" }
+  ]
+);
+assert.equal(
+  workspace.readText("/workspace/node_modules/fixture-tool/index.js"),
+  "module.exports = require('fixture-dep');\n"
+);
+assert.equal(
+  workspace.readlink("/workspace/node_modules/.bin/fixture-cli"),
+  "/workspace/node_modules/fixture-tool/cli.js"
+);
 
 const second = await installer.install({ cwd: "/workspace" });
 assert.deepEqual(second.installed, []);
-assert.deepEqual(second.reused.map(({ name, version }) => ({ name, version })), [{ name: "fixture-tool", version: "2.1.0" }]);
+assert.deepEqual(
+  second.reused.map(({ name, version }) => ({ name, version })),
+  [{ name: "fixture-tool", version: "2.1.0" }]
+);
 assert.equal(calls.filter((url) => url.includes("tar.test")).length, 2);
 
 await installer.install({ cwd: "/workspace", packages: ["fixture-dep@~1.2.0"], save: "devDependencies" });
@@ -54,10 +70,12 @@ const manifest = JSON.parse(workspace.readText("/workspace/package.json"));
 assert.equal(manifest.devDependencies["fixture-dep"], "~1.2.0");
 assert.deepEqual(parsePackageRequest("@scope/tool@3.2.1"), { name: "@scope/tool", range: "3.2.1" });
 
-const conflictWorkspace = new MemoryPackageManagerWorkspace([{
-  path: "/conflict/package.json",
-  data: JSON.stringify({ dependencies: { "uses-shared-one": "1.0.0", "uses-shared-two": "1.0.0" } })
-}]);
+const conflictWorkspace = new MemoryPackageManagerWorkspace([
+  {
+    path: "/conflict/package.json",
+    data: JSON.stringify({ dependencies: { "uses-shared-one": "1.0.0", "uses-shared-two": "1.0.0" } })
+  }
+]);
 const conflictArchives = new Map<string, Uint8Array>([
   ["uses-shared-one", packageTar("uses-shared-one", "1.0.0", { shared: "^1.0.0" })],
   ["uses-shared-two", packageTar("uses-shared-two", "1.0.0", { shared: "^2.0.0" })],
@@ -72,18 +90,33 @@ const conflictFetch: typeof fetch = async (input) => {
   if (name === "shared") {
     return Response.json({
       "dist-tags": { latest: "2.0.0" },
-      versions: Object.fromEntries(["1.0.0", "2.0.0"].map((version) => {
-        const body = conflictArchives.get(`shared-${version}`)!;
-        return [version, { name, version, dist: { integrity: integritySha512(body), tarball: `https://tar.test/shared-${version}.tgz` } }];
-      }))
+      versions: Object.fromEntries(
+        ["1.0.0", "2.0.0"].map((version) => {
+          const body = conflictArchives.get(`shared-${version}`)!;
+          return [
+            version,
+            {
+              name,
+              version,
+              dist: { integrity: integritySha512(body), tarball: `https://tar.test/shared-${version}.tgz` }
+            }
+          ];
+        })
+      )
     });
   }
   const body = conflictArchives.get(name)!;
   return Response.json(metadata(name, "1.0.0", `https://tar.test/${name}.tgz`, body));
 };
-await createRegistryPackageInstaller({ fetch: conflictFetch, workspace: conflictWorkspace }).install({ cwd: "/conflict" });
+await createRegistryPackageInstaller({ fetch: conflictFetch, workspace: conflictWorkspace }).install({
+  cwd: "/conflict"
+});
 assert.equal(JSON.parse(conflictWorkspace.readText("/conflict/node_modules/shared/package.json")).version, "1.0.0");
-assert.equal(JSON.parse(conflictWorkspace.readText("/conflict/node_modules/uses-shared-two/node_modules/shared/package.json")).version, "2.0.0");
+assert.equal(
+  JSON.parse(conflictWorkspace.readText("/conflict/node_modules/uses-shared-two/node_modules/shared/package.json"))
+    .version,
+  "2.0.0"
+);
 
 console.log("node registry package installer test ok");
 

@@ -20,12 +20,7 @@ export class BrowserRuntimeResourceError extends Error {
   readonly limitBytes: number;
   readonly observedBytes: number;
 
-  constructor(
-    message: string,
-    code: BrowserRuntimeResourceError["code"],
-    observedBytes: number,
-    limitBytes: number
-  ) {
+  constructor(message: string, code: BrowserRuntimeResourceError["code"], observedBytes: number, limitBytes: number) {
     super(message);
     this.name = "BrowserRuntimeResourceError";
     this.code = code;
@@ -106,7 +101,10 @@ export function createBoundedWebAssemblyMemoryConstructor(
         descriptor.initial = descriptor.minimum;
         delete descriptor.minimum;
       }
-      if (descriptor.maximum !== undefined && (!Number.isSafeInteger(descriptor.maximum) || descriptor.maximum < 0 || descriptor.maximum > maximumPages)) {
+      if (
+        descriptor.maximum !== undefined &&
+        (!Number.isSafeInteger(descriptor.maximum) || descriptor.maximum < 0 || descriptor.maximum > maximumPages)
+      ) {
         throw new BrowserRuntimeResourceError(
           `WebAssembly maximum memory ${String(descriptor.maximum)} pages exceeds the ${maximumPages}-page product limit.`,
           "ERUNTIME_WASM_MEMORY",
@@ -120,9 +118,10 @@ export function createBoundedWebAssemblyMemoryConstructor(
   });
 }
 
-export function installWebAssemblyMemoryLimit(
-  limitBytes = DEFAULT_BROWSER_WASM_MEMORY_LIMIT_BYTES
-): { limitBytes: number; maximumPages: number } {
+export function installWebAssemblyMemoryLimit(limitBytes = DEFAULT_BROWSER_WASM_MEMORY_LIMIT_BYTES): {
+  limitBytes: number;
+  maximumPages: number;
+} {
   const current = WebAssembly.Memory as typeof WebAssembly.Memory & { __nuriteoLimitBytes?: number };
   if (current.__nuriteoLimitBytes !== undefined) {
     if (current.__nuriteoLimitBytes !== limitBytes) {

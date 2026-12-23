@@ -20,8 +20,15 @@ function loaded(candidates: readonly unknown[], member: string): Record<string, 
 function loadAcorn(): Acorn {
   const global = Reflect.get(globalThis, "acorn") as unknown;
   const acorn = loaded([vendored, Reflect.get(Object(vendored), "default"), global], "parse");
-  const walk = loaded([vendoredWalk, Reflect.get(Object(vendoredWalk), "default"), Reflect.get(Object(global), "walk")], "fullAncestor");
-  return { parse: acorn["parse"] as Acorn["parse"], version: String(acorn["version"]), fullAncestor: walk["fullAncestor"] as Acorn["fullAncestor"] };
+  const walk = loaded(
+    [vendoredWalk, Reflect.get(Object(vendoredWalk), "default"), Reflect.get(Object(global), "walk")],
+    "fullAncestor"
+  );
+  return {
+    parse: acorn["parse"] as Acorn["parse"],
+    version: String(acorn["version"]),
+    fullAncestor: walk["fullAncestor"] as Acorn["fullAncestor"]
+  };
 }
 
 /**

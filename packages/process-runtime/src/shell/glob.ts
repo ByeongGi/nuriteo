@@ -18,7 +18,8 @@ function entries(sys: Sys, dir: string): string[] {
   }
   const names: string[] = [];
   try {
-    for (let batch = sys.getdents64(fd, 65_536); batch.length > 0; batch = sys.getdents64(fd, 65_536)) for (const entry of batch) names.push(entry.d_name);
+    for (let batch = sys.getdents64(fd, 65_536); batch.length > 0; batch = sys.getdents64(fd, 65_536))
+      for (const entry of batch) names.push(entry.d_name);
   } finally {
     sys.close(fd);
   }
@@ -46,7 +47,8 @@ export function glob(sys: Sys, pattern: string, bangOnly = false): string[] {
   let checked = true;
   for (const [index, component] of components.entries()) {
     const last = index === components.length - 1;
-    const join = (base: string, name: string): string => (base === "" ? name : base.endsWith("/") ? `${base}${name}` : `${base}/${name}`);
+    const join = (base: string, name: string): string =>
+      base === "" ? name : base.endsWith("/") ? `${base}${name}` : `${base}/${name}`;
     if (!hasMagic(component)) {
       const name = globUnescape(component);
       paths = paths.map((base) => join(base, name));

@@ -54,22 +54,21 @@ export default async function SetupPage() {
   }
 
   return (
-    <ProductEntryShell
-      description={m.description}
-      footer={m.footer}
-      title={m.title}
-      titleId="setup-title"
-    >
+    <ProductEntryShell description={m.description} footer={m.footer} title={m.title} titleId="setup-title">
       <ol className={styles.steps()}>
         <li className={styles.step()}>
-          <span aria-hidden="true" className={styles.number()}>1</span>
+          <span aria-hidden="true" className={styles.number()}>
+            1
+          </span>
           <div className={styles.copy()}>
             <h2 className={styles.title()}>{m.prepareTitle}</h2>
             <p className={styles.description()}>{m.prepareDescription}</p>
           </div>
         </li>
         <li className={styles.step()}>
-          <span aria-hidden="true" className={styles.number()}>2</span>
+          <span aria-hidden="true" className={styles.number()}>
+            2
+          </span>
           <div className={styles.copy()}>
             <h2 className={styles.title()}>{m.runTitle}</h2>
             <p className={styles.description()}>{m.runDescription}</p>
@@ -77,14 +76,18 @@ export default async function SetupPage() {
           </div>
         </li>
         <li className={styles.step()}>
-          <span aria-hidden="true" className={styles.number()}>3</span>
+          <span aria-hidden="true" className={styles.number()}>
+            3
+          </span>
           <div className={styles.copy()}>
             <h2 className={styles.title()}>{m.signInTitle}</h2>
             <p className={styles.description()}>{m.signInDescription}</p>
           </div>
         </li>
       </ol>
-      <a className={buttonVariants({ className: "no-underline", size: "lg", variant: "primary" })} href="/">{m.checkDone}</a>
+      <a className={buttonVariants({ className: "no-underline", size: "lg", variant: "primary" })} href="/">
+        {m.checkDone}
+      </a>
     </ProductEntryShell>
   );
 }

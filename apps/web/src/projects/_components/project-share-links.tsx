@@ -32,7 +32,11 @@ const DATE_LOCALES: Readonly<Record<Locale, string>> = { en: "en-US", ko: "ko-KR
 
 const STATE_TONES = { active: "success", expired: "neutral", revoked: "neutral" } as const;
 
-export function ProjectShareLinks({ initialLinks, owner, projectId }: Readonly<{
+export function ProjectShareLinks({
+  initialLinks,
+  owner,
+  projectId
+}: Readonly<{
   initialLinks: readonly ProjectShareLink[];
   owner: ProjectOwner;
   projectId: string;
@@ -67,7 +71,10 @@ export function ProjectShareLinks({ initialLinks, owner, projectId }: Readonly<{
         <form
           aria-busy={pending}
           className="grid gap-4"
-          onSubmit={(event) => { event.preventDefault(); void create(); }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            void create();
+          }}
         >
           <RadioCardGroup<ProjectShareScope>
             disabled={pending}
@@ -84,7 +91,9 @@ export function ProjectShareLinks({ initialLinks, owner, projectId }: Readonly<{
             options={shareExpiryOptions(t)}
             value={expiry}
           />
-          <Button className="justify-self-start" disabled={pending} type="submit" variant="primary">{pending ? s.working : s.createTitle}</Button>
+          <Button className="justify-self-start" disabled={pending} type="submit" variant="primary">
+            {pending ? s.working : s.createTitle}
+          </Button>
         </form>
       </Panel>
       {createdUrl === undefined ? null : <CreatedShareLink key={createdUrl} url={createdUrl} />}
@@ -115,7 +124,11 @@ export function ProjectShareLinks({ initialLinks, owner, projectId }: Readonly<{
 
 function shareLinkMeta(link: ProjectShareLink, t: Messages, locale: Locale): string {
   const s = t.projectPanels.shareLinks;
-  const dateFormatter = new Intl.DateTimeFormat(DATE_LOCALES[locale], { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" });
+  const dateFormatter = new Intl.DateTimeFormat(DATE_LOCALES[locale], {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Asia/Seoul"
+  });
   const at = (value: string) => dateFormatter.format(new Date(value));
   const parts = [formatMessage(s.metaCreated, { time: at(link.createdAt) })];
   if (link.createdByDisplayName !== null) parts.push(link.createdByDisplayName);
@@ -151,8 +164,17 @@ function CreatedShareLink({ url }: Readonly<{ url: string }>) {
         <output className="select-all break-all rounded-md bg-subtle p-3 font-mono text-sm">{url}</output>
         <div className="flex flex-wrap items-center gap-3">
           <Button onClick={() => void copy()}>{s.copy}</Button>
-          {token === undefined ? null : <EmbedCodeDialog audience="share" source={{ share: token }} title={s.embedTitle} triggerLabel={s.embedCode} />}
-          <span className="text-sm text-muted-foreground" role="status">{copyResult === "idle" ? "" : s[COPY_MESSAGE_KEYS[copyResult]]}</span>
+          {token === undefined ? null : (
+            <EmbedCodeDialog
+              audience="share"
+              source={{ share: token }}
+              title={s.embedTitle}
+              triggerLabel={s.embedCode}
+            />
+          )}
+          <span className="text-sm text-muted-foreground" role="status">
+            {copyResult === "idle" ? "" : s[COPY_MESSAGE_KEYS[copyResult]]}
+          </span>
         </div>
       </Panel>
     </div>
@@ -173,19 +195,30 @@ function ShareFeedback({ error, text }: Readonly<{ error: boolean; text: string 
   return <Feedback tone={error ? "error" : "success"}>{text}</Feedback>;
 }
 
-function ShareLinkRow({ link, onRevoke, pending }: Readonly<{
+function ShareLinkRow({
+  link,
+  onRevoke,
+  pending
+}: Readonly<{
   link: ProjectShareLink;
   onRevoke: (link: ProjectShareLink) => void;
   pending: boolean;
 }>) {
   const t = useMessages();
   const locale = useLocale();
-  const revoke = link.state === "active"
-    ? <Button disabled={pending} onClick={() => onRevoke(link)} variant="ghost">{t.projectPanels.shareLinks.revoke}</Button>
-    : undefined;
+  const revoke =
+    link.state === "active" ? (
+      <Button disabled={pending} onClick={() => onRevoke(link)} variant="ghost">
+        {t.projectPanels.shareLinks.revoke}
+      </Button>
+    ) : undefined;
   return (
     <Row
-      badges={<Badge size="sm" tone={STATE_TONES[link.state]}>{shareStateLabel(link.state, t)}</Badge>}
+      badges={
+        <Badge size="sm" tone={STATE_TONES[link.state]}>
+          {shareStateLabel(link.state, t)}
+        </Badge>
+      }
       end={revoke}
       meta={shareLinkMeta(link, t, locale)}
       name={shareScopeLabel(link.scope, t)}

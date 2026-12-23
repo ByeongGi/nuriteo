@@ -47,14 +47,18 @@ export function createBuiltinLoader(bindings: BuiltinBindings): (specifier: stri
       return createFsPromisesBuiltin(bindings.fs);
     }
     if (specifier === "buffer" || specifier === "node:buffer") return bindings.buffer || bufferBuiltin;
-    if (specifier === "child_process" || specifier === "node:child_process") return bindings.childProcess || childProcessBuiltin;
+    if (specifier === "child_process" || specifier === "node:child_process")
+      return bindings.childProcess || childProcessBuiltin;
     if (specifier === "events" || specifier === "node:events") return bindings.events || eventsBuiltin;
     if (specifier === "dns" || specifier === "node:dns") return dnsBuiltin;
     if (specifier === "dns/promises" || specifier === "node:dns/promises") return dnsPromisesBuiltin;
-    if (specifier === "diagnostics_channel" || specifier === "node:diagnostics_channel") return diagnosticsChannelBuiltin;
-    if (specifier === "http" || specifier === "node:http") return createHttpBuiltin(bindings.httpClient, "http:", bindings.httpServerNetwork);
+    if (specifier === "diagnostics_channel" || specifier === "node:diagnostics_channel")
+      return diagnosticsChannelBuiltin;
+    if (specifier === "http" || specifier === "node:http")
+      return createHttpBuiltin(bindings.httpClient, "http:", bindings.httpServerNetwork);
     if (specifier === "http2" || specifier === "node:http2") return http2Builtin;
-    if (specifier === "https" || specifier === "node:https") return createHttpsBuiltin(bindings.httpsClient || bindings.httpClient);
+    if (specifier === "https" || specifier === "node:https")
+      return createHttpsBuiltin(bindings.httpsClient || bindings.httpClient);
     if (specifier === "module" || specifier === "node:module") return bindings.module || moduleBuiltin;
     if (specifier === "net" || specifier === "node:net") return netBuiltin;
     if (specifier === "async_hooks" || specifier === "node:async_hooks") return asyncHooksBuiltin;
@@ -78,7 +82,8 @@ export function createBuiltinLoader(bindings: BuiltinBindings): (specifier: stri
     if (specifier === "stream/web" || specifier === "node:stream/web") return streamWebBuiltin;
     if (specifier === "string_decoder" || specifier === "node:string_decoder") return stringDecoderBuiltin;
     if (specifier === "timers" || specifier === "node:timers") return bindings.timers || timersBuiltin;
-    if (specifier === "timers/promises" || specifier === "node:timers/promises") return bindings.timersPromises || timersPromisesBuiltin;
+    if (specifier === "timers/promises" || specifier === "node:timers/promises")
+      return bindings.timersPromises || timersPromisesBuiltin;
     if (specifier === "tls" || specifier === "node:tls") return tlsBuiltin;
     if (specifier === "tty" || specifier === "node:tty") return ttyBuiltin;
     if (specifier === "url" || specifier === "node:url") return urlBuiltin;
@@ -87,7 +92,8 @@ export function createBuiltinLoader(bindings: BuiltinBindings): (specifier: stri
     if (specifier === "v8" || specifier === "node:v8") return v8Builtin;
     if (specifier === "vm" || specifier === "node:vm") return vmBuiltin;
     if (specifier === "wasi" || specifier === "node:wasi") return wasiBuiltin;
-    if (specifier === "worker_threads" || specifier === "node:worker_threads") return bindings.workerThreads || workerThreadsBuiltin;
+    if (specifier === "worker_threads" || specifier === "node:worker_threads")
+      return bindings.workerThreads || workerThreadsBuiltin;
     if (specifier === "zlib" || specifier === "node:zlib") return zlibBuiltin;
     throw new Error(`Unsupported builtin module: ${specifier}`);
   };

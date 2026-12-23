@@ -4,7 +4,12 @@ import { randomUUID } from "node:crypto";
 
 import { isCanonicalCsrfCredential } from "#src/lib/api/csrf-credential.ts";
 import { selectForwardedHeaders, validateInternalApiUrl } from "#src/lib/api/server-policy.ts";
-import { forwardProjectRequest, hasNoProjectQuery, invalidProjectRoute, projectSaveSessionPath } from "#src/lib/api/project-bff.ts";
+import {
+  forwardProjectRequest,
+  hasNoProjectQuery,
+  invalidProjectRoute,
+  projectSaveSessionPath
+} from "#src/lib/api/project-bff.ts";
 
 const BUNDLE_CONTENT_TYPE = "application/vnd.nuriteo.project-bundle";
 const MAX_RELAY_BODY_BYTES = 64 * 1024 * 1024;
@@ -31,25 +36,22 @@ export function forwardSaveSessionRequest(
   context: SaveRouteContext,
   action: "create" | "parts" | "receipts" | "complete" | "reconcile" | "abort"
 ): Promise<Response> | Response {
-  const session = projectSaveSessionPath(
-    context.ownerType,
-    context.ownerId,
-    context.projectId,
-    context.sessionId
-  );
+  const session = projectSaveSessionPath(context.ownerType, context.ownerId, context.projectId, context.sessionId);
   if (session === undefined || !hasNoProjectQuery(request)) return invalidProjectRoute(request);
-  const suffix = action === "parts" ? "/parts"
-    : (function () {
-    if (action === "receipts") {
-        return ("/parts/receipts");
-    }
-    return ((function () {
-    if (action === "complete" || action === "reconcile") {
-        return (`/${action}`);
-    }
-    return ("");
-})());
-})();
+  const suffix =
+    action === "parts"
+      ? "/parts"
+      : (function () {
+          if (action === "receipts") {
+            return "/parts/receipts";
+          }
+          return (function () {
+            if (action === "complete" || action === "reconcile") {
+              return `/${action}`;
+            }
+            return "";
+          })();
+        })();
   const method = action === "abort" ? "DELETE" : "POST";
   if (request.method !== method) return invalidProjectRoute(request);
   return forwardProjectRequest(request, {
@@ -61,7 +63,6 @@ export function forwardSaveSessionRequest(
     withIdempotencyKey: action === "create"
   });
 }
-
 
 /**
  * Streams a same-origin Browser relay upload to Core exactly once. This path
@@ -145,7 +146,7 @@ export async function forwardSaveUploadRequest(
 
   if (upstream.status === 204) {
     cancel(upstream.body);
-    if (!await uploadBody.drained) {
+    if (!(await uploadBody.drained)) {
       dispatchController.abort(new DOMException("Relay upload body was not fully consumed.", "AbortError"));
       await uploadBody.stop(dispatchController.signal.reason);
       if (request.signal.aborted || timeoutSignal.aborted) {
@@ -198,7 +199,9 @@ function streamRelayBody(
   let receivedBytes = 0;
   let settled = false;
   let settleDrained!: (value: boolean) => void;
-  const drained = new Promise<boolean>((resolve) => { settleDrained = resolve; });
+  const drained = new Promise<boolean>((resolve) => {
+    settleDrained = resolve;
+  });
   const settle = (value: boolean) => {
     if (settled) return;
     settled = true;
@@ -258,12 +261,7 @@ function streamRelayBody(
 }
 
 function saveUploadPath(context: SaveUploadRouteContext): `/api/v1/workspaces/${string}` | undefined {
-  const session = projectSaveSessionPath(
-    context.ownerType,
-    context.ownerId,
-    context.projectId,
-    context.sessionId
-  );
+  const session = projectSaveSessionPath(context.ownerType, context.ownerId, context.projectId, context.sessionId);
   if (session === undefined || context.sessionId === undefined) return undefined;
   if (context.partNumber === undefined) return `${session}/upload`;
   if (!CANONICAL_PART.test(context.partNumber)) return undefined;
@@ -277,15 +275,20 @@ function relayMetadata(headers: Headers): { checksum: string; csrf: string; leng
     headers.get("content-type") !== BUNDLE_CONTENT_TYPE ||
     headers.has("content-encoding") ||
     headers.has("transfer-encoding")
-  ) return undefined;
+  )
+    return undefined;
   const length = headers.get("content-length");
   const checksum = headers.get("x-nuriteo-content-sha256");
   const csrf = headers.get("x-csrf-token");
   if (
-    length === null || !CANONICAL_LENGTH.test(length) || Number(length) > MAX_RELAY_BODY_BYTES ||
-    checksum === null || !isCanonicalSha256(checksum) ||
+    length === null ||
+    !CANONICAL_LENGTH.test(length) ||
+    Number(length) > MAX_RELAY_BODY_BYTES ||
+    checksum === null ||
+    !isCanonicalSha256(checksum) ||
     !isCanonicalCsrfCredential(csrf)
-  ) return undefined;
+  )
+    return undefined;
   return { checksum, csrf, length };
 }
 
@@ -303,10 +306,15 @@ function sameOrigin(request: Request): string | undefined {
   const supplied = request.headers.get("origin");
   const protocol = request.headers.get("x-forwarded-proto") ?? new URL(request.url).protocol.slice(0, -1);
   if (
-    host === null || host.length > 255 || host.includes(",") ||
-    supplied === null || supplied.length > 512 || supplied.includes(",") ||
+    host === null ||
+    host.length > 255 ||
+    host.includes(",") ||
+    supplied === null ||
+    supplied.length > 512 ||
+    supplied.includes(",") ||
     !/^(?:http|https)$/u.test(protocol)
-  ) return undefined;
+  )
+    return undefined;
   const expected = `${protocol}://${host}`;
   try {
     return new URL(supplied).origin === supplied && supplied === expected ? supplied : undefined;
@@ -323,7 +331,9 @@ async function readBoundedResponse(
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
-  const abort = () => { void reader.cancel(signal.reason).catch(() => undefined); };
+  const abort = () => {
+    void reader.cancel(signal.reason).catch(() => undefined);
+  };
   signal.addEventListener("abort", abort, { once: true });
   try {
     while (!signal.aborted) {
@@ -383,21 +393,24 @@ function copyBuffer(bytes: Uint8Array): ArrayBuffer {
 }
 
 function problem(status: number, code: string, requestId: string, instance: string): Response {
-  return Response.json({
-    type: "about:blank",
-    title: "Request could not be completed",
-    status,
-    detail: "The request could not be completed safely.",
-    instance,
-    code,
-    request_id: requestId,
-    errors: []
-  }, {
-    headers: {
-      "cache-control": "no-store",
-      "content-type": "application/problem+json",
-      "x-request-id": requestId
+  return Response.json(
+    {
+      type: "about:blank",
+      title: "Request could not be completed",
+      status,
+      detail: "The request could not be completed safely.",
+      instance,
+      code,
+      request_id: requestId,
+      errors: []
     },
-    status
-  });
+    {
+      headers: {
+        "cache-control": "no-store",
+        "content-type": "application/problem+json",
+        "x-request-id": requestId
+      },
+      status
+    }
+  );
 }

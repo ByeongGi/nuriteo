@@ -31,9 +31,7 @@ export function useIdentityConnections(initialIdentities: readonly OidcIdentity[
         setPendingIdentity(undefined);
         setMessage({
           error: true,
-          text: error instanceof ApiError && error.status === 409
-            ? m.lastMethod
-            : m.unlinkFailed
+          text: error instanceof ApiError && error.status === 409 ? m.lastMethod : m.unlinkFailed
         });
       }
     });

@@ -24,15 +24,30 @@ function sourceOptions(c: WorkspacePagesMessages["project"]["create"]) {
   ] as const satisfies readonly { description: string; label: string; value: ProjectSource }[];
 }
 
-export function ProjectCreateForm({ initialSource = "template", virtualKernel, workspace }: Readonly<{ initialSource?: ProjectSource; virtualKernel: boolean; workspace: Workspace }>) {
+export function ProjectCreateForm({
+  initialSource = "template",
+  virtualKernel,
+  workspace
+}: Readonly<{ initialSource?: ProjectSource; virtualKernel: boolean; workspace: Workspace }>) {
   const [source, setSource] = useState<ProjectSource>(initialSource);
   const { create, createdHref, error, isPending, needsReconciliation, phase } = useProjectCreateForm(workspace);
   const t = useMessages();
   const c = useMessages().workspacePages.project.create;
   const pendingLabels = { creating: t.workspacePages.common.creating, uploading: c.uploading } as const;
   const listHref = `/workspaces/${encodeURIComponent(workspace.storageScopeId)}`;
-  const reconcileAction = needsReconciliation ? <Link className={buttonVariants()} href={listHref}>{t.projectCreate.checkInList}</Link> : undefined;
-  const recoveryAction = createdHref === undefined ? reconcileAction : <Link className={buttonVariants()} href={createdHref}>{c.openCreated}</Link>;
+  const reconcileAction = needsReconciliation ? (
+    <Link className={buttonVariants()} href={listHref}>
+      {t.projectCreate.checkInList}
+    </Link>
+  ) : undefined;
+  const recoveryAction =
+    createdHref === undefined ? (
+      reconcileAction
+    ) : (
+      <Link className={buttonVariants()} href={createdHref}>
+        {c.openCreated}
+      </Link>
+    );
   return (
     <Panel>
       <form aria-busy={isPending} className="grid gap-5" onSubmit={(event) => void create(event, source)}>
@@ -44,12 +59,28 @@ export function ProjectCreateForm({ initialSource = "template", virtualKernel, w
           slugLabel={t.projectCreate.slugLabel}
           slugPlaceholder="customer-portal"
         />
-        <RadioCardGroup disabled={isPending} label={c.sourceLabel} layout="columns" name="source" options={sourceOptions(c)} value={source} onValueChange={setSource} />
-        {source === "zip" ? <ProjectZipImportField disabled={isPending} /> : <ProjectTemplatePicker disabled={isPending} virtualKernel={virtualKernel} />}
-        {error === undefined ? null : (
-          <Feedback action={recoveryAction} tone="error">{error}</Feedback>
+        <RadioCardGroup
+          disabled={isPending}
+          label={c.sourceLabel}
+          layout="columns"
+          name="source"
+          options={sourceOptions(c)}
+          value={source}
+          onValueChange={setSource}
+        />
+        {source === "zip" ? (
+          <ProjectZipImportField disabled={isPending} />
+        ) : (
+          <ProjectTemplatePicker disabled={isPending} virtualKernel={virtualKernel} />
         )}
-        <Button className="justify-self-start" disabled={isPending} type="submit" variant="primary">{isPending ? pendingLabels[phase] : t.projectCreate.submit}</Button>
+        {error === undefined ? null : (
+          <Feedback action={recoveryAction} tone="error">
+            {error}
+          </Feedback>
+        )}
+        <Button className="justify-self-start" disabled={isPending} type="submit" variant="primary">
+          {isPending ? pendingLabels[phase] : t.projectCreate.submit}
+        </Button>
       </form>
     </Panel>
   );

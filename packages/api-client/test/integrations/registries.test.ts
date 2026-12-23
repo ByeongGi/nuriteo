@@ -41,11 +41,15 @@ async function lifecycleContract() {
   });
 
   await listRegistries(client);
-  await createRegistry(client, {
-    displayName: "Company npm",
-    baseUrl: "https://registry.example.test/npm",
-    token: "create-secret"
-  }, { csrfToken: CSRF });
+  await createRegistry(
+    client,
+    {
+      displayName: "Company npm",
+      baseUrl: "https://registry.example.test/npm",
+      token: "create-secret"
+    },
+    { csrfToken: CSRF }
+  );
   await renameRegistry(client, REGISTRY_ID, 2, "Engineering npm", { csrfToken: CSRF });
   await rotateRegistryToken(client, REGISTRY_ID, 3, "replacement-secret", { csrfToken: CSRF });
   await activateRegistry(client, REGISTRY_ID, 4, { csrfToken: CSRF });
@@ -54,17 +58,20 @@ async function lifecycleContract() {
   await mapRegistryScope(client, "@company", REGISTRY_ID, { csrfToken: CSRF });
   await deleteRegistry(client, REGISTRY_ID, 7, { csrfToken: CSRF });
 
-  assert.deepEqual(calls.map(({ input, init }) => [init?.method, String(input)]), [
-    ["GET", "/api/v1/admin/registries"],
-    ["POST", "/api/v1/admin/registries"],
-    ["PATCH", `/api/v1/admin/registries/${REGISTRY_ID}`],
-    ["POST", `/api/v1/admin/registries/${REGISTRY_ID}/rotate-token`],
-    ["POST", `/api/v1/admin/registries/${REGISTRY_ID}/activate`],
-    ["POST", `/api/v1/admin/registries/${REGISTRY_ID}/default`],
-    ["POST", `/api/v1/admin/registries/${REGISTRY_ID}/disable`],
-    ["POST", "/api/v1/admin/registry-scopes"],
-    ["DELETE", `/api/v1/admin/registries/${REGISTRY_ID}`]
-  ]);
+  assert.deepEqual(
+    calls.map(({ input, init }) => [init?.method, String(input)]),
+    [
+      ["GET", "/api/v1/admin/registries"],
+      ["POST", "/api/v1/admin/registries"],
+      ["PATCH", `/api/v1/admin/registries/${REGISTRY_ID}`],
+      ["POST", `/api/v1/admin/registries/${REGISTRY_ID}/rotate-token`],
+      ["POST", `/api/v1/admin/registries/${REGISTRY_ID}/activate`],
+      ["POST", `/api/v1/admin/registries/${REGISTRY_ID}/default`],
+      ["POST", `/api/v1/admin/registries/${REGISTRY_ID}/disable`],
+      ["POST", "/api/v1/admin/registry-scopes"],
+      ["DELETE", `/api/v1/admin/registries/${REGISTRY_ID}`]
+    ]
+  );
   assert.equal(new Headers(calls[2]?.init?.headers).get("if-match"), '"registry-v2"');
   assert.equal(new Headers(calls[2]?.init?.headers).get("x-csrf-token"), CSRF);
 }
@@ -75,7 +82,10 @@ async function malformedResponsesFailClosed() {
     ApiInvalidResponseError
   );
   await assert.rejects(
-    () => listRegistries(single({ items: [registry()], scopes: [{ scope: "@company", connectionId: REGISTRY_ID, fallback: true }] })),
+    () =>
+      listRegistries(
+        single({ items: [registry()], scopes: [{ scope: "@company", connectionId: REGISTRY_ID, fallback: true }] })
+      ),
     ApiInvalidResponseError
   );
 }

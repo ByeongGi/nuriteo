@@ -47,20 +47,28 @@ assert.throws(() => python.assertNetworkDenied("fetch"), { code: "EWASINETWORK" 
 await assert.rejects(python.runScript("../secret.py"), { code: "EPYTHONPROJECTPATH" });
 await assert.rejects(python.runScript("main.py", { env: { NPM_TOKEN: "secret" } }), { code: "EWASIENV" });
 await assert.rejects(python.runScript("main.py", { stdin: "x".repeat(1025) }), { code: "EPYTHONSTDIOLIMIT" });
-assert.throws(() => createPythonWasiProjectAdapter({
-  projectRoot: "/workspace/project",
-  stdlibRoot: "/workspace/project/stdlib",
-  async loadRuntime() {
-    throw new Error("must not load");
-  }
-}), { code: "EPYTHONSTDLIBPATH" });
-assert.throws(() => createPythonWasiProjectAdapter({
-  projectRoot: "/",
-  stdlibRoot: "/runtime/python/stdlib",
-  async loadRuntime() {
-    throw new Error("must not load");
-  }
-}), { code: "EPYTHONPROJECTPATH" });
+assert.throws(
+  () =>
+    createPythonWasiProjectAdapter({
+      projectRoot: "/workspace/project",
+      stdlibRoot: "/workspace/project/stdlib",
+      async loadRuntime() {
+        throw new Error("must not load");
+      }
+    }),
+  { code: "EPYTHONSTDLIBPATH" }
+);
+assert.throws(
+  () =>
+    createPythonWasiProjectAdapter({
+      projectRoot: "/",
+      stdlibRoot: "/runtime/python/stdlib",
+      async loadRuntime() {
+        throw new Error("must not load");
+      }
+    }),
+  { code: "EPYTHONPROJECTPATH" }
+);
 
 const cancelled = new AbortController();
 cancelled.abort();
@@ -115,16 +123,19 @@ const memoryLimitedPython = createPythonWasiProjectAdapter({
   }
 });
 await assert.rejects(memoryLimitedPython.runScript("main.py"), { code: "EPYTHONMEMORYLIMIT" });
-await assert.rejects(createIntegrityPinnedWasmerPythonRuntime({
-  expectedPackageSha256: "0".repeat(64),
-  expectedSdkWasmSha256: "0".repeat(64),
-  loadPackage: () => new Uint8Array([1]),
-  loadSdkWasm: () => new Uint8Array([2]),
-  snapshot: { read: () => new Map(), replace() {} },
-  createClient() {
-    throw new Error("must not initialize an unverified runtime");
-  }
-}), { code: "EPYTHONINTEGRITY" });
+await assert.rejects(
+  createIntegrityPinnedWasmerPythonRuntime({
+    expectedPackageSha256: "0".repeat(64),
+    expectedSdkWasmSha256: "0".repeat(64),
+    loadPackage: () => new Uint8Array([1]),
+    loadSdkWasm: () => new Uint8Array([2]),
+    snapshot: { read: () => new Map(), replace() {} },
+    createClient() {
+      throw new Error("must not initialize an unverified runtime");
+    }
+  }),
+  { code: "EPYTHONINTEGRITY" }
+);
 
 const gitRequests: GitWasmRuntimeRequest[] = [];
 const git = createGitWasmProjectAdapter({
@@ -147,7 +158,10 @@ await git.status();
 await git.add(["src/index.ts", "."]);
 await git.commit({ message: "candidate adapter", author: { name: "Fixture", email: "fixture@example.test" } });
 await git.log(5);
-assert.deepEqual(gitRequests.map((request) => request.operation.command), ["init", "status", "add", "commit", "log"]);
+assert.deepEqual(
+  gitRequests.map((request) => request.operation.command),
+  ["init", "status", "add", "commit", "log"]
+);
 assert.deepEqual(gitRequests[2]?.operation, { command: "add", paths: ["src/index.ts", "."] });
 assert.deepEqual(gitRequests[0]?.capabilities, { directTcp: false, fetch: false, credentials: false });
 assert.equal(gitRequests[0]?.limits.packfileBytes, 4 * 1024 * 1024);
@@ -160,7 +174,8 @@ for (const method of ["fetch", "clone"] as const) {
   const secretRemote = "https://token:super-secret@example.test/repository.git";
   assert.throws(
     () => git[method](secretRemote),
-    (error: Error & { code?: string }) => error.code === "EGITNETWORK" && !error.message.includes("super-secret") && !error.message.includes(secretRemote)
+    (error: Error & { code?: string }) =>
+      error.code === "EGITNETWORK" && !error.message.includes("super-secret") && !error.message.includes(secretRemote)
   );
 }
 
@@ -168,7 +183,11 @@ const outputLimitedGit = createGitWasmProjectAdapter({
   projectRoot: "/workspace/project",
   outputBytes: 4,
   async loadRuntime() {
-    return { async execute() { return { exitCode: 0, stdout: "12345", stderr: "" }; } };
+    return {
+      async execute() {
+        return { exitCode: 0, stdout: "12345", stderr: "" };
+      }
+    };
   }
 });
 await assert.rejects(outputLimitedGit.status(), { code: "EGITOUTPUTLIMIT" });
@@ -177,7 +196,11 @@ const memoryLimitedGit = createGitWasmProjectAdapter({
   projectRoot: "/workspace/project",
   memoryBytes: 1024,
   async loadRuntime() {
-    return { async execute() { return { exitCode: 0, stdout: "", stderr: "", peakMemoryBytes: 2048 }; } };
+    return {
+      async execute() {
+        return { exitCode: 0, stdout: "", stderr: "", peakMemoryBytes: 2048 };
+      }
+    };
   }
 });
 await assert.rejects(memoryLimitedGit.status(), { code: "EGITMEMORYLIMIT" });

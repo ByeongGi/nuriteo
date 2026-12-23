@@ -49,7 +49,10 @@ export function moduleUrl(target: ModuleUrl): string {
   switch (target.kind) {
     case "module": {
       const conditions = target.conditions ?? [];
-      const tagged = conditions.length === 0 ? "" : `${target.search === "" ? "?" : "&"}${CONDITIONS_PARAM}=${encodeURIComponent(conditions.join(","))}`;
+      const tagged =
+        conditions.length === 0
+          ? ""
+          : `${target.search === "" ? "?" : "&"}${CONDITIONS_PARAM}=${encodeURIComponent(conditions.join(","))}`;
       return `${VFS_PREFIX.slice(0, -1)}${encodePath(target.path)}${target.search}${tagged}`;
     }
     case "raw":
@@ -78,7 +81,8 @@ function parseFailure(text: string | null): ResolutionFailure | null {
   const code: unknown = Reflect.get(value, "code");
   const message: unknown = Reflect.get(value, "message");
   const errorClass: unknown = Reflect.get(value, "errorClass");
-  if (!isResolutionCode(code) || typeof message !== "string" || (errorClass !== "Error" && errorClass !== "TypeError")) return null;
+  if (!isResolutionCode(code) || typeof message !== "string" || (errorClass !== "Error" && errorClass !== "TypeError"))
+    return null;
   return { code, message, errorClass };
 }
 
@@ -90,7 +94,9 @@ function parseUrlList(text: string | null): readonly string[] | null {
   } catch {
     return null;
   }
-  return Array.isArray(value) && value.every((url) => typeof url === "string" && url.startsWith(VFS_PREFIX)) ? value : null;
+  return Array.isArray(value) && value.every((url) => typeof url === "string" && url.startsWith(VFS_PREFIX))
+    ? value
+    : null;
 }
 
 /** Parses a request URL's pathname and search; null for anything outside the virtual space. */
@@ -100,11 +106,15 @@ export function parseModuleUrl(pathname: string, search: string): ModuleUrl | nu
     const at = search.search(new RegExp(`[?&]${CONDITIONS_PARAM}=`, "u"));
     if (at === -1) return { kind: "module", path, search };
     // moduleUrl puts the parameter last.
-    const conditions = decodeURIComponent(search.slice(at + CONDITIONS_PARAM.length + 2)).split(",").filter((name) => name !== "");
+    const conditions = decodeURIComponent(search.slice(at + CONDITIONS_PARAM.length + 2))
+      .split(",")
+      .filter((name) => name !== "");
     return { kind: "module", path, search: search.slice(0, at), conditions };
   }
-  if (pathname.startsWith(RAW_PREFIX)) return { kind: "raw", path: decodeURIComponent(pathname.slice(RAW_PREFIX.length - 1)) };
-  if (pathname.startsWith(NODE_PREFIX) && pathname.endsWith(".js")) return { kind: "builtin", name: decodeURIComponent(pathname.slice(NODE_PREFIX.length, -3)) };
+  if (pathname.startsWith(RAW_PREFIX))
+    return { kind: "raw", path: decodeURIComponent(pathname.slice(RAW_PREFIX.length - 1)) };
+  if (pathname.startsWith(NODE_PREFIX) && pathname.endsWith(".js"))
+    return { kind: "builtin", name: decodeURIComponent(pathname.slice(NODE_PREFIX.length, -3)) };
   if (pathname === LINKED_MARKER) return { kind: "linked" };
   if (pathname.startsWith(PRELINK_PREFIX)) {
     const urls = parseUrlList(new URLSearchParams(search).get("u"));
@@ -116,4 +126,3 @@ export function parseModuleUrl(pathname: string, search: string): ModuleUrl | nu
   }
   return null;
 }
-

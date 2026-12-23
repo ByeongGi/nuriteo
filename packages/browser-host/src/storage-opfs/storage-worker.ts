@@ -2,11 +2,27 @@ import { opfsSlotDirectory } from "./opfs-directory.ts";
 import { SPARE_SLOTS, SlotDevice } from "./slot-device.ts";
 import { StorageStore } from "./storage-module.ts";
 import { unpackTree } from "./storage-worker-protocol.ts";
-import type { OpenCommand, OpenResult, StorageCall, StorageReplies, StorageReply, StorageRequest } from "./storage-worker-protocol.ts";
+import type {
+  OpenCommand,
+  OpenResult,
+  StorageCall,
+  StorageReplies,
+  StorageReply,
+  StorageRequest
+} from "./storage-worker-protocol.ts";
 
-type Serving = { readonly store: StorageStore; readonly device: SlotDevice; readonly release: () => void; readonly packCap: number };
+type Serving = {
+  readonly store: StorageStore;
+  readonly device: SlotDevice;
+  readonly release: () => void;
+  readonly packCap: number;
+};
 
-let state: { readonly kind: "idle" } | { readonly kind: "opening" } | ({ readonly kind: "serving" } & Serving) | { readonly kind: "closed" } = { kind: "idle" };
+let state:
+  | { readonly kind: "idle" }
+  | { readonly kind: "opening" }
+  | ({ readonly kind: "serving" } & Serving)
+  | { readonly kind: "closed" } = { kind: "idle" };
 let queue = Promise.resolve();
 
 function describe(error: unknown): string {
@@ -45,7 +61,12 @@ async function open(command: OpenCommand): Promise<OpenResult> {
           state = { kind: "serving", store, device, release, packCap: command.packCap ?? 0 };
           resolve({
             kind: "opened",
-            timings: { lockMs: locked - started, deviceMs: opened - locked, instantiateMs: instantiated - opened, storeOpenMs: done - instantiated },
+            timings: {
+              lockMs: locked - started,
+              deviceMs: opened - locked,
+              instantiateMs: instantiated - opened,
+              storeOpenMs: done - instantiated
+            },
             memoryBeforeOpen,
             memoryAfterOpen: store.memoryBytes,
             heapBeforeOpen,

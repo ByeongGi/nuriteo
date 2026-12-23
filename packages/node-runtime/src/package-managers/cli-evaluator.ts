@@ -5,19 +5,62 @@ import { BrowserProcess } from "../builtins/process.ts";
 import { createWorkspaceModuleRuntime, type WorkspaceModuleReader } from "../modules/index.ts";
 import type { ModuleRuntime } from "../modules/runtime.ts";
 import type { StaticCjsFactoryRegistry } from "../modules/static-cjs-factory.ts";
-import { createLoopbackNetwork, type LoopbackNetwork, type RuntimeHttpRequest, type RuntimeHttpResponse, type RuntimeWebSocket } from "../net/index.ts";
-import type { CjsContext, CliEntry, CliRunResult, EsmContext, RuntimeEnv, RuntimeFsBinding, RuntimeValue } from "../types.ts";
+import {
+  createLoopbackNetwork,
+  type LoopbackNetwork,
+  type RuntimeHttpRequest,
+  type RuntimeHttpResponse,
+  type RuntimeWebSocket
+} from "../net/index.ts";
+import type {
+  CjsContext,
+  CliEntry,
+  CliRunResult,
+  EsmContext,
+  RuntimeEnv,
+  RuntimeFsBinding,
+  RuntimeValue
+} from "../types.ts";
 import { inspectCliEntryReadiness } from "./cli-entry-readiness.ts";
 import { createWorkspaceFsFacade, getCliFsWatchSummary } from "./cli-fs.ts";
-import { MemoryPackageManagerWorkspace, toBase64WorkspaceSnapshot, workspaceSnapshotTransferList, type AnyPackageManagerWorkspaceSnapshot, type PackageManagerWorkspaceSnapshot, type PackageManagerWorkspaceWriter } from "./workspace.ts";
-import { appendCliOutput, captureHostAsyncErrors, createCliConsole, createCliDynamicImport, createCliTimerScope, createCliWorkerThreadsBuiltin, errorMessage, parseProcessExit, settleCliEvaluation, waitForCliEvaluationExit, waitForCliEvaluationReady } from "./cli-evaluator-process.ts";
-import { createCliChildProcessBuiltin, createCliModuleBuiltin, createCliPathBuiltin, createCliWorkspaceFetch, createGeneratedCjsModuleBridge, parseWebpackMagicComment } from "./cli-evaluator-run.ts";
+import {
+  MemoryPackageManagerWorkspace,
+  toBase64WorkspaceSnapshot,
+  workspaceSnapshotTransferList,
+  type AnyPackageManagerWorkspaceSnapshot,
+  type PackageManagerWorkspaceSnapshot,
+  type PackageManagerWorkspaceWriter
+} from "./workspace.ts";
+import {
+  appendCliOutput,
+  captureHostAsyncErrors,
+  createCliConsole,
+  createCliDynamicImport,
+  createCliTimerScope,
+  createCliWorkerThreadsBuiltin,
+  errorMessage,
+  parseProcessExit,
+  settleCliEvaluation,
+  waitForCliEvaluationExit,
+  waitForCliEvaluationReady
+} from "./cli-evaluator-process.ts";
+import {
+  createCliChildProcessBuiltin,
+  createCliModuleBuiltin,
+  createCliPathBuiltin,
+  createCliWorkspaceFetch,
+  createGeneratedCjsModuleBridge,
+  parseWebpackMagicComment
+} from "./cli-evaluator-run.ts";
 export { createCliNestedWorkerRuntime } from "./cli-evaluator-process.ts";
 
 export interface CliModuleEvaluatorOptions {
   precompiledCjsFactories?: Record<string, (context: CjsContext, globals: Record<string, RuntimeValue>) => void>;
   precompiledCjsFactoryRegistry?: StaticCjsFactoryRegistry;
-  precompiledEsmFactories?: Record<string, (context: EsmContext, globals: Record<string, RuntimeValue>) => void | Promise<void>>;
+  precompiledEsmFactories?: Record<
+    string,
+    (context: EsmContext, globals: Record<string, RuntimeValue>) => void | Promise<void>
+  >;
   fsTrace?: CliEvaluationFsTraceEntry[];
   loopbackNetwork?: LoopbackNetwork;
   onOutputSnapshot?: (snapshot: () => CliEvaluationOutputSnapshot) => void;
@@ -29,7 +72,6 @@ export interface CliModuleEvaluatorOptions {
   nestedWorkerFactory?: CliNestedWorkerFactory;
 }
 
-
 export interface CliNestedWorkerRequest {
   filename: string;
   workerData?: unknown;
@@ -39,7 +81,6 @@ export interface CliNestedWorkerRequest {
   workspaceSnapshot: AnyPackageManagerWorkspaceSnapshot;
 }
 
-
 export interface CliNestedWorkerPort {
   postMessage(value: unknown): void;
   terminate(): Promise<number> | void;
@@ -48,9 +89,7 @@ export interface CliNestedWorkerPort {
   onExit(listener: (code: number) => void): void;
 }
 
-
 export type CliNestedWorkerFactory = (request: CliNestedWorkerRequest) => CliNestedWorkerPort;
-
 
 export interface AsyncCliModuleEvaluatorOptions extends CliModuleEvaluatorOptions {
   exitTimeoutMs?: number;
@@ -60,11 +99,12 @@ export interface AsyncCliModuleEvaluatorOptions extends CliModuleEvaluatorOption
   waitForExit?: boolean;
 }
 
-
-export interface IsolatedAsyncCliModuleEvaluatorOptions extends Omit<AsyncCliModuleEvaluatorOptions, "reader" | "writer"> {
+export interface IsolatedAsyncCliModuleEvaluatorOptions extends Omit<
+  AsyncCliModuleEvaluatorOptions,
+  "reader" | "writer"
+> {
   workspace: MemoryPackageManagerWorkspace;
 }
-
 
 export interface IsolatedCliRunResult extends CliRunResult {
   bridgedServerPorts?: number[];
@@ -75,8 +115,10 @@ export interface IsolatedCliRunResult extends CliRunResult {
   workspaceSnapshot: PackageManagerWorkspaceSnapshot;
 }
 
-
-export interface WorkerBackedAsyncCliModuleEvaluatorOptions extends Omit<AsyncCliModuleEvaluatorOptions, "globals" | "reader" | "writer"> {
+export interface WorkerBackedAsyncCliModuleEvaluatorOptions extends Omit<
+  AsyncCliModuleEvaluatorOptions,
+  "globals" | "reader" | "writer"
+> {
   captureGlobalCalls?: readonly string[];
   traceFs?: boolean;
   workerFactory: CliEvaluationWorkerFactory;
@@ -84,12 +126,10 @@ export interface WorkerBackedAsyncCliModuleEvaluatorOptions extends Omit<AsyncCl
   workspace: MemoryPackageManagerWorkspace;
 }
 
-
 export interface CliEvaluationCapturedGlobalCall {
   args: unknown[];
   name: string;
 }
-
 
 export interface CliEvaluationFsTraceEntry {
   error?: string;
@@ -98,9 +138,7 @@ export interface CliEvaluationFsTraceEntry {
   result?: boolean | string;
 }
 
-
 export type CliEvaluationWorkerFactory = () => CliEvaluationWorkerPort;
-
 
 export interface CliEvaluationWorkerPort {
   addEventListener(type: "message" | "error", listener: (event: MessageEvent | ErrorEvent) => void): void;
@@ -111,7 +149,6 @@ export interface CliEvaluationWorkerPort {
   // the browser process worker hands the base64 form to pinned vendor code, so it stays the default.
   readonly workspaceSnapshotEncoding?: "base64" | "bytes";
 }
-
 
 export type CliEvaluationWorkerMessage =
   | CliEvaluationWorkerEvaluateMessage
@@ -124,7 +161,6 @@ export type CliEvaluationWorkerMessage =
   | CliEvaluationWorkerWebSocketErrorMessage
   | CliEvaluationWorkerWebSocketMessage
   | CliEvaluationWorkerResultMessage;
-
 
 export interface CliEvaluationWorkerEvaluateMessage {
   bridgeLoopbackServer?: boolean;
@@ -143,7 +179,6 @@ export interface CliEvaluationWorkerEvaluateMessage {
   workspaceSnapshot: AnyPackageManagerWorkspaceSnapshot;
 }
 
-
 export interface CliEvaluationWorkerResultMessage {
   error?: string;
   id: number;
@@ -151,11 +186,9 @@ export interface CliEvaluationWorkerResultMessage {
   type: "cli:result";
 }
 
-
 export type CliEvaluationWorkerResult = Omit<IsolatedCliRunResult, "workspaceSnapshot"> & {
   workspaceSnapshot: AnyPackageManagerWorkspaceSnapshot;
 };
-
 
 export interface CliEvaluationWorkerHttpRequestMessage {
   evaluationId: number;
@@ -165,7 +198,6 @@ export interface CliEvaluationWorkerHttpRequestMessage {
   type: "cli:http:request";
 }
 
-
 export interface CliEvaluationWorkerHttpResponseMessage {
   error?: string;
   evaluationId: number;
@@ -173,7 +205,6 @@ export interface CliEvaluationWorkerHttpResponseMessage {
   response?: RuntimeHttpResponse;
   type: "cli:http:response";
 }
-
 
 export interface CliEvaluationWorkerFsWriteMessage {
   data: string;
@@ -183,7 +214,6 @@ export interface CliEvaluationWorkerFsWriteMessage {
   type: "cli:fs:write";
 }
 
-
 export interface CliEvaluationWorkerFsWriteResultMessage {
   error?: string;
   evaluationId: number;
@@ -192,7 +222,6 @@ export interface CliEvaluationWorkerFsWriteResultMessage {
   type: "cli:fs:write:result";
 }
 
-
 export interface CliEvaluationFsWriteResult {
   output?: CliEvaluationOutputSnapshot;
   statWatcherCount: number;
@@ -200,12 +229,10 @@ export interface CliEvaluationFsWriteResult {
   watchedPaths: string[];
 }
 
-
 export interface CliEvaluationOutputSnapshot {
   stderr: string;
   stdout: string;
 }
-
 
 export interface CliEvaluationWorkerWebSocketConnectMessage {
   evaluationId: number;
@@ -217,7 +244,6 @@ export interface CliEvaluationWorkerWebSocketConnectMessage {
   type: "cli:ws:connect";
 }
 
-
 export interface CliEvaluationWorkerWebSocketMessage {
   data: string;
   evaluationId: number;
@@ -225,13 +251,11 @@ export interface CliEvaluationWorkerWebSocketMessage {
   type: "cli:ws:message";
 }
 
-
 export interface CliEvaluationWorkerWebSocketCloseMessage {
   evaluationId: number;
   id: number;
   type: "cli:ws:close";
 }
-
 
 export interface CliEvaluationWorkerWebSocketErrorMessage {
   error: string;
@@ -239,7 +263,6 @@ export interface CliEvaluationWorkerWebSocketErrorMessage {
   id: number;
   type: "cli:ws:error";
 }
-
 
 export interface CliEvaluationHttpBridge {
   getOutput?(): CliEvaluationOutputSnapshot;
@@ -249,7 +272,6 @@ export interface CliEvaluationHttpBridge {
   writeFile?(path: string, data: string): CliEvaluationFsWriteResult;
 }
 
-
 export interface CliModuleEvaluationRequest {
   entry: CliEntry;
   args: string[];
@@ -258,8 +280,9 @@ export interface CliModuleEvaluationRequest {
   stdin?: string;
 }
 
-
-export function createCliModuleEvaluator(options: CliModuleEvaluatorOptions): (request: CliModuleEvaluationRequest) => CliRunResult {
+export function createCliModuleEvaluator(
+  options: CliModuleEvaluatorOptions
+): (request: CliModuleEvaluationRequest) => CliRunResult {
   return function evaluateCliModule(request: CliModuleEvaluationRequest): CliRunResult {
     const evaluation = startCliModuleEvaluation(options, request, { supportedModes: ["cjs"] });
     evaluation.writeStdin();
@@ -267,8 +290,9 @@ export function createCliModuleEvaluator(options: CliModuleEvaluatorOptions): (r
   };
 }
 
-
-export function createAsyncCliModuleEvaluator(options: AsyncCliModuleEvaluatorOptions): (request: CliModuleEvaluationRequest) => Promise<CliRunResult> {
+export function createAsyncCliModuleEvaluator(
+  options: AsyncCliModuleEvaluatorOptions
+): (request: CliModuleEvaluationRequest) => Promise<CliRunResult> {
   return async function evaluateCliModuleAsync(request: CliModuleEvaluationRequest): Promise<CliRunResult> {
     const evaluation = startCliModuleEvaluation(options, request, { supportedModes: ["cjs", "esm"] });
     const readyTimeout = await waitForCliEvaluationReady(evaluation.ready, options);
@@ -297,11 +321,12 @@ export function createAsyncCliModuleEvaluator(options: AsyncCliModuleEvaluatorOp
   };
 }
 
-
 export function createIsolatedAsyncCliModuleEvaluator(
   options: IsolatedAsyncCliModuleEvaluatorOptions
 ): (request: CliModuleEvaluationRequest) => Promise<IsolatedCliRunResult> {
-  return async function evaluateCliModuleInSnapshot(request: CliModuleEvaluationRequest): Promise<IsolatedCliRunResult> {
+  return async function evaluateCliModuleInSnapshot(
+    request: CliModuleEvaluationRequest
+  ): Promise<IsolatedCliRunResult> {
     const workspace = MemoryPackageManagerWorkspace.fromSnapshot(options.workspace.snapshot());
     const result = await createAsyncCliModuleEvaluator({
       ...options,
@@ -315,7 +340,6 @@ export function createIsolatedAsyncCliModuleEvaluator(
   };
 }
 
-
 let nextCliEvaluationWorkerRequestId = 1;
 
 export function createWorkerBackedAsyncCliModuleEvaluator(
@@ -327,15 +351,21 @@ export function createWorkerBackedAsyncCliModuleEvaluator(
     return new Promise((resolve, reject) => {
       let timeout: ReturnType<typeof setTimeout> | undefined;
       const bridgedListeners: Array<{ close: () => void }> = [];
-      const pendingHttpRequests = new Map<number, {
-        reject: (error: Error) => void;
-        resolve: (response: RuntimeHttpResponse) => void;
-        timeout: ReturnType<typeof setTimeout>;
-      }>();
-      const pendingFsWrites = new Map<number, {
-        reject: (error: Error) => void;
-        resolve: (result: CliEvaluationFsWriteResult) => void;
-      }>();
+      const pendingHttpRequests = new Map<
+        number,
+        {
+          reject: (error: Error) => void;
+          resolve: (response: RuntimeHttpResponse) => void;
+          timeout: ReturnType<typeof setTimeout>;
+        }
+      >();
+      const pendingFsWrites = new Map<
+        number,
+        {
+          reject: (error: Error) => void;
+          resolve: (result: CliEvaluationFsWriteResult) => void;
+        }
+      >();
       let nextHttpRequestId = 1;
       let nextFsWriteId = 1;
       let nextWebSocketId = 1;
@@ -379,7 +409,7 @@ export function createWorkerBackedAsyncCliModuleEvaluator(
         });
       };
       const onMessage = (event: MessageEvent | ErrorEvent) => {
-        const data = "data" in event ? event.data as Partial<CliEvaluationWorkerMessage> : undefined;
+        const data = "data" in event ? (event.data as Partial<CliEvaluationWorkerMessage>) : undefined;
         if (data?.type === "cli:fs:write:result" && data.evaluationId === id) {
           if (typeof data.id !== "number") return;
           const pending = pendingFsWrites.get(data.id);
@@ -433,7 +463,10 @@ export function createWorkerBackedAsyncCliModuleEvaluator(
           reject(new Error("CLI evaluation worker returned no result"));
           return;
         }
-        const result: IsolatedCliRunResult = { ...data.result, workspaceSnapshot: toBase64WorkspaceSnapshot(data.result.workspaceSnapshot) };
+        const result: IsolatedCliRunResult = {
+          ...data.result,
+          workspaceSnapshot: toBase64WorkspaceSnapshot(data.result.workspaceSnapshot)
+        };
         const bridgedPorts = options.loopbackNetwork ? result.bridgedServerPorts || [] : [];
         if (bridgedPorts.length === 0) {
           cleanup();
@@ -442,58 +475,68 @@ export function createWorkerBackedAsyncCliModuleEvaluator(
         }
         if (timeout) clearTimeout(timeout);
         for (const port of bridgedPorts) {
-          bridgedListeners.push(options.loopbackNetwork!.listen(port, (request) => {
-            const requestId = nextHttpRequestId++;
-            return new Promise<RuntimeHttpResponse>((resolveRequest, rejectRequest) => {
-              const requestLabel = `${request.method} ${request.path}`;
-              const requestTimeout = setTimeout(() => {
-                pendingHttpRequests.delete(requestId);
-                rejectRequest(new Error(`ECLIHTTPBRIDGETIMEOUT: CLI evaluation worker did not respond to ${requestLabel} within 10000ms`));
-              }, 10000);
-              pendingHttpRequests.set(requestId, {
-                reject: rejectRequest,
-                resolve: resolveRequest,
-                timeout: requestTimeout
-              });
-              worker.postMessage({
-                evaluationId: id,
-                id: requestId,
-                port,
-                request,
-                type: "cli:http:request"
-              } satisfies CliEvaluationWorkerHttpRequestMessage);
-            });
-          }, {
-            websocket: (socket, request, context) => {
-              const socketId = nextWebSocketId++;
-              bridgedWebSockets.set(socketId, socket);
-              socket.onmessage = (event) => {
-                worker.postMessage({
-                  data: event.data,
-                  evaluationId: id,
-                  id: socketId,
-                  type: "cli:ws:message"
-                } satisfies CliEvaluationWorkerWebSocketMessage);
-              };
-              socket.onclose = () => {
-                bridgedWebSockets.delete(socketId);
-                worker.postMessage({
-                  evaluationId: id,
-                  id: socketId,
-                  type: "cli:ws:close"
-                } satisfies CliEvaluationWorkerWebSocketCloseMessage);
-              };
-              worker.postMessage({
-                evaluationId: id,
-                headers: request.headers,
-                id: socketId,
-                path: request.path,
-                port,
-                protocol: context.protocol,
-                type: "cli:ws:connect"
-              } satisfies CliEvaluationWorkerWebSocketConnectMessage);
-            }
-          }));
+          bridgedListeners.push(
+            options.loopbackNetwork!.listen(
+              port,
+              (request) => {
+                const requestId = nextHttpRequestId++;
+                return new Promise<RuntimeHttpResponse>((resolveRequest, rejectRequest) => {
+                  const requestLabel = `${request.method} ${request.path}`;
+                  const requestTimeout = setTimeout(() => {
+                    pendingHttpRequests.delete(requestId);
+                    rejectRequest(
+                      new Error(
+                        `ECLIHTTPBRIDGETIMEOUT: CLI evaluation worker did not respond to ${requestLabel} within 10000ms`
+                      )
+                    );
+                  }, 10000);
+                  pendingHttpRequests.set(requestId, {
+                    reject: rejectRequest,
+                    resolve: resolveRequest,
+                    timeout: requestTimeout
+                  });
+                  worker.postMessage({
+                    evaluationId: id,
+                    id: requestId,
+                    port,
+                    request,
+                    type: "cli:http:request"
+                  } satisfies CliEvaluationWorkerHttpRequestMessage);
+                });
+              },
+              {
+                websocket: (socket, request, context) => {
+                  const socketId = nextWebSocketId++;
+                  bridgedWebSockets.set(socketId, socket);
+                  socket.onmessage = (event) => {
+                    worker.postMessage({
+                      data: event.data,
+                      evaluationId: id,
+                      id: socketId,
+                      type: "cli:ws:message"
+                    } satisfies CliEvaluationWorkerWebSocketMessage);
+                  };
+                  socket.onclose = () => {
+                    bridgedWebSockets.delete(socketId);
+                    worker.postMessage({
+                      evaluationId: id,
+                      id: socketId,
+                      type: "cli:ws:close"
+                    } satisfies CliEvaluationWorkerWebSocketCloseMessage);
+                  };
+                  worker.postMessage({
+                    evaluationId: id,
+                    headers: request.headers,
+                    id: socketId,
+                    path: request.path,
+                    port,
+                    protocol: context.protocol,
+                    type: "cli:ws:connect"
+                  } satisfies CliEvaluationWorkerWebSocketConnectMessage);
+                }
+              }
+            )
+          );
         }
         resolve({
           ...result,
@@ -509,32 +552,39 @@ export function createWorkerBackedAsyncCliModuleEvaluator(
       worker.addEventListener("error", onError);
       if (options.workerTimeoutMs !== undefined) {
         timeout = setTimeout(() => {
-          const error = new Error(`ECLIEWORKERTIMEOUT: CLI evaluation worker did not respond within ${options.workerTimeoutMs}ms`);
+          const error = new Error(
+            `ECLIEWORKERTIMEOUT: CLI evaluation worker did not respond within ${options.workerTimeoutMs}ms`
+          );
           cleanup(error);
           reject(error);
         }, options.workerTimeoutMs);
       }
-      const workspaceSnapshot = worker.workspaceSnapshotEncoding === "bytes" ? options.workspace.byteSnapshot() : options.workspace.snapshot();
-      worker.postMessage({
-        id,
-        request,
-        ...(options.root !== undefined ? { root: options.root } : {}),
-        ...(options.exitTimeoutMs !== undefined ? { exitTimeoutMs: options.exitTimeoutMs } : {}),
-        ...(options.readyTimeoutMs !== undefined ? { readyTimeoutMs: options.readyTimeoutMs } : {}),
-        ...(options.settleTicks !== undefined ? { settleTicks: options.settleTicks } : {}),
-        ...(options.settleTimeoutMs !== undefined ? { settleTimeoutMs: options.settleTimeoutMs } : {}),
-        ...(options.captureGlobalCalls !== undefined ? { captureGlobalCalls: options.captureGlobalCalls } : {}),
-        ...(options.loopbackNetwork ? { bridgeLoopbackServer: true } : {}),
-        ...(options.traceFs ? { traceFs: true } : {}),
-        ...(options.precompiledCjsFactoryRegistry ? { requiredPrecompiledCjsFactoryPaths: options.precompiledCjsFactoryRegistry.paths() } : {}),
-        ...(options.waitForExit ? { waitForExit: true } : {}),
-        type: "cli:evaluate",
-        workspaceSnapshot
-      } satisfies CliEvaluationWorkerEvaluateMessage, workspaceSnapshotTransferList(workspaceSnapshot));
+      const workspaceSnapshot =
+        worker.workspaceSnapshotEncoding === "bytes" ? options.workspace.byteSnapshot() : options.workspace.snapshot();
+      worker.postMessage(
+        {
+          id,
+          request,
+          ...(options.root !== undefined ? { root: options.root } : {}),
+          ...(options.exitTimeoutMs !== undefined ? { exitTimeoutMs: options.exitTimeoutMs } : {}),
+          ...(options.readyTimeoutMs !== undefined ? { readyTimeoutMs: options.readyTimeoutMs } : {}),
+          ...(options.settleTicks !== undefined ? { settleTicks: options.settleTicks } : {}),
+          ...(options.settleTimeoutMs !== undefined ? { settleTimeoutMs: options.settleTimeoutMs } : {}),
+          ...(options.captureGlobalCalls !== undefined ? { captureGlobalCalls: options.captureGlobalCalls } : {}),
+          ...(options.loopbackNetwork ? { bridgeLoopbackServer: true } : {}),
+          ...(options.traceFs ? { traceFs: true } : {}),
+          ...(options.precompiledCjsFactoryRegistry
+            ? { requiredPrecompiledCjsFactoryPaths: options.precompiledCjsFactoryRegistry.paths() }
+            : {}),
+          ...(options.waitForExit ? { waitForExit: true } : {}),
+          type: "cli:evaluate",
+          workspaceSnapshot
+        } satisfies CliEvaluationWorkerEvaluateMessage,
+        workspaceSnapshotTransferList(workspaceSnapshot)
+      );
     });
   };
 }
-
 
 export async function evaluateCliModuleWorkerMessage(
   message: CliEvaluationWorkerEvaluateMessage,
@@ -558,18 +608,22 @@ export async function evaluateCliModuleWorkerMessage(
     const fsTrace: CliEvaluationFsTraceEntry[] = [];
     const result = await createAsyncCliModuleEvaluator({
       ...(message.traceFs ? { fsTrace } : {}),
-      ...(message.captureGlobalCalls ? { globals: createCapturedGlobalCallHandlers(message.captureGlobalCalls, capturedGlobalCalls) } : {}),
-      ...(options.httpBridge ? {
-        onOutputSnapshot: (snapshot) => {
-          options.httpBridge!.getOutput = snapshot;
-        },
-        onFsFacade: (fs) => {
-          options.httpBridge!.writeFile = (path, data) => {
-            fs.writeFileSync(path, data);
-            return getCliFsWatchSummary(fs);
-          };
-        }
-      } : {}),
+      ...(message.captureGlobalCalls
+        ? { globals: createCapturedGlobalCallHandlers(message.captureGlobalCalls, capturedGlobalCalls) }
+        : {}),
+      ...(options.httpBridge
+        ? {
+            onOutputSnapshot: (snapshot) => {
+              options.httpBridge!.getOutput = snapshot;
+            },
+            onFsFacade: (fs) => {
+              options.httpBridge!.writeFile = (path, data) => {
+                fs.writeFileSync(path, data);
+                return getCliFsWatchSummary(fs);
+              };
+            }
+          }
+        : {}),
       reader: workspace,
       ...(message.root !== undefined ? { root: message.root } : {}),
       ...(message.exitTimeoutMs !== undefined ? { exitTimeoutMs: message.exitTimeoutMs } : {}),
@@ -580,7 +634,9 @@ export async function evaluateCliModuleWorkerMessage(
       ...(options.httpBridge ? { loopbackNetwork: options.httpBridge.network } : {}),
       ...(options.nestedWorkerFactory ? { nestedWorkerFactory: options.nestedWorkerFactory } : {}),
       ...(options.precompiledCjsFactories ? { precompiledCjsFactories: options.precompiledCjsFactories } : {}),
-      ...(options.precompiledCjsFactoryRegistry ? { precompiledCjsFactoryRegistry: options.precompiledCjsFactoryRegistry } : {}),
+      ...(options.precompiledCjsFactoryRegistry
+        ? { precompiledCjsFactoryRegistry: options.precompiledCjsFactoryRegistry }
+        : {}),
       ...(options.precompiledEsmFactories ? { precompiledEsmFactories: options.precompiledEsmFactories } : {}),
       writer: workspace
     })(message.request);
@@ -591,7 +647,8 @@ export async function evaluateCliModuleWorkerMessage(
         ...(options.httpBridge ? { bridgedServerPorts: options.httpBridge.ports() } : {}),
         ...(message.captureGlobalCalls ? { capturedGlobalCalls } : {}),
         ...(message.traceFs ? { fsTrace } : {}),
-        workspaceSnapshot: message.workspaceSnapshot.encoding === "bytes" ? workspace.byteSnapshot() : workspace.snapshot()
+        workspaceSnapshot:
+          message.workspaceSnapshot.encoding === "bytes" ? workspace.byteSnapshot() : workspace.snapshot()
       },
       type: "cli:result"
     };
@@ -603,7 +660,6 @@ export async function evaluateCliModuleWorkerMessage(
     };
   }
 }
-
 
 export function createCliEvaluationHttpBridge(): CliEvaluationHttpBridge {
   const network = createLoopbackNetwork();
@@ -627,7 +683,6 @@ export function createCliEvaluationHttpBridge(): CliEvaluationHttpBridge {
   };
 }
 
-
 function viteInternalClientFsPath(path: string): string | null {
   const normalizedPath = path.split("?")[0] || "/";
   if (normalizedPath === "/@vite/client") return "/@fs//workspace/project/node_modules/vite/dist/client/client.mjs";
@@ -635,19 +690,19 @@ function viteInternalClientFsPath(path: string): string | null {
   return null;
 }
 
-
 function createCapturedGlobalCallHandlers(
   names: readonly string[],
   calls: CliEvaluationCapturedGlobalCall[]
 ): Record<string, RuntimeValue> {
-  return Object.fromEntries(names.map((name) => [
-    name,
-    (...args: unknown[]) => {
-      calls.push({ name, args: args.map((arg) => sanitizeWorkerResultValue(arg)) });
-    }
-  ]));
+  return Object.fromEntries(
+    names.map((name) => [
+      name,
+      (...args: unknown[]) => {
+        calls.push({ name, args: args.map((arg) => sanitizeWorkerResultValue(arg)) });
+      }
+    ])
+  );
 }
-
 
 function sanitizeWorkerResultValue(value: unknown, seen = new Set<unknown>()): unknown {
   if (typeof value === "function") return { __cliFunctionRef: true };
@@ -658,13 +713,13 @@ function sanitizeWorkerResultValue(value: unknown, seen = new Set<unknown>()): u
   return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, sanitizeWorkerResultValue(item, seen)]));
 }
 
-
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
-  return (typeof value === "object" || typeof value === "function")
-    && value !== null
-    && typeof (value as { then?: unknown }).then === "function";
+  return (
+    (typeof value === "object" || typeof value === "function") &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
 }
-
 
 function startCliModuleEvaluation(
   options: CliModuleEvaluatorOptions,
@@ -707,7 +762,7 @@ function startCliModuleEvaluation(
     // pnpm/Yarn use the thrown sentinel to stop their bundled top-level flow.
     // npm catches that sentinel inside its own exit handler, while webpack-cli
     // issues exits from async command actions; both use the exit-event path.
-    exitMode: capturesExit ? "capture" as const : "throw" as const,
+    exitMode: capturesExit ? ("capture" as const) : ("throw" as const),
     ...(capturesExit ? { emitExitInCapture: true } : {}),
     ...(request.env ? { env: request.env } : {})
   };
@@ -719,7 +774,7 @@ function startCliModuleEvaluation(
     resolveExited = resolve;
   });
   process.on("exit", (code) => {
-    requestedExitCode = typeof code === "number" ? code : process.exitCode ?? 0;
+    requestedExitCode = typeof code === "number" ? code : (process.exitCode ?? 0);
     resolveExited();
   });
   options.onOutputSnapshot?.(() => ({ stderr, stdout }));
@@ -867,10 +922,13 @@ function startCliModuleEvaluation(
   let ready = Promise.resolve();
   try {
     if (readiness.mode === "esm") {
-      ready = runtime.importModule(request.entry.entry, request.entry.entry).then(() => undefined, (error) => {
-        asyncExitCode = 1;
-        stderr = appendCliOutput(stderr, `${errorMessage(error)}\n`);
-      });
+      ready = runtime.importModule(request.entry.entry, request.entry.entry).then(
+        () => undefined,
+        (error) => {
+          asyncExitCode = 1;
+          stderr = appendCliOutput(stderr, `${errorMessage(error)}\n`);
+        }
+      );
     } else {
       const entryExports = runtime.requireSync(request.entry.entry, request.entry.entry);
       const pendingReady: Promise<unknown>[] = [];
@@ -878,11 +936,15 @@ function startCliModuleEvaluation(
       const cjsReady = globalObject.__nuriteoCliReady;
       if (isPromiseLike(cjsReady)) pendingReady.push(Promise.resolve(cjsReady));
       if (pendingReady.length > 0) {
-        const trackedReady = Promise.all(pendingReady).then(() => undefined, (error) => {
-          asyncExitCode = 1;
-          stderr = appendCliOutput(stderr, `${errorMessage(error)}\n`);
-        });
-        if (!isPromiseLike(entryExports) && (request.args[0] === "dev" || request.args[0] === "start")) trackedReady.catch(() => undefined);
+        const trackedReady = Promise.all(pendingReady).then(
+          () => undefined,
+          (error) => {
+            asyncExitCode = 1;
+            stderr = appendCliOutput(stderr, `${errorMessage(error)}\n`);
+          }
+        );
+        if (!isPromiseLike(entryExports) && (request.args[0] === "dev" || request.args[0] === "start"))
+          trackedReady.catch(() => undefined);
         else ready = trackedReady;
       }
     }

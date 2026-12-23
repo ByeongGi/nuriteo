@@ -25,7 +25,8 @@ type Slot = { readonly file: string; readonly handle: SyncHandle; name: string |
 
 function encodeHeader(name: string): Uint8Array {
   const encoded = new TextEncoder().encode(name);
-  if (encoded.length > MAX_NAME) throw new DeviceError(-36, `device file name ${name} is longer than ${MAX_NAME} bytes`);
+  if (encoded.length > MAX_NAME)
+    throw new DeviceError(-36, `device file name ${name} is longer than ${MAX_NAME} bytes`);
   const header = new Uint8Array(SLOT_HEADER);
   header.set(MAGIC);
   header[MAGIC.length] = encoded.length;
@@ -85,7 +86,10 @@ export class SlotDevice implements StorageDevice {
       } else if (device.byName.has(name)) {
         device.close();
         handle.close();
-        throw new DeviceError(DEVICE_ERRNO.EIO, `slot files ${device.byName.get(name)?.file} and ${file} both hold ${name}`);
+        throw new DeviceError(
+          DEVICE_ERRNO.EIO,
+          `slot files ${device.byName.get(name)?.file} and ${file} both hold ${name}`
+        );
       } else {
         device.byName.set(name, slot);
       }
@@ -132,7 +136,7 @@ export class SlotDevice implements StorageDevice {
 
   write = (name: string, off: number, data: Uint8Array): void => {
     const { handle } = this.claim(name);
-    for (let done = 0; done < data.length; ) {
+    for (let done = 0; done < data.length;) {
       const piece = data.subarray(done, Math.min(data.length, done + CHUNK));
       const n = handle.write(piece, { at: SLOT_HEADER + off + done });
       if (n <= 0) throw new DeviceError(DEVICE_ERRNO.EIO, `short write to ${name}`);
@@ -172,7 +176,8 @@ export class SlotDevice implements StorageDevice {
     if (existing !== undefined) return existing;
     const header = encodeHeader(name);
     const slot = this.free.pop();
-    if (slot === undefined) throw new DeviceError(DEVICE_ERRNO.ENOSPC, `no free slot file for ${name}; refill() was not called in time`);
+    if (slot === undefined)
+      throw new DeviceError(DEVICE_ERRNO.ENOSPC, `no free slot file for ${name}; refill() was not called in time`);
     this.refillSoon();
     slot.handle.write(header, { at: 0 });
     slot.name = name;

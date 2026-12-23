@@ -1,11 +1,32 @@
 import type { Stat } from "../../../protocol/src/sys/index.ts";
 import { attempt, errnoText, quote, strerror } from "./lib/errors.ts";
-import { fileType, humanSize, isDir, joinPath, lsTime, modeString, Names, now, readDir, readLink, statPath, tryStat } from "./lib/fs.ts";
+import {
+  fileType,
+  humanSize,
+  isDir,
+  joinPath,
+  lsTime,
+  modeString,
+  Names,
+  now,
+  readDir,
+  readLink,
+  statPath,
+  tryStat
+} from "./lib/fs.ts";
 import { utility } from "./lib/util.ts";
 import type { Run } from "./lib/util.ts";
 
 type Quoting = "literal" | "shell" | "shell-always" | "shell-escape" | "shell-escape-always" | "c" | "escape";
-const QUOTINGS: readonly Quoting[] = ["literal", "shell", "shell-always", "shell-escape", "shell-escape-always", "c", "escape"];
+const QUOTINGS: readonly Quoting[] = [
+  "literal",
+  "shell",
+  "shell-always",
+  "shell-escape",
+  "shell-escape-always",
+  "c",
+  "escape"
+];
 type Format = "long" | "one" | "columns" | "across";
 
 /** What `ls` shows for one name: its status (lstat, or stat when followed) and, for a symlink in `-l`, its target. */
@@ -19,7 +40,11 @@ type Entry = {
 /** One printed name and its width on screen. */
 type Cell = { readonly render: () => string; readonly width: number };
 
-type Colors = { readonly codes: ReadonlyMap<string, string>; readonly exts: readonly (readonly [string, string])[]; readonly linkAsTarget: boolean };
+type Colors = {
+  readonly codes: ReadonlyMap<string, string>;
+  readonly exts: readonly (readonly [string, string])[];
+  readonly linkAsTarget: boolean;
+};
 
 type Settings = {
   readonly hidden: "skip" | "almost" | "all";
@@ -44,10 +69,23 @@ type Settings = {
 
 /** GNU's built-in color table, used when LS_COLORS is unset and TERM is one dircolors knows. */
 const DEFAULT_COLORS: readonly (readonly [string, string])[] = [
-  ["rs", "0"], ["di", "01;34"], ["ln", "01;36"], ["pi", "33"], ["so", "01;35"], ["bd", "01;33"], ["cd", "01;33"],
-  ["ex", "01;32"], ["do", "01;35"], ["su", "37;41"], ["sg", "30;43"], ["st", "37;44"], ["ow", "34;42"], ["tw", "30;42"]
+  ["rs", "0"],
+  ["di", "01;34"],
+  ["ln", "01;36"],
+  ["pi", "33"],
+  ["so", "01;35"],
+  ["bd", "01;33"],
+  ["cd", "01;33"],
+  ["ex", "01;32"],
+  ["do", "01;35"],
+  ["su", "37;41"],
+  ["sg", "30;43"],
+  ["st", "37;44"],
+  ["ow", "34;42"],
+  ["tw", "30;42"]
 ];
-const COLOR_TERMS = /^(Eterm|ansi|.*color.*|con\d+x\d+|cons25|console|cygwin|.*direct.*|dtterm|gnome|hurd|jfbterm|konsole|kterm|linux|linux-c|mlterm|putty|rxvt.*|screen.*|st|terminator|tmux.*|vt100|xterm.*)$/;
+const COLOR_TERMS =
+  /^(Eterm|ansi|.*color.*|con\d+x\d+|cons25|console|cygwin|.*direct.*|dtterm|gnome|hurd|jfbterm|konsole|kterm|linux|linux-c|mlterm|putty|rxvt.*|screen.*|st|terminator|tmux.*|vt100|xterm.*)$/;
 
 function parseColors(env: Readonly<Record<string, string>>): Colors | undefined {
   const codes = new Map(DEFAULT_COLORS);
@@ -96,7 +134,9 @@ function colorKey(colors: Colors, stat: Stat | undefined, name: string): string 
   if (mode & 0o2000) return "sg";
   if (mode & 0o111) return "ex";
   if (stat.st_nlink > 1 && colors.codes.get("mh")) return "mh";
-  const ext = colors.exts.find(([suffix]) => name.endsWith(suffix)) ?? colors.exts.find(([suffix]) => name.toLowerCase().endsWith(suffix.toLowerCase()));
+  const ext =
+    colors.exts.find(([suffix]) => name.endsWith(suffix)) ??
+    colors.exts.find(([suffix]) => name.toLowerCase().endsWith(suffix.toLowerCase()));
   return ext === undefined ? "fi" : `*${ext[0]}`;
 }
 
@@ -110,7 +150,8 @@ function colorCode(colors: Colors, key: string | undefined): string {
 function entryColor(colors: Colors, entry: Entry): string {
   if (fileType(entry.stat.st_mode) === "symlink" && entry.target !== undefined) {
     if (entry.target.stat === undefined && colorCode(colors, "or") !== "") return colorCode(colors, "or");
-    if (colors.linkAsTarget && entry.target.stat !== undefined) return colorCode(colors, colorKey(colors, entry.target.stat, entry.target.name));
+    if (colors.linkAsTarget && entry.target.stat !== undefined)
+      return colorCode(colors, colorKey(colors, entry.target.stat, entry.target.name));
   }
   return colorCode(colors, colorKey(colors, entry.stat, entry.name));
 }
@@ -126,13 +167,28 @@ function shellQuote(name: string, always: boolean, escape: boolean): string {
   if (!always && !(escape ? SHELL_SPECIAL : /[\t\n !"#$&'()*;<=>?[\\\]^`{|}]|^[~#]/).test(text)) return text;
   if (escape && /[^\x20-\x7e]/.test(text)) {
     const parts = text.match(/[^\x20-\x7e]+|[\x20-\x7e]+/g) ?? [];
-    return parts.map((part) => (/^[\x20-\x7e]/.test(part) ? `'${part.replaceAll("'", "'\\''")}'` : `$'${[...encoder.encode(part)].map(octal).join("")}'`)).join("");
+    return parts
+      .map((part) =>
+        /^[\x20-\x7e]/.test(part)
+          ? `'${part.replaceAll("'", "'\\''")}'`
+          : `$'${[...encoder.encode(part)].map(octal).join("")}'`
+      )
+      .join("");
   }
   if (text.includes("'") && !/[$`"\\!]/.test(text)) return `"${text}"`;
   return `'${text.replaceAll("'", "'\\''")}'`;
 }
 
-const C_ESCAPES: Readonly<Record<string, string>> = { "\x07": "\\a", "\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t", "\v": "\\v", "\\": "\\\\" };
+const C_ESCAPES: Readonly<Record<string, string>> = {
+  "\x07": "\\a",
+  "\b": "\\b",
+  "\f": "\\f",
+  "\n": "\\n",
+  "\r": "\\r",
+  "\t": "\\t",
+  "\v": "\\v",
+  "\\": "\\\\"
+};
 
 /** C-style escapes over the name's UTF-8 bytes: `c` quotes and escapes `"`, `escape` escapes spaces instead. */
 function cQuote(name: string, quoted: boolean): string {
@@ -194,14 +250,16 @@ function compare(settings: Settings): (a: Entry, b: Entry) => number {
   const byName = (a: Entry, b: Entry) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
   const key =
     settings.sort === "time"
-      ? (a: Entry, b: Entry) => b.stat.st_mtime - a.stat.st_mtime || b.stat.st_mtime_nsec - a.stat.st_mtime_nsec || byName(a, b)
+      ? (a: Entry, b: Entry) =>
+          b.stat.st_mtime - a.stat.st_mtime || b.stat.st_mtime_nsec - a.stat.st_mtime_nsec || byName(a, b)
       : settings.sort === "size"
         ? (a: Entry, b: Entry) => b.stat.st_size - a.stat.st_size || byName(a, b)
         : byName;
   return settings.reverse ? (a, b) => key(b, a) : key;
 }
 
-const blockCount = (settings: Settings, blocks: number) => (settings.human ? humanSize(blocks * 512) : String(Math.ceil(blocks / 2)));
+const blockCount = (settings: Settings, blocks: number) =>
+  settings.human ? humanSize(blocks * 512) : String(Math.ceil(blocks / 2));
 
 class Lister {
   readonly run: Run;
@@ -227,18 +285,28 @@ class Lister {
     const { settings } = this;
     const shown = display(settings, entry.name);
     const lead = padQuotes && !shown.startsWith("'") && !shown.startsWith('"') && !shown.startsWith("$") ? " " : "";
-    const mark = settings.classify && !(settings.format === "long" && entry.target !== undefined) ? indicator(entry.stat) : "";
+    const mark =
+      settings.classify && !(settings.format === "long" && entry.target !== undefined) ? indicator(entry.stat) : "";
     const colors = settings.colors;
-    const render = () => `${lead}${colors === undefined ? shown : this.painter.paint(colors, entryColor(colors, entry), shown)}${mark}`;
+    const render = () =>
+      `${lead}${colors === undefined ? shown : this.painter.paint(colors, entryColor(colors, entry), shown)}${mark}`;
     return { render, width: lead.length + [...shown].length + mark.length };
   }
 
   /** Prints `entries`; column widths in `-l` also cover `measured` (GNU sizes the operand table before it sets directories aside). */
   print(entries: readonly Entry[], total: boolean, measured: readonly Entry[] = entries): void {
     const { settings, run } = this;
-    const padQuotes = settings.quoting.startsWith("shell") && settings.format !== "one" && entries.some((entry) => display(settings, entry.name) !== entry.name);
+    const padQuotes =
+      settings.quoting.startsWith("shell") &&
+      settings.format !== "one" &&
+      entries.some((entry) => display(settings, entry.name) !== entry.name);
     if (total && (settings.format === "long" || settings.blocks)) {
-      run.out.text(`total ${blockCount(settings, entries.reduce((sum, entry) => sum + entry.stat.st_blocks, 0))}\n`);
+      run.out.text(
+        `total ${blockCount(
+          settings,
+          entries.reduce((sum, entry) => sum + entry.stat.st_blocks, 0)
+        )}\n`
+      );
     }
     const inodeWidth = Math.max(0, ...entries.map((entry) => String(entry.stat.st_ino).length));
     const blockWidth = Math.max(0, ...entries.map((entry) => blockCount(settings, entry.stat.st_blocks).length));
@@ -257,10 +325,21 @@ class Lister {
     this.grid(cells);
   }
 
-  long(entries: readonly Entry[], measured: readonly Entry[], prefix: (entry: Entry) => string, padQuotes: boolean): void {
+  long(
+    entries: readonly Entry[],
+    measured: readonly Entry[],
+    prefix: (entry: Entry) => string,
+    padQuotes: boolean
+  ): void {
     const { settings, run } = this;
-    const owner = (entry: Entry) => (settings.numeric ? String(entry.stat.st_uid) : (settings.names.user(entry.stat.st_uid) ?? String(entry.stat.st_uid)));
-    const group = (entry: Entry) => (settings.numeric ? String(entry.stat.st_gid) : (settings.names.group(entry.stat.st_gid) ?? String(entry.stat.st_gid)));
+    const owner = (entry: Entry) =>
+      settings.numeric
+        ? String(entry.stat.st_uid)
+        : (settings.names.user(entry.stat.st_uid) ?? String(entry.stat.st_uid));
+    const group = (entry: Entry) =>
+      settings.numeric
+        ? String(entry.stat.st_gid)
+        : (settings.names.group(entry.stat.st_gid) ?? String(entry.stat.st_gid));
     const size = (entry: Entry) => {
       const kind = fileType(entry.stat.st_mode);
       if (kind === "char" || kind === "block") {
@@ -269,11 +348,22 @@ class Lister {
       }
       return settings.human ? humanSize(entry.stat.st_size) : String(entry.stat.st_size);
     };
-    const row = (entry: Entry) => ({ entry, links: String(entry.stat.st_nlink), owner: owner(entry), group: group(entry), size: size(entry) });
+    const row = (entry: Entry) => ({
+      entry,
+      links: String(entry.stat.st_nlink),
+      owner: owner(entry),
+      group: group(entry),
+      size: size(entry)
+    });
     const rows = entries.map(row);
     const all = measured === entries ? rows : measured.map(row);
     const width = (pick: (row: (typeof rows)[number]) => string) => Math.max(0, ...all.map((row) => pick(row).length));
-    const [links, owners, groups, sizes] = [width((row) => row.links), width((row) => row.owner), width((row) => row.group), width((row) => row.size)];
+    const [links, owners, groups, sizes] = [
+      width((row) => row.links),
+      width((row) => row.owner),
+      width((row) => row.group),
+      width((row) => row.size)
+    ];
     const align = (text: string, size: number, numeric: boolean) => (numeric ? text.padStart(size) : text.padEnd(size));
     for (const row of rows) {
       const { entry } = row;
@@ -317,7 +407,7 @@ class Lister {
     const tabs = settings.colors === undefined && settings.width !== 0;
     const indent = (from: number, to: number) => {
       let text = "";
-      for (let at = from; at < to; ) {
+      for (let at = from; at < to;) {
         if (tabs && Math.floor(to / 8) > Math.floor((at + 1) / 8)) {
           text += "\t";
           at += 8 - (at % 8);
@@ -408,7 +498,17 @@ function readLinkOr(run: Run, path: string): string {
   return typeof target === "string" ? target : "";
 }
 
-const COLOR_WORDS: Readonly<Record<string, "always" | "never" | "auto">> = { always: "always", yes: "always", force: "always", never: "never", no: "never", none: "never", auto: "auto", tty: "auto", "if-tty": "auto" };
+const COLOR_WORDS: Readonly<Record<string, "always" | "never" | "auto">> = {
+  always: "always",
+  yes: "always",
+  force: "always",
+  never: "never",
+  no: "never",
+  none: "never",
+  auto: "auto",
+  tty: "auto",
+  "if-tty": "auto"
+};
 
 function terminalWidth(run: Run): number {
   const fromEnv = Number(run.env["COLUMNS"] ?? "");
@@ -429,16 +529,31 @@ function settingsOf(run: Run): Settings {
   if (options.has("color")) {
     const word = color === undefined ? "always" : COLOR_WORDS[color];
     if (word === undefined) {
-      return run.fail(`invalid argument ${quote(color ?? "")} for '--color'\nValid arguments are:\n  - 'always', 'yes', 'force'\n  - 'never', 'no', 'none'\n  - 'auto', 'tty', 'if-tty'\nTry 'ls --help' for more information.`);
+      return run.fail(
+        `invalid argument ${quote(color ?? "")} for '--color'\nValid arguments are:\n  - 'always', 'yes', 'force'\n  - 'never', 'no', 'none'\n  - 'auto', 'tty', 'if-tty'\nTry 'ls --help' for more information.`
+      );
     }
     when = word;
   }
   const colors = when === "always" || (when === "auto" && tty) ? parseColors(run.env) : undefined;
   const formatKey = options.last("l", "n", "1", "C", "x");
-  const format: Format = formatKey === "l" || formatKey === "n" ? "long" : formatKey === "1" ? "one" : formatKey === "C" ? "columns" : formatKey === "x" ? "across" : tty ? "columns" : "one";
+  const format: Format =
+    formatKey === "l" || formatKey === "n"
+      ? "long"
+      : formatKey === "1"
+        ? "one"
+        : formatKey === "C"
+          ? "columns"
+          : formatKey === "x"
+            ? "across"
+            : tty
+              ? "columns"
+              : "one";
   const style = options.value("quoting-style");
   if (style !== undefined && !(QUOTINGS as readonly string[]).includes(style)) {
-    return run.fail(`invalid argument ${quote(style)} for '--quoting-style'\nValid arguments are:\n${QUOTINGS.map((word) => `  - '${word}'\n`).join("")}Try 'ls --help' for more information.`);
+    return run.fail(
+      `invalid argument ${quote(style)} for '--quoting-style'\nValid arguments are:\n${QUOTINGS.map((word) => `  - '${word}'\n`).join("")}Try 'ls --help' for more information.`
+    );
   }
   const widthText = options.value("w");
   let width = format === "columns" || format === "across" ? terminalWidth(run) : 80;
@@ -448,7 +563,11 @@ function settingsOf(run: Run): Settings {
   }
   const classify = options.has("F");
   const long = format === "long";
-  const checkLinks = colors !== undefined && (colorCode(colors, "or") !== "" || (colors.linkAsTarget && colorCode(colors, "ex") !== "") || (long && colorCode(colors, "mi") !== ""));
+  const checkLinks =
+    colors !== undefined &&
+    (colorCode(colors, "or") !== "" ||
+      (colors.linkAsTarget && colorCode(colors, "ex") !== "") ||
+      (long && colorCode(colors, "mi") !== ""));
   return {
     hidden: options.last("a", "A") === "a" ? "all" : options.has("A") ? "almost" : "skip",
     format,
@@ -473,26 +592,46 @@ function settingsOf(run: Run): Settings {
 export default utility({
   name: "ls",
   usage: "[OPTION]... [FILE]...",
-  summary: "List information about the FILEs (the current directory by default). Entries are sorted by name in C-locale byte order. Times are shown in UTC.",
+  summary:
+    "List information about the FILEs (the current directory by default). Entries are sorted by name in C-locale byte order. Times are shown in UTC.",
   usageStatus: 2,
   options: [
     { key: "a", short: "a", long: "all", help: "do not ignore entries starting with ." },
     { key: "A", short: "A", long: "almost-all", help: "do not list implied . and .." },
     { key: "C", short: "C", help: "list entries by columns" },
-    { key: "color", long: "color", arg: "optional", value: "WHEN", help: "color the output WHEN: 'always' (default if omitted), 'auto', or 'never'" },
+    {
+      key: "color",
+      long: "color",
+      arg: "optional",
+      value: "WHEN",
+      help: "color the output WHEN: 'always' (default if omitted), 'auto', or 'never'"
+    },
     { key: "d", short: "d", long: "directory", help: "list directories themselves, not their contents" },
     { key: "F", short: "F", long: "classify", help: "append indicator (one of */=@|) to entries" },
     { key: "h", short: "h", long: "human-readable", help: "with -l and -s, print sizes like 1K 234M 2G etc." },
     { key: "i", short: "i", long: "inode", help: "print the index number of each file" },
     { key: "l", short: "l", help: "use a long listing format" },
     { key: "n", short: "n", long: "numeric-uid-gid", help: "like -l, but list numeric user and group IDs" },
-    { key: "quoting-style", long: "quoting-style", arg: "required", value: "WORD", help: "use quoting style WORD for entry names: literal, shell, shell-always, shell-escape, shell-escape-always, c, escape" },
+    {
+      key: "quoting-style",
+      long: "quoting-style",
+      arg: "required",
+      value: "WORD",
+      help: "use quoting style WORD for entry names: literal, shell, shell-always, shell-escape, shell-escape-always, c, escape"
+    },
     { key: "r", short: "r", long: "reverse", help: "reverse order while sorting" },
     { key: "R", short: "R", long: "recursive", help: "list subdirectories recursively" },
     { key: "s", short: "s", long: "size", help: "print the allocated size of each file, in blocks" },
     { key: "S", short: "S", help: "sort by file size, largest first" },
     { key: "t", short: "t", help: "sort by time, newest first" },
-    { key: "w", short: "w", long: "width", arg: "required", value: "COLS", help: "set output width to COLS. 0 means no limit" },
+    {
+      key: "w",
+      short: "w",
+      long: "width",
+      arg: "required",
+      value: "COLS",
+      help: "set output width to COLS. 0 means no limit"
+    },
     { key: "x", short: "x", help: "list entries by lines instead of by columns" },
     { key: "1", short: "1", help: "list one file per line" }
   ],

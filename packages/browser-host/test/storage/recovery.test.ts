@@ -43,7 +43,10 @@ class FailingWorker {
   }
 
   removeEventListener(type, listener) {
-    this.listeners.set(type, (this.listeners.get(type) || []).filter((item) => item !== listener));
+    this.listeners.set(
+      type,
+      (this.listeners.get(type) || []).filter((item) => item !== listener)
+    );
   }
 
   postMessage() {
@@ -87,6 +90,9 @@ const asyncBindingRecovery = createRuntimeRecoveryPlan({
 });
 assert.equal(asyncBindingRecovery.blocked, true);
 assert.equal(asyncBindingRecovery.supportBundleRecommended, true);
-assert.deepEqual(asyncBindingRecovery.actions.map((action) => action.kind), ["open-docs", "export-support-bundle"]);
+assert.deepEqual(
+  asyncBindingRecovery.actions.map((action) => action.kind),
+  ["open-docs", "export-support-bundle"]
+);
 
 console.log("browser host recovery test ok");

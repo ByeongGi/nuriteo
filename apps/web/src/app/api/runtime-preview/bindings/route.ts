@@ -18,8 +18,12 @@ export async function POST(request: Request): Promise<NextResponse> {
   const deadline = AbortSignal.any([request.signal, AbortSignal.timeout(DEADLINE_MS)]);
   const configuration = previewOriginConfiguration();
   const signingKey = previewSigningKey();
-  if (configuration.status === "disabled" || !validPreviewSigningKey(signingKey)) return problem(503, "PREVIEW_NOT_CONFIGURED");
-  if (request.headers.get("origin") !== configuration.applicationOrigin || request.headers.get("content-type") !== "application/json") {
+  if (configuration.status === "disabled" || !validPreviewSigningKey(signingKey))
+    return problem(503, "PREVIEW_NOT_CONFIGURED");
+  if (
+    request.headers.get("origin") !== configuration.applicationOrigin ||
+    request.headers.get("content-type") !== "application/json"
+  ) {
     cancel(request.body);
     return problem(403, "PREVIEW_BINDING_REJECTED");
   }
@@ -41,14 +45,21 @@ export async function POST(request: Request): Promise<NextResponse> {
     });
     const [me] = await Promise.all([
       getCurrentUser(client, { signal: deadline, timeoutMs: DEADLINE_MS }),
-      getProject(client, {
-        owner: { ownerId: input.ownerId, ownerType: input.ownerType },
-        projectId: input.projectId
-      }, { signal: deadline, timeoutMs: DEADLINE_MS })
+      getProject(
+        client,
+        {
+          owner: { ownerId: input.ownerId, ownerType: input.ownerType },
+          projectId: input.projectId
+        },
+        { signal: deadline, timeoutMs: DEADLINE_MS }
+      )
     ]);
     if (!consumeRate(me.data.session.id, Date.now())) return problem(429, "PREVIEW_BINDING_RATE_LIMITED");
     const binding = await issueSignedPreviewBinding(signingKey, input.port);
-    return NextResponse.json({ runtimeId: binding.runtimeId, ttlMs: Math.max(1, binding.expiresAt - Date.now()) }, { headers: { "Cache-Control": "no-store" }, status: 201 });
+    return NextResponse.json(
+      { runtimeId: binding.runtimeId, ttlMs: Math.max(1, binding.expiresAt - Date.now()) },
+      { headers: { "Cache-Control": "no-store" }, status: 201 }
+    );
   } catch (error) {
     if (error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 404)) {
       return problem(403, "PREVIEW_BINDING_REJECTED");
@@ -57,7 +68,10 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 }
 
-async function readInput(request: Request, signal: AbortSignal): Promise<{
+async function readInput(
+  request: Request,
+  signal: AbortSignal
+): Promise<{
   ownerId: string;
   ownerType: "organization" | "user";
   port: number;
@@ -93,19 +107,29 @@ async function readInput(request: Request, signal: AbortSignal): Promise<{
   }
   const bytes = new Uint8Array(total);
   let offset = 0;
-  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
   let value: unknown;
-  try { value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); } catch { return null; }
+  try {
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch {
+    return null;
+  }
   if (!isExactRecord(value, ["ownerId", "ownerType", "port", "projectId"])) return null;
-  if ((value.ownerType !== "user" && value.ownerType !== "organization")
-      || typeof value.ownerId !== "string"
-      || !UUID_V7.test(value.ownerId)
-      || typeof value.projectId !== "string"
-      || !UUID_V7.test(value.projectId)
-      || typeof value.port !== "number"
-      || !Number.isInteger(value.port)
-      || value.port < 1
-      || value.port > 65_535) return null;
+  if (
+    (value.ownerType !== "user" && value.ownerType !== "organization") ||
+    typeof value.ownerId !== "string" ||
+    !UUID_V7.test(value.ownerId) ||
+    typeof value.projectId !== "string" ||
+    !UUID_V7.test(value.projectId) ||
+    typeof value.port !== "number" ||
+    !Number.isInteger(value.port) ||
+    value.port < 1 ||
+    value.port > 65_535
+  )
+    return null;
   return { ownerId: value.ownerId, ownerType: value.ownerType, port: value.port, projectId: value.projectId };
 }
 
@@ -139,8 +163,12 @@ function consumeRate(sessionId: string, now: number): boolean {
 }
 
 function isExactRecord(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    && Object.keys(value).sort().join("|") === [...keys].sort().join("|");
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).sort().join("|") === [...keys].sort().join("|")
+  );
 }
 
 function cancel(stream: ReadableStream<Uint8Array> | null): void {
@@ -148,8 +176,11 @@ function cancel(stream: ReadableStream<Uint8Array> | null): void {
 }
 
 function problem(status: number, code: string): NextResponse {
-  return NextResponse.json({ code, detail: "Preview binding request rejected.", status, title: "Preview unavailable", type: "about:blank" }, {
-    headers: { "Cache-Control": "no-store", "Content-Type": "application/problem+json" },
-    status
-  });
+  return NextResponse.json(
+    { code, detail: "Preview binding request rejected.", status, title: "Preview unavailable", type: "about:blank" },
+    {
+      headers: { "Cache-Control": "no-store", "Content-Type": "application/problem+json" },
+      status
+    }
+  );
 }

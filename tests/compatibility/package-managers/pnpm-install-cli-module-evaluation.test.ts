@@ -9,7 +9,9 @@ import {
 } from "../../../packages/node-runtime/src/index.ts";
 
 const repoRoot = new URL("../../..", import.meta.url).pathname;
-const installed = JSON.parse(fs.readFileSync(new URL("../../fixtures/package-managers/cli/pnpm/9.15.9/installed.json", import.meta.url), "utf8"));
+const installed = JSON.parse(
+  fs.readFileSync(new URL("../../fixtures/package-managers/cli/pnpm/9.15.9/installed.json", import.meta.url), "utf8")
+);
 const registry = new CliRegistry([installed]);
 const entry = registry.resolve("pnpm");
 const mountRoot = "/workspace";
@@ -128,23 +130,40 @@ assert.equal(result.exitCode, 0);
 const installedManifest = JSON.parse(workspace.readText("/workspace/project/node_modules/local-dep/package.json"));
 assert.equal(installedManifest.name, "local-dep");
 assert.equal(installedManifest.scripts.install, "node install.js");
-assert.equal(workspace.readText("/workspace/project/node_modules/local-dep/index.js"), "module.exports = 'local-dep';\n");
-assert.equal(workspace.readText("/workspace/project/node_modules/local-dep/lifecycle-marker.txt"), "local-dep:installed\n");
+assert.equal(
+  workspace.readText("/workspace/project/node_modules/local-dep/index.js"),
+  "module.exports = 'local-dep';\n"
+);
+assert.equal(
+  workspace.readText("/workspace/project/node_modules/local-dep/lifecycle-marker.txt"),
+  "local-dep:installed\n"
+);
 assert.equal(workspace.exists("/workspace/project/node_modules/fixture-peer-consumer/package.json"), true);
 assert.equal(workspace.exists("/workspace/project/node_modules/fixture-peer-provider/package.json"), true);
 assert.equal(workspace.exists("/workspace/project/node_modules/fixture-optional/package.json"), true);
-assert.equal(workspace.readText("/workspace/project/node_modules/fixture-optional/optional-marker.txt"), "fixture-optional:installed\n");
-const peerConsumerManifest = JSON.parse(workspace.readText("/workspace/project/node_modules/fixture-peer-consumer/package.json"));
+assert.equal(
+  workspace.readText("/workspace/project/node_modules/fixture-optional/optional-marker.txt"),
+  "fixture-optional:installed\n"
+);
+const peerConsumerManifest = JSON.parse(
+  workspace.readText("/workspace/project/node_modules/fixture-peer-consumer/package.json")
+);
 assert.equal(peerConsumerManifest.peerDependencies["fixture-peer-provider"], "^1.0.0");
 const wantedLockfile = workspace.readText("/workspace/project/pnpm-lock.yaml");
 assert.match(wantedLockfile, /local-dep@file:\.\.\/local-dep/);
 assert.match(wantedLockfile, /fixture-peer-provider: file:\.\.\/fixture-peer-provider/);
 assert.match(wantedLockfile, /specifier: file:\.\.\/fixture-optional/);
-assert.match(wantedLockfile, /fixture-peer-consumer@file:\.\.\/fixture-peer-consumer\(fixture-peer-provider@file:\.\.\/fixture-peer-provider\)/);
+assert.match(
+  wantedLockfile,
+  /fixture-peer-consumer@file:\.\.\/fixture-peer-consumer\(fixture-peer-provider@file:\.\.\/fixture-peer-provider\)/
+);
 assert.match(wantedLockfile, /optional: true/);
 assert.match(workspace.readText("/workspace/project/node_modules/.modules.yaml"), /packageManager: pnpm@9\.15\.9/);
 assert.match(workspace.readText("/workspace/project/node_modules/.pnpm/lock.yaml"), /specifier: file:\.\.\/local-dep/);
-assert.match(workspace.readText("/workspace/project/node_modules/.pnpm/lock.yaml"), /specifier: file:\.\.\/fixture-optional/);
+assert.match(
+  workspace.readText("/workspace/project/node_modules/.pnpm/lock.yaml"),
+  /specifier: file:\.\.\/fixture-optional/
+);
 
 console.log("pnpm install cli module evaluation test ok");
 

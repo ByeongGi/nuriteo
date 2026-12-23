@@ -12,7 +12,8 @@ const fieldStyles = tv({
   slots: {
     root: "grid min-w-0 gap-2",
     label: "text-sm font-medium text-foreground",
-    input: "cursor-pointer py-1.5 file:mr-3 file:cursor-pointer file:rounded-sm file:border-0 file:bg-subtle file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-foreground",
+    input:
+      "cursor-pointer py-1.5 file:mr-3 file:cursor-pointer file:rounded-sm file:border-0 file:bg-subtle file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-foreground",
     hint: "m-0 text-xs leading-relaxed text-subtle-foreground"
   }
 });
@@ -25,7 +26,9 @@ export function ProjectZipImportField({ disabled }: Readonly<{ disabled: boolean
   const styles = fieldStyles();
   return (
     <div className={styles.root()}>
-      <label className={styles.label()} htmlFor="project-archive">{f.zipLabel}</label>
+      <label className={styles.label()} htmlFor="project-archive">
+        {f.zipLabel}
+      </label>
       <Input
         accept=".zip,application/zip,application/x-zip-compressed"
         aria-describedby="project-archive-hint"

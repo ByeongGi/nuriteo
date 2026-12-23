@@ -14,7 +14,10 @@ class MockWorker {
   }
 
   removeEventListener(type, listener) {
-    this.listeners.set(type, (this.listeners.get(type) || []).filter((item) => item !== listener));
+    this.listeners.set(
+      type,
+      (this.listeners.get(type) || []).filter((item) => item !== listener)
+    );
   }
 
   postMessage(message) {
@@ -25,9 +28,11 @@ class MockWorker {
       return;
     }
     if (message.type === "signal" && this.mode === "graceful") {
-      queueMicrotask(() => this.emit("message", {
-        data: { type: "exit", code: 0, pid: message.pid, generation: message.generation }
-      }));
+      queueMicrotask(() =>
+        this.emit("message", {
+          data: { type: "exit", code: 0, pid: message.pid, generation: message.generation }
+        })
+      );
       return;
     }
     if (this.mode === "hang") return;
@@ -80,8 +85,14 @@ assert.equal(ready.cwd, "/workspace/app");
 assert.equal(ready.env.NODE_ENV, "test");
 readyCase.workers[0].emit("message", { data: { type: "stdout", data: "hello\n" } });
 readyCase.workers[0].emit("message", { data: { type: "stderr", data: "warn\n" } });
-assert.deepEqual(readyCase.output.map((chunk) => `${chunk.stream}:${chunk.data.trim()}`), ["stdout:hello", "stderr:warn"]);
-assert.deepEqual(readyCase.table.output(prepared.pid).map((chunk) => chunk.at), [1234, 1234]);
+assert.deepEqual(
+  readyCase.output.map((chunk) => `${chunk.stream}:${chunk.data.trim()}`),
+  ["stdout:hello", "stderr:warn"]
+);
+assert.deepEqual(
+  readyCase.table.output(prepared.pid).map((chunk) => chunk.at),
+  [1234, 1234]
+);
 assert.equal(readyCase.table.writeStdin(prepared.pid, "yes\n"), true);
 assert.equal(readyCase.workers[0].stdin, "yes\n");
 assert.equal(readyCase.table.resize(prepared.pid, { cols: 120, rows: 36 }), true);
@@ -92,7 +103,10 @@ assert.deepEqual(readyCase.workers[0].messages.at(-1), {
   cols: 120,
   rows: 36
 });
-assert.deepEqual(readyCase.table.list({ activeOnly: true }).map((entry) => entry.pid), [prepared.pid]);
+assert.deepEqual(
+  readyCase.table.list({ activeOnly: true }).map((entry) => entry.pid),
+  [prepared.pid]
+);
 const exited = readyCase.table.stop(prepared.pid, 0);
 assert.equal(exited.status, "exited");
 assert.equal(exited.stdout, "hello\n");
@@ -176,15 +190,25 @@ assert.equal((await recoveredStart).status, "ready");
 churn.table.teardown();
 assert.equal(churn.table.registry.size(), 0);
 
-const failedFactory = new HostProcessTable({ workerFactory: () => { throw new Error("allocation failed"); } });
+const failedFactory = new HostProcessTable({
+  workerFactory: () => {
+    throw new Error("allocation failed");
+  }
+});
 const failedAllocation = failedFactory.prepare({ url: "/packages/workers/process-worker.ts" });
 assert.equal((await failedFactory.start(failedAllocation.pid)).status, "failed");
 assert.equal((await failedFactory.wait(failedAllocation.pid)).resourcesReleased, true);
 
-const failedPost = new HostProcessTable({ workerFactory: () => ({
-  postMessage() { throw new Error("post failed"); },
-  terminate() { throw new Error("terminate failed"); }
-}) });
+const failedPost = new HostProcessTable({
+  workerFactory: () => ({
+    postMessage() {
+      throw new Error("post failed");
+    },
+    terminate() {
+      throw new Error("terminate failed");
+    }
+  })
+});
 const failedSend = failedPost.prepare({ url: "/packages/workers/process-worker.ts" });
 assert.equal((await failedPost.start(failedSend.pid)).status, "failed");
 assert.equal((await failedPost.wait(failedSend.pid)).resourcesReleased, true);
@@ -204,17 +228,25 @@ await boundedCase.table.start(boundedPrepared.pid);
 assert.deepEqual(boundedCase.workers.at(-1).messages[0].argv, ["node", "script.js", "value;not-shell"]);
 assert.equal(boundedCase.workers.at(-1).messages[0].env.API_TOKEN, "secret");
 assert.equal(boundedCase.table.list().at(-1).env.API_TOKEN, "[REDACTED]");
-boundedCase.workers.at(-1).emit("message", { data: { type: "stdout", data: "123456", pid: boundedPrepared.pid, generation: boundedPrepared.generation } });
-boundedCase.workers.at(-1).emit("message", { data: { type: "stderr", data: "abcdef", pid: boundedPrepared.pid, generation: boundedPrepared.generation } });
+boundedCase.workers.at(-1).emit("message", {
+  data: { type: "stdout", data: "123456", pid: boundedPrepared.pid, generation: boundedPrepared.generation }
+});
+boundedCase.workers.at(-1).emit("message", {
+  data: { type: "stderr", data: "abcdef", pid: boundedPrepared.pid, generation: boundedPrepared.generation }
+});
 const boundedSnapshot = boundedCase.table.list().at(-1);
 assert.equal(boundedSnapshot.outputBytes <= 8, true);
 assert.equal(boundedSnapshot.outputDroppedBytes, 4);
 assert.equal(boundedCase.table.output(boundedPrepared.pid).length <= 2, true);
 assert.equal(boundedCase.table.writeStdin(boundedPrepared.pid, "1234"), true);
 assert.equal(boundedCase.table.writeStdin(boundedPrepared.pid, "5"), false);
-boundedCase.workers.at(-1).emit("message", { data: { type: "stdin-ack", bytes: 4, pid: boundedPrepared.pid, generation: boundedPrepared.generation } });
+boundedCase.workers.at(-1).emit("message", {
+  data: { type: "stdin-ack", bytes: 4, pid: boundedPrepared.pid, generation: boundedPrepared.generation }
+});
 assert.equal(boundedCase.table.writeStdin(boundedPrepared.pid, "5"), true);
-boundedCase.workers.at(-1).emit("message", { data: { type: "stdout", data: "stale", pid: boundedPrepared.pid, generation: boundedPrepared.generation + 1 } });
+boundedCase.workers.at(-1).emit("message", {
+  data: { type: "stdout", data: "stale", pid: boundedPrepared.pid, generation: boundedPrepared.generation + 1 }
+});
 assert.equal(boundedCase.table.list().at(-1).stdout.includes("stale"), false);
 boundedCase.table.teardown();
 

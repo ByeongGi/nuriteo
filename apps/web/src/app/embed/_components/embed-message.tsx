@@ -18,7 +18,14 @@ export function EmbedMessage({ actionHref, actionLabel, description, title }: Pr
       <StudioBootPanel heading="h1" title={title}>
         <p>{description}</p>
         {actionHref !== undefined && actionLabel !== undefined ? (
-          <a className={buttonVariants({ className: "mt-3 justify-self-center no-underline", variant: "primary" })} href={actionHref} rel="noopener" target="_blank">{actionLabel}</a>
+          <a
+            className={buttonVariants({ className: "mt-3 justify-self-center no-underline", variant: "primary" })}
+            href={actionHref}
+            rel="noopener"
+            target="_blank"
+          >
+            {actionLabel}
+          </a>
         ) : null}
       </StudioBootPanel>
     </main>

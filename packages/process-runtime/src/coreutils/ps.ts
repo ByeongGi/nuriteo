@@ -13,7 +13,12 @@ import type { Run } from "./lib/util.ts";
 type Context = { readonly accounts: Accounts; readonly boot: number; readonly now: number; readonly zone: Zone };
 
 /** One output column: its default header, minimum width, alignment, and value. */
-type Field = { readonly header: string; readonly width: number; readonly right: boolean; readonly value: (info: ProcessInfo, context: Context) => string };
+type Field = {
+  readonly header: string;
+  readonly width: number;
+  readonly right: boolean;
+  readonly value: (info: ProcessInfo, context: Context) => string;
+};
 
 /** `/proc/<pid>/stat`'s tty_nr as procps names it: `pts/N`, `ttyN`, or `?` for none. */
 function ttyName(tty: number): string {
@@ -122,7 +127,17 @@ function columns(run: Run, formats: readonly string[]): Column[] {
 }
 
 /** Which processes to list and how. */
-type Request = { all: boolean; bsd: boolean; mine: boolean; needTty: boolean; full: boolean; bsdUser: boolean; formats: string[]; pids: number[]; headers: boolean };
+type Request = {
+  all: boolean;
+  bsd: boolean;
+  mine: boolean;
+  needTty: boolean;
+  full: boolean;
+  bsdUser: boolean;
+  formats: string[];
+  pids: number[];
+  headers: boolean;
+};
 
 const NAME = "ps";
 const USAGE = "[-e|-A] [-f] [-o FORMAT]... [-p PID,...] [--no-headers] | ps [aux]";
@@ -131,13 +146,29 @@ const SUMMARY =
 const TABLE = [
   { key: "e", short: "e", help: "select all processes (-A is the same)" },
   { key: "f", short: "f", help: "full format: UID PID PPID C STIME TTY TIME CMD" },
-  { key: "o", short: "o", arg: "required" as const, value: "FORMAT", help: `user-defined columns: ${Object.keys(FIELDS).join(",")}, each NAME=HEADER to rename` },
+  {
+    key: "o",
+    short: "o",
+    arg: "required" as const,
+    value: "FORMAT",
+    help: `user-defined columns: ${Object.keys(FIELDS).join(",")}, each NAME=HEADER to rename`
+  },
   { key: "p", short: "p", arg: "required" as const, value: "PIDS", help: "select by process ID" },
   { key: "h", long: "no-headers", help: "print no header line" }
 ];
 
 function parse(run: Run): Request {
-  const request: Request = { all: false, bsd: false, mine: true, needTty: false, full: false, bsdUser: false, formats: [], pids: [], headers: true };
+  const request: Request = {
+    all: false,
+    bsd: false,
+    mine: true,
+    needTty: false,
+    full: false,
+    bsdUser: false,
+    formats: [],
+    pids: [],
+    headers: true
+  };
   const args = run.operands;
   for (let at = 0; at < args.length; at += 1) {
     const arg = args[at] as string;
@@ -149,9 +180,20 @@ function parse(run: Run): Request {
         if (letter === "e" || letter === "A") request.all = true;
         else if (letter === "f") request.full = true;
         else if (letter === "o" || letter === "p") {
-          const value = index + 1 < arg.length ? arg.slice(index + 1) : (args[(at += 1)] ?? run.usage(`option requires an argument -- '${letter}'`));
+          const value =
+            index + 1 < arg.length
+              ? arg.slice(index + 1)
+              : (args[(at += 1)] ?? run.usage(`option requires an argument -- '${letter}'`));
           if (letter === "o") request.formats.push(value);
-          else request.pids.push(...value.split(/[\s,]+/).filter((pid) => pid !== "").map((pid) => (/^\d+$/.test(pid) ? Number(pid) : run.usage(`process ID list syntax error: ${quote(pid)}`))));
+          else
+            request.pids.push(
+              ...value
+                .split(/[\s,]+/)
+                .filter((pid) => pid !== "")
+                .map((pid) =>
+                  /^\d+$/.test(pid) ? Number(pid) : run.usage(`process ID list syntax error: ${quote(pid)}`)
+                )
+            );
           break;
         } else run.usage(`invalid option -- '${letter}'`);
       }
@@ -181,7 +223,14 @@ export default utility({
       return 0;
     }
     const request = parse(run);
-    const format = request.formats.length > 0 ? request.formats : request.bsdUser ? USER_FORMAT : request.full ? FULL_FORMAT : DEFAULT_FORMAT;
+    const format =
+      request.formats.length > 0
+        ? request.formats
+        : request.bsdUser
+          ? USER_FORMAT
+          : request.full
+            ? FULL_FORMAT
+            : DEFAULT_FORMAT;
     const shown = columns(run, format);
     const { sys } = run;
     const self = sys.getpid();
@@ -190,13 +239,16 @@ export default utility({
     const selected = readProcesses(sys).filter((info) => {
       if (request.pids.length > 0) return request.pids.includes(info.pid);
       if (request.all) return true;
-      if (request.bsd) return (!request.mine || info.uid === euid) && (!request.needTty || info.tty !== 0 || info.pid === self);
+      if (request.bsd)
+        return (!request.mine || info.uid === euid) && (!request.needTty || info.tty !== 0 || info.pid === self);
       return info.uid === euid && info.sid === session;
     });
     const now = sys.clock_gettime(SYSCALL_FLAGS.clock.CLOCK_REALTIME).tv_sec;
     const context: Context = { accounts: new Accounts(sys), boot: bootTime(sys), now, zone: parseZone(run.env["TZ"]) };
     const rows = selected.map((info) => shown.map(({ field }) => field.value(info, context)));
-    const widths = shown.map((column, index) => Math.max(column.field.width, column.header.length, ...rows.map((row) => (row[index] as string).length)));
+    const widths = shown.map((column, index) =>
+      Math.max(column.field.width, column.header.length, ...rows.map((row) => (row[index] as string).length))
+    );
     const line = (cells: readonly string[]) =>
       cells
         .map((cell, index) => {
@@ -205,7 +257,8 @@ export default utility({
           return (shown[index] as Column).field.right ? cell.padStart(width) : last ? cell : cell.padEnd(width);
         })
         .join(" ");
-    if (request.headers && shown.some((column) => column.header !== "")) run.out.text(`${line(shown.map((column) => column.header))}\n`);
+    if (request.headers && shown.some((column) => column.header !== ""))
+      run.out.text(`${line(shown.map((column) => column.header))}\n`);
     for (const row of rows) run.out.text(`${line(row)}\n`);
     return request.pids.length > 0 && selected.length === 0 ? 1 : 0;
   }

@@ -22,7 +22,8 @@ export const en: Messages = {
     skipToContent: "Skip to content"
   },
   metadata: {
-    description: "A self-hosted workspace for building and running Node.js projects in the browser, with nothing to install."
+    description:
+      "A self-hosted workspace for building and running Node.js projects in the browser, with nothing to install."
   },
   errors: {
     goHome: "Go home",
@@ -32,12 +33,15 @@ export const en: Messages = {
     backToWorkspaceList: "Back to workspaces",
     backToOperations: "Back to operations",
     loadFailedTitle: "This page couldn't load",
-    loadFailedDescription: "This may be temporary. Work you already saved is safe, but you may need to re-enter anything you hadn't saved.",
+    loadFailedDescription:
+      "This may be temporary. Work you already saved is safe, but you may need to re-enter anything you hadn't saved.",
     notFoundTitle: "Page not found",
-    notFoundDescription: "The address may have changed or the page was deleted. Pages you don't have access to also show up like this.",
+    notFoundDescription:
+      "The address may have changed or the page was deleted. Pages you don't have access to also show up like this.",
     referenceForAdmin: "Share this with your administrator. Error ID",
     homeUnavailableTitle: "Can't reach NURITEO",
-    homeUnavailableDescription: "The server is starting or not responding right now. Your saved projects and settings are safe. Try again in a moment.",
+    homeUnavailableDescription:
+      "The server is starting or not responding right now. Your saved projects and settings are safe. Try again in a moment.",
     workspaceUnavailableTitle: "Workspaces are temporarily unavailable",
     workspaceUnavailableDescription: "Couldn't connect to the server. Your saved work is safe. Try again in a moment."
   },
@@ -90,9 +94,11 @@ export const en: Messages = {
     browseExamples: "Browse public examples",
     featuresLabel: "What NURITEO offers",
     featureBrowserTitle: "All you need is a browser",
-    featureBrowserDescription: "No Node.js or editor to install. Open a project and see the code and its running result side by side.",
+    featureBrowserDescription:
+      "No Node.js or editor to install. Open a project and see the code and its running result side by side.",
     featureSelfHostedTitle: "Kept on your own servers",
-    featureSelfHostedDescription: "Code and accounts are stored on servers your organization runs. No outside service to sign up for.",
+    featureSelfHostedDescription:
+      "Code and accounts are stored on servers your organization runs. No outside service to sign up for.",
     featureTeamTitle: "Built for teams",
     featureTeamDescription: "Invite colleagues to a workspace and decide, per project, who can view and who can edit.",
     previewCaption: "Example of editing code in Studio and checking the running result",
@@ -175,7 +181,8 @@ export const en: Messages = {
     metadataTitle: "Sign in",
     title: "Sign in",
     reauthenticationTitle: "Please sign in again",
-    reauthenticationDescription: "Before an important action we confirm it's you once more. After signing in you'll return to where you were.",
+    reauthenticationDescription:
+      "Before an important action we confirm it's you once more. After signing in you'll return to where you were.",
     returnWithoutSignIn: "Go back without signing in",
     help: "If you don't have an account or forgot your password, contact your administrator.",
     activated: "Your account is ready. Sign in with the password you just set.",
@@ -193,7 +200,8 @@ export const en: Messages = {
     invalidCredentials: "The email or password is incorrect. Please try again.",
     serverFailed: "A server problem stopped the sign-in. Try again in a moment.",
     unavailableTitle: "Sign-in is unavailable right now",
-    unavailableDescription: "The server isn't responding right now. Your account and saved work are unaffected. Try again in a moment.",
+    unavailableDescription:
+      "The server isn't responding right now. Your account and saved work are unaffected. Try again in a moment.",
     checkingSession: "Checking your session"
   },
   relativeTime: {
@@ -217,15 +225,16 @@ export const en: Messages = {
       "vite-svelte": "A lightweight web app built from Svelte 5 components. Edits show up in the preview right away.",
       "node-express": "An HTTP API server. The port it opens shows in the preview, and it restarts when you save.",
       "vite-vanilla": "Start from TypeScript, HTML and CSS without a framework.",
-      "next-dashboard": "An admin app to search, create and update orders, built on server components and server actions.",
+      "next-dashboard":
+        "An admin app to search, create and update orders, built on server components and server actions.",
       "react-kanban": "A task board with drag and drop, undo, search and saving in the browser.",
       "express-chat": "A chat server with rooms. Messages arrive instantly and are kept in a file."
     },
     groups: {
-      "framework": "Frameworks",
-      "backend": "Backend",
-      "basic": "Basic",
-      "example": "Examples"
+      framework: "Frameworks",
+      backend: "Backend",
+      basic: "Basic",
+      example: "Examples"
     },
     legend: "Starter template",
     recommended: "Recommended",
@@ -293,9 +302,11 @@ export const en: Messages = {
     settingsLabel: "{name} project settings",
     changed: "updated",
     emptyArchivedTitle: "No archived projects",
-    emptyArchivedDescription: "Projects you archive from project settings collect here. You can restore them at any time.",
+    emptyArchivedDescription:
+      "Projects you archive from project settings collect here. You can restore them at any time.",
     emptyMemberTitle: "No projects to show",
-    emptyMemberDescription: "Projects an owner shared with you directly appear here. Open projects shared with a team from the team page.",
+    emptyMemberDescription:
+      "Projects an owner shared with you directly appear here. Open projects shared with a team from the team page.",
     emptyTitle: "Create your first project",
     emptyDescription: "Write and run code right in the browser. Nothing to install.",
     startOptionsLabel: "Ways to start",
@@ -344,7 +355,8 @@ export const en: Messages = {
     loading: "Loading account settings",
     securityMetadataTitle: "Account security",
     securityUnavailableTitle: "Couldn't load security settings",
-    securityUnavailableDescription: "Your account and two-step verification settings haven't changed. Try again in a moment.",
+    securityUnavailableDescription:
+      "Your account and two-step verification settings haven't changed. Try again in a moment.",
     identitiesMetadataTitle: "Connected sign-ins",
     identitiesUnavailableTitle: "Couldn't load connected sign-ins",
     identitiesUnavailableDescription: "Your connected accounts haven't changed. Try again in a moment.",
@@ -389,15 +401,18 @@ export const en: Messages = {
     },
     header: {
       collaborateOnly: "Co-editing only",
-      collaborateOnlyTitle: "Another tab in this browser runs the project and saves to the server. Edits here reach that tab through co-editing.",
+      collaborateOnlyTitle:
+        "Another tab in this browser runs the project and saves to the server. Edits here reach that tab through co-editing.",
       saveDetails: "Show save details",
       saveStepsTitle: "Saving takes two steps",
       stepLocalTitle: "1. Apply to local draft",
       stepLocalApplying: "Applying",
       stepLocalApplied: "Applied",
-      stepLocalDescription: "Edits apply automatically and show in the preview. They live only in this tab, so a reload or closing the tab loses them.",
+      stepLocalDescription:
+        "Edits apply automatically and show in the preview. They live only in this tab, so a reload or closing the tab loses them.",
       stepServerTitle: "2. Save to server",
-      stepServerDescription: "Press the ‘Save to server’ button above or {shortcut} to keep changes in the project. Next time you open it, you'll see what you saved.",
+      stepServerDescription:
+        "Press the ‘Save to server’ button above or {shortcut} to keep changes in the project. Next time you open it, you'll see what you saved.",
       readOnly: "Read-only",
       editable: "Editable",
       exitFocus: "Exit focus mode",

@@ -20,13 +20,14 @@ export function createHostProcessShellCommand(options: HostProcessShellCommandOp
     });
     const pendingInput: string[] = [];
     let processReady = false;
-    const stopInput = terminal?.onInput((data) => {
-      if (!processReady) {
-        pendingInput.push(data);
-        return;
-      }
-      options.table.writeStdin(prepared.pid, data);
-    }) || (() => undefined);
+    const stopInput =
+      terminal?.onInput((data) => {
+        if (!processReady) {
+          pendingInput.push(data);
+          return;
+        }
+        options.table.writeStdin(prepared.pid, data);
+      }) || (() => undefined);
     const stopResize = terminal?.onResize((size) => options.table.resize(prepared.pid, size)) || (() => undefined);
     const abort = () => {
       const reason = signal?.reason;
@@ -46,9 +47,8 @@ export function createHostProcessShellCommand(options: HostProcessShellCommandOp
       }
       pendingInput.length = 0;
       if (stdin) options.table.writeStdin(prepared.pid, stdin);
-      const final = options.waitForExit === false || started.status !== "ready"
-        ? started
-        : await options.table.wait(prepared.pid);
+      const final =
+        options.waitForExit === false || started.status !== "ready" ? started : await options.table.wait(prepared.pid);
       return {
         argv: [...argv],
         exitCode: final.exitCode ?? 0,

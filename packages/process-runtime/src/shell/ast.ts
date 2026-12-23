@@ -9,7 +9,13 @@ export type WordPart =
   /** `"..."`: its parts are quoted; it keeps an empty word a field, and `"$@"` its own semantics. */
   | { readonly kind: "dquote"; readonly parts: readonly WordPart[] }
   /** `$name` or `${name op arg}`; `replacement` is the bash `${name/pattern/replacement}` part. */
-  | { readonly kind: "param"; readonly name: string; readonly op?: ParamOp; readonly arg?: Word; readonly replacement?: Word }
+  | {
+      readonly kind: "param";
+      readonly name: string;
+      readonly op?: ParamOp;
+      readonly arg?: Word;
+      readonly replacement?: Word;
+    }
   /** `${#name}`. */
   | { readonly kind: "length"; readonly name: string }
   | { readonly kind: "command"; readonly body: List }
@@ -75,22 +81,56 @@ export type CaseItem = { readonly patterns: readonly Word[]; readonly body: List
 export type Compound =
   | { readonly kind: "subshell"; readonly line: number; readonly body: List; readonly redirects: readonly Redirect[] }
   | { readonly kind: "group"; readonly line: number; readonly body: List; readonly redirects: readonly Redirect[] }
-  | { readonly kind: "if"; readonly line: number; readonly clauses: readonly { readonly test: List; readonly body: List }[]; readonly otherwise?: List; readonly redirects: readonly Redirect[] }
-  | { readonly kind: "loop"; readonly line: number; readonly until: boolean; readonly test: List; readonly body: List; readonly redirects: readonly Redirect[] }
-  | { readonly kind: "for"; readonly line: number; readonly name: string; readonly items?: readonly Word[]; readonly body: List; readonly redirects: readonly Redirect[] }
-  | { readonly kind: "case"; readonly line: number; readonly word: Word; readonly items: readonly CaseItem[]; readonly redirects: readonly Redirect[] }
+  | {
+      readonly kind: "if";
+      readonly line: number;
+      readonly clauses: readonly { readonly test: List; readonly body: List }[];
+      readonly otherwise?: List;
+      readonly redirects: readonly Redirect[];
+    }
+  | {
+      readonly kind: "loop";
+      readonly line: number;
+      readonly until: boolean;
+      readonly test: List;
+      readonly body: List;
+      readonly redirects: readonly Redirect[];
+    }
+  | {
+      readonly kind: "for";
+      readonly line: number;
+      readonly name: string;
+      readonly items?: readonly Word[];
+      readonly body: List;
+      readonly redirects: readonly Redirect[];
+    }
+  | {
+      readonly kind: "case";
+      readonly line: number;
+      readonly word: Word;
+      readonly items: readonly CaseItem[];
+      readonly redirects: readonly Redirect[];
+    }
   /** bash `[[ ... ]]`. */
   | { readonly kind: "cond"; readonly line: number; readonly expr: CondExpr; readonly redirects: readonly Redirect[] }
   /** bash `(( ... ))`. */
   | { readonly kind: "arithcmd"; readonly line: number; readonly expr: Word; readonly redirects: readonly Redirect[] };
 
-export type FunctionDef = { readonly kind: "function"; readonly line: number; readonly name: string; readonly body: Compound };
+export type FunctionDef = {
+  readonly kind: "function";
+  readonly line: number;
+  readonly name: string;
+  readonly body: Compound;
+};
 
 export type Command = Simple | Compound | FunctionDef;
 
 export type Pipeline = { readonly bang: boolean; readonly commands: readonly Command[] };
 
-export type AndOr = { readonly first: Pipeline; readonly rest: readonly { readonly op: "&&" | "||"; readonly pipeline: Pipeline }[] };
+export type AndOr = {
+  readonly first: Pipeline;
+  readonly rest: readonly { readonly op: "&&" | "||"; readonly pipeline: Pipeline }[];
+};
 
 export type ListItem = { readonly andOr: AndOr; readonly async: boolean };
 

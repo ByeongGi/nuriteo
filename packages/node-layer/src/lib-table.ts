@@ -58,9 +58,14 @@ export function libSources(table: Uint8Array): BuiltinSources {
   const sources: Record<string, string> = {};
   for (let index = 0; index < count; index += 1) {
     const entry = 4 + index * ENTRY_WORDS * 4;
-    const [idStart, idLength, sourceStart, sourceLength] = [0, 4, 8, 12].map((offset) => view.getUint32(entry + offset, true)) as [number, number, number, number];
+    const [idStart, idLength, sourceStart, sourceLength] = [0, 4, 8, 12].map((offset) =>
+      view.getUint32(entry + offset, true)
+    ) as [number, number, number, number];
     if (idStart + idLength > table.byteLength || sourceStart + sourceLength > table.byteLength) fail();
-    Object.defineProperty(sources, decode(idStart, idLength), { enumerable: true, get: () => decode(sourceStart, sourceLength) });
+    Object.defineProperty(sources, decode(idStart, idLength), {
+      enumerable: true,
+      get: () => decode(sourceStart, sourceLength)
+    });
   }
   return sources;
 }

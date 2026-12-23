@@ -111,7 +111,10 @@ function messageCodec(runtime: Runtime): MessageCodec | undefined {
   if (cached !== undefined || runtime.internalBinding === undefined) return cached;
   type Serializer = { writeHeader(): void; writeValue(value: unknown): boolean; releaseBuffer(): Uint8Array };
   type Deserializer = { readHeader(): void; readValue(): unknown };
-  const v8 = runtime.internalBinding("serdes") as { Serializer: new () => Serializer; Deserializer: new (bytes: Uint8Array) => Deserializer };
+  const v8 = runtime.internalBinding("serdes") as {
+    Serializer: new () => Serializer;
+    Deserializer: new (bytes: Uint8Array) => Deserializer;
+  };
   const codec: MessageCodec = {
     encode(value) {
       try {
@@ -134,7 +137,9 @@ function messageCodec(runtime: Runtime): MessageCodec | undefined {
 }
 
 function symbolTable(entries: readonly (readonly [string, string])[], key: "name" | "description"): SymbolTable {
-  return Object.fromEntries(entries.map(([name, description]) => [key === "name" ? name : description, Symbol(description)]));
+  return Object.fromEntries(
+    entries.map(([name, description]) => [key === "name" ? name : description, Symbol(description)])
+  );
 }
 
 /** The object CreateProcessObject builds in C++: its prototype is the one Node rebases onto EventEmitter. */
@@ -146,7 +151,9 @@ function processObject(
   writeStderr: (text: string) => void
 ): Record<PropertyKey, unknown> {
   const constructor = function process(): void {};
-  const process: Record<PropertyKey, unknown> = Object.create(Object.create(Object.prototype, { constructor: { value: constructor, writable: true, configurable: true } }));
+  const process: Record<PropertyKey, unknown> = Object.create(
+    Object.create(Object.prototype, { constructor: { value: constructor, writable: true, configurable: true } })
+  );
   Object.assign(process, {
     version: `v${NODE_VERSIONS.node}`,
     versions: { ...NODE_VERSIONS },
@@ -169,7 +176,9 @@ function processObject(
  */
 /** A host that relays outbound connections says so in its runners' shared data as `{ network: "bridge" }`. */
 function networkMode(shared: unknown): NetworkMode {
-  return typeof shared === "object" && shared !== null && Reflect.get(shared, "network") === "bridge" ? "bridge" : "offline";
+  return typeof shared === "object" && shared !== null && Reflect.get(shared, "network") === "bridge"
+    ? "bridge"
+    : "offline";
 }
 
 export function runNode(options: RunNodeOptions): void {
@@ -181,13 +190,14 @@ export function runNode(options: RunNodeOptions): void {
   const writeStderr = (message: string): void => {
     try {
       const bytes = encoder.encode(message);
-      for (let done = 0; done < bytes.byteLength; ) done += sys.write(2, bytes.subarray(done));
+      for (let done = 0; done < bytes.byteLength;) done += sys.write(2, bytes.subarray(done));
     } catch {
       // A process without a usable fd 2 says nothing, as Node's own stderr writes would.
     }
   };
 
-  const role: ThreadRole = context.thread === undefined ? { kind: "main" } : { kind: "worker", payload: parseThreadPayload(context.thread) };
+  const role: ThreadRole =
+    context.thread === undefined ? { kind: "main" } : { kind: "worker", payload: parseThreadPayload(context.thread) };
   const worker = role.kind === "worker" ? role.payload : undefined;
   const stdinIsTTY = (): boolean => {
     try {
@@ -204,7 +214,10 @@ export function runNode(options: RunNodeOptions): void {
     command =
       worker === undefined
         ? parseNodeCommand(context.argv, context.env["NODE_OPTIONS"])
-        : parseNodeCommand([context.argv[0] ?? "node", ...worker.execArgv, "-e", ""], worker.env instanceof SharedArrayBuffer ? undefined : worker.env["NODE_OPTIONS"]);
+        : parseNodeCommand(
+            [context.argv[0] ?? "node", ...worker.execArgv, "-e", ""],
+            worker.env instanceof SharedArrayBuffer ? undefined : worker.env["NODE_OPTIONS"]
+          );
     main = worker === undefined ? nodeMain(command, stdinIsTTY) : "worker_thread";
   } catch (error) {
     if (!(error instanceof NodeCliError)) throw error;
@@ -213,7 +226,7 @@ export function runNode(options: RunNodeOptions): void {
   }
   if (main === "version") {
     const line = encoder.encode(`v${NODE_VERSIONS.node}\n`);
-    for (let done = 0; done < line.byteLength; ) done += sys.write(1, line.subarray(done));
+    for (let done = 0; done < line.byteLength;) done += sys.write(1, line.subarray(done));
     return context.exit(0);
   }
 
@@ -283,20 +296,36 @@ export function runNode(options: RunNodeOptions): void {
   }
 
   // The substitution table's and the platform's variables are defaults the process's own environment overrides.
-  const bundler = worker === undefined ? nextBundler(command.argv, { ...substitutionEnvironment(defaultSubstitutionTable()), ...PLATFORM_ENVIRONMENT, ...context.env }) : undefined;
+  const bundler =
+    worker === undefined
+      ? nextBundler(command.argv, {
+          ...substitutionEnvironment(defaultSubstitutionTable()),
+          ...PLATFORM_ENVIRONMENT,
+          ...context.env
+        })
+      : undefined;
   const config: Runtime["config"] = {
     argv: worker === undefined ? command.argv : [command.argv[0] ?? "node"],
     execArgv: worker?.execArgv ?? command.execArgv,
     execPath: context.image.path,
-    env: bundler !== undefined ? { ...bundler.env } : worker?.env instanceof SharedArrayBuffer ? {} : (worker?.env ?? {}),
+    env:
+      bundler !== undefined ? { ...bundler.env } : worker?.env instanceof SharedArrayBuffer ? {} : (worker?.env ?? {}),
     options: command.options
   };
-  const env = new ProcessEnv(worker?.env instanceof SharedArrayBuffer ? new SharedEnv(worker.env) : new LocalEnv(config.env));
+  const env = new ProcessEnv(
+    worker?.env instanceof SharedArrayBuffer ? new SharedEnv(worker.env) : new LocalEnv(config.env)
+  );
   const process = processObject(config, env.proxy, exitInfo, privateSymbols, writeStderr);
   const threads: Threads = {
     role,
     shared: worker?.shared ?? mainThreadShared(sys.getpid(), Math.random().toString(36).slice(2)),
-    ports: host.ports === undefined ? undefined : new PortHub({ host, loop, perIsolateSymbols, perContextExports, privateSymbols, codec: () => messageCodec(runtime) }, host.ports),
+    ports:
+      host.ports === undefined
+        ? undefined
+        : new PortHub(
+            { host, loop, perIsolateSymbols, perContextExports, privateSymbols, codec: () => messageCodec(runtime) },
+            host.ports
+          ),
     client: new ThreadClient(context.host),
     shareEnv: () => env.share()
   };
@@ -366,14 +395,22 @@ export function runNode(options: RunNodeOptions): void {
   context.trapFaults({
     error: (error) => onFatal(error, false),
     // Node's callback records the current frame for the 'unhandledRejection' handler: put back the one the rejection happened in.
-    unhandledRejection: (promise, reason) => runInFrame(rejectionFrame(reason), () => runtime.promiseRejectCallback?.(PROMISE_REJECT_EVENTS.kPromiseRejectWithNoHandler, promise, reason)),
-    rejectionHandled: (promise) => runtime.promiseRejectCallback?.(PROMISE_REJECT_EVENTS.kPromiseHandlerAddedAfterReject, promise, undefined)
+    unhandledRejection: (promise, reason) =>
+      runInFrame(rejectionFrame(reason), () =>
+        runtime.promiseRejectCallback?.(PROMISE_REJECT_EVENTS.kPromiseRejectWithNoHandler, promise, reason)
+      ),
+    rejectionHandled: (promise) =>
+      runtime.promiseRejectCallback?.(PROMISE_REJECT_EVENTS.kPromiseHandlerAddedAfterReject, promise, undefined)
   });
 
   installAsyncContext();
   const primordials: Record<string, unknown> = {};
   perContextExports["primordials"] = primordials;
-  for (const id of ["internal/per_context/primordials", "internal/per_context/domexception", "internal/per_context/messageport"]) {
+  for (const id of [
+    "internal/per_context/primordials",
+    "internal/per_context/domexception",
+    "internal/per_context/messageport"
+  ]) {
     builtins.compile(id)(perContextExports, primordials, privateSymbols, perIsolateSymbols);
   }
   builtins.compile("internal/bootstrap/realm")(
@@ -385,13 +422,18 @@ export function runNode(options: RunNodeOptions): void {
     primordials
   );
   const { requireBuiltin, internalBinding } = runtime;
-  if (requireBuiltin === undefined || internalBinding === undefined) throw new Error("internal/bootstrap/realm did not hand over its loaders");
+  if (requireBuiltin === undefined || internalBinding === undefined)
+    throw new Error("internal/bootstrap/realm did not hand over its loaders");
   for (const id of [
     "internal/bootstrap/node",
     "internal/bootstrap/web/exposed-wildcard",
     "internal/bootstrap/web/exposed-window-or-worker",
-    worker === undefined ? "internal/bootstrap/switches/is_main_thread" : "internal/bootstrap/switches/is_not_main_thread",
-    worker === undefined ? "internal/bootstrap/switches/does_own_process_state" : "internal/bootstrap/switches/does_not_own_process_state"
+    worker === undefined
+      ? "internal/bootstrap/switches/is_main_thread"
+      : "internal/bootstrap/switches/is_not_main_thread",
+    worker === undefined
+      ? "internal/bootstrap/switches/does_own_process_state"
+      : "internal/bootstrap/switches/does_not_own_process_state"
   ]) {
     builtins.compile(id)(process, requireBuiltin, internalBinding, primordials);
   }

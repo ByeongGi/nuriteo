@@ -14,12 +14,27 @@ export function WorkspaceNameForm({ etag, organization }: Readonly<{ etag: strin
   const { error, isPending, rename, status } = useWorkspaceNameForm(organization.id, etag);
   const w = useMessages().workspacePages;
   return (
-    <Panel description={formatMessage(w.workspaceSettings.nameDescription, { slug: organization.slug })} title={w.workspaceSettings.nameTitle}>
+    <Panel
+      description={formatMessage(w.workspaceSettings.nameDescription, { slug: organization.slug })}
+      title={w.workspaceSettings.nameTitle}
+    >
       <form aria-busy={isPending} className="grid gap-4" onSubmit={rename}>
-        <TextField autoComplete="off" defaultValue={organization.displayName} disabled={isPending} key={organization.displayName} label={w.workspaceSettings.nameTitle} labelHidden maxLength={200} name="displayName" required />
+        <TextField
+          autoComplete="off"
+          defaultValue={organization.displayName}
+          disabled={isPending}
+          key={organization.displayName}
+          label={w.workspaceSettings.nameTitle}
+          labelHidden
+          maxLength={200}
+          name="displayName"
+          required
+        />
         {status === undefined ? null : <Feedback tone="success">{status}</Feedback>}
         {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
-        <Button className="justify-self-start" disabled={isPending} type="submit" variant="primary">{isPending ? w.common.saving : w.common.saveName}</Button>
+        <Button className="justify-self-start" disabled={isPending} type="submit" variant="primary">
+          {isPending ? w.common.saving : w.common.saveName}
+        </Button>
       </form>
     </Panel>
   );

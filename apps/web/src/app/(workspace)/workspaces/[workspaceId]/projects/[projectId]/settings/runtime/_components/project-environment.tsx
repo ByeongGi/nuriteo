@@ -30,7 +30,10 @@ function kindOptions(e: EnvironmentMessages) {
 const MASK = "••••••••";
 const PREVIEW_CHARACTERS = 80;
 
-export function ProjectEnvironmentSettings({ initial, target }: Readonly<{
+export function ProjectEnvironmentSettings({
+  initial,
+  target
+}: Readonly<{
   initial: ProjectEnvironment;
   target: ProjectEnvironmentTarget;
 }>) {
@@ -43,9 +46,7 @@ export function ProjectEnvironmentSettings({ initial, target }: Readonly<{
     <>
       <EnvironmentFeedback feedback={state.feedback} />
       <Panel
-        description={canEdit
-          ? e.descriptionEditable
-          : e.descriptionReadOnly}
+        description={canEdit ? e.descriptionEditable : e.descriptionReadOnly}
         flush={items.length > 0}
         title={items.length === 0 ? e.title : formatMessage(e.countTitle, { count: items.length })}
       >
@@ -53,7 +54,9 @@ export function ProjectEnvironmentSettings({ initial, target }: Readonly<{
           <EmptyState title={e.emptyTitle}>{emptyDescription(canEdit, e)}</EmptyState>
         ) : (
           <RowList busy={state.isPending} label={e.title}>
-            {items.map((variable) => <VariableRow canEdit={canEdit} key={variable.name} state={state} variable={variable} />)}
+            {items.map((variable) => (
+              <VariableRow canEdit={canEdit} key={variable.name} state={state} variable={variable} />
+            ))}
           </RowList>
         )}
       </Panel>
@@ -83,17 +86,50 @@ function emptyDescription(canEdit: boolean, e: EnvironmentMessages): string {
   return canEdit ? e.emptyEditable : e.emptyReadOnly;
 }
 
-function VariableRow({ canEdit, state, variable }: Readonly<{ canEdit: boolean; state: EnvironmentState; variable: EnvironmentVariable }>) {
+function VariableRow({
+  canEdit,
+  state,
+  variable
+}: Readonly<{ canEdit: boolean; state: EnvironmentState; variable: EnvironmentVariable }>) {
   const t = useMessages();
   const e = t.workspacePages.project.environment;
-  const badge = variable.kind === "secret" ? <Badge size="sm" tone="warning" variant="status">{e.kindSecret}</Badge> : null;
+  const badge =
+    variable.kind === "secret" ? (
+      <Badge size="sm" tone="warning" variant="status">
+        {e.kindSecret}
+      </Badge>
+    ) : null;
   const actions = (
     <>
-      <Button aria-label={formatMessage(e.rowChangeLabel, { name: variable.name })} disabled={state.isPending} size="sm" variant="ghost" onClick={() => state.startEditing(variable)}>{e.changeValue}</Button>
-      <Button aria-label={formatMessage(e.rowDeleteLabel, { name: variable.name })} disabled={state.isPending} size="sm" variant="ghost" onClick={() => state.setPendingDeletion(variable)}>{e.delete}</Button>
+      <Button
+        aria-label={formatMessage(e.rowChangeLabel, { name: variable.name })}
+        disabled={state.isPending}
+        size="sm"
+        variant="ghost"
+        onClick={() => state.startEditing(variable)}
+      >
+        {e.changeValue}
+      </Button>
+      <Button
+        aria-label={formatMessage(e.rowDeleteLabel, { name: variable.name })}
+        disabled={state.isPending}
+        size="sm"
+        variant="ghost"
+        onClick={() => state.setPendingDeletion(variable)}
+      >
+        {e.delete}
+      </Button>
     </>
   );
-  return <Row badges={badge} end={canEdit ? actions : undefined} meta={valuePreview(variable, canEdit, e)} name={variable.name} wide />;
+  return (
+    <Row
+      badges={badge}
+      end={canEdit ? actions : undefined}
+      meta={valuePreview(variable, canEdit, e)}
+      name={variable.name}
+      wide
+    />
+  );
 }
 
 function VariableForm({ state }: Readonly<{ state: EnvironmentState }>) {
@@ -103,13 +139,22 @@ function VariableForm({ state }: Readonly<{ state: EnvironmentState }>) {
   const e = t.workspacePages.project.environment;
   return (
     <Panel
-      description={secret
-        ? e.secretDescription
-        : e.plainDescription}
+      description={secret ? e.secretDescription : e.plainDescription}
       title={editing === undefined ? e.addTitle : formatMessage(e.editTitle, { name: editing.name })}
     >
-      <form aria-busy={isPending} className="grid gap-4" key={editing?.name ?? "new"} onSubmit={(event) => void state.save(event)}>
-        <SegmentedControl aria-label={e.kindLabel} disabled={isPending} options={kindOptions(e)} value={kind} onValueChange={state.setKind} />
+      <form
+        aria-busy={isPending}
+        className="grid gap-4"
+        key={editing?.name ?? "new"}
+        onSubmit={(event) => void state.save(event)}
+      >
+        <SegmentedControl
+          aria-label={e.kindLabel}
+          disabled={isPending}
+          options={kindOptions(e)}
+          value={kind}
+          onValueChange={state.setKind}
+        />
         {editing === undefined ? (
           <TextField
             autoCapitalize="characters"
@@ -124,24 +169,51 @@ function VariableForm({ state }: Readonly<{ state: EnvironmentState }>) {
             spellCheck={false}
           />
         ) : null}
-        {secret ? <SecretValueField editing={editing} isPending={isPending} /> : <PlainValueField editing={editing} isPending={isPending} />}
+        {secret ? (
+          <SecretValueField editing={editing} isPending={isPending} />
+        ) : (
+          <PlainValueField editing={editing} isPending={isPending} />
+        )}
         <div className="flex flex-wrap gap-2">
-          <Button disabled={isPending} type="submit" variant="primary">{submitLabel(isPending, editing, e, t.workspacePages.common.saving)}</Button>
-          {editing === undefined ? null : <Button disabled={isPending} type="button" variant="ghost" onClick={() => state.startEditing(undefined)}>{t.common.cancel}</Button>}
+          <Button disabled={isPending} type="submit" variant="primary">
+            {submitLabel(isPending, editing, e, t.workspacePages.common.saving)}
+          </Button>
+          {editing === undefined ? null : (
+            <Button disabled={isPending} type="button" variant="ghost" onClick={() => state.startEditing(undefined)}>
+              {t.common.cancel}
+            </Button>
+          )}
         </div>
       </form>
     </Panel>
   );
 }
 
-function SecretValueField({ editing, isPending }: Readonly<{ editing: EnvironmentVariable | undefined; isPending: boolean }>) {
+function SecretValueField({
+  editing,
+  isPending
+}: Readonly<{ editing: EnvironmentVariable | undefined; isPending: boolean }>) {
   const t = useMessages();
   const e = t.workspacePages.project.environment;
   const description = editing?.kind === "secret" ? e.secretHidden : undefined;
-  return <TextField autoComplete="new-password" description={description} disabled={isPending} label={e.valueLabel} name="value" required spellCheck={false} type="password" />;
+  return (
+    <TextField
+      autoComplete="new-password"
+      description={description}
+      disabled={isPending}
+      label={e.valueLabel}
+      name="value"
+      required
+      spellCheck={false}
+      type="password"
+    />
+  );
 }
 
-function PlainValueField({ editing, isPending }: Readonly<{ editing: EnvironmentVariable | undefined; isPending: boolean }>) {
+function PlainValueField({
+  editing,
+  isPending
+}: Readonly<{ editing: EnvironmentVariable | undefined; isPending: boolean }>) {
   const current = editing?.kind === "plain" ? editing.value : null;
   const t = useMessages();
   const e = t.workspacePages.project.environment;
@@ -159,7 +231,12 @@ function PlainValueField({ editing, isPending }: Readonly<{ editing: Environment
   );
 }
 
-function submitLabel(isPending: boolean, editing: EnvironmentVariable | undefined, e: EnvironmentMessages, saving: string): string {
+function submitLabel(
+  isPending: boolean,
+  editing: EnvironmentVariable | undefined,
+  e: EnvironmentMessages,
+  saving: string
+): string {
   if (isPending) return saving;
   return editing === undefined ? e.add : e.saveValue;
 }
@@ -185,9 +262,23 @@ function DotenvImport({ state }: Readonly<{ state: EnvironmentState }>) {
           value={dotenv}
           onChange={(event) => state.setDotenv(event.target.value)}
         />
-        <SwitchField checked={state.importAsSecret} description={e.importAsSecretDescription} disabled={isPending} label={e.importAsSecret} onCheckedChange={state.setImportAsSecret} />
-        <SwitchField checked={state.overwrite} description={e.overwriteDescription} disabled={isPending} label={e.overwrite} onCheckedChange={state.setOverwrite} />
-        <Button className="justify-self-start" disabled={isPending || !ready} type="submit">{isPending ? e.importing : e.import}</Button>
+        <SwitchField
+          checked={state.importAsSecret}
+          description={e.importAsSecretDescription}
+          disabled={isPending}
+          label={e.importAsSecret}
+          onCheckedChange={state.setImportAsSecret}
+        />
+        <SwitchField
+          checked={state.overwrite}
+          description={e.overwriteDescription}
+          disabled={isPending}
+          label={e.overwrite}
+          onCheckedChange={state.setOverwrite}
+        />
+        <Button className="justify-self-start" disabled={isPending || !ready} type="submit">
+          {isPending ? e.importing : e.import}
+        </Button>
       </form>
     </Panel>
   );

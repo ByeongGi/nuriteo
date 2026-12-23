@@ -10,7 +10,11 @@ import type { AsyncSys } from "../../protocol/src/sys/index.ts";
 const { at: AT, open: O } = SYSCALL_FLAGS;
 
 /** npm 11.21.3 as Node v26.15.1 bundles it (deps/npm), Artistic-2.0; the digest covers every path, mode, and byte. */
-export const NPM_RELEASE = { version: "11.21.3", license: "Artistic-2.0", treeSha256: "f99efdeafedcc83b1120aa2ecfad9fad8edad36bf93620f559670a98e6a4e6d6" } as const;
+export const NPM_RELEASE = {
+  version: "11.21.3",
+  license: "Artistic-2.0",
+  treeSha256: "f99efdeafedcc83b1120aa2ecfad9fad8edad36bf93620f559670a98e6a4e6d6"
+} as const;
 
 export const NPM_PREFIX = "/home/user/.local";
 export const NPM_ROOT = `${NPM_PREFIX}/lib/node_modules/npm`;
@@ -32,7 +36,10 @@ export type ImageEntry =
   | { readonly kind: "link"; readonly path: string; readonly target: string };
 
 /** An image: a u32 manifest length, the JSON list of entries, then every file's bytes in entry order. */
-export function readImage(image: Uint8Array): { readonly entries: readonly ImageEntry[]; readonly bytes: (index: number) => Uint8Array } {
+export function readImage(image: Uint8Array): {
+  readonly entries: readonly ImageEntry[];
+  readonly bytes: (index: number) => Uint8Array;
+} {
   const length = new DataView(image.buffer, image.byteOffset, image.byteLength).getUint32(0, true);
   const entries = JSON.parse(new TextDecoder().decode(image.subarray(4, 4 + length))) as ImageEntry[];
   const offsets: number[] = [];
@@ -41,7 +48,8 @@ export function readImage(image: Uint8Array): { readonly entries: readonly Image
     offsets.push(at);
     if (entry.kind === "file") at += entry.size;
   }
-  if (at !== image.byteLength) throw new Error(`npm image is ${image.byteLength} bytes but its manifest describes ${at}`);
+  if (at !== image.byteLength)
+    throw new Error(`npm image is ${image.byteLength} bytes but its manifest describes ${at}`);
   return {
     entries,
     bytes: (index) => {
@@ -64,9 +72,13 @@ async function ignoreExists(call: Promise<unknown>): Promise<void> {
  * Writes the image into the kernel as the calling process (`user`). Idempotent: files are
  * rewritten, existing directories and links are kept. Parents of the prefix must exist.
  */
-export async function installNpm(sys: AsyncSys, image: Uint8Array): Promise<{ readonly files: number; readonly bytes: number }> {
+export async function installNpm(
+  sys: AsyncSys,
+  image: Uint8Array
+): Promise<{ readonly files: number; readonly bytes: number }> {
   const { entries, bytes } = readImage(image);
-  for (const dir of [NPM_PREFIX, `${NPM_PREFIX}/lib`, `${NPM_PREFIX}/lib/node_modules`, NPM_ROOT, NPM_BIN_DIR]) await ignoreExists(sys.mkdirat(AT.AT_FDCWD, dir, 0o755));
+  for (const dir of [NPM_PREFIX, `${NPM_PREFIX}/lib`, `${NPM_PREFIX}/lib/node_modules`, NPM_ROOT, NPM_BIN_DIR])
+    await ignoreExists(sys.mkdirat(AT.AT_FDCWD, dir, 0o755));
   let files = 0;
   let total = 0;
   for (const [index, entry] of entries.entries()) {
@@ -74,10 +86,15 @@ export async function installNpm(sys: AsyncSys, image: Uint8Array): Promise<{ re
     else if (entry.kind === "link") await ignoreExists(sys.symlinkat(entry.target, AT.AT_FDCWD, entry.path));
     else {
       const data = bytes(index);
-      const fd = await sys.openat(AT.AT_FDCWD, entry.path, O.O_CREAT | O.O_WRONLY | O.O_TRUNC | O.O_CLOEXEC, entry.mode);
+      const fd = await sys.openat(
+        AT.AT_FDCWD,
+        entry.path,
+        O.O_CREAT | O.O_WRONLY | O.O_TRUNC | O.O_CLOEXEC,
+        entry.mode
+      );
       try {
         await sys.fchmod(fd, entry.mode);
-        for (let done = 0; done < data.byteLength; ) done += await sys.write(fd, data.subarray(done));
+        for (let done = 0; done < data.byteLength;) done += await sys.write(fd, data.subarray(done));
       } finally {
         await sys.close(fd);
       }

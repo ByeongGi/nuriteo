@@ -17,6 +17,13 @@ export default async function AiSettingsPage() {
     return <AiSettingsConsole initialSettings={settings.data} />;
   } catch (error) {
     const copy = (await getMessages()).ai.admin;
-    return <EntryUnavailable title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/integrations/ai" />;
+    return (
+      <EntryUnavailable
+        title={copy.unavailableTitle}
+        description={copy.unavailableDescription}
+        reference={safeRequestReference(error)}
+        retryHref="/admin/integrations/ai"
+      />
+    );
   }
 }

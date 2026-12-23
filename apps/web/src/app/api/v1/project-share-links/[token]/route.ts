@@ -1,6 +1,8 @@
 import { sharedProjectResponse } from "#src/lib/api/share-link-bff.ts";
 
-interface Context { readonly params: Promise<{ readonly token: string }> }
+interface Context {
+  readonly params: Promise<{ readonly token: string }>;
+}
 
 export const dynamic = "force-dynamic";
 

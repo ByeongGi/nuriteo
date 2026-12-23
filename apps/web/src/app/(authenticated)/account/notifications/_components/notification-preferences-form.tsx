@@ -28,10 +28,13 @@ const notificationPreferencesStyles = tv({
 
 const OPTIONAL_EMAILS = ["accountAccess", "collaboration", "operations"] as const;
 
-export function NotificationPreferencesForm({ initialPreferences }: Readonly<{
+export function NotificationPreferencesForm({
+  initialPreferences
+}: Readonly<{
   initialPreferences: NotificationPreferences;
 }>) {
-  const { feedback, isEdited, isPending, markEdited, preferences, save } = useNotificationPreferencesForm(initialPreferences);
+  const { feedback, isEdited, isPending, markEdited, preferences, save } =
+    useNotificationPreferencesForm(initialPreferences);
   const m = useMessages().accountPages.notificationPreferences;
   const styles = notificationPreferencesStyles();
 
@@ -39,9 +42,7 @@ export function NotificationPreferencesForm({ initialPreferences }: Readonly<{
     <>
       <SectionHeader title={m.title} description={m.description} />
       <PageForm>
-        {preferences.smtpConfigured ? null : (
-          <SystemStateMessage tone="warning">{m.smtpMissing}</SystemStateMessage>
-        )}
+        {preferences.smtpConfigured ? null : <SystemStateMessage tone="warning">{m.smtpMissing}</SystemStateMessage>}
         <form className={styles.form()} onSubmit={save} aria-busy={isPending}>
           <Panel flush>
             <div className={styles.rows()}>
@@ -50,18 +51,30 @@ export function NotificationPreferencesForm({ initialPreferences }: Readonly<{
                   <span className={styles.label()}>{m.criticalLabel}</span>
                   <span className={styles.description()}>{m.criticalDescription}</span>
                 </span>
-                <Badge size="sm" variant="status">{m.alwaysOn}</Badge>
+                <Badge size="sm" variant="status">
+                  {m.alwaysOn}
+                </Badge>
               </div>
               {OPTIONAL_EMAILS.map((name) => (
                 <div className={styles.row()} key={name}>
-                  <SwitchField name={name} label={m.emails[name].label} description={m.emails[name].description} defaultChecked={initialPreferences[name]} onCheckedChange={markEdited} />
+                  <SwitchField
+                    name={name}
+                    label={m.emails[name].label}
+                    description={m.emails[name].description}
+                    defaultChecked={initialPreferences[name]}
+                    onCheckedChange={markEdited}
+                  />
                 </div>
               ))}
             </div>
           </Panel>
           <UnsavedChangesGuard when={isEdited} />
           <SystemStateFeedback feedback={feedback} />
-          <div><Button type="submit" variant="primary" disabled={isPending}>{isPending ? m.saving : m.save}</Button></div>
+          <div>
+            <Button type="submit" variant="primary" disabled={isPending}>
+              {isPending ? m.saving : m.save}
+            </Button>
+          </div>
         </form>
       </PageForm>
     </>

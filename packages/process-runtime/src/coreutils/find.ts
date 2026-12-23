@@ -43,7 +43,14 @@ type Settings = {
 };
 
 /** A -exec/-execdir/-ok: its command template, and for `{} +` the paths gathered so far. */
-type Exec = { readonly argv: readonly string[]; readonly plus: boolean; readonly inDir: boolean; batch: string[]; batchDir: string; size: number };
+type Exec = {
+  readonly argv: readonly string[];
+  readonly plus: boolean;
+  readonly inDir: boolean;
+  batch: string[];
+  batchDir: string;
+  size: number;
+};
 
 class FindError extends Error {}
 
@@ -158,7 +165,20 @@ function nameOf(run: Run, file: string, id: number): string {
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const MONTH_NAMES = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December"
+];
 
 /** A -printf time directive (`%Tk` and friends) in UTC, with GNU's ten-digit fractions. */
 function timeField(seconds: number, nanos: number, letter: string): string | undefined {
@@ -189,9 +209,18 @@ function timeField(seconds: number, nanos: number, letter: string): string | und
     B: () => MONTH_NAMES[date.getUTCMonth()] as string,
     p: () => (h < 12 ? "AM" : "PM"),
     s: () => String(seconds),
-    j: () => pad(Math.floor((Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) - Date.UTC(date.getUTCFullYear(), 0, 1)) / 86_400_000) + 1, 3),
+    j: () =>
+      pad(
+        Math.floor(
+          (Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()) -
+            Date.UTC(date.getUTCFullYear(), 0, 1)) /
+            86_400_000
+        ) + 1,
+        3
+      ),
     Z: () => "UTC",
-    "+": () => `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}+${pad(h)}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}.${fraction}`
+    "+": () =>
+      `${date.getUTCFullYear()}-${pad(date.getUTCMonth() + 1)}-${pad(date.getUTCDate())}+${pad(h)}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())}.${fraction}`
   };
   return fields[letter]?.();
 }
@@ -211,7 +240,17 @@ function printfFormat(run: Run, format: string): (file: Visit) => string {
     if (literal !== "") pieces.push(() => literal);
     text = "";
   };
-  const escapes: Readonly<Record<string, string>> = { n: "\n", t: "\t", "\\": "\\", a: "\x07", b: "\b", f: "\f", r: "\r", v: "\v", "0": "\0" };
+  const escapes: Readonly<Record<string, string>> = {
+    n: "\n",
+    t: "\t",
+    "\\": "\\",
+    a: "\x07",
+    b: "\b",
+    f: "\f",
+    r: "\r",
+    v: "\v",
+    "0": "\0"
+  };
   for (let at = 0; at < format.length; at += 1) {
     const char = format[at] as string;
     if (char === "\\") {
@@ -253,14 +292,20 @@ function printfFormat(run: Run, format: string): (file: Visit) => string {
     const precision = spec[3] === undefined ? undefined : Number(spec[3]);
     const pad = (value: string) => {
       const cut = precision === undefined ? value : value.slice(0, precision);
-      return flags.includes("-") ? cut.padEnd(width) : cut.padStart(width, flags.includes("0") && /^\d/.test(cut) ? "0" : " ");
+      return flags.includes("-")
+        ? cut.padEnd(width)
+        : cut.padStart(width, flags.includes("0") && /^\d/.test(cut) ? "0" : " ");
     };
     let field: (file: Visit) => string;
     if (directive === "T" || directive === "A" || directive === "C") {
       const letter = format[at + 1] ?? "";
       at += 1;
       const pick = (file: Visit): [number, number] =>
-        directive === "T" ? [file.stat.st_mtime, file.stat.st_mtime_nsec] : directive === "A" ? [file.stat.st_atime, file.stat.st_atime_nsec] : [file.stat.st_ctime, file.stat.st_ctime_nsec];
+        directive === "T"
+          ? [file.stat.st_mtime, file.stat.st_mtime_nsec]
+          : directive === "A"
+            ? [file.stat.st_atime, file.stat.st_atime_nsec]
+            : [file.stat.st_ctime, file.stat.st_ctime_nsec];
       field = (file) => {
         const [seconds, nanos] = pick(file);
         return timeField(seconds, nanos, letter) ?? "";
@@ -280,8 +325,16 @@ function printfFormat(run: Run, format: string): (file: Visit) => string {
         m: (file) => (flags.includes("#") ? "0" : "") + (file.stat.st_mode & 0o7777).toString(8),
         M: (file) => symbolicMode(file.stat.st_mode),
         y: (file) => typeLetter(file.lstat.st_mode),
-        Y: (file) => ((file.lstat.st_mode & MODE.S_IFMT) === MODE.S_IFLNK ? (file.target === undefined ? "N" : typeLetter(file.target.st_mode)) : typeLetter(file.lstat.st_mode)),
-        l: (file) => ((file.lstat.st_mode & MODE.S_IFMT) === MODE.S_IFLNK ? bin(run.sys.readlinkat(AT.AT_FDCWD, file.path, 4096)) : ""),
+        Y: (file) =>
+          (file.lstat.st_mode & MODE.S_IFMT) === MODE.S_IFLNK
+            ? file.target === undefined
+              ? "N"
+              : typeLetter(file.target.st_mode)
+            : typeLetter(file.lstat.st_mode),
+        l: (file) =>
+          (file.lstat.st_mode & MODE.S_IFMT) === MODE.S_IFLNK
+            ? bin(run.sys.readlinkat(AT.AT_FDCWD, file.path, 4096))
+            : "",
         n: (file) => String(file.stat.st_nlink),
         i: (file) => String(file.stat.st_ino),
         U: (file) => String(file.stat.st_uid),
@@ -337,7 +390,11 @@ class Find {
   }
 
   /** The predicate for primary `name` with its arguments taken from `take`. */
-  primary(name: string, take: () => string, command: () => { readonly argv: string[]; readonly plus: boolean }): Predicate {
+  primary(
+    name: string,
+    take: () => string,
+    command: () => { readonly argv: string[]; readonly plus: boolean }
+  ): Predicate {
     const { run, settings } = this;
     const global = (apply: () => void): Predicate => {
       apply();
@@ -351,20 +408,27 @@ class Find {
       const arg = take();
       const test = numeric(name, arg);
       return (file) => {
-        const time = field === "m" ? file.stat.st_mtime + file.stat.st_mtime_nsec / 1e9 : field === "a" ? file.stat.st_atime + file.stat.st_atime_nsec / 1e9 : file.stat.st_ctime + file.stat.st_ctime_nsec / 1e9;
+        const time =
+          field === "m"
+            ? file.stat.st_mtime + file.stat.st_mtime_nsec / 1e9
+            : field === "a"
+              ? file.stat.st_atime + file.stat.st_atime_nsec / 1e9
+              : file.stat.st_ctime + file.stat.st_ctime_nsec / 1e9;
         const delta = (this.now - time) / unit;
         return test(rounded ? Math.floor(delta) : Math.ceil(delta));
       };
     };
-    const access = (mode: number): Predicate => (file) => {
-      try {
-        run.sys.faccessat(AT.AT_FDCWD, file.path, mode);
-        return true;
-      } catch (error) {
-        if (errnoOf(error) === undefined) throw error;
-        return false;
-      }
-    };
+    const access =
+      (mode: number): Predicate =>
+      (file) => {
+        try {
+          run.sys.faccessat(AT.AT_FDCWD, file.path, mode);
+          return true;
+        } catch (error) {
+          if (errnoOf(error) === undefined) throw error;
+          return false;
+        }
+      };
     const action = (body: Predicate): Predicate => {
       settings.hasAction = true;
       return body;
@@ -380,7 +444,8 @@ class Find {
         return (file) => {
           const dir = inDir ? this.dirOf(file.path) : "";
           const item = inDir ? `./${file.name}` : file.path;
-          if (entry.batch.length > 0 && (entry.size + item.length > BATCH_LIMIT || dir !== entry.batchDir)) this.flushExec(entry);
+          if (entry.batch.length > 0 && (entry.size + item.length > BATCH_LIMIT || dir !== entry.batchDir))
+            this.flushExec(entry);
           entry.batchDir = dir;
           entry.batch.push(item);
           entry.size += item.length + 1;
@@ -395,7 +460,11 @@ class Find {
           this.prompt(`< ${argvFor[0] ?? ""} ... ${item} > ? `);
           if (!this.confirm()) return false;
         }
-        const outcome = runCommand(run, argvFor.map(binText), inDir ? [{ kind: "chdir", path: this.dirOf(file.path) }] : []);
+        const outcome = runCommand(
+          run,
+          argvFor.map(binText),
+          inDir ? [{ kind: "chdir", path: this.dirOf(file.path) }] : []
+        );
         if (outcome.kind === "failed") {
           run.warn(`'${argvFor[0] ?? ""}': ${errnoText(outcome.errno)}`);
           return false;
@@ -447,11 +516,16 @@ class Find {
         const ref = take();
         let stat: Stat;
         try {
-          stat = this.follow === "P" ? run.sys.newfstatat(AT.AT_FDCWD, ref, AT.AT_SYMLINK_NOFOLLOW) : run.sys.newfstatat(AT.AT_FDCWD, ref, 0);
+          stat =
+            this.follow === "P"
+              ? run.sys.newfstatat(AT.AT_FDCWD, ref, AT.AT_SYMLINK_NOFOLLOW)
+              : run.sys.newfstatat(AT.AT_FDCWD, ref, 0);
         } catch (error) {
           throw new FindError(`'${ref}': ${strerror(error)}`);
         }
-        return (file) => file.stat.st_mtime > stat.st_mtime || (file.stat.st_mtime === stat.st_mtime && file.stat.st_mtime_nsec > stat.st_mtime_nsec);
+        return (file) =>
+          file.stat.st_mtime > stat.st_mtime ||
+          (file.stat.st_mtime === stat.st_mtime && file.stat.st_mtime_nsec > stat.st_mtime_nsec);
       },
       "-mtime": () => age("m", 86_400, true),
       "-atime": () => age("a", 86_400, true),
@@ -562,18 +636,26 @@ class Find {
   }
 
   depthArg(name: string, arg: string): number {
-    if (!/^\d+$/.test(arg)) throw new FindError(`Expected a positive decimal integer argument to ${name}, but got '${arg}'`);
+    if (!/^\d+$/.test(arg))
+      throw new FindError(`Expected a positive decimal integer argument to ${name}, but got '${arg}'`);
     return Number(arg);
   }
 
   typeTest(arg: string, opposite: boolean): Predicate {
     const letters = arg.split(",");
     for (const letter of letters) {
-      if (!/^[fdlpsbcD]$/.test(letter)) throw new FindError(`Unknown argument to ${opposite ? "-xtype" : "-type"}: ${letter}`);
+      if (!/^[fdlpsbcD]$/.test(letter))
+        throw new FindError(`Unknown argument to ${opposite ? "-xtype" : "-type"}: ${letter}`);
     }
     return (file) => {
       let stat: Stat | undefined;
-      if (!opposite) stat = this.follow === "L" ? (file.target ?? file.lstat) : file.depth === 0 && this.follow === "H" ? (file.target ?? file.lstat) : file.lstat;
+      if (!opposite)
+        stat =
+          this.follow === "L"
+            ? (file.target ?? file.lstat)
+            : file.depth === 0 && this.follow === "H"
+              ? (file.target ?? file.lstat)
+              : file.lstat;
       else stat = this.follow === "L" ? file.lstat : (file.target ?? file.lstat);
       return letters.includes(typeLetter(stat.st_mode));
     };
@@ -661,7 +743,16 @@ class Find {
 }
 
 const OPERATORS = new Set(["!", "-not", "(", ")", "-a", "-and", "-o", "-or", ","]);
-const PATTERN_TAKERS = new Set(["-name", "-iname", "-path", "-ipath", "-wholename", "-iwholename", "-lname", "-ilname"]);
+const PATTERN_TAKERS = new Set([
+  "-name",
+  "-iname",
+  "-path",
+  "-ipath",
+  "-wholename",
+  "-iwholename",
+  "-lname",
+  "-ilname"
+]);
 
 /** Recursive descent over the expression tokens with find's precedence: `!` > `-a` > `-o` > `,`. */
 class ExpressionParser {
@@ -682,7 +773,8 @@ class ExpressionParser {
     let left = this.or();
     while (this.peek() === ",") {
       this.at += 1;
-      if (this.peek() === undefined) throw new FindError("invalid expression; you have used a binary operator ',' with nothing after it.");
+      if (this.peek() === undefined)
+        throw new FindError("invalid expression; you have used a binary operator ',' with nothing after it.");
       left = { kind: "comma", left, right: this.or() };
     }
     return left;
@@ -693,7 +785,8 @@ class ExpressionParser {
     while (this.peek() === "-o" || this.peek() === "-or") {
       const op = this.peek() as string;
       this.at += 1;
-      if (this.peek() === undefined || this.peek() === ")" || this.peek() === ",") throw new FindError(`invalid expression; you have used a binary operator '${op}' with nothing after it.`);
+      if (this.peek() === undefined || this.peek() === ")" || this.peek() === ",")
+        throw new FindError(`invalid expression; you have used a binary operator '${op}' with nothing after it.`);
       left = { kind: "or", left, right: this.and() };
     }
     return left;
@@ -705,9 +798,11 @@ class ExpressionParser {
       const token = this.peek();
       if (token === "-a" || token === "-and") {
         this.at += 1;
-        if (this.peek() === undefined || this.peek() === ")") throw new FindError(`invalid expression; you have used a binary operator '${token}' with nothing after it.`);
+        if (this.peek() === undefined || this.peek() === ")")
+          throw new FindError(`invalid expression; you have used a binary operator '${token}' with nothing after it.`);
         left = { kind: "and", left, right: this.unary() };
-      } else if (token !== undefined && token !== ")" && token !== "," && token !== "-o" && token !== "-or") left = { kind: "and", left, right: this.unary() };
+      } else if (token !== undefined && token !== ")" && token !== "," && token !== "-o" && token !== "-or")
+        left = { kind: "and", left, right: this.unary() };
       else return left;
     }
   }
@@ -717,14 +812,16 @@ class ExpressionParser {
     if (token === undefined) throw new FindError("invalid expression");
     if (token === "!" || token === "-not") {
       this.at += 1;
-      if (this.peek() === undefined) throw new FindError(`invalid expression; you have used a unary operator '${token}' with nothing after it.`);
+      if (this.peek() === undefined)
+        throw new FindError(`invalid expression; you have used a unary operator '${token}' with nothing after it.`);
       return { kind: "not", operand: this.unary() };
     }
     if (token === "(") {
       this.at += 1;
       if (this.peek() === ")") throw new FindError("invalid expression; empty parentheses are not allowed.");
       const inner = this.comma();
-      if (this.peek() !== ")") throw new FindError("invalid expression; I was expecting to find a ')' somewhere but did not see one.");
+      if (this.peek() !== ")")
+        throw new FindError("invalid expression; I was expecting to find a ')' somewhere but did not see one.");
       this.at += 1;
       return inner;
     }
@@ -734,7 +831,10 @@ class ExpressionParser {
     if (token === ")") throw new FindError("invalid expression; you have too many ')'");
     if (!token.startsWith("-") || token === "-") {
       const previous = this.tokens[this.at - 2];
-      const hint = previous !== undefined && PATTERN_TAKERS.has(previous) ? `\nfind: possible unquoted pattern after predicate \`${previous}'?` : "";
+      const hint =
+        previous !== undefined && PATTERN_TAKERS.has(previous)
+          ? `\nfind: possible unquoted pattern after predicate \`${previous}'?`
+          : "";
       throw new FindError(`paths must precede expression: \`${token}'${hint}`);
     }
     this.at += 1;
@@ -802,13 +902,21 @@ export default utility({
         tokens.filter((token) => token !== "-follow"),
         find
       );
-      expression = tokens.filter((token) => token !== "-follow").length === 0 ? { kind: "primary", test: () => true } : parser.comma();
+      expression =
+        tokens.filter((token) => token !== "-follow").length === 0
+          ? { kind: "primary", test: () => true }
+          : parser.comma();
       if (parser.at < parser.tokens.length) throw new FindError("invalid expression; you have too many ')'");
     } catch (error) {
       if (error instanceof FindError) return run.fail(error.message);
       throw error;
     }
-    if (!find.settings.hasAction) expression = { kind: "and", left: expression, right: { kind: "primary", test: (file) => (find.print(`${file.path}\n`), true) } };
+    if (!find.settings.hasAction)
+      expression = {
+        kind: "and",
+        left: expression,
+        right: { kind: "primary", test: (file) => (find.print(`${file.path}\n`), true) }
+      };
     for (const start of paths.length === 0 ? ["."] : paths) {
       const trimmed = start.replace(/(.)\/+$/, "$1");
       const name = trimmed.slice(trimmed.lastIndexOf("/") + 1) || trimmed;

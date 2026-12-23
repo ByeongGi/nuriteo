@@ -12,10 +12,15 @@ class HangingWorker {
   }
 
   removeEventListener(type: string, listener: (event: Event) => void): void {
-    this.listeners.set(type, (this.listeners.get(type) ?? []).filter((entry) => entry !== listener));
+    this.listeners.set(
+      type,
+      (this.listeners.get(type) ?? []).filter((entry) => entry !== listener)
+    );
   }
 
-  postMessage(): void { /* intentionally pending until teardown */ }
+  postMessage(): void {
+    /* intentionally pending until teardown */
+  }
 
   terminate(): void {
     this.terminated = true;
@@ -34,7 +39,9 @@ const prepared = processTable.prepare({ url: "worker://runtime/process" });
 const pendingStart = processTable.start(prepared.pid);
 const controller = createPreviewWorkflowController({ terminalProcessTable: processTable });
 let eventCount = 0;
-controller.on(() => { eventCount += 1; });
+controller.on(() => {
+  eventCount += 1;
+});
 controller.loadViteReactTemplate({ label: "Disposable Project" });
 const workflow = controller.getSnapshot().workflow;
 assert.ok(workflow);
@@ -48,7 +55,11 @@ assert.equal(workflow.workspace.readText(renamedStructuralFile), "body { color: 
 controller.deleteFile("src/renamed-preview.css");
 assert.throws(() => workflow.workspace.readText(renamedStructuralFile), /No such file/u);
 // Images move, rename and delete like text files, alone or inside a folder.
-const paths = (prefix: string): string[] => controller.exportProjectFiles().filter((file) => file.path.startsWith(prefix)).map((file) => `${file.path} ${file.kind}`);
+const paths = (prefix: string): string[] =>
+  controller
+    .exportProjectFiles()
+    .filter((file) => file.path.startsWith(prefix))
+    .map((file) => `${file.path} ${file.kind}`);
 const image = Uint8Array.of(0x89, 0x50, 0x00, 0xff);
 controller.createTextFile("img/long-name.txt", "kept\n");
 controller.writeBinaryFile("img/logo.png", image);
@@ -61,7 +72,11 @@ assert.deepEqual(controller.exportProjectFiles().find((file) => file.path === "a
 assert.equal(workflow.workspace.exists(`${workflow.projectRoot}/assets/logo.png`), false);
 controller.createTextFile("other/z", "other\n");
 assert.throws(() => controller.movePath("assets", "other"), /already exists: other\/z/u);
-assert.deepEqual(paths("assets"), ["assets/icon.png binary", "assets/long-name.txt text", "assets/z text"], "a refused move leaves every file in place");
+assert.deepEqual(
+  paths("assets"),
+  ["assets/icon.png binary", "assets/long-name.txt text", "assets/z text"],
+  "a refused move leaves every file in place"
+);
 assert.throws(() => controller.renameFile("assets/icon.png", "assets/z"), /already exists/u);
 controller.deletePath("assets");
 assert.deepEqual(paths("assets"), []);
@@ -87,12 +102,17 @@ assert.equal(controller.getSnapshot().workflow, null);
 assert.equal(controller.getSnapshot().project, null);
 assert.deepEqual(processTable.list({ activeOnly: true }), []);
 assert.equal((await pendingStart).status, "killed");
-assert.equal(workers.every((worker) => worker.terminated), true);
+assert.equal(
+  workers.every((worker) => worker.terminated),
+  true
+);
 assert.equal(controller.on(() => undefined)(), false, "disposed controller must reject new listeners");
 
 {
   let resolveBuffer!: (value: ArrayBuffer) => void;
-  const arrayBuffer = new Promise<ArrayBuffer>((resolve) => { resolveBuffer = resolve; });
+  const arrayBuffer = new Promise<ArrayBuffer>((resolve) => {
+    resolveBuffer = resolve;
+  });
   const importing = createPreviewWorkflowController();
   const pendingImport = importing.importZipFile({ arrayBuffer: () => arrayBuffer } as Blob);
   importing.dispose();
@@ -121,7 +141,9 @@ assert.equal(controller.on(() => undefined)(), false, "disposed controller must 
 
 {
   let resolveReady!: (value: ServiceWorkerRegistration) => void;
-  const ready = new Promise<ServiceWorkerRegistration>((resolve) => { resolveReady = resolve; });
+  const ready = new Promise<ServiceWorkerRegistration>((resolve) => {
+    resolveReady = resolve;
+  });
   let added = 0;
   let removed = 0;
   const registration = {} as ServiceWorkerRegistration;
@@ -130,8 +152,12 @@ assert.equal(controller.on(() => undefined)(), false, "disposed controller must 
     configurable: true,
     value: {
       serviceWorker: {
-        addEventListener() { added += 1; },
-        removeEventListener() { removed += 1; },
+        addEventListener() {
+          added += 1;
+        },
+        removeEventListener() {
+          removed += 1;
+        },
         register: async () => registration,
         ready
       }

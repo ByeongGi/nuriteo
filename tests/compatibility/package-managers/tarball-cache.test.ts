@@ -33,12 +33,14 @@ await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 try {
   const { port } = server.address();
   const origin = `http://127.0.0.1:${port}`;
-  const client = createHttpClient(new HostFetcher({
-    policy: new FetchPolicy({
-      allowedHosts: [`127.0.0.1:${port}`],
-      maxBytes: compressed.byteLength * 2
+  const client = createHttpClient(
+    new HostFetcher({
+      policy: new FetchPolicy({
+        allowedHosts: [`127.0.0.1:${port}`],
+        maxBytes: compressed.byteLength * 2
+      })
     })
-  }));
+  );
   const cache = createPackageTarballCache({ maxEntries: 1 });
   const integrity = integritySha512(compressed);
 
@@ -62,7 +64,10 @@ try {
   assert.equal(cache.metrics.hits, 1);
 
   const entries = extractTarEntries(warm.body);
-  assert.deepEqual(entries.map((entry) => entry.path), ["package/package.json", "package/index.js"]);
+  assert.deepEqual(
+    entries.map((entry) => entry.path),
+    ["package/package.json", "package/index.js"]
+  );
   assert.equal(new TextDecoder().decode(entries[1].body), "module.exports = 'ok'\n");
 
   await cache.get(client, `${origin}/fixture.tgz`, {
@@ -98,11 +103,14 @@ function createTar(entries) {
     header[156] = "0".charCodeAt(0);
     writeString(header, 257, 6, "ustar");
     writeString(header, 263, 2, "00");
-    const checksum = header.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, "0");
+    const checksum = header
+      .reduce((sum, byte) => sum + byte, 0)
+      .toString(8)
+      .padStart(6, "0");
     writeString(header, 148, 6, checksum);
     header[154] = 0;
     header[155] = 0x20;
-    chunks.push(header, entry.body, new Uint8Array((512 - entry.body.byteLength % 512) % 512));
+    chunks.push(header, entry.body, new Uint8Array((512 - (entry.body.byteLength % 512)) % 512));
   }
   chunks.push(new Uint8Array(1024));
   const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);

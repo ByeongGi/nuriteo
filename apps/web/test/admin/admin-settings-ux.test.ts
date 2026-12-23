@@ -36,10 +36,11 @@ async function supportBundleBffContract(): Promise<void> {
     };
     return Response.json({ schemaVersion: 1, format: "nuriteo-support-bundle-v1+json" });
   };
-  const response = await getSupportBundle(new Request(
-    "https://nuriteo.example.test/api/v1/admin/support-bundle",
-    { headers: { cookie: "nuriteo_dev_session=admin", host: "nuriteo.example.test" } }
-  ));
+  const response = await getSupportBundle(
+    new Request("https://nuriteo.example.test/api/v1/admin/support-bundle", {
+      headers: { cookie: "nuriteo_dev_session=admin", host: "nuriteo.example.test" }
+    })
+  );
   assert.equal(response.status, 200);
   assert.equal(dispatched?.method, "GET");
   assert.equal(dispatched?.url, "http://core.internal:8080/api/v1/admin/support-bundle");
@@ -64,23 +65,28 @@ async function policyPreviewBffContract(): Promise<void> {
   });
   assert.equal(impact.status, 200);
   assert.equal(dispatched?.method, "POST");
-  assert.equal(dispatched?.url, "http://core.internal:8080/api/v1/admin/settings/workspace.personal_default_quota_bytes/impact");
+  assert.equal(
+    dispatched?.url,
+    "http://core.internal:8080/api/v1/admin/settings/workspace.personal_default_quota_bytes/impact"
+  );
   assert.equal(dispatched?.headers.get("x-csrf-token"), `nrt_csrf_${"a".repeat(43)}`);
   assert.equal(dispatched?.body, JSON.stringify({ value: 1048576 }));
 
-  const cleanup = await previewCleanup(new Request(
-    "https://nuriteo.example.test/api/v1/admin/policy-cleanup/preview?batchLimit=25",
-    { headers: { cookie: "nuriteo_dev_session=admin", host: "nuriteo.example.test" } }
-  ));
+  const cleanup = await previewCleanup(
+    new Request("https://nuriteo.example.test/api/v1/admin/policy-cleanup/preview?batchLimit=25", {
+      headers: { cookie: "nuriteo_dev_session=admin", host: "nuriteo.example.test" }
+    })
+  );
   assert.equal(cleanup.status, 200);
   assert.equal(dispatched?.method, "GET");
   assert.equal(dispatched?.url, "http://core.internal:8080/api/v1/admin/policy-cleanup/preview?batchLimit=25");
   assert.equal(dispatched?.headers.get("x-csrf-token"), null);
 
-  const rejected = await previewCleanup(new Request(
-    "https://nuriteo.example.test/api/v1/admin/policy-cleanup/preview?batchLimit=101",
-    { headers: { cookie: "nuriteo_dev_session=admin", host: "nuriteo.example.test" } }
-  ));
+  const rejected = await previewCleanup(
+    new Request("https://nuriteo.example.test/api/v1/admin/policy-cleanup/preview?batchLimit=101", {
+      headers: { cookie: "nuriteo_dev_session=admin", host: "nuriteo.example.test" }
+    })
+  );
   assert.equal(rejected.status, 400);
 }
 
@@ -94,10 +100,11 @@ async function operationsBffContract(): Promise<void> {
     };
     return Response.json({ state: "fixture" });
   };
-  const response = await getOperations(new Request(
-    "https://nuriteo.example.test/api/v1/admin/operations",
-    { headers: { cookie: "nuriteo_dev_session=admin", host: "nuriteo.example.test" } }
-  ));
+  const response = await getOperations(
+    new Request("https://nuriteo.example.test/api/v1/admin/operations", {
+      headers: { cookie: "nuriteo_dev_session=admin", host: "nuriteo.example.test" }
+    })
+  );
   assert.equal(response.status, 200);
   assert.equal(dispatched?.method, "GET");
   assert.equal(dispatched?.url, "http://core.internal:8080/api/v1/admin/operations");
@@ -115,12 +122,15 @@ async function settingBffContract(): Promise<void> {
       headers: new Headers(init?.headers),
       url: String(input)
     };
-    return Response.json({
-      key: "invitations.default_expiry_hours",
-      value: 336,
-      version: 2,
-      applyMode: "live"
-    }, { headers: { etag: '"setting-v2"' } });
+    return Response.json(
+      {
+        key: "invitations.default_expiry_hours",
+        value: 336,
+        version: 2,
+        applyMode: "live"
+      },
+      { headers: { etag: '"setting-v2"' } }
+    );
   };
 
   const response = await patchSetting(settingRequest('"setting-v1"'), {
@@ -190,7 +200,10 @@ function sourceContracts(): void {
   assert.match(navigation, /href: "\/admin\/integrations\/git"/u);
   assert.match(navigation, /href: "\/admin\/operations\/email-deliveries"/u);
   assert.match(navigation, /href: "\/admin\/system\/settings"/u);
-  assert.doesNotMatch(navigation, /href: "\/admin\/(?:invitations|mfa|oidc|git-providers|registries|notifications|smtp-trust|maintenance|backups|updates|settings)"/u);
+  assert.doesNotMatch(
+    navigation,
+    /href: "\/admin\/(?:invitations|mfa|oidc|git-providers|registries|notifications|smtp-trust|maintenance|backups|updates|settings)"/u
+  );
   assert.match(adminHome, /redirect\("\/admin\/operations"\)/u);
   assert.match(legacySettingsPage, /redirect\("\/admin\/system\/settings"\)/u);
   for (const [legacy, canonical] of [
@@ -248,21 +261,18 @@ function policyRequest(): Request {
 }
 
 function settingRequest(etag: string | undefined): Request {
-  return new Request(
-    "https://nuriteo.example.test/api/v1/admin/settings/invitations.default_expiry_hours",
-    {
-      method: "PATCH",
-      body: JSON.stringify({ value: 336 }),
-      headers: {
-        cookie: "nuriteo_dev_session=admin",
-        "content-type": "application/json",
-        host: "nuriteo.example.test",
-        origin: "https://nuriteo.example.test",
-        "x-csrf-token": `nrt_csrf_${"a".repeat(43)}`,
-        ...(etag === undefined ? {} : { "if-match": etag })
-      }
+  return new Request("https://nuriteo.example.test/api/v1/admin/settings/invitations.default_expiry_hours", {
+    method: "PATCH",
+    body: JSON.stringify({ value: 336 }),
+    headers: {
+      cookie: "nuriteo_dev_session=admin",
+      "content-type": "application/json",
+      host: "nuriteo.example.test",
+      origin: "https://nuriteo.example.test",
+      "x-csrf-token": `nrt_csrf_${"a".repeat(43)}`,
+      ...(etag === undefined ? {} : { "if-match": etag })
     }
-  );
+  });
 }
 
 function read(relativePath: string): string {

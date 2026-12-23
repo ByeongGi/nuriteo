@@ -24,11 +24,15 @@ export function useExamplesGallery(examples: readonly PublicPublishedExample[]) 
     }
     return { public: publicCount, unlisted: unlistedCount };
   }, [examples]);
-  const visibleExamples = useMemo(() => examples.filter((example) => {
-    const matchesVisibility = visibility === "all" || example.visibility === visibility;
-    const searchText = `${example.name} v${example.versionNumber}`.toLocaleLowerCase("ko-KR");
-    return matchesVisibility && (normalizedQuery === "" || searchText.includes(normalizedQuery));
-  }), [examples, normalizedQuery, visibility]);
+  const visibleExamples = useMemo(
+    () =>
+      examples.filter((example) => {
+        const matchesVisibility = visibility === "all" || example.visibility === visibility;
+        const searchText = `${example.name} v${example.versionNumber}`.toLocaleLowerCase("ko-KR");
+        return matchesVisibility && (normalizedQuery === "" || searchText.includes(normalizedQuery));
+      }),
+    [examples, normalizedQuery, visibility]
+  );
   const isFiltering = query !== deferredQuery;
 
   function onQueryChange(event: ChangeEvent<HTMLInputElement>) {

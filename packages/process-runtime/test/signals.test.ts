@@ -24,7 +24,13 @@ sleep 3
 echo "TIMEOUT-$1"
 `;
 
-type Case = { readonly name: string; readonly signal: number; readonly script: string; readonly sh: string; readonly bash: string };
+type Case = {
+  readonly name: string;
+  readonly signal: number;
+  readonly script: string;
+  readonly sh: string;
+  readonly bash: string;
+};
 
 const CASES: readonly Case[] = [
   {
@@ -128,7 +134,8 @@ try {
     await shell.close(write);
     let text = "";
     const pump = (async () => {
-      for (let chunk = await reader.read(read, 4096); chunk.byteLength > 0; chunk = await reader.read(read, 4096)) text += decoder.decode(chunk);
+      for (let chunk = await reader.read(read, 4096); chunk.byteLength > 0; chunk = await reader.read(read, 4096))
+        text += decoder.decode(chunk);
     })();
     for (let waited = 0; text === "" || (script.includes("/tmp/c") && !(await sleeping(pid))); waited += 10) {
       assert.ok(waited < 10_000, `${sh} -c ${JSON.stringify(script)} got ready: ${JSON.stringify(text)}`);

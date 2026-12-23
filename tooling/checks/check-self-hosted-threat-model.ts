@@ -1,13 +1,21 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-const model = JSON.parse(fs.readFileSync("release/gates/platform/security/self-hosted-v1-threat-model.json", "utf8")) as {
+const model = JSON.parse(
+  fs.readFileSync("release/gates/platform/security/self-hosted-v1-threat-model.json", "utf8")
+) as {
   schemaVersion: number;
   taskId: string;
   releaseLineage: string;
   trustBoundaries: Array<{ id: string; controls: string[] }>;
   threats: Array<{ id: string; severity: string; status: string; controls: string[]; evidence: string[] }>;
-  review: { ownerRole: string; decision: string; openCritical: number; openHigh: number; releaseGatedThreats: string[] };
+  review: {
+    ownerRole: string;
+    decision: string;
+    openCritical: number;
+    openHigh: number;
+    releaseGatedThreats: string[];
+  };
 };
 
 assert.equal(model.schemaVersion, 1);
@@ -39,8 +47,18 @@ assert.equal(model.review.openCritical, 0);
 assert.equal(model.review.openHigh, 0);
 const threatById = new Map(model.threats.map((threat) => [threat.id, threat]));
 for (const id of model.review.releaseGatedThreats) assert.equal(threatById.get(id)?.status, "release-gated");
-assert.ok(model.threats.filter(({ severity }) => severity === "critical" || severity === "high")
-  .every(({ status }) => status === "mitigated" || status === "release-gated"));
+assert.ok(
+  model.threats
+    .filter(({ severity }) => severity === "critical" || severity === "high")
+    .every(({ status }) => status === "mitigated" || status === "release-gated")
+);
 
-console.log(JSON.stringify({ status: "pass", task: model.taskId, boundaries: model.trustBoundaries.length,
-  threats: model.threats.length, releaseGated: model.review.releaseGatedThreats.length }));
+console.log(
+  JSON.stringify({
+    status: "pass",
+    task: model.taskId,
+    boundaries: model.trustBoundaries.length,
+    threats: model.threats.length,
+    releaseGated: model.review.releaseGatedThreats.length
+  })
+);

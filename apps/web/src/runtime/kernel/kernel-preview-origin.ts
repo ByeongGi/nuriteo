@@ -7,7 +7,11 @@
  * the worker to the guest (packages/browser-host/src/preview/service-worker.ts).
  */
 export const KERNEL_PREVIEW_ROOT = "/__vk_preview";
-export const KERNEL_PREVIEW_FILES = { serviceWorker: "sw.js", client: "client.js", nodeNative: "node-native.wasm" } as const;
+export const KERNEL_PREVIEW_FILES = {
+  serviceWorker: "sw.js",
+  client: "client.js",
+  nodeNative: "node-native.wasm"
+} as const;
 
 /**
  * The worker's own policy: its scripts are its bundle, it compiles node-native.wasm, and it
@@ -33,14 +37,28 @@ export function kernelPreviewScript(file: string, applicationOrigin: string): st
  * A request to a verified preview host with the kernel on. `destination` is Sec-Fetch-Dest: only
  * a navigation gets the bootstrap page, which registers the worker and reloads.
  */
-export function kernelPreviewResponse(pathname: string, destination: string | null, applicationOrigin: string): KernelPreviewResponse {
+export function kernelPreviewResponse(
+  pathname: string,
+  destination: string | null,
+  applicationOrigin: string
+): KernelPreviewResponse {
   if (pathname === `${KERNEL_PREVIEW_ROOT}/${KERNEL_PREVIEW_FILES.serviceWorker}`) {
-    return { kind: "file", headers: { "Cache-Control": "no-cache", "Content-Security-Policy": KERNEL_PREVIEW_WORKER_CSP, "Service-Worker-Allowed": "/" } };
+    return {
+      kind: "file",
+      headers: {
+        "Cache-Control": "no-cache",
+        "Content-Security-Policy": KERNEL_PREVIEW_WORKER_CSP,
+        "Service-Worker-Allowed": "/"
+      }
+    };
   }
-  if (pathname === `${KERNEL_PREVIEW_ROOT}/${KERNEL_PREVIEW_FILES.client}`) return { kind: "file", headers: { "Cache-Control": "no-cache" } };
+  if (pathname === `${KERNEL_PREVIEW_ROOT}/${KERNEL_PREVIEW_FILES.client}`)
+    return { kind: "file", headers: { "Cache-Control": "no-cache" } };
   // Fetched by the worker the first time a port turns out to speak only TLS, not with every preview.
-  if (pathname === `${KERNEL_PREVIEW_ROOT}/${KERNEL_PREVIEW_FILES.nodeNative}`) return { kind: "file", headers: { "Cache-Control": "no-cache", "Content-Type": "application/wasm" } };
-  if (pathname.startsWith(`${KERNEL_PREVIEW_ROOT}/`) || (destination !== "document" && destination !== "iframe")) return { kind: "not-found" };
+  if (pathname === `${KERNEL_PREVIEW_ROOT}/${KERNEL_PREVIEW_FILES.nodeNative}`)
+    return { kind: "file", headers: { "Cache-Control": "no-cache", "Content-Type": "application/wasm" } };
+  if (pathname.startsWith(`${KERNEL_PREVIEW_ROOT}/`) || (destination !== "document" && destination !== "iframe"))
+    return { kind: "not-found" };
   const client = escapeAttribute(kernelPreviewScript(KERNEL_PREVIEW_FILES.client, applicationOrigin));
   const worker = escapeAttribute(kernelPreviewScript(KERNEL_PREVIEW_FILES.serviceWorker, applicationOrigin));
   return {

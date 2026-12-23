@@ -1,10 +1,18 @@
 import { parseJsonText } from "./json-text.ts";
 
+import {
+  createRegistryPackageInstaller,
+  type RegistryInstallResult
+} from "../../node-runtime/src/package-managers/registry-installer.ts";
 
-
-import { createRegistryPackageInstaller, type RegistryInstallResult } from "../../node-runtime/src/package-managers/registry-installer.ts";
-
-import { createHmrClient, createPreviewUrl, type HmrClientError, type HmrClientSnapshot, type PreviewContainer, type PreviewSession } from "../../preview/src/index.ts";
+import {
+  createHmrClient,
+  createPreviewUrl,
+  type HmrClientError,
+  type HmrClientSnapshot,
+  type PreviewContainer,
+  type PreviewSession
+} from "../../preview/src/index.ts";
 import { createPreviewReliabilitySession } from "./reliability.ts";
 import { injectPreviewErrorBridge, shouldInjectPreviewErrorBridge } from "./preview-inject.ts";
 import { executeWorkspacePackageLifecycles } from "./package-script.ts";
@@ -15,7 +23,13 @@ import type { PreviewWorkflowSnapshot, ProductWorkflow } from "./controller-cont
 import type { PreviewPackageInstallRequest } from "./shell.ts";
 
 import type { PreviewControllerScope } from "./controller-scope.ts";
-import { isAdapterFrameworkFixture, isBrowserToolchainPackage, normalizeRelativeProjectPath, readLockedDependencyVersions, relativeProjectPath } from "./controller-paths.ts";
+import {
+  isAdapterFrameworkFixture,
+  isBrowserToolchainPackage,
+  normalizeRelativeProjectPath,
+  readLockedDependencyVersions,
+  relativeProjectPath
+} from "./controller-paths.ts";
 
 interface NormalizedRelayResponse {
   status: number;
@@ -33,7 +47,9 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
     return "/";
   };
 
-  scope.createWorkflowPreviewContainer = function createWorkflowPreviewContainer(getWorkflow: () => ProductWorkflow | null): PreviewContainer {
+  scope.createWorkflowPreviewContainer = function createWorkflowPreviewContainer(
+    getWorkflow: () => ProductWorkflow | null
+  ): PreviewContainer {
     return {
       async fetch(input: string) {
         const workflow = getWorkflow();
@@ -47,9 +63,10 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
         const preview = workflow.preview(`${url.pathname}${url.search}`);
         const headers = preview.headers || { "content-type": "text/html; charset=utf-8" };
         const contentType = headers["content-type"] || headers["Content-Type"];
-        const body = preview.body instanceof Uint8Array
-          ? Uint8Array.from(preview.body).buffer
-          : scope.maybeInjectPreviewErrorBridge(preview.body || "", contentType);
+        const body =
+          preview.body instanceof Uint8Array
+            ? Uint8Array.from(preview.body).buffer
+            : scope.maybeInjectPreviewErrorBridge(preview.body || "", contentType);
         return new Response(body, {
           status: preview.statusCode,
           headers
@@ -58,12 +75,19 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
     };
   };
 
-  scope.normalizeRelayResponse = async function normalizeRelayResponse(response: unknown): Promise<NormalizedRelayResponse> {
+  scope.normalizeRelayResponse = async function normalizeRelayResponse(
+    response: unknown
+  ): Promise<NormalizedRelayResponse> {
     const corpHeaders = {
       "Cross-Origin-Resource-Policy": "same-origin",
       "Cross-Origin-Embedder-Policy": "require-corp"
     };
-    if (response && typeof response === "object" && "text" in response && typeof (response as Response).text === "function") {
+    if (
+      response &&
+      typeof response === "object" &&
+      "text" in response &&
+      typeof (response as Response).text === "function"
+    ) {
       const webResponse = response as Response;
       const headers: Record<string, string> = {
         "content-type": "text/html; charset=utf-8",
@@ -73,7 +97,10 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
       return {
         status: webResponse.status || 500,
         headers,
-        body: scope.maybeInjectPreviewErrorBridge(await webResponse.text(), headers["content-type"] || headers["Content-Type"])
+        body: scope.maybeInjectPreviewErrorBridge(
+          await webResponse.text(),
+          headers["content-type"] || headers["Content-Type"]
+        )
       };
     }
     const legacy = response as {
@@ -94,13 +121,18 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
     };
   };
 
-  scope.maybeInjectPreviewErrorBridge = function maybeInjectPreviewErrorBridge(body: string, contentType: string | undefined): string {
+  scope.maybeInjectPreviewErrorBridge = function maybeInjectPreviewErrorBridge(
+    body: string,
+    contentType: string | undefined
+  ): string {
     if (!scope.state.previewErrorBridge) return body;
     if (!shouldInjectPreviewErrorBridge(contentType)) return body;
     return injectPreviewErrorBridge(body);
   };
 
-  scope.headersToObject = function headersToObject(headers: Headers | Record<string, string> | null | undefined): Record<string, string> | null {
+  scope.headersToObject = function headersToObject(
+    headers: Headers | Record<string, string> | null | undefined
+  ): Record<string, string> | null {
     if (!headers) return null;
     const out: Record<string, string> = {};
     if (typeof (headers as Headers).forEach === "function") {
@@ -114,7 +146,11 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
 
   scope.connectHmr = async function connectHmr(): Promise<HmrClientSnapshot> {
     if (!scope.state.workflow) throw new Error("Load a template before connecting HMR");
-    try { scope.state.hmr?.close(); } catch { /* ignore */ }
+    try {
+      scope.state.hmr?.close();
+    } catch {
+      /* ignore */
+    }
     const workflow = scope.state.workflow;
     const hmr = createHmrClient({
       maxRetries: 3,
@@ -150,8 +186,8 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
     if (!scope.state.workflow) throw new Error("Failed to load preview workflow");
     if (scope.state.health && !scope.state.health.ok) {
       throw new Error(
-        scope.state.health.diagnostics.find((entry) => entry.level === "error")?.message
-          || "Project health check failed"
+        scope.state.health.diagnostics.find((entry) => entry.level === "error")?.message ||
+          "Project health check failed"
       );
     }
     const operation = scope.beginOperation();
@@ -220,16 +256,19 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
     }
     const next = { path: relative, kind: "binary" as const, bytes: Uint8Array.from(bytes) };
     scope.state.workflow?.workspace.writeBytes(`${scope.state.workflow.projectRoot}/${relative}`, next.bytes);
-    scope.state.projectFiles = [...scope.state.projectFiles.filter((file) => file.path !== relative), next]
-      .sort((left, right) => left.path.localeCompare(right.path));
+    scope.state.projectFiles = [...scope.state.projectFiles.filter((file) => file.path !== relative), next].sort(
+      (left, right) => left.path.localeCompare(right.path)
+    );
     return scope.getSnapshot();
   };
 
   scope.createDirectory = function createDirectory(path: string): PreviewWorkflowSnapshot {
     if (scope.disposed || !scope.state.workflow) throw new Error("Preview editor is unavailable");
     const relative = normalizeRelativeProjectPath(path);
-    if (scope.state.projectFiles.some((file) => file.path === relative)) throw new Error(`A file already exists: ${relative}`);
-    if (!scope.state.directories.includes(relative)) scope.state.directories = [...scope.state.directories, relative].sort();
+    if (scope.state.projectFiles.some((file) => file.path === relative))
+      throw new Error(`A file already exists: ${relative}`);
+    if (!scope.state.directories.includes(relative))
+      scope.state.directories = [...scope.state.directories, relative].sort();
     scope.state.workflow.workspace.mkdir(`${scope.state.workflow.projectRoot}/${relative}`);
     return scope.getSnapshot();
   };
@@ -243,7 +282,9 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
     const movingFiles = scope.state.projectFiles
       .filter((file) => file.path === source || file.path.startsWith(`${source}/`))
       .sort((left, right) => right.path.length - left.path.length);
-    const movingDirectory = scope.state.directories.some((directory) => directory === source || directory.startsWith(`${source}/`));
+    const movingDirectory = scope.state.directories.some(
+      (directory) => directory === source || directory.startsWith(`${source}/`)
+    );
     if (movingFiles.length === 0 && !movingDirectory) throw new Error(`No such project path: ${source}`);
     // Checked before the first file moves, so a refused move leaves every file where it was.
     const targets = new Set(movingFiles.map((file) => `${target}${file.path.slice(source.length)}`));
@@ -252,17 +293,19 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
     for (const file of movingFiles) {
       scope.renameFile(file.path, `${target}${file.path.slice(source.length)}`);
     }
-    scope.state.directories = scope.state.directories.map((directory) => (
+    scope.state.directories = scope.state.directories.map((directory) =>
       directory === source || directory.startsWith(`${source}/`)
         ? `${target}${directory.slice(source.length)}`
         : directory
-    ));
+    );
     if (movingFiles.length === 0 && !scope.state.directories.includes(target)) scope.state.directories.push(target);
     scope.state.directories.sort();
     const workflow = scope.state.workflow;
     if (workflow) {
       const sourceAbsolute = `${workflow.projectRoot}/${source}`;
-      const sourceRemains = scope.state.projectFiles.some((file) => file.path === source || file.path.startsWith(`${source}/`));
+      const sourceRemains = scope.state.projectFiles.some(
+        (file) => file.path === source || file.path.startsWith(`${source}/`)
+      );
       if (!sourceRemains) workflow.workspace.remove(sourceAbsolute);
       const movedDirectory = movingDirectory || movingFiles.some((file) => file.path.startsWith(`${source}/`));
       if (movedDirectory) workflow.workspace.mkdir(`${workflow.projectRoot}/${target}`);
@@ -276,17 +319,25 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
     const files = scope.state.projectFiles
       .filter((file) => file.path === relative || file.path.startsWith(`${relative}/`))
       .sort((left, right) => right.path.length - left.path.length);
-    const hadDirectory = scope.state.directories.some((directory) => directory === relative || directory.startsWith(`${relative}/`));
+    const hadDirectory = scope.state.directories.some(
+      (directory) => directory === relative || directory.startsWith(`${relative}/`)
+    );
     if (files.length === 0 && !hadDirectory) throw new Error(`No such project path: ${relative}`);
     for (const file of files) scope.deleteFile(file.path);
-    scope.state.directories = scope.state.directories.filter((directory) => directory !== relative && !directory.startsWith(`${relative}/`));
+    scope.state.directories = scope.state.directories.filter(
+      (directory) => directory !== relative && !directory.startsWith(`${relative}/`)
+    );
     scope.state.workflow?.workspace.remove(`${scope.state.workflow.projectRoot}/${relative}`);
     return scope.getSnapshot();
   };
 
   scope.cancelPreview = function cancelPreview(): PreviewWorkflowSnapshot {
     for (const operation of scope.operationControllers) operation.abort();
-    try { scope.state.workflow?.stopDevServer(); } catch { /* the preview start owns the failure */ }
+    try {
+      scope.state.workflow?.stopDevServer();
+    } catch {
+      /* the preview start owns the failure */
+    }
     scope.log("미리보기 시작을 취소했습니다.");
     return scope.getSnapshot();
   };
@@ -300,7 +351,8 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
     if (file.kind === "binary") {
       // The editor holds text files only.
       const target = normalizeRelativeProjectPath(relativeProjectPath(to, scope.state.project?.root || ""));
-      if (scope.state.projectFiles.some((candidate) => candidate.path === target)) throw new Error(`A file already exists: ${target}`);
+      if (scope.state.projectFiles.some((candidate) => candidate.path === target))
+        throw new Error(`A file already exists: ${target}`);
       scope.deleteFile(fromRelative);
       return scope.writeBinaryFile(target, file.bytes);
     }
@@ -331,8 +383,9 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
     if (!workflow || !project) return;
     const rootPrefix = `${workflow.projectRoot}/`;
     const runtimeFiles = new Map(
-      [...workflow.workspace.files.entries()]
-        .filter(([path]) => path.startsWith(rootPrefix) && !scope.isInstalledDependencyPath(path.slice(rootPrefix.length)))
+      [...workflow.workspace.files.entries()].filter(
+        ([path]) => path.startsWith(rootPrefix) && !scope.isInstalledDependencyPath(path.slice(rootPrefix.length))
+      )
     );
 
     for (const file of project.listFiles()) {
@@ -421,7 +474,9 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
       if (operation.signal.aborted || scope.disposed) throw new Error("Preview controller operation cancelled");
       scope.setError(error, "preview");
       throw error;
-    } finally { scope.operationControllers.delete(operation); }
+    } finally {
+      scope.operationControllers.delete(operation);
+    }
   };
 
   scope.reconnectHmr = async function reconnectHmr(): Promise<HmrClientSnapshot> {
@@ -431,7 +486,9 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
       scope.assertOperationActive(operation);
       scope.log(`hmr reconnect -> ${snapshot.state}`);
       return snapshot;
-    } finally { scope.operationControllers.delete(operation); }
+    } finally {
+      scope.operationControllers.delete(operation);
+    }
   };
 
   scope.runBuild = async function runBuild(scriptName = "build"): Promise<PreviewWorkflowSnapshot> {
@@ -463,13 +520,21 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
 
   scope.stopPreviewPort = function stopPreviewPort(port = scope.state.session?.port): boolean {
     if (!scope.state.session || port === undefined || scope.state.session.port !== port) return false;
-    try { scope.state.workflow?.stopDevServer(); } catch { /* best-effort process cleanup */ }
+    try {
+      scope.state.workflow?.stopDevServer();
+    } catch {
+      /* best-effort process cleanup */
+    }
     scope.state.sessions.delete(scope.state.session.sessionId);
     scope.stopSessionHeartbeat();
     scope.state.session = null;
     scope.state.previewUrl = null;
     scope.state.hmrState = "idle";
-    try { scope.state.hmr?.close(); } catch { /* best-effort socket cleanup */ }
+    try {
+      scope.state.hmr?.close();
+    } catch {
+      /* best-effort socket cleanup */
+    }
     scope.state.hmr = null;
     scope.emit("phase", { phase: scope.state.phase, port, stopped: true });
     return true;
@@ -508,7 +573,9 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
     }
   };
 
-  scope.runRecoveryAction = async function runRecoveryAction(kind: RuntimeRecoveryActionKind | string): Promise<unknown> {
+  scope.runRecoveryAction = async function runRecoveryAction(
+    kind: RuntimeRecoveryActionKind | string
+  ): Promise<unknown> {
     if (kind === "clear-cache") return scope.clearPackageCache();
     if (kind === "resolve-writer-conflict") {
       scope.resolveWriterConflict();
@@ -530,7 +597,9 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
       optionalDependencies?: Record<string, string>;
     } = {};
     try {
-      manifest = parseJsonText(scope.state.workflow.workspace.readText(`${scope.state.workflow.projectRoot}/package.json`)) as typeof manifest;
+      manifest = parseJsonText(
+        scope.state.workflow.workspace.readText(`${scope.state.workflow.projectRoot}/package.json`)
+      ) as typeof manifest;
     } catch {
       manifest = {};
     }
@@ -551,24 +620,31 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
         continue;
       }
       try {
-        const installed = parseJsonText(scope.state.workflow.workspace.readText(`${scope.state.workflow.projectRoot}/node_modules/${name}/package.json`)) as { version?: string };
+        const installed = parseJsonText(
+          scope.state.workflow.workspace.readText(
+            `${scope.state.workflow.projectRoot}/node_modules/${name}/package.json`
+          )
+        ) as { version?: string };
         if (installed.version === "product-fixture") fixtureRuntime.add(name);
       } catch {
         fixtureRuntime.add(name);
       }
     }
     for (const name of fixtureRuntime) exclude.delete(name);
-    const locked = request?.packages.length ? new Map<string, string>() : readLockedDependencyVersions(scope.state.workflow);
+    const locked = request?.packages.length
+      ? new Map<string, string>()
+      : readLockedDependencyVersions(scope.state.workflow);
     const declaredRanges = new Map<string, string>([
       ...Object.entries(manifest.dependencies ?? {}),
       ...Object.entries(manifest.devDependencies ?? {}),
       ...Object.entries(manifest.optionalDependencies ?? {})
     ]);
-    const lockedSpecs = locked.size === 0
-      ? []
-      : [...declaredNames]
-        .filter((name) => !exclude.has(name))
-        .map((name) => `${name}@${locked.get(name) ?? declaredRanges.get(name) ?? "latest"}`);
+    const lockedSpecs =
+      locked.size === 0
+        ? []
+        : [...declaredNames]
+            .filter((name) => !exclude.has(name))
+            .map((name) => `${name}@${locked.get(name) ?? declaredRanges.get(name) ?? "latest"}`);
     return createRegistryPackageInstaller({
       workspace: scope.state.workflow.workspace,
       ...(scope.options.packageFetch ? { fetch: scope.options.packageFetch } : {}),
@@ -608,12 +684,12 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
 
   scope.syncDeclaredPackages = async function syncDeclaredPackages(): Promise<{ added: string[] }> {
     if (scope.disposed || !scope.state.workflow) return { added: [] };
-    const projectInstall = await scope.installProjectPackages({
+    const projectInstall = (await scope.installProjectPackages({
       ignoreScripts: false,
       manager: "npm",
       packages: [],
       save: false
-    }) as { registryInstall: RegistryInstallResult };
+    })) as { registryInstall: RegistryInstallResult };
     return { added: projectInstall.registryInstall.installed.map((entry) => `${entry.name}@${entry.version}`) };
   };
 
@@ -624,8 +700,9 @@ export function bindPreviewControllerFiles(scope: PreviewControllerScope): void 
     if (workflow.template === "next-app") {
       const readiness = workflow.inspectRealCliReadiness();
       if (readiness.status !== "ready") {
-        const reason = readiness.cliEntryReadiness.reasons.find((entry) => entry.message)?.message
-          || "개발 서버 준비를 마치지 못했습니다.";
+        const reason =
+          readiness.cliEntryReadiness.reasons.find((entry) => entry.message)?.message ||
+          "개발 서버 준비를 마치지 못했습니다.";
         throw new Error(reason);
       }
     }

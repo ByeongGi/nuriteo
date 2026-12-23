@@ -77,13 +77,16 @@ export function useEmailDeliveryConsole(initial: EmailDeliveryCollection) {
         await (operation === "retry"
           ? retryEmailDelivery(createBrowserApiClient(), delivery, options)
           : cancelEmailDelivery(createBrowserApiClient(), delivery, options));
-        setPages((current) => current.map((page) => ({ ...page, items: page.items.filter((item) => item.id !== delivery.id) })));
+        setPages((current) =>
+          current.map((page) => ({ ...page, items: page.items.filter((item) => item.id !== delivery.id) }))
+        );
         setConfirmation(undefined);
         setFeedback({
           error: false,
-          text: operation === "retry"
-            ? formatMessage(emailCopy.retried, { email: delivery.recipientEmail })
-            : formatMessage(emailCopy.canceled, { email: delivery.recipientEmail })
+          text:
+            operation === "retry"
+              ? formatMessage(emailCopy.retried, { email: delivery.recipientEmail })
+              : formatMessage(emailCopy.canceled, { email: delivery.recipientEmail })
         });
       } catch (error) {
         setConfirmation(undefined);
@@ -109,10 +112,18 @@ export function useEmailDeliveryConsole(initial: EmailDeliveryCollection) {
   };
 }
 
-function deliveryFailure(error: unknown, emailCopy: Messages["admin"]["emailDeliveries"]["hook"]): { readonly error: true; readonly text: string } {
-  if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED") return { error: true, text: emailCopy.reauth };
+function deliveryFailure(
+  error: unknown,
+  emailCopy: Messages["admin"]["emailDeliveries"]["hook"]
+): { readonly error: true; readonly text: string } {
+  if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED")
+    return { error: true, text: emailCopy.reauth };
   if (error instanceof ApiError && error.status === 403) return { error: true, text: emailCopy.forbidden };
-  if (error instanceof ApiError && (error.status === 412 || error.status === 428 || error.code === "COMMIT_OUTCOME_UNKNOWN")) return { error: true, text: emailCopy.changed };
+  if (
+    error instanceof ApiError &&
+    (error.status === 412 || error.status === 428 || error.code === "COMMIT_OUTCOME_UNKNOWN")
+  )
+    return { error: true, text: emailCopy.changed };
   if (error instanceof ApiError && error.status === 409) return { error: true, text: emailCopy.handled };
   return { error: true, text: emailCopy.failed };
 }

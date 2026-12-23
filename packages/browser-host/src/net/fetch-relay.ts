@@ -33,7 +33,13 @@ export type RelayEvent =
       /** Served by the shared package cache: from its store (`hit`), or fetched and stored by it (`stored`). */
       readonly cache?: "hit" | "stored";
     }
-  | { readonly kind: "blocked"; readonly method: string; readonly url: string; readonly status: number; readonly reason: string };
+  | {
+      readonly kind: "blocked";
+      readonly method: string;
+      readonly url: string;
+      readonly status: number;
+      readonly reason: string;
+    };
 
 export type FetchRelayOptions = {
   /** node-native.wasm, for llhttp. */
@@ -61,7 +67,9 @@ type Request = {
 };
 
 /** `opening` until the relay knows whether the guest bridged TLS. */
-type Stage = { readonly kind: "opening"; pending: Uint8Array } | { readonly kind: "http"; readonly scheme: "https" | "http"; readonly servername: string | undefined };
+type Stage =
+  | { readonly kind: "opening"; pending: Uint8Array }
+  | { readonly kind: "http"; readonly scheme: "https" | "http"; readonly servername: string | undefined };
 
 type Connection = {
   readonly conn: number;
@@ -178,7 +186,8 @@ export class FetchRelay implements NetRelay {
           return;
         }
         const line = decoder.decode(joined.subarray(0, end));
-        if (!line.startsWith(TLS_BRIDGE_PREAMBLE)) return this.#fail(c, 400, "the connection starts with a NUL byte but no TLS bridge preamble");
+        if (!line.startsWith(TLS_BRIDGE_PREAMBLE))
+          return this.#fail(c, 400, "the connection starts with a NUL byte but no TLS bridge preamble");
         const servername = line.slice(TLS_BRIDGE_PREAMBLE.length).trim();
         c.stage = { kind: "http", scheme: "https", servername: servername === "" ? undefined : servername };
         bytes = joined.subarray(end + 1);
@@ -187,7 +196,8 @@ export class FetchRelay implements NetRelay {
         bytes = joined;
       }
       c.parser = this.#parser({
-        head: (head) => c.requests.push({ kind: "request", head, body: [], bodyBytes: 0, complete: false, completedAt: 0 }),
+        head: (head) =>
+          c.requests.push({ kind: "request", head, body: [], bodyBytes: 0, complete: false, completedAt: 0 }),
         body: (chunk) => {
           const request = c.requests.at(-1);
           if (request?.kind !== "request") return;
@@ -221,7 +231,12 @@ export class FetchRelay implements NetRelay {
       try {
         for (let request = c.requests[0]; request?.complete === true && !c.gone && !c.ended; request = c.requests[0]) {
           c.requests.shift();
-          const keepAlive = request.kind === "invalid" ? await this.#write(c, syntheticResponse(400, "the request is not valid HTTP/1.1", "GET", false)).then(() => false) : await this.#answer(c, request);
+          const keepAlive =
+            request.kind === "invalid"
+              ? await this.#write(c, syntheticResponse(400, "the request is not valid HTTP/1.1", "GET", false)).then(
+                  () => false
+                )
+              : await this.#answer(c, request);
           if (!keepAlive) await this.#end(c);
         }
         if (c.guestEnded && c.requests.length === 0 && !c.gone) await this.#end(c);
@@ -243,32 +258,63 @@ export class FetchRelay implements NetRelay {
         : head.upgrade
           ? { status: 403 as const, reason: "connection upgrades (WebSocket, CONNECT) are not relayed" }
           : request.bodyBytes > this.#options.policy.maxRequestBody
-            ? { status: 413 as const, reason: `the request body is larger than ${this.#options.policy.maxRequestBody} bytes` }
-            : planFetch({ scheme: c.stage.scheme, host, port: c.port, method: head.method, target: head.target, headers: head.headers }, this.#options.policy, this.#options.pageOrigin);
+            ? {
+                status: 413 as const,
+                reason: `the request body is larger than ${this.#options.policy.maxRequestBody} bytes`
+              }
+            : planFetch(
+                {
+                  scheme: c.stage.scheme,
+                  host,
+                  port: c.port,
+                  method: head.method,
+                  target: head.target,
+                  headers: head.headers
+                },
+                this.#options.policy,
+                this.#options.pageOrigin
+              );
     const shownUrl = `${c.stage.scheme}://${host ?? "?"}${head.target.startsWith("/") ? head.target : ""}`;
     if ("status" in planned) {
-      this.#options.onEvent?.({ kind: "blocked", method: head.method, url: shownUrl, status: planned.status, reason: planned.reason });
+      this.#options.onEvent?.({
+        kind: "blocked",
+        method: head.method,
+        url: shownUrl,
+        status: planned.status,
+        reason: planned.reason
+      });
       await this.#write(c, syntheticResponse(planned.status, planned.reason, head.method, keepAlive));
       return keepAlive;
     }
     const doFetch = this.#options.fetch ?? fetch;
-    const cached = planned.method === "GET" && planned.via === planned.url ? await this.#options.packageCache?.get(planned.url) : undefined;
+    const cached =
+      planned.method === "GET" && planned.via === planned.url
+        ? await this.#options.packageCache?.get(planned.url)
+        : undefined;
     if (c.gone) return false;
     if (cached === undefined) this.stats.fetches += 1;
-    const timeout = setTimeout(() => c.abort.abort(new DOMException("no response headers in time", "TimeoutError")), this.#options.policy.headersTimeoutMs);
+    const timeout = setTimeout(
+      () => c.abort.abort(new DOMException("no response headers in time", "TimeoutError")),
+      this.#options.policy.headersTimeoutMs
+    );
     let response: Response;
     try {
-      response = cached !== undefined ? new Response(cached.body, { status: 200, headers: { "content-type": "application/octet-stream" } }) : await doFetch(planned.via, {
-        method: planned.method,
-        headers: planned.headers.map(([name, value]): [string, string] => [name, value]),
-        ...(request.body.length > 0 && planned.method !== "GET" && planned.method !== "HEAD" ? { body: concat(request.body) } : {}),
-        mode: "cors",
-        credentials: "omit",
-        redirect: "follow",
-        cache: "no-store",
-        referrerPolicy: "no-referrer",
-        signal: c.abort.signal
-      });
+      response =
+        cached !== undefined
+          ? new Response(cached.body, { status: 200, headers: { "content-type": "application/octet-stream" } })
+          : await doFetch(planned.via, {
+              method: planned.method,
+              headers: planned.headers.map(([name, value]): [string, string] => [name, value]),
+              ...(request.body.length > 0 && planned.method !== "GET" && planned.method !== "HEAD"
+                ? { body: concat(request.body) }
+                : {}),
+              mode: "cors",
+              credentials: "omit",
+              redirect: "follow",
+              cache: "no-store",
+              referrerPolicy: "no-referrer",
+              signal: c.abort.signal
+            });
     } catch (error) {
       clearTimeout(timeout);
       if (c.gone) return false;
@@ -313,7 +359,13 @@ export class FetchRelay implements NetRelay {
       } catch (error) {
         // The body failed midway: the guest sees the connection reset, as a dropped server would look.
         if (!c.gone) {
-          this.#options.onEvent?.({ kind: "blocked", method: planned.method, url: planned.url, status: response.status, reason: `the response body failed after ${bytes} bytes: ${String(error)}` });
+          this.#options.onEvent?.({
+            kind: "blocked",
+            method: planned.method,
+            url: planned.url,
+            status: response.status,
+            reason: `the response body failed after ${bytes} bytes: ${String(error)}`
+          });
           this.#net.reset(c.conn);
           this.#forget(c);
         }
@@ -352,7 +404,8 @@ export class FetchRelay implements NetRelay {
   async #write(c: Connection, data: string | Uint8Array): Promise<void> {
     if (c.gone || c.ended) return;
     const bytes = typeof data === "string" ? encoder.encode(data) : data;
-    for (let at = 0; at < bytes.byteLength; at += GIVE) c.outgoing.push(bytes.subarray(at, Math.min(at + GIVE, bytes.byteLength)));
+    for (let at = 0; at < bytes.byteLength; at += GIVE)
+      c.outgoing.push(bytes.subarray(at, Math.min(at + GIVE, bytes.byteLength)));
     this.#flush(c);
     if (c.outgoing.length > 0) await new Promise<void>((resolve) => c.drained.push(resolve));
   }

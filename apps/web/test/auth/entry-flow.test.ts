@@ -3,11 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  ApiError,
-  ApiInvalidResponseError,
-  ApiTransportError
-} from "@nuriteo/api-client";
+import { ApiError, ApiInvalidResponseError, ApiTransportError } from "@nuriteo/api-client";
 
 import {
   classifySignInFailure,
@@ -72,10 +68,7 @@ function testAuthenticationErrorClassification(): void {
   assert.equal(classifySignInFailure(serverFailure), "service-unavailable");
   assert.equal(classifySignInFailure(invalidPayload), "service-unavailable");
   assert.equal(safeRequestReference(serverFailure), "request-503");
-  assert.equal(
-    safeRequestReference(new ApiError(503, "unsafe request id", undefined)),
-    undefined
-  );
+  assert.equal(safeRequestReference(new ApiError(503, "unsafe request id", undefined)), undefined);
 }
 
 function testCliOnlySetupContract(): void {
@@ -105,7 +98,10 @@ function testAccessibleCredentialBoundary(): void {
   assert.match(form, /begin\?returnTo=\$\{encodeURIComponent\(destination\)\}/u);
   assert.match(signInHook, /passwordInput\.current\.value = ""/u);
   assert.match(form, /<SystemStateMessage id="sign-in-error" tone="danger">/u);
-  assert.match(read("src/app/_components/system-state-message.tsx"), /role=\{tone === "danger" \? "alert" : "status"\}/u);
+  assert.match(
+    read("src/app/_components/system-state-message.tsx"),
+    /role=\{tone === "danger" \? "alert" : "status"\}/u
+  );
   assert.doesNotMatch(`${form}\n${signInHook}`, /localStorage|sessionStorage|URLSearchParams|console\./u);
   assert.match(browserClient, /REAUTHENTICATION_REQUIRED/u);
   assert.match(browserClient, /window\.location\.assign\(reauthenticationHref\(returnTo\)\)/u);
@@ -131,7 +127,10 @@ function testActivationAndSystemStateContracts(): void {
 }
 
 function testSafeReturnTo(): void {
-  assert.equal(safeReturnTo("/workspaces/alpha/projects?view=active#recent"), "/workspaces/alpha/projects?view=active#recent");
+  assert.equal(
+    safeReturnTo("/workspaces/alpha/projects?view=active#recent"),
+    "/workspaces/alpha/projects?view=active#recent"
+  );
   assert.equal(safeReturnTo("/mfa"), "/mfa");
   assert.equal(safeReturnTo("https://example.test/steal"), DEFAULT_SIGN_IN_DESTINATION);
   assert.equal(safeReturnTo("//example.test/steal"), DEFAULT_SIGN_IN_DESTINATION);
@@ -139,7 +138,10 @@ function testSafeReturnTo(): void {
   assert.equal(safeReturnTo("/sign-in?returnTo=%2Fsign-in"), DEFAULT_SIGN_IN_DESTINATION);
   assert.equal(safeReturnTo(undefined), DEFAULT_SIGN_IN_DESTINATION);
   assert.equal(signInHref("/projects/alpha/studio"), "/sign-in?returnTo=%2Fprojects%2Falpha%2Fstudio");
-  assert.equal(reauthenticationHref("/admin/settings?section=security"), "/sign-in?reauthenticate=1&returnTo=%2Fadmin%2Fsettings%3Fsection%3Dsecurity");
+  assert.equal(
+    reauthenticationHref("/admin/settings?section=security"),
+    "/sign-in?reauthenticate=1&returnTo=%2Fadmin%2Fsettings%3Fsection%3Dsecurity"
+  );
 }
 
 function testOidcReturnToCookie(): void {

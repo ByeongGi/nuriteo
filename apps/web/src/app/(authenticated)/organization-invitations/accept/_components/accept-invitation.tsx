@@ -24,15 +24,23 @@ export function AcceptInvitation() {
           <Panel description={m.panelDescription} title={m.panelTitle}>
             {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
             <div className="flex flex-wrap gap-2">
-              <Button disabled={isPending} variant="primary" onClick={() => void respond("accept")}>{m.accept}</Button>
-              <Button disabled={isPending} onClick={() => void respond("decline")}>{m.decline}</Button>
+              <Button disabled={isPending} variant="primary" onClick={() => void respond("accept")}>
+                {m.accept}
+              </Button>
+              <Button disabled={isPending} onClick={() => void respond("decline")}>
+                {m.decline}
+              </Button>
             </div>
           </Panel>
         )}
         {!hasToken && (
           <Panel>
             <EmptyState
-              action={<Link className={buttonVariants({ variant: "primary" })} href="/workspaces">{m.goToWorkspaces}</Link>}
+              action={
+                <Link className={buttonVariants({ variant: "primary" })} href="/workspaces">
+                  {m.goToWorkspaces}
+                </Link>
+              }
               title={m.invalidTitle}
             >
               {m.invalidBody}

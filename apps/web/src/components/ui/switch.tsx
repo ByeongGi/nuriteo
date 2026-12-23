@@ -13,7 +13,8 @@ const switchStyles = tv({
     description: "text-xs leading-relaxed text-subtle-foreground",
     control:
       "relative h-6 w-10 shrink-0 cursor-pointer rounded-full bg-strong-border outline-none transition-colors data-[checked]:bg-primary data-[disabled]:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-offset-2 focus-visible:ring-offset-background",
-    thumb: "absolute left-0.5 top-0.5 size-5 rounded-full bg-white shadow-xs transition-transform data-[checked]:translate-x-4 motion-reduce:transition-none"
+    thumb:
+      "absolute left-0.5 top-0.5 size-5 rounded-full bg-white shadow-xs transition-transform data-[checked]:translate-x-4 motion-reduce:transition-none"
   },
   variants: {
     appearance: {
@@ -31,7 +32,10 @@ const switchStyles = tv({
   defaultVariants: { appearance: "plain", density: "default" }
 });
 
-type SwitchFieldProps = Pick<SwitchPrimitive.Root.Props, "checked" | "defaultChecked" | "disabled" | "id" | "name" | "onCheckedChange" | "readOnly" | "required" | "value"> &
+type SwitchFieldProps = Pick<
+  SwitchPrimitive.Root.Props,
+  "checked" | "defaultChecked" | "disabled" | "id" | "name" | "onCheckedChange" | "readOnly" | "required" | "value"
+> &
   VariantProps<typeof switchStyles> & {
     readonly description?: ReactNode;
     readonly label: ReactNode;

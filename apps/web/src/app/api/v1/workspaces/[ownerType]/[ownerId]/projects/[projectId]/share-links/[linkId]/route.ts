@@ -1,7 +1,14 @@
 import { uuidPathSegment } from "#src/lib/api/collaboration-bff.ts";
-import { forwardProjectRequest, hasNoProjectQuery, invalidProjectRoute, projectItemPath } from "#src/lib/api/project-bff.ts";
+import {
+  forwardProjectRequest,
+  hasNoProjectQuery,
+  invalidProjectRoute,
+  projectItemPath
+} from "#src/lib/api/project-bff.ts";
 
-interface Context { readonly params: Promise<{ linkId: string; ownerId: string; ownerType: string; projectId: string }> }
+interface Context {
+  readonly params: Promise<{ linkId: string; ownerId: string; ownerType: string; projectId: string }>;
+}
 
 export async function DELETE(request: Request, context: Context): Promise<Response> {
   const { linkId, ownerId, ownerType, projectId } = await context.params;

@@ -32,11 +32,14 @@ function parsesGitHubRoutes(): void {
     treePath: undefined
   });
   // Branch names may contain slashes; Core resolves the longest matching ref.
-  assert.deepEqual(parseRepositoryRoute("github", ["vercel", "next.js", "tree", "canary", "examples", "blog-starter"]), {
-    host: "github",
-    repository: "vercel/next.js",
-    treePath: "canary/examples/blog-starter"
-  });
+  assert.deepEqual(
+    parseRepositoryRoute("github", ["vercel", "next.js", "tree", "canary", "examples", "blog-starter"]),
+    {
+      host: "github",
+      repository: "vercel/next.js",
+      treePath: "canary/examples/blog-starter"
+    }
+  );
   assert.equal(parseRepositoryRoute("github", ["octo", "app", "tree", "v1.0.0"])?.treePath, "v1.0.0");
   assert.equal(parseRepositoryRoute("github", ["octo", "app", "tree", "feature%2Flogin"]), undefined);
   assert.equal(parseRepositoryRoute("github", ["octo", "app", "tree", "%ED%95%9C%EA%B8%80"])?.treePath, "한글");
@@ -84,7 +87,12 @@ function suggestsNamesAndDefaults(): void {
   assert.equal(safeReturnTo(path), path);
 
   const personal = { ownerType: "user", ownerId: "u", storageScopeId: "personal", displayLabel: "나" } as Workspace;
-  const organization = { ownerType: "organization", ownerId: "o", storageScopeId: "org", displayLabel: "팀" } as Workspace;
+  const organization = {
+    ownerType: "organization",
+    ownerId: "o",
+    storageScopeId: "org",
+    displayLabel: "팀"
+  } as Workspace;
   assert.equal(defaultWorkspace([organization, personal]), personal);
   assert.equal(defaultWorkspace([organization]), organization);
   assert.equal(defaultWorkspace([]), undefined);
@@ -114,17 +122,19 @@ async function forwardsTheImportThroughTheBff(): Promise<void> {
       upstreamHeaders = new Headers(init?.headers);
       return Response.json({ ok: true }, { status: 201 });
     };
-    const response = await importRepository(new Request("https://nuriteo.example.test/api/v1/git/repository-imports", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        cookie: "nrt_session=opaque",
-        host: "nuriteo.example.test",
-        origin: "https://nuriteo.example.test",
-        "x-csrf-token": "nrt_csrf_repository"
-      },
-      body: JSON.stringify({ source: { host: "github", repository: "octo/app" } })
-    }));
+    const response = await importRepository(
+      new Request("https://nuriteo.example.test/api/v1/git/repository-imports", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: "nrt_session=opaque",
+          host: "nuriteo.example.test",
+          origin: "https://nuriteo.example.test",
+          "x-csrf-token": "nrt_csrf_repository"
+        },
+        body: JSON.stringify({ source: { host: "github", repository: "octo/app" } })
+      })
+    );
     assert.equal(response.status, 201);
     assert.equal(upstreamUrl, "http://core.internal:8080/api/v1/git/repository-imports");
     assert.equal(upstreamHeaders.get("x-csrf-token"), "nrt_csrf_repository");

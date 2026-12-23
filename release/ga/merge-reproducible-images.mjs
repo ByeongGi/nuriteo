@@ -7,9 +7,7 @@ if (!output || inputs.length < 2) {
   throw new Error("usage: merge-reproducible-images.mjs OUTPUT INPUT...");
 }
 
-const reports = await Promise.all(
-  inputs.map(async (input) => JSON.parse(await readFile(input, "utf8")))
-);
+const reports = await Promise.all(inputs.map(async (input) => JSON.parse(await readFile(input, "utf8"))));
 const [baseline] = reports;
 for (const report of reports) {
   for (const field of ["schemaVersion", "taskId", "status", "version", "sourceCommit", "sourceDateEpoch", "created"]) {
@@ -23,9 +21,7 @@ const expectedRoles = ["server", "web", "operations"];
 const expectedPlatforms = ["linux/amd64", "linux/arm64"];
 const images = reports
   .flatMap((report) => report.images)
-  .sort((left, right) =>
-    left.platform.localeCompare(right.platform) || left.role.localeCompare(right.role)
-  );
+  .sort((left, right) => left.platform.localeCompare(right.platform) || left.role.localeCompare(right.role));
 
 const keys = new Set();
 for (const image of images) {

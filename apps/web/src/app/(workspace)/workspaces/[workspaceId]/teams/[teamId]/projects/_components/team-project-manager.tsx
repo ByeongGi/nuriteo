@@ -22,7 +22,14 @@ import { Feedback } from "@/projects/_components/feedback.tsx";
 import { projectStudioHref } from "@/projects/_utils/project-links.ts";
 import { projectRoleHelp, projectRoleLabel, projectRoleOptions } from "@/projects/_utils/project-roles.ts";
 
-export function TeamProjectManager({ canManage, grants, organizationId, projects, team, workspaceId }: Readonly<{
+export function TeamProjectManager({
+  canManage,
+  grants,
+  organizationId,
+  projects,
+  team,
+  workspaceId
+}: Readonly<{
   canManage: boolean;
   grants: readonly TeamProjectRole[];
   organizationId: string;
@@ -30,18 +37,39 @@ export function TeamProjectManager({ canManage, grants, organizationId, projects
   team: Team;
   workspaceId: string;
 }>) {
-  const { add, availableProjects, changeRole, error, isPending, pendingRemoval, projectById, query, remove, setPendingRemoval, setQuery, status, visibleGrants } = useTeamProjectManager({ grants, organizationId, projects, team });
+  const {
+    add,
+    availableProjects,
+    changeRole,
+    error,
+    isPending,
+    pendingRemoval,
+    projectById,
+    query,
+    remove,
+    setPendingRemoval,
+    setQuery,
+    status,
+    visibleGrants
+  } = useTeamProjectManager({ grants, organizationId, projects, team });
   const messages = useMessages();
   const w = useMessages().workspacePages;
   const roleOptions = projectRoleOptions(messages);
   const p = useMessages().workspacePages.teams.projects;
   const nameOf = (grant: TeamProjectRole) => projectById.get(grant.projectId)?.name ?? p.unknownProject;
 
-  const studioLink = (grant: TeamProjectRole) => projectById.has(grant.projectId) ? { href: projectStudioHref(workspaceId, grant.projectId) } : undefined;
+  const studioLink = (grant: TeamProjectRole) =>
+    projectById.has(grant.projectId) ? { href: projectStudioHref(workspaceId, grant.projectId) } : undefined;
 
-  const createProjectAction = canManage && projects.length === 0
-    ? <Link className={buttonVariants({ variant: "primary" })} href={`/workspaces/${encodeURIComponent(workspaceId)}/projects/new`}>{p.newProject}</Link>
-    : undefined;
+  const createProjectAction =
+    canManage && projects.length === 0 ? (
+      <Link
+        className={buttonVariants({ variant: "primary" })}
+        href={`/workspaces/${encodeURIComponent(workspaceId)}/projects/new`}
+      >
+        {p.newProject}
+      </Link>
+    ) : undefined;
 
   return (
     <>
@@ -50,40 +78,89 @@ export function TeamProjectManager({ canManage, grants, organizationId, projects
       {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
       {canManage && availableProjects.length > 0 ? (
         <Panel title={p.connect}>
-          <form aria-busy={isPending} className="grid items-start gap-3 sm:[&>[data-slot=button]]:mt-[1.5625rem] sm:grid-cols-[minmax(0,1fr)_minmax(8rem,.35fr)_auto]" onSubmit={add}>
-            <SelectField disabled={isPending} label={p.projectLabel} name="projectId" options={availableProjects.map((project) => ({ value: project.id, label: `${project.name} · ${project.slug}` }))} placeholder={p.selectProject} required />
-            <SelectField defaultValue="read" disabled={isPending} label={p.projectRole} name="role" options={roleOptions} />
-            <Button disabled={isPending} type="submit" variant="primary">{p.connect}</Button>
+          <form
+            aria-busy={isPending}
+            className="grid items-start gap-3 sm:[&>[data-slot=button]]:mt-[1.5625rem] sm:grid-cols-[minmax(0,1fr)_minmax(8rem,.35fr)_auto]"
+            onSubmit={add}
+          >
+            <SelectField
+              disabled={isPending}
+              label={p.projectLabel}
+              name="projectId"
+              options={availableProjects.map((project) => ({
+                value: project.id,
+                label: `${project.name} · ${project.slug}`
+              }))}
+              placeholder={p.selectProject}
+              required
+            />
+            <SelectField
+              defaultValue="read"
+              disabled={isPending}
+              label={p.projectRole}
+              name="role"
+              options={roleOptions}
+            />
+            <Button disabled={isPending} type="submit" variant="primary">
+              {p.connect}
+            </Button>
           </form>
         </Panel>
       ) : null}
       {grants.length >= SEARCHABLE_LIST_SIZE ? (
-        <SearchField label={p.searchLabel} placeholder={w.common.searchByNameOrAddress} value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
+        <SearchField
+          label={p.searchLabel}
+          placeholder={w.common.searchByNameOrAddress}
+          value={query}
+          onChange={(event) => setQuery(event.currentTarget.value)}
+        />
       ) : null}
       {grants.length === 0 && (
         <Panel>
-          <EmptyState
-            action={createProjectAction}
-            title={p.emptyTitle}
-          >
+          <EmptyState action={createProjectAction} title={p.emptyTitle}>
             {emptyReason(canManage, projects.length, w)}
           </EmptyState>
         </Panel>
       )}
       {grants.length > 0 && visibleGrants.length === 0 ? (
-        <Panel><EmptyState title={w.common.noSearchResults}>{w.teams.directory.noResultsDescription}</EmptyState></Panel>
+        <Panel>
+          <EmptyState title={w.common.noSearchResults}>{w.teams.directory.noResultsDescription}</EmptyState>
+        </Panel>
       ) : null}
       {visibleGrants.length > 0 && (
-        <Panel flush footer={canManage && availableProjects.length === 0 ? p.allConnected : undefined} title={formatMessage(p.countTitle, { count: visibleGrants.length })}>
+        <Panel
+          flush
+          footer={canManage && availableProjects.length === 0 ? p.allConnected : undefined}
+          title={formatMessage(p.countTitle, { count: visibleGrants.length })}
+        >
           <RowList label={p.listLabel}>
             {visibleGrants.map((grant) => (
               <Row
-                end={canManage ? (
-                  <>
-                    <SelectField className="min-w-28" disabled={isPending} label={formatMessage(p.rowRoleLabel, { name: nameOf(grant) })} labelHidden options={roleOptions} value={grant.role} onValueChange={(value) => void changeRole(grant, value)} />
-                    <Button aria-label={formatMessage(p.rowDisconnectLabel, { name: nameOf(grant) })} disabled={isPending} variant="ghost" onClick={() => setPendingRemoval(grant)}>{p.disconnect}</Button>
-                  </>
-                ) : <span className="text-sm text-muted-foreground">{projectRoleLabel(grant.role, messages)}</span>}
+                end={
+                  canManage ? (
+                    <>
+                      <SelectField
+                        className="min-w-28"
+                        disabled={isPending}
+                        label={formatMessage(p.rowRoleLabel, { name: nameOf(grant) })}
+                        labelHidden
+                        options={roleOptions}
+                        value={grant.role}
+                        onValueChange={(value) => void changeRole(grant, value)}
+                      />
+                      <Button
+                        aria-label={formatMessage(p.rowDisconnectLabel, { name: nameOf(grant) })}
+                        disabled={isPending}
+                        variant="ghost"
+                        onClick={() => setPendingRemoval(grant)}
+                      >
+                        {p.disconnect}
+                      </Button>
+                    </>
+                  ) : (
+                    <span className="text-sm text-muted-foreground">{projectRoleLabel(grant.role, messages)}</span>
+                  )
+                }
                 key={grant.projectId}
                 link={studioLink(grant)}
                 meta={projectById.get(grant.projectId)?.slug}
@@ -99,7 +176,11 @@ export function TeamProjectManager({ canManage, grants, organizationId, projects
         confirmLabel={p.disconnect}
         description={p.disconnectDescription}
         open={pendingRemoval !== undefined}
-        title={pendingRemoval === undefined ? p.disconnectTitle : formatMessage(p.disconnectNamedTitle, { name: nameOf(pendingRemoval) })}
+        title={
+          pendingRemoval === undefined
+            ? p.disconnectTitle
+            : formatMessage(p.disconnectNamedTitle, { name: nameOf(pendingRemoval) })
+        }
         onCancel={() => setPendingRemoval(undefined)}
         onConfirm={() => void remove()}
       />

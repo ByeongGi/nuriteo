@@ -1,6 +1,21 @@
 import assert from "node:assert/strict";
-import { classifyCliEntryModuleMode, createAsyncCliModuleEvaluator, createCliModuleEvaluator, createLoopbackNetwork, createIsolatedAsyncCliModuleEvaluator, createWorkerBackedAsyncCliModuleEvaluator, evaluateCliModuleWorkerMessage, inspectCliEntryReadiness, MemoryPackageManagerWorkspace } from "../../../packages/node-runtime/src/index.ts";
-import { FakeCliEvaluationWorker, HangingBridgeCliEvaluationWorker, NonRespondingCliEvaluationWorker, workspace } from "./cli-evaluator-fixtures.ts";
+import {
+  classifyCliEntryModuleMode,
+  createAsyncCliModuleEvaluator,
+  createCliModuleEvaluator,
+  createLoopbackNetwork,
+  createIsolatedAsyncCliModuleEvaluator,
+  createWorkerBackedAsyncCliModuleEvaluator,
+  evaluateCliModuleWorkerMessage,
+  inspectCliEntryReadiness,
+  MemoryPackageManagerWorkspace
+} from "../../../packages/node-runtime/src/index.ts";
+import {
+  FakeCliEvaluationWorker,
+  HangingBridgeCliEvaluationWorker,
+  NonRespondingCliEvaluationWorker,
+  workspace
+} from "./cli-evaluator-fixtures.ts";
 
 const workerBackedRegistrationWorkspace = new MemoryPackageManagerWorkspace([
   {
@@ -56,7 +71,6 @@ assert.deepEqual(workerBackedRegistrationResult.capturedGlobalCalls, [
   }
 ]);
 
-
 const workerBackedEsmBootstrapWorkspace = new MemoryPackageManagerWorkspace([
   {
     path: "/workspace/vite/package/bin/vite.mjs",
@@ -88,7 +102,12 @@ const workerBackedEsmBootstrapWorkspace = new MemoryPackageManagerWorkspace([
   },
   {
     path: "/workspace/vite/package/package.json",
-    data: JSON.stringify({ name: "vite", version: "0.0.0-worker-bootstrap", type: "module", bin: { vite: "bin/vite.mjs" } })
+    data: JSON.stringify({
+      name: "vite",
+      version: "0.0.0-worker-bootstrap",
+      type: "module",
+      bin: { vite: "bin/vite.mjs" }
+    })
   }
 ]);
 
@@ -123,7 +142,6 @@ assert.equal(typeof workerBackedEsmBootstrapResult.capturedGlobalCalls[0].args[0
 
 assert.deepEqual(workerBackedEsmBootstrapResult.capturedGlobalCalls[0].args[0].invoke, { __cliFunctionRef: true });
 
-
 const fileFetchWorkspace = new MemoryPackageManagerWorkspace([
   {
     path: "/workspace/fetch/package/bin/fetch-wasm.mjs",
@@ -141,7 +159,12 @@ const fileFetchWorkspace = new MemoryPackageManagerWorkspace([
   },
   {
     path: "/workspace/fetch/package/package.json",
-    data: JSON.stringify({ name: "fetch-wasm", version: "1.0.0", type: "module", bin: { "fetch-wasm": "bin/fetch-wasm.mjs" } })
+    data: JSON.stringify({
+      name: "fetch-wasm",
+      version: "1.0.0",
+      type: "module",
+      bin: { "fetch-wasm": "bin/fetch-wasm.mjs" }
+    })
   }
 ]);
 
@@ -165,39 +188,40 @@ assert.equal(fileFetchResult.exitCode, 0);
 
 assert.equal(fileFetchResult.stdout, "true:4:255");
 
-
 const staticEsmWorkspace = new MemoryPackageManagerWorkspace([
   { path: "/workspace/static-esm/bin/main.mjs", data: "throw new Error('dynamic evaluation must not run');\n" },
   { path: "/workspace/static-esm/generated/config.mjs", data: "throw new Error('dynamic evaluation must not run');\n" }
 ]);
 
-const staticEsmResult = await evaluateCliModuleWorkerMessage({
-  id: 91,
-  request: {
-    entry: { name: "static-esm", version: "1.0.0", entry: "/workspace/static-esm/bin/main.mjs", mode: "esm" },
-    args: [],
-    cwd: "/workspace/static-esm"
-  },
-  root: "/workspace",
-  type: "cli:evaluate",
-  workspaceSnapshot: staticEsmWorkspace.snapshot()
-}, {
-  precompiledEsmFactories: {
-    "/workspace/static-esm/bin/main.mjs": async (context) => {
-      await context.dynamicImport("file:///workspace/static-esm/generated/config.mjs");
+const staticEsmResult = await evaluateCliModuleWorkerMessage(
+  {
+    id: 91,
+    request: {
+      entry: { name: "static-esm", version: "1.0.0", entry: "/workspace/static-esm/bin/main.mjs", mode: "esm" },
+      args: [],
+      cwd: "/workspace/static-esm"
     },
-    "/workspace/static-esm/generated/config.mjs": (_context, globals) => {
-      globals.process.stdout.write("static-esm-file-url-ready");
+    root: "/workspace",
+    type: "cli:evaluate",
+    workspaceSnapshot: staticEsmWorkspace.snapshot()
+  },
+  {
+    precompiledEsmFactories: {
+      "/workspace/static-esm/bin/main.mjs": async (context) => {
+        await context.dynamicImport("file:///workspace/static-esm/generated/config.mjs");
+      },
+      "/workspace/static-esm/generated/config.mjs": (_context, globals) => {
+        globals.process.stdout.write("static-esm-file-url-ready");
+      }
     }
   }
-});
+);
 
 assert.equal(staticEsmResult.error, undefined);
 
 assert.equal(staticEsmResult.result?.exitCode, 0);
 
 assert.equal(staticEsmResult.result?.stdout, "static-esm-file-url-ready");
-
 
 const asyncRequireBridgeWorkspace = new MemoryPackageManagerWorkspace([
   {
@@ -240,7 +264,6 @@ assert.equal(asyncRequireBridgeResult.exitCode, 0);
 
 assert.equal(asyncRequireBridgeResult.stdout, "async-binding-ready");
 
-
 const asyncRequireConstructorBridgeWorkspace = new MemoryPackageManagerWorkspace([
   {
     path: "/workspace/async-constructor/package/bin/cli.cjs",
@@ -281,7 +304,6 @@ assert.equal(asyncRequireConstructorBridgeResult.stderr, "");
 assert.equal(asyncRequireConstructorBridgeResult.exitCode, 0);
 
 assert.equal(asyncRequireConstructorBridgeResult.stdout, "undefined:function:function:function:true:true");
-
 
 const asyncRequireBundlerBridgeWorkspace = new MemoryPackageManagerWorkspace([
   {
@@ -330,7 +352,6 @@ assert.equal(asyncRequireBundlerBridgeResult.exitCode, 0);
 
 assert.equal(asyncRequireBundlerBridgeResult.stdout, "true:true:true:true");
 
-
 const asyncRequireBundlerWriteWorkspace = new MemoryPackageManagerWorkspace([
   {
     path: "/workspace/project/index.html",
@@ -357,7 +378,11 @@ const asyncRequireBundlerWriteWorkspace = new MemoryPackageManagerWorkspace([
   },
   {
     path: "/workspace/async-bundler-write/package/package.json",
-    data: JSON.stringify({ name: "async-bundler-write", version: "1.0.0", bin: { "async-bundler-write": "bin/cli.cjs" } })
+    data: JSON.stringify({
+      name: "async-bundler-write",
+      version: "1.0.0",
+      bin: { "async-bundler-write": "bin/cli.cjs" }
+    })
   }
 ]);
 
@@ -382,12 +407,16 @@ assert.equal(asyncRequireBundlerWriteResult.exitCode, 0);
 
 assert.equal(asyncRequireBundlerWriteResult.stdout, "1:1");
 
-const bundlerWriteFiles = new Map(asyncRequireBundlerWriteResult.workspaceSnapshot.files.map((file) => [file.path, Buffer.from(file.data, "base64").toString("utf8")]));
+const bundlerWriteFiles = new Map(
+  asyncRequireBundlerWriteResult.workspaceSnapshot.files.map((file) => [
+    file.path,
+    Buffer.from(file.data, "base64").toString("utf8")
+  ])
+);
 
 assert.match(bundlerWriteFiles.get("/workspace/project/dist/index.html"), /assets\/index\.js/);
 
 assert.equal(bundlerWriteFiles.get("/workspace/project/dist/assets/index.js")?.includes("const value = 1;"), true);
-
 
 const httpServerBridgeWorkspace = new MemoryPackageManagerWorkspace([
   {
@@ -433,7 +462,10 @@ assert.equal(httpServerBridgeResult.exitCode, 0);
 
 assert.equal(httpServerBridgeResult.stdout, "listening");
 
-const httpServerResponse = await httpServerNetwork.fetch("http://127.0.0.1:6123/src/main.js", { method: "POST", body: "body" });
+const httpServerResponse = await httpServerNetwork.fetch("http://127.0.0.1:6123/src/main.js", {
+  method: "POST",
+  body: "body"
+});
 
 assert.equal(httpServerResponse.statusCode, 200);
 
@@ -442,7 +474,6 @@ assert.equal(httpServerResponse.headers?.["x-cli-server"], "loopback");
 assert.equal(httpServerResponse.headers?.["x-cli-values"], "one, two, three");
 
 assert.equal(httpServerResponse.body, "served:POST:/src/main.js");
-
 
 const workerHttpServerNetwork = createLoopbackNetwork();
 
@@ -467,7 +498,10 @@ assert.equal(workerHttpServerResult.exitCode, 0);
 
 assert.deepEqual(workerHttpServerResult.bridgedServerPorts, [6123]);
 
-const workerHttpServerResponse = await workerHttpServerNetwork.fetch("http://127.0.0.1:6123/worker.js", { method: "PUT", body: "worker-body" });
+const workerHttpServerResponse = await workerHttpServerNetwork.fetch("http://127.0.0.1:6123/worker.js", {
+  method: "PUT",
+  body: "worker-body"
+});
 
 assert.equal(workerHttpServerResponse.statusCode, 200);
 
@@ -481,7 +515,6 @@ await assert.rejects(
   workerHttpServerNetwork.fetch("http://127.0.0.1:6123/worker.js"),
   (error) => error.code === "ECONNREFUSED"
 );
-
 
 const viteClientBridgeWorkspace = new MemoryPackageManagerWorkspace([
   {
@@ -501,7 +534,11 @@ const viteClientBridgeWorkspace = new MemoryPackageManagerWorkspace([
   },
   {
     path: "/workspace/vite-client-bridge/package/package.json",
-    data: JSON.stringify({ name: "vite-client-bridge", version: "1.0.0", bin: { "vite-client-bridge": "bin/server.cjs" } })
+    data: JSON.stringify({
+      name: "vite-client-bridge",
+      version: "1.0.0",
+      bin: { "vite-client-bridge": "bin/server.cjs" }
+    })
   }
 ]);
 
@@ -534,7 +571,6 @@ assert.match(viteClientBridgeResponse.body, /createHotContext/);
 
 viteClientBridgeResult.closeBridgedServers?.();
 
-
 const pendingCliWorkspace = new MemoryPackageManagerWorkspace([
   {
     path: "/workspace/pending/package/bin/pending.mjs",
@@ -566,7 +602,6 @@ assert.equal(pendingCliResult.exitCode, 1);
 
 assert.match(pendingCliResult.stderr, /ECLIETIMEOUT/);
 
-
 const workerBackedPendingCliResult = await createWorkerBackedAsyncCliModuleEvaluator({
   readyTimeoutMs: 5,
   root: "/workspace",
@@ -587,30 +622,29 @@ assert.equal(workerBackedPendingCliResult.exitCode, 1);
 
 assert.match(workerBackedPendingCliResult.stderr, /ECLIETIMEOUT/);
 
-
 const nonRespondingWorker = new NonRespondingCliEvaluationWorker();
 
 await assert.rejects(
-  () => createWorkerBackedAsyncCliModuleEvaluator({
-    root: "/workspace",
-    workerFactory: () => nonRespondingWorker,
-    workerTimeoutMs: 5,
-    workspace: pendingCliWorkspace
-  })({
-    entry: {
-      name: "pending",
-      version: "1.2.3",
-      entry: "/workspace/pending/package/bin/pending.mjs",
-      mode: "esm"
-    },
-    args: [],
-    cwd: "/workspace/project"
-  }),
+  () =>
+    createWorkerBackedAsyncCliModuleEvaluator({
+      root: "/workspace",
+      workerFactory: () => nonRespondingWorker,
+      workerTimeoutMs: 5,
+      workspace: pendingCliWorkspace
+    })({
+      entry: {
+        name: "pending",
+        version: "1.2.3",
+        entry: "/workspace/pending/package/bin/pending.mjs",
+        mode: "esm"
+      },
+      args: [],
+      cwd: "/workspace/project"
+    }),
   /ECLIEWORKERTIMEOUT/
 );
 
 assert.equal(nonRespondingWorker.terminated, true);
-
 
 const hangingBridgeWorker = new HangingBridgeCliEvaluationWorker();
 
@@ -654,7 +688,6 @@ await assert.rejects(
   /ECLIBRIDGECLOSED/
 );
 
-
 const crashWorker = new HangingBridgeCliEvaluationWorker();
 
 const crashNetwork = createLoopbackNetwork();
@@ -686,7 +719,6 @@ assert.equal(crashNetwork.listeners.size, 0);
 
 assert.equal(crashWorker.terminated, true);
 
-
 const asyncErrorResult = await createAsyncCliModuleEvaluator({
   root: "/workspace",
   reader: workspace,
@@ -708,7 +740,6 @@ assert.match(asyncErrorResult.stderr, /delayed failure/);
 
 assert.equal(asyncErrorResult.exitCode, 1);
 
-
 const asyncExitResult = await createAsyncCliModuleEvaluator({
   exitTimeoutMs: 100,
   root: "/workspace",
@@ -729,7 +760,6 @@ assert.equal(asyncExitResult.stdout, "finished\n");
 assert.equal(asyncExitResult.stderr, "");
 
 assert.equal(asyncExitResult.exitCode, 0);
-
 
 let readTimerOutput = () => ({ stderr: "", stdout: "" });
 
@@ -760,7 +790,6 @@ await new Promise((resolve) => setTimeout(resolve, 10));
 
 assert.equal(readTimerOutput().stdout, timerOutputAfterDispose);
 
-
 const errorCauseResult = createCliModuleEvaluator({
   root: "/workspace",
   reader: workspace
@@ -784,7 +813,6 @@ assert.match(errorCauseResult.stderr, /nested native binding failure/);
 
 assert.equal(errorCauseResult.exitCode, 1);
 
-
 const globalResult = createCliModuleEvaluator({
   root: "/workspace",
   reader: workspace
@@ -803,7 +831,6 @@ assert.equal(globalResult.stdout, "function true ok true true true object ok\n")
 assert.equal(globalResult.stderr, "");
 
 assert.equal(globalResult.exitCode, 0);
-
 
 const workerResult = await createAsyncCliModuleEvaluator({
   root: "/workspace",
@@ -826,7 +853,6 @@ assert.equal(workerResult.stderr, "");
 
 assert.equal(workerResult.exitCode, 0);
 
-
 const esmCliEntry = {
   name: "vite",
   version: "1.2.3",
@@ -848,7 +874,10 @@ assert.deepEqual(inspectCliEntryReadiness({ entry: esmCliEntry, reader: workspac
   nextAction: "Add async ESM CLI entry execution before routing this command through the browser guest runtime."
 });
 
-assert.equal(inspectCliEntryReadiness({ entry: esmCliEntry, reader: workspace, supportedModes: ["cjs", "esm"] }).status, "ready");
+assert.equal(
+  inspectCliEntryReadiness({ entry: esmCliEntry, reader: workspace, supportedModes: ["cjs", "esm"] }).status,
+  "ready"
+);
 
 const esmResult = createCliModuleEvaluator({
   root: "/workspace",
@@ -879,7 +908,6 @@ assert.equal(asyncEsmResult.stdout, "vite esm boot class boot star star createRe
 assert.equal(asyncEsmResult.stderr, "");
 
 assert.equal(asyncEsmResult.exitCode, 0);
-
 
 const bundleProcessResult = await createAsyncCliModuleEvaluator({
   root: "/workspace",

@@ -3,7 +3,11 @@
 import type { Project } from "@nuriteo/api-client";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-import { StudioCollaboration, type CollaborationHost, type CollaborationSnapshot } from "@/projects/studio/_utils/studio-collaboration-client.ts";
+import {
+  StudioCollaboration,
+  type CollaborationHost,
+  type CollaborationSnapshot
+} from "@/projects/studio/_utils/studio-collaboration-client.ts";
 import { realtimeUrl } from "@/projects/studio/_utils/studio-collaboration-protocol.ts";
 
 export interface StudioCollaborationView {
@@ -24,7 +28,13 @@ const NO_SNAPSHOT = () => undefined;
 const NO_SUBSCRIPTION = () => () => undefined;
 
 /** Joins the project's realtime room while the Studio's workspace is open. */
-export function useStudioCollaboration({ enabled, host, openPaths, project, selectedPath }: Options): StudioCollaborationView {
+export function useStudioCollaboration({
+  enabled,
+  host,
+  openPaths,
+  project,
+  selectedPath
+}: Options): StudioCollaborationView {
   const hostRef = useRef(host);
   hostRef.current = host;
   const [client, setClient] = useState<StudioCollaboration>();

@@ -90,7 +90,10 @@ export type TreeName =
 
 /** The npm that ships with this Node; its semver orders and matches versions as npm does. */
 const NPM_CLI = path.join(path.dirname(process.execPath), "../lib/node_modules/npm/bin/npm-cli.js");
-const semver = createRequire(NPM_CLI)("semver") as { satisfies(version: string, range: string): boolean; compare(a: string, b: string): number };
+const semver = createRequire(NPM_CLI)("semver") as {
+  satisfies(version: string, range: string): boolean;
+  compare(a: string, b: string): number;
+};
 /** Fetched at run time by Next itself on a platform with no native SWC binding. */
 const RUNTIME_FETCHED = ["@next/swc-wasm-nodejs"];
 /** Fixture files that describe the fixture rather than belong to the project. */
@@ -109,29 +112,48 @@ type Pin = {
 
 const fileOf = (pin: Pin): string => `${pin.name.split("/").at(-1)}-${pin.version}.tgz`;
 const cachePath = (pin: Pin): string => path.join(TARBALLS, pin.name.replace("/", "+"), fileOf(pin));
-const integrityOf = (bytes: Uint8Array): string => `sha512-${crypto.createHash("sha512").update(bytes).digest("base64")}`;
+const integrityOf = (bytes: Uint8Array): string =>
+  `sha512-${crypto.createHash("sha512").update(bytes).digest("base64")}`;
 
 /** npm's own rule for an optional dependency with platform fields, on the guest: linux, wasm32, no libc. */
 const fitsGuest = (entry: { os?: string[]; cpu?: string[]; libc?: string[] }): boolean =>
-  (entry.os === undefined || entry.os.includes("linux")) && (entry.cpu === undefined || entry.cpu.includes("wasm32")) && entry.libc === undefined;
+  (entry.os === undefined || entry.os.includes("linux")) &&
+  (entry.cpu === undefined || entry.cpu.includes("wasm32")) &&
+  entry.libc === undefined;
 
 function readPins(fixture: string): Pin[] {
   return (JSON.parse(fs.readFileSync(path.join(fixture, "tarballs.json"), "utf8")) as { packages: Pin[] }).packages;
 }
 
-const treeOf = (fixture: string) => FIXTURES.find((candidate) => candidate.tree && candidate.name === path.basename(fixture));
+const treeOf = (fixture: string) =>
+  FIXTURES.find((candidate) => candidate.tree && candidate.name === path.basename(fixture));
 let hostLibc: string | undefined | null = null;
 /** npm's platform rule for this machine: a platform package host Node can load. */
 function fitsHost(pin: Pin): boolean {
   if (pin.os === undefined && pin.cpu === undefined) return false;
-  if (hostLibc === null) hostLibc = process.platform === "linux" ? ((process.report.getReport() as { header?: { glibcVersionRuntime?: string } }).header?.glibcVersionRuntime === undefined ? "musl" : "glibc") : undefined;
-  return (pin.os === undefined || pin.os.includes(process.platform)) && (pin.cpu === undefined || pin.cpu.includes(process.arch)) && (pin.libc === undefined || (hostLibc !== undefined && pin.libc.includes(hostLibc)));
+  if (hostLibc === null)
+    hostLibc =
+      process.platform === "linux"
+        ? (process.report.getReport() as { header?: { glibcVersionRuntime?: string } }).header?.glibcVersionRuntime ===
+          undefined
+          ? "musl"
+          : "glibc"
+        : undefined;
+  return (
+    (pin.os === undefined || pin.os.includes(process.platform)) &&
+    (pin.cpu === undefined || pin.cpu.includes(process.arch)) &&
+    (pin.libc === undefined || (hostLibc !== undefined && pin.libc.includes(hostLibc)))
+  );
 }
 /** The pins whose tarballs the cache holds: what the guest installs, and for a tree this machine's native packages too. */
-const cachedPins = (fixture: string): Pin[] => readPins(fixture).filter((pin) => pin.installed || (treeOf(fixture) !== undefined && fitsHost(pin)));
+const cachedPins = (fixture: string): Pin[] =>
+  readPins(fixture).filter((pin) => pin.installed || (treeOf(fixture) !== undefined && fitsHost(pin)));
 
 /** A scratch HOME with an empty npmrc and its own cache, so npm reads none of the user's settings. */
-function npmEnv(registry: string, extra: Record<string, string> = {}): { readonly env: NodeJS.ProcessEnv; readonly scratch: string } {
+function npmEnv(
+  registry: string,
+  extra: Record<string, string> = {}
+): { readonly env: NodeJS.ProcessEnv; readonly scratch: string } {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "test-inputs-npm-"));
   const userconfig = path.join(scratch, "npmrc");
   const globalconfig = path.join(scratch, "global-npmrc");
@@ -154,7 +176,11 @@ function npmEnv(registry: string, extra: Record<string, string> = {}): { readonl
 function npmCli(args: readonly string[], cwd: string, capture = false): string {
   const { env, scratch } = npmEnv("https://registry.npmjs.org/");
   try {
-    const out = execFileSync(process.execPath, [NPM_CLI, ...args], { cwd, stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit", env });
+    const out = execFileSync(process.execPath, [NPM_CLI, ...args], {
+      cwd,
+      stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
+      env
+    });
     return out === null ? "" : out.toString("utf8");
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
@@ -189,12 +215,15 @@ function peerPins(packages: Record<string, LockEntry>, dir: string): Pin[] {
   const unmet = new Map<string, string>();
   for (const entry of Object.values(packages)) {
     for (const [name, range] of Object.entries(entry.peerDependencies ?? {})) {
-      if (range.startsWith("npm:") || (versions.get(name) ?? []).some((version) => semver.satisfies(version, range))) continue;
+      if (range.startsWith("npm:") || (versions.get(name) ?? []).some((version) => semver.satisfies(version, range)))
+        continue;
       unmet.set(`${name}@${range}`, name);
     }
   }
   return [...unmet].map(([spec, name]): Pin => {
-    const found = JSON.parse(npmCli(["view", spec, "version", "dist.integrity", "--json"], dir, true)) as { version: string; "dist.integrity": string } | { version: string; "dist.integrity": string }[];
+    const found = JSON.parse(npmCli(["view", spec, "version", "dist.integrity", "--json"], dir, true)) as
+      | { version: string; "dist.integrity": string }
+      | { version: string; "dist.integrity": string }[];
     const newest = Array.isArray(found) ? found.at(-1) : found;
     if (newest === undefined) throw new Error(`no ${spec} on the registry`);
     return { name, version: newest.version, integrity: newest["dist.integrity"], installed: true };
@@ -205,13 +234,30 @@ function peerPins(packages: Record<string, LockEntry>, dir: string): Pin[] {
 function update(fixture: string, fromLock?: string): void {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "test-inputs-pins-"));
   try {
-    const manifest = JSON.parse(fs.readFileSync(path.join(fixture, "package.json"), "utf8")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+    const manifest = JSON.parse(fs.readFileSync(path.join(fixture, "package.json"), "utf8")) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
     const next = manifest.dependencies?.["next"];
-    const resolving = next === undefined ? manifest : { ...manifest, devDependencies: { ...manifest.devDependencies, ...Object.fromEntries(RUNTIME_FETCHED.map((name) => [name, next])) } };
+    const resolving =
+      next === undefined
+        ? manifest
+        : {
+            ...manifest,
+            devDependencies: {
+              ...manifest.devDependencies,
+              ...Object.fromEntries(RUNTIME_FETCHED.map((name) => [name, next]))
+            }
+          };
     fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify(resolving));
     if (fromLock !== undefined) fs.copyFileSync(fromLock, path.join(dir, "package-lock.json"));
-    npmCli(["install", "--package-lock-only", "--os=linux", "--cpu=wasm32", "--no-audit", "--no-fund", "--ignore-scripts"], dir);
-    const lock = JSON.parse(fs.readFileSync(path.join(dir, "package-lock.json"), "utf8")) as { packages: Record<string, LockEntry> };
+    npmCli(
+      ["install", "--package-lock-only", "--os=linux", "--cpu=wasm32", "--no-audit", "--no-fund", "--ignore-scripts"],
+      dir
+    );
+    const lock = JSON.parse(fs.readFileSync(path.join(dir, "package-lock.json"), "utf8")) as {
+      packages: Record<string, LockEntry>;
+    };
     const seen = new Set<string>();
     const pins = Object.entries(lock.packages)
       // A bundled dependency ships inside its parent's tarball and is never asked of the registry.
@@ -229,7 +275,9 @@ function update(fixture: string, fromLock?: string): void {
       .filter((pin) => !seen.has(`${pin.name}@${pin.version}`) && seen.add(`${pin.name}@${pin.version}`))
       .sort((a, b) => a.name.localeCompare(b.name) || semver.compare(a.version, b.version));
     fs.writeFileSync(path.join(fixture, "tarballs.json"), `${JSON.stringify({ packages: pins }, null, 2)}\n`);
-    console.log(`${path.basename(fixture)}: ${pins.length} pins, ${pins.filter((pin) => pin.installed).length} with tarballs`);
+    console.log(
+      `${path.basename(fixture)}: ${pins.length} pins, ${pins.filter((pin) => pin.installed).length} with tarballs`
+    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -263,18 +311,37 @@ async function fetchMissing(fixture: string): Promise<void> {
 export function registryPackages(fixture = NEXT_FIXTURE): FixturePackage[] {
   return readPins(fixture).map((pin) => {
     if (!pin.installed) {
-      const manifest = { name: pin.name, version: pin.version, ...(pin.os === undefined ? {} : { os: pin.os }), ...(pin.cpu === undefined ? {} : { cpu: pin.cpu }), ...(pin.libc === undefined ? {} : { libc: pin.libc }) };
+      const manifest = {
+        name: pin.name,
+        version: pin.version,
+        ...(pin.os === undefined ? {} : { os: pin.os }),
+        ...(pin.cpu === undefined ? {} : { cpu: pin.cpu }),
+        ...(pin.libc === undefined ? {} : { libc: pin.libc })
+      };
       return { name: pin.name, version: pin.version, file: fileOf(pin), integrity: pin.integrity, manifest };
     }
     const bytes = fs.readFileSync(cachePath(pin));
-    const manifest = JSON.parse(untar(bytes).get("package.json")?.bytes.toString("utf8") ?? "{}") as Record<string, unknown>;
-    return { name: pin.name, version: pin.version, file: fileOf(pin), integrity: pin.integrity, manifest, path: cachePath(pin) };
+    const manifest = JSON.parse(untar(bytes).get("package.json")?.bytes.toString("utf8") ?? "{}") as Record<
+      string,
+      unknown
+    >;
+    return {
+      name: pin.name,
+      version: pin.version,
+      file: fileOf(pin),
+      integrity: pin.integrity,
+      manifest,
+      path: cachePath(pin)
+    };
   });
 }
 
 /** A work directory for `name` under the OS temp dir, one per checkout: where benchmarks and tools put what they make. */
 export function scratchDir(name: string): string {
-  return path.join(os.tmpdir(), `nuriteo-${name}-${crypto.createHash("sha256").update(path.resolve(FIXTURES_ROOT, "../..")).digest("hex").slice(0, 12)}`);
+  return path.join(
+    os.tmpdir(),
+    `nuriteo-${name}-${crypto.createHash("sha256").update(path.resolve(FIXTURES_ROOT, "../..")).digest("hex").slice(0, 12)}`
+  );
 }
 
 /** The running script, as a failure names it. */
@@ -289,7 +356,11 @@ function cannotRun(test: string, why: string): never {
 /** `fixture`'s registry packages, or the test fails when a pinned tarball is missing or altered. */
 export function requirePins(fixture: string, test = RUNNING): FixturePackage[] {
   const missing = missingTarballs(fixture);
-  if (missing.length > 0) cannotRun(test, `${missing.length} pinned tarballs of tests/fixtures/${path.basename(fixture)} are missing from ${TARBALLS} (${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ", ..." : ""})`);
+  if (missing.length > 0)
+    cannotRun(
+      test,
+      `${missing.length} pinned tarballs of tests/fixtures/${path.basename(fixture)} are missing from ${TARBALLS} (${missing.slice(0, 3).join(", ")}${missing.length > 3 ? ", ..." : ""})`
+    );
   return registryPackages(fixture);
 }
 
@@ -297,8 +368,15 @@ export function requirePins(fixture: string, test = RUNNING): FixturePackage[] {
 function treeFiles(name: string): { readonly file: string; readonly from: string }[] {
   const own = path.join(FIXTURES_ROOT, name);
   const sources = FIXTURES.find((fixture) => fixture.name === name)?.sources;
-  const borrowed = sources === undefined ? [] : projectFiles(path.join(FIXTURES_ROOT, sources)).filter((file) => file !== "package.json").map((file) => ({ file, from: path.join(FIXTURES_ROOT, sources) }));
-  return [...projectFiles(own).map((file) => ({ file, from: own })), ...borrowed].sort((a, b) => a.file.localeCompare(b.file));
+  const borrowed =
+    sources === undefined
+      ? []
+      : projectFiles(path.join(FIXTURES_ROOT, sources))
+          .filter((file) => file !== "package.json")
+          .map((file) => ({ file, from: path.join(FIXTURES_ROOT, sources) }));
+  return [...projectFiles(own).map((file) => ({ file, from: own })), ...borrowed].sort((a, b) =>
+    a.file.localeCompare(b.file)
+  );
 }
 
 /** The project files of a fixture, relative and sorted. */
@@ -306,26 +384,38 @@ function projectFiles(dir: string, prefix = ""): string[] {
   return fs
     .readdirSync(path.join(dir, prefix), { withFileTypes: true })
     .filter((entry) => !NOT_PROJECT.has(entry.name))
-    .flatMap((entry) => (entry.isDirectory() ? projectFiles(dir, path.join(prefix, entry.name)) : [path.join(prefix, entry.name)]))
+    .flatMap((entry) =>
+      entry.isDirectory() ? projectFiles(dir, path.join(prefix, entry.name)) : [path.join(prefix, entry.name)]
+    )
     .sort();
 }
 
 /** What a tree was built from: the npm that installed it, the platform, the pins, and the project's files. */
 function treeStamp(name: string): string {
   const hash = crypto.createHash("sha256");
-  hash.update(`npm ${(JSON.parse(fs.readFileSync(path.join(path.dirname(NPM_CLI), "../package.json"), "utf8")) as { version: string }).version} ${process.platform}-${process.arch}\0`);
-  for (const { file, from } of [...treeFiles(name), { file: "tarballs.json", from: path.join(FIXTURES_ROOT, name) }]) hash.update(file).update("\0").update(fs.readFileSync(path.join(from, file))).update("\0");
+  hash.update(
+    `npm ${(JSON.parse(fs.readFileSync(path.join(path.dirname(NPM_CLI), "../package.json"), "utf8")) as { version: string }).version} ${process.platform}-${process.arch}\0`
+  );
+  for (const { file, from } of [...treeFiles(name), { file: "tarballs.json", from: path.join(FIXTURES_ROOT, name) }])
+    hash
+      .update(file)
+      .update("\0")
+      .update(fs.readFileSync(path.join(from, file)))
+      .update("\0");
   return hash.digest("hex");
 }
 
 const stampPath = (name: string): string => path.join(TREES, `${name}.stamp`);
-const treeCurrent = (name: string): boolean => fs.existsSync(stampPath(name)) && fs.readFileSync(stampPath(name), "utf8") === treeStamp(name);
+const treeCurrent = (name: string): boolean =>
+  fs.existsSync(stampPath(name)) && fs.readFileSync(stampPath(name), "utf8") === treeStamp(name);
 
 /** The installed tree of fixture `name` (its project files and node_modules), or the test fails when it is missing or stale. */
 export function requireTree(name: TreeName, test = RUNNING): string {
   const missing = missingTarballs(path.join(FIXTURES_ROOT, name));
-  if (missing.length > 0) cannotRun(test, `${missing.length} pinned tarballs of tests/fixtures/${name} are missing from ${TARBALLS}`);
-  if (!treeCurrent(name)) cannotRun(test, `the installed tree of tests/fixtures/${name} under ${TREES} is missing or older than its pins`);
+  if (missing.length > 0)
+    cannotRun(test, `${missing.length} pinned tarballs of tests/fixtures/${name} are missing from ${TARBALLS}`);
+  if (!treeCurrent(name))
+    cannotRun(test, `the installed tree of tests/fixtures/${name} under ${TREES} is missing or older than its pins`);
   return path.join(TREES, name);
 }
 
@@ -353,7 +443,20 @@ async function buildTree(name: string): Promise<void> {
   const registry = await startFakeRegistry("127.0.0.1", registryPackages(fixture));
   const { env, scratch } = npmEnv(registry.url, { npm_config_strict_ssl: "false" });
   try {
-    await runNpm(["install", "--os=linux", "--cpu=wasm32", "--ignore-scripts", "--no-audit", "--no-fund", "--no-package-lock", "--loglevel=warn"], building, env);
+    await runNpm(
+      [
+        "install",
+        "--os=linux",
+        "--cpu=wasm32",
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund",
+        "--no-package-lock",
+        "--loglevel=warn"
+      ],
+      building,
+      env
+    );
   } finally {
     await registry.close();
     fs.rmSync(scratch, { recursive: true, force: true });
@@ -364,7 +467,8 @@ async function buildTree(name: string): Promise<void> {
     if (fs.existsSync(into)) continue;
     for (const [file, { mode, bytes }] of untar(fs.readFileSync(cachePath(pin)))) {
       const out = path.resolve(into, file);
-      if (!out.startsWith(`${into}${path.sep}`)) throw new Error(`${pin.name}@${pin.version}: ${file} leaves the package`);
+      if (!out.startsWith(`${into}${path.sep}`))
+        throw new Error(`${pin.name}@${pin.version}: ${file} leaves the package`);
       fs.mkdirSync(path.dirname(out), { recursive: true });
       fs.writeFileSync(out, bytes, { mode: (mode & 0o777) | 0o600 });
     }
@@ -383,9 +487,13 @@ if (import.meta.main) {
     const fromLock = fromLockAt === -1 ? undefined : rest[fromLockAt + 1];
     const only = rest.find((arg, index) => !arg.startsWith("--") && (fromLockAt === -1 || index !== fromLockAt + 1));
     if (fromLock !== undefined && only === undefined) throw new Error("--from-lock re-pins one fixture: name it");
-    if (only !== undefined && !FIXTURES.some((fixture) => fixture.name === only)) throw new Error(`no pinned fixture ${only}; the fixtures are ${FIXTURES.map((fixture) => fixture.name).join(", ")}`);
+    if (only !== undefined && !FIXTURES.some((fixture) => fixture.name === only))
+      throw new Error(
+        `no pinned fixture ${only}; the fixtures are ${FIXTURES.map((fixture) => fixture.name).join(", ")}`
+      );
     // `--update next-default-app` re-pins one fixture; `--update` alone re-pins them all.
-    for (const fixture of FIXTURES.filter((candidate) => only === undefined || candidate.name === only)) update(path.join(FIXTURES_ROOT, fixture.name), fromLock);
+    for (const fixture of FIXTURES.filter((candidate) => only === undefined || candidate.name === only))
+      update(path.join(FIXTURES_ROOT, fixture.name), fromLock);
   }
   if (mode !== "--check") for (const fixture of FIXTURES) await fetchMissing(path.join(FIXTURES_ROOT, fixture.name));
   const missing = FIXTURES.flatMap((fixture) => missingTarballs(path.join(FIXTURES_ROOT, fixture.name)));
@@ -397,7 +505,9 @@ if (import.meta.main) {
   if (mode !== "--check") {
     for (const name of trees.filter((candidate) => !treeCurrent(candidate))) await buildTree(name);
     // A tree whose fixture is gone or renamed.
-    for (const entry of fs.existsSync(TREES) ? fs.readdirSync(TREES) : []) if (!trees.includes(entry.replace(/\.stamp$/u, ""))) fs.rmSync(path.join(TREES, entry), { recursive: true, force: true });
+    for (const entry of fs.existsSync(TREES) ? fs.readdirSync(TREES) : [])
+      if (!trees.includes(entry.replace(/\.stamp$/u, "")))
+        fs.rmSync(path.join(TREES, entry), { recursive: true, force: true });
   }
   const stale = trees.filter((name) => !treeCurrent(name));
   if (stale.length > 0) {

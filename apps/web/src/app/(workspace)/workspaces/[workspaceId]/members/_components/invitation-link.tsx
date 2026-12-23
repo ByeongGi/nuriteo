@@ -29,7 +29,9 @@ export function InvitationLink({ url }: Readonly<{ url: string }>) {
         <output className="select-all break-all rounded-md bg-subtle p-3 font-mono text-sm">{url}</output>
         <div className="flex flex-wrap items-center gap-3">
           <Button onClick={() => void copy()}>{l.copy}</Button>
-          <span className="text-sm text-muted-foreground" role="status">{copyMessage[copyResult]}</span>
+          <span className="text-sm text-muted-foreground" role="status">
+            {copyMessage[copyResult]}
+          </span>
         </div>
       </Panel>
     </div>

@@ -12,7 +12,12 @@ import { createEditorDraftState, createEditorTabs } from "@/projects/studio/_uti
 import { initialStudioFiles } from "@/projects/studio/_utils/explorer-files.ts";
 import { openStudioFiles } from "@/projects/studio/_hooks/studio-embed-host.ts";
 import { environmentRecord, loadStudioEnvironment } from "@/projects/studio/_utils/studio-environment.ts";
-import { projectContentErrorCode, projectTemplateLabel, resumeErrorMessage, runtimeErrorCode } from "@/projects/studio/_utils/studio-shell-labels.ts";
+import {
+  projectContentErrorCode,
+  projectTemplateLabel,
+  resumeErrorMessage,
+  runtimeErrorCode
+} from "@/projects/studio/_utils/studio-shell-labels.ts";
 import {
   EMPTY_RUNTIME_STATE,
   FILE_LIST_BATCH_SIZE,
@@ -27,13 +32,9 @@ import type { RuntimeWorkspaceState } from "#src/runtime/runtime-adapter.ts";
 import { awaitWorkspaceStart } from "#src/runtime/workspace-start.ts";
 
 type RuntimeFeature = typeof import("#src/runtime/runtime-adapter.ts");
-const runtimeFeature = createRetryableLazyFeature<RuntimeFeature>(
-  () => import("#src/runtime/runtime-adapter.ts")
-);
+const runtimeFeature = createRetryableLazyFeature<RuntimeFeature>(() => import("#src/runtime/runtime-adapter.ts"));
 type ResumeFeature = typeof import("#src/resume/project-content.ts");
-const resumeFeature = createRetryableLazyFeature<ResumeFeature>(
-  () => import("#src/resume/project-content.ts")
-);
+const resumeFeature = createRetryableLazyFeature<ResumeFeature>(() => import("#src/resume/project-content.ts"));
 
 export function bindStudioWorkspace(session: StudioShellSession): void {
   const {
@@ -109,12 +110,17 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
       const runtimePromise = runtimeFeatureLoader?.() ?? runtimeFeature.load();
       const revisionPromise = resolveRuntimeAssetRevision(assetRevision, manifestAbort.signal);
       const savedContentPromise = (resumeProjectContentLoader?.() ?? resumeFeature.load())
-        .then(({ resumeProjectContent }) => resumeProjectContent({
-            ownerType: project.ownerType,
-            ownerId: project.ownerId,
-            projectId: project.id,
-            storageScopeId: project.storageScopeId
-          }, { signal: manifestAbort.signal }))
+        .then(({ resumeProjectContent }) =>
+          resumeProjectContent(
+            {
+              ownerType: project.ownerType,
+              ownerId: project.ownerId,
+              projectId: project.id,
+              storageScopeId: project.storageScopeId
+            },
+            { signal: manifestAbort.signal }
+          )
+        )
         .catch((caught: unknown) => {
           if (projectContentErrorCode(caught) === "RESUME_NOT_SAVED") return undefined;
           throw caught;
@@ -164,7 +170,10 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
         const { kernelStarterFiles } = await import("#src/runtime/kernel/kernel-starter.ts");
         materialized = await adapter.workspace.materializeBundle(kernelStarterFiles(project.templateId));
       } else if (source === "template") {
-        if (project.templateId !== "vite-react" && project.templateId !== "next-app") throw Object.assign(new Error(`${project.templateId} runs only on the virtual kernel`), { code: "RUNTIME_TEMPLATE_NEEDS_KERNEL" });
+        if (project.templateId !== "vite-react" && project.templateId !== "next-app")
+          throw Object.assign(new Error(`${project.templateId} runs only on the virtual kernel`), {
+            code: "RUNTIME_TEMPLATE_NEEDS_KERNEL"
+          });
         materialized = await adapter.workspace.materializeTemplate(project.templateId);
       } else {
         if (savedContent === undefined) throw new Error("Saved project content is unavailable.");
@@ -185,24 +194,25 @@ export function bindStudioWorkspace(session: StudioShellSession): void {
         setHasUnpublishedChanges(false);
         const version = savedContent.descriptor.projectVersion;
         // An embedded published example is a copy of a published version, not a saved project.
-        const label = formatMessage(session.embed?.readOnlySource === true ? w.publishedVersion : w.savedVersion, { version });
+        const label = formatMessage(session.embed?.readOnlySource === true ? w.publishedVersion : w.savedVersion, {
+          version
+        });
         setEditorStatus(formatMessage(w.restoredLabel, { label }));
         setResumeStatus(formatMessage(w.readyLabel, { label }));
       }
       openStudioFiles(session, initialFiles, materialized);
       // With the virtual kernel the pane follows the kernel's listeners (studio-kernel-preview.tsx), not the shipped runtime.
-      if (previewConfiguration.status === "enabled" && session.virtualKernel === undefined) void session.startPreview(adapter);
+      if (previewConfiguration.status === "enabled" && session.virtualKernel === undefined)
+        void session.startPreview(adapter);
     } catch (caught) {
       if (workspaceStartOperationRef.current !== operation) return;
       const contentCode = projectContentErrorCode(caught);
       const runtimeCode = runtimeErrorCode(caught);
-      const runtimeCodeSuffix = runtimeCode ? (` (${runtimeCode})`) : ("");
+      const runtimeCodeSuffix = runtimeCode ? ` (${runtimeCode})` : "";
       if (runtimeCode === "RUNTIME_TEMPLATE_NEEDS_KERNEL") {
         setError(formatMessage(w.needsKernel, { template: projectTemplateLabel(project.templateId) }));
       } else {
-        setError(contentCode === null
-          ? `${w.startFailed}${runtimeCodeSuffix}`
-          : resumeErrorMessage(contentCode, t));
+        setError(contentCode === null ? `${w.startFailed}${runtimeCodeSuffix}` : resumeErrorMessage(contentCode, t));
       }
       setResumeStatus(undefined);
       await releaseAdapter();
@@ -287,7 +297,9 @@ export function StudioWorkspaceStart({ session }: { readonly session: StudioShel
   if (isStarting) {
     return (
       <StudioBootPanel busy title={w.preparingTitle}>
-        <p role="status" aria-live="polite">{resumeStatus}</p>
+        <p role="status" aria-live="polite">
+          {resumeStatus}
+        </p>
         <p>{formatMessage(w.templateNote, { template: projectTemplateLabel(project.templateId) })}</p>
       </StudioBootPanel>
     );
@@ -304,7 +316,14 @@ export function StudioWorkspaceStart({ session }: { readonly session: StudioShel
     return (
       <StudioBootPanel title={project.name}>
         <p>{w.embedLoadHint}</p>
-        <Button className="mt-3 justify-self-center" type="button" variant="primary" onClick={() => void startWorkspace()}>{w.embedLoad}</Button>
+        <Button
+          className="mt-3 justify-self-center"
+          type="button"
+          variant="primary"
+          onClick={() => void startWorkspace()}
+        >
+          {w.embedLoad}
+        </Button>
       </StudioBootPanel>
     );
   }
@@ -312,14 +331,28 @@ export function StudioWorkspaceStart({ session }: { readonly session: StudioShel
     return (
       <StudioBootPanel title={w.failedTitle}>
         <p role="alert">{error}</p>
-        <Button className="mt-3 justify-self-center" type="button" variant="primary" onClick={() => void startWorkspace()}>{t.common.retry}</Button>
+        <Button
+          className="mt-3 justify-self-center"
+          type="button"
+          variant="primary"
+          onClick={() => void startWorkspace()}
+        >
+          {t.common.retry}
+        </Button>
       </StudioBootPanel>
     );
   }
   return (
     <StudioBootPanel title={w.closedTitle}>
       <p>{w.closedBody}</p>
-      <Button className="mt-3 justify-self-center" type="button" variant="primary" onClick={() => void startWorkspace()}>{w.open}</Button>
+      <Button
+        className="mt-3 justify-self-center"
+        type="button"
+        variant="primary"
+        onClick={() => void startWorkspace()}
+      >
+        {w.open}
+      </Button>
     </StudioBootPanel>
   );
 }

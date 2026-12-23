@@ -1,14 +1,37 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-import { EDITOR_SCHEMAS, editorSchemaByUri, editorSchemaForPath, editorSchemaWithReferences, matchesSchemaPattern, projectPathFromModelUri, yamlSchemaAssociations } from "../../src/projects/_utils/project-editor-schemas.ts";
-import { DEFAULT_EDITOR_SETTINGS, parseEditorKeybindings, parseEditorSettings } from "../../src/projects/_utils/project-editor-settings.ts";
+import {
+  EDITOR_SCHEMAS,
+  editorSchemaByUri,
+  editorSchemaForPath,
+  editorSchemaWithReferences,
+  matchesSchemaPattern,
+  projectPathFromModelUri,
+  yamlSchemaAssociations
+} from "../../src/projects/_utils/project-editor-schemas.ts";
+import {
+  DEFAULT_EDITOR_SETTINGS,
+  parseEditorKeybindings,
+  parseEditorSettings
+} from "../../src/projects/_utils/project-editor-settings.ts";
 import { editorThemeOptions, parseEditorThemePreference } from "../../src/projects/_utils/project-editor-theme.ts";
 import { startLanguageClient } from "../../src/projects/_utils/project-lsp-client.ts";
 import type { LspMonacoApi } from "../../src/projects/_utils/project-lsp-client.ts";
-import { createLspConnection, LSP_METHOD_NOT_FOUND, LSP_REQUEST_CANCELLED, LspResponseError } from "../../src/projects/_utils/project-lsp-connection.ts";
+import {
+  createLspConnection,
+  LSP_METHOD_NOT_FOUND,
+  LSP_REQUEST_CANCELLED,
+  LspResponseError
+} from "../../src/projects/_utils/project-lsp-connection.ts";
 import type { LspMessageEndpoint } from "../../src/projects/_utils/project-lsp-connection.ts";
-import { toLspRange, toMonacoCompletionList, toMonacoDocumentSymbols, toMonacoHover, toMonacoMarker } from "../../src/projects/_utils/project-lsp-convert.ts";
+import {
+  toLspRange,
+  toMonacoCompletionList,
+  toMonacoDocumentSymbols,
+  toMonacoHover,
+  toMonacoMarker
+} from "../../src/projects/_utils/project-lsp-convert.ts";
 import type { LspMonacoEnums } from "../../src/projects/_utils/project-lsp-convert.ts";
 import { markdownHeadings, markdownOutline } from "../../src/projects/_utils/project-markdown-outline.ts";
 import { normalizeColor, parseVsCodeTheme } from "../../src/projects/_utils/project-vscode-theme.ts";
@@ -17,7 +40,10 @@ import { yamlServerConfiguration } from "../../src/projects/_utils/project-yaml-
 // --- JSON-RPC over postMessage --------------------------------------------------------------
 
 /** Two linked endpoints, like a page and its worker: a post on one reaches the other's listeners. */
-function endpointPair(): [LspMessageEndpoint & { readonly sent: unknown[] }, LspMessageEndpoint & { readonly sent: unknown[] }] {
+function endpointPair(): [
+  LspMessageEndpoint & { readonly sent: unknown[] },
+  LspMessageEndpoint & { readonly sent: unknown[] }
+] {
   const listeners = [new Set<(event: MessageEvent) => void>(), new Set<(event: MessageEvent) => void>()];
   const make = (own: number) => {
     const sent: unknown[] = [];
@@ -30,7 +56,8 @@ function endpointPair(): [LspMessageEndpoint & { readonly sent: unknown[] }, Lsp
           for (const listener of listeners[1 - own] ?? []) listener({ data } as MessageEvent);
         });
       },
-      removeEventListener: (_type: "message", listener: (event: MessageEvent) => void) => listeners[own]?.delete(listener),
+      removeEventListener: (_type: "message", listener: (event: MessageEvent) => void) =>
+        listeners[own]?.delete(listener),
       sent
     };
   };
@@ -55,10 +82,18 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
   client.onRequest("workspace/configuration", () => [{ tabSize: 2 }]);
 
   assert.equal(await client.sendRequest("math/add", { a: 2, b: 3 }), 5);
-  await assert.rejects(client.sendRequest("math/fail"), (error: unknown) => error instanceof LspResponseError && error.message === "nope");
-  await assert.rejects(client.sendRequest("math/unknown"), (error: unknown) => error instanceof LspResponseError && error.code === LSP_METHOD_NOT_FOUND);
+  await assert.rejects(
+    client.sendRequest("math/fail"),
+    (error: unknown) => error instanceof LspResponseError && error.message === "nope"
+  );
+  await assert.rejects(
+    client.sendRequest("math/unknown"),
+    (error: unknown) => error instanceof LspResponseError && error.code === LSP_METHOD_NOT_FOUND
+  );
   // Server-to-client requests reach the client's handlers.
-  assert.deepEqual(await server.sendRequest("workspace/configuration", { items: [{ section: "editor" }] }), [{ tabSize: 2 }]);
+  assert.deepEqual(await server.sendRequest("workspace/configuration", { items: [{ section: "editor" }] }), [
+    { tabSize: 2 }
+  ]);
   client.sendNotification("note", { hello: "world" });
   await flush();
   assert.deepEqual(notified, [{ hello: "world" }]);
@@ -68,14 +103,26 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
   const controller = new AbortController();
   const slow = client.sendRequest("slow", undefined, controller.signal);
   controller.abort();
-  await assert.rejects(slow, (error: unknown) => error instanceof LspResponseError && error.code === LSP_REQUEST_CANCELLED);
-  const slowRequest = clientEnd.sent.find((message) => (message as { method?: string }).method === "slow") as { id: number };
-  assert.deepEqual(clientEnd.sent.at(-1), { jsonrpc: "2.0", method: "$/cancelRequest", params: { id: slowRequest.id } });
+  await assert.rejects(
+    slow,
+    (error: unknown) => error instanceof LspResponseError && error.code === LSP_REQUEST_CANCELLED
+  );
+  const slowRequest = clientEnd.sent.find((message) => (message as { method?: string }).method === "slow") as {
+    id: number;
+  };
+  assert.deepEqual(clientEnd.sent.at(-1), {
+    jsonrpc: "2.0",
+    method: "$/cancelRequest",
+    params: { id: slowRequest.id }
+  });
 
   // Disposing rejects what is still waiting and stops posting.
   const pending = client.sendRequest("slow");
   client.dispose();
-  await assert.rejects(pending, (error: unknown) => error instanceof LspResponseError && error.code === LSP_REQUEST_CANCELLED);
+  await assert.rejects(
+    pending,
+    (error: unknown) => error instanceof LspResponseError && error.code === LSP_REQUEST_CANCELLED
+  );
   const sentBefore = clientEnd.sent.length;
   client.sendNotification("note", {});
   assert.equal(clientEnd.sent.length, sentBefore);
@@ -94,15 +141,37 @@ const ENUMS: LspMonacoEnums = {
 const WORD = { endColumn: 4, endLineNumber: 1, startColumn: 1, startLineNumber: 1 };
 
 {
-  const list = toMonacoCompletionList({
-    isIncomplete: true,
-    items: [
-      { kind: 10, label: "runs-on" },
-      { documentation: { kind: "markdown", value: "**steps**" }, insertText: "steps:\n  - $1", insertTextFormat: 2, kind: 15, label: "steps" },
-      { kind: 12, label: "ubuntu-latest", tags: [1], textEdit: { insert: { end: { character: 10, line: 4 }, start: { character: 4, line: 4 } }, newText: "ubuntu-latest", replace: { end: { character: 12, line: 4 }, start: { character: 4, line: 4 } } } },
-      { label: "other", textEdit: { newText: "x", range: { end: { character: 2, line: 0 }, start: { character: 0, line: 0 } } } }
-    ]
-  }, WORD, ENUMS);
+  const list = toMonacoCompletionList(
+    {
+      isIncomplete: true,
+      items: [
+        { kind: 10, label: "runs-on" },
+        {
+          documentation: { kind: "markdown", value: "**steps**" },
+          insertText: "steps:\n  - $1",
+          insertTextFormat: 2,
+          kind: 15,
+          label: "steps"
+        },
+        {
+          kind: 12,
+          label: "ubuntu-latest",
+          tags: [1],
+          textEdit: {
+            insert: { end: { character: 10, line: 4 }, start: { character: 4, line: 4 } },
+            newText: "ubuntu-latest",
+            replace: { end: { character: 12, line: 4 }, start: { character: 4, line: 4 } }
+          }
+        },
+        {
+          label: "other",
+          textEdit: { newText: "x", range: { end: { character: 2, line: 0 }, start: { character: 0, line: 0 } } }
+        }
+      ]
+    },
+    WORD,
+    ENUMS
+  );
   assert.equal(list.incomplete, true);
   const [property, snippet, value, plain] = list.suggestions;
   assert.deepEqual(property, { insertText: "runs-on", kind: 9, label: "runs-on", range: WORD });
@@ -121,38 +190,81 @@ const WORD = { endColumn: 4, endLineNumber: 1, startColumn: 1, startLineNumber: 
   assert.equal(toMonacoCompletionList([{ label: "a" }], WORD, ENUMS).incomplete, false);
 }
 
-assert.deepEqual(toMonacoHover({ contents: { kind: "markdown", value: "Runs on" }, range: { end: { character: 7, line: 1 }, start: { character: 0, line: 1 } } }), {
-  contents: [{ value: "Runs on" }],
-  range: { endColumn: 8, endLineNumber: 2, startColumn: 1, startLineNumber: 2 }
-});
-assert.deepEqual(toMonacoHover({ contents: [{ language: "yaml", value: "a: 1" }, "plain"] })?.contents, [{ value: "```yaml\na: 1\n```" }, { value: "plain" }]);
+assert.deepEqual(
+  toMonacoHover({
+    contents: { kind: "markdown", value: "Runs on" },
+    range: { end: { character: 7, line: 1 }, start: { character: 0, line: 1 } }
+  }),
+  {
+    contents: [{ value: "Runs on" }],
+    range: { endColumn: 8, endLineNumber: 2, startColumn: 1, startLineNumber: 2 }
+  }
+);
+assert.deepEqual(toMonacoHover({ contents: [{ language: "yaml", value: "a: 1" }, "plain"] })?.contents, [
+  { value: "```yaml\na: 1\n```" },
+  { value: "plain" }
+]);
 assert.deepEqual(toMonacoHover({ contents: { kind: "plaintext", value: "a*b" } })?.contents, [{ value: "a\\*b" }]);
 assert.equal(toMonacoHover({ contents: "" }), null);
 assert.equal(toMonacoHover(null), null);
 
 {
   const range = { end: { character: 5, line: 3 }, start: { character: 0, line: 0 } };
-  const [jobs] = toMonacoDocumentSymbols([{ children: [{ kind: 2, name: "build", range, selectionRange: range }], kind: 19, name: "jobs", range, selectionRange: range }], ENUMS);
+  const [jobs] = toMonacoDocumentSymbols(
+    [
+      {
+        children: [{ kind: 2, name: "build", range, selectionRange: range }],
+        kind: 19,
+        name: "jobs",
+        range,
+        selectionRange: range
+      }
+    ],
+    ENUMS
+  );
   assert.equal(jobs?.kind, 18);
   assert.equal(jobs?.children?.[0]?.kind, 1);
   assert.equal(jobs?.children?.[0]?.name, "build");
-  const [flat] = toMonacoDocumentSymbols([{ containerName: "root", kind: 13, location: { range, uri: "file:///a.yml" }, name: "x" }], ENUMS);
+  const [flat] = toMonacoDocumentSymbols(
+    [{ containerName: "root", kind: 13, location: { range, uri: "file:///a.yml" }, name: "x" }],
+    ENUMS
+  );
   assert.equal(flat?.kind, 12);
   assert.equal(flat?.containerName, "root");
 }
 
-assert.deepEqual(toMonacoMarker({ code: "schema", message: "Property stepz is not allowed.", range: { end: { character: 9, line: 5 }, start: { character: 4, line: 5 } }, severity: 2, source: "yaml-schema: GitHub Workflow" }, ENUMS), {
-  code: "schema",
-  endColumn: 10,
-  endLineNumber: 6,
-  message: "Property stepz is not allowed.",
-  severity: 4,
-  source: "yaml-schema: GitHub Workflow",
-  startColumn: 5,
-  startLineNumber: 6
+assert.deepEqual(
+  toMonacoMarker(
+    {
+      code: "schema",
+      message: "Property stepz is not allowed.",
+      range: { end: { character: 9, line: 5 }, start: { character: 4, line: 5 } },
+      severity: 2,
+      source: "yaml-schema: GitHub Workflow"
+    },
+    ENUMS
+  ),
+  {
+    code: "schema",
+    endColumn: 10,
+    endLineNumber: 6,
+    message: "Property stepz is not allowed.",
+    severity: 4,
+    source: "yaml-schema: GitHub Workflow",
+    startColumn: 5,
+    startLineNumber: 6
+  }
+);
+assert.equal(
+  toMonacoMarker({ message: "x", range: { end: { character: 0, line: 0 }, start: { character: 0, line: 0 } } }, ENUMS)
+    .severity,
+  8,
+  "no severity is an error"
+);
+assert.deepEqual(toLspRange({ endColumn: 3, endLineNumber: 2, startColumn: 1, startLineNumber: 1 }), {
+  end: { character: 2, line: 1 },
+  start: { character: 0, line: 0 }
 });
-assert.equal(toMonacoMarker({ message: "x", range: { end: { character: 0, line: 0 }, start: { character: 0, line: 0 } } }, ENUMS).severity, 8, "no severity is an error");
-assert.deepEqual(toLspRange({ endColumn: 3, endLineNumber: 2, startColumn: 1, startLineNumber: 1 }), { end: { character: 2, line: 1 }, start: { character: 0, line: 0 } });
 
 // --- The Monaco client against a fake Monaco and a scripted server ------------------------------
 
@@ -170,7 +282,10 @@ interface FakeModel {
   const models: FakeModel[] = [];
   const createListeners = new Set<(model: FakeModel) => void>();
   const markers = new Map<string, unknown[]>();
-  const providers: Record<string, { readonly selector: unknown; readonly provider: Record<string, (...args: unknown[]) => unknown> }> = {};
+  const providers: Record<
+    string,
+    { readonly selector: unknown; readonly provider: Record<string, (...args: unknown[]) => unknown> }
+  > = {};
   const disposable = (onDispose: () => void = () => undefined) => ({ dispose: onDispose });
   const asModel = (model: FakeModel) => ({
     getLanguageId: () => model.language,
@@ -214,7 +329,8 @@ interface FakeModel {
         createListeners.add(wrappedListener);
         return disposable(() => createListeners.delete(wrappedListener));
       },
-      setModelMarkers: (model: { uri: { toString(): string } }, owner: string, data: unknown[]) => markers.set(`${owner} ${model.uri.toString()}`, data)
+      setModelMarkers: (model: { uri: { toString(): string } }, owner: string, data: unknown[]) =>
+        markers.set(`${owner} ${model.uri.toString()}`, data)
     },
     languages: {
       ...ENUMS,
@@ -225,7 +341,15 @@ interface FakeModel {
     }
   } as unknown as LspMonacoApi;
   const createModel = (path: string, language: string, value: string) => {
-    const model: FakeModel = { contentListeners: new Set(), disposeListeners: new Set(), language, languageListeners: new Set(), uri: { toString: () => `file:///nuriteo/p/${path}` }, value, version: 1 };
+    const model: FakeModel = {
+      contentListeners: new Set(),
+      disposeListeners: new Set(),
+      language,
+      languageListeners: new Set(),
+      uri: { toString: () => `file:///nuriteo/p/${path}` },
+      value,
+      version: 1
+    };
     models.push(model);
     for (const listener of createListeners) listener(model);
     return model;
@@ -242,38 +366,93 @@ interface FakeModel {
   let initializeParams: unknown;
   server.onRequest("initialize", (params) => {
     initializeParams = params;
-    return { capabilities: { completionProvider: { triggerCharacters: [":"] }, documentFormattingProvider: true, documentSymbolProvider: true, hoverProvider: true } };
+    return {
+      capabilities: {
+        completionProvider: { triggerCharacters: [":"] },
+        documentFormattingProvider: true,
+        documentSymbolProvider: true,
+        hoverProvider: true
+      }
+    };
   });
-  server.onNotification("textDocument/didOpen", (params) => opened.push((params as { textDocument: { uri: string } }).textDocument.uri));
+  server.onNotification("textDocument/didOpen", (params) =>
+    opened.push((params as { textDocument: { uri: string } }).textDocument.uri)
+  );
   server.onNotification("textDocument/didChange", (params) => changes.push(params));
-  server.onNotification("textDocument/didClose", (params) => closed.push((params as { textDocument: { uri: string } }).textDocument.uri));
+  server.onNotification("textDocument/didClose", (params) =>
+    closed.push((params as { textDocument: { uri: string } }).textDocument.uri)
+  );
   server.onRequest("textDocument/completion", () => [{ kind: 10, label: "runs-on" }]);
 
-  const client = startLanguageClient(fakeMonaco, { configuration: (section) => section === "yaml" ? { validate: true } : null, endpoint: clientEnd, formatting: false, languageIds: ["yaml"], markerOwner: "yaml" });
+  const client = startLanguageClient(fakeMonaco, {
+    configuration: (section) => (section === "yaml" ? { validate: true } : null),
+    endpoint: clientEnd,
+    formatting: false,
+    languageIds: ["yaml"],
+    markerOwner: "yaml"
+  });
   await client.ready;
   await flush();
-  assert.equal((initializeParams as { capabilities: { workspace: { configuration: boolean } } }).capabilities.workspace.configuration, true);
+  assert.equal(
+    (initializeParams as { capabilities: { workspace: { configuration: boolean } } }).capabilities.workspace
+      .configuration,
+    true
+  );
   assert.deepEqual(opened, ["file:///nuriteo/p/.github/workflows/ci.yml"], "only models in languageIds are opened");
-  assert.deepEqual(Object.keys(providers).toSorted(), ["completion", "hover", "symbols"], "formatting stays off when the option says so");
+  assert.deepEqual(
+    Object.keys(providers).toSorted(),
+    ["completion", "hover", "symbols"],
+    "formatting stays off when the option says so"
+  );
   assert.deepEqual(providers.completion?.selector, ["yaml"]);
-  assert.deepEqual(await server.sendRequest("workspace/configuration", { items: [{ section: "yaml" }, { section: "http" }] }), [{ validate: true }, null]);
+  assert.deepEqual(
+    await server.sendRequest("workspace/configuration", { items: [{ section: "yaml" }, { section: "http" }] }),
+    [{ validate: true }, null]
+  );
 
   // A model created later, in a handled language, is opened too; edits go as incremental changes.
   const compose = createModel("compose.yaml", "yaml", "services: {}\n");
   compose.version = 2;
-  for (const listener of compose.contentListeners) listener({ changes: [{ range: { endColumn: 13, endLineNumber: 1, startColumn: 11, startLineNumber: 1 }, rangeLength: 2, text: "[]" }] });
+  for (const listener of compose.contentListeners)
+    listener({
+      changes: [
+        { range: { endColumn: 13, endLineNumber: 1, startColumn: 11, startLineNumber: 1 }, rangeLength: 2, text: "[]" }
+      ]
+    });
   await flush();
   assert.equal(opened.at(-1), "file:///nuriteo/p/compose.yaml");
-  assert.deepEqual(changes, [{ contentChanges: [{ range: { end: { character: 12, line: 0 }, start: { character: 10, line: 0 } }, rangeLength: 2, text: "[]" }], textDocument: { uri: "file:///nuriteo/p/compose.yaml", version: 2 } }]);
+  assert.deepEqual(changes, [
+    {
+      contentChanges: [
+        { range: { end: { character: 12, line: 0 }, start: { character: 10, line: 0 } }, rangeLength: 2, text: "[]" }
+      ],
+      textDocument: { uri: "file:///nuriteo/p/compose.yaml", version: 2 }
+    }
+  ]);
 
   // Published diagnostics become markers under the client's owner.
-  server.sendNotification("textDocument/publishDiagnostics", { diagnostics: [{ message: "bad", range: { end: { character: 1, line: 0 }, start: { character: 0, line: 0 } }, severity: 1 }], uri: "file:///nuriteo/p/.github/workflows/ci.yml" });
+  server.sendNotification("textDocument/publishDiagnostics", {
+    diagnostics: [
+      { message: "bad", range: { end: { character: 1, line: 0 }, start: { character: 0, line: 0 } }, severity: 1 }
+    ],
+    uri: "file:///nuriteo/p/.github/workflows/ci.yml"
+  });
   await flush();
-  assert.deepEqual(markers.get("yaml file:///nuriteo/p/.github/workflows/ci.yml"), [{ endColumn: 2, endLineNumber: 1, message: "bad", severity: 8, startColumn: 1, startLineNumber: 1 }]);
+  assert.deepEqual(markers.get("yaml file:///nuriteo/p/.github/workflows/ci.yml"), [
+    { endColumn: 2, endLineNumber: 1, message: "bad", severity: 8, startColumn: 1, startLineNumber: 1 }
+  ]);
 
   // Completion goes through the server; the trigger kind is LSP's (Monaco's + 1).
-  const completion = await providers.completion?.provider.provideCompletionItems?.(wrap(workflow), { column: 3, lineNumber: 1 }, { triggerKind: 0 }, { onCancellationRequested: () => disposable() }) as { suggestions: { label: string }[] };
-  assert.deepEqual(completion.suggestions.map((suggestion) => suggestion.label), ["runs-on"]);
+  const completion = (await providers.completion?.provider.provideCompletionItems?.(
+    wrap(workflow),
+    { column: 3, lineNumber: 1 },
+    { triggerKind: 0 },
+    { onCancellationRequested: () => disposable() }
+  )) as { suggestions: { label: string }[] };
+  assert.deepEqual(
+    completion.suggestions.map((suggestion) => suggestion.label),
+    ["runs-on"]
+  );
 
   // A model that changes to another language is closed and its markers cleared.
   workflow.language = "plaintext";
@@ -300,7 +479,11 @@ assert.equal(editorSchemaForPath(".eslintrc", "json")?.id, "eslintrc");
 assert.equal(editorSchemaForPath(".eslintrc.yml", "yaml")?.id, "eslintrc");
 assert.equal(editorSchemaForPath(".prettierrc", "json")?.id, "prettierrc");
 assert.equal(editorSchemaForPath(".github/workflows/ci.yml", "yaml")?.id, "github-workflow");
-assert.equal(editorSchemaForPath(".github/workflows/ci.yml", "json"), undefined, "a YAML schema does not apply to JSON");
+assert.equal(
+  editorSchemaForPath(".github/workflows/ci.yml", "json"),
+  undefined,
+  "a YAML schema does not apply to JSON"
+);
 assert.equal(editorSchemaForPath(".github/workflows/nested/ci.yml", "yaml"), undefined, "`*` stays within the folder");
 assert.equal(editorSchemaForPath("src/workflows/ci.yml", "yaml"), undefined);
 assert.equal(editorSchemaForPath(".github/dependabot.yml", "yaml")?.id, "dependabot");
@@ -310,27 +493,57 @@ assert.equal(editorSchemaForPath("deploy/docker-compose.yml", "yaml")?.id, "comp
 assert.equal(editorSchemaForPath("pnpm-workspace.yaml", "yaml")?.id, "pnpm-workspace");
 assert.equal(matchesSchemaPattern("a/b/c.json", "**/c.json"), true);
 assert.equal(matchesSchemaPattern("xpackage.json", "package.json"), false);
-assert.deepEqual(editorSchemaWithReferences(editorSchemaForPath("package.json", "json") ?? EDITOR_SCHEMAS[0]!).map((schema) => schema.id), ["package", "eslintrc", "prettierrc"]);
+assert.deepEqual(
+  editorSchemaWithReferences(editorSchemaForPath("package.json", "json") ?? EDITOR_SCHEMAS[0]!).map(
+    (schema) => schema.id
+  ),
+  ["package", "eslintrc", "prettierrc"]
+);
 assert.equal(projectPathFromModelUri("/nuriteo/local%3Aabc/.github/workflows/ci.yml"), ".github/workflows/ci.yml");
 assert.equal(projectPathFromModelUri("/package.json"), "package.json");
 assert.equal(editorSchemaByUri("https://json.schemastore.org/github-workflow.json")?.id, "github-workflow");
 const associations = yamlSchemaAssociations();
-assert.deepEqual(associations["https://json.schemastore.org/github-workflow.json"], [".github/workflows/*.yml", ".github/workflows/*.yaml"]);
-assert.equal(associations["https://json.schemastore.org/package.json"], undefined, "JSON-only schemas are not offered to the YAML server");
+assert.deepEqual(associations["https://json.schemastore.org/github-workflow.json"], [
+  ".github/workflows/*.yml",
+  ".github/workflows/*.yaml"
+]);
+assert.equal(
+  associations["https://json.schemastore.org/package.json"],
+  undefined,
+  "JSON-only schemas are not offered to the YAML server"
+);
 
 // Every vendored schema is there, carries its registry URI and refers only to vendored schemas.
 const vendoredUris = new Set(EDITOR_SCHEMAS.map((schema) => schema.uri));
 for (const schema of EDITOR_SCHEMAS) {
-  const content = JSON.parse(fs.readFileSync(new URL(`../../src/projects/_utils/editor-schemas/${schema.id}.schema.json`, import.meta.url), "utf8")) as { $id?: string };
+  const content = JSON.parse(
+    fs.readFileSync(
+      new URL(`../../src/projects/_utils/editor-schemas/${schema.id}.schema.json`, import.meta.url),
+      "utf8"
+    )
+  ) as { $id?: string };
   assert.equal(content.$id, schema.uri, `${schema.id} $id`);
-  const outside = [...JSON.stringify(content).matchAll(/"\$ref":"([^"#][^"]*)"/gu)].map((match) => (match[1] ?? "").split("#")[0] ?? "").filter((uri) => !vendoredUris.has(uri));
+  const outside = [...JSON.stringify(content).matchAll(/"\$ref":"([^"#][^"]*)"/gu)]
+    .map((match) => (match[1] ?? "").split("#")[0] ?? "")
+    .filter((uri) => !vendoredUris.has(uri));
   assert.deepEqual(outside, [], `${schema.id} refers to schemas that are not vendored`);
 }
-const loaderSource = fs.readFileSync(new URL("../../src/projects/_utils/project-editor-schema-loaders.ts", import.meta.url), "utf8");
-for (const schema of EDITOR_SCHEMAS) assert.match(loaderSource, new RegExp(`import\\("@/projects/_utils/editor-schemas/${schema.id}\\.schema\\.json"\\)`, "u"));
+const loaderSource = fs.readFileSync(
+  new URL("../../src/projects/_utils/project-editor-schema-loaders.ts", import.meta.url),
+  "utf8"
+);
+for (const schema of EDITOR_SCHEMAS)
+  assert.match(
+    loaderSource,
+    new RegExp(`import\\("@/projects/_utils/editor-schemas/${schema.id}\\.schema\\.json"\\)`, "u")
+  );
 
 // The YAML server's settings: vendored schemas only, no SchemaStore catalogue, no formatter.
-const yamlSettings = yamlServerConfiguration("yaml") as { format: { enable: boolean }; schemaStore: { enable: boolean }; schemas: unknown };
+const yamlSettings = yamlServerConfiguration("yaml") as {
+  format: { enable: boolean };
+  schemaStore: { enable: boolean };
+  schemas: unknown;
+};
 assert.equal(yamlSettings.format.enable, false);
 assert.equal(yamlSettings.schemaStore.enable, false);
 assert.deepEqual(yamlSettings.schemas, associations);
@@ -338,11 +551,33 @@ assert.equal(yamlServerConfiguration("unknown"), null);
 
 // --- Markdown outline ------------------------------------------------------------------------
 
-const markdown = "---\ntitle: x\n# not a heading\n---\n# Guide\nintro\n## Install\n```sh\n# comment\n```\nSetup\n-----\n### Deep ###\n# Next\n";
-assert.deepEqual(markdownHeadings(markdown).map((heading) => [heading.level, heading.text, heading.line]), [[1, "Guide", 5], [2, "Install", 7], [2, "Setup", 11], [3, "Deep", 13], [1, "Next", 14]]);
+const markdown =
+  "---\ntitle: x\n# not a heading\n---\n# Guide\nintro\n## Install\n```sh\n# comment\n```\nSetup\n-----\n### Deep ###\n# Next\n";
+assert.deepEqual(
+  markdownHeadings(markdown).map((heading) => [heading.level, heading.text, heading.line]),
+  [
+    [1, "Guide", 5],
+    [2, "Install", 7],
+    [2, "Setup", 11],
+    [3, "Deep", 13],
+    [1, "Next", 14]
+  ]
+);
 const outline = markdownOutline(markdown);
-assert.deepEqual(outline.map((section) => [section.text, section.line, section.endLine]), [["Guide", 5, 13], ["Next", 14, 15]]);
-assert.deepEqual(outline[0]?.children.map((section) => [section.text, section.endLine, section.children.length]), [["Install", 10, 0], ["Setup", 13, 1]]);
+assert.deepEqual(
+  outline.map((section) => [section.text, section.line, section.endLine]),
+  [
+    ["Guide", 5, 13],
+    ["Next", 14, 15]
+  ]
+);
+assert.deepEqual(
+  outline[0]?.children.map((section) => [section.text, section.endLine, section.children.length]),
+  [
+    ["Install", 10, 0],
+    ["Setup", 13, 1]
+  ]
+);
 
 // --- VS Code theme import --------------------------------------------------------------------
 
@@ -365,7 +600,11 @@ assert.deepEqual(outline[0]?.children.map((section) => [section.text, section.en
   assert.ok(result.ok);
   assert.equal(result.theme.name, "Night Owl Lite");
   assert.equal(result.theme.data.base, "vs");
-  assert.deepEqual(result.theme.data.colors, { "editor.background": "#FBFBFB", "editor.foreground": "#403F53", "focusBorder": "#93A1A1AA" });
+  assert.deepEqual(result.theme.data.colors, {
+    "editor.background": "#FBFBFB",
+    "editor.foreground": "#403F53",
+    focusBorder: "#93A1A1AA"
+  });
   const rules = Object.fromEntries(result.theme.data.rules.map((rule) => [rule.token, rule]));
   assert.deepEqual(rules[""], { foreground: "403F53", token: "" });
   assert.deepEqual(rules.comment, { fontStyle: "italic", foreground: "989FB1", token: "comment" });
@@ -387,7 +626,10 @@ assert.equal(normalizeColor("#abc"), "#AABBCC");
 assert.equal(normalizeColor("rgb(0,0,0)"), undefined);
 assert.equal(parseEditorThemePreference("custom"), "custom");
 assert.deepEqual(editorThemeOptions(undefined, "Night Owl").at(-1), { label: "Night Owl", value: "custom" });
-assert.equal(editorThemeOptions().some((option) => option.value === "custom"), false);
+assert.equal(
+  editorThemeOptions().some((option) => option.value === "custom"),
+  false
+);
 
 // --- Key bindings setting --------------------------------------------------------------------
 

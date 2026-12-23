@@ -1,5 +1,5 @@
 // receiveMessageOnPort in a worker blocked in Atomics.wait, as tinypool and Piscina take tasks.
-import { Worker, MessageChannel, receiveMessageOnPort } from "node:worker_threads";
+import { Worker, MessageChannel } from "node:worker_threads";
 const { port1, port2 } = new MessageChannel();
 const flag = new Int32Array(new SharedArrayBuffer(4));
 const worker = new Worker(
@@ -18,10 +18,14 @@ for (const value of [{ a: 1 }, new Map([[1, 2n]]), Buffer.from("hi")]) {
   Atomics.notify(flag, 0);
 }
 // The port's reply and the worker's 'exit' come in either order: print the reply first.
-const received = new Promise((resolve) => port1.once("message", (got) => {
-  resolve(`blocked worker received ${got.length} ${JSON.stringify(got[0])} ${got[1] instanceof Map} ${got[2].constructor.name}`);
-  port1.close();
-}));
+const received = new Promise((resolve) =>
+  port1.once("message", (got) => {
+    resolve(
+      `blocked worker received ${got.length} ${JSON.stringify(got[0])} ${got[1] instanceof Map} ${got[2].constructor.name}`
+    );
+    port1.close();
+  })
+);
 worker.on("exit", async (code) => {
   console.log(await received);
   console.log("exit", code);

@@ -28,7 +28,9 @@ export type InFlight = {
 
 /** The error for a call on a dead channel: the kernel closed this channel, or the kernel died. */
 function ended(channel: Channel, nr: number): SyscallError {
-  return Atomics.load(channel.words, CHANNEL_WORD.fatal) === CHANNEL_FATAL.closed ? new ChannelClosedError(nr) : new KernelDiedError(nr);
+  return Atomics.load(channel.words, CHANNEL_WORD.fatal) === CHANNEL_FATAL.closed
+    ? new ChannelClosedError(nr)
+    : new KernelDiedError(nr);
 }
 
 export function publish(channel: Channel, slot: Slot, nr: number, args: readonly FrameArg[]): InFlight {
@@ -46,7 +48,9 @@ export function publish(channel: Channel, slot: Slot, nr: number, args: readonly
     if (error instanceof FrameError) throw new SyscallError(nr, error.errno, error.message);
     throw error;
   }
-  if (Atomics.compareExchange(channel.words, slot.stateIndex, SLOT_STATE.idle, SLOT_STATE.request) !== SLOT_STATE.idle) {
+  if (
+    Atomics.compareExchange(channel.words, slot.stateIndex, SLOT_STATE.idle, SLOT_STATE.request) !== SLOT_STATE.idle
+  ) {
     throw ended(channel, nr);
   }
   announceRequest(channel);
@@ -71,7 +75,10 @@ export function takeResponse<T>(channel: Channel, call: InFlight, decode: Decode
   try {
     if (ret >= 0) decoded = decode({ value: ret, outputs: outputViews(slot.frame.bytes, encoded.outputs) });
   } finally {
-    if (Atomics.compareExchange(channel.words, slot.stateIndex, SLOT_STATE.response, SLOT_STATE.idle) !== SLOT_STATE.response) {
+    if (
+      Atomics.compareExchange(channel.words, slot.stateIndex, SLOT_STATE.response, SLOT_STATE.idle) !==
+      SLOT_STATE.response
+    ) {
       // A death that lands while decoding wins over the reply.
       throw ended(channel, nr);
     }

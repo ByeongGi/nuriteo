@@ -37,7 +37,15 @@ import { http2Binding } from "./http2.ts";
 import { messagingBinding } from "./messaging.ts";
 import { contextifyBinding, moduleWrapBinding, modulesBinding } from "./modules.ts";
 import type { ResourceProbe } from "./process.ts";
-import { constantsBinding, heapStatisticsMembers, osBinding, processMethodsBinding, reportBinding, signalWrapBinding, uvBinding } from "./process.ts";
+import {
+  constantsBinding,
+  heapStatisticsMembers,
+  osBinding,
+  processMethodsBinding,
+  reportBinding,
+  signalWrapBinding,
+  uvBinding
+} from "./process.ts";
 import { ipcSerdesBinding, serdesBinding } from "./serdes.ts";
 import { streamBindings } from "./stream.ts";
 import { streamPipeBinding } from "./stream-pipe.ts";
@@ -63,7 +71,8 @@ export type BindingHooks = {
 const LATER = {
   net: "the net unit gives Node TCP, Unix sockets, UDP, HTTP/1, and offline DNS; this binding is not part of it yet",
   quic: "QUIC needs UDP sockets with TLS 1.3 in the layer; HTTP/2 is internalBinding('http2')",
-  crypto: "engines cannot load in the layer's OpenSSL (no dynamic loading in wasm), and a few members are still missing (design 8.5)",
+  crypto:
+    "engines cannot load in the layer's OpenSSL (no dynamic loading in wasm), and a few members are still missing (design 8.5)",
   worker: "worker_threads needs a kernel task and channel per thread (design 8.7)",
   engine: "this needs V8 APIs that a worker cannot reach",
   esm: "the ES module loader is another unit (design 8.5)",
@@ -84,7 +93,7 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
   let instance: Native | undefined;
   const native = (): Native =>
     (instance ??= new Native(hooks.native, {}, (into) => {
-      for (let at = 0; at < into.byteLength; ) {
+      for (let at = 0; at < into.byteLength;) {
         const bytes = rt.kernel.sys.getrandom(into.byteLength - at, 0);
         into.set(bytes, at);
         at += bytes.byteLength;
@@ -151,7 +160,15 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["http2", implemented(() => http2Binding(rt, native))],
     ["quic", stub(LATER.quic)],
     ["serdes", implemented(() => serdesBinding((id) => requireBuiltin(rt, id)))],
-    ["ipc_serdes", implemented(() => ipcSerdesBinding(serdesBinding((id) => requireBuiltin(rt, id)), (id) => requireBuiltin(rt, id)))],
+    [
+      "ipc_serdes",
+      implemented(() =>
+        ipcSerdesBinding(
+          serdesBinding((id) => requireBuiltin(rt, id)),
+          (id) => requireBuiltin(rt, id)
+        )
+      )
+    ],
     ["heap_utils", stub(LATER.engine)],
     [
       "v8",
@@ -172,11 +189,26 @@ export function bindingSpecs(rt: Runtime, hooks: BindingHooks): ReadonlyMap<stri
     ["watchdog", stub(LATER.engine)],
     ["cjs_lexer", stub(LATER.esm)],
     ["blob", implemented(() => blobBinding(rt))],
-    ["locks", stub(LATER.worker, () => ({ LOCK_MODE_SHARED: "shared", LOCK_MODE_EXCLUSIVE: "exclusive", LOCK_STOLEN_ERROR: "LOCK_STOLEN" }))],
+    [
+      "locks",
+      stub(LATER.worker, () => ({
+        LOCK_MODE_SHARED: "shared",
+        LOCK_MODE_EXCLUSIVE: "exclusive",
+        LOCK_STOLEN_ERROR: "LOCK_STOLEN"
+      }))
+    ],
     ["url_pattern", stub(LATER.unsupported)],
     ["icu", stub(LATER.unsupported)],
     // Not a single executable: Node 26's VFS probes answer false, and mainCodePath is left unset.
-    ["sea", stub(LATER.unsupported, () => ({ isSea: () => false, isExperimentalSeaWarningNeeded: () => false, isVfsEnabled: () => false, isVfsArchiveEnabled: () => false }))],
+    [
+      "sea",
+      stub(LATER.unsupported, () => ({
+        isSea: () => false,
+        isExperimentalSeaWarningNeeded: () => false,
+        isVfsEnabled: () => false,
+        isVfsArchiveEnabled: () => false
+      }))
+    ],
     ["webstorage", stub(LATER.unsupported)],
     ["wasi", implemented(() => wasiBinding(rt))],
     ["sqlite", stub(LATER.unsupported)]

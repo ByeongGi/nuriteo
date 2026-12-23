@@ -7,7 +7,10 @@ import { Button } from "@/components/ui/button.tsx";
 import { Panel } from "@/components/ui/panel.tsx";
 import { Feedback } from "@/projects/_components/feedback.tsx";
 
-export function TeamCreateForm({ organizationId, workspaceId }: Readonly<{ organizationId: string; workspaceId: string }>) {
+export function TeamCreateForm({
+  organizationId,
+  workspaceId
+}: Readonly<{ organizationId: string; workspaceId: string }>) {
   const { error, handleSubmit, isPending } = useTeamCreateForm(organizationId, workspaceId);
   const w = useMessages().workspacePages;
   return (
@@ -22,7 +25,9 @@ export function TeamCreateForm({ organizationId, workspaceId }: Readonly<{ organ
           slugPlaceholder="frontend"
         />
         {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
-        <Button className="justify-self-start" disabled={isPending} type="submit" variant="primary">{isPending ? w.common.creating : w.teams.create.submit}</Button>
+        <Button className="justify-self-start" disabled={isPending} type="submit" variant="primary">
+          {isPending ? w.common.creating : w.teams.create.submit}
+        </Button>
       </form>
     </Panel>
   );

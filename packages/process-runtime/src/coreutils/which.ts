@@ -20,7 +20,8 @@ function executable(sys: Sys, path: string): boolean {
 export default utility({
   name: "which",
   usage: "[-a] COMMAND...",
-  summary: "Print the path of each COMMAND that a shell would run, searching PATH; an empty PATH entry means the current directory. Exits 1 when any COMMAND is not found.",
+  summary:
+    "Print the path of each COMMAND that a shell would run, searching PATH; an empty PATH entry means the current directory. Exits 1 when any COMMAND is not found.",
   usageStatus: 2,
   options: [{ key: "a", short: "a", help: "print all matching pathnames of each argument" }],
   main(run) {

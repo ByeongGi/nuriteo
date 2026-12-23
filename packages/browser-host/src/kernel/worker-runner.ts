@@ -13,14 +13,24 @@ export const RUNNER_WAITING = "nuriteo-runner-waiting";
  * thread receives as `Launch.thread`, and the ports it holds; `stop` ends the thread `id` at once.
  * A thread worker sends `exit` right before its `exit` syscall.
  */
-export const RUNNER_THREAD = { start: "nuriteo-thread-start", stop: "nuriteo-thread-stop", exit: "nuriteo-thread-exit", event: "nuriteo-thread-event" } as const;
+export const RUNNER_THREAD = {
+  start: "nuriteo-thread-start",
+  stop: "nuriteo-thread-stop",
+  exit: "nuriteo-thread-exit",
+  event: "nuriteo-thread-event"
+} as const;
 
 /**
  * What the host tells the worker that asked for thread `id`: it could not start, it ended with
  * `exit(code)`, or `stop` ended it. Each thread gets exactly one.
  */
 export type ThreadEvent =
-  | { readonly kind: typeof RUNNER_THREAD.event; readonly id: number; readonly event: "failed"; readonly message: string }
+  | {
+      readonly kind: typeof RUNNER_THREAD.event;
+      readonly id: number;
+      readonly event: "failed";
+      readonly message: string;
+    }
   | { readonly kind: typeof RUNNER_THREAD.event; readonly id: number; readonly event: "exited"; readonly code: number }
   | { readonly kind: typeof RUNNER_THREAD.event; readonly id: number; readonly event: "stopped" };
 
@@ -103,9 +113,18 @@ type HostedWorker = {
 };
 
 /** How a host starts a worker: `onMessage` gets every message with the ports it carried, `onFailed` a load error before it ran. */
-type StartWorker = (onMessage: (data: unknown, ports: readonly Transferable[]) => void, onFailed: (message: string) => void) => HostedWorker;
+type StartWorker = (
+  onMessage: (data: unknown, ports: readonly Transferable[]) => void,
+  onFailed: (message: string) => void
+) => HostedWorker;
 
-type Thread = { readonly id: number; readonly opened: OpenedChannel; readonly worker: HostedWorker; readonly parent: HostedWorker; running: boolean };
+type Thread = {
+  readonly id: number;
+  readonly opened: OpenedChannel;
+  readonly worker: HostedWorker;
+  readonly parent: HostedWorker;
+  running: boolean;
+};
 
 /**
  * The workers of one process: its main runner and the threads its workers ask for. Each thread
@@ -128,7 +147,8 @@ class ProcessWorkers {
   handle(from: HostedWorker, data: unknown, ports: readonly Transferable[]): boolean {
     const fields = fieldsOf(data);
     const id = fields?.["id"];
-    if (fields?.["kind"] === RUNNER_THREAD.start && typeof id === "number") this.#open(from, id, fields["payload"], ports);
+    if (fields?.["kind"] === RUNNER_THREAD.start && typeof id === "number")
+      this.#open(from, id, fields["payload"], ports);
     else if (fields?.["kind"] === RUNNER_THREAD.stop && typeof id === "number") this.#stop(from, id);
     else return false;
     return true;
@@ -144,7 +164,15 @@ class ProcessWorkers {
     try {
       opened = this.#hooks.openThread();
     } catch (error) {
-      parent.post({ kind: RUNNER_THREAD.event, id, event: "failed", message: error instanceof Error ? error.message : String(error) } satisfies ThreadEvent, []);
+      parent.post(
+        {
+          kind: RUNNER_THREAD.event,
+          id,
+          event: "failed",
+          message: error instanceof Error ? error.message : String(error)
+        } satisfies ThreadEvent,
+        []
+      );
       return;
     }
     const launch: Launch = { ...this.#launch, task: opened.task, endpoint: opened.endpoint, thread: payload };
@@ -157,7 +185,12 @@ class ProcessWorkers {
         (data, nested) => {
           if (isKind(data, RUNNER_WAITING)) thread.worker.post(launch, ports);
           else if (isKind(data, RUNNER_RUNNING)) thread.running = true;
-          else if (isKind(data, RUNNER_THREAD.exit)) this.#end(thread, { kind: RUNNER_THREAD.event, id, event: "exited", code: Number(fieldsOf(data)?.["code"] ?? 1) }, true);
+          else if (isKind(data, RUNNER_THREAD.exit))
+            this.#end(
+              thread,
+              { kind: RUNNER_THREAD.event, id, event: "exited", code: Number(fieldsOf(data)?.["code"] ?? 1) },
+              true
+            );
           else this.handle(thread.worker, data, nested);
         },
         (message) => this.#end(thread, { kind: RUNNER_THREAD.event, id, event: "failed", message }, false)
@@ -173,7 +206,9 @@ class ProcessWorkers {
 
   #end(thread: Thread, event: ThreadEvent, exited: boolean): void {
     if (!this.#threads.delete(thread)) return;
-    for (const child of [...this.#threads]) if (child.parent === thread.worker) this.#end(child, { kind: RUNNER_THREAD.event, id: child.id, event: "stopped" }, false);
+    for (const child of [...this.#threads])
+      if (child.parent === thread.worker)
+        this.#end(child, { kind: RUNNER_THREAD.event, id: child.id, event: "stopped" }, false);
     thread.worker.terminate();
     this.#hooks.closeThread(thread.opened, exited);
     thread.parent.post(event, []);
@@ -186,7 +221,10 @@ type NodeWorker = import("node:worker_threads").Worker;
 type NodeSlot = { readonly start: (message: object, transfer: readonly Transferable[]) => NodeWorker };
 
 /** Node workers, pooled when `warm` opts in; a pooled worker does not keep the thread alive until it has a launch. */
-function nodeSlots(WorkerClass: typeof import("node:worker_threads").Worker, options: WorkerRunnerOptions): () => NodeSlot {
+function nodeSlots(
+  WorkerClass: typeof import("node:worker_threads").Worker,
+  options: WorkerRunnerOptions
+): () => NodeSlot {
   const entry = new URL(options.entry);
   const pool = new WarmPool<NodeSlot>(options.warm ?? 0, (failedUnclaimed) => {
     const worker = new WorkerClass(entry);
@@ -205,7 +243,10 @@ function nodeSlots(WorkerClass: typeof import("node:worker_threads").Worker, opt
       }
     };
   });
-  const fresh: NodeSlot = { start: (message, transfer) => new WorkerClass(entry, { workerData: message, transferList: [...transfer] as never[] }) };
+  const fresh: NodeSlot = {
+    start: (message, transfer) =>
+      new WorkerClass(entry, { workerData: message, transferList: [...transfer] as never[] })
+  };
   return () => pool.take() ?? fresh;
 }
 
@@ -216,7 +257,10 @@ export async function nodeWorkerRunners(options: WorkerRunnerOptions): Promise<R
   return (launch, hooks) => {
     refuseUnknown(options, launch);
     const worker = slot().start({ ...launch, shared: options.shared }, []);
-    const self: HostedWorker = { post: (message, list) => worker.postMessage(message, [...list] as never[]), terminate: () => void worker.terminate() };
+    const self: HostedWorker = {
+      post: (message, list) => worker.postMessage(message, [...list] as never[]),
+      terminate: () => void worker.terminate()
+    };
     const threads = new ProcessWorkers(launch, hooks, nodeThreadStarter(slot, options));
     let running = false;
     worker.on("message", (data: unknown) => {
@@ -284,7 +328,12 @@ type BrowserSlot = { readonly claim: StartWorker };
 
 function browserSlot(entry: string, failedUnclaimed: () => void): BrowserSlot {
   const worker = new Worker(entry, { type: "module" });
-  let owner: { readonly onMessage: (data: unknown, ports: readonly Transferable[]) => void; readonly onFailed: (message: string) => void } | undefined;
+  let owner:
+    | {
+        readonly onMessage: (data: unknown, ports: readonly Transferable[]) => void;
+        readonly onFailed: (message: string) => void;
+      }
+    | undefined;
   let waiting = false;
   let running = false;
   worker.addEventListener("message", (event: MessageEvent<unknown>) => {
@@ -303,7 +352,10 @@ function browserSlot(entry: string, failedUnclaimed: () => void): BrowserSlot {
       owner = { onMessage, onFailed };
       // The caller keeps the returned worker before it can answer, as a fresh worker's first message arrives later too.
       if (waiting) queueMicrotask(() => onMessage({ kind: RUNNER_WAITING }, []));
-      return { post: (message, transfer) => worker.postMessage(message, [...transfer]), terminate: () => worker.terminate() };
+      return {
+        post: (message, transfer) => worker.postMessage(message, [...transfer]),
+        terminate: () => worker.terminate()
+      };
     }
   };
 }
@@ -315,8 +367,11 @@ function browserSlot(entry: string, failedUnclaimed: () => void): BrowserSlot {
  * into an exit.
  */
 export function browserWorkerRunners(options: WorkerRunnerOptions): RunnerFactory {
-  const pool = new WarmPool<BrowserSlot>(options.warm ?? BROWSER_WARM, (failedUnclaimed) => browserSlot(options.entry, failedUnclaimed));
-  const startWorker: StartWorker = (onMessage, onFailed) => (pool.take() ?? browserSlot(options.entry, () => undefined)).claim(onMessage, onFailed);
+  const pool = new WarmPool<BrowserSlot>(options.warm ?? BROWSER_WARM, (failedUnclaimed) =>
+    browserSlot(options.entry, failedUnclaimed)
+  );
+  const startWorker: StartWorker = (onMessage, onFailed) =>
+    (pool.take() ?? browserSlot(options.entry, () => undefined)).claim(onMessage, onFailed);
   return (launch, hooks): Runner => {
     refuseUnknown(options, launch);
     const gone = Promise.withResolvers<RunnerEnd>();

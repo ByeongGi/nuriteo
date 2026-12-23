@@ -19,7 +19,11 @@ assert.ok(output.code.includes("describeSource"));
 const generatedLines = output.code.split("\n");
 const returnLineIndex = generatedLines.findIndex((line) => line.includes("return `${record.name}:${record.count}`"));
 assert.ok(returnLineIndex >= 0, "generated return line exists");
-const original = originalPositionFor(output.map, returnLineIndex + 1, generatedLines[returnLineIndex].indexOf("return"));
+const original = originalPositionFor(
+  output.map,
+  returnLineIndex + 1,
+  generatedLines[returnLineIndex].indexOf("return")
+);
 assert.equal(original.source, "source-map-input.ts");
 assert.equal(original.line, 7);
 

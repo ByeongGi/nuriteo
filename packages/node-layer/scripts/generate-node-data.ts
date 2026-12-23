@@ -39,7 +39,12 @@ const BUILD_MACROS: ReadonlyMap<string, number> = new Map([
 const read = (rel: string): string => fs.readFileSync(path.join(nodeRoot, rel), "utf8");
 
 /** MAJOR and MINOR of the bundled OpenSSL (deps/openssl/openssl/VERSION.dat), which node-native.wasm builds. */
-const bundledOpenssl = new Map([...read("deps/openssl/openssl/VERSION.dat").matchAll(/^(MAJOR|MINOR)=(\d+)$/gm)].map(([, key = "", value = ""]) => [key, Number(value)]));
+const bundledOpenssl = new Map(
+  [...read("deps/openssl/openssl/VERSION.dat").matchAll(/^(MAJOR|MINOR)=(\d+)$/gm)].map(([, key = "", value = ""]) => [
+    key,
+    Number(value)
+  ])
+);
 
 const OPTION_MACROS: ReadonlyMap<string, number> = new Map([
   ...BUILD_MACROS,
@@ -50,7 +55,10 @@ const OPTION_MACROS: ReadonlyMap<string, number> = new Map([
 
 /** C source without comments; string literals are kept whole. */
 const stripComments = (source: string): string =>
-  source.replace(/("(?:[^"\\\n]|\\.)*")|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (_match, literal: string | undefined) => literal ?? "");
+  source.replace(
+    /("(?:[^"\\\n]|\\.)*")|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,
+    (_match, literal: string | undefined) => literal ?? ""
+  );
 
 type Table = { readonly errno: Record<string, number>; readonly flags: Record<string, Record<string, number>> };
 
@@ -94,7 +102,9 @@ const linux = new Map([...table, ...supplement()]);
 /** `#define NAME value` and enum members from a C header, as far as they are plain numbers. */
 function cDefines(source: string): Map<string, number> {
   const values = new Map<string, number>();
-  for (const match of source.matchAll(/^\s*#\s*define\s+(\w+)\s+\(?\s*(-?(?:0x[0-9a-fA-F]+|\d+)|'.')\s*\)?\s*(?:\/\*.*)?$/gm)) {
+  for (const match of source.matchAll(
+    /^\s*#\s*define\s+(\w+)\s+\(?\s*(-?(?:0x[0-9a-fA-F]+|\d+)|'.')\s*\)?\s*(?:\/\*.*)?$/gm
+  )) {
     const [, name, raw] = match;
     if (name === undefined || raw === undefined) continue;
     values.set(name, raw.startsWith("'") ? raw.charCodeAt(1) : Number(raw));
@@ -113,7 +123,11 @@ function cDefines(source: string): Map<string, number> {
 }
 
 /** The lines of `source` that survive its `#if` blocks under BUILD_MACROS and `isDefined`. */
-function preprocess(source: string, isDefined: (name: string) => boolean, macros: ReadonlyMap<string, number> = BUILD_MACROS): string[] {
+function preprocess(
+  source: string,
+  isDefined: (name: string) => boolean,
+  macros: ReadonlyMap<string, number> = BUILD_MACROS
+): string[] {
   // As the C preprocessor does: `defined(X)` is 0 or 1, and any other unknown identifier is 0.
   const macroDefined = (name: string): boolean => (macros.has(name) ? macros.get(name) !== 0 : isDefined(name));
   const evaluate = (condition: string): boolean => {
@@ -228,7 +242,8 @@ function constantsBinding(): Record<string, Record<string, number>> {
 function cSymbols(source: string): Map<string, string> {
   const clean = stripComments(source);
   const symbols = new Map<string, string>();
-  for (const m of clean.matchAll(/^\s*#\s*define\s+(\w+)[ \t]+([^\n]+)$/gm)) symbols.set(m[1] ?? "", (m[2] ?? "").trim());
+  for (const m of clean.matchAll(/^\s*#\s*define\s+(\w+)[ \t]+([^\n]+)$/gm))
+    symbols.set(m[1] ?? "", (m[2] ?? "").trim());
   for (const body of clean.matchAll(/enum\s*\w*\s*\{([^}]*)\}/g)) {
     let previous = "-1";
     for (const member of (body[1] ?? "").split(",")) {
@@ -250,7 +265,9 @@ function evaluateSymbol(name: string, symbols: ReadonlyMap<string, string>, seen
   if (expr === undefined) throw new Error(`no definition for ${name}`);
   if (expr.includes("numeric_limits<double>::infinity()")) return Number.POSITIVE_INFINITY;
   if (seen.has(name)) throw new Error(`${name} refers to itself`);
-  const resolved = expr.replace(/\b([A-Za-z_]\w*)\b/g, (id: string) => `(${evaluateSymbol(id, symbols, new Set([...seen, name]))})`).replace(/\b(0x[0-9a-fA-F]+|\d+)[uUlL]+\b/g, "$1");
+  const resolved = expr
+    .replace(/\b([A-Za-z_]\w*)\b/g, (id: string) => `(${evaluateSymbol(id, symbols, new Set([...seen, name]))})`)
+    .replace(/\b(0x[0-9a-fA-F]+|\d+)[uUlL]+\b/g, "$1");
   if (!/^[\d\s()+\-*<>|&x.a-fA-FInfity]*$/.test(resolved)) throw new Error(`cannot evaluate ${name} = ${expr}`);
   return Number(Function(`return (${resolved});`)());
 }
@@ -276,7 +293,9 @@ function zlibConstants(): Record<string, number> {
     (m): [string, number] => [`BROTLI_DECODER${m[1] ?? ""}${m[2] ?? ""}`, Number(m[3])]
   );
   const entries: [string, number][] = [];
-  for (const m of body.matchAll(/NODE_DEFINE_CONSTANT\(\s*target,\s*(\w+)\s*\)|^\s*BROTLI_DECODER_ERROR_CODES_LIST\(\s*V\s*,/gm)) {
+  for (const m of body.matchAll(
+    /NODE_DEFINE_CONSTANT\(\s*target,\s*(\w+)\s*\)|^\s*BROTLI_DECODER_ERROR_CODES_LIST\(\s*V\s*,/gm
+  )) {
     if (m[1] === undefined) entries.push(...decoderCodes);
     else entries.push([m[1], evaluateSymbol(m[1], symbols)]);
   }
@@ -312,8 +331,21 @@ function symbolList(macro: string): [string, string][] {
 // ---- CLI options
 
 type OptionType = "boolean" | "integer" | "uinteger" | "string" | "stringList" | "hostPort" | "v8" | "noop";
-type OptionValue = boolean | number | string | readonly string[] | { readonly host: string; readonly port: number } | undefined;
-type OptionInfo = { readonly name: string; readonly type: OptionType; readonly helpText: string; readonly envVarSettings: number; readonly defaultIsTrue: boolean; readonly value: OptionValue };
+type OptionValue =
+  | boolean
+  | number
+  | string
+  | readonly string[]
+  | { readonly host: string; readonly port: number }
+  | undefined;
+type OptionInfo = {
+  readonly name: string;
+  readonly type: OptionType;
+  readonly helpText: string;
+  readonly envVarSettings: number;
+  readonly defaultIsTrue: boolean;
+  readonly value: OptionValue;
+};
 
 function cppString(expr: string): string {
   return [...expr.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map((m) => JSON.parse(`"${m[1] ?? ""}"`) as string).join("");
@@ -360,7 +392,9 @@ function optionMembers(): Map<string, { type: string; init: string | undefined; 
       const value = (s[2] ?? "").trim();
       statics.set(s[1] ?? "", value === "true" ? "1" : value === "false" ? "0" : value);
     }
-    for (const m of body.matchAll(/^\s+(bool|std::string|std::vector<std::string>|int64_t|uint64_t|HostPort)\s+(\w+)\s*(?:=\s*([^;]+)|(\{[^;]*\}))?;/gm)) {
+    for (const m of body.matchAll(
+      /^\s+(bool|std::string|std::vector<std::string>|int64_t|uint64_t|HostPort)\s+(\w+)\s*(?:=\s*([^;]+)|(\{[^;]*\}))?;/gm
+    )) {
       members.set(`${className}::${m[2] ?? ""}`, { type: m[1] ?? "", init: m[3] ?? m[4], statics });
     }
     // Node 26 declares most booleans as 1-bit fields: DEFINE_BOOL_FIELD(name) [= init];
@@ -381,7 +415,12 @@ function evalNumber(expr: string, statics: ReadonlyMap<string, string>): number 
   return Function(`return ${resolved}`)() as number;
 }
 
-function defaultValue(type: string, init: string | undefined, statics: ReadonlyMap<string, string>, defaultIsTrue: boolean): OptionValue {
+function defaultValue(
+  type: string,
+  init: string | undefined,
+  statics: ReadonlyMap<string, string>,
+  defaultIsTrue: boolean
+): OptionValue {
   switch (type) {
     case "bool":
       if (defaultIsTrue) return true;
@@ -450,7 +489,8 @@ function cliOptions(): { options: OptionInfo[]; aliases: [string, string[]][] } 
     }
     // BOOL_FIELD(name) names a bit-field of the options class whose parser constructor encloses the call.
     const bitField = /^BOOL_FIELD\((\w+)\)$/.exec(field)?.[1];
-    const member = bitField === undefined ? /&(\w+::\w+)/.exec(field)?.[1] : `${parserClassAt(source, call.index)}::${bitField}`;
+    const member =
+      bitField === undefined ? /&(\w+::\w+)/.exec(field)?.[1] : `${parserClassAt(source, call.index)}::${bitField}`;
     const decl = member === undefined ? undefined : members.get(member);
     if (decl === undefined) throw new Error(`${name}: no member for ${field}`);
     const type = TYPE_OF[decl.type];
@@ -470,7 +510,12 @@ function release(): { name: string; lts: string | undefined } {
 
 /** The OpenSSL release Node bundles; lib/ gates require('crypto') on process.versions.openssl. */
 function opensslVersion(): string {
-  const fields = new Map([...read("deps/openssl/openssl/VERSION.dat").matchAll(/^(\w+)=(.*)$/gm)].map(([, key = "", value = ""]) => [key, value]));
+  const fields = new Map(
+    [...read("deps/openssl/openssl/VERSION.dat").matchAll(/^(\w+)=(.*)$/gm)].map(([, key = "", value = ""]) => [
+      key,
+      value
+    ])
+  );
   return `${fields.get("MAJOR")}.${fields.get("MINOR")}.${fields.get("PATCH")}${fields.get("PRE_RELEASE_TAG") ?? ""}`;
 }
 
@@ -514,7 +559,16 @@ function exitCodes(): Record<string, number> {
 /** `enum encoding` in node.h, as `string_decoder.encodings` lists it by value. */
 function encodings(): string[] {
   const body = /enum encoding \{([^}]*)\}/.exec(read("src/node.h"))?.[1] ?? "";
-  const names: Record<string, string> = { ASCII: "ascii", UTF8: "utf8", BASE64: "base64", UCS2: "utf16le", BINARY: "latin1", HEX: "hex", BUFFER: "buffer", BASE64URL: "base64url" };
+  const names: Record<string, string> = {
+    ASCII: "ascii",
+    UTF8: "utf8",
+    BASE64: "base64",
+    UCS2: "utf16le",
+    BINARY: "latin1",
+    HEX: "hex",
+    BUFFER: "buffer",
+    BASE64URL: "base64url"
+  };
   return body
     .split(",")
     .map((member) => member.trim())
@@ -552,21 +606,37 @@ function xMacro(source: string, macro: string): string[][] {
 
 /** `constexpr <type> NAME = expr;` declarations, unevaluated. */
 function constexprs(source: string): Map<string, string> {
-  return new Map([...stripComments(source).matchAll(/constexpr\s+[\w:]+\s+(\w+)\s*=\s*([^;]+);/g)].map((m) => [m[1] ?? "", (m[2] ?? "").trim()]));
+  return new Map(
+    [...stripComments(source).matchAll(/constexpr\s+[\w:]+\s+(\w+)\s*=\s*([^;]+);/g)].map((m) => [
+      m[1] ?? "",
+      (m[2] ?? "").trim()
+    ])
+  );
 }
 
-function http2Constants(): { hidden: Record<string, number>; visible: Record<string, number | string>; errorNames: string[] } {
+function http2Constants(): {
+  hidden: Record<string, number>;
+  visible: Record<string, number | string>;
+  errorNames: string[];
+} {
   const http2 = read("src/node_http2.h");
   const common = read("src/node_http_common.h");
-  const symbols = new Map([...cSymbols(read("deps/nghttp2/lib/includes/nghttp2/nghttp2.h")), ...cSymbols(http2), ...constexprs(http2), ...cSymbols(common)]);
+  const symbols = new Map([
+    ...cSymbols(read("deps/nghttp2/lib/includes/nghttp2/nghttp2.h")),
+    ...cSymbols(http2),
+    ...constexprs(http2),
+    ...cSymbols(common)
+  ]);
   const sources = http2 + common;
   const value = (name: string): number => evaluateSymbol(name, symbols);
   const names = (macro: string): string[] => xMacro(sources, macro).map(([name]) => name ?? "");
   const visible: Record<string, number | string> = {};
   for (const name of names("HTTP2_CONSTANTS")) visible[name] = value(name);
   visible["NGHTTP2_DEFAULT_WEIGHT"] = value("NGHTTP2_DEFAULT_WEIGHT");
-  for (const [name, literal] of xMacro(sources, "HTTP_KNOWN_HEADERS")) visible[`HTTP2_HEADER_${name}`] = cppString(literal ?? "");
-  for (const [name, literal] of xMacro(sources, "HTTP_KNOWN_METHODS")) visible[`HTTP2_METHOD_${name}`] = cppString(literal ?? "");
+  for (const [name, literal] of xMacro(sources, "HTTP_KNOWN_HEADERS"))
+    visible[`HTTP2_HEADER_${name}`] = cppString(literal ?? "");
+  for (const [name, literal] of xMacro(sources, "HTTP_KNOWN_METHODS"))
+    visible[`HTTP2_METHOD_${name}`] = cppString(literal ?? "");
   for (const [name, code] of xMacro(sources, "HTTP_STATUS_CODES")) visible[`HTTP_STATUS_${name}`] = Number(code);
   return {
     hidden: Object.fromEntries(names("HTTP2_HIDDEN_CONSTANTS").map((name) => [name, value(name)])),
@@ -618,7 +688,11 @@ function render(): string {
     `export const ENCODINGS = ${json(encodings())} as const;`,
     "",
     "/** The constructors and namespaces (capitalized names) on Node's global: ECMAScript's and the web APIs Node has. */",
-    `export const GLOBAL_INTERFACES: readonly string[] = ${json(Object.getOwnPropertyNames(globalThis).filter((name) => /^[A-Z]/u.test(name)).sort())};`,
+    `export const GLOBAL_INTERFACES: readonly string[] = ${json(
+      Object.getOwnPropertyNames(globalThis)
+        .filter((name) => /^[A-Z]/u.test(name))
+        .sort()
+    )};`,
     "",
     `export const PERFORMANCE_MILESTONES = ${json(macroList("src/node_perf_common.h", "NODE_PERFORMANCE_MILESTONES"))} as const;`,
     "",
@@ -627,7 +701,7 @@ function render(): string {
     "/** libuv's error map on Linux: name, code, message. */",
     `export const UV_ERRORS: readonly (readonly [string, number, string])[] = ${json(uvErrors())};`,
     "",
-    "export type CliOptionType = \"boolean\" | \"integer\" | \"uinteger\" | \"string\" | \"stringList\" | \"hostPort\" | \"v8\" | \"noop\";",
+    'export type CliOptionType = "boolean" | "integer" | "uinteger" | "string" | "stringList" | "hostPort" | "v8" | "noop";',
     "export type CliOptionValue = boolean | number | string | readonly string[] | { readonly host: string; readonly port: number } | undefined;",
     "export type CliOption = { readonly name: string; readonly type: CliOptionType; readonly helpText: string; readonly envVarSettings: number; readonly defaultIsTrue: boolean; readonly value?: CliOptionValue };",
     "",
@@ -642,7 +716,9 @@ function render(): string {
 const output = render();
 if (process.argv.includes("--check")) {
   if (!fs.existsSync(outPath) || fs.readFileSync(outPath, "utf8") !== output) {
-    console.error(`${path.relative(process.cwd(), outPath)} is stale; run node packages/node-layer/scripts/generate-node-data.ts`);
+    console.error(
+      `${path.relative(process.cwd(), outPath)} is stale; run node packages/node-layer/scripts/generate-node-data.ts`
+    );
     process.exit(1);
   }
   console.log("node-data.ts is up to date");

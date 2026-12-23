@@ -15,7 +15,11 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: (await getMessages()).workspacePages.invitations.metadataTitle };
 }
 
-export default async function WorkspaceInvitationsPage({ params }: { readonly params: Promise<{ workspaceId: string }> }) {
+export default async function WorkspaceInvitationsPage({
+  params
+}: {
+  readonly params: Promise<{ workspaceId: string }>;
+}) {
   const { workspaceId } = await params;
   const w = (await getMessages()).workspacePages;
   try {
@@ -24,12 +28,24 @@ export default async function WorkspaceInvitationsPage({ params }: { readonly pa
     const invitations = await listOrganizationInvitations(await createServerApiClient(), context.organization.id);
     return (
       <MembersPage canManage={context.canManage} workspaceId={workspaceId}>
-        <InvitationDirectory invitations={invitations.data.items} members={context.members} organizationId={context.organization.id} workspaceId={workspaceId} />
+        <InvitationDirectory
+          invitations={invitations.data.items}
+          members={context.members}
+          organizationId={context.organization.id}
+          workspaceId={workspaceId}
+        />
       </MembersPage>
     );
   } catch (error) {
     unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
-    return <EntryUnavailable title={w.invitations.loadFailed} description={w.common.tryAgainLater} reference={safeRequestReference(error)} retryHref={`/workspaces/${encodeURIComponent(workspaceId)}/members/invitations`} />;
+    return (
+      <EntryUnavailable
+        title={w.invitations.loadFailed}
+        description={w.common.tryAgainLater}
+        reference={safeRequestReference(error)}
+        retryHref={`/workspaces/${encodeURIComponent(workspaceId)}/members/invitations`}
+      />
+    );
   }
 }

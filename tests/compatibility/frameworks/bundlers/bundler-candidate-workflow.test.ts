@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { BundlerCandidateBlockedError, BundlerCandidateWorkflow } from "../../../../packages/node-runtime/src/index.ts";
 
-const results = JSON.parse(fs.readFileSync(new URL("../../../../compat/bundler-dev-workflow-results.json", import.meta.url), "utf8"));
+const results = JSON.parse(
+  fs.readFileSync(new URL("../../../../compat/bundler-dev-workflow-results.json", import.meta.url), "utf8")
+);
 
 assert.equal(results.supportDecision, "supported");
 assert.equal(results.results.length, 2);
@@ -50,7 +52,10 @@ const invalid = new BundlerCandidateWorkflow({
 });
 assert.throws(
   () => invalid.install(),
-  (error) => error instanceof BundlerCandidateBlockedError && error.code === "ERR_BUNDLER_FIXTURE_REVISION_INVALID" && error.stage === "install"
+  (error) =>
+    error instanceof BundlerCandidateBlockedError &&
+    error.code === "ERR_BUNDLER_FIXTURE_REVISION_INVALID" &&
+    error.stage === "install"
 );
 
 console.log("bundler candidate workflow test ok");

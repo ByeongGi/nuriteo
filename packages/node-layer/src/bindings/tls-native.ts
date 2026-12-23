@@ -15,7 +15,14 @@ export type TlsCallbacks = {
   keylog(line: Uint8Array): void;
   sni(servername: string): number;
   ocsp(response: Uint8Array | null): number;
-  psk(server: boolean, identityOrHint: string | null, maxPsk: number, maxIdentity: number, pskOut: number, identityOut: number): number;
+  psk(
+    server: boolean,
+    identityOrHint: string | null,
+    maxPsk: number,
+    maxIdentity: number,
+    pskOut: number,
+    identityOut: number
+  ): number;
 };
 
 export type ContextCallbacks = {
@@ -65,14 +72,33 @@ export function tlsShared(rt: Runtime, native: Native): TlsShared {
           return 0;
         }),
       cert_cb: (id: number): number => nested(() => wrap(id).certCb()),
-      alpn_select: (id: number, input: number, length: number): number => nested(() => wrap(id).alpnSelect(bytes(input, length))),
+      alpn_select: (id: number, input: number, length: number): number =>
+        nested(() => wrap(id).alpnSelect(bytes(input, length))),
       keylog: (id: number, line: number, length: number): void => nested(() => wrap(id).keylog(bytes(line, length))),
-      sni: (id: number, name: number, length: number): number => nested(() => wrap(id).sni(latin1(bytes(name, length)))),
-      ocsp: (id: number, response: number, length: number): number => nested(() => wrap(id).ocsp(response === 0 || length < 0 ? null : bytes(response, length))),
-      psk: (id: number, server: number, text: number, maxPsk: number, maxIdentity: number, pskOut: number, identityOut: number): number =>
-        nested(() => wrap(id).psk(server !== 0, text === 0 ? null : native.cString(text), maxPsk, maxIdentity, pskOut, identityOut)),
+      sni: (id: number, name: number, length: number): number =>
+        nested(() => wrap(id).sni(latin1(bytes(name, length)))),
+      ocsp: (id: number, response: number, length: number): number =>
+        nested(() => wrap(id).ocsp(response === 0 || length < 0 ? null : bytes(response, length))),
+      psk: (
+        id: number,
+        server: number,
+        text: number,
+        maxPsk: number,
+        maxIdentity: number,
+        pskOut: number,
+        identityOut: number
+      ): number =>
+        nested(() =>
+          wrap(id).psk(server !== 0, text === 0 ? null : native.cString(text), maxPsk, maxIdentity, pskOut, identityOut)
+        ),
       ticket_key: (id: number, name: number, iv: number, enc: number, hmacOut: number, aesOut: number): number =>
-        nested(() => contextCallbacks.get(id)?.deref()?.ticketKey(name, iv, enc !== 0, hmacOut, aesOut) ?? -1)
+        nested(
+          () =>
+            contextCallbacks
+              .get(id)
+              ?.deref()
+              ?.ticketKey(name, iv, enc !== 0, hmacOut, aesOut) ?? -1
+        )
     }
   });
   state = {

@@ -6,11 +6,20 @@ import { createBackupPolicySchema } from "@/app/(admin)/admin/operations/backups
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
-import { enqueueAdminBackupOperation, listAdminBackupOperations, updateAdminBackupPolicy } from "@/services/admin/api.ts";
+import {
+  enqueueAdminBackupOperation,
+  listAdminBackupOperations,
+  updateAdminBackupPolicy
+} from "@/services/admin/api.ts";
 import { ApiError } from "@/services/http/api.ts";
 
 import type { FormEvent } from "react";
-import type { AdminBackupConsole as BackupState, AdminBackupOperationCollection, AdminBackupOperationKind, AdminBackupPolicyUpdate } from "@nuriteo/api-client";
+import type {
+  AdminBackupConsole as BackupState,
+  AdminBackupOperationCollection,
+  AdminBackupOperationKind,
+  AdminBackupPolicyUpdate
+} from "@nuriteo/api-client";
 import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { formatMessage } from "#src/i18n/format.ts";
 import type { Messages } from "#src/i18n/messages/index.ts";
@@ -45,7 +54,10 @@ export function useBackupConsole(initial: BackupState, initialOperations: AdminB
     setOperationPageLoading(true);
     setFeedback(undefined);
     try {
-      const result = await listAdminBackupOperations(createBrowserApiClient(), { cursor: operationPage.nextCursor, limit: 25 });
+      const result = await listAdminBackupOperations(createBrowserApiClient(), {
+        cursor: operationPage.nextCursor,
+        limit: 25
+      });
       setOperationPages((current) => [...current, result.data]);
       setOperationPageIndex((current) => current + 1);
     } catch (error) {

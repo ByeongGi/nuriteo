@@ -2,10 +2,7 @@ import "server-only";
 
 import { isProjectShareToken } from "@nuriteo/api-client";
 
-import {
-  forwardCollaborationMutation,
-  invalidCollaborationRoute
-} from "#src/lib/api/collaboration-bff.ts";
+import { forwardCollaborationMutation, invalidCollaborationRoute } from "#src/lib/api/collaboration-bff.ts";
 import { boundedContentStream } from "#src/lib/api/content-bff.ts";
 import { selectForwardedHeaders, validateInternalApiUrl } from "#src/lib/api/server-policy.ts";
 
@@ -123,7 +120,7 @@ export async function sharedProjectContentResponse(
     {
       headers: {
         "cache-control": "no-store",
-        "content-disposition": "attachment; filename=\"nuriteo-shared-project.tar\"",
+        "content-disposition": 'attachment; filename="nuriteo-shared-project.tar"',
         "content-length": String(contentLength),
         "content-type": contentType,
         "cross-origin-resource-policy": "same-origin",

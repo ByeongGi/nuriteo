@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-const matrix = JSON.parse(fs.readFileSync(new URL("../../compat/public-compatibility-matrix.json", import.meta.url), "utf8"));
-const docs = fs.readFileSync(new URL("../../docs/productization/public-compatibility-matrix.md", import.meta.url), "utf8");
+const matrix = JSON.parse(
+  fs.readFileSync(new URL("../../compat/public-compatibility-matrix.json", import.meta.url), "utf8")
+);
+const docs = fs.readFileSync(
+  new URL("../../docs/productization/public-compatibility-matrix.md", import.meta.url),
+  "utf8"
+);
 
 assert.equal(matrix.schemaVersion, 1);
 assert.equal(matrix.scope.productRuntime, "browser-guest-node-runtime");
@@ -40,14 +45,22 @@ for (const framework of matrix.frameworks) {
   assert.match(docs, new RegExp(escapeRegExp(framework.name), "i"));
   assert.ok(framework.evidence.length > 0, `${framework.name} must reference evidence`);
   for (const evidence of framework.evidence) {
-    assert.equal(fs.existsSync(new URL(`../../${evidence}`, import.meta.url)), true, `${framework.name} evidence missing: ${evidence}`);
+    assert.equal(
+      fs.existsSync(new URL(`../../${evidence}`, import.meta.url)),
+      true,
+      `${framework.name} evidence missing: ${evidence}`
+    );
   }
 }
 
 for (const cohort of matrix.packages) {
   assert.match(docs, new RegExp(escapeRegExp(cohort.cohort)));
   for (const evidence of cohort.evidence) {
-    assert.equal(fs.existsSync(new URL(`../../${evidence}`, import.meta.url)), true, `${cohort.cohort} evidence missing: ${evidence}`);
+    assert.equal(
+      fs.existsSync(new URL(`../../${evidence}`, import.meta.url)),
+      true,
+      `${cohort.cohort} evidence missing: ${evidence}`
+    );
   }
 }
 
@@ -64,7 +77,9 @@ assert.equal(matrix.gate.id, "P18-04");
 assert.equal(matrix.gate.status, "pass");
 assert.deepEqual(matrix.gate.requiredBeforeDone, []);
 assert.equal(matrix.gate.requiredBeforeDone.includes("Wire unsupported diagnostics into UI acceptance tests"), false);
-assert.ok(matrix.packages.every((cohort) => cohort.evidence.includes("tests/productization/package-cohort-execution.test.ts")));
+assert.ok(
+  matrix.packages.every((cohort) => cohort.evidence.includes("tests/productization/package-cohort-execution.test.ts"))
+);
 
 console.log("public compatibility matrix test ok");
 

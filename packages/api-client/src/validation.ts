@@ -1,26 +1,17 @@
-const UUID_V7_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
-const UTC_TIMESTAMP_PATTERN =
-  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/u;
-const OFFSET_DATE_TIME_UTC_PATTERN =
-  /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?) \+00:00:00$/u;
+const UUID_V7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const UTC_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z$/u;
+const OFFSET_DATE_TIME_UTC_PATTERN = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?) \+00:00:00$/u;
 
 const encoder = new TextEncoder();
 
-export function readExactRecord(
-  value: unknown,
-  expectedKeys: readonly string[]
-): Record<string, unknown> {
+export function readExactRecord(value: unknown, expectedKeys: readonly string[]): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new TypeError("invalid record");
   }
   const record = value as Record<string, unknown>;
   const actualKeys = Object.keys(record).toSorted();
   const requiredKeys = [...expectedKeys].toSorted();
-  if (
-    actualKeys.length !== requiredKeys.length ||
-    actualKeys.some((key, index) => key !== requiredKeys[index])
-  ) {
+  if (actualKeys.length !== requiredKeys.length || actualKeys.some((key, index) => key !== requiredKeys[index])) {
     throw new TypeError("invalid fields");
   }
   return record;
@@ -74,20 +65,14 @@ export function readUtcTimestamp(record: Record<string, unknown>, key: string): 
   return normalized;
 }
 
-export function readNullableUtcTimestamp(
-  record: Record<string, unknown>,
-  key: string
-): string | null {
+export function readNullableUtcTimestamp(record: Record<string, unknown>, key: string): string | null {
   if (record[key] === null) {
     return null;
   }
   return readUtcTimestamp(record, key);
 }
 
-export function readNullableUuidV7(
-  record: Record<string, unknown>,
-  key: string
-): string | null {
+export function readNullableUuidV7(record: Record<string, unknown>, key: string): string | null {
   if (record[key] === null) {
     return null;
   }
@@ -118,11 +103,7 @@ export function readPositiveInteger(
   return value as number;
 }
 
-export function readBoundedArray(
-  record: Record<string, unknown>,
-  key: string,
-  maxItems: number
-): readonly unknown[] {
+export function readBoundedArray(record: Record<string, unknown>, key: string, maxItems: number): readonly unknown[] {
   const value = record[key];
   if (!Array.isArray(value) || value.length > maxItems) {
     throw new TypeError("invalid array");

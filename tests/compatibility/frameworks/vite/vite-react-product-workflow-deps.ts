@@ -92,7 +92,8 @@ assert.deepEqual(missingDependencyWorkflow.inspectRealCliReadiness().dependencyM
       artifactNames: ["rolldown", "@rolldown/binding-wasm32-wasi"],
       kind: "wasm-adapter-candidate",
       name: "rolldown",
-      nextAction: "Materialize the JavaScript package surface and route native binding requests through an integrity-pinned WASM adapter.",
+      nextAction:
+        "Materialize the JavaScript package surface and route native binding requests through an integrity-pinned WASM adapter.",
       specifiers: ["rolldown/parseAst"],
       wasm: {
         adapterName: "rolldown-wasi",
@@ -143,7 +144,6 @@ assert.deepEqual(dependencyArtifactExecution.buildRegistrations, [
   }
 ]);
 
-
 const optionalDependencyWorkflow = new ViteProductWorkflow({
   manager: "pnpm",
   vitePackageArtifact: {
@@ -151,7 +151,12 @@ const optionalDependencyWorkflow = new ViteProductWorkflow({
     mounts: [
       {
         path: "package.json",
-        data: JSON.stringify({ name: "vite", version: "9.2.1-optional-deps", type: "module", bin: { vite: "bin/vite.mjs" } })
+        data: JSON.stringify({
+          name: "vite",
+          version: "9.2.1-optional-deps",
+          type: "module",
+          bin: { vite: "bin/vite.mjs" }
+        })
       },
       {
         path: "bin/vite.mjs",

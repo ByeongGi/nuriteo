@@ -2,10 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 
-import {
-  selectForwardedHeaders,
-  validateInternalApiUrl
-} from "#src/lib/api/server-policy.ts";
+import { selectForwardedHeaders, validateInternalApiUrl } from "#src/lib/api/server-policy.ts";
 import { isCanonicalCsrfCredential } from "#src/lib/api/csrf-credential.ts";
 
 const LOGIN_PATH = "/api/v1/auth/sessions";
@@ -18,9 +15,7 @@ const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/u;
 
 type AuthBffPath = typeof LOGIN_PATH | typeof SESSION_PATH | typeof ME_PATH;
 type StreamFailure = "aborted" | "read_error" | "too_large";
-type StreamResult =
-  | { bytes: Uint8Array; ok: true }
-  | { ok: false; reason: StreamFailure };
+type StreamResult = { bytes: Uint8Array; ok: true } | { ok: false; reason: StreamFailure };
 
 interface RequestDeadline {
   signal: AbortSignal;
@@ -55,11 +50,17 @@ export async function forwardCreateSession(
   const headers = correlationHeaders(request);
   headers.set("content-type", "application/json");
   headers.set("origin", origin);
-  return forward(LOGIN_PATH, {
-    body: toArrayBuffer(body.bytes),
-    headers,
-    method: "POST"
-  }, requestId, true, deadline);
+  return forward(
+    LOGIN_PATH,
+    {
+      body: toArrayBuffer(body.bytes),
+      headers,
+      method: "POST"
+    },
+    requestId,
+    true,
+    deadline
+  );
 }
 
 export async function forwardCurrentUser(
@@ -97,13 +98,7 @@ export async function forwardDeleteSession(
   const headers = selectForwardedHeaders(request.headers);
   headers.set("origin", origin);
   headers.set("x-csrf-token", csrf);
-  return forward(
-    SESSION_PATH,
-    { headers, method: "DELETE" },
-    requestId,
-    true,
-    deadline
-  );
+  return forward(SESSION_PATH, { headers, method: "DELETE" }, requestId, true, deadline);
 }
 
 async function forward(
@@ -179,9 +174,7 @@ function sameOriginHeader(request: Request): string | undefined {
   }
   try {
     const parsed = new URL(origin);
-    return parsed.origin === origin && parsed.origin === requestOrigin
-      ? origin
-      : undefined;
+    return parsed.origin === origin && parsed.origin === requestOrigin ? origin : undefined;
   } catch {
     return undefined;
   }
@@ -199,9 +192,7 @@ function publicRequestOrigin(request: Request): string | undefined {
   }
   try {
     const origin = new URL(`${protocol}://${host}`);
-    return origin.host === host && origin.origin === `${protocol}://${host}`
-      ? origin.origin
-      : undefined;
+    return origin.host === host && origin.origin === `${protocol}://${host}` ? origin.origin : undefined;
   } catch {
     return undefined;
   }
@@ -214,32 +205,18 @@ function isJsonContentType(value: string | null): boolean {
   return value.split(";", 1)[0]?.trim().toLowerCase() === "application/json";
 }
 
-async function readBoundedBody(
-  request: Request,
-  maximum: number,
-  signal: AbortSignal
-): Promise<StreamResult> {
+async function readBoundedBody(request: Request, maximum: number, signal: AbortSignal): Promise<StreamResult> {
   const declaredLength = request.headers.get("content-length");
-  if (
-    declaredLength !== null &&
-    (!/^\d+$/u.test(declaredLength) || Number(declaredLength) > maximum)
-  ) {
+  if (declaredLength !== null && (!/^\d+$/u.test(declaredLength) || Number(declaredLength) > maximum)) {
     cancel(request.body);
     return { ok: false, reason: "too_large" };
   }
   return readBoundedStream(request.body, maximum, signal);
 }
 
-async function readBoundedResponse(
-  response: Response,
-  maximum: number,
-  signal: AbortSignal
-): Promise<StreamResult> {
+async function readBoundedResponse(response: Response, maximum: number, signal: AbortSignal): Promise<StreamResult> {
   const declaredLength = response.headers.get("content-length");
-  if (
-    declaredLength !== null &&
-    (!/^\d+$/u.test(declaredLength) || Number(declaredLength) > maximum)
-  ) {
+  if (declaredLength !== null && (!/^\d+$/u.test(declaredLength) || Number(declaredLength) > maximum)) {
     cancel(response.body);
     return { ok: false, reason: "too_large" };
   }
@@ -329,11 +306,7 @@ function requestDeadline(requestSignal: AbortSignal, timeoutSignal: AbortSignal)
   };
 }
 
-function abortProblem(
-  deadline: RequestDeadline,
-  requestId: string,
-  path: AuthBffPath
-): Response {
+function abortProblem(deadline: RequestDeadline, requestId: string, path: AuthBffPath): Response {
   return deadline.timedOut()
     ? problem(504, "BFF_DEADLINE_EXCEEDED", requestId, path)
     : problem(408, "BFF_REQUEST_ABORTED", requestId, path);
@@ -365,9 +338,7 @@ function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
 
 function requestIdFor(request: Request): string {
   const incoming = request.headers.get("x-request-id");
-  return incoming !== null && REQUEST_ID_PATTERN.test(incoming)
-    ? incoming
-    : `bff-${randomUUID()}`;
+  return incoming !== null && REQUEST_ID_PATTERN.test(incoming) ? incoming : `bff-${randomUUID()}`;
 }
 
 function problem(status: number, code: string, requestId: string, path: string): Response {

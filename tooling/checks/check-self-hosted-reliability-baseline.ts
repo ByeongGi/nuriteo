@@ -31,10 +31,18 @@ const soak = JSON.parse(fs.readFileSync("compat/soak-baseline.json", "utf8")) as
 assert.equal(baseline.schemaVersion, 1);
 assert.equal(baseline.taskId, "QUAL-002");
 assert.equal(baseline.status, "pass");
-assert.deepEqual(baseline.results.map(({ id }) => id), [
-  "browser-runtime-soak", "browser-worker-resource-churn", "browser-watchdog-recovery",
-  "large-node-modules", "offline-workflow", "otlp-outage-and-shutdown", "production-server-lifecycle"
-]);
+assert.deepEqual(
+  baseline.results.map(({ id }) => id),
+  [
+    "browser-runtime-soak",
+    "browser-worker-resource-churn",
+    "browser-watchdog-recovery",
+    "large-node-modules",
+    "offline-workflow",
+    "otlp-outage-and-shutdown",
+    "production-server-lifecycle"
+  ]
+);
 for (const result of baseline.results) {
   assert.equal(result.status, "pass", `${result.id}: required result did not pass`);
   assert.ok(result.iterations >= 1, `${result.id}: iteration count missing`);
@@ -56,4 +64,11 @@ assert.equal(baseline.resourceContract.browserWorkerHeapHardCap, "unavailable-no
 assert.equal(baseline.resourceContract.pageMemory, "observational-only-no-regression-threshold");
 assert.equal(baseline.releaseBlockers.length, 4);
 
-console.log(JSON.stringify({ status: "pass", task: baseline.taskId, results: baseline.results.length, soakIterations: soak.requiredIterations }));
+console.log(
+  JSON.stringify({
+    status: "pass",
+    task: baseline.taskId,
+    results: baseline.results.length,
+    soakIterations: soak.requiredIterations
+  })
+);

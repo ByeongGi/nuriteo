@@ -1,9 +1,5 @@
-
-
-
 import type { TerminalRunOptions } from "../../node-runtime/src/shell/index.ts";
 import type { PreviewWorkflowSnapshot } from "./controller-contracts.ts";
-
 
 import type { PreviewControllerScope } from "./controller-scope.ts";
 
@@ -35,10 +31,24 @@ export function bindPreviewControllerCommands(scope: PreviewControllerScope): vo
         navigator.serviceWorker?.removeEventListener("message", scope.onServiceWorkerMessage);
         scope.state.fetchBridgeBound = false;
       }
-    } catch (error) { failures.push(error); }
-    try { scope.disposeShellLifecycle(); } catch (error) { failures.push(error); }
-    try { scope.clearRuntime(); } catch (error) { failures.push(error); }
-    try { scope.state.reliability.releaseWriter(); } catch (error) { failures.push(error); }
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
+      scope.disposeShellLifecycle();
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
+      scope.clearRuntime();
+    } catch (error) {
+      failures.push(error);
+    }
+    try {
+      scope.state.reliability.releaseWriter();
+    } catch (error) {
+      failures.push(error);
+    }
     scope.listeners.clear();
     if (failures.length > 0) throw new AggregateError(failures, "Preview controller cleanup failed");
     scope.disposeComplete = true;

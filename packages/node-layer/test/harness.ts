@@ -52,7 +52,9 @@ export class Plumber {
 
   static async start(kernel: Kernel): Promise<{ plumber: Plumber; pid: number }> {
     const opened = await kernel.client.spawn();
-    const plumber = new Plumber(new Worker(new URL("./plumber-worker.ts", import.meta.url), { workerData: { endpoint: opened.endpoint } }));
+    const plumber = new Plumber(
+      new Worker(new URL("./plumber-worker.ts", import.meta.url), { workerData: { endpoint: opened.endpoint } })
+    );
     const reply = await plumber.request({ kind: "pid" });
     return { plumber, pid: Number(reply["pid"]) };
   }
@@ -69,7 +71,11 @@ export class Plumber {
   async writeFiles(files: Readonly<Record<string, string | Uint8Array>>, mode = 0o644): Promise<void> {
     await this.request({
       kind: "write",
-      files: Object.entries(files).map(([file, data]) => ({ path: file, data: typeof data === "string" ? encoder.encode(data) : data, mode }))
+      files: Object.entries(files).map(([file, data]) => ({
+        path: file,
+        data: typeof data === "string" ? encoder.encode(data) : data,
+        mode
+      }))
     });
   }
 
@@ -115,7 +121,11 @@ export type GuestExit = {
   readonly heapUsedAtBoot: number;
 };
 
-export type GuestRun = GuestExit & { readonly stdout: string; readonly stderr: string; readonly stdoutBytes: Uint8Array };
+export type GuestRun = GuestExit & {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly stdoutBytes: Uint8Array;
+};
 
 export type GuestOptions = {
   /** Node's arguments: options, then the script or `-e` code, then its arguments. */
@@ -126,7 +136,12 @@ export type GuestOptions = {
   readonly timeoutMs?: number;
 };
 
-export const DEFAULT_ENV: Readonly<Record<string, string>> = { HOME: "/home/user", PATH: "/usr/local/bin:/usr/bin:/bin", USER: "user", TMPDIR: "/tmp" };
+export const DEFAULT_ENV: Readonly<Record<string, string>> = {
+  HOME: "/home/user",
+  PATH: "/usr/local/bin:/usr/bin:/bin",
+  USER: "user",
+  TMPDIR: "/tmp"
+};
 
 export type Session = {
   readonly kernel: Kernel;
@@ -152,7 +167,15 @@ function parseReport(bytes: Uint8Array | undefined): NodeLayerReport | undefined
 
 /** `cpuCount`: the CPUs the kernel reports; without it the host's. */
 export async function openSession(options: { readonly cpuCount?: number } = {}): Promise<Session> {
-  const kernel = await bootKernel({ runner: { entry: RUNNER_ENTRY.href, programs: [...PROGRAM_PATHS], shared: { native: nativeModule }, warm: TEST_WARM }, ...options });
+  const kernel = await bootKernel({
+    runner: {
+      entry: RUNNER_ENTRY.href,
+      programs: [...PROGRAM_PATHS],
+      shared: { native: nativeModule },
+      warm: TEST_WARM
+    },
+    ...options
+  });
   const { plumber, pid } = await Plumber.start(kernel);
   const control = asyncSys(new AsyncClient(attachChannel((await kernel.client.spawn()).endpoint)));
   let runs = 0;
@@ -176,10 +199,23 @@ export async function openSession(options: { readonly cpuCount?: number } = {}):
       ]
     });
     await plumber.request({ kind: "close", fds: [stdin.read, stdout.write, stderr.write] });
-    const stdinData = options.stdin === undefined ? new Uint8Array(0) : typeof options.stdin === "string" ? encoder.encode(options.stdin) : options.stdin;
+    const stdinData =
+      options.stdin === undefined
+        ? new Uint8Array(0)
+        : typeof options.stdin === "string"
+          ? encoder.encode(options.stdin)
+          : options.stdin;
     const ms = options.timeoutMs ?? 30_000;
     const finished = (async () => {
-      const outputs = message((await plumber.request({ kind: "pump", input: { fd: stdin.write, data: stdinData }, outputs: [stdout.read, stderr.read] }))["outputs"]);
+      const outputs = message(
+        (
+          await plumber.request({
+            kind: "pump",
+            input: { fd: stdin.write, data: stdinData },
+            outputs: [stdout.read, stderr.read]
+          })
+        )["outputs"]
+      );
       const status = await plumber.wait(child);
       return { outputs, status };
     })();

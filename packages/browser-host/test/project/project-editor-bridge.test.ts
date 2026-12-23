@@ -10,8 +10,8 @@ const project = createProjectWorkspaceStore({
   projectId: "project-editor",
   root: "/workspace/app"
 });
-project.writeText("package.json", "{\"scripts\":{\"dev\":\"vite\"}}\n");
-project.writeText("src/main.js", "console.log(\"hello\")\n");
+project.writeText("package.json", '{"scripts":{"dev":"vite"}}\n');
+project.writeText("src/main.js", 'console.log("hello")\n');
 
 const savedEvents = [];
 const sourceEdits = [];
@@ -52,32 +52,35 @@ assert.deepEqual(editor.tree(), [
 
 const opened = editor.openFile("src/main.js");
 assert.equal(opened.path, "/workspace/app/src/main.js");
-assert.equal(opened.data, "console.log(\"hello\")\n");
+assert.equal(opened.data, 'console.log("hello")\n');
 assert.equal(opened.dirty, false);
 
-const edited = editor.editText("src/main.js", "console.log(\"edited\")\n");
+const edited = editor.editText("src/main.js", 'console.log("edited")\n');
 assert.equal(edited.dirty, true);
 assert.equal(changeEvents.at(-1).kind, "edit");
 assert.equal(changeEvents.at(-1).relativePath, "src/main.js");
-assert.equal(project.readText("src/main.js"), "console.log(\"hello\")\n");
-assert.deepEqual(editor.dirtyFiles().map((file) => file.path), ["/workspace/app/src/main.js"]);
+assert.equal(project.readText("src/main.js"), 'console.log("hello")\n');
+assert.deepEqual(
+  editor.dirtyFiles().map((file) => file.path),
+  ["/workspace/app/src/main.js"]
+);
 assert.equal(editor.tree()[0].children[0].dirty, true);
 assert.deepEqual(editor.search("edited"), [
   {
     path: "/workspace/app/src/main.js",
     line: 1,
     column: 14,
-    snippet: "console.log(\"edited\")"
+    snippet: 'console.log("edited")'
   }
 ]);
 
 const saved = editor.saveFile("src/main.js");
 assert.equal(saved.dirty, false);
 assert.equal(changeEvents.at(-1).kind, "save");
-assert.equal(project.readText("src/main.js"), "console.log(\"edited\")\n");
+assert.equal(project.readText("src/main.js"), 'console.log("edited")\n');
 assert.deepEqual(editor.dirtyFiles(), []);
 savedEvents.push(...sourceEdits);
-assert.deepEqual(savedEvents, [{ path: "src/main.js", data: "console.log(\"edited\")\n" }]);
+assert.deepEqual(savedEvents, [{ path: "src/main.js", data: 'console.log("edited")\n' }]);
 
 const created = editor.createFile("src/App.jsx", "export function App() {}\n");
 assert.equal(created.path, "/workspace/app/src/App.jsx");
@@ -105,6 +108,9 @@ assert.throws(
   (error) => error.code === "ENOENT"
 );
 assert.deepEqual(editor.search("App"), []);
-assert.deepEqual(changeEvents.map((event) => event.kind), ["edit", "save", "create", "rename", "edit", "discard", "delete"]);
+assert.deepEqual(
+  changeEvents.map((event) => event.kind),
+  ["edit", "save", "create", "rename", "edit", "discard", "delete"]
+);
 
 console.log("browser host project editor bridge test ok");

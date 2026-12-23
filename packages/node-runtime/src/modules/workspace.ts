@@ -42,7 +42,11 @@ export function createWorkspaceModuleRuntime(options: WorkspaceModuleRuntimeOpti
   return runtime;
 }
 
-export function registerWorkspaceModules(runtime: ModuleRuntime, reader: WorkspaceModuleReader, root = "/workspace"): ModuleRuntime {
+export function registerWorkspaceModules(
+  runtime: ModuleRuntime,
+  reader: WorkspaceModuleReader,
+  root = "/workspace"
+): ModuleRuntime {
   for (const file of walkFiles(reader, trimSlash(root))) {
     const definition = readWorkspaceModuleDefinition(reader, trimSlash(root), file);
     if (definition) runtime.register(file, definition);
@@ -55,17 +59,26 @@ function readWorkspaceModuleDefinition(reader: WorkspaceModuleReader, root: stri
   if (file !== normalizedRoot && !file.startsWith(`${normalizedRoot}/`)) return undefined;
   if (isEsmSourceFile(reader, file)) {
     const source = safeReadText(reader, file);
-    return source === null ? undefined : {
-      kind: "esm-source" as const,
-      source: isTypeScriptSourceFile(file) ? transpileTypeScript(source, { fileName: file }).code : source
-    };
+    return source === null
+      ? undefined
+      : {
+          kind: "esm-source" as const,
+          source: isTypeScriptSourceFile(file) ? transpileTypeScript(source, { fileName: file }).code : source
+        };
   }
-  if (file.endsWith(".cjs") || file.endsWith(".cts") || file.endsWith(".js") || isExtensionlessExecutable(reader, file)) {
+  if (
+    file.endsWith(".cjs") ||
+    file.endsWith(".cts") ||
+    file.endsWith(".js") ||
+    isExtensionlessExecutable(reader, file)
+  ) {
     const source = safeReadText(reader, file);
-    return source === null ? undefined : {
-      kind: "cjs-source" as const,
-      source: file.endsWith(".cts") ? transpileTypeScript(source, { fileName: file }).code : source
-    };
+    return source === null
+      ? undefined
+      : {
+          kind: "cjs-source" as const,
+          source: file.endsWith(".cts") ? transpileTypeScript(source, { fileName: file }).code : source
+        };
   }
   if (file.endsWith(".json")) {
     const value = tryReadJson<RuntimeValue>(reader, file);
@@ -78,7 +91,10 @@ function readWorkspaceModuleDefinition(reader: WorkspaceModuleReader, root: stri
   return undefined;
 }
 
-function discoverPackageManifests(reader: WorkspaceModuleReader, root: string): { packages: Record<string, PackageManifest>; packageRoots: Record<string, PackageManifest> } {
+function discoverPackageManifests(
+  reader: WorkspaceModuleReader,
+  root: string
+): { packages: Record<string, PackageManifest>; packageRoots: Record<string, PackageManifest> } {
   const packages: Record<string, PackageManifest> = {};
   const packageRoots: Record<string, PackageManifest> = {};
   for (const file of walkFiles(reader, root)) {
@@ -146,14 +162,16 @@ function safeReadText(reader: WorkspaceModuleReader, path: string): string | nul
 
 function isLikelyTextModule(path: string): boolean {
   if (path.endsWith(".d.ts") || path.endsWith(".d.mts") || path.endsWith(".d.cts")) return false;
-  return path.endsWith(".js")
-    || path.endsWith(".cjs")
-    || path.endsWith(".mjs")
-    || path.endsWith(".ts")
-    || path.endsWith(".tsx")
-    || path.endsWith(".cts")
-    || path.endsWith(".mts")
-    || path.endsWith(".json");
+  return (
+    path.endsWith(".js") ||
+    path.endsWith(".cjs") ||
+    path.endsWith(".mjs") ||
+    path.endsWith(".ts") ||
+    path.endsWith(".tsx") ||
+    path.endsWith(".cts") ||
+    path.endsWith(".mts") ||
+    path.endsWith(".json")
+  );
 }
 
 function isEsmSourceFile(reader: WorkspaceModuleReader, path: string): boolean {
@@ -228,7 +246,8 @@ function normalizeExportTarget(value: unknown): Record<string, PackageExportTarg
 
 function normalizeExportTargetValue(value: unknown): PackageExportTarget | undefined {
   if (typeof value === "string") return value;
-  if (Array.isArray(value)) return value.map(normalizeExportTargetValue).filter((item): item is PackageExportTarget => item !== undefined);
+  if (Array.isArray(value))
+    return value.map(normalizeExportTargetValue).filter((item): item is PackageExportTarget => item !== undefined);
   if (!isRecord(value)) return undefined;
   const normalized = normalizeExportTarget(value);
   return Object.keys(normalized).length > 0 ? normalized : undefined;

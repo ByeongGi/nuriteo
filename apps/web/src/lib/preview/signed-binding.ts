@@ -18,7 +18,8 @@ export async function issueSignedPreviewBinding(
   ttlMs = DEFAULT_TTL_MS
 ): Promise<SignedPreviewBinding> {
   assertPort(port);
-  if (!validPreviewSigningKey(signingKey) || !Number.isSafeInteger(now) || ttlMs < 1_000 || ttlMs > 30_000) throw new Error("invalid Preview signing input");
+  if (!validPreviewSigningKey(signingKey) || !Number.isSafeInteger(now) || ttlMs < 1_000 || ttlMs > 30_000)
+    throw new Error("invalid Preview signing input");
   const expiresAt = now + ttlMs;
   const expirySeconds = Math.ceil(expiresAt / 1_000);
   if (expirySeconds > 0xffff_ffff) throw new Error("invalid Preview expiry");
@@ -36,7 +37,13 @@ export async function verifySignedPreviewBinding(
   port: number,
   now = Date.now()
 ): Promise<"expired" | "invalid" | "valid"> {
-  if (!validPreviewSigningKey(signingKey) || !RUNTIME_ID.test(runtimeId) || !validPort(port) || !Number.isSafeInteger(now)) return "invalid";
+  if (
+    !validPreviewSigningKey(signingKey) ||
+    !RUNTIME_ID.test(runtimeId) ||
+    !validPort(port) ||
+    !Number.isSafeInteger(now)
+  )
+    return "invalid";
   const decoded = decodeBase32(runtimeId);
   if (!decoded || decoded.byteLength !== 28) return "invalid";
   const payload = decoded.slice(0, 16);
@@ -55,7 +62,13 @@ function validPort(port: number): boolean {
 }
 
 async function sign(signingKey: string, payload: Uint8Array, port: number): Promise<Uint8Array> {
-  const key = await crypto.subtle.importKey("raw", decodeBase64Url(signingKey), { hash: "SHA-256", name: "HMAC" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey(
+    "raw",
+    decodeBase64Url(signingKey),
+    { hash: "SHA-256", name: "HMAC" },
+    false,
+    ["sign"]
+  );
   const value = new Uint8Array(payload.byteLength + 2);
   value.set(payload);
   new DataView(value.buffer).setUint16(payload.byteLength, port, false);

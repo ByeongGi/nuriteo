@@ -100,33 +100,40 @@ async function adminLifecycleContract(): Promise<void> {
   const mutation = { csrfToken: CSRF };
   await listGitProvidersForAdmin(client);
   await createGitProvider(client, adminInput(), mutation);
-  await updateGitProvider(client, PROVIDER_ID, 1, {
-    displayName: "Updated Git",
-    apiBaseUrl: "https://git.example.test/api/v4",
-    oauthAuthorizationUrl: null,
-    oauthTokenUrl: null,
-    oauthClientId: null,
-    allowsRead: true,
-    allowsWrite: true
-  }, mutation);
+  await updateGitProvider(
+    client,
+    PROVIDER_ID,
+    1,
+    {
+      displayName: "Updated Git",
+      apiBaseUrl: "https://git.example.test/api/v4",
+      oauthAuthorizationUrl: null,
+      oauthTokenUrl: null,
+      oauthClientId: null,
+      allowsRead: true,
+      allowsWrite: true
+    },
+    mutation
+  );
   await activateGitProvider(client, PROVIDER_ID, 2, mutation);
   await disableGitProvider(client, PROVIDER_ID, 3, mutation);
   await deleteGitProvider(client, PROVIDER_ID, 4, mutation);
 
-  assert.deepEqual(calls.map(({ input, init }) => [init?.method, String(input)]), [
-    ["GET", "/api/v1/admin/git-providers"],
-    ["POST", "/api/v1/admin/git-providers"],
-    ["PATCH", `/api/v1/admin/git-providers/${PROVIDER_ID}`],
-    ["POST", `/api/v1/admin/git-providers/${PROVIDER_ID}/activate`],
-    ["POST", `/api/v1/admin/git-providers/${PROVIDER_ID}/disable`],
-    ["DELETE", `/api/v1/admin/git-providers/${PROVIDER_ID}`]
-  ]);
-  assert.deepEqual(calls.slice(2).map(({ init }) => new Headers(init?.headers).get("if-match")), [
-    '"git-provider-v1"',
-    '"git-provider-v2"',
-    '"git-provider-v3"',
-    '"git-provider-v4"'
-  ]);
+  assert.deepEqual(
+    calls.map(({ input, init }) => [init?.method, String(input)]),
+    [
+      ["GET", "/api/v1/admin/git-providers"],
+      ["POST", "/api/v1/admin/git-providers"],
+      ["PATCH", `/api/v1/admin/git-providers/${PROVIDER_ID}`],
+      ["POST", `/api/v1/admin/git-providers/${PROVIDER_ID}/activate`],
+      ["POST", `/api/v1/admin/git-providers/${PROVIDER_ID}/disable`],
+      ["DELETE", `/api/v1/admin/git-providers/${PROVIDER_ID}`]
+    ]
+  );
+  assert.deepEqual(
+    calls.slice(2).map(({ init }) => new Headers(init?.headers).get("if-match")),
+    ['"git-provider-v1"', '"git-provider-v2"', '"git-provider-v3"', '"git-provider-v4"']
+  );
   for (const index of [1, 2, 3, 4, 5]) {
     assert.equal(new Headers(calls[index]?.init?.headers).get("x-csrf-token"), CSRF);
   }
@@ -157,33 +164,46 @@ async function lifecycleContract(): Promise<void> {
   await listGitProviders(client);
   await listGitConnections(client);
   const connected = await connectGitProvider(client, PROVIDER_ID, "pat-secret", { csrfToken: CSRF });
-  const rotated = await rotateGitCredential(client, { id: CONNECTION_ID, etag: connected.etag }, "replacement", { csrfToken: CSRF });
+  const rotated = await rotateGitCredential(client, { id: CONNECTION_ID, etag: connected.etag }, "replacement", {
+    csrfToken: CSRF
+  });
   const current = await getGitRemote(client, PROJECT_ID);
-  const imported = await importGitRepository(client, {
-    projectId: PROJECT_ID,
-    repositoryUrl: "https://git.example.test/team/project.git",
-    branch: "main"
-  }, { csrfToken: CSRF });
+  const imported = await importGitRepository(
+    client,
+    {
+      projectId: PROJECT_ID,
+      repositoryUrl: "https://git.example.test/team/project.git",
+      branch: "main"
+    },
+    { csrfToken: CSRF }
+  );
   const pulled = await pullGitRemote(client, PROJECT_ID, imported.etag, { csrfToken: CSRF });
-  await commitAndPushGitRemote(client, {
-    projectId: PROJECT_ID,
-    etag: pulled.etag,
-    commitMessage: "Update project"
-  }, { csrfToken: CSRF });
+  await commitAndPushGitRemote(
+    client,
+    {
+      projectId: PROJECT_ID,
+      etag: pulled.etag,
+      commitMessage: "Update project"
+    },
+    { csrfToken: CSRF }
+  );
   await disconnectGitProvider(client, { id: CONNECTION_ID, etag: rotated.etag }, { csrfToken: CSRF });
 
   assert.equal(current.etag, `"git-remote-${SHA}"`);
-  assert.deepEqual(calls.map(({ input, init }) => [init?.method, String(input)]), [
-    ["GET", "/api/v1/me/git-providers"],
-    ["GET", "/api/v1/me/git-connections"],
-    ["POST", "/api/v1/me/git-connections"],
-    ["POST", `/api/v1/me/git-connections/${CONNECTION_ID}/rotate`],
-    ["GET", `/api/v1/projects/${PROJECT_ID}/git`],
-    ["POST", `/api/v1/projects/${PROJECT_ID}/git/import`],
-    ["POST", `/api/v1/projects/${PROJECT_ID}/git/pull`],
-    ["POST", `/api/v1/projects/${PROJECT_ID}/git/commit-push`],
-    ["DELETE", `/api/v1/me/git-connections/${CONNECTION_ID}`]
-  ]);
+  assert.deepEqual(
+    calls.map(({ input, init }) => [init?.method, String(input)]),
+    [
+      ["GET", "/api/v1/me/git-providers"],
+      ["GET", "/api/v1/me/git-connections"],
+      ["POST", "/api/v1/me/git-connections"],
+      ["POST", `/api/v1/me/git-connections/${CONNECTION_ID}/rotate`],
+      ["GET", `/api/v1/projects/${PROJECT_ID}/git`],
+      ["POST", `/api/v1/projects/${PROJECT_ID}/git/import`],
+      ["POST", `/api/v1/projects/${PROJECT_ID}/git/pull`],
+      ["POST", `/api/v1/projects/${PROJECT_ID}/git/commit-push`],
+      ["DELETE", `/api/v1/me/git-connections/${CONNECTION_ID}`]
+    ]
+  );
   assert.equal(new Headers(calls[6]?.init?.headers).get("if-match"), `"git-remote-${SHA}"`);
   assert.equal(new Headers(calls[7]?.init?.headers).get("if-match"), `"git-remote-${NEXT_SHA}"`);
   for (const index of [2, 3, 5, 6, 7, 8]) {
@@ -210,13 +230,11 @@ async function secretAndResponseBoundaries(): Promise<void> {
     ApiInvalidResponseError
   );
   await assert.rejects(
-    () => getGitRemote(
-      single(
-        { ...remote(), remoteHeadSha: SHA.toUpperCase() },
-        { etag: `"git-remote-${SHA.toUpperCase()}"` }
+    () =>
+      getGitRemote(
+        single({ ...remote(), remoteHeadSha: SHA.toUpperCase() }, { etag: `"git-remote-${SHA.toUpperCase()}"` }),
+        PROJECT_ID
       ),
-      PROJECT_ID
-    ),
     ApiInvalidResponseError
   );
 }

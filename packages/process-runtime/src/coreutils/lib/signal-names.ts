@@ -6,7 +6,10 @@ const SIGRTMAX = 64;
 /** Linux's names for signals 1..31, without the SIG prefix; 29 is POLL to procps and IO to glibc. */
 const NAMES: ReadonlyMap<number, string> = new Map(
   Object.entries(SYSCALL_FLAGS.signal)
-    .filter(([name, value]) => /^SIG[A-Z0-9]+$/.test(name) && name !== "SIG_BLOCK" && typeof value === "number" && value >= 1 && value <= 31)
+    .filter(
+      ([name, value]) =>
+        /^SIG[A-Z0-9]+$/.test(name) && name !== "SIG_BLOCK" && typeof value === "number" && value >= 1 && value <= 31
+    )
     .map(([name, value]) => [value as number, name === "SIGIO" ? "POLL" : name.slice(3)])
 );
 

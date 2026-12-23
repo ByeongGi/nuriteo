@@ -36,7 +36,11 @@ export function fuzzyMatch(query: string, candidate: string): FuzzyMatch | undef
   if (needle.length === 0) return { positions: [], score: 0 };
   const haystack = candidate.toLowerCase();
   let best: FuzzyMatch | undefined;
-  for (let start = haystack.indexOf(needle[0] ?? ""); start >= 0; start = haystack.indexOf(needle[0] ?? "", start + 1)) {
+  for (
+    let start = haystack.indexOf(needle[0] ?? "");
+    start >= 0;
+    start = haystack.indexOf(needle[0] ?? "", start + 1)
+  ) {
     if (best !== undefined && !isBoundary(candidate, start)) continue;
     const positions = matchFrom(needle, haystack, start);
     if (positions === undefined) break;
@@ -110,5 +114,9 @@ export function rankFuzzy<T>(
     if (result !== undefined) ranked.push({ ...result, item, order });
   }
   if (query.trim().length > 0) ranked.sort((left, right) => right.score - left.score || left.order - right.order);
-  return (limit === undefined ? ranked : ranked.slice(0, limit)).map(({ item, positions, score }) => ({ item, positions, score }));
+  return (limit === undefined ? ranked : ranked.slice(0, limit)).map(({ item, positions, score }) => ({
+    item,
+    positions,
+    score
+  }));
 }

@@ -1,5 +1,9 @@
 import { join } from "../builtins/path.ts";
-import { runInstallTransaction, type InstallTransactionOptions, type InstallTransactionResult } from "./install-transaction.ts";
+import {
+  runInstallTransaction,
+  type InstallTransactionOptions,
+  type InstallTransactionResult
+} from "./install-transaction.ts";
 import type { PnpmWorkspaceWriter } from "./pnpm-store.ts";
 
 export interface NpmWorkspaceReader {
@@ -49,8 +53,9 @@ export function createNpmInstallPlan(options: NpmInstallPlanOptions): NpmInstall
   const rootManifest = readJson<PackageJson>(options.reader, join(cwd, "package.json"));
   const lockfilePath = join(cwd, "package-lock.json");
   const lockfile = readJson<NpmLockfile>(options.reader, lockfilePath);
-  const dependencies = Object.entries(rootManifest.dependencies || {})
-    .filter(([, specifier]) => specifier.startsWith("file:"));
+  const dependencies = Object.entries(rootManifest.dependencies || {}).filter(([, specifier]) =>
+    specifier.startsWith("file:")
+  );
   const links = dependencies.map(([name, specifier]) => {
     const targetRelative = specifier.slice("file:".length);
     const lockEntry = lockfile.packages[`node_modules/${name}`];
@@ -78,9 +83,15 @@ export function createNpmInstallPlan(options: NpmInstallPlanOptions): NpmInstall
   };
 }
 
-export function applyNpmInstallPlan(plan: NpmInstallPlan, writer: PnpmWorkspaceWriter, options: NpmInstallApplyOptions = {}): NpmInstallApplyResult {
+export function applyNpmInstallPlan(
+  plan: NpmInstallPlan,
+  writer: PnpmWorkspaceWriter,
+  options: NpmInstallApplyOptions = {}
+): NpmInstallApplyResult {
   if (!plan.frozenLockfile.valid) {
-    throw new Error(`Cannot apply npm install plan with invalid frozen lockfile: ${plan.frozenLockfile.missingLinks.join(", ")}`);
+    throw new Error(
+      `Cannot apply npm install plan with invalid frozen lockfile: ${plan.frozenLockfile.missingLinks.join(", ")}`
+    );
   }
   const operations: Array<() => void> = [() => writer.mkdir(dirname(plan.links[0]?.linkPath || "/node_modules"))];
   const binLinks: NpmInstallApplyResult["binLinks"] = [];
@@ -99,7 +110,13 @@ export function applyNpmInstallPlan(plan: NpmInstallPlan, writer: PnpmWorkspaceW
   };
 }
 
-function createNpmInstallLink(cwd: string, name: string, targetPath: string, bin: PackageJson["bin"], strategy: NpmInstallLink["strategy"]): NpmInstallLink {
+function createNpmInstallLink(
+  cwd: string,
+  name: string,
+  targetPath: string,
+  bin: PackageJson["bin"],
+  strategy: NpmInstallLink["strategy"]
+): NpmInstallLink {
   return {
     name,
     targetPath,
@@ -113,7 +130,12 @@ function createNpmInstallLink(cwd: string, name: string, targetPath: string, bin
   };
 }
 
-function applyLink(writer: PnpmWorkspaceWriter, targetPath: string, linkPath: string, strategy: NpmInstallLink["strategy"]): void {
+function applyLink(
+  writer: PnpmWorkspaceWriter,
+  targetPath: string,
+  linkPath: string,
+  strategy: NpmInstallLink["strategy"]
+): void {
   writer.mkdir(dirname(linkPath));
   if (strategy === "symlink" && writer.symlink) {
     writer.symlink(targetPath, linkPath);
@@ -157,8 +179,11 @@ interface PackageJson {
 
 interface NpmLockfile {
   lockfileVersion: number;
-  packages: Record<string, {
-    resolved?: string;
-    link?: boolean;
-  }>;
+  packages: Record<
+    string,
+    {
+      resolved?: string;
+      link?: boolean;
+    }
+  >;
 }

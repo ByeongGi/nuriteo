@@ -61,7 +61,13 @@ server.listen(${PORT});
 const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 function nextMessage(socket: EventTarget): Promise<MessageEvent> {
-  return withTimeout(new Promise<MessageEvent>((resolve) => socket.addEventListener("message", (event) => resolve(event as MessageEvent), { once: true })), 10_000, "a message");
+  return withTimeout(
+    new Promise<MessageEvent>((resolve) =>
+      socket.addEventListener("message", (event) => resolve(event as MessageEvent), { once: true })
+    ),
+    10_000,
+    "a message"
+  );
 }
 
 const session = await openSession();
@@ -73,14 +79,18 @@ try {
   const guest = session.run({ argv: ["/workspace/ws-server.js"], timeoutMs: 120_000 });
   await withTimeout(
     (async () => {
-      while (!events.some((event) => event.listening && event.addr.family !== "unix" && event.addr.port === PORT)) await delay(5);
+      while (!events.some((event) => event.listening && event.addr.family !== "unix" && event.addr.port === PORT))
+        await delay(5);
     })(),
     30_000,
     "the guest's port event"
   );
 
   const scope = { WebSocket: globalThis.WebSocket, location: { href: "http://p5173.preview.localhost:9000/app/" } };
-  const shim = installWebSocketShim(scope, { portOf: (url) => (url.hostname === "p5173.preview.localhost" ? PORT : undefined), connect: (port) => net.connect(port) });
+  const shim = installWebSocketShim(scope, {
+    portOf: (url) => (url.hostname === "p5173.preview.localhost" ? PORT : undefined),
+    connect: (port) => net.connect(port)
+  });
   const socket = new scope.WebSocket("/hmr?token=1", "echo");
   assert.ok(socket instanceof GuestWebSocket, "a socket aimed at the preview's host goes to the guest");
   assert.equal(socket.readyState, 0);
@@ -89,8 +99,15 @@ try {
   let opened = 0;
   socket.onopen = () => (opened += 1);
   await withTimeout(new Promise((resolve) => socket.addEventListener("open", resolve, { once: true })), 10_000, "open");
-  assert.deepEqual([socket.readyState, socket.protocol, opened, socket.url], [1, "echo", 1, "ws://p5173.preview.localhost:9000/hmr?token=1"]);
-  assert.equal((await greeting).data, `hello localhost:${PORT} http://localhost:${PORT}`, "the guest sees Host and Origin as localhost:<port>");
+  assert.deepEqual(
+    [socket.readyState, socket.protocol, opened, socket.url],
+    [1, "echo", 1, "ws://p5173.preview.localhost:9000/hmr?token=1"]
+  );
+  assert.equal(
+    (await greeting).data,
+    `hello localhost:${PORT} http://localhost:${PORT}`,
+    "the guest sees Host and Origin as localhost:<port>"
+  );
   assert.equal((await nextMessage(socket)).data, "pong are you there", "a ping is answered with its payload");
 
   const text = nextMessage(socket);
@@ -103,7 +120,12 @@ try {
   socket.send(big);
   assert.ok(socket.bufferedAmount >= big.byteLength, "bufferedAmount counts what is not yet written");
   const echoed = (await binary).data as ArrayBuffer;
-  assert.ok(echoed instanceof ArrayBuffer && echoed.byteLength === big.byteLength && new Uint8Array(echoed).every((byte, index) => byte === index % 253), "binary as ArrayBuffer");
+  assert.ok(
+    echoed instanceof ArrayBuffer &&
+      echoed.byteLength === big.byteLength &&
+      new Uint8Array(echoed).every((byte, index) => byte === index % 253),
+    "binary as ArrayBuffer"
+  );
   assert.equal(socket.bufferedAmount, 0);
 
   socket.binaryType = "blob";
@@ -119,11 +141,21 @@ try {
   native.onerror = () => undefined;
   console.log("  ok other sockets pass through to the real WebSocket");
 
-  const closed = withTimeout(new Promise<CloseEvent>((resolve) => socket.addEventListener("close", (event) => resolve(event as CloseEvent), { once: true })), 10_000, "close");
+  const closed = withTimeout(
+    new Promise<CloseEvent>((resolve) =>
+      socket.addEventListener("close", (event) => resolve(event as CloseEvent), { once: true })
+    ),
+    10_000,
+    "close"
+  );
   socket.close(4000, "done");
   assert.equal(socket.readyState, 2);
   const event = await closed;
-  assert.deepEqual([event.code, event.reason, event.wasClean, socket.readyState], [4000, "done", true, 3], "a clean close echoes the code and reason");
+  assert.deepEqual(
+    [event.code, event.reason, event.wasClean, socket.readyState],
+    [4000, "done", true, 3],
+    "a clean close echoes the code and reason"
+  );
   console.log("  ok a clean close with code and reason");
 
   shim.restore();

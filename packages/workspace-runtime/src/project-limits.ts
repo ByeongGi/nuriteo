@@ -46,20 +46,25 @@ const encoder = new TextEncoder();
  */
 export function isProjectPathWithinLimits(path: string): boolean {
   if (
-    path.length === 0
-    || path !== path.normalize("NFC")
-    || path.startsWith("/")
-    || /^[A-Za-z]:\//u.test(path)
-    || path.includes("\\")
-    || /[\u0000-\u001f\u007f]/u.test(path)
-    || !path.isWellFormed()
-    || encoder.encode(path).byteLength > PROJECT_CONTENT_LIMITS.maxPathBytes
-  ) return false;
+    path.length === 0 ||
+    path !== path.normalize("NFC") ||
+    path.startsWith("/") ||
+    /^[A-Za-z]:\//u.test(path) ||
+    path.includes("\\") ||
+    /[\u0000-\u001f\u007f]/u.test(path) ||
+    !path.isWellFormed() ||
+    encoder.encode(path).byteLength > PROJECT_CONTENT_LIMITS.maxPathBytes
+  )
+    return false;
   const segments = path.split("/");
-  return segments.length <= PROJECT_CONTENT_LIMITS.maxDepth && segments.every((segment) =>
-    segment.length > 0
-    && segment !== "."
-    && segment !== ".."
-    && encoder.encode(segment).byteLength <= PROJECT_CONTENT_LIMITS.maxSegmentBytes
+  return (
+    segments.length <= PROJECT_CONTENT_LIMITS.maxDepth &&
+    segments.every(
+      (segment) =>
+        segment.length > 0 &&
+        segment !== "." &&
+        segment !== ".." &&
+        encoder.encode(segment).byteLength <= PROJECT_CONTENT_LIMITS.maxSegmentBytes
+    )
   );
 }

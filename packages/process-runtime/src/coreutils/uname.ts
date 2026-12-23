@@ -19,7 +19,15 @@ export default utility({
   name: "uname",
   usage: "[OPTION]...",
   summary: "Print certain system information. With no OPTION, same as -s.",
-  options: [{ key: "a", short: "a", long: "all", help: "print all information, in the following order, except omit -p and -i if unknown" }, ...FIELDS.map((field) => ({ ...field, short: field.key }))],
+  options: [
+    {
+      key: "a",
+      short: "a",
+      long: "all",
+      help: "print all information, in the following order, except omit -p and -i if unknown"
+    },
+    ...FIELDS.map((field) => ({ ...field, short: field.key }))
+  ],
   main(run) {
     const [extra] = run.operands;
     if (extra !== undefined) run.usage(`extra operand ${quote(extra)}`);
@@ -35,7 +43,9 @@ export default utility({
       o: "GNU/Linux"
     };
     const all = run.options.has("a");
-    const chosen = FIELDS.filter(({ key }) => run.options.has(key) || (all && !((key === "p" || key === "i") && values[key] === UNKNOWN)));
+    const chosen = FIELDS.filter(
+      ({ key }) => run.options.has(key) || (all && !((key === "p" || key === "i") && values[key] === UNKNOWN))
+    );
     run.out.text(`${(chosen.length === 0 ? [FIELDS[0]] : chosen).map(({ key }) => values[key]).join(" ")}\n`);
     return 0;
   }

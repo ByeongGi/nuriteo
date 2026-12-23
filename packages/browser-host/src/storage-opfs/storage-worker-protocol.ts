@@ -7,10 +7,23 @@ export type OpenCommand = {
   readonly packCap?: number;
 };
 
-export type OpenTimings = { readonly lockMs: number; readonly deviceMs: number; readonly instantiateMs: number; readonly storeOpenMs: number };
+export type OpenTimings = {
+  readonly lockMs: number;
+  readonly deviceMs: number;
+  readonly instantiateMs: number;
+  readonly storeOpenMs: number;
+};
 
 export type OpenResult =
-  | { readonly kind: "opened"; readonly timings: OpenTimings; readonly memoryBeforeOpen: number; readonly memoryAfterOpen: number; readonly heapBeforeOpen: number; readonly heapAfterOpen: number; readonly slots: number }
+  | {
+      readonly kind: "opened";
+      readonly timings: OpenTimings;
+      readonly memoryBeforeOpen: number;
+      readonly memoryAfterOpen: number;
+      readonly heapBeforeOpen: number;
+      readonly heapAfterOpen: number;
+      readonly slots: number;
+    }
   | { readonly kind: "held-elsewhere" }
   | { readonly kind: "failed"; readonly message: string };
 
@@ -52,7 +65,13 @@ export type StorageReplies = {
 export type StorageCall = { readonly id: number; readonly request: StorageRequest };
 
 export type StorageReply =
-  | { readonly kind: "reply"; readonly id: number; readonly ok: true; readonly value: StorageReplies[StorageOp]; readonly ms: number }
+  | {
+      readonly kind: "reply";
+      readonly id: number;
+      readonly ok: true;
+      readonly value: StorageReplies[StorageOp];
+      readonly ms: number;
+    }
   | { readonly kind: "reply"; readonly id: number; readonly ok: false; readonly message: string };
 
 const KINDS: readonly EntryKind[] = ["file", "dir", "symlink"];
@@ -82,7 +101,7 @@ export function* unpackTree(tree: ArrayBuffer): Generator<TreeEntry> {
   const bytes = new Uint8Array(tree);
   const view = new DataView(tree);
   const decoder = new TextDecoder();
-  for (let at = 0; at < bytes.length; ) {
+  for (let at = 0; at < bytes.length;) {
     const kind = KINDS[view.getUint8(at)];
     if (kind === undefined) throw new Error(`packed tree has an unknown entry kind at byte ${at}`);
     const pathLen = view.getUint32(at + 1, true);

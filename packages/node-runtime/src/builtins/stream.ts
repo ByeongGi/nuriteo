@@ -94,8 +94,7 @@ export class Readable extends Stream {
     if (this.listenerCount("data") > 0) {
       this.emit("data", value);
       this.#scheduleRead();
-    }
-    else {
+    } else {
       this.#queue.push(value);
       if (this.listenerCount("readable") > 0) this.#scheduleRead();
     }
@@ -228,13 +227,18 @@ export class Writable extends Stream {
     }
   }
 
-  end(chunkOrCallback?: RuntimeValue | StreamCallback, encodingOrCallback?: string | StreamCallback, callback?: StreamCallback): this {
+  end(
+    chunkOrCallback?: RuntimeValue | StreamCallback,
+    encodingOrCallback?: string | StreamCallback,
+    callback?: StreamCallback
+  ): this {
     const chunk = typeof chunkOrCallback === "function" ? undefined : chunkOrCallback;
-    const done = typeof chunkOrCallback === "function"
-      ? chunkOrCallback
-      : typeof encodingOrCallback === "function"
-        ? encodingOrCallback
-        : callback;
+    const done =
+      typeof chunkOrCallback === "function"
+        ? chunkOrCallback
+        : typeof encodingOrCallback === "function"
+          ? encodingOrCallback
+          : callback;
     if (chunk !== undefined) this.write(chunk);
     this._final((error) => {
       if (error) {
@@ -282,7 +286,11 @@ export class Duplex extends Readable {
     return this.#writable.write(chunk, encodingOrCallback ?? "utf8", callback);
   }
 
-  end(chunkOrCallback?: RuntimeValue | StreamCallback, encodingOrCallback?: string | StreamCallback, callback?: StreamCallback): this {
+  end(
+    chunkOrCallback?: RuntimeValue | StreamCallback,
+    encodingOrCallback?: string | StreamCallback,
+    callback?: StreamCallback
+  ): this {
     if (!this.writable) return this;
     this.#writable.end(chunkOrCallback, encodingOrCallback, callback);
     this.writable = false;
@@ -314,14 +322,19 @@ export class Transform extends Duplex {
     return true;
   }
 
-  end(chunkOrCallback?: RuntimeValue | StreamCallback, encodingOrCallback?: string | StreamCallback, callback?: StreamCallback): this {
+  end(
+    chunkOrCallback?: RuntimeValue | StreamCallback,
+    encodingOrCallback?: string | StreamCallback,
+    callback?: StreamCallback
+  ): this {
     if (!this.writable) return this;
     const chunk = typeof chunkOrCallback === "function" ? undefined : chunkOrCallback;
-    const done = typeof chunkOrCallback === "function"
-      ? chunkOrCallback
-      : typeof encodingOrCallback === "function"
-        ? encodingOrCallback
-        : callback;
+    const done =
+      typeof chunkOrCallback === "function"
+        ? chunkOrCallback
+        : typeof encodingOrCallback === "function"
+          ? encodingOrCallback
+          : callback;
     if (chunk !== undefined) this.write(chunk);
     this._flush((error, data) => {
       if (error) {
@@ -351,8 +364,10 @@ export class Transform extends Duplex {
 
 export class PassThrough extends Transform {}
 
-export function pipeline(...args: Array<Readable | Writable | Transform | Duplex | StreamCallback>): Writable | Transform | Duplex | Promise<void> {
-  const callback = typeof args.at(-1) === "function" ? args.pop() as StreamCallback : undefined;
+export function pipeline(
+  ...args: Array<Readable | Writable | Transform | Duplex | StreamCallback>
+): Writable | Transform | Duplex | Promise<void> {
+  const callback = typeof args.at(-1) === "function" ? (args.pop() as StreamCallback) : undefined;
   const streams = args as Array<Readable | Writable | Transform | Duplex>;
   for (let index = 0; index < streams.length - 1; index += 1) {
     streams[index]?.pipe(streams[index + 1] as Writable);
@@ -394,12 +409,13 @@ export const streamBuiltin = Object.assign(legacyStream, {
   Writable,
   default: legacyStream,
   finished,
-  isDisturbed: (stream: RuntimeValue): boolean => Boolean(
-    stream && typeof stream === "object" && (
-      (stream as { locked?: boolean }).locked === true
-      || (stream as { readableEnded?: boolean }).readableEnded === true
-    )
-  ),
+  isDisturbed: (stream: RuntimeValue): boolean =>
+    Boolean(
+      stream &&
+      typeof stream === "object" &&
+      ((stream as { locked?: boolean }).locked === true ||
+        (stream as { readableEnded?: boolean }).readableEnded === true)
+    ),
   pipeline,
   promises
 });
@@ -410,31 +426,33 @@ export const streamPromisesBuiltin = Object.freeze({
 });
 
 const webStreamsGlobal = globalThis as unknown as Record<string, unknown>;
-export const streamWebBuiltin = Object.freeze(Object.fromEntries([
-  "ByteLengthQueuingStrategy",
-  "CompressionStream",
-  "CountQueuingStrategy",
-  "DecompressionStream",
-  "ReadableByteStreamController",
-  "ReadableStream",
-  "ReadableStreamBYOBReader",
-  "ReadableStreamBYOBRequest",
-  "ReadableStreamDefaultController",
-  "ReadableStreamDefaultReader",
-  "TextDecoderStream",
-  "TextEncoderStream",
-  "TransformStream",
-  "TransformStreamDefaultController",
-  "WritableStream",
-  "WritableStreamDefaultController",
-  "WritableStreamDefaultWriter"
-].map((name) => [name, webStreamsGlobal[name]])));
+export const streamWebBuiltin = Object.freeze(
+  Object.fromEntries(
+    [
+      "ByteLengthQueuingStrategy",
+      "CompressionStream",
+      "CountQueuingStrategy",
+      "DecompressionStream",
+      "ReadableByteStreamController",
+      "ReadableStream",
+      "ReadableStreamBYOBReader",
+      "ReadableStreamBYOBRequest",
+      "ReadableStreamDefaultController",
+      "ReadableStreamDefaultReader",
+      "TextDecoderStream",
+      "TextEncoderStream",
+      "TransformStream",
+      "TransformStreamDefaultController",
+      "WritableStream",
+      "WritableStreamDefaultController",
+      "WritableStreamDefaultWriter"
+    ].map((name) => [name, webStreamsGlobal[name]])
+  )
+);
 
-function waitReadableEvent(stream: Readable): Promise<
-  | { kind: "data"; chunk: RuntimeValue }
-  | { kind: "end" }
-  | { kind: "error"; error: Error }
-> {
+function waitReadableEvent(
+  stream: Readable
+): Promise<{ kind: "data"; chunk: RuntimeValue } | { kind: "end" } | { kind: "error"; error: Error }> {
   return new Promise((resolve) => {
     const cleanup = () => {
       stream.off("data", onData);
@@ -538,7 +556,9 @@ function createLegacyStreamConstructor(): typeof Stream {
     return eventListeners.length > 0;
   };
   LegacyStream.prototype.listeners = function listenersFor(eventName: string | symbol) {
-    return [...getListeners(this, eventName)].map((listener) => (listener as Listener & { listener?: Listener }).listener || listener);
+    return [...getListeners(this, eventName)].map(
+      (listener) => (listener as Listener & { listener?: Listener }).listener || listener
+    );
   };
   LegacyStream.prototype.listenerCount = function listenerCount(eventName: string | symbol) {
     return getListeners(this, eventName).length;
@@ -548,7 +568,9 @@ function createLegacyStreamConstructor(): typeof Stream {
   };
   LegacyStream.prototype.removeListener = function removeListener(eventName: string | symbol, listener: Listener) {
     const eventListeners = getListeners(this, eventName);
-    const next = eventListeners.filter((item) => item !== listener && (item as Listener & { listener?: Listener }).listener !== listener);
+    const next = eventListeners.filter(
+      (item) => item !== listener && (item as Listener & { listener?: Listener }).listener !== listener
+    );
     eventListeners.splice(0, eventListeners.length, ...next);
     return this;
   };
@@ -563,9 +585,12 @@ function createLegacyStreamConstructor(): typeof Stream {
 }
 
 function createLegacyReadableConstructor(): typeof Readable {
-  const LegacyReadable = function ReadableConstructor(this: Readable, options: { highWaterMark?: number; objectMode?: boolean } = {}) {
+  const LegacyReadable = function ReadableConstructor(
+    this: Readable,
+    options: { highWaterMark?: number; objectMode?: boolean } = {}
+  ) {
     const target = this as unknown as Record<string, unknown>;
-    const inheritedRead = typeof target._read === "function" ? target._read as (size?: number) => void : undefined;
+    const inheritedRead = typeof target._read === "function" ? (target._read as (size?: number) => void) : undefined;
     const delegate = new Readable(options);
     if (inheritedRead) {
       (delegate as unknown as Record<string, unknown>)._read = (size?: number) => inheritedRead.call(target, size);
@@ -584,7 +609,9 @@ function bindLegacyReadable(target: Record<string, unknown>, delegate: Readable)
       configurable: true,
       enumerable: true,
       get: () => Reflect.get(delegate, name),
-      set: (value) => { Reflect.set(delegate, name, value); }
+      set: (value) => {
+        Reflect.set(delegate, name, value);
+      }
     });
   }
   let prototype = Readable.prototype as object | null;
@@ -666,11 +693,13 @@ function createLegacyTransformConstructor(LegacyStream: typeof Stream): typeof T
   LegacyTransform.prototype.constructor = LegacyTransform;
   Object.defineProperty(LegacyTransform, Symbol.hasInstance, {
     value(value: unknown) {
-      return value instanceof Transform ||
+      return (
+        value instanceof Transform ||
         (typeof value === "object" &&
           value !== null &&
           typeof (value as { pipe?: unknown }).pipe === "function" &&
-          typeof (value as { write?: unknown }).write === "function");
+          typeof (value as { write?: unknown }).write === "function")
+      );
     }
   });
 
@@ -686,7 +715,11 @@ function createLegacyTransformConstructor(LegacyStream: typeof Stream): typeof T
     else this.__browserReadableQueue.push(value);
     return true;
   };
-  LegacyTransform.prototype.on = function on(this: Transform & LegacyTransformState, eventName: string | symbol, listener: Listener) {
+  LegacyTransform.prototype.on = function on(
+    this: Transform & LegacyTransformState,
+    eventName: string | symbol,
+    listener: Listener
+  ) {
     LegacyStream.prototype.on.call(this, eventName, listener);
     if (eventName === "data" || eventName === "end") scheduleLegacyReadableFlush(this);
     return this;
@@ -736,11 +769,12 @@ function createLegacyTransformConstructor(LegacyStream: typeof Stream): typeof T
     callback?: StreamCallback
   ): Transform {
     const chunk = typeof chunkOrCallback === "function" ? undefined : chunkOrCallback;
-    const done = typeof chunkOrCallback === "function"
-      ? chunkOrCallback
-      : typeof encodingOrCallback === "function"
-        ? encodingOrCallback
-        : callback;
+    const done =
+      typeof chunkOrCallback === "function"
+        ? chunkOrCallback
+        : typeof encodingOrCallback === "function"
+          ? encodingOrCallback
+          : callback;
     if (chunk !== undefined) this.write(chunk);
     const flush = this._flush ?? this.__browserTransformOptions?.flush;
     const finish = (error?: Error | null, data?: RuntimeValue) => {
@@ -759,12 +793,18 @@ function createLegacyTransformConstructor(LegacyStream: typeof Stream): typeof T
     else finish();
     return this;
   };
-  LegacyTransform.prototype.setEncoding = function setEncoding(this: Transform & LegacyTransformState, encoding: BufferEncoding): Transform {
+  LegacyTransform.prototype.setEncoding = function setEncoding(
+    this: Transform & LegacyTransformState,
+    encoding: BufferEncoding
+  ): Transform {
     readableEncoding.set(this, encoding);
     this._readableState.encoding = encoding;
     return this;
   };
-  LegacyTransform.prototype.destroy = function destroy(this: Transform & LegacyTransformState, error?: RuntimeValue): Transform {
+  LegacyTransform.prototype.destroy = function destroy(
+    this: Transform & LegacyTransformState,
+    error?: RuntimeValue
+  ): Transform {
     this.readable = false;
     this.writable = false;
     if (error) this.emit("error", error);

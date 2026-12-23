@@ -25,9 +25,15 @@ export function useTeamDeletion(organizationId: string, team: Team, teamEtag: st
       setError(undefined);
       setIsConfirming(false);
       try {
-        await deleteTeam(createBrowserApiClient(), { organizationId, teamId: team.id, etag: teamEtag }, { csrfToken: readCsrfCredential() });
+        await deleteTeam(
+          createBrowserApiClient(),
+          { organizationId, teamId: team.id, etag: teamEtag },
+          { csrfToken: readCsrfCredential() }
+        );
         router.push(base);
-      } catch (cause) { setError(teamErrorMessage(cause, w)); }
+      } catch (cause) {
+        setError(teamErrorMessage(cause, w));
+      }
     });
   }
 

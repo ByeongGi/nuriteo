@@ -12,27 +12,34 @@ import type { ImageEntry } from "../src/npm-image.ts";
 
 const packageRoot = path.resolve(import.meta.dirname, "..");
 const args = process.argv.slice(2);
-const from = args.includes("--from") ? (args[args.indexOf("--from") + 1] ?? "") : path.resolve(path.dirname(process.execPath), "../lib/node_modules/npm");
+const from = args.includes("--from")
+  ? (args[args.indexOf("--from") + 1] ?? "")
+  : path.resolve(path.dirname(process.execPath), "../lib/node_modules/npm");
 const output = path.join(packageRoot, "dist/npm-image.bin");
 
 type Walked = { readonly relative: string; readonly kind: "dir" | "file"; readonly mode: number };
 
 function walk(relative = ""): Walked[] {
-  return fs
-    .readdirSync(path.join(from, relative), { withFileTypes: true })
-    // Python writes __pycache__ beside node-gyp's gyp sources when it runs them; the distribution has none.
-    .filter((entry) => !(entry.isDirectory() && entry.name === "__pycache__"))
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-    .flatMap((entry): Walked[] => {
-      const child = relative === "" ? entry.name : `${relative}/${entry.name}`;
-      if (entry.isSymbolicLink()) throw new Error(`${child} is a symlink; npm's tree has none`);
-      const mode = fs.statSync(path.join(from, child)).mode & 0o777;
-      return entry.isDirectory() ? [{ relative: child, kind: "dir", mode }, ...walk(child)] : [{ relative: child, kind: "file", mode }];
-    });
+  return (
+    fs
+      .readdirSync(path.join(from, relative), { withFileTypes: true })
+      // Python writes __pycache__ beside node-gyp's gyp sources when it runs them; the distribution has none.
+      .filter((entry) => !(entry.isDirectory() && entry.name === "__pycache__"))
+      .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+      .flatMap((entry): Walked[] => {
+        const child = relative === "" ? entry.name : `${relative}/${entry.name}`;
+        if (entry.isSymbolicLink()) throw new Error(`${child} is a symlink; npm's tree has none`);
+        const mode = fs.statSync(path.join(from, child)).mode & 0o777;
+        return entry.isDirectory()
+          ? [{ relative: child, kind: "dir", mode }, ...walk(child)]
+          : [{ relative: child, kind: "file", mode }];
+      })
+  );
 }
 
 const version: unknown = JSON.parse(fs.readFileSync(path.join(from, "package.json"), "utf8")).version;
-if (version !== NPM_RELEASE.version) throw new Error(`${from} holds npm ${String(version)}, not ${NPM_RELEASE.version}`);
+if (version !== NPM_RELEASE.version)
+  throw new Error(`${from} holds npm ${String(version)}, not ${NPM_RELEASE.version}`);
 
 const tree = walk();
 const digest = crypto.createHash("sha256");
@@ -45,7 +52,8 @@ if (args.includes("--print-digest")) {
   console.log(treeSha256);
   process.exit(0);
 }
-if (treeSha256 !== NPM_RELEASE.treeSha256) throw new Error(`npm tree at ${from} has digest ${treeSha256}, not ${NPM_RELEASE.treeSha256}`);
+if (treeSha256 !== NPM_RELEASE.treeSha256)
+  throw new Error(`npm tree at ${from} has digest ${treeSha256}, not ${NPM_RELEASE.treeSha256}`);
 
 const entries: ImageEntry[] = [];
 const chunks: Buffer[] = [];
@@ -69,4 +77,6 @@ const length = Buffer.alloc(4);
 length.writeUInt32LE(manifest.byteLength);
 fs.mkdirSync(path.dirname(output), { recursive: true });
 fs.writeFileSync(output, Buffer.concat([length, manifest, ...chunks]));
-console.log(`wrote ${path.relative(process.cwd(), output)}: npm ${NPM_RELEASE.version}, ${tree.filter((item) => item.kind === "file").length} files, tree sha256 ${treeSha256}`);
+console.log(
+  `wrote ${path.relative(process.cwd(), output)}: npm ${NPM_RELEASE.version}, ${tree.filter((item) => item.kind === "file").length} files, tree sha256 ${treeSha256}`
+);

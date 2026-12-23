@@ -20,7 +20,15 @@ const EAGAIN = 11;
 const EINVAL = 22;
 const READ_SIZE = 4096;
 /** What uv_fs_event_start asks inotify for. */
-const WATCH_MASK = IN.IN_ATTRIB | IN.IN_CREATE | IN.IN_MODIFY | IN.IN_DELETE | IN.IN_DELETE_SELF | IN.IN_MOVE_SELF | IN.IN_MOVED_FROM | IN.IN_MOVED_TO;
+const WATCH_MASK =
+  IN.IN_ATTRIB |
+  IN.IN_CREATE |
+  IN.IN_MODIFY |
+  IN.IN_DELETE |
+  IN.IN_DELETE_SELF |
+  IN.IN_MOVE_SELF |
+  IN.IN_MOVED_FROM |
+  IN.IN_MOVED_TO;
 const CHANGE_BITS = IN.IN_ATTRIB | IN.IN_MODIFY;
 
 const text = new TextDecoder();
@@ -229,7 +237,14 @@ export function statWatcherClass(rt: Runtime, deps: StatWatcherDeps): new (bigin
 
     start(path: Path, interval: number): number {
       if (this.#poll !== undefined) return 0;
-      const poll: Poll = { path, interval: interval > 0 ? interval : 1, startedAt: loop.now(), last: undefined, status: 0, timer: undefined };
+      const poll: Poll = {
+        path,
+        interval: interval > 0 ? interval : 1,
+        startedAt: loop.now(),
+        last: undefined,
+        status: 0,
+        timer: undefined
+      };
       this.#poll = poll;
       loop.post(() => this.#check(poll));
       this.#updateRef();
@@ -280,7 +295,8 @@ export function statWatcherClass(rt: Runtime, deps: StatWatcherDeps): new (bigin
           this.#report(status, undefined, poll.last);
         }
       } else {
-        if (poll.status < 0 || (poll.last !== undefined && !sameStat(poll.last, current))) this.#report(0, current, poll.last);
+        if (poll.status < 0 || (poll.last !== undefined && !sameStat(poll.last, current)))
+          this.#report(0, current, poll.last);
         poll.last = current;
         poll.status = 1;
       }
@@ -292,7 +308,10 @@ export function statWatcherClass(rt: Runtime, deps: StatWatcherDeps): new (bigin
     #report(status: number, current: Statx | undefined, previous: Statx | undefined): void {
       const values = this.#bigint ? deps.bigintStatValues : deps.statValues;
       const half = values.length / 2;
-      for (const [st, offset] of [[current, 0], [previous, half]] as const) {
+      for (const [st, offset] of [
+        [current, 0],
+        [previous, half]
+      ] as const) {
         if (st === undefined) {
           if (values instanceof BigInt64Array) values.fill(0n, offset, offset + half);
           else values.fill(0, offset, offset + half);

@@ -27,7 +27,10 @@ export class RuntimeWorkerThread {
   }
 }
 
-export function startRuntimeThread(options: RuntimeWorkerThreadOptions = {}): { thread: RuntimeWorkerThread; completion: Promise<unknown> } {
+export function startRuntimeThread(options: RuntimeWorkerThreadOptions = {}): {
+  thread: RuntimeWorkerThread;
+  completion: Promise<unknown>;
+} {
   const thread = new RuntimeWorkerThread(options);
   const completion = thread.start();
   return { thread, completion };

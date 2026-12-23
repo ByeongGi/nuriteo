@@ -1,6 +1,14 @@
 "use client";
 
-import { ConsoleFeedback, Details, Disclosure, Facts, Row, Rows, StatusSummary } from "#src/app/(admin)/admin/operations/_components/console-parts.tsx";
+import {
+  ConsoleFeedback,
+  Details,
+  Disclosure,
+  Facts,
+  Row,
+  Rows,
+  StatusSummary
+} from "#src/app/(admin)/admin/operations/_components/console-parts.tsx";
 import { formatDateTime } from "#src/app/(admin)/admin/operations/_utils/format.ts";
 import { useUpdateReadinessConsole } from "#src/app/(admin)/admin/system/updates/_hooks/use-update-readiness-console.ts";
 import { blockerCopy, updateValueLabel } from "#src/app/(admin)/admin/system/updates/_utils/update-copy.ts";
@@ -16,7 +24,8 @@ const STATE_TONES = { blocked: "warning", current: "success", ready: "accent" } 
 export function UpdateReadinessConsole({ readiness }: { readonly readiness: AdminUpdateReadiness }) {
   const t = useMessages();
   const updateCopy = t.admin.updates;
-  const { approve, closeConfirmation, confirming, error, mutation, notice, openConfirmation } = useUpdateReadinessConsole(readiness);
+  const { approve, closeConfirmation, confirming, error, mutation, notice, openConfirmation } =
+    useUpdateReadinessConsole(readiness);
   const { compatibility, preflight } = readiness;
   const target = updateValueLabel(readiness.targetRelease, t);
 
@@ -25,13 +34,24 @@ export function UpdateReadinessConsole({ readiness }: { readonly readiness: Admi
       <StatusSummary
         {...updateCopy.states[readiness.state]}
         tone={STATE_TONES[readiness.state]}
-        actions={readiness.approvalAllowed ? <Button type="button" variant="primary" disabled={mutation.isPending} onClick={openConfirmation}>{updateCopy.approve}</Button> : undefined}
+        actions={
+          readiness.approvalAllowed ? (
+            <Button type="button" variant="primary" disabled={mutation.isPending} onClick={openConfirmation}>
+              {updateCopy.approve}
+            </Button>
+          ) : undefined
+        }
       >
-        <Facts items={[
-          { label: updateCopy.installed, value: readiness.currentRelease },
-          ...(readiness.state === "current" ? [] : [{ label: updateCopy.target, value: target }]),
-          { label: updateCopy.checkedAt, value: <time dateTime={readiness.generatedAt}>{formatDateTime(readiness.generatedAt, t)}</time> }
-        ]} />
+        <Facts
+          items={[
+            { label: updateCopy.installed, value: readiness.currentRelease },
+            ...(readiness.state === "current" ? [] : [{ label: updateCopy.target, value: target }]),
+            {
+              label: updateCopy.checkedAt,
+              value: <time dateTime={readiness.generatedAt}>{formatDateTime(readiness.generatedAt, t)}</time>
+            }
+          ]}
+        />
         {notice ? <ConsoleFeedback error={false}>{notice}</ConsoleFeedback> : null}
         {error ? <ConsoleFeedback error>{error}</ConsoleFeedback> : null}
       </StatusSummary>
@@ -48,18 +68,35 @@ export function UpdateReadinessConsole({ readiness }: { readonly readiness: Admi
       ) : null}
 
       <Disclosure title={updateCopy.technical}>
-        <Details items={[
-          { label: updateCopy.preflight, value: preflight.state === "passed" ? updateCopy.passed : updateCopy.stopped },
-          ...(preflight.blockerCode === null ? [] : [{ label: updateCopy.blockerCode, mono: true, value: preflight.blockerCode }]),
-          { label: updateCopy.targetRelease, mono: true, value: readiness.targetRelease },
-          { label: updateCopy.schemaState, value: preflight.schemaState === null ? updateCopy.unavailable : updateValueLabel(preflight.schemaState, t) },
-          { label: updateCopy.schemaVersion, value: formatMessage(updateCopy.migrations, { current: preflight.currentMigration ?? updateCopy.unavailable, target: preflight.targetMigration ?? updateCopy.unavailable }) },
-          { label: updateCopy.registryVersion, value: compatibility.configurationRegistryVersion },
-          { label: updateCopy.schemaPolicy, value: updateValueLabel(compatibility.schemaPolicy, t) },
-          { label: updateCopy.objectPolicy, value: updateValueLabel(compatibility.objectPolicy, t) },
-          { label: updateCopy.imagePolicy, value: updateValueLabel(compatibility.imagePolicy, t) },
-          { label: updateCopy.failurePolicy, value: updateValueLabel(compatibility.failurePolicy, t) }
-        ]} />
+        <Details
+          items={[
+            {
+              label: updateCopy.preflight,
+              value: preflight.state === "passed" ? updateCopy.passed : updateCopy.stopped
+            },
+            ...(preflight.blockerCode === null
+              ? []
+              : [{ label: updateCopy.blockerCode, mono: true, value: preflight.blockerCode }]),
+            { label: updateCopy.targetRelease, mono: true, value: readiness.targetRelease },
+            {
+              label: updateCopy.schemaState,
+              value:
+                preflight.schemaState === null ? updateCopy.unavailable : updateValueLabel(preflight.schemaState, t)
+            },
+            {
+              label: updateCopy.schemaVersion,
+              value: formatMessage(updateCopy.migrations, {
+                current: preflight.currentMigration ?? updateCopy.unavailable,
+                target: preflight.targetMigration ?? updateCopy.unavailable
+              })
+            },
+            { label: updateCopy.registryVersion, value: compatibility.configurationRegistryVersion },
+            { label: updateCopy.schemaPolicy, value: updateValueLabel(compatibility.schemaPolicy, t) },
+            { label: updateCopy.objectPolicy, value: updateValueLabel(compatibility.objectPolicy, t) },
+            { label: updateCopy.imagePolicy, value: updateValueLabel(compatibility.imagePolicy, t) },
+            { label: updateCopy.failurePolicy, value: updateValueLabel(compatibility.failurePolicy, t) }
+          ]}
+        />
         <p className="m-0">{updateCopy.deployNote}</p>
       </Disclosure>
 

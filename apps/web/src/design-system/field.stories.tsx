@@ -42,9 +42,29 @@ export const FormComposition: Story = {
           { value: "generic", label: "일반 HTTPS" }
         ]}
       />
-      <NumberField label="보존 기간(일)" description="증감 버튼과 키보드 방향키를 사용할 수 있습니다." name="retentionDays" min={1} max={365} defaultValue={30} />
-      <TextField className="storybook-field-grid__wide" label="API 기본 URL" description="HTTPS 주소를 입력하세요." name="apiBaseUrl" type="url" placeholder="https://git.example.com/api" />
-      <TextareaField className="storybook-field-grid__wide" label="설명" description="긴 입력은 세로 크기를 조절할 수 있습니다." name="description" rows={5} />
+      <NumberField
+        label="보존 기간(일)"
+        description="증감 버튼과 키보드 방향키를 사용할 수 있습니다."
+        name="retentionDays"
+        min={1}
+        max={365}
+        defaultValue={30}
+      />
+      <TextField
+        className="storybook-field-grid__wide"
+        label="API 기본 URL"
+        description="HTTPS 주소를 입력하세요."
+        name="apiBaseUrl"
+        type="url"
+        placeholder="https://git.example.com/api"
+      />
+      <TextareaField
+        className="storybook-field-grid__wide"
+        label="설명"
+        description="긴 입력은 세로 크기를 조절할 수 있습니다."
+        name="description"
+        rows={5}
+      />
     </form>
   )
 };

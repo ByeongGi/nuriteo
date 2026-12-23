@@ -24,7 +24,9 @@ export function parseHelperCommand(value: unknown): HelperCommand | null {
       const endpoint = record(data["endpoint"]);
       const channel = endpoint?.["channel"];
       const doorbell = endpoint?.["doorbell"];
-      return channel instanceof SharedArrayBuffer && doorbell instanceof SharedArrayBuffer ? { kind: "init", endpoint: { channel, doorbell } } : null;
+      return channel instanceof SharedArrayBuffer && doorbell instanceof SharedArrayBuffer
+        ? { kind: "init", endpoint: { channel, doorbell } }
+        : null;
     }
     case "port":
     case "stats":
@@ -33,7 +35,9 @@ export function parseHelperCommand(value: unknown): HelperCommand | null {
       const change = record(data["change"]);
       const kind = change?.["kind"];
       const path = change?.["path"];
-      return (kind === "content" || kind === "entries") && typeof path === "string" ? { kind: "invalidate", change: { kind, path } } : null;
+      return (kind === "content" || kind === "entries") && typeof path === "string"
+        ? { kind: "invalidate", change: { kind, path } }
+        : null;
     }
     default:
       return null;

@@ -9,7 +9,11 @@ import { CliRegistry, createNpmRunner } from "../../../packages/node-runtime/src
 
 const root = new URL("../../..", import.meta.url).pathname;
 const fixture = path.join(root, "tests/fixtures/package-managers/workspaces/npm");
-const installed = ["npm"].map((name) => JSON.parse(fs.readFileSync(path.join(root, `tests/fixtures/package-managers/cli/${name}/10.9.2/installed.json`), "utf8")));
+const installed = ["npm"].map((name) =>
+  JSON.parse(
+    fs.readFileSync(path.join(root, `tests/fixtures/package-managers/cli/${name}/10.9.2/installed.json`), "utf8")
+  )
+);
 const registry = new CliRegistry(installed);
 const npm = createNpmRunner({
   registry,
@@ -50,7 +54,13 @@ try {
   const strictPeer = npm.install(workdir, ["--strict-peer-deps", "--cache", cacheDir]);
   assert.equal(strictPeer.exitCode, 0, strictPeer.stderr);
 
-  const interrupted = runNativeNpm(registry.resolve("npm"), workdir, ["ci"], { NPM_FIXTURE_DELAY_PREINSTALL: "1" }, { timeout: 100 });
+  const interrupted = runNativeNpm(
+    registry.resolve("npm"),
+    workdir,
+    ["ci"],
+    { NPM_FIXTURE_DELAY_PREINSTALL: "1" },
+    { timeout: 100 }
+  );
   assert.equal(interrupted.error?.code, "ETIMEDOUT");
   fs.rmSync(path.join(workdir, "node_modules"), { recursive: true, force: true });
   const recovered = npm.ci(workdir, ["--cache", cacheDir, "--prefer-offline"]);

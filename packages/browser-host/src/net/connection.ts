@@ -9,7 +9,9 @@ export type ConnectionEnd = "closed" | "reset";
 export class ConnectionRefused extends Error {
   readonly errno: number;
   constructor(port: number, errno: number) {
-    super(errno === 111 ? `nothing is listening on port ${port}` : `connecting to port ${port} failed with errno ${errno}`);
+    super(
+      errno === 111 ? `nothing is listening on port ${port}` : `connecting to port ${port} failed with errno ${errno}`
+    );
     this.name = "ConnectionRefused";
     this.errno = errno;
   }
@@ -49,7 +51,8 @@ export type KernelConnection = {
 
 function ownedBuffer(bytes: Uint8Array, transfer: boolean): ArrayBuffer {
   const { buffer } = bytes;
-  if (transfer && buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === buffer.byteLength) return buffer;
+  if (transfer && buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === buffer.byteLength)
+    return buffer;
   return bytes.slice().buffer as ArrayBuffer;
 }
 
@@ -210,7 +213,10 @@ export class KernelNetClient {
    */
   async connect(port: number, host?: string): Promise<KernelConnection> {
     const channel = new MessageChannel();
-    const notice = await this.#request({ kind: "connect", port, conn: channel.port2, ...(host === undefined ? {} : { host }) }, [channel.port2]);
+    const notice = await this.#request(
+      { kind: "connect", port, conn: channel.port2, ...(host === undefined ? {} : { host }) },
+      [channel.port2]
+    );
     if (notice.kind === "refused") {
       channel.port1.close();
       throw new ConnectionRefused(port, notice.errno);

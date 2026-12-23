@@ -43,7 +43,10 @@ export function readProcess(sys: Sys, pid: number): ProcessInfo | undefined {
   try {
     const stat = readText(sys, `/proc/${pid}/stat`);
     const close = stat.lastIndexOf(")");
-    const fields = stat.slice(close + 2).trim().split(" ");
+    const fields = stat
+      .slice(close + 2)
+      .trim()
+      .split(" ");
     const field = (index: number) => Number(fields[index - 3] ?? 0);
     const cmdline = readText(sys, `/proc/${pid}/cmdline`);
     return {

@@ -7,9 +7,23 @@ import { Button } from "#src/components/ui/button.tsx";
 import { Input } from "#src/components/ui/input.tsx";
 import { formatMessage } from "#src/i18n/format.ts";
 import { useMessages } from "#src/i18n/i18n-provider.tsx";
-import { DialogActions, DialogBackdrop, DialogDescription, DialogPopup, DialogPortal, DialogRoot, DialogTitle, DialogViewport } from "#src/components/ui/dialog.tsx";
+import {
+  DialogActions,
+  DialogBackdrop,
+  DialogDescription,
+  DialogPopup,
+  DialogPortal,
+  DialogRoot,
+  DialogTitle,
+  DialogViewport
+} from "#src/components/ui/dialog.tsx";
 import { candidatesFromFiles } from "#src/projects/_utils/dropped-files.ts";
-import { planProjectUpload, ProjectImportError, projectImportErrorMessage, readUploadCandidates } from "#src/projects/_utils/project-file-import.ts";
+import {
+  planProjectUpload,
+  ProjectImportError,
+  projectImportErrorMessage,
+  readUploadCandidates
+} from "#src/projects/_utils/project-file-import.ts";
 import type { ProjectUploadCandidate } from "#src/projects/_utils/project-file-import.ts";
 import { forgetEditorDraft } from "@/projects/studio/_utils/editor-tabs.ts";
 import type { StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
@@ -58,7 +72,10 @@ export function useStudioFileUpload(session: StudioShellSession): UploadControls
   const [isUploading, setIsUploading] = useState(false);
   const uploadingRef = useRef(false);
 
-  async function upload(targetDirectory: string, candidates: Promise<readonly ProjectUploadCandidate[]>): Promise<void> {
+  async function upload(
+    targetDirectory: string,
+    candidates: Promise<readonly ProjectUploadCandidate[]>
+  ): Promise<void> {
     const current = sessionRef.current;
     const adapter = current.adapterRef.current;
     if (!adapter || !current.canWriteLocalDraft || uploadingRef.current) return;
@@ -101,13 +118,17 @@ export function useStudioFileUpload(session: StudioShellSession): UploadControls
     const workspace = adapter.workspace.getState();
     current.setWorkspace(workspace);
     // Uploaded content replaces any unapplied edit to the same file.
-    for (const file of files) current.editorDraftsRef.current = forgetEditorDraft(current.editorDraftsRef.current, file.path);
+    for (const file of files)
+      current.editorDraftsRef.current = forgetEditorDraft(current.editorDraftsRef.current, file.path);
     current.setEditorDrafts(current.editorDraftsRef.current);
-    const isText = (path: string | undefined) => workspace.files.some((file) => file.path === path && file.kind === "text");
+    const isText = (path: string | undefined) =>
+      workspace.files.some((file) => file.path === path && file.kind === "text");
     const written = new Set(files.map((file) => file.path));
     const { selectedPath, splitPath } = current;
-    if (selectedPath !== undefined && written.has(selectedPath) && isText(selectedPath)) current.showEditorText(adapter.workspace.readText(selectedPath));
-    if (splitPath !== undefined && splitPath !== selectedPath && written.has(splitPath) && isText(splitPath)) current.showSplitText(adapter.workspace.readText(splitPath));
+    if (selectedPath !== undefined && written.has(selectedPath) && isText(selectedPath))
+      current.showEditorText(adapter.workspace.readText(selectedPath));
+    if (splitPath !== undefined && splitPath !== selectedPath && written.has(splitPath) && isText(splitPath))
+      current.showSplitText(adapter.workspace.readText(splitPath));
     for (const file of files) current.hotUpdatePreviews(file.path, existing.has(file.path) ? "content" : "create");
     current.setHasUnpublishedChanges(true);
     current.setError(undefined);
@@ -168,7 +189,16 @@ export function StudioFileUploadControls({ controls }: Readonly<{ controls: Uplo
   const newCount = (pending?.files.length ?? 0) - (pending?.conflicts.length ?? 0);
   return (
     <>
-      <Input ref={fileInputRef} className="hidden" type="file" multiple aria-hidden="true" tabIndex={-1} data-testid="studio-upload-files" onChange={(event) => onPicked(event.currentTarget.files)} />
+      <Input
+        ref={fileInputRef}
+        className="hidden"
+        type="file"
+        multiple
+        aria-hidden="true"
+        tabIndex={-1}
+        data-testid="studio-upload-files"
+        onChange={(event) => onPicked(event.currentTarget.files)}
+      />
       <Input
         ref={(node) => {
           folderInputRef.current = node;
@@ -181,7 +211,12 @@ export function StudioFileUploadControls({ controls }: Readonly<{ controls: Uplo
         data-testid="studio-upload-folder"
         onChange={(event) => onPicked(event.currentTarget.files)}
       />
-      <DialogRoot open={pending !== undefined} onOpenChange={(open) => { if (!open) resolveConflict("cancel"); }}>
+      <DialogRoot
+        open={pending !== undefined}
+        onOpenChange={(open) => {
+          if (!open) resolveConflict("cancel");
+        }}
+      >
         <DialogPortal>
           <DialogBackdrop />
           <DialogViewport>
@@ -192,13 +227,23 @@ export function StudioFileUploadControls({ controls }: Readonly<{ controls: Uplo
                 {newCount > 0 ? formatMessage(u.conflictNewFiles, { count: newCount }) : null}
               </DialogDescription>
               <ul className="m-0 mt-3 grid list-none gap-1 p-0 font-mono text-xs text-muted-foreground">
-                {shown.map((path) => <li className="truncate" key={path} title={path}>{path}</li>)}
+                {shown.map((path) => (
+                  <li className="truncate" key={path} title={path}>
+                    {path}
+                  </li>
+                ))}
                 {hidden > 0 ? <li>{formatMessage(u.more, { count: hidden })}</li> : null}
               </ul>
               <DialogActions>
-                <Button type="button" size="sm" onClick={() => resolveConflict("cancel")}>{t.common.cancel}</Button>
-                <Button type="button" size="sm" onClick={() => resolveConflict("skip")}>{u.skip}</Button>
-                <Button type="button" size="sm" variant="primary" onClick={() => resolveConflict("overwrite")}>{u.overwrite}</Button>
+                <Button type="button" size="sm" onClick={() => resolveConflict("cancel")}>
+                  {t.common.cancel}
+                </Button>
+                <Button type="button" size="sm" onClick={() => resolveConflict("skip")}>
+                  {u.skip}
+                </Button>
+                <Button type="button" size="sm" variant="primary" onClick={() => resolveConflict("overwrite")}>
+                  {u.overwrite}
+                </Button>
               </DialogActions>
             </DialogPopup>
           </DialogViewport>

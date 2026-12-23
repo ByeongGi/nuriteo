@@ -7,7 +7,13 @@ type Encoding = (typeof ENCODINGS)[number];
 
 const encodingAt = (value: number): Encoding => ENCODINGS[value] ?? "utf8";
 
-const ALIASES: Readonly<Record<string, Encoding>> = { "utf-8": "utf8", binary: "latin1", ucs2: "utf16le", "ucs-2": "utf16le", "utf-16le": "utf16le" };
+const ALIASES: Readonly<Record<string, Encoding>> = {
+  "utf-8": "utf8",
+  binary: "latin1",
+  ucs2: "utf16le",
+  "ucs-2": "utf16le",
+  "utf-16le": "utf16le"
+};
 
 /** An encoding name as Node's stream code passes it, mapped to the binding's enum. */
 export function encodingNamed(name: string): Encoding {
@@ -69,7 +75,8 @@ function base64(bytes: Uint8Array, url: boolean): string {
   let at = 0;
   for (; at + 2 < bytes.length; at += 3) {
     const n = ((bytes[at] ?? 0) << 16) | ((bytes[at + 1] ?? 0) << 8) | (bytes[at + 2] ?? 0);
-    text += alphabet[n >> 18] + (alphabet[(n >> 12) & 63] ?? "") + (alphabet[(n >> 6) & 63] ?? "") + (alphabet[n & 63] ?? "");
+    text +=
+      alphabet[n >> 18] + (alphabet[(n >> 12) & 63] ?? "") + (alphabet[(n >> 6) & 63] ?? "") + (alphabet[n & 63] ?? "");
   }
   const rest = bytes.length - at;
   if (rest > 0) {
@@ -117,9 +124,10 @@ function hexDecode(text: string): Uint8Array {
 function ucs2Decode(bytes: Uint8Array): string {
   let text = "";
   const units = new Uint16Array(Math.min(8192, bytes.length >> 1));
-  for (let at = 0; at + 1 < bytes.length; ) {
+  for (let at = 0; at + 1 < bytes.length;) {
     let n = 0;
-    for (; n < units.length && at + 1 < bytes.length; n += 1, at += 2) units[n] = (bytes[at] ?? 0) | ((bytes[at + 1] ?? 0) << 8);
+    for (; n < units.length && at + 1 < bytes.length; n += 1, at += 2)
+      units[n] = (bytes[at] ?? 0) | ((bytes[at + 1] ?? 0) << 8);
     text += String.fromCharCode(...units.subarray(0, n));
   }
   return text;
@@ -224,7 +232,13 @@ const asInt64 = (value: number): number => (Number.isFinite(value) ? Math.trunc(
  * nbytes::SearchString: the first match at or after `start` going forward, or the last one at or
  * before `start` going backward; `haystackLength` when there is none.
  */
-function searchUnits(haystack: ArrayLike<number>, haystackLength: number, needle: ArrayLike<number>, start: number, forward: boolean): number {
+function searchUnits(
+  haystack: ArrayLike<number>,
+  haystackLength: number,
+  needle: ArrayLike<number>,
+  start: number,
+  forward: boolean
+): number {
   const needleLength = needle.length;
   if (haystackLength < needleLength) return haystackLength;
   const diff = haystackLength - needleLength;
@@ -281,7 +295,14 @@ function searchRange(
 }
 
 /** IndexOfBuffer: `encoding` UCS2 searches whole code units. */
-function indexOfBuffer(haystack: Uint8Array, needle: Uint8Array, offset: number, encoding: Encoding, forward: boolean, end: number): number {
+function indexOfBuffer(
+  haystack: Uint8Array,
+  needle: Uint8Array,
+  offset: number,
+  encoding: Encoding,
+  forward: boolean,
+  end: number
+): number {
   const ucs2 = encoding === "utf16le";
   const range = searchRange(haystack.length, needle.length, asInt64(offset), asInt64(end), forward, ucs2, false);
   if ("early" in range) return range.early;
@@ -289,7 +310,8 @@ function indexOfBuffer(haystack: Uint8Array, needle: Uint8Array, offset: number,
   if (ucs2) {
     if (range.end < 2 || needle.length < 2) return -1;
     const needleUnits = units16(needle, needle.length - (needle.length % 2));
-    result = 2 * searchUnits(units16(haystack, range.end), range.end / 2, needleUnits, Math.floor(range.offset / 2), forward);
+    result =
+      2 * searchUnits(units16(haystack, range.end), range.end / 2, needleUnits, Math.floor(range.offset / 2), forward);
   } else {
     result = searchUnits(haystack, range.end, needle, range.offset, forward);
   }
@@ -297,7 +319,14 @@ function indexOfBuffer(haystack: Uint8Array, needle: Uint8Array, offset: number,
 }
 
 /** IndexOfString: the needle in the haystack's encoding; UCS-2 haystacks drop an odd last byte. */
-function indexOfString(buffer: Uint8Array, needle: string, offset: number, encoding: Encoding, forward: boolean, end: number): number {
+function indexOfString(
+  buffer: Uint8Array,
+  needle: string,
+  offset: number,
+  encoding: Encoding,
+  forward: boolean,
+  end: number
+): number {
   const ucs2 = encoding === "utf16le";
   const haystackLength = ucs2 ? buffer.length - (buffer.length % 2) : buffer.length;
   const encoded = ucs2 ? undefined : encodeString(needle, encoding);
@@ -308,7 +337,8 @@ function indexOfString(buffer: Uint8Array, needle: string, offset: number, encod
   if (ucs2) {
     if (range.end < 2 || needle.length < 1) return -1;
     const needleUnits = Array.from({ length: needle.length }, (_, i) => needle.charCodeAt(i));
-    result = 2 * searchUnits(units16(buffer, range.end), range.end / 2, needleUnits, Math.floor(range.offset / 2), forward);
+    result =
+      2 * searchUnits(units16(buffer, range.end), range.end / 2, needleUnits, Math.floor(range.offset / 2), forward);
   } else if (encoding === "utf8" || encoding === "ascii" || encoding === "latin1") {
     result = searchUnits(buffer, range.end, encoded ?? new Uint8Array(0), range.offset, forward);
   }
@@ -367,7 +397,13 @@ export function bufferBinding(rt: Runtime): BindingObject {
     byteLengthUtf8: utf8Length,
     // Node's fast path answers -1 when it cannot count without flattening; this one always can.
     byteLengthUtf8Fast: utf8Length,
-    copy(source: ArrayBufferView, target: ArrayBufferView, targetStart: number, sourceStart: number, count: number): number {
+    copy(
+      source: ArrayBufferView,
+      target: ArrayBufferView,
+      targetStart: number,
+      sourceStart: number,
+      count: number
+    ): number {
       bytesOf(target).set(bytesOf(source).subarray(sourceStart, sourceStart + count), targetStart);
       return count;
     },
@@ -375,7 +411,14 @@ export function bufferBinding(rt: Runtime): BindingObject {
       new Uint8Array(dest, destOffset, count).set(new Uint8Array(source, sourceOffset, count));
     },
     compare: (a: ArrayBufferView, b: ArrayBufferView) => compareBytes(bytesOf(a), bytesOf(b)),
-    compareOffset: (source: ArrayBufferView, target: ArrayBufferView, targetStart: number, sourceStart: number, targetEnd: number, sourceEnd: number) =>
+    compareOffset: (
+      source: ArrayBufferView,
+      target: ArrayBufferView,
+      targetStart: number,
+      sourceStart: number,
+      targetEnd: number,
+      sourceEnd: number
+    ) =>
       compareBytes(bytesOf(source).subarray(sourceStart, sourceEnd), bytesOf(target).subarray(targetStart, targetEnd)),
     fill(target: ArrayBufferView, value: unknown, start: number, end: number, encoding?: string): number | undefined {
       const dest = bytesOf(target);
@@ -387,16 +430,29 @@ export function bufferBinding(rt: Runtime): BindingObject {
             ? bytesOf(value)
             : Uint8Array.of(Number(value) & 255);
       if (pattern.length === 0) return -1;
-      for (let at = start; at < end; at += pattern.length) dest.set(pattern.subarray(0, Math.min(pattern.length, end - at)), at);
+      for (let at = start; at < end; at += pattern.length)
+        dest.set(pattern.subarray(0, Math.min(pattern.length, end - at)), at);
       return undefined;
     },
     // Node 26: each takes the search's exclusive end last (buf.indexOf(value, offset, end, encoding)).
-    indexOfBuffer: (haystack: ArrayBufferView, needle: ArrayBufferView, offset: number, encoding: number, forward: boolean, end: number) =>
-      indexOfBuffer(bytesOf(haystack), bytesOf(needle), offset, encodingAt(encoding), forward, end),
+    indexOfBuffer: (
+      haystack: ArrayBufferView,
+      needle: ArrayBufferView,
+      offset: number,
+      encoding: number,
+      forward: boolean,
+      end: number
+    ) => indexOfBuffer(bytesOf(haystack), bytesOf(needle), offset, encodingAt(encoding), forward, end),
     indexOfNumber: (haystack: ArrayBufferView, value: number, offset: number, forward: boolean, end: number) =>
       indexOfNumber(bytesOf(haystack), value, offset, forward, end),
-    indexOfString: (haystack: ArrayBufferView, needle: string, offset: number, encoding: number, forward: boolean, end: number) =>
-      indexOfString(bytesOf(haystack), needle, offset, encodingAt(encoding), forward, end),
+    indexOfString: (
+      haystack: ArrayBufferView,
+      needle: string,
+      offset: number,
+      encoding: number,
+      forward: boolean,
+      end: number
+    ) => indexOfString(bytesOf(haystack), needle, offset, encodingAt(encoding), forward, end),
     swap16: (view: ArrayBufferView) => swap(view, 2),
     swap32: (view: ArrayBufferView) => swap(view, 4),
     swap64: (view: ArrayBufferView) => swap(view, 8),
@@ -412,7 +468,8 @@ export function bufferBinding(rt: Runtime): BindingObject {
     },
     // ValidateAscii over ArrayBufferViewContents: a view, or a whole (Shared)ArrayBuffer; detached is empty.
     isAscii: (input: ArrayBufferView | ArrayBuffer | SharedArrayBuffer) =>
-      isDetached(input) || (ArrayBuffer.isView(input) ? bytesOf(input) : new Uint8Array(input)).every((byte) => byte < 0x80),
+      isDetached(input) ||
+      (ArrayBuffer.isView(input) ? bytesOf(input) : new Uint8Array(input)).every((byte) => byte < 0x80),
     // Every UTF-16 code unit is at most 0xFF (U+0000-U+00FF, not windows-1252).
     isLatin1: (text: string) => !/[^\u0000-\u00ff]/.test(text),
     /** UTF-16 units of the bytes decoded as UTF-8, each invalid sequence one U+FFFD as Node counts it. */
@@ -579,7 +636,10 @@ export function encodingBinding(rt: Runtime): BindingObject {
   const encodeIntoResults = new Uint32Array(2);
   // node_errors.h's THROW_ERR_ENCODING_INVALID_ENCODED_DATA: a plain TypeError with an own `code`.
   // (The JS twin in internal/errors takes `(encoding, ret)` and adds `errno`, which this one has not.)
-  const invalidData = (encoding: string): Error => Object.assign(new TypeError(`The encoded data was not valid for encoding ${encoding}`), { code: "ERR_ENCODING_INVALID_ENCODED_DATA" });
+  const invalidData = (encoding: string): Error =>
+    Object.assign(new TypeError(`The encoded data was not valid for encoding ${encoding}`), {
+      code: "ERR_ENCODING_INVALID_ENCODED_DATA"
+    });
   const decode = (view: ArrayBufferView, ignoreBOM: boolean, fatal: boolean, label: string): string => {
     try {
       return new HostTextDecoder(label, { ignoreBOM, fatal }).decode(unshared(view));

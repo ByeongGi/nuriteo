@@ -31,7 +31,8 @@ function printf(spec: string, conv: string, value: Value): string {
     let digits = Math.abs(Math.trunc(number)).toString(radix);
     if (conv === "X") digits = digits.toUpperCase();
     if (precision !== undefined) digits = digits.padStart(Number(precision), "0");
-    if (flags.includes("#") && number !== 0) digits = (conv === "o" ? "0" : conv === "x" ? "0x" : conv === "X" ? "0X" : "") + digits;
+    if (flags.includes("#") && number !== 0)
+      digits = (conv === "o" ? "0" : conv === "x" ? "0x" : conv === "X" ? "0X" : "") + digits;
     const sign = number < 0 ? "-" : flags.includes("+") ? "+" : flags.includes(" ") ? " " : "";
     body = sign + digits;
   }
@@ -67,7 +68,7 @@ export function tparm(cap: string, args: readonly Value[]): string {
     return cap.length;
   };
   let out = "";
-  for (let at = 0; at < cap.length; ) {
+  for (let at = 0; at < cap.length;) {
     const char = cap[at] as string;
     if (char !== "%") {
       out += char;

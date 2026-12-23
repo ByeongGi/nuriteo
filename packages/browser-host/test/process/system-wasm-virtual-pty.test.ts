@@ -15,7 +15,11 @@ assert.equal(first.write("\x03").interrupt, true);
 first.resize({ cols: 120, rows: 40 });
 first.close(130);
 
-const second = new SystemWasmVirtualPty(client, { canonical: false, echo: false, signals: true }, { cols: 100, rows: 30 });
+const second = new SystemWasmVirtualPty(
+  client,
+  { canonical: false, echo: false, signals: true },
+  { cols: 100, rows: 30 }
+);
 const pressure = "x".repeat(16 * 1024);
 assert.deepEqual(second.write(pressure), { echo: "", eof: false, input: pressure, interrupt: false });
 assert.equal(second.writeOutput(pressure).output, pressure);

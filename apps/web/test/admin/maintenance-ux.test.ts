@@ -12,7 +12,9 @@ const originalUrl = process.env.NURITEO_INTERNAL_API_URL;
 
 try {
   process.env.NURITEO_INTERNAL_API_URL = "http://core.internal:8080";
-  let dispatched: { readonly body?: string; readonly headers: Headers; readonly method?: string; readonly url: string } | undefined;
+  let dispatched:
+    | { readonly body?: string; readonly headers: Headers; readonly method?: string; readonly url: string }
+    | undefined;
   globalThis.fetch = async (input, init) => {
     dispatched = {
       ...(init?.body === undefined ? {} : { body: Buffer.from(init.body as ArrayBuffer).toString("utf8") }),
@@ -34,9 +36,8 @@ try {
   assert.equal(dispatched?.body, JSON.stringify({ enabled: true }));
   assert.equal(dispatched?.headers.get("x-csrf-token"), `nrt_csrf_${"m".repeat(43)}`);
 
-  const missingCsrf = await PUT(new Request(
-    "https://nuriteo.example.test/api/v1/admin/maintenance",
-    {
+  const missingCsrf = await PUT(
+    new Request("https://nuriteo.example.test/api/v1/admin/maintenance", {
       method: "PUT",
       body: JSON.stringify({ enabled: true }),
       headers: {
@@ -45,8 +46,8 @@ try {
         host: "nuriteo.example.test",
         origin: "https://nuriteo.example.test"
       }
-    }
-  ));
+    })
+  );
   assert.equal(missingCsrf.status, 403);
 
   const page = readSource("src/app/(admin)/admin/operations/maintenance/page.tsx");
@@ -80,11 +81,13 @@ function request(method: "GET" | "PUT", body?: unknown): Request {
     headers: {
       cookie: "nuriteo_dev_session=admin",
       host: "nuriteo.example.test",
-      ...(body === undefined ? {} : {
-        "content-type": "application/json",
-        origin: "https://nuriteo.example.test",
-        "x-csrf-token": `nrt_csrf_${"m".repeat(43)}`
-      })
+      ...(body === undefined
+        ? {}
+        : {
+            "content-type": "application/json",
+            origin: "https://nuriteo.example.test",
+            "x-csrf-token": `nrt_csrf_${"m".repeat(43)}`
+          })
     }
   });
 }

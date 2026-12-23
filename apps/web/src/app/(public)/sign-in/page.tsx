@@ -9,10 +9,7 @@ import { SignInForm } from "@/app/(public)/sign-in/_components/sign-in-form.tsx"
 import { safeReturnTo } from "@/app/(public)/sign-in/_utils/return-to.ts";
 import { getMessages } from "#src/i18n/server.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
-import {
-  isExplicitlySignedOut,
-  safeRequestReference
-} from "#src/lib/api/presentation-error.ts";
+import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
 
 export async function generateMetadata(): Promise<Metadata> {
   return { title: (await getMessages()).signIn.metadataTitle };
@@ -38,9 +35,26 @@ export default async function SignInPage({ searchParams }: { readonly searchPara
     if (isExplicitlySignedOut(error)) {
       try {
         const providers = await listOidcLoginProviders(await createServerApiClient());
-        return <SignInForm activated={activated} providers={providers.data} oidcFailed={oidcFailed} reauthentication={reauthentication} returnTo={returnTo} />;
+        return (
+          <SignInForm
+            activated={activated}
+            providers={providers.data}
+            oidcFailed={oidcFailed}
+            reauthentication={reauthentication}
+            returnTo={returnTo}
+          />
+        );
       } catch {
-        return <SignInForm activated={activated} providers={[]} providersLoadFailed oidcFailed={oidcFailed} reauthentication={reauthentication} returnTo={returnTo} />;
+        return (
+          <SignInForm
+            activated={activated}
+            providers={[]}
+            providersLoadFailed
+            oidcFailed={oidcFailed}
+            reauthentication={reauthentication}
+            returnTo={returnTo}
+          />
+        );
       }
     }
 
@@ -60,7 +74,9 @@ export default async function SignInPage({ searchParams }: { readonly searchPara
       const providers = await listOidcLoginProviders(await createServerApiClient());
       return <SignInForm providers={providers.data} oidcFailed={oidcFailed} reauthentication returnTo={returnTo} />;
     } catch {
-      return <SignInForm providers={[]} providersLoadFailed oidcFailed={oidcFailed} reauthentication returnTo={returnTo} />;
+      return (
+        <SignInForm providers={[]} providersLoadFailed oidcFailed={oidcFailed} reauthentication returnTo={returnTo} />
+      );
     }
   }
 

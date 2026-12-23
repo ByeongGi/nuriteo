@@ -23,9 +23,13 @@ const graph = analyzeCliModuleGraph({
   maxModules: 4096,
   reader: {
     exists: fs.existsSync,
-    isFile(file) { return fs.statSync(file).isFile(); },
+    isFile(file) {
+      return fs.statSync(file).isFile();
+    },
     listFiles: fs.readdirSync,
-    readText(file) { return fs.readFileSync(file, "utf8"); }
+    readText(file) {
+      return fs.readFileSync(file, "utf8");
+    }
   }
 });
 assert.equal(graph.supported, true);

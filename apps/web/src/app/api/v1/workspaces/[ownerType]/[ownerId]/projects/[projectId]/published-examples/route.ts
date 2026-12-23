@@ -11,10 +11,7 @@ interface Context {
 
 export async function POST(request: Request, context: Context): Promise<Response> {
   const { ownerId, ownerType, projectId } = await context.params;
-  const path = exactPublishedExamplePath(
-    request,
-    publishedExampleCollectionPath(ownerType, ownerId, projectId)
-  );
+  const path = exactPublishedExamplePath(request, publishedExampleCollectionPath(ownerType, ownerId, projectId));
   return path === undefined
     ? invalidPublishedExampleRoute(request)
     : forwardPublishedExampleRequest(request, {

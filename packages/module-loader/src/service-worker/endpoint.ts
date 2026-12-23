@@ -14,7 +14,9 @@ type WindowClient = { postMessage(message: unknown): void };
 /** The parts of `ServiceWorkerGlobalScope` this module uses. */
 export type ServiceWorkerScope = {
   readonly location: { readonly origin: string };
-  readonly clients: { matchAll(options: { includeUncontrolled: boolean; type: "window" }): Promise<readonly WindowClient[]> };
+  readonly clients: {
+    matchAll(options: { includeUncontrolled: boolean; type: "window" }): Promise<readonly WindowClient[]>;
+  };
   addEventListener(type: "fetch", listener: (event: FetchEventLike) => void): void;
   addEventListener(type: "message", listener: (event: MessageEvent) => void): void;
 };
@@ -131,11 +133,21 @@ export function createModuleEndpoint(scope: ServiceWorkerScope, options: Endpoin
         port = undefined;
         reply = await ask(request);
       }
-      if (reply === "timeout") return new Response("the module helper did not answer", { status: 504, headers: { ...MODULE_HEADERS, "Content-Type": "text/plain; charset=utf-8" } });
-      return new Response(reply.body, { status: reply.status, headers: { ...MODULE_HEADERS, "Content-Type": reply.contentType } });
+      if (reply === "timeout")
+        return new Response("the module helper did not answer", {
+          status: 504,
+          headers: { ...MODULE_HEADERS, "Content-Type": "text/plain; charset=utf-8" }
+        });
+      return new Response(reply.body, {
+        status: reply.status,
+        headers: { ...MODULE_HEADERS, "Content-Type": reply.contentType }
+      });
     } catch (error) {
       if (!(error instanceof NoHelperError)) throw error;
-      return new Response(error.message, { status: 503, headers: { ...MODULE_HEADERS, "Content-Type": "text/plain; charset=utf-8" } });
+      return new Response(error.message, {
+        status: 503,
+        headers: { ...MODULE_HEADERS, "Content-Type": "text/plain; charset=utf-8" }
+      });
     }
   };
 

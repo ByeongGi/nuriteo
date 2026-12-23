@@ -14,7 +14,11 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: (await getMessages()).workspacePages.invite.title };
 }
 
-export default async function InviteWorkspaceMemberPage({ params }: { readonly params: Promise<{ workspaceId: string }> }) {
+export default async function InviteWorkspaceMemberPage({
+  params
+}: {
+  readonly params: Promise<{ workspaceId: string }>;
+}) {
   const { workspaceId } = await params;
   const w = (await getMessages()).workspacePages;
   try {
@@ -27,12 +31,21 @@ export default async function InviteWorkspaceMemberPage({ params }: { readonly p
           description={formatMessage(w.invite.description, { workspace: context.organization.displayName })}
           title={w.invite.title}
         />
-        <PageForm><MemberInviteForm organizationId={context.organization.id} /></PageForm>
+        <PageForm>
+          <MemberInviteForm organizationId={context.organization.id} />
+        </PageForm>
       </Page>
     );
   } catch (error) {
     unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
-    return <EntryUnavailable title={w.invite.loadFailed} description={w.invite.loadFailedDescription} reference={safeRequestReference(error)} retryHref={`/workspaces/${encodeURIComponent(workspaceId)}/members/invite`} />;
+    return (
+      <EntryUnavailable
+        title={w.invite.loadFailed}
+        description={w.invite.loadFailedDescription}
+        reference={safeRequestReference(error)}
+        retryHref={`/workspaces/${encodeURIComponent(workspaceId)}/members/invite`}
+      />
+    );
   }
 }

@@ -44,13 +44,14 @@ export function openEditorFile(
   }
   if (tabs.openPaths.includes(path)) return tabs;
   const preview = tabs.previewPath;
-  const canReplace = preview !== undefined
-    && tabs.openPaths.includes(preview)
-    && !tabs.pinnedPaths.has(preview)
-    && preview !== options?.keepPath;
+  const canReplace =
+    preview !== undefined &&
+    tabs.openPaths.includes(preview) &&
+    !tabs.pinnedPaths.has(preview) &&
+    preview !== options?.keepPath;
   if (canReplace && preview !== undefined) {
     return {
-      openPaths: tabs.openPaths.map((candidate) => candidate === preview ? path : candidate),
+      openPaths: tabs.openPaths.map((candidate) => (candidate === preview ? path : candidate)),
       pinnedPaths: tabs.pinnedPaths,
       previewPath: path
     };
@@ -81,10 +82,11 @@ export function closeSavedEditorTabs(tabs: EditorTabs, dirtyPaths: ReadonlySet<s
 }
 
 export function renameEditorPath(tabs: EditorTabs, from: string, to: string): EditorTabs {
-  if (from === to || (!tabs.openPaths.includes(from) && tabs.previewPath !== from && !tabs.pinnedPaths.has(from))) return tabs;
+  if (from === to || (!tabs.openPaths.includes(from) && tabs.previewPath !== from && !tabs.pinnedPaths.has(from)))
+    return tabs;
   return editorTabs(
-    tabs.openPaths.map((path) => path === from ? to : path),
-    new Set([...tabs.pinnedPaths].map((path) => path === from ? to : path)),
+    tabs.openPaths.map((path) => (path === from ? to : path)),
+    new Set([...tabs.pinnedPaths].map((path) => (path === from ? to : path))),
     tabs.previewPath === from ? to : tabs.previewPath
   );
 }
@@ -122,7 +124,12 @@ export function rewriteProjectPath(path: string, from: string, to: string): stri
 
 export function relocateEditorPath(tabs: EditorTabs, from: string, to: string): EditorTabs {
   const affected = (path: string | undefined) => path === from || (path?.startsWith(`${from}/`) ?? false);
-  if (!tabs.openPaths.some((path) => affected(path)) && !affected(tabs.previewPath) && ![...tabs.pinnedPaths].some((path) => affected(path))) return tabs;
+  if (
+    !tabs.openPaths.some((path) => affected(path)) &&
+    !affected(tabs.previewPath) &&
+    ![...tabs.pinnedPaths].some((path) => affected(path))
+  )
+    return tabs;
   const rewrite = (path: string) => rewriteProjectPath(path, from, to);
   return editorTabs(
     tabs.openPaths.map(rewrite),
@@ -132,7 +139,9 @@ export function relocateEditorPath(tabs: EditorTabs, from: string, to: string): 
 }
 
 export function relocateEditorDraft(state: EditorDraftState, from: string, to: string): EditorDraftState {
-  const affected = [...state.pending.keys(), ...state.dirtyPaths].filter((path) => path === from || path.startsWith(`${from}/`));
+  const affected = [...state.pending.keys(), ...state.dirtyPaths].filter(
+    (path) => path === from || path.startsWith(`${from}/`)
+  );
   if (affected.length === 0) return state;
   let next = state;
   for (const path of affected) next = renameEditorDraft(next, path, rewriteProjectPath(path, from, to));
@@ -140,7 +149,9 @@ export function relocateEditorDraft(state: EditorDraftState, from: string, to: s
 }
 
 export function forgetEditorDraftPrefix(state: EditorDraftState, prefix: string): EditorDraftState {
-  const affected = [...state.pending.keys(), ...state.dirtyPaths].filter((path) => path === prefix || path.startsWith(`${prefix}/`));
+  const affected = [...state.pending.keys(), ...state.dirtyPaths].filter(
+    (path) => path === prefix || path.startsWith(`${prefix}/`)
+  );
   return affected.reduce((current, path) => forgetEditorDraft(current, path), state);
 }
 

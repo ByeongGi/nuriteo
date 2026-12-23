@@ -38,7 +38,21 @@ const LENIENT = {
 } as const;
 
 /** Slots of the u32 table native/http_parser.c fills for each import call; header pairs follow T.PAIRS. */
-const T = { JS_STATUS: 0, COUNT: 1, URL: 2, STATUS: 4, MAJOR: 6, MINOR: 7, METHOD: 8, STATUS_CODE: 9, UPGRADE: 10, KEEP_ALIVE: 11, FLUSHED: 12, NREAD: 13, PAIRS: 14 } as const;
+const T = {
+  JS_STATUS: 0,
+  COUNT: 1,
+  URL: 2,
+  STATUS: 4,
+  MAJOR: 6,
+  MINOR: 7,
+  METHOD: 8,
+  STATUS_CODE: 9,
+  UPGRADE: 10,
+  KEEP_ALIVE: 11,
+  FLUSHED: 12,
+  NREAD: 13,
+  PAIRS: 14
+} as const;
 const TABLE_SLOTS = T.PAIRS + 4 * 32;
 const JS_CALLED = 0;
 const JS_NO_CALLBACK = 1;
@@ -70,14 +84,17 @@ export function httpParserBinding(rt: Runtime, native: Native): BindingObject {
   let defaultMaxHeaderSize: number | undefined;
   return httpParserClasses(native, {
     newBuffer: (length) => {
-      fastBuffer ??= Reflect.get(Object(requireBuiltin(rt, "internal/buffer")), "FastBuffer") as FastBufferClass | undefined;
+      fastBuffer ??= Reflect.get(Object(requireBuiltin(rt, "internal/buffer")), "FastBuffer") as
+        | FastBufferClass
+        | undefined;
       if (fastBuffer === undefined) throw new Error("internal/buffer has no FastBuffer");
       return new fastBuffer(length);
     },
     maxHeaderSize: () => {
       if (defaultMaxHeaderSize === undefined) {
         const getOptionValue: unknown = Reflect.get(Object(requireBuiltin(rt, "internal/options")), "getOptionValue");
-        defaultMaxHeaderSize = typeof getOptionValue === "function" ? Number(getOptionValue("--max-http-header-size")) : 16384;
+        defaultMaxHeaderSize =
+          typeof getOptionValue === "function" ? Number(getOptionValue("--max-http-header-size")) : 16384;
       }
       return defaultMaxHeaderSize;
     },
@@ -90,7 +107,8 @@ export function httpParserClasses(native: Native, environment: ParserEnvironment
   /** The parser whose execute() is on the stack; the imports only run inside one. */
   let running: Parser | undefined;
   const parserFor = (pointer: number): Parser => {
-    if (running === undefined || running.pointer !== pointer) throw new Error("http_parser: a callback arrived outside its parser's execute()");
+    if (running === undefined || running.pointer !== pointer)
+      throw new Error("http_parser: a callback arrived outside its parser's execute()");
     return running;
   };
 
@@ -118,7 +136,8 @@ export function httpParserClasses(native: Native, environment: ParserEnvironment
     if (length === 0) return "";
     const bytes = native.view(pointer, length);
     let text = "";
-    for (let at = 0; at < length; at += 8192) text += String.fromCharCode.apply(null, bytes.subarray(at, Math.min(at + 8192, length)) as unknown as number[]);
+    for (let at = 0; at < length; at += 8192)
+      text += String.fromCharCode.apply(null, bytes.subarray(at, Math.min(at + 8192, length)) as unknown as number[]);
     return text;
   };
   const methodNames = (pointer: number, length: number): string[] => latin1(pointer, length).split("\0").slice(0, -1);
@@ -153,7 +172,8 @@ export function httpParserClasses(native: Native, environment: ParserEnvironment
 
     /** The table over current memory; a grow replaces memory.buffer, so the view follows it. */
     table(): Uint32Array {
-      if (this.#view?.buffer !== wasm.memory.buffer) this.#view = new Uint32Array(wasm.memory.buffer, this.#table, TABLE_SLOTS);
+      if (this.#view?.buffer !== wasm.memory.buffer)
+        this.#view = new Uint32Array(wasm.memory.buffer, this.#table, TABLE_SLOTS);
       return this.#view;
     }
 
@@ -163,11 +183,17 @@ export function httpParserClasses(native: Native, environment: ParserEnvironment
     }
 
     /** Runs a JS callback; a throw is kept for execute() to rethrow, as V8 keeps a pending exception. */
-    #call(callback: Callback, args: readonly unknown[]): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
+    #call(
+      callback: Callback,
+      args: readonly unknown[]
+    ): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
       try {
         // node_http_parser.cc calls back through MakeCallback, in the frame the parser was initialized in.
         const self = this.self as unknown as AsyncWrap;
-        return { ok: true, value: runInFrame(AsyncWrap.frameOf(self), () => callback.apply(this.self, args as unknown[])) };
+        return {
+          ok: true,
+          value: runInFrame(AsyncWrap.frameOf(self), () => callback.apply(this.self, args as unknown[]))
+        };
       } catch (error) {
         this.#thrown ??= { error };
         return { ok: false };
@@ -371,17 +397,23 @@ export function httpParserClasses(native: Native, environment: ParserEnvironment
     }
 
     initialize(type: unknown, resource: unknown, ...rest: unknown[]): void {
-      if (typeof type !== "number" || (type !== REQUEST && type !== RESPONSE)) throw new TypeError("http_parser: initialize() needs REQUEST or RESPONSE");
-      if (typeof resource !== "object" || resource === null) throw new TypeError("http_parser: initialize() needs a resource object");
+      if (typeof type !== "number" || (type !== REQUEST && type !== RESPONSE))
+        throw new TypeError("http_parser: initialize() needs REQUEST or RESPONSE");
+      if (typeof resource !== "object" || resource === null)
+        throw new TypeError("http_parser: initialize() needs a resource object");
       const parser = live(this);
       if (parser === undefined) return;
       // Parsers are pooled; initialize is AsyncWrap::AsyncReset for the connection that takes one.
       this.asyncReset();
       const [maxHeaderSize, lenient, list] = rest;
-      if (rest.length > 0 && typeof maxHeaderSize !== "number") throw new TypeError("http_parser: maxHeaderSize must be a number");
-      if (rest.length > 1 && (typeof lenient !== "number" || !Number.isInteger(lenient))) throw new TypeError("http_parser: lenient flags must be an int32");
-      if (list !== undefined && list !== null && !(list instanceof ConnectionsList)) throw new TypeError("http_parser: the connections list must be a ConnectionsList");
-      const headerLimit = typeof maxHeaderSize === "number" && maxHeaderSize !== 0 ? maxHeaderSize : maxHeaderSizeOption();
+      if (rest.length > 0 && typeof maxHeaderSize !== "number")
+        throw new TypeError("http_parser: maxHeaderSize must be a number");
+      if (rest.length > 1 && (typeof lenient !== "number" || !Number.isInteger(lenient)))
+        throw new TypeError("http_parser: lenient flags must be an int32");
+      if (list !== undefined && list !== null && !(list instanceof ConnectionsList))
+        throw new TypeError("http_parser: the connections list must be a ConnectionsList");
+      const headerLimit =
+        typeof maxHeaderSize === "number" && maxHeaderSize !== 0 ? maxHeaderSize : maxHeaderSizeOption();
       parser.type = type;
       parser.headersCompleted = false;
       wasm.hp_init(parser.pointer, type, headerLimit, typeof lenient === "number" ? lenient >>> 0 : 0);
@@ -414,7 +446,8 @@ export function httpParserClasses(native: Native, environment: ParserEnvironment
     }
 
     consume(handle: unknown): void {
-      if (typeof handle !== "object" || handle === null) throw new TypeError("http_parser: consume() needs a stream handle");
+      if (typeof handle !== "object" || handle === null)
+        throw new TypeError("http_parser: consume() needs a stream handle");
     }
 
     unconsume(): void {}
@@ -481,7 +514,8 @@ export function httpParserClasses(native: Native, environment: ParserEnvironment
     }
 
     expired(headersTimeout: unknown, requestTimeout: unknown): object[] {
-      if (typeof headersTimeout !== "number" || typeof requestTimeout !== "number") throw new TypeError("http_parser: expired() needs two numbers");
+      if (typeof headersTimeout !== "number" || typeof requestTimeout !== "number")
+        throw new TypeError("http_parser: expired() needs two numbers");
       let headersNs = (headersTimeout >>> 0) * 1e6;
       let requestNs = (requestTimeout >>> 0) * 1e6;
       if (headersNs === 0 && requestNs === 0) return [];
@@ -492,7 +526,8 @@ export function httpParserClasses(native: Native, environment: ParserEnvironment
       if (headersDeadline === 0 && requestDeadline === 0) return [];
       const expired: object[] = [];
       for (const parser of ordered(this.#active)) {
-        const headersLate = !parser.headersCompleted && headersDeadline > 0 && parser.lastMessageStart < headersDeadline;
+        const headersLate =
+          !parser.headersCompleted && headersDeadline > 0 && parser.lastMessageStart < headersDeadline;
         const requestLate = requestDeadline > 0 && parser.lastMessageStart < requestDeadline;
         if (headersLate || requestLate) {
           expired.push(selfOf(parser));

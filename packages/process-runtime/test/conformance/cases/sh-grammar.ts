@@ -20,13 +20,16 @@ const table: readonly (readonly [name: string, script: string, stdin?: string])[
   ["pipeline-status-last", "false | true; echo $?; true | false; echo $?"],
   ["pipeline-newline", "echo x |\ncat"],
   ["pipeline-builtin-subshell", "x=1; echo | x=2; echo $x"],
-  ["pipeline-read-last-stage", "echo hello | read v; echo \"[$v]\""],
+  ["pipeline-read-last-stage", 'echo hello | read v; echo "[$v]"'],
   ["pipeline-cd-isolated", "cd /; cd dir | cat; pwd"],
   ["pipeline-exit-stage", "echo x | exit 3; echo $?"],
   ["pipeline-while-read", "printf 'a\\nb\\nc\\n' | while read l; do echo \"<$l>\"; done"],
   ["pipeline-for-into", "for i in 1 2 3; do echo $i; done | cat"],
   ["pipeline-two-loops", "for i in 1 2 3; do echo $i; done | while read x; do echo got $x; done"],
-  ["pipeline-big-loop", "i=0; while [ $i -lt 3000 ]; do echo line $i; i=$((i+1)); done | while read a b; do last=$b; done; echo done"],
+  [
+    "pipeline-big-loop",
+    "i=0; while [ $i -lt 3000 ]; do echo line $i; i=$((i+1)); done | while read a b; do last=$b; done; echo done"
+  ],
   ["pipeline-function", "f() { echo in f; }; f | cat"],
   ["pipeline-group", "{ echo a; echo b; } | cat"],
   ["pipeline-subshell", "(echo a; echo b) | cat"],
@@ -66,7 +69,7 @@ const table: readonly (readonly [name: string, script: string, stdin?: string])[
   ["break-nested", "for a in 1 2; do for b in x y; do echo $a$b; break 2; done; done; echo out"],
   ["continue-nested", "for a in 1 2; do for b in x y; do continue 2; echo no; done; echo no; done; echo out"],
   ["break-too-many", "for a in 1 2; do break 5; done; echo $?"],
-  ["while-read-file", "while read line; do echo \"[$line]\"; done < a.txt"],
+  ["while-read-file", 'while read line; do echo "[$line]"; done < a.txt'],
   ["while-redirect-out", "for i in a b; do echo $i; done > loop.txt; cat loop.txt"],
   ["for-list", "for x in a b c; do echo $x; done"],
   ["for-positional", "set -- p q; for x; do echo $x; done"],
@@ -114,7 +117,7 @@ const table: readonly (readonly [name: string, script: string, stdin?: string])[
   ["background-status", "false & wait $!; echo $?"],
   ["background-bang", "(exit 7) & wait $!; echo $?"],
   ["background-var-isolated", "x=1; x=2 & wait; echo $x"],
-  ["background-pid-set", "true & [ -n \"$!\" ] && echo has-pid; wait"],
+  ["background-pid-set", 'true & [ -n "$!" ] && echo has-pid; wait'],
   ["background-stdin-null", "cat & wait", "should not be read\n"],
   ["background-group", "{ echo a; echo b; } > grp.txt & wait; cat grp.txt"],
   ["background-loop", "for i in 1 2; do echo $i; done > l.txt & wait; cat l.txt"],
@@ -125,7 +128,7 @@ const table: readonly (readonly [name: string, script: string, stdin?: string])[
   ["syntax-done", "echo a; done"],
   ["syntax-unclosed-if", "if true; then echo x"],
   ["syntax-unclosed-quote", "echo 'abc"],
-  ["syntax-unclosed-dquote", "echo \"abc"],
+  ["syntax-unclosed-dquote", 'echo "abc'],
   ["syntax-lone-paren", "echo )"],
   ["syntax-andand-start", "&& echo"],
   ["syntax-pipe-end", "echo |"],
@@ -147,7 +150,11 @@ const table: readonly (readonly [name: string, script: string, stdin?: string])[
   ["exit-not-number", "exit abc; echo after"],
   ["last-status-script", "false"],
   ["dollar-question-after-pipeline", "true | false | true; echo $?"],
-  ["long-script", "a=1\nb=2\nc=$((a+b))\necho $c\nif [ $c = 3 ]; then\n  echo three\nfi"],
+  ["long-script", "a=1\nb=2\nc=$((a+b))\necho $c\nif [ $c = 3 ]; then\n  echo three\nfi"]
 ];
 
-export const CASES: readonly Case[] = table.map(([name, script, stdin]) => ({ name, script, ...(stdin === undefined ? {} : { stdin }) }));
+export const CASES: readonly Case[] = table.map(([name, script, stdin]) => ({
+  name,
+  script,
+  ...(stdin === undefined ? {} : { stdin })
+}));

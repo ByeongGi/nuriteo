@@ -44,7 +44,7 @@ function mkdirp(path: string): void {
 function writeFile(path: string, bytes: Uint8Array, mode: number): void {
   mkdirp(path.slice(0, path.lastIndexOf("/")) || "/");
   const fd = sys.openat(AT.AT_FDCWD, path, O.O_CREAT | O.O_WRONLY | O.O_TRUNC, mode);
-  for (let done = 0; done < bytes.byteLength; ) done += sys.write(fd, bytes.subarray(done));
+  for (let done = 0; done < bytes.byteLength;) done += sys.write(fd, bytes.subarray(done));
   sys.close(fd);
 }
 
@@ -66,7 +66,10 @@ function readFile(path: string): Uint8Array {
   return out;
 }
 
-type Pump = { readonly input?: { readonly fd: number; readonly data: Uint8Array }; readonly outputs: readonly number[] };
+type Pump = {
+  readonly input?: { readonly fd: number; readonly data: Uint8Array };
+  readonly outputs: readonly number[];
+};
 
 /** Feeds `input` and reads every output to EOF, waiting in ppoll on the sync slot. */
 function pump({ input, outputs }: Pump): Record<number, Uint8Array> {
@@ -185,7 +188,10 @@ port.on("message", (value: unknown) => {
                 const inputMessage = message(input);
                 const data = inputMessage["data"];
                 return {
-                  input: { fd: Number(inputMessage["fd"]), data: data instanceof Uint8Array ? data : new Uint8Array(0) },
+                  input: {
+                    fd: Number(inputMessage["fd"]),
+                    data: data instanceof Uint8Array ? data : new Uint8Array(0)
+                  },
                   outputs: Array.isArray(outputs) ? outputs.map(Number) : []
                 };
               })();

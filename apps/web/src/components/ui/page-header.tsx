@@ -27,7 +27,12 @@ function PageHeader({ actions, back, description, title }: PageHeaderProps) {
   const styles = pageHeaderStyles();
   return (
     <header data-slot="page-header" className={styles.root()}>
-      {back === undefined ? null : <Link className={styles.back()} href={back.href}><span aria-hidden="true">←</span>{back.label}</Link>}
+      {back === undefined ? null : (
+        <Link className={styles.back()} href={back.href}>
+          <span aria-hidden="true">←</span>
+          {back.label}
+        </Link>
+      )}
       <div className={styles.row()}>
         <div className={styles.copy()}>
           <h1 className={styles.title()}>{title}</h1>

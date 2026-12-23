@@ -8,13 +8,7 @@ import {
   validatedResult
 } from "../domain.ts";
 import type { ApiClient } from "../types.ts";
-import {
-  readBoolean,
-  readBoundedString,
-  readExactRecord,
-  readUtcTimestamp,
-  readUuidV7
-} from "../validation.ts";
+import { readBoolean, readBoundedString, readExactRecord, readUtcTimestamp, readUuidV7 } from "../validation.ts";
 
 export interface CreateSessionInput {
   readonly email: string;
@@ -59,10 +53,7 @@ export async function deleteSession(
   client: ApiClient,
   { csrfToken, ...options }: DeleteSessionOptions
 ): Promise<ApiEmptyResult> {
-  const response = await client.delete<unknown>(
-    "/auth/session",
-    mutationOptions({ csrfToken, ...options })
-  );
+  const response = await client.delete<unknown>("/auth/session", mutationOptions({ csrfToken, ...options }));
   return requireNoContent(response);
 }
 
@@ -83,12 +74,7 @@ function parseMeView(value: unknown): MeView {
 }
 
 function parseMeUser(value: unknown): MeUser {
-  const user = readExactRecord(value, [
-    "display_name",
-    "email",
-    "id",
-    "is_instance_admin"
-  ]);
+  const user = readExactRecord(value, ["display_name", "email", "id", "is_instance_admin"]);
   return {
     id: readUuidV7(user, "id"),
     email: readBoundedString(user, "email", 320),
@@ -98,12 +84,7 @@ function parseMeUser(value: unknown): MeUser {
 }
 
 function parseMeSession(value: unknown): MeSession {
-  const session = readExactRecord(value, [
-    "absolute_expires_at",
-    "id",
-    "idle_expires_at",
-    "last_seen_at"
-  ]);
+  const session = readExactRecord(value, ["absolute_expires_at", "id", "idle_expires_at", "last_seen_at"]);
   const result = {
     id: readUuidV7(session, "id"),
     last_seen_at: readUtcTimestamp(session, "last_seen_at"),

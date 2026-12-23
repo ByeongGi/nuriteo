@@ -108,11 +108,25 @@ function createFakeRunner(manager, calls) {
     },
     runScript(cwd, script, args = []) {
       calls.push({ manager, method: "runScript", cwd, script, args });
-      return result(manager, cwd, ["run", script, ...args], "run-script", `${manager} run ${script}: ${args.join(" ")}\n`, 0);
+      return result(
+        manager,
+        cwd,
+        ["run", script, ...args],
+        "run-script",
+        `${manager} run ${script}: ${args.join(" ")}\n`,
+        0
+      );
     },
     exec(cwd, command, args = []) {
       calls.push({ manager, method: "exec", cwd, command, args });
-      return result(manager, cwd, ["exec", command, ...args], "exec", `${manager} exec ${command}: ${args.join(" ")}\n`, 0);
+      return result(
+        manager,
+        cwd,
+        ["exec", command, ...args],
+        "exec",
+        `${manager} exec ${command}: ${args.join(" ")}\n`,
+        0
+      );
     },
     ci(cwd, args = []) {
       calls.push({ manager, method: "ci", cwd, args });

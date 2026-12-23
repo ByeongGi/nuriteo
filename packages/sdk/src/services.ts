@@ -54,7 +54,9 @@ export interface NuriteoCommandResult {
 }
 
 export interface NuriteoPackageManagerAdapter {
-  install(options?: NuriteoPackageCommandOptions & { packageManager?: "npm" | "pnpm" | "yarn" }): Promise<NuriteoCommandResult>;
+  install(
+    options?: NuriteoPackageCommandOptions & { packageManager?: "npm" | "pnpm" | "yarn" }
+  ): Promise<NuriteoCommandResult>;
   run(script: string, options?: NuriteoPackageCommandOptions): Promise<NuriteoCommandResult>;
   exec(binary: string, options?: NuriteoPackageCommandOptions): Promise<NuriteoCommandResult>;
 }
@@ -188,11 +190,15 @@ export class NuriteoFileSystemApi {
   }
 
   mkdir(path: string, options: { recursive?: boolean } = {}): Promise<void> {
-    return this.trace("filesystem", "mkdir", () => optional(this.#adapter().mkdir, "filesystem.mkdir")(required(path, "path"), options));
+    return this.trace("filesystem", "mkdir", () =>
+      optional(this.#adapter().mkdir, "filesystem.mkdir")(required(path, "path"), options)
+    );
   }
 
   rm(path: string, options: { force?: boolean; recursive?: boolean } = {}): Promise<void> {
-    return this.trace("filesystem", "rm", () => optional(this.#adapter().rm, "filesystem.rm")(required(path, "path"), options));
+    return this.trace("filesystem", "rm", () =>
+      optional(this.#adapter().rm, "filesystem.rm")(required(path, "path"), options)
+    );
   }
 
   watch(path: string, listener: (event: NuriteoFileWatchEvent) => void): () => void {
@@ -213,16 +219,22 @@ export class NuriteoPackageManagerApi {
     this.trace = trace;
   }
 
-  install(options: NuriteoPackageCommandOptions & { packageManager?: "npm" | "pnpm" | "yarn" } = {}): Promise<NuriteoCommandResult> {
+  install(
+    options: NuriteoPackageCommandOptions & { packageManager?: "npm" | "pnpm" | "yarn" } = {}
+  ): Promise<NuriteoCommandResult> {
     return this.trace("package-manager", "install", () => this.#adapter().install(cloneCommandOptions(options)));
   }
 
   run(script: string, options: NuriteoPackageCommandOptions = {}): Promise<NuriteoCommandResult> {
-    return this.trace("package-manager", "run", () => this.#adapter().run(required(script, "script"), cloneCommandOptions(options)));
+    return this.trace("package-manager", "run", () =>
+      this.#adapter().run(required(script, "script"), cloneCommandOptions(options))
+    );
   }
 
   exec(binary: string, options: NuriteoPackageCommandOptions = {}): Promise<NuriteoCommandResult> {
-    return this.trace("package-manager", "exec", () => this.#adapter().exec(required(binary, "binary"), cloneCommandOptions(options)));
+    return this.trace("package-manager", "exec", () =>
+      this.#adapter().exec(required(binary, "binary"), cloneCommandOptions(options))
+    );
   }
 
   #adapter(): NuriteoPackageManagerAdapter {
@@ -290,10 +302,12 @@ export class NuriteoProcessApi {
   }
 
   spawn(options: NuriteoProcessSpawnOptions): Promise<NuriteoProcessHandle> {
-    return this.trace("process", "spawn", () => this.#adapter().spawn({
-      ...cloneCommandOptions(options),
-      command: required(options.command, "command")
-    }));
+    return this.trace("process", "spawn", () =>
+      this.#adapter().spawn({
+        ...cloneCommandOptions(options),
+        command: required(options.command, "command")
+      })
+    );
   }
 
   #adapter(): NuriteoProcessAdapter {
@@ -326,13 +340,16 @@ export interface RegisterNuriteoPreviewServiceWorkerOptions {
 export async function registerNuriteoPreviewServiceWorker(
   options: RegisterNuriteoPreviewServiceWorkerOptions
 ): Promise<ServiceWorkerRegistration> {
-  const serviceWorker = options.navigator?.serviceWorker
-    || (typeof navigator !== "undefined" ? navigator.serviceWorker : undefined);
+  const serviceWorker =
+    options.navigator?.serviceWorker || (typeof navigator !== "undefined" ? navigator.serviceWorker : undefined);
   if (!serviceWorker) {
     throw new SdkError("ESDK_SERVICE_WORKER_UNAVAILABLE", "Service Worker is unavailable in this environment");
   }
   try {
-    return await serviceWorker.register(String(options.scriptUrl), options.scope ? { scope: options.scope } : undefined);
+    return await serviceWorker.register(
+      String(options.scriptUrl),
+      options.scope ? { scope: options.scope } : undefined
+    );
   } catch (error) {
     throw new SdkError("ESDK_SERVICE_WORKER_REGISTRATION_FAILED", "Preview Service Worker registration failed", error);
   }

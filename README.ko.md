@@ -53,11 +53,15 @@ pnpm dev:stack
 
 ```bash
 pnpm check:workspace
+pnpm lint
+pnpm format:check
 pnpm check:types
 pnpm test:web
 pnpm test:workspace-runtime
 cargo test --workspace
 ```
+
+린트는 oxlint, 포맷은 oxfmt를 쓴다. `pnpm lint:fix`와 `pnpm format`이 고친 내용을 적용하며, 벤더·생성·픽스처 파일은 둘 다 건너뛴다.
 
 런타임과 브라우저 테스트는 npm 패키지(Next.js, Vite 등)를 `tests/fixtures/` 아래 각 픽스처의 `tarballs.json`에 버전과 무결성 해시로 고정한 tarball에서 가져온다. 처음 한 번, 그리고 고정값이 바뀔 때마다 받아서 검증한다:
 

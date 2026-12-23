@@ -20,7 +20,8 @@ const SIG_IGN = 1n;
 
 function initialState(env: Readonly<Record<string, string>>): ShellState {
   const vars = new Map<string, Variable>();
-  for (const [name, value] of Object.entries(env)) if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) vars.set(name, { value, exported: true, readonly: false });
+  for (const [name, value] of Object.entries(env))
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) vars.set(name, { value, exported: true, readonly: false });
   const options = Object.fromEntries(OPTION_NAMES.map((name) => [name, false])) as Record<OptionName, boolean>;
   return { vars, functions: new Map(), aliases: new Map(), positional: [], options, traps: new Map(), locals: [] };
 }
@@ -116,7 +117,8 @@ async function finish(shell: Shell, run: () => Promise<number>): Promise<number>
 
 function readAllFd(context: ProgramContext, fd: number): string {
   const chunks: Uint8Array[] = [];
-  for (let chunk = context.sys.read(fd, 65_536); chunk.byteLength > 0; chunk = context.sys.read(fd, 65_536)) chunks.push(chunk.slice());
+  for (let chunk = context.sys.read(fd, 65_536); chunk.byteLength > 0; chunk = context.sys.read(fd, 65_536))
+    chunks.push(chunk.slice());
   const out = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0));
   let at = 0;
   for (const chunk of chunks) {
@@ -129,7 +131,9 @@ function readAllFd(context: ProgramContext, fd: number): string {
 async function childShell(context: ProgramContext, programs: () => Programs, fd: number): Promise<number> {
   const payload = JSON.parse(readAllFd(context, fd)) as Serialized;
   context.sys.close(fd);
-  const vars = new Map<string, Variable>(payload.vars.map(([name, value, exported, readonly]) => [name, { value: value ?? undefined, exported, readonly }]));
+  const vars = new Map<string, Variable>(
+    payload.vars.map(([name, value, exported, readonly]) => [name, { value: value ?? undefined, exported, readonly }])
+  );
   const state: ShellState = {
     vars,
     functions: new Map(payload.functions),
@@ -139,7 +143,17 @@ async function childShell(context: ProgramContext, programs: () => Programs, fd:
     traps: new Map(payload.ignored.map((name) => [name, ""])),
     locals: []
   };
-  const shell = new Shell({ context, programs, builtins: builtinTable(payload.bash), state, arg0: payload.arg0, scriptName: payload.scriptName, bash: payload.bash, pid: payload.pid, ...(payload.lastBg === undefined ? {} : { lastBg: payload.lastBg }) });
+  const shell = new Shell({
+    context,
+    programs,
+    builtins: builtinTable(payload.bash),
+    state,
+    arg0: payload.arg0,
+    scriptName: payload.scriptName,
+    bash: payload.bash,
+    pid: payload.pid,
+    ...(payload.lastBg === undefined ? {} : { lastBg: payload.lastBg })
+  });
   shell.status = payload.status;
   shell.lineno = payload.lineno;
   if (payload.history !== undefined) {
@@ -164,7 +178,14 @@ async function childShell(context: ProgramContext, programs: () => Programs, fd:
   return finish(shell, () => shell.runList(payload.run));
 }
 
-type Invocation = { readonly kind: "command" | "file" | "stdin"; readonly source?: string; readonly arg0: string; readonly scriptName: string; readonly positional: string[]; readonly interactive: boolean };
+type Invocation = {
+  readonly kind: "command" | "file" | "stdin";
+  readonly source?: string;
+  readonly arg0: string;
+  readonly scriptName: string;
+  readonly positional: string[];
+  readonly interactive: boolean;
+};
 
 export function shProgram(programs: () => Programs, bash: boolean): Program {
   return async (context) => {
@@ -173,7 +194,16 @@ export function shProgram(programs: () => Programs, bash: boolean): Program {
     const self = bash ? "bash" : "sh";
     const name = context.argv[0] ?? self;
     const state = initialState(context.env);
-    const shell = new Shell({ context, programs, builtins: builtinTable(bash), state, arg0: name, scriptName: name, bash, pid: context.sys.getpid() });
+    const shell = new Shell({
+      context,
+      programs,
+      builtins: builtinTable(bash),
+      state,
+      arg0: name,
+      scriptName: name,
+      bash,
+      pid: context.sys.getpid()
+    });
     defaults(shell);
     noteIgnored(shell);
     const args = context.argv.slice(1);
@@ -226,16 +256,26 @@ export function shProgram(programs: () => Programs, bash: boolean): Program {
       const [file = "", ...positional] = rest;
       let source: string;
       try {
-        source = decoder.decode(context.sys.nuriteo_readfile(AT.AT_FDCWD, searchScript(shell, file), 0, 1 << 26).buf.slice());
+        source = decoder.decode(
+          context.sys.nuriteo_readfile(AT.AT_FDCWD, searchScript(shell, file), 0, 1 << 26).buf.slice()
+        );
       } catch (error) {
         if (!(error instanceof SyscallError)) throw error;
-        shell.writeErr(`${self}: 0: cannot open ${file}: ${error.errno === ERRNO.ENOENT ? "No such file" : error.errno === ERRNO.EISDIR ? "Is a directory" : "Permission denied"}\n`);
+        shell.writeErr(
+          `${self}: 0: cannot open ${file}: ${error.errno === ERRNO.ENOENT ? "No such file" : error.errno === ERRNO.EISDIR ? "Is a directory" : "Permission denied"}\n`
+        );
         return bash && error.errno === ERRNO.ENOENT ? 127 : 2;
       }
       invocation = { kind: "file", source, arg0: file, scriptName: file, positional, interactive: forceInteractive };
     } else {
       const tty = isatty(context, 0) && isatty(context, 2);
-      invocation = { kind: "stdin", arg0: name, scriptName: name, positional: rest, interactive: forceInteractive || tty };
+      invocation = {
+        kind: "stdin",
+        arg0: name,
+        scriptName: name,
+        positional: rest,
+        interactive: forceInteractive || tty
+      };
     }
     shell.arg0 = invocation.arg0;
     shell.scriptName = invocation.scriptName;
@@ -274,4 +314,3 @@ function isatty(context: ProgramContext, fd: number): boolean {
     throw error;
   }
 }
-

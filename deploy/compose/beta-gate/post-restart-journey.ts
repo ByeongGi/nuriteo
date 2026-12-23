@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-import { chromium, type BrowserContext, type Page } from "@playwright/test";
+import { chromium, type Page } from "@playwright/test";
 
 type ApiResult = {
   cacheControl: string | null;
@@ -31,7 +31,7 @@ const oidcPort = required("NURITEO_BETA_GATE_OIDC_PORT");
 
 const browser = await chromium.launch({
   headless: true,
-  args: ["--no-proxy-server", `--host-resolver-rules=MAP oidc-provider:8443 127.0.0.1:${oidcPort}`],
+  args: ["--no-proxy-server", `--host-resolver-rules=MAP oidc-provider:8443 127.0.0.1:${oidcPort}`]
 });
 
 try {
@@ -46,39 +46,49 @@ try {
     pathname: string,
     body?: unknown,
     headers: Record<string, string> = {},
-    expected = [200],
+    expected = [200]
   ): Promise<ApiResult> => {
-    const result = await page.evaluate(async ({ method, pathname, body, headers, csrf }) => {
-      const response = await fetch(pathname, {
-        method,
-        credentials: "same-origin",
-        redirect: "manual",
-        headers: {
-          accept: "application/json",
-          ...(body === undefined ? {} : { "content-type": "application/json" }),
-          ...(method === "GET" ? {} : { "x-csrf-token": csrf }),
-          ...headers,
-        },
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      const text = await response.text();
-      let json: unknown;
-      try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
-      return {
-        cacheControl: response.headers.get("cache-control"),
-        etag: response.headers.get("etag"),
-        json,
-        status: response.status,
-      };
-    }, { method, pathname, body, headers, csrf: csrf! }) as ApiResult;
-    assert.ok(expected.includes(result.status), `${method} ${pathname}: expected ${expected}, received ${result.status}`);
+    const result = (await page.evaluate(
+      async ({ method, pathname, body, headers, csrf }) => {
+        const response = await fetch(pathname, {
+          method,
+          credentials: "same-origin",
+          redirect: "manual",
+          headers: {
+            accept: "application/json",
+            ...(body === undefined ? {} : { "content-type": "application/json" }),
+            ...(method === "GET" ? {} : { "x-csrf-token": csrf }),
+            ...headers
+          },
+          body: body === undefined ? undefined : JSON.stringify(body)
+        });
+        const text = await response.text();
+        let json: unknown;
+        try {
+          json = text ? JSON.parse(text) : undefined;
+        } catch {
+          json = undefined;
+        }
+        return {
+          cacheControl: response.headers.get("cache-control"),
+          etag: response.headers.get("etag"),
+          json,
+          status: response.status
+        };
+      },
+      { method, pathname, body, headers, csrf: csrf! }
+    )) as ApiResult;
+    assert.ok(
+      expected.includes(result.status),
+      `${method} ${pathname}: expected ${expected}, received ${result.status}`
+    );
     assert.equal(result.cacheControl, "no-store", `${method} ${pathname} did not retain the BFF no-store boundary`);
     return result;
   };
 
   const revoked = await fetch(
     `${coreOrigin}/api/v1/workspaces/organizations/${context.organizationId}/projects/${context.projectId}`,
-    { headers: { accept: "application/json", authorization: `Bearer ${revokedPat}` }, redirect: "manual" },
+    { headers: { accept: "application/json", authorization: `Bearer ${revokedPat}` }, redirect: "manual" }
   );
   assert.equal(revoked.status, 401);
   assert.equal(revoked.headers.get("cache-control"), "private, no-store");
@@ -86,8 +96,9 @@ try {
 
   const gitProviders = await api("GET", "/api/v1/admin/git-providers");
   assertRedacted(gitProviders.json);
-  const persistedGit = (gitProviders.json as Array<{ id: string; state: string; validatedAt: string | null }>)
-    .find((item) => item.id === gitRegistry.gitProviderId);
+  const persistedGit = (gitProviders.json as Array<{ id: string; state: string; validatedAt: string | null }>).find(
+    (item) => item.id === gitRegistry.gitProviderId
+  );
   assert.ok(persistedGit);
   assert.equal(persistedGit.state, "active");
   assert.ok(persistedGit.validatedAt);
@@ -96,7 +107,7 @@ try {
   const remote = await api("GET", `/api/v1/projects/${context.projectId}/git`);
   assert.match(remote.etag ?? "", /^"git-remote-[0-9a-f]{40,64}"$/u);
   const pulled = await api("POST", `/api/v1/projects/${context.projectId}/git/pull`, undefined, {
-    "if-match": remote.etag!,
+    "if-match": remote.etag!
   });
   assert.match(pulled.etag ?? "", /^"git-remote-[0-9a-f]{40,64}"$/u);
 
@@ -117,14 +128,15 @@ try {
   await activeCa(api, "registry", exact.id);
   await activeCa(api, "registry", fallback.id);
   const reactivated = await api("POST", `/api/v1/admin/registries/${exact.id}/activate`, undefined, {
-    "if-match": `"registry-v${exact.configVersion}"`,
+    "if-match": `"registry-v${exact.configVersion}"`
   });
   assert.equal((reactivated.json as { state: string }).state, "active");
 
   const providers = await api("GET", "/api/v1/admin/oidc/providers");
   assertRedacted(providers.json);
-  const persistedOidc = (providers.json as { items: Array<{ id: string; linkedIdentityCount: number; state: string }> }).items
-    .find((item) => item.id === oidc.id);
+  const persistedOidc = (
+    providers.json as { items: Array<{ id: string; linkedIdentityCount: number; state: string }> }
+  ).items.find((item) => item.id === oidc.id);
   assert.ok(persistedOidc);
   assert.equal(persistedOidc.state, "active");
   assert.ok(persistedOidc.linkedIdentityCount >= 1);
@@ -156,31 +168,67 @@ try {
   const identities = await oidcPage.evaluate(async () => {
     const response = await fetch("/api/v1/me/oidc-identities", {
       credentials: "same-origin",
-      headers: { accept: "application/json" },
+      headers: { accept: "application/json" }
     });
-    return { cacheControl: response.headers.get("cache-control"), json: await response.json(), status: response.status };
+    return {
+      cacheControl: response.headers.get("cache-control"),
+      json: await response.json(),
+      status: response.status
+    };
   });
   assert.equal(identities.status, 200);
   assert.equal(identities.cacheControl, "no-store");
-  assert.ok((identities.json as { items: Array<{ providerId: string }> }).items.some((item) => item.providerId === oidc.id));
+  assert.ok(
+    (identities.json as { items: Array<{ providerId: string }> }).items.some((item) => item.providerId === oidc.id)
+  );
   await oidcLogin.close();
 
-  fs.writeFileSync(required("NURITEO_BETA_GATE_POST_RESTART_OUTPUT"), `${JSON.stringify([
-    { kind: "api", name: "revoked PAT remained rejected after the same-volume restart", status: "PASS" },
-    { kind: "api", name: "Git provider, credential, remote and active CA persisted and completed a post-restart pull", status: "PASS" },
-    { kind: "api", name: "Registry default, exact scope, credentials and active CAs persisted and the exact Registry reactivated", status: "PASS" },
-    { kind: "browser", name: "active OIDC provider and CA persisted and completed a fresh post-restart login", status: "PASS" },
-    { kind: "database", name: "SMTP configuration and terminal sent, retry and dead-letter outcomes persisted", status: "PASS" },
-    { kind: "api", name: "post-restart administrative responses retained no-store caching and credential redaction", status: "PASS" },
-  ])}\n`, { mode: 0o600 });
+  fs.writeFileSync(
+    required("NURITEO_BETA_GATE_POST_RESTART_OUTPUT"),
+    `${JSON.stringify([
+      { kind: "api", name: "revoked PAT remained rejected after the same-volume restart", status: "PASS" },
+      {
+        kind: "api",
+        name: "Git provider, credential, remote and active CA persisted and completed a post-restart pull",
+        status: "PASS"
+      },
+      {
+        kind: "api",
+        name: "Registry default, exact scope, credentials and active CAs persisted and the exact Registry reactivated",
+        status: "PASS"
+      },
+      {
+        kind: "browser",
+        name: "active OIDC provider and CA persisted and completed a fresh post-restart login",
+        status: "PASS"
+      },
+      {
+        kind: "database",
+        name: "SMTP configuration and terminal sent, retry and dead-letter outcomes persisted",
+        status: "PASS"
+      },
+      {
+        kind: "api",
+        name: "post-restart administrative responses retained no-store caching and credential redaction",
+        status: "PASS"
+      }
+    ])}\n`,
+    { mode: 0o600 }
+  );
 } finally {
   await browser.close();
 }
 
 async function activeCa(
-  api: (method: string, pathname: string, body?: unknown, headers?: Record<string, string>, expected?: number[]) => Promise<ApiResult>,
+  api: (
+    method: string,
+    pathname: string,
+    body?: unknown,
+    headers?: Record<string, string>,
+    expected?: number[]
+  ) => Promise<ApiResult>,
   type: "git_provider" | "oidc" | "registry",
-  id: string,
+  id: string
 ): Promise<void> {
   const response = await api("GET", `/api/v1/admin/integrations/${type}/${id}/ca`);
   assert.match(response.etag ?? "", /^"integration-ca-v[1-9]\d*"$/u);
@@ -194,8 +242,12 @@ async function activeCa(
 
 function assertRedacted(value: unknown): void {
   const serialized = JSON.stringify(value);
-  assert.ok(!/BEGIN (?:CERTIFICATE|(?:RSA |EC )?PRIVATE KEY)|"(?:clientSecret|password|plaintext|privateKey|secret|token)"\s*:/iu.test(serialized),
-    `response exposed protected material: ${serialized}`);
+  assert.ok(
+    !/BEGIN (?:CERTIFICATE|(?:RSA |EC )?PRIVATE KEY)|"(?:clientSecret|password|plaintext|privateKey|secret|token)"\s*:/iu.test(
+      serialized
+    ),
+    `response exposed protected material: ${serialized}`
+  );
 }
 
 async function signIn(page: Page, email: string, secret: string): Promise<void> {

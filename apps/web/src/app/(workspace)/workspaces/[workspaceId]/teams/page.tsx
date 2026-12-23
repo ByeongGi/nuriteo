@@ -20,6 +20,13 @@ export default async function TeamsPage({ params }: { readonly params: Promise<{
   } catch (error) {
     unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
-    return <EntryUnavailable title={w.teams.loadFailed} description={w.common.tryAgainLater} reference={safeRequestReference(error)} retryHref={`/workspaces/${encodeURIComponent(workspaceId)}/teams`} />;
+    return (
+      <EntryUnavailable
+        title={w.teams.loadFailed}
+        description={w.common.tryAgainLater}
+        reference={safeRequestReference(error)}
+        retryHref={`/workspaces/${encodeURIComponent(workspaceId)}/teams`}
+      />
+    );
   }
 }

@@ -90,7 +90,8 @@ export interface ProjectUploadCandidate {
  */
 export function sanitizeImportPath(raw: string): string | null {
   const unified = raw.replaceAll("\\", "/");
-  if (unified.startsWith("/") || /^[A-Za-z]:/u.test(unified) || /[\u0000-\u001f\u007f]/u.test(unified)) throw unsafePath(raw);
+  if (unified.startsWith("/") || /^[A-Za-z]:/u.test(unified) || /[\u0000-\u001f\u007f]/u.test(unified))
+    throw unsafePath(raw);
   const segments = unified.normalize("NFC").split("/");
   while (segments[0] === ".") segments.shift();
   if (segments.at(-1) === "") segments.pop();
@@ -101,10 +102,11 @@ export function sanitizeImportPath(raw: string): string | null {
   const path = segments.join("/");
   const encoder = new TextEncoder();
   if (
-    segments.length > PROJECT_IMPORT_LIMITS.maxDepth
-    || encoder.encode(path).byteLength > PROJECT_IMPORT_LIMITS.maxPathBytes
-    || segments.some((segment) => encoder.encode(segment).byteLength > PROJECT_IMPORT_LIMITS.maxSegmentBytes)
-  ) throw new ProjectImportError("UNSAFE_PATH", "pathTooLong", { path: raw });
+    segments.length > PROJECT_IMPORT_LIMITS.maxDepth ||
+    encoder.encode(path).byteLength > PROJECT_IMPORT_LIMITS.maxPathBytes ||
+    segments.some((segment) => encoder.encode(segment).byteLength > PROJECT_IMPORT_LIMITS.maxSegmentBytes)
+  )
+    throw new ProjectImportError("UNSAFE_PATH", "pathTooLong", { path: raw });
   return path;
 }
 
@@ -129,7 +131,9 @@ export function classifyImportedBytes(bytes: Uint8Array): RuntimeBundleFile["kin
 /** Reads a zip into Project files, checking paths and limits before inflating any entry. */
 export async function readProjectZip(archive: Uint8Array): Promise<ProjectImportResult> {
   if (archive.byteLength > PROJECT_IMPORT_LIMITS.maxArchiveBytes) {
-    throw new ProjectImportError("ARCHIVE_TOO_LARGE", "archiveTooLarge", { limit: formatByteLimit(PROJECT_IMPORT_LIMITS.maxArchiveBytes) });
+    throw new ProjectImportError("ARCHIVE_TOO_LARGE", "archiveTooLarge", {
+      limit: formatByteLimit(PROJECT_IMPORT_LIMITS.maxArchiveBytes)
+    });
   }
   try {
     const entries = listZipEntries(archive, { maxEntries: PROJECT_IMPORT_LIMITS.maxArchiveEntries });
@@ -150,7 +154,11 @@ export async function readProjectZip(archive: Uint8Array): Promise<ProjectImport
       ...item,
       path: strippedFolder === undefined ? item.path : item.path.slice(strippedFolder.length + 1)
     }));
-    assertWithinLimits(planned.map((item) => ({ path: item.path, size: item.entry.uncompressedBytes })), 0, 0);
+    assertWithinLimits(
+      planned.map((item) => ({ path: item.path, size: item.entry.uncompressedBytes })),
+      0,
+      0
+    );
     const files: RuntimeBundleFile[] = [];
     for (const item of planned) {
       const bytes = await readZipEntry(archive, item.entry);
@@ -182,7 +190,12 @@ export async function readUploadCandidates(
     }
     planned.push({ path, candidate });
   }
-  assertWithinLimits(planned.map((item) => ({ path: item.path, size: item.candidate.size })), 0, 0, { checkCount: false, checkTotal: false });
+  assertWithinLimits(
+    planned.map((item) => ({ path: item.path, size: item.candidate.size })),
+    0,
+    0,
+    { checkCount: false, checkTotal: false }
+  );
   const files: RuntimeBundleFile[] = [];
   for (const item of planned) {
     const bytes = await item.candidate.read();
@@ -200,7 +213,10 @@ export function inferProjectTemplate(files: readonly RuntimeBundleFile[]): Proje
   const manifest = files.find((file) => file.path === "package.json" && file.kind === "text");
   if (manifest === undefined) return "vite-react";
   try {
-    const parsed = JSON.parse(new TextDecoder().decode(manifest.bytes)) as { dependencies?: unknown; devDependencies?: unknown };
+    const parsed = JSON.parse(new TextDecoder().decode(manifest.bytes)) as {
+      dependencies?: unknown;
+      devDependencies?: unknown;
+    };
     const declares = (field: unknown) => typeof field === "object" && field !== null && Object.hasOwn(field, "next");
     return declares(parsed.dependencies) || declares(parsed.devDependencies) ? "next-app" : "vite-react";
   } catch {
@@ -227,7 +243,9 @@ export function planProjectUpload(
   const additions: string[] = [];
   let replacedBytes = 0;
   for (const file of files) {
-    const clash = existing.find((candidate) => candidate.path.startsWith(`${file.path}/`) || file.path.startsWith(`${candidate.path}/`));
+    const clash = existing.find(
+      (candidate) => candidate.path.startsWith(`${file.path}/`) || file.path.startsWith(`${candidate.path}/`)
+    );
     if (clash !== undefined) throw new ProjectImportError("DUPLICATE_PATH", "pathClash", { path: file.path });
     const size = existingSizes.get(file.path);
     if (size === undefined) additions.push(file.path);
@@ -265,12 +283,17 @@ function assertWithinLimits(
     throw new ProjectImportError("TOO_MANY_FILES", "tooManyFiles", { count, limit: PROJECT_IMPORT_LIMITS.maxFiles });
   }
   if (checks.checkTotal !== false && total > PROJECT_IMPORT_LIMITS.maxTotalBytes) {
-    throw new ProjectImportError("TOTAL_TOO_LARGE", "totalTooLarge", { limit: formatByteLimit(PROJECT_IMPORT_LIMITS.maxTotalBytes) });
+    throw new ProjectImportError("TOTAL_TOO_LARGE", "totalTooLarge", {
+      limit: formatByteLimit(PROJECT_IMPORT_LIMITS.maxTotalBytes)
+    });
   }
 }
 
 function fileTooLarge(path: string): ProjectImportError {
-  return new ProjectImportError("FILE_TOO_LARGE", "fileTooLarge", { limit: formatByteLimit(PROJECT_IMPORT_LIMITS.maxFileBytes), path });
+  return new ProjectImportError("FILE_TOO_LARGE", "fileTooLarge", {
+    limit: formatByteLimit(PROJECT_IMPORT_LIMITS.maxFileBytes),
+    path
+  });
 }
 
 function unsafePath(raw: string): ProjectImportError {
@@ -285,7 +308,9 @@ function translateZipError(error: unknown): unknown {
     case "ZIP_UNSUPPORTED":
       return new ProjectImportError("ARCHIVE_UNSUPPORTED", "archiveUnsupported");
     case "ZIP_TOO_MANY_ENTRIES":
-      return new ProjectImportError("TOO_MANY_FILES", "archiveTooManyEntries", { limit: PROJECT_IMPORT_LIMITS.maxArchiveEntries.toLocaleString("en-US") });
+      return new ProjectImportError("TOO_MANY_FILES", "archiveTooManyEntries", {
+        limit: PROJECT_IMPORT_LIMITS.maxArchiveEntries.toLocaleString("en-US")
+      });
     default:
       return new ProjectImportError("ARCHIVE_INVALID", "archiveInvalid");
   }

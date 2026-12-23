@@ -148,7 +148,9 @@ export class ProcessEnv {
       deleteProperty: (_target, key) => typeof key === "string" && (env.#store.delete(key), true),
       ownKeys: () => env.#store.keys(),
       getOwnPropertyDescriptor: (_target, key) =>
-        typeof key === "string" && env.#store.has(key) ? { value: env.#store.get(key), writable: true, enumerable: true, configurable: true } : undefined,
+        typeof key === "string" && env.#store.has(key)
+          ? { value: env.#store.get(key), writable: true, enumerable: true, configurable: true }
+          : undefined,
       defineProperty(_target, key, descriptor) {
         if (typeof key === "symbol" || !("value" in descriptor)) return false;
         env.#store.set(key, String(descriptor.value));

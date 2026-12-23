@@ -58,12 +58,9 @@ export function useSettingEditor({
     await mutation.run(async () => {
       setFeedback(undefined);
       try {
-        const result = await previewAdminPolicyChange(
-          createBrowserApiClient(),
-          setting.key,
-          value,
-          { csrfToken: readCsrfCredential() }
-        );
+        const result = await previewAdminPolicyChange(createBrowserApiClient(), setting.key, value, {
+          csrfToken: readCsrfCredential()
+        });
         setImpact({ signature: valueSignature(value), value: result.data });
       } catch (error) {
         setImpact(undefined);
@@ -112,7 +109,11 @@ export function useSettingEditor({
         setUnlimited(result.data.value === null);
         setImpact(undefined);
         if (result.data.applyMode === "server_restart") onRestartRequired();
-        setFeedback({ message: `${formatMessage(copy.saved, { label })}${result.data.applyMode === "server_restart" ? copy.restartNote : ""}`, reconcile: false, tone: "success" });
+        setFeedback({
+          message: `${formatMessage(copy.saved, { label })}${result.data.applyMode === "server_restart" ? copy.restartNote : ""}`,
+          reconcile: false,
+          tone: "success"
+        });
       } catch (error) {
         setFeedback(settingFailure(error, t));
       }
@@ -127,7 +128,8 @@ export function useSettingEditor({
   }
 
   const edited = draft !== settingValueToDraft(setting.value) || unlimited !== (setting.value === null);
-  const differsFromDefault = draft !== settingValueToDraft(setting.defaultValue) || unlimited !== (setting.defaultValue === null);
+  const differsFromDefault =
+    draft !== settingValueToDraft(setting.defaultValue) || unlimited !== (setting.defaultValue === null);
 
   return {
     differsFromDefault,
@@ -137,8 +139,16 @@ export function useSettingEditor({
     feedback,
     impact,
     mutation,
-    onDraft: (value: string) => { setDraft(value); setImpact(undefined); setFeedback(undefined); },
-    onUnlimited: (value: boolean) => { setUnlimited(value); setImpact(undefined); setFeedback(undefined); },
+    onDraft: (value: string) => {
+      setDraft(value);
+      setImpact(undefined);
+      setFeedback(undefined);
+    },
+    onUnlimited: (value: boolean) => {
+      setUnlimited(value);
+      setImpact(undefined);
+      setFeedback(undefined);
+    },
     refresh: () => router.refresh(),
     resetDefault,
     review,
@@ -189,9 +199,7 @@ function settingFailure(error: unknown, t: Messages): { message: string; reconci
     }
   }
   return {
-    message: error instanceof TypeError
-      ? error.message
-      : copy.unknown,
+    message: error instanceof TypeError ? error.message : copy.unknown,
     reconcile: false,
     tone: "error"
   };

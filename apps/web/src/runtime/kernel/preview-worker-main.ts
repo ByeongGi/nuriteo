@@ -22,7 +22,8 @@ servePreview(scope, {
   messages: {
     connecting: "미리보기를 프로젝트에 연결하는 중…",
     notListening: (port) => `포트 ${port}에서 실행 중인 서버가 없습니다. 서버가 시작되면 미리보기가 다시 열립니다.`,
-    lost: (port) => `포트 ${port}의 서버와 연결이 끊겼습니다. 잠시 후 다시 시도하고, 서버가 다시 시작되면 바로 불러옵니다.`,
+    lost: (port) =>
+      `포트 ${port}의 서버와 연결이 끊겼습니다. 잠시 후 다시 시도하고, 서버가 다시 시작되면 바로 불러옵니다.`,
     started: (port) => `포트 ${port}에서 서버가 시작되었습니다. 불러오는 중…`
   },
   tlsModule: async () => {

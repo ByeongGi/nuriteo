@@ -44,9 +44,10 @@ export function evaluateCjs(runtime: ModuleRuntime, url: string): RuntimeValue {
 
   const dirname = canonicalUrl.slice(0, canonicalUrl.lastIndexOf("/")) || "/";
   const require = createCjsRequire(runtime, canonicalUrl, dirname);
-  const factory = definition.kind === "cjs"
-    ? definition.factory
-    : compileCjsSource(runtime, definition.source, canonicalUrl, runtime.globals);
+  const factory =
+    definition.kind === "cjs"
+      ? definition.factory
+      : compileCjsSource(runtime, definition.source, canonicalUrl, runtime.globals);
   factory({
     exports: module.exports,
     module,
@@ -118,18 +119,27 @@ function createPendingEsmNamespaceProxy(namespace: RuntimeNamespace, runtime: Mo
           get: () => createBindingBundlerPlaceholder(runtime)
         };
       }
-      return Reflect.getOwnPropertyDescriptor(target, property) || {
-        configurable: true,
-        enumerable: true,
-        get: () => {
-          if (property === "enhancedTransformSync" || property === "transformSync") return browserTransformSyncFallback;
-          return Reflect.get(target, property) ?? (property === "BindingCallableBuiltinPlugin" ? createBindingCallableBuiltinPluginPlaceholder(runtime) : placeholder);
+      return (
+        Reflect.getOwnPropertyDescriptor(target, property) || {
+          configurable: true,
+          enumerable: true,
+          get: () => {
+            if (property === "enhancedTransformSync" || property === "transformSync")
+              return browserTransformSyncFallback;
+            return (
+              Reflect.get(target, property) ??
+              (property === "BindingCallableBuiltinPlugin"
+                ? createBindingCallableBuiltinPluginPlaceholder(runtime)
+                : placeholder)
+            );
+          }
         }
-      };
+      );
     },
     ownKeys(target) {
-      return [...new Set([...Reflect.ownKeys(target), ...knownProperties])]
-        .filter((property): property is string | symbol => typeof property !== "number");
+      return [...new Set([...Reflect.ownKeys(target), ...knownProperties])].filter(
+        (property): property is string | symbol => typeof property !== "number"
+      );
     },
     set(_target, property) {
       knownProperties.add(property);
@@ -143,7 +153,8 @@ function createBindingBundlerPlaceholder(runtime: ModuleRuntime): new () => Runt
     return {
       closed: false,
       close: async () => undefined,
-      generate: async (bundlerOptions: RuntimeNamespace = {}) => createBrowserBuildOutput(runtime, bundlerOptions, false),
+      generate: async (bundlerOptions: RuntimeNamespace = {}) =>
+        createBrowserBuildOutput(runtime, bundlerOptions, false),
       getWatchFiles: () => [],
       scan: async (bundlerOptions: RuntimeNamespace) => {
         debugAsyncEsmBinding("BindingBundler.scan");
@@ -155,17 +166,26 @@ function createBindingBundlerPlaceholder(runtime: ModuleRuntime): new () => Runt
   } as unknown as new () => RuntimeNamespace;
 }
 
-function createBrowserBuildOutput(runtime: ModuleRuntime, bundlerOptions: RuntimeNamespace, writeFiles: boolean): { assets: RuntimeNamespace[]; chunks: RuntimeNamespace[] } {
+function createBrowserBuildOutput(
+  runtime: ModuleRuntime,
+  bundlerOptions: RuntimeNamespace,
+  writeFiles: boolean
+): { assets: RuntimeNamespace[]; chunks: RuntimeNamespace[] } {
   const inputOptions = (bundlerOptions.inputOptions || {}) as RuntimeNamespace;
   const outputOptions = (bundlerOptions.outputOptions || {}) as RuntimeNamespace;
   const cwd = typeof inputOptions.cwd === "string" ? normalizePosixPath(inputOptions.cwd) : "/workspace/project";
-  const outDir = typeof outputOptions.dir === "string" ? resolveBuildPath(cwd, outputOptions.dir) : dirnameOf(resolveBuildPath(cwd, typeof outputOptions.file === "string" ? outputOptions.file : "dist/index.js"));
+  const outDir =
+    typeof outputOptions.dir === "string"
+      ? resolveBuildPath(cwd, outputOptions.dir)
+      : dirnameOf(resolveBuildPath(cwd, typeof outputOptions.file === "string" ? outputOptions.file : "dist/index.js"));
   const entry = firstBuildInput(inputOptions.input, cwd);
-  const fs = runtime.builtins?.("node:fs") as {
-    mkdirSync?: (path: string) => void;
-    readFileSync?: (path: string, encoding: "utf8") => string;
-    writeFileSync?: (path: string, data: string) => void;
-  } | undefined;
+  const fs = runtime.builtins?.("node:fs") as
+    | {
+        mkdirSync?: (path: string) => void;
+        readFileSync?: (path: string, encoding: "utf8") => string;
+        writeFileSync?: (path: string, data: string) => void;
+      }
+    | undefined;
   const sourcePath = resolveHtmlEntryScript(fs, entry, cwd) || entry;
   const source = readOptionalText(fs, sourcePath) || "";
   const code = source ? transformBrowserSupportedSource(sourcePath, source) : "";
@@ -220,12 +240,19 @@ function resolveHtmlEntryScript(
   return resolveBuildPath(dirnameOf(entry), script.startsWith("/") ? `${cwd}${script}` : script);
 }
 
-function createBuildHtml(fs: { readFileSync?: (path: string, encoding: "utf8") => string } | undefined, entry: string, chunkFileName: string): string {
+function createBuildHtml(
+  fs: { readFileSync?: (path: string, encoding: "utf8") => string } | undefined,
+  entry: string,
+  chunkFileName: string
+): string {
   const fallback = `<div id="root"></div><script type="module" src="/${chunkFileName}"></script>\n`;
   if (!entry.endsWith(".html")) return fallback;
   const html = readOptionalText(fs, entry) || fallback;
   if (/<script\b[^>]*\btype=["']module["'][^>]*\bsrc=["'][^"']+["'][^>]*>/i.test(html)) {
-    return html.replace(/<script\b([^>]*\btype=["']module["'][^>]*)\bsrc=["'][^"']+["']([^>]*)>/i, `<script$1src="/${chunkFileName}"$2>`);
+    return html.replace(
+      /<script\b([^>]*\btype=["']module["'][^>]*)\bsrc=["'][^"']+["']([^>]*)>/i,
+      `<script$1src="/${chunkFileName}"$2>`
+    );
   }
   return `${html.trimEnd()}<script type="module" src="/${chunkFileName}"></script>\n`;
 }
@@ -261,7 +288,10 @@ function createBrowserBuildAsset(fileName: string, source: string): RuntimeNames
   };
 }
 
-function readOptionalText(fs: { readFileSync?: (path: string, encoding: "utf8") => string } | undefined, path: string): string | undefined {
+function readOptionalText(
+  fs: { readFileSync?: (path: string, encoding: "utf8") => string } | undefined,
+  path: string
+): string | undefined {
   try {
     return fs?.readFileSync?.(path, "utf8");
   } catch {
@@ -276,7 +306,7 @@ function resolveBuildPath(base: string, path: string): string {
 
 async function runBrowserBindingScan(runtime: ModuleRuntime, bundlerOptions: RuntimeNamespace): Promise<void> {
   const fs = runtime.builtins?.("node:fs") as { readFileSync?: (path: string, encoding: "utf8") => string } | undefined;
-  const plugins = Array.isArray(bundlerOptions.plugins) ? bundlerOptions.plugins as RuntimeNamespace[] : [];
+  const plugins = Array.isArray(bundlerOptions.plugins) ? (bundlerOptions.plugins as RuntimeNamespace[]) : [];
   const visited = new Set<string>();
   for (const entry of normalizeScanInputs(bundlerOptions.input)) {
     await scanModule(entry, undefined);
@@ -311,7 +341,10 @@ async function runBrowserBindingScan(runtime: ModuleRuntime, bundlerOptions: Run
     }
   }
 
-  async function resolveScanId(id: string, importer: string | undefined): Promise<{ id: string; external?: boolean } | undefined> {
+  async function resolveScanId(
+    id: string,
+    importer: string | undefined
+  ): Promise<{ id: string; external?: boolean } | undefined> {
     for (const plugin of plugins) {
       const resolved = await callPluginHook(plugin.resolveId, id, importer);
       if (!resolved) continue;
@@ -328,7 +361,9 @@ function normalizeScanInputs(input: RuntimeValue): string[] {
   if (typeof input === "string") return [input];
   if (Array.isArray(input)) return input.filter((value): value is string => typeof value === "string");
   if (input && typeof input === "object") {
-    return Object.values(input as Record<string, RuntimeValue>).filter((value): value is string => typeof value === "string");
+    return Object.values(input as Record<string, RuntimeValue>).filter(
+      (value): value is string => typeof value === "string"
+    );
   }
   return [];
 }
@@ -387,7 +422,9 @@ function transformBrowserSupportedSource(filename: string, sourceText: string): 
   return sourceText;
 }
 
-function createBindingCallableBuiltinPluginPlaceholder(runtime: ModuleRuntime): new (bindingPlugin?: { __name?: string; options?: RuntimeNamespace }) => RuntimeNamespace {
+function createBindingCallableBuiltinPluginPlaceholder(
+  runtime: ModuleRuntime
+): new (bindingPlugin?: { __name?: string; options?: RuntimeNamespace }) => RuntimeNamespace {
   return function BindingCallableBuiltinPlugin(bindingPlugin?: { __name?: string; options?: RuntimeNamespace }) {
     debugAsyncEsmBinding(`BindingCallableBuiltinPlugin:${bindingPlugin?.__name || "<unknown>"}`);
     if (bindingPlugin?.__name === "builtin:vite-resolve") {
@@ -429,10 +466,12 @@ function createViteResolveBuiltinPlugin(runtime: ModuleRuntime, options: Runtime
   const root = normalizePosixPath(resolveOptions?.root || "/workspace/project");
   const plugin: RuntimeNamespace = {
     async resolveId(id: string, importer?: string) {
-      if (id.startsWith("\0") || id.startsWith("virtual:") || id.startsWith("/virtual:") || id.startsWith("__vite-")) return undefined;
+      if (id.startsWith("\0") || id.startsWith("virtual:") || id.startsWith("/virtual:") || id.startsWith("__vite-"))
+        return undefined;
       if (id.startsWith("/@") || id.startsWith("//")) return undefined;
       if (id.startsWith("/") && looksLikeProjectSource(id)) return { id: `${root}${id}` };
-      if (id.startsWith(".") && importer && looksLikeProjectSource(id)) return { id: normalizePosixPath(`${dirnameOf(importer)}/${id}`) };
+      if (id.startsWith(".") && importer && looksLikeProjectSource(id))
+        return { id: normalizePosixPath(`${dirnameOf(importer)}/${id}`) };
       const packageId = resolveBrowserPackageId(runtime, root, id);
       if (packageId) return { id: packageId };
       return undefined;
@@ -447,7 +486,9 @@ function createViteResolveBuiltinPlugin(runtime: ModuleRuntime, options: Runtime
 
 function resolveBrowserPackageId(runtime: ModuleRuntime, root: string, specifier: string): string | undefined {
   if (!/^[\w@][^:]*$/.test(specifier)) return undefined;
-  const fs = runtime.builtins?.("node:fs") as { readFileSync?: (path: string, encoding: "utf8") => string; statSync?: (path: string) => { isFile(): boolean } } | undefined;
+  const fs = runtime.builtins?.("node:fs") as
+    | { readFileSync?: (path: string, encoding: "utf8") => string; statSync?: (path: string) => { isFile(): boolean } }
+    | undefined;
   if (!fs?.readFileSync) return undefined;
   const { packageName, subpath } = splitPackageSpecifier(specifier);
   if (!packageName) return undefined;
@@ -463,7 +504,9 @@ function resolveBrowserPackageId(runtime: ModuleRuntime, root: string, specifier
     subpath === "." ? undefined : `${subpath}/index.js`
   ].filter((value): value is string => typeof value === "string");
   for (const candidate of candidates) {
-    const resolved = normalizePosixPath(`${packageRoot}/${candidate.startsWith("./") ? candidate.slice(2) : candidate}`);
+    const resolved = normalizePosixPath(
+      `${packageRoot}/${candidate.startsWith("./") ? candidate.slice(2) : candidate}`
+    );
     if (fileExists(fs, resolved)) return resolved;
   }
   return undefined;
@@ -486,15 +529,26 @@ function splitPackageSpecifier(specifier: string): { packageName?: string; subpa
   };
 }
 
-function readPackageManifest(fs: { readFileSync?: (path: string, encoding: "utf8") => string }, path: string): { browser?: string; exports?: RuntimeValue; main?: string; module?: string } | undefined {
+function readPackageManifest(
+  fs: { readFileSync?: (path: string, encoding: "utf8") => string },
+  path: string
+): { browser?: string; exports?: RuntimeValue; main?: string; module?: string } | undefined {
   try {
-    return JSON.parse(fs.readFileSync?.(path, "utf8") || "{}") as { browser?: string; exports?: RuntimeValue; main?: string; module?: string };
+    return JSON.parse(fs.readFileSync?.(path, "utf8") || "{}") as {
+      browser?: string;
+      exports?: RuntimeValue;
+      main?: string;
+      module?: string;
+    };
   } catch {
     return undefined;
   }
 }
 
-function resolvePackageExportTarget(manifest: { exports?: RuntimeValue } | undefined, subpath: string): string | undefined {
+function resolvePackageExportTarget(
+  manifest: { exports?: RuntimeValue } | undefined,
+  subpath: string
+): string | undefined {
   const exports = manifest?.exports;
   if (typeof exports === "string" && subpath === ".") return exports;
   if (!exports || typeof exports !== "object" || Array.isArray(exports)) return undefined;
@@ -554,7 +608,7 @@ function createCjsRequire(runtime: ModuleRuntime, filename: string, dirname: str
     },
     {
       resolve: Object.assign(
-        (specifier: string) => builtinModules.includes(specifier) ? specifier : runtime.resolve(specifier, filename),
+        (specifier: string) => (builtinModules.includes(specifier) ? specifier : runtime.resolve(specifier, filename)),
         {
           paths: () => createNodeModulePaths(dirname)
         }
@@ -616,9 +670,32 @@ function createNodeModulePaths(from: string): string[] {
   return paths;
 }
 
-function compileCjsSource(runtime: ModuleRuntime, source: string, filename: string, globals: Record<string, RuntimeValue>): (context: CjsContext) => void {
+function compileCjsSource(
+  runtime: ModuleRuntime,
+  source: string,
+  filename: string,
+  globals: Record<string, RuntimeValue>
+): (context: CjsContext) => void {
   const preparedSource = prepareCjsSource(source);
-  let compiled: (exports: RuntimeModule["exports"], require: (specifier: string) => RuntimeValue, module: RuntimeModule, filename: string, dirname: string, process: RuntimeValue, global: RuntimeValue, console: RuntimeValue, globalThis: RuntimeValue, buffer: RuntimeValue, dynamicImport: (specifier: string) => Promise<RuntimeNamespace>, setTimeout: RuntimeValue, clearTimeout: RuntimeValue, setInterval: RuntimeValue, clearInterval: RuntimeValue, setImmediate: RuntimeValue, clearImmediate: RuntimeValue) => void;
+  let compiled: (
+    exports: RuntimeModule["exports"],
+    require: (specifier: string) => RuntimeValue,
+    module: RuntimeModule,
+    filename: string,
+    dirname: string,
+    process: RuntimeValue,
+    global: RuntimeValue,
+    console: RuntimeValue,
+    globalThis: RuntimeValue,
+    buffer: RuntimeValue,
+    dynamicImport: (specifier: string) => Promise<RuntimeNamespace>,
+    setTimeout: RuntimeValue,
+    clearTimeout: RuntimeValue,
+    setInterval: RuntimeValue,
+    clearInterval: RuntimeValue,
+    setImmediate: RuntimeValue,
+    clearImmediate: RuntimeValue
+  ) => void;
   try {
     compiled = new Function(
       "exports",
@@ -644,12 +721,15 @@ function compileCjsSource(runtime: ModuleRuntime, source: string, filename: stri
     if (!isDynamicCodeBlocked(error)) throw error;
     const evalFreeFactory = compileEvalFreeCjsSource(source, filename, globals);
     if (evalFreeFactory) return evalFreeFactory;
-    throw new Error(`ECLICSPUNSUPPORTED: browser worker CSP blocks dynamic CommonJS evaluation for this module: ${filename}`);
+    throw new Error(
+      `ECLICSPUNSUPPORTED: browser worker CSP blocks dynamic CommonJS evaluation for this module: ${filename}`
+    );
   }
   return ({ exports, require, module, filename, dirname }) => {
-    const configuredDynamicImport = typeof globals.__dynamicImport === "function"
-      ? globals.__dynamicImport as (specifier: string) => Promise<RuntimeNamespace>
-      : null;
+    const configuredDynamicImport =
+      typeof globals.__dynamicImport === "function"
+        ? (globals.__dynamicImport as (specifier: string) => Promise<RuntimeNamespace>)
+        : null;
     const dynamicImport = async (specifier: string): Promise<RuntimeNamespace> => {
       try {
         return await runtime.importModule(specifier, filename);
@@ -691,17 +771,26 @@ function compileEvalFreeCjsSource(
   const stdoutWrites = [...source.matchAll(/process\.stdout\.write\(\s*(["'`])([\s\S]*?)\1\s*\)/g)]
     .map((match) => match[2])
     .filter((value): value is string => value !== undefined);
-  const fileWrites = [...source.matchAll(/(?:[A-Za-z_$][\w$]*\.)?writeFileSync\(\s*((?:process\.cwd\(\)\s*\+\s*)?)(["'`])([^"'`]+)\2\s*,\s*(["'`])([\s\S]*?)\4\s*\)/g)]
+  const fileWrites = [
+    ...source.matchAll(
+      /(?:[A-Za-z_$][\w$]*\.)?writeFileSync\(\s*((?:process\.cwd\(\)\s*\+\s*)?)(["'`])([^"'`]+)\2\s*,\s*(["'`])([\s\S]*?)\4\s*\)/g
+    )
+  ]
     .map((match) => ({
       fromCwd: Boolean(match[1]),
       path: match[3],
       data: match[5]
     }))
-    .filter((write): write is { fromCwd: boolean; path: string; data: string } => write.path !== undefined && write.data !== undefined);
+    .filter(
+      (write): write is { fromCwd: boolean; path: string; data: string } =>
+        write.path !== undefined && write.data !== undefined
+    );
   if (stdoutWrites.length === 0 && fileWrites.length === 0) return null;
 
   return ({ require, dirname }) => {
-    const process = globals.process as { cwd?: () => string; stdout?: { write?: (chunk: string) => unknown } } | undefined;
+    const process = globals.process as
+      | { cwd?: () => string; stdout?: { write?: (chunk: string) => unknown } }
+      | undefined;
     const cwd = process?.cwd?.() || dirname;
     if (fileWrites.length > 0) {
       const fs = require("fs") as { writeFileSync?: (path: string, data: string) => void };
@@ -739,14 +828,18 @@ function prepareCjsSource(source: string): string {
     injections.push("const Buffer = __Buffer;");
   }
   if (!declaresLexicalBinding(sourceWithoutShebang, "setTimeout")) injections.push("const setTimeout = __setTimeout;");
-  if (!declaresLexicalBinding(sourceWithoutShebang, "clearTimeout")) injections.push("const clearTimeout = __clearTimeout;");
-  if (!declaresLexicalBinding(sourceWithoutShebang, "setInterval")) injections.push("const setInterval = __setInterval;");
-  if (!declaresLexicalBinding(sourceWithoutShebang, "clearInterval")) injections.push("const clearInterval = __clearInterval;");
-  if (!declaresLexicalBinding(sourceWithoutShebang, "setImmediate")) injections.push("const setImmediate = __setImmediate;");
-  if (!declaresLexicalBinding(sourceWithoutShebang, "clearImmediate")) injections.push("const clearImmediate = __clearImmediate;");
-  const injectedSource = injections.length > 0
-    ? `${injections.join("\n")}\n${sourceWithoutShebang}`
-    : sourceWithoutShebang;
+  if (!declaresLexicalBinding(sourceWithoutShebang, "clearTimeout"))
+    injections.push("const clearTimeout = __clearTimeout;");
+  if (!declaresLexicalBinding(sourceWithoutShebang, "setInterval"))
+    injections.push("const setInterval = __setInterval;");
+  if (!declaresLexicalBinding(sourceWithoutShebang, "clearInterval"))
+    injections.push("const clearInterval = __clearInterval;");
+  if (!declaresLexicalBinding(sourceWithoutShebang, "setImmediate"))
+    injections.push("const setImmediate = __setImmediate;");
+  if (!declaresLexicalBinding(sourceWithoutShebang, "clearImmediate"))
+    injections.push("const clearImmediate = __clearImmediate;");
+  const injectedSource =
+    injections.length > 0 ? `${injections.join("\n")}\n${sourceWithoutShebang}` : sourceWithoutShebang;
   return rewriteDynamicImports(injectedSource);
 }
 
@@ -756,8 +849,7 @@ export function prepareCjsSourceForStaticFactory(source: string): string {
 }
 
 function isWebpackBundle(source: string): boolean {
-  return /^\s*module\.exports\s*=\s*\/\*{6}\//.test(source)
-    || source.slice(0, 2048).includes("webpackBootstrap");
+  return /^\s*module\.exports\s*=\s*\/\*{6}\//.test(source) || source.slice(0, 2048).includes("webpackBootstrap");
 }
 
 function stripShebang(source: string): string {
@@ -766,7 +858,9 @@ function stripShebang(source: string): string {
 
 function rewriteDynamicImports(source: string): string {
   const output: string[] = [];
-  const contexts: Array<"normal" | "single" | "double" | "template" | "template-expression" | "line-comment" | "block-comment" | "regex"> = ["normal"];
+  const contexts: Array<
+    "normal" | "single" | "double" | "template" | "template-expression" | "line-comment" | "block-comment" | "regex"
+  > = ["normal"];
   const templateBraceDepths: number[] = [];
   let escaped = false;
   let regexClass = false;
@@ -781,7 +875,7 @@ function rewriteDynamicImports(source: string): string {
       output.push(char);
       if (escaped) escaped = false;
       else if (char === "\\") escaped = true;
-      else if ((context === "single" && char === "'") || (context === "double" && char === "\"")) contexts.pop();
+      else if ((context === "single" && char === "'") || (context === "double" && char === '"')) contexts.pop();
       continue;
     }
     if (context === "template") {
@@ -839,7 +933,7 @@ function rewriteDynamicImports(source: string): string {
       escaped = false;
       continue;
     }
-    if (char === "\"") {
+    if (char === '"') {
       output.push(char);
       contexts.push("double");
       escaped = false;
@@ -874,9 +968,11 @@ function rewriteDynamicImports(source: string): string {
       }
     }
 
-    if (source.startsWith("import", index)
-      && !/[\w$\.]/.test(source[index - 1] || "")
-      && !/\basync\s*$/.test(source.slice(Math.max(0, index - 24), index))) {
+    if (
+      source.startsWith("import", index) &&
+      !/[\w$.]/.test(source[index - 1] || "") &&
+      !/\basync\s*$/.test(source.slice(Math.max(0, index - 24), index))
+    ) {
       let cursor = index + "import".length;
       while (/\s/.test(source[cursor] || "")) cursor += 1;
       if (source[cursor] === "(") {
@@ -895,7 +991,7 @@ function rewriteDynamicImports(source: string): string {
 }
 
 function isLikelyRegexStart(previousSignificant: string): boolean {
-  return previousSignificant === "" || /[({\[=,:;!&|?+\-*%^~<>]/.test(previousSignificant);
+  return previousSignificant === "" || /[({[=,:;!&|?+\-*%^~<>]/.test(previousSignificant);
 }
 
 function declaresLexicalBinding(source: string, name: string): boolean {
