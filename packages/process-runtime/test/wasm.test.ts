@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
-import { fileURLToPath } from "node:url";
 
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
+import { buildProbe } from "../../../tests/fixtures/wasi-probe/build.ts";
 import { bootMachine, drain, shutdown, spawn, wait } from "./harness.ts";
 import type { Spawned, SpawnOptions } from "./harness.ts";
 
@@ -11,31 +11,10 @@ const { at: AT, open: O, signal: SIG } = SYSCALL_FLAGS;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-const SOURCE = fileURLToPath(new URL("../../../tests/fixtures/wasi-probe/probe.rs", import.meta.url));
-const OUT = fileURLToPath(new URL("../../../target/wasi-fixtures/", import.meta.url));
-const WASM = `${OUT}probe.wasm`;
-const NATIVE = `${OUT}probe`;
+const { wasm: WASM, native: NATIVE, dir: OUT } = buildProbe();
 /** Where the tests put the probe in the kernel, and the directory they run it in. */
 const HOME = "/workspace";
 const PROBE = `${HOME}/probe.wasm`;
-
-/** Builds the probe for WASI and for this machine, unless both are newer than the source. */
-function buildProbe(): void {
-  fs.mkdirSync(OUT, { recursive: true });
-  const changed = fs.statSync(SOURCE).mtimeMs;
-  for (const [out, target] of [
-    [WASM, ["--target", "wasm32-wasip1"]],
-    [NATIVE, []]
-  ] as const) {
-    if (fs.existsSync(out) && fs.statSync(out).mtimeMs >= changed) continue;
-    const built = spawnSync("rustc", ["--edition", "2024", "-O", ...target, SOURCE, "-o", out], { encoding: "utf8" });
-    if (built.status !== 0) {
-      throw new Error(
-        `rustc could not build ${out}; the WASI build needs \`rustup target add wasm32-wasip1\`\n${built.stderr}`
-      );
-    }
-  }
-}
 
 let checks = 0;
 function check(label: string): void {
@@ -43,7 +22,6 @@ function check(label: string): void {
   console.log(`  ok ${label}`);
 }
 
-buildProbe();
 const machine = await bootMachine();
 const { shell } = machine;
 

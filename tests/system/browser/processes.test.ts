@@ -4,10 +4,13 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 
+import { buildProbe } from "../../fixtures/wasi-probe/build.ts";
+
 const chromePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 if (!fs.existsSync(chromePath)) throw new Error(`Chrome not found at ${chromePath}`);
 const wasmPath = new URL("../../../target/wasm32-unknown-unknown/release/kernel_wasm.wasm", import.meta.url);
 if (!fs.existsSync(wasmPath)) throw new Error(`${wasmPath.pathname} is missing; run pnpm build:kernel-wasm`);
+const probePath = buildProbe().wasm;
 const RUNS = Number(process.env["RUNS"] ?? "5");
 const SPAWNS = Number(process.env["SPAWNS"] ?? "60");
 /** A site path for the process runner; defaults to the unbundled test entry. */
@@ -29,6 +32,12 @@ try {
   await page.route("**/kernel_wasm.wasm", (route) =>
     route.fulfill({
       body: fs.readFileSync(wasmPath),
+      headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
+    })
+  );
+  await page.route("**/probe.wasm", (route) =>
+    route.fulfill({
+      body: fs.readFileSync(probePath),
       headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
     })
   );
@@ -129,6 +138,41 @@ try {
       const residues = [];
       for (let round = 0; round < 3; round += 1) residues.push(await residue());
       residues.push(...(await Promise.all(Array.from({ length: 50 }, residue))));
+
+      // A WASI command: `echo | probe upper` through a pipe, then one that spins until SIGINT.
+      const probeBytes = new Uint8Array(await (await fetch("/probe.wasm")).arrayBuffer());
+      const probeFd = await shell.openat(AT.AT_FDCWD, "/workspace/probe.wasm", O.O_WRONLY | O.O_CREAT, 0o755);
+      for (let rest = probeBytes; rest.byteLength > 0;)
+        rest = rest.subarray(await shell.write(probeFd, rest.subarray(0, 1 << 19)));
+      await shell.close(probeFd);
+      const [wasmInRead, wasmInWrite] = await shell.pipe2(O.O_CLOEXEC);
+      const [wasmOutRead, wasmOutWrite] = await shell.pipe2(O.O_CLOEXEC);
+      const feeder = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/echo`, {
+        argv: ["echo", "wasm", "in", "chrome"],
+        actions: [{ kind: "dup2", from: wasmInWrite, to: 1 }]
+      });
+      const upper = await shell.nuriteo_spawn(AT.AT_FDCWD, "/workspace/probe.wasm", {
+        argv: ["probe", "upper"],
+        actions: [
+          { kind: "dup2", from: wasmInRead, to: 0 },
+          { kind: "dup2", from: wasmOutWrite, to: 1 },
+          { kind: "dup2", from: wasmOutWrite, to: 2 }
+        ]
+      });
+      for (const fd of [wasmInRead, wasmInWrite, wasmOutWrite]) await shell.close(fd);
+      const wasmPiped = await drain(reader, wasmOutRead);
+      await reader.wait4(feeder, 0);
+      const wasmStatus = waitStatus((await reader.wait4(upper, 0)).wstatus);
+      const [spinRead, spinWrite] = await shell.pipe2(O.O_CLOEXEC);
+      const spinner = await shell.nuriteo_spawn(AT.AT_FDCWD, "/workspace/probe.wasm", {
+        argv: ["probe", "spin"],
+        actions: [{ kind: "dup2", from: spinWrite, to: 1 }]
+      });
+      await shell.close(spinWrite);
+      let spinning = "";
+      while (!spinning.includes("spinning\n")) spinning += decoder.decode((await reader.read(spinRead, 4096)).slice());
+      await shell.kill(spinner, SIG.SIGINT);
+      const spinStatus = waitStatus((await reader.wait4(spinner, 0)).wstatus);
       const snapshot = await client.processes();
       kernelWorker.terminate();
 
@@ -147,6 +191,9 @@ try {
         survived,
         treeCount,
         residues,
+        wasmPiped,
+        wasmStatus,
+        spinStatus,
         snapshot,
         bench
       };
@@ -171,6 +218,17 @@ try {
     assert.equal(text, "undefined\n", "a pooled worker runs one process: none sees a global another left");
     assert.deepEqual(status, { kind: "exited", code: 0 });
   }
+  assert.equal(
+    result.wasmPiped,
+    "WASM IN CHROME\n",
+    "echo | probe.wasm upper: a WASI command reads a pipe and writes one"
+  );
+  assert.deepEqual(result.wasmStatus, { kind: "exited", code: 0 });
+  assert.deepEqual(
+    result.spinStatus,
+    { kind: "signaled", signal: 2, core: false },
+    "SIGINT ends a wasm program that makes no system call"
+  );
   assert.deepEqual(
     result.snapshot.processes.map((process) => process.runner),
     [false],
@@ -178,7 +236,7 @@ try {
   );
   assert.equal(result.snapshot.runners, 0, "every worker was terminated");
   console.log(
-    "processes browser smoke ok: pipeline, SIGTERM handler, 21-process tree, no global left between pooled workers alone or in a burst of 50, no worker left"
+    "processes browser smoke ok: pipeline, SIGTERM handler, 21-process tree, a WASI command on a pipe and under SIGINT, no global left between pooled workers alone or in a burst of 50, no worker left"
   );
   result.bench.forEach((summary, index) => {
     const fields = Object.entries(summary).map(
