@@ -1,0 +1,96 @@
+diff --git a/include/setjmp.h b/include/setjmp.h
+index 48b37b8..15c490b 100644
+--- a/include/setjmp.h
++++ b/include/setjmp.h
+@@ -25,34 +25,23 @@ typedef struct __jmp_buf_tag {
+  || defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) \
+  || defined(_BSD_SOURCE)
+ typedef jmp_buf sigjmp_buf;
+-int sigsetjmp (sigjmp_buf, int) __setjmp_attr __attribute((
+-  __import_module__("wali"),
+-  __import_name__("sigsetjmp")
+-));
++/* nuriteo: the signal mask is not saved or restored. */
++#define sigsetjmp(env, save) setjmp(env)
+ _Noreturn void siglongjmp (sigjmp_buf, int);
+ #endif
+ 
+ #if defined(_XOPEN_SOURCE) || defined(_GNU_SOURCE) \
+  || defined(_BSD_SOURCE)
+-int _setjmp (jmp_buf) __setjmp_attr __attribute((
+-  __import_module__("wali"),
+-  __import_name__("_setjmp")
+-));
+-_Noreturn void _longjmp (jmp_buf, int) __attribute((
+-  __import_module__("wali"),
+-  __import_name__("_longjmp")
+-));
++#define _setjmp(env) setjmp(env)
++#define _longjmp(env, val) longjmp(env, val)
+ #endif
+ 
+-int setjmp (jmp_buf) __setjmp_attr __attribute((
+-  __import_module__("wali"),
+-  __import_name__("setjmp")
+-));
++/* nuriteo: an engine cannot unwind a wasm stack for an import, so these are
++ * not imports. The compiler rewrites calls to them (-mllvm -wasm-enable-sjlj)
++ * into the runtime of src/setjmp/longjmp.c, which unwinds by a wasm exception. */
++int setjmp (jmp_buf) __setjmp_attr;
+ 
+-_Noreturn void longjmp (jmp_buf, int) __attribute((
+-  __import_module__("wali"),
+-  __import_name__("longjmp")
+-));
++_Noreturn void longjmp (jmp_buf, int);
+ 
+ #define setjmp setjmp
+ 
+diff --git a/src/setjmp/longjmp.c b/src/setjmp/longjmp.c
+index e69de29..3e51c0f 100644
+--- a/src/setjmp/longjmp.c
++++ b/src/setjmp/longjmp.c
+@@ -0,0 +1,43 @@
++/* nuriteo: the runtime behind setjmp and longjmp when the compiler lowers them
++ * to wasm exceptions (-mllvm -wasm-enable-sjlj). The compiler turns
++ * setjmp(env) into __wasm_setjmp(env, label, id of this call of the function)
++ * and wraps the calls after it in a catch of __c_longjmp, where
++ * __wasm_setjmp_test says which setjmp of this invocation, if any, the jump
++ * is for. The names and signatures are the compiler's. */
++#include <stdint.h>
++
++struct jump {
++	void *invocation;
++	uint32_t label;
++	/* What the exception carries: its address is the tag's one value. */
++	struct {
++		void *env;
++		int value;
++	} thrown;
++};
++
++/* The tag longjmp throws. */
++__asm__(".globl __c_longjmp\n"
++        ".tagtype __c_longjmp i32\n"
++        "__c_longjmp:\n");
++
++void __wasm_setjmp(void *env, uint32_t label, void *invocation)
++{
++	struct jump *jump = env;
++	jump->invocation = invocation;
++	jump->label = label;
++}
++
++uint32_t __wasm_setjmp_test(void *env, void *invocation)
++{
++	struct jump *jump = env;
++	return jump->invocation == invocation ? jump->label : 0;
++}
++
++_Noreturn void __wasm_longjmp(void *env, int value)
++{
++	struct jump *jump = env;
++	jump->thrown.env = env;
++	jump->thrown.value = value ? value : 1;
++	__builtin_wasm_throw(1, &jump->thrown);
++}

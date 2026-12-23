@@ -3,7 +3,7 @@
 // this machine, so a test compares the two outputs. Nothing here may print what differs
 // between machines: no ids, inode numbers, times or addresses.
 //
-//   probe <args|env|upper|cat|files|mem|signal|pipe|socket|spawn|sigstate|shell|time|format|exit|atexit|abort> ...
+//   probe <args|env|upper|cat|files|mem|signal|pipe|socket|spawn|sigstate|shell|jump|time|format|exit|atexit|abort> ...
 #define _DEFAULT_SOURCE
 #define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <math.h>
 #include <poll.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -412,6 +413,54 @@ static int run_shell(void) {
   return 0;
 }
 
+static jmp_buf out_of_the_dive;
+static sigjmp_buf out_of_the_handler;
+
+static void dive(int depth, int value) {
+  char frame[128];
+  memset(frame, depth, sizeof frame);
+  if (depth == 0) longjmp(out_of_the_dive, value);
+  dive(depth - 1, value);
+  printf("not reached %d\n", frame[0]);
+}
+
+static void jump_out(int signal) { siglongjmp(out_of_the_handler, signal); }
+
+static int run_jump(void) {
+  volatile int rounds = 0;
+  int came_back = setjmp(out_of_the_dive);
+  printf("setjmp %d on round %d\n", came_back, (int)rounds);
+  if (rounds < 3) {
+    rounds += 1;
+    dive(200, rounds * 10);
+  }
+  jmp_buf zero;
+  volatile int jumped = 0;
+  came_back = setjmp(zero);
+  if (!jumped) {
+    jumped = 1;
+    longjmp(zero, 0);
+  }
+  printf("a jump with 0 arrives as %d\n", came_back);
+  // Out of a signal handler, as an interpreter's interrupt does.
+  signal(SIGUSR1, jump_out);
+  volatile int handled = 0;
+  came_back = sigsetjmp(out_of_the_handler, 1);
+  if (came_back != 0) handled += 1;
+  // The second time shows the jump left the signal unblocked, as the saved mask says.
+  if (handled < 2) {
+    raise(SIGUSR1);
+    printf("not reached\n");
+  }
+  sigset_t mask;
+  sigprocmask(SIG_BLOCK, NULL, &mask);
+  printf("out of the handler %d times, still blocked %d\n", (int)handled, sigismember(&mask, SIGUSR1));
+  char *block = malloc(1000);
+  printf("still allocating %d\n", block != NULL);
+  free(block);
+  return 0;
+}
+
 static void last_words(void) { printf("atexit ran\n"); }
 
 int main(int argc, char **argv) {
@@ -440,6 +489,7 @@ int main(int argc, char **argv) {
   if (strcmp(command, "spawn") == 0) return run_spawn(argv[2]);
   if (strcmp(command, "sigstate") == 0) return run_sigstate();
   if (strcmp(command, "shell") == 0) return run_shell();
+  if (strcmp(command, "jump") == 0) return run_jump();
   if (strcmp(command, "time") == 0) return run_time();
   if (strcmp(command, "format") == 0) return run_format();
   if (strcmp(command, "exit") == 0) exit(atoi(argv[2]));

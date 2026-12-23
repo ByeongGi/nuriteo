@@ -39,7 +39,7 @@ G3는 커널을 다시 만드는 일이 아니라 실행기를 하나 더 붙이
 |---|---|---|---|
 | 1 | wasm 실행기 배선. WASI 명령이 프로세스로 돈다 | ripgrep이 터미널에서 호스트와 같은 출력을 내고, 파이프와 `^C`가 동작한다 | 끝났다. 남은 측정은 4절에 있다 |
 | 2 | Linux ABI와 libc. `fork` 없는 C 프로그램 | 소켓과 시그널 처리기를 쓰는 C 프로그램이 호스트 Linux와 같은 결과를 낸다 | 끝났다. 남은 것은 5절에 있다 |
-| 3 | 프로세스 생성과 파일 `mmap` | C 프로그램이 자식을 띄우고 파이프로 결과를 받는다 | 완료 조건은 충족했다(`posix_spawn`, 5절). `fork` 흉내, 레코드 잠금, `setjmp`가 남았다 |
+| 3 | 프로세스 생성과 파일 `mmap` | C 프로그램이 자식을 띄우고 파이프로 결과를 받는다 | 완료 조건은 충족했다(`posix_spawn`, 5절). `fork` 흉내와 레코드 잠금이 남았다 |
 | 4 | git | `init`, `add`, `commit`, `log`, `diff`, 로컬 `clone`이 호스트 git과 같다 | 시작하지 않았다 |
 
 ### 3단계에서 할 일
@@ -49,7 +49,7 @@ G3는 커널을 다시 만드는 일이 아니라 실행기를 하나 더 붙이
 - 파일 `mmap`은 읽어서 복사하는 읽기 전용 매핑부터 한다.
 - `flock`, `pselect6`, `copy_file_range` 등은 커널의 `ENOSYS` 카운터로 실제로 불리는 것만 더한다. 각각 Linux 대조 스크립트와 함께 넣는다.
 - `fcntl`의 레코드 잠금(`F_SETLK` 등)이 커널에 없다. sqlite가 기본 설정에서 이것으로 멈춘다(5절).
-- `setjmp`와 `longjmp`. wali-musl은 이를 엔진의 가져오기로 두는데, JavaScript 엔진은 스택을 되감을 수 없다. wasm 예외로 구현한 판을 sysroot에 넣어야 한다. git은 쓰지 않지만 lua, bash, vim이 쓴다.
+- `setjmp`와 `longjmp`는 끝났다(5절).
 
 ### 4단계에서 할 일
 
@@ -104,13 +104,15 @@ ripgrep은 판을 고정해 호스트와 대조한다. `pnpm build:wasi-ripgrep`
 
 **시험.** libc 없이 `wali` 가져오기를 직접 부르는 C 프로그램(`tests/fixtures/wali-probe/probe.c`)이 픽스처다. 서명과 구조체 배치는 WALI 규격(`spec/wali/spec`)에서 옮겼다. `pnpm build:wali-probe`가 wasi-sdk 34를 SHA-256으로 고정해 받아(약 180 MB, `target/wali-toolchain`) 컴파일한다. `pnpm test:wali`(`packages/process-runtime/test/wali.test.ts`)가 15가지를 확인하고, 프로그램이 찍은 값을 시험이 자기 시스템 콜로 얻은 커널의 값과 비교한다. 다루는 것은 인자, 환경, `stat` 세 가지, 파일과 디렉터리, `*at` 호출, 바뀐 `open` 플래그, 파이프와 `poll`, 매핑, 시그널 처리기와 마스크, 시계, 한 스레드의 `futex`, `ENOSYS`, `EFAULT`, `SIGINT`다. 할당기는 `packages/process-runtime/test/wali-arena.test.ts`가 따로 본다(`pnpm test:processes`). Chrome에서는 `pnpm test:processes-chrome`이 빌드된 프로브로 환경, 매핑, 시그널 처리기를 돌리고, Studio 터미널에서는 `pnpm test:kernel-terminal-chrome`이 환경, 작업 디렉터리, 시그널 처리기, `^C`를 본다. 프로브가 없으면 두 시험은 그 부분을 건너뛰고, CI는 먼저 빌드한다.
 
-**libc와 호스트 대조.** `tooling/wali/toolchain.ts`가 wali-musl을 고정한 커밋(`243ec00c3ffb`)에서 받아 패치 둘을 얹고 wasi-sdk의 clang으로 빌드한다. 10초쯤 걸리고 `target/wali-toolchain`에 sysroot가 남는다. 첫 패치(`tooling/wali/wali-musl-exit.patch`)는 `_start`가 `main`이 돌아온 뒤 `exit()`를 거치게 한다. 원본은 `__proc_exit`를 바로 불러 stdio 버퍼와 `atexit` 처리기를 건너뛰고, 표준 출력이 터미널이 아니면 첫 줄 뒤의 출력이 사라진다.
+**libc와 호스트 대조.** `tooling/wali/toolchain.ts`가 wali-musl을 고정한 커밋(`243ec00c3ffb`)에서 받아 패치 셋을 얹고 wasi-sdk의 clang으로 빌드한다. 10초쯤 걸리고 `target/wali-toolchain`에 sysroot가 남는다. 첫 패치(`tooling/wali/wali-musl-exit.patch`)는 `_start`가 `main`이 돌아온 뒤 `exit()`를 거치게 한다. 원본은 `__proc_exit`를 바로 불러 stdio 버퍼와 `atexit` 처리기를 건너뛰고, 표준 출력이 터미널이 아니면 첫 줄 뒤의 출력이 사라진다.
 
-완료 조건의 시험은 `tests/fixtures/wali-libc/probe.c`다. 이식 가능한 C 프로그램 하나를 그 sysroot와 호스트의 `cc`로 각각 빌드하고(`pnpm build:wali-probe`), `packages/process-runtime/test/wali-libc.test.ts`가 18가지 실행의 출력과 끝난 방식을 비교한다(`pnpm test:wali`). 인자, 환경, 표준 입력, stdio와 파일, 디렉터리 읽기, 80 MB의 `malloc`, `sigaction`과 `siginfo_t`와 마스크, 파이프와 `poll`, 소켓(짝 소켓, Unix와 TCP 루프백의 듣기, 연결, 받기, 옵션, `shutdown`), 시계, `printf`와 libm, `atexit`, `abort`다. 로컬 호스트는 macOS이고 CI의 호스트가 Linux다.
+완료 조건의 시험은 `tests/fixtures/wali-libc/probe.c`다. 이식 가능한 C 프로그램 하나를 그 sysroot와 호스트의 `cc`로 각각 빌드하고(`pnpm build:wali-probe`), `packages/process-runtime/test/wali-libc.test.ts`가 19가지 실행의 출력과 끝난 방식을 비교한다(`pnpm test:wali`). 인자, 환경, 표준 입력, stdio와 파일, 디렉터리 읽기, 80 MB의 `malloc`, `sigaction`과 `siginfo_t`와 마스크, 파이프와 `poll`, 소켓(짝 소켓, Unix와 TCP 루프백의 듣기, 연결, 받기, 옵션, `shutdown`), 시계, `printf`와 libm, `atexit`, `abort`다. 로컬 호스트는 macOS이고 CI의 호스트가 Linux다.
 
 **프로세스 생성.** 둘째 패치(`tooling/wali/wali-musl-spawn.patch`)가 wali-musl의 `posix_spawn`을 바꾼다. 원본은 `clone`으로 메모리를 나눠 쓰는 자식을 만들고 그 안에서 파일 동작과 `execve`를 한다. wasm 인스턴스는 복제할 수 없으므로, 바꾼 판은 파일 동작과 속성을 그대로 가져오기 `wali.SYS_nuriteo_spawn`에 넘기고 호스트가 커널의 `nuriteo_spawn`으로 옮긴다. 실패는 `posix_spawn`의 반환값으로 바로 온다. `posix_spawnp`의 `PATH` 탐색은 libc 안에서 후보마다 이 호출을 해 본다. `system`과 `popen`은 `posix_spawn` 위에 있어 그대로 된다. 무시하도록 둔 시그널은 자식에 이어지고, 호스트는 처음 묻는 시그널의 처분을 커널에서 읽는다. 스케줄링 속성과 `POSIX_SPAWN_RESETIDS`는 무시한다.
 
 시험은 같은 프로브의 `spawn`과 `shell`이다. 자기 자신을 자식으로 띄워 물려준 표준 출력, 따로 준 환경, 종료 코드, 시그널로 끝난 상태, 없는 프로그램, 파일 동작(파일을 표준 입력으로 열고 파이프를 표준 출력으로), 시그널 마스크와 기본값 속성, `PATH` 탐색을 호스트와 비교한다. `shell`은 `system`과 양방향 `popen`이다.
+
+**`setjmp`와 `longjmp`.** wali-musl은 이 둘을 엔진의 가져오기로 두는데, JavaScript 엔진은 가져오기 안에서 wasm 스택을 되감을 수 없다. 셋째 패치(`tooling/wali/wali-musl-setjmp.patch`)가 둘을 보통 함수로 선언하고, 툴체인이 libc와 모든 프로그램을 `-mexception-handling -mllvm -wasm-enable-sjlj`로 빌드한다. 컴파일러가 `setjmp` 호출을 wasm 예외의 `catch`로, `longjmp`를 `throw`로 바꾸고, 그 변환이 부르는 런타임 세 함수가 패치로 libc에 들어간다. 호스트는 관여하지 않는다. 시그널 처리기에서 뛰어나와도 마스크가 복구된다. 처리기를 부른 쪽(`Signals`)이 예외가 지나갈 때도 마스크를 되돌리기 때문이다. `sigsetjmp`의 둘째 인자는 보지 않는다. 프로브의 `jump`가 깊은 호출에서의 반복 점프, 값 0의 점프, 처리기에서의 점프 두 번을 호스트와 비교한다.
 
 WALI 저장소의 미리 빌드된 sqlite3 3.45.0(`examples/precompiled/sqlite/sqlite3.wasm`)도 손으로 돌려 봤다. 커널 위에서 시작해 메모리 DB에 질의하고 파일 DB를 만들어 쓴다. 저장소의 시험에는 넣지 않았다.
 
@@ -129,7 +131,7 @@ WALI 저장소의 미리 빌드된 sqlite3 3.45.0(`examples/precompiled/sqlite/s
 - **남이 빌드한 WALI 프로그램은 파이프로 출력을 잃을 수 있다.** 고치지 않은 wali-musl의 시작 코드 때문이다(위의 패치). 미리 빌드된 sqlite3에서 확인했다. 엔진은 libc의 버퍼에 손댈 수 없다.
 - **`epoll`, `select`, `sendmsg`, `recvmsg`가 없다.** `ENOSYS`다. 여러 디스크립터를 기다리는 길은 `poll`뿐이다.
 - **스레드가 없다.** `__wasm_thread_spawn`은 실패를 돌려주고 `pthread_create`가 `EAGAIN`이 된다. `futex`의 기다림은 시간 제한이나 시그널로만 끝난다.
-- **`setjmp`는 0을 돌려주고 `longjmp`는 프로세스를 끝낸다**(3단계).
+- **남이 빌드한 WALI 프로그램의 `longjmp`는 프로세스를 끝낸다.** 그쪽은 `setjmp`를 가져오기로 부르고, 호스트는 0을 돌려줄 수 있을 뿐이다. wasm 예외를 쓰므로 이 sysroot로 빌드한 프로그램은 예외를 지원하는 엔진이 필요하다.
 - **`fork`, `vfork`, `execve`는 `ENOSYS`다.** 자식은 `posix_spawn`, `posix_spawnp`, `system`, `popen`으로만 만든다.
 - **남이 빌드한 WALI 프로그램은 자식을 만들 수 없다.** 고치지 않은 wali-musl의 `posix_spawn`은 `clone`을 부른다.
 - **쓰기 가능한 공유 파일 매핑은 `ENODEV`다.** 읽기 전용 공유 매핑은 매핑할 때의 복사본이다.

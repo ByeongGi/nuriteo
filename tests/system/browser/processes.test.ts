@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 
+import { findLibcProbe } from "../../fixtures/wali-libc/build.ts";
 import { findProbe as findWaliProbe } from "../../fixtures/wali-probe/build.ts";
 import { buildProbe } from "../../fixtures/wasi-probe/build.ts";
 
@@ -14,6 +15,8 @@ if (!fs.existsSync(wasmPath)) throw new Error(`${wasmPath.pathname} is missing; 
 const probePath = buildProbe().wasm;
 /** The WALI probe, when `pnpm build:wali-probe` has built it; CI builds it before this test. */
 const waliPath = findWaliProbe();
+/** The probe linked against wali-musl, built by the same command. */
+const libcPath = findLibcProbe()?.wasm;
 const RUNS = Number(process.env["RUNS"] ?? "5");
 const SPAWNS = Number(process.env["SPAWNS"] ?? "60");
 /** A site path for the process runner; defaults to the unbundled test entry. */
@@ -50,9 +53,15 @@ try {
       headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
     })
   );
+  await page.route("**/wali-libc-probe.wasm", (route) =>
+    route.fulfill({
+      body: libcPath === undefined ? "" : fs.readFileSync(libcPath),
+      headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
+    })
+  );
   await page.goto(baseUrl, { waitUntil: "load" });
   const result = await page.evaluate(
-    async ({ runs, spawns, entry, wali }) => {
+    async ({ runs, spawns, entry, wali, libc }) => {
       const { KernelWorkerClient } = await import("/packages/browser-host/src/kernel/kernel-worker-client.ts");
       const { AsyncClient, attachChannel } = await import("/packages/protocol/src/kernel-channel/index.ts");
       const { asyncSys, waitStatus } = await import("/packages/protocol/src/sys/index.ts");
@@ -209,6 +218,34 @@ try {
           waliRuns.push({ text, status: waitStatus((await reader.wait4(pid, 0)).wstatus) });
         }
       }
+      // A program linked against libc: longjmp is a wasm exception, and posix_spawn starts children.
+      const libcRuns: { text: string; status: unknown }[] = [];
+      if (libc) {
+        const libcBytes = new Uint8Array(await (await fetch("/wali-libc-probe.wasm")).arrayBuffer());
+        const libcFd = await shell.openat(AT.AT_FDCWD, "/workspace/libc-probe.wasm", O.O_WRONLY | O.O_CREAT, 0o755);
+        for (let rest = libcBytes; rest.byteLength > 0;) {
+          rest = rest.subarray(await shell.write(libcFd, rest.subarray(0, 1 << 19)));
+        }
+        await shell.close(libcFd);
+        const notesFd = await shell.openat(AT.AT_FDCWD, "/workspace/notes.txt", O.O_WRONLY | O.O_CREAT, 0o644);
+        await shell.write(notesFd, new TextEncoder().encode("notes in chrome\n"));
+        await shell.close(notesFd);
+        await shell.chdir("/workspace");
+        for (const argv of [
+          ["probe", "jump"],
+          ["probe", "spawn", "/workspace/libc-probe.wasm"]
+        ]) {
+          const [libcRead, libcWrite] = await shell.pipe2(O.O_CLOEXEC);
+          const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, "/workspace/libc-probe.wasm", {
+            argv,
+            envp: ["WHERE=chrome"],
+            actions: [{ kind: "dup2", from: libcWrite, to: 1 }]
+          });
+          await shell.close(libcWrite);
+          const text = await drain(reader, libcRead);
+          libcRuns.push({ text, status: waitStatus((await reader.wait4(pid, 0)).wstatus) });
+        }
+      }
       const snapshot = await client.processes();
       kernelWorker.terminate();
 
@@ -231,11 +268,12 @@ try {
         wasmStatus,
         spinStatus,
         waliRuns,
+        libcRuns,
         snapshot,
         bench
       };
     },
-    { runs: RUNS, spawns: SPAWNS, entry: RUNNER_ENTRY, wali: waliPath !== undefined }
+    { runs: RUNS, spawns: SPAWNS, entry: RUNNER_ENTRY, wali: waliPath !== undefined, libc: libcPath !== undefined }
   );
 
   assert.equal(result.isolated, true);
@@ -287,6 +325,21 @@ try {
       { kind: "signaled", signal: 15, core: false },
       "a WALI handler runs, then SIGTERM's default action"
     );
+  }
+  if (libcPath !== undefined) {
+    const [jump, spawned] = result.libcRuns;
+    assert.match(
+      jump?.text ?? "",
+      /^setjmp 0 on round 0\nsetjmp 10 on round 1\n[^]*out of the handler 2 times, still blocked 0\n/u,
+      "longjmp unwinds by a wasm exception in Chrome"
+    );
+    assert.deepEqual(jump?.status, { kind: "exited", code: 0 });
+    assert.match(
+      spawned?.text ?? "",
+      /^from\na child\ninherited stdout: reaped ours 1, exit 0\n[^]*abort: reaped ours 1, signal 6\n[^]*through a pipe: NOTES IN CHROME\n[^]*by name on PATH: reaped ours 1, exit 0\n/u,
+      "a libc program spawns children in Chrome"
+    );
+    assert.deepEqual(spawned?.status, { kind: "exited", code: 0 });
   }
   assert.deepEqual(
     result.snapshot.processes.map((process) => process.runner),

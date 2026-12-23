@@ -37,6 +37,7 @@ const CASES: readonly Case[] = [
   { args: ["socket"], label: "socketpair, a Unix and a TCP listener with a client, options, shutdown" },
   { args: ["spawn", SELF], label: "posix_spawn: file actions, attributes, PATH, exit and signal statuses" },
   { args: ["shell"], label: "system and popen through /bin/sh" },
+  { args: ["jump"], label: "setjmp and longjmp, out of deep calls and out of a signal handler" },
   { args: ["time"], label: "nanosleep, time, gmtime" },
   { args: ["format"], label: "printf, libm, strtod, getcwd, stderr" },
   { args: ["exit", "9"], label: "exit code" },
