@@ -3,17 +3,21 @@ import { useEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils.ts";
 import { loadContainerCase } from "../example/cases/load-case.ts";
 import { publishedExamplePath, scriptSrcFromHtml, spaPreviewDocument } from "../example/cases/load-patterns.ts";
-import { loadActions, mountEditorDraft, runLoadAction, type CaseAction, type ContainerCaseMount, type LoadAction } from "../example/cases/mount-case.ts";
+import {
+  loadActions,
+  mountEditorDraft,
+  runLoadAction,
+  type CaseAction,
+  type ContainerCaseMount,
+  type LoadAction
+} from "../example/cases/mount-case.ts";
 import { containerCaseKinds, type ContainerCase, type ContainerCaseKind } from "../example/cases/types.ts";
 import { useDocsPreferences } from "../preferences.tsx";
 import { CodeEditor } from "./code-editor.tsx";
 
 const PREVIEW_INPUT_MS = 200;
 
-type SpaPreview =
-  | { kind: "loading" }
-  | { kind: "ready"; doc: string }
-  | { kind: "unavailable" };
+type SpaPreview = { kind: "loading" } | { kind: "ready"; doc: string } | { kind: "unavailable" };
 
 const copy = {
   ko: {
@@ -26,7 +30,8 @@ const copy = {
     previewHint: "이름을 입력하고 남기기를 누릅니다.",
     previewLoading: "화면을 준비하고 있습니다.",
     previewUnavailable: "index.html에서 module script를 찾지 못했습니다.",
-    nextSourceOnly: "이 파일은 에디터에서 고칩니다. 적용하면 컨테이너가 소스를 다시 읽습니다. 이 페이지는 Next를 렌더하지 않습니다.",
+    nextSourceOnly:
+      "이 파일은 에디터에서 고칩니다. 적용하면 컨테이너가 소스를 다시 읽습니다. 이 페이지는 Next를 렌더하지 않습니다.",
     idle: "아직 올리지 않았습니다.",
     isolated: "이 호스트는 Cross-Origin Isolation이 없습니다. 파일은 볼 수 있습니다. 부팅은 실행하지 않습니다.",
     failed: "마운트하지 못했습니다.",
@@ -43,7 +48,10 @@ const copy = {
       next: { title: "Next.js", detail: "App Router의 app/page.tsx입니다. previewScript는 pnpm dev입니다." }
     },
     actions: {
-      all: { title: "파일을 모두 올리고 엔트리를 읽습니다", detail: "케이스 전부를 맵에 넣고 부팅한 뒤 엔트리를 읽습니다." },
+      all: {
+        title: "파일을 모두 올리고 엔트리를 읽습니다",
+        detail: "케이스 전부를 맵에 넣고 부팅한 뒤 엔트리를 읽습니다."
+      },
       each: { title: "파일을 하나씩 씁니다", detail: "writeFile을 경로마다 호출한 뒤 부팅합니다." },
       fetch: { title: "고른 파일을 주소에서 가져옵니다", detail: "이 사이트가 공개한 그 파일만 씁니다." },
       replace: { title: "엔트리만 바꿉니다", detail: "트리를 올린 뒤 엔트리에 replaced-entry를 씁니다." },
@@ -66,7 +74,8 @@ const copy = {
     previewHint: "Type a name, then press the button to keep it.",
     previewLoading: "Preparing the screen.",
     previewUnavailable: "No module script was found in index.html.",
-    nextSourceOnly: "Edit this file in the editor. Apply makes the container read the source back. This page does not render Next.",
+    nextSourceOnly:
+      "Edit this file in the editor. Apply makes the container read the source back. This page does not render Next.",
     previewNone: "No dev-server script",
     status: "status just after boot",
     protocol: "protocol",
@@ -80,13 +89,25 @@ const copy = {
       next: { title: "Next.js", detail: "App Router app/page.tsx. previewScript is pnpm dev." }
     },
     actions: {
-      all: { title: "Mount every file and read the entry", detail: "Put the whole case in the map, boot, and read the entry." },
+      all: {
+        title: "Mount every file and read the entry",
+        detail: "Put the whole case in the map, boot, and read the entry."
+      },
       each: { title: "Write one file at a time", detail: "Call writeFile for each path, then boot." },
       fetch: { title: "Fetch the selected file", detail: "Write only the file this site publishes at that path." },
-      replace: { title: "Replace only the entry", detail: "Write the tree, then replace the entry with replaced-entry." },
-      script: { title: "Load the script the HTML points at", detail: "Write index.html and the module script it names." },
+      replace: {
+        title: "Replace only the entry",
+        detail: "Write the tree, then replace the entry with replaced-entry."
+      },
+      script: {
+        title: "Load the script the HTML points at",
+        detail: "Write index.html and the module script it names."
+      },
       prefix: { title: "Load one directory", detail: "Write only src/ for the SPA, or app/ for Next." },
-      missing: { title: "Read a path that was never written", detail: "missing.txt rejects. The entry read still succeeds." },
+      missing: {
+        title: "Read a path that was never written",
+        detail: "missing.txt rejects. The entry read still succeeds."
+      },
       editor: { title: "Applied the editor to the container", detail: "Wrote the editor files and read them back." }
     }
   }
@@ -253,7 +274,12 @@ export function ContainerCases() {
                   return (
                     <li key={file.path}>
                       <button
-                        className={cn("rounded-md px-3 py-1.5 text-left font-mono text-sm whitespace-nowrap", active ? "bg-selected text-foreground" : "text-muted-foreground hover:bg-hover hover:text-foreground")}
+                        className={cn(
+                          "rounded-md px-3 py-1.5 text-left font-mono text-sm whitespace-nowrap",
+                          active
+                            ? "bg-selected text-foreground"
+                            : "text-muted-foreground hover:bg-hover hover:text-foreground"
+                        )}
                         type="button"
                         aria-pressed={active}
                         onClick={() => setFilePath(file.path)}
@@ -272,13 +298,21 @@ export function ContainerCases() {
       <ul className="m-0 list-none border-t border-border p-0">
         <li className="border-b border-border">
           <button
-            className={cn("block w-full px-4 py-3 text-left disabled:cursor-not-allowed", actionRowClass(chosen === "editor", !isolated || pending || project === null))}
+            className={cn(
+              "block w-full px-4 py-3 text-left disabled:cursor-not-allowed",
+              actionRowClass(chosen === "editor", !isolated || pending || project === null)
+            )}
             type="button"
             aria-pressed={chosen === "editor"}
             disabled={!isolated || pending || project === null}
             onClick={() => void applyEditor()}
           >
-            <span className={cn("font-medium", !isolated || pending || project === null ? "text-muted-foreground" : "text-foreground")}>
+            <span
+              className={cn(
+                "font-medium",
+                !isolated || pending || project === null ? "text-muted-foreground" : "text-foreground"
+              )}
+            >
               {text.apply}
             </span>
             <span className="mt-1 block text-sm text-muted-foreground">{text.actions.editor.detail}</span>
@@ -286,7 +320,14 @@ export function ContainerCases() {
         </li>
       </ul>
       <div className="px-4 pb-4">
-        <MountResult text={text} error={error} isolated={isolated} mount={mount} pending={pending} pendingLabel={chosen === "editor" ? text.applying : text.mounting} />
+        <MountResult
+          text={text}
+          error={error}
+          isolated={isolated}
+          mount={mount}
+          pending={pending}
+          pendingLabel={chosen === "editor" ? text.applying : text.mounting}
+        />
       </div>
       <ul className="m-0 list-none border-t border-border p-0">
         {loadActions.map((action) => {
@@ -296,13 +337,18 @@ export function ContainerCases() {
           return (
             <li key={action} className="border-b border-border last:border-b-0">
               <button
-                className={cn("block w-full px-4 py-3 text-left disabled:cursor-not-allowed", actionRowClass(active, disabled))}
+                className={cn(
+                  "block w-full px-4 py-3 text-left disabled:cursor-not-allowed",
+                  actionRowClass(active, disabled)
+                )}
                 type="button"
                 aria-pressed={active}
                 disabled={disabled}
                 onClick={() => void run(action)}
               >
-                <span className={cn("font-medium", disabled ? "text-muted-foreground" : "text-foreground")}>{item.title}</span>
+                <span className={cn("font-medium", disabled ? "text-muted-foreground" : "text-foreground")}>
+                  {item.title}
+                </span>
                 <span className="mt-1 block text-sm text-muted-foreground">{actionDetail(action)}</span>
               </button>
             </li>
@@ -343,12 +389,22 @@ function MountResult({
   return (
     <div className="mt-4 border-t border-muted-border pt-3 text-sm">
       <p className="m-0 font-medium text-foreground">{text.actions[mount.action].title}</p>
-      <p className="mt-2 mb-0 text-foreground">{text.status}: {mount.status}. {text.protocol} {mount.protocolVersion}. {preview}</p>
+      <p className="mt-2 mb-0 text-foreground">
+        {text.status}: {mount.status}. {text.protocol} {mount.protocolVersion}. {preview}
+      </p>
       <PathList label={text.written} paths={mount.written} />
       <PathList label={text.listing} paths={children} />
-      {mount.rejectedPath ? <p className="mt-3 mb-0 text-foreground">{text.rejected}: {mount.rejectedPath}</p> : null}
-      <p className="mt-3 mb-1 font-mono text-xs text-muted-foreground">{text.entry} {mount.entryPath}</p>
-      <pre className="m-0 overflow-auto font-mono text-sm leading-relaxed"><code>{mount.entry}</code></pre>
+      {mount.rejectedPath ? (
+        <p className="mt-3 mb-0 text-foreground">
+          {text.rejected}: {mount.rejectedPath}
+        </p>
+      ) : null}
+      <p className="mt-3 mb-1 font-mono text-xs text-muted-foreground">
+        {text.entry} {mount.entryPath}
+      </p>
+      <pre className="m-0 overflow-auto font-mono text-sm leading-relaxed">
+        <code>{mount.entry}</code>
+      </pre>
     </div>
   );
 }
@@ -363,12 +419,27 @@ function LivePreview({ kind, preview, text }: { kind: ContainerCaseKind; preview
         <p className="m-0 text-sm font-medium text-foreground">{text.browserPreview}</p>
         <p className="mt-1 mb-0 text-sm text-muted-foreground">{text.previewHint}</p>
       </div>
-      <PreviewSurface preview={preview} title={text.browserPreview} loading={text.previewLoading} unavailable={text.previewUnavailable} />
+      <PreviewSurface
+        preview={preview}
+        title={text.browserPreview}
+        loading={text.previewLoading}
+        unavailable={text.previewUnavailable}
+      />
     </div>
   );
 }
 
-function PreviewSurface({ preview, title, loading, unavailable }: { preview: SpaPreview; title: string; loading: string; unavailable: string }) {
+function PreviewSurface({
+  preview,
+  title,
+  loading,
+  unavailable
+}: {
+  preview: SpaPreview;
+  title: string;
+  loading: string;
+  unavailable: string;
+}) {
   switch (preview.kind) {
     case "ready":
       return <iframe className="h-96 w-full border-0" sandbox="allow-scripts" srcDoc={preview.doc} title={title} />;

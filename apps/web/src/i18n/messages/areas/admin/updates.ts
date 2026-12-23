@@ -54,12 +54,14 @@ export const updates = defineMessages(
       },
       current: {
         badge: "할 일 없음",
-        description: "설치된 버전에 필요한 업데이트가 모두 적용되어 있습니다. 새 릴리스가 나왔는지는 이 화면에서 확인하지 않습니다.",
+        description:
+          "설치된 버전에 필요한 업데이트가 모두 적용되어 있습니다. 새 릴리스가 나왔는지는 이 화면에서 확인하지 않습니다.",
         title: "설치된 버전을 그대로 사용하면 됩니다"
       },
       ready: {
         badge: "승인 대기",
-        description: "사전 점검을 통과했습니다. 승인을 기록한 뒤 서버에서 업데이트를 실행하세요. 실행하기 전에 백업을 만들어 두세요.",
+        description:
+          "사전 점검을 통과했습니다. 승인을 기록한 뒤 서버에서 업데이트를 실행하세요. 실행하기 전에 백업을 만들어 두세요.",
         title: "업데이트할 준비가 되었습니다"
       }
     },
@@ -86,7 +88,8 @@ export const updates = defineMessages(
     failurePolicy: "실패했을 때",
     deployNote: "배포 도구는 업데이트 직전에 서버 이미지와 오브젝트 스토리지를 다시 확인합니다.",
     confirmTitle: "이 업데이트를 승인할까요?",
-    confirmDescription: "{target} 업데이트를 승인했다는 기록을 남깁니다. 업데이트는 시작되지 않으며, 서버에서 직접 실행해야 합니다. 최근 관리자 재인증이 필요합니다.",
+    confirmDescription:
+      "{target} 업데이트를 승인했다는 기록을 남깁니다. 업데이트는 시작되지 않으며, 서버에서 직접 실행해야 합니다. 최근 관리자 재인증이 필요합니다.",
     recording: "기록하는 중…",
     record: "승인 기록",
     history: {
@@ -157,7 +160,8 @@ export const updates = defineMessages(
     states: {
       blocked: {
         badge: "Cannot update",
-        description: "The update cannot be approved until the problems below are resolved. The current version keeps working.",
+        description:
+          "The update cannot be approved until the problems below are resolved. The current version keeps working.",
         title: "Some problems must be resolved before updating"
       },
       current: {
@@ -167,7 +171,8 @@ export const updates = defineMessages(
       },
       ready: {
         badge: "Awaiting approval",
-        description: "Preflight checks passed. Record an approval, then run the update on the server. Make a backup before running it.",
+        description:
+          "Preflight checks passed. Record an approval, then run the update on the server. Make a backup before running it.",
         title: "Ready to update"
       }
     },
@@ -194,7 +199,8 @@ export const updates = defineMessages(
     failurePolicy: "On failure",
     deployNote: "The deployment tool checks the server images and object storage again right before updating.",
     confirmTitle: "Approve this update?",
-    confirmDescription: "Records that you approved the {target} update. The update does not start; it must be run on the server. Requires a recent administrator re-authentication.",
+    confirmDescription:
+      "Records that you approved the {target} update. The update does not start; it must be run on the server. Requires a recent administrator re-authentication.",
     recording: "Recording…",
     record: "Record approval",
     history: {

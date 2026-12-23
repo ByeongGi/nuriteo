@@ -27,8 +27,8 @@ export async function POST(request: Request): Promise<NextResponse> {
     return problem(503, "SHARE_PREVIEW_NOT_CONFIGURED");
   }
   if (
-    request.headers.get("origin") !== configuration.applicationOrigin
-    || request.headers.get("content-type") !== "application/json"
+    request.headers.get("origin") !== configuration.applicationOrigin ||
+    request.headers.get("content-type") !== "application/json"
   ) {
     cancel(request.body);
     return problem(403, "SHARE_PREVIEW_BINDING_REJECTED");
@@ -73,19 +73,21 @@ async function readInput(request: Request): Promise<{ readonly port: number; rea
     return null;
   }
   let value: unknown;
-  try { value = JSON.parse(text); } catch { return null; }
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
   if (
-    typeof value !== "object" || value === null || Array.isArray(value)
-    || Object.keys(value).sort().join("|") !== "port|token"
-  ) return null;
+    typeof value !== "object" ||
+    value === null ||
+    Array.isArray(value) ||
+    Object.keys(value).sort().join("|") !== "port|token"
+  )
+    return null;
   const { port, token } = value as Record<string, unknown>;
-  if (
-    !isProjectShareToken(token)
-    || typeof port !== "number"
-    || !Number.isInteger(port)
-    || port < 1
-    || port > 65_535
-  ) return null;
+  if (!isProjectShareToken(token) || typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535)
+    return null;
   return { port, token };
 }
 
@@ -108,7 +110,13 @@ function cancel(stream: ReadableStream<Uint8Array> | null): void {
 
 function problem(status: number, code: string): NextResponse {
   return NextResponse.json(
-    { code, detail: "Share preview binding request rejected.", status, title: "Preview unavailable", type: "about:blank" },
+    {
+      code,
+      detail: "Share preview binding request rejected.",
+      status,
+      title: "Preview unavailable",
+      type: "about:blank"
+    },
     { headers: { "Cache-Control": "no-store", "Content-Type": "application/problem+json" }, status }
   );
 }

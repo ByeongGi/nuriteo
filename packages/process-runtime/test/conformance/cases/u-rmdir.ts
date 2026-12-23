@@ -14,7 +14,11 @@ export const CASES: readonly Case[] = [
   { name: "parents-trailing-slash", script: "mkdir -p a/b && rmdir -p a/b/; echo status $?; ls a" },
   { name: "verbose", script: "rmdir -v dir/empty" },
   { name: "dot", script: "cd dir/empty && rmdir .; echo status $?", stderr: "exact" },
-  { name: "readonly-parent", script: "mkdir -p t/u && chmod 555 t && rmdir t/u; echo status $?; chmod 755 t", stderr: "exact" },
+  {
+    name: "readonly-parent",
+    script: "mkdir -p t/u && chmod 555 t && rmdir t/u; echo status $?; chmod 755 t",
+    stderr: "exact"
+  },
   { name: "no-operand", script: "rmdir; echo status $?", stderr: "exact" },
   { name: "bad-option", script: "rmdir -z x; echo status $?", stderr: "exact" }
 ];

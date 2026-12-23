@@ -10,7 +10,11 @@ export interface ProjectOriginSummary {
   readonly label: string;
 }
 
-export function projectOriginSummary(origin: ProjectOrigin, workspaces: readonly Workspace[], t: Pick<Messages, "projectPanels"> = ko): ProjectOriginSummary {
+export function projectOriginSummary(
+  origin: ProjectOrigin,
+  workspaces: readonly Workspace[],
+  t: Pick<Messages, "projectPanels"> = ko
+): ProjectOriginSummary {
   const o = t.projectPanels.origin;
   if (origin.kind === "published-example") {
     const publicId = origin.sourcePublicId;
@@ -18,9 +22,10 @@ export function projectOriginSummary(origin: ProjectOrigin, workspaces: readonly
     const version = origin.sourceVersionNumber;
     if (publicId === null) return { href: null, label: name };
     return {
-      href: version === null
-        ? `/examples/${encodeURIComponent(publicId)}`
-        : `/examples/${encodeURIComponent(publicId)}/versions/${version}`,
+      href:
+        version === null
+          ? `/examples/${encodeURIComponent(publicId)}`
+          : `/examples/${encodeURIComponent(publicId)}/versions/${version}`,
       label: version === null ? name : formatMessage(o.versionLabel, { name, version })
     };
   }
@@ -29,9 +34,10 @@ export function projectOriginSummary(origin: ProjectOrigin, workspaces: readonly
   if (source === null) return { href: null, label };
   const workspace = workspaces.find((item) => item.ownerType === source.ownerType && item.ownerId === source.ownerId);
   return {
-    href: workspace === undefined
-      ? null
-      : `/workspaces/${encodeURIComponent(workspace.storageScopeId)}/projects/${encodeURIComponent(source.id)}/studio`,
+    href:
+      workspace === undefined
+        ? null
+        : `/workspaces/${encodeURIComponent(workspace.storageScopeId)}/projects/${encodeURIComponent(source.id)}/studio`,
     label
   };
 }

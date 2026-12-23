@@ -107,7 +107,10 @@ export async function siteResponse(
   }
   if (![200, 304, 404].includes(upstream.status)) {
     void upstream.body?.cancel().catch(() => undefined);
-    return siteError(upstream.status === 503 ? 503 : 502, upstream.status === 503 ? "Service Unavailable" : "Bad Gateway");
+    return siteError(
+      upstream.status === 503 ? 503 : 502,
+      upstream.status === 503 ? "Service Unavailable" : "Bad Gateway"
+    );
   }
   const responseHeaders = new Headers(SITE_ISOLATION_HEADERS);
   for (const name of FORWARDED_RESPONSE_HEADERS) {
@@ -123,7 +126,12 @@ export async function siteResponse(
 /** A plain-text error carrying the isolation headers. */
 export function siteError(status: number, message: string, extra: Record<string, string> = {}): Response {
   return new Response(message, {
-    headers: { ...SITE_ISOLATION_HEADERS, "Cache-Control": "no-store", "Content-Type": "text/plain; charset=utf-8", ...extra },
+    headers: {
+      ...SITE_ISOLATION_HEADERS,
+      "Cache-Control": "no-store",
+      "Content-Type": "text/plain; charset=utf-8",
+      ...extra
+    },
     status
   });
 }

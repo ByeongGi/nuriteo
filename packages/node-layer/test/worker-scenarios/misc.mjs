@@ -5,12 +5,15 @@ import { Worker, BroadcastChannel, setEnvironmentData, getEnvironmentData, SHARE
 setEnvironmentData("k", { v: 1 });
 const bc = new BroadcastChannel("chan");
 const heard = once(bc, "message");
-const w = new Worker(`
+const w = new Worker(
+  `
 const { BroadcastChannel, getEnvironmentData, parentPort, Worker } = require("node:worker_threads");
 const bc = new BroadcastChannel("chan"); bc.postMessage("from worker " + JSON.stringify(getEnvironmentData("k"))); bc.close();
 const nested = new Worker("require('node:worker_threads').parentPort.postMessage('nested ' + require('node:worker_threads').threadId)", { eval: true });
 nested.on("message", (m) => parentPort.postMessage(m));
-`, { eval: true });
+`,
+  { eval: true }
+);
 // Listen before awaiting anything: the worker may post and exit while an earlier await waits.
 const message = once(w, "message");
 const exited = once(w, "exit");
@@ -22,7 +25,11 @@ console.log("exit", (await exited)[0]);
 const quiet = new Worker("setInterval(() => {}, 1000)", { eval: true });
 quiet.unref();
 
-const out = new Worker("console.log('captured'); process.stderr.write('err\\n')", { eval: true, stdout: true, stderr: true });
+const out = new Worker("console.log('captured'); process.stderr.write('err\\n')", {
+  eval: true,
+  stdout: true,
+  stderr: true
+});
 let text = "";
 out.stdout.on("data", (d) => (text += d));
 out.stderr.on("data", (d) => (text += d));

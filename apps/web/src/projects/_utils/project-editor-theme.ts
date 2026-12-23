@@ -7,7 +7,10 @@ export type EditorThemePreference = (typeof EDITOR_THEME_PREFERENCES)[number];
 
 export const EDITOR_THEME_CHANGE_EVENT = "nuriteo:studio-editor-theme-change";
 
-export function editorThemeOptions(t: Pick<Messages, "projectPanels"> = ko, customThemeName?: string): readonly {
+export function editorThemeOptions(
+  t: Pick<Messages, "projectPanels"> = ko,
+  customThemeName?: string
+): readonly {
   readonly label: string;
   readonly value: EditorThemePreference;
 }[] {
@@ -18,7 +21,6 @@ export function editorThemeOptions(t: Pick<Messages, "projectPanels"> = ko, cust
     ...(customThemeName === undefined ? [] : [{ label: customThemeName, value: "custom" as const }])
   ];
 }
-
 
 /** The theme imported from a VS Code theme file, if any: `custom` among the preferences. */
 export interface StoredEditorTheme {

@@ -27,4 +27,6 @@ assert.ok(nonAscii > 0, "some modules carry non-ASCII text");
 assert.ok(Object.keys(sources).length > files.length, "the table also holds the embedded deps");
 assert.deepEqual(libSources(encodeLibTable({ "a/ü": "ünïcode ✓", b: "" })), { "a/ü": "ünïcode ✓", b: "" });
 assert.throws(() => libSources(table.subarray(0, 64)), /not a Node lib table/);
-console.log(`lib table test ok: ${files.length} lib modules read back from plain and shared buffers, ${nonAscii} with non-ASCII text`);
+console.log(
+  `lib table test ok: ${files.length} lib modules read back from plain and shared buffers, ${nonAscii} with non-ASCII text`
+);

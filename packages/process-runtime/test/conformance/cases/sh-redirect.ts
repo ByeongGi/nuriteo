@@ -29,7 +29,7 @@ const table: readonly (readonly [name: string, script: string, stdin?: string])[
   ["redirect-quoted-space", "echo s > 'sp ace.txt'; cat 'sp ace.txt'"],
   ["redirect-glob-target", "echo g > *.nomatch; cat '*.nomatch'"],
   ["redirect-builtin-restored", "echo a > b1.txt; echo b; cat b1.txt"],
-  ["redirect-loop-input", "while read l; do echo \"<$l>\"; done < b.txt"],
+  ["redirect-loop-input", 'while read l; do echo "<$l>"; done < b.txt'],
   ["redirect-compound-stdin", "{ read a; read b; echo $b $a; } < a.txt"],
   ["exec-redirect-persist", "exec > ex.txt; echo hidden; exec >/dev/tty 2>/dev/null; cat ex.txt >&2"],
   ["exec-stdout-file", "exec 3> ex3.txt; echo via3 >&3; exec 3>&-; cat ex3.txt"],
@@ -39,7 +39,7 @@ const table: readonly (readonly [name: string, script: string, stdin?: string])[
   ["heredoc", "cat <<EOF\nline one\nline two\nEOF"],
   ["heredoc-expand", "x=val; cat <<EOF\nx is $x\nsum $((1+2)) cmd $(echo sub)\nEOF"],
   ["heredoc-quoted-delim", "x=val; cat <<'EOF'\nx is $x\n$(echo no)\nEOF"],
-  ["heredoc-dquoted-delim", "x=val; cat <<\"EOF\"\n$x\nEOF"],
+  ["heredoc-dquoted-delim", 'x=val; cat <<"EOF"\n$x\nEOF'],
   ["heredoc-backslash-delim", "x=val; cat <<\\EOF\n$x\nEOF"],
   ["heredoc-tabs", "cat <<-EOF\n\tindented\n\t\tdouble\n\tEOF"],
   ["heredoc-tabs-not-spaces", "cat <<-EOF\n  spaces stay\n\tEOF"],
@@ -56,7 +56,11 @@ const table: readonly (readonly [name: string, script: string, stdin?: string])[
   ["heredoc-fd", "cat 3<<EOF <&3\nfd three\nEOF"],
   ["heredoc-in-if", "if true; then\ncat <<EOF\ninside if\nEOF\nfi"],
   ["heredoc-at", "set -- a b; cat <<EOF\n$@ $# $*\nEOF"],
-  ["heredoc-cmdsub-multiline", "cat <<EOF\n$(echo one\necho two)\nEOF"],
+  ["heredoc-cmdsub-multiline", "cat <<EOF\n$(echo one\necho two)\nEOF"]
 ];
 
-export const CASES: readonly Case[] = table.map(([name, script, stdin]) => ({ name, script, ...(stdin === undefined ? {} : { stdin }) }));
+export const CASES: readonly Case[] = table.map(([name, script, stdin]) => ({
+  name,
+  script,
+  ...(stdin === undefined ? {} : { stdin })
+}));

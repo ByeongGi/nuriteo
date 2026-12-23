@@ -8,8 +8,8 @@ const files = [
   { kind: "binary", path: "public/logo.png" }
 ];
 const sources = new Map([
-  ["src/App.tsx", "export const title = \"Hello\";\n"],
-  ["src/main.tsx", "console.log(\"hello\");\n"],
+  ["src/App.tsx", 'export const title = "Hello";\n'],
+  ["src/main.tsx", 'console.log("hello");\n'],
   ["public/logo.png", "Hello"]
 ]);
 
@@ -24,8 +24,8 @@ const literal = planProjectContentReplace({
 
 assert.equal(literal.error, undefined);
 assert.deepEqual(literal.updates, [
-  { content: "export const title = \"안녕\";\n", path: "src/App.tsx", replacements: 1 },
-  { content: "console.log(\"안녕\");\n", path: "src/main.tsx", replacements: 1 }
+  { content: 'export const title = "안녕";\n', path: "src/App.tsx", replacements: 1 },
+  { content: 'console.log("안녕");\n', path: "src/main.tsx", replacements: 1 }
 ]);
 
 const unsaved = planProjectContentReplace({
@@ -39,12 +39,17 @@ const unsaved = planProjectContentReplace({
   useRegularExpression: false
 });
 
-assert.deepEqual(unsaved.updates, [
-  { content: "kept", path: "src/App.tsx", replacements: 1 }
-]);
+assert.deepEqual(unsaved.updates, [{ content: "kept", path: "src/App.tsx", replacements: 1 }]);
 
 for (const matchCase of [true, false]) {
-  const dollars = planProjectContentReplace({ files, matchCase, query: "hello", readText: () => "hello", replacement: "$$a$&$1", useRegularExpression: false });
+  const dollars = planProjectContentReplace({
+    files,
+    matchCase,
+    query: "hello",
+    readText: () => "hello",
+    replacement: "$$a$&$1",
+    useRegularExpression: false
+  });
   assert.equal(dollars.updates[0]?.content, "$$a$&$1", "a literal replacement is inserted as typed");
 }
 

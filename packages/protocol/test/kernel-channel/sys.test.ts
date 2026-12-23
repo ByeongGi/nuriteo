@@ -69,12 +69,20 @@ const text = new TextDecoder();
   const request = kernel.last;
   assert.equal(request.nr, 56);
   assert.deepEqual([arg(request, 0), arg(request, 2), arg(request, 3)], [-100n, 0o102n, 0o644n]);
-  assert.deepEqual([...request.input(arg(request, 1), 7)], [...utf8.encode("/tmp/a"), 0], "path is sent NUL-terminated");
+  assert.deepEqual(
+    [...request.input(arg(request, 1), 7)],
+    [...utf8.encode("/tmp/a"), 0],
+    "path is sent NUL-terminated"
+  );
 
   for (const path of ["/tmp/\u00e9", "/tmp/\u{1f600}x", "/\u007f"]) {
     sys.openat(-100, path, 0, 0);
     const bytes = [...utf8.encode(path), 0];
-    assert.deepEqual([...kernel.last.input(arg(kernel.last, 1), bytes.length)], bytes, `${JSON.stringify(path)} is sent as UTF-8`);
+    assert.deepEqual(
+      [...kernel.last.input(arg(kernel.last, 1), bytes.length)],
+      bytes,
+      `${JSON.stringify(path)} is sent as UTF-8`
+    );
   }
 
   sys.openat(-100, new Uint8Array([0x2f, 0x62]), 0, 0);
@@ -161,7 +169,11 @@ const text = new TextDecoder();
     { events: 1, data: 0xdead_beef_cafe_f00dn },
     { events: 4, data: 7n }
   ]);
-  assert.deepEqual([arg(kernel.last, 2), arg(kernel.last, 4), arg(kernel.last, 5)], [8n, 0n, 8n], "NULL sigmask, sigsetsize 8");
+  assert.deepEqual(
+    [arg(kernel.last, 2), arg(kernel.last, 4), arg(kernel.last, 5)],
+    [8n, 0n, 8n],
+    "NULL sigmask, sigsetsize 8"
+  );
 
   kernel.handler = () => 0;
   sys.epoll_ctl(4, 1, 0, { events: 1, data: 2n ** 63n });
@@ -248,7 +260,10 @@ const text = new TextDecoder();
   assert.equal(sys.write(1, new Uint8Array(1000)), room, "an error after the first frame returns the bytes written");
 
   kernel.handler = () => -ERRNO.EPIPE;
-  assert.throws(() => sys.write(1, new Uint8Array(1000)), (error) => error instanceof SyscallError && error.errno === ERRNO.EPIPE);
+  assert.throws(
+    () => sys.write(1, new Uint8Array(1000)),
+    (error) => error instanceof SyscallError && error.errno === ERRNO.EPIPE
+  );
 
   const offsets: bigint[] = [];
   kernel.handler = (request) => {
@@ -304,7 +319,11 @@ const text = new TextDecoder();
   const file = sys.nuriteo_readfile(-100, "/a", 0, 1 << 20);
   assert.equal(file.statbuf.st_size, 5);
   assert.equal(text.decode(file.buf), "hello");
-  assert.equal(arg(kernel.last, 5), BigInt(256 - 3 - Stat.size), "the buffer gets the room left after the path and stat");
+  assert.equal(
+    arg(kernel.last, 5),
+    BigInt(256 - 3 - Stat.size),
+    "the buffer gets the room left after the path and stat"
+  );
 }
 
 {
@@ -341,19 +360,32 @@ const text = new TextDecoder();
     request.output(arg(request, 1), Number(arg(request, 2))).set(utf8.encode("abc"));
     return 3;
   };
-  const sys = asyncSys({ channel: kernel.channel, invoke: async (nr, args, decode) => kernel.invoke("sync", nr, args, decode) });
+  const sys = asyncSys({
+    channel: kernel.channel,
+    invoke: async (nr, args, decode) => kernel.invoke("sync", nr, args, decode)
+  });
   assert.equal(await sys.getpid(), 42);
   assert.equal(text.decode(await sys.read(0, 16)), "abc", "the async flavor decodes like the sync one");
 
   kernel.handler = () => -ERRNO.EBADF;
-  await assert.rejects(sys.close(9), (error) => error instanceof SyscallError && error.message === "close failed: EBADF (9)");
+  await assert.rejects(
+    sys.close(9),
+    (error) => error instanceof SyscallError && error.message === "close failed: EBADF (9)"
+  );
 
-  const parked = parkSys({ channel: kernel.channel, invoke: async (nr, args, decode) => kernel.invoke("park", nr, args, decode) });
+  const parked = parkSys({
+    channel: kernel.channel,
+    invoke: async (nr, args, decode) => kernel.invoke("park", nr, args, decode)
+  });
   kernel.handler = (request) => {
     view(request.output(arg(request, 1), EpollEvent.size).fill(0)).setUint32(0, 1, true);
     return 1;
   };
-  assert.deepEqual(await parked.epoll_pwait(3, 1, -1, null), [{ events: 1, data: 0n }], "the park flavor uses the park slot");
+  assert.deepEqual(
+    await parked.epoll_pwait(3, 1, -1, null),
+    [{ events: 1, data: 0n }],
+    "the park flavor uses the park slot"
+  );
 }
 
 function goldenFrame(prefix: string): Uint8Array {
@@ -394,7 +426,10 @@ function withoutTid(frame: Uint8Array): Uint8Array {
     { family: "inet6", address: "::1", port: 0, flowinfo: 0, scopeId: 0 },
     "IPv6 text comes back in RFC 5952 form"
   );
-  assert.deepEqual([...encodeSockaddr({ family: "inet", address: "127.0.0.1", port: 8080 }).subarray(0, 8)], [2, 0, 0x1f, 0x90, 127, 0, 0, 1]);
+  assert.deepEqual(
+    [...encodeSockaddr({ family: "inet", address: "127.0.0.1", port: 8080 }).subarray(0, 8)],
+    [2, 0, 0x1f, 0x90, 127, 0, 0, 1]
+  );
   for (const bad of [
     { family: "inet", address: "256.0.0.1", port: 1 },
     { family: "inet", address: "127.0.0.1", port: 65536 },
@@ -409,9 +444,24 @@ function withoutTid(frame: Uint8Array): Uint8Array {
   const kernel = new FakeKernel(4096);
   const sys = kernel.sys();
   kernel.handler = () => 3;
-  sys.sendmsg(3, { name: { family: "inet", address: "127.0.0.1", port: 8080 }, iov: [utf8.encode("hi"), utf8.encode("\n")], control: [{ type: "rights", fds: [5] }] }, 0);
-  const sent = kernel.channel.slots.sync.frame.bytes.slice(0, FRAME.headerLength + kernel.last.inLen + kernel.last.outLen);
-  assert.deepEqual(withoutTid(sent), withoutTid(goldenFrame("sendmsg: name, control")), "sys.sendmsg lays out the golden sendmsg frame");
+  sys.sendmsg(
+    3,
+    {
+      name: { family: "inet", address: "127.0.0.1", port: 8080 },
+      iov: [utf8.encode("hi"), utf8.encode("\n")],
+      control: [{ type: "rights", fds: [5] }]
+    },
+    0
+  );
+  const sent = kernel.channel.slots.sync.frame.bytes.slice(
+    0,
+    FRAME.headerLength + kernel.last.inLen + kernel.last.outLen
+  );
+  assert.deepEqual(
+    withoutTid(sent),
+    withoutTid(goldenFrame("sendmsg: name, control")),
+    "sys.sendmsg lays out the golden sendmsg frame"
+  );
 
   kernel.handler = (request) => {
     const header = view(request.output(arg(request, 1), 56));
@@ -444,7 +494,10 @@ function withoutTid(frame: Uint8Array): Uint8Array {
     view(request.output(arg(request, 2), 4)).setUint32(0, 28, true);
     return 5;
   };
-  assert.deepEqual(sys.accept4(3, 0), { fd: 5, addr: { family: "inet6", address: "::1", port: 9, flowinfo: 0, scopeId: 0 } });
+  assert.deepEqual(sys.accept4(3, 0), {
+    fd: 5,
+    addr: { family: "inet6", address: "::1", port: 9, flowinfo: 0, scopeId: 0 }
+  });
   assert.equal(view(kernel.last.output(arg(kernel.last, 2), 4)).getUint32(0, true), 28);
 
   kernel.handler = (request) => {
@@ -452,18 +505,29 @@ function withoutTid(frame: Uint8Array): Uint8Array {
     view(request.output(arg(request, 5), 4)).setUint32(0, 0, true);
     return 3;
   };
-  assert.deepEqual(sys.recvfrom(3, 16, 0), { buf: utf8.encode("xyz"), src_addr: null }, "recvfrom reports no address on a connected stream");
+  assert.deepEqual(
+    sys.recvfrom(3, 16, 0),
+    { buf: utf8.encode("xyz"), src_addr: null },
+    "recvfrom reports no address on a connected stream"
+  );
 
   kernel.handler = (request) => {
     request.output(arg(request, 3), 4).set([1, 0, 0, 0]);
     view(request.output(arg(request, 4), 4)).setUint32(0, 4, true);
     return 0;
   };
-  assert.deepEqual(sys.getsockopt(3, 1, 4, 8), new Uint8Array([1, 0, 0, 0]), "getsockopt returns the bytes the kernel wrote");
+  assert.deepEqual(
+    sys.getsockopt(3, 1, 4, 8),
+    new Uint8Array([1, 0, 0, 0]),
+    "getsockopt returns the bytes the kernel wrote"
+  );
 
   kernel.handler = () => 0;
   sys.futex({ addr: 0x1000n, value: 7 }, 0, 7, { tv_sec: 1, tv_nsec: 0 }, null, 0);
-  const futex = kernel.channel.slots.sync.frame.bytes.slice(0, FRAME.headerLength + kernel.last.inLen + kernel.last.outLen);
+  const futex = kernel.channel.slots.sync.frame.bytes.slice(
+    0,
+    FRAME.headerLength + kernel.last.inLen + kernel.last.outLen
+  );
   assert.deepEqual(withoutTid(futex), withoutTid(goldenFrame("futex:")), "sys.futex lays out the golden futex frame");
 }
 
@@ -479,12 +543,22 @@ function withoutTid(frame: Uint8Array): Uint8Array {
     return bytes;
   };
   const odd = Uint8Array.of(0x61, 0xff, 0x80);
-  const events = inotifyEvents(new Uint8Array([...record(1, 0x100, 0, utf8.encode("a.txt"), 16), ...record(1, 0x40, 9, new Uint8Array(), 0), ...record(2, 0x200, 0, odd, 8)]));
-  assert.deepEqual(events, [
-    { wd: 1, mask: 0x100, cookie: 0, name: "a.txt", name_bytes: utf8.encode("a.txt") },
-    { wd: 1, mask: 0x40, cookie: 9, name: "", name_bytes: new Uint8Array() },
-    { wd: 2, mask: 0x200, cookie: 0, name: "a\ufffd\ufffd", name_bytes: odd }
-  ], "a name that is not UTF-8 keeps its bytes in name_bytes");
+  const events = inotifyEvents(
+    new Uint8Array([
+      ...record(1, 0x100, 0, utf8.encode("a.txt"), 16),
+      ...record(1, 0x40, 9, new Uint8Array(), 0),
+      ...record(2, 0x200, 0, odd, 8)
+    ])
+  );
+  assert.deepEqual(
+    events,
+    [
+      { wd: 1, mask: 0x100, cookie: 0, name: "a.txt", name_bytes: utf8.encode("a.txt") },
+      { wd: 1, mask: 0x40, cookie: 9, name: "", name_bytes: new Uint8Array() },
+      { wd: 2, mask: 0x200, cookie: 0, name: "a\ufffd\ufffd", name_bytes: odd }
+    ],
+    "a name that is not UTF-8 keeps its bytes in name_bytes"
+  );
   assert.throws(() => inotifyEvents(record(1, 2, 0, utf8.encode("x"), 16).subarray(0, 20)), RangeError);
 }
 

@@ -22,7 +22,9 @@ export function WorkspaceCreateForm() {
           slugPlaceholder="nuriteo-team"
         />
         {error === undefined ? null : <Feedback tone="error">{error}</Feedback>}
-        <Button className="justify-self-start" disabled={isPending} type="submit" variant="primary">{isPending ? m.creating : m.create}</Button>
+        <Button className="justify-self-start" disabled={isPending} type="submit" variant="primary">
+          {isPending ? m.creating : m.create}
+        </Button>
       </form>
     </Panel>
   );

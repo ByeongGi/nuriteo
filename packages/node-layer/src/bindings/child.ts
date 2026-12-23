@@ -52,9 +52,14 @@ function parseStdio(value: unknown): Stdio[] {
         return { kind: "ignore" };
       case "pipe":
       case "overlapped": {
-        if (slot["ipc"] === true) return { kind: "ipc", handle: isStreamHandle(slot["handle"]) ? slot["handle"] : undefined };
+        if (slot["ipc"] === true)
+          return { kind: "ipc", handle: isStreamHandle(slot["handle"]) ? slot["handle"] : undefined };
         const input = slot["input"];
-        return { kind: "pipe", handle: isStreamHandle(slot["handle"]) ? slot["handle"] : undefined, input: ArrayBuffer.isView(input) ? bytesOf(input) : undefined };
+        return {
+          kind: "pipe",
+          handle: isStreamHandle(slot["handle"]) ? slot["handle"] : undefined,
+          input: ArrayBuffer.isView(input) ? bytesOf(input) : undefined
+        };
       }
       case "inherit":
       case "fd":
@@ -70,7 +75,11 @@ function parseStdio(value: unknown): Stdio[] {
 }
 
 /** process_wrap.cc ProcessFlags, which Node 26 exports as process_wrap.constants. */
-const PROCESS_FLAGS = { kProcessFlagDetached: 1, kProcessFlagWindowsHide: 2, kProcessFlagWindowsVerbatimArguments: 4 } as const;
+const PROCESS_FLAGS = {
+  kProcessFlagDetached: 1,
+  kProcessFlagWindowsHide: 2,
+  kProcessFlagWindowsVerbatimArguments: 4
+} as const;
 
 /** What both bindings read from the options lib/child_process.js builds. */
 type SpawnOptions = {
@@ -128,7 +137,10 @@ function closeAll(rt: Runtime, fds: Iterable<number>): void {
  */
 function prepare(rt: Runtime, options: SpawnOptions): Prepared {
   const { sys } = rt.kernel;
-  if ((options.uid !== undefined && options.uid !== sys.getuid()) || (options.gid !== undefined && options.gid !== sys.getgid())) {
+  if (
+    (options.uid !== undefined && options.uid !== sys.getuid()) ||
+    (options.gid !== undefined && options.gid !== sys.getgid())
+  ) {
     throw new SyscallError(SYSCALL_NUMBERS.nuriteo_spawn, ERRNO.EPERM);
   }
   const made: number[] = [];
@@ -140,13 +152,24 @@ function prepare(rt: Runtime, options: SpawnOptions): Prepared {
     options.stdio.forEach((slot, index) => {
       switch (slot.kind) {
         case "ignore":
-          actions.push({ kind: "open", fd: index, path: "/dev/null", flags: index === 0 ? O.O_RDONLY : O.O_RDWR, mode: 0 });
+          actions.push({
+            kind: "open",
+            fd: index,
+            path: "/dev/null",
+            flags: index === 0 ? O.O_RDONLY : O.O_RDWR,
+            mode: 0
+          });
           return;
         case "pipe": {
           const [read, write] = sys.pipe2(O.O_CLOEXEC);
           made.push(read, write);
           const toChild = index === 0;
-          parentEnds.push({ index, fd: toChild ? write : read, direction: toChild ? "to-child" : "from-child", stdio: slot });
+          parentEnds.push({
+            index,
+            fd: toChild ? write : read,
+            direction: toChild ? "to-child" : "from-child",
+            stdio: slot
+          });
           transient.push(toChild ? read : write);
           actions.push({ kind: "dup2", from: toChild ? read : write, to: index });
           return;
@@ -248,12 +271,30 @@ export function childBindings(rt: Runtime): { process_wrap: BindingObject; spawn
      * Node 26 ProcessWrap::Spawn: (file, args, cwd, envPairs, stdio, flags, uid, gid), flags being
      * process_wrap.constants' kProcessFlag* bits; only kProcessFlagDetached means anything off Windows.
      */
-    spawn(file: unknown, args: unknown, cwd: unknown, envPairs: unknown, stdio: unknown, flags: unknown, uid: unknown, gid: unknown): number {
+    spawn(
+      file: unknown,
+      args: unknown,
+      cwd: unknown,
+      envPairs: unknown,
+      stdio: unknown,
+      flags: unknown,
+      uid: unknown,
+      gid: unknown
+    ): number {
       if (!reaping) {
         rt.signals.listen(SIG.SIGCHLD, reap);
         reaping = true;
       }
-      const options = parseOptions({ file, args, cwd, envPairs, stdio, detached: ((Number(flags) >>> 0) & PROCESS_FLAGS.kProcessFlagDetached) !== 0, uid, gid });
+      const options = parseOptions({
+        file,
+        args,
+        cwd,
+        envPairs,
+        stdio,
+        detached: ((Number(flags) >>> 0) & PROCESS_FLAGS.kProcessFlagDetached) !== 0,
+        uid,
+        gid
+      });
       let prepared: Prepared;
       let pid: number;
       try {
@@ -334,7 +375,8 @@ export function childBindings(rt: Runtime): { process_wrap: BindingObject; spawn
     const raw = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
     const options = parseOptions(raw);
     const timeout = typeof raw["timeout"] === "number" && raw["timeout"] > 0 ? raw["timeout"] : 0;
-    const maxBuffer = typeof raw["maxBuffer"] === "number" && Number.isFinite(raw["maxBuffer"]) ? raw["maxBuffer"] : Infinity;
+    const maxBuffer =
+      typeof raw["maxBuffer"] === "number" && Number.isFinite(raw["maxBuffer"]) ? raw["maxBuffer"] : Infinity;
     const killSignal = typeof raw["killSignal"] === "number" ? raw["killSignal"] : SIG.SIGTERM;
     let prepared: Prepared;
     let pid: number;
@@ -379,8 +421,15 @@ export function childBindings(rt: Runtime): { process_wrap: BindingObject; spawn
         kill(-ERRNO.ETIMEDOUT);
         break;
       }
-      const fds: Pollfd[] = [...open.values()].map((end) => ({ fd: end.fd, events: end.direction === "to-child" ? POLL.POLLOUT : POLL.POLLIN, revents: 0 }));
-      const wait = remaining === Infinity ? null : { tv_sec: Math.floor(remaining / 1000), tv_nsec: Math.round((remaining % 1000) * 1e6) };
+      const fds: Pollfd[] = [...open.values()].map((end) => ({
+        fd: end.fd,
+        events: end.direction === "to-child" ? POLL.POLLOUT : POLL.POLLIN,
+        revents: 0
+      }));
+      const wait =
+        remaining === Infinity
+          ? null
+          : { tv_sec: Math.floor(remaining / 1000), tv_nsec: Math.round((remaining % 1000) * 1e6) };
       let ready: Pollfd[];
       try {
         ready = sys.ppoll(fds, wait, null).fds;
@@ -429,7 +478,9 @@ export function childBindings(rt: Runtime): { process_wrap: BindingObject; spawn
         reaped = sys.wait4(pid, 0);
         break;
       }
-      negativeErrno(() => sys.ppoll([], { tv_sec: 0, tv_nsec: Math.round(Math.min(remaining, REAP_INTERVAL_MS) * 1e6) }, null));
+      negativeErrno(() =>
+        sys.ppoll([], { tv_sec: 0, tv_nsec: Math.round(Math.min(remaining, REAP_INTERVAL_MS) * 1e6) }, null)
+      );
       reaped = sys.wait4(pid, WAIT.WNOHANG);
     }
     const { code, signal } = exitReport(waitStatus(reaped.wstatus ?? 0));
@@ -453,5 +504,8 @@ export function childBindings(rt: Runtime): { process_wrap: BindingObject; spawn
     };
   }
 
-  return { process_wrap: { Process, constants: { ...PROCESS_FLAGS }, getEnvPairs: envPairs }, spawn_sync: { spawn: spawnSync } };
+  return {
+    process_wrap: { Process, constants: { ...PROCESS_FLAGS }, getEnvPairs: envPairs },
+    spawn_sync: { spawn: spawnSync }
+  };
 }

@@ -28,7 +28,14 @@ const [sha512Ms, digest] = time(() => crypto.createHash('sha512').update(input).
 console.log(JSON.stringify({ gzipMs, gunzipMs, sha512Ms, gzBytes: gz.length, roundTrip: back.equals(input), digest: digest.slice(0, 16) }));
 `;
 
-type Sample = { gzipMs: number; gunzipMs: number; sha512Ms: number; gzBytes: number; roundTrip: boolean; digest: string };
+type Sample = {
+  gzipMs: number;
+  gunzipMs: number;
+  sha512Ms: number;
+  gzBytes: number;
+  roundTrip: boolean;
+  digest: string;
+};
 
 function parse(stdout: string): Sample {
   const value: unknown = JSON.parse(stdout.trim().split("\n").at(-1) ?? "{}");
@@ -50,7 +57,14 @@ function direct(module: WebAssembly.Module, input: Uint8Array): Sample {
     const parts: Uint8Array[] = [];
     let offset = 0;
     for (;;) {
-      wasm.nz_set_buffers(ctx, inPtr + offset, data.byteLength - offset, outPtr, chunk, ZLIB_CONSTANTS["Z_FINISH"] ?? 4);
+      wasm.nz_set_buffers(
+        ctx,
+        inPtr + offset,
+        data.byteLength - offset,
+        outPtr,
+        chunk,
+        ZLIB_CONSTANTS["Z_FINISH"] ?? 4
+      );
       wasm.nz_work(ctx);
       if (wasm.nz_error(ctx, errorSlot) !== 0) throw new Error("native error");
       offset = data.byteLength - wasm.nz_avail_in(ctx);
@@ -70,7 +84,13 @@ function direct(module: WebAssembly.Module, input: Uint8Array): Sample {
   const t2 = performance.now();
   // sha512 runs in OpenSSL's EVP (native/digest.cc), as the binding runs it.
   const dg = wasm as unknown as Record<string, (...args: number[]) => number>;
-  const call = (name: string, ...args: number[]): number => (dg[name] ?? ((): never => { throw new Error(`no ${name}`); }))(...args);
+  const call = (name: string, ...args: number[]): number =>
+    (
+      dg[name] ??
+      ((): never => {
+        throw new Error(`no ${name}`);
+      })
+    )(...args);
   const name = native.alloc(7);
   native.view(name, 7).set(new TextEncoder().encode("sha512\0"));
   const id = native.alloc(4);
@@ -122,7 +142,11 @@ try {
     const sides = run % 2 === 0 ? (["layer", "host", "direct"] as const) : (["direct", "host", "layer"] as const);
     for (const side of sides) {
       if (side === "layer") {
-        const result = await session.run({ argv: ["/workspace/bench/main.js"], cwd: "/workspace/bench", timeoutMs: 300_000 });
+        const result = await session.run({
+          argv: ["/workspace/bench/main.js"],
+          cwd: "/workspace/bench",
+          timeoutMs: 300_000
+        });
         if (result.code !== 0) throw new Error(`layer run failed: ${result.stderr}`);
         samples.layer.push(parse(result.stdout));
       } else if (side === "host") {
@@ -142,10 +166,15 @@ try {
 const reference = samples.host[0];
 for (const [side, list] of Object.entries(samples)) {
   for (const sample of list) {
-    if (!sample.roundTrip || sample.gzBytes !== reference?.gzBytes || sample.digest !== reference.digest) throw new Error(`${side} produced a different result: ${JSON.stringify(sample)}`);
+    if (!sample.roundTrip || sample.gzBytes !== reference?.gzBytes || sample.digest !== reference.digest)
+      throw new Error(`${side} produced a different result: ${JSON.stringify(sample)}`);
   }
 }
-console.log(`${runs} runs per side, alternating; 50 MiB input, gzip level 6 (${reference?.gzBytes} bytes out); times measured inside each side`);
+console.log(
+  `${runs} runs per side, alternating; 50 MiB input, gzip level 6 (${reference?.gzBytes} bytes out); times measured inside each side`
+);
 for (const key of ["gzipMs", "gunzipMs", "sha512Ms"] as const) {
-  console.log(`  ${key.replace("Ms", "")}: layer ${stats(samples.layer.map((s) => s[key]))}, wasm direct ${stats(samples.direct.map((s) => s[key]))}, host ${stats(samples.host.map((s) => s[key]))}`);
+  console.log(
+    `  ${key.replace("Ms", "")}: layer ${stats(samples.layer.map((s) => s[key]))}, wasm direct ${stats(samples.direct.map((s) => s[key]))}, host ${stats(samples.host.map((s) => s[key]))}`
+  );
 }

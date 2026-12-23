@@ -14,7 +14,11 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: (await getMessages()).workspacePages.project.tabs.share };
 }
 
-export default async function ProjectSharePage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
+export default async function ProjectSharePage({
+  params
+}: {
+  readonly params: Promise<{ projectId: string; workspaceId: string }>;
+}) {
   const { projectId, workspaceId } = await params;
   const { client, workspace } = await loadProjectContext(workspaceId, projectId);
   const owner = { ownerType: workspace.ownerType, ownerId: workspace.ownerId } as const;

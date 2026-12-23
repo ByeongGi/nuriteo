@@ -11,7 +11,10 @@ export const CASES: readonly Case[] = [
   { name: "stdin-dash", script: "wc - a.txt", stdin: "x y\n" },
   { name: "pipe", script: "seq 1 1000 | wc; seq 1 1000 | wc -l; printf 'a b' | wc -w" },
   { name: "binary", script: "wc bin.dat; wc -L bin.dat; wc -w bin.dat" },
-  { name: "max-line", script: "wc -L tabs.txt crlf.txt noeol.txt utf8.txt b.txt; printf 'a\\tbc\\rxyz\\fabcd\\vq\\n' | wc -L" },
+  {
+    name: "max-line",
+    script: "wc -L tabs.txt crlf.txt noeol.txt utf8.txt b.txt; printf 'a\\tbc\\rxyz\\fabcd\\vq\\n' | wc -L"
+  },
   { name: "words", script: "printf ' a  b\\tc\\nd\\v\\fe\\r f ' | wc -w; printf '\\0\\001 x' | wc -w" },
   { name: "empty", script: "wc empty; wc -c empty; printf '' | wc" },
   { name: "no-trailing-newline", script: "wc noeol.txt crlf.txt" },

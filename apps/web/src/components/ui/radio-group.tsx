@@ -47,13 +47,28 @@ interface RadioCardGroupProps<Value extends string> extends VariantProps<typeof 
   readonly value: Value;
 }
 
-function RadioCardGroup<Value extends string>({ description, disabled, label, layout, name, onValueChange, options, value }: RadioCardGroupProps<Value>) {
+function RadioCardGroup<Value extends string>({
+  description,
+  disabled,
+  label,
+  layout,
+  name,
+  onValueChange,
+  options,
+  value
+}: RadioCardGroupProps<Value>) {
   const styles = radioGroupStyles({ layout });
   return (
     <fieldset className={styles.fieldset()}>
       <legend className={styles.legend()}>{label}</legend>
       {description ? <p className={styles.description()}>{description}</p> : null}
-      <RadioGroupPrimitive className={styles.group()} disabled={disabled} name={name} value={value} onValueChange={onValueChange}>
+      <RadioGroupPrimitive
+        className={styles.group()}
+        disabled={disabled}
+        name={name}
+        value={value}
+        onValueChange={onValueChange}
+      >
         {options.map((option) => (
           <label className={styles.option()} key={option.value}>
             <Radio.Root className={styles.control()} value={option.value} disabled={option.disabled}>

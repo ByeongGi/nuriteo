@@ -18,6 +18,13 @@ export default async function ActivationInvitationsPage() {
     return <ActivationInvitations initial={invitations.data} />;
   } catch (error) {
     const copy = (await getMessages()).admin.pages.accessInvitations;
-    return <EntryUnavailable title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/access/invitations" />;
+    return (
+      <EntryUnavailable
+        title={copy.unavailableTitle}
+        description={copy.unavailableDescription}
+        reference={safeRequestReference(error)}
+        retryHref="/admin/access/invitations"
+      />
+    );
   }
 }

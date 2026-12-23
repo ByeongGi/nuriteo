@@ -55,7 +55,10 @@ const LINTED_FILES = "**/*.{js,jsx,mjs,cjs,ts,tsx,mts,cts}";
 const UNKNOWN_RULE = /Key "rules": Key "([^"]+)"/u;
 const MAX_RULE_RETRIES = 20;
 
-export function defaultEslintRules(recommended: Readonly<Record<string, unknown>>, language: EslintWorkerRequest["language"]): Record<string, EslintRuleSetting> {
+export function defaultEslintRules(
+  recommended: Readonly<Record<string, unknown>>,
+  language: EslintWorkerRequest["language"]
+): Record<string, EslintRuleSetting> {
   const rules: Record<string, EslintRuleSetting> = {};
   for (const name of Object.keys(recommended)) rules[name] = ["warn"];
   if (language === "typescript") for (const name of RULES_OFF_FOR_TYPESCRIPT) rules[name] = ["off"];
@@ -64,7 +67,10 @@ export function defaultEslintRules(recommended: Readonly<Record<string, unknown>
 
 export function lintWithDefaults(input: EslintLintInput): EslintLintOutput {
   const { request } = input;
-  const rules: Record<string, EslintRuleSetting> = { ...defaultEslintRules(input.recommended, request.language), ...request.rules };
+  const rules: Record<string, EslintRuleSetting> = {
+    ...defaultEslintRules(input.recommended, request.language),
+    ...request.rules
+  };
   const ignoredRules: string[] = [];
   const parserOptions = { ecmaFeatures: { jsx: request.jsx } };
   const languageOptions = {
@@ -78,7 +84,11 @@ export function lintWithDefaults(input: EslintLintInput): EslintLintOutput {
   const filename = request.path.split("/").at(-1) ?? "file.js";
   for (let attempt = 0; ; attempt += 1) {
     try {
-      const messages = input.linter.verify(request.text, [{ files: [LINTED_FILES], languageOptions, linterOptions: { reportUnusedDisableDirectives: "off" }, rules }], { filename });
+      const messages = input.linter.verify(
+        request.text,
+        [{ files: [LINTED_FILES], languageOptions, linterOptions: { reportUnusedDisableDirectives: "off" }, rules }],
+        { filename }
+      );
       // A file that does not parse already shows the language service's syntax errors.
       return { ignoredRules, messages: messages.filter((message) => message.fatal !== true) };
     } catch (error) {

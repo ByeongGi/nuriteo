@@ -1,7 +1,4 @@
-import {
-  getAdminBackups,
-  listAdminBackupOperations
-} from "@/services/admin/api.ts";
+import { getAdminBackups, listAdminBackupOperations } from "@/services/admin/api.ts";
 
 import type { Metadata } from "next";
 
@@ -25,6 +22,14 @@ export default async function AdminBackupsPage() {
     return <BackupOverview initial={backups.data} initialOperations={operations.data} />;
   } catch (error) {
     const copy = (await getMessages()).admin.pages.operationsBackups;
-    return <EntryUnavailable embedded title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/operations/backups" />;
+    return (
+      <EntryUnavailable
+        embedded
+        title={copy.unavailableTitle}
+        description={copy.unavailableDescription}
+        reference={safeRequestReference(error)}
+        retryHref="/admin/operations/backups"
+      />
+    );
   }
 }

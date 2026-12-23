@@ -14,12 +14,25 @@ const ISO_FORMATS: Readonly<Record<string, string>> = {
   seconds: "%Y-%m-%dT%H:%M:%S%:z",
   ns: "%Y-%m-%dT%H:%M:%S,%N%:z"
 };
-const RFC_3339_FORMATS: Readonly<Record<string, string>> = { date: "%Y-%m-%d", seconds: "%Y-%m-%d %H:%M:%S%:z", ns: "%Y-%m-%d %H:%M:%S.%N%:z" };
+const RFC_3339_FORMATS: Readonly<Record<string, string>> = {
+  date: "%Y-%m-%d",
+  seconds: "%Y-%m-%d %H:%M:%S%:z",
+  ns: "%Y-%m-%d %H:%M:%S.%N%:z"
+};
 const DEFAULT_FORMAT = "%a %b %e %H:%M:%S %Z %Y";
 const RFC_EMAIL = "%a, %d %b %Y %H:%M:%S %z";
 
 /** Seconds per relative unit; months and years move the calendar date instead. */
-const UNIT_SECONDS: Readonly<Record<string, number>> = { fortnight: 14 * 86_400, week: 7 * 86_400, day: 86_400, hour: 3600, minute: 60, min: 60, second: 1, sec: 1 };
+const UNIT_SECONDS: Readonly<Record<string, number>> = {
+  fortnight: 14 * 86_400,
+  week: 7 * 86_400,
+  day: 86_400,
+  hour: 3600,
+  minute: 60,
+  min: 60,
+  second: 1,
+  sec: 1
+};
 
 /** What a `-d` string says: calendar parts it names, an explicit zone, and relative moves. */
 type DateItems = {
@@ -56,11 +69,23 @@ function items(text: string): DateItems | undefined {
   };
   while ((rest = rest.replace(/^[\s,]+/, "")) !== "") {
     let match: RegExpExecArray | null;
-    if (found.date === undefined && (match = take(/^(\d{4})-(\d{1,2})-(\d{1,2})|^(\d{4})(\d{2})(\d{2})(?!\d)/)) !== null) {
-      found.date = { year: Number(match[1] ?? match[4]), month: Number(match[2] ?? match[5]), day: Number(match[3] ?? match[6]) };
+    if (
+      found.date === undefined &&
+      (match = take(/^(\d{4})-(\d{1,2})-(\d{1,2})|^(\d{4})(\d{2})(\d{2})(?!\d)/)) !== null
+    ) {
+      found.date = {
+        year: Number(match[1] ?? match[4]),
+        month: Number(match[2] ?? match[5]),
+        day: Number(match[3] ?? match[6])
+      };
       take(/^t(?=\d)/);
     } else if (found.time === undefined && (match = take(/^(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?/)) !== null) {
-      found.time = { hour: Number(match[1]), minute: Number(match[2]), second: Number(match[3] ?? 0), nsec: nanos(match[4]) };
+      found.time = {
+        hour: Number(match[1]),
+        minute: Number(match[2]),
+        second: Number(match[3] ?? 0),
+        nsec: nanos(match[4])
+      };
       const zone = take(/^\s*(?:(z|utc|gmt)\b|([+-])(?:(\d{1,2}):(\d{2})|(\d{1,4}))(?!\d))/);
       if (zone !== null) {
         const digits = zone[5] ?? "";
@@ -71,12 +96,16 @@ function items(text: string): DateItems | undefined {
       }
     } else if ((match = take(/^(yesterday|tomorrow|today|now)\b/)) !== null) {
       found.days += match[1] === "yesterday" ? -1 : match[1] === "tomorrow" ? 1 : 0;
-    } else if ((match = take(/^([+-]?\d+)?\s*(year|month|fortnight|week|day|hour|minute|min|second|sec)s?\b(\s+ago\b)?/)) !== null) {
+    } else if (
+      (match = take(/^([+-]?\d+)?\s*(year|month|fortnight|week|day|hour|minute|min|second|sec)s?\b(\s+ago\b)?/)) !==
+      null
+    ) {
       const count = Number(match[1] ?? 1) * (match[3] === undefined ? 1 : -1);
       const unit = match[2] as string;
       if (unit === "year") found.months += 12 * count;
       else if (unit === "month") found.months += count;
-      else if ((UNIT_SECONDS[unit] as number) >= 86_400) found.days += (count * (UNIT_SECONDS[unit] as number)) / 86_400;
+      else if ((UNIT_SECONDS[unit] as number) >= 86_400)
+        found.days += (count * (UNIT_SECONDS[unit] as number)) / 86_400;
       else found.seconds += count * (UNIT_SECONDS[unit] as number);
     } else return undefined;
   }
@@ -91,13 +120,19 @@ export function parseDate(input: string, now: Instant, zone: Zone): Instant | un
   if (found === undefined) return undefined;
   const current = fields(now, zone);
   const date = found.date ?? { year: current.year, month: current.month, day: current.day };
-  const time = found.time ?? (found.date === undefined ? { hour: current.hour, minute: current.minute, second: current.second, nsec: current.nsec } : { hour: 0, minute: 0, second: 0, nsec: 0 });
-  if (date.month < 1 || date.month > 12 || date.day < 1 || date.day > daysInMonth(date.year, date.month)) return undefined;
+  const time =
+    found.time ??
+    (found.date === undefined
+      ? { hour: current.hour, minute: current.minute, second: current.second, nsec: current.nsec }
+      : { hour: 0, minute: 0, second: 0, nsec: 0 });
+  if (date.month < 1 || date.month > 12 || date.day < 1 || date.day > daysInMonth(date.year, date.month))
+    return undefined;
   if (time.hour > 23 || time.minute > 59 || time.second > 59) return undefined;
   const months = date.month - 1 + found.months;
   const year = date.year + Math.floor(months / 12);
   const days = daysFromCivil(year, (((months % 12) + 12) % 12) + 1, date.day) + found.days;
-  const sec = days * 86_400 + time.hour * 3600 + time.minute * 60 + time.second - (found.offset ?? zone.offset) + found.seconds;
+  const sec =
+    days * 86_400 + time.hour * 3600 + time.minute * 60 + time.second - (found.offset ?? zone.offset) + found.seconds;
   return { sec, nsec: time.nsec };
 }
 
@@ -108,7 +143,9 @@ function argmatch(run: Run, option: string, value: string, choices: readonly str
   const choice = exact ?? (value !== "" && matches.length === 1 ? matches[0] : undefined);
   if (choice !== undefined) return choice;
   const kind = matches.length > 1 && value !== "" ? "ambiguous" : "invalid";
-  return run.usage(`${kind} argument ${quote(value)} for '--${option}'\nValid arguments are:\n${choices.map((name) => `  - '${name}'`).join("\n")}`);
+  return run.usage(
+    `${kind} argument ${quote(value)} for '--${option}'\nValid arguments are:\n${choices.map((name) => `  - '${name}'`).join("\n")}`
+  );
 }
 
 function outputFormat(run: Run): string {
@@ -116,14 +153,20 @@ function outputFormat(run: Run): string {
   const formats: string[] = [];
   for (const [key, value] of options.given) {
     if (key === "R") formats.push(RFC_EMAIL);
-    else if (key === "I") formats.push(ISO_FORMATS[value === undefined ? "date" : argmatch(run, "iso-8601", value, Object.keys(ISO_FORMATS))] as string);
-    else if (key === "rfc-3339") formats.push(RFC_3339_FORMATS[argmatch(run, "rfc-3339", value ?? "", Object.keys(RFC_3339_FORMATS))] as string);
+    else if (key === "I")
+      formats.push(
+        ISO_FORMATS[value === undefined ? "date" : argmatch(run, "iso-8601", value, Object.keys(ISO_FORMATS))] as string
+      );
+    else if (key === "rfc-3339")
+      formats.push(RFC_3339_FORMATS[argmatch(run, "rfc-3339", value ?? "", Object.keys(RFC_3339_FORMATS))] as string);
   }
   const [operand, extra] = run.operands;
   if (extra !== undefined) run.usage(`extra operand ${quote(extra)}`);
   if (operand !== undefined && !operand.startsWith("+")) {
     if (options.has("d") || options.has("r")) {
-      run.usage(`the argument ${quote(operand)} lacks a leading '+';\nwhen using an option to specify date(s), any non-option\nargument must be a format string beginning with '+'`);
+      run.usage(
+        `the argument ${quote(operand)} lacks a leading '+';\nwhen using an option to specify date(s), any non-option\nargument must be a format string beginning with '+'`
+      );
     }
     run.fail("cannot set date: Operation not permitted");
   }
@@ -156,16 +199,44 @@ export default utility({
   summary:
     "Display the date and time in the given FORMAT (strftime sequences with GNU's - _ 0 ^ # flags and widths). -d reads @EPOCH, ISO 8601 dates and times with an optional zone, yesterday, tomorrow, now, and 'N units [ago]'. TZ is read as a POSIX name and fixed offset; there is no zone database, and daylight saving rules are ignored. The date cannot be set.",
   options: [
-    { key: "d", short: "d", long: "date", arg: "required", value: "STRING", help: "display time described by STRING, not 'now'" },
-    { key: "I", short: "I", long: "iso-8601", arg: "optional", value: "FMT", help: "output date/time in ISO 8601 format; FMT is 'date' (default), 'hours', 'minutes', 'seconds', or 'ns'" },
+    {
+      key: "d",
+      short: "d",
+      long: "date",
+      arg: "required",
+      value: "STRING",
+      help: "display time described by STRING, not 'now'"
+    },
+    {
+      key: "I",
+      short: "I",
+      long: "iso-8601",
+      arg: "optional",
+      value: "FMT",
+      help: "output date/time in ISO 8601 format; FMT is 'date' (default), 'hours', 'minutes', 'seconds', or 'ns'"
+    },
     { key: "R", short: "R", long: "rfc-email", help: "output date and time in RFC 5322 format" },
-    { key: "rfc-3339", long: "rfc-3339", arg: "required", value: "FMT", help: "output date/time in RFC 3339 format; FMT is 'date', 'seconds', or 'ns'" },
-    { key: "r", short: "r", long: "reference", arg: "required", value: "FILE", help: "display the last modification time of FILE" },
+    {
+      key: "rfc-3339",
+      long: "rfc-3339",
+      arg: "required",
+      value: "FMT",
+      help: "output date/time in RFC 3339 format; FMT is 'date', 'seconds', or 'ns'"
+    },
+    {
+      key: "r",
+      short: "r",
+      long: "reference",
+      arg: "required",
+      value: "FILE",
+      help: "display the last modification time of FILE"
+    },
     { key: "u", short: "u", long: "utc", help: "print or set Coordinated Universal Time (UTC)" },
     { key: "u", long: "universal", help: "same as --utc" }
   ],
   main(run) {
-    if (run.options.has("d") && run.options.has("r")) run.usage("the options to specify dates for printing are mutually exclusive");
+    if (run.options.has("d") && run.options.has("r"))
+      run.usage("the options to specify dates for printing are mutually exclusive");
     const format = outputFormat(run);
     const zone = run.options.has("u") ? UTC : parseZone(run.env["TZ"]);
     const when = instant(run, zone);

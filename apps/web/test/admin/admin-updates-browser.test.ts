@@ -34,9 +34,16 @@ const core = http.createServer(async (request, response) => {
   }
   if (request.method === "GET" && requestPath === "/api/v1/mfa") {
     return sendJson(response, {
-      localAccount: true, enrolled: false, pendingEnrollment: false,
-      recoveryCodesRemaining: 0, policyMode: "off", gracePeriodDays: 7,
-      required: false, deadlineAt: null, restricted: false, notificationState: "none"
+      localAccount: true,
+      enrolled: false,
+      pendingEnrollment: false,
+      recoveryCodesRemaining: 0,
+      policyMode: "off",
+      gracePeriodDays: 7,
+      required: false,
+      deadlineAt: null,
+      restricted: false,
+      notificationState: "none"
     });
   }
   if (request.method === "GET" && requestPath === "/api/v1/notifications?limit=1") {
@@ -60,7 +67,7 @@ const core = http.createServer(async (request, response) => {
     if (header(request, "x-csrf-token") !== csrfToken) {
       return sendProblem(response, 403, "CSRF_REJECTED");
     }
-    const body = await jsonBody(request) as { enabled?: unknown };
+    const body = (await jsonBody(request)) as { enabled?: unknown };
     if (typeof body.enabled !== "boolean") return sendProblem(response, 422, "VALIDATION_FAILED");
     maintenanceEnabled = body.enabled;
     maintenanceChanges += 1;
@@ -75,13 +82,18 @@ const core = http.createServer(async (request, response) => {
   }
   if (request.method === "GET" && requestPath.startsWith("/api/v1/admin/updates/history")) {
     return sendJson(response, {
-      items: approvals === 0 ? [] : [{
-        id: "0199ee6c-c777-7000-8000-000000024701",
-        occurredAt: "2026-10-11T01:00:00Z",
-        action: "approved",
-        targetRelease: "self-hosted-v1-rc-lineage",
-        result: "recorded"
-      }],
+      items:
+        approvals === 0
+          ? []
+          : [
+              {
+                id: "0199ee6c-c777-7000-8000-000000024701",
+                occurredAt: "2026-10-11T01:00:00Z",
+                action: "approved",
+                targetRelease: "self-hosted-v1-rc-lineage",
+                result: "recorded"
+              }
+            ],
       nextCursor: null
     });
   }
@@ -216,11 +228,15 @@ function readiness() {
       targetMigration: blocked ? null : 47,
       blockerCode: blocked ? "schema-dirty" : null
     },
-    blockers: blocked ? [{
-      code: "schema-dirty",
-      summary: "The migration history contains an incomplete migration.",
-      operatorAction: "Resolve the interrupted migration before approving an update."
-    }] : []
+    blockers: blocked
+      ? [
+          {
+            code: "schema-dirty",
+            summary: "The migration history contains an incomplete migration.",
+            operatorAction: "Resolve the interrupted migration before approving an update."
+          }
+        ]
+      : []
   };
 }
 
@@ -268,11 +284,18 @@ function sendJson(response: http.ServerResponse, value: unknown): void {
 function sendProblem(response: http.ServerResponse, status: number, code: string): void {
   response.statusCode = status;
   response.setHeader("content-type", "application/problem+json");
-  response.end(JSON.stringify({
-    type: "about:blank", title: "Request rejected", status,
-    detail: "The request could not be completed.", instance: "/api/v1/admin/updates",
-    code, request_id: "admin-updates-browser", errors: []
-  }));
+  response.end(
+    JSON.stringify({
+      type: "about:blank",
+      title: "Request rejected",
+      status,
+      detail: "The request could not be completed.",
+      instance: "/api/v1/admin/updates",
+      code,
+      request_id: "admin-updates-browser",
+      errors: []
+    })
+  );
 }
 
 async function listen(server: http.Server): Promise<void> {
@@ -289,7 +312,7 @@ async function reservePort(): Promise<number> {
   assert.ok(address && typeof address !== "string");
   const port = address.port;
   await new Promise<void>((resolve, reject) => {
-    reservation.close((error) => error ? reject(error) : resolve());
+    reservation.close((error) => (error ? reject(error) : resolve()));
   });
   return port;
 }

@@ -63,7 +63,7 @@ assert.deepEqual(baseline.sourceGate, {
   status: "PASS",
   verdict: "self-hosted-v1-rc-ready",
   release: "1.0.0-rc.1",
-  sourceCommit: "2989315174536de2bdbe9e3b9b98ed89d9ac4b93",
+  sourceCommit: "2989315174536de2bdbe9e3b9b98ed89d9ac4b93"
 });
 assert.equal(baseline.freeze.state, "release-frozen");
 assert.deepEqual(baseline.freeze.allowedTaskPrefixes, ["GA", "OBS", "AUD", "SEC", "REL", "SUP", "QUAL", "GATE"]);
@@ -84,7 +84,10 @@ assert.equal(manifest.release, baseline.sourceGate.release);
 assert.equal(manifest.releaseLineage, baseline.releaseLineage);
 assert.equal(manifest.sourceCommit, baseline.sourceGate.sourceCommit);
 assert.equal(manifest.artifactAggregateSha256, baseline.rcArtifact.artifactAggregateSha256);
-assert.deepEqual(Object.fromEntries(manifest.images.map(({ role, digest }) => [role, digest])), baseline.rcArtifact.images);
+assert.deepEqual(
+  Object.fromEntries(manifest.images.map(({ role, digest }) => [role, digest])),
+  baseline.rcArtifact.images
+);
 
 const seen = new Set<string>();
 for (const artifact of baseline.artifacts) {
@@ -115,15 +118,21 @@ for (const artifact of baseline.artifacts) {
       assert.equal(currentHash, artifact.sha256, `${artifact.path}: immutable working tree drifted`);
     }
   } else {
-    assert.equal(currentHash, artifact.sha256, `${artifact.path}: recorded fingerprint does not match the working tree`);
+    assert.equal(
+      currentHash,
+      artifact.sha256,
+      `${artifact.path}: recorded fingerprint does not match the working tree`
+    );
   }
 }
 
-console.log(JSON.stringify({
-  status: "pass",
-  task: baseline.taskId,
-  release: baseline.sourceGate.release,
-  artifacts: baseline.artifacts.length,
-  images: Object.keys(baseline.rcArtifact.images).length,
-  blockers: Object.keys(baseline.blockers).length,
-}));
+console.log(
+  JSON.stringify({
+    status: "pass",
+    task: baseline.taskId,
+    release: baseline.sourceGate.release,
+    artifacts: baseline.artifacts.length,
+    images: Object.keys(baseline.rcArtifact.images).length,
+    blockers: Object.keys(baseline.blockers).length
+  })
+);

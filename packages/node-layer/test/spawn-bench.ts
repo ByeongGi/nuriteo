@@ -38,7 +38,10 @@ const oneSync = (i) => {
 })();
 `;
 
-export type BatchResult = { readonly times: readonly number[]; readonly programs: readonly { libLoadMs: number; bootMs: number; totalMs: number }[] };
+export type BatchResult = {
+  readonly times: readonly number[];
+  readonly programs: readonly { libLoadMs: number; bootMs: number; totalMs: number }[];
+};
 
 export function quantile(values: readonly number[], q: number): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -65,18 +68,31 @@ if (import.meta.filename === process.argv[1]) {
   fs.writeFileSync(path.join(hostDir, "driver.js"), DRIVER);
   const hostEnv = { PATH: `${path.dirname(process.execPath)}:${process.env["PATH"] ?? ""}`, HOME: hostDir };
   const host = (mode: string): BatchResult => {
-    const result = spawnSync(process.execPath, ["driver.js", String(spawns), mode], { cwd: hostDir, encoding: "utf8", env: hostEnv });
+    const result = spawnSync(process.execPath, ["driver.js", String(spawns), mode], {
+      cwd: hostDir,
+      encoding: "utf8",
+      env: hostEnv
+    });
     if (result.status !== 0) throw new Error(`host driver failed: ${result.stderr}`);
     return parseBatch(result.stdout, "host driver");
   };
   const session = await openSession();
   await session.plumber.writeFiles({ "/workspace/bench/driver.js": DRIVER });
   const layer = async (mode: string, report = false): Promise<BatchResult> => {
-    const run = await session.run({ argv: ["/workspace/bench/driver.js", String(spawns), mode, ...(report ? ["report"] : [])], cwd: "/workspace/bench", timeoutMs: 300_000 });
+    const run = await session.run({
+      argv: ["/workspace/bench/driver.js", String(spawns), mode, ...(report ? ["report"] : [])],
+      cwd: "/workspace/bench",
+      timeoutMs: 300_000
+    });
     if (run.code !== 0) throw new Error(`layer driver exited ${run.code}: ${run.stderr}`);
     return parseBatch(run.stdout, "layer driver");
   };
-  const sides = { "layer spawn": [] as BatchResult[], "host spawn": [] as BatchResult[], "layer spawnSync": [] as BatchResult[], "host spawnSync": [] as BatchResult[] };
+  const sides = {
+    "layer spawn": [] as BatchResult[],
+    "host spawn": [] as BatchResult[],
+    "layer spawnSync": [] as BatchResult[],
+    "host spawnSync": [] as BatchResult[]
+  };
   try {
     await layer("async");
     host("async");
@@ -85,18 +101,37 @@ if (import.meta.filename === process.argv[1]) {
       sides["host spawn"].push(host("async"));
       sides["layer spawnSync"].push(await layer("sync"));
       sides["host spawnSync"].push(host("sync"));
-      console.log(`run ${run + 1}/${runs}: ${Object.entries(sides).map(([label, batches]) => `${label} ${quantile(batches.at(-1)?.times ?? [], 0.5).toFixed(1)}`).join(", ")} ms (median of ${spawns})`);
+      console.log(
+        `run ${run + 1}/${runs}: ${Object.entries(sides)
+          .map(([label, batches]) => `${label} ${quantile(batches.at(-1)?.times ?? [], 0.5).toFixed(1)}`)
+          .join(", ")} ms (median of ${spawns})`
+      );
     }
     const attribution = await layer("async", true);
     for (const [label, batches] of Object.entries(sides)) {
-      console.log(describeRuns(label, batches.map((batch) => quantile(batch.times, 0.5)), batches.flatMap((batch) => batch.times)));
+      console.log(
+        describeRuns(
+          label,
+          batches.map((batch) => quantile(batch.times, 0.5)),
+          batches.flatMap((batch) => batch.times)
+        )
+      );
     }
     const program = attribution.programs;
     const outside = attribution.times.map((total, i) => total - (program[i]?.totalMs ?? Number.NaN));
     console.log(
       `attribution (one more layer run of ${spawns}, children writing reports): spawn to exit p50 ${quantile(attribution.times, 0.5).toFixed(1)} ms = ` +
-        `lib load ${quantile(program.map((p) => p.libLoadMs), 0.5).toFixed(1)} + bootstrap ${quantile(program.map((p) => p.bootMs), 0.5).toFixed(1)} + ` +
-        `main and exit ${quantile(program.map((p) => p.totalMs - p.libLoadMs - p.bootMs), 0.5).toFixed(1)} + ` +
+        `lib load ${quantile(
+          program.map((p) => p.libLoadMs),
+          0.5
+        ).toFixed(1)} + bootstrap ${quantile(
+          program.map((p) => p.bootMs),
+          0.5
+        ).toFixed(1)} + ` +
+        `main and exit ${quantile(
+          program.map((p) => p.totalMs - p.libLoadMs - p.bootMs),
+          0.5
+        ).toFixed(1)} + ` +
         `before the program and after exit_group (worker start, module graph, launch, SIGCHLD, reap) ${quantile(outside, 0.5).toFixed(1)} ms (p50 of each part)`
     );
   } finally {

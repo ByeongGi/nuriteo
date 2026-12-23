@@ -45,16 +45,39 @@ const BUFFER_MAX_LENGTH = 2 ** 53 - 1;
  * the OSSL_PARAMs its EVP_MAC_CTX settles (EVP_MAC_CTX_settable_params) that Mac can pass, for the
  * fallback. Kinds are ncrypto::MacKind's: the options a MAC requires.
  */
-const DEFAULT_MACS: readonly { readonly names: readonly string[]; readonly kind: "hmac" | "cmac" | "gmac" | "other"; readonly settable: readonly string[]; readonly size?: number }[] = [
+const DEFAULT_MACS: readonly {
+  readonly names: readonly string[];
+  readonly kind: "hmac" | "cmac" | "gmac" | "other";
+  readonly settable: readonly string[];
+  readonly size?: number;
+}[] = [
   { names: ["HMAC"], kind: "hmac", settable: ["digest"] },
   { names: ["SIPHASH"], kind: "other", settable: ["outputLength"] },
   { names: ["POLY1305"], kind: "other", settable: [] },
   { names: ["CMAC"], kind: "cmac", settable: ["cipher"] },
-  { names: ["BLAKE2BMAC", "1.3.6.1.4.1.1722.12.2.1"], kind: "other", settable: ["customization", "salt", "outputLength"] },
-  { names: ["BLAKE2SMAC", "1.3.6.1.4.1.1722.12.2.2"], kind: "other", settable: ["customization", "salt", "outputLength"] },
+  {
+    names: ["BLAKE2BMAC", "1.3.6.1.4.1.1722.12.2.1"],
+    kind: "other",
+    settable: ["customization", "salt", "outputLength"]
+  },
+  {
+    names: ["BLAKE2SMAC", "1.3.6.1.4.1.1722.12.2.2"],
+    kind: "other",
+    settable: ["customization", "salt", "outputLength"]
+  },
   { names: ["GMAC", "1.0.9797.3.4"], kind: "gmac", settable: ["cipher", "iv"] },
-  { names: ["KMAC-128", "KMAC128", "2.16.840.1.101.3.4.2.19"], kind: "other", settable: ["customization", "outputLength"], size: 32 },
-  { names: ["KMAC-256", "KMAC256", "2.16.840.1.101.3.4.2.20"], kind: "other", settable: ["customization", "outputLength"], size: 64 }
+  {
+    names: ["KMAC-128", "KMAC128", "2.16.840.1.101.3.4.2.19"],
+    kind: "other",
+    settable: ["customization", "outputLength"],
+    size: 32
+  },
+  {
+    names: ["KMAC-256", "KMAC256", "2.16.840.1.101.3.4.2.20"],
+    kind: "other",
+    settable: ["customization", "outputLength"],
+    size: 64
+  }
 ];
 
 /** SaveMacName: the lowercased names, without the dotted-decimal OIDs, sorted, once each. */
@@ -83,13 +106,16 @@ type MacState = { update(bytes: Uint8Array): boolean; final(): Uint8Array; free(
 function check(condition: boolean, what: string): asserts condition {
   if (!condition) throw new Error(`crypto binding: ${what}`);
 }
-const isUint32 = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
-const isInt32 = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= INT32_MIN && value <= INT_MAX;
+const isUint32 = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+const isInt32 = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= INT32_MIN && value <= INT_MAX;
 const invalidArg = (message: string): Error => codedError(TypeError, "ERR_INVALID_ARG_VALUE", message);
 
 export function macMembers(openssl: OpenSSL, deps: MacDeps): Record<string, unknown> {
   const wasm = openssl.native.exports as unknown as Partial<MacExports>;
-  const hasNative = typeof wasm.oc_mac_names === "function" && typeof (wasm as Record<string, unknown>)["oc_mac_new"] === "function";
+  const hasNative =
+    typeof wasm.oc_mac_names === "function" && typeof (wasm as Record<string, unknown>)["oc_mac_new"] === "function";
 
   /** ThrowCryptoError for one OpenSSL error, decorated as error::Decorate does. */
   const opensslError = (packed: number, text: string): Error => {
@@ -125,7 +151,8 @@ export function macMembers(openssl: OpenSSL, deps: MacDeps): Record<string, unkn
   /** Mac::New in the glue: the EVP_MAC_CTX and its output size, recording the cache id lib/ keeps. */
   const nativeState = (options: MacOptions, cacheId: number, cache: object): MacState => {
     const [ctx, id, size] = openssl.scoped((a) => {
-      const optional = (bytes: Uint8Array | undefined): [number, number] => (bytes === undefined ? [0, -1] : [a.bytes(bytes), bytes.byteLength]);
+      const optional = (bytes: Uint8Array | undefined): [number, number] =>
+        bytes === undefined ? [0, -1] : [a.bytes(bytes), bytes.byteLength];
       const ints = a.ints(2);
       const created = openssl.call(
         "oc_mac_new",
@@ -160,7 +187,8 @@ export function macMembers(openssl: OpenSSL, deps: MacDeps): Record<string, unkn
         return true;
       },
       final: () => {
-        if ((wasm.oc_mac_final ?? (() => 0))(ctx, size, options.outputLength === undefined ? 0 : 1) === 0) openssl.fail();
+        if ((wasm.oc_mac_final ?? (() => 0))(ctx, size, options.outputLength === undefined ? 0 : 1) === 0)
+          openssl.fail();
         return openssl.takeOut();
       },
       free: () => wasm.oc_mac_free?.(ctx)
@@ -176,14 +204,18 @@ export function macMembers(openssl: OpenSSL, deps: MacDeps): Record<string, unkn
     }
     const mac = fallbackEntries[id];
     if (mac === undefined) throw codedError(TypeError, "ERR_CRYPTO_INVALID_MAC", `Invalid MAC: ${options.name}`);
-    if (mac.kind === "hmac" && options.digest === undefined) throw invalidArg("The property 'options.digest' is required for HMAC");
-    if (mac.kind === "cmac" && options.cipher === undefined) throw invalidArg("The property 'options.cipher' is required for CMAC");
+    if (mac.kind === "hmac" && options.digest === undefined)
+      throw invalidArg("The property 'options.digest' is required for HMAC");
+    if (mac.kind === "cmac" && options.cipher === undefined)
+      throw invalidArg("The property 'options.cipher' is required for CMAC");
     if (mac.kind === "gmac") {
       if (options.cipher === undefined) throw invalidArg("The property 'options.cipher' is required for GMAC");
-      if (options.iv === undefined || options.iv.byteLength === 0) throw invalidArg("The property 'options.iv' must be non-empty for GMAC");
+      if (options.iv === undefined || options.iv.byteLength === 0)
+        throw invalidArg("The property 'options.iv' must be non-empty for GMAC");
     }
     for (const option of ["digest", "cipher", "iv", "customization", "salt", "outputLength"] as const) {
-      if (options[option] !== undefined && !mac.settable.includes(option)) throw invalidArg(`The property 'options.${option}' is not supported by MAC ${options.name}`);
+      if (options[option] !== undefined && !mac.settable.includes(option))
+        throw invalidArg(`The property 'options.${option}' is not supported by MAC ${options.name}`);
     }
     if (options.outputLength !== undefined && options.outputLength > BUFFER_MAX_LENGTH)
       throw codedError(RangeError, "ERR_BUFFER_TOO_LARGE", "Cannot create a Buffer larger than 9007199254740991 bytes");
@@ -196,7 +228,8 @@ export function macMembers(openssl: OpenSSL, deps: MacDeps): Record<string, unkn
     }
     if (primary === "KMAC-128" || primary === "KMAC-256") {
       // KMAC_MIN_KEY and KMAC_MAX_KEY (providers/implementations/macs/kmac_prov.c).
-      if (options.key.byteLength < 4 || options.key.byteLength > 512) throw opensslError(0x1c800069, "Provider routines::invalid key length");
+      if (options.key.byteLength < 4 || options.key.byteLength > 512)
+        throw opensslError(0x1c800069, "Provider routines::invalid key length");
       const length = options.outputLength ?? mac.size ?? 0;
       const custom = options.customization ?? new Uint8Array(0);
       const parts: Uint8Array[] = [];
@@ -214,7 +247,17 @@ export function macMembers(openssl: OpenSSL, deps: MacDeps): Record<string, unkn
           }
           if (length === 0) return new Uint8Array(0);
           const ok = openssl.scoped((a) =>
-            openssl.call("oc_kmac", primary === "KMAC-256" ? 1 : 0, a.bytes(options.key), options.key.byteLength, a.bytes(custom), custom.byteLength, length, a.bytes(data), data.byteLength)
+            openssl.call(
+              "oc_kmac",
+              primary === "KMAC-256" ? 1 : 0,
+              a.bytes(options.key),
+              options.key.byteLength,
+              a.bytes(custom),
+              custom.byteLength,
+              length,
+              a.bytes(data),
+              data.byteLength
+            )
           );
           if (ok === 0) throw codedError(Error, "ERR_CRYPTO_OPERATION_FAILED", "Failed to finalize MAC");
           return openssl.takeOut();
@@ -222,7 +265,11 @@ export function macMembers(openssl: OpenSSL, deps: MacDeps): Record<string, unkn
         free: () => undefined
       };
     }
-    throw codedError(Error, "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED", `the node layer's node-native.wasm has no oc_mac_* exports, which MAC ${options.name} needs`);
+    throw codedError(
+      Error,
+      "ERR_NODE_LAYER_BINDING_NOT_IMPLEMENTED",
+      `the node layer's node-native.wasm has no oc_mac_* exports, which MAC ${options.name} needs`
+    );
   };
 
   /** new Mac(algorithm, algorithmId, algorithmCache, key, digest[, cipher, iv, customization, salt, outputLength]). */
@@ -232,8 +279,12 @@ export function macMembers(openssl: OpenSSL, deps: MacDeps): Record<string, unkn
     constructor(...args: unknown[]) {
       check(args.length === 5 || args.length === 10, "Mac takes 5 or 10 arguments");
       const [name, cacheId, cache, key, digest, cipher, iv, customization, salt, outputLength] = args;
-      check(typeof name === "string" && isInt32(cacheId) && typeof cache === "object" && cache !== null, "Mac's algorithm, id, and cache");
-      const bytes = (value: unknown): Uint8Array | undefined => (value === undefined ? undefined : deps.bufferBytes(value).slice());
+      check(
+        typeof name === "string" && isInt32(cacheId) && typeof cache === "object" && cache !== null,
+        "Mac's algorithm, id, and cache"
+      );
+      const bytes = (value: unknown): Uint8Array | undefined =>
+        value === undefined ? undefined : deps.bufferBytes(value).slice();
       check(digest === undefined || typeof digest === "string", "Mac's digest");
       check(cipher === undefined || typeof cipher === "string", "Mac's cipher");
       check(outputLength === undefined || isUint32(outputLength), "Mac's outputLength");

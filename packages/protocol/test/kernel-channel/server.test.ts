@@ -39,7 +39,11 @@ function startKernel() {
   return { server, running, client };
 }
 
-async function rejectsWith(promise: Promise<unknown>, check: (error: unknown) => boolean, label: string): Promise<void> {
+async function rejectsWith(
+  promise: Promise<unknown>,
+  check: (error: unknown) => boolean,
+  label: string
+): Promise<void> {
   await assert.rejects(withTimeout(promise, 2000, label), check, label);
 }
 
@@ -47,7 +51,13 @@ const isErrno = (errno: number) => (error: unknown) => error instanceof SyscallE
 const isDead = (error: unknown) => error instanceof KernelDiedError && error.errno === ERRNO.EIO;
 
 function pending(promise: Promise<unknown>, ms = 20): Promise<boolean> {
-  return Promise.race([promise.then(() => false, () => false), new Promise<boolean>((resolve) => setTimeout(() => resolve(true), ms))]);
+  return Promise.race([
+    promise.then(
+      () => false,
+      () => false
+    ),
+    new Promise<boolean>((resolve) => setTimeout(() => resolve(true), ms))
+  ]);
 }
 
 {
@@ -66,9 +76,15 @@ function pending(promise: Promise<unknown>, ms = 20): Promise<boolean> {
 
   await rejectsWith(a.client.call(12345, []), isErrno(ERRNO.ENOSYS), "unknown syscall surfaces its errno");
 
-  const queued = Array.from({ length: 50 }, (_value, seq) => a.client.call(NR.checksum, [seq, input(payload), payload.byteLength, output(payload.byteLength)]));
+  const queued = Array.from({ length: 50 }, (_value, seq) =>
+    a.client.call(NR.checksum, [seq, input(payload), payload.byteLength, output(payload.byteLength)])
+  );
   const results = await Promise.all(queued);
-  assert.deepEqual(results.map((result) => result.value), results.map((_result, seq) => checksumReply(seq, payload).ret), "queued calls keep their order");
+  assert.deepEqual(
+    results.map((result) => result.value),
+    results.map((_result, seq) => checksumReply(seq, payload).ret),
+    "queued calls keep their order"
+  );
 
   const read = a.client.call(NR.read, [0, output(16), 16]);
   assert.equal(await pending(read), true, "read on an empty pipe stays blocked");
@@ -100,13 +116,25 @@ function pending(promise: Promise<unknown>, ms = 20): Promise<boolean> {
   const overflow = client();
   const overflowRead = overflow.client.call(NR.read, [0, output(4), 4]);
   await pending(overflowRead);
-  assert.throws(() => server.complete(overflow.task, "sync", 8, new Uint8Array(8)), RangeError, "complete cannot write past out_len");
+  assert.throws(
+    () => server.complete(overflow.task, "sync", 8, new Uint8Array(8)),
+    RangeError,
+    "complete cannot write past out_len"
+  );
   assert.equal(server.complete(overflow.task, "sync", 4, Uint8Array.of(1, 2, 3, 4)), true);
-  assert.deepEqual([...(await overflowRead).outputs[0] ?? []], [1, 2, 3, 4]);
+  assert.deepEqual([...((await overflowRead).outputs[0] ?? [])], [1, 2, 3, 4]);
 
   const small = client({ sync: FRAME.headerLength + 64, park: FRAME.headerLength + 64 });
-  await rejectsWith(small.client.call(NR.write, [0, input(new Uint8Array(65)), 65]), isErrno(ERRNO.E2BIG), "frame larger than the slot");
-  assert.equal(Atomics.load(small.client.channel.words, small.client.channel.slots.sync.stateIndex), SLOT_STATE.idle, "rejected call never left idle");
+  await rejectsWith(
+    small.client.call(NR.write, [0, input(new Uint8Array(65)), 65]),
+    isErrno(ERRNO.E2BIG),
+    "frame larger than the slot"
+  );
+  assert.equal(
+    Atomics.load(small.client.channel.words, small.client.channel.slots.sync.stateIndex),
+    SLOT_STATE.idle,
+    "rejected call never left idle"
+  );
   assert.equal((await small.client.call(NR.getpid, [])).value, small.task, "slot still usable after E2BIG");
 
   const liar = client({ sync: FRAME.headerLength + 64, park: FRAME.headerLength + 64 });
@@ -115,8 +143,15 @@ function pending(promise: Promise<unknown>, ms = 20): Promise<boolean> {
   const forged = publish(liar.client.channel, liarSync, NR.getpid, []);
   liarSync.frame.view.setUint32(FRAME_FIELD.inLen, FRAME.maxDataLength, true);
   await withTimeout(waitAsyncWhilePending(liar.client.channel, forged), 2000, "forged frame answered");
-  assert.throws(() => takeResponse(liar.client.channel, forged, (result) => result), isErrno(ERRNO.EINVAL), "forged in_len is rejected by the decoder");
-  assert.ok(liarPark.frame.bytes.every((byte) => byte === 0xab), "neighbor park frame untouched");
+  assert.throws(
+    () => takeResponse(liar.client.channel, forged, (result) => result),
+    isErrno(ERRNO.EINVAL),
+    "forged in_len is rejected by the decoder"
+  );
+  assert.ok(
+    liarPark.frame.bytes.every((byte) => byte === 0xab),
+    "neighbor park frame untouched"
+  );
 
   const doomed = client();
   const doomedRead = doomed.client.call(NR.read, [0, output(4), 4]);
@@ -126,10 +161,15 @@ function pending(promise: Promise<unknown>, ms = 20): Promise<boolean> {
   assert.equal(server.complete(doomed.task, "sync", 0), false, "completing a removed channel is a no-op");
   await rejectsWith(
     doomedRead,
-    (error) => error instanceof ChannelClosedError && !(error instanceof KernelDiedError) && error.errno === ERRNO.ESRCH,
+    (error) =>
+      error instanceof ChannelClosedError && !(error instanceof KernelDiedError) && error.errno === ERRNO.ESRCH,
     "close wakes the waiter with ChannelClosedError, not kernel death"
   );
-  await rejectsWith(doomed.client.call(NR.read, [0, output(4), 4]), (error) => error instanceof ChannelClosedError, "and every later call fails the same way");
+  await rejectsWith(
+    doomed.client.call(NR.read, [0, output(4), 4]),
+    (error) => error instanceof ChannelClosedError,
+    "and every later call fails the same way"
+  );
 
   const exiting = client();
   const before = server.channelCount;
@@ -140,7 +180,11 @@ function pending(promise: Promise<unknown>, ms = 20): Promise<boolean> {
   const cancelled = a.client.park(NR.waitHost, []);
   a.client.parkClient.close();
   await rejectsWith(cancelled, (error) => error instanceof ParkClosedError, "park cancelled on close");
-  await rejectsWith(a.client.park(NR.waitHost, []), (error) => error instanceof ParkClosedError, "closed park stays closed");
+  await rejectsWith(
+    a.client.park(NR.waitHost, []),
+    (error) => error instanceof ParkClosedError,
+    "closed park stays closed"
+  );
 
   server.stop();
   await withTimeout(running, 2000, "server stops");

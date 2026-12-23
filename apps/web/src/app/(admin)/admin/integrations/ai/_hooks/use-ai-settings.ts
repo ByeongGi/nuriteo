@@ -45,17 +45,22 @@ export function useAiSettings(initialSettings: AiSettings) {
     await mutation.run(async () => {
       setFeedback(undefined);
       try {
-        const result = await updateAiSettings(createBrowserApiClient(), settings.configVersion, {
-          enabled: value.enabled,
-          provider: value.provider,
-          baseUrl: value.baseUrl.length === 0 ? null : value.baseUrl,
-          model: value.model,
-          maxOutputTokens: value.maxOutputTokens,
-          requestsPerHour: value.requestsPerHour,
-          tokensPerDay: value.tokensPerDay,
-          inlineCompletionEnabled: value.inlineCompletionEnabled,
-          ...extra
-        }, { csrfToken: readCsrfCredential() });
+        const result = await updateAiSettings(
+          createBrowserApiClient(),
+          settings.configVersion,
+          {
+            enabled: value.enabled,
+            provider: value.provider,
+            baseUrl: value.baseUrl.length === 0 ? null : value.baseUrl,
+            model: value.model,
+            maxOutputTokens: value.maxOutputTokens,
+            requestsPerHour: value.requestsPerHour,
+            tokensPerDay: value.tokensPerDay,
+            inlineCompletionEnabled: value.inlineCompletionEnabled,
+            ...extra
+          },
+          { csrfToken: readCsrfCredential() }
+        );
         setSettings(result.data);
         setForm(formFor(result.data));
         setFeedback({ area, error: false, text: success });

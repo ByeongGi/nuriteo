@@ -80,7 +80,10 @@ for (const [milestone, gateId] of gateByMilestone) {
   if (gateId === "GATE-004") expected.push("GATE-001", "GATE-002", "GATE-003");
   expected.sort();
   const actual = [...nodesById.get(gateId).dependsOn].sort();
-  assert(JSON.stringify(actual) === JSON.stringify(expected), `${gateId}: gate dependencies are incomplete or unexpected`);
+  assert(
+    JSON.stringify(actual) === JSON.stringify(expected),
+    `${gateId}: gate dependencies are incomplete or unexpected`
+  );
 }
 
 const catalog = blueprint.split("## 6. Task Catalog")[1]?.split("## 7. 권장 Merge Batch")[0] ?? "";
@@ -94,7 +97,10 @@ for (const id of nodesById.keys()) {
 assert(status.includes("전체 102개 작업"), "STATUS.md must declare the complete task graph");
 
 const counts = Object.fromEntries(
-  [...allowedMilestones].map((milestone) => [milestone, graph.nodes.filter((node) => node.milestone === milestone).length])
+  [...allowedMilestones].map((milestone) => [
+    milestone,
+    graph.nodes.filter((node) => node.milestone === milestone).length
+  ])
 );
 
 console.log(`self-hosted task graph ok (${graph.nodes.length} nodes, root ${roots[0]}, ${JSON.stringify(counts)})`);

@@ -28,7 +28,10 @@ const checkboxStyles = tv({
   defaultVariants: { appearance: "plain" }
 });
 
-type CheckboxFieldProps = Pick<CheckboxPrimitive.Root.Props, "checked" | "defaultChecked" | "disabled" | "name" | "onCheckedChange" | "readOnly" | "required" | "value"> &
+type CheckboxFieldProps = Pick<
+  CheckboxPrimitive.Root.Props,
+  "checked" | "defaultChecked" | "disabled" | "name" | "onCheckedChange" | "readOnly" | "required" | "value"
+> &
   VariantProps<typeof checkboxStyles> & {
     readonly description?: ReactNode;
     readonly label: ReactNode;
@@ -41,7 +44,13 @@ function CheckboxField({ appearance, description, label, ...props }: CheckboxFie
       <CheckboxPrimitive.Root className={styles.control()} {...props}>
         <CheckboxPrimitive.Indicator className={styles.indicator()}>
           <svg aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none">
-            <path d="m2.5 6 2.1 2.1 4.9-5" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+            <path
+              d="m2.5 6 2.1 2.1 4.9-5"
+              stroke="currentColor"
+              strokeWidth="1.7"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
           </svg>
         </CheckboxPrimitive.Indicator>
       </CheckboxPrimitive.Root>

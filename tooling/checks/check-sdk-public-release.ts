@@ -33,11 +33,15 @@ for (const relative of [
   "dist/sdk/package/index.cjs",
   "dist/sdk/package/index.d.ts",
   "tests/contract/sdk-consumer/services.test.ts"
-]) assert.ok(fs.existsSync(relative), `missing SDK release evidence: ${relative}`);
+])
+  assert.ok(fs.existsSync(relative), `missing SDK release evidence: ${relative}`);
 
 assert.equal(matrix.scope.packageArtifact, contract.r12Publish.artifact);
 assert.ok(matrix.cases.length >= 4);
-assert.ok(matrix.cases.every((entry) => entry.status === "pass"), "all SDK consumers must pass");
+assert.ok(
+  matrix.cases.every((entry) => entry.status === "pass"),
+  "all SDK consumers must pass"
+);
 assert.equal(matrix.gate.status, "pass");
 assert.ok(provenance.ci.requiredCommands.includes("node tooling/checks/check-sdk-publish-rehearsal.ts"));
 

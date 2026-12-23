@@ -2,9 +2,7 @@ import { createHash } from "node:crypto";
 import { cp, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-const outputDirectory = path.resolve(
-  process.argv[2] ?? process.env.NURITEO_NEXT_DIST_DIR ?? ".next"
-);
+const outputDirectory = path.resolve(process.argv[2] ?? process.env.NURITEO_NEXT_DIST_DIR ?? ".next");
 const clientManifestSuffix = "_client-reference-manifest.js";
 const buildRevision = process.env.NURITEO_BUILD_REVISION ?? "development";
 
@@ -79,23 +77,14 @@ for (const filePath of await collectFiles(outputDirectory)) {
   if (!isJson && !isClientManifest) continue;
 
   const source = await readFile(filePath, "utf8");
-  const canonical = isJson
-    ? canonicalJson(source, filePath)
-    : canonicalClientManifest(source, filePath);
+  const canonical = isJson ? canonicalJson(source, filePath) : canonicalClientManifest(source, filePath);
   if (canonical !== source) {
     await writeFile(filePath, canonical);
     changed += 1;
   }
 }
 
-const standaloneServerDirectory = path.join(
-  outputDirectory,
-  "standalone",
-  "apps",
-  "web",
-  ".next",
-  "server"
-);
+const standaloneServerDirectory = path.join(outputDirectory, "standalone", "apps", "web", ".next", "server");
 const vendorChunksDirectory = path.join(outputDirectory, "server", "vendor-chunks");
 let copiedVendorChunks = false;
 
@@ -116,4 +105,6 @@ try {
   if (error?.code !== "ENOENT") throw error;
 }
 
-console.log(`canonicalized Next.js output (${changed} files changed; vendor chunks ${copiedVendorChunks ? "synced" : "not required"})`);
+console.log(
+  `canonicalized Next.js output (${changed} files changed; vendor chunks ${copiedVendorChunks ? "synced" : "not required"})`
+);

@@ -55,7 +55,25 @@ export const OPTION_LETTERS: Readonly<Record<string, string>> = {
   x: "xtrace"
 };
 /** In dash's order, which `set -o` lists; `pipefail` and `hashall` are this shell's additions. */
-export const OPTION_NAMES = ["errexit", "noglob", "ignoreeof", "interactive", "monitor", "noexec", "xtrace", "verbose", "vi", "emacs", "noclobber", "allexport", "notify", "nounset", "nolog", "pipefail", "hashall"] as const;
+export const OPTION_NAMES = [
+  "errexit",
+  "noglob",
+  "ignoreeof",
+  "interactive",
+  "monitor",
+  "noexec",
+  "xtrace",
+  "verbose",
+  "vi",
+  "emacs",
+  "noclobber",
+  "allexport",
+  "notify",
+  "nounset",
+  "nolog",
+  "pipefail",
+  "hashall"
+] as const;
 export type OptionName = (typeof OPTION_NAMES)[number];
 
 /** Everything a subshell copies and a child shell receives. */
@@ -120,7 +138,10 @@ export class Interrupt {}
 
 export type Builtin = (shell: Shell, args: readonly string[]) => number | Promise<number>;
 
-export type BuiltinTable = { readonly special: ReadonlyMap<string, Builtin>; readonly regular: ReadonlyMap<string, Builtin> };
+export type BuiltinTable = {
+  readonly special: ReadonlyMap<string, Builtin>;
+  readonly regular: ReadonlyMap<string, Builtin>;
+};
 
 /** A descriptor swap made in this process, undone in reverse order. */
 type Saved = { readonly fd: number; readonly copy: number | undefined };
@@ -319,7 +340,8 @@ export class Shell implements ExpandHost {
       status = await this.subshell(() => this.runList(body), [{ from: temp, to: 1 }], false, true);
       this.sys.lseek(temp, 0, SEEK.SEEK_SET);
       const chunks: Uint8Array[] = [];
-      for (let chunk = this.sys.read(temp, 65_536); chunk.byteLength > 0; chunk = this.sys.read(temp, 65_536)) chunks.push(chunk.slice());
+      for (let chunk = this.sys.read(temp, 65_536); chunk.byteLength > 0; chunk = this.sys.read(temp, 65_536))
+        chunks.push(chunk.slice());
       this.#substStatus = status;
       this.status = status;
       return decoder.decode(concat(chunks));
@@ -346,7 +368,12 @@ export class Shell implements ExpandHost {
     const vars = this.state.vars;
     const variable = vars.get(name);
     if (variable?.readonly === true) throw new ShellFatal(`${name}: is read only`);
-    if (variable === undefined) vars.set(name, { value, exported: flags.export === true || this.state.options.allexport, readonly: flags.readonly === true });
+    if (variable === undefined)
+      vars.set(name, {
+        value,
+        exported: flags.export === true || this.state.options.allexport,
+        readonly: flags.readonly === true
+      });
     else {
       variable.value = value;
       if (flags.export === true || this.state.options.allexport) variable.exported = true;
@@ -373,7 +400,8 @@ export class Shell implements ExpandHost {
 
   environment(extra: ReadonlyMap<string, string> = new Map()): string[] {
     const env = new Map<string, string>();
-    for (const [name, variable] of this.state.vars) if (variable.exported && variable.value !== undefined) env.set(name, variable.value);
+    for (const [name, variable] of this.state.vars)
+      if (variable.exported && variable.value !== undefined) env.set(name, variable.value);
     for (const [name, value] of extra) env.set(name, value);
     return [...env].map(([name, value]) => `${name}=${value}`);
   }
@@ -436,10 +464,14 @@ export class Shell implements ExpandHost {
 
   async runAndOr(andOr: AndOr): Promise<number> {
     const last = andOr.rest.length === 0 ? andOr.first : (andOr.rest.at(-1) as { pipeline: Pipeline }).pipeline;
-    let status = andOr.first === last ? await this.runPipeline(andOr.first) : await this.suppressed(() => this.runPipeline(andOr.first));
+    let status =
+      andOr.first === last
+        ? await this.runPipeline(andOr.first)
+        : await this.suppressed(() => this.runPipeline(andOr.first));
     for (const { op, pipeline } of andOr.rest) {
       if ((op === "&&") !== (status === 0)) continue;
-      status = pipeline === last ? await this.runPipeline(pipeline) : await this.suppressed(() => this.runPipeline(pipeline));
+      status =
+        pipeline === last ? await this.runPipeline(pipeline) : await this.suppressed(() => this.runPipeline(pipeline));
     }
     return status;
   }
@@ -457,11 +489,14 @@ export class Shell implements ExpandHost {
     this.pollSignals();
     if (this.interrupted) throw new Interrupt();
     const run = async (): Promise<number> =>
-      pipeline.commands.length === 1 ? this.runCommand(pipeline.commands[0] as Command) : this.#pipeline(pipeline.commands);
+      pipeline.commands.length === 1
+        ? this.runCommand(pipeline.commands[0] as Command)
+        : this.#pipeline(pipeline.commands);
     let status = pipeline.bang ? await this.suppressed(run) : await run();
     if (pipeline.bang) status = status === 0 ? 1 : 0;
     this.status = status;
-    if (status !== 0 && !pipeline.bang && this.errexitSuppressed === 0 && this.state.options.errexit) throw new ExitSignal(status);
+    if (status !== 0 && !pipeline.bang && this.errexitSuppressed === 0 && this.state.options.errexit)
+      throw new ExitSignal(status);
     return status;
   }
 
@@ -494,9 +529,13 @@ export class Shell implements ExpandHost {
         return 0;
       }
       case "loop":
-        return this.#loop(async () => ((await this.suppressed(() => this.runList(command.test))) === 0) !== command.until, command.body);
+        return this.#loop(
+          async () => ((await this.suppressed(() => this.runList(command.test))) === 0) !== command.until,
+          command.body
+        );
       case "for": {
-        const items = command.items === undefined ? [...this.state.positional] : await this.expander.fields(command.items);
+        const items =
+          command.items === undefined ? [...this.state.positional] : await this.expander.fields(command.items);
         let index = 0;
         return this.#loop(async () => {
           if (index >= items.length) return false;
@@ -529,7 +568,13 @@ export class Shell implements ExpandHost {
       case "arithcmd": {
         const source = await this.expander.quoted(command.expr);
         try {
-          return evaluateArith(source, { get: (name) => this.parameter(name), set: (name, value) => this.setVar(name, value) }, true) === 0n ? 1 : 0;
+          return evaluateArith(
+            source,
+            { get: (name) => this.parameter(name), set: (name, value) => this.setVar(name, value) },
+            true
+          ) === 0n
+            ? 1
+            : 0;
         } catch (error) {
           if (error instanceof ArithError) throw new ShellFatal(`arithmetic expression: ${error.message}`);
           throw error;
@@ -640,7 +685,11 @@ export class Shell implements ExpandHost {
       return status;
     }
     const assignments = new Map<string, string>();
-    for (const assignment of command.assignments) assignments.set(assignment.name, await this.#assignmentValue(assignment.name, assignment.value, assignment.append === true));
+    for (const assignment of command.assignments)
+      assignments.set(
+        assignment.name,
+        await this.#assignmentValue(assignment.name, assignment.value, assignment.append === true)
+      );
     this.#trace([...[...assignments].map(([key, value]) => `${key}=${value}`), ...argv]);
     if (name === "exec") return this.#exec(command, argv.slice(1), assignments);
     const special = this.builtins.special.get(name);
@@ -649,9 +698,15 @@ export class Shell implements ExpandHost {
       return this.withRedirects(command.redirects, () => this.#builtin(name, special, argv.slice(1)), true);
     }
     const fn = this.state.functions.get(name);
-    if (fn !== undefined) return this.withTemporary(assignments, () => this.withRedirects(command.redirects, () => this.callFunction(fn, argv.slice(1))));
+    if (fn !== undefined)
+      return this.withTemporary(assignments, () =>
+        this.withRedirects(command.redirects, () => this.callFunction(fn, argv.slice(1)))
+      );
     const builtin = this.builtins.regular.get(name);
-    if (builtin !== undefined) return this.withTemporary(assignments, () => this.withRedirects(command.redirects, () => this.#builtin(name, builtin, argv.slice(1))));
+    if (builtin !== undefined)
+      return this.withTemporary(assignments, () =>
+        this.withRedirects(command.redirects, () => this.#builtin(name, builtin, argv.slice(1)))
+      );
     return this.withRedirects(command.redirects, () => this.external(argv, assignments));
   }
 
@@ -679,7 +734,8 @@ export class Shell implements ExpandHost {
     this.execed = true;
     const program = this.programs().get(path);
     if (program !== undefined && this.jobs === undefined) {
-      for (const [trapName, action] of this.state.traps) if (action !== "" && trapName !== "EXIT") this.context.signals.reset(signalNumber(trapName) as number);
+      for (const [trapName, action] of this.state.traps)
+        if (action !== "" && trapName !== "EXIT") this.context.signals.reset(signalNumber(trapName) as number);
       throw new ExitSignal(await this.runProgram(program, path, args, this.environment()));
     }
     const pid = this.spawn(path, args, this.environment());
@@ -815,7 +871,8 @@ export class Shell implements ExpandHost {
     const slash = path.lastIndexOf("/");
     const dir = path.slice(0, slash);
     const name = path.slice(slash + 1);
-    if ((dir !== "/bin" && dir !== "/usr/bin") || !IN_PROCESS_UTILITIES.has(name) || UTILITIES[name] === undefined) return undefined;
+    if ((dir !== "/bin" && dir !== "/usr/bin") || !IN_PROCESS_UTILITIES.has(name) || UTILITIES[name] === undefined)
+      return undefined;
     return this.programs().get(path);
   }
 
@@ -831,7 +888,8 @@ export class Shell implements ExpandHost {
     if (program !== undefined) return this.runProgram(program, path, argv, this.environment(assignments));
     let pid = this.spawn(path, argv, this.environment(assignments));
     // A file with no format the kernel knows is a shell script, as execvp's ENOEXEC fallback runs it.
-    if (pid === "ENOEXEC") pid = this.spawn(SH_PATH, [this.bash ? "bash" : "sh", path, ...argv.slice(1)], this.environment(assignments));
+    if (pid === "ENOEXEC")
+      pid = this.spawn(SH_PATH, [this.bash ? "bash" : "sh", path, ...argv.slice(1)], this.environment(assignments));
     if (typeof pid === "string") {
       if (pid === "ENOENT") {
         this.forget(name);
@@ -861,7 +919,11 @@ export class Shell implements ExpandHost {
       },
       trapFaults: () => undefined
     };
-    const sigpipe = this.sys.rt_sigaction(SIG.SIGPIPE, { sa_handler: SIG_IGN, sa_flags: 0n, sa_restorer: 0n, sa_mask: 0n }, SIGSET_SIZE);
+    const sigpipe = this.sys.rt_sigaction(
+      SIG.SIGPIPE,
+      { sa_handler: SIG_IGN, sa_flags: 0n, sa_restorer: 0n, sa_mask: 0n },
+      SIGSET_SIZE
+    );
     // A forked child would start with SIGINT at its default action and die of it at once, while the
     // shell went on by its own rule: hold it (dash), wait-and-cooperative-exit (bash), or run its trap.
     const trapped = (this.state.traps.get("INT") ?? "") !== "" || this.#subshells.at(-1)?.enclosingTrap === true;
@@ -898,7 +960,12 @@ export class Shell implements ExpandHost {
   }
 
   /** Spawns `path`; on failure the errno's name. */
-  spawn(path: string, argv: readonly string[], envp: readonly string[], options: { pgroup?: number; sigdefault?: bigint } = {}): number | string {
+  spawn(
+    path: string,
+    argv: readonly string[],
+    envp: readonly string[],
+    options: { pgroup?: number; sigdefault?: bigint } = {}
+  ): number | string {
     try {
       return this.sys.nuriteo_spawn(AT.AT_FDCWD, path, {
         argv,
@@ -965,7 +1032,8 @@ export class Shell implements ExpandHost {
         if (status.kind === "signaled") return { status: 128 + status.signal, signal: status.signal };
       } catch (error) {
         if (error instanceof SyscallError && error.errno === ERRNO.EINTR) {
-          if (this.interrupted && this.#subshells.at(-1)?.sigintDefault === true && !this.state.traps.has("INT")) throw new Interrupt();
+          if (this.interrupted && this.#subshells.at(-1)?.sigintDefault === true && !this.state.traps.has("INT"))
+            throw new Interrupt();
           continue;
         }
         if (error instanceof SyscallError && error.errno === ERRNO.ECHILD) return { status: 127, signal: undefined };
@@ -980,7 +1048,14 @@ export class Shell implements ExpandHost {
   #isExternalStage(command: Command): boolean {
     if (command.kind !== "simple" || command.words.length === 0) return false;
     const name = literalText(command.words[0]);
-    if (name === undefined || this.builtins.special.has(name) || this.builtins.regular.has(name) || this.state.functions.has(name) || this.state.aliases.has(name)) return false;
+    if (
+      name === undefined ||
+      this.builtins.special.has(name) ||
+      this.builtins.regular.has(name) ||
+      this.state.functions.has(name) ||
+      this.state.aliases.has(name)
+    )
+      return false;
     // A forked stage would look the name up in the child, leaving this shell's table as it was.
     return this.resolve(name, this.getVar("PATH"), false) !== undefined;
   }
@@ -1003,7 +1078,12 @@ export class Shell implements ExpandHost {
         const moves = stageMoves(pipes, index);
         const command = commands[index] as Command;
         const pid = await this.withMoves(moves, async () =>
-          external[index] === true ? this.#spawnStage(command as Simple, pgroup) : this.spawnShell([{ andOr: { first: { bang: false, commands: [command] }, rest: [] }, async: false }], pgroup)
+          external[index] === true
+            ? this.#spawnStage(command as Simple, pgroup)
+            : this.spawnShell(
+                [{ andOr: { first: { bang: false, commands: [command] }, rest: [] }, async: false }],
+                pgroup
+              )
         );
         if (pid !== undefined && this.jobs !== undefined && pgroup === 0) pgroup = pid;
         pids.push(pid);
@@ -1031,7 +1111,9 @@ export class Shell implements ExpandHost {
     }
     const spawned = pids.filter((pid): pid is number => pid !== undefined);
     if (this.jobs !== undefined) return this.jobs.foreground(spawned, commands.map(describe).join(" | "));
-    const ends = pids.map((pid) => (pid === undefined ? { status: localStatus, signal: localSignal } : this.waitEnd(pid)));
+    const ends = pids.map((pid) =>
+      pid === undefined ? { status: localStatus, signal: localSignal } : this.waitEnd(pid)
+    );
     this.#cooperate(ends);
     return this.#pipelineStatus(ends.map((end) => end.status));
   }
@@ -1043,16 +1125,26 @@ export class Shell implements ExpandHost {
       async () => {
         const argv = await this.expander.fields(command.words);
         const assignments = new Map<string, string>();
-        for (const assignment of command.assignments) assignments.set(assignment.name, await this.#assignmentValue(assignment.name, assignment.value, assignment.append === true));
+        for (const assignment of command.assignments)
+          assignments.set(
+            assignment.name,
+            await this.#assignmentValue(assignment.name, assignment.value, assignment.append === true)
+          );
         this.#trace([...[...assignments].map(([key, value]) => `${key}=${value}`), ...argv]);
         const name = argv[0];
-        const path = name === undefined ? undefined : this.resolve(name, assignments.get("PATH") ?? this.getVar("PATH"), false);
+        const path =
+          name === undefined ? undefined : this.resolve(name, assignments.get("PATH") ?? this.getVar("PATH"), false);
         if (name === undefined || path === undefined) {
           if (name !== undefined) this.error(`${name}: not found`);
           return -1;
         }
         const pid = await this.withRedirects(command.redirects, async () => {
-          const spawned = this.spawn(path, argv, this.environment(assignments), this.jobs === undefined ? {} : { pgroup });
+          const spawned = this.spawn(
+            path,
+            argv,
+            this.environment(assignments),
+            this.jobs === undefined ? {} : { pgroup }
+          );
           if (typeof spawned === "string") {
             this.error(`${name}: ${spawned === "ENOENT" ? "not found" : "Permission denied"}`);
             return -1;
@@ -1103,7 +1195,8 @@ export class Shell implements ExpandHost {
   #spawnShellProcess(read: number, target: number, async: boolean, pgroup: number): number | string {
     try {
       let sigdefault = this.childDefaults();
-      if (async && !this.state.options.monitor) sigdefault &= ~((1n << BigInt(SIG.SIGINT - 1)) | (1n << BigInt(SIG.SIGQUIT - 1)));
+      if (async && !this.state.options.monitor)
+        sigdefault &= ~((1n << BigInt(SIG.SIGINT - 1)) | (1n << BigInt(SIG.SIGQUIT - 1)));
       return this.sys.nuriteo_spawn(AT.AT_FDCWD, SH_PATH, {
         argv: [this.bash ? "bash" : "sh", `--nuriteo-subshell=${target}`],
         envp: this.environment(),
@@ -1119,7 +1212,10 @@ export class Shell implements ExpandHost {
 
   /** `list &`. A plain external command is spawned directly; anything else runs in a child shell. */
   async background(andOr: AndOr): Promise<void> {
-    const only = andOr.rest.length === 0 && !andOr.first.bang && andOr.first.commands.length === 1 ? andOr.first.commands[0] : undefined;
+    const only =
+      andOr.rest.length === 0 && !andOr.first.bang && andOr.first.commands.length === 1
+        ? andOr.first.commands[0]
+        : undefined;
     const interactiveJobs = this.jobs !== undefined;
     // An async list without job control reads /dev/null and ignores SIGINT and SIGQUIT.
     const stdin: { from: number; to: number }[] = [];
@@ -1147,7 +1243,17 @@ export class Shell implements ExpandHost {
   }
 
   async #withIgnored<T>(signals: readonly number[], run: () => Promise<T>): Promise<T> {
-    const saved = signals.map((signal) => [signal, this.sys.rt_sigaction(signal, { sa_handler: SIG_IGN, sa_flags: 0n, sa_restorer: 0n, sa_mask: 0n }, SIGSET_SIZE)] as const);
+    const saved = signals.map(
+      (signal) =>
+        [
+          signal,
+          this.sys.rt_sigaction(
+            signal,
+            { sa_handler: SIG_IGN, sa_flags: 0n, sa_restorer: 0n, sa_mask: 0n },
+            SIGSET_SIZE
+          )
+        ] as const
+    );
     for (const signal of signals) this.#ignored.add(signal);
     try {
       return await run();
@@ -1166,7 +1272,12 @@ export class Shell implements ExpandHost {
    * descriptors, `exit` and signal deaths contained. `pipelineStage` makes a broken pipe end it
    * with 141 rather than the whole shell.
    */
-  async subshell<T extends number>(body: () => Promise<T>, moves: readonly { from: number; to: number }[] = [], pipelineStage = false, substitution = false): Promise<number> {
+  async subshell<T extends number>(
+    body: () => Promise<T>,
+    moves: readonly { from: number; to: number }[] = [],
+    pipelineStage = false,
+    substitution = false
+  ): Promise<number> {
     const saved = this.state;
     const parentTraps = (saved.traps.get("INT") ?? "") !== "";
     const savedStatus = this.status;
@@ -1174,11 +1285,26 @@ export class Shell implements ExpandHost {
     const savedFunc = this.funcDepth;
     this.state = cloneState(saved, true);
     // dash resets a trapped SIGINT to its default action in a subshell; bash's subshell waits for its child as bash does.
-    const sigintDefault = this.jobs === undefined && !this.bash && (parentTraps || this.#subshells.at(-1)?.sigintDefault === true);
+    const sigintDefault =
+      this.jobs === undefined && !this.bash && (parentTraps || this.#subshells.at(-1)?.sigintDefault === true);
     const enclosingTrap = parentTraps || this.#subshells.at(-1)?.enclosingTrap === true;
-    const frame: SubshellFrame = { cwd: undefined, umask: undefined, fds: [], substitution, sigintDefault, held: false, enclosingTrap };
+    const frame: SubshellFrame = {
+      cwd: undefined,
+      umask: undefined,
+      fds: [],
+      substitution,
+      sigintDefault,
+      held: false,
+      enclosingTrap
+    };
     this.#subshells.push(frame);
-    const sigpipe = pipelineStage ? this.sys.rt_sigaction(SIG.SIGPIPE, { sa_handler: SIG_IGN, sa_flags: 0n, sa_restorer: 0n, sa_mask: 0n }, SIGSET_SIZE) : undefined;
+    const sigpipe = pipelineStage
+      ? this.sys.rt_sigaction(
+          SIG.SIGPIPE,
+          { sa_handler: SIG_IGN, sa_flags: 0n, sa_restorer: 0n, sa_mask: 0n },
+          SIGSET_SIZE
+        )
+      : undefined;
     let status: number;
     try {
       this.#applyMoves(moves, frame.fds);
@@ -1236,7 +1362,8 @@ export class Shell implements ExpandHost {
   beforeProcessChange(kind: "cwd" | "umask"): void {
     const frame = this.#subshells.at(-1);
     if (frame === undefined) return;
-    if (kind === "cwd" && frame.cwd === undefined) frame.cwd = this.sys.openat(AT.AT_FDCWD, ".", O.O_RDONLY | O.O_DIRECTORY | O.O_CLOEXEC, 0);
+    if (kind === "cwd" && frame.cwd === undefined)
+      frame.cwd = this.sys.openat(AT.AT_FDCWD, ".", O.O_RDONLY | O.O_DIRECTORY | O.O_CLOEXEC, 0);
     if (kind === "umask" && frame.umask === undefined) {
       const mask = this.sys.umask(0);
       this.sys.umask(mask);
@@ -1323,7 +1450,12 @@ export class Shell implements ExpandHost {
       const input = op === "<" || op === "<&" || op === "<<" || op === "<<-" || op === "<<<" || op === "<>";
       const fd = redirect.fd ?? (input ? 0 : 1);
       if (op === "<<" || op === "<<-" || op === "<<<") {
-        const body = op === "<<<" ? `${await this.expander.string(redirect.target)}\n` : redirect.heredoc?.expand === true ? await this.expander.quoted(redirect.target) : wordText(redirect.target);
+        const body =
+          op === "<<<"
+            ? `${await this.expander.string(redirect.target)}\n`
+            : redirect.heredoc?.expand === true
+              ? await this.expander.quoted(redirect.target)
+              : wordText(redirect.target);
         const source = this.#heredocFd(body);
         this.#save(fd, saved);
         this.#dupTo(source, fd);
@@ -1369,14 +1501,16 @@ export class Shell implements ExpandHost {
           break;
         default:
           flags = O.O_WRONLY | O.O_CREAT | O.O_TRUNC;
-          if (op !== ">|" && this.state.options.noclobber && this.#isRegularFile(target)) throw new RedirectError(`cannot create ${target}: File exists`);
+          if (op !== ">|" && this.state.options.noclobber && this.#isRegularFile(target))
+            throw new RedirectError(`cannot create ${target}: File exists`);
       }
       let opened: number;
       try {
         opened = this.sys.openat(AT.AT_FDCWD, target, flags | O.O_CLOEXEC, 0o666);
       } catch (error) {
         if (!(error instanceof SyscallError)) throw error;
-        const text = error.errno === ERRNO.ENOENT ? (input ? "No such file" : "Directory nonexistent") : errnoText(error.errno);
+        const text =
+          error.errno === ERRNO.ENOENT ? (input ? "No such file" : "Directory nonexistent") : errnoText(error.errno);
         throw new RedirectError(`cannot ${input ? "open" : "create"} ${target}: ${text}`);
       }
       const targets = op === "&>" || op === "&>>" ? [1, 2] : [fd];
@@ -1488,7 +1622,13 @@ export class Shell implements ExpandHost {
       this.context.signals.handle(signal, (taken) => {
         this.pend(taken);
         // In a subshell whose traps were reset, SIGINT ends the subshell (dash) or follows bash's wait rule.
-        if (taken === SIG.SIGINT && this.#subshells.length > 0 && !this.state.traps.has("INT") && this.jobs === undefined) this.interrupted = true;
+        if (
+          taken === SIG.SIGINT &&
+          this.#subshells.length > 0 &&
+          !this.state.traps.has("INT") &&
+          this.jobs === undefined
+        )
+          this.interrupted = true;
       });
     }
   }
@@ -1720,7 +1860,13 @@ export function serializeState(shell: Shell, run: List, async = false): Serializ
   const { state } = shell;
   const trapped = (state.traps.get("INT") ?? "") !== "";
   // dash's child keeps catching SIGINT unless this shell traps it (then it is at its default action); bash's always waits as bash does.
-  const interrupts = shell.bash ? (shell.interruptMode !== undefined || shell.jobs !== undefined ? "wce" : undefined) : trapped ? undefined : shell.interruptMode;
+  const interrupts = shell.bash
+    ? shell.interruptMode !== undefined || shell.jobs !== undefined
+      ? "wce"
+      : undefined
+    : trapped
+      ? undefined
+      : shell.interruptMode;
   return {
     bash: shell.bash,
     arg0: shell.arg0,
@@ -1729,7 +1875,9 @@ export function serializeState(shell: Shell, run: List, async = false): Serializ
     lastBg: shell.lastBg,
     status: shell.status,
     lineno: shell.lineno,
-    vars: [...state.vars].map(([name, variable]) => [name, variable.value ?? null, variable.exported, variable.readonly] as const),
+    vars: [...state.vars].map(
+      ([name, variable]) => [name, variable.value ?? null, variable.exported, variable.readonly] as const
+    ),
     functions: [...state.functions],
     aliases: [...state.aliases],
     positional: state.positional,

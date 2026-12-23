@@ -14,13 +14,7 @@ import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
 import { ApiError } from "@/services/http/api.ts";
-import {
-  beginMfaEnrollment,
-  challengeMfa,
-  confirmMfaEnrollment,
-  disableMfa,
-  recoverMfa
-} from "@/services/mfa/api.ts";
+import { beginMfaEnrollment, challengeMfa, confirmMfaEnrollment, disableMfa, recoverMfa } from "@/services/mfa/api.ts";
 import { deleteSession } from "@/services/session/api.ts";
 
 import type { MfaEnrollmentStart } from "@nuriteo/api-client";
@@ -144,9 +138,7 @@ export function useMfaSecurity({ finishedHref }: { readonly finishedHref?: strin
         settle(operation);
         setMessage({
           tone: "success",
-          text: recovery
-            ? m.verifiedWithRecovery
-            : m.verified
+          text: recovery ? m.verifiedWithRecovery : m.verified
         });
         router.refresh();
       } catch (error) {
@@ -201,10 +193,13 @@ export function useMfaSecurity({ finishedHref }: { readonly finishedHref?: strin
 }
 
 function mfaFailure(error: unknown, m: MfaMessages): { readonly tone: "error"; readonly text: string } {
-  if (error instanceof ApiError && error.code === "COMMIT_OUTCOME_UNKNOWN") return { tone: "error", text: m.outcomeUnknown };
-  if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED") return { tone: "error", text: m.reauthenticate };
+  if (error instanceof ApiError && error.code === "COMMIT_OUTCOME_UNKNOWN")
+    return { tone: "error", text: m.outcomeUnknown };
+  if (error instanceof ApiError && error.code === "REAUTHENTICATION_REQUIRED")
+    return { tone: "error", text: m.reauthenticate };
   if (error instanceof ApiError && error.status === 403) return { tone: "error", text: m.policyForbids };
   if (error instanceof ApiError && error.status === 401) return { tone: "error", text: m.codeMismatch };
-  if (error instanceof ApiError && (error.status === 409 || error.status === 412)) return { tone: "error", text: m.changedElsewhere };
+  if (error instanceof ApiError && (error.status === 409 || error.status === 412))
+    return { tone: "error", text: m.changedElsewhere };
   return { tone: "error", text: m.serverFailed };
 }

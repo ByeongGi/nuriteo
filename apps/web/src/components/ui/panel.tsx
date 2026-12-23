@@ -12,10 +12,14 @@ const panelStyles = tv({
     description: "m-0 max-w-2xl text-sm text-muted-foreground text-pretty",
     actions: "flex shrink-0 flex-wrap items-center gap-2",
     body: "grid min-w-0 gap-5 p-5 max-[48rem]:p-4",
-    footer: "flex flex-wrap items-center justify-between gap-3 border-t border-border bg-subtle px-5 py-3 text-sm text-muted-foreground max-[48rem]:px-4"
+    footer:
+      "flex flex-wrap items-center justify-between gap-3 border-t border-border bg-subtle px-5 py-3 text-sm text-muted-foreground max-[48rem]:px-4"
   },
   variants: {
-    flush: { true: { header: "border-b border-border pb-4 max-[48rem]:pb-4", body: "block p-0 max-[48rem]:p-0" }, false: {} },
+    flush: {
+      true: { header: "border-b border-border pb-4 max-[48rem]:pb-4", body: "block p-0 max-[48rem]:p-0" },
+      false: {}
+    },
     tone: { default: {}, danger: { root: "border-danger/40", title: "text-danger" } }
   },
   defaultVariants: { flush: false, tone: "default" }

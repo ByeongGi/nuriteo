@@ -33,15 +33,28 @@ try {
   assert.equal(upstreamHeaders.get("x-ca-pem"), null);
 
   let dispatched = false;
-  globalThis.fetch = async () => { dispatched = true; return new Response(); };
+  globalThis.fetch = async () => {
+    dispatched = true;
+    return new Response();
+  };
   const weak = await forwardCollaborationMutation(request('W/"integration-ca-v0"', KEY), {
-    etagKind: "integration-ca", method: "POST", path: PATH, requireCsrf: true,
-    withBody: true, withEtag: true, withIdempotencyKey: true
+    etagKind: "integration-ca",
+    method: "POST",
+    path: PATH,
+    requireCsrf: true,
+    withBody: true,
+    withEtag: true,
+    withIdempotencyKey: true
   });
   assert.equal(weak.status, 428);
   const missingKey = await forwardCollaborationMutation(request('"integration-ca-v0"', ""), {
-    etagKind: "integration-ca", method: "POST", path: PATH, requireCsrf: true,
-    withBody: true, withEtag: true, withIdempotencyKey: true
+    etagKind: "integration-ca",
+    method: "POST",
+    path: PATH,
+    requireCsrf: true,
+    withBody: true,
+    withEtag: true,
+    withIdempotencyKey: true
   });
   assert.equal(missingKey.status, 428);
   assert.equal(dispatched, false);

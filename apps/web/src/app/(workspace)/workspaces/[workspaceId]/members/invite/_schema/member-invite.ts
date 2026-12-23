@@ -6,9 +6,6 @@ export function createMemberInviteSchema(w: Pick<WorkspacePagesMessages, "invite
   const inviteRole = z.enum(["member", "owner"], w.roles.selectRole);
   return z.object({
     email: z.string().min(1, w.invite.emailRequired),
-    role: z.preprocess(
-      (value) => value == null || value === "" ? "member" : value,
-      inviteRole
-    )
+    role: z.preprocess((value) => (value == null || value === "" ? "member" : value), inviteRole)
   });
 }

@@ -9,16 +9,17 @@ export type Context = Record<PropertyKey, unknown>;
 const contexts = new WeakSet<object>();
 
 function asContext(value: Context | undefined): Context {
-  return value ?? Object.create(null) as Context;
+  return value ?? (Object.create(null) as Context);
 }
 
 function evaluateInContext(code: string, context: Context): unknown {
   const declarations = [...code.matchAll(/(?:^|\n)\s*(?:async\s+)?function\s+([A-Za-z_$][\w$]*)\s*\(/g)]
     .map((match) => match[1])
     .filter((name): name is string => Boolean(name));
-  const contextualCode = declarations.length > 0
-    ? `${code}\n;Object.assign(globalThis, { ${[...new Set(declarations)].join(", ")} });`
-    : code;
+  const contextualCode =
+    declarations.length > 0
+      ? `${code}\n;Object.assign(globalThis, { ${[...new Set(declarations)].join(", ")} });`
+      : code;
   const declarationNames = new Set(declarations);
   const scope = new Proxy(context, {
     get(target, property) {
@@ -28,10 +29,12 @@ function evaluateInContext(code: string, context: Context): unknown {
       return Reflect.get(globalThis, property);
     },
     has(_target, property) {
-      return property !== "context"
-        && property !== "scope"
-        && property !== "source"
-        && !(typeof property === "string" && declarationNames.has(property));
+      return (
+        property !== "context" &&
+        property !== "scope" &&
+        property !== "source" &&
+        !(typeof property === "string" && declarationNames.has(property))
+      );
     },
     set(target, property, value) {
       return Reflect.set(target, property, value);

@@ -77,17 +77,21 @@ export function useForkExampleForm(
     setError(undefined);
     setForkSessionEnded(false);
     try {
-      const result = await forkPublishedExample(createBrowserApiClient(), {
-        publicId: example.publicId,
-        versionNumber: example.versionNumber,
-        destinationOwner: {
-          ownerType: workspace.ownerType,
-          ownerId: workspace.ownerId
+      const result = await forkPublishedExample(
+        createBrowserApiClient(),
+        {
+          publicId: example.publicId,
+          versionNumber: example.versionNumber,
+          destinationOwner: {
+            ownerType: workspace.ownerType,
+            ownerId: workspace.ownerId
+          },
+          slug,
+          name,
+          idempotencyKey: attempt.current.key
         },
-        slug,
-        name,
-        idempotencyKey: attempt.current.key
-      }, { csrfToken: readCsrfCredential() });
+        { csrfToken: readCsrfCredential() }
+      );
       router.push(
         `/workspaces/${encodeURIComponent(workspace.storageScopeId)}/projects/${encodeURIComponent(result.data.project.id)}/studio`
       );

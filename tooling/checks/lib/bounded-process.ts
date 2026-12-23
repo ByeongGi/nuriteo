@@ -25,10 +25,7 @@ export async function runBoundedProcess(options) {
   });
   const timeout = Symbol("timeout");
   const executionDeadline = deadline(options.timeoutMs, timeout);
-  const first = await Promise.race([
-    closed,
-    executionDeadline.promise
-  ]);
+  const first = await Promise.race([closed, executionDeadline.promise]);
   executionDeadline.cancel();
 
   if (first !== timeout) {

@@ -62,11 +62,7 @@ function parse(filePath: string, text: string): ts.SourceFile {
   );
 }
 
-function visit(
-  node: ts.Node,
-  depth: number,
-  onNested: (node: ts.ConditionalExpression, depth: number) => void
-): void {
+function visit(node: ts.Node, depth: number, onNested: (node: ts.ConditionalExpression, depth: number) => void): void {
   if (ts.isConditionalExpression(node)) {
     const next = depth + 1;
     if (next >= 2) onNested(node, next);

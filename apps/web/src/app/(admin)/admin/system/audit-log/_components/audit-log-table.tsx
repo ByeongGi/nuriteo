@@ -1,9 +1,19 @@
 "use client";
 
-import { ConsoleFeedback, RecordRow, Rows, listPagination } from "#src/app/(admin)/admin/operations/_components/console-parts.tsx";
+import {
+  ConsoleFeedback,
+  RecordRow,
+  Rows,
+  listPagination
+} from "#src/app/(admin)/admin/operations/_components/console-parts.tsx";
 import { formatDateTime } from "#src/app/(admin)/admin/operations/_utils/format.ts";
 import { useAuditLogTable } from "#src/app/(admin)/admin/system/audit-log/_hooks/use-audit-log-table.ts";
-import { auditActionLabel, auditResultLabel, auditTargetLabel, unnamedActorLabel } from "#src/app/(admin)/admin/system/audit-log/_utils/audit-log-copy.ts";
+import {
+  auditActionLabel,
+  auditResultLabel,
+  auditTargetLabel,
+  unnamedActorLabel
+} from "#src/app/(admin)/admin/system/audit-log/_utils/audit-log-copy.ts";
 import type { AuditEvent, AuditEventPage } from "#src/app/(admin)/admin/system/audit-log/_utils/audit-log-model.ts";
 import { Badge } from "#src/components/ui/badge.tsx";
 import { EmptyState } from "#src/components/ui/empty-state.tsx";
@@ -33,9 +43,15 @@ export function AuditLogTable({ initialPage }: { readonly initialPage: AuditEven
           page: pageIndex + 1
         })}
       >
-        {page.items.length === 0
-          ? <EmptyState title={copy.emptyTitle}>{copy.emptyBody}</EmptyState>
-          : <Rows>{page.items.map((event) => <AuditRow event={event} key={event.id} />)}</Rows>}
+        {page.items.length === 0 ? (
+          <EmptyState title={copy.emptyTitle}>{copy.emptyBody}</EmptyState>
+        ) : (
+          <Rows>
+            {page.items.map((event) => (
+              <AuditRow event={event} key={event.id} />
+            ))}
+          </Rows>
+        )}
       </Panel>
     </Page>
   );
@@ -57,9 +73,17 @@ function AuditRow({ event }: { readonly event: AuditEvent }) {
     >
       <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_13rem_11rem_4rem] items-center gap-x-4 gap-y-0.5 max-[64rem]:grid-cols-[minmax(0,1fr)_auto]">
         <span className="font-medium">{auditActionLabel(event.actionCode, t)}</span>
-        <span className="text-muted-foreground [overflow-wrap:anywhere] max-[64rem]:col-start-1">{event.actorDisplayName ?? unnamedActorLabel(event.actorId, t)}</span>
-        <time className="text-muted-foreground max-[64rem]:col-start-1" dateTime={event.occurredAt}>{formatDateTime(event.occurredAt, t)}</time>
-        <span className="max-[64rem]:col-start-2 max-[64rem]:row-start-1"><Badge size="sm" tone={succeeded ? "success" : "danger"} variant="status">{auditResultLabel(event.result, t)}</Badge></span>
+        <span className="text-muted-foreground [overflow-wrap:anywhere] max-[64rem]:col-start-1">
+          {event.actorDisplayName ?? unnamedActorLabel(event.actorId, t)}
+        </span>
+        <time className="text-muted-foreground max-[64rem]:col-start-1" dateTime={event.occurredAt}>
+          {formatDateTime(event.occurredAt, t)}
+        </time>
+        <span className="max-[64rem]:col-start-2 max-[64rem]:row-start-1">
+          <Badge size="sm" tone={succeeded ? "success" : "danger"} variant="status">
+            {auditResultLabel(event.result, t)}
+          </Badge>
+        </span>
       </span>
     </RecordRow>
   );

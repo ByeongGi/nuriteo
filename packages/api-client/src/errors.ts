@@ -91,11 +91,7 @@ export class ApiError extends ApiClientError {
   readonly requestId: string | undefined;
   readonly retryable: boolean;
 
-  constructor(
-    status: number,
-    requestId: string | undefined,
-    problem: ProblemDetails | undefined
-  ) {
+  constructor(status: number, requestId: string | undefined, problem: ProblemDetails | undefined) {
     const code = problem?.code ?? "HTTP_ERROR";
     super("http", `The API request failed with status ${status}.`);
     this.name = "ApiError";

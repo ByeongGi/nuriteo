@@ -35,7 +35,10 @@ const sys = syncSys({
 });
 
 sys.mkdirat(AT.AT_FDCWD, "/workspace/b", 0o755);
-for (const [name, size] of [["f4k", 4096], ["f100", 100]] as const) {
+for (const [name, size] of [
+  ["f4k", 4096],
+  ["f100", 100]
+] as const) {
   const fd = sys.openat(AT.AT_FDCWD, `/workspace/b/${name}`, O.O_CREAT | O.O_WRONLY, 0o644);
   sys.write(fd, new Uint8Array(size).fill(7));
   sys.close(fd);
@@ -77,5 +80,7 @@ for (let run = 0; run < RUNS; run += 1) {
 const median = (values: readonly number[]) => [...values].sort((a, b) => a - b)[values.length >> 1] ?? Number.NaN;
 console.log(`service time per op, one thread, ${RUNS} runs; ops ${done}, wrong ${wrong}, blocked ${blocked}`);
 for (const [name, values] of results) {
-  console.log(`${name} | ${median(values).toFixed(3)} µs (${Math.min(...values).toFixed(3)}-${Math.max(...values).toFixed(3)})`);
+  console.log(
+    `${name} | ${median(values).toFixed(3)} µs (${Math.min(...values).toFixed(3)}-${Math.max(...values).toFixed(3)})`
+  );
 }

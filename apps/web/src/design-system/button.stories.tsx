@@ -50,10 +50,18 @@ export const Sizes: Story = {
   },
   render: () => (
     <div className="storybook-row storybook-row--baseline">
-      <Button size="sm" variant="primary">Small</Button>
-      <Button size="md" variant="primary">Medium</Button>
-      <Button size="lg" variant="primary">Large</Button>
-      <Button aria-label="Add item" size="icon" variant="secondary">+</Button>
+      <Button size="sm" variant="primary">
+        Small
+      </Button>
+      <Button size="md" variant="primary">
+        Medium
+      </Button>
+      <Button size="lg" variant="primary">
+        Large
+      </Button>
+      <Button aria-label="Add item" size="icon" variant="secondary">
+        +
+      </Button>
     </div>
   )
 };

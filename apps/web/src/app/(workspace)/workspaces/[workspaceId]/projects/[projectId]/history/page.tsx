@@ -1,8 +1,5 @@
 import { getMessages } from "#src/i18n/server.ts";
-import {
-  listProjectVersions,
-  listRecoveryCheckpoints
-} from "@/services/projects/api.ts";
+import { listProjectVersions, listRecoveryCheckpoints } from "@/services/projects/api.ts";
 
 import type { Metadata } from "next";
 
@@ -13,7 +10,11 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: (await getMessages()).workspacePages.project.history.title };
 }
 
-export default async function ProjectHistoryPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
+export default async function ProjectHistoryPage({
+  params
+}: {
+  readonly params: Promise<{ projectId: string; workspaceId: string }>;
+}) {
   const { projectId, workspaceId } = await params;
   const { client, project, workspace } = await loadProjectContext(workspaceId, projectId);
   const owner = { ownerType: workspace.ownerType, ownerId: workspace.ownerId } as const;
@@ -21,5 +22,15 @@ export default async function ProjectHistoryPage({ params }: { readonly params: 
     listProjectVersions(client, { owner, projectId, pageSize: 20 }),
     listRecoveryCheckpoints(client, { owner, projectId })
   ]);
-  return <ProjectHistoryScreen initialState={{ versions: versions.data.items, nextCursor: versions.data.nextCursor, recovery: recovery.data.items }} project={project.data} projectEtag={project.etag} />;
+  return (
+    <ProjectHistoryScreen
+      initialState={{
+        versions: versions.data.items,
+        nextCursor: versions.data.nextCursor,
+        recovery: recovery.data.items
+      }}
+      project={project.data}
+      projectEtag={project.etag}
+    />
+  );
 }

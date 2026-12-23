@@ -25,21 +25,23 @@ export function useProjectTerminalSessions() {
   const activeSession = sessions.find((session) => session.id === activeSessionId) ?? sessions[0] ?? FIRST_SESSION;
 
   function append(sessionId: number, value: string): void {
-    setSessions((current) => current.map((session) => {
-      if (session.id !== sessionId) return session;
-      const combined = `${session.output}${value}`;
-      return {
-        ...session,
-        output: combined.slice(-MAX_TERMINAL_OUTPUT_CHARS),
-        wasTruncated: session.wasTruncated || combined.length > MAX_TERMINAL_OUTPUT_CHARS
-      };
-    }));
+    setSessions((current) =>
+      current.map((session) => {
+        if (session.id !== sessionId) return session;
+        const combined = `${session.output}${value}`;
+        return {
+          ...session,
+          output: combined.slice(-MAX_TERMINAL_OUTPUT_CHARS),
+          wasTruncated: session.wasTruncated || combined.length > MAX_TERMINAL_OUTPUT_CHARS
+        };
+      })
+    );
   }
 
   function clear(sessionId = activeSessionId): void {
-    setSessions((current) => current.map((session) => session.id === sessionId
-      ? { ...session, output: "", wasTruncated: false }
-      : session));
+    setSessions((current) =>
+      current.map((session) => (session.id === sessionId ? { ...session, output: "", wasTruncated: false } : session))
+    );
   }
 
   function create(): number {

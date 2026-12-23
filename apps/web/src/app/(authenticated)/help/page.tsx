@@ -27,7 +27,10 @@ export default async function HelpPage() {
         <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(16rem,1fr))] gap-3 p-0">
           {HELP_PAGES.map((page) => (
             <li key={page.slug}>
-              <Link className="grid h-full gap-1 rounded-xl border border-border bg-surface p-4 no-underline transition-colors hover:border-strong-border hover:bg-hover" href={helpPageHref(page.slug)}>
+              <Link
+                className="grid h-full gap-1 rounded-xl border border-border bg-surface p-4 no-underline transition-colors hover:border-strong-border hover:bg-hover"
+                href={helpPageHref(page.slug)}
+              >
                 <span className="text-sm font-semibold text-foreground">{page.title}</span>
                 <span className="line-clamp-3 text-sm text-muted-foreground">{page.summary}</span>
               </Link>

@@ -9,11 +9,15 @@ function lookup(table: object, key: string): string | undefined {
 }
 
 export function auditActionLabel(actionCode: string, t: AuditLogMessages = ko): string {
-  return lookup(t.admin.auditLog.actions, actionCode) ?? formatMessage(t.admin.auditLog.otherAction, { code: actionCode });
+  return (
+    lookup(t.admin.auditLog.actions, actionCode) ?? formatMessage(t.admin.auditLog.otherAction, { code: actionCode })
+  );
 }
 
 export function auditTargetLabel(targetType: string, t: AuditLogMessages = ko): string {
-  return lookup(t.admin.auditLog.targets, targetType) ?? formatMessage(t.admin.auditLog.otherTarget, { type: targetType });
+  return (
+    lookup(t.admin.auditLog.targets, targetType) ?? formatMessage(t.admin.auditLog.otherTarget, { type: targetType })
+  );
 }
 
 export function auditResultLabel(result: string, t: AuditLogMessages = ko): string {
@@ -23,5 +27,7 @@ export function auditResultLabel(result: string, t: AuditLogMessages = ko): stri
 /** Some events carry a user ID without a name; calling those "system" would hide that a person acted. */
 export function unnamedActorLabel(actorId: string, t: AuditLogMessages = ko): string {
   if (actorId === "activation") return t.admin.auditLog.invitee;
-  return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(actorId) ? t.admin.auditLog.unnamedUser : t.admin.auditLog.system;
+  return /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(actorId)
+    ? t.admin.auditLog.unnamedUser
+    : t.admin.auditLog.system;
 }

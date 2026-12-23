@@ -38,21 +38,41 @@ export type Threads = {
   readonly shareEnv: () => SharedArrayBuffer;
 };
 
-const strings = (value: unknown): value is string[] => Array.isArray(value) && value.every((item) => typeof item === "string");
+const strings = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === "string");
 
 /** Checks a thread's payload; it crossed two thread boundaries as plain data. */
 export function parseThreadPayload(value: unknown): ThreadPayload {
   if (typeof value !== "object" || value === null) throw new TypeError("thread payload must be an object");
-  const { threadId, name, env, execArgv, resourceLimits, isInternal, shared, envPort, envBoxes } = value as Record<string, unknown>;
-  if (typeof threadId !== "number" || typeof name !== "string" || typeof isInternal !== "boolean") throw new TypeError("thread payload needs an id, a name and isInternal");
-  if (!(env instanceof SharedArrayBuffer) && (typeof env !== "object" || env === null || !Object.values(env).every((item) => typeof item === "string"))) {
+  const { threadId, name, env, execArgv, resourceLimits, isInternal, shared, envPort, envBoxes } = value as Record<
+    string,
+    unknown
+  >;
+  if (typeof threadId !== "number" || typeof name !== "string" || typeof isInternal !== "boolean")
+    throw new TypeError("thread payload needs an id, a name and isInternal");
+  if (
+    !(env instanceof SharedArrayBuffer) &&
+    (typeof env !== "object" || env === null || !Object.values(env).every((item) => typeof item === "string"))
+  ) {
     throw new TypeError("thread env must map names to strings");
   }
-  if (!strings(execArgv) || !Array.isArray(resourceLimits) || !resourceLimits.every((item) => typeof item === "number")) throw new TypeError("thread payload needs execArgv and resourceLimits");
+  if (!strings(execArgv) || !Array.isArray(resourceLimits) || !resourceLimits.every((item) => typeof item === "number"))
+    throw new TypeError("thread payload needs execArgv and resourceLimits");
   const { ids, broadcastScope } = (shared ?? {}) as Record<string, unknown>;
-  if (!(ids instanceof Int32Array) || !(ids.buffer instanceof SharedArrayBuffer) || typeof broadcastScope !== "string") throw new TypeError("thread payload needs the process's shared thread state");
+  if (!(ids instanceof Int32Array) || !(ids.buffer instanceof SharedArrayBuffer) || typeof broadcastScope !== "string")
+    throw new TypeError("thread payload needs the process's shared thread state");
   if (typeof envPort !== "object" || envPort === null) throw new TypeError("thread payload needs its port");
-  return { threadId, name, env: env as Record<string, string> | SharedArrayBuffer, execArgv, resourceLimits, isInternal, shared: { ids, broadcastScope }, envPort, envBoxes: envBoxes as ThreadPayload["envBoxes"] };
+  return {
+    threadId,
+    name,
+    env: env as Record<string, string> | SharedArrayBuffer,
+    execArgv,
+    resourceLimits,
+    isInternal,
+    shared: { ids, broadcastScope },
+    envPort,
+    envBoxes: envBoxes as ThreadPayload["envBoxes"]
+  };
 }
 
 /** The main thread's share: thread id 0 is its own. */
@@ -84,7 +104,9 @@ export class ThreadClient {
 
   start(payload: ThreadPayload, onEvent: (event: ThreadEvent) => void): void {
     this.#listeners.set(payload.threadId, onEvent);
-    this.#host.post({ kind: RUNNER_THREAD.start, id: payload.threadId, payload, ports: [payload.envPort] }, [payload.envPort as Transferable]);
+    this.#host.post({ kind: RUNNER_THREAD.start, id: payload.threadId, payload, ports: [payload.envPort] }, [
+      payload.envPort as Transferable
+    ]);
   }
 
   stop(id: number): void {

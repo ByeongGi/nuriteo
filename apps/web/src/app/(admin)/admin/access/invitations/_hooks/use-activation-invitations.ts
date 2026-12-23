@@ -7,7 +7,12 @@ import { createActivationInvitationSchema } from "@/app/(admin)/admin/access/inv
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { collaborationError, readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
-import { issueActivationInvitation, listActivationInvitations, reissueActivationInvitation, revokeActivationInvitation } from "@/services/activation/api.ts";
+import {
+  issueActivationInvitation,
+  listActivationInvitations,
+  reissueActivationInvitation,
+  revokeActivationInvitation
+} from "@/services/activation/api.ts";
 
 import type { ChangeEvent, FormEvent } from "react";
 import type { ActivationInvitation, ActivationInvitationCollection } from "@nuriteo/api-client";
@@ -31,10 +36,11 @@ export function useActivationInvitations(initial: ActivationInvitationCollection
   const page = pages[pageIndex] ?? initial;
   const invitations = page.items;
   const deferredQuery = useDeferredValue(query).trim().toLocaleLowerCase("ko-KR");
-  const visibleInvitations = invitations.filter((invitation) => (
-    (statusFilter === "all" || invitation.status === statusFilter)
-    && (deferredQuery.length === 0 || invitation.email.toLocaleLowerCase("ko-KR").includes(deferredQuery))
-  ));
+  const visibleInvitations = invitations.filter(
+    (invitation) =>
+      (statusFilter === "all" || invitation.status === statusFilter) &&
+      (deferredQuery.length === 0 || invitation.email.toLocaleLowerCase("ko-KR").includes(deferredQuery))
+  );
 
   async function mutate(
     operation: "activation-invitation-issue" | "activation-invitation-terminal",
@@ -78,11 +84,7 @@ export function useActivationInvitations(initial: ActivationInvitationCollection
   async function revoke() {
     if (revokeTarget === undefined) return;
     await mutate("activation-invitation-terminal", async () => {
-      await revokeActivationInvitation(
-        createBrowserApiClient(),
-        revokeTarget.id,
-        { csrfToken: readCsrfCredential() }
-      );
+      await revokeActivationInvitation(createBrowserApiClient(), revokeTarget.id, { csrfToken: readCsrfCredential() });
       setDeliveryNotice(formatMessage(inviteCopy.revoked, { email: revokeTarget.email }));
     });
     setRevokeTarget(undefined);

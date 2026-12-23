@@ -12,21 +12,21 @@ export type AiEditOperation = AiFileEdit["op"];
 /** A proposed edit checked against the current local draft. */
 export type AiEditPreview =
   | {
-    readonly ok: true;
-    readonly op: AiEditOperation;
-    readonly path: string;
-    readonly before: string;
-    /** `undefined` when the file is deleted. */
-    readonly after: string | undefined;
-    readonly description?: string;
-  }
+      readonly ok: true;
+      readonly op: AiEditOperation;
+      readonly path: string;
+      readonly before: string;
+      /** `undefined` when the file is deleted. */
+      readonly after: string | undefined;
+      readonly description?: string;
+    }
   | {
-    readonly ok: false;
-    readonly op: AiEditOperation;
-    readonly path: string;
-    readonly error: string;
-    readonly description?: string;
-  };
+      readonly ok: false;
+      readonly op: AiEditOperation;
+      readonly path: string;
+      readonly error: string;
+      readonly description?: string;
+    };
 
 /** The minimal write the Studio performs for one accepted edit. */
 export type AiEditWrite =
@@ -58,7 +58,11 @@ export function normalizeAiEditPath(value: string): string | undefined {
  * Resolves an edit against the current content. `read` returns `undefined`
  * when the path does not exist as a text file.
  */
-export function previewAiEdit(edit: AiFileEdit, read: (path: string) => string | undefined, t: Pick<Messages, "ai"> = ko): AiEditPreview {
+export function previewAiEdit(
+  edit: AiFileEdit,
+  read: (path: string) => string | undefined,
+  t: Pick<Messages, "ai"> = ko
+): AiEditPreview {
   const e = t.ai.edits;
   const description = edit.description === undefined ? {} : { description: edit.description };
   const path = normalizeAiEditPath(edit.path);
@@ -117,9 +121,13 @@ export function aiEditWrite(preview: Extract<AiEditPreview, { ok: true }>): AiEd
 export function aiEditOperationLabel(op: AiEditOperation, t: Pick<Messages, "ai"> = ko): string {
   const e = t.ai.edits;
   switch (op) {
-    case "create": return e.opCreate;
-    case "delete": return e.opDelete;
-    case "patch": return e.opPatch;
-    case "replace": return e.opReplace;
+    case "create":
+      return e.opCreate;
+    case "delete":
+      return e.opDelete;
+    case "patch":
+      return e.opPatch;
+    case "replace":
+      return e.opReplace;
   }
 }

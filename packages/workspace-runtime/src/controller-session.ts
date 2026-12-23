@@ -1,18 +1,64 @@
-import { createProjectWorkspaceDevServerChangeBridge, createProjectWorkspaceEditorBridge, decodeProjectWorkspaceArchive, ProjectWorkspaceStore, type ProjectWorkspaceEditorChangeEvent, type ProjectWorkspaceEditorSaveEvent } from "../../browser-host/src/storage/index.ts";
-import { exportMaterializedProjectZip, exportProjectZip, createProjectHealthCheck, materializeGitHubUrl, materializeTemplate, materializeZip, workflowTemplateForProjectTemplate, type MaterializedProject, type SupportedPackageManager, type TemplateId } from "../../browser-host/src/onboarding/index.ts";
+import {
+  createProjectWorkspaceDevServerChangeBridge,
+  createProjectWorkspaceEditorBridge,
+  decodeProjectWorkspaceArchive,
+  ProjectWorkspaceStore,
+  type ProjectWorkspaceEditorChangeEvent,
+  type ProjectWorkspaceEditorSaveEvent
+} from "../../browser-host/src/storage/index.ts";
+import {
+  exportMaterializedProjectZip,
+  exportProjectZip,
+  createProjectHealthCheck,
+  materializeGitHubUrl,
+  materializeTemplate,
+  materializeZip,
+  workflowTemplateForProjectTemplate,
+  type MaterializedProject,
+  type SupportedPackageManager,
+  type TemplateId
+} from "../../browser-host/src/onboarding/index.ts";
 import { NextProductWorkflow } from "../../node-runtime/src/frameworks/next-workflow.ts";
-import { ViteProductWorkflow, type ViteProductPackageManager } from "../../node-runtime/src/frameworks/vite-workflow.ts";
+import {
+  ViteProductWorkflow,
+  type ViteProductPackageManager
+} from "../../node-runtime/src/frameworks/vite-workflow.ts";
 
-
-import { createPreviewUrl, createVitePreviewErrorDiagnostic, PreviewRelayError, type PreviewDiagnostic, type PreviewErrorStage, type PreviewRecoveryAction, type PreviewSession } from "../../preview/src/index.ts";
-
+import {
+  createPreviewUrl,
+  createVitePreviewErrorDiagnostic,
+  PreviewRelayError,
+  type PreviewDiagnostic,
+  type PreviewErrorStage,
+  type PreviewRecoveryAction,
+  type PreviewSession
+} from "../../preview/src/index.ts";
 
 import { PHASES } from "./controller-contracts.ts";
-import type { FileSystemTree, PreviewChangeStatus, PreviewWorkflowEventType, PreviewWorkflowLastError, PreviewWorkflowPhase, PreviewProjectFile, PreviewProjectFileInput, PreviewWorkflowSnapshot, PreviewWorkflowUiDiagnostic, ProductWorkflow } from "./controller-contracts.ts";
-
+import type {
+  FileSystemTree,
+  PreviewChangeStatus,
+  PreviewWorkflowEventType,
+  PreviewWorkflowLastError,
+  PreviewWorkflowPhase,
+  PreviewProjectFile,
+  PreviewProjectFileInput,
+  PreviewWorkflowSnapshot,
+  PreviewWorkflowUiDiagnostic,
+  ProductWorkflow
+} from "./controller-contracts.ts";
 
 import type { PreviewControllerScope } from "./controller-scope.ts";
-import { classifyProjectBytes, compareUtf8Path, insertFileSystemTreeEntry, normalizeExportPrefix, pathBasename, projectHasGitMarker, relativeProjectPath, validateImportedProjectFiles } from "./controller-paths.ts";
+import {
+  classifyProjectBytes,
+  compareUtf8Path,
+  insertFileSystemTreeEntry,
+  normalizeExportPrefix,
+  pathBasename,
+  projectHasGitMarker,
+  relativeProjectPath,
+  validateImportedProjectFiles
+} from "./controller-paths.ts";
 
 export function bindPreviewControllerSession(scope: PreviewControllerScope): void {
   scope.stopSessionHeartbeat = function stopSessionHeartbeat(): void {
@@ -87,15 +133,17 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
     const diagnostic = scope.state.reliability.handleStorageError(error);
     if (!diagnostic) return;
     const plan = scope.state.reliability.createRecoveryPlan([diagnostic]);
-    scope.state.diagnostics = [{
-      code: diagnostic.code,
-      message: diagnostic.remediation ? `${diagnostic.message} ${diagnostic.remediation}` : diagnostic.message,
-      level: diagnostic.severity,
-      recoveryActions: plan.actions.map((action) => ({
-        kind: action.kind,
-        label: action.label
-      }))
-    }];
+    scope.state.diagnostics = [
+      {
+        code: diagnostic.code,
+        message: diagnostic.remediation ? `${diagnostic.message} ${diagnostic.remediation}` : diagnostic.message,
+        level: diagnostic.severity,
+        recoveryActions: plan.actions.map((action) => ({
+          kind: action.kind,
+          label: action.label
+        }))
+      }
+    ];
     scope.setPhase(PHASES.failed);
     scope.emit("diagnostic", { diagnostic });
   };
@@ -126,8 +174,16 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
 
   scope.clearRuntime = function clearRuntime(): void {
     scope.stopSessionHeartbeat();
-    try { scope.state.hmr?.close(); } catch { /* ignore */ }
-    try { scope.state.workflow?.stopDevServer(); } catch { /* ignore */ }
+    try {
+      scope.state.hmr?.close();
+    } catch {
+      /* ignore */
+    }
+    try {
+      scope.state.workflow?.stopDevServer();
+    } catch {
+      /* ignore */
+    }
     if (scope.state.session) scope.state.sessions.delete(scope.state.session.sessionId);
     scope.state.hmr = null;
     scope.state.hmrState = "idle";
@@ -155,13 +211,15 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
           kind: "restart-dev-server",
           label: "Restart dev server"
         };
-        scope.state.diagnostics = [{
-          code: diagnostic.code,
-          message: diagnostic.message,
-          file: diagnostic.file,
-          level: "warning",
-          recoveryActions: [action]
-        }];
+        scope.state.diagnostics = [
+          {
+            code: diagnostic.code,
+            message: diagnostic.message,
+            file: diagnostic.file,
+            level: "warning",
+            recoveryActions: [action]
+          }
+        ];
         scope.emit("diagnostic", { diagnostic });
       }
     });
@@ -231,33 +289,37 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
       return scope.getSnapshot();
     }
 
-    const manager: ViteProductPackageManager = scope.state.packageManagerOverride
-      || materialized.health.detection.packageManager
-      || "pnpm";
-    const kind = loadOptions.workflowTemplate
-      || (loadOptions.templateId ? workflowTemplateForProjectTemplate(loadOptions.templateId) : null)
-      || scope.detectWorkflowKind(materialized)
-      || "vanilla";
+    const manager: ViteProductPackageManager =
+      scope.state.packageManagerOverride || materialized.health.detection.packageManager || "pnpm";
+    const kind =
+      loadOptions.workflowTemplate ||
+      (loadOptions.templateId ? workflowTemplateForProjectTemplate(loadOptions.templateId) : null) ||
+      scope.detectWorkflowKind(materialized) ||
+      "vanilla";
 
-    const workflow: ProductWorkflow = kind === "next"
-      ? new NextProductWorkflow({
-        manager,
-        projectId: materialized.store.projectId || "preview-service",
-        projectRoot: materialized.store.root || "/workspace/app",
-        initialTitle: label === "nuriteo" ? "Next.js" : label,
-        port: scope.options.previewPort ?? 3000
-      })
-      : new ViteProductWorkflow({
-        manager,
-        template: kind === "react" ? "react" : "vanilla",
-        projectId: materialized.store.projectId || "preview-service",
-        projectRoot: materialized.store.root || "/workspace/app",
-        initialLabel: label,
-        port: scope.options.previewPort ?? 5173
-      });
+    const workflow: ProductWorkflow =
+      kind === "next"
+        ? new NextProductWorkflow({
+            manager,
+            projectId: materialized.store.projectId || "preview-service",
+            projectRoot: materialized.store.root || "/workspace/app",
+            initialTitle: label === "nuriteo" ? "Next.js" : label,
+            port: scope.options.previewPort ?? 3000
+          })
+        : new ViteProductWorkflow({
+            manager,
+            template: kind === "react" ? "react" : "vanilla",
+            projectId: materialized.store.projectId || "preview-service",
+            projectRoot: materialized.store.root || "/workspace/app",
+            initialLabel: label,
+            port: scope.options.previewPort ?? 5173
+          });
 
     // Drop scaffold leftovers so the selected template owns the workspace.
-    scope.removeConflictingScaffoldFiles(workflow, materialized.files.map((file) => file.path));
+    scope.removeConflictingScaffoldFiles(
+      workflow,
+      materialized.files.map((file) => file.path)
+    );
 
     for (const file of materialized.files) {
       try {
@@ -281,10 +343,15 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
     return scope.getSnapshot();
   };
 
-  scope.detectWorkflowKind = function detectWorkflowKind(materialized: MaterializedProject): "react" | "vanilla" | "next" {
+  scope.detectWorkflowKind = function detectWorkflowKind(
+    materialized: MaterializedProject
+  ): "react" | "vanilla" | "next" {
     const paths = new Set(materialized.files.map((file) => file.path));
     const packageJson = materialized.files.find((file) => file.path === "package.json")?.data || "";
-    if (packageJson.includes("\"next\"") || [...paths].some((path) => path.startsWith("app/") || path.startsWith("pages/"))) {
+    if (
+      packageJson.includes('"next"') ||
+      [...paths].some((path) => path.startsWith("app/") || path.startsWith("pages/"))
+    ) {
       return "next";
     }
     if ([...paths].some((path) => /\.(?:jsx|tsx)$/.test(path))) return "react";
@@ -335,17 +402,19 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
   };
 
   scope.packageOverrides = function packageOverrides(): { packageManager: SupportedPackageManager } | undefined {
-    return scope.state.packageManagerOverride
-      ? { packageManager: scope.state.packageManagerOverride }
-      : undefined;
+    return scope.state.packageManagerOverride ? { packageManager: scope.state.packageManagerOverride } : undefined;
   };
 
-  scope.setPackageManagerOverride = function setPackageManagerOverride(value: SupportedPackageManager | null | ""): void {
+  scope.setPackageManagerOverride = function setPackageManagerOverride(
+    value: SupportedPackageManager | null | ""
+  ): void {
     scope.state.packageManagerOverride = value || null;
     scope.emit("override", { packageManagerOverride: scope.state.packageManagerOverride });
   };
 
-  scope.loadViteReactTemplate = function loadViteReactTemplate(loadOptions: { label?: string } = {}): PreviewWorkflowSnapshot {
+  scope.loadViteReactTemplate = function loadViteReactTemplate(
+    loadOptions: { label?: string } = {}
+  ): PreviewWorkflowSnapshot {
     return scope.loadTemplate("vite-react", loadOptions);
   };
 
@@ -378,7 +447,9 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
         ...(overrides ? { overrides } : {})
       });
       return scope.applyMaterializedProject(materialized);
-    } finally { scope.operationControllers.delete(operation); }
+    } finally {
+      scope.operationControllers.delete(operation);
+    }
   };
 
   scope.importGitHub = async function importGitHub(url: string): Promise<PreviewWorkflowSnapshot> {
@@ -392,7 +463,9 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
       });
       scope.assertOperationActive(operation);
       return scope.applyMaterializedProject(materialized);
-    } finally { scope.operationControllers.delete(operation); }
+    } finally {
+      scope.operationControllers.delete(operation);
+    }
   };
 
   scope.bootSnapshot = async function bootSnapshot(
@@ -400,38 +473,42 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
   ): Promise<PreviewWorkflowSnapshot> {
     const operation = scope.beginOperation();
     try {
-    const bytes = input instanceof Blob ? new Uint8Array(await input.arrayBuffer()) : input;
-    scope.assertOperationActive(operation);
-    const archive = decodeProjectWorkspaceArchive(bytes);
-    const restored = new ProjectWorkspaceStore({
-      projectId: archive.snapshot.projectId,
-      root: archive.snapshot.root,
-      metadata: archive.snapshot.metadata
-    });
-    restored.importArchive(archive);
-    const files = restored.listFiles().map((file) => ({
-      path: relativeProjectPath(file.path, restored.root),
-      data: file.data
-    }));
-    const configuredManager = restored.metadata.packageManager;
-    const defaultPackageManager = configuredManager === "npm" || configuredManager === "pnpm"
-      ? configuredManager
-      : undefined;
-    const overrides = scope.packageOverrides();
-    const health = createProjectHealthCheck({
-      files,
-      ...(overrides ? { overrides } : {}),
-      ...(defaultPackageManager ? { defaultPackageManager } : {})
-    });
-    return scope.applyMaterializedProject({
-      store: restored,
-      files,
-      health,
-      source: "snapshot"
-    }, {
-      label: typeof restored.metadata.name === "string" ? restored.metadata.name : "snapshot"
-    });
-    } finally { scope.operationControllers.delete(operation); }
+      const bytes = input instanceof Blob ? new Uint8Array(await input.arrayBuffer()) : input;
+      scope.assertOperationActive(operation);
+      const archive = decodeProjectWorkspaceArchive(bytes);
+      const restored = new ProjectWorkspaceStore({
+        projectId: archive.snapshot.projectId,
+        root: archive.snapshot.root,
+        metadata: archive.snapshot.metadata
+      });
+      restored.importArchive(archive);
+      const files = restored.listFiles().map((file) => ({
+        path: relativeProjectPath(file.path, restored.root),
+        data: file.data
+      }));
+      const configuredManager = restored.metadata.packageManager;
+      const defaultPackageManager =
+        configuredManager === "npm" || configuredManager === "pnpm" ? configuredManager : undefined;
+      const overrides = scope.packageOverrides();
+      const health = createProjectHealthCheck({
+        files,
+        ...(overrides ? { overrides } : {}),
+        ...(defaultPackageManager ? { defaultPackageManager } : {})
+      });
+      return scope.applyMaterializedProject(
+        {
+          store: restored,
+          files,
+          health,
+          source: "snapshot"
+        },
+        {
+          label: typeof restored.metadata.name === "string" ? restored.metadata.name : "snapshot"
+        }
+      );
+    } finally {
+      scope.operationControllers.delete(operation);
+    }
   };
 
   scope.importProjectFiles = function importProjectFiles(
@@ -455,7 +532,10 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
       files: materializedFiles,
       ...(overrides ? { overrides } : {})
     });
-    const snapshot = scope.applyMaterializedProject({ store, files: materializedFiles, health, source: "snapshot" }, { label: name });
+    const snapshot = scope.applyMaterializedProject(
+      { store, files: materializedFiles, health, source: "snapshot" },
+      { label: name }
+    );
     scope.state.projectFiles = projectFiles;
     if (scope.state.workflow) {
       // The workflow starts from its framework's scaffold (Next.js: app/about/page.tsx, tsconfig.json).
@@ -529,7 +609,8 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
     if (!scope.state.project) throw new Error("No project to export");
     const prefix = normalizeExportPrefix(relativePath);
     if (!prefix) throw new Error("exportPathZip requires a relative path");
-    const files = scope.state.project.listFiles()
+    const files = scope.state.project
+      .listFiles()
       .map((file) => ({
         path: relativeProjectPath(file.path, scope.state.project!.root),
         data: file.data
@@ -580,7 +661,9 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
       await navigator.serviceWorker.ready;
       scope.assertOperationActive(operation);
       return registration;
-    } finally { scope.operationControllers.delete(operation); }
+    } finally {
+      scope.operationControllers.delete(operation);
+    }
   };
 
   scope.bindPreviewFetchBridge = function bindPreviewFetchBridge(): void {
@@ -640,6 +723,8 @@ export function bindPreviewControllerSession(scope: PreviewControllerScope): voi
         headers: { "content-type": "text/plain; charset=utf-8" },
         body: diagnostic.message
       });
-    } finally { scope.operationControllers.delete(operation); }
+    } finally {
+      scope.operationControllers.delete(operation);
+    }
   };
 }

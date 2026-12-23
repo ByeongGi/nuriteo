@@ -94,7 +94,11 @@ async function fetchOk(url: string): Promise<Response> {
 
 /** A worker that failed to load reports it as an `error` event, and a kernel that panicked through `died`. */
 function workerFailure(worker: Worker): Promise<string> {
-  return new Promise((resolve) => worker.addEventListener("error", (event) => resolve(event.message || "the kernel worker failed to load"), { once: true }));
+  return new Promise((resolve) =>
+    worker.addEventListener("error", (event) => resolve(event.message || "the kernel worker failed to load"), {
+      once: true
+    })
+  );
 }
 
 const NPM_MARKER = "/home/user/.local/state/nuriteo/npm-tree";
@@ -159,9 +163,23 @@ export class KernelWorkbench {
       ]).catch((error: unknown) => {
         throw new WorkbenchError({ kind: "assets", message: describe(error) });
       });
-      const storage: StorageConfig = options.storage.kind === "opfs" ? { kind: "opfs", project: options.storage.project } : { kind: "memory" };
-      const network = { native, ...(options.policy === undefined ? {} : { policy: options.policy }), ...(options.packageCache === undefined ? {} : { packageCache: options.packageCache }) };
-      await KernelWorkbench.#boot(client, wasm, { storage, network, runner: { entry: assets.processWorker, programs: assets.programs, shared: { native, lib, network: "bridge" } } }, options.lockWaitMs ?? 3_000);
+      const storage: StorageConfig =
+        options.storage.kind === "opfs" ? { kind: "opfs", project: options.storage.project } : { kind: "memory" };
+      const network = {
+        native,
+        ...(options.policy === undefined ? {} : { policy: options.policy }),
+        ...(options.packageCache === undefined ? {} : { packageCache: options.packageCache })
+      };
+      await KernelWorkbench.#boot(
+        client,
+        wasm,
+        {
+          storage,
+          network,
+          runner: { entry: assets.processWorker, programs: assets.programs, shared: { native, lib, network: "bridge" } }
+        },
+        options.lockWaitMs ?? 3_000
+      );
       const modules = await startModuleService({
         endpoint: (await client.spawn()).endpoint,
         serviceWorkerUrl: assets.moduleServiceWorker,
@@ -170,7 +188,12 @@ export class KernelWorkbench {
       }).catch((error: unknown) => {
         throw new WorkbenchError({ kind: "assets", message: `module service: ${describe(error)}` });
       });
-      const workbench = await KernelWorkbench.attach(client, { died, modules, terminate: () => worker.terminate(), pageHide: globalThis });
+      const workbench = await KernelWorkbench.attach(client, {
+        died,
+        modules,
+        terminate: () => worker.terminate(),
+        pageHide: globalThis
+      });
       await workbench.#installNpm(assets.npmImage).catch((error: unknown) => {
         throw new WorkbenchError({ kind: "assets", message: `npm: ${describe(error)}` });
       });
@@ -190,15 +213,22 @@ export class KernelWorkbench {
    * A page that reloads starts its kernel while the previous page's worker may still hold the
    * project's lock, so `held-elsewhere` is retried for `lockWaitMs` before it is believed.
    */
-  static async #boot(client: KernelWorkerClient, wasm: WebAssembly.Module, options: Parameters<KernelWorkerClient["boot"]>[1], lockWaitMs: number): Promise<void> {
+  static async #boot(
+    client: KernelWorkerClient,
+    wasm: WebAssembly.Module,
+    options: Parameters<KernelWorkerClient["boot"]>[1],
+    lockWaitMs: number
+  ): Promise<void> {
     const deadline = performance.now() + lockWaitMs;
-    for (let attempt = options ?? {}; ; ) {
+    for (let attempt = options ?? {}; ;) {
       try {
         await client.boot(wasm, attempt);
         return;
       } catch (error) {
-        if (!(error instanceof KernelBootError)) throw new WorkbenchError({ kind: "crashed", message: describe(error) });
-        if (error.failure !== "held-elsewhere") throw new WorkbenchError({ kind: "storage", reason: error.failure, message: error.message });
+        if (!(error instanceof KernelBootError))
+          throw new WorkbenchError({ kind: "crashed", message: describe(error) });
+        if (error.failure !== "held-elsewhere")
+          throw new WorkbenchError({ kind: "storage", reason: error.failure, message: error.message });
         if (performance.now() >= deadline) throw new WorkbenchError({ kind: "held-elsewhere" });
         // The first request transferred the package cache port to the worker, which keeps it for the retry.
         if (attempt.network?.packageCache !== undefined) {
@@ -222,7 +252,12 @@ export class KernelWorkbench {
   async #installProgram(url: string, path: string): Promise<void> {
     const bytes = new Uint8Array(await (await fetchOk(url)).arrayBuffer());
     const installed = await this.readFile(path);
-    if (installed !== null && installed.byteLength === bytes.byteLength && installed.every((byte, at) => byte === bytes[at])) return;
+    if (
+      installed !== null &&
+      installed.byteLength === bytes.byteLength &&
+      installed.every((byte, at) => byte === bytes[at])
+    )
+      return;
     await this.remove(`${path}.new`);
     await this.writeFile(`${path}.new`, bytes, 0o755);
     await this.rename(`${path}.new`, path);
@@ -242,7 +277,12 @@ export class KernelWorkbench {
       const fd = await this.#sys.openat(AT.AT_FDCWD, path, O.O_RDONLY | O.O_CLOEXEC, 0);
       try {
         const parts: Uint8Array[] = [];
-        for (let part = await this.#sys.read(fd, 1 << 20); part.byteLength > 0; part = await this.#sys.read(fd, 1 << 20)) parts.push(part.slice());
+        for (
+          let part = await this.#sys.read(fd, 1 << 20);
+          part.byteLength > 0;
+          part = await this.#sys.read(fd, 1 << 20)
+        )
+          parts.push(part.slice());
         const bytes = new Uint8Array(parts.reduce((total, part) => total + part.byteLength, 0));
         let at = 0;
         for (const part of parts) {
@@ -264,7 +304,7 @@ export class KernelWorkbench {
     await this.makeDirectory(path.slice(0, path.lastIndexOf("/")));
     const fd = await this.#sys.openat(AT.AT_FDCWD, path, O.O_CREAT | O.O_WRONLY | O.O_TRUNC | O.O_CLOEXEC, mode);
     try {
-      for (let done = 0; done < bytes.byteLength; ) done += await this.#sys.write(fd, bytes.subarray(done));
+      for (let done = 0; done < bytes.byteLength;) done += await this.#sys.write(fd, bytes.subarray(done));
     } finally {
       await this.#sys.close(fd);
     }
@@ -333,9 +373,14 @@ export class KernelWorkbench {
    * appear. `skip` names directories left unwatched. `onChange` may get a path more than once.
    * Resolves to the function that stops watching.
    */
-  async watchTree(root: string, skip: (name: string) => boolean, onChange: (path: string) => void): Promise<() => Promise<void>> {
+  async watchTree(
+    root: string,
+    skip: (name: string) => boolean,
+    onChange: (path: string) => void
+  ): Promise<() => Promise<void>> {
     const stops = new Map<string, () => Promise<void>>();
-    const mask = IN.IN_CREATE | IN.IN_DELETE | IN.IN_CLOSE_WRITE | IN.IN_MOVED_FROM | IN.IN_MOVED_TO | IN.IN_DELETE_SELF;
+    const mask =
+      IN.IN_CREATE | IN.IN_DELETE | IN.IN_CLOSE_WRITE | IN.IN_MOVED_FROM | IN.IN_MOVED_TO | IN.IN_DELETE_SELF;
     let stopped = false;
     const watchDirectory = async (relative: string): Promise<void> => {
       if (stopped || stops.has(relative)) return;
@@ -350,14 +395,20 @@ export class KernelWorkbench {
           if (event.name === "") return;
           const path = relative === "" ? event.name : `${relative}/${event.name}`;
           onChange(path);
-          if ((event.mask & IN.IN_ISDIR) !== 0 && (event.mask & (IN.IN_CREATE | IN.IN_MOVED_TO)) !== 0 && !skip(event.name)) {
+          if (
+            (event.mask & IN.IN_ISDIR) !== 0 &&
+            (event.mask & (IN.IN_CREATE | IN.IN_MOVED_TO)) !== 0 &&
+            !skip(event.name)
+          ) {
             // Files created before the new watch took hold are reported by the scan.
-            void watchDirectory(path).then(() => this.listTree(`${root}/${path}`, skip)).then(
-              (entries) => {
-                for (const entry of entries) onChange(`${path}/${entry.path}`);
-              },
-              () => undefined
-            );
+            void watchDirectory(path)
+              .then(() => this.listTree(`${root}/${path}`, skip))
+              .then(
+                (entries) => {
+                  for (const entry of entries) onChange(`${path}/${entry.path}`);
+                },
+                () => undefined
+              );
           }
         });
       } catch {
@@ -365,7 +416,8 @@ export class KernelWorkbench {
       }
       stops.set(relative, stop);
       for (const entry of await this.#entries(absolute).catch(() => [])) {
-        if (entry.directory && !skip(entry.name)) await watchDirectory(relative === "" ? entry.name : `${relative}/${entry.name}`);
+        if (entry.directory && !skip(entry.name))
+          await watchDirectory(relative === "" ? entry.name : `${relative}/${entry.name}`);
       }
     };
     await watchDirectory("");
@@ -435,11 +487,17 @@ export class KernelWorkbench {
     return (await this.#entries(path)).map((entry) => entry.name);
   }
 
-  async #entries(path: string): Promise<{ readonly name: string; readonly directory: boolean; readonly regular: boolean }[]> {
+  async #entries(
+    path: string
+  ): Promise<{ readonly name: string; readonly directory: boolean; readonly regular: boolean }[]> {
     const fd = await this.#sys.openat(AT.AT_FDCWD, path, O.O_RDONLY | O.O_DIRECTORY | O.O_CLOEXEC, 0);
     const out: { name: string; directory: boolean; regular: boolean }[] = [];
     try {
-      for (let batch = await this.#sys.getdents64(fd, 65536); batch.length > 0; batch = await this.#sys.getdents64(fd, 65536)) {
+      for (
+        let batch = await this.#sys.getdents64(fd, 65536);
+        batch.length > 0;
+        batch = await this.#sys.getdents64(fd, 65536)
+      ) {
         for (const entry of batch) {
           if (entry.d_name === "." || entry.d_name === "..") continue;
           out.push({ name: entry.d_name, directory: entry.d_type === DT_DIR, regular: entry.d_type === DT_REG });

@@ -1,10 +1,16 @@
-import { forwardCollaborationMutation, invalidCollaborationRoute, uuidPathSegment } from "#src/lib/api/collaboration-bff.ts";
+import {
+  forwardCollaborationMutation,
+  invalidCollaborationRoute,
+  uuidPathSegment
+} from "#src/lib/api/collaboration-bff.ts";
 
 export const dynamic = "force-dynamic";
 
 export function GET(request: Request) {
   const supplied = new URL(request.url).searchParams;
-  for (const key of supplied.keys()) if (!new Set(["cursor", "limit"]).has(key) || supplied.getAll(key).length !== 1) return invalidCollaborationRoute(request);
+  for (const key of supplied.keys())
+    if (!new Set(["cursor", "limit"]).has(key) || supplied.getAll(key).length !== 1)
+      return invalidCollaborationRoute(request);
   const query = new URLSearchParams();
   const cursor = supplied.get("cursor");
   if (cursor !== null) {

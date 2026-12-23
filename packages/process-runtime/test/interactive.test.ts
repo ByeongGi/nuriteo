@@ -39,7 +39,9 @@ async function childrenOf(sys: AsyncSys, machinePids: () => Promise<number[]>, p
   const children: number[] = [];
   for (const pid of await machinePids()) {
     try {
-      const stat = new TextDecoder().decode((await sys.nuriteo_readfile(AT.AT_FDCWD, `/proc/${pid}/stat`, 0, 4096)).buf);
+      const stat = new TextDecoder().decode(
+        (await sys.nuriteo_readfile(AT.AT_FDCWD, `/proc/${pid}/stat`, 0, 4096)).buf
+      );
       if (Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]) === parent) children.push(pid);
     } catch {
       // Gone between listing and reading.
@@ -115,7 +117,11 @@ try {
   await expectOutput(/\r\nvia completion\r\n/);
   check("Tab completes a file name and a command name");
 
-  await writeFile(machine.shell, `${DIR}/package.json`, JSON.stringify({ scripts: { dev: "vite", "build:web": "vite build", "build:server": "tsc" } }));
+  await writeFile(
+    machine.shell,
+    `${DIR}/package.json`,
+    JSON.stringify({ scripts: { dev: "vite", "build:web": "vite build", "build:server": "tsc" } })
+  );
   await type("npm run d\t\x01echo \r");
   await expectOutput(/\r\nnpm run dev\r\n/);
   await type("pnpm bu\t\t");
@@ -129,7 +135,9 @@ try {
   await expectOutput(/\/sub\r\n/);
   await type("cd ..; echo back\r");
   await expectOutput(/\r\nback\r\n/);
-  check("Tab completes package scripts after npm run and pnpm, lists them on a second Tab, and ends directories with /");
+  check(
+    "Tab completes package scripts after npm run and pnpm, lists them on a second Tab, and ends directories with /"
+  );
 
   await type("\x12listed\r");
   await expectOutput(/\r\nlisted\r\n/);
@@ -169,11 +177,17 @@ try {
   // As `npm run dev` runs `sh -c "next dev"`: the program in the inner shell catches SIGINT and
   // writes once it has cleaned up. dash, Linux's sh, waits for its child and only then dies of the
   // SIGINT, so bash prints "LATE" before the prompt and `outer went on` never runs.
-  await type(`sh -c "sh -c 'trap \\"sleep 0.3; echo LATE; exit 0\\" INT; echo child ready; while :; do sleep 1; done'; echo outer went on"\r`);
+  await type(
+    `sh -c "sh -c 'trap \\"sleep 0.3; echo LATE; exit 0\\" INT; echo child ready; while :; do sleep 1; done'; echo outer went on"\r`
+  );
   await screen.until("child ready\r\n", 10_000);
   await type("\x03");
   const afterInterrupt = await screen.until(prompt, 5_000);
-  assert.match(afterInterrupt, /LATE\r\n/, `the job's last output comes before the prompt: ${JSON.stringify(afterInterrupt)}`);
+  assert.match(
+    afterInterrupt,
+    /LATE\r\n/,
+    `the job's last output comes before the prompt: ${JSON.stringify(afterInterrupt)}`
+  );
   assert.doesNotMatch(afterInterrupt, /outer went on/);
   await type("echo status $?\r");
   await expectOutput(/status 130/);
@@ -190,7 +204,9 @@ try {
   check("a job that caught ^C and exited 130 gets no extra newline, as in bash");
 
   // What bash prints when a signal kills the foreground job (no "(core dumped)": this kernel writes no core).
-  await type(`sh -c 'kill -KILL $$'; sh -c 'kill -SEGV $$'; sh -c 'kill -TERM $$' | cat; sh -c 'exit 143'; echo "status $?"\r`);
+  await type(
+    `sh -c 'kill -KILL $$'; sh -c 'kill -SEGV $$'; sh -c 'kill -TERM $$' | cat; sh -c 'exit 143'; echo "status $?"\r`
+  );
   const deaths = await expectOutput(/status 143/);
   assert.match(deaths, /\r\nKilled\r\nSegmentation fault\r\nstatus 143\r\n/);
   await type("sleep 30 &\r");
@@ -274,7 +290,9 @@ try {
   await expectOutput(/bg-free/);
   await type("sleep 0.2\r");
   await expectOutput(/Done\s+sh -c/);
-  check("stty tostop stops a background writer with SIGTTOU, a background reader stops with SIGTTIN, -tostop lets the write through");
+  check(
+    "stty tostop stops a background writer with SIGTTOU, a background reader stops with SIGTTIN, -tostop lets the write through"
+  );
 
   await sys.ioctl(master, "TIOCSWINSZ", Winsize.encode({ ws_row: 30, ws_col: 100, ws_xpixel: 0, ws_ypixel: 0 }));
   await sleep(200);
@@ -292,7 +310,11 @@ try {
     if (background === undefined) await sleep(50);
   }
   await sys.close(master);
-  assert.deepEqual(await wait(terminal, shellPid), { kind: "signaled", signal: SIG.SIGHUP, core: false }, "the shell dies of SIGHUP, as bash does");
+  assert.deepEqual(
+    await wait(terminal, shellPid),
+    { kind: "signaled", signal: SIG.SIGHUP, core: false },
+    "the shell dies of SIGHUP, as bash does"
+  );
   for (let waited = 0; (await procPids(machine)).includes(background); waited += 50) {
     assert.ok(waited < 5_000, "the background job got SIGHUP and ended");
     await sleep(50);
@@ -328,14 +350,23 @@ try {
     await run(`trap 'echo shell-exit >>${log}' EXIT`);
     await run(`sh -c 'trap "echo stopped-hup >>${log}" HUP; read x </dev/tty; echo stopped-read >>${log}' &`);
     await run(`sh -c 'trap "echo bg-hup >>${log}; exit 1" HUP; echo $$ >${DIR}/bg-pid; while :; do sleep 0.1; done' &`);
-    for (let waited = 0; !/Stopped/.test(await (async () => {
-      await sys.write(second, encoder.encode("jobs\r"));
-      return secondScreen.until(`\r\n${prompt}`, 5_000);
-    })()); waited += 100) {
+    for (
+      let waited = 0;
+      !/Stopped/.test(
+        await (async () => {
+          await sys.write(second, encoder.encode("jobs\r"));
+          return secondScreen.until(`\r\n${prompt}`, 5_000);
+        })()
+      );
+      waited += 100
+    ) {
       assert.ok(waited < 10_000, "the reader stops on SIGTTIN");
       await sleep(100);
     }
-    await run(`sh -c 'trap "echo fg-hup >>${log}; exit 1" HUP; echo fg-started; while :; do sleep 0.1; done'`, "fg-started\r\n");
+    await run(
+      `sh -c 'trap "echo fg-hup >>${log}; exit 1" HUP; echo fg-started; while :; do sleep 0.1; done'`,
+      "fg-started\r\n"
+    );
     await sys.close(second);
     assert.deepEqual(await wait(terminal, pid), { kind: "signaled", signal: SIG.SIGHUP, core: false });
     let text = "";
@@ -346,11 +377,17 @@ try {
     }
     await sleep(300);
     text = await readText(machine.shell, log);
-    assert.deepEqual(text.split("\n").filter(Boolean).sort(), ["fg-hup", "shell-exit"], "neither the running nor the stopped background job saw SIGHUP");
+    assert.deepEqual(
+      text.split("\n").filter(Boolean).sort(),
+      ["fg-hup", "shell-exit"],
+      "neither the running nor the stopped background job saw SIGHUP"
+    );
     const backgroundPid = Number((await readText(machine.shell, `${DIR}/bg-pid`)).trim());
     assert.ok((await procPids(machine)).includes(backgroundPid), "the running background job keeps running");
     await machine.shell.kill(-backgroundPid, SIG.SIGKILL);
-    check("a hangup while a command runs: EXIT trap, SIGHUP to the foreground job after the shell, background jobs not hung up");
+    check(
+      "a hangup while a command runs: EXIT trap, SIGHUP to the foreground job after the shell, background jobs not hung up"
+    );
   }
 
   await machine.client.release(terminal.pid);

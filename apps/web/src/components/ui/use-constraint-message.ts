@@ -36,11 +36,15 @@ function useConstraintMessage(value: unknown, missingMessage?: string) {
 }
 
 function isFormControl(target: EventTarget): target is FormControl {
-  return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement;
+  return (
+    target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement
+  );
 }
 
 function firstInvalidControl(form: HTMLFormElement | null): Element | undefined {
-  return Array.from(form?.elements ?? []).find((element) => isFormControl(element) && element.willValidate && !element.validity.valid);
+  return Array.from(form?.elements ?? []).find(
+    (element) => isFormControl(element) && element.willValidate && !element.validity.valid
+  );
 }
 
 function constraintMessage(control: FormControl, missingMessage: string, t: Messages["forms"]): string {

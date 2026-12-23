@@ -1,9 +1,4 @@
-export type SensitiveHeaderName =
-  | "authorization"
-  | "cookie"
-  | "npm-auth-token"
-  | "proxy-authorization"
-  | (string & {});
+export type SensitiveHeaderName = "authorization" | "cookie" | "npm-auth-token" | "proxy-authorization" | (string & {});
 
 export interface RegistryCredential {
   registryOrigin: string;
@@ -26,13 +21,17 @@ export class RegistryCredentialStore {
       ...(input.scope ? { scope: input.scope } : {}),
       token: input.token
     };
-    this.#credentials = this.#credentials.filter((entry) => entry.registryOrigin !== credential.registryOrigin || entry.scope !== credential.scope);
+    this.#credentials = this.#credentials.filter(
+      (entry) => entry.registryOrigin !== credential.registryOrigin || entry.scope !== credential.scope
+    );
     this.#credentials.push(credential);
   }
 
   authorizationFor(input: string | URL, scope?: string): string | null {
     const origin = normalizeOrigin(input);
-    const credential = this.#credentials.find((entry) => entry.registryOrigin === origin && (entry.scope === undefined || entry.scope === scope));
+    const credential = this.#credentials.find(
+      (entry) => entry.registryOrigin === origin && (entry.scope === undefined || entry.scope === scope)
+    );
     return credential ? `Bearer ${credential.token}` : null;
   }
 
@@ -60,7 +59,11 @@ export function redactSecrets(input: string, secrets: readonly string[]): string
   }, input);
 }
 
-export function stripSensitiveHeadersForRedirect(headers: HeadersInit = {}, from: string | URL, to: string | URL): Headers {
+export function stripSensitiveHeadersForRedirect(
+  headers: HeadersInit = {},
+  from: string | URL,
+  to: string | URL
+): Headers {
   const output = new Headers(headers);
   if (normalizeOrigin(from) === normalizeOrigin(to)) return output;
   for (const header of sensitiveHeaders()) output.delete(header);

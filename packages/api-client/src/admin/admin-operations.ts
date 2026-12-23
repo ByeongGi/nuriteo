@@ -1,12 +1,6 @@
 import { type ApiResult, type DomainRequestOptions, validatedResult } from "../domain.ts";
 import type { ApiClient } from "../types.ts";
-import {
-  readBoundedArray,
-  readBoundedString,
-  readEnum,
-  readExactRecord,
-  readUtcTimestamp
-} from "../validation.ts";
+import { readBoundedArray, readBoundedString, readEnum, readExactRecord, readUtcTimestamp } from "../validation.ts";
 
 const STATES = ["nominal", "degraded", "unavailable"] as const;
 const DEPENDENCY_CATEGORIES = [
@@ -88,10 +82,10 @@ function parseOperations(value: unknown): AdminOperations {
   const cleanup = parseCleanup(record.cleanup);
   const usage = parseUsage(record.usage);
   const supportBundle = parseSupportBundlePreview(record.supportBundle);
-  const expectedOverall = dependencies.state === "nominal" &&
-    cleanup.state === "nominal" && usage.state === "nominal"
-    ? "nominal"
-    : "degraded";
+  const expectedOverall =
+    dependencies.state === "nominal" && cleanup.state === "nominal" && usage.state === "nominal"
+      ? "nominal"
+      : "degraded";
   if (overallState !== expectedOverall) {
     throw new TypeError("invalid overall operations state");
   }
@@ -127,9 +121,7 @@ function parseSupportBundlePreview(value: unknown): AdminSupportBundlePreview {
 function parseDependencies(value: unknown): AdminDependencyStatus {
   const record = readExactRecord(value, ["category", "state"]);
   const state = readEnum(record, "state", STATES);
-  const category = record.category === null
-    ? null
-    : readEnum(record, "category", DEPENDENCY_CATEGORIES);
+  const category = record.category === null ? null : readEnum(record, "category", DEPENDENCY_CATEGORIES);
   if ((state === "nominal") !== (category === null)) {
     throw new TypeError("invalid dependency state");
   }
@@ -154,12 +146,7 @@ function parseCleanup(value: unknown): AdminCleanupQueue {
     retryCount: nullableCount(record.retryCount),
     failedCount: nullableCount(record.failedCount)
   };
-  const counts = [
-    result.queueDepth,
-    result.runningCount,
-    result.retryCount,
-    result.failedCount
-  ];
+  const counts = [result.queueDepth, result.runningCount, result.retryCount, result.failedCount];
   if (state === "unavailable" ? counts.some((count) => count !== null) : counts.some((count) => count === null)) {
     throw new TypeError("invalid cleanup availability");
   }

@@ -28,7 +28,10 @@ fs.writeFileSync(signingKeyFile, randomBytes(32).toString("base64url"), { mode: 
 
 assert.ok(Number.isInteger(webPort) && webPort >= 1 && webPort <= 65_535, "GATE-003 Web port is invalid");
 assert.ok(fs.existsSync(serverEntry), "run the production Web build before GATE-003");
-fs.cpSync(path.join(webRoot, ".next/static"), path.join(standaloneDirectory, ".next/static"), { force: true, recursive: true });
+fs.cpSync(path.join(webRoot, ".next/static"), path.join(standaloneDirectory, ".next/static"), {
+  force: true,
+  recursive: true
+});
 fs.cpSync(path.join(webRoot, "public"), path.join(standaloneDirectory, "public"), { force: true, recursive: true });
 
 const web = spawn(process.execPath, [serverEntry], {
@@ -87,18 +90,24 @@ try {
     const page = await context.newPage();
     const cdp = await context.newCDPSession(page);
     const workerVersions = new Map<string, { scriptURL: string; status: string }>();
-    cdp.on("ServiceWorker.workerVersionUpdated", (event: { versions: Array<{ scriptURL: string; status: string; versionId: string }> }) => {
-      for (const version of event.versions) workerVersions.set(version.versionId, version);
-    });
+    cdp.on(
+      "ServiceWorker.workerVersionUpdated",
+      (event: { versions: Array<{ scriptURL: string; status: string; versionId: string }> }) => {
+        for (const version of event.versions) workerVersions.set(version.versionId, version);
+      }
+    );
     await cdp.send("ServiceWorker.enable");
     const pageErrors: string[] = [];
     const requestFailures: string[] = [];
     const previewResponses: string[] = [];
     const previewHeaders: Array<Promise<Record<string, string>>> = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
-    page.on("requestfailed", (request) => requestFailures.push(`${request.url()} ${request.failure()?.errorText ?? "unknown"}`));
+    page.on("requestfailed", (request) =>
+      requestFailures.push(`${request.url()} ${request.failure()?.errorText ?? "unknown"}`)
+    );
     page.on("response", (response) => {
-      if (response.url().includes(".preview.localhost:")) previewResponses.push(`${response.status()} ${response.url()}`);
+      if (response.url().includes(".preview.localhost:"))
+        previewResponses.push(`${response.status()} ${response.url()}`);
     });
     page.on("request", (request) => {
       if (request.url().includes(".preview.localhost:")) previewHeaders.push(request.allHeaders());
@@ -111,13 +120,18 @@ try {
     await page.waitForURL(`${applicationOrigin}/workspaces`);
     await page.getByRole("heading", { name: "워크스페이스", exact: true }).waitFor();
 
-    const workspaceHref = await page.getByRole("link", { name: /워크스페이스 열기$/u }).first().getAttribute("href");
+    const workspaceHref = await page
+      .getByRole("link", { name: /워크스페이스 열기$/u })
+      .first()
+      .getAttribute("href");
     assert(workspaceHref?.startsWith("/workspaces/"));
     await page.goto(`${applicationOrigin}${workspaceHref}/projects/new`, { waitUntil: "networkidle" });
     await page.getByRole("heading", { name: "새 프로젝트" }).waitFor();
     await page.getByLabel("슬러그").fill("gate-runtime");
     await page.getByLabel("프로젝트 이름", { exact: true }).fill("GATE Runtime Project");
-    const creation = page.waitForResponse((response) => response.request().method() === "POST" && /\/projects$/u.test(response.url()));
+    const creation = page.waitForResponse(
+      (response) => response.request().method() === "POST" && /\/projects$/u.test(response.url())
+    );
     await page.getByRole("button", { name: "프로젝트 만들기" }).click();
     assert.equal((await creation).status(), 201);
     await page.getByRole("heading", { name: "GATE Runtime Project", exact: true }).waitFor();
@@ -135,13 +149,23 @@ try {
     await previewRegion.locator("iframe").waitFor({ timeout: 30_000 });
     const firstPreviewUrl = await previewRegion.getAttribute("data-preview-url");
     assert(firstPreviewUrl);
-    assert.match(firstPreviewUrl, new RegExp(`^http://r-[a-z2-7]{45}-p[1-9][0-9]*\\.preview\\.localhost:${webPort}/runtime-preview/bootstrap$`, "u"));
+    assert.match(
+      firstPreviewUrl,
+      new RegExp(`^http://r-[a-z2-7]{45}-p[1-9][0-9]*\\.preview\\.localhost:${webPort}/runtime-preview/bootstrap$`, "u")
+    );
     const firstPreviewOrigin = new URL(firstPreviewUrl).origin;
     const firstFrame = await waitForFrame(page, firstPreviewOrigin, { previewResponses, requestFailures });
     await firstFrame.getByRole("button", { name: "nuriteo:1" }).waitFor({ timeout: 30_000 });
-    assert.equal(await firstFrame.evaluate(() => document.cookie), "", "Preview origin must not receive application cookies");
+    assert.equal(
+      await firstFrame.evaluate(() => document.cookie),
+      "",
+      "Preview origin must not receive application cookies"
+    );
     assert.equal(await firstFrame.evaluate(() => globalThis.crossOriginIsolated), true);
-    assert.equal(await firstFrame.evaluate(() => navigator.serviceWorker.controller?.scriptURL.endsWith("/runtime-preview/sw.js")), true);
+    assert.equal(
+      await firstFrame.evaluate(() => navigator.serviceWorker.controller?.scriptURL.endsWith("/runtime-preview/sw.js")),
+      true
+    );
 
     await replaceEditorValue(page, "src/message.ts 편집기", 'export const label = "GATE003 edited";\n');
     await page.getByRole("button", { name: "로컬 초안에 적용" }).click();
@@ -154,7 +178,11 @@ try {
     await new Promise((resolve) => setTimeout(resolve, 6_000));
     const staleAfterFailure = await context.newPage();
     const staleAfterFailureResponse = await staleAfterFailure.goto(firstPreviewUrl, { waitUntil: "domcontentloaded" });
-    assert.equal(staleAfterFailureResponse?.status(), 410, "failed Preview relay must not expose its stale signed host");
+    assert.equal(
+      staleAfterFailureResponse?.status(),
+      410,
+      "failed Preview relay must not expose its stale signed host"
+    );
     await staleAfterFailure.close();
 
     await page.getByRole("button", { name: "Studio 메뉴" }).click();
@@ -170,7 +198,10 @@ try {
     await page.getByRole("button", { name: "미리보기 실행" }).click();
     await previewRegion.locator("iframe").waitFor({ timeout: 30_000 });
     const recoveredPreviewUrl = await previewRegion.getAttribute("data-preview-url");
-    assert(recoveredPreviewUrl && recoveredPreviewUrl !== firstPreviewUrl, "user recovery must issue a fresh signed host");
+    assert(
+      recoveredPreviewUrl && recoveredPreviewUrl !== firstPreviewUrl,
+      "user recovery must issue a fresh signed host"
+    );
     const recoveredPreviewOrigin = new URL(recoveredPreviewUrl).origin;
     const recoveredFrame = await waitForFrame(page, recoveredPreviewOrigin, { previewResponses, requestFailures });
     await recoveredFrame.getByRole("button", { name: /:1$/u }).waitFor({ timeout: 20_000 });
@@ -225,7 +256,9 @@ async function waitForWeb(child: ReturnType<typeof spawn>): Promise<void> {
     try {
       const response = await fetch(`${applicationOrigin}/sign-in`);
       if (response.status < 500) return;
-    } catch { /* starting */ }
+    } catch {
+      /* starting */
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error("production Web readiness timed out");
@@ -239,15 +272,24 @@ async function waitForFrame(
   const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
     const frame = page.frames().find((candidate) => {
-      try { return new URL(candidate.url()).origin === origin && new URL(candidate.url()).pathname === "/"; } catch { return false; }
+      try {
+        return new URL(candidate.url()).origin === origin && new URL(candidate.url()).pathname === "/";
+      } catch {
+        return false;
+      }
     });
     if (frame) return frame;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
-  const frames = await Promise.all(page.frames().map(async (frame) => ({
-    body: await frame.locator("body").textContent().catch(() => null),
-    url: frame.url()
-  })));
+  const frames = await Promise.all(
+    page.frames().map(async (frame) => ({
+      body: await frame
+        .locator("body")
+        .textContent()
+        .catch(() => null),
+      url: frame.url()
+    }))
+  );
   throw new Error(`Preview frame at ${origin} was not attached: ${JSON.stringify({ ...diagnostics, frames })}`);
 }
 
@@ -265,7 +307,11 @@ async function waitForWorkerVersion(
   throw new Error("Preview Service Worker version was not observed");
 }
 
-async function waitForStatus(context: import("@playwright/test").BrowserContext, url: string, expected: number): Promise<void> {
+async function waitForStatus(
+  context: import("@playwright/test").BrowserContext,
+  url: string,
+  expected: number
+): Promise<void> {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
     const response = await context.request.get(url, { failOnStatusCode: false });
@@ -275,11 +321,7 @@ async function waitForStatus(context: import("@playwright/test").BrowserContext,
   throw new Error(`Preview host did not reach HTTP ${expected}`);
 }
 
-async function replaceEditorValue(
-  page: import("@playwright/test").Page,
-  label: string,
-  value: string
-): Promise<void> {
+async function replaceEditorValue(page: import("@playwright/test").Page, label: string, value: string): Promise<void> {
   const editor = page.getByLabel(label);
   await editor.press("ControlOrMeta+A");
   await editor.pressSequentially(value, { delay: 1 });
@@ -290,7 +332,15 @@ function captureOutput(child: ReturnType<typeof spawn>): Promise<string> {
   const chunks: Buffer[] = [];
   child.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk));
   child.stderr?.on("data", (chunk: Buffer) => chunks.push(chunk));
-  return new Promise((resolve) => child.once("close", () => resolve(Buffer.concat(chunks).toString("utf8").slice(-1024 * 1024))));
+  return new Promise((resolve) =>
+    child.once("close", () =>
+      resolve(
+        Buffer.concat(chunks)
+          .toString("utf8")
+          .slice(-1024 * 1024)
+      )
+    )
+  );
 }
 
 async function stop(child: ReturnType<typeof spawn>): Promise<void> {

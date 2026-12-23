@@ -4,7 +4,20 @@ import { ChannelClosedError, KernelDiedError, SyscallError } from "../../protoco
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { Winsize } from "../../protocol/src/sys/index.ts";
 import type { AsyncSys, SpawnAction } from "../../protocol/src/sys/index.ts";
-import { BIN, BROKEN_WORKER, bootMachine, drain, hostProcess, Lines, procPids, shellFds, shutdown, sleep, spawn, wait } from "./harness.ts";
+import {
+  BIN,
+  BROKEN_WORKER,
+  bootMachine,
+  drain,
+  hostProcess,
+  Lines,
+  procPids,
+  shellFds,
+  shutdown,
+  sleep,
+  spawn,
+  wait
+} from "./harness.ts";
 
 const { at: AT, open: O, signal: SIG, wait: W } = SYSCALL_FLAGS;
 const ERRNO = { ENOENT: 2, ESRCH: 3, EINTR: 4, ENOEXEC: 8, EACCES: 13, EINVAL: 22 } as const;
@@ -22,7 +35,9 @@ const { shell } = machine;
 /** Resolves once `/proc/<pid>/stat` reports the process sleeping in a syscall, as Linux shows `S`. */
 async function sleeping(pid: number): Promise<void> {
   for (let waited = 0; ; waited += 1) {
-    const stat = new TextDecoder().decode((await shell.nuriteo_readfile(AT.AT_FDCWD, `/proc/${pid}/stat`, 0, 4096)).buf);
+    const stat = new TextDecoder().decode(
+      (await shell.nuriteo_readfile(AT.AT_FDCWD, `/proc/${pid}/stat`, 0, 4096)).buf
+    );
     if (stat.slice(stat.lastIndexOf(") ") + 2).startsWith("S")) return;
     assert.ok(waited < 5_000, `pid ${pid} never blocked: ${stat}`);
     await sleep(1);
@@ -43,7 +58,10 @@ async function sleeping(pid: number): Promise<void> {
 {
   const [pipeRead, pipeWrite] = await shell.pipe2(O.O_CLOEXEC);
   const [outRead, outWrite] = await shell.pipe2(O.O_CLOEXEC);
-  const writer = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/echo`, { argv: ["echo", "through", "a", "pipe"], actions: [{ kind: "dup2", from: pipeWrite, to: 1 }] });
+  const writer = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/echo`, {
+    argv: ["echo", "through", "a", "pipe"],
+    actions: [{ kind: "dup2", from: pipeWrite, to: 1 }]
+  });
   const reader = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/cat`, {
     argv: ["cat"],
     actions: [
@@ -53,27 +71,44 @@ async function sleeping(pid: number): Promise<void> {
   });
   const fds = await spawn(machine, ["args"]);
   await Promise.all([pipeRead, pipeWrite, outWrite].map((fd) => shell.close(fd)));
-  assert.equal(await drain(machine, outRead), "through a pipe\n", "cat saw EOF once echo exited, so no child held the O_CLOEXEC write end");
+  assert.equal(
+    await drain(machine, outRead),
+    "through a pipe\n",
+    "cat saw EOF once echo exited, so no child held the O_CLOEXEC write end"
+  );
   assert.deepEqual(await wait(machine, writer), { kind: "exited", code: 0 });
   assert.deepEqual(await wait(machine, reader), { kind: "exited", code: 0 });
   const listed = JSON.parse(await drain(machine, fds.stdoutFd));
-  assert.deepEqual(listed.fds, [0, 1, 2], "a child inherits the shell's fd 0 and what spawn placed, never the O_CLOEXEC pipe ends");
+  assert.deepEqual(
+    listed.fds,
+    [0, 1, 2],
+    "a child inherits the shell's fd 0 and what spawn placed, never the O_CLOEXEC pipe ends"
+  );
   await wait(machine, fds.pid);
   await shell.close(outRead);
-  check("echo | cat: two processes on a kernel pipe set up by file actions, EOF when the writer exits, O_CLOEXEC not inherited");
+  check(
+    "echo | cat: two processes on a kernel pipe set up by file actions, EOF when the writer exits, O_CLOEXEC not inherited"
+  );
 }
 
 {
   const script = "/tmp/hello";
   const middle = "/tmp/middle";
-  for (const [path, text] of [[middle, `#!${BIN}/args\n`], [script, `#!${middle} flag\necho hi\n`]] as const) {
+  for (const [path, text] of [
+    [middle, `#!${BIN}/args\n`],
+    [script, `#!${middle} flag\necho hi\n`]
+  ] as const) {
     const fd = await shell.openat(AT.AT_FDCWD, path, O.O_WRONLY | O.O_CREAT | O.O_CLOEXEC, 0o755);
     await shell.write(fd, new TextEncoder().encode(text));
     await shell.close(fd);
   }
   const child = await spawn(machine, ["hello", "x"], { path: script });
   const report = JSON.parse(await drain(machine, child.stdoutFd));
-  assert.deepEqual(report.argv, [`${BIN}/args`, middle, "flag", script, "x"], "each #! line put its interpreter and argument in front");
+  assert.deepEqual(
+    report.argv,
+    [`${BIN}/args`, middle, "flag", script, "x"],
+    "each #! line put its interpreter and argument in front"
+  );
   await wait(machine, child.pid);
   check("a #! script resolves through two interpreters to a built-in");
 }
@@ -111,13 +146,21 @@ async function sleeping(pid: number): Promise<void> {
   await sleeping(child.pid);
   await shell.kill(child.pid, SIG.SIGUSR1);
   assert.equal(await child.stdout.next(), "handler");
-  assert.equal(await child.stdout.next(), `first read errno ${ERRNO.EINTR}`, "without SA_RESTART the blocked read fails with EINTR");
+  assert.equal(
+    await child.stdout.next(),
+    `first read errno ${ERRNO.EINTR}`,
+    "without SA_RESTART the blocked read fails with EINTR"
+  );
   assert.equal(await child.stdout.next(), "ready");
   await sleeping(child.pid);
   await shell.kill(child.pid, SIG.SIGUSR1);
   assert.equal(await child.stdout.next(), "handler");
   await shell.write(child.stdin ?? -1, encoder.encode("late\n"));
-  assert.equal(await child.stdout.next(), "second read late", "with SA_RESTART the read was resubmitted and got the data");
+  assert.equal(
+    await child.stdout.next(),
+    "second read late",
+    "with SA_RESTART the read was resubmitted and got the data"
+  );
   assert.deepEqual(await wait(machine, child.pid), { kind: "exited", code: 0 });
   await shell.close(child.stdin ?? -1);
   await shell.close(child.stdoutFd);
@@ -170,7 +213,9 @@ async function sleeping(pid: number): Promise<void> {
   const orphan = Number(await parent.stdout.next());
   assert.deepEqual(await wait(machine, parent.pid), { kind: "exited", code: 0 });
   assert.ok((await procPids(machine)).includes(orphan), "the orphan outlives its parent");
-  const stat = new TextDecoder().decode((await shell.nuriteo_readfile(AT.AT_FDCWD, `/proc/${orphan}/stat`, 0, 4096)).buf);
+  const stat = new TextDecoder().decode(
+    (await shell.nuriteo_readfile(AT.AT_FDCWD, `/proc/${orphan}/stat`, 0, 4096)).buf
+  );
   assert.equal(stat.split(" ")[3], "1", "init adopted it");
   for (let waited = 0; (await procPids(machine)).includes(orphan); waited += 20) {
     assert.ok(waited < 5_000, "the orphan exits and init reaps it");
@@ -234,7 +279,11 @@ async function sleeping(pid: number): Promise<void> {
 {
   const pooledBroken = await bootMachine(BROKEN_WORKER, undefined, undefined, 2);
   const child = await spawn(pooledBroken, ["echo", "never"]);
-  assert.deepEqual(await wait(pooledBroken, child.pid), { kind: "exited", code: 127 }, "a pooled runner that failed to load counts as a failed start");
+  assert.deepEqual(
+    await wait(pooledBroken, child.pid),
+    { kind: "exited", code: 127 },
+    "a pooled runner that failed to load counts as a failed start"
+  );
   await shutdown(pooledBroken);
   check("a pool whose runner cannot load still makes the child exit with status 127");
 }
@@ -242,8 +291,16 @@ async function sleeping(pid: number): Promise<void> {
 {
   const broken = await bootMachine(BROKEN_WORKER);
   const child = await spawn(broken, ["echo", "never"]);
-  assert.deepEqual(await wait(broken, child.pid), { kind: "exited", code: 127 }, "a runner that failed to load counts as a failed start");
-  assert.deepEqual((await broken.client.processes()).processes.map((process) => process.pid), [broken.shellPid], "the failed runner left no process behind");
+  assert.deepEqual(
+    await wait(broken, child.pid),
+    { kind: "exited", code: 127 },
+    "a runner that failed to load counts as a failed start"
+  );
+  assert.deepEqual(
+    (await broken.client.processes()).processes.map((process) => process.pid),
+    [broken.shellPid],
+    "the failed runner left no process behind"
+  );
   await shutdown(broken);
   check("a runner that cannot load makes the child exit with status 127");
 }
@@ -261,7 +318,11 @@ async function sleeping(pid: number): Promise<void> {
     assert.ok(waited < 5_000, "every worker's exit event arrives");
     await sleep(20);
   }
-  assert.deepEqual(await machine.client.processes(), snapshotBefore, "the host has no process, channel, or live worker left over");
+  assert.deepEqual(
+    await machine.client.processes(),
+    snapshotBefore,
+    "the host has no process, channel, or live worker left over"
+  );
   check("a tree of 57 short-lived processes with pipes leaves no worker, channel, zombie, or descriptor behind");
 }
 
@@ -291,13 +352,21 @@ function onTerminal(slave: string): SpawnAction[] {
   await sys.ioctl(ctty, "TIOCSCTTY", 0);
   const screen = new Lines(terminalShell.reader, master);
   const type = (text: string): Promise<number> => sys.write(master, encoder.encode(text));
-  const pid = await sys.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/tty`, { argv: ["tty", "fg"], pgroup: 0, actions: onTerminal(slave) });
+  const pid = await sys.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/tty`, {
+    argv: ["tty", "fg"],
+    pgroup: 0,
+    actions: onTerminal(slave)
+  });
   const background = await sys.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/sleep`, {
     argv: ["sleep", "30"],
     pgroup: 0,
     actions: [0, 1, 2].map((fd): SpawnAction => ({ kind: "open", fd, path: "/dev/null", flags: O.O_RDWR, mode: 0 }))
   });
-  assert.equal(await screen.next(), `tty ready ${pid}`, "the program's output reaches the master with \\n turned into \\r\\n");
+  assert.equal(
+    await screen.next(),
+    `tty ready ${pid}`,
+    "the program's output reaches the master with \\n turned into \\r\\n"
+  );
 
   await type("helo\x7flo\n");
   const echoed = await screen.until('line "hello\\n"');
@@ -332,7 +401,11 @@ function onTerminal(slave: string): SpawnAction[] {
 
 {
   const { master, slave } = await openPty(shell);
-  const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/tty`, { argv: ["tty", "leader"], setsid: true, actions: onTerminal(slave) });
+  const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/tty`, {
+    argv: ["tty", "leader"],
+    setsid: true,
+    actions: onTerminal(slave)
+  });
   assert.equal(await new Lines(machine.reader, master).next(), `tty ready ${pid}`);
   await shell.close(master);
   assert.deepEqual(await wait(machine, pid), { kind: "signaled", signal: SIG.SIGHUP, core: false });
@@ -348,7 +421,8 @@ function onTerminal(slave: string): SpawnAction[] {
   );
   await sleeping(victim.pid);
   await shell.kill(victim.pid, SIG.SIGKILL);
-  const closed = (error: unknown): boolean => error instanceof ChannelClosedError && !(error instanceof KernelDiedError) && error.errno === ERRNO.ESRCH;
+  const closed = (error: unknown): boolean =>
+    error instanceof ChannelClosedError && !(error instanceof KernelDiedError) && error.errno === ERRNO.ESRCH;
   assert.ok(closed(await blocked), "the blocked call of a killed process fails with ChannelClosedError");
   await assert.rejects(victim.sys.getpid(), closed, "and so does every later call");
   await assert.rejects(victim.reader.getpid(), closed, "on every channel of the process");

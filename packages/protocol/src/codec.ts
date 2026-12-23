@@ -1,5 +1,12 @@
 import { ABI_VERSION, ERROR_CODES, HEADER_LENGTH, MAGIC, MAX_PAYLOAD_LENGTH, OPCODES, STATUS } from "./generated.ts";
-import type { DecodedFrame, ErrorCode, FrameFields, FramePayload, RequestFrameInput, ResponseFrameInput } from "./types.ts";
+import type {
+  DecodedFrame,
+  ErrorCode,
+  FrameFields,
+  FramePayload,
+  RequestFrameInput,
+  ResponseFrameInput
+} from "./types.ts";
 
 const knownOpcodes: Set<number> = new Set(Object.values(OPCODES));
 const encoder = new TextEncoder();
@@ -70,7 +77,13 @@ function encodeFrame(fields: FrameFields, payload: Uint8Array): Uint8Array {
   return bytes;
 }
 
-export function encodeRequest({ requestId, generation, pid, opcode, payload = new Uint8Array() }: RequestFrameInput): Uint8Array {
+export function encodeRequest({
+  requestId,
+  generation,
+  pid,
+  opcode,
+  payload = new Uint8Array()
+}: RequestFrameInput): Uint8Array {
   assertU32("requestId", requestId);
   assertU32("generation", generation);
   assertU32("pid", pid);
@@ -78,7 +91,14 @@ export function encodeRequest({ requestId, generation, pid, opcode, payload = ne
   return encodeFrame({ requestId, generation, pid, opcode, status: STATUS.request }, toPayloadBytes(payload));
 }
 
-export function encodeResponse({ requestId, generation, pid, opcode, status = STATUS.ok, payload = new Uint8Array() }: ResponseFrameInput): Uint8Array {
+export function encodeResponse({
+  requestId,
+  generation,
+  pid,
+  opcode,
+  status = STATUS.ok,
+  payload = new Uint8Array()
+}: ResponseFrameInput): Uint8Array {
   assertU32("requestId", requestId);
   assertU32("generation", generation);
   assertU32("pid", pid);
@@ -91,11 +111,12 @@ export function encodeResponse({ requestId, generation, pid, opcode, status = ST
 }
 
 export function decodeFrame(bytes: ArrayBuffer | ArrayBufferView | Uint8Array): DecodedFrame {
-  const frame = bytes instanceof Uint8Array
-    ? bytes
-    : ArrayBuffer.isView(bytes)
-      ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-      : new Uint8Array(bytes);
+  const frame =
+    bytes instanceof Uint8Array
+      ? bytes
+      : ArrayBuffer.isView(bytes)
+        ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+        : new Uint8Array(bytes);
   if (frame.byteLength < HEADER_LENGTH) {
     throw new WireCodecError(ERROR_CODES.EBADMSG, "frame is shorter than header");
   }

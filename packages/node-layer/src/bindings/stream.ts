@@ -35,7 +35,11 @@ class ShutdownWrap extends AsyncWrap {
   error: unknown = undefined;
 }
 
-export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_wrap: BindingObject; tty_wrap: BindingObject } {
+export function streamBindings(rt: Runtime): {
+  stream_wrap: BindingObject;
+  pipe_wrap: BindingObject;
+  tty_wrap: BindingObject;
+} {
   const context = streamContext(rt);
   const { sys, state: streamBaseState } = context;
 
@@ -78,9 +82,17 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
     setPendingInstances(): void {}
 
     /** On an IPC channel lib passes a handle to send with the message; that needs SCM_RIGHTS, which this layer does not send yet. */
-    override writeUtf8String(request: StreamRequest | null, value: string, sendHandle?: unknown): number | StreamRequest {
+    override writeUtf8String(
+      request: StreamRequest | null,
+      value: string,
+      sendHandle?: unknown
+    ): number | StreamRequest {
       if (sendHandle !== undefined && sendHandle !== null) {
-        throw new BindingNotImplementedError("pipe_wrap", "writeUtf8String with a handle", "sending a handle over IPC needs SCM_RIGHTS in the layer; the kernel has it");
+        throw new BindingNotImplementedError(
+          "pipe_wrap",
+          "writeUtf8String with a handle",
+          "sending a handle over IPC needs SCM_RIGHTS in the layer; the kernel has it"
+        );
       }
       return super.writeUtf8String(request, value);
     }
@@ -118,7 +130,11 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
     constructor(fd: number, context: Record<string, unknown>) {
       super();
       if (!isTerminal(fd)) {
-        const [code, errno, message] = UV_ERRORS.find(([, uv]) => uv === -ERRNO.ENOTTY) ?? ["ENOTTY", -ERRNO.ENOTTY, "inappropriate ioctl for device"];
+        const [code, errno, message] = UV_ERRORS.find(([, uv]) => uv === -ERRNO.ENOTTY) ?? [
+          "ENOTTY",
+          -ERRNO.ENOTTY,
+          "inappropriate ioctl for device"
+        ];
         Object.assign(context, { errno, code, message, syscall: "uv_tty_init" });
         return;
       }
@@ -148,7 +164,8 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
       let mode = Number(requested) | 0;
       if (mode === TTY_MODE.UV_TTY_MODE_RAW_VT) mode = UV_TTY_MODE_RAW;
       if (mode === this.#mode) return 0;
-      if (mode !== TTY_MODE.UV_TTY_MODE_NORMAL && mode !== UV_TTY_MODE_RAW && mode !== TTY_MODE.UV_TTY_MODE_IO) return -ERRNO.EINVAL;
+      if (mode !== TTY_MODE.UV_TTY_MODE_NORMAL && mode !== UV_TTY_MODE_RAW && mode !== TTY_MODE.UV_TTY_MODE_IO)
+        return -ERRNO.EINVAL;
       const err = negativeErrno(() => {
         if (this.#mode === TTY_MODE.UV_TTY_MODE_NORMAL) {
           this.#original = sys.ioctl(this.fd, "TCGETS").slice();
@@ -173,7 +190,8 @@ export function streamBindings(rt: Runtime): { stream_wrap: BindingObject; pipe_
               }
             : {
                 // uv__tty_make_raw, cfmakeraw's flags; CS8 is all of Linux's CSIZE, PARENB is 0o400.
-                c_iflag: termios.c_iflag & ~(T.IGNBRK | T.BRKINT | T.PARMRK | T.ISTRIP | T.INLCR | T.IGNCR | T.ICRNL | T.IXON),
+                c_iflag:
+                  termios.c_iflag & ~(T.IGNBRK | T.BRKINT | T.PARMRK | T.ISTRIP | T.INLCR | T.IGNCR | T.ICRNL | T.IXON),
                 c_oflag: termios.c_oflag & ~T.OPOST,
                 c_cflag: (termios.c_cflag & ~(T.CS8 | 0o400)) | T.CS8,
                 c_lflag: termios.c_lflag & ~(T.ECHO | T.ECHONL | T.ICANON | T.ISIG | T.IEXTEN)

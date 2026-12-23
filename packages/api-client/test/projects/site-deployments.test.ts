@@ -38,18 +38,25 @@ async function siteContract(): Promise<void> {
   const read = await getProjectSite(client, { owner: OWNER, projectId: PROJECT_ID });
   assert.equal(read.data.url, "https://demo-abcdefgh.sites.example.net");
   assert.equal(read.data.limits.maxFiles, 2000);
-  const updated = await updateProjectSite(client, {
-    owner: OWNER,
-    projectId: PROJECT_ID,
-    outputDirectory: "build",
-    buildCommand: "  npm run build  ",
-    spaFallback: true
-  }, { csrfToken: CSRF });
+  const updated = await updateProjectSite(
+    client,
+    {
+      owner: OWNER,
+      projectId: PROJECT_ID,
+      outputDirectory: "build",
+      buildCommand: "  npm run build  ",
+      spaFallback: true
+    },
+    { csrfToken: CSRF }
+  );
   assert.equal(updated.data.spaFallback, true);
-  assert.deepEqual(calls.map((call) => [call.method ?? "GET", call.url]), [
-    ["GET", `${BASE}/site`],
-    ["PUT", `${BASE}/site`]
-  ]);
+  assert.deepEqual(
+    calls.map((call) => [call.method ?? "GET", call.url]),
+    [
+      ["GET", `${BASE}/site`],
+      ["PUT", `${BASE}/site`]
+    ]
+  );
   assert.deepEqual(calls[1]!.body, { outputDirectory: "build", buildCommand: "npm run build", spaFallback: true });
   assert.equal(calls[1]!.csrf, CSRF);
 }
@@ -63,13 +70,17 @@ async function deploymentFlowContract(): Promise<void> {
     json({ items: [deployment(), deployment({ id: "0199ee6c-c777-7000-8000-000000090004", isCurrent: false })] }),
     new Response(null, { status: 204 })
   ]);
-  const created = await createSiteDeployment(client, {
-    owner: OWNER,
-    projectId: PROJECT_ID,
-    target: "nuriteo",
-    spaFallback: false,
-    files: [{ path: "index.html", size: 12, sha256: SHA }]
-  }, { csrfToken: CSRF });
+  const created = await createSiteDeployment(
+    client,
+    {
+      owner: OWNER,
+      projectId: PROJECT_ID,
+      target: "nuriteo",
+      spaFallback: false,
+      files: [{ path: "index.html", size: 12, sha256: SHA }]
+    },
+    { csrfToken: CSRF }
+  );
   assert.deepEqual(created.data.uploadSha256, [SHA]);
   assert.equal(
     siteDeploymentFilePath({ owner: OWNER, projectId: PROJECT_ID, deploymentId: DEPLOYMENT_ID, sha256: SHA }),
@@ -82,20 +93,25 @@ async function deploymentFlowContract(): Promise<void> {
   const list = await listSiteDeployments(client, { owner: OWNER, projectId: PROJECT_ID });
   assert.equal(list.data.items.length, 2);
   await deleteSiteDeployment(client, input, { csrfToken: CSRF });
-  assert.deepEqual(calls.map((call) => [call.method ?? "GET", call.url.replace(BASE, "")]), [
-    ["POST", "/deployments"],
-    ["POST", `/deployments/${DEPLOYMENT_ID}/finalize`],
-    ["POST", `/deployments/${DEPLOYMENT_ID}/promote`],
-    ["GET", "/deployments"],
-    ["DELETE", `/deployments/${DEPLOYMENT_ID}`]
-  ]);
+  assert.deepEqual(
+    calls.map((call) => [call.method ?? "GET", call.url.replace(BASE, "")]),
+    [
+      ["POST", "/deployments"],
+      ["POST", `/deployments/${DEPLOYMENT_ID}/finalize`],
+      ["POST", `/deployments/${DEPLOYMENT_ID}/promote`],
+      ["GET", "/deployments"],
+      ["DELETE", `/deployments/${DEPLOYMENT_ID}`]
+    ]
+  );
   assert.deepEqual(calls[0]!.body, {
     target: "nuriteo",
     spaFallback: false,
     files: [{ path: "index.html", size: 12, sha256: SHA }]
   });
   assert.deepEqual(calls[1]!.body, { promote: true });
-  assert.ok(calls.filter((call) => call.method !== undefined && call.method !== "GET").every((call) => call.csrf === CSRF));
+  assert.ok(
+    calls.filter((call) => call.method !== undefined && call.method !== "GET").every((call) => call.csrf === CSRF)
+  );
 }
 
 async function credentialContract(): Promise<void> {
@@ -107,7 +123,11 @@ async function credentialContract(): Promise<void> {
     updatedAt: "2026-12-01T00:00:00Z"
   };
   const client = recording(calls, [json(credential), json({ items: [credential] })]);
-  const connected = await connectDeployCredential(client, { provider: "netlify", token: " tok_123 " }, { csrfToken: CSRF });
+  const connected = await connectDeployCredential(
+    client,
+    { provider: "netlify", token: " tok_123 " },
+    { csrfToken: CSRF }
+  );
   assert.equal(connected.data.accountName, "Demo");
   assert.deepEqual(calls[0]!.body, { token: "tok_123" });
   assert.equal(calls[0]!.url, "/api/v1/me/deploy-credentials/netlify");
@@ -115,7 +135,11 @@ async function credentialContract(): Promise<void> {
   assert.equal(listed.data.items[0]!.provider, "netlify");
   // The token never appears in a response the client accepts.
   await assert.rejects(
-    connectDeployCredential(single({ ...credential, token: "tok_123" }), { provider: "netlify", token: "tok_123" }, { csrfToken: CSRF }),
+    connectDeployCredential(
+      single({ ...credential, token: "tok_123" }),
+      { provider: "netlify", token: "tok_123" },
+      { csrfToken: CSRF }
+    ),
     ApiInvalidResponseError
   );
 }
@@ -158,20 +182,35 @@ async function invalidRequestsFailBeforeFetch(): Promise<void> {
     ApiConfigurationError
   );
   await assert.rejects(
-    createSiteDeployment(client, {
-      ...input,
-      target: "nuriteo",
-      spaFallback: false,
-      files: [{ path: "a.txt", size: 1, sha256: SHA }, { path: "a.txt", size: 1, sha256: SHA }]
-    }, { csrfToken: CSRF }),
+    createSiteDeployment(
+      client,
+      {
+        ...input,
+        target: "nuriteo",
+        spaFallback: false,
+        files: [
+          { path: "a.txt", size: 1, sha256: SHA },
+          { path: "a.txt", size: 1, sha256: SHA }
+        ]
+      },
+      { csrfToken: CSRF }
+    ),
     ApiConfigurationError
   );
   await assert.rejects(
-    createSiteDeployment(client, { ...input, target: "ftp" as "nuriteo", spaFallback: false, files: [{ path: "a", size: 1, sha256: SHA }] }, { csrfToken: CSRF }),
+    createSiteDeployment(
+      client,
+      { ...input, target: "ftp" as "nuriteo", spaFallback: false, files: [{ path: "a", size: 1, sha256: SHA }] },
+      { csrfToken: CSRF }
+    ),
     ApiConfigurationError
   );
   await assert.rejects(
-    updateProjectSite(client, { ...input, outputDirectory: "../out", buildCommand: null, spaFallback: false }, { csrfToken: CSRF }),
+    updateProjectSite(
+      client,
+      { ...input, outputDirectory: "../out", buildCommand: null, spaFallback: false },
+      { csrfToken: CSRF }
+    ),
     ApiConfigurationError
   );
   await assert.rejects(

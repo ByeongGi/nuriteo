@@ -1,9 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  createRuntimeRecoveryPlan,
-  createStorageLease,
-  StorageLeaseError
-} from "../../browser-host/src/index.ts";
+import { createRuntimeRecoveryPlan, createStorageLease, StorageLeaseError } from "../../browser-host/src/index.ts";
 import { createPreviewReliabilitySession } from "../../workspace-runtime/src/reliability.ts";
 
 const lease = createStorageLease({ ttlMs: 30_000 });
@@ -14,12 +10,14 @@ assert.throws(
 );
 
 const leasePlan = createRuntimeRecoveryPlan({
-  diagnostics: [{
-    code: "ELEASEHELD",
-    severity: "error",
-    message: "storage writer lease held by tab-a",
-    source: "storage"
-  }]
+  diagnostics: [
+    {
+      code: "ELEASEHELD",
+      severity: "error",
+      message: "storage writer lease held by tab-a",
+      source: "storage"
+    }
+  ]
 });
 assert.ok(leasePlan.actions.some((action) => action.kind === "resolve-writer-conflict"));
 
@@ -63,7 +61,10 @@ const contested = createPreviewReliabilitySession({
 // Simulate shared lease by reusing the first session lease object.
 contested.lease.owner = foreign.lease.owner;
 contested.lease.expiresAt = foreign.lease.expiresAt;
-assert.throws(() => contested.acquireWriter(), (error) => error.code === "ELEASEHELD");
+assert.throws(
+  () => contested.acquireWriter(),
+  (error) => error.code === "ELEASEHELD"
+);
 contested.forceTakeWriter();
 assert.equal(contested.lease.owner, contested.owner);
 

@@ -28,7 +28,11 @@ function getQueryClient(): QueryClient {
   return browserQueryClient;
 }
 
-export function Providers({ children, locale, messages }: Readonly<{
+export function Providers({
+  children,
+  locale,
+  messages
+}: Readonly<{
   children: ReactNode;
   locale: Locale;
   messages: Messages;

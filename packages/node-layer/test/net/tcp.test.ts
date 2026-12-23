@@ -173,13 +173,19 @@ const CASES: readonly Case[] = [
   {
     name: "echo-127.0.0.1",
     files: { "server.js": echoServer, "client.js": echoClient },
-    procs: [{ main: "server.js", args: ["127.0.0.1"] }, { main: "client.js", args: ["127.0.0.1", String(5 * MiB)] }],
+    procs: [
+      { main: "server.js", args: ["127.0.0.1"] },
+      { main: "client.js", args: ["127.0.0.1", String(5 * MiB)] }
+    ],
     timeoutMs: 60_000
   },
   {
     name: "echo-::1",
     files: { "server.js": echoServer, "client.js": echoClient },
-    procs: [{ main: "server.js", args: ["::1"] }, { main: "client.js", args: ["::1", String(5 * MiB)] }],
+    procs: [
+      { main: "server.js", args: ["::1"] },
+      { main: "client.js", args: ["::1", String(5 * MiB)] }
+    ],
     timeoutMs: 60_000
   },
   // A server that resets on accept fails the client's connect on Linux, where epoll reports the
@@ -189,6 +195,5 @@ const CASES: readonly Case[] = [
   { name: "unix", files: { "main.js": unix }, procs: [{ main: "main.js" }] },
   { name: "options", files: { "main.js": options }, procs: [{ main: "main.js" }] }
 ];
-
 
 await runCases("tcp", CASES);

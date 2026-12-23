@@ -2,10 +2,36 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { createViteDependencyArtifactClosureFromWorkspace, createViteDependencyArtifactsFromWorkspace, createVitePackageArtifactFromWorkspace, createWasmAdapterPolicy, mergeViteDependencyArtifacts, ViteProductWorkflow } from "../../packages/node-runtime/src/index.ts";
+import {
+  createViteDependencyArtifactClosureFromWorkspace,
+  createViteDependencyArtifactsFromWorkspace,
+  createVitePackageArtifactFromWorkspace,
+  createWasmAdapterPolicy,
+  mergeViteDependencyArtifacts,
+  ViteProductWorkflow
+} from "../../packages/node-runtime/src/index.ts";
 import { readProjectDependencyNames } from "../shared/ecosystem-fixture-dependencies.ts";
 import { createFallbackWorkspaceReader, createNodeFsWorkspaceReader } from "../shared/fs-workspace-reader.ts";
-import { actualExecutionPort, classifyScore, createDependencyReader, criterion, defaultOutputForMode, errorResult, executeActualCli, headersForFetchPath, parseHmrMessageType, readPackageVersion, run, runCommandString, runDevPreviewAndHmr, summarize, summarizeFailures, summarizeWorkspaceDistArtifacts, valueAfter, withTimeout } from "./score-ecosystem-fixtures-run.ts";
+import {
+  actualExecutionPort,
+  classifyScore,
+  createDependencyReader,
+  criterion,
+  defaultOutputForMode,
+  errorResult,
+  executeActualCli,
+  headersForFetchPath,
+  parseHmrMessageType,
+  readPackageVersion,
+  run,
+  runCommandString,
+  runDevPreviewAndHmr,
+  summarize,
+  summarizeFailures,
+  summarizeWorkspaceDistArtifacts,
+  valueAfter,
+  withTimeout
+} from "./score-ecosystem-fixtures-run.ts";
 
 const root = new URL("../..", import.meta.url).pathname;
 
@@ -21,7 +47,8 @@ const planOnly = args.has("--plan");
 
 const mode = valueAfter("--mode") || "reference";
 
-const selectedIds = valueAfter("--fixtures")?.split(",").filter(Boolean) || matrix.fixtures.map((fixture) => fixture.id);
+const selectedIds =
+  valueAfter("--fixtures")?.split(",").filter(Boolean) || matrix.fixtures.map((fixture) => fixture.id);
 
 const workdir = valueAfter("--workdir") || path.join(os.tmpdir(), "nuriteo-ecosystem-fixtures");
 
@@ -43,7 +70,6 @@ let actualProductContext = null;
 
 const fixtureDependencyInstalls = new Map();
 
-
 const selected = matrix.fixtures.filter((fixture) => selectedIds.includes(fixture.id));
 
 if (selected.length !== selectedIds.length) {
@@ -51,7 +77,6 @@ if (selected.length !== selectedIds.length) {
   const missing = selectedIds.filter((id) => !known.has(id));
   throw new Error(`Unknown fixture id: ${missing.join(", ")}`);
 }
-
 
 export const results = [];
 
@@ -77,14 +102,12 @@ const payload = {
   summary: summarize(results)
 };
 
-
 if (planOnly) {
   process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
 } else {
   fs.writeFileSync(outputPath, `${JSON.stringify(payload, null, 2)}\n`);
   process.stdout.write(`ecosystem fixture results written: ${path.relative(root, outputPath)}\n`);
 }
-
 
 function plannedResult(fixture) {
   return {
@@ -106,7 +129,6 @@ function plannedResult(fixture) {
     }))
   };
 }
-
 
 async function scoreFixture(fixture, scoreMode) {
   if (scoreMode === "product-adapter") return scoreProductAdapterFixture(fixture);
@@ -153,7 +175,6 @@ async function scoreFixture(fixture, scoreMode) {
   };
 }
 
-
 function getActualProductContext() {
   if (actualProductContext) return actualProductContext;
   if (!actualVitePackageRoot || !actualNodeModulesRoot) {
@@ -196,7 +217,6 @@ function getActualProductContext() {
   return actualProductContext;
 }
 
-
 async function scoreProductActualFixture(fixture) {
   const context = getActualProductContext();
   if (context.error) return blockedActualResult(fixture, "install", context.error);
@@ -213,53 +233,57 @@ async function scoreProductActualFixture(fixture) {
 
   try {
     const install = workflow.install();
-    criteria.push(criterion("install", finalSourceImport.ok && install.installed, {
-      status: finalSourceImport.ok && install.installed ? 0 : 1,
-      stdout: [
-        `source import: ${finalSourceImport.summary}`,
-        `installed ${install.packages.length} packages`,
-        `vite package source ${install.vitePackageSource}`,
-        `dependency artifacts ${dependencyMerge.artifacts.length}`,
-        `fixture dependency artifacts ${fixtureDependencyResult.artifacts.map((artifact) => artifact.name).join(",") || "none"}`,
-        `missing fixture dependency artifacts ${fixtureDependencyResult.missing.join(",") || "none"}`
-      ].join("\n"),
-      stderr: finalSourceImport.ok ? "" : finalSourceImport.error
-    }));
+    criteria.push(
+      criterion("install", finalSourceImport.ok && install.installed, {
+        status: finalSourceImport.ok && install.installed ? 0 : 1,
+        stdout: [
+          `source import: ${finalSourceImport.summary}`,
+          `installed ${install.packages.length} packages`,
+          `vite package source ${install.vitePackageSource}`,
+          `dependency artifacts ${dependencyMerge.artifacts.length}`,
+          `fixture dependency artifacts ${fixtureDependencyResult.artifacts.map((artifact) => artifact.name).join(",") || "none"}`,
+          `missing fixture dependency artifacts ${fixtureDependencyResult.missing.join(",") || "none"}`
+        ].join("\n"),
+        stderr: finalSourceImport.ok ? "" : finalSourceImport.error
+      })
+    );
   } catch (error) {
     criteria.push(criterion("install", false, errorResult(error)));
   }
 
   const devAndHmr = finalSourceImport.ok
     ? await withTimeout(
-      runActualDevPreviewAndHmr(workflow, finalSourceImport),
-      actualWorkerTimeoutMs + 15000,
-      `EACTUALDEVHMRTIMEOUT: actual product dev/HMR scoring did not settle for ${fixture.id}`
-    ).catch((error) => ({
-      devPreview: errorResult(error),
-      editHmr: {
-        status: 1,
-        stdout: "",
-        stderr: "Skipped HMR because actual Vite preview did not settle."
-      }
-    }))
+        runActualDevPreviewAndHmr(workflow, finalSourceImport),
+        actualWorkerTimeoutMs + 15000,
+        `EACTUALDEVHMRTIMEOUT: actual product dev/HMR scoring did not settle for ${fixture.id}`
+      ).catch((error) => ({
+        devPreview: errorResult(error),
+        editHmr: {
+          status: 1,
+          stdout: "",
+          stderr: "Skipped HMR because actual Vite preview did not settle."
+        }
+      }))
     : {
-      devPreview: { status: 1, stdout: "", stderr: finalSourceImport.error },
-      editHmr: { status: 1, stdout: "", stderr: finalSourceImport.error }
-    };
+        devPreview: { status: 1, stdout: "", stderr: finalSourceImport.error },
+        editHmr: { status: 1, stdout: "", stderr: finalSourceImport.error }
+      };
   criteria.push(criterion("dev-preview", devAndHmr.devPreview.status === 0, devAndHmr.devPreview));
   criteria.push(criterion("edit-hmr", devAndHmr.editHmr.status === 0, devAndHmr.editHmr));
 
   try {
-    const build = finalSourceImport.ok
-      ? await executeActualCli(workflow, ["build"])
-      : null;
-    const distArtifacts = build ? summarizeWorkspaceDistArtifacts(build.workspaceSnapshot, workflow.projectRoot) : { count: 0, files: [] };
+    const build = finalSourceImport.ok ? await executeActualCli(workflow, ["build"]) : null;
+    const distArtifacts = build
+      ? summarizeWorkspaceDistArtifacts(build.workspaceSnapshot, workflow.projectRoot)
+      : { count: 0, files: [] };
     build?.closeBridgedServers?.();
-    criteria.push(criterion("build-dist", Boolean(build && build.exitCode === 0 && distArtifacts.count > 0), {
-      status: build && build.exitCode === 0 && distArtifacts.count > 0 ? 0 : 1,
-      stdout: build ? `${build.stdout}\ndist artifacts: ${JSON.stringify(distArtifacts)}` : "",
-      stderr: build ? build.stderr : finalSourceImport.error || "build did not run"
-    }));
+    criteria.push(
+      criterion("build-dist", Boolean(build && build.exitCode === 0 && distArtifacts.count > 0), {
+        status: build && build.exitCode === 0 && distArtifacts.count > 0 ? 0 : 1,
+        stdout: build ? `${build.stdout}\ndist artifacts: ${JSON.stringify(distArtifacts)}` : "",
+        stderr: build ? build.stderr : finalSourceImport.error || "build did not run"
+      })
+    );
   } catch (error) {
     criteria.push(criterion("build-dist", false, errorResult(error)));
   }
@@ -290,7 +314,6 @@ async function scoreProductActualFixture(fixture) {
   };
 }
 
-
 function createActualProductWorkflow(fixture, dependencyArtifacts, context) {
   return new ViteProductWorkflow({
     dependencyArtifacts,
@@ -302,7 +325,6 @@ function createActualProductWorkflow(fixture, dependencyArtifacts, context) {
   });
 }
 
-
 function scoreProductAdapterFixture(fixture) {
   const workflow = new ViteProductWorkflow({
     manager: fixture.packageManager,
@@ -313,22 +335,26 @@ function scoreProductAdapterFixture(fixture) {
 
   try {
     const install = workflow.install();
-    criteria.push(criterion("install", install.installed, {
-      status: install.installed ? 0 : 1,
-      stdout: `installed ${install.packages.length} packages\nwrote ${install.lockfile}\nvite package source ${install.vitePackageSource}\n`,
-      stderr: ""
-    }));
+    criteria.push(
+      criterion("install", install.installed, {
+        status: install.installed ? 0 : 1,
+        stdout: `installed ${install.packages.length} packages\nwrote ${install.lockfile}\nvite package source ${install.vitePackageSource}\n`,
+        stderr: ""
+      })
+    );
   } catch (error) {
     criteria.push(criterion("install", false, errorResult(error)));
   }
 
   try {
     const build = workflow.buildFromPackageScript();
-    criteria.push(criterion("build-dist", build.files.length > 0 && build.distSmoke.includes("<!doctype html>"), {
-      status: build.files.length > 0 ? 0 : 1,
-      stdout: `emitted ${build.files.join(", ")}\n${build.distSmoke}\n`,
-      stderr: ""
-    }));
+    criteria.push(
+      criterion("build-dist", build.files.length > 0 && build.distSmoke.includes("<!doctype html>"), {
+        status: build.files.length > 0 ? 0 : 1,
+        stdout: `emitted ${build.files.join(", ")}\n${build.distSmoke}\n`,
+        stderr: ""
+      })
+    );
   } catch (error) {
     criteria.push(criterion("build-dist", false, errorResult(error)));
   }
@@ -336,22 +362,26 @@ function scoreProductAdapterFixture(fixture) {
   try {
     const devServer = workflow.startDevServerFromPackageScript();
     const preview = workflow.preview("/");
-    criteria.push(criterion("dev-preview", devServer.running && preview.statusCode === 200, {
-      status: devServer.running && preview.statusCode === 200 ? 0 : 1,
-      stdout: `dev server ${devServer.source} ${devServer.command} on 127.0.0.1:${devServer.port}\n${preview.body}\n`,
-      stderr: ""
-    }));
+    criteria.push(
+      criterion("dev-preview", devServer.running && preview.statusCode === 200, {
+        status: devServer.running && preview.statusCode === 200 ? 0 : 1,
+        stdout: `dev server ${devServer.source} ${devServer.command} on 127.0.0.1:${devServer.port}\n${preview.body}\n`,
+        stderr: ""
+      })
+    );
   } catch (error) {
     criteria.push(criterion("dev-preview", false, errorResult(error)));
   }
 
   try {
     const hmr = workflow.editMessage("product-adapter");
-    criteria.push(criterion("edit-hmr", hmr.update.updates.length > 0 && hmr.statePreserved, {
-      status: hmr.update.updates.length > 0 && hmr.statePreserved ? 0 : 1,
-      stdout: `${JSON.stringify(hmr.update)}\n`,
-      stderr: ""
-    }));
+    criteria.push(
+      criterion("edit-hmr", hmr.update.updates.length > 0 && hmr.statePreserved, {
+        status: hmr.update.updates.length > 0 && hmr.statePreserved ? 0 : 1,
+        stdout: `${JSON.stringify(hmr.update)}\n`,
+        stderr: ""
+      })
+    );
   } catch (error) {
     criteria.push(criterion("edit-hmr", false, errorResult(error)));
   } finally {
@@ -374,7 +404,6 @@ function scoreProductAdapterFixture(fixture) {
   };
 }
 
-
 function failedResult(fixture, criterionId, result) {
   return {
     id: fixture.id,
@@ -395,7 +424,6 @@ function failedResult(fixture, criterionId, result) {
     ]
   };
 }
-
 
 function blockedActualResult(fixture, criterionId, error) {
   return {
@@ -418,18 +446,17 @@ function blockedActualResult(fixture, criterionId, error) {
   };
 }
 
-
 function ensureAndMountFixtureSource(workflow, fixture) {
   const checkout = path.join(workdir, fixture.id);
   const projectDir = fixture.subdirectory ? path.join(checkout, fixture.subdirectory) : checkout;
   fs.mkdirSync(workdir, { recursive: true });
   const checkoutResult = ensureFixtureCheckout(fixture, checkout);
   if (!checkoutResult.ok) {
-      return {
-        ok: false,
-        error: checkoutResult.error,
-        summary: "checkout unavailable"
-      };
+    return {
+      ok: false,
+      error: checkoutResult.error,
+      summary: "checkout unavailable"
+    };
   }
   if (!fs.existsSync(projectDir)) {
     return {
@@ -440,7 +467,6 @@ function ensureAndMountFixtureSource(workflow, fixture) {
   }
   return mountProjectDirectory(workflow, projectDir);
 }
-
 
 function ensureFixtureCheckout(fixture, checkout) {
   if (fixture.repository.startsWith("local://")) {
@@ -479,7 +505,6 @@ function ensureFixtureCheckout(fixture, checkout) {
   return { ok: true };
 }
 
-
 function mountProjectDirectory(workflow, projectDir) {
   const files = [];
   collectProjectFiles(projectDir, projectDir, files);
@@ -501,7 +526,10 @@ function mountProjectDirectory(workflow, projectDir) {
   if (workflow.workspace.exists(indexPath)) {
     const html = workflow.workspace.readText(indexPath);
     if (!html.includes("/src/__nuriteo_hmr_probe.js")) {
-      workflow.workspace.writeText(indexPath, html.replace("</body>", "    <script type=\"module\" src=\"/src/__nuriteo_hmr_probe.js\"></script>\n  </body>"));
+      workflow.workspace.writeText(
+        indexPath,
+        html.replace("</body>", '    <script type="module" src="/src/__nuriteo_hmr_probe.js"></script>\n  </body>')
+      );
     }
   }
   return {
@@ -513,7 +541,6 @@ function mountProjectDirectory(workflow, projectDir) {
   };
 }
 
-
 function createFixtureDependencyArtifacts(fixture, projectDir, context) {
   const names = readProjectDependencyNames(projectDir);
   if (names.length === 0) return { artifacts: [], missing: [] };
@@ -521,20 +548,25 @@ function createFixtureDependencyArtifacts(fixture, projectDir, context) {
   if (installMissingFixtureDependencies && result.missing.length > 0) {
     const install = ensureFixtureDependenciesInstalled(fixture, projectDir);
     if (install.status !== 0) {
-      throw new Error([
-        `EFIXTUREDEPENDENCYINSTALL: failed to prepare dependencies for ${fixture.id}`,
-        install.stdout,
-        install.stderr
-      ].filter(Boolean).join("\n"));
+      throw new Error(
+        [`EFIXTUREDEPENDENCYINSTALL: failed to prepare dependencies for ${fixture.id}`, install.stdout, install.stderr]
+          .filter(Boolean)
+          .join("\n")
+      );
     }
     result = collectFixtureDependencyArtifacts(fixture, projectDir, context, names);
   }
-  const lockfile = fixture.packageManager === "pnpm" ? path.join(projectDir, "pnpm-lock.yaml") : path.join(projectDir, "package-lock.json");
+  const lockfile =
+    fixture.packageManager === "pnpm"
+      ? path.join(projectDir, "pnpm-lock.yaml")
+      : path.join(projectDir, "package-lock.json");
   if (fs.existsSync(lockfile)) {
     const sha256 = createHash("sha256").update(fs.readFileSync(lockfile)).digest("hex");
     const expected = rescoreConfig.generatedFixtureLockSha256?.[fixture.id];
     if (expected && sha256 !== expected) {
-      throw new Error(`EFIXTURELOCKDRIFT: ${fixture.id} generated lockfile hash ${sha256} differs from pinned ${expected}`);
+      throw new Error(
+        `EFIXTURELOCKDRIFT: ${fixture.id} generated lockfile hash ${sha256} differs from pinned ${expected}`
+      );
     }
     result.lockfile = {
       source: isTrackedFixtureLockfile(projectDir, path.basename(lockfile)) ? "upstream" : "generated",
@@ -544,11 +576,9 @@ function createFixtureDependencyArtifacts(fixture, projectDir, context) {
   return result;
 }
 
-
 function isTrackedFixtureLockfile(projectDir, filename) {
   return run("git", ["ls-files", "--error-unmatch", filename], projectDir).status === 0;
 }
-
 
 function collectFixtureDependencyArtifacts(fixture, projectDir, context, names) {
   const provided = new Set(defaultProvidedDependencyNames());
@@ -580,7 +610,6 @@ function collectFixtureDependencyArtifacts(fixture, projectDir, context, names) 
     missing: names.filter((name) => !found.has(name) && !provided.has(name))
   };
 }
-
 
 function ensureFixtureDependenciesInstalled(fixture, projectDir) {
   const cached = fixtureDependencyInstalls.get(projectDir);
@@ -621,56 +650,74 @@ function ensureFixtureDependenciesInstalled(fixture, projectDir) {
   return result;
 }
 
-
 function defaultProvidedDependencyNames() {
-  return ["@rolldown/binding-wasm32-wasi", "@vitejs/plugin-react", "@vitejs/plugin-react-swc", "react", "react-dom", "rolldown", "typescript", "vite"];
+  return [
+    "@rolldown/binding-wasm32-wasi",
+    "@vitejs/plugin-react",
+    "@vitejs/plugin-react-swc",
+    "react",
+    "react-dom",
+    "rolldown",
+    "typescript",
+    "vite"
+  ];
 }
-
 
 function createFixtureDependencyReader(projectDir, fallbackNodeModulesRoot, virtualNodeModulesRoot) {
   const readers = [];
   const fixtureNodeModules = path.join(projectDir, "node_modules");
   if (fs.existsSync(fixtureNodeModules)) {
-    readers.push(createNodeFsWorkspaceReader({
-      root: fixtureNodeModules,
-      virtualRoot: virtualNodeModulesRoot
-    }));
+    readers.push(
+      createNodeFsWorkspaceReader({
+        root: fixtureNodeModules,
+        virtualRoot: virtualNodeModulesRoot
+      })
+    );
     const fixturePnpmHoisted = path.join(fixtureNodeModules, ".pnpm/node_modules");
     if (fs.existsSync(fixturePnpmHoisted)) {
-      readers.push(createNodeFsWorkspaceReader({
-        root: fixturePnpmHoisted,
-        virtualRoot: virtualNodeModulesRoot
-      }));
+      readers.push(
+        createNodeFsWorkspaceReader({
+          root: fixturePnpmHoisted,
+          virtualRoot: virtualNodeModulesRoot
+        })
+      );
     }
   }
   for (const sharedRoot of discoverSharedFixtureNodeModulesRoots()) {
     if (sharedRoot === fixtureNodeModules) continue;
-    readers.push(createNodeFsWorkspaceReader({
-      root: sharedRoot,
-      virtualRoot: virtualNodeModulesRoot
-    }));
+    readers.push(
+      createNodeFsWorkspaceReader({
+        root: sharedRoot,
+        virtualRoot: virtualNodeModulesRoot
+      })
+    );
     const sharedPnpmHoisted = path.join(sharedRoot, ".pnpm/node_modules");
     if (fs.existsSync(sharedPnpmHoisted)) {
-      readers.push(createNodeFsWorkspaceReader({
-        root: sharedPnpmHoisted,
-        virtualRoot: virtualNodeModulesRoot
-      }));
+      readers.push(
+        createNodeFsWorkspaceReader({
+          root: sharedPnpmHoisted,
+          virtualRoot: virtualNodeModulesRoot
+        })
+      );
     }
   }
-  readers.push(createNodeFsWorkspaceReader({
-    root: fallbackNodeModulesRoot,
-    virtualRoot: virtualNodeModulesRoot
-  }));
+  readers.push(
+    createNodeFsWorkspaceReader({
+      root: fallbackNodeModulesRoot,
+      virtualRoot: virtualNodeModulesRoot
+    })
+  );
   const fallbackPnpmHoisted = path.join(fallbackNodeModulesRoot, ".pnpm/node_modules");
   if (fs.existsSync(fallbackPnpmHoisted)) {
-    readers.push(createNodeFsWorkspaceReader({
-      root: fallbackPnpmHoisted,
-      virtualRoot: virtualNodeModulesRoot
-    }));
+    readers.push(
+      createNodeFsWorkspaceReader({
+        root: fallbackPnpmHoisted,
+        virtualRoot: virtualNodeModulesRoot
+      })
+    );
   }
   return createFallbackWorkspaceReader(readers);
 }
-
 
 function discoverSharedFixtureNodeModulesRoots() {
   if (!useSharedFixtureNodeModules) return [];
@@ -687,7 +734,6 @@ function discoverSharedFixtureNodeModulesRoots() {
   }
   return roots;
 }
-
 
 function collectProjectFiles(rootDir, currentDir, files) {
   if (files.length >= 1000) return;
@@ -711,28 +757,17 @@ function collectProjectFiles(rootDir, currentDir, files) {
   }
 }
 
-
 function shouldSkipProjectEntry(name) {
-  return new Set([
-    ".git",
-    ".next",
-    ".turbo",
-    "coverage",
-    "dist",
-    "node_modules"
-  ]).has(name);
+  return new Set([".git", ".next", ".turbo", "coverage", "dist", "node_modules"]).has(name);
 }
-
 
 function isLikelyText(bytes) {
   return !bytes.subarray(0, Math.min(bytes.length, 4096)).includes(0);
 }
 
-
 function isEditableSource(relativePath) {
   return /(^|\/)src\/.*\.[cm]?[jt]sx?$/.test(relativePath) || /(^|\/)app\/.*\.[cm]?[jt]sx?$/.test(relativePath);
 }
-
 
 function normalizeActualFixtureText(relativePath, text) {
   if (/^vite\.config\.[cm]?[jt]s$/.test(relativePath)) {
@@ -749,12 +784,14 @@ function normalizeActualFixtureText(relativePath, text) {
   return text;
 }
 
-
 function shouldUseBasicActualViteReactConfig(text) {
-  return /export\s+default\s*\(\{\s*mode\s*\}\)\s*=>/.test(text)
-    || /from\s+["'](?:vite-plugin-pages|vite-plugin-pwa|vite-plugin-compression|vite-plugin-html|vite-plugin-svgr|vite-tsconfig-paths|@tailwindcss\/vite)["']/.test(text);
+  return (
+    /export\s+default\s*\(\{\s*mode\s*\}\)\s*=>/.test(text) ||
+    /from\s+["'](?:vite-plugin-pages|vite-plugin-pwa|vite-plugin-compression|vite-plugin-html|vite-plugin-svgr|vite-tsconfig-paths|@tailwindcss\/vite)["']/.test(
+      text
+    )
+  );
 }
-
 
 function basicActualViteReactConfig() {
   return [
@@ -773,7 +810,6 @@ function basicActualViteReactConfig() {
     ""
   ].join("\n");
 }
-
 
 async function runActualDevPreviewAndHmr(workflow, sourceImport) {
   let execution = null;
@@ -809,7 +845,6 @@ async function runActualDevPreviewAndHmr(workflow, sourceImport) {
     execution?.closeBridgedServers?.();
   }
 }
-
 
 async function runActualHmrEdit(workflow, execution, editablePath, port) {
   if (!editablePath) {
@@ -882,7 +917,6 @@ async function runActualHmrEdit(workflow, execution, editablePath, port) {
     }
   }
 }
-
 
 async function fetchWorkflowPath(workflow, requestPath, port = 5173) {
   try {

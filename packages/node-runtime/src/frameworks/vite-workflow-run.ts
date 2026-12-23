@@ -1,16 +1,60 @@
 import { join } from "../builtins/path.ts";
-import { createViteDependencyArtifactsFromWorkspace, mergeViteDependencyArtifacts, readerExists } from "./vite-artifacts.ts";
+import {
+  createViteDependencyArtifactsFromWorkspace,
+  mergeViteDependencyArtifacts,
+  readerExists
+} from "./vite-artifacts.ts";
 import type { VitePackageManifest, ViteProductDependencyArtifact } from "./vite-artifacts.ts";
-import type { ViteProductAsyncBindingReadinessBlocker, ViteProductAsyncModuleBlocker, ViteProductBuildResult, ViteProductCliBackedWorkflowResult, ViteProductCliBuildRegistration, ViteProductCliExecutionResult, ViteProductCliHmrRegistration, ViteProductCliServerRegistration, ViteProductCliTransformRegistration, ViteProductDependencyArtifactClosureIteration, ViteProductDependencyArtifactClosureOptions, ViteProductDependencyArtifactClosureResult, ViteProductDevServerSnapshot, ViteProductDevServerSource, ViteProductHmrResult, ViteProductHmrUpdate, ViteProductInstallResult, ViteProductModuleTransformSource, ViteProductPackageManager, ViteProductPreviewResult, ViteProductReloadRecoveryResult, ViteProductSourceEditResult, ViteProductTemplate, ViteProductWorkflowOptions, ViteProductWorkflowResult } from "./vite-workflow-types.ts";
+import type {
+  ViteProductAsyncBindingReadinessBlocker,
+  ViteProductAsyncModuleBlocker,
+  ViteProductBuildResult,
+  ViteProductCliBackedWorkflowResult,
+  ViteProductCliBuildRegistration,
+  ViteProductCliExecutionResult,
+  ViteProductCliHmrRegistration,
+  ViteProductCliServerRegistration,
+  ViteProductCliTransformRegistration,
+  ViteProductDependencyArtifactClosureIteration,
+  ViteProductDependencyArtifactClosureOptions,
+  ViteProductDependencyArtifactClosureResult,
+  ViteProductDevServerSnapshot,
+  ViteProductDevServerSource,
+  ViteProductHmrResult,
+  ViteProductHmrUpdate,
+  ViteProductInstallResult,
+  ViteProductModuleTransformSource,
+  ViteProductPackageManager,
+  ViteProductPreviewResult,
+  ViteProductReloadRecoveryResult,
+  ViteProductSourceEditResult,
+  ViteProductTemplate,
+  ViteProductWorkflowOptions,
+  ViteProductWorkflowResult
+} from "./vite-workflow-types.ts";
 import { ViteProductWorkflow } from "./vite-workflow.ts";
 import { normalizeServedPath } from "./vite-workflow-preview.ts";
-import type { ViteProductCliTransformRequestInput, ViteProductCliTransformResult, ViteProductPackageSource } from "./vite-workflow-types.ts";
+import type {
+  ViteProductCliTransformRequestInput,
+  ViteProductCliTransformResult,
+  ViteProductPackageSource
+} from "./vite-workflow-types.ts";
 import type { PackageManagerWorkspaceMount } from "../package-managers/workspace.ts";
 import type { CliRunResult, RuntimeEnv } from "../types.ts";
 import type { CliEvaluationCapturedGlobalCall } from "../package-managers/cli-evaluator.ts";
 import type { CliModuleGraph, CliModuleGraphIssue } from "../package-managers/cli-module-graph.ts";
 import type { WasmAdapterPolicy, WasmAdapterPolicyAction } from "../wasm-adapters/index.ts";
-import type { ViteDependencyMaterializationPlan, ViteDependencyMaterializationOptionalKind, ViteDependencyMaterializationKind, ViteDependencyMaterializationWasmReplacement, ViteDependencyMaterializationItem, ViteDependencyMaterializationOptionalItem, ViteDependencyMaterializationSummary, ViteRuntimeCapability, ViteRuntimeCapabilityStatus } from "./vite-materialization.ts";
+import type {
+  ViteDependencyMaterializationPlan,
+  ViteDependencyMaterializationOptionalKind,
+  ViteDependencyMaterializationKind,
+  ViteDependencyMaterializationWasmReplacement,
+  ViteDependencyMaterializationItem,
+  ViteDependencyMaterializationOptionalItem,
+  ViteDependencyMaterializationSummary,
+  ViteRuntimeCapability,
+  ViteRuntimeCapabilityStatus
+} from "./vite-materialization.ts";
 import type { CliEntryReadiness } from "../package-managers/cli-entry-readiness.ts";
 import type { RuntimeHttpResponse } from "../net/index.ts";
 
@@ -18,10 +62,11 @@ export function runViteProductWorkflow(options: ViteProductWorkflowOptions): Vit
   return new ViteProductWorkflow(options).run();
 }
 
-export function runViteProductCliBackedWorkflow(options: ViteProductWorkflowOptions): Promise<ViteProductCliBackedWorkflowResult> {
+export function runViteProductCliBackedWorkflow(
+  options: ViteProductWorkflowOptions
+): Promise<ViteProductCliBackedWorkflowResult> {
   return new ViteProductWorkflow(options).runCliBacked();
 }
-
 
 export function createViteDependencyArtifactClosureFromWorkspace(
   options: ViteProductDependencyArtifactClosureOptions
@@ -64,23 +109,27 @@ export function createViteDependencyArtifactClosureFromWorkspace(
 }
 
 export function dependencyNamesFromArtifacts(artifacts: readonly ViteProductDependencyArtifact[]): string[] {
-  return uniquePackageNames(artifacts.flatMap((artifact) => {
-    const packageJsonMount = artifact.mounts.find((mount) => mount.path === "package.json");
-    if (!packageJsonMount) return [];
-    try {
-      const manifest = JSON.parse(packageJsonMount.data) as VitePackageManifest;
-      return Object.keys(manifest.dependencies || {});
-    } catch {
-      return [];
-    }
-  }));
+  return uniquePackageNames(
+    artifacts.flatMap((artifact) => {
+      const packageJsonMount = artifact.mounts.find((mount) => mount.path === "package.json");
+      if (!packageJsonMount) return [];
+      try {
+        const manifest = JSON.parse(packageJsonMount.data) as VitePackageManifest;
+        return Object.keys(manifest.dependencies || {});
+      } catch {
+        return [];
+      }
+    })
+  );
 }
 
 export function runViteReactProductWorkflow(options: ViteProductWorkflowOptions): ViteProductWorkflowResult {
   return runViteProductWorkflow({ ...options, template: options.template || "react" });
 }
 
-export function runViteReactCliBackedWorkflow(options: ViteProductWorkflowOptions): Promise<ViteProductCliBackedWorkflowResult> {
+export function runViteReactCliBackedWorkflow(
+  options: ViteProductWorkflowOptions
+): Promise<ViteProductCliBackedWorkflowResult> {
   return runViteProductCliBackedWorkflow({ ...options, template: options.template || "react" });
 }
 
@@ -121,12 +170,12 @@ export type ViteReactSourceEditResult = ViteProductSourceEditResult;
 export type ViteReactBuildResult = ViteProductBuildResult;
 export type ViteReactReloadRecoveryResult = ViteProductReloadRecoveryResult;
 
-export function createViteMounts(projectRoot: string, template: ViteProductTemplate, label: string): PackageManagerWorkspaceMount[] {
-  const entry = template === "react"
-    ? "./src/main.jsx"
-    : template === "vanilla"
-      ? "./src/main.js"
-      : "./src/main.js";
+export function createViteMounts(
+  projectRoot: string,
+  template: ViteProductTemplate,
+  label: string
+): PackageManagerWorkspaceMount[] {
+  const entry = template === "react" ? "./src/main.jsx" : template === "vanilla" ? "./src/main.js" : "./src/main.js";
   const messagePath = template === "vanilla" ? "src/message.js" : "src/message.js";
   return [
     {
@@ -172,18 +221,22 @@ export function createLockfile(manager: ViteProductPackageManager, packages: str
     });
   }
   if (manager === "yarn") {
-    return [
-      "# yarn lockfile v1",
-      ...packages.flatMap((pkg) => [`${pkg}@product-fixture:`, "  version \"product-fixture\""])
-    ].join("\n") + "\n";
+    return (
+      [
+        "# yarn lockfile v1",
+        ...packages.flatMap((pkg) => [`${pkg}@product-fixture:`, '  version "product-fixture"'])
+      ].join("\n") + "\n"
+    );
   }
-  return [
-    "lockfileVersion: '9.0'",
-    "importers:",
-    "  .:",
-    "    dependencies:",
-    ...packages.map((pkg) => `      ${pkg}: product-fixture`)
-  ].join("\n") + "\n";
+  return (
+    [
+      "lockfileVersion: '9.0'",
+      "importers:",
+      "  .:",
+      "    dependencies:",
+      ...packages.map((pkg) => `      ${pkg}: product-fixture`)
+    ].join("\n") + "\n"
+  );
 }
 
 export function packagesForTemplate(template: ViteProductTemplate): string[] {
@@ -195,7 +248,9 @@ export function uniquePackageNames(packages: string[]): string[] {
   return [...new Set(packages)];
 }
 
-export function hasCapturedViteGlobalCalls(result: CliRunResult): result is CliRunResult & { capturedGlobalCalls: CliEvaluationCapturedGlobalCall[] } {
+export function hasCapturedViteGlobalCalls(
+  result: CliRunResult
+): result is CliRunResult & { capturedGlobalCalls: CliEvaluationCapturedGlobalCall[] } {
   return "capturedGlobalCalls" in result && Array.isArray(result.capturedGlobalCalls);
 }
 
@@ -230,7 +285,9 @@ export function applyCapturedViteGlobalCalls(
         channel: "hmr",
         source: "vite-cli",
         transport: "loopback",
-        ...(registration.sendUpdate ? { sendUpdate: (update: ViteProductHmrUpdate) => target.broadcastHmr(update) } : {})
+        ...(registration.sendUpdate
+          ? { sendUpdate: (update: ViteProductHmrUpdate) => target.broadcastHmr(update) }
+          : {})
       });
     } else if (call.name === "__viteRegisterTransform") {
       target.transformRegistrations.push({
@@ -238,10 +295,10 @@ export function applyCapturedViteGlobalCalls(
         source: "vite-cli",
         ...(registration.transformRequest
           ? {
-            transformRequest(request: ViteProductCliTransformRequestInput): ViteProductCliTransformResult {
-              return { code: `// worker proxy transform:${request.path}\n${request.source}` };
+              transformRequest(request: ViteProductCliTransformRequestInput): ViteProductCliTransformResult {
+                return { code: `// worker proxy transform:${request.path}\n${request.source}` };
+              }
             }
-          }
           : {})
       });
     }
@@ -299,7 +356,9 @@ export function createDependencyMaterializationPlan(
     }))
     .sort((left, right) => left.name.localeCompare(right.name));
   const optional = graph.issues
-    .filter((issue): issue is CliModuleGraphIssue & { kind: ViteDependencyMaterializationOptionalKind } => issue.kind.startsWith("optional-"))
+    .filter((issue): issue is CliModuleGraphIssue & { kind: ViteDependencyMaterializationOptionalKind } =>
+      issue.kind.startsWith("optional-")
+    )
     .map((issue) => ({
       kind: issue.kind,
       nextAction: nextActionForOptionalDependencyMaterialization(issue),
@@ -330,7 +389,13 @@ export function inspectDependencyMaterializationPlan(
 }
 
 export function packageNameFromSpecifier(specifier: string): string | null {
-  if (specifier.startsWith(".") || specifier.startsWith("/") || specifier.startsWith("#") || specifier.startsWith("node:")) return null;
+  if (
+    specifier.startsWith(".") ||
+    specifier.startsWith("/") ||
+    specifier.startsWith("#") ||
+    specifier.startsWith("node:")
+  )
+    return null;
   const parts = specifier.split("/");
   if (specifier.startsWith("@")) return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : null;
   return parts[0] || null;
@@ -341,7 +406,10 @@ export function isPackageAliasName(aliasName: string, packageName: string | unde
   return aliasName.endsWith("-cjs") && aliasName.slice(0, -4) === packageName;
 }
 
-export function classifyDependencyMaterialization(name: string, wasmAdapterPolicy: WasmAdapterPolicy | null): ViteDependencyMaterializationKind {
+export function classifyDependencyMaterialization(
+  name: string,
+  wasmAdapterPolicy: WasmAdapterPolicy | null
+): ViteDependencyMaterializationKind {
   const resolved = resolveWasmDependency(name, wasmAdapterPolicy);
   if (resolved?.action === "use-wasm") return "wasm-adapter-candidate";
   if (name === "esbuild" || name === "rolldown") return "wasm-adapter-candidate";
@@ -349,7 +417,10 @@ export function classifyDependencyMaterialization(name: string, wasmAdapterPolic
   return "package-artifact";
 }
 
-export function nextActionForDependencyMaterialization(name: string, wasmAdapterPolicy: WasmAdapterPolicy | null): string {
+export function nextActionForDependencyMaterialization(
+  name: string,
+  wasmAdapterPolicy: WasmAdapterPolicy | null
+): string {
   const kind = classifyDependencyMaterialization(name, wasmAdapterPolicy);
   if (kind === "wasm-adapter-candidate") {
     return "Materialize the JavaScript package surface and route native binding requests through an integrity-pinned WASM adapter.";
@@ -382,7 +453,10 @@ export function artifactNamesForDependency(name: string, wasmAdapterPolicy: Wasm
   return uniquePackageNames([name, resolved.wasmPackage]);
 }
 
-export function resolveWasmDependency(name: string, wasmAdapterPolicy: WasmAdapterPolicy | null): WasmAdapterPolicyAction | null {
+export function resolveWasmDependency(
+  name: string,
+  wasmAdapterPolicy: WasmAdapterPolicy | null
+): WasmAdapterPolicyAction | null {
   if (!wasmAdapterPolicy) return null;
   try {
     return wasmAdapterPolicy.resolvePackage(name);
@@ -442,30 +516,35 @@ export function createViteCapabilityStatus(options: {
     createCapabilityStatus({
       capability: "esm-cli-entrypoint",
       evidence: "The Vite bin entrypoint is classified as ESM and accepted by the async CLI evaluator.",
-      nextAction: "Expand CLI entrypoint classification before executing this package through the browser guest runtime.",
+      nextAction:
+        "Expand CLI entrypoint classification before executing this package through the browser guest runtime.",
       status: options.cliEntryReadiness.status === "ready" ? "ready" : "blocked"
     }),
     createCapabilityStatus({
       capability: "minimal-vite-cli-module-graph",
-      evidence: "The materialized Vite CLI module graph resolves bin/vite.js and dist node modules without missing-module issues.",
+      evidence:
+        "The materialized Vite CLI module graph resolves bin/vite.js and dist node modules without missing-module issues.",
       nextAction: "Resolve the reported Vite CLI module graph issues before CLI-backed workflow execution.",
       status: options.cliModuleGraph.supported ? "ready" : "blocked"
     }),
     {
       capability: "cli-registration-hooks",
-      evidence: "The materialized Vite CLI graph emits dev server, build, HMR, and transform registrations through runtime globals.",
+      evidence:
+        "The materialized Vite CLI graph emits dev server, build, HMR, and transform registrations through runtime globals.",
       status: "ready"
     },
     {
       capability: "cli-backed-dev-build-workflow",
-      evidence: "The product workflow can execute the Vite CLI entrypoint before starting dev/build lifecycle adapters.",
+      evidence:
+        "The product workflow can execute the Vite CLI entrypoint before starting dev/build lifecycle adapters.",
       status: "ready"
     }
   ];
   if (options.vitePackageSource === "mounted-artifact") {
     statuses.push({
       capability: "mounted-vite-artifact-input",
-      evidence: "The workflow accepted an externally mounted Vite package artifact and analyzed that artifact's bin/module graph.",
+      evidence:
+        "The workflow accepted an externally mounted Vite package artifact and analyzed that artifact's bin/module graph.",
       status: "ready"
     });
   }
@@ -481,7 +560,9 @@ export function createViteCapabilityStatus(options: {
   return statuses;
 }
 
-export function createCapabilityStatus(options: ViteRuntimeCapabilityStatus & { nextAction: string }): ViteRuntimeCapabilityStatus {
+export function createCapabilityStatus(
+  options: ViteRuntimeCapabilityStatus & { nextAction: string }
+): ViteRuntimeCapabilityStatus {
   if (options.status === "ready") {
     return {
       capability: options.capability,
@@ -539,35 +620,41 @@ export function sourceMountsForTemplate(
   template: ViteProductTemplate
 ): PackageManagerWorkspaceMount[] {
   if (template === "vanilla") {
-    return [{
-      path: join(projectRoot, "src/main.js"),
-      data: "import { label } from \"./message.js\";\nimport \"./style.css\";\nconst app = document.querySelector(\"#app\");\nif (app) app.textContent = `${label}:1`;\n"
-    }];
+    return [
+      {
+        path: join(projectRoot, "src/main.js"),
+        data: 'import { label } from "./message.js";\nimport "./style.css";\nconst app = document.querySelector("#app");\nif (app) app.textContent = `${label}:1`;\n'
+      }
+    ];
   }
   if (template === "react") {
-    return [{
-      path: join(projectRoot, "src/main.jsx"),
-      data: "import React from \"react\";\nimport { createRoot } from \"react-dom/client\";\nimport { label } from \"./message.js\";\ncreateRoot(document.getElementById(\"app\")).render(`${label}:1`);\n"
-    }];
+    return [
+      {
+        path: join(projectRoot, "src/main.jsx"),
+        data: 'import React from "react";\nimport { createRoot } from "react-dom/client";\nimport { label } from "./message.js";\ncreateRoot(document.getElementById("app")).render(`${label}:1`);\n'
+      }
+    ];
   }
   if (template === "vue-runtime") {
-    return [{
-      path: join(projectRoot, "src/main.js"),
-      data: "import { createApp, h } from \"vue\";\nimport { label } from \"./message.js\";\nglobalThis.__fixtureState ||= { count: 1 };\ncreateApp({ render: () => h(\"div\", { id: \"app\" }, `${label}:${globalThis.__fixtureState.count}`) }).mount(\"#app\");\n"
-    }];
+    return [
+      {
+        path: join(projectRoot, "src/main.js"),
+        data: 'import { createApp, h } from "vue";\nimport { label } from "./message.js";\nglobalThis.__fixtureState ||= { count: 1 };\ncreateApp({ render: () => h("div", { id: "app" }, `${label}:${globalThis.__fixtureState.count}`) }).mount("#app");\n'
+      }
+    ];
   }
   return [
     {
       path: join(projectRoot, "vite.config.js"),
-      data: "import { svelte } from \"@sveltejs/vite-plugin-svelte\";\nexport default { plugins: [svelte()] };\n"
+      data: 'import { svelte } from "@sveltejs/vite-plugin-svelte";\nexport default { plugins: [svelte()] };\n'
     },
     {
       path: join(projectRoot, "src/main.js"),
-      data: "import App from \"./App.svelte\";\nexport default new App({ target: document.getElementById(\"app\") });\n"
+      data: 'import App from "./App.svelte";\nexport default new App({ target: document.getElementById("app") });\n'
     },
     {
       path: join(projectRoot, "src/App.svelte"),
-      data: "<script>import { label } from \"./message.js\"; globalThis.__fixtureState ||= { count: 1 };</script>\n<div id=\"app\">{label}:{globalThis.__fixtureState.count}</div>\n"
+      data: '<script>import { label } from "./message.js"; globalThis.__fixtureState ||= { count: 1 };</script>\n<div id="app">{label}:{globalThis.__fixtureState.count}</div>\n'
     }
   ];
 }

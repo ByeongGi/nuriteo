@@ -56,10 +56,14 @@ export class GitWasmProjectAdapter {
   #runtime: Promise<GitWasmRuntime> | null = null;
 
   constructor(options: GitWasmProjectAdapterOptions) {
-    if (!options.projectRoot.startsWith("/")) throw toolingError("EGITPROJECTPATH", `project root must be absolute: ${options.projectRoot}`);
+    if (!options.projectRoot.startsWith("/"))
+      throw toolingError("EGITPROJECTPATH", `project root must be absolute: ${options.projectRoot}`);
     this.projectRoot = normalize(options.projectRoot);
     if (this.projectRoot === "/" || this.projectRoot.includes("\0")) {
-      throw toolingError("EGITPROJECTPATH", "Git project root must be narrower than the filesystem root and contain no NUL bytes");
+      throw toolingError(
+        "EGITPROJECTPATH",
+        "Git project root must be narrower than the filesystem root and contain no NUL bytes"
+      );
     }
     this.limits = {
       outputBytes: positiveLimit(options.outputBytes ?? 1024 * 1024, "outputBytes"),
@@ -88,7 +92,8 @@ export class GitWasmProjectAdapter {
     if (byteLength(message) > 64 * 1024) throw toolingError("EGITCOMMIT", "git commit message exceeds 65536 bytes");
     const name = options.author.name.trim();
     const email = options.author.email.trim();
-    if (!name || !email || /[\r\n]/.test(`${name}${email}`)) throw toolingError("EGITAUTHOR", "git author name and email must be non-empty single-line values");
+    if (!name || !email || /[\r\n]/.test(`${name}${email}`))
+      throw toolingError("EGITAUTHOR", "git author name and email must be non-empty single-line values");
     return this.#execute({ command: "commit", message, author: { name, email } });
   }
 
@@ -100,11 +105,17 @@ export class GitWasmProjectAdapter {
   }
 
   fetch(_remote: string): never {
-    throw toolingError("EGITNETWORK", "Git fetch is disabled until a host-mediated credential-safe transport is configured");
+    throw toolingError(
+      "EGITNETWORK",
+      "Git fetch is disabled until a host-mediated credential-safe transport is configured"
+    );
   }
 
   clone(_remote: string): never {
-    throw toolingError("EGITNETWORK", "Git clone is disabled until a host-mediated credential-safe transport is configured");
+    throw toolingError(
+      "EGITNETWORK",
+      "Git clone is disabled until a host-mediated credential-safe transport is configured"
+    );
   }
 
   async #execute(operation: GitWasmOperation): Promise<GitWasmRuntimeResult> {
@@ -124,7 +135,8 @@ export class GitWasmProjectAdapter {
   }
 
   #resolveProjectPath(value: string): string {
-    if (!value || value.includes("\0")) throw toolingError("EGITPROJECTPATH", "git path must be non-empty and contain no NUL bytes");
+    if (!value || value.includes("\0"))
+      throw toolingError("EGITPROJECTPATH", "git path must be non-empty and contain no NUL bytes");
     const resolved = normalize(value.startsWith("/") ? value : join(this.projectRoot, value));
     if (resolved !== this.projectRoot && !resolved.startsWith(`${this.projectRoot}/`)) {
       throw toolingError("EGITPROJECTPATH", `git path is outside the project: ${value}`);

@@ -33,13 +33,23 @@ try {
     assert.equal(url.pathname, `/api/v1/project-share-links/${token}`);
     coreRequests.push(new Headers(init?.headers));
     return linkStatus === 200
-      ? Response.json({ name: "Shared", template: "vite-react", scope: "organization", expiresAt: null, version: 2, hasContent: true })
-      : Response.json({ code: "NOT_FOUND", status: linkStatus }, { status: linkStatus, headers: { "content-type": "application/problem+json" } });
+      ? Response.json({
+          name: "Shared",
+          template: "vite-react",
+          scope: "organization",
+          expiresAt: null,
+          version: 2,
+          hasContent: true
+        })
+      : Response.json(
+          { code: "NOT_FOUND", status: linkStatus },
+          { status: linkStatus, headers: { "content-type": "application/problem+json" } }
+        );
   };
 
   const response = await POST(bindingRequest());
   assert.equal(response.status, 201);
-  const body = await response.json() as { runtimeId: string; ttlMs: number };
+  const body = (await response.json()) as { runtimeId: string; ttlMs: number };
   assert.match(body.runtimeId, /^[a-z2-7]{45}$/u);
   // Core sees the session so organization-only links resolve, but never other credentials.
   assert.equal(coreRequests[0]?.get("cookie"), sessionCookie);

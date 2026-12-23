@@ -79,7 +79,11 @@ export function jsStreamBinding(rt: Runtime): BindingObject {
       } else {
         for (let i = 0; i < chunks.length; i += 2) {
           const chunk = chunks[i];
-          parts.push(ArrayBuffer.isView(chunk) ? bytesOf(chunk) : encodeString(String(chunk), encodingNamed(String(chunks[i + 1]))));
+          parts.push(
+            ArrayBuffer.isView(chunk)
+              ? bytesOf(chunk)
+              : encodeString(String(chunk), encodingNamed(String(chunks[i + 1])))
+          );
         }
       }
       return jsWrite(state, request, (req) => this.#write(req, parts));
@@ -124,7 +128,8 @@ export function jsStreamBinding(rt: Runtime): BindingObject {
       if (typeof request !== "object" || request === null) return;
       const code = Number(status) | 0;
       const oncomplete = completionOf(request as StreamRequest, code);
-      if (oncomplete !== undefined) loop.callback(asResource(request) ?? this, () => Reflect.apply(oncomplete, request, [code, this, undefined]));
+      if (oncomplete !== undefined)
+        loop.callback(asResource(request) ?? this, () => Reflect.apply(oncomplete, request, [code, this, undefined]));
     }
 
     /** EmitAlloc and EmitRead: the bytes arrive as a fresh ArrayBuffer at offset 0. */

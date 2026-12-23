@@ -6,7 +6,12 @@ import type { Messages } from "#src/i18n/messages/ko.ts";
 import type { StudioConsoleEntry } from "@/projects/studio/_utils/preview-console.ts";
 import type { RuntimeRecoveryActionKind, RuntimeViewState } from "#src/runtime/runtime-adapter.ts";
 
-export function workbenchLayoutClass({ editorOpen = true, focusMode, previewOpen, sidebarOpen }: Readonly<{
+export function workbenchLayoutClass({
+  editorOpen = true,
+  focusMode,
+  previewOpen,
+  sidebarOpen
+}: Readonly<{
   editorOpen?: boolean;
   focusMode: boolean;
   previewOpen: boolean;
@@ -32,11 +37,18 @@ export interface StudioSaveState {
 
 type StudioMessages = Pick<Messages, "studio">;
 
-export function studioSaveState({ hasLocalOnlyChanges, isSaving, saveFailed }: Readonly<{
-  hasLocalOnlyChanges: boolean;
-  isSaving: boolean;
-  saveFailed: boolean;
-}>, t: StudioMessages = ko): StudioSaveState {
+export function studioSaveState(
+  {
+    hasLocalOnlyChanges,
+    isSaving,
+    saveFailed
+  }: Readonly<{
+    hasLocalOnlyChanges: boolean;
+    isSaving: boolean;
+    saveFailed: boolean;
+  }>,
+  t: StudioMessages = ko
+): StudioSaveState {
   const labels = t.studio.saveState;
   if (isSaving) return { label: labels.saving, tone: "progress" };
   if (saveFailed) return { label: labels.failed, tone: "danger" };
@@ -49,19 +61,23 @@ export interface StudioRunState {
   readonly tone: "danger" | "neutral" | "progress" | "success";
 }
 
-export function studioRunState(state: Readonly<{
-  hasError: boolean;
-  hasWorkspace: boolean;
-  isArchived: boolean;
-  isPreviewReady: boolean;
-  isRunningPreview: boolean;
-  isServerStopped: boolean;
-  isStarting: boolean;
-}>, t: StudioMessages = ko): StudioRunState {
+export function studioRunState(
+  state: Readonly<{
+    hasError: boolean;
+    hasWorkspace: boolean;
+    isArchived: boolean;
+    isPreviewReady: boolean;
+    isRunningPreview: boolean;
+    isServerStopped: boolean;
+    isStarting: boolean;
+  }>,
+  t: StudioMessages = ko
+): StudioRunState {
   const labels = t.studio.runState;
   if (state.isArchived) return { label: labels.archived, tone: "neutral" };
   if (state.isStarting) return { label: labels.starting, tone: "progress" };
-  if (!state.hasWorkspace) return state.hasError ? { label: labels.failed, tone: "danger" } : { label: labels.stopped, tone: "neutral" };
+  if (!state.hasWorkspace)
+    return state.hasError ? { label: labels.failed, tone: "danger" } : { label: labels.stopped, tone: "neutral" };
   if (state.isRunningPreview) return { label: labels.devServerStarting, tone: "progress" };
   if (state.isServerStopped) return { label: labels.devServerStopped, tone: "danger" };
   if (state.isPreviewReady) return { label: labels.running, tone: "success" };
@@ -87,7 +103,10 @@ export function previewConsoleTone(level: StudioConsoleEntry["level"], source: S
   return "text-foreground";
 }
 
-export function previewConsoleLevelLabel(level: StudioConsoleEntry["level"], t: Pick<Messages, "studioSession"> = ko): string | undefined {
+export function previewConsoleLevelLabel(
+  level: StudioConsoleEntry["level"],
+  t: Pick<Messages, "studioSession"> = ko
+): string | undefined {
   if (level === "error") return t.studioSession.labels.consoleError;
   if (level === "warn") return t.studioSession.labels.consoleWarn;
   return undefined;

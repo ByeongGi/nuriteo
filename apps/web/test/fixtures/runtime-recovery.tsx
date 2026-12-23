@@ -64,7 +64,9 @@ root.render(
     runtimeFeatureLoader={async () => {
       lazyAttempts += 1;
       if (mode === "failure" && lazyAttempts === 1) throw new Error("simulated lazy chunk failure");
-      return { createRuntimeAdapter: () => fixture.adapter } as unknown as typeof import("../../src/runtime/runtime-adapter.ts");
+      return {
+        createRuntimeAdapter: () => fixture.adapter
+      } as unknown as typeof import("../../src/runtime/runtime-adapter.ts");
     }}
     workspaceScope={project.ownerId}
   />
@@ -73,9 +75,15 @@ root.render(
 const fixtureWindow = window as Window & { __runtimeRecoveryFixture?: FixtureControl };
 fixtureWindow.__runtimeRecoveryFixture = {
   failPreview: fixture.failPreview,
-  resolvePendingBridge() { pendingBridgeResolve?.(); },
-  snapshot() { return { bridgeAttempts, bridgeCreationPending, disposedBridges }; },
-  unmount() { root.unmount(); }
+  resolvePendingBridge() {
+    pendingBridgeResolve?.();
+  },
+  snapshot() {
+    return { bridgeAttempts, bridgeCreationPending, disposedBridges };
+  },
+  unmount() {
+    root.unmount();
+  }
 };
 
 async function createFixtureBridge(): Promise<SubdomainPreviewBridge> {
@@ -99,13 +107,18 @@ async function createFixtureBridge(): Promise<SubdomainPreviewBridge> {
 function makeFixtureBridge(): SubdomainPreviewBridge {
   return {
     attach() {},
-    async dispose() { disposedBridges += 1; },
+    async dispose() {
+      disposedBridges += 1;
+    },
     hotUpdate() {},
     url: "about:blank"
   };
 }
 
-function createRecoveryFixtureAdapter(initialDraftAccess: "conflict" | "writer", withLargeWorkspace: boolean): { adapter: RuntimeAdapter; failPreview(): void } {
+function createRecoveryFixtureAdapter(
+  initialDraftAccess: "conflict" | "writer",
+  withLargeWorkspace: boolean
+): { adapter: RuntimeAdapter; failPreview(): void } {
   const listeners = new Set<(state: RuntimeViewState) => void>();
   const workspaceText = new Map([["src/message.ts", 'export const label = "initial";\n']]);
   if (withLargeWorkspace) {
@@ -167,7 +180,12 @@ function createRecoveryFixtureAdapter(initialDraftAccess: "conflict" | "writer",
         diagnostics: initialDraftAccess === "conflict" ? [writerDiagnostic()] : []
       });
     },
-    subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
     getState: copyState,
     terminal: {
       run: async (command, _terminalId, onOutput) => {
@@ -191,7 +209,13 @@ function createRecoveryFixtureAdapter(initialDraftAccess: "conflict" | "writer",
           quotaArmed = false;
           emit({ ...state, diagnostics: [] });
         } else if (kind === "retry") {
-          emit({ ...state, diagnostics: [], workflowPhase: "hmr_connected", hmrState: "connected", previewUrl: "/__internal-preview/" });
+          emit({
+            ...state,
+            diagnostics: [],
+            workflowPhase: "hmr_connected",
+            hmrState: "connected",
+            previewUrl: "/__internal-preview/"
+          });
         }
         return copyState();
       }
@@ -236,12 +260,16 @@ function createRecoveryFixtureAdapter(initialDraftAccess: "conflict" | "writer",
         return copyState();
       }
     },
-    async dispose() { emit(baseState()); }
+    async dispose() {
+      emit(baseState());
+    }
   };
 
   return {
     adapter,
-    failPreview() { emit({ ...state, diagnostics: [previewFailureDiagnostic()], workflowPhase: "failed" }); }
+    failPreview() {
+      emit({ ...state, diagnostics: [previewFailureDiagnostic()], workflowPhase: "failed" });
+    }
   };
 }
 

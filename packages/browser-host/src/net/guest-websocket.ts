@@ -127,7 +127,8 @@ export class GuestWebSocket extends EventTarget {
   send(data: string | ArrayBufferLike | ArrayBufferView | Blob): void {
     if (this.#state === 0) throw new DOMException("WebSocket is still connecting", "InvalidStateError");
     if (this.#state !== 1) return;
-    const size = typeof data === "string" ? encoder.encode(data).byteLength : data instanceof Blob ? data.size : data.byteLength;
+    const size =
+      typeof data === "string" ? encoder.encode(data).byteLength : data instanceof Blob ? data.size : data.byteLength;
     this.bufferedAmount += size;
     this.#queue(async () => {
       const [opcode, payload] =
@@ -144,7 +145,8 @@ export class GuestWebSocket extends EventTarget {
   }
 
   close(code?: number, reason = ""): void {
-    if (code !== undefined && code !== 1000 && (code < 3000 || code > 4999)) throw new DOMException(`close code ${code} is not allowed`, "InvalidAccessError");
+    if (code !== undefined && code !== 1000 && (code < 3000 || code > 4999))
+      throw new DOMException(`close code ${code} is not allowed`, "InvalidAccessError");
     const reasonBytes = encoder.encode(reason);
     if (reasonBytes.byteLength > 123) throw new DOMException("close reason over 123 bytes", "SyntaxError");
     if (this.#state >= 2) return;
@@ -191,7 +193,16 @@ export class GuestWebSocket extends EventTarget {
   }
 
   #dispatch(event: Event): void {
-    const handler = event.type === "open" ? this.onopen : event.type === "message" ? this.onmessage : event.type === "error" ? this.onerror : event.type === "close" ? this.onclose : null;
+    const handler =
+      event.type === "open"
+        ? this.onopen
+        : event.type === "message"
+          ? this.onmessage
+          : event.type === "error"
+            ? this.onerror
+            : event.type === "close"
+              ? this.onclose
+              : null;
     (handler as ((event: Event) => void) | null)?.call(this, event);
     this.dispatchEvent(event);
   }
@@ -228,11 +239,16 @@ export class GuestWebSocket extends EventTarget {
       reader = new ByteReader(connection.readable);
       const head = parseHead(await reader.head());
       const header = (name: string): string | undefined => head.headers.find(([field]) => field === name)?.[1];
-      if (head.status !== 101 || header("upgrade")?.toLowerCase() !== "websocket" || header("sec-websocket-accept") !== (await acceptFor(key))) {
+      if (
+        head.status !== 101 ||
+        header("upgrade")?.toLowerCase() !== "websocket" ||
+        header("sec-websocket-accept") !== (await acceptFor(key))
+      ) {
         throw new ProtocolError(`the server answered the upgrade with ${head.status}`);
       }
       const protocol = header("sec-websocket-protocol") ?? "";
-      if (protocol !== "" && !target.protocols.includes(protocol)) throw new ProtocolError(`the server chose protocol ${protocol}`);
+      if (protocol !== "" && !target.protocols.includes(protocol))
+        throw new ProtocolError(`the server chose protocol ${protocol}`);
       this.protocol = protocol;
     } catch {
       this.#fail(1006, "", false);
@@ -258,7 +274,8 @@ export class GuestWebSocket extends EventTarget {
         }
         if (frame.opcode >= 8) {
           if (!frame.fin || frame.payload.byteLength > 125) throw new ProtocolError("bad control frame");
-          if (frame.opcode === OP.ping) this.#queue(async () => this.#connection?.write(encodeFrame(OP.pong, frame.payload), true));
+          if (frame.opcode === OP.ping)
+            this.#queue(async () => this.#connection?.write(encodeFrame(OP.pong, frame.payload), true));
           if (frame.opcode === OP.close) {
             const view = new DataView(frame.payload.buffer, frame.payload.byteOffset, frame.payload.byteLength);
             const code = frame.payload.byteLength >= 2 ? view.getUint16(0) : 1005;
@@ -276,7 +293,8 @@ export class GuestWebSocket extends EventTarget {
         if (frame.opcode === OP.continuation) {
           if (message === undefined) throw new ProtocolError("continuation without a message");
         } else {
-          if (message !== undefined || (frame.opcode !== OP.text && frame.opcode !== OP.binary)) throw new ProtocolError(`unexpected opcode ${frame.opcode}`);
+          if (message !== undefined || (frame.opcode !== OP.text && frame.opcode !== OP.binary))
+            throw new ProtocolError(`unexpected opcode ${frame.opcode}`);
           message = { opcode: frame.opcode, parts: [], size: 0 };
         }
         message.parts.push(frame.payload);
@@ -289,7 +307,12 @@ export class GuestWebSocket extends EventTarget {
           whole.set(part, at);
           at += part.byteLength;
         }
-        const data = message.opcode === OP.text ? new TextDecoder("utf-8", { fatal: true }).decode(whole) : this.binaryType === "blob" ? new Blob([whole]) : whole.buffer;
+        const data =
+          message.opcode === OP.text
+            ? new TextDecoder("utf-8", { fatal: true }).decode(whole)
+            : this.binaryType === "blob"
+              ? new Blob([whole])
+              : whole.buffer;
         message = undefined;
         if (this.#state === 1) this.#dispatch(new MessageEvent("message", { data, origin: new URL(this.url).origin }));
       }
@@ -317,7 +340,10 @@ export type WebSocketShim = {
  * Replaces `scope.WebSocket` so sockets aimed at guest ports go through the kernel and every
  * other socket opens as before.
  */
-export function installWebSocketShim(scope: { WebSocket: typeof WebSocket; location: { href: string } }, options: WebSocketShimOptions): WebSocketShim {
+export function installWebSocketShim(
+  scope: { WebSocket: typeof WebSocket; location: { href: string } },
+  options: WebSocketShimOptions
+): WebSocketShim {
   const Native = scope.WebSocket;
   const open = new Set<GuestWebSocket>();
   const Shim = function WebSocket(this: unknown, url: string | URL, protocols?: string | string[]) {
@@ -327,7 +353,13 @@ export function installWebSocketShim(scope: { WebSocket: typeof WebSocket; locat
     const port = options.portOf(resolved);
     const list = protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : protocols;
     if (port === undefined) return new Native(resolved, list);
-    const socket = new GuestWebSocket({ url: resolved, port, protocols: list, connect: () => options.connect(port), cookie: async () => options.cookie?.(resolved.pathname) });
+    const socket = new GuestWebSocket({
+      url: resolved,
+      port,
+      protocols: list,
+      connect: () => options.connect(port),
+      cookie: async () => options.cookie?.(resolved.pathname)
+    });
     open.add(socket);
     socket.addEventListener("close", () => open.delete(socket));
     return socket;

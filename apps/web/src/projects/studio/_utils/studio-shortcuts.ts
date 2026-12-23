@@ -62,7 +62,11 @@ function everywhere(...keys: KeyChord[]): Readonly<Record<KeyPlatform, readonly 
 export const STUDIO_SHORTCUTS: readonly ShortcutDefinition<StudioShortcutId>[] = [
   { group: "general", id: "commandPalette", keys: everywhere({ key: "p", mod: true, shift: true }) },
   { group: "general", id: "quickOpen", keys: everywhere({ key: "p", mod: true }) },
-  { group: "general", id: "shortcuts", keys: everywhere({ key: "?", outsideText: true }, { key: "/", mod: true, outsideText: true }) },
+  {
+    group: "general",
+    id: "shortcuts",
+    keys: everywhere({ key: "?", outsideText: true }, { key: "/", mod: true, outsideText: true })
+  },
   { group: "file", id: "saveToServer", keys: everywhere({ key: "s", mod: true }) },
   { group: "view", id: "toggleSidebar", keys: everywhere({ key: "b", mod: true }) },
   { group: "view", id: "showExplorer", keys: everywhere({ key: "e", mod: true, shift: true }) },
@@ -76,10 +80,24 @@ export const EDITOR_SHORTCUTS: readonly ShortcutDefinition<EditorShortcutId>[] =
   { group: "editor", id: "editorCommands", keys: everywhere({ key: "F1" }) },
   { group: "editor", id: "formatDocument", keys: everywhere({ alt: true, key: "f", shift: true }) },
   { group: "editor", id: "find", keys: everywhere({ key: "f", mod: true }) },
-  { group: "editor", id: "replace", keys: { mac: [{ alt: true, key: "f", mod: true }], other: [{ key: "h", mod: true }] } },
+  {
+    group: "editor",
+    id: "replace",
+    keys: { mac: [{ alt: true, key: "f", mod: true }], other: [{ key: "h", mod: true }] }
+  },
   { group: "editor", id: "toggleComment", keys: everywhere({ key: "/", mod: true }) },
   { group: "editor", id: "undo", keys: everywhere({ key: "z", mod: true }) },
-  { group: "editor", id: "redo", keys: { mac: [{ key: "z", mod: true, shift: true }], other: [{ key: "y", mod: true }, { key: "z", mod: true, shift: true }] } },
+  {
+    group: "editor",
+    id: "redo",
+    keys: {
+      mac: [{ key: "z", mod: true, shift: true }],
+      other: [
+        { key: "y", mod: true },
+        { key: "z", mod: true, shift: true }
+      ]
+    }
+  },
   { group: "editor", id: "addNextOccurrence", keys: everywhere({ key: "d", mod: true }) },
   { group: "editor", id: "moveLine", keys: everywhere({ alt: true, key: "ArrowUp" }, { alt: true, key: "ArrowDown" }) },
   { group: "editor", id: "copyLine", keys: everywhere({ alt: true, key: "ArrowDown", shift: true }) },
@@ -93,10 +111,19 @@ export const SHORTCUT_GROUPS: readonly StudioShortcutGroup[] = ["general", "file
 const SHIFTED_SYMBOLS = new Set(["?"]);
 
 const MAC_KEY_LABELS: Readonly<Record<string, string>> = {
-  ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", Enter: "↩", Escape: "⎋"
+  ArrowDown: "↓",
+  ArrowLeft: "←",
+  ArrowRight: "→",
+  ArrowUp: "↑",
+  Enter: "↩",
+  Escape: "⎋"
 };
 const OTHER_KEY_LABELS: Readonly<Record<string, string>> = {
-  ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", ArrowUp: "↑", Escape: "Esc"
+  ArrowDown: "↓",
+  ArrowLeft: "←",
+  ArrowRight: "→",
+  ArrowUp: "↑",
+  Escape: "Esc"
 };
 
 export function detectKeyPlatform(platform = typeof navigator === "undefined" ? "" : navigator.platform): KeyPlatform {
@@ -114,7 +141,12 @@ export function formatChord(chord: KeyChord, platform: KeyPlatform): string {
   if (platform === "mac") {
     return `${chord.ctrl ? "⌃" : ""}${chord.alt ? "⌥" : ""}${chord.shift ? "⇧" : ""}${chord.mod ? "⌘" : ""}${key}`;
   }
-  const parts = [chord.ctrl || chord.mod ? "Ctrl" : undefined, chord.shift ? "Shift" : undefined, chord.alt ? "Alt" : undefined, key];
+  const parts = [
+    chord.ctrl || chord.mod ? "Ctrl" : undefined,
+    chord.shift ? "Shift" : undefined,
+    chord.alt ? "Alt" : undefined,
+    key
+  ];
   return parts.filter((part) => part !== undefined).join("+");
 }
 
@@ -126,7 +158,9 @@ export function shortcutName(id: ShortcutLookup, t: Pick<Messages, "studioSessio
 }
 
 function findDefinition(id: ShortcutLookup): ShortcutDefinition<ShortcutLookup> | undefined {
-  return STUDIO_SHORTCUTS.find((shortcut) => shortcut.id === id) ?? EDITOR_SHORTCUTS.find((shortcut) => shortcut.id === id);
+  return (
+    STUDIO_SHORTCUTS.find((shortcut) => shortcut.id === id) ?? EDITOR_SHORTCUTS.find((shortcut) => shortcut.id === id)
+  );
 }
 
 /** The label of a shortcut's main chord, for buttons, menus and the palette. */
@@ -157,7 +191,10 @@ export function matchesChord(event: ShortcutKeyEvent, chord: KeyChord): boolean 
 }
 
 /** The Studio shortcut `event` triggers, if any. `inText` is true when focus is in a text field or the code editor. */
-export function matchStudioShortcut(event: ShortcutKeyEvent, options: Readonly<{ inText: boolean; platform: KeyPlatform }>): StudioShortcutId | undefined {
+export function matchStudioShortcut(
+  event: ShortcutKeyEvent,
+  options: Readonly<{ inText: boolean; platform: KeyPlatform }>
+): StudioShortcutId | undefined {
   for (const shortcut of STUDIO_SHORTCUTS) {
     for (const chord of shortcut.keys[options.platform]) {
       if (chord.outsideText === true && options.inText) continue;
@@ -170,5 +207,9 @@ export function matchStudioShortcut(event: ShortcutKeyEvent, options: Readonly<{
 /** Text fields, contenteditable regions and the editor's hidden textarea all take typed keys. */
 export function isTextTarget(target: EventTarget | null): boolean {
   if (typeof Element === "undefined" || !(target instanceof Element)) return false;
-  return target.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], .monaco-editor, .xterm") !== null;
+  return (
+    target.closest(
+      "input, textarea, select, [contenteditable=''], [contenteditable='true'], .monaco-editor, .xterm"
+    ) !== null
+  );
 }

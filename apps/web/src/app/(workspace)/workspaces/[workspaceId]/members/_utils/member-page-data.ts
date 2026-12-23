@@ -1,12 +1,7 @@
-import {
-  getOrganization,
-  listOrganizationMembers
-} from "@/services/organizations/api.ts";
+import { getOrganization, listOrganizationMembers } from "@/services/organizations/api.ts";
 import { getCurrentUser } from "@/services/session/api.ts";
 import { getCurrentWorkspaces } from "@/services/workspaces/api.ts";
-import type {
-  OrganizationMember
-} from "@nuriteo/api-client";
+import type { OrganizationMember } from "@nuriteo/api-client";
 
 import "server-only";
 
@@ -33,7 +28,11 @@ export async function loadWorkspaceMemberContext(workspaceId: string) {
   };
 }
 
-export function requireMember(members: readonly OrganizationMember[], userId: string, fallbackHref: string): OrganizationMember {
+export function requireMember(
+  members: readonly OrganizationMember[],
+  userId: string,
+  fallbackHref: string
+): OrganizationMember {
   const member = members.find((item) => item.userId === userId);
   if (member === undefined) redirect(fallbackHref);
   return member;

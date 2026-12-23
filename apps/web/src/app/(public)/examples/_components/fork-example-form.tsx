@@ -21,26 +21,24 @@ export interface ForkExampleFormProps {
 export function ForkExampleForm({ example, initialWorkspaces }: ForkExampleFormProps) {
   const e = useMessages().publicPages.examples;
   const styles = examplesStyles();
-  const {
-    error,
-    fork,
-    forkSessionEnded,
-    pending,
-    selectedScope,
-    setSelectedScope,
-    status,
-    workspaces
-  } = useForkExampleForm(example, initialWorkspaces);
+  const { error, fork, forkSessionEnded, pending, selectedScope, setSelectedScope, status, workspaces } =
+    useForkExampleForm(example, initialWorkspaces);
   const returnTo = `/examples/${example.publicId}/versions/${example.versionNumber}`;
 
   if (status === "loading") {
-    return <p aria-live="polite" className={styles.text()}>{e.checkingWorkspaces}</p>;
+    return (
+      <p aria-live="polite" className={styles.text()}>
+        {e.checkingWorkspaces}
+      </p>
+    );
   }
   if (status === "signed-out") {
     return (
       <>
         <p className={styles.text()}>{e.signInToFork}</p>
-        <Link className={buttonVariants({ className: "no-underline", variant: "primary" })} href={signInHref(returnTo)}>{e.signInAndFork}</Link>
+        <Link className={buttonVariants({ className: "no-underline", variant: "primary" })} href={signInHref(returnTo)}>
+          {e.signInAndFork}
+        </Link>
       </>
     );
   }
@@ -48,7 +46,14 @@ export function ForkExampleForm({ example, initialWorkspaces }: ForkExampleFormP
     return <SystemStateMessage tone="danger">{e.workspacesUnavailable}</SystemStateMessage>;
   }
   if (workspaces?.length === 0) {
-    return <p className={styles.text()}>{e.noWorkspaces} <Link className="font-medium text-link underline underline-offset-4" href="/workspaces">{e.viewWorkspaces}</Link></p>;
+    return (
+      <p className={styles.text()}>
+        {e.noWorkspaces}{" "}
+        <Link className="font-medium text-link underline underline-offset-4" href="/workspaces">
+          {e.viewWorkspaces}
+        </Link>
+      </p>
+    );
   }
 
   return (
@@ -56,7 +61,10 @@ export function ForkExampleForm({ example, initialWorkspaces }: ForkExampleFormP
       <SelectField
         label={e.workspace}
         disabled={pending}
-        options={(workspaces ?? []).map((workspace) => ({ value: workspace.storageScopeId, label: workspace.displayLabel }))}
+        options={(workspaces ?? []).map((workspace) => ({
+          value: workspace.storageScopeId,
+          label: workspace.displayLabel
+        }))}
         required
         value={selectedScope}
         onValueChange={setSelectedScope}
@@ -82,7 +90,11 @@ export function ForkExampleForm({ example, initialWorkspaces }: ForkExampleFormP
       {error === undefined ? null : (
         <SystemStateMessage tone="danger">
           <p>{error}</p>
-          {forkSessionEnded && <Link className="w-fit font-medium underline underline-offset-4" href={signInHref(returnTo)}>{e.signInAndContinue}</Link>}
+          {forkSessionEnded && (
+            <Link className="w-fit font-medium underline underline-offset-4" href={signInHref(returnTo)}>
+              {e.signInAndContinue}
+            </Link>
+          )}
         </SystemStateMessage>
       )}
       <Button disabled={pending || selectedScope === ""} type="submit" variant="primary">

@@ -12,10 +12,7 @@ import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { AppShell, AppShellLoading } from "#src/app/_components/app-shell.tsx";
 import { WorkspaceNavigation } from "@/app/(workspace)/_components/workspace-navigation.tsx";
 import { signInHref } from "@/app/(public)/sign-in/_utils/return-to.ts";
-import {
-  isExplicitlySignedOut,
-  safeRequestReference
-} from "#src/lib/api/presentation-error.ts";
+import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 import { getMessages } from "#src/i18n/server.ts";
 import { parseThemeMode, THEME_COOKIE_NAME } from "#src/lib/theme.ts";
@@ -56,9 +53,7 @@ async function WorkspaceSessionBoundary({
       maintenanceRequest
     ]);
 
-    const workspace = workspaceResult.data.workspaces.find(
-      (item) => item.storageScopeId === workspaceId
-    );
+    const workspace = workspaceResult.data.workspaces.find((item) => item.storageScopeId === workspaceId);
     if (workspace === undefined) redirect("/workspaces");
 
     const cookieStore = await cookies();
@@ -71,7 +66,12 @@ async function WorkspaceSessionBoundary({
         email={current.data.user.email}
         isInstanceAdmin={current.data.user.is_instance_admin}
         maintenanceReadOnly={maintenance?.readOnly}
-        navigation={<WorkspaceNavigation organization={workspace.ownerType === "organization"} workspaceId={workspace.storageScopeId} />}
+        navigation={
+          <WorkspaceNavigation
+            organization={workspace.ownerType === "organization"}
+            workspaceId={workspace.storageScopeId}
+          />
+        }
         themeMode={themeMode}
         unreadCount={notifications?.data.unreadCount ?? 0}
         workspace={workspace}
@@ -83,8 +83,8 @@ async function WorkspaceSessionBoundary({
   } catch (error) {
     unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) {
-      const requestPath = (await headers()).get("x-nuriteo-request-path")
-        ?? `/workspaces/${encodeURIComponent(workspaceId)}`;
+      const requestPath =
+        (await headers()).get("x-nuriteo-request-path") ?? `/workspaces/${encodeURIComponent(workspaceId)}`;
       redirect(signInHref(requestPath));
     }
 

@@ -10,7 +10,11 @@ import { buttonVariants } from "@/components/ui/button.styles.ts";
 import { Button } from "@/components/ui/button.tsx";
 import { SelectField, TextField } from "@/components/ui/field.tsx";
 import { useDuplicateProjectForm } from "@/projects/_hooks/use-duplicate-project-form.ts";
-import { suggestedDuplicateName, suggestedDuplicateSlug, type DuplicateSource } from "@/projects/_utils/project-duplicate.ts";
+import {
+  suggestedDuplicateName,
+  suggestedDuplicateSlug,
+  type DuplicateSource
+} from "@/projects/_utils/project-duplicate.ts";
 
 const textClass = "m-0 text-sm leading-relaxed text-muted-foreground [word-break:keep-all]";
 
@@ -23,20 +27,35 @@ export interface DuplicateProjectFormProps {
   readonly sourceSlug?: string;
 }
 
-export function DuplicateProjectForm({ initialWorkspaces, returnTo, source, sourceName, sourceSlug }: DuplicateProjectFormProps) {
+export function DuplicateProjectForm({
+  initialWorkspaces,
+  returnTo,
+  source,
+  sourceName,
+  sourceSlug
+}: DuplicateProjectFormProps) {
   const t = useMessages();
   const d = t.projectPanels.duplicate;
   const { duplicate, error, pending, selectedScope, sessionEnded, setSelectedScope, status, workspaces } =
     useDuplicateProjectForm(source, initialWorkspaces);
 
   if (status === "loading") {
-    return <p aria-live="polite" className={textClass}>{d.loadingWorkspaces}</p>;
+    return (
+      <p aria-live="polite" className={textClass}>
+        {d.loadingWorkspaces}
+      </p>
+    );
   }
   if (status === "signed-out") {
     return (
       <div className="grid gap-3">
         <p className={textClass}>{d.signInPrompt}</p>
-        <Link className={buttonVariants({ className: "w-fit no-underline", variant: "primary" })} href={signInHref(returnTo)}>{d.signInAndDuplicate}</Link>
+        <Link
+          className={buttonVariants({ className: "w-fit no-underline", variant: "primary" })}
+          href={signInHref(returnTo)}
+        >
+          {d.signInAndDuplicate}
+        </Link>
       </div>
     );
   }
@@ -53,11 +72,21 @@ export function DuplicateProjectForm({ initialWorkspaces, returnTo, source, sour
         disabled={pending}
         label={d.workspace}
         onValueChange={setSelectedScope}
-        options={(workspaces ?? []).map((workspace) => ({ value: workspace.storageScopeId, label: workspace.displayLabel }))}
+        options={(workspaces ?? []).map((workspace) => ({
+          value: workspace.storageScopeId,
+          label: workspace.displayLabel
+        }))}
         required
         value={selectedScope}
       />
-      <TextField defaultValue={suggestedDuplicateName(sourceName, t)} disabled={pending} label={d.name} maxLength={200} name="name" required />
+      <TextField
+        defaultValue={suggestedDuplicateName(sourceName, t)}
+        disabled={pending}
+        label={d.name}
+        maxLength={200}
+        name="name"
+        required
+      />
       <TextField
         defaultValue={suggestedDuplicateSlug(sourceSlug ?? sourceName)}
         description={d.slugDescription}
@@ -69,7 +98,9 @@ export function DuplicateProjectForm({ initialWorkspaces, returnTo, source, sour
         required
       />
       <p className={textClass}>{d.whatIsCopied}</p>
-      {error === undefined ? null : <DuplicateFailure message={error} returnTo={returnTo} sessionEnded={sessionEnded} />}
+      {error === undefined ? null : (
+        <DuplicateFailure message={error} returnTo={returnTo} sessionEnded={sessionEnded} />
+      )}
       <Button className="justify-self-start" disabled={pending || selectedScope === ""} type="submit" variant="primary">
         {pending ? d.duplicating : d.duplicateAndOpen}
       </Button>
@@ -77,11 +108,17 @@ export function DuplicateProjectForm({ initialWorkspaces, returnTo, source, sour
   );
 }
 
-function DuplicateFailure({ message, returnTo, sessionEnded }: Readonly<{ message: string; returnTo: string; sessionEnded: boolean }>) {
+function DuplicateFailure({
+  message,
+  returnTo,
+  sessionEnded
+}: Readonly<{ message: string; returnTo: string; sessionEnded: boolean }>) {
   const d = useMessages().projectPanels.duplicate;
-  const signIn = sessionEnded
-    ? <Link className="w-fit font-medium underline underline-offset-4" href={signInHref(returnTo)}>{d.signInAndContinue}</Link>
-    : null;
+  const signIn = sessionEnded ? (
+    <Link className="w-fit font-medium underline underline-offset-4" href={signInHref(returnTo)}>
+      {d.signInAndContinue}
+    </Link>
+  ) : null;
   return (
     <SystemStateMessage tone="danger">
       <p>{message}</p>

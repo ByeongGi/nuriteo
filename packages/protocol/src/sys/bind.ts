@@ -61,7 +61,8 @@ function nextArgs(spec: CallSpec, args: readonly unknown[], sent: Piece, ret: nu
 }
 
 function partial(error: unknown, total: number): number {
-  if (error instanceof SyscallError && !(error instanceof KernelDiedError) && !(error instanceof ChannelClosedError)) return total;
+  if (error instanceof SyscallError && !(error instanceof KernelDiedError) && !(error instanceof ChannelClosedError))
+    return total;
   throw error;
 }
 

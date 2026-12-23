@@ -5,23 +5,52 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "#src/components/ui/button.tsx";
 import { Input } from "#src/components/ui/input.tsx";
-import { MenuGroupLabel, MenuItem, MenuPopup, MenuPortal, MenuPositioner, MenuRadioGroup, MenuRadioItem, MenuRadioItemIndicator, MenuRoot, MenuSeparator, MenuTrigger } from "#src/components/ui/menu.tsx";
+import {
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuPortal,
+  MenuPositioner,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuRadioItemIndicator,
+  MenuRoot,
+  MenuSeparator,
+  MenuTrigger
+} from "#src/components/ui/menu.tsx";
 import { SearchField } from "#src/components/ui/search-field.tsx";
 import { formatMessage } from "#src/i18n/format.ts";
 import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import type { Messages } from "#src/i18n/messages/index.ts";
-import { EDITOR_FONT_SIZES, editorKeybindingOptions, parseEditorFontSize, parseEditorKeybindings } from "@/projects/_utils/project-editor-settings.ts";
-import { editorThemeOptions, readStoredEditorTheme, writeStoredEditorTheme } from "@/projects/_utils/project-editor-theme.ts";
+import {
+  EDITOR_FONT_SIZES,
+  editorKeybindingOptions,
+  parseEditorFontSize,
+  parseEditorKeybindings
+} from "@/projects/_utils/project-editor-settings.ts";
+import {
+  editorThemeOptions,
+  readStoredEditorTheme,
+  writeStoredEditorTheme
+} from "@/projects/_utils/project-editor-theme.ts";
 import { ProjectFileTree } from "@/projects/_components/project-file-tree.tsx";
 import { carriesOsFiles, collectDroppedFiles } from "@/projects/_utils/dropped-files.ts";
 import { StudioAiPanel } from "@/projects/studio/_components/studio-ai-panel.tsx";
-import { StudioFileUploadControls, useStudioFileUpload, type StudioFileUpload } from "@/projects/studio/_components/studio-file-upload.tsx";
+import {
+  StudioFileUploadControls,
+  useStudioFileUpload,
+  type StudioFileUpload
+} from "@/projects/studio/_components/studio-file-upload.tsx";
 import { StudioIconButton } from "@/projects/studio/_components/studio-icon-button.tsx";
 import { StudioMobileEditToggle } from "@/projects/studio/_components/studio-mobile-tabs.tsx";
 import { StudioFileIcon, StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { shortcutLabel } from "@/projects/studio/_utils/studio-shortcuts.ts";
 import { studioSplitterStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
-import { FILE_LIST_BATCH_SIZE, type FileOperation, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
+import {
+  FILE_LIST_BATCH_SIZE,
+  type FileOperation,
+  type StudioShellSession
+} from "@/projects/studio/_utils/studio-shell-session.ts";
 
 const NO_DIRECTORIES: readonly string[] = [];
 
@@ -42,7 +71,11 @@ function onOffOptions(c: ChromeMessages) {
 
 function EditorLoading() {
   const c = useMessages().studio.chrome;
-  return <div className="grid h-full min-h-0 place-items-center bg-surface text-sm text-muted-foreground" role="status">{c.loadingEditor}</div>;
+  return (
+    <div className="grid h-full min-h-0 place-items-center bg-surface text-sm text-muted-foreground" role="status">
+      {c.loadingEditor}
+    </div>
+  );
 }
 
 const ProjectMonacoEditor = dynamic(
@@ -68,7 +101,12 @@ function EditorBreadcrumbs({ className, path }: Readonly<{ className: string; pa
   );
 }
 
-function EditorMenuGroup({ label, onValueChange, options, value }: Readonly<{
+function EditorMenuGroup({
+  label,
+  onValueChange,
+  options,
+  value
+}: Readonly<{
   label: string;
   onValueChange: (value: unknown) => void;
   options: readonly { readonly label: string; readonly value: string }[];
@@ -79,7 +117,9 @@ function EditorMenuGroup({ label, onValueChange, options, value }: Readonly<{
       <MenuGroupLabel>{label}</MenuGroupLabel>
       {options.map((option) => (
         <MenuRadioItem closeOnClick key={option.value} value={option.value}>
-          <MenuRadioItemIndicator className="data-[unchecked]:invisible" keepMounted aria-hidden="true"><StudioIcon name="check" /></MenuRadioItemIndicator>
+          <MenuRadioItemIndicator className="data-[unchecked]:invisible" keepMounted aria-hidden="true">
+            <StudioIcon name="check" />
+          </MenuRadioItemIndicator>
           <span className="tabular-nums">{option.label}</span>
         </MenuRadioItem>
       ))}
@@ -110,7 +150,7 @@ export function StudioActivityBar({ session }: { readonly session: StudioShellSe
         shortcut={shortcutLabel("toggleSidebar")}
         aria-pressed={isSidebarOpen && sidebarPanel === "files"}
         onClick={() => {
-          setIsSidebarOpen((current) => sidebarPanel === "files" ? !current : true);
+          setIsSidebarOpen((current) => (sidebarPanel === "files" ? !current : true));
           setSidebarPanel("files");
           setFileListLimit(FILE_LIST_BATCH_SIZE);
         }}
@@ -120,7 +160,7 @@ export function StudioActivityBar({ session }: { readonly session: StudioShellSe
         label={c.searchProjectFiles}
         aria-pressed={isSidebarOpen && sidebarPanel === "search"}
         onClick={() => {
-          setIsSidebarOpen((current) => sidebarPanel === "search" ? !current : true);
+          setIsSidebarOpen((current) => (sidebarPanel === "search" ? !current : true));
           setSidebarPanel("search");
           setFileListLimit(FILE_LIST_BATCH_SIZE);
           globalThis.requestAnimationFrame(() => fileSearchRef.current?.focus());
@@ -147,7 +187,10 @@ export function StudioActivityBar({ session }: { readonly session: StudioShellSe
   );
 }
 
-function FileOperationForm({ operation, session }: Readonly<{ operation: FileOperation; session: StudioShellSession }>) {
+function FileOperationForm({
+  operation,
+  session
+}: Readonly<{ operation: FileOperation; session: StudioShellSession }>) {
   const t = useMessages();
   const c = t.studio.chrome;
   const { commitFileOperation, css, fileOperationValue, project, setFileOperation, setFileOperationValue } = session;
@@ -155,28 +198,49 @@ function FileOperationForm({ operation, session }: Readonly<{ operation: FileOpe
   return (
     <form className={css.fileOperation()} onSubmit={commitFileOperation}>
       <label htmlFor={`file-operation-${project.id}`}>{c[copy.label]}</label>
-      <Input className={css.sidebarInput()} id={`file-operation-${project.id}`} autoFocus autoComplete="off" spellCheck={false} value={fileOperationValue} onChange={(event) => setFileOperationValue(event.currentTarget.value)} onKeyDown={(event) => { if (event.key === "Escape") setFileOperation(undefined); }} />
-      <Button className="min-h-8 px-2.5" type="submit" size="sm">{c[copy.submit]}</Button>
+      <Input
+        className={css.sidebarInput()}
+        id={`file-operation-${project.id}`}
+        autoFocus
+        autoComplete="off"
+        spellCheck={false}
+        value={fileOperationValue}
+        onChange={(event) => setFileOperationValue(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") setFileOperation(undefined);
+        }}
+      />
+      <Button className="min-h-8 px-2.5" type="submit" size="sm">
+        {c[copy.submit]}
+      </Button>
       <StudioIconButton icon="close" label={t.common.cancel} onClick={() => setFileOperation(undefined)} />
     </form>
   );
 }
 
 // Typing re-renders the whole shell, so the tree gets stable props and skips those renders.
-function SessionFileTree({ session, upload }: { readonly session: StudioShellSession; readonly upload: StudioFileUpload }) {
+function SessionFileTree({
+  session,
+  upload
+}: {
+  readonly session: StudioShellSession;
+  readonly upload: StudioFileUpload;
+}) {
   const { canWriteLocalDraft, editorDrafts, layout, selectedPath, visibleFiles, workspace } = session;
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const uploadRef = useRef(upload);
   uploadRef.current = upload;
   const [handlers] = useState(() => ({
-    dropFiles: (targetDirectory: string, candidates: Parameters<StudioFileUpload["dropFiles"]>[1]) => uploadRef.current.dropFiles(targetDirectory, candidates),
+    dropFiles: (targetDirectory: string, candidates: Parameters<StudioFileUpload["dropFiles"]>[1]) =>
+      uploadRef.current.dropFiles(targetDirectory, candidates),
     uploadInDirectory: (directoryPath: string) => uploadRef.current.pickFiles(directoryPath, "files"),
     beginCreate: (path: string) => sessionRef.current.beginCreate(path),
     beginCreateDirectory: (path: string) => sessionRef.current.beginCreateDirectory(path),
     beginRename: (path: string) => sessionRef.current.beginRename(path),
     copyExplorerPath: (path: string) => sessionRef.current.copyExplorerPath(path),
-    moveExplorerPath: (from: string, targetDirectory: string) => sessionRef.current.moveExplorerPath(from, targetDirectory),
+    moveExplorerPath: (from: string, targetDirectory: string) =>
+      sessionRef.current.moveExplorerPath(from, targetDirectory),
     openInSplit: (path: string) => sessionRef.current.openInSplit(path),
     pinFile: (path: string) => {
       sessionRef.current.selectFile(path, sessionRef.current.workspace, "pin");
@@ -188,10 +252,42 @@ function SessionFileTree({ session, upload }: { readonly session: StudioShellSes
       sessionRef.current.showMobilePane("editor");
     }
   }));
-  const { beginCreate, beginCreateDirectory, beginRename, copyExplorerPath, dropFiles, moveExplorerPath, openInSplit, pinFile, requestDelete, selectFile, uploadInDirectory } = handlers;
+  const {
+    beginCreate,
+    beginCreateDirectory,
+    beginRename,
+    copyExplorerPath,
+    dropFiles,
+    moveExplorerPath,
+    openInSplit,
+    pinFile,
+    requestDelete,
+    selectFile,
+    uploadInDirectory
+  } = handlers;
   const dirtyKey = [...editorDrafts.dirtyPaths].join("\n");
   const dirtyPaths = useMemo(() => new Set(dirtyKey.split("\n")), [dirtyKey]);
-  return <ProjectFileTree canWrite={canWriteLocalDraft} touch={layout !== "desktop"} directories={workspace?.directories ?? NO_DIRECTORIES} dirtyPaths={dirtyPaths} files={visibleFiles} onCopyPath={copyExplorerPath} onCreateDirectory={beginCreateDirectory} onCreateInDirectory={beginCreate} onDelete={requestDelete} onDropFiles={dropFiles} onMove={moveExplorerPath} onOpenInSplit={openInSplit} onPin={pinFile} onRename={beginRename} onSelect={selectFile} onUploadInDirectory={uploadInDirectory} selectedPath={selectedPath} />;
+  return (
+    <ProjectFileTree
+      canWrite={canWriteLocalDraft}
+      touch={layout !== "desktop"}
+      directories={workspace?.directories ?? NO_DIRECTORIES}
+      dirtyPaths={dirtyPaths}
+      files={visibleFiles}
+      onCopyPath={copyExplorerPath}
+      onCreateDirectory={beginCreateDirectory}
+      onCreateInDirectory={beginCreate}
+      onDelete={requestDelete}
+      onDropFiles={dropFiles}
+      onMove={moveExplorerPath}
+      onOpenInSplit={openInSplit}
+      onPin={pinFile}
+      onRename={beginRename}
+      onSelect={selectFile}
+      onUploadInDirectory={uploadInDirectory}
+      selectedPath={selectedPath}
+    />
+  );
 }
 
 function ProjectFilesPanel({ session }: { readonly session: StudioShellSession }) {
@@ -220,21 +316,58 @@ function ProjectFilesPanel({ session }: { readonly session: StudioShellSession }
       <div className={css.panelHeading()}>
         <h2 className={css.panelTitle()}>{formatMessage(c.fileCount, { count: explorerFiles.length })}</h2>
         <div className={css.fileActions()}>
-          <StudioIconButton icon="newFile" label={c.newFile} disabled={!canWriteLocalDraft} onClick={() => beginCreate()} />
-          <StudioIconButton icon="newFolder" label={c.newFolder} disabled={!canWriteLocalDraft} onClick={() => beginCreateDirectory()} />
+          <StudioIconButton
+            icon="newFile"
+            label={c.newFile}
+            disabled={!canWriteLocalDraft}
+            onClick={() => beginCreate()}
+          />
+          <StudioIconButton
+            icon="newFolder"
+            label={c.newFolder}
+            disabled={!canWriteLocalDraft}
+            onClick={() => beginCreateDirectory()}
+          />
           <MenuRoot>
-            <MenuTrigger className={css.menuTrigger()} type="button" aria-label={c.upload} title={c.uploadTitle} disabled={!canWriteLocalDraft || upload.isUploading}><StudioIcon name="upload" /></MenuTrigger>
+            <MenuTrigger
+              className={css.menuTrigger()}
+              type="button"
+              aria-label={c.upload}
+              title={c.uploadTitle}
+              disabled={!canWriteLocalDraft || upload.isUploading}
+            >
+              <StudioIcon name="upload" />
+            </MenuTrigger>
             <MenuPortal>
               <MenuPositioner align="end" side="bottom" sideOffset={4}>
                 <MenuPopup className="w-48">
-                  <MenuItem onClick={() => upload.pickFiles("", "files")}><StudioIcon name="newFile" /><span>{c.uploadFiles}</span></MenuItem>
-                  <MenuItem onClick={() => upload.pickFiles("", "folder")}><StudioIcon name="folder" /><span>{c.uploadFolder}</span></MenuItem>
+                  <MenuItem onClick={() => upload.pickFiles("", "files")}>
+                    <StudioIcon name="newFile" />
+                    <span>{c.uploadFiles}</span>
+                  </MenuItem>
+                  <MenuItem onClick={() => upload.pickFiles("", "folder")}>
+                    <StudioIcon name="folder" />
+                    <span>{c.uploadFolder}</span>
+                  </MenuItem>
                 </MenuPopup>
               </MenuPositioner>
             </MenuPortal>
           </MenuRoot>
-          <StudioIconButton icon="rename" label={c.renameSelected} disabled={!selectedPath || !canWriteLocalDraft} onClick={() => beginFileOperation("rename")} />
-          <StudioIconButton icon="trash" label={c.deleteSelected} disabled={!selectedPath || !canWriteLocalDraft} onClick={() => { setPendingDeletePath(selectedPath); setConfirmingFileDelete(true); }} />
+          <StudioIconButton
+            icon="rename"
+            label={c.renameSelected}
+            disabled={!selectedPath || !canWriteLocalDraft}
+            onClick={() => beginFileOperation("rename")}
+          />
+          <StudioIconButton
+            icon="trash"
+            label={c.deleteSelected}
+            disabled={!selectedPath || !canWriteLocalDraft}
+            onClick={() => {
+              setPendingDeletePath(selectedPath);
+              setConfirmingFileDelete(true);
+            }}
+          />
         </div>
       </div>
       {fileOperation ? <FileOperationForm operation={fileOperation} session={session} /> : null}
@@ -253,10 +386,23 @@ function ProjectFilesPanel({ session }: { readonly session: StudioShellSession }
           if (canWriteLocalDraft) upload.dropFiles("", collectDroppedFiles(event.dataTransfer));
         }}
       >
-        {hasTree
-          ? <SessionFileTree session={session} upload={upload} />
-          : <p className={css.fileEmpty()}>{c.noFiles}</p>}
-        {hasMoreFiles ? <Button className={css.fileMore()} variant="ghost" type="button" onClick={() => setFileListLimit((current) => current + FILE_LIST_BATCH_SIZE)}>{formatMessage(c.showNext, { count: Math.min(FILE_LIST_BATCH_SIZE, matchingFiles.length - visibleFiles.length) })}</Button> : null}
+        {hasTree ? (
+          <SessionFileTree session={session} upload={upload} />
+        ) : (
+          <p className={css.fileEmpty()}>{c.noFiles}</p>
+        )}
+        {hasMoreFiles ? (
+          <Button
+            className={css.fileMore()}
+            variant="ghost"
+            type="button"
+            onClick={() => setFileListLimit((current) => current + FILE_LIST_BATCH_SIZE)}
+          >
+            {formatMessage(c.showNext, {
+              count: Math.min(FILE_LIST_BATCH_SIZE, matchingFiles.length - visibleFiles.length)
+            })}
+          </Button>
+        ) : null}
       </div>
     </>
   );
@@ -290,32 +436,114 @@ function CodeSearchPanel({ session }: { readonly session: StudioShellSession }) 
   const emptyMessage = hasQuery ? c.noCodeMatch : c.codeSearchHint;
   return (
     <>
-      <div className={css.panelHeading()}><h2 className={css.panelTitle()}>{c.codeSearch}</h2></div>
+      <div className={css.panelHeading()}>
+        <h2 className={css.panelTitle()}>{c.codeSearch}</h2>
+      </div>
       <div className={css.searchArea()}>
         <div className={css.searchRow()}>
-          <SearchField density="compact" label={c.codeSearch} aria-busy={isContentSearchPending} aria-invalid={contentSearchError !== undefined} ref={fileSearchRef} value={fileQuery} onChange={(event) => { setFileQuery(event.currentTarget.value); setFileListLimit(FILE_LIST_BATCH_SIZE); }} placeholder={c.codeSearchPlaceholder} autoComplete="off" />
-          <Button className={css.searchOption()} type="button" variant="ghost" aria-label={c.matchCase} title={c.matchCase} aria-pressed={matchFileCase} onClick={() => setMatchFileCase((current) => !current)}>Aa</Button>
-          <Button className={css.searchOption()} type="button" variant="ghost" aria-label={c.useRegularExpression} title={c.useRegularExpression} aria-pressed={useFileRegularExpression} onClick={() => setUseFileRegularExpression((current) => !current)}>.*</Button>
+          <SearchField
+            density="compact"
+            label={c.codeSearch}
+            aria-busy={isContentSearchPending}
+            aria-invalid={contentSearchError !== undefined}
+            ref={fileSearchRef}
+            value={fileQuery}
+            onChange={(event) => {
+              setFileQuery(event.currentTarget.value);
+              setFileListLimit(FILE_LIST_BATCH_SIZE);
+            }}
+            placeholder={c.codeSearchPlaceholder}
+            autoComplete="off"
+          />
+          <Button
+            className={css.searchOption()}
+            type="button"
+            variant="ghost"
+            aria-label={c.matchCase}
+            title={c.matchCase}
+            aria-pressed={matchFileCase}
+            onClick={() => setMatchFileCase((current) => !current)}
+          >
+            Aa
+          </Button>
+          <Button
+            className={css.searchOption()}
+            type="button"
+            variant="ghost"
+            aria-label={c.useRegularExpression}
+            title={c.useRegularExpression}
+            aria-pressed={useFileRegularExpression}
+            onClick={() => setUseFileRegularExpression((current) => !current)}
+          >
+            .*
+          </Button>
         </div>
-        <form className="grid grid-cols-[minmax(0,1fr)_auto] gap-1" onSubmit={(event) => { event.preventDefault(); replaceInProject(); }}>
-          <Input className={css.sidebarInput()} aria-label={c.replaceWith} value={replaceQuery} onChange={(event) => setReplaceQuery(event.currentTarget.value)} placeholder={c.replaceWith} autoComplete="off" />
-          <Button className="min-h-8 px-2.5" type="submit" size="sm" disabled={!canWriteLocalDraft || fileQuery.length === 0 || totalContentSearchMatches === 0}>{c.replaceAll}</Button>
+        <form
+          className="grid grid-cols-[minmax(0,1fr)_auto] gap-1"
+          onSubmit={(event) => {
+            event.preventDefault();
+            replaceInProject();
+          }}
+        >
+          <Input
+            className={css.sidebarInput()}
+            aria-label={c.replaceWith}
+            value={replaceQuery}
+            onChange={(event) => setReplaceQuery(event.currentTarget.value)}
+            placeholder={c.replaceWith}
+            autoComplete="off"
+          />
+          <Button
+            className="min-h-8 px-2.5"
+            type="submit"
+            size="sm"
+            disabled={!canWriteLocalDraft || fileQuery.length === 0 || totalContentSearchMatches === 0}
+          >
+            {c.replaceAll}
+          </Button>
         </form>
-        <p className={css.searchCount()} aria-live="polite">{contentSearchError ?? (hasQuery ? formatMessage(c.resultCount, { count: totalContentSearchMatches }) : null)}</p>
+        <p className={css.searchCount()} aria-live="polite">
+          {contentSearchError ?? (hasQuery ? formatMessage(c.resultCount, { count: totalContentSearchMatches }) : null)}
+        </p>
       </div>
       <div className={css.fileList()}>
         {contentSearchMatches.length > 0 ? (
           <ul className={css.searchResults()}>
             {contentSearchMatches.map((match, index) => (
               <li key={`${match.path}:${match.line}:${match.column}:${index}`}>
-                <Button className={css.searchResult()} type="button" size="sm" variant="ghost" onClick={() => { selectFile(match.path); showMobilePane("editor"); setEditorPositionRequest({ column: match.column, line: match.line, requestId: Date.now() }); }}>
-                  <strong>{match.path}</strong><small>{match.line}:{match.column}</small><span>{match.snippet || c.emptyLine}</span>
+                <Button
+                  className={css.searchResult()}
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    selectFile(match.path);
+                    showMobilePane("editor");
+                    setEditorPositionRequest({ column: match.column, line: match.line, requestId: Date.now() });
+                  }}
+                >
+                  <strong>{match.path}</strong>
+                  <small>
+                    {match.line}:{match.column}
+                  </small>
+                  <span>{match.snippet || c.emptyLine}</span>
                 </Button>
               </li>
             ))}
           </ul>
-        ) : <p className={css.fileEmpty()}>{emptyMessage}</p>}
-        {contentSearchMatches.length < totalContentSearchMatches ? <Button className={css.fileMore()} variant="ghost" type="button" onClick={() => setFileListLimit((current) => current + FILE_LIST_BATCH_SIZE)}>{c.moreResults}</Button> : null}
+        ) : (
+          <p className={css.fileEmpty()}>{emptyMessage}</p>
+        )}
+        {contentSearchMatches.length < totalContentSearchMatches ? (
+          <Button
+            className={css.fileMore()}
+            variant="ghost"
+            type="button"
+            onClick={() => setFileListLimit((current) => current + FILE_LIST_BATCH_SIZE)}
+          >
+            {c.moreResults}
+          </Button>
+        ) : null}
       </div>
     </>
   );
@@ -326,7 +554,16 @@ export function StudioFileSidebar({ session }: { readonly session: StudioShellSe
   const { beginHorizontalResize, css, sidebarWidth } = session;
   return (
     <nav className={css.files()} aria-label={c.projectFiles} data-studio-tour="files">
-      <div className={studioSplitterStyles({ edge: "right" })} role="separator" aria-label={c.resizeFiles} aria-orientation="vertical" aria-valuemin={192} aria-valuemax={360} aria-valuenow={sidebarWidth} onPointerDown={(event) => beginHorizontalResize("files", event)} />
+      <div
+        className={studioSplitterStyles({ edge: "right" })}
+        role="separator"
+        aria-label={c.resizeFiles}
+        aria-orientation="vertical"
+        aria-valuemin={192}
+        aria-valuemax={360}
+        aria-valuenow={sidebarWidth}
+        onPointerDown={(event) => beginHorizontalResize("files", event)}
+      />
       <SidebarPanelContent session={session} />
     </nav>
   );
@@ -334,9 +571,12 @@ export function StudioFileSidebar({ session }: { readonly session: StudioShellSe
 
 function SidebarPanelContent({ session }: { readonly session: StudioShellSession }) {
   switch (session.sidebarPanel) {
-    case "ai": return <StudioAiPanel session={session} />;
-    case "search": return <CodeSearchPanel session={session} />;
-    case "files": return <ProjectFilesPanel session={session} />;
+    case "ai":
+      return <StudioAiPanel session={session} />;
+    case "search":
+      return <CodeSearchPanel session={session} />;
+    case "files":
+      return <ProjectFilesPanel session={session} />;
   }
 }
 
@@ -351,18 +591,40 @@ function EditorTabs({ session }: { readonly session: StudioShellSession }) {
     const tabClass = [isActive ? "is-active" : "", isPreview ? "is-preview" : ""].filter(Boolean).join(" ");
     return (
       <div className={css.editorTab({ className: tabClass })} key={path}>
-        <Button className={css.editorTabSelect()} type="button" size="sm" variant="ghost" aria-pressed={isActive} title={isPreview ? formatMessage(c.pinTabHint, { path }) : path} onClick={() => selectFile(path, workspace, "activate")} onDoubleClick={() => selectFile(path, workspace, "pin")}>
+        <Button
+          className={css.editorTabSelect()}
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-pressed={isActive}
+          title={isPreview ? formatMessage(c.pinTabHint, { path }) : path}
+          onClick={() => selectFile(path, workspace, "activate")}
+          onDoubleClick={() => selectFile(path, workspace, "pin")}
+        >
           <StudioFileIcon path={path} />
           <strong>{fileName}</strong>
-          {editorDrafts.dirtyPaths.has(path) ? <span className={css.dirtyMark()} role="img" aria-label={c.unsavedChanges} /> : null}
+          {editorDrafts.dirtyPaths.has(path) ? (
+            <span className={css.dirtyMark()} role="img" aria-label={c.unsavedChanges} />
+          ) : null}
         </Button>
-        <StudioIconButton className={css.editorTabClose()} icon="close" label={formatMessage(c.closeFile, { name: fileName })} onClick={() => closeFile(path)} />
+        <StudioIconButton
+          className={css.editorTabClose()}
+          icon="close"
+          label={formatMessage(c.closeFile, { name: fileName })}
+          onClick={() => closeFile(path)}
+        />
       </div>
     );
   });
 }
 
-export function StudioEditorColumn({ children, session }: { readonly children: ReactNode; readonly session: StudioShellSession }) {
+export function StudioEditorColumn({
+  children,
+  session
+}: {
+  readonly children: ReactNode;
+  readonly session: StudioShellSession;
+}) {
   const messages = useMessages();
   const c = messages.studio.chrome;
   const {
@@ -422,44 +684,137 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
   const splitValue = splitPath === selectedPath ? editorContent : splitContent;
   // Both panes on one file share a Monaco model, which the primary editor already binds.
   const splitCollaboration = splitPath === selectedPath ? undefined : collaboration.client;
-  const splitPane = isEditorSplit && splitPath ? (
-    <div className={css.splitPane()}>
-      <div className={css.splitPaneBar()}><span title={splitPath}>{splitPath}</span><StudioIconButton className={css.editorTabClose()} icon="close" label={c.closeSplit} onClick={closeSplit} /></div>
-      <ProjectMonacoEditor collaboration={splitCollaboration} editorSettings={editorSettings} layout={layout} path={splitPath} projectKey={projectKey} readOnly={editorReadOnly} themePreference={editorThemePreference} value={splitValue} onChange={handleSplitEditorChange} />
-    </div>
-  ) : null;
+  const splitPane =
+    isEditorSplit && splitPath ? (
+      <div className={css.splitPane()}>
+        <div className={css.splitPaneBar()}>
+          <span title={splitPath}>{splitPath}</span>
+          <StudioIconButton className={css.editorTabClose()} icon="close" label={c.closeSplit} onClick={closeSplit} />
+        </div>
+        <ProjectMonacoEditor
+          collaboration={splitCollaboration}
+          editorSettings={editorSettings}
+          layout={layout}
+          path={splitPath}
+          projectKey={projectKey}
+          readOnly={editorReadOnly}
+          themePreference={editorThemePreference}
+          value={splitValue}
+          onChange={handleSplitEditorChange}
+        />
+      </div>
+    ) : null;
   return (
     <div className={css.editorStack()}>
       <section className={css.editor()} aria-label={c.textEditor} data-studio-tour="editor">
         <div className={css.editorTabs()}>
-          <div className={css.editorTabList()} role="toolbar" aria-label={c.openFiles}><EditorTabs session={session} /></div>
+          <div className={css.editorTabList()} role="toolbar" aria-label={c.openFiles}>
+            <EditorTabs session={session} />
+          </div>
           <StudioMobileEditToggle session={session} />
           <div className={css.editorActions()} role="group" aria-label={c.editorActions}>
-            <StudioIconButton icon="format" label={c.formatDocument} shortcut={shortcutLabel("formatDocument")} disabled={!selectedPath || editorReadOnly} onClick={() => setEditorFormatRequestId(Date.now())} />
-            {layout !== "phone" && <StudioIconButton icon="split" label={isEditorSplit ? c.closeSplitEditor : c.splitEditor} shortcut={shortcutLabel("toggleSplit")} aria-pressed={isEditorSplit} disabled={!selectedPath} onClick={toggleSplit} />}
+            <StudioIconButton
+              icon="format"
+              label={c.formatDocument}
+              shortcut={shortcutLabel("formatDocument")}
+              disabled={!selectedPath || editorReadOnly}
+              onClick={() => setEditorFormatRequestId(Date.now())}
+            />
+            {layout !== "phone" && (
+              <StudioIconButton
+                icon="split"
+                label={isEditorSplit ? c.closeSplitEditor : c.splitEditor}
+                shortcut={shortcutLabel("toggleSplit")}
+                aria-pressed={isEditorSplit}
+                disabled={!selectedPath}
+                onClick={toggleSplit}
+              />
+            )}
             <MenuRoot>
-              <MenuTrigger className={css.menuTrigger()} type="button" aria-label={c.moreEditorActions} title={c.editorSettings}><StudioIcon name="more" /></MenuTrigger>
+              <MenuTrigger
+                className={css.menuTrigger()}
+                type="button"
+                aria-label={c.moreEditorActions}
+                title={c.editorSettings}
+              >
+                <StudioIcon name="more" />
+              </MenuTrigger>
               <MenuPortal>
                 <MenuPositioner align="end" side="bottom" sideOffset={4}>
                   <MenuPopup className="max-h-[var(--available-height)] w-56 overflow-auto">
-                    <MenuItem disabled={openPaths.length === 0} onClick={closeSavedFiles}><span aria-hidden="true" /><span>{c.closeSavedTabs}</span></MenuItem>
-                    <MenuItem disabled={openPaths.length === 0} onClick={closeAllFiles}><span aria-hidden="true" /><span>{c.closeAllTabs}</span></MenuItem>
-                    <MenuItem onClick={() => session.setIsShortcutSheetOpen(true)}><span aria-hidden="true" /><span>{c.keyboardShortcuts}</span></MenuItem>
+                    <MenuItem disabled={openPaths.length === 0} onClick={closeSavedFiles}>
+                      <span aria-hidden="true" />
+                      <span>{c.closeSavedTabs}</span>
+                    </MenuItem>
+                    <MenuItem disabled={openPaths.length === 0} onClick={closeAllFiles}>
+                      <span aria-hidden="true" />
+                      <span>{c.closeAllTabs}</span>
+                    </MenuItem>
+                    <MenuItem onClick={() => session.setIsShortcutSheetOpen(true)}>
+                      <span aria-hidden="true" />
+                      <span>{c.keyboardShortcuts}</span>
+                    </MenuItem>
                     <MenuSeparator />
-                    <EditorMenuGroup label={c.editorTheme} options={editorThemeOptions(messages, importedThemeName)} value={editorThemePreference} onValueChange={changeEditorThemePreference} />
-                    <MenuItem onClick={() => themeFileInputRef.current?.click()}><span aria-hidden="true" /><span>{c.importVsCodeTheme}</span></MenuItem>
+                    <EditorMenuGroup
+                      label={c.editorTheme}
+                      options={editorThemeOptions(messages, importedThemeName)}
+                      value={editorThemePreference}
+                      onValueChange={changeEditorThemePreference}
+                    />
+                    <MenuItem onClick={() => themeFileInputRef.current?.click()}>
+                      <span aria-hidden="true" />
+                      <span>{c.importVsCodeTheme}</span>
+                    </MenuItem>
                     <MenuSeparator />
-                    <EditorMenuGroup label={c.fontSize} options={EDITOR_FONT_SIZES.map((size) => ({ label: String(size), value: String(size) }))} value={String(editorSettings.fontSize)} onValueChange={(value) => updateEditorSettings({ ...editorSettings, fontSize: parseEditorFontSize(value) })} />
+                    <EditorMenuGroup
+                      label={c.fontSize}
+                      options={EDITOR_FONT_SIZES.map((size) => ({ label: String(size), value: String(size) }))}
+                      value={String(editorSettings.fontSize)}
+                      onValueChange={(value) =>
+                        updateEditorSettings({ ...editorSettings, fontSize: parseEditorFontSize(value) })
+                      }
+                    />
                     <MenuSeparator />
-                    <EditorMenuGroup label={c.wordWrap} options={onOffOptions(c)} value={editorSettings.wordWrap} onValueChange={(value) => updateEditorSettings({ ...editorSettings, wordWrap: value === "on" ? "on" : "off" })} />
+                    <EditorMenuGroup
+                      label={c.wordWrap}
+                      options={onOffOptions(c)}
+                      value={editorSettings.wordWrap}
+                      onValueChange={(value) =>
+                        updateEditorSettings({ ...editorSettings, wordWrap: value === "on" ? "on" : "off" })
+                      }
+                    />
                     <MenuSeparator />
-                    <EditorMenuGroup label={c.minimap} options={onOffOptions(c)} value={editorSettings.minimap ? "on" : "off"} onValueChange={(value) => updateEditorSettings({ ...editorSettings, minimap: value === "on" })} />
+                    <EditorMenuGroup
+                      label={c.minimap}
+                      options={onOffOptions(c)}
+                      value={editorSettings.minimap ? "on" : "off"}
+                      onValueChange={(value) => updateEditorSettings({ ...editorSettings, minimap: value === "on" })}
+                    />
                     <MenuSeparator />
-                    <EditorMenuGroup label={c.formatOnSave} options={onOffOptions(c)} value={editorSettings.formatOnSave ? "on" : "off"} onValueChange={(value) => updateEditorSettings({ ...editorSettings, formatOnSave: value === "on" })} />
+                    <EditorMenuGroup
+                      label={c.formatOnSave}
+                      options={onOffOptions(c)}
+                      value={editorSettings.formatOnSave ? "on" : "off"}
+                      onValueChange={(value) =>
+                        updateEditorSettings({ ...editorSettings, formatOnSave: value === "on" })
+                      }
+                    />
                     <MenuSeparator />
-                    <EditorMenuGroup label={c.eslintDiagnostics} options={onOffOptions(c)} value={editorSettings.lint ? "on" : "off"} onValueChange={(value) => updateEditorSettings({ ...editorSettings, lint: value === "on" })} />
+                    <EditorMenuGroup
+                      label={c.eslintDiagnostics}
+                      options={onOffOptions(c)}
+                      value={editorSettings.lint ? "on" : "off"}
+                      onValueChange={(value) => updateEditorSettings({ ...editorSettings, lint: value === "on" })}
+                    />
                     <MenuSeparator />
-                    <EditorMenuGroup label={c.keybindings} options={editorKeybindingOptions(messages)} value={editorSettings.keybindings} onValueChange={(value) => updateEditorSettings({ ...editorSettings, keybindings: parseEditorKeybindings(value) })} />
+                    <EditorMenuGroup
+                      label={c.keybindings}
+                      options={editorKeybindingOptions(messages)}
+                      value={editorSettings.keybindings}
+                      onValueChange={(value) =>
+                        updateEditorSettings({ ...editorSettings, keybindings: parseEditorKeybindings(value) })
+                      }
+                    />
                   </MenuPopup>
                 </MenuPositioner>
               </MenuPortal>
@@ -479,18 +834,43 @@ export function StudioEditorColumn({ children, session }: { readonly children: R
             />
           </div>
         </div>
-        {selectedPath?.includes("/") ? <EditorBreadcrumbs className={css.editorBreadcrumbs()} path={selectedPath} /> : null}
+        {selectedPath?.includes("/") ? (
+          <EditorBreadcrumbs className={css.editorBreadcrumbs()} path={selectedPath} />
+        ) : null}
         {selectedPath ? (
           <div className={css.editorHost()}>
             <div className={css.editorPanes()} data-split={isEditorSplit}>
-              <ProjectMonacoEditor collaboration={collaboration.client} editorSettings={editorSettings} formatRequestId={editorFormatRequestId} layout={layout} path={selectedPath} priorityPaths={priorityPaths} projectKey={projectKey} readOnly={editorReadOnly} readWorkspaceText={readWorkspaceText} revealPosition={editorPositionRequest} saveFormatterRef={saveFormatterRef} themePreference={editorThemePreference} value={editorContent} workspaceFiles={workspace?.files} inlineCompletion={ai.inlineCompletion} onDiagnosticsChange={setEditorDiagnostics} onSelectionChange={(selection) => setEditorSelection(selection && { ...selection, path: selectedPath })} onChange={handlePrimaryEditorChange} />
+              <ProjectMonacoEditor
+                collaboration={collaboration.client}
+                editorSettings={editorSettings}
+                formatRequestId={editorFormatRequestId}
+                layout={layout}
+                path={selectedPath}
+                priorityPaths={priorityPaths}
+                projectKey={projectKey}
+                readOnly={editorReadOnly}
+                readWorkspaceText={readWorkspaceText}
+                revealPosition={editorPositionRequest}
+                saveFormatterRef={saveFormatterRef}
+                themePreference={editorThemePreference}
+                value={editorContent}
+                workspaceFiles={workspace?.files}
+                inlineCompletion={ai.inlineCompletion}
+                onDiagnosticsChange={setEditorDiagnostics}
+                onSelectionChange={(selection) => setEditorSelection(selection && { ...selection, path: selectedPath })}
+                onChange={handlePrimaryEditorChange}
+              />
               {splitPane}
             </div>
           </div>
         ) : (
           <div className={css.empty()}>
             <strong>{c.selectFileTitle}</strong>
-            <p>{c.selectFileBefore}<kbd className="font-sans">{shortcutLabel("quickOpen")}</kbd>{c.selectFileAfter}</p>
+            <p>
+              {c.selectFileBefore}
+              <kbd className="font-sans">{shortcutLabel("quickOpen")}</kbd>
+              {c.selectFileAfter}
+            </p>
           </div>
         )}
       </section>

@@ -14,7 +14,10 @@ import type { Command, List, Word, WordPart } from "../../src/shell/ast.ts";
 import { builtinTable } from "../../src/shell/builtins.ts";
 import { Parser, ShellSyntaxError, literalText } from "../../src/shell/parser.ts";
 
-type Corpus = { readonly packages: number; readonly withScripts: readonly { readonly id: string; readonly scripts: Readonly<Record<string, string>> }[] };
+type Corpus = {
+  readonly packages: number;
+  readonly withScripts: readonly { readonly id: string; readonly scripts: Readonly<Record<string, string>> }[];
+};
 
 const [corpusPath, ...rest] = process.argv.slice(2);
 if (corpusPath === undefined) throw new Error("usage: survey.ts CORPUS.json [--write runnable.json]");
@@ -22,7 +25,15 @@ const writeAt = rest.indexOf("--write");
 const corpus = JSON.parse(fs.readFileSync(corpusPath, "utf8")) as Corpus;
 
 const builtins = builtinTable(false);
-const SHIPPED = new Set([...Object.keys(UTILITIES), "sh", "bash", "env", "node", ...builtins.special.keys(), ...builtins.regular.keys()]);
+const SHIPPED = new Set([
+  ...Object.keys(UTILITIES),
+  "sh",
+  "bash",
+  "env",
+  "node",
+  ...builtins.special.keys(),
+  ...builtins.regular.keys()
+]);
 
 /** Command names a script runs, as far as they are literal; `undefined` stands for a computed name. */
 function commandNames(list: List, into: Set<string | undefined>): void {
@@ -71,13 +82,16 @@ function commandNames(list: List, into: Set<string | undefined>): void {
         break;
     }
   };
-  for (const item of list) for (const pipeline of [item.andOr.first, ...item.andOr.rest.map((entry) => entry.pipeline)]) for (const each of pipeline.commands) command(each);
+  for (const item of list)
+    for (const pipeline of [item.andOr.first, ...item.andOr.rest.map((entry) => entry.pipeline)])
+      for (const each of pipeline.commands) command(each);
 }
 
 /** What a syntax error is about, folded into a short category. */
 function category(message: string, script: string): string {
   if (/\[\[/.test(script)) return "[[ ]] (bash)";
-  if (/\$\{[^}]*[/:^,][^}]*\}/.test(script) && /Bad substitution/.test(message)) return "${var/...} or ${var:...} (bash)";
+  if (/\$\{[^}]*[/:^,][^}]*\}/.test(script) && /Bad substitution/.test(message))
+    return "${var/...} or ${var:...} (bash)";
   if (/Bad substitution/.test(message)) return "bad substitution";
   if (/&>/.test(script)) return "&> (bash)";
   return message.replace(/"[^"]*"/g, '"…"');
@@ -105,19 +119,26 @@ for (const pkg of corpus.withScripts) {
     parsed += 1;
     const names = new Set<string | undefined>();
     commandNames(list, names);
-    const missing = [...names].filter((command) => command === undefined || (!SHIPPED.has(command) && !command.includes("/")));
+    const missing = [...names].filter(
+      (command) => command === undefined || (!SHIPPED.has(command) && !command.includes("/"))
+    );
     if (missing.length === 0) runnable.push({ id: pkg.id, name, script });
-    for (const command of missing) unknown.set(command ?? "<computed>", (unknown.get(command ?? "<computed>") ?? 0) + 1);
+    for (const command of missing)
+      unknown.set(command ?? "<computed>", (unknown.get(command ?? "<computed>") ?? 0) + 1);
   }
 }
 
 const percent = (part: number): string => `${((100 * part) / total).toFixed(1)}%`;
 console.log(`packages ${corpus.packages}, with scripts ${corpus.withScripts.length}, scripts ${total}`);
 console.log(`parse as sh: ${parsed}/${total} (${percent(parsed)})`);
-console.log(`use only shipped commands (utilities, builtins, node, ./path): ${runnable.length}/${total} (${percent(runnable.length)})`);
+console.log(
+  `use only shipped commands (utilities, builtins, node, ./path): ${runnable.length}/${total} (${percent(runnable.length)})`
+);
 console.log("parse failures by construct:");
-for (const [key, { count, example }] of [...failures].sort((a, b) => b[1].count - a[1].count)) console.log(`  ${String(count).padStart(4)}  ${key}  e.g. ${example.slice(0, 140)}`);
+for (const [key, { count, example }] of [...failures].sort((a, b) => b[1].count - a[1].count))
+  console.log(`  ${String(count).padStart(4)}  ${key}  e.g. ${example.slice(0, 140)}`);
 console.log("commands not shipped, by scripts using them (top 40):");
-for (const [command, count] of [...unknown].sort((a, b) => b[1] - a[1]).slice(0, 40)) console.log(`  ${String(count).padStart(4)}  ${command}`);
+for (const [command, count] of [...unknown].sort((a, b) => b[1] - a[1]).slice(0, 40))
+  console.log(`  ${String(count).padStart(4)}  ${command}`);
 const target = writeAt === -1 ? undefined : rest[writeAt + 1];
 if (target !== undefined) fs.writeFileSync(target, JSON.stringify(runnable, null, 1));

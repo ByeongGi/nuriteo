@@ -64,14 +64,23 @@ function cookieHeader(path: string): Promise<string | undefined> {
 function controlled(): Promise<ServiceWorker> {
   const container = navigator.serviceWorker;
   if (container.controller !== null) return Promise.resolve(container.controller);
-  return new Promise((resolve) => container.addEventListener("controllerchange", () => container.controller !== null && resolve(container.controller), { once: true }));
+  return new Promise((resolve) =>
+    container.addEventListener(
+      "controllerchange",
+      () => container.controller !== null && resolve(container.controller),
+      { once: true }
+    )
+  );
 }
 
 // The prelude stood in for WebSocket until now: the shim wraps the native one, then takes over the sockets that waited.
-const prelude = Reflect.get(window, WEBSOCKET_PRELUDE) as { readonly native: typeof WebSocket; ready(shim: typeof WebSocket): void } | undefined;
+const prelude = Reflect.get(window, WEBSOCKET_PRELUDE) as
+  | { readonly native: typeof WebSocket; ready(shim: typeof WebSocket): void }
+  | undefined;
 if (prelude !== undefined) window.WebSocket = prelude.native;
 const shim = installWebSocketShim(window as unknown as { WebSocket: typeof WebSocket; location: { href: string } }, {
-  portOf: (url) => (url.host === location.host ? ownPort : LOOPBACK.has(url.hostname) && url.port !== "" ? Number(url.port) : undefined),
+  portOf: (url) =>
+    url.host === location.host ? ownPort : LOOPBACK.has(url.hostname) && url.port !== "" ? Number(url.port) : undefined,
   connect: async (port) => (await kernelNet()).connect(port),
   cookie: cookieHeader
 });
@@ -116,7 +125,11 @@ const status = (text: string): void => {
 };
 
 if (mode === "bootstrap") {
-  await navigator.serviceWorker.register(tag?.dataset["sw"] ?? "/__vk_preview/sw.js", { type: "module", scope: "/", updateViaCache: "none" });
+  await navigator.serviceWorker.register(tag?.dataset["sw"] ?? "/__vk_preview/sw.js", {
+    type: "module",
+    scope: "/",
+    updateViaCache: "none"
+  });
   await grantWorker(await controlled());
   location.reload();
 } else if (mode === "connect") {
@@ -125,7 +138,9 @@ if (mode === "bootstrap") {
 } else if (mode === "wait-port") {
   const port = Number(tag?.dataset["port"]);
   const client = await kernelNet();
-  const listening = (await client.listeners()).some((event) => event.addr.family !== "unix" && event.addr.port === port);
+  const listening = (await client.listeners()).some(
+    (event) => event.addr.family !== "unix" && event.addr.port === port
+  );
   // Already listening means the last attempt met a listener that closed before answering or broke
   // off its answer: retry, backing off while the same address keeps failing.
   if (listening) setTimeout(() => location.reload(), retryDelay());

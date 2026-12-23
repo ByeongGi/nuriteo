@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { createAsyncCliModuleEvaluator, createGuestRuntimeProcessRunner, createNpmRunner } from "../../../packages/node-runtime/src/index.ts";
+import {
+  createAsyncCliModuleEvaluator,
+  createGuestRuntimeProcessRunner,
+  createNpmRunner
+} from "../../../packages/node-runtime/src/index.ts";
 import { workspace } from "./cli-evaluator-fixtures.ts";
 
 const unawaitedDynamicResult = await createAsyncCliModuleEvaluator({
@@ -21,7 +25,6 @@ assert.equal(unawaitedDynamicResult.stdout, "");
 assert.match(unawaitedDynamicResult.stderr, /ERR_MODULE_NOT_FOUND/);
 
 assert.equal(unawaitedDynamicResult.exitCode, 1);
-
 
 const entry = {
   name: "npm",

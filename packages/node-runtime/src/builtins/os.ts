@@ -52,11 +52,13 @@ export function arch(): NodeJS.Architecture {
 }
 
 export function cpus(): Array<{ model: string; speed: number; times: Record<string, number> }> {
-  return [{
-    model: "browser-native-runtime",
-    speed: 0,
-    times: { idle: 0, irq: 0, nice: 0, sys: 0, user: 0 }
-  }];
+  return [
+    {
+      model: "browser-native-runtime",
+      speed: 0,
+      times: { idle: 0, irq: 0, nice: 0, sys: 0, user: 0 }
+    }
+  ];
 }
 
 export function type(): string {
@@ -79,15 +81,18 @@ export function totalmem(): number {
   return 0;
 }
 
-export function networkInterfaces(): Record<string, Array<{
-  address: string;
-  family: "IPv4" | "IPv6";
-  internal: boolean;
-  mac: string;
-  netmask: string;
-  cidr: string | null;
-  scopeid?: number;
-}>> {
+export function networkInterfaces(): Record<
+  string,
+  Array<{
+    address: string;
+    family: "IPv4" | "IPv6";
+    internal: boolean;
+    mac: string;
+    netmask: string;
+    cidr: string | null;
+    scopeid?: number;
+  }>
+> {
   return {};
 }
 

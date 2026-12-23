@@ -13,15 +13,18 @@ export const gitWorkflow = defineMessages(
       lastSyncedCommit: "마지막 동기화 커밋",
       serverSave: "서버 저장본",
       switchConfirm: "변경을 버리고 전환",
-      switchDescription: "서버 저장본에 커밋하지 않은 변경 {count}개가 있습니다. 전환하면 서버 저장본이 {branch} 브랜치의 파일로 바뀝니다. 지금 상태는 버전 기록의 복구 지점에 남으며, 남기려면 먼저 새 브랜치로 커밋하세요.",
+      switchDescription:
+        "서버 저장본에 커밋하지 않은 변경 {count}개가 있습니다. 전환하면 서버 저장본이 {branch} 브랜치의 파일로 바뀝니다. 지금 상태는 버전 기록의 복구 지점에 남으며, 남기려면 먼저 새 브랜치로 커밋하세요.",
       switchTitle: "{branch} 브랜치로 전환할까요?",
       revertConfirm: "되돌리기",
-      revertDescription: "서버 저장본의 이 파일을 마지막 동기화 커밋 상태로 바꿉니다. 지금 상태는 버전 기록의 복구 지점에 남습니다. Studio에 열린 브라우저 초안은 바뀌지 않습니다.",
+      revertDescription:
+        "서버 저장본의 이 파일을 마지막 동기화 커밋 상태로 바꿉니다. 지금 상태는 버전 기록의 복구 지점에 남습니다. Studio에 열린 브라우저 초안은 바뀌지 않습니다.",
       revertTitle: "{path} 파일을 되돌릴까요?"
     },
     branches: {
       title: "브랜치",
-      description: "다른 브랜치로 전환하면 서버 저장본이 그 브랜치의 파일로 바뀝니다. 커밋하지 않은 변경이 있으면 먼저 확인을 받습니다.",
+      description:
+        "다른 브랜치로 전환하면 서버 저장본이 그 브랜치의 파일로 바뀝니다. 커밋하지 않은 변경이 있으면 먼저 확인을 받습니다.",
       loading: "브랜치를 불러오는 중…",
       newBranchDescription: "{branch} 브랜치의 마지막 동기화 커밋에서 새 브랜치를 만듭니다.",
       newBranchName: "새 브랜치 이름",
@@ -92,7 +95,8 @@ export const gitWorkflow = defineMessages(
       comparing: "비교하는 중…",
       compare: "비교",
       panelTitle: "버전 비교",
-      panelDescription: "두 시점의 파일을 줄 단위로 비교합니다. 목록의 “비교” 버튼은 그 시점과 현재 서버 저장본을 비교합니다.",
+      panelDescription:
+        "두 시점의 파일을 줄 단위로 비교합니다. 목록의 “비교” 버튼은 그 시점과 현재 서버 저장본을 비교합니다.",
       needsHistory: "비교하려면 버전이나 복구 지점이 하나 이상 있어야 합니다.",
       from: "기준",
       to: "비교 대상",
@@ -105,20 +109,24 @@ export const gitWorkflow = defineMessages(
       refresh: "Refresh",
       baseFallback: "Compares the server save with the last synced commit.",
       comparing: "Comparing changes…",
-      savedOnly: "Only content saved to the server from Studio is compared. Save browser-only drafts to the server first.",
+      savedOnly:
+        "Only content saved to the server from Studio is compared. Save browser-only drafts to the server first.",
       empty: "The server save matches the last synced commit.",
       lastSyncedCommit: "Last synced commit",
       serverSave: "Server save",
       switchConfirm: "Discard changes and switch",
-      switchDescription: "The server save has {count} uncommitted changes. Switching replaces the server save with the files on {branch}. The current state stays as a recovery point in version history; to keep it, commit to a new branch first.",
+      switchDescription:
+        "The server save has {count} uncommitted changes. Switching replaces the server save with the files on {branch}. The current state stays as a recovery point in version history; to keep it, commit to a new branch first.",
       switchTitle: "Switch to {branch}?",
       revertConfirm: "Revert",
-      revertDescription: "Restores this file in the server save to the last synced commit. The current state stays as a recovery point in version history. Browser drafts open in Studio are not changed.",
+      revertDescription:
+        "Restores this file in the server save to the last synced commit. The current state stays as a recovery point in version history. Browser drafts open in Studio are not changed.",
       revertTitle: "Revert {path}?"
     },
     branches: {
       title: "Branches",
-      description: "Switching branches replaces the server save with that branch's files. If there are uncommitted changes, you'll be asked first.",
+      description:
+        "Switching branches replaces the server save with that branch's files. If there are uncommitted changes, you'll be asked first.",
       loading: "Loading branches…",
       newBranchDescription: "Creates the new branch from the last synced commit on {branch}.",
       newBranchName: "New branch name",
@@ -144,7 +152,8 @@ export const gitWorkflow = defineMessages(
       submit: "Open {noun}"
     },
     results: {
-      switchedDiscarded: "Switched to {branch}. The previous server save remains as a recovery point in version history.",
+      switchedDiscarded:
+        "Switched to {branch}. The previous server save remains as a recovery point in version history.",
       switched: "Switched to {branch}. Reopen Studio to work with this branch's files.",
       checkInput: "Check the input.",
       branchCreatedLinked: "Created {branch} and linked this project to it.",
@@ -189,7 +198,8 @@ export const gitWorkflow = defineMessages(
       comparing: "Comparing…",
       compare: "Compare",
       panelTitle: "Compare versions",
-      panelDescription: "Compares the files at two points line by line. The “Compare” button in the list compares that point with the current server save.",
+      panelDescription:
+        "Compares the files at two points line by line. The “Compare” button in the list compares that point with the current server save.",
       needsHistory: "You need at least one version or recovery point to compare.",
       from: "Base",
       to: "Compare with",

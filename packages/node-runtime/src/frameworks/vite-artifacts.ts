@@ -46,7 +46,6 @@ export interface ViteProductDependencyArtifactMergeResult {
   replaced: string[];
 }
 
-
 export type ViteProductPackageArtifactErrorCode = "EVITEARTIFACTMANIFEST" | "EVITEARTIFACTNAME" | "EVITEARTIFACTBIN";
 
 export class ViteProductPackageArtifactError extends Error {
@@ -70,15 +69,25 @@ export interface VitePackageManifest {
   version?: string;
 }
 
-export function createVitePackageArtifactFromWorkspace(options: ViteProductPackageArtifactFromWorkspaceOptions): ViteProductPackageArtifact {
+export function createVitePackageArtifactFromWorkspace(
+  options: ViteProductPackageArtifactFromWorkspaceOptions
+): ViteProductPackageArtifact {
   const packageRoot = normalizeServedPath(options.packageRoot).replace(/\/$/, "");
   const packageJson = JSON.parse(options.reader.readText(join(packageRoot, "package.json"))) as VitePackageManifest;
   if (packageJson.name !== "vite") {
-    throw new ViteProductPackageArtifactError("EVITEARTIFACTNAME", "Mounted Vite package artifact package.json must have name \"vite\".", join(packageRoot, "package.json"));
+    throw new ViteProductPackageArtifactError(
+      "EVITEARTIFACTNAME",
+      'Mounted Vite package artifact package.json must have name "vite".',
+      join(packageRoot, "package.json")
+    );
   }
   const binPath = join(packageRoot, readVitePackageBinPath(packageJson));
   if (!readerExists(options.reader, binPath)) {
-    throw new ViteProductPackageArtifactError("EVITEARTIFACTBIN", "Mounted Vite package artifact bin entry is missing.", binPath);
+    throw new ViteProductPackageArtifactError(
+      "EVITEARTIFACTBIN",
+      "Mounted Vite package artifact bin entry is missing.",
+      binPath
+    );
   }
   const mounts = collectTextMounts(options.reader, packageRoot);
   return {
@@ -87,16 +96,26 @@ export function createVitePackageArtifactFromWorkspace(options: ViteProductPacka
   };
 }
 
-export function createViteDependencyArtifactFromWorkspace(options: ViteProductDependencyArtifactFromWorkspaceOptions): ViteProductDependencyArtifact {
+export function createViteDependencyArtifactFromWorkspace(
+  options: ViteProductDependencyArtifactFromWorkspaceOptions
+): ViteProductDependencyArtifact {
   const packageRoot = normalizeServedPath(options.packageRoot).replace(/\/$/, "");
   const packageJsonPath = join(packageRoot, "package.json");
   const packageJson = JSON.parse(options.reader.readText(packageJsonPath)) as VitePackageManifest;
   const name = options.name || packageJson.name;
   if (!name) {
-    throw new ViteProductPackageArtifactError("EVITEARTIFACTNAME", "Mounted dependency artifact package.json must have a package name.", packageJsonPath);
+    throw new ViteProductPackageArtifactError(
+      "EVITEARTIFACTNAME",
+      "Mounted dependency artifact package.json must have a package name.",
+      packageJsonPath
+    );
   }
   if (packageJson.name !== name && !isPackageAliasName(name, packageJson.name)) {
-    throw new ViteProductPackageArtifactError("EVITEARTIFACTNAME", `Mounted dependency artifact package.json must have name "${name}".`, packageJsonPath);
+    throw new ViteProductPackageArtifactError(
+      "EVITEARTIFACTNAME",
+      `Mounted dependency artifact package.json must have name "${name}".`,
+      packageJsonPath
+    );
   }
   return {
     name,
@@ -147,7 +166,6 @@ export function mergeViteDependencyArtifacts(
     replaced: [...replaced].sort()
   };
 }
-
 
 function collectTextMounts(reader: WorkspaceModuleReader, packageRoot: string): PackageManagerWorkspaceMount[] {
   const mounts: PackageManagerWorkspaceMount[] = [];
@@ -219,7 +237,9 @@ function encodeBase64(bytes: Uint8Array): string {
     for (const byte of bytes) binary += String.fromCharCode(byte);
     return btoa(binary);
   }
-  const bufferCtor = (globalThis as typeof globalThis & { Buffer?: { from(value: Uint8Array): { toString(encoding: "base64"): string } } }).Buffer;
+  const bufferCtor = (
+    globalThis as typeof globalThis & { Buffer?: { from(value: Uint8Array): { toString(encoding: "base64"): string } } }
+  ).Buffer;
   if (bufferCtor) return bufferCtor.from(bytes).toString("base64");
   throw new Error("Base64 encoding is not available in this runtime");
 }
@@ -228,7 +248,9 @@ export function decodeBase64(value: string): Uint8Array {
   if (typeof atob === "function") {
     return Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
   }
-  const bufferCtor = (globalThis as typeof globalThis & { Buffer?: { from(value: string, encoding: "base64"): Uint8Array } }).Buffer;
+  const bufferCtor = (
+    globalThis as typeof globalThis & { Buffer?: { from(value: string, encoding: "base64"): Uint8Array } }
+  ).Buffer;
   if (bufferCtor) return new Uint8Array(bufferCtor.from(value, "base64"));
   throw new Error("Base64 decoding is not available in this runtime");
 }
@@ -241,7 +263,6 @@ export function readVitePackageBinPath(manifest: VitePackageManifest): string {
   if (typeof manifest.bin === "string") return manifest.bin;
   return manifest.bin?.vite || "bin/vite.js";
 }
-
 
 function normalizeServedPath(path: string): string {
   return path.startsWith("/") ? path : `/${path}`;

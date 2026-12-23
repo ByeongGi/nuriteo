@@ -6,7 +6,8 @@ import { openSession } from "../harness.ts";
 import type { Case } from "./compare.ts";
 import { MEET, onHost, onLayer } from "./compare.ts";
 
-const flag = (name: string): string | undefined => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
+const flag = (name: string): string | undefined =>
+  process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined;
 const runs = Number(flag("--runs") ?? 5);
 const only = flag("--only");
 
@@ -107,32 +108,56 @@ waitFor('port').then((port) => {
 });
 `;
 
-type Workload = { readonly name: string; readonly c: Case; /** Requests or MiB one run moves, for kernel calls per unit; warmup and the stop request included. */
-  readonly units: number; readonly unitName: string };
+type Workload = {
+  readonly name: string;
+  readonly c: Case /** Requests or MiB one run moves, for kernel calls per unit; warmup and the stop request included. */;
+  readonly units: number;
+  readonly unitName: string;
+};
 
 const MB100 = 100 * 1024 * 1024;
 const WORKLOADS: readonly Workload[] = [
   {
     name: "pingpong",
-    c: { name: "bench-ping", files: { "server.js": pingServer, "client.js": pingClient }, procs: [{ main: "server.js" }, { main: "client.js", args: ["5000"] }], timeoutMs: 300_000 },
+    c: {
+      name: "bench-ping",
+      files: { "server.js": pingServer, "client.js": pingClient },
+      procs: [{ main: "server.js" }, { main: "client.js", args: ["5000"] }],
+      timeoutMs: 300_000
+    },
     units: 5050,
     unitName: "request"
   },
   {
     name: "http-1",
-    c: { name: "bench-http-1", files: { "server.js": httpServer, "client.js": httpClient }, procs: [{ main: "server.js" }, { main: "client.js", args: ["1", "3000"] }], timeoutMs: 300_000 },
+    c: {
+      name: "bench-http-1",
+      files: { "server.js": httpServer, "client.js": httpClient },
+      procs: [{ main: "server.js" }, { main: "client.js", args: ["1", "3000"] }],
+      timeoutMs: 300_000
+    },
     units: 3050 + 1,
     unitName: "request"
   },
   {
     name: "http-16",
-    c: { name: "bench-http-16", files: { "server.js": httpServer, "client.js": httpClient }, procs: [{ main: "server.js" }, { main: "client.js", args: ["16", "6000"] }], timeoutMs: 300_000 },
+    c: {
+      name: "bench-http-16",
+      files: { "server.js": httpServer, "client.js": httpClient },
+      procs: [{ main: "server.js" }, { main: "client.js", args: ["16", "6000"] }],
+      timeoutMs: 300_000
+    },
     units: 6050 + 1,
     unitName: "request"
   },
   {
     name: "stream",
-    c: { name: "bench-stream", files: { "receiver.js": streamReceiver, "sender.js": streamSender }, procs: [{ main: "receiver.js" }, { main: "sender.js", args: [String(MB100)] }], timeoutMs: 600_000 },
+    c: {
+      name: "bench-stream",
+      files: { "receiver.js": streamReceiver, "sender.js": streamSender },
+      procs: [{ main: "receiver.js" }, { main: "sender.js", args: [String(MB100)] }],
+      timeoutMs: 600_000
+    },
     units: 100,
     unitName: "MiB"
   }
@@ -140,7 +165,8 @@ const WORKLOADS: readonly Workload[] = [
 
 type Sample = Record<string, number>;
 const parse = (stdout: string): Sample => JSON.parse(stdout.trim().split("\n").at(-1) ?? "{}") as Sample;
-const median = (values: readonly number[]): number => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? Number.NaN;
+const median = (values: readonly number[]): number =>
+  [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? Number.NaN;
 const range = (values: readonly number[], digits = 1): string => {
   const sorted = [...values].sort((a, b) => a - b);
   return `median ${median(values).toFixed(digits)} (${sorted[0]?.toFixed(digits)}-${sorted.at(-1)?.toFixed(digits)})`;
@@ -162,14 +188,27 @@ try {
       layer.push(parse(layerOut.find((out) => out.stdout.trim() !== "")?.stdout ?? ""));
       calls.push((after - before) / workload.units);
       const failed = [...hostOut, ...layerOut].filter((out) => out.code !== 0);
-      if (failed.length > 0) throw new Error(`${workload.name} run ${run}: ${failed.map((out) => out.stderr).join("\n")}`);
+      if (failed.length > 0)
+        throw new Error(`${workload.name} run ${run}: ${failed.map((out) => out.stderr).join("\n")}`);
     }
     const errors = [...host, ...layer].reduce((sum, sample) => sum + (sample["errors"] ?? 0), 0);
     if (workload.unitName === "request") {
       console.log(
         `${workload.name}: ${runs} alternating runs per side, ${errors} errors\n` +
-          `  host  req/s ${range(host.map((s) => s["rps"] ?? 0), 0)}, p50 ms ${range(host.map((s) => s["p50"] ?? 0), 3)}\n` +
-          `  layer req/s ${range(layer.map((s) => s["rps"] ?? 0), 0)}, p50 ms ${range(layer.map((s) => s["p50"] ?? 0), 3)}, kernel calls per request ${range(calls)}`
+          `  host  req/s ${range(
+            host.map((s) => s["rps"] ?? 0),
+            0
+          )}, p50 ms ${range(
+            host.map((s) => s["p50"] ?? 0),
+            3
+          )}\n` +
+          `  layer req/s ${range(
+            layer.map((s) => s["rps"] ?? 0),
+            0
+          )}, p50 ms ${range(
+            layer.map((s) => s["p50"] ?? 0),
+            3
+          )}, kernel calls per request ${range(calls)}`
       );
     } else {
       const intact = [...host, ...layer].every((sample) => sample["bytes"] === MB100);

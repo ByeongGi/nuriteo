@@ -34,24 +34,35 @@ async function boot() {
       }
       await connectRelay(worker, applicationOrigin, binding, generation);
       consecutiveFailures = 0;
-    })().catch((error) => {
-      consecutiveFailures += 1;
-      if (consecutiveFailures >= 2) {
-        window.parent.postMessage({
-          type: "nuriteo-preview:recovery-required",
-          version: PROTOCOL_VERSION,
-          binding,
-          generation
-        }, applicationOrigin);
-      }
-      throw error;
-    }).finally(() => { connecting = null; });
+    })()
+      .catch((error) => {
+        consecutiveFailures += 1;
+        if (consecutiveFailures >= 2) {
+          window.parent.postMessage(
+            {
+              type: "nuriteo-preview:recovery-required",
+              version: PROTOCOL_VERSION,
+              binding,
+              generation
+            },
+            applicationOrigin
+          );
+        }
+        throw error;
+      })
+      .finally(() => {
+        connecting = null;
+      });
     return connecting;
   };
   await ensureRelay();
   mountProjectFrame();
-  setInterval(() => { void ensureRelay().catch(() => undefined); }, HEARTBEAT_INTERVAL_MS);
-  navigator.serviceWorker.addEventListener("controllerchange", () => { void ensureRelay().catch(() => undefined); });
+  setInterval(() => {
+    void ensureRelay().catch(() => undefined);
+  }, HEARTBEAT_INTERVAL_MS);
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    void ensureRelay().catch(() => undefined);
+  });
 }
 
 function installConsoleForwarder(applicationOrigin, binding, generation) {
@@ -61,18 +72,26 @@ function installConsoleForwarder(applicationOrigin, binding, generation) {
     if (!(frame instanceof HTMLIFrameElement) || event.source !== frame.contentWindow) return;
     const message = event.data;
     if (!isExactRecord(message, ["level", "message", "stack", "type", "version"])) return;
-    if (message.type !== "nuriteo-preview:console" || message.version !== PROTOCOL_VERSION || !["debug", "error", "info", "log", "warn"].includes(message.level)) return;
+    if (
+      message.type !== "nuriteo-preview:console" ||
+      message.version !== PROTOCOL_VERSION ||
+      !["debug", "error", "info", "log", "warn"].includes(message.level)
+    )
+      return;
     if (typeof message.message !== "string" || message.message.length === 0 || message.message.length > 2000) return;
     if (typeof message.stack !== "string" || message.stack.length > 4000) return;
-    window.parent.postMessage({
-      type: "nuriteo-preview:console",
-      version: PROTOCOL_VERSION,
-      binding,
-      generation,
-      level: message.level,
-      message: message.message,
-      stack: message.stack
-    }, applicationOrigin);
+    window.parent.postMessage(
+      {
+        type: "nuriteo-preview:console",
+        version: PROTOCOL_VERSION,
+        binding,
+        generation,
+        level: message.level,
+        message: message.message,
+        stack: message.stack
+      },
+      applicationOrigin
+    );
   });
 }
 
@@ -84,29 +103,40 @@ function installParentControls(applicationOrigin, binding, generation) {
       navigateProjectFrame(message.path);
       return;
     }
-    if (!isExactRecord(message, ["type", "version"]) || message.type !== "nuriteo-preview:reload" || message.version !== PROTOCOL_VERSION) return;
+    if (
+      !isExactRecord(message, ["type", "version"]) ||
+      message.type !== "nuriteo-preview:reload" ||
+      message.version !== PROTOCOL_VERSION
+    )
+      return;
     const frame = document.querySelector("#nuriteo-preview-frame");
     if (!(frame instanceof HTMLIFrameElement)) return;
     try {
       const currentUrl = frame.contentWindow?.location.href || frame.src;
       const response = await fetch(currentUrl, { cache: "no-store", credentials: "omit", method: "HEAD" });
       if (!response.ok) throw new Error(`Preview server returned HTTP ${response.status}`);
-      window.parent.postMessage({
-        type: "nuriteo-preview:reload-result",
-        version: PROTOCOL_VERSION,
-        binding,
-        generation,
-        ok: true
-      }, applicationOrigin);
+      window.parent.postMessage(
+        {
+          type: "nuriteo-preview:reload-result",
+          version: PROTOCOL_VERSION,
+          binding,
+          generation,
+          ok: true
+        },
+        applicationOrigin
+      );
       frame.contentWindow?.location.reload();
     } catch {
-      window.parent.postMessage({
-        type: "nuriteo-preview:reload-result",
-        version: PROTOCOL_VERSION,
-        binding,
-        generation,
-        ok: false
-      }, applicationOrigin);
+      window.parent.postMessage(
+        {
+          type: "nuriteo-preview:reload-result",
+          version: PROTOCOL_VERSION,
+          binding,
+          generation,
+          ok: false
+        },
+        applicationOrigin
+      );
     }
   });
 }
@@ -117,13 +147,16 @@ function watchProjectFrameLocation(applicationOrigin, binding, generation) {
     const path = readProjectFrameAddress();
     if (!path || path === reported) return;
     reported = path;
-    window.parent.postMessage({
-      type: "nuriteo-preview:location",
-      version: PROTOCOL_VERSION,
-      binding,
-      generation,
-      path
-    }, applicationOrigin);
+    window.parent.postMessage(
+      {
+        type: "nuriteo-preview:location",
+        version: PROTOCOL_VERSION,
+        binding,
+        generation,
+        path
+      },
+      applicationOrigin
+    );
   };
   report();
   setInterval(report, 400);
@@ -134,7 +167,11 @@ function navigateProjectFrame(path) {
   if (!(frame instanceof HTMLIFrameElement) || !isPreviewAddress(path)) return;
   try {
     const current = frame.contentWindow?.location;
-    if (current && current.origin === location.origin && `${current.pathname}${current.search}${current.hash}` === path) {
+    if (
+      current &&
+      current.origin === location.origin &&
+      `${current.pathname}${current.search}${current.hash}` === path
+    ) {
       current.reload();
       return;
     }
@@ -158,21 +195,32 @@ function readProjectFrameAddress() {
 }
 
 function isNavigateMessage(message) {
-  return isExactRecord(message, ["path", "type", "version"])
-    && message.type === "nuriteo-preview:navigate"
-    && message.version === PROTOCOL_VERSION
-    && typeof message.path === "string"
-    && isPreviewAddress(message.path);
+  return (
+    isExactRecord(message, ["path", "type", "version"]) &&
+    message.type === "nuriteo-preview:navigate" &&
+    message.version === PROTOCOL_VERSION &&
+    typeof message.path === "string" &&
+    isPreviewAddress(message.path)
+  );
 }
 
 function isPreviewAddress(path) {
-  if (typeof path !== "string" || path.length === 0 || path.length > 2048 || !path.startsWith("/") || path.startsWith("//")) return false;
+  if (
+    typeof path !== "string" ||
+    path.length === 0 ||
+    path.length > 2048 ||
+    !path.startsWith("/") ||
+    path.startsWith("//")
+  )
+    return false;
   if (path.includes("\\") || path.includes("\0")) return false;
   const pathOnly = path.split(/[?#]/)[0];
   if (/(^|\/)\.\.?(?:\/|$)/.test(pathOnly)) return false;
   try {
     const url = new URL(path, location.origin);
-    return url.origin === location.origin && !url.pathname.split("/").some((segment) => segment === "." || segment === "..");
+    return (
+      url.origin === location.origin && !url.pathname.split("/").some((segment) => segment === "." || segment === "..")
+    );
   } catch {
     return false;
   }
@@ -186,30 +234,49 @@ async function connectRelay(worker, applicationOrigin, binding, generation) {
     navigator.serviceWorker.addEventListener("message", function receive(event) {
       const message = event.data;
       if (!isExactRecord(message, ["binding", "generation", "nonce", "type", "version"])) return;
-      if (message.type !== "nuriteo-preview:relay-ready" || message.version !== PROTOCOL_VERSION || message.binding !== binding || message.generation !== generation || message.nonce !== nonce) return;
+      if (
+        message.type !== "nuriteo-preview:relay-ready" ||
+        message.version !== PROTOCOL_VERSION ||
+        message.binding !== binding ||
+        message.generation !== generation ||
+        message.nonce !== nonce
+      )
+        return;
       clearTimeout(timeout);
       navigator.serviceWorker.removeEventListener("message", receive);
       resolve();
     });
   });
-  window.parent.postMessage({ type: "nuriteo-preview:connect", version: PROTOCOL_VERSION, binding, generation, nonce }, applicationOrigin, [relay.port1]);
-  worker.postMessage({ type: "nuriteo-preview:bind", version: PROTOCOL_VERSION, applicationOrigin, binding, generation, nonce }, [relay.port2]);
+  window.parent.postMessage(
+    { type: "nuriteo-preview:connect", version: PROTOCOL_VERSION, binding, generation, nonce },
+    applicationOrigin,
+    [relay.port1]
+  );
+  worker.postMessage(
+    { type: "nuriteo-preview:bind", version: PROTOCOL_VERSION, applicationOrigin, binding, generation, nonce },
+    [relay.port2]
+  );
   await ready;
 }
 
 async function relayIsBound(worker, binding, generation) {
   const channel = new MessageChannel();
   const result = new Promise((resolve) => {
-    const timeout = setTimeout(() => { channel.port1.close(); resolve(false); }, HEARTBEAT_TIMEOUT_MS);
+    const timeout = setTimeout(() => {
+      channel.port1.close();
+      resolve(false);
+    }, HEARTBEAT_TIMEOUT_MS);
     channel.port1.onmessage = (event) => {
       clearTimeout(timeout);
       const message = event.data;
-      resolve(isExactRecord(message, ["binding", "bound", "generation", "type", "version"])
-        && message.type === "nuriteo-preview:pong"
-        && message.version === PROTOCOL_VERSION
-        && message.binding === binding
-        && message.generation === generation
-        && message.bound === true);
+      resolve(
+        isExactRecord(message, ["binding", "bound", "generation", "type", "version"]) &&
+          message.type === "nuriteo-preview:pong" &&
+          message.version === PROTOCOL_VERSION &&
+          message.binding === binding &&
+          message.generation === generation &&
+          message.bound === true
+      );
       channel.port1.close();
     };
   });
@@ -258,6 +325,10 @@ function renderFailure(message) {
 }
 
 function isExactRecord(value, keys) {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    && Object.keys(value).sort().join("|") === [...keys].sort().join("|");
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).sort().join("|") === [...keys].sort().join("|")
+  );
 }

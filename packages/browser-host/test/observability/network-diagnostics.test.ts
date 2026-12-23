@@ -25,16 +25,22 @@ const postgresUrl = createRuntimeNetworkUnsupportedDiagnostic({
 });
 assert.equal(postgresUrl.code, "ERR_RUNTIME_TCP_DB_UNSUPPORTED");
 
-const recovery = createRuntimeNetworkRecoveryDiagnostic({
-  error: {
-    code: "ERR_BROWSER_TCP_UNSUPPORTED",
-    message: "socket rejected"
+const recovery = createRuntimeNetworkRecoveryDiagnostic(
+  {
+    error: {
+      code: "ERR_BROWSER_TCP_UNSUPPORTED",
+      message: "socket rejected"
+    },
+    host: "redis.local",
+    port: 6379
   },
-  host: "redis.local",
-  port: 6379
-}, ["connect redis"]);
+  ["connect redis"]
+);
 assert.equal(recovery.recovery.blocked, true);
-assert.deepEqual(recovery.recovery.actions.map((action) => action.kind), ["open-docs", "export-support-bundle"]);
+assert.deepEqual(
+  recovery.recovery.actions.map((action) => action.kind),
+  ["open-docs", "export-support-bundle"]
+);
 assert.match(recovery.supportBundle.logs.join("\n"), /connect redis/);
 
 assert.equal(

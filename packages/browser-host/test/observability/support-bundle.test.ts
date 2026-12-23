@@ -44,7 +44,9 @@ assert.equal(report.diagnostics.map((entry) => entry.code).join(","), "ESTALESES
 assert.equal(report.flameHints[0], "package-manager:package-script.run 1500ms");
 
 assert.equal(
-  redactRuntimeLog("Authorization=Bearer npm_secret password=hunter2 token=ghp_abc123 https://user:secret@example.test"),
+  redactRuntimeLog(
+    "Authorization=Bearer npm_secret password=hunter2 token=ghp_abc123 https://user:secret@example.test"
+  ),
   "Authorization=[REDACTED] password=[REDACTED] token=[REDACTED] https://user:[REDACTED]@example.test"
 );
 
@@ -110,12 +112,9 @@ const recovery = createRuntimeRecoveryPlan({
 assert.equal(recovery.blocked, true);
 assert.equal(recovery.supportBundleRecommended, true);
 assert.match(recovery.primaryMessage, /outside the supported browser runtime scope/);
-assert.deepEqual(recovery.actions.map((action) => action.kind), [
-  "open-docs",
-  "retry",
-  "reset-runtime",
-  "clear-cache",
-  "export-support-bundle"
-]);
+assert.deepEqual(
+  recovery.actions.map((action) => action.kind),
+  ["open-docs", "retry", "reset-runtime", "clear-cache", "export-support-bundle"]
+);
 
 console.log("browser host support bundle test ok");

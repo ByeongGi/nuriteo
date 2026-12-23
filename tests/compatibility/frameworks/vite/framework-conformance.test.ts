@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-const matrix = JSON.parse(fs.readFileSync(new URL("../../../../compat/framework-conformance.json", import.meta.url), "utf8"));
-const actual = JSON.parse(fs.readFileSync(new URL("../../../../compat/framework-actual-validation.json", import.meta.url), "utf8"));
+const matrix = JSON.parse(
+  fs.readFileSync(new URL("../../../../compat/framework-conformance.json", import.meta.url), "utf8")
+);
+const actual = JSON.parse(
+  fs.readFileSync(new URL("../../../../compat/framework-actual-validation.json", import.meta.url), "utf8")
+);
 
 assert.equal(matrix.schemaVersion, 1);
 assert.equal(matrix.scope.productRuntime, "browser-guest-node-runtime");
@@ -40,8 +44,13 @@ for (const entry of matrix.cases) {
   for (const evidence of entry.evidence) {
     const evidencePath = evidence.includes("#") ? evidence.slice(0, evidence.indexOf("#")) : evidence;
     // Planning documents left this repository (076d1138); the release checks skip them the same way.
-    if (evidencePath.startsWith("docs/") && !fs.existsSync(new URL(`../../../../${evidencePath}`, import.meta.url))) continue;
-    assert.equal(fs.existsSync(new URL(`../../../../${evidencePath}`, import.meta.url)), true, `${entry.id} evidence missing: ${evidence}`);
+    if (evidencePath.startsWith("docs/") && !fs.existsSync(new URL(`../../../../${evidencePath}`, import.meta.url)))
+      continue;
+    assert.equal(
+      fs.existsSync(new URL(`../../../../${evidencePath}`, import.meta.url)),
+      true,
+      `${entry.id} evidence missing: ${evidence}`
+    );
   }
 }
 

@@ -14,7 +14,9 @@ export function parseTerminalHistory(value: string | null | undefined): string[]
   try {
     const parsed: unknown = JSON.parse(value);
     if (!Array.isArray(parsed)) return [];
-    return parsed.filter((entry): entry is string => typeof entry === "string" && entry !== "").slice(-TERMINAL_HISTORY_LIMIT);
+    return parsed
+      .filter((entry): entry is string => typeof entry === "string" && entry !== "")
+      .slice(-TERMINAL_HISTORY_LIMIT);
   } catch {
     return [];
   }

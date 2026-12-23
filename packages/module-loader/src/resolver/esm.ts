@@ -31,13 +31,19 @@ const LEGACY_MAIN_EXTENSIONS = ["", ".js", ".json", ".node", "/index.js", "/inde
 const LEGACY_INDEX_EXTENSIONS = ["./index.js", "./index.json", "./index.node"] as const;
 
 /** `legacyMainResolve` with the C++ `FSLegacyMainResolve` inlined. */
-function* legacyMainResolve(state: ResolverState, packageJsonUrl: URL, packageConfig: PackageConfig, base: URL | undefined): Effect<URL> {
+function* legacyMainResolve(
+  state: ResolverState,
+  packageJsonUrl: URL,
+  packageConfig: PackageConfig,
+  base: URL | undefined
+): Effect<URL> {
   const pkgPath = fileUrlToPath(new URL(".", packageJsonUrl));
   if (packageConfig.main !== undefined) {
     const initial = resolvePath(pkgPath, packageConfig.main);
     for (const extension of LEGACY_MAIN_EXTENSIONS) {
       const candidate = initial + extension;
-      if ((yield* state.stat(candidate)) === "file") return pathToFileUrl(resolvePath(pkgPath, packageConfig.main + extension));
+      if ((yield* state.stat(candidate)) === "file")
+        return pathToFileUrl(resolvePath(pkgPath, packageConfig.main + extension));
     }
   }
   for (const extension of LEGACY_INDEX_EXTENSIONS) {
@@ -53,13 +59,21 @@ const ENCODED_SEP = /%2F|%5C/i;
 
 function* finalizeResolution(state: ResolverState, resolved: URL, base: URL | undefined): Effect<URL> {
   if (ENCODED_SEP.test(resolved.pathname)) {
-    throw errors.invalidModuleSpecifier(resolved.pathname, 'must not include encoded "/" or "\\" characters', basePath(base));
+    throw errors.invalidModuleSpecifier(
+      resolved.pathname,
+      'must not include encoded "/" or "\\" characters',
+      basePath(base)
+    );
   }
   let path: string;
   try {
     path = fileUrlToPath(resolved);
   } catch (error) {
-    if (error instanceof TypeError && "code" in error && (error.code === "ERR_INVALID_FILE_URL_PATH" || error.code === "ERR_INVALID_URL_SCHEME")) {
+    if (
+      error instanceof TypeError &&
+      "code" in error &&
+      (error.code === "ERR_INVALID_FILE_URL_PATH" || error.code === "ERR_INVALID_URL_SCHEME")
+    ) {
       throw errors.fileUrl(error.code, error.message);
     }
     throw error;
@@ -76,20 +90,42 @@ function* finalizeResolution(state: ResolverState, resolved: URL, base: URL | un
 }
 
 function importNotDefined(specifier: string, packageJsonUrl: URL | undefined, base: URL): ResolutionError {
-  return errors.importNotDefined(specifier, packageJsonUrl === undefined ? undefined : fileUrlToPath(new URL(".", packageJsonUrl)), basePath(base) ?? "");
+  return errors.importNotDefined(
+    specifier,
+    packageJsonUrl === undefined ? undefined : fileUrlToPath(new URL(".", packageJsonUrl)),
+    basePath(base) ?? ""
+  );
 }
 
 function exportsNotFound(subpath: string, packageJsonUrl: URL, base: URL | undefined): ResolutionError {
   return errors.packagePathNotExported(fileUrlToPath(new URL(".", packageJsonUrl)), subpath, basePath(base));
 }
 
-function throwInvalidSubpath(request: string, match: string, packageJsonUrl: URL, internal: boolean, base: URL | undefined): never {
+function throwInvalidSubpath(
+  request: string,
+  match: string,
+  packageJsonUrl: URL,
+  internal: boolean,
+  base: URL | undefined
+): never {
   const reason = `request is not a valid match in pattern "${match}" for the "${internal ? "imports" : "exports"}" resolution of ${fileUrlToPath(packageJsonUrl)}`;
   throw errors.invalidModuleSpecifier(request, reason, basePath(base));
 }
 
-function invalidPackageTarget(subpath: string, target: unknown, packageJsonUrl: URL, internal: boolean, base: URL | undefined): ResolutionError {
-  return errors.invalidPackageTarget(fileUrlToPath(new URL(".", packageJsonUrl)), subpath, target, internal, basePath(base));
+function invalidPackageTarget(
+  subpath: string,
+  target: unknown,
+  packageJsonUrl: URL,
+  internal: boolean,
+  base: URL | undefined
+): ResolutionError {
+  return errors.invalidPackageTarget(
+    fileUrlToPath(new URL(".", packageJsonUrl)),
+    subpath,
+    target,
+    internal,
+    basePath(base)
+  );
 }
 
 const INVALID_SEGMENT =
@@ -127,11 +163,13 @@ function* resolvePackageTargetString(state: ResolverState, target: string, args:
     throw invalidPackageTarget(match, target, packageJsonUrl, internal, base);
   }
   if (INVALID_SEGMENT.test(target.slice(2))) {
-    if (DEPRECATED_INVALID_SEGMENT.test(target.slice(2))) throw invalidPackageTarget(match, target, packageJsonUrl, internal, base);
+    if (DEPRECATED_INVALID_SEGMENT.test(target.slice(2)))
+      throw invalidPackageTarget(match, target, packageJsonUrl, internal, base);
   }
   const resolved = new URL(target, packageJsonUrl);
   const packagePath = new URL(".", packageJsonUrl).pathname;
-  if (!resolved.pathname.startsWith(packagePath)) throw invalidPackageTarget(match, target, packageJsonUrl, internal, base);
+  if (!resolved.pathname.startsWith(packagePath))
+    throw invalidPackageTarget(match, target, packageJsonUrl, internal, base);
   if (subpath === "") return resolved;
   if (INVALID_SEGMENT.test(subpath)) {
     const request = pattern ? match.replace("*", () => subpath) : match + subpath;
@@ -147,7 +185,11 @@ function isArrayIndex(key: string): boolean {
   return keyNum >= 0 && keyNum < 0xffff_ffff;
 }
 
-function* resolvePackageTarget(state: ResolverState, target: unknown, args: TargetArgs): Effect<URL | null | undefined> {
+function* resolvePackageTarget(
+  state: ResolverState,
+  target: unknown,
+  args: TargetArgs
+): Effect<URL | null | undefined> {
   if (typeof target === "string") return yield* resolvePackageTargetString(state, target, args);
   if (Array.isArray(target)) {
     if (target.length === 0) return null;
@@ -175,7 +217,11 @@ function* resolvePackageTarget(state: ResolverState, target: unknown, args: Targ
     const keys = Object.getOwnPropertyNames(target);
     for (const key of keys) {
       if (isArrayIndex(key)) {
-        throw errors.invalidPackageConfig(fileUrlToPath(args.packageJsonUrl), args.base?.href, '"exports" cannot contain numeric property keys.');
+        throw errors.invalidPackageConfig(
+          fileUrlToPath(args.packageJsonUrl),
+          args.base?.href,
+          '"exports" cannot contain numeric property keys.'
+        );
       }
     }
     for (const key of keys) {
@@ -226,14 +272,22 @@ function patternKeyCompare(a: string, b: string): number {
   return 0;
 }
 
-function bestPatternMatch(map: object, request: string): { readonly key: string; readonly subpath: string } | undefined {
+function bestPatternMatch(
+  map: object,
+  request: string
+): { readonly key: string; readonly subpath: string } | undefined {
   let bestMatch = "";
   let bestMatchSubpath = "";
   for (const key of Object.getOwnPropertyNames(map)) {
     const patternIndex = key.indexOf("*");
     if (patternIndex !== -1 && request.startsWith(key.slice(0, patternIndex))) {
       const patternTrailer = key.slice(patternIndex + 1);
-      if (request.length >= key.length && request.endsWith(patternTrailer) && patternKeyCompare(bestMatch, key) === 1 && key.lastIndexOf("*") === patternIndex) {
+      if (
+        request.length >= key.length &&
+        request.endsWith(patternTrailer) &&
+        patternKeyCompare(bestMatch, key) === 1 &&
+        key.lastIndexOf("*") === patternIndex
+      ) {
         bestMatch = key;
         bestMatchSubpath = request.slice(patternIndex, request.length - patternTrailer.length);
       }
@@ -253,7 +307,11 @@ export function* packageExportsResolve(
   let exports = packageConfig.exports;
   if (isConditionalExportsMainSugar(exports, packageJsonUrl, base)) exports = { ".": exports };
   if (typeof exports !== "object" || exports === null) throw exportsNotFound(packageSubpath, packageJsonUrl, base);
-  if (Object.prototype.hasOwnProperty.call(exports, packageSubpath) && !packageSubpath.includes("*") && !packageSubpath.endsWith("/")) {
+  if (
+    Object.prototype.hasOwnProperty.call(exports, packageSubpath) &&
+    !packageSubpath.includes("*") &&
+    !packageSubpath.endsWith("/")
+  ) {
     const result = yield* resolvePackageTarget(state, Reflect.get(exports, packageSubpath), {
       subpath: "",
       match: packageSubpath,
@@ -285,7 +343,12 @@ export function* packageExportsResolve(
   throw exportsNotFound(packageSubpath, packageJsonUrl, base);
 }
 
-export function* packageImportsResolve(state: ResolverState, name: string, base: URL, conditions: Conditions): Effect<URL> {
+export function* packageImportsResolve(
+  state: ResolverState,
+  name: string,
+  base: URL,
+  conditions: Conditions
+): Effect<URL> {
   if (name === "#" || name.endsWith("/")) {
     throw errors.invalidModuleSpecifier(name, "is not a valid internal imports specifier name", basePath(base));
   }
@@ -330,7 +393,10 @@ export function* packageImportsResolve(state: ResolverState, name: string, base:
 
 const INVALID_PACKAGE_NAME = /^\.|%|\\/;
 
-export function parsePackageName(specifier: string, base: URL | undefined): { readonly packageName: string; readonly packageSubpath: string; readonly isScoped: boolean } {
+export function parsePackageName(
+  specifier: string,
+  base: URL | undefined
+): { readonly packageName: string; readonly packageSubpath: string; readonly isScoped: boolean } {
   let separatorIndex = specifier.indexOf("/");
   let valid = true;
   let isScoped = false;
@@ -347,11 +413,24 @@ export function parsePackageName(specifier: string, base: URL | undefined): { re
 }
 
 /** `getPackageJSONURL`: self-reference first, then each `node_modules` directory up the tree. */
-function* getPackageJsonUrl(state: ResolverState, specifier: string, base: URL): Effect<{ readonly packageJsonUrl: URL; readonly packageJsonPath: string; readonly packageSubpath: string }> {
+function* getPackageJsonUrl(
+  state: ResolverState,
+  specifier: string,
+  base: URL
+): Effect<{ readonly packageJsonUrl: URL; readonly packageJsonPath: string; readonly packageSubpath: string }> {
   const { packageName, packageSubpath, isScoped } = parsePackageName(specifier, base);
   const scope = yield* getPackageScopeConfig(state.packageJson, base);
-  if (scope.exists && scope.config.exports !== undefined && scope.config.exports !== null && scope.config.name === packageName) {
-    return { packageJsonUrl: pathToFileUrl(scope.config.pjsonPath), packageJsonPath: scope.config.pjsonPath, packageSubpath };
+  if (
+    scope.exists &&
+    scope.config.exports !== undefined &&
+    scope.config.exports !== null &&
+    scope.config.name === packageName
+  ) {
+    return {
+      packageJsonUrl: pathToFileUrl(scope.config.pjsonPath),
+      packageJsonPath: scope.config.pjsonPath,
+      packageSubpath
+    };
   }
   let packageJsonUrl = new URL(`./node_modules/${packageName}/package.json`, base);
   let packageJsonPath = fileUrlToPath(packageJsonUrl);
@@ -360,7 +439,10 @@ function* getPackageJsonUrl(state: ResolverState, specifier: string, base: URL):
     const kind = yield* state.stat(packageJsonPath.slice(0, packageJsonPath.length - 13));
     if (kind !== "directory") {
       lastPath = packageJsonPath;
-      packageJsonUrl = new URL(`${isScoped ? "../" : ""}../../../node_modules/${packageName}/package.json`, packageJsonUrl);
+      packageJsonUrl = new URL(
+        `${isScoped ? "../" : ""}../../../node_modules/${packageName}/package.json`,
+        packageJsonUrl
+      );
       packageJsonPath = fileUrlToPath(packageJsonUrl);
       continue;
     }
@@ -369,12 +451,20 @@ function* getPackageJsonUrl(state: ResolverState, specifier: string, base: URL):
   throw errors.moduleNotFound(packageName, basePath(base) ?? "", null);
 }
 
-export function* packageResolve(state: ResolverState, specifier: string, base: URL, conditions: Conditions): Effect<URL> {
+export function* packageResolve(
+  state: ResolverState,
+  specifier: string,
+  base: URL,
+  conditions: Conditions
+): Effect<URL> {
   if (state.builtins.withoutScheme.has(specifier)) return new URL(`node:${specifier}`);
   const substituted = yield* state.substitute(specifier, base);
   if (substituted !== undefined) return substituted;
   const { packageJsonUrl, packageJsonPath, packageSubpath } = yield* getPackageJsonUrl(state, specifier, base);
-  const packageConfig = (yield* readPackageJson(state.packageJson, packageJsonPath, { specifier, base: basePath(base) ?? base.href })) ?? {
+  const packageConfig = (yield* readPackageJson(state.packageJson, packageJsonPath, {
+    specifier,
+    base: basePath(base) ?? base.href
+  })) ?? {
     pjsonPath: packageJsonPath,
     name: undefined,
     main: undefined,
@@ -406,7 +496,12 @@ export function shouldBeTreatedAsRelativeOrAbsolutePath(specifier: string): bool
   return isRelativeSpecifier(specifier);
 }
 
-export function* moduleResolve(state: ResolverState, specifier: string, base: URL, conditions: Conditions): Effect<URL> {
+export function* moduleResolve(
+  state: ResolverState,
+  specifier: string,
+  base: URL,
+  conditions: Conditions
+): Effect<URL> {
   const isData = base.protocol === "data:";
   let resolved: URL;
   if (shouldBeTreatedAsRelativeOrAbsolutePath(specifier)) {
@@ -422,7 +517,8 @@ export function* moduleResolve(state: ResolverState, specifier: string, base: UR
     if (url !== null) {
       resolved = url;
     } else {
-      if (isData && !state.builtins.withoutScheme.has(specifier)) throw errors.unsupportedResolveRequest(specifier, base.href);
+      if (isData && !state.builtins.withoutScheme.has(specifier))
+        throw errors.unsupportedResolveRequest(specifier, base.href);
       resolved = yield* packageResolve(state, specifier, base, conditions);
     }
   }

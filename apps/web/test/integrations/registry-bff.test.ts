@@ -51,17 +51,28 @@ async function forwardsRegistryMutationSecurityBoundary() {
 
 async function rejectsWrongValidatorAndCrossOrigin() {
   let dispatched = false;
-  globalThis.fetch = async () => { dispatched = true; return new Response(); };
+  globalThis.fetch = async () => {
+    dispatched = true;
+    return new Response();
+  };
   const path = `/api/v1/admin/registries/${ID}/disable` as const;
   const invalid = await forwardCollaborationMutation(request(path, '"oidc-provider-v2"'), {
-    method: "POST", path, requireCsrf: true, withBody: false,
-    withEtag: true, etagKind: "registry"
+    method: "POST",
+    path,
+    requireCsrf: true,
+    withBody: false,
+    withEtag: true,
+    etagKind: "registry"
   });
   assert.equal(invalid.status, 428);
   const crossOrigin = request(path, '"registry-v2"', "https://attacker.example.test");
   const rejected = await forwardCollaborationMutation(crossOrigin, {
-    method: "POST", path, requireCsrf: true, withBody: false,
-    withEtag: true, etagKind: "registry"
+    method: "POST",
+    path,
+    requireCsrf: true,
+    withBody: false,
+    withEtag: true,
+    etagKind: "registry"
   });
   assert.equal(rejected.status, 403);
   assert.equal(dispatched, false);
@@ -84,8 +95,13 @@ function request(path: string, etag: string, origin = ORIGIN): Request {
 
 function registry() {
   return {
-    id: ID, displayName: "Company npm", baseUrl: "https://registry.example.test/npm",
-    state: "disabled", isDefault: false, configVersion: 3, credentialVersion: 2,
+    id: ID,
+    displayName: "Company npm",
+    baseUrl: "https://registry.example.test/npm",
+    state: "disabled",
+    isDefault: false,
+    configVersion: 3,
+    credentialVersion: 2,
     validatedAt: null
   };
 }

@@ -14,7 +14,10 @@ import { getCurrentWorkspaces } from "@/services/workspaces/api.ts";
  * `/github/...` and `/gitlab/...` entry. The authenticated layout already
  * sends signed-out visitors to sign-in and back to this exact URL.
  */
-export async function OpenRepositoryScreen({ host, segments }: Readonly<{ host: RepositoryHost; segments: readonly string[] }>) {
+export async function OpenRepositoryScreen({
+  host,
+  segments
+}: Readonly<{ host: RepositoryHost; segments: readonly string[] }>) {
   const m = (await getMessages()).accountPages.openRepository;
   const route = parseRepositoryRoute(host, segments);
   if (route === undefined) {

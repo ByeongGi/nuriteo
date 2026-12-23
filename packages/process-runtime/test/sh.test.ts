@@ -25,7 +25,10 @@ const before = await machine.client.processes();
 await shell.mkdirat(AT.AT_FDCWD, KERNEL_DIR, 0o755);
 
 /** Runs `argv` from BIN with stdout and stderr on two pipes, and waits for it. */
-async function runKernel(argv: readonly string[], env: Readonly<Record<string, string>> = {}): Promise<Run & { readonly pid: number }> {
+async function runKernel(
+  argv: readonly string[],
+  env: Readonly<Record<string, string>> = {}
+): Promise<Run & { readonly pid: number }> {
   const [outRead, outWrite] = await shell.pipe2(O.O_CLOEXEC);
   const [errRead, errWrite] = await shell.pipe2(O.O_CLOEXEC);
   const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, argv[0] === "env" ? ENV_PATH : `${BIN}/${argv[0] ?? ""}`, {
@@ -61,7 +64,9 @@ async function childrenOf(parent: number): Promise<number[]> {
   const children: number[] = [];
   for (const pid of await procPids(machine)) {
     try {
-      const stat = new TextDecoder().decode((await shell.nuriteo_readfile(AT.AT_FDCWD, `/proc/${pid}/stat`, 0, 4096)).buf);
+      const stat = new TextDecoder().decode(
+        (await shell.nuriteo_readfile(AT.AT_FDCWD, `/proc/${pid}/stat`, 0, 4096)).buf
+      );
       if (Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]) === parent) children.push(pid);
     } catch (error) {
       if (!(error instanceof SyscallError)) throw error;
@@ -80,7 +85,11 @@ async function childOf(parent: number): Promise<number> {
 }
 
 {
-  assert.deepEqual(await kernelSh(`echo -n a; echo -n "b c"; echo`), { stdout: "ab c\n", stderr: "", status: { kind: "exited", code: 0 } });
+  assert.deepEqual(await kernelSh(`echo -n a; echo -n "b c"; echo`), {
+    stdout: "ab c\n",
+    stderr: "",
+    status: { kind: "exited", code: 0 }
+  });
   check("echo -n");
 }
 
@@ -92,7 +101,11 @@ async function childOf(parent: number): Promise<number> {
 
 {
   const missing = await kernelSh("nosuchcommand arg");
-  assert.deepEqual(missing, { stdout: "", stderr: "sh: 1: nosuchcommand: not found\n", status: { kind: "exited", code: 127 } });
+  assert.deepEqual(missing, {
+    stdout: "",
+    stderr: "sh: 1: nosuchcommand: not found\n",
+    status: { kind: "exited", code: 127 }
+  });
   await writeFile(`${KERNEL_DIR}/plain`, "data\n", 0o644);
   const denied = await kernelSh("$D/plain; echo $?");
   assert.equal(denied.stdout, "126\n");
@@ -111,8 +124,16 @@ async function childOf(parent: number): Promise<number> {
     { kind: "dup2", from: outWrite, to: 1 }
   ] as const;
   const envp = [`PATH=${BIN}`];
-  const outer = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/sh`, { argv: ["sh", "-c", "block; echo status $?"], envp, actions: [...actions] });
-  const last = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/sh`, { argv: ["sh", "-c", "block"], envp, actions: [...actions] });
+  const outer = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/sh`, {
+    argv: ["sh", "-c", "block; echo status $?"],
+    envp,
+    actions: [...actions]
+  });
+  const last = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/sh`, {
+    argv: ["sh", "-c", "block"],
+    envp,
+    actions: [...actions]
+  });
   await shell.close(stdinRead);
   await shell.close(outWrite);
   const lines = new Lines(machine.reader, outRead);
@@ -122,7 +143,11 @@ async function childOf(parent: number): Promise<number> {
   assert.equal(await lines.next(), `status ${128 + SIG.SIGTERM}`, "$? of a command killed by SIGTERM");
   assert.deepEqual(await wait(machine, outer), { kind: "exited", code: 0 });
   await shell.kill(await childOf(last), SIG.SIGTERM);
-  assert.deepEqual(await wait(machine, last), { kind: "exited", code: 128 + SIG.SIGTERM }, "the shell exits 128+15 when its last command was killed, as dash does");
+  assert.deepEqual(
+    await wait(machine, last),
+    { kind: "exited", code: 128 + SIG.SIGTERM },
+    "the shell exits 128+15 when its last command was killed, as dash does"
+  );
   await shell.close(stdinWrite);
   await shell.close(outRead);
   check("a command killed by SIGTERM reports 128+15 in $? and as the shell's exit status");
@@ -130,7 +155,7 @@ async function childOf(parent: number): Promise<number> {
 
 {
   await writeFile(`${KERNEL_DIR}/direct`, `#!${BIN}/sh\necho direct "$0" "$1" $#\n`, 0o755);
-  await writeFile(`${KERNEL_DIR}/viaenv`, "#!/usr/bin/env sh\n# a comment line\necho viaenv \"$0\" \"$1\" $#\n", 0o755);
+  await writeFile(`${KERNEL_DIR}/viaenv`, '#!/usr/bin/env sh\n# a comment line\necho viaenv "$0" "$1" $#\n', 0o755);
   const run = await kernelSh("$D/direct one && $D/viaenv two");
   assert.equal(run.stderr, "");
   assert.equal(run.stdout, `direct ${KERNEL_DIR}/direct one 1\nviaenv ${KERNEL_DIR}/viaenv two 1\n`);
@@ -146,12 +171,18 @@ async function childOf(parent: number): Promise<number> {
   assert.deepEqual(exec.status, { kind: "exited", code: 0 });
   const clean = JSON.parse((await runKernel(["env", "-i", "B=2", `PATH=${BIN}`, "args"])).stdout);
   assert.deepEqual(clean.env, { B: "2", PATH: BIN }, "-i clears the environment and the new PATH finds the command");
-  assert.equal((await runKernel(["env", "-i", "X=1", "Y=2"])).stdout, "X=1\nY=2\n", "no command prints the environment");
+  assert.equal(
+    (await runKernel(["env", "-i", "X=1", "Y=2"])).stdout,
+    "X=1\nY=2\n",
+    "no command prints the environment"
+  );
   assert.deepEqual(await runKernel(["env", "nosuch"]).then(({ stderr, status }) => ({ stderr, status })), {
     stderr: "env: 'nosuch': No such file or directory\n",
     status: { kind: "exited", code: 127 }
   });
-  check("env execs a registered program in its own process, with -i and NAME=VALUE; prints the environment; 127 when not found");
+  check(
+    "env execs a registered program in its own process, with -i and NAME=VALUE; prints the environment; 127 when not found"
+  );
 }
 
 {
@@ -172,7 +203,11 @@ async function childOf(parent: number): Promise<number> {
   const child = await childOf(pid);
   assert.notEqual(child, pid, "a script the registry does not have runs in a child");
   await shell.kill(child, SIG.SIGTERM);
-  assert.deepEqual(await wait(machine, pid), { kind: "signaled", signal: SIG.SIGTERM, core: false }, "env ends by the signal that ended its child");
+  assert.deepEqual(
+    await wait(machine, pid),
+    { kind: "signaled", signal: SIG.SIGTERM, core: false },
+    "env ends by the signal that ended its child"
+  );
   await shell.close(stdinWrite);
   await shell.close(outRead);
   check("env spawns a command the registry lacks and re-raises the signal that killed it");
@@ -196,7 +231,11 @@ async function childOf(parent: number): Promise<number> {
     ].join("\n")
   ).join("\n");
   const script = `before=$(ls /proc/$$/fd)\n${body}\nafter=$(ls /proc/$$/fd)\n[ "$before" = "$after" ] && echo fds-same || echo "fds before: $before after: $after"`;
-  assert.equal(script.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("here") && line !== "EOF").length >= 200, true, "at least 200 commands");
+  assert.equal(
+    script.split("\n").filter((line) => line.trim() !== "" && !line.startsWith("here") && line !== "EOF").length >= 200,
+    true,
+    "at least 200 commands"
+  );
   const run = await kernelSh(script);
   assert.equal(run.stderr, "");
   assert.equal(run.stdout, "fds-same\n", "the shell's descriptors after the script are the ones it had before");
@@ -204,7 +243,11 @@ async function childOf(parent: number): Promise<number> {
 }
 
 {
-  assert.deepEqual(await procPids(machine), [1, machine.shellPid], "no process besides the harness shell is left in /proc");
+  assert.deepEqual(
+    await procPids(machine),
+    [1, machine.shellPid],
+    "no process besides the harness shell is left in /proc"
+  );
   for (let waited = 0; (await machine.client.processes()).runners > before.runners; waited += 20) {
     assert.ok(waited < 5_000, "every worker's exit event arrives");
     await sleep(20);

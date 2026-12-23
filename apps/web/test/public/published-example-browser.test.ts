@@ -58,10 +58,7 @@ const core = http.createServer(async (request, response) => {
     if (forkRequests.filter((entry) => entry.cookie?.includes("active")).length === 1) {
       return problem(response, 503, "COMMIT_OUTCOME_UNKNOWN");
     }
-    response.setHeader(
-      "location",
-      `/api/v1/workspaces/organizations/${organizationId}/projects/${projectId}`
-    );
+    response.setHeader("location", `/api/v1/workspaces/organizations/${organizationId}/projects/${projectId}`);
     return json(response, forkResult(), 201);
   }
 
@@ -73,14 +70,23 @@ const core = http.createServer(async (request, response) => {
   if (request.method === "GET" && requestPath.startsWith("/api/v1/notifications")) {
     return problem(response, 503, "UNAVAILABLE");
   }
-  if (request.method === "GET" && requestPath.startsWith(`/api/v1/workspaces/organizations/${organizationId}/projects?`)) {
+  if (
+    request.method === "GET" &&
+    requestPath.startsWith(`/api/v1/workspaces/organizations/${organizationId}/projects?`)
+  ) {
     return json(response, { items: [project()], nextCursor: null });
   }
-  if (request.method === "GET" && requestPath === `/api/v1/workspaces/organizations/${organizationId}/projects/${projectId}`) {
+  if (
+    request.method === "GET" &&
+    requestPath === `/api/v1/workspaces/organizations/${organizationId}/projects/${projectId}`
+  ) {
     response.setHeader("etag", '"project-v1"');
     return json(response, project());
   }
-  if (request.method === "GET" && requestPath.startsWith(`/api/v1/workspaces/organizations/${organizationId}/projects/${projectId}/roles`)) {
+  if (
+    request.method === "GET" &&
+    requestPath.startsWith(`/api/v1/workspaces/organizations/${organizationId}/projects/${projectId}/roles`)
+  ) {
     return json(response, { items: [], nextCursor: null });
   }
   if (request.method === "GET" && requestPath.startsWith(`/api/v1/organizations/${organizationId}/members`)) {
@@ -226,7 +232,12 @@ function publicExample() {
 function workspaces() {
   return [
     { ownerType: "user", ownerId: userId, displayLabel: "Personal", storageScopeId: userScopeId },
-    { ownerType: "organization", ownerId: organizationId, displayLabel: "Team Workspace", storageScopeId: organizationScopeId }
+    {
+      ownerType: "organization",
+      ownerId: organizationId,
+      displayLabel: "Team Workspace",
+      storageScopeId: organizationScopeId
+    }
   ];
 }
 
@@ -319,16 +330,18 @@ function json(response: http.ServerResponse, value: unknown, status = 200): void
 function problem(response: http.ServerResponse, status: number, code: string): void {
   response.statusCode = status;
   response.setHeader("content-type", "application/problem+json");
-  response.end(JSON.stringify({
-    type: "about:blank",
-    title: "Rejected",
-    status,
-    detail: "Rejected.",
-    instance: forkPath,
-    code,
-    request_id: "published-example-browser",
-    errors: []
-  }));
+  response.end(
+    JSON.stringify({
+      type: "about:blank",
+      title: "Rejected",
+      status,
+      detail: "Rejected.",
+      instance: forkPath,
+      code,
+      request_id: "published-example-browser",
+      errors: []
+    })
+  );
 }
 
 async function listen(server: http.Server): Promise<void> {

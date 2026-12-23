@@ -53,7 +53,11 @@ async function testEnvironmentRequests(): Promise<void> {
   });
   const listed = await getProjectEnvironment(client, { owner: OWNER, projectId: PROJECT_ID });
   assert.equal(listed.data.items[1]?.value, null);
-  await writeEnvironmentVariable(client, { owner: OWNER, projectId: PROJECT_ID, name: "TOKEN", kind: "secret", value: "hunter2" }, { csrfToken: CSRF });
+  await writeEnvironmentVariable(
+    client,
+    { owner: OWNER, projectId: PROJECT_ID, name: "TOKEN", kind: "secret", value: "hunter2" },
+    { csrfToken: CSRF }
+  );
   await importEnvironmentVariables(
     client,
     { owner: OWNER, projectId: PROJECT_ID, kind: "plain", overwrite: false, items: [{ name: "A", value: "1" }] },
@@ -63,15 +67,22 @@ async function testEnvironmentRequests(): Promise<void> {
   const runtime = await getRuntimeEnvironment(client, { owner: OWNER, projectId: PROJECT_ID });
   assert.deepEqual(runtime.data.items, [{ name: "TOKEN", value: "line one\nline two", secret: true }]);
 
-  assert.deepEqual(calls.map((call) => [call.init?.method, call.url.replace(/^https?:\/\/[^/]+/u, "")]), [
-    ["GET", `${BASE}/environment`],
-    ["POST", `${BASE}/environment/variables`],
-    ["POST", `${BASE}/environment/import`],
-    ["DELETE", `${BASE}/environment/variables/A`],
-    ["GET", `${BASE}/runtime-environment`]
-  ]);
+  assert.deepEqual(
+    calls.map((call) => [call.init?.method, call.url.replace(/^https?:\/\/[^/]+/u, "")]),
+    [
+      ["GET", `${BASE}/environment`],
+      ["POST", `${BASE}/environment/variables`],
+      ["POST", `${BASE}/environment/import`],
+      ["DELETE", `${BASE}/environment/variables/A`],
+      ["GET", `${BASE}/runtime-environment`]
+    ]
+  );
   assert.deepEqual(JSON.parse(String(calls[1]?.init?.body)), { name: "TOKEN", kind: "secret", value: "hunter2" });
-  assert.deepEqual(JSON.parse(String(calls[2]?.init?.body)), { kind: "plain", overwrite: false, items: [{ name: "A", value: "1" }] });
+  assert.deepEqual(JSON.parse(String(calls[2]?.init?.body)), {
+    kind: "plain",
+    overwrite: false,
+    items: [{ name: "A", value: "1" }]
+  });
   for (const call of calls) {
     assert.equal(new Headers(call.init?.headers).has("x-csrf-token"), call.init?.method !== "GET");
   }
@@ -94,7 +105,10 @@ async function testSecretValuesAreRefusedInSettingsResponses(): Promise<void> {
     limits: LIMITS
   };
   const duplicated = createApiClient({ fetch: async () => Response.json(duplicate) });
-  await assert.rejects(getProjectEnvironment(duplicated, { owner: OWNER, projectId: PROJECT_ID }), ApiInvalidResponseError);
+  await assert.rejects(
+    getProjectEnvironment(duplicated, { owner: OWNER, projectId: PROJECT_ID }),
+    ApiInvalidResponseError
+  );
 }
 
 async function testRequestValidationFailsBeforeFetch(): Promise<void> {
@@ -113,7 +127,10 @@ async function testRequestValidationFailsBeforeFetch(): Promise<void> {
     importEnvironmentVariables(client, { ...target, kind: "plain", overwrite: true, items: [] }, { csrfToken: CSRF }),
     ApiConfigurationError
   );
-  await assert.rejects(deleteEnvironmentVariable(client, { ...target, name: "../x" }, { csrfToken: CSRF }), ApiConfigurationError);
+  await assert.rejects(
+    deleteEnvironmentVariable(client, { ...target, name: "../x" }, { csrfToken: CSRF }),
+    ApiConfigurationError
+  );
 }
 
 function testNameRules(): void {

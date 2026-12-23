@@ -56,7 +56,10 @@ const otherProject = sessions.create({
   port: 5173,
   container
 });
-assert.equal(sessions.find({ origin: "https://preview.local", projectId: "project-a", port: 5173 }).sessionId, secondPort.sessionId);
+assert.equal(
+  sessions.find({ origin: "https://preview.local", projectId: "project-a", port: 5173 }).sessionId,
+  secondPort.sessionId
+);
 assert.deepEqual(
   sessions.list({ origin: "https://preview.local", projectId: "project-a" }).map((entry) => entry.port),
   [5173, 4173]
@@ -249,11 +252,10 @@ assert.equal(afterRestart.code, "ENOCLIENT");
 assert.equal(clientOneMessages.at(-1).type, "preview:overlay");
 assert.equal(clientOneMessages.at(-1).state.lastError.code, "ENOCLIENT");
 const overlay = serviceWorker.overlayState("client-1");
-assert.deepEqual(overlay.diagnostics.map((entry) => `${entry.source}:${entry.level}:${entry.message}`), [
-  "console:warn:vite warning",
-  "build:error:Unexpected token",
-  "service-worker:error:ENOCLIENT"
-]);
+assert.deepEqual(
+  overlay.diagnostics.map((entry) => `${entry.source}:${entry.level}:${entry.message}`),
+  ["console:warn:vite warning", "build:error:Unexpected token", "service-worker:error:ENOCLIENT"]
+);
 assert.equal(overlay.lastError.code, "ENOCLIENT");
 
 console.log("preview session relay test ok");

@@ -2,7 +2,15 @@ import { CLI_ALIASES, CLI_OPTIONS } from "./generated/node-data.ts";
 import type { CliOption, CliOptionValue } from "./generated/node-data.ts";
 
 /** The `lib/internal/main/*` module node.cc's StartExecution picks for a command line. */
-export type NodeMain = "run_main_module" | "watch_mode" | "eval_string" | "eval_stdin" | "print_help" | "check_syntax" | "test_runner" | "repl";
+export type NodeMain =
+  | "run_main_module"
+  | "watch_mode"
+  | "eval_string"
+  | "eval_stdin"
+  | "print_help"
+  | "check_syntax"
+  | "test_runner"
+  | "repl";
 
 /** A parsed `node [options] [script | -e code | -] [args]`. */
 export type NodeCommand = {
@@ -48,7 +56,12 @@ function setValue(options: Map<string, CliOptionValue>, option: CliOption, value
       return;
     case "hostPort": {
       const at = value.lastIndexOf(":");
-      options.set(option.name, at === -1 ? { host: "127.0.0.1", port: Number(value) } : { host: value.slice(0, at), port: Number(value.slice(at + 1)) });
+      options.set(
+        option.name,
+        at === -1
+          ? { host: "127.0.0.1", port: Number(value) }
+          : { host: value.slice(0, at), port: Number(value.slice(at + 1)) }
+      );
       return;
     }
     default:
@@ -121,7 +134,8 @@ export function parseNodeCommand(argv: readonly string[], nodeOptions = ""): Nod
   const argv0 = argv[0] ?? "node";
   const fromEnv = splitNodeOptions(nodeOptions);
   const envEnd = consume(argv0, fromEnv, 0, options, undefined);
-  if (envEnd < fromEnv.length) throw new NodeCliError(`${argv0}: ${fromEnv[envEnd] ?? ""} is not allowed in NODE_OPTIONS`);
+  if (envEnd < fromEnv.length)
+    throw new NodeCliError(`${argv0}: ${fromEnv[envEnd] ?? ""} is not allowed in NODE_OPTIONS`);
   const at = consume(argv0, argv, 1, options, execArgv);
   checkOpenSSLOptions(argv0, options);
   const rest = argv.slice(at);
@@ -153,7 +167,8 @@ export function nodeMain({ argv, options }: NodeCommand, stdinIsTTY: () => boole
   if (on("--version")) return "version";
   for (const [name, reason] of UNSUPPORTED) {
     const value = options.get(name);
-    if (value !== undefined && value !== false) throw new NodeCliError(`${argv0}: ${name} is not supported in this environment: ${reason}`);
+    if (value !== undefined && value !== false)
+      throw new NodeCliError(`${argv0}: ${name} is not supported in this environment: ${reason}`);
   }
   const evaluates = options.has("--eval");
   const paths = options.get("--watch-path");
@@ -167,9 +182,12 @@ export function nodeMain({ argv, options }: NodeCommand, stdinIsTTY: () => boole
     [watching && evaluates, "--watch or --eval"],
     [watching && on("--interactive"), "--watch or --interactive"]
   ] as const;
-  const errors = conflicts.flatMap(([both, names]) => (both ? [`${argv0}: either ${names} can be used, not both`] : []));
+  const errors = conflicts.flatMap(([both, names]) =>
+    both ? [`${argv0}: either ${names} can be used, not both`] : []
+  );
   if (errors.length > 0) throw new NodeCliError(errors.join("\n"));
-  if (script === "inspect") throw new NodeCliError(`${argv0}: inspect is not supported in this environment: there is no V8 inspector`);
+  if (script === "inspect")
+    throw new NodeCliError(`${argv0}: inspect is not supported in this environment: there is no V8 inspector`);
   if (on("--help")) return "print_help";
   if (evaluates && !on("--interactive")) return "eval_string";
   if (on("--check")) return "check_syntax";
@@ -183,7 +201,8 @@ export function nodeMain({ argv, options }: NodeCommand, stdinIsTTY: () => boole
 /** PerProcessOptions::CheckOptions' OpenSSL checks (src/node_options.cc): every error, each on its line, before any JS runs. */
 function checkOpenSSLOptions(argv0: string, options: ReadonlyMap<string, CliOptionValue>): void {
   const errors: string[] = [];
-  if (options.get("--use-openssl-ca") === true && options.get("--use-bundled-ca") === true) errors.push("either --use-openssl-ca or --use-bundled-ca can be used, not both");
+  if (options.get("--use-openssl-ca") === true && options.get("--use-bundled-ca") === true)
+    errors.push("either --use-openssl-ca or --use-bundled-ca can be used, not both");
   const heap = Number(options.get("--secure-heap") ?? 0);
   if (heap >= 2) {
     const powerOfTwo = (value: number): boolean => (value & (value - 1)) === 0;
@@ -195,7 +214,13 @@ function checkOpenSSLOptions(argv0: string, options: ReadonlyMap<string, CliOpti
 }
 
 /** Parses option words from `start` into `options`; returns where the options end. `execArgv` is undefined for NODE_OPTIONS. */
-function consume(argv0: string, words: readonly string[], start: number, options: Map<string, CliOptionValue>, execArgv: string[] | undefined): number {
+function consume(
+  argv0: string,
+  words: readonly string[],
+  start: number,
+  options: Map<string, CliOptionValue>,
+  execArgv: string[] | undefined
+): number {
   const fromEnv = execArgv === undefined;
   let at = start;
   for (; at < words.length; at += 1) {
@@ -209,14 +234,21 @@ function consume(argv0: string, words: readonly string[], start: number, options
     if (inline === undefined && isV8Flag(word)) continue;
     let names = ALIASES.get(name) ?? [name];
     // `-p <code>` is `-pe <code>` (the "--print <arg>" alias) when no --eval came first.
-    if ((name === "-p" || name === "--print") && inline === undefined && !options.has("--eval") && at + 1 < words.length && !(words[at + 1] ?? "-").startsWith("-")) {
+    if (
+      (name === "-p" || name === "--print") &&
+      inline === undefined &&
+      !options.has("--eval") &&
+      at + 1 < words.length &&
+      !(words[at + 1] ?? "-").startsWith("-")
+    ) {
       names = ["--print", "--eval"];
     }
     for (const canonical of names) {
       const negated = canonical.startsWith("--no-") ? OPTIONS.get(`--${canonical.slice(5)}`) : undefined;
       const option = OPTIONS.get(canonical) ?? negated;
       if (option === undefined) throw new NodeCliError(`${argv0}: bad option: ${word}`);
-      if (fromEnv && option.envVarSettings !== ALLOWED_IN_ENVVAR) throw new NodeCliError(`${argv0}: ${word} is not allowed in NODE_OPTIONS`);
+      if (fromEnv && option.envVarSettings !== ALLOWED_IN_ENVVAR)
+        throw new NodeCliError(`${argv0}: ${word} is not allowed in NODE_OPTIONS`);
       if (option === negated) {
         options.set(option.name, false);
         continue;

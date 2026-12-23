@@ -42,7 +42,13 @@ const settingsGroupStyles = tv({
   defaultVariants: { density: "comfortable", layout: "default", tone: "default" }
 });
 
-export function SettingsGroup({ children, density = "comfortable", description, title, tone = "default" }: Readonly<{
+export function SettingsGroup({
+  children,
+  density = "comfortable",
+  description,
+  title,
+  tone = "default"
+}: Readonly<{
   children: ReactNode;
   density?: "comfortable" | "compact";
   description?: string;
@@ -61,7 +67,13 @@ export function SettingsGroup({ children, density = "comfortable", description, 
   );
 }
 
-export function SettingsRow({ children, density = "comfortable", description, layout = "default", title }: Readonly<{
+export function SettingsRow({
+  children,
+  density = "comfortable",
+  description,
+  layout = "default",
+  title
+}: Readonly<{
   children: ReactNode;
   density?: "comfortable" | "compact";
   description?: string;
@@ -83,4 +95,3 @@ export function SettingsRow({ children, density = "comfortable", description, la
 export function SettingsValue({ children }: Readonly<{ children: ReactNode }>) {
   return <span className={settingsGroupStyles().value()}>{children}</span>;
 }
-

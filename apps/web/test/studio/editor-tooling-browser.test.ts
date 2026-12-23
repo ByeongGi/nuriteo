@@ -47,7 +47,10 @@ for (const worker of ["project-prettier.worker.ts", "project-eslint.worker.ts"])
     target: "es2022"
   });
 }
-fs.writeFileSync(path.join(fixtureRoot, "index.html"), '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script type="module" src="/fixture.js"></script>\n');
+fs.writeFileSync(
+  path.join(fixtureRoot, "index.html"),
+  '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"><div id="root"></div><script type="module" src="/fixture.js"></script>\n'
+);
 
 const server = http.createServer((request, response) => {
   response.setHeader("Cross-Origin-Embedder-Policy", "require-corp");
@@ -76,9 +79,17 @@ try {
   await editor.waitFor();
 
   // ESLint: the recommended rules as warnings, plus the flat config's literal entry.
-  await waitForDiagnostics(page, (diagnostics) => diagnostics.some((diagnostic) => diagnostic.source === "eslint" && diagnostic.code === "no-debugger"));
+  await waitForDiagnostics(page, (diagnostics) =>
+    diagnostics.some((diagnostic) => diagnostic.source === "eslint" && diagnostic.code === "no-debugger")
+  );
   const lintFindings = (await diagnostics(page)).filter((diagnostic) => diagnostic.source === "eslint");
-  assert.deepEqual(lintFindings.map((diagnostic) => [diagnostic.code, diagnostic.line, diagnostic.severity]).toSorted(), [["no-debugger", 3, 4], ["no-var", 1, 8]]);
+  assert.deepEqual(
+    lintFindings.map((diagnostic) => [diagnostic.code, diagnostic.line, diagnostic.severity]).toSorted(),
+    [
+      ["no-debugger", 3, 4],
+      ["no-var", 1, 8]
+    ]
+  );
 
   // A quick fix from ESLint: `var` becomes `let`.
   await page.evaluate(() => {
@@ -93,10 +104,19 @@ try {
 
   // Shift+Alt+F formats with the project's .prettierrc: no semicolons, single quotes.
   await editor.press("Shift+Alt+F");
-  await page.waitForFunction(() => window.__editorToolingProbe.value === "let greeting = 'hello'\nexport function App() {\n  debugger\n  return <p>{greeting}</p>\n}\n");
+  await page.waitForFunction(
+    () =>
+      window.__editorToolingProbe.value ===
+      "let greeting = 'hello'\nexport function App() {\n  debugger\n  return <p>{greeting}</p>\n}\n"
+  );
 
   // A file Prettier cannot parse keeps its text and gets a marker where parsing stopped.
-  await page.evaluate(() => window.__editorToolingProbe.monaco.editor.getModels().find((model) => model.uri.path.endsWith("src/App.jsx"))?.setValue("const = ;\n"));
+  await page.evaluate(() =>
+    window.__editorToolingProbe.monaco.editor
+      .getModels()
+      .find((model) => model.uri.path.endsWith("src/App.jsx"))
+      ?.setValue("const = ;\n")
+  );
   await editor.press("Shift+Alt+F");
   await waitForDiagnostics(page, (diagnostics) => diagnostics.some((diagnostic) => diagnostic.source === "prettier"));
   const prettierProblem = (await diagnostics(page)).find((diagnostic) => diagnostic.source === "prettier");
@@ -105,16 +125,23 @@ try {
   assert.equal(await page.evaluate(() => window.__editorToolingProbe.value), "const = ;\n");
 
   // Format-on-save formats before the save reads the text.
-  await page.evaluate(() => window.__editorToolingProbe.monaco.editor.getModels().find((model) => model.uri.path.endsWith("src/App.jsx"))?.setValue('const   saved = "yes";\n'));
+  await page.evaluate(() =>
+    window.__editorToolingProbe.monaco.editor
+      .getModels()
+      .find((model) => model.uri.path.endsWith("src/App.jsx"))
+      ?.setValue('const   saved = "yes";\n')
+  );
   await waitForDiagnostics(page, (diagnostics) => !diagnostics.some((diagnostic) => diagnostic.source === "prettier"));
   await page.evaluate(() => window.__editorToolingProbe.formatForSave());
   assert.equal(await page.evaluate(() => window.__editorToolingProbe.value), "const saved = 'yes'\n");
 
   assert.deepEqual(errors, []);
-  console.log("editor tooling browser ok (Prettier format, syntax error marker, ESLint markers, quick fix, format on save)");
+  console.log(
+    "editor tooling browser ok (Prettier format, syntax error marker, ESLint markers, quick fix, format on save)"
+  );
 } finally {
   await browser.close();
-  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   fs.rmSync(fixtureRoot, { force: true, recursive: true });
 }
 
@@ -122,7 +149,10 @@ function diagnostics(page: Page): Promise<readonly EditorDiagnostic[]> {
   return page.evaluate(() => window.__editorToolingProbe.diagnostics);
 }
 
-async function waitForDiagnostics(page: Page, predicate: (diagnostics: readonly EditorDiagnostic[]) => boolean): Promise<void> {
+async function waitForDiagnostics(
+  page: Page,
+  predicate: (diagnostics: readonly EditorDiagnostic[]) => boolean
+): Promise<void> {
   const deadline = Date.now() + 20_000;
   while (Date.now() < deadline) {
     if (predicate(await diagnostics(page))) return;

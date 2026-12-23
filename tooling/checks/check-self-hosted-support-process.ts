@@ -1,11 +1,24 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-type Severity = { level: string; cvssMinimum: number; acknowledgeHours: number; triageHours: number; targetResolutionDays: number };
-const policy = JSON.parse(fs.readFileSync("release/gates/platform/security/vulnerability-response-policy.json", "utf8")) as {
+type Severity = {
+  level: string;
+  cvssMinimum: number;
+  acknowledgeHours: number;
+  triageHours: number;
+  targetResolutionDays: number;
+};
+const policy = JSON.parse(
+  fs.readFileSync("release/gates/platform/security/vulnerability-response-policy.json", "utf8")
+) as {
   schemaVersion: number;
   taskId: string;
-  reporting: { preferred: string; publicIssueSecretsForbidden: boolean; automaticSupportBundleUpload: boolean; bugBountyOffered: boolean };
+  reporting: {
+    preferred: string;
+    publicIssueSecretsForbidden: boolean;
+    automaticSupportBundleUpload: boolean;
+    bugBountyOffered: boolean;
+  };
   supportedVersions: { previousMinorOverlapDays: number; endOfSupportNoticeDays: number };
   severity: Severity[];
   releaseBlockers: string[];
@@ -31,13 +44,24 @@ assert.equal(policy.reporting.automaticSupportBundleUpload, false);
 assert.equal(policy.reporting.bugBountyOffered, false);
 assert.equal(policy.supportedVersions.previousMinorOverlapDays, 90);
 assert.equal(policy.supportedVersions.endOfSupportNoticeDays, 90);
-assert.deepEqual(policy.severity.map(({ level }) => level), ["critical", "high", "medium", "low"]);
+assert.deepEqual(
+  policy.severity.map(({ level }) => level),
+  ["critical", "high", "medium", "low"]
+);
 for (let index = 1; index < policy.severity.length; index += 1) {
   assert.ok(policy.severity[index - 1]!.cvssMinimum > policy.severity[index]!.cvssMinimum);
   assert.ok(policy.severity[index - 1]!.acknowledgeHours <= policy.severity[index]!.acknowledgeHours);
 }
 assert.ok(policy.releaseBlockers.includes("unresolved-critical-or-high"));
-assert.deepEqual(policy.incidentStates, ["reported", "acknowledged", "triaged", "contained", "remediated", "disclosed", "closed"]);
+assert.deepEqual(policy.incidentStates, [
+  "reported",
+  "acknowledged",
+  "triaged",
+  "contained",
+  "remediated",
+  "disclosed",
+  "closed"
+]);
 assert.equal(policy.disclosure.mode, "coordinated");
 assert.equal(policy.disclosure.creditRequiresConsent, true);
 assert.equal(policy.disclosure.publishAfter.length, 3);
@@ -45,7 +69,10 @@ assert.equal(policy.disclosure.publishAfter.length, 3);
 assert.equal(drill.schemaVersion, 1);
 assert.equal(drill.taskId, policy.taskId);
 assert.equal(drill.secretMaterialPresent, false);
-assert.deepEqual(drill.events.map(({ state }) => state), policy.incidentStates);
+assert.deepEqual(
+  drill.events.map(({ state }) => state),
+  policy.incidentStates
+);
 const severity = policy.severity.find(({ level }) => level === drill.severity);
 assert.ok(severity !== undefined);
 const started = Date.parse(drill.startedAt);
@@ -67,16 +94,23 @@ const normalizedSecurity = security.replace(/\s+/gu, " ");
 const guide = fs.readFileSync("docs/security/vulnerability-and-incident-response.md", "utf8");
 const criticalPolicy = policy.severity.find(({ level }) => level === "critical");
 assert.ok(criticalPolicy !== undefined);
-for (const term of ["Security → Report a vulnerability", "Do not open a public issue", `${criticalPolicy.acknowledgeHours} hours`, "bug bounty"])
+for (const term of [
+  "Security → Report a vulnerability",
+  "Do not open a public issue",
+  `${criticalPolicy.acknowledgeHours} hours`,
+  "bug bounty"
+])
   assert.ok(normalizedSecurity.includes(term), `SECURITY.md missing ${term}`);
 for (const term of ["Critical", "Incident Commander", "coordinated advisory", "best-effort", "Managed cloud"])
   assert.ok(guide.includes(term), `response guide missing ${term}`);
 
-console.log(JSON.stringify({
-  status: "pass",
-  task: policy.taskId,
-  severityLevels: policy.severity.length,
-  roles: policy.roles.length,
-  drillStates: drill.events.length,
-  criticalAcknowledgementHours: severity.acknowledgeHours
-}));
+console.log(
+  JSON.stringify({
+    status: "pass",
+    task: policy.taskId,
+    severityLevels: policy.severity.length,
+    roles: policy.roles.length,
+    drillStates: drill.events.length,
+    criticalAcknowledgementHours: severity.acknowledgeHours
+  })
+);

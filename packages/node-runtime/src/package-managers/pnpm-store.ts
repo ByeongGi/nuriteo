@@ -1,5 +1,9 @@
 import { join, relative } from "../builtins/path.ts";
-import { runInstallTransaction, type InstallTransactionOptions, type InstallTransactionResult } from "./install-transaction.ts";
+import {
+  runInstallTransaction,
+  type InstallTransactionOptions,
+  type InstallTransactionResult
+} from "./install-transaction.ts";
 import type { PackageManagerWorkspaceReader, PackageManagerWorkspaceWriter } from "./workspace.ts";
 
 export interface PnpmWorkspaceReader extends PackageManagerWorkspaceReader {}
@@ -67,8 +71,9 @@ export function createPnpmStorePlan(options: PnpmStorePlanOptions): PnpmStorePla
   const workspacePatterns = readWorkspacePatterns(options.reader.readText(join(cwd, "pnpm-workspace.yaml")));
   const workspacePackages = discoverWorkspacePackages(options.reader, cwd, workspacePatterns);
   const packageByName = new Map(workspacePackages.map((pkg) => [pkg.name, pkg]));
-  const rootDependencies = Object.entries(rootManifest.dependencies || {})
-    .filter(([, specifier]) => specifier === "workspace:*");
+  const rootDependencies = Object.entries(rootManifest.dependencies || {}).filter(
+    ([, specifier]) => specifier === "workspace:*"
+  );
   const rootLinks = rootDependencies.map(([name]) => {
     const dependency = packageByName.get(name);
     if (!dependency) throw new Error(`Missing pnpm workspace package: ${name}`);
@@ -94,9 +99,15 @@ export function createPnpmStorePlan(options: PnpmStorePlanOptions): PnpmStorePla
   };
 }
 
-export function applyPnpmStorePlan(plan: PnpmStorePlan, writer: PnpmWorkspaceWriter, options: PnpmStoreApplyOptions = {}): PnpmStoreApplyResult {
+export function applyPnpmStorePlan(
+  plan: PnpmStorePlan,
+  writer: PnpmWorkspaceWriter,
+  options: PnpmStoreApplyOptions = {}
+): PnpmStoreApplyResult {
   if (!plan.frozenLockfile.valid) {
-    throw new Error(`Cannot apply pnpm store plan with invalid frozen lockfile: ${plan.frozenLockfile.missingLinks.join(", ")}`);
+    throw new Error(
+      `Cannot apply pnpm store plan with invalid frozen lockfile: ${plan.frozenLockfile.missingLinks.join(", ")}`
+    );
   }
   const directoriesCreated = [plan.storeDir, plan.virtualStoreDir, join(dirname(plan.virtualStoreDir), ".bin")];
   const binLinks: PnpmStoreApplyResult["binLinks"] = [];
@@ -109,15 +120,24 @@ export function applyPnpmStorePlan(plan: PnpmStorePlan, writer: PnpmWorkspaceWri
     }
   }
 
-  operations.push(() => writer.writeText(join(plan.virtualStoreDir, "browser-native-plan.json"), JSON.stringify({
-    packageManager: plan.packageManager,
-    rootLinks: plan.rootLinks.map((link) => ({
-      name: link.name,
-      dependencyPath: link.dependencyPath,
-      linkPath: link.linkPath,
-      strategy: link.strategy
-    }))
-  }, null, 2)));
+  operations.push(() =>
+    writer.writeText(
+      join(plan.virtualStoreDir, "browser-native-plan.json"),
+      JSON.stringify(
+        {
+          packageManager: plan.packageManager,
+          rootLinks: plan.rootLinks.map((link) => ({
+            name: link.name,
+            dependencyPath: link.dependencyPath,
+            linkPath: link.linkPath,
+            strategy: link.strategy
+          }))
+        },
+        null,
+        2
+      )
+    )
+  );
   const transaction = runInstallTransaction(operations, options);
 
   return {
@@ -128,7 +148,11 @@ export function applyPnpmStorePlan(plan: PnpmStorePlan, writer: PnpmWorkspaceWri
   };
 }
 
-function createWorkspaceLink(cwd: string, dependency: PnpmWorkspacePackage, strategy: PnpmWorkspaceLink["strategy"]): PnpmWorkspaceLink {
+function createWorkspaceLink(
+  cwd: string,
+  dependency: PnpmWorkspacePackage,
+  strategy: PnpmWorkspaceLink["strategy"]
+): PnpmWorkspaceLink {
   const linkPath = join(cwd, "node_modules", dependency.name);
   return {
     name: dependency.name,
@@ -144,7 +168,12 @@ function createWorkspaceLink(cwd: string, dependency: PnpmWorkspacePackage, stra
   };
 }
 
-function applyLink(writer: PnpmWorkspaceWriter, targetPath: string, linkPath: string, strategy: PnpmWorkspaceLink["strategy"]): void {
+function applyLink(
+  writer: PnpmWorkspaceWriter,
+  targetPath: string,
+  linkPath: string,
+  strategy: PnpmWorkspaceLink["strategy"]
+): void {
   writer.mkdir(dirname(linkPath));
   if (strategy === "symlink" && writer.symlink) {
     writer.symlink(targetPath, linkPath);
@@ -164,7 +193,11 @@ function dirname(path: string): string {
   return path.slice(0, index);
 }
 
-function discoverWorkspacePackages(reader: PnpmWorkspaceReader, cwd: string, patterns: string[]): PnpmWorkspacePackage[] {
+function discoverWorkspacePackages(
+  reader: PnpmWorkspaceReader,
+  cwd: string,
+  patterns: string[]
+): PnpmWorkspacePackage[] {
   const packages: PnpmWorkspacePackage[] = [];
   for (const pattern of patterns) {
     if (!pattern.endsWith("/*")) continue;
@@ -189,7 +222,12 @@ function readWorkspacePatterns(source: string): string[] {
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line.startsWith("- "))
-    .map((line) => line.slice(2).trim().replace(/^["']|["']$/g, ""));
+    .map((line) =>
+      line
+        .slice(2)
+        .trim()
+        .replace(/^["']|["']$/g, "")
+    );
 }
 
 function normalizeBin(bin: PackageJson["bin"]): Record<string, string> {

@@ -67,7 +67,9 @@ function ConfirmationDialog({
         <AlertDialog.Backdrop className={styles.backdrop()} />
         <AlertDialog.Viewport className={styles.viewport()}>
           <AlertDialog.Popup aria-busy={busy} className={styles.popup()} initialFocus={cancelRef}>
-            <div aria-hidden="true" className={styles.indicator()}>!</div>
+            <div aria-hidden="true" className={styles.indicator()}>
+              !
+            </div>
             <div className={styles.copy()}>
               <AlertDialog.Title className={styles.title()}>{title}</AlertDialog.Title>
               <AlertDialog.Description className={styles.description()}>{description}</AlertDialog.Description>

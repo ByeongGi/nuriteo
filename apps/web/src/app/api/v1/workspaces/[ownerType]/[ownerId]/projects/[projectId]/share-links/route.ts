@@ -1,11 +1,18 @@
-import { forwardProjectRequest, hasNoProjectQuery, invalidProjectRoute, projectItemPath } from "#src/lib/api/project-bff.ts";
+import {
+  forwardProjectRequest,
+  hasNoProjectQuery,
+  invalidProjectRoute,
+  projectItemPath
+} from "#src/lib/api/project-bff.ts";
 
-interface Context { readonly params: Promise<{ ownerId: string; ownerType: string; projectId: string }> }
+interface Context {
+  readonly params: Promise<{ ownerId: string; ownerType: string; projectId: string }>;
+}
 
 async function pathFor(request: Request, context: Context) {
   const { ownerId, ownerType, projectId } = await context.params;
   const project = projectItemPath(ownerType, ownerId, projectId);
-  return project === undefined || !hasNoProjectQuery(request) ? undefined : `${project}/share-links` as const;
+  return project === undefined || !hasNoProjectQuery(request) ? undefined : (`${project}/share-links` as const);
 }
 
 export async function GET(request: Request, context: Context): Promise<Response> {
@@ -15,5 +22,7 @@ export async function GET(request: Request, context: Context): Promise<Response>
 
 export async function POST(request: Request, context: Context): Promise<Response> {
   const path = await pathFor(request, context);
-  return path === undefined ? invalidProjectRoute(request) : forwardProjectRequest(request, { method: "POST", path, withBody: true });
+  return path === undefined
+    ? invalidProjectRoute(request)
+    : forwardProjectRequest(request, { method: "POST", path, withBody: true });
 }

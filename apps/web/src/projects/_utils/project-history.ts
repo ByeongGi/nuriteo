@@ -16,13 +16,20 @@ export const VERSION_PAGE_SIZE = 20;
 
 const TIMESTAMP_LOCALES: Readonly<Record<Locale, string>> = { en: "en-US", ko: "ko-KR" };
 
-export function historyLoadedStatus(versionCount: number, recoveryCount: number, t: Pick<Messages, "projectPanels"> = ko): string {
+export function historyLoadedStatus(
+  versionCount: number,
+  recoveryCount: number,
+  t: Pick<Messages, "projectPanels"> = ko
+): string {
   return formatMessage(t.projectPanels.history.loadedStatus, { recovery: recoveryCount, versions: versionCount });
 }
 
-export function appendUniqueVersions(first: readonly ProjectVersion[], second: readonly ProjectVersion[]): readonly ProjectVersion[] {
+export function appendUniqueVersions(
+  first: readonly ProjectVersion[],
+  second: readonly ProjectVersion[]
+): readonly ProjectVersion[] {
   const seen = new Set<string>();
-  return [...first, ...second].filter((item) => seen.has(item.id) ? false : (seen.add(item.id), true));
+  return [...first, ...second].filter((item) => (seen.has(item.id) ? false : (seen.add(item.id), true)));
 }
 
 export function sortRecoveryCheckpoints(items: readonly RecoveryCheckpoint[]): readonly RecoveryCheckpoint[] {
@@ -41,21 +48,28 @@ export function staleProject(cause: unknown): boolean {
 }
 
 export function outcomeMayBeUnknown(cause: unknown): boolean {
-  return cause instanceof ApiTimeoutError ||
+  return (
+    cause instanceof ApiTimeoutError ||
     cause instanceof ApiTransportError ||
     cause instanceof ApiInvalidResponseError ||
     cause instanceof ApiResponseTooLargeError ||
-    (cause instanceof ApiError && (cause.code === "COMMIT_OUTCOME_UNKNOWN" || cause.code === "RECONCILIATION_REQUIRED"));
+    (cause instanceof ApiError && (cause.code === "COMMIT_OUTCOME_UNKNOWN" || cause.code === "RECONCILIATION_REQUIRED"))
+  );
 }
 
 const FAILURE_KEYS = { create: "failureCreate", read: "failureRead", restore: "failureRestore" } as const;
 
-export function historyFailureMessage(cause: unknown, action: "create" | "read" | "restore", t: Pick<Messages, "projectPanels"> = ko): string {
+export function historyFailureMessage(
+  cause: unknown,
+  action: "create" | "read" | "restore",
+  t: Pick<Messages, "projectPanels"> = ko
+): string {
   const h = t.projectPanels.history;
   if (cause instanceof ApiError) {
     if (cause.status === 412 || cause.status === 428) return h.failureStale;
     if (cause.status === 403) return h.failureForbidden;
-    if (cause.code === "COMMIT_OUTCOME_UNKNOWN" || cause.code === "RECONCILIATION_REQUIRED") return h.failureOutcomeUnknown;
+    if (cause.code === "COMMIT_OUTCOME_UNKNOWN" || cause.code === "RECONCILIATION_REQUIRED")
+      return h.failureOutcomeUnknown;
   }
   return h[FAILURE_KEYS[action]];
 }

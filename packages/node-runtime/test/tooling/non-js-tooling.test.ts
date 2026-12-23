@@ -27,10 +27,16 @@ for (const candidate of matrix.candidates.filter((entry) => entry.status === "su
   const artifact = fs.readFileSync(artifactPath);
   const sha256 = crypto.createHash("sha256").update(artifact).digest("hex");
   assert.equal(packageJson.version, candidate.package.version, `${candidate.id} package version drifted`);
-  assert.ok(lockfile.includes(`integrity: ${candidate.package.registryIntegrity}`), `${candidate.id} registry integrity is not pinned in pnpm-lock.yaml`);
+  assert.ok(
+    lockfile.includes(`integrity: ${candidate.package.registryIntegrity}`),
+    `${candidate.id} registry integrity is not pinned in pnpm-lock.yaml`
+  );
   assert.equal(artifact.byteLength, candidate.artifact.bytes, `${candidate.id} artifact size drifted`);
   assert.equal(sha256, candidate.artifact.sha256, `${candidate.id} artifact integrity mismatch`);
-  assert.ok(artifact.byteLength <= candidate.performance.artifactBudgetBytes, `${candidate.id} artifact exceeds budget`);
+  assert.ok(
+    artifact.byteLength <= candidate.performance.artifactBudgetBytes,
+    `${candidate.id} artifact exceeds budget`
+  );
 }
 
 const jq = matrix.candidates.find((entry) => entry.id === "jq-wasm");
@@ -43,12 +49,13 @@ const jqFixturePath = path.join(root, "tests/fixtures/non-js-tooling/jq-input.js
 const boundary = createWasiRuntimeBoundary({ projectRoot: root, readableRoots: [root], writableRoots: [root] });
 validateWasiFilesystemAccess(boundary, jqFixturePath, "read");
 const jqInput = JSON.parse(fs.readFileSync(jqFixturePath, "utf8"));
-assert.deepEqual(
-  jqRuntime.json(jqInput, '[.packages[] | select(.kind == "runtime" and .supported) | .name]'),
-  [["@nuriteo/runtime", "@nuriteo/preview"]]
-);
+assert.deepEqual(jqRuntime.json(jqInput, '[.packages[] | select(.kind == "runtime" and .supported) | .name]'), [
+  ["@nuriteo/runtime", "@nuriteo/preview"]
+]);
 assert.ok(jqColdStartMs <= jq.performance.coldStartBudgetMs, `jq cold start exceeded budget: ${jqColdStartMs}`);
-assert.throws(() => validateWasiFilesystemAccess(boundary, path.resolve(root, "../credential.txt"), "read"), { code: "EWASIPATH" });
+assert.throws(() => validateWasiFilesystemAccess(boundary, path.resolve(root, "../credential.txt"), "read"), {
+  code: "EWASIPATH"
+});
 
 const sqlite = matrix.candidates.find((entry) => entry.id === "sqlite-wasm");
 const sqliteStartedAt = performance.now();
@@ -64,7 +71,10 @@ try {
 } finally {
   db.close();
 }
-assert.ok(sqliteColdStartMs <= sqlite.performance.coldStartBudgetMs, `sqlite cold start exceeded budget: ${sqliteColdStartMs}`);
+assert.ok(
+  sqliteColdStartMs <= sqlite.performance.coldStartBudgetMs,
+  `sqlite cold start exceeded budget: ${sqliteColdStartMs}`
+);
 
 assert.throws(() => validateWasiEnv(boundary, { NPM_TOKEN: "must-not-reach-tool" }), { code: "EWASIENV" });
 assert.throws(() => validateWasiNetwork(boundary, "tcp"), { code: "EWASINETWORK" });

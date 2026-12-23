@@ -8,37 +8,181 @@ import type { Path, Stat, Sys } from "../../../protocol/src/sys/index.ts";
 import type { BindingObject } from "../registry.ts";
 import type { Runtime } from "../runtime.ts";
 
-const { open: O, at: AT, mode: S, dirent: DT, fcntl: F, seek: SEEK, poll: POLL, clock: CLOCK, signal: SIG } = SYSCALL_FLAGS;
+const {
+  open: O,
+  at: AT,
+  mode: S,
+  dirent: DT,
+  fcntl: F,
+  seek: SEEK,
+  poll: POLL,
+  clock: CLOCK,
+  signal: SIG
+} = SYSCALL_FLAGS;
 const PATH_MAX = 4096;
 const NANOS = 1_000_000_000n;
 
 /** wasi_types.h's errno values are the indices of this list. */
 const WASI_ERRNO = [
-  "ESUCCESS", "E2BIG", "EACCES", "EADDRINUSE", "EADDRNOTAVAIL", "EAFNOSUPPORT", "EAGAIN", "EALREADY", "EBADF", "EBADMSG", "EBUSY",
-  "ECANCELED", "ECHILD", "ECONNABORTED", "ECONNREFUSED", "ECONNRESET", "EDEADLK", "EDESTADDRREQ", "EDOM", "EDQUOT", "EEXIST", "EFAULT",
-  "EFBIG", "EHOSTUNREACH", "EIDRM", "EILSEQ", "EINPROGRESS", "EINTR", "EINVAL", "EIO", "EISCONN", "EISDIR", "ELOOP", "EMFILE", "EMLINK",
-  "EMSGSIZE", "EMULTIHOP", "ENAMETOOLONG", "ENETDOWN", "ENETRESET", "ENETUNREACH", "ENFILE", "ENOBUFS", "ENODEV", "ENOENT", "ENOEXEC",
-  "ENOLCK", "ENOLINK", "ENOMEM", "ENOMSG", "ENOPROTOOPT", "ENOSPC", "ENOSYS", "ENOTCONN", "ENOTDIR", "ENOTEMPTY", "ENOTRECOVERABLE",
-  "ENOTSOCK", "ENOTSUP", "ENOTTY", "ENXIO", "EOVERFLOW", "EOWNERDEAD", "EPERM", "EPIPE", "EPROTO", "EPROTONOSUPPORT", "EPROTOTYPE",
-  "ERANGE", "EROFS", "ESPIPE", "ESRCH", "ESTALE", "ETIMEDOUT", "ETXTBSY", "EXDEV", "ENOTCAPABLE"
+  "ESUCCESS",
+  "E2BIG",
+  "EACCES",
+  "EADDRINUSE",
+  "EADDRNOTAVAIL",
+  "EAFNOSUPPORT",
+  "EAGAIN",
+  "EALREADY",
+  "EBADF",
+  "EBADMSG",
+  "EBUSY",
+  "ECANCELED",
+  "ECHILD",
+  "ECONNABORTED",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EDEADLK",
+  "EDESTADDRREQ",
+  "EDOM",
+  "EDQUOT",
+  "EEXIST",
+  "EFAULT",
+  "EFBIG",
+  "EHOSTUNREACH",
+  "EIDRM",
+  "EILSEQ",
+  "EINPROGRESS",
+  "EINTR",
+  "EINVAL",
+  "EIO",
+  "EISCONN",
+  "EISDIR",
+  "ELOOP",
+  "EMFILE",
+  "EMLINK",
+  "EMSGSIZE",
+  "EMULTIHOP",
+  "ENAMETOOLONG",
+  "ENETDOWN",
+  "ENETRESET",
+  "ENETUNREACH",
+  "ENFILE",
+  "ENOBUFS",
+  "ENODEV",
+  "ENOENT",
+  "ENOEXEC",
+  "ENOLCK",
+  "ENOLINK",
+  "ENOMEM",
+  "ENOMSG",
+  "ENOPROTOOPT",
+  "ENOSPC",
+  "ENOSYS",
+  "ENOTCONN",
+  "ENOTDIR",
+  "ENOTEMPTY",
+  "ENOTRECOVERABLE",
+  "ENOTSOCK",
+  "ENOTSUP",
+  "ENOTTY",
+  "ENXIO",
+  "EOVERFLOW",
+  "EOWNERDEAD",
+  "EPERM",
+  "EPIPE",
+  "EPROTO",
+  "EPROTONOSUPPORT",
+  "EPROTOTYPE",
+  "ERANGE",
+  "EROFS",
+  "ESPIPE",
+  "ESRCH",
+  "ESTALE",
+  "ETIMEDOUT",
+  "ETXTBSY",
+  "EXDEV",
+  "ENOTCAPABLE"
 ] as const;
-const E = Object.fromEntries(WASI_ERRNO.map((name, code) => [name, code])) as { readonly [K in (typeof WASI_ERRNO)[number]]: number };
+const E = Object.fromEntries(WASI_ERRNO.map((name, code) => [name, code])) as {
+  readonly [K in (typeof WASI_ERRNO)[number]]: number;
+};
 
 /** uv_mapping.c's uvwasi__translate_uv_error: the libuv errors with a WASI twin; every other one is ENOSYS. */
 const UV_MAPPED: readonly (typeof WASI_ERRNO)[number][] = [
-  "E2BIG", "EACCES", "EADDRINUSE", "EADDRNOTAVAIL", "EAFNOSUPPORT", "EAGAIN", "EALREADY", "EBADF", "EBUSY", "ECANCELED", "ECONNABORTED",
-  "ECONNREFUSED", "ECONNRESET", "EDESTADDRREQ", "EEXIST", "EFAULT", "EFBIG", "EHOSTUNREACH", "EINTR", "EINVAL", "EIO", "EISCONN", "EISDIR",
-  "ELOOP", "EMFILE", "EMLINK", "EMSGSIZE", "ENAMETOOLONG", "ENETDOWN", "ENETUNREACH", "ENFILE", "ENOBUFS", "ENODEV", "ENOENT", "ENOMEM",
-  "ENOPROTOOPT", "ENOSPC", "ENOSYS", "ENOTCONN", "ENOTDIR", "ENOTEMPTY", "ENOTSOCK", "ENOTSUP", "ENXIO", "EPERM", "EPIPE", "EPROTO",
-  "EPROTONOSUPPORT", "EPROTOTYPE", "ERANGE", "EROFS", "ESPIPE", "ESRCH", "ETIMEDOUT", "ETXTBSY", "EXDEV"
+  "E2BIG",
+  "EACCES",
+  "EADDRINUSE",
+  "EADDRNOTAVAIL",
+  "EAFNOSUPPORT",
+  "EAGAIN",
+  "EALREADY",
+  "EBADF",
+  "EBUSY",
+  "ECANCELED",
+  "ECONNABORTED",
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "EDESTADDRREQ",
+  "EEXIST",
+  "EFAULT",
+  "EFBIG",
+  "EHOSTUNREACH",
+  "EINTR",
+  "EINVAL",
+  "EIO",
+  "EISCONN",
+  "EISDIR",
+  "ELOOP",
+  "EMFILE",
+  "EMLINK",
+  "EMSGSIZE",
+  "ENAMETOOLONG",
+  "ENETDOWN",
+  "ENETUNREACH",
+  "ENFILE",
+  "ENOBUFS",
+  "ENODEV",
+  "ENOENT",
+  "ENOMEM",
+  "ENOPROTOOPT",
+  "ENOSPC",
+  "ENOSYS",
+  "ENOTCONN",
+  "ENOTDIR",
+  "ENOTEMPTY",
+  "ENOTSOCK",
+  "ENOTSUP",
+  "ENXIO",
+  "EPERM",
+  "EPIPE",
+  "EPROTO",
+  "EPROTONOSUPPORT",
+  "EPROTOTYPE",
+  "ERANGE",
+  "EROFS",
+  "ESPIPE",
+  "ESRCH",
+  "ETIMEDOUT",
+  "ETXTBSY",
+  "EXDEV"
 ];
 const LINUX_ERRNO: Readonly<Record<string, number>> = ERRNO;
 /** Linux errno to WASI errno; Linux spells ENOTSUP as EOPNOTSUPP. */
-const FROM_LINUX = new Map<number, number>(UV_MAPPED.map((name) => [LINUX_ERRNO[name === "ENOTSUP" ? "EOPNOTSUPP" : name] ?? -1, E[name]]));
+const FROM_LINUX = new Map<number, number>(
+  UV_MAPPED.map((name) => [LINUX_ERRNO[name === "ENOTSUP" ? "EOPNOTSUPP" : name] ?? -1, E[name]])
+);
 const translate = (linux: number): number => FROM_LINUX.get(linux) ?? E.ENOSYS;
 
 /** uvwasi_filetype_t. */
-const FT = { UNKNOWN: 0, BLOCK_DEVICE: 1, CHARACTER_DEVICE: 2, DIRECTORY: 3, REGULAR_FILE: 4, SOCKET_DGRAM: 5, SOCKET_STREAM: 6, SYMBOLIC_LINK: 7 } as const;
+const FT = {
+  UNKNOWN: 0,
+  BLOCK_DEVICE: 1,
+  CHARACTER_DEVICE: 2,
+  DIRECTORY: 3,
+  REGULAR_FILE: 4,
+  SOCKET_DGRAM: 5,
+  SOCKET_STREAM: 6,
+  SYMBOLIC_LINK: 7
+} as const;
 
 /** uv_mapping.c's uvwasi__stat_to_filetype: FIFOs count as stream sockets. */
 const FILETYPE_OF_MODE = new Map<number, number>([
@@ -68,23 +212,82 @@ const FILETYPE_OF_DIRENT = new Map<number, number>([
  */
 type Rights = number;
 const R = {
-  FD_DATASYNC: 1 << 0, FD_READ: 1 << 1, FD_SEEK: 1 << 2, FD_FDSTAT_SET_FLAGS: 1 << 3, FD_SYNC: 1 << 4, FD_TELL: 1 << 5, FD_WRITE: 1 << 6,
-  FD_ADVISE: 1 << 7, FD_ALLOCATE: 1 << 8, PATH_CREATE_DIRECTORY: 1 << 9, PATH_CREATE_FILE: 1 << 10, PATH_LINK_SOURCE: 1 << 11,
-  PATH_LINK_TARGET: 1 << 12, PATH_OPEN: 1 << 13, FD_READDIR: 1 << 14, PATH_READLINK: 1 << 15, PATH_RENAME_SOURCE: 1 << 16,
-  PATH_RENAME_TARGET: 1 << 17, PATH_FILESTAT_GET: 1 << 18, PATH_FILESTAT_SET_SIZE: 1 << 19, PATH_FILESTAT_SET_TIMES: 1 << 20,
-  FD_FILESTAT_GET: 1 << 21, FD_FILESTAT_SET_SIZE: 1 << 22, FD_FILESTAT_SET_TIMES: 1 << 23, PATH_SYMLINK: 1 << 24,
-  PATH_REMOVE_DIRECTORY: 1 << 25, PATH_UNLINK_FILE: 1 << 26, POLL_FD_READWRITE: 1 << 27, SOCK_SHUTDOWN: 1 << 28, SOCK_ACCEPT: 1 << 29
+  FD_DATASYNC: 1 << 0,
+  FD_READ: 1 << 1,
+  FD_SEEK: 1 << 2,
+  FD_FDSTAT_SET_FLAGS: 1 << 3,
+  FD_SYNC: 1 << 4,
+  FD_TELL: 1 << 5,
+  FD_WRITE: 1 << 6,
+  FD_ADVISE: 1 << 7,
+  FD_ALLOCATE: 1 << 8,
+  PATH_CREATE_DIRECTORY: 1 << 9,
+  PATH_CREATE_FILE: 1 << 10,
+  PATH_LINK_SOURCE: 1 << 11,
+  PATH_LINK_TARGET: 1 << 12,
+  PATH_OPEN: 1 << 13,
+  FD_READDIR: 1 << 14,
+  PATH_READLINK: 1 << 15,
+  PATH_RENAME_SOURCE: 1 << 16,
+  PATH_RENAME_TARGET: 1 << 17,
+  PATH_FILESTAT_GET: 1 << 18,
+  PATH_FILESTAT_SET_SIZE: 1 << 19,
+  PATH_FILESTAT_SET_TIMES: 1 << 20,
+  FD_FILESTAT_GET: 1 << 21,
+  FD_FILESTAT_SET_SIZE: 1 << 22,
+  FD_FILESTAT_SET_TIMES: 1 << 23,
+  PATH_SYMLINK: 1 << 24,
+  PATH_REMOVE_DIRECTORY: 1 << 25,
+  PATH_UNLINK_FILE: 1 << 26,
+  POLL_FD_READWRITE: 1 << 27,
+  SOCK_SHUTDOWN: 1 << 28,
+  SOCK_ACCEPT: 1 << 29
 } as const;
 const RIGHTS_ALL = (1 << 30) - 1;
 const REGULAR_FILE_BASE =
-  R.FD_DATASYNC | R.FD_READ | R.FD_SEEK | R.FD_FDSTAT_SET_FLAGS | R.FD_SYNC | R.FD_TELL | R.FD_WRITE | R.FD_ADVISE | R.FD_ALLOCATE |
-  R.FD_FILESTAT_GET | R.FD_FILESTAT_SET_SIZE | R.FD_FILESTAT_SET_TIMES | R.POLL_FD_READWRITE;
+  R.FD_DATASYNC |
+  R.FD_READ |
+  R.FD_SEEK |
+  R.FD_FDSTAT_SET_FLAGS |
+  R.FD_SYNC |
+  R.FD_TELL |
+  R.FD_WRITE |
+  R.FD_ADVISE |
+  R.FD_ALLOCATE |
+  R.FD_FILESTAT_GET |
+  R.FD_FILESTAT_SET_SIZE |
+  R.FD_FILESTAT_SET_TIMES |
+  R.POLL_FD_READWRITE;
 const DIRECTORY_BASE =
-  R.FD_FDSTAT_SET_FLAGS | R.FD_SYNC | R.FD_ADVISE | R.PATH_CREATE_DIRECTORY | R.PATH_CREATE_FILE | R.PATH_LINK_SOURCE | R.PATH_LINK_TARGET |
-  R.PATH_OPEN | R.FD_READDIR | R.PATH_READLINK | R.PATH_RENAME_SOURCE | R.PATH_RENAME_TARGET | R.PATH_FILESTAT_GET |
-  R.PATH_FILESTAT_SET_SIZE | R.PATH_FILESTAT_SET_TIMES | R.FD_FILESTAT_GET | R.FD_FILESTAT_SET_TIMES | R.PATH_SYMLINK |
-  R.PATH_UNLINK_FILE | R.PATH_REMOVE_DIRECTORY | R.POLL_FD_READWRITE;
-const SOCKET_BASE = R.FD_READ | R.FD_FDSTAT_SET_FLAGS | R.FD_WRITE | R.FD_FILESTAT_GET | R.POLL_FD_READWRITE | R.SOCK_SHUTDOWN | R.SOCK_ACCEPT;
+  R.FD_FDSTAT_SET_FLAGS |
+  R.FD_SYNC |
+  R.FD_ADVISE |
+  R.PATH_CREATE_DIRECTORY |
+  R.PATH_CREATE_FILE |
+  R.PATH_LINK_SOURCE |
+  R.PATH_LINK_TARGET |
+  R.PATH_OPEN |
+  R.FD_READDIR |
+  R.PATH_READLINK |
+  R.PATH_RENAME_SOURCE |
+  R.PATH_RENAME_TARGET |
+  R.PATH_FILESTAT_GET |
+  R.PATH_FILESTAT_SET_SIZE |
+  R.PATH_FILESTAT_SET_TIMES |
+  R.FD_FILESTAT_GET |
+  R.FD_FILESTAT_SET_TIMES |
+  R.PATH_SYMLINK |
+  R.PATH_UNLINK_FILE |
+  R.PATH_REMOVE_DIRECTORY |
+  R.POLL_FD_READWRITE;
+const SOCKET_BASE =
+  R.FD_READ |
+  R.FD_FDSTAT_SET_FLAGS |
+  R.FD_WRITE |
+  R.FD_FILESTAT_GET |
+  R.POLL_FD_READWRITE |
+  R.SOCK_SHUTDOWN |
+  R.SOCK_ACCEPT;
 const TTY_BASE = R.FD_READ | R.FD_FDSTAT_SET_FLAGS | R.FD_WRITE | R.FD_FILESTAT_GET | R.POLL_FD_READWRITE;
 
 /** wasi_rights.h's base and inheriting rights by file type; a character device that is a TTY gets TTY rights instead. */
@@ -114,9 +317,32 @@ const SIZE = { iovec: 8, dirent: 24, fdstat: 24, filestat: 64, prestat: 8, event
 
 /** uv_mapping.c's uvwasi__translate_to_uv_signal; WASI signals it does not list are ENOSYS. */
 const SIGNALS: readonly (number | undefined)[] = [
-  undefined, SIG.SIGHUP, SIG.SIGINT, SIG.SIGQUIT, SIG.SIGILL, SIG.SIGTRAP, SIG.SIGABRT, SIG.SIGBUS, SIG.SIGFPE, SIG.SIGKILL, SIG.SIGUSR1,
-  SIG.SIGSEGV, SIG.SIGUSR2, SIG.SIGPIPE, SIG.SIGALRM, SIG.SIGTERM, SIG.SIGCHLD, SIG.SIGCONT, SIG.SIGSTOP, SIG.SIGTSTP, SIG.SIGTTIN,
-  SIG.SIGTTOU, SIG.SIGURG, SIG.SIGXCPU, SIG.SIGXFSZ, SIG.SIGVTALRM
+  undefined,
+  SIG.SIGHUP,
+  SIG.SIGINT,
+  SIG.SIGQUIT,
+  SIG.SIGILL,
+  SIG.SIGTRAP,
+  SIG.SIGABRT,
+  SIG.SIGBUS,
+  SIG.SIGFPE,
+  SIG.SIGKILL,
+  SIG.SIGUSR1,
+  SIG.SIGSEGV,
+  SIG.SIGUSR2,
+  SIG.SIGPIPE,
+  SIG.SIGALRM,
+  SIG.SIGTERM,
+  SIG.SIGCHLD,
+  SIG.SIGCONT,
+  SIG.SIGSTOP,
+  SIG.SIGTSTP,
+  SIG.SIGTTIN,
+  SIG.SIGTTOU,
+  SIG.SIGURG,
+  SIG.SIGXCPU,
+  SIG.SIGXFSZ,
+  SIG.SIGVTALRM
 ];
 
 /** A WASI errno raised inside an import; the import's boundary returns it. */
@@ -260,9 +486,14 @@ type View = { readonly u8: Uint8Array; readonly dv: DataView; readonly size: num
 type Kind = "u32" | "u64" | "s64";
 type ArgOf<K extends Kind> = K extends "u32" ? number : bigint;
 type ArgsOf<S extends readonly Kind[]> = { [I in keyof S]: S[I] extends Kind ? ArgOf<S[I]> : never };
-type Import = { readonly sig: readonly Kind[]; readonly run: (w: Wasi, ...args: (number | bigint)[]) => number | undefined };
-const imp = <const S extends readonly Kind[]>(sig: S, run: (w: Wasi, ...args: ArgsOf<S>) => number | undefined): Import =>
-  ({ sig, run: run as Import["run"] });
+type Import = {
+  readonly sig: readonly Kind[];
+  readonly run: (w: Wasi, ...args: (number | bigint)[]) => number | undefined;
+};
+const imp = <const S extends readonly Kind[]>(
+  sig: S,
+  run: (w: Wasi, ...args: ArgsOf<S>) => number | undefined
+): Import => ({ sig, run: run as Import["run"] });
 
 /** uvwasi_serdes_check_bounds. */
 const inBounds = (offset: number, size: number, length: number): boolean => size > offset && length <= size - offset;
@@ -281,7 +512,14 @@ class Wasi {
   #buffer: ArrayBufferLike | undefined;
   #view: View | undefined;
 
-  constructor(rt: Runtime, clocks: Clocks, args: readonly string[], env: readonly string[], preopens: readonly string[], stdio: readonly number[]) {
+  constructor(
+    rt: Runtime,
+    clocks: Clocks,
+    args: readonly string[],
+    env: readonly string[],
+    preopens: readonly string[],
+    stdio: readonly number[]
+  ) {
     this.rt = rt;
     this.sys = rt.kernel.sys;
     this.clocks = clocks;
@@ -301,7 +539,15 @@ class Wasi {
         this.sys.close(host);
         fail(E.ENOTDIR);
       }
-      this.fds.insert({ host, type: FT.DIRECTORY, path: binOfText(preopens[i] ?? ""), realPath: real, base: DIRECTORY_BASE, inheriting: DIRECTORY_BASE | REGULAR_FILE_BASE, preopen: true });
+      this.fds.insert({
+        host,
+        type: FT.DIRECTORY,
+        path: binOfText(preopens[i] ?? ""),
+        realPath: real,
+        base: DIRECTORY_BASE,
+        inheriting: DIRECTORY_BASE | REGULAR_FILE_BASE,
+        preopen: true
+      });
     }
   }
 
@@ -382,7 +628,10 @@ class Wasi {
         continue;
       }
       const candidate = `/${[...resolved, part].join("/")}`;
-      if ((this.sys.newfstatat(AT.AT_FDCWD, pathOf(candidate), AT.AT_SYMLINK_NOFOLLOW).st_mode & S.S_IFMT) !== S.S_IFLNK) {
+      if (
+        (this.sys.newfstatat(AT.AT_FDCWD, pathOf(candidate), AT.AT_SYMLINK_NOFOLLOW).st_mode & S.S_IFMT) !==
+        S.S_IFLNK
+      ) {
         resolved.push(part);
         continue;
       }
@@ -399,7 +648,7 @@ class Wasi {
   resolve(fd: FdEntry, path: string, flags: number): string {
     if (path.startsWith("/")) fail(E.ENOTCAPABLE);
     let input = path;
-    for (let follows = 0; ; ) {
+    for (let follows = 0; ;) {
       // uvwasi requires the only NUL, if any, to be the last byte; an empty path fails the same check.
       if (input.length === 0 || input.slice(0, -1).includes("\0")) fail(E.EINVAL);
       if (input.endsWith("\0")) input = input.slice(0, -1);
@@ -419,7 +668,8 @@ class Wasi {
       try {
         target = binOf(this.sys.readlinkat(AT.AT_FDCWD, pathOf(host), PATH_MAX));
       } catch (error) {
-        if (error instanceof SyscallError && (error.errno === ERRNO.EINVAL || error.errno === ERRNO.ENOENT)) return host;
+        if (error instanceof SyscallError && (error.errno === ERRNO.EINVAL || error.errno === ERRNO.ENOENT))
+          return host;
         throw error;
       }
       follows += 1;
@@ -445,7 +695,12 @@ class Wasi {
   }
 
   /** uvwasi__get_filestat_set_times then uv_fs_futime/uv_fs_lutime: whole seconds, as libuv takes them. */
-  setTimes(target: { readonly fd: number } | { readonly path: string }, atim: bigint, mtim: bigint, flags: number): void {
+  setTimes(
+    target: { readonly fd: number } | { readonly path: string },
+    atim: bigint,
+    mtim: bigint,
+    flags: number
+  ): void {
     let now = 0n;
     if ((flags & (FST.ATIM_NOW | FST.MTIM_NOW)) !== 0) now = this.clocks.realtime();
     let current: Stat | undefined;
@@ -459,7 +714,10 @@ class Wasi {
     };
     const atime = pick(FST.ATIM_NOW, FST.ATIM, atim, current?.st_atime ?? 0);
     const mtime = pick(FST.MTIM_NOW, FST.MTIM, mtim, current?.st_mtime ?? 0);
-    const times = [{ tv_sec: atime, tv_nsec: 0 }, { tv_sec: mtime, tv_nsec: 0 }] as const;
+    const times = [
+      { tv_sec: atime, tv_nsec: 0 },
+      { tv_sec: mtime, tv_nsec: 0 }
+    ] as const;
     if ("fd" in target) this.sys.utimensat(target.fd, null, times, 0);
     else this.sys.utimensat(AT.AT_FDCWD, pathOf(target.path), times, AT.AT_SYMLINK_NOFOLLOW);
   }
@@ -525,7 +783,14 @@ function clocksOf(rt: Runtime): Clocks {
 
 /** uvwasi_poll_oneoff over ppoll, returning the number of events written, keeping libuv's loop semantics: wait until every polled fd fired once, or the timer. */
 function pollOneoff(w: Wasi, inPtr: number, outPtr: number, count: number): number {
-  type FdEvent = { readonly fd: number; readonly userdata: bigint; readonly type: number; error: number; revents: number; readonly poll: Polled | undefined };
+  type FdEvent = {
+    readonly fd: number;
+    readonly userdata: bigint;
+    readonly type: number;
+    error: number;
+    revents: number;
+    readonly poll: Polled | undefined;
+  };
   type Polled = { readonly host: number; readonly events: number; fired: boolean; owner: FdEvent | undefined };
   const { dv } = w.view();
   const events: FdEvent[] = [];
@@ -567,7 +832,12 @@ function pollOneoff(w: Wasi, inPtr: number, outPtr: number, count: number): numb
     // uv_poll_init refuses what epoll cannot watch: regular files and directories (EPERM).
     const kind = w.sys.fstat(entry.host).st_mode & S.S_IFMT;
     if (kind === S.S_IFREG || kind === S.S_IFDIR) fail(E.EPERM);
-    const poll: Polled = { host: entry.host, events: (type === EVENTTYPE.FD_READ ? POLL.POLLIN : POLL.POLLOUT) | POLL.POLLRDHUP, fired: false, owner: undefined };
+    const poll: Polled = {
+      host: entry.host,
+      events: (type === EVENTTYPE.FD_READ ? POLL.POLLIN : POLL.POLLOUT) | POLL.POLLRDHUP,
+      fired: false,
+      owner: undefined
+    };
     const event: FdEvent = { fd, userdata, type, error: E.ESUCCESS, revents: 0, poll };
     poll.owner = event;
     polled.push(poll);
@@ -576,7 +846,8 @@ function pollOneoff(w: Wasi, inPtr: number, outPtr: number, count: number): numb
 
   // libuv's timer is in whole milliseconds; with fds it is unref'd, so it only bounds their wait.
   const ms = timeout === undefined ? undefined : timeout / 1_000_000n;
-  const deadline = ms === undefined || ms > BigInt(Number.MAX_SAFE_INTEGER) ? undefined : w.clocks.monotonic() + ms * 1_000_000n;
+  const deadline =
+    ms === undefined || ms > BigInt(Number.MAX_SAFE_INTEGER) ? undefined : w.clocks.monotonic() + ms * 1_000_000n;
   let fired = 0;
   if (polled.length === 0) {
     if (events.length === 0 && deadline !== undefined) {
@@ -594,7 +865,11 @@ function pollOneoff(w: Wasi, inPtr: number, outPtr: number, count: number): numb
       if (ns <= 0n) break;
       wait = { tv_sec: Number(ns / NANOS), tv_nsec: Number(ns % NANOS) };
     }
-    const result = w.sys.ppoll(waiting.map(({ host, events: wanted }) => ({ fd: host, events: wanted, revents: 0 })), wait, null);
+    const result = w.sys.ppoll(
+      waiting.map(({ host, events: wanted }) => ({ fd: host, events: wanted, revents: 0 })),
+      wait,
+      null
+    );
     if (result.ready === 0) break;
     result.fds.forEach((reply, i) => {
       const poll = waiting[i];
@@ -638,7 +913,8 @@ function pollOneoff(w: Wasi, inPtr: number, outPtr: number, count: number): numb
   }
   for (const event of events) {
     if (event.error !== E.ESUCCESS) put(event.userdata, event.error, event.type, 0);
-    else if ((event.revents & POLL.POLLRDHUP) !== 0) put(event.userdata, E.ESUCCESS, event.type, EVENT_FD_READWRITE_HANGUP);
+    else if ((event.revents & POLL.POLLRDHUP) !== 0)
+      put(event.userdata, E.ESUCCESS, event.type, EVENT_FD_READWRITE_HANGUP);
     else if ((event.revents & (POLL.POLLIN | POLL.POLLOUT)) !== 0) put(event.userdata, E.ESUCCESS, event.type, 0);
   }
   return written;
@@ -688,7 +964,13 @@ function stringsGet(w: Wasi, buf: Uint8Array, offsets: readonly number[], ptrs: 
   return E.ESUCCESS;
 }
 
-function stringsSizesGet(w: Wasi, buf: Uint8Array, offsets: readonly number[], countPtr: number, sizePtr: number): number {
+function stringsSizesGet(
+  w: Wasi,
+  buf: Uint8Array,
+  offsets: readonly number[],
+  countPtr: number,
+  sizePtr: number
+): number {
   w.bounds(countPtr, 4);
   w.bounds(sizePtr, 4);
   w.setU32(countPtr, offsets.length);
@@ -902,24 +1184,31 @@ const IMPORTS: Readonly<Record<string, Import>> = {
     w.writeFilestat(bufPtr, w.lstat(w.resolve(entry, w.bin(ptr, length), flags)));
     return E.ESUCCESS;
   }),
-  path_filestat_set_times: imp(["u32", "u32", "u32", "u32", "u64", "u64", "u32"], (w, fd, flags, ptr, length, atim, mtim, fstFlags) => {
-    w.bounds(ptr, length);
-    const entry = w.fds.get(fd, R.PATH_FILESTAT_SET_TIMES, 0);
-    if (badFstFlags(fstFlags)) return E.EINVAL;
-    w.setTimes({ path: w.resolve(entry, w.bin(ptr, length), flags) }, atim, mtim, fstFlags);
-    return E.ESUCCESS;
-  }),
-  path_link: imp(["u32", "u32", "u32", "u32", "u32", "u32", "u32"], (w, oldFd, oldFlags, oldPtr, oldLength, newFd, newPtr, newLength) => {
-    w.bounds(oldPtr, oldLength);
-    w.bounds(newPtr, newLength);
-    const [source, target] = oldFd === newFd
-      ? [w.fds.get(oldFd, R.PATH_LINK_SOURCE | R.PATH_LINK_TARGET, 0), undefined]
-      : [w.fds.get(oldFd, R.PATH_LINK_SOURCE, 0), w.fds.get(newFd, R.PATH_LINK_TARGET, 0)];
-    const from = w.resolve(source, w.bin(oldPtr, oldLength), oldFlags);
-    const to = w.resolve(target ?? source, w.bin(newPtr, newLength), 0);
-    w.sys.linkat(AT.AT_FDCWD, pathOf(from), AT.AT_FDCWD, pathOf(to), 0);
-    return E.ESUCCESS;
-  }),
+  path_filestat_set_times: imp(
+    ["u32", "u32", "u32", "u32", "u64", "u64", "u32"],
+    (w, fd, flags, ptr, length, atim, mtim, fstFlags) => {
+      w.bounds(ptr, length);
+      const entry = w.fds.get(fd, R.PATH_FILESTAT_SET_TIMES, 0);
+      if (badFstFlags(fstFlags)) return E.EINVAL;
+      w.setTimes({ path: w.resolve(entry, w.bin(ptr, length), flags) }, atim, mtim, fstFlags);
+      return E.ESUCCESS;
+    }
+  ),
+  path_link: imp(
+    ["u32", "u32", "u32", "u32", "u32", "u32", "u32"],
+    (w, oldFd, oldFlags, oldPtr, oldLength, newFd, newPtr, newLength) => {
+      w.bounds(oldPtr, oldLength);
+      w.bounds(newPtr, newLength);
+      const [source, target] =
+        oldFd === newFd
+          ? [w.fds.get(oldFd, R.PATH_LINK_SOURCE | R.PATH_LINK_TARGET, 0), undefined]
+          : [w.fds.get(oldFd, R.PATH_LINK_SOURCE, 0), w.fds.get(newFd, R.PATH_LINK_TARGET, 0)];
+      const from = w.resolve(source, w.bin(oldPtr, oldLength), oldFlags);
+      const to = w.resolve(target ?? source, w.bin(newPtr, newLength), 0);
+      w.sys.linkat(AT.AT_FDCWD, pathOf(from), AT.AT_FDCWD, pathOf(to), 0);
+      return E.ESUCCESS;
+    }
+  ),
   path_open: imp(
     ["u32", "u32", "u32", "u32", "u32", "u64", "u64", "u32", "u32"],
     (w, dirfd, dirflags, ptr, length, oflags, rightsBase, rightsInheriting, fdflags, fdPtr) => {
@@ -966,7 +1255,15 @@ const IMPORTS: Readonly<Record<string, Import>> = {
         const type = w.filetypeOfFd(host);
         if (type !== FT.DIRECTORY && ((oflags & OFLAG.DIRECTORY) !== 0 || resolved.endsWith("/"))) fail(E.ENOTDIR);
         const [maxBase, maxInheriting] = w.rightsFor(host, flags, type);
-        const entry = w.fds.insert({ host, type, path: resolved, realPath: resolved, base: base & maxBase, inheriting: inheriting & maxInheriting, preopen: false });
+        const entry = w.fds.insert({
+          host,
+          type,
+          path: resolved,
+          realPath: resolved,
+          base: base & maxBase,
+          inheriting: inheriting & maxInheriting,
+          preopen: false
+        });
         w.setU32(fdPtr, entry.id);
       } catch (error) {
         w.sys.close(host);
@@ -996,17 +1293,21 @@ const IMPORTS: Readonly<Record<string, Import>> = {
     w.sys.unlinkat(AT.AT_FDCWD, pathOf(w.resolve(entry, w.bin(ptr, length), 0)), AT.AT_REMOVEDIR);
     return E.ESUCCESS;
   }),
-  path_rename: imp(["u32", "u32", "u32", "u32", "u32", "u32"], (w, oldFd, oldPtr, oldLength, newFd, newPtr, newLength) => {
-    w.bounds(oldPtr, oldLength);
-    w.bounds(newPtr, newLength);
-    const [source, target] = oldFd === newFd
-      ? [w.fds.get(oldFd, R.PATH_RENAME_SOURCE | R.PATH_RENAME_TARGET, 0), undefined]
-      : [w.fds.get(oldFd, R.PATH_RENAME_SOURCE, 0), w.fds.get(newFd, R.PATH_RENAME_TARGET, 0)];
-    const from = w.resolve(source, w.bin(oldPtr, oldLength), 0);
-    const to = w.resolve(target ?? source, w.bin(newPtr, newLength), 0);
-    w.sys.renameat2(AT.AT_FDCWD, pathOf(from), AT.AT_FDCWD, pathOf(to), 0);
-    return E.ESUCCESS;
-  }),
+  path_rename: imp(
+    ["u32", "u32", "u32", "u32", "u32", "u32"],
+    (w, oldFd, oldPtr, oldLength, newFd, newPtr, newLength) => {
+      w.bounds(oldPtr, oldLength);
+      w.bounds(newPtr, newLength);
+      const [source, target] =
+        oldFd === newFd
+          ? [w.fds.get(oldFd, R.PATH_RENAME_SOURCE | R.PATH_RENAME_TARGET, 0), undefined]
+          : [w.fds.get(oldFd, R.PATH_RENAME_SOURCE, 0), w.fds.get(newFd, R.PATH_RENAME_TARGET, 0)];
+      const from = w.resolve(source, w.bin(oldPtr, oldLength), 0);
+      const to = w.resolve(target ?? source, w.bin(newPtr, newLength), 0);
+      w.sys.renameat2(AT.AT_FDCWD, pathOf(from), AT.AT_FDCWD, pathOf(to), 0);
+      return E.ESUCCESS;
+    }
+  ),
   path_symlink: imp(["u32", "u32", "u32", "u32", "u32"], (w, oldPtr, oldLength, fd, newPtr, newLength) => {
     w.bounds(oldPtr, oldLength);
     w.bounds(newPtr, newLength);
@@ -1043,7 +1344,7 @@ const IMPORTS: Readonly<Record<string, Import>> = {
   }),
   random_get: imp(["u32", "u32"], (w, ptr, length) => {
     w.bounds(ptr, length);
-    for (let done = 0; done < length; ) {
+    for (let done = 0; done < length;) {
       const chunk = w.sys.getrandom(Math.min(length - done, 65536), 0);
       w.view().u8.set(chunk, ptr + done);
       done += chunk.byteLength;
@@ -1060,16 +1361,19 @@ const IMPORTS: Readonly<Record<string, Import>> = {
     w.fds.get(sock, SOCKET_BASE, 0);
     return E.ENOTSOCK;
   }),
-  sock_recv: imp(["u32", "u32", "u32", "u32", "u32", "u32"], (w, sock, dataPtr, dataLength, flags, lengthPtr, flagsPtr) => {
-    w.bounds(dataPtr, (dataLength * SIZE.iovec) >>> 0);
-    w.bounds(lengthPtr, 4);
-    w.bounds(flagsPtr, 4);
-    w.iovecs(dataPtr, dataLength);
-    if (dataLength === 0) return E.EINVAL;
-    if (flags !== 0) return E.ENOTSUP;
-    w.fds.get(sock, SOCKET_BASE, 0);
-    return E.ENOTSOCK;
-  }),
+  sock_recv: imp(
+    ["u32", "u32", "u32", "u32", "u32", "u32"],
+    (w, sock, dataPtr, dataLength, flags, lengthPtr, flagsPtr) => {
+      w.bounds(dataPtr, (dataLength * SIZE.iovec) >>> 0);
+      w.bounds(lengthPtr, 4);
+      w.bounds(flagsPtr, 4);
+      w.iovecs(dataPtr, dataLength);
+      if (dataLength === 0) return E.EINVAL;
+      if (flags !== 0) return E.ENOTSUP;
+      w.fds.get(sock, SOCKET_BASE, 0);
+      return E.ENOTSOCK;
+    }
+  ),
   sock_send: imp(["u32", "u32", "u32", "u32", "u32"], (w, sock, dataPtr, dataLength, flags, lengthPtr) => {
     w.bounds(dataPtr, (dataLength * SIZE.iovec) >>> 0);
     w.bounds(lengthPtr, 4);
@@ -1087,13 +1391,17 @@ const IMPORTS: Readonly<Record<string, Import>> = {
 
 /** node_wasi.cc's slow-path ConvertType: a u32 is a number (wasm's i32 arrives signed, read as unsigned, as the fast path does), a u64/s64 is a BigInt. */
 function convert(kind: Kind, value: unknown): number | bigint | undefined {
-  if (kind === "u32") return typeof value === "number" && Number.isInteger(value) && value >= -0x80000000 && value <= 0xffffffff ? value >>> 0 : undefined;
+  if (kind === "u32")
+    return typeof value === "number" && Number.isInteger(value) && value >= -0x80000000 && value <= 0xffffffff
+      ? value >>> 0
+      : undefined;
   if (typeof value !== "bigint") return undefined;
   return kind === "u64" ? BigInt.asUintN(64, value) : BigInt.asIntN(64, value);
 }
 
 /** node_errors.h's THROW_ERR_*: the plain constructor's error with a `code`; these codes are not in lib's internal/errors. */
-const nativeError = (Make: ErrorConstructor, code: string, message: string): Error => Object.assign(new Make(message), { code });
+const nativeError = (Make: ErrorConstructor, code: string, message: string): Error =>
+  Object.assign(new Make(message), { code });
 
 export function wasiBinding(rt: Runtime): BindingObject {
   const STATE = Symbol("wasi");
@@ -1104,7 +1412,8 @@ export function wasiBinding(rt: Runtime): BindingObject {
       try {
         state = new Wasi(rt, (clocks ??= clocksOf(rt)), args, env, preopens, stdio);
       } catch (error) {
-        const errno = error instanceof WasiFault ? error.errno : error instanceof SyscallError ? translate(error.errno) : undefined;
+        const errno =
+          error instanceof WasiFault ? error.errno : error instanceof SyscallError ? translate(error.errno) : undefined;
         if (errno === undefined) throw error;
         // WASIException: "<code>, uvwasi_init" with errno, code and syscall.
         const code = `UVWASI_${WASI_ERRNO[errno] ?? "UNKNOWN_ERROR"}`;
@@ -1118,7 +1427,11 @@ export function wasiBinding(rt: Runtime): BindingObject {
         writable: true,
         value: function _setMemory(memory: unknown): void {
           if (!(memory instanceof WebAssembly.Memory)) {
-            throw nativeError(TypeError, "ERR_INVALID_ARG_TYPE", '"instance.exports.memory" property must be a WebAssembly.Memory object');
+            throw nativeError(
+              TypeError,
+              "ERR_INVALID_ARG_TYPE",
+              '"instance.exports.memory" property must be a WebAssembly.Memory object'
+            );
           }
           state.memory = memory;
         }
@@ -1137,7 +1450,8 @@ export function wasiBinding(rt: Runtime): BindingObject {
       }
       const state: unknown = Reflect.get(Object(this), STATE);
       if (!(state instanceof Wasi)) return undefined;
-      if (state.memory === undefined) throw nativeError(Error, "ERR_WASI_NOT_STARTED", "wasi.start() has not been called");
+      if (state.memory === undefined)
+        throw nativeError(Error, "ERR_WASI_NOT_STARTED", "wasi.start() has not been called");
       try {
         return run(state, ...values);
       } catch (error) {
@@ -1149,7 +1463,12 @@ export function wasiBinding(rt: Runtime): BindingObject {
     Object.defineProperty(method, "name", { value: name });
     Object.defineProperty(method, "length", { value: sig.length });
     // C++ prototype methods are enumerable; lib/wasi.js binds every enumerable member of the instance.
-    Object.defineProperty(WASI.prototype, name, { value: method, enumerable: true, writable: true, configurable: true });
+    Object.defineProperty(WASI.prototype, name, {
+      value: method,
+      enumerable: true,
+      writable: true,
+      configurable: true
+    });
   }
   return { WASI };
 }

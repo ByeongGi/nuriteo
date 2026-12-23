@@ -1,4 +1,9 @@
-import type { PreviewSession, PreviewSessionCreateInput, PreviewSessionLookup, PreviewSessionRegistryOptions } from "./types.ts";
+import type {
+  PreviewSession,
+  PreviewSessionCreateInput,
+  PreviewSessionLookup,
+  PreviewSessionRegistryOptions
+} from "./types.ts";
 
 export class PreviewSessionRegistry {
   now: () => number;

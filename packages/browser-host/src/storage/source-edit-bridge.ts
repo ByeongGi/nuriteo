@@ -8,9 +8,7 @@ export interface ProjectWorkspaceSourceEditBridgeOptions {
   root?: string;
 }
 
-export type ProjectWorkspaceSourceEditBridge<Result = unknown> = (
-  event: ProjectWorkspaceEditorSaveEvent
-) => Result;
+export type ProjectWorkspaceSourceEditBridge<Result = unknown> = (event: ProjectWorkspaceEditorSaveEvent) => Result;
 
 export function createProjectWorkspaceSourceEditBridge<Result = unknown>(
   target: ProjectWorkspaceSourceEditTarget<Result>,

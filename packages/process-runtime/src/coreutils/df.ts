@@ -59,7 +59,8 @@ type Row = readonly string[];
 export default utility({
   name: "df",
   usage: "[OPTION]... [FILE]...",
-  summary: "Show information about the file system on which each FILE resides, or all file systems with storage by default. Mount points are found by device changes, as the kernel has no mount table.",
+  summary:
+    "Show information about the file system on which each FILE resides, or all file systems with storage by default. Mount points are found by device changes, as the kernel has no mount table.",
   options: [
     { key: "h", short: "h", long: "human-readable", help: "print sizes in powers of 1024 (e.g., 1023M)" },
     { key: "k", short: "k", help: "like --block-size=1K" },

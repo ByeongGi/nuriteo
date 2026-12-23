@@ -16,7 +16,7 @@ const project = createProjectWorkspaceStore({
   projectId: "vite-editor-source-edit",
   root: workflow.projectRoot
 });
-project.writeText("src/message.js", "export const label = \"alpha\";\n");
+project.writeText("src/message.js", 'export const label = "alpha";\n');
 
 let lastEdit = null;
 let lastChange = null;
@@ -35,7 +35,7 @@ const editor = createProjectWorkspaceEditorBridge(project, {
   }
 });
 
-editor.editText("src/message.js", "export const label = \"from-editor\";\n");
+editor.editText("src/message.js", 'export const label = "from-editor";\n');
 const saved = editor.saveFile("src/message.js");
 assert.equal(saved.dirty, false);
 assert.equal(lastEdit.path, "/src/message.js");
@@ -47,7 +47,7 @@ assert.equal(workflow.hmrUpdates().at(-1).updates[0].path, "/src/message.js");
 const preview = await workflow.fetch("http://127.0.0.1:5173/src/message.js");
 assert.match(await preview.text(), /from-editor/);
 
-editor.createFile("src/created.js", "export const label = \"created\";\n");
+editor.createFile("src/created.js", 'export const label = "created";\n');
 assert.equal(lastChange.kind, "source-create");
 assert.equal(lastChange.hmrResult.update.updates[0].path, "/src/created.js");
 
@@ -67,8 +67,8 @@ assert.equal(lastChange.kind, "source-save");
 assert.equal(lastChange.relativePath, "app/about/page.tsx");
 assert.equal(workflow.hmrUpdates().at(-1).updates[0].path, "/app/about/page.tsx");
 
-project.writeText("package.json", "{\"scripts\":{\"dev\":\"vite\"}}\n");
-editor.editText("package.json", "{\"scripts\":{\"dev\":\"vite\"},\"private\":true}\n");
+project.writeText("package.json", '{"scripts":{"dev":"vite"}}\n');
+editor.editText("package.json", '{"scripts":{"dev":"vite"},"private":true}\n');
 editor.saveFile("package.json");
 assert.equal(lastChange.kind, "ignored");
 

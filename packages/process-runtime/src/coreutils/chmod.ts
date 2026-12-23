@@ -21,7 +21,11 @@ function change(run: Run, path: string, settings: Settings, operand: boolean): v
     stat = statPath(sys, path, operand);
   } catch (error) {
     const dangling = operand && tryStat(sys, path, false) !== undefined;
-    report(dangling ? `cannot operate on dangling symlink ${quote(path)}` : `cannot access ${quote(path)}: ${strerror(error)}`);
+    report(
+      dangling
+        ? `cannot operate on dangling symlink ${quote(path)}`
+        : `cannot access ${quote(path)}: ${strerror(error)}`
+    );
     return;
   }
   if (isSymlink(stat)) return;
@@ -34,11 +38,16 @@ function change(run: Run, path: string, settings: Settings, operand: boolean): v
     return;
   }
   if (options.has("v") || (options.has("c") && after !== before)) {
-    run.out.text(after === before ? `mode of ${quote(path)} retained as ${octal(after)} (${permString(after)})\n` : `mode of ${quote(path)} changed from ${octal(before)} (${permString(before)}) to ${octal(after)} (${permString(after)})\n`);
+    run.out.text(
+      after === before
+        ? `mode of ${quote(path)} retained as ${octal(after)} (${permString(after)})\n`
+        : `mode of ${quote(path)} changed from ${octal(before)} (${permString(before)}) to ${octal(after)} (${permString(after)})\n`
+    );
   }
   if (usesUmask(settings.change)) {
     const naive = applyMode(settings.change, before, isDir(stat), 0);
-    if ((after & ~naive) !== 0) report(`${quotef(path)}: new permissions are ${permString(after)}, not ${permString(naive)}`);
+    if ((after & ~naive) !== 0)
+      report(`${quotef(path)}: new permissions are ${permString(after)}, not ${permString(naive)}`);
   }
   if (options.has("R") && isDir(stat)) {
     let names: string[];
@@ -66,7 +75,12 @@ function chmod(dashMode: string | undefined): Program {
       { key: "f", short: "f", long: "silent", help: "suppress most error messages" },
       { key: "f", long: "quiet", help: "suppress most error messages" },
       { key: "v", short: "v", long: "verbose", help: "output a diagnostic for every file processed" },
-      { key: "R", short: "R", long: "recursive", help: "change files and directories recursively; symbolic links met inside are skipped" }
+      {
+        key: "R",
+        short: "R",
+        long: "recursive",
+        help: "change files and directories recursively; symbolic links met inside are skipped"
+      }
     ],
     main(run) {
       const operands = dashMode === undefined ? run.operands : [dashMode, ...run.operands];

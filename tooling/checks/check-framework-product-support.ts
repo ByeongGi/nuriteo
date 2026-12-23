@@ -19,14 +19,20 @@ for (const id of support.gate.requiredSupported) {
   const entry = support.frameworks.find((candidate) => candidate.id === id);
   assert(entry?.grade === "supported", `${id} must be supported`);
   assert(entry.packageManagers.join(",") === "npm,pnpm", `${id} must cover npm and pnpm`);
-  assert(entry.requiredCapabilities.join(",") === "install,dev-preview,edit-hmr,build-dist,reload-recovery", `${id} capability contract is incomplete`);
+  assert(
+    entry.requiredCapabilities.join(",") === "install,dev-preview,edit-hmr,build-dist,reload-recovery",
+    `${id} capability contract is incomplete`
+  );
   assert(/^https:\/\/github\.com\//.test(entry.publicFixture.repository), `${id} must use a public fixture`);
   assert(/^[0-9a-f]{40}$/.test(entry.publicFixture.revision), `${id} public fixture must pin an exact revision`);
 
   const fixture = fixtures.fixtures.find((candidate) => candidate.id === entry.fixtureId);
   assert(fixture, `${id} local fixture is missing`);
   assert(fixture.upstream?.revision === entry.publicFixture.revision, `${id} fixture revision is not aligned`);
-  assert(fixture.upstream?.subdirectory === entry.publicFixture.subdirectory, `${id} fixture subdirectory is not aligned`);
+  assert(
+    fixture.upstream?.subdirectory === entry.publicFixture.subdirectory,
+    `${id} fixture subdirectory is not aligned`
+  );
 
   const actual = validation.results.find((candidate) => candidate.framework === id);
   assert(actual?.grade === "supported", `${id} actual validation is not supported`);
@@ -73,23 +79,43 @@ for (const bundler of ["webpack", "rspack"]) {
   assert(matrix?.status === "supported", `${bundler} public matrix must be supported`);
   assert(/^[0-9a-f]{40}$/.test(result.fixture.revision), `${bundler} fixture revision must be exact`);
   assert(result.measurements.install === "pass-exact-version-and-sri", `${bundler} install pin validation must pass`);
-  assert(result.measurements.devServer === "pass-loopback-port-bind", `${bundler} dev server must bind through loopback`);
-  assert(result.measurements.update === "pass-invalid-hash-ok-and-updated-asset", `${bundler} HMR evidence is incomplete`);
+  assert(
+    result.measurements.devServer === "pass-loopback-port-bind",
+    `${bundler} dev server must bind through loopback`
+  );
+  assert(
+    result.measurements.update === "pass-invalid-hash-ok-and-updated-asset",
+    `${bundler} HMR evidence is incomplete`
+  );
   assert(result.measurements.productionBuild.startsWith("pass-real"), `${bundler} build output must be real`);
-  assert(result.measurements.teardown === "pass-no-worker-target-or-listener-leak", `${bundler} teardown must be leak-free`);
+  assert(
+    result.measurements.teardown === "pass-no-worker-target-or-listener-leak",
+    `${bundler} teardown must be leak-free`
+  );
   assert(result.blockers.length === 0, `${bundler} must not retain blockers`);
-  assert(result.dependencies.every((dependency) => /^\d+\.\d+\.\d+/.test(dependency.version)), `${bundler} dependencies must use exact versions`);
-  assert(result.dependencies.every((dependency) => /^sha512-/.test(dependency.integrity)), `${bundler} dependencies must pin integrity`);
+  assert(
+    result.dependencies.every((dependency) => /^\d+\.\d+\.\d+/.test(dependency.version)),
+    `${bundler} dependencies must use exact versions`
+  );
+  assert(
+    result.dependencies.every((dependency) => /^sha512-/.test(dependency.integrity)),
+    `${bundler} dependencies must pin integrity`
+  );
 }
 
 const bundlerFixture = fixtures.fixtures.find((candidate) => candidate.id === "webpack-rspack-dev-workflow");
 assert(bundlerFixture?.cohort === "bundler-supported", "bundler fixture must remain in the supported cohort");
-assert(!/candidate|blocked|unvalidated|not product-supported/i.test(bundlerFixture.riskNotes), "bundler fixture retains stale hold language");
+assert(
+  !/candidate|blocked|unvalidated|not product-supported/i.test(bundlerFixture.riskNotes),
+  "bundler fixture retains stale hold language"
+);
 const bundlerService = serviceResults.results.find((candidate) => candidate.id === "webpack-rspack-dev-workflow");
 assert(bundlerService?.status === "pass" && bundlerService.score === 100, "bundler service workflow must pass");
 assert(serviceResults.summary.pass === 19 && serviceResults.summary.hold === 1, "service workflow summary is stale");
 
-console.log(`framework product support ok frameworks=${support.frameworks.length} bundlers=${support.bundlerCandidates.length}`);
+console.log(
+  `framework product support ok frameworks=${support.frameworks.length} bundlers=${support.bundlerCandidates.length}`
+);
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);

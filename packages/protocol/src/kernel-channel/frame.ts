@@ -27,7 +27,14 @@ export type FrameMsghdrOut = {
   readonly iov: readonly number[];
   readonly controlLength: number;
 };
-export type FrameRegionArg = FrameInput | FrameOutput | FrameInout | FrameIovecIn | FrameIovecOut | FrameMsghdrIn | FrameMsghdrOut;
+export type FrameRegionArg =
+  | FrameInput
+  | FrameOutput
+  | FrameInout
+  | FrameIovecIn
+  | FrameIovecOut
+  | FrameMsghdrIn
+  | FrameMsghdrOut;
 export type FrameArg = number | bigint | FrameRegionArg;
 
 export function input(bytes: Uint8Array): FrameInput {
@@ -135,7 +142,11 @@ function regionLengths(arg: FrameRegionArg): { readonly input: number; readonly 
     case "msghdrOut":
       return {
         input: arg.iov.length * IOVEC_BYTES,
-        output: MSGHDR_BYTES + outputLength(arg.nameLength) + totalLength(arg.iov.map(outputLength)) + outputLength(arg.controlLength)
+        output:
+          MSGHDR_BYTES +
+          outputLength(arg.nameLength) +
+          totalLength(arg.iov.map(outputLength)) +
+          outputLength(arg.controlLength)
       };
   }
 }
@@ -248,7 +259,16 @@ export function encodeRequestInto(target: FrameView, request: FrameRequest): Enc
         for (const entry of entries) pushIovec(entry.base, entry.length);
         const header = inCursor;
         bytes.fill(0, header, header + MSGHDR_BYTES);
-        writeMsghdr(view, header, name, arg.name?.byteLength ?? 0, iov, arg.iov.length, control, arg.control.byteLength);
+        writeMsghdr(
+          view,
+          header,
+          name,
+          arg.name?.byteLength ?? 0,
+          iov,
+          arg.iov.length,
+          control,
+          arg.control.byteLength
+        );
         inCursor += MSGHDR_BYTES;
         setI64(view, at, header);
         break;
@@ -348,14 +368,16 @@ export function decodeRequest(frame: Uint8Array): DecodedRequest {
     args.push(view.getBigInt64(FRAME_FIELD.args + index * I64_BYTES, true));
   }
   const outStart = FRAME.headerLength + inLen;
-  const region = (base: number, size: number) => (ptr: bigint, length: number): Uint8Array => {
-    if (length === 0) return frame.subarray(0, 0);
-    const start = Number(ptr) - base;
-    if (ptr < BigInt(base) || start + length > size) {
-      throw new FrameError(ERRNO.EFAULT, `pointer ${ptr} with length ${length} is outside its region`);
-    }
-    return frame.subarray(base + start, base + start + length);
-  };
+  const region =
+    (base: number, size: number) =>
+    (ptr: bigint, length: number): Uint8Array => {
+      if (length === 0) return frame.subarray(0, 0);
+      const start = Number(ptr) - base;
+      if (ptr < BigInt(base) || start + length > size) {
+        throw new FrameError(ERRNO.EFAULT, `pointer ${ptr} with length ${length} is outside its region`);
+      }
+      return frame.subarray(base + start, base + start + length);
+    };
   return {
     nr: view.getUint32(FRAME_FIELD.nr, true),
     tid: view.getUint32(FRAME_FIELD.tid, true),
@@ -374,7 +396,9 @@ export function outputRegion(frame: Uint8Array): { readonly offset: number; read
 }
 
 function u32At(bytes: Uint8Array, at: number): number {
-  return ((bytes[at] ?? 0) | ((bytes[at + 1] ?? 0) << 8) | ((bytes[at + 2] ?? 0) << 16) | ((bytes[at + 3] ?? 0) << 24)) >>> 0;
+  return (
+    ((bytes[at] ?? 0) | ((bytes[at + 1] ?? 0) << 8) | ((bytes[at + 2] ?? 0) << 16) | ((bytes[at + 3] ?? 0) << 24)) >>> 0
+  );
 }
 
 /** An argument as a non-negative number below 2^32, or -1. */

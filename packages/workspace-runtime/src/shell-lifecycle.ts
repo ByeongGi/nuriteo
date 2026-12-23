@@ -60,29 +60,30 @@ export interface PreviewShellLifecycle {
   writeShellInput(data: string, terminalId?: string): boolean;
 }
 
-export function createPreviewShellLifecycle(
-  options: PreviewShellLifecycleOptions
-): PreviewShellLifecycle {
+export function createPreviewShellLifecycle(options: PreviewShellLifecycleOptions): PreviewShellLifecycle {
   const outputListeners = new Map<string, (chunk: ShellOutputChunk) => void>();
   const shells = new Map<string, PreviewShellSession>();
   const terminalProcessTable = options.terminalProcessTable || null;
 
-  const createShell = (terminalId: string): PreviewShellSession => createPreviewShellSession({
-    getCwd: options.getCwd,
-    getProject: options.getProject,
-    ...(options.getEnv ? { getEnv: options.getEnv } : {}),
-    onChunk(chunk) {
-      options.log(`[${chunk.stream}] ${chunk.data.replace(/\n$/, "")}`);
-      outputListeners.get(terminalId)?.(chunk);
-    },
-    ...(terminalProcessTable ? {
-      processCommands: createTerminalProcessCommands(terminalProcessTable, terminalId)
-    } : {}),
-    install: options.install,
-    runNode: options.runNode,
-    runScript: options.runScript,
-    restartDev: options.restartDev
-  });
+  const createShell = (terminalId: string): PreviewShellSession =>
+    createPreviewShellSession({
+      getCwd: options.getCwd,
+      getProject: options.getProject,
+      ...(options.getEnv ? { getEnv: options.getEnv } : {}),
+      onChunk(chunk) {
+        options.log(`[${chunk.stream}] ${chunk.data.replace(/\n$/, "")}`);
+        outputListeners.get(terminalId)?.(chunk);
+      },
+      ...(terminalProcessTable
+        ? {
+            processCommands: createTerminalProcessCommands(terminalProcessTable, terminalId)
+          }
+        : {}),
+      install: options.install,
+      runNode: options.runNode,
+      runScript: options.runScript,
+      restartDev: options.restartDev
+    });
 
   function shellFor(terminalId = "default"): PreviewShellSession {
     const existing = shells.get(terminalId);
@@ -222,10 +223,15 @@ function createTerminalProcessCommands(table: HostProcessTable, terminalId: stri
     url: "worker://nuriteo/process-worker"
   });
   return {
-    "worker-cat": (context: Parameters<typeof command>[0]) => command({ ...context, argv: ["cat", ...context.argv.slice(1)] }),
-    "worker-env": (context: Parameters<typeof command>[0]) => command({ ...context, argv: ["env", ...context.argv.slice(1)] }),
-    "worker-pty": (context: Parameters<typeof ptyCommand>[0]) => ptyCommand({ ...context, argv: ["cat", ...context.argv.slice(1)] }),
-    "worker-pwd": (context: Parameters<typeof command>[0]) => command({ ...context, argv: ["pwd", ...context.argv.slice(1)] }),
-    "worker-tty": (context: Parameters<typeof command>[0]) => command({ ...context, argv: ["terminal-size", ...context.argv.slice(1)] })
+    "worker-cat": (context: Parameters<typeof command>[0]) =>
+      command({ ...context, argv: ["cat", ...context.argv.slice(1)] }),
+    "worker-env": (context: Parameters<typeof command>[0]) =>
+      command({ ...context, argv: ["env", ...context.argv.slice(1)] }),
+    "worker-pty": (context: Parameters<typeof ptyCommand>[0]) =>
+      ptyCommand({ ...context, argv: ["cat", ...context.argv.slice(1)] }),
+    "worker-pwd": (context: Parameters<typeof command>[0]) =>
+      command({ ...context, argv: ["pwd", ...context.argv.slice(1)] }),
+    "worker-tty": (context: Parameters<typeof command>[0]) =>
+      command({ ...context, argv: ["terminal-size", ...context.argv.slice(1)] })
   };
 }

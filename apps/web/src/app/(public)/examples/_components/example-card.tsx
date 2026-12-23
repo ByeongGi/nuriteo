@@ -15,7 +15,12 @@ export function ExampleCard({ example }: { readonly example: PublicPublishedExam
   return (
     <Link className={styles.card()} href={`/examples/${example.publicId}`}>
       <h2 className={styles.cardTitle()}>{example.name}</h2>
-      <p className={styles.cardMeta()}>{formatMessage(t.publicPages.examples.cardMeta, { date: formatPublishedDate(example.publishedAt, locale), version: example.versionNumber })}</p>
+      <p className={styles.cardMeta()}>
+        {formatMessage(t.publicPages.examples.cardMeta, {
+          date: formatPublishedDate(example.publishedAt, locale),
+          version: example.versionNumber
+        })}
+      </p>
     </Link>
   );
 }

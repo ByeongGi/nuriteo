@@ -24,7 +24,11 @@ export class GitWorkflowError extends Error {}
 export type GitWorkflowAction = "branch" | "pull-request" | "revert" | "switch";
 
 /** Maps failures of branch, revert and pull-request actions, which give 409 a specific meaning. */
-export function gitWorkflowFailureMessage(error: unknown, action: GitWorkflowAction, t: Pick<Messages, "projectPanels"> = ko): string {
+export function gitWorkflowFailureMessage(
+  error: unknown,
+  action: GitWorkflowAction,
+  t: Pick<Messages, "projectPanels"> = ko
+): string {
   const g = t.projectPanels.git;
   if (error instanceof ApiError) {
     if (error.status === 409) {

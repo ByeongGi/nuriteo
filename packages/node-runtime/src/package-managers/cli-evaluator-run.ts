@@ -8,12 +8,18 @@ import type { ModuleRuntime } from "../modules/runtime.ts";
 import type { RuntimeEnv, RuntimeNamespace, RuntimeValue } from "../types.ts";
 import { readWorkspaceBytes } from "./cli-fs.ts";
 import type { PackageManagerWorkspaceWriter } from "./workspace.ts";
-import type { CliChildCommandOptions, CliChildCommandResult, CliExecCallback, CliSpawnOptions } from "./cli-evaluator-process.ts";
+import type {
+  CliChildCommandOptions,
+  CliChildCommandResult,
+  CliExecCallback,
+  CliSpawnOptions
+} from "./cli-evaluator-process.ts";
 import { errorMessage } from "./cli-evaluator-process.ts";
 
 export function parseWebpackMagicComment(source: string): Record<string, RuntimeValue> {
   const options: Record<string, RuntimeValue> = {};
-  const pattern = /(?:^|,)\s*([A-Za-z_$][\w$]*)\s*:\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|true|false|-?\d+(?:\.\d+)?)/g;
+  const pattern =
+    /(?:^|,)\s*([A-Za-z_$][\w$]*)\s*:\s*("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|true|false|-?\d+(?:\.\d+)?)/g;
   for (const match of source.matchAll(pattern)) {
     const key = match[1]!;
     const literal = match[2]!;
@@ -25,19 +31,16 @@ export function parseWebpackMagicComment(source: string): Record<string, Runtime
   return options;
 }
 
-
 interface GeneratedCjsModuleBridgeOptions {
   getRuntime(): ModuleRuntime;
   reader: WorkspaceModuleReader;
   root: string;
 }
 
-
 interface GeneratedCjsModuleRecord {
   exports: RuntimeValue;
   loaded: boolean;
 }
-
 
 export function createGeneratedCjsModuleBridge(options: GeneratedCjsModuleBridgeOptions): {
   importEdgeModule(path: string, context: Record<string, RuntimeValue>): Promise<void>;
@@ -45,9 +48,10 @@ export function createGeneratedCjsModuleBridge(options: GeneratedCjsModuleBridge
   importWorkspaceModule(path: string): Promise<RuntimeValue>;
 } {
   const hostGlobal = globalThis as unknown as Record<string, unknown>;
-  const bridges = hostGlobal.__nuriteoGeneratedModuleBridges instanceof Map
-    ? hostGlobal.__nuriteoGeneratedModuleBridges as Map<string, unknown>
-    : new Map<string, unknown>();
+  const bridges =
+    hostGlobal.__nuriteoGeneratedModuleBridges instanceof Map
+      ? (hostGlobal.__nuriteoGeneratedModuleBridges as Map<string, unknown>)
+      : new Map<string, unknown>();
   hostGlobal.__nuriteoGeneratedModuleBridges = bridges;
   const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   const factories = new Map<string, (...args: RuntimeValue[]) => void>();
@@ -137,13 +141,16 @@ export function createGeneratedCjsModuleBridge(options: GeneratedCjsModuleBridge
     const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
     const url = new URL(`/__nuriteo_runtime_module/${token}/${hash}.mjs`, location.origin).href;
     const storage = await caches.open("nuriteo-runtime-modules-v1");
-    await storage.put(url, new Response(source, {
-      headers: {
-        "Content-Type": "text/javascript; charset=utf-8",
-        "Cross-Origin-Resource-Policy": "same-origin",
-        "Cross-Origin-Embedder-Policy": "require-corp"
-      }
-    }));
+    await storage.put(
+      url,
+      new Response(source, {
+        headers: {
+          "Content-Type": "text/javascript; charset=utf-8",
+          "Cross-Origin-Resource-Policy": "same-origin",
+          "Cross-Origin-Embedder-Policy": "require-corp"
+        }
+      })
+    );
     // The URL is a Cache Storage module created at runtime. Leave it as a native
     // import so Next/webpack does not build a context for every possible request.
     await import(/* webpackIgnore: true */ /* @vite-ignore */ url);
@@ -203,14 +210,12 @@ export function createGeneratedCjsModuleBridge(options: GeneratedCjsModuleBridge
   };
 }
 
-
 function generatedServerRoot(path: string): string {
   const marker = "/.next/server/";
   const index = path.indexOf(marker);
   if (index < 0) throw new Error(`ERR_CLI_GENERATED_MODULE_OUTSIDE_NEXT_SERVER: ${path}`);
   return path.slice(0, index + marker.length - 1);
 }
-
 
 function listGeneratedCjsFiles(reader: WorkspaceModuleReader, root: string): string[] {
   const files: string[] = [];
@@ -232,33 +237,49 @@ function listGeneratedCjsFiles(reader: WorkspaceModuleReader, root: string): str
   return files.sort();
 }
 
-
-function createGeneratedCjsModuleSource(token: string, paths: readonly string[], reader: WorkspaceModuleReader): string {
+function createGeneratedCjsModuleSource(
+  token: string,
+  paths: readonly string[],
+  reader: WorkspaceModuleReader
+): string {
   const prelude = `const __nuriteoBridge = globalThis.__nuriteoGeneratedModuleBridges.get(${JSON.stringify(token)});\n`;
-  return prelude + paths.map((path) => {
-    let source = reader.readText(path).replace(/^#![^\n]*(?:\n|$)/, "");
-    if (path.endsWith("/webpack-runtime.js")) {
-      const invocation = "__webpack_modules__[moduleId](module, module.exports, __webpack_require__);";
-      source = source.replace(invocation, `if (typeof __webpack_modules__[moduleId] !== "function") {
+  return (
+    prelude +
+    paths
+      .map((path) => {
+        let source = reader.readText(path).replace(/^#![^\n]*(?:\n|$)/, "");
+        if (path.endsWith("/webpack-runtime.js")) {
+          const invocation = "__webpack_modules__[moduleId](module, module.exports, __webpack_require__);";
+          source = source.replace(
+            invocation,
+            `if (typeof __webpack_modules__[moduleId] !== "function") {
         throw new TypeError("ERR_NEXT_WEBPACK_MODULE_MISSING: " + moduleId);
       }
-      ${invocation}`);
-    }
-    return `// ${path}\n__nuriteoBridge.register(${JSON.stringify(path)}, function(exports, require, module, __filename, __dirname, process, global, console, Buffer, setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, clearImmediate) {\n${source}\n});\n`;
-  }).join("") + "export default true;\n";
+      ${invocation}`
+          );
+        }
+        return `// ${path}\n__nuriteoBridge.register(${JSON.stringify(path)}, function(exports, require, module, __filename, __dirname, process, global, console, Buffer, setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, clearImmediate) {\n${source}\n});\n`;
+      })
+      .join("") +
+    "export default true;\n"
+  );
 }
 
-
 export function createCliModuleBuiltin(getRuntime: () => ModuleRuntime): RuntimeNamespace {
-  const createRequire = (filename: string | URL): ((specifier: string) => RuntimeValue) & {
+  const createRequire = (
+    filename: string | URL
+  ): ((specifier: string) => RuntimeValue) & {
     cache: RuntimeValue;
     extensions: RuntimeValue;
     resolve: ((specifier: string) => string) & { paths: (specifier?: string) => string[] };
   } => {
     const parentUrl = normalizeCreateRequireFilename(filename);
-    const require = ((specifier: string) => getRuntime().requireSync(specifier, parentUrl)) as ReturnType<typeof createRequire>;
+    const require = ((specifier: string) => getRuntime().requireSync(specifier, parentUrl)) as ReturnType<
+      typeof createRequire
+    >;
     require.resolve = Object.assign(
-      (specifier: string) => builtinModules.includes(specifier) ? specifier : getRuntime().resolve(specifier, parentUrl),
+      (specifier: string) =>
+        builtinModules.includes(specifier) ? specifier : getRuntime().resolve(specifier, parentUrl),
       {
         paths: () => RuntimeModuleBuiltin._nodeModulePaths(dirname(parentUrl))
       }
@@ -285,7 +306,6 @@ export function createCliModuleBuiltin(getRuntime: () => ModuleRuntime): Runtime
     createRequire
   }) as unknown as RuntimeNamespace;
 }
-
 
 export function createCliWorkspaceFetch(reader: WorkspaceModuleReader): (input: string | URL) => Promise<{
   arrayBuffer: () => Promise<ArrayBuffer>;
@@ -319,13 +339,11 @@ export function createCliWorkspaceFetch(reader: WorkspaceModuleReader): (input: 
   };
 }
 
-
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   const buffer = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(buffer).set(bytes);
   return buffer;
 }
-
 
 function normalizeFetchPath(input: string | URL): string {
   const value = String(input);
@@ -334,13 +352,11 @@ function normalizeFetchPath(input: string | URL): string {
   throw new Error(`ECLIFETCHUNSUPPORTED: only workspace file fetch is supported: ${value}`);
 }
 
-
 function normalizeCreateRequireFilename(filename: string | URL): string {
   const value = String(filename);
   if (value.startsWith("file:")) return normalize(fileURLToPath(value));
   return normalize(value);
 }
-
 
 export function createCliChildProcessBuiltin(options: {
   env: RuntimeEnv;
@@ -389,11 +405,12 @@ export function createCliChildProcessBuiltin(options: {
   ): ChildProcess => {
     const args = Array.isArray(argsOrCallback) ? argsOrCallback : [];
     const spawnOptions = typeof optionsOrCallback === "object" ? optionsOrCallback : {};
-    const callback = typeof argsOrCallback === "function"
-      ? argsOrCallback
-      : typeof optionsOrCallback === "function"
-        ? optionsOrCallback
-        : maybeCallback;
+    const callback =
+      typeof argsOrCallback === "function"
+        ? argsOrCallback
+        : typeof optionsOrCallback === "function"
+          ? optionsOrCallback
+          : maybeCallback;
     const child = spawn(file, args, spawnOptions);
     if (callback) wireExecCallback(child, callback);
     return child;
@@ -410,7 +427,11 @@ export function createCliChildProcessBuiltin(options: {
     return child;
   };
 
-  const spawnSync = (command: string, args: readonly string[] = [], spawnOptions: CliSpawnOptions = {}): SpawnSyncResult => {
+  const spawnSync = (
+    command: string,
+    args: readonly string[] = [],
+    spawnOptions: CliSpawnOptions = {}
+  ): SpawnSyncResult => {
     const result = runCliChildCommand(command, args, {
       cwd: spawnOptions.cwd || options.parentProcess.cwd(),
       env: { ...options.env, ...(spawnOptions.env || {}) },
@@ -438,7 +459,11 @@ export function createCliChildProcessBuiltin(options: {
     return execFileSync("sh", ["-c", command], spawnOptions);
   };
 
-  const fork = (modulePath: string, argsOrOptions?: readonly string[] | CliSpawnOptions, maybeOptions?: CliSpawnOptions): ChildProcess => {
+  const fork = (
+    modulePath: string,
+    argsOrOptions?: readonly string[] | CliSpawnOptions,
+    maybeOptions?: CliSpawnOptions
+  ): ChildProcess => {
     const forkOptions: CliSpawnOptions = Array.isArray(argsOrOptions)
       ? maybeOptions || {}
       : (argsOrOptions as CliSpawnOptions | undefined) || {};
@@ -449,7 +474,9 @@ export function createCliChildProcessBuiltin(options: {
       disconnect(): void;
       send(message: unknown): boolean;
     };
-    const forkEnv = Object.fromEntries(Object.entries(forkOptions.env || {}).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+    const forkEnv = Object.fromEntries(
+      Object.entries(forkOptions.env || {}).filter((entry): entry is [string, string] => typeof entry[1] === "string")
+    );
     let jestWorkerPath: string | null = null;
     let jestSetupArgs: unknown[] = [];
     let jestInitialized = false;
@@ -484,7 +511,10 @@ export function createCliChildProcessBuiltin(options: {
               Object.assign(options.parentProcess.env, previousEnv);
             };
             try {
-              const workerModule = options.getRuntime().requireSync(workerPath, modulePath) as Record<string, unknown> & {
+              const workerModule = options.getRuntime().requireSync(workerPath, modulePath) as Record<
+                string,
+                unknown
+              > & {
                 default?: unknown;
                 setup?: (...args: unknown[]) => unknown;
               };
@@ -493,18 +523,23 @@ export function createCliChildProcessBuiltin(options: {
                   jestInitialized = true;
                   await workerModule.setup(...jestSetupArgs);
                 }
-                const candidate = method === "default" && workerModule.__esModule ? workerModule.default : workerModule[method];
-                if (typeof candidate !== "function") throw new TypeError(`Jest worker method is not callable: ${method}`);
+                const candidate =
+                  method === "default" && workerModule.__esModule ? workerModule.default : workerModule[method];
+                if (typeof candidate !== "function")
+                  throw new TypeError(`Jest worker method is not callable: ${method}`);
                 return candidate.apply(workerModule, args);
               };
-              Promise.resolve(invoke()).then((value) => {
-                restoreEnv();
-                child.emit("message", [0, value]);
-              }, (error) => {
-                restoreEnv();
-                const normalized = error instanceof Error ? error : new Error(String(error));
-                child.emit("message", [1, normalized.name, normalized.message, normalized.stack, { ...normalized }]);
-              });
+              Promise.resolve(invoke()).then(
+                (value) => {
+                  restoreEnv();
+                  child.emit("message", [0, value]);
+                },
+                (error) => {
+                  restoreEnv();
+                  const normalized = error instanceof Error ? error : new Error(String(error));
+                  child.emit("message", [1, normalized.name, normalized.message, normalized.stack, { ...normalized }]);
+                }
+              );
             } catch (error) {
               restoreEnv();
               const normalized = error instanceof Error ? error : new Error(String(error));
@@ -514,9 +549,10 @@ export function createCliChildProcessBuiltin(options: {
           return true;
         }
       }
-      const workerOptions = typeof message === "object" && message !== null
-        ? (message as { nextWorkerOptions?: unknown }).nextWorkerOptions
-        : undefined;
+      const workerOptions =
+        typeof message === "object" && message !== null
+          ? (message as { nextWorkerOptions?: unknown }).nextWorkerOptions
+          : undefined;
       if (workerOptions === undefined) return true;
       queueMicrotask(() => {
         try {
@@ -526,17 +562,20 @@ export function createCliChildProcessBuiltin(options: {
           if (typeof workerModule.startServer !== "function") {
             throw new Error(`ERR_CLI_FORK_ENTRY_UNSUPPORTED: ${modulePath}`);
           }
-          Promise.resolve(workerModule.startServer(workerOptions)).then(() => {
-            child.emit("message", {
-              nextServerReady: true,
-              port: (workerOptions as { port?: number }).port
-            });
-          }, (error) => {
-            child.emit("error", error);
-            child.exitCode = 1;
-            child.emit("exit", 1, null);
-            child.emit("close", 1, null);
-          });
+          Promise.resolve(workerModule.startServer(workerOptions)).then(
+            () => {
+              child.emit("message", {
+                nextServerReady: true,
+                port: (workerOptions as { port?: number }).port
+              });
+            },
+            (error) => {
+              child.emit("error", error);
+              child.exitCode = 1;
+              child.emit("exit", 1, null);
+              child.emit("close", 1, null);
+            }
+          );
         } catch (error) {
           child.emit("error", error);
           child.exitCode = 1;
@@ -568,7 +607,6 @@ export function createCliChildProcessBuiltin(options: {
   });
 }
 
-
 export function createCliPathBuiltin(process: BrowserProcess): RuntimeNamespace {
   const resolve = (...paths: string[]) => pathBuiltin.resolve(process.cwd(), ...paths);
   const posix = { ...pathBuiltin.posix, resolve };
@@ -578,19 +616,21 @@ export function createCliPathBuiltin(process: BrowserProcess): RuntimeNamespace 
     resolve,
     win32: posix
   } as RuntimeNamespace;
-  Object.defineProperty(boundPath, "default", { configurable: true, enumerable: false, value: boundPath, writable: true });
+  Object.defineProperty(boundPath, "default", {
+    configurable: true,
+    enumerable: false,
+    value: boundPath,
+    writable: true
+  });
   return boundPath;
 }
-
 
 function runCliChildCommand(
   command: string,
   args: readonly string[],
   options: CliChildCommandOptions
 ): CliChildCommandResult {
-  const argv = isShellCommand(command, args)
-    ? splitShellWords(args[1] || "")
-    : [command, ...args];
+  const argv = isShellCommand(command, args) ? splitShellWords(args[1] || "") : [command, ...args];
   const binary = argv[0];
   if (!binary) return { stdout: "", stderr: "", exitCode: 0 };
 
@@ -606,13 +646,11 @@ function runCliChildCommand(
   return unsupportedChildCommand(binary);
 }
 
-
 function runNodeEval(source: string): CliChildCommandResult {
   const output = evaluateConsoleOutput(source);
   if (output !== null) return { stdout: output, stderr: "", exitCode: 0 };
   return unsupportedChildCommand("node -e");
 }
-
 
 function runNodeScript(path: string, options: CliChildCommandOptions): CliChildCommandResult {
   try {
@@ -634,7 +672,6 @@ function runNodeScript(path: string, options: CliChildCommandOptions): CliChildC
   }
 }
 
-
 function evaluateConsoleOutput(source: string): string | null {
   const consoleLog = source.match(/console\.log\(\s*(["'`])([\s\S]*?)\1\s*\)/);
   if (consoleLog?.[2] !== undefined) return `${unescapeJsString(consoleLog[2])}\n`;
@@ -642,7 +679,6 @@ function evaluateConsoleOutput(source: string): string | null {
   if (stdoutWrite?.[2] !== undefined) return unescapeJsString(stdoutWrite[2]);
   return null;
 }
-
 
 function evaluateFsWriteFileSync(source: string): { path: string; data: string } | null {
   const write = source.match(/writeFileSync\(\s*(["'`])([^"'`]+)\1\s*,\s*(["'`])([\s\S]*?)\3\s*\)/);
@@ -652,7 +688,6 @@ function evaluateFsWriteFileSync(source: string): { path: string; data: string }
     data: unescapeJsString(write[4])
   };
 }
-
 
 function resolveExecutable(command: string, options: CliChildCommandOptions): string | null {
   const direct = resolveCliPath(command, options.cwd);
@@ -667,7 +702,6 @@ function resolveExecutable(command: string, options: CliChildCommandOptions): st
   return null;
 }
 
-
 function readerExists(reader: WorkspaceModuleReader, path: string): boolean {
   const maybeReader = reader as WorkspaceModuleReader & { exists?: (path: string) => boolean };
   if (maybeReader.exists) return maybeReader.exists(path);
@@ -679,19 +713,16 @@ function readerExists(reader: WorkspaceModuleReader, path: string): boolean {
   }
 }
 
-
 function resolveCliPath(path: string, cwd: string): string {
   if (path.startsWith("/")) return normalize(path);
   if (path.startsWith("./") || path.startsWith("../")) return normalize(`${cwd}/${path}`);
   return normalize(path);
 }
 
-
 function resolveNodeScriptPath(path: string, cwd: string): string {
   if (path.startsWith("/")) return normalize(path);
   return normalize(`${cwd}/${path}`);
 }
-
 
 function unsupportedChildCommand(command: string): CliChildCommandResult {
   return {
@@ -702,16 +733,14 @@ function unsupportedChildCommand(command: string): CliChildCommandResult {
   };
 }
 
-
 function isShellCommand(command: string, args: readonly string[]): boolean {
   return (command === "sh" || command === "/bin/sh") && args[0] === "-c";
 }
 
-
 function splitShellWords(command: string): string[] {
   const words: string[] = [];
   let current = "";
-  let quote: "'" | "\"" | "`" | null = null;
+  let quote: "'" | '"' | "`" | null = null;
   let escaping = false;
   for (const char of command) {
     if (escaping) {
@@ -728,7 +757,7 @@ function splitShellWords(command: string): string[] {
       else current += char;
       continue;
     }
-    if (char === "'" || char === "\"" || char === "`") {
+    if (char === "'" || char === '"' || char === "`") {
       quote = char;
       continue;
     }
@@ -745,17 +774,15 @@ function splitShellWords(command: string): string[] {
   return words;
 }
 
-
 function unescapeJsString(value: string): string {
   return value
     .replaceAll("\\n", "\n")
     .replaceAll("\\r", "\r")
     .replaceAll("\\t", "\t")
-    .replaceAll("\\\"", "\"")
+    .replaceAll('\\"', '"')
     .replaceAll("\\'", "'")
     .replaceAll("\\\\", "\\");
 }
-
 
 function wireExecCallback(child: ChildProcess, callback: CliExecCallback): void {
   let stdout = "";

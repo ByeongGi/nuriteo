@@ -15,13 +15,7 @@ import {
   recordSaveReceipts,
   uploadSaveCapability
 } from "@nuriteo/api-client";
-import type {
-  ApiClient,
-  ProjectOwner,
-  SavePart,
-  SaveUploadCapability,
-  SaveUploadReceipt
-} from "@nuriteo/api-client";
+import type { ApiClient, ProjectOwner, SavePart, SaveUploadCapability, SaveUploadReceipt } from "@nuriteo/api-client";
 
 import { IncrementalSha256 } from "#src/bundles/incremental-sha256.ts";
 import {
@@ -83,7 +77,12 @@ export async function saveCurrentProject(input: ProjectSaveInput): Promise<Proje
   const projection = projectCurrentTree(input, currentTree.files);
   const planner = new BundlePlanningSink(SAVE_MULTIPART_PART_BYTES);
   const planned = await streamValidatedProjectBundleV1(projection, planner, streamOptions(input));
-  const plan: BundlePlan = { localRevision: currentTree.revision, projection, metadata: planned, parts: planned.sinkResult };
+  const plan: BundlePlan = {
+    localRevision: currentTree.revision,
+    projection,
+    metadata: planned,
+    parts: planned.sinkResult
+  };
   const multipart = plan.metadata.physicalBytes > SAVE_SINGLE_PUT_THRESHOLD_BYTES;
   const requestParts = multipart ? plan.parts : [];
   const baseVersion = input.projectEtag.match(/^"project-v([1-9]\d*)"$/u)?.[1];
@@ -91,17 +90,21 @@ export async function saveCurrentProject(input: ProjectSaveInput): Promise<Proje
   const idempotencyKey = `bundle-v${baseVersion}-${plan.metadata.archiveSha256}`;
   input.onProgress?.(progress("creating", plan));
 
-  const created = await createSaveSession(input.client, {
-    owner: input.owner,
-    projectId: input.projectId,
-    projectEtag: input.projectEtag,
-    idempotencyKey,
-    physicalBytes: plan.metadata.physicalBytes,
-    logicalBytes: plan.metadata.logicalBytes,
-    fileCount: plan.metadata.manifest.fileCount,
-    sha256: plan.metadata.archiveSha256,
-    parts: requestParts
-  }, mutationOptions(input));
+  const created = await createSaveSession(
+    input.client,
+    {
+      owner: input.owner,
+      projectId: input.projectId,
+      projectEtag: input.projectEtag,
+      idempotencyKey,
+      physicalBytes: plan.metadata.physicalBytes,
+      logicalBytes: plan.metadata.logicalBytes,
+      fileCount: plan.metadata.manifest.fileCount,
+      sha256: plan.metadata.archiveSha256,
+      parts: requestParts
+    },
+    mutationOptions(input)
+  );
   const session = { owner: input.owner, projectId: input.projectId, sessionId: created.data.sessionId };
   let committed = false;
   try {
@@ -140,10 +143,14 @@ export async function saveCurrentProject(input: ProjectSaveInput): Promise<Proje
 
     input.onProgress?.(progress("committing", plan));
     try {
-      const result = await completeSaveSession(input.client, {
-        ...session,
-        uploadMode: multipart ? "multipart" : "single"
-      }, mutationOptions(input));
+      const result = await completeSaveSession(
+        input.client,
+        {
+          ...session,
+          uploadMode: multipart ? "multipart" : "single"
+        },
+        mutationOptions(input)
+      );
       committed = true;
       return saveResult(input, plan, result.data.bundleId, result.data.projectVersion, result.projectEtag);
     } catch (error) {
@@ -162,7 +169,11 @@ export async function saveCurrentProject(input: ProjectSaveInput): Promise<Proje
     }
   } catch (error) {
     if (!committed) {
-      try { await abortSaveSession(input.client, session, { csrfToken: input.csrfToken }); } catch { /* preserve primary failure */ }
+      try {
+        await abortSaveSession(input.client, session, { csrfToken: input.csrfToken });
+      } catch {
+        /* preserve primary failure */
+      }
     }
     throw error;
   }
@@ -197,10 +208,9 @@ async function uploadMultipart(
       }
       const capability = capabilities[part.number - 1 - capabilityOffset];
       if (capability === undefined) throw new Error("The multipart capability batch was incomplete.");
-      const body = new Blob(
-        [part.bytes as Uint8Array<ArrayBuffer>],
-        { type: "application/vnd.nuriteo.project-bundle" }
-      );
+      const body = new Blob([part.bytes as Uint8Array<ArrayBuffer>], {
+        type: "application/vnd.nuriteo.project-bundle"
+      });
       if (capability.transport === "direct") {
         const result = await uploadSaveCapability(capability, expected, body, transferOptions(input));
         receipts.push(result.receipt);
@@ -237,7 +247,9 @@ class BundlePlanningSink implements ProjectBundleV1Sink<readonly SavePart[]> {
   #total = 0;
   #closed = false;
 
-  constructor(partBytes: number) { this.#partBytes = partBytes; }
+  constructor(partBytes: number) {
+    this.#partBytes = partBytes;
+  }
 
   async write(bytes: Uint8Array, signal: AbortSignal | undefined): Promise<void> {
     if (this.#closed || signal?.aborted) throw new Error("Bundle planning was aborted.");
@@ -318,9 +330,7 @@ function requiresReconciliation(error: unknown): boolean {
     error instanceof ApiTransportError ||
     error instanceof ApiInvalidResponseError ||
     error instanceof ApiResponseTooLargeError ||
-    (error instanceof ApiError && (
-      error.code === "COMMIT_OUTCOME_UNKNOWN" || error.code === "RECONCILIATION_REQUIRED"
-    ))
+    (error instanceof ApiError && (error.code === "COMMIT_OUTCOME_UNKNOWN" || error.code === "RECONCILIATION_REQUIRED"))
   );
 }
 
@@ -330,7 +340,8 @@ function assertSamePass(plan: BundlePlan, actual: ProjectBundleV1StreamMetadata)
     actual.physicalBytes !== plan.metadata.physicalBytes ||
     actual.logicalBytes !== plan.metadata.logicalBytes ||
     JSON.stringify(actual.manifest) !== JSON.stringify(plan.metadata.manifest)
-  ) throw new Error("The second Bundle pass did not match the canonical plan.");
+  )
+    throw new Error("The second Bundle pass did not match the canonical plan.");
 }
 
 function mutationOptions(input: ProjectSaveInput) {

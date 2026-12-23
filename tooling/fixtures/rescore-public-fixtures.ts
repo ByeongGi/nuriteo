@@ -15,7 +15,9 @@ const output = path.resolve(valueAfter("--output") || defaultReviewOutput);
 const explicitWorkdir = valueAfter("--workdir");
 assertSubset(selectedIds, config.publicFixtureIds);
 
-const runRoot = explicitWorkdir ? path.resolve(explicitWorkdir) : fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-public-rescore-"));
+const runRoot = explicitWorkdir
+  ? path.resolve(explicitWorkdir)
+  : fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-public-rescore-"));
 const checkoutRoot = path.join(runRoot, "fixtures");
 const toolchainRoot = path.join(runRoot, "toolchain");
 const stagingOutput = path.join(path.dirname(output), `.${path.basename(output)}.${process.pid}.tmp`);
@@ -41,21 +43,29 @@ try {
     process.stdout.write(`${JSON.stringify(plan, null, 2)}\n`);
   } else {
     fs.mkdirSync(toolchainRoot, { recursive: true });
-    fs.writeFileSync(path.join(toolchainRoot, "package.json"), `${JSON.stringify({
-      name: "nuriteo-fixture-rescore-toolchain",
-      private: true,
-      version: "0.0.0",
-      dependencies: {
-        "@rolldown/binding-wasm32-wasi": config.toolchain.rolldownWasiBinding,
-        rolldown: config.toolchain.rolldown,
-        vite: config.toolchain.vite
-      }
-    }, null, 2)}\n`);
+    fs.writeFileSync(
+      path.join(toolchainRoot, "package.json"),
+      `${JSON.stringify(
+        {
+          name: "nuriteo-fixture-rescore-toolchain",
+          private: true,
+          version: "0.0.0",
+          dependencies: {
+            "@rolldown/binding-wasm32-wasi": config.toolchain.rolldownWasiBinding,
+            rolldown: config.toolchain.rolldown,
+            vite: config.toolchain.vite
+          }
+        },
+        null,
+        2
+      )}\n`
+    );
 
     run("corepack", [
       `pnpm@${config.runtime.pnpm}`,
       "install",
-      "--dir", toolchainRoot,
+      "--dir",
+      toolchainRoot,
       "--ignore-workspace",
       "--frozen-lockfile=false",
       "--config.save-exact=true"
@@ -73,7 +83,10 @@ try {
       `--worker-timeout-ms=${config.workerTimeoutMs}`,
       "--install-missing-fixture-dependencies"
     ]);
-    run(process.execPath, [path.join(root, "tooling/checks/check-ecosystem-rescore-automation.ts"), `--results=${stagingOutput}`]);
+    run(process.execPath, [
+      path.join(root, "tooling/checks/check-ecosystem-rescore-automation.ts"),
+      `--results=${stagingOutput}`
+    ]);
     fs.renameSync(stagingOutput, output);
     process.stdout.write(`public fixture review artifact ready: ${output}\n`);
   }

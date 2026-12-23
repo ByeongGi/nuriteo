@@ -20,7 +20,9 @@ import {
 } from "../../packages/node-runtime/src/index.ts";
 
 const root = new URL("../..", import.meta.url).pathname;
-const matrix = JSON.parse(fs.readFileSync(new URL("../../compat/package-compatibility-cohorts.json", import.meta.url), "utf8"));
+const matrix = JSON.parse(
+  fs.readFileSync(new URL("../../compat/package-compatibility-cohorts.json", import.meta.url), "utf8")
+);
 const cohorts = new Map(matrix.cohorts.map((cohort) => [cohort.id, cohort]));
 
 assert.equal(runPackageManagerCohort("npm").build, "consumer:provider");
@@ -31,7 +33,9 @@ assert.equal(runPackageManagerCohort("pnpm").lifecycle, "fixture-optional:instal
 assert.equal(runPackageManagerCohort("pnpm").bin, "fixture-bin:hello");
 
 const nativeFallbackPolicy = createNativeFallbackPolicy({
-  wasmPolicy: createWasmAdapterPolicy(JSON.parse(fs.readFileSync(path.join(root, "compat/manifests/wasm-adapters.json"), "utf8")))
+  wasmPolicy: createWasmAdapterPolicy(
+    JSON.parse(fs.readFileSync(path.join(root, "compat/manifests/wasm-adapters.json"), "utf8"))
+  )
 });
 assert.equal(
   nativeFallbackPolicy.classify({
@@ -86,7 +90,15 @@ console.log("package cohort execution test ok");
 
 function runPackageManagerCohort(manager) {
   const fixture = path.join(root, `tests/fixtures/package-managers/workspaces/${manager}`);
-  const installed = JSON.parse(fs.readFileSync(new URL(`../fixtures/package-managers/cli/${manager}/${manager === "npm" ? "10.9.2" : "9.15.9"}/installed.json`, import.meta.url), "utf8"));
+  const installed = JSON.parse(
+    fs.readFileSync(
+      new URL(
+        `../fixtures/package-managers/cli/${manager}/${manager === "npm" ? "10.9.2" : "9.15.9"}/installed.json`,
+        import.meta.url
+      ),
+      "utf8"
+    )
+  );
   const registry = new CliRegistry([installed]);
   const workdir = "/workspace";
   const workspace = new MemoryPackageManagerWorkspace(readFixtureMounts(fixture, workdir));

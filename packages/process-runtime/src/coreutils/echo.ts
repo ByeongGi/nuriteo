@@ -13,7 +13,17 @@ const SUMMARY = [
   "--help and --version are recognized only as the sole argument."
 ].join("\n");
 
-const SIMPLE: Readonly<Record<string, string>> = { "\\": "\\", a: "\x07", b: "\b", e: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+const SIMPLE: Readonly<Record<string, string>> = {
+  "\\": "\\",
+  a: "\x07",
+  b: "\b",
+  e: "\x1b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  v: "\v"
+};
 
 /** `-e`'s escapes over a byte string; `stopped` when `\c` ended all output. */
 function interpret(text: string): { readonly bytes: string; readonly stopped: boolean } {

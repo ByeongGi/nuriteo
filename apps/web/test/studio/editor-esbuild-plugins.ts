@@ -12,6 +12,8 @@ const monacoRoot = fs.realpathSync(path.join(webRoot, "node_modules/monaco-edito
 export const monacoFilePaths: Plugin = {
   name: "monaco-file-paths",
   setup(build) {
-    build.onResolve({ filter: /^monaco-editor\/esm\// }, (args) => ({ path: path.join(monacoRoot, `${args.path.slice("monaco-editor/".length)}.js`.replace(/\.js\.js$/u, ".js")) }));
+    build.onResolve({ filter: /^monaco-editor\/esm\// }, (args) => ({
+      path: path.join(monacoRoot, `${args.path.slice("monaco-editor/".length)}.js`.replace(/\.js\.js$/u, ".js"))
+    }));
   }
 };

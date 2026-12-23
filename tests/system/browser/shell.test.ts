@@ -48,7 +48,10 @@ try {
   const page = await browser.newPage();
   page.on("pageerror", (error) => console.error("page error:", error));
   await page.route("**/kernel_wasm.wasm", (route) =>
-    route.fulfill({ body: fs.readFileSync(wasmPath), headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" } })
+    route.fulfill({
+      body: fs.readFileSync(wasmPath),
+      headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
+    })
   );
   await page.goto(baseUrl, { waitUntil: "load" });
   const result = await page.evaluate(
@@ -66,7 +69,10 @@ try {
         onMessage: (listener) => kernelWorker.addEventListener("message", (event) => listener(event.data))
       });
       await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), {
-        runner: { entry: new URL("/packages/process-runtime/test/process-worker.ts", location.href).href, programs: [...PROGRAMS.keys()] }
+        runner: {
+          entry: new URL("/packages/process-runtime/test/process-worker.ts", location.href).href,
+          programs: [...PROGRAMS.keys()]
+        }
       });
       const opened = await client.spawn();
       const shell = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
@@ -85,7 +91,8 @@ try {
         });
         await shell.close(write);
         let out = "";
-        for (let chunk = await reader.read(read, 65536); chunk.byteLength > 0; chunk = await reader.read(read, 65536)) out += decoder.decode(chunk.slice());
+        for (let chunk = await reader.read(read, 65536); chunk.byteLength > 0; chunk = await reader.read(read, 65536))
+          out += decoder.decode(chunk.slice());
         const status = waitStatus((await reader.wait4(pid, 0)).wstatus);
         await shell.close(read);
         return { out, status, ms: performance.now() - started };
@@ -95,7 +102,8 @@ try {
       const startup = [];
       for (let index = 0; index < runs; index += 1) startup.push((await run("true")).ms);
       const loop = [];
-      for (let index = 0; index < runs; index += 1) loop.push((await run("i=0; while [ $i -lt 1000 ]; do i=$((i+1)); done")).ms);
+      for (let index = 0; index < runs; index += 1)
+        loop.push((await run("i=0; while [ $i -lt 1000 ]; do i=$((i+1)); done")).ms);
       const snapshot = await client.processes();
       kernelWorker.terminate();
       return { smoke, startup, loop, snapshot };
@@ -122,13 +130,19 @@ try {
       ""
     ].join("\n")
   );
-  assert.deepEqual(result.snapshot.processes.map((process) => process.runner), [false], "only the driving process is left");
+  assert.deepEqual(
+    result.snapshot.processes.map((process) => process.runner),
+    [false],
+    "only the driving process is left"
+  );
   assert.equal(result.snapshot.runners, 0, "every worker was terminated");
   const summary = (times) => {
     const sorted = [...times].sort((a, b) => a - b);
     return `median ${sorted[Math.floor(sorted.length / 2)].toFixed(1)} ms (${sorted[0].toFixed(1)}-${sorted.at(-1).toFixed(1)}, ${times.length} runs)`;
   };
-  console.log("shell browser smoke ok: substitution, globbing, here-document, in-process and spawned utilities, binary data, pipeline loop, no worker left");
+  console.log(
+    "shell browser smoke ok: substitution, globbing, here-document, in-process and spawned utilities, binary data, pipeline loop, no worker left"
+  );
   console.log(`chrome sh -c true: ${summary(result.startup)}`);
   console.log(`chrome 1000-iteration loop: ${summary(result.loop)}`);
 } finally {

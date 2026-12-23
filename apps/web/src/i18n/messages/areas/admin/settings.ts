@@ -237,7 +237,8 @@ export const settings = defineMessages(
     },
     page: {
       title: "인스턴스 설정",
-      description: "서버 전체에 적용되는 기본값과 제한을 정합니다. 값을 바꾸면 영향을 먼저 보여 주고, 적용한 변경은 감사 로그에 남습니다.",
+      description:
+        "서버 전체에 적용되는 기본값과 제한을 정합니다. 값을 바꾸면 영향을 먼저 보여 주고, 적용한 변경은 감사 로그에 남습니다.",
       restartBadge: "재시작 필요",
       restartTitle: "서버를 다시 시작해야 적용되는 변경이 있습니다",
       restartDescription: "다시 시작하기 전까지는 이전 값으로 작동합니다. 사용자가 적은 시간에 서버를 다시 시작하세요.",
@@ -255,7 +256,8 @@ export const settings = defineMessages(
       registryValue: "{version} (설정 {count}개)",
       versionSuffix: "{mode} · 변경 버전 {version}",
       smtpNote: "현재 값을 확인만 할 수 있습니다. 변경은 서버 설정에서 합니다.",
-      unsupportedNote: "서버가 이 웹 화면보다 새 버전이어서 읽기 전용으로 표시합니다. 웹을 업데이트하면 변경할 수 있습니다."
+      unsupportedNote:
+        "서버가 이 웹 화면보다 새 버전이어서 읽기 전용으로 표시합니다. 웹을 업데이트하면 변경할 수 있습니다."
     },
     hook: {
       reviewFirst: "변경을 적용하기 전에 영향을 먼저 확인하세요.",
@@ -509,7 +511,8 @@ export const settings = defineMessages(
     },
     page: {
       title: "Instance settings",
-      description: "Sets the defaults and limits for the whole server. Changes show their impact first, and applied changes are recorded in the audit log.",
+      description:
+        "Sets the defaults and limits for the whole server. Changes show their impact first, and applied changes are recorded in the audit log.",
       restartBadge: "Restart needed",
       restartTitle: "Some changes apply only after the server restarts",
       restartDescription: "Until then the previous values stay in effect. Restart the server at a quiet time.",
@@ -527,7 +530,8 @@ export const settings = defineMessages(
       registryValue: "{version} ({count} settings)",
       versionSuffix: "{mode} · revision {version}",
       smtpNote: "Values here are read-only. Change them in the server configuration.",
-      unsupportedNote: "The server is newer than this web app, so these are shown read-only. Update the web app to change them."
+      unsupportedNote:
+        "The server is newer than this web app, so these are shown read-only. Update the web app to change them."
     },
     hook: {
       reviewFirst: "Review the impact before applying the change.",

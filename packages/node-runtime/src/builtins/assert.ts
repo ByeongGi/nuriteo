@@ -5,7 +5,9 @@ export class AssertionError extends Error {
   expected: RuntimeValue;
   operator: string;
 
-  constructor(options: { actual?: RuntimeValue; expected?: RuntimeValue; message?: string | undefined; operator?: string } = {}) {
+  constructor(
+    options: { actual?: RuntimeValue; expected?: RuntimeValue; message?: string | undefined; operator?: string } = {}
+  ) {
     super(options.message || `Expected values to be strictly ${options.operator || "equal"}`);
     this.name = "AssertionError";
     this.actual = options.actual;
@@ -35,7 +37,11 @@ export const notStrictEqual = (actual: RuntimeValue, expected: RuntimeValue, mes
   if (Object.is(actual, expected)) throw new AssertionError({ actual, expected, message, operator: "notStrictEqual" });
 };
 
-export function throws(fn: () => RuntimeValue, expected?: RegExp | ((error: RuntimeValue) => boolean), message?: string): void {
+export function throws(
+  fn: () => RuntimeValue,
+  expected?: RegExp | ((error: RuntimeValue) => boolean),
+  message?: string
+): void {
   try {
     fn();
   } catch (error) {
@@ -46,7 +52,11 @@ export function throws(fn: () => RuntimeValue, expected?: RegExp | ((error: Runt
   throw new AssertionError({ message: message || "Missing expected exception", operator: "throws" });
 }
 
-export async function rejects(fn: (() => Promise<RuntimeValue>) | Promise<RuntimeValue>, expected?: RegExp | ((error: RuntimeValue) => boolean), message?: string): Promise<void> {
+export async function rejects(
+  fn: (() => Promise<RuntimeValue>) | Promise<RuntimeValue>,
+  expected?: RegExp | ((error: RuntimeValue) => boolean),
+  message?: string
+): Promise<void> {
   try {
     await (typeof fn === "function" ? fn() : fn);
   } catch (error) {

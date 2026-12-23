@@ -31,8 +31,9 @@ export function DocsPreferencesProvider({ children }: { children: ReactNode }) {
   const value: DocsPreferences = {
     lang,
     theme,
-    toggleLang: () => setLang((current) => current === "ko" ? "en" : "ko"),
-    cycleTheme: () => setTheme((current) => themeOrder[(themeOrder.indexOf(current) + 1) % themeOrder.length] ?? "system")
+    toggleLang: () => setLang((current) => (current === "ko" ? "en" : "ko")),
+    cycleTheme: () =>
+      setTheme((current) => themeOrder[(themeOrder.indexOf(current) + 1) % themeOrder.length] ?? "system")
   };
 
   return <DocsPreferencesContext.Provider value={value}>{children}</DocsPreferencesContext.Provider>;

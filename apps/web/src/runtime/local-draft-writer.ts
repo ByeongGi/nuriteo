@@ -21,11 +21,7 @@ export interface LocalDraftWriterLeaseOptions {
 }
 
 interface LockManagerLike {
-  request(
-    name: string,
-    options: LockOptions,
-    callback: (lock: Lock | null) => Promise<void>
-  ): Promise<void>;
+  request(name: string, options: LockOptions, callback: (lock: Lock | null) => Promise<void>): Promise<void>;
 }
 
 export function createLocalDraftWriterLease(options: LocalDraftWriterLeaseOptions): LocalDraftWriterLease {
@@ -129,7 +125,9 @@ class BrowserLocalDraftWriterLease implements LocalDraftWriterLease {
         resolve(acquired);
       };
     });
-    const hold = new Promise<void>((resolve) => { this.#releaseHold = resolve; });
+    const hold = new Promise<void>((resolve) => {
+      this.#releaseHold = resolve;
+    });
     this.#holdPromise = this.#lockManager.request(this.#lockName, lockOptions, async (lock) => {
       if (!lock) {
         this.#releaseHold = null;

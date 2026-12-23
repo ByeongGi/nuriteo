@@ -28,9 +28,11 @@ function createParents(run: Run, path: string, mode: number | undefined): void {
     try {
       create(run, prefix, last ? mode : ancestors);
     } catch (error) {
-      if (errnoOf(error) !== ERRNO.EEXIST) return run.error(`cannot create directory ${quote(prefix)}: ${strerror(error)}`);
+      if (errnoOf(error) !== ERRNO.EEXIST)
+        return run.error(`cannot create directory ${quote(prefix)}: ${strerror(error)}`);
       const stat = tryStat(run.sys, prefix, true);
-      if (stat === undefined || !isDir(stat)) return run.error(`cannot create directory ${quote(prefix)}: ${last ? "File exists" : "Not a directory"}`);
+      if (stat === undefined || !isDir(stat))
+        return run.error(`cannot create directory ${quote(prefix)}: ${last ? "File exists" : "Not a directory"}`);
     }
   }
 }
@@ -40,7 +42,14 @@ export default utility({
   usage: "[OPTION]... DIRECTORY...",
   summary: "Create the DIRECTORY(ies), if they do not already exist.",
   options: [
-    { key: "m", short: "m", long: "mode", arg: "required", value: "MODE", help: "set file mode (as in chmod), not a=rwx - umask" },
+    {
+      key: "m",
+      short: "m",
+      long: "mode",
+      arg: "required",
+      value: "MODE",
+      help: "set file mode (as in chmod), not a=rwx - umask"
+    },
     { key: "p", short: "p", long: "parents", help: "no error if existing, make parent directories as needed" },
     { key: "v", short: "v", long: "verbose", help: "print a message for each created directory" }
   ],

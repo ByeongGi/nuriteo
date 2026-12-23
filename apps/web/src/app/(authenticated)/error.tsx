@@ -10,8 +10,6 @@ interface AuthenticatedErrorProps {
 
 export default function AuthenticatedError({ error, reset }: AuthenticatedErrorProps) {
   const t = useMessages();
-  const reference = error.digest && /^[A-Za-z0-9_-]{1,128}$/u.test(error.digest)
-    ? error.digest
-    : undefined;
+  const reference = error.digest && /^[A-Za-z0-9_-]{1,128}$/u.test(error.digest) ? error.digest : undefined;
   return <ErrorView homeHref="/workspaces" homeLabel={t.errors.goToWorkspaces} onRetry={reset} reference={reference} />;
 }

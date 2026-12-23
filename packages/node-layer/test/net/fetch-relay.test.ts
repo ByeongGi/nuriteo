@@ -29,7 +29,9 @@ const { at: AT, open: O } = SYSCALL_FLAGS;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 const BIG = crypto.createHash("sha512").update("seed").digest().subarray(0, 64);
-const BIG_BYTES = Buffer.concat(Array.from({ length: (4 << 20) / 64 }, (_value, at) => Buffer.from(BIG.map((byte) => byte ^ (at & 0xff)))));
+const BIG_BYTES = Buffer.concat(
+  Array.from({ length: (4 << 20) / 64 }, (_value, at) => Buffer.from(BIG.map((byte) => byte ^ (at & 0xff))))
+);
 const BIG_SHA = crypto.createHash("sha256").update(BIG_BYTES).digest("hex");
 const PLAIN = "a gzip-encoded body the relay hands over decoded\n".repeat(200);
 
@@ -40,15 +42,33 @@ const server = http.createServer((req, res) => {
   const cors = { "access-control-allow-origin": "*" };
   const path = req.url ?? "/";
   seen.headers.set(path.split("?")[0] ?? path, req.headers);
-  if (path === "/small") return res.writeHead(200, { ...cors, "content-type": "application/json", "cache-control": "public, max-age=300", etag: '"hidden"' }).end('{"ok":true}');
-  if (path === "/big") return res.writeHead(200, { ...cors, "content-type": "application/octet-stream", "content-length": BIG_BYTES.byteLength }).end(BIG_BYTES);
-  if (path === "/gzip") return res.writeHead(200, { ...cors, "content-type": "text/plain", "content-encoding": "gzip" }).end(zlib.gzipSync(PLAIN));
+  if (path === "/small")
+    return res
+      .writeHead(200, {
+        ...cors,
+        "content-type": "application/json",
+        "cache-control": "public, max-age=300",
+        etag: '"hidden"'
+      })
+      .end('{"ok":true}');
+  if (path === "/big")
+    return res
+      .writeHead(200, { ...cors, "content-type": "application/octet-stream", "content-length": BIG_BYTES.byteLength })
+      .end(BIG_BYTES);
+  if (path === "/gzip")
+    return res
+      .writeHead(200, { ...cors, "content-type": "text/plain", "content-encoding": "gzip" })
+      .end(zlib.gzipSync(PLAIN));
   if (path === "/redirect") return res.writeHead(302, { ...cors, location: "/small" }).end();
   if (path === "/redirect-away") return res.writeHead(302, { ...cors, location: "/small?to=elsewhere.test" }).end();
-  if (path.startsWith("/css2?")) return res.writeHead(200, { ...cors, "content-type": "text/css" }).end("@font-face { src: url(https://fonts.gstatic.com/s/test/v1/a.woff2) }");
+  if (path.startsWith("/css2?"))
+    return res
+      .writeHead(200, { ...cors, "content-type": "text/css" })
+      .end("@font-face { src: url(https://fonts.gstatic.com/s/test/v1/a.woff2) }");
   if (path === "/s/test/v1/a.woff2") return res.writeHead(200, { ...cors, "content-type": "font/woff2" }).end("wOF2");
   if (path === "/nocors") return res.writeHead(200, { "content-type": "text/plain" }).end("no cors here");
-  if (path === "/headers") return res.writeHead(200, { ...cors, "content-type": "application/json" }).end(JSON.stringify(req.headers));
+  if (path === "/headers")
+    return res.writeHead(200, { ...cors, "content-type": "application/json" }).end(JSON.stringify(req.headers));
   if (path === "/reset") return req.socket.destroy();
   if (path === "/hang") return undefined;
   if (path === "/midfail") {
@@ -80,7 +100,13 @@ const server = http.createServer((req, res) => {
     // A server-side relay for hosts without CORS: it fetches the target itself and adds CORS.
     const target = new URL(decodeURIComponent(path.slice("/relay?u=".length)));
     return void fetch(`${origin}${target.pathname}`).then(async (upstream) => {
-      res.writeHead(upstream.status, { ...cors, "content-type": upstream.headers.get("content-type") ?? "text/plain", "x-relayed-for": target.host }).end(Buffer.from(await upstream.arrayBuffer()));
+      res
+        .writeHead(upstream.status, {
+          ...cors,
+          "content-type": upstream.headers.get("content-type") ?? "text/plain",
+          "x-relayed-for": target.host
+        })
+        .end(Buffer.from(await upstream.arrayBuffer()));
     });
   }
   return res.writeHead(404, cors).end("not found");
@@ -89,7 +115,15 @@ await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
 /** CORS-safelisted response headers, the only ones a browser script reads without access-control-expose-headers. */
-const SAFELISTED_RESPONSE = new Set(["cache-control", "content-language", "content-length", "content-type", "expires", "last-modified", "pragma"]);
+const SAFELISTED_RESPONSE = new Set([
+  "cache-control",
+  "content-language",
+  "content-length",
+  "content-type",
+  "expires",
+  "last-modified",
+  "pragma"
+]);
 
 /** fetch as a page would see it, with the test's host names served by the local server. */
 const browserLikeFetch: typeof fetch = async (input, init) => {
@@ -105,7 +139,10 @@ const browserLikeFetch: typeof fetch = async (input, init) => {
   if (response.redirected) {
     // A redirect's target keeps the test's host name, or takes the one its `to` names.
     const final = new URL(response.url);
-    Object.defineProperties(seenAs, { redirected: { value: true }, url: { value: `${url.protocol}//${final.searchParams.get("to") ?? url.host}${final.pathname}${final.search}` } });
+    Object.defineProperties(seenAs, {
+      redirected: { value: true },
+      url: { value: `${url.protocol}//${final.searchParams.get("to") ?? url.host}${final.pathname}${final.search}` }
+    });
   }
   return seenAs;
 };
@@ -117,13 +154,29 @@ const CACHED_BYTES = crypto.createHash("sha512").update("a cached tarball").dige
 const cacheAnswers: string[] = [];
 let relay: FetchRelay | undefined;
 const host = await ProcessHost.boot(kernelWasmBytes(), {
-  factory: await nodeWorkerRunners({ entry: RUNNER_ENTRY.href, programs: new Set(PROGRAM_PATHS), shared: { native: nativeModule, network: "bridge" } }),
+  factory: await nodeWorkerRunners({
+    entry: RUNNER_ENTRY.href,
+    programs: new Set(PROGRAM_PATHS),
+    shared: { native: nativeModule, network: "bridge" }
+  }),
   relay: (net) =>
     (relay = new FetchRelay(net, {
       native: nativeModule,
-      policy: { ...DEFAULT_POLICY, allow: ["registry.test", "plain.test", "relay.test", "registry.npmjs.org", ...GOOGLE_FONTS], headersTimeoutMs: 1_500, serverRelay: { endpoint: "http://relay.test/relay?u=", hosts: ["nocors.test"] } },
+      policy: {
+        ...DEFAULT_POLICY,
+        allow: ["registry.test", "plain.test", "relay.test", "registry.npmjs.org", ...GOOGLE_FONTS],
+        headersTimeoutMs: 1_500,
+        serverRelay: { endpoint: "http://relay.test/relay?u=", hosts: ["nocors.test"] }
+      },
       fetch: browserLikeFetch,
-      packageCache: { get: async (url) => (cacheAnswers.push(url), url === CACHED_TARBALL ? { body: new Uint8Array(CACHED_BYTES), integrity: "sha512-test", source: "cache" as const } : undefined) },
+      packageCache: {
+        get: async (url) => (
+          cacheAnswers.push(url),
+          url === CACHED_TARBALL
+            ? { body: new Uint8Array(CACHED_BYTES), integrity: "sha512-test", source: "cache" as const }
+            : undefined
+        )
+      },
       onEvent: (event) => events.push(event)
     }))
 });
@@ -143,7 +196,8 @@ async function writeFile(path: string, text: string): Promise<void> {
 async function readFile(path: string): Promise<string> {
   const fd = await shell.openat(AT.AT_FDCWD, path, O.O_RDONLY | O.O_CLOEXEC, 0);
   let text = "";
-  for (let part = await shell.read(fd, 65_536); part.byteLength > 0; part = await shell.read(fd, 65_536)) text += decoder.decode(part, { stream: true });
+  for (let part = await shell.read(fd, 65_536); part.byteLength > 0; part = await shell.read(fd, 65_536))
+    text += decoder.decode(part, { stream: true });
   await shell.close(fd);
   return text;
 }
@@ -166,7 +220,11 @@ async function guest(source: string): Promise<Record<string, unknown>> {
   await shell.close(out);
   const reaped = await withTimeout(shell.wait4(pid, 0), 60_000, `guest ${script}`);
   const printed = await readFile(log);
-  assert.deepEqual(reaped.wstatus === null ? null : waitStatus(reaped.wstatus), { kind: "exited", code: 0 }, `${script} exits 0; it printed:\n${printed}`);
+  assert.deepEqual(
+    reaped.wstatus === null ? null : waitStatus(reaped.wstatus),
+    { kind: "exited", code: 0 },
+    `${script} exits 0; it printed:\n${printed}`
+  );
   const last = printed.trim().split("\n").at(-1) ?? "";
   try {
     return JSON.parse(last) as Record<string, unknown>;
@@ -211,40 +269,122 @@ try {
     // The default policy as data: npm's registry by name, Google Fonts by rule, and what stays refused.
     const PAGE = "https://nuriteo.example";
     const ask = (host: string, target: string, more: Partial<GuestRequest> = {}): string => {
-      const plan = planFetch({ scheme: "https", host, port: 443, method: "GET", target, headers: [], ...more }, DEFAULT_POLICY, PAGE);
+      const plan = planFetch(
+        { scheme: "https", host, port: 443, method: "GET", target, headers: [], ...more },
+        DEFAULT_POLICY,
+        PAGE
+      );
       return "status" in plan ? `${plan.status} ${plan.reason}` : `fetch ${plan.method} ${plan.url}`;
     };
     const CSS = "/css2?family=Geist:wght@100..900&display=swap";
     const WOFF2 = "/s/geist/v5/gyByhwUxId8gMEwcGFWNOITd.woff2";
     const cases: [string, string, RegExp][] = [
-      ["the CSS API", ask("fonts.googleapis.com", CSS), /^fetch GET https:\/\/fonts\.googleapis\.com\/css2\?family=Geist:wght@100\.\.900&display=swap$/],
+      [
+        "the CSS API",
+        ask("fonts.googleapis.com", CSS),
+        /^fetch GET https:\/\/fonts\.googleapis\.com\/css2\?family=Geist:wght@100\.\.900&display=swap$/
+      ],
       ["a font file", ask("fonts.gstatic.com", WOFF2), /^fetch GET https:\/\/fonts\.gstatic\.com\/s\/geist\//],
-      ["npm's registry", ask("registry.npmjs.org", "/left-pad"), /^fetch GET https:\/\/registry\.npmjs\.org\/left-pad$/],
-      ["POST to the CSS API", ask("fonts.googleapis.com", CSS, { method: "POST" }), /^403 POST is not an allowed method/],
-      ["POST to the font files", ask("fonts.gstatic.com", WOFF2, { method: "POST" }), /^403 POST is not an allowed method/],
-      ["HEAD to a font file", ask("fonts.gstatic.com", WOFF2, { method: "HEAD" }), /^403 HEAD is not an allowed method for fonts\.gstatic\.com/],
-      ["the old CSS API", ask("fonts.googleapis.com", "/css?family=Geist"), /^403 \/css is not an allowed path on fonts\.googleapis\.com/],
+      [
+        "npm's registry",
+        ask("registry.npmjs.org", "/left-pad"),
+        /^fetch GET https:\/\/registry\.npmjs\.org\/left-pad$/
+      ],
+      [
+        "POST to the CSS API",
+        ask("fonts.googleapis.com", CSS, { method: "POST" }),
+        /^403 POST is not an allowed method/
+      ],
+      [
+        "POST to the font files",
+        ask("fonts.gstatic.com", WOFF2, { method: "POST" }),
+        /^403 POST is not an allowed method/
+      ],
+      [
+        "HEAD to a font file",
+        ask("fonts.gstatic.com", WOFF2, { method: "HEAD" }),
+        /^403 HEAD is not an allowed method for fonts\.gstatic\.com/
+      ],
+      [
+        "the old CSS API",
+        ask("fonts.googleapis.com", "/css?family=Geist"),
+        /^403 \/css is not an allowed path on fonts\.googleapis\.com/
+      ],
       ["another path", ask("fonts.googleapis.com", "/css2/../admin"), /^403 \/admin is not an allowed path/],
-      ["a gstatic path outside /s/", ask("fonts.gstatic.com", "/l/font?kit=x"), /^403 \/l\/font is not an allowed path/],
-      ["plain http", ask("fonts.googleapis.com", CSS, { scheme: "http", port: 80 }), /^403 fonts\.googleapis\.com is reachable over https on port 443 only$/],
-      ["a non-default port", ask("fonts.gstatic.com", WOFF2, { port: 8443 }), /^403 fonts\.gstatic\.com is reachable over https on port 443 only$/],
-      ["a lookalike suffix", ask("fonts.googleapis.com.evil.test", CSS), /^403 fonts\.googleapis\.com\.evil\.test is not on the network allowlist/],
-      ["a lookalike prefix", ask("evilfonts.gstatic.com", WOFF2), /^403 evilfonts\.gstatic\.com is not on the network allowlist/],
+      [
+        "a gstatic path outside /s/",
+        ask("fonts.gstatic.com", "/l/font?kit=x"),
+        /^403 \/l\/font is not an allowed path/
+      ],
+      [
+        "plain http",
+        ask("fonts.googleapis.com", CSS, { scheme: "http", port: 80 }),
+        /^403 fonts\.googleapis\.com is reachable over https on port 443 only$/
+      ],
+      [
+        "a non-default port",
+        ask("fonts.gstatic.com", WOFF2, { port: 8443 }),
+        /^403 fonts\.gstatic\.com is reachable over https on port 443 only$/
+      ],
+      [
+        "a lookalike suffix",
+        ask("fonts.googleapis.com.evil.test", CSS),
+        /^403 fonts\.googleapis\.com\.evil\.test is not on the network allowlist/
+      ],
+      [
+        "a lookalike prefix",
+        ask("evilfonts.gstatic.com", WOFF2),
+        /^403 evilfonts\.gstatic\.com is not on the network allowlist/
+      ],
       ["a subdomain", ask("x.fonts.gstatic.com", WOFF2), /^403 x\.fonts\.gstatic\.com is not on the network allowlist/],
-      ["a trailing dot", ask("fonts.googleapis.com.", CSS), /^403 "fonts\.googleapis\.com\." is not fonts\.googleapis\.com as written exactly/],
-      ["mixed case", ask("Fonts.GoogleAPIs.com", CSS), /^403 "Fonts\.GoogleAPIs\.com" is not fonts\.googleapis\.com as written exactly/],
-      ["a mixed-case lookalike", ask("FONTS.gstatic.com.evil.test", WOFF2), /^403 fonts\.gstatic\.com\.evil\.test is not on the network allowlist/],
-      ["userinfo in the request-target", ask("fonts.googleapis.com", `https://user:secret@fonts.googleapis.com${CSS}`), /^400 the request names a user or password/],
-      ["userinfo in the Host header", ask("user@fonts.googleapis.com", CSS, { scheme: "http", port: 80 }), /^400 the request names a user or password/],
-      ["another host in the request-target", ask("fonts.gstatic.com", "https://example.com/s/x.woff2"), /^400 the request-target names https:\/\/example\.com/],
-      ["an unlisted host", ask("example.com", "/"), /^403 example\.com is not on the network allowlist \(allowed: registry\.npmjs\.org, fonts\.googleapis\.com, fonts\.gstatic\.com\)$/],
+      [
+        "a trailing dot",
+        ask("fonts.googleapis.com.", CSS),
+        /^403 "fonts\.googleapis\.com\." is not fonts\.googleapis\.com as written exactly/
+      ],
+      [
+        "mixed case",
+        ask("Fonts.GoogleAPIs.com", CSS),
+        /^403 "Fonts\.GoogleAPIs\.com" is not fonts\.googleapis\.com as written exactly/
+      ],
+      [
+        "a mixed-case lookalike",
+        ask("FONTS.gstatic.com.evil.test", WOFF2),
+        /^403 fonts\.gstatic\.com\.evil\.test is not on the network allowlist/
+      ],
+      [
+        "userinfo in the request-target",
+        ask("fonts.googleapis.com", `https://user:secret@fonts.googleapis.com${CSS}`),
+        /^400 the request names a user or password/
+      ],
+      [
+        "userinfo in the Host header",
+        ask("user@fonts.googleapis.com", CSS, { scheme: "http", port: 80 }),
+        /^400 the request names a user or password/
+      ],
+      [
+        "another host in the request-target",
+        ask("fonts.gstatic.com", "https://example.com/s/x.woff2"),
+        /^400 the request-target names https:\/\/example\.com/
+      ],
+      [
+        "an unlisted host",
+        ask("example.com", "/"),
+        /^403 example\.com is not on the network allowlist \(allowed: registry\.npmjs\.org, fonts\.googleapis\.com, fonts\.gstatic\.com\)$/
+      ],
       ["the page's own site", ask("api.nuriteo.example", "/"), /^403 api\.nuriteo\.example is on the page's own site/],
       ["localhost", ask("localhost", "/"), /^403 localhost is a loopback or private-network host/],
       ["a private address", ask("10.0.0.1", "/"), /^403 10\.0\.0\.1 is a loopback or private-network host/],
-      ["a link-local address", ask("169.254.169.254", "/"), /^403 169\.254\.169\.254 is a loopback or private-network host/]
+      [
+        "a link-local address",
+        ask("169.254.169.254", "/"),
+        /^403 169\.254\.169\.254 is a loopback or private-network host/
+      ]
     ];
     for (const [what, answer, expected] of cases) assert.match(answer, expected, what);
-    ok(`policy: the default reaches registry.npmjs.org and, over https:443 with GET only, fonts.googleapis.com/css2 and fonts.gstatic.com/s/; ${cases.length - 3} lookalikes, other methods, paths, schemes, ports, userinfo, and private or own-site hosts are refused`);
+    ok(
+      `policy: the default reaches registry.npmjs.org and, over https:443 with GET only, fonts.googleapis.com/css2 and fonts.gstatic.com/s/; ${cases.length - 3} lookalikes, other methods, paths, schemes, ports, userinfo, and private or own-site hosts are refused`
+    );
   }
 
   const names = await guest(`
@@ -262,13 +402,26 @@ const { promisify } = require('node:util');
 })();`);
   const v4 = names["v4"] as { address: string; family: number };
   assert.match(v4.address, /^198\.1[89]\.\d+\.\d+$/, "a name outside /etc/hosts gets an address in 198.18.0.0/15");
-  assert.match((names["v6"] as { address: string }).address, /^fd6e:7572:6974:6f00:/, "and a unique-local IPv6 address");
-  assert.deepEqual((names["all"] as { family: number }[]).map((entry) => entry.family), [4, 6]);
-  assert.equal((names["again"] as { address: string }).address, v4.address, "the same name in another case, with a trailing dot, maps to the same address");
+  assert.match(
+    (names["v6"] as { address: string }).address,
+    /^fd6e:7572:6974:6f00:/,
+    "and a unique-local IPv6 address"
+  );
+  assert.deepEqual(
+    (names["all"] as { family: number }[]).map((entry) => entry.family),
+    [4, 6]
+  );
+  assert.equal(
+    (names["again"] as { address: string }).address,
+    v4.address,
+    "the same name in another case, with a trailing dot, maps to the same address"
+  );
   assert.deepEqual(names["reverse"], ["registry.test"]);
   assert.deepEqual(names["service"], { hostname: "registry.test", service: "443" });
   assert.equal(names["single"], "EAI_AGAIN", "a single-label name still needs a resolver");
-  ok(`dns: registry.test is ${v4.address} and ${(names["v6"] as { address: string }).address}; reverse lookups name it again`);
+  ok(
+    `dns: registry.test is ${v4.address} and ${(names["v6"] as { address: string }).address}; reverse lookups name it again`
+  );
 
   const basic = await guest(`${GET}
 get('https://registry.test/small', { headers: { 'npm-command': 'install', 'user-agent': 'npm/11.21.3 node/v26.15.1 linux wasm32', authorization: 'Bearer secret', accept: 'application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*', 'if-none-match': '"x"', cookie: 'a=b', 'npm-session': 'abc' } })
@@ -281,23 +434,43 @@ get('https://registry.test/small', { headers: { 'npm-command': 'install', 'user-
   assert.equal(basicHeaders["cache-control"], "public, max-age=300");
   assert.equal(basicHeaders["transfer-encoding"], "chunked", "the relay frames the body itself");
   assert.equal(basicHeaders["etag"], undefined, "a header CORS hides stays hidden");
-  const tls = basic["tls"] as { authorized: boolean; alpn: unknown; protocol: string; cert: { subject: { CN: string }; issuer: { O: string }; subjectaltname: string } };
+  const tls = basic["tls"] as {
+    authorized: boolean;
+    alpn: unknown;
+    protocol: string;
+    cert: { subject: { CN: string }; issuer: { O: string }; subjectaltname: string };
+  };
   assert.equal(tls.authorized, true);
   assert.equal(tls.cert.subject.CN, "registry.test");
   assert.match(tls.cert.issuer.O, /no certificate: the browser verified the server/);
   assert.match(tls.cert.subjectaltname, /^DNS:registry\.test, IP Address:198\.1[89]\./);
   const sent = seen.headers.get("/small") ?? {};
   for (const name of ["npm-command", "user-agent", "authorization", "if-none-match", "cookie", "npm-session"]) {
-    if (name === "user-agent") assert.notEqual(sent[name], "npm/11.21.3 node/v26.15.1 linux wasm32", "the guest's user-agent is not forwarded");
+    if (name === "user-agent")
+      assert.notEqual(sent[name], "npm/11.21.3 node/v26.15.1 linux wasm32", "the guest's user-agent is not forwarded");
     else assert.equal(sent[name], undefined, `${name} is not forwarded`);
   }
-  assert.equal(sent["accept"], "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*", "accept is forwarded");
+  assert.equal(
+    sent["accept"],
+    "application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*",
+    "accept is forwarded"
+  );
   const fetched = events.find((event) => event.kind === "fetched" && event.url === "https://registry.test/small");
   const dropped = fetched?.kind === "fetched" ? fetched.dropped.map((drop) => `${drop.name}:${drop.reason}`) : [];
-  for (const expected of ["authorization:credentials", "cookie:forbidden", "host:forbidden", "if-none-match:not-safelisted", "npm-command:not-safelisted", "npm-session:not-safelisted", "user-agent:not-safelisted"]) {
+  for (const expected of [
+    "authorization:credentials",
+    "cookie:forbidden",
+    "host:forbidden",
+    "if-none-match:not-safelisted",
+    "npm-command:not-safelisted",
+    "npm-session:not-safelisted",
+    "user-agent:not-safelisted"
+  ]) {
     assert.ok(dropped.includes(expected), `the relay reports ${expected} among ${dropped.join(", ")}`);
   }
-  ok(`https GET through the TLS bridge: 200, authorized ${tls.authorized}, peer certificate issued by "${tls.cert.issuer.O}"; forwarded only accept`);
+  ok(
+    `https GET through the TLS bridge: 200, authorized ${tls.authorized}, peer certificate issued by "${tls.cert.issuer.O}"; forwarded only accept`
+  );
 
   const kept = await guest(`${GET}
 const agent = new https.Agent({ keepAlive: true, maxSockets: 1 });
@@ -319,17 +492,40 @@ const crypto = require('node:crypto');
   console.log(JSON.stringify({ big: { status: big.status, sha: crypto.createHash('sha256').update(big.body).digest('hex'), length: big.body.length, te: big.headers['transfer-encoding'], cl: big.headers['content-length'] ?? null },
     gz: { body: gz.body.toString(), ce: gz.headers['content-encoding'] ?? null }, head: { status: head.status, length: head.body.length, te: head.headers['transfer-encoding'] ?? null } }));
 })();`);
-  assert.deepEqual(framing["big"], { status: 200, sha: BIG_SHA, length: BIG_BYTES.byteLength, te: "chunked", cl: null }, "4 MiB arrive byte for byte, re-framed as chunked");
-  assert.deepEqual(framing["gz"], { body: PLAIN, ce: null }, "a gzip-encoded response arrives decoded, without content-encoding");
+  assert.deepEqual(
+    framing["big"],
+    { status: 200, sha: BIG_SHA, length: BIG_BYTES.byteLength, te: "chunked", cl: null },
+    "4 MiB arrive byte for byte, re-framed as chunked"
+  );
+  assert.deepEqual(
+    framing["gz"],
+    { body: PLAIN, ce: null },
+    "a gzip-encoded response arrives decoded, without content-encoding"
+  );
   assert.deepEqual(framing["head"], { status: 200, length: 0, te: null }, "HEAD has no body and no framing");
-  ok(`framing: 4 MiB byte for byte (sha256 ${BIG_SHA.slice(0, 12)}), gzip decoded, HEAD bodyless; the guest's buffer refused the relay ${relay?.stats.shortGives ?? 0} times`);
+  ok(
+    `framing: 4 MiB byte for byte (sha256 ${BIG_SHA.slice(0, 12)}), gzip decoded, HEAD bodyless; the guest's buffer refused the relay ${relay?.stats.shortGives ?? 0} times`
+  );
 
-  const redirected = await guest(`${GET} get('https://registry.test/redirect').then((r) => console.log(JSON.stringify({ status: r.status, body: r.body.toString() })));`);
-  assert.deepEqual(redirected, { status: 200, body: '{"ok":true}' }, "fetch follows the redirect; the guest sees the final response");
-  const away = await guest(`${GET} get('https://registry.test/redirect-away').then((r) => console.log(JSON.stringify({ status: r.status, body: JSON.parse(r.body.toString()) })));`);
+  const redirected = await guest(
+    `${GET} get('https://registry.test/redirect').then((r) => console.log(JSON.stringify({ status: r.status, body: r.body.toString() })));`
+  );
+  assert.deepEqual(
+    redirected,
+    { status: 200, body: '{"ok":true}' },
+    "fetch follows the redirect; the guest sees the final response"
+  );
+  const away = await guest(
+    `${GET} get('https://registry.test/redirect-away').then((r) => console.log(JSON.stringify({ status: r.status, body: JSON.parse(r.body.toString()) })));`
+  );
   assert.equal(away["status"], 403);
-  assert.match((away["body"] as { error: string }).error, /^https:\/\/registry\.test\/redirect-away redirected to https:\/\/elsewhere\.test\/small\?to=elsewhere\.test: elsewhere\.test is not on the network allowlist/);
-  ok("redirects: the browser follows them and the guest sees the final 200; a redirect to a host off the allowlist is not delivered (403)");
+  assert.match(
+    (away["body"] as { error: string }).error,
+    /^https:\/\/registry\.test\/redirect-away redirected to https:\/\/elsewhere\.test\/small\?to=elsewhere\.test: elsewhere\.test is not on the network allowlist/
+  );
+  ok(
+    "redirects: the browser follows them and the guest sees the final 200; a redirect to a host off the allowlist is not delivered (403)"
+  );
 
   const fonts = await guest(`${GET}
 (async () => {
@@ -343,8 +539,17 @@ const crypto = require('node:crypto');
     plain: (await get('http://fonts.gstatic.com/s/test/v1/a.woff2')).status,
   }));
 })();`);
-  assert.deepEqual(fonts, { css: { status: 200, body: "@font-face { src: url(https://fonts.gstatic.com/s/test/v1/a.woff2) }" }, woff2: { status: 200, body: "wOF2" }, post: 403, lookalike: 403, port: 403, plain: 403 });
-  ok("Google Fonts from a guest: GET /css2 and /s/... over https reach the network; POST, a lookalike host, port 8443, and plain http get the relay's 403");
+  assert.deepEqual(fonts, {
+    css: { status: 200, body: "@font-face { src: url(https://fonts.gstatic.com/s/test/v1/a.woff2) }" },
+    woff2: { status: 200, body: "wOF2" },
+    post: 403,
+    lookalike: 403,
+    port: 403,
+    plain: 403
+  });
+  ok(
+    "Google Fonts from a guest: GET /css2 and /s/... over https reach the network; POST, a lookalike host, port 8443, and plain http get the relay's 403"
+  );
 
   const pipelined = await guest(`
 const net = require('node:net');
@@ -353,7 +558,11 @@ let text = '';
 socket.on('data', (d) => (text += d));
 socket.on('end', () => console.log(JSON.stringify({ statuses: [...text.matchAll(/HTTP\\/1\\.1 (\\d+)/g)].map((m) => m[1]), order: [...text.matchAll(/"ok":true|not found/g)].map((m) => m[0]) })));
 socket.write('GET /small HTTP/1.1\\r\\nHost: plain.test\\r\\n\\r\\nGET /missing HTTP/1.1\\r\\nHost: plain.test\\r\\n\\r\\nGET /small HTTP/1.1\\r\\nHost: plain.test\\r\\nConnection: close\\r\\n\\r\\n');`);
-  assert.deepEqual(pipelined, { statuses: ["200", "404", "200"], order: ['"ok":true', "not found", '"ok":true'] }, "pipelined requests on plain http are answered in order");
+  assert.deepEqual(
+    pipelined,
+    { statuses: ["200", "404", "200"], order: ['"ok":true', "not found", '"ok":true'] },
+    "pipelined requests on plain http are answered in order"
+  );
   ok("pipelining: three requests written at once on plain http are answered in order, and Connection: close ends it");
 
   const errors = await guest(`${GET}
@@ -369,7 +578,8 @@ socket.write('GET /small HTTP/1.1\\r\\nHost: plain.test\\r\\n\\r\\nGET /missing 
     relayed: await get('https://nocors.test/nocors').then((r) => ({ status: r.status, body: r.body.toString() })),
   }));
 })();`);
-  const errorOf = (key: string): { status: number; body: { error: string } } => errors[key] as { status: number; body: { error: string } };
+  const errorOf = (key: string): { status: number; body: { error: string } } =>
+    errors[key] as { status: number; body: { error: string } };
   assert.equal(errorOf("nocors").status, 502);
   assert.match(errorOf("nocors").body.error, /CORS refused it/);
   assert.equal(errorOf("elsewhere").status, 403);
@@ -377,11 +587,24 @@ socket.write('GET /small HTTP/1.1\\r\\nHost: plain.test\\r\\n\\r\\nGET /missing 
   assert.equal(errorOf("post").status, 403);
   assert.match(errorOf("post").body.error, /POST is not an allowed method/);
   assert.equal(errorOf("reset").status, 502);
-  assert.deepEqual(errors["midfail"], { error: "ECONNRESET" }, "a body that fails midway resets the guest's connection");
+  assert.deepEqual(
+    errors["midfail"],
+    { error: "ECONNRESET" },
+    "a body that fails midway resets the guest's connection"
+  );
   assert.equal(errorOf("hang").status, 504);
-  assert.deepEqual(errors["relayed"], { status: 200, body: "no cors here" }, "a host on the server relay list goes through the embedder's relay");
-  assert.ok(events.some((event) => event.kind === "blocked" && event.url === "https://elsewhere.test/small"), "a refused request reaches the embedder as a blocked event");
-  ok("errors: CORS failure 502, unlisted host 403, POST 403, upstream reset 502, mid-body failure ECONNRESET, no headers 504; the server relay reaches a CORS-less host");
+  assert.deepEqual(
+    errors["relayed"],
+    { status: 200, body: "no cors here" },
+    "a host on the server relay list goes through the embedder's relay"
+  );
+  assert.ok(
+    events.some((event) => event.kind === "blocked" && event.url === "https://elsewhere.test/small"),
+    "a refused request reaches the embedder as a blocked event"
+  );
+  ok(
+    "errors: CORS failure 502, unlisted host 403, POST 403, upstream reset 502, mid-body failure ECONNRESET, no headers 504; the server relay reaches a CORS-less host"
+  );
 
   const flow = await guest(`${GET}
 const https2 = require('node:https');
@@ -402,8 +625,13 @@ const crypto = require('node:crypto');
   console.log(JSON.stringify({ slowReader, firstMs: marks[0], lastMs: marks.at(-1) }));
 })();`);
   assert.equal(flow["slowReader"], BIG_SHA, "a reader that pauses for a second still gets every byte");
-  assert.ok(Number(flow["lastMs"]) - Number(flow["firstMs"]) > 500, `a slow server's chunks stream through rather than arriving at once: first ${flow["firstMs"]} ms, last ${flow["lastMs"]} ms`);
-  ok(`backpressure: a paused reader gets 4 MiB intact (relay waited on a full guest buffer ${relay?.stats.shortGives ?? 0} times in all); a slow server's body streams, first byte at ${flow["firstMs"]} ms, last at ${flow["lastMs"]} ms`);
+  assert.ok(
+    Number(flow["lastMs"]) - Number(flow["firstMs"]) > 500,
+    `a slow server's chunks stream through rather than arriving at once: first ${flow["firstMs"]} ms, last ${flow["lastMs"]} ms`
+  );
+  ok(
+    `backpressure: a paused reader gets 4 MiB intact (relay waited on a full guest buffer ${relay?.stats.shortGives ?? 0} times in all); a slow server's body streams, first byte at ${flow["firstMs"]} ms, last at ${flow["lastMs"]} ms`
+  );
 
   const abortsBefore = seen.abortedAt.length;
   const aborted = await guest(`
@@ -453,12 +681,30 @@ const server = net.createServer((s) => s.end()).listen(4443, '127.0.0.1', () => 
   const head = await get('${CACHED_TARBALL}', { method: 'HEAD' });
   console.log(JSON.stringify({ cached: { status: cached.status, type: cached.headers['content-type'], sha: require('node:crypto').createHash('sha256').update(cached.body).digest('hex') }, other: other.status, head: head.status }));
 })();`);
-    assert.deepEqual(got, { cached: { status: 200, type: "application/octet-stream", sha: crypto.createHash("sha256").update(CACHED_BYTES).digest("hex") }, other: 404, head: 404 });
-    assert.deepEqual(cacheAnswers, [CACHED_TARBALL, "https://registry.npmjs.org/other/-/other-1.0.0.tgz"], "the relay asks the cache about each GET (it alone knows what it holds), never a HEAD");
-    assert.equal((relay?.stats.fetches ?? 0) - fetchesBefore, 2, "the cached tarball did not reach fetch; the miss and the HEAD did");
+    assert.deepEqual(got, {
+      cached: {
+        status: 200,
+        type: "application/octet-stream",
+        sha: crypto.createHash("sha256").update(CACHED_BYTES).digest("hex")
+      },
+      other: 404,
+      head: 404
+    });
+    assert.deepEqual(
+      cacheAnswers,
+      [CACHED_TARBALL, "https://registry.npmjs.org/other/-/other-1.0.0.tgz"],
+      "the relay asks the cache about each GET (it alone knows what it holds), never a HEAD"
+    );
+    assert.equal(
+      (relay?.stats.fetches ?? 0) - fetchesBefore,
+      2,
+      "the cached tarball did not reach fetch; the miss and the HEAD did"
+    );
     const served = events.find((event) => event.kind === "fetched" && event.url === CACHED_TARBALL);
     assert.ok(served?.kind === "fetched" && served.cache === "hit" && served.bytes === CACHED_BYTES.byteLength);
-    ok("the shared package cache: a tarball it holds is served without fetch (cache: hit); a miss and a HEAD go to fetch");
+    ok(
+      "the shared package cache: a tarball it holds is served without fetch (cache: hit); a miss and a HEAD go to fetch"
+    );
   }
 
   await withTimeout(

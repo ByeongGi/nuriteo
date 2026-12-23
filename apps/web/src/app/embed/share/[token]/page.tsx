@@ -48,7 +48,14 @@ export default async function EmbedSharedProjectPage({ params }: Props) {
     );
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
-      return <EmbedMessage title={e.signInTitle} description={e.sharedSignInDescription} actionHref={openHref} actionLabel={t.embed.frame.openInNuriteo} />;
+      return (
+        <EmbedMessage
+          title={e.signInTitle}
+          description={e.sharedSignInDescription}
+          actionHref={openHref}
+          actionLabel={t.embed.frame.openInNuriteo}
+        />
+      );
     }
     if (error instanceof ApiError && error.status === 404) {
       return <EmbedMessage title={e.shareUnavailableTitle} description={e.shareUnavailableDescription} />;

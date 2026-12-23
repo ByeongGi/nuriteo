@@ -18,27 +18,57 @@ const meterStyles = tv({
 
 function MeterRoot({ className, ...props }: Meter.Root.Props) {
   const styles = meterStyles();
-  return <Meter.Root data-slot="meter" className={resolveComponentClassName(className, (override) => styles.root({ className: override }))} {...props} />;
+  return (
+    <Meter.Root
+      data-slot="meter"
+      className={resolveComponentClassName(className, (override) => styles.root({ className: override }))}
+      {...props}
+    />
+  );
 }
 
 function MeterLabel({ className, ...props }: Meter.Label.Props) {
   const styles = meterStyles();
-  return <Meter.Label data-slot="meter-label" className={resolveComponentClassName(className, (override) => styles.label({ className: override }))} {...props} />;
+  return (
+    <Meter.Label
+      data-slot="meter-label"
+      className={resolveComponentClassName(className, (override) => styles.label({ className: override }))}
+      {...props}
+    />
+  );
 }
 
 function MeterValue({ className, ...props }: Meter.Value.Props) {
   const styles = meterStyles();
-  return <Meter.Value data-slot="meter-value" className={resolveComponentClassName(className, (override) => styles.value({ className: override }))} {...props} />;
+  return (
+    <Meter.Value
+      data-slot="meter-value"
+      className={resolveComponentClassName(className, (override) => styles.value({ className: override }))}
+      {...props}
+    />
+  );
 }
 
 function MeterTrack({ className, ...props }: Meter.Track.Props) {
   const styles = meterStyles();
-  return <Meter.Track data-slot="meter-track" className={resolveComponentClassName(className, (override) => styles.track({ className: override }))} {...props} />;
+  return (
+    <Meter.Track
+      data-slot="meter-track"
+      className={resolveComponentClassName(className, (override) => styles.track({ className: override }))}
+      {...props}
+    />
+  );
 }
 
 function MeterIndicator({ className, ...props }: Meter.Indicator.Props) {
   const styles = meterStyles();
-  return <Meter.Indicator data-slot="meter-indicator" className={resolveComponentClassName(className, (override) => styles.indicator({ className: override }))} {...props} />;
+  return (
+    <Meter.Indicator
+      data-slot="meter-indicator"
+      className={resolveComponentClassName(className, (override) => styles.indicator({ className: override }))}
+      {...props}
+    />
+  );
 }
 
 function MeterHeader({ className, ...props }: React.ComponentProps<"div">) {

@@ -1,13 +1,31 @@
 import { ProjectWorkspaceEditorBridge, ProjectWorkspaceStore } from "../../browser-host/src/storage/index.ts";
-import { type MaterializedProject, type ProjectHealthReport, type SupportedPackageManager } from "../../browser-host/src/onboarding/index.ts";
+import {
+  type MaterializedProject,
+  type ProjectHealthReport,
+  type SupportedPackageManager
+} from "../../browser-host/src/onboarding/index.ts";
 
-
-import { HmrClient, PreviewRelay, PreviewServiceWorker, type HmrClientState, type PreviewSession, type PreviewSessionRegistry } from "../../preview/src/index.ts";
+import {
+  HmrClient,
+  PreviewRelay,
+  PreviewServiceWorker,
+  type HmrClientState,
+  type PreviewSession,
+  type PreviewSessionRegistry
+} from "../../preview/src/index.ts";
 import { type PreviewReliabilitySession } from "./reliability.ts";
 
-
-import type { PreviewWorkflowControllerOptions, PreviewWorkflowLastError, PreviewWorkflowListener, PreviewWorkflowPhase, PreviewProjectFile, PreviewWorkflowUiDiagnostic, ProductBuildResult, ProductInstallResult, ProductWorkflow } from "./controller-contracts.ts";
-
+import type {
+  PreviewWorkflowControllerOptions,
+  PreviewWorkflowLastError,
+  PreviewWorkflowListener,
+  PreviewWorkflowPhase,
+  PreviewProjectFile,
+  PreviewWorkflowUiDiagnostic,
+  ProductBuildResult,
+  ProductInstallResult,
+  ProductWorkflow
+} from "./controller-contracts.ts";
 
 export interface PreviewWorkflowState {
   phase: PreviewWorkflowPhase;

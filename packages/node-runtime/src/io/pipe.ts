@@ -33,11 +33,12 @@ export class BoundedPipe {
 
   write(bytes: ArrayBuffer | ArrayBufferView | Uint8Array): number {
     if (!this.readerOpen) throw new BrokenPipeError();
-    const input = bytes instanceof Uint8Array
-      ? bytes
-      : ArrayBuffer.isView(bytes)
-        ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-        : new Uint8Array(bytes);
+    const input =
+      bytes instanceof Uint8Array
+        ? bytes
+        : ArrayBuffer.isView(bytes)
+          ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+          : new Uint8Array(bytes);
     const available = this.capacity - this.buffer.length;
     if (available <= 0) throw new WouldBlockError();
     const count = Math.min(available, input.byteLength);

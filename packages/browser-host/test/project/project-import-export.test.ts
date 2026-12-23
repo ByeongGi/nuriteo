@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 
-import { createMemoryOpfs, createProjectWorkspaceStore, createStorageLease, migrateProjectWorkspaceSnapshot } from "../../../browser-host/src/index.ts";
+import {
+  createMemoryOpfs,
+  createProjectWorkspaceStore,
+  createStorageLease,
+  migrateProjectWorkspaceSnapshot
+} from "../../../browser-host/src/index.ts";
 
 let now = 1000;
 const opfs = createMemoryOpfs();
@@ -13,8 +18,8 @@ const source = createProjectWorkspaceStore({
   lease
 });
 
-source.writeText("package.json", "{\"name\":\"exported\"}\n");
-source.writeText("src/main.js", "console.log(\"exported\")\n");
+source.writeText("package.json", '{"name":"exported"}\n');
+source.writeText("src/main.js", 'console.log("exported")\n');
 const archive = source.exportArchive(1234);
 assert.equal(archive.schemaVersion, 1);
 assert.equal(archive.format, "nuriteo-project-archive");
@@ -30,7 +35,7 @@ const imported = createProjectWorkspaceStore({
 imported.acquireWriter("importer");
 const importedSnapshot = imported.importArchive(archive, { owner: "importer", save: true });
 assert.equal(importedSnapshot.projectId, "project-export");
-assert.equal(imported.readText("src/main.js"), "console.log(\"exported\")\n");
+assert.equal(imported.readText("src/main.js"), 'console.log("exported")\n');
 assert.equal(opfs.readFile("projects/project-import/CURRENT").generation, 1);
 assert.equal(imported.loadLatest().metadata.framework, "vite-react");
 
@@ -42,7 +47,7 @@ const binaryImport = createProjectWorkspaceStore({
 });
 const binarySnapshot = binaryImport.importSnapshot(encoded);
 assert.equal(binarySnapshot.metadata.name, "Exported");
-assert.equal(binaryImport.readText("src/main.js"), "console.log(\"exported\")\n");
+assert.equal(binaryImport.readText("src/main.js"), 'console.log("exported")\n');
 
 const corruptedArchive = JSON.parse(new TextDecoder().decode(encoded));
 corruptedArchive.snapshot.files[0].data = "tampered";
@@ -58,16 +63,16 @@ const legacy = migrateProjectWorkspaceSnapshot({
   root: "/workspace/legacy/",
   metadata: { name: "Legacy" },
   files: {
-    "/workspace/legacy/package.json": "{\"name\":\"legacy\"}\n",
-    "/workspace/legacy/src/main.js": "console.log(\"legacy\")\n"
+    "/workspace/legacy/package.json": '{"name":"legacy"}\n',
+    "/workspace/legacy/src/main.js": 'console.log("legacy")\n'
   }
 });
 assert.equal(legacy.schemaVersion, 1);
 assert.equal(legacy.root, "/workspace/legacy");
-assert.deepEqual(legacy.files.map((file) => file.path), [
-  "/workspace/legacy/package.json",
-  "/workspace/legacy/src/main.js"
-]);
+assert.deepEqual(
+  legacy.files.map((file) => file.path),
+  ["/workspace/legacy/package.json", "/workspace/legacy/src/main.js"]
+);
 
 const legacyImport = createProjectWorkspaceStore({
   projectId: "legacy-import",
@@ -84,11 +89,11 @@ legacyImport.importArchive({
     root: "/workspace/legacy",
     metadata: { name: "Legacy Archive" },
     files: {
-      "/workspace/legacy/package.json": "{\"name\":\"legacy\"}\n"
+      "/workspace/legacy/package.json": '{"name":"legacy"}\n'
     }
   }
 });
-assert.equal(legacyImport.readText("package.json"), "{\"name\":\"legacy\"}\n");
+assert.equal(legacyImport.readText("package.json"), '{"name":"legacy"}\n');
 assert.equal(legacyImport.snapshot().metadata.name, "Legacy Archive");
 
 console.log("browser host project import export test ok");

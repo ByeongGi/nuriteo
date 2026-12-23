@@ -53,13 +53,16 @@ function pipePorts(left, right) {
 }
 
 function isInitializeMessage(value) {
-  return typeof value === "object" && value !== null
-    && Object.keys(value).sort().join("|") === "previewWindowId|projectName|type|url|version"
-    && value.type === "nuriteo-preview-window:initialize"
-    && value.previewWindowId === previewWindowId
-    && typeof value.projectName === "string"
-    && typeof value.url === "string"
-    && value.version === 1;
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Object.keys(value).sort().join("|") === "previewWindowId|projectName|type|url|version" &&
+    value.type === "nuriteo-preview-window:initialize" &&
+    value.previewWindowId === previewWindowId &&
+    typeof value.projectName === "string" &&
+    typeof value.url === "string" &&
+    value.version === 1
+  );
 }
 
 function renderFailure() {

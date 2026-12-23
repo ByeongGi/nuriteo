@@ -82,7 +82,8 @@ export class MemoryPackageManagerWorkspace implements PackageManagerWorkspace {
   #usedBytes = 0;
 
   constructor(mounts: PackageManagerWorkspaceMount[] = [], memoryLimitBytes = DEFAULT_WORKSPACE_MEMORY_LIMIT_BYTES) {
-    if (!Number.isSafeInteger(memoryLimitBytes) || memoryLimitBytes < 0) throw new RangeError("Invalid workspace memory limit");
+    if (!Number.isSafeInteger(memoryLimitBytes) || memoryLimitBytes < 0)
+      throw new RangeError("Invalid workspace memory limit");
     this.memoryLimitBytes = memoryLimitBytes;
     for (const mount of mounts) {
       if (mount.encoding === "base64") {
@@ -250,7 +251,9 @@ export class MemoryPackageManagerWorkspace implements PackageManagerWorkspace {
     return { encoding: "bytes", ...this.#snapshotOf((path, data) => ({ path, data: new Uint8Array(data) })) };
   }
 
-  #snapshotOf<File extends { path: string }>(file: (path: string, data: Uint8Array) => File): { directories: string[]; files: File[]; links: PackageManagerWorkspaceLinkSnapshot[] } {
+  #snapshotOf<File extends { path: string }>(
+    file: (path: string, data: Uint8Array) => File
+  ): { directories: string[]; files: File[]; links: PackageManagerWorkspaceLinkSnapshot[] } {
     return {
       directories: [...this.directories].sort(),
       files: [...this.files.entries()]
@@ -266,8 +269,14 @@ export class MemoryPackageManagerWorkspace implements PackageManagerWorkspace {
     return this.#usedBytes;
   }
 
-  static fromSnapshot(snapshot: AnyPackageManagerWorkspaceSnapshot, memoryLimitBytes = DEFAULT_WORKSPACE_MEMORY_LIMIT_BYTES): MemoryPackageManagerWorkspace {
-    const workspace = new MemoryPackageManagerWorkspace(snapshot.encoding === "bytes" ? [] : snapshot.files, memoryLimitBytes);
+  static fromSnapshot(
+    snapshot: AnyPackageManagerWorkspaceSnapshot,
+    memoryLimitBytes = DEFAULT_WORKSPACE_MEMORY_LIMIT_BYTES
+  ): MemoryPackageManagerWorkspace {
+    const workspace = new MemoryPackageManagerWorkspace(
+      snapshot.encoding === "bytes" ? [] : snapshot.files,
+      memoryLimitBytes
+    );
     if (snapshot.encoding === "bytes") for (const file of snapshot.files) workspace.writeBytes(file.path, file.data);
     workspace.directories.clear();
     for (const directory of snapshot.directories) workspace.directories.add(normalizePath(directory));
@@ -325,7 +334,9 @@ export class MemoryPackageManagerWorkspace implements PackageManagerWorkspace {
   }
 }
 
-export function toBase64WorkspaceSnapshot(snapshot: AnyPackageManagerWorkspaceSnapshot): PackageManagerWorkspaceSnapshot {
+export function toBase64WorkspaceSnapshot(
+  snapshot: AnyPackageManagerWorkspaceSnapshot
+): PackageManagerWorkspaceSnapshot {
   if (snapshot.encoding !== "bytes") return snapshot;
   return {
     directories: snapshot.directories,
@@ -383,7 +394,9 @@ function createWorkspaceError(code: string, message: string): Error & { code: st
 }
 
 function decodeBase64(value: string): Uint8Array {
-  const bufferCtor = (globalThis as typeof globalThis & { Buffer?: { from(value: string, encoding: "base64"): Uint8Array } }).Buffer;
+  const bufferCtor = (
+    globalThis as typeof globalThis & { Buffer?: { from(value: string, encoding: "base64"): Uint8Array } }
+  ).Buffer;
   if (bufferCtor) return new Uint8Array(bufferCtor.from(value, "base64"));
   if (typeof atob === "function") {
     const binary = atob(value);
@@ -395,7 +408,9 @@ function decodeBase64(value: string): Uint8Array {
 }
 
 function encodeBase64(value: Uint8Array): string {
-  const bufferCtor = (globalThis as typeof globalThis & { Buffer?: { from(value: Uint8Array): { toString(encoding: "base64"): string } } }).Buffer;
+  const bufferCtor = (
+    globalThis as typeof globalThis & { Buffer?: { from(value: Uint8Array): { toString(encoding: "base64"): string } } }
+  ).Buffer;
   if (bufferCtor) return bufferCtor.from(value).toString("base64");
   if (typeof btoa === "function") {
     const chunks: string[] = [];

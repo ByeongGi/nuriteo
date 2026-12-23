@@ -1,5 +1,11 @@
 import { createPreviewErrorDiagnostic } from "./error-overlay.ts";
-import type { PreviewDiagnostic, PreviewErrorCode, PreviewOverlayMessage, PreviewOverlayState, PreviewRelayLike } from "./types.ts";
+import type {
+  PreviewDiagnostic,
+  PreviewErrorCode,
+  PreviewOverlayMessage,
+  PreviewOverlayState,
+  PreviewRelayLike
+} from "./types.ts";
 
 export interface PreviewServiceWorkerOptions {
   relay: PreviewRelayLike;
@@ -90,17 +96,22 @@ export class PreviewServiceWorker {
 
     if (data.type === "preview:error-diagnostic") {
       if (!data.message || !isPreviewErrorSource(data.source)) return this.#error("EBADMESSAGE", data.clientId);
-      this.#record(createPreviewErrorDiagnostic({
-        source: data.source,
-        message: data.message,
-        ...(data.clientId ? { clientId: data.clientId } : {}),
-        ...(data.code ? { code: data.code } : {}),
-        ...(data.column !== undefined ? { column: data.column } : {}),
-        ...(data.file ? { file: data.file } : {}),
-        ...(data.line !== undefined ? { line: data.line } : {}),
-        ...(data.recoveryActions ? { recoveryActions: data.recoveryActions } : {}),
-        ...(data.stack ? { stack: data.stack } : {})
-      }, this.now()));
+      this.#record(
+        createPreviewErrorDiagnostic(
+          {
+            source: data.source,
+            message: data.message,
+            ...(data.clientId ? { clientId: data.clientId } : {}),
+            ...(data.code ? { code: data.code } : {}),
+            ...(data.column !== undefined ? { column: data.column } : {}),
+            ...(data.file ? { file: data.file } : {}),
+            ...(data.line !== undefined ? { line: data.line } : {}),
+            ...(data.recoveryActions ? { recoveryActions: data.recoveryActions } : {}),
+            ...(data.stack ? { stack: data.stack } : {})
+          },
+          this.now()
+        )
+      );
       return readyResponse(data.clientId);
     }
 
@@ -117,7 +128,12 @@ export class PreviewServiceWorker {
         const response = await this.relay.request(request);
         return { type: "preview:response", response };
       } catch (error) {
-        return this.#error(errorCode(error), data.clientId, error instanceof Error ? error.message : String(error), "relay");
+        return this.#error(
+          errorCode(error),
+          data.clientId,
+          error instanceof Error ? error.message : String(error),
+          "relay"
+        );
       }
     }
 
@@ -138,7 +154,12 @@ export class PreviewServiceWorker {
     };
   }
 
-  #error(code: PreviewErrorCode, clientId?: string, message = code, source: PreviewDiagnostic["source"] = "service-worker"): PreviewServiceWorkerResponse {
+  #error(
+    code: PreviewErrorCode,
+    clientId?: string,
+    message = code,
+    source: PreviewDiagnostic["source"] = "service-worker"
+  ): PreviewServiceWorkerResponse {
     this.#record({
       source,
       level: "error",
@@ -150,10 +171,13 @@ export class PreviewServiceWorker {
   }
 
   #record(diagnostic: Omit<PreviewDiagnostic, "at"> | PreviewDiagnostic): void {
-    const entry = "at" in diagnostic ? diagnostic : {
-      at: this.now(),
-      ...diagnostic
-    };
+    const entry =
+      "at" in diagnostic
+        ? diagnostic
+        : {
+            at: this.now(),
+            ...diagnostic
+          };
     this.diagnostics.push(entry);
     this.#emitOverlay(entry);
   }

@@ -13,14 +13,20 @@ function seconds(operand: string): number | undefined {
   const match = NUMBER.exec(operand);
   if (match === null) return undefined;
   const scale = UNITS[operand.slice(match[0].length)];
-  const value = Number(match[0].trim().replace(/^\+/, "").replace(/^inf(inity)?$/i, "Infinity"));
+  const value = Number(
+    match[0]
+      .trim()
+      .replace(/^\+/, "")
+      .replace(/^inf(inity)?$/i, "Infinity")
+  );
   return scale === undefined || Number.isNaN(value) ? undefined : value * scale;
 }
 
 export default utility({
   name: "sleep",
   usage: "NUMBER[SUFFIX]...",
-  summary: "Pause for the sum of the NUMBERs. SUFFIX is s (seconds, the default), m (minutes), h (hours) or d (days); NUMBER may be a fraction or 'inf'. A signal ends the pause as its default action does.",
+  summary:
+    "Pause for the sum of the NUMBERs. SUFFIX is s (seconds, the default), m (minutes), h (hours) or d (days); NUMBER may be a fraction or 'inf'. A signal ends the pause as its default action does.",
   options: [],
   main(run) {
     if (run.operands.length === 0) run.usage("missing operand");
@@ -42,7 +48,10 @@ export default utility({
     for (;;) {
       const until = Math.min(deadline, from + LONGEST);
       const sec = Math.floor(until);
-      run.sys.clock_nanosleep(CLOCK.CLOCK_MONOTONIC, TIMER.TIMER_ABSTIME, { tv_sec: sec, tv_nsec: Math.min(999_999_999, Math.round((until - sec) * 1e9)) });
+      run.sys.clock_nanosleep(CLOCK.CLOCK_MONOTONIC, TIMER.TIMER_ABSTIME, {
+        tv_sec: sec,
+        tv_nsec: Math.min(999_999_999, Math.round((until - sec) * 1e9))
+      });
       if (until >= deadline) return 0;
       from = until;
     }

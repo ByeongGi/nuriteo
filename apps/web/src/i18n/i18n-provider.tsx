@@ -17,7 +17,11 @@ interface I18nValue {
 const I18nContext = createContext<I18nValue>({ locale: DEFAULT_LOCALE, messages: ko });
 
 /** The root layout passes the request's dictionary so client bundles never carry every language. */
-export function I18nProvider({ children, locale, messages }: Readonly<{
+export function I18nProvider({
+  children,
+  locale,
+  messages
+}: Readonly<{
   children: ReactNode;
   locale: Locale;
   messages: Messages;

@@ -15,7 +15,11 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: (await getMessages()).workspacePages.project.runtime.title };
 }
 
-export default async function RuntimeSettingsPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
+export default async function RuntimeSettingsPage({
+  params
+}: {
+  readonly params: Promise<{ projectId: string; workspaceId: string }>;
+}) {
   const { projectId, workspaceId } = await params;
   const { client, project, workspace } = await loadProjectContext(workspaceId, projectId);
   const owner = { ownerType: workspace.ownerType, ownerId: workspace.ownerId } as const;
@@ -38,16 +42,25 @@ export default async function RuntimeSettingsPage({ params }: { readonly params:
       <SectionHeader description={r.description} title={r.title} />
       <PageForm>
         {environment === undefined ? (
-          <Panel title={environmentTitle}><EmptyState title={r.environmentFailedTitle}>{r.environmentFailedDescription}</EmptyState></Panel>
+          <Panel title={environmentTitle}>
+            <EmptyState title={r.environmentFailedTitle}>{r.environmentFailedDescription}</EmptyState>
+          </Panel>
         ) : (
-          <ProjectEnvironmentSettings initial={environment} key={`${project.data.id}:environment`} target={{ owner, projectId }} />
+          <ProjectEnvironmentSettings
+            initial={environment}
+            key={`${project.data.id}:environment`}
+            target={{ owner, projectId }}
+          />
         )}
         <Panel title={r.infoTitle}>
           <dl className="m-0 grid gap-5">
             {facts.map((fact) => (
               <div className="grid gap-0.5" key={fact.label}>
                 <dt className="text-xs text-muted-foreground">{fact.label}</dt>
-                <dd className="m-0 grid gap-0.5 text-sm"><strong className="font-medium text-foreground">{fact.value}</strong><span className="text-muted-foreground">{fact.detail}</span></dd>
+                <dd className="m-0 grid gap-0.5 text-sm">
+                  <strong className="font-medium text-foreground">{fact.value}</strong>
+                  <span className="text-muted-foreground">{fact.detail}</span>
+                </dd>
               </div>
             ))}
           </dl>

@@ -66,10 +66,12 @@ export function startEmbedHost(options: EmbedHostOptions): () => void {
 
   async function answer(id: number, method: string, params: unknown) {
     try {
-      if (method !== "handshake" && !capabilities.includes(method as EmbedMethod)) throw new EmbedProtocolError("UNSUPPORTED_METHOD", `unknown method ${method.slice(0, 64)}`);
+      if (method !== "handshake" && !capabilities.includes(method as EmbedMethod))
+        throw new EmbedProtocolError("UNSUPPORTED_METHOD", `unknown method ${method.slice(0, 64)}`);
       return createResponse(id, await dispatch(method as EmbedMethod, validateParams(method as EmbedMethod, params)));
     } catch (error) {
-      if (error instanceof EmbedProtocolError) return createErrorResponse(id, { code: error.code, message: error.message });
+      if (error instanceof EmbedProtocolError)
+        return createErrorResponse(id, { code: error.code, message: error.message });
       return createErrorResponse(id, { code: "FAILED", message: "the Studio could not complete the request" });
     }
   }
@@ -78,8 +80,13 @@ export function startEmbedHost(options: EmbedHostOptions): () => void {
     switch (method) {
       case "handshake": {
         const { versions } = params as EmbedParams<"handshake">;
-        if (!versions.includes(EMBED_PROTOCOL_VERSION)) throw new EmbedProtocolError("UNSUPPORTED_VERSION", `this Studio speaks protocol ${EMBED_PROTOCOL_VERSION}`);
-        return { protocolVersion: EMBED_PROTOCOL_VERSION, capabilities: ["handshake", ...capabilities.filter((name) => name !== "handshake")], writable: handlers.writable() };
+        if (!versions.includes(EMBED_PROTOCOL_VERSION))
+          throw new EmbedProtocolError("UNSUPPORTED_VERSION", `this Studio speaks protocol ${EMBED_PROTOCOL_VERSION}`);
+        return {
+          protocolVersion: EMBED_PROTOCOL_VERSION,
+          capabilities: ["handshake", ...capabilities.filter((name) => name !== "handshake")],
+          writable: handlers.writable()
+        };
       }
       case "getFsSnapshot":
         return await handlers.getFsSnapshot();

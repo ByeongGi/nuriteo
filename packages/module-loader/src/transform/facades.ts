@@ -43,14 +43,22 @@ export function jsonFacade(path: string): string {
  * A wasm module instantiated as Node 24 does for `import`: each import module is linked as an
  * ES module and each export becomes a named export.
  */
-export function wasmFacade(rawUrl: string, imports: readonly { readonly module: string; readonly url: string }[], exportNames: readonly string[]): string {
+export function wasmFacade(
+  rawUrl: string,
+  imports: readonly { readonly module: string; readonly url: string }[],
+  exportNames: readonly string[]
+): string {
   const lines = imports.map((entry, at) => `import*as __vk_i${at} from${JSON.stringify(entry.url)};`);
   const importObject = imports.map((entry, at) => `${JSON.stringify(entry.module)}:__vk_i${at}`).join(",");
   const values = exportNames.map((name) => `__vk_x[${JSON.stringify(name)}]`).join(",");
-  lines.push(`const __vk_x=(await __vk_rt.instantiateWasm(${JSON.stringify(rawUrl)},{${importObject}})).instance.exports;`);
+  lines.push(
+    `const __vk_x=(await __vk_rt.instantiateWasm(${JSON.stringify(rawUrl)},{${importObject}})).instance.exports;`
+  );
   // Node unwraps an exported WebAssembly.Global to its value; a mutable one is read once, after instantiation.
   if (exportNames.length > 0) {
-    lines.push(`const[${locals(exportNames.length, 0)}]=[${values}].map((v)=>v instanceof WebAssembly.Global?v.value:v);export{${exportList(exportNames, 0)}};`);
+    lines.push(
+      `const[${locals(exportNames.length, 0)}]=[${values}].map((v)=>v instanceof WebAssembly.Global?v.value:v);export{${exportList(exportNames, 0)}};`
+    );
   }
   return `${lines.join("\n")}\n`;
 }

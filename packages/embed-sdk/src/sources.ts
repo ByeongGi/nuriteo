@@ -32,7 +32,8 @@ function sourcePath(source: ProjectSource, embed: boolean): string {
   if ("example" in source) {
     const base = `${prefix}/examples/${segment(source.example, "example")}`;
     if (source.version === undefined) return base;
-    if (!Number.isSafeInteger(source.version) || source.version < 1) throw new TypeError("version must be a positive integer");
+    if (!Number.isSafeInteger(source.version) || source.version < 1)
+      throw new TypeError("version must be a positive integer");
     return `${base}/versions/${source.version}`;
   }
   if ("share" in source) return `${prefix}/share/${segment(source.share, "share")}`;
@@ -57,9 +58,22 @@ export function projectUrl(origin: string, source: ProjectSource, options: Embed
 
 /** "owner/repo" → the instance's GitHub import route, embedded or not. */
 export function githubUrl(origin: string, repository: string, options: EmbedUrlOptions = {}, embed = false): string {
-  const [owner, repo, ...rest] = repository.replace(/^https:\/\/github\.com\//u, "").replace(/\.git$/u, "").split("/");
-  if (owner === undefined || repo === undefined || rest.some((part) => part.length > 0) || !GITHUB_NAME.test(owner) || !GITHUB_NAME.test(repo)) {
+  const [owner, repo, ...rest] = repository
+    .replace(/^https:\/\/github\.com\//u, "")
+    .replace(/\.git$/u, "")
+    .split("/");
+  if (
+    owner === undefined ||
+    repo === undefined ||
+    rest.some((part) => part.length > 0) ||
+    !GITHUB_NAME.test(owner) ||
+    !GITHUB_NAME.test(repo)
+  ) {
     throw new TypeError("repository must look like owner/repo");
   }
-  return withQuery(origin, `${embed ? "/embed" : ""}/github/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`, options);
+  return withQuery(
+    origin,
+    `${embed ? "/embed" : ""}/github/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+    options
+  );
 }

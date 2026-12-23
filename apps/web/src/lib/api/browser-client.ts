@@ -5,10 +5,7 @@ import type { ApiClient, ApiClientOptions } from "@nuriteo/api-client";
 
 import { reauthenticationHref } from "@/app/(public)/sign-in/_utils/return-to.ts";
 
-type BrowserApiClientOptions = Pick<
-  ApiClientOptions,
-  "fetch" | "maxResponseBytes" | "timeoutMs"
->;
+type BrowserApiClientOptions = Pick<ApiClientOptions, "fetch" | "maxResponseBytes" | "timeoutMs">;
 
 const MAX_PROBLEM_BYTES = 64 * 1024;
 let reauthenticationRedirectStarted = false;
@@ -55,6 +52,5 @@ function isProblemJson(contentType: string | null): boolean {
 }
 
 function isReauthenticationProblem(value: unknown): boolean {
-  return typeof value === "object" && value !== null
-    && "code" in value && value.code === "REAUTHENTICATION_REQUIRED";
+  return typeof value === "object" && value !== null && "code" in value && value.code === "REAUTHENTICATION_REQUIRED";
 }

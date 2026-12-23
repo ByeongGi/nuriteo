@@ -19,7 +19,10 @@ export class InstallTransactionInterruptedError extends Error {
   }
 }
 
-export function runInstallTransaction(operations: Array<() => void>, options: InstallTransactionOptions = {}): InstallTransactionResult {
+export function runInstallTransaction(
+  operations: Array<() => void>,
+  options: InstallTransactionOptions = {}
+): InstallTransactionResult {
   let completed = 0;
   for (const operation of operations) {
     if (options.failAfterOperations !== undefined && completed >= options.failAfterOperations) {

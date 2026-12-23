@@ -9,9 +9,19 @@ import { createWorkspaceModuleRuntime, type WorkspaceModuleReader } from "../mod
 import type { ModuleRuntime } from "../modules/runtime.ts";
 import type { RuntimeFsBinding, RuntimeNamespace, RuntimeValue } from "../types.ts";
 import { createWorkspaceFsFacade } from "./cli-fs.ts";
-import { MemoryPackageManagerWorkspace, type PackageManagerWorkspaceByteSnapshot, type PackageManagerWorkspaceWriter } from "./workspace.ts";
+import {
+  MemoryPackageManagerWorkspace,
+  type PackageManagerWorkspaceByteSnapshot,
+  type PackageManagerWorkspaceWriter
+} from "./workspace.ts";
 import { createCliModuleBuiltin, createCliPathBuiltin } from "./cli-evaluator-run.ts";
-import type { AsyncCliModuleEvaluatorOptions, CliModuleEvaluatorOptions, CliNestedWorkerFactory, CliNestedWorkerPort, CliNestedWorkerRequest } from "./cli-evaluator.ts";
+import type {
+  AsyncCliModuleEvaluatorOptions,
+  CliModuleEvaluatorOptions,
+  CliNestedWorkerFactory,
+  CliNestedWorkerPort,
+  CliNestedWorkerRequest
+} from "./cli-evaluator.ts";
 
 export function createCliWorkerThreadsBuiltin(options: {
   fs: RuntimeFsBinding;
@@ -47,7 +57,9 @@ export function createCliWorkerThreadsBuiltin(options: {
         queueMicrotask(() => this.#fail(new Error("eval workers are not supported by CLI module evaluator")));
         return;
       }
-      const snapshotReader = options.reader as WorkspaceModuleReader & { byteSnapshot?: () => PackageManagerWorkspaceByteSnapshot };
+      const snapshotReader = options.reader as WorkspaceModuleReader & {
+        byteSnapshot?: () => PackageManagerWorkspaceByteSnapshot;
+      };
       if (!snapshotReader.byteSnapshot) {
         queueMicrotask(() => this.#fail(new Error("Nested CLI worker requires a snapshot-backed workspace")));
         return;
@@ -92,11 +104,15 @@ export function createCliWorkerThreadsBuiltin(options: {
       this.#terminated = true;
       const result = this.#port?.terminate();
       this.emit("exit", 0);
-      return Promise.resolve(result).then((code) => typeof code === "number" ? code : 0);
+      return Promise.resolve(result).then((code) => (typeof code === "number" ? code : 0));
     }
 
-    ref(): this { return this; }
-    unref(): this { return this; }
+    ref(): this {
+      return this;
+    }
+    unref(): this {
+      return this;
+    }
 
     #fail(error: Error): void {
       this.onerror?.(error);
@@ -126,11 +142,14 @@ export function createCliWorkerThreadsBuiltin(options: {
       }
 
       this.#parentPort.postMessage = (value: unknown) => {
-        void Promise.resolve(value).then((resolved) => {
-          if (!this.#terminated) this.#dispatchMessage(resolved);
-        }, (error) => {
-          if (!this.#terminated) this.#dispatchError(error instanceof Error ? error : new Error(String(error)));
-        });
+        void Promise.resolve(value).then(
+          (resolved) => {
+            if (!this.#terminated) this.#dispatchMessage(resolved);
+          },
+          (error) => {
+            if (!this.#terminated) this.#dispatchError(error instanceof Error ? error : new Error(String(error)));
+          }
+        );
       };
       this.#parentPort.ref = () => this.#parentPort;
       this.#parentPort.unref = () => this.#parentPort;
@@ -216,7 +235,6 @@ export function createCliWorkerThreadsBuiltin(options: {
   });
 }
 
-
 function createWorkerContextBuiltin(parentPort: RuntimeValue, threadId: number, workerData: unknown): RuntimeNamespace {
   return Object.freeze({
     Worker: class UnsupportedNestedWorker extends EventEmitter {},
@@ -226,7 +244,6 @@ function createWorkerContextBuiltin(parentPort: RuntimeValue, threadId: number, 
     workerData
   });
 }
-
 
 export function createCliNestedWorkerRuntime(
   request: CliNestedWorkerRequest,
@@ -336,7 +353,6 @@ export function createCliNestedWorkerRuntime(
   };
 }
 
-
 let nextInlineWorkerThreadId = 1;
 
 export function createCliTimerScope(): {
@@ -347,8 +363,16 @@ export function createCliTimerScope(): {
   dispose: () => void;
   promisesBuiltin: RuntimeNamespace;
   setImmediate: (callback: (...args: unknown[]) => void, ...args: unknown[]) => ReturnType<typeof setTimeout>;
-  setInterval: (callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => ReturnType<typeof setInterval>;
-  setTimeout: (callback: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => ReturnType<typeof setTimeout>;
+  setInterval: (
+    callback: (...args: unknown[]) => void,
+    delay?: number,
+    ...args: unknown[]
+  ) => ReturnType<typeof setInterval>;
+  setTimeout: (
+    callback: (...args: unknown[]) => void,
+    delay?: number,
+    ...args: unknown[]
+  ) => ReturnType<typeof setTimeout>;
 } {
   const timeoutHandles = new Set<ReturnType<typeof setTimeout>>();
   const intervalHandles = new Set<ReturnType<typeof setInterval>>();
@@ -382,7 +406,8 @@ export function createCliTimerScope(): {
     intervalHandles.add(handle);
     return handle;
   };
-  const scopedSetImmediate = (callback: (...args: unknown[]) => void, ...args: unknown[]) => scopedSetTimeout(callback, 0, ...args);
+  const scopedSetImmediate = (callback: (...args: unknown[]) => void, ...args: unknown[]) =>
+    scopedSetTimeout(callback, 0, ...args);
   const dispose = () => {
     for (const handle of timeoutHandles) clearTimeout(nativeHandles.get(handle) ?? handle);
     for (const handle of intervalHandles) clearInterval(nativeHandles.get(handle) ?? handle);
@@ -406,22 +431,23 @@ export function createCliTimerScope(): {
     setInterval: scopedSetInterval,
     setTimeout: scopedSetTimeout
   });
-  const setTimeoutPromise = <T = void>(delay = 1, value?: T, options: { signal?: AbortSignal } = {}) => new Promise<T>((resolve, reject) => {
-    if (options.signal?.aborted) {
-      reject(options.signal.reason);
-      return;
-    }
-    const handle = scopedSetTimeout(() => {
-      options.signal?.removeEventListener("abort", onAbort);
-      resolve(value as T);
-    }, delay);
-    const onAbort = () => {
-      scopedClearTimeout(handle);
-      options.signal?.removeEventListener("abort", onAbort);
-      reject(options.signal?.reason);
-    };
-    options.signal?.addEventListener("abort", onAbort, { once: true });
-  });
+  const setTimeoutPromise = <T = void>(delay = 1, value?: T, options: { signal?: AbortSignal } = {}) =>
+    new Promise<T>((resolve, reject) => {
+      if (options.signal?.aborted) {
+        reject(options.signal.reason);
+        return;
+      }
+      const handle = scopedSetTimeout(() => {
+        options.signal?.removeEventListener("abort", onAbort);
+        resolve(value as T);
+      }, delay);
+      const onAbort = () => {
+        scopedClearTimeout(handle);
+        options.signal?.removeEventListener("abort", onAbort);
+        reject(options.signal?.reason);
+      };
+      options.signal?.addEventListener("abort", onAbort, { once: true });
+    });
   const promisesBuiltin = Object.freeze({ default: { setTimeout: setTimeoutPromise }, setTimeout: setTimeoutPromise });
   return {
     builtin,
@@ -436,26 +462,32 @@ export function createCliTimerScope(): {
   };
 }
 
-
 function toNodeTimerHandle(nativeHandle: ReturnType<typeof setTimeout>): ReturnType<typeof setTimeout> {
   if (typeof nativeHandle !== "number") return nativeHandle;
   let referenced = true;
   return {
-    ref() { referenced = true; return this; },
-    unref() { referenced = false; return this; },
-    hasRef() { return referenced; },
-    [Symbol.toPrimitive]() { return nativeHandle as number; }
+    ref() {
+      referenced = true;
+      return this;
+    },
+    unref() {
+      referenced = false;
+      return this;
+    },
+    hasRef() {
+      return referenced;
+    },
+    [Symbol.toPrimitive]() {
+      return nativeHandle as number;
+    }
   } as unknown as ReturnType<typeof setTimeout>;
 }
-
 
 export function errorMessage(error: unknown): string {
   return formatErrorWithCauses(error, new Set());
 }
 
-
 const maxCliOutputCharacters = 1_048_576;
-
 
 export function appendCliOutput(current: string, chunk: unknown): string {
   if (current.length >= maxCliOutputCharacters) return current;
@@ -464,7 +496,6 @@ export function appendCliOutput(current: string, chunk: unknown): string {
   if (value.length <= remaining) return current + value;
   return `${current}${value.slice(0, Math.max(0, remaining - 28))}\n[CLI output truncated]\n`;
 }
-
 
 function formatErrorWithCauses(error: unknown, seen: Set<unknown>): string {
   if (seen.has(error)) return "[Circular error cause]";
@@ -482,7 +513,6 @@ function formatErrorWithCauses(error: unknown, seen: Set<unknown>): string {
   }
   return parts.join("\n");
 }
-
 
 export function captureHostAsyncErrors(onError: (error: unknown) => void): () => void {
   const hostProcess = (globalThis as typeof globalThis & { process?: HostProcessLike }).process;
@@ -502,11 +532,10 @@ export function captureHostAsyncErrors(onError: (error: unknown) => void): () =>
   };
 }
 
-
 export function createCliConsole(process: BrowserProcess): Console {
   const counts = new Map<string, number>();
   const timers = new Map<string, number>();
-  const format = (value: unknown) => value instanceof Error ? value.stack || value.message : String(value);
+  const format = (value: unknown) => (value instanceof Error ? value.stack || value.message : String(value));
   const stdout = (...values: unknown[]) => process.stdout.write(`${values.map(format).join(" ")}\n`);
   const stderr = (...values: unknown[]) => {
     if (values.length === 1 && parseProcessExit(errorMessage(values[0])) !== null) return;
@@ -556,7 +585,6 @@ export function createCliConsole(process: BrowserProcess): Console {
   } as unknown as Console;
 }
 
-
 export async function settleCliEvaluation(options: AsyncCliModuleEvaluatorOptions): Promise<void> {
   const ticks = options.settleTicks ?? 8;
   const timeoutMs = options.settleTimeoutMs ?? 0;
@@ -565,7 +593,6 @@ export async function settleCliEvaluation(options: AsyncCliModuleEvaluatorOption
   }
   await new Promise((resolve) => setTimeout(resolve, timeoutMs));
 }
-
 
 export async function waitForCliEvaluationReady(
   ready: Promise<void>,
@@ -589,7 +616,6 @@ export async function waitForCliEvaluationReady(
   }
 }
 
-
 export async function waitForCliEvaluationExit(
   exited: Promise<void>,
   options: AsyncCliModuleEvaluatorOptions
@@ -611,7 +637,6 @@ export async function waitForCliEvaluationExit(
     if (timeout) clearTimeout(timeout);
   }
 }
-
 
 export function createCliDynamicImport(
   getRuntime?: () => ModuleRuntime | undefined,
@@ -643,7 +668,6 @@ export function createCliDynamicImport(
   };
 }
 
-
 function packageSpecifierFromRootFileUrl(specifier: string, root: string): string | null {
   if (!specifier.startsWith("file:")) return null;
   const path = normalize(fileURLToPath(specifier));
@@ -654,7 +678,6 @@ function packageSpecifierFromRootFileUrl(specifier: string, root: string): strin
   if (segments.length === 1 && segments[0]) return segments[0];
   return null;
 }
-
 
 function createChalkNamespace(): RuntimeNamespace {
   class Chalk {
@@ -673,7 +696,6 @@ function createChalkNamespace(): RuntimeNamespace {
   };
 }
 
-
 function createPassthroughChalk(level: number): ((...values: unknown[]) => string) & { level: number } {
   const chalk = ((...values: unknown[]) => values.join(" ")) as ((...values: unknown[]) => string) & { level: number };
   chalk.level = level;
@@ -685,7 +707,6 @@ function createPassthroughChalk(level: number): ((...values: unknown[]) => strin
   });
   return proxy;
 }
-
 
 function createSupportsColorNamespace(): RuntimeNamespace {
   const createSupportsColor = () => ({ hasBasic: false, has256: false, has16m: false, level: 0 });
@@ -700,16 +721,13 @@ function createSupportsColorNamespace(): RuntimeNamespace {
   };
 }
 
-
 export interface CliSpawnOptions {
   cwd?: string;
   env?: Record<string, string | undefined>;
   stdio?: "pipe" | "ignore" | "inherit" | readonly unknown[];
 }
 
-
 export type CliExecCallback = (error: Error | null, stdout: string | Uint8Array, stderr: string | Uint8Array) => void;
-
 
 export interface CliChildCommandOptions {
   cwd: string;
@@ -718,7 +736,6 @@ export interface CliChildCommandOptions {
   writer?: PackageManagerWorkspaceWriter | undefined;
 }
 
-
 export interface CliChildCommandResult {
   stdout: string;
   stderr: string;
@@ -726,12 +743,10 @@ export interface CliChildCommandResult {
   error?: Error;
 }
 
-
 interface HostProcessLike {
   on?(event: "uncaughtException" | "unhandledRejection", listener: (error: unknown) => void): unknown;
   off?(event: "uncaughtException" | "unhandledRejection", listener: (error: unknown) => void): unknown;
 }
-
 
 export function parseProcessExit(message: string): number | null {
   const match = message.match(/^(?:Error:\s*)?process\.exit\((\d+)\)(?:\n|$)/);

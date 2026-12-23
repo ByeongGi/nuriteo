@@ -21,7 +21,10 @@ const mutations: Array<{
 }> = [];
 
 assert.ok(fs.existsSync(serverEntry), "Run the production build before this browser check.");
-fs.cpSync(path.join(webRoot, ".next/static"), path.join(standaloneWeb, ".next/static"), { force: true, recursive: true });
+fs.cpSync(path.join(webRoot, ".next/static"), path.join(standaloneWeb, ".next/static"), {
+  force: true,
+  recursive: true
+});
 
 const core = http.createServer(async (request, response) => {
   const requestPath = request.url ?? "/";
@@ -29,16 +32,18 @@ const core = http.createServer(async (request, response) => {
   response.setHeader("x-request-id", "registry-browser");
   if (request.method === "GET" && requestPath === "/api/v1/me") return json(response, me());
   if (request.method === "GET" && requestPath === "/api/v1/mfa") return json(response, mfa());
-  if (request.method === "GET" && requestPath.startsWith("/api/v1/notifications")) return problem(response, 503, "UNAVAILABLE");
+  if (request.method === "GET" && requestPath.startsWith("/api/v1/notifications"))
+    return problem(response, 503, "UNAVAILABLE");
   if (request.method === "GET" && requestPath === "/api/v1/admin/registries") {
     return json(response, { items: configured ? [registry()] : [], scopes: [] });
   }
-  if (request.method !== "GET") mutations.push({
-    path: requestPath,
-    csrf: header(request, "x-csrf-token"),
-    origin: header(request, "origin"),
-    etag: header(request, "if-match")
-  });
+  if (request.method !== "GET")
+    mutations.push({
+      path: requestPath,
+      csrf: header(request, "x-csrf-token"),
+      origin: header(request, "origin"),
+      etag: header(request, "if-match")
+    });
   if (request.method === "POST" && requestPath === "/api/v1/admin/registries") {
     const body = await bodyOf(request);
     assert.equal(body.token, "top-secret-registry-token");
@@ -69,9 +74,10 @@ const web = spawn(process.execPath, [serverEntry], {
   stdio: ["ignore", "pipe", "pipe"]
 });
 let output = "";
-for (const stream of [web.stdout, web.stderr]) stream.on("data", (chunk: Buffer) => {
-  output = `${output}${chunk.toString("utf8")}`.slice(-4_000);
-});
+for (const stream of [web.stdout, web.stderr])
+  stream.on("data", (chunk: Buffer) => {
+    output = `${output}${chunk.toString("utf8")}`.slice(-4_000);
+  });
 
 try {
   const origin = `http://127.0.0.1:${webPort}`;
@@ -90,7 +96,9 @@ try {
     await page.getByLabel("저장소 주소").fill("https://registry.example.test/npm");
     await page.getByLabel("접근 토큰").fill("top-secret-registry-token");
     const [createResponse] = await Promise.all([
-      page.waitForResponse((response) => response.request().method() === "POST" && response.url().endsWith("/api/v1/admin/registries")),
+      page.waitForResponse(
+        (response) => response.request().method() === "POST" && response.url().endsWith("/api/v1/admin/registries")
+      ),
       page.getByRole("button", { name: "저장하고 계속" }).click()
     ]);
     assert.equal(createResponse.status(), 200);
@@ -98,10 +106,10 @@ try {
     assert.equal(await page.getByText("top-secret-registry-token").count(), 0);
     await page.getByRole("button", { name: "연결 확인 후 활성화" }).click();
     await page.getByRole("status").filter({ hasText: "연결을 확인하고 활성화했습니다" }).waitFor();
-    assert.deepEqual(mutations.map(({ path }) => path), [
-      "/api/v1/admin/registries",
-      `/api/v1/admin/registries/${registryId}/activate`
-    ]);
+    assert.deepEqual(
+      mutations.map(({ path }) => path),
+      ["/api/v1/admin/registries", `/api/v1/admin/registries/${registryId}/activate`]
+    );
     assert.ok(mutations.every((entry) => entry.csrf === csrf && entry.origin === origin));
     assert.equal(mutations[1]?.etag, '"registry-v2"');
     await context.close();
@@ -129,15 +137,99 @@ function registry() {
     validatedAt: active ? "2026-10-08T00:00:00Z" : null
   };
 }
-function me() { return { user: { id: "0199ee6c-c777-7000-8000-000000070011", email: "admin@example.test", display_name: "admin", is_instance_admin: true }, session: { id: "0199ee6c-c777-7000-8000-000000070012", last_seen_at: "2026-10-08T00:00:00Z", idle_expires_at: "2026-10-08T01:00:00Z", absolute_expires_at: "2026-10-09T00:00:00Z" } }; }
-function mfa() { return { localAccount: true, enrolled: false, pendingEnrollment: false, recoveryCodesRemaining: 0, policyMode: "off", gracePeriodDays: 7, required: false, deadlineAt: null, restricted: false, notificationState: "none" }; }
-function header(request: http.IncomingMessage, name: string) { const value = request.headers[name]; return Array.isArray(value) ? value[0] : value; }
-async function bodyOf(request: http.IncomingMessage) { const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk)); return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>; }
-function json(response: http.ServerResponse, value: unknown) { if (response.statusCode < 200) response.statusCode = 200; response.setHeader("content-type", "application/json"); response.end(JSON.stringify(value)); }
-function problem(response: http.ServerResponse, status: number, code: string) { response.statusCode = status; response.setHeader("content-type", "application/problem+json"); response.end(JSON.stringify({ type: "about:blank", title: "Rejected", status, detail: "Rejected", instance: "/api/v1", code, request_id: "registry-browser", errors: [] })); }
-async function listen(server: http.Server) { await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); }); }
-async function reservePort() { const server = http.createServer(); await listen(server); const address = server.address(); assert.ok(address && typeof address !== "string"); await new Promise<void>((resolve) => server.close(() => resolve())); return address.port; }
-async function ready(origin: string) { const deadline = Date.now() + 15_000; while (Date.now() < deadline) { if (web.exitCode !== null) throw new Error("standalone server exited"); try { if ((await fetch(`${origin}/sign-in`)).status < 500) return; } catch {} await new Promise((resolve) => setTimeout(resolve, 100)); } throw new Error("standalone server not ready"); }
-async function stop(child: ReturnType<typeof spawn>) { if (child.exitCode !== null) return; child.kill("SIGTERM"); await Promise.race([new Promise((resolve) => child.once("exit", resolve)), new Promise((resolve) => setTimeout(resolve, 2_000))]); if (child.exitCode === null) child.kill("SIGKILL"); }
+function me() {
+  return {
+    user: {
+      id: "0199ee6c-c777-7000-8000-000000070011",
+      email: "admin@example.test",
+      display_name: "admin",
+      is_instance_admin: true
+    },
+    session: {
+      id: "0199ee6c-c777-7000-8000-000000070012",
+      last_seen_at: "2026-10-08T00:00:00Z",
+      idle_expires_at: "2026-10-08T01:00:00Z",
+      absolute_expires_at: "2026-10-09T00:00:00Z"
+    }
+  };
+}
+function mfa() {
+  return {
+    localAccount: true,
+    enrolled: false,
+    pendingEnrollment: false,
+    recoveryCodesRemaining: 0,
+    policyMode: "off",
+    gracePeriodDays: 7,
+    required: false,
+    deadlineAt: null,
+    restricted: false,
+    notificationState: "none"
+  };
+}
+function header(request: http.IncomingMessage, name: string) {
+  const value = request.headers[name];
+  return Array.isArray(value) ? value[0] : value;
+}
+async function bodyOf(request: http.IncomingMessage) {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(Buffer.from(chunk));
+  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+}
+function json(response: http.ServerResponse, value: unknown) {
+  if (response.statusCode < 200) response.statusCode = 200;
+  response.setHeader("content-type", "application/json");
+  response.end(JSON.stringify(value));
+}
+function problem(response: http.ServerResponse, status: number, code: string) {
+  response.statusCode = status;
+  response.setHeader("content-type", "application/problem+json");
+  response.end(
+    JSON.stringify({
+      type: "about:blank",
+      title: "Rejected",
+      status,
+      detail: "Rejected",
+      instance: "/api/v1",
+      code,
+      request_id: "registry-browser",
+      errors: []
+    })
+  );
+}
+async function listen(server: http.Server) {
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+}
+async function reservePort() {
+  const server = http.createServer();
+  await listen(server);
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return address.port;
+}
+async function ready(origin: string) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (web.exitCode !== null) throw new Error("standalone server exited");
+    try {
+      if ((await fetch(`${origin}/sign-in`)).status < 500) return;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("standalone server not ready");
+}
+async function stop(child: ReturnType<typeof spawn>) {
+  if (child.exitCode !== null) return;
+  child.kill("SIGTERM");
+  await Promise.race([
+    new Promise((resolve) => child.once("exit", resolve)),
+    new Promise((resolve) => setTimeout(resolve, 2_000))
+  ]);
+  if (child.exitCode === null) child.kill("SIGKILL");
+}
 
 export {};

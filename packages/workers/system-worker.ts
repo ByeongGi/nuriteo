@@ -43,12 +43,14 @@ async function boot(message) {
   const pong = await processReply;
   const syscallResult = await runSyscallProbe();
 
-  self.postMessage(createReadyMessage("system", {
-    processSeen: pong.from === "process",
-    syscall: syscallResult,
-    crossOriginIsolated: self.crossOriginIsolated,
-    sharedArrayBuffer: typeof SharedArrayBuffer
-  }));
+  self.postMessage(
+    createReadyMessage("system", {
+      processSeen: pong.from === "process",
+      syscall: syscallResult,
+      crossOriginIsolated: self.crossOriginIsolated,
+      sharedArrayBuffer: typeof SharedArrayBuffer
+    })
+  );
   setTimeout(serveSyscalls, 0);
 }
 
@@ -84,10 +86,14 @@ function serveSyscalls() {
   } catch (error) {
     if (error.message !== "timed out waiting for request") {
       if (!request) throw error;
-      respondErrorSync(syncChannel, request, JSON.stringify({
-        code: error.code || "EIO",
-        message: error.message
-      }));
+      respondErrorSync(
+        syncChannel,
+        request,
+        JSON.stringify({
+          code: error.code || "EIO",
+          message: error.message
+        })
+      );
     }
   } finally {
     setTimeout(serveSyscalls, 0);

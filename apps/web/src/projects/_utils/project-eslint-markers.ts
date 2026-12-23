@@ -94,7 +94,12 @@ export function fixEdit(text: string, fix: EslintFix): EditorTextEdit {
   const start = positionAt(text, fix.range[0]);
   const end = positionAt(text, fix.range[1]);
   return {
-    range: { endColumn: end.column, endLineNumber: end.lineNumber, startColumn: start.column, startLineNumber: start.lineNumber },
+    range: {
+      endColumn: end.column,
+      endLineNumber: end.lineNumber,
+      startColumn: start.column,
+      startLineNumber: start.lineNumber
+    },
     text: fix.text
   };
 }

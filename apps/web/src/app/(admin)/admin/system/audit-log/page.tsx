@@ -17,6 +17,13 @@ export default async function AdminAuditLogPage() {
     return <AuditLogTable initialPage={parseAuditEventCollection(response.data)} />;
   } catch (error) {
     const copy = (await getMessages()).admin.pages.systemAuditLog;
-    return <EntryUnavailable title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/system/audit-log" />;
+    return (
+      <EntryUnavailable
+        title={copy.unavailableTitle}
+        description={copy.unavailableDescription}
+        reference={safeRequestReference(error)}
+        retryHref="/admin/system/audit-log"
+      />
+    );
   }
 }

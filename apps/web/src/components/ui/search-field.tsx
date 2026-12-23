@@ -25,26 +25,32 @@ const searchFieldStyles = tv({
   }
 });
 
-type SearchFieldProps = Omit<InputProps, "aria-label" | "className" | "size" | "type"> & VariantProps<typeof searchFieldStyles> & {
-  readonly className?: string;
-  readonly inputClassName?: string;
-  readonly label: string;
-};
+type SearchFieldProps = Omit<InputProps, "aria-label" | "className" | "size" | "type"> &
+  VariantProps<typeof searchFieldStyles> & {
+    readonly className?: string;
+    readonly inputClassName?: string;
+    readonly label: string;
+  };
 
 function SearchField({ className, density, inputClassName, label, ...props }: SearchFieldProps) {
   const styles = searchFieldStyles({ density });
   return (
     <label className={styles.root({ className })} data-slot="search-field">
       <span className={styles.icon()} aria-hidden="true">
-        <svg className="size-4" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="1.4" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.25" /><path d="m10.25 10.25 3.25 3.25" /></svg>
+        <svg
+          className="size-4"
+          fill="none"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeWidth="1.4"
+          viewBox="0 0 16 16"
+        >
+          <circle cx="7" cy="7" r="4.25" />
+          <path d="m10.25 10.25 3.25 3.25" />
+        </svg>
       </span>
       <span className="sr-only">{label}</span>
-      <Input
-        aria-label={label}
-        className={styles.input({ className: inputClassName })}
-        type="search"
-        {...props}
-      />
+      <Input aria-label={label} className={styles.input({ className: inputClassName })} type="search" {...props} />
     </label>
   );
 }

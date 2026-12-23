@@ -7,13 +7,13 @@ import path from "node:path";
 import { browserPreviewModuleSource, transformViteModuleSource } from "../../src/frameworks/vite-workflow-preview.ts";
 
 const mainSource = [
-  "import { StrictMode } from \"react\";",
-  "import { createRoot } from \"react-dom/client\";",
-  "import \"./index.css\";",
-  "import \"./debug\";",
-  "import App from \"./App.tsx\";",
+  'import { StrictMode } from "react";',
+  'import { createRoot } from "react-dom/client";',
+  'import "./index.css";',
+  'import "./debug";',
+  'import App from "./App.tsx";',
   "",
-  "createRoot(document.getElementById(\"root\")!).render(",
+  'createRoot(document.getElementById("root")!).render(',
   "  <StrictMode>",
   "    <App />",
   "  </StrictMode>",
@@ -44,7 +44,7 @@ assert.match(registeredModule, /transformed by vite-cli service:\/src\/main/u);
 assert.doesNotMatch(registeredModule, /<StrictMode>/u);
 assertParseableModule(registeredModule);
 
-const plainScript = transformViteModuleSource("/src/debug.js", "console.log(\"ok\");\n", "vite-cli");
+const plainScript = transformViteModuleSource("/src/debug.js", 'console.log("ok");\n', "vite-cli");
 assert.match(plainScript, /console\.log\("ok"\)/u);
 assertParseableModule(plainScript);
 

@@ -22,7 +22,9 @@ export async function rewriteDataModule(url: string, rewrite: SourceRewrite | un
   const payload = url.slice(match[0].length);
   let source: string;
   try {
-    source = base64 ? new TextDecoder().decode(Uint8Array.from(atob(payload), (char) => char.charCodeAt(0))) : decodeURIComponent(payload);
+    source = base64
+      ? new TextDecoder().decode(Uint8Array.from(atob(payload), (char) => char.charCodeAt(0)))
+      : decodeURIComponent(payload);
   } catch {
     return url;
   }

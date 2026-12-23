@@ -97,7 +97,9 @@ export const PERMISSION_CATALOG: readonly PermissionCatalogEntry[] = [
 ] as const;
 
 export function listPermissionCatalog(scope?: PermissionCatalogScope): PermissionCatalogEntry[] {
-  return PERMISSION_CATALOG.filter((entry) => scope === undefined || entry.scope === scope).map((entry) => ({ ...entry }));
+  return PERMISSION_CATALOG.filter((entry) => scope === undefined || entry.scope === scope).map((entry) => ({
+    ...entry
+  }));
 }
 
 export function findPermissionCatalogEntry(
@@ -119,7 +121,8 @@ export function createLifecyclePermissionDiagnostic(input: {
     severity: "error",
     message: `Package lifecycle script blocked: ${input.command}.`,
     source: "permission:lifecycle",
-    remediation: "Review the lifecycle script permission policy in the UI catalog, then allow trusted scripts or keep them denied.",
+    remediation:
+      "Review the lifecycle script permission policy in the UI catalog, then allow trusted scripts or keep them denied.",
     catalogId,
     command: input.command,
     ...(input.path ? { path: input.path } : {})

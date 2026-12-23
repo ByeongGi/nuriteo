@@ -7,7 +7,14 @@ import { Button } from "@/components/ui/button.tsx";
 import { CheckboxField } from "@/components/ui/checkbox.tsx";
 import { useMessages } from "#src/i18n/i18n-provider.tsx";
 
-export function MfaRecoveryCodes({ codes, feedback, onCopy, onFinish, saved, setSaved }: Readonly<{
+export function MfaRecoveryCodes({
+  codes,
+  feedback,
+  onCopy,
+  onFinish,
+  saved,
+  setSaved
+}: Readonly<{
   codes: readonly string[];
   feedback: ReactNode;
   onCopy: () => void;
@@ -23,7 +30,11 @@ export function MfaRecoveryCodes({ codes, feedback, onCopy, onFinish, saved, set
         {m.recoveryIntro} <strong className="text-foreground">{m.recoveryIntroStrong}</strong> {m.recoveryIntroAfter}
       </p>
       <ul className={styles.recoveryList()} aria-label={m.recoveryCode}>
-        {codes.map((code) => <li key={code}><code className={styles.recoveryCode()}>{code}</code></li>)}
+        {codes.map((code) => (
+          <li key={code}>
+            <code className={styles.recoveryCode()}>{code}</code>
+          </li>
+        ))}
       </ul>
       {feedback}
       <CheckboxField
@@ -33,8 +44,12 @@ export function MfaRecoveryCodes({ codes, feedback, onCopy, onFinish, saved, set
         onCheckedChange={setSaved}
       />
       <div className={styles.actions()}>
-        <Button variant={saved ? "secondary" : "primary"} onClick={onCopy}>{m.copyAllCodes}</Button>
-        <Button variant={saved ? "primary" : "secondary"} disabled={!saved} onClick={onFinish}>{m.done}</Button>
+        <Button variant={saved ? "secondary" : "primary"} onClick={onCopy}>
+          {m.copyAllCodes}
+        </Button>
+        <Button variant={saved ? "primary" : "secondary"} disabled={!saved} onClick={onFinish}>
+          {m.done}
+        </Button>
       </div>
     </div>
   );

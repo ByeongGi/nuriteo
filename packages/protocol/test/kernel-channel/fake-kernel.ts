@@ -42,7 +42,10 @@ export type FakeKernelEvents = {
  * A stand-in for the Rust kernel: one pipe whose `read` blocks while empty, a sleep that arms
  * `wakeAt`, a call that blocks until a host event, a checksum call, and a trap.
  */
-export function createFakeKernel(server: KernelServer<FakeHostEvent>, events: FakeKernelEvents = {}): KernelHandler<FakeHostEvent> {
+export function createFakeKernel(
+  server: KernelServer<FakeHostEvent>,
+  events: FakeKernelEvents = {}
+): KernelHandler<FakeHostEvent> {
   const pipe: number[] = [];
   const readers: Reader[] = [];
   const hostWaiters: Waiter[] = [];

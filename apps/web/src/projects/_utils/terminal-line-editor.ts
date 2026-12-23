@@ -68,7 +68,7 @@ const width = (chars: readonly string[]): number => chars.reduce((sum, char) => 
 export function terminalKeys(data: string): string[] {
   const keys: string[] = [];
   const chars = [...data];
-  for (let at = 0; at < chars.length; ) {
+  for (let at = 0; at < chars.length;) {
     const char = chars[at] as string;
     if (char !== "\x1b" || at + 1 >= chars.length) {
       keys.push(char);
@@ -361,7 +361,8 @@ export class TerminalLineEditor {
     for (let row = 0; row < rows; row += 1) {
       for (let column = 0; column < perRow; column += 1) {
         const item = shown[column * rows + row];
-        if (item !== undefined) out += column === perRow - 1 ? item : item + " ".repeat(Math.max(0, cell - visibleWidth(item)));
+        if (item !== undefined)
+          out += column === perRow - 1 ? item : item + " ".repeat(Math.max(0, cell - visibleWidth(item)));
       }
       out += "\r\n";
     }

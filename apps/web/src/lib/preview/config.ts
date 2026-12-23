@@ -9,7 +9,11 @@ import { validPreviewSigningKey } from "#src/lib/preview/signed-binding.ts";
 export function previewOriginConfiguration(): PreviewOriginConfiguration {
   const configuration = resolvePreviewOriginConfiguration(process.env);
   if (configuration.status === "enabled" && !validPreviewSigningKey(previewSigningKey())) {
-    return { status: "disabled", code: "PREVIEW_CONFIGURATION_INVALID", message: "Preview signing configuration is invalid." };
+    return {
+      status: "disabled",
+      code: "PREVIEW_CONFIGURATION_INVALID",
+      message: "Preview signing configuration is invalid."
+    };
   }
   return configuration;
 }
@@ -20,5 +24,7 @@ export function previewSigningKey(): string | undefined {
   try {
     const value = fs.readFileSync(file, { encoding: "utf8" }).trim();
     return validPreviewSigningKey(value) ? value : undefined;
-  } catch { return undefined; }
+  } catch {
+    return undefined;
+  }
 }

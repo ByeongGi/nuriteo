@@ -27,14 +27,7 @@ import {
 const MAX_COLLECTION_ITEMS = 100;
 const ROLES = ["owner", "member"] as const;
 const ORGANIZATION_STATUSES = ["active", "archived"] as const;
-const INVITATION_STATUSES = [
-  "pending",
-  "accepted",
-  "declined",
-  "expired",
-  "revoked",
-  "superseded"
-] as const;
+const INVITATION_STATUSES = ["pending", "accepted", "declined", "expired", "revoked", "superseded"] as const;
 const STRONG_ETAG = /^"org-v([1-9]\d*)"$/u;
 
 export type OrganizationRole = (typeof ROLES)[number];
@@ -87,10 +80,11 @@ export interface OrganizationInvitationCollection {
   readonly items: readonly OrganizationInvitation[];
 }
 
-export type IssuedOrganizationInvitation = OrganizationInvitation & (
-  | { readonly delivery: "copy_once"; readonly acceptUrl: OneTimeUrl }
-  | { readonly delivery: "email_queued"; readonly acceptUrl: null }
-);
+export type IssuedOrganizationInvitation = OrganizationInvitation &
+  (
+    | { readonly delivery: "copy_once"; readonly acceptUrl: OneTimeUrl }
+    | { readonly delivery: "email_queued"; readonly acceptUrl: null }
+  );
 
 export interface CreateOrganizationInput {
   readonly slug: string;
@@ -218,10 +212,7 @@ export async function listOrganizationInvitations(
   organizationId: string,
   options: DomainRequestOptions = {}
 ): Promise<ApiResult<OrganizationInvitationCollection>> {
-  const response = await client.get<unknown>(
-    `${organizationPath(organizationId)}/invitations`,
-    options
-  );
+  const response = await client.get<unknown>(`${organizationPath(organizationId)}/invitations`, options);
   return validatedResult(response, parseInvitationCollection);
 }
 
@@ -396,8 +387,7 @@ function issuedInvitationResult(
       invitation.organizationId !== expected.organizationId ||
       invitation.proposedRole !== expected.role ||
       invitation.status !== "pending" ||
-      (expected.replacesInvitationId !== undefined &&
-        invitation.id === expected.replacesInvitationId)
+      (expected.replacesInvitationId !== undefined && invitation.id === expected.replacesInvitationId)
     ) {
       throw new TypeError("invalid issued invitation identity");
     }
@@ -475,21 +465,18 @@ function validateInvitationLifecycle(value: OrganizationInvitation): void {
     superseded: value.supersededAt
   } as const;
   const terminals = Object.values(terminalByStatus).filter((item) => item !== null).length;
-  const valid = value.status === "pending"
-    ? terminals === 0 && value.replacementId === null
-    : terminalByStatus[value.status] !== null &&
-      terminals === 1 &&
-      (value.status === "superseded") === (value.replacementId !== null);
+  const valid =
+    value.status === "pending"
+      ? terminals === 0 && value.replacementId === null
+      : terminalByStatus[value.status] !== null &&
+        terminals === 1 &&
+        (value.status === "superseded") === (value.replacementId !== null);
   if (!valid) {
     throw new TypeError("invalid invitation lifecycle");
   }
 }
 
-function validateResponseEtag(
-  value: string | null,
-  version: number,
-  response: ApiResponse<unknown>
-): string {
+function validateResponseEtag(value: string | null, version: number, response: ApiResponse<unknown>): string {
   const match = value?.match(STRONG_ETAG);
   if (match?.[1] !== String(version)) {
     throw invalidResponse(response);

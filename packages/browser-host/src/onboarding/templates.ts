@@ -123,7 +123,9 @@ function kernelVariant(template: ProjectTemplate): ProjectTemplate {
     packageManager: "npm",
     files: template.files
       .filter((file) => !SHIPPED_ONLY_FILES.has(file.path))
-      .map((file) => (file.path === "package.json" ? { path: file.path, data: `${JSON.stringify(manifest, null, 2)}\n` } : file))
+      .map((file) =>
+        file.path === "package.json" ? { path: file.path, data: `${JSON.stringify(manifest, null, 2)}\n` } : file
+      )
   };
 }
 
@@ -144,41 +146,46 @@ function createNextAppTemplate(): ProjectTemplate {
     files: [
       {
         path: "package.json",
-        data: JSON.stringify({
-          name: "next-app",
-          private: true,
-          version: "0.0.0",
-          scripts: {
-            dev: "next dev",
-            build: "next build",
-            start: "next start"
-          },
-          dependencies: {
-            next: "15.5.26",
-            react: "^19.0.0",
-            "react-dom": "^19.0.0"
-          },
-          devDependencies: {
-            "@types/node": "^22.0.0",
-            "@types/react": "^19.0.0",
-            "@types/react-dom": "^19.0.0",
-            typescript: "^5.7.2"
-          }
-        }, null, 2) + "\n"
+        data:
+          JSON.stringify(
+            {
+              name: "next-app",
+              private: true,
+              version: "0.0.0",
+              scripts: {
+                dev: "next dev",
+                build: "next build",
+                start: "next start"
+              },
+              dependencies: {
+                next: "15.5.26",
+                react: "^19.0.0",
+                "react-dom": "^19.0.0"
+              },
+              devDependencies: {
+                "@types/node": "^22.0.0",
+                "@types/react": "^19.0.0",
+                "@types/react-dom": "^19.0.0",
+                typescript: "^5.7.2"
+              }
+            },
+            null,
+            2
+          ) + "\n"
       },
       {
         path: "app/layout.tsx",
         data: [
           "export const metadata = {",
-          "  title: \"Next.js\",",
-          "  description: \"Next.js App Router preview\",",
+          '  title: "Next.js",',
+          '  description: "Next.js App Router preview",',
           "};",
           "",
           "export default function RootLayout({",
           "  children,",
           "}: Readonly<{ children: React.ReactNode }>) {",
           "  return (",
-          "    <html lang=\"en\">",
+          '    <html lang="en">',
           "      <body>{children}</body>",
           "    </html>",
           "  );",
@@ -189,14 +196,14 @@ function createNextAppTemplate(): ProjectTemplate {
       {
         path: "app/page.tsx",
         data: [
-          "import Link from \"next/link\";",
+          'import Link from "next/link";',
           "",
           "export default function Page() {",
           "  return (",
           "    <main>",
           "      <h1>Next.js</h1>",
           "      <p>Edit <code>app/page.tsx</code> to get started.</p>",
-          "      <p><Link href=\"/about\">About</Link></p>",
+          '      <p><Link href="/about">About</Link></p>',
           "    </main>",
           "  );",
           "}",
@@ -206,14 +213,14 @@ function createNextAppTemplate(): ProjectTemplate {
       {
         path: "app/about/page.tsx",
         data: [
-          "import Link from \"next/link\";",
+          'import Link from "next/link";',
           "",
           "export default function AboutPage() {",
           "  return (",
           "    <main>",
           "      <h1>About</h1>",
           "      <p>Multi-route App Router preview.</p>",
-          "      <p><Link href=\"/\">Home</Link></p>",
+          '      <p><Link href="/">Home</Link></p>',
           "    </main>",
           "  );",
           "}",
@@ -240,7 +247,7 @@ function createNextAppTemplate(): ProjectTemplate {
       {
         path: "next.config.ts",
         data: [
-          "import type { NextConfig } from \"next\";",
+          'import type { NextConfig } from "next";',
           "",
           "const nextConfig: NextConfig = {};",
           "",
@@ -250,31 +257,36 @@ function createNextAppTemplate(): ProjectTemplate {
       },
       {
         path: "next-env.d.ts",
-        data: "/// <reference types=\"next\" />\n/// <reference types=\"next/image-types/global\" />\n"
+        data: '/// <reference types="next" />\n/// <reference types="next/image-types/global" />\n'
       },
       {
         path: "tsconfig.json",
-        data: JSON.stringify({
-          compilerOptions: {
-            target: "ES2017",
-            lib: ["dom", "dom.iterable", "esnext"],
-            allowJs: true,
-            skipLibCheck: true,
-            strict: true,
-            noEmit: true,
-            esModuleInterop: true,
-            module: "esnext",
-            moduleResolution: "bundler",
-            resolveJsonModule: true,
-            isolatedModules: true,
-            jsx: "preserve",
-            incremental: true,
-            plugins: [{ name: "next" }],
-            paths: { "@/*": ["./*"] }
-          },
-          include: ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
-          exclude: ["node_modules"]
-        }, null, 2) + "\n"
+        data:
+          JSON.stringify(
+            {
+              compilerOptions: {
+                target: "ES2017",
+                lib: ["dom", "dom.iterable", "esnext"],
+                allowJs: true,
+                skipLibCheck: true,
+                strict: true,
+                noEmit: true,
+                esModuleInterop: true,
+                module: "esnext",
+                moduleResolution: "bundler",
+                resolveJsonModule: true,
+                isolatedModules: true,
+                jsx: "preserve",
+                incremental: true,
+                plugins: [{ name: "next" }],
+                paths: { "@/*": ["./*"] }
+              },
+              include: ["next-env.d.ts", "**/*.ts", "**/*.tsx", ".next/types/**/*.ts"],
+              exclude: ["node_modules"]
+            },
+            null,
+            2
+          ) + "\n"
       },
       {
         path: "pnpm-lock.yaml",
@@ -304,44 +316,49 @@ function createViteReactTemplate(): ProjectTemplate {
     files: [
       {
         path: "package.json",
-        data: JSON.stringify({
-          name: "vite-react-ts",
-          private: true,
-          version: "0.0.0",
-          type: "module",
-          packageManager: "pnpm@9.15.9",
-          scripts: {
-            dev: "vite --host 127.0.0.1",
-            // Product adapter currently accepts the exact `vite build` script.
-            build: "vite build",
-            preview: "vite preview --host 127.0.0.1"
-          },
-          dependencies: {
-            react: "^19.0.0",
-            "react-dom": "^19.0.0"
-          },
-          devDependencies: {
-            "@types/react": "^19.0.0",
-            "@types/react-dom": "^19.0.0",
-            "@vitejs/plugin-react": "^4.3.4",
-            typescript: "~5.7.2",
-            vite: "^6.2.0"
-          }
-        }, null, 2) + "\n"
+        data:
+          JSON.stringify(
+            {
+              name: "vite-react-ts",
+              private: true,
+              version: "0.0.0",
+              type: "module",
+              packageManager: "pnpm@9.15.9",
+              scripts: {
+                dev: "vite --host 127.0.0.1",
+                // Product adapter currently accepts the exact `vite build` script.
+                build: "vite build",
+                preview: "vite preview --host 127.0.0.1"
+              },
+              dependencies: {
+                react: "^19.0.0",
+                "react-dom": "^19.0.0"
+              },
+              devDependencies: {
+                "@types/react": "^19.0.0",
+                "@types/react-dom": "^19.0.0",
+                "@vitejs/plugin-react": "^4.3.4",
+                typescript: "~5.7.2",
+                vite: "^6.2.0"
+              }
+            },
+            null,
+            2
+          ) + "\n"
       },
       {
         path: "index.html",
         data: [
           "<!doctype html>",
-          "<html lang=\"en\">",
+          '<html lang="en">',
           "  <head>",
-          "    <meta charset=\"UTF-8\" />",
-          "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />",
+          '    <meta charset="UTF-8" />',
+          '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
           "    <title>Vite + React + TS</title>",
           "  </head>",
           "  <body>",
-          "    <div id=\"root\"></div>",
-          "    <script type=\"module\" src=\"/src/main.tsx\"></script>",
+          '    <div id="root"></div>',
+          '    <script type="module" src="/src/main.tsx"></script>',
           "  </body>",
           "</html>",
           ""
@@ -350,8 +367,8 @@ function createViteReactTemplate(): ProjectTemplate {
       {
         path: "vite.config.ts",
         data: [
-          "import { defineConfig } from \"vite\";",
-          "import react from \"@vitejs/plugin-react\";",
+          'import { defineConfig } from "vite";',
+          'import react from "@vitejs/plugin-react";',
           "",
           "// https://vite.dev/config/",
           "export default defineConfig({",
@@ -362,76 +379,88 @@ function createViteReactTemplate(): ProjectTemplate {
       },
       {
         path: "tsconfig.json",
-        data: JSON.stringify({
-          files: [],
-          references: [
-            { path: "./tsconfig.app.json" },
-            { path: "./tsconfig.node.json" }
-          ]
-        }, null, 2) + "\n"
+        data:
+          JSON.stringify(
+            {
+              files: [],
+              references: [{ path: "./tsconfig.app.json" }, { path: "./tsconfig.node.json" }]
+            },
+            null,
+            2
+          ) + "\n"
       },
       {
         path: "tsconfig.app.json",
-        data: JSON.stringify({
-          compilerOptions: {
-            tsBuildInfoFile: "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
-            target: "ES2020",
-            useDefineForClassFields: true,
-            lib: ["ES2020", "DOM", "DOM.Iterable"],
-            module: "ESNext",
-            skipLibCheck: true,
-            moduleResolution: "bundler",
-            allowImportingTsExtensions: true,
-            isolatedModules: true,
-            moduleDetection: "force",
-            noEmit: true,
-            jsx: "react-jsx",
-            strict: true,
-            noUnusedLocals: true,
-            noUnusedParameters: true,
-            noFallthroughCasesInSwitch: true,
-            noUncheckedSideEffectImports: true
-          },
-          include: ["src"]
-        }, null, 2) + "\n"
+        data:
+          JSON.stringify(
+            {
+              compilerOptions: {
+                tsBuildInfoFile: "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
+                target: "ES2020",
+                useDefineForClassFields: true,
+                lib: ["ES2020", "DOM", "DOM.Iterable"],
+                module: "ESNext",
+                skipLibCheck: true,
+                moduleResolution: "bundler",
+                allowImportingTsExtensions: true,
+                isolatedModules: true,
+                moduleDetection: "force",
+                noEmit: true,
+                jsx: "react-jsx",
+                strict: true,
+                noUnusedLocals: true,
+                noUnusedParameters: true,
+                noFallthroughCasesInSwitch: true,
+                noUncheckedSideEffectImports: true
+              },
+              include: ["src"]
+            },
+            null,
+            2
+          ) + "\n"
       },
       {
         path: "tsconfig.node.json",
-        data: JSON.stringify({
-          compilerOptions: {
-            tsBuildInfoFile: "./node_modules/.tmp/tsconfig.node.tsbuildinfo",
-            target: "ES2022",
-            lib: ["ES2023"],
-            module: "ESNext",
-            skipLibCheck: true,
-            moduleResolution: "bundler",
-            allowImportingTsExtensions: true,
-            isolatedModules: true,
-            moduleDetection: "force",
-            noEmit: true,
-            strict: true,
-            noUnusedLocals: true,
-            noUnusedParameters: true,
-            noFallthroughCasesInSwitch: true,
-            noUncheckedSideEffectImports: true
-          },
-          include: ["vite.config.ts"]
-        }, null, 2) + "\n"
+        data:
+          JSON.stringify(
+            {
+              compilerOptions: {
+                tsBuildInfoFile: "./node_modules/.tmp/tsconfig.node.tsbuildinfo",
+                target: "ES2022",
+                lib: ["ES2023"],
+                module: "ESNext",
+                skipLibCheck: true,
+                moduleResolution: "bundler",
+                allowImportingTsExtensions: true,
+                isolatedModules: true,
+                moduleDetection: "force",
+                noEmit: true,
+                strict: true,
+                noUnusedLocals: true,
+                noUnusedParameters: true,
+                noFallthroughCasesInSwitch: true,
+                noUncheckedSideEffectImports: true
+              },
+              include: ["vite.config.ts"]
+            },
+            null,
+            2
+          ) + "\n"
       },
       {
         path: "src/vite-env.d.ts",
-        data: "/// <reference types=\"vite/client\" />\n"
+        data: '/// <reference types="vite/client" />\n'
       },
       {
         path: "src/main.tsx",
         data: [
-          "import { StrictMode } from \"react\";",
-          "import { createRoot } from \"react-dom/client\";",
-          "import \"./index.css\";",
-          "import \"./debug\";",
-          "import App from \"./App.tsx\";",
+          'import { StrictMode } from "react";',
+          'import { createRoot } from "react-dom/client";',
+          'import "./index.css";',
+          'import "./debug";',
+          'import App from "./App.tsx";',
           "",
-          "createRoot(document.getElementById(\"root\")!).render(",
+          'createRoot(document.getElementById("root")!).render(',
           "  <StrictMode>",
           "    <App />",
           "  </StrictMode>",
@@ -442,18 +471,18 @@ function createViteReactTemplate(): ProjectTemplate {
       {
         path: "src/App.tsx",
         data: [
-          "import { useState } from \"react\";",
-          "import { label } from \"./message\";",
-          "import \"./App.css\";",
+          'import { useState } from "react";',
+          'import { label } from "./message";',
+          'import "./App.css";',
           "",
           "function App() {",
           "  const [count, setCount] = useState(1);",
           "",
           "  return (",
-          "    <div id=\"app\">",
+          '    <div id="app">',
           "      <h1>Vite + React + TS</h1>",
-          "      <div className=\"card\">",
-          "        <button type=\"button\" onClick={() => setCount((value) => value + 1)}>",
+          '      <div className="card">',
+          '        <button type="button" onClick={() => setCount((value) => value + 1)}>',
           "          {label}:{count}",
           "        </button>",
           "        <p>",
@@ -470,18 +499,13 @@ function createViteReactTemplate(): ProjectTemplate {
       },
       {
         path: "src/message.ts",
-        data: "export const label = \"nuriteo\";\n"
+        data: 'export const label = "nuriteo";\n'
       },
       {
         path: "src/debug.ts",
-        data: [
-          "let counter = 0;",
-          "counter += 1;",
-          "counter += 1;",
-          "counter += 1;",
-          "console.log(counter);",
-          ""
-        ].join("\n")
+        data: ["let counter = 0;", "counter += 1;", "counter += 1;", "counter += 1;", "console.log(counter);", ""].join(
+          "\n"
+        )
       },
       {
         path: "src/App.css",
@@ -576,35 +600,40 @@ function createViteTsTemplate(): ProjectTemplate {
     files: [
       {
         path: "package.json",
-        data: JSON.stringify({
-          name: "vite-ts",
-          private: true,
-          version: "0.0.0",
-          type: "module",
-          scripts: {
-            dev: "vite --host 127.0.0.1",
-            build: "vite build",
-            preview: "vite preview --host 127.0.0.1"
-          },
-          devDependencies: {
-            typescript: "~5.7.2",
-            vite: "^6.2.0"
-          }
-        }, null, 2) + "\n"
+        data:
+          JSON.stringify(
+            {
+              name: "vite-ts",
+              private: true,
+              version: "0.0.0",
+              type: "module",
+              scripts: {
+                dev: "vite --host 127.0.0.1",
+                build: "vite build",
+                preview: "vite preview --host 127.0.0.1"
+              },
+              devDependencies: {
+                typescript: "~5.7.2",
+                vite: "^6.2.0"
+              }
+            },
+            null,
+            2
+          ) + "\n"
       },
       {
         path: "index.html",
         data: [
           "<!doctype html>",
-          "<html lang=\"en\">",
+          '<html lang="en">',
           "  <head>",
-          "    <meta charset=\"UTF-8\" />",
-          "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />",
+          '    <meta charset="UTF-8" />',
+          '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
           "    <title>Vite + TS</title>",
           "  </head>",
           "  <body>",
-          "    <div id=\"app\"></div>",
-          "    <script type=\"module\" src=\"/src/main.ts\"></script>",
+          '    <div id="app"></div>',
+          '    <script type="module" src="/src/main.ts"></script>',
           "  </body>",
           "</html>",
           ""
@@ -612,42 +641,47 @@ function createViteTsTemplate(): ProjectTemplate {
       },
       {
         path: "tsconfig.json",
-        data: JSON.stringify({
-          compilerOptions: {
-            target: "ES2020",
-            useDefineForClassFields: true,
-            module: "ESNext",
-            lib: ["ES2020", "DOM", "DOM.Iterable"],
-            skipLibCheck: true,
-            moduleResolution: "bundler",
-            allowImportingTsExtensions: true,
-            isolatedModules: true,
-            moduleDetection: "force",
-            noEmit: true,
-            strict: true,
-            noUnusedLocals: true,
-            noUnusedParameters: true,
-            noFallthroughCasesInSwitch: true
-          },
-          include: ["src"]
-        }, null, 2) + "\n"
+        data:
+          JSON.stringify(
+            {
+              compilerOptions: {
+                target: "ES2020",
+                useDefineForClassFields: true,
+                module: "ESNext",
+                lib: ["ES2020", "DOM", "DOM.Iterable"],
+                skipLibCheck: true,
+                moduleResolution: "bundler",
+                allowImportingTsExtensions: true,
+                isolatedModules: true,
+                moduleDetection: "force",
+                noEmit: true,
+                strict: true,
+                noUnusedLocals: true,
+                noUnusedParameters: true,
+                noFallthroughCasesInSwitch: true
+              },
+              include: ["src"]
+            },
+            null,
+            2
+          ) + "\n"
       },
       {
         path: "src/vite-env.d.ts",
-        data: "/// <reference types=\"vite/client\" />\n"
+        data: '/// <reference types="vite/client" />\n'
       },
       {
         path: "src/main.ts",
         data: [
-          "import \"./style.css\";",
-          "import { label } from \"./message\";",
+          'import "./style.css";',
+          'import { label } from "./message";',
           "",
-          "const app = document.querySelector<HTMLDivElement>(\"#app\");",
+          'const app = document.querySelector<HTMLDivElement>("#app");',
           "if (app) {",
           "  app.innerHTML = `",
           "    <h1>Vite + TypeScript</h1>",
-          "    <div class=\"card\">",
-          "      <button id=\"counter\" type=\"button\">${label}:1</button>",
+          '    <div class="card">',
+          '      <button id="counter" type="button">${label}:1</button>',
           "    </div>",
           "  `;",
           "}",
@@ -656,7 +690,7 @@ function createViteTsTemplate(): ProjectTemplate {
       },
       {
         path: "src/message.ts",
-        data: "export const label = \"nuriteo-ts\";\n"
+        data: 'export const label = "nuriteo-ts";\n'
       },
       {
         path: "src/style.css",
@@ -669,33 +703,44 @@ function createViteTsTemplate(): ProjectTemplate {
       },
       {
         path: "package-lock.json",
-        data: JSON.stringify({
-          lockfileVersion: 3,
-          packages: {
-            "node_modules/vite": { version: "6.2.0" },
-            "node_modules/typescript": { version: "5.7.2" }
-          }
-        }, null, 2) + "\n"
+        data:
+          JSON.stringify(
+            {
+              lockfileVersion: 3,
+              packages: {
+                "node_modules/vite": { version: "6.2.0" },
+                "node_modules/typescript": { version: "5.7.2" }
+              }
+            },
+            null,
+            2
+          ) + "\n"
       }
     ]
   };
 }
 
 function createMinimalTemplate(id: "minimal-npm" | "minimal-pnpm", manager: SupportedPackageManager): ProjectTemplate {
-  const lockfile = manager === "pnpm"
-    ? {
-      path: "pnpm-lock.yaml",
-      data: "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      vite: product-fixture\n"
-    }
-    : {
-      path: "package-lock.json",
-      data: JSON.stringify({
-        lockfileVersion: 3,
-        packages: {
-          "node_modules/vite": { version: "6.2.0" }
+  const lockfile =
+    manager === "pnpm"
+      ? {
+          path: "pnpm-lock.yaml",
+          data: "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      vite: product-fixture\n"
         }
-      }, null, 2) + "\n"
-    };
+      : {
+          path: "package-lock.json",
+          data:
+            JSON.stringify(
+              {
+                lockfileVersion: 3,
+                packages: {
+                  "node_modules/vite": { version: "6.2.0" }
+                }
+              },
+              null,
+              2
+            ) + "\n"
+        };
 
   return {
     id,
@@ -706,28 +751,33 @@ function createMinimalTemplate(id: "minimal-npm" | "minimal-pnpm", manager: Supp
     files: [
       {
         path: "package.json",
-        data: JSON.stringify({
-          name: `minimal-${manager}`,
-          private: true,
-          version: "0.0.0",
-          type: "module",
-          ...(manager === "pnpm" ? { packageManager: "pnpm@9.15.9" } : {}),
-          scripts: {
-            dev: "vite --host 127.0.0.1",
-            build: "vite build"
-          },
-          dependencies: {
-            vite: "^6.2.0"
-          }
-        }, null, 2) + "\n"
+        data:
+          JSON.stringify(
+            {
+              name: `minimal-${manager}`,
+              private: true,
+              version: "0.0.0",
+              type: "module",
+              ...(manager === "pnpm" ? { packageManager: "pnpm@9.15.9" } : {}),
+              scripts: {
+                dev: "vite --host 127.0.0.1",
+                build: "vite build"
+              },
+              dependencies: {
+                vite: "^6.2.0"
+              }
+            },
+            null,
+            2
+          ) + "\n"
       },
       {
         path: "index.html",
-        data: "<!doctype html><html lang=\"en\"><head><meta charset=\"UTF-8\" /><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" /><title>Minimal Vite</title></head><body><div id=\"app\"></div><script type=\"module\" src=\"/src/main.js\"></script></body></html>\n"
+        data: '<!doctype html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Minimal Vite</title></head><body><div id="app"></div><script type="module" src="/src/main.js"></script></body></html>\n'
       },
       {
         path: "src/main.js",
-        data: "import { label } from \"./message.js\";\nimport \"./style.css\";\n\nconst app = document.querySelector(\"#app\");\nif (app) app.textContent = `${label}:1`;\n"
+        data: 'import { label } from "./message.js";\nimport "./style.css";\n\nconst app = document.querySelector("#app");\nif (app) app.textContent = `${label}:1`;\n'
       },
       {
         path: "src/message.js",

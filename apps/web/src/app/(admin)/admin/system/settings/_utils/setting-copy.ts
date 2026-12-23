@@ -16,11 +16,22 @@ export interface SettingDescriptor {
 }
 
 const CATEGORY_ORDER = [
-  "security", "identity", "token", "workspace", "project", "runtime",
-  "object_storage", "notification", "audit", "smtp", "unsupported"
+  "security",
+  "identity",
+  "token",
+  "workspace",
+  "project",
+  "runtime",
+  "object_storage",
+  "notification",
+  "audit",
+  "smtp",
+  "unsupported"
 ] as const;
 
-export function settingCategories(t: SettingMessages = ko): readonly { readonly label: string; readonly value: string }[] {
+export function settingCategories(
+  t: SettingMessages = ko
+): readonly { readonly label: string; readonly value: string }[] {
   return CATEGORY_ORDER.map((value) => ({ value, label: t.admin.settings.categories[value] }));
 }
 
@@ -68,7 +79,10 @@ export function settingCategory(setting: AdminSetting): string {
 }
 
 export function settingDescriptor(setting: AdminSetting, t: SettingMessages = ko): SettingDescriptor {
-  const copy = lookup<{ readonly description: string; readonly label: string }>(t.admin.settings.descriptors, setting.key);
+  const copy = lookup<{ readonly description: string; readonly label: string }>(
+    t.admin.settings.descriptors,
+    setting.key
+  );
   if (copy === undefined) return { label: setting.key, description: t.admin.settings.undescribed };
   const unit = UNITS[setting.key];
   return unit === undefined ? copy : { ...copy, unit };
@@ -87,11 +101,18 @@ export function settingValueLabel(setting: AdminSetting, value: AdminSettingValu
   if (readable !== undefined) return readable;
   if (setting.key === "smtp.port") return String(value);
   if (unit === undefined) return formatCount(value, t);
-  return formatMessage(t.admin.settings.valueWithUnit, { unit: t.admin.settings.units[unit], value: formatCount(value, t) });
+  return formatMessage(t.admin.settings.valueWithUnit, {
+    unit: t.admin.settings.units[unit],
+    value: formatCount(value, t)
+  });
 }
 
 /** Large raw units are hard to judge, so 43200 minutes also reads as 30 days. */
-export function readableAmount(value: number, unit: SettingDescriptor["unit"], t: SettingMessages = ko): string | undefined {
+export function readableAmount(
+  value: number,
+  unit: SettingDescriptor["unit"],
+  t: SettingMessages = ko
+): string | undefined {
   if (!Number.isSafeInteger(value) || value <= 0) return undefined;
   if (unit === "bytes" && value >= 1024) return formatBytes(value, t);
   if (unit === "minutes" && value >= 60 && value % 60 === 0) return formatDuration(value * 60, t);

@@ -9,7 +9,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { buildFixture, kernelScreen, openInStudio, openTerminal, profileContext, SCRATCH, startServer, studioReady } from "./kernel-terminal-harness.ts";
+import {
+  buildFixture,
+  kernelScreen,
+  openInStudio,
+  openTerminal,
+  profileContext,
+  SCRATCH,
+  startServer,
+  studioReady
+} from "./kernel-terminal-harness.ts";
 
 const IMAGE = [0x89, 0x50, 0x4e, 0x47, 0x00, 0xff];
 
@@ -38,16 +47,42 @@ try {
   const settled = async (expected: readonly string[]): Promise<void> => {
     let seen: { readonly saved: string[]; readonly shown: string[]; readonly kernel: string[] } | undefined;
     for (const started = Date.now(); Date.now() - started < 15_000; await page.waitForTimeout(100)) {
-      seen = await page.evaluate(async (candidates) => {
-        const { adapter, kernel } = window.__kernelJourney;
-        const held = await Promise.all(candidates.map(async (at) => ((await kernel?.workbench?.readFile(`/workspace/${at}`)) ?? null) === null ? [] : [at]));
-        return { saved: adapter?.workspace.exportBundleFiles().map((entry) => entry.path) ?? [], shown: adapter?.workspace.getState().files.map((entry) => entry.path) ?? [], kernel: held.flat() };
-      }, [...ALL]);
-      if ([seen.saved, seen.shown, seen.kernel].every((paths) => JSON.stringify(paths.filter((at) => ALL.has(at)).sort()) === JSON.stringify([...expected].sort()))) return;
+      seen = await page.evaluate(
+        async (candidates) => {
+          const { adapter, kernel } = window.__kernelJourney;
+          const held = await Promise.all(
+            candidates.map(async (at) =>
+              ((await kernel?.workbench?.readFile(`/workspace/${at}`)) ?? null) === null ? [] : [at]
+            )
+          );
+          return {
+            saved: adapter?.workspace.exportBundleFiles().map((entry) => entry.path) ?? [],
+            shown: adapter?.workspace.getState().files.map((entry) => entry.path) ?? [],
+            kernel: held.flat()
+          };
+        },
+        [...ALL]
+      );
+      if (
+        [seen.saved, seen.shown, seen.kernel].every(
+          (paths) => JSON.stringify(paths.filter((at) => ALL.has(at)).sort()) === JSON.stringify([...expected].sort())
+        )
+      )
+        return;
     }
     assert.deepEqual(seen, expected);
   };
-  const ALL = new Set(["index.html", "notes.txt", "todo.txt", "src/main.js", "src/logo.png", "lib/src/main.js", "lib/src/logo.png", "lib/src/icon.png", "lib/a.txt"]);
+  const ALL = new Set([
+    "index.html",
+    "notes.txt",
+    "todo.txt",
+    "src/main.js",
+    "src/logo.png",
+    "lib/src/main.js",
+    "lib/src/logo.png",
+    "lib/src/icon.png",
+    "lib/a.txt"
+  ]);
 
   await beginRename("notes.txt");
   await openInStudio(page, "index.html");
@@ -59,19 +94,31 @@ try {
 
   await page.evaluate(async (image) => {
     const workspace = window.__kernelJourney.adapter?.workspace;
-    workspace?.writeFiles([{ path: "src/logo.png", kind: "binary", bytes: new Uint8Array(image) }, { path: "lib/a.txt", kind: "text", bytes: new TextEncoder().encode("a\n") }]);
+    workspace?.writeFiles([
+      { path: "src/logo.png", kind: "binary", bytes: new Uint8Array(image) },
+      { path: "lib/a.txt", kind: "text", bytes: new TextEncoder().encode("a\n") }
+    ]);
   }, IMAGE);
   // An edit makes the tree read the workspace again.
   await openInStudio(page, "todo.txt");
   await page.keyboard.insertText("x");
   await file("src/logo.png").waitFor();
-  await tree.getByRole("button", { name: "src", exact: true }).dragTo(tree.getByRole("button", { name: "lib", exact: true }));
+  await tree
+    .getByRole("button", { name: "src", exact: true })
+    .dragTo(tree.getByRole("button", { name: "lib", exact: true }));
   await settled(["index.html", "todo.txt", "lib/a.txt", "lib/src/main.js", "lib/src/logo.png"]);
   await beginRename("lib/src/logo.png");
   await input.fill("lib/src/icon.png");
   await input.press("Enter");
   await settled(["index.html", "todo.txt", "lib/a.txt", "lib/src/main.js", "lib/src/icon.png"]);
-  assert.deepEqual(await page.evaluate(() => [...(window.__kernelJourney.adapter?.workspace.exportBundleFiles().find((entry) => entry.path === "lib/src/icon.png")?.bytes ?? [])]), IMAGE);
+  assert.deepEqual(
+    await page.evaluate(() => [
+      ...(window.__kernelJourney.adapter?.workspace
+        .exportBundleFiles()
+        .find((entry) => entry.path === "lib/src/icon.png")?.bytes ?? [])
+    ]),
+    IMAGE
+  );
   console.log("  ok a folder holding an image moves whole, and the image renames with its bytes");
 
   await file("lib/src/icon.png").click({ button: "right" });

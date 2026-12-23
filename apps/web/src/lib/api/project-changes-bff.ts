@@ -1,14 +1,20 @@
-import { forwardCollaborationMutation, invalidCollaborationRoute, uuidPathSegment } from "#src/lib/api/collaboration-bff.ts";
+import {
+  forwardCollaborationMutation,
+  invalidCollaborationRoute,
+  uuidPathSegment
+} from "#src/lib/api/collaboration-bff.ts";
 
 type ProjectRouteContext = { readonly params: Promise<{ projectId: string }> };
 
-const TREE_REFERENCE = /^(?:current|(?:version|recovery):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/u;
+const TREE_REFERENCE =
+  /^(?:current|(?:version|recovery):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/u;
 const MAX_PATH_BYTES = 512;
 const encoder = new TextEncoder();
 
 const QUERY_RULES = {
   from: (value: string) => TREE_REFERENCE.test(value),
-  path: (value: string) => value.length > 0 && encoder.encode(value).byteLength <= MAX_PATH_BYTES && !/[\u0000-\u001f\u007f]/u.test(value),
+  path: (value: string) =>
+    value.length > 0 && encoder.encode(value).byteLength <= MAX_PATH_BYTES && !/[\u0000-\u001f\u007f]/u.test(value),
   to: (value: string) => TREE_REFERENCE.test(value)
 } as const;
 
@@ -34,7 +40,8 @@ export async function forwardProjectChangeRead(
   for (const key of keys) {
     const values = supplied.getAll(key);
     const value = values[0];
-    if (values.length !== 1 || value === undefined || !QUERY_RULES[key](value)) return invalidCollaborationRoute(request);
+    if (values.length !== 1 || value === undefined || !QUERY_RULES[key](value))
+      return invalidCollaborationRoute(request);
     query.set(key, value);
   }
   return forwardCollaborationMutation(request, {

@@ -10,14 +10,19 @@ import { LOCALES } from "#src/i18n/locale.ts";
 import { messagesFor } from "#src/i18n/messages/index.ts";
 import { ProjectTemplatePicker } from "#src/projects/_components/project-template-picker.tsx";
 
-const markup = Object.fromEntries(LOCALES.map((locale) => [locale, renderToStaticMarkup(
-  <I18nProvider locale={locale} messages={messagesFor(locale)}>
-    <ErrorView onRetry={() => undefined} reference="ref-123" />
-    <NotFoundState />
-    <ThemeSelector initialMode="dark" />
-    <ProjectTemplatePicker disabled={false} />
-  </I18nProvider>
-)]));
+const markup = Object.fromEntries(
+  LOCALES.map((locale) => [
+    locale,
+    renderToStaticMarkup(
+      <I18nProvider locale={locale} messages={messagesFor(locale)}>
+        <ErrorView onRetry={() => undefined} reference="ref-123" />
+        <NotFoundState />
+        <ThemeSelector initialMode="dark" />
+        <ProjectTemplatePicker disabled={false} />
+      </I18nProvider>
+    )
+  ])
+);
 // Without a provider a component falls back to the Korean source text.
 markup.fallback = renderToStaticMarkup(<ErrorView onRetry={() => undefined} />);
 

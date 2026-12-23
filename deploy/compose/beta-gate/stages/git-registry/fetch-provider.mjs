@@ -28,16 +28,23 @@ if (command === "stats") {
 
 function get(url, authorization) {
   return new Promise((resolve, reject) => {
-    const request = https.request(url, {
-      method: "GET", ca,
-      headers: authorization ? { authorization, accept: "application/octet-stream" } : {},
-    }, (response) => {
-      const chunks = [];
-      response.on("data", (chunk) => chunks.push(chunk));
-      response.on("end", () => response.statusCode === 200
-        ? resolve(Buffer.concat(chunks))
-        : reject(new Error(`provider returned ${response.statusCode}`)));
-    });
+    const request = https.request(
+      url,
+      {
+        method: "GET",
+        ca,
+        headers: authorization ? { authorization, accept: "application/octet-stream" } : {}
+      },
+      (response) => {
+        const chunks = [];
+        response.on("data", (chunk) => chunks.push(chunk));
+        response.on("end", () =>
+          response.statusCode === 200
+            ? resolve(Buffer.concat(chunks))
+            : reject(new Error(`provider returned ${response.statusCode}`))
+        );
+      }
+    );
     request.once("error", reject);
     request.end();
   });

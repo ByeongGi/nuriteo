@@ -7,7 +7,13 @@ import { createGitProviderSchemas } from "@/app/(admin)/admin/integrations/git/_
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
-import { activateGitProvider, createGitProvider, deleteGitProvider, disableGitProvider, updateGitProvider } from "@/services/git-providers/api.ts";
+import {
+  activateGitProvider,
+  createGitProvider,
+  deleteGitProvider,
+  disableGitProvider,
+  updateGitProvider
+} from "@/services/git-providers/api.ts";
 import { ApiError } from "@/services/http/api.ts";
 
 import type { AreaFeedback } from "@/app/(admin)/admin/_components/admin-notice.tsx";
@@ -15,7 +21,6 @@ import type { FormEvent } from "react";
 import type { GitProviderAdmin, GitProviderKind } from "@nuriteo/api-client";
 import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import type { Messages } from "#src/i18n/messages/index.ts";
-
 
 export function useGitProviderForm(initialKind: GitProviderKind = "generic") {
   const [kind, setKind] = useState<GitProviderKind>(initialKind);
@@ -45,7 +50,9 @@ export function useNewGitProvider() {
         const result = await createGitProvider(createBrowserApiClient(), parsed.data, options());
         form.reset();
         router.replace(`/admin/integrations/git/${result.data.id}`);
-      } catch (cause) { setError(createFailure(cause, gitCopy)); }
+      } catch (cause) {
+        setError(createFailure(cause, gitCopy));
+      }
     });
   }
 
@@ -64,8 +71,12 @@ export function useGitProvider(initialProvider: GitProviderAdmin) {
   async function run(area: GitProviderArea, action: () => Promise<GitProviderAdmin>, success: string) {
     await mutation.run(async () => {
       setFeedback(undefined);
-      try { setProvider(await action()); setFeedback({ area, error: false, text: success }); }
-      catch (error) { setFeedback({ area, error: true, text: failure(error, gitCopy) }); }
+      try {
+        setProvider(await action());
+        setFeedback({ area, error: false, text: success });
+      } catch (error) {
+        setFeedback({ area, error: true, text: failure(error, gitCopy) });
+      }
       setDialog(undefined);
     });
   }
@@ -86,7 +97,13 @@ export function useGitProvider(initialProvider: GitProviderAdmin) {
       setFeedback({ area: "details", error: true, text: parsed.error.issues[0]?.message ?? gitCopy.invalid });
       return;
     }
-    await run("details", async () => (await updateGitProvider(createBrowserApiClient(), provider.id, provider.configVersion, parsed.data, options())).data, gitCopy.saved);
+    await run(
+      "details",
+      async () =>
+        (await updateGitProvider(createBrowserApiClient(), provider.id, provider.configVersion, parsed.data, options()))
+          .data,
+      gitCopy.saved
+    );
   }
 
   async function remove() {
@@ -95,17 +112,31 @@ export function useGitProvider(initialProvider: GitProviderAdmin) {
       try {
         await deleteGitProvider(createBrowserApiClient(), provider.id, provider.configVersion, options());
         router.replace("/admin/integrations/git");
-      } catch (error) { setFeedback({ area: "danger", error: true, text: failure(error, gitCopy) }); }
+      } catch (error) {
+        setFeedback({ area: "danger", error: true, text: failure(error, gitCopy) });
+      }
       setDialog(undefined);
     });
   }
 
   return {
-    activate: () => void run("status", async () => (await activateGitProvider(createBrowserApiClient(), provider.id, provider.configVersion, options())).data, gitCopy.activated),
+    activate: () =>
+      void run(
+        "status",
+        async () =>
+          (await activateGitProvider(createBrowserApiClient(), provider.id, provider.configVersion, options())).data,
+        gitCopy.activated
+      ),
     busy: mutation.isPending,
     closeDialog: () => setDialog(undefined),
     dialog,
-    disable: () => void run("status", async () => (await disableGitProvider(createBrowserApiClient(), provider.id, provider.configVersion, options())).data, gitCopy.disabled),
+    disable: () =>
+      void run(
+        "status",
+        async () =>
+          (await disableGitProvider(createBrowserApiClient(), provider.id, provider.configVersion, options())).data,
+        gitCopy.disabled
+      ),
     feedback,
     openDialog: setDialog,
     provider,

@@ -61,7 +61,7 @@ function exerciseBuiltins({ Buffer, EventEmitter, util }) {
 
   assert.equal(util.format("value:%s %d %%", "x", "4"), "value:x 4 %");
   assert.equal(util.formatWithOptions({ colors: false }, "value:%s", "x"), "value:x");
-  assert.deepEqual(util.parseEnv("A=1\nexport B=\"two\\nlines\"\nC=three # comment\n# ignored"), {
+  assert.deepEqual(util.parseEnv('A=1\nexport B="two\\nlines"\nC=three # comment\n# ignored'), {
     A: "1",
     B: "two\nlines",
     C: "three"
@@ -141,11 +141,13 @@ const streamBuiltin = requireBuiltin("node:stream");
 const bufferedSource = new streamBuiltin.Readable();
 bufferedSource.push(RuntimeBuffer.from("late"));
 bufferedSource.push(null);
-const bufferedTransform = bufferedSource.pipe(new streamBuiltin.Transform({
-  transform(chunk, _encoding, callback) {
-    callback(null, chunk);
-  }
-}));
+const bufferedTransform = bufferedSource.pipe(
+  new streamBuiltin.Transform({
+    transform(chunk, _encoding, callback) {
+      callback(null, chunk);
+    }
+  })
+);
 let bufferedOutput = "";
 await new Promise((resolve) => {
   bufferedTransform.on("data", (chunk) => {
@@ -201,7 +203,8 @@ const incomingChunks = [];
 for await (const chunk of incomingRequest) incomingChunks.push(chunk);
 assert.equal(RuntimeBuffer.concat(incomingChunks).toString(), "[]");
 
-const result = runUnsafeCommonJsForLocalTests(`
+const result = runUnsafeCommonJsForLocalTests(
+  `
   const { Buffer } = require("node:buffer");
   const EventEmitterModule = require("node:events");
   const { EventEmitter } = EventEmitterModule;
@@ -218,7 +221,9 @@ const result = runUnsafeCommonJsForLocalTests(`
     formatted: util.format("%s:%d", "v", 2),
     formattedWithOptions: util.formatWithOptions({ colors: false }, "%s:%d", "v", 3)
   };
-`, { syncChannel: new SharedArrayBuffer(1024 * 1024 + 4096) });
+`,
+  { syncChannel: new SharedArrayBuffer(1024 * 1024 + 4096) }
+);
 
 assert.deepEqual(result.exports, {
   text: "hi",

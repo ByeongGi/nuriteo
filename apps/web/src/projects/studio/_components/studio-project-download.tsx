@@ -4,7 +4,16 @@ import { useState } from "react";
 
 import { Button } from "#src/components/ui/button.tsx";
 import { CheckboxField } from "#src/components/ui/checkbox.tsx";
-import { DialogActions, DialogBackdrop, DialogDescription, DialogPopup, DialogPortal, DialogRoot, DialogTitle, DialogViewport } from "#src/components/ui/dialog.tsx";
+import {
+  DialogActions,
+  DialogBackdrop,
+  DialogDescription,
+  DialogPopup,
+  DialogPortal,
+  DialogRoot,
+  DialogTitle,
+  DialogViewport
+} from "#src/components/ui/dialog.tsx";
 import { RadioCardGroup } from "#src/components/ui/radio-group.tsx";
 import { formatMessage } from "#src/i18n/format.ts";
 import { useMessages } from "#src/i18n/i18n-provider.tsx";
@@ -21,13 +30,22 @@ const resumeFeature = createRetryableLazyFeature(() => import("#src/resume/proje
 
 function sourceOptions(d: Messages["studioSession"]["download"], hasDraft: boolean) {
   return [
-    { value: "draft", label: d.draftLabel, description: hasDraft ? d.draftDescription : d.draftNeedsWorkspace, disabled: !hasDraft },
+    {
+      value: "draft",
+      label: d.draftLabel,
+      description: hasDraft ? d.draftDescription : d.draftNeedsWorkspace,
+      disabled: !hasDraft
+    },
     { value: "saved", label: d.savedLabel, description: d.savedDescription }
   ] as const;
 }
 
 /** Packs the Project into a .zip from the Local Draft or from the saved server version. */
-export function StudioProjectDownloadDialog({ onOpenChange, open, session }: Readonly<{
+export function StudioProjectDownloadDialog({
+  onOpenChange,
+  open,
+  session
+}: Readonly<{
   onOpenChange: (open: boolean) => void;
   open: boolean;
   session: StudioShellSession;
@@ -46,10 +64,14 @@ export function StudioProjectDownloadDialog({ onOpenChange, open, session }: Rea
     setIsBusy(true);
     setError(undefined);
     try {
-      const { files, version } = effectiveSource === "draft" ? { files: draftFiles(session), version: undefined } : await savedFiles(session);
+      const { files, version } =
+        effectiveSource === "draft" ? { files: draftFiles(session), version: undefined } : await savedFiles(session);
       const { createProjectZip, projectZipFileName } = await exportFeature.load();
       const zip = await createProjectZip(files, { excludeBuildOutputs, rootFolder: session.project.slug });
-      saveBlob(new Blob([zip.bytes], { type: "application/zip" }), projectZipFileName(session.project.slug, effectiveSource, version));
+      saveBlob(
+        new Blob([zip.bytes], { type: "application/zip" }),
+        projectZipFileName(session.project.slug, effectiveSource, version)
+      );
       const excluded = zip.excludedCount > 0 ? formatMessage(d.excluded, { count: zip.excludedCount }) : "";
       session.setEditorStatus(`${formatMessage(d.downloaded, { count: zip.fileCount })}${excluded}`);
       onOpenChange(false);
@@ -61,7 +83,12 @@ export function StudioProjectDownloadDialog({ onOpenChange, open, session }: Rea
   }
 
   return (
-    <DialogRoot open={open} onOpenChange={(next) => { if (!isBusy) onOpenChange(next); }}>
+    <DialogRoot
+      open={open}
+      onOpenChange={(next) => {
+        if (!isBusy) onOpenChange(next);
+      }}
+    >
       <DialogPortal>
         <DialogBackdrop />
         <DialogViewport>
@@ -69,7 +96,14 @@ export function StudioProjectDownloadDialog({ onOpenChange, open, session }: Rea
             <DialogTitle>{d.title}</DialogTitle>
             <DialogDescription>{d.description}</DialogDescription>
             <div className="mt-4 grid gap-4">
-              <RadioCardGroup disabled={isBusy} label={d.source} name="download-source" options={options} value={effectiveSource} onValueChange={setSource} />
+              <RadioCardGroup
+                disabled={isBusy}
+                label={d.source}
+                name="download-source"
+                options={options}
+                value={effectiveSource}
+                onValueChange={setSource}
+              />
               <CheckboxField
                 checked={excludeBuildOutputs}
                 description={d.excludeBuildDescription}
@@ -77,11 +111,19 @@ export function StudioProjectDownloadDialog({ onOpenChange, open, session }: Rea
                 label={d.excludeBuild}
                 onCheckedChange={setExcludeBuildOutputs}
               />
-              {error === undefined ? null : <p className="m-0 text-sm text-danger" role="alert">{error}</p>}
+              {error === undefined ? null : (
+                <p className="m-0 text-sm text-danger" role="alert">
+                  {error}
+                </p>
+              )}
             </div>
             <DialogActions>
-              <Button type="button" size="sm" disabled={isBusy} onClick={() => onOpenChange(false)}>{t.common.cancel}</Button>
-              <Button type="button" size="sm" variant="primary" disabled={isBusy} onClick={() => void download()}>{isBusy ? d.zipping : d.download}</Button>
+              <Button type="button" size="sm" disabled={isBusy} onClick={() => onOpenChange(false)}>
+                {t.common.cancel}
+              </Button>
+              <Button type="button" size="sm" variant="primary" disabled={isBusy} onClick={() => void download()}>
+                {isBusy ? d.zipping : d.download}
+              </Button>
             </DialogActions>
           </DialogPopup>
         </DialogViewport>
@@ -102,10 +144,17 @@ function draftFiles(session: StudioShellSession): readonly RuntimeBundleFile[] {
   });
 }
 
-async function savedFiles(session: StudioShellSession): Promise<{ readonly files: readonly RuntimeBundleFile[]; readonly version: number }> {
+async function savedFiles(
+  session: StudioShellSession
+): Promise<{ readonly files: readonly RuntimeBundleFile[]; readonly version: number }> {
   const { resumeProjectContent } = await resumeFeature.load();
   const { project } = session;
-  const content = await resumeProjectContent({ ownerType: project.ownerType, ownerId: project.ownerId, projectId: project.id, storageScopeId: project.storageScopeId });
+  const content = await resumeProjectContent({
+    ownerType: project.ownerType,
+    ownerId: project.ownerId,
+    projectId: project.id,
+    storageScopeId: project.storageScopeId
+  });
   return { files: content.files, version: content.descriptor.projectVersion };
 }
 

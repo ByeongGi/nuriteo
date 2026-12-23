@@ -6,7 +6,18 @@
  */
 
 /** The ShellRuntime's own builtins, completed with the registry's commands. */
-export const SHELL_BUILTINS: readonly string[] = ["bg", "cd", "export", "fg", "history", "jobs", "kill", "sh", "unset", "wait"];
+export const SHELL_BUILTINS: readonly string[] = [
+  "bg",
+  "cd",
+  "export",
+  "fg",
+  "history",
+  "jobs",
+  "kill",
+  "sh",
+  "unset",
+  "wait"
+];
 
 export interface CompletionContext {
   readonly cwd: string;
@@ -83,7 +94,10 @@ function managerWords(head: string, scripts: readonly string[]): string[] | unde
 
 function words(replace: number, names: readonly string[], word: string): CompletionResult {
   const candidates = [...new Set(names)].filter((name) => name.startsWith(word)).sort();
-  return { replace, candidates: candidates.length === 1 ? [`${escapeWord(candidates[0] as string)} `] : candidates.map(escapeWord) };
+  return {
+    replace,
+    candidates: candidates.length === 1 ? [`${escapeWord(candidates[0] as string)} `] : candidates.map(escapeWord)
+  };
 }
 
 function normalize(path: string, cwd: string): string {

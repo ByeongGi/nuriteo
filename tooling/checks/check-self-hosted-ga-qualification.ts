@@ -8,7 +8,14 @@ assert.equal(policy.cleanEnvironment, true);
 assert.equal(policy.signedArtifactsOnly, true);
 assert.deepEqual(policy.requiredPhases, ["verify", "install", "beta-journey", "backup", "upgrade", "restore", "helm"]);
 const script = fs.readFileSync("release/ga/qualify.sh", "utf8");
-for (const term of ["verify-supply-chain.sh", "test-compose.sh", "backup-restore/run.sh", "run-upgrade-rehearsal.sh", "kind-release.sh", "@sha256:"])
+for (const term of [
+  "verify-supply-chain.sh",
+  "test-compose.sh",
+  "backup-restore/run.sh",
+  "run-upgrade-rehearsal.sh",
+  "kind-release.sh",
+  "@sha256:"
+])
   assert.ok(script.includes(term), `GA qualification missing ${term}`);
 if (fs.existsSync(policy.report)) {
   const report = JSON.parse(fs.readFileSync(policy.report, "utf8"));

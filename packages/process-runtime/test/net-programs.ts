@@ -145,7 +145,8 @@ const udpClient: Program = ({ sys, argv }) => {
   const big = Uint8Array.from({ length: 60_000 }, (_value, at) => patternAt(at));
   sys.sendto(fd, big, 0, server);
   const back = sys.recvfrom(fd, CHUNK, 0);
-  const whole = back.buf.byteLength === big.byteLength && back.buf.every((byte, at) => byte === big[big.byteLength - 1 - at]);
+  const whole =
+    back.buf.byteLength === big.byteLength && back.buf.every((byte, at) => byte === big[big.byteLength - 1 - at]);
   sys.sendto(fd, encoder.encode("quit"), 0, server);
   report(sys, { reply: decoder.decode(short.buf), from: short.src_addr, bigLength: back.buf.byteLength, whole });
   return 0;
@@ -160,7 +161,10 @@ const unixParent: Program = ({ sys }) => {
   const [pipeRead, pipeWrite] = sys.pipe2(O.O_CLOEXEC);
   writeAll(sys, pipeWrite, "carried by SCM_RIGHTS");
   sys.close(pipeWrite);
-  const child = sys.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/unix-child`, { argv: ["unix-child"], actions: [{ kind: "dup2", from: theirs, to: 3 }] });
+  const child = sys.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/unix-child`, {
+    argv: ["unix-child"],
+    actions: [{ kind: "dup2", from: theirs, to: 3 }]
+  });
   sys.close(theirs);
   const sent = sys.sendmsg(mine, { iov: [encoder.encode("!")], control: [{ type: "rights", fds: [pipeRead] }] }, 0);
   sys.close(pipeRead);

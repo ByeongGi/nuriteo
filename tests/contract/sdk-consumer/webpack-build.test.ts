@@ -13,81 +13,98 @@ if (!fs.existsSync(packageTarball)) {
 
 const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "sdk-webpack-consumer-"));
 try {
-  fs.writeFileSync(path.join(workdir, "package.json"), `${JSON.stringify({
-    private: true,
-    scripts: {
-      build: "webpack --mode=production"
-    },
-    dependencies: {
-      "@nuriteo/sdk": packageTarball,
-      "ts-loader": "9.6.2",
-      "typescript": "6.0.3",
-      "webpack": "5.111.0",
-      "webpack-cli": "7.2.3"
-    }
-  }, null, 2)}\n`);
-  fs.writeFileSync(path.join(workdir, "tsconfig.json"), `${JSON.stringify({
-    compilerOptions: {
-      allowImportingTsExtensions: true,
-      lib: ["ES2024", "DOM"],
-      module: "ESNext",
-      moduleResolution: "Bundler",
-      noEmit: true,
-      strict: true,
-      target: "ES2024",
-      types: []
-    },
-    include: ["src/**/*.ts"]
-  }, null, 2)}\n`);
-  fs.writeFileSync(path.join(workdir, "webpack.config.cjs"), [
-    "const path = require('node:path');",
-    "",
-    "module.exports = {",
-    "  entry: './src/main.ts',",
-    "  output: {",
-    "    clean: true,",
-    "    filename: 'bundle.js',",
-    "    path: path.resolve(__dirname, 'dist')",
-    "  },",
-    "  resolve: {",
-    "    extensions: ['.ts', '.js']",
-    "  },",
-    "  module: {",
-    "    rules: [",
-    "      {",
-    "        test: /\\.ts$/,",
-    "        loader: 'ts-loader',",
-    "        options: { transpileOnly: true }",
-    "      }",
-    "    ]",
-    "  }",
-    "};",
-    ""
-  ].join("\n"));
+  fs.writeFileSync(
+    path.join(workdir, "package.json"),
+    `${JSON.stringify(
+      {
+        private: true,
+        scripts: {
+          build: "webpack --mode=production"
+        },
+        dependencies: {
+          "@nuriteo/sdk": packageTarball,
+          "ts-loader": "9.6.2",
+          typescript: "6.0.3",
+          webpack: "5.111.0",
+          "webpack-cli": "7.2.3"
+        }
+      },
+      null,
+      2
+    )}\n`
+  );
+  fs.writeFileSync(
+    path.join(workdir, "tsconfig.json"),
+    `${JSON.stringify(
+      {
+        compilerOptions: {
+          allowImportingTsExtensions: true,
+          lib: ["ES2024", "DOM"],
+          module: "ESNext",
+          moduleResolution: "Bundler",
+          noEmit: true,
+          strict: true,
+          target: "ES2024",
+          types: []
+        },
+        include: ["src/**/*.ts"]
+      },
+      null,
+      2
+    )}\n`
+  );
+  fs.writeFileSync(
+    path.join(workdir, "webpack.config.cjs"),
+    [
+      "const path = require('node:path');",
+      "",
+      "module.exports = {",
+      "  entry: './src/main.ts',",
+      "  output: {",
+      "    clean: true,",
+      "    filename: 'bundle.js',",
+      "    path: path.resolve(__dirname, 'dist')",
+      "  },",
+      "  resolve: {",
+      "    extensions: ['.ts', '.js']",
+      "  },",
+      "  module: {",
+      "    rules: [",
+      "      {",
+      "        test: /\\.ts$/,",
+      "        loader: 'ts-loader',",
+      "        options: { transpileOnly: true }",
+      "      }",
+      "    ]",
+      "  }",
+      "};",
+      ""
+    ].join("\n")
+  );
   fs.mkdirSync(path.join(workdir, "src"), { recursive: true });
-  fs.writeFileSync(path.join(workdir, "src/main.ts"), [
-    'import { createContainer, protocolVersion } from "@nuriteo/sdk";',
-    "",
-    "const container = createContainer({",
-    '  systemWorkerUrl: new URL("/sdk/workers/system-worker.ts", globalThis.location.href),',
-    '  processWorkerUrl: new URL("/sdk/workers/process-worker.ts", globalThis.location.href)',
-    "});",
-    "globalThis.__sdkWebpackSmoke = `${protocolVersion}:${container.status}`;",
-    ""
-  ].join("\n"));
+  fs.writeFileSync(
+    path.join(workdir, "src/main.ts"),
+    [
+      'import { createContainer, protocolVersion } from "@nuriteo/sdk";',
+      "",
+      "const container = createContainer({",
+      '  systemWorkerUrl: new URL("/sdk/workers/system-worker.ts", globalThis.location.href),',
+      '  processWorkerUrl: new URL("/sdk/workers/process-worker.ts", globalThis.location.href)',
+      "});",
+      "globalThis.__sdkWebpackSmoke = `${protocolVersion}:${container.status}`;",
+      ""
+    ].join("\n")
+  );
 
-  const install = spawnSync("npm", [
-    "install",
-    "--cache",
-    path.join(workdir, ".npm-cache"),
-    "--ignore-scripts",
-    "--no-audit",
-    "--no-fund"
-  ], {
-    cwd: workdir,
-    encoding: "utf8",
-    timeout: 120000
-  });
+  const install = spawnSync(
+    "npm",
+    ["install", "--cache", path.join(workdir, ".npm-cache"), "--ignore-scripts", "--no-audit", "--no-fund"],
+    {
+      cwd: workdir,
+      encoding: "utf8",
+      timeout: 120000
+    }
+  );
   assert.equal(install.status, 0, `Webpack consumer install failed:\n${install.stdout}\n${install.stderr}`);
 
   const build = spawnSync("npm", ["run", "build"], {

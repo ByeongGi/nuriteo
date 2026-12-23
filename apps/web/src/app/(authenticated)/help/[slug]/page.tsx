@@ -36,7 +36,11 @@ export default async function HelpTopicPage({ params }: Props) {
       <PageHeader back={{ href: "/help", label: m.title }} title={document.title} />
       <div className="grid grid-cols-[13rem_minmax(0,1fr)] items-start gap-6 max-[60rem]:grid-cols-1">
         <HelpNavigation current={page.slug} />
-        <Panel><article aria-label={document.title}><HelpArticle blocks={document.blocks} /></article></Panel>
+        <Panel>
+          <article aria-label={document.title}>
+            <HelpArticle blocks={document.blocks} />
+          </article>
+        </Panel>
       </div>
     </Page>
   );

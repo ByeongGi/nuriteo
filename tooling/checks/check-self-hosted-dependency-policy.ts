@@ -2,13 +2,34 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 
-type Waiver = { ecosystem: string; id: string; package: string; version: string; kind: string; reason: string;
-  owner: string; expiresAt: string; replacement: string };
+type Waiver = {
+  ecosystem: string;
+  id: string;
+  package: string;
+  version: string;
+  kind: string;
+  reason: string;
+  owner: string;
+  expiresAt: string;
+  replacement: string;
+};
 const policy = JSON.parse(fs.readFileSync("release/gates/platform/security/dependency-policy.json", "utf8")) as {
-  schemaVersion: number; taskId: string; severityGate: string; unresolvedCriticalAllowed: number;
-  unresolvedHighAllowed: number; lockfiles: string[]; allowedSources: string[]; allowedLicenseExpressions: string[];
-  requiredCommands: string[]; waiverRegistry: string; sbomContract: string };
-const registry = JSON.parse(fs.readFileSync(policy.waiverRegistry, "utf8")) as { schemaVersion: number; waivers: Waiver[] };
+  schemaVersion: number;
+  taskId: string;
+  severityGate: string;
+  unresolvedCriticalAllowed: number;
+  unresolvedHighAllowed: number;
+  lockfiles: string[];
+  allowedSources: string[];
+  allowedLicenseExpressions: string[];
+  requiredCommands: string[];
+  waiverRegistry: string;
+  sbomContract: string;
+};
+const registry = JSON.parse(fs.readFileSync(policy.waiverRegistry, "utf8")) as {
+  schemaVersion: number;
+  waivers: Waiver[];
+};
 
 assert.equal(policy.schemaVersion, 1);
 assert.equal(policy.taskId, "SEC-002");
@@ -21,7 +42,9 @@ assert.ok(policy.allowedSources.includes("checked-in-vendor"));
 for (const file of [...policy.lockfiles, policy.sbomContract, policy.waiverRegistry, "deny.toml"])
   assert.ok(fs.existsSync(file), `dependency policy input missing: ${file}`);
 
-const evaluationDate = new Date(`${process.env.NURITEO_POLICY_DATE ?? new Date().toISOString().slice(0, 10)}T00:00:00Z`);
+const evaluationDate = new Date(
+  `${process.env.NURITEO_POLICY_DATE ?? new Date().toISOString().slice(0, 10)}T00:00:00Z`
+);
 assert.equal(registry.schemaVersion, 1);
 assert.equal(new Set(registry.waivers.map(({ ecosystem, id }) => `${ecosystem}:${id}`)).size, registry.waivers.length);
 for (const waiver of registry.waivers) {
@@ -52,11 +75,24 @@ for (const [kind, warnings] of Object.entries(report.warnings)) {
 }
 
 const inventory = JSON.parse(fs.readFileSync(policy.sbomContract, "utf8")) as {
-  bundles: Array<{ artifacts: Array<{ kind: string; sbomRefs?: string[] }> }> };
+  bundles: Array<{ artifacts: Array<{ kind: string; sbomRefs?: string[] }> }>;
+};
 const releaseArtifacts = inventory.bundles.flatMap(({ artifacts }) => artifacts);
-assert.ok(releaseArtifacts.some(({ kind }) => kind === "sbom"), "release inventory has no SBOM");
-assert.ok(releaseArtifacts.filter(({ kind }) => kind === "oci-image").every(({ sbomRefs }) => (sbomRefs?.length ?? 0) > 0),
-  "every OCI release artifact must reference an SBOM");
+assert.ok(
+  releaseArtifacts.some(({ kind }) => kind === "sbom"),
+  "release inventory has no SBOM"
+);
+assert.ok(
+  releaseArtifacts.filter(({ kind }) => kind === "oci-image").every(({ sbomRefs }) => (sbomRefs?.length ?? 0) > 0),
+  "every OCI release artifact must reference an SBOM"
+);
 
-console.log(JSON.stringify({ status: "pass", task: policy.taskId, rustDependencies: report.vulnerabilities.count,
-  waivers: registry.waivers.length, licenses: policy.allowedLicenseExpressions.length }));
+console.log(
+  JSON.stringify({
+    status: "pass",
+    task: policy.taskId,
+    rustDependencies: report.vulnerabilities.count,
+    waivers: registry.waivers.length,
+    licenses: policy.allowedLicenseExpressions.length
+  })
+);

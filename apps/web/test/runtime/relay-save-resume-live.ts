@@ -19,7 +19,10 @@ const editedSource = 'export const message = "saved through the private relay";\
 
 assert.equal(requiredEnvironment("NURITEO_CLIENT_TEST_SAVE_UPLOAD_TRANSPORT"), "relay");
 assert.ok(fs.existsSync(serverEntry), "Run the production Web build before the actual relay fixture.");
-fs.cpSync(path.join(webRoot, ".next/static"), path.join(standaloneWeb, ".next/static"), { force: true, recursive: true });
+fs.cpSync(path.join(webRoot, ".next/static"), path.join(standaloneWeb, ".next/static"), {
+  force: true,
+  recursive: true
+});
 fs.cpSync(path.join(webRoot, "public"), path.join(standaloneWeb, "public"), { force: true, recursive: true });
 
 const standalone = await startWeb(publicWebUrl, coreUrl);
@@ -48,11 +51,12 @@ try {
   await editor.fill(editedSource);
   await firstPage.getByRole("button", { name: "로컬 초안에 적용" }).click();
 
-  const createResponsePromise = firstPage.waitForResponse((response) =>
-    response.request().method() === "POST" && response.url().endsWith("/save-sessions")
+  const createResponsePromise = firstPage.waitForResponse(
+    (response) => response.request().method() === "POST" && response.url().endsWith("/save-sessions")
   );
-  const uploadRequestPromise = firstPage.waitForRequest((request) =>
-    request.method() === "PUT" && request.url().includes("/save-sessions/") && request.url().endsWith("/upload")
+  const uploadRequestPromise = firstPage.waitForRequest(
+    (request) =>
+      request.method() === "PUT" && request.url().includes("/save-sessions/") && request.url().endsWith("/upload")
   );
   await firstPage.getByRole("button", { name: "서버에 저장", exact: true }).click();
   const [createResponse, uploadRequest] = await Promise.all([createResponsePromise, uploadRequestPromise]);
@@ -70,8 +74,14 @@ try {
   assert.equal(uploadRequest.url(), `${standalone.origin}${String(created.upload.path)}`);
   assert.equal((await uploadRequest.allHeaders())["x-csrf-token"]?.startsWith("nrt_csrf_"), true);
   assertNoPrivateStorageMaterial(capabilityText, rustfsUrl, accessKey, secretKey);
-  assert.equal(browserRequests.some((entry) => entry.includes("/parts/receipts")), false);
-  assert.equal(browserRequests.some((entry) => entry.includes(new URL(rustfsUrl).host)), false);
+  assert.equal(
+    browserRequests.some((entry) => entry.includes("/parts/receipts")),
+    false
+  );
+  assert.equal(
+    browserRequests.some((entry) => entry.includes(new URL(rustfsUrl).host)),
+    false
+  );
 
   await firstContext.close();
   const freshContext = await browser.newContext();
@@ -83,7 +93,10 @@ try {
   await freshPage.getByText("이 브라우저에 서버 저장본 v2을 준비했습니다.").waitFor({ timeout: 30_000 });
   await freshPage.getByRole("button", { name: "src/message.ts" }).click();
   assert.equal(await freshPage.getByLabel("src/message.ts 편집기").inputValue(), editedSource);
-  assert.equal(browserRequests.some((entry) => entry.includes(new URL(rustfsUrl).host)), false);
+  assert.equal(
+    browserRequests.some((entry) => entry.includes(new URL(rustfsUrl).host)),
+    false
+  );
   await freshContext.close();
 } finally {
   await browser.close();
@@ -92,11 +105,7 @@ try {
 
 console.log("WEB-011 actual private RustFS relay Save and fresh BrowserContext Resume passed");
 
-async function signIn(
-  page: import("@playwright/test").Page,
-  origin: string,
-  adminPassword: string
-): Promise<void> {
+async function signIn(page: import("@playwright/test").Page, origin: string, adminPassword: string): Promise<void> {
   await page.goto(`${origin}/sign-in`, { waitUntil: "domcontentloaded" });
   await page.getByLabel("이메일").fill("admin@example.test");
   await page.getByLabel("비밀번호").fill(adminPassword);
@@ -110,7 +119,14 @@ function assertNoPrivateStorageMaterial(
   storageAccessKey: string,
   storageSecretKey: string
 ): void {
-  for (const forbidden of [privateEndpoint, new URL(privateEndpoint).host, storageAccessKey, storageSecretKey, "X-Amz-", "staging/"]) {
+  for (const forbidden of [
+    privateEndpoint,
+    new URL(privateEndpoint).host,
+    storageAccessKey,
+    storageSecretKey,
+    "X-Amz-",
+    "staging/"
+  ]) {
     assert.equal(value.includes(forbidden), false, "relay capability exposed private storage material");
   }
 }
@@ -153,7 +169,9 @@ async function ready(origin: string, child: ReturnType<typeof spawn>): Promise<v
     try {
       const response = await fetch(`${origin}/sign-in`, { redirect: "manual" });
       if (response.status < 500) return;
-    } catch { /* standalone is starting */ }
+    } catch {
+      /* standalone is starting */
+    }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   throw new Error("standalone Web readiness timed out");

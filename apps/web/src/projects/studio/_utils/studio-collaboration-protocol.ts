@@ -22,9 +22,20 @@ export interface CollaborationMember {
 }
 
 export type ServerMessage =
-  | { readonly type: "welcome"; readonly connectionId: string; readonly self: CollaboratorIdentity; readonly canEdit: boolean; readonly limits: { readonly maxDocs: number } }
+  | {
+      readonly type: "welcome";
+      readonly connectionId: string;
+      readonly self: CollaboratorIdentity;
+      readonly canEdit: boolean;
+      readonly limits: { readonly maxDocs: number };
+    }
   | { readonly type: "presence"; readonly members: readonly CollaborationMember[]; readonly docs: readonly string[] }
-  | { readonly type: "opened"; readonly path: string; readonly state: "pending" | "ready" | "seed"; readonly epoch: string }
+  | {
+      readonly type: "opened";
+      readonly path: string;
+      readonly state: "pending" | "ready" | "seed";
+      readonly epoch: string;
+    }
   | { readonly type: "ready"; readonly path: string }
   | { readonly type: "access"; readonly canEdit: boolean }
   | { readonly type: "saved"; readonly by: CollaboratorIdentity; readonly projectVersion: number }
@@ -73,12 +84,16 @@ export function parseServerMessage(text: string): ServerMessage | undefined {
   } catch {
     return undefined;
   }
-  if (typeof value !== "object" || value === null || !("type" in value) || typeof value.type !== "string") return undefined;
+  if (typeof value !== "object" || value === null || !("type" in value) || typeof value.type !== "string")
+    return undefined;
   return value as ServerMessage;
 }
 
 /** The realtime room's address on the application origin; the web server forwards it to Core. */
-export function realtimeUrl(location: Pick<Location, "host" | "protocol">, project: { readonly id: string; readonly ownerId: string; readonly ownerType: "organization" | "user" }): string {
+export function realtimeUrl(
+  location: Pick<Location, "host" | "protocol">,
+  project: { readonly id: string; readonly ownerId: string; readonly ownerType: "organization" | "user" }
+): string {
   const scheme = location.protocol === "https:" ? "wss:" : "ws:";
   const ownerSegment = project.ownerType === "organization" ? "organizations" : "users";
   return `${scheme}//${location.host}/api/v1/workspaces/${ownerSegment}/${encodeURIComponent(project.ownerId)}/projects/${encodeURIComponent(project.id)}/realtime`;

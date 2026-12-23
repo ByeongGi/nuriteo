@@ -32,13 +32,21 @@ export function useMemberInviteForm(organizationId: string) {
       return;
     }
     await mutation.run(async () => {
-      setError(undefined); setStatus(undefined); setOneTimeUrl(undefined);
+      setError(undefined);
+      setStatus(undefined);
+      setOneTimeUrl(undefined);
       try {
-        const result = await issueOrganizationInvitation(createBrowserApiClient(), { organizationId, email: parsed.data.email, role: parsed.data.role }, { csrfToken: readCsrfCredential() });
+        const result = await issueOrganizationInvitation(
+          createBrowserApiClient(),
+          { organizationId, email: parsed.data.email, role: parsed.data.role },
+          { csrfToken: readCsrfCredential() }
+        );
         if (result.data.delivery === "email_queued") setStatus(w.invite.emailQueued);
         else setOneTimeUrl(result.data.acceptUrl.consume());
         form.reset();
-      } catch (cause) { setError(collaborationError(cause, "organization-invitation-issue", messages)); }
+      } catch (cause) {
+        setError(collaborationError(cause, "organization-invitation-issue", messages));
+      }
     });
   }
 

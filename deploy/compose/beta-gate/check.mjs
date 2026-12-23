@@ -36,18 +36,12 @@ function inspectReadiness() {
   const graph = readJson(graphPath);
   const gate = graph.nodes?.find((node) => node.id === contract.gate);
   if (!gate || !Array.isArray(gate.dependsOn)) fail(`${contract.gate} is absent from the task graph`);
-  const duplicateDependencies = gate.dependsOn.filter(
-    (value, index, values) => values.indexOf(value) !== index
-  );
+  const duplicateDependencies = gate.dependsOn.filter((value, index, values) => values.indexOf(value) !== index);
   if (duplicateDependencies.length > 0) fail(`${contract.gate} has duplicate dependencies`);
 
   const blockers = [];
   for (const taskId of gate.dependsOn) {
-    const evidencePath = path.join(
-      repositoryRoot,
-      "docs/implementation/self-hosted/evidence",
-      `${taskId}.md`
-    );
+    const evidencePath = path.join(repositoryRoot, "docs/implementation/self-hosted/evidence", `${taskId}.md`);
     if (!fs.existsSync(evidencePath)) {
       blockers.push(`${taskId}: evidence missing`);
       continue;
@@ -139,13 +133,19 @@ function validateEvidence(stageName, stage, report, reportPath) {
   const reportDirectory = path.dirname(reportPath);
   const evidencePath = path.resolve(reportDirectory, stage.evidence);
   const relative = path.relative(reportDirectory, evidencePath);
-  assert(relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative), `${stageName} evidence escapes report directory`);
+  assert(
+    relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative),
+    `${stageName} evidence escapes report directory`
+  );
   const stat = safeStat(evidencePath, `${stageName} evidence is missing`);
   assert(stat.isFile() && !stat.isSymbolicLink(), `${stageName} evidence must be a regular file`);
   const realReportDirectory = fs.realpathSync(reportDirectory);
   const realEvidencePath = fs.realpathSync(evidencePath);
   const realRelative = path.relative(realReportDirectory, realEvidencePath);
-  assert(realRelative !== "" && !realRelative.startsWith("..") && !path.isAbsolute(realRelative), `${stageName} evidence resolves outside report directory`);
+  assert(
+    realRelative !== "" && !realRelative.startsWith("..") && !path.isAbsolute(realRelative),
+    `${stageName} evidence resolves outside report directory`
+  );
   const bytes = fs.readFileSync(evidencePath);
   const digest = `sha256:${crypto.createHash("sha256").update(bytes).digest("hex")}`;
   assert(digest === stage.sha256, `${stageName} evidence digest does not match`);
@@ -153,7 +153,10 @@ function validateEvidence(stageName, stage, report, reportPath) {
   assert(evidence.schemaVersion === contract.schemaVersion, `${stageName} evidence schemaVersion drifted`);
   assert(evidence.gate === contract.gate && evidence.stage === stageName, `${stageName} evidence identity drifted`);
   assert(evidence.status === "PASS", `${stageName} evidence did not pass`);
-  assert(evidence.releaseCommit === report.releaseLineage.releaseCommit, `${stageName} evidence release commit drifted`);
+  assert(
+    evidence.releaseCommit === report.releaseLineage.releaseCommit,
+    `${stageName} evidence release commit drifted`
+  );
   assert(evidence.composeProject === report.run.composeProject, `${stageName} evidence Compose project drifted`);
   assert(evidence.databaseLineage === report.run.databaseLineage, `${stageName} evidence database lineage drifted`);
   assert(evidence.objectLineage === report.run.objectLineage, `${stageName} evidence object lineage drifted`);
@@ -161,23 +164,38 @@ function validateEvidence(stageName, stage, report, reportPath) {
   for (const assertion of evidence.assertions) {
     assert(assertion && assertion.status === "PASS", `${stageName} contains a failed assertion`);
     assert(typeof assertion.name === "string" && assertion.name.length > 0, `${stageName} assertion name is missing`);
-    assert(["api", "browser", "container", "database", "object", "process", "source"].includes(assertion.kind), `${stageName} assertion kind is invalid`);
+    assert(
+      ["api", "browser", "container", "database", "object", "process", "source"].includes(assertion.kind),
+      `${stageName} assertion kind is invalid`
+    );
   }
-  assert(evidence.assertions.some((assertion) => assertion.kind !== "source"), `${stageName} has no runtime assertion`);
+  assert(
+    evidence.assertions.some((assertion) => assertion.kind !== "source"),
+    `${stageName} has no runtime assertion`
+  );
   assert(!containsSecret(bytes.toString("utf8")), `${stageName} evidence contains protected material`);
 }
 
 function safeStat(filePath, message) {
-  try { return fs.lstatSync(filePath); } catch { fail(message); }
+  try {
+    return fs.lstatSync(filePath);
+  } catch {
+    fail(message);
+  }
 }
 
 function parseJsonBytes(bytes, filePath) {
-  try { return JSON.parse(bytes.toString("utf8")); }
-  catch (error) { fail(`cannot read JSON ${filePath}: ${error instanceof Error ? error.message : "unknown error"}`); }
+  try {
+    return JSON.parse(bytes.toString("utf8"));
+  } catch (error) {
+    fail(`cannot read JSON ${filePath}: ${error instanceof Error ? error.message : "unknown error"}`);
+  }
 }
 
 function containsSecret(value) {
-  return /(?:nrt_(?:inv|org_inv)_[A-Za-z0-9._-]+|nur_(?:pat|prj)_[A-Za-z0-9._-]+|X-Amz-(?:Credential|Signature)|BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY|(?:password|client_secret|access_token|refresh_token|authorization)\s*[=:]\s*[^\s"']+)/iu.test(value);
+  return /(?:nrt_(?:inv|org_inv)_[A-Za-z0-9._-]+|nur_(?:pat|prj)_[A-Za-z0-9._-]+|X-Amz-(?:Credential|Signature)|BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY|(?:password|client_secret|access_token|refresh_token|authorization)\s*[=:]\s*[^\s"']+)/iu.test(
+    value
+  );
 }
 
 function readJson(filePath) {

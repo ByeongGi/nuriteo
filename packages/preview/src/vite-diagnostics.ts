@@ -17,17 +17,20 @@ export interface VitePreviewFailureInput {
 export function createVitePreviewErrorDiagnostic(input: VitePreviewFailureInput, at = Date.now()): PreviewDiagnostic {
   const details = extractFailureDetails(input);
   const mapped = mapFailurePosition(details, input.sourceMap);
-  return createPreviewErrorDiagnostic({
-    source: input.source,
-    message: details.message,
-    ...(input.clientId ? { clientId: input.clientId } : {}),
-    code: input.code || codeFor(input.source),
-    ...(mapped.file ? { file: mapped.file } : {}),
-    ...(mapped.line !== undefined ? { line: mapped.line } : {}),
-    ...(mapped.column !== undefined ? { column: mapped.column } : {}),
-    recoveryActions: recoveryActionsFor(input, mapped.file),
-    ...(details.stack ? { stack: details.stack } : {})
-  }, at);
+  return createPreviewErrorDiagnostic(
+    {
+      source: input.source,
+      message: details.message,
+      ...(input.clientId ? { clientId: input.clientId } : {}),
+      code: input.code || codeFor(input.source),
+      ...(mapped.file ? { file: mapped.file } : {}),
+      ...(mapped.line !== undefined ? { line: mapped.line } : {}),
+      ...(mapped.column !== undefined ? { column: mapped.column } : {}),
+      recoveryActions: recoveryActionsFor(input, mapped.file),
+      ...(details.stack ? { stack: details.stack } : {})
+    },
+    at
+  );
 }
 
 function extractFailureDetails(input: VitePreviewFailureInput): {
@@ -44,8 +47,8 @@ function extractFailureDetails(input: VitePreviewFailureInput): {
   return {
     message,
     ...(input.file || location.file ? { file: input.file || location.file } : {}),
-    ...(input.line ?? location.line ? { line: input.line ?? location.line } : {}),
-    ...(input.column ?? location.column ? { column: input.column ?? location.column } : {}),
+    ...((input.line ?? location.line) ? { line: input.line ?? location.line } : {}),
+    ...((input.column ?? location.column) ? { column: input.column ?? location.column } : {}),
     ...(stack ? { stack } : {})
   };
 }
@@ -84,7 +87,8 @@ function recoveryActionsFor(input: VitePreviewFailureInput, mappedFile?: string)
   const actions: PreviewRecoveryAction[] = [];
   const file = mappedFile || input.file;
   if (file) actions.push({ kind: "open-file", label: "Open file", path: file });
-  if (input.source === "build") actions.push({ kind: "rerun-build", label: "Rerun build", command: input.command || "npm run build" });
+  if (input.source === "build")
+    actions.push({ kind: "rerun-build", label: "Rerun build", command: input.command || "npm run build" });
   if (input.source === "hmr") actions.push({ kind: "restart-dev-server", label: "Restart dev server" });
   if (input.source === "runtime") actions.push({ kind: "show-terminal", label: "Show terminal" });
   return actions;

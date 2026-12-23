@@ -32,25 +32,28 @@ async function testSingleSaveAndRevisionFence() {
   const requests: Array<{ body: unknown; headers: Headers; method: string; url: string }> = [];
   const fetchMock = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : undefined;
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
     requests.push({ body, headers: new Headers(init?.headers), method: String(init?.method), url });
     if (url.endsWith("/save-sessions")) {
       const physicalBytes = Number(body?.physicalBytes);
       const checksum = String(body?.sha256);
-      return Response.json({
-        expiresAt: "2026-10-04T12:00:00Z",
-        idempotentRetry: false,
-        partCount: 1,
-        sessionId: SESSION_ID,
-        uploadMode: "single",
-        upload: {
-          transport: "direct",
-          method: "PUT",
-          url: "https://storage.test/upload?signature=redacted",
-          expectedBytes: physicalBytes,
-          headers: [{ name: "x-amz-checksum-sha256", value: checksum }]
-        }
-      }, { status: 201 });
+      return Response.json(
+        {
+          expiresAt: "2026-10-04T12:00:00Z",
+          idempotentRetry: false,
+          partCount: 1,
+          sessionId: SESSION_ID,
+          uploadMode: "single",
+          upload: {
+            transport: "direct",
+            method: "PUT",
+            url: "https://storage.test/upload?signature=redacted",
+            expectedBytes: physicalBytes,
+            headers: [{ name: "x-amz-checksum-sha256", value: checksum }]
+          }
+        },
+        { status: 201 }
+      );
     }
     if (url.startsWith("https://storage.test/")) {
       // A -> B -> A still advances the monotonic revision and must remain dirty.
@@ -58,13 +61,22 @@ async function testSingleSaveAndRevisionFence() {
       return new Response(null, { status: 200, headers: { etag: '"uploaded-etag"' } });
     }
     if (url.endsWith(`/save-sessions/${SESSION_ID}/complete`)) {
-      return Response.json({
-        type: "about:blank", title: "Unknown", status: 503, detail: "Unknown.",
-        instance: "/api/v1/save", code: "RECONCILIATION_REQUIRED", request_id: "safe", errors: []
-      }, {
-        status: 503,
-        headers: { "content-type": "application/problem+json", "x-request-id": "safe" }
-      });
+      return Response.json(
+        {
+          type: "about:blank",
+          title: "Unknown",
+          status: 503,
+          detail: "Unknown.",
+          instance: "/api/v1/save",
+          code: "RECONCILIATION_REQUIRED",
+          request_id: "safe",
+          errors: []
+        },
+        {
+          status: 503,
+          headers: { "content-type": "application/problem+json", "x-request-id": "safe" }
+        }
+      );
     }
     if (url.endsWith(`/save-sessions/${SESSION_ID}/reconcile`)) {
       return Response.json({ state: "committed", bundleId: BUNDLE_ID, projectVersion: 8 });
@@ -79,12 +91,19 @@ async function testSingleSaveAndRevisionFence() {
     projectId: PROJECT_ID,
     storageScopeId: SCOPE_ID,
     projectEtag: '"project-v7"',
-    snapshotCurrentTree: () => { snapshotCalls += 1; return { revision: 1, files: current }; },
+    snapshotCurrentTree: () => {
+      snapshotCalls += 1;
+      return { revision: 1, files: current };
+    },
     currentRevision: () => localRevision,
     transferFetch: fetchMock
   });
   assert.equal(result.projectEtag, '"project-v8"');
-  assert.equal(requests.filter((item) => item.url.endsWith("/save-sessions")).length, 1, "unknown complete must reconcile before any new session");
+  assert.equal(
+    requests.filter((item) => item.url.endsWith("/save-sessions")).length,
+    1,
+    "unknown complete must reconcile before any new session"
+  );
   assert.equal(result.snapshotCurrent, false, "a mutation during upload must remain dirty");
   const create = requests[0];
   assert.equal(create?.headers.get("if-match"), '"project-v7"');
@@ -95,25 +114,45 @@ async function testSingleSaveAndRevisionFence() {
 }
 
 async function testRelaySingleSaveWithoutReceipt() {
-  const requests: Array<{ credentials: RequestCredentials | undefined; headers: Headers; method: string; url: string }> = [];
+  const requests: Array<{
+    credentials: RequestCredentials | undefined;
+    headers: Headers;
+    method: string;
+    url: string;
+  }> = [];
   let receiptRequests = 0;
   const relayPath = `/api/v1/workspaces/users/${OWNER_ID}/projects/${PROJECT_ID}/save-sessions/${SESSION_ID}/upload`;
   const fetchMock = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : undefined;
-    requests.push({ credentials: init?.credentials, headers: new Headers(init?.headers), method: String(init?.method), url });
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+    requests.push({
+      credentials: init?.credentials,
+      headers: new Headers(init?.headers),
+      method: String(init?.method),
+      url
+    });
     if (url.endsWith("/save-sessions")) {
       const checksum = String(body?.sha256);
-      return Response.json({
-        expiresAt: "2026-10-04T12:00:00Z", idempotentRetry: false, partCount: 1,
-        sessionId: SESSION_ID, uploadMode: "single", upload: {
-          transport: "relay", method: "PUT", path: relayPath, expectedBytes: Number(body?.physicalBytes),
-          headers: [
-            { name: "Content-Type", value: "application/vnd.nuriteo.project-bundle" },
-            { name: "X-Nuriteo-Content-SHA256", value: checksum }
-          ]
-        }
-      }, { status: 201 });
+      return Response.json(
+        {
+          expiresAt: "2026-10-04T12:00:00Z",
+          idempotentRetry: false,
+          partCount: 1,
+          sessionId: SESSION_ID,
+          uploadMode: "single",
+          upload: {
+            transport: "relay",
+            method: "PUT",
+            path: relayPath,
+            expectedBytes: Number(body?.physicalBytes),
+            headers: [
+              { name: "Content-Type", value: "application/vnd.nuriteo.project-bundle" },
+              { name: "X-Nuriteo-Content-SHA256", value: checksum }
+            ]
+          }
+        },
+        { status: 201 }
+      );
     }
     if (url === relayPath) return new Response(null, { status: 204 });
     if (url.endsWith("/parts/receipts")) {
@@ -127,9 +166,13 @@ async function testRelaySingleSaveWithoutReceipt() {
   };
   const result = await saveCurrentProject({
     client: createApiClient({ baseUrl: "https://nuriteo.test", fetch: fetchMock }),
-    csrfToken: "csrf-safe", owner: { ownerType: "user", ownerId: OWNER_ID },
-    projectId: PROJECT_ID, storageScopeId: SCOPE_ID, projectEtag: '"project-v1"',
-    snapshotCurrentTree: () => ({ revision: 1, files: [] }), currentRevision: () => 1,
+    csrfToken: "csrf-safe",
+    owner: { ownerType: "user", ownerId: OWNER_ID },
+    projectId: PROJECT_ID,
+    storageScopeId: SCOPE_ID,
+    projectEtag: '"project-v1"',
+    snapshotCurrentTree: () => ({ revision: 1, files: [] }),
+    currentRevision: () => 1,
     transferFetch: fetchMock
   });
   assert.equal(result.projectEtag, '"project-v2"');
@@ -142,26 +185,40 @@ async function testRelaySingleSaveWithoutReceipt() {
 async function testEmptyCurrentTree() {
   const fetchMock = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : undefined;
-    if (url.endsWith("/save-sessions")) return Response.json({
-      expiresAt: "2026-10-04T12:00:00Z", idempotentRetry: false, partCount: 1,
-      sessionId: SESSION_ID, uploadMode: "single", upload: {
-        transport: "direct",
-        method: "PUT", url: "https://storage.test/empty", expectedBytes: Number(body?.physicalBytes),
-        headers: [{ name: "x-amz-checksum-sha256", value: String(body?.sha256) }]
-      }
-    }, { status: 201 });
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+    if (url.endsWith("/save-sessions"))
+      return Response.json(
+        {
+          expiresAt: "2026-10-04T12:00:00Z",
+          idempotentRetry: false,
+          partCount: 1,
+          sessionId: SESSION_ID,
+          uploadMode: "single",
+          upload: {
+            transport: "direct",
+            method: "PUT",
+            url: "https://storage.test/empty",
+            expectedBytes: Number(body?.physicalBytes),
+            headers: [{ name: "x-amz-checksum-sha256", value: String(body?.sha256) }]
+          }
+        },
+        { status: 201 }
+      );
     if (url === "https://storage.test/empty") return new Response(null, { status: 200, headers: { etag: '"empty"' } });
-    if (url.endsWith(`/save-sessions/${SESSION_ID}/complete`)) return Response.json(
-      { bundleId: BUNDLE_ID, projectVersion: 2 }, { headers: { etag: '"project-v2"' } }
-    );
+    if (url.endsWith(`/save-sessions/${SESSION_ID}/complete`))
+      return Response.json({ bundleId: BUNDLE_ID, projectVersion: 2 }, { headers: { etag: '"project-v2"' } });
     throw new Error(`unexpected request ${url}`);
   };
   const client = createApiClient({ baseUrl: "https://nuriteo.test", fetch: fetchMock });
   const result = await saveCurrentProject({
-    client, csrfToken: "csrf-safe", owner: { ownerType: "user", ownerId: OWNER_ID },
-    projectId: PROJECT_ID, storageScopeId: SCOPE_ID, projectEtag: '"project-v1"',
-    snapshotCurrentTree: () => ({ revision: 0, files: [] }), currentRevision: () => 0,
+    client,
+    csrfToken: "csrf-safe",
+    owner: { ownerType: "user", ownerId: OWNER_ID },
+    projectId: PROJECT_ID,
+    storageScopeId: SCOPE_ID,
+    projectEtag: '"project-v1"',
+    snapshotCurrentTree: () => ({ revision: 0, files: [] }),
+    currentRevision: () => 0,
     transferFetch: fetchMock
   });
   assert.equal(result.snapshotCurrent, true);
@@ -179,24 +236,34 @@ async function testMultipartSave() {
   let receiptCount = 0;
   const fetchMock = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : undefined;
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
     if (url.endsWith("/save-sessions")) {
       const parts = body?.parts as unknown[];
       assert.ok(parts.length > 1);
-      return Response.json({
-        expiresAt: "2026-10-04T12:00:00Z", idempotentRetry: false, partCount: parts.length,
-        sessionId: SESSION_ID, uploadMode: "multipart", upload: null
-      }, { status: 201 });
+      return Response.json(
+        {
+          expiresAt: "2026-10-04T12:00:00Z",
+          idempotentRetry: false,
+          partCount: parts.length,
+          sessionId: SESSION_ID,
+          uploadMode: "multipart",
+          upload: null
+        },
+        { status: 201 }
+      );
     }
     if (url.endsWith(`/save-sessions/${SESSION_ID}/parts`)) {
       const parts = body?.parts as Array<{ expectedBytes: number; partNumber: number; sha256: string }>;
       assert.ok(parts.length <= 16);
-      return Response.json(parts.map((part) => ({
-        transport: "direct",
-        method: "PUT", url: `https://storage.test/part-${part.partNumber}`,
-        expectedBytes: part.expectedBytes,
-        headers: [{ name: "x-amz-checksum-sha256", value: part.sha256 }]
-      })));
+      return Response.json(
+        parts.map((part) => ({
+          transport: "direct",
+          method: "PUT",
+          url: `https://storage.test/part-${part.partNumber}`,
+          expectedBytes: part.expectedBytes,
+          headers: [{ name: "x-amz-checksum-sha256", value: part.sha256 }]
+        }))
+      );
     }
     if (url.startsWith("https://storage.test/part-")) {
       uploadedParts += 1;
@@ -215,10 +282,17 @@ async function testMultipartSave() {
   };
   const result = await saveCurrentProject({
     client: createApiClient({ baseUrl: "https://nuriteo.test", fetch: fetchMock }),
-    csrfToken: "csrf-safe", owner: { ownerType: "user", ownerId: OWNER_ID },
-    projectId: PROJECT_ID, storageScopeId: SCOPE_ID, projectEtag: '"project-v2"',
-    snapshotCurrentTree: () => { snapshotCalls += 1; return { revision: 4, files }; },
-    currentRevision: () => 4, transferFetch: fetchMock
+    csrfToken: "csrf-safe",
+    owner: { ownerType: "user", ownerId: OWNER_ID },
+    projectId: PROJECT_ID,
+    storageScopeId: SCOPE_ID,
+    projectEtag: '"project-v2"',
+    snapshotCurrentTree: () => {
+      snapshotCalls += 1;
+      return { revision: 4, files };
+    },
+    currentRevision: () => 4,
+    transferFetch: fetchMock
   });
   assert.equal(result.projectEtag, '"project-v3"');
   assert.equal(uploadedParts, receiptCount);
@@ -237,27 +311,36 @@ async function testRelayMultipartSaveWithoutReceipts() {
   let receiptRequests = 0;
   const fetchMock = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : undefined;
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
     if (url.endsWith("/save-sessions")) {
       const parts = body?.parts as unknown[];
       assert.ok(parts.length > 1);
-      return Response.json({
-        expiresAt: "2026-10-04T12:00:00Z", idempotentRetry: false, partCount: parts.length,
-        sessionId: SESSION_ID, uploadMode: "multipart", upload: null
-      }, { status: 201 });
+      return Response.json(
+        {
+          expiresAt: "2026-10-04T12:00:00Z",
+          idempotentRetry: false,
+          partCount: parts.length,
+          sessionId: SESSION_ID,
+          uploadMode: "multipart",
+          upload: null
+        },
+        { status: 201 }
+      );
     }
     if (url.endsWith(`/save-sessions/${SESSION_ID}/parts`)) {
       const parts = body?.parts as Array<{ expectedBytes: number; partNumber: number; sha256: string }>;
-      return Response.json(parts.map((part) => ({
-        transport: "relay",
-        method: "PUT",
-        path: `/api/v1/workspaces/users/${OWNER_ID}/projects/${PROJECT_ID}/save-sessions/${SESSION_ID}/upload/parts/${part.partNumber}`,
-        expectedBytes: part.expectedBytes,
-        headers: [
-          { name: "Content-Type", value: "application/vnd.nuriteo.project-bundle" },
-          { name: "X-Nuriteo-Content-SHA256", value: part.sha256 }
-        ]
-      })));
+      return Response.json(
+        parts.map((part) => ({
+          transport: "relay",
+          method: "PUT",
+          path: `/api/v1/workspaces/users/${OWNER_ID}/projects/${PROJECT_ID}/save-sessions/${SESSION_ID}/upload/parts/${part.partNumber}`,
+          expectedBytes: part.expectedBytes,
+          headers: [
+            { name: "Content-Type", value: "application/vnd.nuriteo.project-bundle" },
+            { name: "X-Nuriteo-Content-SHA256", value: part.sha256 }
+          ]
+        }))
+      );
     }
     if (url.includes(`/save-sessions/${SESSION_ID}/upload/parts/`)) {
       uploadedParts += 1;
@@ -276,9 +359,13 @@ async function testRelayMultipartSaveWithoutReceipts() {
   };
   const result = await saveCurrentProject({
     client: createApiClient({ baseUrl: "https://nuriteo.test", fetch: fetchMock }),
-    csrfToken: "csrf-safe", owner: { ownerType: "user", ownerId: OWNER_ID },
-    projectId: PROJECT_ID, storageScopeId: SCOPE_ID, projectEtag: '"project-v3"',
-    snapshotCurrentTree: () => ({ revision: 8, files }), currentRevision: () => 8,
+    csrfToken: "csrf-safe",
+    owner: { ownerType: "user", ownerId: OWNER_ID },
+    projectId: PROJECT_ID,
+    storageScopeId: SCOPE_ID,
+    projectEtag: '"project-v3"',
+    snapshotCurrentTree: () => ({ revision: 8, files }),
+    currentRevision: () => 8,
     transferFetch: fetchMock
   });
   assert.equal(result.projectEtag, '"project-v4"');
@@ -291,15 +378,25 @@ async function testCancelledUploadAbortsSession() {
   let abortedSession = false;
   const fetchMock = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
-    const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : undefined;
-    if (url.endsWith("/save-sessions")) return Response.json({
-      expiresAt: "2026-10-04T12:00:00Z", idempotentRetry: false, partCount: 1,
-      sessionId: SESSION_ID, uploadMode: "single", upload: {
-        transport: "direct",
-        method: "PUT", url: "https://storage.test/cancel", expectedBytes: Number(body?.physicalBytes),
-        headers: [{ name: "x-amz-checksum-sha256", value: String(body?.sha256) }]
-      }
-    }, { status: 201 });
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+    if (url.endsWith("/save-sessions"))
+      return Response.json(
+        {
+          expiresAt: "2026-10-04T12:00:00Z",
+          idempotentRetry: false,
+          partCount: 1,
+          sessionId: SESSION_ID,
+          uploadMode: "single",
+          upload: {
+            transport: "direct",
+            method: "PUT",
+            url: "https://storage.test/cancel",
+            expectedBytes: Number(body?.physicalBytes),
+            headers: [{ name: "x-amz-checksum-sha256", value: String(body?.sha256) }]
+          }
+        },
+        { status: 201 }
+      );
     if (url === "https://storage.test/cancel") {
       controller.abort();
       throw new DOMException("cancelled", "AbortError");
@@ -310,13 +407,20 @@ async function testCancelledUploadAbortsSession() {
     }
     throw new Error(`unexpected request ${url}`);
   };
-  await assert.rejects(saveCurrentProject({
-    client: createApiClient({ baseUrl: "https://nuriteo.test", fetch: fetchMock }),
-    csrfToken: "csrf-safe", owner: { ownerType: "user", ownerId: OWNER_ID },
-    projectId: PROJECT_ID, storageScopeId: SCOPE_ID, projectEtag: '"project-v3"',
-    snapshotCurrentTree: () => ({ revision: 5, files: [] }), currentRevision: () => 5,
-    transferFetch: fetchMock, signal: controller.signal
-  }));
+  await assert.rejects(
+    saveCurrentProject({
+      client: createApiClient({ baseUrl: "https://nuriteo.test", fetch: fetchMock }),
+      csrfToken: "csrf-safe",
+      owner: { ownerType: "user", ownerId: OWNER_ID },
+      projectId: PROJECT_ID,
+      storageScopeId: SCOPE_ID,
+      projectEtag: '"project-v3"',
+      snapshotCurrentTree: () => ({ revision: 5, files: [] }),
+      currentRevision: () => 5,
+      transferFetch: fetchMock,
+      signal: controller.signal
+    })
+  );
   assert.equal(abortedSession, true, "cancellation must still release the server reservation");
 }
 
@@ -324,18 +428,32 @@ async function testIdempotencyKeyScopesBaseRevision() {
   const keys: string[] = [];
   const fetchMock = async (_input: RequestInfo | URL, init?: RequestInit) => {
     keys.push(new Headers(init?.headers).get("idempotency-key") ?? "");
-    return Response.json({
-      type: "about:blank", title: "Stale", status: 412, detail: "Stale.", instance: "/api/v1/save",
-      code: "PROJECT_VERSION_STALE", request_id: "safe", errors: []
-    }, { status: 412, headers: { "content-type": "application/problem+json" } });
+    return Response.json(
+      {
+        type: "about:blank",
+        title: "Stale",
+        status: 412,
+        detail: "Stale.",
+        instance: "/api/v1/save",
+        code: "PROJECT_VERSION_STALE",
+        request_id: "safe",
+        errors: []
+      },
+      { status: 412, headers: { "content-type": "application/problem+json" } }
+    );
   };
-  const attempt = (projectEtag: string) => saveCurrentProject({
-    client: createApiClient({ baseUrl: "https://nuriteo.test", fetch: fetchMock }),
-    csrfToken: "csrf-safe", owner: { ownerType: "user", ownerId: OWNER_ID },
-    projectId: PROJECT_ID, storageScopeId: SCOPE_ID, projectEtag,
-    snapshotCurrentTree: () => ({ revision: 1, files: [] }), currentRevision: () => 1,
-    transferFetch: fetchMock
-  });
+  const attempt = (projectEtag: string) =>
+    saveCurrentProject({
+      client: createApiClient({ baseUrl: "https://nuriteo.test", fetch: fetchMock }),
+      csrfToken: "csrf-safe",
+      owner: { ownerType: "user", ownerId: OWNER_ID },
+      projectId: PROJECT_ID,
+      storageScopeId: SCOPE_ID,
+      projectEtag,
+      snapshotCurrentTree: () => ({ revision: 1, files: [] }),
+      currentRevision: () => 1,
+      transferFetch: fetchMock
+    });
   await assert.rejects(attempt('"project-v4"'));
   await assert.rejects(attempt('"project-v4"'));
   await assert.rejects(attempt('"project-v5"'));
@@ -348,21 +466,34 @@ async function testAmbiguousCompleteReconciles() {
     let reconciled = 0;
     const fetchMock = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       const url = String(input);
-      const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : undefined;
-      if (url.endsWith("/save-sessions")) return Response.json({
-        expiresAt: "2026-10-04T12:00:00Z", idempotentRetry: false, partCount: 1,
-        sessionId: SESSION_ID, uploadMode: "single", upload: {
-          transport: "direct",
-          method: "PUT", url: `https://storage.test/${mode}`, expectedBytes: Number(body?.physicalBytes),
-          headers: [{ name: "x-amz-checksum-sha256", value: String(body?.sha256) }]
-        }
-      }, { status: 201 });
-      if (url === `https://storage.test/${mode}`) return new Response(null, { status: 200, headers: { etag: `"${mode}"` } });
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+      if (url.endsWith("/save-sessions"))
+        return Response.json(
+          {
+            expiresAt: "2026-10-04T12:00:00Z",
+            idempotentRetry: false,
+            partCount: 1,
+            sessionId: SESSION_ID,
+            uploadMode: "single",
+            upload: {
+              transport: "direct",
+              method: "PUT",
+              url: `https://storage.test/${mode}`,
+              expectedBytes: Number(body?.physicalBytes),
+              headers: [{ name: "x-amz-checksum-sha256", value: String(body?.sha256) }]
+            }
+          },
+          { status: 201 }
+        );
+      if (url === `https://storage.test/${mode}`)
+        return new Response(null, { status: 200, headers: { etag: `"${mode}"` } });
       if (url.endsWith(`/save-sessions/${SESSION_ID}/complete`)) {
         if (mode === "transport") throw new TypeError("response lost");
         if (mode === "invalid") return Response.json({ malformed: true });
         return await new Promise<Response>((_resolve, reject) => {
-          init?.signal?.addEventListener("abort", () => reject(new DOMException("timeout", "AbortError")), { once: true });
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("timeout", "AbortError")), {
+            once: true
+          });
         });
       }
       if (url.endsWith(`/save-sessions/${SESSION_ID}/reconcile`)) {
@@ -372,10 +503,18 @@ async function testAmbiguousCompleteReconciles() {
       throw new Error(`unexpected request ${url}`);
     };
     const result = await saveCurrentProject({
-      client: createApiClient({ baseUrl: "https://nuriteo.test", fetch: fetchMock, timeoutMs: mode === "timeout" ? 5 : 1_000 }),
-      csrfToken: "csrf-safe", owner: { ownerType: "user", ownerId: OWNER_ID },
-      projectId: PROJECT_ID, storageScopeId: SCOPE_ID, projectEtag: '"project-v8"',
-      snapshotCurrentTree: () => ({ revision: 2, files: [] }), currentRevision: () => 2,
+      client: createApiClient({
+        baseUrl: "https://nuriteo.test",
+        fetch: fetchMock,
+        timeoutMs: mode === "timeout" ? 5 : 1_000
+      }),
+      csrfToken: "csrf-safe",
+      owner: { ownerType: "user", ownerId: OWNER_ID },
+      projectId: PROJECT_ID,
+      storageScopeId: SCOPE_ID,
+      projectEtag: '"project-v8"',
+      snapshotCurrentTree: () => ({ revision: 2, files: [] }),
+      currentRevision: () => 2,
       transferFetch: fetchMock
     });
     assert.equal(result.projectEtag, '"project-v9"');
@@ -389,16 +528,27 @@ async function testExplicitAbortDoesNotReconcile() {
   let abortedSession = false;
   const fetchMock = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input);
-    const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : undefined;
-    if (url.endsWith("/save-sessions")) return Response.json({
-      expiresAt: "2026-10-04T12:00:00Z", idempotentRetry: false, partCount: 1,
-      sessionId: SESSION_ID, uploadMode: "single", upload: {
-        transport: "direct",
-        method: "PUT", url: "https://storage.test/user-abort", expectedBytes: Number(body?.physicalBytes),
-        headers: [{ name: "x-amz-checksum-sha256", value: String(body?.sha256) }]
-      }
-    }, { status: 201 });
-    if (url === "https://storage.test/user-abort") return new Response(null, { status: 200, headers: { etag: '"abort"' } });
+    const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+    if (url.endsWith("/save-sessions"))
+      return Response.json(
+        {
+          expiresAt: "2026-10-04T12:00:00Z",
+          idempotentRetry: false,
+          partCount: 1,
+          sessionId: SESSION_ID,
+          uploadMode: "single",
+          upload: {
+            transport: "direct",
+            method: "PUT",
+            url: "https://storage.test/user-abort",
+            expectedBytes: Number(body?.physicalBytes),
+            headers: [{ name: "x-amz-checksum-sha256", value: String(body?.sha256) }]
+          }
+        },
+        { status: 201 }
+      );
+    if (url === "https://storage.test/user-abort")
+      return new Response(null, { status: 200, headers: { etag: '"abort"' } });
     if (url.endsWith(`/save-sessions/${SESSION_ID}/complete`)) {
       controller.abort();
       throw new DOMException("user abort", "AbortError");
@@ -413,13 +563,20 @@ async function testExplicitAbortDoesNotReconcile() {
     }
     throw new Error(`unexpected request ${url}`);
   };
-  await assert.rejects(saveCurrentProject({
-    client: createApiClient({ baseUrl: "https://nuriteo.test", fetch: fetchMock }),
-    csrfToken: "csrf-safe", owner: { ownerType: "user", ownerId: OWNER_ID },
-    projectId: PROJECT_ID, storageScopeId: SCOPE_ID, projectEtag: '"project-v9"',
-    snapshotCurrentTree: () => ({ revision: 3, files: [] }), currentRevision: () => 3,
-    transferFetch: fetchMock, signal: controller.signal
-  }));
+  await assert.rejects(
+    saveCurrentProject({
+      client: createApiClient({ baseUrl: "https://nuriteo.test", fetch: fetchMock }),
+      csrfToken: "csrf-safe",
+      owner: { ownerType: "user", ownerId: OWNER_ID },
+      projectId: PROJECT_ID,
+      storageScopeId: SCOPE_ID,
+      projectEtag: '"project-v9"',
+      snapshotCurrentTree: () => ({ revision: 3, files: [] }),
+      currentRevision: () => 3,
+      transferFetch: fetchMock,
+      signal: controller.signal
+    })
+  );
   assert.equal(reconciled, false, "an explicit user abort must not infer or reconcile commit outcome");
   assert.equal(abortedSession, true);
 }

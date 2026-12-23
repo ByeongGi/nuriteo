@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
 
-import {
-  ApiInvalidResponseError,
-  ApiResponseTooLargeError,
-  createApiClient,
-  getSetupStatus
-} from "../../src/index.ts";
+import { ApiInvalidResponseError, ApiResponseTooLargeError, createApiClient, getSetupStatus } from "../../src/index.ts";
 
 await testSetupStatusContract();
 await testMalformedStatusFailsClosed();
@@ -19,10 +14,7 @@ async function testSetupStatusContract(): Promise<void> {
       fetch: async (input, init) => {
         receivedUrl = String(input);
         receivedMethod = init?.method;
-        return Response.json(
-          { bootstrapRequired },
-          { headers: { "x-request-id": "setup-request" } }
-        );
+        return Response.json({ bootstrapRequired }, { headers: { "x-request-id": "setup-request" } });
       }
     });
     const response = await getSetupStatus(client);
@@ -62,11 +54,7 @@ async function testMalformedStatusFailsClosed(): Promise<void> {
 
 async function testOversizedStatusFailsAtTheTransportBoundary(): Promise<void> {
   const client = createApiClient({
-    fetch: async () =>
-      Response.json({ bootstrapRequired: true, padding: "x".repeat(256) })
+    fetch: async () => Response.json({ bootstrapRequired: true, padding: "x".repeat(256) })
   });
-  await assert.rejects(
-    getSetupStatus(client, { maxResponseBytes: 64 }),
-    ApiResponseTooLargeError
-  );
+  await assert.rejects(getSetupStatus(client, { maxResponseBytes: 64 }), ApiResponseTooLargeError);
 }

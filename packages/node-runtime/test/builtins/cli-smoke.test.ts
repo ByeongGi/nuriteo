@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 
 import { getUnsupportedBuiltins } from "../../../node-runtime/src/node-profile.ts";
 
-const unsupported = getUnsupportedBuiltins().map((binding) => binding.name).sort();
+const unsupported = getUnsupportedBuiltins()
+  .map((binding) => binding.name)
+  .sort();
 assert.deepEqual(unsupported, []);
 
 const attempts = [

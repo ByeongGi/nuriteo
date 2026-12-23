@@ -17,7 +17,8 @@ import type { Outcome } from "./outcome.ts";
 
 /** Where this path knowingly differs from Node 24, with the reason; anything else must match. */
 const KNOWN_DIFFERENCES: Readonly<Record<string, string>> = {
-  "named-missing": "The link SyntaxError names the module by its virtual URL (/__vfs/...), not by the specifier as written."
+  "named-missing":
+    "The link SyntaxError names the module by its virtual URL (/__vfs/...), not by the specifier as written."
 };
 
 function comparable(outcome: Outcome, root: string): unknown {
@@ -27,11 +28,17 @@ function comparable(outcome: Outcome, root: string): unknown {
 }
 
 function outcomes(stdout: string): Outcome[] {
-  return stdout.trim().split("\n").map((line) => JSON.parse(line));
+  return stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
 }
 
 /** `node ...argv` on the host from `cwd`, as the kernel runs it. */
-function hostNode(argv: readonly string[], cwd: string): { readonly code: number | null; readonly stdout: string; readonly stderr: string } {
+function hostNode(
+  argv: readonly string[],
+  cwd: string
+): { readonly code: number | null; readonly stdout: string; readonly stderr: string } {
   const run = spawnSync(process.execPath, argv, { cwd, encoding: "utf8" });
   return { code: run.status, stdout: run.stdout, stderr: run.stderr };
 }
@@ -67,7 +74,9 @@ try {
     }
     differences.push(`${name}: ${known}\n      node   ${JSON.stringify(node)}\n      chrome ${JSON.stringify(ours)}`);
   }
-  check(`semantics: ${matched}/${CASES.length} cases identical to host Node in one Node process (${CASES.filter((_name, at) => !differences.some((line) => line.startsWith(CASES[at] ?? ""))).join(", ")})`);
+  check(
+    `semantics: ${matched}/${CASES.length} cases identical to host Node in one Node process (${CASES.filter((_name, at) => !differences.some((line) => line.startsWith(CASES[at] ?? ""))).join(", ")})`
+  );
   for (const line of differences) console.log(`    known difference ${line}`);
 
   const nodeMain = hostNode([path.join(root, "main-entry", "main.js")], root);
@@ -89,8 +98,14 @@ try {
       "console.log(JSON.stringify([first, again]));"
     ].join("\n")
   );
-  fs.writeFileSync(path.join(versions, "fresh.mjs"), 'console.log(JSON.stringify((await import("./main.js")).default()));\n');
-  fs.writeFileSync(path.join(versions, "counter.js"), "globalThis.__evaluations = (globalThis.__evaluations ?? 0) + 1;\nexport default () => globalThis.__evaluations;\n");
+  fs.writeFileSync(
+    path.join(versions, "fresh.mjs"),
+    'console.log(JSON.stringify((await import("./main.js")).default()));\n'
+  );
+  fs.writeFileSync(
+    path.join(versions, "counter.js"),
+    "globalThis.__evaluations = (globalThis.__evaluations ?? 0) + 1;\nexport default () => globalThis.__evaluations;\n"
+  );
   fs.writeFileSync(
     path.join(versions, "query.mjs"),
     'import a from "./counter.js";\nconst b = await import("./counter.js?t=2");\nconst c = await import("./counter.js?t=2");\nconsole.log(JSON.stringify({ evaluations: a(), sameQuerySameInstance: b === c, differentQueryNewInstance: b.default !== a }));\n'
@@ -102,13 +117,16 @@ try {
   for (const file of sequence) chromeRuns.push((await runNode(page, [file], { cwd: `${MOUNT}/versions` })).stdout);
   assert.deepEqual(chromeRuns, hostRuns);
   assert.deepEqual(hostRuns.slice(0, 2), ['["v1","v1"]\n', '"v2"\n']);
-  check("edits: a process keeps the instance it linked; a new process links the edited file, with no invalidation call for a content write");
+  check(
+    "edits: a process keeps the instance it linked; a new process links the edited file, with no invalidation call for a content write"
+  );
   check("?t= versions: a query is a new instance in the same process and one instance per query, as in Node");
 
   const wide = path.join(root, "wide-src");
   const modules = 1000;
   fs.mkdirSync(wide, { recursive: true });
-  for (let index = 0; index < modules; index += 1) fs.writeFileSync(path.join(wide, `m${index}.js`), `export const v = ${index};\n`);
+  for (let index = 0; index < modules; index += 1)
+    fs.writeFileSync(path.join(wide, `m${index}.js`), `export const v = ${index};\n`);
   fs.writeFileSync(path.join(wide, "package.json"), '{"type":"module"}\n');
   fs.writeFileSync(
     path.join(wide, "main.js"),
@@ -122,12 +140,20 @@ try {
     await stopServiceWorkers(page);
     const result = await pending;
     const after = await page.evaluate(() => window.vk.swStats());
-    assert.equal(result.stdout.trim(), String((modules * (modules - 1)) / 2), `graph completes across a restart ${delayMs} ms in: ${result.stderr}`);
+    assert.equal(
+      result.stdout.trim(),
+      String((modules * (modules - 1)) / 2),
+      `graph completes across a restart ${delayMs} ms in: ${result.stderr}`
+    );
     assert.notEqual(after.id, before.id, "a new service worker instance answered");
     assert.equal(session.server.moduleRequests(), 0, "no module request fell through to the network");
-    console.log(`    restart at ${delayMs} ms: ${modules + 1} modules in ${result.ms.toFixed(0)} ms; new worker served ${after.requests}, asked for ${after.portRequests} port, retried ${after.retries}`);
+    console.log(
+      `    restart at ${delayMs} ms: ${modules + 1} modules in ${result.ms.toFixed(0)} ms; new worker served ${after.requests}, asked for ${after.portRequests} port, retried ${after.retries}`
+    );
   }
-  check("service worker stopped mid-graph three times: the graph completes, a new worker re-acquires the port, zero requests reach the network");
+  check(
+    "service worker stopped mid-graph three times: the graph completes, a new worker re-acquires the port, zero requests reach the network"
+  );
 } finally {
   await session.close();
   fs.rmSync(root, { recursive: true, force: true });

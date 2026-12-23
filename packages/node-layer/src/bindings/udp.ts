@@ -33,7 +33,13 @@ class SendWrap extends AsyncWrap {
   oncomplete: unknown = undefined;
 }
 
-type PendingSend = { readonly name: SockAddr | null; readonly iov: readonly Uint8Array[]; readonly size: number; readonly request: object; readonly wantsCallback: boolean };
+type PendingSend = {
+  readonly name: SockAddr | null;
+  readonly iov: readonly Uint8Array[];
+  readonly size: number;
+  readonly request: object;
+  readonly wantsCallback: boolean;
+};
 
 /** The address `bind` last asked for, kept so `disconnect` can rebuild the socket as Linux leaves it. */
 type BoundRequest = { readonly addr: IpAddr; readonly flags: number };
@@ -66,10 +72,13 @@ function addressToJS(addr: SockAddr, into: Record<string, unknown> = {}): Record
 }
 
 function isLoopback(addr: IpAddr): boolean {
-  return addr.family === "inet" ? addr.address.startsWith("127.") : addr.address === "::1" || addr.address.startsWith("::ffff:127.");
+  return addr.family === "inet"
+    ? addr.address.startsWith("127.")
+    : addr.address === "::1" || addr.address.startsWith("::ffff:127.");
 }
 
-const isMulticast = (addr: IpAddr): boolean => (addr.family === "inet" ? Number(addr.address.split(".")[0]) >> 4 === 14 : addr.address.toLowerCase().startsWith("ff"));
+const isMulticast = (addr: IpAddr): boolean =>
+  addr.family === "inet" ? Number(addr.address.split(".")[0]) >> 4 === 14 : addr.address.toLowerCase().startsWith("ff");
 
 /** Runs a syscall and returns 0, or the negative uv errno it failed with. */
 function status(call: () => unknown): number {
@@ -95,8 +104,10 @@ export function udpBinding(rt: Runtime): BindingObject {
     new Uint8Array(owned).set(bytes);
     return new fastBuffer(owned, 0, owned.byteLength);
   };
-  const messageOf = (code: number): string => UV_ERRORS.find(([, value]) => value === code)?.[2] ?? `Unknown system error ${code}`;
-  const nameOf = (code: number): string => UV_ERRORS.find(([, value]) => value === code)?.[0] ?? `Unknown system error ${code}`;
+  const messageOf = (code: number): string =>
+    UV_ERRORS.find(([, value]) => value === code)?.[2] ?? `Unknown system error ${code}`;
+  const nameOf = (code: number): string =>
+    UV_ERRORS.find(([, value]) => value === code)?.[0] ?? `Unknown system error ${code}`;
 
   /** A uv_udp_t: the socket appears on the first bind, connect, send, or recvStart, as libuv defers it. */
   class UDP extends AsyncWrap {
@@ -311,7 +322,11 @@ export function udpBinding(rt: Runtime): BindingObject {
       if (addr === undefined) return uv("EINVAL");
       if (this.#fd < 0) {
         const created = status(() => {
-          this.#fd = sys.socket(family === "inet" ? SO.AF_INET : SO.AF_INET6, SO.SOCK_DGRAM | SO.SOCK_NONBLOCK | SO.SOCK_CLOEXEC, 0);
+          this.#fd = sys.socket(
+            family === "inet" ? SO.AF_INET : SO.AF_INET6,
+            SO.SOCK_DGRAM | SO.SOCK_NONBLOCK | SO.SOCK_CLOEXEC,
+            0
+          );
         });
         if (created !== 0) return created;
         this.#family = family;
@@ -319,7 +334,8 @@ export function udpBinding(rt: Runtime): BindingObject {
       const err = status(() => {
         if (flags & FLAG.REUSEADDR) sys.setsockopt(this.#fd, SO.SOL_SOCKET, SO.SO_REUSEADDR, intOption(1));
         if (flags & FLAG.REUSEPORT) sys.setsockopt(this.#fd, SO.SOL_SOCKET, SO.SO_REUSEPORT, intOption(1));
-        if (family === "inet6") sys.setsockopt(this.#fd, SO.IPPROTO_IPV6, SO.IPV6_V6ONLY, intOption((flags & FLAG.IPV6ONLY) !== 0));
+        if (family === "inet6")
+          sys.setsockopt(this.#fd, SO.IPPROTO_IPV6, SO.IPV6_V6ONLY, intOption((flags & FLAG.IPV6ONLY) !== 0));
         sys.bind(this.#fd, addr);
       });
       // A socket of one family bound to the other's address: Linux says EAFNOSUPPORT, libuv EINVAL.
@@ -352,13 +368,18 @@ export function udpBinding(rt: Runtime): BindingObject {
       const bound = this.#bound;
       const keep = bound !== undefined && (bound.addr.port !== 0 || !/^(0\.0\.0\.0|::)$/.test(bound.addr.address));
       const err = status(() => {
-        const fresh = sys.socket(this.#family === "inet" ? SO.AF_INET : SO.AF_INET6, SO.SOCK_DGRAM | SO.SOCK_NONBLOCK | SO.SOCK_CLOEXEC, 0);
+        const fresh = sys.socket(
+          this.#family === "inet" ? SO.AF_INET : SO.AF_INET6,
+          SO.SOCK_DGRAM | SO.SOCK_NONBLOCK | SO.SOCK_CLOEXEC,
+          0
+        );
         sys.dup3(fresh, old, SYSCALL_FLAGS.open.O_CLOEXEC);
         sys.close(fresh);
         if (keep && bound !== undefined) {
           if (bound.flags & FLAG.REUSEADDR) sys.setsockopt(old, SO.SOL_SOCKET, SO.SO_REUSEADDR, intOption(1));
           if (bound.flags & FLAG.REUSEPORT) sys.setsockopt(old, SO.SOL_SOCKET, SO.SO_REUSEPORT, intOption(1));
-          if (this.#family === "inet6") sys.setsockopt(old, SO.IPPROTO_IPV6, SO.IPV6_V6ONLY, intOption((bound.flags & FLAG.IPV6ONLY) !== 0));
+          if (this.#family === "inet6")
+            sys.setsockopt(old, SO.IPPROTO_IPV6, SO.IPV6_V6ONLY, intOption((bound.flags & FLAG.IPV6ONLY) !== 0));
           sys.bind(old, bound.addr);
         }
       });
@@ -368,7 +389,13 @@ export function udpBinding(rt: Runtime): BindingObject {
       return err;
     }
 
-    #send(family: Family, request: object, list: readonly ArrayBufferView[], count: number, rest: readonly unknown[]): number {
+    #send(
+      family: Family,
+      request: object,
+      list: readonly ArrayBufferView[],
+      count: number,
+      rest: readonly unknown[]
+    ): number {
       if (this.#closed) return uv("EBADF");
       const iov = list.slice(0, count).map((chunk) => bytesOf(chunk));
       const size = iov.reduce((sum, chunk) => sum + chunk.byteLength, 0);
@@ -459,7 +486,12 @@ export function udpBinding(rt: Runtime): BindingObject {
      * multicast route (ENODEV), `lo` joins, and leaving a group not joined is EADDRNOTAVAIL.
      */
     #membership(group: string, iface: unknown, join: boolean): number {
-      const family: Family | undefined = parseAddress("inet", group, 0) !== undefined ? "inet" : parseAddress("inet6", group, 0) !== undefined ? "inet6" : undefined;
+      const family: Family | undefined =
+        parseAddress("inet", group, 0) !== undefined
+          ? "inet"
+          : parseAddress("inet6", group, 0) !== undefined
+            ? "inet6"
+            : undefined;
       if (family === undefined) return uv("EINVAL");
       const bound = this.#ensureSocket(family, FLAG.REUSEADDR);
       if (bound !== 0) return bound;

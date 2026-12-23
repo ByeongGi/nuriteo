@@ -14,8 +14,11 @@ if (report.status !== "PASS" || report.images?.length !== 6) {
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 const cargoLock = await readFile("Cargo.lock", "utf8");
 const pnpmLock = await readFile("pnpm-lock.yaml", "utf8");
-const cargoPackages = [...cargoLock.matchAll(/^name = "([^"]+)"\nversion = "([^"]+)"/gmu)]
-  .map((match) => ({ name: match[1], version: match[2], ecosystem: "cargo" }));
+const cargoPackages = [...cargoLock.matchAll(/^name = "([^"]+)"\nversion = "([^"]+)"/gmu)].map((match) => ({
+  name: match[1],
+  version: match[2],
+  ecosystem: "cargo"
+}));
 const pnpmPackages = [...pnpmLock.matchAll(/^  (?:'([^']+)'|([^:\n]+)):\s*$/gmu)]
   .map((match) => match[1] ?? match[2])
   .filter((entry) => entry.includes("@"))
@@ -23,8 +26,9 @@ const pnpmPackages = [...pnpmLock.matchAll(/^  (?:'([^']+)'|([^:\n]+)):\s*$/gmu)
     const separator = entry.lastIndexOf("@");
     return { name: entry.slice(0, separator), version: entry.slice(separator + 1).split("(")[0], ecosystem: "npm" };
   });
-const packages = [...cargoPackages, ...pnpmPackages]
-  .sort((left, right) => `${left.ecosystem}:${left.name}:${left.version}`.localeCompare(`${right.ecosystem}:${right.name}:${right.version}`));
+const packages = [...cargoPackages, ...pnpmPackages].sort((left, right) =>
+  `${left.ecosystem}:${left.name}:${left.version}`.localeCompare(`${right.ecosystem}:${right.name}:${right.version}`)
+);
 
 const namespace = `https://nuriteo.dev/spdx/${report.version}/${report.sourceCommit}`;
 const sbom = {
@@ -42,7 +46,13 @@ const sbom = {
     filesAnalyzed: false,
     licenseConcluded: "NOASSERTION",
     licenseDeclared: "NOASSERTION",
-    externalRefs: [{ referenceCategory: "PACKAGE-MANAGER", referenceType: "purl", referenceLocator: `pkg:${component.ecosystem}/${encodeURIComponent(component.name)}@${component.version}` }]
+    externalRefs: [
+      {
+        referenceCategory: "PACKAGE-MANAGER",
+        referenceType: "purl",
+        referenceLocator: `pkg:${component.ecosystem}/${encodeURIComponent(component.name)}@${component.version}`
+      }
+    ]
   }))
 };
 const subjects = report.images.map((image) => ({
@@ -59,12 +69,18 @@ const provenance = {
       externalParameters: { version: report.version, sourceDateEpoch: report.sourceDateEpoch },
       internalParameters: { cleanPasses: 2, cacheAllowed: false },
       resolvedDependencies: [
-        { uri: `git+https://example.invalid/nuriteo@${report.sourceCommit}`, digest: { gitCommit: report.sourceCommit } },
+        {
+          uri: `git+https://example.invalid/nuriteo@${report.sourceCommit}`,
+          digest: { gitCommit: report.sourceCommit }
+        },
         { uri: "file:Cargo.lock", digest: { sha256: sha256(cargoLock) } },
         { uri: "file:pnpm-lock.yaml", digest: { sha256: sha256(pnpmLock) } }
       ]
     },
-    runDetails: { builder: { id: "https://github.com/nuriteo/release-workflow" }, metadata: { invocationId: report.sourceCommit } }
+    runDetails: {
+      builder: { id: "https://github.com/nuriteo/release-workflow" },
+      metadata: { invocationId: report.sourceCommit }
+    }
   }
 };
 

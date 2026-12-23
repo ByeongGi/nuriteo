@@ -13,68 +13,76 @@ if (!fs.existsSync(packageTarball)) {
 
 const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "sdk-next-consumer-"));
 try {
-  fs.writeFileSync(path.join(workdir, "package.json"), `${JSON.stringify({
-    private: true,
-    scripts: {
-      build: "next build"
-    },
-    dependencies: {
-      "@nuriteo/sdk": packageTarball,
-      "next": "16.3.5",
-      "react": "19.3.0",
-      "react-dom": "19.3.0"
-    }
-  }, null, 2)}\n`);
-  fs.writeFileSync(path.join(workdir, "next.config.mjs"), [
-    "const nextConfig = {",
-    "  transpilePackages: ['@nuriteo/sdk']",
-    "};",
-    "",
-    "export default nextConfig;",
-    ""
-  ].join("\n"));
+  fs.writeFileSync(
+    path.join(workdir, "package.json"),
+    `${JSON.stringify(
+      {
+        private: true,
+        scripts: {
+          build: "next build"
+        },
+        dependencies: {
+          "@nuriteo/sdk": packageTarball,
+          next: "16.3.5",
+          react: "19.3.0",
+          "react-dom": "19.3.0"
+        }
+      },
+      null,
+      2
+    )}\n`
+  );
+  fs.writeFileSync(
+    path.join(workdir, "next.config.mjs"),
+    ["const nextConfig = {", "  transpilePackages: ['@nuriteo/sdk']", "};", "", "export default nextConfig;", ""].join(
+      "\n"
+    )
+  );
   fs.mkdirSync(path.join(workdir, "app"), { recursive: true });
-  fs.writeFileSync(path.join(workdir, "app/layout.jsx"), [
-    "export const metadata = { title: 'SDK Next Consumer' };",
-    "",
-    "export default function RootLayout({ children }) {",
-    "  return (",
-    "    <html lang=\"en\">",
-    "      <body>{children}</body>",
-    "    </html>",
-    "  );",
-    "}",
-    ""
-  ].join("\n"));
-  fs.writeFileSync(path.join(workdir, "app/page.jsx"), [
-    '"use client";',
-    "",
-    'import { createContainer, protocolVersion } from "@nuriteo/sdk";',
-    "",
-    "export default function Page() {",
-    "  const status = typeof window === 'undefined'",
-    "    ? 'server'",
-    "    : createContainer({",
-    "        systemWorkerUrl: new URL('/sdk/workers/system-worker.ts', globalThis.location.href),",
-    "        processWorkerUrl: new URL('/sdk/workers/process-worker.ts', globalThis.location.href)",
-    "      }).status;",
-    "  return <main id=\"app\">{protocolVersion}:{status}</main>;",
-    "}",
-    ""
-  ].join("\n"));
+  fs.writeFileSync(
+    path.join(workdir, "app/layout.jsx"),
+    [
+      "export const metadata = { title: 'SDK Next Consumer' };",
+      "",
+      "export default function RootLayout({ children }) {",
+      "  return (",
+      '    <html lang="en">',
+      "      <body>{children}</body>",
+      "    </html>",
+      "  );",
+      "}",
+      ""
+    ].join("\n")
+  );
+  fs.writeFileSync(
+    path.join(workdir, "app/page.jsx"),
+    [
+      '"use client";',
+      "",
+      'import { createContainer, protocolVersion } from "@nuriteo/sdk";',
+      "",
+      "export default function Page() {",
+      "  const status = typeof window === 'undefined'",
+      "    ? 'server'",
+      "    : createContainer({",
+      "        systemWorkerUrl: new URL('/sdk/workers/system-worker.ts', globalThis.location.href),",
+      "        processWorkerUrl: new URL('/sdk/workers/process-worker.ts', globalThis.location.href)",
+      "      }).status;",
+      '  return <main id="app">{protocolVersion}:{status}</main>;',
+      "}",
+      ""
+    ].join("\n")
+  );
 
-  const install = spawnSync("npm", [
-    "install",
-    "--cache",
-    path.join(workdir, ".npm-cache"),
-    "--ignore-scripts",
-    "--no-audit",
-    "--no-fund"
-  ], {
-    cwd: workdir,
-    encoding: "utf8",
-    timeout: 120000
-  });
+  const install = spawnSync(
+    "npm",
+    ["install", "--cache", path.join(workdir, ".npm-cache"), "--ignore-scripts", "--no-audit", "--no-fund"],
+    {
+      cwd: workdir,
+      encoding: "utf8",
+      timeout: 120000
+    }
+  );
   assert.equal(install.status, 0, `Next consumer install failed:\n${install.stdout}\n${install.stderr}`);
 
   const build = spawnSync("npm", ["run", "build"], {

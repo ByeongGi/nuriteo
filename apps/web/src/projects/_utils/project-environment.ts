@@ -23,7 +23,14 @@ export interface DotenvParse {
 }
 
 const ASSIGNMENT = /^\s*(?:export\s+)?([^=\s]+)\s*=(.*)$/u;
-const DOUBLE_QUOTE_ESCAPES: Readonly<Record<string, string>> = { n: "\n", r: "\r", t: "\t", '"': '"', "\\": "\\", $: "$" };
+const DOUBLE_QUOTE_ESCAPES: Readonly<Record<string, string>> = {
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  '"': '"',
+  "\\": "\\",
+  $: "$"
+};
 
 /**
  * Reads `.env` text the way dotenv does: `NAME=value` lines, `export` allowed, `#` comments,
@@ -60,7 +67,10 @@ export function parseDotenv(text: string): DotenvParse {
         continue;
       }
       const inner = body.slice(0, end);
-      value = quote === '"' ? inner.replace(/\\(.)/gu, (escape, character: string) => DOUBLE_QUOTE_ESCAPES[character] ?? escape) : inner;
+      value =
+        quote === '"'
+          ? inner.replace(/\\(.)/gu, (escape, character: string) => DOUBLE_QUOTE_ESCAPES[character] ?? escape)
+          : inner;
     } else {
       value = raw.replace(/\s+#.*$/u, "").trim();
     }
@@ -93,9 +103,9 @@ export function dotenvProblemMessage(problem: DotenvProblem): string {
 
 export function describeDotenvProblem(problem: DotenvProblem, t: Pick<Messages, "projectPanels">): string {
   const e = t.projectPanels.environment;
-  const subject = problem.name === undefined
-    ? formatMessage(e.line, { line: problem.line })
-    : formatMessage(e.lineWithName, { line: problem.line, name: problem.name });
+  const subject =
+    problem.name === undefined
+      ? formatMessage(e.line, { line: problem.line })
+      : formatMessage(e.lineWithName, { line: problem.line, name: problem.name });
   return formatMessage(e[problem.reason], { subject });
 }
-

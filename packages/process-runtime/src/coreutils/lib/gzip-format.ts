@@ -47,8 +47,7 @@ export function crc32(crc: number, data: Uint8Array): number {
       (t[256 + (data[at + 6] as number)] as number) ^
       (t[data[at + 7] as number] as number);
   }
-  for (; at < end; at += 1)
-    c = (t[(c ^ (data[at] as number)) & 0xff] as number) ^ (c >>> 8);
+  for (; at < end; at += 1) c = (t[(c ^ (data[at] as number)) & 0xff] as number) ^ (c >>> 8);
   return ~c >>> 0;
 }
 
@@ -91,8 +90,7 @@ export class ByteSource {
 
   /** Up to `want` bytes, fewer only at the end. */
   read(want: number): Uint8Array {
-    if (this.#at >= this.#chunk.length && !this.more())
-      return new Uint8Array(0);
+    if (this.#at >= this.#chunk.length && !this.more()) return new Uint8Array(0);
     const available = this.#chunk.length - this.#at;
     if (available >= want) {
       const out = this.#chunk.subarray(this.#at, this.#at + want);
@@ -133,24 +131,19 @@ export class ByteSource {
 // ---- inflate ----
 
 const LENGTH_BASE = new Uint16Array([
-  3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67,
-  83, 99, 115, 131, 163, 195, 227, 258,
+  3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
 ]);
 const LENGTH_EXTRA = new Uint8Array([
-  0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5,
-  5, 5, 0,
+  0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0
 ]);
 const DIST_BASE = new Uint16Array([
-  1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769,
-  1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+  1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145,
+  8193, 12289, 16385, 24577
 ]);
 const DIST_EXTRA = new Uint8Array([
-  0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11,
-  11, 12, 12, 13, 13,
+  0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
 ]);
-const CLEN_ORDER = [
-  16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15,
-];
+const CLEN_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
 
 /** A decoding table indexed by the next `bits` input bits (LSB first): `symbol << 4 | length`, 0 for no code. */
 type Table = { readonly entries: Int32Array; readonly bits: number };
@@ -168,8 +161,7 @@ function buildTable(lengths: Uint8Array, count: number): Table {
   let left = 1;
   for (let length = 1; length <= 15; length += 1) {
     left = (left << 1) - (counts[length] as number);
-    if (left < 0)
-      throw new GzipError("invalid compressed data--format violated");
+    if (left < 0) throw new GzipError("invalid compressed data--format violated");
   }
   const bits = Math.max(max, 1);
   const entries = new Int32Array(1 << bits);
@@ -186,11 +178,9 @@ function buildTable(lengths: Uint8Array, count: number): Table {
     next[length] = value + 1;
     // Reverse the code: DEFLATE sends Huffman codes most significant bit first into an LSB-first stream.
     let reversed = 0;
-    for (let k = 0; k < length; k += 1)
-      reversed |= ((value >> k) & 1) << (length - 1 - k);
+    for (let k = 0; k < length; k += 1) reversed |= ((value >> k) & 1) << (length - 1 - k);
     const entry = (symbol << 4) | length;
-    for (let index = reversed; index < entries.length; index += 1 << length)
-      entries[index] = entry;
+    for (let index = reversed; index < entries.length; index += 1 << length) entries[index] = entry;
   }
   return { entries, bits };
 }
@@ -212,10 +202,7 @@ const FLUSH_AT = 4 * WINDOW;
  * Inflates one raw DEFLATE stream from `source`, passing the output to `sink` in pieces. Returns
  * with `source` just past the stream's last byte (the bits it read ahead are given back).
  */
-export function inflate(
-  source: ByteSource,
-  sink: (data: Uint8Array) => void,
-): void {
+export function inflate(source: ByteSource, sink: (data: Uint8Array) => void): void {
   const out = new Uint8Array(FLUSH_AT + WINDOW + 258);
   let pos = 0;
   let flushed = 0;
@@ -250,8 +237,7 @@ export function inflate(
     need(table.bits);
     const entry = table.entries[bitbuf & ((1 << table.bits) - 1)] as number;
     const length = entry & 15;
-    if (length === 0)
-      throw new GzipError("invalid compressed data--format violated");
+    if (length === 0) throw new GzipError("invalid compressed data--format violated");
     bitbuf >>>= length;
     bitcnt -= length;
     if (padding !== 0) checkEnd();
@@ -279,8 +265,7 @@ export function inflate(
         const length = bits(16);
         const inverse = bits(16);
         checkEnd();
-        if ((length ^ 0xffff) !== inverse)
-          throw new GzipError("invalid compressed data--format violated");
+        if ((length ^ 0xffff) !== inverse) throw new GzipError("invalid compressed data--format violated");
         let remaining = length;
         // Whole bytes still in the bit buffer come first.
         while (remaining > 0 && bitcnt >= 8) {
@@ -291,9 +276,7 @@ export function inflate(
         }
         while (remaining > 0) {
           if (pos >= FLUSH_AT) flush();
-          const piece = source.read(
-            Math.min(remaining, FLUSH_AT + WINDOW - pos),
-          );
+          const piece = source.read(Math.min(remaining, FLUSH_AT + WINDOW - pos));
           if (piece.length === 0) throw new GzipError("unexpected end of file");
           out.set(piece, pos);
           pos += piece.length;
@@ -311,11 +294,9 @@ export function inflate(
         const nlen = bits(5) + 257;
         const ndist = bits(5) + 1;
         const ncode = bits(4) + 4;
-        if (nlen > 286 || ndist > 30)
-          throw new GzipError("invalid compressed data--format violated");
+        if (nlen > 286 || ndist > 30) throw new GzipError("invalid compressed data--format violated");
         const codeLengths = new Uint8Array(19);
-        for (let i = 0; i < ncode; i += 1)
-          codeLengths[CLEN_ORDER[i] as number] = bits(3);
+        for (let i = 0; i < ncode; i += 1) codeLengths[CLEN_ORDER[i] as number] = bits(3);
         const codeTable = buildTable(codeLengths, 19);
         lengths.fill(0);
         for (let i = 0; i < nlen + ndist;) {
@@ -325,20 +306,17 @@ export function inflate(
             let repeat: number;
             let value = 0;
             if (symbol === 16) {
-              if (i === 0)
-                throw new GzipError("invalid compressed data--format violated");
+              if (i === 0) throw new GzipError("invalid compressed data--format violated");
               value = lengths[i - 1] as number;
               repeat = 3 + bits(2);
             } else if (symbol === 17) repeat = 3 + bits(3);
             else repeat = 11 + bits(7);
-            if (i + repeat > nlen + ndist)
-              throw new GzipError("invalid compressed data--format violated");
+            if (i + repeat > nlen + ndist) throw new GzipError("invalid compressed data--format violated");
             lengths.fill(value, i, i + repeat);
             i += repeat;
           }
         }
-        if (lengths[256] === 0)
-          throw new GzipError("invalid compressed data--format violated");
+        if (lengths[256] === 0) throw new GzipError("invalid compressed data--format violated");
         literals = buildTable(lengths.subarray(0, nlen), nlen);
         distances = buildTable(lengths.slice(nlen, nlen + ndist), ndist);
       } else throw new GzipError("invalid compressed data--format violated");
@@ -352,25 +330,18 @@ export function inflate(
         }
         if (symbol === 256) break;
         const index = symbol - 257;
-        if (index >= 29)
-          throw new GzipError("invalid compressed data--format violated");
-        const length =
-          (LENGTH_BASE[index] as number) + bits(LENGTH_EXTRA[index] as number);
+        if (index >= 29) throw new GzipError("invalid compressed data--format violated");
+        const length = (LENGTH_BASE[index] as number) + bits(LENGTH_EXTRA[index] as number);
         const code = decode(distances);
-        if (code >= 30)
-          throw new GzipError("invalid compressed data--format violated");
-        const distance =
-          (DIST_BASE[code] as number) + bits(DIST_EXTRA[code] as number);
+        if (code >= 30) throw new GzipError("invalid compressed data--format violated");
+        const distance = (DIST_BASE[code] as number) + bits(DIST_EXTRA[code] as number);
         // Everything inflated so far, as far back as the window reaches.
-        if (distance > pos)
-          throw new GzipError("invalid compressed data--format violated");
+        if (distance > pos) throw new GzipError("invalid compressed data--format violated");
         let from = pos - distance;
         if (distance >= length) {
           out.copyWithin(pos, from, from + length);
           pos += length;
-        } else
-          for (let k = 0; k < length; k += 1)
-            out[pos++] = out[from++] as number;
+        } else for (let k = 0; k < length; k += 1) out[pos++] = out[from++] as number;
         if (pos >= FLUSH_AT) flush();
       }
       checkEnd();
@@ -422,11 +393,9 @@ function zeroTerminated(source: ByteSource): string {
 /** Reads a member's header after its two magic bytes. */
 function readHeader(source: ByteSource): MemberHeader {
   const fixed = need(source, 8);
-  if (fixed[0] !== 8)
-    throw new GzipError(`unknown method ${fixed[0]} -- not supported`);
+  if (fixed[0] !== 8) throw new GzipError(`unknown method ${fixed[0]} -- not supported`);
   const flags = fixed[1] as number;
-  if ((flags & 0xe0) !== 0)
-    throw new GzipError(`has flags 0x${flags.toString(16)} -- not supported`);
+  if ((flags & 0xe0) !== 0) throw new GzipError(`has flags 0x${flags.toString(16)} -- not supported`);
   const mtime =
     ((fixed[2] as number) |
       ((fixed[3] as number) << 8) |
@@ -455,10 +424,7 @@ export type Decompressed = {
  * Throws `GzipError` with GNU gzip's wording; `"not in gzip format"` when the input does not start
  * with the gzip magic.
  */
-export function gunzip(
-  source: ByteSource,
-  sink: (data: Uint8Array) => void,
-): Decompressed {
+export function gunzip(source: ByteSource, sink: (data: Uint8Array) => void): Decompressed {
   let first: MemberHeader | undefined;
   for (;;) {
     const magic = source.read(2);
@@ -467,22 +433,15 @@ export function gunzip(
       if (magic.length < 2 || magic[0] !== 0x1f || magic[1] !== 0x8b) {
         // GNU gzip ignores trailing zeros quietly and warns about anything else.
         let zeros = magic.every((byte) => byte === 0);
-        for (
-          let chunk = source.chunk();
-          zeros && chunk.length > 0;
-          chunk = source.chunk()
-        )
+        for (let chunk = source.chunk(); zeros && chunk.length > 0; chunk = source.chunk())
           zeros = chunk.every((byte) => byte === 0);
         while (source.chunk().length > 0);
         return {
           header: first,
-          trailing: zeros
-            ? undefined
-            : "decompression OK, trailing garbage ignored",
+          trailing: zeros ? undefined : "decompression OK, trailing garbage ignored"
         };
       }
-    } else if (magic.length < 2 || magic[0] !== 0x1f || magic[1] !== 0x8b)
-      throw new GzipError("not in gzip format");
+    } else if (magic.length < 2 || magic[0] !== 0x1f || magic[1] !== 0x8b) throw new GzipError("not in gzip format");
     const header = readHeader(source);
     first ??= header;
     let crc = 0;
@@ -494,10 +453,8 @@ export function gunzip(
     });
     const trailer = need(source, 8);
     const view = new DataView(trailer.buffer, trailer.byteOffset, 8);
-    if (view.getUint32(0, true) !== crc)
-      throw new GzipError("invalid compressed data--crc error");
-    if (view.getUint32(4, true) !== size)
-      throw new GzipError("invalid compressed data--length error");
+    if (view.getUint32(0, true) !== crc) throw new GzipError("invalid compressed data--crc error");
+    if (view.getUint32(4, true) !== size) throw new GzipError("invalid compressed data--length error");
   }
   return { header: first, trailing: undefined };
 }
@@ -520,12 +477,8 @@ export class GzipWriter {
   constructor(options: CompressOptions, sink: (data: Uint8Array) => void) {
     this.#sink = sink;
     const name =
-      options.name === undefined
-        ? undefined
-        : Uint8Array.from(options.name, (char) => char.charCodeAt(0) & 0xff);
-    const header = new Uint8Array(
-      10 + (name === undefined ? 0 : name.length + 1),
-    );
+      options.name === undefined ? undefined : Uint8Array.from(options.name, (char) => char.charCodeAt(0) & 0xff);
+    const header = new Uint8Array(10 + (name === undefined ? 0 : name.length + 1));
     header.set([0x1f, 0x8b, 8, name === undefined ? 0 : FLAG_NAME]);
     new DataView(header.buffer).setUint32(4, options.mtime ?? 0, true);
     // XFL: 2 for the slowest level, 4 for the fastest; OS 3 is Unix.

@@ -6,11 +6,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-async function registry(
-  request: Request,
-  params: Promise<{ registryId: string }>,
-  method: "DELETE" | "PATCH"
-) {
+async function registry(request: Request, params: Promise<{ registryId: string }>, method: "DELETE" | "PATCH") {
   const registryId = uuidPathSegment((await params).registryId);
   if (registryId === undefined) return invalidCollaborationRoute(request);
   return forwardCollaborationMutation(request, {

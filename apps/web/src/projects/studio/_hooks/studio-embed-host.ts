@@ -20,14 +20,21 @@ export interface StudioEmbed {
 }
 
 /** Applies a view to the Studio's panels. */
-export function applyStudioView(session: Pick<StudioShellSession, "setIsEditorOpen" | "setIsFocusMode" | "setIsPreviewOpen">, view: EmbedView): void {
+export function applyStudioView(
+  session: Pick<StudioShellSession, "setIsEditorOpen" | "setIsFocusMode" | "setIsPreviewOpen">,
+  view: EmbedView
+): void {
   session.setIsFocusMode(false);
   session.setIsEditorOpen(view !== "preview");
   session.setIsPreviewOpen(view !== "editor");
 }
 
 /** Opens files as tabs and shows the first, as `?file=a,b` does. */
-export function openStudioFiles(session: StudioShellSession, paths: readonly string[], workspace = session.workspace): void {
+export function openStudioFiles(
+  session: StudioShellSession,
+  paths: readonly string[],
+  workspace = session.workspace
+): void {
   const [first, ...rest] = paths;
   if (first === undefined) return;
   for (const path of rest.toReversed()) session.selectFile(path, workspace, "pin");
@@ -60,7 +67,9 @@ export function useStudioEmbedHost(session: StudioShellSession): void {
         openFile: (paths) => {
           const current = sessionRef.current;
           const workspace = readyWorkspace(current);
-          const missing = paths.find((path) => !workspace.files.some((file) => file.path === path && file.kind === "text"));
+          const missing = paths.find(
+            (path) => !workspace.files.some((file) => file.path === path && file.kind === "text")
+          );
           if (missing !== undefined) throw new EmbedProtocolError("NOT_FOUND", `no text file at ${missing}`);
           current.setIsEditorOpen(true);
           openStudioFiles(current, paths, workspace);
@@ -74,7 +83,8 @@ export function useStudioEmbedHost(session: StudioShellSession): void {
 
 function readyWorkspace(session: StudioShellSession) {
   const adapter = session.adapterRef.current;
-  if (!session.hasWorkspace || adapter === undefined) throw new EmbedProtocolError("NOT_READY", "the project has not loaded yet");
+  if (!session.hasWorkspace || adapter === undefined)
+    throw new EmbedProtocolError("NOT_READY", "the project has not loaded yet");
   return adapter.workspace.getState();
 }
 
@@ -140,7 +150,10 @@ function applyDiff(session: StudioShellSession, diff: FsDiff): void {
   }
 }
 
-function createParents(workspace: NonNullable<StudioShellSession["adapterRef"]["current"]>["workspace"], path: string): void {
+function createParents(
+  workspace: NonNullable<StudioShellSession["adapterRef"]["current"]>["workspace"],
+  path: string
+): void {
   const segments = path.split("/").slice(0, -1);
   for (let index = 1; index <= segments.length; index += 1) {
     const directory = segments.slice(0, index).join("/");

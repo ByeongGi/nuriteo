@@ -27,7 +27,10 @@ try {
   page.on("pageerror", (error) => console.error("page error:", error));
   if (process.env["TRACE"] === "1") page.on("console", (message) => console.log("page:", message.text()));
   await page.route("**/kernel_wasm.wasm", (route) =>
-    route.fulfill({ body: fs.readFileSync(wasmPath), headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" } })
+    route.fulfill({
+      body: fs.readFileSync(wasmPath),
+      headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
+    })
   );
   await page.goto(baseUrl, { waitUntil: "load" });
   const result = await page.evaluate(
@@ -58,14 +61,18 @@ try {
       };
       const drain = async (reader, fd) => {
         let text = "";
-        for (let chunk = await reader.read(fd, 4096); chunk.byteLength > 0; chunk = await reader.read(fd, 4096)) text += decoder.decode(chunk.slice());
+        for (let chunk = await reader.read(fd, 4096); chunk.byteLength > 0; chunk = await reader.read(fd, 4096))
+          text += decoder.decode(chunk.slice());
         return text;
       };
 
       const { kernelWorker, client, shell, reader } = await boot();
       const [pipeRead, pipeWrite] = await shell.pipe2(O.O_CLOEXEC);
       const [outRead, outWrite] = await shell.pipe2(O.O_CLOEXEC);
-      const echo = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/echo`, { argv: ["echo", "in", "chrome"], actions: [{ kind: "dup2", from: pipeWrite, to: 1 }] });
+      const echo = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/echo`, {
+        argv: ["echo", "in", "chrome"],
+        actions: [{ kind: "dup2", from: pipeWrite, to: 1 }]
+      });
       const cat = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/cat`, {
         argv: ["cat"],
         actions: [
@@ -75,7 +82,10 @@ try {
       });
       for (const fd of [pipeRead, pipeWrite, outWrite]) await shell.close(fd);
       const piped = await drain(reader, outRead);
-      const statuses = [waitStatus((await reader.wait4(echo, 0)).wstatus), waitStatus((await reader.wait4(cat, 0)).wstatus)];
+      const statuses = [
+        waitStatus((await reader.wait4(echo, 0)).wstatus),
+        waitStatus((await reader.wait4(cat, 0)).wstatus)
+      ];
 
       const [sigRead, sigWrite] = await shell.pipe2(O.O_CLOEXEC);
       const [inRead, inWrite] = await shell.pipe2(O.O_CLOEXEC);
@@ -98,13 +108,19 @@ try {
       const survived = waitStatus((await reader.wait4(survivor, 0)).wstatus);
 
       const [treeRead, treeWrite] = await shell.pipe2(O.O_CLOEXEC);
-      const tree = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/tree`, { argv: ["tree", "2", "4"], actions: [{ kind: "dup2", from: treeWrite, to: 1 }] });
+      const tree = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/tree`, {
+        argv: ["tree", "2", "4"],
+        actions: [{ kind: "dup2", from: treeWrite, to: 1 }]
+      });
       await shell.close(treeWrite);
       const treeCount = (await drain(reader, treeRead)).trim();
       await reader.wait4(tree, 0);
       const residue = async () => {
         const [read, write] = await shell.pipe2(O.O_CLOEXEC);
-        const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/residue`, { argv: ["residue"], actions: [{ kind: "dup2", from: write, to: 1 }] });
+        const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/residue`, {
+          argv: ["residue"],
+          actions: [{ kind: "dup2", from: write, to: 1 }]
+        });
         await shell.close(write);
         const text = await drain(reader, read);
         await shell.close(read);
@@ -123,15 +139,31 @@ try {
         bench.push(summarize(await sampleSpawns(machine.shell, machine.reader, spawns)));
         machine.kernelWorker.terminate();
       }
-      return { isolated: globalThis.crossOriginIsolated, piped, statuses, seen, survived, treeCount, residues, snapshot, bench };
+      return {
+        isolated: globalThis.crossOriginIsolated,
+        piped,
+        statuses,
+        seen,
+        survived,
+        treeCount,
+        residues,
+        snapshot,
+        bench
+      };
     },
     { runs: RUNS, spawns: SPAWNS, entry: RUNNER_ENTRY }
   );
 
   assert.equal(result.isolated, true);
   assert.equal(result.piped, "in chrome\n", "echo | cat across two process workers nested in the kernel worker");
-  assert.deepEqual(result.statuses, [{ kind: "exited", code: 0 }, { kind: "exited", code: 0 }]);
-  assert.ok(result.seen.includes("caught 15\n") && result.seen.includes("read bye\n"), `the SIGTERM handler ran and the process went on: ${JSON.stringify(result.seen)}`);
+  assert.deepEqual(result.statuses, [
+    { kind: "exited", code: 0 },
+    { kind: "exited", code: 0 }
+  ]);
+  assert.ok(
+    result.seen.includes("caught 15\n") && result.seen.includes("read bye\n"),
+    `the SIGTERM handler ran and the process went on: ${JSON.stringify(result.seen)}`
+  );
   assert.deepEqual(result.survived, { kind: "exited", code: 0 });
   assert.equal(result.treeCount, "21", "a tree of 21 processes");
   assert.equal(result.residues.length, 53);
@@ -139,11 +171,19 @@ try {
     assert.equal(text, "undefined\n", "a pooled worker runs one process: none sees a global another left");
     assert.deepEqual(status, { kind: "exited", code: 0 });
   }
-  assert.deepEqual(result.snapshot.processes.map((process) => process.runner), [false], "only the shell is left");
+  assert.deepEqual(
+    result.snapshot.processes.map((process) => process.runner),
+    [false],
+    "only the shell is left"
+  );
   assert.equal(result.snapshot.runners, 0, "every worker was terminated");
-  console.log("processes browser smoke ok: pipeline, SIGTERM handler, 21-process tree, no global left between pooled workers alone or in a burst of 50, no worker left");
+  console.log(
+    "processes browser smoke ok: pipeline, SIGTERM handler, 21-process tree, no global left between pooled workers alone or in a burst of 50, no worker left"
+  );
   result.bench.forEach((summary, index) => {
-    const fields = Object.entries(summary).map(([key, { median, p99 }]) => `${key} ${median.toFixed(2)}/${p99.toFixed(2)}`);
+    const fields = Object.entries(summary).map(
+      ([key, { median, p99 }]) => `${key} ${median.toFixed(2)}/${p99.toFixed(2)}`
+    );
     console.log(`chrome run ${index + 1} (${SPAWNS} spawns, median/p99 ms): ${fields.join(", ")}`);
   });
 } finally {

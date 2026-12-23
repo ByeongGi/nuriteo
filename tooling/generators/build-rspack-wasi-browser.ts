@@ -20,7 +20,10 @@ const sharedBufferDecoderPlugin = {
   transform(source: string, id: string) {
     const wasiLogDecode = "new TextDecoder().decode(buffer.subarray(lastBegin, index))";
     if (id.includes("/@tybys/wasm-util/") && source.includes(wasiLogDecode)) {
-      return source.replaceAll(wasiLogDecode, "new TextDecoder().decode(new Uint8Array(buffer.subarray(lastBegin, index)))");
+      return source.replaceAll(
+        wasiLogDecode,
+        "new TextDecoder().decode(new Uint8Array(buffer.subarray(lastBegin, index)))"
+      );
     }
     if (id.includes("/@tybys/wasm-util/") && /\/wasi\/util\.(?:mjs|js)$/.test(id)) {
       const sharedSlice = "? view.slice(start, end)";
@@ -38,34 +41,43 @@ await build({
   configFile: false,
   publicDir: false,
   root: packageRoot,
-  plugins: [sharedBufferDecoderPlugin, {
-    name: "nuriteo-rspack-wasi-static-assets",
-    enforce: "pre",
-    transform(source, id) {
-      if (id !== path.join(packageRoot, "rspack.wasi-browser.js")) return null;
-      const wasmExpression = "new URL('./rspack.wasm32-wasi.wasm', import.meta.url).href";
-      const workerExpression = "new URL('./wasi-worker-browser.mjs', import.meta.url)";
-      const workerErrorHandler = `    worker.addEventListener('error', (event) => {
+  plugins: [
+    sharedBufferDecoderPlugin,
+    {
+      name: "nuriteo-rspack-wasi-static-assets",
+      enforce: "pre",
+      transform(source, id) {
+        if (id !== path.join(packageRoot, "rspack.wasi-browser.js")) return null;
+        const wasmExpression = "new URL('./rspack.wasm32-wasi.wasm', import.meta.url).href";
+        const workerExpression = "new URL('./wasi-worker-browser.mjs', import.meta.url)";
+        const workerErrorHandler = `    worker.addEventListener('error', (event) => {
       if (event.data && typeof event.data === 'object' && event.data.type === 'error') {
         window.dispatchEvent(new CustomEvent('napi-rs-worker-error', { detail: event.data }))
       }
     })`;
-      assert.equal(source.split(wasmExpression).length - 1, 1, "unexpected Rspack WASM URL expression");
-      assert.equal(source.split(workerExpression).length - 1, 1, "unexpected Rspack worker URL expression");
-      assert.equal(source.split(workerErrorHandler).length - 1, 1, "unexpected Rspack worker error handler");
-      return source
-        .replace(wasmExpression, JSON.stringify("/vendor/rspack-2.2.4/assets/rspack.wasm"))
-        .replace(workerExpression, "new URL('/vendor/rspack-2.2.4/assets/wasi-worker-browser.mjs', self.location.href)")
-        .replace(workerErrorHandler, `    worker.addEventListener('message', (event) => {
+        assert.equal(source.split(wasmExpression).length - 1, 1, "unexpected Rspack WASM URL expression");
+        assert.equal(source.split(workerExpression).length - 1, 1, "unexpected Rspack worker URL expression");
+        assert.equal(source.split(workerErrorHandler).length - 1, 1, "unexpected Rspack worker error handler");
+        return source
+          .replace(wasmExpression, JSON.stringify("/vendor/rspack-2.2.4/assets/rspack.wasm"))
+          .replace(
+            workerExpression,
+            "new URL('/vendor/rspack-2.2.4/assets/wasi-worker-browser.mjs', self.location.href)"
+          )
+          .replace(
+            workerErrorHandler,
+            `    worker.addEventListener('message', (event) => {
     if (event.data && typeof event.data === 'object' && event.data.type === 'error') {
       console.error('[rspack-wasi-worker]', event.data.error || event.data)
     }
   })
   worker.addEventListener('error', (event) => {
     console.error('[rspack-wasi-worker]', event.error || event.message || event)
-  })`);
+  })`
+          );
+      }
     }
-  }],
+  ],
   build: {
     assetsInlineLimit: 0,
     emptyOutDir: true,
@@ -135,23 +147,29 @@ const files = walkFiles(outputRoot).map((file) => ({
   bytes: fs.statSync(file).size,
   sha256: crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex")
 }));
-fs.writeFileSync(path.join(outputRoot, "asset-manifest.json"), `${JSON.stringify({ version: packageJson.version, files }, null, 2)}\n`);
+fs.writeFileSync(
+  path.join(outputRoot, "asset-manifest.json"),
+  `${JSON.stringify({ version: packageJson.version, files }, null, 2)}\n`
+);
 process.stdout.write(`${JSON.stringify({ version: packageJson.version, files }, null, 2)}\n`);
 
 function walkFiles(root: string): string[] {
-  return fs.readdirSync(root, { withFileTypes: true }).flatMap((entry) => {
-    const file = path.join(root, entry.name);
-    return entry.isDirectory() ? walkFiles(file) : [file];
-  }).sort();
+  return fs
+    .readdirSync(root, { withFileTypes: true })
+    .flatMap((entry) => {
+      const file = path.join(root, entry.name);
+      return entry.isDirectory() ? walkFiles(file) : [file];
+    })
+    .sort();
 }
 
 function normalizeGeneratedText(value: string): string {
   const normalized = value
     .replace(/\r\n?/g, "\n")
     .split("\n")
-    .map((line) => line
-      .replace(/^[\t ]+/, (indentation) => indentation.replace(/ +(?=\t)/g, ""))
-      .replace(/[\t ]+$/g, ""))
+    .map((line) =>
+      line.replace(/^[\t ]+/, (indentation) => indentation.replace(/ +(?=\t)/g, "")).replace(/[\t ]+$/g, "")
+    )
     .join("\n");
   return normalized.endsWith("\n") ? normalized : `${normalized}\n`;
 }

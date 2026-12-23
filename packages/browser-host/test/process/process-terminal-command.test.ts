@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 
-import {
-  createHostProcessShellCommand,
-  HostProcessTable
-} from "../../../browser-host/src/index.ts";
+import { createHostProcessShellCommand, HostProcessTable } from "../../../browser-host/src/index.ts";
 import { createTerminalSession } from "../../../node-runtime/src/index.ts";
 
 class TerminalWorker {
@@ -18,7 +15,10 @@ class TerminalWorker {
   }
 
   removeEventListener(type, listener) {
-    this.listeners.set(type, (this.listeners.get(type) || []).filter((item) => item !== listener));
+    this.listeners.set(
+      type,
+      (this.listeners.get(type) || []).filter((item) => item !== listener)
+    );
   }
 
   postMessage(message) {
@@ -72,7 +72,10 @@ assert.equal(terminal.write("early input\n"), true, "terminal input is accepted 
 await new Promise((resolve) => setTimeout(resolve, 0));
 assert.equal(terminal.activeEntry.command, "vite dev");
 assert.equal(chunks[0].data, "vite dev server ready\n");
-assert.equal(workers[0].messages.some((message) => message.type === "stdin" && message.data === "early input\n"), true);
+assert.equal(
+  workers[0].messages.some((message) => message.type === "stdin" && message.data === "early input\n"),
+  true
+);
 const [processOutput] = table.output(1);
 assert.equal(processOutput.data, "vite dev server ready\n");
 assert.equal(table.writeStdin(1, "q\n"), true);
@@ -82,12 +85,15 @@ assert.equal(result.exitCode, 0);
 assert.equal(result.stdout, "vite dev server ready\n");
 assert.equal(result.stderr, "stopping\n");
 assert.equal(result.entry.status, "completed");
-assert.deepEqual(chunks.map((chunk) => `${chunk.stream}:${chunk.data.trim()}`), [
-  "stdout:vite dev server ready",
-  "stderr:stopping"
-]);
+assert.deepEqual(
+  chunks.map((chunk) => `${chunk.stream}:${chunk.data.trim()}`),
+  ["stdout:vite dev server ready", "stderr:stopping"]
+);
 assert.equal(workers[0].terminated, true);
-assert.equal(workers[0].messages.some((message) => message.type === "stdin" && message.data === "q\n"), true);
+assert.equal(
+  workers[0].messages.some((message) => message.type === "stdin" && message.data === "q\n"),
+  true
+);
 
 const cancelWorkers = [];
 const cancelTable = new HostProcessTable({

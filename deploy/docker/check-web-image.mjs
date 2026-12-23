@@ -9,9 +9,7 @@ validateDockerfile(dockerfile);
 validateBuildContext();
 verifyDriftDetection();
 
-console.log(
-  "web image contract ok (pinned standalone build, non-root distroless runtime, allowlisted context)"
-);
+console.log("web image contract ok (pinned standalone build, non-root distroless runtime, allowlisted context)");
 
 function validateDockerfile(source) {
   const instructions = source
@@ -39,7 +37,9 @@ function validateDockerfile(source) {
   );
   const builderStart = instructions.indexOf(fromInstructions[1]);
   assert.deepEqual(
-    instructions.slice(builderStart + 1, instructions.indexOf(fromInstructions[2])).filter((line) => line.includes("NURITEO_VIRTUAL_KERNEL")),
+    instructions
+      .slice(builderStart + 1, instructions.indexOf(fromInstructions[2]))
+      .filter((line) => line.includes("NURITEO_VIRTUAL_KERNEL")),
     [],
     "the default builder must not see the virtual kernel flag"
   );
@@ -52,11 +52,7 @@ function validateDockerfile(source) {
     instructions.includes("RUN pnpm install --frozen-lockfile --filter @nuriteo/web..."),
     "web dependencies must use the frozen root lockfile"
   );
-  assert.match(
-    source,
-    /RUN pnpm --filter @nuriteo\/web build\s*\\/u,
-    "builder must run the Web production build"
-  );
+  assert.match(source, /RUN pnpm --filter @nuriteo\/web build\s*\\/u, "builder must run the Web production build");
   assert(
     instructions.includes("COPY packages/api-client/package.json packages/api-client/package.json") &&
       instructions.includes("COPY packages/api-client packages/api-client"),
@@ -67,9 +63,20 @@ function validateDockerfile(source) {
   const workspacePackages = Object.entries(webPackage.dependencies)
     .filter(([, range]) => range.startsWith("workspace:"))
     .map(([name]) => `packages/${name.replace("@nuriteo/", "")}`);
-  for (const [stage, next] of [[1, 2], [3, 4]]) {
-    const copies = instructions.slice(instructions.indexOf(fromInstructions[stage]), instructions.indexOf(fromInstructions[next]));
-    for (const directory of [...workspacePackages, "packages/node-layer", "packages/module-loader", "packages/process-runtime"]) {
+  for (const [stage, next] of [
+    [1, 2],
+    [3, 4]
+  ]) {
+    const copies = instructions.slice(
+      instructions.indexOf(fromInstructions[stage]),
+      instructions.indexOf(fromInstructions[next])
+    );
+    for (const directory of [
+      ...workspacePackages,
+      "packages/node-layer",
+      "packages/module-loader",
+      "packages/process-runtime"
+    ]) {
       assert(copies.includes(`COPY ${directory} ${directory}`), `${fromInstructions[stage]} must copy ${directory}`);
     }
   }
@@ -101,10 +108,7 @@ function validateDockerfile(source) {
   assert.deepEqual(runtimeInstructions, requiredRuntimeInstructions);
 
   assert(!instructions.some((line) => line.startsWith("ADD ")), "ADD is not allowed");
-  assert(
-    !instructions.some((line) => /^COPY\s+\.\s/u.test(line)),
-    "the repository root must not be copied wholesale"
-  );
+  assert(!instructions.some((line) => /^COPY\s+\.\s/u.test(line)), "the repository root must not be copied wholesale");
   assert.doesNotMatch(
     source,
     /(?:ARG|ENV)\s+(?:NEXT_PUBLIC_|NURITEO_INTERNAL_API_URL)/u,
@@ -207,10 +211,7 @@ function verifyDriftDetection() {
     dockerfile.replace("COPY packages/embed-sdk packages/embed-sdk\n", ""),
     dockerfile.replace("COPY packages/process-runtime packages/process-runtime\n", ""),
     dockerfile.replace("ARG NURITEO_VIRTUAL_KERNEL=0", "ARG NURITEO_VIRTUAL_KERNEL=1"),
-    dockerfile.replace(
-      'ENTRYPOINT ["/nodejs/bin/node", "apps/web/server.js"]',
-      'ENTRYPOINT ["npm", "start"]'
-    )
+    dockerfile.replace('ENTRYPOINT ["/nodejs/bin/node", "apps/web/server.js"]', 'ENTRYPOINT ["npm", "start"]')
   ];
 
   for (const [index, mutation] of mutations.entries()) {

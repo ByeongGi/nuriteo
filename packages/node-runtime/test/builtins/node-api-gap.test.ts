@@ -12,7 +12,9 @@ assert.ok(Array.isArray(gap.gaps));
 assert.ok(Array.isArray(gap.callTraces));
 
 const gapsByName = new Map(gap.gaps.map((entry) => [entry.builtin, entry]));
-const unsupported = getUnsupportedBuiltins().map((binding) => binding.name).sort();
+const unsupported = getUnsupportedBuiltins()
+  .map((binding) => binding.name)
+  .sort();
 
 for (const name of unsupported) {
   const entry = gapsByName.get(name);

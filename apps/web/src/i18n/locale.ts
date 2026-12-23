@@ -41,7 +41,11 @@ export function negotiateLocale(acceptLanguage: string | null | undefined): Loca
       const quality = parameters
         .map((parameter) => /^\s*q=([0-9.]+)\s*$/u.exec(parameter)?.[1])
         .find((value) => value !== undefined);
-      return { index, language: tag.trim().toLowerCase().split("-")[0] ?? "", quality: quality === undefined ? 1 : Number(quality) };
+      return {
+        index,
+        language: tag.trim().toLowerCase().split("-")[0] ?? "",
+        quality: quality === undefined ? 1 : Number(quality)
+      };
     })
     .filter((range) => range.language !== "" && Number.isFinite(range.quality) && range.quality > 0)
     .sort((left, right) => right.quality - left.quality || left.index - right.index);
@@ -62,7 +66,11 @@ export function parseLocaleFallback(value: string | undefined): LocaleFallback {
 }
 
 /** The language picked in account settings wins, then the instance default (or the browser's). */
-export function resolveLocale({ acceptLanguage, cookie, fallback = DEFAULT_LOCALE }: Readonly<{
+export function resolveLocale({
+  acceptLanguage,
+  cookie,
+  fallback = DEFAULT_LOCALE
+}: Readonly<{
   acceptLanguage?: string | null | undefined;
   cookie?: string | undefined;
   fallback?: LocaleFallback | undefined;

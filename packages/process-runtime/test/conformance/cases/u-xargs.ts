@@ -33,12 +33,16 @@ export const CASES: readonly Case[] = [
   { name: "parallel-status", script: "xargs -P 3 -n 1 grep -q zzz; echo $?", stdin: "a.txt b.txt words.txt\n" },
   { name: "status-123", script: "xargs grep -q zzz; echo $?", stdin: "a.txt\n" },
   { name: "status-124", script: "xargs sh -c 'exit 255'; echo $?", stdin: "a\n", stderr: "exact" },
-  { name: "status-125", script: "sh -c 'xargs cat 2>err; echo $? >st' | true; cat st err", stdin: "lines.txt ".repeat(1000) },
+  {
+    name: "status-125",
+    script: "sh -c 'xargs cat 2>err; echo $? >st' | true; cat st err",
+    stdin: "lines.txt ".repeat(1000)
+  },
   { name: "status-126", script: "xargs ./a.txt; echo $?", stdin: "x\n", stderr: "exact" },
   { name: "status-127", script: "xargs nosuchcmd; echo $?", stdin: "x\n", stderr: "exact" },
   { name: "status-stop-after-255", script: "xargs -n 1 sh -c 'exit 255'; echo $?", stdin: "a b c\n" },
   { name: "unmatched-quote", script: `xargs ${SHOW}; echo $?`, stdin: "a 'b\n", stderr: "exact" },
-  { name: "unmatched-double", script: `xargs ${SHOW}; echo $?`, stdin: "\"a\nb\"\n" },
+  { name: "unmatched-double", script: `xargs ${SHOW}; echo $?`, stdin: '"a\nb"\n' },
   { name: "command-with-options", script: "xargs grep -n alpha", stdin: "a.txt dir/sub/deep.txt\n" },
   { name: "stdin-of-command", script: "xargs cat", stdin: "a.txt\n" },
   { name: "names-with-spaces", script: "xargs -d '\\n' cat", stdin: "space name.txt\n" },

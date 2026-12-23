@@ -1,7 +1,4 @@
-import type {
-  ProjectWorkspaceEditorBridge,
-  ProjectWorkspaceStore
-} from "../../browser-host/src/storage/index.ts";
+import type { ProjectWorkspaceEditorBridge, ProjectWorkspaceStore } from "../../browser-host/src/storage/index.ts";
 import type {
   MaterializedProject,
   ProjectHealthReport,
@@ -27,10 +24,7 @@ import type {
   PreviewSession
 } from "../../preview/src/index.ts";
 import type { RuntimeRecoveryActionKind } from "../../browser-host/src/observability/recovery-actions.ts";
-import type {
-  HostProcessStatus,
-  HostProcessTable
-} from "../../browser-host/src/process/index.ts";
+import type { HostProcessStatus, HostProcessTable } from "../../browser-host/src/process/index.ts";
 import type { CompletionResult, TerminalRunOptions, TerminalRunResult } from "../../node-runtime/src/shell/index.ts";
 
 export type ProductWorkflow = ViteProductWorkflow | NextProductWorkflow;
@@ -47,10 +41,12 @@ export interface PreviewProjectFile {
   readonly bytes: Uint8Array;
 }
 
-export type PreviewProjectFileInput = PreviewProjectFile | {
-  readonly path: string;
-  readonly content: string;
-};
+export type PreviewProjectFileInput =
+  | PreviewProjectFile
+  | {
+      readonly path: string;
+      readonly content: string;
+    };
 
 export interface PreviewChangeStatus {
   dirty: string[];
@@ -173,7 +169,12 @@ export interface PreviewWorkflowController {
   resolveWriterConflict(): void;
   runRecoveryAction(kind: RuntimeRecoveryActionKind | string): Promise<unknown>;
   simulateQuotaPressure(bytes?: number): void;
-  runShellCommand(command: string, terminalId?: string, onOutput?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void, options?: TerminalRunOptions): Promise<TerminalRunResult>;
+  runShellCommand(
+    command: string,
+    terminalId?: string,
+    onOutput?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void,
+    options?: TerminalRunOptions
+  ): Promise<TerminalRunResult>;
   /** Tab completion for the text before the cursor in a terminal's shell. */
   completeShell(before: string, terminalId?: string): CompletionResult;
   /** True when the shell needs more lines before the command can run (open quote, here-document, trailing |). */

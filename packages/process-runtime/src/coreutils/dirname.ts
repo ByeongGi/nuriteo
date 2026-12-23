@@ -13,7 +13,8 @@ function parent(path: string): string {
 export default utility({
   name: "dirname",
   usage: "[OPTION] NAME...",
-  summary: "Output each NAME with its last non-slash component and trailing slashes removed; if NAME contains no /'s, output '.' (meaning the current directory).",
+  summary:
+    "Output each NAME with its last non-slash component and trailing slashes removed; if NAME contains no /'s, output '.' (meaning the current directory).",
   options: [{ key: "z", short: "z", long: "zero", help: "end each output line with NUL, not newline" }],
   main(run) {
     if (run.operands.length === 0) run.usage("missing operand");

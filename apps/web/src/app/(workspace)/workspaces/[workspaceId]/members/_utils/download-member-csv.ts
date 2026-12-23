@@ -10,7 +10,10 @@ export function downloadMemberCsv(members: readonly OrganizationMember[]): void 
 }
 
 function createMemberCsv(members: readonly OrganizationMember[]): string {
-  const rows = [["display_name", "role", "user_id"], ...members.map((member) => [member.displayName, member.role, member.userId])];
+  const rows = [
+    ["display_name", "role", "user_id"],
+    ...members.map((member) => [member.displayName, member.role, member.userId])
+  ];
   return rows.map((row) => row.map(csvCell).join(",")).join("\n");
 }
 

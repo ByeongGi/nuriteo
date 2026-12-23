@@ -5,7 +5,15 @@ export function restoreImportMetaInStringLiterals(source: string): string {
   const output: string[] = [];
   type LexicalContext = {
     braceDepth?: number;
-    type: "normal" | "template-expression" | "single" | "double" | "template" | "regex" | "line-comment" | "block-comment";
+    type:
+      | "normal"
+      | "template-expression"
+      | "single"
+      | "double"
+      | "template"
+      | "regex"
+      | "line-comment"
+      | "block-comment";
   };
   const contexts: LexicalContext[] = [{ type: "normal" }];
   let escaped = false;
@@ -40,7 +48,11 @@ export function restoreImportMetaInStringLiterals(source: string): string {
         previousSignificant = "{";
         continue;
       }
-      if ((context.type === "single" && char === "'") || (context.type === "double" && char === "\"") || (context.type === "template" && char === "`")) {
+      if (
+        (context.type === "single" && char === "'") ||
+        (context.type === "double" && char === '"') ||
+        (context.type === "template" && char === "`")
+      ) {
         contexts.pop();
       }
       continue;
@@ -98,7 +110,7 @@ export function restoreImportMetaInStringLiterals(source: string): string {
       escaped = false;
       continue;
     }
-    if (char === "\"") {
+    if (char === '"') {
       contexts.push({ type: "double" });
       escaped = false;
       continue;
@@ -121,26 +133,27 @@ export function restoreImportMetaInStringLiterals(source: string): string {
   return output.join("");
 }
 
-
-export function protectImportExportLinesInsideLiterals(source: string): { restore: (value: string) => string; source: string } {
+export function protectImportExportLinesInsideLiterals(source: string): {
+  restore: (value: string) => string;
+  source: string;
+} {
   const importToken = "__NURITEO_LITERAL_IMPORT__";
   const exportToken = "__NURITEO_LITERAL_EXPORT__";
   const literalLineStarts = literalLineStartMask(source);
   const lines = source.split("\n");
   return {
     source: lines
-      .map((line, index) => literalLineStarts[index]
-        ? line
-          .replace(/^([ \t]*)import(?=\s|["'{*])/, `$1${importToken}`)
-          .replace(/^([ \t]*)export\b/, `$1${exportToken}`)
-        : line)
+      .map((line, index) =>
+        literalLineStarts[index]
+          ? line
+              .replace(/^([ \t]*)import(?=\s|["'{*])/, `$1${importToken}`)
+              .replace(/^([ \t]*)export\b/, `$1${exportToken}`)
+          : line
+      )
       .join("\n"),
-    restore: (value: string) => value
-      .replaceAll(importToken, "import")
-      .replaceAll(exportToken, "export")
+    restore: (value: string) => value.replaceAll(importToken, "import").replaceAll(exportToken, "export")
   };
 }
-
 
 function literalLineStartMask(source: string): boolean[] {
   const mask: boolean[] = [false];
@@ -167,7 +180,7 @@ function literalLineStartMask(source: string): boolean[] {
         escaped = true;
         continue;
       }
-      if ((context === "single" && char === "'") || (context === "double" && char === "\"")) contexts.pop();
+      if ((context === "single" && char === "'") || (context === "double" && char === '"')) contexts.pop();
       continue;
     }
 
@@ -195,7 +208,7 @@ function literalLineStartMask(source: string): boolean[] {
       escaped = false;
       continue;
     }
-    if (char === "\"") {
+    if (char === '"') {
       contexts.push("double");
       escaped = false;
       continue;
@@ -223,7 +236,6 @@ function literalLineStartMask(source: string): boolean[] {
 
   return mask;
 }
-
 
 export function stripBlockComments(source: string): string {
   const output: string[] = [];
@@ -263,7 +275,11 @@ export function stripBlockComments(source: string): string {
         escaped = true;
         continue;
       }
-      if ((state === "single" && char === "'") || (state === "double" && char === "\"") || (state === "template" && char === "`")) {
+      if (
+        (state === "single" && char === "'") ||
+        (state === "double" && char === '"') ||
+        (state === "template" && char === "`")
+      ) {
         state = "normal";
       }
       continue;
@@ -305,7 +321,7 @@ export function stripBlockComments(source: string): string {
       continue;
     }
     if (char === "'") state = "single";
-    if (char === "\"") state = "double";
+    if (char === '"') state = "double";
     if (char === "`") state = "template";
     output.push(char);
     if (!/\s/.test(char)) previousSignificant = char;
@@ -314,21 +330,24 @@ export function stripBlockComments(source: string): string {
   return output.join("");
 }
 
-
 function isRegexStart(previousSignificant: string): boolean {
   return !previousSignificant || "([{=:;,!&|?+-*~%^<>".includes(previousSignificant);
 }
 
-
-export function prepareSyncEsmSource(source: string, importMetaRewriteMode: ImportMetaRewriteMode = "preserve-string-literals"): string {
+export function prepareSyncEsmSource(
+  source: string,
+  importMetaRewriteMode: ImportMetaRewriteMode = "preserve-string-literals"
+): string {
   return prepareEsmSource(source, importMetaRewriteMode).replace(/\bawait\s+__import\(/g, "__import(");
 }
 
-
 export function isPromiseLike(value: unknown): value is Promise<unknown> {
-  return (typeof value === "object" || typeof value === "function") && value !== null && typeof (value as { then?: unknown }).then === "function";
+  return (
+    (typeof value === "object" || typeof value === "function") &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
 }
-
 
 export function collectDeclarationExports(source: string): string[] {
   const names = new Set<string>();
@@ -339,17 +358,17 @@ export function collectDeclarationExports(source: string): string[] {
   return [...names];
 }
 
-
 export function collectDefaultDeclarationExport(source: string): string | null {
   const match = source.match(/^[ \t]*export\s+default\s+(?:async\s+)?(?:function|class)\s+([A-Za-z_$][\w$]*)\b/m);
   return match?.[1] ?? null;
 }
 
-
 export function hasAnonymousDefaultDeclarationExport(source: string): boolean {
-  return /^[ \t]*export\s+default\s+(?:async\s+)?function\s*\(/m.test(source) || /^[ \t]*export\s+default\s+class(?:\s+extends\b|\s*\{)/m.test(source);
+  return (
+    /^[ \t]*export\s+default\s+(?:async\s+)?function\s*\(/m.test(source) ||
+    /^[ \t]*export\s+default\s+class(?:\s+extends\b|\s*\{)/m.test(source)
+  );
 }
-
 
 export function rewriteDefaultAndNamedImport(defaultName: string, named: string, specifier: string): string {
   const temp = `__esm_${defaultName}`;
@@ -360,12 +379,18 @@ export function rewriteDefaultAndNamedImport(defaultName: string, named: string,
   ].join("\n");
 }
 
-
-export function rewriteDefaultAndNamespaceImport(defaultName: string, namespaceName: string, specifier: string): string {
+export function rewriteDefaultAndNamespaceImport(
+  defaultName: string,
+  namespaceName: string,
+  specifier: string
+): string {
   const temp = `__esm_${defaultName}_${namespaceName}`;
-  return [`const ${temp} = await __import("${specifier}");`, `const ${defaultName} = ${temp}.default;`, `const ${namespaceName} = ${temp};`].join("\n");
+  return [
+    `const ${temp} = await __import("${specifier}");`,
+    `const ${defaultName} = ${temp}.default;`,
+    `const ${namespaceName} = ${temp};`
+  ].join("\n");
 }
-
 
 export function rewriteNamedImportBindings(clause: string): string {
   return clause
@@ -375,7 +400,6 @@ export function rewriteNamedImportBindings(clause: string): string {
     .map((binding) => binding.replace(/\s+as\s+/g, ": "))
     .join(", ");
 }
-
 
 export function rewriteNamedExport(clause: string): string {
   return clause
@@ -391,7 +415,6 @@ export function rewriteNamedExport(clause: string): string {
     .filter(Boolean)
     .join("\n");
 }
-
 
 export function rewriteNamedReExport(clause: string, specifier: string): string {
   const temp = `__reexport_${Math.abs(hashString(`${specifier}:${clause}`))}`;
@@ -411,7 +434,6 @@ export function rewriteNamedReExport(clause: string, specifier: string): string 
   ].join("\n");
 }
 
-
 export function rewriteStarReExport(specifier: string): string {
   const temp = `__reexport_all_${Math.abs(hashString(specifier))}`;
   return [
@@ -421,7 +443,6 @@ export function rewriteStarReExport(specifier: string): string {
     "}"
   ].join("\n");
 }
-
 
 export function rewriteDestructuredConstExport(destructuring: string, expression: string): string {
   const exports = destructuring
@@ -442,17 +463,14 @@ export function rewriteDestructuredConstExport(destructuring: string, expression
   ].join("\n");
 }
 
-
 function isIdentifier(value: string): boolean {
   return /^[A-Za-z_$][\w$]*$/.test(value);
 }
-
 
 export function rewriteNamespaceReExport(name: string, specifier: string): string {
   const temp = `__reexport_ns_${Math.abs(hashString(`${name}:${specifier}`))}`;
   return [`const ${temp} = await __import("${specifier}");`, `__exportConst("${name}", ${temp});`].join("\n");
 }
-
 
 function hashString(value: string): number {
   let hash = 0;

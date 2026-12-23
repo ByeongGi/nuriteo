@@ -37,7 +37,10 @@ const binding = serdesBinding((id) => require(`node:${id}`)) as unknown as Serde
 
 const libSource = fs.readFileSync(new URL("../third_party/node/lib/v8.js", import.meta.url), "utf8");
 const section = libSource.slice(libSource.indexOf("/* V8 serialization API */"), libSource.indexOf("class GCProfiler"));
-assert.ok(section.includes("class DefaultSerializer") && section.includes("function deserialize"), "lib/v8.js still has the serialization section");
+assert.ok(
+  section.includes("class DefaultSerializer") && section.includes("function deserialize"),
+  "lib/v8.js still has the serialization section"
+);
 /** lib's FastBuffer is a Buffer; `new` on a function that returns an object yields that object. */
 function FastBuffer(buffer: ArrayBuffer, byteOffset: number, length: number): Buffer {
   return Buffer.from(buffer, byteOffset, length);
@@ -51,7 +54,15 @@ const lib = new Function(
   "ObjectPrototypeToString",
   "ArrayBufferIsView",
   `${section}\nreturn { serialize, deserialize };`
-)(binding.Serializer, binding.Deserializer, Buffer, FastBuffer, inspect, (value: unknown) => Object.prototype.toString.call(value), ArrayBuffer.isView) as {
+)(
+  binding.Serializer,
+  binding.Deserializer,
+  Buffer,
+  FastBuffer,
+  inspect,
+  (value: unknown) => Object.prototype.toString.call(value),
+  ArrayBuffer.isView
+) as {
   serialize(value: unknown): Buffer;
   deserialize(bytes: ArrayBufferView): unknown;
 };
@@ -63,8 +74,14 @@ const MODES = {
     host: { write: v8.serialize, read: v8.deserialize }
   },
   plain: {
-    layer: { write: (value: unknown) => plainWrite(new binding.Serializer(), value), read: (bytes: Buffer) => plainRead(new binding.Deserializer(bytes)) },
-    host: { write: (value: unknown) => plainWrite(new v8.Serializer(), value), read: (bytes: Buffer) => plainRead(new v8.Deserializer(bytes)) }
+    layer: {
+      write: (value: unknown) => plainWrite(new binding.Serializer(), value),
+      read: (bytes: Buffer) => plainRead(new binding.Deserializer(bytes))
+    },
+    host: {
+      write: (value: unknown) => plainWrite(new v8.Serializer(), value),
+      read: (bytes: Buffer) => plainRead(new v8.Deserializer(bytes))
+    }
   }
 } as const;
 type Mode = keyof typeof MODES;
@@ -137,7 +154,11 @@ const CASES: readonly Case[] = [
   { name: "-Infinity", value: -Infinity },
   { name: "max safe integer", value: Number.MAX_SAFE_INTEGER },
   { name: "smallest denormal", value: 5e-324 },
-  { name: "integer held as a heap number", value: [0.5][0]! * 4, known: everyMode("V8 keeps 2 from 0.5 * 4 as a heap number (N); JS cannot see that, so the layer writes a Smi (I)") },
+  {
+    name: "integer held as a heap number",
+    value: [0.5][0]! * 4,
+    known: everyMode("V8 keeps 2 from 0.5 * 4 as a heap number (N); JS cannot see that, so the layer writes a Smi (I)")
+  },
   { name: "bigint 0", value: 0n },
   { name: "bigint 1", value: 1n },
   { name: "bigint -1", value: -1n },
@@ -159,16 +180,33 @@ const CASES: readonly Case[] = [
   {
     name: "Latin-1 text in a two-byte string",
     value: "ሴabcdefghijklmnop".slice(1),
-    known: everyMode("a slice of a two-byte string stays two-byte (c) in V8; JS sees only its characters, so the layer writes one-byte")
+    known: everyMode(
+      "a slice of a two-byte string stays two-byte (c) in V8; JS sees only its characters, so the layer writes one-byte"
+    )
   },
   { name: "empty object", value: {} },
   { name: "object", value: { a: 1, b: "two", c: null, d: undefined, e: true } },
   { name: "integer-like keys first", value: { b: 1, 2: "two", a: 2, 1: "one" } },
-  { name: "edge keys", value: { 4294967294: "max index", 4294967295: "not an index", 2147483648: "heap number key", "-1": "neg", "01": "lead zero" } },
+  {
+    name: "edge keys",
+    value: {
+      4294967294: "max index",
+      4294967295: "not an index",
+      2147483648: "heap number key",
+      "-1": "neg",
+      "01": "lead zero"
+    }
+  },
   { name: "null prototype object", value: Object.assign(Object.create(null) as object, { x: 1 }) },
   { name: "own __proto__ key", value: JSON.parse('{"__proto__": 1, "a": 2}') as unknown },
   { name: "getter invoked, hidden and symbol keys skipped", value: accessor },
-  { name: "class instance as plain object", value: new (class Point { x = 1; y = 2; })() },
+  {
+    name: "class instance as plain object",
+    value: new (class Point {
+      x = 1;
+      y = 2;
+    })()
+  },
   { name: "nested objects", value: { a: { b: { c: [1, { d: "e" }] } } } },
   { name: "empty array", value: [] },
   { name: "smi array", value: [1, 2, 3] },
@@ -188,7 +226,9 @@ const CASES: readonly Case[] = [
   {
     name: "holey array filled in later",
     value: holeyFilled,
-    known: everyMode("V8 keeps HOLEY elements once a hole existed and writes the array sparse (a); the filled array looks packed to JS")
+    known: everyMode(
+      "V8 keeps HOLEY elements once a hole existed and writes the array sparse (a); the filled array looks packed to JS"
+    )
   },
   {
     name: "double array now holding integers",
@@ -203,7 +243,14 @@ const CASES: readonly Case[] = [
   { name: "regexp v flag", value: /[\p{L}--a]/v },
   { name: "empty regexp", value: new RegExp("") },
   { name: "empty map", value: new Map() },
-  { name: "map", value: new Map<unknown, unknown>([[1, "one"], ["two", 2], [{ k: 1 }, [3]]]) },
+  {
+    name: "map",
+    value: new Map<unknown, unknown>([
+      [1, "one"],
+      ["two", 2],
+      [{ k: 1 }, [3]]
+    ])
+  },
   { name: "map subclass", value: new (class Registry extends Map<string, number> {})([["a", 1]]) },
   { name: "set", value: new Set([1, "a", { b: 2 }]) },
   { name: "boxed true", value: Object(true) as object },
@@ -237,12 +284,18 @@ const CASES: readonly Case[] = [
   {
     name: "explicit full-length view on a resizable buffer",
     value: new Uint8Array(resizable([1, 2, 3, 4], 8), 0, 4),
-    known: { why: "JS cannot tell this view from a length-tracking one; the layer sets the length-tracking flag V8 leaves clear", modes: ["plain"] }
+    known: {
+      why: "JS cannot tell this view from a length-tracking one; the layer sets the length-tracking flag V8 leaves clear",
+      modes: ["plain"]
+    }
   },
   { name: "error", value: withStack(new Error("boom")) },
   { name: "type error with cause", value: withStack(new TypeError("bad", { cause: 1 })) },
   { name: "error with object cause", value: withStack(new Error("outer", { cause: { inner: [1, 2] } })) },
-  { name: "error cause is an error", value: withStack(new Error("outer", { cause: withStack(new RangeError("inner")) })) },
+  {
+    name: "error cause is an error",
+    value: withStack(new Error("outer", { cause: withStack(new RangeError("inner")) }))
+  },
   { name: "error without message", value: withStack(new Error()) },
   { name: "eval error", value: withStack(new EvalError("e")) },
   { name: "range error subclass", value: withStack(new (class Overflow extends RangeError {})("o")) },
@@ -300,52 +353,85 @@ for (const { name, value, known: why } of CASES) {
   assert.equal(first, second, "a back-reference restores identity");
   const self = lib.deserialize(v8.serialize(cycle)) as Record<string, unknown>;
   assert.equal(self["self"], self, "a cycle read from host bytes points at itself");
-  const [u8, u16] = MODES.plain.layer.read(MODES.plain.host.write([new Uint8Array(twoViewsBuffer), new Uint16Array(twoViewsBuffer, 2, 2)])) as [Uint8Array, Uint16Array];
+  const [u8, u16] = MODES.plain.layer.read(
+    MODES.plain.host.write([new Uint8Array(twoViewsBuffer), new Uint16Array(twoViewsBuffer, 2, 2)])
+  ) as [Uint8Array, Uint16Array];
   assert.equal(u8.buffer, u16.buffer, "two views written in plain mode share one buffer again");
   const rab = MODES.plain.layer.read(MODES.plain.host.write(new Uint8Array(resizable([1, 2], 8)))) as Uint8Array;
-  assert.ok(rab.buffer instanceof ArrayBuffer && rab.buffer.resizable && rab.buffer.maxByteLength === 8, "a resizable buffer stays resizable");
+  assert.ok(
+    rab.buffer instanceof ArrayBuffer && rab.buffer.resizable && rab.buffer.maxByteLength === 8,
+    "a resizable buffer stays resizable"
+  );
   rab.buffer.resize(4);
   assert.equal(rab.length, 4, "a length-tracking view tracks again after reading");
   const error = lib.deserialize(v8.serialize(withStack(new TypeError("t", { cause: 7 }), "custom stack"))) as TypeError;
-  assert.ok(error instanceof TypeError && error.stack === "custom stack" && error.cause === 7, "an error keeps its prototype, stack, and cause");
+  assert.ok(
+    error instanceof TypeError && error.stack === "custom stack" && error.cause === 7,
+    "an error keeps its prototype, stack, and cause"
+  );
   const noStack = lib.deserialize(Buffer.from("ff0f726d2201712e", "hex")) as Error;
-  assert.equal(noStack.stack, (v8.deserialize(Buffer.from("ff0f726d2201712e", "hex")) as Error).stack, "an error written without a stack reads back like V8's");
+  assert.equal(
+    noStack.stack,
+    (v8.deserialize(Buffer.from("ff0f726d2201712e", "hex")) as Error).stack,
+    "an error written without a stack reads back like V8's"
+  );
 }
 
 {
   const proxy = new Proxy({ a: 1 }, {});
   assert.equal(thrown(() => v8.serialize(proxy)).message, "#<Object> could not be cloned.", "host V8 refuses a proxy");
-  assert.deepStrictEqual(v8.deserialize(lib.serialize(proxy)), { a: 1 }, "the layer writes a proxy as the object its traps show, which host V8 reads");
-  known.push("proxy (default, plain): JS cannot detect a proxy, so the layer serializes through its traps where V8 throws DataCloneError");
+  assert.deepStrictEqual(
+    v8.deserialize(lib.serialize(proxy)),
+    { a: 1 },
+    "the layer writes a proxy as the object its traps show, which host V8 reads"
+  );
+  known.push(
+    "proxy (default, plain): JS cannot detect a proxy, so the layer serializes through its traps where V8 throws DataCloneError"
+  );
 }
 
 /** Values V8 refuses: the error class and message must be the ones host Node throws, in both modes. */
 const UNCLONEABLE: readonly (readonly [string, () => unknown])[] = [
-  ["function", () => function named() {
-    return 1;
-  }],
+  [
+    "function",
+    () =>
+      function named() {
+        return 1;
+      }
+  ],
   ["arrow function", () => () => 1],
   ["symbol", () => Symbol("s")],
   ["boxed symbol", () => Object(Symbol("s")) as object],
   ["promise", () => Promise.resolve()],
   ["weak map", () => new WeakMap()],
   ["weak set", () => new WeakSet()],
-  ["arguments", () => (function (..._args: unknown[]) {
-    return arguments;
-  })(1)],
+  [
+    "arguments",
+    () =>
+      (function (..._args: unknown[]) {
+        return arguments;
+      })(1)
+  ],
   ["generator", () => (function* gen() {})()],
   ["shared buffer without an id hook", () => new SharedArrayBuffer(2)],
-  ["detached buffer", () => {
-    const buffer = new ArrayBuffer(2);
-    structuredClone(buffer, { transfer: [buffer] });
-    return buffer;
-  }],
+  [
+    "detached buffer",
+    () => {
+      const buffer = new ArrayBuffer(2);
+      structuredClone(buffer, { transfer: [buffer] });
+      return buffer;
+    }
+  ],
   ["function inside an object", () => ({ a: [1, () => 2] })]
 ];
 
 for (const [name, make] of UNCLONEABLE) {
   for (const [mode, { layer, host }] of Object.entries(MODES) as [Mode, (typeof MODES)[Mode]][]) {
-    assert.deepStrictEqual(thrown(() => layer.write(make())), thrown(() => host.write(make())), `${name} (${mode}): same DataCloneError as host V8`);
+    assert.deepStrictEqual(
+      thrown(() => layer.write(make())),
+      thrown(() => host.write(make())),
+      `${name} (${mode}): same DataCloneError as host V8`
+    );
   }
 }
 
@@ -359,17 +445,29 @@ for (const [name, make] of UNCLONEABLE) {
   Object.assign(Layer.prototype, hooks);
   Object.assign(Host.prototype, hooks);
   for (const make of [() => () => 1, () => Symbol("q")]) {
-    assert.deepStrictEqual(thrown(() => plainWrite(new Layer(), make())), thrown(() => plainWrite(new Host(), make())), "_getDataCloneError builds the error");
+    assert.deepStrictEqual(
+      thrown(() => plainWrite(new Layer(), make())),
+      thrown(() => plainWrite(new Host(), make())),
+      "_getDataCloneError builds the error"
+    );
   }
   const sab = new SharedArrayBuffer(4);
-  assert.equal(hex(plainWrite(new Layer(), sab)), hex(plainWrite(new Host(), sab)), "_getSharedArrayBufferId supplies the id");
+  assert.equal(
+    hex(plainWrite(new Layer(), sab)),
+    hex(plainWrite(new Host(), sab)),
+    "_getSharedArrayBufferId supplies the id"
+  );
   const layerRead = new binding.Deserializer(plainWrite(new Host(), sab));
   layerRead.readHeader();
   layerRead.transferArrayBuffer(3, sab);
   const hostRead = new v8.Deserializer(plainWrite(new Host(), sab));
   hostRead.readHeader();
   hostRead.transferArrayBuffer(3, sab as unknown as ArrayBuffer);
-  assert.deepStrictEqual(thrown(() => layerRead.readValue()), thrown(() => hostRead.readValue()), "a shared buffer id is unreadable without a delegate, as in Node");
+  assert.deepStrictEqual(
+    thrown(() => layerRead.readValue()),
+    thrown(() => hostRead.readValue()),
+    "a shared buffer id is unreadable without a delegate, as in Node"
+  );
 }
 
 {
@@ -382,7 +480,11 @@ for (const [name, make] of UNCLONEABLE) {
     serializer.writeRawBytes(new Uint16Array([0x0102]));
     return hex(serializer.releaseBuffer());
   };
-  assert.equal(write(new binding.Serializer()), write(new v8.Serializer() as unknown as SerializerLike), "raw writes match host V8");
+  assert.equal(
+    write(new binding.Serializer()),
+    write(new v8.Serializer() as unknown as SerializerLike),
+    "raw writes match host V8"
+  );
 
   const bytes = Buffer.from(write(new v8.Serializer() as unknown as SerializerLike), "hex");
   const read = (deserializer: DeserializerLike): unknown[] => [
@@ -396,7 +498,11 @@ for (const [name, make] of UNCLONEABLE) {
     thrown(() => deserializer.readUint32()),
     thrown(() => deserializer.readRawBytes(1))
   ];
-  assert.deepStrictEqual(read(new binding.Deserializer(bytes)), read(new v8.Deserializer(bytes) as unknown as DeserializerLike), "raw reads match host V8");
+  assert.deepStrictEqual(
+    read(new binding.Deserializer(bytes)),
+    read(new v8.Deserializer(bytes) as unknown as DeserializerLike),
+    "raw reads match host V8"
+  );
 
   const released = new binding.Serializer();
   released.writeHeader();
@@ -411,17 +517,42 @@ for (const [name, make] of UNCLONEABLE) {
     serializer.transferArrayBuffer(7, buffer);
     return hex(plainWrite(serializer, [buffer, new Uint8Array(buffer)]));
   };
-  assert.equal(transfer(binding.Serializer), transfer(v8.Serializer as unknown as new () => SerializerLike), "a transferred buffer is written by id");
+  assert.equal(
+    transfer(binding.Serializer),
+    transfer(v8.Serializer as unknown as new () => SerializerLike),
+    "a transferred buffer is written by id"
+  );
   const target = new ArrayBuffer(2);
-  const reader = new binding.Deserializer(Buffer.from(transfer(v8.Serializer as unknown as new () => SerializerLike), "hex"));
+  const reader = new binding.Deserializer(
+    Buffer.from(transfer(v8.Serializer as unknown as new () => SerializerLike), "hex")
+  );
   reader.readHeader();
   reader.transferArrayBuffer(7, target);
   const [buffer, view] = reader.readValue() as [ArrayBuffer, Uint8Array];
-  assert.ok(buffer === target && view.buffer === target, "a transferred id reads back as the buffer handed to transferArrayBuffer");
+  assert.ok(
+    buffer === target && view.buffer === target,
+    "a transferred id reads back as the buffer handed to transferArrayBuffer"
+  );
 
-  for (const malformed of ["ff10", "ff0c4900", "4900", "ff0f", "ff0f3f", "ff0f6f2201617b01", "ff0f41024902", "ff0f5c00", "ff0f5e05", "ff0f63034100"]) {
-    const run = (Deserializer: new (bytes: Buffer) => DeserializerLike) => () => plainRead(new Deserializer(Buffer.from(malformed, "hex")));
-    assert.deepStrictEqual(thrown(run(binding.Deserializer)), thrown(run(v8.Deserializer as unknown as new (bytes: Buffer) => DeserializerLike)), `${malformed}: same failure as host V8`);
+  for (const malformed of [
+    "ff10",
+    "ff0c4900",
+    "4900",
+    "ff0f",
+    "ff0f3f",
+    "ff0f6f2201617b01",
+    "ff0f41024902",
+    "ff0f5c00",
+    "ff0f5e05",
+    "ff0f63034100"
+  ]) {
+    const run = (Deserializer: new (bytes: Buffer) => DeserializerLike) => () =>
+      plainRead(new Deserializer(Buffer.from(malformed, "hex")));
+    assert.deepStrictEqual(
+      thrown(run(binding.Deserializer)),
+      thrown(run(v8.Deserializer as unknown as new (bytes: Buffer) => DeserializerLike)),
+      `${malformed}: same failure as host V8`
+    );
   }
   for (const [name, run] of [
     ["deserializer of a string", () => new binding.Deserializer("x" as unknown as Buffer)],
@@ -433,6 +564,8 @@ for (const [name, make] of UNCLONEABLE) {
 }
 
 const cases = CASES.length;
-console.log(`serdes: ${cases} values x ${Object.keys(MODES).length} modes; ${matched.length} byte-identical to host V8, ${known.length} known differences (round trips hold):`);
+console.log(
+  `serdes: ${cases} values x ${Object.keys(MODES).length} modes; ${matched.length} byte-identical to host V8, ${known.length} known differences (round trips hold):`
+);
 for (const line of known) console.log(`  ${line}`);
 console.log(`serdes: ${UNCLONEABLE.length} uncloneable values throw host V8's DataCloneError in both modes`);

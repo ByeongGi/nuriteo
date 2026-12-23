@@ -4,11 +4,22 @@ import type { GitProviderAdmin, GitProviderKind } from "@nuriteo/api-client";
 import Link from "next/link";
 import type { FormEvent, ReactNode } from "react";
 
-import { formatIntegrationDate, IntegrationFacts, IntegrationList, IntegrationListItem, IntegrationStatus, IntegrationTechnicalDetails } from "@/app/(admin)/admin/_components/admin-integration-detail.tsx";
+import {
+  formatIntegrationDate,
+  IntegrationFacts,
+  IntegrationList,
+  IntegrationListItem,
+  IntegrationStatus,
+  IntegrationTechnicalDetails
+} from "@/app/(admin)/admin/_components/admin-integration-detail.tsx";
 import { AdminAreaNotice, AdminNotice } from "@/app/(admin)/admin/_components/admin-notice.tsx";
 import { IntegrationCaDisclosure } from "@/app/(admin)/admin/_components/integration-ca-console.tsx";
 import { SavedTextField } from "@/app/(admin)/admin/_components/saved-text-field.tsx";
-import { useGitProvider, useGitProviderForm, useNewGitProvider } from "@/app/(admin)/admin/integrations/git/_hooks/use-git-provider-console.ts";
+import {
+  useGitProvider,
+  useGitProviderForm,
+  useNewGitProvider
+} from "@/app/(admin)/admin/integrations/git/_hooks/use-git-provider-console.ts";
 import { buttonVariants } from "@/components/ui/button.styles.ts";
 import { Button } from "@/components/ui/button.tsx";
 import { CheckboxField } from "@/components/ui/checkbox.tsx";
@@ -45,7 +56,11 @@ const OFFICIAL_PROVIDER_PRESETS = {
 
 export function GitProviderList({ providers }: { readonly providers: readonly GitProviderAdmin[] }) {
   const copy = useMessages().admin.gitProviders.console;
-  const createLink = <Link className={buttonVariants({ variant: "primary" })} href={`${listHref}/new`}>{copy.add}</Link>;
+  const createLink = (
+    <Link className={buttonVariants({ variant: "primary" })} href={`${listHref}/new`}>
+      {copy.add}
+    </Link>
+  );
   return (
     <Page>
       <PageHeader
@@ -87,7 +102,9 @@ export function NewGitProvider() {
         <Panel>
           <ProviderForm disabled={busy} onSubmit={create}>
             {error === undefined ? null : <AdminNotice tone="danger">{error}</AdminNotice>}
-            <Button className="justify-self-start max-[40rem]:w-full" type="submit" variant="primary" disabled={busy}>{busy ? copy.saving : copy.saveContinue}</Button>
+            <Button className="justify-self-start max-[40rem]:w-full" type="submit" variant="primary" disabled={busy}>
+              {busy ? copy.saving : copy.saveContinue}
+            </Button>
           </ProviderForm>
         </Panel>
       </PageForm>
@@ -110,8 +127,14 @@ export function GitProviderDetail({ initialProvider }: { readonly initialProvide
           <IntegrationStatus
             state="active"
             title={copy.activeTitle}
-            description={formatMessage(copy.activeDescription, { time: formatIntegrationDate(provider.validatedAt, t) })}
-            actions={<Button disabled={busy} onClick={() => screen.openDialog("disable")}>{copy.disable}</Button>}
+            description={formatMessage(copy.activeDescription, {
+              time: formatIntegrationDate(provider.validatedAt, t)
+            })}
+            actions={
+              <Button disabled={busy} onClick={() => screen.openDialog("disable")}>
+                {copy.disable}
+              </Button>
+            }
           >
             <AdminAreaNotice area="status" feedback={feedback} />
           </IntegrationStatus>
@@ -120,7 +143,11 @@ export function GitProviderDetail({ initialProvider }: { readonly initialProvide
             state="disabled"
             title={copy.checkTitle}
             description={copy.checkDescription}
-            actions={<Button variant="primary" disabled={busy} onClick={screen.activate}>{copy.activate}</Button>}
+            actions={
+              <Button variant="primary" disabled={busy} onClick={screen.activate}>
+                {copy.activate}
+              </Button>
+            }
           >
             <AdminAreaNotice area="status" feedback={feedback} />
           </IntegrationStatus>
@@ -128,50 +155,78 @@ export function GitProviderDetail({ initialProvider }: { readonly initialProvide
 
         <Panel title={copy.connection}>
           {active ? (
-            <IntegrationFacts items={[
-              { label: copy.kind, value: copy.kinds[provider.kind] },
-              { label: copy.server, value: serverAddress(provider) },
-              { label: copy.apiUrl, value: provider.apiBaseUrl },
-              { label: copy.clientId, value: provider.oauthClientId ?? copy.unused },
-              { label: copy.permissions, value: permissionLabel(provider, copy) }
-            ]} />
+            <IntegrationFacts
+              items={[
+                { label: copy.kind, value: copy.kinds[provider.kind] },
+                { label: copy.server, value: serverAddress(provider) },
+                { label: copy.apiUrl, value: provider.apiBaseUrl },
+                { label: copy.clientId, value: provider.oauthClientId ?? copy.unused },
+                { label: copy.permissions, value: permissionLabel(provider, copy) }
+              ]}
+            />
           ) : (
             <ProviderForm provider={provider} disabled={busy} onSubmit={screen.update}>
               <AdminAreaNotice area="details" feedback={feedback} />
-              <Button className="justify-self-start max-[40rem]:w-full" type="submit" disabled={busy}>{copy.saveConnection}</Button>
+              <Button className="justify-self-start max-[40rem]:w-full" type="submit" disabled={busy}>
+                {copy.saveConnection}
+              </Button>
             </ProviderForm>
           )}
         </Panel>
 
         <IntegrationCaDisclosure type="git_provider" integrationId={provider.id} />
-        <IntegrationTechnicalDetails items={[
-          { label: copy.id, value: provider.id },
-          { label: copy.configVersion, value: provider.configVersion },
-          { label: copy.lastChecked, value: formatIntegrationDate(provider.validatedAt, t) }
-        ]} />
+        <IntegrationTechnicalDetails
+          items={[
+            { label: copy.id, value: provider.id },
+            { label: copy.configVersion, value: provider.configVersion },
+            { label: copy.lastChecked, value: formatIntegrationDate(provider.validatedAt, t) }
+          ]}
+        />
 
         <Panel tone="danger" title={copy.deleteTitle} description={copy.deleteDescription}>
-          {active
-            ? <p className="m-0 text-sm text-muted-foreground">{copy.disableFirst}</p>
-            : <Button className="justify-self-start max-[40rem]:w-full" variant="danger" disabled={busy} onClick={() => screen.openDialog("delete")}>{copy.delete}</Button>}
+          {active ? (
+            <p className="m-0 text-sm text-muted-foreground">{copy.disableFirst}</p>
+          ) : (
+            <Button
+              className="justify-self-start max-[40rem]:w-full"
+              variant="danger"
+              disabled={busy}
+              onClick={() => screen.openDialog("delete")}
+            >
+              {copy.delete}
+            </Button>
+          )}
           <AdminAreaNotice area="danger" feedback={feedback} />
         </Panel>
       </PageForm>
       <ConfirmationDialog
-        busy={busy} open={screen.dialog === "disable"} title={formatMessage(copy.disableConfirmTitle, { name: provider.displayName })}
+        busy={busy}
+        open={screen.dialog === "disable"}
+        title={formatMessage(copy.disableConfirmTitle, { name: provider.displayName })}
         description={copy.disableConfirmDescription}
-        confirmLabel={busy ? copy.disabling : copy.disable} onCancel={screen.closeDialog} onConfirm={screen.disable}
+        confirmLabel={busy ? copy.disabling : copy.disable}
+        onCancel={screen.closeDialog}
+        onConfirm={screen.disable}
       />
       <ConfirmationDialog
-        busy={busy} open={screen.dialog === "delete"} title={formatMessage(copy.deleteConfirmTitle, { name: provider.displayName })}
+        busy={busy}
+        open={screen.dialog === "delete"}
+        title={formatMessage(copy.deleteConfirmTitle, { name: provider.displayName })}
         description={copy.deleteConfirmDescription}
-        confirmLabel={busy ? copy.deleting : copy.deleteTitle} onCancel={screen.closeDialog} onConfirm={screen.remove}
+        confirmLabel={busy ? copy.deleting : copy.deleteTitle}
+        onCancel={screen.closeDialog}
+        onConfirm={screen.remove}
       />
     </Page>
   );
 }
 
-function ProviderForm({ children, disabled, onSubmit, provider }: {
+function ProviderForm({
+  children,
+  disabled,
+  onSubmit,
+  provider
+}: {
   readonly children: ReactNode;
   readonly disabled: boolean;
   readonly onSubmit: (event: FormEvent<HTMLFormElement>) => void;
@@ -181,26 +236,70 @@ function ProviderForm({ children, disabled, onSubmit, provider }: {
   const { kind, setKind } = useGitProviderForm(provider?.kind ?? "generic");
   return (
     <form className="grid gap-5" onSubmit={onSubmit} aria-busy={disabled}>
-      <SavedTextField label={copy.name} description={copy.nameDescription} name="displayName" savedValue={provider?.displayName ?? ""} required maxLength={200} disabled={disabled} />
+      <SavedTextField
+        label={copy.name}
+        description={copy.nameDescription}
+        name="displayName"
+        savedValue={provider?.displayName ?? ""}
+        required
+        maxLength={200}
+        disabled={disabled}
+      />
       {provider === undefined ? (
-        <SelectField label={copy.kind} name="kind" options={PROVIDER_KINDS.map((value) => ({ value, label: copy.kinds[value] }))} value={kind} disabled={disabled} onValueChange={(nextValue) => setKind(nextValue as GitProviderKind)} />
+        <SelectField
+          label={copy.kind}
+          name="kind"
+          options={PROVIDER_KINDS.map((value) => ({ value, label: copy.kinds[value] }))}
+          value={kind}
+          disabled={disabled}
+          onValueChange={(nextValue) => setKind(nextValue as GitProviderKind)}
+        />
       ) : (
-        <IntegrationFacts items={[{ label: copy.kind, value: copy.kinds[kind] }, { label: copy.server, value: serverAddress(provider) }]} />
+        <IntegrationFacts
+          items={[
+            { label: copy.kind, value: copy.kinds[kind] },
+            { label: copy.server, value: serverAddress(provider) }
+          ]}
+        />
       )}
-      {kind === "github" || kind === "gitlab"
-        ? <OfficialServiceFields disabled={disabled} preset={OFFICIAL_PROVIDER_PRESETS[kind]} provider={provider} serviceName={copy.kinds[kind]} />
-        : <CustomServerFields disabled={disabled} provider={provider} usesOAuth={kind !== "generic"} />}
+      {kind === "github" || kind === "gitlab" ? (
+        <OfficialServiceFields
+          disabled={disabled}
+          preset={OFFICIAL_PROVIDER_PRESETS[kind]}
+          provider={provider}
+          serviceName={copy.kinds[kind]}
+        />
+      ) : (
+        <CustomServerFields disabled={disabled} provider={provider} usesOAuth={kind !== "generic"} />
+      )}
       <fieldset className="m-0 grid min-w-0 gap-3 border-0 p-0">
         <legend className="mb-2 text-sm font-medium text-foreground">{copy.permissions}</legend>
-        <CheckboxField name="allowsRead" label={copy.allowRead} description={copy.allowReadDescription} defaultChecked={provider?.allowsRead ?? true} disabled={disabled} />
-        <CheckboxField name="allowsWrite" label={copy.allowWrite} description={copy.allowWriteDescription} defaultChecked={provider?.allowsWrite ?? false} disabled={disabled} />
+        <CheckboxField
+          name="allowsRead"
+          label={copy.allowRead}
+          description={copy.allowReadDescription}
+          defaultChecked={provider?.allowsRead ?? true}
+          disabled={disabled}
+        />
+        <CheckboxField
+          name="allowsWrite"
+          label={copy.allowWrite}
+          description={copy.allowWriteDescription}
+          defaultChecked={provider?.allowsWrite ?? false}
+          disabled={disabled}
+        />
       </fieldset>
       {children}
     </form>
   );
 }
 
-function OfficialServiceFields({ disabled, preset, provider, serviceName }: {
+function OfficialServiceFields({
+  disabled,
+  preset,
+  provider,
+  serviceName
+}: {
   readonly disabled: boolean;
   readonly preset: (typeof OFFICIAL_PROVIDER_PRESETS)[keyof typeof OFFICIAL_PROVIDER_PRESETS];
   readonly provider: GitProviderAdmin | undefined;
@@ -214,12 +313,24 @@ function OfficialServiceFields({ disabled, preset, provider, serviceName }: {
       <input type="hidden" name="apiBaseUrl" value={preset.apiBaseUrl} />
       <input type="hidden" name="oauthAuthorizationUrl" value={preset.oauthAuthorizationUrl} />
       <input type="hidden" name="oauthTokenUrl" value={preset.oauthTokenUrl} />
-      <SavedTextField label={copy.clientId} description={formatMessage(copy.officialClientIdDescription, { host: preset.host, service: serviceName })} name="oauthClientId" savedValue={provider?.oauthClientId ?? ""} required maxLength={1024} disabled={disabled} />
+      <SavedTextField
+        label={copy.clientId}
+        description={formatMessage(copy.officialClientIdDescription, { host: preset.host, service: serviceName })}
+        name="oauthClientId"
+        savedValue={provider?.oauthClientId ?? ""}
+        required
+        maxLength={1024}
+        disabled={disabled}
+      />
     </>
   );
 }
 
-function CustomServerFields({ disabled, provider, usesOAuth }: {
+function CustomServerFields({
+  disabled,
+  provider,
+  usesOAuth
+}: {
   readonly disabled: boolean;
   readonly provider: GitProviderAdmin | undefined;
   readonly usesOAuth: boolean;
@@ -229,18 +340,73 @@ function CustomServerFields({ disabled, provider, usesOAuth }: {
     <>
       {provider === undefined ? (
         <div className="grid grid-cols-[minmax(0,1fr)_7rem] items-start gap-3">
-          <TextField label={copy.server} description={copy.hostDescription} name="host" required maxLength={253} disabled={disabled} placeholder="git.example.com" />
-          <TextField label={copy.port} name="port" type="number" min="1" max="65535" defaultValue="443" required disabled={disabled} />
+          <TextField
+            label={copy.server}
+            description={copy.hostDescription}
+            name="host"
+            required
+            maxLength={253}
+            disabled={disabled}
+            placeholder="git.example.com"
+          />
+          <TextField
+            label={copy.port}
+            name="port"
+            type="number"
+            min="1"
+            max="65535"
+            defaultValue="443"
+            required
+            disabled={disabled}
+          />
         </div>
       ) : null}
-      <SavedTextField label={copy.apiUrl} description={copy.apiUrlDescription} name="apiBaseUrl" type="url" savedValue={provider?.apiBaseUrl ?? ""} required maxLength={2048} disabled={disabled} placeholder="https://git.example.com/api" />
+      <SavedTextField
+        label={copy.apiUrl}
+        description={copy.apiUrlDescription}
+        name="apiBaseUrl"
+        type="url"
+        savedValue={provider?.apiBaseUrl ?? ""}
+        required
+        maxLength={2048}
+        disabled={disabled}
+        placeholder="https://git.example.com/api"
+      />
       {usesOAuth ? (
         <>
-          <SavedTextField label={copy.clientId} description={copy.clientIdDescription} name="oauthClientId" savedValue={provider?.oauthClientId ?? ""} required maxLength={1024} disabled={disabled} />
-          <SavedTextField label={copy.authUrl} name="oauthAuthorizationUrl" type="url" savedValue={provider?.oauthAuthorizationUrl ?? ""} required maxLength={2048} disabled={disabled} placeholder="https://git.example.com/oauth/authorize" />
-          <SavedTextField label={copy.tokenUrl} name="oauthTokenUrl" type="url" savedValue={provider?.oauthTokenUrl ?? ""} required maxLength={2048} disabled={disabled} placeholder="https://git.example.com/oauth/token" />
+          <SavedTextField
+            label={copy.clientId}
+            description={copy.clientIdDescription}
+            name="oauthClientId"
+            savedValue={provider?.oauthClientId ?? ""}
+            required
+            maxLength={1024}
+            disabled={disabled}
+          />
+          <SavedTextField
+            label={copy.authUrl}
+            name="oauthAuthorizationUrl"
+            type="url"
+            savedValue={provider?.oauthAuthorizationUrl ?? ""}
+            required
+            maxLength={2048}
+            disabled={disabled}
+            placeholder="https://git.example.com/oauth/authorize"
+          />
+          <SavedTextField
+            label={copy.tokenUrl}
+            name="oauthTokenUrl"
+            type="url"
+            savedValue={provider?.oauthTokenUrl ?? ""}
+            required
+            maxLength={2048}
+            disabled={disabled}
+            placeholder="https://git.example.com/oauth/token"
+          />
         </>
-      ) : <p className="m-0 text-sm text-muted-foreground">{copy.patNote}</p>}
+      ) : (
+        <p className="m-0 text-sm text-muted-foreground">{copy.patNote}</p>
+      )}
     </>
   );
 }

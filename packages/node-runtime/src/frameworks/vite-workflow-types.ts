@@ -1,11 +1,13 @@
-
-
 import type { ViteProductDependencyArtifact, ViteProductPackageArtifact } from "./vite-artifacts.ts";
 
 import type { LoopbackNetwork } from "../net/index.ts";
 import type { WasmAdapterPolicy } from "../wasm-adapters/index.ts";
 import type { WorkspaceModuleReader } from "../modules/index.ts";
-import type { ViteDependencyMaterializationPlan, ViteRuntimeCapabilityStatus, ViteRuntimeCapability } from "./vite-materialization.ts";
+import type {
+  ViteDependencyMaterializationPlan,
+  ViteRuntimeCapabilityStatus,
+  ViteRuntimeCapability
+} from "./vite-materialization.ts";
 import type { CliRunResult } from "../types.ts";
 import type { CliEvaluationFsTraceEntry, CliEvaluationWorkerFactory } from "../package-managers/cli-evaluator.ts";
 import type { CliEntryReadiness } from "../package-managers/cli-entry-readiness.ts";
@@ -48,7 +50,6 @@ export interface ViteProductDependencyArtifactClosureIteration {
   extracted: string[];
   plan: ViteDependencyMaterializationPlan;
 }
-
 
 export interface ViteProductWorkflowResult {
   runtime: "browser-guest-node-runtime";
@@ -100,7 +101,10 @@ export interface ViteProductAsyncBindingReadinessBlocker {
   reason: "async-binding-namespace-not-ready";
 }
 
-export type ViteProductCliExecutionMode = "async-cli-module-evaluation" | "isolated-snapshot-cli-module-evaluation" | "worker-backed-cli-module-evaluation";
+export type ViteProductCliExecutionMode =
+  | "async-cli-module-evaluation"
+  | "isolated-snapshot-cli-module-evaluation"
+  | "worker-backed-cli-module-evaluation";
 
 export interface ViteProductCliExecutionOptions {
   isolation?: "shared" | "snapshot" | "worker";

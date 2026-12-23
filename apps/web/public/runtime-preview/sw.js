@@ -14,28 +14,34 @@ const pending = new Map();
 const queued = [];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil((async () => {
-    const cache = await caches.open(ACTIVE_SESSION_CACHE);
-    await cache.add(new Request("/runtime-preview/hmr.js", { cache: "reload" }));
-    await cache.add(new Request("/runtime-preview/console-bridge.js", { cache: "reload" }));
-    if (!self.registration.active) await self.skipWaiting();
-  })());
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(ACTIVE_SESSION_CACHE);
+      await cache.add(new Request("/runtime-preview/hmr.js", { cache: "reload" }));
+      await cache.add(new Request("/runtime-preview/console-bridge.js", { cache: "reload" }));
+      if (!self.registration.active) await self.skipWaiting();
+    })()
+  );
 });
 self.addEventListener("activate", (event) => {
-  event.waitUntil((async () => {
-    const names = await caches.keys();
-    await Promise.all(names.filter((name) => name !== ACTIVE_SESSION_CACHE).map((name) => caches.delete(name)));
-    await self.clients.claim();
-  })());
+  event.waitUntil(
+    (async () => {
+      const names = await caches.keys();
+      await Promise.all(names.filter((name) => name !== ACTIVE_SESSION_CACHE).map((name) => caches.delete(name)));
+      await self.clients.claim();
+    })()
+  );
 });
 self.addEventListener("message", (event) => {
   const message = event.data;
-  if (isExactRecord(message, ["binding", "generation", "type", "version"])
-      && message.type === "nuriteo-preview:ping"
-      && message.version === PROTOCOL_VERSION
-      && message.binding === self.location.hostname.split(".")[0]
-      && message.generation === runtimeIdFromBinding(message.binding)
-      && event.ports.length === 1) {
+  if (
+    isExactRecord(message, ["binding", "generation", "type", "version"]) &&
+    message.type === "nuriteo-preview:ping" &&
+    message.version === PROTOCOL_VERSION &&
+    message.binding === self.location.hostname.split(".")[0] &&
+    message.generation === runtimeIdFromBinding(message.binding) &&
+    event.ports.length === 1
+  ) {
     event.ports[0].postMessage({
       type: "nuriteo-preview:pong",
       version: PROTOCOL_VERSION,
@@ -46,19 +52,26 @@ self.addEventListener("message", (event) => {
     event.ports[0].close();
     return;
   }
-  if (!isExactRecord(message, ["applicationOrigin", "binding", "generation", "nonce", "type", "version"]) || event.ports.length !== 1) return;
+  if (
+    !isExactRecord(message, ["applicationOrigin", "binding", "generation", "nonce", "type", "version"]) ||
+    event.ports.length !== 1
+  )
+    return;
   const source = event.source;
-  if (message.type !== "nuriteo-preview:bind"
-      || message.version !== PROTOCOL_VERSION
-      || !validBinding(message.binding)
-      || message.binding !== self.location.hostname.split(".")[0]
-      || message.generation !== runtimeIdFromBinding(message.binding)
-      || !/^[0-9a-f]{32}$/.test(message.nonce)
-      || !validApplicationOrigin(message.applicationOrigin)
-      || !source
-      || typeof source.id !== "string"
-      || !validBootstrapClient(source.url)
-      || relay !== null) return;
+  if (
+    message.type !== "nuriteo-preview:bind" ||
+    message.version !== PROTOCOL_VERSION ||
+    !validBinding(message.binding) ||
+    message.binding !== self.location.hostname.split(".")[0] ||
+    message.generation !== runtimeIdFromBinding(message.binding) ||
+    !/^[0-9a-f]{32}$/.test(message.nonce) ||
+    !validApplicationOrigin(message.applicationOrigin) ||
+    !source ||
+    typeof source.id !== "string" ||
+    !validBootstrapClient(source.url) ||
+    relay !== null
+  )
+    return;
   relay = event.ports[0];
   relayBinding = message.binding;
   relayGeneration = message.generation;
@@ -70,8 +83,15 @@ self.addEventListener("message", (event) => {
 });
 self.addEventListener("fetch", (event) => {
   const requestUrl = new URL(event.request.url);
-  if (requestUrl.pathname === "/runtime-preview/hmr.js" || requestUrl.pathname === "/runtime-preview/console-bridge.js") {
-    event.respondWith(caches.match(event.request).then((response) => response ?? new Response("Preview session asset unavailable", { status: 503 })));
+  if (
+    requestUrl.pathname === "/runtime-preview/hmr.js" ||
+    requestUrl.pathname === "/runtime-preview/console-bridge.js"
+  ) {
+    event.respondWith(
+      caches
+        .match(event.request)
+        .then((response) => response ?? new Response("Preview session asset unavailable", { status: 503 }))
+    );
     return;
   }
   if (requestUrl.origin !== self.location.origin || !relay || !relayBinding) return;
@@ -80,39 +100,64 @@ self.addEventListener("fetch", (event) => {
 
 function receiveRelayMessage(event) {
   const message = event.data;
-  if (isExactRecord(message, ["binding", "changeKind", "generation", "nonce", "path", "sequence", "type", "version"])
-      && message.type === "nuriteo-preview:hmr"
-      && message.version === PROTOCOL_VERSION
-      && message.binding === relayBinding
-      && ["content", "create", "delete", "rename"].includes(message.changeKind)
-      && message.generation === relayGeneration
-      && message.nonce === relayNonce
-      && typeof message.path === "string"
-      && /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\\\0]{1,512}$/.test(message.path)
-      && Number.isSafeInteger(message.sequence)
-      && message.sequence > 0) {
-    void notifyControlledWindows({ type: "nuriteo-preview:hmr", version: PROTOCOL_VERSION, binding: relayBinding, changeKind: message.changeKind, generation: relayGeneration, path: message.path, sequence: message.sequence });
+  if (
+    isExactRecord(message, ["binding", "changeKind", "generation", "nonce", "path", "sequence", "type", "version"]) &&
+    message.type === "nuriteo-preview:hmr" &&
+    message.version === PROTOCOL_VERSION &&
+    message.binding === relayBinding &&
+    ["content", "create", "delete", "rename"].includes(message.changeKind) &&
+    message.generation === relayGeneration &&
+    message.nonce === relayNonce &&
+    typeof message.path === "string" &&
+    /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[^\\\0]{1,512}$/.test(message.path) &&
+    Number.isSafeInteger(message.sequence) &&
+    message.sequence > 0
+  ) {
+    void notifyControlledWindows({
+      type: "nuriteo-preview:hmr",
+      version: PROTOCOL_VERSION,
+      binding: relayBinding,
+      changeKind: message.changeKind,
+      generation: relayGeneration,
+      path: message.path,
+      sequence: message.sequence
+    });
     return;
   }
-  if (isExactRecord(message, ["binding", "generation", "nonce", "type", "version"])
-      && message.type === "nuriteo-preview:dispose"
-      && message.version === PROTOCOL_VERSION
-      && message.binding === relayBinding
-      && message.generation === relayGeneration
-      && message.nonce === relayNonce) {
+  if (
+    isExactRecord(message, ["binding", "generation", "nonce", "type", "version"]) &&
+    message.type === "nuriteo-preview:dispose" &&
+    message.version === PROTOCOL_VERSION &&
+    message.binding === relayBinding &&
+    message.generation === relayGeneration &&
+    message.nonce === relayNonce
+  ) {
     void disposeRelay();
     return;
   }
-  if (isExactRecord(message, ["binding", "generation", "nonce", "type", "version"])
-      && message.type === "nuriteo-preview:ready"
-      && message.version === PROTOCOL_VERSION
-      && message.binding === relayBinding
-      && message.generation === relayGeneration
-      && message.nonce === relayNonce) {
-    void notifyOwner({ type: "nuriteo-preview:relay-ready", version: PROTOCOL_VERSION, binding: relayBinding, generation: relayGeneration, nonce: relayNonce });
+  if (
+    isExactRecord(message, ["binding", "generation", "nonce", "type", "version"]) &&
+    message.type === "nuriteo-preview:ready" &&
+    message.version === PROTOCOL_VERSION &&
+    message.binding === relayBinding &&
+    message.generation === relayGeneration &&
+    message.nonce === relayNonce
+  ) {
+    void notifyOwner({
+      type: "nuriteo-preview:relay-ready",
+      version: PROTOCOL_VERSION,
+      binding: relayBinding,
+      generation: relayGeneration,
+      nonce: relayNonce
+    });
     return;
   }
-  if (!isExactRecord(message, ["body", "headers", "id", "status", "type", "version"]) || message.type !== "nuriteo-preview:response" || message.version !== PROTOCOL_VERSION) return;
+  if (
+    !isExactRecord(message, ["body", "headers", "id", "status", "type", "version"]) ||
+    message.type !== "nuriteo-preview:response" ||
+    message.version !== PROTOCOL_VERSION
+  )
+    return;
   const request = pending.get(message.id);
   if (!request) return;
   const response = relayResponse(message, request);
@@ -123,7 +168,8 @@ function receiveRelayMessage(event) {
 }
 
 function relayFetch(request) {
-  if (request.method !== "GET" && request.method !== "HEAD") return Promise.resolve(new Response("Method not allowed", { status: 405 }));
+  if (request.method !== "GET" && request.method !== "HEAD")
+    return Promise.resolve(new Response("Method not allowed", { status: 405 }));
   return new Promise((resolve) => {
     if (!acceptRelay({ request, resolve })) {
       resolve(new Response("Preview relay capacity exceeded", { status: 429 }));
@@ -155,7 +201,12 @@ function startRelay(job) {
     job.resolve(new Response("Preview relay timed out", { status: 504 }));
     pumpRelayQueue();
   }, MAX_RELAY_WAIT_MS);
-  pending.set(id, { resolve: job.resolve, timeout, head: job.request.method === "HEAD", navigation: job.request.mode === "navigate" });
+  pending.set(id, {
+    resolve: job.resolve,
+    timeout,
+    head: job.request.method === "HEAD",
+    navigation: job.request.mode === "navigate"
+  });
   const url = new URL(job.request.url);
   relay.postMessage({
     type: "nuriteo-preview:request",
@@ -182,7 +233,8 @@ function pumpRelayQueue() {
 
 function relayResponse(message, request) {
   try {
-    if (!(message.body instanceof ArrayBuffer) || !validStatus(message.status)) throw new Error("invalid relay response");
+    if (!(message.body instanceof ArrayBuffer) || !validStatus(message.status))
+      throw new Error("invalid relay response");
     const nullBody = request.head || message.status === 204 || message.status === 205 || message.status === 304;
     return new Response(nullBody ? null : message.body, {
       status: message.status,
@@ -191,7 +243,10 @@ function relayResponse(message, request) {
   } catch {
     return new Response("Preview relay response rejected", {
       status: 502,
-      headers: responseHeaders({ "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }, request.navigation)
+      headers: responseHeaders(
+        { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" },
+        request.navigation
+      )
     });
   }
 }
@@ -206,10 +261,15 @@ function responseHeaders(value, navigation) {
   headers.set("Referrer-Policy", "no-referrer");
   headers.set("X-Content-Type-Options", "nosniff");
   if (navigation) {
-    const nonce = typeof value?.["x-nuriteo-script-nonce"] === "string" && /^[A-Za-z0-9_-]{22}$/.test(value["x-nuriteo-script-nonce"])
-      ? value["x-nuriteo-script-nonce"]
-      : null;
-    headers.set("Content-Security-Policy", `default-src 'none'; script-src 'self'${nonce ? ` 'nonce-${nonce}'` : ""}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; font-src 'self' data:; frame-ancestors 'self' ${relayApplicationOrigin}; base-uri 'none'; form-action 'none'`);
+    const nonce =
+      typeof value?.["x-nuriteo-script-nonce"] === "string" &&
+      /^[A-Za-z0-9_-]{22}$/.test(value["x-nuriteo-script-nonce"])
+        ? value["x-nuriteo-script-nonce"]
+        : null;
+    headers.set(
+      "Content-Security-Policy",
+      `default-src 'none'; script-src 'self'${nonce ? ` 'nonce-${nonce}'` : ""}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; font-src 'self' data:; frame-ancestors 'self' ${relayApplicationOrigin}; base-uri 'none'; form-action 'none'`
+    );
     headers.set("Cross-Origin-Embedder-Policy", "require-corp");
     headers.set("Cross-Origin-Opener-Policy", "same-origin");
   }
@@ -244,7 +304,13 @@ function rejectPending() {
 async function disposeRelay() {
   const current = relay;
   rejectPending();
-  const message = { type: "nuriteo-preview:disposed", version: PROTOCOL_VERSION, binding: relayBinding, generation: relayGeneration, nonce: relayNonce };
+  const message = {
+    type: "nuriteo-preview:disposed",
+    version: PROTOCOL_VERSION,
+    binding: relayBinding,
+    generation: relayGeneration,
+    nonce: relayNonce
+  };
   relay = null;
   relayBinding = null;
   relayGeneration = null;
@@ -268,7 +334,9 @@ async function notifyControlledWindows(message) {
     try {
       const url = new URL(client.url);
       if (url.origin === self.location.origin && isPreviewDocumentPath(url.pathname)) client.postMessage(message);
-    } catch { /* ignore invalid client metadata */ }
+    } catch {
+      /* ignore invalid client metadata */
+    }
   }
 }
 
@@ -280,18 +348,30 @@ function validApplicationOrigin(value) {
   if (typeof value !== "string") return false;
   try {
     const url = new URL(value);
-    return url.origin === value && (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password;
-  } catch { return false; }
+    return (
+      url.origin === value && (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password
+    );
+  } catch {
+    return false;
+  }
 }
 
 function validBootstrapClient(value) {
   try {
     const url = new URL(value);
-    return url.origin === self.location.origin && url.pathname === "/runtime-preview/bootstrap" && !url.search && !url.hash;
-  } catch { return false; }
+    return (
+      url.origin === self.location.origin && url.pathname === "/runtime-preview/bootstrap" && !url.search && !url.hash
+    );
+  } catch {
+    return false;
+  }
 }
 
 function isExactRecord(value, keys) {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    && Object.keys(value).sort().join("|") === [...keys].sort().join("|");
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).sort().join("|") === [...keys].sort().join("|")
+  );
 }

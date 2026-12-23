@@ -28,7 +28,7 @@ function readTlv(input: Uint8Array): Tlv | undefined {
 /** The TLVs a constructed value's content holds, in order; undefined if they do not tile it. */
 function children(content: Uint8Array): Tlv[] | undefined {
   const out: Tlv[] = [];
-  for (let at = 0; at < content.byteLength; ) {
+  for (let at = 0; at < content.byteLength;) {
     const tlv = readTlv(content.subarray(at));
     if (tlv === undefined) return undefined;
     out.push(tlv);
@@ -52,7 +52,9 @@ function certificateParts(der: Uint8Array): { tbs: Tlv; algorithm: Tlv; signatur
 }
 
 /** TBSCertificate's fields by name: version?, serial, signature, issuer, validity, subject, spki, then [1]/[2]/[3]. */
-function tbsFields(der: Uint8Array): { version: Tlv | undefined; issuer: Tlv; subject: Tlv; extensions: Tlv | undefined } | undefined {
+function tbsFields(
+  der: Uint8Array
+): { version: Tlv | undefined; issuer: Tlv; subject: Tlv; extensions: Tlv | undefined } | undefined {
   const parts = certificateParts(der);
   if (parts === undefined) return undefined;
   const fields = children(parts.tbs.content);
@@ -125,7 +127,11 @@ function nameValue(value: Tlv): string | null | undefined {
       if (bytes.byteLength % 4 !== 0) return undefined;
       let text = "";
       for (let i = 0; i < bytes.byteLength; i += 4) {
-        const point = (((bytes[i] ?? 0) << 24) >>> 0) + ((bytes[i + 1] ?? 0) << 16) + ((bytes[i + 2] ?? 0) << 8) + (bytes[i + 3] ?? 0);
+        const point =
+          (((bytes[i] ?? 0) << 24) >>> 0) +
+          ((bytes[i + 1] ?? 0) << 16) +
+          ((bytes[i + 2] ?? 0) << 8) +
+          (bytes[i + 3] ?? 0);
         if (point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) return undefined;
         text += String.fromCodePoint(point);
       }
@@ -142,7 +148,13 @@ export function version(der: Uint8Array): number | undefined {
   if (fields === undefined) return undefined;
   if (fields.version === undefined) return 1;
   const integer = readTlv(fields.version.content);
-  if (integer === undefined || integer.tag !== 0x02 || integer.content.byteLength === 0 || integer.content.byteLength > 4) return undefined;
+  if (
+    integer === undefined ||
+    integer.tag !== 0x02 ||
+    integer.content.byteLength === 0 ||
+    integer.content.byteLength > 4
+  )
+    return undefined;
   let value = 0;
   for (const byte of integer.content) value = value * 256 + byte;
   if ((integer.content[0] ?? 0) & 0x80) return undefined;

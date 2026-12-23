@@ -7,12 +7,7 @@ export const RELEASE_CHANNELS_PATH = "compat/release-channels.json";
 export const RELEASE_ASSET_POLICY_PATH = "compat/release-asset-policy.json";
 export const RELEASE_CHECKLIST_PATH = "compat/release-checklist.json";
 
-export const CHANNEL_IDS = Object.freeze([
-  "internal",
-  "private-beta",
-  "public-beta",
-  "stable"
-]);
+export const CHANNEL_IDS = Object.freeze(["internal", "private-beta", "public-beta", "stable"]);
 
 /** Project snapshot migration contract bound into SG29 release ops. */
 export const migrationContract = Object.freeze({
@@ -51,7 +46,10 @@ export function readJson(file, { root = process.cwd() } = {}) {
 export function loadReleaseChannels({ root = process.cwd() } = {}) {
   const channels = readJson(RELEASE_CHANNELS_PATH, { root });
   fingerprintAssert(channels.schemaVersion === 1, "release-channels schemaVersion must be 1");
-  fingerprintAssert(CHANNEL_IDS.includes(channels.currentChannel), `unknown currentChannel: ${channels.currentChannel}`);
+  fingerprintAssert(
+    CHANNEL_IDS.includes(channels.currentChannel),
+    `unknown currentChannel: ${channels.currentChannel}`
+  );
   const ids = (channels.channels || []).map((entry) => entry.id);
   for (const id of CHANNEL_IDS) {
     fingerprintAssert(ids.includes(id), `release-channels missing channel: ${id}`);
@@ -62,10 +60,22 @@ export function loadReleaseChannels({ root = process.cwd() } = {}) {
 export function loadReleaseAssetPolicy({ root = process.cwd() } = {}) {
   const policy = readJson(RELEASE_ASSET_POLICY_PATH, { root });
   fingerprintAssert(policy.schemaVersion === 1, "release-asset-policy schemaVersion must be 1");
-  fingerprintAssert(policy.versionedAssetLayout?.assetSetRoot, "release-asset-policy missing versionedAssetLayout.assetSetRoot");
-  fingerprintAssert(policy.cacheHeaders?.immutableVersionedAssets, "release-asset-policy missing immutable cache headers");
-  fingerprintAssert(policy.rollback?.strategy === "switch-channel-pointer-to-previous-asset-set", "unexpected rollback strategy");
-  fingerprintAssert(Array.isArray(policy.boundReleaseDocs) && policy.boundReleaseDocs.length >= 2, "boundReleaseDocs must include matrix + limitations");
+  fingerprintAssert(
+    policy.versionedAssetLayout?.assetSetRoot,
+    "release-asset-policy missing versionedAssetLayout.assetSetRoot"
+  );
+  fingerprintAssert(
+    policy.cacheHeaders?.immutableVersionedAssets,
+    "release-asset-policy missing immutable cache headers"
+  );
+  fingerprintAssert(
+    policy.rollback?.strategy === "switch-channel-pointer-to-previous-asset-set",
+    "unexpected rollback strategy"
+  );
+  fingerprintAssert(
+    Array.isArray(policy.boundReleaseDocs) && policy.boundReleaseDocs.length >= 2,
+    "boundReleaseDocs must include matrix + limitations"
+  );
   return policy;
 }
 
@@ -85,9 +95,7 @@ export function assetSetIdFromFingerprint(fingerprint) {
 }
 
 function expandLayout(template, { channel, assetSetId }) {
-  return template
-    .replaceAll("{channel}", channel)
-    .replaceAll("{assetSetId}", assetSetId);
+  return template.replaceAll("{channel}", channel).replaceAll("{assetSetId}", assetSetId);
 }
 
 /**
@@ -96,11 +104,11 @@ function expandLayout(template, { channel, assetSetId }) {
  * @param {object} fingerprint release/fingerprint.json shape
  * @param {{ root?: string, policy?: object, generatedAt?: string }} [options]
  */
-export function planRelease(channel, fingerprint, {
-  root = process.cwd(),
-  policy = loadReleaseAssetPolicy({ root }),
-  generatedAt = new Date().toISOString()
-} = {}) {
+export function planRelease(
+  channel,
+  fingerprint,
+  { root = process.cwd(), policy = loadReleaseAssetPolicy({ root }), generatedAt = new Date().toISOString() } = {}
+) {
   fingerprintAssert(CHANNEL_IDS.includes(channel), `unsupported release channel: ${channel}`);
   fingerprintAssert(fingerprint?.schemaVersion === 2, "release fingerprint schemaVersion must be 2");
 
@@ -155,7 +163,10 @@ export function planRelease(channel, fingerprint, {
 export function planRollback(current, previous) {
   fingerprintAssert(current?.assetSetId, "planRollback requires current.assetSetId");
   fingerprintAssert(previous?.assetSetId, "planRollback requires previous.assetSetId");
-  fingerprintAssert(current.assetSetId !== previous.assetSetId, "planRollback requires distinct current and previous asset sets");
+  fingerprintAssert(
+    current.assetSetId !== previous.assetSetId,
+    "planRollback requires distinct current and previous asset sets"
+  );
 
   const channel = current.channel || previous.channel || "internal";
   return {
@@ -197,19 +208,17 @@ export function assertFingerprintNoDrift(local, committed) {
   for (const field of fields) {
     const left = local.sdkPackage[field];
     const right = committed.sdkPackage[field];
-    fingerprintAssert(
-      left === right,
-      `fingerprint drift on sdkPackage.${field}: local=${left} committed=${right}`
-    );
+    fingerprintAssert(left === right, `fingerprint drift on sdkPackage.${field}: local=${left} committed=${right}`);
   }
 
   fingerprintAssert(local.schemaVersion === committed.schemaVersion, "fingerprint schemaVersion drift");
   return true;
 }
 
-export function assertChecklistElevatedToCiGate(checklist, {
-  requiredSubstrings = ["package-sdk", "check-release-readiness"]
-} = {}) {
+export function assertChecklistElevatedToCiGate(
+  checklist,
+  { requiredSubstrings = ["package-sdk", "check-release-readiness"] } = {}
+) {
   const commands = [
     ...(checklist.requiredChecks || []),
     ...((checklist.ciGate && checklist.ciGate.requiredCommands) || [])

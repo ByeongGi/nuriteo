@@ -178,10 +178,7 @@ export async function listTeams(
   options: DomainRequestOptions = {}
 ): Promise<ApiResult<TeamCollection>> {
   const organizationId = validateId(input.organizationId);
-  const response = await client.get<unknown>(
-    withListQuery(teamCollectionPath(organizationId), input),
-    options
-  );
+  const response = await client.get<unknown>(withListQuery(teamCollectionPath(organizationId), input), options);
   return validatedResult(response, (value) => parseTeamCollection(value, organizationId));
 }
 
@@ -340,9 +337,7 @@ function teamResult(
   expectedTeamId: string | undefined,
   requireLocation: boolean
 ): TeamResult {
-  const parsed = validatedResultForStatus(response, status, (value) =>
-    parseTeam(value, organizationId)
-  );
+  const parsed = validatedResultForStatus(response, status, (value) => parseTeam(value, organizationId));
   if (expectedTeamId !== undefined && parsed.data.id !== expectedTeamId) {
     throw invalidResponse(response);
   }
@@ -355,11 +350,7 @@ function teamResult(
   return { ...parsed, etag, ...(location === null ? {} : { location }) };
 }
 
-function memberResult(
-  response: ApiResponse<unknown>,
-  status: 200 | 201,
-  expected: MemberContext
-): TeamMemberResult {
+function memberResult(response: ApiResponse<unknown>, status: 200 | 201, expected: MemberContext): TeamMemberResult {
   const parsed = validatedResultForStatus(response, status, (value) => parseMember(value, expected));
   if (response.headers.has("location")) throw invalidResponse(response);
   return { ...parsed, etag: responseEtag(response, parsed.data.version, "member") };
@@ -370,9 +361,7 @@ function projectRoleResult(
   status: 200 | 201,
   expected: ProjectRoleContext
 ): TeamProjectRoleResult {
-  const parsed = validatedResultForStatus(response, status, (value) =>
-    parseProjectRole(value, expected)
-  );
+  const parsed = validatedResultForStatus(response, status, (value) => parseProjectRole(value, expected));
   if (response.headers.has("location")) throw invalidResponse(response);
   return { ...parsed, etag: responseEtag(response, parsed.data.version, "projectRole") };
 }
@@ -386,7 +375,13 @@ function mutationResult(response: ApiResponse<unknown>): ApiResult<TeamMutation>
 
 function parseTeam(value: unknown, organizationId: string): Team {
   const record = readExactRecord(value, [
-    "createdAt", "displayName", "id", "organizationId", "slug", "updatedAt", "version"
+    "createdAt",
+    "displayName",
+    "id",
+    "organizationId",
+    "slug",
+    "updatedAt",
+    "version"
   ]);
   const result: Team = {
     id: readUuidV7(record, "id"),
@@ -411,9 +406,7 @@ function parseTeam(value: unknown, organizationId: string): Team {
 function parseTeamCollection(value: unknown, organizationId: string): TeamCollection {
   const record = readExactRecord(value, ["items", "nextCursor"]);
   return {
-    items: readBoundedArray(record, "items", MAX_COLLECTION_ITEMS).map((item) =>
-      parseTeam(item, organizationId)
-    ),
+    items: readBoundedArray(record, "items", MAX_COLLECTION_ITEMS).map((item) => parseTeam(item, organizationId)),
     nextCursor: readNullableCursor(record, "nextCursor")
   };
 }
@@ -433,7 +426,13 @@ interface ProjectRoleContext extends TeamContext {
 
 function parseMember(value: unknown, expected: TeamContext & { readonly userId?: string }): TeamMember {
   const record = readExactRecord(value, [
-    "createdAt", "organizationId", "role", "teamId", "updatedAt", "userId", "version"
+    "createdAt",
+    "organizationId",
+    "role",
+    "teamId",
+    "updatedAt",
+    "userId",
+    "version"
   ]);
   const result: TeamMember = {
     teamId: readUuidV7(record, "teamId"),
@@ -458,16 +457,20 @@ function parseMember(value: unknown, expected: TeamContext & { readonly userId?:
 function parseMemberCollection(value: unknown, expected: TeamContext): TeamMemberCollection {
   const record = readExactRecord(value, ["items", "nextCursor"]);
   return {
-    items: readBoundedArray(record, "items", MAX_COLLECTION_ITEMS).map((item) =>
-      parseMember(item, expected)
-    ),
+    items: readBoundedArray(record, "items", MAX_COLLECTION_ITEMS).map((item) => parseMember(item, expected)),
     nextCursor: readNullableCursor(record, "nextCursor")
   };
 }
 
 function parseProjectRole(value: unknown, expected: TeamContext & { readonly projectId?: string }): TeamProjectRole {
   const record = readExactRecord(value, [
-    "createdAt", "organizationId", "projectId", "role", "teamId", "updatedAt", "version"
+    "createdAt",
+    "organizationId",
+    "projectId",
+    "role",
+    "teamId",
+    "updatedAt",
+    "version"
   ]);
   const result: TeamProjectRole = {
     teamId: readUuidV7(record, "teamId"),
@@ -492,9 +495,7 @@ function parseProjectRole(value: unknown, expected: TeamContext & { readonly pro
 function parseProjectRoleCollection(value: unknown, expected: TeamContext): TeamProjectRoleCollection {
   const record = readExactRecord(value, ["items", "nextCursor"]);
   return {
-    items: readBoundedArray(record, "items", MAX_COLLECTION_ITEMS).map((item) =>
-      parseProjectRole(item, expected)
-    ),
+    items: readBoundedArray(record, "items", MAX_COLLECTION_ITEMS).map((item) => parseProjectRole(item, expected)),
     nextCursor: readNullableCursor(record, "nextCursor")
   };
 }
@@ -513,9 +514,7 @@ function withListQuery(
 }
 
 function readNullableCursor(record: Record<string, unknown>, key: string): string | null {
-  return record[key] === null
-    ? null
-    : validateCursor(readBoundedString(record, key, MAX_CURSOR_BYTES));
+  return record[key] === null ? null : validateCursor(readBoundedString(record, key, MAX_CURSOR_BYTES));
 }
 
 function validateCursor(value: string): string {
@@ -550,7 +549,12 @@ function isDisplayName(value: string): boolean {
 }
 
 function validateDisplayName(value: string): string {
-  if (typeof value !== "string" || value.length === 0 || !isDisplayName(value) || /[\u0000-\u001f\u007f]/u.test(value)) {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    !isDisplayName(value) ||
+    /[\u0000-\u001f\u007f]/u.test(value)
+  ) {
     throw new ApiConfigurationError("The Team display name is invalid.");
   }
   return value;

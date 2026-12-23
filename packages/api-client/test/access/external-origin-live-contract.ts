@@ -6,10 +6,7 @@ import { createApiClient, createSession, getCurrentUser } from "../../src/index.
 const baseUrl = requiredEnvironment("NURITEO_CLIENT_TEST_BASE_URL");
 const externalOrigin = requiredEnvironment("NURITEO_CLIENT_TEST_EXTERNAL_URL");
 const email = requiredEnvironment("NURITEO_CLIENT_TEST_EMAIL");
-const password = (await readFile(
-  requiredEnvironment("NURITEO_CLIENT_TEST_PASSWORD_FILE"),
-  "utf8"
-)).trim();
+const password = (await readFile(requiredEnvironment("NURITEO_CLIENT_TEST_PASSWORD_FILE"), "utf8")).trim();
 const browser = createOriginBrowser(baseUrl, externalOrigin);
 const client = createApiClient({ baseUrl, credentials: "include", fetch: browser.fetch });
 
@@ -22,7 +19,10 @@ assert.ok(browser.requestUrls.every((url) => url.startsWith(`${baseUrl}/`)));
 
 console.log("api client external origin live contract ok");
 
-function createOriginBrowser(origin: string, mutationOrigin: string): {
+function createOriginBrowser(
+  origin: string,
+  mutationOrigin: string
+): {
   readonly fetch: typeof globalThis.fetch;
   readonly mutationOrigins: readonly string[];
   readonly requestUrls: readonly string[];

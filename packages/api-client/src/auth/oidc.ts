@@ -143,7 +143,9 @@ export async function deleteOidcProvider(
   options: BrowserMutationOptions
 ): Promise<ApiEmptyResult> {
   const id = readUuidV7({ id: providerId }, "id");
-  return requireNoContent(await client.delete<unknown>(`/admin/oidc/providers/${id}`, mutationOptions(options, etag(version))));
+  return requireNoContent(
+    await client.delete<unknown>(`/admin/oidc/providers/${id}`, mutationOptions(options, etag(version)))
+  );
 }
 
 async function providerMutation(
@@ -158,9 +160,10 @@ async function providerMutation(
   const id = readUuidV7({ id: providerId }, "id");
   const path = `/admin/oidc/providers/${id}${suffix}` as `/${string}`;
   const requestOptions = mutationOptions(options, etag(version));
-  const response = method === "PATCH"
-    ? await client.patch<unknown, unknown>(path, body, requestOptions)
-    : await client.post<unknown, unknown>(path, body, requestOptions);
+  const response =
+    method === "PATCH"
+      ? await client.patch<unknown, unknown>(path, body, requestOptions)
+      : await client.post<unknown, unknown>(path, body, requestOptions);
   return validatedResult(response, parseProvider);
 }
 
@@ -173,7 +176,10 @@ function parseLoginProviders(value: unknown): readonly OidcLoginProvider[] {
   const record = readExactRecord(value, ["items"]);
   return readBoundedArray(record, "items", 100).map((item) => {
     const provider = readExactRecord(item, ["displayName", "id"]);
-    return { id: readUuidV7(provider, "id"), displayName: readBoundedString(provider, "displayName", 800, { maxCharacters: 200 }) };
+    return {
+      id: readUuidV7(provider, "id"),
+      displayName: readBoundedString(provider, "displayName", 800, { maxCharacters: 200 })
+    };
   });
 }
 
@@ -197,8 +203,16 @@ function parseProviders(value: unknown): readonly OidcProvider[] {
 
 function parseProvider(value: unknown): OidcProvider {
   const record = readExactRecord(value, [
-    "clientId", "configVersion", "createdAt", "displayName", "id", "issuer",
-    "linkedIdentityCount", "secretVersion", "state", "updatedAt"
+    "clientId",
+    "configVersion",
+    "createdAt",
+    "displayName",
+    "id",
+    "issuer",
+    "linkedIdentityCount",
+    "secretVersion",
+    "state",
+    "updatedAt"
   ]);
   return {
     id: readUuidV7(record, "id"),

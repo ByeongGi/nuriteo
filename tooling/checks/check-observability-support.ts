@@ -15,7 +15,10 @@ assert.equal = (actual, expected, message) => {
 };
 
 assert.deepEqual = (actual, expected, message) => {
-  assert(JSON.stringify(actual) === JSON.stringify(expected), message || `deepEqual failed: ${JSON.stringify(actual)} !== ${JSON.stringify(expected)}`);
+  assert(
+    JSON.stringify(actual) === JSON.stringify(expected),
+    message || `deepEqual failed: ${JSON.stringify(actual)} !== ${JSON.stringify(expected)}`
+  );
 };
 
 const catalog = readJson("compat/error-catalog.json");
@@ -24,9 +27,18 @@ assert(catalog.schemaVersion === 1, "unexpected error catalog schema");
 assert(catalog.gate === "SG28", "error catalog must target SG28");
 assert(catalog.status === "pass", "error catalog status must be pass");
 assert(Array.isArray(catalog.categories) && catalog.categories.length === 6, "error catalog must list 6 categories");
-assert(Array.isArray(catalog.workflowStages) && catalog.workflowStages.length === 4, "error catalog must list workflow stages");
-assert(Array.isArray(catalog.recoveryActions) && catalog.recoveryActions.length === 4, "error catalog must list recovery actions");
-assert(Array.isArray(catalog.metricsCandidates) && catalog.metricsCandidates.length >= 4, "error catalog must list metrics candidates");
+assert(
+  Array.isArray(catalog.workflowStages) && catalog.workflowStages.length === 4,
+  "error catalog must list workflow stages"
+);
+assert(
+  Array.isArray(catalog.recoveryActions) && catalog.recoveryActions.length === 4,
+  "error catalog must list recovery actions"
+);
+assert(
+  Array.isArray(catalog.metricsCandidates) && catalog.metricsCandidates.length >= 4,
+  "error catalog must list metrics candidates"
+);
 assert(catalog.codes && typeof catalog.codes === "object", "error catalog codes missing");
 
 const requiredCategories = ["unsupported", "package-manager", "preview", "quota", "permission", "crash"];
@@ -45,20 +57,28 @@ for (const requiredPath of catalog.requiredPaths) {
 
 const observability = await import(pathToFileURL(path.resolve("packages/workspace-runtime/src/observability.ts")).href);
 
-assert.deepEqual([...observability.SUPPORT_ERROR_CATEGORIES], catalog.categories, "SUPPORT_ERROR_CATEGORIES must match catalog");
+assert.deepEqual(
+  [...observability.SUPPORT_ERROR_CATEGORIES],
+  catalog.categories,
+  "SUPPORT_ERROR_CATEGORIES must match catalog"
+);
 assert.deepEqual([...observability.WORKFLOW_STAGES], catalog.workflowStages, "WORKFLOW_STAGES must match catalog");
-assert.deepEqual([...observability.SUPPORT_RECOVERY_ACTIONS], catalog.recoveryActions, "SUPPORT_RECOVERY_ACTIONS must match catalog");
-assert.deepEqual([...observability.RUNTIME_METRICS_CANDIDATES], catalog.metricsCandidates, "RUNTIME_METRICS_CANDIDATES must match catalog");
+assert.deepEqual(
+  [...observability.SUPPORT_RECOVERY_ACTIONS],
+  catalog.recoveryActions,
+  "SUPPORT_RECOVERY_ACTIONS must match catalog"
+);
+assert.deepEqual(
+  [...observability.RUNTIME_METRICS_CANDIDATES],
+  catalog.metricsCandidates,
+  "RUNTIME_METRICS_CANDIDATES must match catalog"
+);
 
 const catalogCodes = Object.keys(catalog.codes).sort();
 const shippedCodes = Object.keys(observability.ERROR_CATALOG).sort();
 assert.deepEqual(shippedCodes, catalogCodes, "ERROR_CATALOG keys must match compat/error-catalog.json");
 for (const code of catalogCodes) {
-  assert.equal(
-    observability.ERROR_CATALOG[code],
-    catalog.codes[code],
-    `ERROR_CATALOG mismatch for ${code}`
-  );
+  assert.equal(observability.ERROR_CATALOG[code], catalog.codes[code], `ERROR_CATALOG mismatch for ${code}`);
 }
 
 observability.clearRecoveryOutcomes();
@@ -106,12 +126,14 @@ const quotaBundle = observability.exportSupportBundle({
   diagnostics: [{ code: "EOPFSQUOTA", severity: "error", message: "quota exceeded", source: "storage" }]
 }).bundle;
 const unsupportedBundle = observability.exportSupportBundle({
-  diagnostics: [{
-    code: "ERR_PM_NATIVE_ADDON_UNSUPPORTED",
-    severity: "error",
-    message: "native addon unsupported",
-    source: "package-manager"
-  }]
+  diagnostics: [
+    {
+      code: "ERR_PM_NATIVE_ADDON_UNSUPPORTED",
+      severity: "error",
+      message: "native addon unsupported",
+      source: "package-manager"
+    }
+  ]
 }).bundle;
 
 const top = observability.aggregateFailureCategories([bundle, quotaBundle, unsupportedBundle, quotaBundle]);

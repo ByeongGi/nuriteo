@@ -45,14 +45,18 @@ const ENV = ["HOME=/home/user", "PATH=/home/user/.local/bin:/usr/bin:/bin", "TER
 /** The bundler Next names after its version when dev or build starts: `▲ Next.js 16.5.1 (webpack)`. */
 const WEBPACK_BANNER = /Next\.js [^\n]*\(webpack\)/;
 const TURBOPACK_BANNER = /Next\.js [^\n]*\(Turbopack\)/;
-const BUNDLER = TURBOPACK ? { flag: "--turbopack", name: "Turbopack", banner: TURBOPACK_BANNER } : { flag: "--webpack", name: "webpack", banner: WEBPACK_BANNER };
+const BUNDLER = TURBOPACK
+  ? { flag: "--turbopack", name: "Turbopack", banner: TURBOPACK_BANNER }
+  : { flag: "--webpack", name: "webpack", banner: WEBPACK_BANNER };
 const SKIPPED = new Set(["tarballs.json", "README.md", ".gitignore", "node_modules", ".next"]);
 
 function fixtureFiles(dir = NEXT_FIXTURE, prefix = ""): [string, string][] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry): [string, string][] => {
     if (SKIPPED.has(entry.name)) return [];
     const full = path.join(dir, entry.name);
-    return entry.isDirectory() ? fixtureFiles(full, `${prefix}${entry.name}/`) : [[`${prefix}${entry.name}`, fs.readFileSync(full, "utf8")]];
+    return entry.isDirectory()
+      ? fixtureFiles(full, `${prefix}${entry.name}/`)
+      : [[`${prefix}${entry.name}`, fs.readFileSync(full, "utf8")]];
   });
 }
 
@@ -63,8 +67,14 @@ const session = await openPreviewSession({
   ...(process.env["VK_PROFILE"] === undefined ? {} : { profile: process.env["VK_PROFILE"] })
 });
 const { page } = session;
-const sh = (command: string): Promise<NodeRun> => page.evaluate(([line, env, cwd]) => window.vk.exec("/bin/sh", ["sh", "-c", line], { cwd, env }), [command, ENV, APP] as const);
-const ok = (run: NodeRun, label: string): void => assert.deepEqual(run.status, { kind: "exited", code: 0 }, `${label}:\n${run.stdout}\n${run.stderr}`);
+const sh = (command: string): Promise<NodeRun> =>
+  page.evaluate(([line, env, cwd]) => window.vk.exec("/bin/sh", ["sh", "-c", line], { cwd, env }), [
+    command,
+    ENV,
+    APP
+  ] as const);
+const ok = (run: NodeRun, label: string): void =>
+  assert.deepEqual(run.status, { kind: "exited", code: 0 }, `${label}:\n${run.stdout}\n${run.stderr}`);
 const logs: string[] = [];
 const done = (step: string): boolean => STOP_AFTER === step;
 /** Milliseconds per step, written to VK_NEXT_TIMINGS for next-bench.ts. */
@@ -85,7 +95,10 @@ async function whileAlive<T>(pid: number, log: string, pending: Promise<T>): Pro
         shown = text.length;
       }
       const alive = (await page.evaluate(() => window.vk.processes())).processes.some((entry) => entry.pid === pid);
-      if (!alive) throw new Error(`process ${pid} exited:\n${await page.evaluate((file) => window.vk.readText(file).catch(() => ""), log)}`);
+      if (!alive)
+        throw new Error(
+          `process ${pid} exited:\n${await page.evaluate((file) => window.vk.readText(file).catch(() => ""), log)}`
+        );
     }
   })();
   try {
@@ -109,7 +122,8 @@ async function waitForLog(log: string, pattern: RegExp, pid: number, timeoutMs =
 }
 
 const read = (file: string): Promise<string> => page.evaluate((target) => window.vk.readText(target), file);
-const write = (file: string, text: string): Promise<void> => page.evaluate(([target, body]) => window.vk.write(target, body), [file, text] as const);
+const write = (file: string, text: string): Promise<void> =>
+  page.evaluate(([target, body]) => window.vk.write(target, body), [file, text] as const);
 const source = (file: string): string => fs.readFileSync(path.join(NEXT_FIXTURE, file), "utf8");
 
 /** Resolves with the wall-clock time `selector`'s text first matches `pattern` in `frame`, watched from inside it. */
@@ -133,16 +147,41 @@ function textChange(frame: Frame, selector: string, pattern: string): Promise<nu
 /** The app as a person uses it in `frame`: hydration, a Server Action, the route handler, a dynamic page. */
 /** Returns when the page's title first showed. */
 async function useApp(frame: Frame, pid: number, log: string, where: string): Promise<number> {
-  await whileAlive(pid, log, frame.waitForFunction(() => document.querySelector("#title")?.textContent === "hello from next", undefined, { polling: 100, timeout: 300_000 }));
+  await whileAlive(
+    pid,
+    log,
+    frame.waitForFunction(() => document.querySelector("#title")?.textContent === "hello from next", undefined, {
+      polling: 100,
+      timeout: 300_000
+    })
+  );
   const shown = Date.now();
-  await whileAlive(pid, log, frame.waitForFunction(() => {
-    document.querySelector<HTMLButtonElement>("#counter")?.click();
-    return /^count:[1-9]/.test(document.querySelector("#counter")?.textContent ?? "");
-  }, undefined, { polling: 250, timeout: 120_000 }));
-  check(`${where}: the client component hydrated and its state counts clicks ("${await frame.textContent("#counter")}")`);
+  await whileAlive(
+    pid,
+    log,
+    frame.waitForFunction(
+      () => {
+        document.querySelector<HTMLButtonElement>("#counter")?.click();
+        return /^count:[1-9]/.test(document.querySelector("#counter")?.textContent ?? "");
+      },
+      undefined,
+      { polling: 250, timeout: 120_000 }
+    )
+  );
+  check(
+    `${where}: the client component hydrated and its state counts clicks ("${await frame.textContent("#counter")}")`
+  );
 
   await frame.click("#greet");
-  await whileAlive(pid, log, frame.waitForFunction(() => document.querySelector("#reply")?.textContent === "hello, kernel, from the server", undefined, { polling: 200, timeout: 120_000 }));
+  await whileAlive(
+    pid,
+    log,
+    frame.waitForFunction(
+      () => document.querySelector("#reply")?.textContent === "hello, kernel, from the server",
+      undefined,
+      { polling: 200, timeout: 120_000 }
+    )
+  );
   check(`${where}: the Server Action round-trips (encrypted action id, AES-GCM in the layer's WebCrypto)`);
 
   const [route, middleware] = await frame.evaluate(async () => {
@@ -151,7 +190,9 @@ async function useApp(frame: Frame, pid: number, log: string, where: string): Pr
   });
   assert.deepEqual(route, { hello: "route", method: "GET", path: "/api/hello" });
   assert.equal(middleware, "edge /api/hello string", "the middleware ran in the edge runtime's sandbox");
-  check(`${where}: the route handler answers ${JSON.stringify(route)}, through middleware in the edge runtime sandbox (a vm context)`);
+  check(
+    `${where}: the route handler answers ${JSON.stringify(route)}, through middleware in the edge runtime sandbox (a vm context)`
+  );
 
   // cookies() has to find its request scope after a timer and an await, or it throws. The preview
   // origin's jar may already hold the visits cookie an earlier run of this journey set.
@@ -174,10 +215,27 @@ async function rememberVisit(frame: Frame, pid: number, log: string, where: stri
   await whileAlive(pid, log, frame.waitForSelector("#remember", { timeout: 120_000 }));
   await frame.fill("#visits-input", visits);
   await frame.click("#remember");
-  await whileAlive(pid, log, frame.waitForFunction((value) => document.querySelector("#visits")?.textContent === `visits:${value}`, visits, { polling: 200, timeout: 120_000 }));
-  assert.match(await frame.evaluate(() => document.cookie), new RegExp(`(^|; )visits=${visits}(;|$)`), "page script sees the cookie the action set");
-  assert.match(await frame.evaluate(async () => (await fetch("/request")).text()), new RegExp(`visits:(<!-- -->)?${visits}`), "and the guest gets it with later requests");
-  check(`${where}: a Server Action's cookies().set() then redirect lands on a page whose cookies() reads it (visits:${visits})`);
+  await whileAlive(
+    pid,
+    log,
+    frame.waitForFunction((value) => document.querySelector("#visits")?.textContent === `visits:${value}`, visits, {
+      polling: 200,
+      timeout: 120_000
+    })
+  );
+  assert.match(
+    await frame.evaluate(() => document.cookie),
+    new RegExp(`(^|; )visits=${visits}(;|$)`),
+    "page script sees the cookie the action set"
+  );
+  assert.match(
+    await frame.evaluate(async () => (await fetch("/request")).text()),
+    new RegExp(`visits:(<!-- -->)?${visits}`),
+    "and the guest gets it with later requests"
+  );
+  check(
+    `${where}: a Server Action's cookies().set() then redirect lands on a page whose cookies() reads it (visits:${visits})`
+  );
 }
 
 async function journey(): Promise<void> {
@@ -207,11 +265,19 @@ async function journey(): Promise<void> {
 
   // Turbopack asked for without its WASI build: the platform says what to install, and Next never starts.
   const unbound = await sh("npx next build --turbopack");
-  assert.deepEqual(unbound.status, { kind: "exited", code: 1 }, `next build --turbopack without the WASI build:\n${unbound.stdout}\n${unbound.stderr}`);
-  const installLine = /^ {2}(npm pkg set .* && npm install -D @swissspidy\/next-turbopack-wasi)$/m.exec(unbound.stderr)?.[1];
+  assert.deepEqual(
+    unbound.status,
+    { kind: "exited", code: 1 },
+    `next build --turbopack without the WASI build:\n${unbound.stdout}\n${unbound.stderr}`
+  );
+  const installLine = /^ {2}(npm pkg set .* && npm install -D @swissspidy\/next-turbopack-wasi)$/m.exec(
+    unbound.stderr
+  )?.[1];
   assert.ok(installLine !== undefined, `the message names the install line:\n${unbound.stderr}`);
   assert.doesNotMatch(unbound.stdout, /Next\.js/, "Next did not start");
-  check(`next build --turbopack without the WASI build exits 1 in ${unbound.ms.toFixed(0)} ms with the platform's message:\n${unbound.stderr.trim()}`);
+  check(
+    `next build --turbopack without the WASI build exits 1 in ${unbound.ms.toFixed(0)} ms with the platform's message:\n${unbound.stderr.trim()}`
+  );
 
   if (TURBOPACK) {
     const optIn = await sh(installLine);
@@ -224,7 +290,12 @@ async function journey(): Promise<void> {
   const devLog = "/tmp/next-dev.log";
   logs.push(devLog);
   const dev = await page.evaluate(
-    ([port, cwd, env, url, log, flag]) => window.vk.spawnNode(["node_modules/next/dist/bin/next", "dev", flag, "--port", String(port)], { cwd, log, env: [...env, `npm_config_registry=${url}`] }),
+    ([port, cwd, env, url, log, flag]) =>
+      window.vk.spawnNode(["node_modules/next/dist/bin/next", "dev", flag, "--port", String(port)], {
+        cwd,
+        log,
+        env: [...env, `npm_config_registry=${url}`]
+      }),
     [PORT, APP, ENV, registry.url, devLog, BUNDLER.flag] as const
   );
   const started = Date.now();
@@ -233,19 +304,27 @@ async function journey(): Promise<void> {
   assert.match(ready, BUNDLER.banner, `next dev ${BUNDLER.flag} names ${BUNDLER.name} in its banner`);
   check(`next dev ${BUNDLER.flag} printed Ready ${timings["devReady"]} ms after spawn, on ${BUNDLER.name}`);
   if (TURBOPACK) {
-    const skew = /^@swissspidy\/next-turbopack-wasi .* is Turbopack from Next\.js 16\.5\.0; this project has Next\.js 16\.5\.1\.$/m.exec(ready)?.[0];
+    const skew =
+      /^@swissspidy\/next-turbopack-wasi .* is Turbopack from Next\.js 16\.5\.0; this project has Next\.js 16\.5\.1\.$/m.exec(
+        ready
+      )?.[0];
     assert.ok(skew !== undefined, "the platform names the Next release the WASI build came from");
     check(`the dev log names the version skew: ${skew}`);
   }
   if (done("ready")) return;
 
-  const profiling = process.env["VK_NEXT_PROFILE"] === undefined ? undefined : await profileWorkers(Number(process.env["VK_CDP_PORT"]), process.env["VK_NEXT_PROFILE"]);
+  const profiling =
+    process.env["VK_NEXT_PROFILE"] === undefined
+      ? undefined
+      : await profileWorkers(Number(process.env["VK_CDP_PORT"]), process.env["VK_NEXT_PROFILE"]);
   await page.evaluate((port) => window.preview.open(port), PORT);
   const frame = await session.frame(PORT);
   const opened = Date.now();
   timings["devFirstPage"] = (await useApp(frame, dev, devLog, "next dev")) - opened;
   if (profiling !== undefined) console.log(`  profiles of the first page: ${(await profiling()).join(" ")}`);
-  check(`next dev: first page compiled and shown ${timings["devFirstPage"]} ms after the preview opened (${opened - started} ms after spawn)`);
+  check(
+    `next dev: first page compiled and shown ${timings["devFirstPage"]} ms after the preview opened (${opened - started} ms after spawn)`
+  );
   if (done("dev")) return;
   const idle = Number(process.env["VK_NEXT_IDLE_MS"] ?? 0);
   if (idle > 0) {
@@ -259,25 +338,49 @@ async function journey(): Promise<void> {
   const clicks = counted.split(":")[1] ?? "";
   const sent = Date.now();
   const refreshed = textChange(frame, "#counter", `^clicks:${clicks}$`);
-  await write(`${APP}/app/counter.tsx`, source("app/counter.tsx").replace('const label = "count";', 'const label = "clicks";'));
+  await write(
+    `${APP}/app/counter.tsx`,
+    source("app/counter.tsx").replace('const label = "count";', 'const label = "clicks";')
+  );
   const landed = await whileAlive(dev, devLog, refreshed);
   timings["fastRefresh"] = landed - sent;
   assert.equal(await frame.evaluate(() => Reflect.get(globalThis, "__noReload")), true, "Fast Refresh, not a reload");
-  check(`Fast Refresh: an edit to app/counter.tsx shows "clicks:${clicks}" ${landed - sent} ms after the write, state kept, no reload`);
+  check(
+    `Fast Refresh: an edit to app/counter.tsx shows "clicks:${clicks}" ${landed - sent} ms after the write, state kept, no reload`
+  );
 
   const serverSent = Date.now();
   const serverEdit = textChange(frame, "#title", "^edited on the server$");
   await write(`${APP}/app/page.tsx`, source("app/page.tsx").replace("hello from next", "edited on the server"));
   const serverLanded = await whileAlive(dev, devLog, serverEdit);
   timings["serverEdit"] = serverLanded - serverSent;
-  assert.equal(await frame.evaluate(() => Reflect.get(globalThis, "__noReload")), true, "a server component edit re-renders without a reload");
+  assert.equal(
+    await frame.evaluate(() => Reflect.get(globalThis, "__noReload")),
+    true,
+    "a server component edit re-renders without a reload"
+  );
   check(`a server component edit re-renders the page ${serverLanded - serverSent} ms after the write, no reload`);
 
   const overlayText = (): string => document.querySelector("nextjs-portal")?.shadowRoot?.textContent ?? "";
   await write(`${APP}/app/page.tsx`, `${source("app/page.tsx")}\nconst broken = <div>;\n`);
-  await whileAlive(dev, devLog, frame.waitForFunction(`(${overlayText.toString()})().includes("app/page.tsx")`, undefined, { polling: 200, timeout: 120_000 }));
+  await whileAlive(
+    dev,
+    devLog,
+    frame.waitForFunction(`(${overlayText.toString()})().includes("app/page.tsx")`, undefined, {
+      polling: 200,
+      timeout: 120_000
+    })
+  );
   await write(`${APP}/app/page.tsx`, source("app/page.tsx"));
-  await whileAlive(dev, devLog, frame.waitForFunction(`document.querySelector("#title")?.textContent === "hello from next" && !(${overlayText.toString()})().includes("app/page.tsx")`, undefined, { polling: 200, timeout: 120_000 }));
+  await whileAlive(
+    dev,
+    devLog,
+    frame.waitForFunction(
+      `document.querySelector("#title")?.textContent === "hello from next" && !(${overlayText.toString()})().includes("app/page.tsx")`,
+      undefined,
+      { polling: 200, timeout: 120_000 }
+    )
+  );
   check("a syntax error shows Next's error overlay naming app/page.tsx; fixing it renders the page again");
   await write(`${APP}/app/counter.tsx`, source("app/counter.tsx"));
   await rememberVisit(frame, dev, devLog, "next dev");
@@ -285,21 +388,30 @@ async function journey(): Promise<void> {
   await page.evaluate((pid) => window.vk.kill(pid, 15), dev);
   if (done("edits")) return;
 
-  const png = await sh("mkdir -p public && node -e \"require('fs').writeFileSync('public/dot.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR4nO3OIQEAAAgDsCd5/yi0ghiYifll2v0UAQEBAQEBAQEBAQEBAQGB78ABU20MeTVK9EEAAAAASUVORK5CYII=', 'base64'))\"");
+  const png = await sh(
+    "mkdir -p public && node -e \"require('fs').writeFileSync('public/dot.png', Buffer.from('iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAL0lEQVR4nO3OIQEAAAgDsCd5/yi0ghiYifll2v0UAQEBAQEBAQEBAQEBAQGB78ABU20MeTVK9EEAAAAASUVORK5CYII=', 'base64'))\""
+  );
   ok(png, "public/dot.png");
   // Without --webpack: the kernel's Node defaults Next to webpack, and the banner says which bundler ran.
   const build = await sh(TURBOPACK ? "npx next build --turbopack" : "npx next build");
   ok(build, "next build");
   timings["build"] = build.ms;
-  assert.match(build.stdout, BUNDLER.banner, `next build ${TURBOPACK ? "--turbopack" : "(no flag)"} runs on ${BUNDLER.name}`);
+  assert.match(
+    build.stdout,
+    BUNDLER.banner,
+    `next build ${TURBOPACK ? "--turbopack" : "(no flag)"} runs on ${BUNDLER.name}`
+  );
   assert.match(build.stdout, /Route \(app\)/);
-  check(`next build ${TURBOPACK ? "--turbopack" : "(no flag)"} on ${BUNDLER.name} in ${build.ms.toFixed(0)} ms:\n${build.stdout.slice(build.stdout.indexOf("Route (app)")).trim()}`);
+  check(
+    `next build ${TURBOPACK ? "--turbopack" : "(no flag)"} on ${BUNDLER.name} in ${build.ms.toFixed(0)} ms:\n${build.stdout.slice(build.stdout.indexOf("Route (app)")).trim()}`
+  );
   if (done("build")) return;
 
   const startLog = "/tmp/next-start.log";
   logs.push(startLog);
   const served = await page.evaluate(
-    ([port, cwd, env, log]) => window.vk.spawnNode(["node_modules/next/dist/bin/next", "start", "--port", String(port)], { cwd, log, env }),
+    ([port, cwd, env, log]) =>
+      window.vk.spawnNode(["node_modules/next/dist/bin/next", "start", "--port", String(port)], { cwd, log, env }),
     [PORT + 1, APP, ENV, startLog] as const
   );
   const startedAt = Date.now();
@@ -312,13 +424,22 @@ async function journey(): Promise<void> {
   const image = await built.evaluate(async () => {
     const response = await fetch("/_next/image?url=%2Fdot.png&w=32&q=75");
     const body = new Uint8Array(await response.arrayBuffer());
-    return { status: response.status, type: response.headers.get("content-type"), bytes: body.byteLength, text: response.status === 200 ? "" : new TextDecoder().decode(body).slice(0, 300) };
+    return {
+      status: response.status,
+      type: response.headers.get("content-type"),
+      bytes: body.byteLength,
+      text: response.status === 200 ? "" : new TextDecoder().decode(body).slice(0, 300)
+    };
   });
   assert.equal(image.status, 200, `the image optimizer answers: ${image.text}`);
   assert.match(image.type ?? "", /^image\//);
-  check(`next start: /_next/image optimizes public/dot.png (${image.type}, ${image.bytes} bytes) with the wasm build of @next/safe-image-optimization in a worker thread`);
+  check(
+    `next start: /_next/image optimizes public/dot.png (${image.type}, ${image.bytes} bytes) with the wasm build of @next/safe-image-optimization in a worker thread`
+  );
   await rememberVisit(built, served, startLog, "next start");
-  check(`next start printed Ready ${timings["startReady"]} ms after spawn; its first page showed ${timings["startFirstPage"]} ms after the preview opened`);
+  check(
+    `next start printed Ready ${timings["startReady"]} ms after spawn; its first page showed ${timings["startFirstPage"]} ms after the preview opened`
+  );
   await page.evaluate((pid) => window.vk.kill(pid, 15), served);
 
   if (TURBOPACK) {
@@ -332,19 +453,35 @@ async function journey(): Promise<void> {
   const events = await page.evaluate(() => window.vk.takeNetEvents());
   const elsewhere = events.filter((event) => new URL(event.url).hostname !== HOST);
   // next dev checks npm's advisories for its own version at a fixed registry.npmjs.org URL; the test's policy refuses it.
-  const advisories = elsewhere.filter((event) => event.kind === "blocked" && event.url === "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk");
-  assert.deepEqual(elsewhere, advisories, "nothing but the local registry was asked for, apart from the refused advisory check: no telemetry, no fonts");
-  assert.ok(events.some((event) => event.kind === "fetched" && event.url.includes("/@next/swc-wasm-nodejs/-/")), "Next fetched its wasm SWC from the registry");
-  check(`the relay saw ${events.length} requests: npm's packuments and tarballs and Next's wasm SWC from the local registry, ${advisories.length} refused advisory check to registry.npmjs.org, none to telemetry`);
+  const advisories = elsewhere.filter(
+    (event) => event.kind === "blocked" && event.url === "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk"
+  );
+  assert.deepEqual(
+    elsewhere,
+    advisories,
+    "nothing but the local registry was asked for, apart from the refused advisory check: no telemetry, no fonts"
+  );
+  assert.ok(
+    events.some((event) => event.kind === "fetched" && event.url.includes("/@next/swc-wasm-nodejs/-/")),
+    "Next fetched its wasm SWC from the registry"
+  );
+  check(
+    `the relay saw ${events.length} requests: npm's packuments and tarballs and Next's wasm SWC from the local registry, ${advisories.length} refused advisory check to registry.npmjs.org, none to telemetry`
+  );
 }
 
 try {
   await journey();
-  if (process.env["VK_NEXT_TIMINGS"] !== undefined) fs.writeFileSync(process.env["VK_NEXT_TIMINGS"], JSON.stringify(timings));
+  if (process.env["VK_NEXT_TIMINGS"] !== undefined)
+    fs.writeFileSync(process.env["VK_NEXT_TIMINGS"], JSON.stringify(timings));
 } catch (error) {
   console.log(session.console.join("\n"));
-  for (const frame of page.frames()) console.log(`--- frame ${frame.url()}: ${await frame.evaluate(() => document.body?.innerText.slice(0, 600)).catch(String)}`);
-  for (const log of logs) console.log(`--- ${log}\n${await page.evaluate((file) => window.vk.readText(file), log).catch(() => "")}`);
+  for (const frame of page.frames())
+    console.log(
+      `--- frame ${frame.url()}: ${await frame.evaluate(() => document.body?.innerText.slice(0, 600)).catch(String)}`
+    );
+  for (const log of logs)
+    console.log(`--- ${log}\n${await page.evaluate((file) => window.vk.readText(file), log).catch(() => "")}`);
   throw error;
 } finally {
   await session.close();

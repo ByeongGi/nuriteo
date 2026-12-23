@@ -54,7 +54,13 @@ export function nextBundler(argv: readonly string[], env: Readonly<Record<string
   if (turbopack) result["__INTERNAL_CUSTOM_TURBOPACK_BINDINGS"] ??= TURBOPACK_WASI;
   const command = args.find((arg) => !arg.startsWith("-")) ?? "dev";
   const bundles = command === "dev" || command === "build";
-  return { env: result, turbopackCli: cli && turbopack && bundles && result["__INTERNAL_CUSTOM_TURBOPACK_BINDINGS"] === TURBOPACK_WASI ? script : undefined };
+  return {
+    env: result,
+    turbopackCli:
+      cli && turbopack && bundles && result["__INTERNAL_CUSTOM_TURBOPACK_BINDINGS"] === TURBOPACK_WASI
+        ? script
+        : undefined
+  };
 }
 
 const minor = (version: string): string => version.split(".").slice(0, 2).join(".");
@@ -67,7 +73,12 @@ type Manifest = { readonly version?: string; readonly sandburg?: { readonly next
  */
 function findManifest(file: string, name: string, requireBuiltin: (id: string) => unknown): Manifest | undefined {
   const fs = requireBuiltin("fs") as { readFileSync(file: string, encoding: "utf8"): string };
-  const path = requireBuiltin("path") as { resolve(...parts: string[]): string; dirname(file: string): string; basename(file: string): string; join(...parts: string[]): string };
+  const path = requireBuiltin("path") as {
+    resolve(...parts: string[]): string;
+    dirname(file: string): string;
+    basename(file: string): string;
+    join(...parts: string[]): string;
+  };
   for (let dir = path.dirname(path.resolve(file)); ; dir = path.dirname(dir)) {
     if (path.basename(dir) !== "node_modules") {
       try {
@@ -86,7 +97,11 @@ function findManifest(file: string, name: string, requireBuiltin: (id: string) =
  * patch release of Next (16.5.1 with the 16.5.0 build passed the Next journey) is named on one line;
  * one from another minor release is refused.
  */
-export function turbopackBindingReady(script: string, requireBuiltin: (id: string) => unknown, writeStderr: (text: string) => void): boolean {
+export function turbopackBindingReady(
+  script: string,
+  requireBuiltin: (id: string) => unknown,
+  writeStderr: (text: string) => void
+): boolean {
   const binding = findManifest(script, TURBOPACK_WASI, requireBuiltin);
   if (binding === undefined) {
     writeStderr(
@@ -103,7 +118,9 @@ export function turbopackBindingReady(script: string, requireBuiltin: (id: strin
   // Another minor release changes the bindings' interface: Next 16.4.6 with the 16.5.0 build compiled,
   // then ended `next build` with napi's "Failed to get external value" and exit code 1.
   if (minor(builtFrom) !== minor(next)) {
-    writeStderr(`${line} A build from another minor release does not work with it. Install a build for Next.js ${minor(next)} (npm view ${TURBOPACK_WASI} versions), or run without --turbopack.\n`);
+    writeStderr(
+      `${line} A build from another minor release does not work with it. Install a build for Next.js ${minor(next)} (npm view ${TURBOPACK_WASI} versions), or run without --turbopack.\n`
+    );
     return false;
   }
   writeStderr(`${line}\n`);

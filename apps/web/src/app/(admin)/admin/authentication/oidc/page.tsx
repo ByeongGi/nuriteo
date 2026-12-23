@@ -18,6 +18,13 @@ export default async function OidcProvidersPage() {
     return <OidcProviderList providers={providers.data} />;
   } catch (error) {
     const copy = (await getMessages()).admin.pages.authenticationOidc;
-    return <EntryUnavailable title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/authentication/oidc" />;
+    return (
+      <EntryUnavailable
+        title={copy.unavailableTitle}
+        description={copy.unavailableDescription}
+        reference={safeRequestReference(error)}
+        retryHref="/admin/authentication/oidc"
+      />
+    );
   }
 }

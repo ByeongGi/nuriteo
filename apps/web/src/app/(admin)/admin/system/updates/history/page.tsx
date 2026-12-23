@@ -17,6 +17,14 @@ export default async function UpdateApprovalHistoryPage() {
     return <UpdateApprovalHistory history={history} />;
   } catch (error) {
     const copy = (await getMessages()).admin.pages.systemUpdatesHistory;
-    return <EntryUnavailable embedded title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/system/updates/history" />;
+    return (
+      <EntryUnavailable
+        embedded
+        title={copy.unavailableTitle}
+        description={copy.unavailableDescription}
+        reference={safeRequestReference(error)}
+        retryHref="/admin/system/updates/history"
+      />
+    );
   }
 }

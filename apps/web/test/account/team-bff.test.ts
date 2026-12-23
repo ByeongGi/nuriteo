@@ -37,9 +37,12 @@ async function forwardsCanonicalListWithoutAmbientHeaders(): Promise<void> {
   globalThis.fetch = async (input, init) => {
     upstreamUrl = String(input);
     upstreamHeaders = new Headers(init?.headers);
-    return Response.json({ items: [], nextCursor: null }, {
-      headers: { "cache-control": "private", "x-request-id": "core-team-list" }
-    });
+    return Response.json(
+      { items: [], nextCursor: null },
+      {
+        headers: { "cache-control": "private", "x-request-id": "core-team-list" }
+      }
+    );
   };
   const request = teamRequest(`${BASE}?cursor=nrt_cursor.value&pageSize=25`, "GET", {
     authorization: "Bearer do-not-forward",
@@ -62,20 +65,28 @@ async function forwardsMutationSecurityHeadersAndResponseMetadata(): Promise<voi
   globalThis.fetch = async (_input, init) => {
     upstreamHeaders = new Headers(init?.headers);
     upstreamBody = new TextDecoder().decode(init?.body as ArrayBuffer);
-    return Response.json({ ...team(), displayName: "Platform Engineering", version: 2 }, {
-      headers: {
-        etag: '"team-v2"',
-        location: `${BASE}/${TEAM_ID}`,
-        "set-cookie": "must-not-forward=secret",
-        "x-request-id": "core-team-mutation"
+    return Response.json(
+      { ...team(), displayName: "Platform Engineering", version: 2 },
+      {
+        headers: {
+          etag: '"team-v2"',
+          location: `${BASE}/${TEAM_ID}`,
+          "set-cookie": "must-not-forward=secret",
+          "x-request-id": "core-team-mutation"
+        }
       }
-    });
+    );
   };
-  const request = teamRequest(`${BASE}/${TEAM_ID}`, "PATCH", {
-    "content-type": "application/json",
-    "if-match": '"team-v1"',
-    "x-csrf-token": CSRF
-  }, JSON.stringify({ displayName: "Platform Engineering" }));
+  const request = teamRequest(
+    `${BASE}/${TEAM_ID}`,
+    "PATCH",
+    {
+      "content-type": "application/json",
+      "if-match": '"team-v1"',
+      "x-csrf-token": CSRF
+    },
+    JSON.stringify({ displayName: "Platform Engineering" })
+  );
   const path = teamItemPath(request, ORGANIZATION_ID, TEAM_ID);
   const response = await forwardTeamRequest(request, {
     etagKind: "team",
@@ -100,17 +111,46 @@ async function rejectsInvalidParametersQueriesAndValidators(): Promise<void> {
   assert.equal(teamCollectionPath(teamRequest(`${BASE}?pageSize=1&pageSize=2`, "GET"), ORGANIZATION_ID), undefined);
   assert.equal(teamItemPath(teamRequest(`${BASE}/${TEAM_ID}?x=1`, "GET"), ORGANIZATION_ID, TEAM_ID), undefined);
   assert.equal(teamItemPath(teamRequest(`${BASE}/${TEAM_ID}`, "GET"), "not-a-uuid", TEAM_ID), undefined);
-  assert.equal(teamChildCollectionPath(teamRequest(`${BASE}/${TEAM_ID}/members`, "GET"), ORGANIZATION_ID, TEAM_ID, "members"), `${BASE}/${TEAM_ID}/members`);
-  assert.equal(teamChildItemPath(teamRequest(`${BASE}/${TEAM_ID}/members/${USER_ID}`, "PATCH"), ORGANIZATION_ID, TEAM_ID, "members", USER_ID), `${BASE}/${TEAM_ID}/members/${USER_ID}`);
-  assert.equal(teamChildItemPath(teamRequest(`${BASE}/${TEAM_ID}/project-roles/${PROJECT_ID}`, "DELETE"), ORGANIZATION_ID, TEAM_ID, "project-roles", PROJECT_ID), `${BASE}/${TEAM_ID}/project-roles/${PROJECT_ID}`);
+  assert.equal(
+    teamChildCollectionPath(teamRequest(`${BASE}/${TEAM_ID}/members`, "GET"), ORGANIZATION_ID, TEAM_ID, "members"),
+    `${BASE}/${TEAM_ID}/members`
+  );
+  assert.equal(
+    teamChildItemPath(
+      teamRequest(`${BASE}/${TEAM_ID}/members/${USER_ID}`, "PATCH"),
+      ORGANIZATION_ID,
+      TEAM_ID,
+      "members",
+      USER_ID
+    ),
+    `${BASE}/${TEAM_ID}/members/${USER_ID}`
+  );
+  assert.equal(
+    teamChildItemPath(
+      teamRequest(`${BASE}/${TEAM_ID}/project-roles/${PROJECT_ID}`, "DELETE"),
+      ORGANIZATION_ID,
+      TEAM_ID,
+      "project-roles",
+      PROJECT_ID
+    ),
+    `${BASE}/${TEAM_ID}/project-roles/${PROJECT_ID}`
+  );
 
   let dispatched = false;
-  globalThis.fetch = async () => { dispatched = true; return new Response(); };
-  const invalidEtag = teamRequest(`${BASE}/${TEAM_ID}/members/${USER_ID}`, "PATCH", {
-    "content-type": "application/json",
-    "if-match": '"team-v1"',
-    "x-csrf-token": CSRF
-  }, JSON.stringify({ role: "maintainer" }));
+  globalThis.fetch = async () => {
+    dispatched = true;
+    return new Response();
+  };
+  const invalidEtag = teamRequest(
+    `${BASE}/${TEAM_ID}/members/${USER_ID}`,
+    "PATCH",
+    {
+      "content-type": "application/json",
+      "if-match": '"team-v1"',
+      "x-csrf-token": CSRF
+    },
+    JSON.stringify({ role: "maintainer" })
+  );
   const response = await forwardTeamRequest(invalidEtag, {
     etagKind: "team-member",
     method: "PATCH",
@@ -129,10 +169,11 @@ async function rejectsInvalidParametersQueriesAndValidators(): Promise<void> {
 
 async function propagatesBoundedProblemsWithoutCaching(): Promise<void> {
   const problem = { code: "FORBIDDEN", detail: "Team access denied" };
-  globalThis.fetch = async () => Response.json(problem, {
-    status: 403,
-    headers: { "cache-control": "public, max-age=600", "content-type": "application/problem+json" }
-  });
+  globalThis.fetch = async () =>
+    Response.json(problem, {
+      status: 403,
+      headers: { "cache-control": "public, max-age=600", "content-type": "application/problem+json" }
+    });
   const request = teamRequest(`${BASE}/${TEAM_ID}`, "GET");
   const response = await forwardTeamRequest(request, { method: "GET", path: `${BASE}/${TEAM_ID}` });
   assert.equal(response.status, 403);

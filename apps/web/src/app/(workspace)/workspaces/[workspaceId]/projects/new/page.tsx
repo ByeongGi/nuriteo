@@ -16,7 +16,10 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: (await getMessages()).projectCreate.metadataTitle };
 }
 
-export default async function NewProjectPage({ params, searchParams }: Readonly<{
+export default async function NewProjectPage({
+  params,
+  searchParams
+}: Readonly<{
   params: Promise<{ workspaceId: string }>;
   searchParams: Promise<{ source?: string | string[] }>;
 }>) {
@@ -38,7 +41,13 @@ export default async function NewProjectPage({ params, searchParams }: Readonly<
           description={formatMessage(t.projectCreate.description, { workspace: workspace.displayLabel })}
           title={t.projectCreate.title}
         />
-        <PageForm><ProjectCreateForm initialSource={initialSource} virtualKernel={process.env.NURITEO_VIRTUAL_KERNEL === "1"} workspace={workspace} /></PageForm>
+        <PageForm>
+          <ProjectCreateForm
+            initialSource={initialSource}
+            virtualKernel={process.env.NURITEO_VIRTUAL_KERNEL === "1"}
+            workspace={workspace}
+          />
+        </PageForm>
       </Page>
     );
   } catch (error) {

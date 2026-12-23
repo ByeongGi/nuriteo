@@ -12,7 +12,11 @@ import { useIdleEmbedHost } from "@/embed/_hooks/use-idle-embed-host.ts";
  * workspace, which needs their session and their choice of workspace, so it happens in a new tab
  * on /github/... rather than inside someone else's page.
  */
-export function EmbedGithubCard({ allowlist, openHref, repository }: Readonly<{ allowlist: OriginAllowlist; openHref: string; repository: string }>) {
+export function EmbedGithubCard({
+  allowlist,
+  openHref,
+  repository
+}: Readonly<{ allowlist: OriginAllowlist; openHref: string; repository: string }>) {
   useIdleEmbedHost(allowlist);
   const f = useMessages().embed.frame;
   return (

@@ -209,7 +209,11 @@ if (emitAt >= 0) {
       const run = await session.run({ argv: [`${dir}/${name}`], cwd: dir, timeoutMs: 60_000 });
       assert.equal(run.stderr, "", `${name} wrote nothing to stderr`);
       assert.equal(run.code, 0, `${name} exit code`);
-      assert.deepEqual(run.stdout.split("\n"), (LINUX[name] ?? "").split("\n"), `${name} matches Node on Linux event by event`);
+      assert.deepEqual(
+        run.stdout.split("\n"),
+        (LINUX[name] ?? "").split("\n"),
+        `${name} matches Node on Linux event by event`
+      );
       console.log(`  ok ${name} matches Node 26.15.1 on Linux`);
     }
   } finally {

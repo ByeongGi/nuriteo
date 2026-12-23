@@ -51,7 +51,10 @@ for (const suite of manifest.suites) {
 
   const timing = suite.timingSeconds;
   assert(Array.isArray(timing?.samples) && timing.samples.length === 3, `${suite.id}: exactly three samples required`);
-  assert(timing.samples.every((sample) => Number.isFinite(sample) && sample > 0), `${suite.id}: invalid timing sample`);
+  assert(
+    timing.samples.every((sample) => Number.isFinite(sample) && sample > 0),
+    `${suite.id}: invalid timing sample`
+  );
   const calculatedAverage = timing.samples.reduce((sum, sample) => sum + sample, 0) / timing.samples.length;
   assert(Math.abs(calculatedAverage - timing.average) <= 0.01, `${suite.id}: average does not match samples`);
   assert(typeof timing.cacheState === "string" && timing.cacheState.length > 0, `${suite.id}: cache state is required`);
@@ -61,8 +64,14 @@ for (const suite of manifest.suites) {
     `${suite.id}: external dependencies are required`
   );
   for (const dependency of suite.externalDependencies) {
-    assert(typeof dependency.name === "string" && dependency.name.length > 0, `${suite.id}: dependency name is required`);
-    assert(typeof dependency.type === "string" && dependency.type.length > 0, `${suite.id}: dependency type is required`);
+    assert(
+      typeof dependency.name === "string" && dependency.name.length > 0,
+      `${suite.id}: dependency name is required`
+    );
+    assert(
+      typeof dependency.type === "string" && dependency.type.length > 0,
+      `${suite.id}: dependency type is required`
+    );
     assert(
       ["run", "prepare-if-cache-miss"].includes(dependency.phase),
       `${suite.id}: invalid dependency phase ${dependency.phase}`
@@ -83,7 +92,10 @@ assert(
   typeof manifest.measurement?.samplePolicy === "string" && manifest.measurement.samplePolicy.length > 0,
   "measurement sample policy is required"
 );
-assert(manifest.measurement?.environment && typeof manifest.measurement.environment === "object", "environment is required");
+assert(
+  manifest.measurement?.environment && typeof manifest.measurement.environment === "object",
+  "environment is required"
+);
 assert(Array.isArray(manifest.measurement?.caveats), "measurement caveats must be an array");
 
 console.log(

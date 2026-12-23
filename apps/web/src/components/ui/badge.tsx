@@ -33,13 +33,7 @@ const badgeVariants = tv({
 type BadgeProps = ComponentProps<"span"> & VariantProps<typeof badgeVariants>;
 
 function Badge({ className, size, tone, variant, ...props }: BadgeProps) {
-  return (
-    <span
-      data-slot="badge"
-      className={badgeVariants({ className, size, tone, variant })}
-      {...props}
-    />
-  );
+  return <span data-slot="badge" className={badgeVariants({ className, size, tone, variant })} {...props} />;
 }
 
 export { Badge, badgeVariants };

@@ -23,16 +23,28 @@ test('fails', { skip: process.env.PASS === '1' }, () => assert.equal(1, 2));
 const DIR = "/workspace/cli-commands";
 const host = fs.mkdtempSync(path.join(os.tmpdir(), "node-layer-cli-"));
 const session = await openSession();
-const layer = (argv: readonly string[], env: Readonly<Record<string, string>> = {}): ReturnType<typeof session.run> => session.run({ argv, cwd: DIR, env, timeoutMs: 30_000 });
-const onHost = (argv: readonly string[], env: Readonly<Record<string, string>> = {}): { readonly code: number | null; readonly stdout: string } => {
-  const run = spawnSync(process.execPath, argv, { cwd: host, input: "", encoding: "utf8", env: { PATH: process.env["PATH"], HOME: host, ...env } });
+const layer = (argv: readonly string[], env: Readonly<Record<string, string>> = {}): ReturnType<typeof session.run> =>
+  session.run({ argv, cwd: DIR, env, timeoutMs: 30_000 });
+const onHost = (
+  argv: readonly string[],
+  env: Readonly<Record<string, string>> = {}
+): { readonly code: number | null; readonly stdout: string } => {
+  const run = spawnSync(process.execPath, argv, {
+    cwd: host,
+    input: "",
+    encoding: "utf8",
+    env: { PATH: process.env["PATH"], HOME: host, ...env }
+  });
   return { code: run.status, stdout: run.stdout };
 };
 /** The spec reporter's lines without their times. */
-const settled = (text: string): string => text.replace(/\([\d.]+ms\)/gu, "(ms)").replace(/duration_ms [\d.]+/gu, "duration_ms");
+const settled = (text: string): string =>
+  text.replace(/\([\d.]+ms\)/gu, "(ms)").replace(/duration_ms [\d.]+/gu, "duration_ms");
 
 try {
-  await session.plumber.writeFiles(Object.fromEntries(Object.entries(FILES).map(([name, text]) => [`${DIR}/${name}`, text])));
+  await session.plumber.writeFiles(
+    Object.fromEntries(Object.entries(FILES).map(([name, text]) => [`${DIR}/${name}`, text]))
+  );
   for (const [name, text] of Object.entries(FILES)) fs.writeFileSync(path.join(host, name), text);
 
   for (const word of ["-v", "--version"]) {
@@ -47,7 +59,11 @@ try {
 
   for (const file of ["side-effect.js", "module.mjs"]) {
     const checked = await layer(["-c", file]);
-    assert.deepEqual({ code: checked.code, stdout: checked.stdout }, { code: 0, stdout: "" }, `${file} is parsed, not run: ${checked.stderr}`);
+    assert.deepEqual(
+      { code: checked.code, stdout: checked.stdout },
+      { code: 0, stdout: "" },
+      `${file} is parsed, not run: ${checked.stderr}`
+    );
   }
   for (const file of ["broken.js", "broken.mjs"]) {
     const broken = await layer(["--check", file]);
@@ -66,9 +82,19 @@ try {
   console.log("  ok --test finds and runs the test files, and its exit status says whether they passed");
 
   // Bindings outlive their line, `await` works at the top, an error does not end the session.
-  const repl = await session.run({ argv: ["-i"], cwd: DIR, env: { NODE_REPL_HISTORY: "" }, stdin: "const six = 6; let a = 1\nclass Box { v = six * 7 }\nnew Box().v + a\nmissing\nrequire('path').sep\nawait Promise.resolve('waited')\n", timeoutMs: 30_000 });
+  const repl = await session.run({
+    argv: ["-i"],
+    cwd: DIR,
+    env: { NODE_REPL_HISTORY: "" },
+    stdin:
+      "const six = 6; let a = 1\nclass Box { v = six * 7 }\nnew Box().v + a\nmissing\nrequire('path').sep\nawait Promise.resolve('waited')\n",
+    timeoutMs: 30_000
+  });
   assert.equal(repl.code, 0, repl.stderr);
-  assert.match(repl.stdout, /> undefined\n> undefined\n> 43\n> Uncaught ReferenceError: missing is not defined\n[\s\S]*> '\/'\n> 'waited'\n/u);
+  assert.match(
+    repl.stdout,
+    /> undefined\n> undefined\n> 43\n> Uncaught ReferenceError: missing is not defined\n[\s\S]*> '\/'\n> 'waited'\n/u
+  );
   console.log("  ok -i is the REPL");
 
   const unsupported = await layer(["--run", "build"]);

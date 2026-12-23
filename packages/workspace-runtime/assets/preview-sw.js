@@ -53,33 +53,40 @@ async function routePreview(request, clientId) {
   const channel = new MessageChannel();
   const responsePromise = new Promise((resolve) => {
     const timer = setTimeout(() => {
-      resolve(new Response("Preview relay timed out.", {
-        status: 504,
-        headers: corpHeaders
-      }));
+      resolve(
+        new Response("Preview relay timed out.", {
+          status: 504,
+          headers: corpHeaders
+        })
+      );
     }, 5000);
 
     channel.port1.onmessage = (event) => {
       clearTimeout(timer);
       const payload = event.data || {};
-      resolve(new Response(payload.body ?? "", {
-        status: payload.status || 500,
-        headers: {
-          "content-type": "text/plain; charset=utf-8",
-          "Cross-Origin-Resource-Policy": "same-origin",
-          "Cross-Origin-Embedder-Policy": "require-corp",
-          ...(payload.headers || {})
-        }
-      }));
+      resolve(
+        new Response(payload.body ?? "", {
+          status: payload.status || 500,
+          headers: {
+            "content-type": "text/plain; charset=utf-8",
+            "Cross-Origin-Resource-Policy": "same-origin",
+            "Cross-Origin-Embedder-Policy": "require-corp",
+            ...(payload.headers || {})
+          }
+        })
+      );
     };
   });
 
   const url = new URL(request.url);
-  client.postMessage({
-    type: "preview-sw:fetch",
-    path: `${url.pathname}${url.search}`,
-    method: request.method || "GET"
-  }, [channel.port2]);
+  client.postMessage(
+    {
+      type: "preview-sw:fetch",
+      path: `${url.pathname}${url.search}`,
+      method: request.method || "GET"
+    },
+    [channel.port2]
+  );
 
   return responsePromise;
 }

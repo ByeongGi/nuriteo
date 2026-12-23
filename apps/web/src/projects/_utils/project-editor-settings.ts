@@ -9,7 +9,9 @@ export const EDITOR_KEYBINDINGS = ["default", "vim", "emacs"] as const;
 /** The key bindings mode: Monaco's own (VS Code's), Vim (monaco-vim) or Emacs (monaco-emacs). */
 export type EditorKeybindings = (typeof EDITOR_KEYBINDINGS)[number];
 
-export function editorKeybindingOptions(t: Pick<Messages, "studioFeatures"> = ko): readonly { readonly label: string; readonly value: EditorKeybindings }[] {
+export function editorKeybindingOptions(
+  t: Pick<Messages, "studioFeatures"> = ko
+): readonly { readonly label: string; readonly value: EditorKeybindings }[] {
   return [
     { label: t.studioFeatures.editor.keybindingsDefault, value: "default" },
     { label: "Vim", value: "vim" },
@@ -61,7 +63,8 @@ export function parseEditorSettings(value: string | null | undefined): EditorSet
     if (!isRecord(parsed)) return DEFAULT_EDITOR_SETTINGS;
     return {
       fontSize: parseEditorFontSize(parsed.fontSize),
-      formatOnSave: typeof parsed.formatOnSave === "boolean" ? parsed.formatOnSave : DEFAULT_EDITOR_SETTINGS.formatOnSave,
+      formatOnSave:
+        typeof parsed.formatOnSave === "boolean" ? parsed.formatOnSave : DEFAULT_EDITOR_SETTINGS.formatOnSave,
       lint: typeof parsed.lint === "boolean" ? parsed.lint : DEFAULT_EDITOR_SETTINGS.lint,
       keybindings: parseEditorKeybindings(parsed.keybindings),
       minimap: typeof parsed.minimap === "boolean" ? parsed.minimap : DEFAULT_EDITOR_SETTINGS.minimap,

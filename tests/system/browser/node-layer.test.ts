@@ -11,7 +11,11 @@ if (!fs.existsSync(chromePath)) throw new Error(`Chrome not found at ${chromePat
 const wasmPath = new URL("../../../target/wasm32-unknown-unknown/release/kernel_wasm.wasm", import.meta.url);
 const nativePath = new URL("../../../packages/node-layer/native/node-native.wasm", import.meta.url);
 if (!fs.existsSync(wasmPath)) throw new Error(`${wasmPath.pathname} is missing; run pnpm build:kernel-wasm`);
-execFileSync(process.execPath, [new URL("../../../packages/node-layer/scripts/build-lib.ts", import.meta.url).pathname], { stdio: "inherit" });
+execFileSync(
+  process.execPath,
+  [new URL("../../../packages/node-layer/scripts/build-lib.ts", import.meta.url).pathname],
+  { stdio: "inherit" }
+);
 const runs = Number(process.env["NODE_LAYER_CHROME_RUNS"] ?? 5);
 
 const server = spawn(process.execPath, [new URL("../../fixtures/runtime-lab/server.ts", import.meta.url).pathname], {
@@ -26,10 +30,16 @@ const browser = await chromium.launch({ headless: true, executablePath: chromePa
 try {
   const page = await browser.newPage();
   await page.route("**/kernel_wasm.wasm", (route) =>
-    route.fulfill({ body: fs.readFileSync(wasmPath), headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" } })
+    route.fulfill({
+      body: fs.readFileSync(wasmPath),
+      headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
+    })
   );
   await page.route("**/node-native.wasm", (route) =>
-    route.fulfill({ body: fs.readFileSync(nativePath), headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" } })
+    route.fulfill({
+      body: fs.readFileSync(nativePath),
+      headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
+    })
   );
   await page.goto(baseUrl, { waitUntil: "load" });
   const result = await page.evaluate(async (runCount) => {
@@ -51,7 +61,11 @@ try {
     // Compiled once by the page and shared with every process worker.
     const native = await WebAssembly.compileStreaming(fetch("/packages/node-layer/native/node-native.wasm"));
     await kernel.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), {
-      runner: { entry: new URL("/packages/node-layer/test/process-worker.ts", location.href).href, programs: [...PROGRAM_PATHS], shared: { native } }
+      runner: {
+        entry: new URL("/packages/node-layer/test/process-worker.ts", location.href).href,
+        programs: [...PROGRAM_PATHS],
+        shared: { native }
+      }
     });
     const opened = await kernel.spawn();
     const main = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
@@ -73,7 +87,8 @@ try {
       try {
         const fd = await main.openat(AT.AT_FDCWD, path, O.O_RDONLY, 0);
         let text = "";
-        for (let part = await main.read(fd, 65536); part.byteLength > 0; part = await main.read(fd, 65536)) text += decoder.decode(part.slice(), { stream: true });
+        for (let part = await main.read(fd, 65536); part.byteLength > 0; part = await main.read(fd, 65536))
+          text += decoder.decode(part.slice(), { stream: true });
         await main.close(fd);
         return text;
       } catch {
@@ -82,7 +97,8 @@ try {
     };
     const drain = async (fd) => {
       let text = "";
-      for (let part = await reader.read(fd, 65536); part.byteLength > 0; part = await reader.read(fd, 65536)) text += decoder.decode(part.slice(), { stream: true });
+      for (let part = await reader.read(fd, 65536); part.byteLength > 0; part = await reader.read(fd, 65536))
+        text += decoder.decode(part.slice(), { stream: true });
       await main.close(fd);
       return text;
     };
@@ -112,7 +128,10 @@ try {
       return { status, stdout, stderr, spawned, report: reported === "" ? undefined : JSON.parse(reported) };
     };
 
-    await write("/workspace/chrome/hello.js", "console.log(Date.now(), process.platform, process.arch, process.version, typeof require('os').cpus);");
+    await write(
+      "/workspace/chrome/hello.js",
+      "console.log(Date.now(), process.platform, process.arch, process.version, typeof require('os').cpus);"
+    );
     await write(
       "/workspace/chrome/work.js",
       `const fs = require('fs'); const path = require('path'); const { pipeline, Transform } = require('stream');
@@ -138,13 +157,21 @@ try {
        const input = Buffer.from('chrome hash '.repeat(5000));
        console.log(crypto.createHash('sha256').update(input).digest('hex'), crypto.createHmac('sha512', 'key').update(input).digest('base64').slice(0, 24), crypto.randomUUID().length, crypto.randomBytes(4).length, typeof globalThis.crypto.getRandomValues);`
     );
-    await write("/workspace/chrome/fail.js", "process.on('exit', (c) => console.log('exit', c)); setTimeout(() => { throw new Error('boom in chrome'); }, 1);");
+    await write(
+      "/workspace/chrome/fail.js",
+      "process.on('exit', (c) => console.log('exit', c)); setTimeout(() => { throw new Error('boom in chrome'); }, 1);"
+    );
 
     const hello = [];
     for (let i = 0; i < runCount; i += 1) {
       const run = await runGuest(["/workspace/chrome/hello.js"]);
       const firstLine = Number(run.stdout.split(" ")[0]);
-      hello.push({ ...run, firstLineMs: firstLine - run.spawned, libLoadMs: run.report?.timings.libLoadMs, bootMs: run.report?.timings.bootMs });
+      hello.push({
+        ...run,
+        firstLineMs: firstLine - run.spawned,
+        libLoadMs: run.report?.timings.libLoadMs,
+        bootMs: run.report?.timings.bootMs
+      });
     }
     const work = await runGuest(["/workspace/chrome/work.js"]);
     const fail = await runGuest(["/workspace/chrome/fail.js"]);
@@ -193,8 +220,13 @@ try {
        }
        wait();`
     );
-    try { await main.unlinkat(AT.AT_FDCWD, "/workspace/chrome/port", 0); } catch {}
-    const [httpServer, httpClient] = await Promise.all([runGuest(["/workspace/chrome/http-server.js"]), runGuest(["/workspace/chrome/http-client.js"])]);
+    try {
+      await main.unlinkat(AT.AT_FDCWD, "/workspace/chrome/port", 0);
+    } catch {}
+    const [httpServer, httpClient] = await Promise.all([
+      runGuest(["/workspace/chrome/http-server.js"]),
+      runGuest(["/workspace/chrome/http-client.js"])
+    ]);
     await write(
       "/workspace/chrome/h2.js",
       `const http2 = require('http2');
@@ -211,7 +243,14 @@ try {
     kernelWorker.terminate();
     return {
       isolated: globalThis.crossOriginIsolated,
-      hello: hello.map(({ status, stdout, stderr, firstLineMs, libLoadMs, bootMs }) => ({ status, stdout: stdout.split(" ").slice(1).join(" "), stderr, firstLineMs, libLoadMs, bootMs })),
+      hello: hello.map(({ status, stdout, stderr, firstLineMs, libLoadMs, bootMs }) => ({
+        status,
+        stdout: stdout.split(" ").slice(1).join(" "),
+        stderr,
+        firstLineMs,
+        libLoadMs,
+        bootMs
+      })),
       work: { status: work.status, stdout: work.stdout, stderr: work.stderr },
       fail: { status: fail.status, stdout: fail.stdout, stderr: fail.stderr },
       parent: { status: parent.status, stdout: parent.stdout, stderr: parent.stderr },
@@ -230,29 +269,58 @@ try {
   }
   assert.deepEqual(result.work.status, { kind: "exited", code: 0 }, `work exits 0: ${result.work.stderr}`);
   // A main-module setTimeout(1) against setImmediate is a race in Node too, so the two are sorted.
-  assert.equal(result.work.stdout, "undefined 400000 ABC deep,in.txt tick,promise immediate,timeout\nexit 0\n", "fs, streams, timers in Chrome");
+  assert.equal(
+    result.work.stdout,
+    "undefined 400000 ABC deep,in.txt tick,promise immediate,timeout\nexit 0\n",
+    "fs, streams, timers in Chrome"
+  );
   assert.deepEqual(result.fail.status, { kind: "exited", code: 1 }, "uncaught exception exits 1");
   assert.equal(result.fail.stdout, "exit 1\n");
   assert.match(result.fail.stderr, /Error: boom in chrome[\s\S]*Node\.js v26\.15\.1/);
   assert.deepEqual(result.zlib.status, { kind: "exited", code: 0 }, `zlib exits 0: ${result.zlib.stderr}`);
-  assert.equal(result.zlib.stdout, "null true 167 4033d52d 26 30\n", "gzip, gunzip, brotli, and zstd through node-native.wasm in Chrome");
+  assert.equal(
+    result.zlib.stdout,
+    "null true 167 4033d52d 26 30\n",
+    "gzip, gunzip, brotli, and zstd through node-native.wasm in Chrome"
+  );
   assert.deepEqual(result.parent.status, { kind: "exited", code: 0 }, `parent exits 0: ${result.parent.stderr}`);
-  assert.equal(result.parent.stdout, '"through a pipe" 0 null via sh\nand a #! script\n', "parent Node spawned child Node through a pipe, then sh | cat and a #!/usr/bin/env node script");
-  assert.deepEqual(result.httpServer.status, { kind: "exited", code: 0 }, `http server exits 0: ${result.httpServer.stderr}`);
+  assert.equal(
+    result.parent.stdout,
+    '"through a pipe" 0 null via sh\nand a #! script\n',
+    "parent Node spawned child Node through a pipe, then sh | cat and a #!/usr/bin/env node script"
+  );
+  assert.deepEqual(
+    result.httpServer.status,
+    { kind: "exited", code: 0 },
+    `http server exits 0: ${result.httpServer.stderr}`
+  );
   assert.equal(result.httpServer.stdout, "server closed\n");
-  assert.deepEqual(result.httpClient.status, { kind: "exited", code: 0 }, `http client exits 0: ${result.httpClient.stderr}`);
+  assert.deepEqual(
+    result.httpClient.status,
+    { kind: "exited", code: 0 },
+    `http client exits 0: ${result.httpClient.stderr}`
+  );
   assert.equal(
     result.httpClient.stdout,
     "200:GET /a 0:new | 200:262144:reused | 200:POST /p 100000:reused | 101 PING | 200:bye:new\n",
     "an http server in one guest and a client in another: keep-alive, a 256 KiB body, a POST, and an upgrade to a raw socket"
   );
   assert.deepEqual(result.h2.status, { kind: "exited", code: 0 }, `http2 exits 0: ${result.h2.stderr}`);
-  assert.equal(result.h2.stdout, "h2c POST /h2 300000\n", "an HTTP/2 server and client through nghttp2 in node-native.wasm in Chrome, a 300 KB body past the flow control window");
-  assert.deepEqual(result.processes.processes.map((process) => process.runner), [false], "only the page's own process is left");
+  assert.equal(
+    result.h2.stdout,
+    "h2c POST /h2 300000\n",
+    "an HTTP/2 server and client through nghttp2 in node-native.wasm in Chrome, a 300 KB body past the flow control window"
+  );
+  assert.deepEqual(
+    result.processes.processes.map((process) => process.runner),
+    [false],
+    "only the page's own process is left"
+  );
   assert.equal(result.processes.runners, 0, "every process worker was terminated");
   const sorted = (values: number[]): number[] => [...values].sort((a, b) => a - b);
   const median = (values: number[]): number => values[Math.floor(values.length / 2)] ?? Number.NaN;
-  const range = (values: number[]): string => `median ${median(values).toFixed(1)} ms (${values[0]?.toFixed(1)}-${values.at(-1)?.toFixed(1)})`;
+  const range = (values: number[]): string =>
+    `median ${median(values).toFixed(1)} ms (${values[0]?.toFixed(1)}-${values.at(-1)?.toFixed(1)})`;
   const firstLine = sorted(result.hello.map((run) => run.firstLineMs));
   const boot = sorted(result.hello.map((run) => Number(run.bootMs)));
   const lib = sorted(result.hello.map((run) => Number(run.libLoadMs)));

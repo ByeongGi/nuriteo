@@ -8,7 +8,9 @@ export const SHARE_EXPIRY_CHOICES = ["none", "1", "7", "30", "90"] as const;
 
 export type ShareExpiryChoice = (typeof SHARE_EXPIRY_CHOICES)[number];
 
-export function shareExpiryOptions(t: Pick<Messages, "projectPanels"> = ko): readonly { readonly value: ShareExpiryChoice; readonly label: string }[] {
+export function shareExpiryOptions(
+  t: Pick<Messages, "projectPanels"> = ko
+): readonly { readonly value: ShareExpiryChoice; readonly label: string }[] {
   const s = t.projectPanels.shareLinks;
   return SHARE_EXPIRY_CHOICES.map((value) => ({
     value,
@@ -33,7 +35,9 @@ export function shareLinkUrl(origin: string, token: string): string {
 }
 
 export function shareScopeLabel(scope: ProjectShareScope, t: Pick<Messages, "projectPanels"> = ko): string {
-  return scope === "organization" ? t.projectPanels.shareLinks.scopeOrganization : t.projectPanels.shareLinks.scopeAnyone;
+  return scope === "organization"
+    ? t.projectPanels.shareLinks.scopeOrganization
+    : t.projectPanels.shareLinks.scopeAnyone;
 }
 
 const STATE_KEYS = { active: "stateActive", expired: "stateExpired", revoked: "stateRevoked" } as const;

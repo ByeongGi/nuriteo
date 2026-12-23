@@ -16,7 +16,8 @@ export const invitations = defineMessages(
     title: "사용자 초대",
     description: "초대받은 사람은 활성화 링크로 계정을 만듭니다.",
     newLink: "새 활성화 링크",
-    newLinkDescription: "지금만 볼 수 있습니다. 복사해서 초대한 사람에게 전달하세요. 이전 링크는 더 이상 쓸 수 없습니다.",
+    newLinkDescription:
+      "지금만 볼 수 있습니다. 복사해서 초대한 사람에게 전달하세요. 이전 링크는 더 이상 쓸 수 없습니다.",
     close: "닫기",
     link: "활성화 링크",
     emptyTitle: "아직 초대한 사용자가 없습니다",
@@ -44,7 +45,8 @@ export const invitations = defineMessages(
     reissueLabel: "{email} 링크 다시 발급",
     reissue: "링크 다시 발급",
     revokeLabel: "{email} 초대 취소",
-    newDescription: "메일 서버가 설정되어 있으면 활성화 링크를 이메일로 보냅니다. 아니면 링크를 직접 복사해 전달합니다.",
+    newDescription:
+      "메일 서버가 설정되어 있으면 활성화 링크를 이메일로 보냅니다. 아니면 링크를 직접 복사해 전달합니다.",
     email: "이메일",
     expiration: "유효 기간",
     expirationDescription: "기간이 지나면 새로 초대해야 합니다.",
@@ -84,7 +86,8 @@ export const invitations = defineMessages(
     title: "User invitations",
     description: "Invitees create their account with an activation link.",
     newLink: "New activation link",
-    newLinkDescription: "You can see this only now. Copy it and send it to the person you invited. The previous link no longer works.",
+    newLinkDescription:
+      "You can see this only now. Copy it and send it to the person you invited. The previous link no longer works.",
     close: "Close",
     link: "Activation link",
     emptyTitle: "No one has been invited yet",
@@ -92,7 +95,8 @@ export const invitations = defineMessages(
     back: "Back",
     revoking: "Cancelling…",
     revoke: "Cancel invitation",
-    revokeDescription: "The activation link sent to {email} stops working right away. This cannot be undone, but you can invite them again.",
+    revokeDescription:
+      "The activation link sent to {email} stops working right away. This cannot be undone, but you can invite them again.",
     revokeTitle: "Cancel this invitation?",
     searchPage: "Search emails on this page",
     search: "Search emails",
@@ -112,7 +116,8 @@ export const invitations = defineMessages(
     reissueLabel: "Reissue the link for {email}",
     reissue: "Reissue link",
     revokeLabel: "Cancel the invitation for {email}",
-    newDescription: "If a mail server is configured, the activation link is emailed. Otherwise, copy the link and send it yourself.",
+    newDescription:
+      "If a mail server is configured, the activation link is emailed. Otherwise, copy the link and send it yourself.",
     email: "Email",
     expiration: "Valid for",
     expirationDescription: "After this, you need to invite them again.",

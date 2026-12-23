@@ -3,7 +3,12 @@ import { forwardCollaborationMutation } from "#src/lib/api/collaboration-bff.ts"
 export const dynamic = "force-dynamic";
 
 export function GET(request: Request) {
-  return forwardCollaborationMutation(request, { method: "GET", path: "/api/v1/notification-preferences", requireCsrf: false, withBody: false });
+  return forwardCollaborationMutation(request, {
+    method: "GET",
+    path: "/api/v1/notification-preferences",
+    requireCsrf: false,
+    withBody: false
+  });
 }
 
 export function PATCH(request: Request) {

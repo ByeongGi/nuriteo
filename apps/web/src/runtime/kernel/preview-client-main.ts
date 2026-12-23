@@ -12,16 +12,32 @@ const parent = window.parent !== window ? window.parent : null;
 if (app !== null && parent !== null) {
   // `waiting`: the preview's own page, up until the guest answers this address. `replace`: the page changed its address in place.
   const waiting = document.querySelector("script[data-vk-preview]") !== null;
-  const report = (replace = false): void => parent.postMessage({ type: "nuriteo-preview:location", version: 1, path: `${location.pathname}${location.search}${location.hash}`, replace, waiting }, app);
+  const report = (replace = false): void =>
+    parent.postMessage(
+      {
+        type: "nuriteo-preview:location",
+        version: 1,
+        path: `${location.pathname}${location.search}${location.hash}`,
+        replace,
+        waiting
+      },
+      app
+    );
   addEventListener("message", (event: MessageEvent) => {
-    if (event.source !== parent || event.origin !== app || typeof event.data !== "object" || event.data === null) return;
+    if (event.source !== parent || event.origin !== app || typeof event.data !== "object" || event.data === null)
+      return;
     const message = event.data as { type?: unknown; version?: unknown; path?: unknown };
     if (message.version !== 1) return;
     const accept = (): void => parent.postMessage({ type: "nuriteo-preview:accepted", version: 1 }, app);
     if (message.type === "nuriteo-preview:reload") {
       accept();
       location.reload();
-    } else if (message.type === "nuriteo-preview:navigate" && typeof message.path === "string" && message.path.startsWith("/") && !message.path.startsWith("//")) {
+    } else if (
+      message.type === "nuriteo-preview:navigate" &&
+      typeof message.path === "string" &&
+      message.path.startsWith("/") &&
+      !message.path.startsWith("//")
+    ) {
       accept();
       location.assign(message.path);
     }

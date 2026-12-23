@@ -13,11 +13,7 @@ const alertVariants = cva("relative w-full rounded-lg border px-4 py-3 text-sm",
   defaultVariants: { variant: "default" }
 });
 
-function Alert({
-  className,
-  variant,
-  ...props
-}: ComponentProps<"div"> & VariantProps<typeof alertVariants>) {
+function Alert({ className, variant, ...props }: ComponentProps<"div"> & VariantProps<typeof alertVariants>) {
   return <div role="alert" className={cn(alertVariants({ variant }), className)} {...props} />;
 }
 

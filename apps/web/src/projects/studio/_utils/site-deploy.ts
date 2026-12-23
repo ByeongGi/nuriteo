@@ -62,19 +62,26 @@ export function filesUnder(directory: string, files: readonly DeployableFile[]):
 }
 
 /** Checks the files against the instance limits before anything is sent; a message, or undefined. */
-export function checkDeployableFiles(files: readonly DeployableFile[], limits: SiteLimits, t: Pick<Messages, "studioFeatures"> = ko): string | undefined {
+export function checkDeployableFiles(
+  files: readonly DeployableFile[],
+  limits: SiteLimits,
+  t: Pick<Messages, "studioFeatures"> = ko
+): string | undefined {
   const d = t.studioFeatures.deploy;
   if (files.length === 0) return d.checkNoFiles;
   if (!files.some((file) => file.path === "index.html")) {
     return d.checkNoIndex;
   }
-  if (files.length > limits.maxFiles) return formatMessage(d.checkTooManyFiles, { limit: limits.maxFiles.toLocaleString(d.numberLocale) });
+  if (files.length > limits.maxFiles)
+    return formatMessage(d.checkTooManyFiles, { limit: limits.maxFiles.toLocaleString(d.numberLocale) });
   const invalid = files.find((file) => !isDeploymentFilePath(file.path));
   if (invalid !== undefined) return formatMessage(d.checkInvalidName, { path: invalid.path });
   const large = files.find((file) => file.bytes.byteLength > limits.maxFileBytes);
-  if (large !== undefined) return formatMessage(d.checkFileTooLarge, { limit: formatBytes(limits.maxFileBytes), path: large.path });
+  if (large !== undefined)
+    return formatMessage(d.checkFileTooLarge, { limit: formatBytes(limits.maxFileBytes), path: large.path });
   const total = files.reduce((sum, file) => sum + file.bytes.byteLength, 0);
-  if (total > limits.maxTotalBytes) return formatMessage(d.checkTotalTooLarge, { limit: formatBytes(limits.maxTotalBytes), total: formatBytes(total) });
+  if (total > limits.maxTotalBytes)
+    return formatMessage(d.checkTotalTooLarge, { limit: formatBytes(limits.maxTotalBytes), total: formatBytes(total) });
   return undefined;
 }
 
@@ -86,13 +93,19 @@ export async function deploySite(request: DeployRequest): Promise<SiteDeployment
   const fetchImplementation = request.fetch ?? globalThis.fetch.bind(globalThis);
   const sleep = request.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   request.onProgress?.({ phase: "hashing" });
-  const hashed = await Promise.all(request.files.map(async (file) => ({ ...file, sha256: await sha256Hex(file.bytes) })));
-  const created = await createSiteDeployment(request.client, {
-    ...request.project,
-    target: request.target,
-    spaFallback: request.spaFallback,
-    files: hashed.map((file) => ({ path: file.path, size: file.bytes.byteLength, sha256: file.sha256 }))
-  }, { csrfToken: request.csrfToken });
+  const hashed = await Promise.all(
+    request.files.map(async (file) => ({ ...file, sha256: await sha256Hex(file.bytes) }))
+  );
+  const created = await createSiteDeployment(
+    request.client,
+    {
+      ...request.project,
+      target: request.target,
+      spaFallback: request.spaFallback,
+      files: hashed.map((file) => ({ path: file.path, size: file.bytes.byteLength, sha256: file.sha256 }))
+    },
+    { csrfToken: request.csrfToken }
+  );
   const deploymentId = created.data.deployment.id;
   const byDigest = new Map(hashed.map((file) => [file.sha256, file.bytes]));
   const queue = [...created.data.uploadSha256];
@@ -103,12 +116,15 @@ export async function deploySite(request: DeployRequest): Promise<SiteDeployment
     for (let sha = queue.shift(); sha !== undefined; sha = queue.shift()) {
       const bytes = byDigest.get(sha);
       if (bytes === undefined) throw new Error("The server asked for content that was not sent.");
-      const response = await fetchImplementation(`/api/v1${siteDeploymentFilePath({ ...request.project, deploymentId, sha256: sha })}`, {
-        body: new Blob([bytes as Uint8Array<ArrayBuffer>]),
-        credentials: "same-origin",
-        headers: { "content-type": "application/octet-stream", "x-csrf-token": request.csrfToken },
-        method: "PUT"
-      });
+      const response = await fetchImplementation(
+        `/api/v1${siteDeploymentFilePath({ ...request.project, deploymentId, sha256: sha })}`,
+        {
+          body: new Blob([bytes as Uint8Array<ArrayBuffer>]),
+          credentials: "same-origin",
+          headers: { "content-type": "application/octet-stream", "x-csrf-token": request.csrfToken },
+          method: "PUT"
+        }
+      );
       if (response.status !== 204) throw new DeployUploadError(response.status);
       done += 1;
       request.onProgress?.({ phase: "uploading", done, total });
@@ -116,11 +132,17 @@ export async function deploySite(request: DeployRequest): Promise<SiteDeployment
   }
   await Promise.all(Array.from({ length: Math.min(UPLOAD_CONCURRENCY, Math.max(total, 1)) }, () => worker()));
   request.onProgress?.({ phase: "finalizing" });
-  let deployment = (await finalizeSiteDeployment(request.client, {
-    ...request.project,
-    deploymentId,
-    promote: request.promote
-  }, { csrfToken: request.csrfToken })).data;
+  let deployment = (
+    await finalizeSiteDeployment(
+      request.client,
+      {
+        ...request.project,
+        deploymentId,
+        promote: request.promote
+      },
+      { csrfToken: request.csrfToken }
+    )
+  ).data;
   if (deployment.state === "publishing") request.onProgress?.({ phase: "publishing" });
   for (let attempt = 0; deployment.state === "publishing" && attempt < PUBLISH_POLL_LIMIT; attempt += 1) {
     await sleep(PUBLISH_POLL_MS);
@@ -166,13 +188,20 @@ export function deployErrorMessage(error: unknown, t: Pick<Messages, "studioFeat
 export function failureCodeMessage(code: string | null, t: Pick<Messages, "studioFeatures"> = ko): string {
   const d = t.studioFeatures.deploy;
   switch (code) {
-    case "provider_unauthorized": return d.failureUnauthorized;
-    case "provider_rejected": return d.failureRejected;
-    case "provider_unavailable": return d.failureUnavailable;
-    case "upload_expired": return d.failureUploadExpired;
-    case "publish_interrupted": return d.failureInterrupted;
-    case "credential_missing": return d.failureCredentialMissing;
-    default: return d.failureDefault;
+    case "provider_unauthorized":
+      return d.failureUnauthorized;
+    case "provider_rejected":
+      return d.failureRejected;
+    case "provider_unavailable":
+      return d.failureUnavailable;
+    case "upload_expired":
+      return d.failureUploadExpired;
+    case "publish_interrupted":
+      return d.failureInterrupted;
+    case "credential_missing":
+      return d.failureCredentialMissing;
+    default:
+      return d.failureDefault;
   }
 }
 

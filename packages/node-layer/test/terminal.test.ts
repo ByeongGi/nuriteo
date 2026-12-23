@@ -36,7 +36,8 @@ console.log('raw ready');
 const rl = require('readline').createInterface({ input: process.stdin, output: process.stdout });
 rl.question('name? ', (answer) => { console.log('hello ' + answer); rl.close(); });
 `,
-  "handler.js": "process.on('SIGINT', () => { console.log('caught SIGINT'); process.exit(0); }); console.log('waiting'); setInterval(() => {}, 1000);",
+  "handler.js":
+    "process.on('SIGINT', () => { console.log('caught SIGINT'); process.exit(0); }); console.log('waiting'); setInterval(() => {}, 1000);",
   "default.js": "console.log('waiting'); setInterval(() => {}, 1000);",
   "tree.js": `
 const { spawn } = require('child_process');
@@ -87,7 +88,13 @@ try {
   const envp = Object.entries(DEFAULT_ENV).map(([key, value]) => `${key}=${value}`);
   /** Runs `node <args>` as a foreground job: its own process group, made the terminal's foreground group. */
   const job = async (args: readonly string[]): Promise<number> => {
-    const pid = await sys.nuriteo_spawn(AT.AT_FDCWD, NODE_PATH, { argv: ["node", ...args], envp, pgroup: 0, sigdefault: ALL_SIGNALS, actions: onTerminal });
+    const pid = await sys.nuriteo_spawn(AT.AT_FDCWD, NODE_PATH, {
+      argv: ["node", ...args],
+      envp,
+      pgroup: 0,
+      sigdefault: ALL_SIGNALS,
+      actions: onTerminal
+    });
     const group = new Uint8Array(4);
     new DataView(group.buffer).setInt32(0, pid, true);
     await sys.ioctl(ctty, "TIOCSPGRP", group);
@@ -97,7 +104,11 @@ try {
 
   {
     const pid = await job(["parent.js"]);
-    assert.equal(await screen.next(10_000), "isTTY true true true 80x24", "the child sees the inherited terminal and its size");
+    assert.equal(
+      await screen.next(10_000),
+      "isTTY true true true 80x24",
+      "the child sees the inherited terminal and its size"
+    );
     assert.equal(await screen.next(), "raw ready");
     await type("a");
     assert.equal(await screen.next(), "bytes 97 raw true", "raw mode: a byte arrives at once and is not echoed");
@@ -110,12 +121,18 @@ try {
     assert.equal(await screen.next(), "child exit 0 null");
     assert.deepEqual(await wait(terminal, pid), { kind: "exited", code: 0 });
     const restored = await lflag();
-    assert.ok((restored & T.ICANON) !== 0 && (restored & T.ECHO) !== 0, "setRawMode(false) restored canonical mode and echo");
+    assert.ok(
+      (restored & T.ICANON) !== 0 && (restored & T.ECHO) !== 0,
+      "setRawMode(false) restored canonical mode and echo"
+    );
     check("leaving raw mode restores the terminal, and both processes exit 0");
   }
 
   {
-    const pid = await job(["-e", "process.stdin.setRawMode(true); console.log('raw then exit'); setTimeout(() => process.exit(0), 50)"]);
+    const pid = await job([
+      "-e",
+      "process.stdin.setRawMode(true); console.log('raw then exit'); setTimeout(() => process.exit(0), 50)"
+    ]);
     assert.equal(await screen.next(10_000), "raw then exit");
     assert.deepEqual(await wait(terminal, pid), { kind: "exited", code: 0 });
     const restored = await lflag();
@@ -157,7 +174,9 @@ try {
     await screen.until("parent caught SIGINT");
     await screen.until("child ended by SIGINT");
     assert.deepEqual(await wait(terminal, pid), { kind: "exited", code: 0 });
-    check("^C reaches the whole foreground group: the child dies by SIGINT, the parent's handler runs and it reaps the child");
+    check(
+      "^C reaches the whole foreground group: the child dies by SIGINT, the parent's handler runs and it reaps the child"
+    );
   }
 
   {
@@ -178,7 +197,9 @@ try {
     await screen.until("42");
     await type(".exit\r");
     assert.deepEqual(await wait(terminal, pid), { kind: "exited", code: 0 });
-    check("node with no arguments on a terminal is the REPL: it evaluates lines, keeps their bindings, and .exit ends it");
+    check(
+      "node with no arguments on a terminal is the REPL: it evaluates lines, keeps their bindings, and .exit ends it"
+    );
   }
 
   await machine.client.release(terminal.pid);

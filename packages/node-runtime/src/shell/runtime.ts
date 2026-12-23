@@ -156,7 +156,13 @@ export class ShellRuntime implements ExecState {
 
   /** Background jobs (`cmd &`) not yet reported as finished. */
   listJobs(): ShellJobSnapshot[] {
-    return this.#jobs.map((job) => ({ id: job.id, pid: job.pid, command: job.command, state: job.state, exitCode: job.exitCode }));
+    return this.#jobs.map((job) => ({
+      id: job.id,
+      pid: job.pid,
+      command: job.command,
+      state: job.state,
+      exitCode: job.exitCode
+    }));
   }
 
   /** Signals every running background job, as closing the terminal does; returns how many there were. */
@@ -185,7 +191,12 @@ export class ShellRuntime implements ExecState {
   }
 
   /** Runs one and-or chain of pipelines and returns its exit code. */
-  async #runList(steps: readonly CommandStep[], state: ExecState, options: ShellRunOptions, out: RunOutput): Promise<number> {
+  async #runList(
+    steps: readonly CommandStep[],
+    state: ExecState,
+    options: ShellRunOptions,
+    out: RunOutput
+  ): Promise<number> {
     let exitCode = 0;
     let stdin = "";
     let skipPipeTail = false;
@@ -268,7 +279,10 @@ export class ShellRuntime implements ExecState {
       this.#flushFiles(io);
       return { exitCode: 0, pipe: io.pipe };
     }
-    const commandState: ExecState = assignments.length > 0 ? { cwd: state.cwd, env: { ...state.env, ...assigned }, lastExitCode: state.lastExitCode } : state;
+    const commandState: ExecState =
+      assignments.length > 0
+        ? { cwd: state.cwd, env: { ...state.env, ...assigned }, lastExitCode: state.lastExitCode }
+        : state;
     const streamed = { stdout: false, stderr: false };
     const sink: ShellOutputSink = (chunk) => {
       streamed[chunk.stream] = true;
@@ -289,7 +303,12 @@ export class ShellRuntime implements ExecState {
   }
 
   /** Applies one redirection; returns the command's new stdin for `<`, `<<` and `<<<`. */
-  #redirect(redirection: Redirection, io: StepOutput, state: ExecState, values: ReadonlyMap<WordPart, string>): string | undefined {
+  #redirect(
+    redirection: Redirection,
+    io: StepOutput,
+    state: ExecState,
+    values: ReadonlyMap<WordPart, string>
+  ): string | undefined {
     switch (redirection.kind) {
       case "dup":
         io.targets[redirection.fd === 1 ? "stdout" : "stderr"] = io.targets[redirection.to === 1 ? "stdout" : "stderr"];
@@ -404,7 +423,12 @@ export class ShellRuntime implements ExecState {
     return captured.stdout.replace(/\n+$/, "");
   }
 
-  async #runCommand(argv: string[], stdin: string, state: ExecState, options: ShellRunOptions): Promise<ShellCommandResult> {
+  async #runCommand(
+    argv: string[],
+    stdin: string,
+    state: ExecState,
+    options: ShellRunOptions
+  ): Promise<ShellCommandResult> {
     if (argv[0] === "sh" && argv[1] === "-c") {
       return this.run(argv.slice(2).join(" "), nestedShellOptions(options));
     }
@@ -425,7 +449,11 @@ export class ShellRuntime implements ExecState {
     });
   }
 
-  #builtin(argv: string[], state: ExecState, options: ShellRunOptions): ShellCommandResult | Promise<ShellCommandResult> | null {
+  #builtin(
+    argv: string[],
+    state: ExecState,
+    options: ShellRunOptions
+  ): ShellCommandResult | Promise<ShellCommandResult> | null {
     const [name, ...args] = argv;
     switch (name) {
       case "cd":
@@ -464,7 +492,11 @@ export class ShellRuntime implements ExecState {
     if (this.filesystemRoot && target !== this.filesystemRoot && !target.startsWith(`${this.filesystemRoot}/`)) {
       return failed(argv, `cd: ${argv[1] || target}: Permission denied\n`);
     }
-    if (this.files.size > 0 && !this.files.has(target) && ![...this.files.keys()].some((path) => path.startsWith(`${target}/`))) {
+    if (
+      this.files.size > 0 &&
+      !this.files.has(target) &&
+      ![...this.files.keys()].some((path) => path.startsWith(`${target}/`))
+    ) {
       return failed(argv, `cd: ${argv[1] || target}: No such file or directory\n`);
     }
     state.cwd = target;
@@ -484,7 +516,16 @@ export class ShellRuntime implements ExecState {
     const jobOptions: ShellRunOptions = { signal: controller.signal };
     if (options.history) jobOptions.history = options.history;
     if (sink) jobOptions.onBackgroundOutput = sink;
-    const job: Job = { id, pid, command: list.text, controller, state: "running", exitCode: null, notify: true, done: Promise.resolve(0) };
+    const job: Job = {
+      id,
+      pid,
+      command: list.text,
+      controller,
+      state: "running",
+      exitCode: null,
+      notify: true,
+      done: Promise.resolve(0)
+    };
     job.done = this.#runList(list.steps, state, jobOptions, jobOut)
       .catch((error: unknown) => {
         jobOut.emit("stderr", `${error instanceof Error ? error.message : String(error)}\n`);
@@ -515,7 +556,8 @@ export class ShellRuntime implements ExecState {
   #findJob(spec: string | undefined): Job | undefined {
     if (spec === undefined || spec === "%" || spec === "%%" || spec === "%+") return this.#jobs.at(-1);
     if (spec === "%-") return this.#jobs.at(-2);
-    if (!spec.startsWith("%")) return /^\d+$/.test(spec) ? this.#jobs.find((job) => job.pid === Number(spec)) : undefined;
+    if (!spec.startsWith("%"))
+      return /^\d+$/.test(spec) ? this.#jobs.find((job) => job.pid === Number(spec)) : undefined;
     const text = spec.slice(1);
     if (/^\d+$/.test(text)) return this.#jobs.find((job) => job.id === Number(text));
     if (text.startsWith("?")) return this.#jobs.find((job) => job.command.includes(text.slice(1)));
@@ -665,7 +707,9 @@ function commandParts(step: CommandStep): Extract<WordPart, { kind: "command" }>
     if (redirection.kind === "heredoc") words.push(redirection.body);
     else if (redirection.kind !== "dup") words.push(redirection.target);
   }
-  return words.flatMap((word) => word.filter((part): part is Extract<WordPart, { kind: "command" }> => part.kind === "command"));
+  return words.flatMap((word) =>
+    word.filter((part): part is Extract<WordPart, { kind: "command" }> => part.kind === "command")
+  );
 }
 
 /** `NAME=value` at the start of a command: the name and the value's word. */
@@ -683,7 +727,10 @@ function history(argv: string[], entries: readonly string[]): ShellCommandResult
   if (arg === "-c") return done(argv);
   if (arg !== undefined && !/^\d+$/.test(arg)) return failed(argv, `history: ${arg}: numeric argument required\n`, 2);
   const from = arg === undefined ? 0 : Math.max(0, entries.length - Number(arg));
-  const stdout = entries.slice(from).map((entry, index) => `${String(from + index + 1).padStart(5)}  ${entry}\n`).join("");
+  const stdout = entries
+    .slice(from)
+    .map((entry, index) => `${String(from + index + 1).padStart(5)}  ${entry}\n`)
+    .join("");
   return { stdout, stderr: "", exitCode: 0, argv };
 }
 

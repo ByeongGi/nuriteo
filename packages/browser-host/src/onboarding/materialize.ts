@@ -19,10 +19,7 @@ export interface MaterializeOptions {
   defaultPackageManager?: SupportedPackageManager;
 }
 
-export function materializeTemplate(
-  templateId: TemplateId,
-  options: MaterializeOptions = {}
-): MaterializedProject {
+export function materializeTemplate(templateId: TemplateId, options: MaterializeOptions = {}): MaterializedProject {
   const template = getProjectTemplate(templateId);
   return materializeFiles(template.files, {
     ...options,
@@ -37,10 +34,7 @@ export function materializeTemplate(
   });
 }
 
-export function materializeZip(
-  bytes: Uint8Array | ArrayBuffer,
-  options: MaterializeOptions = {}
-): MaterializedProject {
+export function materializeZip(bytes: Uint8Array | ArrayBuffer, options: MaterializeOptions = {}): MaterializedProject {
   const imported = importProjectZip(bytes);
   if (imported.diagnostics.some((entry) => entry.level === "error")) {
     const store = createEmptyStore(options);

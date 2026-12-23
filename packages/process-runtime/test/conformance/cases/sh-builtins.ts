@@ -5,7 +5,7 @@ const table: readonly (readonly [name: string, script: string, stdin?: string | 
   ["colon", ": a b c; echo $?"],
   ["true-false", "true; echo $?; false; echo $?"],
   ["eval", "eval 'x=1; echo $x'; eval echo '$x'"],
-  ["eval-quotes", "cmd='echo \"a  b\"'; eval $cmd; eval \"$cmd\""],
+  ["eval-quotes", 'cmd=\'echo "a  b"\'; eval $cmd; eval "$cmd"'],
   ["eval-status", "eval false; echo $?; eval; echo $?"],
   ["eval-syntax-error", "eval 'if'; echo never"],
   ["dot-file", "echo 'sourced=yes; echo in-dot' > lib.sh; . ./lib.sh; echo $sourced"],
@@ -21,10 +21,13 @@ const table: readonly (readonly [name: string, script: string, stdin?: string | 
   ["readonly-p", "readonly RO=x; readonly -p | grep RO="],
   ["readonly-in-subshell", "readonly R=1; (R=2) 2>/dev/null; echo $? $R"],
   ["unset-function", "f() { echo f; }; unset -f f; f 2>/dev/null; echo $?"],
-  ["unset-function-and-var", "f=1; f() { :; }; unset f; echo \"[$f]\"; type f >/dev/null && echo still-fn"],
+  ["unset-function-and-var", 'f=1; f() { :; }; unset f; echo "[$f]"; type f >/dev/null && echo still-fn'],
   ["set-positional", "set -- a b c; echo $# $1 $3"],
   ["set-dashdash-empty", "set -- a; set --; echo $#"],
-  ["set-list", "unset $(set | sed -n 's/=.*//p' | grep -v -e '^IFS$' -e '^PS' -e '^OPTIND$' -e '^PPID$' -e '^PWD$' -e '^PATH$' -e '^HOME$' -e '^LC_ALL$' -e '^TZ$' -e '^OLDPWD$') 2>/dev/null; V1='a b'; V2=\"it's\"; set | grep '^V[12]='"],
+  [
+    "set-list",
+    "unset $(set | sed -n 's/=.*//p' | grep -v -e '^IFS$' -e '^PS' -e '^OPTIND$' -e '^PPID$' -e '^PWD$' -e '^PATH$' -e '^HOME$' -e '^LC_ALL$' -e '^TZ$' -e '^OLDPWD$') 2>/dev/null; V1='a b'; V2=\"it's\"; set | grep '^V[12]='"
+  ],
   ["set-o-list", "set -o | grep -E '^(errexit|nounset|xtrace|noglob) '"],
   ["set-plus-o", "set -e; set +o | grep -E 'errexit|nounset'"],
   ["set-bad-option", "set -Z; echo never"],
@@ -42,22 +45,25 @@ const table: readonly (readonly [name: string, script: string, stdin?: string | 
   ["cd-dotdot", "cd dir/sub/../..; pwd"],
   ["cd-cdpath", "CDPATH=$PWD/dir; cd sub; pwd"],
   ["pwd-p", "cd dirlink; pwd -P"],
-  ["read-basic", "read a b; echo \"[$a][$b]\"", "one two three\n"],
-  ["read-ifs", "IFS=: read a b c; echo \"[$a][$b][$c]\"", "x:y:z:w\n"],
-  ["read-backslash", "read a; echo \"[$a]\"", "a\\ b \\\\c\n"],
-  ["read-raw", "read -r a; echo \"[$a]\"", "a\\ b \\\\c\n"],
-  ["read-continuation", "read a; echo \"[$a]\"", "first \\\nsecond\n"],
-  ["read-eof-no-newline", "read a; echo $? \"[$a]\"", "partial"],
-  ["read-eof-empty", "read a; echo $? \"[$a]\""],
-  ["read-leading-ws", "read a; echo \"[$a]\"", "   padded   \n"],
-  ["read-loop-lines", "while read -r line; do echo \"=$line\"; done", "1\n2\n3\n"],
+  ["read-basic", 'read a b; echo "[$a][$b]"', "one two three\n"],
+  ["read-ifs", 'IFS=: read a b c; echo "[$a][$b][$c]"', "x:y:z:w\n"],
+  ["read-backslash", 'read a; echo "[$a]"', "a\\ b \\\\c\n"],
+  ["read-raw", 'read -r a; echo "[$a]"', "a\\ b \\\\c\n"],
+  ["read-continuation", 'read a; echo "[$a]"', "first \\\nsecond\n"],
+  ["read-eof-no-newline", 'read a; echo $? "[$a]"', "partial"],
+  ["read-eof-empty", 'read a; echo $? "[$a]"'],
+  ["read-leading-ws", 'read a; echo "[$a]"', "   padded   \n"],
+  ["read-loop-lines", 'while read -r line; do echo "=$line"; done', "1\n2\n3\n"],
   ["read-then-cat", "read first; cat", "head\nrest one\nrest two\n"],
   ["read-from-file-seek", "{ read a; cat; } < lines.txt | wc -l"],
   ["read-prompt", "read -p 'prompt> ' x; echo $x", "val\n"],
-  ["getopts-basic", "set -- -a -b val arg; while getopts ab: o; do echo \"$o ${OPTARG-}\"; done; shift $((OPTIND-1)); echo rest $*"],
-  ["getopts-cluster", "set -- -ab -cfoo; while getopts abc: o; do echo \"$o ${OPTARG-}\"; done"],
-  ["getopts-invalid", "set -- -x; getopts ab o; echo \"$? $o\""],
-  ["getopts-silent", "set -- -x -b; while getopts :ab: o; do echo \"$o ${OPTARG-}\"; done"],
+  [
+    "getopts-basic",
+    'set -- -a -b val arg; while getopts ab: o; do echo "$o ${OPTARG-}"; done; shift $((OPTIND-1)); echo rest $*'
+  ],
+  ["getopts-cluster", 'set -- -ab -cfoo; while getopts abc: o; do echo "$o ${OPTARG-}"; done'],
+  ["getopts-invalid", 'set -- -x; getopts ab o; echo "$? $o"'],
+  ["getopts-silent", 'set -- -x -b; while getopts :ab: o; do echo "$o ${OPTARG-}"; done'],
   ["getopts-dashdash", "set -- -a -- -b; while getopts ab o; do echo $o; done; echo $OPTIND"],
   ["getopts-args", "while getopts n: o -n 5 x; do echo $o $OPTARG; done"],
   ["type", "f() { :; }; alias al=echo; type f; type echo; type exit; type if; type cat; type nosuch; echo $?"],
@@ -94,7 +100,10 @@ const table: readonly (readonly [name: string, script: string, stdin?: string | 
   ["ulimit", "ulimit -n >/dev/null && echo ok"],
   ["echo-builtin", "echo -n; echo; echo -- x"],
   ["printf-builtin", "printf '%s-%d\\n' a 1 b 2"],
-  ["test-builtin", "test 1 -lt 2 && echo lt; [ a = a ] && echo eq; [ -f a.txt ] && echo file; [ ! -d a.txt ] && echo notdir"],
+  [
+    "test-builtin",
+    "test 1 -lt 2 && echo lt; [ a = a ] && echo eq; [ -f a.txt ] && echo file; [ ! -d a.txt ] && echo notdir"
+  ],
   ["test-missing-bracket", "[ 1 = 1; echo $?"],
   ["local-outside", "local x=1; echo never"],
   ["return-outside", "return 4; echo never"],
@@ -120,7 +129,12 @@ const table: readonly (readonly [name: string, script: string, stdin?: string | 
   ["sh-x-flag", "sh -x -c 'echo hi'"],
   ["sh-stdin-script", "sh", "echo line1\nx=2\necho $x\n"],
   ["sh-bad-option", "sh -Z -c 'echo x'; echo $?"],
-  ["subshell-exit-code-chain", "sh -c 'exit 3'; echo $?; sh -c 'kill -9 $$'; echo $?"],
+  ["subshell-exit-code-chain", "sh -c 'exit 3'; echo $?; sh -c 'kill -9 $$'; echo $?"]
 ];
 
-export const CASES: readonly Case[] = table.map(([name, script, stdin, exact]) => ({ name, script, ...(stdin === undefined ? {} : { stdin }), ...(exact === true ? { stderr: "exact" as const } : {}) }));
+export const CASES: readonly Case[] = table.map(([name, script, stdin, exact]) => ({
+  name,
+  script,
+  ...(stdin === undefined ? {} : { stdin }),
+  ...(exact === true ? { stderr: "exact" as const } : {})
+}));

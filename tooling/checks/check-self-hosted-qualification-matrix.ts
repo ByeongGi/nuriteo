@@ -27,10 +27,19 @@ assert.equal(matrix.schemaVersion, 1);
 assert.equal(matrix.taskId, "QUAL-001");
 assert.equal(matrix.status, "pass");
 const required = [
-  "postgresql-17", "postgresql-18", "s3-compatible", "kubernetes-1.29",
-  "kubernetes-1.37", "chrome-desktop", "edge-desktop", "safari-desktop"
+  "postgresql-17",
+  "postgresql-18",
+  "s3-compatible",
+  "kubernetes-1.29",
+  "kubernetes-1.37",
+  "chrome-desktop",
+  "edge-desktop",
+  "safari-desktop"
 ];
-assert.deepEqual(matrix.entries.map(({ id }) => id), required);
+assert.deepEqual(
+  matrix.entries.map(({ id }) => id),
+  required
+);
 for (const entry of matrix.entries) {
   assert.equal(entry.mode, "actual", `${entry.id}: qualification must be actual`);
   assert.equal(entry.status, "pass", `${entry.id}: required environment did not pass`);
@@ -44,7 +53,10 @@ assert.equal(matrix.excluded.length, 3);
 for (const id of ["SHV1-KUBERNETES", "SHV1-POSTGRESQL", "SHV1-BROWSER-EDGE", "SHV1-BROWSER-SAFARI"]) {
   const entry = support.support.find((candidate) => candidate.id === id);
   assert.equal(entry?.status, "qualified", `${id}: support matrix was not promoted`);
-  assert.ok(entry.evidence.includes("release/gates/self-hosted-v1-qualification-matrix.json"), `${id}: qualification evidence missing`);
+  assert.ok(
+    entry.evidence.includes("release/gates/self-hosted-v1-qualification-matrix.json"),
+    `${id}: qualification evidence missing`
+  );
 }
 assert.equal(browser.results.chrome.status, "pass");
 assert.equal(browser.results.chrome.version, "154.0.8037.98");

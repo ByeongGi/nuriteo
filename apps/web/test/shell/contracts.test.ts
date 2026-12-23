@@ -49,7 +49,11 @@ function testStandaloneAndDependencyContract(): void {
   assert.match(read("src/components/ui/search-field.tsx"), /#src\/components\/ui\/input\.tsx/u);
   assert.match(read("src/components/ui/textarea.tsx"), /<textarea/u);
   for (const uiFile of findFiles("src/components/ui").filter((file) => file.endsWith(".tsx"))) {
-    assert.doesNotMatch(read(uiFile), /admin(?:-|_|\s)|project(?:-|_|\s)|workspace(?:-|_|\s)/iu, `${uiFile} must stay domain-neutral`);
+    assert.doesNotMatch(
+      read(uiFile),
+      /admin(?:-|_|\s)|project(?:-|_|\s)|workspace(?:-|_|\s)/iu,
+      `${uiFile} must stay domain-neutral`
+    );
   }
   const confirmationDialogSource = read("src/components/ui/confirmation-dialog.tsx");
   assert.match(confirmationDialogSource, /@base-ui\/react\/alert-dialog/u);
@@ -57,16 +61,30 @@ function testStandaloneAndDependencyContract(): void {
   const segmentedControlSource = read("src/components/ui/segmented-control.tsx");
   assert.match(segmentedControlSource, /@base-ui\/react\/toggle-group/u);
   assert.match(segmentedControlSource, /const segmentedControlStyles = tv\(/u);
-  const uiConsumerFiles = findFiles("src").filter((file) => file.endsWith(".tsx") && !file.startsWith("src/components/ui/"));
+  const uiConsumerFiles = findFiles("src").filter(
+    (file) => file.endsWith(".tsx") && !file.startsWith("src/components/ui/")
+  );
   for (const sourceFile of uiConsumerFiles) {
     const source = read(sourceFile);
     assert.doesNotMatch(source, /<select(?:\s|>)/u, `${sourceFile} must use the Base UI select field`);
-    assert.doesNotMatch(source, /<(?:button|textarea|details|summary)(?:\s|>)/u, `${sourceFile} must use a shared UI wrapper`);
-    assert.doesNotMatch(source, /role=["'](?:tab|tablist|tabpanel)["']/u, `${sourceFile} must use the Base UI tabs wrapper`);
+    assert.doesNotMatch(
+      source,
+      /<(?:button|textarea|details|summary)(?:\s|>)/u,
+      `${sourceFile} must use a shared UI wrapper`
+    );
+    assert.doesNotMatch(
+      source,
+      /role=["'](?:tab|tablist|tabpanel)["']/u,
+      `${sourceFile} must use the Base UI tabs wrapper`
+    );
     for (const [input] of source.matchAll(/<input\b[^>]*>/gu)) {
       assert.match(input, /type=["']hidden["']/u, `${sourceFile} must wrap every visible input`);
     }
-    assert.doesNotMatch(read(sourceFile), /["']@base-ui\/react(?:\/|["'])/u, `${sourceFile} must import Base UI through a shared wrapper`);
+    assert.doesNotMatch(
+      read(sourceFile),
+      /["']@base-ui\/react(?:\/|["'])/u,
+      `${sourceFile} must import Base UI through a shared wrapper`
+    );
   }
   assert.match(read("src/app/(public)/sign-in/_components/sign-in.styles.ts"), /slots:\s*\{/u);
   assert.match(read("next.config.ts"), /output:\s*"standalone"/u);
@@ -97,7 +115,11 @@ function testServerFirstBoundaries(): void {
   }
   const nonUiClientFiles = clientFiles.filter((file) => !file.startsWith("src/components/ui/"));
   for (const clientFile of nonUiClientFiles) {
-    assert.doesNotMatch(clientFile, /\/(?:layout|loading|page)\.tsx$/u, `${clientFile} must keep the route entry server-first`);
+    assert.doesNotMatch(
+      clientFile,
+      /\/(?:layout|loading|page)\.tsx$/u,
+      `${clientFile} must keep the route entry server-first`
+    );
   }
 }
 
@@ -139,7 +161,10 @@ function testComponentOwnedStyleBoundaries(): void {
   const appNavigation = read("src/app/_components/app-navigation.tsx");
   const globals = read("src/styles/globals.css");
 
-  for (const [name, source] of [["app shell", appShell], ["app navigation", appNavigation]] as const) {
+  for (const [name, source] of [
+    ["app shell", appShell],
+    ["app navigation", appNavigation]
+  ] as const) {
     assert.match(source, /const \w+Styles = tv\(\{[\s\S]+slots:\s*\{/u, `${name} must expose named TV slots`);
   }
   for (const layout of [
@@ -149,7 +174,9 @@ function testComponentOwnedStyleBoundaries(): void {
   ] as const) {
     assert.match(read(layout), /<AppShell\n/u, `${layout} must use the shared application shell`);
   }
-  for (const file of findFiles("src").filter((candidate) => candidate.endsWith(".tsx") || candidate.endsWith(".styles.ts"))) {
+  for (const file of findFiles("src").filter(
+    (candidate) => candidate.endsWith(".tsx") || candidate.endsWith(".styles.ts")
+  )) {
     assert.doesNotMatch(read(file), /text-\[0\.[0-7]\d*rem\]/u, `${file} must not set text below the type scale`);
   }
 
@@ -187,8 +214,16 @@ function testSafeAccessibleBoundaries(): void {
 function testProductionBoundary(): void {
   for (const file of findFiles("src")) {
     const source = read(file);
-    assert.doesNotMatch(source, /apps\/preview-service|service-backend|@nuriteo\/preview-service(?:\/|["'])/u, `${file} imports legacy code or a package-internal path`);
-    assert.doesNotMatch(source, /from ["'](?:postgres|sea-orm|sqlx|@aws-sdk\/client-s3)["']/iu, `${file} crosses service storage boundary`);
+    assert.doesNotMatch(
+      source,
+      /apps\/preview-service|service-backend|@nuriteo\/preview-service(?:\/|["'])/u,
+      `${file} imports legacy code or a package-internal path`
+    );
+    assert.doesNotMatch(
+      source,
+      /from ["'](?:postgres|sea-orm|sqlx|@aws-sdk\/client-s3)["']/iu,
+      `${file} crosses service storage boundary`
+    );
     if (file.endsWith(".tsx") && file !== "src/app/layout.tsx") {
       assert.doesNotMatch(source, /(?<!&)#[\da-f]{3,8}\b/iu, `${file} bypasses semantic tokens`);
     }

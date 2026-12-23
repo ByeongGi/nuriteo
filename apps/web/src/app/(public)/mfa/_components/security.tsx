@@ -34,7 +34,11 @@ type MfaMessages = Messages["publicPages"]["mfa"];
 
 function PreparingQr() {
   const m = useMessages().publicPages.mfa;
-  return <p className={mfaSecurityStyles().text()} aria-busy="true">{m.preparingQr}</p>;
+  return (
+    <p className={mfaSecurityStyles().text()} aria-busy="true">
+      {m.preparingQr}
+    </p>
+  );
 }
 
 interface MfaViewProps {
@@ -51,7 +55,11 @@ export function AccountSecurity({ status }: MfaViewProps) {
     <>
       <SectionHeader title={m.sectionTitle} description={m.sectionDescription} />
       <PageForm>
-        {progress === undefined ? <AccountSecurityState security={security} status={status} /> : <Panel title={progress.title}>{progress.content}</Panel>}
+        {progress === undefined ? (
+          <AccountSecurityState security={security} status={status} />
+        ) : (
+          <Panel title={progress.title}>{progress.content}</Panel>
+        )}
       </PageForm>
     </>
   );
@@ -72,29 +80,58 @@ function AccountSecurityState({ security, status }: MfaViewProps & { readonly se
 
   if (!status.enrolled) {
     return (
-      <Panel title={m.offTitle} actions={<Badge size="sm" tone="warning" variant="status">{m.offBadge}</Badge>}>
+      <Panel
+        title={m.offTitle}
+        actions={
+          <Badge size="sm" tone="warning" variant="status">
+            {m.offBadge}
+          </Badge>
+        }
+      >
         <p className={styles.text()}>{m.offDescription}</p>
         <MfaDeadline status={status} />
         {feedback}
-        <div className={styles.actions()}><Button variant="primary" disabled={security.isPending} onClick={security.begin}>{security.isPending ? m.preparing : m.turnOn}</Button></div>
+        <div className={styles.actions()}>
+          <Button variant="primary" disabled={security.isPending} onClick={security.begin}>
+            {security.isPending ? m.preparing : m.turnOn}
+          </Button>
+        </div>
       </Panel>
     );
   }
 
   return (
     <>
-      <Panel title={m.onTitle} actions={<Badge size="sm" tone="success" variant="status">{m.onBadge}</Badge>}>
+      <Panel
+        title={m.onTitle}
+        actions={
+          <Badge size="sm" tone="success" variant="status">
+            {m.onBadge}
+          </Badge>
+        }
+      >
         <p className={styles.text()}>{recoveryCodeSummary(status, m)}</p>
       </Panel>
       <Panel title={m.verifyHereTitle} description={m.verifyHereDescription}>
-        <MfaCodeForm feedback={feedback} onSubmit={security.submitCode} pending={security.isPending} recoveryCodesRemaining={status.recoveryCodesRemaining} />
+        <MfaCodeForm
+          feedback={feedback}
+          onSubmit={security.submitCode}
+          pending={security.isPending}
+          recoveryCodesRemaining={status.recoveryCodesRemaining}
+        />
       </Panel>
       {status.required ? (
-        <Panel title={m.turnOff}><p className={styles.text()}>{m.requiredCannotTurnOff}</p></Panel>
+        <Panel title={m.turnOff}>
+          <p className={styles.text()}>{m.requiredCannotTurnOff}</p>
+        </Panel>
       ) : (
         <Panel title={m.turnOff} tone="danger">
           <p className={styles.text()}>{m.turnOffWarning}</p>
-          <div className={styles.actions()}><Button disabled={security.isPending} onClick={() => security.setConfirmingDisable(true)}>{m.turnOff}</Button></div>
+          <div className={styles.actions()}>
+            <Button disabled={security.isPending} onClick={() => security.setConfirmingDisable(true)}>
+              {m.turnOff}
+            </Button>
+          </div>
         </Panel>
       )}
       <ConfirmationDialog
@@ -119,7 +156,11 @@ export function MfaSetup({ displayName, status }: MfaViewProps & { readonly disp
   const footer = <MfaEntryFooter security={security} status={status} />;
 
   if (progress !== undefined) {
-    return <ProductEntryShell footer={footer} title={progress.title} titleId="mfa-setup-title">{progress.content}</ProductEntryShell>;
+    return (
+      <ProductEntryShell footer={footer} title={progress.title} titleId="mfa-setup-title">
+        {progress.content}
+      </ProductEntryShell>
+    );
   }
   if (!status.localAccount) return <CompanyManagedMfa footer={footer} />;
   return (
@@ -132,7 +173,9 @@ export function MfaSetup({ displayName, status }: MfaViewProps & { readonly disp
       <div className={styles.stack()}>
         <MfaDeadline status={status} />
         <MfaFeedback message={security.message} />
-        <Button size="lg" variant="primary" disabled={security.isPending} onClick={security.begin}>{security.isPending ? m.preparing : m.startSetup}</Button>
+        <Button size="lg" variant="primary" disabled={security.isPending} onClick={security.begin}>
+          {security.isPending ? m.preparing : m.startSetup}
+        </Button>
       </div>
     </ProductEntryShell>
   );
@@ -150,14 +193,24 @@ export function MfaChallenge({ status }: MfaViewProps) {
       <ProductEntryShell title={m.verifiedTitle} titleId="mfa-challenge-title">
         <div className={styles.stack()}>
           <MfaFeedback message={security.message} />
-          <Link className={buttonVariants({ className: "no-underline", size: "lg", variant: "primary" })} href="/workspaces">{m.goToWorkspaces}</Link>
+          <Link
+            className={buttonVariants({ className: "no-underline", size: "lg", variant: "primary" })}
+            href="/workspaces"
+          >
+            {m.goToWorkspaces}
+          </Link>
         </div>
       </ProductEntryShell>
     );
   }
   return (
     <ProductEntryShell footer={footer} title={m.challengeTitle} titleId="mfa-challenge-title">
-      <MfaCodeForm feedback={<MfaFeedback message={security.message} />} onSubmit={security.submitCode} pending={security.isPending} recoveryCodesRemaining={status.recoveryCodesRemaining} />
+      <MfaCodeForm
+        feedback={<MfaFeedback message={security.message} />}
+        onSubmit={security.submitCode}
+        pending={security.isPending}
+        recoveryCodesRemaining={status.recoveryCodesRemaining}
+      />
     </ProductEntryShell>
   );
 }
@@ -178,8 +231,14 @@ function MfaEntryFooter({ security, status }: MfaViewProps & { readonly security
   const m = useMessages().publicPages.mfa;
   return (
     <>
-      {status.restricted ? null : <Link className={buttonVariants({ className: "no-underline", variant: "ghost" })} href="/workspaces">{m.backToWorkspaces}</Link>}
-      <Button variant="ghost" disabled={security.isPending} onClick={security.signOut}>{m.signOutOrSwitch}</Button>
+      {status.restricted ? null : (
+        <Link className={buttonVariants({ className: "no-underline", variant: "ghost" })} href="/workspaces">
+          {m.backToWorkspaces}
+        </Link>
+      )}
+      <Button variant="ghost" disabled={security.isPending} onClick={security.signOut}>
+        {m.signOutOrSwitch}
+      </Button>
     </>
   );
 }
@@ -189,15 +248,14 @@ function MfaDeadline({ status }: MfaViewProps) {
   const locale = useLocale();
   if (!status.required || status.enrolled) return null;
   if (status.restricted) {
-    return (
-      <SystemStateMessage tone="danger">
-        {m.restricted}
-      </SystemStateMessage>
-    );
+    return <SystemStateMessage tone="danger">{m.restricted}</SystemStateMessage>;
   }
-  const deadline = status.deadlineAt === null
-    ? m.deadlineSoon
-    : formatMessage(m.deadlineAt, { date: new Date(status.deadlineAt).toLocaleString(locale, { dateStyle: "long", timeStyle: "short" }) });
+  const deadline =
+    status.deadlineAt === null
+      ? m.deadlineSoon
+      : formatMessage(m.deadlineAt, {
+          date: new Date(status.deadlineAt).toLocaleString(locale, { dateStyle: "long", timeStyle: "short" })
+        });
   return <SystemStateMessage tone="warning">{deadline}</SystemStateMessage>;
 }
 
@@ -208,17 +266,36 @@ function MfaFeedback({ message }: Readonly<{ message: MfaSecurityState["message"
 
 type MfaSecurityState = ReturnType<typeof useMfaSecurity>;
 
-function enrollmentProgress(security: MfaSecurityState, m: MfaMessages): { readonly content: ReactNode; readonly title: string } | undefined {
+function enrollmentProgress(
+  security: MfaSecurityState,
+  m: MfaMessages
+): { readonly content: ReactNode; readonly title: string } | undefined {
   const feedback = <MfaFeedback message={security.message} />;
   if (security.recoveryCodes !== undefined) {
     return {
-      content: <MfaRecoveryCodes codes={security.recoveryCodes} feedback={feedback} onCopy={security.copyRecoveryCodes} onFinish={security.finishRecoveryConfirmation} saved={security.copiedRecoveryCodes} setSaved={security.setCopiedRecoveryCodes} />,
+      content: (
+        <MfaRecoveryCodes
+          codes={security.recoveryCodes}
+          feedback={feedback}
+          onCopy={security.copyRecoveryCodes}
+          onFinish={security.finishRecoveryConfirmation}
+          saved={security.copiedRecoveryCodes}
+          setSaved={security.setCopiedRecoveryCodes}
+        />
+      ),
       title: m.saveRecoveryCodesTitle
     };
   }
   if (security.enrollment !== undefined) {
     return {
-      content: <MfaEnrollmentPanel enrollment={security.enrollment} feedback={feedback} pending={security.isPending} onSubmit={security.confirm} />,
+      content: (
+        <MfaEnrollmentPanel
+          enrollment={security.enrollment}
+          feedback={feedback}
+          pending={security.isPending}
+          onSubmit={security.confirm}
+        />
+      ),
       title: m.connectAppTitle
     };
   }

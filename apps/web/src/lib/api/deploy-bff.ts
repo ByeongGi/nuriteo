@@ -2,7 +2,11 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 
-import { forwardCollaborationMutation, invalidCollaborationRoute, uuidPathSegment } from "#src/lib/api/collaboration-bff.ts";
+import {
+  forwardCollaborationMutation,
+  invalidCollaborationRoute,
+  uuidPathSegment
+} from "#src/lib/api/collaboration-bff.ts";
 import { isCanonicalCsrfCredential } from "#src/lib/api/csrf-credential.ts";
 import { hasNoProjectQuery, invalidProjectRoute, projectItemPath } from "#src/lib/api/project-bff.ts";
 import { selectForwardedHeaders, validateInternalApiUrl } from "#src/lib/api/server-policy.ts";
@@ -17,13 +21,23 @@ const SHA256_HEX = /^[0-9a-f]{64}$/u;
 const REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/u;
 const PROVIDERS = new Set(["netlify", "vercel"]);
 
-export interface ProjectRouteParams { readonly ownerId: string; readonly ownerType: string; readonly projectId: string }
-export interface DeploymentRouteParams extends ProjectRouteParams { readonly deploymentId: string }
+export interface ProjectRouteParams {
+  readonly ownerId: string;
+  readonly ownerType: string;
+  readonly projectId: string;
+}
+export interface DeploymentRouteParams extends ProjectRouteParams {
+  readonly deploymentId: string;
+}
 
 type SiteRoute = "site" | "deployments";
 type DeploymentRoute = "" | "/finalize" | "/promote";
 
-export function siteRoutePath(request: Request, params: ProjectRouteParams, route: SiteRoute): `/api/v1/${string}` | undefined {
+export function siteRoutePath(
+  request: Request,
+  params: ProjectRouteParams,
+  route: SiteRoute
+): `/api/v1/${string}` | undefined {
   const project = projectItemPath(params.ownerType, params.ownerId, params.projectId);
   return project === undefined || !hasNoProjectQuery(request) ? undefined : `${project}/${route}`;
 }
@@ -139,14 +153,20 @@ export async function forwardDeploymentFile(
   }
   const responseBody = await readBounded(upstream.body, MAX_RESPONSE_BYTES);
   const contentType = upstream.headers.get("content-type");
-  if (responseBody === undefined || contentType?.split(";", 1)[0]?.trim().toLowerCase() !== "application/problem+json") {
+  if (
+    responseBody === undefined ||
+    contentType?.split(";", 1)[0]?.trim().toLowerCase() !== "application/problem+json"
+  ) {
     return problem(502, "BFF_UPSTREAM_RESPONSE_REJECTED", requestId, path);
   }
   responseHeaders.set("content-type", contentType);
   return new Response(responseBody, { headers: responseHeaders, status: upstream.status });
 }
 
-async function readBounded(stream: ReadableStream<Uint8Array> | null, maximum: number): Promise<Uint8Array<ArrayBuffer> | undefined> {
+async function readBounded(
+  stream: ReadableStream<Uint8Array> | null,
+  maximum: number
+): Promise<Uint8Array<ArrayBuffer> | undefined> {
   if (stream === null) return new Uint8Array(0);
   const reader = stream.getReader();
   const chunks: Uint8Array[] = [];
@@ -202,17 +222,20 @@ function cancel(stream: ReadableStream<Uint8Array> | null): void {
 }
 
 function problem(status: number, code: string, requestId: string, instance: string): Response {
-  return Response.json({
-    type: "about:blank",
-    title: "Request could not be completed",
-    status,
-    detail: "The request could not be completed safely.",
-    instance,
-    code,
-    request_id: requestId,
-    errors: []
-  }, {
-    headers: { "cache-control": "no-store", "content-type": "application/problem+json", "x-request-id": requestId },
-    status
-  });
+  return Response.json(
+    {
+      type: "about:blank",
+      title: "Request could not be completed",
+      status,
+      detail: "The request could not be completed safely.",
+      instance,
+      code,
+      request_id: requestId,
+      errors: []
+    },
+    {
+      headers: { "cache-control": "no-store", "content-type": "application/problem+json", "x-request-id": requestId },
+      status
+    }
+  );
 }

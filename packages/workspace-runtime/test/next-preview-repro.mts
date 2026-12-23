@@ -15,19 +15,21 @@ Object.defineProperty(navigatorValue, "serviceWorker", {
   value: {
     addEventListener() {},
     removeEventListener() {},
-    async register() { return {}; },
+    async register() {
+      return {};
+    },
     ready: Promise.resolve({})
   }
 });
 
 const controller = createPreviewWorkflowController({
-    packageFetch: async (input, init) => {
-      fetched.push(String(input));
-      return fetch(input, init);
-    },
-    previewPort: 3000,
-    workspaceProjectId: "next-repro"
-  });
+  packageFetch: async (input, init) => {
+    fetched.push(String(input));
+    return fetch(input, init);
+  },
+  previewPort: 3000,
+  workspaceProjectId: "next-repro"
+});
 
 try {
   controller.loadTemplate("next-app", { label: "Nextjs" });

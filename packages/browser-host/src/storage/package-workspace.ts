@@ -122,7 +122,9 @@ export class OpfsPackageWorkspace {
   }
 
   exists(path: string): boolean {
-    return this.opfs.readFile(this.#key(path)) !== null || this.opfs.readFile(this.#key(this.#resolvePath(path))) !== null;
+    return (
+      this.opfs.readFile(this.#key(path)) !== null || this.opfs.readFile(this.#key(this.#resolvePath(path))) !== null
+    );
   }
 
   #readRecord(path: string): WorkspaceRecord {

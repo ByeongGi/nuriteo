@@ -1,10 +1,6 @@
 import { mutationOptions } from "../browser-mutation.ts";
 import type { BrowserMutationOptions } from "../browser-mutation.ts";
-import {
-  type ApiResult,
-  type DomainRequestOptions,
-  validatedResult
-} from "../domain.ts";
+import { type ApiResult, type DomainRequestOptions, validatedResult } from "../domain.ts";
 import type { ApiClient } from "../types.ts";
 import {
   readBoolean,
@@ -20,27 +16,47 @@ const MAX_SETTING_KEY_BYTES = 128;
 const MAX_SETTING_STRING_BYTES = 128;
 const APPLY_MODES = ["live", "new_runtime", "server_restart"] as const;
 const POLICY_CATEGORIES = [
-  "audit", "identity", "notification", "object_storage", "project", "runtime", "security",
-  "token", "workspace"
+  "audit",
+  "identity",
+  "notification",
+  "object_storage",
+  "project",
+  "runtime",
+  "security",
+  "token",
+  "workspace"
 ] as const;
 const CONSTRAINT_KINDS = [
-  "boolean", "unsigned_integer", "optional_unsigned_integer", "enumeration", "retention_days",
-  "ascii_hostname", "email_address", "text"
+  "boolean",
+  "unsigned_integer",
+  "optional_unsigned_integer",
+  "enumeration",
+  "retention_days",
+  "ascii_hostname",
+  "email_address",
+  "text"
 ] as const;
 const SETTING_KEY = /^[a-z][a-z0-9_.-]{0,127}$/u;
 const POLICY_DIRECTIONS = ["decrease", "increase", "unchanged", "changed"] as const;
-const POLICY_APPLY_SCOPES = [
-  "immediate", "new_operations", "new_resources", "next_sweep", "server_restart"
-] as const;
+const POLICY_APPLY_SCOPES = ["immediate", "new_operations", "new_resources", "next_sweep", "server_restart"] as const;
 
 export type AdminSettingApplyMode = (typeof APPLY_MODES)[number];
 export type AdminSettingValue = string | number | boolean | null;
 export type AdminSettingPolicyCategory = (typeof POLICY_CATEGORIES)[number];
 export type AdminSettingConstraint =
   | { readonly kind: "boolean" | "ascii_hostname" | "email_address" }
-  | { readonly kind: "unsigned_integer" | "optional_unsigned_integer"; readonly minimum: number; readonly maximum: number }
+  | {
+      readonly kind: "unsigned_integer" | "optional_unsigned_integer";
+      readonly minimum: number;
+      readonly maximum: number;
+    }
   | { readonly kind: "enumeration"; readonly allowed: readonly string[] }
-  | { readonly kind: "retention_days"; readonly minimum: number; readonly maximum: number; readonly allowUnlimited: boolean }
+  | {
+      readonly kind: "retention_days";
+      readonly minimum: number;
+      readonly maximum: number;
+      readonly allowUnlimited: boolean;
+    }
   | { readonly kind: "text"; readonly minimumBytes: number; readonly maximumBytes: number };
 
 export interface AdminSetting {
@@ -165,7 +181,13 @@ function parseSettingCollection(value: unknown): AdminSettingCollection {
 
 function parseSetting(value: unknown): AdminSetting {
   const record = readExactRecord(value, [
-    "applyMode", "constraint", "defaultValue", "key", "policyCategory", "value", "version"
+    "applyMode",
+    "constraint",
+    "defaultValue",
+    "key",
+    "policyCategory",
+    "value",
+    "version"
   ]);
   return {
     key: validatedSettingKey(readBoundedString(record, "key", MAX_SETTING_KEY_BYTES)),
@@ -174,9 +196,7 @@ function parseSetting(value: unknown): AdminSetting {
     version: readPositiveInteger(record, "version"),
     applyMode: readEnum(record, "applyMode", APPLY_MODES),
     constraint: parseConstraint(record.constraint),
-    policyCategory: record.policyCategory === null
-      ? null
-      : readEnum(record, "policyCategory", POLICY_CATEGORIES)
+    policyCategory: record.policyCategory === null ? null : readEnum(record, "policyCategory", POLICY_CATEGORIES)
   };
 }
 
@@ -269,9 +289,8 @@ function parsePolicyImpact(value: unknown): AdminPolicyImpact {
     applyScope: readEnum(record, "applyScope", POLICY_APPLY_SCOPES),
     affectedResources: readNonNegativeInteger(record.affectedResources, "affected resources"),
     nonCompliantResources: readNonNegativeInteger(record.nonCompliantResources, "non-compliant resources"),
-    gracePeriodSeconds: record.gracePeriodSeconds === null
-      ? null
-      : readNonNegativeInteger(record.gracePeriodSeconds, "grace period"),
+    gracePeriodSeconds:
+      record.gracePeriodSeconds === null ? null : readNonNegativeInteger(record.gracePeriodSeconds, "grace period"),
     requiresRecentReauthentication: readBoolean(record, "requiresRecentReauthentication"),
     automaticallyDeletesExistingData: false
   };
@@ -279,7 +298,11 @@ function parsePolicyImpact(value: unknown): AdminPolicyImpact {
 
 function parsePolicyCleanupPreview(value: unknown): AdminPolicyCleanupPreview {
   const record = readExactRecord(value, [
-    "batchLimit", "dryRun", "eligibleCandidates", "expectedReclaimBytes", "gcEnabled",
+    "batchLimit",
+    "dryRun",
+    "eligibleCandidates",
+    "expectedReclaimBytes",
+    "gcEnabled",
     "gracePeriodSeconds"
   ]);
   const dryRun = readBoolean(record, "dryRun");

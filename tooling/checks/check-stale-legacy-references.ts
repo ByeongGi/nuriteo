@@ -9,13 +9,21 @@ const forbidden = [
   "packages/service-backend",
   "@nuriteo/preview-service",
   "@nuriteo/service-backend",
-  "examples/runtime-lab",
+  "examples/runtime-lab"
 ];
-const scannedRoots = ["package.json", "tsconfig.json", "tsconfig.test.json", "tsconfig.tools.json", ".github/workflows", "tooling", "tests"];
+const scannedRoots = [
+  "package.json",
+  "tsconfig.json",
+  "tsconfig.test.json",
+  "tsconfig.tools.json",
+  ".github/workflows",
+  "tooling",
+  "tests"
+];
 const allowed = new Set([
   "tooling/checks/check-legacy-production-boundaries.ts",
   "tooling/checks/check-self-hosted-legacy-replacement.ts",
-  "tooling/checks/check-stale-legacy-references.ts",
+  "tooling/checks/check-stale-legacy-references.ts"
 ]);
 const ignoredDirectories = new Set([".git", ".next", "dist", "node_modules", "target"]);
 
@@ -50,12 +58,20 @@ for (const required of ["apps/web", "packages/workspace-runtime", "tests/fixture
   assert.equal(fs.existsSync(path.join(root, required)), true, `${required} is missing`);
 }
 
-const manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as { scripts: Record<string, string> };
+const manifest = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8")) as {
+  scripts: Record<string, string>;
+};
 assert.equal(manifest.scripts["dev:web"], "pnpm --filter @nuriteo/web dev");
 assert.equal(manifest.scripts["build:web"], "pnpm --filter @nuriteo/web build");
 assert.equal(manifest.scripts["test:web"], "pnpm --filter @nuriteo/web test");
 assert.equal(manifest.scripts["test:workspace-runtime"], "pnpm --filter @nuriteo/workspace-runtime test");
-for (const removedScript of ["dev:lab", "dev:preview", "build:preview", "test:preview-service", "test:service-backend"]) {
+for (const removedScript of [
+  "dev:lab",
+  "dev:preview",
+  "build:preview",
+  "test:preview-service",
+  "test:service-backend"
+]) {
   assert.equal(manifest.scripts[removedScript], undefined, `${removedScript} must stay removed`);
 }
 

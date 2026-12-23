@@ -24,15 +24,12 @@ assert.equal(permissions.entries("network")[0].status, "allowed");
 assert.equal(permissions.entries("network")[0].projectId, "project-a");
 
 now += 1;
-await assert.rejects(
-  fetcher.download("https://example.com/react", { projectId: "project-a" }),
-  (error) => {
-    assert.equal(error.code, "EPERMISSION");
-    assert.equal(error.request.scope, "network");
-    assert.equal(error.request.action, "fetch");
-    return true;
-  }
-);
+await assert.rejects(fetcher.download("https://example.com/react", { projectId: "project-a" }), (error) => {
+  assert.equal(error.code, "EPERMISSION");
+  assert.equal(error.request.scope, "network");
+  assert.equal(error.request.action, "fetch");
+  return true;
+});
 assert.equal(permissions.entries("network").at(-1).status, "denied");
 
 now += 1;

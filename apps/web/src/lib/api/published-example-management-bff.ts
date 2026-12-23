@@ -49,10 +49,7 @@ export function invalidPublishedExampleRoute(request: Request): Response {
   return invalidCollaborationRoute(request, "/api/v1/workspaces/projects/published-examples");
 }
 
-export function forwardPublishedExampleRequest(
-  request: Request,
-  spec: PublishedExampleForward
-): Promise<Response> {
+export function forwardPublishedExampleRequest(request: Request, spec: PublishedExampleForward): Promise<Response> {
   const createLocationPrefix = spec.createLocationPrefix;
   return forwardCollaborationMutation(request, {
     commitOutcomeUnknown: true,
@@ -61,11 +58,13 @@ export function forwardPublishedExampleRequest(
     requireCsrf: true,
     withBody: spec.withBody,
     ...(spec.withEtag ? { withEtag: true, etagKind: "published-example" as const } : {}),
-    ...(createLocationPrefix === undefined ? {} : {
-      safeLocation: (value: string) => {
-        if (!value.startsWith(`${createLocationPrefix}/`)) return false;
-        return uuidPathSegment(value.slice(createLocationPrefix.length + 1)) !== undefined;
-      }
-    })
+    ...(createLocationPrefix === undefined
+      ? {}
+      : {
+          safeLocation: (value: string) => {
+            if (!value.startsWith(`${createLocationPrefix}/`)) return false;
+            return uuidPathSegment(value.slice(createLocationPrefix.length + 1)) !== undefined;
+          }
+        })
   });
 }

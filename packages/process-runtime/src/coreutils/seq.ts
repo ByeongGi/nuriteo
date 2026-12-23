@@ -12,15 +12,26 @@ type Operand = { readonly text: string; readonly value: Float; readonly precisio
 
 function operand(run: Run, text: string): Operand {
   const { value, end } = parseFloat(utf8Bin(text), BINARY128);
-  if (end === 0 || end !== utf8Bin(text).length) run.usage(`invalid floating point argument: ${localeQuote(utf8Bin(text))}`);
+  if (end === 0 || end !== utf8Bin(text).length)
+    run.usage(`invalid floating point argument: ${localeQuote(utf8Bin(text))}`);
   if (value.kind === "nan") run.usage(`invalid 'not-a-number' argument: ${localeQuote(utf8Bin(text))}`);
   const decimal = /^\s*[+-]?(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
-  const precision = value.kind !== "finite" || decimal === null ? undefined : Math.max(0, (decimal[2] ?? "").length - Number(decimal[3] ?? "0"));
+  const precision =
+    value.kind !== "finite" || decimal === null
+      ? undefined
+      : Math.max(0, (decimal[2] ?? "").length - Number(decimal[3] ?? "0"));
   return { text, value, precision };
 }
 
 /** A `-f` FORMAT split around its one floating directive. */
-type Layout = { readonly before: string; readonly after: string; readonly flags: string; readonly width: number; readonly precision: number | undefined; readonly conversion: string };
+type Layout = {
+  readonly before: string;
+  readonly after: string;
+  readonly flags: string;
+  readonly width: number;
+  readonly precision: number | undefined;
+  readonly conversion: string;
+};
 
 function layout(run: Run, format: string): Layout {
   const pieces: string[] = [];
@@ -39,9 +50,15 @@ function layout(run: Run, format: string): Layout {
     const spec = /^%([-+ #0']*)(\d*)(?:\.(\d*))?L?(.?)/.exec(format.slice(at)) as RegExpExecArray;
     const conversion = spec[4] as string;
     if (conversion === "") run.fail(`format ${localeQuote(format)} ends in %`);
-    if (!"aAeEfFgG".includes(conversion)) run.fail(`format ${localeQuote(format)} has unknown %${conversion} directive`);
+    if (!"aAeEfFgG".includes(conversion))
+      run.fail(`format ${localeQuote(format)} has unknown %${conversion} directive`);
     if (found !== undefined) run.fail(`format ${localeQuote(format)} has too many % directives`);
-    found = { flags: (spec[1] as string).replaceAll("'", ""), width: Number(spec[2] || "0"), precision: spec[3] === undefined ? undefined : Number(spec[3] || "0"), conversion };
+    found = {
+      flags: (spec[1] as string).replaceAll("'", ""),
+      width: Number(spec[2] || "0"),
+      precision: spec[3] === undefined ? undefined : Number(spec[3] || "0"),
+      conversion
+    };
     pieces.push(literal);
     literal = "";
     at += spec[0].length - 1;
@@ -67,8 +84,22 @@ const seq = utility({
     "Print numbers from FIRST to LAST, in steps of INCREMENT (FIRST and INCREMENT default to 1).\nNumbers are IEEE binary128, as long double on the reference; plain decimal integers are exact at any size.\nWithout -f, the output shows as many fraction digits as FIRST or INCREMENT do.",
   stopAtOperand: true,
   options: [
-    { key: "f", short: "f", long: "format", arg: "required", value: "FORMAT", help: "use printf style floating-point FORMAT" },
-    { key: "s", short: "s", long: "separator", arg: "required", value: "STRING", help: "use STRING to separate numbers (default: \\n)" },
+    {
+      key: "f",
+      short: "f",
+      long: "format",
+      arg: "required",
+      value: "FORMAT",
+      help: "use printf style floating-point FORMAT"
+    },
+    {
+      key: "s",
+      short: "s",
+      long: "separator",
+      arg: "required",
+      value: "STRING",
+      help: "use STRING to separate numbers (default: \\n)"
+    },
     { key: "w", short: "w", long: "equal-width", help: "equalize width by padding with leading zeroes" }
   ],
   main(run) {
@@ -78,12 +109,19 @@ const seq = utility({
     const separator = utf8Bin(run.options.value("s") ?? "\n");
     const format = run.options.value("f");
     const equal = run.options.has("w");
-    if (format !== undefined && equal) run.usage("format string may not be specified when printing equal width strings");
-    const [firstText, stepText, lastText] = args.length === 1 ? ["1", "1", args[0] as string] : args.length === 2 ? [args[0] as string, "1", args[1] as string] : (args as [string, string, string]);
+    if (format !== undefined && equal)
+      run.usage("format string may not be specified when printing equal width strings");
+    const [firstText, stepText, lastText] =
+      args.length === 1
+        ? ["1", "1", args[0] as string]
+        : args.length === 2
+          ? [args[0] as string, "1", args[1] as string]
+          : (args as [string, string, string]);
     const first = operand(run, firstText);
     const step = operand(run, stepText);
     const last = operand(run, lastText);
-    if (step.value.kind === "finite" && step.value.mant === 0n) run.usage(`invalid Zero increment value: ${localeQuote(utf8Bin(stepText))}`);
+    if (step.value.kind === "finite" && step.value.mant === 0n)
+      run.usage(`invalid Zero increment value: ${localeQuote(utf8Bin(stepText))}`);
     if (format === undefined && !equal && [firstText, stepText, lastText].every((text) => /^\d+$/.test(text))) {
       integers(run, BigInt(firstText), BigInt(stepText), BigInt(lastText), separator);
       return 0;
@@ -91,7 +129,8 @@ const seq = utility({
     let render: (value: Float) => string;
     if (format !== undefined) {
       const spec = layout(run, utf8Bin(format));
-      render = (value) => `${spec.before}${formatFloat(value, spec.conversion, spec.flags, spec.width, spec.precision, BINARY128)}${spec.after}`;
+      render = (value) =>
+        `${spec.before}${formatFloat(value, spec.conversion, spec.flags, spec.width, spec.precision, BINARY128)}${spec.after}`;
     } else if (first.precision === undefined || step.precision === undefined || last.precision === undefined) {
       render = (value) => formatFloat(value, "g", "", 0, undefined, BINARY128);
     } else {

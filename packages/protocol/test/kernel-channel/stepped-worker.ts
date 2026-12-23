@@ -21,7 +21,10 @@ let server: KernelServer<FakeHostEvent> | undefined;
 
 function report(error: unknown): void {
   stepping.disable();
-  port?.postMessage({ kind: "error", message: error instanceof Error ? (error.stack ?? error.message) : String(error) });
+  port?.postMessage({
+    kind: "error",
+    message: error instanceof Error ? (error.stack ?? error.message) : String(error)
+  });
 }
 
 port.on("message", (value: unknown) => {

@@ -15,7 +15,14 @@ interface NameAndSlugFieldsProps {
   readonly slugPlaceholder: string;
 }
 
-export function NameAndSlugFields({ disabled, nameField, nameLabel, namePlaceholder, slugLabel, slugPlaceholder }: NameAndSlugFieldsProps) {
+export function NameAndSlugFields({
+  disabled,
+  nameField,
+  nameLabel,
+  namePlaceholder,
+  slugLabel,
+  slugPlaceholder
+}: NameAndSlugFieldsProps) {
   const { changeName, changeSlug, slug } = useSuggestedSlug();
   const t = useMessages();
   return (

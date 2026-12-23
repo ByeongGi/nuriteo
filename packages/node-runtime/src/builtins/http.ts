@@ -56,7 +56,14 @@ export class IncomingMessage extends Readable {
   trailers: Record<string, string> = {};
   url: string;
 
-  constructor(options: { body: Uint8Array; headers: Record<string, string>; method?: string; statusCode: number; statusMessage?: string; url: string }) {
+  constructor(options: {
+    body: Uint8Array;
+    headers: Record<string, string>;
+    method?: string;
+    statusCode: number;
+    statusMessage?: string;
+    url: string;
+  }) {
     super();
     this.headers = options.headers;
     this.method = options.method || "GET";
@@ -105,7 +112,11 @@ export class ClientRequest extends Writable {
     this.options.headers = this.headers;
   }
 
-  override write(chunk: RuntimeValue, encodingOrCallback?: string | ((error?: Error | null) => void), callback?: (error?: Error | null) => void): boolean {
+  override write(
+    chunk: RuntimeValue,
+    encodingOrCallback?: string | ((error?: Error | null) => void),
+    callback?: (error?: Error | null) => void
+  ): boolean {
     this.chunks.push(chunk);
     const done = typeof encodingOrCallback === "function" ? encodingOrCallback : callback;
     done?.();
@@ -153,10 +164,13 @@ export class ClientRequest extends Writable {
     const done = typeof chunkOrCallback === "function" ? chunkOrCallback : callback;
     if (this.ended) return this;
     this.ended = true;
-    void this.dispatch().then(() => done?.(), (error) => {
-      this.emit("error", error);
-      done?.(error);
-    });
+    void this.dispatch().then(
+      () => done?.(),
+      (error) => {
+        this.emit("error", error);
+        done?.(error);
+      }
+    );
     return this;
   }
 
@@ -209,9 +223,8 @@ export class ServerResponse extends Writable {
     const key = normalizeHeaderName(name);
     const previous = this.headers[key];
     const appended = Array.isArray(value) ? value : [value];
-    this.headers[key] = previous === undefined
-      ? appended
-      : [...(Array.isArray(previous) ? previous : [previous]), ...appended];
+    this.headers[key] =
+      previous === undefined ? appended : [...(Array.isArray(previous) ? previous : [previous]), ...appended];
     return this;
   }
 
@@ -244,7 +257,11 @@ export class ServerResponse extends Writable {
     this._implicitHeader();
   }
 
-  writeHead(statusCode: number, statusMessageOrHeaders?: string | Record<string, string | number | readonly string[]>, maybeHeaders?: Record<string, string | number | readonly string[]>): this {
+  writeHead(
+    statusCode: number,
+    statusMessageOrHeaders?: string | Record<string, string | number | readonly string[]>,
+    maybeHeaders?: Record<string, string | number | readonly string[]>
+  ): this {
     this.statusCode = statusCode;
     if (typeof statusMessageOrHeaders === "string") this.statusMessage = statusMessageOrHeaders;
     const headers = typeof statusMessageOrHeaders === "object" ? statusMessageOrHeaders : maybeHeaders;
@@ -255,7 +272,9 @@ export class ServerResponse extends Writable {
   }
 
   toRuntimeHttpResponse(): RuntimeHttpResponse {
-    const body = this.chunks.some((chunk) => chunk instanceof Uint8Array || chunk instanceof ArrayBuffer || ArrayBuffer.isView(chunk))
+    const body = this.chunks.some(
+      (chunk) => chunk instanceof Uint8Array || chunk instanceof ArrayBuffer || ArrayBuffer.isView(chunk)
+    )
       ? concatBody(this.chunks)
       : this.chunks.map((chunk) => String(chunk)).join("");
     return {
@@ -544,9 +563,10 @@ function encodeClientTextFrame(data: string): Uint8Array {
 
 function readUint32(bytes: Uint8Array, offset: number): number {
   return (
-    ((bytes[offset] ?? 0) * 0x1000000) +
-    (((bytes[offset + 1] ?? 0) << 16) | ((bytes[offset + 2] ?? 0) << 8) | (bytes[offset + 3] ?? 0))
-  ) >>> 0;
+    ((bytes[offset] ?? 0) * 0x1000000 +
+      (((bytes[offset + 1] ?? 0) << 16) | ((bytes[offset + 2] ?? 0) << 8) | (bytes[offset + 3] ?? 0))) >>>
+    0
+  );
 }
 
 function writeUint32(bytes: Uint8Array, offset: number, value: number): void {
@@ -594,10 +614,15 @@ export interface HttpBuiltin {
   request(url: string | URL, options: HttpRequestOptions, callback?: HttpRequestCallback): ClientRequest;
 }
 
-export function createHttpBuiltin(clientOrFetcher?: RuntimeHttpClient | RuntimeFetcher, defaultProtocol = "http:", serverNetwork?: LoopbackNetwork): HttpBuiltin {
-  const fetcher = clientOrFetcher && "download" in clientOrFetcher
-    ? clientOrFetcher
-    : clientOrFetcher?.fetcher || createGlobalFetcher();
+export function createHttpBuiltin(
+  clientOrFetcher?: RuntimeHttpClient | RuntimeFetcher,
+  defaultProtocol = "http:",
+  serverNetwork?: LoopbackNetwork
+): HttpBuiltin {
+  const fetcher =
+    clientOrFetcher && "download" in clientOrFetcher
+      ? clientOrFetcher
+      : clientOrFetcher?.fetcher || createGlobalFetcher();
   const withProtocol = (options: string | URL | HttpRequestOptions): string | URL | HttpRequestOptions =>
     typeof options === "object" && !(options instanceof URL) && !("href" in options)
       ? { protocol: defaultProtocol, ...options }
@@ -629,10 +654,8 @@ export function createHttpBuiltin(clientOrFetcher?: RuntimeHttpClient | RuntimeF
     Server,
     ServerResponse,
     STATUS_CODES,
-    createServer: (optionsOrListener?: Record<string, unknown> | HttpRequestListener, listener?: HttpRequestListener) => new Server(
-      typeof optionsOrListener === "function" ? optionsOrListener : listener,
-      serverNetwork
-    ),
+    createServer: (optionsOrListener?: Record<string, unknown> | HttpRequestListener, listener?: HttpRequestListener) =>
+      new Server(typeof optionsOrListener === "function" ? optionsOrListener : listener, serverNetwork),
     get,
     request
   });
@@ -669,7 +692,10 @@ function normalizeRequestOptions(options: string | URL | HttpRequestOptions): Ht
   return options;
 }
 
-function mergeRequestOptions(options: string | URL | HttpRequestOptions, optionsOrCallback?: HttpRequestOptions | HttpRequestCallback): HttpRequestOptions {
+function mergeRequestOptions(
+  options: string | URL | HttpRequestOptions,
+  optionsOrCallback?: HttpRequestOptions | HttpRequestCallback
+): HttpRequestOptions {
   const base = normalizeRequestOptions(options);
   if (!optionsOrCallback || typeof optionsOrCallback === "function") return base;
   return { ...base, ...optionsOrCallback };

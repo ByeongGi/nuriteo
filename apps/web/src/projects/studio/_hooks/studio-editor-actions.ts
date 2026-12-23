@@ -8,11 +8,28 @@ import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { parseEditorThemePreference, writeEditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
 import type { AiEditWrite } from "@/projects/studio/_utils/ai-edits.ts";
 import { planProjectContentReplace } from "@/projects/studio/_utils/content-replace.ts";
-import { closeEditorFile, closeSavedEditorTabs, createEditorTabs, forgetEditorDraft, forgetEditorDraftPrefix, noteEditorDraft, openEditorFile, relocateEditorDraft, relocateEditorPath, renameEditorDraft, renameEditorPath, settleEditorDraft } from "@/projects/studio/_utils/editor-tabs.ts";
+import {
+  closeEditorFile,
+  closeSavedEditorTabs,
+  createEditorTabs,
+  forgetEditorDraft,
+  forgetEditorDraftPrefix,
+  noteEditorDraft,
+  openEditorFile,
+  relocateEditorDraft,
+  relocateEditorPath,
+  renameEditorDraft,
+  renameEditorPath,
+  settleEditorDraft
+} from "@/projects/studio/_utils/editor-tabs.ts";
 import type { EditorOpenMode } from "@/projects/studio/_utils/editor-tabs.ts";
 import { visibleStudioExplorerFiles } from "@/projects/studio/_utils/explorer-files.ts";
 import { savedDraftStatus } from "@/projects/studio/_utils/studio-shell-labels.ts";
-import { PREVIEW_APPLY_DELAY_MS, type FileOperation, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
+import {
+  PREVIEW_APPLY_DELAY_MS,
+  type FileOperation,
+  type StudioShellSession
+} from "@/projects/studio/_utils/studio-shell-session.ts";
 import type { RuntimeAdapter } from "#src/runtime/runtime-adapter.ts";
 import { previewModuleRefreshPath } from "#src/runtime/preview-import-version.ts";
 
@@ -141,7 +158,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     setWorkspace(adapter.workspace.getState());
     setEditorDrafts(editorDraftsRef.current);
     if (selectedPathRef.current && !editorDraftsRef.current.dirtyPaths.has(selectedPathRef.current)) {
-      setEditorStatus((status) => status === e.unsaved ? labels.draftSaved : status);
+      setEditorStatus((status) => (status === e.unsaved ? labels.draftSaved : status));
     }
   }
 
@@ -156,7 +173,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     setEditorDrafts(editorDraftsRef.current);
     if (path === selectedPathRef.current) {
       const savedDraftLabel = next.hmrState === "connected" ? labels.draftSavedHmr : labels.draftSaved;
-      setEditorStatus((status) => status === e.unsaved ? savedDraftLabel : status);
+      setEditorStatus((status) => (status === e.unsaved ? savedDraftLabel : status));
     }
   }
 
@@ -189,12 +206,14 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       showEditorText(content);
       setSelectedPath(path);
       const nextKeepPath = wasMirroring ? previousPath : keepPath;
-      setEditorTabs((current) => openEditorFile(current, path, mode, nextKeepPath === undefined ? undefined : { keepPath: nextKeepPath }));
+      setEditorTabs((current) =>
+        openEditorFile(current, path, mode, nextKeepPath === undefined ? undefined : { keepPath: nextKeepPath })
+      );
       setEditorDiagnostics([]);
       setEditorPositionRequest(undefined);
       setError(undefined);
       if (editorDraftsRef.current.dirtyPaths.has(path)) setEditorStatus(e.unsaved);
-      else setEditorStatus((status) => status === e.unsaved ? w.localDraft : status);
+      else setEditorStatus((status) => (status === e.unsaved ? w.localDraft : status));
     } catch {
       showEditorText("");
       setSelectedPath(path);
@@ -344,7 +363,10 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       // package-lock.json of "product-fixture" stand-ins, which syncs to the kernel and npm then refuses.
       if (path !== "package.json" || session.virtualKernel !== undefined) {
         session.hotUpdatePreviews(path);
-        if (wroteActive) setEditorStatus(savedDraftStatus({ hmrState: next.hmrState, onKernel: session.virtualKernel !== undefined }, t));
+        if (wroteActive)
+          setEditorStatus(
+            savedDraftStatus({ hmrState: next.hmrState, onKernel: session.virtualKernel !== undefined }, t)
+          );
         setError(undefined);
         return;
       }
@@ -358,7 +380,10 @@ export function useStudioEditorActions(session: StudioShellSession): void {
         if (stillActive) setEditorStatus(e.packagesInstalled);
       } else {
         session.hotUpdatePreviews(path);
-        if (stillActive) setEditorStatus(savedDraftStatus({ hmrState: next.hmrState, onKernel: session.virtualKernel !== undefined }, t));
+        if (stillActive)
+          setEditorStatus(
+            savedDraftStatus({ hmrState: next.hmrState, onKernel: session.virtualKernel !== undefined }, t)
+          );
       }
       setError(undefined);
     } catch {
@@ -385,7 +410,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       showEditorText(content);
       setSelectedPath(nextPath);
       if (editorDraftsRef.current.dirtyPaths.has(nextPath)) setEditorStatus(e.unsaved);
-      else setEditorStatus((status) => status === e.unsaved ? w.localDraft : status);
+      else setEditorStatus((status) => (status === e.unsaved ? w.localDraft : status));
       return;
     }
     closeSplit();
@@ -424,7 +449,9 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       return;
     }
     const adapter = adapterRef.current;
-    const content = adapter ? readBufferedText(adapter, nextPath) : editorDraftsRef.current.pending.get(nextPath) ?? "";
+    const content = adapter
+      ? readBufferedText(adapter, nextPath)
+      : (editorDraftsRef.current.pending.get(nextPath) ?? "");
     showEditorText(content);
     setSelectedPath(nextPath);
     if (editorDraftsRef.current.dirtyPaths.has(nextPath)) setEditorStatus(e.unsaved);
@@ -441,7 +468,7 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     setIsSidebarOpen(true);
     setFileOperation(operation);
     setFileOperationPath(operation === "rename" ? selectedPath : undefined);
-    setFileOperationValue(operation === "rename" ? selectedPath ?? "" : "src/");
+    setFileOperationValue(operation === "rename" ? (selectedPath ?? "") : "src/");
   }
 
   function commitFileOperation(event: FormEvent<HTMLFormElement>): void {
@@ -452,9 +479,10 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     try {
       persistSelectedEditorToDraft(adapter);
       if (fileOperation === "create" || fileOperation === "directory") {
-        const next = fileOperation === "directory"
-          ? adapter.workspace.createDirectory(nextPath)
-          : adapter.workspace.createText(nextPath);
+        const next =
+          fileOperation === "directory"
+            ? adapter.workspace.createDirectory(nextPath)
+            : adapter.workspace.createText(nextPath);
         setRuntime(next);
         setWorkspace(adapter.workspace.getState());
         setFileOperation(undefined);
@@ -530,12 +558,15 @@ export function useStudioEditorActions(session: StudioShellSession): void {
         const next = adapter.workspace.deletePath(deletedPath);
         editorDraftsRef.current = forgetEditorDraftPrefix(editorDraftsRef.current, deletedPath);
         setEditorDrafts(editorDraftsRef.current);
-        const affected = editorTabsRef.current.openPaths.filter((path) => path === deletedPath || path.startsWith(`${deletedPath}/`));
+        const affected = editorTabsRef.current.openPaths.filter(
+          (path) => path === deletedPath || path.startsWith(`${deletedPath}/`)
+        );
         let nextTabs = editorTabsRef.current;
         for (const path of affected) nextTabs = closeEditorFile(nextTabs, path);
-        const nextPath = selectedPath && (selectedPath === deletedPath || selectedPath.startsWith(`${deletedPath}/`))
-          ? nextTabs.openPaths.at(-1)
-          : selectedPath;
+        const nextPath =
+          selectedPath && (selectedPath === deletedPath || selectedPath.startsWith(`${deletedPath}/`))
+            ? nextTabs.openPaths.at(-1)
+            : selectedPath;
         setRuntime(next);
         setWorkspace(adapter.workspace.getState());
         setEditorTabs(nextTabs);
@@ -617,7 +648,8 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     event.preventDefault();
     const startY = event.clientY;
     const startHeight = bottomPanelHeight;
-    const move = (moveEvent: PointerEvent) => setBottomPanelHeight(Math.max(120, Math.min(480, startHeight + startY - moveEvent.clientY)));
+    const move = (moveEvent: PointerEvent) =>
+      setBottomPanelHeight(Math.max(120, Math.min(480, startHeight + startY - moveEvent.clientY)));
     // A touch drag the browser takes over (a scroll or a system gesture) ends with pointercancel.
     const stop = () => {
       globalThis.removeEventListener("pointermove", move);
@@ -657,20 +689,23 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     if (!adapter || runtime.localDraftAccess !== "writer" || fileQuery.length === 0) return;
     persistSelectedEditorToDraft(adapter);
     persistSplitDraft(adapter);
-    const plan = planProjectContentReplace({
-      files: visibleStudioExplorerFiles(adapter.workspace.getState().files),
-      matchCase: matchFileCase,
-      query: fileQuery,
-      readText: (path) => {
-        if (path === selectedPath) return editorContent;
-        if (path === splitPath && path !== selectedPath) return splitContent;
-        return adapter.workspace.readText(path);
+    const plan = planProjectContentReplace(
+      {
+        files: visibleStudioExplorerFiles(adapter.workspace.getState().files),
+        matchCase: matchFileCase,
+        query: fileQuery,
+        readText: (path) => {
+          if (path === selectedPath) return editorContent;
+          if (path === splitPath && path !== selectedPath) return splitContent;
+          return adapter.workspace.readText(path);
+        },
+        replacement: replaceQuery,
+        selectedContent: editorContent,
+        selectedPath,
+        useRegularExpression: useFileRegularExpression
       },
-      replacement: replaceQuery,
-      selectedContent: editorContent,
-      selectedPath,
-      useRegularExpression: useFileRegularExpression
-    }, t);
+      t
+    );
     if (plan.error) {
       setError(plan.error);
       return;
@@ -693,7 +728,8 @@ export function useStudioEditorActions(session: StudioShellSession): void {
       if (splitUpdate && splitPath !== selectedPath) {
         showSplitText(splitUpdate.content);
       }
-      for (const update of plan.updates) editorDraftsRef.current = forgetEditorDraft(editorDraftsRef.current, update.path);
+      for (const update of plan.updates)
+        editorDraftsRef.current = forgetEditorDraft(editorDraftsRef.current, update.path);
       setEditorDrafts(editorDraftsRef.current);
       const count = plan.updates.reduce((total, update) => total + update.replacements, 0);
       setEditorStatus(formatMessage(next.hmrState === "connected" ? e.replacedHmr : e.replacedDraft, { count }));
@@ -710,7 +746,8 @@ export function useStudioEditorActions(session: StudioShellSession): void {
    */
   function applyAiEdits(writes: readonly AiEditWrite[]): readonly string[] {
     const adapter = adapterRef.current;
-    if (!adapter || runtime.localDraftAccess !== "writer" || writes.length === 0) return writes.map((write) => write.path);
+    if (!adapter || runtime.localDraftAccess !== "writer" || writes.length === 0)
+      return writes.map((write) => write.path);
     persistSelectedEditorToDraft(adapter);
     persistSplitDraft(adapter);
     const failed: string[] = [];
@@ -729,9 +766,10 @@ export function useStudioEditorActions(session: StudioShellSession): void {
           session.hotUpdatePreviews(write.path, "delete");
           continue;
         }
-        next = write.kind === "create"
-          ? adapter.workspace.createText(write.path, write.content)
-          : adapter.workspace.writeText(write.path, write.content);
+        next =
+          write.kind === "create"
+            ? adapter.workspace.createText(write.path, write.content)
+            : adapter.workspace.writeText(write.path, write.content);
         editorDraftsRef.current = forgetEditorDraft(editorDraftsRef.current, write.path);
         session.hotUpdatePreviews(write.path, write.kind === "create" ? "create" : undefined);
       } catch {
@@ -750,16 +788,29 @@ export function useStudioEditorActions(session: StudioShellSession): void {
     if (nextSelectedPath !== selectedPathRef.current) {
       setSelectedPath(nextSelectedPath);
       showEditorText(nextSelectedPath ? readBufferedText(adapter, nextSelectedPath) : "");
-    } else if (nextSelectedPath !== undefined && writes.some((write) => write.path === nextSelectedPath && write.kind !== "delete")) {
+    } else if (
+      nextSelectedPath !== undefined &&
+      writes.some((write) => write.path === nextSelectedPath && write.kind !== "delete")
+    ) {
       showEditorText(readBufferedText(adapter, nextSelectedPath));
     }
-    if (!closesSplit && splitPath !== undefined && splitPath !== nextSelectedPath && writes.some((write) => write.path === splitPath)) {
+    if (
+      !closesSplit &&
+      splitPath !== undefined &&
+      splitPath !== nextSelectedPath &&
+      writes.some((write) => write.path === splitPath)
+    ) {
       showSplitText(readBufferedText(adapter, splitPath));
     }
     const applied = writes.length - failed.length;
     if (applied > 0) {
       setHasUnpublishedChanges(true);
-      setEditorStatus(formatMessage(next.hmrState === "connected" ? t.studioFeatures.editor.aiAppliedHmr : t.studioFeatures.editor.aiAppliedDraft, { count: applied }));
+      setEditorStatus(
+        formatMessage(
+          next.hmrState === "connected" ? t.studioFeatures.editor.aiAppliedHmr : t.studioFeatures.editor.aiAppliedDraft,
+          { count: applied }
+        )
+      );
       setError(undefined);
     }
     return failed;

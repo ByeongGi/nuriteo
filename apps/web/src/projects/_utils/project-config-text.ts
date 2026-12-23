@@ -63,7 +63,7 @@ export function exportedConfigObjects(source: string): readonly ConfigRecord[] |
       index = end;
       continue;
     }
-    if (character === "\"" || character === "'" || character === "`") index = skipString(code, index);
+    if (character === '"' || character === "'" || character === "`") index = skipString(code, index);
     else if (character === "[" || character === "(" || character === "{") depth += 1;
     else if (character === "]" || character === ")" || character === "}") depth -= 1;
   }
@@ -96,7 +96,7 @@ function matchingBrace(code: string, start: number): number | undefined {
       else if (character === quote) quote = undefined;
       continue;
     }
-    if (character === "\"" || character === "'" || character === "`") quote = character;
+    if (character === '"' || character === "'" || character === "`") quote = character;
     else if (character === "{") depth += 1;
     else if (character === "}") {
       depth -= 1;
@@ -120,7 +120,7 @@ function stripComments(source: string): string {
       } else if (character === quote) quote = undefined;
       continue;
     }
-    if (character === "\"" || character === "'" || character === "`") {
+    if (character === '"' || character === "'" || character === "`") {
       quote = character;
       result += character;
     } else if (character === "/" && next === "/") {
@@ -280,8 +280,10 @@ class RelaxedJsonParser {
     const character = this.#source[this.#index];
     if (character === "{") return this.#object();
     if (character === "[") return this.#array();
-    if (character === "\"" || character === "'") return this.#string();
-    const literal = /^(?:-?(?:\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+)|true|false|null)/u.exec(this.#source.slice(this.#index));
+    if (character === '"' || character === "'") return this.#string();
+    const literal = /^(?:-?(?:\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+)|true|false|null)/u.exec(
+      this.#source.slice(this.#index)
+    );
     if (!literal) throw new SyntaxError(`unexpected input at ${this.#index}`);
     this.#index += literal[0].length;
     if (literal[0] === "true") return true;
@@ -327,7 +329,7 @@ class RelaxedJsonParser {
 
   #key(): string {
     const character = this.#source[this.#index];
-    if (character === "\"" || character === "'") return this.#string();
+    if (character === '"' || character === "'") return this.#string();
     const identifier = /^[A-Za-z_$][\w$]*/u.exec(this.#source.slice(this.#index));
     if (!identifier) throw new SyntaxError(`expected a key at ${this.#index}`);
     this.#index += identifier[0].length;

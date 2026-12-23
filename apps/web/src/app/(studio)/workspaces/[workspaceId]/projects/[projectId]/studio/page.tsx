@@ -69,7 +69,10 @@ export default async function WorkspaceProjectStudioPage({ params }: Props) {
  * the deployment has no kernel; a misconfigured deployment gets no Studio rather than a weaker
  * kernel. Off by default.
  */
-async function virtualKernelProps(userId: () => Promise<string>, projectId: string): Promise<{ readonly virtualKernel?: { readonly runtimeOrigin?: string } }> {
+async function virtualKernelProps(
+  userId: () => Promise<string>,
+  projectId: string
+): Promise<{ readonly virtualKernel?: { readonly runtimeOrigin?: string } }> {
   if (process.env.NURITEO_VIRTUAL_KERNEL !== "1") return {};
   const setup = virtualKernelSetup();
   if (setup.status === "misconfigured") {
@@ -77,12 +80,14 @@ async function virtualKernelProps(userId: () => Promise<string>, projectId: stri
     throw new Error("the virtual kernel's runtime origin is misconfigured");
   }
   if (setup.status !== "ready") return { virtualKernel: {} };
-  return { virtualKernel: { runtimeOrigin: runtimeOrigin(setup.origin, await runtimeHostLabel(setup.signingKey, await userId(), projectId)) } };
+  return {
+    virtualKernel: {
+      runtimeOrigin: runtimeOrigin(setup.origin, await runtimeHostLabel(setup.signingKey, await userId(), projectId))
+    }
+  };
 }
 
 function runtimeAssetRevisionProps(): { readonly runtimeAssetRevision?: string } {
   const revision = process.env.NURITEO_RUNTIME_ASSET_REVISION;
-  return revision !== undefined && CONTENT_HASH.test(revision)
-    ? { runtimeAssetRevision: revision }
-    : {};
+  return revision !== undefined && CONTENT_HASH.test(revision) ? { runtimeAssetRevision: revision } : {};
 }

@@ -28,16 +28,27 @@ export async function generateMetadata({ params }: ProjectLayoutProps): Promise<
 
 export default async function ProjectLayout({ children, params }: ProjectLayoutProps) {
   const { projectId, workspaceId } = await params;
-  const { project: { data: project }, workspace } = await loadProjectContext(workspaceId, projectId);
+  const {
+    project: { data: project },
+    workspace
+  } = await loadProjectContext(workspaceId, projectId);
   const workspaceHref = `/workspaces/${encodeURIComponent(workspaceId)}`;
   const base = `${workspaceHref}/projects/${encodeURIComponent(projectId)}`;
   const p = (await getMessages()).workspacePages.project;
   return (
     <Page>
       <PageHeader
-        actions={project.state === "active" ? <Link className={buttonVariants({ variant: "primary" })} href={`${base}/studio`}>{p.openStudio}</Link> : undefined}
+        actions={
+          project.state === "active" ? (
+            <Link className={buttonVariants({ variant: "primary" })} href={`${base}/studio`}>
+              {p.openStudio}
+            </Link>
+          ) : undefined
+        }
         back={{ href: workspaceHref, label: p.back }}
-        description={project.state === "active" ? project.slug : formatMessage(p.archivedDescription, { slug: project.slug })}
+        description={
+          project.state === "active" ? project.slug : formatMessage(p.archivedDescription, { slug: project.slug })
+        }
         title={project.name}
       />
       <PageTabs
@@ -46,7 +57,9 @@ export default async function ProjectLayout({ children, params }: ProjectLayoutP
           { href: `${base}/settings/general`, label: p.tabs.general },
           { href: `${base}/history`, label: p.tabs.history },
           { href: `${base}/settings/git`, label: "Git" },
-          ...(workspace.ownerType === "organization" ? [{ href: `${base}/settings/access`, label: p.tabs.access }] : []),
+          ...(workspace.ownerType === "organization"
+            ? [{ href: `${base}/settings/access`, label: p.tabs.access }]
+            : []),
           { href: `${base}/settings/share`, label: p.tabs.share },
           { href: `${base}/settings/tokens`, label: p.tabs.tokens },
           { href: `${base}/settings/runtime`, label: p.tabs.runtime },

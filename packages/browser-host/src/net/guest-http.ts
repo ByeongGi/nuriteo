@@ -1,6 +1,15 @@
 import { ConnectionReset } from "./connection.ts";
 import type { KernelConnection, KernelNetClient } from "./connection.ts";
-import { bodyStream, ByteReader, chunkFrame, framingOf, LAST_CHUNK, NoResponse, parseHead, serializeHead } from "./http1.ts";
+import {
+  bodyStream,
+  ByteReader,
+  chunkFrame,
+  framingOf,
+  LAST_CHUNK,
+  NoResponse,
+  parseHead,
+  serializeHead
+} from "./http1.ts";
 import type { HeaderList, ResponseHead } from "./http1.ts";
 import type { TlsConnect } from "./tls-client.ts";
 
@@ -71,11 +80,17 @@ export class GuestHttp {
       }
     }
     const tls = this.#tls;
-    if (this.#speaks.get(port) === "https" && tls !== undefined) return this.#exchange(port, await this.#connectTls(port, tls), request, false);
+    if (this.#speaks.get(port) === "https" && tls !== undefined)
+      return this.#exchange(port, await this.#connectTls(port, tls), request, false);
     const connection = await this.#net.connect(port);
     this.stats.connects += 1;
     try {
-      const response = await this.#exchange(port, { connection, reader: new ByteReader(connection.readable) }, request, false);
+      const response = await this.#exchange(
+        port,
+        { connection, reader: new ByteReader(connection.readable) },
+        request,
+        false
+      );
       this.#speaks.set(port, "http");
       return response;
     } catch (error) {
@@ -154,9 +169,23 @@ export class GuestHttp {
       const { body } = request;
       const sized = request.headers.some(([name]) => name.toLowerCase() === "content-length");
       const framing: HeaderList =
-        body instanceof ReadableStream ? (sized ? [] : [["transfer-encoding", "chunked"]]) : body === undefined || body === null ? [] : [["content-length", String(body.byteLength)]];
-      await connection.write(serializeHead(request.method, request.target, [["host", guestHost(port)], ...request.headers, ...framing]), true);
-      const sent = body instanceof ReadableStream ? sendStream(connection, body, !sized) : body === undefined || body === null ? Promise.resolve() : connection.write(body);
+        body instanceof ReadableStream
+          ? sized
+            ? []
+            : [["transfer-encoding", "chunked"]]
+          : body === undefined || body === null
+            ? []
+            : [["content-length", String(body.byteLength)]];
+      await connection.write(
+        serializeHead(request.method, request.target, [["host", guestHost(port)], ...request.headers, ...framing]),
+        true
+      );
+      const sent =
+        body instanceof ReadableStream
+          ? sendStream(connection, body, !sized)
+          : body === undefined || body === null
+            ? Promise.resolve()
+            : connection.write(body);
       sent.catch(() => connection.reset());
       let head = parseHead(await reader.head());
       while (head.status >= 100 && head.status < 200 && head.status !== 101) head = parseHead(await reader.head());
@@ -181,7 +210,11 @@ export class GuestHttp {
 }
 
 /** Writes a request body stream at the guest's pace. */
-async function sendStream(connection: KernelConnection, body: ReadableStream<Uint8Array>, chunked: boolean): Promise<void> {
+async function sendStream(
+  connection: KernelConnection,
+  body: ReadableStream<Uint8Array>,
+  chunked: boolean
+): Promise<void> {
   const reader = body.getReader();
   for (;;) {
     const { value, done } = await reader.read();

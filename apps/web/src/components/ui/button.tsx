@@ -8,8 +8,7 @@ import { buttonVariants } from "#src/components/ui/button.styles.ts";
 type ButtonProps = ButtonPrimitive.Props & VariantProps<typeof buttonVariants>;
 
 function Button({ className, nativeButton, render, size, variant, ...props }: ButtonProps) {
-  const resolveClassName = (override?: string) =>
-    buttonVariants({ className: override, size, variant });
+  const resolveClassName = (override?: string) => buttonVariants({ className: override, size, variant });
 
   return (
     <ButtonPrimitive
@@ -17,9 +16,7 @@ function Button({ className, nativeButton, render, size, variant, ...props }: Bu
       nativeButton={nativeButton ?? render === undefined}
       render={render}
       className={
-        typeof className === "function"
-          ? (state) => resolveClassName(className(state))
-          : resolveClassName(className)
+        typeof className === "function" ? (state) => resolveClassName(className(state)) : resolveClassName(className)
       }
       {...props}
     />

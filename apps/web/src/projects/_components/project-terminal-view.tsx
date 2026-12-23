@@ -7,7 +7,11 @@ import { useEffect, useRef } from "react";
 import { formatMessage } from "#src/i18n/format.ts";
 import { useMessages } from "#src/i18n/i18n-provider.tsx";
 
-import { appendTerminalHistory, readTerminalHistory, writeTerminalHistory } from "@/projects/_utils/terminal-history.ts";
+import {
+  appendTerminalHistory,
+  readTerminalHistory,
+  writeTerminalHistory
+} from "@/projects/_utils/terminal-history.ts";
 import { TerminalLineEditor, type TerminalCompletion } from "@/projects/_utils/terminal-line-editor.ts";
 
 interface Props {
@@ -84,7 +88,9 @@ export function ProjectTerminalView(props: Props) {
       fitTerminal(terminal, fitAddon);
     };
     const resizeSubscription = terminal.onResize(({ cols, rows }) => propsRef.current.onResize(cols, rows));
-    const updateTheme = () => { terminal.options.theme = terminalTheme(); };
+    const updateTheme = () => {
+      terminal.options.theme = terminalTheme();
+    };
     const themeObserver = new MutationObserver(updateTheme);
     themeObserver.observe(document.documentElement, { attributeFilter: ["data-theme-mode"], attributes: true });
     const colorScheme = globalThis.matchMedia("(prefers-color-scheme: dark)");
@@ -152,7 +158,12 @@ export function ProjectTerminalView(props: Props) {
   // The fit counts rows over the host's whole height, so the padding is on its parent.
   return (
     <div className="flex min-h-0 flex-1 bg-surface px-3 py-2">
-      <div ref={hostRef} className="min-w-0 flex-1 overflow-hidden" role="application" aria-label={formatMessage(editorText.terminalLabel, { name: props.sessionName })} />
+      <div
+        ref={hostRef}
+        className="min-w-0 flex-1 overflow-hidden"
+        role="application"
+        aria-label={formatMessage(editorText.terminalLabel, { name: props.sessionName })}
+      />
     </div>
   );
 }
@@ -165,7 +176,8 @@ export function terminalOptions(): ITerminalOptions {
     cursorInactiveStyle: "outline",
     cursorStyle: "bar",
     cursorWidth: 2,
-    fontFamily: getComputedStyle(document.documentElement).getPropertyValue("--n-font-family-mono").trim() || "monospace",
+    fontFamily:
+      getComputedStyle(document.documentElement).getPropertyValue("--n-font-family-mono").trim() || "monospace",
     fontSize: 13,
     lineHeight: 1.4,
     // Programs also pick colors outside the 16; xterm shifts any that would be hard to read here.
@@ -213,10 +225,17 @@ const EMPTY_RENDER_DIMENSIONS = {
 };
 
 export function guardRenderServiceDimensions(terminal: Terminal): void {
-  const instantiation = (terminal as unknown as {
-    _core?: { _instantiationService?: { createInstance: (...args: unknown[]) => unknown } };
-  })._core?._instantiationService;
-  if (!instantiation || Object.hasOwn(instantiation, "createInstance") && (instantiation as { __nuriteoPatched?: boolean }).__nuriteoPatched) return;
+  const instantiation = (
+    terminal as unknown as {
+      _core?: { _instantiationService?: { createInstance: (...args: unknown[]) => unknown } };
+    }
+  )._core?._instantiationService;
+  if (
+    !instantiation ||
+    (Object.hasOwn(instantiation, "createInstance") &&
+      (instantiation as { __nuriteoPatched?: boolean }).__nuriteoPatched)
+  )
+    return;
   const original = instantiation.createInstance.bind(instantiation);
   instantiation.createInstance = (...args: unknown[]) => {
     const instance = original(...args);
@@ -247,9 +266,11 @@ function guardCreatedRenderService(instance: unknown): void {
 export function fitTerminal(terminal: Terminal, fitAddon: FitAddon): void {
   const element = terminal.element;
   if (!element?.isConnected || element.clientWidth < 2 || element.clientHeight < 2) return;
-  const renderService = (terminal as unknown as {
-    _core?: { _renderService?: { _renderer?: { value?: unknown } } };
-  })._core?._renderService;
+  const renderService = (
+    terminal as unknown as {
+      _core?: { _renderService?: { _renderer?: { value?: unknown } } };
+    }
+  )._core?._renderService;
   if (!renderService?._renderer?.value) return;
   try {
     fitAddon.fit();

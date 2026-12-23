@@ -82,12 +82,21 @@ export interface MfaResetTarget {
   readonly credentialGeneration: string;
 }
 
-export async function getMfaStatus(client: ApiClient, options: DomainRequestOptions = {}): Promise<ApiResult<MfaStatus>> {
+export async function getMfaStatus(
+  client: ApiClient,
+  options: DomainRequestOptions = {}
+): Promise<ApiResult<MfaStatus>> {
   return validatedResult(await client.get<unknown>("/mfa", options), parseStatus);
 }
 
-export async function beginMfaEnrollment(client: ApiClient, options: MfaMutationOptions): Promise<ApiResult<MfaEnrollmentStart>> {
-  return validatedResult(await client.post<unknown>("/mfa/enrollment", undefined, mfaMutationOptions(options)), parseEnrollmentStart);
+export async function beginMfaEnrollment(
+  client: ApiClient,
+  options: MfaMutationOptions
+): Promise<ApiResult<MfaEnrollmentStart>> {
+  return validatedResult(
+    await client.post<unknown>("/mfa/enrollment", undefined, mfaMutationOptions(options)),
+    parseEnrollmentStart
+  );
 }
 
 export async function confirmMfaEnrollment(
@@ -101,19 +110,34 @@ export async function confirmMfaEnrollment(
   );
 }
 
-export async function challengeMfa(client: ApiClient, code: string, options: MfaMutationOptions): Promise<ApiEmptyResult> {
-  return requireNoContent(await client.post<unknown, { readonly code: string }>("/mfa/challenge", { code }, mfaMutationOptions(options)));
+export async function challengeMfa(
+  client: ApiClient,
+  code: string,
+  options: MfaMutationOptions
+): Promise<ApiEmptyResult> {
+  return requireNoContent(
+    await client.post<unknown, { readonly code: string }>("/mfa/challenge", { code }, mfaMutationOptions(options))
+  );
 }
 
-export async function recoverMfa(client: ApiClient, code: string, options: MfaMutationOptions): Promise<ApiEmptyResult> {
-  return requireNoContent(await client.post<unknown, { readonly code: string }>("/mfa/recovery", { code }, mfaMutationOptions(options)));
+export async function recoverMfa(
+  client: ApiClient,
+  code: string,
+  options: MfaMutationOptions
+): Promise<ApiEmptyResult> {
+  return requireNoContent(
+    await client.post<unknown, { readonly code: string }>("/mfa/recovery", { code }, mfaMutationOptions(options))
+  );
 }
 
 export async function disableMfa(client: ApiClient, options: BrowserMutationOptions): Promise<ApiEmptyResult> {
   return requireNoContent(await client.delete<unknown>("/mfa/enrollment", mutationOptions(options)));
 }
 
-export async function getMfaPolicy(client: ApiClient, options: DomainRequestOptions = {}): Promise<ApiResult<MfaPolicy>> {
+export async function getMfaPolicy(
+  client: ApiClient,
+  options: DomainRequestOptions = {}
+): Promise<ApiResult<MfaPolicy>> {
   return validatedResult(await client.get<unknown>("/admin/mfa-policy", options), parsePolicy);
 }
 
@@ -129,11 +153,14 @@ export async function updateMfaPolicy(
 ): Promise<ApiResult<MfaPolicy>> {
   const headers = new Headers({ "if-match": `"mfa-policy-v${input.version}"` });
   return validatedResult(
-    await client.patch<unknown, {
-      readonly mode: MfaPolicyMode;
-      readonly gracePeriodDays: number;
-      readonly populationProof: string;
-    }>(
+    await client.patch<
+      unknown,
+      {
+        readonly mode: MfaPolicyMode;
+        readonly gracePeriodDays: number;
+        readonly populationProof: string;
+      }
+    >(
       "/admin/mfa-policy",
       {
         mode: input.mode,
@@ -183,17 +210,27 @@ export async function resetUserMfa(
   const record = { id: target.userId, generation: target.credentialGeneration };
   const canonicalUserId = readUuidV7(record, "id");
   const credentialGeneration = readUuidV7(record, "generation");
-  return requireNoContent(await client.post<unknown, { readonly credentialGeneration: string; readonly confirmation: string }>(
-    `/admin/users/${canonicalUserId}/mfa/reset`,
-    { credentialGeneration, confirmation: target.email },
-    mutationOptions(options)
-  ));
+  return requireNoContent(
+    await client.post<unknown, { readonly credentialGeneration: string; readonly confirmation: string }>(
+      `/admin/users/${canonicalUserId}/mfa/reset`,
+      { credentialGeneration, confirmation: target.email },
+      mutationOptions(options)
+    )
+  );
 }
 
 function parseStatus(value: unknown): MfaStatus {
   const record = readExactRecord(value, [
-    "deadlineAt", "enrolled", "gracePeriodDays", "localAccount", "notificationState",
-    "pendingEnrollment", "policyMode", "recoveryCodesRemaining", "required", "restricted"
+    "deadlineAt",
+    "enrolled",
+    "gracePeriodDays",
+    "localAccount",
+    "notificationState",
+    "pendingEnrollment",
+    "policyMode",
+    "recoveryCodesRemaining",
+    "required",
+    "restricted"
   ]);
   return {
     localAccount: readBoolean(record, "localAccount"),
@@ -233,8 +270,12 @@ function parseEnrollmentComplete(value: unknown): MfaEnrollmentComplete {
 
 function parsePolicy(value: unknown): MfaPolicy {
   const record = readExactRecord(value, [
-    "affectedUsers", "enrolledLocalAdministrators", "gracePeriodDays",
-    "immediatelyRestrictedUsers", "mode", "version"
+    "affectedUsers",
+    "enrolledLocalAdministrators",
+    "gracePeriodDays",
+    "immediatelyRestrictedUsers",
+    "mode",
+    "version"
   ]);
   return {
     mode: readEnum(record, "mode", POLICY_MODES),
@@ -248,8 +289,14 @@ function parsePolicy(value: unknown): MfaPolicy {
 
 function parsePolicyImpact(value: unknown): MfaPolicyImpact {
   const record = readExactRecord(value, [
-    "affectedUsers", "enrolledLocalAdministrators", "gracePeriodDays", "immediatelyRestrictedUsers",
-    "mode", "policyVersion", "populationProof", "unenrolledUsers"
+    "affectedUsers",
+    "enrolledLocalAdministrators",
+    "gracePeriodDays",
+    "immediatelyRestrictedUsers",
+    "mode",
+    "policyVersion",
+    "populationProof",
+    "unenrolledUsers"
   ]);
   return {
     mode: readEnum(record, "mode", POLICY_MODES),

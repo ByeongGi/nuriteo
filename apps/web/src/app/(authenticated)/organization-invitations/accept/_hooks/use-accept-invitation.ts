@@ -31,11 +31,7 @@ export function useAcceptInvitation() {
         const options = { csrfToken: readCsrfCredential() };
         if (action === "accept") await acceptInvitedOrganization(client, parsed.data.token, options);
         else await declineInvitedOrganization(client, parsed.data.token, options);
-        router.replace(
-          action === "accept"
-            ? "/workspaces?joined=1"
-            : "/workspaces?invitation=declined"
-        );
+        router.replace(action === "accept" ? "/workspaces?joined=1" : "/workspaces?invitation=declined");
         router.refresh();
       } catch (cause) {
         setError(collaborationError(cause, "organization-invitation-terminal", t));

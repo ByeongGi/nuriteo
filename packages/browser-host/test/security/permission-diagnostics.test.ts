@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import {
-  createPermissionManager,
-  createPermissionRecoveryDiagnostic
-} from "../../../browser-host/src/index.ts";
+import { createPermissionManager, createPermissionRecoveryDiagnostic } from "../../../browser-host/src/index.ts";
 
 const permissions = createPermissionManager({
   rules: [

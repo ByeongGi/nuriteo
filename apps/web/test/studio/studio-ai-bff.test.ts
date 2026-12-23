@@ -32,17 +32,24 @@ async function chatStreamsWithoutBuffering(): Promise<void> {
   let release: (() => void) | undefined;
   const calls: Array<{ url: string; headers: Headers; body: string }> = [];
   globalThis.fetch = async (input, init) => {
-    calls.push({ url: String(input), headers: new Headers(init?.headers), body: new TextDecoder().decode(init?.body as ArrayBuffer) });
+    calls.push({
+      url: String(input),
+      headers: new Headers(init?.headers),
+      body: new TextDecoder().decode(init?.body as ArrayBuffer)
+    });
     const encoder = new TextEncoder();
-    return new Response(new ReadableStream({
-      start(controller) {
-        controller.enqueue(encoder.encode("event: delta\ndata: {\"text\":\"a\"}\n\n"));
-        release = () => {
-          controller.enqueue(encoder.encode("event: done\ndata: {\"stopReason\":\"end_turn\"}\n\n"));
-          controller.close();
-        };
-      }
-    }), { headers: { "content-type": "text/event-stream", "x-request-id": "req-chat" } });
+    return new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode('event: delta\ndata: {"text":"a"}\n\n'));
+          release = () => {
+            controller.enqueue(encoder.encode('event: done\ndata: {"stopReason":"end_turn"}\n\n'));
+            controller.close();
+          };
+        }
+      }),
+      { headers: { "content-type": "text/event-stream", "x-request-id": "req-chat" } }
+    );
   };
   const response = await chat(request(`${PROJECT}/ai/chat`, { messages: [{ role: "user", content: "hi" }] }), params);
   assert.equal(response.status, 200);
@@ -54,7 +61,8 @@ async function chatStreamsWithoutBuffering(): Promise<void> {
   assert.match(new TextDecoder().decode(first.value), /event: delta/u);
   release?.();
   let rest = "";
-  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) rest += new TextDecoder().decode(chunk.value);
+  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read())
+    rest += new TextDecoder().decode(chunk.value);
   assert.match(rest, /event: done/u);
   assert.equal(calls[0]?.url, `http://core-api:8080${PROJECT}/ai/chat`);
   assert.equal(calls[0]?.headers.get("x-csrf-token"), CSRF);
@@ -80,31 +88,39 @@ async function chatRejectsUnsafeRequestsBeforeCore(): Promise<void> {
 }
 
 async function chatPassesProblemsThrough(): Promise<void> {
-  globalThis.fetch = async () => Response.json({ code: "RATE_LIMITED", status: 429 }, {
-    status: 429,
-    headers: { "content-type": "application/problem+json", "x-request-id": "req-429" }
-  });
+  globalThis.fetch = async () =>
+    Response.json(
+      { code: "RATE_LIMITED", status: 429 },
+      {
+        status: 429,
+        headers: { "content-type": "application/problem+json", "x-request-id": "req-429" }
+      }
+    );
   const response = await chat(request(`${PROJECT}/ai/chat`, { messages: [{ role: "user", content: "hi" }] }), params);
   assert.equal(response.status, 429);
   assert.equal(response.headers.get("content-type"), "application/problem+json");
-  assert.equal((await response.json() as { code: string }).code, "RATE_LIMITED");
+  assert.equal(((await response.json()) as { code: string }).code, "RATE_LIMITED");
 }
 
 async function settingsRequireCurrentEtag(): Promise<void> {
   const calls: Array<{ url: string; headers: Headers; method: string | undefined }> = [];
   globalThis.fetch = async (input, init) => {
     calls.push({ url: String(input), headers: new Headers(init?.headers), method: init?.method });
-    return Response.json({}, { headers: { etag: "\"ai-settings-v2\"" } });
+    return Response.json({}, { headers: { etag: '"ai-settings-v2"' } });
   };
   assert.equal((await getSettings(request("/api/v1/admin/ai-settings", undefined, {}, "GET"))).status, 200);
   const missing = await putSettings(request("/api/v1/admin/ai-settings", { enabled: false }, {}, "PUT"));
   assert.equal(missing.status, 428);
-  const wrongKind = await putSettings(request("/api/v1/admin/ai-settings", { enabled: false }, { "if-match": "\"registry-v1\"" }, "PUT"));
+  const wrongKind = await putSettings(
+    request("/api/v1/admin/ai-settings", { enabled: false }, { "if-match": '"registry-v1"' }, "PUT")
+  );
   assert.equal(wrongKind.status, 428);
-  const ok = await putSettings(request("/api/v1/admin/ai-settings", { enabled: false }, { "if-match": "\"ai-settings-v1\"" }, "PUT"));
+  const ok = await putSettings(
+    request("/api/v1/admin/ai-settings", { enabled: false }, { "if-match": '"ai-settings-v1"' }, "PUT")
+  );
   assert.equal(ok.status, 200);
-  assert.equal(ok.headers.get("etag"), "\"ai-settings-v2\"");
-  assert.equal(calls.at(-1)?.headers.get("if-match"), "\"ai-settings-v1\"");
+  assert.equal(ok.headers.get("etag"), '"ai-settings-v2"');
+  assert.equal(calls.at(-1)?.headers.get("if-match"), '"ai-settings-v1"');
   assert.equal(calls.at(-1)?.method, "PUT");
 }
 
@@ -115,16 +131,14 @@ async function statusAndCompletionsForward(): Promise<void> {
     return Response.json({});
   };
   assert.equal((await getStatus(request("/api/v1/ai/status", undefined, {}, "GET"))).status, 200);
-  assert.equal((await complete(request(`${PROJECT}/ai/completions`, { path: "a.ts", prefix: "", suffix: "" }), params)).status, 200);
+  assert.equal(
+    (await complete(request(`${PROJECT}/ai/completions`, { path: "a.ts", prefix: "", suffix: "" }), params)).status,
+    200
+  );
   assert.deepEqual(urls, ["http://core-api:8080/api/v1/ai/status", `http://core-api:8080${PROJECT}/ai/completions`]);
 }
 
-function request(
-  path: string,
-  body: unknown,
-  overrides: Record<string, string | null> = {},
-  method = "POST"
-): Request {
+function request(path: string, body: unknown, overrides: Record<string, string | null> = {}, method = "POST"): Request {
   const headers = new Headers({
     cookie: COOKIE,
     host: "nuriteo.example.test",

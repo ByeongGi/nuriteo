@@ -15,13 +15,31 @@ import type { CacheUsage } from "#src/runtime/kernel/package-cache-frame.ts";
 import type { FramedTerminal } from "#src/runtime/kernel/kernel-frame.ts";
 import { acquirePackageTypes } from "#src/runtime/kernel/package-types.ts";
 import type { PackageTypes } from "#src/runtime/kernel/package-types.ts";
-import { asText, decodeBaseline, digest, encodeBaseline, isSyncedPath, reconcile, SeenRevision } from "#src/runtime/kernel/workspace-sync.ts";
+import {
+  asText,
+  decodeBaseline,
+  digest,
+  encodeBaseline,
+  isSyncedPath,
+  reconcile,
+  SeenRevision
+} from "#src/runtime/kernel/workspace-sync.ts";
 
 export const KERNEL_WORKSPACE = "/workspace";
 const BASELINE_PATH = "/home/user/.local/state/nuriteo/studio-baseline.json";
-export const SHELL_ENV = ["PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin", "HOME=/home/user", "TERM=xterm-256color", "LANG=C.UTF-8", "PS1=\\e[1;34m\\w\\e[0m \\$ "] as const;
+export const SHELL_ENV = [
+  "PATH=/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin",
+  "HOME=/home/user",
+  "TERM=xterm-256color",
+  "LANG=C.UTF-8",
+  "PS1=\\e[1;34m\\w\\e[0m \\$ "
+] as const;
 /** What "캐시 지우기" removes in the kernel: install snapshots (install-snapshot.ts), npm's cache, and node_modules' install record. */
-const INSTALL_CACHE_PATHS = ["/home/user/.cache/nuriteo/install-snapshots", "/home/user/.npm/_cacache", `/workspace/node_modules/.nuriteo-install.json`] as const;
+const INSTALL_CACHE_PATHS = [
+  "/home/user/.cache/nuriteo/install-snapshots",
+  "/home/user/.npm/_cacache",
+  `/workspace/node_modules/.nuriteo-install.json`
+] as const;
 /** Output kept for a terminal tab while it is not on screen. */
 const SCROLLBACK_BYTES = 1 << 20;
 const WORKSPACE_POLL_MS = 250;
@@ -37,7 +55,12 @@ const LOCKFILES = new Set(["package-lock.json", "npm-shrinkwrap.json", "pnpm-loc
  */
 const PACKAGES_SETTLE_MS = 400;
 /** What npm, pnpm and Yarn write into node_modules once an install has finished. */
-const INSTALL_RECORDS = ["node_modules/.package-lock.json", "node_modules/.modules.yaml", "node_modules/.yarn-state.yml", "node_modules/.yarn-integrity"];
+const INSTALL_RECORDS = [
+  "node_modules/.package-lock.json",
+  "node_modules/.modules.yaml",
+  "node_modules/.yarn-state.yml",
+  "node_modules/.yarn-integrity"
+];
 
 export type StudioKernelFailure = WorkbenchFailure | { readonly kind: "unavailable" };
 
@@ -52,7 +75,10 @@ export type StudioKernelNotice =
 
 export type StudioKernelStorage = "persistent" | "memory";
 
-type WorkspacePort = Pick<RuntimeWorkspacePort, "createText" | "currentRevision" | "deletePath" | "exportBundleFiles" | "getState" | "writeText">;
+type WorkspacePort = Pick<
+  RuntimeWorkspacePort,
+  "createText" | "currentRevision" | "deletePath" | "exportBundleFiles" | "getState" | "writeText"
+>;
 
 export type StudioKernelOptions = {
   /** Names the project's OPFS store and Web Lock. */
@@ -85,7 +111,8 @@ export class StudioTerminal {
     terminal.onOutput((bytes) => {
       this.#history.push(bytes);
       this.#historyBytes += bytes.byteLength;
-      while (this.#historyBytes > SCROLLBACK_BYTES && this.#history.length > 1) this.#historyBytes -= this.#history.shift()?.byteLength ?? 0;
+      while (this.#historyBytes > SCROLLBACK_BYTES && this.#history.length > 1)
+        this.#historyBytes -= this.#history.shift()?.byteLength ?? 0;
       for (const listener of this.#listeners) listener(bytes);
     });
   }
@@ -231,7 +258,12 @@ export class StudioKernel {
       if (runtimeOrigin === undefined) throw new UnavailableError();
       this.#packageCache ??= PackageCacheFrame.open(runtimeOrigin).catch(() => undefined);
       const packageCache = await this.#packageCache;
-      const workbench = await FramedWorkbench.open({ runtimeOrigin, project: this.#options.projectKey, storage, ...(packageCache === undefined ? {} : { packageCache }) });
+      const workbench = await FramedWorkbench.open({
+        runtimeOrigin,
+        project: this.#options.projectKey,
+        storage,
+        ...(packageCache === undefined ? {} : { packageCache })
+      });
       if (generation !== this.#generation) {
         await workbench.close();
         return;
@@ -269,9 +301,12 @@ export class StudioKernel {
     const existing = this.#terminals.get(id);
     if (existing !== undefined) return existing;
     const workbench = this.#workbench;
-    if (workbench === undefined || this.#state.status !== "ready") return Promise.reject(new Error("the kernel is not ready"));
+    if (workbench === undefined || this.#state.status !== "ready")
+      return Promise.reject(new Error("the kernel is not ready"));
     const env = shellEnvironment(this.#options.environment?.() ?? []);
-    const opened = workbench.openTerminal({ ...size, cwd: KERNEL_WORKSPACE, env }).then((terminal) => new StudioTerminal(terminal));
+    const opened = workbench
+      .openTerminal({ ...size, cwd: KERNEL_WORKSPACE, env })
+      .then((terminal) => new StudioTerminal(terminal));
     this.#terminals.set(id, opened);
     opened.catch(() => this.#terminals.delete(id));
     return opened;
@@ -297,7 +332,8 @@ export class StudioKernel {
     if (workbench === undefined || workspace === undefined) return;
     void this.#enqueue(async () => {
       const baseline = new Map<string, string>();
-      for (const file of workspace.exportBundleFiles()) if (isSyncedPath(file.path)) baseline.set(file.path, await digest(file.bytes));
+      for (const file of workspace.exportBundleFiles())
+        if (isSyncedPath(file.path)) baseline.set(file.path, await digest(file.bytes));
       await workbench.writeFile(BASELINE_PATH, encodeBaseline(baseline));
     }).catch(() => undefined);
   }
@@ -349,7 +385,11 @@ export class StudioKernel {
     if (event.addr.family === "unix") return;
     const { port } = event.addr;
     const sockets = (this.#listening.get(port)?.sockets ?? 0) + (event.listening ? 1 : -1);
-    if (sockets > 0) this.#listening.set(port, { sockets, pid: event.listening ? event.pid : (this.#listening.get(port)?.pid ?? event.pid) });
+    if (sockets > 0)
+      this.#listening.set(port, {
+        sockets,
+        pid: event.listening ? event.pid : (this.#listening.get(port)?.pid ?? event.pid)
+      });
     else this.#listening.delete(port);
     this.#setPorts();
   }
@@ -372,7 +412,10 @@ export class StudioKernel {
 
   #notify(notice: StudioKernelNotice): void {
     if (this.#state.status !== "ready" || notice.paths.length === 0) return;
-    this.#set({ status: "ready", notices: [...this.#state.notices.filter((existing) => existing.kind !== notice.kind), notice] });
+    this.#set({
+      status: "ready",
+      notices: [...this.#state.notices.filter((existing) => existing.kind !== notice.kind), notice]
+    });
   }
 
   #enqueue(step: () => Promise<void>): Promise<void> {
@@ -413,7 +456,9 @@ export class StudioKernel {
           await workbench.remove(target);
           break;
         case "to-workspace": {
-          const change = this.#own(workspace, () => this.#toWorkspace(workspace, action.path, kernelBytes.get(action.path) ?? new Uint8Array()));
+          const change = this.#own(workspace, () =>
+            this.#toWorkspace(workspace, action.path, kernelBytes.get(action.path) ?? new Uint8Array())
+          );
           if (change === null) notSynced.push(action.path);
           else {
             changes.push(change);
@@ -426,7 +471,10 @@ export class StudioKernel {
           break;
       }
     }
-    await workbench.writeFile(BASELINE_PATH, encodeBaseline(new Map([...workspaceDigests].filter(([path]) => isSyncedPath(path)))));
+    await workbench.writeFile(
+      BASELINE_PATH,
+      encodeBaseline(new Map([...workspaceDigests].filter(([path]) => isSyncedPath(path))))
+    );
     if (changes.length > 0) this.#options.onWorkspaceChanged(changes);
     const conflicts = actions.filter((action) => action.conflict).map((action) => action.path);
     return [
@@ -480,7 +528,8 @@ export class StudioKernel {
         // An empty directory left behind is harmless.
       }
     }
-    for (const agreed of [...this.#agreed.keys()]) if (agreed === path || agreed.startsWith(`${path}/`)) this.#agreed.delete(agreed);
+    for (const agreed of [...this.#agreed.keys()])
+      if (agreed === path || agreed.startsWith(`${path}/`)) this.#agreed.delete(agreed);
     this.#kernelOnly.delete(path);
     return changes;
   }
@@ -575,7 +624,10 @@ export class StudioKernel {
     this.#acquiring = true;
     void (async () => {
       const manifest = await workbench.readFile(`${KERNEL_WORKSPACE}/package.json`);
-      const [types, records] = await Promise.all([acquirePackageTypes(manifest === null ? undefined : (asText(manifest) ?? undefined), read), read(INSTALL_RECORDS)]);
+      const [types, records] = await Promise.all([
+        acquirePackageTypes(manifest === null ? undefined : (asText(manifest) ?? undefined), read),
+        read(INSTALL_RECORDS)
+      ]);
       if (generation !== this.#generation || this.#workbench !== workbench) return;
       // npm makes every package's folder before it unpacks any; until it records the install as
       // finished, what is there is half written, and the record's arrival starts the next pass.
@@ -619,5 +671,8 @@ export class StudioKernel {
  */
 export function shellEnvironment(variables: readonly { readonly name: string; readonly value: string }[]): string[] {
   const taken = new Set(SHELL_ENV.map((entry) => entry.slice(0, entry.indexOf("="))));
-  return [...SHELL_ENV, ...variables.filter((variable) => !taken.has(variable.name)).map(({ name, value }) => `${name}=${value}`)];
+  return [
+    ...SHELL_ENV,
+    ...variables.filter((variable) => !taken.has(variable.name)).map(({ name, value }) => `${name}=${value}`)
+  ];
 }

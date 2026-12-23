@@ -6,7 +6,8 @@ export const studioFeatures = defineMessages(
     deploy: {
       menu: "배포",
       title: "배포",
-      description: "빌드 결과물을 올려 누구나 볼 수 있는 주소로 공개합니다. 저장하지 않은 변경도 지금 워크스페이스 기준으로 배포됩니다.",
+      description:
+        "빌드 결과물을 올려 누구나 볼 수 있는 주소로 공개합니다. 저장하지 않은 변경도 지금 워크스페이스 기준으로 배포됩니다.",
       targetNuriteo: "Nuriteo 호스팅",
       stepBuilding: "빌드하는 중…",
       stepHashing: "파일을 확인하는 중…",
@@ -14,8 +15,10 @@ export const studioFeatures = defineMessages(
       stepFinalizing: "배포를 마무리하는 중…",
       stepPublishing: "서비스에 게시하는 중…",
       stepDone: "배포를 마쳤습니다",
-      tokenHelpNetlify: "Netlify의 User settings → Applications → Personal access tokens에서 만든 토큰을 붙여 넣으세요.",
-      tokenHelpVercel: "Vercel의 Account Settings → Tokens에서 만든 토큰을 붙여 넣으세요. 팀 범위 토큰은 아직 지원하지 않습니다.",
+      tokenHelpNetlify:
+        "Netlify의 User settings → Applications → Personal access tokens에서 만든 토큰을 붙여 넣으세요.",
+      tokenHelpVercel:
+        "Vercel의 Account Settings → Tokens에서 만든 토큰을 붙여 넣으세요. 팀 범위 토큰은 아직 지원하지 않습니다.",
       tokenStored: "{help} 토큰은 암호화해 저장하며 다시 보여 주지 않습니다.",
       tokenLabel: "{target} 토큰",
       buildFailed: "빌드가 실패했습니다. 아래 로그를 확인하세요.",
@@ -134,7 +137,8 @@ export const studioFeatures = defineMessages(
     packageCache: {
       menu: "패키지 캐시 지우기",
       title: "패키지 캐시 지우기",
-      description: "이 브라우저의 모든 프로젝트가 함께 쓰는 패키지 캐시와, 이 프로젝트의 설치 스냅샷과 npm 캐시를 지웁니다. 다음 실행에서 패키지를 레지스트리에서 다시 받아 설치하므로 시간이 더 걸립니다.",
+      description:
+        "이 브라우저의 모든 프로젝트가 함께 쓰는 패키지 캐시와, 이 프로젝트의 설치 스냅샷과 npm 캐시를 지웁니다. 다음 실행에서 패키지를 레지스트리에서 다시 받아 설치하므로 시간이 더 걸립니다.",
       clear: "캐시 지우기",
       clearing: "지우는 중…",
       cleared: "패키지 캐시를 지웠습니다 · {shared}. 다음 실행에서 레지스트리로부터 다시 설치합니다.",
@@ -147,7 +151,8 @@ export const studioFeatures = defineMessages(
     deploy: {
       menu: "Deploy",
       title: "Deploy",
-      description: "Upload the build output and publish it at an address anyone can visit. Unsaved changes are deployed from the current workspace.",
+      description:
+        "Upload the build output and publish it at an address anyone can visit. Unsaved changes are deployed from the current workspace.",
       targetNuriteo: "Nuriteo hosting",
       stepBuilding: "Building…",
       stepHashing: "Checking files…",
@@ -156,7 +161,8 @@ export const studioFeatures = defineMessages(
       stepPublishing: "Publishing to the service…",
       stepDone: "Deployment finished",
       tokenHelpNetlify: "Paste a token created under User settings → Applications → Personal access tokens in Netlify.",
-      tokenHelpVercel: "Paste a token created under Account Settings → Tokens in Vercel. Team-scoped tokens aren't supported yet.",
+      tokenHelpVercel:
+        "Paste a token created under Account Settings → Tokens in Vercel. Team-scoped tokens aren't supported yet.",
       tokenStored: "{help} The token is stored encrypted and never shown again.",
       tokenLabel: "{target} token",
       buildFailed: "The build failed. Check the log below.",
@@ -215,7 +221,8 @@ export const studioFeatures = defineMessages(
       forbidden: "You don't have permission to deploy this project.",
       notFound: "The project or deployment wasn't found.",
       conflict: "This can't be done right now. Refresh the list and try again.",
-      overLimit: "The file count, size or number of kept deployments is over the limit. Delete old deployments or shrink the output.",
+      overLimit:
+        "The file count, size or number of kept deployments is over the limit. Delete old deployments or shrink the output.",
       storageFull: "The workspace is out of storage.",
       invalidInput: "Check the input.",
       failedGeneric: "Couldn't deploy. Try again shortly.",
@@ -239,7 +246,8 @@ export const studioFeatures = defineMessages(
       savedNotice: "{name} saved to the server · v{version}",
       live: "Live",
       title: "People here",
-      description: "Edits from people with the same file open merge in real time. Terminals and previews run separately for each person.",
+      description:
+        "Edits from people with the same file open merge in real time. Terminals and previews run separately for each person.",
       members: "Connected people",
       self: "{name} (you)",
       noFile: "No file open",
@@ -275,7 +283,8 @@ export const studioFeatures = defineMessages(
     packageCache: {
       menu: "Clear package cache",
       title: "Clear package cache",
-      description: "Clears the package cache every project in this browser shares, plus this project's install snapshots and npm cache. The next run downloads packages from the registry again, so it takes longer.",
+      description:
+        "Clears the package cache every project in this browser shares, plus this project's install snapshots and npm cache. The next run downloads packages from the registry again, so it takes longer.",
       clear: "Clear cache",
       clearing: "Clearing…",
       cleared: "Package cache cleared · {shared}. The next run installs from the registry again.",

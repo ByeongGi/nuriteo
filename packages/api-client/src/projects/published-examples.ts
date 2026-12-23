@@ -86,8 +86,7 @@ export interface PublishedExampleCreateResult extends ApiResult<PublishedExample
   readonly location: string;
 }
 
-export interface PublishedExampleVersionMutationResult
-  extends ApiResult<PublishedExampleVersionMutation> {
+export interface PublishedExampleVersionMutationResult extends ApiResult<PublishedExampleVersionMutation> {
   readonly etag: string;
 }
 
@@ -247,8 +246,13 @@ export async function selectPublishedExampleActiveVersion(
   options: BrowserMutationOptions
 ): Promise<PublishedExampleResult> {
   const versionId = validateId(input.versionId);
-  return mutateExample(client, input, options, "active-version", { versionId }, (example) =>
-    example.activeVersionId === versionId
+  return mutateExample(
+    client,
+    input,
+    options,
+    "active-version",
+    { versionId },
+    (example) => example.activeVersionId === versionId
   );
 }
 
@@ -274,9 +278,7 @@ export function unpublishPublishedExample(
   input: VersionedPublishedExampleInput,
   options: BrowserMutationOptions
 ): Promise<PublishedExampleResult> {
-  return mutateExample(client, input, options, "unpublish", undefined, (example) =>
-    example.state === "unpublished"
-  );
+  return mutateExample(client, input, options, "unpublish", undefined, (example) => example.state === "unpublished");
 }
 
 export function republishPublishedExample(
@@ -284,9 +286,7 @@ export function republishPublishedExample(
   input: VersionedPublishedExampleInput,
   options: BrowserMutationOptions
 ): Promise<PublishedExampleResult> {
-  return mutateExample(client, input, options, "republish", undefined, (example) =>
-    example.state === "published"
-  );
+  return mutateExample(client, input, options, "republish", undefined, (example) => example.state === "published");
 }
 
 export async function deletePublishedExample(
@@ -295,14 +295,10 @@ export async function deletePublishedExample(
   options: BrowserMutationOptions
 ): Promise<ApiEmptyResult> {
   const context = itemContext(input);
-  const response = await client.request<unknown, unknown>(
-    "DELETE",
-    itemPath(context, context.exampleId),
-    {
-      ...mutationOptions(options, { "if-match": validateEtag(input.etag) }),
-      body: { name: validateName(input.name) }
-    }
-  );
+  const response = await client.request<unknown, unknown>("DELETE", itemPath(context, context.exampleId), {
+    ...mutationOptions(options, { "if-match": validateEtag(input.etag) }),
+    body: { name: validateName(input.name) }
+  });
   return requireNoContent(response);
 }
 
@@ -327,9 +323,8 @@ export async function getPublicPublishedExample(
   options: DomainRequestOptions = {}
 ): Promise<ApiResult<PublicPublishedExample>> {
   const publicId = validatePublicId(input.publicId);
-  return validatedResult(
-    await client.get<unknown>(`/published-examples/${publicId}`, options),
-    (value) => parsePublic(value, publicId)
+  return validatedResult(await client.get<unknown>(`/published-examples/${publicId}`, options), (value) =>
+    parsePublic(value, publicId)
   );
 }
 
@@ -341,10 +336,7 @@ export async function getPublicPublishedExampleVersion(
   const publicId = validatePublicId(input.publicId);
   const versionNumber = validatePositiveInteger(input.versionNumber, "version number");
   return validatedResult(
-    await client.get<unknown>(
-      `/published-examples/${publicId}/versions/${versionNumber}`,
-      options
-    ),
+    await client.get<unknown>(`/published-examples/${publicId}/versions/${versionNumber}`, options),
     (value) => {
       const example = parsePublic(value, publicId);
       if (example.versionNumber !== versionNumber) {
@@ -365,9 +357,10 @@ export async function forkPublishedExample(
   const slug = validateProjectSlug(input.slug);
   const name = validateName(input.name);
   const idempotencyKey = validateForkIdempotencyKey(input.idempotencyKey);
-  const version = input.versionNumber === undefined
-    ? ""
-    : `/versions/${validatePositiveInteger(input.versionNumber, "version number")}`;
+  const version =
+    input.versionNumber === undefined
+      ? ""
+      : `/versions/${validatePositiveInteger(input.versionNumber, "version number")}`;
   const response = await client.post<unknown, unknown>(
     `/published-examples/${publicId}${version}/forks`,
     { destinationOwner, slug, name },
@@ -384,8 +377,7 @@ export async function forkPublishedExample(
     parsed.data.project.ownerId !== destinationOwner.ownerId ||
     parsed.data.project.slug !== slug ||
     parsed.data.project.name !== name ||
-    (input.versionNumber !== undefined &&
-      parsed.data.sourceVersionNumber !== input.versionNumber)
+    (input.versionNumber !== undefined && parsed.data.sourceVersionNumber !== input.versionNumber)
   ) {
     throw invalidResponse(response);
   }
@@ -409,13 +401,12 @@ async function mutateExample(
 ): Promise<PublishedExampleResult> {
   const context = itemContext(input);
   const expectedGeneration = generationFromEtag(input.etag);
-  const path = `${itemPath(context, context.exampleId)}${
-    suffix === undefined ? "" : `/${suffix}`
-  }` as `/${string}`;
+  const path = `${itemPath(context, context.exampleId)}${suffix === undefined ? "" : `/${suffix}`}` as `/${string}`;
   const requestOptions = mutationOptions(options, { "if-match": input.etag });
-  const response = method === "PATCH"
-    ? await client.patch<unknown, unknown>(path, body, requestOptions)
-    : await client.post<unknown, unknown>(path, body, requestOptions);
+  const response =
+    method === "PATCH"
+      ? await client.patch<unknown, unknown>(path, body, requestOptions)
+      : await client.post<unknown, unknown>(path, body, requestOptions);
   const parsed = validatedResult(response, parseExample);
   if (
     parsed.data.id !== context.exampleId ||
@@ -443,8 +434,16 @@ function parseVersionMutation(value: unknown): PublishedExampleVersionMutation {
 
 function parseExample(value: unknown): PublishedExample {
   const record = readExactRecord(value, [
-    "activeVersionId", "createdAt", "generation", "id", "name", "publicId", "state",
-    "unpublishedAt", "updatedAt", "visibility"
+    "activeVersionId",
+    "createdAt",
+    "generation",
+    "id",
+    "name",
+    "publicId",
+    "state",
+    "unpublishedAt",
+    "updatedAt",
+    "visibility"
   ]);
   const result: PublishedExample = {
     id: readUuidV7(record, "id"),
@@ -458,9 +457,7 @@ function parseExample(value: unknown): PublishedExample {
     updatedAt: readUtcTimestamp(record, "updatedAt"),
     unpublishedAt: readNullableUtcTimestamp(record, "unpublishedAt")
   };
-  const lifecycleMatches = result.state === "published"
-    ? result.unpublishedAt === null
-    : result.unpublishedAt !== null;
+  const lifecycleMatches = result.state === "published" ? result.unpublishedAt === null : result.unpublishedAt !== null;
   if (
     !lifecycleMatches ||
     Date.parse(result.createdAt) > Date.parse(result.updatedAt) ||
@@ -489,9 +486,7 @@ function parsePublicCollection(value: unknown): PublicPublishedExampleCollection
 }
 
 function parsePublic(value: unknown, expectedPublicId?: string): PublicPublishedExample {
-  const record = readExactRecord(value, [
-    "name", "publicId", "publishedAt", "versionNumber", "visibility"
-  ]);
+  const record = readExactRecord(value, ["name", "publicId", "publishedAt", "versionNumber", "visibility"]);
   const result: PublicPublishedExample = {
     publicId: readPublicId(record, "publicId"),
     name: readName(record, "name"),
@@ -519,7 +514,14 @@ function parseFork(value: unknown): PublishedExampleFork {
 
 function parseForkedProject(value: unknown): ForkedPublishedExampleProject {
   const record = readExactRecord(value, [
-    "createdAt", "id", "name", "ownerId", "ownerType", "slug", "state", "updatedAt",
+    "createdAt",
+    "id",
+    "name",
+    "ownerId",
+    "ownerType",
+    "slug",
+    "state",
+    "updatedAt",
     "version"
   ]);
   const ownerType = readEnum(record, "ownerType", ["user", "organization"] as const);

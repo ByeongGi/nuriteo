@@ -10,13 +10,21 @@ const DAY = 24 * HOUR;
 const INTL_LOCALES: Readonly<Record<Locale, string>> = { en: "en-US", ko: "ko-KR" };
 
 /** Dates read in Korean time whatever the language: the instance's users share one calendar. */
-export function dateFormatFor(locale: Locale, options: Intl.DateTimeFormatOptions = { dateStyle: "medium" }): Intl.DateTimeFormat {
+export function dateFormatFor(
+  locale: Locale,
+  options: Intl.DateTimeFormatOptions = { dateStyle: "medium" }
+): Intl.DateTimeFormat {
   return new Intl.DateTimeFormat(INTL_LOCALES[locale], { ...options, timeZone: "Asia/Seoul" });
 }
 
 export const dateFormat = dateFormatFor("ko");
 
-export function relativeTimeLabel(value: string, now: number, t: Pick<Messages, "relativeTime"> = ko, format: Intl.DateTimeFormat = dateFormat): string {
+export function relativeTimeLabel(
+  value: string,
+  now: number,
+  t: Pick<Messages, "relativeTime"> = ko,
+  format: Intl.DateTimeFormat = dateFormat
+): string {
   const elapsed = now - new Date(value).valueOf();
   if (elapsed < MINUTE) return t.relativeTime.justNow;
   if (elapsed < HOUR) return formatMessage(t.relativeTime.minutesAgo, { count: Math.floor(elapsed / MINUTE) });

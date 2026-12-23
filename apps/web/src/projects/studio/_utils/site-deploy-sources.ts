@@ -47,7 +47,9 @@ export async function runKernelBuild(
     terminal.input(`${command}; exit $?\n`);
     const status = await Promise.race([
       terminal.exited,
-      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("build timed out")), timeoutMs); })
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("build timed out")), timeoutMs);
+      })
     ]);
     return { ok: status.kind === "exited" && status.code === 0, log };
   } finally {
@@ -60,7 +62,7 @@ export async function runKernelBuild(
 /** The first known build folder that holds an index.html in the kernel's workspace. */
 export async function detectKernelOutputDirectory(workbench: DeployWorkbench): Promise<string | undefined> {
   for (const candidate of OUTPUT_DIRECTORY_CANDIDATES) {
-    if (await workbench.readFile(`${WORKSPACE}/${candidate}/index.html`).catch(() => null) !== null) return candidate;
+    if ((await workbench.readFile(`${WORKSPACE}/${candidate}/index.html`).catch(() => null)) !== null) return candidate;
   }
   return undefined;
 }

@@ -1,6 +1,20 @@
 import type { KernelServerStats, OpenedChannel, TaskId } from "../../../protocol/src/kernel-channel/index.ts";
-import { parseCounts, parseEvent, parseOpened, parseSnapshot, parseStats, parseStorageStats } from "./kernel-worker-protocol.ts";
-import type { KernelCommand, KernelWasmSource, NetworkConfig, RunnerConfig, StorageConfig, StorageStats } from "./kernel-worker-protocol.ts";
+import {
+  parseCounts,
+  parseEvent,
+  parseOpened,
+  parseSnapshot,
+  parseStats,
+  parseStorageStats
+} from "./kernel-worker-protocol.ts";
+import type {
+  KernelCommand,
+  KernelWasmSource,
+  NetworkConfig,
+  RunnerConfig,
+  StorageConfig,
+  StorageStats
+} from "./kernel-worker-protocol.ts";
 import type { RelayEvent } from "../net/fetch-relay.ts";
 import type { InotifyEvent } from "../../../protocol/src/sys/socket.ts";
 import { KernelBootError } from "./kernel-module.ts";
@@ -79,7 +93,12 @@ export class KernelWorkerClient {
    */
   async boot(
     wasm: KernelWasmSource,
-    options: { readonly cpuCount?: number; readonly runner?: RunnerConfig; readonly storage?: StorageConfig; readonly network?: NetworkConfig } = {}
+    options: {
+      readonly cpuCount?: number;
+      readonly runner?: RunnerConfig;
+      readonly storage?: StorageConfig;
+      readonly network?: NetworkConfig;
+    } = {}
   ): Promise<void> {
     const transfer = options.network?.packageCache === undefined ? [] : [options.network.packageCache];
     await this.#request(
@@ -188,7 +207,10 @@ export class KernelWorkerClient {
     this.#port.postMessage({ kind: "panic" });
   }
 
-  #request(command: DistributiveOmit<Exclude<KernelCommand, { kind: "panic" }>, "id">, transfer: Transferable[] = []): Promise<unknown> {
+  #request(
+    command: DistributiveOmit<Exclude<KernelCommand, { kind: "panic" }>, "id">,
+    transfer: Transferable[] = []
+  ): Promise<unknown> {
     const id = this.#nextId;
     this.#nextId += 1;
     const reply = Promise.withResolvers<unknown>();

@@ -31,7 +31,13 @@ export class ModuleResolver {
   realpath: (url: string) => string;
   moduleExists: (url: string) => boolean;
 
-  constructor(options: ModuleRuntimeOptions & { moduleExists?: (url: string) => boolean; modules?: Map<string, unknown>; realpath?: (url: string) => string } = {}) {
+  constructor(
+    options: ModuleRuntimeOptions & {
+      moduleExists?: (url: string) => boolean;
+      modules?: Map<string, unknown>;
+      realpath?: (url: string) => string;
+    } = {}
+  ) {
     this.modules = options.modules || new Map();
     this.packages = options.packages || {};
     this.packageRoots = options.packageRoots || {};
@@ -54,14 +60,24 @@ export class ModuleResolver {
     if (specifier.startsWith("#")) {
       return this.resolveImports(specifier, parentUrl, conditions);
     }
-    if (specifier === "." || specifier === ".." || specifier.startsWith("/") || specifier.startsWith("./") || specifier.startsWith("../")) {
+    if (
+      specifier === "." ||
+      specifier === ".." ||
+      specifier.startsWith("/") ||
+      specifier.startsWith("./") ||
+      specifier.startsWith("../")
+    ) {
       const base = specifier.startsWith("/") ? specifier : `${dirname(parentUrl)}/${specifier}`;
       return this.resolvePath(base);
     }
     return this.resolvePackage(specifier, parentUrl, conditions);
   }
 
-  resolveImports(specifier: string, parentUrl: string, conditions: readonly string[] = ["require", "node", "default", "import"]): string {
+  resolveImports(
+    specifier: string,
+    parentUrl: string,
+    conditions: readonly string[] = ["require", "node", "default", "import"]
+  ): string {
     const packageImport = this.resolvePackageImport(specifier, parentUrl, conditions);
     if (packageImport) return packageImport;
     const target = this.imports[specifier];
@@ -69,7 +85,11 @@ export class ModuleResolver {
     return this.resolveWithConditions(target, parentUrl, conditions);
   }
 
-  resolvePackage(specifier: string, parentUrl = "/workspace/index.mjs", conditions: readonly string[] = ["require", "node", "default", "import"]): string {
+  resolvePackage(
+    specifier: string,
+    parentUrl = "/workspace/index.mjs",
+    conditions: readonly string[] = ["require", "node", "default", "import"]
+  ): string {
     const name = packageName(specifier);
     const root = this.findPackageRoot(name, parentUrl) || this.findSelfPackageRoot(name, parentUrl);
     const manifest = root ? this.packageRoots[root] : this.packages[name];
@@ -183,13 +203,19 @@ function moduleNotFound(message: string): Error & { code: "MODULE_NOT_FOUND" } {
   return Object.assign(new Error(message), { code: "MODULE_NOT_FOUND" as const });
 }
 
-function resolvePackageTarget(manifest: PackageManifest, subpath: string, conditions: readonly string[]): string | undefined {
+function resolvePackageTarget(
+  manifest: PackageManifest,
+  subpath: string,
+  conditions: readonly string[]
+): string | undefined {
   if (manifest.exports) {
     if (typeof manifest.exports === "string" || Array.isArray(manifest.exports)) {
       return subpath === "." ? resolveConditionalTarget(manifest.exports, conditions) : undefined;
     }
     const target = isConditionalExportMap(manifest.exports)
-      ? subpath === "." ? manifest.exports : undefined
+      ? subpath === "."
+        ? manifest.exports
+        : undefined
       : resolveSubpathExport(manifest.exports, subpath);
     return target ? resolveConditionalTarget(target, conditions) : undefined;
   }
@@ -210,7 +236,10 @@ function stripLeadingDotSlash(path: string): string {
   return path.startsWith("./") ? path.slice(2) : path;
 }
 
-function resolveSubpathExport(exportsMap: Record<string, PackageExportTarget | undefined>, subpath: string): PackageExportTarget | undefined {
+function resolveSubpathExport(
+  exportsMap: Record<string, PackageExportTarget | undefined>,
+  subpath: string
+): PackageExportTarget | undefined {
   const exact = exportsMap[subpath];
   if (exact) return exact;
   for (const [pattern, target] of Object.entries(exportsMap)) {

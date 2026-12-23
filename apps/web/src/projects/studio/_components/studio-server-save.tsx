@@ -13,7 +13,12 @@ import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { StudioIconButton } from "@/projects/studio/_components/studio-icon-button.tsx";
 import { noticeTones } from "@/projects/studio/_components/studio-ide-styles.ts";
-import { recoveryActionLabel, runtimeDiagnosticCopy, serverSaveFailureMessage, serverSavePhaseLabel } from "@/projects/studio/_utils/studio-shell-labels.ts";
+import {
+  recoveryActionLabel,
+  runtimeDiagnosticCopy,
+  serverSaveFailureMessage,
+  serverSavePhaseLabel
+} from "@/projects/studio/_utils/studio-shell-labels.ts";
 import type { StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
 import type { RuntimeRecoveryActionKind } from "#src/runtime/runtime-adapter.ts";
 
@@ -66,9 +71,9 @@ export function bindStudioServerSave(session: StudioShellSession): void {
         setEditorStatus(s.editingTaken);
       }
       if (
-        next.previewUrl
-        && previewConfiguration.status === "enabled"
-        && (kind === "retry" || kind === "reset-runtime" || kind === "restart-dev-server")
+        next.previewUrl &&
+        previewConfiguration.status === "enabled" &&
+        (kind === "retry" || kind === "reset-runtime" || kind === "restart-dev-server")
       ) {
         await session.swapPreviewBridge(adapter, next.previewUrl);
       }
@@ -116,16 +121,21 @@ export function bindStudioServerSave(session: StudioShellSession): void {
         signal: controller.signal,
         onProgress(progress) {
           if (controller.signal.aborted) return;
-          const percentage = progress.totalBytes && progress.uploadedBytes > 0
-            ? ` ${Math.floor(progress.uploadedBytes * 100 / progress.totalBytes)}%`
-            : "";
-          setServerSaveStatus(formatMessage(s.progress, { percentage, phase: serverSavePhaseLabel(progress.phase, t) }));
+          const percentage =
+            progress.totalBytes && progress.uploadedBytes > 0
+              ? ` ${Math.floor((progress.uploadedBytes * 100) / progress.totalBytes)}%`
+              : "";
+          setServerSaveStatus(
+            formatMessage(s.progress, { percentage, phase: serverSavePhaseLabel(progress.phase, t) })
+          );
         }
       });
       onProjectCommit?.({ projectEtag: result.projectEtag, projectVersion: result.projectVersion });
-      setServerSaveStatus(result.snapshotCurrent
-        ? formatMessage(s.doneInSync, { version: result.projectVersion })
-        : formatMessage(s.doneNewer, { version: result.projectVersion }));
+      setServerSaveStatus(
+        result.snapshotCurrent
+          ? formatMessage(s.doneInSync, { version: result.projectVersion })
+          : formatMessage(s.doneNewer, { version: result.projectVersion })
+      );
       setHasUnpublishedChanges(!result.snapshotCurrent);
     } catch (cause) {
       if (!controller.signal.aborted) {
@@ -158,7 +168,8 @@ export function StudioNotices({ session }: { readonly session: StudioShellSessio
   const t = useMessages();
   const s = t.studioSession.save;
   const saveFailureMessage = serverSaveFailure ? serverSaveFailureMessage(serverSaveFailure, t) : undefined;
-  const isShownElsewhere = error === saveFailureMessage || recoveryDiagnostics.some((diagnostic) => diagnostic.message === error);
+  const isShownElsewhere =
+    error === saveFailureMessage || recoveryDiagnostics.some((diagnostic) => diagnostic.message === error);
   const errorDiagnostic = runtime.diagnostics.find((diagnostic) => diagnostic.message === error);
   const errorMessage = errorDiagnostic ? runtimeDiagnosticCopy(errorDiagnostic, t).message : error;
   return (
@@ -167,9 +178,18 @@ export function StudioNotices({ session }: { readonly session: StudioShellSessio
         <div className={css.notice({ className: noticeTones.danger })}>
           <StudioIcon name="error" />
           <p role="alert">{saveFailureMessage}</p>
-          {serverSaveFailure === "retry"
-            ? <Button type="button" size="sm" disabled={isServerSaving || !canWriteLocalDraft} onClick={() => void saveToServer()}>{s.retry}</Button>
-            : <SaveConflictActions session={session} />}
+          {serverSaveFailure === "retry" ? (
+            <Button
+              type="button"
+              size="sm"
+              disabled={isServerSaving || !canWriteLocalDraft}
+              onClick={() => void saveToServer()}
+            >
+              {s.retry}
+            </Button>
+          ) : (
+            <SaveConflictActions session={session} />
+          )}
         </div>
       )}
       {error && !isShownElsewhere ? (
@@ -203,8 +223,17 @@ function SaveConflictActions({ session }: { readonly session: StudioShellSession
 
   return (
     <>
-      <Button type="button" size="sm" disabled={isServerSaving || isReopening || !canWriteLocalDraft} onClick={() => setChoice("replace")}>{s.keepMine}</Button>
-      <Button type="button" size="sm" disabled={isServerSaving || isReopening} onClick={() => setChoice("discard")}>{s.openLatest}</Button>
+      <Button
+        type="button"
+        size="sm"
+        disabled={isServerSaving || isReopening || !canWriteLocalDraft}
+        onClick={() => setChoice("replace")}
+      >
+        {s.keepMine}
+      </Button>
+      <Button type="button" size="sm" disabled={isServerSaving || isReopening} onClick={() => setChoice("discard")}>
+        {s.openLatest}
+      </Button>
       <ConfirmationDialog
         confirmLabel={s.replaceConfirm}
         description={s.replaceDescription}
@@ -250,7 +279,10 @@ export function StudioWorkspaceRecovery({ session }: { readonly session: StudioS
             return (
               <div className={css.recoveryItem()} key={diagnostic.code}>
                 <StudioIcon className="size-4 shrink-0 text-warning" name="warning" />
-                <p role="alert">{copy.message} <span className="break-words font-mono text-xs text-muted-foreground">{copy.detail}</span></p>
+                <p role="alert">
+                  {copy.message}{" "}
+                  <span className="break-words font-mono text-xs text-muted-foreground">{copy.detail}</span>
+                </p>
                 {diagnostic.actions.map((action) => (
                   <Button
                     type="button"

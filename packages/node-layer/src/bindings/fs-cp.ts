@@ -20,7 +20,13 @@ export type CpFailure =
   /** A std::error_code: ErrnoException(errno, syscall, strerror, path). */
   | { readonly kind: "errno"; readonly errno: number; readonly syscall: string; readonly path: string }
   /** A libuv result: UVException(-errno, syscall, path, dest). */
-  | { readonly kind: "uv"; readonly errno: number; readonly syscall: string; readonly path: string; readonly dest?: string }
+  | {
+      readonly kind: "uv";
+      readonly errno: number;
+      readonly syscall: string;
+      readonly path: string;
+      readonly dest?: string;
+    }
   /** A THROW_ERR_* error: an Error with `code`. */
   | { readonly kind: "code"; readonly code: string; readonly message: string }
   /** A socket, FIFO or unknown entry CpDirJob hands back to lib/ by kind and path. */
@@ -70,7 +76,9 @@ const STRERROR: ReadonlyMap<number, string> = new Map([
 export function errnoException(errno: number, syscall: string, path: string): Error {
   const known = UV_BY_ERRNO.get(errno);
   const name = known?.name ?? `Unknown system error ${errno}`;
-  const message = STRERROR.get(errno) ?? (known === undefined ? `Unknown error ${errno}` : known.message.charAt(0).toUpperCase() + known.message.slice(1));
+  const message =
+    STRERROR.get(errno) ??
+    (known === undefined ? `Unknown error ${errno}` : known.message.charAt(0).toUpperCase() + known.message.slice(1));
   const error = new Error(`${name}, ${message} '${path}'`);
   Object.assign(error, { errno, code: name, path, syscall });
   return error;
@@ -103,7 +111,16 @@ export type CpDeps = {
   readonly realpath: (path: string) => string;
 };
 
-type FileType = "regular" | "directory" | "symlink" | "block" | "character" | "fifo" | "socket" | "unknown" | "not_found";
+type FileType =
+  | "regular"
+  | "directory"
+  | "symlink"
+  | "block"
+  | "character"
+  | "fifo"
+  | "socket"
+  | "unknown"
+  | "not_found";
 
 const typeOfMode = (mode: number): FileType => {
   switch (mode & S.S_IFMT) {
@@ -170,7 +187,8 @@ export function cpOperations(deps: CpDeps) {
     }
   };
 
-  const statOf = (path: string, follow: boolean) => sys.newfstatat(AT.AT_FDCWD, path, follow ? 0 : AT.AT_SYMLINK_NOFOLLOW);
+  const statOf = (path: string, follow: boolean) =>
+    sys.newfstatat(AT.AT_FDCWD, path, follow ? 0 : AT.AT_SYMLINK_NOFOLLOW);
 
   /** std::filesystem::status / symlink_status: the type, and the errno when stat failed. */
   const status = (path: string, follow: boolean): { type: FileType; errno: number } => {
@@ -223,7 +241,10 @@ export function cpOperations(deps: CpDeps) {
 
   /** isInsideDir: `src`'s components are a prefix of `dest`'s, compared without normalizing. */
   const isInsideDir = (src: string, dest: string): boolean => {
-    const parts = (path: string) => absolute(path).split("/").filter((part) => part !== "");
+    const parts = (path: string) =>
+      absolute(path)
+        .split("/")
+        .filter((part) => part !== "");
     const a = parts(src);
     const b = parts(dest);
     return a.length <= b.length && a.every((part, index) => part === b[index]);
@@ -235,7 +256,8 @@ export function cpOperations(deps: CpDeps) {
     try {
       st = statOf(src, true);
     } catch (error) {
-      if (error instanceof SyscallError) throw new CpError({ kind: "uv", errno: error.errno, syscall: "stat", path: src });
+      if (error instanceof SyscallError)
+        throw new CpError({ kind: "uv", errno: error.errno, syscall: "stat", path: src });
       throw error;
     }
     try {
@@ -244,9 +266,15 @@ export function cpOperations(deps: CpDeps) {
         const whole = Math.trunc(seconds);
         return { tv_sec: whole, tv_nsec: Math.trunc((seconds - whole) * 1e9) };
       };
-      sys.utimensat(AT.AT_FDCWD, dest, [timespec(st.st_atime + st.st_atime_nsec / 1e9), timespec(st.st_mtime + st.st_mtime_nsec / 1e9)], 0);
+      sys.utimensat(
+        AT.AT_FDCWD,
+        dest,
+        [timespec(st.st_atime + st.st_atime_nsec / 1e9), timespec(st.st_mtime + st.st_mtime_nsec / 1e9)],
+        0
+      );
     } catch (error) {
-      if (error instanceof SyscallError) throw new CpError({ kind: "uv", errno: error.errno, syscall: "utime", path: dest });
+      if (error instanceof SyscallError)
+        throw new CpError({ kind: "uv", errno: error.errno, syscall: "utime", path: dest });
       throw error;
     }
   };
@@ -261,7 +289,11 @@ export function cpOperations(deps: CpDeps) {
   };
 
   const eexist = (path: string): CpError =>
-    new CpError({ kind: "code", code: "ERR_FS_CP_EEXIST", message: `[ERR_FS_CP_EEXIST]: Target already exists: cp returned EEXIST (${path} already exists)` });
+    new CpError({
+      kind: "code",
+      code: "ERR_FS_CP_EEXIST",
+      message: `[ERR_FS_CP_EEXIST]: Target already exists: cp returned EEXIST (${path} already exists)`
+    });
 
   /** std::filesystem::copy_file with skip_existing, overwrite_existing or neither: whether it copied. */
   const copyFileStd = (src: string, dest: string, options: CpOptions): boolean => {
@@ -311,10 +343,18 @@ export function cpOperations(deps: CpDeps) {
             if (isType(destFile, false, "symlink")) {
               const current = std(dest, () => readLink(destFile));
               if (isType(target, true, "directory") && isInsideDir(target, current)) {
-                throw new CpError({ kind: "code", code: "ERR_FS_CP_EINVAL", message: `Cannot copy ${target} to a subdirectory of self ${current}` });
+                throw new CpError({
+                  kind: "code",
+                  code: "ERR_FS_CP_EINVAL",
+                  message: `Cannot copy ${target} to a subdirectory of self ${current}`
+                });
               }
               if (isType(destFile, true, "directory") && isInsideDir(current, target)) {
-                throw new CpError({ kind: "code", code: "ERR_FS_CP_SYMLINK_TO_SUBDIRECTORY", message: `cannot overwrite ${current} with ${target}` });
+                throw new CpError({
+                  kind: "code",
+                  code: "ERR_FS_CP_SYMLINK_TO_SUBDIRECTORY",
+                  message: `cannot overwrite ${current} with ${target}`
+                });
               }
               std(dest, () => sys.unlinkat(AT.AT_FDCWD, destFile, 0));
             } else if (isType(destFile, true, "regular")) {
@@ -322,7 +362,11 @@ export function cpOperations(deps: CpDeps) {
             }
           }
           const joined = joinPath(absolute(src), target);
-          const resolved = target.startsWith("/") ? target : options.freshDestination ? lexicallyNormal(joined) : std(dest, () => weaklyCanonical(joined));
+          const resolved = target.startsWith("/")
+            ? target
+            : options.freshDestination
+              ? lexicallyNormal(joined)
+              : std(dest, () => weaklyCanonical(joined));
           std(dest, () => sys.symlinkat(resolved, AT.AT_FDCWD, destFile));
           continue;
         }
@@ -341,7 +385,8 @@ export function cpOperations(deps: CpDeps) {
                 sys.mkdirat(AT.AT_FDCWD, destFile, 0o777);
                 return true;
               } catch (error) {
-                if (error instanceof SyscallError && error.errno === EEXIST && isType(destFile, true, "directory")) return false;
+                if (error instanceof SyscallError && error.errno === EEXIST && isType(destFile, true, "directory"))
+                  return false;
                 throw error;
               }
             });
@@ -381,7 +426,11 @@ export function cpOperations(deps: CpDeps) {
 
         if (options.freshDestination) {
           const type = status(entry, true).type;
-          throw new CpError({ kind: "special", file: type === "socket" ? "socket" : type === "fifo" ? "fifo" : "unknown", path: destFile });
+          throw new CpError({
+            kind: "special",
+            file: type === "socket" ? "socket" : type === "fifo" ? "fifo" : "unknown",
+            path: destFile
+          });
         }
         // fs.cpSync() skips sockets, FIFOs and devices.
       }
@@ -395,24 +444,41 @@ export function cpOperations(deps: CpDeps) {
   /** CpSyncCheckPaths: the checks fs.cpSync() makes before it copies anything. */
   function checkPaths(src: string, dest: string, dereference: boolean, recursive: boolean): void {
     const srcStatus = status(src, dereference);
-    if (srcStatus.errno !== 0) throw new CpError({ kind: "uv", errno: srcStatus.errno, syscall: dereference ? "stat" : "lstat", path: src });
+    if (srcStatus.errno !== 0)
+      throw new CpError({ kind: "uv", errno: srcStatus.errno, syscall: dereference ? "stat" : "lstat", path: src });
     const destStatus = status(dest, dereference);
     const srcIsDir = srcStatus.type === "directory";
     const destPresent = destStatus.errno === 0;
     if (destPresent) {
       if (equivalent(src, dest).same) {
-        throw new CpError({ kind: "code", code: "ERR_FS_CP_EINVAL", message: `src and dest cannot be the same ${dest}` });
+        throw new CpError({
+          kind: "code",
+          code: "ERR_FS_CP_EINVAL",
+          message: `src and dest cannot be the same ${dest}`
+        });
       }
       const destIsDir = destStatus.type === "directory";
       if (srcIsDir && !destIsDir) {
-        throw new CpError({ kind: "code", code: "ERR_FS_CP_DIR_TO_NON_DIR", message: `Cannot overwrite non-directory ${dest} with directory ${src}` });
+        throw new CpError({
+          kind: "code",
+          code: "ERR_FS_CP_DIR_TO_NON_DIR",
+          message: `Cannot overwrite non-directory ${dest} with directory ${src}`
+        });
       }
       if (!srcIsDir && destIsDir) {
-        throw new CpError({ kind: "code", code: "ERR_FS_CP_NON_DIR_TO_DIR", message: `Cannot overwrite directory ${dest} with non-directory ${src}` });
+        throw new CpError({
+          kind: "code",
+          code: "ERR_FS_CP_NON_DIR_TO_DIR",
+          message: `Cannot overwrite directory ${dest} with non-directory ${src}`
+        });
       }
     }
     const srcWithSlash = src.endsWith("/") ? src : `${src}/`;
-    const subdirectory = new CpError({ kind: "code", code: "ERR_FS_CP_EINVAL", message: `Cannot copy ${srcWithSlash} to a subdirectory of self ${dest}` });
+    const subdirectory = new CpError({
+      kind: "code",
+      code: "ERR_FS_CP_EINVAL",
+      message: `Cannot copy ${srcWithSlash} to a subdirectory of self ${dest}`
+    });
     if (srcIsDir && dest.startsWith(srcWithSlash)) throw subdirectory;
 
     // As node_file.cc: compares src with dest's parent while climbing dest's ancestors.
@@ -425,11 +491,22 @@ export function cpOperations(deps: CpDeps) {
     }
 
     if (srcIsDir && !recursive) {
-      throw new CpError({ kind: "code", code: "ERR_FS_EISDIR", message: `Recursive option not enabled, cannot copy a directory: ${srcWithSlash}` });
+      throw new CpError({
+        kind: "code",
+        code: "ERR_FS_EISDIR",
+        message: `Recursive option not enabled, cannot copy a directory: ${srcWithSlash}`
+      });
     }
-    if (srcStatus.type === "socket") throw new CpError({ kind: "code", code: "ERR_FS_CP_SOCKET", message: `Cannot copy a socket file: ${dest}` });
-    if (srcStatus.type === "fifo") throw new CpError({ kind: "code", code: "ERR_FS_CP_FIFO_PIPE", message: `Cannot copy a FIFO pipe: ${dest}` });
-    if (srcStatus.type === "unknown") throw new CpError({ kind: "code", code: "ERR_FS_CP_UNKNOWN", message: `Cannot copy an unknown file type: ${dest}` });
+    if (srcStatus.type === "socket")
+      throw new CpError({ kind: "code", code: "ERR_FS_CP_SOCKET", message: `Cannot copy a socket file: ${dest}` });
+    if (srcStatus.type === "fifo")
+      throw new CpError({ kind: "code", code: "ERR_FS_CP_FIFO_PIPE", message: `Cannot copy a FIFO pipe: ${dest}` });
+    if (srcStatus.type === "unknown")
+      throw new CpError({
+        kind: "code",
+        code: "ERR_FS_CP_UNKNOWN",
+        message: `Cannot copy an unknown file type: ${dest}`
+      });
 
     const parent = parentPath(dest);
     try {
@@ -444,7 +521,8 @@ export function cpOperations(deps: CpDeps) {
     try {
       sys.unlinkat(AT.AT_FDCWD, dest, 0);
     } catch (error) {
-      if (error instanceof SyscallError) throw new CpError({ kind: "errno", errno: error.errno, syscall: "unlink", path: dest });
+      if (error instanceof SyscallError)
+        throw new CpError({ kind: "errno", errno: error.errno, syscall: "unlink", path: dest });
       throw error;
     }
     try {

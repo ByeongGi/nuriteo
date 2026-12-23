@@ -29,7 +29,10 @@ export function candidatesFromFiles(files: readonly File[]): readonly ProjectUpl
 
 async function walkEntries(roots: readonly FileSystemEntry[]): Promise<readonly ProjectUploadCandidate[]> {
   const candidates: ProjectUploadCandidate[] = [];
-  const pending: { readonly entry: FileSystemEntry; readonly path: string }[] = roots.map((entry) => ({ entry, path: entry.name }));
+  const pending: { readonly entry: FileSystemEntry; readonly path: string }[] = roots.map((entry) => ({
+    entry,
+    path: entry.name
+  }));
   let visited = 0;
   for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
     visited += 1;
@@ -40,7 +43,8 @@ async function walkEntries(roots: readonly FileSystemEntry[]): Promise<readonly 
     if (entry.isFile) {
       candidates.push(candidate(path, await readEntryFile(entry as FileSystemFileEntry)));
     } else if (entry.isDirectory && !UNWALKED_DIRECTORIES.has(entry.name)) {
-      for (const child of await readDirectory(entry as FileSystemDirectoryEntry)) pending.push({ entry: child, path: `${path}/${child.name}` });
+      for (const child of await readDirectory(entry as FileSystemDirectoryEntry))
+        pending.push({ entry: child, path: `${path}/${child.name}` });
     }
   }
   return candidates;

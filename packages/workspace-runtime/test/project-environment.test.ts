@@ -21,7 +21,11 @@ assert.equal(node.stdout.trim(), "https://api.example.test|s3cret-value");
 const exported = controller.exportProjectFiles();
 assert.ok(exported.some((file) => file.path === "print-env.js"));
 for (const file of exported) {
-  assert.doesNotMatch(new TextDecoder().decode(file.bytes), /s3cret-value/u, "a project variable must never be written into a file");
+  assert.doesNotMatch(
+    new TextDecoder().decode(file.bytes),
+    /s3cret-value/u,
+    "a project variable must never be written into a file"
+  );
 }
 
 // A shell opened later reads the variables again.

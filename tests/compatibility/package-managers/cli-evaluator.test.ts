@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
-import { createAsyncCliModuleEvaluator, createCliModuleEvaluator, createIsolatedAsyncCliModuleEvaluator, createWorkerBackedAsyncCliModuleEvaluator, MemoryPackageManagerWorkspace } from "../../../packages/node-runtime/src/index.ts";
+import {
+  createAsyncCliModuleEvaluator,
+  createCliModuleEvaluator,
+  createIsolatedAsyncCliModuleEvaluator,
+  createWorkerBackedAsyncCliModuleEvaluator,
+  MemoryPackageManagerWorkspace
+} from "../../../packages/node-runtime/src/index.ts";
 import { FakeCliEvaluationWorker, workspace } from "./cli-evaluator-fixtures.ts";
 
 const evaluate = createCliModuleEvaluator({
   root: "/workspace",
   reader: workspace
 });
-
 
 const version = evaluate({
   entry: {
@@ -20,7 +25,6 @@ const version = evaluate({
   env: { npm_config_user_agent: "fixture" }
 });
 
-
 assert.deepEqual(version, {
   stdout: "1.2.3\n",
   stderr: "",
@@ -28,7 +32,6 @@ assert.deepEqual(version, {
   entry: "/workspace/cli/package/bin/npm-cli.js",
   entrySha256: "fixture"
 });
-
 
 const unsupported = evaluate({
   entry: {
@@ -40,13 +43,11 @@ const unsupported = evaluate({
   cwd: "/workspace/project"
 });
 
-
 assert.equal(unsupported.stdout, "");
 
 assert.equal(unsupported.stderr, "unsupported command\n");
 
 assert.equal(unsupported.exitCode, 7);
-
 
 const evaluateAsync = createAsyncCliModuleEvaluator({
   root: "/workspace",
@@ -68,7 +69,6 @@ assert.equal(asyncVersion.stdout, "async-version\n");
 assert.equal(asyncVersion.stderr, "");
 
 assert.equal(asyncVersion.exitCode, 0);
-
 
 const writeResult = await createAsyncCliModuleEvaluator({
   root: "/workspace",
@@ -128,7 +128,6 @@ assert.equal(workspace.readText("/workspace/project/linked-package/package.json"
 
 assert.equal(workspace.readText("/workspace/project/linked-package-async/package.json"), '{"name":"linked-source"}');
 
-
 const relativeResult = await createAsyncCliModuleEvaluator({
   root: "/workspace",
   reader: workspace,
@@ -152,7 +151,6 @@ assert.equal(relativeResult.exitCode, 0);
 assert.equal(workspace.readText("/workspace/project/created.txt"), "created");
 
 assert.equal(workspace.readText("/workspace/project/created-async.txt"), "async-created");
-
 
 const isolatedWorkspace = new MemoryPackageManagerWorkspace([
   {
@@ -197,10 +195,11 @@ assert.equal(isolatedResult.exitCode, 0);
 assert.equal(isolatedWorkspace.exists("/workspace/project/isolated.txt"), false);
 
 assert.equal(
-  MemoryPackageManagerWorkspace.fromSnapshot(isolatedResult.workspaceSnapshot).readText("/workspace/project/isolated.txt"),
+  MemoryPackageManagerWorkspace.fromSnapshot(isolatedResult.workspaceSnapshot).readText(
+    "/workspace/project/isolated.txt"
+  ),
   "isolated"
 );
-
 
 const workerBackedWorkspace = new MemoryPackageManagerWorkspace([
   {
@@ -247,7 +246,9 @@ assert.equal(workerBackedResult.exitCode, 0);
 assert.equal(workerBackedWorkspace.exists("/workspace/project/worker-backed.txt"), false);
 
 assert.equal(
-  MemoryPackageManagerWorkspace.fromSnapshot(workerBackedResult.workspaceSnapshot).readText("/workspace/project/worker-backed.txt"),
+  MemoryPackageManagerWorkspace.fromSnapshot(workerBackedResult.workspaceSnapshot).readText(
+    "/workspace/project/worker-backed.txt"
+  ),
   "worker-backed"
 );
 

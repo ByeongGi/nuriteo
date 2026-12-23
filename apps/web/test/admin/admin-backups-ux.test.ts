@@ -23,11 +23,13 @@ try {
   assert.equal(forwardedEtag, '"backup-policy-v7"');
 
   const operations = await import("../../src/app/api/v1/admin/backups/operations/route.ts");
-  const noCsrf = await operations.POST(new Request("https://nuriteo.example.test/api/v1/admin/backups/operations", {
-    method: "POST",
-    body: JSON.stringify({ kind: "drill", backupId: null }),
-    headers: { "content-type": "application/json", origin: "https://nuriteo.example.test" }
-  }));
+  const noCsrf = await operations.POST(
+    new Request("https://nuriteo.example.test/api/v1/admin/backups/operations", {
+      method: "POST",
+      body: JSON.stringify({ kind: "drill", backupId: null }),
+      headers: { "content-type": "application/json", origin: "https://nuriteo.example.test" }
+    })
+  );
   assert.equal(noCsrf.status, 403);
 } finally {
   globalThis.fetch = originalFetch;

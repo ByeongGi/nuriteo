@@ -13,10 +13,16 @@ const DEADLINE_MS = STRESS ? 600_000 : 20_000;
 const HANG_MS = 30_000;
 
 /** Resolves once every counter at `indices` is past `floor(index)`: progress, observed without timing it. */
-async function progressPast(progress: Int32Array, indices: readonly number[], floor: (index: number) => number, label: string): Promise<number[]> {
+async function progressPast(
+  progress: Int32Array,
+  indices: readonly number[],
+  floor: (index: number) => number,
+  label: string
+): Promise<number[]> {
   return withTimeout(
     (async () => {
-      while (!indices.every((index) => Atomics.load(progress, index) > floor(index))) await new Promise((resolve) => setTimeout(resolve, 1));
+      while (!indices.every((index) => Atomics.load(progress, index) > floor(index)))
+        await new Promise((resolve) => setTimeout(resolve, 1));
       return indices.map((index) => Atomics.load(progress, index));
     })(),
     HANG_MS,
@@ -26,7 +32,8 @@ async function progressPast(progress: Int32Array, indices: readonly number[], fl
 
 async function waitForBlocked(kernel: KernelProcess, count: number): Promise<Message[]> {
   const blocked: Message[] = [];
-  while (blocked.length < count) blocked.push(await withTimeout(kernel.blocked(), 5_000, "client blocked in the kernel"));
+  while (blocked.length < count)
+    blocked.push(await withTimeout(kernel.blocked(), 5_000, "client blocked in the kernel"));
   return blocked;
 }
 
@@ -34,13 +41,16 @@ for (const clients of [1, 2, 8, 16]) {
   const kernel = new KernelProcess();
   const channels = await kernel.open(clients);
   const progress = new Int32Array(new SharedArrayBuffer(clients * Int32Array.BYTES_PER_ELEMENT));
-  const workers = channels.map((opened, index) => new ClientProcess("hammer", opened.endpoint, {
-    calls: HAMMER_CALLS,
-    maxPayload: 1024,
-    seed: 1000 + index,
-    index,
-    progress: progress.buffer
-  }));
+  const workers = channels.map(
+    (opened, index) =>
+      new ClientProcess("hammer", opened.endpoint, {
+        calls: HAMMER_CALLS,
+        maxPayload: 1024,
+        seed: 1000 + index,
+        index,
+        progress: progress.buffer
+      })
+  );
   const results = workers.map((worker) => worker.result());
   await withTimeout(Promise.race(results), DEADLINE_MS, `first of ${clients} hammering clients`);
   const snapshot = Array.from(progress);
@@ -49,8 +59,14 @@ for (const clients of [1, 2, 8, 16]) {
   assert.equal(mismatches, 0, `${clients} clients: every checksum and echo matched`);
   const fairness = Math.min(...snapshot) / Math.max(...snapshot);
   const stats = await kernel.stop();
-  assert.equal(num(stats, "calls"), clients * HAMMER_CALLS, `${clients} clients: kernel handled every call exactly once`);
-  console.log(`  hammer ${clients} clients x ${HAMMER_CALLS} calls: 0 mismatches, fairness min/max progress ${fairness.toFixed(2)} when the first finished, kernel parks ${num(stats, "parks")}`);
+  assert.equal(
+    num(stats, "calls"),
+    clients * HAMMER_CALLS,
+    `${clients} clients: kernel handled every call exactly once`
+  );
+  console.log(
+    `  hammer ${clients} clients x ${HAMMER_CALLS} calls: 0 mismatches, fairness min/max progress ${fairness.toFixed(2)} when the first finished, kernel parks ${num(stats, "parks")}`
+  );
 }
 
 {
@@ -84,11 +100,18 @@ for (const clients of [1, 2, 8, 16]) {
   kernel.host({ kind: "signal", task: signalChannel.task, signal: 2 });
   const interrupted = await withTimeout(signalled.result(), 5_000, "signal interrupts the blocked read");
   assert.equal(num(interrupted, "errno"), 4, "EINTR");
-  assert.deepEqual(interrupted["signals"], [2], "signal callback ran once, after the call, and the ack cleared the word");
+  assert.deepEqual(
+    interrupted["signals"],
+    [2],
+    "signal callback ran once, after the call, and the ack cleared the word"
+  );
   assert.equal(num(interrupted, "afterAck"), signalChannel.task);
 
   const sleeper = new ClientProcess("sleep", sleepChannel.endpoint, { ms: 20 });
-  assert.ok(num(await withTimeout(sleeper.result(), 5_000, "nanosleep"), "elapsed") >= 19, "kernel timer woke the sleeper on time");
+  assert.ok(
+    num(await withTimeout(sleeper.result(), 5_000, "nanosleep"), "elapsed") >= 19,
+    "kernel timer woke the sleeper on time"
+  );
   await kernel.stop();
 }
 
@@ -99,7 +122,13 @@ for (const clients of [1, 2, 8, 16]) {
   assert.ok(doomedA && doomedB && survivorA && survivorB && doomedReader && mainChannel);
   const progress = new Int32Array(new SharedArrayBuffer(4 * Int32Array.BYTES_PER_ELEMENT));
   const hammer = (index: number, channel: (typeof opened)[number]) =>
-    new ClientProcess("hammer", channel.endpoint, { calls: 1e9, maxPayload: 256, seed: index + 7, index, progress: progress.buffer });
+    new ClientProcess("hammer", channel.endpoint, {
+      calls: 1e9,
+      maxPayload: 256,
+      seed: index + 7,
+      index,
+      progress: progress.buffer
+    });
   const workers = [hammer(0, doomedA), hammer(1, doomedB), hammer(2, survivorA), hammer(3, survivorB)];
   const reader = new ClientProcess("pipeRead", doomedReader.endpoint, { count: 4 });
   await waitForBlocked(kernel, 1);
@@ -108,13 +137,23 @@ for (const clients of [1, 2, 8, 16]) {
   const [first, second] = workers;
   assert.ok(first && second);
   await Promise.all([first.terminate(), second.terminate(), reader.terminate()]);
-  for (const dead of [doomedA, doomedB, doomedReader]) assert.equal(await kernel.close(dead.task), true, "registry drops a dead client's channel");
+  for (const dead of [doomedA, doomedB, doomedReader])
+    assert.equal(await kernel.close(dead.task), true, "registry drops a dead client's channel");
   const before = [Atomics.load(progress, 2), Atomics.load(progress, 3)];
   // Survivors keep going: each makes more than 100 further calls, however long a starved machine takes.
-  const after = await progressPast(progress, [2, 3], (index) => (before[index - 2] ?? 0) + 100, `survivors making 100 calls after ${before}`);
+  const after = await progressPast(
+    progress,
+    [2, 3],
+    (index) => (before[index - 2] ?? 0) + 100,
+    `survivors making 100 calls after ${before}`
+  );
 
   const main = new AsyncClient(attachChannel(mainChannel.endpoint));
-  await withTimeout(main.call(NR.write, [0, input(new TextEncoder().encode("left")), 4]), 5_000, "write after the reader died");
+  await withTimeout(
+    main.call(NR.write, [0, input(new TextEncoder().encode("left")), 4]),
+    5_000,
+    "write after the reader died"
+  );
   const [lateReaderChannel] = await kernel.open(1);
   assert.ok(lateReaderChannel);
   const lateReader = new ClientProcess("pipeRead", lateReaderChannel.endpoint, { count: 4 });
@@ -132,7 +171,10 @@ for (const death of ["trap", "terminated"] as const) {
   const workers = opened.map((channel) => new ClientProcess("awaitDeath", channel.endpoint));
   const main = new AsyncClient(attachChannel(mainChannel.endpoint));
   const mainWaits = [main.call(NR.read, [0, output(4), 4]), main.park(NR.waitHost, [])].map((wait) =>
-    wait.then(() => ({ name: "resolved", at: nowMs() }), (error: unknown) => ({ name: error instanceof Error ? error.name : "unknown", at: nowMs() }))
+    wait.then(
+      () => ({ name: "resolved", at: nowMs() }),
+      (error: unknown) => ({ name: error instanceof Error ? error.name : "unknown", at: nowMs() })
+    )
   );
   await waitForBlocked(kernel, opened.length * 2 + 2);
   const diedAt = nowMs();
@@ -149,10 +191,13 @@ for (const death of ["trap", "terminated"] as const) {
     outcomes.push(message(result["sync"]), message(result["park"]));
   }
   outcomes.push(...(await withTimeout(Promise.all(mainWaits), HANG_MS, "main thread after kernel death")));
-  for (const outcome of outcomes) assert.equal(outcome["name"], "KernelDiedError", `every waiter fails with EIO after kernel ${death}`);
+  for (const outcome of outcomes)
+    assert.equal(outcome["name"], "KernelDiedError", `every waiter fails with EIO after kernel ${death}`);
   const slowest = Math.max(...outcomes.map((outcome) => num(outcome, "at") - diedAt));
   if (death === "trap") await kernel.inbox.worker.terminate();
-  console.log(`  kernel ${death}: ${outcomes.length} waiters threw KernelDiedError, slowest after ${slowest.toFixed(1)} ms`);
+  console.log(
+    `  kernel ${death}: ${outcomes.length} waiters threw KernelDiedError, slowest after ${slowest.toFixed(1)} ms`
+  );
 }
 
 // Liveness of the doorbell under a kernel that parks after every pass. Whether a wakeup can be lost
@@ -162,19 +207,35 @@ for (const death of ["trap", "terminated"] as const) {
 for (const clients of [1, 2, 8]) {
   const kernel = new KernelProcess({ spinBudget: 0 });
   const opened = await kernel.open(clients);
-  const workers = opened.map((channel, index) => new ClientProcess("hammer", channel.endpoint, {
-    calls: STRESS_CALLS,
-    maxPayload: 64,
-    seed: 77 + index,
-    gapMax: 0.05,
-    spinBudget: index % 2 === 0 ? 0 : 2000
-  }));
-  const finished = await withTimeout(Promise.all(workers.map((worker) => worker.result())), DEADLINE_MS, `doorbell stress with ${clients} clients`);
+  const workers = opened.map(
+    (channel, index) =>
+      new ClientProcess("hammer", channel.endpoint, {
+        calls: STRESS_CALLS,
+        maxPayload: 64,
+        seed: 77 + index,
+        gapMax: 0.05,
+        spinBudget: index % 2 === 0 ? 0 : 2000
+      })
+  );
+  const finished = await withTimeout(
+    Promise.all(workers.map((worker) => worker.result())),
+    DEADLINE_MS,
+    `doorbell stress with ${clients} clients`
+  );
   const stats = await kernel.stop();
-  assert.equal(finished.reduce((sum, result) => sum + num(result, "mismatches"), 0), 0);
-  assert.equal(num(stats, "calls"), clients * STRESS_CALLS, `${clients} clients: kernel answered every call exactly once`);
+  assert.equal(
+    finished.reduce((sum, result) => sum + num(result, "mismatches"), 0),
+    0
+  );
+  assert.equal(
+    num(stats, "calls"),
+    clients * STRESS_CALLS,
+    `${clients} clients: kernel answered every call exactly once`
+  );
   assert.ok(num(stats, "parks") >= STRESS_CALLS / 2, `kernel parked often (${num(stats, "parks")} parks)`);
-  console.log(`  doorbell stress: ${clients} clients x ${STRESS_CALLS} calls, ${num(stats, "parks")} kernel parks, every call answered once`);
+  console.log(
+    `  doorbell stress: ${clients} clients x ${STRESS_CALLS} calls, ${num(stats, "parks")} kernel parks, every call answered once`
+  );
 }
 
 console.log("kernel-channel workers test ok");

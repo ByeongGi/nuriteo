@@ -4,7 +4,13 @@ import { utility } from "./lib/util.ts";
 import type { Run } from "./lib/util.ts";
 
 /** Whose ids to print: the caller's real and effective ones, or a looked-up user's. */
-type Ids = { readonly uid: number; readonly euid: number; readonly gid: number; readonly egid: number; readonly groups: readonly number[] };
+type Ids = {
+  readonly uid: number;
+  readonly euid: number;
+  readonly gid: number;
+  readonly egid: number;
+  readonly groups: readonly number[];
+};
 
 function selfIds(run: Run, accounts: Accounts): Ids {
   const { sys } = run;
@@ -50,7 +56,8 @@ function report(run: Run, accounts: Accounts, ids: Ids): void {
 export default utility({
   name: "id",
   usage: "[OPTION]... [USER]...",
-  summary: "Print user and group information for each specified USER, or (when USER omitted) for the current process. Supplementary groups come from /etc/group, since the kernel has no getgroups.",
+  summary:
+    "Print user and group information for each specified USER, or (when USER omitted) for the current process. Supplementary groups come from /etc/group, since the kernel has no getgroups.",
   options: [
     { key: "g", short: "g", long: "group", help: "print only the effective group ID" },
     { key: "G", short: "G", long: "groups", help: "print all group IDs" },
@@ -62,7 +69,8 @@ export default utility({
     const { options } = run;
     const only = ["u", "g", "G"].filter((key) => options.has(key)).length;
     if (only > 1) run.fail('cannot print "only" of more than one choice');
-    if (only === 0 && (options.has("n") || options.has("r"))) run.fail("cannot print only names or real IDs in default format");
+    if (only === 0 && (options.has("n") || options.has("r")))
+      run.fail("cannot print only names or real IDs in default format");
     const accounts = new Accounts(run.sys);
     if (run.operands.length === 0) {
       report(run, accounts, selfIds(run, accounts));
@@ -74,7 +82,13 @@ export default utility({
         run.error(`${quote(name)}: no such user`);
         continue;
       }
-      report(run, accounts, { uid: user.uid, euid: user.uid, gid: user.gid, egid: user.gid, groups: accounts.groupsOf(user.name, user.gid) });
+      report(run, accounts, {
+        uid: user.uid,
+        euid: user.uid,
+        gid: user.gid,
+        egid: user.gid,
+        groups: accounts.groupsOf(user.name, user.gid)
+      });
     }
     return 0;
   }

@@ -36,7 +36,10 @@ export function useEmbedCode(source: ProjectSource, title: string) {
   const [copyResult, setCopyResult] = useState<"copied" | "failed">();
 
   const options: EmbedUrlOptions = {
-    openFile: files.split(",").map((file) => file.trim()).filter((file) => file.length > 0),
+    openFile: files
+      .split(",")
+      .map((file) => file.trim())
+      .filter((file) => file.length > 0),
     view,
     terminal,
     hideExplorer,

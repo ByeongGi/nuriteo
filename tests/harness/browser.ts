@@ -14,13 +14,10 @@ export async function runBrowserWorker(source, options = {}) {
     await page.goto(`${server.url}/tests/harness/browser-runner.html`, {
       waitUntil: "load"
     });
-    return await page.evaluate(
-      (payload) => globalThis.__runHarnessWorker(payload),
-      {
-          source,
-          assertFiles: options.assertFiles || []
-      }
-    );
+    return await page.evaluate((payload) => globalThis.__runHarnessWorker(payload), {
+      source,
+      assertFiles: options.assertFiles || []
+    });
   } finally {
     await browser.close();
     await server.close();

@@ -16,12 +16,26 @@ const rowListStyles = tv({
   },
   variants: {
     linked: { true: { row: "transition-colors hover:bg-hover motion-reduce:transition-none" } },
-    wide: { true: { row: "max-[40rem]:flex-wrap", copy: "max-[40rem]:basis-full", end: "max-[40rem]:w-full max-[40rem]:[&>[data-slot=field]]:flex-1" } }
+    wide: {
+      true: {
+        row: "max-[40rem]:flex-wrap",
+        copy: "max-[40rem]:basis-full",
+        end: "max-[40rem]:w-full max-[40rem]:[&>[data-slot=field]]:flex-1"
+      }
+    }
   }
 });
 
-export function RowList({ busy = false, children, label }: Readonly<{ busy?: boolean; children: ReactNode; label: string }>) {
-  return <ul aria-busy={busy} aria-label={label} className={rowListStyles().list()}>{children}</ul>;
+export function RowList({
+  busy = false,
+  children,
+  label
+}: Readonly<{ busy?: boolean; children: ReactNode; label: string }>) {
+  return (
+    <ul aria-busy={busy} aria-label={label} className={rowListStyles().list()}>
+      {children}
+    </ul>
+  );
 }
 
 interface RowProps {
@@ -41,12 +55,20 @@ export function Row({ badges, end, link, mark, meta, name, wide = false }: RowPr
   const styles = rowListStyles({ linked: link !== undefined, wide });
   return (
     <li className={styles.row()}>
-      {mark === undefined ? null : <span aria-hidden="true" className={styles.mark()}>{mark}</span>}
+      {mark === undefined ? null : (
+        <span aria-hidden="true" className={styles.mark()}>
+          {mark}
+        </span>
+      )}
       <div className={styles.copy()}>
         <div className={styles.heading()}>
-          {link === undefined
-            ? <strong className={styles.name()}>{name}</strong>
-            : <Link aria-label={link.label} className={styles.name({ className: styles.link() })} href={link.href}>{name}</Link>}
+          {link === undefined ? (
+            <strong className={styles.name()}>{name}</strong>
+          ) : (
+            <Link aria-label={link.label} className={styles.name({ className: styles.link() })} href={link.href}>
+              {name}
+            </Link>
+          )}
           {badges}
         </div>
         {meta === undefined ? null : <span className={styles.meta()}>{meta}</span>}

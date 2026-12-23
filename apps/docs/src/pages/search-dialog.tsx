@@ -1,4 +1,13 @@
-import { createContext, useContext, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode
+} from "react";
 import { useNavigate } from "react-router";
 
 import { Button } from "@/components/ui/button.tsx";
@@ -20,7 +29,8 @@ export function DocsSearchProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       const command = event.metaKey || event.ctrlKey;
-      const inField = event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable='true']");
+      const inField =
+        event.target instanceof HTMLElement && event.target.closest("input, textarea, [contenteditable='true']");
       if (command && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setOpen(true);
@@ -113,7 +123,9 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
         onMouseDown={(event) => event.stopPropagation()}
         onKeyDown={onKeyDown}
       >
-        <h2 id={titleId} className="sr-only">{copy.title}</h2>
+        <h2 id={titleId} className="sr-only">
+          {copy.title}
+        </h2>
         <input
           ref={inputRef}
           className="w-full border-0 border-b border-border bg-transparent px-4 py-3 text-base outline-none"
@@ -123,9 +135,16 @@ function SearchDialog({ onClose }: { onClose: () => void }) {
           aria-activedescendant={hits[active] ? resultId(active) : undefined}
           onChange={(event) => setQuery(event.target.value)}
         />
-        <ul id={RESULT_LIST_ID} role="listbox" aria-label={copy.title} className="m-0 max-h-80 list-none overflow-auto p-2">
+        <ul
+          id={RESULT_LIST_ID}
+          role="listbox"
+          aria-label={copy.title}
+          className="m-0 max-h-80 list-none overflow-auto p-2"
+        >
           {query.trim().length === 0 ? <li className="px-3 py-6 text-sm text-muted-foreground">{copy.empty}</li> : null}
-          {query.trim().length > 0 && hits.length === 0 ? <li className="px-3 py-6 text-sm text-muted-foreground">{copy.none}</li> : null}
+          {query.trim().length > 0 && hits.length === 0 ? (
+            <li className="px-3 py-6 text-sm text-muted-foreground">{copy.none}</li>
+          ) : null}
           {hits.map((hit, index) => (
             <li key={hit.path} id={resultId(index)} role="option" aria-selected={index === active}>
               <button

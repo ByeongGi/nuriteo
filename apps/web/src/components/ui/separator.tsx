@@ -17,7 +17,16 @@ const separatorStyles = tv({
 });
 
 function Separator({ className, orientation = "horizontal", ...props }: SeparatorPrimitive.Props) {
-  return <SeparatorPrimitive data-slot="separator" orientation={orientation} className={resolveComponentClassName(className, (override) => separatorStyles({ className: override, orientation }))} {...props} />;
+  return (
+    <SeparatorPrimitive
+      data-slot="separator"
+      orientation={orientation}
+      className={resolveComponentClassName(className, (override) =>
+        separatorStyles({ className: override, orientation })
+      )}
+      {...props}
+    />
+  );
 }
 
 export { Separator, separatorStyles };

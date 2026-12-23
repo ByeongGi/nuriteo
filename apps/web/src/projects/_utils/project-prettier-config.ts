@@ -3,7 +3,16 @@
  * nearest directory with a config file wins, `overrides` apply by glob, and `.prettierignore` (plus
  * `.gitignore`, which Prettier 3 also reads) at the project root can exclude the file.
  */
-import { ancestorDirectories, exportedObjectLiteral, isConfigRecord, isIgnoredByRules, joinPath, matchesGlob, parseFlatYaml, parseRelaxedJson } from "@/projects/_utils/project-config-text.ts";
+import {
+  ancestorDirectories,
+  exportedObjectLiteral,
+  isConfigRecord,
+  isIgnoredByRules,
+  joinPath,
+  matchesGlob,
+  parseFlatYaml,
+  parseRelaxedJson
+} from "@/projects/_utils/project-config-text.ts";
 import type { ConfigRecord } from "@/projects/_utils/project-config-text.ts";
 import { formatMessage } from "#src/i18n/format.ts";
 import type { Messages } from "#src/i18n/messages/index.ts";
@@ -206,7 +215,11 @@ function relativeTo(directory: string, path: string): string {
   return directory === "" ? path : path.slice(directory.length + 1);
 }
 
-export function prettierConfigProblemMessage(configPath: string, reason: PrettierConfigProblem, copy: ToolingCopy): string {
+export function prettierConfigProblemMessage(
+  configPath: string,
+  reason: PrettierConfigProblem,
+  copy: ToolingCopy
+): string {
   switch (reason) {
     case "dynamic":
       return formatMessage(copy.configNotObject, { path: configPath });

@@ -15,18 +15,23 @@ export function localizeSource(source: string): string {
   const aliases = [...roots.keys()].join("|");
   const reference = `(?<![\\w.])(${aliases})((?:\\.\\w+)+)`;
   const resolve = (alias: string, path: string) => lookup([...(roots.get(alias) ?? []), ...path.slice(1).split(".")]);
-  return source
-    // label={t.signIn.email} reads as label="이메일", the way the literal was written.
-    .replace(new RegExp(`=\\{${reference}\\}`, "gu"), (match, alias: string, path: string) => {
-      const value = resolve(alias, path);
-      return value === undefined ? match : `="${value}"`;
-    })
-    // >{t.shell.menu}< reads as >메뉴<.
-    .replace(new RegExp(`\\{${reference}\\}`, "gu"), (match, alias: string, path: string) => resolve(alias, path) ?? match)
-    .replace(new RegExp(reference, "gu"), (match, alias: string, path: string) => {
-      const value = resolve(alias, path);
-      return value === undefined ? match : JSON.stringify(value);
-    });
+  return (
+    source
+      // label={t.signIn.email} reads as label="이메일", the way the literal was written.
+      .replace(new RegExp(`=\\{${reference}\\}`, "gu"), (match, alias: string, path: string) => {
+        const value = resolve(alias, path);
+        return value === undefined ? match : `="${value}"`;
+      })
+      // >{t.shell.menu}< reads as >메뉴<.
+      .replace(
+        new RegExp(`\\{${reference}\\}`, "gu"),
+        (match, alias: string, path: string) => resolve(alias, path) ?? match
+      )
+      .replace(new RegExp(reference, "gu"), (match, alias: string, path: string) => {
+        const value = resolve(alias, path);
+        return value === undefined ? match : JSON.stringify(value);
+      })
+  );
 }
 
 function lookup(path: readonly string[]): string | undefined {

@@ -11,16 +11,31 @@ const rehearsalNode = fs.readFileSync("deploy/compose/fixtures/upgrade-rehearsal
 const actualRehearsal = fs.readFileSync("deploy/compose/run-upgrade-rehearsal.sh", "utf8");
 
 assert.match(helperSource, /fetch\('http:\/\/127\.0\.0\.1:3000\/sign-in'/u, "helper must probe Web /sign-in");
-assert.match(rehearsalContainerfile, /COPY --chmod=0555 fixture-node\.sh \/usr\/local\/bin\/node/u, "rehearsal must install an executable Node probe adapter");
-assert.match(rehearsalNode, /http:\/\/127\.0\.0\.1:3000\/sign-in/u, "rehearsal adapter must implement the production readiness endpoint");
+assert.match(
+  rehearsalContainerfile,
+  /COPY --chmod=0555 fixture-node\.sh \/usr\/local\/bin\/node/u,
+  "rehearsal must install an executable Node probe adapter"
+);
+assert.match(
+  rehearsalNode,
+  /http:\/\/127\.0\.0\.1:3000\/sign-in/u,
+  "rehearsal adapter must implement the production readiness endpoint"
+);
 assert.equal(plan.source.migration, 46, "qualification must start at the frozen Beta migration");
 assert.equal(plan.target.migration, 50, "qualification must target the current RC migration");
 assert.match(actualRehearsal, /FIXTURE_PREFLIGHT_FAIL=true/u, "actual rehearsal must inject a preflight stop");
 assert.match(actualRehearsal, /project-bundle-v1:preserve-me/u, "actual rehearsal must preserve an object sentinel");
 
 class FakeRunner {
-  constructor(failAt = "") { this.calls = []; this.failAt = failAt; this.current = plan.source.release; }
-  assertWorkloads(release) { this.calls.push(`assert:${release.release}`); assert.equal(release.release, this.current); }
+  constructor(failAt = "") {
+    this.calls = [];
+    this.failAt = failAt;
+    this.current = plan.source.release;
+  }
+  assertWorkloads(release) {
+    this.calls.push(`assert:${release.release}`);
+    assert.equal(release.release, this.current);
+  }
   compose(release, args) {
     const call = `${release.release}:${args.join(" ")}`;
     this.calls.push(call);
@@ -57,35 +72,75 @@ for (const boundary of ["migrate upgrade-preflight", "storage-check", "migrate m
   const failed = new FakeRunner(boundary);
   assert.throws(() => execute("upgrade", planPath, failed), /injected failure/u);
   assert.equal(failed.current, plan.source.release, `${boundary} must preserve the previous workload`);
-  assert.ok(!failed.calls.some((call) => call.includes(":up --detach")), `${boundary} must stop before workload mutation`);
+  assert.ok(
+    !failed.calls.some((call) => call.includes(":up --detach")),
+    `${boundary} must stop before workload mutation`
+  );
 }
 
 const readiness = new FakeRunner("healthy:core");
 assert.throws(() => execute("upgrade", planPath, readiness), /injected readiness failure/u);
-assert.equal(readiness.current, plan.source.release, "readiness failure must restore the compatible source application");
-assert.equal(readiness.calls.filter((call) => call.includes("migrate migrate")).length, 1, "readiness rollback must not run a down migration");
+assert.equal(
+  readiness.current,
+  plan.source.release,
+  "readiness failure must restore the compatible source application"
+);
+assert.equal(
+  readiness.calls.filter((call) => call.includes("migrate migrate")).length,
+  1,
+  "readiness rollback must not run a down migration"
+);
 
 const webReadiness = new FakeRunner("ready:web:/sign-in");
 assert.throws(() => execute("upgrade", planPath, webReadiness), /injected web readiness failure/u);
 assert.equal(webReadiness.current, plan.source.release, "Web readiness failure must restore both source workloads");
-assert.equal(webReadiness.calls.filter((call) => call.includes("migrate migrate")).length, 1, "Web readiness rollback must not rerun migration");
-assert.ok(webReadiness.calls.filter((call) => call === `healthy:core`).length >= 2, "source Core must become healthy after Web readiness failure");
-assert.ok(webReadiness.calls.filter((call) => call === "ready:web:/sign-in").length >= 2, "source Web /sign-in must become ready after rollback");
-assert.ok(webReadiness.calls.includes(`${plan.source.release}:up --detach --no-deps core`), "Web failure must restore source Core");
-assert.ok(webReadiness.calls.includes(`${plan.source.release}:up --detach --no-deps web`), "Web failure must restore source Web");
+assert.equal(
+  webReadiness.calls.filter((call) => call.includes("migrate migrate")).length,
+  1,
+  "Web readiness rollback must not rerun migration"
+);
+assert.ok(
+  webReadiness.calls.filter((call) => call === `healthy:core`).length >= 2,
+  "source Core must become healthy after Web readiness failure"
+);
+assert.ok(
+  webReadiness.calls.filter((call) => call === "ready:web:/sign-in").length >= 2,
+  "source Web /sign-in must become ready after rollback"
+);
+assert.ok(
+  webReadiness.calls.includes(`${plan.source.release}:up --detach --no-deps core`),
+  "Web failure must restore source Core"
+);
+assert.ok(
+  webReadiness.calls.includes(`${plan.source.release}:up --detach --no-deps web`),
+  "Web failure must restore source Web"
+);
 
 const rollback = new FakeRunner();
 rollback.current = plan.target.release;
 execute("rollback", planPath, rollback);
-assert.ok(rollback.calls.some((call) => call.includes("upgrade-preflight")), "rollback needs compatibility preflight");
+assert.ok(
+  rollback.calls.some((call) => call.includes("upgrade-preflight")),
+  "rollback needs compatibility preflight"
+);
 assert.ok(!rollback.calls.some((call) => call.endsWith("migrate migrate")), "rollback must not run migrations");
 
 for (const mutate of [
-  (copy) => { copy.upgrade.direction = "backward"; },
-  (copy) => { copy.rollback.downMigration = "allowed"; },
-  (copy) => { copy.rollback.schemaMaximum = 49; },
-  (copy) => { copy.target.serverImage = "registry.example.invalid/server:latest"; },
-  (copy) => { copy.objects.rewritePolicy = "allowed"; }
+  (copy) => {
+    copy.upgrade.direction = "backward";
+  },
+  (copy) => {
+    copy.rollback.downMigration = "allowed";
+  },
+  (copy) => {
+    copy.rollback.schemaMaximum = 49;
+  },
+  (copy) => {
+    copy.target.serverImage = "registry.example.invalid/server:latest";
+  },
+  (copy) => {
+    copy.objects.rewritePolicy = "allowed";
+  }
 ]) {
   const copy = structuredClone(plan);
   mutate(copy);
@@ -104,4 +159,6 @@ for (const mutate of [
   assert.throws(() => validatePlan(copy, manifest, targetManifest), /target server digest drift/u);
 }
 
-console.log("compose upgrade contract ok (preflight -> object check -> migrate -> workload, stop and no-down-migration rollback)");
+console.log(
+  "compose upgrade contract ok (preflight -> object check -> migrate -> workload, stop and no-down-migration rollback)"
+);

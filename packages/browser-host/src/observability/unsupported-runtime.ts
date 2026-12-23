@@ -59,14 +59,18 @@ function unsupportedCode(kind: UnsupportedRuntimeFeatureKind): UnsupportedRuntim
 function unsupportedMessage(input: UnsupportedRuntimeFeatureInput): string {
   const command = input.command ? ` command "${input.command}"` : "";
   if (input.kind === "docker") return `Docker${command} is unsupported in the browser runtime: ${input.resource}`;
-  if (input.kind === "direct-tcp-database") return `Direct TCP database access is unsupported in the browser runtime: ${input.resource}`;
-  if (input.kind === "native-addon") return `Native addon execution is unsupported in the browser runtime: ${input.resource}`;
+  if (input.kind === "direct-tcp-database")
+    return `Direct TCP database access is unsupported in the browser runtime: ${input.resource}`;
+  if (input.kind === "native-addon")
+    return `Native addon execution is unsupported in the browser runtime: ${input.resource}`;
   return `Arbitrary Linux binary execution is unsupported in the browser runtime: ${input.resource}`;
 }
 
 function unsupportedRemediation(kind: UnsupportedRuntimeFeatureKind): string {
-  if (kind === "docker") return "Use a browser-compatible service mock, HTTP API, or external hosted service instead of Docker.";
-  if (kind === "direct-tcp-database") return "Use an HTTP adapter, embedded WASM database, or mocked database API; direct TCP sockets are outside browser scope.";
+  if (kind === "docker")
+    return "Use a browser-compatible service mock, HTTP API, or external hosted service instead of Docker.";
+  if (kind === "direct-tcp-database")
+    return "Use an HTTP adapter, embedded WASM database, or mocked database API; direct TCP sockets are outside browser scope.";
   if (kind === "native-addon") return "Use a pure JavaScript, WASM, or browser polyfill package when available.";
   return "Use a JavaScript or pinned WASM adapter with a bounded browser runtime contract.";
 }

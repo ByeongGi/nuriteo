@@ -25,7 +25,10 @@ const INITIAL_FILE_CANDIDATES = [
   "src/index.js"
 ];
 
-export function initialStudioFile<T extends { readonly kind: string; readonly path: string }>(files: readonly T[], requestedPath: string | null): T | undefined {
+export function initialStudioFile<T extends { readonly kind: string; readonly path: string }>(
+  files: readonly T[],
+  requestedPath: string | null
+): T | undefined {
   const textFiles = files.filter((file) => file.kind === "text");
   for (const path of [requestedPath, ...INITIAL_FILE_CANDIDATES]) {
     const match = textFiles.find((file) => file.path === path);
@@ -35,7 +38,10 @@ export function initialStudioFile<T extends { readonly kind: string; readonly pa
 }
 
 /** The files `?file=a,b` asks for that exist as text, or the usual first file when none does. */
-export function initialStudioFiles<T extends { readonly kind: string; readonly path: string }>(files: readonly T[], requestedPaths: readonly string[]): readonly string[] {
+export function initialStudioFiles<T extends { readonly kind: string; readonly path: string }>(
+  files: readonly T[],
+  requestedPaths: readonly string[]
+): readonly string[] {
   const requested = requestedPaths.filter((path) => files.some((file) => file.kind === "text" && file.path === path));
   if (requested.length > 0) return requested;
   const fallback = initialStudioFile(files, null);

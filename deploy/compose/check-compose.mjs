@@ -15,16 +15,12 @@ validateVirtualKernel(compose, fs.readFileSync("deploy/compose/compose.virtual-k
 validateDevStackKernel(fs.readFileSync("deploy/compose/dev-stack.sh", "utf8"));
 console.log("compose relay contract ok (private bundled storage, direct external preflight, ordered one-shots)");
 
-function validate(
-  source,
-  externalSource,
-  initSource,
-  acceptanceSource,
-  browserAcceptanceSource = browserAcceptance
-) {
+function validate(source, externalSource, initSource, acceptanceSource, browserAcceptanceSource = browserAcceptance) {
   const services = Object.fromEntries(
-    ["postgres", "rustfs", "storage-init", "storage-check", "migrate", "bootstrap-admin", "core", "web"]
-      .map((name) => [name, serviceBlock(source, name)])
+    ["postgres", "rustfs", "storage-init", "storage-check", "migrate", "bootstrap-admin", "core", "web"].map((name) => [
+      name,
+      serviceBlock(source, name)
+    ])
   );
 
   assert.match(postgresDockerfile, /^FROM docker\.io\/library\/postgres@sha256:/mu);
@@ -43,7 +39,10 @@ function validate(
   assert.match(services.core, /storage-check:[\s\S]*condition: service_completed_successfully/u);
   assert.match(services.web, /core:[\s\S]*condition: service_healthy/u);
   assert.match(services.web, /NURITEO_EXTERNAL_URL: \$\{NURITEO_EXTERNAL_URL:\?set NURITEO_EXTERNAL_URL\}/u);
-  assert.match(services.web, /NURITEO_PREVIEW_BASE_DOMAIN: \$\{NURITEO_PREVIEW_BASE_DOMAIN:\?set NURITEO_PREVIEW_BASE_DOMAIN\}/u);
+  assert.match(
+    services.web,
+    /NURITEO_PREVIEW_BASE_DOMAIN: \$\{NURITEO_PREVIEW_BASE_DOMAIN:\?set NURITEO_PREVIEW_BASE_DOMAIN\}/u
+  );
   assert.match(services.web, /NURITEO_PREVIEW_SIGNING_KEY_FILE: \/run\/secrets\/preview_signing_key/u);
   assert.match(services.web, /secrets:\n      - preview_signing_key/u);
   assert.match(services.web, /NURITEO_PREVIEW_WILDCARD_READY: \$\{NURITEO_PREVIEW_WILDCARD_READY:-false\}/u);
@@ -54,7 +53,10 @@ function validate(
   assert.match(services.core, /NURITEO_SAVE_DEFAULT_QUOTA_BYTES: \$\{NURITEO_SAVE_DEFAULT_QUOTA_BYTES:-10737418240\}/u);
   assert.match(services.core, /^      NURITEO_SAVE_UPLOAD_TRANSPORT: relay$/mu);
   assert.match(services["storage-check"], /^      NURITEO_SAVE_UPLOAD_TRANSPORT: relay$/mu);
-  assert.match(services["storage-init"], /NURITEO_LEGACY_BROWSER_CORS_ORIGIN: \$\{NURITEO_EXTERNAL_URL:\?set NURITEO_EXTERNAL_URL\}/u);
+  assert.match(
+    services["storage-init"],
+    /NURITEO_LEGACY_BROWSER_CORS_ORIGIN: \$\{NURITEO_EXTERNAL_URL:\?set NURITEO_EXTERNAL_URL\}/u
+  );
   assert.doesNotMatch(services["storage-init"], /^      NURITEO_EXTERNAL_URL:|NURITEO_SAVE_UPLOAD_TRANSPORT/mu);
   assert.match(services.core, /secrets:[\s\S]*- save_idempotency_secret/u);
   assert.match(services.core, /secrets:[\s\S]*- master_key/u);
@@ -65,7 +67,10 @@ function validate(
   assert.match(acceptanceSource, /export NURITEO_PREVIEW_SIGNING_KEY_FILE="\$fixture_root\/preview-signing-key"/u);
   assert.match(acceptanceSource, /openssl rand -base64 32 >"\$fixture_root\/save-idempotency-secret"/u);
   assert.match(acceptanceSource, /chmod 644 "\$fixture_root\/save-idempotency-secret"/u);
-  assert.match(acceptanceSource, /export NURITEO_SAVE_IDEMPOTENCY_SECRET_FILE="\$fixture_root\/save-idempotency-secret"/u);
+  assert.match(
+    acceptanceSource,
+    /export NURITEO_SAVE_IDEMPOTENCY_SECRET_FILE="\$fixture_root\/save-idempotency-secret"/u
+  );
   assert.match(acceptanceSource, /openssl rand -base64 32 >"\$fixture_root\/master-key"/u);
   assert.match(acceptanceSource, /chmod 644 "\$fixture_root\/master-key"/u);
   assert.match(acceptanceSource, /export NURITEO_MASTER_KEY_FILE="\$fixture_root\/master-key"/u);
@@ -75,14 +80,23 @@ function validate(
   assert.match(acceptanceSource, /install_drifted_legacy_cors/u);
   assert.match(acceptanceSource, /wait_for_job storage-init 1/u);
   assert.match(acceptanceSource, /storage-init failed \(legacy-cors-drift\)/u);
-  assert.match(acceptanceSource, /cmp "\$fixture_root\/drift-cors-before\.xml" "\$fixture_root\/drift-cors-after\.xml"/u);
-  assert.match(acceptanceSource, /for service in core web; do assert_service_not_running "\$project" "\$service" \|\| exit \$\?; done/u);
+  assert.match(
+    acceptanceSource,
+    /cmp "\$fixture_root\/drift-cors-before\.xml" "\$fixture_root\/drift-cors-after\.xml"/u
+  );
+  assert.match(
+    acceptanceSource,
+    /for service in core web; do assert_service_not_running "\$project" "\$service" \|\| exit \$\?; done/u
+  );
   assert.doesNotMatch(acceptanceSource, /compose ps --status running --services/u);
   assert.match(
     acceptanceSource,
     /if \[ "\$engine" = podman \]; then[\s\S]*failure_compose up --detach --no-build bootstrap-admin \|\| true[\s\S]*else\s+failure_compose up --detach --no-build \|\| true/u
   );
-  assert.match(acceptanceSource, /for service in core web; do assert_service_not_running "\$failure_project" "\$service" \|\| exit \$\?; done/u);
+  assert.match(
+    acceptanceSource,
+    /for service in core web; do assert_service_not_running "\$failure_project" "\$service" \|\| exit \$\?; done/u
+  );
   assert.match(acceptanceSource, /grep -q '<title>NURITEO<\/title>' "\$fixture_root\/web\.html"/u);
   assert.match(browserAcceptanceSource, /Issue invitation/u);
   assert.match(browserAcceptanceSource, /Activate account/u);
@@ -115,11 +129,19 @@ function validate(
   assert.match(browserAcceptanceSource, /ledger\.closingContexts\.has\(context\).*isTargetClosed\(error\)/u);
   assert.match(browserAcceptanceSource, /Resume saved Project/u);
 
-  for (const [name, command] of [["storage-check", "storage-check"], ["migrate", "migrate"], ["bootstrap-admin", "bootstrap-admin"], ["core", "serve"]]) {
+  for (const [name, command] of [
+    ["storage-check", "storage-check"],
+    ["migrate", "migrate"],
+    ["bootstrap-admin", "bootstrap-admin"],
+    ["core", "serve"]
+  ]) {
     assert.match(services[name], /image: \$\{NURITEO_SERVER_IMAGE:-localhost\/nuriteo-server:cmp-003\}/u);
     assert.match(services[name], new RegExp(`command: \\["${command}"\\]`, "u"));
   }
-  assert.match(services["bootstrap-admin"], /NURITEO_BOOTSTRAP_ADMIN_PASSWORD_FILE: \/run\/secrets\/bootstrap_admin_password/u);
+  assert.match(
+    services["bootstrap-admin"],
+    /NURITEO_BOOTSTRAP_ADMIN_PASSWORD_FILE: \/run\/secrets\/bootstrap_admin_password/u
+  );
   assert.doesNotMatch(services["bootstrap-admin"], /PASSWORD(?!_FILE):/u);
   assert.doesNotMatch(services["bootstrap-admin"], /command:.*password/iu);
 
@@ -147,8 +169,12 @@ function validate(
     "NURITEO_BOOTSTRAP_ADMIN_PASSWORD_FILE: /run/secrets/bootstrap_admin_password",
     "NURITEO_SAVE_IDEMPOTENCY_SECRET_FILE: /run/secrets/save_idempotency_secret",
     "NURITEO_MASTER_KEY_FILE: /run/secrets/master_key"
-  ]) assert(source.includes(literal), `missing file-secret contract: ${literal}`);
-  assert.doesNotMatch(source, /^\s+(?:POSTGRES_PASSWORD|NURITEO_DATABASE_URL|NURITEO_BOOTSTRAP_ADMIN_PASSWORD|NURITEO_S3_ACCESS_KEY_ID|NURITEO_S3_SECRET_ACCESS_KEY):/mu);
+  ])
+    assert(source.includes(literal), `missing file-secret contract: ${literal}`);
+  assert.doesNotMatch(
+    source,
+    /^\s+(?:POSTGRES_PASSWORD|NURITEO_DATABASE_URL|NURITEO_BOOTSTRAP_ADMIN_PASSWORD|NURITEO_S3_ACCESS_KEY_ID|NURITEO_S3_SECRET_ACCESS_KEY):/mu
+  );
 
   assert.match(initSource, /--request PUT "\$endpoint"/u);
   assert.match(initSource, /BucketAlreadyOwnedByYou/u);
@@ -173,9 +199,12 @@ function validate(
   assert.doesNotMatch(externalSource, /storage-init|rustfs|migrate|bootstrap-admin|command:.*(?:create|delete)/iu);
 
   const startStack = shellFunction(acceptanceSource, "start_stack");
-  const oneShotGate = 'for job in storage-init storage-check migrate bootstrap-admin; do';
+  const oneShotGate = "for job in storage-init storage-check migrate bootstrap-admin; do";
   const oneShotCheck = 'wait_for_job "$job" 0';
-  assert.match(startStack, /set \+e\s+compose_status=0\s+compose up --detach --no-build \|\| compose_status=\$\?\s+set -e/u);
+  assert.match(
+    startStack,
+    /set \+e\s+compose_status=0\s+compose up --detach --no-build \|\| compose_status=\$\?\s+set -e/u
+  );
   assert.match(startStack, /if \[ "\$compose_status" -eq 0 \]; then\s+return 0/u);
   assert.match(startStack, new RegExp(oneShotGate, "u"));
   assert.match(startStack, /wait_for_job "\$job" 0/u);
@@ -203,36 +232,111 @@ function serviceBlock(source, name) {
   const servicesStart = source.indexOf("services:\n");
   assert.notEqual(servicesStart, -1, "missing services section");
   const services = source.slice(servicesStart + "services:\n".length);
-  const match = new RegExp(`^  ${name}:\\n([\\s\\S]*?)(?=^  [a-z][a-z0-9_-]*:\\n|^networks:|^volumes:|^secrets:)`, "mu").exec(services);
+  const match = new RegExp(
+    `^  ${name}:\\n([\\s\\S]*?)(?=^  [a-z][a-z0-9_-]*:\\n|^networks:|^volumes:|^secrets:)`,
+    "mu"
+  ).exec(services);
   assert(match, `missing service: ${name}`);
   return `  ${name}:\n${match[1]}`;
 }
 
 function verifyDriftDetection() {
   const mutations = [
-    [compose.replace("condition: service_completed_successfully", "condition: service_started"), external, init, acceptance],
+    [
+      compose.replace("condition: service_completed_successfully", "condition: service_started"),
+      external,
+      init,
+      acceptance
+    ],
     [compose.replace('command: ["migrate"]', 'command: ["serve"]'), external, init, acceptance],
-    [compose.replace("NURITEO_BOOTSTRAP_ADMIN_PASSWORD_FILE", "NURITEO_BOOTSTRAP_ADMIN_PASSWORD"), external, init, acceptance],
+    [
+      compose.replace("NURITEO_BOOTSTRAP_ADMIN_PASSWORD_FILE", "NURITEO_BOOTSTRAP_ADMIN_PASSWORD"),
+      external,
+      init,
+      acceptance
+    ],
     [compose.replace("  data:\n    internal: true", "  data:"), external, init, acceptance],
-    [compose.replace("NURITEO_PREVIEW_WILDCARD_READY:-false", "NURITEO_PREVIEW_WILDCARD_READY:-true"), external, init, acceptance],
-    [compose.replaceAll("NURITEO_PREVIEW_SIGNING_KEY_FILE: /run/secrets/preview_signing_key", "NURITEO_PREVIEW_SIGNING_KEY: public"), external, init, acceptance],
-    [compose.replace("NURITEO_SAVE_IDEMPOTENCY_SECRET_FILE: /run/secrets/save_idempotency_secret", "NURITEO_SAVE_IDEMPOTENCY_SECRET: public"), external, init, acceptance],
-    [compose.replace("NURITEO_MASTER_KEY_FILE: /run/secrets/master_key", "NURITEO_MASTER_KEY: public"), external, init, acceptance],
-    [compose.replace("NURITEO_SAVE_UPLOAD_TRANSPORT: relay", "NURITEO_SAVE_UPLOAD_TRANSPORT: direct"), external, init, acceptance],
+    [
+      compose.replace("NURITEO_PREVIEW_WILDCARD_READY:-false", "NURITEO_PREVIEW_WILDCARD_READY:-true"),
+      external,
+      init,
+      acceptance
+    ],
+    [
+      compose.replaceAll(
+        "NURITEO_PREVIEW_SIGNING_KEY_FILE: /run/secrets/preview_signing_key",
+        "NURITEO_PREVIEW_SIGNING_KEY: public"
+      ),
+      external,
+      init,
+      acceptance
+    ],
+    [
+      compose.replace(
+        "NURITEO_SAVE_IDEMPOTENCY_SECRET_FILE: /run/secrets/save_idempotency_secret",
+        "NURITEO_SAVE_IDEMPOTENCY_SECRET: public"
+      ),
+      external,
+      init,
+      acceptance
+    ],
+    [
+      compose.replace("NURITEO_MASTER_KEY_FILE: /run/secrets/master_key", "NURITEO_MASTER_KEY: public"),
+      external,
+      init,
+      acceptance
+    ],
+    [
+      compose.replace("NURITEO_SAVE_UPLOAD_TRANSPORT: relay", "NURITEO_SAVE_UPLOAD_TRANSPORT: direct"),
+      external,
+      init,
+      acceptance
+    ],
     [compose.replace("NURITEO_LEGACY_BROWSER_CORS_ORIGIN", "NURITEO_EXTERNAL_URL"), external, init, acceptance],
-    [compose, external.replace("NURITEO_SAVE_UPLOAD_TRANSPORT: direct", "NURITEO_SAVE_UPLOAD_TRANSPORT: relay"), init, acceptance],
+    [
+      compose,
+      external.replace("NURITEO_SAVE_UPLOAD_TRANSPORT: direct", "NURITEO_SAVE_UPLOAD_TRANSPORT: relay"),
+      init,
+      acceptance
+    ],
     [compose, external.replace('command: ["storage-check"]', 'command: ["storage-init"]'), init, acceptance],
-    [compose, external, init.replace('--request DELETE "$endpoint?cors"', '--request PUT "$endpoint?cors"'), acceptance],
+    [
+      compose,
+      external,
+      init.replace('--request DELETE "$endpoint?cors"', '--request PUT "$endpoint?cors"'),
+      acceptance
+    ],
     [compose, external, init.replace("legacy_cors_is_exact ||", ": ||"), acceptance],
     [compose, external, init.replace("--head", "--request DELETE"), acceptance],
-    [compose, external, init, acceptance.replace("wait_for_job \"$job\" 0", ":"), browserAcceptance],
-    [compose, external, init, acceptance, browserAcceptance.replace("Issue Organization invitation", "Issue invitation")],
+    [compose, external, init, acceptance.replace('wait_for_job "$job" 0', ":"), browserAcceptance],
+    [
+      compose,
+      external,
+      init,
+      acceptance,
+      browserAcceptance.replace("Issue Organization invitation", "Issue invitation")
+    ],
     [compose, external, init, acceptance, browserAcceptance.replace("Organization member", "Organization user")],
     [compose, external, init, acceptance, browserAcceptance.replace("selectOption({", "fill(inviteeDisplayName); ({")],
-    [compose, external, init, acceptance, browserAcceptance.replace('journeyStage = "project-grant";', 'journeyStage = "project-grant"; fetch("/api/v1/me");')],
+    [
+      compose,
+      external,
+      init,
+      acceptance,
+      browserAcceptance.replace(
+        'journeyStage = "project-grant";',
+        'journeyStage = "project-grant"; fetch("/api/v1/me");'
+      )
+    ],
     [compose, external, init, acceptance, browserAcceptance.replaceAll("waitForPreviewFrame", "findPreviewUrl")],
     [compose, external, init, acceptance, browserAcceptance.replace("crossOriginIsolated", "isSecureContext")],
-    [compose, external, init, acceptance, browserAcceptance.replace("Resume saved Project", "Start workspace from template")]
+    [
+      compose,
+      external,
+      init,
+      acceptance,
+      browserAcceptance.replace("Resume saved Project", "Start workspace from template")
+    ]
   ];
   for (const [index, args] of mutations.entries()) {
     assert.throws(() => validate(...args), `compose drift mutation ${index + 1} was not rejected`);
@@ -241,25 +345,51 @@ function verifyDriftDetection() {
 
 /** The virtual kernel is an overlay: compose.yaml alone never turns it on or asks for its key. */
 function validateVirtualKernel(source, overlay) {
-  assert.doesNotMatch(source, /NURITEO_VIRTUAL_KERNEL|NURITEO_RUNTIME_|runtime_signing_key/u, "compose.yaml must leave the virtual kernel off");
+  assert.doesNotMatch(
+    source,
+    /NURITEO_VIRTUAL_KERNEL|NURITEO_RUNTIME_|runtime_signing_key/u,
+    "compose.yaml must leave the virtual kernel off"
+  );
   assert.match(overlay, /^  web:$/mu);
   assert.doesNotMatch(overlay, /^  (?!web:)[a-z-]+:$/mu, "the overlay changes only Web");
   assert.match(overlay, /image: \$\{NURITEO_WEB_IMAGE:-localhost\/nuriteo-web:cmp-003-virtual-kernel\}/u);
   assert.match(overlay, /args:\n        NURITEO_VIRTUAL_KERNEL: "1"/u);
   assert.match(overlay, /^      NURITEO_VIRTUAL_KERNEL: "1"$/mu);
-  assert.match(overlay, /NURITEO_RUNTIME_BASE_DOMAIN: \$\{NURITEO_RUNTIME_BASE_DOMAIN:\?set NURITEO_RUNTIME_BASE_DOMAIN\}/u);
+  assert.match(
+    overlay,
+    /NURITEO_RUNTIME_BASE_DOMAIN: \$\{NURITEO_RUNTIME_BASE_DOMAIN:\?set NURITEO_RUNTIME_BASE_DOMAIN\}/u
+  );
   assert.match(overlay, /NURITEO_RUNTIME_WILDCARD_READY: \$\{NURITEO_RUNTIME_WILDCARD_READY:-false\}/u);
   assert.match(overlay, /NURITEO_RUNTIME_SIGNING_KEY_FILE: \/run\/secrets\/runtime_signing_key/u);
   assert.match(overlay, /secrets:\n      - preview_signing_key\n      - runtime_signing_key/u);
-  assert.match(overlay, /^  runtime_signing_key:\n    file: \$\{NURITEO_RUNTIME_SIGNING_KEY_FILE:\?set NURITEO_RUNTIME_SIGNING_KEY_FILE\}$/mu);
-  assert.doesNotMatch(serviceBlock(source, "core"), /runtime_signing_key/u, "Core must not receive the runtime signing key");
+  assert.match(
+    overlay,
+    /^  runtime_signing_key:\n    file: \$\{NURITEO_RUNTIME_SIGNING_KEY_FILE:\?set NURITEO_RUNTIME_SIGNING_KEY_FILE\}$/mu
+  );
+  assert.doesNotMatch(
+    serviceBlock(source, "core"),
+    /runtime_signing_key/u,
+    "Core must not receive the runtime signing key"
+  );
 }
 
 /** The local stack is where the kernel is the default: dev-stack.sh adds the overlay unless NURITEO_VIRTUAL_KERNEL=0. */
 function validateDevStackKernel(script) {
-  assert.match(script, /^virtual_kernel="\$\{NURITEO_VIRTUAL_KERNEL:-1\}"$/mu, "dev-stack.sh turns the kernel on by default");
+  assert.match(
+    script,
+    /^virtual_kernel="\$\{NURITEO_VIRTUAL_KERNEL:-1\}"$/mu,
+    "dev-stack.sh turns the kernel on by default"
+  );
   assert.match(script, /^runtime_base_domain="\$\{NURITEO_RUNTIME_BASE_DOMAIN:-runtime\.localhost\}"$/mu);
-  assert.match(script, /--file "\$compose_file" --file "\$virtual_kernel_compose_file"/u, "dev-stack.sh adds compose.virtual-kernel.yaml");
-  assert.match(script, /write_secret_if_missing "\$state_root\/runtime-signing-key" "\$\(random_base64url\)"/u, "dev-stack.sh init writes the runtime signing key");
+  assert.match(
+    script,
+    /--file "\$compose_file" --file "\$virtual_kernel_compose_file"/u,
+    "dev-stack.sh adds compose.virtual-kernel.yaml"
+  );
+  assert.match(
+    script,
+    /write_secret_if_missing "\$state_root\/runtime-signing-key" "\$\(random_base64url\)"/u,
+    "dev-stack.sh init writes the runtime signing key"
+  );
   assert.match(script, /nuriteo-web:dev-virtual-kernel/u, "a kernel build has its own local tag");
 }

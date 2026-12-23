@@ -4,9 +4,7 @@ import fs from "node:fs";
 import { chromium, type BrowserContext, type Frame, type Request, type Response } from "@playwright/test";
 
 const origin = new URL(required("NURITEO_BETA_GATE_ORIGIN")).origin;
-const identity = JSON.parse(
-  fs.readFileSync(required("NURITEO_BETA_GATE_PUBLISHED_IDENTITY_FILE"), "utf8")
-) as {
+const identity = JSON.parse(fs.readFileSync(required("NURITEO_BETA_GATE_PUBLISHED_IDENTITY_FILE"), "utf8")) as {
   projectId: string;
   projectVersionId: string;
   publicId: string;
@@ -65,61 +63,77 @@ try {
   page.on("pageerror", (error) => browserErrors.push(error.message));
   await page.goto(`${origin}${fixedPath}`, { waitUntil: "domcontentloaded" });
   await page.getByText("Fixed snapshot", { exact: true }).waitFor({ timeout: 30_000 });
-  await page.getByText(
-    `This public view is pinned to version ${identity.versionNumber}.`,
-    { exact: false }
-  ).waitFor();
-  await page.evaluate(({ applicationStorage }) => {
-    localStorage.setItem("nuriteo-account-auth", applicationStorage);
-    sessionStorage.setItem("nuriteo-csrf-state", applicationStorage);
-    return caches.open("nuriteo-application-cache").then((cache) => cache.put(
-      "/gate-005-application-marker",
-      new Response(applicationStorage)
-    ));
-  }, { applicationStorage });
+  await page.getByText(`This public view is pinned to version ${identity.versionNumber}.`, { exact: false }).waitFor();
+  await page.evaluate(
+    ({ applicationStorage }) => {
+      localStorage.setItem("nuriteo-account-auth", applicationStorage);
+      sessionStorage.setItem("nuriteo-csrf-state", applicationStorage);
+      return caches
+        .open("nuriteo-application-cache")
+        .then((cache) => cache.put("/gate-005-application-marker", new Response(applicationStorage)));
+    },
+    { applicationStorage }
+  );
 
-  const metadata = await page.evaluate(async ({ metadataPath }) => {
-    const response = await fetch(metadataPath, {
-      cache: "no-store",
-      credentials: "omit",
-      headers: { accept: "application/json" },
-      redirect: "error"
-    });
-    return {
-      body: await response.json() as Record<string, unknown>,
-      cacheControl: response.headers.get("cache-control"),
-      setCookie: response.headers.get("set-cookie"),
-      status: response.status
-    };
-  }, { metadataPath });
+  const metadata = await page.evaluate(
+    async ({ metadataPath }) => {
+      const response = await fetch(metadataPath, {
+        cache: "no-store",
+        credentials: "omit",
+        headers: { accept: "application/json" },
+        redirect: "error"
+      });
+      return {
+        body: (await response.json()) as Record<string, unknown>,
+        cacheControl: response.headers.get("cache-control"),
+        setCookie: response.headers.get("set-cookie"),
+        status: response.status
+      };
+    },
+    { metadataPath }
+  );
   assert.equal(metadata.status, 200);
   assert.equal(metadata.setCookie, null);
   assert.equal(metadata.cacheControl, "public, max-age=0, must-revalidate");
   assert.deepEqual(Object.keys(metadata.body).sort(), [
-    "name", "publicId", "publishedAt", "versionNumber", "visibility"
+    "name",
+    "publicId",
+    "publishedAt",
+    "versionNumber",
+    "visibility"
   ]);
   assert.equal(metadata.body.publicId, identity.publicId);
   assert.equal(metadata.body.versionNumber, identity.versionNumber);
 
   const first = await runPreview(page, context);
-  await first.frame.evaluate(async ({ applicationCookie, applicationStorage }) => {
-    const check = (condition: boolean, message: string) => {
-      if (!condition) throw new Error(message);
-    };
-    check(document.cookie === "", "application cookie crossed into Preview");
-    check(localStorage.getItem("nuriteo-account-auth") === null, "application auth storage crossed into Preview");
-    check(sessionStorage.getItem("nuriteo-csrf-state") === null, "application CSRF storage crossed into Preview");
-    check(!(await caches.keys()).includes("nuriteo-application-cache"), "application cache crossed into Preview");
-    check(!document.documentElement.innerHTML.includes(applicationCookie), "application cookie was rendered in Preview");
-    check(!document.documentElement.innerHTML.includes(applicationStorage), "application storage was rendered in Preview");
-  }, { applicationCookie, applicationStorage });
+  await first.frame.evaluate(
+    async ({ applicationCookie, applicationStorage }) => {
+      const check = (condition: boolean, message: string) => {
+        if (!condition) throw new Error(message);
+      };
+      check(document.cookie === "", "application cookie crossed into Preview");
+      check(localStorage.getItem("nuriteo-account-auth") === null, "application auth storage crossed into Preview");
+      check(sessionStorage.getItem("nuriteo-csrf-state") === null, "application CSRF storage crossed into Preview");
+      check(!(await caches.keys()).includes("nuriteo-application-cache"), "application cache crossed into Preview");
+      check(
+        !document.documentElement.innerHTML.includes(applicationCookie),
+        "application cookie was rendered in Preview"
+      );
+      check(
+        !document.documentElement.innerHTML.includes(applicationStorage),
+        "application storage was rendered in Preview"
+      );
+    },
+    { applicationCookie, applicationStorage }
+  );
   assert.equal(await first.frame.evaluate(() => globalThis.crossOriginIsolated), true);
   assert.deepEqual(await previewServiceWorkers(first.frame), [`${first.origin}/runtime-preview/sw.js`]);
   await first.frame.evaluate(() => {
     localStorage.setItem("gate-public-preview-origin", "first-origin-only");
     sessionStorage.setItem("gate-public-preview-session", "first-origin-only");
   });
-  const applicationWorkers = context.serviceWorkers()
+  const applicationWorkers = context
+    .serviceWorkers()
     .filter((worker) => new URL(worker.url()).origin === origin)
     .map((worker) => worker.url());
   assert.ok(applicationWorkers.every((url) => new URL(url).origin !== first.origin));
@@ -135,7 +149,10 @@ try {
   await Promise.all(pendingObservations);
   assert.deepEqual(browserErrors, []);
   for (const kind of ["metadata", "content", "binding", "preview"] as const) {
-    assert.ok(observedRequests.some((request) => request.kind === kind), `${kind} boundary was not observed`);
+    assert.ok(
+      observedRequests.some((request) => request.kind === kind),
+      `${kind} boundary was not observed`
+    );
   }
   for (const request of observedRequests) {
     assert.equal(request.cookie, false, `${request.kind} received an application cookie`);
@@ -159,23 +176,23 @@ try {
       assert.equal(response.corp, "same-origin");
     }
     if (response.kind === "preview") {
-      assert.ok([
-        "no-store",
-        "no-cache",
-        "public, max-age=0",
-        "public, max-age=31536000, immutable",
-      ].includes(response.cacheControl ?? ""),
-      `Preview cache policy left the reviewed allowlist: ${response.status} ${response.pathname} ${response.cacheControl ?? "<missing>"}`);
+      assert.ok(
+        ["no-store", "no-cache", "public, max-age=0", "public, max-age=31536000, immutable"].includes(
+          response.cacheControl ?? ""
+        ),
+        `Preview cache policy left the reviewed allowlist: ${response.status} ${response.pathname} ${response.cacheControl ?? "<missing>"}`
+      );
       assert.equal(response.corp, "cross-origin");
       if (response.coep !== undefined) assert.equal(response.coep, "require-corp");
       if (response.coop !== undefined) assert.equal(response.coop, "same-origin");
     }
   }
-  assert.ok(observedResponses.some((response) =>
-    response.kind === "preview"
-    && response.coep === "require-corp"
-    && response.coop === "same-origin"
-  ), "Preview document isolation headers were not observed");
+  assert.ok(
+    observedResponses.some(
+      (response) => response.kind === "preview" && response.coep === "require-corp" && response.coop === "same-origin"
+    ),
+    "Preview document isolation headers were not observed"
+  );
 
   const assertions = [
     {
@@ -209,20 +226,23 @@ function observe(context: BrowserContext): void {
   context.on("request", (request) => {
     const kind = classify(request);
     if (kind === undefined) return;
-    pendingObservations.push(request.allHeaders().then((headers) => {
-      const names = Object.keys(headers).map((name) => name.toLowerCase());
-      observedRequests.push({
-        kind,
-        authorization: names.includes("authorization"),
-        cookie: names.includes("cookie"),
-        csrf: names.includes("x-csrf-token"),
-        storageCapability: names.some((name) =>
-          name.startsWith("x-amz-")
-          || (name.includes("storage") && name !== "sec-fetch-storage-access")
-          || name === "x-nuriteo-upload-capability"
-        )
-      });
-    }));
+    pendingObservations.push(
+      request.allHeaders().then((headers) => {
+        const names = Object.keys(headers).map((name) => name.toLowerCase());
+        observedRequests.push({
+          kind,
+          authorization: names.includes("authorization"),
+          cookie: names.includes("cookie"),
+          csrf: names.includes("x-csrf-token"),
+          storageCapability: names.some(
+            (name) =>
+              name.startsWith("x-amz-") ||
+              (name.includes("storage") && name !== "sec-fetch-storage-access") ||
+              name === "x-nuriteo-upload-capability"
+          )
+        });
+      })
+    );
   });
   context.on("response", (response) => {
     const kind = classifyResponse(response);
@@ -240,7 +260,7 @@ function observe(context: BrowserContext): void {
       kind,
       pathname: new URL(response.url()).pathname,
       setCookie: headers["set-cookie"],
-      status: response.status(),
+      status: response.status()
     });
   });
 }
@@ -265,14 +285,18 @@ async function runPreview(
   page: import("@playwright/test").Page,
   context: BrowserContext
 ): Promise<{ frame: Frame; origin: string }> {
-  const previous = await page.evaluate(() =>
-    document.querySelector("[data-public-preview-url]")?.getAttribute("data-public-preview-url") ?? null
+  const previous = await page.evaluate(
+    () => document.querySelector("[data-public-preview-url]")?.getAttribute("data-public-preview-url") ?? null
   );
   await page.getByRole("button", { name: "Run isolated Preview" }).click();
-  await page.waitForFunction((oldValue) => {
-    const current = document.querySelector("[data-public-preview-url]")?.getAttribute("data-public-preview-url");
-    return current !== undefined && current !== null && current !== oldValue;
-  }, previous, { timeout: 60_000 });
+  await page.waitForFunction(
+    (oldValue) => {
+      const current = document.querySelector("[data-public-preview-url]")?.getAttribute("data-public-preview-url");
+      return current !== undefined && current !== null && current !== oldValue;
+    },
+    previous,
+    { timeout: 60_000 }
+  );
   const previewUrl = await page.locator("[data-public-preview-url]").getAttribute("data-public-preview-url");
   assert.ok(previewUrl);
   assert.match(
@@ -282,11 +306,10 @@ async function runPreview(
   const previewOrigin = new URL(previewUrl).origin;
   assert.notEqual(previewOrigin, origin);
   const frame = await waitForFrame(page, previewOrigin);
-  await frame.getByRole("button", { name: "saved through the bundled relay:1" })
-    .waitFor({ timeout: 60_000 });
-  await waitFor(() => context.serviceWorkers().some((worker) =>
-    worker.url() === `${previewOrigin}/runtime-preview/sw.js`
-  ));
+  await frame.getByRole("button", { name: "saved through the bundled relay:1" }).waitFor({ timeout: 60_000 });
+  await waitFor(() =>
+    context.serviceWorkers().some((worker) => worker.url() === `${previewOrigin}/runtime-preview/sw.js`)
+  );
   return { frame, origin: previewOrigin };
 }
 
@@ -301,10 +324,7 @@ async function stopPreview(
   await waitForPreviewUnregistration(context, previewOrigin);
 }
 
-async function waitForPreviewUnregistration(
-  context: BrowserContext,
-  previewOrigin: string
-): Promise<void> {
+async function waitForPreviewUnregistration(context: BrowserContext, previewOrigin: string): Promise<void> {
   const probe = await context.newPage();
   try {
     await probe.goto(`${previewOrigin}/runtime-preview/sw.js`, { waitUntil: "domcontentloaded" });
@@ -319,10 +339,12 @@ async function waitForPreviewUnregistration(
 }
 
 async function previewServiceWorkers(frame: Frame): Promise<string[]> {
-  return frame.evaluate(async () => (await navigator.serviceWorker.getRegistrations())
-    .map((registration) => registration.active?.scriptURL ?? "")
-    .filter(Boolean)
-    .sort());
+  return frame.evaluate(async () =>
+    (await navigator.serviceWorker.getRegistrations())
+      .map((registration) => registration.active?.scriptURL ?? "")
+      .filter(Boolean)
+      .sort()
+  );
 }
 
 async function waitFor(predicate: () => boolean, timeoutMs = 20_000): Promise<void> {

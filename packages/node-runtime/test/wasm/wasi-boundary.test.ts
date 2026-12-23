@@ -16,8 +16,14 @@ const boundary = createWasiRuntimeBoundary({
   stdioCapacity: 4096
 });
 
-assert.equal(validateWasiFilesystemAccess(boundary, "/workspace/project/src/index.ts", "read"), "/workspace/project/src/index.ts");
-assert.equal(validateWasiFilesystemAccess(boundary, "/workspace/project/dist/app.js", "write"), "/workspace/project/dist/app.js");
+assert.equal(
+  validateWasiFilesystemAccess(boundary, "/workspace/project/src/index.ts", "read"),
+  "/workspace/project/src/index.ts"
+);
+assert.equal(
+  validateWasiFilesystemAccess(boundary, "/workspace/project/dist/app.js", "write"),
+  "/workspace/project/dist/app.js"
+);
 
 assert.throws(
   () => validateWasiFilesystemAccess(boundary, "/workspace/project/../secrets.env", "read"),
@@ -28,14 +34,17 @@ assert.throws(
   (error) => error.code === "EWASIPATH"
 );
 
-assert.deepEqual(filterWasiEnv(boundary, {
-  NODE_ENV: "development",
-  VITE_PORT: "5173",
-  SECRET_TOKEN: "nope"
-}), {
-  NODE_ENV: "development",
-  VITE_PORT: "5173"
-});
+assert.deepEqual(
+  filterWasiEnv(boundary, {
+    NODE_ENV: "development",
+    VITE_PORT: "5173",
+    SECRET_TOKEN: "nope"
+  }),
+  {
+    NODE_ENV: "development",
+    VITE_PORT: "5173"
+  }
+);
 assert.throws(
   () => validateWasiEnv(boundary, { NODE_ENV: "development", SECRET_TOKEN: "nope" }),
   (error) => error.code === "EWASIENV"

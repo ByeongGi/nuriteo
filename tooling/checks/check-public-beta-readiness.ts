@@ -9,15 +9,24 @@ const serviceFixtures = readJson("compat/service-workflow-fixture-results.json")
 const browserSmoke = readJson("compat/browser-smoke-results.json");
 
 const heldFixtureIds = new Set(reliability.holdFixtures.map((fixture) => fixture.id));
-const measuredHeldFixtureIds = actualFixtures.results.filter((result) => result.status === "hold").map((result) => result.id);
-assert.deepEqual([...heldFixtureIds].sort(), measuredHeldFixtureIds.sort(), "public fixture holds must match canonical measurements");
+const measuredHeldFixtureIds = actualFixtures.results
+  .filter((result) => result.status === "hold")
+  .map((result) => result.id);
+assert.deepEqual(
+  [...heldFixtureIds].sort(),
+  measuredHeldFixtureIds.sort(),
+  "public fixture holds must match canonical measurements"
+);
 
 for (const id of heldFixtureIds) {
   const actual = actualFixtures.results.find((result) => result.id === id);
   const service = serviceFixtures.results.find((result) => result.id === id);
   assert.ok(actual, `held fixture ${id} is missing actual-product evidence`);
   assert.equal(actual.status, "hold", `held fixture ${id} actual-product status drifted`);
-  assert.ok(actual.criteria.some((criterion) => criterion.status === "fail"), `held fixture ${id} has no recorded failure`);
+  assert.ok(
+    actual.criteria.some((criterion) => criterion.status === "fail"),
+    `held fixture ${id} has no recorded failure`
+  );
   assert.equal(service?.status, "hold", `held fixture ${id} must remain hold in the service matrix`);
 }
 

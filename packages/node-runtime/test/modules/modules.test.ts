@@ -5,18 +5,23 @@ import { BrowserBuffer } from "../../../node-runtime/src/builtins/buffer.ts";
 import { createModuleRuntime, createWorkspaceModuleRuntime } from "../../../node-runtime/src/modules/index.ts";
 import { prepareEsmStaticFactoryBody } from "../../../node-runtime/src/modules/esm.ts";
 
-const viteStaticFactoryBody = prepareEsmStaticFactoryBody(`
+const viteStaticFactoryBody = prepareEsmStaticFactoryBody(
+  `
   const key = "MODE";
   const definitions = { "import.meta.url": "url", [\`import.meta.env.\${key}\`]: "mode" };
   const actualUrl = import.meta.url;
   const generated = \`literal import.meta.hot; runtime \${import.meta.url}\`;
   export { actualUrl, definitions, generated };
-`, "/workspace/project/node_modules/vite/dist/node/probe.js");
+`,
+  "/workspace/project/node_modules/vite/dist/node/probe.js"
+);
 assert.match(viteStaticFactoryBody, /"import\.meta\.url"/);
 assert.match(viteStaticFactoryBody, /`import\.meta\.env\.\$\{key\}`/);
 assert.match(viteStaticFactoryBody, /const actualUrl = __context\.importMeta\.url/);
 assert.match(viteStaticFactoryBody, /runtime \$\{__context\.importMeta\.url\}/);
-assert.doesNotThrow(() => new Function("__context", "__process", "__global", "__console", "__globalThis", viteStaticFactoryBody));
+assert.doesNotThrow(
+  () => new Function("__context", "__process", "__global", "__console", "__globalThis", viteStaticFactoryBody)
+);
 
 const runtime = createModuleRuntime({
   builtins: createBuiltinLoader({}),
@@ -506,25 +511,43 @@ assert.equal(cjsInterop.rendered, "value:ok");
 
 const sourceLive = await runtime.importModule("./source-live-binding-consumer.mjs", "/workspace/index.mjs");
 assert.equal(sourceLive.observed, 1);
-assert.equal((await runtime.importModule("file:///workspace/file%20url%20target.mjs", "/workspace/index.mjs")).label, "file-url-target");
+assert.equal(
+  (await runtime.importModule("file:///workspace/file%20url%20target.mjs", "/workspace/index.mjs")).label,
+  "file-url-target"
+);
 
-const sourceDefaultDeclaration = await runtime.importModule("./source-default-declaration-consumer.mjs", "/workspace/index.mjs");
+const sourceDefaultDeclaration = await runtime.importModule(
+  "./source-default-declaration-consumer.mjs",
+  "/workspace/index.mjs"
+);
 assert.equal(sourceDefaultDeclaration.rendered, "label:ok:factory");
 assert.deepEqual((await runtime.importModule("./source-multiline-default-call.mjs", "/workspace/index.mjs")).default, {
   plugins: ["react"]
 });
 
-const sourceAnonymousDefault = await runtime.importModule("./source-anonymous-default-consumer.mjs", "/workspace/index.mjs");
+const sourceAnonymousDefault = await runtime.importModule(
+  "./source-anonymous-default-consumer.mjs",
+  "/workspace/index.mjs"
+);
 assert.equal(sourceAnonymousDefault.rendered, "anonymous:ok:anonymous-factory");
 
-const sourceDefaultNamespace = await runtime.importModule("./source-default-namespace-import.mjs", "/workspace/index.mjs");
+const sourceDefaultNamespace = await runtime.importModule(
+  "./source-default-namespace-import.mjs",
+  "/workspace/index.mjs"
+);
 assert.equal(sourceDefaultNamespace.rendered, "label:ok:label:ns");
-const sourceMultilineNamedImport = await runtime.importModule("./source-multiline-named-import.mjs", "/workspace/index.mjs");
+const sourceMultilineNamedImport = await runtime.importModule(
+  "./source-multiline-named-import.mjs",
+  "/workspace/index.mjs"
+);
 assert.equal(sourceMultilineNamedImport.rendered, "label:multi");
 const sourceDestructuredExport = await runtime.importModule("./source-destructured-export.mjs", "/workspace/index.mjs");
 assert.equal(sourceDestructuredExport.fs, "fs-export");
 assert.equal(sourceDestructuredExport.vol, "vol-export");
-assert.equal((await runtime.importModule("./source-top-level-await.mjs", "/workspace/index.mjs")).label, "async-source");
+assert.equal(
+  (await runtime.importModule("./source-top-level-await.mjs", "/workspace/index.mjs")).label,
+  "async-source"
+);
 assert.throws(
   () => runtime.requireSync("./source-top-level-await-require.mjs", "/workspace/index.cjs"),
   /ERR_REQUIRE_ASYNC_MODULE/
@@ -535,8 +558,14 @@ assert.equal(pkg.kind, "package-main");
 assert.equal(pkg.resolved, "/workspace/node_modules/pkg-fixture/feature.mjs");
 assert.equal(runtime.requireSync("pkg-fixture", "/workspace/index.cjs").kind, "package-require-main");
 assert.equal(runtime.requireSync("pkg-fixture/feature", "/workspace/index.cjs").kind, "package-feature");
-assert.equal(runtime.requireSync("./imports-consumer.cjs", "/workspace/node_modules/pkg-fixture/index.cjs").kind, "package-private-require");
-const packageImports = await runtime.importModule("./imports-consumer.mjs", "/workspace/node_modules/pkg-fixture/index.mjs");
+assert.equal(
+  runtime.requireSync("./imports-consumer.cjs", "/workspace/node_modules/pkg-fixture/index.cjs").kind,
+  "package-private-require"
+);
+const packageImports = await runtime.importModule(
+  "./imports-consumer.mjs",
+  "/workspace/node_modules/pkg-fixture/index.mjs"
+);
 assert.equal(packageImports.kind, "package-private-import");
 assert.equal((await runtime.importModule("browser-conditional", "/workspace/index.mjs")).kind, "browser-conditional");
 assert.equal(runtime.requireSync("browser-conditional", "/workspace/index.cjs").kind, "browser-conditional");
@@ -553,9 +582,17 @@ assert.equal(sourceDynamicImport.template, 'import("./missing-in-template.cjs")'
 assert.equal(sourceDynamicImport.commentPreserved(), true);
 assert.equal(sourceDynamicImport.property, "property");
 assert.equal((await sourceDynamicImport.loaded).default.kind, "fixture");
-assert.deepEqual(runtime.requireSync("./source-process-global.cjs", "/workspace/index.cjs").argv, ["node", "/workspace/index.cjs", "--fixture"]);
+assert.deepEqual(runtime.requireSync("./source-process-global.cjs", "/workspace/index.cjs").argv, [
+  "node",
+  "/workspace/index.cjs",
+  "--fixture"
+]);
 assert.deepEqual(runtime.requireSync("./source-process-local.cjs", "/workspace/index.cjs").argv, ["local"]);
-assert.deepEqual(runtime.requireSync("./source-webpack-process.cjs", "/workspace/index.cjs"), ["node", "/workspace/index.cjs", "--fixture"]);
+assert.deepEqual(runtime.requireSync("./source-webpack-process.cjs", "/workspace/index.cjs"), [
+  "node",
+  "/workspace/index.cjs",
+  "--fixture"
+]);
 assert.equal(runtime.requireSync("./source-webpack-buffer.cjs", "/workspace/index.cjs"), "BrowserBuffer");
 assert.equal(runtime.requireSync("./source-webpack-global.cjs", "/workspace/index.cjs"), "runtime-global");
 assert.deepEqual(runtime.requireSync("./source-runtime-globals.cjs", "/workspace/index.cjs"), {
@@ -578,10 +615,7 @@ assert.deepEqual(runtime.requireSync("./dot-require/entry.cjs", "/workspace/inde
   parent: "parent"
 });
 
-assert.throws(
-  () => runtime.resolve("pkg-fixture/private", "/workspace/index.mjs"),
-  /ERR_PACKAGE_PATH_NOT_EXPORTED/
-);
+assert.throws(() => runtime.resolve("pkg-fixture/private", "/workspace/index.mjs"), /ERR_PACKAGE_PATH_NOT_EXPORTED/);
 
 const lazyFiles = new Map();
 const lazyRuntime = createWorkspaceModuleRuntime({
@@ -598,18 +632,27 @@ const lazyRuntime = createWorkspaceModuleRuntime({
   root: "/workspace"
 });
 lazyFiles.set("/workspace/generated-temp.mjs", "export const generated = 'runtime-created';\n");
-assert.equal((await lazyRuntime.importModule("file:///workspace/generated-temp.mjs", "/workspace/index.mjs")).generated, "runtime-created");
+assert.equal(
+  (await lazyRuntime.importModule("file:///workspace/generated-temp.mjs", "/workspace/index.mjs")).generated,
+  "runtime-created"
+);
 lazyFiles.set("/workspace/generated-config.ts", "export default { plugins: ['ts-config'] as string[] };\n");
-assert.deepEqual((await lazyRuntime.importModule("file:///workspace/generated-config.ts", "/workspace/index.mjs")).default, {
-  plugins: ["ts-config"]
-});
-lazyFiles.set("/workspace/cache-reader.cjs", `
+assert.deepEqual(
+  (await lazyRuntime.importModule("file:///workspace/generated-config.ts", "/workspace/index.mjs")).default,
+  {
+    plugins: ["ts-config"]
+  }
+);
+lazyFiles.set(
+  "/workspace/cache-reader.cjs",
+  `
   exports.read = () => require("./mutable.json").value;
   exports.reload = () => {
     delete require.cache[require.resolve("./mutable.json")];
     return require("./mutable.json").value;
   };
-`);
+`
+);
 lazyFiles.set("/workspace/mutable.json", JSON.stringify({ value: "before" }));
 const cacheReader = lazyRuntime.requireSync("./cache-reader.cjs", "/workspace/index.cjs");
 assert.equal(cacheReader.read(), "before");

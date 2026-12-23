@@ -33,7 +33,17 @@ await rejectsMalformedInputAndResponses();
 async function branchAndPullRequestContract(): Promise<void> {
   const calls: Array<{ input: RequestInfo | URL; init?: RequestInit }> = [];
   const queue = [
-    json({ remote: remote(), branches: [{ name: "main", headSha: SHA, current: true }, { name: "feature/x", headSha: NEXT_SHA, current: false }] }, 200, { etag: ETAG }),
+    json(
+      {
+        remote: remote(),
+        branches: [
+          { name: "main", headSha: SHA, current: true },
+          { name: "feature/x", headSha: NEXT_SHA, current: false }
+        ]
+      },
+      200,
+      { etag: ETAG }
+    ),
     json({ ...remote(), branch: "feature/new" }, 201, { etag: ETAG }),
     json(operation("feature/x", NEXT_SHA), 200, { etag: `"git-remote-${NEXT_SHA}"` }),
     json(operation("release", NEXT_SHA), 200, { etag: `"git-remote-${NEXT_SHA}"` }),
@@ -49,30 +59,65 @@ async function branchAndPullRequestContract(): Promise<void> {
   const mutation = { csrfToken: CSRF };
   const branches = await listGitBranches(client, PROJECT_ID);
   assert.equal(branches.etag, ETAG);
-  assert.deepEqual(branches.data.branches.map((branch) => [branch.name, branch.current]), [["main", true], ["feature/x", false]]);
-  const created = await createGitBranch(client, { projectId: PROJECT_ID, etag: ETAG, name: "feature/new", checkout: true }, mutation);
+  assert.deepEqual(
+    branches.data.branches.map((branch) => [branch.name, branch.current]),
+    [
+      ["main", true],
+      ["feature/x", false]
+    ]
+  );
+  const created = await createGitBranch(
+    client,
+    { projectId: PROJECT_ID, etag: ETAG, name: "feature/new", checkout: true },
+    mutation
+  );
   assert.equal(created.data.branch, "feature/new");
-  const switched = await switchGitBranch(client, { projectId: PROJECT_ID, etag: ETAG, branch: "feature/x", discardChanges: true }, mutation);
+  const switched = await switchGitBranch(
+    client,
+    { projectId: PROJECT_ID, etag: ETAG, branch: "feature/x", discardChanges: true },
+    mutation
+  );
   assert.equal(switched.data.remote.branch, "feature/x");
-  await commitAndPushGitRemote(client, { projectId: PROJECT_ID, etag: ETAG, commitMessage: "ship", branch: "release" }, mutation);
-  const opened = await createGitPullRequest(client, { projectId: PROJECT_ID, title: " Add login ", body: "Body", targetBranch: "main" }, mutation);
+  await commitAndPushGitRemote(
+    client,
+    { projectId: PROJECT_ID, etag: ETAG, commitMessage: "ship", branch: "release" },
+    mutation
+  );
+  const opened = await createGitPullRequest(
+    client,
+    { projectId: PROJECT_ID, title: " Add login ", body: "Body", targetBranch: "main" },
+    mutation
+  );
   assert.equal(opened.data.webUrl, "https://git.example.test/team/project/pull/2");
   const listed = await listGitPullRequests(client, PROJECT_ID);
-  assert.deepEqual(listed.data.map((item) => item.state), ["open", "merged"]);
+  assert.deepEqual(
+    listed.data.map((item) => item.state),
+    ["open", "merged"]
+  );
 
-  assert.deepEqual(calls.map(({ input, init }) => [init?.method, String(input)]), [
-    ["GET", `/api/v1/projects/${PROJECT_ID}/git/branches`],
-    ["POST", `/api/v1/projects/${PROJECT_ID}/git/branches`],
-    ["POST", `/api/v1/projects/${PROJECT_ID}/git/switch`],
-    ["POST", `/api/v1/projects/${PROJECT_ID}/git/commit-push`],
-    ["POST", `/api/v1/projects/${PROJECT_ID}/git/pull-requests`],
-    ["GET", `/api/v1/projects/${PROJECT_ID}/git/pull-requests`]
-  ]);
-  assert.deepEqual(calls.slice(1, 4).map(({ init }) => new Headers(init?.headers).get("if-match")), [ETAG, ETAG, ETAG]);
+  assert.deepEqual(
+    calls.map(({ input, init }) => [init?.method, String(input)]),
+    [
+      ["GET", `/api/v1/projects/${PROJECT_ID}/git/branches`],
+      ["POST", `/api/v1/projects/${PROJECT_ID}/git/branches`],
+      ["POST", `/api/v1/projects/${PROJECT_ID}/git/switch`],
+      ["POST", `/api/v1/projects/${PROJECT_ID}/git/commit-push`],
+      ["POST", `/api/v1/projects/${PROJECT_ID}/git/pull-requests`],
+      ["GET", `/api/v1/projects/${PROJECT_ID}/git/pull-requests`]
+    ]
+  );
+  assert.deepEqual(
+    calls.slice(1, 4).map(({ init }) => new Headers(init?.headers).get("if-match")),
+    [ETAG, ETAG, ETAG]
+  );
   assert.deepEqual(JSON.parse(String(calls[1]?.init?.body)), { name: "feature/new", checkout: true });
   assert.deepEqual(JSON.parse(String(calls[2]?.init?.body)), { branch: "feature/x", discardChanges: true });
   assert.deepEqual(JSON.parse(String(calls[3]?.init?.body)), { commitMessage: "ship", branch: "release" });
-  assert.deepEqual(JSON.parse(String(calls[4]?.init?.body)), { title: "Add login", body: "Body", targetBranch: "main" });
+  assert.deepEqual(JSON.parse(String(calls[4]?.init?.body)), {
+    title: "Add login",
+    body: "Body",
+    targetBranch: "main"
+  });
   assert.equal(new Headers(calls[4]?.init?.headers).get("x-csrf-token"), CSRF);
 }
 
@@ -86,11 +131,31 @@ async function changesContract(): Promise<void> {
         { path: "logo.png", status: "added", baseBytes: null, currentBytes: 400, binary: true }
       ]
     }),
-    json({ path: "src/app.ts", status: "modified", base: { kind: "text", text: "a\n\tb" }, current: { kind: "too_large", text: null } }),
+    json({
+      path: "src/app.ts",
+      status: "modified",
+      base: { kind: "text", text: "a\n\tb" },
+      current: { kind: "too_large", text: null }
+    }),
     json({ projectVersion: 9 }),
     json({ files: [{ path: "a.txt", status: "deleted", baseBytes: 1, currentBytes: null, binary: false }] }),
-    json({ path: "a.txt", status: "deleted", base: { kind: "text", text: "x" }, current: { kind: "absent", text: null } }),
-    json({ base: { kind: "version", branch: null, commitSha: null, versionId: VERSION_ID, versionName: "출시 전", createdAt: "2026-10-08T01:00:00Z" }, files: [] })
+    json({
+      path: "a.txt",
+      status: "deleted",
+      base: { kind: "text", text: "x" },
+      current: { kind: "absent", text: null }
+    }),
+    json({
+      base: {
+        kind: "version",
+        branch: null,
+        commitSha: null,
+        versionId: VERSION_ID,
+        versionName: "출시 전",
+        createdAt: "2026-10-08T01:00:00Z"
+      },
+      files: []
+    })
   ];
   const client = createApiClient({
     fetch: async (input) => {
@@ -104,13 +169,31 @@ async function changesContract(): Promise<void> {
   const file = await getProjectChangeFile(client, { projectId: PROJECT_ID, path: "src/app.ts" });
   assert.equal(file.data.base.text, "a\n\tb");
   assert.equal(file.data.current.kind, "too_large");
-  const reverted = await revertProjectChanges(client, { projectId: PROJECT_ID, etag: ETAG, paths: ["src/app.ts"] }, { csrfToken: CSRF });
+  const reverted = await revertProjectChanges(
+    client,
+    { projectId: PROJECT_ID, etag: ETAG, paths: ["src/app.ts"] },
+    { csrfToken: CSRF }
+  );
   assert.equal(reverted.data.projectVersion, 9);
-  const compared = await compareProjectTrees(client, { projectId: PROJECT_ID, from: { kind: "version", id: VERSION_ID }, to: { kind: "current" } });
+  const compared = await compareProjectTrees(client, {
+    projectId: PROJECT_ID,
+    from: { kind: "version", id: VERSION_ID },
+    to: { kind: "current" }
+  });
   assert.equal(compared.data[0]?.status, "deleted");
-  await getProjectComparisonFile(client, { projectId: PROJECT_ID, from: { kind: "recovery", id: VERSION_ID }, to: { kind: "version", id: VERSION_ID }, path: "a.txt" });
+  await getProjectComparisonFile(client, {
+    projectId: PROJECT_ID,
+    from: { kind: "recovery", id: VERSION_ID },
+    to: { kind: "version", id: VERSION_ID },
+    path: "a.txt"
+  });
   const versionBase = await listProjectChanges(client, PROJECT_ID);
-  assert.deepEqual(versionBase.data.base, { kind: "version", versionId: VERSION_ID, versionName: "출시 전", createdAt: "2026-10-08T01:00:00Z" });
+  assert.deepEqual(versionBase.data.base, {
+    kind: "version",
+    versionId: VERSION_ID,
+    versionName: "출시 전",
+    createdAt: "2026-10-08T01:00:00Z"
+  });
 
   assert.deepEqual(calls, [
     `/api/v1/projects/${PROJECT_ID}/changes`,
@@ -123,15 +206,48 @@ async function changesContract(): Promise<void> {
 }
 
 async function rejectsMalformedInputAndResponses(): Promise<void> {
-  const never = createApiClient({ fetch: async () => { throw new Error("must not send"); } });
-  for (const name of ["", "a..b", "has space", "end.lock", "/lead", "trail/", ".hidden", "a[b", "a\\b", "a@{b", "x~1"]) {
+  const never = createApiClient({
+    fetch: async () => {
+      throw new Error("must not send");
+    }
+  });
+  for (const name of [
+    "",
+    "a..b",
+    "has space",
+    "end.lock",
+    "/lead",
+    "trail/",
+    ".hidden",
+    "a[b",
+    "a\\b",
+    "a@{b",
+    "x~1"
+  ]) {
     assert.equal(isValidGitBranchName(name), false, name);
   }
   assert.equal(isValidGitBranchName("feature/login-2"), true);
-  await assert.rejects(createGitBranch(never, { projectId: PROJECT_ID, etag: ETAG, name: "bad name", checkout: false }, { csrfToken: CSRF }), TypeError);
+  await assert.rejects(
+    createGitBranch(
+      never,
+      { projectId: PROJECT_ID, etag: ETAG, name: "bad name", checkout: false },
+      { csrfToken: CSRF }
+    ),
+    TypeError
+  );
   await assert.rejects(getProjectChangeFile(never, { projectId: PROJECT_ID, path: "../etc/passwd" }), TypeError);
-  await assert.rejects(revertProjectChanges(never, { projectId: PROJECT_ID, etag: '"project-v1"', paths: ["a"] }, { csrfToken: CSRF }), TypeError);
-  await assert.rejects(createGitPullRequest(never, { projectId: PROJECT_ID, title: "  ", body: "", targetBranch: "main" }, { csrfToken: CSRF }), TypeError);
+  await assert.rejects(
+    revertProjectChanges(never, { projectId: PROJECT_ID, etag: '"project-v1"', paths: ["a"] }, { csrfToken: CSRF }),
+    TypeError
+  );
+  await assert.rejects(
+    createGitPullRequest(
+      never,
+      { projectId: PROJECT_ID, title: "  ", body: "", targetBranch: "main" },
+      { csrfToken: CSRF }
+    ),
+    TypeError
+  );
 
   await assert.rejects(
     listGitPullRequests(single([{ ...pullRequest(), webUrl: "javascript:alert(1)" }]), PROJECT_ID),
@@ -142,7 +258,15 @@ async function rejectsMalformedInputAndResponses(): Promise<void> {
     ApiInvalidResponseError
   );
   await assert.rejects(
-    getProjectChangeFile(single({ path: "a", status: "modified", base: { kind: "binary", text: "leak" }, current: { kind: "absent", text: null } }), { projectId: PROJECT_ID, path: "a" }),
+    getProjectChangeFile(
+      single({
+        path: "a",
+        status: "modified",
+        base: { kind: "binary", text: "leak" },
+        current: { kind: "absent", text: null }
+      }),
+      { projectId: PROJECT_ID, path: "a" }
+    ),
     ApiInvalidResponseError
   );
 }

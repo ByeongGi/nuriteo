@@ -18,6 +18,13 @@ export default async function EmailDeliveriesPage() {
     return <EmailDeliveryConsole initial={deliveries.data} />;
   } catch (error) {
     const copy = (await getMessages()).admin.pages.operationsEmailDeliveries;
-    return <EntryUnavailable title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/operations/email-deliveries" />;
+    return (
+      <EntryUnavailable
+        title={copy.unavailableTitle}
+        description={copy.unavailableDescription}
+        reference={safeRequestReference(error)}
+        retryHref="/admin/operations/email-deliveries"
+      />
+    );
   }
 }

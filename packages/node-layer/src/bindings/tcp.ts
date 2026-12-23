@@ -133,7 +133,8 @@ function tcpClass(context: StreamContext): new (type?: number) => StreamHandle {
       const options = uvResult(() => {
         sys.setsockopt(fd, SO.SOL_SOCKET, SO.SO_REUSEADDR, intOption(1));
         if (flags & TCP_CONSTANTS.UV_TCP_REUSEPORT) sys.setsockopt(fd, SO.SOL_SOCKET, SO.SO_REUSEPORT, intOption(1));
-        if (family === "inet6") sys.setsockopt(fd, SO.IPPROTO_IPV6, SO.IPV6_V6ONLY, intOption((flags & TCP_CONSTANTS.UV_TCP_IPV6ONLY) !== 0));
+        if (family === "inet6")
+          sys.setsockopt(fd, SO.IPPROTO_IPV6, SO.IPV6_V6ONLY, intOption((flags & TCP_CONSTANTS.UV_TCP_IPV6ONLY) !== 0));
       });
       if (options !== 0) return options;
       return this.bindTo(fd, addr, true);

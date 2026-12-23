@@ -7,19 +7,9 @@ import {
 
 export type WorkflowStage = "install" | "dev" | "build" | "preview";
 
-export type SupportErrorCategory =
-  | "unsupported"
-  | "package-manager"
-  | "preview"
-  | "quota"
-  | "permission"
-  | "crash";
+export type SupportErrorCategory = "unsupported" | "package-manager" | "preview" | "quota" | "permission" | "crash";
 
-export type SupportRecoveryAction =
-  | "retry-install"
-  | "clear-package-cache"
-  | "restart-dev-server"
-  | "export-project";
+export type SupportRecoveryAction = "retry-install" | "clear-package-cache" | "restart-dev-server" | "export-project";
 
 export type RecoveryOutcomeStatus = "success" | "failure";
 
@@ -144,7 +134,10 @@ export class WorkflowTrace {
   #spans: WorkflowStageSpan[] = [];
   #seq = 0;
 
-  constructor(sessionId: string = `wf_${Math.random().toString(16).slice(2, 10)}`, now: () => number = () => Date.now()) {
+  constructor(
+    sessionId: string = `wf_${Math.random().toString(16).slice(2, 10)}`,
+    now: () => number = () => Date.now()
+  ) {
     this.sessionId = sessionId;
     this.now = now;
   }
@@ -206,8 +199,10 @@ export function classifyErrorCode(code: string): SupportErrorCategory | null {
   if (code.startsWith("ERR_PM_NATIVE") || code.includes("UNSUPPORTED")) return "unsupported";
   if (code === "EPERMISSION" || code.startsWith("ERR_PM_LIFECYCLE")) return "permission";
   if (code === "EOPFSQUOTA" || code.includes("QUOTA")) return "quota";
-  if (code.startsWith("ERR_PM_") || code.startsWith("ERR_CLI_") || code.startsWith("ERR_IMPORT_")) return "package-manager";
-  if (code === "ESTALESESSION" || code === "ENOSERVER" || code === "ETIMEOUT" || code === "EBADMESSAGE") return "preview";
+  if (code.startsWith("ERR_PM_") || code.startsWith("ERR_CLI_") || code.startsWith("ERR_IMPORT_"))
+    return "package-manager";
+  if (code === "ESTALESESSION" || code === "ENOSERVER" || code === "ETIMEOUT" || code === "EBADMESSAGE")
+    return "preview";
   if (code.includes("CRASH") || code === "ERR_RUNTIME_TRACE_ERROR") return "crash";
   return null;
 }
@@ -268,15 +263,20 @@ export function exportSupportBundle(input: RuntimeSupportBundleInput = {}): {
   };
 }
 
-export function importSupportBundle(payload: string | RuntimeSupportBundle | ClassifiableSupportBundle): RuntimeSupportBundle {
-  const parsed = typeof payload === "string" ? JSON.parse(payload) as ClassifiableSupportBundle & {
-    schemaVersion?: number;
-    createdAt?: string;
-    environment?: Record<string, string | number | boolean | null>;
-    logs?: readonly string[];
-    diagnostics?: readonly RuntimeDiagnostic[];
-    trace?: RuntimeSupportBundle["trace"] | RuntimeSupportBundleInput["trace"];
-  } : payload;
+export function importSupportBundle(
+  payload: string | RuntimeSupportBundle | ClassifiableSupportBundle
+): RuntimeSupportBundle {
+  const parsed =
+    typeof payload === "string"
+      ? (JSON.parse(payload) as ClassifiableSupportBundle & {
+          schemaVersion?: number;
+          createdAt?: string;
+          environment?: Record<string, string | number | boolean | null>;
+          logs?: readonly string[];
+          diagnostics?: readonly RuntimeDiagnostic[];
+          trace?: RuntimeSupportBundle["trace"] | RuntimeSupportBundleInput["trace"];
+        })
+      : payload;
 
   if (!parsed || typeof parsed !== "object") {
     throw new Error("Support bundle payload must be an object");
@@ -284,16 +284,22 @@ export function importSupportBundle(payload: string | RuntimeSupportBundle | Cla
 
   const diagnostics = Array.isArray(parsed.diagnostics) ? [...parsed.diagnostics] : [];
   const logs = Array.isArray(parsed.logs) ? [...parsed.logs] : [];
-  const environment = parsed.environment && typeof parsed.environment === "object"
-    ? Object.fromEntries(
-      Object.entries(parsed.environment).map(([key, value]) => {
-        if (typeof value === "string" || typeof value === "number" || typeof value === "boolean" || value === null) {
-          return [key, value];
-        }
-        return [key, String(value)];
-      })
-    )
-    : {};
+  const environment =
+    parsed.environment && typeof parsed.environment === "object"
+      ? Object.fromEntries(
+          Object.entries(parsed.environment).map(([key, value]) => {
+            if (
+              typeof value === "string" ||
+              typeof value === "number" ||
+              typeof value === "boolean" ||
+              value === null
+            ) {
+              return [key, value];
+            }
+            return [key, String(value)];
+          })
+        )
+      : {};
 
   const schemaVersion = (parsed as { schemaVersion?: number }).schemaVersion;
   if (schemaVersion !== undefined && schemaVersion !== 1) {
@@ -409,9 +415,7 @@ export interface FailedWorkflowReplayFixture {
 export function createFailedWorkflowReplayFixture(snapshot: FailedWorkflowReplaySnapshot): FailedWorkflowReplayFixture {
   const workflowTrace = readWorkflowTraceExport(snapshot.trace);
   const traceIds = workflowTrace?.stages || {};
-  const stage = snapshot.stage
-    || inferStageFromPhase(snapshot.phase)
-    || (workflowTrace?.spans.at(-1)?.stage ?? null);
+  const stage = snapshot.stage || inferStageFromPhase(snapshot.phase) || (workflowTrace?.spans.at(-1)?.stage ?? null);
 
   const diagnostics = [...(snapshot.diagnostics || [])];
   if (snapshot.lastError?.code || snapshot.lastError?.message) {
@@ -464,11 +468,11 @@ function readWorkflowTraceExport(trace: FailedWorkflowReplaySnapshot["trace"]): 
   if (!trace) return null;
   if (trace instanceof WorkflowTrace) return trace.export();
   if (
-    typeof trace === "object"
-    && !Array.isArray(trace)
-    && "sessionId" in trace
-    && "stages" in trace
-    && "spans" in trace
+    typeof trace === "object" &&
+    !Array.isArray(trace) &&
+    "sessionId" in trace &&
+    "stages" in trace &&
+    "spans" in trace
   ) {
     return trace as WorkflowTraceExport;
   }

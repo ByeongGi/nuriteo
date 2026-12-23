@@ -36,9 +36,11 @@ export default async function WorkspaceSettingsPage({ params }: { readonly param
     <Page>
       <PageHeader title={w.workspaceSettings.title} />
       <PageForm>
-        {workspace.ownerType === "organization"
-          ? <OrganizationSettings client={client} workspace={workspace} />
-          : <PersonalSettings workspace={workspace} />}
+        {workspace.ownerType === "organization" ? (
+          <OrganizationSettings client={client} workspace={workspace} />
+        ) : (
+          <PersonalSettings workspace={workspace} />
+        )}
         <TechnicalDetails items={[{ label: w.workspaceSettings.workspaceId, value: workspace.storageScopeId }]} />
       </PageForm>
     </Page>
@@ -50,7 +52,9 @@ async function PersonalSettings({ workspace }: Readonly<{ workspace: Workspace }
   return (
     <Panel description={s.personalDescription} title={formatMessage(s.personalTitle, { name: workspace.displayLabel })}>
       <p className="m-0 text-sm text-foreground">{s.personalHint}</p>
-      <Link className={buttonVariants({ className: "justify-self-start" })} href="/workspaces/new/organization">{s.createShared}</Link>
+      <Link className={buttonVariants({ className: "justify-self-start" })} href="/workspaces/new/organization">
+        {s.createShared}
+      </Link>
     </Panel>
   );
 }
@@ -64,14 +68,27 @@ async function OrganizationSettings({ client, workspace }: Readonly<{ client: Se
   const s = (await getMessages()).workspacePages.workspaceSettings;
   return (
     <>
-      {canRename ? <WorkspaceNameForm etag={organization.etag} organization={organization.data} /> : (
-        <Panel description={formatMessage(s.slugDescription, { slug: organization.data.slug })} title={organization.data.displayName}>
+      {canRename ? (
+        <WorkspaceNameForm etag={organization.etag} organization={organization.data} />
+      ) : (
+        <Panel
+          description={formatMessage(s.slugDescription, { slug: organization.data.slug })}
+          title={organization.data.displayName}
+        >
           <p className="m-0 text-sm text-foreground">{s.ownerCanRename}</p>
         </Panel>
       )}
-      {organization.data.status === "archived" ? <Badge className="justify-self-start" tone="warning" variant="status">{s.archived}</Badge> : null}
+      {organization.data.status === "archived" ? (
+        <Badge className="justify-self-start" tone="warning" variant="status">
+          {s.archived}
+        </Badge>
+      ) : null}
       <Panel
-        actions={<Link className={buttonVariants()} href={`${base}/members`}>{s.viewMembers}</Link>}
+        actions={
+          <Link className={buttonVariants()} href={`${base}/members`}>
+            {s.viewMembers}
+          </Link>
+        }
         description={s.accessDescription}
         title={s.accessTitle}
       >

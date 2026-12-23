@@ -10,27 +10,33 @@ import { StudioCollaboration } from "../../src/projects/studio/_utils/studio-col
  * collaboration binding, the presence list, and the local draft text the room feeds.
  */
 const PATH = "src/main.ts";
-const INITIAL_TEXT = "export const greeting = \"hello\";\n";
+const INITIAL_TEXT = 'export const greeting = "hello";\n';
 const url = new URLSearchParams(globalThis.location.search).get("ws") ?? "";
 
 declare global {
-  interface Window { __realtimeFixture: { client: StudioCollaboration; text: () => string } }
+  interface Window {
+    __realtimeFixture: { client: StudioCollaboration; text: () => string };
+  }
 }
 
 function Fixture() {
   const [text, setText] = useState(INITIAL_TEXT);
   const textRef = useRef(text);
   textRef.current = text;
-  const client = useMemo(() => new StudioCollaboration({
-    host: {
-      applyRemoteText: (_path, next) => {
-        textRef.current = next;
-        setText(next);
-      },
-      readText: (path) => path === PATH ? textRef.current : undefined
-    },
-    url
-  }), []);
+  const client = useMemo(
+    () =>
+      new StudioCollaboration({
+        host: {
+          applyRemoteText: (_path, next) => {
+            textRef.current = next;
+            setText(next);
+          },
+          readText: (path) => (path === PATH ? textRef.current : undefined)
+        },
+        url
+      }),
+    []
+  );
   useEffect(() => {
     client.setOpenPaths([PATH]);
     client.setFocus(PATH);
@@ -40,7 +46,9 @@ function Fixture() {
   return (
     <main>
       <header style={{ display: "flex", gap: 8 }}>
-        <span data-testid="status">{snapshot.status}:{String(snapshot.canEdit)}</span>
+        <span data-testid="status">
+          {snapshot.status}:{String(snapshot.canEdit)}
+        </span>
         <StudioPresence snapshot={snapshot} onFollow={() => undefined} />
       </header>
       <div style={{ height: 320, width: 720 }}>

@@ -1,4 +1,8 @@
-import { createCliEvaluationHttpBridge, evaluateCliModuleWorkerMessage, MemoryPackageManagerWorkspace } from "../../../packages/node-runtime/src/index.ts";
+import {
+  createCliEvaluationHttpBridge,
+  evaluateCliModuleWorkerMessage,
+  MemoryPackageManagerWorkspace
+} from "../../../packages/node-runtime/src/index.ts";
 
 export class FakeCliEvaluationWorker {
   #listeners = {
@@ -37,7 +41,8 @@ export class FakeCliEvaluationWorker {
         if (bridge && response.result?.bridgedServerPorts?.length) this.#httpBridges.set(message.id, bridge);
         for (const listener of this.#listeners.message) listener({ data: response });
       } catch (error) {
-        for (const listener of this.#listeners.error) listener({ message: error instanceof Error ? error.message : String(error) });
+        for (const listener of this.#listeners.error)
+          listener({ message: error instanceof Error ? error.message : String(error) });
       }
     });
   }
@@ -48,7 +53,6 @@ export class FakeCliEvaluationWorker {
     this.#listeners.error.clear();
   }
 }
-
 
 export class NonRespondingCliEvaluationWorker {
   terminated = false;
@@ -63,7 +67,6 @@ export class NonRespondingCliEvaluationWorker {
     this.terminated = true;
   }
 }
-
 
 export class HangingBridgeCliEvaluationWorker {
   #listeners = {
@@ -112,7 +115,6 @@ export class HangingBridgeCliEvaluationWorker {
     this.#listeners.error.clear();
   }
 }
-
 
 export const workspace = new MemoryPackageManagerWorkspace([
   {
@@ -624,7 +626,12 @@ export const workspace = new MemoryPackageManagerWorkspace([
   },
   {
     path: "/workspace/bundle-process-cli/package/package.json",
-    data: JSON.stringify({ name: "bundle-process-fixture-cli", version: "1.2.3", type: "module", bin: { vite: "bin/vite.js" } })
+    data: JSON.stringify({
+      name: "bundle-process-fixture-cli",
+      version: "1.2.3",
+      type: "module",
+      bin: { vite: "bin/vite.js" }
+    })
   },
   {
     path: "/workspace/unawaited-dynamic-cli/package/bin/vite.js",
@@ -637,6 +644,11 @@ export const workspace = new MemoryPackageManagerWorkspace([
   },
   {
     path: "/workspace/unawaited-dynamic-cli/package/package.json",
-    data: JSON.stringify({ name: "unawaited-dynamic-cli", version: "1.2.3", type: "module", bin: { vite: "bin/vite.js" } })
+    data: JSON.stringify({
+      name: "unawaited-dynamic-cli",
+      version: "1.2.3",
+      type: "module",
+      bin: { vite: "bin/vite.js" }
+    })
   }
 ]);

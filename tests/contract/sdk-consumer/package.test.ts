@@ -109,7 +109,9 @@ try {
       nextFactorySha256: manifest.assets.nextCliFactory.sha256,
       nextFactoryType: (await fetch("/sdk/vendor/next-cli-15.5.26.mjs")).headers.get("content-type"),
       viteFactoryPath: manifest.assets.viteStaticFactories.path,
-      viteFactoryType: (await fetch("/sdk/vendor/vite-8.2.0/vite-cli-static-factories.mjs")).headers.get("content-type"),
+      viteFactoryType: (await fetch("/sdk/vendor/vite-8.2.0/vite-cli-static-factories.mjs")).headers.get(
+        "content-type"
+      ),
       rolldownWasiPath: manifest.assets.rolldownWasi.path,
       rolldownWasiType: (await fetch("/sdk/vendor/vite-8.2.0/assets/rolldown-binding.wasm")).headers.get("content-type")
     };
@@ -120,24 +122,44 @@ try {
   if (headers.manifestBasePath !== "/sdk/") throw new Error("SDK manifest base path mismatch");
   if (headers.systemWorkerPath !== "workers/system-worker.ts") throw new Error("SDK worker asset path mismatch");
   if (headers.systemWasmPath !== "assets/system_wasm.wasm") throw new Error("SDK wasm asset path mismatch");
-  if (headers.yarnFactoryPath !== "vendor/yarn-cli-1.22.22.mjs") throw new Error("SDK Yarn factory asset path mismatch");
-  if (!headers.yarnFactoryType?.includes("text/javascript")) throw new Error(`SDK Yarn factory MIME mismatch: ${headers.yarnFactoryType}`);
-  if (headers.nextFactoryPath !== "vendor/next-cli-15.5.26.mjs") throw new Error("SDK Next factory asset path mismatch");
-  if (!headers.nextFactoryType?.includes("text/javascript")) throw new Error(`SDK Next factory MIME mismatch: ${headers.nextFactoryType}`);
-  if (headers.viteFactoryPath !== "vendor/vite-8.2.0/vite-cli-static-factories.mjs") throw new Error("SDK Vite factory asset path mismatch");
-  if (!headers.viteFactoryType?.includes("text/javascript")) throw new Error(`SDK Vite factory MIME mismatch: ${headers.viteFactoryType}`);
-  if (headers.rolldownWasiPath !== "vendor/vite-8.2.0/assets/rolldown-binding.wasm") throw new Error("SDK Rolldown WASI asset path mismatch");
-  if (headers.rolldownWasiType !== "application/wasm") throw new Error(`SDK Rolldown WASI MIME mismatch: ${headers.rolldownWasiType}`);
+  if (headers.yarnFactoryPath !== "vendor/yarn-cli-1.22.22.mjs")
+    throw new Error("SDK Yarn factory asset path mismatch");
+  if (!headers.yarnFactoryType?.includes("text/javascript"))
+    throw new Error(`SDK Yarn factory MIME mismatch: ${headers.yarnFactoryType}`);
+  if (headers.nextFactoryPath !== "vendor/next-cli-15.5.26.mjs")
+    throw new Error("SDK Next factory asset path mismatch");
+  if (!headers.nextFactoryType?.includes("text/javascript"))
+    throw new Error(`SDK Next factory MIME mismatch: ${headers.nextFactoryType}`);
+  if (headers.viteFactoryPath !== "vendor/vite-8.2.0/vite-cli-static-factories.mjs")
+    throw new Error("SDK Vite factory asset path mismatch");
+  if (!headers.viteFactoryType?.includes("text/javascript"))
+    throw new Error(`SDK Vite factory MIME mismatch: ${headers.viteFactoryType}`);
+  if (headers.rolldownWasiPath !== "vendor/vite-8.2.0/assets/rolldown-binding.wasm")
+    throw new Error("SDK Rolldown WASI asset path mismatch");
+  if (headers.rolldownWasiType !== "application/wasm")
+    throw new Error(`SDK Rolldown WASI MIME mismatch: ${headers.rolldownWasiType}`);
   const yarnGate = JSON.parse(fs.readFileSync(path.join(root, "compat/yarn-v1-product-support.json"), "utf8"));
-  if (headers.yarnFactorySha256 !== yarnGate.artifact.cspFactorySha256) throw new Error("SDK Yarn factory integrity manifest mismatch");
+  if (headers.yarnFactorySha256 !== yarnGate.artifact.cspFactorySha256)
+    throw new Error("SDK Yarn factory integrity manifest mismatch");
   const packagedYarnFactory = path.join(packageRoot, headers.yarnFactoryPath);
-  if (fs.readFileSync(packagedYarnFactory).equals(fs.readFileSync(path.join(root, yarnGate.artifact.cspFactory))) === false) {
+  if (
+    fs.readFileSync(packagedYarnFactory).equals(fs.readFileSync(path.join(root, yarnGate.artifact.cspFactory))) ===
+    false
+  ) {
     throw new Error("SDK Yarn factory differs from preview product asset");
   }
-  const nextEvidence = JSON.parse(fs.readFileSync(path.join(root, "compat/nextjs-browser-worker-results.json"), "utf8"));
-  if (headers.nextFactorySha256 !== nextEvidence.nextCliFactorySha256) throw new Error("SDK Next factory integrity manifest mismatch");
+  const nextEvidence = JSON.parse(
+    fs.readFileSync(path.join(root, "compat/nextjs-browser-worker-results.json"), "utf8")
+  );
+  if (headers.nextFactorySha256 !== nextEvidence.nextCliFactorySha256)
+    throw new Error("SDK Next factory integrity manifest mismatch");
   const packagedNextFactory = path.join(packageRoot, headers.nextFactoryPath);
-  if (fs.readFileSync(packagedNextFactory).equals(fs.readFileSync(path.join(root, "packages/workspace-runtime/assets/vendor/next-cli-15.5.26.mjs"))) === false) {
+  if (
+    fs
+      .readFileSync(packagedNextFactory)
+      .equals(fs.readFileSync(path.join(root, "packages/workspace-runtime/assets/vendor/next-cli-15.5.26.mjs"))) ===
+    false
+  ) {
     throw new Error("SDK Next factory differs from preview product asset");
   }
   const packedEntries = spawnSync("tar", ["-tzf", packageTarball], { encoding: "utf8" });
@@ -170,7 +192,8 @@ try {
   assertSdkTarballInstalls();
 
   const hasConsumer = await page.evaluate(() => Boolean(globalThis.__sdkConsumer?.bootAndRun));
-  if (!hasConsumer) throw new Error(`SDK consumer did not initialize: ${browserErrors.join("\n") || "no browser error captured"}`);
+  if (!hasConsumer)
+    throw new Error(`SDK consumer did not initialize: ${browserErrors.join("\n") || "no browser error captured"}`);
   const result = await page.evaluate(() => globalThis.__sdkConsumer.bootAndRun());
   if (result.ready.role !== "system") throw new Error("SDK consumer did not boot system worker");
   if (result.run.exports?.value !== "hello") throw new Error("SDK consumer fs smoke failed");
@@ -195,19 +218,25 @@ try {
           clearTimeout(timer);
           resolve(event.data);
         });
-        worker.addEventListener("error", (event) => { clearTimeout(timer); reject(new Error(event.message)); });
+        worker.addEventListener("error", (event) => {
+          clearTimeout(timer);
+          reject(new Error(event.message));
+        });
         worker.postMessage({
           id: 7,
           type: "cli:evaluate",
           root: "/workspace",
           request: {
-            args: ["--version"], cwd: "/workspace/project",
+            args: ["--version"],
+            cwd: "/workspace/project",
             entry: { entry: "/workspace/vendor/yarn/package/bin/yarn.js", name: "yarn", version: "1.22.22" }
           },
           workspaceSnapshot: snapshot
         });
       });
-    } finally { worker.terminate(); }
+    } finally {
+      worker.terminate();
+    }
   }, yarnWorkspace.snapshot());
   if (yarnVersion.error || yarnVersion.result?.exitCode !== 0 || yarnVersion.result.stdout !== "1.22.22\n") {
     throw new Error(`Packaged SDK Yarn Worker failed: ${yarnVersion.error || yarnVersion.result?.stderr}`);
@@ -225,43 +254,53 @@ function assertSdkTypesCompile() {
     const scope = path.join(workdir, "node_modules/@nuriteo");
     fs.mkdirSync(scope, { recursive: true });
     fs.symlinkSync(packageRoot, path.join(scope, "sdk"), "dir");
-    fs.writeFileSync(path.join(workdir, "index.ts"), [
-      'import { Nuriteo, NuriteoServices, SdkError, createNuriteoMountSnapshot, createNuriteoWebContainer, createContainer, createPreviewRelay, createPreviewSessionRegistry, protocolVersion, resolveNuriteoWorkerAssets } from "@nuriteo/sdk";',
-      "",
-      "const container: Nuriteo = createContainer({",
-      '  systemWorkerUrl: new URL("http://127.0.0.1/system-worker.ts"),',
-      '  processWorkerUrl: new URL("http://127.0.0.1/process-worker.ts")',
-      "});",
-      "const sessions = createPreviewSessionRegistry();",
-      "const services = new NuriteoServices();",
-      'const assets = resolveNuriteoWorkerAssets("https://cdn.example/sdk/");',
-      'const facade = createNuriteoWebContainer({ services, workdirName: "project" });',
-      'const mount = createNuriteoMountSnapshot({ "README.md": "hello" });',
-      'const error: SdkError | null = null;',
-      "createPreviewRelay({ sessions });",
-      "const version: number = protocolVersion;",
-      "void container;",
-      "void services;",
-      "void assets;",
-      "void facade;",
-      "void mount;",
-      "void error;",
-      "void version;",
-      ""
-    ].join("\n"));
-    fs.writeFileSync(path.join(workdir, "tsconfig.json"), `${JSON.stringify({
-      compilerOptions: {
-        allowImportingTsExtensions: true,
-        lib: ["ES2024", "DOM"],
-        module: "ESNext",
-        moduleResolution: "Bundler",
-        noEmit: true,
-        strict: true,
-        target: "ES2024",
-        types: []
-      },
-      include: ["index.ts"]
-    }, null, 2)}\n`);
+    fs.writeFileSync(
+      path.join(workdir, "index.ts"),
+      [
+        'import { Nuriteo, NuriteoServices, SdkError, createNuriteoMountSnapshot, createNuriteoWebContainer, createContainer, createPreviewRelay, createPreviewSessionRegistry, protocolVersion, resolveNuriteoWorkerAssets } from "@nuriteo/sdk";',
+        "",
+        "const container: Nuriteo = createContainer({",
+        '  systemWorkerUrl: new URL("http://127.0.0.1/system-worker.ts"),',
+        '  processWorkerUrl: new URL("http://127.0.0.1/process-worker.ts")',
+        "});",
+        "const sessions = createPreviewSessionRegistry();",
+        "const services = new NuriteoServices();",
+        'const assets = resolveNuriteoWorkerAssets("https://cdn.example/sdk/");',
+        'const facade = createNuriteoWebContainer({ services, workdirName: "project" });',
+        'const mount = createNuriteoMountSnapshot({ "README.md": "hello" });',
+        "const error: SdkError | null = null;",
+        "createPreviewRelay({ sessions });",
+        "const version: number = protocolVersion;",
+        "void container;",
+        "void services;",
+        "void assets;",
+        "void facade;",
+        "void mount;",
+        "void error;",
+        "void version;",
+        ""
+      ].join("\n")
+    );
+    fs.writeFileSync(
+      path.join(workdir, "tsconfig.json"),
+      `${JSON.stringify(
+        {
+          compilerOptions: {
+            allowImportingTsExtensions: true,
+            lib: ["ES2024", "DOM"],
+            module: "ESNext",
+            moduleResolution: "Bundler",
+            noEmit: true,
+            strict: true,
+            target: "ES2024",
+            types: []
+          },
+          include: ["index.ts"]
+        },
+        null,
+        2
+      )}\n`
+    );
     const tsc = spawnSync(process.execPath, [path.join(root, "node_modules/typescript/bin/tsc"), "--pretty", "false"], {
       cwd: workdir,
       encoding: "utf8"
@@ -289,60 +328,81 @@ function assertSourceMap(packagePath) {
 function assertSdkTarballInstalls() {
   const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "sdk-tarball-consumer-"));
   try {
-    fs.writeFileSync(path.join(workdir, "package.json"), `${JSON.stringify({
-      private: true,
-      type: "module"
-    }, null, 2)}\n`);
-    const install = spawnSync("npm", [
-      "install",
-      packageTarball,
-      "--cache",
-      path.join(workdir, ".npm-cache"),
-      "--ignore-scripts",
-      "--no-audit",
-      "--no-fund"
-    ], {
-      cwd: workdir,
-      encoding: "utf8"
-    });
+    fs.writeFileSync(
+      path.join(workdir, "package.json"),
+      `${JSON.stringify(
+        {
+          private: true,
+          type: "module"
+        },
+        null,
+        2
+      )}\n`
+    );
+    const install = spawnSync(
+      "npm",
+      [
+        "install",
+        packageTarball,
+        "--cache",
+        path.join(workdir, ".npm-cache"),
+        "--ignore-scripts",
+        "--no-audit",
+        "--no-fund"
+      ],
+      {
+        cwd: workdir,
+        encoding: "utf8"
+      }
+    );
     if (install.status !== 0) {
       throw new Error(`SDK tarball install failed:\n${install.stdout}\n${install.stderr}`);
     }
-    fs.writeFileSync(path.join(workdir, "index.ts"), [
-      'import { Nuriteo, NuriteoServices, SdkError, createNuriteoMountSnapshot, createNuriteoWebContainer, createContainer, protocolVersion, resolveNuriteoWorkerAssets } from "@nuriteo/sdk";',
-      "",
-      "const container: Nuriteo = createContainer({",
-      '  systemWorkerUrl: new URL("http://127.0.0.1/system-worker.ts"),',
-      '  processWorkerUrl: new URL("http://127.0.0.1/process-worker.ts")',
-      "});",
-      "const version: number = protocolVersion;",
-      "const services = new NuriteoServices();",
-      'const assets = resolveNuriteoWorkerAssets("https://cdn.example/sdk/");',
-      'const facade = createNuriteoWebContainer({ services, workdirName: "project" });',
-      'const mount = createNuriteoMountSnapshot({ "README.md": "hello" });',
-      'const error: SdkError | null = null;',
-      "void container;",
-      "void services;",
-      "void assets;",
-      "void version;",
-      "void facade;",
-      "void mount;",
-      "void error;",
-      ""
-    ].join("\n"));
-    fs.writeFileSync(path.join(workdir, "tsconfig.json"), `${JSON.stringify({
-      compilerOptions: {
-        allowImportingTsExtensions: true,
-        lib: ["ES2024", "DOM"],
-        module: "ESNext",
-        moduleResolution: "Bundler",
-        noEmit: true,
-        strict: true,
-        target: "ES2024",
-        types: []
-      },
-      include: ["index.ts"]
-    }, null, 2)}\n`);
+    fs.writeFileSync(
+      path.join(workdir, "index.ts"),
+      [
+        'import { Nuriteo, NuriteoServices, SdkError, createNuriteoMountSnapshot, createNuriteoWebContainer, createContainer, protocolVersion, resolveNuriteoWorkerAssets } from "@nuriteo/sdk";',
+        "",
+        "const container: Nuriteo = createContainer({",
+        '  systemWorkerUrl: new URL("http://127.0.0.1/system-worker.ts"),',
+        '  processWorkerUrl: new URL("http://127.0.0.1/process-worker.ts")',
+        "});",
+        "const version: number = protocolVersion;",
+        "const services = new NuriteoServices();",
+        'const assets = resolveNuriteoWorkerAssets("https://cdn.example/sdk/");',
+        'const facade = createNuriteoWebContainer({ services, workdirName: "project" });',
+        'const mount = createNuriteoMountSnapshot({ "README.md": "hello" });',
+        "const error: SdkError | null = null;",
+        "void container;",
+        "void services;",
+        "void assets;",
+        "void version;",
+        "void facade;",
+        "void mount;",
+        "void error;",
+        ""
+      ].join("\n")
+    );
+    fs.writeFileSync(
+      path.join(workdir, "tsconfig.json"),
+      `${JSON.stringify(
+        {
+          compilerOptions: {
+            allowImportingTsExtensions: true,
+            lib: ["ES2024", "DOM"],
+            module: "ESNext",
+            moduleResolution: "Bundler",
+            noEmit: true,
+            strict: true,
+            target: "ES2024",
+            types: []
+          },
+          include: ["index.ts"]
+        },
+        null,
+        2
+      )}\n`
+    );
     const tsc = spawnSync(process.execPath, [path.join(root, "node_modules/typescript/bin/tsc"), "--pretty", "false"], {
       cwd: workdir,
       encoding: "utf8"
@@ -350,45 +410,53 @@ function assertSdkTarballInstalls() {
     if (tsc.status !== 0) {
       throw new Error(`Installed SDK tarball types do not compile:\n${tsc.stdout}\n${tsc.stderr}`);
     }
-    fs.writeFileSync(path.join(workdir, "tsconfig.build.json"), `${JSON.stringify({
-      compilerOptions: {
-        lib: ["ES2024", "DOM"],
-        module: "ESNext",
-        moduleResolution: "Bundler",
-        outDir: "dist",
-        strict: true,
-        target: "ES2024",
-        types: []
-      },
-      include: ["index.ts"]
-    }, null, 2)}\n`);
-    const build = spawnSync(process.execPath, [
-      path.join(root, "node_modules/typescript/bin/tsc"),
-      "--project",
-      "tsconfig.build.json",
-      "--pretty",
-      "false"
-    ], {
-      cwd: workdir,
-      encoding: "utf8"
-    });
+    fs.writeFileSync(
+      path.join(workdir, "tsconfig.build.json"),
+      `${JSON.stringify(
+        {
+          compilerOptions: {
+            lib: ["ES2024", "DOM"],
+            module: "ESNext",
+            moduleResolution: "Bundler",
+            outDir: "dist",
+            strict: true,
+            target: "ES2024",
+            types: []
+          },
+          include: ["index.ts"]
+        },
+        null,
+        2
+      )}\n`
+    );
+    const build = spawnSync(
+      process.execPath,
+      [path.join(root, "node_modules/typescript/bin/tsc"), "--project", "tsconfig.build.json", "--pretty", "false"],
+      {
+        cwd: workdir,
+        encoding: "utf8"
+      }
+    );
     if (build.status !== 0) {
       throw new Error(`Installed SDK tarball consumer build failed:\n${build.stdout}\n${build.stderr}`);
     }
     if (!fs.existsSync(path.join(workdir, "dist/index.js"))) {
       throw new Error("Installed SDK tarball consumer build did not emit dist/index.js");
     }
-    fs.writeFileSync(path.join(workdir, "consumer.cjs"), [
-      'const sdk = require("@nuriteo/sdk");',
-      'if (typeof sdk.createContainer !== "function") throw new Error("missing createContainer");',
-      'if (typeof sdk.createPreviewRelay !== "function") throw new Error("missing createPreviewRelay");',
-      'if (typeof sdk.NuriteoServices !== "function") throw new Error("missing NuriteoServices");',
-      'if (typeof sdk.resolveNuriteoWorkerAssets !== "function") throw new Error("missing resolveNuriteoWorkerAssets");',
-      'if (typeof sdk.createNuriteoWebContainer !== "function") throw new Error("missing createNuriteoWebContainer");',
-      'if (typeof sdk.SdkError !== "function") throw new Error("missing SdkError");',
-      'if (sdk.protocolVersion !== 1) throw new Error("protocol version mismatch");',
-      ""
-    ].join("\n"));
+    fs.writeFileSync(
+      path.join(workdir, "consumer.cjs"),
+      [
+        'const sdk = require("@nuriteo/sdk");',
+        'if (typeof sdk.createContainer !== "function") throw new Error("missing createContainer");',
+        'if (typeof sdk.createPreviewRelay !== "function") throw new Error("missing createPreviewRelay");',
+        'if (typeof sdk.NuriteoServices !== "function") throw new Error("missing NuriteoServices");',
+        'if (typeof sdk.resolveNuriteoWorkerAssets !== "function") throw new Error("missing resolveNuriteoWorkerAssets");',
+        'if (typeof sdk.createNuriteoWebContainer !== "function") throw new Error("missing createNuriteoWebContainer");',
+        'if (typeof sdk.SdkError !== "function") throw new Error("missing SdkError");',
+        'if (sdk.protocolVersion !== 1) throw new Error("protocol version mismatch");',
+        ""
+      ].join("\n")
+    );
     const cjs = spawnSync(process.execPath, [path.join(workdir, "consumer.cjs")], {
       cwd: workdir,
       encoding: "utf8"
@@ -402,19 +470,26 @@ function assertSdkTarballInstalls() {
 }
 
 function assertCommonjsEntry() {
-  const cjs = spawnSync(process.execPath, ["-e", [
-    `const sdk = require(${JSON.stringify(path.join(packageRoot, "index.cjs"))});`,
-    'if (typeof sdk.createContainer !== "function") throw new Error("missing createContainer");',
-    'if (typeof sdk.createPreviewRelay !== "function") throw new Error("missing createPreviewRelay");',
-    'if (typeof sdk.NuriteoServices !== "function") throw new Error("missing NuriteoServices");',
-    'if (typeof sdk.resolveNuriteoWorkerAssets !== "function") throw new Error("missing resolveNuriteoWorkerAssets");',
-    'if (typeof sdk.createNuriteoWebContainer !== "function") throw new Error("missing createNuriteoWebContainer");',
-    'if (typeof sdk.SdkError !== "function") throw new Error("missing SdkError");',
-    'if (sdk.protocolVersion !== 1) throw new Error("protocol version mismatch");'
-  ].join("")], {
-    cwd: root,
-    encoding: "utf8"
-  });
+  const cjs = spawnSync(
+    process.execPath,
+    [
+      "-e",
+      [
+        `const sdk = require(${JSON.stringify(path.join(packageRoot, "index.cjs"))});`,
+        'if (typeof sdk.createContainer !== "function") throw new Error("missing createContainer");',
+        'if (typeof sdk.createPreviewRelay !== "function") throw new Error("missing createPreviewRelay");',
+        'if (typeof sdk.NuriteoServices !== "function") throw new Error("missing NuriteoServices");',
+        'if (typeof sdk.resolveNuriteoWorkerAssets !== "function") throw new Error("missing resolveNuriteoWorkerAssets");',
+        'if (typeof sdk.createNuriteoWebContainer !== "function") throw new Error("missing createNuriteoWebContainer");',
+        'if (typeof sdk.SdkError !== "function") throw new Error("missing SdkError");',
+        'if (sdk.protocolVersion !== 1) throw new Error("protocol version mismatch");'
+      ].join("")
+    ],
+    {
+      cwd: root,
+      encoding: "utf8"
+    }
+  );
   if (cjs.status !== 0) {
     throw new Error(`SDK CommonJS entry failed:\n${cjs.stdout}\n${cjs.stderr}`);
   }

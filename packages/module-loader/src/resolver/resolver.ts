@@ -9,7 +9,13 @@ import { nodeModulePaths, resolveFilename } from "./cjs.ts";
 import type { CjsParent } from "./cjs.ts";
 import { ResolutionError } from "./errors.ts";
 import type { ResolutionFailure } from "./errors.ts";
-import { isRelativeSpecifier, moduleResolve, packageResolve, parsePackageName, shouldBeTreatedAsRelativeOrAbsolutePath } from "./esm.ts";
+import {
+  isRelativeSpecifier,
+  moduleResolve,
+  packageResolve,
+  parsePackageName,
+  shouldBeTreatedAsRelativeOrAbsolutePath
+} from "./esm.ts";
 import type { Conditions } from "./esm.ts";
 import { getPackageScopeConfig, readPackageJson } from "./package-json.ts";
 import type { PackageConfig, PackageJsonCache } from "./package-json.ts";
@@ -31,7 +37,9 @@ export type Resolution =
   /** `data:` and other non-file URLs an `import` may name; loading decides whether they are supported. */
   | { readonly kind: "url"; readonly url: string };
 
-export type ResolveOutcome = { readonly ok: true; readonly resolution: Resolution } | { readonly ok: false; readonly failure: ResolutionFailure };
+export type ResolveOutcome =
+  | { readonly ok: true; readonly resolution: Resolution }
+  | { readonly ok: false; readonly failure: ResolutionFailure };
 
 /**
  * A filesystem change the resolver must hear about. `content` is a write to an existing file;
@@ -54,9 +62,15 @@ export type ResolverOptions = {
 };
 
 /** Node 24 adds `node-addons` unless `--no-addons`; no native addon can load here, so it is left out. */
-export const DEFAULT_CONDITIONS = { import: ["node", "import", "module-sync"], require: ["require", "node", "module-sync"] } as const;
+export const DEFAULT_CONDITIONS = {
+  import: ["node", "import", "module-sync"],
+  require: ["require", "node", "module-sync"]
+} as const;
 
-export const NODE_BUILTIN_NAMES: BuiltinNames = { withoutScheme: new Set(NODE_BUILTINS.withoutScheme), schemeOnly: new Set(NODE_BUILTINS.schemeOnly) };
+export const NODE_BUILTIN_NAMES: BuiltinNames = {
+  withoutScheme: new Set(NODE_BUILTINS.withoutScheme),
+  schemeOnly: new Set(NODE_BUILTINS.schemeOnly)
+};
 
 export function defaultSubstitutionTable(): SubstitutionTable {
   return parseSubstitutionTable(DEFAULT_SUBSTITUTIONS, (range) => parseRange(range) !== null);
@@ -64,7 +78,11 @@ export function defaultSubstitutionTable(): SubstitutionTable {
 
 export type ResolverStats = { resolves: number; cacheHits: number; fsRequests: number };
 
-type SubstitutionPlan = { readonly entry: Substitution; readonly replacement: string; readonly originalVersion: string | undefined };
+type SubstitutionPlan = {
+  readonly entry: Substitution;
+  readonly replacement: string;
+  readonly originalVersion: string | undefined;
+};
 
 function relativePosixPath(from: string, to: string): string {
   const fromParts = from.split("/").filter((part) => part !== "");
@@ -129,7 +147,8 @@ export class Resolver {
     this.#stats.clear();
     this.#realpaths.clear();
     const prefix = change.path.endsWith("/") ? change.path : `${change.path}/`;
-    for (const key of this.#packageJson.keys()) if (key === change.path || key.startsWith(prefix)) this.#packageJson.delete(key);
+    for (const key of this.#packageJson.keys())
+      if (key === change.path || key.startsWith(prefix)) this.#packageJson.delete(key);
   }
 
   resolveSync(request: ResolveRequest, fs: SyncFs): ResolveOutcome {
@@ -161,7 +180,10 @@ export class Resolver {
     const generation = this.#generation;
     let outcome: ResolveOutcome;
     try {
-      const resolution = request.mode === "import" ? yield* this.#resolveImport(request.specifier, request.parent) : yield* this.#resolveRequire(request.specifier, request.parent);
+      const resolution =
+        request.mode === "import"
+          ? yield* this.#resolveImport(request.specifier, request.parent)
+          : yield* this.#resolveRequire(request.specifier, request.parent);
       outcome = { ok: true, resolution };
     } catch (error) {
       if (!(error instanceof ResolutionError)) throw error;
@@ -186,7 +208,8 @@ export class Resolver {
       stat: (path) => this.#stat(path),
       requirableBuiltin: (request) => this.#requirableBuiltin(request),
       substitute: (specifier, base) => (substituting ? this.#substitute(specifier, base) : none()),
-      substituteRequire: (request, parent, conditions) => (substituting ? this.#substituteRequire(request, parent, conditions) : none())
+      substituteRequire: (request, parent, conditions) =>
+        substituting ? this.#substituteRequire(request, parent, conditions) : none()
     };
   }
 
@@ -208,7 +231,9 @@ export class Resolver {
 
   *#resolveImport(specifier: string, parent: string | undefined): Effect<Resolution> {
     const parentUrl = parent === undefined ? pathToFileUrl(`${this.#cwd.replace(/\/$/, "")}/`) : pathToFileUrl(parent);
-    const parsed = shouldBeTreatedAsRelativeOrAbsolutePath(specifier) ? URL.parse(specifier, parentUrl) : URL.parse(specifier);
+    const parsed = shouldBeTreatedAsRelativeOrAbsolutePath(specifier)
+      ? URL.parse(specifier, parentUrl)
+      : URL.parse(specifier);
     if (parsed !== null) {
       if (parsed.protocol === "data:") return { kind: "url", url: parsed.href };
       if (parsed.protocol === "node:") return { kind: "builtin", name: specifier.slice(5) };
@@ -217,9 +242,19 @@ export class Resolver {
     try {
       url = yield* moduleResolve(this.#state(), specifier, parentUrl, this.#importConditions);
     } catch (error) {
-      if (error instanceof ResolutionError && (error.code === "ERR_MODULE_NOT_FOUND" || error.code === "ERR_UNSUPPORTED_DIR_IMPORT")) {
-        const hint = yield* this.#commonJsHint(specifier.startsWith("file://") ? fileUrlToPath(specifier) : specifier, parentUrl);
-        if (hint !== undefined) throw new ResolutionError({ ...error.failure, message: `${error.failure.message}\nDid you mean to import ${JSON.stringify(hint)}?` });
+      if (
+        error instanceof ResolutionError &&
+        (error.code === "ERR_MODULE_NOT_FOUND" || error.code === "ERR_UNSUPPORTED_DIR_IMPORT")
+      ) {
+        const hint = yield* this.#commonJsHint(
+          specifier.startsWith("file://") ? fileUrlToPath(specifier) : specifier,
+          parentUrl
+        );
+        if (hint !== undefined)
+          throw new ResolutionError({
+            ...error.failure,
+            message: `${error.failure.message}\nDid you mean to import ${JSON.stringify(hint)}?`
+          });
       }
       throw error;
     }
@@ -235,7 +270,13 @@ export class Resolver {
     let found: string;
     try {
       // Node's temporary module has paths but no filename, so a relative hint resolves against the cwd.
-      const result = yield* resolveFilename(this.#state(), specifier, { filename: undefined, paths: nodeModulePaths(dirname(parent)), cwd: this.#cwd }, this.#requireConditions, this.#globalPaths);
+      const result = yield* resolveFilename(
+        this.#state(),
+        specifier,
+        { filename: undefined, paths: nodeModulePaths(dirname(parent)), cwd: this.#cwd },
+        this.#requireConditions,
+        this.#globalPaths
+      );
       if (result.kind !== "file") return undefined;
       found = result.path;
     } catch (error) {
@@ -244,21 +285,37 @@ export class Resolver {
     }
     if (isRelativeSpecifier(specifier)) {
       const parentHref = parentUrl.href;
-      found = relativePosixPath(parentHref.slice("file://".length, parentHref.lastIndexOf("/")), pathToFileUrl(found).pathname);
+      found = relativePosixPath(
+        parentHref.slice("file://".length, parentHref.lastIndexOf("/")),
+        pathToFileUrl(found).pathname
+      );
       if (!found.startsWith("../")) found = `./${found}`;
     } else if (isBareSpecifier(specifier)) {
       const slash = specifier.indexOf("/");
       const pkg = slash === -1 ? specifier : specifier.slice(0, slash);
       const needle = `/node_modules/${pkg}/`;
       const at = found.lastIndexOf(needle);
-      found = at === -1 ? pathToFileUrl(found).href : `${pkg}/${found.slice(at + needle.length).split("/").map(encodeURIComponent).join("/")}`;
+      found =
+        at === -1
+          ? pathToFileUrl(found).href
+          : `${pkg}/${found
+              .slice(at + needle.length)
+              .split("/")
+              .map(encodeURIComponent)
+              .join("/")}`;
     }
     return found !== specifier ? found : undefined;
   }
 
   *#resolveRequire(request: string, parent: string | undefined): Effect<Resolution> {
     const parentInfo: CjsParent = { filename: parent, cwd: this.#cwd };
-    const result = yield* resolveFilename(this.#state(), request, parentInfo, this.#requireConditions, this.#globalPaths);
+    const result = yield* resolveFilename(
+      this.#state(),
+      request,
+      parentInfo,
+      this.#requireConditions,
+      this.#globalPaths
+    );
     return result.kind === "builtin" ? result : { kind: "file", path: result.path, search: "", hash: "" };
   }
 
@@ -274,7 +331,8 @@ export class Resolver {
 
   *#plan(specifier: string, parentPath: string): Effect<SubstitutionPlan | undefined> {
     const table = this.#table;
-    if (table === null || !isBareSpecifier(specifier) || specifier[0] === "#" || URL.canParse(specifier)) return undefined;
+    if (table === null || !isBareSpecifier(specifier) || specifier[0] === "#" || URL.canParse(specifier))
+      return undefined;
     let name: string;
     let subpath: string;
     try {
@@ -305,7 +363,10 @@ export class Resolver {
   *#checkReplacement(plan: SubstitutionPlan, parentPath: string, error: ResolutionError | undefined): Effect<void> {
     const { entry, originalVersion } = plan;
     const wanted = entry.replacement.versions === "=" ? originalVersion : entry.replacement.versions;
-    const installed = yield* this.#installed(entry.replacement.package, dirname(this.#replacementParent(plan, parentPath)));
+    const installed = yield* this.#installed(
+      entry.replacement.package,
+      dirname(this.#replacementParent(plan, parentPath))
+    );
     const install = `npm install ${entry.replacement.package}${wanted === undefined || wanted === "*" ? "" : `@${wanted}`}`;
     const why = `"${entry.package}" is replaced by "${entry.replacement.package}" in the browser kernel: ${entry.reason}`;
     if (installed === null) {
@@ -313,7 +374,11 @@ export class Resolver {
         entry.replacement.from === undefined
           ? `${entry.replacement.package} is not installed. Install it with: ${install}`
           : `${entry.replacement.package} is not in ${entry.replacement.from}, where the environment is configured to provide it.`;
-      throw new ResolutionError({ code: "ERR_VK_SUBSTITUTE_NOT_INSTALLED", errorClass: "Error", message: `${why}\n${missing}` });
+      throw new ResolutionError({
+        code: "ERR_VK_SUBSTITUTE_NOT_INSTALLED",
+        errorClass: "Error",
+        message: `${why}\n${missing}`
+      });
     }
     const range = wanted === undefined ? null : parseRange(wanted);
     if (installed.version !== undefined && range !== null && !satisfies(installed.version, range)) {
@@ -333,7 +398,12 @@ export class Resolver {
     if (plan === undefined) return undefined;
     let resolved: URL;
     try {
-      resolved = yield* packageResolve(this.#state(false), plan.replacement, pathToFileUrl(this.#replacementParent(plan, parentPath)), this.#importConditions);
+      resolved = yield* packageResolve(
+        this.#state(false),
+        plan.replacement,
+        pathToFileUrl(this.#replacementParent(plan, parentPath)),
+        this.#importConditions
+      );
     } catch (error) {
       if (!(error instanceof ResolutionError)) throw error;
       yield* this.#checkReplacement(plan, parentPath, error);
@@ -349,7 +419,13 @@ export class Resolver {
     if (plan === undefined) return undefined;
     let result;
     try {
-      result = yield* resolveFilename(this.#state(false), plan.replacement, { ...parent, filename: this.#replacementParent(plan, parent.filename) }, conditions, this.#globalPaths);
+      result = yield* resolveFilename(
+        this.#state(false),
+        plan.replacement,
+        { ...parent, filename: this.#replacementParent(plan, parent.filename) },
+        conditions,
+        this.#globalPaths
+      );
     } catch (error) {
       if (!(error instanceof ResolutionError)) throw error;
       yield* this.#checkReplacement(plan, parent.filename, error);
@@ -359,8 +435,18 @@ export class Resolver {
     return result.kind === "file" ? result.path : undefined;
   }
 
-  get stateCacheSizes(): { readonly results: number; readonly stats: number; readonly realpaths: number; readonly packageJson: number } {
-    return { results: this.#results.size, stats: this.#stats.size, realpaths: this.#realpaths.size, packageJson: this.#packageJson.size };
+  get stateCacheSizes(): {
+    readonly results: number;
+    readonly stats: number;
+    readonly realpaths: number;
+    readonly packageJson: number;
+  } {
+    return {
+      results: this.#results.size,
+      stats: this.#stats.size,
+      realpaths: this.#realpaths.size,
+      packageJson: this.#packageJson.size
+    };
   }
 }
 

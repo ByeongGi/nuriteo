@@ -17,9 +17,20 @@ import { Feedback } from "@/projects/_components/feedback.tsx";
 import { ProjectChangesView } from "@/projects/_components/project-changes-view.tsx";
 import { useProjectHistoryCompare } from "@/projects/_hooks/use-project-history-compare.ts";
 import { useProjectHistoryPanel } from "@/projects/_hooks/use-project-history-panel.ts";
-import type { HistoryReference, ProjectHistoryState, RestoredProjectHead } from "@/projects/_hooks/use-project-history-panel.ts";
+import type {
+  HistoryReference,
+  ProjectHistoryState,
+  RestoredProjectHead
+} from "@/projects/_hooks/use-project-history-panel.ts";
 import { changeSummary } from "@/projects/_utils/project-changes.ts";
-import { VERSION_PAGE_SIZE, formatBytes, formatTimestamp, historyLoadedStatus, parseTreeReferenceValue, treeReferenceValue } from "@/projects/_utils/project-history.ts";
+import {
+  VERSION_PAGE_SIZE,
+  formatBytes,
+  formatTimestamp,
+  historyLoadedStatus,
+  parseTreeReferenceValue,
+  treeReferenceValue
+} from "@/projects/_utils/project-history.ts";
 
 export type { ProjectHistoryState, RestoredProjectHead };
 
@@ -33,7 +44,15 @@ interface Props {
   readonly projectEtag?: string;
 }
 
-export function ProjectHistoryPanel({ hasLocalDraft, onProjectCommit, onReloadProject, onResumeRestoredSave, initialState, project, projectEtag }: Props) {
+export function ProjectHistoryPanel({
+  hasLocalDraft,
+  onProjectCommit,
+  onReloadProject,
+  onResumeRestoredSave,
+  initialState,
+  project,
+  projectEtag
+}: Props) {
   const t = useMessages();
   const locale = useLocale();
   const h = t.projectPanels.history;
@@ -59,13 +78,25 @@ export function ProjectHistoryPanel({ hasLocalDraft, onProjectCommit, onReloadPr
   const history = useProjectHistoryCompare(project.id);
   const compareChoices = [
     { label: c.current, value: treeReferenceValue({ kind: "current" }) },
-    ...versions.map((version) => ({ label: formatMessage(c.versionChoice, { name: version.name }), value: treeReferenceValue({ kind: "version", id: version.id }) })),
-    ...recovery.map((checkpoint) => ({ label: formatMessage(c.recoveryChoice, { position: checkpoint.position, time: formatTimestamp(checkpoint.createdAt, locale) }), value: treeReferenceValue({ kind: "recovery", id: checkpoint.id }) }))
+    ...versions.map((version) => ({
+      label: formatMessage(c.versionChoice, { name: version.name }),
+      value: treeReferenceValue({ kind: "version", id: version.id })
+    })),
+    ...recovery.map((checkpoint) => ({
+      label: formatMessage(c.recoveryChoice, {
+        position: checkpoint.position,
+        time: formatTimestamp(checkpoint.createdAt, locale)
+      }),
+      value: treeReferenceValue({ kind: "recovery", id: checkpoint.id })
+    }))
   ];
   const labelFor = (value: string) => compareChoices.find((choice) => choice.value === value)?.label ?? value;
   const compareWithCurrent = (item: HistoryReference) => {
     const value = treeReferenceValue({ kind: item.kind, id: item.id });
-    void history.compare({ reference: { kind: item.kind, id: item.id }, label: labelFor(value) }, { reference: { kind: "current" }, label: c.current });
+    void history.compare(
+      { reference: { kind: item.kind, id: item.id }, label: labelFor(value) },
+      { reference: { kind: "current" }, label: c.current }
+    );
   };
   const submitCompare = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -83,26 +114,65 @@ export function ProjectHistoryPanel({ hasLocalDraft, onProjectCommit, onReloadPr
   const isInitialSummary = status === historyLoadedStatus(versions.length, recovery.length, t);
 
   const reloadAction = stale ? <Button onClick={onReloadProject}>{h.reloadLatest}</Button> : undefined;
-  const resumeRestoredAction = restoredHead !== undefined && !archived && hasLocalDraft
-    ? <Button onClick={() => onResumeRestoredSave(restoredHead)}>{h.resumeRestored}</Button>
-    : undefined;
+  const resumeRestoredAction =
+    restoredHead !== undefined && !archived && hasLocalDraft ? (
+      <Button onClick={() => onResumeRestoredSave(restoredHead)}>{h.resumeRestored}</Button>
+    ) : undefined;
   const draftNotice = hasLocalDraft ? h.draftKept : h.openStudioToContinue;
   const createLabel = isMutating ? h.working : h.createVersion;
-  const loadMoreLabel = isLoadingMore ? t.projectPanels.common.loading : formatMessage(h.loadMore, { count: VERSION_PAGE_SIZE });
-  const moreVersions = cursor === null ? undefined : <Button className="w-full" disabled={isLoadingMore} onClick={() => void loadMore()}>{loadMoreLabel}</Button>;
+  const loadMoreLabel = isLoadingMore
+    ? t.projectPanels.common.loading
+    : formatMessage(h.loadMore, { count: VERSION_PAGE_SIZE });
+  const moreVersions =
+    cursor === null ? undefined : (
+      <Button className="w-full" disabled={isLoadingMore} onClick={() => void loadMore()}>
+        {loadMoreLabel}
+      </Button>
+    );
 
   return (
     <>
-      {archived ? <Badge className="justify-self-start" variant="status">{h.archived}</Badge> : null}
-      <p className={isInitialSummary ? "sr-only" : "m-0 rounded-lg bg-subtle px-4 py-3 text-sm text-foreground"} role="status">{status}</p>
-      {error !== undefined && <Feedback action={reloadAction} tone="error">{error}</Feedback>}
-      {restoredHead !== undefined && <Feedback action={resumeRestoredAction} tone="success">{draftNotice}</Feedback>}
+      {archived ? (
+        <Badge className="justify-self-start" variant="status">
+          {h.archived}
+        </Badge>
+      ) : null}
+      <p
+        className={isInitialSummary ? "sr-only" : "m-0 rounded-lg bg-subtle px-4 py-3 text-sm text-foreground"}
+        role="status"
+      >
+        {status}
+      </p>
+      {error !== undefined && (
+        <Feedback action={reloadAction} tone="error">
+          {error}
+        </Feedback>
+      )}
+      {restoredHead !== undefined && (
+        <Feedback action={resumeRestoredAction} tone="success">
+          {draftNotice}
+        </Feedback>
+      )}
 
       {!archived && (
         <Panel description={h.newVersionDescription} title={h.newVersionTitle}>
-          <form aria-busy={isMutating} className="grid items-start gap-3 sm:[&>[data-slot=button]]:mt-[1.5625rem] sm:grid-cols-[minmax(0,1fr)_auto]" onSubmit={createVersion}>
-            <TextField autoComplete="off" disabled={isMutating || projectEtag === undefined} label={h.versionName} maxLength={200} name="versionName" placeholder={h.versionNamePlaceholder} required />
-            <Button disabled={isMutating || projectEtag === undefined} type="submit">{createLabel}</Button>
+          <form
+            aria-busy={isMutating}
+            className="grid items-start gap-3 sm:[&>[data-slot=button]]:mt-[1.5625rem] sm:grid-cols-[minmax(0,1fr)_auto]"
+            onSubmit={createVersion}
+          >
+            <TextField
+              autoComplete="off"
+              disabled={isMutating || projectEtag === undefined}
+              label={h.versionName}
+              maxLength={200}
+              name="versionName"
+              placeholder={h.versionNamePlaceholder}
+              required
+            />
+            <Button disabled={isMutating || projectEtag === undefined} type="submit">
+              {createLabel}
+            </Button>
           </form>
         </Panel>
       )}
@@ -138,7 +208,10 @@ export function ProjectHistoryPanel({ hasLocalDraft, onProjectCommit, onReloadPr
             kind: "recovery" as const,
             label: formatMessage(h.recoveryLabel, { position: checkpoint.position }),
             createdAt: checkpoint.createdAt,
-            detail: formatMessage(h.fileSummary, { count: checkpoint.fileCount, size: formatBytes(checkpoint.physicalBytes) })
+            detail: formatMessage(h.fileSummary, {
+              count: checkpoint.fileCount,
+              size: formatBytes(checkpoint.physicalBytes)
+            })
           }))}
           onCompare={compareWithCurrent}
           onRestore={openRestore}
@@ -149,16 +222,40 @@ export function ProjectHistoryPanel({ hasLocalDraft, onProjectCommit, onReloadPr
         {compareChoices.length < 2 ? (
           <p className="m-0 text-sm text-muted-foreground">{c.needsHistory}</p>
         ) : (
-          <form aria-busy={history.comparing} className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]" key={compareChoices.map((choice) => choice.value).join()} onSubmit={submitCompare}>
-            <SelectField defaultValue={compareChoices[1]?.value ?? ""} disabled={history.comparing} label={c.from} name="compareFrom" options={compareChoices} required />
-            <SelectField defaultValue={compareChoices[0]?.value ?? ""} disabled={history.comparing} label={c.to} name="compareTo" options={compareChoices} required />
-            <Button disabled={history.comparing} type="submit">{compareLabel}</Button>
+          <form
+            aria-busy={history.comparing}
+            className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+            key={compareChoices.map((choice) => choice.value).join()}
+            onSubmit={submitCompare}
+          >
+            <SelectField
+              defaultValue={compareChoices[1]?.value ?? ""}
+              disabled={history.comparing}
+              label={c.from}
+              name="compareFrom"
+              options={compareChoices}
+              required
+            />
+            <SelectField
+              defaultValue={compareChoices[0]?.value ?? ""}
+              disabled={history.comparing}
+              label={c.to}
+              name="compareTo"
+              options={compareChoices}
+              required
+            />
+            <Button disabled={history.comparing} type="submit">
+              {compareLabel}
+            </Button>
           </form>
         )}
         {history.error === undefined ? null : <Feedback tone="error">{history.error}</Feedback>}
         {history.comparison === undefined ? null : (
           <>
-            <p className="m-0 text-sm text-foreground" role="status">{history.comparison.fromLabel} → {history.comparison.toLabel} · {changeSummary(history.comparison.files, t)}</p>
+            <p className="m-0 text-sm text-foreground" role="status">
+              {history.comparison.fromLabel} → {history.comparison.toLabel} ·{" "}
+              {changeSummary(history.comparison.files, t)}
+            </p>
             <ProjectChangesView
               emptyText={c.same}
               files={history.comparison.files}
@@ -175,7 +272,11 @@ export function ProjectHistoryPanel({ hasLocalDraft, onProjectCommit, onReloadPr
         confirmLabel={isMutating ? h.restoring : h.restoreHere}
         description={pendingRestore === undefined ? "" : restoreConsequence(pendingRestore, hasLocalDraft, t, locale)}
         open={pendingRestore !== undefined}
-        title={pendingRestore === undefined ? h.restoreTitle : formatMessage(h.restoreNamedTitle, { label: pendingRestore.label })}
+        title={
+          pendingRestore === undefined
+            ? h.restoreTitle
+            : formatMessage(h.restoreNamedTitle, { label: pendingRestore.label })
+        }
         tone="danger"
         onCancel={closeRestore}
         onConfirm={() => void confirmRestore()}
@@ -190,9 +291,22 @@ function restoreConsequence(reference: HistoryReference, hasLocalDraft: boolean,
   return formatMessage(h.restoreConsequence, { draft, time: formatTimestamp(reference.createdAt, locale) });
 }
 
-interface HistoryListItem extends HistoryReference { readonly detail: string }
+interface HistoryListItem extends HistoryReference {
+  readonly detail: string;
+}
 
-function HistoryList({ archived, emptyText, emptyTitle, heading, isLoading, isMutating, items, more, onCompare, onRestore }: {
+function HistoryList({
+  archived,
+  emptyText,
+  emptyTitle,
+  heading,
+  isLoading,
+  isMutating,
+  items,
+  more,
+  onCompare,
+  onRestore
+}: {
   readonly archived: boolean;
   readonly emptyText: string;
   readonly emptyTitle: string;
@@ -208,20 +322,44 @@ function HistoryList({ archived, emptyText, emptyTitle, heading, isLoading, isMu
   const locale = useLocale();
   const h = t.projectPanels.history;
   return (
-    <Panel actions={<Badge size="sm">{formatMessage(h.itemCount, { count: items.length })}</Badge>} flush footer={more} title={heading}>
-      {isLoading ? <p className="m-0 px-5 py-4 text-sm text-muted-foreground">{t.projectPanels.common.loading}</p> : null}
+    <Panel
+      actions={<Badge size="sm">{formatMessage(h.itemCount, { count: items.length })}</Badge>}
+      flush
+      footer={more}
+      title={heading}
+    >
+      {isLoading ? (
+        <p className="m-0 px-5 py-4 text-sm text-muted-foreground">{t.projectPanels.common.loading}</p>
+      ) : null}
       {!isLoading && items.length === 0 ? <EmptyState title={emptyTitle}>{emptyText}</EmptyState> : null}
       {items.length > 0 && (
         <ol className="m-0 grid max-h-[32rem] list-none overflow-y-auto p-0">
           {items.map((item) => (
-            <li className="flex min-h-16 items-center justify-between gap-4 px-5 py-3 max-[48rem]:px-4 [&+&]:border-t [&+&]:border-muted-border" key={item.id}>
+            <li
+              className="flex min-h-16 items-center justify-between gap-4 px-5 py-3 max-[48rem]:px-4 [&+&]:border-t [&+&]:border-muted-border"
+              key={item.id}
+            >
               <div className="grid min-w-0 gap-0.5">
-                <strong className="truncate text-sm font-semibold text-foreground" title={item.label}>{item.label}</strong>
-                <p className="m-0 text-xs text-muted-foreground">{formatTimestamp(item.createdAt, locale)} · {item.detail}</p>
+                <strong className="truncate text-sm font-semibold text-foreground" title={item.label}>
+                  {item.label}
+                </strong>
+                <p className="m-0 text-xs text-muted-foreground">
+                  {formatTimestamp(item.createdAt, locale)} · {item.detail}
+                </p>
               </div>
               <span className="flex shrink-0 gap-2">
-                <Button aria-label={formatMessage(h.compareLabel, { label: item.label })} variant="ghost" onClick={() => onCompare(item)}>{h.compare}</Button>
-                {archived ? null : <Button disabled={isMutating} onClick={(event) => onRestore(item, event.currentTarget)}>{h.restore}</Button>}
+                <Button
+                  aria-label={formatMessage(h.compareLabel, { label: item.label })}
+                  variant="ghost"
+                  onClick={() => onCompare(item)}
+                >
+                  {h.compare}
+                </Button>
+                {archived ? null : (
+                  <Button disabled={isMutating} onClick={(event) => onRestore(item, event.currentTarget)}>
+                    {h.restore}
+                  </Button>
+                )}
               </span>
             </li>
           ))}

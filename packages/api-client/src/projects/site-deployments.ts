@@ -291,8 +291,13 @@ function validSegment(segment: string): boolean {
 
 function parseSite(value: unknown): ProjectSite {
   const record = readExactRecord(value, [
-    "buildCommand", "currentDeploymentId", "hostingAvailable", "limits", "outputDirectory",
-    "spaFallback", "url"
+    "buildCommand",
+    "currentDeploymentId",
+    "hostingAvailable",
+    "limits",
+    "outputDirectory",
+    "spaFallback",
+    "url"
   ]);
   const limits = readExactRecord(record.limits, ["maxDeployments", "maxFileBytes", "maxFiles", "maxTotalBytes"]);
   const hostingAvailable = readBoolean(record, "hostingAvailable");
@@ -302,7 +307,8 @@ function parseSite(value: unknown): ProjectSite {
     hostingAvailable,
     url,
     outputDirectory: readOutputDirectory(record, "outputDirectory"),
-    buildCommand: record.buildCommand === null ? null : readBoundedString(record, "buildCommand", 4 * MAX_BUILD_COMMAND_CHARS),
+    buildCommand:
+      record.buildCommand === null ? null : readBoundedString(record, "buildCommand", 4 * MAX_BUILD_COMMAND_CHARS),
     spaFallback: readBoolean(record, "spaFallback"),
     currentDeploymentId: record.currentDeploymentId === null ? null : readUuidV7(record, "currentDeploymentId"),
     limits: {
@@ -332,8 +338,18 @@ function parseCreated(value: unknown): CreatedDeployment {
 
 function parseDeployment(value: unknown): SiteDeployment {
   const record = readExactRecord(value, [
-    "createdAt", "createdByDisplayName", "failureCode", "fileCount", "id", "isCurrent", "readyAt",
-    "spaFallback", "state", "target", "totalBytes", "url"
+    "createdAt",
+    "createdByDisplayName",
+    "failureCode",
+    "fileCount",
+    "id",
+    "isCurrent",
+    "readyAt",
+    "spaFallback",
+    "state",
+    "target",
+    "totalBytes",
+    "url"
   ]);
   const state = readEnum(record, "state", DEPLOYMENT_STATES);
   const failureCode = record.failureCode === null ? null : readBoundedString(record, "failureCode", 64);
@@ -472,7 +488,11 @@ function validateId(value: string): string {
 
 function projectPath(input: SiteProjectInput): `/${string}` {
   const owner = input.owner;
-  if (typeof owner !== "object" || owner === null || (owner.ownerType !== "user" && owner.ownerType !== "organization")) {
+  if (
+    typeof owner !== "object" ||
+    owner === null ||
+    (owner.ownerType !== "user" && owner.ownerType !== "organization")
+  ) {
     throw new ApiConfigurationError("The Project owner is invalid.");
   }
   const segment = owner.ownerType === "user" ? "users" : "organizations";

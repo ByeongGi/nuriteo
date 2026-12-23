@@ -31,26 +31,38 @@ const COLD = process.env["COLD"] !== "0";
 const BURST = Number(process.env["BURST"] ?? "50");
 const WARM = process.env["WARM"] === undefined ? {} : { warm: Number(process.env["WARM"]) };
 const here = path.resolve(import.meta.dirname, "../../..");
-const SIDES: readonly (readonly [string, string])[] = (process.env["SIDES"] ?? `this=${here}`).split(",").map((side) => {
-  const [name = "", root = ""] = side.split("=");
-  return [name, path.resolve(root)] as const;
-});
+const SIDES: readonly (readonly [string, string])[] = (process.env["SIDES"] ?? `this=${here}`)
+  .split(",")
+  .map((side) => {
+    const [name = "", root = ""] = side.split("=");
+    return [name, path.resolve(root)] as const;
+  });
 
 const DIR = "/workspace/bench";
 const HELLO = 'import os from "node:os";\nconsole.log("hello", os.platform());\n';
-type Workload = { readonly name: string; readonly path: string; readonly argv: readonly string[]; readonly stdout: string };
+type Workload = {
+  readonly name: string;
+  readonly path: string;
+  readonly argv: readonly string[];
+  readonly stdout: string;
+};
 const WORKLOADS: readonly Workload[] = [
   { name: "true", path: "/bin/true", argv: ["true"], stdout: "" },
   { name: "sh -c true", path: "/bin/sh", argv: ["sh", "-c", "true"], stdout: "" },
   { name: "node -e 0", path: "/bin/node", argv: ["node", "-e", "0"], stdout: "" },
   { name: "node hello.mjs", path: "/bin/node", argv: ["node", "hello.mjs"], stdout: "hello linux\n" }
-].filter((workload) => process.env["PROGRAMS"] === undefined || process.env["PROGRAMS"].split(",").includes(workload.name));
+].filter(
+  (workload) => process.env["PROGRAMS"] === undefined || process.env["PROGRAMS"].split(",").includes(workload.name)
+);
 
 /** Spans between consecutive marks; a missing mark leaves its span out. */
 const PHASES = [
   ["worker start", (s: SpawnSample) => (s.marks === undefined ? undefined : s.marks.begun - s.start)],
   ["runtime load", (s: SpawnSample) => (s.marks === undefined ? undefined : s.marks.loaded - s.marks.begun)],
-  ["launch", (s: SpawnSample) => (s.marks === undefined ? undefined : s.marks.entered - Math.max(s.marks.loaded, s.start))],
+  [
+    "launch",
+    (s: SpawnSample) => (s.marks === undefined ? undefined : s.marks.entered - Math.max(s.marks.loaded, s.start))
+  ],
   ["program", (s: SpawnSample) => (s.marks === undefined ? undefined : s.marks.exited - s.marks.entered)],
   ["exit and reap", (s: SpawnSample) => (s.marks === undefined ? undefined : s.reaped - s.marks.exited)]
 ] as const;
@@ -71,14 +83,21 @@ type Side = { readonly name: string; readonly session: Session };
 
 async function bootPage(page: Page): Promise<void> {
   await page.waitForFunction(() => Reflect.get(globalThis, "__vkPageReady") === true);
-  const booted = await page.evaluate(({ entry, warm }) => window.vk.boot({ processWorker: entry, ...warm }), { entry: ENTRY, warm: WARM });
+  const booted = await page.evaluate(({ entry, warm }) => window.vk.boot({ processWorker: entry, ...warm }), {
+    entry: ENTRY,
+    warm: WARM
+  });
   if (!booted.isolated || !booted.controlled) throw new Error(`page not ready: ${JSON.stringify(booted)}`);
 }
 
 async function open(root: string): Promise<Session> {
-  const { startServer } = (await import(path.join(root, "packages/module-loader/test/browser/server.ts"))) as typeof import("../../../packages/module-loader/test/browser/server.ts");
+  const { startServer } = (await import(
+    path.join(root, "packages/module-loader/test/browser/server.ts")
+  )) as typeof import("../../../packages/module-loader/test/browser/server.ts");
   const server = await startServer({ runtimeCache: CACHE });
-  const browser = await chromium.launch(chromePath === undefined ? { headless: true } : { headless: true, executablePath: chromePath });
+  const browser = await chromium.launch(
+    chromePath === undefined ? { headless: true } : { headless: true, executablePath: chromePath }
+  );
   const page = await browser.newPage();
   page.on("pageerror", (error) => console.error(`page error: ${error.message}`));
   await page.goto(server.url);
@@ -101,11 +120,17 @@ async function batch(side: Side, workload: Workload, count: number): Promise<Spa
     ({ path: file, argv, count: spawns, cwd, stdout }) => window.vk.spawnBatch(file, argv, spawns, { cwd, stdout }),
     { path: workload.path, argv: workload.argv, count, cwd: DIR, stdout: workload.stdout }
   );
-  if (result.firstError !== undefined) console.error(`${side.name} ${workload.name}: ${result.errors} errors, first ${result.firstError}`);
+  if (result.firstError !== undefined)
+    console.error(`${side.name} ${workload.name}: ${result.errors} errors, first ${result.firstError}`);
   return result;
 }
 
-console.log(`load average ${os.loadavg().map((value) => value.toFixed(2)).join(" ")}, ${os.cpus().length} cores; runs ${RUNS}, spawns ${SPAWNS}, cache ${CACHE}, entry ${ENTRY}`);
+console.log(
+  `load average ${os
+    .loadavg()
+    .map((value) => value.toFixed(2))
+    .join(" ")}, ${os.cpus().length} cores; runs ${RUNS}, spawns ${SPAWNS}, cache ${CACHE}, entry ${ENTRY}`
+);
 const sides: Side[] = [];
 try {
   for (const [name, root] of SIDES) {
@@ -141,13 +166,18 @@ try {
         }
       }
     }
-    console.log(`run ${run + 1}/${RUNS}: ${[...warm].map(([name, runs]) => `${name} ${ms(quantile((runs.at(-1) ?? []).map(total), 0.5))}`).join(", ")}`);
+    console.log(
+      `run ${run + 1}/${RUNS}: ${[...warm].map(([name, runs]) => `${name} ${ms(quantile((runs.at(-1) ?? []).map(total), 0.5))}`).join(", ")}`
+    );
   }
   const bursts = new Map<string, number[]>();
   for (let run = 0; BURST > 0 && run < RUNS; run += 1) {
     for (const workload of WORKLOADS.filter((candidate) => candidate.path !== "/bin/node")) {
       for (const side of run % 2 === 0 ? sides : [...sides].reverse()) {
-        const result = await side.session.page.evaluate(({ path: file, argv, count }) => window.vk.burst(file, argv, count), { path: workload.path, argv: workload.argv, count: BURST });
+        const result = await side.session.page.evaluate(
+          ({ path: file, argv, count }) => window.vk.burst(file, argv, count),
+          { path: workload.path, argv: workload.argv, count: BURST }
+        );
         errors += result.errors;
         spawned += result.reaped.length;
         bursts.set(key(side, workload), [...(bursts.get(key(side, workload)) ?? []), Math.max(...result.reaped)]);
@@ -155,7 +185,10 @@ try {
     }
   }
   console.log(`\nspawns ${spawned}, errors ${errors}`);
-  for (const [name, lasts] of bursts) console.log(`burst of ${BURST} | ${name}: last reaped at median ${ms(quantile(lasts, 0.5))} ms (${ms(Math.min(...lasts))}-${ms(Math.max(...lasts))}), ${ms(quantile(lasts, 0.5) / BURST)} ms per process`);
+  for (const [name, lasts] of bursts)
+    console.log(
+      `burst of ${BURST} | ${name}: last reaped at median ${ms(quantile(lasts, 0.5))} ms (${ms(Math.min(...lasts))}-${ms(Math.max(...lasts))}), ${ms(quantile(lasts, 0.5) / BURST)} ms per process`
+    );
   for (const workload of WORKLOADS) {
     console.log(`\n${workload.name}`);
     for (const side of sides) {
@@ -163,14 +196,32 @@ try {
       const medians = runs.map((samples) => quantile(samples.map(total), 0.5));
       const pooled = runs.flat();
       const marked = pooled.filter((sample) => sample.marks !== undefined).length;
-      const phases = PHASES.map(([name, span]) => `${name} ${ms(quantile(pooled.map(span).filter((value) => value !== undefined), 0.5))}`).join(", ");
+      const phases = PHASES.map(
+        ([name, span]) =>
+          `${name} ${ms(
+            quantile(
+              pooled.map(span).filter((value) => value !== undefined),
+              0.5
+            )
+          )}`
+      ).join(", ");
       console.log(
         `  ${side.name} warm: median ${ms(quantile(medians, 0.5))} ms (run medians ${ms(Math.min(...medians))}-${ms(Math.max(...medians))}), pooled p10 ${ms(quantile(pooled.map(total), 0.1))} p90 ${ms(quantile(pooled.map(total), 0.9))} over ${pooled.length}; ${marked} marked: ${phases}`
       );
       const colds = cold.get(key(side, workload)) ?? [];
       if (colds.length > 0) {
-        const coldPhases = PHASES.map(([name, span]) => `${name} ${ms(quantile(colds.map(span).filter((value) => value !== undefined), 0.5))}`).join(", ");
-        console.log(`  ${side.name} cold: median ${ms(quantile(colds.map(total), 0.5))} ms (${ms(Math.min(...colds.map(total)))}-${ms(Math.max(...colds.map(total)))}) over ${colds.length}: ${coldPhases}`);
+        const coldPhases = PHASES.map(
+          ([name, span]) =>
+            `${name} ${ms(
+              quantile(
+                colds.map(span).filter((value) => value !== undefined),
+                0.5
+              )
+            )}`
+        ).join(", ");
+        console.log(
+          `  ${side.name} cold: median ${ms(quantile(colds.map(total), 0.5))} ms (${ms(Math.min(...colds.map(total)))}-${ms(Math.max(...colds.map(total)))}) over ${colds.length}: ${coldPhases}`
+        );
       }
     }
   }

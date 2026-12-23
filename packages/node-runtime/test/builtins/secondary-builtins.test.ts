@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 
-import {
-  BrowserProcess,
-  createBuiltinLoader,
-  processBuiltin
-} from "../../../node-runtime/src/index.ts";
+import { BrowserProcess, createBuiltinLoader, processBuiltin } from "../../../node-runtime/src/index.ts";
 import { runUnsafeCommonJsForLocalTests } from "../../../node-runtime/src/bootstrap.ts";
 
 function exercisePortableBuiltins({ path, url, assertModule }) {
@@ -27,17 +23,20 @@ function exercisePortableBuiltins({ path, url, assertModule }) {
   assert.equal(fileUrl.href, "file:///workspace/hello%20world.txt");
   assert.equal(url.fileURLToPath(fileUrl), "/workspace/hello world.txt");
   const httpOptions = url.urlToHttpOptions(new URL("https://user:pw@example.test:8443/a?b=1#c"));
-  assert.deepEqual({ ...httpOptions }, {
-    protocol: "https:",
-    hostname: "example.test",
-    hash: "#c",
-    search: "?b=1",
-    pathname: "/a",
-    path: "/a?b=1",
-    href: "https://user:pw@example.test:8443/a?b=1#c",
-    port: 8443,
-    auth: "user:pw"
-  });
+  assert.deepEqual(
+    { ...httpOptions },
+    {
+      protocol: "https:",
+      hostname: "example.test",
+      hash: "#c",
+      search: "?b=1",
+      pathname: "/a",
+      path: "/a?b=1",
+      href: "https://user:pw@example.test:8443/a?b=1#c",
+      port: 8443,
+      auth: "user:pw"
+    }
+  );
   assertModule.ok(true);
   assertModule.equal("1", 1);
   assertModule.strictEqual(1, 1);
@@ -113,7 +112,11 @@ assert.deepEqual(vmContext.runtimeEntries, { page: true });
 const stream = requireBuiltin("node:stream");
 const transformed = stream.pipeline(
   stream.Readable.from([new TextEncoder().encode("action-body")]),
-  new stream.Transform({ transform(chunk, _encoding, callback) { callback(null, chunk); } }),
+  new stream.Transform({
+    transform(chunk, _encoding, callback) {
+      callback(null, chunk);
+    }
+  }),
   () => {}
 );
 const transformedChunks = [];
@@ -152,7 +155,10 @@ assert.deepEqual(moduleBuiltin.Module._nodeModulePaths("/workspace/app"), [
   "/workspace/node_modules",
   "/node_modules"
 ]);
-assert.deepEqual(moduleBuiltin._nodeModulePaths("/workspace/app"), moduleBuiltin.Module._nodeModulePaths("/workspace/app"));
+assert.deepEqual(
+  moduleBuiltin._nodeModulePaths("/workspace/app"),
+  moduleBuiltin.Module._nodeModulePaths("/workspace/app")
+);
 assert.equal(moduleBuiltin.Module._resolveFilename("node:path"), "node:path");
 
 const processModule = requireBuiltin("process");
@@ -172,10 +178,20 @@ assert.equal(processModule.stdin.setRawMode(true), processModule.stdin);
 assert.equal(processModule.stdin.pause(), processModule.stdin);
 assert.equal(processModule.stdin.resume(), processModule.stdin);
 let stdoutFlushed = false;
-assert.equal(processModule.stdout.write("", () => { stdoutFlushed = true; }), true);
+assert.equal(
+  processModule.stdout.write("", () => {
+    stdoutFlushed = true;
+  }),
+  true
+);
 assert.equal(stdoutFlushed, true);
 let stderrFlushed = false;
-assert.equal(processModule.stderr.write("", "utf8", () => { stderrFlushed = true; }), true);
+assert.equal(
+  processModule.stderr.write("", "utf8", () => {
+    stderrFlushed = true;
+  }),
+  true
+);
 assert.equal(stderrFlushed, true);
 processModule.chdir("app");
 assert.equal(processModule.cwd(), "/workspace/app");
@@ -211,11 +227,15 @@ assert.equal(terminalProcess.writeStdin("hello\n"), true);
 assert.deepEqual(terminalInput, ["hello\n"]);
 assert.equal(terminalProcess.stdout.write("backpressure"), false);
 let drained = false;
-terminalProcess.stdout.once("drain", () => { drained = true; });
+terminalProcess.stdout.once("drain", () => {
+  drained = true;
+});
 terminalProcess.notifyDrain("stdout");
 assert.equal(drained, true);
 let resized = false;
-terminalProcess.once("SIGWINCH", () => { resized = true; });
+terminalProcess.once("SIGWINCH", () => {
+  resized = true;
+});
 terminalProcess.resizeTerminal(120, 40);
 assert.equal(resized, true);
 assert.equal(terminalProcess.stdout.rows, 40);
@@ -246,8 +266,14 @@ assert.equal(constants.S_IFDIR, 0o040000);
 
 const crypto = requireBuiltin("node:crypto");
 assert.equal(crypto.createHash("sha1").update("abc").digest("hex"), "a9993e364706816aba3e25717850c26c9cd0d89d");
-assert.equal(crypto.createHash("sha256").update("abc").digest("hex"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
-assert.equal(crypto.createHash("sha512").update("abc").digest("base64"), "3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw==");
+assert.equal(
+  crypto.createHash("sha256").update("abc").digest("hex"),
+  "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+);
+assert.equal(
+  crypto.createHash("sha512").update("abc").digest("base64"),
+  "3a81oZNherrMQXNJriBBMRLm+k6JqX6iCp7u5ktV05ohkpkqJ0/BqDa6PCOj/uu9RU1EI2Q86A4qmslPpUyknw=="
+);
 assert.equal(crypto.hash("sha256", "abc", "hex"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 assert.equal(crypto.getHashes().includes("sha512"), true);
 assert.equal(crypto.randomBytes(8).byteLength, 8);
@@ -272,11 +298,17 @@ assert.deepEqual(await dns.promises.lookup("localhost"), { address: "127.0.0.1",
 assert.equal(await requireBuiltin("node:dns/promises").lookup("example.test", { family: 4 }), "0.0.0.0");
 
 const querystring = requireBuiltin("querystring");
-assert.deepEqual({ ...querystring.parse("name=nuriteo+runtime&tag=web&tag=runtime") }, {
-  name: "nuriteo runtime",
-  tag: ["web", "runtime"]
-});
-assert.equal(querystring.stringify({ name: "nuriteo runtime", tag: ["web", "runtime"] }), "name=nuriteo%20runtime&tag=web&tag=runtime");
+assert.deepEqual(
+  { ...querystring.parse("name=nuriteo+runtime&tag=web&tag=runtime") },
+  {
+    name: "nuriteo runtime",
+    tag: ["web", "runtime"]
+  }
+);
+assert.equal(
+  querystring.stringify({ name: "nuriteo runtime", tag: ["web", "runtime"] }),
+  "name=nuriteo%20runtime&tag=web&tag=runtime"
+);
 
 const { StringDecoder } = requireBuiltin("node:string_decoder");
 const decoder = new StringDecoder("utf8");
@@ -292,11 +324,17 @@ assert.equal(requireBuiltin("node:timers").clearTimeout, clearTimeout);
 const asyncHooks = requireBuiltin("node:async_hooks");
 const asyncLocalStorage = new asyncHooks.AsyncLocalStorage();
 assert.equal(asyncLocalStorage.getStore(), undefined);
-assert.equal(asyncLocalStorage.run({ requestId: "vite" }, () => asyncLocalStorage.getStore().requestId), "vite");
+assert.equal(
+  asyncLocalStorage.run({ requestId: "vite" }, () => asyncLocalStorage.getStore().requestId),
+  "vite"
+);
 assert.equal(asyncLocalStorage.getStore(), undefined);
 asyncLocalStorage.enterWith("pnpm");
 assert.equal(asyncLocalStorage.getStore(), "pnpm");
-assert.equal(asyncLocalStorage.exit(() => asyncLocalStorage.getStore()), undefined);
+assert.equal(
+  asyncLocalStorage.exit(() => asyncLocalStorage.getStore()),
+  undefined
+);
 assert.equal(asyncLocalStorage.getStore(), "pnpm");
 asyncLocalStorage.disable();
 assert.equal(asyncLocalStorage.getStore(), undefined);
@@ -319,7 +357,10 @@ assert.equal(typeof runtimeWasi.wasiImport.random_get, "function");
 const wasiMemory = new WebAssembly.Memory({ initial: 1 });
 runtimeWasi.initialize({ exports: { memory: wasiMemory } });
 assert.equal(runtimeWasi.wasiImport.random_get(0, 8), 0);
-assert.equal(new Uint8Array(wasiMemory.buffer, 0, 8).some((value) => value !== 0), true);
+assert.equal(
+  new Uint8Array(wasiMemory.buffer, 0, 8).some((value) => value !== 0),
+  true
+);
 assert.equal(runtimeWasi.start({ exports: { memory: wasiMemory } }), 0);
 
 const wasiOutput = [];
@@ -358,7 +399,10 @@ assert.equal(mark.name, "vite-start");
 assert.equal(typeof perfHooks.performance.now(), "number");
 const measure = perfHooks.performance.measure("vite-bootstrap", "vite-start");
 assert.equal(measure.entryType, "measure");
-assert.equal(perfHooks.performance.getEntriesByType("mark").some((entry) => entry.name === "vite-start"), true);
+assert.equal(
+  perfHooks.performance.getEntriesByType("mark").some((entry) => entry.name === "vite-start"),
+  true
+);
 assert.equal(perfHooks.performance.getEntriesByName("vite-bootstrap")[0].duration >= 0, true);
 let observed = false;
 const observer = new perfHooks.PerformanceObserver(() => {
@@ -614,7 +658,8 @@ assert.deepEqual(worker.workerData, { task: "build" });
 const workerError = await new Promise((resolve) => worker.once("error", resolve));
 assert.equal(workerError.code, "ERR_BROWSER_WORKER_THREAD_UNSUPPORTED");
 
-const result = runUnsafeCommonJsForLocalTests(`
+const result = runUnsafeCommonJsForLocalTests(
+  `
   const assert = require("node:assert/strict");
   const childProcess = require("child_process");
   const crypto = require("node:crypto");
@@ -658,7 +703,9 @@ const result = runUnsafeCommonJsForLocalTests(`
     path: path.basename("/workspace/index.js"),
     tty: require("tty").isatty(1)
   };
-`, { syncChannel: new SharedArrayBuffer(1024 * 1024 + 4096) });
+`,
+  { syncChannel: new SharedArrayBuffer(1024 * 1024 + 4096) }
+);
 
 assert.deepEqual(result.exports, {
   cwd: "/workspace",

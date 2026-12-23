@@ -19,7 +19,11 @@ export interface ReadOnlyExampleShellProps {
   readonly previewConfiguration: PreviewOriginConfiguration;
 }
 
-export async function ReadOnlyExampleShell({ example, initialForkWorkspaces, previewConfiguration }: ReadOnlyExampleShellProps) {
+export async function ReadOnlyExampleShell({
+  example,
+  initialForkWorkspaces,
+  previewConfiguration
+}: ReadOnlyExampleShellProps) {
   const e = (await getMessages()).publicPages.examples;
   const embedEntry = (await getMessages()).embed.entry;
   const locale = await getLocale();
@@ -30,7 +34,10 @@ export async function ReadOnlyExampleShell({ example, initialForkWorkspaces, pre
       <PageHeader
         back={{ href: "/examples", label: e.title }}
         title={example.name}
-        description={formatMessage(e.detailDescription, { date: formatPublishedDate(example.publishedAt, locale), version: example.versionNumber })}
+        description={formatMessage(e.detailDescription, {
+          date: formatPublishedDate(example.publishedAt, locale),
+          version: example.versionNumber
+        })}
       />
       <div className={styles.layout()}>
         <PublishedExamplePreview example={example} previewConfiguration={previewConfiguration} />
@@ -38,8 +45,17 @@ export async function ReadOnlyExampleShell({ example, initialForkWorkspaces, pre
           <Panel title={e.forkTitle} description={e.forkDescription}>
             <ForkExampleForm example={example} initialWorkspaces={initialForkWorkspaces} />
           </Panel>
-          <Panel title={e.downloadTitle} description={formatMessage(e.downloadDescription, { version: example.versionNumber })}>
-            <a className={buttonVariants({ className: styles.download() })} download="nuriteo-published-example.tar" href={bundleHref}>{e.download}</a>
+          <Panel
+            title={e.downloadTitle}
+            description={formatMessage(e.downloadDescription, { version: example.versionNumber })}
+          >
+            <a
+              className={buttonVariants({ className: styles.download() })}
+              download="nuriteo-published-example.tar"
+              href={bundleHref}
+            >
+              {e.download}
+            </a>
           </Panel>
           <Panel title={embedEntry.examplePanelTitle} description={embedEntry.examplePanelDescription}>
             <EmbedCodeDialog

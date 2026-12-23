@@ -12,7 +12,11 @@ const feedbackStyles = tv({
 });
 
 /** Result of the action next to it. Errors interrupt screen readers, successes wait. */
-export function Feedback({ action, children, tone }: Readonly<{
+export function Feedback({
+  action,
+  children,
+  tone
+}: Readonly<{
   action?: ReactNode;
   children: ReactNode;
   tone: "error" | "success";

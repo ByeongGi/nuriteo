@@ -33,9 +33,7 @@ export function useMaintenanceConsole(initial: AdminMaintenanceStatus) {
         setStatus(response.data);
         setFeedback({
           error: false,
-          text: nextEnabled
-            ? maintenanceCopy.enabled
-            : maintenanceCopy.disabled
+          text: nextEnabled ? maintenanceCopy.enabled : maintenanceCopy.disabled
         });
         router.refresh();
       } catch (error) {

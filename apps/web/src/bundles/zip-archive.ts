@@ -105,11 +105,16 @@ export function listZipEntries(archive: Uint8Array, options: { readonly maxEntri
       throw new ZipArchiveError("ZIP_INVALID", "A central directory entry is truncated.");
     }
     const name = decodeEntryName(archive.subarray(nameStart, nameStart + nameBytes), (flags & FLAG_UTF8) !== 0);
-    if ((flags & FLAG_ENCRYPTED) !== 0) throw new ZipArchiveError("ZIP_ENCRYPTED", "Encrypted entries are not supported.", name);
-    if (compressedBytes === ZIP64_MARKER_32 || uncompressedBytes === ZIP64_MARKER_32 || localHeaderOffset === ZIP64_MARKER_32) {
+    if ((flags & FLAG_ENCRYPTED) !== 0)
+      throw new ZipArchiveError("ZIP_ENCRYPTED", "Encrypted entries are not supported.", name);
+    if (
+      compressedBytes === ZIP64_MARKER_32 ||
+      uncompressedBytes === ZIP64_MARKER_32 ||
+      localHeaderOffset === ZIP64_MARKER_32
+    ) {
       throw new ZipArchiveError("ZIP_UNSUPPORTED", "ZIP64 entries are not supported.", name);
     }
-    const unixMode = (versionMadeBy >>> 8) === HOST_UNIX ? (externalAttributes >>> 16) & UNIX_TYPE_MASK : 0;
+    const unixMode = versionMadeBy >>> 8 === HOST_UNIX ? (externalAttributes >>> 16) & UNIX_TYPE_MASK : 0;
     entries.push({
       name,
       isDirectory: name.endsWith("/") || name.endsWith("\\") || unixMode === UNIX_DIRECTORY,
@@ -134,11 +139,13 @@ export async function readZipEntry(archive: Uint8Array, entry: ZipEntry): Promis
   }
   const dataStart = header + LOCAL_BYTES + view.getUint16(header + 26, true) + view.getUint16(header + 28, true);
   const dataEnd = dataStart + entry.compressedBytes;
-  if (dataEnd > archive.byteLength) throw new ZipArchiveError("ZIP_INVALID", "An entry's data is truncated.", entry.name);
+  if (dataEnd > archive.byteLength)
+    throw new ZipArchiveError("ZIP_INVALID", "An entry's data is truncated.", entry.name);
   const compressed = archive.subarray(dataStart, dataEnd);
   let bytes: Uint8Array;
   if (entry.method === METHOD_STORED) {
-    if (entry.compressedBytes !== entry.uncompressedBytes) throw new ZipArchiveError("ZIP_ENTRY_CORRUPT", "A stored entry's sizes disagree.", entry.name);
+    if (entry.compressedBytes !== entry.uncompressedBytes)
+      throw new ZipArchiveError("ZIP_ENTRY_CORRUPT", "A stored entry's sizes disagree.", entry.name);
     bytes = Uint8Array.from(compressed);
   } else if (entry.method === METHOD_DEFLATE) {
     bytes = await inflateBounded(compressed, entry);
@@ -152,8 +159,12 @@ export async function readZipEntry(archive: Uint8Array, entry: ZipEntry): Promis
 }
 
 /** Writes a ZIP archive with UTF-8 names, deflating each file unless storing it is smaller. */
-export async function writeZipArchive(files: readonly ZipWriteFile[], modifiedAt: Date = new Date()): Promise<Uint8Array<ArrayBuffer>> {
-  if (files.length >= ZIP64_MARKER_16) throw new ZipArchiveError("ZIP_UNSUPPORTED", "Too many files for a ZIP archive without ZIP64.");
+export async function writeZipArchive(
+  files: readonly ZipWriteFile[],
+  modifiedAt: Date = new Date()
+): Promise<Uint8Array<ArrayBuffer>> {
+  if (files.length >= ZIP64_MARKER_16)
+    throw new ZipArchiveError("ZIP_UNSUPPORTED", "Too many files for a ZIP archive without ZIP64.");
   const encoder = new TextEncoder();
   const { date, time } = dosDateTime(modifiedAt);
   const chunks: Uint8Array[] = [];
@@ -161,7 +172,8 @@ export async function writeZipArchive(files: readonly ZipWriteFile[], modifiedAt
   let offset = 0;
   for (const file of files) {
     const name = encoder.encode(file.path);
-    const deflated = file.bytes.byteLength === 0 ? file.bytes : await transform(file.bytes, new CompressionStream("deflate-raw"));
+    const deflated =
+      file.bytes.byteLength === 0 ? file.bytes : await transform(file.bytes, new CompressionStream("deflate-raw"));
     const useDeflate = deflated.byteLength < file.bytes.byteLength;
     const data = useDeflate ? deflated : file.bytes;
     const method = useDeflate ? METHOD_DEFLATE : METHOD_STORED;
@@ -248,7 +260,11 @@ function decodeEntryName(bytes: Uint8Array, flaggedUtf8: boolean): string {
   } catch {
     // Archives made on Korean Windows without the UTF-8 flag usually carry CP949 names.
     if (!flaggedUtf8) {
-      try { return new TextDecoder("euc-kr", { fatal: true }).decode(bytes); } catch { /* fall through */ }
+      try {
+        return new TextDecoder("euc-kr", { fatal: true }).decode(bytes);
+      } catch {
+        /* fall through */
+      }
     }
     throw new ZipArchiveError("ZIP_INVALID", "An entry name is not valid text.");
   }
@@ -257,7 +273,9 @@ function decodeEntryName(bytes: Uint8Array, flaggedUtf8: boolean): string {
 async function inflateBounded(compressed: Uint8Array, entry: ZipEntry): Promise<Uint8Array> {
   const output = new Uint8Array(entry.uncompressedBytes);
   let written = 0;
-  const stream = new Blob([compressed as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  const stream = new Blob([compressed as Uint8Array<ArrayBuffer>])
+    .stream()
+    .pipeThrough(new DecompressionStream("deflate-raw"));
   const reader = stream.getReader();
   try {
     for (;;) {

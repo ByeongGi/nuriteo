@@ -18,6 +18,13 @@ export default async function RegistriesPage() {
     return <RegistryList configuration={configuration.data} />;
   } catch (error) {
     const copy = (await getMessages()).admin.pages.integrationsRegistries;
-    return <EntryUnavailable title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/integrations/registries" />;
+    return (
+      <EntryUnavailable
+        title={copy.unavailableTitle}
+        description={copy.unavailableDescription}
+        reference={safeRequestReference(error)}
+        retryHref="/admin/integrations/registries"
+      />
+    );
   }
 }

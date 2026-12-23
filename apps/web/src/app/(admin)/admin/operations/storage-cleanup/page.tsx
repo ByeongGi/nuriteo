@@ -18,6 +18,13 @@ export default async function StorageCleanupPage() {
     return <StorageCleanupPreview initial={preview.data} />;
   } catch (error) {
     const copy = (await getMessages()).admin.pages.operationsStorageCleanup;
-    return <EntryUnavailable title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/operations/storage-cleanup" />;
+    return (
+      <EntryUnavailable
+        title={copy.unavailableTitle}
+        description={copy.unavailableDescription}
+        reference={safeRequestReference(error)}
+        retryHref="/admin/operations/storage-cleanup"
+      />
+    );
   }
 }

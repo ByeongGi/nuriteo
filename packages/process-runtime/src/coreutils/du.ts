@@ -49,12 +49,20 @@ function visit(run: Run, settings: Settings, path: string, depth: number): numbe
 export default utility({
   name: "du",
   usage: "[OPTION]... [FILE]...",
-  summary: "Summarize disk usage of the set of FILEs, recursively for directories, in 1024-byte blocks (allocated space, from st_blocks).",
+  summary:
+    "Summarize disk usage of the set of FILEs, recursively for directories, in 1024-byte blocks (allocated space, from st_blocks).",
   options: [
     { key: "a", short: "a", long: "all", help: "write counts for all files, not just directories" },
     { key: "b", short: "b", long: "bytes", help: "print apparent sizes in bytes" },
     { key: "c", short: "c", long: "total", help: "produce a grand total" },
-    { key: "d", short: "d", long: "max-depth", arg: "required", value: "N", help: "print the total for a directory only if it is N or fewer levels below the command line argument" },
+    {
+      key: "d",
+      short: "d",
+      long: "max-depth",
+      arg: "required",
+      value: "N",
+      help: "print the total for a directory only if it is N or fewer levels below the command line argument"
+    },
     { key: "h", short: "h", long: "human-readable", help: "print sizes in human readable format (e.g., 1K 234M 2G)" },
     { key: "k", short: "k", help: "like --block-size=1K" },
     { key: "s", short: "s", long: "summarize", help: "display only a total for each argument" }
@@ -74,7 +82,8 @@ export default utility({
       seen: new Set()
     };
     let total = 0;
-    for (const operand of run.operands.length === 0 ? ["."] : run.operands) total += visit(run, settings, operand, 0) ?? 0;
+    for (const operand of run.operands.length === 0 ? ["."] : run.operands)
+      total += visit(run, settings, operand, 0) ?? 0;
     if (options.has("c")) show(run, settings, total, "total");
     return 0;
   }

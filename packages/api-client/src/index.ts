@@ -11,11 +11,7 @@ export {
   ApiTransportError
 } from "./errors.ts";
 export { getVersion } from "./system.ts";
-export {
-  activateIntegrationCa,
-  listIntegrationCas,
-  stageIntegrationCa
-} from "./integrations/integration-ca.ts";
+export { activateIntegrationCa, listIntegrationCas, stageIntegrationCa } from "./integrations/integration-ca.ts";
 export type {
   IntegrationCaBundle,
   IntegrationCaCollection,
@@ -44,12 +40,7 @@ export type {
   UpdateOidcProviderInput
 } from "./auth/oidc.ts";
 export { getSetupStatus } from "./auth/setup.ts";
-export {
-  issueAccessToken,
-  listAccessTokens,
-  revokeAccessToken,
-  rotateAccessToken
-} from "./access/access-tokens.ts";
+export { issueAccessToken, listAccessTokens, revokeAccessToken, rotateAccessToken } from "./access/access-tokens.ts";
 export type {
   AccessToken,
   AccessTokenKind,
@@ -358,13 +349,7 @@ export type {
   MfaStatus
 } from "./auth/mfa.ts";
 export type { ApiClientErrorKind } from "./errors.ts";
-export type {
-  CreateSessionInput,
-  DeleteSessionOptions,
-  MeSession,
-  MeUser,
-  MeView
-} from "./auth/auth.ts";
+export type { CreateSessionInput, DeleteSessionOptions, MeSession, MeUser, MeView } from "./auth/auth.ts";
 export type { ApiEmptyResult, ApiResult, DomainRequestOptions } from "./domain.ts";
 export type { BrowserMutationOptions } from "./browser-mutation.ts";
 export type {

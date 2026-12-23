@@ -14,7 +14,10 @@ export type EditorIo = {
 export type Completion = { readonly replace: number; readonly candidates: readonly string[] };
 
 /** The result of one `read`: the line, end of input, or ^C. */
-export type EditorResult = { readonly kind: "line"; readonly text: string } | { readonly kind: "eof" } | { readonly kind: "interrupt" };
+export type EditorResult =
+  | { readonly kind: "line"; readonly text: string }
+  | { readonly kind: "eof" }
+  | { readonly kind: "interrupt" };
 
 const decoder = new TextDecoder();
 

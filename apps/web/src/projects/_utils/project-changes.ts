@@ -1,5 +1,10 @@
 import { ApiError } from "@nuriteo/api-client";
-import type { ProjectChangeBase, ProjectFileChange, ProjectFileChangeStatus, ProjectFileSide } from "@nuriteo/api-client";
+import type {
+  ProjectChangeBase,
+  ProjectFileChange,
+  ProjectFileChangeStatus,
+  ProjectFileSide
+} from "@nuriteo/api-client";
 
 import { formatMessage } from "#src/i18n/format.ts";
 import { ko } from "#src/i18n/messages/ko.ts";
@@ -28,7 +33,11 @@ export function diffSideText(side: ProjectFileSide): string | undefined {
 }
 
 /** Explains why a file cannot be shown as a line diff, or `undefined` when it can. */
-export function unreadableSideMessage(base: ProjectFileSide, current: ProjectFileSide, t: GitWorkflowMessages = ko): string | undefined {
+export function unreadableSideMessage(
+  base: ProjectFileSide,
+  current: ProjectFileSide,
+  t: GitWorkflowMessages = ko
+): string | undefined {
   if (base.kind === "binary" || current.kind === "binary") return t.gitWorkflow.diff.binaryUnreadable;
   if (base.kind === "too_large" || current.kind === "too_large") return t.gitWorkflow.diff.tooLarge;
   return undefined;
@@ -53,7 +62,7 @@ export function changeBaseDescription(base: ProjectChangeBase, t: GitWorkflowMes
 }
 
 export function formatChangeSize(file: ProjectFileChange): string {
-  const bytes = (value: number | null) => value === null ? "—" : formatSize(value);
+  const bytes = (value: number | null) => (value === null ? "—" : formatSize(value));
   if (file.status === "added") return bytes(file.currentBytes);
   if (file.status === "deleted") return bytes(file.baseBytes);
   return `${bytes(file.baseBytes)} → ${bytes(file.currentBytes)}`;

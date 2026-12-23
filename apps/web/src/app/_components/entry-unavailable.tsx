@@ -12,12 +12,22 @@ interface EntryUnavailableProps {
   readonly title: string;
 }
 
-export function EntryUnavailable({ description, embedded = false, reference, retryHref, title }: EntryUnavailableProps) {
+export function EntryUnavailable({
+  description,
+  embedded = false,
+  reference,
+  retryHref,
+  title
+}: EntryUnavailableProps) {
   const t = useMessages();
   return (
     <SystemState
       // A client navigation keeps the failed layout, so retrying needs a document request.
-      actions={<a className={buttonVariants({ className: "no-underline", variant: "primary" })} href={retryHref}>{t.common.retry}</a>}
+      actions={
+        <a className={buttonVariants({ className: "no-underline", variant: "primary" })} href={retryHref}>
+          {t.common.retry}
+        </a>
+      }
       alert
       description={description}
       embedded={embedded}

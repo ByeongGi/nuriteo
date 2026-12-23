@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 
 const matrix = JSON.parse(fs.readFileSync(new URL("../../compat/ecosystem-fixtures.json", import.meta.url), "utf8"));
-const results = JSON.parse(fs.readFileSync(new URL("../../compat/ecosystem-fixture-product-results.json", import.meta.url), "utf8"));
+const results = JSON.parse(
+  fs.readFileSync(new URL("../../compat/ecosystem-fixture-product-results.json", import.meta.url), "utf8")
+);
 
 assert.equal(results.schemaVersion, 1);
 assert.equal(results.source, "compat/ecosystem-fixtures.json");

@@ -13,7 +13,10 @@ export const PACKAGE_CACHE_PATH = `${KERNEL_RUNTIME_ROOT}/package-cache.html`;
 /** The one registry the cache's document may fetch from; PACKAGE_CACHE_HOSTS in browser-host's package-cache.ts. */
 const REGISTRY_ORIGIN = "https://registry.npmjs.org";
 
-const SCRIPT_PATH = new RegExp(`^${KERNEL_RUNTIME_ROOT}/[0-9a-f]{64}/${KERNEL_RUNTIME_FILES.packageCache.replace(".", "\\.")}$`, "u");
+const SCRIPT_PATH = new RegExp(
+  `^${KERNEL_RUNTIME_ROOT}/[0-9a-f]{64}/${KERNEL_RUNTIME_FILES.packageCache.replace(".", "\\.")}$`,
+  "u"
+);
 
 /** The cache's origin under the runtime domain a project's runtime origin is on. */
 export function packageCacheOrigin(runtimeOrigin: string): string {

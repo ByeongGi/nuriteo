@@ -6,7 +6,10 @@ export interface WasmAdapterRegistryOptions {
   root?: string;
   readBytes?: (adapter: WasmAdapterManifestEntry, root: string) => Uint8Array | Promise<Uint8Array>;
   sha256?: (bytes: Uint8Array) => string | Promise<string>;
-  imports?: (adapter: WasmAdapterManifestEntry, module: WebAssembly.Module) => WebAssembly.Imports | Promise<WebAssembly.Imports>;
+  imports?: (
+    adapter: WasmAdapterManifestEntry,
+    module: WebAssembly.Module
+  ) => WebAssembly.Imports | Promise<WebAssembly.Imports>;
   resolveWorkerAsset?: (path: string, adapter: WasmAdapterManifestEntry) => string | URL | Promise<string | URL>;
 }
 
@@ -45,7 +48,10 @@ export class WasmAdapterRegistry {
     return { ...adapter };
   }
 
-  async instantiate(name: string, imports?: WebAssembly.Imports): Promise<{
+  async instantiate(
+    name: string,
+    imports?: WebAssembly.Imports
+  ): Promise<{
     adapter: WasmAdapterManifestEntry;
     hash: string;
     instance: WebAssembly.Instance;
@@ -58,7 +64,7 @@ export class WasmAdapterRegistry {
       throw new WasmAdapterError(`WASM integrity mismatch: ${name}`, "EINTEGRITY");
     }
     const module = await WebAssembly.compile(toBufferSource(bytes));
-    const resolvedImports = imports || await this.imports?.(adapter, module) || {};
+    const resolvedImports = imports || (await this.imports?.(adapter, module)) || {};
     const instance = await WebAssembly.instantiate(module, resolvedImports);
     assertExports(instance.exports, adapter.exports || {});
     return { adapter, hash, instance, module };
@@ -66,9 +72,11 @@ export class WasmAdapterRegistry {
 
   async workerAsset(name: string, path: string): Promise<URL> {
     const adapter = this.resolve(name);
-    if (!this.resolveWorkerAsset) throw new WasmAdapterError(`worker asset resolver is unavailable: ${name}`, "ENOWORKERASSETRESOLVER");
+    if (!this.resolveWorkerAsset)
+      throw new WasmAdapterError(`worker asset resolver is unavailable: ${name}`, "ENOWORKERASSETRESOLVER");
     const resolved = await this.resolveWorkerAsset(path, adapter);
-    const url = resolved instanceof URL ? resolved : new URL(resolved, globalThis.location?.href || "http://localhost/");
+    const url =
+      resolved instanceof URL ? resolved : new URL(resolved, globalThis.location?.href || "http://localhost/");
     if (url.protocol !== "http:" && url.protocol !== "https:") {
       throw new WasmAdapterError(`worker asset must use an HTTP(S) same-origin URL: ${url.href}`, "EWORKERASSETORIGIN");
     }
@@ -79,7 +87,10 @@ export class WasmAdapterRegistry {
   }
 }
 
-export function createWasmAdapterRegistry(manifest: WasmAdapterManifest, options: WasmAdapterRegistryOptions = {}): WasmAdapterRegistry {
+export function createWasmAdapterRegistry(
+  manifest: WasmAdapterManifest,
+  options: WasmAdapterRegistryOptions = {}
+): WasmAdapterRegistry {
   return new WasmAdapterRegistry(manifest, options);
 }
 
@@ -101,10 +112,7 @@ function assertExports(exports: WebAssembly.Exports, contract: Record<string, Wa
 }
 
 async function readNodeFile(adapter: WasmAdapterManifestEntry, root: string): Promise<Uint8Array> {
-  const [{ default: fs }, { default: path }] = await Promise.all([
-    import("node:fs"),
-    import("node:path")
-  ]);
+  const [{ default: fs }, { default: path }] = await Promise.all([import("node:fs"), import("node:path")]);
   return fs.readFileSync(path.resolve(root, adapter.path));
 }
 

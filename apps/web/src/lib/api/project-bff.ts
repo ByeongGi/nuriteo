@@ -29,9 +29,7 @@ export function projectOwnerPath(
 ): `/api/v1/workspaces/${ProjectOwnerSegment}/${string}` | undefined {
   if (ownerType !== "users" && ownerType !== "organizations") return undefined;
   const safeOwnerId = uuidPathSegment(ownerId);
-  return safeOwnerId === undefined
-    ? undefined
-    : `/api/v1/workspaces/${ownerType}/${safeOwnerId}`;
+  return safeOwnerId === undefined ? undefined : `/api/v1/workspaces/${ownerType}/${safeOwnerId}`;
 }
 
 export function projectItemPath(
@@ -41,9 +39,7 @@ export function projectItemPath(
 ): `/api/v1/workspaces/${string}` | undefined {
   const owner = projectOwnerPath(ownerType, ownerId);
   const project = uuidPathSegment(projectId);
-  return owner === undefined || project === undefined
-    ? undefined
-    : `${owner}/projects/${project}`;
+  return owner === undefined || project === undefined ? undefined : `${owner}/projects/${project}`;
 }
 
 export function projectRolePath(
@@ -102,7 +98,8 @@ export function exactProjectListPath(
       cursor.length === 0 ||
       textEncoder.encode(cursor).byteLength > MAX_CURSOR_BYTES ||
       /[\u0000-\u0020\u007f]/u.test(cursor)
-    ) return undefined;
+    )
+      return undefined;
     canonical.set("cursor", cursor);
   }
   const query = canonical.toString();
@@ -128,13 +125,17 @@ export function forwardProjectRequest(request: Request, spec: ProjectForward): P
     ...(spec.withEtag ? { withEtag: true, etagKind: "project" as const } : {}),
     ...(spec.withIdempotencyKey ? { withIdempotencyKey: true } : {}),
     ...(spec.safeLocation === undefined ? {} : { safeLocation: spec.safeLocation }),
-    ...(spec.locationPrefix === undefined ? {} : {
-      safeLocation: (value: string) => {
-        const suffix = value.slice(spec.locationPrefix!.length);
-        return value.startsWith(spec.locationPrefix!) &&
-          /^\/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(suffix);
-      }
-    })
+    ...(spec.locationPrefix === undefined
+      ? {}
+      : {
+          safeLocation: (value: string) => {
+            const suffix = value.slice(spec.locationPrefix!.length);
+            return (
+              value.startsWith(spec.locationPrefix!) &&
+              /^\/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(suffix)
+            );
+          }
+        })
   });
 }
 
@@ -167,7 +168,5 @@ export function projectEnvironmentPath(
   const project = projectItemPath(ownerType, ownerId, projectId);
   if (project === undefined) return undefined;
   if (name === undefined) return `${project}/${suffix}`;
-  return suffix === "environment/variables" && ENVIRONMENT_NAME.test(name)
-    ? `${project}/${suffix}/${name}`
-    : undefined;
+  return suffix === "environment/variables" && ENVIRONMENT_NAME.test(name) ? `${project}/${suffix}/${name}` : undefined;
 }

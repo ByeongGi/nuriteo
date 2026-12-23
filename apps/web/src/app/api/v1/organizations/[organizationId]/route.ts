@@ -6,10 +6,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export async function PATCH(
-  request: Request,
-  { params }: { params: Promise<{ organizationId: string }> }
-) {
+export async function PATCH(request: Request, { params }: { params: Promise<{ organizationId: string }> }) {
   const { organizationId } = await params;
   const safeOrganizationId = uuidPathSegment(organizationId);
   if (safeOrganizationId === undefined) return invalidCollaborationRoute(request);

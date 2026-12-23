@@ -39,7 +39,11 @@ function listTree(root: string, prefix = ""): string[] {
 
 function wanted(source: string): string[] {
   const files: string[] = [];
-  for (const entry of [...VENDORED_FILES, ...TEST_SLICE.support, ...TEST_SLICE.tests.map((name) => `test/parallel/${name}`)]) {
+  for (const entry of [
+    ...VENDORED_FILES,
+    ...TEST_SLICE.support,
+    ...TEST_SLICE.tests.map((name) => `test/parallel/${name}`)
+  ]) {
     const full = path.join(source, entry);
     if (!fs.existsSync(full)) throw new Error(`${entry} is not in the tarball`);
     if (fs.statSync(full).isDirectory()) files.push(...listTree(source, entry));
@@ -78,7 +82,8 @@ async function main(): Promise<void> {
   try {
     const tarball = await fetchTarball(work);
     const tarballSha = sha256(tarball);
-    if (tarballSha !== NODE_RELEASE.tarballSha256) throw new Error(`tarball sha256 ${tarballSha}, expected ${NODE_RELEASE.tarballSha256}`);
+    if (tarballSha !== NODE_RELEASE.tarballSha256)
+      throw new Error(`tarball sha256 ${tarballSha}, expected ${NODE_RELEASE.tarballSha256}`);
     const extracted = path.join(work, "x");
     fs.mkdirSync(extracted);
     execFileSync("tar", ["-xzf", tarball, "-C", extracted]);
@@ -92,16 +97,23 @@ async function main(): Promise<void> {
     }
     if (check) {
       const present = listTree(target).filter((file) => file !== "PROVENANCE.md");
-      const differing = files.filter((file) => !fs.existsSync(path.join(target, file)) || sha256(path.join(target, file)) !== sha256(path.join(staged, file)));
+      const differing = files.filter(
+        (file) =>
+          !fs.existsSync(path.join(target, file)) || sha256(path.join(target, file)) !== sha256(path.join(staged, file))
+      );
       const extra = present.filter((file) => !files.includes(file));
       if (differing.length > 0 || extra.length > 0) {
-        throw new Error(`third_party/node differs from ${NODE_RELEASE.version}: changed ${differing.join(", ") || "none"}; extra ${extra.join(", ") || "none"}`);
+        throw new Error(
+          `third_party/node differs from ${NODE_RELEASE.version}: changed ${differing.join(", ") || "none"}; extra ${extra.join(", ") || "none"}`
+        );
       }
       console.log(`third_party/node matches ${NODE_RELEASE.version}: ${files.length} files`);
       return;
     }
     fs.writeFileSync(path.join(target, "PROVENANCE.md"), provenance(files, tarballSha));
-    console.log(`vendored ${files.length} files from ${NODE_RELEASE.version} into ${path.relative(process.cwd(), target)}`);
+    console.log(
+      `vendored ${files.length} files from ${NODE_RELEASE.version} into ${path.relative(process.cwd(), target)}`
+    );
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }

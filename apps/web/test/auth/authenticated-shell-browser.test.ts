@@ -42,18 +42,20 @@ const core = http.createServer(async (request, response) => {
   }
 
   if (request.method === "GET" && requestPath === "/api/v1/mfa") {
-    response.end(JSON.stringify({
-      localAccount: true,
-      enrolled: false,
-      pendingEnrollment: false,
-      recoveryCodesRemaining: 0,
-      policyMode: "off",
-      gracePeriodDays: 7,
-      required: false,
-      deadlineAt: null,
-      restricted: false,
-      notificationState: "none"
-    }));
+    response.end(
+      JSON.stringify({
+        localAccount: true,
+        enrolled: false,
+        pendingEnrollment: false,
+        recoveryCodesRemaining: 0,
+        policyMode: "off",
+        gracePeriodDays: 7,
+        required: false,
+        deadlineAt: null,
+        restricted: false,
+        notificationState: "none"
+      })
+    );
     return;
   }
 
@@ -136,7 +138,7 @@ try {
     assert.equal(await pageB.getByText("User Beta", { exact: true }).count(), 1);
     assert.equal(await pageA.getByText("Alpha Platform", { exact: true }).count(), 1);
     assert.equal(await pageA.getByText("Beta Personal", { exact: true }).count(), 0);
-    assert.ok(await pageB.getByText("Beta Personal", { exact: true }).count() >= 1);
+    assert.ok((await pageB.getByText("Beta Personal", { exact: true }).count()) >= 1);
     assert.equal(await pageB.getByText("Alpha Platform", { exact: true }).count(), 0);
 
     const personal = pageA.getByRole("link", { name: "Alpha Personal 워크스페이스 열기" });
@@ -147,8 +149,8 @@ try {
     assert.equal(await organization.evaluate((element) => element === document.activeElement), true);
     assert.equal(await organization.getAttribute("href"), `/workspaces/${workspaces("a")[1]?.storageScopeId}`);
 
-    for (const observed of observedRequests.filter(({ path: requestPath }) =>
-      requestPath === "/api/v1/me" || requestPath === "/api/v1/me/workspaces"
+    for (const observed of observedRequests.filter(
+      ({ path: requestPath }) => requestPath === "/api/v1/me" || requestPath === "/api/v1/me/workspaces"
     )) {
       assert.match(observed.cookie, /^nrt_session=session-[ab]$/u);
     }
@@ -158,11 +160,13 @@ try {
     const unavailableContext = await browser.newContext();
     await Promise.all([
       emptyContext.addCookies([{ name: "nrt_session", value: "session-empty", url: origin }]),
-      unavailableContext.addCookies([{
-        name: "nrt_session",
-        value: "session-unavailable",
-        url: origin
-      }])
+      unavailableContext.addCookies([
+        {
+          name: "nrt_session",
+          value: "session-unavailable",
+          url: origin
+        }
+      ])
     ]);
     const anonymousPage = await anonymousContext.newPage();
     const emptyPage = await emptyContext.newPage();
@@ -175,9 +179,11 @@ try {
     assert.equal(new URL(anonymousPage.url()).pathname, "/sign-in");
     await anonymousPage.getByRole("heading", { name: "로그인" }).waitFor();
     await emptyPage.getByRole("heading", { name: "첫 워크스페이스를 준비하세요" }).waitFor();
-    await unavailablePage.getByRole("heading", {
-      name: "워크스페이스를 일시적으로 사용할 수 없습니다"
-    }).waitFor();
+    await unavailablePage
+      .getByRole("heading", {
+        name: "워크스페이스를 일시적으로 사용할 수 없습니다"
+      })
+      .waitFor();
 
     await Promise.all([
       contextA.close(),
@@ -214,7 +220,7 @@ async function reservePort(): Promise<number> {
   assert.ok(address && typeof address !== "string");
   const port = address.port;
   await new Promise<void>((resolve, reject) => {
-    reservation.close((error) => error ? reject(error) : resolve());
+    reservation.close((error) => (error ? reject(error) : resolve()));
   });
   return port;
 }
@@ -282,9 +288,7 @@ function sessionSuffix(session: MockSession): string {
 }
 
 function displayName(session: MockSession): string {
-  return { a: "User Alpha", b: "User Beta", empty: "Test User", unavailable: "Test User" }[
-    session
-  ];
+  return { a: "User Alpha", b: "User Beta", empty: "Test User", unavailable: "Test User" }[session];
 }
 
 function workspaces(session: MockSession) {
@@ -305,12 +309,14 @@ function workspaces(session: MockSession) {
     ] as const;
   }
   if (session === "b") {
-    return [{
-    ownerType: "user",
-    ownerId: "0199ee6c-c777-7000-8000-00000000b001",
-    displayLabel: "Beta Personal",
-    storageScopeId: "0199ee6c-c777-7000-8000-00000000b011"
-    }] as const;
+    return [
+      {
+        ownerType: "user",
+        ownerId: "0199ee6c-c777-7000-8000-00000000b001",
+        displayLabel: "Beta Personal",
+        storageScopeId: "0199ee6c-c777-7000-8000-00000000b011"
+      }
+    ] as const;
   }
   return [];
 }

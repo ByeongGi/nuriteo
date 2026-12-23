@@ -15,12 +15,20 @@ export type Outcome =
   | { readonly kind: "failed"; readonly errno: number };
 
 /** Starts `argv` with the caller's environment after flushing stdout: the child's pid, or how it failed to start. */
-export function spawnCommand(run: Run, argv: readonly string[], actions: readonly SpawnAction[] = []): number | Outcome {
+export function spawnCommand(
+  run: Run,
+  argv: readonly string[],
+  actions: readonly SpawnAction[] = []
+): number | Outcome {
   run.out.flush();
   const { sys } = run;
   try {
     const path = searchPath(sys, argv[0] ?? "", run.env["PATH"]);
-    return sys.nuriteo_spawn(AT.AT_FDCWD, path, { argv, envp: Object.entries(run.env).map(([name, value]) => `${name}=${value}`), actions });
+    return sys.nuriteo_spawn(AT.AT_FDCWD, path, {
+      argv,
+      envp: Object.entries(run.env).map(([name, value]) => `${name}=${value}`),
+      actions
+    });
   } catch (error) {
     const errno = errnoOf(error);
     if (errno === undefined) throw error;

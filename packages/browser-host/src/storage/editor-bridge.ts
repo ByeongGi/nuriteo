@@ -20,13 +20,7 @@ export interface ProjectWorkspaceEditorSaveEvent extends ProjectWorkspaceEditorF
   relativePath: string;
 }
 
-export type ProjectWorkspaceEditorChangeKind =
-  | "create"
-  | "delete"
-  | "discard"
-  | "edit"
-  | "rename"
-  | "save";
+export type ProjectWorkspaceEditorChangeKind = "create" | "delete" | "discard" | "edit" | "rename" | "save";
 
 export interface ProjectWorkspaceEditorChangeEvent {
   data?: string;
@@ -85,7 +79,8 @@ export class ProjectWorkspaceEditorBridge {
 
   createFile(path: string, data = ""): ProjectWorkspaceEditorFile {
     const normalized = this.#projectPath(path);
-    if (this.#exists(normalized)) throw Object.assign(new Error(`Project file already exists: ${normalized}`), { code: "EEXIST" });
+    if (this.#exists(normalized))
+      throw Object.assign(new Error(`Project file already exists: ${normalized}`), { code: "EEXIST" });
     this.store.writeText(normalized, data);
     this.#dirty.delete(normalized);
     const file = { path: normalized, data, dirty: false };
@@ -95,7 +90,8 @@ export class ProjectWorkspaceEditorBridge {
 
   editText(path: string, data: string): ProjectWorkspaceEditorFile {
     const normalized = this.#projectPath(path);
-    if (!this.#exists(normalized)) throw Object.assign(new Error(`No such project file: ${normalized}`), { code: "ENOENT" });
+    if (!this.#exists(normalized))
+      throw Object.assign(new Error(`No such project file: ${normalized}`), { code: "ENOENT" });
     this.#dirty.set(normalized, data);
     const file = { path: normalized, data, dirty: true };
     this.#emitChange("edit", file);
@@ -130,8 +126,10 @@ export class ProjectWorkspaceEditorBridge {
   renameFile(from: string, to: string): ProjectWorkspaceEditorFile {
     const fromPath = this.#projectPath(from);
     const toPath = this.#projectPath(to);
-    if (!this.#exists(fromPath)) throw Object.assign(new Error(`No such project file: ${fromPath}`), { code: "ENOENT" });
-    if (this.#exists(toPath)) throw Object.assign(new Error(`Project file already exists: ${toPath}`), { code: "EEXIST" });
+    if (!this.#exists(fromPath))
+      throw Object.assign(new Error(`No such project file: ${fromPath}`), { code: "ENOENT" });
+    if (this.#exists(toPath))
+      throw Object.assign(new Error(`Project file already exists: ${toPath}`), { code: "EEXIST" });
     const data = this.#dirty.get(fromPath) ?? this.store.readText(fromPath);
     this.store.files.delete(fromPath);
     this.#dirty.delete(fromPath);
@@ -143,7 +141,8 @@ export class ProjectWorkspaceEditorBridge {
 
   deleteFile(path: string): void {
     const normalized = this.#projectPath(path);
-    if (!this.#exists(normalized)) throw Object.assign(new Error(`No such project file: ${normalized}`), { code: "ENOENT" });
+    if (!this.#exists(normalized))
+      throw Object.assign(new Error(`No such project file: ${normalized}`), { code: "ENOENT" });
     const data = this.#dirty.get(normalized) ?? this.store.readText(normalized);
     this.store.files.delete(normalized);
     this.#dirty.delete(normalized);

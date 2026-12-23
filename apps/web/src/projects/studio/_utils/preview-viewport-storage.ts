@@ -1,4 +1,8 @@
-import { DEFAULT_PREVIEW_VIEWPORT, parsePreviewViewport, type PreviewViewport } from "@/projects/studio/_utils/preview-viewport.ts";
+import {
+  DEFAULT_PREVIEW_VIEWPORT,
+  parsePreviewViewport,
+  type PreviewViewport
+} from "@/projects/studio/_utils/preview-viewport.ts";
 
 const STORAGE_PREFIX = "nuriteo:studio-preview-viewport:v1";
 

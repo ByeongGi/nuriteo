@@ -10,41 +10,106 @@ const sha256Initial = new Uint32Array([
   0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19
 ]);
 const sha256RoundConstants = new Uint32Array([
-  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98,
+  0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786,
+  0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8,
+  0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13,
+  0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819,
+  0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a,
+  0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
 ]);
 const mask64 = (1n << 64n) - 1n;
 const sha512Initial = [
-  0x6a09e667f3bcc908n, 0xbb67ae8584caa73bn, 0x3c6ef372fe94f82bn, 0xa54ff53a5f1d36f1n,
-  0x510e527fade682d1n, 0x9b05688c2b3e6c1fn, 0x1f83d9abfb41bd6bn, 0x5be0cd19137e2179n
+  0x6a09e667f3bcc908n,
+  0xbb67ae8584caa73bn,
+  0x3c6ef372fe94f82bn,
+  0xa54ff53a5f1d36f1n,
+  0x510e527fade682d1n,
+  0x9b05688c2b3e6c1fn,
+  0x1f83d9abfb41bd6bn,
+  0x5be0cd19137e2179n
 ];
 const sha512RoundConstants = [
-  0x428a2f98d728ae22n, 0x7137449123ef65cdn, 0xb5c0fbcfec4d3b2fn, 0xe9b5dba58189dbbcn,
-  0x3956c25bf348b538n, 0x59f111f1b605d019n, 0x923f82a4af194f9bn, 0xab1c5ed5da6d8118n,
-  0xd807aa98a3030242n, 0x12835b0145706fben, 0x243185be4ee4b28cn, 0x550c7dc3d5ffb4e2n,
-  0x72be5d74f27b896fn, 0x80deb1fe3b1696b1n, 0x9bdc06a725c71235n, 0xc19bf174cf692694n,
-  0xe49b69c19ef14ad2n, 0xefbe4786384f25e3n, 0x0fc19dc68b8cd5b5n, 0x240ca1cc77ac9c65n,
-  0x2de92c6f592b0275n, 0x4a7484aa6ea6e483n, 0x5cb0a9dcbd41fbd4n, 0x76f988da831153b5n,
-  0x983e5152ee66dfabn, 0xa831c66d2db43210n, 0xb00327c898fb213fn, 0xbf597fc7beef0ee4n,
-  0xc6e00bf33da88fc2n, 0xd5a79147930aa725n, 0x06ca6351e003826fn, 0x142929670a0e6e70n,
-  0x27b70a8546d22ffcn, 0x2e1b21385c26c926n, 0x4d2c6dfc5ac42aedn, 0x53380d139d95b3dfn,
-  0x650a73548baf63den, 0x766a0abb3c77b2a8n, 0x81c2c92e47edaee6n, 0x92722c851482353bn,
-  0xa2bfe8a14cf10364n, 0xa81a664bbc423001n, 0xc24b8b70d0f89791n, 0xc76c51a30654be30n,
-  0xd192e819d6ef5218n, 0xd69906245565a910n, 0xf40e35855771202an, 0x106aa07032bbd1b8n,
-  0x19a4c116b8d2d0c8n, 0x1e376c085141ab53n, 0x2748774cdf8eeb99n, 0x34b0bcb5e19b48a8n,
-  0x391c0cb3c5c95a63n, 0x4ed8aa4ae3418acbn, 0x5b9cca4f7763e373n, 0x682e6ff3d6b2b8a3n,
-  0x748f82ee5defb2fcn, 0x78a5636f43172f60n, 0x84c87814a1f0ab72n, 0x8cc702081a6439ecn,
-  0x90befffa23631e28n, 0xa4506cebde82bde9n, 0xbef9a3f7b2c67915n, 0xc67178f2e372532bn,
-  0xca273eceea26619cn, 0xd186b8c721c0c207n, 0xeada7dd6cde0eb1en, 0xf57d4f7fee6ed178n,
-  0x06f067aa72176fban, 0x0a637dc5a2c898a6n, 0x113f9804bef90daen, 0x1b710b35131c471bn,
-  0x28db77f523047d84n, 0x32caab7b40c72493n, 0x3c9ebe0a15c9bebcn, 0x431d67c49c100d4cn,
-  0x4cc5d4becb3e42b6n, 0x597f299cfc657e2an, 0x5fcb6fab3ad6faecn, 0x6c44198c4a475817n
+  0x428a2f98d728ae22n,
+  0x7137449123ef65cdn,
+  0xb5c0fbcfec4d3b2fn,
+  0xe9b5dba58189dbbcn,
+  0x3956c25bf348b538n,
+  0x59f111f1b605d019n,
+  0x923f82a4af194f9bn,
+  0xab1c5ed5da6d8118n,
+  0xd807aa98a3030242n,
+  0x12835b0145706fben,
+  0x243185be4ee4b28cn,
+  0x550c7dc3d5ffb4e2n,
+  0x72be5d74f27b896fn,
+  0x80deb1fe3b1696b1n,
+  0x9bdc06a725c71235n,
+  0xc19bf174cf692694n,
+  0xe49b69c19ef14ad2n,
+  0xefbe4786384f25e3n,
+  0x0fc19dc68b8cd5b5n,
+  0x240ca1cc77ac9c65n,
+  0x2de92c6f592b0275n,
+  0x4a7484aa6ea6e483n,
+  0x5cb0a9dcbd41fbd4n,
+  0x76f988da831153b5n,
+  0x983e5152ee66dfabn,
+  0xa831c66d2db43210n,
+  0xb00327c898fb213fn,
+  0xbf597fc7beef0ee4n,
+  0xc6e00bf33da88fc2n,
+  0xd5a79147930aa725n,
+  0x06ca6351e003826fn,
+  0x142929670a0e6e70n,
+  0x27b70a8546d22ffcn,
+  0x2e1b21385c26c926n,
+  0x4d2c6dfc5ac42aedn,
+  0x53380d139d95b3dfn,
+  0x650a73548baf63den,
+  0x766a0abb3c77b2a8n,
+  0x81c2c92e47edaee6n,
+  0x92722c851482353bn,
+  0xa2bfe8a14cf10364n,
+  0xa81a664bbc423001n,
+  0xc24b8b70d0f89791n,
+  0xc76c51a30654be30n,
+  0xd192e819d6ef5218n,
+  0xd69906245565a910n,
+  0xf40e35855771202an,
+  0x106aa07032bbd1b8n,
+  0x19a4c116b8d2d0c8n,
+  0x1e376c085141ab53n,
+  0x2748774cdf8eeb99n,
+  0x34b0bcb5e19b48a8n,
+  0x391c0cb3c5c95a63n,
+  0x4ed8aa4ae3418acbn,
+  0x5b9cca4f7763e373n,
+  0x682e6ff3d6b2b8a3n,
+  0x748f82ee5defb2fcn,
+  0x78a5636f43172f60n,
+  0x84c87814a1f0ab72n,
+  0x8cc702081a6439ecn,
+  0x90befffa23631e28n,
+  0xa4506cebde82bde9n,
+  0xbef9a3f7b2c67915n,
+  0xc67178f2e372532bn,
+  0xca273eceea26619cn,
+  0xd186b8c721c0c207n,
+  0xeada7dd6cde0eb1en,
+  0xf57d4f7fee6ed178n,
+  0x06f067aa72176fban,
+  0x0a637dc5a2c898a6n,
+  0x113f9804bef90daen,
+  0x1b710b35131c471bn,
+  0x28db77f523047d84n,
+  0x32caab7b40c72493n,
+  0x3c9ebe0a15c9bebcn,
+  0x431d67c49c100d4cn,
+  0x4cc5d4becb3e42b6n,
+  0x597f299cfc657e2an,
+  0x5fcb6fab3ad6faecn,
+  0x6c44198c4a475817n
 ];
 
 export class UnsupportedCryptoError extends Error {
@@ -79,7 +144,8 @@ export class Hash {
     const digest = hashBytes(this.algorithm, concatBytes(this.#chunks));
     if (!encoding) return BrowserBuffer.from(digest);
     if (encoding === "base64") return encodeBase64(digest);
-    if (encoding === "base64url") return encodeBase64(digest).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+    if (encoding === "base64url")
+      return encodeBase64(digest).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
     if (encoding === "hex") return encodeHex(digest);
     return String.fromCharCode(...digest);
   }
@@ -89,7 +155,11 @@ export function createHash(algorithm: string): Hash {
   return new Hash(algorithm);
 }
 
-export function hash(algorithm: string, data: BinaryLike, outputEncoding: HashEncoding = "hex"): string | BrowserBuffer {
+export function hash(
+  algorithm: string,
+  data: BinaryLike,
+  outputEncoding: HashEncoding = "hex"
+): string | BrowserBuffer {
   return createHash(algorithm).update(data).digest(outputEncoding);
 }
 
@@ -192,7 +262,8 @@ function hashBytes(algorithm: HashAlgorithm, bytes: Uint8Array): Uint8Array {
 function toBytes(value: BinaryLike, encoding: BufferEncoding = "utf8"): Uint8Array {
   if (typeof value === "string") return BrowserBuffer.from(value, encoding);
   if (value instanceof ArrayBuffer) return new Uint8Array(value.slice(0));
-  if (ArrayBuffer.isView(value)) return Uint8Array.from(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
+  if (ArrayBuffer.isView(value))
+    return Uint8Array.from(new Uint8Array(value.buffer, value.byteOffset, value.byteLength));
   return Uint8Array.from(value);
 }
 
@@ -214,7 +285,10 @@ function sha1(input: Uint8Array): Uint8Array {
   for (let offset = 0; offset < bytes.byteLength; offset += 64) {
     for (let index = 0; index < 16; index += 1) words[index] = readUint32(bytes, offset + index * 4);
     for (let index = 16; index < 80; index += 1) {
-      words[index] = rotateLeft32((words[index - 3] ?? 0) ^ (words[index - 8] ?? 0) ^ (words[index - 14] ?? 0) ^ (words[index - 16] ?? 0), 1);
+      words[index] = rotateLeft32(
+        (words[index - 3] ?? 0) ^ (words[index - 8] ?? 0) ^ (words[index - 14] ?? 0) ^ (words[index - 16] ?? 0),
+        1
+      );
     }
     let a = u32At(state, 0);
     let b = u32At(state, 1);
@@ -223,14 +297,14 @@ function sha1(input: Uint8Array): Uint8Array {
     let e = u32At(state, 4);
     for (let index = 0; index < 80; index += 1) {
       const round = Math.floor(index / 20);
-      const f = round === 0
-        ? (b & c) | (~b & d)
-        : round === 2
-          ? (b & c) | (b & d) | (c & d)
-          : b ^ c ^ d;
+      const f = round === 0 ? (b & c) | (~b & d) : round === 2 ? (b & c) | (b & d) | (c & d) : b ^ c ^ d;
       const k = round === 0 ? 0x5a827999 : round === 1 ? 0x6ed9eba1 : round === 2 ? 0x8f1bbcdc : 0xca62c1d6;
       const temp = (rotateLeft32(a, 5) + f + e + k + (words[index] ?? 0)) >>> 0;
-      e = d; d = c; c = rotateLeft32(b, 30); b = a; a = temp;
+      e = d;
+      d = c;
+      c = rotateLeft32(b, 30);
+      b = a;
+      a = temp;
     }
     state[0] = (u32At(state, 0) + a) >>> 0;
     state[1] = (u32At(state, 1) + b) >>> 0;
@@ -250,9 +324,15 @@ function sha256(input: Uint8Array): Uint8Array {
   for (let offset = 0; offset < bytes.byteLength; offset += 64) {
     for (let index = 0; index < 16; index += 1) words[index] = readUint32(bytes, offset + index * 4);
     for (let index = 16; index < 64; index += 1) {
-      const s0 = rotateRight32(words[index - 15] ?? 0, 7) ^ rotateRight32(words[index - 15] ?? 0, 18) ^ ((words[index - 15] ?? 0) >>> 3);
-      const s1 = rotateRight32(words[index - 2] ?? 0, 17) ^ rotateRight32(words[index - 2] ?? 0, 19) ^ ((words[index - 2] ?? 0) >>> 10);
-      words[index] = (((words[index - 16] ?? 0) + s0 + (words[index - 7] ?? 0) + s1) >>> 0);
+      const s0 =
+        rotateRight32(words[index - 15] ?? 0, 7) ^
+        rotateRight32(words[index - 15] ?? 0, 18) ^
+        ((words[index - 15] ?? 0) >>> 3);
+      const s1 =
+        rotateRight32(words[index - 2] ?? 0, 17) ^
+        rotateRight32(words[index - 2] ?? 0, 19) ^
+        ((words[index - 2] ?? 0) >>> 10);
+      words[index] = ((words[index - 16] ?? 0) + s0 + (words[index - 7] ?? 0) + s1) >>> 0;
     }
     let a = u32At(state, 0);
     let b = u32At(state, 1);
@@ -269,7 +349,14 @@ function sha256(input: Uint8Array): Uint8Array {
       const s0 = rotateRight32(a, 2) ^ rotateRight32(a, 13) ^ rotateRight32(a, 22);
       const maj = (a & b) ^ (a & c) ^ (b & c);
       const temp2 = (s0 + maj) >>> 0;
-      h = g; g = f; f = e; e = (d + temp1) >>> 0; d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) >>> 0;
     }
     state[0] = ((state[0] ?? 0) + a) >>> 0;
     state[1] = ((state[1] ?? 0) + b) >>> 0;
@@ -292,8 +379,14 @@ function sha512(input: Uint8Array): Uint8Array {
   for (let offset = 0; offset < bytes.byteLength; offset += 128) {
     for (let index = 0; index < 16; index += 1) words[index] = readUint64(bytes, offset + index * 8);
     for (let index = 16; index < 80; index += 1) {
-      const s0 = rotateRight64(words[index - 15] ?? 0n, 1n) ^ rotateRight64(words[index - 15] ?? 0n, 8n) ^ ((words[index - 15] ?? 0n) >> 7n);
-      const s1 = rotateRight64(words[index - 2] ?? 0n, 19n) ^ rotateRight64(words[index - 2] ?? 0n, 61n) ^ ((words[index - 2] ?? 0n) >> 6n);
+      const s0 =
+        rotateRight64(words[index - 15] ?? 0n, 1n) ^
+        rotateRight64(words[index - 15] ?? 0n, 8n) ^
+        ((words[index - 15] ?? 0n) >> 7n);
+      const s1 =
+        rotateRight64(words[index - 2] ?? 0n, 19n) ^
+        rotateRight64(words[index - 2] ?? 0n, 61n) ^
+        ((words[index - 2] ?? 0n) >> 6n);
       words[index] = ((words[index - 16] ?? 0n) + s0 + (words[index - 7] ?? 0n) + s1) & mask64;
     }
     let a = u64At(state, 0);
@@ -311,7 +404,14 @@ function sha512(input: Uint8Array): Uint8Array {
       const s0 = rotateRight64(a, 28n) ^ rotateRight64(a, 34n) ^ rotateRight64(a, 39n);
       const maj = (a & b) ^ (a & c) ^ (b & c);
       const temp2 = (s0 + maj) & mask64;
-      h = g; g = f; f = e; e = (d + temp1) & mask64; d = c; c = b; b = a; a = (temp1 + temp2) & mask64;
+      h = g;
+      g = f;
+      f = e;
+      e = (d + temp1) & mask64;
+      d = c;
+      c = b;
+      b = a;
+      a = (temp1 + temp2) & mask64;
     }
     state[0] = ((state[0] ?? 0n) + a) & mask64;
     state[1] = ((state[1] ?? 0n) + b) & mask64;
@@ -351,7 +451,13 @@ function padSha512(input: Uint8Array): Uint8Array {
 }
 
 function readUint32(bytes: Uint8Array, offset: number): number {
-  return (((bytes[offset] ?? 0) << 24) | ((bytes[offset + 1] ?? 0) << 16) | ((bytes[offset + 2] ?? 0) << 8) | (bytes[offset + 3] ?? 0)) >>> 0;
+  return (
+    (((bytes[offset] ?? 0) << 24) |
+      ((bytes[offset + 1] ?? 0) << 16) |
+      ((bytes[offset + 2] ?? 0) << 8) |
+      (bytes[offset + 3] ?? 0)) >>>
+    0
+  );
 }
 
 function writeUint32(bytes: Uint8Array, offset: number, value: number): void {

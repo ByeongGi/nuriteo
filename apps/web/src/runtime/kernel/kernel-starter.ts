@@ -10,8 +10,10 @@ import type { RuntimeBundleFile, RuntimeStarterTemplate } from "#src/runtime/run
 
 export function kernelStarterFiles(template: RuntimeStarterTemplate): RuntimeBundleFile[] {
   const encoder = new TextEncoder();
-  return getProjectTemplate(template, "kernel").files
-    .map((file) => ({ path: file.path, kind: "text" as const, bytes: encoder.encode(file.data) }))
-    // materializeBundle takes paths in byte order; every starter path is ASCII.
-    .sort((left, right) => (left.path < right.path ? -1 : 1));
+  return (
+    getProjectTemplate(template, "kernel")
+      .files.map((file) => ({ path: file.path, kind: "text" as const, bytes: encoder.encode(file.data) }))
+      // materializeBundle takes paths in byte order; every starter path is ASCII.
+      .sort((left, right) => (left.path < right.path ? -1 : 1))
+  );
 }

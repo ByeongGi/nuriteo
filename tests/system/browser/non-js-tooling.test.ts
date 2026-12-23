@@ -25,10 +25,14 @@ try {
             clearTimeout(timeout);
             resolve(event.data);
           });
-          worker.addEventListener("error", (event) => {
-            clearTimeout(timeout);
-            reject(new Error(event.message));
-          }, { once: true });
+          worker.addEventListener(
+            "error",
+            (event) => {
+              clearTimeout(timeout);
+              reject(new Error(event.message));
+            },
+            { once: true }
+          );
           worker.postMessage({ id, ...message });
         });
       } finally {
@@ -37,8 +41,18 @@ try {
     }
 
     const startedAt = performance.now();
-    const write = await runWorker({ action: "replace-values", projectId: "project-a", database: "app", values: ["committed-a"] });
-    const otherWrite = await runWorker({ action: "replace-values", projectId: "project-b", database: "app", values: ["committed-b"] });
+    const write = await runWorker({
+      action: "replace-values",
+      projectId: "project-a",
+      database: "app",
+      values: ["committed-a"]
+    });
+    const otherWrite = await runWorker({
+      action: "replace-values",
+      projectId: "project-b",
+      database: "app",
+      values: ["committed-b"]
+    });
     const reopened = await runWorker({ action: "read-values", projectId: "project-a", database: "app" });
     const otherReopened = await runWorker({ action: "read-values", projectId: "project-b", database: "app" });
     return {
@@ -74,10 +88,14 @@ try {
           clearTimeout(timeout);
           resolve(event.data);
         });
-        worker.addEventListener("error", (event) => {
-          clearTimeout(timeout);
-          reject(new Error(event.message));
-        }, { once: true });
+        worker.addEventListener(
+          "error",
+          (event) => {
+            clearTimeout(timeout);
+            reject(new Error(event.message));
+          },
+          { once: true }
+        );
         worker.postMessage({ id });
       });
     } finally {
@@ -116,7 +134,9 @@ try {
             worker.postMessage({ id, ...message });
           });
         },
-        close() { worker.terminate(); }
+        close() {
+          worker.terminate();
+        }
       };
     };
 
@@ -126,10 +146,20 @@ try {
     const first = createClient();
     const startedAt = performance.now();
     const init = await first.request({ projectId, action: "init" });
-    const write = await first.request({ projectId, action: "write-file", path: "main.txt", contents: "opfs persisted\n" });
+    const write = await first.request({
+      projectId,
+      action: "write-file",
+      path: "main.txt",
+      contents: "opfs persisted\n"
+    });
     const before = await first.request({ projectId, action: "status" });
     const add = await first.request({ projectId, action: "add", path: "main.txt" });
-    const commit = await first.request({ projectId, action: "commit", message: "opfs commit", author: { name: "OPFS Fixture", email: "opfs@example.test" } });
+    const commit = await first.request({
+      projectId,
+      action: "commit",
+      message: "opfs commit",
+      author: { name: "OPFS Fixture", email: "opfs@example.test" }
+    });
     const log = await first.request({ projectId, action: "log", maxEntries: 1 });
     first.close();
 
@@ -138,7 +168,10 @@ try {
     const logAfterReopen = await reopened.request({ projectId, action: "log", maxEntries: 1 });
     const readAfterReopen = await reopened.request({ projectId, action: "read-file", path: "main.txt" });
     const symlinkImport = await reopened.request({ projectId, action: "import-symlink", path: "link.txt" });
-    const oversized = await reopened.request({ projectId, action: "write-file", path: "large.bin", contents: "x".repeat(16 * 1024 * 1024 + 1) }, 30_000);
+    const oversized = await reopened.request(
+      { projectId, action: "write-file", path: "large.bin", contents: "x".repeat(16 * 1024 * 1024 + 1) },
+      30_000
+    );
     await reopened.request({ projectId, action: "remove" });
 
     const corrupt = createClient();
@@ -150,8 +183,15 @@ try {
 
     const malformed = createClient();
     await malformed.request({ projectId: malformedProjectId, action: "init" });
-    const malformedObject = await malformed.request({ projectId: malformedProjectId, action: "inject-malformed-object" });
-    const malformedValidation = await malformed.request({ projectId: malformedProjectId, action: "validate-object", oid: malformedObject.oid });
+    const malformedObject = await malformed.request({
+      projectId: malformedProjectId,
+      action: "inject-malformed-object"
+    });
+    const malformedValidation = await malformed.request({
+      projectId: malformedProjectId,
+      action: "validate-object",
+      oid: malformedObject.oid
+    });
     await malformed.request({ projectId: malformedProjectId, action: "remove" });
     malformed.close();
     reopened.close();
@@ -172,7 +212,13 @@ try {
       malformedValidation
     };
   });
-  for (const [name, operation] of Object.entries({ init: opfsGit.init, write: opfsGit.write, add: opfsGit.add, commit: opfsGit.commit, log: opfsGit.log })) {
+  for (const [name, operation] of Object.entries({
+    init: opfsGit.init,
+    write: opfsGit.write,
+    add: opfsGit.add,
+    commit: opfsGit.commit,
+    log: opfsGit.log
+  })) {
     assert.equal(operation.ok, true, `${name}: ${operation.error}`);
   }
   assert.equal(opfsGit.init.variant, "pthreads");

@@ -11,14 +11,22 @@ const { at: AT, open: O } = SYSCALL_FLAGS;
 const ALL_REPEATED = ["none", "prepend", "separate"] as const;
 const GROUP = ["separate", "prepend", "append", "both"] as const;
 
-function choice<T extends string>(run: Run, option: string, value: string | undefined, allowed: readonly T[], fallback: T): T {
+function choice<T extends string>(
+  run: Run,
+  option: string,
+  value: string | undefined,
+  allowed: readonly T[],
+  fallback: T
+): T {
   if (value === undefined) return fallback;
   const matches = allowed.filter((name) => name.startsWith(value));
   const exact = allowed.find((name) => name === value);
   if (exact !== undefined) return exact;
   if (matches.length === 1) return matches[0] as T;
   const list = allowed.map((name) => `  - ${quote(name)}`).join("\n");
-  return run.usage(`${matches.length === 0 ? "invalid" : "ambiguous"} argument ${quote(value)} for ${quote(`--${option}`)}\nValid arguments are:\n${list}`);
+  return run.usage(
+    `${matches.length === 0 ? "invalid" : "ambiguous"} argument ${quote(value)} for ${quote(`--${option}`)}\nValid arguments are:\n${list}`
+  );
 }
 
 function count(run: Run, value: string | undefined, what: string): number {
@@ -50,14 +58,47 @@ export default utility({
     { key: "c", short: "c", long: "count", help: "prefix lines by the number of occurrences" },
     { key: "d", short: "d", long: "repeated", help: "only print duplicate lines, one for each group" },
     { key: "D", short: "D", help: "print all duplicate lines" },
-    { key: "D", long: "all-repeated", arg: "optional", value: "METHOD", help: "like -D, but allow separating groups with an empty line; METHOD={none(default),prepend,separate}" },
-    { key: "f", short: "f", long: "skip-fields", arg: "required", value: "N", help: "avoid comparing the first N fields" },
-    { key: "group", long: "group", arg: "optional", value: "METHOD", help: "show all items, separating groups with an empty line; METHOD={separate(default),prepend,append,both}" },
+    {
+      key: "D",
+      long: "all-repeated",
+      arg: "optional",
+      value: "METHOD",
+      help: "like -D, but allow separating groups with an empty line; METHOD={none(default),prepend,separate}"
+    },
+    {
+      key: "f",
+      short: "f",
+      long: "skip-fields",
+      arg: "required",
+      value: "N",
+      help: "avoid comparing the first N fields"
+    },
+    {
+      key: "group",
+      long: "group",
+      arg: "optional",
+      value: "METHOD",
+      help: "show all items, separating groups with an empty line; METHOD={separate(default),prepend,append,both}"
+    },
     { key: "i", short: "i", long: "ignore-case", help: "ignore differences in case when comparing" },
-    { key: "s", short: "s", long: "skip-chars", arg: "required", value: "N", help: "avoid comparing the first N characters" },
+    {
+      key: "s",
+      short: "s",
+      long: "skip-chars",
+      arg: "required",
+      value: "N",
+      help: "avoid comparing the first N characters"
+    },
     { key: "u", short: "u", long: "unique", help: "only print unique lines" },
     { key: "z", short: "z", long: "zero-terminated", help: "line delimiter is NUL, not newline" },
-    { key: "w", short: "w", long: "check-chars", arg: "required", value: "N", help: "compare no more than N characters in lines" }
+    {
+      key: "w",
+      short: "w",
+      long: "check-chars",
+      arg: "required",
+      value: "N",
+      help: "compare no more than N characters in lines"
+    }
   ],
   main(run) {
     const { options, operands } = run;
@@ -67,10 +108,14 @@ export default utility({
     const width = options.has("w") ? count(run, options.value("w"), "bytes to compare") : undefined;
     const fold = options.has("i");
     const counts = options.has("c");
-    const allRepeated = options.has("D") ? choice(run, "all-repeated", options.value("D"), ALL_REPEATED, "none") : undefined;
+    const allRepeated = options.has("D")
+      ? choice(run, "all-repeated", options.value("D"), ALL_REPEATED, "none")
+      : undefined;
     const group = options.has("group") ? choice(run, "group", options.value("group"), GROUP, "separate") : undefined;
-    if (counts && allRepeated !== undefined) run.usage("printing all duplicated lines and repeat counts is meaningless");
-    if (group !== undefined && (counts || allRepeated !== undefined || options.has("d") || options.has("u"))) run.usage("--group is mutually exclusive with -c/-d/-D/-u");
+    if (counts && allRepeated !== undefined)
+      run.usage("printing all duplicated lines and repeat counts is meaningless");
+    if (group !== undefined && (counts || allRepeated !== undefined || options.has("d") || options.has("u")))
+      run.usage("--group is mutually exclusive with -c/-d/-D/-u");
     const repeatedOnly = options.has("d") || allRepeated !== undefined;
     const uniqueOnly = options.has("u");
     const terminator = options.has("z") ? "\0" : "\n";
@@ -85,7 +130,10 @@ export default utility({
     const output = operands[1];
     if (output !== undefined && output !== "-") {
       try {
-        out = new Output(run.sys, run.sys.openat(AT.AT_FDCWD, output, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, 0o666));
+        out = new Output(
+          run.sys,
+          run.sys.openat(AT.AT_FDCWD, output, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, 0o666)
+        );
       } catch (error) {
         return run.fail(`${quotef(output)}: ${strerror(error)}`);
       }

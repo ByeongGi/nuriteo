@@ -17,7 +17,11 @@ const check = (name: string): void => {
 };
 
 /** The terminal's output as one string, and a wait for text to appear after a mark. */
-function screen(terminal: KernelTerminal): { text: () => string; mark: () => number; until: (needle: string | RegExp, from?: number, ms?: number) => Promise<string> } {
+function screen(terminal: KernelTerminal): {
+  text: () => string;
+  mark: () => number;
+  until: (needle: string | RegExp, from?: number, ms?: number) => Promise<string>;
+} {
   let text = "";
   const waiters = new Set<() => void>();
   terminal.onOutput((bytes) => {
@@ -48,27 +52,48 @@ function screen(terminal: KernelTerminal): { text: () => string; mark: () => num
 }
 
 const machine = await bootMachine();
-const workbench = await KernelWorkbench.attach(machine.client, { died: machine.client.died, terminate: () => undefined });
+const workbench = await KernelWorkbench.attach(machine.client, {
+  died: machine.client.died,
+  terminate: () => undefined
+});
 try {
   await workbench.writeFile(`${ROOT}/src/main.js`, encoder.encode("console.log('hi')\n"));
-  assert.equal(decoder.decode((await workbench.readFile(`${ROOT}/src/main.js`)) ?? new Uint8Array()), "console.log('hi')\n");
+  assert.equal(
+    decoder.decode((await workbench.readFile(`${ROOT}/src/main.js`)) ?? new Uint8Array()),
+    "console.log('hi')\n"
+  );
   assert.equal(await workbench.readFile(`${ROOT}/missing.txt`), null);
   await workbench.writeFile(`${ROOT}/node_modules/dep/index.js`, encoder.encode("module.exports = 1\n"));
   const big = new Uint8Array(3 << 20).map((_, index) => index % 251);
   await workbench.writeFile(`${ROOT}/big.bin`, big);
-  assert.deepEqual(await workbench.readFile(`${ROOT}/big.bin`), big, "a file larger than one channel reply reads back whole");
+  assert.deepEqual(
+    await workbench.readFile(`${ROOT}/big.bin`),
+    big,
+    "a file larger than one channel reply reads back whole"
+  );
   check("writeFile creates parents, readFile returns bytes (3 MiB too) or null");
 
   assert.deepEqual(
-    (await workbench.listTree(ROOT, (name) => name === "node_modules")).map((entry) => `${entry.kind}:${entry.path}`).sort(),
+    (await workbench.listTree(ROOT, (name) => name === "node_modules"))
+      .map((entry) => `${entry.kind}:${entry.path}`)
+      .sort(),
     ["file:big.bin", "directory:src", "file:src/main.js"].sort()
   );
   check("listTree walks the tree and skips the named directories");
 
   const changed = new Set<string>();
-  const stopWatch = await workbench.watchTree(ROOT, (name) => name === "node_modules", (path) => changed.add(path));
+  const stopWatch = await workbench.watchTree(
+    ROOT,
+    (name) => name === "node_modules",
+    (path) => changed.add(path)
+  );
 
-  const terminal = await workbench.openTerminal({ cols: 80, rows: 24, cwd: ROOT, env: ["PATH=/usr/bin:/bin", "HOME=/tmp", "HISTFILE=/dev/null", "PS1=READY$ "] });
+  const terminal = await workbench.openTerminal({
+    cols: 80,
+    rows: 24,
+    cwd: ROOT,
+    env: ["PATH=/usr/bin:/bin", "HOME=/tmp", "HISTFILE=/dev/null", "PS1=READY$ "]
+  });
   const view = screen(terminal);
   await view.until("READY$ ");
   check("an interactive shell prints its prompt on the PTY");
@@ -79,9 +104,20 @@ try {
   check("typed input runs a command and its output comes back");
 
   mark = view.mark();
-  terminal.input("mkdir -p out/deep && echo built > out/deep/x.txt && mv big.bin moved.bin && rm src/main.js && echo done\r");
+  terminal.input(
+    "mkdir -p out/deep && echo built > out/deep/x.txt && mv big.bin moved.bin && rm src/main.js && echo done\r"
+  );
   await view.until(/\r\ndone\r\n/, mark);
-  for (let waited = 0; !(changed.has("out/deep/x.txt") && changed.has("moved.bin") && changed.has("big.bin") && changed.has("src/main.js")); waited += 50) {
+  for (
+    let waited = 0;
+    !(
+      changed.has("out/deep/x.txt") &&
+      changed.has("moved.bin") &&
+      changed.has("big.bin") &&
+      changed.has("src/main.js")
+    );
+    waited += 50
+  ) {
     assert.ok(waited < 5_000, `watch reported ${[...changed].join(", ")}`);
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
@@ -125,7 +161,11 @@ try {
   check("^Z stops the foreground job");
 
   await terminal.close();
-  assert.deepEqual(await terminal.exited, { kind: "signaled", signal: 1, core: false }, "the shell dies of SIGHUP on hangup, as bash does");
+  assert.deepEqual(
+    await terminal.exited,
+    { kind: "signaled", signal: 1, core: false },
+    "the shell dies of SIGHUP on hangup, as bash does"
+  );
   check("closing the terminal hangs up the shell");
 
   await stopWatch();

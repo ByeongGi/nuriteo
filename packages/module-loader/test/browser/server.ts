@@ -34,10 +34,16 @@ export function processWorkerCsp(origin: string): string {
 /** Builds Node's lib table and the process worker bundles the page boots, once per server. */
 function buildNodeLayer(): void {
   for (const script of ["build-lib.ts", "build-worker.ts"]) {
-    execFileSync(process.execPath, [path.join(repoRoot, "packages/node-layer/scripts", script)], { stdio: ["ignore", "ignore", "inherit"] });
+    execFileSync(process.execPath, [path.join(repoRoot, "packages/node-layer/scripts", script)], {
+      stdio: ["ignore", "ignore", "inherit"]
+    });
   }
 }
-const ISOLATION = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp", "Cross-Origin-Resource-Policy": "same-origin" };
+const ISOLATION = {
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+  "Cross-Origin-Resource-Policy": "same-origin"
+};
 const JS = "text/javascript; charset=utf-8";
 
 const PAGE = `<!doctype html><meta charset="utf-8"><title>module-loader</title><script type="module" src="/packages/module-loader/test/browser/page.ts"></script>`;
@@ -158,14 +164,22 @@ export async function startServer(options: ServerOptions = {}): Promise<TestServ
       response.end(body);
     };
     if (PREVIEW_HOST.test(request.headers.host ?? "")) {
-      if (url.pathname === `${PREVIEW_ASSETS}/sw.js`) return send(200, JS, PREVIEW_WORKER, { ...PREVIEW_HEADERS, "Service-Worker-Allowed": "/" });
+      if (url.pathname === `${PREVIEW_ASSETS}/sw.js`)
+        return send(200, JS, PREVIEW_WORKER, { ...PREVIEW_HEADERS, "Service-Worker-Allowed": "/" });
       if (url.pathname === PREVIEW_NATIVE) {
         previewNativeRequests.push(request.headers.host ?? "");
-        return send(200, "application/wasm", fs.readFileSync(path.join(repoRoot, "packages/node-layer/native/node-native.wasm")), PREVIEW_HEADERS);
+        return send(
+          200,
+          "application/wasm",
+          fs.readFileSync(path.join(repoRoot, "packages/node-layer/native/node-native.wasm")),
+          PREVIEW_HEADERS
+        );
       }
-      if (!url.pathname.startsWith(`${PREVIEW_ASSETS}/packages/`)) return send(200, "text/html; charset=utf-8", PREVIEW_BOOTSTRAP, PREVIEW_HEADERS);
+      if (!url.pathname.startsWith(`${PREVIEW_ASSETS}/packages/`))
+        return send(200, "text/html; charset=utf-8", PREVIEW_BOOTSTRAP, PREVIEW_HEADERS);
       const file = path.join(repoRoot, decodeURIComponent(url.pathname.slice(PREVIEW_ASSETS.length)));
-      if (!file.startsWith(`${repoRoot}/packages/`) || !file.endsWith(".ts") || !fs.existsSync(file)) return send(404, "text/plain", "not found", PREVIEW_HEADERS);
+      if (!file.startsWith(`${repoRoot}/packages/`) || !file.endsWith(".ts") || !fs.existsSync(file))
+        return send(404, "text/plain", "not found", PREVIEW_HEADERS);
       return send(200, JS, transpile(file), PREVIEW_HEADERS);
     }
     if (MODULE_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) {
@@ -176,13 +190,29 @@ export async function startServer(options: ServerOptions = {}): Promise<TestServ
     if (url.pathname === "/") return send(200, "text/html; charset=utf-8", PAGE);
     if (url.pathname === "/sw.js") return send(200, JS, SERVICE_WORKER);
     if (url.pathname === "/kernel_wasm.wasm") return send(200, "application/wasm", fs.readFileSync(kernelWasm));
-    if (url.pathname === "/pack") return send(200, "application/octet-stream", pack(url.searchParams.get("dir") ?? "", url.searchParams.get("mount") ?? ""));
+    if (url.pathname === "/pack")
+      return send(
+        200,
+        "application/octet-stream",
+        pack(url.searchParams.get("dir") ?? "", url.searchParams.get("mount") ?? "")
+      );
     const file = path.join(repoRoot, decodeURIComponent(url.pathname));
     if (!file.startsWith(`${repoRoot}/packages/`) || !fs.existsSync(file)) return send(404, "text/plain", "not found");
     if (file.endsWith(".ts")) return send(200, JS, transpile(file));
     const caching = options.runtimeCache === "immutable" && RUNTIME_ASSET.test(url.pathname) ? IMMUTABLE : {};
-    if (PROCESS_WORKER.test(url.pathname)) return send(200, JS, fs.readFileSync(file), { ...caching, "Content-Security-Policy": processWorkerCsp(`http://${request.headers.host ?? ""}`) });
-    const type = file.endsWith(".js") || file.endsWith(".mjs") ? JS : file.endsWith(".wasm") ? "application/wasm" : file.endsWith(".json") ? "application/json" : "application/octet-stream";
+    if (PROCESS_WORKER.test(url.pathname))
+      return send(200, JS, fs.readFileSync(file), {
+        ...caching,
+        "Content-Security-Policy": processWorkerCsp(`http://${request.headers.host ?? ""}`)
+      });
+    const type =
+      file.endsWith(".js") || file.endsWith(".mjs")
+        ? JS
+        : file.endsWith(".wasm")
+          ? "application/wasm"
+          : file.endsWith(".json")
+            ? "application/json"
+            : "application/octet-stream";
     send(200, type, fs.readFileSync(file), caching);
   });
   await new Promise<void>((resolve) => server.listen(options.port ?? 0, "127.0.0.1", resolve));

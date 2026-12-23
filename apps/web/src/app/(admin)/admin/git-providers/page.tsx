@@ -1,3 +1,5 @@
 import { redirect } from "next/navigation";
 
-export default function LegacyGitProvidersPage() { redirect("/admin/integrations/git"); }
+export default function LegacyGitProvidersPage() {
+  redirect("/admin/integrations/git");
+}

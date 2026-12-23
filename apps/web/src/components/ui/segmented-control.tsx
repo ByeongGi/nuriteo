@@ -63,12 +63,7 @@ function SegmentedControl<Value extends string>({
       }}
     >
       {options.map((option) => (
-        <Toggle
-          className={styles.item()}
-          disabled={option.disabled}
-          key={option.value}
-          value={option.value}
-        >
+        <Toggle className={styles.item()} disabled={option.disabled} key={option.value} value={option.value}>
           {option.label}
         </Toggle>
       ))}

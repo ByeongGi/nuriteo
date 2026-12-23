@@ -35,25 +35,33 @@ try {
     globalThis.fetch = coreFetch(scenario);
     const response = await POST(bindingRequest());
     assert.equal(response.status, 403, scenario);
-    assert.equal((await response.json() as { code: string }).code, "PREVIEW_BINDING_REJECTED");
+    assert.equal(((await response.json()) as { code: string }).code, "PREVIEW_BINDING_REJECTED");
   }
 
   globalThis.fetch = coreFetch("authorized");
   const response = await POST(bindingRequest());
   assert.equal(response.status, 201);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  const result = await response.json() as { runtimeId: string; ttlMs: number };
+  const result = (await response.json()) as { runtimeId: string; ttlMs: number };
   assert.match(result.runtimeId, /^[a-z2-7]{45}$/u);
-  assert.ok(result.ttlMs > 0 && result.ttlMs <= 30_000, "the client receives a bounded relative lifetime, not a wall-clock expiry");
+  assert.ok(
+    result.ttlMs > 0 && result.ttlMs <= 30_000,
+    "the client receives a bounded relative lifetime, not a wall-clock expiry"
+  );
 
   let stalledBodyCancelled = false;
   const stalledBody = new ReadableStream<Uint8Array>({
-    start(controller) { controller.enqueue(new TextEncoder().encode("{")); },
-    cancel() { stalledBodyCancelled = true; }
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("{"));
+    },
+    cancel() {
+      stalledBodyCancelled = true;
+    }
   });
   const startedAt = performance.now();
   const keepProcessAlive = setTimeout(() => undefined, 6_500);
-  const stalledResponse = await POST(new Request(`${applicationOrigin}/api/runtime-preview/bindings`, {
+  const stalledResponse = await POST(
+    new Request(`${applicationOrigin}/api/runtime-preview/bindings`, {
       body: stalledBody,
       duplex: "half",
       headers: {
@@ -63,8 +71,8 @@ try {
         "x-csrf-token": csrf
       },
       method: "POST"
-    } as RequestInit & { duplex: "half" }))
-    .finally(() => clearTimeout(keepProcessAlive));
+    } as RequestInit & { duplex: "half" })
+  ).finally(() => clearTimeout(keepProcessAlive));
   const elapsed = performance.now() - startedAt;
   assert.equal(stalledResponse.status, 504);
   assert.ok(elapsed >= 4_500 && elapsed < 6_500, `stalled body deadline was ${elapsed}ms`);
@@ -108,40 +116,48 @@ function coreFetch(scenario: "anonymous" | "authorized" | "no-project-access" | 
     }
     if (url.pathname === `/api/v1/workspaces/organizations/${ownerId}/projects/${projectId}`) {
       if (scenario === "no-project-access") return coreProblem(404);
-      return json({
-        archivedAt: null,
-        createdAt: "2026-10-04T00:00:00.000Z",
-        id: projectId,
-        name: "Preview Project",
-        ownerId,
-        ownerType: "organization",
-        slug: "preview-project",
-        state: "active",
-        storageScopeId,
-        templateId: "vite-react",
-        updatedAt: "2026-10-04T00:00:00.000Z",
-        version: 1
-      }, { etag: '"project-v1"' });
+      return json(
+        {
+          archivedAt: null,
+          createdAt: "2026-10-04T00:00:00.000Z",
+          id: projectId,
+          name: "Preview Project",
+          ownerId,
+          ownerType: "organization",
+          slug: "preview-project",
+          state: "active",
+          storageScopeId,
+          templateId: "vite-react",
+          updatedAt: "2026-10-04T00:00:00.000Z",
+          version: 1
+        },
+        { etag: '"project-v1"' }
+      );
     }
     throw new Error(`unexpected Core request ${url.pathname}`);
   };
 }
 
 function json(value: unknown, headers: HeadersInit = {}): Response {
-  return Response.json(value, { headers: { ...Object.fromEntries(new Headers(headers)), "content-type": "application/json" } });
+  return Response.json(value, {
+    headers: { ...Object.fromEntries(new Headers(headers)), "content-type": "application/json" }
+  });
 }
 
 function coreProblem(status: number): Response {
-  return Response.json({
-    code: status === 404 ? "PROJECT_NOT_FOUND" : "AUTHENTICATION_REQUIRED",
-    detail: "The request could not be completed.",
-    errors: [],
-    instance: "/api/v1",
-    request_id: "preview-binding-test",
-    status,
-    title: "Rejected",
-    type: "about:blank"
-  }, { headers: { "content-type": "application/problem+json" }, status });
+  return Response.json(
+    {
+      code: status === 404 ? "PROJECT_NOT_FOUND" : "AUTHENTICATION_REQUIRED",
+      detail: "The request could not be completed.",
+      errors: [],
+      instance: "/api/v1",
+      request_id: "preview-binding-test",
+      status,
+      title: "Rejected",
+      type: "about:blank"
+    },
+    { headers: { "content-type": "application/problem+json" }, status }
+  );
 }
 
 function restoreEnvironment(name: string, value: string | undefined): void {

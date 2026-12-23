@@ -4,11 +4,20 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 
-import { CliRegistry, applyPnpmStorePlan, createPackageScriptRunner, createPnpmRunner, createPnpmStorePlan, InstallTransactionInterruptedError } from "../../../packages/node-runtime/src/index.ts";
+import {
+  CliRegistry,
+  applyPnpmStorePlan,
+  createPackageScriptRunner,
+  createPnpmRunner,
+  createPnpmStorePlan,
+  InstallTransactionInterruptedError
+} from "../../../packages/node-runtime/src/index.ts";
 
 const root = new URL("../../..", import.meta.url).pathname;
 const fixture = path.join(root, "tests/fixtures/package-managers/workspaces/pnpm");
-const installed = JSON.parse(fs.readFileSync(new URL("../../fixtures/package-managers/cli/pnpm/9.15.9/installed.json", import.meta.url), "utf8"));
+const installed = JSON.parse(
+  fs.readFileSync(new URL("../../fixtures/package-managers/cli/pnpm/9.15.9/installed.json", import.meta.url), "utf8")
+);
 const registry = new CliRegistry([installed]);
 const workdir = fs.mkdtempSync(path.join(os.tmpdir(), "pnpm-store-plan-"));
 
@@ -52,7 +61,8 @@ try {
         return fs.readFileSync(file, "utf8");
       },
       listDir(dir) {
-        return fs.readdirSync(dir, { withFileTypes: true })
+        return fs
+          .readdirSync(dir, { withFileTypes: true })
           .filter((entry) => entry.isDirectory())
           .map((entry) => entry.name);
       }
@@ -64,18 +74,14 @@ try {
   assert.equal(plan.virtualStoreDir, path.join(workdir, "node_modules/.pnpm"));
   assert.equal(plan.frozenLockfile.valid, true);
   assert.deepEqual(plan.frozenLockfile.missingLinks, []);
-  assert.deepEqual(plan.workspacePackages.map((pkg) => pkg.name), [
-    "fixture-bin",
-    "fixture-optional",
-    "fixture-peer-consumer",
-    "fixture-peer-provider"
-  ]);
-  assert.deepEqual(plan.rootLinks.map((link) => link.name), [
-    "fixture-bin",
-    "fixture-optional",
-    "fixture-peer-consumer",
-    "fixture-peer-provider"
-  ]);
+  assert.deepEqual(
+    plan.workspacePackages.map((pkg) => pkg.name),
+    ["fixture-bin", "fixture-optional", "fixture-peer-consumer", "fixture-peer-provider"]
+  );
+  assert.deepEqual(
+    plan.rootLinks.map((link) => link.name),
+    ["fixture-bin", "fixture-optional", "fixture-peer-consumer", "fixture-peer-provider"]
+  );
 
   for (const link of plan.rootLinks) {
     assert.equal(link.strategy, "symlink");
@@ -85,11 +91,13 @@ try {
 
   const fixtureBin = plan.rootLinks.find((link) => link.name === "fixture-bin");
   assert.ok(fixtureBin);
-  assert.deepEqual(fixtureBin.binLinks, [{
-    name: "fixture-hello",
-    targetPath: path.join(workdir, "packages/fixture-bin/bin/fixture-hello.js"),
-    linkPath: path.join(workdir, "node_modules/.bin/fixture-hello")
-  }]);
+  assert.deepEqual(fixtureBin.binLinks, [
+    {
+      name: "fixture-hello",
+      targetPath: path.join(workdir, "packages/fixture-bin/bin/fixture-hello.js"),
+      linkPath: path.join(workdir, "node_modules/.bin/fixture-hello")
+    }
+  ]);
   assert.equal(fs.existsSync(fixtureBin.binLinks[0].linkPath), true);
 
   fs.rmSync(path.join(workdir, "node_modules"), { recursive: true, force: true });
@@ -102,7 +110,8 @@ try {
         return fs.readFileSync(file, "utf8");
       },
       listDir(dir) {
-        return fs.readdirSync(dir, { withFileTypes: true })
+        return fs
+          .readdirSync(dir, { withFileTypes: true })
           .filter((entry) => entry.isDirectory())
           .map((entry) => entry.name);
       }

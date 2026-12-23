@@ -10,17 +10,13 @@ export function resolveWorkspaceSelection(
   requestedScope: string | readonly string[] | undefined
 ): string | undefined {
   if (typeof requestedScope === "string") {
-    const requested = workspaces.find(
-      (workspace) => workspace.storageScopeId === requestedScope
-    );
+    const requested = workspaces.find((workspace) => workspace.storageScopeId === requestedScope);
     if (requested !== undefined) {
       return requested.storageScopeId;
     }
   }
 
-  return (
-    workspaces.find((workspace) => workspace.ownerType === "user") ?? workspaces[0]
-  )?.storageScopeId;
+  return (workspaces.find((workspace) => workspace.ownerType === "user") ?? workspaces[0])?.storageScopeId;
 }
 
 export function workspaceOwnerLabel(workspace: Workspace, t: WorkspaceOwnerMessages = ko): string {

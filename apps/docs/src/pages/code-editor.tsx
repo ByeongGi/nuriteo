@@ -38,12 +38,19 @@ function codeLanguage(text: string): CodeLanguage {
 function isJavaScript(text: string): boolean {
   const start = text.trimStart();
   const startsWithKeyword = /^(const|let|var|await|import|export|return|function|class|async)\b/.test(start);
-  const callsRuntime = start.includes("container.") || start.includes("createContainer") || start.includes("createNuriteo") || start.includes("new NuriteoServices");
+  const callsRuntime =
+    start.includes("container.") ||
+    start.includes("createContainer") ||
+    start.includes("createNuriteo") ||
+    start.includes("new NuriteoServices");
   return startsWithKeyword || callsRuntime;
 }
 
 function isEnvNameList(text: string): boolean {
-  const lines = text.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+  const lines = text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
   return lines.length > 0 && lines.every((line) => /^[A-Z0-9_]+$/.test(line));
 }
 
@@ -106,7 +113,12 @@ export function CodeBlock({ text, embedded = false }: { text: string; embedded?:
     defaultColor: false
   });
   return (
-    <div className={cn("shiki-block overflow-hidden", embedded ? "border-0" : "mb-6 rounded-lg border border-border bg-surface")}>
+    <div
+      className={cn(
+        "shiki-block overflow-hidden",
+        embedded ? "border-0" : "mb-6 rounded-lg border border-border bg-surface"
+      )}
+    >
       <div className="flex items-center justify-between gap-3 border-b px-3 py-1.5">
         <span className="font-mono text-xs text-muted-foreground">{codeLabel(language, lang)}</span>
         <CopyButton text={text} copied={lang === "ko" ? "복사됨" : "Copied"} idle={lang === "ko" ? "복사" : "Copy"} />
@@ -132,7 +144,13 @@ function CopyButton({ text, copied, idle }: { text: string; copied: string; idle
   }
 
   return (
-    <Button className="h-7 px-2 text-muted-foreground" variant="ghost" size="sm" type="button" onClick={() => void onCopy()}>
+    <Button
+      className="h-7 px-2 text-muted-foreground"
+      variant="ghost"
+      size="sm"
+      type="button"
+      onClick={() => void onCopy()}
+    >
       {done ? copied : idle}
     </Button>
   );

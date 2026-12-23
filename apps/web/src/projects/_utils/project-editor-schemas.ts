@@ -74,7 +74,16 @@ export const EDITOR_SCHEMAS: readonly EditorSchema[] = [
     uri: "https://json.schemastore.org/dependabot-2.0.json"
   },
   {
-    fileMatch: ["compose.yml", "compose.yaml", "compose.*.yml", "compose.*.yaml", "docker-compose.yml", "docker-compose.yaml", "docker-compose.*.yml", "docker-compose.*.yaml"],
+    fileMatch: [
+      "compose.yml",
+      "compose.yaml",
+      "compose.*.yml",
+      "compose.*.yaml",
+      "docker-compose.yml",
+      "docker-compose.yaml",
+      "docker-compose.*.yml",
+      "docker-compose.*.yaml"
+    ],
     id: "compose",
     languages: ["yaml"],
     source: "https://raw.githubusercontent.com/compose-spec/compose-go/main/schema/compose-spec.json",
@@ -108,7 +117,10 @@ export function matchesSchemaPattern(path: string, pattern: string): boolean {
 
 /** The schema that applies to a file, if any; the first match wins. */
 export function editorSchemaForPath(path: string, language: EditorSchemaLanguage): EditorSchema | undefined {
-  return EDITOR_SCHEMAS.find((schema) => schema.languages.includes(language) && schema.fileMatch.some((pattern) => matchesSchemaPattern(path, pattern)));
+  return EDITOR_SCHEMAS.find(
+    (schema) =>
+      schema.languages.includes(language) && schema.fileMatch.some((pattern) => matchesSchemaPattern(path, pattern))
+  );
 }
 
 /** The schema and every schema it refers to, transitively, each once. */
@@ -132,7 +144,9 @@ export function editorSchemaByUri(uri: string): EditorSchema | undefined {
 
 /** The `yaml.schemas` setting: each YAML schema's URI and its globs, which the server, like `matchesSchemaPattern`, matches in any folder. */
 export function yamlSchemaAssociations(): Readonly<Record<string, readonly string[]>> {
-  return Object.fromEntries(EDITOR_SCHEMAS.filter((schema) => schema.languages.includes("yaml")).map((schema) => [schema.uri, schema.fileMatch]));
+  return Object.fromEntries(
+    EDITOR_SCHEMAS.filter((schema) => schema.languages.includes("yaml")).map((schema) => [schema.uri, schema.fileMatch])
+  );
 }
 
 function escapeRegExp(text: string): string {

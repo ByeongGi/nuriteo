@@ -28,7 +28,10 @@ type Key = {
   readonly printable: boolean;
 };
 
-type Flags = Pick<Key, "skipStartBlanks" | "skipEndBlanks" | "ordering" | "reverse" | "fold" | "dictionary" | "printable">;
+type Flags = Pick<
+  Key,
+  "skipStartBlanks" | "skipEndBlanks" | "ordering" | "reverse" | "fold" | "dictionary" | "printable"
+>;
 
 const ORDERINGS: Readonly<Record<string, Ordering>> = { n: "n", g: "g", h: "h", M: "M", V: "V" };
 
@@ -56,10 +59,12 @@ function checkCompatible(run: Run, letters: string): void {
 }
 
 function parseKey(run: Run, spec: string, global: Flags): Key {
-  const fail = (message: string): never => run.fail(`${message}: invalid field specification ${localeQuote(utf8Bin(spec))}`, 2);
+  const fail = (message: string): never =>
+    run.fail(`${message}: invalid field specification ${localeQuote(utf8Bin(spec))}`, 2);
   const count = (text: string, where: string): [number, string] => {
     const match = /^\d+/.exec(text);
-    if (match === null) return run.fail(`invalid number ${where}: invalid count at start of ${localeQuote(utf8Bin(text))}`, 2);
+    if (match === null)
+      return run.fail(`invalid number ${where}: invalid count at start of ${localeQuote(utf8Bin(text))}`, 2);
     return [Math.min(Number(match[0]), Number.MAX_SAFE_INTEGER), text.slice(match[0].length)];
   };
   let [startField, rest] = count(spec, "at field start");
@@ -88,7 +93,15 @@ function parseKey(run: Run, spec: string, global: Flags): Key {
   const start = flagsOf(startLetters, "start");
   const end = flagsOf(endLetters, "end");
   const merged = flagsOf(own.replaceAll("b", ""), "both");
-  return { startField, startChar, endField, endChar, ...merged, skipStartBlanks: start.skipStartBlanks, skipEndBlanks: end.skipEndBlanks };
+  return {
+    startField,
+    startChar,
+    endField,
+    endChar,
+    ...merged,
+    skipStartBlanks: start.skipStartBlanks,
+    skipEndBlanks: end.skipEndBlanks
+  };
 }
 
 const isBlank = (char: string | undefined) => char === " " || char === "\t" || char === "\n";
@@ -138,7 +151,10 @@ function decimal(text: string): { value: Decimal; rest: string } {
   const fraction = (match[3] ?? "").replace(/0+$/, "");
   const digits = (match[2] as string) !== "" || (match[3] ?? "") !== "";
   const zero = whole === "" && fraction === "";
-  return { value: { negative: match[1] === "-" && !zero, whole, fraction }, rest: digits ? text.slice(match[0].length) : text };
+  return {
+    value: { negative: match[1] === "-" && !zero, whole, fraction },
+    rest: digits ? text.slice(match[0].length) : text
+  };
 }
 
 function compareDecimal(a: Decimal, b: Decimal): number {
@@ -170,7 +186,14 @@ function prepare(text: string, key: Key): Prepared {
       return parsed.end === 0 ? undefined : parsed.value;
     }
     case "M":
-      return MONTHS.indexOf(text.replace(/^[ \t\n]*/, "").slice(0, 3).toUpperCase()) + 1;
+      return (
+        MONTHS.indexOf(
+          text
+            .replace(/^[ \t\n]*/, "")
+            .slice(0, 3)
+            .toUpperCase()
+        ) + 1
+      );
     case "V":
       return text;
     default: {
@@ -262,7 +285,12 @@ function comparePrepared(ordering: Ordering, a: Prepared, b: Prepared): number {
 /** A line and its keys, prepared once. */
 type Item = { readonly line: string; readonly keys: readonly Prepared[] };
 
-type Settings = { readonly keys: readonly Key[]; readonly tab: string | undefined; readonly lastResort: boolean; readonly reverse: boolean };
+type Settings = {
+  readonly keys: readonly Key[];
+  readonly tab: string | undefined;
+  readonly lastResort: boolean;
+  readonly reverse: boolean;
+};
 
 function item(line: string, settings: Settings): Item {
   return { line, keys: settings.keys.map((key) => prepare(keySpan(line, key, settings.tab), key)) };
@@ -297,19 +325,55 @@ export default utility({
     { key: "n", short: "n", long: "numeric-sort", help: "compare according to string numerical value" },
     { key: "r", short: "r", long: "reverse", help: "reverse the result of comparisons" },
     { key: "V", short: "V", long: "version-sort", help: "natural sort of (version) numbers within text" },
-    { key: "c", short: "c", long: "check", arg: "optional", value: "diagnose-first", help: "check for sorted input; do not sort" },
+    {
+      key: "c",
+      short: "c",
+      long: "check",
+      arg: "optional",
+      value: "diagnose-first",
+      help: "check for sorted input; do not sort"
+    },
     { key: "C", short: "C", help: "like -c, but do not report first bad line" },
-    { key: "k", short: "k", long: "key", arg: "required", value: "KEYDEF", help: "sort via a key; KEYDEF gives location and type" },
+    {
+      key: "k",
+      short: "k",
+      long: "key",
+      arg: "required",
+      value: "KEYDEF",
+      help: "sort via a key; KEYDEF gives location and type"
+    },
     { key: "m", short: "m", long: "merge", help: "merge already sorted files; do not sort" },
-    { key: "o", short: "o", long: "output", arg: "required", value: "FILE", help: "write result to FILE instead of standard output" },
+    {
+      key: "o",
+      short: "o",
+      long: "output",
+      arg: "required",
+      value: "FILE",
+      help: "write result to FILE instead of standard output"
+    },
     { key: "s", short: "s", long: "stable", help: "stabilize sort by disabling last-resort comparison" },
-    { key: "t", short: "t", long: "field-separator", arg: "required", value: "SEP", help: "use SEP instead of non-blank to blank transition" },
-    { key: "u", short: "u", long: "unique", help: "with -c, check for strict ordering; without -c, output only the first of an equal run" },
+    {
+      key: "t",
+      short: "t",
+      long: "field-separator",
+      arg: "required",
+      value: "SEP",
+      help: "use SEP instead of non-blank to blank transition"
+    },
+    {
+      key: "u",
+      short: "u",
+      long: "unique",
+      help: "with -c, check for strict ordering; without -c, output only the first of an equal run"
+    },
     { key: "z", short: "z", long: "zero-terminated", help: "line delimiter is NUL, not newline" }
   ],
   main(run) {
     const { options } = run;
-    const globalLetters = "bdfgiMhnrV".split("").filter((letter) => options.has(letter)).join("");
+    const globalLetters = "bdfgiMhnrV"
+      .split("")
+      .filter((letter) => options.has(letter))
+      .join("");
     checkCompatible(run, globalLetters);
     const global = flagsOf(globalLetters, "both");
     const tabText = options.value("t");
@@ -328,7 +392,8 @@ export default utility({
     const terminator = options.has("z") ? "\0" : "\n";
     const operands = run.operands.length === 0 ? ["-"] : run.operands;
     const check = options.has("c") || options.has("C");
-    if (check && operands.length > 1) run.fail(`extra operand ${localeQuote(utf8Bin(operands[1] as string))} not allowed with -c`, 2);
+    if (check && operands.length > 1)
+      run.fail(`extra operand ${localeQuote(utf8Bin(operands[1] as string))} not allowed with -c`, 2);
     const files: Item[][] = [];
     for (const operand of operands) {
       let fd: number;
@@ -383,7 +448,10 @@ export default utility({
     const output = options.value("o");
     if (output !== undefined) {
       try {
-        out = new Output(run.sys, run.sys.openat(AT.AT_FDCWD, output, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, 0o666));
+        out = new Output(
+          run.sys,
+          run.sys.openat(AT.AT_FDCWD, output, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, 0o666)
+        );
       } catch (error) {
         return run.fail(`open failed: ${quotef(output)}: ${strerror(error)}`, 2);
       }

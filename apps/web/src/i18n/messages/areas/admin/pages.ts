@@ -184,7 +184,8 @@ export const pages = defineMessages(
     operations: {
       title: "Operations",
       unavailableTitle: "Operations status is temporarily unavailable",
-      unavailableDescription: "The server did not respond. Try again in a moment, and check the server logs if it keeps happening."
+      unavailableDescription:
+        "The server did not respond. Try again in a moment, and check the server logs if it keeps happening."
     },
     operationsStorageCleanup: {
       title: "Storage cleanup",

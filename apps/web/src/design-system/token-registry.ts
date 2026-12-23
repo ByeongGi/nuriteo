@@ -1,14 +1,6 @@
 type TokenName = `--n-${string}`;
 
-type TokenKind =
-  | "color"
-  | "layout"
-  | "motion"
-  | "radius"
-  | "shadow"
-  | "spacing"
-  | "typography"
-  | "z-index";
+type TokenKind = "color" | "layout" | "motion" | "radius" | "shadow" | "spacing" | "typography" | "z-index";
 
 type TokenTier = "Reference" | "Semantic";
 
@@ -32,12 +24,7 @@ type TokenOptions = {
   tier?: TokenTier;
 };
 
-function token(
-  kind: TokenKind,
-  name: TokenName,
-  role: string,
-  options: TokenOptions = {}
-): FoundationToken {
+function token(kind: TokenKind, name: TokenName, role: string, options: TokenOptions = {}): FoundationToken {
   return {
     kind,
     name,
@@ -47,11 +34,7 @@ function token(
   };
 }
 
-function scaleTokens(
-  kind: TokenKind,
-  names: TokenName[],
-  role: string
-): FoundationToken[] {
+function scaleTokens(kind: TokenKind, names: TokenName[], role: string): FoundationToken[] {
   return names.map((name) => token(kind, name, role));
 }
 
@@ -93,70 +76,155 @@ const cheonghwaTokens = scaleTokens(
 );
 
 const statusReferenceTokens = [
-  ...scaleTokens("color", [
-    "--n-ref-color-indigo-50",
-    "--n-ref-color-indigo-100",
-    "--n-ref-color-indigo-400",
-    "--n-ref-color-indigo-600",
-    "--n-ref-color-indigo-700"
-  ], "Indigo informational reference color."),
-  ...scaleTokens("color", [
-    "--n-ref-color-pine-50",
-    "--n-ref-color-pine-100",
-    "--n-ref-color-pine-400",
-    "--n-ref-color-pine-600",
-    "--n-ref-color-pine-700"
-  ], "Pine success reference color."),
-  ...scaleTokens("color", [
-    "--n-ref-color-ochre-50",
-    "--n-ref-color-ochre-100",
-    "--n-ref-color-ochre-400",
-    "--n-ref-color-ochre-600",
-    "--n-ref-color-ochre-700"
-  ], "Ochre warning reference color."),
-  ...scaleTokens("color", [
-    "--n-ref-color-cinnabar-50",
-    "--n-ref-color-cinnabar-100",
-    "--n-ref-color-cinnabar-400",
-    "--n-ref-color-cinnabar-600",
-    "--n-ref-color-cinnabar-700"
-  ], "Cinnabar danger reference color.")
+  ...scaleTokens(
+    "color",
+    [
+      "--n-ref-color-indigo-50",
+      "--n-ref-color-indigo-100",
+      "--n-ref-color-indigo-400",
+      "--n-ref-color-indigo-600",
+      "--n-ref-color-indigo-700"
+    ],
+    "Indigo informational reference color."
+  ),
+  ...scaleTokens(
+    "color",
+    [
+      "--n-ref-color-pine-50",
+      "--n-ref-color-pine-100",
+      "--n-ref-color-pine-400",
+      "--n-ref-color-pine-600",
+      "--n-ref-color-pine-700"
+    ],
+    "Pine success reference color."
+  ),
+  ...scaleTokens(
+    "color",
+    [
+      "--n-ref-color-ochre-50",
+      "--n-ref-color-ochre-100",
+      "--n-ref-color-ochre-400",
+      "--n-ref-color-ochre-600",
+      "--n-ref-color-ochre-700"
+    ],
+    "Ochre warning reference color."
+  ),
+  ...scaleTokens(
+    "color",
+    [
+      "--n-ref-color-cinnabar-50",
+      "--n-ref-color-cinnabar-100",
+      "--n-ref-color-cinnabar-400",
+      "--n-ref-color-cinnabar-600",
+      "--n-ref-color-cinnabar-700"
+    ],
+    "Cinnabar danger reference color."
+  )
 ];
 
 const semanticColorTokens: FoundationToken[] = [
   token("color", "--n-color-bg-page", "Application canvas.", { tailwind: "bg-background", tier: "Semantic" }),
-  token("color", "--n-color-bg-sidebar", "Navigation and application chrome.", { tailwind: "bg-sidebar", tier: "Semantic" }),
+  token("color", "--n-color-bg-sidebar", "Navigation and application chrome.", {
+    tailwind: "bg-sidebar",
+    tier: "Semantic"
+  }),
   token("color", "--n-color-bg-subtle", "Low-emphasis grouped content.", { tailwind: "bg-subtle", tier: "Semantic" }),
-  token("color", "--n-color-bg-surface", "Default card, panel, and control surface.", { tailwind: "bg-surface", tier: "Semantic" }),
-  token("color", "--n-color-bg-raised", "Surface raised above standard content.", { tailwind: "bg-raised", tier: "Semantic" }),
+  token("color", "--n-color-bg-surface", "Default card, panel, and control surface.", {
+    tailwind: "bg-surface",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-bg-raised", "Surface raised above standard content.", {
+    tailwind: "bg-raised",
+    tier: "Semantic"
+  }),
   token("color", "--n-color-bg-overlay", "Menus, popovers, and dialogs.", { tailwind: "bg-overlay", tier: "Semantic" }),
   token("color", "--n-color-bg-hover", "Pointer-hover feedback.", { tailwind: "bg-hover", tier: "Semantic" }),
   token("color", "--n-color-bg-active", "Pressed control feedback.", { tailwind: "bg-active", tier: "Semantic" }),
   token("color", "--n-color-bg-selected", "Persistent selected state.", { tailwind: "bg-selected", tier: "Semantic" }),
-  token("color", "--n-color-bg-disabled", "Unavailable control surface.", { tailwind: "bg-disabled", tier: "Semantic" }),
-  token("color", "--n-color-fg-default", "Primary text and icon color.", { tailwind: "text-foreground", tier: "Semantic" }),
-  token("color", "--n-color-fg-muted", "Supporting copy and secondary labels.", { tailwind: "text-muted-foreground", tier: "Semantic" }),
-  token("color", "--n-color-fg-subtle", "Metadata, placeholders, and tertiary labels.", { tailwind: "text-subtle-foreground", tier: "Semantic" }),
-  token("color", "--n-color-fg-disabled", "Unavailable text and icons.", { tailwind: "text-disabled-foreground", tier: "Semantic" }),
-  token("color", "--n-color-fg-accent", "Brand emphasis used as foreground content.", { tailwind: "text-accent-foreground", tier: "Semantic" }),
-  token("color", "--n-color-fg-on-primary", "Content on a primary action.", { tailwind: "text-on-primary", tier: "Semantic" }),
-  token("color", "--n-color-fg-on-danger", "Content on a destructive action.", { tailwind: "text-on-danger", tier: "Semantic" }),
+  token("color", "--n-color-bg-disabled", "Unavailable control surface.", {
+    tailwind: "bg-disabled",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-fg-default", "Primary text and icon color.", {
+    tailwind: "text-foreground",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-fg-muted", "Supporting copy and secondary labels.", {
+    tailwind: "text-muted-foreground",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-fg-subtle", "Metadata, placeholders, and tertiary labels.", {
+    tailwind: "text-subtle-foreground",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-fg-disabled", "Unavailable text and icons.", {
+    tailwind: "text-disabled-foreground",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-fg-accent", "Brand emphasis used as foreground content.", {
+    tailwind: "text-accent-foreground",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-fg-on-primary", "Content on a primary action.", {
+    tailwind: "text-on-primary",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-fg-on-danger", "Content on a destructive action.", {
+    tailwind: "text-on-danger",
+    tier: "Semantic"
+  }),
   token("color", "--n-color-fg-link", "Inline navigation and text links.", { tailwind: "text-link", tier: "Semantic" }),
   token("color", "--n-color-border-muted", "Quiet separator.", { tailwind: "border-muted-border", tier: "Semantic" }),
-  token("color", "--n-color-border-default", "Standard component boundary.", { tailwind: "border-border", tier: "Semantic" }),
-  token("color", "--n-color-border-strong", "Interactive or emphasized boundary with at least 3:1 contrast.", { tailwind: "border-strong-border", tier: "Semantic" }),
+  token("color", "--n-color-border-default", "Standard component boundary.", {
+    tailwind: "border-border",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-border-strong", "Interactive or emphasized boundary with at least 3:1 contrast.", {
+    tailwind: "border-strong-border",
+    tier: "Semantic"
+  }),
   token("color", "--n-color-border-focus", "Keyboard focus indicator.", { tailwind: "ring-focus", tier: "Semantic" }),
   token("color", "--n-color-action-primary", "Primary action fill.", { tailwind: "bg-primary", tier: "Semantic" }),
-  token("color", "--n-color-action-primary-hover", "Primary action hover fill.", { tailwind: "bg-primary-strong", tier: "Semantic" }),
-  token("color", "--n-color-action-primary-active", "Primary action pressed fill.", { tailwind: "bg-primary-active", tier: "Semantic" }),
-  token("color", "--n-color-status-success", "Successful completion and healthy state.", { tailwind: "text-success", tier: "Semantic" }),
-  token("color", "--n-color-status-success-subtle", "Quiet success background.", { tailwind: "bg-success-subtle", tier: "Semantic" }),
-  token("color", "--n-color-status-warning", "Caution and recoverable risk.", { tailwind: "text-warning", tier: "Semantic" }),
-  token("color", "--n-color-status-warning-subtle", "Quiet warning background.", { tailwind: "bg-warning-subtle", tier: "Semantic" }),
-  token("color", "--n-color-status-danger", "Destructive actions and critical failures.", { tailwind: "text-danger", tier: "Semantic" }),
-  token("color", "--n-color-status-danger-subtle", "Quiet danger background.", { tailwind: "bg-danger-subtle", tier: "Semantic" }),
-  token("color", "--n-color-status-info", "Informational state and guidance.", { tailwind: "text-info", tier: "Semantic" }),
-  token("color", "--n-color-status-info-subtle", "Quiet informational background.", { tailwind: "bg-info-subtle", tier: "Semantic" })
+  token("color", "--n-color-action-primary-hover", "Primary action hover fill.", {
+    tailwind: "bg-primary-strong",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-action-primary-active", "Primary action pressed fill.", {
+    tailwind: "bg-primary-active",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-status-success", "Successful completion and healthy state.", {
+    tailwind: "text-success",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-status-success-subtle", "Quiet success background.", {
+    tailwind: "bg-success-subtle",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-status-warning", "Caution and recoverable risk.", {
+    tailwind: "text-warning",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-status-warning-subtle", "Quiet warning background.", {
+    tailwind: "bg-warning-subtle",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-status-danger", "Destructive actions and critical failures.", {
+    tailwind: "text-danger",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-status-danger-subtle", "Quiet danger background.", {
+    tailwind: "bg-danger-subtle",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-status-info", "Informational state and guidance.", {
+    tailwind: "text-info",
+    tier: "Semantic"
+  }),
+  token("color", "--n-color-status-info-subtle", "Quiet informational background.", {
+    tailwind: "bg-info-subtle",
+    tier: "Semantic"
+  })
 ];
 
 const spacingSteps = [
@@ -219,13 +287,17 @@ const tokenGroups: TokenGroup[] = [
       token("typography", "--n-font-size-xl", "Page heading.", { tailwind: "text-xl" }),
       token("typography", "--n-font-size-2xl", "Feature heading.", { tailwind: "text-2xl" }),
       token("typography", "--n-font-size-3xl", "Display heading."),
-      ...scaleTokens("typography", [
-        "--n-line-height-none",
-        "--n-line-height-tight",
-        "--n-line-height-snug",
-        "--n-line-height-default",
-        "--n-line-height-relaxed"
-      ], "Line-height option."),
+      ...scaleTokens(
+        "typography",
+        [
+          "--n-line-height-none",
+          "--n-line-height-tight",
+          "--n-line-height-snug",
+          "--n-line-height-default",
+          "--n-line-height-relaxed"
+        ],
+        "Line-height option."
+      ),
       token("typography", "--n-font-weight-normal", "Body text weight.", { tailwind: "font-normal" }),
       token("typography", "--n-font-weight-medium", "Control and label weight.", { tailwind: "font-medium" }),
       token("typography", "--n-font-weight-semibold", "Heading emphasis.", { tailwind: "font-semibold" }),

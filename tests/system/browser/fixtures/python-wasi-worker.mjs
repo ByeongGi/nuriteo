@@ -20,10 +20,16 @@ self.addEventListener("message", async (event) => {
     }
     const limits = validateLimits(message.limits);
     const files = validateFiles(message.files);
-    const inputBytes = Object.values(files).reduce((total, value) => total + new TextEncoder().encode(value).byteLength, 0);
+    const inputBytes = Object.values(files).reduce(
+      (total, value) => total + new TextEncoder().encode(value).byteLength,
+      0
+    );
     const admittedBytes = PACKAGE_BYTES + SDK_BYTES + inputBytes + limits.outputBytes * 2;
     if (admittedBytes > limits.memoryBytes) {
-      throw coded("EPYTHONMEMORYLIMIT", `Python static allocation requires ${admittedBytes} bytes; limit is ${limits.memoryBytes}`);
+      throw coded(
+        "EPYTHONMEMORYLIMIT",
+        `Python static allocation requires ${admittedBytes} bytes; limit is ${limits.memoryBytes}`
+      );
     }
     const runtime = await (runtimePromise ||= createRuntime());
     const sandbox = await runtime.client.sandboxes.create({
@@ -33,11 +39,14 @@ self.addEventListener("message", async (event) => {
       network: { mode: "disabled" }
     });
     try {
-      const output = await sandbox.command("python", [safeScript(message.script)], {
-        cwd: "/workspace/project",
-        env: { PYTHONUTF8: "1", ...(message.env || {}) }
-      }).run({ stdin: "", timeoutMs: limits.timeoutMs, outputBytes: limits.outputBytes, check: false });
-      if (output.reason === "timeout") throw coded("EPYTHONTIMEOUT", `Python execution exceeded ${limits.timeoutMs} ms`);
+      const output = await sandbox
+        .command("python", [safeScript(message.script)], {
+          cwd: "/workspace/project",
+          env: { PYTHONUTF8: "1", ...(message.env || {}) }
+        })
+        .run({ stdin: "", timeoutMs: limits.timeoutMs, outputBytes: limits.outputBytes, check: false });
+      if (output.reason === "timeout")
+        throw coded("EPYTHONTIMEOUT", `Python execution exceeded ${limits.timeoutMs} ms`);
       if (output.stdout.truncated || output.stderr.truncated) {
         throw coded("EPYTHONSTDIOLIMIT", `Python output exceeds ${limits.outputBytes} bytes`);
       }
@@ -88,7 +97,7 @@ async function fetchVerified(url, expectedBytes, expectedHash, label) {
   const response = await fetch(url, { credentials: "omit", cache: "no-store" });
   if (!response.ok) throw coded("EPYTHONINTEGRITY", `${label} artifact is unavailable`);
   const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes.byteLength !== expectedBytes || await sha256(bytes) !== expectedHash) {
+  if (bytes.byteLength !== expectedBytes || (await sha256(bytes)) !== expectedHash) {
     throw coded("EPYTHONINTEGRITY", `${label} artifact integrity mismatch`);
   }
   return bytes;
@@ -102,7 +111,8 @@ function validateLimits(value = {}) {
 }
 
 function validateFiles(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw coded("EPYTHONPROJECT", "Python project files are required");
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw coded("EPYTHONPROJECT", "Python project files are required");
   const files = {};
   for (const [path, contents] of Object.entries(value)) {
     files[`project/${safeProjectPath(path)}`] = String(contents);
@@ -111,7 +121,8 @@ function validateFiles(value) {
 }
 
 function safeProjectPath(value) {
-  if (!value || value.startsWith("/") || value.includes("\0")) throw coded("EPYTHONPROJECTPATH", "Invalid Python project path");
+  if (!value || value.startsWith("/") || value.includes("\0"))
+    throw coded("EPYTHONPROJECTPATH", "Invalid Python project path");
   const parts = [];
   for (const part of value.split("/")) {
     if (!part || part === ".") continue;

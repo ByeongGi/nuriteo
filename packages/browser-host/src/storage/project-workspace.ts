@@ -134,7 +134,8 @@ export function migrateProjectWorkspaceSnapshot(value: JsonValue): ProjectWorksp
     files?: ProjectWorkspaceFile[] | Record<string, string>;
   };
   if (snapshot.schemaVersion === 1) return assertProjectWorkspaceSnapshot(value);
-  if (snapshot.schemaVersion === 0 || snapshot.schemaVersion === undefined) return migrateLegacyProjectWorkspaceSnapshot(snapshot);
+  if (snapshot.schemaVersion === 0 || snapshot.schemaVersion === undefined)
+    return migrateLegacyProjectWorkspaceSnapshot(snapshot);
   throw new Error(`Unsupported project workspace snapshot schema: ${snapshot.schemaVersion}`);
 }
 
@@ -142,16 +143,13 @@ export function encodeProjectWorkspaceArchive(archive: JsonValue): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(assertProjectWorkspaceArchive(archive)));
 }
 
-export function decodeProjectWorkspaceArchive(
-  value: Uint8Array | ArrayBuffer | string
-): ProjectWorkspaceArchive {
+export function decodeProjectWorkspaceArchive(value: Uint8Array | ArrayBuffer | string): ProjectWorkspaceArchive {
   let text: string;
   try {
-    text = typeof value === "string"
-      ? value
-      : new TextDecoder("utf-8", { fatal: true }).decode(
-        value instanceof Uint8Array ? value : new Uint8Array(value)
-      );
+    text =
+      typeof value === "string"
+        ? value
+        : new TextDecoder("utf-8", { fatal: true }).decode(value instanceof Uint8Array ? value : new Uint8Array(value));
   } catch {
     throw new Error("Invalid project workspace snapshot encoding");
   }
@@ -219,14 +217,17 @@ function migrateLegacyProjectWorkspaceSnapshot(
     schemaVersion: 1,
     projectId: snapshot.projectId,
     root: normalizeRoot(snapshot.root),
-    metadata: snapshot.metadata && typeof snapshot.metadata === "object" && !Array.isArray(snapshot.metadata)
-      ? snapshot.metadata
-      : {},
+    metadata:
+      snapshot.metadata && typeof snapshot.metadata === "object" && !Array.isArray(snapshot.metadata)
+        ? snapshot.metadata
+        : {},
     files
   });
 }
 
-function normalizeLegacyFiles(files: ProjectWorkspaceFile[] | Record<string, string> | undefined): ProjectWorkspaceFile[] {
+function normalizeLegacyFiles(
+  files: ProjectWorkspaceFile[] | Record<string, string> | undefined
+): ProjectWorkspaceFile[] {
   if (Array.isArray(files)) return files;
   return Object.entries(files || {}).map(([path, data]) => {
     if (typeof data !== "string") throw new Error("Invalid legacy project workspace file");

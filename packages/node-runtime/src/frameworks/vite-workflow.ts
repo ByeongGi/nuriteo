@@ -1,7 +1,21 @@
 import { join } from "../builtins/path.ts";
 
-import type { VitePackageManifest, ViteProductDependencyArtifact, ViteProductPackageArtifact } from "./vite-artifacts.ts";
-import type { ViteProductCliHmrSendUpdate, ViteProductCliTransformRequest, ViteProductDevServerSource, ViteProductHmrSocket, ViteProductHmrUpdate, ViteProductModuleTransformSource, ViteProductPackageManager, ViteProductTemplate, ViteProductWorkflowOptions } from "./vite-workflow-types.ts";
+import type {
+  VitePackageManifest,
+  ViteProductDependencyArtifact,
+  ViteProductPackageArtifact
+} from "./vite-artifacts.ts";
+import type {
+  ViteProductCliHmrSendUpdate,
+  ViteProductCliTransformRequest,
+  ViteProductDevServerSource,
+  ViteProductHmrSocket,
+  ViteProductHmrUpdate,
+  ViteProductModuleTransformSource,
+  ViteProductPackageManager,
+  ViteProductTemplate,
+  ViteProductWorkflowOptions
+} from "./vite-workflow-types.ts";
 
 export {
   ViteProductPackageArtifactError,
@@ -23,12 +37,16 @@ export type {
 } from "./vite-artifacts.ts";
 import { spawnRuntimeChild, type RuntimeChildProcess } from "../child-process.ts";
 import { createLoopbackNetwork, type LoopbackFetchOptions, type LoopbackNetwork } from "../net/index.ts";
-import { createAsyncCliModuleEvaluator, createIsolatedAsyncCliModuleEvaluator, createWorkerBackedAsyncCliModuleEvaluator, type CliEvaluationFsTraceEntry } from "../package-managers/cli-evaluator.ts";
+import {
+  createAsyncCliModuleEvaluator,
+  createIsolatedAsyncCliModuleEvaluator,
+  createWorkerBackedAsyncCliModuleEvaluator,
+  type CliEvaluationFsTraceEntry
+} from "../package-managers/cli-evaluator.ts";
 import { analyzeCliModuleGraph } from "../package-managers/cli-module-graph.ts";
 import { inspectCliEntryReadiness } from "../package-managers/cli-entry-readiness.ts";
 import { MemoryPackageManagerWorkspace } from "../package-managers/workspace.ts";
 import type { WasmAdapterPolicy } from "../wasm-adapters/index.ts";
-
 
 import type { RuntimeEnv } from "../types.ts";
 
@@ -44,14 +62,144 @@ export type {
   ViteRuntimeCapabilityStatus,
   ViteRuntimeReadinessCapability
 } from "./vite-materialization.ts";
-import { hasDependencyArtifact, installDependencyArtifacts, installEsbuildShim, installFixturePackage, installVitePackage, readVitePackageVersion, resolveBin, resolveCommandEntrypoint, vitePackageSource } from "./vite-workflow-install.ts";
-import { assertViteBuildCommand, assertViteDevCommand, browserPreviewModuleSource, commandArgs, hmrLabelForSource, latestHmrSendUpdate, latestTransformRequest, normalizeServedPath, parseViteReadyPort, prepareBrowserModuleSource, previewJsonModuleSource, resolveInstalledPreviewSpecifier, transformViteModuleSource } from "./vite-workflow-preview.ts";
-import { applyCapturedViteGlobalCalls, classifyAsyncBindingReadinessBlocker, classifyAsyncModuleBlocker, contentTypeForPath, createDependencyMaterializationPlan, createLockfile, createViteCapabilityStatus, createViteHmrUpdate, createViteMounts, decodePreviewText, hasCapturedViteGlobalCalls, isForcedWasiEnv, missingCapabilitiesForTemplate, packagesForTemplate, previewBodyText, renderHtml, toResponseBody, toRuntimeHttpResponse, uniquePackageNames } from "./vite-workflow-run.ts";
-import type { ViteProductBuildResult, ViteProductCliBackedWorkflowResult, ViteProductCliBuildRegistration, ViteProductCliExecutionOptions, ViteProductCliExecutionResult, ViteProductCliHmrRegistration, ViteProductCliServerRegistration, ViteProductCliTransformRegistration, ViteProductDevServerSnapshot, ViteProductHmrResult, ViteProductInstallResult, ViteProductPreviewResult, ViteProductReloadRecoveryResult, ViteProductSourceEditResult, ViteProductWorkflowResult, ViteRealCliReadiness } from "./vite-workflow-types.ts";
-export type { ViteProductAsyncBindingReadinessBlocker, ViteProductAsyncModuleBlocker, ViteProductBuildResult, ViteProductCliBackedWorkflowResult, ViteProductCliBuildRegistration, ViteProductCliExecutionMode, ViteProductCliExecutionOptions, ViteProductCliExecutionResult, ViteProductCliHmrRegistration, ViteProductCliHmrSendUpdate, ViteProductCliServerRegistration, ViteProductCliTransformRegistration, ViteProductCliTransformRequest, ViteProductCliTransformRequestInput, ViteProductCliTransformResult, ViteProductDependencyArtifactClosureIteration, ViteProductDependencyArtifactClosureOptions, ViteProductDependencyArtifactClosureResult, ViteProductDevServerSnapshot, ViteProductDevServerSource, ViteProductHmrPayloadUpdate, ViteProductHmrResult, ViteProductHmrSocket, ViteProductHmrUpdate, ViteProductInstallResult, ViteProductModuleTransformSource, ViteProductPackageManager, ViteProductPackageSource, ViteProductPreviewResult, ViteProductReloadRecoveryResult, ViteProductSourceEditResult, ViteProductTemplate, ViteProductWorkflowOptions, ViteProductWorkflowResult, ViteRealCliReadiness } from "./vite-workflow-types.ts";
-export type { ViteReactBuildResult, ViteReactCliBackedWorkflowResult, ViteReactCliBuildRegistration, ViteReactCliExecutionResult, ViteReactCliHmrRegistration, ViteReactCliServerRegistration, ViteReactCliTransformRegistration, ViteReactDevServerSnapshot, ViteReactDevServerSource, ViteReactHmrResult, ViteReactHmrUpdate, ViteReactInstallResult, ViteReactModuleTransformSource, ViteReactPackageManager, ViteReactPreviewResult, ViteReactProductWorkflowOptions, ViteReactProductWorkflowResult, ViteReactReloadRecoveryResult, ViteReactSourceEditResult } from "./vite-workflow-run.ts";
-export { createViteDependencyArtifactClosureFromWorkspace, createViteHmrUpdate, runViteProductCliBackedWorkflow, runViteProductWorkflow, runViteReactCliBackedWorkflow, runViteReactProductWorkflow } from "./vite-workflow-run.ts";
-export { finishPreviewModule, previewJsonModuleSource, resolveInstalledPreviewSpecifier, rewriteBrowserModuleImports, shouldKeepInstalledPackage } from "./vite-workflow-preview.ts";
+import {
+  hasDependencyArtifact,
+  installDependencyArtifacts,
+  installEsbuildShim,
+  installFixturePackage,
+  installVitePackage,
+  readVitePackageVersion,
+  resolveBin,
+  resolveCommandEntrypoint,
+  vitePackageSource
+} from "./vite-workflow-install.ts";
+import {
+  assertViteBuildCommand,
+  assertViteDevCommand,
+  browserPreviewModuleSource,
+  commandArgs,
+  hmrLabelForSource,
+  latestHmrSendUpdate,
+  latestTransformRequest,
+  normalizeServedPath,
+  parseViteReadyPort,
+  prepareBrowserModuleSource,
+  previewJsonModuleSource,
+  resolveInstalledPreviewSpecifier,
+  transformViteModuleSource
+} from "./vite-workflow-preview.ts";
+import {
+  applyCapturedViteGlobalCalls,
+  classifyAsyncBindingReadinessBlocker,
+  classifyAsyncModuleBlocker,
+  contentTypeForPath,
+  createDependencyMaterializationPlan,
+  createLockfile,
+  createViteCapabilityStatus,
+  createViteHmrUpdate,
+  createViteMounts,
+  decodePreviewText,
+  hasCapturedViteGlobalCalls,
+  isForcedWasiEnv,
+  missingCapabilitiesForTemplate,
+  packagesForTemplate,
+  previewBodyText,
+  renderHtml,
+  toResponseBody,
+  toRuntimeHttpResponse,
+  uniquePackageNames
+} from "./vite-workflow-run.ts";
+import type {
+  ViteProductBuildResult,
+  ViteProductCliBackedWorkflowResult,
+  ViteProductCliBuildRegistration,
+  ViteProductCliExecutionOptions,
+  ViteProductCliExecutionResult,
+  ViteProductCliHmrRegistration,
+  ViteProductCliServerRegistration,
+  ViteProductCliTransformRegistration,
+  ViteProductDevServerSnapshot,
+  ViteProductHmrResult,
+  ViteProductInstallResult,
+  ViteProductPreviewResult,
+  ViteProductReloadRecoveryResult,
+  ViteProductSourceEditResult,
+  ViteProductWorkflowResult,
+  ViteRealCliReadiness
+} from "./vite-workflow-types.ts";
+export type {
+  ViteProductAsyncBindingReadinessBlocker,
+  ViteProductAsyncModuleBlocker,
+  ViteProductBuildResult,
+  ViteProductCliBackedWorkflowResult,
+  ViteProductCliBuildRegistration,
+  ViteProductCliExecutionMode,
+  ViteProductCliExecutionOptions,
+  ViteProductCliExecutionResult,
+  ViteProductCliHmrRegistration,
+  ViteProductCliHmrSendUpdate,
+  ViteProductCliServerRegistration,
+  ViteProductCliTransformRegistration,
+  ViteProductCliTransformRequest,
+  ViteProductCliTransformRequestInput,
+  ViteProductCliTransformResult,
+  ViteProductDependencyArtifactClosureIteration,
+  ViteProductDependencyArtifactClosureOptions,
+  ViteProductDependencyArtifactClosureResult,
+  ViteProductDevServerSnapshot,
+  ViteProductDevServerSource,
+  ViteProductHmrPayloadUpdate,
+  ViteProductHmrResult,
+  ViteProductHmrSocket,
+  ViteProductHmrUpdate,
+  ViteProductInstallResult,
+  ViteProductModuleTransformSource,
+  ViteProductPackageManager,
+  ViteProductPackageSource,
+  ViteProductPreviewResult,
+  ViteProductReloadRecoveryResult,
+  ViteProductSourceEditResult,
+  ViteProductTemplate,
+  ViteProductWorkflowOptions,
+  ViteProductWorkflowResult,
+  ViteRealCliReadiness
+} from "./vite-workflow-types.ts";
+export type {
+  ViteReactBuildResult,
+  ViteReactCliBackedWorkflowResult,
+  ViteReactCliBuildRegistration,
+  ViteReactCliExecutionResult,
+  ViteReactCliHmrRegistration,
+  ViteReactCliServerRegistration,
+  ViteReactCliTransformRegistration,
+  ViteReactDevServerSnapshot,
+  ViteReactDevServerSource,
+  ViteReactHmrResult,
+  ViteReactHmrUpdate,
+  ViteReactInstallResult,
+  ViteReactModuleTransformSource,
+  ViteReactPackageManager,
+  ViteReactPreviewResult,
+  ViteReactProductWorkflowOptions,
+  ViteReactProductWorkflowResult,
+  ViteReactReloadRecoveryResult,
+  ViteReactSourceEditResult
+} from "./vite-workflow-run.ts";
+export {
+  createViteDependencyArtifactClosureFromWorkspace,
+  createViteHmrUpdate,
+  runViteProductCliBackedWorkflow,
+  runViteProductWorkflow,
+  runViteReactCliBackedWorkflow,
+  runViteReactProductWorkflow
+} from "./vite-workflow-run.ts";
+export {
+  finishPreviewModule,
+  previewJsonModuleSource,
+  resolveInstalledPreviewSpecifier,
+  rewriteBrowserModuleImports,
+  shouldKeepInstalledPackage
+} from "./vite-workflow-preview.ts";
 
 export class ViteProductWorkflow {
   readonly manager: ViteProductPackageManager;
@@ -93,7 +241,9 @@ export class ViteProductWorkflow {
     this.wasmAdapterPolicy = options.wasmAdapterPolicy || null;
     this.network = options.network || createLoopbackNetwork();
     this.#port = options.port ?? 5173;
-    this.workspace = new MemoryPackageManagerWorkspace(createViteMounts(this.projectRoot, this.template, options.initialLabel || "alpha"));
+    this.workspace = new MemoryPackageManagerWorkspace(
+      createViteMounts(this.projectRoot, this.template, options.initialLabel || "alpha")
+    );
   }
 
   run(): ViteProductWorkflowResult {
@@ -156,7 +306,8 @@ export class ViteProductWorkflow {
     installVitePackage(this);
     installDependencyArtifacts(this);
     installEsbuildShim(this);
-    const lockfile = this.manager === "npm" ? "package-lock.json" : this.manager === "yarn" ? "yarn.lock" : "pnpm-lock.yaml";
+    const lockfile =
+      this.manager === "npm" ? "package-lock.json" : this.manager === "yarn" ? "yarn.lock" : "pnpm-lock.yaml";
     this.workspace.writeText(join(this.projectRoot, lockfile), createLockfile(this.manager, packages));
     return {
       installed: true,
@@ -196,9 +347,14 @@ export class ViteProductWorkflow {
       cliEntrypoint,
       cliEntryReadiness,
       cliModuleGraph,
-      dependencyMaterializationPlan: createDependencyMaterializationPlan(cliModuleGraph, this.dependencyArtifacts, this.wasmAdapterPolicy),
+      dependencyMaterializationPlan: createDependencyMaterializationPlan(
+        cliModuleGraph,
+        this.dependencyArtifacts,
+        this.wasmAdapterPolicy
+      ),
       missingCapabilities,
-      nextAction: "Replace the adapter-backed Vite workflow with vendored Vite CLI/module execution once the listed runtime capabilities are implemented.",
+      nextAction:
+        "Replace the adapter-backed Vite workflow with vendored Vite CLI/module execution once the listed runtime capabilities are implemented.",
       vitePackageSource: vitePackageSource(this)
     };
   }
@@ -227,7 +383,8 @@ export class ViteProductWorkflow {
         hmrRegistrations,
         mode: "async-cli-module-evaluation",
         serverRegistrations,
-        stderr: "EVITEWASISYNCINIT: forced WASI execution requires isolated worker evaluation before running @napi-rs/wasm-runtime in the browser runtime.\n",
+        stderr:
+          "EVITEWASISYNCINIT: forced WASI execution requires isolated worker evaluation before running @napi-rs/wasm-runtime in the browser runtime.\n",
         stdout: "",
         transformRegistrations
       };
@@ -244,7 +401,8 @@ export class ViteProductWorkflow {
         hmrRegistrations,
         mode: "async-cli-module-evaluation",
         serverRegistrations,
-        stderr: "EVITEWASIISOLATIONREQUIRED: Vite/Rolldown WASI runtime dependencies require snapshot or worker isolation before shared CLI execution.\n",
+        stderr:
+          "EVITEWASIISOLATIONREQUIRED: Vite/Rolldown WASI runtime dependencies require snapshot or worker isolation before shared CLI execution.\n",
         stdout: "",
         transformRegistrations
       };
@@ -289,32 +447,33 @@ export class ViteProductWorkflow {
     if (isolation === "worker" && !options.workerFactory) {
       throw new Error("ERR_VITE_CLI_WORKER_FACTORY_REQUIRED");
     }
-    const result = isolation === "worker"
-      ? await createWorkerBackedAsyncCliModuleEvaluator({
-        root: this.projectRoot,
-        captureGlobalCalls: [
-          "__viteRegisterBuild",
-          "__viteRegisterHmrChannel",
-          "__viteRegisterDevServer",
-          "__viteRegisterTransform"
-        ],
-        loopbackNetwork: this.network,
-        ...(options.readyTimeoutMs !== undefined ? { readyTimeoutMs: options.readyTimeoutMs } : {}),
-        ...(options.traceFs ? { traceFs: true } : {}),
-        workerFactory: options.workerFactory!,
-        ...(options.workerTimeoutMs !== undefined ? { workerTimeoutMs: options.workerTimeoutMs } : {}),
-        workspace: this.workspace
-      })(request)
-      : isolation === "snapshot"
-        ? await createIsolatedAsyncCliModuleEvaluator({
-          ...evaluatorOptions,
-          workspace: this.workspace
-        })(request)
-        : await createAsyncCliModuleEvaluator({
-          ...evaluatorOptions,
-          reader: this.workspace,
-          writer: this.workspace
-        })(request);
+    const result =
+      isolation === "worker"
+        ? await createWorkerBackedAsyncCliModuleEvaluator({
+            root: this.projectRoot,
+            captureGlobalCalls: [
+              "__viteRegisterBuild",
+              "__viteRegisterHmrChannel",
+              "__viteRegisterDevServer",
+              "__viteRegisterTransform"
+            ],
+            loopbackNetwork: this.network,
+            ...(options.readyTimeoutMs !== undefined ? { readyTimeoutMs: options.readyTimeoutMs } : {}),
+            ...(options.traceFs ? { traceFs: true } : {}),
+            workerFactory: options.workerFactory!,
+            ...(options.workerTimeoutMs !== undefined ? { workerTimeoutMs: options.workerTimeoutMs } : {}),
+            workspace: this.workspace
+          })(request)
+        : isolation === "snapshot"
+          ? await createIsolatedAsyncCliModuleEvaluator({
+              ...evaluatorOptions,
+              workspace: this.workspace
+            })(request)
+          : await createAsyncCliModuleEvaluator({
+              ...evaluatorOptions,
+              reader: this.workspace,
+              writer: this.workspace
+            })(request);
     if (hasCapturedViteGlobalCalls(result)) {
       applyCapturedViteGlobalCalls(result.capturedGlobalCalls, {
         buildRegistrations,
@@ -333,11 +492,12 @@ export class ViteProductWorkflow {
       cwd: this.projectRoot,
       ...(options.traceFs && !("fsTrace" in result) ? { fsTrace } : {}),
       hmrRegistrations,
-      mode: isolation === "worker"
-        ? "worker-backed-cli-module-evaluation"
-        : isolation === "snapshot"
-          ? "isolated-snapshot-cli-module-evaluation"
-          : "async-cli-module-evaluation",
+      mode:
+        isolation === "worker"
+          ? "worker-backed-cli-module-evaluation"
+          : isolation === "snapshot"
+            ? "isolated-snapshot-cli-module-evaluation"
+            : "async-cli-module-evaluation",
       serverRegistrations,
       transformRegistrations
     };
@@ -348,19 +508,23 @@ export class ViteProductWorkflow {
     this.#devServerSource = "adapter";
     this.#devServerCommand = "vite --host 127.0.0.1";
     this.#devServerCliEntrypoint = resolveBin(this, "vite");
-    this.#listener = this.network.listen(this.#port, async (request) => {
-      this.#requests.push(request.path);
-      const preview = await this.#previewRequest(request.path);
-      return toRuntimeHttpResponse(preview);
-    }, {
-      websocket: (socket) => {
-        this.#attachHmrSocket({
-          close: () => socket.close(),
-          onmessage: (event) => socket.send(event.data),
-          sendMessage: (payload) => socket.send(JSON.stringify(payload))
-        });
+    this.#listener = this.network.listen(
+      this.#port,
+      async (request) => {
+        this.#requests.push(request.path);
+        const preview = await this.#previewRequest(request.path);
+        return toRuntimeHttpResponse(preview);
+      },
+      {
+        websocket: (socket) => {
+          this.#attachHmrSocket({
+            close: () => socket.close(),
+            onmessage: (event) => socket.send(event.data),
+            sendMessage: (payload) => socket.send(JSON.stringify(payload))
+          });
+        }
       }
-    });
+    );
     this.#devProcess = spawnRuntimeChild({
       pid: this.#port,
       entrypoint: ({ scheduler, stdio }) => {
@@ -387,7 +551,10 @@ export class ViteProductWorkflow {
     return this.#snapshot();
   }
 
-  async startDevServerFromCliExecution(name = "dev", options: ViteProductCliExecutionOptions = {}): Promise<ViteProductDevServerSnapshot> {
+  async startDevServerFromCliExecution(
+    name = "dev",
+    options: ViteProductCliExecutionOptions = {}
+  ): Promise<ViteProductDevServerSnapshot> {
     const command = this.#readScript(name);
     assertViteDevCommand(command);
     const cliEntrypoint = resolveCommandEntrypoint(this, command);
@@ -396,7 +563,8 @@ export class ViteProductWorkflow {
       const cliExecution = await this.executeRealCli(args, { PORT: String(this.#port) }, options);
       const registration = cliExecution.serverRegistrations.at(-1);
       if (!registration) {
-        if (cliExecution.exitCode !== 0) throw new Error(cliExecution.stderr || "ERR_VITE_CLI_SERVER_REGISTRATION_MISSING");
+        if (cliExecution.exitCode !== 0)
+          throw new Error(cliExecution.stderr || "ERR_VITE_CLI_SERVER_REGISTRATION_MISSING");
         this.#port = parseViteReadyPort(cliExecution.stdout) ?? this.#port;
         this.#running = true;
         this.#devServerSource = "cli-execution";
@@ -485,9 +653,10 @@ export class ViteProductWorkflow {
   }
 
   editMessage(label: string): ViteProductHmrResult {
-    const relative = ["src/message.js", "src/message.ts", "src/message.jsx", "src/message.tsx"]
-      .find((path) => this.workspace.exists(join(this.projectRoot, path)))
-      || "src/message.js";
+    const relative =
+      ["src/message.js", "src/message.ts", "src/message.jsx", "src/message.tsx"].find((path) =>
+        this.workspace.exists(join(this.projectRoot, path))
+      ) || "src/message.js";
     return this.applySourceEdit(relative, `export const label = "${label}";\n`);
   }
 
@@ -536,7 +705,10 @@ export class ViteProductWorkflow {
   build(): ViteProductBuildResult {
     const html = renderHtml(this.#readLabel(), this.#state.count);
     this.workspace.writeText(join(this.projectRoot, "dist/index.html"), html);
-    this.workspace.writeText(join(this.projectRoot, "dist/assets/index.js"), `document.querySelector("#app").textContent = "${this.#readLabel()}:${this.#state.count}";\n`);
+    this.workspace.writeText(
+      join(this.projectRoot, "dist/assets/index.js"),
+      `document.querySelector("#app").textContent = "${this.#readLabel()}:${this.#state.count}";\n`
+    );
     return {
       files: ["dist/index.html", "dist/assets/index.js"],
       distSmoke: this.workspace.readText(join(this.projectRoot, "dist/index.html")),
@@ -609,7 +781,9 @@ export class ViteProductWorkflow {
   }
 
   #readScript(name: string): string {
-    const manifest = JSON.parse(this.workspace.readText(join(this.projectRoot, "package.json"))) as { scripts?: Record<string, string> };
+    const manifest = JSON.parse(this.workspace.readText(join(this.projectRoot, "package.json"))) as {
+      scripts?: Record<string, string>;
+    };
     const command = manifest.scripts?.[name];
     if (!command) throw new Error(`missing package script: ${name}`);
     return command;
@@ -638,11 +812,17 @@ export class ViteProductWorkflow {
     return {
       statusCode: 200,
       headers: { "content-type": contentTypeForPath(requestPath) },
-      body: transformViteModuleSource(transformPath, body, this.#moduleTransformSource, (specifier) => this.#resolvePreviewSpecifier(specifier), {
-        importerPath: workspacePath,
-        projectRoot: this.projectRoot,
-        workspace: this.workspace
-      })
+      body: transformViteModuleSource(
+        transformPath,
+        body,
+        this.#moduleTransformSource,
+        (specifier) => this.#resolvePreviewSpecifier(specifier),
+        {
+          importerPath: workspacePath,
+          projectRoot: this.projectRoot,
+          workspace: this.workspace
+        }
+      )
     };
   }
 
@@ -716,10 +896,7 @@ export class ViteProductWorkflow {
       let html = this.workspace.readText(indexPath);
       html = html.replace(/(src|href)=["']\/(?!\/)/g, '$1="./');
       if (!/<script\s+type=["']importmap["']/.test(html)) {
-        html = html.replace(
-          /<head([^>]*)>/i,
-          `<head$1><script type="importmap">${importMap}</script>${styleLink}`
-        );
+        html = html.replace(/<head([^>]*)>/i, `<head$1><script type="importmap">${importMap}</script>${styleLink}`);
         if (!/<head[^>]*>/i.test(html)) {
           html = `<!doctype html><html><head><script type="importmap">${importMap}</script>${styleLink}</head><body>${html.replace(/^<!doctype html>/i, "")}</body></html>`;
         }
@@ -729,10 +906,7 @@ export class ViteProductWorkflow {
       if (!/id=["']app["']/.test(html) && !/id=["']root["']/.test(html)) {
         html = html.replace(/<body([^>]*)>/i, `<body$1><div id="app">${label}:${count}</div>`);
       } else {
-        html = html.replace(
-          /(<div[^>]*id=["'](?:app|root)["'][^>]*>)(.*?)(<\/div>)/i,
-          `$1${label}:${count}$3`
-        );
+        html = html.replace(/(<div[^>]*id=["'](?:app|root)["'][^>]*>)(.*?)(<\/div>)/i, `$1${label}:${count}$3`);
       }
       if (bootstrap && !new RegExp(bootstrap.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).test(html)) {
         html = html.replace(/<\/body>/i, `<script type="module" src="${bootstrap}"></script></body>`);

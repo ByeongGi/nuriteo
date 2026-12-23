@@ -11,9 +11,52 @@ export type ArithVars = {
 
 const wrap = (value: bigint): bigint => BigInt.asIntN(64, value);
 
-type Tok = { readonly kind: "num"; readonly value: bigint } | { readonly kind: "name"; readonly name: string } | { readonly kind: "op"; readonly op: string };
+type Tok =
+  | { readonly kind: "num"; readonly value: bigint }
+  | { readonly kind: "name"; readonly name: string }
+  | { readonly kind: "op"; readonly op: string };
 
-const OPS = ["<<=", ">>=", "**", "++", "--", "<<", ">>", "<=", ">=", "==", "!=", "&&", "||", "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|=", "+", "-", "*", "/", "%", "<", ">", "&", "^", "|", "!", "~", "?", ":", "=", "(", ")", ","];
+const OPS = [
+  "<<=",
+  ">>=",
+  "**",
+  "++",
+  "--",
+  "<<",
+  ">>",
+  "<=",
+  ">=",
+  "==",
+  "!=",
+  "&&",
+  "||",
+  "+=",
+  "-=",
+  "*=",
+  "/=",
+  "%=",
+  "&=",
+  "^=",
+  "|=",
+  "+",
+  "-",
+  "*",
+  "/",
+  "%",
+  "<",
+  ">",
+  "&",
+  "^",
+  "|",
+  "!",
+  "~",
+  "?",
+  ":",
+  "=",
+  "(",
+  ")",
+  ","
+];
 
 /** Parses an integer constant as C does: `0x` hex, leading `0` octal, else decimal. */
 export function parseInteger(text: string): bigint | undefined {
@@ -22,7 +65,11 @@ export function parseInteger(text: string): bigint | undefined {
   const match = /^([+-]?)(0[xX][0-9a-fA-F]+|0[0-7]*|[1-9][0-9]*)$/.exec(trimmed);
   if (match === null) return undefined;
   const [, sign, digits = "0"] = match;
-  const value = /^0[xX]/.test(digits) ? BigInt(digits) : digits.length > 1 && digits.startsWith("0") ? BigInt(`0o${digits.slice(1)}`) : BigInt(digits);
+  const value = /^0[xX]/.test(digits)
+    ? BigInt(digits)
+    : digits.length > 1 && digits.startsWith("0")
+      ? BigInt(`0o${digits.slice(1)}`)
+      : BigInt(digits);
   return wrap(sign === "-" ? -value : value);
 }
 
@@ -82,7 +129,11 @@ export function evaluateArith(source: string, vars: ArithVars, bash = false): bi
   const assign = (live: boolean): bigint => {
     const token = tokens[at];
     const next = tokens[at + 1];
-    if (token?.kind === "name" && next?.kind === "op" && ["=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|="].includes(next.op)) {
+    if (
+      token?.kind === "name" &&
+      next?.kind === "op" &&
+      ["=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "^=", "|="].includes(next.op)
+    ) {
       at += 2;
       const right = assign(live);
       if (!live) return 0n;
@@ -102,7 +153,18 @@ export function evaluateArith(source: string, vars: ArithVars, bash = false): bi
     const no = assign(live && test === 0n);
     return test !== 0n ? yes : no;
   };
-  const LEVELS: readonly (readonly string[])[] = [["||"], ["&&"], ["|"], ["^"], ["&"], ["==", "!="], ["<", "<=", ">", ">="], ["<<", ">>"], ["+", "-"], ["*", "/", "%"]];
+  const LEVELS: readonly (readonly string[])[] = [
+    ["||"],
+    ["&&"],
+    ["|"],
+    ["^"],
+    ["&"],
+    ["==", "!="],
+    ["<", "<=", ">", ">="],
+    ["<<", ">>"],
+    ["+", "-"],
+    ["*", "/", "%"]
+  ];
   const logical = (level: number, live: boolean): bigint => {
     if (level === LEVELS.length) return power(live);
     let left = logical(level + 1, live);

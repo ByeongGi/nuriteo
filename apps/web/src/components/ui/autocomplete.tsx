@@ -23,8 +23,55 @@ const AutocompleteRoot = Autocomplete.Root;
 const AutocompletePortal = Autocomplete.Portal;
 const AutocompleteValue = Autocomplete.Value;
 
-function AutocompleteTrigger({ className, ...props }: Autocomplete.Trigger.Props) { const s = autocompleteStyles(); return <Autocomplete.Trigger data-slot="autocomplete-trigger" className={resolveComponentClassName(className, (v) => s.control({ className: v }))} {...props} />; }
-function AutocompleteItem({ className, ...props }: Autocomplete.Item.Props) { const s = autocompleteStyles(); return <Autocomplete.Item data-slot="autocomplete-item" className={resolveComponentClassName(className, (v) => s.item({ className: v }))} {...props} />; }
-function AutocompleteSeparator({ className, ...props }: Autocomplete.Separator.Props) { const s = autocompleteStyles(); return <Autocomplete.Separator data-slot="autocomplete-separator" className={resolveComponentClassName(className, (v) => s.separator({ className: v }))} {...props} />; }
+function AutocompleteTrigger({ className, ...props }: Autocomplete.Trigger.Props) {
+  const s = autocompleteStyles();
+  return (
+    <Autocomplete.Trigger
+      data-slot="autocomplete-trigger"
+      className={resolveComponentClassName(className, (v) => s.control({ className: v }))}
+      {...props}
+    />
+  );
+}
+function AutocompleteItem({ className, ...props }: Autocomplete.Item.Props) {
+  const s = autocompleteStyles();
+  return (
+    <Autocomplete.Item
+      data-slot="autocomplete-item"
+      className={resolveComponentClassName(className, (v) => s.item({ className: v }))}
+      {...props}
+    />
+  );
+}
+function AutocompleteSeparator({ className, ...props }: Autocomplete.Separator.Props) {
+  const s = autocompleteStyles();
+  return (
+    <Autocomplete.Separator
+      data-slot="autocomplete-separator"
+      className={resolveComponentClassName(className, (v) => s.separator({ className: v }))}
+      {...props}
+    />
+  );
+}
 
-export { AutocompleteClear, AutocompleteCollection, AutocompleteEmpty, AutocompleteGroup, AutocompleteGroupLabel, AutocompleteInput, AutocompleteInputGroup, AutocompleteItem, AutocompleteList, AutocompletePopup, AutocompletePortal, AutocompletePositioner, AutocompleteRoot, AutocompleteRow, AutocompleteSeparator, AutocompleteStatus, AutocompleteTrigger, AutocompleteValue, autocompleteStyles };
+export {
+  AutocompleteClear,
+  AutocompleteCollection,
+  AutocompleteEmpty,
+  AutocompleteGroup,
+  AutocompleteGroupLabel,
+  AutocompleteInput,
+  AutocompleteInputGroup,
+  AutocompleteItem,
+  AutocompleteList,
+  AutocompletePopup,
+  AutocompletePortal,
+  AutocompletePositioner,
+  AutocompleteRoot,
+  AutocompleteRow,
+  AutocompleteSeparator,
+  AutocompleteStatus,
+  AutocompleteTrigger,
+  AutocompleteValue,
+  autocompleteStyles
+};

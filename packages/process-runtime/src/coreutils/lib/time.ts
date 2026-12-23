@@ -91,7 +91,20 @@ export function parseZone(tz: string | undefined): Zone {
 }
 
 const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const MONTHS = [
+  "January",
+  "February",
+  "March",
+  "April",
+  "May",
+  "June",
+  "July",
+  "August",
+  "September",
+  "October",
+  "November",
+  "December"
+];
 
 /** ISO 8601 week-numbering year and week of `t`. */
 function isoWeek(t: Fields): { readonly year: number; readonly week: number } {
@@ -107,10 +120,22 @@ function isoWeek(t: Fields): { readonly year: number; readonly week: number } {
 }
 
 /** One conversion's flags: `-` no padding, `_` spaces, `0` zeros, `^` upper case, `#` swapped case. */
-type Spec = { readonly pad: "-" | "_" | "0" | undefined; readonly upper: boolean; readonly swap: boolean; readonly width: number | undefined };
+type Spec = {
+  readonly pad: "-" | "_" | "0" | undefined;
+  readonly upper: boolean;
+  readonly swap: boolean;
+  readonly width: number | undefined;
+};
 
 /** `value` padded to `digits` (or the width) with `fill`; `sign` forces one, as offsets always carry it. */
-function number(value: number, digits: number, fill: "0" | " ", spec: Spec, suffix = "", sign = value < 0 ? "-" : ""): string {
+function number(
+  value: number,
+  digits: number,
+  fill: "0" | " ",
+  spec: Spec,
+  suffix = "",
+  sign = value < 0 ? "-" : ""
+): string {
   const body = String(Math.abs(value));
   const pad = spec.pad === "-" ? undefined : spec.pad === "_" ? " " : spec.pad === "0" ? "0" : fill;
   if (pad === undefined) return `${sign}${body}${suffix}`;
@@ -135,7 +160,13 @@ function zone(t: Fields, colons: number, spec: Spec): string {
   const sign = t.zone.offset < 0 ? "-" : "+";
   if (colons === 0) return number(hours * 100 + minutes, 4, "0", spec, "", sign);
   const suffix =
-    colons === 1 ? `:${two(minutes)}` : colons === 2 || seconds !== 0 ? `:${two(minutes)}:${two(seconds)}` : minutes !== 0 ? `:${two(minutes)}` : "";
+    colons === 1
+      ? `:${two(minutes)}`
+      : colons === 2 || seconds !== 0
+        ? `:${two(minutes)}:${two(seconds)}`
+        : minutes !== 0
+          ? `:${two(minutes)}`
+          : "";
   return number(hours, 2, "0", spec, suffix, sign);
 }
 
@@ -243,7 +274,7 @@ const SPEC = /^%([-_0^#]*)(\d*)(:*)([EO]?)([\s\S]?)/;
 /** GNU `strftime`: flags, a field width, `%:z` forms and the `E`/`O` modifiers, which select nothing in the C locale. */
 export function strftime(format: string, t: Fields): string {
   let out = "";
-  for (let at = 0; at < format.length; ) {
+  for (let at = 0; at < format.length;) {
     const percent = format.indexOf("%", at);
     if (percent === -1) {
       out += format.slice(at);
@@ -258,7 +289,12 @@ export function strftime(format: string, t: Fields): string {
       continue;
     }
     const pad = [...flags].reverse().find((flag) => flag === "-" || flag === "_" || flag === "0") as Spec["pad"];
-    const spec: Spec = { pad, upper: flags.includes("^"), swap: flags.includes("#"), width: width === "" ? undefined : Number(width) };
+    const spec: Spec = {
+      pad,
+      upper: flags.includes("^"),
+      swap: flags.includes("#"),
+      width: width === "" ? undefined : Number(width)
+    };
     const allowed = modifier === "" || (modifier === "E" ? E_OK : O_OK).includes(conv);
     const value = allowed ? convert(t, conv, colons.length, spec) : undefined;
     out += value ?? (spec.width === undefined ? whole : whole.padStart(spec.width, " "));

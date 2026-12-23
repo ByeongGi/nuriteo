@@ -29,9 +29,21 @@ export type FsChange = { readonly kind: "content" | "entries"; readonly path: st
 /** App to frame. Requests with an `id` get one `reply`; the others get none. */
 export type FrameRequest =
   /** `packageCache`: a port to the shared package cache (package-cache-main.ts), transferred with the message. */
-  | { readonly op: "boot"; readonly id: number; readonly storage: FrameStorage; readonly project: string; readonly packageCache?: MessagePort }
+  | {
+      readonly op: "boot";
+      readonly id: number;
+      readonly storage: FrameStorage;
+      readonly project: string;
+      readonly packageCache?: MessagePort;
+    }
   | { readonly op: "read"; readonly id: number; readonly path: string }
-  | { readonly op: "write"; readonly id: number; readonly path: string; readonly bytes: Uint8Array; readonly mode?: number }
+  | {
+      readonly op: "write";
+      readonly id: number;
+      readonly path: string;
+      readonly bytes: Uint8Array;
+      readonly mode?: number;
+    }
   | { readonly op: "mkdir"; readonly id: number; readonly path: string }
   | { readonly op: "remove"; readonly id: number; readonly path: string }
   | { readonly op: "symlink"; readonly id: number; readonly target: string; readonly path: string }
@@ -40,7 +52,14 @@ export type FrameRequest =
   | { readonly op: "watch-entries"; readonly id: number; readonly path: string }
   | { readonly op: "unwatch"; readonly id: number; readonly watch: number }
   | { readonly op: "invalidate"; readonly change: FsChange }
-  | { readonly op: "terminal-open"; readonly id: number; readonly cols: number; readonly rows: number; readonly cwd: string; readonly env: readonly string[] }
+  | {
+      readonly op: "terminal-open";
+      readonly id: number;
+      readonly cols: number;
+      readonly rows: number;
+      readonly cwd: string;
+      readonly env: readonly string[];
+    }
   | { readonly op: "terminal-input"; readonly terminal: number; readonly data: string }
   | { readonly op: "terminal-resize"; readonly terminal: number; readonly cols: number; readonly rows: number }
   | { readonly op: "terminal-close"; readonly id: number; readonly terminal: number }
@@ -55,7 +74,13 @@ export type FrameStats = { readonly heapBytes: number; readonly processes: numbe
 
 /** Frame to app. */
 export type FrameEvent =
-  | { readonly kind: "reply"; readonly id: number; readonly ok: true; readonly value: unknown; readonly port?: MessagePort }
+  | {
+      readonly kind: "reply";
+      readonly id: number;
+      readonly ok: true;
+      readonly value: unknown;
+      readonly port?: MessagePort;
+    }
   | { readonly kind: "reply"; readonly id: number; readonly ok: false; readonly failure: WorkbenchFailure }
   | { readonly kind: "output"; readonly terminal: number; readonly bytes: Uint8Array }
   | { readonly kind: "exit"; readonly terminal: number; readonly status: WaitStatus }
@@ -79,7 +104,8 @@ function record(value: unknown): Fields {
 
 function integer(fields: Fields, key: string, min = 0, max = Number.MAX_SAFE_INTEGER): number {
   const value = fields[key];
-  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) throw new ProtocolError(`${key} is not an integer in range`);
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max)
+    throw new ProtocolError(`${key} is not an integer in range`);
   return value;
 }
 
@@ -91,21 +117,44 @@ function text(fields: Fields, key: string, max = MAX_MESSAGE_LENGTH): string {
 
 /** An absolute guest path the app names: `/`, no empty, `.` or `..` segment, no NUL. */
 export function absolutePath(value: unknown): string {
-  if (typeof value !== "string" || value.length === 0 || value.length > MAX_PATH_LENGTH || !value.startsWith("/") || value.includes("\0")) throw new ProtocolError("not an absolute path");
-  if (value !== "/" && value.slice(1).split("/").some((segment) => segment === "" || segment === "." || segment === "..")) throw new ProtocolError("not a normal path");
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > MAX_PATH_LENGTH ||
+    !value.startsWith("/") ||
+    value.includes("\0")
+  )
+    throw new ProtocolError("not an absolute path");
+  if (
+    value !== "/" &&
+    value
+      .slice(1)
+      .split("/")
+      .some((segment) => segment === "" || segment === "." || segment === "..")
+  )
+    throw new ProtocolError("not a normal path");
   return value;
 }
 
 /** A path relative to a watched or listed root, as the frame reports it. */
 export function relativePath(value: unknown): string {
-  if (typeof value !== "string" || value.length === 0 || value.length > MAX_PATH_LENGTH || value.startsWith("/") || value.includes("\0")) throw new ProtocolError("not a relative path");
-  if (value.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) throw new ProtocolError("not a normal path");
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > MAX_PATH_LENGTH ||
+    value.startsWith("/") ||
+    value.includes("\0")
+  )
+    throw new ProtocolError("not a relative path");
+  if (value.split("/").some((segment) => segment === "" || segment === "." || segment === ".."))
+    throw new ProtocolError("not a normal path");
   return value;
 }
 
 /** Bytes as a structured clone delivers them: a Uint8Array over its own (not shared) buffer. */
 export function bytesOf(value: unknown, max: number): Uint8Array {
-  if (!(value instanceof Uint8Array) || !(value.buffer instanceof ArrayBuffer) || value.byteLength > max) throw new ProtocolError("not bytes within bounds");
+  if (!(value instanceof Uint8Array) || !(value.buffer instanceof ArrayBuffer) || value.byteLength > max)
+    throw new ProtocolError("not bytes within bounds");
   return value;
 }
 
@@ -115,11 +164,30 @@ export function bytesOf(value: unknown, max: number): Uint8Array {
  * send the rest of it.
  */
 export function ownedBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-  if (bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) return bytes as Uint8Array<ArrayBuffer>;
+  if (bytes.buffer instanceof ArrayBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength)
+    return bytes as Uint8Array<ArrayBuffer>;
   return new Uint8Array(bytes);
 }
 
-const OPS_WITH_ID = new Set(["boot", "read", "write", "mkdir", "remove", "symlink", "list", "watch-tree", "watch-entries", "unwatch", "terminal-open", "terminal-close", "net", "signal", "sync", "stats", "close"]);
+const OPS_WITH_ID = new Set([
+  "boot",
+  "read",
+  "write",
+  "mkdir",
+  "remove",
+  "symlink",
+  "list",
+  "watch-tree",
+  "watch-entries",
+  "unwatch",
+  "terminal-open",
+  "terminal-close",
+  "net",
+  "signal",
+  "sync",
+  "stats",
+  "close"
+]);
 
 export function parseRequest(value: unknown, ports: readonly MessagePort[] = []): FrameRequest {
   const fields = record(value);
@@ -130,7 +198,13 @@ export function parseRequest(value: unknown, ports: readonly MessagePort[] = [])
       const storage = fields["storage"];
       if (storage !== "persistent" && storage !== "memory") throw new ProtocolError("boot needs a storage kind");
       const packageCache = ports[0];
-      return { op, id, storage, project: text(fields, "project", 128), ...(packageCache === undefined ? {} : { packageCache }) };
+      return {
+        op,
+        id,
+        storage,
+        project: text(fields, "project", 128),
+        ...(packageCache === undefined ? {} : { packageCache })
+      };
     }
     case "read":
     case "mkdir":
@@ -138,7 +212,13 @@ export function parseRequest(value: unknown, ports: readonly MessagePort[] = [])
       return { op, id, path: absolutePath(fields["path"]) };
     case "write": {
       const mode = fields["mode"] === undefined ? undefined : integer(fields, "mode", 0, 0o7777);
-      return { op, id, path: absolutePath(fields["path"]), bytes: bytesOf(fields["bytes"], MAX_FILE_BYTES), ...(mode === undefined ? {} : { mode }) };
+      return {
+        op,
+        id,
+        path: absolutePath(fields["path"]),
+        bytes: bytesOf(fields["bytes"], MAX_FILE_BYTES),
+        ...(mode === undefined ? {} : { mode })
+      };
     }
     case "symlink":
       return { op, id, target: text(fields, "target", MAX_PATH_LENGTH), path: absolutePath(fields["path"]) };
@@ -157,13 +237,30 @@ export function parseRequest(value: unknown, ports: readonly MessagePort[] = [])
     }
     case "terminal-open": {
       const env = fields["env"];
-      if (!Array.isArray(env) || env.length > 256 || !env.every((entry) => typeof entry === "string" && entry.length <= MAX_ENV_ENTRY_LENGTH)) throw new ProtocolError("terminal env is not a list of strings");
-      return { op, id, cols: integer(fields, "cols", 1, 4096), rows: integer(fields, "rows", 1, 4096), cwd: absolutePath(fields["cwd"]), env: env as string[] };
+      if (
+        !Array.isArray(env) ||
+        env.length > 256 ||
+        !env.every((entry) => typeof entry === "string" && entry.length <= MAX_ENV_ENTRY_LENGTH)
+      )
+        throw new ProtocolError("terminal env is not a list of strings");
+      return {
+        op,
+        id,
+        cols: integer(fields, "cols", 1, 4096),
+        rows: integer(fields, "rows", 1, 4096),
+        cwd: absolutePath(fields["cwd"]),
+        env: env as string[]
+      };
     }
     case "terminal-input":
       return { op, terminal: integer(fields, "terminal", 1), data: text(fields, "data", MAX_OUTPUT_BYTES) };
     case "terminal-resize":
-      return { op, terminal: integer(fields, "terminal", 1), cols: integer(fields, "cols", 1, 4096), rows: integer(fields, "rows", 1, 4096) };
+      return {
+        op,
+        terminal: integer(fields, "terminal", 1),
+        cols: integer(fields, "cols", 1, 4096),
+        rows: integer(fields, "rows", 1, 4096)
+      };
     case "terminal-close":
       return { op, id, terminal: integer(fields, "terminal", 1) };
     case "net":
@@ -192,7 +289,8 @@ function parseFailure(value: unknown): WorkbenchFailure {
       return { kind: fields["kind"], message: text(fields, "message") };
     case "storage": {
       const reason = fields["reason"];
-      if (reason !== "corrupt" && reason !== "version" && reason !== "device" && reason !== "seed") throw new ProtocolError("unknown storage failure");
+      if (reason !== "corrupt" && reason !== "version" && reason !== "device" && reason !== "seed")
+        throw new ProtocolError("unknown storage failure");
       return { kind: "storage", reason, message: text(fields, "message") };
     }
     default:
@@ -223,7 +321,8 @@ function parsePortEvent(value: unknown): PortEvent {
   const addr = record(fields["addr"]);
   const family = addr["family"];
   const pid = integer(fields, "pid");
-  if (family === "unix") return { listening: fields["listening"], pid, addr: { family, path: text(addr, "path", 108) } };
+  if (family === "unix")
+    return { listening: fields["listening"], pid, addr: { family, path: text(addr, "path", 108) } };
   if (family !== "inet" && family !== "inet6") throw new ProtocolError("port event needs a socket address");
   const address = text(addr, "address", 64);
   const port = integer(addr, "port", 0, 65_535);
@@ -241,15 +340,23 @@ export function parseEvent(value: unknown, ports: readonly MessagePort[] = []): 
       if (fields["ok"] === false) return { kind: "reply", id, ok: false, failure: parseFailure(fields["failure"]) };
       if (fields["ok"] !== true) throw new ProtocolError("reply needs ok");
       const port = ports[0];
-      return port === undefined ? { kind: "reply", id, ok: true, value: fields["value"] } : { kind: "reply", id, ok: true, value: fields["value"], port };
+      return port === undefined
+        ? { kind: "reply", id, ok: true, value: fields["value"] }
+        : { kind: "reply", id, ok: true, value: fields["value"], port };
     }
     case "output":
-      return { kind: "output", terminal: integer(fields, "terminal", 1), bytes: bytesOf(fields["bytes"], MAX_OUTPUT_BYTES) };
+      return {
+        kind: "output",
+        terminal: integer(fields, "terminal", 1),
+        bytes: bytesOf(fields["bytes"], MAX_OUTPUT_BYTES)
+      };
     case "exit":
       return { kind: "exit", terminal: integer(fields, "terminal", 1), status: parseWaitStatus(fields["status"]) };
     case "changed": {
       const watch = integer(fields, "watch", 1);
-      return fields["path"] === undefined ? { kind: "changed", watch } : { kind: "changed", watch, path: relativePath(fields["path"]) };
+      return fields["path"] === undefined
+        ? { kind: "changed", watch }
+        : { kind: "changed", watch, path: relativePath(fields["path"]) };
     }
     case "port":
       return { kind: "port", event: parsePortEvent(fields["event"]) };
@@ -278,15 +385,29 @@ export const replies = {
   },
   stats: (value: unknown): FrameStats => {
     const fields = record(value);
-    return { heapBytes: integer(fields, "heapBytes"), processes: integer(fields, "processes"), runners: integer(fields, "runners") };
+    return {
+      heapBytes: integer(fields, "heapBytes"),
+      processes: integer(fields, "processes"),
+      runners: integer(fields, "runners")
+    };
   }
 } as const;
 
 /** The first window message from the frame, before any port exists. */
 export function isReady(data: unknown): boolean {
-  return typeof data === "object" && data !== null && (data as Fields)["kind"] === FRAME_READY && (data as Fields)["version"] === FRAME_PROTOCOL_VERSION;
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    (data as Fields)["kind"] === FRAME_READY &&
+    (data as Fields)["version"] === FRAME_PROTOCOL_VERSION
+  );
 }
 
 export function isConnect(data: unknown): boolean {
-  return typeof data === "object" && data !== null && (data as Fields)["kind"] === FRAME_CONNECT && (data as Fields)["version"] === FRAME_PROTOCOL_VERSION;
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    (data as Fields)["kind"] === FRAME_CONNECT &&
+    (data as Fields)["version"] === FRAME_PROTOCOL_VERSION
+  );
 }

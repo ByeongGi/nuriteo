@@ -36,11 +36,18 @@ function roundDiv(num: bigint, den: bigint): bigint {
 }
 
 /** The nearest value of `format` to `num / den * 2 ** shift`, and whether it over- or underflowed. */
-function nearest(negative: boolean, num: bigint, den: bigint, shift: number, format: BinaryFormat): { value: Float; range: boolean } {
+function nearest(
+  negative: boolean,
+  num: bigint,
+  den: bigint,
+  shift: number,
+  format: BinaryFormat
+): { value: Float; range: boolean } {
   if (num === 0n) return { value: { kind: "finite", negative, mant: 0n, exp: 0 }, range: false };
   const lowest = format.emin - (format.bits - 1);
   let exp = Math.max(bitLength(num) - bitLength(den) + shift - format.bits, lowest);
-  const at = (e: number) => (shift - e >= 0 ? [num << BigInt(shift - e), den] : [num, den << BigInt(e - shift)]) as [bigint, bigint];
+  const at = (e: number) =>
+    (shift - e >= 0 ? [num << BigInt(shift - e), den] : [num, den << BigInt(e - shift)]) as [bigint, bigint];
   let [n, d] = at(exp);
   if (n / d >= 1n << BigInt(format.bits)) [n, d] = at((exp += 1));
   else if (exp > lowest && n / d < 1n << BigInt(format.bits - 1)) [n, d] = at((exp -= 1));
@@ -61,7 +68,8 @@ export function parseFloat(text: string, format: BinaryFormat): Parsed<Float> {
   let negative = false;
   if (text[at] === "+" || text[at] === "-") negative = text[at++] === "-";
   const rest = text.slice(at).toLowerCase();
-  if (rest.startsWith("inf")) return { value: { kind: "inf", negative }, end: at + (rest.startsWith("infinity") ? 8 : 3), range: false };
+  if (rest.startsWith("inf"))
+    return { value: { kind: "inf", negative }, end: at + (rest.startsWith("infinity") ? 8 : 3), range: false };
   if (rest.startsWith("nan")) {
     const paren = /^nan\([0-9a-z_]*\)/.exec(rest);
     return { value: { kind: "nan", negative }, end: at + (paren === null ? 3 : paren[0].length), range: false };
@@ -81,15 +89,20 @@ export function parseFloat(text: string, format: BinaryFormat): Parsed<Float> {
   const whole = dec[1] ?? "";
   const fraction = dec[2] ?? dec[3] ?? "";
   const digits = `${whole}${fraction}`.replace(/^0+/, "");
-  if (digits === "") return { value: { kind: "finite", negative, mant: 0n, exp: 0 }, end: at + dec[0].length, range: false };
+  if (digits === "")
+    return { value: { kind: "finite", negative, mant: 0n, exp: 0 }, end: at + dec[0].length, range: false };
   const exponent = clampExponent(dec[4] ?? "0") - fraction.length;
   const magnitude = exponent + digits.length;
   const decimalMax = Math.ceil(format.emax * Math.LOG10E * Math.LN2) + 2;
   const decimalMin = Math.floor((format.emin - format.bits) * Math.LOG10E * Math.LN2) - 2;
   if (magnitude > decimalMax) return { value: { kind: "inf", negative }, end: at + dec[0].length, range: true };
-  if (magnitude < decimalMin) return { value: { kind: "finite", negative, mant: 0n, exp: 0 }, end: at + dec[0].length, range: true };
+  if (magnitude < decimalMin)
+    return { value: { kind: "finite", negative, mant: 0n, exp: 0 }, end: at + dec[0].length, range: true };
   const mant = BigInt(digits);
-  const { value, range } = exponent >= 0 ? nearest(negative, mant * pow10(exponent), 1n, 0, format) : nearest(negative, mant, pow10(-exponent), 0, format);
+  const { value, range } =
+    exponent >= 0
+      ? nearest(negative, mant * pow10(exponent), 1n, 0, format)
+      : nearest(negative, mant, pow10(-exponent), 0, format);
   return { value, end: at + dec[0].length, range };
 }
 
@@ -166,13 +179,23 @@ function scaled(mant: bigint, exp: number, scale: number): bigint {
 }
 
 /** `%f`'s digits of a finite magnitude: the integer part and `precision` fraction digits. */
-export function fixedDigits(mant: bigint, exp: number, precision: number): { readonly whole: string; readonly fraction: string } {
-  const digits = scaled(mant, exp, precision).toString().padStart(precision + 1, "0");
+export function fixedDigits(
+  mant: bigint,
+  exp: number,
+  precision: number
+): { readonly whole: string; readonly fraction: string } {
+  const digits = scaled(mant, exp, precision)
+    .toString()
+    .padStart(precision + 1, "0");
   return { whole: digits.slice(0, digits.length - precision), fraction: digits.slice(digits.length - precision) };
 }
 
 /** `%e`'s digits of a finite magnitude: `precision + 1` significant digits and the decimal exponent. */
-export function exponentDigits(mant: bigint, exp: number, precision: number): { readonly digits: string; readonly exponent: number } {
+export function exponentDigits(
+  mant: bigint,
+  exp: number,
+  precision: number
+): { readonly digits: string; readonly exponent: number } {
   if (mant === 0n) return { digits: "0".repeat(precision + 1), exponent: 0 };
   let exponent = decimalExponent(mant, exp);
   let digits = scaled(mant, exp, precision - exponent).toString();
@@ -201,7 +224,8 @@ function magnitude(value: Float, spec: FloatSpec, format: BinaryFormat): string 
   if (value.kind !== "finite") return value.kind;
   const { mant, exp } = value;
   const point = (fraction: string) => (fraction !== "" || spec.alternate ? `.${fraction}` : "");
-  const exponentText = (exponent: number, digits = 2) => `${exponent < 0 ? "-" : "+"}${String(Math.abs(exponent)).padStart(digits, "0")}`;
+  const exponentText = (exponent: number, digits = 2) =>
+    `${exponent < 0 ? "-" : "+"}${String(Math.abs(exponent)).padStart(digits, "0")}`;
   switch (spec.conversion.toLowerCase()) {
     case "f": {
       const { whole, fraction } = fixedDigits(mant, exp, spec.precision ?? 6);

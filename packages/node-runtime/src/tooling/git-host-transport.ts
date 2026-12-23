@@ -31,20 +31,29 @@ export class GitHostTransportBoundary {
     this.#fetch = options.fetch;
   }
 
-  async fetch(remote: string, options: { credentialHandle?: string; signal?: AbortSignal } = {}): Promise<GitValidatedPackfile> {
+  async fetch(
+    remote: string,
+    options: { credentialHandle?: string; signal?: AbortSignal } = {}
+  ): Promise<GitValidatedPackfile> {
     const url = safeRemote(remote);
     const credentialHandle = validateCredentialHandle(options.credentialHandle);
     if (credentialHandle) {
-      if (this.#usedCredentials.has(credentialHandle)) throw transportError("EGITCREDENTIAL", "Git credential handle was already consumed");
+      if (this.#usedCredentials.has(credentialHandle))
+        throw transportError("EGITCREDENTIAL", "Git credential handle was already consumed");
       this.#usedCredentials.add(credentialHandle);
     }
     let response: GitHostFetchResponse;
     try {
-      response = await this.#fetch({ remote: url.href, ...(credentialHandle ? { credentialHandle } : {}), ...(options.signal ? { signal: options.signal } : {}) });
+      response = await this.#fetch({
+        remote: url.href,
+        ...(credentialHandle ? { credentialHandle } : {}),
+        ...(options.signal ? { signal: options.signal } : {})
+      });
     } catch {
       throw transportError("EGITTRANSPORT", "Host-mediated Git fetch failed");
     }
-    if (!(response.packfile instanceof Uint8Array)) throw transportError("EGITPACK", "Host returned an invalid Git packfile");
+    if (!(response.packfile instanceof Uint8Array))
+      throw transportError("EGITPACK", "Host returned an invalid Git packfile");
     if (response.packfile.byteLength > this.maxPackfileBytes) {
       throw transportError("EGITPACKLIMIT", `Git packfile exceeds ${this.maxPackfileBytes} bytes`);
     }
@@ -74,7 +83,8 @@ function safeRemote(value: string): URL {
 
 function validateCredentialHandle(value?: string): string | undefined {
   if (value === undefined) return undefined;
-  if (!/^git-cred:[a-zA-Z0-9_-]{16,128}$/.test(value)) throw transportError("EGITCREDENTIAL", "Invalid Git credential handle");
+  if (!/^git-cred:[a-zA-Z0-9_-]{16,128}$/.test(value))
+    throw transportError("EGITCREDENTIAL", "Invalid Git credential handle");
   return value;
 }
 

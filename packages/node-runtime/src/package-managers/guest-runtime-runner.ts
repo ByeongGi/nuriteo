@@ -11,7 +11,9 @@ import { applyYarnInstallPlan, createYarnInstallPlan } from "./yarn-install.ts";
 import { createCliModuleEvaluator } from "./cli-evaluator.ts";
 import { createPackageScriptRunner, type PackageScriptReader } from "./script-runner.ts";
 
-export function createGuestRuntimeProcessRunner(options: GuestRuntimeProcessRunnerOptions): PackageManagerProcessRunner {
+export function createGuestRuntimeProcessRunner(
+  options: GuestRuntimeProcessRunnerOptions
+): PackageManagerProcessRunner {
   if (!options?.artifacts) throw new Error("Guest runtime process runner requires CLI artifacts");
 
   return function runGuestRuntimeProcess(request: PackageManagerProcessRequest): PackageManagerProcessResult {
@@ -52,7 +54,7 @@ export function createGuestRuntimeProcessRunner(options: GuestRuntimeProcessRunn
         ...baseResult(request),
         commandKind,
         stdout: `${request.entry.version}\n`,
-        exitCode: 0,
+        exitCode: 0
       };
     }
 
@@ -74,7 +76,8 @@ export function createGuestRuntimeProcessRunner(options: GuestRuntimeProcessRunn
       error: {
         code: "ERR_PM_REAL_CLI_EVALUATION_REQUIRED",
         message,
-        nextAction: "Evaluate the vendored CLI module graph inside the browser guest runtime instead of using the host-node-test-helper."
+        nextAction:
+          "Evaluate the vendored CLI module graph inside the browser guest runtime instead of using the host-node-test-helper."
       }
     };
   };
@@ -94,9 +97,10 @@ function applyGuestScriptCommand(
     writer: options.workspace.writer,
     ...(options.workspace.scriptPolicy ? { policy: options.workspace.scriptPolicy } : {})
   });
-  const scriptResult = commandKind === "run-script"
-    ? runner.runScript(parseRunScriptName(request.args))
-    : runner.execBin(parseExecCommandName(request.args));
+  const scriptResult =
+    commandKind === "run-script"
+      ? runner.runScript(parseRunScriptName(request.args))
+      : runner.execBin(parseExecCommandName(request.args));
 
   return {
     ...baseResult(request),
@@ -123,7 +127,11 @@ function applyGuestInstallPlan(
     });
     const applied = applyNpmInstallPlan(plan, options.workspace.writer);
     const lifecycle = shouldRunLifecycleScripts(request.args)
-      ? runGuestPackageLifecycles(request, options, applied.links.map((link) => link.linkPath))
+      ? runGuestPackageLifecycles(
+          request,
+          options,
+          applied.links.map((link) => link.linkPath)
+        )
       : { stdout: "", stderr: "", exitCode: 0 };
     if (lifecycle.exitCode !== 0) {
       return {
@@ -152,7 +160,11 @@ function applyGuestInstallPlan(
     });
     const applied = applyYarnInstallPlan(plan, options.workspace.writer);
     const lifecycle = shouldRunLifecycleScripts(request.args)
-      ? runGuestPackageLifecycles(request, options, applied.links.map((link) => link.linkPath))
+      ? runGuestPackageLifecycles(
+          request,
+          options,
+          applied.links.map((link) => link.linkPath)
+        )
       : { stdout: "", stderr: "", exitCode: 0 };
     return {
       ...baseResult(request),
@@ -171,7 +183,11 @@ function applyGuestInstallPlan(
   });
   const applied = applyPnpmStorePlan(plan, options.workspace.writer);
   const lifecycle = shouldRunLifecycleScripts(request.args)
-    ? runGuestPackageLifecycles(request, options, applied.packageLinks.map((link) => link.linkPath))
+    ? runGuestPackageLifecycles(
+        request,
+        options,
+        applied.packageLinks.map((link) => link.linkPath)
+      )
     : { stdout: "", stderr: "", exitCode: 0 };
   if (lifecycle.exitCode !== 0) {
     return {
@@ -235,7 +251,9 @@ function baseResult(request: PackageManagerProcessRequest): PackageManagerProces
   return result;
 }
 
-function createPackageScriptReader(reader: NonNullable<GuestRuntimeProcessRunnerOptions["workspace"]>["reader"]): PackageScriptReader {
+function createPackageScriptReader(
+  reader: NonNullable<GuestRuntimeProcessRunnerOptions["workspace"]>["reader"]
+): PackageScriptReader {
   return {
     exists(path) {
       const maybeExists = reader as { exists?: (path: string) => boolean };
@@ -275,7 +293,10 @@ export function classifyPackageManagerCommand(args: readonly string[]): PackageM
   return "unknown";
 }
 
-function preflightCliEntry(name: "npm" | "pnpm" | "yarn", source: string): { ok: true } | { ok: false; reason: string } {
+function preflightCliEntry(
+  name: "npm" | "pnpm" | "yarn",
+  source: string
+): { ok: true } | { ok: false; reason: string } {
   if (!source.startsWith("#!/usr/bin/env node")) return { ok: false, reason: "missing node shebang" };
   if (name === "npm" && !source.includes("require('../lib/cli.js')(process)")) {
     return { ok: false, reason: "unexpected npm entrypoint shape" };

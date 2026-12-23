@@ -12,7 +12,13 @@ import type { GuestRun, Session } from "./harness.ts";
 
 type Outcome =
   | { readonly kind: "pass" }
-  | { readonly kind: "fail"; readonly how: "exit" | "timeout" | "crash"; readonly code: number | null; readonly firstLine: string; readonly errorLine: string }
+  | {
+      readonly kind: "fail";
+      readonly how: "exit" | "timeout" | "crash";
+      readonly code: number | null;
+      readonly firstLine: string;
+      readonly errorLine: string;
+    }
   | { readonly kind: "skip"; readonly by: "prefilter" | "test"; readonly reason: string };
 
 type TestResult = {
@@ -27,31 +33,47 @@ type TestResult = {
 function literalFixtures(source: string): string[] {
   // readSync(file, encoding) names one file; path() and fileURL() join every argument.
   const encodings = new Set(["utf8", "utf-8", "latin1", "ascii", "base64", "hex"]);
-  const paths = [...source.matchAll(/fixtures\.(path|readSync|fileURL)\(\s*((?:'[^']*'|"[^"]*")(?:\s*,\s*(?:'[^']*'|"[^"]*"))*)/g)].map((match) => {
+  const paths = [
+    ...source.matchAll(/fixtures\.(path|readSync|fileURL)\(\s*((?:'[^']*'|"[^"]*")(?:\s*,\s*(?:'[^']*'|"[^"]*"))*)/g)
+  ].map((match) => {
     const parts = [...(match[2] ?? "").matchAll(/['"]([^'"]*)['"]/g)].map((part) => part[1] ?? "");
     const last = parts[parts.length - 1];
     if (match[1] === "readSync" && parts.length > 1 && last !== undefined && encodings.has(last)) parts.pop();
     return path.posix.join("test/fixtures", ...parts);
   });
-  const keys = [...source.matchAll(/fixtures\.readKey\(\s*['"]([^'"]+)['"]/g)].map((match) => `test/fixtures/keys/${match[1]}`);
+  const keys = [...source.matchAll(/fixtures\.readKey\(\s*['"]([^'"]+)['"]/g)].map(
+    (match) => `test/fixtures/keys/${match[1]}`
+  );
   const modules = [...source.matchAll(/require\(['"]\.\.\/fixtures\/([^'"]+)['"]\)/g)].map((match) => {
     const file = `test/fixtures/${match[1]}`;
     return path.posix.extname(file) === "" ? `${file}.js` : file;
   });
   // Tests that run another test of the slice's directory as a module (test-tls-client-reject-12.js).
-  const siblings = [...source.matchAll(/require\(['"]\.\/(test-[^'"]+\.js)['"]\)/g)].map((match) => `test/parallel/${match[1]}`);
+  const siblings = [...source.matchAll(/require\(['"]\.\/(test-[^'"]+\.js)['"]\)/g)].map(
+    (match) => `test/parallel/${match[1]}`
+  );
   return [...paths, ...keys, ...modules, ...siblings];
 }
 
 /** An even stride over the sorted area files, so the sample spans each area instead of its alphabetical head. */
 function stride<T>(items: readonly T[], cap: number): T[] {
   if (items.length <= cap) return [...items];
-  return Array.from({ length: cap }, (_, i) => items[Math.floor((i * items.length) / cap)]).filter((item): item is T => item !== undefined);
+  return Array.from({ length: cap }, (_, i) => items[Math.floor((i * items.length) / cap)]).filter(
+    (item): item is T => item !== undefined
+  );
 }
 
 function select(parallelDir: string): void {
-  const files = fs.readdirSync(parallelDir).filter((name) => name.endsWith(".js")).sort();
-  const tests = AREAS.flatMap(({ pattern, cap }) => stride(files.filter((name) => pattern.test(name)), cap));
+  const files = fs
+    .readdirSync(parallelDir)
+    .filter((name) => name.endsWith(".js"))
+    .sort();
+  const tests = AREAS.flatMap(({ pattern, cap }) =>
+    stride(
+      files.filter((name) => pattern.test(name)),
+      cap
+    )
+  );
   const fixtures = new Set<string>();
   for (const name of tests) {
     const source = fs.readFileSync(path.join(parallelDir, name), "utf8");
@@ -91,18 +113,29 @@ function classify(run: GuestRun): Outcome {
     how: "exit",
     code: run.code,
     firstLine: lines[0] ?? "",
-    errorLine: lines.find((line) => /^\s*(\w*Error|\w*Exception|Uncaught|AssertionError|\s*code: )/.test(line)) ?? lines[0] ?? ""
+    errorLine:
+      lines.find((line) => /^\s*(\w*Error|\w*Exception|Uncaught|AssertionError|\s*code: )/.test(line)) ?? lines[0] ?? ""
   };
 }
 
-type Options = { readonly json: string | undefined; readonly only: string | undefined; readonly jobs: number; readonly timeoutMs: number };
+type Options = {
+  readonly json: string | undefined;
+  readonly only: string | undefined;
+  readonly jobs: number;
+  readonly timeoutMs: number;
+};
 
 function parseOptions(args: readonly string[]): Options {
   const value = (flag: string): string | undefined => {
     const index = args.indexOf(flag);
     return index === -1 ? undefined : args[index + 1];
   };
-  return { json: value("--json"), only: value("--only"), jobs: Number(value("--jobs") ?? "4"), timeoutMs: Number(value("--timeout") ?? "30000") };
+  return {
+    json: value("--json"),
+    only: value("--only"),
+    jobs: Number(value("--jobs") ?? "4"),
+    timeoutMs: Number(value("--timeout") ?? "30000")
+  };
 }
 
 async function seededSession(files: Readonly<Record<string, Uint8Array>>): Promise<Session> {
@@ -113,16 +146,22 @@ async function seededSession(files: Readonly<Record<string, Uint8Array>>): Promi
 
 async function runAll(options: Options): Promise<TestResult[]> {
   const all = listTree(vendoredTest);
-  const files = Object.fromEntries(all.map((rel) => [`${GUEST_ROOT}/${rel}`, new Uint8Array(fs.readFileSync(path.join(vendoredTest, rel)))]));
+  const files = Object.fromEntries(
+    all.map((rel) => [`${GUEST_ROOT}/${rel}`, new Uint8Array(fs.readFileSync(path.join(vendoredTest, rel)))])
+  );
   const queue: { name: string; area: Area }[] = [];
   const results: TestResult[] = [];
   // test/parallel, and the AsyncLocalStorage tests Node keeps under test/async-hooks (named with their directory).
-  for (const rel of all.filter((file) => file.startsWith("parallel/") || /^async-hooks\/test-async-local-storage-/.test(file)).sort()) {
+  for (const rel of all
+    .filter((file) => file.startsWith("parallel/") || /^async-hooks\/test-async-local-storage-/.test(file))
+    .sort()) {
     const name = rel.startsWith("parallel/") ? rel.slice("parallel/".length) : rel;
     const area = areaOf(name);
     if (area === undefined || (options.only !== undefined && !name.includes(options.only))) continue;
-    const reason = area === "worker" ? CHROME_ONLY : prefilter(fs.readFileSync(path.join(vendoredTest, rel), "utf8"), area);
-    if (reason !== undefined) results.push({ name, area, outcome: { kind: "skip", by: "prefilter", reason }, ms: 0, missing: {}, stderr: "" });
+    const reason =
+      area === "worker" ? CHROME_ONLY : prefilter(fs.readFileSync(path.join(vendoredTest, rel), "utf8"), area);
+    if (reason !== undefined)
+      results.push({ name, area, outcome: { kind: "skip", by: "prefilter", reason }, ms: 0, missing: {}, stderr: "" });
     else queue.push({ name, area });
   }
   const total = queue.length;
@@ -137,19 +176,39 @@ async function runAll(options: Options): Promise<TestResult[]> {
         try {
           // Node's runner gives each concurrent test its own tmpdir through TEST_THREAD_ID; a test that leaves an undeletable tmpdir then fails alone.
           const env = { ...DEFAULT_ENV, TEST_THREAD_ID: String(total - queue.length) };
-          const run = await session.run({ argv: [`${GUEST_ROOT}/${name.includes("/") ? name : `parallel/${name}`}`], cwd: "/workspace/node", env, timeoutMs: options.timeoutMs });
-          result = { name, area, outcome: classify(run), ms: performance.now() - started, missing: run.missing, stderr: run.stderr.slice(0, 4000) };
+          const run = await session.run({
+            argv: [`${GUEST_ROOT}/${name.includes("/") ? name : `parallel/${name}`}`],
+            cwd: "/workspace/node",
+            env,
+            timeoutMs: options.timeoutMs
+          });
+          result = {
+            name,
+            area,
+            outcome: classify(run),
+            ms: performance.now() - started,
+            missing: run.missing,
+            stderr: run.stderr.slice(0, 4000)
+          };
         } catch (error) {
           const text = error instanceof Error ? error.message : String(error);
           const how = /timed? ?out/i.test(text) ? "timeout" : "crash";
-          result = { name, area, outcome: { kind: "fail", how, code: null, firstLine: text, errorLine: text }, ms: performance.now() - started, missing: {}, stderr: "" };
+          result = {
+            name,
+            area,
+            outcome: { kind: "fail", how, code: null, firstLine: text, errorLine: text },
+            ms: performance.now() - started,
+            missing: {},
+            stderr: ""
+          };
           // A guest that never exited can leave the plumber pumping its pipes; a fresh kernel isolates the next test.
           await session.close().catch(() => undefined);
           session = await seededSession(files);
         }
         results.push(result);
         done += 1;
-        const label = result.outcome.kind === "fail" ? `FAIL ${result.outcome.errorLine.slice(0, 120)}` : result.outcome.kind;
+        const label =
+          result.outcome.kind === "fail" ? `FAIL ${result.outcome.errorLine.slice(0, 120)}` : result.outcome.kind;
         console.log(`[${done}/${total}] ${name} ${label} (${Math.round(result.ms)}ms)`);
       }
     } finally {
@@ -163,7 +222,8 @@ async function runAll(options: Options): Promise<TestResult[]> {
 function report(results: readonly TestResult[], wallMs: number): void {
   const rows = AREAS.map(({ area }) => {
     const mine = results.filter((result) => result.area === area);
-    const count = (predicate: (outcome: Outcome) => boolean): number => mine.filter((result) => predicate(result.outcome)).length;
+    const count = (predicate: (outcome: Outcome) => boolean): number =>
+      mine.filter((result) => predicate(result.outcome)).length;
     return {
       area,
       vendored: mine.length,
@@ -173,11 +233,24 @@ function report(results: readonly TestResult[], wallMs: number): void {
       "skip(prefilter)": count((o) => o.kind === "skip" && o.by === "prefilter")
     };
   });
-  const sum = (key: "vendored" | "pass" | "fail" | "skip(test)" | "skip(prefilter)"): number => rows.reduce((total, row) => total + row[key], 0);
-  console.table([...rows, { area: "total", vendored: sum("vendored"), pass: sum("pass"), fail: sum("fail"), "skip(test)": sum("skip(test)"), "skip(prefilter)": sum("skip(prefilter)") }]);
+  const sum = (key: "vendored" | "pass" | "fail" | "skip(test)" | "skip(prefilter)"): number =>
+    rows.reduce((total, row) => total + row[key], 0);
+  console.table([
+    ...rows,
+    {
+      area: "total",
+      vendored: sum("vendored"),
+      pass: sum("pass"),
+      fail: sum("fail"),
+      "skip(test)": sum("skip(test)"),
+      "skip(prefilter)": sum("skip(prefilter)")
+    }
+  ]);
 
   const reasons = new Map<string, number>();
-  for (const { outcome } of results) if (outcome.kind === "skip") reasons.set(`${outcome.by}: ${outcome.reason}`, (reasons.get(`${outcome.by}: ${outcome.reason}`) ?? 0) + 1);
+  for (const { outcome } of results)
+    if (outcome.kind === "skip")
+      reasons.set(`${outcome.by}: ${outcome.reason}`, (reasons.get(`${outcome.by}: ${outcome.reason}`) ?? 0) + 1);
   console.log("skip reasons:");
   for (const [reason, count] of [...reasons].sort((a, b) => b[1] - a[1])) console.log(`  ${count}  ${reason}`);
 
@@ -191,16 +264,29 @@ function report(results: readonly TestResult[], wallMs: number): void {
     }
   }
   const reported = results.filter((result) => Object.keys(result.missing).length > 0).length;
-  const everywhere = [...missing].filter(([, tests]) => tests.size === reported).map(([member]) => member).sort();
-  console.log(`binding members read but not provided by all ${reported} runs that reported (bootstrap and test/common): ${everywhere.join(", ")}`);
+  const everywhere = [...missing]
+    .filter(([, tests]) => tests.size === reported)
+    .map(([member]) => member)
+    .sort();
+  console.log(
+    `binding members read but not provided by all ${reported} runs that reported (bootstrap and test/common): ${everywhere.join(", ")}`
+  );
   console.log("binding members read but not provided by only some runs (runs reading each):");
-  for (const [member, tests] of [...missing].filter(([, tests]) => tests.size < reported).sort((a, b) => b[1].size - a[1].size || a[0].localeCompare(b[0]))) {
+  for (const [member, tests] of [...missing]
+    .filter(([, tests]) => tests.size < reported)
+    .sort((a, b) => b[1].size - a[1].size || a[0].localeCompare(b[0]))) {
     console.log(`  ${tests.size}  ${member}  e.g. ${[...tests].slice(0, 3).join(", ")}`);
   }
 
   console.log("failures:");
-  for (const { name, outcome } of results) if (outcome.kind === "fail") console.log(`  ${name} [${outcome.how}${outcome.code === null ? "" : ` ${outcome.code}`}] ${outcome.errorLine.trim().slice(0, 200)}`);
-  console.log(`ran ${results.filter((result) => !(result.outcome.kind === "skip" && result.outcome.by === "prefilter")).length} tests in ${(wallMs / 1000).toFixed(1)}s`);
+  for (const { name, outcome } of results)
+    if (outcome.kind === "fail")
+      console.log(
+        `  ${name} [${outcome.how}${outcome.code === null ? "" : ` ${outcome.code}`}] ${outcome.errorLine.trim().slice(0, 200)}`
+      );
+  console.log(
+    `ran ${results.filter((result) => !(result.outcome.kind === "skip" && result.outcome.by === "prefilter")).length} tests in ${(wallMs / 1000).toFixed(1)}s`
+  );
 }
 
 const args = process.argv.slice(2);

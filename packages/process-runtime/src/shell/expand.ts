@@ -10,7 +10,9 @@ import { ArithError, evaluateArith } from "./arith.ts";
 import type { List, ParamOp, Word, WordPart } from "./ast.ts";
 import { fnmatch, globEscape, globUnescape, hasMagic } from "./pattern.ts";
 
-type Segment = { readonly text: string; readonly quoted: boolean; readonly split: boolean } | { readonly fieldBreak: true };
+type Segment =
+  | { readonly text: string; readonly quoted: boolean; readonly split: boolean }
+  | { readonly fieldBreak: true };
 
 /** One field before pathname expansion: its literal text, the same as a pattern, and whether it has a live `*?[`. */
 type Field = { text: string; pattern: string; magic: boolean };
@@ -102,7 +104,9 @@ export class Expander {
         case "dquote": {
           const inner = await this.#segments(part.parts, true);
           // An empty "" still makes a field; a "$@" with no parameters does not.
-          const onlyAt = part.parts.length > 0 && part.parts.every((inside) => inside.kind === "param" && inside.name === "@" && inside.op === undefined);
+          const onlyAt =
+            part.parts.length > 0 &&
+            part.parts.every((inside) => inside.kind === "param" && inside.name === "@" && inside.op === undefined);
           if (inner.length === 0 && !onlyAt) out.push({ text: "", quoted: true, split: false });
           else out.push(...inner);
           break;
@@ -113,7 +117,10 @@ export class Expander {
           break;
         }
         case "length": {
-          const value = part.name === "@" || part.name === "*" ? String(this.#host.positional().length) : this.#value(part.name, true);
+          const value =
+            part.name === "@" || part.name === "*"
+              ? String(this.#host.positional().length)
+              : this.#value(part.name, true);
           out.push({ text: String([...(value ?? "")].length), quoted, split: !quoted });
           break;
         }
@@ -129,7 +136,11 @@ export class Expander {
           const source = await this.quoted(part.expr);
           let value: bigint;
           try {
-            value = evaluateArith(source, { get: (name) => this.#host.parameter(name), set: (name, text) => this.#host.setVariable(name, text) }, this.#host.bash);
+            value = evaluateArith(
+              source,
+              { get: (name) => this.#host.parameter(name), set: (name, text) => this.#host.setVariable(name, text) },
+              this.#host.bash
+            );
           } catch (error) {
             if (error instanceof ArithError) this.#host.fail(`arithmetic expression: ${error.message}`);
             throw error;
@@ -145,7 +156,8 @@ export class Expander {
   /** A parameter's value; `nounset` fails on an unset one unless `tolerate`. */
   #value(name: string, strict: boolean): string | undefined {
     const value = this.#host.parameter(name);
-    if (value === undefined && strict && this.#host.nounset && name !== "@" && name !== "*") this.#host.fail(`${name}: parameter not set`);
+    if (value === undefined && strict && this.#host.nounset && name !== "@" && name !== "*")
+      this.#host.fail(`${name}: parameter not set`);
     return value;
   }
 
@@ -173,14 +185,20 @@ export class Expander {
       if (list) return this.#positional(name, quoted);
       return plain(this.#value(name, true) ?? "");
     }
-    const value = list ? (this.#host.positional().length === 0 ? undefined : this.#host.positional().join(" ")) : this.#host.parameter(name);
+    const value = list
+      ? this.#host.positional().length === 0
+        ? undefined
+        : this.#host.positional().join(" ")
+      : this.#host.parameter(name);
     const colon = op.startsWith(":") && op !== "substring";
     const unset = value === undefined || (colon && value === "");
     const arg = part.arg ?? [];
     const current = (): Segment[] => (list ? this.#positional(name, quoted) : plain(value ?? ""));
     // Unquoted, the word's own literal text is split like the expansion it stands in for.
     const word = async (): Promise<Segment[]> =>
-      (await this.#segments(arg, quoted)).map((segment) => ("fieldBreak" in segment || segment.quoted || quoted ? segment : { ...segment, split: true }));
+      (await this.#segments(arg, quoted)).map((segment) =>
+        "fieldBreak" in segment || segment.quoted || quoted ? segment : { ...segment, split: true }
+      );
     switch (op) {
       case "-":
       case ":-":
@@ -218,14 +236,16 @@ export class Expander {
       case "##": {
         const pattern = await this.pattern(arg);
         const lengths = Array.from({ length: text.length + 1 }, (_, index) => index);
-        for (const length of op === "#" ? lengths : lengths.reverse()) if (fnmatch(pattern, text.slice(0, length), this.#flags)) return text.slice(length);
+        for (const length of op === "#" ? lengths : lengths.reverse())
+          if (fnmatch(pattern, text.slice(0, length), this.#flags)) return text.slice(length);
         return text;
       }
       case "%":
       case "%%": {
         const pattern = await this.pattern(arg);
         const starts = Array.from({ length: text.length + 1 }, (_, index) => index);
-        for (const start of op === "%" ? starts.reverse() : starts) if (fnmatch(pattern, text.slice(start), this.#flags)) return text.slice(0, start);
+        for (const start of op === "%" ? starts.reverse() : starts)
+          if (fnmatch(pattern, text.slice(start), this.#flags)) return text.slice(0, start);
         return text;
       }
       case "/":
@@ -242,7 +262,10 @@ export class Expander {
       case ",":
         return text.slice(0, 1).toLowerCase() + text.slice(1);
       case "substring": {
-        const vars = { get: (name: string) => this.#host.parameter(name), set: (name: string, value: string) => this.#host.setVariable(name, value) };
+        const vars = {
+          get: (name: string) => this.#host.parameter(name),
+          set: (name: string, value: string) => this.#host.setVariable(name, value)
+        };
         let offset = Number(evaluateArith(await this.string(arg), vars, true));
         if (offset < 0) offset = Math.max(0, text.length + offset);
         if (part.replacement === undefined) return text.slice(offset);
@@ -258,7 +281,7 @@ export class Expander {
   #replace(op: "/" | "//" | "/#" | "/%", text: string, pattern: string, replacement: string): string {
     if (pattern === "") return text;
     let out = "";
-    for (let start = 0; start <= text.length; ) {
+    for (let start = 0; start <= text.length;) {
       if (op === "/%" && start > 0) break;
       let matched = -1;
       for (let end = text.length; end >= start; end -= 1) {
@@ -269,7 +292,8 @@ export class Expander {
         }
       }
       if (op === "/%" && matched === -1) {
-        for (let from = 0; from <= text.length; from += 1) if (fnmatch(pattern, text.slice(from), this.#flags)) return text.slice(0, from) + replacement;
+        for (let from = 0; from <= text.length; from += 1)
+          if (fnmatch(pattern, text.slice(from), this.#flags)) return text.slice(0, from) + replacement;
         return text;
       }
       if (matched === -1 || matched === start) {
@@ -390,11 +414,20 @@ function braceExpand(word: Word): Word[] {
       const end = numeric ? Number(b) : b.charCodeAt(0);
       const step = start <= end ? 1 : -1;
       alternatives = [];
-      for (let value = start; step > 0 ? value <= end : value >= end; value += step) alternatives.push(numeric ? String(value) : String.fromCharCode(value));
+      for (let value = start; step > 0 ? value <= end : value >= end; value += step)
+        alternatives.push(numeric ? String(value) : String.fromCharCode(value));
     } else continue;
     const before: WordPart = { kind: "text", text: part.text.slice(0, open), quoted: false };
     const after: WordPart = { kind: "text", text: part.text.slice(close + 1), quoted: false };
-    return alternatives.flatMap((alternative) => braceExpand([...word.slice(0, index), before, { kind: "text", text: alternative, quoted: false }, after, ...word.slice(index + 1)]));
+    return alternatives.flatMap((alternative) =>
+      braceExpand([
+        ...word.slice(0, index),
+        before,
+        { kind: "text", text: alternative, quoted: false },
+        after,
+        ...word.slice(index + 1)
+      ])
+    );
   }
   return [word];
 }

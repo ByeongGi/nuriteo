@@ -18,12 +18,16 @@ export function ErrorView({ homeHref = "/", homeLabel, onRetry, reference }: Err
   const t = useMessages();
   return (
     <SystemState
-      actions={(
+      actions={
         <>
-          <Button variant="primary" onClick={onRetry}>{t.common.retry}</Button>
-          <Link className={buttonVariants({ className: "no-underline", variant: "ghost" })} href={homeHref}>{homeLabel ?? t.errors.goHome}</Link>
+          <Button variant="primary" onClick={onRetry}>
+            {t.common.retry}
+          </Button>
+          <Link className={buttonVariants({ className: "no-underline", variant: "ghost" })} href={homeHref}>
+            {homeLabel ?? t.errors.goHome}
+          </Link>
         </>
-      )}
+      }
       alert
       description={t.errors.loadFailedDescription}
       reference={reference}

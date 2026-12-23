@@ -16,7 +16,11 @@ if (!fs.existsSync(chromePath)) throw new Error(`Chrome not found at ${chromePat
 const wasmPath = new URL("../../../target/wasm32-unknown-unknown/release/kernel_wasm.wasm", import.meta.url);
 const nativePath = new URL("../../../packages/node-layer/native/node-native.wasm", import.meta.url);
 if (!fs.existsSync(wasmPath)) throw new Error(`${wasmPath.pathname} is missing; run pnpm build:kernel-wasm`);
-execFileSync(process.execPath, [new URL("../../../packages/node-layer/scripts/build-lib.ts", import.meta.url).pathname], { stdio: "inherit" });
+execFileSync(
+  process.execPath,
+  [new URL("../../../packages/node-layer/scripts/build-lib.ts", import.meta.url).pathname],
+  { stdio: "inherit" }
+);
 const runs = Number(process.argv[2] ?? "5");
 const spawns = Number(process.argv[3] ?? "30");
 const entry = process.env["RUNNER_ENTRY"] ?? "/packages/node-layer/test/process-worker.ts";
@@ -46,10 +50,16 @@ try {
   const page = await browser.newPage();
   page.on("pageerror", (error) => console.error("page error:", error));
   await page.route("**/kernel_wasm.wasm", (route) =>
-    route.fulfill({ body: fs.readFileSync(wasmPath), headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" } })
+    route.fulfill({
+      body: fs.readFileSync(wasmPath),
+      headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
+    })
   );
   await page.route("**/node-native.wasm", (route) =>
-    route.fulfill({ body: fs.readFileSync(nativePath), headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" } })
+    route.fulfill({
+      body: fs.readFileSync(nativePath),
+      headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
+    })
   );
   await page.goto(baseUrl, { waitUntil: "load" });
   await page.evaluate(
@@ -75,7 +85,12 @@ try {
       const reader = asyncSys(new AsyncClient(attachChannel((await kernel.thread(opened.task)).endpoint)));
       for (let fd = 0; fd < 3; fd += 1) await main.openat(AT.AT_FDCWD, "/dev/null", O.O_RDWR, 0);
       await main.mkdirat(AT.AT_FDCWD, "/workspace/bench", 0o755);
-      const fd = await main.openat(AT.AT_FDCWD, "/workspace/bench/driver.js", O.O_CREAT | O.O_WRONLY | O.O_TRUNC, 0o644);
+      const fd = await main.openat(
+        AT.AT_FDCWD,
+        "/workspace/bench/driver.js",
+        O.O_CREAT | O.O_WRONLY | O.O_TRUNC,
+        0o644
+      );
       await main.write(fd, new TextEncoder().encode(driver));
       await main.close(fd);
       const decoder = new TextDecoder();
@@ -95,25 +110,35 @@ try {
         await main.close(errWrite);
         const drain = async (from: number): Promise<string> => {
           let text = "";
-          for (let part = await reader.read(from, 65536); part.byteLength > 0; part = await reader.read(from, 65536)) text += decoder.decode(part.slice(), { stream: true });
+          for (let part = await reader.read(from, 65536); part.byteLength > 0; part = await reader.read(from, 65536))
+            text += decoder.decode(part.slice(), { stream: true });
           await main.close(from);
           return text;
         };
         const stdout = await drain(outRead);
         const stderr = await drain(errRead);
         const status = waitStatus((await reader.wait4(pid, 0)).wstatus);
-        if (status.kind !== "exited" || status.code !== 0) throw new Error(`driver ended ${JSON.stringify(status)}: ${stderr}`);
+        if (status.kind !== "exited" || status.code !== 0)
+          throw new Error(`driver ended ${JSON.stringify(status)}: ${stderr}`);
         return stdout;
       });
     },
     { entry, driver: DRIVER }
   );
   const chrome = async (mode: string, report = false): Promise<BatchResult> => {
-    const stdout = await page.evaluate((args) => (Reflect.get(globalThis, "runDriver") as (args: string[]) => Promise<string>)(args), [String(spawns), mode, ...(report ? ["report"] : [])]);
+    const stdout = await page.evaluate(
+      (args) => (Reflect.get(globalThis, "runDriver") as (args: string[]) => Promise<string>)(args),
+      [String(spawns), mode, ...(report ? ["report"] : [])]
+    );
     return JSON.parse(stdout.trim()) as BatchResult;
   };
 
-  const sides = { "chrome spawn": [] as BatchResult[], "host spawn": [] as BatchResult[], "chrome spawnSync": [] as BatchResult[], "host spawnSync": [] as BatchResult[] };
+  const sides = {
+    "chrome spawn": [] as BatchResult[],
+    "host spawn": [] as BatchResult[],
+    "chrome spawnSync": [] as BatchResult[],
+    "host spawnSync": [] as BatchResult[]
+  };
   await chrome("async");
   host("async");
   for (let run = 0; run < runs; run += 1) {
@@ -121,19 +146,38 @@ try {
     sides["host spawn"].push(host("async"));
     sides["chrome spawnSync"].push(await chrome("sync"));
     sides["host spawnSync"].push(host("sync"));
-    console.log(`run ${run + 1}/${runs}: ${Object.entries(sides).map(([label, batches]) => `${label} ${quantile(batches.at(-1)?.times ?? [], 0.5).toFixed(1)}`).join(", ")} ms (median of ${spawns})`);
+    console.log(
+      `run ${run + 1}/${runs}: ${Object.entries(sides)
+        .map(([label, batches]) => `${label} ${quantile(batches.at(-1)?.times ?? [], 0.5).toFixed(1)}`)
+        .join(", ")} ms (median of ${spawns})`
+    );
   }
   const attribution = await chrome("async", true);
   console.log(`runner entry ${entry}`);
   for (const [label, batches] of Object.entries(sides)) {
-    console.log(describeRuns(label, batches.map((batch) => quantile(batch.times, 0.5)), batches.flatMap((batch) => batch.times)));
+    console.log(
+      describeRuns(
+        label,
+        batches.map((batch) => quantile(batch.times, 0.5)),
+        batches.flatMap((batch) => batch.times)
+      )
+    );
   }
   const program = attribution.programs;
   const outside = attribution.times.map((total, i) => total - (program[i]?.totalMs ?? Number.NaN));
   console.log(
     `attribution (one more Chrome run of ${spawns}, children writing reports): spawn to exit p50 ${quantile(attribution.times, 0.5).toFixed(1)} ms = ` +
-      `lib load ${quantile(program.map((p) => p.libLoadMs), 0.5).toFixed(1)} + bootstrap ${quantile(program.map((p) => p.bootMs), 0.5).toFixed(1)} + ` +
-      `main and exit ${quantile(program.map((p) => p.totalMs - p.libLoadMs - p.bootMs), 0.5).toFixed(1)} + ` +
+      `lib load ${quantile(
+        program.map((p) => p.libLoadMs),
+        0.5
+      ).toFixed(1)} + bootstrap ${quantile(
+        program.map((p) => p.bootMs),
+        0.5
+      ).toFixed(1)} + ` +
+      `main and exit ${quantile(
+        program.map((p) => p.totalMs - p.libLoadMs - p.bootMs),
+        0.5
+      ).toFixed(1)} + ` +
       `before the program and after exit_group ${quantile(outside, 0.5).toFixed(1)} ms (p50 of each part)`
   );
 } finally {

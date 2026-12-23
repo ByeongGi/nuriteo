@@ -1,5 +1,19 @@
 import assert from "node:assert/strict";
-import { applyNpmInstallPlan, applyPnpmStorePlan, createNpmInstallPlan, createPnpmStorePlan, createViteDependencyArtifactClosureFromWorkspace, createViteDependencyArtifactFromWorkspace, createViteDependencyArtifactsFromPlan, createViteDependencyArtifactsFromWorkspace, createVitePackageArtifactFromWorkspace, createWasmAdapterPolicy, MemoryPackageManagerWorkspace, mergeViteDependencyArtifacts, ViteProductWorkflow } from "../../../../packages/node-runtime/src/index.ts";
+import {
+  applyNpmInstallPlan,
+  applyPnpmStorePlan,
+  createNpmInstallPlan,
+  createPnpmStorePlan,
+  createViteDependencyArtifactClosureFromWorkspace,
+  createViteDependencyArtifactFromWorkspace,
+  createViteDependencyArtifactsFromPlan,
+  createViteDependencyArtifactsFromWorkspace,
+  createVitePackageArtifactFromWorkspace,
+  createWasmAdapterPolicy,
+  MemoryPackageManagerWorkspace,
+  mergeViteDependencyArtifacts,
+  ViteProductWorkflow
+} from "../../../../packages/node-runtime/src/index.ts";
 import { dependencyArtifactWorkflow, missingDependencyWorkflow } from "./vite-react-product-workflow-deps.ts";
 
 const actualLikeViteDependencyWorkflow = new ViteProductWorkflow({
@@ -72,7 +86,8 @@ const actualLikeViteDependencyWorkflow = new ViteProductWorkflow({
 
 actualLikeViteDependencyWorkflow.install();
 
-const actualLikeDependencyPlan = actualLikeViteDependencyWorkflow.inspectRealCliReadiness().dependencyMaterializationPlan;
+const actualLikeDependencyPlan =
+  actualLikeViteDependencyWorkflow.inspectRealCliReadiness().dependencyMaterializationPlan;
 
 assert.deepEqual(actualLikeDependencyPlan.summary, {
   missingByKind: {
@@ -85,19 +100,24 @@ assert.deepEqual(actualLikeDependencyPlan.summary, {
   satisfiedCount: 0
 });
 
-assert.deepEqual(actualLikeDependencyPlan.missing.map((item) => [item.name, item.kind, item.artifactNames]), [
-  ["picomatch", "package-artifact", ["picomatch"]],
-  ["postcss", "package-artifact", ["postcss"]],
-  ["rolldown", "wasm-adapter-candidate", ["rolldown", "@rolldown/binding-wasm32-wasi"]],
-  ["tinyglobby", "package-artifact", ["tinyglobby"]]
-]);
+assert.deepEqual(
+  actualLikeDependencyPlan.missing.map((item) => [item.name, item.kind, item.artifactNames]),
+  [
+    ["picomatch", "package-artifact", ["picomatch"]],
+    ["postcss", "package-artifact", ["postcss"]],
+    ["rolldown", "wasm-adapter-candidate", ["rolldown", "@rolldown/binding-wasm32-wasi"]],
+    ["tinyglobby", "package-artifact", ["tinyglobby"]]
+  ]
+);
 
-assert.deepEqual(actualLikeDependencyPlan.optional.map((item) => [item.specifier, item.kind]), [
-  ["lightningcss", "optional-dependency-probe"],
-  ["tsx/cjs/api", "optional-dependency-probe"],
-  ["yaml", "optional-dependency-probe"]
-]);
-
+assert.deepEqual(
+  actualLikeDependencyPlan.optional.map((item) => [item.specifier, item.kind]),
+  [
+    ["lightningcss", "optional-dependency-probe"],
+    ["tsx/cjs/api", "optional-dependency-probe"],
+    ["yaml", "optional-dependency-probe"]
+  ]
+);
 
 const installedDependencyWorkspace = new MemoryPackageManagerWorkspace([
   {
@@ -126,10 +146,10 @@ assert.equal(installedDependencyArtifact.name, "rolldown");
 
 assert.equal(installedDependencyArtifact.version, "1.2.1-installed");
 
-assert.deepEqual(installedDependencyArtifact.mounts.map((mount) => mount.path), [
-  "package.json",
-  "parseAst.mjs"
-]);
+assert.deepEqual(
+  installedDependencyArtifact.mounts.map((mount) => mount.path),
+  ["package.json", "parseAst.mjs"]
+);
 
 const aliasDependencyWorkspace = new MemoryPackageManagerWorkspace([
   {
@@ -181,10 +201,13 @@ const batchDependencyArtifacts = createViteDependencyArtifactsFromWorkspace({
   names: ["rolldown", "rolldown", "@scope/pkg"]
 });
 
-assert.deepEqual(batchDependencyArtifacts.map((artifact) => [artifact.name, artifact.version]), [
-  ["rolldown", "1.2.1-installed"],
-  ["@scope/pkg", "3.4.5"]
-]);
+assert.deepEqual(
+  batchDependencyArtifacts.map((artifact) => [artifact.name, artifact.version]),
+  [
+    ["rolldown", "1.2.1-installed"],
+    ["@scope/pkg", "3.4.5"]
+  ]
+);
 
 const planDependencyArtifacts = createViteDependencyArtifactsFromPlan({
   reader: batchDependencyWorkspace,
@@ -192,10 +215,13 @@ const planDependencyArtifacts = createViteDependencyArtifactsFromPlan({
   plan: missingDependencyWorkflow.inspectRealCliReadiness().dependencyMaterializationPlan
 });
 
-assert.deepEqual(planDependencyArtifacts.map((artifact) => [artifact.name, artifact.version]), [
-  ["rolldown", "1.2.1-installed"],
-  ["@rolldown/binding-wasm32-wasi", "1.2.1-wasm"]
-]);
+assert.deepEqual(
+  planDependencyArtifacts.map((artifact) => [artifact.name, artifact.version]),
+  [
+    ["rolldown", "1.2.1-installed"],
+    ["@rolldown/binding-wasm32-wasi", "1.2.1-wasm"]
+  ]
+);
 
 const partialDependencyWorkspace = new MemoryPackageManagerWorkspace([
   ...installedDependencyArtifact.mounts.map((mount) => ({
@@ -205,11 +231,12 @@ const partialDependencyWorkspace = new MemoryPackageManagerWorkspace([
 ]);
 
 assert.throws(
-  () => createViteDependencyArtifactsFromPlan({
-    reader: partialDependencyWorkspace,
-    nodeModulesRoot: "/workspace/project/node_modules",
-    plan: missingDependencyWorkflow.inspectRealCliReadiness().dependencyMaterializationPlan
-  }),
+  () =>
+    createViteDependencyArtifactsFromPlan({
+      reader: partialDependencyWorkspace,
+      nodeModulesRoot: "/workspace/project/node_modules",
+      plan: missingDependencyWorkflow.inspectRealCliReadiness().dependencyMaterializationPlan
+    }),
   /@rolldown\/binding-wasm32-wasi/
 );
 
@@ -220,9 +247,10 @@ const partialPlanDependencyArtifacts = createViteDependencyArtifactsFromPlan({
   skipMissing: true
 });
 
-assert.deepEqual(partialPlanDependencyArtifacts.map((artifact) => [artifact.name, artifact.version]), [
-  ["rolldown", "1.2.1-installed"]
-]);
+assert.deepEqual(
+  partialPlanDependencyArtifacts.map((artifact) => [artifact.name, artifact.version]),
+  [["rolldown", "1.2.1-installed"]]
+);
 
 const installedDependencyWorkflow = new ViteProductWorkflow({
   manager: "pnpm",
@@ -258,7 +286,6 @@ assert.deepEqual(installedDependencyExecution.buildRegistrations, [
   }
 ]);
 
-
 const binaryDependencyWorkspace = new MemoryPackageManagerWorkspace([
   {
     path: "/workspace/project/node_modules/binary-probe/package.json",
@@ -280,11 +307,14 @@ const binaryDependencyArtifact = createViteDependencyArtifactFromWorkspace({
   packageRoot: "/workspace/project/node_modules/binary-probe"
 });
 
-assert.deepEqual(binaryDependencyArtifact.mounts.find((mount) => mount.path === "probe.wasm"), {
-  path: "probe.wasm",
-  data: "AAECA/8=",
-  encoding: "base64"
-});
+assert.deepEqual(
+  binaryDependencyArtifact.mounts.find((mount) => mount.path === "probe.wasm"),
+  {
+    path: "probe.wasm",
+    data: "AAECA/8=",
+    encoding: "base64"
+  }
+);
 
 const binaryDependencyWorkflow = new ViteProductWorkflow({
   manager: "pnpm",
@@ -293,7 +323,12 @@ const binaryDependencyWorkflow = new ViteProductWorkflow({
     mounts: [
       {
         path: "package.json",
-        data: JSON.stringify({ name: "vite", version: "9.2.2-binary-dependency", type: "module", bin: { vite: "bin/vite.mjs" } })
+        data: JSON.stringify({
+          name: "vite",
+          version: "9.2.2-binary-dependency",
+          type: "module",
+          bin: { vite: "bin/vite.mjs" }
+        })
       },
       {
         path: "bin/vite.mjs",
@@ -322,11 +357,16 @@ assert.deepEqual(binaryDependencyExecution.buildRegistrations, [
   }
 ]);
 
-
 const pureJsDependencyWorkspace = new MemoryPackageManagerWorkspace([
   {
     path: "/workspace/project/node_modules/postcss/package.json",
-    data: JSON.stringify({ name: "postcss", version: "8.5.23", type: "module", exports: { ".": "./lib/postcss.mjs" }, dependencies: { "manifest-only": "^1.0.0" } })
+    data: JSON.stringify({
+      name: "postcss",
+      version: "8.5.23",
+      type: "module",
+      exports: { ".": "./lib/postcss.mjs" },
+      dependencies: { "manifest-only": "^1.0.0" }
+    })
   },
   {
     path: "/workspace/project/node_modules/postcss/lib/postcss.mjs",
@@ -334,7 +374,12 @@ const pureJsDependencyWorkspace = new MemoryPackageManagerWorkspace([
   },
   {
     path: "/workspace/project/node_modules/tinyglobby/package.json",
-    data: JSON.stringify({ name: "tinyglobby", version: "0.2.17", type: "module", exports: { ".": "./dist/index.mjs" } })
+    data: JSON.stringify({
+      name: "tinyglobby",
+      version: "0.2.17",
+      type: "module",
+      exports: { ".": "./dist/index.mjs" }
+    })
   },
   {
     path: "/workspace/project/node_modules/tinyglobby/dist/index.mjs",
@@ -358,7 +403,12 @@ const pureJsDependencyWorkspace = new MemoryPackageManagerWorkspace([
   },
   {
     path: "/workspace/project/node_modules/source-map-js/package.json",
-    data: JSON.stringify({ name: "source-map-js", version: "1.2.1", type: "module", exports: { ".": "./source-map.js" } })
+    data: JSON.stringify({
+      name: "source-map-js",
+      version: "1.2.1",
+      type: "module",
+      exports: { ".": "./source-map.js" }
+    })
   },
   {
     path: "/workspace/project/node_modules/source-map-js/source-map.js",
@@ -395,7 +445,12 @@ const pureJsViteArtifact = {
   mounts: [
     {
       path: "package.json",
-      data: JSON.stringify({ name: "vite", version: "9.3.0-pure-js-deps", type: "module", bin: { vite: "bin/vite.mjs" } })
+      data: JSON.stringify({
+        name: "vite",
+        version: "9.3.0-pure-js-deps",
+        type: "module",
+        bin: { vite: "bin/vite.mjs" }
+      })
     },
     {
       path: "bin/vite.mjs",
@@ -415,14 +470,19 @@ const pureJsInitialWorkflow = new ViteProductWorkflow({
 
 pureJsInitialWorkflow.install();
 
-assert.deepEqual(pureJsInitialWorkflow.inspectRealCliReadiness().dependencyMaterializationPlan.missing.map((item) => item.name), [
-  "postcss",
-  "tinyglobby"
-]);
+assert.deepEqual(
+  pureJsInitialWorkflow.inspectRealCliReadiness().dependencyMaterializationPlan.missing.map((item) => item.name),
+  ["postcss", "tinyglobby"]
+);
 
-assert.deepEqual([...new Set(pureJsInitialWorkflow.inspectRealCliReadiness().dependencyMaterializationPlan.missing.map((item) => item.kind))], [
-  "package-artifact"
-]);
+assert.deepEqual(
+  [
+    ...new Set(
+      pureJsInitialWorkflow.inspectRealCliReadiness().dependencyMaterializationPlan.missing.map((item) => item.kind)
+    )
+  ],
+  ["package-artifact"]
+);
 
 assert.deepEqual(pureJsInitialWorkflow.inspectRealCliReadiness().dependencyMaterializationPlan.summary, {
   missingByKind: {
@@ -449,17 +509,19 @@ const pureJsDirectWorkflow = new ViteProductWorkflow({
 
 pureJsDirectWorkflow.install();
 
-assert.deepEqual(pureJsDirectWorkflow.inspectRealCliReadiness().dependencyMaterializationPlan.missing.map((item) => item.name), [
-  "fdir",
-  "nanoid",
-  "picocolors",
-  "picomatch",
-  "source-map-js"
-]);
+assert.deepEqual(
+  pureJsDirectWorkflow.inspectRealCliReadiness().dependencyMaterializationPlan.missing.map((item) => item.name),
+  ["fdir", "nanoid", "picocolors", "picomatch", "source-map-js"]
+);
 
-assert.deepEqual([...new Set(pureJsDirectWorkflow.inspectRealCliReadiness().dependencyMaterializationPlan.missing.map((item) => item.kind))], [
-  "package-artifact"
-]);
+assert.deepEqual(
+  [
+    ...new Set(
+      pureJsDirectWorkflow.inspectRealCliReadiness().dependencyMaterializationPlan.missing.map((item) => item.kind)
+    )
+  ],
+  ["package-artifact"]
+);
 
 assert.deepEqual(pureJsDirectWorkflow.inspectRealCliReadiness().dependencyMaterializationPlan.summary, {
   missingByKind: {
@@ -489,23 +551,20 @@ const pureJsClosure = createViteDependencyArtifactClosureFromWorkspace({
   vitePackageArtifact: pureJsViteArtifact
 });
 
-assert.deepEqual(pureJsClosure.iterations.map((iteration) => iteration.extracted), [
-  ["postcss", "tinyglobby"],
-  ["fdir", "manifest-only", "nanoid", "picocolors", "picomatch", "source-map-js"]
-]);
+assert.deepEqual(
+  pureJsClosure.iterations.map((iteration) => iteration.extracted),
+  [
+    ["postcss", "tinyglobby"],
+    ["fdir", "manifest-only", "nanoid", "picocolors", "picomatch", "source-map-js"]
+  ]
+);
 
 assert.deepEqual(pureJsClosure.remainingPlan.missing, []);
 
-assert.deepEqual(pureJsClosure.artifacts.map((artifact) => artifact.name), [
-  "postcss",
-  "tinyglobby",
-  "fdir",
-  "manifest-only",
-  "nanoid",
-  "picocolors",
-  "picomatch",
-  "source-map-js"
-]);
+assert.deepEqual(
+  pureJsClosure.artifacts.map((artifact) => artifact.name),
+  ["postcss", "tinyglobby", "fdir", "manifest-only", "nanoid", "picocolors", "picomatch", "source-map-js"]
+);
 
 const pureJsCompleteWorkflow = new ViteProductWorkflow({
   manager: "pnpm",
@@ -540,7 +599,6 @@ assert.deepEqual(pureJsExecution.buildRegistrations, [
   }
 ]);
 
-
 const installedViteWorkspace = new MemoryPackageManagerWorkspace([
   {
     path: "/vendor/vite/package.json",
@@ -567,12 +625,10 @@ const installedArtifact = createVitePackageArtifactFromWorkspace({
 
 assert.equal(installedArtifact.version, "9.1.0-installed");
 
-assert.deepEqual(installedArtifact.mounts.map((mount) => mount.path), [
-  "bin/vite.mjs",
-  "dist/node/cli.mjs",
-  "dist/node/server.mjs",
-  "package.json"
-]);
+assert.deepEqual(
+  installedArtifact.mounts.map((mount) => mount.path),
+  ["bin/vite.mjs", "dist/node/cli.mjs", "dist/node/server.mjs", "package.json"]
+);
 
 const installedArtifactWorkflow = new ViteProductWorkflow({
   manager: "npm",
@@ -589,7 +645,6 @@ assert.equal(installedArtifactServer.source, "cli-execution");
 const installedArtifactModule = await installedArtifactWorkflow.fetch("http://127.0.0.1:5301/src/main.jsx");
 
 assert.match(await installedArtifactModule.text(), /installed package transform:\/src\/main\.jsx/);
-
 
 const npmInstalledWorkspace = new MemoryPackageManagerWorkspace([
   ...installedArtifact.mounts.map((mount) => ({
@@ -659,7 +714,6 @@ const npmInstalledModule = await npmInstalledArtifactWorkflow.fetch("http://127.
 
 assert.match(await npmInstalledModule.text(), /installed package transform:\/src\/main\.jsx/);
 
-
 const pnpmInstalledWorkspace = new MemoryPackageManagerWorkspace([
   ...installedArtifact.mounts.map((mount) => ({
     path: `/workspace/packages/vite/${mount.path}`,
@@ -679,7 +733,7 @@ const pnpmInstalledWorkspace = new MemoryPackageManagerWorkspace([
   },
   {
     path: "/workspace/project/pnpm-workspace.yaml",
-    data: "packages:\n  - \"../packages/*\"\n"
+    data: 'packages:\n  - "../packages/*"\n'
   },
   {
     path: "/workspace/project/pnpm-lock.yaml",
@@ -717,49 +771,49 @@ const pnpmInstalledModule = await pnpmInstalledArtifactWorkflow.fetch("http://12
 
 assert.match(await pnpmInstalledModule.text(), /installed package transform:\/src\/main\.jsx/);
 
-
 assert.throws(
-  () => new ViteProductWorkflow({
-    manager: "npm",
-    vitePackageArtifact: {
-      version: "bad",
-      mounts: []
-    }
-  }).install(),
-  (error) => error.code === "EVITEARTIFACTMANIFEST" && error.path === "/workspace/project/node_modules/vite/package.json"
+  () =>
+    new ViteProductWorkflow({
+      manager: "npm",
+      vitePackageArtifact: {
+        version: "bad",
+        mounts: []
+      }
+    }).install(),
+  (error) =>
+    error.code === "EVITEARTIFACTMANIFEST" && error.path === "/workspace/project/node_modules/vite/package.json"
 );
 
 assert.throws(
-  () => new ViteProductWorkflow({
-    manager: "npm",
-    vitePackageArtifact: {
-      version: "bad",
-      mounts: [
-        {
-          path: "package.json",
-          data: JSON.stringify({ name: "not-vite", version: "bad", type: "module", bin: { vite: "bin/vite.js" } })
-        }
-      ]
-    }
-  }).install(),
+  () =>
+    new ViteProductWorkflow({
+      manager: "npm",
+      vitePackageArtifact: {
+        version: "bad",
+        mounts: [
+          {
+            path: "package.json",
+            data: JSON.stringify({ name: "not-vite", version: "bad", type: "module", bin: { vite: "bin/vite.js" } })
+          }
+        ]
+      }
+    }).install(),
   (error) => error.code === "EVITEARTIFACTNAME" && error.path === "/workspace/project/node_modules/vite/package.json"
 );
 
 assert.throws(
-  () => new ViteProductWorkflow({
-    manager: "npm",
-    vitePackageArtifact: {
-      version: "bad",
-      mounts: [
-        {
-          path: "package.json",
-          data: JSON.stringify({ name: "vite", version: "bad", type: "module", bin: { vite: "missing/vite.js" } })
-        }
-      ]
-    }
-  }).install(),
+  () =>
+    new ViteProductWorkflow({
+      manager: "npm",
+      vitePackageArtifact: {
+        version: "bad",
+        mounts: [
+          {
+            path: "package.json",
+            data: JSON.stringify({ name: "vite", version: "bad", type: "module", bin: { vite: "missing/vite.js" } })
+          }
+        ]
+      }
+    }).install(),
   (error) => error.code === "EVITEARTIFACTBIN" && error.path === "/workspace/project/node_modules/vite/missing/vite.js"
 );
-
-
-

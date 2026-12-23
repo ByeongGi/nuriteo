@@ -114,7 +114,8 @@ function checkList(run: Run, algorithm: Algorithm, list: string): boolean {
       const entry = parseLine(algorithm, line);
       if (entry === undefined) {
         improper += 1;
-        if (options.has("warn")) warn(`${binText(label)}: ${number}: improperly formatted ${algorithm.tag} checksum line`);
+        if (options.has("warn"))
+          warn(`${binText(label)}: ${number}: improperly formatted ${algorithm.tag} checksum line`);
         continue;
       }
       proper += 1;
@@ -177,8 +178,17 @@ function sumUtility(name: string, algorithm: Algorithm, bits: string): Program {
       { key: "c", short: "c", long: "check", help: "read checksums from the FILEs and check them" },
       { key: "tag", long: "tag", help: "create a BSD-style checksum" },
       { key: "t", short: "t", long: "text", help: "read in text mode (default)" },
-      { key: "z", short: "z", long: "zero", help: "end each output line with NUL, not newline, and disable file name escaping" },
-      { key: "ignore-missing", long: "ignore-missing", help: "don't fail or report status for missing files (with -c)" },
+      {
+        key: "z",
+        short: "z",
+        long: "zero",
+        help: "end each output line with NUL, not newline, and disable file name escaping"
+      },
+      {
+        key: "ignore-missing",
+        long: "ignore-missing",
+        help: "don't fail or report status for missing files (with -c)"
+      },
       { key: "quiet", long: "quiet", help: "don't print OK for each successfully verified file (with -c)" },
       { key: "status", long: "status", help: "don't output anything, status code shows success (with -c)" },
       { key: "strict", long: "strict", help: "exit non-zero for improperly formatted checksum lines (with -c)" },
@@ -189,7 +199,8 @@ function sumUtility(name: string, algorithm: Algorithm, bits: string): Program {
       const files = run.operands.length === 0 ? ["-"] : run.operands;
       if (options.has("c")) {
         if (options.has("tag")) run.usage("the --tag option is meaningless when verifying checksums");
-        if (options.has("b") || options.has("t")) run.usage("the --binary and --text options are meaningless when verifying checksums");
+        if (options.has("b") || options.has("t"))
+          run.usage("the --binary and --text options are meaningless when verifying checksums");
         let ok = true;
         for (const list of files) ok = checkList(run, algorithm, list) && ok;
         return ok ? 0 : 1;
@@ -206,7 +217,11 @@ function sumUtility(name: string, algorithm: Algorithm, bits: string): Program {
         if (digest === undefined) continue;
         const shown = zero ? { name: utf8Bin(file), escaped: false } : escapeName(utf8Bin(file));
         const prefix = shown.escaped ? "\\" : "";
-        run.out.bin(options.has("tag") ? `${prefix}${algorithm.tag} (${shown.name}) = ${digest}${end}` : `${prefix}${digest} ${marker}${shown.name}${end}`);
+        run.out.bin(
+          options.has("tag")
+            ? `${prefix}${algorithm.tag} (${shown.name}) = ${digest}${end}`
+            : `${prefix}${digest} ${marker}${shown.name}${end}`
+        );
       }
       return 0;
     }

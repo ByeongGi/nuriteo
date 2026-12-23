@@ -2,7 +2,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 
-import { attachChannel, ERRNO, FRAME, output, ParkClient, SyncClient, SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
+import {
+  attachChannel,
+  ERRNO,
+  FRAME,
+  output,
+  ParkClient,
+  SyncClient,
+  SyscallError
+} from "../../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { encodeRequest, FRAME_FIELD } from "../../../protocol/src/kernel-channel/frame.ts";
 import { announceRequest, SLOT_STATE } from "../../../protocol/src/kernel-channel/layout.ts";
@@ -71,14 +79,14 @@ function next(kind: string): Promise<Message> {
 
 function writeFile(file: string, bytes: Uint8Array): void {
   const fd = sys.openat(AT.AT_FDCWD, file, O.O_CREAT | O.O_WRONLY | O.O_TRUNC, 0o644);
-  for (let done = 0; done < bytes.byteLength; ) done += sys.write(fd, bytes.subarray(done));
+  for (let done = 0; done < bytes.byteLength;) done += sys.write(fd, bytes.subarray(done));
   sys.close(fd);
 }
 
 /** As Node's readFileSync reads a regular file: exactly its size, because each call costs its requested length. */
 function readSized(fd: number, size: number): Uint8Array {
   const out = new Uint8Array(size);
-  for (let at = 0; at < size; ) {
+  for (let at = 0; at < size;) {
     const part = sys.read(fd, size - at);
     if (part.byteLength === 0) break;
     out.set(part, at);
@@ -101,7 +109,10 @@ function files(): Message {
 
   const stat = sys.newfstatat(AT.AT_FDCWD, `${sub}/a.txt`, 0);
   const dir = sys.openat(AT.AT_FDCWD, sub, O.O_RDONLY | O.O_DIRECTORY, 0);
-  const names = sys.getdents64(dir, 4096).map((entry) => `${entry.d_name}:${entry.d_type}`).sort();
+  const names = sys
+    .getdents64(dir, 4096)
+    .map((entry) => `${entry.d_name}:${entry.d_type}`)
+    .sort();
   sys.close(dir);
 
   sys.renameat2(AT.AT_FDCWD, `${sub}/a.txt`, AT.AT_FDCWD, `${sub}/b.txt`, 0);
@@ -159,7 +170,10 @@ function tails(): Message {
     sys.lseek(fd, 0, 0);
     const result = client.call(SYSCALLS.read.nr, args);
     const first = result.outputs[0] ?? new Uint8Array();
-    return { text: decoder.decode(first.subarray(0, result.value)), leaked: frame.includes(marker, FRAME.headerLength) };
+    return {
+      text: decoder.decode(first.subarray(0, result.value)),
+      leaked: frame.includes(marker, FRAME.headerLength)
+    };
   };
   const size = num(params, "size");
   const honest = probe([fd, output(size), size]);
@@ -176,7 +190,8 @@ function overclaim(): Message {
   slot.frame.view.setUint32(FRAME_FIELD.outLen, slot.frame.bytes.byteLength, true);
   Atomics.store(words, slot.stateIndex, SLOT_STATE.request);
   announceRequest(channel);
-  while (Atomics.load(words, slot.stateIndex) === SLOT_STATE.request) Atomics.wait(words, slot.stateIndex, SLOT_STATE.request, 50);
+  while (Atomics.load(words, slot.stateIndex) === SLOT_STATE.request)
+    Atomics.wait(words, slot.stateIndex, SLOT_STATE.request, 50);
   const ret = slot.frame.view.getInt32(FRAME_FIELD.ret, true);
   Atomics.store(words, slot.stateIndex, SLOT_STATE.idle);
   return { ret, pidAfter: sys.getpid() };
@@ -256,7 +271,9 @@ function blockedRead(): Message {
 async function parkForever(): Promise<Message> {
   const ep = sys.epoll_create1(0);
   const [readEnd] = sys.pipe2(0);
-  const parked = parkSys(new ParkClient(channel)).epoll_pwait(ep, 1, -1, null).then(() => "resolved", errorName);
+  const parked = parkSys(new ParkClient(channel))
+    .epoll_pwait(ep, 1, -1, null)
+    .then(() => "resolved", errorName);
   port?.postMessage({ kind: "blocking" });
   let sync = "returned";
   try {
@@ -274,7 +291,8 @@ async function stress(): Promise<Message> {
   const next = random(num(params, "seed"));
   const dir = `/workspace/stress/${index}`;
   const created = errnoOf(() => sys.mkdirat(AT.AT_FDCWD, "/workspace/stress", 0o755));
-  if (created !== 0 && created !== ERRNO.EEXIST) throw new Error(`mkdir /workspace/stress failed with errno ${created}`);
+  if (created !== 0 && created !== ERRNO.EEXIST)
+    throw new Error(`mkdir /workspace/stress failed with errno ${created}`);
   sys.mkdirat(AT.AT_FDCWD, dir, 0o755);
   let fileMismatches = 0;
   let fileCycles = 0;
@@ -295,7 +313,7 @@ async function stress(): Promise<Message> {
     const stream = random(num(params, "streamSeed"));
     while (streamBytes < total) {
       const chunk = fill(new Uint8Array(Math.min(total - streamBytes, 1 + Math.floor(stream() * 200_000))), stream);
-      for (let done = 0; done < chunk.byteLength; ) done += sys.write(writeEnd, chunk.subarray(done));
+      for (let done = 0; done < chunk.byteLength;) done += sys.write(writeEnd, chunk.subarray(done));
       streamChecksum = fnv1a(chunk, streamChecksum);
       streamBytes += chunk.byteLength;
       cycleFile();
@@ -303,7 +321,11 @@ async function stress(): Promise<Message> {
     sys.close(writeEnd);
   } else {
     const readEnd = num(params, "readEnd");
-    for (let part = sys.read(readEnd, 1 + Math.floor(next() * 100_000)); part.byteLength > 0; part = sys.read(readEnd, 1 + Math.floor(next() * 100_000))) {
+    for (
+      let part = sys.read(readEnd, 1 + Math.floor(next() * 100_000));
+      part.byteLength > 0;
+      part = sys.read(readEnd, 1 + Math.floor(next() * 100_000))
+    ) {
       streamChecksum = fnv1a(part, streamChecksum);
       streamBytes += part.byteLength;
       if (next() < 0.2) cycleFile();
@@ -443,7 +465,7 @@ async function bench(): Promise<Message> {
     const end = performance.now() + ms;
     let calls = 0;
     let wrong = 0;
-    for (let now = performance.now(); now < end; ) {
+    for (let now = performance.now(); now < end;) {
       const ok = run();
       const after = performance.now();
       record(after - now);

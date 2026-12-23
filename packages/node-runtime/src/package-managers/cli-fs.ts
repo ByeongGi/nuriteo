@@ -8,13 +8,102 @@ import type { WorkspaceModuleReader } from "../modules/index.ts";
 import type { RuntimeFsBinding, RuntimeFsData } from "../types.ts";
 import type { CliEvaluationFsTraceEntry } from "./cli-evaluator.ts";
 import type { PackageManagerWorkspaceWriter } from "./workspace.ts";
-import type { CliCpOptions, CliFsRealpath, CliFsRealpathSync, CliFsStatWatcher, CliFsWatcher, CliOpenFile } from "./cli-fs-handles.ts";
-import { callWithOptionalFsCallback, createFsError, readWorkspaceBytes, statFromReader, unsupportedFsMutation } from "./cli-fs-handles.ts";
-import type { CliCreateReadStreamOptions, CliCreateWriteStreamOptions, CliDir, CliDirent, CliFileHandle, CliFileHandleFs, CliFsDebugBinding, CliFsStatListener, CliReaddirOptions, CliRmOptions, CliStatOptions, CliWatchEventType, CliWatchFileOptions, CliWatchListener, CliWatchOptions, CliWriteOptions } from "./cli-fs-handles.ts";
-import { basenameOf, bindCliFsStream, callWithFsCallback, createCliDir, createCliFsStatWatcher, createCliFsWatcher, createDirent, createFileHandle, initialOpenBytes, openMode, resolveSymlinkTarget, watchesPath } from "./cli-fs-handles.ts";
+import type {
+  CliCpOptions,
+  CliFsRealpath,
+  CliFsRealpathSync,
+  CliFsStatWatcher,
+  CliFsWatcher,
+  CliOpenFile
+} from "./cli-fs-handles.ts";
+import {
+  callWithOptionalFsCallback,
+  createFsError,
+  readWorkspaceBytes,
+  statFromReader,
+  unsupportedFsMutation
+} from "./cli-fs-handles.ts";
+import type {
+  CliCreateReadStreamOptions,
+  CliCreateWriteStreamOptions,
+  CliDir,
+  CliDirent,
+  CliFileHandle,
+  CliFileHandleFs,
+  CliFsDebugBinding,
+  CliFsStatListener,
+  CliReaddirOptions,
+  CliRmOptions,
+  CliStatOptions,
+  CliWatchEventType,
+  CliWatchFileOptions,
+  CliWatchListener,
+  CliWatchOptions,
+  CliWriteOptions
+} from "./cli-fs-handles.ts";
+import {
+  basenameOf,
+  bindCliFsStream,
+  callWithFsCallback,
+  createCliDir,
+  createCliFsStatWatcher,
+  createCliFsWatcher,
+  createDirent,
+  createFileHandle,
+  initialOpenBytes,
+  openMode,
+  resolveSymlinkTarget,
+  watchesPath
+} from "./cli-fs-handles.ts";
 
-export type { CliFsRealpath, CliFsRealpathSync, CliOpenFile, CliOpenMode, CliWriteOptions, CliCreateReadStreamOptions, CliCreateWriteStreamOptions, CliFileHandle, CliFileHandleFs, CliRmOptions, CliCpOptions, CliReaddirOptions, CliStatOptions, CliDirent, CliDir, CliWatchEventType, CliWatchListener, CliFsStat, CliFsStatListener, CliFsDebugBinding, CliWatchOptions, CliWatchFileOptions, CliFsWatcher, CliFsStatWatcher } from "./cli-fs-handles.ts";
-export { bindCliFsStream, createFileHandle, callWithFsCallback, callWithOptionalFsCallback, getCliFsWatchSummary, createCliFsWatcher, createCliFsStatWatcher, createCliDir, watchesPath, basenameOf, statFromReader, hashInode, unsupportedFsMutation, createDirent, createFsError, openMode, initialOpenBytes, readWorkspaceBytes, resolveSymlinkTarget, dirnameOf } from "./cli-fs-handles.ts";
+export type {
+  CliFsRealpath,
+  CliFsRealpathSync,
+  CliOpenFile,
+  CliOpenMode,
+  CliWriteOptions,
+  CliCreateReadStreamOptions,
+  CliCreateWriteStreamOptions,
+  CliFileHandle,
+  CliFileHandleFs,
+  CliRmOptions,
+  CliCpOptions,
+  CliReaddirOptions,
+  CliStatOptions,
+  CliDirent,
+  CliDir,
+  CliWatchEventType,
+  CliWatchListener,
+  CliFsStat,
+  CliFsStatListener,
+  CliFsDebugBinding,
+  CliWatchOptions,
+  CliWatchFileOptions,
+  CliFsWatcher,
+  CliFsStatWatcher
+} from "./cli-fs-handles.ts";
+export {
+  bindCliFsStream,
+  createFileHandle,
+  callWithFsCallback,
+  callWithOptionalFsCallback,
+  getCliFsWatchSummary,
+  createCliFsWatcher,
+  createCliFsStatWatcher,
+  createCliDir,
+  watchesPath,
+  basenameOf,
+  statFromReader,
+  hashInode,
+  unsupportedFsMutation,
+  createDirent,
+  createFsError,
+  openMode,
+  initialOpenBytes,
+  readWorkspaceBytes,
+  resolveSymlinkTarget,
+  dirnameOf
+} from "./cli-fs-handles.ts";
 
 function fsTraceError(error: unknown): string {
   if (typeof error === "object" && error && "code" in error && typeof (error as { code?: unknown }).code === "string") {
@@ -31,11 +120,14 @@ function normalizeFsPath(path: string | URL | { href?: string }, cwd: string): s
 }
 
 function decodeFsBytes(decoder: TextDecoder, value: ArrayBuffer | ArrayBufferView): string {
-  const view = value instanceof ArrayBuffer
-    ? new Uint8Array(value)
-    : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-  const shared = typeof SharedArrayBuffer === "function"
-    && (view.buffer instanceof SharedArrayBuffer || Object.prototype.toString.call(view.buffer) === "[object SharedArrayBuffer]");
+  const view =
+    value instanceof ArrayBuffer
+      ? new Uint8Array(value)
+      : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  const shared =
+    typeof SharedArrayBuffer === "function" &&
+    (view.buffer instanceof SharedArrayBuffer ||
+      Object.prototype.toString.call(view.buffer) === "[object SharedArrayBuffer]");
   if (!shared) return decoder.decode(view);
   const copy = new Uint8Array(view.byteLength);
   copy.set(view);
@@ -110,7 +202,12 @@ export function createWorkspaceFsFacade(
     chownSync(path: string, _uid?: number, _gid?: number): void {
       statFromReader(reader, resolvePath(path));
     },
-    copyFile(source: string, target: string, flagsOrCallback?: number | ((error?: Error | null) => void), callback?: (error?: Error | null) => void): void {
+    copyFile(
+      source: string,
+      target: string,
+      flagsOrCallback?: number | ((error?: Error | null) => void),
+      callback?: (error?: Error | null) => void
+    ): void {
       const cb = typeof flagsOrCallback === "function" ? flagsOrCallback : callback;
       try {
         facade.copyFileSync(source, target);
@@ -126,12 +223,20 @@ export function createWorkspaceFsFacade(
       writeFileBytes(normalizedTarget, readWorkspaceBytes(reader, normalizedSource, encoder));
       notifyFsChange(normalizedTarget, "change");
     },
-    cp(source: string, target: string, optionsOrCallback?: CliCpOptions | ((error?: Error | null) => void), callback?: (error?: Error | null) => void): void {
+    cp(
+      source: string,
+      target: string,
+      optionsOrCallback?: CliCpOptions | ((error?: Error | null) => void),
+      callback?: (error?: Error | null) => void
+    ): void {
       const cb = typeof optionsOrCallback === "function" ? optionsOrCallback : callback;
       const options = typeof optionsOrCallback === "function" ? {} : optionsOrCallback || {};
-      callWithOptionalFsCallback(() => {
-        facade.cpSync(source, target, options);
-      }, cb || (() => undefined));
+      callWithOptionalFsCallback(
+        () => {
+          facade.cpSync(source, target, options);
+        },
+        cb || (() => undefined)
+      );
     },
     cpSync(source: string, target: string, options: CliCpOptions = {}): void {
       if (!writer) throw unsupportedFsMutation("cpSync");
@@ -142,7 +247,8 @@ export function createWorkspaceFsFacade(
       }
       const stats = statFromReader(reader, normalizedSource);
       if (stats.isDirectory()) {
-        if (!options.recursive) throw createFsError("EISDIR", `Cannot copy directory without recursive option: ${normalizedSource}`);
+        if (!options.recursive)
+          throw createFsError("EISDIR", `Cannot copy directory without recursive option: ${normalizedSource}`);
         writer.copyDirectory(normalizedSource, normalizedTarget);
         notifyFsChange(normalizedTarget, "rename");
         return;
@@ -150,7 +256,10 @@ export function createWorkspaceFsFacade(
       writer.copyFile(normalizedSource, normalizedTarget);
       notifyFsChange(normalizedTarget, "change");
     },
-    createReadStream(path: string, options: CliCreateReadStreamOptions | "utf8" | "utf-8" = {}): Readable & { path: string } {
+    createReadStream(
+      path: string,
+      options: CliCreateReadStreamOptions | "utf8" | "utf-8" = {}
+    ): Readable & { path: string } {
       const stream = new Readable() as Readable & { path: string };
       const normalized = resolvePath(path);
       stream.path = normalized;
@@ -172,9 +281,10 @@ export function createWorkspaceFsFacade(
     createWriteStream(path: string, options: CliCreateWriteStreamOptions = {}): Writable & { path: string } {
       if (!writer) throw unsupportedFsMutation("createWriteStream");
       const normalized = resolvePath(path);
-      const chunks: Uint8Array[] = options.flags?.includes("a") && facade.existsSync(normalized)
-        ? [readWorkspaceBytes(reader, normalized, encoder)]
-        : [];
+      const chunks: Uint8Array[] =
+        options.flags?.includes("a") && facade.existsSync(normalized)
+          ? [readWorkspaceBytes(reader, normalized, encoder)]
+          : [];
       const stream = new Writable({
         write(chunk, _encoding, callback) {
           chunks.push(encodeFsWriteData(chunk as RuntimeFsData, {}, encoder));
@@ -225,7 +335,11 @@ export function createWorkspaceFsFacade(
       // Classic still promisifies this API during workspace discovery.
       queueMicrotask(() => callback(facade.existsSync(path)));
     },
-    access(path: string, modeOrCallback?: number | ((error?: Error | null) => void), callback?: (error?: Error | null) => void): void {
+    access(
+      path: string,
+      modeOrCallback?: number | ((error?: Error | null) => void),
+      callback?: (error?: Error | null) => void
+    ): void {
       const cb = typeof modeOrCallback === "function" ? modeOrCallback : callback;
       try {
         facade.accessSync(path);
@@ -238,11 +352,20 @@ export function createWorkspaceFsFacade(
       const normalized = resolvePath(path);
       if (!facade.existsSync(normalized)) throw createFsError("ENOENT", `No such file or directory: ${normalized}`);
     },
-    appendFile(path: string, data: RuntimeFsData, optionsOrCallback?: unknown, callback?: (error?: Error | null) => void): void {
-      const cb = typeof optionsOrCallback === "function" ? optionsOrCallback as (error?: Error | null) => void : callback;
-      callWithOptionalFsCallback(() => {
-        facade.appendFileSync(path, data);
-      }, cb || (() => undefined));
+    appendFile(
+      path: string,
+      data: RuntimeFsData,
+      optionsOrCallback?: unknown,
+      callback?: (error?: Error | null) => void
+    ): void {
+      const cb =
+        typeof optionsOrCallback === "function" ? (optionsOrCallback as (error?: Error | null) => void) : callback;
+      callWithOptionalFsCallback(
+        () => {
+          facade.appendFileSync(path, data);
+        },
+        cb || (() => undefined)
+      );
     },
     appendFileSync(path: string, data: RuntimeFsData): void {
       if (!writer) throw unsupportedFsMutation("appendFileSync");
@@ -251,14 +374,19 @@ export function createWorkspaceFsFacade(
       try {
         existing = readWorkspaceBytes(reader, normalized, encoder);
       } catch (error) {
-        const code = typeof error === "object" && error && "code" in error ? (error as { code?: unknown }).code : undefined;
+        const code =
+          typeof error === "object" && error && "code" in error ? (error as { code?: unknown }).code : undefined;
         if (code !== "ENOENT") throw error;
       }
       writeFileBytes(normalized, concatBytes([existing, encodeFsWriteData(data, {}, encoder)]));
       touchPath(normalized);
       notifyFsChange(normalized, "change");
     },
-    mkdir(path: string, optionsOrCallback?: { recursive?: boolean } | ((error?: Error | null) => void), callback?: (error?: Error | null) => void): void {
+    mkdir(
+      path: string,
+      optionsOrCallback?: { recursive?: boolean } | ((error?: Error | null) => void),
+      callback?: (error?: Error | null) => void
+    ): void {
       const cb = typeof optionsOrCallback === "function" ? optionsOrCallback : callback;
       try {
         facade.mkdirSync(path);
@@ -274,10 +402,15 @@ export function createWorkspaceFsFacade(
       touchPath(normalized);
       notifyFsChange(normalized, "rename");
     },
-    mkdtemp(prefix: string, optionsOrCallback?: unknown, callback?: (error: Error | null, path?: string) => void): void {
-      const cb = typeof optionsOrCallback === "function"
-        ? optionsOrCallback as (error: Error | null, path?: string) => void
-        : callback;
+    mkdtemp(
+      prefix: string,
+      optionsOrCallback?: unknown,
+      callback?: (error: Error | null, path?: string) => void
+    ): void {
+      const cb =
+        typeof optionsOrCallback === "function"
+          ? (optionsOrCallback as (error: Error | null, path?: string) => void)
+          : callback;
       if (!cb) return;
       callWithFsCallback(() => facade.mkdtempSync(prefix), cb);
     },
@@ -291,7 +424,12 @@ export function createWorkspaceFsFacade(
       }
       throw createFsError("EEXIST", `Could not create temporary directory for prefix: ${prefix}`);
     },
-    futimes(fd: number, _atime: Date | number | string, _mtime: Date | number | string, callback: (error?: Error | null) => void = () => undefined): void {
+    futimes(
+      fd: number,
+      _atime: Date | number | string,
+      _mtime: Date | number | string,
+      callback: (error?: Error | null) => void = () => undefined
+    ): void {
       try {
         assertOpenFile(fd);
         callback(null);
@@ -326,13 +464,21 @@ export function createWorkspaceFsFacade(
     fsyncSync(fd: number): void {
       assertOpenFile(fd);
     },
-    lutimes(path: string, atime: Date | number | string, mtime: Date | number | string, callback: (error?: Error | null) => void = () => undefined): void {
+    lutimes(
+      path: string,
+      atime: Date | number | string,
+      mtime: Date | number | string,
+      callback: (error?: Error | null) => void = () => undefined
+    ): void {
       facade.utimes(path, atime, mtime, callback);
     },
     lutimesSync(path: string, atime?: Date | number | string, mtime?: Date | number | string): void {
       facade.utimesSync(path, atime, mtime);
     },
-    lstat(path: string, callback: (error: Error | null, stats?: ReturnType<RuntimeFsBinding["statSync"]>) => void): void {
+    lstat(
+      path: string,
+      callback: (error: Error | null, stats?: ReturnType<RuntimeFsBinding["statSync"]>) => void
+    ): void {
       callWithFsCallback(() => facade.statSync(path) as ReturnType<RuntimeFsBinding["statSync"]>, callback);
     },
     link(source: string, target: string, callback: (error?: Error | null) => void = () => undefined): void {
@@ -346,7 +492,12 @@ export function createWorkspaceFsFacade(
     linkSync(source: string, target: string): void {
       facade.copyFileSync(source, target);
     },
-    open(path: string, flags: string | number, modeOrCallback?: number | ((error: Error | null, fd?: number) => void), callback?: (error: Error | null, fd?: number) => void): void {
+    open(
+      path: string,
+      flags: string | number,
+      modeOrCallback?: number | ((error: Error | null, fd?: number) => void),
+      callback?: (error: Error | null, fd?: number) => void
+    ): void {
       const cb = typeof modeOrCallback === "function" ? modeOrCallback : callback;
       if (!cb) return;
       queueMicrotask(() => {
@@ -419,7 +570,10 @@ export function createWorkspaceFsFacade(
       async lchown(path: string, uid: number, gid: number): Promise<void> {
         facade.chownSync(path, uid, gid);
       },
-      async lstat(path: string, options?: CliStatOptions): Promise<ReturnType<RuntimeFsBinding["statSync"]> | undefined> {
+      async lstat(
+        path: string,
+        options?: CliStatOptions
+      ): Promise<ReturnType<RuntimeFsBinding["statSync"]> | undefined> {
         return facade.lstatSync(path, options);
       },
       async open(path: string, flags: string | number = "r"): Promise<CliFileHandle> {
@@ -449,7 +603,10 @@ export function createWorkspaceFsFacade(
       async rmdir(path: string, options: CliRmOptions = {}): Promise<void> {
         facade.rmdirSync(path, options);
       },
-      async stat(path: string, options?: CliStatOptions): Promise<ReturnType<RuntimeFsBinding["statSync"]> | undefined> {
+      async stat(
+        path: string,
+        options?: CliStatOptions
+      ): Promise<ReturnType<RuntimeFsBinding["statSync"]> | undefined> {
         return facade.statSync(path, options);
       },
       async symlink(target: string, path: string): Promise<void> {
@@ -465,7 +622,11 @@ export function createWorkspaceFsFacade(
         facade.writeFileSync(path, data);
       }
     },
-    readFile(path: string, options: unknown, callback?: (error: Error | null, data?: Uint8Array | string) => void): void {
+    readFile(
+      path: string,
+      options: unknown,
+      callback?: (error: Error | null, data?: Uint8Array | string) => void
+    ): void {
       const cb = typeof options === "function" ? options : callback;
       const encoding = typeof options === "string" ? options : undefined;
       if (!cb) return;
@@ -485,7 +646,14 @@ export function createWorkspaceFsFacade(
       if (!maybeReader.readlink) throw createFsError("ENOENT", `No such file or directory: ${normalized}`);
       return maybeReader.readlink(normalized);
     },
-    read(fd: number, buffer: Uint8Array, offset: number, length: number, position: number | null, callback: (error: Error | null, bytesRead?: number, buffer?: Uint8Array) => void): void {
+    read(
+      fd: number,
+      buffer: Uint8Array,
+      offset: number,
+      length: number,
+      position: number | null,
+      callback: (error: Error | null, bytesRead?: number, buffer?: Uint8Array) => void
+    ): void {
       queueMicrotask(() => {
         try {
           const bytesRead = facade.readSync(fd, buffer, offset, length, position) as number;
@@ -495,7 +663,13 @@ export function createWorkspaceFsFacade(
         }
       });
     },
-    readSync(fd: number, buffer?: Uint8Array, offset = 0, length = buffer ? buffer.byteLength - offset : 0, position?: number | null): Uint8Array | number {
+    readSync(
+      fd: number,
+      buffer?: Uint8Array,
+      offset = 0,
+      length = buffer ? buffer.byteLength - offset : 0,
+      position?: number | null
+    ): Uint8Array | number {
       const file = openFiles.get(fd);
       if (!file) throw createFsError("EBADF", `Bad file descriptor: ${fd}`);
       if (!buffer) return file.bytes;
@@ -506,7 +680,10 @@ export function createWorkspaceFsFacade(
       return bytes.byteLength;
     },
     opendir(path: string, optionsOrCallback?: unknown, callback?: (error: Error | null, dir?: CliDir) => void): void {
-      const cb = typeof optionsOrCallback === "function" ? optionsOrCallback as (error: Error | null, dir?: CliDir) => void : callback;
+      const cb =
+        typeof optionsOrCallback === "function"
+          ? (optionsOrCallback as (error: Error | null, dir?: CliDir) => void)
+          : callback;
       if (!cb) return;
       callWithFsCallback(() => facade.opendirSync(path), cb);
     },
@@ -525,9 +702,15 @@ export function createWorkspaceFsFacade(
         traceFs({ error: fsTraceError(error), op: "readdirSync", path: normalized });
         throw error;
       }
-      return options?.withFileTypes ? names.map((name) => createDirent(name, normalize(`${normalized}/${name}`), reader)) : names;
+      return options?.withFileTypes
+        ? names.map((name) => createDirent(name, normalize(`${normalized}/${name}`), reader))
+        : names;
     },
-    readdir(path: string, optionsOrCallback?: CliReaddirOptions | ((error: Error | null, entries?: CliDirent[] | string[]) => void), callback?: (error: Error | null, entries?: CliDirent[] | string[]) => void): void {
+    readdir(
+      path: string,
+      optionsOrCallback?: CliReaddirOptions | ((error: Error | null, entries?: CliDirent[] | string[]) => void),
+      callback?: (error: Error | null, entries?: CliDirent[] | string[]) => void
+    ): void {
       const cb = typeof optionsOrCallback === "function" ? optionsOrCallback : callback;
       if (!cb) return;
       try {
@@ -556,7 +739,11 @@ export function createWorkspaceFsFacade(
       notifyFsChange(normalizedSource, "rename");
       notifyFsChange(normalizedTarget, "rename");
     },
-    rm(path: string, optionsOrCallback: CliRmOptions | ((error?: Error | null) => void) = {}, callback?: (error?: Error | null) => void): void {
+    rm(
+      path: string,
+      optionsOrCallback: CliRmOptions | ((error?: Error | null) => void) = {},
+      callback?: (error?: Error | null) => void
+    ): void {
       const cb = typeof optionsOrCallback === "function" ? optionsOrCallback : callback;
       try {
         facade.rmSync(path, typeof optionsOrCallback === "function" ? {} : optionsOrCallback);
@@ -572,7 +759,11 @@ export function createWorkspaceFsFacade(
       writer.remove(normalized);
       notifyFsChange(normalized, "rename");
     },
-    rmdir(path: string, optionsOrCallback: CliRmOptions | ((error?: Error | null) => void) = {}, callback?: (error?: Error | null) => void): void {
+    rmdir(
+      path: string,
+      optionsOrCallback: CliRmOptions | ((error?: Error | null) => void) = {},
+      callback?: (error?: Error | null) => void
+    ): void {
       facade.rm(path, optionsOrCallback, callback);
     },
     rmdirSync(path: string, options: CliRmOptions = {}): void {
@@ -590,10 +781,18 @@ export function createWorkspaceFsFacade(
         throw error;
       }
     },
-    stat(path: string, callback: (error: Error | null, stats?: ReturnType<RuntimeFsBinding["statSync"]>) => void): void {
+    stat(
+      path: string,
+      callback: (error: Error | null, stats?: ReturnType<RuntimeFsBinding["statSync"]>) => void
+    ): void {
       callWithFsCallback(() => facade.statSync(path) as ReturnType<RuntimeFsBinding["statSync"]>, callback);
     },
-    symlink(target: string, path: string, typeOrCallback?: string | ((error?: Error | null) => void), callback?: (error?: Error | null) => void): void {
+    symlink(
+      target: string,
+      path: string,
+      typeOrCallback?: string | ((error?: Error | null) => void),
+      callback?: (error?: Error | null) => void
+    ): void {
       const cb = typeof typeOrCallback === "function" ? typeOrCallback : callback;
       try {
         facade.symlinkSync(target, path);
@@ -611,7 +810,12 @@ export function createWorkspaceFsFacade(
     lstatSync(path: string, options?: CliStatOptions): ReturnType<RuntimeFsBinding["statSync"]> | undefined {
       return facade.statSync(path, options);
     },
-    utimes(path: string, _atime: Date | number | string, _mtime: Date | number | string, callback: (error?: Error | null) => void = () => undefined): void {
+    utimes(
+      path: string,
+      _atime: Date | number | string,
+      _mtime: Date | number | string,
+      callback: (error?: Error | null) => void = () => undefined
+    ): void {
       try {
         facade.statSync(path);
         callback(null);
@@ -640,7 +844,11 @@ export function createWorkspaceFsFacade(
       });
       if (listeners?.size === 0) statWatchers.delete(normalized);
     },
-    watch(path: string, optionsOrListener?: CliWatchOptions | CliWatchListener, maybeListener?: CliWatchListener): CliFsWatcher {
+    watch(
+      path: string,
+      optionsOrListener?: CliWatchOptions | CliWatchListener,
+      maybeListener?: CliWatchListener
+    ): CliFsWatcher {
       const listener = typeof optionsOrListener === "function" ? optionsOrListener : maybeListener;
       const normalized = resolvePath(path);
       traceFs({ op: "watch", path: normalized, result: listener ? "listener" : "emitter" });
@@ -651,7 +859,11 @@ export function createWorkspaceFsFacade(
       });
       return watcher;
     },
-    watchFile(path: string, optionsOrListener?: CliWatchFileOptions | CliFsStatListener, maybeListener?: CliFsStatListener): CliFsStatWatcher {
+    watchFile(
+      path: string,
+      optionsOrListener?: CliWatchFileOptions | CliFsStatListener,
+      maybeListener?: CliFsStatListener
+    ): CliFsStatWatcher {
       const listener = typeof optionsOrListener === "function" ? optionsOrListener : maybeListener;
       if (!listener) throw createFsError("ERR_INVALID_ARG_TYPE", "fs.watchFile listener is required");
       const normalized = resolvePath(path);
@@ -676,8 +888,14 @@ export function createWorkspaceFsFacade(
       touchPath(normalized);
       notifyFsChange(normalized, "change");
     },
-    writeFile(path: string, data: RuntimeFsData, optionsOrCallback?: unknown, callback?: (error?: Error | null) => void): void {
-      const cb = typeof optionsOrCallback === "function" ? optionsOrCallback as (error?: Error | null) => void : callback;
+    writeFile(
+      path: string,
+      data: RuntimeFsData,
+      optionsOrCallback?: unknown,
+      callback?: (error?: Error | null) => void
+    ): void {
+      const cb =
+        typeof optionsOrCallback === "function" ? (optionsOrCallback as (error?: Error | null) => void) : callback;
       try {
         facade.writeFileSync(path, data);
         cb?.(null);
@@ -685,12 +903,20 @@ export function createWorkspaceFsFacade(
         cb?.(error instanceof Error ? error : new Error(String(error)));
       }
     },
-    write(fd: number, data: RuntimeFsData, offsetOrCallback?: number | ((error: Error | null, bytesWritten?: number, buffer?: RuntimeFsData) => void), lengthOrEncoding?: number | string, positionOrCallback?: number | ((error: Error | null, bytesWritten?: number, buffer?: RuntimeFsData) => void), callback?: (error: Error | null, bytesWritten?: number, buffer?: RuntimeFsData) => void): void {
-      const cb = typeof offsetOrCallback === "function"
-        ? offsetOrCallback
-        : typeof positionOrCallback === "function"
-          ? positionOrCallback
-          : callback;
+    write(
+      fd: number,
+      data: RuntimeFsData,
+      offsetOrCallback?: number | ((error: Error | null, bytesWritten?: number, buffer?: RuntimeFsData) => void),
+      lengthOrEncoding?: number | string,
+      positionOrCallback?: number | ((error: Error | null, bytesWritten?: number, buffer?: RuntimeFsData) => void),
+      callback?: (error: Error | null, bytesWritten?: number, buffer?: RuntimeFsData) => void
+    ): void {
+      const cb =
+        typeof offsetOrCallback === "function"
+          ? offsetOrCallback
+          : typeof positionOrCallback === "function"
+            ? positionOrCallback
+            : callback;
       queueMicrotask(() => {
         try {
           const writeOptions: CliWriteOptions = {};
@@ -709,7 +935,14 @@ export function createWorkspaceFsFacade(
         }
       });
     },
-    writev(fd: number, buffers: ArrayBufferView[], positionOrCallback?: number | ((error?: Error | null, bytesWritten?: number, buffers?: ArrayBufferView[]) => void), callback?: (error?: Error | null, bytesWritten?: number, buffers?: ArrayBufferView[]) => void): void {
+    writev(
+      fd: number,
+      buffers: ArrayBufferView[],
+      positionOrCallback?:
+        | number
+        | ((error?: Error | null, bytesWritten?: number, buffers?: ArrayBufferView[]) => void),
+      callback?: (error?: Error | null, bytesWritten?: number, buffers?: ArrayBufferView[]) => void
+    ): void {
       const cb = typeof positionOrCallback === "function" ? positionOrCallback : callback;
       queueMicrotask(() => {
         try {
@@ -731,7 +964,11 @@ export function createWorkspaceFsFacade(
     }
   };
 
-  function CliReadStream(this: Record<string, unknown>, path: string, options: CliCreateReadStreamOptions | "utf8" | "utf-8" = {}) {
+  function CliReadStream(
+    this: Record<string, unknown>,
+    path: string,
+    options: CliCreateReadStreamOptions | "utf8" | "utf-8" = {}
+  ) {
     const stream = facade.createReadStream(path, options);
     if (!(this instanceof CliReadStream)) return stream;
     return bindCliFsStream(this, stream);
@@ -753,10 +990,7 @@ export function createWorkspaceFsFacade(
   (facade as RuntimeFsBinding & CliFsDebugBinding).__debugWatchSummary = () => ({
     statWatcherCount: statWatchers.size,
     watcherCount: watchers.size,
-    watchedPaths: [
-      ...[...watchers].map((watcher) => watcher.path),
-      ...statWatchers.keys()
-    ].sort()
+    watchedPaths: [...[...watchers].map((watcher) => watcher.path), ...statWatchers.keys()].sort()
   });
 
   return facade as RuntimeFsBinding;
@@ -846,13 +1080,14 @@ export function createWorkspaceFsFacade(
   }
 
   function encodeFsWriteData(data: RuntimeFsData, options: CliWriteOptions, encoder: TextEncoder): Uint8Array {
-    const source = typeof data === "string"
-      ? encoder.encode(data)
-      : data instanceof Uint8Array
-        ? data
-        : ArrayBuffer.isView(data)
-          ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
-          : new Uint8Array(data);
+    const source =
+      typeof data === "string"
+        ? encoder.encode(data)
+        : data instanceof Uint8Array
+          ? data
+          : ArrayBuffer.isView(data)
+            ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+            : new Uint8Array(data);
     const offset = options.offset ?? 0;
     const length = options.length ?? source.byteLength - offset;
     return source.slice(offset, offset + length);
@@ -864,4 +1099,3 @@ export function createWorkspaceFsFacade(
     return file;
   }
 }
-

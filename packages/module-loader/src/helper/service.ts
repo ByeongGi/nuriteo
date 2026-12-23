@@ -56,7 +56,11 @@ function activated(registration: ServiceWorkerRegistration): Promise<void> {
  * service worker activates can miss its `clients.claim()` and would send module requests to the
  * network, so a host that keeps workers loaded ahead of demand calls this before it starts any.
  */
-export async function activateModuleServiceWorker(options: { readonly serviceWorkerUrl: string; readonly scope: string; readonly container?: ServiceWorkerContainer }): Promise<void> {
+export async function activateModuleServiceWorker(options: {
+  readonly serviceWorkerUrl: string;
+  readonly scope: string;
+  readonly container?: ServiceWorkerContainer;
+}): Promise<void> {
   const container = options.container ?? navigator.serviceWorker;
   await activated(await container.register(options.serviceWorkerUrl, { type: "module", scope: options.scope }));
 }
@@ -67,13 +71,22 @@ export async function startModuleService(options: ModuleServiceOptions): Promise
   const post = (command: HelperCommand, transfer: Transferable[] = []): void => worker.postMessage(command, transfer);
   await new Promise<void>((resolve, reject) => {
     worker.addEventListener("message", (event: MessageEvent<unknown>) => {
-      if (typeof event.data === "object" && event.data !== null && Reflect.get(event.data, "kind") === HELPER_WAITING) resolve();
+      if (typeof event.data === "object" && event.data !== null && Reflect.get(event.data, "kind") === HELPER_WAITING)
+        resolve();
     });
-    worker.addEventListener("error", (event) => reject(new Error(`module helper worker failed to start: ${event.message}`)), { once: true });
+    worker.addEventListener(
+      "error",
+      (event) => reject(new Error(`module helper worker failed to start: ${event.message}`)),
+      { once: true }
+    );
   });
   post({ kind: "init", endpoint: options.endpoint });
   const scriptURL = new URL(options.serviceWorkerUrl, location.href).href;
-  const disconnect = connectServiceWorker((port) => post({ kind: "port" }, [port]), container, options.scope === undefined ? undefined : scriptURL);
+  const disconnect = connectServiceWorker(
+    (port) => post({ kind: "port" }, [port]),
+    container,
+    options.scope === undefined ? undefined : scriptURL
+  );
   if (options.scope === undefined) {
     await container.register(options.serviceWorkerUrl, { type: "module", scope: "/" });
     await container.ready;

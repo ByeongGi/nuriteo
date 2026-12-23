@@ -83,8 +83,18 @@ export function registerMarkdownOutline(monaco: typeof Monaco): Monaco.IDisposab
     detail: "",
     kind: monaco.languages.SymbolKind.String,
     name: section.text.length > 0 ? section.text : "#".repeat(section.level),
-    range: { endColumn: model.getLineMaxColumn(section.endLine), endLineNumber: section.endLine, startColumn: 1, startLineNumber: section.line },
-    selectionRange: { endColumn: model.getLineMaxColumn(section.line), endLineNumber: section.line, startColumn: 1, startLineNumber: section.line },
+    range: {
+      endColumn: model.getLineMaxColumn(section.endLine),
+      endLineNumber: section.endLine,
+      startColumn: 1,
+      startLineNumber: section.line
+    },
+    selectionRange: {
+      endColumn: model.getLineMaxColumn(section.line),
+      endLineNumber: section.line,
+      startColumn: 1,
+      startLineNumber: section.line
+    },
     tags: []
   });
   return monaco.languages.registerDocumentSymbolProvider(["markdown", "mdx"], {

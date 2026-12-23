@@ -35,22 +35,59 @@ export function MfaEnrollmentPanel({ enrollment, feedback, pending, onSubmit }: 
       <li className={styles.step()}>
         <p className={styles.stepTitle()}>{m.enterStep}</p>
         <form className={styles.form()} onSubmit={onSubmit} aria-busy={pending}>
-          <TextField controlClassName={styles.code()} label={m.sixDigitCode} name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} required />
+          <TextField
+            controlClassName={styles.code()}
+            label={m.sixDigitCode}
+            name="code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            pattern="[0-9]{6}"
+            minLength={6}
+            maxLength={6}
+            required
+          />
           {feedback}
-          <Button type="submit" variant="primary" disabled={pending}>{pending ? m.checking : m.confirmAndTurnOn}</Button>
+          <Button type="submit" variant="primary" disabled={pending}>
+            {pending ? m.checking : m.confirmAndTurnOn}
+          </Button>
         </form>
       </li>
     </ol>
   );
 }
 
-function QrCode({ className, matrix }: { readonly className: string; readonly matrix: readonly (readonly boolean[])[] }) {
+function QrCode({
+  className,
+  matrix
+}: {
+  readonly className: string;
+  readonly matrix: readonly (readonly boolean[])[];
+}) {
   const m = useMessages().publicPages.mfa;
   const size = matrix.length;
   return (
-    <svg className={className} viewBox={`0 0 ${size + 8} ${size + 8}`} role="img" aria-label={m.qrLabel} shapeRendering="crispEdges">
+    <svg
+      className={className}
+      viewBox={`0 0 ${size + 8} ${size + 8}`}
+      role="img"
+      aria-label={m.qrLabel}
+      shapeRendering="crispEdges"
+    >
       <rect width={size + 8} height={size + 8} fill="white" />
-      {matrix.flatMap((row, rowIndex) => row.map((dark, columnIndex) => dark ? <rect key={`${rowIndex}-${columnIndex}`} x={columnIndex + 4} y={rowIndex + 4} width="1" height="1" fill="black" /> : null))}
+      {matrix.flatMap((row, rowIndex) =>
+        row.map((dark, columnIndex) =>
+          dark ? (
+            <rect
+              key={`${rowIndex}-${columnIndex}`}
+              x={columnIndex + 4}
+              y={rowIndex + 4}
+              width="1"
+              height="1"
+              fill="black"
+            />
+          ) : null
+        )
+      )}
     </svg>
   );
 }

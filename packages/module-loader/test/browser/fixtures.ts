@@ -11,8 +11,12 @@ type Tree = { readonly [name: string]: string | Uint8Array | Tree | { readonly s
 const json = (value: unknown) => JSON.stringify(value);
 const lines = (...text: string[]) => `${text.join("\n")}\n`;
 /** Exports `ans()` returning 42 and an immutable i32 global `g` holding 7. */
-const ANSWER_WASM = new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 6, 6, 1, 127, 0, 65, 7, 11, 7, 11, 2, 3, 97, 110, 115, 0, 0, 1, 103, 3, 0, 10, 6, 1, 4, 0, 65, 42, 11]);
-const errorOf = "const errorOf = (e) => ({ name: e?.name, code: e?.code, message: String(e?.message).replaceAll(ROOT, '<root>') });";
+const ANSWER_WASM = new Uint8Array([
+  0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 127, 3, 2, 1, 0, 6, 6, 1, 127, 0, 65, 7, 11, 7, 11, 2, 3, 97, 110,
+  115, 0, 0, 1, 103, 3, 0, 10, 6, 1, 4, 0, 65, 42, 11
+]);
+const errorOf =
+  "const errorOf = (e) => ({ name: e?.name, code: e?.code, message: String(e?.message).replaceAll(ROOT, '<root>') });";
 const root = "const ROOT = new URL('../', import.meta.url).pathname.replace(/\\/$/, '');";
 
 export const CASES = [
@@ -34,10 +38,25 @@ export const CASES = [
 ] as const;
 
 export const TREE: Tree = {
-  "package.json": json({ name: "fixtures", type: "module", exports: { "./self": "./resolution/internal-default.js" }, imports: { "#internal": { node: "./resolution/internal-node.js", default: "./resolution/internal-default.js" } } }),
+  "package.json": json({
+    name: "fixtures",
+    type: "module",
+    exports: { "./self": "./resolution/internal-default.js" },
+    imports: { "#internal": { node: "./resolution/internal-node.js", default: "./resolution/internal-default.js" } }
+  }),
   cycle: {
-    "a.js": lines('import { b, readA } from "./b.js";', "export let a = 1;", "export function incA() { a++; }", "export const seenBAtEval = b;"),
-    "b.js": lines('import { a, incA } from "./a.js";', 'export let b = "b";', "export function readA() { return a; }", "export function bumpViaA() { incA(); return a; }"),
+    "a.js": lines(
+      'import { b, readA } from "./b.js";',
+      "export let a = 1;",
+      "export function incA() { a++; }",
+      "export const seenBAtEval = b;"
+    ),
+    "b.js": lines(
+      'import { a, incA } from "./a.js";',
+      'export let b = "b";',
+      "export function readA() { return a; }",
+      "export function bumpViaA() { incA(); return a; }"
+    ),
     "main.js": lines(
       'import { a, incA, seenBAtEval } from "./a.js";',
       'import { readA, bumpViaA } from "./b.js";',
@@ -45,10 +64,25 @@ export const TREE: Tree = {
     )
   },
   tla: {
-    "slow.js": lines("globalThis.__order ??= [];", 'globalThis.__order.push("slow:start");', "await new Promise((r) => setTimeout(r, 30));", 'globalThis.__order.push("slow:end");', 'export const v = "slow";'),
+    "slow.js": lines(
+      "globalThis.__order ??= [];",
+      'globalThis.__order.push("slow:start");',
+      "await new Promise((r) => setTimeout(r, 30));",
+      'globalThis.__order.push("slow:end");',
+      'export const v = "slow";'
+    ),
     "other.js": lines('globalThis.__order ??= []; globalThis.__order.push("other");', "export const o = 1;"),
-    "dep.js": lines('import { v } from "./slow.js";', 'globalThis.__order.push("dep:" + v);', 'export const d = v + "+dep";'),
-    "main.js": lines('import { d } from "./dep.js";', 'import { o } from "./other.js";', 'globalThis.__order.push("main");', "export default () => ({ d, o, order: globalThis.__order });")
+    "dep.js": lines(
+      'import { v } from "./slow.js";',
+      'globalThis.__order.push("dep:" + v);',
+      'export const d = v + "+dep";'
+    ),
+    "main.js": lines(
+      'import { d } from "./dep.js";',
+      'import { o } from "./other.js";',
+      'globalThis.__order.push("main");',
+      "export default () => ({ d, o, order: globalThis.__order });"
+    )
   },
   dynamic: {
     parts: { "x.js": 'export default "part-x";\n', "y.cjs": "module.exports = { y: 'part-y' };\n" },
@@ -61,7 +95,7 @@ export const TREE: Tree = {
       '  const a = await import("./parts/" + name + ".js");',
       "  const c = await import(`./parts/${name}.js`);",
       '  const y = await import("./parts/y" + ".cjs");',
-      "  const missing = await import(\"./parts/\" + \"nope.js\").then(() => 'loaded', errorOf);",
+      '  const missing = await import("./parts/" + "nope.js").then(() => \'loaded\', errorOf);',
       "  const bare = await import(\"not-installed-\" + name).then(() => 'loaded', errorOf);",
       "  const notString = await import({ toString: () => './parts/x.js' }).then((m) => m.default, errorOf);",
       "  return { a: a.default, sameInstance: a === c && a === staticX, y: y.default, yNamed: y.y, missing, bare, notString };",
@@ -79,16 +113,25 @@ export const TREE: Tree = {
       "export default async () => {",
       "  const noAttribute = await import(\"./d.json\").then(() => 'loaded', errorOf);",
       '  const dynamic = await import("./d.json", { with: { type: "json" } });',
-      "  const wrongType = await import(\"./main.js\", { with: { type: \"json\" } }).then(() => 'loaded', errorOf);",
+      '  const wrongType = await import("./main.js", { with: { type: "json" } }).then(() => \'loaded\', errorOf);',
       '  return { d, sameAsDynamic: dynamic.default === d, sameAsRequire: require("./d.json") === d, keys: Object.keys(dynamic), noAttribute, wrongType };',
       "};"
     )
   },
   cjs: {
     "base.cjs": lines('exports.base = "base"; exports.shared = { n: 0 };'),
-    "lib.cjs": lines('exports.direct = "direct";', 'Object.defineProperty(exports, "getter", { enumerable: true, get() { return "g"; } });', "exports.counter = 0;", "exports.inc = function () { exports.counter++; };"),
+    "lib.cjs": lines(
+      'exports.direct = "direct";',
+      'Object.defineProperty(exports, "getter", { enumerable: true, get() { return "g"; } });',
+      "exports.counter = 0;",
+      "exports.inc = function () { exports.counter++; };"
+    ),
     "re.cjs": lines('const named = "named";', 'module.exports = { ...require("./base.cjs"), named };'),
-    "esmodule.cjs": lines('Object.defineProperty(exports, "__esModule", { value: true });', 'exports.default = "inner-default";', 'exports.other = "other";'),
+    "esmodule.cjs": lines(
+      'Object.defineProperty(exports, "__esModule", { value: true });',
+      'exports.default = "inner-default";',
+      'exports.other = "other";'
+    ),
     "fn.cjs": lines("module.exports = function callable() { return 'called'; };", "module.exports.extra = 1;"),
     "main.js": lines(
       'import lib, { direct, counter, inc } from "./lib.cjs";',
@@ -109,12 +152,16 @@ export const TREE: Tree = {
   },
   "require-esm": {
     "esm.mjs": lines("export const id = Math.random();", 'export default "esm-default";'),
-    "override.mjs": lines('const value = { custom: true };', 'export { value as "module.exports" };', "export const other = 1;"),
+    "override.mjs": lines(
+      "const value = { custom: true };",
+      'export { value as "module.exports" };',
+      "export const other = 1;"
+    ),
     "lazy.mjs": "export const lazy = 1;\n",
     "user.cjs": lines(
       'const e = require("./esm.mjs");',
       'const o = require("./override.mjs");',
-      "let lazy; try { lazy = require(\"./lazy.mjs\").lazy; } catch (err) { lazy = err.code; }",
+      'let lazy; try { lazy = require("./lazy.mjs").lazy; } catch (err) { lazy = err.code; }',
       "module.exports = { e, o, lazy };"
     ),
     "main.js": lines(
@@ -156,10 +203,18 @@ export const TREE: Tree = {
   },
   "static-missing-side": { "main.js": "export default () => ({ sideRan: globalThis.__sideRan === true });\n" },
   "static-not-exported": { "main.js": lines('import x from "cond-pkg/private.js";', "export default () => x;") },
-  "named-missing": { "a.js": "export const a = 1;\n", "main.js": lines('import { nope } from "./a.js";', "export default () => nope;") },
+  "named-missing": {
+    "a.js": "export const a = 1;\n",
+    "main.js": lines('import { nope } from "./a.js";', "export default () => nope;")
+  },
   stack: {
     "thrower.js": lines("export function boom() {", '  throw new Error("boom");', "}"),
-    "thrower.cjs": lines('"use strict";', "module.exports = function cjsBoom() {", '  throw new Error("cjs boom");', "};"),
+    "thrower.cjs": lines(
+      '"use strict";',
+      "module.exports = function cjsBoom() {",
+      '  throw new Error("cjs boom");',
+      "};"
+    ),
     "main.js": lines(
       'import { boom } from "./thrower.js";',
       'import cjsBoom from "./thrower.cjs";',
@@ -184,7 +239,7 @@ export const TREE: Tree = {
   resolution: {
     "internal-node.js": 'export default "internal-node";\n',
     "internal-default.js": 'export default "internal-default";\n',
-    "dir": { "index.js": "export default 1;\n" },
+    dir: { "index.js": "export default 1;\n" },
     "main.js": lines(
       root,
       errorOf,
@@ -206,23 +261,43 @@ export const TREE: Tree = {
   },
   wasm: {
     "a.wasm": ANSWER_WASM,
-    "main.js": lines('import * as instance from "./a.wasm";', "export default () => ({ keys: Object.keys(instance), ans: instance.ans(), global: instance.g });")
+    "main.js": lines(
+      'import * as instance from "./a.wasm";',
+      "export default () => ({ keys: Object.keys(instance), ans: instance.ans(), global: instance.g });"
+    )
   },
   node_modules: {
     "cond-pkg": {
-      "package.json": json({ name: "cond-pkg", exports: { ".": { import: "./import.js", require: "./require.cjs" }, "./sub/*": "./sub/*.js" } }),
+      "package.json": json({
+        name: "cond-pkg",
+        exports: { ".": { import: "./import.js", require: "./require.cjs" }, "./sub/*": "./sub/*.js" }
+      }),
       "import.js": 'export default "cond:import";\n',
       "require.cjs": 'module.exports = "cond:require";\n',
       "private.js": "export default 1;\n",
       sub: { "x.js": 'export default "sub-x";\n' }
     },
-    ".pnpm": { "linked@1.0.0": { node_modules: { linked: { "package.json": json({ name: "linked", type: "module", main: "index.js" }), "index.js": 'export const id = {};\nexport default "linked";\n' } } } },
+    ".pnpm": {
+      "linked@1.0.0": {
+        node_modules: {
+          linked: {
+            "package.json": json({ name: "linked", type: "module", main: "index.js" }),
+            "index.js": 'export const id = {};\nexport default "linked";\n'
+          }
+        }
+      }
+    },
     linked: { symlink: ".pnpm/linked@1.0.0/node_modules/linked" }
   }
 };
 
 function isLink(value: Tree[string]): value is { readonly symlink: string } {
-  return typeof value === "object" && !(value instanceof Uint8Array) && "symlink" in value && typeof value.symlink === "string";
+  return (
+    typeof value === "object" &&
+    !(value instanceof Uint8Array) &&
+    "symlink" in value &&
+    typeof value.symlink === "string"
+  );
 }
 
 function write(dir: string, tree: Tree): void {

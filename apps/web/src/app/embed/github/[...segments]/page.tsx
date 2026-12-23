@@ -22,13 +22,25 @@ export default async function EmbedGithubPage({ params }: Props) {
   const decoded = segments.map((segment) => safeDecode(segment));
   const [owner, repo] = decoded;
   if (
-    owner === undefined || repo === undefined || decoded.length > MAX_SEGMENTS
-    || !REPOSITORY_SEGMENT.test(owner) || !REPOSITORY_SEGMENT.test(repo) || owner.startsWith(".") || repo.startsWith(".")
-    || decoded.some((segment) => segment === undefined || segment === "" || segment === "." || segment === "..")
-    || (decoded.length > 2 && (decoded[2] !== "tree" || decoded.length < 4))
-  ) notFound();
+    owner === undefined ||
+    repo === undefined ||
+    decoded.length > MAX_SEGMENTS ||
+    !REPOSITORY_SEGMENT.test(owner) ||
+    !REPOSITORY_SEGMENT.test(repo) ||
+    owner.startsWith(".") ||
+    repo.startsWith(".") ||
+    decoded.some((segment) => segment === undefined || segment === "" || segment === "." || segment === "..") ||
+    (decoded.length > 2 && (decoded[2] !== "tree" || decoded.length < 4))
+  )
+    notFound();
   const openHref = `/github/${segments.join("/")}`;
-  return <EmbedGithubCard allowlist={embedPolicy("public").allowlist} openHref={openHref} repository={`${owner}/${repo.replace(/\.git$/u, "")}`} />;
+  return (
+    <EmbedGithubCard
+      allowlist={embedPolicy("public").allowlist}
+      openHref={openHref}
+      repository={`${owner}/${repo.replace(/\.git$/u, "")}`}
+    />
+  );
 }
 
 function safeDecode(segment: string): string | undefined {

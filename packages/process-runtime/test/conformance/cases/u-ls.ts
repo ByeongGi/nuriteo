@@ -52,7 +52,10 @@ export const CASES: readonly Case[] = [
   { name: "color-ls-colors-env", script: "LS_COLORS='di=01;35:*.js=33' ls --color=always dir" },
   { name: "color-always-recursive", script: "TERM=xterm ls --color=always -R dir ro" },
   { name: "color-classify-long-links", script: "TERM=xterm ls --color=always -nF dirlink link broken" },
-  { name: "color-ls-colors-orphan", script: "LS_COLORS='or=31:mi=05:ln=target' ls --color=always -n link broken dirlink" },
+  {
+    name: "color-ls-colors-orphan",
+    script: "LS_COLORS='or=31:mi=05:ln=target' ls --color=always -n link broken dirlink"
+  },
   { name: "color-bad", script: "ls --color=sometimes; echo status $?", stderr: "exact" },
   { name: "bad-option", script: "ls -z; echo status $?", stderr: "exact" },
   { name: "bad-long-option", script: "ls --zzz; echo status $?", stderr: "exact" },
@@ -70,19 +73,35 @@ export const CASES: readonly Case[] = [
   { name: "columns-all", script: "ls -Ca -w 60" },
   { name: "columns-color", script: "TERM=xterm ls -C -w 50 --color=always" },
   { name: "columns-reverse", script: "ls -Cr -w 50" },
-  { name: "columns-shell-escape", script: "touch \"it's\" 'a$b' '#c' 'd~' && ls -C -w 50 --quoting-style=shell-escape" },
+  {
+    name: "columns-shell-escape",
+    script: "touch \"it's\" 'a$b' '#c' 'd~' && ls -C -w 50 --quoting-style=shell-escape"
+  },
   { name: "one-shell-escape", script: "touch \"it's\" 'a$b' '#c' 'd~' && ls --quoting-style=shell-escape" },
   { name: "shell-escape-always", script: "ls --quoting-style=shell-escape-always dir" },
-  { name: "shell-escape-utf8", script: "ls --quoting-style=shell-escape utf8.txt && touch 'caf\u00e9' && ls --quoting-style=shell-escape -C -w 40 'caf\u00e9' a.txt" },
+  {
+    name: "shell-escape-utf8",
+    script:
+      "ls --quoting-style=shell-escape utf8.txt && touch 'caf\u00e9' && ls --quoting-style=shell-escape -C -w 40 'caf\u00e9' a.txt"
+  },
   { name: "long-shell-escape", script: "ls -n --quoting-style=shell-escape a.txt 'space name.txt' link" },
   { name: "quoting-bad", script: "ls --quoting-style=bogus; echo status $?" },
-  { name: "quoting-styles", script: "touch \"it's\" 'a$b' 'caf\u00e9' 'x\\y' 'q\"r' && ls --quoting-style=c && ls --quoting-style=escape && ls --quoting-style=shell && ls --quoting-style=shell-always && ls --quoting-style=literal" },
+  {
+    name: "quoting-styles",
+    script:
+      "touch \"it's\" 'a$b' 'caf\u00e9' 'x\\y' 'q\"r' && ls --quoting-style=c && ls --quoting-style=escape && ls --quoting-style=shell && ls --quoting-style=shell-always && ls --quoting-style=literal"
+  },
   { name: "width-bad", script: "ls -w x; echo status $?", stderr: "exact" },
   { name: "long-overrides-columns", script: "ls -C -l -n dir/sub && ls -n -C -w 40 dir/sub" },
   { name: "recursive-dot-operand", script: "cd dir && ls -R ." },
-  { name: "unreadable-dir", script: "chmod 000 dir/empty; ls dir/empty; echo status $?; chmod 755 dir/empty", stderr: "exact" }
+  {
+    name: "unreadable-dir",
+    script: "chmod 000 dir/empty; ls dir/empty; echo status $?; chmod 755 dir/empty",
+    stderr: "exact"
+  }
 ];
 
 export const DEVIATIONS: Deviations = {
-  "long-numeric": "the kernel reports 8 blocks for a symlink where Linux tmpfs stores short targets inline and reports 0, so the total counts 12K more for the tree's three symlinks"
+  "long-numeric":
+    "the kernel reports 8 blocks for a symlink where Linux tmpfs stores short targets inline and reports 0, so the total counts 12K more for the tree's three symlinks"
 };

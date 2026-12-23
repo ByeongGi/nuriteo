@@ -24,29 +24,12 @@ const phases = [
     ["clippy", "--workspace", "--all-targets", "--all-features", "--offline", "--", "-D", "warnings"],
     300_000
   ),
-  commandPhase(
-    "Rust tests",
-    "cargo",
-    ["test", "--workspace", "--all-features", "--offline"],
-    300_000
+  commandPhase("Rust tests", "cargo", ["test", "--workspace", "--all-features", "--offline"], 300_000),
+  ...["tsconfig.json", "tsconfig.test.json", "tsconfig.tools.json", "tsconfig.migrated.json"].map((configuration) =>
+    commandPhase(`TypeScript ${configuration}`, node, [tsc, "-p", configuration], 180_000)
   ),
-  ...["tsconfig.json", "tsconfig.test.json", "tsconfig.tools.json", "tsconfig.migrated.json"].map(
-    (configuration) =>
-      commandPhase(`TypeScript ${configuration}`, node, [tsc, "-p", configuration], 180_000)
-  ),
-  commandPhase(
-    "legacy browser acceptance",
-    node,
-    ["tests/system/browser/run.ts"],
-    300_000
-  ),
-  commandPhase(
-    "Web request isolation",
-    node,
-    ["--conditions=react-server", "test/run.ts"],
-    60_000,
-    "apps/web"
-  ),
+  commandPhase("legacy browser acceptance", node, ["tests/system/browser/run.ts"], 300_000),
+  commandPhase("Web request isolation", node, ["--conditions=react-server", "test/run.ts"], 60_000, "apps/web"),
   commandPhase("Web typecheck", node, [tsc, "-p", "tsconfig.json", "--noEmit"], 120_000, "apps/web"),
   commandPhase("Web production build", node, [next, "build"], 180_000, "apps/web"),
   commandPhase("Web bundle boundary", node, ["test/bundle-boundary.test.ts"], 60_000, "apps/web")
@@ -79,13 +62,7 @@ function nodePhase(name, script) {
   return commandPhase(name, node, [script], 60_000);
 }
 
-function commandPhase(
-  name,
-  command,
-  arguments_,
-  timeoutMs,
-  workingDirectory = "."
-) {
+function commandPhase(name, command, arguments_, timeoutMs, workingDirectory = ".") {
   return {
     name,
     command,

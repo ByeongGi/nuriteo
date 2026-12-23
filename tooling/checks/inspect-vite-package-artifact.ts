@@ -16,7 +16,8 @@ class NodeThreadCliEvaluationWorker {
     message: new Set(),
     error: new Set()
   };
-  #worker = new Worker(`
+  #worker = new Worker(
+    `
     import { parentPort } from "node:worker_threads";
     import { createCliEvaluationHttpBridge, evaluateCliModuleWorkerMessage } from ${JSON.stringify(new URL("../../packages/node-runtime/src/package-managers/cli-evaluator.ts", import.meta.url).href)};
     const httpBridges = new Map();
@@ -105,7 +106,9 @@ class NodeThreadCliEvaluationWorker {
         });
       }
     });
-  `, { eval: true, type: "module" });
+  `,
+    { eval: true, type: "module" }
+  );
 
   constructor() {
     this.#worker.on("message", (data) => {
@@ -174,7 +177,9 @@ const [vitePackageRootArg, nodeModulesRootArg] = args.filter((arg, index) => {
 });
 
 if (!vitePackageRootArg) {
-  console.error("Usage: node tooling/checks/inspect-vite-package-artifact.ts <vite-package-root> [node-modules-root] [--execute] [--restart-smoke] [--cli-args <arg[,arg...]>] [--execution-isolation shared|snapshot|worker] [--fetch-paths <path[,path...]>] [--project-file <relative-path=source>] [--websocket-paths <path[,path...]>] [--websocket-edit <absolute-path=source>] [--websocket-edit-delay-ms <ms>] [--trace-fs] [--worker-timeout-ms <ms>] [--force-wasi] [--wasm-policy <manifest-json>]");
+  console.error(
+    "Usage: node tooling/checks/inspect-vite-package-artifact.ts <vite-package-root> [node-modules-root] [--execute] [--restart-smoke] [--cli-args <arg[,arg...]>] [--execution-isolation shared|snapshot|worker] [--fetch-paths <path[,path...]>] [--project-file <relative-path=source>] [--websocket-paths <path[,path...]>] [--websocket-edit <absolute-path=source>] [--websocket-edit-delay-ms <ms>] [--trace-fs] [--worker-timeout-ms <ms>] [--force-wasi] [--wasm-policy <manifest-json>]"
+  );
   process.exitCode = 1;
 } else {
   const vitePackageRoot = resolve(vitePackageRootArg);
@@ -203,24 +208,51 @@ if (!vitePackageRootArg) {
       ? inspectDependencyClosure(resolve(nodeModulesRootArg), vitePackageArtifact, wasmAdapterPolicy)
       : null;
 
-    console.log(JSON.stringify({
-      dependencyClosure,
-      directReadiness: summarizeReadiness(readiness),
-      executionSmoke: execute
-        ? await runExecutionSmoke(vitePackageArtifact, dependencyClosure?.artifacts || [], { cliArgs, executionIsolation, fetchPaths, forceWasi, projectFiles, traceFs, wasmAdapterPolicy, websocketEdit, websocketEditDelayMs, websocketPaths, workerTimeoutMs })
-        : null,
-      restartSmoke: restartSmoke
-        ? await runRestartSmoke(vitePackageArtifact, dependencyClosure?.artifacts || [], { cliArgs, executionIsolation, forceWasi, projectFiles, wasmAdapterPolicy, workerTimeoutMs })
-        : null,
-      hydratedReadiness: dependencyClosure
-        ? summarizeReadiness(createHydratedWorkflowReadiness(vitePackageArtifact, dependencyClosure.artifacts, wasmAdapterPolicy))
-        : null,
-      wasmPolicy: wasmPolicyPath ? resolve(wasmPolicyPath) : null,
-      vitePackageArtifact: {
-        mountCount: vitePackageArtifact.mounts.length,
-        version: vitePackageArtifact.version
-      }
-    }, null, 2));
+    console.log(
+      JSON.stringify(
+        {
+          dependencyClosure,
+          directReadiness: summarizeReadiness(readiness),
+          executionSmoke: execute
+            ? await runExecutionSmoke(vitePackageArtifact, dependencyClosure?.artifacts || [], {
+                cliArgs,
+                executionIsolation,
+                fetchPaths,
+                forceWasi,
+                projectFiles,
+                traceFs,
+                wasmAdapterPolicy,
+                websocketEdit,
+                websocketEditDelayMs,
+                websocketPaths,
+                workerTimeoutMs
+              })
+            : null,
+          restartSmoke: restartSmoke
+            ? await runRestartSmoke(vitePackageArtifact, dependencyClosure?.artifacts || [], {
+                cliArgs,
+                executionIsolation,
+                forceWasi,
+                projectFiles,
+                wasmAdapterPolicy,
+                workerTimeoutMs
+              })
+            : null,
+          hydratedReadiness: dependencyClosure
+            ? summarizeReadiness(
+                createHydratedWorkflowReadiness(vitePackageArtifact, dependencyClosure.artifacts, wasmAdapterPolicy)
+              )
+            : null,
+          wasmPolicy: wasmPolicyPath ? resolve(wasmPolicyPath) : null,
+          vitePackageArtifact: {
+            mountCount: vitePackageArtifact.mounts.length,
+            version: vitePackageArtifact.version
+          }
+        },
+        null,
+        2
+      )
+    );
   }
 }
 
@@ -265,9 +297,9 @@ async function runExecutionSmoke(vitePackageArtifact, dependencyArtifacts, optio
       ...(options.traceFs ? { traceFs: true } : {}),
       ...(options.executionIsolation === "worker"
         ? {
-          workerFactory: () => new NodeThreadCliEvaluationWorker(),
-          workerTimeoutMs: options.workerTimeoutMs
-        }
+            workerFactory: () => new NodeThreadCliEvaluationWorker(),
+            workerTimeoutMs: options.workerTimeoutMs
+          }
         : {})
     });
   } catch (error) {
@@ -295,7 +327,13 @@ async function runExecutionSmoke(vitePackageArtifact, dependencyArtifacts, optio
     };
   }
   const fetchResults = await fetchExecutionSmokePaths(workflow, options.fetchPaths);
-  const websocketResults = await connectExecutionSmokeWebSockets(workflow, options.websocketPaths, result, options.websocketEdit, options.websocketEditDelayMs);
+  const websocketResults = await connectExecutionSmokeWebSockets(
+    workflow,
+    options.websocketPaths,
+    result,
+    options.websocketEdit,
+    options.websocketEditDelayMs
+  );
   result.closeBridgedServers?.();
   const distArtifacts = summarizeDistArtifacts(result.workspaceSnapshot);
   return {
@@ -316,7 +354,11 @@ async function runExecutionSmoke(vitePackageArtifact, dependencyArtifacts, optio
     asyncBindingReadinessBlocker: classifyAsyncBindingReadinessBlocker(result.stderr),
     asyncModuleBlocker: classifyAsyncModuleBlocker(result.stderr),
     timeoutBlocker: classifyTimeoutBlocker(result.stderr),
-    wasiWorkerBootBlocker: classifyWasiWorkerBootBlocker(result.stderr, dependencyArtifacts, options.executionIsolation),
+    wasiWorkerBootBlocker: classifyWasiWorkerBootBlocker(
+      result.stderr,
+      dependencyArtifacts,
+      options.executionIsolation
+    ),
     stderrCauseLines: causeLines(result.stderr),
     stderrFirstLine: firstNonEmptyLine(result.stderr),
     stderrPreview: previewText(result.stderr),
@@ -494,7 +536,13 @@ async function fetchExecutionSmokePath(workflow, path) {
   }
 }
 
-async function connectExecutionSmokeWebSockets(workflow, websocketPaths, executionResult, websocketEdit, websocketEditDelayMs) {
+async function connectExecutionSmokeWebSockets(
+  workflow,
+  websocketPaths,
+  executionResult,
+  websocketEdit,
+  websocketEditDelayMs
+) {
   if (!websocketPaths || websocketPaths.length === 0) return null;
   const results = [];
   for (const path of websocketPaths) {
@@ -689,16 +737,20 @@ function createHydratedWorkflowReadiness(vitePackageArtifact, dependencyArtifact
 }
 
 function createDependencyReader(nodeModulesRoot) {
-  const readers = [createNodeFsWorkspaceReader({
-    root: nodeModulesRoot,
-    virtualRoot: "/workspace/project/node_modules"
-  })];
+  const readers = [
+    createNodeFsWorkspaceReader({
+      root: nodeModulesRoot,
+      virtualRoot: "/workspace/project/node_modules"
+    })
+  ];
   const pnpmHoistedRoot = `${nodeModulesRoot}/.pnpm/node_modules`;
   if (existsSync(pnpmHoistedRoot)) {
-    readers.push(createNodeFsWorkspaceReader({
-      root: pnpmHoistedRoot,
-      virtualRoot: "/workspace/project/node_modules"
-    }));
+    readers.push(
+      createNodeFsWorkspaceReader({
+        root: pnpmHoistedRoot,
+        virtualRoot: "/workspace/project/node_modules"
+      })
+    );
   }
   return createFallbackWorkspaceReader(readers);
 }
@@ -742,7 +794,10 @@ function readFlagValues(values, flag) {
 function readListFlagValue(values, flag) {
   const value = readFlagValue(values, flag);
   if (value === null) return [];
-  return value.split(",").map((item) => item.trim()).filter(Boolean);
+  return value
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
 }
 
 function readOptionalIntegerFlag(values, flag) {
@@ -758,7 +813,9 @@ function readOptionalIntegerFlag(values, flag) {
 
 function summarizeReadiness(readiness) {
   return {
-    blockedCapabilities: readiness.capabilityStatus.filter((capability) => capability.status === "blocked").map((capability) => capability.capability),
+    blockedCapabilities: readiness.capabilityStatus
+      .filter((capability) => capability.status === "blocked")
+      .map((capability) => capability.capability),
     cliEntrypoint: readiness.cliEntrypoint,
     entryMode: readiness.cliEntryReadiness.mode,
     graphIssues: readiness.cliModuleGraph.issues.map((issue) => ({

@@ -11,7 +11,13 @@ function Form<FormValues extends Record<string, unknown> = Record<string, unknow
   className,
   ...props
 }: FormPrimitive.Props<FormValues>) {
-  return <FormPrimitive<FormValues> data-slot="form" className={resolveComponentClassName(className, (override) => formStyles({ className: override }))} {...props} />;
+  return (
+    <FormPrimitive<FormValues>
+      data-slot="form"
+      className={resolveComponentClassName(className, (override) => formStyles({ className: override }))}
+      {...props}
+    />
+  );
 }
 
 export { Form, formStyles };

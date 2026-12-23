@@ -5,7 +5,13 @@ import type { ReactNode } from "react";
 import { tv } from "tailwind-variants";
 
 import { Badge } from "#src/components/ui/badge.tsx";
-import { CollapsibleContent, CollapsibleIndicator, CollapsiblePanel, CollapsibleRoot, CollapsibleTrigger } from "#src/components/ui/collapsible.tsx";
+import {
+  CollapsibleContent,
+  CollapsibleIndicator,
+  CollapsiblePanel,
+  CollapsibleRoot,
+  CollapsibleTrigger
+} from "#src/components/ui/collapsible.tsx";
 import { Panel } from "#src/components/ui/panel.tsx";
 import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import type { Messages } from "#src/i18n/messages/index.ts";
@@ -40,15 +46,33 @@ export interface IntegrationFact {
 
 function IntegrationBadge({ state }: { readonly state: IntegrationState }) {
   const copy = useMessages().admin.integrations.detail;
-  if (state === "active") return <Badge size="sm" tone="success" variant="status">{copy.active}</Badge>;
-  return <Badge size="sm" variant="status">{copy.inactive}</Badge>;
+  if (state === "active")
+    return (
+      <Badge size="sm" tone="success" variant="status">
+        {copy.active}
+      </Badge>
+    );
+  return (
+    <Badge size="sm" variant="status">
+      {copy.inactive}
+    </Badge>
+  );
 }
 
 export function IntegrationList({ children, label }: { readonly children: ReactNode; readonly label: string }) {
-  return <ul aria-label={label} className={integrationStyles().list()}>{children}</ul>;
+  return (
+    <ul aria-label={label} className={integrationStyles().list()}>
+      {children}
+    </ul>
+  );
 }
 
-export function IntegrationListItem({ href, meta, name, state }: {
+export function IntegrationListItem({
+  href,
+  meta,
+  name,
+  state
+}: {
   readonly href: string;
   readonly meta: ReactNode;
   readonly name: string;
@@ -62,14 +86,23 @@ export function IntegrationListItem({ href, meta, name, state }: {
           <span className={styles.name()}>{name}</span>
           <span className={styles.meta()}>{meta}</span>
         </span>
-        <span className={styles.trailing()}><IntegrationBadge state={state} /><span aria-hidden="true">›</span></span>
+        <span className={styles.trailing()}>
+          <IntegrationBadge state={state} />
+          <span aria-hidden="true">›</span>
+        </span>
       </Link>
     </li>
   );
 }
 
 /** Opens a detail screen: what the state means, then the one action that moves it forward. */
-export function IntegrationStatus({ actions, children, description, state, title }: {
+export function IntegrationStatus({
+  actions,
+  children,
+  description,
+  state,
+  title
+}: {
   readonly actions: ReactNode;
   readonly children?: ReactNode;
   readonly description: ReactNode;
@@ -108,13 +141,24 @@ export function IntegrationTechnicalDetails({ items }: { readonly items: readonl
   const copy = useMessages().admin.integrations.detail;
   return (
     <CollapsibleRoot>
-      <CollapsibleTrigger>{copy.technical}<CollapsibleIndicator /></CollapsibleTrigger>
-      <CollapsiblePanel><CollapsibleContent><IntegrationFacts items={items} /></CollapsibleContent></CollapsiblePanel>
+      <CollapsibleTrigger>
+        {copy.technical}
+        <CollapsibleIndicator />
+      </CollapsibleTrigger>
+      <CollapsiblePanel>
+        <CollapsibleContent>
+          <IntegrationFacts items={items} />
+        </CollapsibleContent>
+      </CollapsiblePanel>
     </CollapsibleRoot>
   );
 }
 
 export function formatIntegrationDate(value: string | null, t: Pick<Messages, "admin"> = ko): string {
   if (value === null) return t.admin.integrations.detail.neverChecked;
-  return new Intl.DateTimeFormat(t.admin.format.numberLocale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" }).format(new Date(value));
+  return new Intl.DateTimeFormat(t.admin.format.numberLocale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "Asia/Seoul"
+  }).format(new Date(value));
 }

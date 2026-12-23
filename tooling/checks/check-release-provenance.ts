@@ -1,12 +1,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import {
-  assert,
-  readJson,
-  sha256File,
-  verifyReleaseArtifacts
-} from "../shared/release-fingerprint.ts";
+import { assert, readJson, sha256File, verifyReleaseArtifacts } from "../shared/release-fingerprint.ts";
 
 function git(args) {
   const result = spawnSync("git", args, { encoding: "utf8", stdio: "pipe" });

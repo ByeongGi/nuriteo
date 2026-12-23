@@ -40,10 +40,10 @@ export function defineProjectMonacoThemes(monaco: typeof Monaco): void {
       { foreground: "f78c6c", token: "delimiter" }
     ],
     colors: {
-      "foreground": "#D7DAE0",
-      "focusBorder": "#82AAFF",
-      "descriptionForeground": "#9A9EAA",
-      "errorForeground": "#FF6B78",
+      foreground: "#D7DAE0",
+      focusBorder: "#82AAFF",
+      descriptionForeground: "#9A9EAA",
+      errorForeground: "#FF6B78",
       "input.background": "#15161B",
       "input.foreground": "#D7DAE0",
       "input.border": "#454955",
@@ -155,10 +155,10 @@ export function defineProjectMonacoThemes(monaco: typeof Monaco): void {
       { foreground: "B14B24", token: "delimiter" }
     ],
     colors: {
-      "foreground": "#24262B",
-      "focusBorder": "#315EBA",
-      "descriptionForeground": "#676B75",
-      "errorForeground": "#C6283D",
+      foreground: "#24262B",
+      focusBorder: "#315EBA",
+      descriptionForeground: "#676B75",
+      errorForeground: "#C6283D",
       "input.background": "#FFFFFF",
       "input.foreground": "#24262B",
       "input.border": "#C8CBD2",

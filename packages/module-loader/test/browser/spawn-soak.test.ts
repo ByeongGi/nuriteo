@@ -24,8 +24,15 @@ const KERNEL_HEAP_GROWTH = 256 * 1024;
  */
 const RENDERER_KB_PER_PROCESS = 40;
 
-type Workload = { readonly path: string; readonly argv: readonly string[]; readonly stdout: string; readonly count: number; readonly processes: number };
-const WORKER = 'const { Worker } = require("node:worker_threads"); new Worker("require(\'node:worker_threads\').parentPort.postMessage(1)", { eval: true }).once("message", (m) => console.log(m));';
+type Workload = {
+  readonly path: string;
+  readonly argv: readonly string[];
+  readonly stdout: string;
+  readonly count: number;
+  readonly processes: number;
+};
+const WORKER =
+  'const { Worker } = require("node:worker_threads"); new Worker("require(\'node:worker_threads\').parentPort.postMessage(1)", { eval: true }).once("message", (m) => console.log(m));';
 const CYCLE: readonly Workload[] = [
   { path: "/bin/true", argv: ["true"], stdout: "", count: 20, processes: 1 },
   { path: "/bin/sh", argv: ["sh", "-c", "true"], stdout: "", count: 10, processes: 1 },
@@ -37,12 +44,18 @@ const PER_CYCLE = CYCLE.reduce((sum, workload) => sum + workload.count * workloa
 
 const session = await openSession();
 const cdp = await session.browser.newBrowserCDPSession();
-const workerTargets = async (): Promise<number> => (await cdp.send("Target.getTargets")).targetInfos.filter((target) => target.type === "worker").length;
+const workerTargets = async (): Promise<number> =>
+  (await cdp.send("Target.getTargets")).targetInfos.filter((target) => target.type === "worker").length;
 /** Resident memory of the page's renderer. */
 const rendererMb = async (): Promise<number> => {
-  const { processInfo } = (await cdp.send("SystemInfo.getProcessInfo")) as { processInfo: { id: number; type: string }[] };
+  const { processInfo } = (await cdp.send("SystemInfo.getProcessInfo")) as {
+    processInfo: { id: number; type: string }[];
+  };
   const pids = processInfo.filter((info) => info.type === "renderer").map((info) => info.id);
-  const kb = execFileSync("ps", ["-o", "rss=", "-p", pids.join(",")], { encoding: "utf8" }).trim().split(/\s+/).map(Number);
+  const kb = execFileSync("ps", ["-o", "rss=", "-p", pids.join(",")], { encoding: "utf8" })
+    .trim()
+    .split(/\s+/)
+    .map(Number);
   return Math.round(kb.reduce((sum, value) => sum + value, 0) / 1024);
 };
 const counters = () => session.page.evaluate(() => window.vk.counters());
@@ -77,13 +90,22 @@ try {
       { processes: idle.host.processes, channels: idle.host.channels, runners: 0, threads: 0 },
       `${at}: the host holds no process, channel, runner or thread more than an idle page`
     );
-    assert.ok(host.kernelHeap - warm.kernelHeap <= KERNEL_HEAP_GROWTH, `${at}: the kernel heap grew ${host.kernelHeap - warm.kernelHeap} bytes since the first checkpoint`);
-    assert.ok(workers <= idle.workers + LINGERING_WORKERS, `${at}: Chrome holds ${workers} workers, ${workers - idle.workers} beyond an idle page's ${idle.workers}`);
+    assert.ok(
+      host.kernelHeap - warm.kernelHeap <= KERNEL_HEAP_GROWTH,
+      `${at}: the kernel heap grew ${host.kernelHeap - warm.kernelHeap} bytes since the first checkpoint`
+    );
+    assert.ok(
+      workers <= idle.workers + LINGERING_WORKERS,
+      `${at}: Chrome holds ${workers} workers, ${workers - idle.workers} beyond an idle page's ${idle.workers}`
+    );
   }
   assert.equal(errors, 0, `every process exits 0 with its output: ${firstError ?? ""}`);
   const end = { host: await counters(), workers: await workerTargets(), rendererMb: await rendererMb() };
   const kbPerProcess = warm === undefined ? 0 : ((end.rendererMb - warm.rendererMb) * 1024) / (ran - warm.ran);
-  assert.ok(kbPerProcess <= RENDERER_KB_PER_PROCESS, `the renderer gained ${kbPerProcess.toFixed(1)} kB resident per process after the first checkpoint`);
+  assert.ok(
+    kbPerProcess <= RENDERER_KB_PER_PROCESS,
+    `the renderer gained ${kbPerProcess.toFixed(1)} kB resident per process after the first checkpoint`
+  );
   check(
     `${ran} processes (${PER_CYCLE} a cycle: true, sh -c true, a 3-process pipeline, node -e 0, node with a worker thread) in ${((performance.now() - started) / 1000).toFixed(1)} s: ` +
       `host back to ${end.host.processes} processes and ${end.host.channels} channels, kernel heap ${idle.host.kernelHeap} to ${end.host.kernelHeap} bytes, ` +

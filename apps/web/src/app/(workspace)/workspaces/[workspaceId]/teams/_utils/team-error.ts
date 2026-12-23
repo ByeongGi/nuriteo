@@ -13,5 +13,9 @@ export function teamErrorMessage(cause: unknown, w: Pick<WorkspacePagesMessages,
   return errors.generic;
 }
 
-export function teamMemberEtag(version: number): string { return `"team-member-v${version}"`; }
-export function teamProjectRoleEtag(version: number): string { return `"team-project-role-v${version}"`; }
+export function teamMemberEtag(version: number): string {
+  return `"team-member-v${version}"`;
+}
+export function teamProjectRoleEtag(version: number): string {
+  return `"team-project-role-v${version}"`;
+}

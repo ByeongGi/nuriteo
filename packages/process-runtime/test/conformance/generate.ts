@@ -68,7 +68,8 @@ for (const group of groups) {
     const id = caseId(group.name, entry);
     fs.mkdirSync(path.join(casesDir, id));
     fs.writeFileSync(path.join(casesDir, id, "script"), entry.script);
-    if (entry.stdin !== undefined || entry.stdinBase64 !== undefined) fs.writeFileSync(path.join(casesDir, id, "stdin"), caseStdin(entry));
+    if (entry.stdin !== undefined || entry.stdinBase64 !== undefined)
+      fs.writeFileSync(path.join(casesDir, id, "stdin"), caseStdin(entry));
     fs.writeFileSync(path.join(casesDir, id, "shell"), entry.shell ?? "sh");
     if (entry.tty === true) fs.writeFileSync(path.join(casesDir, id, "tty"), "");
     ids.set(id, { group: group.name, name: entry.name, hash: caseHash(entry) });
@@ -110,7 +111,21 @@ done
 
 const result = spawnSync(
   "podman",
-  ["run", "--rm", "--user", "1000:1000", "--hostname", HOSTNAME, "-v", `${work}:/work:ro`, "--tmpfs", "/tmp:rw,exec,mode=1777", IMAGE, "sh", "/work/run.sh"],
+  [
+    "run",
+    "--rm",
+    "--user",
+    "1000:1000",
+    "--hostname",
+    HOSTNAME,
+    "-v",
+    `${work}:/work:ro`,
+    "--tmpfs",
+    "/tmp:rw,exec,mode=1777",
+    IMAGE,
+    "sh",
+    "/work/run.sh"
+  ],
   { encoding: "utf8", maxBuffer: 1 << 30 }
 );
 if (result.status !== 0) throw new Error(`podman exited ${result.status}: ${result.stderr}`);
@@ -128,7 +143,12 @@ for (let at = 0; at + 2 < lines.length; at += 3) {
   const stderr = Buffer.from(lines[at + 2] ?? "", "base64").toString("utf8");
   const text = stdout.toString("utf8");
   const valid = Buffer.from(text, "utf8").equals(stdout);
-  const expected: Expected = { hash: known.hash, ...(valid ? { stdout: text.replace(SELINUX_MARK, "$1$2") } :{ stdoutBase64: stdout.toString("base64") }), stderr, status: Number(status) };
+  const expected: Expected = {
+    hash: known.hash,
+    ...(valid ? { stdout: text.replace(SELINUX_MARK, "$1$2") } : { stdoutBase64: stdout.toString("base64") }),
+    stderr,
+    status: Number(status)
+  };
   const group = answers.get(known.group) ?? new Map<string, Expected>();
   group.set(known.name, expected);
   answers.set(known.group, group);
@@ -139,7 +159,10 @@ for (const group of groups) {
   const found = answers.get(group.name) ?? new Map<string, Expected>();
   const missing = group.cases.filter((entry) => !found.has(entry.name));
   if (missing.length > 0) throw new Error(`no answer for ${missing.map((entry) => entry.name).join(", ")}`);
-  const file: ExpectedFile = { reference, cases: Object.fromEntries(group.cases.map((entry) => [entry.name, found.get(entry.name) as Expected])) };
+  const file: ExpectedFile = {
+    reference,
+    cases: Object.fromEntries(group.cases.map((entry) => [entry.name, found.get(entry.name) as Expected]))
+  };
   fs.writeFileSync(new URL(`${group.name}.json`, EXPECTED_DIR), `${JSON.stringify(file, null, 1)}\n`);
   console.log(`${group.name}: ${group.cases.length} answers (${reference})`);
 }

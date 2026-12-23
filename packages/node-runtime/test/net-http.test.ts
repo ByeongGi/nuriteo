@@ -30,10 +30,7 @@ assert.equal(response.body, "echo:/hello:body");
 const large = await net.fetch("http://127.0.0.1:4173/large");
 assert.equal(large.body.length, 64 * 1024);
 
-await assert.rejects(
-  net.fetch("http://127.0.0.1:4173/large", { maxBytes: 1024 }),
-  (error) => error.code === "ETOOBIG"
-);
+await assert.rejects(net.fetch("http://127.0.0.1:4173/large", { maxBytes: 1024 }), (error) => error.code === "ETOOBIG");
 
 const controller = new AbortController();
 const pending = net.fetch("http://127.0.0.1:4173/slow", { signal: controller.signal });
@@ -41,10 +38,7 @@ controller.abort();
 await assert.rejects(pending, (error) => error.code === "ECONNABORTED");
 
 server.close();
-await assert.rejects(
-  net.fetch("http://127.0.0.1:4173/hello"),
-  (error) => error.code === "ECONNREFUSED"
-);
+await assert.rejects(net.fetch("http://127.0.0.1:4173/hello"), (error) => error.code === "ECONNREFUSED");
 
 const relistened = net.listen(4173, () => ({ statusCode: 204, statusText: "No Content" }));
 const empty = await net.fetch("http://127.0.0.1:4173/again");
@@ -117,12 +111,14 @@ try {
   };
   const publicRuntimeHttp = createHttpBuiltin();
   const body = await new Promise<string>((resolve, reject) => {
-    publicRuntimeHttp.get("https://app.example.test/api/v1/me", (runtimeResponse) => {
-      const chunks: string[] = [];
-      runtimeResponse.on("data", (chunk) => chunks.push(String(chunk)));
-      runtimeResponse.on("end", () => resolve(chunks.join("")));
-      runtimeResponse.on("error", reject);
-    }).on("error", reject);
+    publicRuntimeHttp
+      .get("https://app.example.test/api/v1/me", (runtimeResponse) => {
+        const chunks: string[] = [];
+        runtimeResponse.on("data", (chunk) => chunks.push(String(chunk)));
+        runtimeResponse.on("end", () => resolve(chunks.join("")));
+        runtimeResponse.on("error", reject);
+      })
+      .on("error", reject);
   });
   assert.equal(body, "credential-safe");
   assert.equal(browserCredentialBoundary?.credentials, "omit");

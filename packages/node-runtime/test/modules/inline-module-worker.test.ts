@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { moduleWorkerBlobSource } from "../../../workers/inline-module-worker.ts";
 
 const source = [
-  "const factoryUrl = new URL(\"./vendor/next-cli.mjs\", self.location.href);",
+  'const factoryUrl = new URL("./vendor/next-cli.mjs", self.location.href);',
   "await fetch(factoryUrl);"
 ].join("\n");
 const blobSource = moduleWorkerBlobSource(source, "https://nuriteo.test/runtime/hash/");

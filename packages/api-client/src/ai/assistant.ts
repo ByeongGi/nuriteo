@@ -127,10 +127,7 @@ export async function updateAiSettings(
   );
 }
 
-export async function getAiStatus(
-  client: ApiClient,
-  options: DomainRequestOptions = {}
-): Promise<ApiResult<AiStatus>> {
+export async function getAiStatus(client: ApiClient, options: DomainRequestOptions = {}): Promise<ApiResult<AiStatus>> {
   return validatedResult(await client.get<unknown>("/ai/status", options), parseAiStatus);
 }
 
@@ -241,13 +238,17 @@ function parseUsageSummary(value: unknown): AiUsageSummary {
 }
 
 function validateSettingsUpdate(input: AiSettingsUpdate): AiSettingsUpdate {
-  const invalid = !AI_PROVIDERS.includes(input.provider) ||
+  const invalid =
+    !AI_PROVIDERS.includes(input.provider) ||
     typeof input.enabled !== "boolean" ||
     typeof input.inlineCompletionEnabled !== "boolean" ||
     !withinBytes(input.model, AI_LIMITS.maxModelBytes) ||
     (input.baseUrl !== null && !withinBytes(input.baseUrl, AI_LIMITS.maxBaseUrlBytes)) ||
-    ![input.maxOutputTokens, input.requestsPerHour, input.tokensPerDay].every((value) => Number.isSafeInteger(value) && value > 0) ||
-    (input.apiKey !== undefined && (input.apiKey.length === 0 || !withinBytes(input.apiKey, AI_LIMITS.maxApiKeyBytes))) ||
+    ![input.maxOutputTokens, input.requestsPerHour, input.tokensPerDay].every(
+      (value) => Number.isSafeInteger(value) && value > 0
+    ) ||
+    (input.apiKey !== undefined &&
+      (input.apiKey.length === 0 || !withinBytes(input.apiKey, AI_LIMITS.maxApiKeyBytes))) ||
     (input.apiKey !== undefined && input.clearApiKey === true);
   if (invalid) throw new ApiConfigurationError("The AI settings are invalid.");
   return {

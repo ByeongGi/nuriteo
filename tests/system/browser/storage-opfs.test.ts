@@ -23,7 +23,10 @@ const project = `e2e-${Date.now()}`;
 async function storagePage(): Promise<Page> {
   const page = await context.newPage();
   await page.route("**/system_storage_wasm.wasm", (route) =>
-    route.fulfill({ body: fs.readFileSync(wasmPath), headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" } })
+    route.fulfill({
+      body: fs.readFileSync(wasmPath),
+      headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
+    })
   );
   await page.goto(baseUrl!, { waitUntil: "load" });
   await installHelpers(page);
@@ -43,7 +46,8 @@ async function installHelpers(page: Page): Promise<void> {
         const started = performance.now();
         for (let attempts = 1; ; attempts += 1) {
           const { result, client } = await StorageClient.open({ project, wasm });
-          if (result.kind !== "held-elsewhere" || performance.now() - started >= retryMs) return { result, client, attempts, waitedMs: performance.now() - started };
+          if (result.kind !== "held-elsewhere" || performance.now() - started >= retryMs)
+            return { result, client, attempts, waitedMs: performance.now() - started };
           await new Promise((resolve) => setTimeout(resolve, 50));
         }
       },
@@ -70,8 +74,18 @@ try {
     if (client === undefined) throw new Error(`open failed: ${JSON.stringify(result)}`);
     await client.call({ op: "put", path: "/app/package.json", kind: "file", data: text('{"name":"app"}') });
     await client.call({ op: "put", path: "/app/src/main.ts", kind: "file", data: text("console.log(1)") });
-    await client.call({ op: "put", path: "/app/node_modules/.bin/vite", kind: "symlink", data: text("../vite/bin/vite.js") });
-    await client.call({ op: "put", path: "/app/big.bin", kind: "file", data: new Uint8Array(3_000_000).map((_, i) => i % 253) });
+    await client.call({
+      op: "put",
+      path: "/app/node_modules/.bin/vite",
+      kind: "symlink",
+      data: text("../vite/bin/vite.js")
+    });
+    await client.call({
+      op: "put",
+      path: "/app/big.bin",
+      kind: "file",
+      data: new Uint8Array(3_000_000).map((_, i) => i % 253)
+    });
     await client.call({ op: "commit" });
     return { manifest: await client.call({ op: "manifest" }), isolated: globalThis.crossOriginIsolated };
   }, project);
@@ -90,7 +104,9 @@ try {
   await page.close();
   assert.equal(reloaded.manifest, written.manifest, "manifest after a page reload matches");
   assert.equal(reloaded.main, "console.log(1)");
-  console.log(`storage-opfs: reload ok (reopened after ${reloaded.attempts} attempt(s), ${reloaded.waitedMs.toFixed(0)} ms)`);
+  console.log(
+    `storage-opfs: reload ok (reopened after ${reloaded.attempts} attempt(s), ${reloaded.waitedMs.toFixed(0)} ms)`
+  );
 
   const killPage = await storagePage();
   const killed = await killPage.evaluate(async (project) => {
@@ -101,7 +117,12 @@ try {
     await a.call({ op: "commit" });
     await a.call({ op: "put", path: "/killed/uncommitted.txt", kind: "file", data: text("uncommitted") });
     await a.call({ op: "put", path: "/app/src/main.ts", kind: "file", data: text("uncommitted overwrite") });
-    await a.call({ op: "put", path: "/killed/big-uncommitted.bin", kind: "file", data: new Uint8Array(2_000_000).fill(7) });
+    await a.call({
+      op: "put",
+      path: "/killed/big-uncommitted.bin",
+      kind: "file",
+      data: new Uint8Array(2_000_000).fill(7)
+    });
     a.worker.terminate();
     const second = await globalThis.storage.open(project, 5000);
     if (second.client === undefined) throw new Error(`open after kill failed: ${JSON.stringify(second.result)}`);

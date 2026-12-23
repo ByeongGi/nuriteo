@@ -31,7 +31,11 @@ const ProjectDiffEditor = dynamic(
 
 function DiffEditorLoading() {
   const d = useMessages().gitWorkflow.diff;
-  return <p className="m-0 text-sm text-muted-foreground" role="status">{d.preparing}</p>;
+  return (
+    <p className="m-0 text-sm text-muted-foreground" role="status">
+      {d.preparing}
+    </p>
+  );
 }
 
 interface Props {
@@ -40,10 +44,12 @@ interface Props {
   readonly loadFile: (path: string) => Promise<ProjectFileDiff>;
   /** Labels for the two panes, e.g. the base commit and the server save. */
   readonly sideLabels: readonly [string, string];
-  readonly revert?: {
-    readonly disabled: boolean;
-    readonly onRevert: (path: string) => void;
-  } | undefined;
+  readonly revert?:
+    | {
+        readonly disabled: boolean;
+        readonly onRevert: (path: string) => void;
+      }
+    | undefined;
 }
 
 /** A changed-file list with a Monaco diff of the selected file. */
@@ -87,7 +93,10 @@ export function ProjectChangesView({ emptyText, files, loadFile, revert, sideLab
 
   return (
     <div className="grid min-w-0 gap-4">
-      <ol aria-label={d.fileList} className="m-0 grid max-h-72 list-none overflow-y-auto rounded-md border border-muted-border p-0">
+      <ol
+        aria-label={d.fileList}
+        className="m-0 grid max-h-72 list-none overflow-y-auto rounded-md border border-muted-border p-0"
+      >
         {files.map((file) => (
           <li className="[&+&]:border-t [&+&]:border-muted-border" key={file.path}>
             <Button
@@ -96,8 +105,12 @@ export function ProjectChangesView({ emptyText, files, loadFile, revert, sideLab
               variant="ghost"
               onClick={() => void open(file)}
             >
-              <Badge size="sm" tone={CHANGE_STATUS_TONE[file.status]} variant="status">{changeStatusLabel(file.status, t)}</Badge>
-              <span className="min-w-0 flex-1 truncate font-mono text-xs" title={file.path}>{file.path}</span>
+              <Badge size="sm" tone={CHANGE_STATUS_TONE[file.status]} variant="status">
+                {changeStatusLabel(file.status, t)}
+              </Badge>
+              <span className="min-w-0 flex-1 truncate font-mono text-xs" title={file.path}>
+                {file.path}
+              </span>
               {file.binary ? <Badge size="sm">{d.binary}</Badge> : null}
               <span className="shrink-0 text-xs text-muted-foreground">{formatChangeSize(file)}</span>
             </Button>
@@ -109,22 +122,50 @@ export function ProjectChangesView({ emptyText, files, loadFile, revert, sideLab
       ) : (
         <section aria-label={formatMessage(d.fileCompare, { path: selectedFile.path })} className="grid min-w-0 gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <strong className="min-w-0 truncate font-mono text-sm" title={selectedFile.path}>{selectedFile.path}</strong>
+            <strong className="min-w-0 truncate font-mono text-sm" title={selectedFile.path}>
+              {selectedFile.path}
+            </strong>
             <div className="flex flex-wrap items-center gap-2">
-              <SegmentedControl aria-label={d.layout} options={layoutOptions} value={layout} onValueChange={setLayout} />
+              <SegmentedControl
+                aria-label={d.layout}
+                options={layoutOptions}
+                value={layout}
+                onValueChange={setLayout}
+              />
               {revert !== undefined && (
-                <Button disabled={revert.disabled} size="sm" variant="ghost" onClick={() => revert.onRevert(selectedFile.path)}>{d.revertFile}</Button>
+                <Button
+                  disabled={revert.disabled}
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => revert.onRevert(selectedFile.path)}
+                >
+                  {d.revertFile}
+                </Button>
               )}
             </div>
           </div>
-          <FileDiffBody binary={selectedFile.binary} diff={diff} error={error} layout={layout} loading={loading} sideLabels={sideLabels} />
+          <FileDiffBody
+            binary={selectedFile.binary}
+            diff={diff}
+            error={error}
+            layout={layout}
+            loading={loading}
+            sideLabels={sideLabels}
+          />
         </section>
       )}
     </div>
   );
 }
 
-function FileDiffBody({ binary, diff, error, layout, loading, sideLabels }: Readonly<{
+function FileDiffBody({
+  binary,
+  diff,
+  error,
+  layout,
+  loading,
+  sideLabels
+}: Readonly<{
   binary: boolean;
   diff: ProjectFileDiff | undefined;
   error: string | undefined;
@@ -136,7 +177,12 @@ function FileDiffBody({ binary, diff, error, layout, loading, sideLabels }: Read
   const d = useMessages().gitWorkflow.diff;
   if (binary) return <p className="m-0 text-sm text-muted-foreground">{d.binaryUnreadable}</p>;
   if (error !== undefined) return <Feedback tone="error">{error}</Feedback>;
-  if (loading || diff === undefined) return <p className="m-0 text-sm text-muted-foreground" role="status">{d.loadingFile}</p>;
+  if (loading || diff === undefined)
+    return (
+      <p className="m-0 text-sm text-muted-foreground" role="status">
+        {d.loadingFile}
+      </p>
+    );
   const unreadable = unreadableSideMessage(diff.base, diff.current, t);
   const original = diffSideText(diff.base);
   const modified = diffSideText(diff.current);
@@ -145,7 +191,10 @@ function FileDiffBody({ binary, diff, error, layout, loading, sideLabels }: Read
   }
   return (
     <>
-      <p className="m-0 flex justify-between text-xs text-muted-foreground"><span>{sideLabels[0]}</span><span>{sideLabels[1]}</span></p>
+      <p className="m-0 flex justify-between text-xs text-muted-foreground">
+        <span>{sideLabels[0]}</span>
+        <span>{sideLabels[1]}</span>
+      </p>
       <ProjectDiffEditor layout={layout} modified={modified} original={original} path={diff.path} />
     </>
   );

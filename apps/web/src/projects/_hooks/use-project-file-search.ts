@@ -137,7 +137,12 @@ export function useProjectContentSearch({
         if (searchExpression !== undefined) {
           searchExpression.lastIndex = 0;
           for (const match of lineText.matchAll(searchExpression)) {
-            matches.push({ column: (match.index ?? 0) + 1, line: lineIndex + 1, path: file.path, snippet: lineText.trim() });
+            matches.push({
+              column: (match.index ?? 0) + 1,
+              line: lineIndex + 1,
+              path: file.path,
+              snippet: lineText.trim()
+            });
           }
           continue;
         }

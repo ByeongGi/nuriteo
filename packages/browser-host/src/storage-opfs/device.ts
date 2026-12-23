@@ -29,9 +29,16 @@ export type DeviceOp = (typeof DEVICE_OPS)[number];
 export type DeviceTimings = Record<DeviceOp, { calls: number; bytes: number; ms: number }>;
 
 /** Wraps `device` so every call is counted and timed into the returned `timings`. */
-export function timedDevice(device: StorageDevice): { readonly device: StorageDevice; readonly timings: DeviceTimings } {
+export function timedDevice(device: StorageDevice): {
+  readonly device: StorageDevice;
+  readonly timings: DeviceTimings;
+} {
   const timings = Object.fromEntries(DEVICE_OPS.map((op) => [op, { calls: 0, bytes: 0, ms: 0 }])) as DeviceTimings;
-  const timed = <A extends unknown[], R>(op: DeviceOp, call: (...args: A) => R, bytes: (args: A) => number = () => 0) => {
+  const timed = <A extends unknown[], R>(
+    op: DeviceOp,
+    call: (...args: A) => R,
+    bytes: (args: A) => number = () => 0
+  ) => {
     return (...args: A): R => {
       const started = performance.now();
       try {

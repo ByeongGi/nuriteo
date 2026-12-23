@@ -6,7 +6,11 @@
 import type * as Monaco from "monaco-editor";
 
 import { loadEditorSchema } from "@/projects/_utils/project-editor-schema-loaders.ts";
-import { editorSchemaForPath, editorSchemaWithReferences, projectPathFromModelUri } from "@/projects/_utils/project-editor-schemas.ts";
+import {
+  editorSchemaForPath,
+  editorSchemaWithReferences,
+  projectPathFromModelUri
+} from "@/projects/_utils/project-editor-schemas.ts";
 import type { EditorSchema } from "@/projects/_utils/project-editor-schemas.ts";
 
 type JsonSchemaSetting = NonNullable<Monaco.json.DiagnosticsOptions["schemas"]>[number];
@@ -18,14 +22,15 @@ export function installJsonLanguage(monaco: typeof Monaco): void {
   installed = true;
   const registered = new Map<string, Promise<JsonSchemaSetting>>();
   const settings: JsonSchemaSetting[] = [];
-  const apply = () => monaco.json.jsonDefaults.setDiagnosticsOptions({
-    ...monaco.json.jsonDefaults.diagnosticsOptions,
-    enableSchemaRequest: false,
-    // `$schema` URLs in a file would need the network; the vendored schemas cover the common files.
-    schemaRequest: "ignore",
-    schemas: [...settings],
-    validate: true
-  });
+  const apply = () =>
+    monaco.json.jsonDefaults.setDiagnosticsOptions({
+      ...monaco.json.jsonDefaults.diagnosticsOptions,
+      enableSchemaRequest: false,
+      // `$schema` URLs in a file would need the network; the vendored schemas cover the common files.
+      schemaRequest: "ignore",
+      schemas: [...settings],
+      validate: true
+    });
   apply();
 
   const register = (schema: EditorSchema): Promise<JsonSchemaSetting> => {

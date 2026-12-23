@@ -15,7 +15,9 @@ const server = http.createServer((request, response) => {
   if (request.url === "/sw.js") {
     response.setHeader("Content-Type", "text/javascript; charset=utf-8");
     response.setHeader("Service-Worker-Allowed", "/");
-    response.end("self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));");
+    response.end(
+      "self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()));"
+    );
     return;
   }
   response.setHeader("Content-Type", "text/html; charset=utf-8");
@@ -54,13 +56,15 @@ try {
     serviceWorker: true,
     opfs: true
   });
-  console.log(JSON.stringify({
-    status: "pass",
-    product: expectedProduct,
-    version: browser.version(),
-    capabilities
-  }));
+  console.log(
+    JSON.stringify({
+      status: "pass",
+      product: expectedProduct,
+      version: browser.version(),
+      capabilities
+    })
+  );
 } finally {
   await browser.close();
-  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
 }

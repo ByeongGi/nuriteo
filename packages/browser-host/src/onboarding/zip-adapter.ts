@@ -35,21 +35,26 @@ export function importProjectZip(
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const diagnostics: OnboardingDiagnostic[] = [];
   const abusePolicy = options.abusePolicy || createAbuseLimitPolicy({ maxArchiveBytes: maxBytes });
-  const abuse = checkAbuse({
-    kind: "archive",
-    archiveBytes: bytes.byteLength,
-    ...(options.projectId ? { projectId: options.projectId } : {})
-  }, abusePolicy);
+  const abuse = checkAbuse(
+    {
+      kind: "archive",
+      archiveBytes: bytes.byteLength,
+      ...(options.projectId ? { projectId: options.projectId } : {})
+    },
+    abusePolicy
+  );
   if (abuse.decision === "deny" && abuse.diagnostic) {
     return {
       files: [],
       rootPrefix: "",
-      diagnostics: [{
-        code: abuse.diagnostic.code as OnboardingDiagnosticCode,
-        level: "error",
-        message: abuse.diagnostic.message,
-        recoveryHint: abuse.diagnostic.remediation
-      }]
+      diagnostics: [
+        {
+          code: abuse.diagnostic.code as OnboardingDiagnosticCode,
+          level: "error",
+          message: abuse.diagnostic.message,
+          recoveryHint: abuse.diagnostic.remediation
+        }
+      ]
     };
   }
 
@@ -57,12 +62,14 @@ export function importProjectZip(
     return {
       files: [],
       rootPrefix: "",
-      diagnostics: [{
-        code: "ERR_IMPORT_FILE_TOO_LARGE",
-        level: "error",
-        message: `Archive exceeds size limit (${bytes.byteLength} > ${maxBytes} bytes).`,
-        recoveryHint: "Import a smaller project archive or raise the size limit."
-      }]
+      diagnostics: [
+        {
+          code: "ERR_IMPORT_FILE_TOO_LARGE",
+          level: "error",
+          message: `Archive exceeds size limit (${bytes.byteLength} > ${maxBytes} bytes).`,
+          recoveryHint: "Import a smaller project archive or raise the size limit."
+        }
+      ]
     };
   }
 
@@ -73,12 +80,14 @@ export function importProjectZip(
     return {
       files: [],
       rootPrefix: "",
-      diagnostics: [{
-        code: "ERR_IMPORT_ARCHIVE_FORMAT",
-        level: "error",
-        message: error instanceof Error ? error.message : "Unable to read zip archive.",
-        recoveryHint: "Provide a valid .zip created from a project directory."
-      }]
+      diagnostics: [
+        {
+          code: "ERR_IMPORT_ARCHIVE_FORMAT",
+          level: "error",
+          message: error instanceof Error ? error.message : "Unable to read zip archive.",
+          recoveryHint: "Provide a valid .zip created from a project directory."
+        }
+      ]
     };
   }
 

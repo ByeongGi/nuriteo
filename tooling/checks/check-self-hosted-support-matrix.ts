@@ -42,7 +42,7 @@ const requiredSupportIds = [
   "SHV1-BROWSER-SAFARI",
   "SHV1-AUTH",
   "SHV1-UPGRADE",
-  "SHV1-AIRGAP",
+  "SHV1-AIRGAP"
 ];
 const requiredLimitIds = [
   "SHV1-LIMIT-MANAGED",
@@ -52,16 +52,25 @@ const requiredLimitIds = [
   "SHV1-LIMIT-REGISTRY",
   "SHV1-LIMIT-S3",
   "SHV1-LIMIT-DOWNGRADE",
-  "SHV1-LIMIT-HA",
+  "SHV1-LIMIT-HA"
 ];
 
-assert.deepEqual(matrix.support.map(({ id }) => id), requiredSupportIds);
-assert.deepEqual(matrix.knownLimits.map(({ id }) => id), requiredLimitIds);
-assert.equal(new Set([...requiredSupportIds, ...requiredLimitIds]).size, matrix.support.length + matrix.knownLimits.length);
+assert.deepEqual(
+  matrix.support.map(({ id }) => id),
+  requiredSupportIds
+);
+assert.deepEqual(
+  matrix.knownLimits.map(({ id }) => id),
+  requiredLimitIds
+);
+assert.equal(
+  new Set([...requiredSupportIds, ...requiredLimitIds]).size,
+  matrix.support.length + matrix.knownLimits.length
+);
 assert.equal(
   matrix.support.filter(({ status }) => status === "candidate").length,
   0,
-  "GA support matrix must not retain pre-GA candidates",
+  "GA support matrix must not retain pre-GA candidates"
 );
 
 for (const entry of matrix.support) {
@@ -97,19 +106,29 @@ assert.ok(kubernetes?.contract.includes("1.29 through 1.37"));
 const browsers = JSON.parse(fs.readFileSync("compat/browser-smoke-results.json", "utf8")) as {
   results: { edge: { version: string }; safari: { version: string; platform: string } };
 };
-assert.ok(matrix.support.find(({ id }) => id === "SHV1-BROWSER-EDGE")?.contract.includes(browsers.results.edge.version.split(".")[0]));
-assert.ok(matrix.support.find(({ id }) => id === "SHV1-BROWSER-SAFARI")?.contract.includes(browsers.results.safari.version));
+assert.ok(
+  matrix.support
+    .find(({ id }) => id === "SHV1-BROWSER-EDGE")
+    ?.contract.includes(browsers.results.edge.version.split(".")[0])
+);
+assert.ok(
+  matrix.support.find(({ id }) => id === "SHV1-BROWSER-SAFARI")?.contract.includes(browsers.results.safari.version)
+);
 
-const compatibility = JSON.parse(fs.readFileSync("release/gates/self-hosted-upgrade-compatibility-v1.json", "utf8")) as {
+const compatibility = JSON.parse(
+  fs.readFileSync("release/gates/self-hosted-upgrade-compatibility-v1.json", "utf8")
+) as {
   support: { direction: string; downgrade: string };
 };
 assert.equal(compatibility.support.direction, "forward-only");
 assert.equal(compatibility.support.downgrade, "not-supported");
 
-console.log(JSON.stringify({
-  status: "pass",
-  task: matrix.taskId,
-  supportEntries: matrix.support.length,
-  knownLimits: matrix.knownLimits.length,
-  candidates: matrix.support.filter(({ status }) => status === "candidate").length,
-}));
+console.log(
+  JSON.stringify({
+    status: "pass",
+    task: matrix.taskId,
+    supportEntries: matrix.support.length,
+    knownLimits: matrix.knownLimits.length,
+    candidates: matrix.support.filter(({ status }) => status === "candidate").length
+  })
+);

@@ -10,7 +10,11 @@ import type { StudioShellSession } from "@/projects/studio/_utils/studio-shell-s
 export function StudioMobileTabBar({ session }: { readonly session: StudioShellSession }) {
   const m = useMessages().studioFeatures.mobile;
   const { css, embed, isEditorOpen, isPreviewOpen, mobilePane, showMobilePane } = session;
-  const available = phonePanesFor({ editorOpen: isEditorOpen, embedded: embed !== undefined, previewOpen: isPreviewOpen });
+  const available = phonePanesFor({
+    editorOpen: isEditorOpen,
+    embedded: embed !== undefined,
+    previewOpen: isPreviewOpen
+  });
   // An embed showing one view has nothing to switch to.
   if (available.length < 2) return null;
   return (

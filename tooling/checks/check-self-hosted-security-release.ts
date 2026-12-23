@@ -3,20 +3,40 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 
 type Policy = {
-  schemaVersion: number; taskId: string;
+  schemaVersion: number;
+  taskId: string;
   scanner: { name: string; version: string; image: string };
-  scanners: string[]; severities: string[];
+  scanners: string[];
+  severities: string[];
   maximumFindings: { high: number; critical: number; secrets: number };
-  requiredImages: string[]; requiredInputs: string[]; report: string; revalidation: string;
+  requiredImages: string[];
+  requiredInputs: string[];
+  report: string;
+  revalidation: string;
 };
 type Report = {
-  schemaVersion: number; taskId: string; status: string; scannedAt: string; sourceCommit: string;
+  schemaVersion: number;
+  taskId: string;
+  status: string;
+  scannedAt: string;
+  sourceCommit: string;
   scanner: Policy["scanner"];
-  images: Array<{ role: string; reference: string; digest: string; os: string; user: string;
-    high: number; critical: number; secrets: number; runtimeSmoke: string }>;
+  images: Array<{
+    role: string;
+    reference: string;
+    digest: string;
+    os: string;
+    user: string;
+    high: number;
+    critical: number;
+    secrets: number;
+    runtimeSmoke: string;
+  }>;
 };
 
-const policy = JSON.parse(fs.readFileSync("release/gates/platform/security/image-release-policy.json", "utf8")) as Policy;
+const policy = JSON.parse(
+  fs.readFileSync("release/gates/platform/security/image-release-policy.json", "utf8")
+) as Policy;
 const report = JSON.parse(fs.readFileSync(policy.report, "utf8")) as Report;
 
 assert.equal(policy.schemaVersion, 1);
@@ -59,5 +79,13 @@ for (const image of report.images) {
   assert.equal(image.runtimeSmoke, "PASS");
 }
 
-console.log(JSON.stringify({ status: "pass", task: policy.taskId, images: report.images.length,
-  high: 0, critical: 0, secrets: 0 }));
+console.log(
+  JSON.stringify({
+    status: "pass",
+    task: policy.taskId,
+    images: report.images.length,
+    high: 0,
+    critical: 0,
+    secrets: 0
+  })
+);

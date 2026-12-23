@@ -25,16 +25,22 @@ interface PackageJson {
   type?: string;
   version: string;
 }
-interface Placement { node: PackageNode; virtualRoot: string }
+interface Placement {
+  node: PackageNode;
+  virtualRoot: string;
+}
 
 const repositoryRoot = path.resolve(new URL("../..", import.meta.url).pathname);
 const projectRoot = "/workspace/project";
 const lanes: Record<Lane, { roots: string[]; version: string }> = {
   webpack: { roots: ["webpack", "webpack-cli", "webpack-dev-server"], version: "5.111.0" },
-  rspack: { roots: ["@rspack/core", "@rspack/cli", "@rspack/dev-server", "@rspack/binding-wasm32-wasi"], version: "2.2.4" }
+  rspack: {
+    roots: ["@rspack/core", "@rspack/cli", "@rspack/dev-server", "@rspack/binding-wasm32-wasi"],
+    version: "2.2.4"
+  }
 };
 const selected = process.argv.slice(2) as Lane[];
-const requested = selected.length ? selected : Object.keys(lanes) as Lane[];
+const requested = selected.length ? selected : (Object.keys(lanes) as Lane[]);
 for (const lane of requested) {
   if (!(lane in lanes)) throw new Error(`Unknown bundler lane: ${lane}`);
   buildLane(lane);
@@ -49,17 +55,21 @@ function buildLane(lane: Lane): void {
 
   const defaultByName = new Map<string, PackageNode>();
   for (const node of rootNodes) defaultByName.set(node.manifest.name, node);
-  for (const node of nodes.values()) if (!defaultByName.has(node.manifest.name)) defaultByName.set(node.manifest.name, node);
+  for (const node of nodes.values())
+    if (!defaultByName.has(node.manifest.name)) defaultByName.set(node.manifest.name, node);
 
   const placements = new Map<string, Placement>();
-  for (const node of defaultByName.values()) place(node, virtualPackageRoot(node.manifest.name), placements, defaultByName, []);
+  for (const node of defaultByName.values())
+    place(node, virtualPackageRoot(node.manifest.name), placements, defaultByName, []);
 
   const files: { path: string; data: string; encoding: "base64" }[] = [];
   const sourceSha256: Record<string, string> = {};
   const cjsFactories: string[] = [];
   const esmFactories: string[] = [];
   const skipped: string[] = [];
-  for (const { node, virtualRoot } of [...placements.values()].sort((a, b) => a.virtualRoot.localeCompare(b.virtualRoot))) {
+  for (const { node, virtualRoot } of [...placements.values()].sort((a, b) =>
+    a.virtualRoot.localeCompare(b.virtualRoot)
+  )) {
     for (const sourceFile of walkFiles(node.realRoot)) {
       const relative = path.relative(node.realRoot, sourceFile).replaceAll(path.sep, "/");
       if (!includePackageFile(relative)) continue;
@@ -80,12 +90,17 @@ function buildLane(lane: Lane): void {
       if (!/\.(?:cjs|mjs|js)$/.test(relative) && !isExtensionlessBin(relative, node.manifest)) continue;
       const source = bytes.toString("utf8");
       sourceSha256[virtualPath] = sha256(bytes);
-      if (lane === "rspack" && virtualPath === `${projectRoot}/node_modules/@rspack/binding-wasm32-wasi/rspack.wasi-browser.js`) continue;
+      if (
+        lane === "rspack" &&
+        virtualPath === `${projectRoot}/node_modules/@rspack/binding-wasm32-wasi/rspack.wasi-browser.js`
+      )
+        continue;
       const packageType = nearestPackageType(sourceFile, node.realRoot, node.manifest.type);
-      const esm = relative.endsWith(".mjs")
-        || (relative.endsWith(".js") && packageType === "module")
-        || (relative.endsWith(".js") && relative.includes(".esm."))
-        || (relative.endsWith(".js") && /^\s*(?:import|export)\s/m.test(source));
+      const esm =
+        relative.endsWith(".mjs") ||
+        (relative.endsWith(".js") && packageType === "module") ||
+        (relative.endsWith(".js") && relative.includes(".esm.")) ||
+        (relative.endsWith(".js") && /^\s*(?:import|export)\s/m.test(source));
       if (esm) {
         let factorySource = source;
         if (lane === "rspack" && virtualPath === `${projectRoot}/node_modules/@rspack/cli/bin/rspack.js`) {
@@ -101,13 +116,16 @@ function buildLane(lane: Lane): void {
         });
     });`;
           assert.equal(factorySource.split(expression).length - 1, 1, "unexpected rspack build callback expression");
-          factorySource = factorySource.replace(expression, `await new Promise((resolveBuild) => compiler.run((error, stats)=>{
+          factorySource = factorySource.replace(
+            expression,
+            `await new Promise((resolveBuild) => compiler.run((error, stats)=>{
         compiler.close((closeErr)=>{
             if (closeErr) logger.error(closeErr);
             errorHandler(error, stats);
             resolveBuild();
         });
-    }));`);
+    }));`
+          );
         }
         try {
           const body = prepareEsmStaticFactoryBody(factorySource, virtualPath);
@@ -131,7 +149,9 @@ function buildLane(lane: Lane): void {
             const body = prepareValidatedCjsBody(transpiled, virtualPath);
             cjsFactories.push(renderCjsFactory(virtualPath, body));
           } catch (fallbackError) {
-            skipped.push(`${virtualPath}: ${error instanceof Error ? error.message : String(error)}; CommonJS fallback: ${fallbackError instanceof Error ? fallbackError.message : String(fallbackError)}`);
+            skipped.push(
+              `${virtualPath}: ${error instanceof Error ? error.message : String(error)}; CommonJS fallback: ${fallbackError instanceof Error ? fallbackError.message : String(fallbackError)}`
+            );
           }
         }
       } else {
@@ -142,24 +162,42 @@ function buildLane(lane: Lane): void {
       baseDataPath: "options",
     });`;
           assert.equal(factorySource.split(validation).length - 1, 1, "unexpected webpack-dev-server validation call");
-          factorySource = factorySource.replace(validation, "    // Options are produced by the pinned CLI and validated by its static parser.");
+          factorySource = factorySource.replace(
+            validation,
+            "    // Options are produced by the pinned CLI and validated by its static parser."
+          );
         }
-        if (lane === "webpack" && virtualPath === `${projectRoot}/node_modules/webpack-dev-server/lib/servers/WebsocketServer.js`) {
+        if (
+          lane === "webpack" &&
+          virtualPath === `${projectRoot}/node_modules/webpack-dev-server/lib/servers/WebsocketServer.js`
+        ) {
           const webSocketServer = "new WebSocket.Server(options)";
-          assert.equal(factorySource.split(webSocketServer).length - 1, 1, "unexpected webpack-dev-server WebSocket constructor");
-          factorySource = factorySource.replace(webSocketServer, `new (require("${projectRoot}/node_modules/ws/index.js").Server)(options)`);
+          assert.equal(
+            factorySource.split(webSocketServer).length - 1,
+            1,
+            "unexpected webpack-dev-server WebSocket constructor"
+          );
+          factorySource = factorySource.replace(
+            webSocketServer,
+            `new (require("${projectRoot}/node_modules/ws/index.js").Server)(options)`
+          );
           const upgrade = `        this.implementation.handleUpgrade(req, sock, head, (connection) => {
           this.implementation.emit("connection", connection, req);
         });`;
           assert.equal(factorySource.split(upgrade).length - 1, 1, "unexpected webpack-dev-server WebSocket upgrade");
           factorySource = factorySource.replace(upgrade, `        this.implementation.emit("connection", sock, req);`);
         }
-        if (lane === "webpack" && virtualPath === `${projectRoot}/node_modules/webpack/lib/util/binarySearchBounds.js`) {
+        if (
+          lane === "webpack" &&
+          virtualPath === `${projectRoot}/node_modules/webpack/lib/util/binarySearchBounds.js`
+        ) {
           const dynamicCompiler = `\t// eslint-disable-next-line no-new-func
 \tconst result = new Function(fnSource);
 \treturn result();`;
           assert.equal(factorySource.split(dynamicCompiler).length - 1, 1, "unexpected webpack binary search compiler");
-          factorySource = factorySource.replace(dynamicCompiler, `\treturn (items, needle, compare, low, high) => {
+          factorySource = factorySource.replace(
+            dynamicCompiler,
+            `\treturn (items, needle, compare, low, high) => {
 \t\tlet left = low === undefined ? 0 : low | 0;
 \t\tlet right = high === undefined ? items.length - 1 : high | 0;
 \t\tlet found = reversed ? left - 1 : right + 1;
@@ -177,7 +215,8 @@ function buildLane(lane: Lane): void {
 \t\t\telse left = middle + 1;
 \t\t}
 \t\treturn suffix === "EQ" ? -1 : found;
-\t};`);
+\t};`
+          );
         }
         if (lane === "webpack" && virtualPath.endsWith("/node_modules/tapable/lib/HookCodeFactory.js")) {
           const createStart = factorySource.indexOf("\tcreate(options) {");
@@ -271,7 +310,10 @@ function buildLane(lane: Lane): void {
             baseDataPath: 'options',
         });`;
           assert.equal(factorySource.split(validation).length - 1, 1, "unexpected rspack-dev-server validation call");
-          factorySource = factorySource.replace(validation, "        // Options are produced by the pinned CLI and validated by its static parser.");
+          factorySource = factorySource.replace(
+            validation,
+            "        // Options are produced by the pinned CLI and validated by its static parser."
+          );
           const hostnameGuard = `        if (hostname === null) {
             return false;
         }`;
@@ -281,35 +323,75 @@ function buildLane(lane: Lane): void {
         }`;
           assert.equal(factorySource.split(protocolGuard).length - 1, 1, "unexpected rspack-dev-server protocol guard");
           factorySource = factorySource
-            .replace(protocolGuard, `${protocolGuard}
-        if (/^(?:https?:\\/\\/)?(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d+)?$/.test(header)) return true;`)
-            .replace(hostnameGuard, `${hostnameGuard}
-        if (/^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(hostname)) return true;`);
+            .replace(
+              protocolGuard,
+              `${protocolGuard}
+        if (/^(?:https?:\\/\\/)?(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d+)?$/.test(header)) return true;`
+            )
+            .replace(
+              hostnameGuard,
+              `${hostnameGuard}
+        if (/^(?:\\d{1,3}\\.){3}\\d{1,3}$/.test(hostname)) return true;`
+            );
           const sameOrigin = "    isSameOrigin(headers) {";
-          assert.equal(factorySource.split(sameOrigin).length - 1, 1, "unexpected rspack-dev-server same-origin method");
-          factorySource = factorySource.replace(sameOrigin, `${sameOrigin}
-        if (headers.origin === \`http://\${headers.host}\` || headers.origin === \`https://\${headers.host}\`) return true;`);
+          assert.equal(
+            factorySource.split(sameOrigin).length - 1,
+            1,
+            "unexpected rspack-dev-server same-origin method"
+          );
+          factorySource = factorySource.replace(
+            sameOrigin,
+            `${sameOrigin}
+        if (headers.origin === \`http://\${headers.host}\` || headers.origin === \`https://\${headers.host}\`) return true;`
+          );
         }
-        if (lane === "rspack" && virtualPath === `${projectRoot}/node_modules/@rspack/dev-server/dist/servers/WebsocketServer.js`) {
+        if (
+          lane === "rspack" &&
+          virtualPath === `${projectRoot}/node_modules/@rspack/dev-server/dist/servers/WebsocketServer.js`
+        ) {
           const webSocketServer = "new ws_1.default.Server(options)";
-          assert.equal(factorySource.split(webSocketServer).length - 1, 1, "unexpected rspack-dev-server WebSocket constructor");
-          factorySource = factorySource.replace(webSocketServer, `new (require("${projectRoot}/node_modules/ws/index.js").Server)(options)`);
+          assert.equal(
+            factorySource.split(webSocketServer).length - 1,
+            1,
+            "unexpected rspack-dev-server WebSocket constructor"
+          );
+          factorySource = factorySource.replace(
+            webSocketServer,
+            `new (require("${projectRoot}/node_modules/ws/index.js").Server)(options)`
+          );
           const upgrade = `            this.implementation.handleUpgrade(req, sock, head, (connection) => {
                 this.implementation.emit('connection', connection, req);
             });`;
           assert.equal(factorySource.split(upgrade).length - 1, 1, "unexpected rspack-dev-server WebSocket upgrade");
-          factorySource = factorySource.replace(upgrade, "            this.implementation.emit('connection', sock, req);");
+          factorySource = factorySource.replace(
+            upgrade,
+            "            this.implementation.emit('connection', sock, req);"
+          );
         }
         if (virtualPath.endsWith("/node_modules/webpack-dev-middleware/dist/index.js")) {
           const validation = `  validate(/** @type {Schema} */schema, options, {
     name: "Dev Middleware",
     baseDataPath: "options"
   });`;
-          assert.equal(factorySource.split(validation).length - 1, 1, "unexpected webpack-dev-middleware validation call");
-          factorySource = factorySource.replace(validation, "  // Options are produced by the pinned dev server and require no runtime code generation.");
-          const filledContext = "  const filledContext = /** @type {FilledContext<RequestInternal, ResponseInternal>} */";
-          assert.equal(factorySource.split(filledContext).length - 1, 1, "unexpected webpack-dev-middleware filled context");
-          factorySource = factorySource.replace(filledContext, `  __bundlerInvalidate = (path) => {
+          assert.equal(
+            factorySource.split(validation).length - 1,
+            1,
+            "unexpected webpack-dev-middleware validation call"
+          );
+          factorySource = factorySource.replace(
+            validation,
+            "  // Options are produced by the pinned dev server and require no runtime code generation."
+          );
+          const filledContext =
+            "  const filledContext = /** @type {FilledContext<RequestInternal, ResponseInternal>} */";
+          assert.equal(
+            factorySource.split(filledContext).length - 1,
+            1,
+            "unexpected webpack-dev-middleware filled context"
+          );
+          factorySource = factorySource.replace(
+            filledContext,
+            `  __bundlerInvalidate = (path) => {
     context.compiler.inputFileSystem?.purge?.(path);
     if (typeof context.watching.invalidateWithChangesAndRemovals === "function") {
       context.watching.invalidateWithChangesAndRemovals(new Set([path]), new Set());
@@ -317,11 +399,16 @@ function buildLane(lane: Lane): void {
       context.watching._collectedChangedFiles = new Set([path]);
       context.watching.invalidate();
     }
-  };\n${filledContext}`);
+  };\n${filledContext}`
+          );
         }
         if (virtualPath.endsWith("/node_modules/webpack-dev-middleware/dist/middleware.js")) {
           const errorHandler = "    async function errorHandler(error) {";
-          assert.equal(factorySource.split(errorHandler).length - 1, 1, "unexpected webpack-dev-middleware error handler");
+          assert.equal(
+            factorySource.split(errorHandler).length - 1,
+            1,
+            "unexpected webpack-dev-middleware error handler"
+          );
           factorySource = factorySource.replace(errorHandler, `${errorHandler}\n      context.logger.error(error);`);
         }
         if (lane === "webpack" && virtualPath === `${projectRoot}/node_modules/webpack-cli/bin/cli.js`) {
@@ -349,11 +436,10 @@ function buildLane(lane: Lane): void {
   const snapshotPath = path.join(outputRoot, "package-workspace.bin");
   fs.writeFileSync(snapshotPath, snapshotBytes);
 
-  const imports = lane === "rspack"
-    ? `import * as rspackWasiBinding from "./rspack-wasi-binding.mjs";\n`
-    : "";
-  const rspackOverride = lane === "rspack"
-    ? `\nconst __rspackBindingPath = ${JSON.stringify(`${projectRoot}/node_modules/@rspack/binding-wasm32-wasi/rspack.wasi.cjs`)};
+  const imports = lane === "rspack" ? `import * as rspackWasiBinding from "./rspack-wasi-binding.mjs";\n` : "";
+  const rspackOverride =
+    lane === "rspack"
+      ? `\nconst __rspackBindingPath = ${JSON.stringify(`${projectRoot}/node_modules/@rspack/binding-wasm32-wasi/rspack.wasi.cjs`)};
 const __rspackBrowserBindingPath = ${JSON.stringify(`${projectRoot}/node_modules/@rspack/binding-wasm32-wasi/rspack.wasi-browser.js`)};
 const __rspackBindingFactory = (__context) => {
   const binding = rspackWasiBinding.default || rspackWasiBinding;
@@ -395,8 +481,9 @@ export function readRspackWasiDirectory(root) {
   visit(root);
   return files;
 }\n`
-    : "";
-  const factorySource = normalizeGeneratedText(`// Generated from integrity-pinned ${lane} ${config.version} packages. Do not edit.\n${imports}
+      : "";
+  const factorySource =
+    normalizeGeneratedText(`// Generated from integrity-pinned ${lane} ${config.version} packages. Do not edit.\n${imports}
 export const bundler = ${JSON.stringify(lane)};
 export const version = ${JSON.stringify(config.version)};
 export const packageVersions = Object.freeze(${JSON.stringify(Object.fromEntries([...defaultByName].map(([name, node]) => [name, node.manifest.version]).sort()), null, 2)});
@@ -469,22 +556,34 @@ function loadPackage(name: string, from: string, nodes: Map<string, PackageNode>
   return node;
 }
 
-function place(node: PackageNode, virtualRoot: string, placements: Map<string, Placement>, defaults: Map<string, PackageNode>, ancestors: PackageNode[]): void {
+function place(
+  node: PackageNode,
+  virtualRoot: string,
+  placements: Map<string, Placement>,
+  defaults: Map<string, PackageNode>,
+  ancestors: PackageNode[]
+): void {
   const key = `${node.realRoot}\0${virtualRoot}`;
   if (placements.has(key)) return;
   placements.set(key, { node, virtualRoot });
   for (const dependency of node.dependencies.values()) {
     if (defaults.get(dependency.manifest.name) === dependency) continue;
     if (ancestors.includes(dependency)) continue;
-    place(dependency, `${virtualRoot}/node_modules/${dependency.manifest.name}`, placements, defaults, [...ancestors, node]);
+    place(dependency, `${virtualRoot}/node_modules/${dependency.manifest.name}`, placements, defaults, [
+      ...ancestors,
+      node
+    ]);
   }
 }
 
-function virtualPackageRoot(name: string): string { return `${projectRoot}/node_modules/${name}`; }
+function virtualPackageRoot(name: string): string {
+  return `${projectRoot}/node_modules/${name}`;
+}
 function includePackageFile(relative: string): boolean {
   if (relative.includes("/node_modules/")) return false;
   if (/\.(?:d\.(?:ts|mts|cts)|map|md|markdown|node)$/i.test(relative)) return false;
-  if (/(?:^|\/)(?:test|tests|__tests__|docs|example|examples|benchmark|benchmarks)(?:\/|$)/i.test(relative)) return false;
+  if (/(?:^|\/)(?:test|tests|__tests__|docs|example|examples|benchmark|benchmarks)(?:\/|$)/i.test(relative))
+    return false;
   return true;
 }
 function isExtensionlessBin(relative: string, manifest: PackageJson): boolean {
@@ -512,14 +611,33 @@ function walkFiles(root: string): string[] {
 }
 function renderCjsFactory(filename: string, body: string): string {
   const contextBindings = [
-    ["exports", "__runtimeExports", "let"], ["module", "__runtimeModule", "const"], ["require", "__runtimeRequire", "const"],
-    ["__filename", "__runtimeFilename", "const"], ["__dirname", "__runtimeDirname", "const"]
-  ].map(([name, runtimeName, declaration]) => declaresBinding(body, name!) ? "" : `${declaration} ${name} = ${runtimeName};`).filter(Boolean).join("\n  ");
+    ["exports", "__runtimeExports", "let"],
+    ["module", "__runtimeModule", "const"],
+    ["require", "__runtimeRequire", "const"],
+    ["__filename", "__runtimeFilename", "const"],
+    ["__dirname", "__runtimeDirname", "const"]
+  ]
+    .map(([name, runtimeName, declaration]) =>
+      declaresBinding(body, name!) ? "" : `${declaration} ${name} = ${runtimeName};`
+    )
+    .filter(Boolean)
+    .join("\n  ");
   const globalBindings = [
-    ["process", "__process"], ["global", "__global"], ["globalThis", "__globalThis"], ["console", "__console"], ["Buffer", "__Buffer"],
-    ["setTimeout", "__setTimeout"], ["clearTimeout", "__clearTimeout"], ["setInterval", "__setInterval"], ["clearInterval", "__clearInterval"],
-    ["setImmediate", "__setImmediate"], ["clearImmediate", "__clearImmediate"]
-  ].map(([name, runtimeName]) => declaresBinding(body, name!) ? "" : `const ${name} = ${runtimeName};`).filter(Boolean).join("\n  ");
+    ["process", "__process"],
+    ["global", "__global"],
+    ["globalThis", "__globalThis"],
+    ["console", "__console"],
+    ["Buffer", "__Buffer"],
+    ["setTimeout", "__setTimeout"],
+    ["clearTimeout", "__clearTimeout"],
+    ["setInterval", "__setInterval"],
+    ["clearInterval", "__clearInterval"],
+    ["setImmediate", "__setImmediate"],
+    ["clearImmediate", "__clearImmediate"]
+  ]
+    .map(([name, runtimeName]) => (declaresBinding(body, name!) ? "" : `const ${name} = ${runtimeName};`))
+    .filter(Boolean)
+    .join("\n  ");
   const rendered = `${JSON.stringify(filename)}: (__context, __globals) => {
   const { exports: __runtimeExports, module: __runtimeModule, require: __runtimeRequire, filename: __runtimeFilename, dirname: __runtimeDirname } = __context;
   ${contextBindings}
@@ -531,8 +649,13 @@ function renderCjsFactory(filename: string, body: string): string {
   ${globalBindings}
 ${indent(body, 2)}
 }`;
-  try { new Function(`return ({${rendered}});`); }
-  catch (error) { throw new SyntaxError(`Invalid rendered CommonJS factory for ${filename}: ${error instanceof Error ? error.message : String(error)}`); }
+  try {
+    new Function(`return ({${rendered}});`);
+  } catch (error) {
+    throw new SyntaxError(
+      `Invalid rendered CommonJS factory for ${filename}: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
   return rendered;
 }
 function renderEsmFactory(filename: string, body: string): string {
@@ -542,18 +665,58 @@ ${indent(body, 2)}
 }`;
 }
 function validateCjsFactory(body: string, filename: string): void {
-  try { new Function("exports", "require", "module", "__runtimeFilename", "__runtimeDirname", "__process", "__global", "__console", "__globalThis", "__Buffer", "__dynamicImport", "__setTimeout", "__clearTimeout", "__setInterval", "__clearInterval", "__setImmediate", "__clearImmediate", body); }
-  catch (error) { throw new SyntaxError(`Invalid generated CommonJS factory for ${filename}: ${error instanceof Error ? error.message : String(error)}`); }
+  try {
+    new Function(
+      "exports",
+      "require",
+      "module",
+      "__runtimeFilename",
+      "__runtimeDirname",
+      "__process",
+      "__global",
+      "__console",
+      "__globalThis",
+      "__Buffer",
+      "__dynamicImport",
+      "__setTimeout",
+      "__clearTimeout",
+      "__setInterval",
+      "__clearInterval",
+      "__setImmediate",
+      "__clearImmediate",
+      body
+    );
+  } catch (error) {
+    throw new SyntaxError(
+      `Invalid generated CommonJS factory for ${filename}: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
 }
 function prepareValidatedCjsBody(source: string, filename: string): string {
   let body = prepareCjsSourceForStaticFactory(source);
-  body = body.replace(/^(?:const (?:process|global|globalThis|console|Buffer|setTimeout|clearTimeout|setInterval|clearInterval|setImmediate|clearImmediate) = __[^;]+;\n)+/, "");
-  for (const name of ["process", "global", "globalThis", "console", "Buffer", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "setImmediate", "clearImmediate"]) {
+  body = body.replace(
+    /^(?:const (?:process|global|globalThis|console|Buffer|setTimeout|clearTimeout|setInterval|clearInterval|setImmediate|clearImmediate) = __[^;]+;\n)+/,
+    ""
+  );
+  for (const name of [
+    "process",
+    "global",
+    "globalThis",
+    "console",
+    "Buffer",
+    "setTimeout",
+    "clearTimeout",
+    "setInterval",
+    "clearInterval",
+    "setImmediate",
+    "clearImmediate"
+  ]) {
     try {
       validateCjsFactory(body, filename);
       return body;
     } catch (error) {
-      if (!(error instanceof SyntaxError) || !error.message.includes(`Identifier '${name}' has already been declared`)) continue;
+      if (!(error instanceof SyntaxError) || !error.message.includes(`Identifier '${name}' has already been declared`))
+        continue;
       body = body.replace(`const ${name} = __${name === "Buffer" ? "Buffer" : name};\n`, "");
     }
   }
@@ -561,13 +724,19 @@ function prepareValidatedCjsBody(source: string, filename: string): string {
   return body;
 }
 function validateEsmFactory(body: string, filename: string): void {
-  try { Object.getPrototypeOf(async function () {}).constructor("__context", "__globals", body); }
-  catch (error) { throw new SyntaxError(`Invalid generated ESM factory for ${filename}: ${error instanceof Error ? error.message : String(error)}`); }
+  try {
+    Object.getPrototypeOf(async function () {}).constructor("__context", "__globals", body);
+  } catch (error) {
+    throw new SyntaxError(
+      `Invalid generated ESM factory for ${filename}: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
 }
 function declaresBinding(source: string, name: string): boolean {
   const file = ts.createSourceFile("factory.cjs", source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.JS);
   for (const statement of file.statements) {
-    if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name?.text === name) return true;
+    if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name?.text === name)
+      return true;
     if (ts.isVariableStatement(statement)) {
       for (const declaration of statement.declarationList.declarations) {
         if (bindingNameContains(declaration.name, name)) return true;
@@ -578,10 +747,12 @@ function declaresBinding(source: string, name: string): boolean {
   const visit = (node: ts.Node): void => {
     if (functionScopedVar) return;
     if (node !== file && ts.isFunctionLike(node)) return;
-    if (ts.isVariableDeclaration(node)
-      && ts.isVariableDeclarationList(node.parent)
-      && (node.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0
-      && bindingNameContains(node.name, name)) {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isVariableDeclarationList(node.parent) &&
+      (node.parent.flags & (ts.NodeFlags.Let | ts.NodeFlags.Const)) === 0 &&
+      bindingNameContains(node.name, name)
+    ) {
       functionScopedVar = true;
       return;
     }
@@ -592,17 +763,27 @@ function declaresBinding(source: string, name: string): boolean {
 }
 function bindingNameContains(binding: ts.BindingName, name: string): boolean {
   if (ts.isIdentifier(binding)) return binding.text === name;
-  return binding.elements.some((element) => !ts.isOmittedExpression(element) && bindingNameContains(element.name, name));
+  return binding.elements.some(
+    (element) => !ts.isOmittedExpression(element) && bindingNameContains(element.name, name)
+  );
 }
-function indent(value: string, spaces: number): string { const prefix = " ".repeat(spaces); return value.split("\n").map((line) => `${prefix}${line}`).join("\n"); }
+function indent(value: string, spaces: number): string {
+  const prefix = " ".repeat(spaces);
+  return value
+    .split("\n")
+    .map((line) => `${prefix}${line}`)
+    .join("\n");
+}
 function normalizeGeneratedText(value: string): string {
   const normalized = value
     .replace(/\r\n?/g, "\n")
     .split("\n")
-    .map((line) => line
-      .replace(/^[\t ]+/, (indentation) => indentation.replace(/ +(?=\t)/g, ""))
-      .replace(/[\t ]+$/g, ""))
+    .map((line) =>
+      line.replace(/^[\t ]+/, (indentation) => indentation.replace(/ +(?=\t)/g, "")).replace(/[\t ]+$/g, "")
+    )
     .join("\n");
   return normalized.endsWith("\n") ? normalized : `${normalized}\n`;
 }
-function sha256(value: crypto.BinaryLike): string { return crypto.createHash("sha256").update(value).digest("hex"); }
+function sha256(value: crypto.BinaryLike): string {
+  return crypto.createHash("sha256").update(value).digest("hex");
+}

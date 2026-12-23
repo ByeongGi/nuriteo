@@ -13,10 +13,24 @@ function fraction(digits: string | undefined): number {
 }
 
 /** A UTC calendar time, or undefined when a field is out of range (Feb 30, hour 24). */
-function calendar(year: number, month: number, day: number, hour: number, minute: number, second: number): number | undefined {
+function calendar(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  second: number
+): number | undefined {
   const ms = Date.UTC(year, month - 1, day, hour, minute, second);
   const date = new Date(ms);
-  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day || date.getUTCHours() !== hour || date.getUTCMinutes() !== minute) return undefined;
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day ||
+    date.getUTCHours() !== hour ||
+    date.getUTCMinutes() !== minute
+  )
+    return undefined;
   return ms / 1000;
 }
 
@@ -35,11 +49,21 @@ export function parseDate(text: string, now: Timespec): Timespec | undefined {
   }
   const word = { now: 0, today: 0, yesterday: -DAY, tomorrow: DAY }[value.toLowerCase()];
   if (word !== undefined) return { tv_sec: now.tv_sec + word, tv_nsec: now.tv_nsec };
-  const iso = /^(?:(\d{4})-(\d{1,2})-(\d{1,2}))?(?:(?:^|[T ])(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?)?\s*(Z|UTC|GMT|[-+]\d{2}(?::?\d{2})?)?$/i.exec(value);
+  const iso =
+    /^(?:(\d{4})-(\d{1,2})-(\d{1,2}))?(?:(?:^|[T ])(\d{1,2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?)?\s*(Z|UTC|GMT|[-+]\d{2}(?::?\d{2})?)?$/i.exec(
+      value
+    );
   if (iso === null || value === "" || (iso[1] === undefined && iso[4] === undefined)) return undefined;
   const [, y, mo, d, h = "0", mi = "0", s = "0", frac, zone] = iso;
   const today = new Date(now.tv_sec * 1000);
-  const seconds = calendar(y === undefined ? today.getUTCFullYear() : Number(y), mo === undefined ? today.getUTCMonth() + 1 : Number(mo), d === undefined ? today.getUTCDate() : Number(d), Number(h), Number(mi), Number(s));
+  const seconds = calendar(
+    y === undefined ? today.getUTCFullYear() : Number(y),
+    mo === undefined ? today.getUTCMonth() + 1 : Number(mo),
+    d === undefined ? today.getUTCDate() : Number(d),
+    Number(h),
+    Number(mi),
+    Number(s)
+  );
   if (seconds === undefined || Number(s) > 59) return undefined;
   let offset = 0;
   if (zone !== undefined && /^[-+]/.test(zone)) {
@@ -63,20 +87,42 @@ function parseStamp(text: string, now: Timespec): Timespec | undefined {
   }
   const second = Number(match[2] ?? "0");
   if (second > 59) return undefined;
-  const seconds = calendar(year, Number(rest.slice(0, 2)), Number(rest.slice(2, 4)), Number(rest.slice(4, 6)), Number(rest.slice(6, 8)), second);
+  const seconds = calendar(
+    year,
+    Number(rest.slice(0, 2)),
+    Number(rest.slice(2, 4)),
+    Number(rest.slice(4, 6)),
+    Number(rest.slice(6, 8)),
+    second
+  );
   return seconds === undefined ? undefined : { tv_sec: seconds, tv_nsec: 0 };
 }
 
 export default utility({
   name: "touch",
   usage: "[OPTION]... FILE...",
-  summary: "Update the access and modification times of each FILE to the current time. A FILE argument that does not exist is created empty, unless -c is supplied. Times without a zone are UTC.",
+  summary:
+    "Update the access and modification times of each FILE to the current time. A FILE argument that does not exist is created empty, unless -c is supplied. Times without a zone are UTC.",
   options: [
     { key: "a", short: "a", help: "change only the access time" },
     { key: "c", short: "c", long: "no-create", help: "do not create any files" },
-    { key: "d", short: "d", long: "date", arg: "required", value: "STRING", help: "parse STRING (@SECONDS, YYYY-MM-DD[ HH:MM[:SS]][ ZONE], now, yesterday) and use it instead of current time" },
+    {
+      key: "d",
+      short: "d",
+      long: "date",
+      arg: "required",
+      value: "STRING",
+      help: "parse STRING (@SECONDS, YYYY-MM-DD[ HH:MM[:SS]][ ZONE], now, yesterday) and use it instead of current time"
+    },
     { key: "m", short: "m", help: "change only the modification time" },
-    { key: "r", short: "r", long: "reference", arg: "required", value: "FILE", help: "use this file's times instead of current time" },
+    {
+      key: "r",
+      short: "r",
+      long: "reference",
+      arg: "required",
+      value: "FILE",
+      help: "use this file's times instead of current time"
+    },
     { key: "t", short: "t", arg: "required", value: "STAMP", help: "use [[CC]YY]MMDDhhmm[.ss] instead of current time" }
   ],
   main(run) {
@@ -112,7 +158,9 @@ export default utility({
       let openError: unknown;
       if (!options.has("c")) {
         try {
-          sys.close(sys.openat(AT.AT_FDCWD, operand, O.O_WRONLY | O.O_CREAT | O.O_NONBLOCK | O.O_NOCTTY | O.O_CLOEXEC, 0o666));
+          sys.close(
+            sys.openat(AT.AT_FDCWD, operand, O.O_WRONLY | O.O_CREAT | O.O_NONBLOCK | O.O_NOCTTY | O.O_CLOEXEC, 0o666)
+          );
         } catch (error) {
           openError = error;
         }

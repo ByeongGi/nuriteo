@@ -4,7 +4,6 @@ import { catalog } from "./catalog.ts";
 import { copyPlain } from "./plain.ts";
 import { searchDocs } from "./search.ts";
 
-
 const routes = [
   "/",
   "/guide",
@@ -38,7 +37,10 @@ const routes = [
 ];
 
 const byPath = new Map(catalog.map((entry) => [entry.path, entry]));
-assert.deepEqual(catalog.map((entry) => entry.path), routes);
+assert.deepEqual(
+  catalog.map((entry) => entry.path),
+  routes
+);
 
 const corpus = catalog.map((entry) => `${copyPlain(entry.ko)}\n${copyPlain(entry.en)}`).join("\n");
 
@@ -105,7 +107,10 @@ assert.match(copyPlain(guide!.ko), /fs-smoke/);
 assert.equal(searchDocs("   ", "ko").length, 0);
 assert.ok(searchDocs("createContainer", "ko").some((hit) => hit.path === "/sdk/container"));
 assert.ok(searchDocs("Report a vulnerability", "en").some((hit) => hit.path === "/security"));
-assert.equal(searchDocs("createContainer", "en").some((hit) => hit.path === "/sdk/preview"), false);
+assert.equal(
+  searchDocs("createContainer", "en").some((hit) => hit.path === "/sdk/preview"),
+  false
+);
 
 for (const entry of catalog) {
   for (const lang of ["ko", "en"] as const) {

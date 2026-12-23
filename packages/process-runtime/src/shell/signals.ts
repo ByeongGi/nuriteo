@@ -3,7 +3,14 @@ import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 
 const NAMES: ReadonlyMap<number, string> = new Map(
   Object.entries(SYSCALL_FLAGS.signal)
-    .filter(([name, value]) => /^SIG[A-Z0-9]+$/.test(name) && !["SIG_BLOCK", "SIG_UNBLOCK", "SIG_SETMASK"].includes(name) && typeof value === "number" && value > 0 && value < 65)
+    .filter(
+      ([name, value]) =>
+        /^SIG[A-Z0-9]+$/.test(name) &&
+        !["SIG_BLOCK", "SIG_UNBLOCK", "SIG_SETMASK"].includes(name) &&
+        typeof value === "number" &&
+        value > 0 &&
+        value < 65
+    )
     .map(([name, value]) => [value as number, name.slice(3)])
 );
 

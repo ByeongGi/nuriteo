@@ -1,4 +1,3 @@
-
 import { validateHeaderValue } from "../browser-mutation.ts";
 
 import { invalidResponse } from "../domain.ts";
@@ -6,16 +5,66 @@ import { ApiAbortError, ApiConfigurationError, ApiError, ApiInvalidResponseError
 
 import type { ProjectOwner } from "./projects.ts";
 import type { ApiResponse, FieldViolation, ProblemDetails } from "../types.ts";
-import { readBoolean, readBoundedArray, readBoundedString, readExactRecord, readPositiveInteger, readUtcTimestamp, readUuidV7 } from "../validation.ts";
+import {
+  readBoolean,
+  readBoundedArray,
+  readBoundedString,
+  readExactRecord,
+  readPositiveInteger,
+  readUtcTimestamp,
+  readUuidV7
+} from "../validation.ts";
 import type { SavePart, SaveProjectInput } from "./saves.ts";
 import { SAVE_MAX_PARTS, SAVE_PART_BATCH_LIMIT } from "./saves.ts";
-import type { DirectSaveUploadCapability, ProjectContentDescriptor, ProjectContentSink, ProjectTransferErrorKind, ProjectTransferPhase, RelaySaveUploadCapability, RelayUploadIdentity, SaveCommit, SaveReconciliation, SaveSession, SaveSessionInput, SaveUploadCapability, SaveUploadHeader, TransferRequestOptions, UploadSaveCapabilityOptions } from "./saves.ts";
-import { BUNDLE_CONTENT_TYPE, CONTENT_ETAG, DEFAULT_PROJECT_TRANSFER_TIMEOUT_MS, DIRECT_UPLOAD_HEADERS, HEADER_NAME, IDEMPOTENCY_KEY, MAX_CAPABILITY_PATH_BYTES, MAX_CAPABILITY_URL_BYTES, MAX_HEADER_BYTES, MAX_PROBLEM_BYTES, MAX_PROJECT_TRANSFER_TIMEOUT_MS, MAX_PROJECT_VERSION, MAX_TRANSFER_BYTES, MAX_UPLOAD_HEADERS, PROJECT_ETAG, ProjectTransferError, RELAY_UPLOAD_HEADERS, SAVE_MULTIPART_PART_BYTES, SHA256_BASE64URL, SHA256_HEX, UUID_V7, encoder } from "./saves.ts";
+import type {
+  DirectSaveUploadCapability,
+  ProjectContentDescriptor,
+  ProjectContentSink,
+  ProjectTransferErrorKind,
+  ProjectTransferPhase,
+  RelaySaveUploadCapability,
+  RelayUploadIdentity,
+  SaveCommit,
+  SaveReconciliation,
+  SaveSession,
+  SaveSessionInput,
+  SaveUploadCapability,
+  SaveUploadHeader,
+  TransferRequestOptions,
+  UploadSaveCapabilityOptions
+} from "./saves.ts";
+import {
+  BUNDLE_CONTENT_TYPE,
+  CONTENT_ETAG,
+  DEFAULT_PROJECT_TRANSFER_TIMEOUT_MS,
+  DIRECT_UPLOAD_HEADERS,
+  HEADER_NAME,
+  IDEMPOTENCY_KEY,
+  MAX_CAPABILITY_PATH_BYTES,
+  MAX_CAPABILITY_URL_BYTES,
+  MAX_HEADER_BYTES,
+  MAX_PROBLEM_BYTES,
+  MAX_PROJECT_TRANSFER_TIMEOUT_MS,
+  MAX_PROJECT_VERSION,
+  MAX_TRANSFER_BYTES,
+  MAX_UPLOAD_HEADERS,
+  PROJECT_ETAG,
+  ProjectTransferError,
+  RELAY_UPLOAD_HEADERS,
+  SAVE_MULTIPART_PART_BYTES,
+  SHA256_BASE64URL,
+  SHA256_HEX,
+  UUID_V7,
+  encoder
+} from "./saves.ts";
 
 export function validateUploadPart(part: SavePart): SavePart {
   if (
-    typeof part !== "object" || part === null || !Number.isInteger(part.partNumber) ||
-    part.partNumber < 1 || part.partNumber > SAVE_MAX_PARTS
+    typeof part !== "object" ||
+    part === null ||
+    !Number.isInteger(part.partNumber) ||
+    part.partNumber < 1 ||
+    part.partNumber > SAVE_MAX_PARTS
   ) {
     throw new ApiConfigurationError("The Save upload part is invalid.");
   }
@@ -62,7 +111,8 @@ export function saveSessionContext(input: SaveSessionInput): ReturnType<typeof s
 
 export function validateOwner(owner: ProjectOwner): ProjectOwner {
   if (
-    typeof owner !== "object" || owner === null ||
+    typeof owner !== "object" ||
+    owner === null ||
     (owner.ownerType !== "user" && owner.ownerType !== "organization")
   ) {
     throw new ApiConfigurationError("The Project owner is invalid.");
@@ -101,9 +151,7 @@ export function validateSha256Hex(value: string): string {
 }
 
 export function readTransferSize(value: number, label: string, allowZero: boolean): number {
-  if (
-    !Number.isSafeInteger(value) || value < (allowZero ? 0 : 1) || value > MAX_TRANSFER_BYTES
-  ) {
+  if (!Number.isSafeInteger(value) || value < (allowZero ? 0 : 1) || value > MAX_TRANSFER_BYTES) {
     throw new ApiConfigurationError(`The ${label} is invalid.`);
   }
   return value;
@@ -121,28 +169,30 @@ export function validateParts(parts: readonly SavePart[], totalBytes?: number): 
     throw new ApiConfigurationError("The Save part plan is invalid.");
   }
   let expectedTotal = 0;
-  const result = Object.freeze(parts.map((part, index) => {
-    if (typeof part !== "object" || part === null || part.partNumber !== index + 1) {
-      throw new ApiConfigurationError("The Save part plan is invalid.");
-    }
-    const expectedBytes = readTransferSize(part.expectedBytes, "part byte count", false);
-    expectedTotal += expectedBytes;
-    if (!Number.isSafeInteger(expectedTotal)) {
-      throw new ApiConfigurationError("The Save part plan is invalid.");
-    }
-    const validated = {
-      partNumber: part.partNumber,
-      expectedBytes,
-      sha256: validateSha256Hex(part.sha256)
-    };
-    if (index < parts.length - 1 && expectedBytes !== SAVE_MULTIPART_PART_BYTES) {
-      throw new ApiConfigurationError("Every non-final Save part must use the canonical size.");
-    }
-    if (expectedBytes > SAVE_MULTIPART_PART_BYTES) {
-      throw new ApiConfigurationError("A Save part exceeds the canonical size.");
-    }
-    return validated;
-  }));
+  const result = Object.freeze(
+    parts.map((part, index) => {
+      if (typeof part !== "object" || part === null || part.partNumber !== index + 1) {
+        throw new ApiConfigurationError("The Save part plan is invalid.");
+      }
+      const expectedBytes = readTransferSize(part.expectedBytes, "part byte count", false);
+      expectedTotal += expectedBytes;
+      if (!Number.isSafeInteger(expectedTotal)) {
+        throw new ApiConfigurationError("The Save part plan is invalid.");
+      }
+      const validated = {
+        partNumber: part.partNumber,
+        expectedBytes,
+        sha256: validateSha256Hex(part.sha256)
+      };
+      if (index < parts.length - 1 && expectedBytes !== SAVE_MULTIPART_PART_BYTES) {
+        throw new ApiConfigurationError("Every non-final Save part must use the canonical size.");
+      }
+      if (expectedBytes > SAVE_MULTIPART_PART_BYTES) {
+        throw new ApiConfigurationError("A Save part exceeds the canonical size.");
+      }
+      return validated;
+    })
+  );
   if (totalBytes !== undefined && parts.length > 0 && expectedTotal !== totalBytes) {
     throw new ApiConfigurationError("The Save part plan byte count does not match the Bundle.");
   }
@@ -166,25 +216,32 @@ export function parseSaveSession(
 ): SaveSession {
   try {
     const record = readExactRecord(response.data, [
-      "expiresAt", "idempotentRetry", "partCount", "sessionId", "upload", "uploadMode"
+      "expiresAt",
+      "idempotentRetry",
+      "partCount",
+      "sessionId",
+      "upload",
+      "uploadMode"
     ]);
     const uploadMode = readBoundedString(record, "uploadMode", 16);
     if (uploadMode !== "single" && uploadMode !== "multipart") throw new TypeError("invalid mode");
     const sessionId = readUuidV7(record, "sessionId");
     const partCount = readPositiveInteger(record, "partCount", SAVE_MAX_PARTS);
-    const upload = record.upload === null
-      ? null
-      : parseUploadCapability(record.upload, {
-        context,
-        sessionId,
-        partNumber: 1,
-        uploadKind: "single"
-      });
+    const upload =
+      record.upload === null
+        ? null
+        : parseUploadCapability(record.upload, {
+            context,
+            sessionId,
+            partNumber: 1,
+            uploadKind: "single"
+          });
     if (
-      (uploadMode === "single" && (
-        partCount !== 1 || upload === null || upload.expectedBytes !== physicalBytes ||
-        uploadCapabilityChecksum(upload) !== requestedChecksum
-      )) ||
+      (uploadMode === "single" &&
+        (partCount !== 1 ||
+          upload === null ||
+          upload.expectedBytes !== physicalBytes ||
+          uploadCapabilityChecksum(upload) !== requestedChecksum)) ||
       (uploadMode === "multipart" && (partCount !== plannedParts || upload !== null))
     ) {
       throw new TypeError("invalid upload contract");
@@ -214,10 +271,7 @@ export interface RelayUploadExpectation extends UploadCapabilityExpectation {
   readonly csrfToken: string;
 }
 
-export function parseUploadCapability(
-  value: unknown,
-  expectation?: UploadCapabilityExpectation
-): SaveUploadCapability {
+export function parseUploadCapability(value: unknown, expectation?: UploadCapabilityExpectation): SaveUploadCapability {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     throw new TypeError("invalid upload capability");
   }
@@ -228,9 +282,7 @@ export function parseUploadCapability(
 }
 
 export function parseDirectUploadCapability(value: unknown): DirectSaveUploadCapability {
-  const record = readExactRecord(value, [
-    "expectedBytes", "headers", "method", "transport", "url"
-  ]);
+  const record = readExactRecord(value, ["expectedBytes", "headers", "method", "transport", "url"]);
   if (readBoundedString(record, "transport", 16) !== "direct") {
     throw new TypeError("invalid upload transport");
   }
@@ -254,9 +306,7 @@ export function parseRelayUploadCapability(
   value: unknown,
   expectation?: UploadCapabilityExpectation
 ): RelaySaveUploadCapability {
-  const record = readExactRecord(value, [
-    "expectedBytes", "headers", "method", "path", "transport"
-  ]);
+  const record = readExactRecord(value, ["expectedBytes", "headers", "method", "path", "transport"]);
   if (readBoundedString(record, "transport", 16) !== "relay") {
     throw new TypeError("invalid upload transport");
   }
@@ -287,10 +337,7 @@ export function parseUploadHeaders(
     const inputName = readBoundedString(header, "name", 128);
     const name = inputName.toLowerCase();
     const value = readBoundedString(header, "value", MAX_HEADER_BYTES);
-    if (
-      !HEADER_NAME.test(inputName) ||
-      !allowed.has(name) || names.has(name)
-    ) {
+    if (!HEADER_NAME.test(inputName) || !allowed.has(name) || names.has(name)) {
       throw new TypeError("invalid signed header");
     }
     names.add(name);
@@ -316,9 +363,7 @@ export function validateDirectUploadHeaders(
   if (contentType !== undefined && contentType !== BUNDLE_CONTENT_TYPE) {
     throw new TypeError("invalid signed content type");
   }
-  const algorithm = headers.find(
-    (header) => header.name === "x-amz-sdk-checksum-algorithm"
-  )?.value;
+  const algorithm = headers.find((header) => header.name === "x-amz-sdk-checksum-algorithm")?.value;
   if (algorithm !== undefined && algorithm !== "SHA256") {
     throw new TypeError("invalid checksum algorithm");
   }
@@ -331,13 +376,8 @@ export function validateRelayUploadHeaders(headers: readonly SaveUploadHeader[])
     throw new TypeError("invalid relay headers");
   }
   const contentType = headers.find((header) => header.name === "content-type")?.value;
-  const checksum = headers.find(
-    (header) => header.name === "x-nuriteo-content-sha256"
-  )?.value;
-  if (
-    contentType !== BUNDLE_CONTENT_TYPE || checksum === undefined ||
-    decodeBase64Checksum(checksum) === undefined
-  ) {
+  const checksum = headers.find((header) => header.name === "x-nuriteo-content-sha256")?.value;
+  if (contentType !== BUNDLE_CONTENT_TYPE || checksum === undefined || decodeBase64Checksum(checksum) === undefined) {
     throw new TypeError("invalid relay headers");
   }
 }
@@ -360,22 +400,19 @@ export function validateCapabilityUrl(value: string): URL {
   } catch {
     throw new TypeError("invalid capability URL");
   }
-  if (
-    url.protocol !== "https:" || url.username !== "" || url.password !== "" ||
-    url.hash !== ""
-  ) {
+  if (url.protocol !== "https:" || url.username !== "" || url.password !== "" || url.hash !== "") {
     throw new TypeError("invalid capability URL");
   }
   return url;
 }
 
-export function validateRelayPath(
-  value: string,
-  expectation?: UploadCapabilityExpectation
-): void {
+export function validateRelayPath(value: string, expectation?: UploadCapabilityExpectation): void {
   if (
-    !value.startsWith("/api/v1/workspaces/") || value.startsWith("//") ||
-    value.includes("?") || value.includes("#") || value.includes("%")
+    !value.startsWith("/api/v1/workspaces/") ||
+    value.startsWith("//") ||
+    value.includes("?") ||
+    value.includes("#") ||
+    value.includes("%")
   ) {
     throw new TypeError("invalid relay path");
   }
@@ -386,9 +423,7 @@ export function validateRelayPath(
 
 export function relayUploadPath(expectation: UploadCapabilityExpectation): string {
   const base = `/api/v1${expectation.context.path}/save-sessions/${expectation.sessionId}/upload`;
-  return expectation.uploadKind === "single"
-    ? base
-    : `${base}/parts/${expectation.partNumber}`;
+  return expectation.uploadKind === "single" ? base : `${base}/parts/${expectation.partNumber}`;
 }
 
 export function readRelayUploadExpectation(
@@ -397,9 +432,10 @@ export function readRelayUploadExpectation(
   options: UploadSaveCapabilityOptions
 ): RelayUploadExpectation | undefined {
   validateTransferOptionKeys(capability, options);
-  const transport = typeof capability === "object" && capability !== null
-    ? (capability as Record<string, unknown>).transport
-    : undefined;
+  const transport =
+    typeof capability === "object" && capability !== null
+      ? (capability as Record<string, unknown>).transport
+      : undefined;
   if (transport !== "relay") return undefined;
   const relayOptions = options as TransferRequestOptions & Partial<RelayUploadIdentity>;
   try {
@@ -427,16 +463,14 @@ export function readRelayUploadExpectation(
   }
 }
 
-export function validateTransferOptionKeys(
-  capability: unknown,
-  options: UploadSaveCapabilityOptions
-): void {
+export function validateTransferOptionKeys(capability: unknown, options: UploadSaveCapabilityOptions): void {
   if (typeof options !== "object" || options === null || Array.isArray(options)) {
     throw new ApiConfigurationError("The upload request options are invalid.");
   }
-  const transport = typeof capability === "object" && capability !== null
-    ? (capability as Record<string, unknown>).transport
-    : undefined;
+  const transport =
+    typeof capability === "object" && capability !== null
+      ? (capability as Record<string, unknown>).transport
+      : undefined;
   const allowed = new Set(
     transport === "relay"
       ? ["csrfToken", "fetch", "owner", "projectId", "sessionId", "signal", "timeoutMs", "uploadMode"]
@@ -483,8 +517,17 @@ export function parseContentDescriptor(
   expected?: ReturnType<typeof saveContext>
 ): ProjectContentDescriptor {
   const record = readExactRecord(value, [
-    "bundleId", "checksum", "checksumAlgorithm", "downloadUrl", "etag", "fileCount",
-    "format", "logicalBytes", "physicalBytes", "projectId", "projectVersion"
+    "bundleId",
+    "checksum",
+    "checksumAlgorithm",
+    "downloadUrl",
+    "etag",
+    "fileCount",
+    "format",
+    "logicalBytes",
+    "physicalBytes",
+    "projectId",
+    "projectVersion"
   ]);
   const projectId = readUuidV7(record, "projectId");
   const bundleId = readUuidV7(record, "bundleId");
@@ -493,7 +536,9 @@ export function parseContentDescriptor(
   const etagMatch = etag.match(CONTENT_ETAG);
   const checksum = readBoundedString(record, "checksum", 64);
   if (
-    etagMatch === null || Number(etagMatch[1]) !== projectVersion || etagMatch[2] !== checksum ||
+    etagMatch === null ||
+    Number(etagMatch[1]) !== projectVersion ||
+    etagMatch[2] !== checksum ||
     !SHA256_BASE64URL.test(checksum)
   ) {
     throw new TypeError("invalid content identity");
@@ -509,12 +554,12 @@ export function parseContentDescriptor(
   const logicalBytes = readNonNegativeInteger(record, "logicalBytes", MAX_TRANSFER_BYTES);
   const fileCount = readNonNegativeInteger(record, "fileCount", 100_000);
   const downloadUrl = readBoundedString(record, "downloadUrl", 2_048);
-  const expectedPath = expected === undefined
-    ? undefined
-    : `/api/v1${expected.path}/content/${bundleId}`;
+  const expectedPath = expected === undefined ? undefined : `/api/v1${expected.path}/content/${bundleId}`;
   if (
-    !downloadUrl.startsWith("/api/v1/") || downloadUrl.startsWith("//") ||
-    downloadUrl.includes("?") || downloadUrl.includes("#") ||
+    !downloadUrl.startsWith("/api/v1/") ||
+    downloadUrl.startsWith("//") ||
+    downloadUrl.includes("?") ||
+    downloadUrl.includes("#") ||
     (expectedPath !== undefined && downloadUrl !== expectedPath) ||
     (expected !== undefined && projectId !== expected.projectId)
   ) {
@@ -543,11 +588,7 @@ export function validateContentDescriptorInput(value: unknown): ProjectContentDe
   }
 }
 
-export function readNonNegativeInteger(
-  record: Record<string, unknown>,
-  key: string,
-  maximum: number
-): number {
+export function readNonNegativeInteger(record: Record<string, unknown>, key: string, maximum: number): number {
   const value = record[key];
   if (!Number.isSafeInteger(value) || (value as number) < 0 || (value as number) > maximum) {
     throw new TypeError("invalid integer");
@@ -557,7 +598,8 @@ export function readNonNegativeInteger(
 
 export function validateReceiptEtag(value: string | null | undefined): string {
   if (
-    typeof value !== "string" || encoder.encode(value).byteLength > 512 ||
+    typeof value !== "string" ||
+    encoder.encode(value).byteLength > 512 ||
     !/^"[\x21\x23-\x7e\x80-\xff]+"$/u.test(value)
   ) {
     throw new ApiConfigurationError("The upload receipt ETag is invalid.");
@@ -595,8 +637,12 @@ export function normalizeBaseUrl(value: string | undefined): string {
     throw new ApiConfigurationError("The Project content base URL is invalid.");
   }
   if (
-    !["http:", "https:"].includes(url.protocol) || url.username !== "" || url.password !== "" ||
-    url.pathname !== "/" || url.search !== "" || url.hash !== "" ||
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username !== "" ||
+    url.password !== "" ||
+    url.pathname !== "/" ||
+    url.search !== "" ||
+    url.hash !== "" ||
     (typeof globalThis.location !== "undefined" && url.origin !== globalThis.location.origin)
   ) {
     throw new ApiConfigurationError("The Project content base URL is invalid.");
@@ -628,8 +674,8 @@ export async function withTransferDeadline<Result>(
   const onAbort = () => stop("external");
   externalSignal?.addEventListener("abort", onAbort, { once: true });
   const timer = setTimeout(() => stop("timeout"), timeoutMs);
-  const operationPromise = Promise.resolve().then(
-    () => operation(controller.signal, options.fetch ?? globalThis.fetch)
+  const operationPromise = Promise.resolve().then(() =>
+    operation(controller.signal, options.fetch ?? globalThis.fetch)
   );
   // The deadline may win while an injected fetch or sink ignores AbortSignal.
   // Keep a rejection observer attached until that untrusted operation eventually settles.
@@ -644,11 +690,8 @@ export async function withTransferDeadline<Result>(
 
 export function uploadCapabilityChecksum(capability: SaveUploadCapability): string | undefined {
   return capability.headers.find(
-    (header) => header.name === (
-      capability.transport === "direct"
-        ? "x-amz-checksum-sha256"
-        : "x-nuriteo-content-sha256"
-    )
+    (header) =>
+      header.name === (capability.transport === "direct" ? "x-amz-checksum-sha256" : "x-nuriteo-content-sha256")
   )?.value;
 }
 
@@ -678,7 +721,8 @@ export function validateDownloadResponse(
   const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
   const contentEncoding = response.headers.get("content-encoding")?.trim().toLowerCase();
   if (
-    contentLength === null || !/^\d+$/u.test(contentLength) ||
+    contentLength === null ||
+    !/^\d+$/u.test(contentLength) ||
     BigInt(contentLength) !== BigInt(descriptor.physicalBytes) ||
     BigInt(contentLength) > BigInt(maxBytes) ||
     response.headers.get("etag") !== descriptor.etag ||
@@ -733,7 +777,7 @@ export async function readProblemDetails(response: Response): Promise<ProblemDet
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
-  const text = (key: string) => typeof record[key] === "string" ? record[key] as string : undefined;
+  const text = (key: string) => (typeof record[key] === "string" ? (record[key] as string) : undefined);
   const type = text("type");
   const title = text("title");
   const detail = text("detail");
@@ -741,9 +785,15 @@ export async function readProblemDetails(response: Response): Promise<ProblemDet
   const code = text("code");
   const problemRequestId = text("request_id");
   if (
-    type === undefined || title === undefined || detail === undefined || instance === undefined ||
-    code === undefined || problemRequestId === undefined || !/^[A-Z][A-Z0-9_]{0,127}$/u.test(code)
-  ) return undefined;
+    type === undefined ||
+    title === undefined ||
+    detail === undefined ||
+    instance === undefined ||
+    code === undefined ||
+    problemRequestId === undefined ||
+    !/^[A-Z][A-Z0-9_]{0,127}$/u.test(code)
+  )
+    return undefined;
   return {
     type,
     title,
@@ -761,8 +811,7 @@ export function parseFieldViolations(value: unknown): readonly FieldViolation[] 
   return value.slice(0, 32).flatMap((item) => {
     if (typeof item !== "object" || item === null || Array.isArray(item)) return [];
     const record = item as Record<string, unknown>;
-    return typeof record.path === "string" && typeof record.code === "string" &&
-      typeof record.detail === "string"
+    return typeof record.path === "string" && typeof record.code === "string" && typeof record.detail === "string"
       ? [{ path: record.path, code: record.code, detail: record.detail }]
       : [];
   });
@@ -785,10 +834,7 @@ export async function cancelReader(reader: ReadableStreamDefaultReader<Uint8Arra
   }
 }
 
-export async function abortSink<Result>(
-  sink: ProjectContentSink<Result>,
-  reason: ProjectTransferError
-): Promise<void> {
+export async function abortSink<Result>(sink: ProjectContentSink<Result>, reason: ProjectTransferError): Promise<void> {
   try {
     await sink.abort(reason);
   } catch {
@@ -829,19 +875,24 @@ export function isRetryableStatus(status: number): boolean {
   return [408, 425, 429, 500, 502, 503, 504].includes(status);
 }
 
-export function projectTransferMessage(
-  phase: ProjectTransferPhase,
-  kind: ProjectTransferErrorKind
-): string {
+export function projectTransferMessage(phase: ProjectTransferPhase, kind: ProjectTransferErrorKind): string {
   const operation = phase === "upload" ? "upload" : "download";
   switch (kind) {
-    case "aborted": return `The Project ${operation} was cancelled.`;
-    case "timeout": return `The Project ${operation} timed out.`;
-    case "rejected": return "The object storage service rejected the Project upload.";
-    case "invalid-response": return `The Project ${operation} response was invalid.`;
-    case "too-large": return "The Project download exceeded the configured byte limit.";
-    case "integrity": return `The Project ${operation} failed its integrity check.`;
-    case "sink": return "The Project download destination failed.";
-    case "transport": return `The Project ${operation} could not be completed.`;
+    case "aborted":
+      return `The Project ${operation} was cancelled.`;
+    case "timeout":
+      return `The Project ${operation} timed out.`;
+    case "rejected":
+      return "The object storage service rejected the Project upload.";
+    case "invalid-response":
+      return `The Project ${operation} response was invalid.`;
+    case "too-large":
+      return "The Project download exceeded the configured byte limit.";
+    case "integrity":
+      return `The Project ${operation} failed its integrity check.`;
+    case "sink":
+      return "The Project download destination failed.";
+    case "transport":
+      return `The Project ${operation} could not be completed.`;
   }
 }

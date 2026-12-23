@@ -11,7 +11,12 @@ export {
   resolveNuriteoWorkerAssets,
   SdkError
 } from "./services.ts";
-export { NuriteoWebContainer, NuriteoWebContainerFileSystem, createNuriteoMountSnapshot, createNuriteoWebContainer } from "./webcontainer.ts";
+export {
+  NuriteoWebContainer,
+  NuriteoWebContainerFileSystem,
+  createNuriteoMountSnapshot,
+  createNuriteoWebContainer
+} from "./webcontainer.ts";
 export type {
   NuriteoCoepMode,
   NuriteoFileSystemTree,

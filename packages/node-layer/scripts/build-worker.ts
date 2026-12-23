@@ -10,7 +10,9 @@ const packageRoot = path.resolve(import.meta.dirname, "..");
 const repoRoot = path.resolve(packageRoot, "../..");
 
 /** Rolldown as the repository's Vite pins it; it is not a direct dependency. */
-const rolldownEntry = createRequire(createRequire(path.join(repoRoot, "package.json")).resolve("vite/package.json")).resolve("rolldown");
+const rolldownEntry = createRequire(
+  createRequire(path.join(repoRoot, "package.json")).resolve("vite/package.json")
+).resolve("rolldown");
 const { rolldown } = (await import(pathToFileURL(rolldownEntry).href)) as typeof import("rolldown");
 
 /** Entry to output, relative to the package; a test entry adds the test programs, the marked one spawn-phase marks. */
@@ -36,10 +38,19 @@ for (const [entry, output] of Object.entries(WORKER_BUNDLES)) {
     external: [/^node:/],
     logLevel: "warn"
   });
-  await bundle.write({ file: path.join(packageRoot, output), format: "esm", codeSplitting: false, sourcemap: false, minify: MINIFY, keepNames: true });
+  await bundle.write({
+    file: path.join(packageRoot, output),
+    format: "esm",
+    codeSplitting: false,
+    sourcemap: false,
+    minify: MINIFY,
+    keepNames: true
+  });
   await bundle.close();
   const text = fs.readFileSync(path.join(packageRoot, output), "utf8");
   const imports = [...text.matchAll(/^\s*import\b[^(]*?from\s*["']([^"']+)["']/gm)].map((match) => match[1]);
   if (imports.length > 0) throw new Error(`${output} still imports ${imports.join(", ")}`);
-  console.log(`wrote ${path.relative(process.cwd(), path.join(packageRoot, output))}: ${(text.length / 1e3).toFixed(0)} kB`);
+  console.log(
+    `wrote ${path.relative(process.cwd(), path.join(packageRoot, output))}: ${(text.length / 1e3).toFixed(0)} kB`
+  );
 }

@@ -1,4 +1,12 @@
-import type { OpenCommand, OpenResult, StorageCall, StorageOp, StorageReplies, StorageReply, StorageRequest } from "./storage-worker-protocol.ts";
+import type {
+  OpenCommand,
+  OpenResult,
+  StorageCall,
+  StorageOp,
+  StorageReplies,
+  StorageReply,
+  StorageRequest
+} from "./storage-worker-protocol.ts";
 
 export const STORAGE_WORKER_URL = new URL("./storage-worker.ts", import.meta.url);
 
@@ -40,7 +48,10 @@ export class StorageClient {
     return { result, client: new StorageClient(worker) };
   }
 
-  async timed<K extends StorageOp>(request: Extract<StorageRequest, { op: K }>, transfer: Transferable[] = []): Promise<Timed<StorageReplies[K]>> {
+  async timed<K extends StorageOp>(
+    request: Extract<StorageRequest, { op: K }>,
+    transfer: Transferable[] = []
+  ): Promise<Timed<StorageReplies[K]>> {
     const id = this.nextId++;
     const reply = await new Promise<StorageReply>((resolve) => {
       this.pending.set(id, { resolve });
@@ -50,7 +61,10 @@ export class StorageClient {
     return { value: reply.value as StorageReplies[K], ms: reply.ms };
   }
 
-  async call<K extends StorageOp>(request: Extract<StorageRequest, { op: K }>, transfer: Transferable[] = []): Promise<StorageReplies[K]> {
+  async call<K extends StorageOp>(
+    request: Extract<StorageRequest, { op: K }>,
+    transfer: Transferable[] = []
+  ): Promise<StorageReplies[K]> {
     return (await this.timed(request, transfer)).value;
   }
 

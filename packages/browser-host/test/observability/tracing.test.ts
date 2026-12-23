@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 
 import { createRuntimeTraceCollector, HostFetcher, HostProcessTable } from "../../../browser-host/src/index.ts";
-import { createPackageExecutionPolicy, createPackageScriptRunner, MemoryPackageManagerWorkspace } from "../../../node-runtime/src/index.ts";
+import {
+  createPackageExecutionPolicy,
+  createPackageScriptRunner,
+  MemoryPackageManagerWorkspace
+} from "../../../node-runtime/src/index.ts";
 import { createPreviewRelay, createPreviewSessionRegistry } from "../../../preview/src/index.ts";
 
 let now = 1000;
@@ -63,7 +67,10 @@ assert.deepEqual(
 );
 assert.equal(spans[0].requestId, "project-a");
 assert.equal(spans[2].requestId, "missing");
-assert.equal(spans.every((span) => typeof span.durationMs === "number"), true);
+assert.equal(
+  spans.every((span) => typeof span.durationMs === "number"),
+  true
+);
 
 trace.clear();
 assert.deepEqual(trace.export(), []);

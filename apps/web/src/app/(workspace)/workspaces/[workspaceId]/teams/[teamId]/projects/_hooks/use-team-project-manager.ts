@@ -4,8 +4,14 @@ import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { useRouter } from "next/navigation";
 import { useDeferredValue, useMemo, useState } from "react";
 
-import { createTeamProjectAddSchema, createTeamProjectRoleSchema } from "@/app/(workspace)/workspaces/[workspaceId]/teams/[teamId]/projects/_schema/team-project.ts";
-import { teamErrorMessage, teamProjectRoleEtag } from "@/app/(workspace)/workspaces/[workspaceId]/teams/_utils/team-error.ts";
+import {
+  createTeamProjectAddSchema,
+  createTeamProjectRoleSchema
+} from "@/app/(workspace)/workspaces/[workspaceId]/teams/[teamId]/projects/_schema/team-project.ts";
+import {
+  teamErrorMessage,
+  teamProjectRoleEtag
+} from "@/app/(workspace)/workspaces/[workspaceId]/teams/_utils/team-error.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
@@ -40,7 +46,9 @@ export function useTeamProjectManager({
     if (normalized === "") return grants;
     return grants.filter((grant) => {
       const project = projectById.get(grant.projectId);
-      return `${project?.name ?? ""} ${project?.slug ?? ""} ${grant.role}`.toLocaleLowerCase("ko-KR").includes(normalized);
+      return `${project?.name ?? ""} ${project?.slug ?? ""} ${grant.role}`
+        .toLocaleLowerCase("ko-KR")
+        .includes(normalized);
     });
   }, [deferredQuery, grants, projectById]);
 
@@ -69,7 +77,13 @@ export function useTeamProjectManager({
       setError(parsed.error.issues[0]?.message ?? w.common.checkInput);
       return;
     }
-    await run(async () => { await addTeamProjectRole(createBrowserApiClient(), { organizationId, teamId: team.id, projectId: parsed.data.projectId, role: parsed.data.role }, { csrfToken: readCsrfCredential() }); }, w.teams.projects.connected);
+    await run(async () => {
+      await addTeamProjectRole(
+        createBrowserApiClient(),
+        { organizationId, teamId: team.id, projectId: parsed.data.projectId, role: parsed.data.role },
+        { csrfToken: readCsrfCredential() }
+      );
+    }, w.teams.projects.connected);
   }
 
   async function changeRole(grant: TeamProjectRole, role: string) {
@@ -79,7 +93,19 @@ export function useTeamProjectManager({
       return;
     }
     if (grant.role === parsed.data.role) return;
-    await run(async () => { await changeTeamProjectRole(createBrowserApiClient(), { organizationId, teamId: team.id, projectId: grant.projectId, etag: teamProjectRoleEtag(grant.version), role: parsed.data.role }, { csrfToken: readCsrfCredential() }); }, w.teams.projects.roleSaved);
+    await run(async () => {
+      await changeTeamProjectRole(
+        createBrowserApiClient(),
+        {
+          organizationId,
+          teamId: team.id,
+          projectId: grant.projectId,
+          etag: teamProjectRoleEtag(grant.version),
+          role: parsed.data.role
+        },
+        { csrfToken: readCsrfCredential() }
+      );
+    }, w.teams.projects.roleSaved);
   }
 
   async function remove() {
@@ -87,7 +113,11 @@ export function useTeamProjectManager({
     if (grant === undefined) return;
     setPendingRemoval(undefined);
     await run(async () => {
-      await removeTeamProjectRole(createBrowserApiClient(), { organizationId, teamId: team.id, projectId: grant.projectId, etag: teamProjectRoleEtag(grant.version) }, { csrfToken: readCsrfCredential() });
+      await removeTeamProjectRole(
+        createBrowserApiClient(),
+        { organizationId, teamId: team.id, projectId: grant.projectId, etag: teamProjectRoleEtag(grant.version) },
+        { csrfToken: readCsrfCredential() }
+      );
     }, w.teams.projects.disconnected);
   }
 

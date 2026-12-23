@@ -6,7 +6,8 @@ export class NodeThreadCliEvaluationWorker {
     error: new Set(),
     message: new Set()
   };
-  #worker = new Worker(`
+  #worker = new Worker(
+    `
     import { parentPort } from "node:worker_threads";
     import { Worker as NestedWorker } from "node:worker_threads";
     import { createCliEvaluationHttpBridge, evaluateCliModuleWorkerMessage } from ${JSON.stringify(new URL("../node-runtime/src/package-managers/cli-evaluator.ts", import.meta.url).href)};
@@ -120,7 +121,9 @@ export class NodeThreadCliEvaluationWorker {
         });
       }
     });
-  `, { eval: true, type: "module", resourceLimits: { maxOldGenerationSizeMb: 256 } });
+  `,
+    { eval: true, type: "module", resourceLimits: { maxOldGenerationSizeMb: 256 } }
+  );
 
   constructor() {
     this.#worker.on("message", (data) => {

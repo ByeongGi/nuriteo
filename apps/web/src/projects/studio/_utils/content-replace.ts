@@ -28,7 +28,10 @@ interface PlanProjectContentReplaceInput {
   readonly useRegularExpression: boolean;
 }
 
-export function planProjectContentReplace(input: PlanProjectContentReplaceInput, t: Pick<Messages, "studioSession"> = ko): ProjectReplacePlan {
+export function planProjectContentReplace(
+  input: PlanProjectContentReplaceInput,
+  t: Pick<Messages, "studioSession"> = ko
+): ProjectReplacePlan {
   if (input.query.length === 0) return { updates: [] };
   if (input.useRegularExpression) return planRegularExpressionReplace(input, t);
   return planLiteralReplace(input);
@@ -50,7 +53,10 @@ function planLiteralReplace(input: PlanProjectContentReplaceInput): ProjectRepla
   return { updates };
 }
 
-function planRegularExpressionReplace(input: PlanProjectContentReplaceInput, t: Pick<Messages, "studioSession">): ProjectReplacePlan {
+function planRegularExpressionReplace(
+  input: PlanProjectContentReplaceInput,
+  t: Pick<Messages, "studioSession">
+): ProjectReplacePlan {
   let expression: RegExp;
   try {
     expression = new RegExp(input.query, input.matchCase ? "gu" : "giu");

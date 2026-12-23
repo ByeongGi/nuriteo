@@ -73,7 +73,10 @@ for (const groupName of expectedGroups) {
   const canonicalEntries: string[] = [];
 
   for (const artifact of group.artifacts) {
-    assert(!artifact.path.startsWith("/") && !artifact.path.includes(".."), `${groupName}: unsafe path ${artifact.path}`);
+    assert(
+      !artifact.path.startsWith("/") && !artifact.path.includes(".."),
+      `${groupName}: unsafe path ${artifact.path}`
+    );
     assert(!allPaths.has(artifact.path), `artifact appears in multiple groups: ${artifact.path}`);
     assert(/^[0-9a-f]{64}$/u.test(artifact.sha256), `${artifact.path}: invalid SHA-256`);
     allPaths.add(artifact.path);
@@ -86,19 +89,23 @@ for (const groupName of expectedGroups) {
 
     if ((groupName === "migrations" || groupName === "bundle") && fs.existsSync(artifact.path)) {
       if (baselineCommitPresent || artifact.path.startsWith("compat/") || artifact.path.includes("/migrations/")) {
-        assert(sha256(fs.readFileSync(artifact.path)) === artifact.sha256, `${artifact.path}: immutable contract drift`);
+        assert(
+          sha256(fs.readFileSync(artifact.path)) === artifact.sha256,
+          `${artifact.path}: immutable contract drift`
+        );
       }
     }
   }
 
-  assert(
-    sha256(canonicalEntries.join("\n")) === group.aggregateSha256,
-    `${groupName}: aggregate fingerprint mismatch`
-  );
+  assert(sha256(canonicalEntries.join("\n")) === group.aggregateSha256, `${groupName}: aggregate fingerprint mismatch`);
 }
 
 const migrationPaths = manifest.groups.migrations.artifacts.map(({ path }) => path);
-for (let version = manifest.contracts.migrationPrefix.first; version <= manifest.contracts.migrationPrefix.last; version += 1) {
+for (
+  let version = manifest.contracts.migrationPrefix.first;
+  version <= manifest.contracts.migrationPrefix.last;
+  version += 1
+) {
   const prefix = version.toString().padStart(4, "0");
   assert(
     migrationPaths.filter((path) => path.includes(`/migrations/${prefix}_`)).length === 1,

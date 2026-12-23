@@ -75,7 +75,9 @@ export function validateWasiFilesystemAccess(
 export function filterWasiEnv(boundary: WasiRuntimeBoundary, env: Record<string, string>): Record<string, string> {
   const allowed = new Set(boundary.allowedEnv);
   return Object.fromEntries(
-    Object.entries(env).filter(([key]) => allowed.has(key) || boundary.allowedEnvPrefixes.some((prefix) => key.startsWith(prefix)))
+    Object.entries(env).filter(
+      ([key]) => allowed.has(key) || boundary.allowedEnvPrefixes.some((prefix) => key.startsWith(prefix))
+    )
   );
 }
 
@@ -90,7 +92,10 @@ export function validateWasiEnv(boundary: WasiRuntimeBoundary, env: Record<strin
 
 export function validateWasiNetwork(boundary: WasiRuntimeBoundary, kind: WasiNetworkKind): void {
   if (kind === "tcp" || kind === "udp") {
-    throw new WasiBoundaryError(`WASI direct ${kind.toUpperCase()} sockets are unsupported in the browser runtime`, "EWASINETWORK");
+    throw new WasiBoundaryError(
+      `WASI direct ${kind.toUpperCase()} sockets are unsupported in the browser runtime`,
+      "EWASINETWORK"
+    );
   }
   if (kind === "fetch" && !boundary.allowFetch) {
     throw new WasiBoundaryError("WASI fetch requires an explicit host fetch adapter", "EWASINETWORK");

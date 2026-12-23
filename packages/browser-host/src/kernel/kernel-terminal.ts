@@ -44,7 +44,13 @@ export class KernelTerminal {
   #queue: Promise<unknown> = Promise.resolve();
   #closed = false;
 
-  private constructor(client: KernelWorkerClient, host: TaskId, sys: AsyncSys, master: number, exited: Promise<WaitStatus>) {
+  private constructor(
+    client: KernelWorkerClient,
+    host: TaskId,
+    sys: AsyncSys,
+    master: number,
+    exited: Promise<WaitStatus>
+  ) {
     this.#client = client;
     this.#host = host;
     this.#sys = sys;
@@ -98,7 +104,7 @@ export class KernelTerminal {
   input(data: string | Uint8Array): void {
     const bytes = typeof data === "string" ? this.#encoder.encode(data) : data;
     this.#then(async () => {
-      for (let done = 0; done < bytes.byteLength; ) done += await this.#sys.write(this.#master, bytes.subarray(done));
+      for (let done = 0; done < bytes.byteLength;) done += await this.#sys.write(this.#master, bytes.subarray(done));
     });
   }
 

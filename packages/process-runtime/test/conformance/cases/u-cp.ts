@@ -45,11 +45,16 @@ export const CASES: readonly Case[] = [
   { name: "dir-onto-file", script: "cp -r dir/sub a.txt; echo status $?", stderr: "exact" },
   { name: "readonly-dir-dest", script: "cp a.txt ro/; echo status $?", stderr: "exact" },
   { name: "unreadable-source", script: "chmod 0 a.txt && cp a.txt x; echo status $?", stderr: "exact" },
-  { name: "large", script: "cp bin.dat a && cat a a a a a a a a > b && cat b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b > c && cp c d && cat d" },
+  {
+    name: "large",
+    script:
+      "cp bin.dat a && cat a a a a a a a a > b && cat b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b b > c && cp c d && cat d"
+  },
   { name: "dest-dir-trailing-slash-missing", script: "cp a.txt nope/; echo status $?", stderr: "exact" },
   { name: "bad-option", script: "cp -z a b; echo status $?", stderr: "exact" }
 ];
 
 export const DEVIATIONS: Deviations = {
-  "archive-symlinks": "the kernel reports 8 blocks for a symlink where Linux tmpfs stores short targets inline and reports 0, so ls -n prints total 12 for three symlinks"
+  "archive-symlinks":
+    "the kernel reports 8 blocks for a symlink where Linux tmpfs stores short targets inline and reports 0, so ls -n prints total 12 for three symlinks"
 };

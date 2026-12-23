@@ -33,7 +33,9 @@ export function useWorkspaceCreateForm() {
     await mutation.run(async () => {
       setError(undefined);
       try {
-        const created = await createOrganization(createBrowserApiClient(), parsed.data, { csrfToken: readCsrfCredential() });
+        const created = await createOrganization(createBrowserApiClient(), parsed.data, {
+          csrfToken: readCsrfCredential()
+        });
         router.replace(await createdWorkspaceHref(created.data.id));
       } catch (cause) {
         setError(collaborationError(cause, "organization-create", t));
@@ -51,7 +53,9 @@ export function useWorkspaceCreateForm() {
 async function createdWorkspaceHref(organizationId: string): Promise<string> {
   try {
     const { data } = await getCurrentWorkspaces(createBrowserApiClient());
-    const workspace = data.workspaces.find((item) => item.ownerType === "organization" && item.ownerId === organizationId);
+    const workspace = data.workspaces.find(
+      (item) => item.ownerType === "organization" && item.ownerId === organizationId
+    );
     return workspace === undefined ? "/workspaces" : `/workspaces/${encodeURIComponent(workspace.storageScopeId)}`;
   } catch {
     return "/workspaces";

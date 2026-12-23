@@ -1,9 +1,6 @@
 import "server-only";
 
-import {
-  ApiConfigurationError,
-  createApiClient
-} from "@nuriteo/api-client";
+import { ApiConfigurationError, createApiClient } from "@nuriteo/api-client";
 import type { ApiClient } from "@nuriteo/api-client";
 
 const COOKIE_HEADER = "cookie";
@@ -30,9 +27,7 @@ export interface RequestScopedApiClientOptions {
   readonly timeoutMs?: number;
 }
 
-export function createRequestScopedApiClient(
-  options: RequestScopedApiClientOptions
-): ApiClient {
+export function createRequestScopedApiClient(options: RequestScopedApiClientOptions): ApiClient {
   const forwardedHeaders = selectForwardedHeaders(options.incomingHeaders);
   const serverFetch = createServerFetch(options.fetch ?? globalThis.fetch, forwardedHeaders);
 
@@ -40,9 +35,7 @@ export function createRequestScopedApiClient(
     baseUrl: validateInternalApiUrl(options.internalApiUrl),
     credentials: "omit",
     fetch: serverFetch,
-    ...(options.maxResponseBytes === undefined
-      ? {}
-      : { maxResponseBytes: options.maxResponseBytes }),
+    ...(options.maxResponseBytes === undefined ? {} : { maxResponseBytes: options.maxResponseBytes }),
     timeoutMs: options.timeoutMs ?? DEFAULT_SERVER_API_TIMEOUT_MS
   });
 }
@@ -62,10 +55,7 @@ export function validateInternalApiUrl(value: string | undefined): string {
 
   const isHttp = parsed.protocol === "http:" || parsed.protocol === "https:";
   const hasUnsafeComponents =
-    parsed.username !== "" ||
-    parsed.password !== "" ||
-    parsed.search !== "" ||
-    parsed.hash !== "";
+    parsed.username !== "" || parsed.password !== "" || parsed.search !== "" || parsed.hash !== "";
   if (!isHttp || hasUnsafeComponents) {
     throw new ApiConfigurationError("The internal API URL must be an absolute HTTP(S) URL.");
   }
@@ -122,12 +112,7 @@ function copyHeaderIfPresent(source: Headers, destination: Headers, name: string
 }
 
 function isSafeCookieHeader(value: string | null): value is string {
-  return (
-    value !== null &&
-    value.length > 0 &&
-    value.length <= COOKIE_MAX_LENGTH &&
-    COOKIE_PATTERN.test(value)
-  );
+  return value !== null && value.length > 0 && value.length <= COOKIE_MAX_LENGTH && COOKIE_PATTERN.test(value);
 }
 
 function isValidTraceparent(value: string): boolean {

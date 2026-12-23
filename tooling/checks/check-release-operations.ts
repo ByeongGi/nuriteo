@@ -12,12 +12,21 @@ function assert(condition, message) {
 const checklist = readJson("compat/release-checklist.json");
 
 assert(checklist.schemaVersion === 1, "unexpected release checklist schema");
-assert(checklist.releaseDecision === "release-candidate-ready-for-scoped-browser-js-ts-development", "release decision must match PG20 launch readiness");
-assert(checklist.externalPublish === "approved-after-PG20-release-checklist-reconfirmation", "external publish decision must be explicit");
+assert(
+  checklist.releaseDecision === "release-candidate-ready-for-scoped-browser-js-ts-development",
+  "release decision must match PG20 launch readiness"
+);
+assert(
+  checklist.externalPublish === "approved-after-PG20-release-checklist-reconfirmation",
+  "external publish decision must be explicit"
+);
 assert(checklist.gateReview.PG15 === "pass", "PG15 must be pass for P16 acceptance");
 assert(checklist.gateReview.PG16 === "pass", "PG16 must be pass for P16 acceptance");
 assert(checklist.gateReview.PG20 === "pass", "PG20 must be pass for release candidate readiness");
-assert(checklist.gateReview.stableLaunch === "release-candidate-ready", "stable launch readiness must be recorded after PG20");
+assert(
+  checklist.gateReview.stableLaunch === "release-candidate-ready",
+  "stable launch readiness must be recorded after PG20"
+);
 
 for (const file of [...checklist.requiredDocs, ...checklist.requiredManifests]) {
   if (file.startsWith("docs/") && !fs.existsSync(path.resolve(file))) continue;

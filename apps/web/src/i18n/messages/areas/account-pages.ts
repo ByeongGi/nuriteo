@@ -5,16 +5,19 @@ export const accountPages = defineMessages(
   {
     tokens: {
       sectionTitle: "개인 토큰",
-      sectionDescription: "명령줄 도구나 자동화가 비밀번호 대신 쓰는 열쇠입니다. 토큰을 가진 사람은 내 이름으로 작업할 수 있습니다.",
+      sectionDescription:
+        "명령줄 도구나 자동화가 비밀번호 대신 쓰는 열쇠입니다. 토큰을 가진 사람은 내 이름으로 작업할 수 있습니다.",
       processing: "처리 중…",
       rotate: {
         confirmLabel: "새 값 받기",
-        description: "‘{name}’ 토큰의 지금 값은 바로 쓸 수 없게 됩니다. 새 값을 받아 이 토큰을 쓰던 곳에 모두 바꿔 넣으세요.",
+        description:
+          "‘{name}’ 토큰의 지금 값은 바로 쓸 수 없게 됩니다. 새 값을 받아 이 토큰을 쓰던 곳에 모두 바꿔 넣으세요.",
         title: "토큰 값을 교체할까요?"
       },
       revoke: {
         confirmLabel: "토큰 폐기",
-        description: "‘{name}’ 토큰을 쓰는 도구와 자동화가 바로 접근할 수 없게 됩니다. 폐기한 토큰은 되살릴 수 없습니다.",
+        description:
+          "‘{name}’ 토큰을 쓰는 도구와 자동화가 바로 접근할 수 없게 됩니다. 폐기한 토큰은 되살릴 수 없습니다.",
         title: "토큰을 폐기할까요?"
       },
       issuedTitle: "지금 토큰을 복사하세요",
@@ -24,7 +27,8 @@ export const accountPages = defineMessages(
       copy: "토큰 복사",
       dismiss: "저장했으니 닫기",
       emptyTitle: "아직 토큰이 없습니다",
-      emptyBody: "명령줄 도구나 자동화에서 프로젝트에 접근해야 할 때 만드세요. 브라우저에서만 작업한다면 필요하지 않습니다.",
+      emptyBody:
+        "명령줄 도구나 자동화에서 프로젝트에 접근해야 할 때 만드세요. 브라우저에서만 작업한다면 필요하지 않습니다.",
       newToken: "새 토큰 만들기",
       listTitle: "만든 토큰",
       listDescription: "더 이상 쓰지 않는 토큰은 폐기하세요.",
@@ -109,13 +113,15 @@ export const accountPages = defineMessages(
       title: "연결된 로그인",
       description: "NURITEO에 로그인할 때 쓰는 회사 계정입니다.",
       emptyTitle: "연결된 회사 계정이 없습니다",
-      emptyBody: "지금은 이메일과 비밀번호로 로그인합니다. 로그인 화면에 회사 계정 버튼이 있다면, 그 버튼으로 로그인한 뒤 여기에서 확인할 수 있습니다.",
+      emptyBody:
+        "지금은 이메일과 비밀번호로 로그인합니다. 로그인 화면에 회사 계정 버튼이 있다면, 그 버튼으로 로그인한 뒤 여기에서 확인할 수 있습니다.",
       footer: "마지막 남은 로그인 방법은 해제할 수 없습니다.",
       unlinkAria: "{provider} 연결 해제",
       unlink: "연결 해제",
       unlinking: "해제 중…",
       confirmTitle: "회사 계정 연결을 해제할까요?",
-      confirmDescription: "{provider} 계정으로는 더 이상 로그인할 수 없습니다. 이메일과 비밀번호 같은 다른 로그인 방법이 있는지 먼저 확인하세요. 프로젝트와 파일은 그대로 남습니다.",
+      confirmDescription:
+        "{provider} 계정으로는 더 이상 로그인할 수 없습니다. 이메일과 비밀번호 같은 다른 로그인 방법이 있는지 먼저 확인하세요. 프로젝트와 파일은 그대로 남습니다.",
       fallbackProvider: "이 회사",
       linked: "{date} 연결",
       neverUsed: "{linked} · 아직 로그인에 쓰지 않음",
@@ -127,14 +133,18 @@ export const accountPages = defineMessages(
     notificationPreferences: {
       title: "이메일 알림",
       description: "이메일로도 받을 소식을 고르세요. 알림함에는 선택과 관계없이 모두 도착합니다.",
-      smtpMissing: "지금은 이메일이 발송되지 않습니다. 이 서버에 메일 발송이 아직 준비되지 않았습니다. 여기서 고른 내용은 저장되고, 준비되면 그대로 적용됩니다.",
+      smtpMissing:
+        "지금은 이메일이 발송되지 않습니다. 이 서버에 메일 발송이 아직 준비되지 않았습니다. 여기서 고른 내용은 저장되고, 준비되면 그대로 적용됩니다.",
       criticalLabel: "중요 보안",
       criticalDescription: "계정을 지키는 데 꼭 필요한 소식이라 끌 수 없습니다.",
       alwaysOn: "항상 받음",
       emails: {
         accountAccess: { label: "계정과 접근", description: "비밀번호, 2단계 인증, 멤버 권한이 바뀌었을 때" },
         collaboration: { label: "협업", description: "초대를 받거나 함께 쓰는 프로젝트가 바뀌었을 때" },
-        operations: { label: "서버 운영", description: "서버 상태나 메일 발송에 문제가 생겼을 때. 서버 관리자에게만 보냅니다." }
+        operations: {
+          label: "서버 운영",
+          description: "서버 상태나 메일 발송에 문제가 생겼을 때. 서버 관리자에게만 보냅니다."
+        }
       },
       saving: "저장 중…",
       save: "알림 설정 저장",
@@ -194,17 +204,32 @@ export const accountPages = defineMessages(
       },
       copy: {
         tokenCreated: { summary: "직접 만든 토큰이 아니라면 바로 폐기하세요.", title: "새 토큰을 만들었습니다" },
-        tokenRevoked: { summary: "이 토큰을 쓰던 도구와 자동화는 더 이상 접근할 수 없습니다.", title: "토큰을 폐기했습니다" },
-        tokenRotated: { summary: "이전 값은 더 이상 쓸 수 없습니다. 이 토큰을 쓰던 곳에 새 값을 넣으세요.", title: "토큰 값을 교체했습니다" },
+        tokenRevoked: {
+          summary: "이 토큰을 쓰던 도구와 자동화는 더 이상 접근할 수 없습니다.",
+          title: "토큰을 폐기했습니다"
+        },
+        tokenRotated: {
+          summary: "이전 값은 더 이상 쓸 수 없습니다. 이 토큰을 쓰던 곳에 새 값을 넣으세요.",
+          title: "토큰 값을 교체했습니다"
+        },
         mfaRequired: {
           action: "2단계 인증 켜기",
           summary: "관리자가 2단계 인증을 필수로 정했습니다. 기한 안에 켜지 않으면 다른 화면을 열 수 없습니다.",
           title: "2단계 인증을 켜야 합니다"
         },
-        organizationInvited: { summary: "초대 메일의 링크를 열어 수락하거나 거절하세요.", title: "조직 워크스페이스에 초대받았습니다" },
-        accountAccess: { summary: "직접 바꾼 것이 아니라면 관리자에게 알리세요.", title: "계정이나 접근 권한이 바뀌었습니다" },
+        organizationInvited: {
+          summary: "초대 메일의 링크를 열어 수락하거나 거절하세요.",
+          title: "조직 워크스페이스에 초대받았습니다"
+        },
+        accountAccess: {
+          summary: "직접 바꾼 것이 아니라면 관리자에게 알리세요.",
+          title: "계정이나 접근 권한이 바뀌었습니다"
+        },
         collaboration: { summary: "함께 쓰는 워크스페이스나 프로젝트를 확인하세요.", title: "협업 소식이 있습니다" },
-        criticalSecurity: { summary: "직접 한 일이 아니라면 관리자에게 바로 알리세요.", title: "계정 보안을 확인하세요" },
+        criticalSecurity: {
+          summary: "직접 한 일이 아니라면 관리자에게 바로 알리세요.",
+          title: "계정 보안을 확인하세요"
+        },
         operations: { summary: "관리자 콘솔의 운영 현황을 확인하세요.", title: "서버 운영 소식이 있습니다" }
       }
     },
@@ -262,15 +287,18 @@ export const accountPages = defineMessages(
       workspacesUnavailableTitle: "워크스페이스를 일시적으로 사용할 수 없습니다",
       workspacesUnavailableDescription: "워크스페이스 목록을 불러오지 못했습니다. 잠시 후 다시 시도하세요.",
       errors: {
-        unsupportedPath: "저장소에 Studio가 열 수 없는 경로의 파일이 있습니다. 파일 경로는 {limits}까지 열 수 있습니다. 주소 끝에 /tree/<브랜치>/<폴더>를 붙여 필요한 폴더만 열어 보세요.",
+        unsupportedPath:
+          "저장소에 Studio가 열 수 없는 경로의 파일이 있습니다. 파일 경로는 {limits}까지 열 수 있습니다. 주소 끝에 /tree/<브랜치>/<폴더>를 붙여 필요한 폴더만 열어 보세요.",
         invalidInput: "프로젝트 이름과 주소를 확인하고 다시 시도하세요.",
         generic: "저장소를 가져오지 못했습니다. 잠시 후 다시 시도하세요.",
         outcomeUnknown: "프로젝트가 만들어졌을 수 있습니다. 워크스페이스에서 먼저 확인한 뒤 다시 시도하세요.",
         signedOut: "세션이 종료되어 로그아웃되었습니다. 다시 로그인한 뒤 시도하세요.",
         forbidden: "이 워크스페이스에 프로젝트를 만들 권한이 없습니다. 다른 워크스페이스를 고르세요.",
-        notFound: "저장소나 브랜치·태그·폴더를 찾을 수 없습니다. 주소를 확인하세요. 비공개 저장소라면 프로젝트 설정의 Git 연동에서 계정을 먼저 연결하세요.",
+        notFound:
+          "저장소나 브랜치·태그·폴더를 찾을 수 없습니다. 주소를 확인하세요. 비공개 저장소라면 프로젝트 설정의 Git 연동에서 계정을 먼저 연결하세요.",
         slugTaken: "이미 있는 프로젝트 주소입니다. 주소를 바꾸거나 다른 워크스페이스를 고르세요.",
-        tooLarge: "저장소가 너무 커서 가져올 수 없습니다. Studio는 {limits}까지 엽니다. 주소 끝에 /tree/<브랜치>/<폴더>를 붙여 필요한 폴더만 열어 보세요.",
+        tooLarge:
+          "저장소가 너무 커서 가져올 수 없습니다. Studio는 {limits}까지 엽니다. 주소 끝에 /tree/<브랜치>/<폴더>를 붙여 필요한 폴더만 열어 보세요.",
         rateLimited: "Git 호스트의 요청 한도에 도달했습니다. 잠시 후 다시 시도하세요.",
         timeout: "저장소를 가져오는 데 시간이 너무 오래 걸렸습니다. 필요한 폴더만 열거나 잠시 후 다시 시도하세요."
       }
@@ -305,11 +333,13 @@ export const accountPages = defineMessages(
   {
     tokens: {
       sectionTitle: "Personal tokens",
-      sectionDescription: "Keys that command-line tools and automation use instead of your password. Anyone holding a token can act as you.",
+      sectionDescription:
+        "Keys that command-line tools and automation use instead of your password. Anyone holding a token can act as you.",
       processing: "Working…",
       rotate: {
         confirmLabel: "Get new value",
-        description: "The current value of ‘{name}’ stops working right away. Get the new value and replace it everywhere this token is used.",
+        description:
+          "The current value of ‘{name}’ stops working right away. Get the new value and replace it everywhere this token is used.",
         title: "Rotate this token?"
       },
       revoke: {
@@ -324,7 +354,8 @@ export const accountPages = defineMessages(
       copy: "Copy token",
       dismiss: "I've saved it, close",
       emptyTitle: "No tokens yet",
-      emptyBody: "Create one when a command-line tool or automation needs to reach your projects. You don't need one if you only work in the browser.",
+      emptyBody:
+        "Create one when a command-line tool or automation needs to reach your projects. You don't need one if you only work in the browser.",
       newToken: "New token",
       listTitle: "Your tokens",
       listDescription: "Revoke tokens you no longer use.",
@@ -401,7 +432,8 @@ export const accountPages = defineMessages(
         reauthenticate: "For security, sign in again and retry the token action.",
         forbidden: "You don't have permission to do this with the token.",
         conflict: "The token is already expired or revoked, or the project can't be used right now. Refresh the page.",
-        invalidInput: "Check the name, permissions and expiry date. An administrator may have set a shorter maximum lifetime.",
+        invalidInput:
+          "Check the name, permissions and expiry date. An administrator may have set a shorter maximum lifetime.",
         server: "A server problem stopped this. Refresh the token list to check its state, then try again."
       }
     },
@@ -409,13 +441,15 @@ export const accountPages = defineMessages(
       title: "Linked sign-ins",
       description: "Company accounts you use to sign in to NURITEO.",
       emptyTitle: "No company accounts linked",
-      emptyBody: "You sign in with email and password for now. If the sign-in screen shows a company account button, sign in with it and it will appear here.",
+      emptyBody:
+        "You sign in with email and password for now. If the sign-in screen shows a company account button, sign in with it and it will appear here.",
       footer: "You can't unlink your last remaining sign-in method.",
       unlinkAria: "Unlink {provider}",
       unlink: "Unlink",
       unlinking: "Unlinking…",
       confirmTitle: "Unlink this company account?",
-      confirmDescription: "You will no longer be able to sign in with your {provider} account. First make sure you have another way to sign in, such as email and password. Your projects and files stay as they are.",
+      confirmDescription:
+        "You will no longer be able to sign in with your {provider} account. First make sure you have another way to sign in, such as email and password. Your projects and files stay as they are.",
       fallbackProvider: "company",
       linked: "Linked {date}",
       neverUsed: "{linked} · Not used to sign in yet",
@@ -427,14 +461,21 @@ export const accountPages = defineMessages(
     notificationPreferences: {
       title: "Email notifications",
       description: "Choose what you also want by email. Everything still arrives in your inbox, whatever you choose.",
-      smtpMissing: "Email isn't being sent right now: this server isn't set up to send mail yet. Your choices are saved and apply once it is.",
+      smtpMissing:
+        "Email isn't being sent right now: this server isn't set up to send mail yet. Your choices are saved and apply once it is.",
       criticalLabel: "Critical security",
       criticalDescription: "These are essential to keeping your account safe, so they can't be turned off.",
       alwaysOn: "Always on",
       emails: {
-        accountAccess: { label: "Account and access", description: "When your password, two-step verification or member permissions change" },
+        accountAccess: {
+          label: "Account and access",
+          description: "When your password, two-step verification or member permissions change"
+        },
         collaboration: { label: "Collaboration", description: "When you're invited or a shared project changes" },
-        operations: { label: "Server operations", description: "When there's a problem with server health or mail delivery. Sent to server administrators only." }
+        operations: {
+          label: "Server operations",
+          description: "When there's a problem with server health or mail delivery. Sent to server administrators only."
+        }
       },
       saving: "Saving…",
       save: "Save notification settings",
@@ -493,31 +534,55 @@ export const accountPages = defineMessages(
         server: "A server problem stopped this. Your notification is unchanged. Try again in a moment."
       },
       copy: {
-        tokenCreated: { summary: "If you didn't create this token, revoke it right away.", title: "A new token was created" },
-        tokenRevoked: { summary: "Tools and automation that used this token can no longer get in.", title: "A token was revoked" },
-        tokenRotated: { summary: "The old value no longer works. Put the new value wherever this token is used.", title: "A token value was rotated" },
+        tokenCreated: {
+          summary: "If you didn't create this token, revoke it right away.",
+          title: "A new token was created"
+        },
+        tokenRevoked: {
+          summary: "Tools and automation that used this token can no longer get in.",
+          title: "A token was revoked"
+        },
+        tokenRotated: {
+          summary: "The old value no longer works. Put the new value wherever this token is used.",
+          title: "A token value was rotated"
+        },
         mfaRequired: {
           action: "Turn on two-step verification",
-          summary: "An administrator made two-step verification required. If you don't turn it on in time, other screens won't open.",
+          summary:
+            "An administrator made two-step verification required. If you don't turn it on in time, other screens won't open.",
           title: "Two-step verification is required"
         },
-        organizationInvited: { summary: "Open the link in the invitation email to accept or decline.", title: "You're invited to an organization workspace" },
-        accountAccess: { summary: "If you didn't make this change, tell an administrator.", title: "Your account or access changed" },
+        organizationInvited: {
+          summary: "Open the link in the invitation email to accept or decline.",
+          title: "You're invited to an organization workspace"
+        },
+        accountAccess: {
+          summary: "If you didn't make this change, tell an administrator.",
+          title: "Your account or access changed"
+        },
         collaboration: { summary: "Check your shared workspaces and projects.", title: "There's collaboration news" },
-        criticalSecurity: { summary: "If this wasn't you, tell an administrator right away.", title: "Check your account security" },
-        operations: { summary: "Check operations status in the admin console.", title: "There's server operations news" }
+        criticalSecurity: {
+          summary: "If this wasn't you, tell an administrator right away.",
+          title: "Check your account security"
+        },
+        operations: {
+          summary: "Check operations status in the admin console.",
+          title: "There's server operations news"
+        }
       }
     },
     invitation: {
       title: "Workspace invitation",
       loading: "Loading workspace invitation",
       panelTitle: "Join a shared workspace",
-      panelDescription: "If you accept, this organization's workspace is added to your list. A declined invitation can't be used again.",
+      panelDescription:
+        "If you accept, this organization's workspace is added to your list. A declined invitation can't be used again.",
       accept: "Accept invitation",
       decline: "Decline",
       goToWorkspaces: "Go to my workspaces",
       invalidTitle: "This invitation link isn't valid",
-      invalidBody: "Open the full link you received again. If it still doesn't work, ask the person who invited you for a new link.",
+      invalidBody:
+        "Open the full link you received again. If it still doesn't work, ask the person who invited you for a new link.",
       invalidToken: "The invitation link is missing or invalid."
     },
     workspaceCreate: {
@@ -540,7 +605,8 @@ export const accountPages = defineMessages(
       githubTitle: "Open a GitHub repository",
       gitlabTitle: "Open a GitLab repository",
       formTitle: "Create a project from a repository",
-      formDescription: "Imports the repository into a new project and opens the studio. The original repository isn't changed.",
+      formDescription:
+        "Imports the repository into a new project and opens the studio. The original repository isn't changed.",
       noWorkspaces: "You have no workspace where you can create projects.",
       viewWorkspaces: "View workspaces",
       workspaceLabel: "Workspace",
@@ -562,15 +628,18 @@ export const accountPages = defineMessages(
       workspacesUnavailableTitle: "Workspaces are temporarily unavailable",
       workspacesUnavailableDescription: "Couldn't load your workspaces. Try again in a moment.",
       errors: {
-        unsupportedPath: "The repository has files at paths Studio can't open. File paths can be up to {limits}. Add /tree/<branch>/<folder> to the end of the URL to open only the folder you need.",
+        unsupportedPath:
+          "The repository has files at paths Studio can't open. File paths can be up to {limits}. Add /tree/<branch>/<folder> to the end of the URL to open only the folder you need.",
         invalidInput: "Check the project name and address, then try again.",
         generic: "Couldn't import the repository. Try again in a moment.",
         outcomeUnknown: "The project may have been created. Check the workspace before trying again.",
         signedOut: "Your session ended and you were signed out. Sign in again and retry.",
         forbidden: "You can't create projects in this workspace. Choose another workspace.",
-        notFound: "Couldn't find the repository, or the branch, tag or folder. Check the address. For a private repository, connect your account first under Git integration in project settings.",
+        notFound:
+          "Couldn't find the repository, or the branch, tag or folder. Check the address. For a private repository, connect your account first under Git integration in project settings.",
         slugTaken: "That project address is already taken. Change it or choose another workspace.",
-        tooLarge: "The repository is too large to import. Studio opens up to {limits}. Add /tree/<branch>/<folder> to the end of the URL to open only the folder you need.",
+        tooLarge:
+          "The repository is too large to import. Studio opens up to {limits}. Add /tree/<branch>/<folder> to the end of the URL to open only the folder you need.",
         rateLimited: "The Git host's request limit was reached. Try again in a moment.",
         timeout: "Importing the repository took too long. Open only the folder you need, or try again in a moment."
       }

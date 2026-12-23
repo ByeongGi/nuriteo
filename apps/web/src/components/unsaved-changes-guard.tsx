@@ -9,7 +9,10 @@ import { useMessages } from "#src/i18n/i18n-provider.tsx";
 let isLeaving = false;
 
 /** Asks before a link or closing the tab throws away changes. */
-export function UnsavedChangesGuard({ description, when }: Readonly<{
+export function UnsavedChangesGuard({
+  description,
+  when
+}: Readonly<{
   description?: string;
   when: boolean;
 }>) {
@@ -28,15 +31,16 @@ export function UnsavedChangesGuard({ description, when }: Readonly<{
 
     function confirmInternalNavigation(event: MouseEvent) {
       if (
-        isLeaving
-        || event.defaultPrevented
-        || event.button !== 0
-        || event.metaKey
-        || event.ctrlKey
-        || event.shiftKey
-        || event.altKey
-        || !(event.target instanceof Element)
-      ) return;
+        isLeaving ||
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.target instanceof Element)
+      )
+        return;
 
       const link = event.target.closest<HTMLAnchorElement>("a[href]");
       if (!link || link.target === "_blank" || link.hasAttribute("download")) return;
@@ -66,7 +70,9 @@ export function UnsavedChangesGuard({ description, when }: Readonly<{
     // Clicking the original link keeps its own behaviour, such as the full page load Studio needs.
     if (link.isConnected) link.click();
     else window.location.assign(link.href);
-    window.setTimeout(() => { isLeaving = false; }, 1_000);
+    window.setTimeout(() => {
+      isLeaving = false;
+    }, 1_000);
   }
 
   return (

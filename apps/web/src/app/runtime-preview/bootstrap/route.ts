@@ -15,14 +15,17 @@ export async function GET(request: Request): Promise<NextResponse> {
   const verification = await verifySignedPreviewBinding(previewSigningKey() ?? "", binding.runtimeId, binding.port);
   if (verification !== "valid") return new NextResponse(null, { status: verification === "expired" ? 410 : 404 });
 
-  return new NextResponse(previewBootstrapDocument({
-    applicationOrigin: configuration.applicationOrigin,
-    binding: binding.label,
-    runtimeId: binding.runtimeId
-  }), {
-    headers: previewBootstrapHeaders(configuration.applicationOrigin),
-    status: 200
-  });
+  return new NextResponse(
+    previewBootstrapDocument({
+      applicationOrigin: configuration.applicationOrigin,
+      binding: binding.label,
+      runtimeId: binding.runtimeId
+    }),
+    {
+      headers: previewBootstrapHeaders(configuration.applicationOrigin),
+      status: 200
+    }
+  );
 }
 
 function previewBootstrapHeaders(applicationOrigin: string): HeadersInit {

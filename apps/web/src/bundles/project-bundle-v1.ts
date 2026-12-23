@@ -300,10 +300,7 @@ export class BoundedProjectBundleBlobSink implements ProjectBundleV1Sink<Bounded
     this.#peakBufferedBytes = Math.max(this.#peakBufferedBytes, nextBytes);
   }
 
-  async complete(
-    metadata: ProjectBundleV1StreamMetadata,
-    signal: AbortSignal | undefined
-  ): Promise<BoundedBlobResult> {
+  async complete(metadata: ProjectBundleV1StreamMetadata, signal: AbortSignal | undefined): Promise<BoundedBlobResult> {
     this.#assertOpen();
     assertNotAborted(signal);
     if (metadata.physicalBytes !== this.#bufferedBytes) {
@@ -367,10 +364,7 @@ export interface ProjectBundleMultipartPlan {
   readonly finalPartBytes: number;
 }
 
-export function planProjectBundleMultipart(
-  physicalBytes: number,
-  partSizeBytes: number
-): ProjectBundleMultipartPlan {
+export function planProjectBundleMultipart(physicalBytes: number, partSizeBytes: number): ProjectBundleMultipartPlan {
   assertMultipartPartSize(partSizeBytes);
   if (!Number.isSafeInteger(physicalBytes) || physicalBytes < 1) {
     throw new RangeError("Project Bundle multipart payload size is invalid.");
@@ -387,8 +381,7 @@ export function planProjectBundleMultipart(
  * Slices the archive byte stream independently of file boundaries. Full parts
  * are exactly partSizeBytes; only the final part may be smaller than 5 MiB.
  */
-export class ProjectBundleMultipartSink<Receipt>
-  implements ProjectBundleV1Sink<ProjectBundleMultipartResult<Receipt>> {
+export class ProjectBundleMultipartSink<Receipt> implements ProjectBundleV1Sink<ProjectBundleMultipartResult<Receipt>> {
   readonly #partSizeBytes: number;
   readonly #upload: (part: ProjectBundleMultipartPart) => Promise<Receipt>;
   readonly #abortUpload: (reason: unknown) => Promise<void>;

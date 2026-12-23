@@ -11,7 +11,10 @@ const test = fs.readFileSync("packages/node-runtime/test/wasm/wasm-adapters.test
 
 assert(matrix.schemaVersion === 1, "unexpected WASM tool adapter schema");
 assert(matrix.requirements.supportedAdaptersMustHaveHash === true, "supported adapters must require hash");
-assert(matrix.requirements.supportedAdaptersMustHaveExportContract === true, "supported adapters must require export contract");
+assert(
+  matrix.requirements.supportedAdaptersMustHaveExportContract === true,
+  "supported adapters must require export contract"
+);
 assert(source.includes("verifyWasmAdapterManifest"), "missing adapter manifest verifier");
 assert(matrix.systemWasmBaseline.rustc === "1.97.1", "system WASM Rust baseline drifted");
 assert(matrix.systemWasmBaseline.rebuildHashStable === true, "system WASM rebuild evidence missing");
@@ -37,7 +40,10 @@ for (const candidate of matrix.viteEcosystemCandidates) {
     assert(test.includes(candidate.wasmPackage), `fixture missing wasm package: ${candidate.wasmPackage}`);
   } else {
     assert(replacement.wasmPackage === null, `native-only candidate must not claim wasm package: ${candidate.package}`);
-    assert(candidate.fallbackPolicy === "deny-native", `native-only candidate must deny native fallback: ${candidate.package}`);
+    assert(
+      candidate.fallbackPolicy === "deny-native",
+      `native-only candidate must deny native fallback: ${candidate.package}`
+    );
   }
 }
 

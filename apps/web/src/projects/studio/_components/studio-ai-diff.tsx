@@ -26,7 +26,11 @@ export function StudioAiDiff({ after, before, path, themePreference }: Props) {
       <DiffEditor
         height="100%"
         language={editorLanguageForPath(path)}
-        loading={<div className="grid h-full place-items-center text-xs text-muted-foreground" role="status">{preparing}</div>}
+        loading={
+          <div className="grid h-full place-items-center text-xs text-muted-foreground" role="status">
+            {preparing}
+          </div>
+        }
         modified={after}
         original={before}
         options={{

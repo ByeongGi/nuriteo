@@ -9,7 +9,10 @@ import { PageTabs } from "#src/components/ui/page-tabs.tsx";
 import { Page } from "#src/components/ui/page.tsx";
 import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
 
-export default async function TeamLayout({ children, params }: Readonly<{
+export default async function TeamLayout({
+  children,
+  params
+}: Readonly<{
   children: ReactNode;
   params: Promise<{ teamId: string; workspaceId: string }>;
 }>) {
@@ -36,6 +39,13 @@ export default async function TeamLayout({ children, params }: Readonly<{
   } catch (error) {
     unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
-    return <EntryUnavailable title={w.teams.loadFailed} description={w.common.tryAgainLater} reference={safeRequestReference(error)} retryHref={base} />;
+    return (
+      <EntryUnavailable
+        title={w.teams.loadFailed}
+        description={w.common.tryAgainLater}
+        reference={safeRequestReference(error)}
+        retryHref={base}
+      />
+    );
   }
 }

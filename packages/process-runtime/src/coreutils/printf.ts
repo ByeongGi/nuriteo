@@ -6,7 +6,7 @@ import { utility } from "./lib/util.ts";
 const USAGE = "FORMAT [ARGUMENT]...";
 const SUMMARY = [
   "Print ARGUMENT(s) according to FORMAT, reusing FORMAT while arguments remain.",
-  "Escapes: \\\" \\\\ \\a \\b \\c (stop) \\e \\f \\n \\r \\t \\v \\NNN \\xHH \\uHHHH \\UHHHHHHHH.",
+  'Escapes: \\" \\\\ \\a \\b \\c (stop) \\e \\f \\n \\r \\t \\v \\NNN \\xHH \\uHHHH \\UHHHHHHHH.',
   "Conversions: %d %i %o %u %x %X %f %F %e %E %g %G %a %A %c %s, %b (ARGUMENT's escapes, octal as \\0NNN),",
   "%q (ARGUMENT quoted for reuse as shell input) and %%. Numbers may be 'c (the byte's code), 0x hex or 0 octal.",
   "Floating conversions use IEEE binary128, as long double on the reference; bytes are not decoded (C locale).",

@@ -26,7 +26,13 @@ function ChoiceFieldPreview() {
   return (
     <div className="grid max-w-xl gap-6">
       <CheckboxField label="보안 변경을 확인했습니다" description="동의나 위험 확인처럼 명시적인 선택에 사용합니다." />
-      <SwitchField appearance="card" label="자동 백업" description="지속되는 켜기·끄기 설정에 사용합니다." checked={enabled} onCheckedChange={setEnabled} />
+      <SwitchField
+        appearance="card"
+        label="자동 백업"
+        description="지속되는 켜기·끄기 설정에 사용합니다."
+        checked={enabled}
+        onCheckedChange={setEnabled}
+      />
       <RadioCardGroup
         label="MFA 정책"
         name="mfaMode"

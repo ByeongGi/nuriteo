@@ -29,7 +29,8 @@ export const backups = defineMessages(
       everyHours: "{hours}시간마다",
       off: "꺼짐",
       issuesTitle: "확인이 필요한 항목",
-      keptDescription: "검증하면 백업 파일이 손상되지 않았는지 확인합니다. 실제 복구는 서버에서 nuriteo-server backup restore 명령으로 실행합니다.",
+      keptDescription:
+        "검증하면 백업 파일이 손상되지 않았는지 확인합니다. 실제 복구는 서버에서 nuriteo-server backup restore 명령으로 실행합니다.",
       pointDescription: "{size} · 파일 {count}개 · {retention}",
       verifyLabel: "{time} 백업 검증",
       verify: "검증",
@@ -100,7 +101,8 @@ export const backups = defineMessages(
       backupTime: "백업 기준 시각",
       backupTimezone: "백업 기준 시간대",
       retention: "보관할 백업 수",
-      retentionDescription: "개수를 넘는 오래된 백업은 삭제 대상이 됩니다. 개수를 줄이면 되돌릴 수 있는 시점도 줄어듭니다.",
+      retentionDescription:
+        "개수를 넘는 오래된 백업은 삭제 대상이 됩니다. 개수를 줄이면 되돌릴 수 있는 시점도 줄어듭니다.",
       daily: "일간 백업",
       dailyDescription: "하루에 하나씩 남깁니다.",
       weekly: "주간 백업",
@@ -150,7 +152,8 @@ export const backups = defineMessages(
       backupNow: "지금 백업",
       backupNowDescription: "현재 데이터로 백업을 하나 만듭니다. 업데이트나 큰 변경 전에 실행하세요.",
       drill: "복구 훈련",
-      drillDescription: "가장 최근 백업을 별도 공간에 복원해 실제로 되돌릴 수 있는지 확인합니다. 운영 중인 데이터는 바뀌지 않습니다.",
+      drillDescription:
+        "가장 최근 백업을 별도 공간에 복원해 실제로 되돌릴 수 있는지 확인합니다. 운영 중인 데이터는 바뀌지 않습니다.",
       runDrill: "복구 훈련 실행",
       prune: "오래된 백업 삭제",
       nothingToPrune: "보관 기간이 지나 삭제할 백업이 없습니다.",
@@ -158,15 +161,18 @@ export const backups = defineMessages(
       pruneDescription: "삭제한 백업으로는 다시 복구할 수 없습니다. 보관 기간이 남은 백업은 그대로 유지됩니다.",
       deleteCount: "{count}개 삭제",
       confirmTitle: "오래된 백업 {count}개를 삭제할까요?",
-      confirmDescription: "삭제한 백업은 되살릴 수 없고, 그 시점으로 복구할 수도 없습니다. 보관 기간이 남은 백업은 유지됩니다.",
+      confirmDescription:
+        "삭제한 백업은 되살릴 수 없고, 그 시점으로 복구할 수도 없습니다. 보관 기간이 남은 백업은 유지됩니다.",
       requesting: "요청하는 중…"
     }
   },
   {
     invalidPolicy: "Check that the schedule and retention counts are within the allowed range.",
     hook: {
-      saved: "Saved the backup settings and recorded the change in the audit log. They apply from the next automatic backup.",
-      queued: "Queued: {action}. It continues even if you close this page, and the result appears in the overview's job history.",
+      saved:
+        "Saved the backup settings and recorded the change in the audit log. They apply from the next automatic backup.",
+      queued:
+        "Queued: {action}. It continues even if you close this page, and the result appears in the overview's job history.",
       reauth: "For security, sign in again and try again.",
       forbidden: "You do not have permission to manage backups.",
       busy: "Another backup operation is running. Try again when it finishes.",
@@ -190,7 +196,8 @@ export const backups = defineMessages(
       everyHours: "Every {hours} h",
       off: "Off",
       issuesTitle: "Needs attention",
-      keptDescription: "Verifying checks that a backup file is not damaged. Actual restores run on the server with the nuriteo-server backup restore command.",
+      keptDescription:
+        "Verifying checks that a backup file is not damaged. Actual restores run on the server with the nuriteo-server backup restore command.",
       pointDescription: "{size} · {count} files · {retention}",
       verifyLabel: "Verify the {time} backup",
       verify: "Verify",
@@ -218,7 +225,8 @@ export const backups = defineMessages(
         },
         consecutive_failures: {
           title: "Backups keep failing",
-          description: "Check the failed backups in the job history, and check the backup storage connection and free space."
+          description:
+            "Check the failed backups in the job history, and check the backup storage connection and free space."
         },
         latest_backup_overdue: {
           title: "The last backup is old",
@@ -261,7 +269,8 @@ export const backups = defineMessages(
       backupTime: "Backup start time",
       backupTimezone: "Backup time zone",
       retention: "Backups to keep",
-      retentionDescription: "Older backups beyond these counts are deleted. Lower counts mean fewer points to roll back to.",
+      retentionDescription:
+        "Older backups beyond these counts are deleted. Lower counts mean fewer points to roll back to.",
       daily: "Daily backups",
       dailyDescription: "Keeps one per day.",
       weekly: "Weekly backups",
@@ -311,7 +320,8 @@ export const backups = defineMessages(
       backupNow: "Back up now",
       backupNowDescription: "Creates a backup of the current data. Run it before an update or a large change.",
       drill: "Restore drill",
-      drillDescription: "Restores the latest backup into a separate space to confirm it can really be restored. Live data is not changed.",
+      drillDescription:
+        "Restores the latest backup into a separate space to confirm it can really be restored. Live data is not changed.",
       runDrill: "Run restore drill",
       prune: "Delete old backups",
       nothingToPrune: "No backups are past retention.",
@@ -319,7 +329,8 @@ export const backups = defineMessages(
       pruneDescription: "Deleted backups cannot be restored from. Backups still within retention are kept.",
       deleteCount: "Delete {count}",
       confirmTitle: "Delete {count} old backups?",
-      confirmDescription: "Deleted backups cannot be recovered, and you cannot restore to those points. Backups still within retention are kept.",
+      confirmDescription:
+        "Deleted backups cannot be recovered, and you cannot restore to those points. Backups still within retention are kept.",
       requesting: "Requesting…"
     }
   }

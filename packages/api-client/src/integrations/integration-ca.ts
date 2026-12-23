@@ -47,10 +47,7 @@ export async function listIntegrationCas(
   integrationId: string,
   options: DomainRequestOptions = {}
 ): Promise<ApiResult<IntegrationCaCollection>> {
-  return validatedResult(
-    await client.get<unknown>(path(type, integrationId), options),
-    parseCollection
-  );
+  return validatedResult(await client.get<unknown>(path(type, integrationId), options), parseCollection);
 }
 
 export async function stageIntegrationCa(

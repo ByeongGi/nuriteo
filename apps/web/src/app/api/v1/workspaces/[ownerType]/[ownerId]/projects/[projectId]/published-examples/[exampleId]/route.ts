@@ -16,10 +16,7 @@ interface Context {
 
 async function pathFor(request: Request, context: Context) {
   const { exampleId, ownerId, ownerType, projectId } = await context.params;
-  return exactPublishedExamplePath(
-    request,
-    publishedExampleItemPath(ownerType, ownerId, projectId, exampleId)
-  );
+  return exactPublishedExamplePath(request, publishedExampleItemPath(ownerType, ownerId, projectId, exampleId));
 }
 
 export async function PATCH(request: Request, context: Context): Promise<Response> {

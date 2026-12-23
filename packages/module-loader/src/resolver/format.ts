@@ -25,7 +25,12 @@ export function extname(path: string): string {
   return "";
 }
 
-const FIXED: Readonly<Record<string, ModuleFormat>> = { ".mjs": "module", ".cjs": "commonjs", ".json": "json", ".wasm": "wasm" };
+const FIXED: Readonly<Record<string, ModuleFormat>> = {
+  ".mjs": "module",
+  ".cjs": "commonjs",
+  ".json": "json",
+  ".wasm": "wasm"
+};
 
 function format(value: ModuleFormat): FormatDecision {
   return { kind: "format", format: value };

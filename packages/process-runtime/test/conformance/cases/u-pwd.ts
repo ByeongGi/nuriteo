@@ -10,8 +10,10 @@ export const CASES: readonly Case[] = [
   { name: "logical-relative-pwd", script: "cd dir && PWD=dir env pwd -L" },
   { name: "logical-dot-dot-pwd", script: "cd dir/sub && PWD=/tmp/../tmp env pwd -L" },
   { name: "logical-explicit-pwd", script: "cd dir && PWD=/tmp/t/u-pwd.logical-explicit-pwd/dirlink env pwd -L" },
-  { name: "logical-explicit-pwd-physical", script: "cd dir && PWD=/tmp/t/u-pwd.logical-explicit-pwd-physical/dirlink env pwd" },
+  {
+    name: "logical-explicit-pwd-physical",
+    script: "cd dir && PWD=/tmp/t/u-pwd.logical-explicit-pwd-physical/dirlink env pwd"
+  },
   { name: "extra-operand", script: "env pwd x; echo status $?", stderr: "exact" },
   { name: "bad-option", script: "env pwd -z; echo status $?", stderr: "exact" }
 ];
-

@@ -28,7 +28,15 @@ export class PreviewRelay {
     this.trace = trace || null;
   }
 
-  async request({ sessionId, origin, projectId, path = "/", method = "GET", headers = {}, body = "" }: PreviewRelayRequest): Promise<Response> {
+  async request({
+    sessionId,
+    origin,
+    projectId,
+    path = "/",
+    method = "GET",
+    headers = {},
+    body = ""
+  }: PreviewRelayRequest): Promise<Response> {
     const span = this.trace?.startSpan({
       category: "preview",
       name: "preview-relay.request",
@@ -84,10 +92,12 @@ export function createPreviewRelay(options: PreviewRelayOptions): PreviewRelay {
 }
 
 function isConnectionRefused(error: unknown): boolean {
-  return typeof error === "object"
-    && error !== null
-    && "code" in error
-    && (error as { code?: unknown }).code === "ECONNREFUSED";
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "ECONNREFUSED"
+  );
 }
 
 function errorCode(error: unknown): string {

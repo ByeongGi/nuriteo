@@ -77,7 +77,10 @@ export class PythonWasiProjectAdapter {
     this.projectRoot = normalizeAbsolute(options.projectRoot, "EPYTHONPROJECTPATH");
     this.stdlibRoot = normalizeAbsolute(options.stdlibRoot, "EPYTHONSTDLIBPATH");
     if (this.projectRoot === "/" || this.stdlibRoot === "/") {
-      throw toolingError("EPYTHONPROJECTPATH", "Python project and stdlib roots must be narrower than the filesystem root");
+      throw toolingError(
+        "EPYTHONPROJECTPATH",
+        "Python project and stdlib roots must be narrower than the filesystem root"
+      );
     }
     if (isWithin(this.stdlibRoot, this.projectRoot) || isWithin(this.projectRoot, this.stdlibRoot)) {
       throw toolingError("EPYTHONSTDLIBPATH", "Python stdlib and project roots must not overlap");
@@ -108,27 +111,34 @@ export class PythonWasiProjectAdapter {
     throwIfAborted(options.signal);
 
     const controller = new AbortController();
-    const forwardAbort = (): void => controller.abort(toolingError("EPYTHONCANCELLED", "Python execution was cancelled"));
+    const forwardAbort = (): void =>
+      controller.abort(toolingError("EPYTHONCANCELLED", "Python execution was cancelled"));
     options.signal?.addEventListener("abort", forwardAbort, { once: true });
     const runtime = await this.#loadRuntime();
-    const timeout = setTimeout(() => controller.abort(toolingError("EPYTHONTIMEOUT", `Python execution exceeded ${this.limits.timeoutMs} ms`)), this.limits.timeoutMs);
+    const timeout = setTimeout(
+      () => controller.abort(toolingError("EPYTHONTIMEOUT", `Python execution exceeded ${this.limits.timeoutMs} ms`)),
+      this.limits.timeoutMs
+    );
 
     try {
-      const result = await raceAbort(runtime.execute({
-        scriptPath: resolvedScript,
-        argv: [resolvedScript, ...(options.args ?? [])],
-        cwd: this.projectRoot,
-        env,
-        stdin,
-        pythonPath: [this.projectRoot, this.stdlibRoot],
-        mounts: [
-          { guestPath: this.projectRoot, hostPath: this.projectRoot, access: "read-write" },
-          { guestPath: this.stdlibRoot, hostPath: this.stdlibRoot, access: "read-only" }
-        ],
-        limits: { ...this.limits },
-        capabilities: { directTcp: false, directUdp: false, fetch: false },
-        signal: controller.signal
-      }), controller.signal);
+      const result = await raceAbort(
+        runtime.execute({
+          scriptPath: resolvedScript,
+          argv: [resolvedScript, ...(options.args ?? [])],
+          cwd: this.projectRoot,
+          env,
+          stdin,
+          pythonPath: [this.projectRoot, this.stdlibRoot],
+          mounts: [
+            { guestPath: this.projectRoot, hostPath: this.projectRoot, access: "read-write" },
+            { guestPath: this.stdlibRoot, hostPath: this.stdlibRoot, access: "read-only" }
+          ],
+          limits: { ...this.limits },
+          capabilities: { directTcp: false, directUdp: false, fetch: false },
+          signal: controller.signal
+        }),
+        controller.signal
+      );
       assertBytes(result.stdout, this.limits.stdioBytes, "EPYTHONSTDIOLIMIT", "Python stdout");
       assertBytes(result.stderr, this.limits.stdioBytes, "EPYTHONSTDIOLIMIT", "Python stderr");
       if (result.peakMemoryBytes !== undefined && result.peakMemoryBytes > this.limits.memoryBytes) {
@@ -147,7 +157,8 @@ export class PythonWasiProjectAdapter {
   }
 
   #resolveProjectPath(value: string): string {
-    if (!value || value.includes("\0")) throw toolingError("EPYTHONPROJECTPATH", "Python script path must be non-empty and contain no NUL bytes");
+    if (!value || value.includes("\0"))
+      throw toolingError("EPYTHONPROJECTPATH", "Python script path must be non-empty and contain no NUL bytes");
     const resolved = normalize(value.startsWith("/") ? value : join(this.projectRoot, value));
     if (resolved !== this.projectRoot && !resolved.startsWith(`${this.projectRoot}/`)) {
       throw toolingError("EPYTHONPROJECTPATH", `Python script is outside the project: ${value}`);
@@ -174,7 +185,9 @@ async function raceAbort(
     };
     const abort = (): void => {
       const reason = signal.reason;
-      finish(() => reject(reason instanceof Error ? reason : toolingError("EPYTHONCANCELLED", "Python execution was cancelled")));
+      finish(() =>
+        reject(reason instanceof Error ? reason : toolingError("EPYTHONCANCELLED", "Python execution was cancelled"))
+      );
     };
     signal.addEventListener("abort", abort, { once: true });
     execution.then(
@@ -190,7 +203,8 @@ function throwIfAborted(signal?: AbortSignal): void {
 }
 
 function normalizeAbsolute(value: string, code: string): string {
-  if (!value.startsWith("/") || value.includes("\0")) throw toolingError(code, `path must be absolute and contain no NUL bytes: ${value}`);
+  if (!value.startsWith("/") || value.includes("\0"))
+    throw toolingError(code, `path must be absolute and contain no NUL bytes: ${value}`);
   return normalize(value);
 }
 
@@ -199,7 +213,8 @@ function isWithin(value: string, root: string): boolean {
 }
 
 function positiveLimit(value: number, name: string): number {
-  if (!Number.isSafeInteger(value) || value <= 0) throw toolingError("EPYTHONLIMIT", `invalid Python ${name}: ${value}`);
+  if (!Number.isSafeInteger(value) || value <= 0)
+    throw toolingError("EPYTHONLIMIT", `invalid Python ${name}: ${value}`);
   return value;
 }
 

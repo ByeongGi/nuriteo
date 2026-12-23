@@ -5,8 +5,14 @@ import { checksumReply, NR } from "../fake-kernel.ts";
 const CALLS = 20_000;
 
 function isEndpoint(value: unknown): value is ChannelEndpoint {
-  return typeof value === "object" && value !== null && "channel" in value && value.channel instanceof SharedArrayBuffer &&
-    "doorbell" in value && value.doorbell instanceof SharedArrayBuffer;
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "channel" in value &&
+    value.channel instanceof SharedArrayBuffer &&
+    "doorbell" in value &&
+    value.doorbell instanceof SharedArrayBuffer
+  );
 }
 
 addEventListener("message", (event: MessageEvent<unknown>) => {
@@ -24,7 +30,13 @@ addEventListener("message", (event: MessageEvent<unknown>) => {
     if (result.value !== expected.ret || result.outputs[0]?.[0] !== expected.echo[0]) mismatches += 1;
   }
   const elapsed = performance.now() - started;
-  postMessage({ kind: "synced", calls: CALLS, mismatches, microsPerCall: (elapsed * 1000) / CALLS, pid: client.call(NR.getpid, []).value });
+  postMessage({
+    kind: "synced",
+    calls: CALLS,
+    mismatches,
+    microsPerCall: (elapsed * 1000) / CALLS,
+    pid: client.call(NR.getpid, []).value
+  });
   parked.then(
     (woke) => postMessage({ kind: "result", parkValue: woke.value }),
     (error: unknown) => postMessage({ kind: "result", parkError: error instanceof Error ? error.name : String(error) })

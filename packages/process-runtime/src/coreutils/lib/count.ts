@@ -25,8 +25,13 @@ export type SignedCount = { readonly sign: "+" | "-" | ""; readonly value: numbe
 export function parseCount(text: string, what: "lines" | "bytes"): SignedCount {
   const match = /^([+-]?)(\d+)(.*)$/.exec(text);
   const factor = match === null ? undefined : multiplier(match[3] as string);
-  if (match === null || factor === undefined) throw new Error(`invalid number of ${what}: ${localeQuote(utf8Bin(text))}`);
+  if (match === null || factor === undefined)
+    throw new Error(`invalid number of ${what}: ${localeQuote(utf8Bin(text))}`);
   const value = BigInt(match[2] as string) * factor;
-  if (value > UINTMAX) throw new Error(`invalid number of ${what}: ${localeQuote(utf8Bin(text))}: Value too large for defined data type`);
-  return { sign: match[1] as SignedCount["sign"], value: Number(value > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : value) };
+  if (value > UINTMAX)
+    throw new Error(`invalid number of ${what}: ${localeQuote(utf8Bin(text))}: Value too large for defined data type`);
+  return {
+    sign: match[1] as SignedCount["sign"],
+    value: Number(value > BigInt(Number.MAX_SAFE_INTEGER) ? Number.MAX_SAFE_INTEGER : value)
+  };
 }

@@ -21,7 +21,9 @@ function typeOf(values: readonly unknown[]): string {
         else known.push(value);
       }
     }
-    const members = [...valuesByKey].map(([key, held]) => `${JSON.stringify(key)}${held.length < objects.length ? "?" : ""}: ${typeOf(held)}`);
+    const members = [...valuesByKey].map(
+      ([key, held]) => `${JSON.stringify(key)}${held.length < objects.length ? "?" : ""}: ${typeOf(held)}`
+    );
     types.add(`{ ${members.join("; ")} }`);
   }
   return [...types].join(" | ");

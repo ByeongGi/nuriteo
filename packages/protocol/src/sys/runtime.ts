@@ -39,7 +39,12 @@ export function spec<F extends (...args: never[]) => unknown>(
   split?: Split<Parameters<F>>
 ): CallSpec {
   // A Split over the typed parameters is used only with the arguments its own call was given.
-  return { nr, encode, decode, ...(split === undefined ? {} : { split: split as unknown as Split<readonly unknown[]> }) };
+  return {
+    nr,
+    encode,
+    decode,
+    ...(split === undefined ? {} : { split: split as unknown as Split<readonly unknown[]> })
+  };
 }
 
 /** Data bytes a write's frame argument carries. */
@@ -193,7 +198,7 @@ export function structs<T>(bytes: Uint8Array, count: number, codec: StructDecode
 export function records<T>(bytes: Uint8Array, codec: StructDecoder<T>, lengthAt: number): T[] {
   const view = fields(bytes);
   const found: T[] = [];
-  for (let at = 0; at < bytes.byteLength; ) {
+  for (let at = 0; at < bytes.byteLength;) {
     const length = at + lengthAt + 2 <= bytes.byteLength ? view.getUint16(at + lengthAt, true) : 0;
     if (length < codec.size || at + length > bytes.byteLength) {
       throw new RangeError(`record at ${at} has length ${length}, outside the ${bytes.byteLength}-byte buffer`);

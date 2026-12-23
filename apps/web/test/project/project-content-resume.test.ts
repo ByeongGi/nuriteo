@@ -19,8 +19,13 @@ const source = validateProjectBundleV1Projection({
   projectId,
   storageScopeId,
   files: [
-    { path: "package.json", kind: "text", executable: false, bytes: bytes("{\"scripts\":{\"dev\":\"vite\"}}\n") },
-    { path: "src/main.tsx", kind: "text", executable: false, bytes: bytes("export default function App() { return 'restored'; }\n") }
+    { path: "package.json", kind: "text", executable: false, bytes: bytes('{"scripts":{"dev":"vite"}}\n') },
+    {
+      path: "src/main.tsx",
+      kind: "text",
+      executable: false,
+      bytes: bytes("export default function App() { return 'restored'; }\n")
+    }
   ]
 });
 const archive = await writeValidatedProjectBundleV1(source);
@@ -49,9 +54,15 @@ async function resumesVerifiedCurrentHead(): Promise<void> {
     }
   });
   assert.equal(result.descriptor.projectVersion, 7);
-  assert.deepEqual(result.files.map((file) => file.path), ["package.json", "src/main.tsx"]);
+  assert.deepEqual(
+    result.files.map((file) => file.path),
+    ["package.json", "src/main.tsx"]
+  );
   assert.match(new TextDecoder().decode(result.files[1]?.bytes), /restored/u);
-  assert.deepEqual(requests.map((request) => request.url), [contentPath, downloadUrl]);
+  assert.deepEqual(
+    requests.map((request) => request.url),
+    [contentPath, downloadUrl]
+  );
   assert.equal(requests[1]?.headers.get("if-match"), etag);
   assert.equal(requests[1]?.headers.get("authorization"), null);
 }
@@ -66,9 +77,7 @@ async function retriesOneStaleDescriptor(): Promise<void> {
         return descriptorResponse(descriptor());
       }
       downloads += 1;
-      return downloads === 1
-        ? new Response(null, { status: 412 })
-        : bundleResponse(archive.bytes, descriptor());
+      return downloads === 1 ? new Response(null, { status: 412 }) : bundleResponse(archive.bytes, descriptor());
     }
   });
   assert.equal(result.files.length, 2);
@@ -77,11 +86,13 @@ async function retriesOneStaleDescriptor(): Promise<void> {
 }
 
 async function resumesCanonicalEmptyBundle(): Promise<void> {
-  const emptyArchive = await writeValidatedProjectBundleV1(validateProjectBundleV1Projection({
-    projectId,
-    storageScopeId,
-    files: []
-  }));
+  const emptyArchive = await writeValidatedProjectBundleV1(
+    validateProjectBundleV1Projection({
+      projectId,
+      storageScopeId,
+      files: []
+    })
+  );
   const emptyChecksum = sha256Base64Url(emptyArchive.bytes);
   const emptyDescriptor = descriptor({
     checksum: emptyChecksum,
@@ -90,10 +101,7 @@ async function resumesCanonicalEmptyBundle(): Promise<void> {
     fileCount: 0
   });
   const result = await resumeProjectContent(identity(), {
-    fetch: responseSequence(
-      descriptorResponse(emptyDescriptor),
-      bundleResponse(emptyArchive.bytes, emptyDescriptor)
-    )
+    fetch: responseSequence(descriptorResponse(emptyDescriptor), bundleResponse(emptyArchive.bytes, emptyDescriptor))
   });
   assert.deepEqual(result.files, []);
   assert.equal(result.descriptor.fileCount, 0);
@@ -102,9 +110,13 @@ async function resumesCanonicalEmptyBundle(): Promise<void> {
 async function rejectsOuterChecksumMismatch(): Promise<void> {
   const corrupted = Uint8Array.from(archive.bytes);
   corrupted[corrupted.byteLength - 1] = 1;
-  await expectCode(() => resumeProjectContent(identity(), {
-    fetch: responseSequence(descriptorResponse(descriptor()), bundleResponse(corrupted, descriptor()))
-  }), "RESUME_INTEGRITY_FAILED");
+  await expectCode(
+    () =>
+      resumeProjectContent(identity(), {
+        fetch: responseSequence(descriptorResponse(descriptor()), bundleResponse(corrupted, descriptor()))
+      }),
+    "RESUME_INTEGRITY_FAILED"
+  );
 }
 
 async function rejectsInnerChecksumMismatchEvenWithMatchingOuterDigest(): Promise<void> {
@@ -113,9 +125,13 @@ async function rejectsInnerChecksumMismatchEvenWithMatchingOuterDigest(): Promis
   assert.ok(markerOffset >= 0);
   corrupted[markerOffset] = "R".charCodeAt(0);
   const changed = descriptor({ checksum: sha256Base64Url(corrupted) });
-  await expectCode(() => resumeProjectContent(identity(), {
-    fetch: responseSequence(descriptorResponse(changed), bundleResponse(corrupted, changed))
-  }), "RESUME_INTEGRITY_FAILED");
+  await expectCode(
+    () =>
+      resumeProjectContent(identity(), {
+        fetch: responseSequence(descriptorResponse(changed), bundleResponse(corrupted, changed))
+      }),
+    "RESUME_INTEGRITY_FAILED"
+  );
 }
 
 async function rejectsNonCanonicalTarHeaderEvenWithMatchingOuterDigest(): Promise<void> {
@@ -123,9 +139,13 @@ async function rejectsNonCanonicalTarHeaderEvenWithMatchingOuterDigest(): Promis
   corrupted[157] = 1;
   rewriteTarChecksum(corrupted, 0);
   const changed = descriptor({ checksum: sha256Base64Url(corrupted) });
-  await expectCode(() => resumeProjectContent(identity(), {
-    fetch: responseSequence(descriptorResponse(changed), bundleResponse(corrupted, changed))
-  }), "RESUME_INTEGRITY_FAILED");
+  await expectCode(
+    () =>
+      resumeProjectContent(identity(), {
+        fetch: responseSequence(descriptorResponse(changed), bundleResponse(corrupted, changed))
+      }),
+    "RESUME_INTEGRITY_FAILED"
+  );
 }
 
 async function rejectsNonZeroTarPaddingEvenWithMatchingOuterDigest(): Promise<void> {
@@ -135,41 +155,70 @@ async function rejectsNonZeroTarPaddingEvenWithMatchingOuterDigest(): Promise<vo
   assert.notEqual(firstPaddingByte % 512, 0);
   corrupted[firstPaddingByte] = 1;
   const changed = descriptor({ checksum: sha256Base64Url(corrupted) });
-  await expectCode(() => resumeProjectContent(identity(), {
-    fetch: responseSequence(descriptorResponse(changed), bundleResponse(corrupted, changed))
-  }), "RESUME_INTEGRITY_FAILED");
+  await expectCode(
+    () =>
+      resumeProjectContent(identity(), {
+        fetch: responseSequence(descriptorResponse(changed), bundleResponse(corrupted, changed))
+      }),
+    "RESUME_INTEGRITY_FAILED"
+  );
 }
 
 async function treatsMissingDescriptorAsUnsaved(): Promise<void> {
-  await expectCode(() => resumeProjectContent(identity(), {
-    fetch: async () => new Response(null, { status: 404 })
-  }), "RESUME_NOT_SAVED");
+  await expectCode(
+    () =>
+      resumeProjectContent(identity(), {
+        fetch: async () => new Response(null, { status: 404 })
+      }),
+    "RESUME_NOT_SAVED"
+  );
 }
 
 async function treatsMissingBundleAsUnavailable(): Promise<void> {
-  await expectCode(() => resumeProjectContent(identity(), {
-    fetch: responseSequence(descriptorResponse(descriptor()), new Response(null, { status: 404 }))
-  }), "RESUME_CONTENT_UNAVAILABLE");
+  await expectCode(
+    () =>
+      resumeProjectContent(identity(), {
+        fetch: responseSequence(descriptorResponse(descriptor()), new Response(null, { status: 404 }))
+      }),
+    "RESUME_CONTENT_UNAVAILABLE"
+  );
 }
 
 async function rejectsUnsafeDescriptorAndLimit(): Promise<void> {
-  await expectCode(() => resumeProjectContent(identity(), {
-    fetch: async () => descriptorResponse(descriptor({ downloadUrl: "https://storage.invalid/object" }))
-  }), "RESUME_DESCRIPTOR_INVALID");
-  await expectCode(() => resumeProjectContent(identity(), {
-    fetch: async () => descriptorResponse(descriptor({ physicalBytes: MAX_RESUME_PHYSICAL_BYTES + 1 }))
-  }), "RESUME_LIMIT_EXCEEDED");
+  await expectCode(
+    () =>
+      resumeProjectContent(identity(), {
+        fetch: async () => descriptorResponse(descriptor({ downloadUrl: "https://storage.invalid/object" }))
+      }),
+    "RESUME_DESCRIPTOR_INVALID"
+  );
+  await expectCode(
+    () =>
+      resumeProjectContent(identity(), {
+        fetch: async () => descriptorResponse(descriptor({ physicalBytes: MAX_RESUME_PHYSICAL_BYTES + 1 }))
+      }),
+    "RESUME_LIMIT_EXCEEDED"
+  );
 }
 
-function identity() { return { ownerType: "user" as const, ownerId, projectId, storageScopeId }; }
+function identity() {
+  return { ownerType: "user" as const, ownerId, projectId, storageScopeId };
+}
 
 function descriptor(overrides: Record<string, unknown> = {}) {
   const nextChecksum = typeof overrides.checksum === "string" ? overrides.checksum : checksum;
   return {
-    projectId, projectVersion: 7, bundleId,
-    etag: `"content-v7-${nextChecksum}"`, checksumAlgorithm: "sha-256", checksum: nextChecksum,
-    physicalBytes: archive.bytes.byteLength, logicalBytes: archive.manifest.logicalBytes,
-    fileCount: archive.manifest.fileCount, format: "project-bundle-v1", downloadUrl,
+    projectId,
+    projectVersion: 7,
+    bundleId,
+    etag: `"content-v7-${nextChecksum}"`,
+    checksumAlgorithm: "sha-256",
+    checksum: nextChecksum,
+    physicalBytes: archive.bytes.byteLength,
+    logicalBytes: archive.manifest.logicalBytes,
+    fileCount: archive.manifest.fileCount,
+    format: "project-bundle-v1",
+    downloadUrl,
     ...overrides
   };
 }
@@ -187,11 +236,15 @@ function bundleResponse(value: Uint8Array, metadata: ReturnType<typeof descripto
       controller.close();
     }
   });
-  return new Response(body, { headers: {
-    "cache-control": "private, no-store", "content-length": String(value.byteLength),
-    "content-type": "application/octet-stream", etag: String(metadata.etag),
-    "x-content-type-options": "nosniff"
-  } });
+  return new Response(body, {
+    headers: {
+      "cache-control": "private, no-store",
+      "content-length": String(value.byteLength),
+      "content-type": "application/octet-stream",
+      etag: String(metadata.etag),
+      "x-content-type-options": "nosniff"
+    }
+  });
 }
 
 function responseSequence(...responses: Response[]): typeof fetch {
@@ -203,8 +256,12 @@ async function expectCode(action: () => Promise<unknown>, code: string): Promise
   await assert.rejects(action, (error: unknown) => error instanceof ProjectContentError && error.code === code);
 }
 
-function bytes(value: string): Uint8Array { return new TextEncoder().encode(value); }
-function sha256Base64Url(value: Uint8Array): string { return createHash("sha256").update(value).digest("base64url"); }
+function bytes(value: string): Uint8Array {
+  return new TextEncoder().encode(value);
+}
+function sha256Base64Url(value: Uint8Array): string {
+  return createHash("sha256").update(value).digest("base64url");
+}
 function indexOf(haystack: Uint8Array, needle: Uint8Array): number {
   outer: for (let offset = 0; offset <= haystack.byteLength - needle.byteLength; offset += 1) {
     for (let index = 0; index < needle.byteLength; index += 1) {

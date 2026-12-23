@@ -26,7 +26,11 @@ export const CASES: readonly Case[] = [
   { name: "bad-depth", script: "du -d x dir; echo status $?", stderr: "exact" },
   { name: "bad-option", script: "du -z; echo status $?", stderr: "exact" },
   { name: "symlink-operand", script: "du -b link" },
-  { name: "unreadable-dir", script: "mkdir -p t/u && chmod 0 t/u && du t; echo status $?; chmod 755 t/u", stderr: "exact" }
+  {
+    name: "unreadable-dir",
+    script: "mkdir -p t/u && chmod 0 t/u && du t; echo status $?; chmod 755 t/u",
+    stderr: "exact"
+  }
 ];
 
 export const DEVIATIONS: Deviations = {};

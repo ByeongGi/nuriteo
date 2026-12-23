@@ -5,13 +5,36 @@ export type NativeExports = {
   readonly nz_malloc: (size: number) => number;
   readonly nz_free: (pointer: number) => void;
   readonly nz_create: (mode: number) => number;
-  readonly nz_zlib_init: (ctx: number, level: number, windowBits: number, memLevel: number, strategy: number, dictionary: number, dictionaryLength: number, rejectGarbageAfterEnd: number) => void;
+  readonly nz_zlib_init: (
+    ctx: number,
+    level: number,
+    windowBits: number,
+    memLevel: number,
+    strategy: number,
+    dictionary: number,
+    dictionaryLength: number,
+    rejectGarbageAfterEnd: number
+  ) => void;
   readonly nz_zlib_params: (ctx: number, level: number, strategy: number, error: number) => number;
   readonly nz_brotli_init: (ctx: number, dictionary: number, dictionaryLength: number, error: number) => number;
   readonly nz_brotli_set_param: (ctx: number, key: number, value: number, error: number) => number;
-  readonly nz_zstd_init: (ctx: number, pledgedSrcSize: number, dictionary: number, dictionaryLength: number, error: number, rejectGarbageAfterEnd: number) => number;
+  readonly nz_zstd_init: (
+    ctx: number,
+    pledgedSrcSize: number,
+    dictionary: number,
+    dictionaryLength: number,
+    error: number,
+    rejectGarbageAfterEnd: number
+  ) => number;
   readonly nz_zstd_set_param: (ctx: number, key: number, value: number, error: number) => number;
-  readonly nz_set_buffers: (ctx: number, input: number, inputLength: number, output: number, outputLength: number, flush: number) => void;
+  readonly nz_set_buffers: (
+    ctx: number,
+    input: number,
+    inputLength: number,
+    output: number,
+    outputLength: number,
+    flush: number
+  ) => void;
   readonly nz_work: (ctx: number) => void;
   readonly nz_avail_in: (ctx: number) => number;
   readonly nz_avail_out: (ctx: number) => number;
@@ -62,7 +85,8 @@ function wasiImports(native: () => Native, random: ((into: Uint8Array) => void) 
   return {
     wasi_snapshot_preview1: {
       random_get: (pointer: number, length: number): number => {
-        if (random === undefined) throw new Error("node-native.wasm asked for random bytes, which this instance has no source for");
+        if (random === undefined)
+          throw new Error("node-native.wasm asked for random bytes, which this instance has no source for");
         // The kernel's bytes land in a private copy: a view of wasm memory may be shared, and memory can grow meanwhile.
         const bytes = new Uint8Array(length);
         random(bytes);

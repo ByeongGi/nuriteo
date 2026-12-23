@@ -12,10 +12,7 @@ export interface RuntimeRecoveryActionExecutionResult {
 
 export interface RuntimeRecoveryActionExecutorHandlers {
   clearCache?: (action: RuntimeRecoveryAction) => unknown | Promise<unknown>;
-  exportSupportBundle?: (
-    bundle: RuntimeSupportBundle,
-    action: RuntimeRecoveryAction
-  ) => unknown | Promise<unknown>;
+  exportSupportBundle?: (bundle: RuntimeSupportBundle, action: RuntimeRecoveryAction) => unknown | Promise<unknown>;
   openDocs?: (href: string | undefined, action: RuntimeRecoveryAction) => unknown | Promise<unknown>;
   resetRuntime?: (action: RuntimeRecoveryAction) => unknown | Promise<unknown>;
   resolveWriterConflict?: (action: RuntimeRecoveryAction) => unknown | Promise<unknown>;
@@ -60,13 +57,18 @@ export class RuntimeRecoveryActionExecutor {
 
   async #executeKnownAction(action: RuntimeRecoveryAction): Promise<RuntimeRecoveryActionExecutionResult | null> {
     if (action.kind === "retry") return this.#runHandler(action, this.#handlers.retry, "Retried operation.");
-    if (action.kind === "reset-runtime") return this.#runHandler(action, this.#handlers.resetRuntime, "Restarted runtime.");
+    if (action.kind === "reset-runtime")
+      return this.#runHandler(action, this.#handlers.resetRuntime, "Restarted runtime.");
     if (action.kind === "clear-cache") return this.#runHandler(action, this.#handlers.clearCache, "Cleared cache.");
     if (action.kind === "resolve-writer-conflict") {
       return this.#runHandler(action, this.#handlers.resolveWriterConflict, "Resolved writer lease conflict.");
     }
     if (action.kind === "open-docs") {
-      return this.#runHandler(action, (registeredAction) => this.#handlers.openDocs?.(registeredAction.href, registeredAction), "Opened documentation.");
+      return this.#runHandler(
+        action,
+        (registeredAction) => this.#handlers.openDocs?.(registeredAction.href, registeredAction),
+        "Opened documentation."
+      );
     }
     if (action.kind === "export-support-bundle") {
       if (!this.#supportBundle) {
@@ -78,7 +80,8 @@ export class RuntimeRecoveryActionExecutor {
       }
       return this.#runHandler(
         action,
-        (registeredAction) => this.#handlers.exportSupportBundle?.(this.#supportBundle as RuntimeSupportBundle, registeredAction),
+        (registeredAction) =>
+          this.#handlers.exportSupportBundle?.(this.#supportBundle as RuntimeSupportBundle, registeredAction),
         "Exported support bundle."
       );
     }

@@ -14,7 +14,8 @@ function remove(run: Run, path: string, parent: boolean): boolean {
   } catch (error) {
     const errno = errnoOf(error);
     const nonEmpty = errno === ERRNO.ENOTEMPTY || errno === ERRNO.EEXIST;
-    if (!(nonEmpty && run.options.has("ignore"))) run.error(`failed to remove ${parent ? "directory " : ""}${quote(path)}: ${strerror(error)}`);
+    if (!(nonEmpty && run.options.has("ignore")))
+      run.error(`failed to remove ${parent ? "directory " : ""}${quote(path)}: ${strerror(error)}`);
     return false;
   }
 }
@@ -25,7 +26,12 @@ export default utility({
   summary: "Remove the DIRECTORY(ies), if they are empty.",
   options: [
     { key: "ignore", long: "ignore-fail-on-non-empty", help: "ignore each failure to remove a non-empty directory" },
-    { key: "p", short: "p", long: "parents", help: "remove DIRECTORY and its ancestors; e.g., 'rmdir -p a/b' is similar to 'rmdir a/b a'" },
+    {
+      key: "p",
+      short: "p",
+      long: "parents",
+      help: "remove DIRECTORY and its ancestors; e.g., 'rmdir -p a/b' is similar to 'rmdir a/b a'"
+    },
     { key: "v", short: "v", long: "verbose", help: "output a diagnostic for every directory processed" }
   ],
   main(run) {

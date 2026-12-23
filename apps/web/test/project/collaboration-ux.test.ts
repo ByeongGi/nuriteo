@@ -15,10 +15,7 @@ import { DELETE as revokeActivationRoute } from "../../src/app/api/v1/admin/acti
 import { POST as issueOrganizationInvitationRoute } from "../../src/app/api/v1/organizations/[organizationId]/invitations/route.ts";
 import { localizeSource } from "../i18n/localized-source.ts";
 import { createSecretChunkScanner } from "../secret-chunk-scanner.ts";
-import {
-  createSecretSafeOutputDiagnostics,
-  secretSafeFailureCategory
-} from "../secret-safe-output.ts";
+import { createSecretSafeOutputDiagnostics, secretSafeFailureCategory } from "../secret-safe-output.ts";
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const originalFetch = globalThis.fetch;
@@ -93,22 +90,52 @@ function testSecretSafeFailureCategories() {
 }
 
 function testSafeErrorClassification() {
-  assert.match(collaborationError(new ApiError(412, "safe", undefined), "organization-profile"), /최신 버전을 불러온 뒤/u);
-  assert.match(collaborationError(new ApiError(410, "safe", undefined), "organization-invitation-terminal"), /만료되었거나 이미 사용·취소·교체/u);
-  assert.match(collaborationError(apiValidationError("invitation"), "activation-invitation-terminal"), /만료되었거나 이미 사용·취소·교체/u);
-  assert.match(collaborationError(apiValidationError("token"), "activation-invitation-terminal"), /만료되었거나 이미 사용·취소·교체/u);
-  assert.match(collaborationError(apiValidationError("email"), "activation-invitation-terminal"), /입력값이 올바르지 않습니다/u);
-  assert.match(collaborationError(apiValidationError("password"), "activation-invitation-terminal"), /입력값이 올바르지 않습니다/u);
-  assert.match(collaborationError(new ApiError(409, "safe", undefined), "organization-create"), /이미 사용 중인 조직 주소/u);
+  assert.match(
+    collaborationError(new ApiError(412, "safe", undefined), "organization-profile"),
+    /최신 버전을 불러온 뒤/u
+  );
+  assert.match(
+    collaborationError(new ApiError(410, "safe", undefined), "organization-invitation-terminal"),
+    /만료되었거나 이미 사용·취소·교체/u
+  );
+  assert.match(
+    collaborationError(apiValidationError("invitation"), "activation-invitation-terminal"),
+    /만료되었거나 이미 사용·취소·교체/u
+  );
+  assert.match(
+    collaborationError(apiValidationError("token"), "activation-invitation-terminal"),
+    /만료되었거나 이미 사용·취소·교체/u
+  );
+  assert.match(
+    collaborationError(apiValidationError("email"), "activation-invitation-terminal"),
+    /입력값이 올바르지 않습니다/u
+  );
+  assert.match(
+    collaborationError(apiValidationError("password"), "activation-invitation-terminal"),
+    /입력값이 올바르지 않습니다/u
+  );
+  assert.match(
+    collaborationError(new ApiError(409, "safe", undefined), "organization-create"),
+    /이미 사용 중인 조직 주소/u
+  );
   assert.match(collaborationError(new ApiError(409, "safe", undefined), "organization-member"), /마지막 조직 소유자/u);
-  assert.match(collaborationError(new ApiError(422, "safe", undefined), "organization-create"), /입력값이 올바르지 않습니다/u);
-  assert.match(collaborationError(new ApiError(422, "safe", undefined), "organization-invitation-issue"), /입력값이 올바르지 않습니다/u);
+  assert.match(
+    collaborationError(new ApiError(422, "safe", undefined), "organization-create"),
+    /입력값이 올바르지 않습니다/u
+  );
+  assert.match(
+    collaborationError(new ApiError(422, "safe", undefined), "organization-invitation-issue"),
+    /입력값이 올바르지 않습니다/u
+  );
   const unavailable = collaborationError(new ApiError(404, "safe", undefined), "organization-invitation-issue");
   const duplicate = collaborationError(new ApiError(409, "safe", undefined), "organization-invitation-issue");
   assert.equal(unavailable, duplicate);
   assert.match(unavailable, /사용할 수 없는 계정이거나 이미 초대 또는 참여한 계정/u);
   assert.doesNotMatch(unavailable, /member@example\.test|user ID|UUID/u);
-  assert.doesNotMatch(collaborationError(new Error("token=nrt_org_inv_secret"), "organization-invitation-terminal"), /secret|token/u);
+  assert.doesNotMatch(
+    collaborationError(new Error("token=nrt_org_inv_secret"), "organization-invitation-terminal"),
+    /secret|token/u
+  );
   assert.equal(uuidPathSegment("0199ee6c-c777-7000-8000-000000005001"), "0199ee6c-c777-7000-8000-000000005001");
   assert.equal(uuidPathSegment("../open-proxy"), undefined);
 }
@@ -131,12 +158,28 @@ async function testExactBoundedForwarding() {
   let received: { url: string; init: RequestInit | undefined } | undefined;
   globalThis.fetch = async (input, init) => {
     received = { url: String(input), init };
-    return Response.json({ ok: true }, { headers: { etag: '"org-v1"', location: "/api/v1/organizations/0199ee6c-c777-7000-8000-000000005001" }, status: 201 });
+    return Response.json(
+      { ok: true },
+      {
+        headers: { etag: '"org-v1"', location: "/api/v1/organizations/0199ee6c-c777-7000-8000-000000005001" },
+        status: 201
+      }
+    );
   };
-  const response = await forwardCollaborationMutation(new Request(
-    "https://nuriteo.example.test/api/v1/organizations",
-    { body: "{}", headers: { cookie: "session=safe", "content-type": "application/json", host: "nuriteo.example.test", origin: "https://nuriteo.example.test", "x-csrf-token": `nrt_csrf_${"a".repeat(43)}` }, method: "POST" }
-  ), { method: "POST", path: "/api/v1/organizations", requireCsrf: true, withBody: true });
+  const response = await forwardCollaborationMutation(
+    new Request("https://nuriteo.example.test/api/v1/organizations", {
+      body: "{}",
+      headers: {
+        cookie: "session=safe",
+        "content-type": "application/json",
+        host: "nuriteo.example.test",
+        origin: "https://nuriteo.example.test",
+        "x-csrf-token": `nrt_csrf_${"a".repeat(43)}`
+      },
+      method: "POST"
+    }),
+    { method: "POST", path: "/api/v1/organizations", requireCsrf: true, withBody: true }
+  );
   assert.equal(received?.url, "http://core.internal:8080/api/v1/organizations");
   assert.equal(new Headers(received?.init?.headers).get("cookie"), "session=safe");
   assert.equal(new Headers(received?.init?.headers).has("authorization"), false);
@@ -144,25 +187,57 @@ async function testExactBoundedForwarding() {
   assert.equal(response.headers.get("etag"), '"org-v1"');
   assert.equal(response.headers.get("location"), "/api/v1/organizations/0199ee6c-c777-7000-8000-000000005001");
 
-  await forwardCollaborationMutation(new Request(
-    "https://nuriteo.example.test/api/v1/organizations/0199ee6c-c777-7000-8000-000000005001",
-    { body: "{}", headers: { "content-type": "application/json", host: "nuriteo.example.test", "if-match": '"org-v7"', origin: "https://nuriteo.example.test", "x-csrf-token": `nrt_csrf_${"a".repeat(43)}` }, method: "PATCH" }
-  ), { method: "PATCH", path: "/api/v1/organizations/0199ee6c-c777-7000-8000-000000005001", requireCsrf: true, withBody: true, withEtag: true });
+  await forwardCollaborationMutation(
+    new Request("https://nuriteo.example.test/api/v1/organizations/0199ee6c-c777-7000-8000-000000005001", {
+      body: "{}",
+      headers: {
+        "content-type": "application/json",
+        host: "nuriteo.example.test",
+        "if-match": '"org-v7"',
+        origin: "https://nuriteo.example.test",
+        "x-csrf-token": `nrt_csrf_${"a".repeat(43)}`
+      },
+      method: "PATCH"
+    }),
+    {
+      method: "PATCH",
+      path: "/api/v1/organizations/0199ee6c-c777-7000-8000-000000005001",
+      requireCsrf: true,
+      withBody: true,
+      withEtag: true
+    }
+  );
   assert.equal(new Headers(received?.init?.headers).get("if-match"), '"org-v7"');
 
-  const oversized = await forwardCollaborationMutation(new Request(
-    "https://nuriteo.example.test/api/v1/organizations",
-    { body: "x".repeat(16_385), headers: { "content-type": "application/json", host: "nuriteo.example.test", origin: "https://nuriteo.example.test", "x-csrf-token": `nrt_csrf_${"a".repeat(43)}` }, method: "POST" }
-  ), { method: "POST", path: "/api/v1/organizations", requireCsrf: true, withBody: true });
+  const oversized = await forwardCollaborationMutation(
+    new Request("https://nuriteo.example.test/api/v1/organizations", {
+      body: "x".repeat(16_385),
+      headers: {
+        "content-type": "application/json",
+        host: "nuriteo.example.test",
+        origin: "https://nuriteo.example.test",
+        "x-csrf-token": `nrt_csrf_${"a".repeat(43)}`
+      },
+      method: "POST"
+    }),
+    { method: "POST", path: "/api/v1/organizations", requireCsrf: true, withBody: true }
+  );
   assert.equal(oversized.status, 413);
   assert.equal(oversized.headers.get("content-type"), "application/problem+json");
 
-  globalThis.fetch = async () => Response.json({ ok: true }, {
-    headers: { location: "http://core.internal:8080/private" },
-    status: 201
-  });
+  globalThis.fetch = async () =>
+    Response.json(
+      { ok: true },
+      {
+        headers: { location: "http://core.internal:8080/private" },
+        status: 201
+      }
+    );
   const unsafeLocation = await forwardCollaborationMutation(jsonRequest(), {
-    method: "POST", path: "/api/v1/organizations", requireCsrf: true, withBody: true
+    method: "POST",
+    path: "/api/v1/organizations",
+    requireCsrf: true,
+    withBody: true
   });
   assert.equal(unsafeLocation.headers.has("location"), false);
 }
@@ -178,10 +253,13 @@ async function testExactOrganizationInvitationIssueRoute() {
   };
 
   const organizationId = "0199ee6c-c777-7000-8000-000000005001";
-  const valid = await issueOrganizationInvitationRoute(invitationIssueRequest({
-    email: "member@example.test",
-    role: "member"
-  }), { params: Promise.resolve({ organizationId }) });
+  const valid = await issueOrganizationInvitationRoute(
+    invitationIssueRequest({
+      email: "member@example.test",
+      role: "member"
+    }),
+    { params: Promise.resolve({ organizationId }) }
+  );
   assert.equal(valid.status, 201);
   assert.deepEqual(upstreamBodies, [{ email: "member@example.test", role: "member" }]);
   assert.equal(upstreamHeaders?.get("cookie"), "session=safe");
@@ -191,10 +269,13 @@ async function testExactOrganizationInvitationIssueRoute() {
   const exactScalarBoundary = `${"😀".repeat(313)}@x.test`;
   assert.equal(Array.from(exactScalarBoundary).length, 320);
   for (const email of ["사용자@example.test", exactScalarBoundary]) {
-    const unicode = await issueOrganizationInvitationRoute(invitationIssueRequest({
-      email,
-      role: "member"
-    }), { params: Promise.resolve({ organizationId }) });
+    const unicode = await issueOrganizationInvitationRoute(
+      invitationIssueRequest({
+        email,
+        role: "member"
+      }),
+      { params: Promise.resolve({ organizationId }) }
+    );
     assert.equal(unicode.status, 201);
   }
   assert.deepEqual(upstreamBodies.slice(1), [
@@ -203,19 +284,25 @@ async function testExactOrganizationInvitationIssueRoute() {
   ]);
   const forwardedCount = upstreamBodies.length;
 
-  const legacy = await issueOrganizationInvitationRoute(invitationIssueRequest({
-    email: "member@example.test",
-    inviteeUserId: organizationId,
-    role: "member"
-  }), { params: Promise.resolve({ organizationId }) });
+  const legacy = await issueOrganizationInvitationRoute(
+    invitationIssueRequest({
+      email: "member@example.test",
+      inviteeUserId: organizationId,
+      role: "member"
+    }),
+    { params: Promise.resolve({ organizationId }) }
+  );
   assert.equal(legacy.status, 400);
   assert.equal(upstreamBodies.length, forwardedCount);
 
-  const unexpected = await issueOrganizationInvitationRoute(invitationIssueRequest({
-    email: "member@example.test",
-    role: "member",
-    trace: "not-forwarded"
-  }), { params: Promise.resolve({ organizationId }) });
+  const unexpected = await issueOrganizationInvitationRoute(
+    invitationIssueRequest({
+      email: "member@example.test",
+      role: "member",
+      trace: "not-forwarded"
+    }),
+    { params: Promise.resolve({ organizationId }) }
+  );
   assert.equal(unexpected.status, 400);
   assert.equal(upstreamBodies.length, forwardedCount);
 
@@ -238,19 +325,16 @@ async function testExactOrganizationInvitationIssueRoute() {
     "not an origin",
     "https://attacker.example.test"
   ]) {
-    const rejectedOrigin = await issueOrganizationInvitationRoute(invitationIssueRequest(
-      { email: "member@example.test", role: "member" },
-      origin
-    ), { params: Promise.resolve({ organizationId }) });
+    const rejectedOrigin = await issueOrganizationInvitationRoute(
+      invitationIssueRequest({ email: "member@example.test", role: "member" }, origin),
+      { params: Promise.resolve({ organizationId }) }
+    );
     assert.equal(rejectedOrigin.status, 403);
   }
   assert.equal(upstreamBodies.length, forwardedCount);
 }
 
-function invitationIssueRequest(
-  body: object,
-  origin: string | null = "https://nuriteo.example.test"
-): Request {
+function invitationIssueRequest(body: object, origin: string | null = "https://nuriteo.example.test"): Request {
   return new Request(
     "https://nuriteo.example.test/api/v1/organizations/0199ee6c-c777-7000-8000-000000005001/invitations",
     {
@@ -273,9 +357,8 @@ async function testMissingOriginRejectsRepresentativePatch() {
     dispatched = true;
     return Response.json({});
   };
-  const response = await forwardCollaborationMutation(new Request(
-    "https://nuriteo.example.test/api/v1/organizations/0199ee6c-c777-7000-8000-000000005001",
-    {
+  const response = await forwardCollaborationMutation(
+    new Request("https://nuriteo.example.test/api/v1/organizations/0199ee6c-c777-7000-8000-000000005001", {
       body: JSON.stringify({ displayName: "No Origin" }),
       headers: {
         "content-type": "application/json",
@@ -284,14 +367,15 @@ async function testMissingOriginRejectsRepresentativePatch() {
         "x-csrf-token": `nrt_csrf_${"a".repeat(43)}`
       },
       method: "PATCH"
+    }),
+    {
+      method: "PATCH",
+      path: "/api/v1/organizations/0199ee6c-c777-7000-8000-000000005001",
+      requireCsrf: true,
+      withBody: true,
+      withEtag: true
     }
-  ), {
-    method: "PATCH",
-    path: "/api/v1/organizations/0199ee6c-c777-7000-8000-000000005001",
-    requireCsrf: true,
-    withBody: true,
-    withEtag: true
-  });
+  );
   assert.equal(response.status, 403);
   assert.equal(dispatched, false);
 }
@@ -303,21 +387,21 @@ async function testMissingOriginIsNotSynthesizedForSafeGet() {
     upstreamHeaders = new Headers(init?.headers);
     return Response.json({ organizations: [] });
   };
-  const response = await forwardCollaborationMutation(new Request(
-    "https://nuriteo.example.test/api/v1/organizations",
-    {
+  const response = await forwardCollaborationMutation(
+    new Request("https://nuriteo.example.test/api/v1/organizations", {
       headers: {
         cookie: "session=safe",
         host: "nuriteo.example.test"
       },
       method: "GET"
+    }),
+    {
+      method: "GET",
+      path: "/api/v1/organizations",
+      requireCsrf: false,
+      withBody: false
     }
-  ), {
-    method: "GET",
-    path: "/api/v1/organizations",
-    requireCsrf: false,
-    withBody: false
-  });
+  );
   assert.equal(response.status, 200);
   assert.equal(upstreamHeaders?.get("origin"), null);
 }
@@ -325,31 +409,56 @@ async function testMissingOriginIsNotSynthesizedForSafeGet() {
 async function testDeadlineAbortAndEarlyCancellation() {
   const timeout = new AbortController();
   timeout.abort();
-  const timedOut = await forwardCollaborationMutation(jsonRequest(), {
-    method: "POST", path: "/api/v1/organizations", requireCsrf: true, withBody: true
-  }, timeout.signal);
+  const timedOut = await forwardCollaborationMutation(
+    jsonRequest(),
+    {
+      method: "POST",
+      path: "/api/v1/organizations",
+      requireCsrf: true,
+      withBody: true
+    },
+    timeout.signal
+  );
   assert.equal(timedOut.status, 504);
 
   const caller = new AbortController();
   caller.abort();
-  const aborted = await forwardCollaborationMutation(jsonRequest(caller.signal), {
-    method: "POST", path: "/api/v1/organizations", requireCsrf: true, withBody: true
-  }, new AbortController().signal);
+  const aborted = await forwardCollaborationMutation(
+    jsonRequest(caller.signal),
+    {
+      method: "POST",
+      path: "/api/v1/organizations",
+      requireCsrf: true,
+      withBody: true
+    },
+    new AbortController().signal
+  );
   assert.equal(aborted.status, 408);
 
   let cancelled = false;
-  const stream = new ReadableStream<Uint8Array>({ cancel() { cancelled = true; } });
-  const rejected = await forwardCollaborationMutation(new Request(
-    "https://nuriteo.example.test/api/v1/organizations",
-    { body: stream, headers: { host: "nuriteo.example.test", "content-type": "text/plain", origin: "https://nuriteo.example.test" }, method: "POST", duplex: "half" } as RequestInit & { duplex: "half" }
-  ), { method: "POST", path: "/api/v1/organizations", requireCsrf: false, withBody: true });
+  const stream = new ReadableStream<Uint8Array>({
+    cancel() {
+      cancelled = true;
+    }
+  });
+  const rejected = await forwardCollaborationMutation(
+    new Request("https://nuriteo.example.test/api/v1/organizations", {
+      body: stream,
+      headers: { host: "nuriteo.example.test", "content-type": "text/plain", origin: "https://nuriteo.example.test" },
+      method: "POST",
+      duplex: "half"
+    } as RequestInit & { duplex: "half" }),
+    { method: "POST", path: "/api/v1/organizations", requireCsrf: false, withBody: true }
+  );
   assert.equal(rejected.status, 415);
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(cancelled, true);
 }
 
 async function testInvalidRouteIsProblemDetails() {
-  const request = new Request("https://nuriteo.example.test/api/v1/admin/activation-invitations/not-a-uuid", { method: "DELETE" });
+  const request = new Request("https://nuriteo.example.test/api/v1/admin/activation-invitations/not-a-uuid", {
+    method: "DELETE"
+  });
   const response = await revokeActivationRoute(request, { params: Promise.resolve({ invitationId: "../not-safe" }) });
   assert.equal(response.status, 400);
   assert.equal(response.headers.get("content-type"), "application/problem+json");
@@ -379,7 +488,9 @@ function testUxSourceContracts() {
     read("src/app/(admin)/admin/access/invitations/_components/activation-invitations.tsx"),
     read("src/app/(admin)/admin/access/invitations/_hooks/use-activation-invitations.ts")
   ].join("\n");
-  const workspaceCreation = read("src/app/(authenticated)/workspaces/new/organization/_hooks/use-workspace-create-form.ts");
+  const workspaceCreation = read(
+    "src/app/(authenticated)/workspaces/new/organization/_hooks/use-workspace-create-form.ts"
+  );
   const members = "src/app/(workspace)/workspaces/[workspaceId]/members";
   const inviteForm = [
     read(`${members}/invite/_components/member-invite-form.tsx`),
@@ -415,11 +526,18 @@ function testUxSourceContracts() {
   assert.match(memberRemoval, /<ConfirmationDialog/u);
   assert.match(memberRemoval, /새 초대가 필요합니다/u);
   assert.match(workspaceCreation, /readCsrfCredential\(\)/u);
-  assert.match(workspaceCreation, /router\.replace\(await createdWorkspaceHref\(created\.data\.id\)\)/u, "creating a workspace must open it");
+  assert.match(
+    workspaceCreation,
+    /router\.replace\(await createdWorkspaceHref\(created\.data\.id\)\)/u,
+    "creating a workspace must open it"
+  );
   assert.match(accept, /\/workspaces\?joined=1/u);
   assert.match(accept, /\/workspaces\?invitation=declined/u);
   assert.match(organizationPage, /getCurrentWorkspaces\(await createServerApiClient\(\)\)/u);
-  assert.match(organizationPage, /redirect\(`\/workspaces\/\$\{encodeURIComponent\(workspace\.storageScopeId\)\}\/members`\)/u);
+  assert.match(
+    organizationPage,
+    /redirect\(`\/workspaces\/\$\{encodeURIComponent\(workspace\.storageScopeId\)\}\/members`\)/u
+  );
   assert.match(guard, /if \(locked\.current\) return false/u);
   assert.match(guard, /finally/u);
   assert.doesNotMatch(`${activation}\n${admin}\n${organizations}\n${accept}`, /localStorage|sessionStorage|console\./u);

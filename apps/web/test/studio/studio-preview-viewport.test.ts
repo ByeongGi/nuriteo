@@ -33,10 +33,17 @@ assert.deepEqual(previewPageSize(selectPreviewDevice(mobile, "desktop")), { heig
 // Fit zoom shrinks to the pane minus its gutter, and never enlarges.
 const fitted = previewLayout(mobile, pane);
 assert.ok(fitted);
-const expected = Math.min((pane.width - PREVIEW_STAGE_GUTTER * 2) / 375, (pane.height - PREVIEW_STAGE_GUTTER * 2) / 667);
+const expected = Math.min(
+  (pane.width - PREVIEW_STAGE_GUTTER * 2) / 375,
+  (pane.height - PREVIEW_STAGE_GUTTER * 2) / 667
+);
 assert.equal(fitted.scale, expected);
 assert.deepEqual(fitted.box, { height: Math.round(667 * expected), width: Math.round(375 * expected) });
-assert.equal(previewLayout(mobile, { height: 2000, width: 2000 })?.scale, 1, "a small page in a big pane stays at 100%");
+assert.equal(
+  previewLayout(mobile, { height: 2000, width: 2000 })?.scale,
+  1,
+  "a small page in a big pane stays at 100%"
+);
 const desktop = previewLayout(selectPreviewDevice(mobile, "desktop"), pane);
 assert.ok(desktop && desktop.scale < 0.3 && desktop.box.width <= pane.width - PREVIEW_STAGE_GUTTER * 2);
 
@@ -65,7 +72,10 @@ const custom = resizePreviewViewport(mobile, { height: 600, width: 500 });
 assert.equal(custom.device, "custom");
 assert.deepEqual(previewPageSize(custom), { height: 600, width: 500 });
 assert.equal(resizePreviewViewport(custom, { height: 1024, width: 768 }).device, "tablet");
-assert.deepEqual(previewPageSize(resizePreviewViewport(mobile, { height: 99_999, width: 10 })), { height: 3840, width: 200 });
+assert.deepEqual(previewPageSize(resizePreviewViewport(mobile, { height: 99_999, width: 10 })), {
+  height: 3840,
+  width: 200
+});
 // While rotated, the typed size is what shows.
 const rotatedCustom = resizePreviewViewport(landscape, { height: 400, width: 900 });
 assert.deepEqual(previewPageSize(rotatedCustom), { height: 400, width: 900 });
@@ -85,7 +95,9 @@ assert.deepEqual(parsePreviewViewport(JSON.stringify(custom)), custom);
 assert.deepEqual(parsePreviewViewport(null), DEFAULT_PREVIEW_VIEWPORT);
 assert.deepEqual(parsePreviewViewport("{nope"), DEFAULT_PREVIEW_VIEWPORT);
 assert.deepEqual(parsePreviewViewport("[]"), DEFAULT_PREVIEW_VIEWPORT);
-const tampered = parsePreviewViewport(JSON.stringify({ device: "tablet", frame: "yes", height: 1, rotated: true, width: 1, zoom: 33 }));
+const tampered = parsePreviewViewport(
+  JSON.stringify({ device: "tablet", frame: "yes", height: 1, rotated: true, width: 1, zoom: 33 })
+);
 assert.deepEqual(tampered, { device: "tablet", frame: false, height: 1024, rotated: true, width: 768, zoom: "fit" });
 assert.equal(parsePreviewViewport(JSON.stringify({ device: "watch" })).device, "fit");
 

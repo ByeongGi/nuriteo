@@ -99,7 +99,10 @@ export class TestRelay implements NetRelay {
   /** Connects to the guest listener for `dest` as `peer`, as the preview would. */
   dial(dest: SockAddr, peer: SockAddr): HostClient {
     const accepted = this.#net.accept(dest, peer);
-    if ("errno" in accepted) throw Object.assign(new Error(`dial ${key(dest)} failed with errno ${accepted.errno}`), { errno: accepted.errno });
+    if ("errno" in accepted)
+      throw Object.assign(new Error(`dial ${key(dest)} failed with errno ${accepted.errno}`), {
+        errno: accepted.errno
+      });
     const { conn } = accepted;
     const link = this.#link(false);
     this.#links.set(conn, link);

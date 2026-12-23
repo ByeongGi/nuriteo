@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 
-import {
-  ApiResponseTooLargeError
-} from "@nuriteo/api-client";
+import { ApiResponseTooLargeError } from "@nuriteo/api-client";
 
 import { createBrowserApiClient } from "../../src/lib/api/browser-client.ts";
 

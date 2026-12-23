@@ -7,7 +7,10 @@ import {
   createViteDependencyArtifactFromWorkspace,
   createVitePackageArtifactFromWorkspace
 } from "../../../../packages/node-runtime/src/index.ts";
-import { createFallbackWorkspaceReader, createNodeFsWorkspaceReader } from "../../../../tooling/shared/fs-workspace-reader.ts";
+import {
+  createFallbackWorkspaceReader,
+  createNodeFsWorkspaceReader
+} from "../../../../tooling/shared/fs-workspace-reader.ts";
 
 const root = mkdtempSync(join(tmpdir(), "nuriteo-fs-reader-"));
 const viteRoot = join(root, "vite");
@@ -43,11 +46,10 @@ const viteArtifact = createVitePackageArtifactFromWorkspace({
   packageRoot: "/vendor/vite"
 });
 assert.equal(viteArtifact.version, "8.2.0-fs-reader");
-assert.deepEqual(viteArtifact.mounts.map((mount) => mount.path), [
-  "bin/vite.js",
-  "dist/node/cli.js",
-  "package.json"
-]);
+assert.deepEqual(
+  viteArtifact.mounts.map((mount) => mount.path),
+  ["bin/vite.js", "dist/node/cli.js", "package.json"]
+);
 
 const modulesReader = createNodeFsWorkspaceReader({
   root: join(root, "node_modules"),
@@ -76,7 +78,10 @@ mkdirSync(join(fallbackRoot, "ws"), { recursive: true });
 mkdirSync(join(fallbackHoistedRoot, "tinyglobby"), { recursive: true });
 writeFileSync(join(fallbackRoot, "ws", "package.json"), JSON.stringify({ name: "ws", version: "8.21.1" }));
 writeFileSync(join(fallbackRoot, "ws", "index.js"), "module.exports = {};\n");
-writeFileSync(join(fallbackHoistedRoot, "tinyglobby", "package.json"), JSON.stringify({ name: "tinyglobby", version: "0.2.17" }));
+writeFileSync(
+  join(fallbackHoistedRoot, "tinyglobby", "package.json"),
+  JSON.stringify({ name: "tinyglobby", version: "0.2.17" })
+);
 writeFileSync(join(fallbackHoistedRoot, "tinyglobby", "index.mjs"), "export const glob = () => [];\n");
 const fallbackReader = createFallbackWorkspaceReader([
   createNodeFsWorkspaceReader({
@@ -93,6 +98,9 @@ assert.equal(fallbackReader.exists("/workspace/project/node_modules/ws/package.j
 assert.equal(fallbackReader.exists("/workspace/project/node_modules/tinyglobby/package.json"), true);
 assert.equal(fallbackReader.isFile("/workspace/project/node_modules/tinyglobby/package.json"), true);
 assert.equal(fallbackReader.isFile("/workspace/project/node_modules/tinyglobby"), false);
-assert.equal(JSON.parse(fallbackReader.readText("/workspace/project/node_modules/tinyglobby/package.json")).version, "0.2.17");
+assert.equal(
+  JSON.parse(fallbackReader.readText("/workspace/project/node_modules/tinyglobby/package.json")).version,
+  "0.2.17"
+);
 
 console.log("vite filesystem workspace reader test ok");

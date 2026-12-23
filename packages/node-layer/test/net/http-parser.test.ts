@@ -370,8 +370,14 @@ function request(options, writes = []) {
 ];
 
 const only = process.env["CASE"];
-const source = (testCase: Case): string => (testCase.kind === "parser" ? PARSER_PRELUDE : HTTP_PRELUDE) + testCase.script;
-const asRun = (testCase: Case): RunCase => ({ name: `http-parser-${testCase.name}`, files: { "main.js": source(testCase) }, procs: [{ main: "main.js" }], timeoutMs: 60_000 });
+const source = (testCase: Case): string =>
+  (testCase.kind === "parser" ? PARSER_PRELUDE : HTTP_PRELUDE) + testCase.script;
+const asRun = (testCase: Case): RunCase => ({
+  name: `http-parser-${testCase.name}`,
+  files: { "main.js": source(testCase) },
+  procs: [{ main: "main.js" }],
+  timeoutMs: 60_000
+});
 
 const session = await openSession();
 const failures: string[] = [];
@@ -398,5 +404,7 @@ try {
 } finally {
   await session.close();
 }
-console.log(`http_parser cases: ${passed} passed, ${failures.length} failed${failures.length > 0 ? ` (${failures.join(", ")})` : ""}`);
+console.log(
+  `http_parser cases: ${passed} passed, ${failures.length} failed${failures.length > 0 ? ` (${failures.join(", ")})` : ""}`
+);
 if (failures.length > 0) process.exitCode = 1;

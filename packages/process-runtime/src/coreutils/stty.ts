@@ -21,7 +21,16 @@ const CBAUD = 0o10017;
 const CIBAUD = 0o2003600000;
 
 /** glibc's `struct termios`: the kernel's fields, 32 control characters, and the speeds `cfset*speed` record. */
-type Mode = { iflag: number; oflag: number; cflag: number; lflag: number; line: number; cc: Uint8Array; ispeed: number; ospeed: number };
+type Mode = {
+  iflag: number;
+  oflag: number;
+  cflag: number;
+  lflag: number;
+  line: number;
+  cc: Uint8Array;
+  ispeed: number;
+  ospeed: number;
+};
 type Field = "cflag" | "iflag" | "oflag" | "lflag";
 
 const SANE_SET = 1;
@@ -29,9 +38,21 @@ const SANE_UNSET = 2;
 const REV = 4;
 const OMIT = 8;
 
-type ModeInfo = { readonly name: string; readonly field: Field | undefined; readonly flags: number; readonly bits: number; readonly mask: number };
+type ModeInfo = {
+  readonly name: string;
+  readonly field: Field | undefined;
+  readonly flags: number;
+  readonly bits: number;
+  readonly mask: number;
+};
 
-const m = (name: string, field: Field | undefined, flags: number, bits = 0, mask = 0): ModeInfo => ({ name, field, flags, bits, mask });
+const m = (name: string, field: Field | undefined, flags: number, bits = 0, mask = 0): ModeInfo => ({
+  name,
+  field,
+  flags,
+  bits,
+  mask
+});
 
 /** Linux's bits, in the order GNU lists and prints them. */
 const MODES: readonly ModeInfo[] = [
@@ -114,19 +135,61 @@ const MODES: readonly ModeInfo[] = [
   ...["evenp", "parity", "oddp", "nl"].map((name) => m(name, undefined, REV | OMIT)),
   m("ek", undefined, OMIT),
   m("sane", undefined, OMIT),
-  ...["cooked", "raw", "pass8", "litout", "cbreak", "decctlq", "tabs", "lcase", "LCASE"].map((name) => m(name, undefined, REV | OMIT)),
+  ...["cooked", "raw", "pass8", "litout", "cbreak", "decctlq", "tabs", "lcase", "LCASE"].map((name) =>
+    m(name, undefined, REV | OMIT)
+  ),
   m("crt", undefined, OMIT),
   m("dec", undefined, OMIT)
 ];
 
 const B = {
-  ISIG: 0o1, ICANON: 0o2, XCASE: 0o4, ECHOE: 0o20, ECHOCTL: 0o1000, ECHOKE: 0o4000,
-  BRKINT: 0o2, IGNPAR: 0o4, ISTRIP: 0o40, INLCR: 0o100, IGNCR: 0o200, ICRNL: 0o400, IUCLC: 0o1000, IXON: 0o2000, IXANY: 0o4000,
-  OPOST: 0o1, OLCUC: 0o2, ONLCR: 0o4, OCRNL: 0o10, ONLRET: 0o40, TABDLY: 0o14000,
-  CSIZE: 0o60, CS7: 0o40, CS8: 0o60, PARENB: 0o400, PARODD: 0o1000
+  ISIG: 0o1,
+  ICANON: 0o2,
+  XCASE: 0o4,
+  ECHOE: 0o20,
+  ECHOCTL: 0o1000,
+  ECHOKE: 0o4000,
+  BRKINT: 0o2,
+  IGNPAR: 0o4,
+  ISTRIP: 0o40,
+  INLCR: 0o100,
+  IGNCR: 0o200,
+  ICRNL: 0o400,
+  IUCLC: 0o1000,
+  IXON: 0o2000,
+  IXANY: 0o4000,
+  OPOST: 0o1,
+  OLCUC: 0o2,
+  ONLCR: 0o4,
+  OCRNL: 0o10,
+  ONLRET: 0o40,
+  TABDLY: 0o14000,
+  CSIZE: 0o60,
+  CS7: 0o40,
+  CS8: 0o60,
+  PARENB: 0o400,
+  PARODD: 0o1000
 } as const;
 
-const V = { INTR: 0, QUIT: 1, ERASE: 2, KILL: 3, EOF: 4, TIME: 5, MIN: 6, SWTC: 7, START: 8, STOP: 9, SUSP: 10, EOL: 11, REPRINT: 12, DISCARD: 13, WERASE: 14, LNEXT: 15, EOL2: 16 } as const;
+const V = {
+  INTR: 0,
+  QUIT: 1,
+  ERASE: 2,
+  KILL: 3,
+  EOF: 4,
+  TIME: 5,
+  MIN: 6,
+  SWTC: 7,
+  START: 8,
+  STOP: 9,
+  SUSP: 10,
+  EOL: 11,
+  REPRINT: 12,
+  DISCARD: 13,
+  WERASE: 14,
+  LNEXT: 15,
+  EOL2: 16
+} as const;
 
 type ControlInfo = { readonly name: string; readonly sane: number; readonly offset: number };
 
@@ -154,13 +217,40 @@ const CONTROLS: readonly ControlInfo[] = [
 
 /** Linux's speed codes; `134.5`, `exta` and `extb` are other names for codes listed too. */
 const SPEEDS: readonly (readonly [string, number, number])[] = [
-  ["0", 0, 0], ["50", 1, 50], ["75", 2, 75], ["110", 3, 110], ["134", 4, 134], ["134.5", 4, 134], ["150", 5, 150], ["200", 6, 200],
-  ["300", 7, 300], ["600", 8, 600], ["1200", 9, 1200], ["1800", 10, 1800], ["2400", 11, 2400], ["4800", 12, 4800], ["9600", 13, 9600],
-  ["19200", 14, 19200], ["38400", 15, 38400], ["exta", 14, 19200], ["extb", 15, 38400], ["57600", 0o10001, 57600],
-  ["115200", 0o10002, 115200], ["230400", 0o10003, 230400], ["460800", 0o10004, 460800], ["500000", 0o10005, 500000],
-  ["576000", 0o10006, 576000], ["921600", 0o10007, 921600], ["1000000", 0o10010, 1000000], ["1152000", 0o10011, 1152000],
-  ["1500000", 0o10012, 1500000], ["2000000", 0o10013, 2000000], ["2500000", 0o10014, 2500000], ["3000000", 0o10015, 3000000],
-  ["3500000", 0o10016, 3500000], ["4000000", 0o10017, 4000000]
+  ["0", 0, 0],
+  ["50", 1, 50],
+  ["75", 2, 75],
+  ["110", 3, 110],
+  ["134", 4, 134],
+  ["134.5", 4, 134],
+  ["150", 5, 150],
+  ["200", 6, 200],
+  ["300", 7, 300],
+  ["600", 8, 600],
+  ["1200", 9, 1200],
+  ["1800", 10, 1800],
+  ["2400", 11, 2400],
+  ["4800", 12, 4800],
+  ["9600", 13, 9600],
+  ["19200", 14, 19200],
+  ["38400", 15, 38400],
+  ["exta", 14, 19200],
+  ["extb", 15, 38400],
+  ["57600", 0o10001, 57600],
+  ["115200", 0o10002, 115200],
+  ["230400", 0o10003, 230400],
+  ["460800", 0o10004, 460800],
+  ["500000", 0o10005, 500000],
+  ["576000", 0o10006, 576000],
+  ["921600", 0o10007, 921600],
+  ["1000000", 0o10010, 1000000],
+  ["1152000", 0o10011, 1152000],
+  ["1500000", 0o10012, 1500000],
+  ["2000000", 0o10013, 2000000],
+  ["2500000", 0o10014, 2500000],
+  ["3000000", 0o10015, 3000000],
+  ["3500000", 0o10016, 3500000],
+  ["4000000", 0o10017, 4000000]
 ];
 
 function stringToBaud(arg: string): number | undefined {
@@ -217,7 +307,9 @@ function strtoul(s: string, base: number): { value: bigint; end: number; overflo
     at += 1;
   }
   let radix = base;
-  const hexPrefix = (s[at] === "0" && (s[at + 1] === "x" || s[at + 1] === "X") && /[0-9a-fA-F]/.test(s[at + 2] ?? "")) as boolean;
+  const hexPrefix = (s[at] === "0" &&
+    (s[at + 1] === "x" || s[at + 1] === "X") &&
+    /[0-9a-fA-F]/.test(s[at + 2] ?? "")) as boolean;
   if ((radix === 16 || radix === 0) && hexPrefix) {
     at += 2;
     radix = 16;
@@ -233,13 +325,16 @@ function strtoul(s: string, base: number): { value: bigint; end: number; overflo
   const max = (1n << 64n) - 1n;
   const overflow = value > max;
   if (overflow) value = max;
-  else if (negative) value = (-value) & max;
+  else if (negative) value = -value & max;
   return { value, end: at, overflow };
 }
 
 /** GNU's `xnumtoumax (s, 0, 0, max, "bB", ...)`: C-style bases, `b` (512) and `B` (1024) suffixes, or the end of stty. */
 function integerArg(run: Run, s: string, max: number): number {
-  const invalid = (errno: number | undefined): never => run.fail(`invalid integer argument: ${quote(s)}${errno === undefined ? "" : `: ${errno === ERRNO.EOVERFLOW ? "Value too large for defined data type" : errnoText(errno)}`}`);
+  const invalid = (errno: number | undefined): never =>
+    run.fail(
+      `invalid integer argument: ${quote(s)}${errno === undefined ? "" : `: ${errno === ERRNO.EOVERFLOW ? "Value too large for defined data type" : errnoText(errno)}`}`
+    );
   const blank = s.replace(/^[ \t\n\v\f\r]+/, "");
   if (blank.startsWith("-")) invalid(undefined);
   let { value, end, overflow } = strtoul(s, 0);
@@ -398,7 +493,16 @@ function getMode(run: Run, fd: number): Mode {
   const cc = new Uint8Array(NCCS);
   cc.set(raw.c_cc.subarray(0, KERNEL_NCCS));
   const speed = raw.c_cflag & CBAUD;
-  return { iflag: raw.c_iflag, oflag: raw.c_oflag, cflag: raw.c_cflag, lflag: raw.c_lflag, line: raw.c_line, cc, ispeed: speed, ospeed: speed };
+  return {
+    iflag: raw.c_iflag,
+    oflag: raw.c_oflag,
+    cflag: raw.c_cflag,
+    lflag: raw.c_lflag,
+    line: raw.c_line,
+    cc,
+    ispeed: speed,
+    ospeed: speed
+  };
 }
 
 const PARENB_CREAD = 0o600;
@@ -430,11 +534,21 @@ function putMode(run: Run, fd: number, mode: Mode, drain: boolean): void {
   run.sys.ioctl(fd, drain ? "TCSETSW" : "TCSETS", bytes);
   const { cflag } = getMode(run, fd);
   const csize = mode.cflag & B.CSIZE;
-  if ((mode.cflag & PARENB_CREAD) !== (cflag & PARENB_CREAD) || (csize !== 0 && csize !== (cflag & B.CSIZE))) throw new Errno(ERRNO.EINVAL);
+  if ((mode.cflag & PARENB_CREAD) !== (cflag & PARENB_CREAD) || (csize !== 0 && csize !== (cflag & B.CSIZE)))
+    throw new Errno(ERRNO.EINVAL);
 }
 
 function sameMode(a: Mode, b: Mode): boolean {
-  return a.ispeed === b.ispeed && a.ospeed === b.ospeed && a.iflag === b.iflag && a.oflag === b.oflag && a.cflag === b.cflag && a.lflag === b.lflag && a.line === b.line && a.cc.every((value, index) => value === b.cc[index]);
+  return (
+    a.ispeed === b.ispeed &&
+    a.ospeed === b.ospeed &&
+    a.iflag === b.iflag &&
+    a.oflag === b.oflag &&
+    a.cflag === b.cflag &&
+    a.lflag === b.lflag &&
+    a.line === b.line &&
+    a.cc.every((value, index) => value === b.cc[index])
+  );
 }
 
 /** Parses `-g` output: four flag words and NCCS control characters, in hex, `:`-separated. */
@@ -502,7 +616,8 @@ function screenColumns(run: Run): number {
   const text = run.env["COLUMNS"];
   if (text !== undefined) {
     const { value, end, overflow } = strtoul(text, 0);
-    if (end > 0 && end === text.length && !overflow && !/^\s*-/.test(text) && value > 0n && value <= 0x7fff_ffffn) return Number(value);
+    if (end > 0 && end === text.length && !overflow && !/^\s*-/.test(text) && value > 0n && value <= 0x7fff_ffffn)
+      return Number(value);
   }
   return 80;
 }
@@ -554,7 +669,11 @@ class Stty {
       if (size.errno !== ERRNO.EINVAL) this.die(size.errno);
       size = { ws_row: 0, ws_col: 0, ws_xpixel: 0, ws_ypixel: 0 };
     }
-    const next = { ...size, ...(rows >= 0 ? { ws_row: rows & 0xffff } : {}), ...(cols >= 0 ? { ws_col: cols & 0xffff } : {}) };
+    const next = {
+      ...size,
+      ...(rows >= 0 ? { ws_row: rows & 0xffff } : {}),
+      ...(cols >= 0 ? { ws_col: cols & 0xffff } : {})
+    };
     this.sys(() => this.run.sys.ioctl(this.fd, "TIOCSWINSZ", Winsize.encode(next)));
   }
 
@@ -572,8 +691,14 @@ class Stty {
   displaySpeed(mode: Mode, fancy: boolean): void {
     const input = inputSpeed(mode);
     const output = outputSpeed(mode);
-    if (input === 0 || input === output) this.wrap.put(fancy ? `speed ${baudValue(output)} baud;` : `${baudValue(output)}\n`);
-    else this.wrap.put(fancy ? `ispeed ${baudValue(input)} baud; ospeed ${baudValue(output)} baud;` : `${baudValue(input)} ${baudValue(output)}\n`);
+    if (input === 0 || input === output)
+      this.wrap.put(fancy ? `speed ${baudValue(output)} baud;` : `${baudValue(output)}\n`);
+    else
+      this.wrap.put(
+        fancy
+          ? `ispeed ${baudValue(input)} baud; ospeed ${baudValue(output)} baud;`
+          : `${baudValue(input)} ${baudValue(output)}\n`
+      );
     if (!fancy) this.wrap.col = 0;
   }
 
@@ -840,13 +965,23 @@ export default utility({
       }
     }
 
-    if (verbose && recoverable) run.fail("the options for verbose and stty-readable output styles are\nmutually exclusive");
+    if (verbose && recoverable)
+      run.fail("the options for verbose and stty-readable output styles are\nmutually exclusive");
     if (!noargs && (verbose || recoverable)) run.fail("when specifying an output style, modes may not be set");
 
     const device = file ?? "standard input";
     const stty = new Stty(run, device);
     if (!noargs && !verbose && !recoverable) {
-      const check: Mode = { iflag: 0, oflag: 0, cflag: 0, lflag: 0, line: 0, cc: new Uint8Array(NCCS), ispeed: 0, ospeed: 0 };
+      const check: Mode = {
+        iflag: 0,
+        oflag: 0,
+        cflag: 0,
+        lflag: 0,
+        line: 0,
+        cc: new Uint8Array(NCCS),
+        ispeed: 0,
+        ospeed: 0
+      };
       stty.apply(true, argv, check);
     }
 
@@ -877,7 +1012,8 @@ export default utility({
       const after = stty.sys(() => getMode(run, stty.fd));
       if (!sameMode(mode, after)) {
         after.cflag = (after.cflag & ~CIBAUD) >>> 0;
-        if (stty.speedWasSet || !sameMode(mode, after)) run.fail(`${quotef(device)}: unable to perform all requested operations`);
+        if (stty.speedWasSet || !sameMode(mode, after))
+          run.fail(`${quotef(device)}: unable to perform all requested operations`);
       }
     }
     return 0;

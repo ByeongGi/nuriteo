@@ -11,7 +11,12 @@ import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import type { Messages } from "#src/i18n/messages/index.ts";
 
 /** Asks for the app code first; the recovery code is the way in when the phone is gone. */
-export function MfaCodeForm({ feedback, onSubmit, pending, recoveryCodesRemaining }: Readonly<{
+export function MfaCodeForm({
+  feedback,
+  onSubmit,
+  pending,
+  recoveryCodesRemaining
+}: Readonly<{
   feedback: ReactNode;
   onSubmit: (event: FormEvent<HTMLFormElement>, recovery: boolean) => void;
   pending: boolean;
@@ -22,7 +27,12 @@ export function MfaCodeForm({ feedback, onSubmit, pending, recoveryCodesRemainin
   const styles = mfaSecurityStyles();
 
   return (
-    <form className={styles.form()} key={recovery ? "recovery" : "app"} onSubmit={(event) => onSubmit(event, recovery)} aria-busy={pending}>
+    <form
+      className={styles.form()}
+      key={recovery ? "recovery" : "app"}
+      onSubmit={(event) => onSubmit(event, recovery)}
+      aria-busy={pending}
+    >
       {recovery ? (
         <TextField
           controlClassName="font-mono"
@@ -36,10 +46,22 @@ export function MfaCodeForm({ feedback, onSubmit, pending, recoveryCodesRemainin
           required
         />
       ) : (
-        <TextField controlClassName={styles.code()} label={m.sixDigitCode} description={m.sixDigitCodeDescription} name="code" inputMode="numeric" autoComplete="one-time-code" minLength={6} maxLength={128} required />
+        <TextField
+          controlClassName={styles.code()}
+          label={m.sixDigitCode}
+          description={m.sixDigitCodeDescription}
+          name="code"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          minLength={6}
+          maxLength={128}
+          required
+        />
       )}
       {feedback}
-      <Button type="submit" variant="primary" disabled={pending}>{codeSubmitLabel(pending, recovery, m)}</Button>
+      <Button type="submit" variant="primary" disabled={pending}>
+        {codeSubmitLabel(pending, recovery, m)}
+      </Button>
       <Button type="button" variant="ghost" disabled={pending} onClick={() => setRecovery((current) => !current)}>
         {recovery ? m.useAppCode : m.useRecoveryCode}
       </Button>

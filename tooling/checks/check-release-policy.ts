@@ -12,10 +12,19 @@ assert(policy.versioning.runtimeAbi.current === 1, "runtime ABI baseline must be
 assert(policy.supportWindows.node.baseline === "24.17.0", "unexpected Node support baseline");
 assert(policy.supportWindows.npm.baseline === "10.9.2", "unexpected npm support baseline");
 assert(policy.supportWindows.pnpm.baseline === "9.15.9", "unexpected pnpm support baseline");
-assert(policy.supportWindows.browser.baseline.includes("SharedArrayBuffer"), "browser support must require SharedArrayBuffer");
+assert(
+  policy.supportWindows.browser.baseline.includes("SharedArrayBuffer"),
+  "browser support must require SharedArrayBuffer"
+);
 assert(policy.endOfSupport.noticeDays >= 90, "support notice must be at least 90 days");
-assert(policy.channels.some((channel) => channel.id === "stable" && channel.externalPublish === true), "stable channel must define external publish");
-assert(policy.channels.every((channel) => channel.promotionCriteria.length > 0), "each release channel must define promotion criteria");
+assert(
+  policy.channels.some((channel) => channel.id === "stable" && channel.externalPublish === true),
+  "stable channel must define external publish"
+);
+assert(
+  policy.channels.every((channel) => channel.promotionCriteria.length > 0),
+  "each release channel must define promotion criteria"
+);
 assert(policy.candidateRehearsal.length >= 4, "candidate rehearsal steps are incomplete");
 
 console.log("release policy ok");

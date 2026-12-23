@@ -8,7 +8,10 @@ import type { ServiceWorkerScope } from "./endpoint.ts";
 type Lifecycle = {
   skipWaiting(): Promise<void>;
   readonly clients: { claim(): Promise<void> };
-  addEventListener(type: "install" | "activate", listener: (event: { waitUntil(promise: Promise<unknown>): void }) => void): void;
+  addEventListener(
+    type: "install" | "activate",
+    listener: (event: { waitUntil(promise: Promise<unknown>): void }) => void
+  ): void;
 };
 
 const scope = self as unknown as ServiceWorkerScope & Lifecycle;

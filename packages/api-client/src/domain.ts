@@ -27,10 +27,7 @@ export function requireNoContent(response: ApiResponse<unknown>): ApiEmptyResult
   };
 }
 
-export function validatedResult<T>(
-  response: ApiResponse<unknown>,
-  validate: (value: unknown) => T
-): ApiResult<T> {
+export function validatedResult<T>(response: ApiResponse<unknown>, validate: (value: unknown) => T): ApiResult<T> {
   if (response.status !== 200) {
     throw invalidResponse(response);
   }

@@ -61,10 +61,43 @@ const NODE_ERRORS: Readonly<Record<string, readonly [ErrorClass, string]>> = {
 
 /** error::Decorate's library names, by ERR_LIB_* number, for the ERR_OSSL_<LIB>_ prefix of `code`. */
 const ERR_LIBS: Readonly<Record<number, string>> = {
-  2: "SYS", 3: "BN", 4: "RSA", 5: "DH", 6: "EVP", 7: "BUF", 8: "OBJ", 9: "PEM", 10: "DSA", 11: "X509", 13: "ASN1", 14: "CONF",
-  15: "CRYPTO", 16: "EC", 20: "SSL", 32: "BIO", 33: "PKCS7", 34: "X509V3", 35: "PKCS12", 36: "RAND", 37: "DSO", 38: "ENGINE",
-  39: "OCSP", 40: "UI", 41: "COMP", 42: "ECDSA", 43: "ECDH", 44: "OSSL_STORE", 45: "FIPS", 46: "CMS", 47: "TS", 48: "HMAC",
-  50: "CT", 51: "ASYNC", 52: "KDF", 53: "SM2", 128: "USER"
+  2: "SYS",
+  3: "BN",
+  4: "RSA",
+  5: "DH",
+  6: "EVP",
+  7: "BUF",
+  8: "OBJ",
+  9: "PEM",
+  10: "DSA",
+  11: "X509",
+  13: "ASN1",
+  14: "CONF",
+  15: "CRYPTO",
+  16: "EC",
+  20: "SSL",
+  32: "BIO",
+  33: "PKCS7",
+  34: "X509V3",
+  35: "PKCS12",
+  36: "RAND",
+  37: "DSO",
+  38: "ENGINE",
+  39: "OCSP",
+  40: "UI",
+  41: "COMP",
+  42: "ECDSA",
+  43: "ECDH",
+  44: "OSSL_STORE",
+  45: "FIPS",
+  46: "CMS",
+  47: "TS",
+  48: "HMAC",
+  50: "CT",
+  51: "ASYNC",
+  52: "KDF",
+  53: "SM2",
+  128: "USER"
 };
 
 /** THROW_ERR_<code>(env, message), with node_errors.h's predefined message when `message` is empty. */
@@ -74,7 +107,14 @@ export function nodeError(code: string, message = ""): Error {
 }
 
 /** Glue calls that read or leave the error queue as it is. */
-const KEEPS_ERRORS: ReadonlySet<string> = new Set(["oc_job_failed", "oc_out_release", "oc_free", "oc_malloc", "oc_err_set_mark", "oc_err_pop_to_mark"]);
+const KEEPS_ERRORS: ReadonlySet<string> = new Set([
+  "oc_job_failed",
+  "oc_out_release",
+  "oc_free",
+  "oc_malloc",
+  "oc_err_set_mark",
+  "oc_err_pop_to_mark"
+]);
 
 /** How deep the instance is in OpenSSL callbacks (TLS), shared by every OpenSSL over it. */
 const nesting = new WeakMap<Native, { depth: number }>();
@@ -155,7 +195,10 @@ export class OpenSSL {
     } else {
       error = new Error(message);
       const size = wasm.oc_error_stack_size();
-      if (size > 0) Object.assign(error, { opensslErrorStack: Array.from({ length: size }, (_, i) => this.cString(wasm.oc_error_stack(i))) });
+      if (size > 0)
+        Object.assign(error, {
+          opensslErrorStack: Array.from({ length: size }, (_, i) => this.cString(wasm.oc_error_stack(i)))
+        });
       if (kind === 2) this.decorate(error, wasm.oc_error_openssl() >>> 0);
     }
     wasm.oc_error_clear();

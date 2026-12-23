@@ -10,14 +10,32 @@ const ATTEMPTS = 100;
 export default utility({
   name: "mktemp",
   usage: "[OPTION]... [TEMPLATE]",
-  summary: "Create a temporary file or directory, safely, and print its name. TEMPLATE must contain at least 3 consecutive 'X's in last component. If TEMPLATE is not specified, use tmp.XXXXXXXXXX, and --tmpdir is implied.",
+  summary:
+    "Create a temporary file or directory, safely, and print its name. TEMPLATE must contain at least 3 consecutive 'X's in last component. If TEMPLATE is not specified, use tmp.XXXXXXXXXX, and --tmpdir is implied.",
   options: [
     { key: "d", short: "d", long: "directory", help: "create a directory, not a file" },
     { key: "u", short: "u", long: "dry-run", help: "do not create anything; merely print a name (unsafe)" },
     { key: "q", short: "q", long: "quiet", help: "suppress diagnostics about file/dir-creation failure" },
-    { key: "suffix", long: "suffix", arg: "required", value: "SUFF", help: "append SUFF to TEMPLATE; SUFF must not contain a slash" },
-    { key: "p", short: "p", long: "tmpdir", arg: "required", value: "DIR", help: "interpret TEMPLATE relative to DIR; if DIR is empty, use $TMPDIR if set, else /tmp" },
-    { key: "t", short: "t", help: "interpret TEMPLATE as a single file name component, relative to $TMPDIR, else DIR from -p, else /tmp" }
+    {
+      key: "suffix",
+      long: "suffix",
+      arg: "required",
+      value: "SUFF",
+      help: "append SUFF to TEMPLATE; SUFF must not contain a slash"
+    },
+    {
+      key: "p",
+      short: "p",
+      long: "tmpdir",
+      arg: "required",
+      value: "DIR",
+      help: "interpret TEMPLATE relative to DIR; if DIR is empty, use $TMPDIR if set, else /tmp"
+    },
+    {
+      key: "t",
+      short: "t",
+      help: "interpret TEMPLATE as a single file name component, relative to $TMPDIR, else DIR from -p, else /tmp"
+    }
   ],
   main(run) {
     const { options, operands, sys } = run;
@@ -30,11 +48,15 @@ export default utility({
     if (options.has("t")) dir = envDir ?? (p === "" ? undefined : p) ?? "/tmp";
     else if (p !== undefined) dir = p === "" ? (envDir ?? "/tmp") : p;
     else if (given === undefined) dir = envDir ?? "/tmp";
-    if (dir !== undefined && template.startsWith("/")) return run.fail(`invalid template, ${quote(template)}; with --tmpdir, it may not be absolute`);
-    if (options.has("t") && template.includes("/")) return run.fail(`invalid template, ${quote(template)}, contains directory separator`);
+    if (dir !== undefined && template.startsWith("/"))
+      return run.fail(`invalid template, ${quote(template)}; with --tmpdir, it may not be absolute`);
+    if (options.has("t") && template.includes("/"))
+      return run.fail(`invalid template, ${quote(template)}, contains directory separator`);
     const suffixOption = options.value("suffix");
-    if (suffixOption?.includes("/")) return run.fail(`invalid suffix ${quote(suffixOption)}, contains directory separator`);
-    if (suffixOption !== undefined && !template.endsWith("X")) return run.fail(`with --suffix, template ${quote(template)} must end in X`);
+    if (suffixOption?.includes("/"))
+      return run.fail(`invalid suffix ${quote(suffixOption)}, contains directory separator`);
+    if (suffixOption !== undefined && !template.endsWith("X"))
+      return run.fail(`with --suffix, template ${quote(template)} must end in X`);
     const end = suffixOption === undefined ? template.lastIndexOf("X") + 1 : template.length;
     const suffix = (suffixOption ?? "") + template.slice(end);
     const head = template.slice(0, end);
@@ -62,6 +84,8 @@ export default utility({
       }
     }
     if (options.has("q")) return 1;
-    return run.fail(`failed to create ${what} via template ${quote(full + (suffixOption ?? ""))}: ${failure === undefined ? "File exists" : strerror(failure)}`);
+    return run.fail(
+      `failed to create ${what} via template ${quote(full + (suffixOption ?? ""))}: ${failure === undefined ? "File exists" : strerror(failure)}`
+    );
   }
 });

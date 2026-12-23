@@ -111,7 +111,9 @@ const server = http.createServer((request, response) => {
   }
   const port = (server.address() as { port: number }).port;
   // The runtime origin is another site, as k-<label>.<runtime domain> is in production.
-  response.end(`<!doctype html><meta charset="utf-8"><iframe allow="cross-origin-isolated" sandbox="allow-scripts allow-same-origin" src="http://localhost:${port}/frame"></iframe>`);
+  response.end(
+    `<!doctype html><meta charset="utf-8"><iframe allow="cross-origin-isolated" sandbox="allow-scripts allow-same-origin" src="http://localhost:${port}/frame"></iframe>`
+  );
 });
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const { port } = server.address() as { port: number };
@@ -131,8 +133,10 @@ async function probe(browserType: BrowserType, device: (typeof devices)[string])
     await page.goto(`http://127.0.0.1:${port}/`);
     const topIsolated = await page.evaluate(() => globalThis.crossOriginIsolated);
     assert.equal(topIsolated, true, `${device.userAgent}: the app page is cross-origin isolated`);
-    const probeResult = await page.waitForFunction(() => (globalThis as { __probe?: unknown }).__probe, undefined, { timeout: 60_000 });
-    return await probeResult.jsonValue() as Capabilities;
+    const probeResult = await page.waitForFunction(() => (globalThis as { __probe?: unknown }).__probe, undefined, {
+      timeout: 60_000
+    });
+    return (await probeResult.jsonValue()) as Capabilities;
   } finally {
     await context.close();
     fs.rmSync(profile, { force: true, recursive: true });

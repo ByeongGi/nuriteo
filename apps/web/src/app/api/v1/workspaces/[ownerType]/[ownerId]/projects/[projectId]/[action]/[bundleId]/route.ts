@@ -13,9 +13,7 @@ interface Context {
 
 export async function GET(request: Request, context: Context): Promise<Response> {
   const { action, bundleId, ownerId, ownerType, projectId } = await context.params;
-  const path = action === "content"
-    ? projectContentPath(ownerType, ownerId, projectId, bundleId)
-    : undefined;
+  const path = action === "content" ? projectContentPath(ownerType, ownerId, projectId, bundleId) : undefined;
   return path === undefined || !hasNoProjectQuery(request)
     ? invalidProjectRoute(request)
     : forwardProjectContentDownload(request, path);

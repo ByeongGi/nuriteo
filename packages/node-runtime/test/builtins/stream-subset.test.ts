@@ -79,7 +79,7 @@ async function exerciseStreams({ Readable, Writable, Transform, PassThrough, fin
           callback();
         }
       }),
-      (error) => error ? reject(error) : resolve()
+      (error) => (error ? reject(error) : resolve())
     );
   });
 }
@@ -126,12 +126,14 @@ const latePipeReadable = new RuntimeReadable();
 latePipeReadable.push("late");
 latePipeReadable.push(null);
 const latePipeOutput = [];
-latePipeReadable.pipe(new RuntimeWritable({
-  write(chunk, _encoding, callback) {
-    latePipeOutput.push(String(chunk));
-    callback();
-  }
-}));
+latePipeReadable.pipe(
+  new RuntimeWritable({
+    write(chunk, _encoding, callback) {
+      latePipeOutput.push(String(chunk));
+      callback();
+    }
+  })
+);
 assert.deepEqual(latePipeOutput, ["late"]);
 
 class PullReadable extends RuntimeReadable {
@@ -182,7 +184,8 @@ streamGunzip.end(streamCompressed.subarray(5));
 assert.equal(streamGunzip.writable, false);
 assert.equal(new TextDecoder().decode(requireBuiltin("buffer").Buffer.concat(streamInflated)), "streamed-tarball");
 
-const result = runUnsafeCommonJsForLocalTests(`
+const result = runUnsafeCommonJsForLocalTests(
+  `
   const { Readable, Transform, Writable } = require("node:stream");
   const { pipeline } = require("node:stream/promises");
   const output = [];
@@ -200,7 +203,9 @@ const result = runUnsafeCommonJsForLocalTests(`
       }
     })
   ).then(() => output.join(""));
-`, { syncChannel: new SharedArrayBuffer(1024 * 1024 + 4096) });
+`,
+  { syncChannel: new SharedArrayBuffer(1024 * 1024 + 4096) }
+);
 
 assert.equal(await result.exports, "AB");
 

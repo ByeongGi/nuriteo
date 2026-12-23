@@ -17,7 +17,9 @@ const bridge = await createSubdomainPreviewBridge({
   ownerType: "user",
   projectId
 });
-(window as typeof window & { __nuriteoNextPreviewHotUpdate?: (path: string) => void }).__nuriteoNextPreviewHotUpdate = (path) => bridge.hotUpdate(path);
+(window as typeof window & { __nuriteoNextPreviewHotUpdate?: (path: string) => void }).__nuriteoNextPreviewHotUpdate = (
+  path
+) => bridge.hotUpdate(path);
 const frame = document.createElement("iframe");
 frame.title = "Isolated Next Preview";
 frame.src = bridge.url;
@@ -27,4 +29,10 @@ frame.referrerPolicy = "no-referrer";
 frame.addEventListener("load", () => bridge.attach(frame.contentWindow));
 document.body.dataset.previewUrl = bridge.url;
 document.body.append(frame);
-addEventListener("pagehide", () => { void bridge.dispose(); }, { once: true });
+addEventListener(
+  "pagehide",
+  () => {
+    void bridge.dispose();
+  },
+  { once: true }
+);

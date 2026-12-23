@@ -23,7 +23,13 @@ export const READ_WINDOW = 4 * 1024 * 1024;
 
 /** Control port, client to worker. Each request gets one reply with its `id`. */
 export type NetRequest =
-  | { readonly kind: "connect"; readonly id: number; readonly port: number; readonly host?: string; readonly conn: MessagePort }
+  | {
+      readonly kind: "connect";
+      readonly id: number;
+      readonly port: number;
+      readonly host?: string;
+      readonly conn: MessagePort;
+    }
   | { readonly kind: "listeners"; readonly id: number };
 
 /** Control port, worker to client: replies, and every TCP listener starting or stopping. */
@@ -46,13 +52,15 @@ export type ConnMessage =
 type Fields = Readonly<Record<string, unknown>>;
 
 function fields(value: unknown, what: string): Fields {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new TypeError(`${what} must be an object`);
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new TypeError(`${what} must be an object`);
   return value as Fields;
 }
 
 function integer(record: Fields, key: string, what: string): number {
   const value = record[key];
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 0) throw new TypeError(`${what} needs a non-negative integer ${key}`);
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0)
+    throw new TypeError(`${what} needs a non-negative integer ${key}`);
   return value;
 }
 
@@ -103,7 +111,11 @@ function sockAddr(value: unknown): SockAddr {
 }
 
 function portEvent(record: Fields): PortEvent {
-  return { addr: sockAddr(record["addr"]), pid: integer(record, "pid", "a port event"), listening: record["listening"] === true };
+  return {
+    addr: sockAddr(record["addr"]),
+    pid: integer(record, "pid", "a port event"),
+    listening: record["listening"] === true
+  };
 }
 
 export function parseNetNotice(value: unknown): NetNotice {
@@ -112,13 +124,22 @@ export function parseNetNotice(value: unknown): NetNotice {
     case "port":
       return { kind: "port", ...portEvent(record) };
     case "connected":
-      return { kind: "connected", id: integer(record, "id", "connected"), local: sockAddr(record["local"]), peer: sockAddr(record["peer"]) };
+      return {
+        kind: "connected",
+        id: integer(record, "id", "connected"),
+        local: sockAddr(record["local"]),
+        peer: sockAddr(record["peer"])
+      };
     case "refused":
       return { kind: "refused", id: integer(record, "id", "refused"), errno: integer(record, "errno", "refused") };
     case "listeners": {
       const listeners = record["listeners"];
       if (!Array.isArray(listeners)) throw new TypeError("listeners needs a list");
-      return { kind: "listeners", id: integer(record, "id", "listeners"), listeners: listeners.map((entry: unknown) => portEvent(fields(entry, "a listener"))) };
+      return {
+        kind: "listeners",
+        id: integer(record, "id", "listeners"),
+        listeners: listeners.map((entry: unknown) => portEvent(fields(entry, "a listener")))
+      };
     }
     default:
       throw new TypeError(`unknown net notice ${String(record["kind"])}`);

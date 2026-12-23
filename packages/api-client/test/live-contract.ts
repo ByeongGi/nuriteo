@@ -12,9 +12,10 @@ import {
 
 const baseUrl = requiredEnvironment("NURITEO_CLIENT_TEST_BASE_URL");
 const email = requiredEnvironment("NURITEO_CLIENT_TEST_EMAIL");
-const password = (
-  await readFile(requiredEnvironment("NURITEO_CLIENT_TEST_PASSWORD_FILE"), "utf8")
-).replace(/\r?\n$/u, "");
+const password = (await readFile(requiredEnvironment("NURITEO_CLIENT_TEST_PASSWORD_FILE"), "utf8")).replace(
+  /\r?\n$/u,
+  ""
+);
 const browser = createFixtureBrowser(baseUrl);
 const client = createApiClient({ baseUrl, credentials: "include", fetch: browser.fetch });
 
@@ -34,15 +35,9 @@ assert.equal(personal?.ownerId, me.data.user.id);
 assert.equal(personal?.displayLabel, me.data.user.display_name);
 
 await deleteSession(client, { csrfToken: browser.csrfToken() });
-await assert.rejects(
-  getCurrentUser(client),
-  (error) => error instanceof ApiError && error.status === 401
-);
+await assert.rejects(getCurrentUser(client), (error) => error instanceof ApiError && error.status === 401);
 
-assert.doesNotMatch(
-  JSON.stringify({ login, me, workspaces }),
-  /nrt_session_|nrt_csrf_|set-cookie/u
-);
+assert.doesNotMatch(JSON.stringify({ login, me, workspaces }), /nrt_session_|nrt_csrf_|set-cookie/u);
 console.log("api client live contract ok");
 
 function createFixtureBrowser(origin: string): {
@@ -54,10 +49,7 @@ function createFixtureBrowser(origin: string): {
     fetch: async (input, init) => {
       const headers = new Headers(init?.headers);
       if (cookies.size > 0) {
-        headers.set(
-          "cookie",
-          [...cookies].map(([name, value]) => `${name}=${value}`).join("; ")
-        );
+        headers.set("cookie", [...cookies].map(([name, value]) => `${name}=${value}`).join("; "));
       }
       if (init?.method !== undefined && !["GET", "HEAD"].includes(init.method)) {
         headers.set("origin", origin);

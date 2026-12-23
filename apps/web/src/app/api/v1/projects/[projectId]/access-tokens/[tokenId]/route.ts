@@ -6,10 +6,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export async function DELETE(
-  request: Request,
-  context: { params: Promise<{ projectId: string; tokenId: string }> }
-) {
+export async function DELETE(request: Request, context: { params: Promise<{ projectId: string; tokenId: string }> }) {
   const { projectId: rawProjectId, tokenId: rawTokenId } = await context.params;
   const projectId = uuidPathSegment(rawProjectId);
   const tokenId = uuidPathSegment(rawTokenId);

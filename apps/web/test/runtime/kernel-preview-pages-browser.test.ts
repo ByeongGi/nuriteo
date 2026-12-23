@@ -10,7 +10,19 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { buildFixture, followTerminal, kernelScreen, openTerminal, paneFrame, profileContext, SCRATCH, startServer, studioReady, type, waitForPrompt } from "./kernel-terminal-harness.ts";
+import {
+  buildFixture,
+  followTerminal,
+  kernelScreen,
+  openTerminal,
+  paneFrame,
+  profileContext,
+  SCRATCH,
+  startServer,
+  studioReady,
+  type,
+  waitForPrompt
+} from "./kernel-terminal-harness.ts";
 import { PROJECT } from "./kernel-preview-harness.ts";
 
 const PORT = 3000;
@@ -75,7 +87,11 @@ try {
   await kernelScreen(page);
   await followTerminal(page);
   await waitForPrompt(page);
-  await page.evaluate((text) => window.__kernelJourney.kernel?.workbench?.writeFile("/workspace/server.cjs", new TextEncoder().encode(text)), SERVER);
+  await page.evaluate(
+    (text) =>
+      window.__kernelJourney.kernel?.workbench?.writeFile("/workspace/server.cjs", new TextEncoder().encode(text)),
+    SERVER
+  );
   await type(page, "node /workspace/server.cjs");
   const frame = await paneFrame(page);
   const address = page.locator('input[aria-label="미리보기 주소"]');
@@ -86,9 +102,17 @@ try {
   /** Waits until the frame shows `pathname` with `text` in its body. */
   const shows = (pathname: string, text: string, selector = "body"): Promise<unknown> =>
     frame
-      .waitForFunction(([at, expected, where]) => location.pathname === at && document.querySelector(where)?.textContent?.trim() === expected, [pathname, text, selector] as const, { polling: 50, timeout: 15_000 })
+      .waitForFunction(
+        ([at, expected, where]) =>
+          location.pathname === at && document.querySelector(where)?.textContent?.trim() === expected,
+        [pathname, text, selector] as const,
+        { polling: 50, timeout: 15_000 }
+      )
       .catch(async (error: unknown) => {
-        throw new Error(`the pane never showed ${JSON.stringify(text)} at ${pathname}: ${frame.url()} ${await frame.evaluate(() => document.body.innerText.slice(0, 300)).catch(String)}`, { cause: error });
+        throw new Error(
+          `the pane never showed ${JSON.stringify(text)} at ${pathname}: ${frame.url()} ${await frame.evaluate(() => document.body.innerText.slice(0, 300)).catch(String)}`,
+          { cause: error }
+        );
       });
   /** The preview client runs in the frame's page: only it opens a WebSocket to the guest. */
   const socketOpens = (): Promise<string> =>
@@ -105,12 +129,26 @@ try {
   await shows("/", "home", "#t");
   await page.waitForTimeout(PREVIEW_TTL_MS + 1_000);
   const origin = new URL(frame.url()).origin;
-  assert.equal((await browser.context.request.get(`${origin}/__vk_preview/client.js`)).status(), 410, "the preview origin's server no longer answers");
+  assert.equal(
+    (await browser.context.request.get(`${origin}/__vk_preview/client.js`)).status(),
+    410,
+    "the preview origin's server no longer answers"
+  );
   await frame.evaluate(() => location.assign("/two"));
   await shows("/two", "two", "#t");
-  assert.equal(await socketOpens(), "open", "a page loaded after the binding expired reaches the guest's WebSocket server");
-  await page.waitForFunction(() => (document.querySelector('input[aria-label="미리보기 주소"]') as HTMLInputElement | null)?.value === "/two", undefined, { timeout: 10_000 });
-  check("a page loaded after the preview's signed origin expired still gets the preview client: its WebSocket opens and the address bar follows");
+  assert.equal(
+    await socketOpens(),
+    "open",
+    "a page loaded after the binding expired reaches the guest's WebSocket server"
+  );
+  await page.waitForFunction(
+    () => (document.querySelector('input[aria-label="미리보기 주소"]') as HTMLInputElement | null)?.value === "/two",
+    undefined,
+    { timeout: 10_000 }
+  );
+  check(
+    "a page loaded after the preview's signed origin expired still gets the preview client: its WebSocket opens and the address bar follows"
+  );
 
   await visit("/stream");
   await frame.waitForSelector("#shell", { timeout: 10_000 });
@@ -125,12 +163,22 @@ try {
   await visit("/framing");
   await shows("/framing", "framing", "#t");
   assert.equal(await socketOpens(), "open");
-  assert.equal(await frame.evaluate(async () => (await fetch("/framing")).headers.get("content-security-policy")), "default-src 'self';img-src 'none'", "the rest of the policy stays");
+  assert.equal(
+    await frame.evaluate(async () => (await fetch("/framing")).headers.get("content-security-policy")),
+    "default-src 'self';img-src 'none'",
+    "the rest of the policy stays"
+  );
   await visit("/nonce");
   await shows("/nonce", "nonce", "#t");
-  assert.equal(await frame.evaluate(() => document.cookie), "seen=1", "the page's own script wrote to the preview's cookies");
+  assert.equal(
+    await frame.evaluate(() => document.cookie),
+    "seen=1",
+    "the page's own script wrote to the preview's cookies"
+  );
   assert.equal(await socketOpens(), "open");
-  check("pages that forbid framing (X-Frame-Options, frame-ancestors) show in the pane, and a nonce policy lets the preview's scripts run");
+  check(
+    "pages that forbid framing (X-Frame-Options, frame-ancestors) show in the pane, and a nonce policy lets the preview's scripts run"
+  );
 
   await visit("/");
   await shows("/", "home", "#t");
@@ -142,7 +190,10 @@ try {
   await shows("/text", "just text");
   await frame.evaluate(() => Reflect.set(globalThis, "__beforeReload", true));
   await page.getByRole("button", { name: "미리보기 새로고침" }).click();
-  await frame.waitForFunction(() => Reflect.get(globalThis, "__beforeReload") === undefined, undefined, { polling: 50, timeout: 15_000 });
+  await frame.waitForFunction(() => Reflect.get(globalThis, "__beforeReload") === undefined, undefined, {
+    polling: 50,
+    timeout: 15_000
+  });
   await shows("/text", "just text");
   await visit("/two");
   await shows("/two", "two", "#t");
@@ -160,7 +211,11 @@ try {
           socket.onerror = () => resolve("error");
         })
     );
-  assert.match(await socketCookies(), /^(seen=1; )?sid=s1; theme=dark; page=1$/u, "the handshake carries the cookies a fetch would: HttpOnly and Strict ones, one the page just wrote, none of another path");
+  assert.match(
+    await socketCookies(),
+    /^(seen=1; )?sid=s1; theme=dark; page=1$/u,
+    "the handshake carries the cookies a fetch would: HttpOnly and Strict ones, one the page just wrote, none of another path"
+  );
   check("a WebSocket handshake carries the preview's cookies");
 
   const back = page.getByRole("button", { name: "미리보기 뒤로" });
@@ -168,25 +223,55 @@ try {
   await shows("/two", "two", "#t");
   await visit("/admin");
   await shows("/signin", "signin", "#t");
-  await page.waitForFunction(() => (document.querySelector('input[aria-label="미리보기 주소"]') as HTMLInputElement | null)?.value === "/signin", undefined, { timeout: 10_000 });
+  await page.waitForFunction(
+    () => (document.querySelector('input[aria-label="미리보기 주소"]') as HTMLInputElement | null)?.value === "/signin",
+    undefined,
+    { timeout: 10_000 }
+  );
   await back.click();
   await shows("/two", "two", "#t");
   await visit("/guarded");
-  await page.waitForFunction(() => (document.querySelector('input[aria-label="미리보기 주소"]') as HTMLInputElement | null)?.value === "/guest", undefined, { timeout: 10_000 });
+  await page.waitForFunction(
+    () => (document.querySelector('input[aria-label="미리보기 주소"]') as HTMLInputElement | null)?.value === "/guest",
+    undefined,
+    { timeout: 10_000 }
+  );
   await back.click();
   await shows("/two", "two", "#t");
   await frame.evaluate(() => location.assign("/signin"));
   await shows("/signin", "signin", "#t");
   await back.click();
   await shows("/two", "two", "#t");
-  check("back passes over an address that redirected, by the server or by history.replaceState, and still returns from a link");
+  check(
+    "back passes over an address that redirected, by the server or by history.replaceState, and still returns from a link"
+  );
 
   await visit("/languages");
-  await frame.waitForFunction(() => location.pathname === "/languages" && document.querySelector("#t") !== null, undefined, { timeout: 15_000 });
+  await frame.waitForFunction(
+    () => location.pathname === "/languages" && document.querySelector("#t") !== null,
+    undefined,
+    { timeout: 15_000 }
+  );
   const languages = await frame.evaluate(() => navigator.languages.join());
   const sent = (await frame.textContent("#t")) ?? "";
-  assert.equal(sent.split(",").map((part) => part.split(";")[0]).join(), languages, `the guest hears the browser's languages in order, not ${sent}`);
-  assert.equal(await frame.evaluate(async () => /<h1 id="t">(.*?)</u.exec(await (await fetch("/languages", { headers: { "accept-language": "fr" } })).text())?.[1]), "fr", "a page's own Accept-Language stays");
+  assert.equal(
+    sent
+      .split(",")
+      .map((part) => part.split(";")[0])
+      .join(),
+    languages,
+    `the guest hears the browser's languages in order, not ${sent}`
+  );
+  assert.equal(
+    await frame.evaluate(
+      async () =>
+        /<h1 id="t">(.*?)</u.exec(
+          await (await fetch("/languages", { headers: { "accept-language": "fr" } })).text()
+        )?.[1]
+    ),
+    "fr",
+    "a page's own Accept-Language stays"
+  );
   check(`the guest hears the browser's languages (${sent})`);
 
   const opened = browser.context.waitForEvent("page");
@@ -197,7 +282,11 @@ try {
   for (const target of ["/", "/framing"]) {
     await popupFrame.waitForSelector("#t", { timeout: 30_000 });
     if (target !== "/") await popupFrame.evaluate((to) => location.assign(to), target);
-    await popupFrame.waitForFunction((at) => location.pathname === at && document.querySelector("#t") !== null, target, { timeout: 30_000 });
+    await popupFrame.waitForFunction(
+      (at) => location.pathname === at && document.querySelector("#t") !== null,
+      target,
+      { timeout: 30_000 }
+    );
     assert.equal(
       await popupFrame.evaluate(
         () =>
@@ -213,7 +302,9 @@ try {
   }
   await popup.close();
   await shows("/languages", sent, "#t");
-  check("the pop-out window shows the server, a page that forbids framing too, reaches its WebSocket, and leaves the pane where it was");
+  check(
+    "the pop-out window shows the server, a page that forbids framing too, reaches its WebSocket, and leaves the pane where it was"
+  );
 } finally {
   await browser.close();
   await server.close();

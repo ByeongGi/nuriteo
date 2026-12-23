@@ -6,7 +6,10 @@ const table: readonly (readonly [name: string, script: string, stdin?: string])[
   ["dbracket-pattern", "x=hello.js; [[ $x == *.js ]] && echo js; [[ $x == '*.js' ]] || echo quoted-literal"],
   ["dbracket-regex", "[[ v1.2.3 =~ ^v[0-9]+\\.[0-9]+ ]] && echo semver; [[ abc =~ ^b ]] || echo no"],
   ["dbracket-no-split", "x='a b'; [[ $x == 'a b' ]] && echo nosplit; [[ -n $unset ]] || echo empty"],
-  ["dbracket-logic", "[[ -f a.txt && ! -d a.txt ]] && echo file; [[ -d nope || -d dir ]] && echo dir; [[ ( 1 -lt 2 ) ]] && echo lt"],
+  [
+    "dbracket-logic",
+    "[[ -f a.txt && ! -d a.txt ]] && echo file; [[ -d nope || -d dir ]] && echo dir; [[ ( 1 -lt 2 ) ]] && echo lt"
+  ],
   ["dbracket-compare", "[[ 10 -gt 9 ]] && echo num; [[ abc < abd ]] && echo less"],
   ["dbracket-empty-var", "x=; [[ $x ]] || echo empty; x=y; [[ $x ]] && echo set"],
   ["source", "echo 'v=sourced' > lib.sh; source ./lib.sh; echo $v"],
@@ -36,7 +39,12 @@ const table: readonly (readonly [name: string, script: string, stdin?: string])[
   ["plus-assign", "x=a; x+=b; echo $x"],
   ["dash-function-name", "my-fn() { echo dashed; }; my-fn"],
   ["double-bang", "! ! false; echo $?"],
-  ["set-o-pipefail-list", "set -o pipefail; set -o | grep pipefail"],
+  ["set-o-pipefail-list", "set -o pipefail; set -o | grep pipefail"]
 ];
 
-export const CASES: readonly Case[] = table.map(([name, script, stdin]) => ({ name, script, shell: "bash", ...(stdin === undefined ? {} : { stdin }) }));
+export const CASES: readonly Case[] = table.map(([name, script, stdin]) => ({
+  name,
+  script,
+  shell: "bash",
+  ...(stdin === undefined ? {} : { stdin })
+}));

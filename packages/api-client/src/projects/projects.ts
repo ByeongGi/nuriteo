@@ -28,7 +28,17 @@ const MAX_CURSOR_BYTES = 2_048;
 const PROJECT_STATES = ["active", "archived"] as const;
 const PROJECT_LIST_STATES = ["active", "archived", "all"] as const;
 const PROJECT_ROLES = ["read", "write", "admin"] as const;
-const PROJECT_TEMPLATES = ["vite-react", "next-app", "vite-vue", "vite-svelte", "vite-vanilla", "node-express", "next-dashboard", "react-kanban", "express-chat"] as const;
+const PROJECT_TEMPLATES = [
+  "vite-react",
+  "next-app",
+  "vite-vue",
+  "vite-svelte",
+  "vite-vanilla",
+  "node-express",
+  "next-dashboard",
+  "react-kanban",
+  "express-chat"
+] as const;
 const PROJECT_ETAG = /^"project-v([1-9]\d*)"$/u;
 const MAX_PROJECT_VERSION = 9_223_372_036_854_775_806n;
 const PROJECT_SLUG = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u;
@@ -225,14 +235,10 @@ export async function deleteProject(
   options: BrowserMutationOptions
 ): Promise<ApiEmptyResult> {
   const owner = validateOwner(input.owner);
-  const response = await client.request<unknown, unknown>(
-    "DELETE",
-    projectPath(owner, input.projectId),
-    {
-      ...mutationOptions(options, { "if-match": validateProjectEtag(input.etag) }),
-      body: { name: validateName(input.name) }
-    }
-  );
+  const response = await client.request<unknown, unknown>("DELETE", projectPath(owner, input.projectId), {
+    ...mutationOptions(options, { "if-match": validateProjectEtag(input.etag) }),
+    body: { name: validateName(input.name) }
+  });
   return requireNoContent(response);
 }
 
@@ -346,9 +352,7 @@ function projectRoleMutationResult(
   status: 200 | 201,
   expected: ExpectedRoleMutation
 ): ProjectRoleMutationResult {
-  const parsed = validatedResultForStatus(response, status, (value) =>
-    parseProjectRoleMutation(value, expected)
-  );
+  const parsed = validatedResultForStatus(response, status, (value) => parseProjectRoleMutation(value, expected));
   return {
     ...parsed,
     etag: validateResponseEtag(response, parsed.data.projectVersion)
@@ -357,8 +361,18 @@ function projectRoleMutationResult(
 
 function parseProject(value: unknown, expectedOwner?: ProjectOwner): Project {
   const record = readExactRecord(value, [
-    "archivedAt", "createdAt", "id", "name", "ownerId", "ownerType", "slug", "templateId",
-    "state", "storageScopeId", "updatedAt", "version"
+    "archivedAt",
+    "createdAt",
+    "id",
+    "name",
+    "ownerId",
+    "ownerType",
+    "slug",
+    "templateId",
+    "state",
+    "storageScopeId",
+    "updatedAt",
+    "version"
   ]);
   const ownerType = readEnum(record, "ownerType", ["user", "organization"] as const);
   const result: Project = {
@@ -375,11 +389,10 @@ function parseProject(value: unknown, expectedOwner?: ProjectOwner): Project {
     archivedAt: readNullableUtcTimestamp(record, "archivedAt"),
     version: readPositiveInteger(record, "version")
   };
-  const ownerMatches = expectedOwner === undefined ||
+  const ownerMatches =
+    expectedOwner === undefined ||
     (result.ownerType === expectedOwner.ownerType && result.ownerId === expectedOwner.ownerId);
-  const lifecycleMatches = result.state === "active"
-    ? result.archivedAt === null
-    : result.archivedAt !== null;
+  const lifecycleMatches = result.state === "active" ? result.archivedAt === null : result.archivedAt !== null;
   if (
     !PROJECT_SLUG.test(result.slug) ||
     !ownerMatches ||
@@ -395,9 +408,7 @@ function parseProject(value: unknown, expectedOwner?: ProjectOwner): Project {
 function parseProjectCollection(value: unknown, owner: ProjectOwner): ProjectCollection {
   const record = readExactRecord(value, ["items", "nextCursor"]);
   return {
-    items: readBoundedArray(record, "items", MAX_COLLECTION_ITEMS).map((item) =>
-      parseProject(item, owner)
-    ),
+    items: readBoundedArray(record, "items", MAX_COLLECTION_ITEMS).map((item) => parseProject(item, owner)),
     nextCursor: readNullableCursor(record, "nextCursor")
   };
 }
@@ -412,12 +423,15 @@ interface ExpectedRoleMutation extends ExpectedRoleContext {
   readonly grant: "required" | "absent";
 }
 
-function parseDirectProjectRole(
-  value: unknown,
-  expected: ExpectedRoleContext
-): DirectProjectRole {
+function parseDirectProjectRole(value: unknown, expected: ExpectedRoleContext): DirectProjectRole {
   const record = readExactRecord(value, [
-    "createdAt", "organizationId", "projectId", "role", "updatedAt", "userId", "version"
+    "createdAt",
+    "organizationId",
+    "projectId",
+    "role",
+    "updatedAt",
+    "userId",
+    "version"
   ]);
   const result: DirectProjectRole = {
     projectId: readUuidV7(record, "projectId"),
@@ -453,10 +467,7 @@ function parseDirectProjectRoleCollection(
   };
 }
 
-function parseProjectRoleMutation(
-  value: unknown,
-  expected: ExpectedRoleMutation
-): ProjectRoleMutation {
+function parseProjectRoleMutation(value: unknown, expected: ExpectedRoleMutation): ProjectRoleMutation {
   const record = readExactRecord(value, ["changed", "grant", "projectVersion"]);
   const changed = record.changed;
   if (typeof changed !== "boolean") {
@@ -613,10 +624,6 @@ function projectPath(owner: ProjectOwner, projectId: string): `/${string}` {
   return `${projectCollectionPath(owner)}/${validateId(projectId)}`;
 }
 
-function directProjectRolePath(
-  owner: OrganizationProjectOwner,
-  projectId: string,
-  userId: string
-): `/${string}` {
+function directProjectRolePath(owner: OrganizationProjectOwner, projectId: string, userId: string): `/${string}` {
   return `${projectPath(owner, projectId)}/roles/${validateId(userId)}`;
 }

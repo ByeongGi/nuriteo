@@ -5,7 +5,10 @@ import Link from "next/link";
 
 import { AdminNotice } from "@/app/(admin)/admin/_components/admin-notice.tsx";
 import { CopyableValue } from "@/app/(admin)/admin/_components/copyable-value.tsx";
-import { useActivationInvitations, useNewActivationInvitation } from "@/app/(admin)/admin/access/invitations/_hooks/use-activation-invitations.ts";
+import {
+  useActivationInvitations,
+  useNewActivationInvitation
+} from "@/app/(admin)/admin/access/invitations/_hooks/use-activation-invitations.ts";
 import { Badge } from "@/components/ui/badge.tsx";
 import { buttonVariants } from "@/components/ui/button.styles.ts";
 import { Button } from "@/components/ui/button.tsx";
@@ -39,7 +42,11 @@ export function ActivationInvitations({ initial }: { readonly initial: Activatio
   const copy = useMessages().admin.invitations;
   const screen = useActivationInvitations(initial);
   const { invitations, mutation, revokeTarget } = screen;
-  const createLink = <Link className={buttonVariants({ variant: "primary" })} href={`${listHref}/new`}>{copy.invite}</Link>;
+  const createLink = (
+    <Link className={buttonVariants({ variant: "primary" })} href={`${listHref}/new`}>
+      {copy.invite}
+    </Link>
+  );
 
   return (
     <Page>
@@ -49,7 +56,15 @@ export function ActivationInvitations({ initial }: { readonly initial: Activatio
         actions={invitations.length === 0 ? undefined : createLink}
       />
       {screen.oneTimeUrl === undefined ? null : (
-        <Panel title={copy.newLink} description={copy.newLinkDescription} actions={<Button variant="ghost" onClick={screen.dismissOneTimeUrl}>{copy.close}</Button>}>
+        <Panel
+          title={copy.newLink}
+          description={copy.newLinkDescription}
+          actions={
+            <Button variant="ghost" onClick={screen.dismissOneTimeUrl}>
+              {copy.close}
+            </Button>
+          }
+        >
           <CopyableValue label={copy.link} value={screen.oneTimeUrl} />
         </Panel>
       )}
@@ -58,9 +73,13 @@ export function ActivationInvitations({ initial }: { readonly initial: Activatio
 
       {invitations.length === 0 ? (
         <Panel flush>
-          <EmptyState title={copy.emptyTitle} action={createLink}>{copy.emptyBody}</EmptyState>
+          <EmptyState title={copy.emptyTitle} action={createLink}>
+            {copy.emptyBody}
+          </EmptyState>
         </Panel>
-      ) : <InvitationDirectory {...screen} />}
+      ) : (
+        <InvitationDirectory {...screen} />
+      )}
       <ConfirmationDialog
         busy={mutation.isPending}
         cancelLabel={copy.back}
@@ -77,7 +96,10 @@ export function ActivationInvitations({ initial }: { readonly initial: Activatio
 
 function InvitationDirectory(screen: InvitationScreen) {
   const copy = useMessages().admin.invitations;
-  const statusOptions = [{ value: "all", label: copy.allStatuses }, ...STATUSES.map((value) => ({ value, label: copy.statuses[value] }))];
+  const statusOptions = [
+    { value: "all", label: copy.allStatuses },
+    ...STATUSES.map((value) => ({ value, label: copy.statuses[value] }))
+  ];
   const { page, pageIndex, pageLoading, pages } = screen;
   const hasNextPage = pageIndex < pages.length - 1 || page.nextCursor !== null;
   const hasManyPages = pageIndex > 0 || hasNextPage;
@@ -86,28 +108,61 @@ function InvitationDirectory(screen: InvitationScreen) {
   return (
     <>
       <div className="flex flex-wrap gap-3" role="search" aria-label={copy.searchLabel}>
-        <SearchField className="min-w-0 flex-1 basis-64" label={searchLabel} placeholder={searchLabel} value={screen.query} onChange={screen.onQueryChange} />
-        <SelectField className="w-40 max-[40rem]:w-full" label={copy.statusLabel} labelHidden options={statusOptions} value={screen.statusFilter} onValueChange={(nextValue) => screen.setStatusFilter(nextValue as "all" | ActivationInvitation["status"])} />
+        <SearchField
+          className="min-w-0 flex-1 basis-64"
+          label={searchLabel}
+          placeholder={searchLabel}
+          value={screen.query}
+          onChange={screen.onQueryChange}
+        />
+        <SelectField
+          className="w-40 max-[40rem]:w-full"
+          label={copy.statusLabel}
+          labelHidden
+          options={statusOptions}
+          value={screen.statusFilter}
+          onValueChange={(nextValue) => screen.setStatusFilter(nextValue as "all" | ActivationInvitation["status"])}
+        />
       </div>
-      <Panel flush footer={hasManyPages ? (
-        <>
-          <span>{formatMessage(copy.page, { page: pageIndex + 1 })}</span>
-          <nav className="flex gap-2" aria-label={copy.pages}>
-            <Button disabled={pageIndex === 0 || pageLoading} onClick={screen.previousPage}>{copy.previous}</Button>
-            <Button disabled={!hasNextPage || pageLoading} onClick={() => void screen.nextPage()}>{nextLabel}</Button>
-          </nav>
-        </>
-      ) : undefined}>
+      <Panel
+        flush
+        footer={
+          hasManyPages ? (
+            <>
+              <span>{formatMessage(copy.page, { page: pageIndex + 1 })}</span>
+              <nav className="flex gap-2" aria-label={copy.pages}>
+                <Button disabled={pageIndex === 0 || pageLoading} onClick={screen.previousPage}>
+                  {copy.previous}
+                </Button>
+                <Button disabled={!hasNextPage || pageLoading} onClick={() => void screen.nextPage()}>
+                  {nextLabel}
+                </Button>
+              </nav>
+            </>
+          ) : undefined
+        }
+      >
         <InvitationRows {...screen} noMatchHint={hasManyPages ? copy.pageOnlyHint : copy.changeFilters} />
       </Panel>
     </>
   );
 }
 
-function InvitationRows({ clearFilters, mutation, noMatchHint, openRevoke, reissue, visibleInvitations }: InvitationScreen & { readonly noMatchHint: string }) {
+function InvitationRows({
+  clearFilters,
+  mutation,
+  noMatchHint,
+  openRevoke,
+  reissue,
+  visibleInvitations
+}: InvitationScreen & { readonly noMatchHint: string }) {
   const copy = useMessages().admin.invitations;
   if (visibleInvitations.length === 0) {
-    return <EmptyState title={copy.noMatch} action={<Button onClick={clearFilters}>{copy.clearFilters}</Button>}>{noMatchHint}</EmptyState>;
+    return (
+      <EmptyState title={copy.noMatch} action={<Button onClick={clearFilters}>{copy.clearFilters}</Button>}>
+        {noMatchHint}
+      </EmptyState>
+    );
   }
   return (
     <ul className="m-0 list-none divide-y divide-border p-0" aria-label={copy.history}>
@@ -124,7 +179,12 @@ function InvitationRows({ clearFilters, mutation, noMatchHint, openRevoke, reiss
   );
 }
 
-function InvitationRow({ busy, invitation, onReissue, onRevoke }: {
+function InvitationRow({
+  busy,
+  invitation,
+  onReissue,
+  onRevoke
+}: {
   readonly busy: boolean;
   readonly invitation: ActivationInvitation;
   readonly onReissue: () => void;
@@ -137,13 +197,39 @@ function InvitationRow({ busy, invitation, onReissue, onRevoke }: {
   return (
     <li className="flex min-h-18 flex-wrap items-center justify-between gap-3 px-5 py-3 max-[48rem]:px-4">
       <div className="grid min-w-0 gap-1">
-        <span className="flex flex-wrap items-center gap-2 text-sm font-semibold [overflow-wrap:anywhere]">{invitation.email}<Badge size="sm" tone={tone} variant="status">{copy.statuses[invitation.status]}</Badge></span>
-        {pending ? <span className="text-sm text-muted-foreground"><time dateTime={invitation.expires_at}>{formatMessage(copy.validUntil, { time: formatExpiry(invitation.expires_at, t.admin.format.numberLocale) })}</time></span> : null}
+        <span className="flex flex-wrap items-center gap-2 text-sm font-semibold [overflow-wrap:anywhere]">
+          {invitation.email}
+          <Badge size="sm" tone={tone} variant="status">
+            {copy.statuses[invitation.status]}
+          </Badge>
+        </span>
+        {pending ? (
+          <span className="text-sm text-muted-foreground">
+            <time dateTime={invitation.expires_at}>
+              {formatMessage(copy.validUntil, {
+                time: formatExpiry(invitation.expires_at, t.admin.format.numberLocale)
+              })}
+            </time>
+          </span>
+        ) : null}
       </div>
       {pending ? (
         <div className="flex gap-2">
-          <Button aria-label={formatMessage(copy.reissueLabel, { email: invitation.email })} disabled={busy} onClick={onReissue}>{copy.reissue}</Button>
-          <Button aria-label={formatMessage(copy.revokeLabel, { email: invitation.email })} variant="ghost" disabled={busy} onClick={onRevoke}>{copy.revoke}</Button>
+          <Button
+            aria-label={formatMessage(copy.reissueLabel, { email: invitation.email })}
+            disabled={busy}
+            onClick={onReissue}
+          >
+            {copy.reissue}
+          </Button>
+          <Button
+            aria-label={formatMessage(copy.revokeLabel, { email: invitation.email })}
+            variant="ghost"
+            disabled={busy}
+            onClick={onRevoke}
+          >
+            {copy.revoke}
+          </Button>
         </div>
       ) : null}
     </li>
@@ -155,15 +241,13 @@ export function NewActivationInvitation() {
   const invitation = useNewActivationInvitation();
   return (
     <Page>
-      <PageHeader
-        back={{ href: listHref, label: copy.title }}
-        title={copy.invite}
-        description={copy.newDescription}
-      />
+      <PageHeader back={{ href: listHref, label: copy.title }} title={copy.invite} description={copy.newDescription} />
       <PageForm>
-        {invitation.oneTimeUrl === undefined
-          ? <InvitationForm {...invitation} />
-          : <IssuedInvitation url={invitation.oneTimeUrl} onStartAnother={invitation.startAnother} />}
+        {invitation.oneTimeUrl === undefined ? (
+          <InvitationForm {...invitation} />
+        ) : (
+          <IssuedInvitation url={invitation.oneTimeUrl} onStartAnother={invitation.startAnother} />
+        )}
       </PageForm>
     </Page>
   );
@@ -174,11 +258,35 @@ function InvitationForm({ deliveryNotice, error, issue, mutation }: ReturnType<t
   return (
     <Panel>
       <form className="grid gap-5" onSubmit={issue} aria-busy={mutation.isPending}>
-        <TextField label={copy.email} name="email" type="email" required maxLength={320} autoComplete="off" disabled={mutation.isPending} />
-        <SelectField className="max-w-56" label={copy.expiration} description={copy.expirationDescription} name="expiresInSeconds" defaultValue="604800" options={EXPIRATION_SECONDS.map((value) => ({ value, label: copy.expirations[value] }))} required disabled={mutation.isPending} />
+        <TextField
+          label={copy.email}
+          name="email"
+          type="email"
+          required
+          maxLength={320}
+          autoComplete="off"
+          disabled={mutation.isPending}
+        />
+        <SelectField
+          className="max-w-56"
+          label={copy.expiration}
+          description={copy.expirationDescription}
+          name="expiresInSeconds"
+          defaultValue="604800"
+          options={EXPIRATION_SECONDS.map((value) => ({ value, label: copy.expirations[value] }))}
+          required
+          disabled={mutation.isPending}
+        />
         {deliveryNotice === undefined ? null : <AdminNotice tone="success">{deliveryNotice}</AdminNotice>}
         {error === undefined ? null : <AdminNotice tone="danger">{error}</AdminNotice>}
-        <Button className="justify-self-start max-[40rem]:w-full" type="submit" variant="primary" disabled={mutation.isPending}>{mutation.isPending ? copy.issuing : copy.issue}</Button>
+        <Button
+          className="justify-self-start max-[40rem]:w-full"
+          type="submit"
+          variant="primary"
+          disabled={mutation.isPending}
+        >
+          {mutation.isPending ? copy.issuing : copy.issue}
+        </Button>
       </form>
     </Panel>
   );
@@ -191,12 +299,16 @@ function IssuedInvitation({ onStartAnother, url }: { readonly onStartAnother: ()
       <CopyableValue label={copy.link} value={url} />
       <div className="flex flex-wrap gap-2">
         <Button onClick={onStartAnother}>{copy.another}</Button>
-        <Link className={buttonVariants({ variant: "ghost" })} href={listHref}>{copy.list}</Link>
+        <Link className={buttonVariants({ variant: "ghost" })} href={listHref}>
+          {copy.list}
+        </Link>
       </div>
     </Panel>
   );
 }
 
 function formatExpiry(value: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" }).format(new Date(value));
+  return new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Seoul" }).format(
+    new Date(value)
+  );
 }

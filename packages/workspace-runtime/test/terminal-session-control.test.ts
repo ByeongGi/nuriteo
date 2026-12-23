@@ -35,10 +35,15 @@ assert.equal(historyRun.stdout, "    1  ls\n    2  pwd\n");
 assert.deepEqual(controller.completeShell("np", "terminal-three"), { replace: 2, candidates: ["npm "] });
 assert.equal(controller.shellInputContinues("echo 'open", "terminal-three"), true);
 const backgroundChunks = [];
-const background = await controller.runShellCommand("sh -c 'echo later' &", "terminal-three", (chunk) => backgroundChunks.push(chunk));
+const background = await controller.runShellCommand("sh -c 'echo later' &", "terminal-three", (chunk) =>
+  backgroundChunks.push(chunk)
+);
 assert.match(background.stderr, /^\[1\] \d+\n$/);
 await new Promise((resolve) => setTimeout(resolve, 10));
-assert.ok(backgroundChunks.some((chunk) => chunk.data === "later\n"), `a job writes to the terminal after its run returned: ${JSON.stringify(backgroundChunks)}`);
+assert.ok(
+  backgroundChunks.some((chunk) => chunk.data === "later\n"),
+  `a job writes to the terminal after its run returned: ${JSON.stringify(backgroundChunks)}`
+);
 assert.ok(backgroundChunks.some((chunk) => /\[1\]\+ {2}Done {2}sh -c 'echo later'/.test(chunk.data)));
 assert.equal(controller.closeShell("terminal-three"), true);
 
@@ -97,7 +102,7 @@ assert.equal((await projectShell.run("cat <<EOF > notes.txt\nin $(pwd)\nEOF")).e
 assert.equal((await projectShell.run("echo more >> notes.txt")).exitCode, 0);
 assert.equal(project.readText("src/notes.txt"), "in /workspace/app/src\nmore\n");
 assert.equal((await projectShell.run("cat < notes.txt | grep more")).stdout, "more\n");
-assert.equal((await projectShell.run("echo \"$(cat notes.txt | grep in)\"")).stdout, "in /workspace/app/src\n");
+assert.equal((await projectShell.run('echo "$(cat notes.txt | grep in)"')).stdout, "in /workspace/app/src\n");
 assert.equal((await projectShell.run("ls ../../")).exitCode, 1);
 assert.equal((await projectShell.run("cd ../../")).exitCode, 1);
 assert.equal((await projectShell.run("pwd")).stdout, "/workspace/app/src\n");
@@ -135,8 +140,12 @@ assert.equal(skippedThenList.stdout, "kept\nlater\n");
 const failedPipeThenList = await projectShell.run("ls ../../ | echo hi; echo after");
 assert.equal(failedPipeThenList.exitCode, 0);
 assert.equal(failedPipeThenList.stdout, "after\n");
-console.log(`shell or operator skipped=${JSON.stringify(skippedOr.stdout)} recovered=${JSON.stringify(recoveredOr.stdout)} recoveredExit=${recoveredOr.exitCode} chained=${JSON.stringify(chainedOr.stdout)} pipeOr=${JSON.stringify(pipeOr.stdout)} pipeOrExit=${pipeOr.exitCode} skippedPipe=${JSON.stringify(skippedPipe.stdout)} skippedPipeExit=${skippedPipe.exitCode}`);
-console.log(`shell command list listed=${JSON.stringify(listed.stdout)} listedExit=${listed.exitCode} afterFailure=${JSON.stringify(listedAfterFailure.stdout)} afterFailureExit=${listedAfterFailure.exitCode} listedPipe=${JSON.stringify(listedPipe.stdout)} skippedThenList=${JSON.stringify(skippedThenList.stdout)} failedPipeThenList=${JSON.stringify(failedPipeThenList.stdout)}`);
+console.log(
+  `shell or operator skipped=${JSON.stringify(skippedOr.stdout)} recovered=${JSON.stringify(recoveredOr.stdout)} recoveredExit=${recoveredOr.exitCode} chained=${JSON.stringify(chainedOr.stdout)} pipeOr=${JSON.stringify(pipeOr.stdout)} pipeOrExit=${pipeOr.exitCode} skippedPipe=${JSON.stringify(skippedPipe.stdout)} skippedPipeExit=${skippedPipe.exitCode}`
+);
+console.log(
+  `shell command list listed=${JSON.stringify(listed.stdout)} listedExit=${listed.exitCode} afterFailure=${JSON.stringify(listedAfterFailure.stdout)} afterFailureExit=${listedAfterFailure.exitCode} listedPipe=${JSON.stringify(listedPipe.stdout)} skippedThenList=${JSON.stringify(skippedThenList.stdout)} failedPipeThenList=${JSON.stringify(failedPipeThenList.stdout)}`
+);
 
 const scriptController = createPreviewWorkflowController();
 scriptController.loadViteReactTemplate();
@@ -179,7 +188,11 @@ assert.equal(
   scriptController.getSnapshot().workflow!.workspace.readText("/workspace/app/src/terminal-preview.css"),
   "body { color: red; }\n"
 );
-assert.equal((await scriptController.runShellCommand("mv src/terminal-preview.css src/terminal-renamed.css", "script-terminal")).exitCode, 0);
+assert.equal(
+  (await scriptController.runShellCommand("mv src/terminal-preview.css src/terminal-renamed.css", "script-terminal"))
+    .exitCode,
+  0
+);
 assert.throws(
   () => scriptController.getSnapshot().workflow!.workspace.readText("/workspace/app/src/terminal-preview.css"),
   /No such file/u

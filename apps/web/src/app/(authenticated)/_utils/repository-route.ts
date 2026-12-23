@@ -18,13 +18,16 @@ const REPOSITORY_SEGMENT = /^[A-Za-z0-9_.-]{1,100}$/u;
  * web URLs: `owner/repo[/tree/<ref>/<path>]` on GitHub and
  * `group/.../repo[/-/tree/<ref>/<path>]` on GitLab. Anything else is rejected.
  */
-export function parseRepositoryRoute(host: RepositoryHost, rawSegments: readonly string[]): RepositoryRoute | undefined {
+export function parseRepositoryRoute(
+  host: RepositoryHost,
+  rawSegments: readonly string[]
+): RepositoryRoute | undefined {
   const segments = decodeSegments(rawSegments);
   if (segments === undefined) return undefined;
   const { repositoryEnd, restStart } = repositoryBounds(host, segments);
-  const repositorySegments = segments.slice(0, repositoryEnd).map((segment, index, all) =>
-    index === all.length - 1 ? segment.replace(/\.git$/u, "") : segment
-  );
+  const repositorySegments = segments
+    .slice(0, repositoryEnd)
+    .map((segment, index, all) => (index === all.length - 1 ? segment.replace(/\.git$/u, "") : segment));
   const maxSegments = host === "github" ? 2 : MAX_GITLAB_SEGMENTS;
   if (
     repositorySegments.length < 2 ||
@@ -71,7 +74,10 @@ export function suggestedProjectSlug(name: string): string {
  * GitHub repositories are exactly `owner/repo`. GitLab paths may nest groups,
  * so the `-` separator (when present) ends the repository path.
  */
-function repositoryBounds(host: RepositoryHost, segments: readonly string[]): { repositoryEnd: number; restStart: number } {
+function repositoryBounds(
+  host: RepositoryHost,
+  segments: readonly string[]
+): { repositoryEnd: number; restStart: number } {
   if (host === "github") return { repositoryEnd: 2, restStart: 2 };
   const separator = segments.indexOf("-");
   if (separator === -1) return { repositoryEnd: segments.length, restStart: segments.length };

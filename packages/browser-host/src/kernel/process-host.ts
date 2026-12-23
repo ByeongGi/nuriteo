@@ -133,7 +133,12 @@ export class ProcessHost {
   /** A process with no runner, under `parent` (default: init), for a client such as the main thread. */
   spawn(parent: number = INIT_TASK): OpenedChannel {
     const opened = this.kernel.spawn(parent);
-    this.#processes.set(opened.task, { pid: opened.task, tasks: new Map([[opened.task, words(opened.endpoint)]]), threads: new Map(), runner: undefined });
+    this.#processes.set(opened.task, {
+      pid: opened.task,
+      tasks: new Map([[opened.task, words(opened.endpoint)]]),
+      threads: new Map(),
+      runner: undefined
+    });
     return opened;
   }
 
@@ -180,7 +185,12 @@ export class ProcessHost {
   #start(pid: number, image: ProcessImage): number {
     if (!isTaskId(pid)) throw new RangeError(`kernel started invalid pid ${pid}`);
     const opened = this.kernel.server.openChannel(undefined, pid);
-    const process: HostedProcess = { pid, tasks: new Map([[pid, words(opened.endpoint)]]), threads: new Map(), runner: undefined };
+    const process: HostedProcess = {
+      pid,
+      tasks: new Map([[pid, words(opened.endpoint)]]),
+      threads: new Map(),
+      runner: undefined
+    };
     const hooks: RunnerHooks = {
       openThread: () => {
         const thread = this.thread(pid);
@@ -213,7 +223,9 @@ export class ProcessHost {
   #ended(process: HostedProcess, end: RunnerEnd): void {
     if (this.#processes.get(process.pid) !== process) return;
     this.#forget(process);
-    this.kernel.server.postHostEvent(end === "start-failed" ? { kind: "start-failed", pid: process.pid } : { kind: "runner-lost", task: process.pid });
+    this.kernel.server.postHostEvent(
+      end === "start-failed" ? { kind: "start-failed", pid: process.pid } : { kind: "runner-lost", task: process.pid }
+    );
   }
 
   /**

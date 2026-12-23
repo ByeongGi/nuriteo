@@ -8,7 +8,12 @@ export default utility({
   usage: "[OPTION]... FILE...",
   summary: "Print the value of a symbolic link or canonical file name.",
   options: [
-    { key: "f", short: "f", long: "canonicalize", help: "canonicalize by following every symlink; all but the last component must exist" },
+    {
+      key: "f",
+      short: "f",
+      long: "canonicalize",
+      help: "canonicalize by following every symlink; all but the last component must exist"
+    },
     { key: "e", short: "e", long: "canonicalize-existing", help: "canonicalize; all components must exist" },
     { key: "m", short: "m", long: "canonicalize-missing", help: "canonicalize; no components need exist" },
     { key: "n", short: "n", long: "no-newline", help: "do not output the trailing delimiter" },
@@ -21,7 +26,8 @@ export default utility({
     const { options, operands, sys } = run;
     if (operands.length === 0) run.usage("missing operand");
     const mode = options.last("f", "e", "m");
-    const existence: Existence | undefined = mode === "f" ? "all-but-last" : mode === "e" ? "all" : mode === "m" ? "none" : undefined;
+    const existence: Existence | undefined =
+      mode === "f" ? "all-but-last" : mode === "e" ? "all" : mode === "m" ? "none" : undefined;
     let newline = !options.has("n");
     if (!newline && operands.length > 1) {
       run.error("ignoring --no-newline with multiple arguments", 0);

@@ -1,5 +1,16 @@
 import { WorkerRegistry } from "./worker-registry.ts";
-import type { HostProcessOutputChunk, HostProcessPrepareOptions, HostProcessRecord, HostProcessResize, HostProcessSignal, HostProcessSnapshot, HostProcessStatus, HostProcessTableOptions, HostProcessTerminalMode, HostWorkerLike } from "./types.ts";
+import type {
+  HostProcessOutputChunk,
+  HostProcessPrepareOptions,
+  HostProcessRecord,
+  HostProcessResize,
+  HostProcessSignal,
+  HostProcessSnapshot,
+  HostProcessStatus,
+  HostProcessTableOptions,
+  HostProcessTerminalMode,
+  HostWorkerLike
+} from "./types.ts";
 import type { RuntimeTraceSink } from "../observability/index.ts";
 import {
   assertAbuseAllowed,
@@ -42,7 +53,9 @@ export class HostProcessTable {
     this.permissions = options.permissions || null;
     this.abusePolicy = options.abusePolicy || createAbuseLimitPolicy();
     this.trace = options.trace || null;
-    this.workerFactory = options.workerFactory || ((record) => new Worker(record.url as string | URL, { type: "module", name: `process-${record.pid}` }));
+    this.workerFactory =
+      options.workerFactory ||
+      ((record) => new Worker(record.url as string | URL, { type: "module", name: `process-${record.pid}` }));
     this.now = options.now || Date.now;
     this.onOutput = options.onOutput || null;
     this.outputListeners = new Set();
@@ -71,15 +84,21 @@ export class HostProcessTable {
         resource: String(options.url || "<inline>"),
         ...(options.projectId ? { projectId: options.projectId } : {})
       });
-      assertAbuseAllowed({
-        kind: "worker-spawn",
-        // Count reserved/active process slots, not only started workers.
-        // Workers register in start(); prepare() must still enforce the spawn ceiling.
-        workerSpawnCount: this.#activeProcessCount() + 1,
-        ...(options.projectId ? { projectId: options.projectId } : {})
-      }, this.abusePolicy);
+      assertAbuseAllowed(
+        {
+          kind: "worker-spawn",
+          // Count reserved/active process slots, not only started workers.
+          // Workers register in start(); prepare() must still enforce the spawn ceiling.
+          workerSpawnCount: this.#activeProcessCount() + 1,
+          ...(options.projectId ? { projectId: options.projectId } : {})
+        },
+        this.abusePolicy
+      );
     } catch (error) {
-      span?.end({ status: "error", errorCode: error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "EUNKNOWN" });
+      span?.end({
+        status: "error",
+        errorCode: error instanceof Error && "code" in error && typeof error.code === "string" ? error.code : "EUNKNOWN"
+      });
       throw error;
     }
     const record: HostProcessRecord = {
@@ -116,11 +135,14 @@ export class HostProcessTable {
     if (record.status !== "prepared") throw new HostProcessError(`cannot start process in ${record.status}`);
     if (!record.url) return this.#finish(record, "failed", 1, "missing worker url");
 
-    assertAbuseAllowed({
-      kind: "worker-spawn",
-      workerSpawnCount: this.registry.size() + 1,
-      ...(record.projectId ? { projectId: record.projectId } : {})
-    }, this.abusePolicy);
+    assertAbuseAllowed(
+      {
+        kind: "worker-spawn",
+        workerSpawnCount: this.registry.size() + 1,
+        ...(record.projectId ? { projectId: record.projectId } : {})
+      },
+      this.abusePolicy
+    );
 
     record.status = "starting";
     let worker: HostWorkerLike;
@@ -141,9 +163,23 @@ export class HostProcessTable {
         resolveOnce(this.#finish(record, "failed", 1, "startup timeout"));
       }, this.startupTimeoutMs);
       const onMessage = (event: Event) => {
-        const data = "data" in event ? event.data as { type?: string; error?: string; code?: number; data?: string; bytes?: number; pid?: number; generation?: number } : {};
-        if ((data.pid !== undefined && data.pid !== record.pid) ||
-            (data.generation !== undefined && data.generation !== record.generation)) return;
+        const data =
+          "data" in event
+            ? (event.data as {
+                type?: string;
+                error?: string;
+                code?: number;
+                data?: string;
+                bytes?: number;
+                pid?: number;
+                generation?: number;
+              })
+            : {};
+        if (
+          (data.pid !== undefined && data.pid !== record.pid) ||
+          (data.generation !== undefined && data.generation !== record.generation)
+        )
+          return;
         if (data?.type === "runtime-initialized") {
           postStart();
         } else if (data?.type === "ready") {
@@ -315,7 +351,12 @@ export class HostProcessTable {
     this.registry.terminateAll();
   }
 
-  #finish(record: HostProcessRecord, status: HostProcessStatus, exitCode: number, error: string | null = null): HostProcessSnapshot {
+  #finish(
+    record: HostProcessRecord,
+    status: HostProcessStatus,
+    exitCode: number,
+    error: string | null = null
+  ): HostProcessSnapshot {
     if (record.signalTimer) clearTimeout(record.signalTimer);
     delete record.signalTimer;
     record.cleanup?.();
@@ -362,8 +403,14 @@ export class HostProcessTable {
       record.outputBytes -= firstBytes;
       record.outputDroppedBytes += firstBytes;
     }
-    record.stdout = record.output.filter((item) => item.stream === "stdout").map((item) => item.data).join("");
-    record.stderr = record.output.filter((item) => item.stream === "stderr").map((item) => item.data).join("");
+    record.stdout = record.output
+      .filter((item) => item.stream === "stdout")
+      .map((item) => item.data)
+      .join("");
+    record.stderr = record.output
+      .filter((item) => item.stream === "stderr")
+      .map((item) => item.data)
+      .join("");
     this.onOutput?.({ ...chunk });
     for (const listener of this.outputListeners) listener({ ...chunk });
   }
@@ -428,7 +475,8 @@ function positiveLimit(value: number | undefined, fallback: number, name: string
 
 function nonNegativeLimit(value: number | undefined, fallback: number, name: string): number {
   const resolved = value ?? fallback;
-  if (!Number.isSafeInteger(resolved) || resolved < 0) throw new RangeError(`${name} must be a non-negative safe integer`);
+  if (!Number.isSafeInteger(resolved) || resolved < 0)
+    throw new RangeError(`${name} must be a non-negative safe integer`);
   return resolved;
 }
 
@@ -452,7 +500,8 @@ function validateArgv(argv: string[]): string[] {
   if (!Array.isArray(argv) || argv.length > 256) throw new HostProcessError("process argv exceeds 256 entries");
   let bytes = 0;
   const clone = argv.map((value) => {
-    if (typeof value !== "string" || value.includes("\0")) throw new HostProcessError("process argv must contain NUL-free strings");
+    if (typeof value !== "string" || value.includes("\0"))
+      throw new HostProcessError("process argv must contain NUL-free strings");
     bytes += byteLength(value);
     return value;
   });
@@ -472,8 +521,10 @@ function validateEnv(env: Record<string, string>): Record<string, string> {
 }
 
 function redactEnv(env: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(Object.entries(env).map(([name, value]) => [
-    name,
-    /(SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|AUTH|COOKIE)/i.test(name) ? "[REDACTED]" : value
-  ]));
+  return Object.fromEntries(
+    Object.entries(env).map(([name, value]) => [
+      name,
+      /(SECRET|TOKEN|PASSWORD|PASSWD|API_KEY|AUTH|COOKIE)/i.test(name) ? "[REDACTED]" : value
+    ])
+  );
 }

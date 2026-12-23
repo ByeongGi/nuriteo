@@ -23,31 +23,47 @@ const client = createApiClient({
 });
 
 await listIntegrationCas(client, "oidc", INTEGRATION_ID);
-await stageIntegrationCa(client, "oidc", INTEGRATION_ID, 0, "-----BEGIN CERTIFICATE-----\nopaque\n-----END CERTIFICATE-----\n", {
-  csrfToken: CSRF,
-  idempotencyKey: KEY
-});
+await stageIntegrationCa(
+  client,
+  "oidc",
+  INTEGRATION_ID,
+  0,
+  "-----BEGIN CERTIFICATE-----\nopaque\n-----END CERTIFICATE-----\n",
+  {
+    csrfToken: CSRF,
+    idempotencyKey: KEY
+  }
+);
 await activateIntegrationCa(client, "oidc", INTEGRATION_ID, CANDIDATE_ID, 1, {
   csrfToken: CSRF,
   idempotencyKey: `${KEY}-activate`
 });
 
-assert.deepEqual(calls.map(({ input, init }) => [init?.method, String(input)]), [
-  ["GET", `/api/v1/admin/integrations/oidc/${INTEGRATION_ID}/ca`],
-  ["POST", `/api/v1/admin/integrations/oidc/${INTEGRATION_ID}/ca/candidates`],
-  ["POST", `/api/v1/admin/integrations/oidc/${INTEGRATION_ID}/ca/candidates/${CANDIDATE_ID}/activate`]
-]);
+assert.deepEqual(
+  calls.map(({ input, init }) => [init?.method, String(input)]),
+  [
+    ["GET", `/api/v1/admin/integrations/oidc/${INTEGRATION_ID}/ca`],
+    ["POST", `/api/v1/admin/integrations/oidc/${INTEGRATION_ID}/ca/candidates`],
+    ["POST", `/api/v1/admin/integrations/oidc/${INTEGRATION_ID}/ca/candidates/${CANDIDATE_ID}/activate`]
+  ]
+);
 assert.equal(new Headers(calls[1]?.init?.headers).get("if-match"), '"integration-ca-v0"');
 assert.equal(new Headers(calls[2]?.init?.headers).get("if-match"), '"integration-ca-v1"');
 assert.equal(new Headers(calls[1]?.init?.headers).get("idempotency-key"), KEY);
 assert.equal(new Headers(calls[2]?.init?.headers).get("x-csrf-token"), CSRF);
 
 await assert.rejects(
-  () => listIntegrationCas(single({ items: [bundle("candidate", { pem: "leaked" })], version: 1 }), "oidc", INTEGRATION_ID),
+  () =>
+    listIntegrationCas(single({ items: [bundle("candidate", { pem: "leaked" })], version: 1 }), "oidc", INTEGRATION_ID),
   ApiInvalidResponseError
 );
 await assert.rejects(
-  () => listIntegrationCas(single({ items: [bundle("candidate", { endpoint: "private.internal" })], version: 1 }), "oidc", INTEGRATION_ID),
+  () =>
+    listIntegrationCas(
+      single({ items: [bundle("candidate", { endpoint: "private.internal" })], version: 1 }),
+      "oidc",
+      INTEGRATION_ID
+    ),
   ApiInvalidResponseError
 );
 

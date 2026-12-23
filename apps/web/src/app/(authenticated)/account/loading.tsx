@@ -15,7 +15,9 @@ export default async function AccountLoading() {
   const t = await getMessages();
   return (
     <div className={styles.root()} aria-busy="true">
-      <span className="sr-only" aria-live="polite">{t.account.loading}</span>
+      <span className="sr-only" aria-live="polite">
+        {t.account.loading}
+      </span>
       <span className={styles.title()} aria-hidden="true" />
       <span className={styles.panel()} aria-hidden="true" />
     </div>

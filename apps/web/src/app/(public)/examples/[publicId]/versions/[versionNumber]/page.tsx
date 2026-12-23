@@ -7,10 +7,7 @@ import { notFound } from "next/navigation";
 import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
 import { safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { createPublicServerApiClient } from "#src/lib/api/public-server-client.ts";
-import {
-  publicIdPathSegment,
-  publicVersionPathSegment
-} from "#src/lib/published-example-path.ts";
+import { publicIdPathSegment, publicVersionPathSegment } from "#src/lib/published-example-path.ts";
 import { previewOriginConfiguration } from "#src/lib/preview/config.ts";
 import { ReadOnlyExampleShell } from "#src/app/(public)/examples/_components/read-only-example-shell.tsx";
 import { getMessages } from "#src/i18n/server.ts";
@@ -34,16 +31,11 @@ export default async function FixedExampleVersionPage({ params }: Props) {
   }
 
   try {
-    const { data: example } = await getPublicPublishedExampleVersion(
-      createPublicServerApiClient(),
-      { publicId, versionNumber }
-    );
-    return (
-      <ReadOnlyExampleShell
-        example={example}
-        previewConfiguration={previewOriginConfiguration()}
-      />
-    );
+    const { data: example } = await getPublicPublishedExampleVersion(createPublicServerApiClient(), {
+      publicId,
+      versionNumber
+    });
+    return <ReadOnlyExampleShell example={example} previewConfiguration={previewOriginConfiguration()} />;
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) notFound();
     const e = (await getMessages()).publicPages.examples;

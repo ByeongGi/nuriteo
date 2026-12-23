@@ -39,12 +39,20 @@ export type Expected = {
 export type ExpectedFile = { readonly reference: string; readonly cases: Readonly<Record<string, Expected>> };
 
 /** CONFORMANCE_DIR points both at another directory with `cases/` and `expected/`, for corpora kept out of the repository. */
-const ROOT = process.env["CONFORMANCE_DIR"] === undefined ? new URL("./", import.meta.url) : new URL(`file://${process.env["CONFORMANCE_DIR"].replace(/\/?$/, "/")}`);
+const ROOT =
+  process.env["CONFORMANCE_DIR"] === undefined
+    ? new URL("./", import.meta.url)
+    : new URL(`file://${process.env["CONFORMANCE_DIR"].replace(/\/?$/, "/")}`);
 const CASES_DIR = new URL("./cases/", ROOT);
 export const EXPECTED_DIR = new URL("./expected/", ROOT);
 
 export function caseHash(entry: Case): string {
-  return createHash("sha256").update(`${entry.tty === true ? "tty\0" : ""}${entry.shell ?? ""}${entry.script}\0${entry.stdin ?? ""}${entry.stdinBase64 === undefined ? "" : `\0${entry.stdinBase64}`}`).digest("hex").slice(0, 16);
+  return createHash("sha256")
+    .update(
+      `${entry.tty === true ? "tty\0" : ""}${entry.shell ?? ""}${entry.script}\0${entry.stdin ?? ""}${entry.stdinBase64 === undefined ? "" : `\0${entry.stdinBase64}`}`
+    )
+    .digest("hex")
+    .slice(0, 16);
 }
 
 /** The case's directory name: the same on both sides, so printed paths agree. */
@@ -62,7 +70,10 @@ export async function loadGroups(only: readonly string[] = []): Promise<Group[]>
     .sort();
   const groups: Group[] = [];
   for (const name of names) {
-    const module = (await import(new URL(`${name}.ts`, CASES_DIR).href)) as { CASES: readonly Case[]; DEVIATIONS?: Deviations };
+    const module = (await import(new URL(`${name}.ts`, CASES_DIR).href)) as {
+      CASES: readonly Case[];
+      DEVIATIONS?: Deviations;
+    };
     const seen = new Set<string>();
     for (const entry of module.CASES) {
       if (seen.has(entry.name)) throw new Error(`case ${name}/${entry.name} is defined twice`);
@@ -79,7 +90,9 @@ export function readExpected(group: string): ExpectedFile | undefined {
 }
 
 export function expectedStdout(expected: Expected): Buffer {
-  return expected.stdoutBase64 === undefined ? Buffer.from(expected.stdout ?? "", "utf8") : Buffer.from(expected.stdoutBase64, "base64");
+  return expected.stdoutBase64 === undefined
+    ? Buffer.from(expected.stdout ?? "", "utf8")
+    : Buffer.from(expected.stdoutBase64, "base64");
 }
 
 /** The bytes a case gives its standard input. */

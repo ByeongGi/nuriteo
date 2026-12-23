@@ -36,10 +36,16 @@ export function useMemberRoleEditor(member: OrganizationMember, organizationId: 
       setError(undefined);
       setStatus(undefined);
       try {
-        await changeOrganizationMemberRole(createBrowserApiClient(), { organizationId, userId: member.userId, role: parsed.data.role }, { csrfToken: readCsrfCredential() });
+        await changeOrganizationMemberRole(
+          createBrowserApiClient(),
+          { organizationId, userId: member.userId, role: parsed.data.role },
+          { csrfToken: readCsrfCredential() }
+        );
         setStatus(w.memberDetail.roleSaved);
         router.refresh();
-      } catch (cause) { setError(collaborationError(cause, "organization-member", messages)); }
+      } catch (cause) {
+        setError(collaborationError(cause, "organization-member", messages));
+      }
     });
   }
 

@@ -37,27 +37,53 @@ const mod = (names: string): RegExp => new RegExp(`require\\(['"](node:)?(${name
  * A rule naming `except` does not apply to tests of those areas, which exercise the part that exists;
  * one naming `only` applies to those areas alone.
  */
-const PREFILTER: readonly { readonly reason: string; readonly pattern: RegExp; readonly except?: readonly Area[]; readonly only?: readonly Area[] }[] = [
+const PREFILTER: readonly {
+  readonly reason: string;
+  readonly pattern: RegExp;
+  readonly except?: readonly Area[];
+  readonly only?: readonly Area[];
+}[] = [
   { reason: "needs CLI flags or env (// Flags: / // Env: header)", pattern: /^\/\/ (Flags|Env):/m },
-  { reason: "needs TLS or HTTPS", pattern: /require\(['"](node:)?(https|tls)['"]\)|common\/tls/, except: ["tls", "https", "http2"] },
+  {
+    reason: "needs TLS or HTTPS",
+    pattern: /require\(['"](node:)?(https|tls)['"]\)|common\/tls/,
+    except: ["tls", "https", "http2"]
+  },
   { reason: "needs HTTP/2", pattern: /require\(['"](node:)?http2['"]\)|common\/http2/, except: ["http2"] },
-  { reason: "needs sockets/net/http/dns", pattern: /require\(['"](node:)?(net|http|dgram|dns)['"]\)|common\/(net|dns|udp)/, except: ["net", "http", "http2", "dgram", "dns", "async_local_storage", "async_hooks", "tls", "https"] },
-  { reason: "needs crypto", pattern: /require\(['"](node:)?crypto['"]\)|common\/crypto|\bcrypto\.\w|globalThis\.crypto|webcrypto/, except: ["crypto", "zlib", "webcrypto", "http2", "tls", "https"] },
+  {
+    reason: "needs sockets/net/http/dns",
+    pattern: /require\(['"](node:)?(net|http|dgram|dns)['"]\)|common\/(net|dns|udp)/,
+    except: ["net", "http", "http2", "dgram", "dns", "async_local_storage", "async_hooks", "tls", "https"]
+  },
+  {
+    reason: "needs crypto",
+    pattern: /require\(['"](node:)?crypto['"]\)|common\/crypto|\bcrypto\.\w|globalThis\.crypto|webcrypto/,
+    except: ["crypto", "zlib", "webcrypto", "http2", "tls", "https"]
+  },
   { reason: "needs worker_threads", pattern: /new Worker\(/, except: ["worker"] },
   { reason: "needs internals", pattern: /require\(['"]internal\/|internalBinding\(/ },
   { reason: "needs ESM", pattern: /\bimport\(|\.mjs['"`]/ },
   { reason: "needs inspector", pattern: mod("inspector") },
   { reason: "needs vm contexts", pattern: mod("vm"), except: ["vm", "async_local_storage", "async_hooks"] },
   // A worker cannot stop its own synchronous loop; a guest spinning in one outlives the per-test timeout.
-  { reason: "needs a running script interrupted (vm timeout or breakOnSigint)", pattern: /breakOnSigint: true|['"`]while ?\((true|1)\) ?\{\s*\}['"`]/ },
+  {
+    reason: "needs a running script interrupted (vm timeout or breakOnSigint)",
+    pattern: /breakOnSigint: true|['"`]while ?\((true|1)\) ?\{\s*\}['"`]/
+  },
   { reason: "needs process.binding", pattern: /process\.binding\(/ },
   { reason: "needs cluster", pattern: mod("cluster") },
-  { reason: "needs fixtures outside the slice", pattern: /fixtures\.(path|readSync|fileURL|readKey)\(\s*[^'"\s)]|fixturesDir/ }
+  {
+    reason: "needs fixtures outside the slice",
+    pattern: /fixtures\.(path|readSync|fileURL|readKey)\(\s*[^'"\s)]|fixturesDir/
+  }
 ];
 
 export function prefilter(source: string, area: Area | undefined): string | undefined {
   return PREFILTER.find(
-    (rule) => !(area !== undefined && rule.except?.includes(area)) && (rule.only === undefined || (area !== undefined && rule.only.includes(area))) && rule.pattern.test(source)
+    (rule) =>
+      !(area !== undefined && rule.except?.includes(area)) &&
+      (rule.only === undefined || (area !== undefined && rule.only.includes(area))) &&
+      rule.pattern.test(source)
   )?.reason;
 }
 

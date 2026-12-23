@@ -86,9 +86,7 @@ export function createRuntimeTraceReport(
     .sort((left, right) => (right.durationMs ?? 0) - (left.durationMs ?? 0))
     .slice(0, 5)
     .map(cloneSpan);
-  const errorDiagnostics = spans
-    .filter((span) => span.status === "error")
-    .map(spanToErrorDiagnostic);
+  const errorDiagnostics = spans.filter((span) => span.status === "error").map(spanToErrorDiagnostic);
   const slowDiagnostics = completed
     .filter((span) => (span.durationMs ?? 0) >= threshold)
     .map((span) => spanToSlowDiagnostic(span, threshold));
@@ -110,7 +108,8 @@ export function createRuntimeTraceReport(
 
 export function createRuntimeSupportBundle(input: RuntimeSupportBundleInput = {}): RuntimeSupportBundle {
   const spans = Array.isArray(input.trace) ? input.trace : input.trace?.export() || [];
-  const traceOptions = input.slowSpanThresholdMs === undefined ? {} : { slowSpanThresholdMs: input.slowSpanThresholdMs };
+  const traceOptions =
+    input.slowSpanThresholdMs === undefined ? {} : { slowSpanThresholdMs: input.slowSpanThresholdMs };
   const trace = createRuntimeTraceReport(spans, traceOptions);
   const diagnostics = [...trace.diagnostics, ...(input.diagnostics || [])].map(cloneDiagnostic);
   return {
@@ -149,12 +148,15 @@ function spanToSlowDiagnostic(span: RuntimeTraceSpan, threshold: number): Runtim
 }
 
 function remediationFor(code: string): string {
-  if (code.startsWith("ERR_PM_")) return "Review package scripts, native addon usage, and package-manager execution policy.";
+  if (code.startsWith("ERR_PM_"))
+    return "Review package scripts, native addon usage, and package-manager execution policy.";
   if (code.startsWith("E")) return "Retry the operation and include this support bundle if the error persists.";
   return "Inspect the trace span attributes and user-visible logs for the failing operation.";
 }
 
-function redactEnvironment(environment: Record<string, string | number | boolean | null>): Record<string, string | number | boolean | null> {
+function redactEnvironment(
+  environment: Record<string, string | number | boolean | null>
+): Record<string, string | number | boolean | null> {
   return Object.fromEntries(
     Object.entries(environment).map(([key, value]) => {
       if (/token|secret|password|authorization|auth|cookie|_auth/i.test(key)) return [key, "[REDACTED]"];

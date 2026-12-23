@@ -10,7 +10,8 @@ export async function GET(): Promise<Response> {
   const previewSource = `${configuration.protocol}//*.${configuration.baseDomain}${publicPort}`;
   const [locale, t] = await Promise.all([getLocale(), getMessages()]);
   const m = t.publicPages.previewWindow;
-  return new Response(`<!doctype html>
+  return new Response(
+    `<!doctype html>
 <html lang="${locale}">
 <head>
   <meta charset="utf-8">
@@ -22,16 +23,18 @@ export async function GET(): Promise<Response> {
   <main id="preview-window"><p>${m.connecting}</p></main>
   <script src="/preview-window.js"></script>
 </body>
-</html>`, {
-    headers: {
-      "Cache-Control": "no-store",
-      "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-src ${previewSource}; base-uri 'none'; form-action 'none'`,
-      "Content-Type": "text/html; charset=utf-8",
-      "Cross-Origin-Embedder-Policy": "require-corp",
-      "Cross-Origin-Opener-Policy": "same-origin",
-      "Cross-Origin-Resource-Policy": "same-origin",
-      "Referrer-Policy": "no-referrer",
-      "X-Content-Type-Options": "nosniff"
+</html>`,
+    {
+      headers: {
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": `default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; frame-src ${previewSource}; base-uri 'none'; form-action 'none'`,
+        "Content-Type": "text/html; charset=utf-8",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff"
+      }
     }
-  });
+  );
 }

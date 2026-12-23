@@ -58,7 +58,12 @@ export type EsmSourceModuleDefinition = {
   source: string;
 };
 
-export type ModuleDefinition = CjsModuleDefinition | CjsSourceModuleDefinition | JsonModuleDefinition | EsmModuleDefinition | EsmSourceModuleDefinition;
+export type ModuleDefinition =
+  | CjsModuleDefinition
+  | CjsSourceModuleDefinition
+  | JsonModuleDefinition
+  | EsmModuleDefinition
+  | EsmSourceModuleDefinition;
 export type ModuleDefinitionMap = Record<string, ModuleDefinition>;
 
 export interface PackageManifest {
@@ -184,7 +189,9 @@ export interface BuiltinBindings {
   events?: RuntimeValue;
   httpClient?: import("./network/http-client.ts").RuntimeHttpClient | import("./network/http-client.ts").RuntimeFetcher;
   httpServerNetwork?: import("./net/index.ts").LoopbackNetwork;
-  httpsClient?: import("./network/http-client.ts").RuntimeHttpClient | import("./network/http-client.ts").RuntimeFetcher;
+  httpsClient?:
+    | import("./network/http-client.ts").RuntimeHttpClient
+    | import("./network/http-client.ts").RuntimeFetcher;
   internalBinding?: (name: string) => unknown;
   module?: RuntimeValue;
   path?: RuntimeValue;

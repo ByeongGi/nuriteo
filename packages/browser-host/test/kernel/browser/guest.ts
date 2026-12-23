@@ -25,7 +25,10 @@ type Job =
 /** A packed tree: a `u32` header length, a JSON header `{ dirs, files: [path, length][] }`, then every file's bytes in order. */
 function unpackTree(tree: ArrayBuffer): { readonly dirs: string[]; readonly files: [string, Uint8Array][] } {
   const headerLength = new DataView(tree).getUint32(0, true);
-  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(tree, 4, headerLength))) as { dirs: string[]; files: [string, number][] };
+  const header = JSON.parse(new TextDecoder().decode(new Uint8Array(tree, 4, headerLength))) as {
+    dirs: string[];
+    files: [string, number][];
+  };
   let at = 4 + headerLength;
   const files = header.files.map(([path, length]): [string, Uint8Array] => {
     const bytes = new Uint8Array(tree, at, length);
@@ -71,7 +74,7 @@ addEventListener("message", (event: MessageEvent<unknown>) => {
         let calls = 0;
         let wrong = 0;
         const end = performance.now() + ms;
-        for (let now = performance.now(); now < end; ) {
+        for (let now = performance.now(); now < end;) {
           for (let call = 0; call < batch; call += 1) if (!run()) wrong += 1;
           const after = performance.now();
           means?.push(((after - now) * 1000) / batch);
@@ -106,7 +109,8 @@ addEventListener("message", (event: MessageEvent<unknown>) => {
       const [readEnd, writeEnd] = sys.pipe2(0);
       postMessage({ kind: "pipe", writeEnd });
       let text = "";
-      for (let part = sys.read(readEnd, 4096); part.byteLength > 0; part = sys.read(readEnd, 4096)) text += decoder.decode(part);
+      for (let part = sys.read(readEnd, 4096); part.byteLength > 0; part = sys.read(readEnd, 4096))
+        text += decoder.decode(part);
       postMessage({ kind: "result", text });
       return;
     }
@@ -118,7 +122,7 @@ addEventListener("message", (event: MessageEvent<unknown>) => {
       let bytes = 0;
       for (const [path, content] of files) {
         const fd = sys.openat(AT.AT_FDCWD, `${job.root}/${path}`, O.O_CREAT | O.O_WRONLY | O.O_TRUNC, 0o644);
-        for (let done = 0; done < content.byteLength; ) done += sys.write(fd, content.subarray(done));
+        for (let done = 0; done < content.byteLength;) done += sys.write(fd, content.subarray(done));
         sys.close(fd);
         bytes += content.byteLength;
       }
@@ -152,7 +156,7 @@ addEventListener("message", (event: MessageEvent<unknown>) => {
         const fd = sys.openat(AT.AT_FDCWD, file, O.O_RDONLY, 0);
         const size = sizes[at] ?? 0;
         const out = new Uint8Array(size);
-        for (let done = 0; done < size; ) {
+        for (let done = 0; done < size;) {
           const part = sys.read(fd, size - done);
           if (part.byteLength === 0) break;
           out.set(part, done);

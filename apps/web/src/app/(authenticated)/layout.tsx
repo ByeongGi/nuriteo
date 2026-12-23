@@ -2,9 +2,7 @@ import { getMfaStatus } from "@/services/mfa/api.ts";
 import { listNotifications } from "@/services/notifications/api.ts";
 import { getCurrentUser } from "@/services/session/api.ts";
 import { getCurrentWorkspaces } from "@/services/workspaces/api.ts";
-import type {
-  Workspace
-} from "@nuriteo/api-client";
+import type { Workspace } from "@nuriteo/api-client";
 
 import { cookies, headers } from "next/headers";
 import { redirect, unstable_rethrow } from "next/navigation";
@@ -12,10 +10,7 @@ import { Suspense } from "react";
 import type { ReactNode } from "react";
 
 import { EntryUnavailable } from "#src/app/_components/entry-unavailable.tsx";
-import {
-  isExplicitlySignedOut,
-  safeRequestReference
-} from "#src/lib/api/presentation-error.ts";
+import { isExplicitlySignedOut, safeRequestReference } from "#src/lib/api/presentation-error.ts";
 import { createServerApiClient } from "#src/lib/api/server-client.ts";
 import { getMessages } from "#src/i18n/server.ts";
 import { parseThemeMode, THEME_COOKIE_NAME } from "#src/lib/theme.ts";
@@ -23,9 +18,7 @@ import { AppShell, AppShellLoading } from "#src/app/_components/app-shell.tsx";
 import { AuthenticatedNavigation } from "@/app/(authenticated)/_components/authenticated-navigation.tsx";
 import { signInHref } from "@/app/(public)/sign-in/_utils/return-to.ts";
 
-export default async function AuthenticatedLayout({
-  children
-}: Readonly<{ children: ReactNode }>) {
+export default async function AuthenticatedLayout({ children }: Readonly<{ children: ReactNode }>) {
   const t = await getMessages();
   return (
     <Suspense fallback={<AppShellLoading label={t.shell.loadingWorkspaces} />}>

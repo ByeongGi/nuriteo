@@ -49,7 +49,11 @@ export class PackageTarballCache {
     this.#maxEntries = options.maxEntries ?? 128;
   }
 
-  async get(client: RuntimeHttpClient, url: string | URL, options: PackageTarballRequest = {}): Promise<PackageTarballResult> {
+  async get(
+    client: RuntimeHttpClient,
+    url: string | URL,
+    options: PackageTarballRequest = {}
+  ): Promise<PackageTarballResult> {
     const key = options.cacheKey || String(url);
     const cached = this.#entries.get(key);
     if (cached) {
@@ -116,7 +120,11 @@ export function createPackageTarballCache(options: PackageTarballCacheOptions = 
   return new PackageTarballCache(options);
 }
 
-async function downloadWithRetry(client: RuntimeHttpClient, url: string | URL, options: PackageTarballRequest): Promise<HostDownloadResult> {
+async function downloadWithRetry(
+  client: RuntimeHttpClient,
+  url: string | URL,
+  options: PackageTarballRequest
+): Promise<HostDownloadResult> {
   const retries = options.retries ?? 0;
   let lastError: unknown;
   for (let attempt = 0; attempt <= retries; attempt += 1) {

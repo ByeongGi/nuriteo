@@ -32,7 +32,9 @@ export function selectTypeScriptModelPaths(input: SelectTypeScriptModelPathsInpu
     .map((file) => file.path);
   const declarationPaths = input.files
     .filter((file) => file.kind === "text" && isDirectDependencyDeclarationPath(file.path, input.packageNames))
-    .toSorted((left, right) => declarationRank(left.path) - declarationRank(right.path) || left.path.localeCompare(right.path))
+    .toSorted(
+      (left, right) => declarationRank(left.path) - declarationRank(right.path) || left.path.localeCompare(right.path)
+    )
     .slice(0, DEPENDENCY_DECLARATION_LIMIT)
     .map((file) => file.path);
   return [...projectPaths, ...declarationPaths];

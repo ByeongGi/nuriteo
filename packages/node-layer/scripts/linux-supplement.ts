@@ -10,9 +10,18 @@ export const ERRNO_ALIASES = { EWOULDBLOCK: "EAGAIN", EDEADLOCK: "EDEADLK", ENOT
 
 /** include/uapi/linux/stat.h permission bits. */
 export const MODE_BITS = {
-  S_IRWXU: 0o700, S_IRUSR: 0o400, S_IWUSR: 0o200, S_IXUSR: 0o100,
-  S_IRWXG: 0o70, S_IRGRP: 0o40, S_IWGRP: 0o20, S_IXGRP: 0o10,
-  S_IRWXO: 0o7, S_IROTH: 0o4, S_IWOTH: 0o2, S_IXOTH: 0o1
+  S_IRWXU: 0o700,
+  S_IRUSR: 0o400,
+  S_IWUSR: 0o200,
+  S_IXUSR: 0o100,
+  S_IRWXG: 0o70,
+  S_IRGRP: 0o40,
+  S_IWGRP: 0o20,
+  S_IXGRP: 0o10,
+  S_IRWXO: 0o7,
+  S_IROTH: 0o4,
+  S_IWOTH: 0o2,
+  S_IXOTH: 0o1
 } as const;
 
 /** glibc bits/dlfcn.h for aarch64. dlopen itself is not supported; Node reports the values. */

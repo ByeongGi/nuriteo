@@ -27,7 +27,11 @@ function TypographyPreview({ name }: Readonly<{ name: FoundationToken["name"] }>
   if (name.includes("weight")) style.fontWeight = `var(${name})`;
   if (name.includes("line-height")) style.lineHeight = `var(${name})`;
 
-  return <span className="token-preview__type" style={style}>Ag</span>;
+  return (
+    <span className="token-preview__type" style={style}>
+      Ag
+    </span>
+  );
 }
 
 function TokenPreview({ token }: Readonly<{ token: FoundationToken }>) {
@@ -62,7 +66,13 @@ function TokenPreview({ token }: Readonly<{ token: FoundationToken }>) {
     return <span className="token-preview__motion" style={style} />;
   }
 
-  return <span className="token-preview__layers"><i /><i /><i /></span>;
+  return (
+    <span className="token-preview__layers">
+      <i />
+      <i />
+      <i />
+    </span>
+  );
 }
 
 function TokenGroupTable({ group }: Readonly<{ group: TokenGroup }>) {
@@ -75,12 +85,7 @@ function TokenGroupTable({ group }: Readonly<{ group: TokenGroup }>) {
         </div>
         <p>{group.description}</p>
       </header>
-      <div
-        aria-label={`${group.title} token table`}
-        className="token-table-wrapper"
-        role="region"
-        tabIndex={0}
-      >
+      <div aria-label={`${group.title} token table`} className="token-table-wrapper" role="region" tabIndex={0}>
         <table className="token-table">
           <thead>
             <tr>
@@ -95,11 +100,25 @@ function TokenGroupTable({ group }: Readonly<{ group: TokenGroup }>) {
           <tbody>
             {group.tokens.map((token) => (
               <tr key={token.name}>
-                <td><span className={`token-tier token-tier--${token.tier.toLowerCase()}`}>{token.tier}</span></td>
-                <th scope="row"><code>{token.name}</code></th>
-                <td>{token.tailwind ? <code className="token-tailwind">{token.tailwind}</code> : <span className="token-internal">Internal only</span>}</td>
-                <td><TokenPreview token={token} /></td>
-                <td><output>{readTokenValue(token.name)}</output></td>
+                <td>
+                  <span className={`token-tier token-tier--${token.tier.toLowerCase()}`}>{token.tier}</span>
+                </td>
+                <th scope="row">
+                  <code>{token.name}</code>
+                </th>
+                <td>
+                  {token.tailwind ? (
+                    <code className="token-tailwind">{token.tailwind}</code>
+                  ) : (
+                    <span className="token-internal">Internal only</span>
+                  )}
+                </td>
+                <td>
+                  <TokenPreview token={token} />
+                </td>
+                <td>
+                  <output>{readTokenValue(token.name)}</output>
+                </td>
                 <td>{token.role}</td>
               </tr>
             ))}
@@ -114,20 +133,21 @@ function TokenCatalog({ groups, title }: Readonly<TokenCatalogProps>) {
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const normalizedQuery = deferredQuery.trim().toLowerCase();
-  const visibleGroups = normalizedQuery.length === 0
-    ? groups
-    : groups
-        .map((group) => ({
-          ...group,
-          tokens: group.tokens.filter((token) => {
-            const searchableValue = [token.name, token.role, token.tailwind, token.tier, readTokenValue(token.name)]
-              .join(" ")
-              .toLowerCase();
+  const visibleGroups =
+    normalizedQuery.length === 0
+      ? groups
+      : groups
+          .map((group) => ({
+            ...group,
+            tokens: group.tokens.filter((token) => {
+              const searchableValue = [token.name, token.role, token.tailwind, token.tier, readTokenValue(token.name)]
+                .join(" ")
+                .toLowerCase();
 
-            return searchableValue.includes(normalizedQuery);
-          })
-        }))
-        .filter((group) => group.tokens.length > 0);
+              return searchableValue.includes(normalizedQuery);
+            })
+          }))
+          .filter((group) => group.tokens.length > 0);
   const tokenCount = groups.reduce((count, group) => count + group.tokens.length, 0);
   const visibleTokenCount = visibleGroups.reduce((count, group) => count + group.tokens.length, 0);
 
@@ -137,8 +157,8 @@ function TokenCatalog({ groups, title }: Readonly<TokenCatalogProps>) {
         <p>NURITEO · TAILWIND CSS 4 FOUNDATIONS</p>
         <h1>{title}</h1>
         <p>
-          Hanji + Cheonghwa foundations, semantic roles, and the supported Tailwind API are rendered
-          from production CSS. Switch themes to inspect live values.
+          Hanji + Cheonghwa foundations, semantic roles, and the supported Tailwind API are rendered from production
+          CSS. Switch themes to inspect live values.
         </p>
         <div>
           <strong>{tokenCount}</strong>
@@ -147,7 +167,11 @@ function TokenCatalog({ groups, title }: Readonly<TokenCatalogProps>) {
       </header>
 
       <nav aria-label="Token categories" className="token-catalog__nav">
-        {groups.map((group) => <a href={`#${group.id}`} key={group.id}>{group.title}</a>)}
+        {groups.map((group) => (
+          <a href={`#${group.id}`} key={group.id}>
+            {group.title}
+          </a>
+        ))}
       </nav>
 
       <div className="token-catalog__search">
@@ -165,7 +189,9 @@ function TokenCatalog({ groups, title }: Readonly<TokenCatalogProps>) {
         </output>
       </div>
 
-      {visibleGroups.map((group) => <TokenGroupTable group={group} key={group.id} />)}
+      {visibleGroups.map((group) => (
+        <TokenGroupTable group={group} key={group.id} />
+      ))}
 
       {visibleGroups.length === 0 ? (
         <div className="token-catalog__empty">

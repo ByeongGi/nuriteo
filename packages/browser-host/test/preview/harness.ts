@@ -27,13 +27,18 @@ export type PreviewSession = {
  * context is off the record, where OPFS is slow). `boot` reaches the kernel's boot (the relay's
  * network policy); `ignoreHTTPSErrors` lets the relay reach a local registry's self-signed certificate.
  */
-export async function openPreviewSession(options: { readonly profile?: string; readonly boot?: BootOptions; readonly ignoreHTTPSErrors?: boolean } = {}): Promise<PreviewSession> {
+export async function openPreviewSession(
+  options: { readonly profile?: string; readonly boot?: BootOptions; readonly ignoreHTTPSErrors?: boolean } = {}
+): Promise<PreviewSession> {
   const server = await startServer();
   const cdpPort = process.env["VK_CDP_PORT"];
   const args = cdpPort === undefined ? ARGS : [...ARGS, `--remote-debugging-port=${cdpPort}`];
   const launch = { headless: true, args, ...(chromePath === undefined ? {} : { executablePath: chromePath }) };
   const contextOptions = options.ignoreHTTPSErrors === true ? { ignoreHTTPSErrors: true } : {};
-  const context = options.profile === undefined ? await (await chromium.launch(launch)).newContext(contextOptions) : await chromium.launchPersistentContext(options.profile, { ...launch, ...contextOptions });
+  const context =
+    options.profile === undefined
+      ? await (await chromium.launch(launch)).newContext(contextOptions)
+      : await chromium.launchPersistentContext(options.profile, { ...launch, ...contextOptions });
   const console: string[] = [];
   const close = async (): Promise<void> => {
     await context.close();

@@ -13,7 +13,12 @@ export default utility({
     if (run.operands.length > 0) run.error("ignoring non-option arguments", 0);
     const physical = run.sys.getcwd(4096);
     const logical = run.env["PWD"];
-    if (run.options.last("L", "P") === "L" && logical !== undefined && logical.startsWith("/") && !/(^|\/)\.\.?(\/|$)/.test(logical)) {
+    if (
+      run.options.last("L", "P") === "L" &&
+      logical !== undefined &&
+      logical.startsWith("/") &&
+      !/(^|\/)\.\.?(\/|$)/.test(logical)
+    ) {
       const here = tryStat(run.sys, logical, true);
       if (here !== undefined && sameFile(here, statPath(run.sys, ".", true))) {
         run.out.text(`${logical}\n`);

@@ -15,7 +15,11 @@ export function useMemberDirectory(members: readonly OrganizationMember[]) {
   const names = useMemo(() => memberNames(members), [members]);
   const visibleMembers = useMemo(() => {
     const normalized = deferredQuery.trim().toLocaleLowerCase("ko-KR");
-    return members.filter((member) => (role === "all" || member.role === role) && (normalized === "" || `${member.displayName} ${member.userId}`.toLocaleLowerCase("ko-KR").includes(normalized)));
+    return members.filter(
+      (member) =>
+        (role === "all" || member.role === role) &&
+        (normalized === "" || `${member.displayName} ${member.userId}`.toLocaleLowerCase("ko-KR").includes(normalized))
+    );
   }, [deferredQuery, members, role]);
 
   function setRole(value: string) {

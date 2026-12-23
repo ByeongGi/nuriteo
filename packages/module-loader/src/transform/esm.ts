@@ -45,7 +45,14 @@ export function scanEsm(imports: readonly Import[]): EsmScan {
       case "static":
       case "reexport-star":
         if (entry.typeOnly) break;
-        statics.push({ specifier: entry.specifier, start: entry.start, end: entry.end, statementEnd: entry.importEnd, attributes: entry.attributes, phase: entry.phase });
+        statics.push({
+          specifier: entry.specifier,
+          start: entry.start,
+          end: entry.end,
+          statementEnd: entry.importEnd,
+          attributes: entry.attributes,
+          phase: entry.phase
+        });
         break;
       case "dynamic":
         // `import.source(...)` and `import.defer(...)` are left to the engine.
@@ -100,7 +107,8 @@ export function renderEsm(source: string, scan: EsmScan, targets: readonly Stati
     }
   });
   for (const start of scan.dynamics) edits.push({ start, end: start + 6, text: DYNAMIC_HOOK });
-  for (const meta of scan.metas) edits.push({ start: meta.start, end: meta.end, text: padded(META_HOOK, source.slice(meta.start, meta.end)) });
+  for (const meta of scan.metas)
+    edits.push({ start: meta.start, end: meta.end, text: padded(META_HOOK, source.slice(meta.start, meta.end)) });
   if (source.startsWith("#!")) edits.push({ start: 0, end: 2, text: "//" });
   edits.sort((a, b) => a.start - b.start);
   const parts: string[] = ["__vk_rt.enter();"];
@@ -115,7 +123,8 @@ export function renderEsm(source: string, scan: EsmScan, targets: readonly Stati
   if (scan.dynamics.length > 0) hooks.push(`function ${DYNAMIC_HOOK}(s,o){return __vk_rt.dynamicImport(s,o,${path})}`);
   if (scan.metas.length > 0) hooks.push(`function __vk_meta(){return __vk_rt.meta(${path})}`);
   const prelink = self.prelink === null ? "" : `import${JSON.stringify(self.prelink)};`;
-  const register = self.url === null ? "" : `import*as __vk_self from${JSON.stringify(self.url)};__vk_rt.register(${path},__vk_self);`;
+  const register =
+    self.url === null ? "" : `import*as __vk_self from${JSON.stringify(self.url)};__vk_rt.register(${path},__vk_self);`;
   const marker = self.url === null ? "" : `import${JSON.stringify(LINKED_MARKER)};`;
   parts.push(`\n;${hooks.join("")}${prelink}${marker}${register}`, `\n//# sourceURL=${pathToFileUrl(self.path).href}`);
   return parts.join("");

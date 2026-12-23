@@ -1,6 +1,1 @@
-export {
-  issueAccessToken,
-  listAccessTokens,
-  revokeAccessToken,
-  rotateAccessToken
-} from "@nuriteo/api-client";
+export { issueAccessToken, listAccessTokens, revokeAccessToken, rotateAccessToken } from "@nuriteo/api-client";

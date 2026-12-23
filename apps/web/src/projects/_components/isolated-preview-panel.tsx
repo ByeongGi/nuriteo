@@ -18,7 +18,14 @@ export interface IsolatedPreviewPanelProps {
 }
 
 /** The run, cancel, and stop surface around one isolated preview frame. */
-export function IsolatedPreviewPanel({ disabledText, frameTitle, idleText, loadingText, preview, subject }: IsolatedPreviewPanelProps) {
+export function IsolatedPreviewPanel({
+  disabledText,
+  frameTitle,
+  idleText,
+  loadingText,
+  preview,
+  subject
+}: IsolatedPreviewPanelProps) {
   const p = useMessages().projectPanels.preview;
   const styles = examplesStyles();
   const { attachPreviewFrame, disabled, error, previewUrl, startPreview, status, stopPreview } = preview;
@@ -26,7 +33,9 @@ export function IsolatedPreviewPanel({ disabledText, frameTitle, idleText, loadi
   if (disabled) {
     return (
       <Panel title={p.title}>
-        <p className={styles.text()} role="status">{disabledText}</p>
+        <p className={styles.text()} role="status">
+          {disabledText}
+        </p>
       </Panel>
     );
   }
@@ -41,15 +50,25 @@ export function IsolatedPreviewPanel({ disabledText, frameTitle, idleText, loadi
         {error === undefined ? null : <SystemStateMessage tone="danger">{error}</SystemStateMessage>}
         {status === "loading" ? (
           <div className={styles.previewIdle()}>
-            <p className={styles.text()} role="status">{loadingText}</p>
+            <p className={styles.text()} role="status">
+              {loadingText}
+            </p>
             <Button onClick={() => void stopPreview()}>{p.cancel}</Button>
           </div>
         ) : null}
-        {status === "stopping" ? <div className={styles.previewIdle()}><p className={styles.text()} role="status">{p.stopping}</p></div> : null}
+        {status === "stopping" ? (
+          <div className={styles.previewIdle()}>
+            <p className={styles.text()} role="status">
+              {p.stopping}
+            </p>
+          </div>
+        ) : null}
         {status === "idle" ? (
           <div className={styles.previewIdle()}>
             <p className={styles.text()}>{idleText}</p>
-            <Button aria-label={p.runLabel} onClick={() => void startPreview()}>{p.run}</Button>
+            <Button aria-label={p.runLabel} onClick={() => void startPreview()}>
+              {p.run}
+            </Button>
           </div>
         ) : null}
         {previewUrl !== undefined ? (

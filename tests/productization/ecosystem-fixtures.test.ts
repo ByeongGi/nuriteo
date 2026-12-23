@@ -23,7 +23,10 @@ for (const fixture of matrix.fixtures) {
   assert.ok(fixture.name, `${fixture.id} must have a name`);
   assert.ok(fixture.license, `${fixture.id} must record license status`);
   assert.ok(fixture.lockfile, `${fixture.id} must record lockfile status`);
-  assert.ok(["low", "medium", "high"].includes(fixture.nativeDependencyRisk), `${fixture.id} must classify native risk`);
+  assert.ok(
+    ["low", "medium", "high"].includes(fixture.nativeDependencyRisk),
+    `${fixture.id} must classify native risk`
+  );
   assert.equal(fixture.status, "selected");
   assert.ok(fixture.expectedCommands.install?.trim(), `${fixture.id} must define install command`);
   assert.ok(fixture.expectedCommands.dev?.trim(), `${fixture.id} must define dev command`);
@@ -47,9 +50,18 @@ for (const fixture of localFixtures) {
 }
 
 assert.deepEqual([...packageManagers].sort(), ["npm", "pnpm"]);
-assert.ok(matrix.fixtures.some((fixture) => fixture.subdirectory), "at least one monorepo subdirectory fixture must be represented");
-assert.ok(matrix.fixtures.some((fixture) => fixture.nativeDependencyRisk === "low"), "low-risk starter fixture must be represented");
-assert.ok(matrix.fixtures.some((fixture) => fixture.nativeDependencyRisk === "medium"), "medium-risk app fixture must be represented");
+assert.ok(
+  matrix.fixtures.some((fixture) => fixture.subdirectory),
+  "at least one monorepo subdirectory fixture must be represented"
+);
+assert.ok(
+  matrix.fixtures.some((fixture) => fixture.nativeDependencyRisk === "low"),
+  "low-risk starter fixture must be represented"
+);
+assert.ok(
+  matrix.fixtures.some((fixture) => fixture.nativeDependencyRisk === "medium"),
+  "medium-risk app fixture must be represented"
+);
 assert.ok(matrix.scoringRubric.classification.unsupported.includes("Docker"));
 
 console.log("ecosystem fixtures matrix test ok");

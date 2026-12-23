@@ -142,7 +142,8 @@ export const auditLog = defineMessages(
     system: "시스템",
     table: {
       title: "감사 로그",
-      description: "누가 언제 무엇을 바꿨는지 최근 순서로 보여 줍니다. 항목을 누르면 식별 정보를 볼 수 있습니다. 시각은 한국 시간입니다.",
+      description:
+        "누가 언제 무엇을 바꿨는지 최근 순서로 보여 줍니다. 항목을 누르면 식별 정보를 볼 수 있습니다. 시각은 한국 시간입니다.",
       nextPageFailed: "다음 페이지를 불러오지 못했습니다. 잠시 뒤 다시 시도하세요.",
       pagination: "감사 로그 페이지 이동",
       emptyTitle: "아직 기록이 없습니다",
@@ -295,7 +296,8 @@ export const auditLog = defineMessages(
     system: "System",
     table: {
       title: "Audit log",
-      description: "Shows who changed what and when, newest first. Select an entry to see its identifiers. Times are in Korea Standard Time.",
+      description:
+        "Shows who changed what and when, newest first. Select an entry to see its identifiers. Times are in Korea Standard Time.",
       nextPageFailed: "Could not load the next page. Try again in a moment.",
       pagination: "Audit log pages",
       emptyTitle: "No records yet",

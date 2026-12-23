@@ -8,7 +8,10 @@ import { studioIconButtonStyles } from "@/projects/studio/_components/studio-ide
 
 const defaultClass = studioIconButtonStyles();
 
-interface Props extends Omit<ComponentProps<typeof Button>, "aria-label" | "children" | "className" | "size" | "title" | "variant"> {
+interface Props extends Omit<
+  ComponentProps<typeof Button>,
+  "aria-label" | "children" | "className" | "size" | "title" | "variant"
+> {
   readonly className?: string;
   readonly icon: StudioIconName;
   readonly label: string;
@@ -17,7 +20,15 @@ interface Props extends Omit<ComponentProps<typeof Button>, "aria-label" | "chil
 
 export function StudioIconButton({ className, icon, label, shortcut, ...props }: Props) {
   return (
-    <Button type="button" size="icon" variant="ghost" {...props} aria-label={label} className={className === undefined ? defaultClass : studioIconButtonStyles({ className })} title={shortcut ? `${label} (${shortcut})` : label}>
+    <Button
+      type="button"
+      size="icon"
+      variant="ghost"
+      {...props}
+      aria-label={label}
+      className={className === undefined ? defaultClass : studioIconButtonStyles({ className })}
+      title={shortcut ? `${label} (${shortcut})` : label}
+    >
       <StudioIcon name={icon} />
     </Button>
   );

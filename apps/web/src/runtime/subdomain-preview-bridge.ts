@@ -2,14 +2,8 @@ import { init as initializeModuleLexer, parse as parseModuleImports } from "es-m
 
 import { versionPreviewImportSpecifier } from "#src/runtime/preview-import-version.ts";
 
-import {
-  createPreviewOriginUrl,
-  parseInternalPreviewUrl
-} from "#src/runtime/preview-origin-contract.ts";
-import type {
-  EnabledPreviewOriginConfiguration,
-  PreviewHostBinding
-} from "#src/runtime/preview-origin-contract.ts";
+import { createPreviewOriginUrl, parseInternalPreviewUrl } from "#src/runtime/preview-origin-contract.ts";
+import type { EnabledPreviewOriginConfiguration, PreviewHostBinding } from "#src/runtime/preview-origin-contract.ts";
 
 const PROTOCOL_VERSION = 1;
 const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
@@ -84,11 +78,13 @@ export async function createShareLinkPreviewBridge(options: {
   onDiagnostic?(code: string): void;
   onRecoveryRequired?(): void;
 }): Promise<SubdomainPreviewBridge> {
-  return createPreviewBridge(options, (port) => requestBinding(
-    new URL("/api/runtime-preview/share-bindings", options.configuration.applicationOrigin),
-    { port, token: options.token },
-    { credentials: "same-origin" }
-  ));
+  return createPreviewBridge(options, (port) =>
+    requestBinding(
+      new URL("/api/runtime-preview/share-bindings", options.configuration.applicationOrigin),
+      { port, token: options.token },
+      { credentials: "same-origin" }
+    )
+  );
 }
 
 async function createPreviewBridge(
@@ -121,15 +117,21 @@ async function createPreviewBridge(
   let relayPort: MessagePort | null = null;
   let activeNonce: string | null = null;
   let inFlightRequests = 0;
-  const relayQueue: Array<{ responsePort: MessagePort; value: { destination: string; id: string; method: "GET" | "HEAD"; path: string } }> = [];
+  const relayQueue: Array<{
+    responsePort: MessagePort;
+    value: { destination: string; id: string; method: "GET" | "HEAD"; path: string };
+  }> = [];
   let disposed = false;
   let disposePromise: Promise<void> | null = null;
   let acknowledgeDispose: (() => void) | null = null;
   let hotUpdateSequence = 0;
   let relayRequestHighWater = 0;
-  const bindingExpiryTimeout = setTimeout(() => {
-    if (!disposed && relayPort === null) options.onRecoveryRequired?.();
-  }, Math.max(0, issuedBinding.expiresAtMonotonic - performance.now()));
+  const bindingExpiryTimeout = setTimeout(
+    () => {
+      if (!disposed && relayPort === null) options.onRecoveryRequired?.();
+    },
+    Math.max(0, issuedBinding.expiresAtMonotonic - performance.now())
+  );
 
   function attach(value: Window | null, sourceOrigin = previewOrigin): void {
     target = value;
@@ -248,14 +250,17 @@ async function createPreviewBridge(
         body = await rewriteModuleImports(body, value.path);
       }
       const transferable = body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength);
-      responsePort.postMessage({
-        type: "nuriteo-preview:response",
-        version: PROTOCOL_VERSION,
-        id: value.id,
-        status: response.status,
-        headers: responseHeaders(response.headers, scriptNonce),
-        body: transferable
-      }, [transferable]);
+      responsePort.postMessage(
+        {
+          type: "nuriteo-preview:response",
+          version: PROTOCOL_VERSION,
+          id: value.id,
+          status: response.status,
+          headers: responseHeaders(response.headers, scriptNonce),
+          body: transferable
+        },
+        [transferable]
+      );
     } catch {
       if (!disposed) {
         postFailure(responsePort, value.id, 502, "Preview relay unavailable");
@@ -289,7 +294,9 @@ async function createPreviewBridge(
       const nonce = activeNonce;
       const wasConnected = port !== null && nonce !== null;
       if (port && nonce) {
-        const acknowledged = new Promise<void>((resolve) => { acknowledgeDispose = resolve; });
+        const acknowledged = new Promise<void>((resolve) => {
+          acknowledgeDispose = resolve;
+        });
         port.postMessage({
           type: "nuriteo-preview:dispose",
           version: PROTOCOL_VERSION,
@@ -297,10 +304,7 @@ async function createPreviewBridge(
           generation: binding.runtimeId,
           nonce
         });
-        await Promise.race([
-          acknowledged,
-          new Promise<void>((resolve) => setTimeout(resolve, DISPOSE_ACK_TIMEOUT_MS))
-        ]);
+        await Promise.race([acknowledged, new Promise<void>((resolve) => setTimeout(resolve, DISPOSE_ACK_TIMEOUT_MS))]);
       }
       abort.abort();
       port?.close();
@@ -308,7 +312,8 @@ async function createPreviewBridge(
       target = null;
       acknowledgeDispose = null;
       const remainingLifetime = issuedBinding.expiresAtMonotonic - performance.now();
-      if (!wasConnected && remainingLifetime > 0) await new Promise((resolve) => setTimeout(resolve, remainingLifetime));
+      if (!wasConnected && remainingLifetime > 0)
+        await new Promise((resolve) => setTimeout(resolve, remainingLifetime));
     })();
     return disposePromise;
   }
@@ -322,29 +327,45 @@ function isSafePreviewPath(path: string): boolean {
 }
 
 function isRecoveryMessage(value: unknown, binding: string, generation: string): boolean {
-  return isExactRecord(value, ["binding", "generation", "type", "version"])
-    && value.type === "nuriteo-preview:recovery-required"
-    && value.version === PROTOCOL_VERSION
-    && value.binding === binding
-    && value.generation === generation;
+  return (
+    isExactRecord(value, ["binding", "generation", "type", "version"]) &&
+    value.type === "nuriteo-preview:recovery-required" &&
+    value.version === PROTOCOL_VERSION &&
+    value.binding === binding &&
+    value.generation === generation
+  );
 }
 
 function isConsoleMessage(
   value: unknown,
   binding: string,
   generation: string
-): value is { binding: string; generation: string; level: PreviewConsoleLevel; message: string; stack: string; type: string; version: number } {
-  return isExactRecord(value, ["binding", "generation", "level", "message", "stack", "type", "version"])
-    && value.type === "nuriteo-preview:console"
-    && value.version === PROTOCOL_VERSION
-    && value.binding === binding
-    && value.generation === generation
-    && (value.level === "debug" || value.level === "error" || value.level === "info" || value.level === "log" || value.level === "warn")
-    && typeof value.message === "string"
-    && value.message.length > 0
-    && value.message.length <= 2_000
-    && typeof value.stack === "string"
-    && value.stack.length <= 4_000;
+): value is {
+  binding: string;
+  generation: string;
+  level: PreviewConsoleLevel;
+  message: string;
+  stack: string;
+  type: string;
+  version: number;
+} {
+  return (
+    isExactRecord(value, ["binding", "generation", "level", "message", "stack", "type", "version"]) &&
+    value.type === "nuriteo-preview:console" &&
+    value.version === PROTOCOL_VERSION &&
+    value.binding === binding &&
+    value.generation === generation &&
+    (value.level === "debug" ||
+      value.level === "error" ||
+      value.level === "info" ||
+      value.level === "log" ||
+      value.level === "warn") &&
+    typeof value.message === "string" &&
+    value.message.length > 0 &&
+    value.message.length <= 2_000 &&
+    typeof value.stack === "string" &&
+    value.stack.length <= 4_000
+  );
 }
 
 function isReloadResultMessage(
@@ -352,12 +373,14 @@ function isReloadResultMessage(
   binding: string,
   generation: string
 ): value is { binding: string; generation: string; ok: boolean; type: string; version: number } {
-  return isExactRecord(value, ["binding", "generation", "ok", "type", "version"])
-    && value.type === "nuriteo-preview:reload-result"
-    && value.version === PROTOCOL_VERSION
-    && value.binding === binding
-    && value.generation === generation
-    && typeof value.ok === "boolean";
+  return (
+    isExactRecord(value, ["binding", "generation", "ok", "type", "version"]) &&
+    value.type === "nuriteo-preview:reload-result" &&
+    value.version === PROTOCOL_VERSION &&
+    value.binding === binding &&
+    value.generation === generation &&
+    typeof value.ok === "boolean"
+  );
 }
 
 function postFailure(port: MessagePort, id: string, status: number, message: string): void {
@@ -371,44 +394,59 @@ function postFailure(port: MessagePort, id: string, status: number, message: str
   });
 }
 
-function isConnectMessage(value: unknown, binding: string): value is { binding: string; generation: string; nonce: string; type: string; version: number } {
-  return isExactRecord(value, ["binding", "generation", "nonce", "type", "version"])
-    && value.type === "nuriteo-preview:connect"
-    && value.version === PROTOCOL_VERSION
-    && value.binding === binding
-    && value.generation === runtimeIdFromBinding(binding)
-    && typeof value.nonce === "string"
-    && NONCE.test(value.nonce);
-}
-
-function isDisposedMessage(
+function isConnectMessage(
   value: unknown,
-  binding: string,
-  generation: string,
-  nonce: string | null
-): boolean {
-  return isExactRecord(value, ["binding", "generation", "nonce", "type", "version"])
-    && value.type === "nuriteo-preview:disposed"
-    && value.version === PROTOCOL_VERSION
-    && value.binding === binding
-    && value.generation === generation
-    && value.nonce === nonce;
+  binding: string
+): value is { binding: string; generation: string; nonce: string; type: string; version: number } {
+  return (
+    isExactRecord(value, ["binding", "generation", "nonce", "type", "version"]) &&
+    value.type === "nuriteo-preview:connect" &&
+    value.version === PROTOCOL_VERSION &&
+    value.binding === binding &&
+    value.generation === runtimeIdFromBinding(binding) &&
+    typeof value.nonce === "string" &&
+    NONCE.test(value.nonce)
+  );
 }
 
-function isRelayRequest(value: unknown, binding: string): value is { binding: string; destination: string; id: string; method: "GET" | "HEAD"; path: string; type: string; version: number } {
-  return isExactRecord(value, ["binding", "destination", "id", "method", "path", "type", "version"])
-    && value.type === "nuriteo-preview:request"
-    && value.version === PROTOCOL_VERSION
-    && value.binding === binding
-    && typeof value.id === "string"
-    && REQUEST_ID.test(value.id)
-    && value.id.startsWith(`${binding}:`)
-    && (value.method === "GET" || value.method === "HEAD")
-    && typeof value.destination === "string"
-    && /^[a-z]{0,20}$/u.test(value.destination)
-    && typeof value.path === "string"
-    && value.path.startsWith("/")
-    && value.path.length <= 2_048;
+function isDisposedMessage(value: unknown, binding: string, generation: string, nonce: string | null): boolean {
+  return (
+    isExactRecord(value, ["binding", "generation", "nonce", "type", "version"]) &&
+    value.type === "nuriteo-preview:disposed" &&
+    value.version === PROTOCOL_VERSION &&
+    value.binding === binding &&
+    value.generation === generation &&
+    value.nonce === nonce
+  );
+}
+
+function isRelayRequest(
+  value: unknown,
+  binding: string
+): value is {
+  binding: string;
+  destination: string;
+  id: string;
+  method: "GET" | "HEAD";
+  path: string;
+  type: string;
+  version: number;
+} {
+  return (
+    isExactRecord(value, ["binding", "destination", "id", "method", "path", "type", "version"]) &&
+    value.type === "nuriteo-preview:request" &&
+    value.version === PROTOCOL_VERSION &&
+    value.binding === binding &&
+    typeof value.id === "string" &&
+    REQUEST_ID.test(value.id) &&
+    value.id.startsWith(`${binding}:`) &&
+    (value.method === "GET" || value.method === "HEAD") &&
+    typeof value.destination === "string" &&
+    /^[a-z]{0,20}$/u.test(value.destination) &&
+    typeof value.path === "string" &&
+    value.path.startsWith("/") &&
+    value.path.length <= 2_048
+  );
 }
 
 function injectHmrClient(body: Uint8Array): { body: Uint8Array; scriptNonce: string } {
@@ -423,7 +461,9 @@ function injectHmrClient(body: Uint8Array): { body: Uint8Array; scriptNonce: str
   const withConsole = /<head[^>]*>/iu.test(nonceScripts)
     ? nonceScripts.replace(/<head[^>]*>/iu, (head) => `${head}${consoleScript}`)
     : `${consoleScript}${nonceScripts}`;
-  const injected = /<\/body>/iu.test(withConsole) ? withConsole.replace(/<\/body>/iu, `${script}</body>`) : `${withConsole}${script}`;
+  const injected = /<\/body>/iu.test(withConsole)
+    ? withConsole.replace(/<\/body>/iu, `${script}</body>`)
+    : `${withConsole}${script}`;
   const result = new TextEncoder().encode(injected);
   if (result.byteLength > MAX_RESPONSE_BYTES) throw new Error("Preview response exceeds limit");
   return { body: result, scriptNonce };
@@ -449,9 +489,10 @@ async function rewriteModuleImports(body: Uint8Array, requestPath: string): Prom
     if (specifier === undefined) continue;
     const mapped = imports[specifier];
     const resolved = mapped ?? specifier;
-    const replacement = validVersion && (mapped !== undefined || specifier.startsWith("/node_modules/") || /^\.\.?\//u.test(specifier))
-      ? versionPreviewImportSpecifier(resolved, validVersion)
-      : resolved;
+    const replacement =
+      validVersion && (mapped !== undefined || specifier.startsWith("/node_modules/") || /^\.\.?\//u.test(specifier))
+        ? versionPreviewImportSpecifier(resolved, validVersion)
+        : resolved;
     const encodedReplacement = parsed.d >= 0 ? JSON.stringify(replacement) : replacement;
     rewritten += source.slice(offset, parsed.s) + encodedReplacement;
     offset = parsed.e;
@@ -463,8 +504,12 @@ async function rewriteModuleImports(body: Uint8Array, requestPath: string): Prom
 }
 
 function isExactRecord(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    && Object.keys(value).sort().join("|") === [...keys].sort().join("|");
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).sort().join("|") === [...keys].sort().join("|")
+  );
 }
 
 async function readBoundedBody(response: Response, maxBytes: number): Promise<Uint8Array> {
@@ -484,7 +529,10 @@ async function readBoundedBody(response: Response, maxBytes: number): Promise<Ui
   }
   const result = new Uint8Array(total);
   let offset = 0;
-  for (const chunk of chunks) { result.set(chunk, offset); offset += chunk.byteLength; }
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
   return result;
 }
 
@@ -499,7 +547,10 @@ function responseHeaders(headers: Headers, scriptNonce?: string): Record<string,
 function randomNonce(): string {
   const value = new Uint8Array(16);
   crypto.getRandomValues(value);
-  return btoa(String.fromCharCode(...value)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  return btoa(String.fromCharCode(...value))
+    .replaceAll("+", "-")
+    .replaceAll("/", "_")
+    .replaceAll("=", "");
 }
 
 export async function issueProjectBinding(
@@ -548,14 +599,20 @@ async function requestBinding(
   const responseBody = await response.text();
   if (!response.ok || responseBody.length > 1_024) throw new Error("Preview binding unavailable");
   let parsed: unknown;
-  try { parsed = JSON.parse(responseBody); } catch { throw new Error("Preview binding unavailable"); }
-  if (!isExactRecord(parsed, ["runtimeId", "ttlMs"])
-      || typeof parsed.runtimeId !== "string"
-      || !/^[a-z2-7]{45}$/u.test(parsed.runtimeId)
-      || typeof parsed.ttlMs !== "number"
-      || !Number.isSafeInteger(parsed.ttlMs)
-      || parsed.ttlMs < 1
-      || parsed.ttlMs > 30_000) {
+  try {
+    parsed = JSON.parse(responseBody);
+  } catch {
+    throw new Error("Preview binding unavailable");
+  }
+  if (
+    !isExactRecord(parsed, ["runtimeId", "ttlMs"]) ||
+    typeof parsed.runtimeId !== "string" ||
+    !/^[a-z2-7]{45}$/u.test(parsed.runtimeId) ||
+    typeof parsed.ttlMs !== "number" ||
+    !Number.isSafeInteger(parsed.ttlMs) ||
+    parsed.ttlMs < 1 ||
+    parsed.ttlMs > 30_000
+  ) {
     throw new Error("Preview binding unavailable");
   }
   return { expiresAtMonotonic: performance.now() + parsed.ttlMs, runtimeId: parsed.runtimeId };
@@ -568,7 +625,12 @@ function runtimeIdFromBinding(binding: string): string | undefined {
 function readCsrfCredential(): string {
   for (const pair of document.cookie.split(";")) {
     const [name, value] = pair.trim().split("=", 2);
-    if ((name === "__Host-nuriteo_csrf" || name === "nuriteo_dev_csrf") && value && /^nrt_csrf_[A-Za-z0-9_-]{43}$/u.test(value)) return value;
+    if (
+      (name === "__Host-nuriteo_csrf" || name === "nuriteo_dev_csrf") &&
+      value &&
+      /^nrt_csrf_[A-Za-z0-9_-]{43}$/u.test(value)
+    )
+      return value;
   }
   throw new Error("Preview browser credential unavailable");
 }

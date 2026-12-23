@@ -31,7 +31,9 @@ function dialAddress(addr: SockAddr): SockAddr {
 
 function isLoopbackOrWildcard(addr: SockAddr): boolean {
   if (addr.family === "unix") return false;
-  return addr.address === "0.0.0.0" || addr.address === "::" || addr.address === "::1" || addr.address.startsWith("127.");
+  return (
+    addr.address === "0.0.0.0" || addr.address === "::" || addr.address === "::1" || addr.address.startsWith("127.")
+  );
 }
 
 /**
@@ -41,7 +43,8 @@ function isLoopbackOrWildcard(addr: SockAddr): boolean {
  */
 export function pickListener(listeners: readonly PortEvent[], port: number, host?: string): SockAddr | undefined {
   const tcp = listeners.filter((event) => event.addr.family !== "unix" && event.addr.port === port);
-  const named = host === undefined ? undefined : tcp.find((event) => event.addr.family !== "unix" && event.addr.address === host);
+  const named =
+    host === undefined ? undefined : tcp.find((event) => event.addr.family !== "unix" && event.addr.address === host);
   const chosen = named ?? tcp.find((event) => isLoopbackOrWildcard(event.addr)) ?? tcp[0];
   return chosen === undefined ? undefined : dialAddress(chosen.addr);
 }
@@ -74,7 +77,8 @@ export class InboundNet {
 
   /** Port events to every client that may see the port, for `KernelHostOptions.onPortEvent`. */
   portEvent(event: PortEvent): void {
-    for (const [client, only] of this.#clients) if (reaches(only, event)) client.postMessage({ kind: "port", ...event } satisfies NetNotice);
+    for (const [client, only] of this.#clients)
+      if (reaches(only, event)) client.postMessage({ kind: "port", ...event } satisfies NetNotice);
   }
 
   /**
@@ -101,16 +105,29 @@ export class InboundNet {
       client.postMessage({ kind: "listeners", id: request.id, listeners } satisfies NetNotice);
       return;
     }
-    const dest = only === undefined || request.port === only ? pickListener(listeners, request.port, request.host) : undefined;
+    const dest =
+      only === undefined || request.port === only ? pickListener(listeners, request.port, request.host) : undefined;
     const peer = dest === undefined ? undefined : this.#peer(dest);
-    const accepted = net === undefined || dest === undefined || peer === undefined ? { errno: ECONNREFUSED } : net.accept(dest, peer);
+    const accepted =
+      net === undefined || dest === undefined || peer === undefined ? { errno: ECONNREFUSED } : net.accept(dest, peer);
     if ("errno" in accepted || dest === undefined || peer === undefined) {
       request.conn.close();
-      client.postMessage({ kind: "refused", id: request.id, errno: "errno" in accepted ? accepted.errno : ECONNREFUSED } satisfies NetNotice);
+      client.postMessage({
+        kind: "refused",
+        id: request.id,
+        errno: "errno" in accepted ? accepted.errno : ECONNREFUSED
+      } satisfies NetNotice);
       return;
     }
     const { conn } = accepted;
-    const inbound: Inbound = { port: request.conn, downCredit: 0, up: [], upEnding: false, upEnded: false, downEnded: false };
+    const inbound: Inbound = {
+      port: request.conn,
+      downCredit: 0,
+      up: [],
+      upEnding: false,
+      upEnded: false,
+      downEnded: false
+    };
     this.#conns.set(conn, inbound);
     inbound.port.addEventListener("message", (message) => this.#message(conn, parseConnMessage(message.data)));
     inbound.port.addEventListener("close", () => this.#abort(conn));
@@ -123,7 +140,9 @@ export class InboundNet {
     if (dest.family === "unix") return undefined;
     const port = EPHEMERAL_FIRST + (this.#nextPeer % EPHEMERAL_COUNT);
     this.#nextPeer += 1;
-    return dest.family === "inet" ? { family: "inet", address: "127.0.0.1", port } : { family: "inet6", address: "::1", port };
+    return dest.family === "inet"
+      ? { family: "inet", address: "127.0.0.1", port }
+      : { family: "inet6", address: "::1", port };
   }
 
   #message(conn: number, message: ConnMessage): void {
@@ -193,7 +212,8 @@ export class InboundNet {
       }
       inbound.up.shift();
     }
-    if (taken > 0 && !inbound.upEnding) inbound.port.postMessage({ kind: "credit", bytes: taken } satisfies ConnMessage);
+    if (taken > 0 && !inbound.upEnding)
+      inbound.port.postMessage({ kind: "credit", bytes: taken } satisfies ConnMessage);
     if (inbound.up.length === 0 && inbound.upEnding && !inbound.upEnded) {
       inbound.upEnded = true;
       net.closed(conn);

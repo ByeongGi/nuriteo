@@ -69,7 +69,10 @@ export async function listProjectChanges(
   projectId: string,
   options: DomainRequestOptions = {}
 ): Promise<ApiResult<ProjectChanges>> {
-  return validatedResult(await client.get<unknown>(`/projects/${projectPath(projectId)}/changes`, options), parseChanges);
+  return validatedResult(
+    await client.get<unknown>(`/projects/${projectPath(projectId)}/changes`, options),
+    parseChanges
+  );
 }
 
 export async function getProjectChangeFile(
@@ -99,7 +102,8 @@ export async function revertProjectChanges(
   return validatedResult(response, (value) => {
     const record = readExactRecord(value, ["projectVersion"]);
     const projectVersion = record.projectVersion;
-    if (!Number.isSafeInteger(projectVersion) || (projectVersion as number) < 1) throw new TypeError("invalid project version");
+    if (!Number.isSafeInteger(projectVersion) || (projectVersion as number) < 1)
+      throw new TypeError("invalid project version");
     return { projectVersion: projectVersion as number };
   });
 }
@@ -118,7 +122,12 @@ export async function compareProjectTrees(
 
 export async function getProjectComparisonFile(
   client: ApiClient,
-  input: { readonly projectId: string; readonly from: ProjectTreeReference; readonly to: ProjectTreeReference; readonly path: string },
+  input: {
+    readonly projectId: string;
+    readonly from: ProjectTreeReference;
+    readonly to: ProjectTreeReference;
+    readonly path: string;
+  },
   options: DomainRequestOptions = {}
 ): Promise<ApiResult<ProjectFileDiff>> {
   const query = new URLSearchParams({
@@ -127,7 +136,10 @@ export async function getProjectComparisonFile(
     path: validatePath(input.path)
   });
   return validatedResult(
-    await client.get<unknown>(`/projects/${projectPath(input.projectId)}/history/compare/file?${query.toString()}`, options),
+    await client.get<unknown>(
+      `/projects/${projectPath(input.projectId)}/history/compare/file?${query.toString()}`,
+      options
+    ),
     parseFileDiff
   );
 }
@@ -193,7 +205,8 @@ function parseSide(value: unknown): ProjectFileSide {
   if (kind === "text") {
     // File text may contain newlines and tabs, so the generic string reader
     // (which rejects control characters) does not apply.
-    if (typeof text !== "string" || encoder.encode(text).byteLength > MAX_TEXT_BYTES) throw new TypeError("invalid file text");
+    if (typeof text !== "string" || encoder.encode(text).byteLength > MAX_TEXT_BYTES)
+      throw new TypeError("invalid file text");
     return { kind, text };
   }
   if (text !== null) throw new TypeError("unexpected file text");

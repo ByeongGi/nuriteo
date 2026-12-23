@@ -39,12 +39,8 @@ const ORGANIZATION_TOKEN = `nrt_org_inv_${"B".repeat(43)}`;
 const MEMBER_EMAIL = "member@example.test";
 
 type Equal<Left, Right> =
-  (<Value>() => Value extends Left ? 1 : 2) extends
-  (<Value>() => Value extends Right ? 1 : 2) ? true : false;
-const issueInputKeysAreExact: Equal<
-  keyof IssueOrganizationInvitationInput,
-  "email" | "organizationId" | "role"
-> = true;
+  (<Value>() => Value extends Left ? 1 : 2) extends <Value>() => Value extends Right ? 1 : 2 ? true : false;
+const issueInputKeysAreExact: Equal<keyof IssueOrganizationInvitationInput, "email" | "organizationId" | "role"> = true;
 assert.equal(issueInputKeysAreExact, true);
 
 await testActivationInvitationContracts();
@@ -89,11 +85,7 @@ async function testActivationInvitationContracts(): Promise<void> {
   assert.equal(listed.data.items.length, 1);
   assert.doesNotMatch(JSON.stringify(listed), /activation_url|token|digest/u);
 
-  const reissued = await reissueActivationInvitation(
-    client,
-    { invitationId: INVITATION_ID },
-    { csrfToken: CSRF }
-  );
+  const reissued = await reissueActivationInvitation(client, { invitationId: INVITATION_ID }, { csrfToken: CSRF });
   assert.equal(reissued.data.delivery, "copy_once");
   assert.equal(reissued.data.activationUrl.toString(), "[REDACTED]");
   await revokeActivationInvitation(client, INVITATION_ID, { csrfToken: CSRF });
@@ -105,11 +97,26 @@ async function testActivationInvitationContracts(): Promise<void> {
   });
 
   assertCalls(calls, [
-    ["POST", "/api/v1/admin/activation-invitations", { email: "member@example.test", expires_in_seconds: 604_800 }, true],
+    [
+      "POST",
+      "/api/v1/admin/activation-invitations",
+      { email: "member@example.test", expires_in_seconds: 604_800 },
+      true
+    ],
     ["GET", "/api/v1/admin/activation-invitations", undefined, false],
     ["POST", `/api/v1/admin/activation-invitations/${INVITATION_ID}/reissue`, {}, true],
     ["DELETE", `/api/v1/admin/activation-invitations/${INVITATION_ID}`, undefined, true],
-    ["POST", "/api/v1/auth/activation", { token: ACTIVATION_TOKEN, email: "member@example.test", display_name: "Member", password: "do-not-log-password" }, false]
+    [
+      "POST",
+      "/api/v1/auth/activation",
+      {
+        token: ACTIVATION_TOKEN,
+        email: "member@example.test",
+        display_name: "Member",
+        password: "do-not-log-password"
+      },
+      false
+    ]
   ]);
 }
 
@@ -141,11 +148,7 @@ async function testOrganizationContracts(): Promise<void> {
   ];
   const client = recordingClient(calls, queue);
 
-  const created = await createOrganization(
-    client,
-    { slug: "platform", displayName: "Platform" },
-    { csrfToken: CSRF }
-  );
+  const created = await createOrganization(client, { slug: "platform", displayName: "Platform" }, { csrfToken: CSRF });
   assert.equal(created.etag, '"org-v1"');
   assert.equal(created.location, `/api/v1/organizations/${ORGANIZATION_ID}`);
   await getOrganization(client, ORGANIZATION_ID);
@@ -155,22 +158,14 @@ async function testOrganizationContracts(): Promise<void> {
     { csrfToken: CSRF }
   );
   assert.equal(updated.etag, '"org-v2"');
-  await archiveOrganization(
-    client,
-    { organizationId: ORGANIZATION_ID, etag: updated.etag },
-    { csrfToken: CSRF }
-  );
+  await archiveOrganization(client, { organizationId: ORGANIZATION_ID, etag: updated.etag }, { csrfToken: CSRF });
   await listOrganizationMembers(client, ORGANIZATION_ID);
   await changeOrganizationMemberRole(
     client,
     { organizationId: ORGANIZATION_ID, userId: USER_ID, role: "member" },
     { csrfToken: CSRF }
   );
-  await removeOrganizationMember(
-    client,
-    { organizationId: ORGANIZATION_ID, userId: USER_ID },
-    { csrfToken: CSRF }
-  );
+  await removeOrganizationMember(client, { organizationId: ORGANIZATION_ID, userId: USER_ID }, { csrfToken: CSRF });
   const invitations = await listOrganizationInvitations(client, ORGANIZATION_ID);
   assert.doesNotMatch(JSON.stringify(invitations), /acceptUrl|token|digest/u);
   const issued = await issueOrganizationInvitation(
@@ -180,15 +175,9 @@ async function testOrganizationContracts(): Promise<void> {
   );
   assert.doesNotMatch(JSON.stringify(issued), /nrt_org_inv_/u);
   assert.equal(issued.data.delivery, "copy_once");
-  assert.equal(
-    new URL(issued.data.acceptUrl.consume()).searchParams.get("token"),
-    ORGANIZATION_TOKEN
-  );
+  assert.equal(new URL(issued.data.acceptUrl.consume()).searchParams.get("token"), ORGANIZATION_TOKEN);
   const queued = await issueOrganizationInvitation(
-    singleResponse(
-      { ...issuedOrganizationInvitation(), delivery: "email_queued", acceptUrl: null },
-      201
-    ),
+    singleResponse({ ...issuedOrganizationInvitation(), delivery: "email_queued", acceptUrl: null }, 201),
     { organizationId: ORGANIZATION_ID, email: MEMBER_EMAIL, role: "member" },
     { csrfToken: CSRF }
   );
@@ -241,11 +230,36 @@ async function testUnicodeInvitationEmailContracts(): Promise<void> {
 
 async function testFailClosedBoundaries(): Promise<void> {
   const invalidPayloads: Array<() => Promise<unknown>> = [
-    () => listActivationInvitations(singleResponse({ items: [{ ...activationInvitation(), activation_url: "https://example.test/activate?token=secret" }], nextCursor: null })),
-    () => listActivationInvitations(singleResponse({ items: Array.from({ length: 101 }, activationInvitation), nextCursor: null })),
-    () => listOrganizationMembers(singleResponse({ items: [{ userId: USER_ID, displayName: "x".repeat(201), role: "owner" }] }), ORGANIZATION_ID),
-    () => listOrganizationInvitations(singleResponse({ items: [{ ...organizationInvitation(), token_digest: "secret" }] }), ORGANIZATION_ID),
-    () => issueOrganizationInvitation(singleResponse({ ...issuedOrganizationInvitation(), acceptUrl: "https://example.test/wrong?token=secret" }, 201), { organizationId: ORGANIZATION_ID, email: MEMBER_EMAIL, role: "member" }, { csrfToken: CSRF }),
+    () =>
+      listActivationInvitations(
+        singleResponse({
+          items: [{ ...activationInvitation(), activation_url: "https://example.test/activate?token=secret" }],
+          nextCursor: null
+        })
+      ),
+    () =>
+      listActivationInvitations(
+        singleResponse({ items: Array.from({ length: 101 }, activationInvitation), nextCursor: null })
+      ),
+    () =>
+      listOrganizationMembers(
+        singleResponse({ items: [{ userId: USER_ID, displayName: "x".repeat(201), role: "owner" }] }),
+        ORGANIZATION_ID
+      ),
+    () =>
+      listOrganizationInvitations(
+        singleResponse({ items: [{ ...organizationInvitation(), token_digest: "secret" }] }),
+        ORGANIZATION_ID
+      ),
+    () =>
+      issueOrganizationInvitation(
+        singleResponse(
+          { ...issuedOrganizationInvitation(), acceptUrl: "https://example.test/wrong?token=secret" },
+          201
+        ),
+        { organizationId: ORGANIZATION_ID, email: MEMBER_EMAIL, role: "member" },
+        { csrfToken: CSRF }
+      ),
     () => getOrganization(singleResponse(organization(1), 200, { etag: 'W/"org-v1"' }), ORGANIZATION_ID),
     () => getOrganization(singleResponse(organization(1)), ORGANIZATION_ID)
   ];
@@ -257,27 +271,31 @@ async function testFailClosedBoundaries(): Promise<void> {
     () => issueWithResponse({ organizationId: OTHER_ORGANIZATION_ID }),
     () => issueWithResponse({ proposedRole: "owner" }),
     () => issueWithResponse({ status: "accepted", acceptedAt: "2026-10-04T01:00:00Z" }),
-    () => reissueWithResponse({
-      id: REPLACEMENT_INVITATION_ID,
-      organizationId: OTHER_ORGANIZATION_ID
-    }),
+    () =>
+      reissueWithResponse({
+        id: REPLACEMENT_INVITATION_ID,
+        organizationId: OTHER_ORGANIZATION_ID
+      }),
     () => reissueWithResponse({ id: REPLACEMENT_INVITATION_ID, proposedRole: "owner" }),
-    () => reissueWithResponse({
-      id: REPLACEMENT_INVITATION_ID,
-      status: "accepted",
-      acceptedAt: "2026-10-04T01:00:00Z"
-    }),
+    () =>
+      reissueWithResponse({
+        id: REPLACEMENT_INVITATION_ID,
+        status: "accepted",
+        acceptedAt: "2026-10-04T01:00:00Z"
+      }),
     () => reissueWithResponse({ id: INVITATION_ID }),
     () => acceptWithResponse({}),
-    () => acceptWithResponse({
-      status: "declined",
-      declinedAt: "2026-10-04T01:00:00Z"
-    }),
+    () =>
+      acceptWithResponse({
+        status: "declined",
+        declinedAt: "2026-10-04T01:00:00Z"
+      }),
     () => declineWithResponse({}),
-    () => declineWithResponse({
-      status: "accepted",
-      acceptedAt: "2026-10-04T01:00:00Z"
-    })
+    () =>
+      declineWithResponse({
+        status: "accepted",
+        acceptedAt: "2026-10-04T01:00:00Z"
+      })
   ];
   for (const operation of malformedIssuedInvitations) {
     await assert.rejects(operation(), ApiInvalidResponseError);
@@ -285,18 +303,24 @@ async function testFailClosedBoundaries(): Promise<void> {
 
   const normalized = await listOrganizationInvitations(
     singleResponse({
-      items: [{
-        ...organizationInvitation(),
-        createdAt: "2026-10-04 00:00:00.123456 +00:00:00",
-        expiresAt: "2026-10-11 00:00:00.123456 +00:00:00"
-      }]
+      items: [
+        {
+          ...organizationInvitation(),
+          createdAt: "2026-10-04 00:00:00.123456 +00:00:00",
+          expiresAt: "2026-10-11 00:00:00.123456 +00:00:00"
+        }
+      ]
     }),
     ORGANIZATION_ID
   );
   assert.equal(normalized.data.items[0]?.createdAt, "2026-10-04T00:00:00.123456Z");
 
   await assert.rejects(
-    updateOrganization(singleResponse(organization(2)), { organizationId: ORGANIZATION_ID, displayName: "X", etag: 'W/"org-v1"' }, { csrfToken: CSRF }),
+    updateOrganization(
+      singleResponse(organization(2)),
+      { organizationId: ORGANIZATION_ID, displayName: "X", etag: 'W/"org-v1"' },
+      { csrfToken: CSRF }
+    ),
     ApiConfigurationError
   );
   await assert.rejects(
@@ -376,9 +400,9 @@ async function testProblemAndCancellationPassthrough(): Promise<void> {
         assert.ok(error instanceof ApiError);
         assert.equal(error.status, status);
         assert.equal(error.problem?.code, problem.code);
-        assert.doesNotMatch(String(error), /private|member@example|token|credential/ui);
-        assert.doesNotMatch(JSON.stringify(error), /private|member@example|token|credential/ui);
-        assert.doesNotMatch(JSON.stringify(error.problem), /private|member@example|token|credential/ui);
+        assert.doesNotMatch(String(error), /private|member@example|token|credential/iu);
+        assert.doesNotMatch(JSON.stringify(error), /private|member@example|token|credential/iu);
+        assert.doesNotMatch(JSON.stringify(error.problem), /private|member@example|token|credential/iu);
         return true;
       }
     );
@@ -406,10 +430,7 @@ async function testProblemAndCancellationPassthrough(): Promise<void> {
   const aborted = listOrganizationMembers(pending, ORGANIZATION_ID, { signal: abort.signal });
   abort.abort("secret abort reason");
   await assert.rejects(aborted, ApiAbortError);
-  await assert.rejects(
-    listActivationInvitations(pending, { timeoutMs: 1 }),
-    ApiTimeoutError
-  );
+  await assert.rejects(listActivationInvitations(pending, { timeoutMs: 1 }), ApiTimeoutError);
 }
 
 interface RequestCall {
@@ -453,19 +474,15 @@ function reissueWithResponse(overrides: Record<string, unknown>): Promise<unknow
 }
 
 function acceptWithResponse(overrides: Record<string, unknown>): Promise<unknown> {
-  return acceptOrganizationInvitation(
-    singleResponse(organizationInvitation(overrides)),
-    ORGANIZATION_TOKEN,
-    { csrfToken: CSRF }
-  );
+  return acceptOrganizationInvitation(singleResponse(organizationInvitation(overrides)), ORGANIZATION_TOKEN, {
+    csrfToken: CSRF
+  });
 }
 
 function declineWithResponse(overrides: Record<string, unknown>): Promise<unknown> {
-  return declineOrganizationInvitation(
-    singleResponse(organizationInvitation(overrides)),
-    ORGANIZATION_TOKEN,
-    { csrfToken: CSRF }
-  );
+  return declineOrganizationInvitation(singleResponse(organizationInvitation(overrides)), ORGANIZATION_TOKEN, {
+    csrfToken: CSRF
+  });
 }
 
 function requestBody(call: RequestCall | undefined): unknown {
@@ -473,12 +490,7 @@ function requestBody(call: RequestCall | undefined): unknown {
   return JSON.parse(String(call.init.body)) as unknown;
 }
 
-function organizationResponse(
-  body: unknown,
-  status: number,
-  etag: string,
-  location?: string
-): Response {
+function organizationResponse(body: unknown, status: number, etag: string, location?: string): Response {
   return jsonResponse(body, status, {
     etag,
     ...(location === undefined ? {} : { location })
@@ -539,9 +551,7 @@ function organizationInvitation(overrides: Record<string, unknown> = {}): Record
   };
 }
 
-function issuedOrganizationInvitation(
-  overrides: Record<string, unknown> = {}
-): Record<string, unknown> {
+function issuedOrganizationInvitation(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     ...organizationInvitation(overrides),
     delivery: "copy_once",

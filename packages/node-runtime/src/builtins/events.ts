@@ -68,7 +68,9 @@ export class EventEmitter {
   #removeListener(eventName: string | symbol, listener: Listener): this {
     const listeners = this.#events.get(eventName);
     if (!listeners) return this;
-    const next = listeners.filter((item) => item !== listener && (item as Listener & { listener?: Listener }).listener !== listener);
+    const next = listeners.filter(
+      (item) => item !== listener && (item as Listener & { listener?: Listener }).listener !== listener
+    );
     if (next.length === 0) this.#events.delete(eventName);
     else this.#events.set(eventName, next);
     return this;
@@ -81,7 +83,9 @@ export class EventEmitter {
   }
 
   listeners(eventName: string | symbol): Listener[] {
-    return [...(this.#events.get(eventName) || [])].map((listener) => (listener as Listener & { listener?: Listener }).listener || listener);
+    return [...(this.#events.get(eventName) || [])].map(
+      (listener) => (listener as Listener & { listener?: Listener }).listener || listener
+    );
   }
 
   listenerCount(eventName: string | symbol): number {
@@ -142,15 +146,18 @@ function createLegacyEventEmitterConstructor(): typeof EventEmitter {
   } as unknown as typeof EventEmitter;
   Object.defineProperty(LegacyEventEmitter, Symbol.hasInstance, {
     value(value: unknown) {
-      return value instanceof EventEmitter ||
+      return (
+        value instanceof EventEmitter ||
         (typeof value === "object" &&
           value !== null &&
           typeof (value as { on?: unknown }).on === "function" &&
-          typeof (value as { emit?: unknown }).emit === "function");
+          typeof (value as { emit?: unknown }).emit === "function")
+      );
     }
   });
 
-  LegacyEventEmitter.listenerCount = (emitter: EventEmitter, eventName: string | symbol) => emitter.listenerCount(eventName);
+  LegacyEventEmitter.listenerCount = (emitter: EventEmitter, eventName: string | symbol) =>
+    emitter.listenerCount(eventName);
   const addListenerWithPlacement = function addListenerWithPlacement(
     target: EventEmitter,
     eventName: string | symbol,
@@ -169,7 +176,10 @@ function createLegacyEventEmitterConstructor(): typeof EventEmitter {
   };
   LegacyEventEmitter.prototype.on = addListener;
   LegacyEventEmitter.prototype.addListener = addListener;
-  LegacyEventEmitter.prototype.prependListener = function prependListener(eventName: string | symbol, listener: Listener) {
+  LegacyEventEmitter.prototype.prependListener = function prependListener(
+    eventName: string | symbol,
+    listener: Listener
+  ) {
     return addListenerWithPlacement(this, eventName, listener, "prepend");
   };
   LegacyEventEmitter.prototype.once = function once(eventName: string | symbol, listener: Listener) {
@@ -180,7 +190,10 @@ function createLegacyEventEmitterConstructor(): typeof EventEmitter {
     onceListener.listener = listener;
     return this.addListener(eventName, onceListener);
   };
-  LegacyEventEmitter.prototype.prependOnceListener = function prependOnceListener(eventName: string | symbol, listener: Listener) {
+  LegacyEventEmitter.prototype.prependOnceListener = function prependOnceListener(
+    eventName: string | symbol,
+    listener: Listener
+  ) {
     const onceListener: Listener & { listener?: Listener } = (...args) => {
       this.removeListener(eventName, onceListener);
       listener.apply(this, args);
@@ -202,7 +215,9 @@ function createLegacyEventEmitterConstructor(): typeof EventEmitter {
   };
   const removeListener = function removeListener(this: EventEmitter, eventName: string | symbol, listener: Listener) {
     const listeners = getListeners(this, eventName);
-    const next = listeners.filter((item) => item !== listener && (item as Listener & { listener?: Listener }).listener !== listener);
+    const next = listeners.filter(
+      (item) => item !== listener && (item as Listener & { listener?: Listener }).listener !== listener
+    );
     listeners.splice(0, listeners.length, ...next);
     return this;
   };
@@ -214,7 +229,9 @@ function createLegacyEventEmitterConstructor(): typeof EventEmitter {
     return this;
   };
   LegacyEventEmitter.prototype.listeners = function listenersFor(eventName: string | symbol) {
-    return [...getListeners(this, eventName)].map((listener) => (listener as Listener & { listener?: Listener }).listener || listener);
+    return [...getListeners(this, eventName)].map(
+      (listener) => (listener as Listener & { listener?: Listener }).listener || listener
+    );
   };
   LegacyEventEmitter.prototype.listenerCount = function listenerCount(eventName: string | symbol) {
     return getListeners(this, eventName).length;

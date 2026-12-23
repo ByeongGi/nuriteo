@@ -25,6 +25,13 @@ export default async function WorkspaceMembersPage({ params }: { readonly params
   } catch (error) {
     unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
-    return <EntryUnavailable title={w.members.loadFailed} description={w.common.tryAgainLater} reference={safeRequestReference(error)} retryHref={`/workspaces/${encodeURIComponent(workspaceId)}/members`} />;
+    return (
+      <EntryUnavailable
+        title={w.members.loadFailed}
+        description={w.common.tryAgainLater}
+        reference={safeRequestReference(error)}
+        retryHref={`/workspaces/${encodeURIComponent(workspaceId)}/members`}
+      />
+    );
   }
 }

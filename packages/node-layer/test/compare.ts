@@ -14,7 +14,9 @@ export function runOnHost(root: string, scenario: Scenario): HostRun {
   const dir = path.join(root, scenario.name);
   for (const [file, text] of Object.entries(scenario.files)) {
     fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
-    fs.writeFileSync(path.join(dir, file), text, { mode: scenario.executables?.includes(file) === true ? 0o755 : 0o644 });
+    fs.writeFileSync(path.join(dir, file), text, {
+      mode: scenario.executables?.includes(file) === true ? 0o755 : 0o644
+    });
   }
   const result = spawnSync(process.execPath, [scenario.main, ...(scenario.args ?? [])], {
     cwd: dir,
@@ -29,11 +31,16 @@ export function runOnHost(root: string, scenario: Scenario): HostRun {
 
 export async function runOnLayer(session: Session, scenario: Scenario): Promise<GuestRun> {
   const dir = `/workspace/${scenario.name}`;
-  const inDir = (entries: readonly (readonly [string, string])[]): Record<string, string> => Object.fromEntries(entries.map(([file, text]) => [`${dir}/${file}`, text]));
+  const inDir = (entries: readonly (readonly [string, string])[]): Record<string, string> =>
+    Object.fromEntries(entries.map(([file, text]) => [`${dir}/${file}`, text]));
   const executable = (file: string): boolean => scenario.executables?.includes(file) === true;
   await session.plumber.writeFiles(inDir(Object.entries(scenario.files).filter(([file]) => !executable(file))));
   await session.plumber.writeFiles(inDir(Object.entries(scenario.files).filter(([file]) => executable(file))), 0o755);
-  return session.run({ argv: [`${dir}/${scenario.main}`, ...(scenario.args ?? [])], cwd: dir, ...(scenario.stdin === undefined ? {} : { stdin: scenario.stdin }) });
+  return session.run({
+    argv: [`${dir}/${scenario.main}`, ...(scenario.args ?? [])],
+    cwd: dir,
+    ...(scenario.stdin === undefined ? {} : { stdin: scenario.stdin })
+  });
 }
 
 /** Exit code and stdout as host Node gives them; for `code-only`, the error's first line on stderr. */
@@ -42,7 +49,10 @@ export function assertMatchesHost(scenario: Scenario, layer: GuestRun, host: Hos
   assert.equal(layer.code, host.code, `exit code matches host Node (layer stderr: ${layer.stderr})`);
   if (scenario.compare === "code-only") {
     const firstErrorLine = host.stderr.split("\n").find((line) => /^\w*Error/.test(line));
-    assert.ok(firstErrorLine !== undefined && layer.stderr.includes(firstErrorLine), `stderr names the error: ${layer.stderr}`);
+    assert.ok(
+      firstErrorLine !== undefined && layer.stderr.includes(firstErrorLine),
+      `stderr names the error: ${layer.stderr}`
+    );
     assert.match(layer.stderr, /Node\.js v26\.15\.1/);
   }
   const settle = (stdout: string): string => settleUnordered(stdout, scenario.unorderedLines ?? []);

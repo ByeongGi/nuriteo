@@ -32,7 +32,8 @@ const GIT_REMOTE_ETAG = /^"git-remote-(?:[0-9a-f]{40}|[0-9a-f]{64})"$/u;
 const AI_SETTINGS_ETAG = /^"ai-settings-v([1-9]\d*)"$/u;
 const INTEGRATION_CA_ETAG = /^"integration-ca-v(0|[1-9]\d*)"$/u;
 const MAX_PROJECT_VERSION = 9_223_372_036_854_775_806n;
-const SAFE_LOCATION = /^\/api\/v1\/organizations\/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
+const SAFE_LOCATION =
+  /^\/api\/v1\/organizations\/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u;
 const ORGANIZATION_INVITATION_EMAIL_MAX_CHARACTERS = 320;
 
 type StreamFailure = "aborted" | "read_error" | "too_large";
@@ -53,7 +54,26 @@ export interface CollaborationForward {
   readonly withEtag?: boolean;
   readonly withIdempotencyKey?: boolean;
   readonly forwardSetCookie?: boolean;
-  readonly etagKind?: "ai-settings" | "backup-policy" | "email-delivery" | "git-connection" | "git-provider" | "git-remote" | "integration-ca" | "mfa-policy" | "notification" | "notification-preferences" | "oidc-provider" | "organization" | "project" | "published-example" | "registry" | "setting" | "team" | "team-member" | "team-project-role";
+  readonly etagKind?:
+    | "ai-settings"
+    | "backup-policy"
+    | "email-delivery"
+    | "git-connection"
+    | "git-provider"
+    | "git-remote"
+    | "integration-ca"
+    | "mfa-policy"
+    | "notification"
+    | "notification-preferences"
+    | "oidc-provider"
+    | "organization"
+    | "project"
+    | "published-example"
+    | "registry"
+    | "setting"
+    | "team"
+    | "team-member"
+    | "team-project-role";
   readonly jsonBodyPolicy?: "organization-invitation-issue";
   readonly safeLocation?: (value: string) => boolean;
 }
@@ -62,17 +82,9 @@ export function uuidPathSegment(value: string): string | undefined {
   return UUID_V7.test(value) ? value : undefined;
 }
 
-export function invalidCollaborationRoute(
-  request: Request,
-  instance = "/api/v1/collaboration"
-): Response {
+export function invalidCollaborationRoute(request: Request, instance = "/api/v1/collaboration"): Response {
   cancel(request.body);
-  return problem(
-    400,
-    "BFF_ROUTE_PARAMETER_REJECTED",
-    requestIdFor(request),
-    instance
-  );
+  return problem(400, "BFF_ROUTE_PARAMETER_REJECTED", requestIdFor(request), instance);
 }
 
 export async function forwardOidcNavigation(
@@ -133,9 +145,7 @@ export async function forwardOidcNavigation(
 
   if (upstream.status === 303) {
     const location = upstream.headers.get("location");
-    const safe = destination === "provider"
-      ? safeOidcProviderLocation(location)
-      : location === "/workspaces";
+    const safe = destination === "provider" ? safeOidcProviderLocation(location) : location === "/workspaces";
     if (!safe || location === null) return problem(502, "BFF_REDIRECT_REJECTED", requestId, path);
     responseHeaders.set("location", location);
   }
@@ -156,7 +166,10 @@ function safeOidcProviderLocation(value: string | null): boolean {
 }
 
 function safeOidcCookie(value: string): boolean {
-  return value.length <= 4_096 && /^(?:__Host-nuriteo_(?:oidc_binding|session|csrf)|nuriteo_dev_(?:oidc_binding|session|csrf))=/u.test(value);
+  return (
+    value.length <= 4_096 &&
+    /^(?:__Host-nuriteo_(?:oidc_binding|session|csrf)|nuriteo_dev_(?:oidc_binding|session|csrf))=/u.test(value)
+  );
 }
 
 export async function forwardCollaborationMutation(
@@ -282,9 +295,7 @@ export async function forwardCollaborationMutation(
     for (const cookie of upstream.headers.getSetCookie()) responseHeaders.append("set-cookie", cookie);
   }
   const location = upstream.headers.get("location");
-  const locationIsSafe = location !== null && (
-    spec.safeLocation?.(location) ?? SAFE_LOCATION.test(location)
-  );
+  const locationIsSafe = location !== null && (spec.safeLocation?.(location) ?? SAFE_LOCATION.test(location));
   if (locationIsSafe) responseHeaders.set("location", location);
   return new Response(hasBody(upstream.status) ? copyBuffer(responseBody.bytes) : null, {
     headers: responseHeaders,
@@ -347,10 +358,7 @@ function isSettingEtag(value: string | null): value is string {
   return version <= MAX_PROJECT_VERSION && value === `"setting-v${version}"`;
 }
 
-function isEtagForKind(
-  value: string | null,
-  kind: NonNullable<CollaborationForward["etagKind"]>
-): value is string {
+function isEtagForKind(value: string | null, kind: NonNullable<CollaborationForward["etagKind"]>): value is string {
   if (kind === "project") return isProjectEtag(value);
   if (kind === "published-example") {
     if (value === null || value.length > 48) return false;
@@ -419,28 +427,30 @@ function isEtagForKind(
   }
   if (kind === "notification" || kind === "notification-preferences" || kind === "email-delivery") {
     if (value === null || value.length > 64) return false;
-    const pattern = kind === "notification"
-      ? NOTIFICATION_ETAG
-      : (function () {
-    if (kind === "notification-preferences") {
-        return (NOTIFICATION_PREFERENCES_ETAG);
-    }
-    return (EMAIL_DELIVERY_ETAG);
-})();
+    const pattern =
+      kind === "notification"
+        ? NOTIFICATION_ETAG
+        : (function () {
+            if (kind === "notification-preferences") {
+              return NOTIFICATION_PREFERENCES_ETAG;
+            }
+            return EMAIL_DELIVERY_ETAG;
+          })();
     const match = value.match(pattern);
     if (match === null) return false;
     const version = BigInt(match[1] as string);
     return version <= MAX_PROJECT_VERSION && value === `"${kind}-v${version}"`;
   }
   if (kind === "organization") return value !== null && STRONG_ETAG.test(value);
-  const pattern = kind === "team"
-    ? TEAM_ETAG
-    : (function () {
-    if (kind === "team-member") {
-        return (TEAM_MEMBER_ETAG);
-    }
-    return (TEAM_PROJECT_ROLE_ETAG);
-})();
+  const pattern =
+    kind === "team"
+      ? TEAM_ETAG
+      : (function () {
+          if (kind === "team-member") {
+            return TEAM_MEMBER_ETAG;
+          }
+          return TEAM_PROJECT_ROLE_ETAG;
+        })();
   if (value === null || value.length > 48) return false;
   const match = value.match(pattern);
   if (match === null) return false;
@@ -448,11 +458,7 @@ function isEtagForKind(
   return version <= MAX_PROJECT_VERSION && value === `"${kind}-v${version}"`;
 }
 
-export async function readBoundedBody(
-  request: Request,
-  maximum: number,
-  signal: AbortSignal
-): Promise<StreamResult> {
+export async function readBoundedBody(request: Request, maximum: number, signal: AbortSignal): Promise<StreamResult> {
   if (exceedsDeclaredLength(request.headers.get("content-length"), maximum)) {
     cancel(request.body);
     return { ok: false, reason: "too_large" };
@@ -460,11 +466,7 @@ export async function readBoundedBody(
   return readBoundedStream(request.body, maximum, signal);
 }
 
-async function readBoundedResponse(
-  response: Response,
-  maximum: number,
-  signal: AbortSignal
-): Promise<StreamResult> {
+async function readBoundedResponse(response: Response, maximum: number, signal: AbortSignal): Promise<StreamResult> {
   if (exceedsDeclaredLength(response.headers.get("content-length"), maximum)) {
     cancel(response.body);
     return { ok: false, reason: "too_large" };
@@ -583,21 +585,24 @@ function hasBody(status: number): boolean {
 }
 
 export function problem(status: number, code: string, requestId: string, instance: string): Response {
-  return Response.json({
-    type: "about:blank",
-    title: "Request could not be completed",
-    status,
-    detail: "The request could not be completed safely.",
-    instance,
-    code,
-    request_id: requestId,
-    errors: []
-  }, {
-    headers: {
-      "cache-control": "no-store",
-      "content-type": "application/problem+json",
-      "x-request-id": requestId
+  return Response.json(
+    {
+      type: "about:blank",
+      title: "Request could not be completed",
+      status,
+      detail: "The request could not be completed safely.",
+      instance,
+      code,
+      request_id: requestId,
+      errors: []
     },
-    status
-  });
+    {
+      headers: {
+        "cache-control": "no-store",
+        "content-type": "application/problem+json",
+        "x-request-id": requestId
+      },
+      status
+    }
+  );
 }

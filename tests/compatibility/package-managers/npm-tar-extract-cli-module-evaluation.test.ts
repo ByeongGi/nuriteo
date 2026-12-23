@@ -10,16 +10,20 @@ import {
 
 const repoRoot = new URL("../../..", import.meta.url).pathname;
 const mountRoot = "/workspace";
-const tarballLiteral = JSON.stringify([...gzip(createTar([
-  {
-    path: "package/package.json",
-    body: new TextEncoder().encode('{"name":"fixture-registry","version":"1.0.0"}\n')
-  },
-  {
-    path: "package/index.js",
-    body: new TextEncoder().encode("module.exports = 'registry-ok';\n")
-  }
-]))]);
+const tarballLiteral = JSON.stringify([
+  ...gzip(
+    createTar([
+      {
+        path: "package/package.json",
+        body: new TextEncoder().encode('{"name":"fixture-registry","version":"1.0.0"}\n')
+      },
+      {
+        path: "package/index.js",
+        body: new TextEncoder().encode("module.exports = 'registry-ok';\n")
+      }
+    ])
+  )
+]);
 
 const workspace = new MemoryPackageManagerWorkspace([
   ...readMounts(repoRoot, mountRoot, "tests/fixtures/package-managers/cli/npm/10.9.2/package"),
@@ -72,7 +76,10 @@ const result = await createAsyncCliModuleEvaluator({
 assert.equal(result.stderr, "");
 assert.equal(result.exitCode, 0);
 assert.equal(result.stdout, "tar-end\n");
-assert.equal(workspace.readText("/workspace/out/package/package.json"), '{"name":"fixture-registry","version":"1.0.0"}\n');
+assert.equal(
+  workspace.readText("/workspace/out/package/package.json"),
+  '{"name":"fixture-registry","version":"1.0.0"}\n'
+);
 assert.equal(workspace.readText("/workspace/out/package/index.js"), "module.exports = 'registry-ok';\n");
 
 console.log("npm tar extract cli module evaluation test ok");
@@ -110,11 +117,14 @@ function createTar(entries) {
     header[156] = "0".charCodeAt(0);
     writeString(header, 257, 6, "ustar");
     writeString(header, 263, 2, "00");
-    const checksum = header.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, "0");
+    const checksum = header
+      .reduce((sum, byte) => sum + byte, 0)
+      .toString(8)
+      .padStart(6, "0");
     writeString(header, 148, 6, checksum);
     header[154] = 0;
     header[155] = 0x20;
-    chunks.push(header, entry.body, new Uint8Array((512 - entry.body.byteLength % 512) % 512));
+    chunks.push(header, entry.body, new Uint8Array((512 - (entry.body.byteLength % 512)) % 512));
   }
   chunks.push(new Uint8Array(1024));
   const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);

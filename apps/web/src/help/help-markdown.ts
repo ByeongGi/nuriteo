@@ -16,7 +16,11 @@ export type HelpBlock =
   | { readonly kind: "list"; readonly ordered: boolean; readonly items: readonly (readonly HelpInline[])[] }
   | { readonly kind: "paragraph"; readonly children: readonly HelpInline[] }
   | { readonly kind: "quote"; readonly children: readonly HelpInline[] }
-  | { readonly kind: "table"; readonly header: readonly (readonly HelpInline[])[]; readonly rows: readonly (readonly (readonly HelpInline[])[])[] };
+  | {
+      readonly kind: "table";
+      readonly header: readonly (readonly HelpInline[])[];
+      readonly rows: readonly (readonly (readonly HelpInline[])[])[];
+    };
 
 export interface HelpDocument {
   readonly blocks: readonly HelpBlock[];
@@ -63,7 +67,12 @@ export function parseHelpMarkdown(source: string): HelpDocument {
       if (level === 1) {
         if (title === "") title = plainText(parseHelpInline(text));
       } else {
-        blocks.push({ kind: "heading", id: headingId(text), level: level === 2 ? 2 : 3, children: parseHelpInline(text) });
+        blocks.push({
+          kind: "heading",
+          id: headingId(text),
+          level: level === 2 ? 2 : 3,
+          children: parseHelpInline(text)
+        });
       }
       index += 1;
       continue;
@@ -124,17 +133,24 @@ export function parseHelpMarkdown(source: string): HelpDocument {
 }
 
 function isParagraphLine(line: string): boolean {
-  return line.trim() !== ""
-    && !FENCE.test(line)
-    && !HEADING.test(line)
-    && !line.startsWith(">")
-    && !line.startsWith("|")
-    && !UNORDERED_ITEM.test(line)
-    && !ORDERED_ITEM.test(line);
+  return (
+    line.trim() !== "" &&
+    !FENCE.test(line) &&
+    !HEADING.test(line) &&
+    !line.startsWith(">") &&
+    !line.startsWith("|") &&
+    !UNORDERED_ITEM.test(line) &&
+    !ORDERED_ITEM.test(line)
+  );
 }
 
 function tableCells(line: string): (readonly HelpInline[])[] {
-  return line.trim().replace(/^\|/u, "").replace(/\|$/u, "").split("|").map((cell) => parseHelpInline(cell.trim()));
+  return line
+    .trim()
+    .replace(/^\|/u, "")
+    .replace(/\|$/u, "")
+    .split("|")
+    .map((cell) => parseHelpInline(cell.trim()));
 }
 
 /** Inline code first (its contents are literal), then links and bold. */
@@ -178,7 +194,9 @@ export function parseHelpInline(text: string): readonly HelpInline[] {
 }
 
 export function plainText(inlines: readonly HelpInline[]): string {
-  return inlines.map((inline) => inline.kind === "text" || inline.kind === "code" ? inline.text : plainText(inline.children)).join("");
+  return inlines
+    .map((inline) => (inline.kind === "text" || inline.kind === "code" ? inline.text : plainText(inline.children)))
+    .join("");
 }
 
 /** A heading's anchor: its text, lowercased, with spaces as hyphens. Korean is kept as is. */

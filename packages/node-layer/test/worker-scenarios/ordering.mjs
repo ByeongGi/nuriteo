@@ -7,7 +7,9 @@ let viaPort = 0;
 // they come, so they are counted until all 300 are in rather than at a fixed moment.
 let allViaPort;
 const portDone = new Promise((resolve) => (allViaPort = resolve));
-port1.on("message", () => { if (++viaPort === 300) allViaPort(); });
+port1.on("message", () => {
+  if (++viaPort === 300) allViaPort();
+});
 const worker = new Worker(
   `const { parentPort, workerData } = require("node:worker_threads");
    for (let i = 0; i < 300; i++) { parentPort.postMessage(i); workerData.port.postMessage(i); }

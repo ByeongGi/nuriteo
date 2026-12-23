@@ -35,7 +35,10 @@ const releasePlan = planRelease(channels.currentChannel, fingerprint, { root, po
 assert(releasePlan.assetSetId.length === 16, "asset set id must be a stable short hash");
 assert(releasePlan.paths.assetSetRoot.includes(channels.currentChannel), "release plan must version under channel");
 assert(releasePlan.boundDocs.length >= 2, "release plan must bind compatibility matrix and known limitations");
-assert(releasePlan.cacheHeaders.immutableVersionedAssets["Cache-Control"].includes("immutable"), "immutable cache policy missing");
+assert(
+  releasePlan.cacheHeaders.immutableVersionedAssets["Cache-Control"].includes("immutable"),
+  "immutable cache policy missing"
+);
 
 // Same-day rollback rehearsal: simulate two asset sets by hash without CDN upload.
 const previousFingerprint = {

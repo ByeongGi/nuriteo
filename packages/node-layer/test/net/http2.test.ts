@@ -305,9 +305,22 @@ waitFor('port').then((port) => {
 `;
 
 const CASES: readonly Case[] = [
-  { name: "http2", files: { "server.js": server, "client.js": client }, procs: [{ main: "server.js" }, { main: "client.js" }], timeoutMs: 60_000 },
-  { name: "http2-wire-server", files: { "server.js": h2Server, "client.js": rawClient }, procs: [{ main: "server.js" }, { main: "client.js" }] },
-  { name: "http2-wire-client", files: { "server.js": rawServer, "client.js": h2Client }, procs: [{ main: "server.js" }, { main: "client.js" }] }
+  {
+    name: "http2",
+    files: { "server.js": server, "client.js": client },
+    procs: [{ main: "server.js" }, { main: "client.js" }],
+    timeoutMs: 60_000
+  },
+  {
+    name: "http2-wire-server",
+    files: { "server.js": h2Server, "client.js": rawClient },
+    procs: [{ main: "server.js" }, { main: "client.js" }]
+  },
+  {
+    name: "http2-wire-client",
+    files: { "server.js": rawServer, "client.js": h2Client },
+    procs: [{ main: "server.js" }, { main: "client.js" }]
+  }
 ];
 
 await runCases("http2", CASES);

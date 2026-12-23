@@ -5,7 +5,9 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const stateRoot = path.resolve(process.env.NURITEO_DEV_STATE_DIR ?? path.join(repositoryRoot, ".local/nuriteo-compose"));
+const stateRoot = path.resolve(
+  process.env.NURITEO_DEV_STATE_DIR ?? path.join(repositoryRoot, ".local/nuriteo-compose")
+);
 const webPort = validatedPort("NURITEO_DEV_WEB_PORT", 3000);
 const corePort = validatedPort("NURITEO_DEV_CORE_PORT", 8080);
 const managementPort = validatedPort("NURITEO_DEV_MANAGEMENT_PORT", 9090);
@@ -21,7 +23,7 @@ const webOnlyVariables = [
   "NURITEO_VIRTUAL_KERNEL",
   "NURITEO_RUNTIME_BASE_DOMAIN",
   "NURITEO_RUNTIME_SIGNING_KEY_FILE",
-  "NURITEO_RUNTIME_WILDCARD_READY",
+  "NURITEO_RUNTIME_WILDCARD_READY"
 ];
 // The virtual kernel is the Studio's default runtime; NURITEO_VIRTUAL_KERNEL=0 runs the shipped one.
 const virtualKernel = process.env.NURITEO_VIRTUAL_KERNEL !== "0";
@@ -50,7 +52,7 @@ function validatedPort(name, fallback) {
 
 function localEnvironment() {
   const environment = Object.fromEntries(
-    Object.entries(process.env).filter(([name]) => !name.startsWith("NURITEO_DEV_")),
+    Object.entries(process.env).filter(([name]) => !name.startsWith("NURITEO_DEV_"))
   );
   for (const name of [
     "NURITEO_DATABASE_URL",
@@ -60,7 +62,7 @@ function localEnvironment() {
     "NURITEO_PREVIEW_SIGNING_KEY",
     "NURITEO_SAVE_IDEMPOTENCY_SECRET",
     "NURITEO_MASTER_KEY",
-    ...webOnlyVariables,
+    ...webOnlyVariables
   ]) {
     delete environment[name];
   }
@@ -86,7 +88,7 @@ function localEnvironment() {
     NURITEO_SAVE_UPLOAD_TRANSPORT: "relay",
     NURITEO_MASTER_KEY_FILE: path.join(stateRoot, "master-key"),
     NURITEO_MASTER_KEY_VERSION: process.env.NURITEO_MASTER_KEY_VERSION ?? "1",
-    NURITEO_PREVIEW_SIGNING_KEY_FILE: path.join(stateRoot, "preview-signing-key"),
+    NURITEO_PREVIEW_SIGNING_KEY_FILE: path.join(stateRoot, "preview-signing-key")
   };
 }
 
@@ -94,7 +96,7 @@ function spawnProcess(command, args, options = {}) {
   const child = spawn(command, args, {
     cwd: repositoryRoot,
     env: options.env ?? process.env,
-    stdio: "inherit",
+    stdio: "inherit"
   });
   processes.add(child);
   child.once("exit", () => processes.delete(child));
@@ -187,17 +189,12 @@ async function prepareBackend() {
   const environment = localEnvironment();
   await run("cargo", [...serverCommand, "storage-check"], "Checking object storage", environment);
   await run("cargo", [...serverCommand, "migrate"], "Applying database migrations", environment);
-  await run(
-    "cargo",
-    [...serverCommand, "bootstrap-admin"],
-    "Ensuring the local administrator exists",
-    {
-      ...environment,
-      NURITEO_BOOTSTRAP_ADMIN_EMAIL: adminEmail,
-      NURITEO_BOOTSTRAP_ADMIN_NAME: adminName,
-      NURITEO_BOOTSTRAP_ADMIN_PASSWORD_FILE: path.join(stateRoot, "bootstrap-admin-password"),
-    },
-  );
+  await run("cargo", [...serverCommand, "bootstrap-admin"], "Ensuring the local administrator exists", {
+    ...environment,
+    NURITEO_BOOTSTRAP_ADMIN_EMAIL: adminEmail,
+    NURITEO_BOOTSTRAP_ADMIN_NAME: adminName,
+    NURITEO_BOOTSTRAP_ADMIN_PASSWORD_FILE: path.join(stateRoot, "bootstrap-admin-password")
+  });
   startCoreWatcher(environment);
 }
 
@@ -208,13 +205,13 @@ async function startWeb() {
     "pnpm",
     ["--filter", "@nuriteo/web", "runtime:kernel-assets"],
     virtualKernel ? "Preparing virtual kernel assets" : "Removing virtual kernel assets (NURITEO_VIRTUAL_KERNEL=0)",
-    { ...process.env, NURITEO_VIRTUAL_KERNEL: virtualKernel ? "1" : "0" },
+    { ...process.env, NURITEO_VIRTUAL_KERNEL: virtualKernel ? "1" : "0" }
   );
   console.log(`[live] Web listening on http://127.0.0.1:${webPort} (Next.js HMR enabled)`);
   console.log(
     virtualKernel
       ? `[live] Studio runtime: virtual kernel on *.${runtimeBaseDomain} (NURITEO_VIRTUAL_KERNEL=0 for the shipped runtime)`
-      : "[live] Studio runtime: shipped runtime (NURITEO_VIRTUAL_KERNEL=0)",
+      : "[live] Studio runtime: shipped runtime (NURITEO_VIRTUAL_KERNEL=0)"
   );
   const web = spawnProcess(
     "pnpm",
@@ -227,9 +224,9 @@ async function startWeb() {
         NURITEO_PREVIEW_BASE_DOMAIN: "preview.localhost",
         NURITEO_PREVIEW_SIGNING_KEY_FILE: path.join(stateRoot, "preview-signing-key"),
         NURITEO_PREVIEW_WILDCARD_READY: "true",
-        ...virtualKernelEnvironment(),
-      },
-    },
+        ...virtualKernelEnvironment()
+      }
+    }
   );
   web.once("exit", (code) => {
     if (!stopping) void shutdown(code ?? 1);
@@ -244,7 +241,9 @@ function virtualKernelEnvironment() {
   if (fs.existsSync(keyFile)) return { ...environment, NURITEO_RUNTIME_SIGNING_KEY_FILE: keyFile };
   // A state directory from before the key existed, with --web-only: loopback development with a
   // .localhost runtime domain signs runtime labels with the preview key instead (chooseRuntimeSigningKey).
-  console.warn(`[live] ${keyFile} is missing; runtime origins use the preview signing key until pnpm dev:stack:init writes it`);
+  console.warn(
+    `[live] ${keyFile} is missing; runtime origins use the preview signing key until pnpm dev:stack:init writes it`
+  );
   return environment;
 }
 

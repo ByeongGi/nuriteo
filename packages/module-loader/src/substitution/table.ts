@@ -58,12 +58,14 @@ export type SubstitutionTable = ReadonlyMap<string, Substitution>;
 export class SubstitutionTableError extends Error {}
 
 function record(value: unknown, where: string): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new SubstitutionTableError(`${where} must be an object`);
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    throw new SubstitutionTableError(`${where} must be an object`);
   return Object.fromEntries(Object.entries(value));
 }
 
 function text(value: unknown, where: string): string {
-  if (typeof value !== "string" || value === "") throw new SubstitutionTableError(`${where} must be a non-empty string`);
+  if (typeof value !== "string" || value === "")
+    throw new SubstitutionTableError(`${where} must be a non-empty string`);
   return value;
 }
 
@@ -86,12 +88,17 @@ export function parseSubstitutionTable(input: unknown, isRange: (range: string) 
       env: Object.fromEntries(Object.entries(env).map(([key, value]) => [key, text(value, `${where}.env.${key}`)])),
       reason: text(entry["reason"], `${where}.reason`)
     };
-    if (!isRange(parsed.versions)) throw new SubstitutionTableError(`${where}.versions "${parsed.versions}" is not a supported range`);
+    if (!isRange(parsed.versions))
+      throw new SubstitutionTableError(`${where}.versions "${parsed.versions}" is not a supported range`);
     if (parsed.replacement.versions !== "=" && !isRange(parsed.replacement.versions)) {
-      throw new SubstitutionTableError(`${where}.replacement.versions "${parsed.replacement.versions}" is not a supported range`);
+      throw new SubstitutionTableError(
+        `${where}.replacement.versions "${parsed.replacement.versions}" is not a supported range`
+      );
     }
     if (parsed.replacement.from !== undefined && !/^\/.*\/node_modules$/.test(parsed.replacement.from)) {
-      throw new SubstitutionTableError(`${where}.replacement.from must be an absolute path to a node_modules directory`);
+      throw new SubstitutionTableError(
+        `${where}.replacement.from must be an absolute path to a node_modules directory`
+      );
     }
     if (table.has(parsed.package)) throw new SubstitutionTableError(`${where} repeats ${parsed.package}`);
     table.set(parsed.package, parsed);

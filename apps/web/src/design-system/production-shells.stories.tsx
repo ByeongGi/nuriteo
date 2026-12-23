@@ -70,7 +70,5 @@ export const MissingPage: Story = {
 };
 
 export const RestrictedAdministration: Story = {
-  render: () => (
-    <AdminAccessRequired description="서버 설정을 변경하려면 인스턴스 관리자 권한이 필요합니다." />
-  )
+  render: () => <AdminAccessRequired description="서버 설정을 변경하려면 인스턴스 관리자 권한이 필요합니다." />
 };

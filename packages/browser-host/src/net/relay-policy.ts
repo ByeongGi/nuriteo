@@ -24,7 +24,11 @@ export type ServerRelay = { readonly endpoint: string; readonly hosts: readonly 
  * as written, in lower case and without a trailing dot, both in the TLS server name or Host
  * header and in the request-target.
  */
-export type HostRule = { readonly host: string; readonly methods: readonly string[]; readonly paths: readonly string[] };
+export type HostRule = {
+  readonly host: string;
+  readonly methods: readonly string[];
+  readonly paths: readonly string[];
+};
 
 /** A host name the guest may reach with any of the policy's methods, at any path, or a narrower rule. */
 export type AllowEntry = string | HostRule;
@@ -85,15 +89,33 @@ export type FetchPlan = {
 
 /** Names a script may never set; the browser would drop them or fail the request. */
 const FORBIDDEN = new Set([
-  "accept-charset", "accept-encoding", "access-control-request-headers", "access-control-request-method",
-  "connection", "content-length", "cookie", "cookie2", "date", "dnt", "expect", "host", "keep-alive",
-  "origin", "referer", "set-cookie", "te", "trailer", "transfer-encoding", "upgrade", "via"
+  "accept-charset",
+  "accept-encoding",
+  "access-control-request-headers",
+  "access-control-request-method",
+  "connection",
+  "content-length",
+  "cookie",
+  "cookie2",
+  "date",
+  "dnt",
+  "expect",
+  "host",
+  "keep-alive",
+  "origin",
+  "referer",
+  "set-cookie",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+  "via"
 ]);
 const FORBIDDEN_PREFIXES = ["proxy-", "sec-"];
 /** Never forwarded even where CORS would allow it: the relay sends no credentials. */
 const CREDENTIALS = new Set(["authorization", "proxy-authorization", "npm-otp"]);
 
-const UNSAFE_BYTES = new Set([..."\"():<>?@[\\]{}"].map((c) => c.charCodeAt(0)));
+const UNSAFE_BYTES = new Set([...'"():<>?@[\\]{}'].map((c) => c.charCodeAt(0)));
 const noUnsafeBytes = (value: string): boolean =>
   [...value].every((c) => {
     const code = c.charCodeAt(0);
@@ -108,7 +130,8 @@ const SAFELISTED: Readonly<Record<string, (value: string) => boolean>> = {
   accept: noUnsafeBytes,
   "accept-language": (value) => LANGUAGE.test(value),
   "content-language": (value) => LANGUAGE.test(value),
-  "content-type": (value) => noUnsafeBytes(value) && SIMPLE_CONTENT_TYPES.has((value.split(";")[0] ?? "").trim().toLowerCase()),
+  "content-type": (value) =>
+    noUnsafeBytes(value) && SIMPLE_CONTENT_TYPES.has((value.split(";")[0] ?? "").trim().toLowerCase()),
   range: (value) => {
     const match = SIMPLE_RANGE.exec(value);
     return match !== null && (match[2] === "" || Number(match[1]) <= Number(match[2]));
@@ -126,7 +149,11 @@ export function classifyHeader(name: string, value: string): DropReason | undefi
   return accepts(value) ? undefined : "unsafe-value";
 }
 
-const hostOf = (raw: string): string => raw.toLowerCase().replace(/\.$/, "").replace(/^\[(.*)\]$/, "$1");
+const hostOf = (raw: string): string =>
+  raw
+    .toLowerCase()
+    .replace(/\.$/, "")
+    .replace(/^\[(.*)\]$/, "$1");
 
 const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
 
@@ -135,7 +162,15 @@ function privateIPv4(host: string): boolean {
   const match = IPV4.exec(host);
   if (match === null) return false;
   const [a = 0, b = 0] = match.slice(1, 3).map(Number);
-  return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168);
+  return (
+    a === 0 ||
+    a === 10 ||
+    a === 127 ||
+    (a === 100 && b >= 64 && b < 128) ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b < 32) ||
+    (a === 192 && b === 168)
+  );
 }
 
 /** Names and addresses on the user's machine or network: `localhost`, `*.localhost`, and private IPv4 and IPv6 (loopback, ULA, link-local, v4-mapped). */
@@ -168,26 +203,53 @@ const pathAllowed = (pathname: string, paths: readonly string[]): boolean =>
  * `named` is the host as the guest named it (TLS server name or Host header), which a HostRule
  * compares exactly.
  */
-export function refusal(url: URL, named: string, method: string, policy: RelayPolicy, pageOrigin: string | undefined): Refusal | undefined {
+export function refusal(
+  url: URL,
+  named: string,
+  method: string,
+  policy: RelayPolicy,
+  pageOrigin: string | undefined
+): Refusal | undefined {
   const host = hostOf(url.hostname);
   if (pageOrigin !== undefined) {
     const site = siteOf(hostOf(new URL(pageOrigin).hostname));
-    if (host === site || host.endsWith(`.${site}`)) return { status: 403, reason: `${host} is on the page's own site (${site}), which guests may not reach` };
+    if (host === site || host.endsWith(`.${site}`))
+      return { status: 403, reason: `${host} is on the page's own site (${site}), which guests may not reach` };
   }
-  if (!policy.allowPrivateNetwork && isPrivateHost(host)) return { status: 403, reason: `${host} is a loopback or private-network host, which guests may not reach` };
+  if (!policy.allowPrivateNetwork && isPrivateHost(host))
+    return { status: 403, reason: `${host} is a loopback or private-network host, which guests may not reach` };
   const relayed = policy.serverRelay?.hosts.map(hostOf).includes(host) === true;
   const listed = policy.allow.some((entry) => typeof entry === "string" && hostOf(entry) === host);
-  const rule = policy.allow.find((entry): entry is HostRule => typeof entry !== "string" && entry.host === named && entry.host === url.hostname);
+  const rule = policy.allow.find(
+    (entry): entry is HostRule => typeof entry !== "string" && entry.host === named && entry.host === url.hostname
+  );
   if (!relayed && !listed && rule === undefined) {
     const near = policy.allow.find((entry) => typeof entry !== "string" && entry.host === host);
-    if (near !== undefined) return { status: 403, reason: `${JSON.stringify(named)} is not ${entryHost(near)} as written exactly (lower case, no trailing dot)` };
-    return { status: 403, reason: `${host} is not on the network allowlist (allowed: ${policy.allow.map(entryHost).join(", ") || "none"})` };
+    if (near !== undefined)
+      return {
+        status: 403,
+        reason: `${JSON.stringify(named)} is not ${entryHost(near)} as written exactly (lower case, no trailing dot)`
+      };
+    return {
+      status: 403,
+      reason: `${host} is not on the network allowlist (allowed: ${policy.allow.map(entryHost).join(", ") || "none"})`
+    };
   }
-  if (!policy.methods.includes(method)) return { status: 403, reason: `${method} is not an allowed method (allowed: ${policy.methods.join(", ")})` };
+  if (!policy.methods.includes(method))
+    return { status: 403, reason: `${method} is not an allowed method (allowed: ${policy.methods.join(", ")})` };
   if (relayed || listed || rule === undefined) return undefined;
-  if (url.protocol !== "https:" || url.port !== "") return { status: 403, reason: `${rule.host} is reachable over https on port 443 only` };
-  if (!rule.methods.includes(method)) return { status: 403, reason: `${method} is not an allowed method for ${rule.host} (allowed: ${rule.methods.join(", ")})` };
-  if (!pathAllowed(url.pathname, rule.paths)) return { status: 403, reason: `${url.pathname} is not an allowed path on ${rule.host} (allowed: ${rule.paths.join(", ")})` };
+  if (url.protocol !== "https:" || url.port !== "")
+    return { status: 403, reason: `${rule.host} is reachable over https on port 443 only` };
+  if (!rule.methods.includes(method))
+    return {
+      status: 403,
+      reason: `${method} is not an allowed method for ${rule.host} (allowed: ${rule.methods.join(", ")})`
+    };
+  if (!pathAllowed(url.pathname, rule.paths))
+    return {
+      status: 403,
+      reason: `${url.pathname} is not an allowed path on ${rule.host} (allowed: ${rule.paths.join(", ")})`
+    };
   return undefined;
 }
 
@@ -195,7 +257,11 @@ export function refusal(url: URL, named: string, method: string, policy: RelayPo
  * The fetch for a guest request, or the refusal the guest gets instead. `pageOrigin` is the origin
  * fetches leave from: its whole site is refused, since that would reach the product's own API.
  */
-export function planFetch(request: GuestRequest, policy: RelayPolicy, pageOrigin: string | undefined): FetchPlan | Refusal {
+export function planFetch(
+  request: GuestRequest,
+  policy: RelayPolicy,
+  pageOrigin: string | undefined
+): FetchPlan | Refusal {
   const defaultPort = request.scheme === "https" ? 443 : 80;
   const base = `${request.scheme}://${request.host.includes(":") ? `[${request.host}]` : request.host}${request.port === defaultPort ? "" : `:${request.port}`}`;
   let url: URL;
@@ -204,8 +270,10 @@ export function planFetch(request: GuestRequest, policy: RelayPolicy, pageOrigin
   } catch {
     return { status: 400, reason: `the request-target ${JSON.stringify(request.target)} is not a URL path` };
   }
-  if (url.username !== "" || url.password !== "") return { status: 400, reason: "the request names a user or password, which the relay does not send" };
-  if (url.origin !== new URL(base).origin) return { status: 400, reason: `the request-target names ${url.origin}, but the connection is to ${base}` };
+  if (url.username !== "" || url.password !== "")
+    return { status: 400, reason: "the request names a user or password, which the relay does not send" };
+  if (url.origin !== new URL(base).origin)
+    return { status: 400, reason: `the request-target names ${url.origin}, but the connection is to ${base}` };
   const method = request.method.toUpperCase();
   const refused = refusal(url, request.host, method, policy, pageOrigin);
   if (refused !== undefined) return refused;
@@ -222,24 +290,53 @@ export function planFetch(request: GuestRequest, policy: RelayPolicy, pageOrigin
     for (const [name] of headers.splice(0)) dropped.push({ name, reason: "too-long" });
   }
   const href = url.href;
-  const via = relayed && policy.serverRelay !== undefined ? policy.serverRelay.endpoint + encodeURIComponent(href) : href;
+  const via =
+    relayed && policy.serverRelay !== undefined ? policy.serverRelay.endpoint + encodeURIComponent(href) : href;
   return { url: href, via, method, headers, dropped };
 }
 
 /** Reason phrases for the status line; HTTP/2 responses reach fetch without one. */
 const REASONS: Readonly<Record<number, string>> = {
-  200: "OK", 201: "Created", 202: "Accepted", 204: "No Content", 206: "Partial Content",
-  301: "Moved Permanently", 302: "Found", 303: "See Other", 304: "Not Modified", 307: "Temporary Redirect", 308: "Permanent Redirect",
-  400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed", 409: "Conflict",
-  410: "Gone", 413: "Content Too Large", 416: "Range Not Satisfiable", 429: "Too Many Requests",
-  500: "Internal Server Error", 502: "Bad Gateway", 503: "Service Unavailable", 504: "Gateway Timeout"
+  200: "OK",
+  201: "Created",
+  202: "Accepted",
+  204: "No Content",
+  206: "Partial Content",
+  301: "Moved Permanently",
+  302: "Found",
+  303: "See Other",
+  304: "Not Modified",
+  307: "Temporary Redirect",
+  308: "Permanent Redirect",
+  400: "Bad Request",
+  401: "Unauthorized",
+  403: "Forbidden",
+  404: "Not Found",
+  405: "Method Not Allowed",
+  409: "Conflict",
+  410: "Gone",
+  413: "Content Too Large",
+  416: "Range Not Satisfiable",
+  429: "Too Many Requests",
+  500: "Internal Server Error",
+  502: "Bad Gateway",
+  503: "Service Unavailable",
+  504: "Gateway Timeout"
 };
 
 /**
  * Response headers the relay never passes on: framing it redoes, and `content-encoding`, since
  * fetch hands over the decoded body. Browsers never expose `set-cookie`.
  */
-const RESPONSE_DROPPED = new Set(["content-encoding", "content-length", "transfer-encoding", "connection", "keep-alive", "set-cookie", "set-cookie2"]);
+const RESPONSE_DROPPED = new Set([
+  "content-encoding",
+  "content-length",
+  "transfer-encoding",
+  "connection",
+  "keep-alive",
+  "set-cookie",
+  "set-cookie2"
+]);
 
 /** Bodyless by the request or the status: HEAD, 1xx, 204, 304. */
 export function hasBody(method: string, status: number): boolean {
@@ -250,9 +347,14 @@ export function hasBody(method: string, status: number): boolean {
  * The status line and headers the guest reads. A body is chunked on a kept-alive HTTP/1.1
  * connection and ends with the connection otherwise.
  */
-export function responseHead(response: { readonly status: number; readonly statusText: string; readonly headers: Iterable<[string, string]> }, method: string, keepAlive: boolean): string {
+export function responseHead(
+  response: { readonly status: number; readonly statusText: string; readonly headers: Iterable<[string, string]> },
+  method: string,
+  keepAlive: boolean
+): string {
   const lines = [`HTTP/1.1 ${response.status} ${response.statusText || REASONS[response.status] || ""}`];
-  for (const [name, value] of response.headers) if (!RESPONSE_DROPPED.has(name.toLowerCase())) lines.push(`${name}: ${value}`);
+  for (const [name, value] of response.headers)
+    if (!RESPONSE_DROPPED.has(name.toLowerCase())) lines.push(`${name}: ${value}`);
   if (hasBody(method, response.status) && keepAlive) lines.push("transfer-encoding: chunked");
   lines.push(`connection: ${keepAlive ? "keep-alive" : "close"}`);
   return `${lines.join("\r\n")}\r\n\r\n`;
@@ -262,6 +364,11 @@ export function responseHead(response: { readonly status: number; readonly statu
 export function syntheticResponse(status: number, error: string, method: string, keepAlive: boolean): string {
   const body = `${JSON.stringify({ error, from: "nuriteo fetch relay" })}\n`;
   const length = new TextEncoder().encode(body).byteLength;
-  const head = [`HTTP/1.1 ${status} ${REASONS[status] ?? ""}`, "content-type: application/json", `content-length: ${length}`, `connection: ${keepAlive ? "keep-alive" : "close"}`];
+  const head = [
+    `HTTP/1.1 ${status} ${REASONS[status] ?? ""}`,
+    "content-type: application/json",
+    `content-length: ${length}`,
+    `connection: ${keepAlive ? "keep-alive" : "close"}`
+  ];
   return `${head.join("\r\n")}\r\n\r\n${method === "HEAD" ? "" : body}`;
 }

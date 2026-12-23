@@ -70,14 +70,21 @@ export function useStudioAi(session: StudioShellSession): StudioAi {
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const { project } = session;
-  const owner = useMemo<ProjectOwner>(() => ({ ownerType: project.ownerType, ownerId: project.ownerId } as ProjectOwner), [project.ownerId, project.ownerType]);
+  const owner = useMemo<ProjectOwner>(
+    () => ({ ownerType: project.ownerType, ownerId: project.ownerId }) as ProjectOwner,
+    [project.ownerId, project.ownerType]
+  );
   const [status, setStatus] = useState<AiStatus>();
   const [transcript, setTranscript] = useState<readonly AiTranscriptEntry[]>([]);
   const [proposals, setProposals] = useState<ReadonlyMap<string, AiProposal>>(new Map());
   const proposalsRef = useRef(proposals);
   proposalsRef.current = proposals;
   const [isStreaming, setIsStreaming] = useState(false);
-  const [contextOptions, setContextOptions] = useState<AiContextOptions>({ fileTree: true, openFile: true, selection: true });
+  const [contextOptions, setContextOptions] = useState<AiContextOptions>({
+    fileTree: true,
+    openFile: true,
+    selection: true
+  });
   const [attachments, setAttachments] = useState<readonly string[]>([]);
   const [inlinePreference, setInlinePreferenceState] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -110,7 +117,7 @@ export function useStudioAi(session: StudioShellSession): StudioAi {
   }
 
   function updateEntry(id: string, change: (entry: AiTranscriptEntry) => AiTranscriptEntry): void {
-    setTranscript((entries) => entries.map((entry) => entry.id === id ? change(entry) : entry));
+    setTranscript((entries) => entries.map((entry) => (entry.id === id ? change(entry) : entry)));
   }
 
   async function send(text: string): Promise<void> {
@@ -122,24 +129,47 @@ export function useStudioAi(session: StudioShellSession): StudioAi {
       .map((entry) => ({ role: entry.role, content: historyText(entry, proposalsRef.current) }));
     const messages = trimAiHistory([...history, { role: "user", content: question }]);
     const selection = current.editorSelection;
-    const { context, notices } = buildAiChatContext({
-      openFile: contextOptions.openFile && current.selectedPath !== undefined
-        ? fileFor(current.selectedPath)
-        : undefined,
-      selection: contextOptions.selection && selection !== undefined && selection.path === current.selectedPath
-        ? { path: selection.path, content: selection.text, startLine: selection.startLine, endLine: selection.endLine }
-        : undefined,
-      filePaths: contextOptions.fileTree ? current.explorerFiles.map((file) => file.path) : undefined,
-      attachments: attachments.flatMap((path) => fileFor(path) ?? [])
-    }, t);
-    const userEntry: AiTranscriptEntry = { id: crypto.randomUUID(), role: "user", text: question, proposalIds: [], ...(notices.length > 0 ? { notices } : {}) };
+    const { context, notices } = buildAiChatContext(
+      {
+        openFile:
+          contextOptions.openFile && current.selectedPath !== undefined ? fileFor(current.selectedPath) : undefined,
+        selection:
+          contextOptions.selection && selection !== undefined && selection.path === current.selectedPath
+            ? {
+                path: selection.path,
+                content: selection.text,
+                startLine: selection.startLine,
+                endLine: selection.endLine
+              }
+            : undefined,
+        filePaths: contextOptions.fileTree ? current.explorerFiles.map((file) => file.path) : undefined,
+        attachments: attachments.flatMap((path) => fileFor(path) ?? [])
+      },
+      t
+    );
+    const userEntry: AiTranscriptEntry = {
+      id: crypto.randomUUID(),
+      role: "user",
+      text: question,
+      proposalIds: [],
+      ...(notices.length > 0 ? { notices } : {})
+    };
     const assistantId = crypto.randomUUID();
-    setTranscript((entries) => [...entries, userEntry, { id: assistantId, role: "assistant", text: "", proposalIds: [], streaming: true }]);
+    setTranscript((entries) => [
+      ...entries,
+      userEntry,
+      { id: assistantId, role: "assistant", text: "", proposalIds: [], streaming: true }
+    ]);
     const controller = new AbortController();
     abortRef.current = controller;
     setIsStreaming(true);
     try {
-      for await (const event of streamAiChat(owner, current.project.id, { messages, context }, { csrfToken: readCsrfCredential(), signal: controller.signal })) {
+      for await (const event of streamAiChat(
+        owner,
+        current.project.id,
+        { messages, context },
+        { csrfToken: readCsrfCredential(), signal: controller.signal }
+      )) {
         if (event.type === "delta") {
           updateEntry(assistantId, (entry) => ({ ...entry, text: entry.text + event.text }));
         } else if (event.type === "edit") {
@@ -207,19 +237,27 @@ export function useStudioAi(session: StudioShellSession): StudioAi {
   }
 
   // Read-only tabs never ask: the editor cannot accept a suggestion there.
-  const completionEnabled = status?.enabled === true && status.inlineCompletionEnabled && inlinePreference && session.canWriteLocalDraft;
-  const inlineCompletion = useCallback<InlineCompletionSource>(async (request) => {
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(COMPLETION_TIMEOUT_MS)]);
-    const result = await requestAiCompletion(createBrowserApiClient(), {
-      owner,
-      projectId: sessionRef.current.project.id,
-      path: request.path,
-      language: request.language,
-      prefix: request.prefix,
-      suffix: request.suffix
-    }, { csrfToken: readCsrfCredential(), signal });
-    return result.data.completion;
-  }, [owner]);
+  const completionEnabled =
+    status?.enabled === true && status.inlineCompletionEnabled && inlinePreference && session.canWriteLocalDraft;
+  const inlineCompletion = useCallback<InlineCompletionSource>(
+    async (request) => {
+      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(COMPLETION_TIMEOUT_MS)]);
+      const result = await requestAiCompletion(
+        createBrowserApiClient(),
+        {
+          owner,
+          projectId: sessionRef.current.project.id,
+          path: request.path,
+          language: request.language,
+          prefix: request.prefix,
+          suffix: request.suffix
+        },
+        { csrfToken: readCsrfCredential(), signal }
+      );
+      return result.data.completion;
+    },
+    [owner]
+  );
 
   return {
     accept,
@@ -262,22 +300,33 @@ function historyText(entry: AiTranscriptEntry, proposals: ReadonlyMap<string, Ai
 
 function proposalStateLabel(state: AiProposalState): string {
   switch (state) {
-    case "applied": return "적용됨";
-    case "pending": return "검토 중";
-    case "rejected": return "거절됨";
+    case "applied":
+      return "적용됨";
+    case "pending":
+      return "검토 중";
+    case "rejected":
+      return "거절됨";
   }
 }
 
 function streamErrorMessage(code: AiErrorCode, errors: Messages["ai"]["errors"]): string {
   switch (code) {
-    case "AI_PROVIDER_AUTH": return errors.providerAuth;
-    case "AI_PROVIDER_RATE_LIMITED": return errors.providerRateLimited;
-    case "AI_PROVIDER_REJECTED": return errors.providerRejected;
-    case "AI_PROVIDER_TIMEOUT": return errors.providerTimeout;
-    case "AI_PROVIDER_UNAVAILABLE": return errors.providerUnavailable;
-    case "AI_REFUSED": return errors.refused;
-    case "AI_RESPONSE_INVALID": return errors.responseInvalid;
-    case "AI_STREAM_INTERRUPTED": return errors.streamInterrupted;
+    case "AI_PROVIDER_AUTH":
+      return errors.providerAuth;
+    case "AI_PROVIDER_RATE_LIMITED":
+      return errors.providerRateLimited;
+    case "AI_PROVIDER_REJECTED":
+      return errors.providerRejected;
+    case "AI_PROVIDER_TIMEOUT":
+      return errors.providerTimeout;
+    case "AI_PROVIDER_UNAVAILABLE":
+      return errors.providerUnavailable;
+    case "AI_REFUSED":
+      return errors.refused;
+    case "AI_RESPONSE_INVALID":
+      return errors.responseInvalid;
+    case "AI_STREAM_INTERRUPTED":
+      return errors.streamInterrupted;
   }
 }
 

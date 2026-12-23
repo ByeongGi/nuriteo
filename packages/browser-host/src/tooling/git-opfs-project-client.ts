@@ -63,7 +63,8 @@ export class GitOpfsProjectClient {
 
   writeFile(path: string, contents: string): Promise<GitOpfsWorkerResponse> {
     const safePath = projectPath(path);
-    if (byteLength(contents) > this.maxFileBytes) throw clientError("EGITFILELIMIT", `Git project file exceeds ${this.maxFileBytes} bytes`);
+    if (byteLength(contents) > this.maxFileBytes)
+      throw clientError("EGITFILELIMIT", `Git project file exceeds ${this.maxFileBytes} bytes`);
     return this.#request({ action: "write-file", path: safePath, contents });
   }
 
@@ -79,13 +80,15 @@ export class GitOpfsProjectClient {
     const normalizedMessage = message.trim();
     const name = author.name.trim();
     const email = author.email.trim();
-    if (!normalizedMessage || byteLength(normalizedMessage) > 64 * 1024) throw clientError("EGITCOMMIT", "Invalid Git commit message");
+    if (!normalizedMessage || byteLength(normalizedMessage) > 64 * 1024)
+      throw clientError("EGITCOMMIT", "Invalid Git commit message");
     if (!name || !email || /[\r\n]/.test(`${name}${email}`)) throw clientError("EGITAUTHOR", "Invalid Git author");
     return this.#request({ action: "commit", message: normalizedMessage, author: { name, email } });
   }
 
   log(maxEntries = 20): Promise<GitOpfsWorkerResponse> {
-    if (!Number.isSafeInteger(maxEntries) || maxEntries <= 0 || maxEntries > 1000) throw clientError("EGITLOG", "Invalid Git log limit");
+    if (!Number.isSafeInteger(maxEntries) || maxEntries <= 0 || maxEntries > 1000)
+      throw clientError("EGITLOG", "Invalid Git log limit");
     return this.#request({ action: "log", maxEntries });
   }
 
@@ -115,7 +118,8 @@ export class GitOpfsProjectClient {
       const onMessage = (event: { data: GitOpfsWorkerResponse }): void => {
         if (event.data?.id !== id) return;
         cleanup();
-        if (!event.data.ok) reject(clientError(event.data.code || "EGITWORKER", event.data.error || "Git OPFS worker request failed"));
+        if (!event.data.ok)
+          reject(clientError(event.data.code || "EGITWORKER", event.data.error || "Git OPFS worker request failed"));
         else resolve(event.data);
       };
       const onError = (event: { message?: string }): void => {
@@ -143,7 +147,8 @@ function safeProjectId(value: string): string {
 }
 
 function projectPath(value: string): string {
-  if (!value || value.startsWith("/") || value.includes("\0")) throw clientError("EGITPROJECTPATH", "Invalid Git project path");
+  if (!value || value.startsWith("/") || value.includes("\0"))
+    throw clientError("EGITPROJECTPATH", "Invalid Git project path");
   const parts: string[] = [];
   for (const part of value.split("/")) {
     if (!part || part === ".") continue;
@@ -155,7 +160,8 @@ function projectPath(value: string): string {
   const normalized = parts.join("/");
   if (!normalized) throw clientError("EGITPROJECTPATH", "Git project path is empty");
   const comparable = normalized.toLowerCase();
-  if (comparable === ".git" || comparable.startsWith(".git/")) throw clientError("EGITMETADATA", "Direct Git metadata access is disabled");
+  if (comparable === ".git" || comparable.startsWith(".git/"))
+    throw clientError("EGITMETADATA", "Direct Git metadata access is disabled");
   return normalized;
 }
 

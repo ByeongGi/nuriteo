@@ -44,7 +44,9 @@ export function useVisualViewportStyle(enabled: boolean): CSSProperties | undefi
     }
     const update = () => {
       const next = visualViewportBox(viewport, globalThis.innerHeight);
-      setBox((current) => current?.height === next?.height && current?.offsetTop === next?.offsetTop ? current : next);
+      setBox((current) =>
+        current?.height === next?.height && current?.offsetTop === next?.offsetTop ? current : next
+      );
     };
     viewport.addEventListener("resize", update);
     viewport.addEventListener("scroll", update);

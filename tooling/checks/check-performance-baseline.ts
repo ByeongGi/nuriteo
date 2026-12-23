@@ -21,8 +21,10 @@ for (const budget of baseline.budgets) {
   requiredIds.delete(budget.id);
   assert(budget.status === "pass" || budget.status === "blocked", `invalid budget status: ${budget.id}`);
   if (budget.status === "pass") {
-    if (typeof budget.budgetMs === "number") assert(budget.sampleMs <= budget.budgetMs, `${budget.id} exceeded ms budget`);
-    if (typeof budget.budgetBytes === "number") assert(budget.sampleBytes <= budget.budgetBytes, `${budget.id} exceeded byte budget`);
+    if (typeof budget.budgetMs === "number")
+      assert(budget.sampleMs <= budget.budgetMs, `${budget.id} exceeded ms budget`);
+    if (typeof budget.budgetBytes === "number")
+      assert(budget.sampleBytes <= budget.budgetBytes, `${budget.id} exceeded byte budget`);
   } else {
     assert(typeof budget.blocker === "string" && budget.blocker.length > 0, `${budget.id} blocked without blocker`);
   }

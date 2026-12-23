@@ -13,7 +13,11 @@ const SAFE_PATH = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._/-]+$/u;
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, canonical(value[key])])
+    );
   }
   return value;
 }
@@ -35,8 +39,14 @@ export function validateInventory(inventory) {
   assert.equal(inventory.schemaVersion, 1, "unsupported inventory schema");
   assert.match(inventory.releaseLineage, /^[a-z0-9][a-z0-9-]{2,63}$/u);
   assert.match(inventory.release, /^[a-z0-9][a-z0-9.-]{2,127}$/u);
-  assert.ok(Array.isArray(inventory.bundles) && inventory.bundles.length === 2, "core and quickstart inventories are required");
-  assert.deepEqual(inventory.bundles.map(({ id }) => id), ["core", "quickstart"]);
+  assert.ok(
+    Array.isArray(inventory.bundles) && inventory.bundles.length === 2,
+    "core and quickstart inventories are required"
+  );
+  assert.deepEqual(
+    inventory.bundles.map(({ id }) => id),
+    ["core", "quickstart"]
+  );
   assert.equal(inventory.bundles[0].required, true);
   assert.equal(inventory.bundles[1].required, false);
 
@@ -48,7 +58,7 @@ export function validateInventory(inventory) {
     assert.match(license.spdx, /^[A-Za-z0-9-.+]+$/u);
     assert.ok(
       /^https:\/\//u.test(license.source) || SAFE_PATH.test(license.source),
-      `invalid license source: ${license.id}`,
+      `invalid license source: ${license.id}`
     );
   }
   const artifacts = new Map();
@@ -57,11 +67,20 @@ export function validateInventory(inventory) {
     assert.ok(Array.isArray(bundle.artifacts) && bundle.artifacts.length > 0);
     for (const artifact of bundle.artifacts) {
       const allowed = ["id", "kind", "path", "licenseRefs", "sbomRefs", "ociDigestRef"];
-      assert.ok(Object.keys(artifact).every((key) => allowed.includes(key)), `artifact ${artifact.id} fields drift`);
+      assert.ok(
+        Object.keys(artifact).every((key) => allowed.includes(key)),
+        `artifact ${artifact.id} fields drift`
+      );
       assert.match(artifact.path, SAFE_PATH, `unsafe artifact path: ${artifact.id}`);
       assert.ok(!artifacts.has(artifact.id), `duplicate artifact id: ${artifact.id}`);
-      assert.ok(![...artifacts.values()].some((entry) => entry.path === artifact.path), `duplicate artifact path: ${artifact.path}`);
-      assert.ok(Array.isArray(artifact.licenseRefs) && artifact.licenseRefs.length > 0, `license inventory missing: ${artifact.id}`);
+      assert.ok(
+        ![...artifacts.values()].some((entry) => entry.path === artifact.path),
+        `duplicate artifact path: ${artifact.path}`
+      );
+      assert.ok(
+        Array.isArray(artifact.licenseRefs) && artifact.licenseRefs.length > 0,
+        `license inventory missing: ${artifact.id}`
+      );
       for (const reference of artifact.licenseRefs) assert.ok(licenses.has(reference), `unknown license: ${reference}`);
       artifacts.set(artifact.id, { ...artifact, bundle: bundle.id });
     }
@@ -90,8 +109,7 @@ function regularFiles(root) {
       else if (entry.isFile()) {
         const relative = path.relative(root, absolute).split(path.sep).join("/");
         if (relative !== "release-manifest.json") files.push(relative);
-      }
-      else throw new Error(`unsupported artifact type: ${path.relative(root, absolute)}`);
+      } else throw new Error(`unsupported artifact type: ${path.relative(root, absolute)}`);
     }
   }
   walk(root);
@@ -106,7 +124,11 @@ export function buildManifest(inventory, root, sourceCommit, createdAt) {
   const artifacts = validateInventory(inventory);
   assert.match(sourceCommit, /^[a-f0-9]{40}$/u, "source commit must be an exact SHA-1");
   assert.equal(new Date(createdAt).toISOString(), createdAt, "createdAt must be canonical UTC");
-  assert.deepEqual(regularFiles(root), expectedArtifacts(inventory), "bundle file set is incomplete or contains undeclared files");
+  assert.deepEqual(
+    regularFiles(root),
+    expectedArtifacts(inventory),
+    "bundle file set is incomplete or contains undeclared files"
+  );
 
   const entries = [];
   for (const artifact of artifacts.values()) {
@@ -119,7 +141,7 @@ export function buildManifest(inventory, root, sourceCommit, createdAt) {
       path: artifact.path,
       bytes: content.byteLength,
       sha256: digest(content),
-      licenseRefs: artifact.licenseRefs,
+      licenseRefs: artifact.licenseRefs
     };
     if (artifact.sbomRefs) entry.sbomRefs = artifact.sbomRefs;
     if (artifact.kind === "oci-image") {
@@ -141,7 +163,7 @@ export function buildManifest(inventory, root, sourceCommit, createdAt) {
     inventorySha256: digest(Buffer.from(encoded(inventory))),
     bundles: inventory.bundles.map(({ id, required }) => ({ id, required })),
     licenses: inventory.licenses,
-    artifacts: entries,
+    artifacts: entries
   };
 }
 
@@ -181,7 +203,9 @@ function main(arguments_) {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     return { status: "verified", ...verifyManifest(manifest, inventory, root) };
   }
-  throw new Error("usage: offline-manifest.mjs <build|verify> --inventory FILE --root DIR --manifest FILE [--source-commit SHA --created-at UTC]");
+  throw new Error(
+    "usage: offline-manifest.mjs <build|verify> --inventory FILE --root DIR --manifest FILE [--source-commit SHA --created-at UTC]"
+  );
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

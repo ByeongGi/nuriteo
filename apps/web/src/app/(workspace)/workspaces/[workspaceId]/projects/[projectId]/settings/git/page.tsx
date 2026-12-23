@@ -8,14 +8,20 @@ import { ProjectGitPanel } from "@/projects/_components/project-git-panel.tsx";
 
 export const metadata: Metadata = { title: "Git" };
 
-export default async function GitSettingsPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
+export default async function GitSettingsPage({
+  params
+}: {
+  readonly params: Promise<{ projectId: string; workspaceId: string }>;
+}) {
   const { projectId, workspaceId } = await params;
   const { project } = await loadProjectContext(workspaceId, projectId);
   const g = (await getMessages()).workspacePages.project.git;
   return (
     <>
       <SectionHeader description={g.description} title={g.title} />
-      <PageForm><ProjectGitPanel project={project.data} /></PageForm>
+      <PageForm>
+        <ProjectGitPanel project={project.data} />
+      </PageForm>
     </>
   );
 }

@@ -9,14 +9,8 @@ import { safeReturnTo } from "@/app/(public)/sign-in/_utils/return-to.ts";
 import { useMessages } from "@/i18n/i18n-provider.tsx";
 import type { Messages } from "@/i18n/messages/index.ts";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
-import {
-  classifySignInFailure,
-  safeRequestReference
-} from "@/lib/api/presentation-error.ts";
-import {
-  createSession,
-  getCurrentUser
-} from "@/services/session/api.ts";
+import { classifySignInFailure, safeRequestReference } from "@/lib/api/presentation-error.ts";
+import { createSession, getCurrentUser } from "@/services/session/api.ts";
 
 import type { FormEvent } from "react";
 
@@ -34,10 +28,7 @@ function presentSignInError(cause: unknown, t: Messages): SignInErrorState {
 
   const kind = classifySignInFailure(cause);
   return {
-    message:
-      kind === "invalid-credentials"
-        ? t.signIn.invalidCredentials
-        : t.signIn.serverFailed,
+    message: kind === "invalid-credentials" ? t.signIn.invalidCredentials : t.signIn.serverFailed,
     reference: safeRequestReference(cause)
   };
 }

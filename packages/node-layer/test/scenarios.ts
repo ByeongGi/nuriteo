@@ -23,7 +23,8 @@ export type Scenario = {
   readonly unorderedLines?: readonly string[];
 };
 
-const big = (lines: number): string => Array.from({ length: lines }, (_value, i) => `line ${i} ${"x".repeat(i % 97)}`).join("\n");
+const big = (lines: number): string =>
+  Array.from({ length: lines }, (_value, i) => `line ${i} ${"x".repeat(i % 97)}`).join("\n");
 
 export const SCENARIOS: readonly Scenario[] = [
   {
@@ -289,18 +290,24 @@ setTimeout(() => console.log(log.join('\\n')), 20);
   {
     name: "exit-pending-timer",
     main: "main.js",
-    files: { "main.js": "setTimeout(() => console.log('fired'), 30); process.on('exit', (c) => console.log('exit', c));" }
+    files: {
+      "main.js": "setTimeout(() => console.log('fired'), 30); process.on('exit', (c) => console.log('exit', c));"
+    }
   },
   {
     name: "exit-unrefed-timer",
     main: "main.js",
-    files: { "main.js": "setTimeout(() => console.log('never'), 50).unref(); setImmediate(() => console.log('immediate')); process.on('exit', (c) => console.log('exit', c));" }
+    files: {
+      "main.js":
+        "setTimeout(() => console.log('never'), 50).unref(); setImmediate(() => console.log('immediate')); process.on('exit', (c) => console.log('exit', c));"
+    }
   },
   {
     name: "exit-open-read-stream",
     main: "main.js",
     files: {
-      "main.js": "const s = require('fs').createReadStream(__filename); s.on('data', (d) => console.log('bytes', d.length)); s.on('close', () => console.log('closed')); process.on('exit', (c) => console.log('exit', c));"
+      "main.js":
+        "const s = require('fs').createReadStream(__filename); s.on('data', (d) => console.log('bytes', d.length)); s.on('close', () => console.log('closed')); process.on('exit', (c) => console.log('exit', c));"
     }
   },
   {
@@ -319,7 +326,10 @@ console.log('main done');
     name: "exit-code-and-process-exit",
     main: "main.js",
     expectCode: 3,
-    files: { "main.js": "process.exitCode = 5; process.on('exit', (c) => { console.log('exit', c, process.exitCode); }); setTimeout(() => { process.exit(3); console.log('unreachable'); }, 1);" }
+    files: {
+      "main.js":
+        "process.exitCode = 5; process.on('exit', (c) => { console.log('exit', c, process.exitCode); }); setTimeout(() => { process.exit(3); console.log('unreachable'); }, 1);"
+    }
   },
   {
     name: "exit-code-only",
@@ -332,13 +342,17 @@ console.log('main done');
     main: "main.js",
     expectCode: 1,
     compare: "code-only",
-    files: { "main.js": "console.log('before'); process.on('exit', (c) => console.log('exit', c)); setTimeout(() => { throw new Error('boom'); }, 1);" }
+    files: {
+      "main.js":
+        "console.log('before'); process.on('exit', (c) => console.log('exit', c)); setTimeout(() => { throw new Error('boom'); }, 1);"
+    }
   },
   {
     name: "uncaught-exception-handled",
     main: "main.js",
     files: {
-      "main.js": "process.on('uncaughtException', (e, origin) => console.log('caught', e.message, origin)); setTimeout(() => { throw new Error('boom'); }, 1); setTimeout(() => console.log('still running'), 5);"
+      "main.js":
+        "process.on('uncaughtException', (e, origin) => console.log('caught', e.message, origin)); setTimeout(() => { throw new Error('boom'); }, 1); setTimeout(() => console.log('still running'), 5);"
     }
   },
   {
@@ -346,13 +360,17 @@ console.log('main done');
     main: "main.js",
     expectCode: 1,
     compare: "code-only",
-    files: { "main.js": "console.log('before'); Promise.reject(new Error('nope')); setTimeout(() => console.log('not reached'), 50);" }
+    files: {
+      "main.js":
+        "console.log('before'); Promise.reject(new Error('nope')); setTimeout(() => console.log('not reached'), 50);"
+    }
   },
   {
     name: "unhandled-rejection-listener",
     main: "main.js",
     files: {
-      "main.js": "process.on('unhandledRejection', (r, p) => console.log('unhandled', r.message, p instanceof Promise)); Promise.reject(new Error('nope')); setTimeout(() => console.log('alive'), 5);"
+      "main.js":
+        "process.on('unhandledRejection', (r, p) => console.log('unhandled', r.message, p instanceof Promise)); Promise.reject(new Error('nope')); setTimeout(() => console.log('alive'), 5);"
     }
   },
   {
@@ -377,7 +395,8 @@ console.log(typeof require('module').builtinModules.length, require('node:path')
       "app/lib/index.js": "exports.name = 'lib-' + require('./helper').x;",
       "app/lib/helper.js": "module.exports = { x: 42 };",
       "app/data.json": '{"items":[1,2,3]}',
-      "app/node_modules/pkg/package.json": '{"name":"pkg","exports":{".":{"require":"./index.cjs","import":"./index.mjs"},"./feature":"./lib/feature.js"}}',
+      "app/node_modules/pkg/package.json":
+        '{"name":"pkg","exports":{".":{"require":"./index.cjs","import":"./index.mjs"},"./feature":"./lib/feature.js"}}',
       "app/node_modules/pkg/index.cjs": "module.exports = { kind: 'cjs' };",
       "app/node_modules/pkg/index.mjs": "export const kind = 'esm';",
       "app/node_modules/pkg/lib/feature.js": "module.exports = 'feature';",
@@ -479,7 +498,8 @@ for (const bytes of [[0xff], [0xc3], [0x89, 0x50, 0x4e, 0x47]]) {
     main: "main.js",
     stdin: "first line\nsecond line\n",
     files: {
-      "main.js": "let all = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', (d) => all += d); process.stdin.on('end', () => console.log(JSON.stringify(all.toUpperCase())));"
+      "main.js":
+        "let all = ''; process.stdin.setEncoding('utf8'); process.stdin.on('data', (d) => all += d); process.stdin.on('end', () => console.log(JSON.stringify(all.toUpperCase())));"
     }
   },
   {
@@ -493,7 +513,8 @@ for (const bytes of [[0xff], [0xc3], [0x89, 0x50, 0x4e, 0x47]]) {
     name: "esm-in-node-worker",
     main: "main.js",
     compare: "stdout",
-    divergence: "a Node worker has no module service, so import() fails with ERR_NODE_LAYER_ESM_NOT_SUPPORTED, while require() of an ES module evaluates it in the layer; Chrome runs ES modules (tests/system/browser/node-esm.test.ts)",
+    divergence:
+      "a Node worker has no module service, so import() fails with ERR_NODE_LAYER_ESM_NOT_SUPPORTED, while require() of an ES module evaluates it in the layer; Chrome runs ES modules (tests/system/browser/node-esm.test.ts)",
     files: {
       "main.js": `
 import('./x.mjs').then(() => console.log('loaded'), (e) => console.log('import()', e.code));
@@ -677,7 +698,10 @@ export default function () { return 'default ' + count; }
       "cycle-b.mjs": "import { a } from './cycle-a.mjs'; export const b = 'b'; export function seeA() { return a; }",
       "tla.mjs": "await Promise.resolve(); export const x = 1;",
       "exports-name.mjs": "const value = { cjs: true }; export { value as 'module.exports' };",
-      "node_modules/dual/package.json": JSON.stringify({ name: "dual", exports: { "module-sync": "./esm.mjs", default: "./cjs.cjs" } }),
+      "node_modules/dual/package.json": JSON.stringify({
+        name: "dual",
+        exports: { "module-sync": "./esm.mjs", default: "./cjs.cjs" }
+      }),
       "node_modules/dual/esm.mjs": "export const kind = 'esm';",
       "node_modules/dual/cjs.cjs": "exports.kind = 'cjs';"
     }
@@ -728,7 +752,8 @@ const hex = (buffer) => Buffer.from(buffer).toString('hex');
     name: "promise-hooks",
     main: "main.js",
     compare: "stdout",
-    divergence: "V8 reports promise lifecycle events to Node's promise hooks; a worker's engine reports them to no one, so the hooks are accepted and never called",
+    divergence:
+      "V8 reports promise lifecycle events to Node's promise hooks; a worker's engine reports them to no one, so the hooks are accepted and never called",
     files: {
       "main.js": `
 const { createHook } = require('async_hooks');

@@ -29,7 +29,15 @@ export class EsmNotSupportedError extends Error {
 }
 
 /** [name, main, type, imports, exports, path, private]: PackageConfig::Serialize in node_modules.cc. */
-type PackageTuple = [string | undefined, string | undefined, string, string | undefined, string | undefined, string, boolean | undefined];
+type PackageTuple = [
+  string | undefined,
+  string | undefined,
+  string,
+  string | undefined,
+  string | undefined,
+  string,
+  boolean | undefined
+];
 
 /** Where a package.json is read for an import, for the error that names it (node_modules.cc ErrorContext). */
 type ErrorContext = { readonly base: string | undefined; readonly specifier: string };
@@ -61,7 +69,9 @@ export function modulesBinding(rt: Runtime): BindingObject {
   const invalidConfig = (message: string): Error => codedError(Error, "ERR_INVALID_PACKAGE_CONFIG", message);
   const parseFailed = (path: string, context: ErrorContext | undefined): Error => {
     if (context?.base === undefined) return invalidConfig(`Invalid package config ${path}.`);
-    const base = context.base.startsWith("file:") ? decodeURIComponent(new rt.host.URL(context.base).pathname) : context.base;
+    const base = context.base.startsWith("file:")
+      ? decodeURIComponent(new rt.host.URL(context.base).pathname)
+      : context.base;
     return invalidConfig(`Invalid package config ${path} while importing "${context.specifier}" from ${base}.`);
   };
 
@@ -82,7 +92,8 @@ export function modulesBinding(rt: Runtime): BindingObject {
     const has = (key: string): boolean => Object.prototype.hasOwnProperty.call(json, key);
     if (has("name") && typeof json["name"] !== "string") throw parseFailed(path, context);
     if (has("type") && typeof json["type"] !== "string") throw parseFailed(path, context);
-    const structured = (value: unknown): boolean => typeof value === "string" || (typeof value === "object" && value !== null);
+    const structured = (value: unknown): boolean =>
+      typeof value === "string" || (typeof value === "object" && value !== null);
     return [
       json["name"] as string | undefined,
       typeof json["main"] === "string" ? json["main"] : undefined,
@@ -107,7 +118,8 @@ export function modulesBinding(rt: Runtime): BindingObject {
     } catch (error) {
       if (!(error instanceof SyscallError)) throw error;
       const [name, message] = uvErrors.get(error.errno) ?? [undefined, `Unknown system error -${error.errno}`];
-      if (name === undefined || !ABSENT.has(name)) throw invalidConfig(`Cannot read package config ${path}: ${message}.`);
+      if (name === undefined || !ABSENT.has(name))
+        throw invalidConfig(`Cannot read package config ${path}: ${message}.`);
       cache.set(path, undefined);
       return undefined;
     }
@@ -118,7 +130,7 @@ export function modulesBinding(rt: Runtime): BindingObject {
 
   /** BindingData::TraverseParent: parent directories, never "/" itself; a node_modules directory ends it. */
   function nearest(checkPath: string): PackageTuple | undefined {
-    for (let current = checkPath; ; ) {
+    for (let current = checkPath; ;) {
       current = parentPath(current);
       if (parentPath(current) === current) return undefined;
       if (fileName(current) === "node_modules") return undefined;
@@ -155,7 +167,8 @@ export function modulesBinding(rt: Runtime): BindingObject {
     return innermost;
   }
 
-  const invalidUrl = (input: string): Error => Object.assign(codedError(TypeError, "ERR_INVALID_URL", "Invalid URL"), { input });
+  const invalidUrl = (input: string): Error =>
+    Object.assign(codedError(TypeError, "ERR_INVALID_URL", "Invalid URL"), { input });
 
   /**
    * BindingData::GetPackageScopeConfig: ./package.json, then ../package.json, against the resolved
@@ -187,12 +200,19 @@ export function modulesBinding(rt: Runtime): BindingObject {
   return {
     /** readPackageJSON(path[, isESM, base, specifier]). */
     readPackageJSON(path: string, isEsm?: unknown, base?: unknown, specifier?: unknown) {
-      return read(path, isEsm === true ? { base: typeof base === "string" ? base : undefined, specifier: String(specifier) } : undefined);
+      return read(
+        path,
+        isEsm === true ? { base: typeof base === "string" ? base : undefined, specifier: String(specifier) } : undefined
+      );
     },
     /** Node 26: parsePackageJSON(source, jsonPath[, isESM, base, specifier]), for package.json text the caller read. */
     parsePackageJSON(source: unknown, jsonPath: string, isEsm?: unknown, base?: unknown, specifier?: unknown) {
       const raw = typeof source === "string" ? source : text.decode(bytesOf(source as ArrayBufferView));
-      return parse(raw, jsonPath, isEsm === true ? { base: typeof base === "string" ? base : undefined, specifier: String(specifier) } : undefined);
+      return parse(
+        raw,
+        jsonPath,
+        isEsm === true ? { base: typeof base === "string" ? base : undefined, specifier: String(specifier) } : undefined
+      );
     },
     getNearestParentPackageJSON: (checkPath: string) => nearest(checkPath),
     getRootPackageJSON: (checkPath: string) => root(checkPath),
@@ -228,7 +248,12 @@ export function contextifyBinding(rt: Runtime): BindingObject {
 
   const parses = (source: string, sourceType: "script" | "module"): boolean => {
     try {
-      acorn().parse(source, { ecmaVersion: "latest", sourceType, allowHashBang: true, allowReturnOutsideFunction: sourceType === "script" });
+      acorn().parse(source, {
+        ecmaVersion: "latest",
+        sourceType,
+        allowHashBang: true,
+        allowReturnOutsideFunction: sourceType === "script"
+      });
       return true;
     } catch {
       return false;
@@ -261,7 +286,11 @@ export function contextifyBinding(rt: Runtime): BindingObject {
     const source = withFrames(original);
     const rewritten = rt.esm === undefined ? null : rewriteDynamicImports(source, filename);
     if (rewritten === null || rt.esm === undefined) return compileWrapped(CJS_PARAMETERS, source, filename);
-    const outer = compileWrapped([DYNAMIC_IMPORT_HOOK], `return function (${CJS_PARAMETERS.join(", ")}) {${rewritten}\n}`, filename);
+    const outer = compileWrapped(
+      [DYNAMIC_IMPORT_HOOK],
+      `return function (${CJS_PARAMETERS.join(", ")}) {${rewritten}\n}`,
+      filename
+    );
     return outer(rt.esm.dynamicImport(filename));
   };
 
@@ -275,10 +304,27 @@ export function contextifyBinding(rt: Runtime): BindingObject {
     const source = withoutHashbang(content);
     try {
       const fn = compileModuleFunction(source, filename);
-      return { cachedDataRejected: false, sourceMapURL: undefined, sourceURL: undefined, function: fn, canParseAsESM: false };
+      return {
+        cachedDataRejected: false,
+        sourceMapURL: undefined,
+        sourceURL: undefined,
+        function: fn,
+        canParseAsESM: false
+      };
     } catch (error) {
-      if (shouldDetectModule && error instanceof SyntaxError && !parses(content, "script") && parses(content, "module")) {
-        return { cachedDataRejected: false, sourceMapURL: undefined, sourceURL: undefined, function: undefined, canParseAsESM: true };
+      if (
+        shouldDetectModule &&
+        error instanceof SyntaxError &&
+        !parses(content, "script") &&
+        parses(content, "module")
+      ) {
+        return {
+          cachedDataRejected: false,
+          sourceMapURL: undefined,
+          sourceURL: undefined,
+          function: undefined,
+          canParseAsESM: true
+        };
       }
       throw error;
     }
@@ -289,7 +335,9 @@ export function contextifyBinding(rt: Runtime): BindingObject {
   if (typeof contextMarker !== "symbol") throw new Error("contextify_context_private_symbol is missing");
   const contexts = new VmContexts(contextMarker, rt.perIsolateSymbols["vm_context_no_contextify"], (source) => {
     try {
-      return acorn().parse(source, { ecmaVersion: "latest", sourceType: "script", allowHashBang: true }) as ReturnType<ConstructorParameters<typeof VmContexts>[2]>;
+      return acorn().parse(source, { ecmaVersion: "latest", sourceType: "script", allowHashBang: true }) as ReturnType<
+        ConstructorParameters<typeof VmContexts>[2]
+      >;
     } catch {
       return undefined;
     }
@@ -303,7 +351,8 @@ export function contextifyBinding(rt: Runtime): BindingObject {
     type Statement = { type: string; kind?: string; start: number; end: number; id?: { name: string } | null };
     let body: readonly Statement[];
     try {
-      body = (acorn().parse(code, { ecmaVersion: "latest", sourceType: "script" }) as { body: readonly Statement[] }).body;
+      body = (acorn().parse(code, { ecmaVersion: "latest", sourceType: "script" }) as { body: readonly Statement[] })
+        .body;
     } catch {
       return code;
     }
@@ -313,7 +362,8 @@ export function contextifyBinding(rt: Runtime): BindingObject {
       out += code.slice(at, statement.start);
       const text = code.slice(statement.start, statement.end);
       if (statement.type === "ClassDeclaration" && statement.id) out += `var ${statement.id.name} = ${text};`;
-      else if (statement.type === "VariableDeclaration" && (statement.kind === "let" || statement.kind === "const")) out += `var${text.slice(statement.kind.length)}`;
+      else if (statement.type === "VariableDeclaration" && (statement.kind === "let" || statement.kind === "const"))
+        out += `var${text.slice(statement.kind.length)}`;
       else out += text;
       at = statement.end;
     }
@@ -331,9 +381,10 @@ export function contextifyBinding(rt: Runtime): BindingObject {
       if (hostDefinedOption !== undefined) Object.defineProperty(this, hostDefinedOption, { value: rest[5] });
     }
     runInContext(context: unknown): unknown {
-      if (context !== null && context !== undefined) return contexts.run(context, `${scriptSource(this.#code, this.#filename)}\n//# sourceURL=${this.#filename}`);
+      if (context !== null && context !== undefined)
+        return contexts.run(context, `${scriptSource(this.#code, this.#filename)}\n//# sourceURL=${this.#filename}`);
       // `(0, eval)` stays an indirect (global-scope) eval through bundling; an alias can be folded into a direct one.
-  const indirectEval = (code: string): unknown => (0, eval)(code);
+      const indirectEval = (code: string): unknown => (0, eval)(code);
       // repl.js names each line's script so.
       const code = /^REPL\d+$/u.test(this.#filename) ? replScript(this.#code) : this.#code;
       return indirectEval(`${scriptSource(code, this.#filename)}\n//# sourceURL=${this.#filename}`);
@@ -345,16 +396,39 @@ export function contextifyBinding(rt: Runtime): BindingObject {
 
   return {
     constants: { measureMemory: { mode: { SUMMARY: 0, DETAILED: 1 }, execution: { DEFAULT: 0, EAGER: 1 } } },
-    containsModuleSyntax: (code: string) => !compilesAsScript(code) && !parses(code, "script") && parses(code, "module"),
-    compileFunctionForCJSLoader: (content: string, filename: string, _isSeaMain: boolean, shouldDetectModule: boolean) =>
-      compileCommonJS(content, filename, shouldDetectModule),
-    compileFunction(code: string, filename: string, _lineOffset: number, _columnOffset: number, _cachedData: unknown, _produce: boolean, context: unknown, extensions: unknown, params: readonly string[] | undefined) {
-      if (Array.isArray(extensions) && extensions.length > 0) notImplemented("contextify", "compileFunction", "context extensions need a second realm (design 8.5)")();
+    containsModuleSyntax: (code: string) =>
+      !compilesAsScript(code) && !parses(code, "script") && parses(code, "module"),
+    compileFunctionForCJSLoader: (
+      content: string,
+      filename: string,
+      _isSeaMain: boolean,
+      shouldDetectModule: boolean
+    ) => compileCommonJS(content, filename, shouldDetectModule),
+    compileFunction(
+      code: string,
+      filename: string,
+      _lineOffset: number,
+      _columnOffset: number,
+      _cachedData: unknown,
+      _produce: boolean,
+      context: unknown,
+      extensions: unknown,
+      params: readonly string[] | undefined
+    ) {
+      if (Array.isArray(extensions) && extensions.length > 0)
+        notImplemented("contextify", "compileFunction", "context extensions need a second realm (design 8.5)")();
       if (typeof context === "object" && context !== null) {
-        const fn = contexts.run(context, `(function (${(params ?? []).join(", ")}) {${scriptSource(code, filename)}\n})\n//# sourceURL=${filename}`);
+        const fn = contexts.run(
+          context,
+          `(function (${(params ?? []).join(", ")}) {${scriptSource(code, filename)}\n})\n//# sourceURL=${filename}`
+        );
         return { function: fn, sourceMapURL: undefined, cachedDataRejected: false };
       }
-      return { function: compileWrapped(params ?? [], scriptSource(code, filename), filename), sourceMapURL: undefined, cachedDataRejected: false };
+      return {
+        function: compileWrapped(params ?? [], scriptSource(code, filename), filename),
+        sourceMapURL: undefined,
+        cachedDataRejected: false
+      };
     },
     ContextifyScript,
     makeContext: (object: unknown, name: string) => contexts.make(object, name),
@@ -367,7 +441,17 @@ export function contextifyBinding(rt: Runtime): BindingObject {
 }
 
 /** src/module_wrap.h `ModuleStatus` and `ModulePhase` (Node 26 adds kDeferPhase between source and evaluation). */
-const MODULE_STATUS = { kUninstantiated: 0, kInstantiating: 1, kInstantiated: 2, kEvaluating: 3, kEvaluated: 4, kErrored: 5, kSourcePhase: 1, kDeferPhase: 2, kEvaluationPhase: 3 } as const;
+const MODULE_STATUS = {
+  kUninstantiated: 0,
+  kInstantiating: 1,
+  kInstantiated: 2,
+  kEvaluating: 3,
+  kEvaluated: 4,
+  kErrored: 5,
+  kSourcePhase: 1,
+  kDeferPhase: 2,
+  kEvaluationPhase: 3
+} as const;
 
 export function moduleWrapBinding(rt: Runtime): BindingObject {
   /** Only synthetic modules (builtin facades) work; source text needs the engine's module API in this realm. */
@@ -380,10 +464,16 @@ export function moduleWrapBinding(rt: Runtime): BindingObject {
       // check_syntax.js (`node -c`) only wants the module parsed, which acorn can do.
       if (typeof sourceOrExports === "string" && rt.config.options.get("--check") === true) {
         const parse: unknown = Reflect.get(Object(requireBuiltin(rt, "internal/deps/acorn/acorn/dist/acorn")), "parse");
-        if (isCallable(parse)) parse(sourceOrExports, { ecmaVersion: "latest", sourceType: "module", allowHashBang: true });
+        if (isCallable(parse))
+          parse(sourceOrExports, { ecmaVersion: "latest", sourceType: "module", allowHashBang: true });
         return;
       }
-      if (!Array.isArray(sourceOrExports)) throw new EsmNotSupportedError(url, "Compiling", "a worker cannot build a module record from source text (vm.SourceTextModule); modules load through import()");
+      if (!Array.isArray(sourceOrExports))
+        throw new EsmNotSupportedError(
+          url,
+          "Compiling",
+          "a worker cannot build a module record from source text (vm.SourceTextModule); modules load through import()"
+        );
       for (const name of sourceOrExports) if (typeof name === "string") this.#namespace[name] = undefined;
       this.#evaluate = isCallable(evaluationSteps) ? () => evaluationSteps.call(this) : undefined;
     }

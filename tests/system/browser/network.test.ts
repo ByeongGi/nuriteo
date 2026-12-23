@@ -24,7 +24,10 @@ try {
   page.on("pageerror", (error) => console.error("page error:", error));
   if (process.env["TRACE"] === "1") page.on("console", (message) => console.log("page:", message.text()));
   await page.route("**/kernel_wasm.wasm", (route) =>
-    route.fulfill({ body: fs.readFileSync(wasmPath), headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" } })
+    route.fulfill({
+      body: fs.readFileSync(wasmPath),
+      headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
+    })
   );
   await page.goto(baseUrl, { waitUntil: "load" });
   const result = await page.evaluate(
@@ -44,7 +47,10 @@ try {
         onMessage: (listener) => kernelWorker.addEventListener("message", (event) => listener(event.data))
       });
       await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), {
-        runner: { entry: new URL("/packages/process-runtime/test/net-worker.ts", location.href).href, programs: [...NET_PROGRAMS.keys()] }
+        runner: {
+          entry: new URL("/packages/process-runtime/test/net-worker.ts", location.href).href,
+          programs: [...NET_PROGRAMS.keys()]
+        }
       });
       const ports = [];
       client.onPortEvent((event) => ports.push(event));
@@ -56,7 +62,10 @@ try {
 
       const run = async (argv) => {
         const [outRead, outWrite] = await shell.pipe2(O.O_CLOEXEC);
-        const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/${argv[0]}`, { argv, actions: [{ kind: "dup2", from: outWrite, to: 1 }] });
+        const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/${argv[0]}`, {
+          argv,
+          actions: [{ kind: "dup2", from: outWrite, to: 1 }]
+        });
         await shell.close(outWrite);
         const lines = await channel();
         let buffered = "";
@@ -84,8 +93,10 @@ try {
 
       await shell.mkdirat(AT.AT_FDCWD, "/tmp/watched", 0o755);
       const hostEvents = [];
-      const stop = await client.watch("/tmp/watched", IN.IN_CREATE | IN.IN_MODIFY | IN.IN_MOVED_FROM | IN.IN_MOVED_TO | IN.IN_DELETE, (event) =>
-        hostEvents.push([event.mask, event.name])
+      const stop = await client.watch(
+        "/tmp/watched",
+        IN.IN_CREATE | IN.IN_MODIFY | IN.IN_MOVED_FROM | IN.IN_MOVED_TO | IN.IN_DELETE,
+        (event) => hostEvents.push([event.mask, event.name])
       );
       const watcher = await run(["inotify-watch", "/tmp/watched", "6"]);
       await watcher.next();
@@ -96,7 +107,8 @@ try {
       await shell.unlinkat(AT.AT_FDCWD, "/tmp/watched/b.txt", 0);
       const guest = (await watcher.next()).events.map((event) => [event.mask, event.name]);
       await reader.wait4(watcher.pid, 0);
-      for (let tries = 0; hostEvents.length < 5 && tries < 200; tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+      for (let tries = 0; hostEvents.length < 5 && tries < 200; tries += 1)
+        await new Promise((resolve) => setTimeout(resolve, 10));
       await stop();
       kernelWorker.terminate();
       return { isolated: globalThis.crossOriginIsolated, tcp, echoed, ports, guest, hostEvents, listening };
@@ -119,7 +131,14 @@ try {
     ],
     "the listener's port event crossed the kernel worker on start and stop"
   );
-  const { IN_CREATE, IN_MODIFY, IN_CLOSE_WRITE, IN_MOVED_FROM, IN_MOVED_TO, IN_DELETE } = { IN_CREATE: 256, IN_MODIFY: 2, IN_CLOSE_WRITE: 8, IN_MOVED_FROM: 64, IN_MOVED_TO: 128, IN_DELETE: 512 };
+  const { IN_CREATE, IN_MODIFY, IN_CLOSE_WRITE, IN_MOVED_FROM, IN_MOVED_TO, IN_DELETE } = {
+    IN_CREATE: 256,
+    IN_MODIFY: 2,
+    IN_CLOSE_WRITE: 8,
+    IN_MOVED_FROM: 64,
+    IN_MOVED_TO: 128,
+    IN_DELETE: 512
+  };
   assert.deepEqual(result.guest, [
     [IN_CREATE, "a.txt"],
     [IN_MODIFY, "a.txt"],
@@ -135,7 +154,9 @@ try {
     [IN_MOVED_TO, "b.txt"],
     [IN_DELETE, "b.txt"]
   ]);
-  console.log(`network browser smoke ok: 1 MiB TCP echo over loopback, port events, inotify in a guest and through client.watch (${result.tcp.stalls} write stalls)`);
+  console.log(
+    `network browser smoke ok: 1 MiB TCP echo over loopback, port events, inotify in a guest and through client.watch (${result.tcp.stalls} write stalls)`
+  );
 } finally {
   await browser.close();
   server.kill("SIGTERM");

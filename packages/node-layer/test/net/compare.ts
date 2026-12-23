@@ -39,7 +39,10 @@ export async function onHost(c: Case): Promise<ProcOutput[]> {
     c.procs.map(
       (proc) =>
         new Promise<ProcOutput>((resolve, reject) => {
-          const child = spawn(process.execPath, [proc.main, ...(proc.args ?? [])], { cwd: dir, env: { PATH: process.env["PATH"] ?? "", HOME: "/home/user" } });
+          const child = spawn(process.execPath, [proc.main, ...(proc.args ?? [])], {
+            cwd: dir,
+            env: { PATH: process.env["PATH"] ?? "", HOME: "/home/user" }
+          });
           let stdout = "";
           let stderr = "";
           child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
@@ -93,7 +96,21 @@ export async function onLinux(session: Session, c: Case): Promise<ProcOutput[]> 
   }
   const mounts = ["hosts", "resolv.conf", "services"].flatMap((file) => ["-v", `${dir}/.etc/${file}:/etc/${file}:ro`]);
   const spec = JSON.stringify({ procs: c.procs, timeoutMs: c.timeoutMs ?? 30_000 });
-  const child = spawn("podman", ["run", "--rm", "--network", "none", ...mounts, "-v", `${dir}:/work`, "-w", "/work", LINUX_IMAGE, "node", ".driver.mjs", spec]);
+  const child = spawn("podman", [
+    "run",
+    "--rm",
+    "--network",
+    "none",
+    ...mounts,
+    "-v",
+    `${dir}:/work`,
+    "-w",
+    "/work",
+    LINUX_IMAGE,
+    "node",
+    ".driver.mjs",
+    spec
+  ]);
   let stdout = "";
   let stderr = "";
   child.stdout.setEncoding("utf8").on("data", (chunk: string) => (stdout += chunk));
@@ -103,15 +120,20 @@ export async function onLinux(session: Session, c: Case): Promise<ProcOutput[]> 
   return JSON.parse(stdout) as ProcOutput[];
 }
 
-
 let layerRuns = 0;
 
 /** Each run gets a fresh directory, so files processes meet through never carry over from an earlier run. */
 export async function onLayer(session: Session, c: Case): Promise<GuestRun[]> {
   layerRuns += 1;
   const dir = `/workspace/${c.name}-${layerRuns}`;
-  await session.plumber.writeFiles(Object.fromEntries(Object.entries(c.files).map(([file, text]) => [`${dir}/${file}`, text])));
-  return Promise.all(c.procs.map((proc) => session.run({ argv: [`${dir}/${proc.main}`, ...(proc.args ?? [])], cwd: dir, timeoutMs: c.timeoutMs ?? 30_000 })));
+  await session.plumber.writeFiles(
+    Object.fromEntries(Object.entries(c.files).map(([file, text]) => [`${dir}/${file}`, text]))
+  );
+  return Promise.all(
+    c.procs.map((proc) =>
+      session.run({ argv: [`${dir}/${proc.main}`, ...(proc.args ?? [])], cwd: dir, timeoutMs: c.timeoutMs ?? 30_000 })
+    )
+  );
 }
 
 /** A script prelude: `waitFor(file)` resolves with the file's text once another process wrote it. */
@@ -131,8 +153,13 @@ function waitFor(file) {
  * process's exit code, stdout, and stderr to match. `--only <name>` runs one case; `--emit <dir>` only
  * writes the cases' files there. Sets the exit code on failure.
  */
-export async function runCases(label: string, cases: readonly Case[], normalize: (name: string, stdout: string) => string = (_name, stdout) => stdout): Promise<void> {
-  const flag = (name: string): string | undefined => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined);
+export async function runCases(
+  label: string,
+  cases: readonly Case[],
+  normalize: (name: string, stdout: string) => string = (_name, stdout) => stdout
+): Promise<void> {
+  const flag = (name: string): string | undefined =>
+    process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : undefined;
   const only = flag("--only");
   const emit = flag("--emit");
   if (emit !== undefined) {
@@ -141,7 +168,9 @@ export async function runCases(label: string, cases: readonly Case[], normalize:
         fs.mkdirSync(path.dirname(path.join(emit, c.name, file)), { recursive: true });
         fs.writeFileSync(path.join(emit, c.name, file), text);
       }
-      console.log(`${path.join(emit, c.name)}: ${c.procs.map((proc) => [proc.main, ...(proc.args ?? [])].join(" ")).join(" & ")}`);
+      console.log(
+        `${path.join(emit, c.name)}: ${c.procs.map((proc) => [proc.main, ...(proc.args ?? [])].join(" ")).join(" & ")}`
+      );
     }
     return;
   }
@@ -151,8 +180,12 @@ export async function runCases(label: string, cases: readonly Case[], normalize:
   try {
     for (const c of cases) {
       if (only !== undefined && c.name !== only) continue;
-      const [host, layer] = await Promise.all([c.reference === "linux" ? onLinux(session, c) : onHost(c), onLayer(session, c)]);
-      const view = (outputs: readonly ProcOutput[]) => outputs.map(({ code, stdout, stderr }) => ({ code, stdout: normalize(c.name, stdout), stderr }));
+      const [host, layer] = await Promise.all([
+        c.reference === "linux" ? onLinux(session, c) : onHost(c),
+        onLayer(session, c)
+      ]);
+      const view = (outputs: readonly ProcOutput[]) =>
+        outputs.map(({ code, stdout, stderr }) => ({ code, stdout: normalize(c.name, stdout), stderr }));
       try {
         assert.deepEqual(view(layer), view(host));
         passed += 1;
@@ -165,6 +198,8 @@ export async function runCases(label: string, cases: readonly Case[], normalize:
   } finally {
     await session.close();
   }
-  console.log(`${label}: ${passed} passed, ${failures.length} failed${failures.length > 0 ? ` (${failures.join(", ")})` : ""}`);
+  console.log(
+    `${label}: ${passed} passed, ${failures.length} failed${failures.length > 0 ? ` (${failures.join(", ")})` : ""}`
+  );
   if (failures.length > 0) process.exitCode = 1;
 }

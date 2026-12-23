@@ -7,7 +7,11 @@ import type { CSSProperties } from "react";
 import { ConfirmationDialog } from "#src/components/ui/confirmation-dialog.tsx";
 import { formatMessage } from "#src/i18n/format.ts";
 import { useMessages } from "#src/i18n/i18n-provider.tsx";
-import { DEFAULT_EDITOR_SETTINGS, readEditorSettings, writeEditorSettings } from "@/projects/_utils/project-editor-settings.ts";
+import {
+  DEFAULT_EDITOR_SETTINGS,
+  readEditorSettings,
+  writeEditorSettings
+} from "@/projects/_utils/project-editor-settings.ts";
 import type { EditorSettings } from "@/projects/_utils/project-editor-settings.ts";
 import { readEditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
 import type { EditorThemePreference } from "@/projects/_utils/project-editor-theme.ts";
@@ -27,7 +31,11 @@ import type { StudioEmbed } from "@/projects/studio/_hooks/studio-embed-host.ts"
 import { useStudioAi } from "@/projects/studio/_hooks/use-studio-ai.ts";
 import { ideStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { workbenchLayoutClass } from "@/projects/studio/_utils/studio-shell-labels.ts";
-import { StudioActivityBar, StudioEditorColumn, StudioFileSidebar } from "@/projects/studio/_components/studio-shell-chrome.tsx";
+import {
+  StudioActivityBar,
+  StudioEditorColumn,
+  StudioFileSidebar
+} from "@/projects/studio/_components/studio-shell-chrome.tsx";
 import { StudioShellHeader, StudioStatusBar } from "@/projects/studio/_components/studio-shell-header.tsx";
 import {
   EMPTY_RUNTIME_STATE,
@@ -42,8 +50,18 @@ import {
   type FileOperation,
   type SidebarPanel
 } from "@/projects/studio/_utils/studio-shell-session.ts";
-import { StudioPreviewConsole, StudioPreviewConsoleActions, StudioPreviewPanel, StudioPreviewPorts, useStudioPreview } from "@/projects/studio/_components/studio-preview-session.tsx";
-import { StudioNotices, StudioWorkspaceRecovery, bindStudioServerSave } from "@/projects/studio/_components/studio-server-save.tsx";
+import {
+  StudioPreviewConsole,
+  StudioPreviewConsoleActions,
+  StudioPreviewPanel,
+  StudioPreviewPorts,
+  useStudioPreview
+} from "@/projects/studio/_components/studio-preview-session.tsx";
+import {
+  StudioNotices,
+  StudioWorkspaceRecovery,
+  bindStudioServerSave
+} from "@/projects/studio/_components/studio-server-save.tsx";
 import { StudioTerminalDock, bindStudioTerminal } from "@/projects/studio/_components/studio-terminal-session.tsx";
 import { useStudioKernel } from "@/projects/studio/_components/studio-kernel-terminal.tsx";
 import { useKernelPreview } from "@/projects/studio/_components/studio-kernel-preview.tsx";
@@ -53,13 +71,23 @@ import { StudioWorkspaceStart, bindStudioWorkspace } from "@/projects/studio/_co
 import { StudioTour } from "@/projects/studio/_components/studio-tour.tsx";
 import { StudioMobileTabBar } from "@/projects/studio/_components/studio-mobile-tabs.tsx";
 import { useStudioLayout, useVisualViewportStyle } from "@/projects/studio/_hooks/use-studio-layout.ts";
-import { isStudioEditorReadOnly, phonePaneFallback, phonePanesFor, type StudioMobilePane } from "@/projects/studio/_utils/studio-layout.ts";
+import {
+  isStudioEditorReadOnly,
+  phonePaneFallback,
+  phonePanesFor,
+  type StudioMobilePane
+} from "@/projects/studio/_utils/studio-layout.ts";
 import type { StudioTourTarget } from "@/projects/studio/_utils/studio-tour.ts";
 import { UnsavedChangesGuard } from "#src/components/unsaved-changes-guard.tsx";
 import { useProjectContentSearch, useProjectFileSearch } from "@/projects/_hooks/use-project-file-search.ts";
 import { useProjectTerminalSessions } from "@/projects/_hooks/use-project-terminal-sessions.ts";
 import { useStudioCollaboration } from "@/projects/studio/_hooks/use-studio-collaboration.ts";
-import type { RuntimeAdapter, RuntimeRecoveryActionKind, RuntimeViewState, RuntimeWorkspaceState } from "#src/runtime/runtime-adapter.ts";
+import type {
+  RuntimeAdapter,
+  RuntimeRecoveryActionKind,
+  RuntimeViewState,
+  RuntimeWorkspaceState
+} from "#src/runtime/runtime-adapter.ts";
 import { createPreviewHistory } from "#src/runtime/preview-address.ts";
 import type { PreviewHistory } from "#src/runtime/preview-address.ts";
 import type { PreviewOriginConfiguration } from "#src/runtime/preview-origin-contract.ts";
@@ -87,7 +115,21 @@ interface Props {
   readonly virtualKernel?: VirtualKernelConfiguration;
   readonly workspaceScope: string;
 }
-export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProjectReload, previewBridgeFactory, previewConfiguration, project, projectEtag, realtime = false, resumeProjectContentLoader, runtimeFeatureLoader, virtualKernel, workspaceScope }: Props) {
+export function ProjectIdeShell({
+  assetRevision,
+  embed,
+  onProjectCommit,
+  onProjectReload,
+  previewBridgeFactory,
+  previewConfiguration,
+  project,
+  projectEtag,
+  realtime = false,
+  resumeProjectContentLoader,
+  runtimeFeatureLoader,
+  virtualKernel,
+  workspaceScope
+}: Props) {
   const messages = useMessages();
   const adapterRef = useRef<RuntimeAdapter | undefined>(undefined);
   const kernelRef = useRef<StudioKernel | undefined>(undefined);
@@ -196,7 +238,9 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
     writeEditorSettings(next);
   }, []);
   // The shell only renders in the browser (ssr: false), so the stored size can seed the first render.
-  const [previewViewport, setPreviewViewport] = useState<PreviewViewport>(() => readPreviewViewport(workspaceScope, project.id));
+  const [previewViewport, setPreviewViewport] = useState<PreviewViewport>(() =>
+    readPreviewViewport(workspaceScope, project.id)
+  );
   const [confirmingWorkspaceStop, setConfirmingWorkspaceStop] = useState(false);
   const layout = useStudioLayout();
   const isPhone = layout === "phone";
@@ -242,11 +286,7 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
     () => visibleStudioExplorerFiles(workspace?.files ?? EMPTY_WORKSPACE_FILES),
     [workspace]
   );
-  const {
-    hasMoreFiles,
-    matchingFiles,
-    visibleFiles
-  } = useProjectFileSearch({
+  const { hasMoreFiles, matchingFiles, visibleFiles } = useProjectFileSearch({
     files: explorerFiles,
     limit: fileListLimit,
     matchCase: matchFileCase,
@@ -288,9 +328,18 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
   const ide = useMessages().projectPanels.ideShell;
   // A phone shows one pane at a time, so the desktop panel toggles do not hide anything there.
   const css = useMemo(
-    () => ideStyles(isPhone
-      ? { editorOpen: true, focus: false, layout, pane: mobilePane, previewOpen: true, sidebarOpen: true }
-      : { editorOpen: isEditorOpen, focus: isFocusMode, layout, previewOpen: isPreviewOpen, sidebarOpen: isSidebarOpen }),
+    () =>
+      ideStyles(
+        isPhone
+          ? { editorOpen: true, focus: false, layout, pane: mobilePane, previewOpen: true, sidebarOpen: true }
+          : {
+              editorOpen: isEditorOpen,
+              focus: isFocusMode,
+              layout,
+              previewOpen: isPreviewOpen,
+              sidebarOpen: isSidebarOpen
+            }
+      ),
     [isEditorOpen, isFocusMode, isPhone, isPreviewOpen, isSidebarOpen, layout, mobilePane]
   );
   const showMobilePane = useCallback((pane: StudioMobilePane) => {
@@ -298,7 +347,11 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
     if (pane === "terminal") setIsTerminalOpen(true);
   }, []);
   // An embed's view decides which panes a phone may show; keep the shown pane among them.
-  const phonePanes = phonePanesFor({ editorOpen: isEditorOpen, embedded: embed !== undefined, previewOpen: isPreviewOpen });
+  const phonePanes = phonePanesFor({
+    editorOpen: isEditorOpen,
+    embedded: embed !== undefined,
+    previewOpen: isPreviewOpen
+  });
   const allowedPhonePane = phonePaneFallback(mobilePane, phonePanes);
   useEffect(() => {
     if (isPhone && allowedPhonePane !== undefined) setMobilePane(allowedPhonePane);
@@ -531,7 +584,9 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
 
   useEffect(() => {
     // A theme in the URL applies to this page only; the saved preference stays.
-    setEditorThemePreference(urlOptions.theme === undefined ? readEditorThemePreference() : `stackblitz-${urlOptions.theme}`);
+    setEditorThemePreference(
+      urlOptions.theme === undefined ? readEditorThemePreference() : `stackblitz-${urlOptions.theme}`
+    );
     setEditorSettings(readEditorSettings());
   }, [urlOptions.theme]);
 
@@ -572,7 +627,8 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
   const { deleteSelectedFile, stopWorkspace } = session;
   const showTourTarget = (target: StudioTourTarget) => {
     setIsFocusMode(false);
-    if (target === "files" || target === "editor" || target === "preview" || target === "terminal") setMobilePane(target);
+    if (target === "files" || target === "editor" || target === "preview" || target === "terminal")
+      setMobilePane(target);
     if (target === "files") {
       setSidebarPanel("files");
       setIsSidebarOpen(true);
@@ -583,15 +639,25 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
     }
     if (target === "preview") setIsPreviewOpen(true);
   };
-  const deletesDirectory = pendingDeletePath !== undefined && !workspace?.files.some((file) => file.path === pendingDeletePath);
+  const deletesDirectory =
+    pendingDeletePath !== undefined && !workspace?.files.some((file) => file.path === pendingDeletePath);
   return (
-    <section className={css.shell()} aria-labelledby="project-ide-title" data-studio-layout={layout} style={viewportStyle}>
+    <section
+      className={css.shell()}
+      aria-labelledby="project-ide-title"
+      data-studio-layout={layout}
+      style={viewportStyle}
+    >
       <StudioShellHeader session={session} />
       <StudioCommandPalette session={session} />
       <StudioShortcutSheet session={session} />
       {hasWorkspace ? <StudioNotices session={session} /> : null}
       <StudioWorkspaceRecovery session={session} />
-      {hasWorkspace ? <p className="sr-only" role="status">{resumeStatus}</p> : null}
+      {hasWorkspace ? (
+        <p className="sr-only" role="status">
+          {resumeStatus}
+        </p>
+      ) : null}
       {hasWorkspace ? (
         <>
           <div className={css.workbench({ className: workbenchLayout })} ref={workbenchRef} style={workbenchStyle}>
@@ -611,7 +677,9 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
           {isPhone && <StudioMobileTabBar session={session} />}
           <StudioTour onShowTarget={showTourTarget} />
         </>
-      ) : <StudioWorkspaceStart session={session} />}
+      ) : (
+        <StudioWorkspaceStart session={session} />
+      )}
       {/* An embedded copy of a published source has nothing to save, so leaving needs no warning. */}
       {embed?.readOnlySource === true ? null : (
         <UnsavedChangesGuard
@@ -621,10 +689,15 @@ export function ProjectIdeShell({ assetRevision, embed, onProjectCommit, onProje
       )}
       <ConfirmationDialog
         confirmLabel={deletesDirectory ? ide.deleteFolder : ide.deleteFile}
-        description={formatMessage(ide.deleteDescription, { path: pendingDeletePath ?? selectedPath ?? ide.selectedFile })}
+        description={formatMessage(ide.deleteDescription, {
+          path: pendingDeletePath ?? selectedPath ?? ide.selectedFile
+        })}
         open={confirmingFileDelete}
         title={deletesDirectory ? ide.deleteFolderTitle : ide.deleteFileTitle}
-        onCancel={() => { setConfirmingFileDelete(false); setPendingDeletePath(undefined); }}
+        onCancel={() => {
+          setConfirmingFileDelete(false);
+          setPendingDeletePath(undefined);
+        }}
         onConfirm={deleteSelectedFile}
       />
       <ConfirmationDialog

@@ -45,7 +45,10 @@ export interface CliModuleGraph {
 }
 
 type GraphPackageExports = GraphPackageExportTarget | Record<string, GraphPackageExportTarget | undefined>;
-type GraphPackageExportTarget = string | GraphPackageExportTarget[] | { [condition: string]: GraphPackageExportTarget | undefined };
+type GraphPackageExportTarget =
+  | string
+  | GraphPackageExportTarget[]
+  | { [condition: string]: GraphPackageExportTarget | undefined };
 
 interface GraphPackageManifest {
   name?: string;
@@ -239,7 +242,12 @@ export function extractStaticRequires(source: string, options: StaticRequireExtr
     }
 
     if (!source.startsWith("require", index)) continue;
-    if (isIdentifierPart(source[index - 1]) || source[index - 1] === "." || isIdentifierPart(source[index + "require".length])) continue;
+    if (
+      isIdentifierPart(source[index - 1]) ||
+      source[index - 1] === "." ||
+      isIdentifierPart(source[index + "require".length])
+    )
+      continue;
 
     const parsed = parseRequireCall(source, index + "require".length, constants, options.filename);
     if (parsed) {
@@ -276,7 +284,11 @@ export function extractStaticEsmSpecifiers(source: string): string[] {
       continue;
     }
 
-    if (source.startsWith("import", index) && !isIdentifierPart(source[index - 1]) && !isIdentifierPart(source[index + "import".length])) {
+    if (
+      source.startsWith("import", index) &&
+      !isIdentifierPart(source[index - 1]) &&
+      !isIdentifierPart(source[index + "import".length])
+    ) {
       const dynamic = parseDynamicImport(source, index + "import".length);
       if (dynamic) {
         imports.add(dynamic.specifier);
@@ -285,7 +297,11 @@ export function extractStaticEsmSpecifiers(source: string): string[] {
       }
     }
 
-    if (source.startsWith("import", index) && isStaticModuleKeywordStart(source, index) && !isIdentifierPart(source[index + "import".length])) {
+    if (
+      source.startsWith("import", index) &&
+      isStaticModuleKeywordStart(source, index) &&
+      !isIdentifierPart(source[index + "import".length])
+    ) {
       const parsed = parseStaticImport(source, index + "import".length);
       if (parsed) {
         imports.add(parsed.specifier);
@@ -294,7 +310,11 @@ export function extractStaticEsmSpecifiers(source: string): string[] {
       continue;
     }
 
-    if (source.startsWith("export", index) && isStaticModuleKeywordStart(source, index) && !isIdentifierPart(source[index + "export".length])) {
+    if (
+      source.startsWith("export", index) &&
+      isStaticModuleKeywordStart(source, index) &&
+      !isIdentifierPart(source[index + "export".length])
+    ) {
       const parsed = parseStaticExport(source, index + "export".length);
       if (parsed) {
         imports.add(parsed.specifier);
@@ -321,7 +341,7 @@ function parseDynamicImport(source: string, index: number): { specifier: string;
   if (source[cursor] !== "(") return null;
   cursor = skipWhitespace(source, cursor + 1);
   const quote = source[cursor];
-  if (quote !== "'" && quote !== "\"") return null;
+  if (quote !== "'" && quote !== '"') return null;
   const specifierStart = cursor + 1;
   cursor = skipQuotedString(source, cursor, quote);
   const specifier = source.slice(specifierStart, cursor);
@@ -330,16 +350,34 @@ function parseDynamicImport(source: string, index: number): { specifier: string;
   return { specifier, end: cursor };
 }
 
-function resolveModuleSpecifier(specifier: string, importer: string, packageRoot: string, reader: CliModuleGraphReader, conditions: readonly string[]): string | null {
+function resolveModuleSpecifier(
+  specifier: string,
+  importer: string,
+  packageRoot: string,
+  reader: CliModuleGraphReader,
+  conditions: readonly string[]
+): string | null {
   if (specifier.startsWith("#")) return resolvePackageImport(specifier, importer, packageRoot, reader, conditions);
-  if (specifier === "." || specifier === ".." || specifier.startsWith("./") || specifier.startsWith("../") || specifier.startsWith("/")) {
+  if (
+    specifier === "." ||
+    specifier === ".." ||
+    specifier.startsWith("./") ||
+    specifier.startsWith("../") ||
+    specifier.startsWith("/")
+  ) {
     const base = specifier.startsWith("/") ? specifier : join(dirname(importer), specifier);
     return resolveFileOrDirectory(base, reader);
   }
   return resolvePackage(specifier, importer, packageRoot, reader, conditions);
 }
 
-function resolvePackage(specifier: string, importer: string, packageRoot: string, reader: CliModuleGraphReader, conditions: readonly string[]): string | null {
+function resolvePackage(
+  specifier: string,
+  importer: string,
+  packageRoot: string,
+  reader: CliModuleGraphReader,
+  conditions: readonly string[]
+): string | null {
   const [name, subpath] = splitPackageSpecifier(specifier);
   const packageManifestPath = join(packageRoot, "package.json");
   if (reader.exists(packageManifestPath)) {
@@ -367,10 +405,21 @@ function resolvePackage(specifier: string, importer: string, packageRoot: string
     if (next === current) break;
     current = next;
   }
-  return resolvePackageTarget(join(packageRoot, "node_modules", name), subpath ? `./${subpath}` : ".", reader, conditions);
+  return resolvePackageTarget(
+    join(packageRoot, "node_modules", name),
+    subpath ? `./${subpath}` : ".",
+    reader,
+    conditions
+  );
 }
 
-function resolvePackageImport(specifier: string, importer: string, packageRoot: string, reader: CliModuleGraphReader, conditions: readonly string[]): string | null {
+function resolvePackageImport(
+  specifier: string,
+  importer: string,
+  packageRoot: string,
+  reader: CliModuleGraphReader,
+  conditions: readonly string[]
+): string | null {
   const root = findContainingPackageRoot(importer, packageRoot, reader);
   if (!root) return null;
   const manifestPath = join(root, "package.json");
@@ -394,7 +443,12 @@ function findContainingPackageRoot(importer: string, packageRoot: string, reader
   return null;
 }
 
-function resolvePackageTarget(root: string, subpath: string, reader: CliModuleGraphReader, conditions: readonly string[]): string | null {
+function resolvePackageTarget(
+  root: string,
+  subpath: string,
+  reader: CliModuleGraphReader,
+  conditions: readonly string[]
+): string | null {
   const manifestPath = join(root, "package.json");
   if (reader.exists(manifestPath)) {
     const manifest = JSON.parse(reader.readText(manifestPath)) as GraphPackageManifest;
@@ -404,7 +458,10 @@ function resolvePackageTarget(root: string, subpath: string, reader: CliModuleGr
       return resolveFileOrDirectory(join(root, target), reader);
     }
     if (subpath === ".") {
-      const resolved = resolveFileOrDirectory(join(root, resolveBrowserMainTarget(manifest, conditions) || manifest.main || "index.js"), reader);
+      const resolved = resolveFileOrDirectory(
+        join(root, resolveBrowserMainTarget(manifest, conditions) || manifest.main || "index.js"),
+        reader
+      );
       if (resolved) return resolved;
     }
   }
@@ -421,13 +478,20 @@ function resolveBrowserMainTarget(manifest: GraphPackageManifest, conditions: re
   return mapped && typeof mapped === "string" ? mapped : undefined;
 }
 
-function resolvePackageExportTarget(exportsMap: GraphPackageExports, subpath: string, conditions: readonly string[]): string | null {
+function resolvePackageExportTarget(
+  exportsMap: GraphPackageExports,
+  subpath: string,
+  conditions: readonly string[]
+): string | null {
   const target = selectPackageExportTarget(exportsMap, subpath);
   const resolved = target === undefined ? undefined : resolveConditionalExportTarget(target, conditions);
   return typeof resolved === "string" ? resolved : null;
 }
 
-function selectPackageExportTarget(exportsMap: GraphPackageExports, subpath: string): GraphPackageExportTarget | undefined {
+function selectPackageExportTarget(
+  exportsMap: GraphPackageExports,
+  subpath: string
+): GraphPackageExportTarget | undefined {
   if (typeof exportsMap === "string" || Array.isArray(exportsMap)) return subpath === "." ? exportsMap : undefined;
   const exact = exportsMap[subpath];
   if (exact) return exact;
@@ -445,7 +509,10 @@ function selectPackageExportTarget(exportsMap: GraphPackageExports, subpath: str
   return undefined;
 }
 
-function resolveConditionalExportTarget(target: GraphPackageExportTarget, conditions: readonly string[]): GraphPackageExportTarget | undefined {
+function resolveConditionalExportTarget(
+  target: GraphPackageExportTarget,
+  conditions: readonly string[]
+): GraphPackageExportTarget | undefined {
   if (typeof target === "string") return target;
   if (Array.isArray(target)) {
     for (const item of target) {
@@ -510,11 +577,15 @@ function splitPackageSpecifier(specifier: string): [string, string] {
 function classifyOptionalProbe(specifier: string, importer: string): CliModuleGraphIssue["kind"] | null {
   if (specifier.endsWith(".node") || specifier.startsWith("@reflink/")) return "optional-native-probe";
   if (specifier === "node:inspector" && importer.endsWith("/bin/vite.js")) return "optional-dependency-probe";
-  if (specifier.startsWith("@vitejs/devtools/") && importer.includes("/node_modules/vite/")) return "optional-dependency-probe";
-  if ((specifier === "jiti" || specifier === "lightningcss") && importer.includes("/node_modules/vite/")) return "optional-dependency-probe";
-  if ((specifier === "yaml" || specifier.startsWith("tsx/")) && importer.includes("/node_modules/vite/")) return "optional-dependency-probe";
+  if (specifier.startsWith("@vitejs/devtools/") && importer.includes("/node_modules/vite/"))
+    return "optional-dependency-probe";
+  if ((specifier === "jiti" || specifier === "lightningcss") && importer.includes("/node_modules/vite/"))
+    return "optional-dependency-probe";
+  if ((specifier === "yaml" || specifier.startsWith("tsx/")) && importer.includes("/node_modules/vite/"))
+    return "optional-dependency-probe";
   if (specifier === "pnpapi") return "optional-dependency-probe";
-  if ((specifier === "bufferutil" || specifier === "utf-8-validate") && importer.includes("/node_modules/ws/")) return "optional-native-probe";
+  if ((specifier === "bufferutil" || specifier === "utf-8-validate") && importer.includes("/node_modules/ws/"))
+    return "optional-native-probe";
   if (
     (specifier === "<keyv-adapter>" || specifier === "<pnpmfile>" || specifier === "<project-package-json>") &&
     importer.endsWith("/dist/pnpm.cjs")
@@ -581,7 +652,14 @@ function parseRequireCall(
     const end = findClosingParen(source, index);
     if (end === -1 || end - index > 64) return null;
     const expression = source.slice(index, end).trim();
-    return { specifier: constants.get(expression) || resolveKnownRequireExpression(expression, filename) || classifyKnownDynamicExpression(expression) || dynamicRequireSpecifier, end };
+    return {
+      specifier:
+        constants.get(expression) ||
+        resolveKnownRequireExpression(expression, filename) ||
+        classifyKnownDynamicExpression(expression) ||
+        dynamicRequireSpecifier,
+      end
+    };
   }
 
   const literalStart = index + 1;
@@ -690,7 +768,8 @@ function findStatementEnd(source: string, start: number): number {
 function resolveDynamicRequireCandidates(specifier: string, importer: string, reader: CliModuleGraphReader): string[] {
   if (specifier === "./commands/${command}.js" && importer.endsWith("/lib/npm.js") && reader.listFiles) {
     const commandsDir = join(dirname(importer), "commands");
-    return reader.listFiles(commandsDir)
+    return reader
+      .listFiles(commandsDir)
       .filter((file) => file.endsWith(".js"))
       .filter((file) => productNpmCommandFiles.has(file))
       .map((file) => join(commandsDir, file))

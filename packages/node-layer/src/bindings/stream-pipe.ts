@@ -33,11 +33,15 @@ export type PipeSink = {
 type Piped<T, K extends symbol> = object & { readonly [key in K]: T };
 
 function sourceOf(value: unknown): PipeSource | undefined {
-  return typeof value === "object" && value !== null && PIPE_SOURCE in value ? (value as Piped<PipeSource, typeof PIPE_SOURCE>)[PIPE_SOURCE] : undefined;
+  return typeof value === "object" && value !== null && PIPE_SOURCE in value
+    ? (value as Piped<PipeSource, typeof PIPE_SOURCE>)[PIPE_SOURCE]
+    : undefined;
 }
 
 function sinkOf(value: unknown): PipeSink | undefined {
-  return typeof value === "object" && value !== null && PIPE_SINK in value ? (value as Piped<PipeSink, typeof PIPE_SINK>)[PIPE_SINK] : undefined;
+  return typeof value === "object" && value !== null && PIPE_SINK in value
+    ? (value as Piped<PipeSink, typeof PIPE_SINK>)[PIPE_SINK]
+    : undefined;
 }
 
 export function streamPipeBinding(rt: Runtime): BindingObject {
@@ -60,7 +64,11 @@ export function streamPipeBinding(rt: Runtime): BindingObject {
       const from = sourceOf(source);
       const to = sinkOf(sink);
       if (from === undefined || to === undefined) {
-        throw new BindingNotImplementedError("stream_pipe", "StreamPipe", "the layer pipes an fs FileHandle into an HTTP/2 stream; other pairs are not wired yet");
+        throw new BindingNotImplementedError(
+          "stream_pipe",
+          "StreamPipe",
+          "the layer pipes an fs FileHandle into an HTTP/2 stream; other pairs are not wired yet"
+        );
       }
       this.#source = from;
       this.#sink = to;
@@ -116,7 +124,8 @@ export function streamPipeBinding(rt: Runtime): BindingObject {
       this.#pendingWrites -= 1;
       if (this.#closed) {
         const oncomplete = this.oncomplete;
-        if (this.#pendingWrites === 0 && isCallable(oncomplete)) loop.callback(this, () => Reflect.apply(oncomplete, this, []));
+        if (this.#pendingWrites === 0 && isCallable(oncomplete))
+          loop.callback(this, () => Reflect.apply(oncomplete, this, []));
         if (this.#pendingWrites === 0) this.#sink.attach(undefined);
         return;
       }

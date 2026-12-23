@@ -14,8 +14,12 @@ export function validateExternalOrigin(value) {
   }
   if (
     (url.protocol !== "http:" && url.protocol !== "https:") ||
-    url.username !== "" || url.password !== "" || url.pathname !== "/" ||
-    url.search !== "" || url.hash !== "" || url.origin !== value
+    url.username !== "" ||
+    url.password !== "" ||
+    url.pathname !== "/" ||
+    url.search !== "" ||
+    url.hash !== "" ||
+    url.origin !== value
   ) {
     throw new TypeError("invalid external origin");
   }
@@ -26,9 +30,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     process.stdout.write(validateExternalOrigin(process.env.NURITEO_CLIENT_TEST_EXTERNAL_URL));
   } catch {
-    process.stderr.write(
-      "NURITEO_CLIENT_TEST_EXTERNAL_URL must be a canonical absolute HTTP(S) origin\n"
-    );
+    process.stderr.write("NURITEO_CLIENT_TEST_EXTERNAL_URL must be a canonical absolute HTTP(S) origin\n");
     process.exitCode = 2;
   }
 }

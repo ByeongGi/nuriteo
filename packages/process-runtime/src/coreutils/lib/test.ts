@@ -47,11 +47,16 @@ function access(sys: Sys, path: string, mode: number): boolean {
   }
 }
 
-const kind = (type: number, follow = true): FileTest => (sys, path) => {
-  const found = stat(sys, path, follow);
-  return found !== undefined && (found.st_mode & MODE.S_IFMT) === type;
-};
-const bit = (mask: number): FileTest => (sys, path) => ((stat(sys, path, true)?.st_mode ?? 0) & mask) !== 0;
+const kind =
+  (type: number, follow = true): FileTest =>
+  (sys, path) => {
+    const found = stat(sys, path, follow);
+    return found !== undefined && (found.st_mode & MODE.S_IFMT) === type;
+  };
+const bit =
+  (mask: number): FileTest =>
+  (sys, path) =>
+    ((stat(sys, path, true)?.st_mode ?? 0) & mask) !== 0;
 
 const FILE_TESTS: Readonly<Record<string, FileTest>> = {
   "-b": kind(MODE.S_IFBLK),
@@ -66,7 +71,11 @@ const FILE_TESTS: Readonly<Record<string, FileTest>> = {
   "-L": kind(MODE.S_IFLNK, false),
   "-N": (sys, path) => {
     const found = stat(sys, path, true);
-    return found !== undefined && (found.st_mtime > found.st_atime || (found.st_mtime === found.st_atime && found.st_mtime_nsec > found.st_atime_nsec));
+    return (
+      found !== undefined &&
+      (found.st_mtime > found.st_atime ||
+        (found.st_mtime === found.st_atime && found.st_mtime_nsec > found.st_atime_nsec))
+    );
   },
   "-O": (sys, path) => stat(sys, path, true)?.st_uid === sys.geteuid(),
   "-p": kind(MODE.S_IFIFO),
@@ -140,7 +149,15 @@ class Gnu {
   }
 
   static binop(op: string | undefined): boolean {
-    return op !== undefined && (op === "==" || op === "-nt" || op === "-ot" || op === "-ef" || (op in STRING_COMPARE && op !== "<" && op !== ">") || op in INTEGER_COMPARE);
+    return (
+      op !== undefined &&
+      (op === "==" ||
+        op === "-nt" ||
+        op === "-ot" ||
+        op === "-ef" ||
+        (op in STRING_COMPARE && op !== "<" && op !== ">") ||
+        op in INTEGER_COMPARE)
+    );
   }
 
   #posix(count: number): boolean {
@@ -242,7 +259,8 @@ class Gnu {
       if (close === undefined) throw new Syntax(`${quote(")")} expected`);
       if (close !== ")") throw new Syntax(`${quote(")")} expected, found ${quote(close)}`);
       this.#advance(false);
-    } else if (this.#pos + 4 <= this.#args.length && first === "-l" && Gnu.binop(this.#at(2))) value = this.#binary(true);
+    } else if (this.#pos + 4 <= this.#args.length && first === "-l" && Gnu.binop(this.#at(2)))
+      value = this.#binary(true);
     else if (this.#pos + 3 <= this.#args.length && Gnu.binop(this.#at(1))) value = this.#binary(false);
     else if (first.length === 2 && first[0] === "-") value = this.#unary();
     else {
@@ -255,7 +273,8 @@ class Gnu {
   #unary(): boolean {
     const op = this.#at() as string;
     const test = FILE_TESTS[op];
-    if (test === undefined && op !== "-n" && op !== "-z" && op !== "-t") throw new Syntax(`${quote(op)}: unary operator expected`);
+    if (test === undefined && op !== "-n" && op !== "-z" && op !== "-t")
+      throw new Syntax(`${quote(op)}: unary operator expected`);
     if (this.#pos + 1 >= this.#args.length) this.#beyond();
     const operand = this.#at(1) as string;
     this.#pos += 2;
@@ -308,7 +327,29 @@ function gnuInteger(text: string): bigint {
 
 type Token = "EOI" | "UNOP" | "BINOP" | "!" | "-a" | "-o" | "(" | ")" | "OPERAND";
 
-const DASH_UNARY = new Set(["-r", "-w", "-x", "-e", "-f", "-d", "-c", "-b", "-p", "-u", "-g", "-k", "-s", "-t", "-z", "-n", "-h", "-O", "-G", "-L", "-S"]);
+const DASH_UNARY = new Set([
+  "-r",
+  "-w",
+  "-x",
+  "-e",
+  "-f",
+  "-d",
+  "-c",
+  "-b",
+  "-p",
+  "-u",
+  "-g",
+  "-k",
+  "-s",
+  "-t",
+  "-z",
+  "-n",
+  "-h",
+  "-O",
+  "-G",
+  "-L",
+  "-S"
+]);
 const DASH_BINARY = new Set(["=", "!=", "<", ">", "-eq", "-ne", "-ge", "-gt", "-le", "-lt", "-nt", "-ot", "-ef"]);
 
 function dashOperator(text: string | undefined): Token | undefined {
@@ -323,7 +364,8 @@ function dashOperator(text: string | undefined): Token | undefined {
 function dashInteger(text: string): bigint {
   const match = /^[ \t\n\v\f\r]*([-+]?\d+)[ \t\n\v\f\r]*$/.exec(text);
   const value = match === null ? undefined : BigInt(match[1] as string);
-  if (value === undefined || value > 2n ** 63n - 1n || value < -(2n ** 63n)) throw new Syntax(`Illegal number: ${text}`);
+  if (value === undefined || value > 2n ** 63n - 1n || value < -(2n ** 63n))
+    throw new Syntax(`Illegal number: ${text}`);
   return value;
 }
 
@@ -367,7 +409,8 @@ class Dash {
     const parser = new Dash(args, this.#sys);
     const first = token ?? parser.#lex(0);
     const value = parser.#or(first);
-    if (parser.#args[parser.#wp] !== undefined && parser.#args[parser.#wp + 1] !== undefined) throw new Syntax(`${parser.#args[parser.#wp]}: unexpected operator`);
+    if (parser.#args[parser.#wp] !== undefined && parser.#args[parser.#wp + 1] !== undefined)
+      throw new Syntax(`${parser.#args[parser.#wp]}: unexpected operator`);
     return res ^ (value ? 1 : 0);
   }
 
@@ -378,7 +421,11 @@ class Dash {
       return "EOI";
     }
     const op = dashOperator(text);
-    if (op !== undefined && !(op === "UNOP" && this.#isOperand(at)) && !(op === "(" && this.#args[at + 1] === undefined)) {
+    if (
+      op !== undefined &&
+      !(op === "UNOP" && this.#isOperand(at)) &&
+      !(op === "(" && this.#args[at + 1] === undefined)
+    ) {
       this.#op = op;
       return op;
     }
@@ -469,7 +516,12 @@ class Dash {
  * Evaluates a test expression: 0 true, 1 false, 2 after a syntax error, which goes to `report`
  * without the program-name prefix.
  */
-export function evaluateTest(args: readonly string[], sys: Sys, dialect: Dialect, report: (message: string) => void): number {
+export function evaluateTest(
+  args: readonly string[],
+  sys: Sys,
+  dialect: Dialect,
+  report: (message: string) => void
+): number {
   try {
     if (dialect === "dash") return new Dash(args, sys).run();
     if (args.length === 0) return 1;

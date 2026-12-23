@@ -94,7 +94,9 @@ export class Inbox {
   }
 
   #deliver(received: Message): void {
-    const index = this.#waiting.findIndex((waiting) => waiting.kind === received["kind"] || received["kind"] === "error");
+    const index = this.#waiting.findIndex(
+      (waiting) => waiting.kind === received["kind"] || received["kind"] === "error"
+    );
     const waiting = index === -1 ? undefined : this.#waiting.splice(index, 1)[0];
     if (waiting === undefined) this.#queued.push(received);
     else waiting.resolve(received);
@@ -115,7 +117,10 @@ export class KernelProcess {
     const reply = await this.inbox.next("opened");
     const channels = reply["channels"];
     if (!Array.isArray(channels)) throw new TypeError("opened reply without channels");
-    return channels.map((opened: unknown) => ({ task: task(opened, "task"), endpoint: endpoint(message(opened)["endpoint"]) }));
+    return channels.map((opened: unknown) => ({
+      task: task(opened, "task"),
+      endpoint: endpoint(message(opened)["endpoint"])
+    }));
   }
 
   async close(closing: TaskId): Promise<boolean> {
@@ -150,12 +155,15 @@ export class ClientProcess {
   readonly inbox: Inbox;
 
   constructor(script: ClientScript, channel: ChannelEndpoint, params: Message = {}) {
-    this.inbox = new Inbox(new Worker(new URL("./client-worker.ts", import.meta.url), { workerData: { script, endpoint: channel, params } }));
+    this.inbox = new Inbox(
+      new Worker(new URL("./client-worker.ts", import.meta.url), { workerData: { script, endpoint: channel, params } })
+    );
   }
 
   async result(): Promise<Message> {
     const reply = await this.inbox.next("result");
-    if (reply["kind"] === "error") throw new Error(`client failed: ${String(reply["name"])}: ${String(reply["message"])}`);
+    if (reply["kind"] === "error")
+      throw new Error(`client failed: ${String(reply["name"])}: ${String(reply["message"])}`);
     return reply;
   }
 

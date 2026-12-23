@@ -39,31 +39,41 @@ export function SignInForm({
     <ProductEntryShell
       title={reauthentication ? t.signIn.reauthenticationTitle : t.signIn.title}
       titleId="sign-in-title"
-      description={reauthentication
-        ? t.signIn.reauthenticationDescription
-        : undefined}
-      footer={(
+      description={reauthentication ? t.signIn.reauthenticationDescription : undefined}
+      footer={
         <>
-          {reauthentication
-            ? <Link className={styles.footerLink()} href={destination}>{t.signIn.returnWithoutSignIn}</Link>
-            : <p className="m-0" id="sign-in-help">{t.signIn.help}</p>}
+          {reauthentication ? (
+            <Link className={styles.footerLink()} href={destination}>
+              {t.signIn.returnWithoutSignIn}
+            </Link>
+          ) : (
+            <p className="m-0" id="sign-in-help">
+              {t.signIn.help}
+            </p>
+          )}
           <LanguageSelector className="mt-4 justify-self-center" />
         </>
-      )}
+      }
     >
       {activated ? <SystemStateMessage tone="success">{t.signIn.activated}</SystemStateMessage> : null}
       {oidcFailed ? <SystemStateMessage tone="danger">{t.signIn.oidcFailed}</SystemStateMessage> : null}
       {providersLoadFailed ? (
         <SystemStateMessage tone="warning">
           <p>{t.signIn.providersLoadFailed}</p>
-          <a className="w-fit font-medium underline underline-offset-4" href={signInHref(destination)}>{t.signIn.reloadProviders}</a>
+          <a className="w-fit font-medium underline underline-offset-4" href={signInHref(destination)}>
+            {t.signIn.reloadProviders}
+          </a>
         </SystemStateMessage>
       ) : null}
 
       {providers.length > 0 ? (
         <div className={styles.oidc()} role="group" aria-label={t.signIn.oidcGroup}>
           {providers.map((provider) => (
-            <Button className={styles.oidcButton()} key={provider.id} render={<a href={`/api/v1/auth/oidc/${provider.id}/begin?returnTo=${encodeURIComponent(destination)}`} />}>
+            <Button
+              className={styles.oidcButton()}
+              key={provider.id}
+              render={<a href={`/api/v1/auth/oidc/${provider.id}/begin?returnTo=${encodeURIComponent(destination)}`} />}
+            >
               {formatMessage(t.signIn.continueWith, { provider: provider.displayName })}
             </Button>
           ))}
@@ -101,7 +111,11 @@ export function SignInForm({
         {error ? (
           <SystemStateMessage id="sign-in-error" tone="danger">
             <p>{error.message}</p>
-            {error.reference !== undefined && <p className={styles.reference()}>{t.common.errorReference} <code>{error.reference}</code></p>}
+            {error.reference !== undefined && (
+              <p className={styles.reference()}>
+                {t.common.errorReference} <code>{error.reference}</code>
+              </p>
+            )}
           </SystemStateMessage>
         ) : null}
 

@@ -6,7 +6,14 @@ export type { HostTimings, ModuleRequest, ModuleResponse } from "./helper/module
 export { toError } from "./resolver/errors.ts";
 export type { ResolutionCode, ResolutionFailure } from "./resolver/errors.ts";
 export { DEFAULT_CONDITIONS, defaultSubstitutionTable, Resolver } from "./resolver/resolver.ts";
-export type { FsChange, Resolution, ResolveMode, ResolveOutcome, ResolveRequest, ResolverOptions } from "./resolver/resolver.ts";
+export type {
+  FsChange,
+  Resolution,
+  ResolveMode,
+  ResolveOutcome,
+  ResolveRequest,
+  ResolverOptions
+} from "./resolver/resolver.ts";
 export { EsmRuntime, RequireEsmNotLoadedError, translateLinkError } from "./runtime/runtime.ts";
 export type { CommonJsLoader, EsmLoader, Filename } from "./runtime/contract.ts";
 export { DEFAULT_SUBSTITUTIONS, parseSubstitutionTable, substitutionEnvironment } from "./substitution/table.ts";

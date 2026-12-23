@@ -33,7 +33,10 @@ type Booted = { readonly client: KernelWorkerClient; readonly worker: Worker; re
 async function boot(storage: StorageConfig | undefined): Promise<Booted> {
   const started = performance.now();
   const worker = new Worker(new URL("../../src/kernel/kernel-worker.ts", import.meta.url));
-  const client = new KernelWorkerClient({ postMessage: (command) => worker.postMessage(command), onMessage: (listener) => worker.on("message", listener) });
+  const client = new KernelWorkerClient({
+    postMessage: (command) => worker.postMessage(command),
+    onMessage: (listener) => worker.on("message", listener)
+  });
   await client.boot(kernelWasmBytes(), storage === undefined ? {} : { storage });
   return { client, worker, bootMs: performance.now() - started };
 }
@@ -44,7 +47,15 @@ async function stop(booted: Booted): Promise<void> {
 }
 
 async function perCall(client: KernelWorkerClient, op: string): Promise<number> {
-  const guest = new Guest("bench", await client.spawn(), { op, file: FILE, size: 4096, smallFile: FILE, smallSize: 4096, warmupMs: 150, durationMs: DURATION_MS });
+  const guest = new Guest("bench", await client.spawn(), {
+    op,
+    file: FILE,
+    size: 4096,
+    smallFile: FILE,
+    smallSize: 4096,
+    warmupMs: 150,
+    durationMs: DURATION_MS
+  });
   await guest.next("warm");
   guest.post({ kind: "go" });
   const result = await guest.result(30_000);
@@ -61,11 +72,19 @@ async function perCall(client: KernelWorkerClient, op: string): Promise<number> 
   return Number.NaN;
 }
 
-async function walk(client: KernelWorkerClient): Promise<{ listMs: number; statMs: number; readMs: number; files: number; checksum: number }> {
+async function walk(
+  client: KernelWorkerClient
+): Promise<{ listMs: number; statMs: number; readMs: number; files: number; checksum: number }> {
   const guest = new Guest("walk", await client.spawn(), { guest: "/workspace/node_modules", workers: 1, index: 0 });
   const result = await guest.result(300_000);
   await guest.terminate();
-  return { listMs: Number(result["listMs"]), statMs: Number(result["statMs"]), readMs: Number(result["readMs"]), files: Number(result["files"]), checksum: Number(result["checksum"]) };
+  return {
+    listMs: Number(result["listMs"]),
+    statMs: Number(result["statMs"]),
+    readMs: Number(result["readMs"]),
+    files: Number(result["files"]),
+    checksum: Number(result["checksum"])
+  };
 }
 
 /** Device time between two snapshots: what the unpack and its commit cost. */
@@ -159,19 +178,27 @@ for (let run = 0; run < RUNS; run += 1) {
 function median(values: readonly number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
-  return sorted.length % 2 === 1 ? (sorted[middle] ?? Number.NaN) : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
+  return sorted.length % 2 === 1
+    ? (sorted[middle] ?? Number.NaN)
+    : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
 }
 
 console.log(`\nsummary over ${RUNS} alternating runs of ${TREE}: median (min-max)`);
-const keys = [...new Set(rows.flatMap((row) => Object.keys(row)))].filter((key) => !["run", "backend", "files", "mib", "checksum", "rebootChecksum"].includes(key));
+const keys = [...new Set(rows.flatMap((row) => Object.keys(row)))].filter(
+  (key) => !["run", "backend", "files", "mib", "checksum", "rebootChecksum"].includes(key)
+);
 for (const backend of BACKENDS) {
   const mine = rows.filter((row) => row["backend"] === backend);
   const cells = keys
     .map((key) => {
       const values = mine.map((row) => row[key]).filter((value): value is number => typeof value === "number");
-      return values.length === 0 ? undefined : `${key} ${median(values)} (${Math.min(...values)}-${Math.max(...values)})`;
+      return values.length === 0
+        ? undefined
+        : `${key} ${median(values)} (${Math.min(...values)}-${Math.max(...values)})`;
     })
     .filter((cell) => cell !== undefined);
-  const checksums = new Set(mine.flatMap((row) => [row["checksum"], row["rebootChecksum"]]).filter((value) => value !== undefined));
+  const checksums = new Set(
+    mine.flatMap((row) => [row["checksum"], row["rebootChecksum"]]).filter((value) => value !== undefined)
+  );
   console.log(`${backend}: ${cells.join(", ")}; checksums ${[...checksums].join(",")}`);
 }

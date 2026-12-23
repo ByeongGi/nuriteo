@@ -51,7 +51,9 @@ const NEXT_ENV = "next-env.d.ts";
  */
 function augmentsOwnModule(text: string, name: string): boolean {
   if (!/^(?:import|export)\b/mu.test(text)) return false;
-  return [...text.matchAll(/^\s*declare\s+module\s*["']([^"'\n]+)["']/gmu)].some((match) => match[1] === name || match[1]?.startsWith(`${name}/`) === true);
+  return [...text.matchAll(/^\s*declare\s+module\s*["']([^"'\n]+)["']/gmu)].some(
+    (match) => match[1] === name || match[1]?.startsWith(`${name}/`) === true
+  );
 }
 
 /** A reference from one declaration file to a module or a type package. */
@@ -75,9 +77,14 @@ const PROJECT_ROOT_FILE = "package.json";
 
 function declarationReferences(text: string): Reference[] {
   const references: Reference[] = [];
-  for (const pattern of SPECIFIERS) for (const match of text.matchAll(pattern)) if (match[1] !== undefined) references.push({ kind: "module", specifier: match[1] });
-  for (const match of text.matchAll(REFERENCE_PATH)) if (match[1] !== undefined) references.push({ kind: "module", specifier: match[1].startsWith(".") ? match[1] : `./${match[1]}` });
-  for (const match of text.matchAll(REFERENCE_TYPES)) if (match[1] !== undefined) references.push({ kind: "types", specifier: match[1] });
+  for (const pattern of SPECIFIERS)
+    for (const match of text.matchAll(pattern))
+      if (match[1] !== undefined) references.push({ kind: "module", specifier: match[1] });
+  for (const match of text.matchAll(REFERENCE_PATH))
+    if (match[1] !== undefined)
+      references.push({ kind: "module", specifier: match[1].startsWith(".") ? match[1] : `./${match[1]}` });
+  for (const match of text.matchAll(REFERENCE_TYPES))
+    if (match[1] !== undefined) references.push({ kind: "types", specifier: match[1] });
   return references;
 }
 
@@ -137,7 +144,8 @@ function typesName(name: string): string {
 function nodeModulesFrom(file: string): string[] {
   const directories: string[] = [];
   for (let directory = dirname(file); ; directory = dirname(directory)) {
-    if (!directory.endsWith("node_modules")) directories.push(directory === "" ? "node_modules" : `${directory}/node_modules`);
+    if (!directory.endsWith("node_modules"))
+      directories.push(directory === "" ? "node_modules" : `${directory}/node_modules`);
     if (directory === "") return directories;
   }
 }
@@ -158,7 +166,11 @@ function relative(from: string, to: string): string {
  */
 function exportsEntry(exports: unknown, subpath: string): { readonly target: unknown; readonly star: string } | null {
   if (exports === undefined) return null;
-  const isSubpathMap = typeof exports === "object" && exports !== null && !Array.isArray(exports) && Object.keys(exports).some((key) => key.startsWith("."));
+  const isSubpathMap =
+    typeof exports === "object" &&
+    exports !== null &&
+    !Array.isArray(exports) &&
+    Object.keys(exports).some((key) => key.startsWith("."));
   const entries: [string, unknown][] = isSubpathMap ? Object.entries(exports) : [[".", exports]];
   const wanted = subpath === "" ? "." : `./${subpath}`;
   let best: { readonly prefix: number; readonly target: unknown; readonly star: string } | null = null;
@@ -169,7 +181,8 @@ function exportsEntry(exports: unknown, subpath: string): { readonly target: unk
     const prefix = key.slice(0, star);
     const suffix = key.slice(star + 1);
     if (wanted.length < key.length || !wanted.startsWith(prefix) || !wanted.endsWith(suffix)) continue;
-    if (best === null || prefix.length > best.prefix) best = { prefix: prefix.length, target, star: wanted.slice(prefix.length, wanted.length - suffix.length) };
+    if (best === null || prefix.length > best.prefix)
+      best = { prefix: prefix.length, target, star: wanted.slice(prefix.length, wanted.length - suffix.length) };
   }
   return best;
 }
@@ -179,7 +192,9 @@ function exportTargets(target: unknown, star: string): string[] {
   if (typeof target === "string") return target.startsWith("./") ? [target.replaceAll("*", star)] : [];
   if (Array.isArray(target)) return target.flatMap((item: unknown) => exportTargets(item, star));
   if (typeof target !== "object" || target === null) return [];
-  return Object.entries(target).flatMap(([condition, value]: [string, unknown]) => (EXPORT_CONDITIONS.has(condition) ? exportTargets(value, star) : []));
+  return Object.entries(target).flatMap(([condition, value]: [string, unknown]) =>
+    EXPORT_CONDITIONS.has(condition) ? exportTargets(value, star) : []
+  );
 }
 
 function stringField(manifest: unknown, key: string): string | undefined {
@@ -207,11 +222,15 @@ function publicSubpaths(manifest: unknown): string[] {
   const subpaths: string[] = [];
   const exports: unknown = Reflect.get(manifest, "exports");
   if (typeof exports === "object" && exports !== null && !Array.isArray(exports)) {
-    for (const key of Object.keys(exports)) if (key.startsWith("./") && key.length > 2 && !key.includes("*") && key !== "./package.json") subpaths.push(key.slice(2));
+    for (const key of Object.keys(exports))
+      if (key.startsWith("./") && key.length > 2 && !key.includes("*") && key !== "./package.json")
+        subpaths.push(key.slice(2));
   }
   const files: unknown = Reflect.get(manifest, "files");
   if (Array.isArray(files)) {
-    for (const file of files) if (typeof file === "string" && DECLARATION.test(file) && !file.includes("*")) subpaths.push(file.replace(/^\.\//u, "").replace(DECLARATION, ""));
+    for (const file of files)
+      if (typeof file === "string" && DECLARATION.test(file) && !file.includes("*"))
+        subpaths.push(file.replace(/^\.\//u, "").replace(DECLARATION, ""));
   }
   return subpaths;
 }
@@ -271,7 +290,10 @@ class Resolver {
    */
   async #inPackage(root: string, subpath: string): Promise<Resolved | null> {
     const path = subpath === "" ? root : `${root}/${subpath}`;
-    const [manifest, node10] = await Promise.all([this.#read(`${root}/package.json`).then(parseManifest), this.#asPath(path)]);
+    const [manifest, node10] = await Promise.all([
+      this.#read(`${root}/package.json`).then(parseManifest),
+      this.#asPath(path)
+    ]);
     const exports = typeof manifest === "object" && manifest !== null ? Reflect.get(manifest, "exports") : undefined;
     const entry = exportsEntry(exports, subpath);
     const candidates = (entry === null ? [] : exportTargets(entry.target, entry.star)).flatMap((target) => {
@@ -281,7 +303,11 @@ class Resolver {
     const file = await this.#first(candidates);
     if (file === null || file === node10?.file) return node10;
     const types = relative(path, file);
-    const text = JSON.stringify(subpath === "" ? { name: stringField(manifest, "name"), version: stringField(manifest, "version"), types } : { types });
+    const text = JSON.stringify(
+      subpath === ""
+        ? { name: stringField(manifest, "name"), version: stringField(manifest, "version"), types }
+        : { types }
+    );
     return { kind: "exports", file, redirect: { path: `${path}/package.json`, text } };
   }
 
@@ -313,7 +339,11 @@ class Resolver {
  * those import or reference, transitively. A file nothing reaches stays out, however many a
  * package ships.
  */
-export async function acquirePackageTypes(manifestText: string | undefined, readFiles: ReadFiles, limits: PackageTypesLimits = PACKAGE_TYPES_LIMITS): Promise<PackageTypes> {
+export async function acquirePackageTypes(
+  manifestText: string | undefined,
+  readFiles: ReadFiles,
+  limits: PackageTypesLimits = PACKAGE_TYPES_LIMITS
+): Promise<PackageTypes> {
   const read = batchedReader(readFiles);
   const resolver = new Resolver(read);
   const files = new Map<string, string>();
@@ -324,7 +354,8 @@ export async function acquirePackageTypes(manifestText: string | undefined, read
   const keep = async (path: string): Promise<string | null> => {
     if (files.has(path)) return null;
     const text = await read(path);
-    if (text === null || files.has(path) || files.size >= limits.maxFiles || length + text.length > limits.maxLength) return null;
+    if (text === null || files.has(path) || files.size >= limits.maxFiles || length + text.length > limits.maxLength)
+      return null;
     files.set(path, text);
     length += text.length;
     return text;
@@ -364,24 +395,40 @@ export async function acquirePackageTypes(manifestText: string | undefined, read
     await visit(resolved.file);
   };
 
-  const follow = async (importer: string, reference: Reference): Promise<void> => include(await resolver.resolve(importer, reference));
+  const follow = async (importer: string, reference: Reference): Promise<void> =>
+    include(await resolver.resolve(importer, reference));
 
   await Promise.all(
     packageNamesFromManifest(manifestText).map(async (name) => {
       const entry = await resolver.resolve(PROJECT_ROOT_FILE, { kind: "module", specifier: name });
       // A package whose entry has no declarations may still offer typed subpaths, as `react` does through @types.
       if (entry !== null) typed.add(name);
-      const manifests = await Promise.all([`node_modules/${name}/package.json`, `node_modules/@types/${typesName(name)}/package.json`].map(read));
+      const manifests = await Promise.all(
+        [`node_modules/${name}/package.json`, `node_modules/@types/${typesName(name)}/package.json`].map(read)
+      );
       const subpaths = new Set(manifests.flatMap((text) => publicSubpaths(parseManifest(text))));
-      await Promise.all([include(entry), ...[...subpaths].map(async (subpath) => {
-        const resolved = await resolver.resolve(PROJECT_ROOT_FILE, { kind: "module", specifier: `${name}/${subpath}` });
-        if (resolved !== null && !augmentsOwnModule((await read(resolved.file)) ?? "", name)) await include(resolved);
-      })]);
+      await Promise.all([
+        include(entry),
+        ...[...subpaths].map(async (subpath) => {
+          const resolved = await resolver.resolve(PROJECT_ROOT_FILE, {
+            kind: "module",
+            specifier: `${name}/${subpath}`
+          });
+          if (resolved !== null && !augmentsOwnModule((await read(resolved.file)) ?? "", name)) await include(resolved);
+        })
+      ]);
     })
   );
   // @types/node and the like bring globals and modules (`process`, `node:fs`) nothing has to reference.
-  await Promise.all(typePackagesFromManifest(manifestText).map((name) => follow(PROJECT_ROOT_FILE, { kind: "module", specifier: name })));
+  await Promise.all(
+    typePackagesFromManifest(manifestText).map((name) => follow(PROJECT_ROOT_FILE, { kind: "module", specifier: name }))
+  );
   const nextEnv = await read(NEXT_ENV);
-  if (nextEnv !== null) await Promise.all(declarationReferences(nextEnv).filter((reference) => reference.kind === "types").map((reference) => follow(NEXT_ENV, reference)));
+  if (nextEnv !== null)
+    await Promise.all(
+      declarationReferences(nextEnv)
+        .filter((reference) => reference.kind === "types")
+        .map((reference) => follow(NEXT_ENV, reference))
+    );
   return { files, typed };
 }

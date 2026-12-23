@@ -18,7 +18,12 @@
 import { EXAMPLE_FILES } from "./example-templates.generated.ts";
 import type { ProjectTemplate, TemplateFile } from "./templates.ts";
 
-export type KernelOnlyTemplateId = "vite-vue" | "vite-svelte" | "vite-vanilla" | "node-express" | keyof typeof EXAMPLE_FILES;
+export type KernelOnlyTemplateId =
+  | "vite-vue"
+  | "vite-svelte"
+  | "vite-vanilla"
+  | "node-express"
+  | keyof typeof EXAMPLE_FILES;
 
 const VITE_SCRIPTS = {
   dev: "vite --host 127.0.0.1",
@@ -48,14 +53,14 @@ function indexHtml(title: string, entry: string): TemplateFile {
     path: "index.html",
     data: lines(
       "<!doctype html>",
-      "<html lang=\"en\">",
+      '<html lang="en">',
       "  <head>",
-      "    <meta charset=\"UTF-8\" />",
-      "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />",
+      '    <meta charset="UTF-8" />',
+      '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
       `    <title>${title}</title>`,
       "  </head>",
       "  <body>",
-      "    <div id=\"app\"></div>",
+      '    <div id="app"></div>',
       `    <script type="module" src="${entry}"></script>`,
       "  </body>",
       "</html>"
@@ -131,7 +136,10 @@ const STYLE_CSS: TemplateFile = {
   )
 };
 
-const message = (label: string): TemplateFile => ({ path: "src/message.ts", data: `export const label = "${label}";\n` });
+const message = (label: string): TemplateFile => ({
+  path: "src/message.ts",
+  data: `export const label = "${label}";\n`
+});
 
 function createViteVueTemplate(): ProjectTemplate {
   // Mirrors `npm create vite@latest -- --template vue-ts`, without vue-tsc.
@@ -147,8 +155,8 @@ function createViteVueTemplate(): ProjectTemplate {
       {
         path: "vite.config.ts",
         data: lines(
-          "import { defineConfig } from \"vite\";",
-          "import vue from \"@vitejs/plugin-vue\";",
+          'import { defineConfig } from "vite";',
+          'import vue from "@vitejs/plugin-vue";',
           "",
           "// https://vite.dev/config/",
           "export default defineConfig({",
@@ -160,10 +168,10 @@ function createViteVueTemplate(): ProjectTemplate {
       {
         path: "src/vite-env.d.ts",
         data: lines(
-          "/// <reference types=\"vite/client\" />",
+          '/// <reference types="vite/client" />',
           "",
-          "declare module \"*.vue\" {",
-          "  import type { DefineComponent } from \"vue\";",
+          'declare module "*.vue" {',
+          '  import type { DefineComponent } from "vue";',
           "  const component: DefineComponent<object, object, unknown>;",
           "  export default component;",
           "}"
@@ -172,27 +180,27 @@ function createViteVueTemplate(): ProjectTemplate {
       {
         path: "src/main.ts",
         data: lines(
-          "import { createApp } from \"vue\";",
-          "import \"./style.css\";",
-          "import App from \"./App.vue\";",
+          'import { createApp } from "vue";',
+          'import "./style.css";',
+          'import App from "./App.vue";',
           "",
-          "createApp(App).mount(\"#app\");"
+          'createApp(App).mount("#app");'
         )
       },
       {
         path: "src/App.vue",
         data: lines(
-          "<script setup lang=\"ts\">",
-          "import { ref } from \"vue\";",
-          "import { label } from \"./message\";",
+          '<script setup lang="ts">',
+          'import { ref } from "vue";',
+          'import { label } from "./message";',
           "",
           "const count = ref(1);",
           "</script>",
           "",
           "<template>",
           "  <h1>Vite + Vue + TS</h1>",
-          "  <div class=\"card\">",
-          "    <button type=\"button\" @click=\"count++\">{{ label }}:{{ count }}</button>",
+          '  <div class="card">',
+          '    <button type="button" @click="count++">{{ label }}:{{ count }}</button>',
           "    <p>Edit <code>src/App.vue</code> and save to test HMR</p>",
           "  </div>",
           "</template>",
@@ -225,8 +233,8 @@ function createViteSvelteTemplate(): ProjectTemplate {
       {
         path: "vite.config.ts",
         data: lines(
-          "import { defineConfig } from \"vite\";",
-          "import { svelte } from \"@sveltejs/vite-plugin-svelte\";",
+          'import { defineConfig } from "vite";',
+          'import { svelte } from "@sveltejs/vite-plugin-svelte";',
           "",
           "// https://vite.dev/config/",
           "export default defineConfig({",
@@ -237,16 +245,16 @@ function createViteSvelteTemplate(): ProjectTemplate {
       tsconfig(["src/**/*.ts", "src/**/*.svelte", "vite.config.ts"], { verbatimModuleSyntax: true }),
       {
         path: "src/vite-env.d.ts",
-        data: lines("/// <reference types=\"svelte\" />", "/// <reference types=\"vite/client\" />")
+        data: lines('/// <reference types="svelte" />', '/// <reference types="vite/client" />')
       },
       {
         path: "src/main.ts",
         data: lines(
-          "import { mount } from \"svelte\";",
-          "import \"./style.css\";",
-          "import App from \"./App.svelte\";",
+          'import { mount } from "svelte";',
+          'import "./style.css";',
+          'import App from "./App.svelte";',
           "",
-          "const app = mount(App, { target: document.getElementById(\"app\")! });",
+          'const app = mount(App, { target: document.getElementById("app")! });',
           "",
           "export default app;"
         )
@@ -254,15 +262,15 @@ function createViteSvelteTemplate(): ProjectTemplate {
       {
         path: "src/App.svelte",
         data: lines(
-          "<script lang=\"ts\">",
-          "  import { label } from \"./message\";",
+          '<script lang="ts">',
+          '  import { label } from "./message";',
           "",
           "  let count = $state(1);",
           "</script>",
           "",
           "<h1>Vite + Svelte + TS</h1>",
-          "<div class=\"card\">",
-          "  <button type=\"button\" onclick={() => (count += 1)}>{label}:{count}</button>",
+          '<div class="card">',
+          '  <button type="button" onclick={() => (count += 1)}>{label}:{count}</button>',
           "  <p>Edit <code>src/App.svelte</code> and save to test HMR</p>",
           "</div>",
           "",
@@ -291,28 +299,28 @@ function createViteVanillaTemplate(): ProjectTemplate {
       viteManifest("vite-vanilla-ts", {}),
       indexHtml("Vite + TS", "/src/main.ts"),
       tsconfig(["src"]),
-      { path: "src/vite-env.d.ts", data: "/// <reference types=\"vite/client\" />\n" },
+      { path: "src/vite-env.d.ts", data: '/// <reference types="vite/client" />\n' },
       {
         path: "src/main.ts",
         data: lines(
-          "import \"./style.css\";",
-          "import { setupCounter } from \"./counter\";",
+          'import "./style.css";',
+          'import { setupCounter } from "./counter";',
           "",
-          "document.querySelector<HTMLDivElement>(\"#app\")!.innerHTML = `",
+          'document.querySelector<HTMLDivElement>("#app")!.innerHTML = `',
           "  <h1>Vite + TypeScript</h1>",
-          "  <div class=\"card\">",
-          "    <button id=\"counter\" type=\"button\"></button>",
+          '  <div class="card">',
+          '    <button id="counter" type="button"></button>',
           "    <p>Edit <code>src/style.css</code> and save to test HMR</p>",
           "  </div>",
           "`;",
           "",
-          "setupCounter(document.querySelector<HTMLButtonElement>(\"#counter\")!);"
+          'setupCounter(document.querySelector<HTMLButtonElement>("#counter")!);'
         )
       },
       {
         path: "src/counter.ts",
         data: lines(
-          "import { label } from \"./message\";",
+          'import { label } from "./message";',
           "",
           "export function setupCounter(element: HTMLButtonElement) {",
           "  let counter = 1;",
@@ -320,7 +328,7 @@ function createViteVanillaTemplate(): ProjectTemplate {
           "    counter = count;",
           "    element.textContent = `${label}:${counter}`;",
           "  };",
-          "  element.addEventListener(\"click\", () => setCounter(counter + 1));",
+          '  element.addEventListener("click", () => setCounter(counter + 1));',
           "  setCounter(1);",
           "}"
         )
@@ -358,17 +366,17 @@ function createNodeExpressTemplate(): ProjectTemplate {
       {
         path: "src/index.js",
         data: lines(
-          "import express from \"express\";",
-          "import { routes } from \"./routes.js\";",
+          'import express from "express";',
+          'import { routes } from "./routes.js";',
           "",
           "const app = express();",
           "const port = Number(process.env.PORT ?? 3000);",
           "",
           "app.use(express.json());",
-          "app.use(express.static(\"public\"));",
-          "app.use(\"/api\", routes);",
+          'app.use(express.static("public"));',
+          'app.use("/api", routes);',
           "",
-          "app.listen(port, \"127.0.0.1\", () => {",
+          'app.listen(port, "127.0.0.1", () => {',
           "  console.log(`Server listening on http://127.0.0.1:${port}`);",
           "});"
         )
@@ -376,16 +384,16 @@ function createNodeExpressTemplate(): ProjectTemplate {
       {
         path: "src/routes.js",
         data: lines(
-          "import { Router } from \"express\";",
+          'import { Router } from "express";',
           "",
           "export const routes = Router();",
           "",
-          "routes.get(\"/hello\", (request, response) => {",
-          "  const name = request.query.name ?? \"nuriteo\";",
+          'routes.get("/hello", (request, response) => {',
+          '  const name = request.query.name ?? "nuriteo";',
           "  response.json({ message: `Hello, ${name}!` });",
           "});",
           "",
-          "routes.post(\"/echo\", (request, response) => {",
+          'routes.post("/echo", (request, response) => {',
           "  response.json({ received: request.body });",
           "});"
         )
@@ -394,24 +402,24 @@ function createNodeExpressTemplate(): ProjectTemplate {
         path: "public/index.html",
         data: lines(
           "<!doctype html>",
-          "<html lang=\"en\">",
+          '<html lang="en">',
           "  <head>",
-          "    <meta charset=\"UTF-8\" />",
-          "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />",
+          '    <meta charset="UTF-8" />',
+          '    <meta name="viewport" content="width=device-width, initial-scale=1.0" />',
           "    <title>Node.js + Express</title>",
-          "    <link rel=\"stylesheet\" href=\"/style.css\" />",
+          '    <link rel="stylesheet" href="/style.css" />',
           "  </head>",
           "  <body>",
           "    <main>",
           "      <h1>Node.js + Express</h1>",
           "      <p>Edit <code>src/routes.js</code> and save: the server restarts with your change.</p>",
-          "      <button id=\"hello\" type=\"button\">GET /api/hello</button>",
-          "      <pre id=\"result\"></pre>",
+          '      <button id="hello" type="button">GET /api/hello</button>',
+          '      <pre id="result"></pre>',
           "    </main>",
           "    <script>",
-          "      document.querySelector(\"#hello\").addEventListener(\"click\", async () => {",
-          "        const response = await fetch(\"/api/hello\");",
-          "        document.querySelector(\"#result\").textContent = JSON.stringify(await response.json(), null, 2);",
+          '      document.querySelector("#hello").addEventListener("click", async () => {',
+          '        const response = await fetch("/api/hello");',
+          '        document.querySelector("#result").textContent = JSON.stringify(await response.json(), null, 2);',
           "      });",
           "    </script>",
           "  </body>",
@@ -471,5 +479,11 @@ const EXAMPLE_TEMPLATES: readonly ProjectTemplate[] = [
 ];
 
 export function listKernelOnlyTemplates(): ProjectTemplate[] {
-  return [createViteVueTemplate(), createViteSvelteTemplate(), createViteVanillaTemplate(), createNodeExpressTemplate(), ...EXAMPLE_TEMPLATES];
+  return [
+    createViteVueTemplate(),
+    createViteSvelteTemplate(),
+    createViteVanillaTemplate(),
+    createNodeExpressTemplate(),
+    ...EXAMPLE_TEMPLATES
+  ];
 }

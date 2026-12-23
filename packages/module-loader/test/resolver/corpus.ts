@@ -33,7 +33,8 @@ function objectKeys(value: unknown): string[] {
 
 function firstFile(dir: string): string | undefined {
   try {
-    return fs.readdirSync(dir, { withFileTypes: true }).find((entry) => entry.isFile() && SOURCE.test(entry.name))?.name;
+    return fs.readdirSync(dir, { withFileTypes: true }).find((entry) => entry.isFile() && SOURCE.test(entry.name))
+      ?.name;
   } catch {
     return undefined;
   }
@@ -57,7 +58,8 @@ export async function harvest(roots: readonly string[]): Promise<Pair[]> {
       try {
         const [imports] = parse(source);
         for (const entry of imports) {
-          if (entry.type === "import-meta" || entry.specifier === undefined || (entry.type === "dynamic" && entry.glob)) continue;
+          if (entry.type === "import-meta" || entry.specifier === undefined || (entry.type === "dynamic" && entry.glob))
+            continue;
           add({ mode: "import", parent: file, specifier: entry.specifier });
         }
       } catch {
@@ -69,7 +71,24 @@ export async function harvest(roots: readonly string[]): Promise<Pair[]> {
       }
     });
     for (const parent of consumers) {
-      for (const specifier of ["fs", "node:fs", "fs/promises", "node:test", "test", "node:nope", "data:text/javascript,export default 1", "./missing.js", "./node_modules", ".", "..", "/", "#nope", "@scope", "%invalid", "nope-package"]) {
+      for (const specifier of [
+        "fs",
+        "node:fs",
+        "fs/promises",
+        "node:test",
+        "test",
+        "node:nope",
+        "data:text/javascript,export default 1",
+        "./missing.js",
+        "./node_modules",
+        ".",
+        "..",
+        "/",
+        "#nope",
+        "@scope",
+        "%invalid",
+        "nope-package"
+      ]) {
         add({ mode: "import", parent, specifier });
         add({ mode: "require", parent, specifier });
       }

@@ -36,10 +36,7 @@ await invalidRequestsFailBeforeFetch();
 async function duplicateContract(): Promise<void> {
   const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
   const location = `/api/v1/workspaces/users/${USER_ID}/projects/${COPY_ID}`;
-  const queue = [
-    json(duplicatePayload(false), 201, { location }),
-    json(duplicatePayload(true), 200, { location })
-  ];
+  const queue = [json(duplicatePayload(false), 201, { location }), json(duplicatePayload(true), 200, { location })];
   const client = createApiClient({
     fetch: async (input, init) => {
       calls.push({ url: String(input), init });
@@ -52,52 +49,69 @@ async function duplicateContract(): Promise<void> {
     name: "Copy",
     idempotencyKey: "duplicate-request-01"
   };
-  const created = await duplicateProject(client, {
-    owner: ORGANIZATION,
-    projectId: PROJECT_ID,
-    ...destination
-  }, { csrfToken: CSRF });
-  const shared = await duplicateSharedProject(client, { token: TOKEN, ...destination }, {
-    csrfToken: CSRF
-  });
+  const created = await duplicateProject(
+    client,
+    {
+      owner: ORGANIZATION,
+      projectId: PROJECT_ID,
+      ...destination
+    },
+    { csrfToken: CSRF }
+  );
+  const shared = await duplicateSharedProject(
+    client,
+    { token: TOKEN, ...destination },
+    {
+      csrfToken: CSRF
+    }
+  );
   assert.equal(created.location, location);
   assert.equal(created.data.idempotentRetry, false);
   assert.equal(shared.data.idempotentRetry, true);
-  assert.deepEqual(calls.map(({ url, init }) => ({
-    url,
-    body: JSON.parse(String(init?.body)),
-    csrf: new Headers(init?.headers).get("x-csrf-token"),
-    idempotency: new Headers(init?.headers).get("idempotency-key")
-  })), [
-    {
-      url: `/api/v1/workspaces/organizations/${ORGANIZATION_ID}/projects/${PROJECT_ID}/duplicates`,
-      body: { destinationOwner: OWNER, slug: "copy", name: "Copy" },
-      csrf: CSRF,
-      idempotency: "duplicate-request-01"
-    },
-    {
-      url: `/api/v1/project-share-links/${TOKEN}/duplicates`,
-      body: { destinationOwner: OWNER, slug: "copy", name: "Copy" },
-      csrf: CSRF,
-      idempotency: "duplicate-request-01"
-    }
-  ]);
+  assert.deepEqual(
+    calls.map(({ url, init }) => ({
+      url,
+      body: JSON.parse(String(init?.body)),
+      csrf: new Headers(init?.headers).get("x-csrf-token"),
+      idempotency: new Headers(init?.headers).get("idempotency-key")
+    })),
+    [
+      {
+        url: `/api/v1/workspaces/organizations/${ORGANIZATION_ID}/projects/${PROJECT_ID}/duplicates`,
+        body: { destinationOwner: OWNER, slug: "copy", name: "Copy" },
+        csrf: CSRF,
+        idempotency: "duplicate-request-01"
+      },
+      {
+        url: `/api/v1/project-share-links/${TOKEN}/duplicates`,
+        body: { destinationOwner: OWNER, slug: "copy", name: "Copy" },
+        csrf: CSRF,
+        idempotency: "duplicate-request-01"
+      }
+    ]
+  );
 
   // A copy in a different workspace or with a wrong Location fails closed.
   await assert.rejects(
-    () => duplicateProject(
-      single({ ...duplicatePayload(false), project: { ...duplicatePayload(false).project, ownerId: ORGANIZATION_ID } }, 201, { location }),
-      { owner: OWNER, projectId: PROJECT_ID, ...destination },
-      { csrfToken: CSRF }
-    ),
+    () =>
+      duplicateProject(
+        single(
+          { ...duplicatePayload(false), project: { ...duplicatePayload(false).project, ownerId: ORGANIZATION_ID } },
+          201,
+          { location }
+        ),
+        { owner: OWNER, projectId: PROJECT_ID, ...destination },
+        { csrfToken: CSRF }
+      ),
     ApiInvalidResponseError
   );
   await assert.rejects(
-    () => duplicateProject(
-      single(duplicatePayload(false), 201, { location: "/elsewhere" }),
-      { owner: OWNER, projectId: PROJECT_ID, ...destination },
-      { csrfToken: CSRF }
-    ),
+    () =>
+      duplicateProject(
+        single(duplicatePayload(false), 201, { location: "/elsewhere" }),
+        { owner: OWNER, projectId: PROJECT_ID, ...destination },
+        { csrfToken: CSRF }
+      ),
     ApiInvalidResponseError
   );
 }
@@ -108,39 +122,49 @@ async function originContract(): Promise<void> {
     projectId: PROJECT_ID
   });
   assert.equal(none.data.origin, null);
-  const project = await getProjectOrigin(single({
-    origin: {
-      kind: "project",
-      duplicatedAt: "2026-12-01T00:00:00Z",
-      sourceName: "Source",
-      sourceProject: { id: PROJECT_ID, ownerType: "organization", ownerId: ORGANIZATION_ID },
-      sourcePublicId: null,
-      sourceVersionNumber: null
-    }
-  }), { owner: OWNER, projectId: COPY_ID });
+  const project = await getProjectOrigin(
+    single({
+      origin: {
+        kind: "project",
+        duplicatedAt: "2026-12-01T00:00:00Z",
+        sourceName: "Source",
+        sourceProject: { id: PROJECT_ID, ownerType: "organization", ownerId: ORGANIZATION_ID },
+        sourcePublicId: null,
+        sourceVersionNumber: null
+      }
+    }),
+    { owner: OWNER, projectId: COPY_ID }
+  );
   assert.equal(project.data.origin?.sourceProject?.id, PROJECT_ID);
-  const example = await getProjectOrigin(single({
-    origin: {
-      kind: "published-example",
-      duplicatedAt: "2026-12-01T00:00:00Z",
-      sourceName: null,
-      sourceProject: null,
-      sourcePublicId: PUBLIC_ID,
-      sourceVersionNumber: 2
-    }
-  }), { owner: OWNER, projectId: COPY_ID });
-  assert.equal(example.data.origin?.sourcePublicId, PUBLIC_ID);
-  await assert.rejects(
-    () => getProjectOrigin(single({
+  const example = await getProjectOrigin(
+    single({
       origin: {
         kind: "published-example",
         duplicatedAt: "2026-12-01T00:00:00Z",
         sourceName: null,
-        sourceProject: { id: PROJECT_ID, ownerType: "user", ownerId: USER_ID },
+        sourceProject: null,
         sourcePublicId: PUBLIC_ID,
         sourceVersionNumber: 2
       }
-    }), { owner: OWNER, projectId: COPY_ID }),
+    }),
+    { owner: OWNER, projectId: COPY_ID }
+  );
+  assert.equal(example.data.origin?.sourcePublicId, PUBLIC_ID);
+  await assert.rejects(
+    () =>
+      getProjectOrigin(
+        single({
+          origin: {
+            kind: "published-example",
+            duplicatedAt: "2026-12-01T00:00:00Z",
+            sourceName: null,
+            sourceProject: { id: PROJECT_ID, ownerType: "user", ownerId: USER_ID },
+            sourcePublicId: PUBLIC_ID,
+            sourceVersionNumber: 2
+          }
+        }),
+        { owner: OWNER, projectId: COPY_ID }
+      ),
     ApiInvalidResponseError
   );
 }
@@ -166,18 +190,26 @@ async function shareLinkManagementContract(): Promise<void> {
   const listed = await listProjectShareLinks(client, { owner: ORGANIZATION, projectId: PROJECT_ID });
   assert.equal(listed.data.items.length, 2);
   const expiresAt = new Date(Date.now() + 86_400_000).toISOString().replace(/\.\d+Z$/u, "Z");
-  const created = await createProjectShareLink(client, {
-    owner: ORGANIZATION,
-    projectId: PROJECT_ID,
-    scope: "organization",
-    expiresAt
-  }, { csrfToken: CSRF });
+  const created = await createProjectShareLink(
+    client,
+    {
+      owner: ORGANIZATION,
+      projectId: PROJECT_ID,
+      scope: "organization",
+      expiresAt
+    },
+    { csrfToken: CSRF }
+  );
   assert.equal(created.data.token, TOKEN);
-  await revokeProjectShareLink(client, {
-    owner: ORGANIZATION,
-    projectId: PROJECT_ID,
-    linkId: LINK_ID
-  }, { csrfToken: CSRF });
+  await revokeProjectShareLink(
+    client,
+    {
+      owner: ORGANIZATION,
+      projectId: PROJECT_ID,
+      linkId: LINK_ID
+    },
+    { csrfToken: CSRF }
+  );
   const base = `/api/v1/workspaces/organizations/${ORGANIZATION_ID}/projects/${PROJECT_ID}/share-links`;
   assert.deepEqual(calls, [
     { method: "GET", url: base, body: undefined, csrf: null },
@@ -191,62 +223,114 @@ async function shareLinkManagementContract(): Promise<void> {
     ApiInvalidResponseError
   );
   await assert.rejects(
-    () => createProjectShareLink(single({ link: link("active"), token: "short" }, 201), {
-      owner: OWNER, projectId: PROJECT_ID, scope: "anyone", expiresAt: null
-    }, { csrfToken: CSRF }),
+    () =>
+      createProjectShareLink(
+        single({ link: link("active"), token: "short" }, 201),
+        {
+          owner: OWNER,
+          projectId: PROJECT_ID,
+          scope: "anyone",
+          expiresAt: null
+        },
+        { csrfToken: CSRF }
+      ),
     ApiInvalidResponseError
   );
   await assert.rejects(
-    () => listProjectShareLinks(single({ items: [{ ...link("active"), tokenDigest: "x" }] }), {
-      owner: OWNER, projectId: PROJECT_ID
-    }),
+    () =>
+      listProjectShareLinks(single({ items: [{ ...link("active"), tokenDigest: "x" }] }), {
+        owner: OWNER,
+        projectId: PROJECT_ID
+      }),
     ApiInvalidResponseError
   );
 }
 
 async function sharedProjectContract(): Promise<void> {
-  const shared = await getSharedProject(single({
-    name: "Shared",
-    template: "vite-react",
-    scope: "anyone",
-    expiresAt: null,
-    version: 3,
-    hasContent: true
-  }), { token: TOKEN });
+  const shared = await getSharedProject(
+    single({
+      name: "Shared",
+      template: "vite-react",
+      scope: "anyone",
+      expiresAt: null,
+      version: 3,
+      hasContent: true
+    }),
+    { token: TOKEN }
+  );
   assert.equal(shared.data.name, "Shared");
   assert.equal(projectShareLinkContentPath({ token: TOKEN }), `/project-share-links/${TOKEN}/content`);
   assert.equal(isProjectShareToken(TOKEN), true);
   assert.equal(isProjectShareToken(`${TOKEN}x`), false);
   await assert.rejects(
-    () => getSharedProject(single({
-      name: "Shared", template: "vite-react", scope: "anyone", expiresAt: null, version: 3,
-      hasContent: true, projectId: PROJECT_ID
-    }), { token: TOKEN }),
+    () =>
+      getSharedProject(
+        single({
+          name: "Shared",
+          template: "vite-react",
+          scope: "anyone",
+          expiresAt: null,
+          version: 3,
+          hasContent: true,
+          projectId: PROJECT_ID
+        }),
+        { token: TOKEN }
+      ),
     ApiInvalidResponseError
   );
 }
 
 async function invalidRequestsFailBeforeFetch(): Promise<void> {
   let fetched = false;
-  const client = createApiClient({ fetch: async () => { fetched = true; return json({}); } });
+  const client = createApiClient({
+    fetch: async () => {
+      fetched = true;
+      return json({});
+    }
+  });
   await assert.rejects(() => getSharedProject(client, { token: "nrt_share_short" }), ApiConfigurationError);
   await assert.rejects(
-    () => createProjectShareLink(client, {
-      owner: OWNER, projectId: PROJECT_ID, scope: "organization", expiresAt: null
-    }, { csrfToken: CSRF }),
+    () =>
+      createProjectShareLink(
+        client,
+        {
+          owner: OWNER,
+          projectId: PROJECT_ID,
+          scope: "organization",
+          expiresAt: null
+        },
+        { csrfToken: CSRF }
+      ),
     ApiConfigurationError
   );
   await assert.rejects(
-    () => createProjectShareLink(client, {
-      owner: OWNER, projectId: PROJECT_ID, scope: "anyone", expiresAt: "2000-01-01T00:00:00Z"
-    }, { csrfToken: CSRF }),
+    () =>
+      createProjectShareLink(
+        client,
+        {
+          owner: OWNER,
+          projectId: PROJECT_ID,
+          scope: "anyone",
+          expiresAt: "2000-01-01T00:00:00Z"
+        },
+        { csrfToken: CSRF }
+      ),
     ApiConfigurationError
   );
   await assert.rejects(
-    () => duplicateProject(client, {
-      owner: OWNER, projectId: PROJECT_ID, destinationOwner: OWNER, slug: "Bad Slug",
-      name: "Copy", idempotencyKey: "duplicate-request-01"
-    }, { csrfToken: CSRF }),
+    () =>
+      duplicateProject(
+        client,
+        {
+          owner: OWNER,
+          projectId: PROJECT_ID,
+          destinationOwner: OWNER,
+          slug: "Bad Slug",
+          name: "Copy",
+          idempotencyKey: "duplicate-request-01"
+        },
+        { csrfToken: CSRF }
+      ),
     ApiConfigurationError
   );
   assert.equal(fetched, false);

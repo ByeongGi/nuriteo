@@ -19,7 +19,12 @@ if (!assertions.some((item) => ["api", "browser", "container", "database", "obje
   throw new Error("at least one runtime assertion is required");
 }
 for (const item of assertions) {
-  if (item?.status !== "PASS" || typeof item.name !== "string" || item.name.length === 0 || !assertionKinds.has(item.kind)) {
+  if (
+    item?.status !== "PASS" ||
+    typeof item.name !== "string" ||
+    item.name.length === 0 ||
+    !assertionKinds.has(item.kind)
+  ) {
     throw new Error("only named passing assertions may be recorded");
   }
 }
@@ -38,9 +43,11 @@ fs.mkdirSync(evidenceDirectory, { recursive: true, mode: 0o700 });
 const relative = `evidence/${stage}.json`;
 const bytes = Buffer.from(`${JSON.stringify(evidence)}\n`);
 fs.writeFileSync(path.join(path.dirname(reportFile), relative), bytes, { mode: 0o600 });
-process.stdout.write(JSON.stringify({
-  stage,
-  status: "PASS",
-  evidence: relative,
-  sha256: `sha256:${crypto.createHash("sha256").update(bytes).digest("hex")}`
-}));
+process.stdout.write(
+  JSON.stringify({
+    stage,
+    status: "PASS",
+    evidence: relative,
+    sha256: `sha256:${crypto.createHash("sha256").update(bytes).digest("hex")}`
+  })
+);

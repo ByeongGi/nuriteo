@@ -56,7 +56,11 @@ export function globUnescape(pattern: string): string {
 }
 
 /** A bracket expression starting at `start` (the `[`): the regex class and where it ends, or undefined if unterminated. */
-function bracket(pattern: string, start: number, flags: GlobFlags): { readonly regex: string; readonly end: number } | undefined {
+function bracket(
+  pattern: string,
+  start: number,
+  flags: GlobFlags
+): { readonly regex: string; readonly end: number } | undefined {
   let at = start + 1;
   let negate = false;
   if (pattern[at] === "!" || (pattern[at] === "^" && flags.bangOnly !== true)) {
@@ -70,7 +74,14 @@ function bracket(pattern: string, start: number, flags: GlobFlags): { readonly r
     if (char === "]" && !first) {
       const exclude = flags.pathname === true ? "/" : "";
       if (body === "") return { regex: negate ? `[^${exclude === "" ? "" : "\\/"}]` : "(?!)", end: at };
-      return { regex: negate ? `[^${body}${exclude === "" ? "" : "\\/"}]` : flags.pathname === true ? `(?!\\/)[${body}]` : `[${body}]`, end: at };
+      return {
+        regex: negate
+          ? `[^${body}${exclude === "" ? "" : "\\/"}]`
+          : flags.pathname === true
+            ? `(?!\\/)[${body}]`
+            : `[${body}]`,
+        end: at
+      };
     }
     first = false;
     if (char === "[" && pattern[at + 1] === ":") {

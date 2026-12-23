@@ -23,25 +23,37 @@ assert.equal(Object.isFrozen(PROJECT_BUNDLE_ADMISSION_CONTRACT), true);
 assert.equal(Object.isFrozen(PROJECT_BUNDLE_ADMISSION_CONTRACT.defaults), true);
 assert.equal(Object.isFrozen(PROJECT_BUNDLE_ADMISSION_CONTRACT.systemExclusions.directoryNames), true);
 
-const normalized = validateProjectBundleV1Projection(projection([
-  file("src/cafe\u0301.ts", "café"),
-  file("README.md", "read me")
-]));
-assert.deepEqual(normalized.files.map((entry) => entry.path), ["README.md", "src/café.ts"]);
+const normalized = validateProjectBundleV1Projection(
+  projection([file("src/cafe\u0301.ts", "café"), file("README.md", "read me")])
+);
+assert.deepEqual(
+  normalized.files.map((entry) => entry.path),
+  ["README.md", "src/café.ts"]
+);
 assert.equal(Object.isFrozen(normalized), true);
 assert.equal(Object.isFrozen(normalized.files), true);
 assert.equal(Object.isFrozen(normalized.files[0]), true);
 
 for (const path of [
-  "", "/absolute", "C:/absolute", "../escape", "a/../escape", "a/./file", "a//file", "a/file/", "a\\file",
-  "a\0file", "a\nfile", "a/\ud800file"
+  "",
+  "/absolute",
+  "C:/absolute",
+  "../escape",
+  "a/../escape",
+  "a/./file",
+  "a//file",
+  "a/file/",
+  "a\\file",
+  "a\0file",
+  "a\nfile",
+  "a/\ud800file"
 ]) {
   expectValidationError(() => validateProjectBundleV1Projection(projection([file(path)])), "INVALID_PATH");
 }
-expectValidationError(() => validateProjectBundleV1Projection(projection([
-  file("src/cafe\u0301.ts"),
-  file("src/café.ts")
-])), "DUPLICATE_PATH");
+expectValidationError(
+  () => validateProjectBundleV1Projection(projection([file("src/cafe\u0301.ts"), file("src/café.ts")])),
+  "DUPLICATE_PATH"
+);
 
 const segmentAtLimit = "a".repeat(255);
 assert.equal(validateProjectBundleV1Projection(projection([file(segmentAtLimit)])).files[0]?.path, segmentAtLimit);
@@ -52,26 +64,27 @@ assert.equal(validateProjectBundleV1Projection(projection([file(pathAtLimit)])).
 expectValidationError(() => validateProjectBundleV1Projection(projection([file(`${pathAtLimit}d`)])), "INVALID_PATH");
 const depthAtLimit = Array.from({ length: 32 }, () => "a").join("/");
 assert.equal(validateProjectBundleV1Projection(projection([file(depthAtLimit)])).files.length, 1);
-expectValidationError(
-  () => validateProjectBundleV1Projection(projection([file(`${depthAtLimit}/a`)])),
-  "INVALID_PATH"
-);
+expectValidationError(() => validateProjectBundleV1Projection(projection([file(`${depthAtLimit}/a`)])), "INVALID_PATH");
 
 const maxFile = new Uint8Array(16 * MEBIBYTE);
 assert.equal(validateProjectBundleV1Projection(projection([file("max.bin", maxFile, "binary")])).files.length, 1);
 expectValidationError(
-  () => validateProjectBundleV1Projection(projection([file("too-large.bin", new Uint8Array(16 * MEBIBYTE + 1), "binary")])),
+  () =>
+    validateProjectBundleV1Projection(projection([file("too-large.bin", new Uint8Array(16 * MEBIBYTE + 1), "binary")])),
   "FILE_TOO_LARGE"
 );
-assert.equal(validateProjectBundleV1Projection(
-  projection([file("logical.bin", maxFile, "binary")]),
-  { maxLogicalBytes: 16 * MEBIBYTE }
-).files.length, 1);
+assert.equal(
+  validateProjectBundleV1Projection(projection([file("logical.bin", maxFile, "binary")]), {
+    maxLogicalBytes: 16 * MEBIBYTE
+  }).files.length,
+  1
+);
 expectValidationError(
-  () => validateProjectBundleV1Projection(
-    projection([file("logical.bin", maxFile, "binary"), file("extra", Uint8Array.of(1), "binary")]),
-    { maxLogicalBytes: 16 * MEBIBYTE }
-  ),
+  () =>
+    validateProjectBundleV1Projection(
+      projection([file("logical.bin", maxFile, "binary"), file("extra", Uint8Array.of(1), "binary")]),
+      { maxLogicalBytes: 16 * MEBIBYTE }
+    ),
   "LOGICAL_SIZE_EXCEEDED"
 );
 
@@ -95,25 +108,28 @@ for (const limits of [
   { maxPathBytes: 1_025 },
   { unexpected: 1 }
 ]) {
-  expectValidationError(
-    () => validateProjectBundleV1Projection(projection([file("ok")]), limits),
-    "INVALID_LIMITS"
-  );
+  expectValidationError(() => validateProjectBundleV1Projection(projection([file("ok")]), limits), "INVALID_LIMITS");
 }
-assert.equal(validateProjectBundleV1Projection(projection([file("ok", Uint8Array.of(1), "binary")]), {
-  maxFileBytes: 1,
-  maxLogicalBytes: 16 * MEBIBYTE,
-  maxFiles: 1,
-  maxDepth: 8,
-  maxPathBytes: 256
-}).files.length, 1);
-assert.equal(validateProjectBundleV1Projection(projection([file("ok")]), {
-  maxFileBytes: 16 * MEBIBYTE,
-  maxLogicalBytes: 256 * MEBIBYTE,
-  maxFiles: 2_500,
-  maxDepth: 64,
-  maxPathBytes: 1_024
-}).files.length, 1);
+assert.equal(
+  validateProjectBundleV1Projection(projection([file("ok", Uint8Array.of(1), "binary")]), {
+    maxFileBytes: 1,
+    maxLogicalBytes: 16 * MEBIBYTE,
+    maxFiles: 1,
+    maxDepth: 8,
+    maxPathBytes: 256
+  }).files.length,
+  1
+);
+assert.equal(
+  validateProjectBundleV1Projection(projection([file("ok")]), {
+    maxFileBytes: 16 * MEBIBYTE,
+    maxLogicalBytes: 256 * MEBIBYTE,
+    maxFiles: 2_500,
+    maxDepth: 64,
+    maxPathBytes: 1_024
+  }).files.length,
+  1
+);
 
 const ignoreRules = [
   "*.log",
@@ -130,88 +146,99 @@ const ignoreRules = [
   "\\#notes",
   "\\!bang"
 ].join("\n");
-const ignored = validateProjectBundleV1Projection(projection([
-  file(".nuriteoignore", ignoreRules),
-  file("debug.log"),
-  file("important.log"),
-  file("src/debug.log"),
-  file("build/drop.js"),
-  file("build/keep.js"),
-  file("nested/drop1.js"),
-  file("nested/a/b/drop2.js"),
-  file("nested/a/b/drop20.js"),
-  file("root-only.txt"),
-  file("nested/root-only.txt"),
-  file("file-2.tmp"),
-  file("file-a.tmp"),
-  file("file-7.cache"),
-  file("file-a.cache"),
-  file("axxb.txt"),
-  file("a/x/b.txt"),
-  file("#notes"),
-  file("!bang")
-]));
-assert.deepEqual(ignored.files.map((entry) => entry.path), [
-  ".nuriteoignore",
-  "a/x/b.txt",
-  "build/keep.js",
-  "file-a.cache",
-  "file-a.tmp",
-  "important.log",
-  "nested/a/b/drop20.js",
-  "nested/root-only.txt"
-]);
+const ignored = validateProjectBundleV1Projection(
+  projection([
+    file(".nuriteoignore", ignoreRules),
+    file("debug.log"),
+    file("important.log"),
+    file("src/debug.log"),
+    file("build/drop.js"),
+    file("build/keep.js"),
+    file("nested/drop1.js"),
+    file("nested/a/b/drop2.js"),
+    file("nested/a/b/drop20.js"),
+    file("root-only.txt"),
+    file("nested/root-only.txt"),
+    file("file-2.tmp"),
+    file("file-a.tmp"),
+    file("file-7.cache"),
+    file("file-a.cache"),
+    file("axxb.txt"),
+    file("a/x/b.txt"),
+    file("#notes"),
+    file("!bang")
+  ])
+);
+assert.deepEqual(
+  ignored.files.map((entry) => entry.path),
+  [
+    ".nuriteoignore",
+    "a/x/b.txt",
+    "build/keep.js",
+    "file-a.cache",
+    "file-a.tmp",
+    "important.log",
+    "nested/a/b/drop20.js",
+    "nested/root-only.txt"
+  ]
+);
 
-const parentStillExcluded = validateProjectBundleV1Projection(projection([
-  file(".nuriteoignore", "dist/\n!dist/keep.js\n"),
-  file("dist/keep.js"),
-  file("dist/drop.js")
-]));
-assert.deepEqual(parentStillExcluded.files.map((entry) => entry.path), [".nuriteoignore"]);
-const parentReincluded = validateProjectBundleV1Projection(projection([
-  file(".nuriteoignore", "dist/\n!dist/\ndist/*\n!dist/keep.js\n"),
-  file("dist/keep.js"),
-  file("dist/drop.js")
-]));
-assert.deepEqual(parentReincluded.files.map((entry) => entry.path), [".nuriteoignore", "dist/keep.js"]);
+const parentStillExcluded = validateProjectBundleV1Projection(
+  projection([file(".nuriteoignore", "dist/\n!dist/keep.js\n"), file("dist/keep.js"), file("dist/drop.js")])
+);
+assert.deepEqual(
+  parentStillExcluded.files.map((entry) => entry.path),
+  [".nuriteoignore"]
+);
+const parentReincluded = validateProjectBundleV1Projection(
+  projection([
+    file(".nuriteoignore", "dist/\n!dist/\ndist/*\n!dist/keep.js\n"),
+    file("dist/keep.js"),
+    file("dist/drop.js")
+  ])
+);
+assert.deepEqual(
+  parentReincluded.files.map((entry) => entry.path),
+  [".nuriteoignore", "dist/keep.js"]
+);
 
-const immutableExclusions = validateProjectBundleV1Projection(projection([
-  file(".nuriteoignore", ["!.env", "!.env.local", "!.git/", "!node_modules/", "!run.pid", "!server.lock"].join("\n")),
-  file(".git/config"),
-  file("vendor/node_modules/index.js"),
-  file(".pnpm-store/index"),
-  file(".yarn/cache/package.zip"),
-  file("vendor/.yarn/cache/package.zip"),
-  file(".nuriteo/cache/state"),
-  file(".nuriteo/runtime/state"),
-  file(".nuriteo/temp/state"),
-  file(".nuriteo/tmp/state"),
-  file("run.pid"),
-  file("run.sock"),
-  file("server.lock"),
-  file("runtime.lock"),
-  file(".env"),
-  file("config/.env.local"),
-  file(".env.example"),
-  file("config/.env.sample"),
-  file(".env.template"),
-  file("yarn.lock"),
-  file("Cargo.lock")
-]));
-assert.deepEqual(immutableExclusions.files.map((entry) => entry.path), [
-  ".env.example",
-  ".env.template",
-  ".nuriteoignore",
-  "Cargo.lock",
-  "config/.env.sample",
-  "yarn.lock"
-]);
+const immutableExclusions = validateProjectBundleV1Projection(
+  projection([
+    file(".nuriteoignore", ["!.env", "!.env.local", "!.git/", "!node_modules/", "!run.pid", "!server.lock"].join("\n")),
+    file(".git/config"),
+    file("vendor/node_modules/index.js"),
+    file(".pnpm-store/index"),
+    file(".yarn/cache/package.zip"),
+    file("vendor/.yarn/cache/package.zip"),
+    file(".nuriteo/cache/state"),
+    file(".nuriteo/runtime/state"),
+    file(".nuriteo/temp/state"),
+    file(".nuriteo/tmp/state"),
+    file("run.pid"),
+    file("run.sock"),
+    file("server.lock"),
+    file("runtime.lock"),
+    file(".env"),
+    file("config/.env.local"),
+    file(".env.example"),
+    file("config/.env.sample"),
+    file(".env.template"),
+    file("yarn.lock"),
+    file("Cargo.lock")
+  ])
+);
+assert.deepEqual(
+  immutableExclusions.files.map((entry) => entry.path),
+  [".env.example", ".env.template", ".nuriteoignore", "Cargo.lock", "config/.env.sample", "yarn.lock"]
+);
 
-const ignoreEverything = validateProjectBundleV1Projection(projection([
-  file(".nuriteoignore", "*\n"),
-  file("source.ts")
-]));
-assert.deepEqual(ignoreEverything.files.map((entry) => entry.path), [".nuriteoignore"]);
+const ignoreEverything = validateProjectBundleV1Projection(
+  projection([file(".nuriteoignore", "*\n"), file("source.ts")])
+);
+assert.deepEqual(
+  ignoreEverything.files.map((entry) => entry.path),
+  [".nuriteoignore"]
+);
 expectValidationError(
   () => validateProjectBundleV1Projection(projection([file(".nuriteoignore", Uint8Array.of(0xff), "text")])),
   "INVALID_IGNORE_FILE"
@@ -233,36 +260,50 @@ expectValidationError(
   "INVALID_IGNORE_PATTERN"
 );
 expectValidationError(
-  () => validateProjectBundleV1Projection(projection([
-    file(".nuriteoignore", Array.from({ length: 4_097 }, (_, index) => `file-${index}`).join("\n"))
-  ])),
+  () =>
+    validateProjectBundleV1Projection(
+      projection([file(".nuriteoignore", Array.from({ length: 4_097 }, (_, index) => `file-${index}`).join("\n"))])
+    ),
   "INVALID_IGNORE_FILE"
 );
 expectValidationError(
-  () => validateProjectBundleV1Projection(projection([
-    file(".nuriteoignore", Array.from({ length: 4_096 }, (_, index) => `ignored-${index}`).join("\n")),
-    ...maxFiles
-  ])),
+  () =>
+    validateProjectBundleV1Projection(
+      projection([
+        file(".nuriteoignore", Array.from({ length: 4_096 }, (_, index) => `ignored-${index}`).join("\n")),
+        ...maxFiles
+      ])
+    ),
   "INVALID_IGNORE_FILE"
 );
 
-const ignoredHuge = validateProjectBundleV1Projection(projection([
-  file(".nuriteoignore", "node_modules/\n"),
-  file("node_modules/huge.bin", new Uint8Array(16 * MEBIBYTE + 1), "binary"),
-  file("source.ts", "ok")
-]));
-assert.deepEqual(ignoredHuge.files.map((entry) => entry.path), [".nuriteoignore", "source.ts"]);
+const ignoredHuge = validateProjectBundleV1Projection(
+  projection([
+    file(".nuriteoignore", "node_modules/\n"),
+    file("node_modules/huge.bin", new Uint8Array(16 * MEBIBYTE + 1), "binary"),
+    file("source.ts", "ok")
+  ])
+);
+assert.deepEqual(
+  ignoredHuge.files.map((entry) => entry.path),
+  [".nuriteoignore", "source.ts"]
+);
 
-expectValidationError(() => validateProjectBundleV1Projection({
-  projectId,
-  storageScopeId,
-  files: new Array(100_001)
-}), "FILE_COUNT_EXCEEDED");
+expectValidationError(
+  () =>
+    validateProjectBundleV1Projection({
+      projectId,
+      storageScopeId,
+      files: new Array(100_001)
+    }),
+  "FILE_COUNT_EXCEEDED"
+);
 if (typeof SharedArrayBuffer !== "undefined") {
   expectValidationError(
-    () => validateProjectBundleV1Projection(projection([
-      file("shared.bin", new Uint8Array(new SharedArrayBuffer(1)), "binary")
-    ])),
+    () =>
+      validateProjectBundleV1Projection(
+        projection([file("shared.bin", new Uint8Array(new SharedArrayBuffer(1)), "binary")])
+      ),
     "INVALID_INPUT"
   );
 }
@@ -281,7 +322,10 @@ const randomFiles = Array.from({ length: 128 }, (_, index) =>
 const shuffled = seededShuffle(randomFiles, 0xc0ffee);
 const firstProjection = validateProjectBundleV1Projection(projection(randomFiles));
 const secondProjection = validateProjectBundleV1Projection(projection(shuffled));
-assert.deepEqual(secondProjection.files.map((entry) => entry.path), firstProjection.files.map((entry) => entry.path));
+assert.deepEqual(
+  secondProjection.files.map((entry) => entry.path),
+  firstProjection.files.map((entry) => entry.path)
+);
 assert.deepEqual(
   (await writeValidatedProjectBundleV1(secondProjection)).bytes,
   (await writeValidatedProjectBundleV1(firstProjection)).bytes

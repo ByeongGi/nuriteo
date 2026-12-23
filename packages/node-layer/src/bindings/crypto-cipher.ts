@@ -23,7 +23,8 @@ export function cipherMembers(openssl: OpenSSL, deps: CipherDeps): Record<string
   const finalizer = new FinalizationRegistry<number>((handle) => openssl.call("oc_cipher_free", handle));
 
   /** Whether node-native.wasm's oc_cipher_new takes Node 26's cts_mode and xts_standard (nine arguments). */
-  const cipherNewTakesModes = (): boolean => (openssl.wasm as unknown as Record<string, (...args: number[]) => number>)["oc_cipher_new"]!.length >= 9;
+  const cipherNewTakesModes = (): boolean =>
+    (openssl.wasm as unknown as Record<string, (...args: number[]) => number>)["oc_cipher_new"]!.length >= 9;
 
   /**
    * CommonInit's setCtsMode / setXtsStandard, for a glue without them: OSSL_CIPHER_PARAM_CTS_MODE is
@@ -33,11 +34,17 @@ export function cipherMembers(openssl: OpenSSL, deps: CipherDeps): Record<string
   const modeProblem = (cipherType: string, ctsMode: unknown, xtsStandard: unknown): Error | undefined => {
     const name = cipherType.toLowerCase();
     if (typeof ctsMode === "string") {
-      if (!name.endsWith("-cts")) return nodeError("ERR_CRYPTO_UNSUPPORTED_OPERATION", `${cipherType} does not support the ctsMode option`);
+      if (!name.endsWith("-cts"))
+        return nodeError("ERR_CRYPTO_UNSUPPORTED_OPERATION", `${cipherType} does not support the ctsMode option`);
     }
     if (typeof xtsStandard === "string") {
-      if (name !== "sm4-xts") return nodeError("ERR_CRYPTO_UNSUPPORTED_OPERATION", `${cipherType} does not support the xtsStandard option`);
-      if (xtsStandard !== "GB") return nodeError("ERR_FEATURE_UNAVAILABLE_ON_PLATFORM", "xtsStandard other than GB needs a rebuilt node-native.wasm (oc_cipher_new's xts_standard)");
+      if (name !== "sm4-xts")
+        return nodeError("ERR_CRYPTO_UNSUPPORTED_OPERATION", `${cipherType} does not support the xtsStandard option`);
+      if (xtsStandard !== "GB")
+        return nodeError(
+          "ERR_FEATURE_UNAVAILABLE_ON_PLATFORM",
+          "xtsStandard other than GB needs a rebuilt node-native.wasm (oc_cipher_new's xts_standard)"
+        );
     }
     return undefined;
   };
@@ -90,7 +97,14 @@ export function cipherMembers(openssl: OpenSSL, deps: CipherDeps): Record<string
      * CipherBase::New: (encrypt, cipherType, key, iv, authTagLength) or, with Node 26's options, also
      * (ctsMode, xtsStandard), each a string or undefined. authTagLength is a uint32 or -1.
      */
-    constructor(encrypt: unknown, cipherType: unknown, key: unknown, iv: unknown, authTagLength: unknown, ...modes: unknown[]) {
+    constructor(
+      encrypt: unknown,
+      cipherType: unknown,
+      key: unknown,
+      iv: unknown,
+      authTagLength: unknown,
+      ...modes: unknown[]
+    ) {
       const keyBytes = deps.secretKeyBytes(key);
       if (keyBytes.byteLength > INT_MAX) throw nodeError("ERR_OUT_OF_RANGE", "key is too big");
       const ivBytes = iv === null ? undefined : deps.bufferBytes(iv);
@@ -102,7 +116,12 @@ export function cipherMembers(openssl: OpenSSL, deps: CipherDeps): Record<string
         throw nodeError("ERR_CRYPTO_INVALID_IV", "Invalid initialization vector");
       }
       // InitAuthenticated: SIV modes only take 16-byte tags.
-      if ((mode === "siv" || mode === "gcm-siv") && typeof authTagLength === "number" && authTagLength >= 0 && authTagLength !== 16) {
+      if (
+        (mode === "siv" || mode === "gcm-siv") &&
+        typeof authTagLength === "number" &&
+        authTagLength >= 0 &&
+        authTagLength !== 16
+      ) {
         throw nodeError("ERR_CRYPTO_INVALID_AUTH_TAG", `Invalid authentication tag length: ${authTagLength >>> 0}`);
       }
       // InitAuthenticated: GCM, SIV and GCM-SIV default to a 16-byte tag (DEP0182's implicit lengths are gone).
@@ -112,7 +131,12 @@ export function cipherMembers(openssl: OpenSSL, deps: CipherDeps): Record<string
           : mode === "gcm" || mode === "siv" || mode === "gcm-siv"
             ? 16
             : NO_AUTH_TAG_LENGTH;
-      this.#oneShot = mode === "wrap" || mode === "xts" || mode === "siv" || mode === "gcm-siv" || String(cipherType).toLowerCase().endsWith("-cts");
+      this.#oneShot =
+        mode === "wrap" ||
+        mode === "xts" ||
+        mode === "siv" ||
+        mode === "gcm-siv" ||
+        String(cipherType).toLowerCase().endsWith("-cts");
       this.#decipherOneShot = encrypt !== true && mode === "ccm";
       this.#authenticated = mode === "siv" || mode === "gcm-siv";
       this.#sivAad = mode === "siv" ? 0 : undefined;
@@ -120,13 +144,14 @@ export function cipherMembers(openssl: OpenSSL, deps: CipherDeps): Record<string
       const hasModes = typeof ctsMode === "string" || typeof xtsStandard === "string";
       const native = cipherNewTakesModes();
       this.#handle = openssl.scoped((a) =>
-        openssl.call("oc_cipher_new", 
-          (encrypt === true ? 1 : 0),
+        openssl.call(
+          "oc_cipher_new",
+          encrypt === true ? 1 : 0,
           a.string(String(cipherType)),
           a.bytes(keyBytes),
           keyBytes.byteLength,
-          (ivBytes === undefined ? 0 : a.bytes(ivBytes)),
-          (ivBytes === undefined ? -1 : ivBytes.byteLength),
+          ivBytes === undefined ? 0 : a.bytes(ivBytes),
+          ivBytes === undefined ? -1 : ivBytes.byteLength,
           tagLength,
           typeof ctsMode === "string" ? a.string(ctsMode) : 0,
           typeof xtsStandard === "string" ? a.string(xtsStandard) : 0
@@ -134,7 +159,8 @@ export function cipherMembers(openssl: OpenSSL, deps: CipherDeps): Record<string
       );
       if (this.#handle === 0) openssl.fail();
       finalizer.register(this, this.#handle, this);
-      if (hasModes && !native && ctsMode !== undefined && ctsMode !== "CS1") this.#ctsReorder = ctsMode === "CS2" ? "CS2" : "CS3";
+      if (hasModes && !native && ctsMode !== undefined && ctsMode !== "CS1")
+        this.#ctsReorder = ctsMode === "CS2" ? "CS2" : "CS3";
       this.#encrypt = encrypt === true;
       if (hasModes && !native) {
         const problem = modeProblem(String(cipherType), ctsMode, xtsStandard);
@@ -153,10 +179,14 @@ export function cipherMembers(openssl: OpenSSL, deps: CipherDeps): Record<string
      */
     update(data: unknown, encoding: unknown): Uint8Array {
       let bytes = deps.inputBytes(data, encoding);
-      if (this.#ctsReorder !== undefined && !this.#encrypt && !this.#updated) bytes = ctsSwap(bytes, this.#ctsReorder, false);
+      if (this.#ctsReorder !== undefined && !this.#encrypt && !this.#updated)
+        bytes = ctsSwap(bytes, this.#ctsReorder, false);
       // Final() resets the context, so any later update is kErrorState.
-      if (this.#finalized || ((this.#oneShot || this.#decipherOneShot) && this.#updated)) throw new Error("Trying to add data in unsupported state");
-      const ok = openssl.scoped((a) => openssl.call("oc_cipher_update", this.#handle, a.bytes(bytes), bytes.byteLength));
+      if (this.#finalized || ((this.#oneShot || this.#decipherOneShot) && this.#updated))
+        throw new Error("Trying to add data in unsupported state");
+      const ok = openssl.scoped((a) =>
+        openssl.call("oc_cipher_update", this.#handle, a.bytes(bytes), bytes.byteLength)
+      );
       if (ok === 0) {
         // A SIV decipher's failed authentication surfaces from final(), not here (pending_auth_failed_).
         if (!this.#encrypt && this.#authenticated && !this.#updated) {
@@ -170,7 +200,9 @@ export function cipherMembers(openssl: OpenSSL, deps: CipherDeps): Record<string
       }
       this.#updated = true;
       const out = openssl.takeOut();
-      return deps.toBuffer(this.#ctsReorder !== undefined && this.#encrypt ? ctsSwap(out, this.#ctsReorder, true) : out);
+      return deps.toBuffer(
+        this.#ctsReorder !== undefined && this.#encrypt ? ctsSwap(out, this.#ctsReorder, true) : out
+      );
     }
 
     /** CipherBase::Final: a one-shot mode that never had its update ends with "Unsupported state". */
@@ -182,7 +214,11 @@ export function cipherMembers(openssl: OpenSSL, deps: CipherDeps): Record<string
         openssl.call("oc_cipher_final", this.#handle);
         openssl.takeError();
         openssl.call("oc_clear_errors");
-        throw new Error(this.#authenticated || ccmWithoutUpdate ? "Unsupported state or unable to authenticate data" : "Unsupported state");
+        throw new Error(
+          this.#authenticated || ccmWithoutUpdate
+            ? "Unsupported state or unable to authenticate data"
+            : "Unsupported state"
+        );
       }
       this.#finalized = true;
       if (openssl.call("oc_cipher_final", this.#handle) === 0) openssl.fail();
@@ -190,7 +226,9 @@ export function cipherMembers(openssl: OpenSSL, deps: CipherDeps): Record<string
     }
 
     setAutoPadding(...args: unknown[]): boolean {
-      return openssl.call("oc_cipher_set_auto_padding", this.#handle, (args.length < 1 || args[0] === true ? 1 : 0)) !== 0;
+      return (
+        openssl.call("oc_cipher_set_auto_padding", this.#handle, args.length < 1 || args[0] === true ? 1 : 0) !== 0
+      );
     }
 
     getAuthTag(): Uint8Array | undefined {
@@ -202,7 +240,9 @@ export function cipherMembers(openssl: OpenSSL, deps: CipherDeps): Record<string
       const bytes = deps.bufferBytes(tag);
       // SIV and GCM-SIV take their tag before their one update.
       if (this.#authenticated && this.#updated) return false;
-      const result = openssl.scoped((a) => openssl.call("oc_cipher_set_auth_tag", this.#handle, a.bytes(bytes), bytes.byteLength));
+      const result = openssl.scoped((a) =>
+        openssl.call("oc_cipher_set_auth_tag", this.#handle, a.bytes(bytes), bytes.byteLength)
+      );
       if (result === -1) openssl.fail();
       if (result === 2) {
         deps.deprecate(
@@ -232,7 +272,10 @@ export function cipherMembers(openssl: OpenSSL, deps: CipherDeps): Record<string
     /** CipherBase::GetCiphers: Cipher::ForEach's names, sorted and without duplicates. */
     getCiphers(): string[] {
       openssl.call("oc_get_ciphers");
-      const names = new TextDecoder().decode(openssl.takeOut()).split("\0").filter((name) => name !== "");
+      const names = new TextDecoder()
+        .decode(openssl.takeOut())
+        .split("\0")
+        .filter((name) => name !== "");
       return [...new Set(names)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     },
     /**
@@ -241,8 +284,10 @@ export function cipherMembers(openssl: OpenSSL, deps: CipherDeps): Record<string
      * keyLength, blockSize and ivLength (undefined where the cipher has none).
      */
     getCipherInfo(nameOrNid: unknown, keyLength: unknown, ivLength: unknown): Record<string, unknown> | undefined {
-      const isUint32 = (value: unknown): value is number => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
-      if (typeof nameOrNid !== "string" && !(typeof nameOrNid === "number" && Number.isInteger(nameOrNid))) throw new Error("crypto binding: getCipherInfo takes a name or a nid");
+      const isUint32 = (value: unknown): value is number =>
+        typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff;
+      if (typeof nameOrNid !== "string" && !(typeof nameOrNid === "number" && Number.isInteger(nameOrNid)))
+        throw new Error("crypto binding: getCipherInfo takes a name or a nid");
       return openssl.scoped((a) => {
         const ints = a.ints(5);
         const found = openssl.call(

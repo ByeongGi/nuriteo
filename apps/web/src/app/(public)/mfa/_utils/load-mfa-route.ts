@@ -3,10 +3,7 @@ import { redirect } from "next/navigation";
 import { getMfaStatus } from "@/services/mfa/api.ts";
 import { getCurrentUser } from "@/services/session/api.ts";
 import { signInHref } from "@/app/(public)/sign-in/_utils/return-to.ts";
-import {
-  isExplicitlySignedOut,
-  safeRequestReference
-} from "@/lib/api/presentation-error.ts";
+import { isExplicitlySignedOut, safeRequestReference } from "@/lib/api/presentation-error.ts";
 import { createServerApiClient } from "@/lib/api/server-client.ts";
 import { getMessages } from "#src/i18n/server.ts";
 
@@ -34,10 +31,7 @@ export async function loadMfaRoute(mode: MfaRouteMode): Promise<MfaRouteLoad> {
   let status: Awaited<ReturnType<typeof getMfaStatus>>;
   try {
     const client = await createServerApiClient();
-    [current, status] = await Promise.all([
-      getCurrentUser(client),
-      getMfaStatus(client)
-    ]);
+    [current, status] = await Promise.all([getCurrentUser(client), getMfaStatus(client)]);
   } catch (error) {
     if (isExplicitlySignedOut(error)) redirect(signInHref(routeHref));
     const m = (await getMessages()).publicPages.mfa;

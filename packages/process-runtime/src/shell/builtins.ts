@@ -6,7 +6,18 @@ import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { waitStatus } from "../../../protocol/src/sys/index.ts";
 import { evaluateArith, ArithError } from "./arith.ts";
-import { BreakSignal, ContinueSignal, ExitSignal, Interrupt, OPTION_LETTERS, OPTION_NAMES, ReturnSignal, ShellFatal, errnoText, isName } from "./shell.ts";
+import {
+  BreakSignal,
+  ContinueSignal,
+  ExitSignal,
+  Interrupt,
+  OPTION_LETTERS,
+  OPTION_NAMES,
+  ReturnSignal,
+  ShellFatal,
+  errnoText,
+  isName
+} from "./shell.ts";
 import type { Builtin, BuiltinTable, OptionName, Shell } from "./shell.ts";
 import { signalName, signalNames, signalNumber } from "./signals.ts";
 
@@ -15,7 +26,24 @@ const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 /** Loaded on the first `printf`, then reused. */
 let printfEngine: Promise<typeof import("../coreutils/lib/printf.ts")> | undefined;
-const KEYWORDS = new Set(["if", "then", "else", "elif", "fi", "do", "done", "case", "esac", "while", "until", "for", "{", "}", "!", "in"]);
+const KEYWORDS = new Set([
+  "if",
+  "then",
+  "else",
+  "elif",
+  "fi",
+  "do",
+  "done",
+  "case",
+  "esac",
+  "while",
+  "until",
+  "for",
+  "{",
+  "}",
+  "!",
+  "in"
+]);
 
 /** dash's quoting for `set`, `export -p`, `alias`: always single quotes. */
 export function shellQuote(value: string): string {
@@ -38,7 +66,9 @@ const dot: Builtin = async (shell, args) => {
     source = decoder.decode(shell.sys.nuriteo_readfile(AT.AT_FDCWD, path, 0, 1 << 26).buf.slice());
   } catch (error) {
     if (!(error instanceof SyscallError)) throw error;
-    return usageError(`.: cannot open ${file}: ${error.errno === ERRNO.ENOENT ? "No such file" : errnoText(error.errno)}`);
+    return usageError(
+      `.: cannot open ${file}: ${error.errno === ERRNO.ENOENT ? "No such file" : errnoText(error.errno)}`
+    );
   }
   const positional = shell.state.positional;
   if (args.length > 1 && shell.bash) shell.state.positional = args.slice(1);
@@ -112,7 +142,9 @@ function declare(shell: Shell, name: "export" | "readonly", args: readonly strin
     const lines = [...shell.state.vars]
       .filter(([, variable]) => variable[flag])
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([key, variable]) => (variable.value === undefined ? `${name} ${key}\n` : `${name} ${key}=${shellQuote(variable.value)}\n`));
+      .map(([key, variable]) =>
+        variable.value === undefined ? `${name} ${key}\n` : `${name} ${key}=${shellQuote(variable.value)}\n`
+      );
     shell.write(1, lines.join(""));
     return 0;
   }
@@ -124,7 +156,8 @@ function declare(shell: Shell, name: "export" | "readonly", args: readonly strin
     if (eq !== -1) shell.setVar(key, arg.slice(eq + 1), name === "export" ? { export: true } : { readonly: true });
     else {
       const variable = shell.state.vars.get(key);
-      if (variable === undefined) shell.state.vars.set(key, { value: undefined, exported: name === "export", readonly: name === "readonly" });
+      if (variable === undefined)
+        shell.state.vars.set(key, { value: undefined, exported: name === "export", readonly: name === "readonly" });
       else if (name === "export") variable.exported = true;
       else (variable as { readonly: boolean }).readonly = true;
     }
@@ -134,7 +167,11 @@ function declare(shell: Shell, name: "export" | "readonly", args: readonly strin
 
 function printOptions(shell: Shell, reusable: boolean): void {
   const lines = OPTION_NAMES.map((name) =>
-    reusable ? `set ${shell.options[name] ? "-o" : "+o"} ${name}\n` : shell.bash ? `${name.padEnd(15)}\t${shell.options[name] ? "on" : "off"}\n` : `${name.padEnd(16)}${shell.options[name] ? "on" : "off"}\n`
+    reusable
+      ? `set ${shell.options[name] ? "-o" : "+o"} ${name}\n`
+      : shell.bash
+        ? `${name.padEnd(15)}\t${shell.options[name] ? "on" : "off"}\n`
+        : `${name.padEnd(16)}${shell.options[name] ? "on" : "off"}\n`
   );
   shell.write(1, reusable || shell.bash ? lines.join("") : `Current option settings\n${lines.join("")}`);
 }
@@ -161,7 +198,8 @@ export function applyOptions(shell: Shell, args: readonly string[], allowedLette
         continue;
       }
       const name = OPTION_LETTERS[letter];
-      if (name === undefined || !allowedLetters.includes(letter)) usageError(`set: Illegal option ${on ? "-" : "+"}${letter}`);
+      if (name === undefined || !allowedLetters.includes(letter))
+        usageError(`set: Illegal option ${on ? "-" : "+"}${letter}`);
       shell.options[name as OptionName] = on;
     }
   }
@@ -202,12 +240,19 @@ const times: Builtin = (shell) => {
 const trap: Builtin = (shell, args) => {
   if (args.length === 0) {
     // bash names signals with their SIG prefix: `trap -- 'echo T' SIGINT`.
-    const lines = [...shell.state.traps].map(([name, action]) => `trap -- ${shellQuote(action)} ${shell.bash && name !== "EXIT" ? `SIG${name}` : name}\n`);
+    const lines = [...shell.state.traps].map(
+      ([name, action]) => `trap -- ${shellQuote(action)} ${shell.bash && name !== "EXIT" ? `SIG${name}` : name}\n`
+    );
     shell.write(1, lines.join(""));
     return 0;
   }
   if (args[0] === "-l") {
-    shell.write(1, signalNames().map(([number, name]) => `${number}) SIG${name}\n`).join(""));
+    shell.write(
+      1,
+      signalNames()
+        .map(([number, name]) => `${number}) SIG${name}\n`)
+        .join("")
+    );
     return 0;
   }
   let rest = args[0] === "--" ? args.slice(1) : args;
@@ -249,7 +294,13 @@ const exec: Builtin = () => 0;
 
 const alias: Builtin = (shell, args) => {
   if (args.length === 0) {
-    shell.write(1, [...shell.state.aliases].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, value]) => `${name}=${shellQuote(value)}\n`).join(""));
+    shell.write(
+      1,
+      [...shell.state.aliases]
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([name, value]) => `${name}=${shellQuote(value)}\n`)
+        .join("")
+    );
     return 0;
   }
   let status = 0;
@@ -321,7 +372,10 @@ const cd: Builtin = (shell, args) => {
   } else candidates.push(target);
   const pwd = shell.getVar("PWD");
   for (const candidate of candidates) {
-    const logical = !physical && pwd !== undefined && pwd.startsWith("/") ? canonical(candidate.startsWith("/") ? candidate : `${pwd}/${candidate}`) : candidate;
+    const logical =
+      !physical && pwd !== undefined && pwd.startsWith("/")
+        ? canonical(candidate.startsWith("/") ? candidate : `${pwd}/${candidate}`)
+        : candidate;
     try {
       shell.beforeProcessChange("cwd");
       shell.sys.chdir(logical);
@@ -377,7 +431,15 @@ const echo: Builtin = (shell, args) => {
         break;
       }
       if (code.startsWith("0")) bytes.push(parseInt(code.slice(1) || "0", 8) & 0xff);
-      else literal(({ a: "\x07", b: "\b", e: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\" } as Record<string, string>)[code] ?? code);
+      else
+        literal(
+          (
+            { a: "\x07", b: "\b", e: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\" } as Record<
+              string,
+              string
+            >
+          )[code] ?? code
+        );
     }
     literal(text.slice(from));
   }
@@ -486,7 +548,12 @@ const kill: Builtin = (shell, args) => {
       shell.write(1, `${signalName(number) ?? code}\n`);
       return 0;
     }
-    shell.write(1, `0\n${signalNames().map(([, name]) => name).join("\n")}\n`);
+    shell.write(
+      1,
+      `0\n${signalNames()
+        .map(([, name]) => name)
+        .join("\n")}\n`
+    );
     return 0;
   }
   if (first === "-s" || first === "-n") {
@@ -501,7 +568,8 @@ const kill: Builtin = (shell, args) => {
     rest = rest.slice(1);
   }
   if (rest[0] === "--") rest = rest.slice(1);
-  if (rest.length === 0) usageError("kill: usage: kill [-s sigspec | -signum | -sigspec] [pid | job]... or\nkill -l [exitstatus]");
+  if (rest.length === 0)
+    usageError("kill: usage: kill [-s sigspec | -signum | -sigspec] [pid | job]... or\nkill -l [exitstatus]");
   let status = 0;
   for (const target of rest) {
     const pid = target.startsWith("%") ? shell.jobPid(target) : /^-?\d+$/.test(target) ? Number(target) : undefined;
@@ -522,7 +590,11 @@ const kill: Builtin = (shell, args) => {
 };
 
 function errnoName(errno: number): string {
-  return errno === ERRNO.ESRCH ? "No such process" : errno === ERRNO.EPERM ? "Operation not permitted" : errnoText(errno);
+  return errno === ERRNO.ESRCH
+    ? "No such process"
+    : errno === ERRNO.EPERM
+      ? "Operation not permitted"
+      : errnoText(errno);
 }
 
 const local: Builtin = (shell, args) => {
@@ -538,7 +610,8 @@ const local: Builtin = (shell, args) => {
       frame.set(name, old === undefined ? undefined : { ...old });
     }
     if (eq !== -1) shell.setVar(name, arg.slice(eq + 1));
-    else if (!shell.state.vars.has(name)) shell.state.vars.set(name, { value: undefined, exported: false, readonly: false });
+    else if (!shell.state.vars.has(name))
+      shell.state.vars.set(name, { value: undefined, exported: false, readonly: false });
   }
   return 0;
 };
@@ -556,7 +629,17 @@ const printf: Builtin = async (shell, args) => {
     shell.error("printf: usage: printf format [arg ...]");
     return 2;
   }
-  return printfTo(format, values, "dash", (bytes) => shell.write(1, Uint8Array.from(bytes, (char) => char.charCodeAt(0))), (message) => shell.error(`printf: ${message}`));
+  return printfTo(
+    format,
+    values,
+    "dash",
+    (bytes) =>
+      shell.write(
+        1,
+        Uint8Array.from(bytes, (char) => char.charCodeAt(0))
+      ),
+    (message) => shell.error(`printf: ${message}`)
+  );
 };
 
 const pwd: Builtin = (shell, args) => {
@@ -632,8 +715,7 @@ const read: Builtin = (shell, args) => {
     else if (option === "-p") {
       const prompt = rest.shift() ?? "";
       if (isTerminal(shell, 0)) shell.writeErr(prompt);
-    }
-    else usageError(`read: Illegal option ${option}`);
+    } else usageError(`read: Illegal option ${option}`);
   }
   if (rest.length === 0) usageError("read: arg count");
   const { line, eof } = readLine(shell, raw);
@@ -660,14 +742,26 @@ const read: Builtin = (shell, args) => {
     if (index === rest.length - 1) {
       let end = chars.length;
       while (end > at && !chars[end - 1]?.escaped && isWs(chars[end - 1]?.char ?? "")) end -= 1;
-      shell.setVar(name, chars.slice(at, end).map((entry) => entry.char).join(""));
+      shell.setVar(
+        name,
+        chars
+          .slice(at, end)
+          .map((entry) => entry.char)
+          .join("")
+      );
       break;
     }
     let value = "";
-    while (at < chars.length && (chars[at]?.escaped || !ifs.includes(chars[at]?.char ?? ""))) value += chars[at++]?.char;
+    while (at < chars.length && (chars[at]?.escaped || !ifs.includes(chars[at]?.char ?? "")))
+      value += chars[at++]?.char;
     shell.setVar(name, value);
     skipWs();
-    if (at < chars.length && !chars[at]?.escaped && ifs.includes(chars[at]?.char ?? "") && !isWs(chars[at]?.char ?? "")) {
+    if (
+      at < chars.length &&
+      !chars[at]?.escaped &&
+      ifs.includes(chars[at]?.char ?? "") &&
+      !isWs(chars[at]?.char ?? "")
+    ) {
       at += 1;
       skipWs();
     }
@@ -696,7 +790,10 @@ const bracket: Builtin = (shell, args) => {
 };
 
 function describeCommand(shell: Shell, name: string, verbose: boolean): string | undefined {
-  if (shell.state.aliases.has(name)) return verbose ? `${name} is an alias for ${shell.state.aliases.get(name) ?? ""}` : `alias ${name}=${shellQuote(shell.state.aliases.get(name) ?? "")}`;
+  if (shell.state.aliases.has(name))
+    return verbose
+      ? `${name} is an alias for ${shell.state.aliases.get(name) ?? ""}`
+      : `alias ${name}=${shellQuote(shell.state.aliases.get(name) ?? "")}`;
   if (KEYWORDS.has(name)) return verbose ? `${name} is a shell keyword` : name;
   if (shell.state.functions.has(name)) return verbose ? `${name} is a shell function` : name;
   if (shell.builtins.special.has(name)) return verbose ? `${name} is a special shell builtin` : name;
@@ -772,7 +869,12 @@ const umask: Builtin = (shell, args) => {
       const match = /^([ugoa]*)([-+=])([rwx]*)$/.exec(clause);
       if (match === null) usageError(`umask: Illegal mode: ${spec}`);
       const [, whoText = "", op, what = ""] = match;
-      const who = whoText === "" || whoText.includes("a") ? 0o777 : (whoText.includes("u") ? 0o700 : 0) | (whoText.includes("g") ? 0o070 : 0) | (whoText.includes("o") ? 0o007 : 0);
+      const who =
+        whoText === "" || whoText.includes("a")
+          ? 0o777
+          : (whoText.includes("u") ? 0o700 : 0) |
+            (whoText.includes("g") ? 0o070 : 0) |
+            (whoText.includes("o") ? 0o007 : 0);
       const bits = ((what.includes("r") ? 4 : 0) | (what.includes("w") ? 2 : 0) | (what.includes("x") ? 1 : 0)) * 0o111;
       if (op === "+") perms |= bits & who;
       else if (op === "-") perms &= ~(bits & who);
@@ -818,7 +920,12 @@ const ulimit: Builtin = (shell, args) => {
     return value >= 0x7fffffffffffffffn || value === 0xffffffffffffffffn ? "unlimited" : String(value / BigInt(unit));
   };
   if (all) {
-    shell.write(1, Object.entries(resources).map(([letter, [, label]]) => `-${letter}: ${label.padEnd(26)}${show(letter)}\n`).join(""));
+    shell.write(
+      1,
+      Object.entries(resources)
+        .map(([letter, [, label]]) => `-${letter}: ${label.padEnd(26)}${show(letter)}\n`)
+        .join("")
+    );
     return 0;
   }
   const [value] = rest;
@@ -830,7 +937,11 @@ const ulimit: Builtin = (shell, args) => {
   const current = shell.sys.getrlimit(resource);
   const amount = value === "unlimited" ? 0xffffffffffffffffn : BigInt(value) * BigInt(unit);
   try {
-    shell.sys.prlimit64(0, resource, hard ? { rlim_cur: current.rlim_cur, rlim_max: amount } : { rlim_cur: amount, rlim_max: current.rlim_max });
+    shell.sys.prlimit64(
+      0,
+      resource,
+      hard ? { rlim_cur: current.rlim_cur, rlim_max: amount } : { rlim_cur: amount, rlim_max: current.rlim_max }
+    );
   } catch (error) {
     if (!(error instanceof SyscallError)) throw error;
     shell.error(`ulimit: error setting limit (${errnoText(error.errno)})`);
@@ -840,7 +951,10 @@ const ulimit: Builtin = (shell, args) => {
 };
 
 const wait: Builtin = (shell, args) => {
-  const targets = args.length === 0 ? [...shell.children] : args.map((arg) => (arg.startsWith("%") ? shell.jobPid(arg) : Number(arg)));
+  const targets =
+    args.length === 0
+      ? [...shell.children]
+      : args.map((arg) => (arg.startsWith("%") ? shell.jobPid(arg) : Number(arg)));
   let status = 0;
   for (const pid of targets) {
     if (pid === undefined || !Number.isInteger(pid)) {
@@ -881,7 +995,11 @@ const letBuiltin: Builtin = (shell, args) => {
   let result = 0n;
   for (const expr of args) {
     try {
-      result = evaluateArith(expr, { get: (name) => shell.parameter(name), set: (name, value) => shell.setVar(name, value) }, true);
+      result = evaluateArith(
+        expr,
+        { get: (name) => shell.parameter(name), set: (name, value) => shell.setVar(name, value) },
+        true
+      );
     } catch (error) {
       if (error instanceof ArithError) usageError(`let: ${error.message}`);
       throw error;
@@ -910,7 +1028,13 @@ const historyBuiltin: Builtin = (shell, args) => {
     }
     from = Math.max(0, entries.length - Number(first));
   }
-  shell.write(1, entries.slice(from).map((entry, index) => `${String(from + index + 1).padStart(5)}  ${entry}\n`).join(""));
+  shell.write(
+    1,
+    entries
+      .slice(from)
+      .map((entry, index) => `${String(from + index + 1).padStart(5)}  ${entry}\n`)
+      .join("")
+  );
   return 0;
 };
 
@@ -964,4 +1088,3 @@ const BASH_REGULAR: ReadonlyMap<string, Builtin> = new Map([...REGULAR, ["source
 export function builtinTable(bash: boolean): BuiltinTable {
   return { special: SPECIAL, regular: bash ? BASH_REGULAR : REGULAR };
 }
-

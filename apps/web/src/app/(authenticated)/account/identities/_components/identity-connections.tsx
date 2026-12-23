@@ -20,15 +20,8 @@ export function IdentityConnections({ initialIdentities }: { readonly initialIde
   const m = useMessages().accountPages.identities;
   const locale = useLocale();
   const styles = identityConnectionsStyles();
-  const {
-    cancelUnlink,
-    confirmUnlink,
-    identities,
-    isPending,
-    message,
-    pendingIdentity,
-    requestUnlink
-  } = useIdentityConnections(initialIdentities);
+  const { cancelUnlink, confirmUnlink, identities, isPending, message, pendingIdentity, requestUnlink } =
+    useIdentityConnections(initialIdentities);
 
   return (
     <>
@@ -47,7 +40,13 @@ export function IdentityConnections({ initialIdentities }: { readonly initialIde
                   <strong className={styles.name()}>{identity.providerDisplayName}</strong>
                   <span className={styles.meta()}>{identityHistory(identity, m, locale)}</span>
                 </div>
-                <Button aria-label={formatMessage(m.unlinkAria, { provider: identity.providerDisplayName })} disabled={isPending} onClick={() => requestUnlink(identity)}>{m.unlink}</Button>
+                <Button
+                  aria-label={formatMessage(m.unlinkAria, { provider: identity.providerDisplayName })}
+                  disabled={isPending}
+                  onClick={() => requestUnlink(identity)}
+                >
+                  {m.unlink}
+                </Button>
               </li>
             ))}
           </ul>
@@ -56,7 +55,9 @@ export function IdentityConnections({ initialIdentities }: { readonly initialIde
       <ConfirmationDialog
         busy={isPending}
         confirmLabel={isPending ? m.unlinking : m.unlink}
-        description={formatMessage(m.confirmDescription, { provider: pendingIdentity?.providerDisplayName ?? m.fallbackProvider })}
+        description={formatMessage(m.confirmDescription, {
+          provider: pendingIdentity?.providerDisplayName ?? m.fallbackProvider
+        })}
         open={pendingIdentity !== undefined}
         title={m.confirmTitle}
         onCancel={cancelUnlink}

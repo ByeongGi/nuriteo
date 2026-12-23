@@ -5,7 +5,7 @@ import {
   type RcBaseline,
   type UpgradeCompatibility,
   sha256,
-  validateUpgradeCompatibility,
+  validateUpgradeCompatibility
 } from "./lib/self-hosted-upgrade-compatibility.ts";
 
 function assert(condition: unknown, message: string): asserts condition {
@@ -38,11 +38,11 @@ if (baselineCommitPresent) {
   }
 }
 
-const gitBytes = (revision: string, path: string): Buffer =>
-  execFileSync("git", ["show", `${revision}:${path}`]);
+const gitBytes = (revision: string, path: string): Buffer => execFileSync("git", ["show", `${revision}:${path}`]);
 
 const migrationDirectory = "crates/nuriteo-server/migrations";
-const currentMigrations = fs.readdirSync(migrationDirectory)
+const currentMigrations = fs
+  .readdirSync(migrationDirectory)
   .filter((name) => /^\d{4}_.+\.sql$/u.test(name))
   .sort();
 const frozenNames = currentMigrations.filter((name) => {
@@ -50,11 +50,9 @@ const frozenNames = currentMigrations.filter((name) => {
   return version >= compatibility.schema.immutablePrefix.first && version <= compatibility.schema.immutablePrefix.last;
 });
 const baselineMigrations = baselineCommitPresent
-  ? execFileSync(
-      "git",
-      ["ls-tree", "-r", "--name-only", baseline.baselineCommit, "--", migrationDirectory],
-      { encoding: "utf8" },
-    )
+  ? execFileSync("git", ["ls-tree", "-r", "--name-only", baseline.baselineCommit, "--", migrationDirectory], {
+      encoding: "utf8"
+    })
       .trim()
       .split("\n")
       .filter((path) => /\/\d{4}_.+\.sql$/u.test(path))
@@ -68,7 +66,11 @@ for (const name of currentMigrations) {
   currentVersions.add(version);
 }
 const frozenEntries: string[] = [];
-for (let version = compatibility.schema.immutablePrefix.first; version <= compatibility.schema.immutablePrefix.last; version += 1) {
+for (
+  let version = compatibility.schema.immutablePrefix.first;
+  version <= compatibility.schema.immutablePrefix.last;
+  version += 1
+) {
   const prefix = version.toString().padStart(4, "0");
   const baselinePath = baselineMigrations.find((path) => path.includes(`/migrations/${prefix}_`));
   assert(baselinePath !== undefined, `baseline migration ${prefix} is missing`);
@@ -77,7 +79,7 @@ for (let version = compatibility.schema.immutablePrefix.first; version <= compat
   if (baselineCommitPresent) {
     assert(
       currentHash === sha256(gitBytes(baseline.baselineCommit, baselinePath)),
-      `frozen migration ${prefix} changed`,
+      `frozen migration ${prefix} changed`
     );
   }
   frozenEntries.push(`${baselinePath}\0${currentHash}`);
@@ -85,7 +87,7 @@ for (let version = compatibility.schema.immutablePrefix.first; version <= compat
 if (!baselineCommitPresent) {
   assert(
     sha256(frozenEntries.join("\n")) === compatibility.schema.aggregateSha256,
-    "frozen migration prefix does not match the recorded aggregate",
+    "frozen migration prefix does not match the recorded aggregate"
   );
 }
 const highestVersion = Math.max(...currentVersions);
@@ -97,19 +99,20 @@ const configSource = compatibility.configuration.definitionSource;
 if (baselineCommitPresent) {
   assert(
     sha256(gitBytes(baseline.baselineCommit, configSource.path)) === configSource.baselineSha256,
-    "configuration registry baseline fingerprint mismatch",
+    "configuration registry baseline fingerprint mismatch"
   );
 }
 const currentConfigSource = fs.readFileSync(configSource.path, "utf8");
 assert(
   sha256(currentConfigSource) === configSource.baselineSha256,
-  "configuration registry changed without a compatibility manifest update",
+  "configuration registry changed without a compatibility manifest update"
 );
-const registryVersion = currentConfigSource.match(
-  /pub const INSTANCE_SETTING_REGISTRY_VERSION: u16 = (\d+);/u,
-);
+const registryVersion = currentConfigSource.match(/pub const INSTANCE_SETTING_REGISTRY_VERSION: u16 = (\d+);/u);
 assert(registryVersion !== null, "configuration registry version declaration is missing");
-assert(Number(registryVersion[1]) === compatibility.configuration.registryVersion, "configuration registry version drifted");
+assert(
+  Number(registryVersion[1]) === compatibility.configuration.registryVersion,
+  "configuration registry version drifted"
+);
 
 const admission = compatibility.objects.admissionContract;
 assert(fs.existsSync(admission.path), "Bundle admission contract is missing");
@@ -118,7 +121,7 @@ const bundle = JSON.parse(fs.readFileSync(admission.path, "utf8")) as { bundleFo
 assert(bundle.bundleFormat === compatibility.objects.writeFormat, "Bundle admission format drifted");
 
 console.log(
-  `self-hosted upgrade compatibility ok (schema ${compatibility.schema.sourceMigration}, `
-  + `${compatibility.objects.writeFormat}, config registry ${compatibility.configuration.registryVersion}, `
-  + `${compatibility.images.roles.length} digest-pinned images)`,
+  `self-hosted upgrade compatibility ok (schema ${compatibility.schema.sourceMigration}, ` +
+    `${compatibility.objects.writeFormat}, config registry ${compatibility.configuration.registryVersion}, ` +
+    `${compatibility.images.roles.length} digest-pinned images)`
 );

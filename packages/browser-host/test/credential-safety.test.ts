@@ -27,7 +27,12 @@ assert.equal(sameOriginHeaders.get("authorization"), "Bearer npm_secret_token");
 assert.equal(sameOriginHeaders.get("cookie"), "sid=secret");
 
 const crossOriginHeaders = stripSensitiveHeadersForRedirect(
-  { authorization: "Bearer npm_secret_token", cookie: "sid=secret", "npm-auth-token": "npm_secret_token", "x-safe": "ok" },
+  {
+    authorization: "Bearer npm_secret_token",
+    cookie: "sid=secret",
+    "npm-auth-token": "npm_secret_token",
+    "x-safe": "ok"
+  },
   "https://registry.npmjs.org/one",
   "https://cdn.example/pkg.tgz"
 );

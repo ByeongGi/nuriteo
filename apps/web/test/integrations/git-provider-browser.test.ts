@@ -137,7 +137,16 @@ try {
     await page.getByLabel("서버", { exact: true }).fill("git.internal.example");
     await page.getByLabel("API 주소").fill("https://git.internal.example/api");
     await page.getByRole("checkbox", { name: /쓰기 허용/u }).check();
-    const invalidFields = await page.locator("form").first().locator(":invalid").evaluateAll((nodes) => nodes.map((node) => ({ name: (node as HTMLInputElement).name, message: (node as HTMLInputElement).validationMessage })));
+    const invalidFields = await page
+      .locator("form")
+      .first()
+      .locator(":invalid")
+      .evaluateAll((nodes) =>
+        nodes.map((node) => ({
+          name: (node as HTMLInputElement).name,
+          message: (node as HTMLInputElement).validationMessage
+        }))
+      );
     assert.deepEqual(invalidFields, []);
     await page.getByRole("button", { name: "저장하고 계속" }).click();
     await page.waitForURL(`**/admin/integrations/git/${providerId}`);
@@ -155,27 +164,30 @@ try {
     await page.getByRole("button", { name: "Git 제공자 삭제" }).click();
     await page.getByText("아직 연결한 Git 제공자가 없습니다").waitFor();
 
-    assert.deepEqual(mutations.map(({ path }) => path), [
-      "/api/v1/admin/git-providers",
-      `/api/v1/admin/git-providers/${providerId}`,
-      `/api/v1/admin/git-providers/${providerId}/activate`,
-      `/api/v1/admin/git-providers/${providerId}/disable`,
-      `/api/v1/admin/git-providers/${providerId}`
-    ]);
+    assert.deepEqual(
+      mutations.map(({ path }) => path),
+      [
+        "/api/v1/admin/git-providers",
+        `/api/v1/admin/git-providers/${providerId}`,
+        `/api/v1/admin/git-providers/${providerId}/activate`,
+        `/api/v1/admin/git-providers/${providerId}/disable`,
+        `/api/v1/admin/git-providers/${providerId}`
+      ]
+    );
     assert.ok(mutations.every((entry) => entry.csrf === csrf && entry.origin === origin));
-    assert.deepEqual(mutations.map(({ etag }) => etag), [
-      undefined,
-      '"git-provider-v1"',
-      '"git-provider-v2"',
-      '"git-provider-v3"',
-      '"git-provider-v4"'
-    ]);
+    assert.deepEqual(
+      mutations.map(({ etag }) => etag),
+      [undefined, '"git-provider-v1"', '"git-provider-v2"', '"git-provider-v3"', '"git-provider-v4"']
+    );
     await context.close();
   } finally {
     await browser.close();
   }
 } catch (error) {
-  throw new Error(`Git provider browser journey failed after ${mutations.length} mutations (${mutations.map(({ path }) => path).join(", ")}); server output: ${output}`, { cause: error });
+  throw new Error(
+    `Git provider browser journey failed after ${mutations.length} mutations (${mutations.map(({ path }) => path).join(", ")}); server output: ${output}`,
+    { cause: error }
+  );
 } finally {
   await stop(web);
   await new Promise<void>((resolve) => core.close(() => resolve()));
@@ -201,15 +213,99 @@ function provider() {
     validatedAt: state === "active" ? "2026-10-08T01:00:00Z" : null
   };
 }
-function me() { return { user: { id: "0199ee6c-c777-7000-8000-000000090111", email: "admin@example.test", display_name: "admin", is_instance_admin: true }, session: { id: "0199ee6c-c777-7000-8000-000000090112", last_seen_at: "2026-10-08T00:00:00Z", idle_expires_at: "2026-10-08T01:00:00Z", absolute_expires_at: "2026-10-09T00:00:00Z" } }; }
-function mfa() { return { localAccount: true, enrolled: false, pendingEnrollment: false, recoveryCodesRemaining: 0, policyMode: "off", gracePeriodDays: 7, required: false, deadlineAt: null, restricted: false, notificationState: "none" }; }
-function header(request: http.IncomingMessage, name: string) { const value = request.headers[name]; return Array.isArray(value) ? value[0] : value; }
-async function bodyOf(request: http.IncomingMessage) { const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk)); return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>; }
-function json(response: http.ServerResponse, value: unknown) { if (response.statusCode < 200) response.statusCode = 200; response.setHeader("content-type", "application/json"); response.end(JSON.stringify(value)); }
-function problem(response: http.ServerResponse, status: number, code: string) { response.statusCode = status; response.setHeader("content-type", "application/problem+json"); response.end(JSON.stringify({ type: "about:blank", title: "Rejected", status, detail: "Rejected", instance: "/api/v1", code, request_id: "git-provider-browser", errors: [] })); }
-async function listen(server: http.Server) { await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); }); }
-async function reservePort() { const server = http.createServer(); await listen(server); const address = server.address(); assert.ok(address && typeof address !== "string"); await new Promise<void>((resolve) => server.close(() => resolve())); return address.port; }
-async function ready(origin: string) { const deadline = Date.now() + 15_000; while (Date.now() < deadline) { if (web.exitCode !== null) throw new Error("standalone server exited"); try { if ((await fetch(`${origin}/sign-in`)).status < 500) return; } catch {} await new Promise((resolve) => setTimeout(resolve, 100)); } throw new Error("standalone server not ready"); }
-async function stop(child: ReturnType<typeof spawn>) { if (child.exitCode !== null) return; child.kill("SIGTERM"); await Promise.race([new Promise((resolve) => child.once("exit", resolve)), new Promise((resolve) => setTimeout(resolve, 2_000))]); if (child.exitCode === null) child.kill("SIGKILL"); }
+function me() {
+  return {
+    user: {
+      id: "0199ee6c-c777-7000-8000-000000090111",
+      email: "admin@example.test",
+      display_name: "admin",
+      is_instance_admin: true
+    },
+    session: {
+      id: "0199ee6c-c777-7000-8000-000000090112",
+      last_seen_at: "2026-10-08T00:00:00Z",
+      idle_expires_at: "2026-10-08T01:00:00Z",
+      absolute_expires_at: "2026-10-09T00:00:00Z"
+    }
+  };
+}
+function mfa() {
+  return {
+    localAccount: true,
+    enrolled: false,
+    pendingEnrollment: false,
+    recoveryCodesRemaining: 0,
+    policyMode: "off",
+    gracePeriodDays: 7,
+    required: false,
+    deadlineAt: null,
+    restricted: false,
+    notificationState: "none"
+  };
+}
+function header(request: http.IncomingMessage, name: string) {
+  const value = request.headers[name];
+  return Array.isArray(value) ? value[0] : value;
+}
+async function bodyOf(request: http.IncomingMessage) {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(Buffer.from(chunk));
+  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+}
+function json(response: http.ServerResponse, value: unknown) {
+  if (response.statusCode < 200) response.statusCode = 200;
+  response.setHeader("content-type", "application/json");
+  response.end(JSON.stringify(value));
+}
+function problem(response: http.ServerResponse, status: number, code: string) {
+  response.statusCode = status;
+  response.setHeader("content-type", "application/problem+json");
+  response.end(
+    JSON.stringify({
+      type: "about:blank",
+      title: "Rejected",
+      status,
+      detail: "Rejected",
+      instance: "/api/v1",
+      code,
+      request_id: "git-provider-browser",
+      errors: []
+    })
+  );
+}
+async function listen(server: http.Server) {
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+}
+async function reservePort() {
+  const server = http.createServer();
+  await listen(server);
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return address.port;
+}
+async function ready(origin: string) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (web.exitCode !== null) throw new Error("standalone server exited");
+    try {
+      if ((await fetch(`${origin}/sign-in`)).status < 500) return;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("standalone server not ready");
+}
+async function stop(child: ReturnType<typeof spawn>) {
+  if (child.exitCode !== null) return;
+  child.kill("SIGTERM");
+  await Promise.race([
+    new Promise((resolve) => child.once("exit", resolve)),
+    new Promise((resolve) => setTimeout(resolve, 2_000))
+  ]);
+  if (child.exitCode === null) child.kill("SIGKILL");
+}
 
 export {};

@@ -19,34 +19,57 @@ const services = new NuriteoServices({
     return () => value++;
   })(),
   filesystem: {
-    async readFile(path) { return files.get(path) || ""; },
-    async writeFile(path, data) { files.set(path, String(data)); },
+    async readFile(path) {
+      return files.get(path) || "";
+    },
+    async writeFile(path, data) {
+      files.set(path, String(data));
+    },
     async readdir(path) {
       return [...files.keys()].filter((file) => file.startsWith(path)).map((file) => ({ path: file, type: "file" }));
     },
     async mkdir() {},
-    async rm(path) { files.delete(path); },
+    async rm(path) {
+      files.delete(path);
+    },
     watch(_path, listener) {
       listener({ path: "/workspace/a.txt", type: "change" });
       return () => {};
     }
   },
   packageManager: {
-    async install(options) { calls.push(["install", options]); return result("install"); },
-    async run(script, options) { calls.push(["run", script, options]); return result(`run ${script}`); },
-    async exec(binary, options) { calls.push(["exec", binary, options]); return result(`exec ${binary}`); }
+    async install(options) {
+      calls.push(["install", options]);
+      return result("install");
+    },
+    async run(script, options) {
+      calls.push(["run", script, options]);
+      return result(`run ${script}`);
+    },
+    async exec(binary, options) {
+      calls.push(["exec", binary, options]);
+      return result(`exec ${binary}`);
+    }
   },
   preview: {
-    async listPorts() { return [{ port: 5173, protocol: "http", url: "http://localhost:5173" }]; },
-    setPreviewScript(script) { previewScript = script; },
+    async listPorts() {
+      return [{ port: 5173, protocol: "http", url: "http://localhost:5173" }];
+    },
+    setPreviewScript(script) {
+      previewScript = script;
+    },
     subscribe(listener) {
       listener({ type: "server-ready", port: 5173, url: "http://localhost:5173" });
       return () => {};
     }
   },
   project: {
-    async exportProject() { return new TextEncoder().encode("archive"); },
-    async importProject(value) { calls.push(["import", typeof value]); }
+    async exportProject() {
+      return new TextEncoder().encode("archive");
+    },
+    async importProject(value) {
+      calls.push(["import", typeof value]);
+    }
   },
   process: {
     async spawn(options) {
@@ -54,7 +77,9 @@ const services = new NuriteoServices({
       return {
         pid: 7,
         kill() {},
-        async wait() { return result(options.command); }
+        async wait() {
+          return result(options.command);
+        }
       };
     }
   }
@@ -88,8 +113,12 @@ const webContainer = createNuriteoWebContainer({
   workdirName: "project",
   coep: "credentialless",
   lifecycle: {
-    async boot() { lifecycle.push("boot"); },
-    async teardown() { lifecycle.push("teardown"); }
+    async boot() {
+      lifecycle.push("boot");
+    },
+    async teardown() {
+      lifecycle.push("teardown");
+    }
   }
 });
 await webContainer.boot();
@@ -107,7 +136,12 @@ await webContainer.teardown();
 assert.deepEqual(lifecycle, ["boot", "teardown"]);
 
 await assert.rejects(
-  () => webContainer.mount({ schemaVersion: 1, format: "nuriteo-mount", files: [{ path: "../escape.txt", contents: "no" }] }),
+  () =>
+    webContainer.mount({
+      schemaVersion: 1,
+      format: "nuriteo-mount",
+      files: [{ path: "../escape.txt", contents: "no" }]
+    }),
   (error) => error instanceof SdkError && error.code === "ESDK_PATH_INVALID"
 );
 await assert.rejects(
@@ -127,7 +161,9 @@ let recoveredSubscriptions = 0;
 const recovering = createNuriteoWebContainer({
   services: new NuriteoServices({
     preview: {
-      async listPorts() { return []; },
+      async listPorts() {
+        return [];
+      },
       subscribe() {
         recoveredSubscriptions += 1;
         if (recoveredSubscriptions === 1) throw new Error("temporary subscribe failure");
@@ -151,23 +187,32 @@ assert.equal(assets.processWorkerUrl.href, "https://cdn.example/sdk/workers/proc
 assert.equal(assets.systemWasmUrl.href, "https://cdn.example/sdk/assets/system_wasm.wasm");
 
 const registration = { scope: "/preview/" };
-assert.equal(await registerNuriteoPreviewServiceWorker({
-  scriptUrl: "/preview-sw.js",
-  scope: "/preview/",
-  navigator: {
-    serviceWorker: {
-      async register(script, options) {
-        assert.equal(script, "/preview-sw.js");
-        assert.deepEqual(options, { scope: "/preview/" });
-        return registration;
+assert.equal(
+  await registerNuriteoPreviewServiceWorker({
+    scriptUrl: "/preview-sw.js",
+    scope: "/preview/",
+    navigator: {
+      serviceWorker: {
+        async register(script, options) {
+          assert.equal(script, "/preview-sw.js");
+          assert.deepEqual(options, { scope: "/preview/" });
+          return registration;
+        }
       }
     }
-  }
-}), registration);
+  }),
+  registration
+);
 
 const missing = new NuriteoServices();
-await assert.rejects(() => missing.fs.readFile("/x"), (error) => error instanceof SdkError && error.code === "ESDK_ADAPTER_MISSING");
-await assert.rejects(() => missing.packages.run(""), (error) => error instanceof SdkError && error.code === "ESDK_ADAPTER_MISSING");
+await assert.rejects(
+  () => missing.fs.readFile("/x"),
+  (error) => error instanceof SdkError && error.code === "ESDK_ADAPTER_MISSING"
+);
+await assert.rejects(
+  () => missing.packages.run(""),
+  (error) => error instanceof SdkError && error.code === "ESDK_ADAPTER_MISSING"
+);
 
 function result(command) {
   return { command, exitCode: 0, stdout: "ok", stderr: "" };

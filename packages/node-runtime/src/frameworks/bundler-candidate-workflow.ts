@@ -1,7 +1,14 @@
 import { createLoopbackNetwork, type LoopbackNetwork } from "../net/index.ts";
 
 export type BundlerCandidateId = "webpack" | "rspack";
-export type BundlerCandidateStage = "install" | "cli-bootstrap" | "dev-server" | "preview" | "edit-update" | "build" | "recovery";
+export type BundlerCandidateStage =
+  | "install"
+  | "cli-bootstrap"
+  | "dev-server"
+  | "preview"
+  | "edit-update"
+  | "build"
+  | "recovery";
 export type BundlerCandidateBlockerCode =
   | "ERR_BUNDLER_FIXTURE_REVISION_INVALID"
   | "ERR_BUNDLER_INTEGRITY_MISSING"
@@ -133,7 +140,8 @@ export class BundlerCandidateWorkflow {
   startDevServer(): { bundler: BundlerCandidateId; port: number; ready: true } {
     this.install();
     const readiness = this.inspectReadiness();
-    if (readiness.blockers.length > 0) throw new BundlerCandidateBlockedError(readiness.blockers[0]!, readiness.blockers);
+    if (readiness.blockers.length > 0)
+      throw new BundlerCandidateBlockedError(readiness.blockers[0]!, readiness.blockers);
     if (!this.network.listeners.has(this.#port)) {
       this.network.listen(this.#port, () => ({ statusCode: 200, body: `${this.bundler} preview ready` }));
     }

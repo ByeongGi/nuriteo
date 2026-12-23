@@ -18,7 +18,10 @@ export default async function GeneralSettingsPage({ params }: Props) {
   const { projectId, workspaceId } = await params;
   const { client, project, workspace, workspaces } = await loadProjectContext(workspaceId, projectId);
   // The origin is optional context; an older server or a transient failure must not block settings.
-  const origin = await getProjectOrigin(client, { owner: { ownerType: workspace.ownerType, ownerId: workspace.ownerId }, projectId })
+  const origin = await getProjectOrigin(client, {
+    owner: { ownerType: workspace.ownerType, ownerId: workspace.ownerId },
+    projectId
+  })
     .then((result) => result.data.origin)
     .catch(() => null);
   return (

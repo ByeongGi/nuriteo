@@ -7,7 +7,9 @@ export default async function SharedProjectLoading() {
   const styles = examplesStyles();
   return (
     <Page aria-busy="true">
-      <span className="sr-only" aria-live="polite">{t.publicPages.share.loading}</span>
+      <span className="sr-only" aria-live="polite">
+        {t.publicPages.share.loading}
+      </span>
       <div className={styles.loadingLine({ className: styles.loadingTitle() })} aria-hidden="true" />
       <div className={styles.loadingCard()} aria-hidden="true" />
     </Page>

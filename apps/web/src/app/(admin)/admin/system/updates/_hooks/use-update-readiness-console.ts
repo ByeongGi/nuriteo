@@ -9,7 +9,10 @@ import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { useExclusiveMutation } from "@/lib/use-exclusive-mutation.ts";
 import { ApiError } from "@/services/http/api.ts";
 
-import type { AdminUpdateHistory, AdminUpdateReadiness } from "@/app/(admin)/admin/system/updates/_utils/update-model.ts";
+import type {
+  AdminUpdateHistory,
+  AdminUpdateReadiness
+} from "@/app/(admin)/admin/system/updates/_utils/update-model.ts";
 import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import type { Messages } from "#src/i18n/messages/index.ts";
 

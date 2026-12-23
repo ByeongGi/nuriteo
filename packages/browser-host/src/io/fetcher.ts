@@ -1,7 +1,13 @@
 import crypto from "node:crypto";
 
 import { FetchPolicy, FetchPolicyError } from "./fetch-policy.ts";
-import type { HostDownloadResult, HostFetchErrorCode, HostFetchErrorOptions, HostFetcherOptions, HostFetchOptions } from "./types.ts";
+import type {
+  HostDownloadResult,
+  HostFetchErrorCode,
+  HostFetchErrorOptions,
+  HostFetcherOptions,
+  HostFetchOptions
+} from "./types.ts";
 import type { RuntimeTraceSink } from "../observability/index.ts";
 import type { PermissionManager } from "../security/index.ts";
 import { stripSensitiveHeadersForRedirect } from "../security/index.ts";
@@ -46,7 +52,9 @@ export class HostFetcher {
     let headers = options.headers || {};
     const timeoutController = new AbortController();
     const timeout = setTimeout(() => timeoutController.abort(new Error("fetch timeout")), options.timeoutMs ?? 30000);
-    const signals = [timeoutController.signal, options.signal].filter((signal): signal is AbortSignal => signal instanceof AbortSignal);
+    const signals = [timeoutController.signal, options.signal].filter(
+      (signal): signal is AbortSignal => signal instanceof AbortSignal
+    );
     const signal = signals.length === 1 ? signals[0]! : AbortSignal.any(signals);
     const requestOptions: HostFetchOptions = { ...options, signal, timeoutSignal: timeoutController.signal };
     if (options.signal) requestOptions.externalSignal = options.signal;
@@ -74,12 +82,20 @@ export class HostFetcher {
             body,
             sha256
           };
-          span?.end({ status: response.ok ? "ok" : "error", attributes: { status: response.status, bytes: body.byteLength } });
+          span?.end({
+            status: response.ok ? "ok" : "error",
+            attributes: { status: response.status, bytes: body.byteLength }
+          });
           return result;
         }
 
         const location = response.headers.get("location");
-        if (!location) throw new HostFetchError("redirect without location", { code: "EBADREDIRECT", url: url.href, status: response.status });
+        if (!location)
+          throw new HostFetchError("redirect without location", {
+            code: "EBADREDIRECT",
+            url: url.href,
+            status: response.status
+          });
         const next = this.policy.assertAllowed(new URL(location, url).href);
         this.permissions?.assertAllowed({
           scope: "network",
@@ -136,16 +152,28 @@ export class HostFetcher {
         const current = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk as ArrayBuffer);
         total += current.byteLength;
         if (total > maxBytes) {
-          throw new HostFetchError(`response exceeded ${maxBytes} bytes`, { code: "ETOOBIG", url: response.url, status: response.status });
+          throw new HostFetchError(`response exceeded ${maxBytes} bytes`, {
+            code: "ETOOBIG",
+            url: response.url,
+            status: response.status
+          });
         }
         bytes.push(current);
       }
     } catch (error) {
       if (options.timeoutSignal?.aborted) {
-        throw new HostFetchError(`fetch timeout: ${response.url}`, { code: "FETCH_TIMEOUT", url: response.url, status: response.status });
+        throw new HostFetchError(`fetch timeout: ${response.url}`, {
+          code: "FETCH_TIMEOUT",
+          url: response.url,
+          status: response.status
+        });
       }
       if (options.externalSignal?.aborted) {
-        throw new HostFetchError(`fetch aborted: ${response.url}`, { code: "FETCH_ABORTED", url: response.url, status: response.status });
+        throw new HostFetchError(`fetch aborted: ${response.url}`, {
+          code: "FETCH_ABORTED",
+          url: response.url,
+          status: response.status
+        });
       }
       throw error;
     }
@@ -163,7 +191,8 @@ export class HostFetcher {
 export function verifyIntegrity(body: Uint8Array, integrity?: string): boolean {
   if (!integrity) return true;
   const [algorithm, expected] = integrity.split("-", 2);
-  if (!algorithm || !expected) throw new HostFetchError(`unsupported integrity: ${integrity}`, { code: "EBADINTEGRITY" });
+  if (!algorithm || !expected)
+    throw new HostFetchError(`unsupported integrity: ${integrity}`, { code: "EBADINTEGRITY" });
   const actual = digest(algorithm, body, expected.length === 64 ? "hex" : "base64");
   if (actual !== expected) {
     throw new HostFetchError(`integrity mismatch for ${algorithm}`, { code: "EINTEGRITY" });
@@ -184,4 +213,12 @@ function errorCode(error: unknown): string {
 }
 
 export { FetchPolicy, FetchPolicyError };
-export type { FetchPolicyOptions, HostDownloadRedirect, HostDownloadResult, HostFetchErrorCode, HostFetchErrorOptions, HostFetcherOptions, HostFetchOptions } from "./types.ts";
+export type {
+  FetchPolicyOptions,
+  HostDownloadRedirect,
+  HostDownloadResult,
+  HostFetchErrorCode,
+  HostFetchErrorOptions,
+  HostFetcherOptions,
+  HostFetchOptions
+} from "./types.ts";

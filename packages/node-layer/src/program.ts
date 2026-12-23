@@ -31,13 +31,19 @@ const isNodeWorker = typeof process === "object" && typeof process.versions?.nod
 /** Fetches (or, in a Node worker, reads) the lib table build-lib.ts writes; sources decode as modules compile. */
 export function libLoader(url: URL): () => Promise<BuiltinSources> {
   return async () =>
-    libSources(url.protocol === "file:" ? (await import("node:fs")).readFileSync(url) : new Uint8Array(await (await fetch(url)).arrayBuffer()));
+    libSources(
+      url.protocol === "file:"
+        ? (await import("node:fs")).readFileSync(url)
+        : new Uint8Array(await (await fetch(url)).arrayBuffer())
+    );
 }
 
 /** Compiles node-native.wasm from `url`; for a host that sends no compiled module in its shared data. */
 export function nativeLoader(url: URL): () => Promise<WebAssembly.Module> {
   return async () =>
-    WebAssembly.compile(url.protocol === "file:" ? (await import("node:fs")).readFileSync(url) : await (await fetch(url)).arrayBuffer());
+    WebAssembly.compile(
+      url.protocol === "file:" ? (await import("node:fs")).readFileSync(url) : await (await fetch(url)).arrayBuffer()
+    );
 }
 
 function sharedField(shared: unknown, name: string): unknown {
@@ -82,7 +88,11 @@ async function sealHostLoader(): Promise<void> {
   const { registerHooks } = await import("node:module");
   registerHooks({
     resolve(specifier) {
-      throw new EsmNotSupportedError(specifier, "import() of", "ES modules link through the browser's module service, and a Node worker has none");
+      throw new EsmNotSupportedError(
+        specifier,
+        "import() of",
+        "ES modules link through the browser's module service, and a Node worker has none"
+      );
     }
   });
 }
@@ -91,7 +101,7 @@ function writeFile(sys: Parameters<Program>[0]["sys"], path: string, text: strin
   try {
     const fd = sys.openat(AT.AT_FDCWD, path, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, 0o644);
     const bytes = new TextEncoder().encode(text);
-    for (let done = 0; done < bytes.byteLength; ) done += sys.write(fd, bytes.subarray(done));
+    for (let done = 0; done < bytes.byteLength;) done += sys.write(fd, bytes.subarray(done));
     sys.close(fd);
   } catch {
     // A report that cannot be written is simply missing.

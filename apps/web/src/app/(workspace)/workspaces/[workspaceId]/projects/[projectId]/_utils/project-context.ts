@@ -15,7 +15,8 @@ export const loadProjectContext = cache(async (workspaceId: string, projectId: s
   if (workspace === undefined) redirect("/workspaces");
   try {
     const project = await getProject(client, {
-      owner: { ownerType: workspace.ownerType, ownerId: workspace.ownerId }, projectId
+      owner: { ownerType: workspace.ownerType, ownerId: workspace.ownerId },
+      projectId
     });
     return { client, project, workspace, workspaces };
   } catch (error) {

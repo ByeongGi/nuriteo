@@ -14,7 +14,8 @@ export function readDir(sys: Sys, path: string): DirEntry[] {
   const entries: DirEntry[] = [];
   try {
     for (let batch = sys.getdents64(fd, 65_536); batch.length > 0; batch = sys.getdents64(fd, 65_536)) {
-      for (const entry of batch) if (entry.d_name !== "." && entry.d_name !== "..") entries.push({ name: entry.d_name, type: entry.d_type });
+      for (const entry of batch)
+        if (entry.d_name !== "." && entry.d_name !== "..") entries.push({ name: entry.d_name, type: entry.d_type });
     }
   } finally {
     sys.close(fd);

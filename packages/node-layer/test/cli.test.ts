@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 
 import { NodeCliError, nodeMain, parseNodeCommand } from "../src/cli.ts";
 
-const mainWith = (tty: boolean, argv: readonly string[]): string => nodeMain(parseNodeCommand(["node", ...argv]), () => tty);
+const mainWith = (tty: boolean, argv: readonly string[]): string =>
+  nodeMain(parseNodeCommand(["node", ...argv]), () => tty);
 const main = (...argv: string[]): string => mainWith(false, argv);
 
 assert.equal(main("server.js"), "run_main_module");
@@ -11,7 +12,12 @@ assert.equal(main("server.js"), "run_main_module");
 assert.equal(main("--watch", "server.js"), "watch_mode");
 assert.equal(main("--watch-path=src", "src/index.js"), "watch_mode");
 assert.equal(main("--watch-path", "src", "--watch-path", "public", "src/index.js"), "watch_mode");
-assert.deepEqual(parseNodeCommand(["node", "--watch", "server.js", "--port", "1"]).argv, ["node", "server.js", "--port", "1"]);
+assert.deepEqual(parseNodeCommand(["node", "--watch", "server.js", "--port", "1"]).argv, [
+  "node",
+  "server.js",
+  "--port",
+  "1"
+]);
 assert.equal(main("--watch"), "watch_mode");
 
 // Only a command line with nothing to run reads stdin, and on a terminal that is the REPL.
@@ -31,10 +37,15 @@ assert.equal(main("server.js", "--version"), "run_main_module");
 
 // What this layer cannot honor, and options that exclude each other, fail at once with a message.
 const fails = (argv: readonly string[], message: RegExp): void => {
-  assert.throws(() => mainWith(true, argv), (error) => error instanceof NodeCliError && error.exitCode === 9 && message.test(error.message), argv.join(" "));
+  assert.throws(
+    () => mainWith(true, argv),
+    (error) => error instanceof NodeCliError && error.exitCode === 9 && message.test(error.message),
+    argv.join(" ")
+  );
 };
 fails(["--run", "build"], /^node: --run is not supported in this environment: use `npm run <script>`/u);
-for (const word of ["--v8-options", "--completion-bash", "--build-snapshot"]) fails([word], /is not supported in this environment/u);
+for (const word of ["--v8-options", "--completion-bash", "--build-snapshot"])
+  fails([word], /is not supported in this environment/u);
 fails(["inspect", "server.js"], /^node: inspect is not supported/u);
 fails(["-c", "-e", "1"], /^node: either --check or --eval can be used, not both$/u);
 fails(["--test", "-e", "1"], /^node: either --test or --eval can be used, not both$/u);

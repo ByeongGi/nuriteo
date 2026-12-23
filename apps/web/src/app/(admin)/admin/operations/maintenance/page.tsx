@@ -16,6 +16,13 @@ export default async function AdminMaintenancePage() {
     return <MaintenanceConsole initial={await getAdminMaintenanceStatus(await createServerApiClient())} />;
   } catch (error) {
     const copy = (await getMessages()).admin.pages.operationsMaintenance;
-    return <EntryUnavailable title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/operations/maintenance" />;
+    return (
+      <EntryUnavailable
+        title={copy.unavailableTitle}
+        description={copy.unavailableDescription}
+        reference={safeRequestReference(error)}
+        retryHref="/admin/operations/maintenance"
+      />
+    );
   }
 }

@@ -110,7 +110,11 @@ function SelectField({
           if (nextValue !== null) onValueChange?.(nextValue);
         }}
       >
-        <Select.Trigger className={fieldStyles.control({ className: selectStyles.trigger({ className: ["group", triggerClassName].filter(Boolean).join(" ") }) })}>
+        <Select.Trigger
+          className={fieldStyles.control({
+            className: selectStyles.trigger({ className: ["group", triggerClassName].filter(Boolean).join(" ") })
+          })}
+        >
           <Select.Value className={selectStyles.value()} placeholder={placeholder ?? t.forms.selectPlaceholder} />
           <Select.Icon className={selectStyles.icon()} aria-hidden="true">
             <ChevronIcon />
@@ -119,7 +123,9 @@ function SelectField({
         <Select.Portal>
           <Select.Positioner className={selectStyles.positioner()} sideOffset={4} alignItemWithTrigger={false}>
             <Select.Popup className={selectStyles.popup()}>
-              <Select.ScrollUpArrow className={selectStyles.scrollArrow()}><ChevronIcon direction="up" /></Select.ScrollUpArrow>
+              <Select.ScrollUpArrow className={selectStyles.scrollArrow()}>
+                <ChevronIcon direction="up" />
+              </Select.ScrollUpArrow>
               <Select.List className={selectStyles.list()}>
                 {options.map((option) => (
                   <Select.Item
@@ -133,12 +139,19 @@ function SelectField({
                   </Select.Item>
                 ))}
               </Select.List>
-              <Select.ScrollDownArrow className={selectStyles.scrollArrow()}><ChevronIcon /></Select.ScrollDownArrow>
+              <Select.ScrollDownArrow className={selectStyles.scrollArrow()}>
+                <ChevronIcon />
+              </Select.ScrollDownArrow>
             </Select.Popup>
           </Select.Positioner>
         </Select.Portal>
       </Select.Root>
-      <FieldMessages description={description} descriptionClassName={fieldStyles.description()} error={message} errorClassName={fieldStyles.error()} />
+      <FieldMessages
+        description={description}
+        descriptionClassName={fieldStyles.description()}
+        error={message}
+        errorClassName={fieldStyles.error()}
+      />
     </Field.Root>
   );
 }
@@ -187,9 +200,16 @@ function TextareaField({
       name={textareaProps.name}
       {...constraint.handlers}
     >
-      <Field.Label className={styles.label({ className: labelHidden ? "sr-only" : undefined })} htmlFor={id}>{label}</Field.Label>
+      <Field.Label className={styles.label({ className: labelHidden ? "sr-only" : undefined })} htmlFor={id}>
+        {label}
+      </Field.Label>
       <textarea className={styles.control({ className: "min-h-28 resize-y py-2" })} id={id} {...textareaProps} />
-      <FieldMessages description={description} descriptionClassName={styles.description()} error={message} errorClassName={styles.error()} />
+      <FieldMessages
+        description={description}
+        descriptionClassName={styles.description()}
+        error={message}
+        errorClassName={styles.error()}
+      />
     </Field.Root>
   );
 }

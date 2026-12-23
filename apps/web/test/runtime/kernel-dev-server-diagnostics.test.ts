@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 
 import { savedDraftStatus } from "../../src/projects/studio/_utils/studio-shell-labels.ts";
-import { createRuntimeAdapter, type RuntimeAdapter, type RuntimeMountInput } from "../../src/runtime/runtime-adapter.ts";
+import {
+  createRuntimeAdapter,
+  type RuntimeAdapter,
+  type RuntimeMountInput
+} from "../../src/runtime/runtime-adapter.ts";
 
 const hash = "b".repeat(64);
 const scopeId = "0199ee6c-c777-7000-8000-00000000b001";
@@ -13,7 +17,9 @@ Object.defineProperty(navigatorValue, "serviceWorker", {
   value: {
     addEventListener() {},
     removeEventListener() {},
-    async register() { return {}; },
+    async register() {
+      return {};
+    },
     ready: Promise.resolve({})
   }
 });
@@ -23,7 +29,14 @@ async function mountedAdapter(devServerChangeDiagnostics: boolean | undefined): 
     origin: () => "https://nuriteo.test",
     createSupervisor: () => ({ boot: async () => ({}), async teardown() {} }),
     createProcessTable: () => ({ list: () => [], teardown() {} }),
-    createWriterLease: () => ({ status: "writer", async acquire() { return true; }, async takeOver() {}, async release() {} })
+    createWriterLease: () => ({
+      status: "writer",
+      async acquire() {
+        return true;
+      },
+      async takeOver() {},
+      async release() {}
+    })
   });
   const input: RuntimeMountInput = {
     project: { id: projectId, storageScopeId: scopeId, workspaceScopeId: scopeId, displayName: "Kernel diagnostics" },
@@ -43,31 +56,56 @@ async function mountedAdapter(devServerChangeDiagnostics: boolean | undefined): 
 }
 
 function devServerCodes(adapter: RuntimeAdapter): string[] {
-  return adapter.getState().diagnostics
-    .filter((diagnostic) => diagnostic.actions.some((action) => action.kind === "restart-dev-server"))
+  return adapter
+    .getState()
+    .diagnostics.filter((diagnostic) => diagnostic.actions.some((action) => action.kind === "restart-dev-server"))
     .map((diagnostic) => diagnostic.code);
 }
 
 {
   const shipped = await mountedAdapter(undefined);
   shipped.workspace.deletePath("src/debug.ts");
-  assert.deepEqual(devServerCodes(shipped), ["EDEVSERVER_SOURCE_DELETED"], "shipped runtime session still asks to restart its dev server after a deletion");
+  assert.deepEqual(
+    devServerCodes(shipped),
+    ["EDEVSERVER_SOURCE_DELETED"],
+    "shipped runtime session still asks to restart its dev server after a deletion"
+  );
   shipped.workspace.movePath("src/message.ts", "src/greeting.ts");
-  assert.deepEqual(devServerCodes(shipped), ["EDEVSERVER_SOURCE_RENAMED"], "shipped runtime session still asks to restart its dev server after a rename");
+  assert.deepEqual(
+    devServerCodes(shipped),
+    ["EDEVSERVER_SOURCE_RENAMED"],
+    "shipped runtime session still asks to restart its dev server after a rename"
+  );
   await shipped.dispose();
 }
 
 {
   const kernel = await mountedAdapter(false);
   kernel.workspace.deletePath("src/debug.ts");
-  assert.equal(kernel.workspace.getState().files.some((file) => file.path === "src/debug.ts"), false, "kernel deletion reached the workspace");
-  assert.deepEqual(devServerCodes(kernel), [], "kernel session raises no dev-server restart diagnostic for a synced deletion");
+  assert.equal(
+    kernel.workspace.getState().files.some((file) => file.path === "src/debug.ts"),
+    false,
+    "kernel deletion reached the workspace"
+  );
+  assert.deepEqual(
+    devServerCodes(kernel),
+    [],
+    "kernel session raises no dev-server restart diagnostic for a synced deletion"
+  );
   const moved = kernel.workspace.readText("src/message.ts");
   kernel.workspace.deletePath("src/message.ts");
   kernel.workspace.createText("src/greeting.ts", moved);
-  assert.deepEqual(devServerCodes(kernel), [], "kernel session raises no dev-server restart diagnostic for a file the kernel moved");
+  assert.deepEqual(
+    devServerCodes(kernel),
+    [],
+    "kernel session raises no dev-server restart diagnostic for a file the kernel moved"
+  );
   kernel.workspace.movePath("src/greeting.ts", "src/salutation.ts");
-  assert.deepEqual(devServerCodes(kernel), [], "kernel session raises no dev-server restart diagnostic for a rename in the Studio");
+  assert.deepEqual(
+    devServerCodes(kernel),
+    [],
+    "kernel session raises no dev-server restart diagnostic for a rename in the Studio"
+  );
   await kernel.dispose();
 }
 

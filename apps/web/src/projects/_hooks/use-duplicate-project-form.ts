@@ -7,7 +7,12 @@ import { useMessages } from "#src/i18n/i18n-provider.tsx";
 import { createBrowserApiClient } from "@/lib/api/browser-client.ts";
 import { readCsrfCredential } from "@/lib/api/browser-security.ts";
 import { duplicateSchema } from "@/projects/_schema/project-duplicate.ts";
-import { duplicateError, duplicateIdempotencyKey, studioHref, type DuplicateSource } from "@/projects/_utils/project-duplicate.ts";
+import {
+  duplicateError,
+  duplicateIdempotencyKey,
+  studioHref,
+  type DuplicateSource
+} from "@/projects/_utils/project-duplicate.ts";
 import { ApiError } from "@/services/http/api.ts";
 import { duplicateProject, duplicateSharedProject } from "@/services/project-sharing/api.ts";
 import { getCurrentWorkspaces } from "@/services/workspaces/api.ts";
@@ -81,9 +86,14 @@ export function useDuplicateProjectForm(source: DuplicateSource, initialWorkspac
     try {
       const client = createBrowserApiClient();
       const options = { csrfToken: readCsrfCredential() };
-      const result = source.kind === "project"
-        ? await duplicateProject(client, { owner: source.owner, projectId: source.projectId, ...destination }, options)
-        : await duplicateSharedProject(client, { token: source.token, ...destination }, options);
+      const result =
+        source.kind === "project"
+          ? await duplicateProject(
+              client,
+              { owner: source.owner, projectId: source.projectId, ...destination },
+              options
+            )
+          : await duplicateSharedProject(client, { token: source.token, ...destination }, options);
       router.push(studioHref(workspace.storageScopeId, result.data.project.id));
     } catch (cause) {
       setSessionEnded(cause instanceof ApiError && cause.status === 401);

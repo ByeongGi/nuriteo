@@ -35,9 +35,11 @@ export function useTokenIssueForm() {
 
   function toggleScope(scope: AccessTokenScope, checked: boolean) {
     setScopePreset("custom");
-    setScopes((current) => checked
-      ? accessTokenScopes.filter((candidate) => candidate === scope || current.includes(candidate))
-      : current.filter((candidate) => candidate !== scope));
+    setScopes((current) =>
+      checked
+        ? accessTokenScopes.filter((candidate) => candidate === scope || current.includes(candidate))
+        : current.filter((candidate) => candidate !== scope)
+    );
   }
 
   return {

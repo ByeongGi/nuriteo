@@ -25,10 +25,15 @@ for (const form of [
   "src/app/(admin)/admin/operations/backups/_components/backup-policy-form.tsx",
   "src/app/(admin)/admin/system/settings/_components/setting-editor.tsx",
   "src/app/(authenticated)/account/notifications/_components/notification-preferences-form.tsx"
-]) assert.match(read(form), /<UnsavedChangesGuard when=/u, `${form} must warn before losing changes`);
+])
+  assert.match(read(form), /<UnsavedChangesGuard when=/u, `${form} must warn before losing changes`);
 
 const now = Date.parse("2026-10-05T12:00:00Z");
-assert.equal(relativeTimeLabel("2026-10-05T12:00:05Z", now), "방금 전", "a server clock slightly ahead is not the future");
+assert.equal(
+  relativeTimeLabel("2026-10-05T12:00:05Z", now),
+  "방금 전",
+  "a server clock slightly ahead is not the future"
+);
 assert.equal(relativeTimeLabel("2026-10-05T11:01:00Z", now), "59분 전");
 assert.equal(relativeTimeLabel("2026-10-05T11:00:00Z", now), "1시간 전");
 assert.equal(relativeTimeLabel("2026-10-03T12:00:00Z", now), "2일 전");

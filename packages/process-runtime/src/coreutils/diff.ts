@@ -10,7 +10,14 @@ import type { Run } from "./lib/util.ts";
 const { at: AT, mode: MODE } = SYSCALL_FLAGS;
 
 /** A file read for comparison: its lines (each with its newline, except a last unterminated one). */
-type Text = { readonly name: string; readonly label: string; readonly lines: readonly string[]; readonly binary: boolean; readonly data: string; readonly stat: Stat | undefined };
+type Text = {
+  readonly name: string;
+  readonly label: string;
+  readonly lines: readonly string[];
+  readonly binary: boolean;
+  readonly data: string;
+  readonly stat: Stat | undefined;
+};
 
 /** A change: lines [a0, a1) of the first file replaced by [b0, b1) of the second. */
 type Hunk = { readonly a0: number; readonly a1: number; readonly b0: number; readonly b1: number };
@@ -142,7 +149,7 @@ function shift(ids: Int32Array, changed: Uint8Array, other: Uint8Array): void {
   };
   const n = ids.length;
   let k = 0;
-  for (let i = 0; i < n; ) {
+  for (let i = 0; i < n;) {
     if (changed[i] !== 1) {
       i += 1;
       k += 1;
@@ -235,7 +242,7 @@ function unifiedRange(start: number, length: number): string {
 
 function unified(a: Text, b: Text, found: readonly Hunk[], context: number): string {
   let out = `--- ${a.label}\n+++ ${b.label}\n`;
-  for (let at = 0; at < found.length; ) {
+  for (let at = 0; at < found.length;) {
     let last = at;
     while (last + 1 < found.length && (found[last + 1] as Hunk).a0 - (found[last] as Hunk).a1 <= 2 * context) last += 1;
     const first = found[at] as Hunk;
@@ -290,15 +297,16 @@ function diffFiles(run: Run, options: Options, a: Text, b: Text, header: string 
     return 1;
   }
   const ids = new Map<string, number>();
-  const intern = (lines: readonly string[]) => Int32Array.from(lines, (line) => {
-    const key = options.key(line);
-    let id = ids.get(key);
-    if (id === undefined) {
-      id = ids.size;
-      ids.set(key, id);
-    }
-    return id;
-  });
+  const intern = (lines: readonly string[]) =>
+    Int32Array.from(lines, (line) => {
+      const key = options.key(line);
+      let id = ids.get(key);
+      if (id === undefined) {
+        id = ids.size;
+        ids.set(key, id);
+      }
+      return id;
+    });
   const aIds = intern(a.lines);
   const bIds = intern(b.lines);
   const { deleted, inserted } = compare(aIds, bIds);
@@ -307,7 +315,9 @@ function diffFiles(run: Run, options: Options, a: Text, b: Text, header: string 
   let found = hunks(deleted, inserted);
   if (options.ignoreBlank) {
     const blank = (line: string) => options.key(line).replace(/\n$/, "") === "";
-    found = found.filter((hunk) => !(a.lines.slice(hunk.a0, hunk.a1).every(blank) && b.lines.slice(hunk.b0, hunk.b1).every(blank)));
+    found = found.filter(
+      (hunk) => !(a.lines.slice(hunk.a0, hunk.a1).every(blank) && b.lines.slice(hunk.b0, hunk.b1).every(blank))
+    );
   }
   if (found.length === 0) {
     if (options.identical) run.out.bin(`Files ${a.name} and ${b.name} are identical\n`);
@@ -347,8 +357,21 @@ export default utility({
     { key: "q", short: "q", long: "brief", help: "report only when files differ" },
     { key: "s", short: "s", long: "report-identical-files", help: "report when two files are the same" },
     { key: "u", short: "u", help: "output 3 lines of unified context" },
-    { key: "U", short: "U", long: "unified", arg: "required", value: "NUM", help: "output NUM (default 3) lines of unified context" },
-    { key: "label", long: "label", arg: "required", value: "LABEL", help: "use LABEL instead of file name and timestamp (can be repeated)" },
+    {
+      key: "U",
+      short: "U",
+      long: "unified",
+      arg: "required",
+      value: "NUM",
+      help: "output NUM (default 3) lines of unified context"
+    },
+    {
+      key: "label",
+      long: "label",
+      arg: "required",
+      value: "LABEL",
+      help: "use LABEL instead of file name and timestamp (can be repeated)"
+    },
     { key: "r", short: "r", long: "recursive", help: "recursively compare any subdirectories found" },
     { key: "N", short: "N", long: "new-file", help: "treat absent files as empty" },
     { key: "i", short: "i", long: "ignore-case", help: "ignore case differences in file contents (ASCII)" },
@@ -380,12 +403,20 @@ export default utility({
         text = text.replace(/[ \t\v\f\r\n]+/g, "") + (newline ? "\n" : "");
       } else if (spaceChange) {
         const newline = text.endsWith("\n");
-        text = text.replace(/\n$/, "").replace(/[ \t\v\f\r]+$/, "").replace(/[ \t\v\f\r]+/g, " ") + (newline ? "\n" : "");
+        text =
+          text
+            .replace(/\n$/, "")
+            .replace(/[ \t\v\f\r]+$/, "")
+            .replace(/[ \t\v\f\r]+/g, " ") + (newline ? "\n" : "");
       }
       return text;
     };
     const args = run.context.argv.slice(1);
-    const switches = args.filter((arg, index) => arg.startsWith("-") && arg !== "-" && !(index >= args.length - 2 && operands.includes(arg))).join(" ");
+    const switches = args
+      .filter(
+        (arg, index) => arg.startsWith("-") && arg !== "-" && !(index >= args.length - 2 && operands.includes(arg))
+      )
+      .join(" ");
     const options: Options = {
       unified: unifiedContext,
       brief: given.has("q"),
@@ -421,7 +452,14 @@ export default utility({
         }
       }
       const head = data.slice(0, 65_536);
-      return { name: path, label: label ?? `${path}\t${timestamp(absent ? { st_mtime: 0, st_mtime_nsec: 0 } as Stat : stat)}`, lines: splitLines(data), binary: head.includes("\0"), data, stat };
+      return {
+        name: path,
+        label: label ?? `${path}\t${timestamp(absent ? ({ st_mtime: 0, st_mtime_nsec: 0 } as Stat) : stat)}`,
+        lines: splitLines(data),
+        binary: head.includes("\0"),
+        data,
+        stat
+      };
     };
 
     /** Compares two paths, recursing into directories with -r; the worst status seen. */
@@ -435,7 +473,12 @@ export default utility({
         run.error(`${missing}: ${"errno" in stat ? errnoText(stat.errno) : ""}`, 2);
         return 2;
       }
-      if (!leftMissing && !rightMissing && (leftStat as Stat).st_dev === (rightStat as Stat).st_dev && (leftStat as Stat).st_ino === (rightStat as Stat).st_ino) {
+      if (
+        !leftMissing &&
+        !rightMissing &&
+        (leftStat as Stat).st_dev === (rightStat as Stat).st_dev &&
+        (leftStat as Stat).st_ino === (rightStat as Stat).st_ino
+      ) {
         if (options.identical) run.out.bin(`Files ${left} and ${right} are identical\n`);
         return 0;
       }
@@ -444,17 +487,27 @@ export default utility({
         const rightDir = isDir(rightStat as Stat);
         if (leftDir && rightDir) return compareDirs(left, right);
         if (leftDir !== rightDir && top) {
-          return leftDir ? comparePaths(`${left.replace(/\/+$/, "")}/${baseName(right)}`, right, false, false) : comparePaths(left, `${right.replace(/\/+$/, "")}/${baseName(left)}`, false, false);
+          return leftDir
+            ? comparePaths(`${left.replace(/\/+$/, "")}/${baseName(right)}`, right, false, false)
+            : comparePaths(left, `${right.replace(/\/+$/, "")}/${baseName(left)}`, false, false);
         }
         if (leftDir !== rightDir) {
-          run.out.bin(`File ${leftDir ? left : right} is a directory while file ${leftDir ? right : left} is a regular file\n`);
+          run.out.bin(
+            `File ${leftDir ? left : right} is a directory while file ${leftDir ? right : left} is a regular file\n`
+          );
           return 1;
         }
       }
       const a = load(left, options.labels[0], leftMissing);
       const b = load(right, options.labels[1], rightMissing);
       if (a === undefined || b === undefined) return 2;
-      return diffFiles(run, options, a, b, header ? `diff ${options.switches} ${left} ${right}\n`.replace("diff  ", "diff ") : undefined);
+      return diffFiles(
+        run,
+        options,
+        a,
+        b,
+        header ? `diff ${options.switches} ${left} ${right}\n`.replace("diff  ", "diff ") : undefined
+      );
     };
 
     const compareDirs = (left: string, right: string): number => {

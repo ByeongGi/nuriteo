@@ -4,5 +4,9 @@ import { getMessages } from "#src/i18n/server.ts";
 
 export default async function AdminLoading() {
   const t = await getMessages();
-  return <Page aria-busy="true"><LoadingShell label={t.admin.shell.loadingScreen} /></Page>;
+  return (
+    <Page aria-busy="true">
+      <LoadingShell label={t.admin.shell.loadingScreen} />
+    </Page>
+  );
 }

@@ -28,14 +28,16 @@ export function assert(condition, message) {
 
 export function assertFingerprint(condition, message) {
   if (!condition) {
-    throw new Error([
-      message,
-      "",
-      "Recovery:",
-      ...RECOVERY_COMMANDS.map((command) => `  ${command}`),
-      "",
-      "The fingerprint file is release/fingerprint.json."
-    ].join("\n"));
+    throw new Error(
+      [
+        message,
+        "",
+        "Recovery:",
+        ...RECOVERY_COMMANDS.map((command) => `  ${command}`),
+        "",
+        "The fingerprint file is release/fingerprint.json."
+      ].join("\n")
+    );
   }
 }
 
@@ -71,7 +73,15 @@ export function collectSdkFingerprint({
   const yarnClassicFactoryPath = path.join(packageRoot, "vendor/yarn-cli-1.22.22.mjs");
   const nextCliFactoryPath = path.join(packageRoot, "vendor/next-cli-15.5.26.mjs");
 
-  for (const file of [assetManifestPath, wasmPath, systemWorkerPath, processWorkerPath, yarnClassicFactoryPath, nextCliFactoryPath, tarballPath]) {
+  for (const file of [
+    assetManifestPath,
+    wasmPath,
+    systemWorkerPath,
+    processWorkerPath,
+    yarnClassicFactoryPath,
+    nextCliFactoryPath,
+    tarballPath
+  ]) {
     if (!fs.existsSync(file)) {
       throw new Error(`missing SDK package artifact for fingerprint: ${path.relative(root, file)}`);
     }
@@ -155,8 +165,14 @@ export function verifyReleaseArtifacts({ root = process.cwd() } = {}) {
   const expectedBasePath = normalizeBasePath(fingerprint.sdkPackage?.basePath || DEFAULT_SDK_BASE_PATH);
 
   assertFingerprint(fingerprint.schemaVersion === 2, "fingerprint schemaVersion must be 2");
-  assert(fingerprint.releaseDecision?.status === "internal-release-ready", "release decision must be internal release ready");
-  assertFingerprint(assetManifest.basePath === expectedBasePath, "SDK package base path mismatch between manifest and fingerprint");
+  assert(
+    fingerprint.releaseDecision?.status === "internal-release-ready",
+    "release decision must be internal release ready"
+  );
+  assertFingerprint(
+    assetManifest.basePath === expectedBasePath,
+    "SDK package base path mismatch between manifest and fingerprint"
+  );
   assertFingerprint(
     assetManifest.assets.systemWasm.sha256 === sha256File(path.join(packageRoot, "assets/system_wasm.wasm")),
     "SDK wasm fingerprint mismatch"
@@ -170,7 +186,8 @@ export function verifyReleaseArtifacts({ root = process.cwd() } = {}) {
     "SDK process worker fingerprint mismatch"
   );
   assertFingerprint(
-    assetManifest.assets.yarnClassicFactory?.sha256 === sha256File(path.join(packageRoot, "vendor/yarn-cli-1.22.22.mjs")),
+    assetManifest.assets.yarnClassicFactory?.sha256 ===
+      sha256File(path.join(packageRoot, "vendor/yarn-cli-1.22.22.mjs")),
     "SDK Yarn Classic factory fingerprint mismatch"
   );
   assertFingerprint(

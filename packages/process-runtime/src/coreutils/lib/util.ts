@@ -101,11 +101,24 @@ export class Run {
     const status = this.util.usageStatus ?? 1;
     const { name } = this;
     const { usageHint } = this.util;
-    const tail = hint ? (usageHint ?? `Try '${name} --help' for more information.
-`) : "";
+    const tail = hint
+      ? (usageHint ??
+        `Try '${name} --help' for more information.
+`)
+      : "";
     try {
-      writeAll(this.sys, 2, utf8(`${message === undefined ? "" : `${name}: ${message}
-`}${tail}`));
+      writeAll(
+        this.sys,
+        2,
+        utf8(
+          `${
+            message === undefined
+              ? ""
+              : `${name}: ${message}
+`
+          }${tail}`
+        )
+      );
     } catch {
       // As above.
     }

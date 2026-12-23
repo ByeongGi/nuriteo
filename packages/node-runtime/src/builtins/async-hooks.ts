@@ -82,11 +82,12 @@ export class AsyncLocalStorage<T = unknown> {
 }
 
 function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
-  return (typeof value === "object" || typeof value === "function")
-    && value !== null
-    && typeof (value as { then?: unknown }).then === "function";
+  return (
+    (typeof value === "object" || typeof value === "function") &&
+    value !== null &&
+    typeof (value as { then?: unknown }).then === "function"
+  );
 }
-
 
 export class AsyncResource {
   readonly type: string;

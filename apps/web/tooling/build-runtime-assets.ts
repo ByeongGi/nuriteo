@@ -19,10 +19,9 @@ const entries = Object.freeze({
 });
 
 const assets = new Map<string, Uint8Array>();
-const rewrittenRolldown = rewriteRolldownBinding(readText(path.join(
-  runtimeAssetSource,
-  "vendor/vite-8.2.0/rolldown-wasi-binding.mjs"
-)));
+const rewrittenRolldown = rewriteRolldownBinding(
+  readText(path.join(runtimeAssetSource, "vendor/vite-8.2.0/rolldown-wasi-binding.mjs"))
+);
 const rewrittenRolldownHash = sha256(rewrittenRolldown);
 
 for (const [name, entry] of Object.entries(entries)) {
@@ -37,11 +36,12 @@ for (const [name, entry] of Object.entries(entries)) {
     sourcemap: false,
     target: "es2022",
     write: false,
-    plugins: name === "process-worker.js"
-      ? [processWorkerAssetPlugin(rewrittenRolldownHash)]
-      : name === "cli-nested-worker.js"
-        ? [cliNestedWorkerAssetPlugin()]
-        : []
+    plugins:
+      name === "process-worker.js"
+        ? [processWorkerAssetPlugin(rewrittenRolldownHash)]
+        : name === "cli-nested-worker.js"
+          ? [cliNestedWorkerAssetPlugin()]
+          : []
   });
   const output = result.outputFiles[0];
   if (!output) throw new Error(`runtime worker bundle missing: ${name}`);
@@ -94,15 +94,21 @@ function processWorkerAssetPlugin(rolldownHash: string): Plugin {
     setup(buildContext) {
       buildContext.onLoad({ filter: /workers\/process-worker\.ts$/ }, (input) => {
         let source = readText(input.path);
-        source = replaceRequired(source,
+        source = replaceRequired(
+          source,
           'new URL(url || "/runtime/system_wasm.wasm", self.location.origin)',
-          'new URL(url || "./system.wasm", self.location.href)');
-        source = replaceRequired(source,
+          'new URL(url || "./system.wasm", self.location.href)'
+        );
+        source = replaceRequired(
+          source,
           'new URL("./cli-nested-worker.ts", import.meta.url)',
-          'new URL("./cli-nested-worker.js", import.meta.url)');
-        source = replaceRequired(source,
-          'new URL(`/vendor/${lane}-${expected.version}/`, self.location.origin)',
-          'new URL(`./vendor/${lane}-${expected.version}/`, self.location.href)');
+          'new URL("./cli-nested-worker.js", import.meta.url)'
+        );
+        source = replaceRequired(
+          source,
+          "new URL(`/vendor/${lane}-${expected.version}/`, self.location.origin)",
+          "new URL(`./vendor/${lane}-${expected.version}/`, self.location.href)"
+        );
         source = replaceRequired(source, 'new URL("../../vendor/', 'new URL("./vendor/', 3);
         source = replaceRegexRequired(
           source,
@@ -117,15 +123,15 @@ function processWorkerAssetPlugin(rolldownHash: string): Plugin {
 
 function rewriteRolldownBinding(source: string): Uint8Array {
   let text = replaceRequired(
-      source,
-      'Sc = "/vendor/vite-8.2.0/assets/rolldown-binding.wasm"',
-      'Sc = new URL("./assets/rolldown-binding.wasm", import.meta.url).href'
-    );
+    source,
+    'Sc = "/vendor/vite-8.2.0/assets/rolldown-binding.wasm"',
+    'Sc = new URL("./assets/rolldown-binding.wasm", import.meta.url).href'
+  );
   text = replaceRequired(
-      text,
-      '"/vendor/vite-8.2.0/assets/wasi-worker-browser-IL7bwx-u.js",',
-      '"./assets/wasi-worker-browser-IL7bwx-u.js",'
-    );
+    text,
+    '"/vendor/vite-8.2.0/assets/wasi-worker-browser-IL7bwx-u.js",',
+    '"./assets/wasi-worker-browser-IL7bwx-u.js",'
+  );
   return new TextEncoder().encode(text);
 }
 

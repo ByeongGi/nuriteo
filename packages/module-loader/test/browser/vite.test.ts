@@ -98,16 +98,29 @@ try {
     const mount = `/workspace/${path.basename(project.dir)}`;
     fs.rmSync(path.join(project.dir, "dist"), { recursive: true, force: true });
     const loaded = await loadTree(page, project.dir, mount);
-    console.log(`    ${project.name} in the kernel: ${loaded.files} files, ${loaded.links} symlinks, ${(loaded.bytes / 1e6).toFixed(1)} MB in ${(loaded.ms / 1000).toFixed(1)} s`);
-    const host = (args: readonly string[]) => spawnSync(process.execPath, [VITE, ...args], { cwd: project.dir, encoding: "utf8", env: { ...process.env, NAPI_RS_FORCE_WASI: "true" } });
+    console.log(
+      `    ${project.name} in the kernel: ${loaded.files} files, ${loaded.links} symlinks, ${(loaded.bytes / 1e6).toFixed(1)} MB in ${(loaded.ms / 1000).toFixed(1)} s`
+    );
+    const host = (args: readonly string[]) =>
+      spawnSync(process.execPath, [VITE, ...args], {
+        cwd: project.dir,
+        encoding: "utf8",
+        env: { ...process.env, NAPI_RS_FORCE_WASI: "true" }
+      });
     const guest = (args: readonly string[]) => runNode(page, ["-r", STANDINS, VITE, ...args], { cwd: mount });
 
     const version = host(["--version"]);
     const ourVersion = await guest(["--version"]);
     // The guest is linux/wasm32 by design (design 5.1); the rest of the line must match.
     const expectedVersion = version.stdout.replace(`${process.platform}-${process.arch}`, "linux-wasm32");
-    assert.deepEqual([ourVersion.status, ourVersion.stdout], [{ kind: "exited", code: 0 }, expectedVersion], `vite --version\n${ourVersion.stderr}`);
-    check(`${project.name}: vite --version prints ${ourVersion.stdout.trim()}, host Node's line with the guest's platform (${ourVersion.ms.toFixed(0)} ms)`);
+    assert.deepEqual(
+      [ourVersion.status, ourVersion.stdout],
+      [{ kind: "exited", code: 0 }, expectedVersion],
+      `vite --version\n${ourVersion.stderr}`
+    );
+    check(
+      `${project.name}: vite --version prints ${ourVersion.stdout.trim()}, host Node's line with the guest's platform (${ourVersion.ms.toFixed(0)} ms)`
+    );
 
     const built = host(["build"]);
     assert.equal(built.status, 0, `host vite build: ${built.stderr}`);
@@ -118,12 +131,21 @@ try {
     const ours: Digests = await page.evaluate((dir) => window.vk.digests(dir), `${mount}/dist`);
     assert.deepEqual(ours, expected, "every emitted file equals host Node's");
     const files = Object.keys(expected).length;
-    check(`${project.name}: vite build in ${run.ms.toFixed(0)} ms emits ${files} files byte for byte as host Node with the wasm binding: ${Object.keys(expected).sort().join(", ")}`);
+    check(
+      `${project.name}: vite build in ${run.ms.toFixed(0)} ms emits ${files} files byte for byte as host Node with the wasm binding: ${Object.keys(expected).sort().join(", ")}`
+    );
 
     if (project === PROJECTS[0]) {
-      await page.evaluate(([file, text]) => window.vk.write(file, text, "entries"), [`${mount}/dev-probe.mjs`, DEV_PROBE] as const);
+      await page.evaluate(([file, text]) => window.vk.write(file, text, "entries"), [
+        `${mount}/dev-probe.mjs`,
+        DEV_PROBE
+      ] as const);
       const dev = await runNode(page, ["-r", STANDINS, "dev-probe.mjs"], { cwd: mount });
-      assert.deepEqual(dev.status, { kind: "exited", code: 0 }, `vite dev server in Chrome:\n${dev.stdout}${dev.stderr}`);
+      assert.deepEqual(
+        dev.status,
+        { kind: "exited", code: 0 },
+        `vite dev server in Chrome:\n${dev.stdout}${dev.stderr}`
+      );
       const entry = ENTRY.exec(fs.readFileSync(path.join(project.dir, "index.html"), "utf8"))?.[1];
       assert.ok(entry !== undefined, `${project.name}: index.html loads no module script`);
       assert.equal(
@@ -139,7 +161,9 @@ try {
         ].join("\n"),
         "the dev server serves, transforms, and reloads over its HMR WebSocket after an edit"
       );
-      check(`${project.name}: vite's dev server listens, serves /, ${entry}, and /@vite/client, and an edit to ${entry} reaches its HMR socket as full-reload (${dev.ms.toFixed(0)} ms)`);
+      check(
+        `${project.name}: vite's dev server listens, serves /, ${entry}, and /@vite/client, and an edit to ${entry} reaches its HMR socket as full-reload (${dev.ms.toFixed(0)} ms)`
+      );
     }
   }
 } finally {

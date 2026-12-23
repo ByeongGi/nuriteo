@@ -36,7 +36,10 @@ const workspace = new MemoryPackageManagerWorkspace([
 for (let index = 0; index < payloadFiles; index += 1) {
   workspace.writeBytes(`/workspace/large/payload/${index}.bin`, new Uint8Array(payloadFileBytes).fill(index + 1));
 }
-assert.ok(workspace.usedBytes > 200 * 1024 * 1024 && workspace.usedBytes < workspace.memoryLimitBytes, "workspace sits near the guest limit");
+assert.ok(
+  workspace.usedBytes > 200 * 1024 * 1024 && workspace.usedBytes < workspace.memoryLimitBytes,
+  "workspace sits near the guest limit"
+);
 
 const result = await createWorkerBackedAsyncCliModuleEvaluator({
   root: "/workspace",
@@ -54,5 +57,9 @@ assert.equal(result.stdout, `${payloadFileBytes}:1\n`);
 const returned = MemoryPackageManagerWorkspace.fromSnapshot(result.workspaceSnapshot);
 assert.equal(returned.readText("/workspace/large/out.txt"), "written");
 assert.deepEqual(returned.readBytes("/workspace/large/payload/2.bin").subarray(0, 4), new Uint8Array(4).fill(3));
-assert.equal(workspace.readBytes("/workspace/large/payload/0.bin").byteLength, payloadFileBytes, "caller workspace keeps its bytes after transfer");
+assert.equal(
+  workspace.readBytes("/workspace/large/payload/0.bin").byteLength,
+  payloadFileBytes,
+  "caller workspace keeps its bytes after transfer"
+);
 console.log("worker workspace transfer test ok");

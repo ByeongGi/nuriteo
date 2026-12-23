@@ -11,7 +11,10 @@ import type { RunnerConfig } from "../../src/kernel/kernel-worker-protocol.ts";
 export { message, withTimeout };
 export type { Message };
 
-export const KERNEL_WASM = new URL("../../../../target/wasm32-unknown-unknown/release/kernel_wasm.wasm", import.meta.url);
+export const KERNEL_WASM = new URL(
+  "../../../../target/wasm32-unknown-unknown/release/kernel_wasm.wasm",
+  import.meta.url
+);
 
 export function kernelWasmBytes(): Uint8Array<ArrayBuffer> {
   if (!fs.existsSync(KERNEL_WASM)) throw new Error(`${KERNEL_WASM.pathname} is missing; run pnpm build:kernel-wasm`);
@@ -38,7 +41,10 @@ export async function bootKernel(options: BootOptions = {}): Promise<Kernel> {
     workerData: options.workerData,
     transferList: [...(options.transferList ?? [])]
   });
-  const client = new KernelWorkerClient({ postMessage: (command, transfer) => worker.postMessage(command, (transfer ?? []) as readonly Transferable[]), onMessage: (listener) => worker.on("message", listener) });
+  const client = new KernelWorkerClient({
+    postMessage: (command, transfer) => worker.postMessage(command, (transfer ?? []) as readonly Transferable[]),
+    onMessage: (listener) => worker.on("message", listener)
+  });
   await client.boot(kernelWasmBytes(), {
     ...(options.runner === undefined ? {} : { runner: options.runner }),
     ...(options.cpuCount === undefined ? {} : { cpuCount: options.cpuCount })
@@ -79,12 +85,15 @@ export class Guest {
   constructor(script: GuestScript, opened: OpenedChannel, params: Message = {}) {
     this.task = opened.task;
     const endpoint: ChannelEndpoint = opened.endpoint;
-    this.inbox = new Inbox(new Worker(new URL("./guest-worker.ts", import.meta.url), { workerData: { script, endpoint, params } }));
+    this.inbox = new Inbox(
+      new Worker(new URL("./guest-worker.ts", import.meta.url), { workerData: { script, endpoint, params } })
+    );
   }
 
   async next(kind: string, ms = 10_000): Promise<Message> {
     const reply = await withTimeout(this.inbox.next(kind), ms, `guest ${this.task} ${kind}`);
-    if (reply["kind"] === "error") throw new Error(`guest ${this.task} failed: ${String(reply["name"])}: ${String(reply["message"])}`);
+    if (reply["kind"] === "error")
+      throw new Error(`guest ${this.task} failed: ${String(reply["name"])}: ${String(reply["message"])}`);
     return reply;
   }
 

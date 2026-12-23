@@ -5,7 +5,11 @@ import fs, { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import path, { dirname } from "node:path";
 
-import { createNextDependencyArtifactFromWorkspace, createNextPackageArtifactFromWorkspace, NextProductWorkflow } from "../../packages/node-runtime/src/frameworks/next-workflow.ts";
+import {
+  createNextDependencyArtifactFromWorkspace,
+  createNextPackageArtifactFromWorkspace,
+  NextProductWorkflow
+} from "../../packages/node-runtime/src/frameworks/next-workflow.ts";
 import { prepareCjsSourceForStaticFactory } from "../../packages/node-runtime/src/modules/cjs.ts";
 import { prepareEsmStaticFactoryBody } from "../../packages/node-runtime/src/modules/esm.ts";
 import { createWorkspaceModuleRuntime } from "../../packages/node-runtime/src/modules/index.ts";
@@ -21,12 +25,28 @@ const nextManifest = JSON.parse(fs.readFileSync(path.join(nextRoot, "package.jso
 assert.equal(nextManifest.version, nextVersion);
 
 const dependencyNames = [
-  "@next/env", "@next/swc-wasm-nodejs", "@swc/helpers", "caniuse-lite", "client-only", "nanoid",
-  "picocolors", "postcss", "react", "react-dom", "scheduler", "source-map-js", "styled-jsx", "typescript"
+  "@next/env",
+  "@next/swc-wasm-nodejs",
+  "@swc/helpers",
+  "caniuse-lite",
+  "client-only",
+  "nanoid",
+  "picocolors",
+  "postcss",
+  "react",
+  "react-dom",
+  "scheduler",
+  "source-map-js",
+  "styled-jsx",
+  "typescript"
 ];
 const packageRoot = (name: string): string => {
-  try { return dirname(realpathSync(require.resolve(`${name}/package.json`))); } catch {
-    try { return dirname(realpathSync(requireFromNext.resolve(`${name}/package.json`))); } catch {
+  try {
+    return dirname(realpathSync(require.resolve(`${name}/package.json`)));
+  } catch {
+    try {
+      return dirname(realpathSync(requireFromNext.resolve(`${name}/package.json`)));
+    } catch {
       return dirname(realpathSync(require.resolve(name)));
     }
   }
@@ -36,17 +56,24 @@ const nextPackageArtifact = createNextPackageArtifactFromWorkspace({
   packageRoot: "/vendor/next",
   reader: createNodeFsWorkspaceReader({ root: nextRoot, virtualRoot: "/vendor/next" })
 });
-const dependencyArtifacts = dependencyNames.map((name) => createNextDependencyArtifactFromWorkspace({
-  name,
-  packageRoot: "/vendor/dependency",
-  reader: createNodeFsWorkspaceReader({ root: packageRoot(name), virtualRoot: "/vendor/dependency" })
-}));
+const dependencyArtifacts = dependencyNames.map((name) =>
+  createNextDependencyArtifactFromWorkspace({
+    name,
+    packageRoot: "/vendor/dependency",
+    reader: createNodeFsWorkspaceReader({ root: packageRoot(name), virtualRoot: "/vendor/dependency" })
+  })
+);
 const workflow = new NextProductWorkflow({ dependencyArtifacts, manager: "pnpm", nextPackageArtifact, port: 3045 });
 workflow.install();
 
 const projectRoot = "/workspace/app";
 const entry = `${projectRoot}/node_modules/next/dist/bin/next`;
-const graph = analyzeCliModuleGraph({ entry, packageRoot: `${projectRoot}/node_modules/next`, reader: workflow.workspace, maxModules: 16_384 });
+const graph = analyzeCliModuleGraph({
+  entry,
+  packageRoot: `${projectRoot}/node_modules/next`,
+  reader: workflow.workspace,
+  maxModules: 16_384
+});
 const runtime = createWorkspaceModuleRuntime({ reader: workflow.workspace, root: "/workspace" });
 const sourceSha256: Record<string, string> = {};
 const cjsFactories: string[] = [];
@@ -61,9 +88,12 @@ modulePaths.add(`${projectRoot}/node_modules/next/dist/compiled/webpack/webpack-
 modulePaths.add(`${projectRoot}/node_modules/next/dist/compiled/regenerator-runtime/runtime.js`);
 modulePaths.add(`${projectRoot}/node_modules/next/dist/compiled/@next/react-refresh-utils/dist/loader.js`);
 for (const file of workflow.workspace.snapshot().files) {
-  if (file.path.startsWith(`${projectRoot}/node_modules/caniuse-lite/`) && file.path.endsWith(".js")) modulePaths.add(file.path);
-  if (file.path.startsWith(`${projectRoot}/node_modules/@next/swc-wasm-nodejs/`) && file.path.endsWith(".js")) modulePaths.add(file.path);
-  if (file.path.startsWith(`${projectRoot}/node_modules/next/dist/build/webpack/loaders/`) && file.path.endsWith(".js")) modulePaths.add(file.path);
+  if (file.path.startsWith(`${projectRoot}/node_modules/caniuse-lite/`) && file.path.endsWith(".js"))
+    modulePaths.add(file.path);
+  if (file.path.startsWith(`${projectRoot}/node_modules/@next/swc-wasm-nodejs/`) && file.path.endsWith(".js"))
+    modulePaths.add(file.path);
+  if (file.path.startsWith(`${projectRoot}/node_modules/next/dist/build/webpack/loaders/`) && file.path.endsWith(".js"))
+    modulePaths.add(file.path);
 }
 const pendingResolvedModules = [...modulePaths];
 for (let index = 0; index < pendingResolvedModules.length; index += 1) {
@@ -89,39 +119,41 @@ for (const filename of [...modulePaths].sort()) {
   sourceSha256[filename] = sha256(source);
   if (definition.kind === "cjs-source") {
     const runtimeSource = transformRelativeDynamicImports(source);
-    const factorySource = filename === entry
-      ? transformNextCliEntry(runtimeSource)
-      : filename.endsWith("/next/dist/server/require.js")
-        ? transformNextServerRequire(runtimeSource)
-      : filename.endsWith("/next/dist/build/webpack/config/blocks/base.js")
-        ? transformNextWebpackBase(runtimeSource)
-      : filename.endsWith("/next/dist/server/load-manifest.external.js")
-        ? transformNextManifestLoader(runtimeSource)
-      : filename.endsWith("/next/dist/server/config.js")
-        ? transformNextConfigLoader(runtimeSource)
-      : filename.endsWith("/next/dist/server/base-http/node.js")
-        ? transformNextNodeResponse(runtimeSource)
-      : filename.endsWith("/next/dist/server/web/sandbox/context.js")
-        ? transformNextEdgeSandboxContext(runtimeSource)
-      : filename.endsWith("/next/dist/server/web/sandbox/sandbox.js")
-        ? transformNextEdgeSandboxRunner(runtimeSource)
-      : filename.endsWith("/next/dist/compiled/@vercel/nft/index.js")
-        ? transformNextNftBundle(runtimeSource)
-      : filename.endsWith("/next/dist/compiled/@edge-runtime/primitives/index.js")
-        ? "module.exports = { ...__global };"
-        : filename.endsWith("/next/dist/compiled/edge-runtime/index.js")
-          ? createBrowserEdgeRuntimeSource()
-        : filename.endsWith("/next/dist/compiled/webpack/bundle5.js")
-          ? transformWebpackBundle(runtimeSource)
-          : filename.endsWith("/next/dist/compiled/conf/index.js") || filename.endsWith("/next/dist/compiled/schema-utils3/index.js")
-            ? transformAjvBundle(runtimeSource)
-            : filename.endsWith("/next/dist/compiled/send/index.js")
-              ? transformSendBundle(runtimeSource)
-              : filename.endsWith("/next/dist/build/swc/index.js")
-                ? transformNextSwcLoader(runtimeSource)
-              : filename.endsWith("/source-map-js/lib/quick-sort.js")
-                ? transformSourceMapQuickSort(runtimeSource)
-        : runtimeSource;
+    const factorySource =
+      filename === entry
+        ? transformNextCliEntry(runtimeSource)
+        : filename.endsWith("/next/dist/server/require.js")
+          ? transformNextServerRequire(runtimeSource)
+          : filename.endsWith("/next/dist/build/webpack/config/blocks/base.js")
+            ? transformNextWebpackBase(runtimeSource)
+            : filename.endsWith("/next/dist/server/load-manifest.external.js")
+              ? transformNextManifestLoader(runtimeSource)
+              : filename.endsWith("/next/dist/server/config.js")
+                ? transformNextConfigLoader(runtimeSource)
+                : filename.endsWith("/next/dist/server/base-http/node.js")
+                  ? transformNextNodeResponse(runtimeSource)
+                  : filename.endsWith("/next/dist/server/web/sandbox/context.js")
+                    ? transformNextEdgeSandboxContext(runtimeSource)
+                    : filename.endsWith("/next/dist/server/web/sandbox/sandbox.js")
+                      ? transformNextEdgeSandboxRunner(runtimeSource)
+                      : filename.endsWith("/next/dist/compiled/@vercel/nft/index.js")
+                        ? transformNextNftBundle(runtimeSource)
+                        : filename.endsWith("/next/dist/compiled/@edge-runtime/primitives/index.js")
+                          ? "module.exports = { ...__global };"
+                          : filename.endsWith("/next/dist/compiled/edge-runtime/index.js")
+                            ? createBrowserEdgeRuntimeSource()
+                            : filename.endsWith("/next/dist/compiled/webpack/bundle5.js")
+                              ? transformWebpackBundle(runtimeSource)
+                              : filename.endsWith("/next/dist/compiled/conf/index.js") ||
+                                  filename.endsWith("/next/dist/compiled/schema-utils3/index.js")
+                                ? transformAjvBundle(runtimeSource)
+                                : filename.endsWith("/next/dist/compiled/send/index.js")
+                                  ? transformSendBundle(runtimeSource)
+                                  : filename.endsWith("/next/dist/build/swc/index.js")
+                                    ? transformNextSwcLoader(runtimeSource)
+                                    : filename.endsWith("/source-map-js/lib/quick-sort.js")
+                                      ? transformSourceMapQuickSort(runtimeSource)
+                                      : runtimeSource;
     const body = prepareCjsSourceForStaticFactory(factorySource);
     validateCjsFactory(body, filename);
     cjsFactories.push(`${JSON.stringify(filename)}: (__context, __globals) => {
@@ -159,7 +191,8 @@ ${indent(body, 2)}
 
 assert.deepEqual(excluded, [], `All reachable Next CLI modules must have static factories: ${excluded.join(", ")}`);
 const target = path.join(repositoryRoot, `packages/workspace-runtime/assets/vendor/next-cli-${nextVersion}.mjs`);
-const output = normalizeGeneratedWhitespace(`// Generated from the pinned Next.js ${nextVersion} CLI dependency graph. Do not edit by hand.
+const output =
+  normalizeGeneratedWhitespace(`// Generated from the pinned Next.js ${nextVersion} CLI dependency graph. Do not edit by hand.
 export const nextVersion = ${JSON.stringify(nextVersion)};
 export const sourceSha256 = Object.freeze(${JSON.stringify(sourceSha256, null, 2)});
 export const graphIssues = Object.freeze(${JSON.stringify(graph.issues, null, 2)});
@@ -172,28 +205,56 @@ ${indent(esmFactories.join(",\n"), 2)}
 `);
 fs.mkdirSync(path.dirname(target), { recursive: true });
 fs.writeFileSync(target, output);
-process.stdout.write(`${JSON.stringify({
-  cjsFactoryCount: cjsFactories.length,
-  esmFactoryCount: esmFactories.length,
-  factorySha256: sha256(output),
-  graphIssueCount: graph.issues.length,
-  graphIssues: graph.issues,
-  moduleCount: graph.modules.length,
-  sourceCount: Object.keys(sourceSha256).length,
-  target: path.relative(repositoryRoot, target)
-}, null, 2)}\n`);
+process.stdout.write(
+  `${JSON.stringify(
+    {
+      cjsFactoryCount: cjsFactories.length,
+      esmFactoryCount: esmFactories.length,
+      factorySha256: sha256(output),
+      graphIssueCount: graph.issues.length,
+      graphIssues: graph.issues,
+      moduleCount: graph.modules.length,
+      sourceCount: Object.keys(sourceSha256).length,
+      target: path.relative(repositoryRoot, target)
+    },
+    null,
+    2
+  )}\n`
+);
 
 function validateCjsFactory(body: string, filename: string): void {
   try {
-    new Function("exports", "require", "module", "__filename", "__dirname", "__process", "__global", "__console", "__globalThis", "__Buffer", "__dynamicImport", "__setTimeout", "__clearTimeout", "__setInterval", "__clearInterval", "__setImmediate", "__clearImmediate", body);
+    new Function(
+      "exports",
+      "require",
+      "module",
+      "__filename",
+      "__dirname",
+      "__process",
+      "__global",
+      "__console",
+      "__globalThis",
+      "__Buffer",
+      "__dynamicImport",
+      "__setTimeout",
+      "__clearTimeout",
+      "__setInterval",
+      "__clearInterval",
+      "__setImmediate",
+      "__clearImmediate",
+      body
+    );
   } catch (error) {
-    throw new SyntaxError(`Invalid generated CommonJS factory for ${filename}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new SyntaxError(
+      `Invalid generated CommonJS factory for ${filename}: ${error instanceof Error ? error.message : String(error)}`
+    );
   }
 }
 
 function transformNextCliEntry(source: string): string {
   const parseCall = "program.parse(process.argv);";
-  const devDispatch = "Promise.resolve(require('../cli/next-dev.js')).then((mod)=>mod.nextDev(options, portSource, directory));";
+  const devDispatch =
+    "Promise.resolve(require('../cli/next-dev.js')).then((mod)=>mod.nextDev(options, portSource, directory));";
   assert.equal(source.split(parseCall).length - 1, 1, "Unexpected Next CLI parse call");
   const transformed = source
     .replace(/\bimport\((['"][^'"]+['"])\)/g, "Promise.resolve(require($1))")
@@ -209,7 +270,8 @@ function transformRelativeDynamicImports(source: string): string {
 
 function transformNextServerRequire(source: string): string {
   const original = "const mod = process.env.NEXT_MINIMAL ? __non_webpack_require__(pagePath) : require(pagePath);";
-  const replacement = "const mod = process.env.NEXT_MINIMAL ? __non_webpack_require__(pagePath) : await global.__nuriteoImportGeneratedModule(pagePath);";
+  const replacement =
+    "const mod = process.env.NEXT_MINIMAL ? __non_webpack_require__(pagePath) : await global.__nuriteoImportGeneratedModule(pagePath);";
   assert.equal(source.split(original).length - 1, 1, "Unexpected Next server requirePage implementation");
   return source.replace(original, replacement);
 }
@@ -361,13 +423,26 @@ function transformWebpackBundle(source: string): string {
   assert.equal(source.split(dynamicCompiler).length - 1, 1, "Unexpected webpack binary-search compiler");
   const withoutBinarySearchCompiler = source
     .replace(dynamicCompiler, staticSearch)
-    .replaceAll('R.runInContext(`(function(){return {${I}};})()`,this.magicCommentContext)', 'global.__nuriteoParseWebpackMagicComment(I)')
-    .replaceAll('K.runInContext(`(function(){return {${I}};})()`,this.magicCommentContext)', 'global.__nuriteoParseWebpackMagicComment(I)');
-  assert.equal(withoutBinarySearchCompiler.includes('runInContext(`(function(){return {${I}};})()`'), false, "Webpack magic comments still use VM evaluation");
+    .replaceAll(
+      "R.runInContext(`(function(){return {${I}};})()`,this.magicCommentContext)",
+      "global.__nuriteoParseWebpackMagicComment(I)"
+    )
+    .replaceAll(
+      "K.runInContext(`(function(){return {${I}};})()`,this.magicCommentContext)",
+      "global.__nuriteoParseWebpackMagicComment(I)"
+    );
+  assert.equal(
+    withoutBinarySearchCompiler.includes("runInContext(`(function(){return {${I}};})()`"),
+    false,
+    "Webpack magic comments still use VM evaluation"
+  );
   const factoryStart = withoutBinarySearchCompiler.indexOf("class HookCodeFactory{");
   const createStart = withoutBinarySearchCompiler.indexOf("create(v){", factoryStart);
   const setupStart = withoutBinarySearchCompiler.indexOf("setup(v,I){", createStart);
-  assert.ok(factoryStart >= 0 && createStart > factoryStart && setupStart > createStart, "Unexpected Tapable hook compiler");
+  assert.ok(
+    factoryStart >= 0 && createStart > factoryStart && setupStart > createStart,
+    "Unexpected Tapable hook compiler"
+  );
   const staticCreate = `create(v){
     this.init(v);
     const kind=this.constructor.name;
@@ -429,19 +504,30 @@ function transformNextSwcLoader(source: string): string {
 
 function validateEsmFactory(body: string): boolean {
   const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as typeof Function;
-  try { new AsyncFunction("__context", "__process", "__global", "__console", "__globalThis", body); return true; } catch { return false; }
+  try {
+    new AsyncFunction("__context", "__process", "__global", "__console", "__globalThis", body);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function indent(value: string, spaces: number): string {
   const prefix = " ".repeat(spaces);
-  return value.split("\n").map((line) => `${prefix}${line}`).join("\n");
+  return value
+    .split("\n")
+    .map((line) => `${prefix}${line}`)
+    .join("\n");
 }
 
 function normalizeGeneratedWhitespace(value: string): string {
-  return value.split("\n").map((line) => {
-    const whitespace = line.match(/^[ \t]*/)?.[0] || "";
-    return `${whitespace.replaceAll("\t", "  ")}${line.slice(whitespace.length)}`.trimEnd();
-  }).join("\n");
+  return value
+    .split("\n")
+    .map((line) => {
+      const whitespace = line.match(/^[ \t]*/)?.[0] || "";
+      return `${whitespace.replaceAll("\t", "  ")}${line.slice(whitespace.length)}`.trimEnd();
+    })
+    .join("\n");
 }
 
 function sha256(value: crypto.BinaryLike): string {

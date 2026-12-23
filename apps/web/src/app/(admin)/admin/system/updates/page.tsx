@@ -17,6 +17,14 @@ export default async function AdminUpdatesPage() {
     return <UpdateReadinessConsole readiness={readiness} />;
   } catch (error) {
     const copy = (await getMessages()).admin.pages.systemUpdates;
-    return <EntryUnavailable embedded title={copy.unavailableTitle} description={copy.unavailableDescription} reference={safeRequestReference(error)} retryHref="/admin/system/updates" />;
+    return (
+      <EntryUnavailable
+        embedded
+        title={copy.unavailableTitle}
+        description={copy.unavailableDescription}
+        reference={safeRequestReference(error)}
+        retryHref="/admin/system/updates"
+      />
+    );
   }
 }

@@ -21,6 +21,7 @@ export const CASES: readonly Case[] = [
   { name: "bad-option", script: "which -z cat; echo $?", stderr: "exact" }
 ];
 
-const DEBIAN_USAGE = "the reference which is debianutils' shell script, which prints its usage line on stdout; ours reports a usage error on stderr as the coreutils do, with the same status 2";
+const DEBIAN_USAGE =
+  "the reference which is debianutils' shell script, which prints its usage line on stdout; ours reports a usage error on stderr as the coreutils do, with the same status 2";
 
 export const DEVIATIONS: Deviations = { silent: DEBIAN_USAGE, "bad-option": DEBIAN_USAGE };

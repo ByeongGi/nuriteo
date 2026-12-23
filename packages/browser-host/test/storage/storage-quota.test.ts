@@ -13,7 +13,10 @@ const storage = createQuotaManagedOpfs({
 storage.writeFile("cache/a.json", "1234567890");
 storage.writeFile("projects/project-a/CURRENT", { generation: 1 });
 assert.equal(storage.usage().usedBytes <= 42, true);
-assert.deepEqual(storage.usage().files.map((file) => file.path), ["cache/a.json", "projects/project-a/CURRENT"]);
+assert.deepEqual(
+  storage.usage().files.map((file) => file.path),
+  ["cache/a.json", "projects/project-a/CURRENT"]
+);
 
 storage.writeFile("projects/project-a/1.snapshot", "123456789012345");
 assert.equal(storage.readFile("cache/a.json"), null);

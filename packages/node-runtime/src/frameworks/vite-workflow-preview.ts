@@ -1,7 +1,11 @@
 import { join } from "../builtins/path.ts";
 
-
-import type { ViteProductCliHmrRegistration, ViteProductCliHmrSendUpdate, ViteProductCliTransformRegistration, ViteProductCliTransformRequest } from "./vite-workflow-types.ts";
+import type {
+  ViteProductCliHmrRegistration,
+  ViteProductCliHmrSendUpdate,
+  ViteProductCliTransformRegistration,
+  ViteProductCliTransformRequest
+} from "./vite-workflow-types.ts";
 import { transpileTypeScript } from "../transforms/typescript.ts";
 
 export interface PreviewModuleContext {
@@ -71,7 +75,8 @@ export function replaceExportStars(value: unknown, matched: string): unknown {
   if (Array.isArray(value)) return value.map((item) => replaceExportStars(item, matched));
   if (!value || typeof value !== "object") return value;
   const next: Record<string, unknown> = {};
-  for (const [key, item] of Object.entries(value as Record<string, unknown>)) next[key] = replaceExportStars(item, matched);
+  for (const [key, item] of Object.entries(value as Record<string, unknown>))
+    next[key] = replaceExportStars(item, matched);
   return next;
 }
 
@@ -114,7 +119,8 @@ export function resolveInstalledPreviewSpecifier(
   specifier: string,
   workspace: { exists(path: string): boolean; isFile?(path: string): boolean; readText(path: string): string }
 ): string | undefined {
-  if (!specifier || specifier.startsWith(".") || specifier.startsWith("/") || specifier.startsWith("node:")) return undefined;
+  if (!specifier || specifier.startsWith(".") || specifier.startsWith("/") || specifier.startsWith("node:"))
+    return undefined;
   const parts = specifier.split("/");
   const packageName = specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
   if (!packageName || (specifier.startsWith("@") && parts.length < 2)) return undefined;
@@ -134,7 +140,7 @@ export function resolveInstalledPreviewSpecifier(
   const target = hasExports
     ? previewExportTarget(manifest, subpath)
     : subpath === "."
-      ? manifest.module ?? browserMain ?? manifest.main ?? "./index.js"
+      ? (manifest.module ?? browserMain ?? manifest.main ?? "./index.js")
       : subpath;
   if (!target || target.includes("..")) return undefined;
   const relative = target.replace(/^\.\//u, "");
@@ -170,26 +176,26 @@ function relativeSpecifier(fromDirectory: string, targetPath: string): string {
   const fromParts = fromDirectory.split("/").filter(Boolean);
   const targetParts = targetPath.split("/").filter(Boolean);
   let shared = 0;
-  while (shared < fromParts.length && shared < targetParts.length && fromParts[shared] === targetParts[shared]) shared += 1;
+  while (shared < fromParts.length && shared < targetParts.length && fromParts[shared] === targetParts[shared])
+    shared += 1;
   const parts = [...Array.from({ length: fromParts.length - shared }, () => ".."), ...targetParts.slice(shared)];
   return parts.length === 0 ? "." : parts.join("/");
 }
 
-export function rewriteBrowserModuleImports(source: string, resolveSpecifier?: (specifier: string) => string | undefined): string {
+export function rewriteBrowserModuleImports(
+  source: string,
+  resolveSpecifier?: (specifier: string) => string | undefined
+): string {
   let next = source.replace(
     /import\s+["'](\.[^"']+\.(?:css|scss|sass|less))["'];?/g,
-    (_full, specifier: string) => (
+    (_full, specifier: string) =>
       `(() => { const href = new URL(${JSON.stringify(specifier)}, import.meta.url).href; if (![...document.querySelectorAll('link[rel="stylesheet"]')].some((node) => node.href === href)) { const link = document.createElement("link"); link.rel = "stylesheet"; link.href = href; document.head.appendChild(link); } })();`
-    )
   );
-  next = next.replace(
-    /(?<![\w$.])(?:from\s+|import\s+)["'](\.[^"']+)["']/g,
-    (full, specifier: string) => {
-      const pathname = specifier.split("?")[0]?.split("#")[0] ?? specifier;
-      if (/\.[a-z0-9]+$/iu.test(pathname)) return full;
-      return full.replace(specifier, `${specifier}.js`);
-    }
-  );
+  next = next.replace(/(?<![\w$.])(?:from\s+|import\s+)["'](\.[^"']+)["']/g, (full, specifier: string) => {
+    const pathname = specifier.split("?")[0]?.split("#")[0] ?? specifier;
+    if (/\.[a-z0-9]+$/iu.test(pathname)) return full;
+    return full.replace(specifier, `${specifier}.js`);
+  });
   if (!resolveSpecifier) return next;
   return next.replace(
     /(from\s+|import\s*\(\s*|import\s+)(["'])([^"']+)\2/g,
@@ -218,7 +224,14 @@ export function finishPreviewModule(
 
 export function applyPreviewCommonJs(path: string, source: string, context?: PreviewModuleContext): string {
   const stripped = source.startsWith("#!") ? source.replace(/^#![^\n]*\n?/u, "") : source;
-  if (!context || !shouldWrapPreviewCommonJs(path, stripped, previewPackageType(context.projectRoot, context.importerPath, context.workspace))) {
+  if (
+    !context ||
+    !shouldWrapPreviewCommonJs(
+      path,
+      stripped,
+      previewPackageType(context.projectRoot, context.importerPath, context.workspace)
+    )
+  ) {
     return stripped;
   }
   return wrapPreviewCommonJs(stripped, (specifier) => resolvePreviewDependency(context, specifier));
@@ -300,7 +313,10 @@ export function parentPath(path: string): string {
   return index <= 0 ? "/" : trimmed.slice(0, index);
 }
 
-export function wrapPreviewCommonJs(source: string, resolveDependency: (specifier: string) => string | undefined): string {
+export function wrapPreviewCommonJs(
+  source: string,
+  resolveDependency: (specifier: string) => string | undefined
+): string {
   const specifiers = collectStaticRequires(source);
   const imports: string[] = [];
   const entries: string[] = [];
@@ -316,11 +332,11 @@ export function wrapPreviewCommonJs(source: string, resolveDependency: (specifie
   return [
     ...imports,
     "function __nuriteoCjsInterop(namespace) {",
-    "  if (namespace == null || (typeof namespace !== \"object\" && typeof namespace !== \"function\")) return namespace;",
-    "  const names = Object.keys(namespace).filter((key) => key !== \"default\" && key !== \"__esModule\");",
-    "  const fallback = \"default\" in namespace ? namespace.default : namespace;",
+    '  if (namespace == null || (typeof namespace !== "object" && typeof namespace !== "function")) return namespace;',
+    '  const names = Object.keys(namespace).filter((key) => key !== "default" && key !== "__esModule");',
+    '  const fallback = "default" in namespace ? namespace.default : namespace;',
     "  if (names.length === 0) return fallback;",
-    "  const target = fallback && (typeof fallback === \"object\" || typeof fallback === \"function\") ? fallback : { default: fallback };",
+    '  const target = fallback && (typeof fallback === "object" || typeof fallback === "function") ? fallback : { default: fallback };',
     "  for (const key of names) {",
     "    if (key in target) continue;",
     "    try { Object.defineProperty(target, key, { configurable: true, enumerable: true, get() { return namespace[key]; } }); } catch {}",
@@ -332,7 +348,7 @@ export function wrapPreviewCommonJs(source: string, resolveDependency: (specifie
     "};",
     "function __nuriteoRequire(id) {",
     "  const load = __nuriteoRequireMap[id];",
-    "  if (typeof load !== \"function\") throw new Error(`Nuriteo preview cannot resolve require(${JSON.stringify(id)})`);",
+    '  if (typeof load !== "function") throw new Error(`Nuriteo preview cannot resolve require(${JSON.stringify(id)})`);',
     "  return load();",
     "}",
     "const __nuriteoModule = { exports: {} };",
@@ -344,7 +360,9 @@ export function wrapPreviewCommonJs(source: string, resolveDependency: (specifie
     "const __nuriteoDefault = __nuriteoExports != null && __nuriteoExports.__esModule ? __nuriteoExports.default : __nuriteoExports;",
     "export default __nuriteoDefault;",
     named
-  ].filter((line) => line !== "").join("\n");
+  ]
+    .filter((line) => line !== "")
+    .join("\n");
 }
 
 export function collectStaticRequires(source: string): string[] {
@@ -374,7 +392,7 @@ export function collectStaticRequires(source: string): string[] {
         index += 2;
         continue;
       }
-      if ((mode === "single" && current === "'") || (mode === "double" && current === "\"")) mode = "code";
+      if ((mode === "single" && current === "'") || (mode === "double" && current === '"')) mode = "code";
       index += 1;
       continue;
     }
@@ -402,7 +420,7 @@ export function collectStaticRequires(source: string): string[] {
       index += 1;
       continue;
     }
-    if (current === "\"") {
+    if (current === '"') {
       mode = "double";
       index += 1;
       continue;
@@ -428,7 +446,7 @@ export function readRequireSpecifier(source: string, start: number): string | un
   index += 1;
   while (index < source.length && /\s/u.test(source[index] ?? "")) index += 1;
   const quote = source[index];
-  if (quote !== "'" && quote !== "\"") return undefined;
+  if (quote !== "'" && quote !== '"') return undefined;
   index += 1;
   let specifier = "";
   while (index < source.length) {
@@ -465,11 +483,54 @@ export function collectCjsExportNames(source: string): string[] {
 }
 
 export const reservedExportNames = new Set([
-  "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete",
-  "do", "else", "enum", "eval", "export", "extends", "false", "finally", "for", "function", "if",
-  "implements", "import", "in", "instanceof", "interface", "let", "new", "null", "package", "private",
-  "protected", "public", "return", "static", "super", "switch", "this", "throw", "true", "try",
-  "typeof", "var", "void", "while", "with", "yield", "__esModule"
+  "await",
+  "break",
+  "case",
+  "catch",
+  "class",
+  "const",
+  "continue",
+  "debugger",
+  "default",
+  "delete",
+  "do",
+  "else",
+  "enum",
+  "eval",
+  "export",
+  "extends",
+  "false",
+  "finally",
+  "for",
+  "function",
+  "if",
+  "implements",
+  "import",
+  "in",
+  "instanceof",
+  "interface",
+  "let",
+  "new",
+  "null",
+  "package",
+  "private",
+  "protected",
+  "public",
+  "return",
+  "static",
+  "super",
+  "switch",
+  "this",
+  "throw",
+  "true",
+  "try",
+  "typeof",
+  "var",
+  "void",
+  "while",
+  "with",
+  "yield",
+  "__esModule"
 ]);
 
 export function collectObjectKeys(source: string, braceIndex: number, names: Set<string>): void {
@@ -484,7 +545,7 @@ export function collectObjectKeys(source: string, braceIndex: number, names: Set
         index += 2;
         continue;
       }
-      if ((mode === "single" && current === "'") || (mode === "double" && current === "\"")) mode = "code";
+      if ((mode === "single" && current === "'") || (mode === "double" && current === '"')) mode = "code";
       index += 1;
       continue;
     }
@@ -493,7 +554,7 @@ export function collectObjectKeys(source: string, braceIndex: number, names: Set
       index += 1;
       continue;
     }
-    if (current === "\"") {
+    if (current === '"') {
       mode = "double";
       index += 1;
       continue;
@@ -534,7 +595,7 @@ export function collectObjectKeys(source: string, braceIndex: number, names: Set
 export function addObjectKey(token: string, names: Set<string>): void {
   const key = token.trim().match(/([A-Za-z_$][\w$]*|'(?:\\.|[^'])*'|"(?:\\.|[^"])*")$/u)?.[1];
   if (!key || key === "default") return;
-  const name = key.startsWith("'") || key.startsWith("\"") ? key.slice(1, -1) : key;
+  const name = key.startsWith("'") || key.startsWith('"') ? key.slice(1, -1) : key;
   if (/^[A-Za-z_$][\w$]*$/u.test(name) && name !== "__esModule") names.add(name);
 }
 
@@ -553,7 +614,7 @@ export function stripSyntaxNoise(source: string): string {
     .replace(/\/\*[\s\S]*?\*\//gu, " ")
     .replace(/(^|[^\\])\/\/[^\n]*/gu, "$1")
     .replace(/'(?:\\.|[^'\\])*'/gu, "''")
-    .replace(/"(?:\\.|[^"\\])*"/gu, "\"\"")
+    .replace(/"(?:\\.|[^"\\])*"/gu, '""')
     .replace(/`(?:\\.|[^`\\])*`/gu, "``");
 }
 
@@ -588,7 +649,9 @@ export function parseViteReadyPort(stdout: string): number | null {
   return match?.[1] ? Number(match[1]) : null;
 }
 
-export function latestHmrSendUpdate(registrations: ViteProductCliHmrRegistration[]): ViteProductCliHmrSendUpdate | null {
+export function latestHmrSendUpdate(
+  registrations: ViteProductCliHmrRegistration[]
+): ViteProductCliHmrSendUpdate | null {
   for (let index = registrations.length - 1; index >= 0; index -= 1) {
     const registration = registrations[index];
     if (registration?.sendUpdate) return registration.sendUpdate;
@@ -596,7 +659,9 @@ export function latestHmrSendUpdate(registrations: ViteProductCliHmrRegistration
   return null;
 }
 
-export function latestTransformRequest(registrations: ViteProductCliTransformRegistration[]): ViteProductCliTransformRequest | null {
+export function latestTransformRequest(
+  registrations: ViteProductCliTransformRegistration[]
+): ViteProductCliTransformRequest | null {
   for (let index = registrations.length - 1; index >= 0; index -= 1) {
     const registration = registrations[index];
     if (registration?.transformRequest) return registration.transformRequest;

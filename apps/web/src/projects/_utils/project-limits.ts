@@ -24,7 +24,10 @@ export const PROJECT_SIZE_LIMITS_TEXT = projectSizeLimitsText();
 
 /** The path rules a Project's files follow, in the same words. */
 export function projectPathLimitsText(t: Pick<Messages, "projectPanels"> = ko): string {
-  return formatMessage(t.projectPanels.fileImport.limitsPath, { depth: PROJECT_CONTENT_LIMITS.maxDepth, pathBytes: PROJECT_CONTENT_LIMITS.maxPathBytes });
+  return formatMessage(t.projectPanels.fileImport.limitsPath, {
+    depth: PROJECT_CONTENT_LIMITS.maxDepth,
+    pathBytes: PROJECT_CONTENT_LIMITS.maxPathBytes
+  });
 }
 
 export const PROJECT_PATH_LIMITS_TEXT = projectPathLimitsText();

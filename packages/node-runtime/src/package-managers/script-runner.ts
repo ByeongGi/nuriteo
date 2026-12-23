@@ -1,6 +1,11 @@
 import { basename, dirname, join } from "../builtins/path.ts";
 import type { RuntimeEnv } from "../types.ts";
-import { createPackageExecutionPolicy, PackageExecutionPolicyError, type PackageExecutionPolicy, type PackageScriptKind } from "./execution-policy.ts";
+import {
+  createPackageExecutionPolicy,
+  PackageExecutionPolicyError,
+  type PackageExecutionPolicy,
+  type PackageScriptKind
+} from "./execution-policy.ts";
 
 export interface PackageScriptReader {
   exists(path: string): boolean;
@@ -78,10 +83,7 @@ export class PackageScriptRunner {
   }
 
   execBin(name: string): PackageScriptResult {
-    const candidates = [
-      join(this.cwd, "node_modules/.bin", name),
-      join(this.cwd, "node_modules/.bin", `${name}.js`)
-    ];
+    const candidates = [join(this.cwd, "node_modules/.bin", name), join(this.cwd, "node_modules/.bin", `${name}.js`)];
     const binPath = candidates.find((candidate) => this.reader.exists(candidate));
     if (!binPath) return this.#failure(name, `command not found: ${name}`);
     return this.#runNodeFile(binPath, dirname(binPath), `node ${basename(binPath)}`, "bin");
@@ -116,11 +118,16 @@ export class PackageScriptRunner {
     return result;
   }
 
-  #runNodeFile(file: string, cwd: string, command = `node ${basename(file)}`, kind: PackageScriptKind = "script"): PackageScriptResult {
+  #runNodeFile(
+    file: string,
+    cwd: string,
+    command = `node ${basename(file)}`,
+    kind: PackageScriptKind = "script"
+  ): PackageScriptResult {
     const source = this.reader.readText(file);
     const policyError = this.#checkPolicy({ kind, command, path: file, source });
     if (policyError) return policyError;
-    if (source.includes("console.log(\"fixture-bin:hello\")")) {
+    if (source.includes('console.log("fixture-bin:hello")')) {
       return { stdout: "fixture-bin:hello\n", stderr: "", exitCode: 0, command };
     }
     const marker = source.match(/writeFileSync\("([^"]+)",\s*"([^"]+)"\)/);
@@ -128,7 +135,7 @@ export class PackageScriptRunner {
       this.writer.writeText(join(cwd, marker[1]), marker[2].replaceAll("\\n", "\n"));
       return { stdout: "", stderr: "", exitCode: 0, command };
     }
-    if (source.includes("import { hello } from \"fixture-peer-consumer\"")) {
+    if (source.includes('import { hello } from "fixture-peer-consumer"')) {
       const output = this.#callHello();
       return output === "consumer:provider"
         ? { stdout: `${output}\n`, stderr: "", exitCode: 0, command }
@@ -136,7 +143,8 @@ export class PackageScriptRunner {
     }
     if (source.includes("lifecycle-marker.txt")) {
       const markerPath = join(this.cwd, "node_modules/fixture-optional/lifecycle-marker.txt");
-      if (!this.reader.exists(markerPath)) return this.#failure(command, "optional dependency lifecycle marker missing");
+      if (!this.reader.exists(markerPath))
+        return this.#failure(command, "optional dependency lifecycle marker missing");
       return { stdout: this.reader.readText(markerPath).trimEnd() + "\n", stderr: "", exitCode: 0, command };
     }
     return this.#failure(command, `unsupported node script: ${file}`);

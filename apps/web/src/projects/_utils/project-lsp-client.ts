@@ -21,13 +21,28 @@ import type {
 
 import { createLspConnection } from "@/projects/_utils/project-lsp-connection.ts";
 import type { LspConnection, LspMessageEndpoint } from "@/projects/_utils/project-lsp-connection.ts";
-import { toLspPosition, toLspRange, toMonacoCompletionList, toMonacoDocumentSymbols, toMonacoHover, toMonacoMarker, toMonacoTextEdit } from "@/projects/_utils/project-lsp-convert.ts";
+import {
+  toLspPosition,
+  toLspRange,
+  toMonacoCompletionList,
+  toMonacoDocumentSymbols,
+  toMonacoHover,
+  toMonacoMarker,
+  toMonacoTextEdit
+} from "@/projects/_utils/project-lsp-convert.ts";
 import type { LspMonacoEnums } from "@/projects/_utils/project-lsp-convert.ts";
 
 /** The slice of the `monaco-editor` namespace the client uses, so tests can hand it a fake. */
 export interface LspMonacoApi {
   readonly editor: Pick<typeof Monaco.editor, "getModels" | "onDidCreateModel" | "setModelMarkers">;
-  readonly languages: Pick<typeof Monaco.languages, "registerCompletionItemProvider" | "registerDocumentFormattingEditProvider" | "registerDocumentSymbolProvider" | "registerHoverProvider"> & Pick<LspMonacoEnums, "CompletionItemInsertTextRule" | "CompletionItemKind" | "CompletionItemTag" | "SymbolKind">;
+  readonly languages: Pick<
+    typeof Monaco.languages,
+    | "registerCompletionItemProvider"
+    | "registerDocumentFormattingEditProvider"
+    | "registerDocumentSymbolProvider"
+    | "registerHoverProvider"
+  > &
+    Pick<LspMonacoEnums, "CompletionItemInsertTextRule" | "CompletionItemKind" | "CompletionItemTag" | "SymbolKind">;
   readonly MarkerSeverity: LspMonacoEnums["MarkerSeverity"];
 }
 
@@ -56,7 +71,13 @@ export interface LanguageClient {
 const CLIENT_CAPABILITIES = {
   textDocument: {
     completion: {
-      completionItem: { deprecatedSupport: true, documentationFormat: ["markdown", "plaintext"], insertReplaceSupport: true, snippetSupport: true, tagSupport: { valueSet: [1] } },
+      completionItem: {
+        deprecatedSupport: true,
+        documentationFormat: ["markdown", "plaintext"],
+        insertReplaceSupport: true,
+        snippetSupport: true,
+        tagSupport: { valueSet: [1] }
+      },
       contextSupport: true
     },
     documentSymbol: { hierarchicalDocumentSymbolSupport: true },
@@ -72,21 +93,36 @@ export function startLanguageClient(monaco: LspMonacoApi, options: LanguageClien
   const connection = createLspConnection(options.endpoint);
   const enums: LspMonacoEnums = { ...monaco.languages, MarkerSeverity: monaco.MarkerSeverity };
   const disposables: Monaco.IDisposable[] = [];
-  const openModels = new Map<string, { readonly model: Monaco.editor.ITextModel; readonly listeners: Monaco.IDisposable[] }>();
+  const openModels = new Map<
+    string,
+    { readonly model: Monaco.editor.ITextModel; readonly listeners: Monaco.IDisposable[] }
+  >();
   let disposed = false;
 
   connection.onRequest("workspace/configuration", (params) => {
     const items = isRecord(params) && Array.isArray(params.items) ? params.items : [];
-    return items.map((item: unknown) => options.configuration?.(isRecord(item) && typeof item.section === "string" ? item.section : undefined) ?? null);
+    return items.map(
+      (item: unknown) =>
+        options.configuration?.(isRecord(item) && typeof item.section === "string" ? item.section : undefined) ?? null
+    );
   });
-  for (const method of ["client/registerCapability", "client/unregisterCapability", "window/workDoneProgress/create", "workspace/workspaceFolders"]) {
+  for (const method of [
+    "client/registerCapability",
+    "client/unregisterCapability",
+    "window/workDoneProgress/create",
+    "workspace/workspaceFolders"
+  ]) {
     connection.onRequest(method, () => null);
   }
   connection.onNotification("textDocument/publishDiagnostics", (params) => {
     const report = params as { readonly diagnostics: readonly Diagnostic[]; readonly uri: string };
     const open = openModels.get(report.uri);
     if (open === undefined || open.model.isDisposed()) return;
-    monaco.editor.setModelMarkers(open.model, options.markerOwner, report.diagnostics.map((diagnostic) => toMonacoMarker(diagnostic, enums)));
+    monaco.editor.setModelMarkers(
+      open.model,
+      options.markerOwner,
+      report.diagnostics.map((diagnostic) => toMonacoMarker(diagnostic, enums))
+    );
   });
 
   const ready = (async () => {
@@ -131,7 +167,11 @@ export function startLanguageClient(monaco: LspMonacoApi, options: LanguageClien
     });
     const changeListener = model.onDidChangeContent((event) => {
       connection.sendNotification("textDocument/didChange", {
-        contentChanges: event.changes.map((change) => ({ range: toLspRange(change.range), rangeLength: change.rangeLength, text: change.text })),
+        contentChanges: event.changes.map((change) => ({
+          range: toLspRange(change.range),
+          rangeLength: change.rangeLength,
+          text: change.text
+        })),
         textDocument: { uri, version: model.getVersionId() }
       });
     });
@@ -151,41 +191,84 @@ export function startLanguageClient(monaco: LspMonacoApi, options: LanguageClien
   function registerProviders(capabilities: ServerCapabilities): void {
     const selector = [...options.languageIds];
     if (capabilities.completionProvider !== undefined) {
-      disposables.push(monaco.languages.registerCompletionItemProvider(selector, {
-        provideCompletionItems: async (model, position, context, token) => {
-          const word = model.getWordUntilPosition(position);
-          const defaultRange = { endColumn: word.endColumn, endLineNumber: position.lineNumber, startColumn: word.startColumn, startLineNumber: position.lineNumber };
-          const result = await request<CompletionList | CompletionItem[] | null>("textDocument/completion", {
-            context: context.triggerCharacter === undefined ? { triggerKind: context.triggerKind + 1 } : { triggerCharacter: context.triggerCharacter, triggerKind: context.triggerKind + 1 },
-            position: toLspPosition(position),
-            textDocument: { uri: model.uri.toString() }
-          }, token);
-          return toMonacoCompletionList(result, defaultRange, enums);
-        },
-        triggerCharacters: capabilities.completionProvider.triggerCharacters ?? []
-      }));
+      disposables.push(
+        monaco.languages.registerCompletionItemProvider(selector, {
+          provideCompletionItems: async (model, position, context, token) => {
+            const word = model.getWordUntilPosition(position);
+            const defaultRange = {
+              endColumn: word.endColumn,
+              endLineNumber: position.lineNumber,
+              startColumn: word.startColumn,
+              startLineNumber: position.lineNumber
+            };
+            const result = await request<CompletionList | CompletionItem[] | null>(
+              "textDocument/completion",
+              {
+                context:
+                  context.triggerCharacter === undefined
+                    ? { triggerKind: context.triggerKind + 1 }
+                    : { triggerCharacter: context.triggerCharacter, triggerKind: context.triggerKind + 1 },
+                position: toLspPosition(position),
+                textDocument: { uri: model.uri.toString() }
+              },
+              token
+            );
+            return toMonacoCompletionList(result, defaultRange, enums);
+          },
+          triggerCharacters: capabilities.completionProvider.triggerCharacters ?? []
+        })
+      );
     }
     if (capabilities.hoverProvider) {
-      disposables.push(monaco.languages.registerHoverProvider(selector, {
-        provideHover: async (model, position, token) => toMonacoHover(await request<Hover | null>("textDocument/hover", { position: toLspPosition(position), textDocument: { uri: model.uri.toString() } }, token))
-      }));
+      disposables.push(
+        monaco.languages.registerHoverProvider(selector, {
+          provideHover: async (model, position, token) =>
+            toMonacoHover(
+              await request<Hover | null>(
+                "textDocument/hover",
+                { position: toLspPosition(position), textDocument: { uri: model.uri.toString() } },
+                token
+              )
+            )
+        })
+      );
     }
     if (capabilities.documentSymbolProvider) {
-      disposables.push(monaco.languages.registerDocumentSymbolProvider(selector, {
-        provideDocumentSymbols: async (model, token) => toMonacoDocumentSymbols(await request<(DocumentSymbol | SymbolInformation)[] | null>("textDocument/documentSymbol", { textDocument: { uri: model.uri.toString() } }, token), enums)
-      }));
+      disposables.push(
+        monaco.languages.registerDocumentSymbolProvider(selector, {
+          provideDocumentSymbols: async (model, token) =>
+            toMonacoDocumentSymbols(
+              await request<(DocumentSymbol | SymbolInformation)[] | null>(
+                "textDocument/documentSymbol",
+                { textDocument: { uri: model.uri.toString() } },
+                token
+              ),
+              enums
+            )
+        })
+      );
     }
     if (options.formatting === true && capabilities.documentFormattingProvider) {
-      disposables.push(monaco.languages.registerDocumentFormattingEditProvider(selector, {
-        provideDocumentFormattingEdits: async (model, formatting, token) => {
-          const edits = await request<TextEdit[] | null>("textDocument/formatting", { options: formatting, textDocument: { uri: model.uri.toString() } }, token);
-          return (edits ?? []).map(toMonacoTextEdit);
-        }
-      }));
+      disposables.push(
+        monaco.languages.registerDocumentFormattingEditProvider(selector, {
+          provideDocumentFormattingEdits: async (model, formatting, token) => {
+            const edits = await request<TextEdit[] | null>(
+              "textDocument/formatting",
+              { options: formatting, textDocument: { uri: model.uri.toString() } },
+              token
+            );
+            return (edits ?? []).map(toMonacoTextEdit);
+          }
+        })
+      );
     }
   }
 
-  async function request<Result>(method: string, params: unknown, token: Monaco.CancellationToken): Promise<Result | null> {
+  async function request<Result>(
+    method: string,
+    params: unknown,
+    token: Monaco.CancellationToken
+  ): Promise<Result | null> {
     if (disposed) return null;
     const controller = new AbortController();
     const cancellation = token.onCancellationRequested(() => controller.abort());
@@ -201,7 +284,10 @@ export function startLanguageClient(monaco: LspMonacoApi, options: LanguageClien
 
   return {
     configurationChanged() {
-      if (!disposed) connection.sendNotification("workspace/didChangeConfiguration", { settings: options.configuration?.(undefined) ?? null });
+      if (!disposed)
+        connection.sendNotification("workspace/didChangeConfiguration", {
+          settings: options.configuration?.(undefined) ?? null
+        });
     },
     connection,
     dispose() {

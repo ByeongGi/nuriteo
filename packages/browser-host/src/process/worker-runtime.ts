@@ -287,7 +287,12 @@ async function executeArgv(entry: ActiveProcess): Promise<number> {
     case "env":
     case "/usr/bin/env":
       if (args.length > 0) return usageError(entry, "env: command execution is not supported");
-      await writeProcessStdout(entry, `${Object.entries(entry.process.env).map(([name, value]) => `${name}=${value}`).join("\n")}\n`);
+      await writeProcessStdout(
+        entry,
+        `${Object.entries(entry.process.env)
+          .map(([name, value]) => `${name}=${value}`)
+          .join("\n")}\n`
+      );
       return 0;
     case "true":
     case "/bin/true":
@@ -345,7 +350,9 @@ async function runTerminalSize(entry: ActiveProcess, watch: boolean): Promise<nu
     return 0;
   }
   const onResize = (): void => {
-    chain = chain.then(() => writeProcessStdout(entry, `${entry.process.stdout.columns}x${entry.process.stdout.rows}\n`));
+    chain = chain.then(() =>
+      writeProcessStdout(entry, `${entry.process.stdout.columns}x${entry.process.stdout.rows}\n`)
+    );
   };
   entry.process.on("SIGWINCH", onResize);
   try {
@@ -436,7 +443,12 @@ function validateStartMessage(message: ProcessWorkerStartMessage): ProcessWorker
     argvBytes += byteLength(arg);
   }
   if (argvBytes > MAX_PROTOCOL_BYTES) throw new Error("process argv exceeds 65536 bytes");
-  if (typeof message.cwd !== "string" || !message.cwd.startsWith("/") || message.cwd.includes("\0") || message.cwd.split("/").some((part) => part === "." || part === "..")) {
+  if (
+    typeof message.cwd !== "string" ||
+    !message.cwd.startsWith("/") ||
+    message.cwd.includes("\0") ||
+    message.cwd.split("/").some((part) => part === "." || part === "..")
+  ) {
     throw new Error("process cwd must be an absolute normalized path");
   }
   if (!isRecord(message.env)) throw new Error("process env must be an object");
@@ -457,15 +469,21 @@ function validateStartMessage(message: ProcessWorkerStartMessage): ProcessWorker
 }
 
 function validateTerminalMode(mode: unknown): asserts mode is HostProcessTerminalMode {
-  if (!isRecord(mode)
-    || typeof mode.canonical !== "boolean"
-    || typeof mode.echo !== "boolean"
-    || typeof mode.signals !== "boolean") {
+  if (
+    !isRecord(mode) ||
+    typeof mode.canonical !== "boolean" ||
+    typeof mode.echo !== "boolean" ||
+    typeof mode.signals !== "boolean"
+  ) {
     throw new Error("process terminal mode must define canonical, echo, and signals booleans");
   }
 }
 
-function failStart(options: ProcessWorkerRuntimeOptions, message: Partial<ProcessWorkerStartMessage>, error: string): void {
+function failStart(
+  options: ProcessWorkerRuntimeOptions,
+  message: Partial<ProcessWorkerStartMessage>,
+  error: string
+): void {
   options.postMessage({
     type: "failed",
     ...(typeof message.pid === "number" ? { pid: message.pid } : {}),
@@ -475,7 +493,9 @@ function failStart(options: ProcessWorkerRuntimeOptions, message: Partial<Proces
 }
 
 function errorCode(error: unknown): number {
-  return typeof error === "object" && error !== null && "code" in error && typeof error.code === "number" ? error.code : 1;
+  return typeof error === "object" && error !== null && "code" in error && typeof error.code === "number"
+    ? error.code
+    : 1;
 }
 
 function signalExitCode(signal: ProcessWorkerSignal): number {
@@ -487,7 +507,8 @@ function byteLength(value: string): number {
 }
 
 function positiveInteger(value: unknown, name: string): number {
-  if (!Number.isSafeInteger(value) || Number(value) < 1) throw new RangeError(`${name} must be a positive safe integer`);
+  if (!Number.isSafeInteger(value) || Number(value) < 1)
+    throw new RangeError(`${name} must be a positive safe integer`);
   return Number(value);
 }
 

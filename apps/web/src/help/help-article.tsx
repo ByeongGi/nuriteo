@@ -27,35 +27,79 @@ const styles = articleStyles();
 
 /** Renders a help page parsed by help-markdown.ts. */
 export function HelpArticle({ blocks }: Readonly<{ blocks: readonly HelpBlock[] }>) {
-  return <div className={styles.root()}>{blocks.map((block, index) => <HelpBlockView block={block} key={index} />)}</div>;
+  return (
+    <div className={styles.root()}>
+      {blocks.map((block, index) => (
+        <HelpBlockView block={block} key={index} />
+      ))}
+    </div>
+  );
 }
 
 function HelpBlockView({ block }: Readonly<{ block: HelpBlock }>) {
   switch (block.kind) {
     case "heading":
-      return block.level === 2
-        ? <h2 className={styles.h2()} id={block.id}><Inlines inlines={block.children} /></h2>
-        : <h3 className={styles.h3()} id={block.id}><Inlines inlines={block.children} /></h3>;
+      return block.level === 2 ? (
+        <h2 className={styles.h2()} id={block.id}>
+          <Inlines inlines={block.children} />
+        </h2>
+      ) : (
+        <h3 className={styles.h3()} id={block.id}>
+          <Inlines inlines={block.children} />
+        </h3>
+      );
     case "paragraph":
-      return <p className={styles.paragraph()}><Inlines inlines={block.children} /></p>;
+      return (
+        <p className={styles.paragraph()}>
+          <Inlines inlines={block.children} />
+        </p>
+      );
     case "quote":
-      return <p className={styles.quote()}><Inlines inlines={block.children} /></p>;
+      return (
+        <p className={styles.quote()}>
+          <Inlines inlines={block.children} />
+        </p>
+      );
     case "code":
-      return <pre className={styles.pre()}><code>{block.text}</code></pre>;
+      return (
+        <pre className={styles.pre()}>
+          <code>{block.text}</code>
+        </pre>
+      );
     case "list": {
-      const items = block.items.map((item, index) => <li key={index}><Inlines inlines={item} /></li>);
-      return block.ordered
-        ? <ol className={styles.list({ className: "list-decimal" })}>{items}</ol>
-        : <ul className={styles.list({ className: "list-disc" })}>{items}</ul>;
+      const items = block.items.map((item, index) => (
+        <li key={index}>
+          <Inlines inlines={item} />
+        </li>
+      ));
+      return block.ordered ? (
+        <ol className={styles.list({ className: "list-decimal" })}>{items}</ol>
+      ) : (
+        <ul className={styles.list({ className: "list-disc" })}>{items}</ul>
+      );
     }
     case "table":
       return (
         <div className={styles.tableWrap()}>
           <table className={styles.table()}>
-            <thead><tr>{block.header.map((cell, index) => <th className={styles.th()} key={index} scope="col"><Inlines inlines={cell} /></th>)}</tr></thead>
+            <thead>
+              <tr>
+                {block.header.map((cell, index) => (
+                  <th className={styles.th()} key={index} scope="col">
+                    <Inlines inlines={cell} />
+                  </th>
+                ))}
+              </tr>
+            </thead>
             <tbody>
               {block.rows.map((row, rowIndex) => (
-                <tr key={rowIndex}>{row.map((cell, index) => <td className={styles.td()} key={index}><Inlines inlines={cell} /></td>)}</tr>
+                <tr key={rowIndex}>
+                  {row.map((cell, index) => (
+                    <td className={styles.td()} key={index}>
+                      <Inlines inlines={cell} />
+                    </td>
+                  ))}
+                </tr>
               ))}
             </tbody>
           </table>
@@ -70,14 +114,28 @@ function Inlines({ inlines }: Readonly<{ inlines: readonly HelpInline[] }>): Rea
       case "text":
         return inline.text;
       case "code":
-        return <code className={styles.code()} key={index}>{inline.text}</code>;
+        return (
+          <code className={styles.code()} key={index}>
+            {inline.text}
+          </code>
+        );
       case "strong":
-        return <strong className="font-semibold" key={index}><Inlines inlines={inline.children} /></strong>;
+        return (
+          <strong className="font-semibold" key={index}>
+            <Inlines inlines={inline.children} />
+          </strong>
+        );
       case "link": {
         const target = resolveHelpHref(inline.href);
-        return target.external
-          ? <a className={styles.link()} href={target.href} key={index} rel="noreferrer" target="_blank"><Inlines inlines={inline.children} /></a>
-          : <Link className={styles.link()} href={target.href} key={index}><Inlines inlines={inline.children} /></Link>;
+        return target.external ? (
+          <a className={styles.link()} href={target.href} key={index} rel="noreferrer" target="_blank">
+            <Inlines inlines={inline.children} />
+          </a>
+        ) : (
+          <Link className={styles.link()} href={target.href} key={index}>
+            <Inlines inlines={inline.children} />
+          </Link>
+        );
       }
     }
   });

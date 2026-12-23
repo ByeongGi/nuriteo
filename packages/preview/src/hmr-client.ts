@@ -1,4 +1,12 @@
-import type { HmrClientError, HmrClientOptions, HmrClientSnapshot, HmrClientState, HmrEventType, HmrListener, HmrSocket } from "./types.ts";
+import type {
+  HmrClientError,
+  HmrClientOptions,
+  HmrClientSnapshot,
+  HmrClientState,
+  HmrEventType,
+  HmrListener,
+  HmrSocket
+} from "./types.ts";
 
 export class HmrClient {
   connect: () => HmrSocket;

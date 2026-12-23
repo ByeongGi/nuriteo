@@ -9,7 +9,11 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: (await getMessages()).workspacePages.project.tabs.danger };
 }
 
-export default async function DangerSettingsPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
+export default async function DangerSettingsPage({
+  params
+}: {
+  readonly params: Promise<{ projectId: string; workspaceId: string }>;
+}) {
   const { projectId, workspaceId } = await params;
   const { project } = await loadProjectContext(workspaceId, projectId);
   const w = (await getMessages()).workspacePages;

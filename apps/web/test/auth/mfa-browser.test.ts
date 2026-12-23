@@ -18,10 +18,20 @@ let confirmResponseLost = false;
 let confirmReceiptKey: string | undefined;
 let populationRevision = 1;
 const confirmRetrySessions: string[] = [];
-const mutations: Array<{ path: string; url: string; csrf: string | undefined; etag: string | undefined; idempotency: string | undefined; origin: string | undefined }> = [];
+const mutations: Array<{
+  path: string;
+  url: string;
+  csrf: string | undefined;
+  etag: string | undefined;
+  idempotency: string | undefined;
+  origin: string | undefined;
+}> = [];
 
 assert.ok(fs.existsSync(serverEntry), "Run the production build before this browser check.");
-fs.cpSync(path.join(webRoot, ".next/static"), path.join(standaloneWeb, ".next/static"), { force: true, recursive: true });
+fs.cpSync(path.join(webRoot, ".next/static"), path.join(standaloneWeb, ".next/static"), {
+  force: true,
+  recursive: true
+});
 
 const core = http.createServer(async (request, response) => {
   const requestPath = request.url ?? "/";
@@ -31,10 +41,21 @@ const core = http.createServer(async (request, response) => {
   if (session === undefined) return problem(response, 401, "AUTHENTICATION_REQUIRED");
   if (request.method === "GET" && requestPath === "/api/v1/me") return json(response, currentUser(session));
   if (request.method === "GET" && requestPath === "/api/v1/me/workspaces") return json(response, { workspaces: [] });
-  if (request.method === "GET" && requestPath === "/api/v1/mfa" && session === "statusfail") return problem(response, 503, "MFA_STATUS_UNAVAILABLE");
+  if (request.method === "GET" && requestPath === "/api/v1/mfa" && session === "statusfail")
+    return problem(response, 503, "MFA_STATUS_UNAVAILABLE");
   if (request.method === "GET" && requestPath === "/api/v1/mfa") return json(response, status(session));
   if (request.method === "GET" && requestPath === "/api/v1/admin/mfa-policy") return json(response, policyView());
-  if (request.method === "GET" && requestPath.startsWith("/api/v1/admin/mfa-reset-targets?")) return json(response, { items: [{ userId: "0199ee6c-c777-7000-8000-000000020002", email: "user@example.test", displayName: "MFA User", credentialGeneration: "0199ee6c-c777-7000-8000-000000020003" }] });
+  if (request.method === "GET" && requestPath.startsWith("/api/v1/admin/mfa-reset-targets?"))
+    return json(response, {
+      items: [
+        {
+          userId: "0199ee6c-c777-7000-8000-000000020002",
+          email: "user@example.test",
+          displayName: "MFA User",
+          credentialGeneration: "0199ee6c-c777-7000-8000-000000020003"
+        }
+      ]
+    });
 
   if (request.method !== "GET") {
     mutations.push({
@@ -48,7 +69,11 @@ const core = http.createServer(async (request, response) => {
     if (header(request, "x-csrf-token") !== csrf) return problem(response, 403, "CSRF_REJECTED");
   }
   if (request.method === "POST" && requestPath === "/api/v1/mfa/enrollment") {
-    return json(response, { credentialId: "0199ee6c-c777-7000-8000-000000020003", manualSecret, provisioningUri: `otpauth://totp/NURITEO%3Auser?secret=${manualSecret}&issuer=NURITEO` });
+    return json(response, {
+      credentialId: "0199ee6c-c777-7000-8000-000000020003",
+      manualSecret,
+      provisioningUri: `otpauth://totp/NURITEO%3Auser?secret=${manualSecret}&issuer=NURITEO`
+    });
   }
   if (request.method === "POST" && requestPath === "/api/v1/mfa/enrollment/confirm") {
     const body = await bodyOf(request);
@@ -72,7 +97,8 @@ const core = http.createServer(async (request, response) => {
     return response.end();
   }
   if (request.method === "PATCH" && requestPath === "/api/v1/admin/mfa-policy") {
-    if (header(request, "if-match") !== `"mfa-policy-v${policy.version}"`) return problem(response, 412, "MFA_POLICY_STALE");
+    if (header(request, "if-match") !== `"mfa-policy-v${policy.version}"`)
+      return problem(response, 412, "MFA_POLICY_STALE");
     const body = await bodyOf(request);
     if (body.populationProof !== populationProof()) return problem(response, 412, "MFA_POLICY_POPULATION_STALE");
     policy = { mode: String(body.mode), gracePeriodDays: Number(body.gracePeriodDays), version: policy.version + 1 };
@@ -80,9 +106,19 @@ const core = http.createServer(async (request, response) => {
     return json(response, policyView());
   }
   if (request.method === "POST" && requestPath === "/api/v1/admin/mfa-policy/preview") {
-    if (header(request, "if-match") !== `"mfa-policy-v${policy.version}"`) return problem(response, 412, "MFA_POLICY_STALE");
+    if (header(request, "if-match") !== `"mfa-policy-v${policy.version}"`)
+      return problem(response, 412, "MFA_POLICY_STALE");
     const body = await bodyOf(request);
-    return json(response, { mode: body.mode, gracePeriodDays: body.gracePeriodDays, policyVersion: policy.version, affectedUsers: body.mode === "off" ? 0 : 2, unenrolledUsers: 1, immediatelyRestrictedUsers: body.gracePeriodDays === 0 ? 1 : 0, enrolledLocalAdministrators: 1, populationProof: populationProof() });
+    return json(response, {
+      mode: body.mode,
+      gracePeriodDays: body.gracePeriodDays,
+      policyVersion: policy.version,
+      affectedUsers: body.mode === "off" ? 0 : 2,
+      unenrolledUsers: 1,
+      immediatelyRestrictedUsers: body.gracePeriodDays === 0 ? 1 : 0,
+      enrolledLocalAdministrators: 1,
+      populationProof: populationProof()
+    });
   }
   if (request.method === "POST" && requestPath.endsWith("/mfa/reset")) {
     const body = await bodyOf(request);
@@ -101,19 +137,33 @@ assert.ok(coreAddress && typeof coreAddress !== "string");
 const webPort = await reservePort();
 const web = spawn(process.execPath, [serverEntry], {
   cwd: standaloneWeb,
-  env: { ...process.env, HOSTNAME: "127.0.0.1", NURITEO_INTERNAL_API_URL: `http://127.0.0.1:${coreAddress.port}`, PORT: String(webPort) },
+  env: {
+    ...process.env,
+    HOSTNAME: "127.0.0.1",
+    NURITEO_INTERNAL_API_URL: `http://127.0.0.1:${coreAddress.port}`,
+    PORT: String(webPort)
+  },
   stdio: ["ignore", "pipe", "pipe"]
 });
 let output = "";
-for (const stream of [web.stdout, web.stderr]) stream.on("data", (chunk: Buffer) => { output = `${output}${chunk.toString("utf8")}`.slice(-4_000); });
+for (const stream of [web.stdout, web.stderr])
+  stream.on("data", (chunk: Buffer) => {
+    output = `${output}${chunk.toString("utf8")}`.slice(-4_000);
+  });
 
 try {
   const origin = `http://127.0.0.1:${webPort}`;
   await ready(origin);
   const browser = await chromium.launch({ headless: true });
   try {
-    const user = await browser.newContext({ viewport: { width: 390, height: 844 }, permissions: ["clipboard-read", "clipboard-write"] });
-    await user.addCookies([{ name: "nuriteo_dev_session", value: "user", url: origin }, { name: "nuriteo_dev_csrf", value: csrf, url: origin }]);
+    const user = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      permissions: ["clipboard-read", "clipboard-write"]
+    });
+    await user.addCookies([
+      { name: "nuriteo_dev_session", value: "user", url: origin },
+      { name: "nuriteo_dev_csrf", value: csrf, url: origin }
+    ]);
     const page = await user.newPage();
     await page.goto(`${origin}/workspaces`, { waitUntil: "networkidle" });
     assert.equal(new URL(page.url()).pathname, "/mfa/setup");
@@ -140,14 +190,24 @@ try {
     await page.getByRole("status").filter({ hasText: "본인 확인을 마쳤습니다" }).waitFor();
     assert.deepEqual(confirmRetrySessions, ["user"]);
     assert.ok(mutations.every((entry) => entry.csrf === csrf && entry.origin === origin));
-    assert.ok(mutations.filter((entry) => entry.path.startsWith("/api/v1/mfa/")).every((entry) => entry.idempotency !== undefined));
+    assert.ok(
+      mutations
+        .filter((entry) => entry.path.startsWith("/api/v1/mfa/"))
+        .every((entry) => entry.idempotency !== undefined)
+    );
     assert.ok(mutations.every((entry) => !entry.url.includes(manualSecret) && !entry.url.includes("otpauth")));
 
     userEnrolled = false;
     confirmResponseLost = false;
     confirmReceiptKey = undefined;
-    const rotatedLoss = await browser.newContext({ viewport: { width: 800, height: 760 }, permissions: ["clipboard-read", "clipboard-write"] });
-    await rotatedLoss.addCookies([{ name: "nuriteo_dev_session", value: "user", url: origin }, { name: "nuriteo_dev_csrf", value: csrf, url: origin }]);
+    const rotatedLoss = await browser.newContext({
+      viewport: { width: 800, height: 760 },
+      permissions: ["clipboard-read", "clipboard-write"]
+    });
+    await rotatedLoss.addCookies([
+      { name: "nuriteo_dev_session", value: "user", url: origin },
+      { name: "nuriteo_dev_csrf", value: csrf, url: origin }
+    ]);
     const rotatedLossPage = await rotatedLoss.newPage();
     await rotatedLossPage.goto(`${origin}/workspaces`, { waitUntil: "networkidle" });
     await rotatedLossPage.getByRole("button", { name: "설정 시작" }).click();
@@ -160,7 +220,10 @@ try {
     assert.deepEqual(confirmRetrySessions, ["user", "user-rotated"]);
 
     const admin = await browser.newContext({ viewport: { width: 1280, height: 900 } });
-    await admin.addCookies([{ name: "nuriteo_dev_session", value: "admin", url: origin }, { name: "nuriteo_dev_csrf", value: csrf, url: origin }]);
+    await admin.addCookies([
+      { name: "nuriteo_dev_session", value: "admin", url: origin },
+      { name: "nuriteo_dev_csrf", value: csrf, url: origin }
+    ]);
     const adminPage = await admin.newPage();
     await adminPage.goto(`${origin}/admin/authentication/mfa`, { waitUntil: "networkidle" });
     await adminPage.getByRole("heading", { level: 1, name: "2단계 인증 정책" }).waitFor();
@@ -177,7 +240,9 @@ try {
     await adminPage.getByRole("button", { name: "영향 검토" }).click();
     const applyPolicy = adminPage.getByRole("button", { name: "정책 적용" });
     await adminPage.waitForFunction(() => {
-      const button = [...document.querySelectorAll("button")].find((candidate) => candidate.textContent === "정책 적용");
+      const button = [...document.querySelectorAll("button")].find(
+        (candidate) => candidate.textContent === "정책 적용"
+      );
       return button instanceof HTMLButtonElement && !button.disabled;
     });
     populationRevision += 1;
@@ -218,18 +283,117 @@ console.log("web MFA self-service and policy journey ok");
 
 function status(session: "user" | "admin" | "statusfail") {
   const enrolled = session === "admin" || userEnrolled;
-  return { localAccount: true, enrolled, pendingEnrollment: false, recoveryCodesRemaining: enrolled ? 8 : 0, policyMode: session === "user" ? "all_local_users" : policy.mode, gracePeriodDays: session === "user" ? 0 : policy.gracePeriodDays, required: session === "user" && !enrolled, deadlineAt: session === "user" && !enrolled ? "2026-10-08T00:00:00Z" : null, restricted: session === "user" && !enrolled, notificationState: session === "user" && !enrolled ? "overdue" : "none" };
+  return {
+    localAccount: true,
+    enrolled,
+    pendingEnrollment: false,
+    recoveryCodesRemaining: enrolled ? 8 : 0,
+    policyMode: session === "user" ? "all_local_users" : policy.mode,
+    gracePeriodDays: session === "user" ? 0 : policy.gracePeriodDays,
+    required: session === "user" && !enrolled,
+    deadlineAt: session === "user" && !enrolled ? "2026-10-08T00:00:00Z" : null,
+    restricted: session === "user" && !enrolled,
+    notificationState: session === "user" && !enrolled ? "overdue" : "none"
+  };
 }
-function policyView() { return { ...policy, affectedUsers: policy.mode === "off" ? 0 : 2, immediatelyRestrictedUsers: policy.gracePeriodDays === 0 ? 1 : 0, enrolledLocalAdministrators: 1 }; }
-function currentUser(session: "user" | "admin" | "statusfail") { const admin = session === "admin"; return { user: { id: admin ? "0199ee6c-c777-7000-8000-000000020001" : "0199ee6c-c777-7000-8000-000000020002", email: admin ? "admin@example.test" : "user@example.test", display_name: admin ? "MFA Administrator" : "MFA User", is_instance_admin: admin }, session: { id: admin ? "0199ee6c-c777-7000-8000-000000020011" : "0199ee6c-c777-7000-8000-000000020012", last_seen_at: "2026-10-08T00:00:00Z", idle_expires_at: "2026-10-08T01:00:00Z", absolute_expires_at: "2026-10-09T00:00:00Z" } }; }
-function sessionFrom(cookie?: string): "user" | "admin" | "statusfail" | undefined { if (cookie?.includes("nuriteo_dev_session=admin")) return "admin"; if (cookie?.includes("nuriteo_dev_session=statusfail")) return "statusfail"; if (cookie?.includes("nuriteo_dev_session=user")) return "user"; return undefined; }
-function sessionCookieValue(cookie?: string): string | undefined { return cookie?.match(/(?:^|;\s*)nuriteo_dev_session=([^;]+)/u)?.[1]; }
-function populationProof(): string { return `p${String(populationRevision).padStart(42, "0")}`; }
-function header(request: http.IncomingMessage, name: string): string | undefined { const value = request.headers[name]; return Array.isArray(value) ? value[0] : value; }
-async function bodyOf(request: http.IncomingMessage): Promise<Record<string, unknown>> { const chunks: Buffer[] = []; for await (const chunk of request) chunks.push(Buffer.from(chunk)); return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>; }
-function json(response: http.ServerResponse, value: unknown): void { response.statusCode = 200; response.setHeader("content-type", "application/json"); response.end(JSON.stringify(value)); }
-function problem(response: http.ServerResponse, status: number, code: string): void { response.statusCode = status; response.setHeader("content-type", "application/problem+json"); response.end(JSON.stringify({ type: "about:blank", title: "Rejected", status, detail: "Request rejected", instance: "/api/v1/mfa", code, request_id: "mfa-browser", errors: [] })); }
-async function listen(server: http.Server): Promise<void> { await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); }); }
-async function reservePort(): Promise<number> { const server = http.createServer(); await listen(server); const address = server.address(); assert.ok(address && typeof address !== "string"); await new Promise<void>((resolve) => server.close(() => resolve())); return address.port; }
-async function ready(origin: string): Promise<void> { const deadline = Date.now() + 15_000; while (Date.now() < deadline) { if (web.exitCode !== null) throw new Error("standalone server exited"); try { if ((await fetch(`${origin}/sign-in`)).status < 500) return; } catch {} await new Promise((resolve) => setTimeout(resolve, 100)); } throw new Error("standalone server not ready"); }
-async function stop(child: ReturnType<typeof spawn>): Promise<void> { if (child.exitCode !== null) return; child.kill("SIGTERM"); await Promise.race([new Promise((resolve) => child.once("exit", resolve)), new Promise((resolve) => setTimeout(resolve, 2_000))]); if (child.exitCode === null) child.kill("SIGKILL"); }
+function policyView() {
+  return {
+    ...policy,
+    affectedUsers: policy.mode === "off" ? 0 : 2,
+    immediatelyRestrictedUsers: policy.gracePeriodDays === 0 ? 1 : 0,
+    enrolledLocalAdministrators: 1
+  };
+}
+function currentUser(session: "user" | "admin" | "statusfail") {
+  const admin = session === "admin";
+  return {
+    user: {
+      id: admin ? "0199ee6c-c777-7000-8000-000000020001" : "0199ee6c-c777-7000-8000-000000020002",
+      email: admin ? "admin@example.test" : "user@example.test",
+      display_name: admin ? "MFA Administrator" : "MFA User",
+      is_instance_admin: admin
+    },
+    session: {
+      id: admin ? "0199ee6c-c777-7000-8000-000000020011" : "0199ee6c-c777-7000-8000-000000020012",
+      last_seen_at: "2026-10-08T00:00:00Z",
+      idle_expires_at: "2026-10-08T01:00:00Z",
+      absolute_expires_at: "2026-10-09T00:00:00Z"
+    }
+  };
+}
+function sessionFrom(cookie?: string): "user" | "admin" | "statusfail" | undefined {
+  if (cookie?.includes("nuriteo_dev_session=admin")) return "admin";
+  if (cookie?.includes("nuriteo_dev_session=statusfail")) return "statusfail";
+  if (cookie?.includes("nuriteo_dev_session=user")) return "user";
+  return undefined;
+}
+function sessionCookieValue(cookie?: string): string | undefined {
+  return cookie?.match(/(?:^|;\s*)nuriteo_dev_session=([^;]+)/u)?.[1];
+}
+function populationProof(): string {
+  return `p${String(populationRevision).padStart(42, "0")}`;
+}
+function header(request: http.IncomingMessage, name: string): string | undefined {
+  const value = request.headers[name];
+  return Array.isArray(value) ? value[0] : value;
+}
+async function bodyOf(request: http.IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(Buffer.from(chunk));
+  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+}
+function json(response: http.ServerResponse, value: unknown): void {
+  response.statusCode = 200;
+  response.setHeader("content-type", "application/json");
+  response.end(JSON.stringify(value));
+}
+function problem(response: http.ServerResponse, status: number, code: string): void {
+  response.statusCode = status;
+  response.setHeader("content-type", "application/problem+json");
+  response.end(
+    JSON.stringify({
+      type: "about:blank",
+      title: "Rejected",
+      status,
+      detail: "Request rejected",
+      instance: "/api/v1/mfa",
+      code,
+      request_id: "mfa-browser",
+      errors: []
+    })
+  );
+}
+async function listen(server: http.Server): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+}
+async function reservePort(): Promise<number> {
+  const server = http.createServer();
+  await listen(server);
+  const address = server.address();
+  assert.ok(address && typeof address !== "string");
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  return address.port;
+}
+async function ready(origin: string): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline) {
+    if (web.exitCode !== null) throw new Error("standalone server exited");
+    try {
+      if ((await fetch(`${origin}/sign-in`)).status < 500) return;
+    } catch {}
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("standalone server not ready");
+}
+async function stop(child: ReturnType<typeof spawn>): Promise<void> {
+  if (child.exitCode !== null) return;
+  child.kill("SIGTERM");
+  await Promise.race([
+    new Promise((resolve) => child.once("exit", resolve)),
+    new Promise((resolve) => setTimeout(resolve, 2_000))
+  ]);
+  if (child.exitCode === null) child.kill("SIGKILL");
+}

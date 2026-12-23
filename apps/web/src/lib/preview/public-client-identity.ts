@@ -17,13 +17,13 @@ export async function publicPreviewClientIdentity(
   secure: boolean
 ): Promise<PublicPreviewClientIdentity> {
   const existing = readCookie(cookieHeaders);
-  const clientId = existing === undefined
-    ? crypto.getRandomValues(new Uint8Array(CLIENT_BYTES))
-    : await verifiedClientId(signingKey, existing);
+  const clientId =
+    existing === undefined
+      ? crypto.getRandomValues(new Uint8Array(CLIENT_BYTES))
+      : await verifiedClientId(signingKey, existing);
   const effectiveClientId = clientId ?? crypto.getRandomValues(new Uint8Array(CLIENT_BYTES));
-  const cookieValue = existing !== undefined && clientId !== null
-    ? existing
-    : await signedCookieValue(signingKey, effectiveClientId);
+  const cookieValue =
+    existing !== undefined && clientId !== null ? existing : await signedCookieValue(signingKey, effectiveClientId);
   const digest = await hmac(signingKey, framed("public-preview-rate-v1", effectiveClientId, publicId));
   const abuseKey = uuid(digest.subarray(0, 16));
   const proof = await hmac(
@@ -33,14 +33,15 @@ export async function publicPreviewClientIdentity(
   return {
     abuseKey,
     abuseProof: encodeBase64Url(proof),
-    setCookie: cookieValue === existing
-      ? undefined
-      : `${COOKIE_NAME}=${cookieValue}; HttpOnly; Max-Age=2592000; Path=/; SameSite=Strict${(function () {
-    if (secure) {
-        return ("; Secure");
-    }
-    return ("");
-})()}`
+    setCookie:
+      cookieValue === existing
+        ? undefined
+        : `${COOKIE_NAME}=${cookieValue}; HttpOnly; Max-Age=2592000; Path=/; SameSite=Strict${(function () {
+            if (secure) {
+              return "; Secure";
+            }
+            return "";
+          })()}`
   };
 }
 
@@ -60,13 +61,7 @@ async function verifiedClientId(signingKey: string, value: string): Promise<Uint
 
 async function hmac(signingKey: string, value: Uint8Array): Promise<Uint8Array> {
   const rawKey = Uint8Array.from(decodeBase64Url(signingKey)!);
-  const key = await crypto.subtle.importKey(
-    "raw",
-    rawKey.buffer,
-    { hash: "SHA-256", name: "HMAC" },
-    false,
-    ["sign"]
-  );
+  const key = await crypto.subtle.importKey("raw", rawKey.buffer, { hash: "SHA-256", name: "HMAC" }, false, ["sign"]);
   return new Uint8Array(await crypto.subtle.sign("HMAC", key, Uint8Array.from(value).buffer));
 }
 

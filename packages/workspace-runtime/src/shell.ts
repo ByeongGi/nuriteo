@@ -20,7 +20,11 @@ export interface PreviewShellHandlers {
   getCwd: () => string;
   getProject: () => ProjectWorkspaceStore | null;
   install: (request?: PreviewPackageInstallRequest) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
-  runNode?: (cwd: string, args: string[], stdin?: string) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  runNode?: (
+    cwd: string,
+    args: string[],
+    stdin?: string
+  ) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
   runScript: (name: string, args?: string[]) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
   restartDev: (args?: string[]) => Promise<{ stdout: string; stderr: string; exitCode: number }>;
   onChunk?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void;
@@ -103,9 +107,8 @@ export function createPreviewShellSession(handlers: PreviewShellHandlers): Previ
     printf: ({ argv }) => ok(argv, formatPrintf(argv.slice(1))),
     env: ({ argv, env }) => ok(argv, formatEnvironment(env)),
     whoami: ({ argv }) => ok(argv, "webcontainer\n"),
-    uname: ({ argv }) => ok(argv, argv.includes("-a")
-      ? "Linux webcontainer 5.0.0 nuriteo wasm x86_64 GNU/Linux\n"
-      : "Linux\n"),
+    uname: ({ argv }) =>
+      ok(argv, argv.includes("-a") ? "Linux webcontainer 5.0.0 nuriteo wasm x86_64 GNU/Linux\n" : "Linux\n"),
     ls: (context) => listFiles(handlers, context),
     cat: (context) => readFile(handlers, context),
     head: (context) => headFile(handlers, context),
@@ -164,7 +167,10 @@ export function createPreviewShellSession(handlers: PreviewShellHandlers): Previ
       const { cwd: current, env } = ensureSession().snapshot();
       const project = handlers.getProject();
       const paths = project ? [...project.files.keys()] : [];
-      const binDirs = (env.PATH || "").split(":").filter(Boolean).map((dir) => (dir.startsWith("/") ? dir : `${current}/${dir}`));
+      const binDirs = (env.PATH || "")
+        .split(":")
+        .filter(Boolean)
+        .map((dir) => (dir.startsWith("/") ? dir : `${current}/${dir}`));
       const programs = paths.flatMap((path) => {
         const slash = path.lastIndexOf("/");
         return binDirs.includes(path.slice(0, slash)) ? [path.slice(slash + 1)] : [];
@@ -191,10 +197,7 @@ function packageScripts(manifest: string | undefined): string[] {
   }
 }
 
-async function runNode(
-  handlers: PreviewShellHandlers,
-  context: ShellCommandContext
-): Promise<ShellCommandResult> {
+async function runNode(handlers: PreviewShellHandlers, context: ShellCommandContext): Promise<ShellCommandResult> {
   const { argv, cwd, stdin, signal } = context;
   if (!argv[1]) return fail(argv, "node: missing script path\n");
   if (!handlers.runNode) return fail(argv, "node: runtime unavailable\n");
@@ -220,15 +223,21 @@ async function runPackageManager(
     const save = args.includes("--no-save")
       ? false
       : args.includes("--save-dev") || args.includes("-D") || args.includes("--dev")
-        ? "devDependencies" as const
-        : "dependencies" as const;
-    return toResult(argv, await abortable(handlers.install({
-      ignoreScripts: args.includes("--ignore-scripts"),
-      manager,
-      packages,
-      save,
-      ...(signal ? { signal } : {})
-    }), signal));
+        ? ("devDependencies" as const)
+        : ("dependencies" as const);
+    return toResult(
+      argv,
+      await abortable(
+        handlers.install({
+          ignoreScripts: args.includes("--ignore-scripts"),
+          manager,
+          packages,
+          save,
+          ...(signal ? { signal } : {})
+        }),
+        signal
+      )
+    );
   }
 
   if (command === "run" || command === "run-script") {
@@ -246,10 +255,7 @@ async function runPackageManager(
     return toResult(argv, await abortable(handlers.runScript(command, args.slice(1)), signal));
   }
 
-  return fail(
-    argv,
-    `${manager}: unsupported command "${args.join(" ")}". Try: install | run dev | run build\n`
-  );
+  return fail(argv, `${manager}: unsupported command "${args.join(" ")}". Try: install | run dev | run build\n`);
 }
 
 function abortable<T extends { stdout: string; stderr: string; exitCode: number }>(
@@ -362,13 +368,17 @@ function headFile(handlers: PreviewShellHandlers, context: ShellCommandContext):
   if (!project) return fail(argv, "head: no project loaded\n");
   const nIndex = argv.findIndex((arg) => arg === "-n");
   const lines = Number(nIndex >= 0 ? argv[nIndex + 1] : "10");
-  const pathArg = argv.slice(1).find((arg, index, args) => (
-    arg !== "-n" && args[index - 1] !== "-n"
-  ));
+  const pathArg = argv.slice(1).find((arg, index, args) => arg !== "-n" && args[index - 1] !== "-n");
   try {
     const text = pathArg ? project.readText(resolveProjectPath(project.root, pathArg, cwd)) : stdin;
     if (!pathArg && !stdin) return fail(argv, "head: missing path\n");
-    return ok(argv, `${text.split("\n").slice(0, Number.isFinite(lines) ? lines : 10).join("\n")}\n`);
+    return ok(
+      argv,
+      `${text
+        .split("\n")
+        .slice(0, Number.isFinite(lines) ? lines : 10)
+        .join("\n")}\n`
+    );
   } catch {
     return fail(argv, `head: ${pathArg}: No such file\n`);
   }
@@ -436,10 +446,11 @@ function findFiles(handlers: PreviewShellHandlers, context: ShellCommandContext)
     const start = resolveProjectPath(project.root, startArg, cwd);
     const prefix = start === project.root ? `${project.root}/` : `${start}/`;
     const matcher = pattern ? globMatcher(pattern) : null;
-    const paths = project.listFiles()
+    const paths = project
+      .listFiles()
       .filter((file) => file.path === start || file.path.startsWith(prefix))
       .filter((file) => !matcher || matcher.test(basename(file.path)))
-      .map((file) => startArg === "." ? `./${file.path.slice(prefix.length)}` : file.path);
+      .map((file) => (startArg === "." ? `./${file.path.slice(prefix.length)}` : file.path));
     return ok(argv, paths.length ? `${paths.join("\n")}\n` : "");
   } catch {
     return fail(argv, `find: ${startArg}: Permission denied\n`);
@@ -487,9 +498,9 @@ function removeFile(handlers: PreviewShellHandlers, context: ShellCommandContext
   const pathArg = argv.slice(1).find((arg) => !arg.startsWith("-"));
   if (!pathArg) return fail(argv, "rm: missing path\n");
   const path = resolveProjectPath(project.root, pathArg, cwd);
-  const matches = [...project.files.keys()].filter((candidate) => (
-    candidate === path || (recursive && candidate.startsWith(`${path}/`))
-  ));
+  const matches = [...project.files.keys()].filter(
+    (candidate) => candidate === path || (recursive && candidate.startsWith(`${path}/`))
+  );
   if (matches.length === 0) return fail(argv, `rm: ${pathArg}: No such file or directory\n`);
   if (!recursive && matches[0] !== path) return fail(argv, `rm: ${pathArg}: Is a directory\n`);
   for (const match of matches) project.files.delete(match);
@@ -553,11 +564,17 @@ function formatEnvironment(env: Record<string, string>): string {
 function formatPrintf(args: string[]): string {
   const template = args[0] || "";
   let index = 1;
-  return template.replace(/%s/g, () => args[index++] || "").replace(/\\n/g, "\n").replace(/\\t/g, "\t");
+  return template
+    .replace(/%s/g, () => args[index++] || "")
+    .replace(/\\n/g, "\n")
+    .replace(/\\t/g, "\t");
 }
 
 function globMatcher(pattern: string): RegExp {
-  const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+  const escaped = pattern
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*/g, ".*")
+    .replace(/\?/g, ".");
   return new RegExp(`^${escaped}$`);
 }
 
@@ -574,10 +591,7 @@ function fail(argv: string[], stderr: string): ShellCommandResult {
   return { argv: [...argv], stdout: "", stderr, exitCode: 1 };
 }
 
-function toResult(
-  argv: string[],
-  result: { stdout: string; stderr: string; exitCode: number }
-): ShellCommandResult {
+function toResult(argv: string[], result: { stdout: string; stderr: string; exitCode: number }): ShellCommandResult {
   return {
     argv: [...argv],
     stdout: result.stdout,

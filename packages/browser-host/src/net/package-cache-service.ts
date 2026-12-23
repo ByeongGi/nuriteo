@@ -8,7 +8,12 @@ import { integrityOf, MAX_TARBALL_BYTES, parseCacheRequest, tarballKey } from ".
 import type { CacheReply } from "./package-cache.ts";
 
 /** What the store keeps beside each tarball's bytes. */
-export type StoredTarball = { readonly key: string; readonly integrity: string; readonly size: number; readonly usedAt: number };
+export type StoredTarball = {
+  readonly key: string;
+  readonly integrity: string;
+  readonly size: number;
+  readonly usedAt: number;
+};
 
 export interface TarballStore {
   read(key: string): Promise<{ readonly integrity: string; readonly body: Uint8Array<ArrayBuffer> } | undefined>;
@@ -70,7 +75,9 @@ function done(request: IDBRequest): Promise<unknown> {
 function committed(transaction: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
     transaction.addEventListener("complete", () => resolve());
-    transaction.addEventListener("abort", () => reject(transaction.error ?? new Error("IndexedDB transaction aborted")));
+    transaction.addEventListener("abort", () =>
+      reject(transaction.error ?? new Error("IndexedDB transaction aborted"))
+    );
     transaction.addEventListener("error", () => reject(transaction.error ?? new Error("IndexedDB transaction failed")));
   });
 }
@@ -78,7 +85,9 @@ function committed(transaction: IDBTransaction): Promise<void> {
 function isStored(value: unknown): value is StoredTarball {
   if (typeof value !== "object" || value === null) return false;
   const { key, integrity, size, usedAt } = value as Record<string, unknown>;
-  return typeof key === "string" && typeof integrity === "string" && typeof size === "number" && typeof usedAt === "number";
+  return (
+    typeof key === "string" && typeof integrity === "string" && typeof size === "number" && typeof usedAt === "number"
+  );
 }
 
 /**
@@ -103,7 +112,10 @@ export class IndexedDbTarballStore implements TarballStore {
 
   async read(key: string): Promise<{ readonly integrity: string; readonly body: Uint8Array<ArrayBuffer> } | undefined> {
     const transaction = this.#db.transaction([ENTRIES, BODIES], "readonly");
-    const [entry, body] = await Promise.all([done(transaction.objectStore(ENTRIES).get(key)), done(transaction.objectStore(BODIES).get(key))]);
+    const [entry, body] = await Promise.all([
+      done(transaction.objectStore(ENTRIES).get(key)),
+      done(transaction.objectStore(BODIES).get(key))
+    ]);
     if (!isStored(entry) || !(body instanceof Blob)) return undefined;
     return { integrity: entry.integrity, body: new Uint8Array(await body.arrayBuffer()) };
   }
@@ -156,7 +168,14 @@ export type PackageCacheServiceOptions = {
 /** 2 GiB: a few hundred projects' worth of Vite and Next tarballs, well inside a profile's quota. */
 export const DEFAULT_CACHE_BYTES = 2 * 1024 ** 3;
 
-type Answer = { readonly kind: "tarball"; readonly body: Uint8Array<ArrayBuffer>; readonly integrity: string; readonly source: "cache" | "network" } | { readonly kind: "miss"; readonly reason: string };
+type Answer =
+  | {
+      readonly kind: "tarball";
+      readonly body: Uint8Array<ArrayBuffer>;
+      readonly integrity: string;
+      readonly source: "cache" | "network";
+    }
+  | { readonly kind: "miss"; readonly reason: string };
 
 async function readBounded(response: Response, limit: number): Promise<Uint8Array<ArrayBuffer> | undefined> {
   const declared = Number(response.headers.get("content-length") ?? "0");
@@ -209,10 +228,22 @@ export class PackageCacheService {
       }
       void this.get(request.url).then(
         (answer) => {
-          if (answer.kind === "miss") port.postMessage({ kind: "miss", id: request.id, reason: answer.reason } satisfies CacheReply);
-          else port.postMessage({ kind: "tarball", id: request.id, body: answer.body.buffer, integrity: answer.integrity, source: answer.source } satisfies CacheReply, [answer.body.buffer]);
+          if (answer.kind === "miss")
+            port.postMessage({ kind: "miss", id: request.id, reason: answer.reason } satisfies CacheReply);
+          else
+            port.postMessage(
+              {
+                kind: "tarball",
+                id: request.id,
+                body: answer.body.buffer,
+                integrity: answer.integrity,
+                source: answer.source
+              } satisfies CacheReply,
+              [answer.body.buffer]
+            );
         },
-        (error: unknown) => port.postMessage({ kind: "miss", id: request.id, reason: String(error).slice(0, 500) } satisfies CacheReply)
+        (error: unknown) =>
+          port.postMessage({ kind: "miss", id: request.id, reason: String(error).slice(0, 500) } satisfies CacheReply)
       );
     });
     port.start();
@@ -258,7 +289,13 @@ export class PackageCacheService {
   async #fill(key: string): Promise<Answer> {
     let response: Response;
     try {
-      response = await this.#fetch(key, { mode: "cors", credentials: "omit", cache: "no-store", redirect: "error", referrerPolicy: "no-referrer" });
+      response = await this.#fetch(key, {
+        mode: "cors",
+        credentials: "omit",
+        cache: "no-store",
+        redirect: "error",
+        referrerPolicy: "no-referrer"
+      });
     } catch (error) {
       return { kind: "miss", reason: `the cache could not fetch ${key}: ${String(error)}` };
     }
@@ -267,7 +304,8 @@ export class PackageCacheService {
       return { kind: "miss", reason: `${key} answered ${response.status}` };
     }
     const body = await readBounded(response, MAX_TARBALL_BYTES).catch(() => undefined);
-    if (body === undefined) return { kind: "miss", reason: `${key} is larger than ${MAX_TARBALL_BYTES} bytes or failed midway` };
+    if (body === undefined)
+      return { kind: "miss", reason: `${key} is larger than ${MAX_TARBALL_BYTES} bytes or failed midway` };
     const integrity = await integrityOf(body);
     await this.#store.write({ key, integrity, size: body.byteLength, usedAt: this.#now() }, body).then(
       () => this.#evict(),

@@ -44,14 +44,25 @@ export async function hostProcess(client: KernelWorkerClient): Promise<HostProce
 export const TEST_WARM = 4;
 
 /** Boots a kernel whose runner is `entry`, with a placeholder at each of `programs`; every runner gets `shared`, and `warm` workers wait loaded. */
-export async function bootMachine(entry: URL = PROCESS_WORKER, programs: readonly string[] = [...PROGRAMS.keys()], shared?: unknown, warm = TEST_WARM): Promise<Machine> {
+export async function bootMachine(
+  entry: URL = PROCESS_WORKER,
+  programs: readonly string[] = [...PROGRAMS.keys()],
+  shared?: unknown,
+  warm = TEST_WARM
+): Promise<Machine> {
   if (!fs.existsSync(KERNEL_WASM)) throw new Error(`${KERNEL_WASM.pathname} is missing; run pnpm build:kernel-wasm`);
   const worker = new Worker(new URL("../../browser-host/src/kernel/kernel-worker.ts", import.meta.url));
-  const client = new KernelWorkerClient({ postMessage: (command) => worker.postMessage(command), onMessage: (listener) => worker.on("message", listener) });
-  await client.boot(new Uint8Array(fs.readFileSync(KERNEL_WASM)), { runner: { entry: entry.href, programs, shared, warm } });
+  const client = new KernelWorkerClient({
+    postMessage: (command) => worker.postMessage(command),
+    onMessage: (listener) => worker.on("message", listener)
+  });
+  await client.boot(new Uint8Array(fs.readFileSync(KERNEL_WASM)), {
+    runner: { entry: entry.href, programs, shared, warm }
+  });
   const { pid, sys: shell, reader } = await hostProcess(client);
   for (const fd of [0, 1, 2]) {
-    if ((await shell.openat(AT.AT_FDCWD, "/dev/null", O.O_RDWR, 0)) !== fd) throw new Error(`the shell's /dev/null landed off fd ${fd}`);
+    if ((await shell.openat(AT.AT_FDCWD, "/dev/null", O.O_RDWR, 0)) !== fd)
+      throw new Error(`the shell's /dev/null landed off fd ${fd}`);
   }
   return { client, worker, shell, reader, shellPid: pid };
 }
@@ -86,7 +97,11 @@ export class Lines {
 
   /** Text up to and including the first occurrence of `marker`. */
   async until(marker: string, ms = 5_000): Promise<string> {
-    return withTimeout(this.#until(marker), ms, `waiting for ${JSON.stringify(marker)} after ${JSON.stringify(this.#buffer)}`);
+    return withTimeout(
+      this.#until(marker),
+      ms,
+      `waiting for ${JSON.stringify(marker)} after ${JSON.stringify(this.#buffer)}`
+    );
   }
 
   async next(ms?: number): Promise<string> {
@@ -102,13 +117,19 @@ export class Lines {
         return found;
       }
       const chunk = await this.#reader.read(this.#fd, 4096);
-      if (chunk.byteLength === 0) throw new Error(`EOF before ${JSON.stringify(marker)}; got ${JSON.stringify(this.#buffer)}`);
+      if (chunk.byteLength === 0)
+        throw new Error(`EOF before ${JSON.stringify(marker)}; got ${JSON.stringify(this.#buffer)}`);
       this.#buffer += decoder.decode(chunk);
     }
   }
 }
 
-export type Spawned = { readonly pid: number; readonly stdin: number | undefined; readonly stdout: Lines; readonly stdoutFd: number };
+export type Spawned = {
+  readonly pid: number;
+  readonly stdin: number | undefined;
+  readonly stdout: Lines;
+  readonly stdoutFd: number;
+};
 
 export type SpawnOptions = {
   readonly env?: readonly string[];
@@ -122,7 +143,10 @@ export async function spawn(machine: Machine, argv: readonly string[], options: 
   const { shell } = machine;
   const [outRead, outWrite] = await shell.pipe2(O.O_CLOEXEC);
   const input = options.stdin === true ? await shell.pipe2(O.O_CLOEXEC) : undefined;
-  const actions: SpawnAction[] = [{ kind: "dup2", from: outWrite, to: 1 }, { kind: "dup2", from: outWrite, to: 2 }];
+  const actions: SpawnAction[] = [
+    { kind: "dup2", from: outWrite, to: 1 },
+    { kind: "dup2", from: outWrite, to: 2 }
+  ];
   if (input !== undefined) actions.push({ kind: "dup2", from: input[0], to: 0 });
   const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, options.path ?? `${BIN}/${argv[0] ?? ""}`, {
     argv,
@@ -146,7 +170,10 @@ export async function procPids(machine: Machine): Promise<number[]> {
   const dir = await machine.shell.openat(AT.AT_FDCWD, "/proc", O.O_RDONLY | O.O_DIRECTORY | O.O_CLOEXEC, 0);
   try {
     const entries = await machine.shell.getdents64(dir, 65_536);
-    return entries.map((entry) => Number(entry.d_name)).filter((pid) => Number.isInteger(pid) && pid > 0).sort((a, b) => a - b);
+    return entries
+      .map((entry) => Number(entry.d_name))
+      .filter((pid) => Number.isInteger(pid) && pid > 0)
+      .sort((a, b) => a - b);
   } finally {
     await machine.shell.close(dir);
   }
@@ -157,7 +184,10 @@ export async function shellFds(machine: Machine): Promise<number[]> {
   const dir = await machine.shell.openat(AT.AT_FDCWD, "/proc/self/fd", O.O_RDONLY | O.O_DIRECTORY | O.O_CLOEXEC, 0);
   try {
     const entries = await machine.shell.getdents64(dir, 65_536);
-    return entries.map((entry) => Number(entry.d_name)).filter((fd) => Number.isInteger(fd) && fd !== dir).sort((a, b) => a - b);
+    return entries
+      .map((entry) => Number(entry.d_name))
+      .filter((fd) => Number.isInteger(fd) && fd !== dir)
+      .sort((a, b) => a - b);
   } finally {
     await machine.shell.close(dir);
   }

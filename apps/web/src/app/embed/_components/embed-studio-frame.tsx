@@ -15,7 +15,9 @@ import { StudioIcon } from "@/projects/studio/_components/studio-icon.tsx";
 import { studioBarStyles } from "@/projects/studio/_components/studio-ide-styles.ts";
 import { StudioNavigationContext } from "@/projects/studio/_components/studio-navigation.ts";
 
-type ProjectIdeShellProps = ComponentProps<typeof import("@/projects/_components/project-ide-shell.tsx").ProjectIdeShell>;
+type ProjectIdeShellProps = ComponentProps<
+  typeof import("@/projects/_components/project-ide-shell.tsx").ProjectIdeShell
+>;
 type EmbedShellProps = ProjectIdeShellProps & { readonly embed: NonNullable<ProjectIdeShellProps["embed"]> };
 
 const barStyles = studioBarStyles();
@@ -27,7 +29,11 @@ const ProjectIdeShell = dynamic(
 
 function EmbedEditorLoading() {
   const f = useMessages().embed.frame;
-  return <StudioBootPanel busy title={f.preparing}><p role="status">{f.loadingEditor}</p></StudioBootPanel>;
+  return (
+    <StudioBootPanel busy title={f.preparing}>
+      <p role="status">{f.loadingEditor}</p>
+    </StudioBootPanel>
+  );
 }
 
 /** The Studio inside an iframe: the way out opens Nuriteo in a new tab instead of navigating the frame. */
@@ -38,11 +44,27 @@ export function EmbedStudioFrame(props: EmbedShellProps) {
   useIdleEmbedHost(embed.allowlist, isolated === false);
   const navigation = {
     back: (
-      <a className={barStyles.back()} href={embed.openHref} rel="noopener" target="_blank" aria-label={f.openInNuriteoNewTab} title={f.openInNuriteo}>
+      <a
+        className={barStyles.back()}
+        href={embed.openHref}
+        rel="noopener"
+        target="_blank"
+        aria-label={f.openInNuriteoNewTab}
+        title={f.openInNuriteo}
+      >
         <StudioIcon name="external" />
       </a>
     ),
-    menuLinks: <MenuLinkItem className="block content-center pl-[2.125rem] text-foreground no-underline" render={<a href={embed.openHref} rel="noopener" target="_blank">{f.openInNuriteo}</a>} />,
+    menuLinks: (
+      <MenuLinkItem
+        className="block content-center pl-[2.125rem] text-foreground no-underline"
+        render={
+          <a href={embed.openHref} rel="noopener" target="_blank">
+            {f.openInNuriteo}
+          </a>
+        }
+      />
+    ),
     // Palette links navigate this frame, and other Nuriteo pages refuse to render inside it.
     links: [],
     projectName: project.name,

@@ -38,7 +38,10 @@ function* tryPackage(state: ResolverState, requestPath: string): Effect<string |
   const main = config?.main;
   if (main === undefined || main === "") return yield* tryExtensions(state, resolve(requestPath, "index"));
   const filename = resolve(requestPath, main);
-  let actual = (yield* tryFile(state, filename)) || (yield* tryExtensions(state, filename)) || (yield* tryExtensions(state, resolve(filename, "index")));
+  let actual =
+    (yield* tryFile(state, filename)) ||
+    (yield* tryExtensions(state, filename)) ||
+    (yield* tryExtensions(state, resolve(filename, "index")));
   if (actual === false) {
     actual = yield* tryExtensions(state, resolve(requestPath, "index"));
     if (actual === false) throw errors.cjsInvalidMain(filename);
@@ -56,7 +59,12 @@ function* finalizeEsmResolution(state: ResolverState, resolved: URL, parentPath:
   throw errors.cjsEsmNotFound(filename);
 }
 
-function* trySelf(state: ResolverState, parentPath: string | undefined, request: string, conditions: Conditions): Effect<string | false> {
+function* trySelf(
+  state: ResolverState,
+  parentPath: string | undefined,
+  request: string,
+  conditions: Conditions
+): Effect<string | false> {
   if (parentPath === undefined) return false;
   const pkg = yield* getNearestParentPackageJson(state.packageJson, parentPath);
   if (pkg === null || pkg.exports === undefined || pkg.name === undefined) return false;
@@ -65,17 +73,34 @@ function* trySelf(state: ResolverState, parentPath: string | undefined, request:
   else if (request.startsWith(`${pkg.name}/`)) expansion = `.${request.slice(pkg.name.length)}`;
   else return false;
   try {
-    return yield* finalizeEsmResolution(state, yield* packageExportsResolve(state, pathToFileUrl(pkg.pjsonPath), expansion, pkg, pathToFileUrl(parentPath), conditions), parentPath);
+    return yield* finalizeEsmResolution(
+      state,
+      yield* packageExportsResolve(
+        state,
+        pathToFileUrl(pkg.pjsonPath),
+        expansion,
+        pkg,
+        pathToFileUrl(parentPath),
+        conditions
+      ),
+      parentPath
+    );
   } catch (error) {
     // Node 26 resolveExpansion: the message names the subpath ("./missing"), not the request.
-    if (error instanceof ResolutionError && error.code === "ERR_MODULE_NOT_FOUND") throw errors.cjsEsmNotFound(expansion);
+    if (error instanceof ResolutionError && error.code === "ERR_MODULE_NOT_FOUND")
+      throw errors.cjsEsmNotFound(expansion);
     throw error;
   }
 }
 
 const EXPORTS_PATTERN = /^((?:@[^/\\%]+\/)?[^./\\%][^/\\%]*)(\/.*)?$/;
 
-function* resolveExports(state: ResolverState, nmPath: string, request: string, conditions: Conditions): Effect<string | undefined> {
+function* resolveExports(
+  state: ResolverState,
+  nmPath: string,
+  request: string,
+  conditions: Conditions
+): Effect<string | undefined> {
   const match = EXPORTS_PATTERN.exec(request);
   const name = match?.[1];
   if (name === undefined) return undefined;
@@ -84,9 +109,21 @@ function* resolveExports(state: ResolverState, nmPath: string, request: string, 
   const pkg = yield* readPackageJson(state.packageJson, resolve(pkgPath, "package.json"));
   if (pkg !== null && pkg.exports !== undefined && pkg.exports !== null) {
     try {
-      return yield* finalizeEsmResolution(state, yield* packageExportsResolve(state, pathToFileUrl(`${pkgPath}/package.json`), `.${expansion}`, pkg, undefined, conditions), undefined);
+      return yield* finalizeEsmResolution(
+        state,
+        yield* packageExportsResolve(
+          state,
+          pathToFileUrl(`${pkgPath}/package.json`),
+          `.${expansion}`,
+          pkg,
+          undefined,
+          conditions
+        ),
+        undefined
+      );
     } catch (error) {
-      if (error instanceof ResolutionError && error.code === "ERR_MODULE_NOT_FOUND") throw errors.cjsEsmNotFound(request);
+      if (error instanceof ResolutionError && error.code === "ERR_MODULE_NOT_FOUND")
+        throw errors.cjsEsmNotFound(request);
       throw error;
     }
   }
@@ -106,7 +143,12 @@ function isRelative(request: string): boolean {
   return request === "." || request === ".." || request.startsWith("./") || request.startsWith("../");
 }
 
-function* findPath(state: ResolverState, request: string, lookup: readonly string[], conditions: Conditions): Effect<string | false> {
+function* findPath(
+  state: ResolverState,
+  request: string,
+  lookup: readonly string[],
+  conditions: Conditions
+): Effect<string | false> {
   const absoluteRequest = isAbsolute(request);
   const paths = absoluteRequest ? [""] : lookup;
   if (paths.length === 0) return false;
@@ -154,9 +196,17 @@ export type CjsParent = {
   readonly cwd: string;
 };
 
-export type CjsResult = { readonly kind: "builtin"; readonly name: string } | { readonly kind: "file"; readonly path: string };
+export type CjsResult =
+  | { readonly kind: "builtin"; readonly name: string }
+  | { readonly kind: "file"; readonly path: string };
 
-export function* resolveFilename(state: ResolverState, request: string, parent: CjsParent, conditions: Conditions, globalPaths: readonly string[]): Effect<CjsResult> {
+export function* resolveFilename(
+  state: ResolverState,
+  request: string,
+  parent: CjsParent,
+  conditions: Conditions,
+  globalPaths: readonly string[]
+): Effect<CjsResult> {
   const builtin = state.requirableBuiltin(request);
   if (builtin !== undefined) return { kind: "builtin", name: builtin };
   let paths: readonly string[];
@@ -171,9 +221,17 @@ export function* resolveFilename(state: ResolverState, request: string, parent: 
     const pkg = yield* getNearestParentPackageJson(state.packageJson, parentPath);
     if (pkg !== null && pkg.imports !== undefined && pkg.imports !== null) {
       try {
-        return { kind: "file", path: yield* finalizeEsmResolution(state, yield* packageImportsResolve(state, request, pathToFileUrl(parentPath), conditions), parentPath) };
+        return {
+          kind: "file",
+          path: yield* finalizeEsmResolution(
+            state,
+            yield* packageImportsResolve(state, request, pathToFileUrl(parentPath), conditions),
+            parentPath
+          )
+        };
       } catch (error) {
-        if (error instanceof ResolutionError && error.code === "ERR_MODULE_NOT_FOUND") throw errors.cjsEsmNotFound(request);
+        if (error instanceof ResolutionError && error.code === "ERR_MODULE_NOT_FOUND")
+          throw errors.cjsEsmNotFound(request);
         throw error;
       }
     }

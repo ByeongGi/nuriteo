@@ -17,7 +17,10 @@ import { formatMessage } from "@/i18n/format.ts";
 import { useMessages } from "@/i18n/i18n-provider.tsx";
 import { workspaceOwnerLabel } from "@/lib/workspace-selection.ts";
 
-export function WorkspaceScreen({ invitationStatus, workspaces }: Readonly<{
+export function WorkspaceScreen({
+  invitationStatus,
+  workspaces
+}: Readonly<{
   invitationStatus?: string | undefined;
   workspaces: readonly Workspace[];
 }>) {
@@ -25,7 +28,11 @@ export function WorkspaceScreen({ invitationStatus, workspaces }: Readonly<{
   return (
     <Page>
       <PageHeader
-        actions={<Link className={buttonVariants({ variant: "primary" })} href="/workspaces/new/organization">{t.workspaces.createShared}</Link>}
+        actions={
+          <Link className={buttonVariants({ variant: "primary" })} href="/workspaces/new/organization">
+            {t.workspaces.createShared}
+          </Link>
+        }
         description={t.workspaces.description}
         title={t.workspaces.title}
       />
@@ -42,12 +49,16 @@ export function EmptyWorkspaceScreen() {
       <PageHeader title={t.workspaces.emptyPageTitle} />
       <Panel>
         <EmptyState
-          action={(
+          action={
             <>
-              <Link className={buttonVariants({ variant: "primary" })} href="/workspaces/new/organization">{t.workspaces.createShared}</Link>
-              <Link className={buttonVariants({ variant: "ghost" })} href="/workspaces">{t.workspaces.recheckAccess}</Link>
+              <Link className={buttonVariants({ variant: "primary" })} href="/workspaces/new/organization">
+                {t.workspaces.createShared}
+              </Link>
+              <Link className={buttonVariants({ variant: "ghost" })} href="/workspaces">
+                {t.workspaces.recheckAccess}
+              </Link>
             </>
-          )}
+          }
           title={t.workspaces.emptyTitle}
         >
           {t.workspaces.emptyDescription}
@@ -64,14 +75,26 @@ function WorkspaceCatalog({ workspaces }: Readonly<{ workspaces: readonly Worksp
   return (
     <>
       {showFilters ? (
-        <section aria-label={t.workspaces.filtersLabel} className="flex items-center gap-3 max-[48rem]:flex-col max-[48rem]:items-stretch">
-          <SearchField className="flex-1" label={t.workspaces.searchLabel} placeholder={t.workspaces.searchPlaceholder} value={query} onChange={(event) => setQuery(event.currentTarget.value)} />
+        <section
+          aria-label={t.workspaces.filtersLabel}
+          className="flex items-center gap-3 max-[48rem]:flex-col max-[48rem]:items-stretch"
+        >
+          <SearchField
+            className="flex-1"
+            label={t.workspaces.searchLabel}
+            placeholder={t.workspaces.searchPlaceholder}
+            value={query}
+            onChange={(event) => setQuery(event.currentTarget.value)}
+          />
           <SegmentedControl
             aria-label={t.workspaces.typeLabel}
             options={[
               { value: "all", label: formatMessage(t.workspaces.filterAll, { count: workspaces.length }) },
               { value: "user", label: formatMessage(t.workspaces.filterUser, { count: catalog.personalCount }) },
-              { value: "organization", label: formatMessage(t.workspaces.filterOrganization, { count: catalog.organizationCount }) }
+              {
+                value: "organization",
+                label: formatMessage(t.workspaces.filterOrganization, { count: catalog.organizationCount })
+              }
             ]}
             value={filter}
             onValueChange={setFilter}
@@ -79,11 +102,15 @@ function WorkspaceCatalog({ workspaces }: Readonly<{ workspaces: readonly Worksp
         </section>
       ) : null}
       {catalog.filteredWorkspaces.length === 0 ? (
-        <Panel><EmptyState title={t.workspaces.noMatchTitle}>{t.workspaces.noMatchDescription}</EmptyState></Panel>
+        <Panel>
+          <EmptyState title={t.workspaces.noMatchTitle}>{t.workspaces.noMatchDescription}</EmptyState>
+        </Panel>
       ) : (
         <Panel flush title={formatMessage(t.workspaces.listTitle, { count: catalog.filteredWorkspaces.length })}>
           <RowList busy={isFiltering} label={t.workspaces.listLabel}>
-            {catalog.filteredWorkspaces.map((workspace) => <WorkspaceRow key={workspace.storageScopeId} workspace={workspace} />)}
+            {catalog.filteredWorkspaces.map((workspace) => (
+              <WorkspaceRow key={workspace.storageScopeId} workspace={workspace} />
+            ))}
           </RowList>
         </Panel>
       )}

@@ -25,7 +25,8 @@ const DIRECTIVES: Readonly<Record<string, (subject: Subject) => string | number 
   h: ({ stat }) => stat.st_nlink,
   i: ({ stat }) => stat.st_ino,
   n: ({ path }) => path,
-  N: ({ path, stat, run }) => (fileType(stat.st_mode) === "symlink" ? `${quote(path)} -> ${quote(readLink(run.sys, path))}` : quote(path)),
+  N: ({ path, stat, run }) =>
+    fileType(stat.st_mode) === "symlink" ? `${quote(path)} -> ${quote(readLink(run.sys, path))}` : quote(path),
   o: ({ stat }) => stat.st_blksize,
   s: ({ stat }) => stat.st_size,
   t: ({ stat }) => major(stat.st_rdev).toString(16),
@@ -40,10 +41,10 @@ const DIRECTIVES: Readonly<Record<string, (subject: Subject) => string | number 
   Y: ({ stat }) => stat.st_mtime,
   z: ({ stat }) => statTime(stat.st_ctime, stat.st_ctime_nsec),
   Z: ({ stat }) => stat.st_ctime,
-  "Hd": ({ stat }) => major(stat.st_dev),
-  "Ld": ({ stat }) => minor(stat.st_dev),
-  "Hr": ({ stat }) => major(stat.st_rdev),
-  "Lr": ({ stat }) => minor(stat.st_rdev)
+  Hd: ({ stat }) => major(stat.st_dev),
+  Ld: ({ stat }) => minor(stat.st_dev),
+  Hr: ({ stat }) => major(stat.st_rdev),
+  Lr: ({ stat }) => minor(stat.st_rdev)
 };
 
 /** `%[-0 +#]*WIDTH[.PRECISION]` applied to a directive's value. */
@@ -58,7 +59,18 @@ function pad(value: string | number | bigint, flags: string, width: string, prec
   return text.padStart(size);
 }
 
-const ESCAPES: Readonly<Record<string, string>> = { a: "\x07", b: "\b", e: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v", "\\": "\\", '"': '"' };
+const ESCAPES: Readonly<Record<string, string>> = {
+  a: "\x07",
+  b: "\b",
+  e: "\x1b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  v: "\v",
+  "\\": "\\",
+  '"': '"'
+};
 
 /** `--printf`'s backslash escapes. */
 function unescape(text: string): string {
@@ -70,13 +82,16 @@ function unescape(text: string): string {
 }
 
 function expand(format: string, subject: Subject): string {
-  return format.replace(/%([-0 +#']*)(\d*)(?:\.(\d*))?([HL][dr]|.)?/g, (whole, flags: string, width: string, precision: string | undefined, directive: string | undefined) => {
-    if (directive === undefined) return whole;
-    if (directive === "%") return "%";
-    const value = DIRECTIVES[directive];
-    if (value === undefined) return "?";
-    return pad(value(subject), flags, width, precision);
-  });
+  return format.replace(
+    /%([-0 +#']*)(\d*)(?:\.(\d*))?([HL][dr]|.)?/g,
+    (whole, flags: string, width: string, precision: string | undefined, directive: string | undefined) => {
+      if (directive === undefined) return whole;
+      if (directive === "%") return "%";
+      const value = DIRECTIVES[directive];
+      if (value === undefined) return "?";
+      return pad(value(subject), flags, width, precision);
+    }
+  );
 }
 
 function defaultFormat(subject: Subject): string {
@@ -96,15 +111,33 @@ export default utility({
   summary: "Display file status. Times are shown in UTC.",
   options: [
     { key: "L", short: "L", long: "dereference", help: "follow links" },
-    { key: "c", short: "c", long: "format", arg: "required", value: "FORMAT", help: "use the specified FORMAT instead of the default; output a newline after each use of FORMAT" },
-    { key: "printf", long: "printf", arg: "required", value: "FORMAT", help: "like --format, but interpret backslash escapes, and do not output a mandatory trailing newline" }
+    {
+      key: "c",
+      short: "c",
+      long: "format",
+      arg: "required",
+      value: "FORMAT",
+      help: "use the specified FORMAT instead of the default; output a newline after each use of FORMAT"
+    },
+    {
+      key: "printf",
+      long: "printf",
+      arg: "required",
+      value: "FORMAT",
+      help: "like --format, but interpret backslash escapes, and do not output a mandatory trailing newline"
+    }
   ],
   main(run) {
     const { options, operands } = run;
     if (operands.length === 0) run.usage("missing operand");
     const names = new Names(run.sys);
     const which = options.last("c", "printf");
-    const format = which === "c" ? `${options.value("c") ?? ""}\n` : which === "printf" ? unescape(options.value("printf") ?? "") : undefined;
+    const format =
+      which === "c"
+        ? `${options.value("c") ?? ""}\n`
+        : which === "printf"
+          ? unescape(options.value("printf") ?? "")
+          : undefined;
     for (const path of operands) {
       let stat: Stat;
       try {

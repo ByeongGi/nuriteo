@@ -44,7 +44,9 @@ export function rewriteDynamicImports(source: string, name: string): string | nu
   if (!DYNAMIC_IMPORT_START.test(source)) return null;
   const parsed = parseEsm(source, name);
   if ("error" in parsed) return null;
-  const starts = parsed.imports.filter((entry) => entry.type === "dynamic" && entry.phase === null).map((entry) => entry.importStart);
+  const starts = parsed.imports
+    .filter((entry) => entry.type === "dynamic" && entry.phase === null)
+    .map((entry) => entry.importStart);
   if (starts.length === 0) return null;
   let out = "";
   let at = 0;
@@ -73,9 +75,16 @@ function callerFile(stack: string | undefined): Filename | undefined {
  * file; `this`, `arguments`, the name and the parameters stay the engine's own. The same goes for
  * the AsyncFunction and AsyncGeneratorFunction constructors, whose bodies also get the await rewrite.
  */
-function installFunctionImports(dynamicImport: (parent: Filename | undefined) => DynamicImport, awaits: (source: string) => string | null): void {
+function installFunctionImports(
+  dynamicImport: (parent: Filename | undefined) => DynamicImport,
+  awaits: (source: string) => string | null
+): void {
   const NativeFunction = Function;
-  const wrapConstructor = (Native: FunctionConstructor, keyword: string, assign: (wrapped: FunctionConstructor) => void): void => {
+  const wrapConstructor = (
+    Native: FunctionConstructor,
+    keyword: string,
+    assign: (wrapped: FunctionConstructor) => void
+  ): void => {
     const compile = (args: readonly unknown[], caller: Filename | undefined): unknown => {
       const original = args.length === 0 ? "" : String(args[args.length - 1]);
       const parameters = args.slice(0, -1).map(String).join(",");
@@ -85,9 +94,13 @@ function installFunctionImports(dynamicImport: (parent: Filename | undefined) =>
       const source = withFrames ?? (keyword === "function" ? original : whole);
       const rewritten = rewriteDynamicImports(source, caller ?? "[function]");
       if (rewritten === null && withFrames === null) return Reflect.construct(Native, args);
-      if (rewritten === null && keyword === "function") return Reflect.construct(Native, [...args.slice(0, -1), source]);
+      if (rewritten === null && keyword === "function")
+        return Reflect.construct(Native, [...args.slice(0, -1), source]);
       const code = rewritten ?? source;
-      const outer = Reflect.construct(NativeFunction, [DYNAMIC_IMPORT_HOOK, keyword === "function" ? `return ${keyword} anonymous(${parameters}\n) {\n${code}\n}` : `return ${code}`]) as (hook: DynamicImport) => unknown;
+      const outer = Reflect.construct(NativeFunction, [
+        DYNAMIC_IMPORT_HOOK,
+        keyword === "function" ? `return ${keyword} anonymous(${parameters}\n) {\n${code}\n}` : `return ${code}`
+      ]) as (hook: DynamicImport) => unknown;
       return outer(dynamicImport(caller));
     };
     const Wrapped = new Proxy(Native, {
@@ -97,10 +110,20 @@ function installFunctionImports(dynamicImport: (parent: Filename | undefined) =>
     assign(Wrapped);
     Object.defineProperty(Native.prototype, "constructor", { value: Wrapped, configurable: true, writable: true });
   };
-  wrapConstructor(NativeFunction, "function", (wrapped) => Object.defineProperty(globalThis, "Function", { value: wrapped, configurable: true, writable: true }));
+  wrapConstructor(NativeFunction, "function", (wrapped) =>
+    Object.defineProperty(globalThis, "Function", { value: wrapped, configurable: true, writable: true })
+  );
   // Reachable only through a function's prototype chain, as in the engine.
-  wrapConstructor(Object.getPrototypeOf(async function () {}).constructor as FunctionConstructor, "async function", () => undefined);
-  wrapConstructor(Object.getPrototypeOf(async function* () {}).constructor as FunctionConstructor, "async function*", () => undefined);
+  wrapConstructor(
+    Object.getPrototypeOf(async function () {}).constructor as FunctionConstructor,
+    "async function",
+    () => undefined
+  );
+  wrapConstructor(
+    Object.getPrototypeOf(async function* () {}).constructor as FunctionConstructor,
+    "async function*",
+    () => undefined
+  );
 }
 
 /** The origin module URLs are fetched from: the worker's own in a browser; a placeholder a Node worker's hooks map back. */
@@ -108,7 +131,12 @@ const ORIGIN = typeof location === "object" ? location.origin : "http://vk.inval
 
 type CjsModule = { readonly filename?: string | null };
 type ModuleClass = {
-  _resolveFilename: (request: string, parent: CjsModule | null | undefined, isMain: boolean, options?: { paths?: unknown }) => string;
+  _resolveFilename: (
+    request: string,
+    parent: CjsModule | null | undefined,
+    isMain: boolean,
+    options?: { paths?: unknown }
+  ) => string;
   _load: (request: string, parent: CjsModule | null, isMain: boolean) => unknown;
   _extensions: Record<string, (module: unknown, filename: string) => unknown>;
 };
@@ -190,15 +218,31 @@ export function installEsm(rt: Runtime): NodeEsm {
     (specifier, options) =>
       loader.importModule(String(specifier), parent ?? evalParent(), options);
 
-  Object.defineProperty(globalThis, DYNAMIC_IMPORT_HOOK, { value: dynamicImport(undefined), configurable: true, writable: true });
+  Object.defineProperty(globalThis, DYNAMIC_IMPORT_HOOK, {
+    value: dynamicImport(undefined),
+    configurable: true,
+    writable: true
+  });
   const awaits = libAwaitRewriter((id) => requireBuiltin(rt, id), "script", guestAwaitStore(rt.kernel.sys));
-  const createRequire = (Module as unknown as { createRequire: (filename: string) => ((id: string) => unknown) & { resolve: (id: string) => string } }).createRequire;
-  const { readFileSync } = Object(requireBuiltin(rt, "fs")) as { readFileSync: (path: string, encoding: string) => string };
+  const createRequire = (
+    Module as unknown as {
+      createRequire: (filename: string) => ((id: string) => unknown) & { resolve: (id: string) => string };
+    }
+  ).createRequire;
+  const { readFileSync } = Object(requireBuiltin(rt, "fs")) as {
+    readFileSync: (path: string, encoding: string) => string;
+  };
   // acorn and acorn-walk load on the first require() of an ES module, as Node loads nothing for it at boot.
   const acornParse = (): ((source: string, options: object) => never) =>
-    Reflect.get(Object(requireBuiltin(rt, "internal/deps/acorn/acorn/dist/acorn")), "parse") as (source: string, options: object) => never;
+    Reflect.get(Object(requireBuiltin(rt, "internal/deps/acorn/acorn/dist/acorn")), "parse") as (
+      source: string,
+      options: object
+    ) => never;
   const fullAncestor = (): RequireEsmHost["fullAncestor"] =>
-    Reflect.get(Object(requireBuiltin(rt, "internal/deps/acorn/acorn-walk/dist/walk")), "fullAncestor") as RequireEsmHost["fullAncestor"];
+    Reflect.get(
+      Object(requireBuiltin(rt, "internal/deps/acorn/acorn-walk/dist/walk")),
+      "fullAncestor"
+    ) as RequireEsmHost["fullAncestor"];
   const requireEsm = new RequireEsm({
     parseModule: (source) => acornParse()(source, { ecmaVersion: "latest", sourceType: "module", allowHashBang: true }),
     fullAncestor: (node, callback) => fullAncestor()(node, callback),
@@ -222,7 +266,11 @@ export function installEsm(rt: Runtime): NodeEsm {
   const resolveFilename = Module._resolveFilename;
   Module._resolveFilename = function (request, parent, isMain, options) {
     const from = parent?.filename;
-    if (typeof request !== "string" || options?.paths !== undefined || (parent !== null && parent !== undefined && typeof from !== "string")) {
+    if (
+      typeof request !== "string" ||
+      options?.paths !== undefined ||
+      (parent !== null && parent !== undefined && typeof from !== "string")
+    ) {
       return resolveFilename.call(this, request, parent, isMain, options);
     }
     const outcome = loader.resolve({ specifier: request, parent: from ?? undefined, mode: "require" });
@@ -246,7 +294,13 @@ export function installEsm(rt: Runtime): NodeEsm {
   const cascaded = {
     kSourcePhase: 1,
     kEvaluationPhase: 3,
-    import(specifier: unknown, parentURL: unknown, attributes: unknown, _phase: unknown, isEntryPoint: unknown): Promise<object> {
+    import(
+      specifier: unknown,
+      parentURL: unknown,
+      attributes: unknown,
+      _phase: unknown,
+      isEntryPoint: unknown
+    ): Promise<object> {
       if (isEntryPoint === true) {
         startingEntry = String(specifier);
         try {
@@ -268,13 +322,23 @@ export function installEsm(rt: Runtime): NodeEsm {
     eval(source: string, url: string): Promise<object> {
       return loader.evalModule(source, fileUrlPath(url));
     },
-    importSyncForRequire(_module: unknown, filename: string, source: unknown, _isMain: unknown, _parent: CjsModule | undefined) {
-      const namespace = loader.namespaceOf(filename) ?? requireEsm.evaluate(filename, typeof source === "string" ? source : String(readFileSync(filename, "utf8")));
+    importSyncForRequire(
+      _module: unknown,
+      filename: string,
+      source: unknown,
+      _isMain: unknown,
+      _parent: CjsModule | undefined
+    ) {
+      const namespace =
+        loader.namespaceOf(filename) ??
+        requireEsm.evaluate(filename, typeof source === "string" ? source : String(readFileSync(filename, "utf8")));
       return { wrap: { url: `file://${filename}`, filename }, namespace };
     },
     waitForAsyncLoaderHookInitialization(): void {},
     register(): never {
-      const error = new Error("module.register() needs Node's off-thread loader hooks, which this layer does not run; module.registerHooks() works for require()");
+      const error = new Error(
+        "module.register() needs Node's off-thread loader hooks, which this layer does not run; module.registerHooks() works for require()"
+      );
       throw Object.assign(error, { code: "ERR_VK_LOADER_HOOKS_UNSUPPORTED" });
     }
   };
@@ -284,5 +348,9 @@ export function installEsm(rt: Runtime): NodeEsm {
     esmLoader["isCascadedLoaderInitialized"] = () => true;
   });
 
-  return { loader, dynamicImport, unsettledEntry: () => (entry !== undefined && entry.linked && !entry.settled ? entry.url : undefined) };
+  return {
+    loader,
+    dynamicImport,
+    unsettledEntry: () => (entry !== undefined && entry.linked && !entry.settled ? entry.url : undefined)
+  };
 }

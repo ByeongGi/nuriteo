@@ -39,7 +39,11 @@ export function studioHref(storageScopeId: string, projectId: string): string {
 }
 
 /** One sentence per failure the duplicate endpoints document. */
-export function duplicateError(error: unknown, source: DuplicateSource, t: Pick<Messages, "projectPanels"> = ko): string {
+export function duplicateError(
+  error: unknown,
+  source: DuplicateSource,
+  t: Pick<Messages, "projectPanels"> = ko
+): string {
   const d = t.projectPanels.duplicate;
   if (error instanceof ApiError) {
     if (error.code === "COMMIT_OUTCOME_UNKNOWN") return d.errorOutcomeUnknown;

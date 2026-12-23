@@ -271,7 +271,8 @@ export class Loop {
     this.#queue.push(() => {
       this.#immediateQueued = false;
       const processImmediate = this.callbacks.processImmediate;
-      if (processImmediate !== undefined && (this.immediateInfo[IMMEDIATE.count] ?? 0) > 0) this.callback(null, processImmediate);
+      if (processImmediate !== undefined && (this.immediateInfo[IMMEDIATE.count] ?? 0) > 0)
+        this.callback(null, processImmediate);
     });
     return true;
   }
@@ -285,7 +286,7 @@ export class Loop {
     if (processTimers === undefined) return;
     let next = 0;
     const now = at ?? this.updateTime();
-    for (let done = false; !done && !this.#stopped; ) {
+    for (let done = false; !done && !this.#stopped;) {
       this.#inTimers = true;
       try {
         next = processTimers(now);

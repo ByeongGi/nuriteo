@@ -63,8 +63,10 @@ export class InvalidFileUrlError extends TypeError {
 /** Node's `fileURLToPath` for POSIX. */
 export function fileUrlToPath(url: URL | string): string {
   const parsed = typeof url === "string" ? new URL(url) : url;
-  if (parsed.protocol !== "file:") throw new InvalidFileUrlError("ERR_INVALID_URL_SCHEME", "The URL must be of scheme file");
-  if (parsed.hostname !== "") throw new InvalidFileUrlError("ERR_INVALID_FILE_URL_PATH", "File URL host must be \"localhost\" or empty on linux");
+  if (parsed.protocol !== "file:")
+    throw new InvalidFileUrlError("ERR_INVALID_URL_SCHEME", "The URL must be of scheme file");
+  if (parsed.hostname !== "")
+    throw new InvalidFileUrlError("ERR_INVALID_FILE_URL_PATH", 'File URL host must be "localhost" or empty on linux');
   const { pathname } = parsed;
   for (let at = 0; at < pathname.length; at += 1) {
     if (pathname[at] === "%" && pathname[at + 1] === "2" && (pathname[at + 2] ?? "").toLowerCase() === "f") {

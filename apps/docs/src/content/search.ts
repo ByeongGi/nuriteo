@@ -18,7 +18,11 @@ export interface SearchHit {
 }
 
 export function searchDocs(query: string, lang: Lang): SearchHit[] {
-  const terms = query.trim().toLowerCase().split(/\s+/).filter((term) => term.length > 0);
+  const terms = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((term) => term.length > 0);
   if (terms.length === 0) return [];
 
   const hits: Array<SearchHit & { score: number }> = [];
@@ -76,7 +80,10 @@ function snippetFor(fields: Array<{ weight: number; text: string }>, terms: stri
 
 function clip(source: string, index: number): string {
   const start = Math.max(0, index - 48);
-  const slice = source.slice(start, start + 160).replaceAll("\n", " ").trim();
+  const slice = source
+    .slice(start, start + 160)
+    .replaceAll("\n", " ")
+    .trim();
   const prefix = start > 0 ? "…" : "";
   return `${prefix}${slice}`;
 }

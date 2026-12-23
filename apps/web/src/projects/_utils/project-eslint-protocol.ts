@@ -13,5 +13,10 @@ export interface EslintWorkerRequest {
 }
 
 export type EslintWorkerReply =
-  | { readonly id: number; readonly kind: "linted"; readonly messages: readonly EslintLintMessage[]; readonly ignoredRules: readonly string[] }
+  | {
+      readonly id: number;
+      readonly kind: "linted";
+      readonly messages: readonly EslintLintMessage[];
+      readonly ignoredRules: readonly string[];
+    }
   | { readonly id: number; readonly kind: "failed"; readonly message: string };

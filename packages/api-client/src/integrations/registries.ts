@@ -46,10 +46,7 @@ export async function listRegistries(
   client: ApiClient,
   options: DomainRequestOptions = {}
 ): Promise<ApiResult<RegistryConfiguration>> {
-  return validatedResult(
-    await client.get<unknown>("/admin/registries", options),
-    parseCollection
-  );
+  return validatedResult(await client.get<unknown>("/admin/registries", options), parseCollection);
 }
 
 export async function createRegistry(
@@ -58,11 +55,7 @@ export async function createRegistry(
   options: BrowserMutationOptions
 ): Promise<ApiResult<RegistryConnection>> {
   return validatedResult(
-    await client.post<unknown, CreateRegistryInput>(
-      "/admin/registries",
-      input,
-      mutationOptions(options)
-    ),
+    await client.post<unknown, CreateRegistryInput>("/admin/registries", input, mutationOptions(options)),
     parseRegistry
   );
 }
@@ -138,10 +131,7 @@ export async function deleteRegistry(
 ): Promise<ApiEmptyResult> {
   const validId = readUuidV7({ id }, "id");
   return requireNoContent(
-    await client.delete<unknown>(
-      `/admin/registries/${validId}`,
-      mutationOptions(options, registryEtag(version))
-    )
+    await client.delete<unknown>(`/admin/registries/${validId}`, mutationOptions(options, registryEtag(version)))
   );
 }
 
@@ -157,9 +147,10 @@ async function mutate(
   const validId = readUuidV7({ id }, "id");
   const path = `/admin/registries/${validId}${suffix}` as `/${string}`;
   const requestOptions = mutationOptions(options, registryEtag(version));
-  const result = method === "PATCH"
-    ? await client.patch<unknown, unknown>(path, body, requestOptions)
-    : await client.post<unknown, unknown>(path, body, requestOptions);
+  const result =
+    method === "PATCH"
+      ? await client.patch<unknown, unknown>(path, body, requestOptions)
+      : await client.post<unknown, unknown>(path, body, requestOptions);
   return validatedResult(result, parseRegistry);
 }
 

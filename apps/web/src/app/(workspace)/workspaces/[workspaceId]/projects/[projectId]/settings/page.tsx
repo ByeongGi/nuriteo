@@ -6,7 +6,11 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: (await getMessages()).workspacePages.project.settingsTitle };
 }
 
-export default async function ProjectSettingsPage({ params }: { readonly params: Promise<{ projectId: string; workspaceId: string }> }) {
+export default async function ProjectSettingsPage({
+  params
+}: {
+  readonly params: Promise<{ projectId: string; workspaceId: string }>;
+}) {
   const { projectId, workspaceId } = await params;
   redirect(`/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/settings/general`);
 }

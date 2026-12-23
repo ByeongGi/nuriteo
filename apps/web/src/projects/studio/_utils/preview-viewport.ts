@@ -66,7 +66,9 @@ export function resizePreviewViewport(viewport: PreviewViewport, size: Size): Pr
   const width = clampPreviewDimension(size.width);
   const height = clampPreviewDimension(size.height);
   const portrait = viewport.rotated ? { height: width, width: height } : { height, width };
-  const preset = PREVIEW_DEVICE_PRESETS.find((candidate) => candidate.width === portrait.width && candidate.height === portrait.height);
+  const preset = PREVIEW_DEVICE_PRESETS.find(
+    (candidate) => candidate.width === portrait.width && candidate.height === portrait.height
+  );
   return { ...viewport, ...portrait, device: preset?.id ?? "custom" };
 }
 
@@ -77,14 +79,18 @@ export function rotatePreviewViewport(viewport: PreviewViewport): PreviewViewpor
 /** Turns device sizing on (the last size, or 모바일) or off (fill the pane). */
 export function togglePreviewDeviceMode(viewport: PreviewViewport): PreviewViewport {
   if (viewport.device !== "fit") return { ...viewport, device: "fit" };
-  const preset = PREVIEW_DEVICE_PRESETS.find((candidate) => candidate.width === viewport.width && candidate.height === viewport.height);
+  const preset = PREVIEW_DEVICE_PRESETS.find(
+    (candidate) => candidate.width === viewport.width && candidate.height === viewport.height
+  );
   return { ...viewport, device: preset?.id ?? "custom" };
 }
 
 /** The page's size in CSS pixels, or undefined when it fills the pane. */
 export function previewPageSize(viewport: PreviewViewport): Size | undefined {
   if (viewport.device === "fit") return undefined;
-  return viewport.rotated ? { height: viewport.width, width: viewport.height } : { height: viewport.height, width: viewport.width };
+  return viewport.rotated
+    ? { height: viewport.width, width: viewport.height }
+    : { height: viewport.height, width: viewport.width };
 }
 
 export interface PreviewLayout {
@@ -139,7 +145,11 @@ interface JsonRecord {
   readonly [key: string]: unknown;
 }
 
-const PREVIEW_DEVICES: readonly PreviewDevice[] = ["fit", "custom", ...PREVIEW_DEVICE_PRESETS.map((preset) => preset.id)];
+const PREVIEW_DEVICES: readonly PreviewDevice[] = [
+  "fit",
+  "custom",
+  ...PREVIEW_DEVICE_PRESETS.map((preset) => preset.id)
+];
 
 /** Reads a stored viewport, falling back field by field to the default. */
 export function parsePreviewViewport(value: string | null | undefined): PreviewViewport {
@@ -155,7 +165,8 @@ export function parsePreviewViewport(value: string | null | undefined): PreviewV
   const device = PREVIEW_DEVICES.find((candidate) => candidate === record.device) ?? DEFAULT_PREVIEW_VIEWPORT.device;
   const zoom = PREVIEW_ZOOMS.find((candidate) => candidate === record.zoom) ?? DEFAULT_PREVIEW_VIEWPORT.zoom;
   const width = typeof record.width === "number" ? clampPreviewDimension(record.width) : DEFAULT_PREVIEW_VIEWPORT.width;
-  const height = typeof record.height === "number" ? clampPreviewDimension(record.height) : DEFAULT_PREVIEW_VIEWPORT.height;
+  const height =
+    typeof record.height === "number" ? clampPreviewDimension(record.height) : DEFAULT_PREVIEW_VIEWPORT.height;
   const sized = previewPreset(device) ?? { height, width };
   return {
     device,

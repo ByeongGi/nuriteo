@@ -28,7 +28,7 @@ const goldenFiles: readonly ProjectBundleV1SourceFile[] = [
     path: "src/éxample.ts",
     kind: "text",
     executable: false,
-    bytes: encoder.encode("export const greeting = \"안녕 🌱\";\n")
+    bytes: encoder.encode('export const greeting = "안녕 🌱";\n')
   },
   {
     path: "assets/pixel.bin",
@@ -46,11 +46,9 @@ const goldenFiles: readonly ProjectBundleV1SourceFile[] = [
 
 const goldenSource = validated(goldenFiles);
 const canonical = await writeValidatedProjectBundleV1(goldenSource);
-const blobResult = await streamValidatedProjectBundleV1(
-  goldenSource,
-  new BoundedProjectBundleBlobSink(mebibyte),
-  { chunkBytes: 7 }
-);
+const blobResult = await streamValidatedProjectBundleV1(goldenSource, new BoundedProjectBundleBlobSink(mebibyte), {
+  chunkBytes: 7
+});
 const streamedBytes = new Uint8Array(await blobResult.sinkResult.blob.arrayBuffer());
 assert.deepEqual(streamedBytes, canonical.bytes, "streaming must preserve every BND-001 golden byte");
 assert.deepEqual(blobResult.manifest, canonical.manifest);
@@ -74,21 +72,16 @@ assert.deepEqual(
   { partCount: 128, finalPartBytes: PROJECT_BUNDLE_MULTIPART_MIN_PART_BYTES }
 );
 assert.throws(
-  () => planProjectBundleMultipart(
-    PROJECT_BUNDLE_MULTIPART_MIN_PART_BYTES * PROJECT_BUNDLE_MULTIPART_MAX_PARTS + 1,
-    PROJECT_BUNDLE_MULTIPART_MIN_PART_BYTES
-  ),
+  () =>
+    planProjectBundleMultipart(
+      PROJECT_BUNDLE_MULTIPART_MIN_PART_BYTES * PROJECT_BUNDLE_MULTIPART_MAX_PARTS + 1,
+      PROJECT_BUNDLE_MULTIPART_MIN_PART_BYTES
+    ),
   /128-part/u
 );
+assert.throws(() => planProjectBundleMultipart(mebibyte, PROJECT_BUNDLE_MULTIPART_MIN_PART_BYTES - 1), /part size/u);
 assert.throws(
-  () => planProjectBundleMultipart(mebibyte, PROJECT_BUNDLE_MULTIPART_MIN_PART_BYTES - 1),
-  /part size/u
-);
-assert.throws(
-  () => planProjectBundleMultipart(
-    PROJECT_BUNDLE_MULTIPART_MAX_BYTES + 1,
-    PROJECT_BUNDLE_MULTIPART_MAX_PART_BYTES
-  ),
+  () => planProjectBundleMultipart(PROJECT_BUNDLE_MULTIPART_MAX_BYTES + 1, PROJECT_BUNDLE_MULTIPART_MAX_PART_BYTES),
   /128-part/u
 );
 
@@ -117,14 +110,16 @@ const multipart = new ProjectBundleMultipartSink(
     uploadsInFlight -= 1;
     return `etag-${part.number}`;
   },
-  async () => { uploadAborted = true; }
+  async () => {
+    uploadAborted = true;
+  }
 );
 let multipartSettled = false;
-const multipartPromise = streamValidatedProjectBundleV1(
-  crossBoundarySource,
-  multipart,
-  { chunkBytes: 32 * 1024 }
-).finally(() => { multipartSettled = true; });
+const multipartPromise = streamValidatedProjectBundleV1(crossBoundarySource, multipart, {
+  chunkBytes: 32 * 1024
+}).finally(() => {
+  multipartSettled = true;
+});
 await firstUploadStarted.promise;
 await Promise.resolve();
 assert.equal(multipartSettled, false, "writer must await sink backpressure");
@@ -160,11 +155,17 @@ const controller = new AbortController();
 controller.abort();
 let cancellationAbortCalls = 0;
 await assert.rejects(
-  streamValidatedProjectBundleV1(goldenSource, {
-    async write() {},
-    async complete() {},
-    async abort() { cancellationAbortCalls += 1; }
-  }, { signal: controller.signal }),
+  streamValidatedProjectBundleV1(
+    goldenSource,
+    {
+      async write() {},
+      async complete() {},
+      async abort() {
+        cancellationAbortCalls += 1;
+      }
+    },
+    { signal: controller.signal }
+  ),
   /was aborted/u
 );
 assert.equal(cancellationAbortCalls, 1, "caller cancellation must release the sink");
@@ -180,13 +181,15 @@ const blockedMultipart = new ProjectBundleMultipartSink(
     await rejectsWhenAborted(part.signal);
     return "unreachable-etag";
   },
-  async () => { midFlightAbortCalls += 1; }
+  async () => {
+    midFlightAbortCalls += 1;
+  }
 );
-const midFlight = streamValidatedProjectBundleV1(
-  crossBoundarySource,
-  blockedMultipart,
-  { signal: midFlightController.signal }
-).then(() => { midFlightCompleted = true; });
+const midFlight = streamValidatedProjectBundleV1(crossBoundarySource, blockedMultipart, {
+  signal: midFlightController.signal
+}).then(() => {
+  midFlightCompleted = true;
+});
 await blockedUploadStarted.promise;
 midFlightController.abort();
 await assert.rejects(midFlight, /upload was aborted/u);
@@ -196,21 +199,20 @@ assert.equal(midFlightAbortCalls, 1, "settled cancelled upload must then abort m
 let failedUploadAbortCalls = 0;
 const doublyFailingMultipart = new ProjectBundleMultipartSink(
   PROJECT_BUNDLE_MULTIPART_MIN_PART_BYTES,
-  async () => { throw new Error("upload failed"); },
+  async () => {
+    throw new Error("upload failed");
+  },
   async () => {
     failedUploadAbortCalls += 1;
     throw new Error("abort upload failed");
   }
 );
-await assert.rejects(
-  streamValidatedProjectBundleV1(crossBoundarySource, doublyFailingMultipart),
-  (error: unknown) => {
-    assert.ok(error instanceof AggregateError);
-    assert.match(String(error.errors[0]), /upload failed/u);
-    assert.match(String(error.errors[1]), /abort upload failed/u);
-    return true;
-  }
-);
+await assert.rejects(streamValidatedProjectBundleV1(crossBoundarySource, doublyFailingMultipart), (error: unknown) => {
+  assert.ok(error instanceof AggregateError);
+  assert.match(String(error.errors[0]), /upload failed/u);
+  assert.match(String(error.errors[1]), /abort upload failed/u);
+  return true;
+});
 assert.equal(failedUploadAbortCalls, 1);
 
 const changingBytes = new Uint8Array(96 * 1024).fill(0x5a);
@@ -224,15 +226,22 @@ const mutationSink: ProjectBundleV1Sink<void> = {
     }
   },
   async complete() {},
-  async abort() { changedSourceAborted = true; }
+  async abort() {
+    changedSourceAborted = true;
+  }
 };
 await assert.rejects(
-  streamValidatedProjectBundleV1(validated([{
-    path: "changing.bin",
-    kind: "binary",
-    executable: false,
-    bytes: changingBytes
-  }]), mutationSink),
+  streamValidatedProjectBundleV1(
+    validated([
+      {
+        path: "changing.bin",
+        kind: "binary",
+        executable: false,
+        bytes: changingBytes
+      }
+    ]),
+    mutationSink
+  ),
   /source changed/u
 );
 assert.equal(changedSourceAborted, true, "source mutation must abort the partial sink");
@@ -249,7 +258,9 @@ const maximumMultipart = new ProjectBundleMultipartSink(
     maximumPartCount += 1;
     return part.sha256;
   },
-  async () => { throw new Error("maximum source fixture must not abort"); }
+  async () => {
+    throw new Error("maximum source fixture must not abort");
+  }
 );
 const maximumResult = await streamValidatedProjectBundleV1(maximumSource, maximumMultipart);
 assert.equal(maximumResult.logicalBytes, absoluteSourceBytes);
@@ -289,7 +300,9 @@ function concatenate(chunks: readonly Uint8Array[]): Uint8Array {
 
 function deferred<T>(): { promise: Promise<T>; resolve(value?: T): void } {
   let resolvePromise!: (value: T | PromiseLike<T>) => void;
-  const promise = new Promise<T>((resolve) => { resolvePromise = resolve; });
+  const promise = new Promise<T>((resolve) => {
+    resolvePromise = resolve;
+  });
   return { promise, resolve: (value) => resolvePromise(value as T) };
 }
 

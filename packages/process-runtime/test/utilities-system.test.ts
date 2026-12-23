@@ -49,7 +49,12 @@ const ok: WaitStatus = { kind: "exited", code: 0 };
 
 /** Starts `sleep SECONDS` in the background, in its own process group when `group` is set. */
 async function sleeper(seconds: string, group = false): Promise<number> {
-  return shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/sleep`, { argv: ["sleep", seconds], envp: [], actions: [], ...(group ? { pgroup: 0 } : {}) });
+  return shell.nuriteo_spawn(AT.AT_FDCWD, `${BIN}/sleep`, {
+    argv: ["sleep", seconds],
+    envp: [],
+    actions: [],
+    ...(group ? { pgroup: 0 } : {})
+  });
 }
 
 /** Waits until `ps` reports `pid` in state `state`. */
@@ -82,12 +87,28 @@ async function waitState(pid: number, state: string): Promise<void> {
   assert.match(header ?? "", /^\s+PID\s+PPID\s+PGID\s+SID STAT TT\s+COMMAND COMMAND\s+CMD\s+TIME$/);
   const row = rows.find((line) => line.trim().startsWith(`${sleeping} `));
   assert.ok(row !== undefined, `ps -e lists the sleeping process: ${listed.stdout}`);
-  assert.match(row, new RegExp(`^\\s+${sleeping}\\s+${machine.shellPid}\\s+\\d+\\s+\\d+ S\\s+\\?\\s+sleep\\s+sleep 30\\s+sleep 30\\s+00:00:00$`));
-  assert.ok(rows.some((line) => /\sps\s+ps -e -o /.test(line)), "ps lists itself");
+  assert.match(
+    row,
+    new RegExp(
+      `^\\s+${sleeping}\\s+${machine.shellPid}\\s+\\d+\\s+\\d+ S\\s+\\?\\s+sleep\\s+sleep 30\\s+sleep 30\\s+00:00:00$`
+    )
+  );
+  assert.ok(
+    rows.some((line) => /\sps\s+ps -e -o /.test(line)),
+    "ps lists itself"
+  );
   const one = await run(["ps", "-p", String(sleeping), "-o", "pid", "-o", "comm=Name of it"]);
-  assert.equal(one.stdout, `    PID Name of it\n${String(sleeping).padStart(7)} sleep\n`, "a NAME=HEADER column renames the header");
+  assert.equal(
+    one.stdout,
+    `    PID Name of it\n${String(sleeping).padStart(7)} sleep\n`,
+    "a NAME=HEADER column renames the header"
+  );
   const joined = await run(["ps", "-p", String(sleeping), "-o", "pid=,comm="]);
-  assert.equal(joined.stdout, ` ,comm=\n${String(sleeping).padStart(7)}\n`, "a header runs to the end of its -o list, as procps reads it");
+  assert.equal(
+    joined.stdout,
+    ` ,comm=\n${String(sleeping).padStart(7)}\n`,
+    "a header runs to the end of its -o list, as procps reads it"
+  );
   const bare = await run(["ps", "-p", String(sleeping), "-o", "pid=", "-o", "comm="]);
   assert.equal(bare.stdout, `${String(sleeping).padStart(7)} sleep\n`, "all-empty headers print no header line");
   const missing = await run(["ps", "-p", "99999"]);
@@ -97,13 +118,22 @@ async function waitState(pid: number, state: string): Promise<void> {
   assert.match(own.stdout, /\n\s+\d+ \?\s+00:00:00 ps\n/, "the default selection holds ps itself");
   const full = await run(["ps", "-ef"]);
   assert.match(full.stdout, /^UID\s+PID\s+PPID\s+C STIME TTY\s+TIME CMD\n/);
-  assert.match(full.stdout, new RegExp(`\\nuser\\s+${sleeping}\\s+${machine.shellPid}\\s+0 \\d\\d:\\d\\d \\?\\s+00:00:00 sleep 30\\n`));
+  assert.match(
+    full.stdout,
+    new RegExp(`\\nuser\\s+${sleeping}\\s+${machine.shellPid}\\s+0 \\d\\d:\\d\\d \\?\\s+00:00:00 sleep 30\\n`)
+  );
   const bsd = await run(["ps", "aux"]);
   assert.match(bsd.stdout, /^USER\s+PID %CPU %MEM\s+VSZ\s+RSS TTY\s+STAT START\s+TIME COMMAND\n/);
-  assert.match(bsd.stdout, new RegExp(`\\nuser\\s+${sleeping}\\s+0\\.0\\s+0\\.0\\s+0\\s+0 \\?\\s+S\\s+\\d\\d:\\d\\d\\s+00:00:00 sleep 30\\n`));
+  assert.match(
+    bsd.stdout,
+    new RegExp(`\\nuser\\s+${sleeping}\\s+0\\.0\\s+0\\.0\\s+0\\s+0 \\?\\s+S\\s+\\d\\d:\\d\\d\\s+00:00:00 sleep 30\\n`)
+  );
   const bad = await run(["ps", "-o", "nosuch"]);
   assert.deepEqual(bad.status, { kind: "exited", code: 1 });
-  assert.equal(bad.stderr, "ps: unknown user-defined format specifier 'nosuch'\nTry 'ps --help' for more information.\n");
+  assert.equal(
+    bad.stderr,
+    "ps: unknown user-defined format specifier 'nosuch'\nTry 'ps --help' for more information.\n"
+  );
   await shell.kill(sleeping, SIG.SIGKILL);
   await wait(machine, sleeping);
   check("ps reads /proc: -e, -p, -o with every field and NAME=HEADER, the default session view, -ef and aux");
@@ -116,7 +146,11 @@ async function waitState(pid: number, state: string): Promise<void> {
   assert.deepEqual(gone.status, { kind: "exited", code: 1 });
   assert.equal(gone.stderr, "kill: (99999) - No such process\n");
   assert.deepEqual((await run(["kill", String(target)])).status, ok);
-  assert.deepEqual(await wait(machine, target), { kind: "signaled", signal: SIG.SIGTERM, core: false }, "kill sends TERM by default");
+  assert.deepEqual(
+    await wait(machine, target),
+    { kind: "signaled", signal: SIG.SIGTERM, core: false },
+    "kill sends TERM by default"
+  );
   for (const [args, signal] of [
     [["-s", "INT"], SIG.SIGINT],
     [["-9"], SIG.SIGKILL],
@@ -129,12 +163,19 @@ async function waitState(pid: number, state: string): Promise<void> {
     await waitState(pid, "S");
     assert.deepEqual((await run(["kill", ...args, String(pid)])).status, ok, `kill ${args.join(" ")}`);
     const status = await wait(machine, pid);
-    assert.equal(status.kind === "signaled" ? status.signal : -1, signal, `kill ${args.join(" ")} sends signal ${signal}`);
+    assert.equal(
+      status.kind === "signaled" ? status.signal : -1,
+      signal,
+      `kill ${args.join(" ")} sends signal ${signal}`
+    );
   }
   const leader = await sleeper("30", true);
   assert.deepEqual((await run(["kill", "--", `-${leader}`])).status, ok, "a negative pid names a process group");
   assert.deepEqual(await wait(machine, leader), { kind: "signaled", signal: SIG.SIGTERM, core: false });
-  assert.match((await run(["kill", "-l"])).stdout, /^HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM STKFLT CHLD CONT STOP TSTP TTIN TTOU URG XCPU XFSZ VTALRM PROF WINCH POLL PWR SYS RTMIN RTMIN\+1 .* RTMAX-1 RTMAX\n$/);
+  assert.match(
+    (await run(["kill", "-l"])).stdout,
+    /^HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM STKFLT CHLD CONT STOP TSTP TTIN TTOU URG XCPU XFSZ VTALRM PROF WINCH POLL PWR SYS RTMIN RTMIN\+1 .* RTMAX-1 RTMAX\n$/
+  );
   assert.equal((await run(["kill", "-l", "15"])).stdout, "TERM\n");
   assert.equal((await run(["kill", "-l", "SIGKILL"])).stdout, "9\n");
   assert.match((await run(["kill", "-L"])).stdout, /^ 1 HUP\s+2 INT\s+3 QUIT/);
@@ -160,7 +201,11 @@ async function waitState(pid: number, state: string): Promise<void> {
     await waitState(pid, "S");
     const sent = performance.now();
     await shell.kill(pid, signal);
-    assert.deepEqual(await wait(machine, pid), { kind: "signaled", signal, core: false }, `sleep ${seconds} ends by signal ${signal}`);
+    assert.deepEqual(
+      await wait(machine, pid),
+      { kind: "signaled", signal, core: false },
+      `sleep ${seconds} ends by signal ${signal}`
+    );
     assert.ok(performance.now() - sent < 2_000, "the signal ends the sleep at once");
   }
   check("sleep waits its time, and a signal ends it at once, even sleep inf");
@@ -225,7 +270,11 @@ async function waitState(pid: number, state: string): Promise<void> {
 }
 
 {
-  assert.deepEqual(await procPids(machine), [1, machine.shellPid], "no process besides the harness shell is left in /proc");
+  assert.deepEqual(
+    await procPids(machine),
+    [1, machine.shellPid],
+    "no process besides the harness shell is left in /proc"
+  );
   for (let waited = 0; (await machine.client.processes()).runners > before.runners; waited += 20) {
     assert.ok(waited < 5_000, "every worker's exit event arrives");
     await sleep(20);

@@ -24,7 +24,7 @@ async function createRuntime() {
   const response = await fetch("/node_modules/wasm-git/lg2_opfs.wasm", { credentials: "omit", cache: "no-store" });
   if (!response.ok) throw coded("EGITINTEGRITY", "Git OPFS artifact is unavailable");
   const wasm = new Uint8Array(await response.arrayBuffer());
-  if (await sha256(wasm) !== EXPECTED_SHA256) throw coded("EGITINTEGRITY", "Git OPFS artifact integrity mismatch");
+  if ((await sha256(wasm)) !== EXPECTED_SHA256) throw coded("EGITINTEGRITY", "Git OPFS artifact integrity mismatch");
   const capture = { stdout: [], stderr: [] };
   const print = (line) => capture.stdout.push(String(line));
   const printErr = (line) => capture.stderr.push(String(line));
@@ -66,7 +66,8 @@ async function execute(git, message) {
     case "write-file": {
       const path = safePath(message.path);
       const contents = String(message.contents ?? "");
-      if (new TextEncoder().encode(contents).byteLength > MAX_FILE_BYTES) throw coded("EGITFILELIMIT", "Git project file exceeds the worker limit");
+      if (new TextEncoder().encode(contents).byteLength > MAX_FILE_BYTES)
+        throw coded("EGITFILELIMIT", "Git project file exceeds the worker limit");
       await git.writeFile(repoName, path, contents);
       return { exitCode: 0, stdout: "", stderr: "" };
     }
@@ -95,7 +96,9 @@ async function execute(git, message) {
       return { exitCode: 0, stdout: "", stderr: "" };
     case "inject-malformed-object": {
       const oid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-      try { git.FS.mkdir(`${dir}/.git/objects/aa`); } catch {}
+      try {
+        git.FS.mkdir(`${dir}/.git/objects/aa`);
+      } catch {}
       git.FS.writeFile(`${dir}/.git/objects/aa/${oid.slice(2)}`, "not-a-zlib-git-object");
       return { exitCode: 0, stdout: "", stderr: "", oid };
     }
@@ -166,7 +169,8 @@ function safeProject(value) {
 }
 
 function safePath(value) {
-  if (!value || value.startsWith("/") || value.includes("\0")) throw coded("EGITPROJECTPATH", "Invalid Git project path");
+  if (!value || value.startsWith("/") || value.includes("\0"))
+    throw coded("EGITPROJECTPATH", "Invalid Git project path");
   const parts = [];
   for (const part of value.split("/")) {
     if (!part || part === ".") continue;
@@ -177,7 +181,8 @@ function safePath(value) {
   }
   const normalized = parts.join("/");
   const comparable = normalized.toLowerCase();
-  if (!normalized || comparable === ".git" || comparable.startsWith(".git/")) throw coded("EGITMETADATA", "Direct Git metadata access is disabled");
+  if (!normalized || comparable === ".git" || comparable.startsWith(".git/"))
+    throw coded("EGITMETADATA", "Direct Git metadata access is disabled");
   return normalized;
 }
 
@@ -190,7 +195,8 @@ function safeAuthor(author) {
 
 function safeCommit(value) {
   const message = String(value || "").trim();
-  if (!message || new TextEncoder().encode(message).byteLength > 64 * 1024) throw coded("EGITCOMMIT", "Invalid Git commit message");
+  if (!message || new TextEncoder().encode(message).byteLength > 64 * 1024)
+    throw coded("EGITCOMMIT", "Invalid Git commit message");
   return message;
 }
 

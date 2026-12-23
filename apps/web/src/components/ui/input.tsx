@@ -21,7 +21,13 @@ const inputVariants = tv({
 type InputProps = Omit<InputPrimitive.Props, "size"> & VariantProps<typeof inputVariants>;
 
 function Input({ className, size, ...props }: InputProps) {
-  return <InputPrimitive data-slot="input" className={resolveComponentClassName(className, (override) => inputVariants({ className: override, size }))} {...props} />;
+  return (
+    <InputPrimitive
+      data-slot="input"
+      className={resolveComponentClassName(className, (override) => inputVariants({ className: override, size }))}
+      {...props}
+    />
+  );
 }
 
 export { Input, inputVariants };

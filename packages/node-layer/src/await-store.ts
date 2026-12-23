@@ -35,7 +35,10 @@ export function guestAwaitStore(sys: Sys): AwaitPlanStore {
   const decoder = new TextDecoder();
   const slotPaths = (key: string): string[] => {
     const hash = contentHash(key);
-    return Array.from({ length: SLOT_CHOICES }, (_, choice) => `${AWAIT_STORE_DIR}/${hash.slice(choice * SLOT_DIGITS, (choice + 1) * SLOT_DIGITS)}`);
+    return Array.from(
+      { length: SLOT_CHOICES },
+      (_, choice) => `${AWAIT_STORE_DIR}/${hash.slice(choice * SLOT_DIGITS, (choice + 1) * SLOT_DIGITS)}`
+    );
   };
   /** The entry in the slot at `path`, split at its first two line breaks; undefined when there is none or it is damaged. */
   const entryAt = (path: string): { key: string; sum: string; payload: string } | undefined => {
@@ -47,7 +50,9 @@ export function guestAwaitStore(sys: Sys): AwaitPlanStore {
     }
     const keyEnd = entry.indexOf("\n");
     const sumEnd = entry.indexOf("\n", keyEnd + 1);
-    return keyEnd < 0 || sumEnd < 0 ? undefined : { key: entry.slice(0, keyEnd), sum: entry.slice(keyEnd + 1, sumEnd), payload: entry.slice(sumEnd + 1) };
+    return keyEnd < 0 || sumEnd < 0
+      ? undefined
+      : { key: entry.slice(0, keyEnd), sum: entry.slice(keyEnd + 1, sumEnd), payload: entry.slice(sumEnd + 1) };
   };
   /** A key is `<rewriter version>-<source hash>` (async-context.ts); an entry of another version is never read again. */
   const version = (key: string): string => key.slice(0, key.lastIndexOf("-") + 1);
@@ -98,7 +103,7 @@ export function guestAwaitStore(sys: Sys): AwaitPlanStore {
       try {
         const fd = sys.openat(AT.AT_FDCWD, temporary, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, 0o644);
         try {
-          for (let done = 0; done < bytes.byteLength; ) done += sys.write(fd, bytes.subarray(done));
+          for (let done = 0; done < bytes.byteLength;) done += sys.write(fd, bytes.subarray(done));
         } finally {
           sys.close(fd);
         }

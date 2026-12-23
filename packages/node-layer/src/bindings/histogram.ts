@@ -30,7 +30,8 @@ function check(condition: boolean, what: string): asserts condition {
   if (!condition) throw new Error(`histogram binding: CHECK(${what}) failed`);
 }
 
-const isNumberOrBigInt = (value: unknown): value is number | bigint => typeof value === "number" || typeof value === "bigint";
+const isNumberOrBigInt = (value: unknown): value is number | bigint =>
+  typeof value === "number" || typeof value === "bigint";
 /** v8::Value::IsUint32. */
 const isUint32 = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffffff && !Object.is(value, -0);
@@ -48,8 +49,14 @@ const recordedInt64 = (value: number | bigint): { value: bigint; lossless: boole
 // Brand checks that hold for objects of any realm, as v8::Value::IsMap and IsXxxArray do.
 const mapSize = Object.getOwnPropertyDescriptor(Map.prototype, "size")!.get!;
 const mapSet = Map.prototype.set;
-const typedArrayName = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Int8Array.prototype) as object, Symbol.toStringTag)!.get!;
-const typedArrayLength = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Int8Array.prototype) as object, "length")!.get!;
+const typedArrayName = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Int8Array.prototype) as object,
+  Symbol.toStringTag
+)!.get!;
+const typedArrayLength = Object.getOwnPropertyDescriptor(
+  Object.getPrototypeOf(Int8Array.prototype) as object,
+  "length"
+)!.get!;
 function isMap(value: unknown): value is Map<unknown, unknown> {
   try {
     Reflect.apply(mapSize, value, []);
@@ -60,7 +67,8 @@ function isMap(value: unknown): value is Map<unknown, unknown> {
 }
 const isTypedArray = (value: unknown, name: string): boolean => Reflect.apply(typedArrayName, value, []) === name;
 /** v8::Map::Set: the map's own entries, never a `set` the guest put on it. */
-const setEntry = (map: Map<unknown, unknown>, key: unknown, value: unknown): void => void Reflect.apply(mapSet, map, [key, value]);
+const setEntry = (map: Map<unknown, unknown>, key: unknown, value: unknown): void =>
+  void Reflect.apply(mapSet, map, [key, value]);
 /** A Float64Array's elements, as the binding reads them from its backing store. */
 function float64Elements(input: unknown): number[] {
   const view = input as Float64Array;
@@ -69,7 +77,6 @@ function float64Elements(input: unknown): number[] {
   for (let i = 0; i < length; i++) values.push(view[i]!);
   return values;
 }
-
 
 // ---------------------------------------------------------------------------------------------
 // darwin libm and clang's contraction
@@ -118,7 +125,8 @@ function productError(a: number, b: number, p: number): number {
 function fusedMultiplyAdd(a: number, b: number, c: number): number {
   const p = a * b;
   const ap = Math.abs(p);
-  if (!(ap < 2 ** 1000 && ap > 2 ** -900) || !Number.isFinite(c) || Math.abs(a) > 2 ** 995 || Math.abs(b) > 2 ** 995) return p + c;
+  if (!(ap < 2 ** 1000 && ap > 2 ** -900) || !Number.isFinite(c) || Math.abs(a) > 2 ** 995 || Math.abs(b) > 2 ** 995)
+    return p + c;
   const e = productError(a, b, p);
   const th = c + p;
   const tb = th - c;
@@ -184,7 +192,7 @@ const ddRound = (a: DD): number => a[0] + a[1];
 
 const DD_LN2: DD = [6.931471805599452862e-1, 2.319046813846299558e-17];
 const LN2_TAIL = 5.707708438416212066e-34;
-const DD_PI: DD = [3.141592653589793116e0, 1.224646799147353207e-16];
+const DD_PI: DD = [3.141592653589793116, 1.224646799147353207e-16];
 const INVERSE_FACTORIALS: DD[] = [];
 {
   let factorial: DD = [1, 0];
@@ -252,25 +260,35 @@ function cLog2(x: number): number {
 // into fmas as clang compiles C; darwin's lgamma agrees with it to the last bit for nearly every x below
 // 0.23 or from 8 on, which covers the large beta shapes the statistics pass, and for about two thirds in between.
 const LGAMMA_A = [
-  7.72156649015328655494e-2, 3.22467033424113591611e-1, 6.73523010531292681824e-2, 2.05808084325167332806e-2, 7.38555086081402883957e-3,
-  2.89051383673415629091e-3, 1.19270763183362067845e-3, 5.10069792153511336608e-4, 2.20862790713908385557e-4, 1.08011567247583939954e-4,
-  2.52144565451257326939e-5, 4.4864094961891516015e-5
+  7.72156649015328655494e-2, 3.22467033424113591611e-1, 6.73523010531292681824e-2, 2.05808084325167332806e-2,
+  7.38555086081402883957e-3, 2.89051383673415629091e-3, 1.19270763183362067845e-3, 5.10069792153511336608e-4,
+  2.20862790713908385557e-4, 1.08011567247583939954e-4, 2.52144565451257326939e-5, 4.4864094961891516015e-5
 ];
 const LGAMMA_T = [
-  4.83836122723810047042e-1, -1.47587722994593911752e-1, 6.46249402391333854778e-2, -3.27885410759859649565e-2, 1.79706750811820387126e-2,
-  -1.0314224129834143745e-2, 6.10053870246291332635e-3, -3.6845201678113825676e-3, 2.2596478090061247225e-3, -1.40346469989232843813e-3,
-  8.81081882437654011382e-4, -5.38595305356740546715e-4, 3.15632070903625950361e-4, -3.12754168375120860518e-4, 3.35529192635519073543e-4
+  4.83836122723810047042e-1, -1.47587722994593911752e-1, 6.46249402391333854778e-2, -3.27885410759859649565e-2,
+  1.79706750811820387126e-2, -1.0314224129834143745e-2, 6.10053870246291332635e-3, -3.6845201678113825676e-3,
+  2.2596478090061247225e-3, -1.40346469989232843813e-3, 8.81081882437654011382e-4, -5.38595305356740546715e-4,
+  3.15632070903625950361e-4, -3.12754168375120860518e-4, 3.35529192635519073543e-4
 ];
-const LGAMMA_U = [-7.72156649015328655494e-2, 6.32827064025093366517e-1, 1.45492250137234768737, 9.77717527963372745603e-1, 2.28963728064692451092e-1, 1.33810918536787660377e-2];
-const LGAMMA_V = [0, 2.45597793713041134822, 2.12848976379893395361, 7.69285150456672783825e-1, 1.04222645593369134254e-1, 3.2170924228242391181e-3];
+const LGAMMA_U = [
+  -7.72156649015328655494e-2, 6.32827064025093366517e-1, 1.45492250137234768737, 9.77717527963372745603e-1,
+  2.28963728064692451092e-1, 1.33810918536787660377e-2
+];
+const LGAMMA_V = [
+  0, 2.45597793713041134822, 2.12848976379893395361, 7.69285150456672783825e-1, 1.04222645593369134254e-1,
+  3.2170924228242391181e-3
+];
 const LGAMMA_S = [
-  -7.72156649015328655494e-2, 2.14982415960608852501e-1, 3.25778796408930981787e-1, 1.46350472652464452805e-1, 2.6642270303363860956e-2,
-  1.84028451407337715652e-3, 3.19475326584100867617e-5
+  -7.72156649015328655494e-2, 2.14982415960608852501e-1, 3.25778796408930981787e-1, 1.46350472652464452805e-1,
+  2.6642270303363860956e-2, 1.84028451407337715652e-3, 3.19475326584100867617e-5
 ];
-const LGAMMA_R = [0, 1.39200533467621045958, 7.21935547567138069525e-1, 1.71933865632803078993e-1, 1.86459191715652901344e-2, 7.77942496381893596434e-4, 7.32668430744625636189e-6];
+const LGAMMA_R = [
+  0, 1.39200533467621045958, 7.21935547567138069525e-1, 1.71933865632803078993e-1, 1.86459191715652901344e-2,
+  7.77942496381893596434e-4, 7.32668430744625636189e-6
+];
 const LGAMMA_W = [
-  4.18938533204672725052e-1, 8.33333333333329678849e-2, -2.7777777772877553647e-3, 7.935065586430195585e-4, -5.95187557450339963135e-4,
-  8.36339918996282139126e-4, -1.63092934096575273989e-3
+  4.18938533204672725052e-1, 8.33333333333329678849e-2, -2.7777777772877553647e-3, 7.935065586430195585e-4,
+  -5.95187557450339963135e-4, 8.36339918996282139126e-4, -1.63092934096575273989e-3
 ];
 const LGAMMA_TC = 1.46163214496836224576;
 const LGAMMA_TF = -1.21486290535849611461e-1;
@@ -354,7 +372,10 @@ const DD_TWO_OVER_SQRT_PI: DD = (() => {
 
 /** erfc(x) as a double-double, x >= 0 finite. */
 function ddErfc(x: number): DD {
-  const x2 = ((): DD => { const p = x * x; return [p, productError(x, x, p)]; })();
+  const x2 = ((): DD => {
+    const p = x * x;
+    return [p, productError(x, x, p)];
+  })();
   if (x < 4.5) {
     let erf: DD;
     if (x < 0.5) {
@@ -407,7 +428,12 @@ function cErfc(x: number): number {
  * equivalent values and range size from that value's bucket. It depends on the layout alone, so
  * histograms of one layout share it, built on first use.
  */
-type IndexTable = { readonly value: bigint[]; readonly lowest: bigint[]; readonly highest: bigint[]; readonly median: bigint[] };
+type IndexTable = {
+  readonly value: bigint[];
+  readonly lowest: bigint[];
+  readonly highest: bigint[];
+  readonly median: bigint[];
+};
 const indexTables = new Map<string, IndexTable>();
 
 /** struct hdr_histogram with the operations Node's Histogram calls. */
@@ -450,10 +476,26 @@ class HdrHistogram {
       smallestUntrackableValue <<= 1n;
       bucketCount++;
     }
-    return new HdrHistogram(lowest, highest, figures, Math.trunc(unitMagnitude), subBucketHalfCountMagnitude, subBucketCount, (bucketCount + 1) * (subBucketCount / 2));
+    return new HdrHistogram(
+      lowest,
+      highest,
+      figures,
+      Math.trunc(unitMagnitude),
+      subBucketHalfCountMagnitude,
+      subBucketCount,
+      (bucketCount + 1) * (subBucketCount / 2)
+    );
   }
 
-  private constructor(lowest: bigint, highest: bigint, figures: number, unitMagnitude: number, subBucketHalfCountMagnitude: number, subBucketCount: number, countsLen: number) {
+  private constructor(
+    lowest: bigint,
+    highest: bigint,
+    figures: number,
+    unitMagnitude: number,
+    subBucketHalfCountMagnitude: number,
+    subBucketCount: number,
+    countsLen: number
+  ) {
     this.lowestDiscernibleValue = lowest;
     this.highestTrackableValue = highest;
     this.significantFigures = figures;
@@ -605,7 +647,11 @@ class HdrHistogram {
   recordCorrectedValues(value: bigint, count: bigint, expectedInterval: bigint): boolean {
     if (!this.recordValues(value, count)) return false;
     if (expectedInterval <= 0n || value <= expectedInterval) return true;
-    for (let missingValue = value - expectedInterval; missingValue >= expectedInterval; missingValue -= expectedInterval) {
+    for (
+      let missingValue = value - expectedInterval;
+      missingValue >= expectedInterval;
+      missingValue -= expectedInterval
+    ) {
       if (!this.recordValues(missingValue, count)) return false;
     }
     return true;
@@ -629,7 +675,8 @@ class HdrHistogram {
     for (let i = 0; i < this.countsLen; i++) {
       const countAtIndex = this.countAtNormalised(i);
       if (countAtIndex > 0n) {
-        observedTotalCount = countAtIndex > INT64_MAX - observedTotalCount ? INT64_MAX : observedTotalCount + countAtIndex;
+        observedTotalCount =
+          countAtIndex > INT64_MAX - observedTotalCount ? INT64_MAX : observedTotalCount + countAtIndex;
         maxIndex = i;
         if (minNonZeroIndex === -1 && i !== 0) minNonZeroIndex = i;
       }
@@ -674,7 +721,9 @@ class HdrHistogram {
   valueAtPercentile(percentile: number): bigint {
     if (this.totalCount === 0n) return 0n;
     const valueFromIndex = this.valueFromIndexUpToCount(HdrHistogram.countAtPercentile(this.totalCount, percentile));
-    return percentile === 0.0 ? this.lowestEquivalentValue(valueFromIndex) : this.highestEquivalentValue(valueFromIndex);
+    return percentile === 0.0
+      ? this.lowestEquivalentValue(valueFromIndex)
+      : this.highestEquivalentValue(valueFromIndex);
   }
 
   /** hdr_value_at_percentiles: one pass for ascending percentiles. */
@@ -892,13 +941,19 @@ class HdrIter {
   /** iter_linear_next. */
   nextLinear(): boolean {
     this.countAddedInThisIterationStep = 0n;
-    if (this.hasNext() || this.nextValueGreaterThanReportingLevelUpperBound(this.nextValueReportingLevelLowestEquivalent)) {
+    if (
+      this.hasNext() ||
+      this.nextValueGreaterThanReportingLevelUpperBound(this.nextValueReportingLevelLowestEquivalent)
+    ) {
       for (;;) {
         if (this.value >= this.nextValueReportingLevelLowestEquivalent) {
           this.updateIteratedValues(this.nextValueReportingLevel);
           if (this.nextValueReportingLevel === INT64_MAX) {
             this.nextValueReportingLevelLowestEquivalent = INT64_MAX;
-          } else if (this.valueUnitsPerBucket <= 0n || this.nextValueReportingLevel > INT64_MAX - this.valueUnitsPerBucket) {
+          } else if (
+            this.valueUnitsPerBucket <= 0n ||
+            this.nextValueReportingLevel > INT64_MAX - this.valueUnitsPerBucket
+          ) {
             this.nextValueReportingLevel = INT64_MAX;
             this.nextValueReportingLevelLowestEquivalent = this.h.lowestEquivalentValue(INT64_MAX);
           } else {
@@ -917,14 +972,21 @@ class HdrIter {
   /** log_iter_next. */
   nextLog(): boolean {
     this.countAddedInThisIterationStep = 0n;
-    if (this.hasNext() || this.nextValueGreaterThanReportingLevelUpperBound(this.nextValueReportingLevelLowestEquivalent)) {
+    if (
+      this.hasNext() ||
+      this.nextValueGreaterThanReportingLevelUpperBound(this.nextValueReportingLevelLowestEquivalent)
+    ) {
       for (;;) {
         if (this.value >= this.nextValueReportingLevelLowestEquivalent) {
           this.updateIteratedValues(this.nextValueReportingLevel);
           const base = castInt64(this.logBase);
           if (this.nextValueReportingLevel === INT64_MAX) {
             this.nextValueReportingLevelLowestEquivalent = INT64_MAX;
-          } else if (base <= 1n || this.nextValueReportingLevel <= 0n || this.nextValueReportingLevel > INT64_MAX / base) {
+          } else if (
+            base <= 1n ||
+            this.nextValueReportingLevel <= 0n ||
+            this.nextValueReportingLevel > INT64_MAX / base
+          ) {
             this.nextValueReportingLevel = INT64_MAX;
             this.nextValueReportingLevelLowestEquivalent = this.h.lowestEquivalentValue(INT64_MAX);
           } else {
@@ -1004,7 +1066,14 @@ type BetaParameters = {
 function stirlingCorrection(x: number): number {
   const inverse = 1.0 / x;
   const inverseSquared = inverse * inverse;
-  return inverse * fma(inverseSquared, fma(inverseSquared, fma(inverseSquared, -1.0 / 1680.0 + inverseSquared / 1188.0, 1.0 / 1260.0), -1.0 / 360.0), 1.0 / 12.0);
+  return (
+    inverse *
+    fma(
+      inverseSquared,
+      fma(inverseSquared, fma(inverseSquared, -1.0 / 1680.0 + inverseSquared / 1188.0, 1.0 / 1260.0), -1.0 / 360.0),
+      1.0 / 12.0
+    )
+  );
 }
 
 /** MakeBetaParameters. */
@@ -1015,7 +1084,8 @@ function makeBetaParameters(a: number, b: number, approximateLargeShapes: boolea
   const useAsymptoticCdf = approximateLargeShapes && (a * b) / sum >= 25000.0;
   const variance = (mean * (1.0 - mean)) / (sum + 1.0);
   const skewness = (2.0 * (b - a) * Math.sqrt(sum + 1.0)) / ((sum + 2.0) * Math.sqrt(a * b));
-  const excessKurtosis = (6.0 * fma((a - b) * (a - b), sum + 1.0, -(a * b * (sum + 2.0)))) / (a * b * (sum + 2.0) * (sum + 3.0));
+  const excessKurtosis =
+    (6.0 * fma((a - b) * (a - b), sum + 1.0, -(a * b * (sum + 2.0)))) / (a * b * (sum + 2.0) * (sum + 3.0));
   return {
     a,
     b,
@@ -1025,7 +1095,9 @@ function makeBetaParameters(a: number, b: number, approximateLargeShapes: boolea
     skewness,
     excessKurtosis,
     logScale: useAsymptoticFront
-      ? fma(0.5, cLog((sum * mean * (1.0 - mean)) / (2.0 * Math.PI)), stirlingCorrection(sum)) - stirlingCorrection(a) - stirlingCorrection(b)
+      ? fma(0.5, cLog((sum * mean * (1.0 - mean)) / (2.0 * Math.PI)), stirlingCorrection(sum)) -
+        stirlingCorrection(a) -
+        stirlingCorrection(b)
       : 0.0,
     symmetryPoint: (a + 1.0) / (sum + 2.0),
     useAsymptoticFront,
@@ -1056,7 +1128,11 @@ function betaFront(params: BetaParameters, x: number): number {
   let logFront: number;
   if (params.useAsymptoticFront) {
     logFront =
-      fma(params.a, cLog1p((x - params.mean) / params.mean), params.b * cLog1p((params.mean - x) / (1.0 - params.mean))) + params.logScale;
+      fma(
+        params.a,
+        cLog1p((x - params.mean) / params.mean),
+        params.b * cLog1p((params.mean - x) / (1.0 - params.mean))
+      ) + params.logScale;
   } else {
     logFront = fma(params.b, cLog(1.0 - x), fma(params.a, cLog(x), params.logNormalization));
   }
@@ -1198,7 +1274,12 @@ function qrdeBucketRange(snapshot: RecordedSnapshot, index: number, dequantizati
 }
 
 /** QrdeExactSupport: the buckets outside which both beta tails hold under 2^-80; null where it returns false. */
-function qrdeExactSupport(snapshot: RecordedSnapshot, params: BetaParameters, reflected: BetaParameters, count: number): [number, number] | null {
+function qrdeExactSupport(
+  snapshot: RecordedSnapshot,
+  params: BetaParameters,
+  reflected: BetaParameters,
+  count: number
+): [number, number] | null {
   const tailMass = 2 ** -80;
   const buckets = snapshot.buckets;
   let lo = 0;
@@ -1301,7 +1382,11 @@ function qrdeQuantile(snapshot: RecordedSnapshot, p: number, dequantization: num
       mass = cdf - previousCdf;
       previousCdf = cdf;
     } else {
-      let survival = regularizedIncompleteBeta(reflectedParams, bucket.remainingValue / count, dequantize ? front : null);
+      let survival = regularizedIncompleteBeta(
+        reflectedParams,
+        bucket.remainingValue / count,
+        dequantize ? front : null
+      );
       if (usingSurvival) {
         survival = clamp(survival, 0.0, previousSurvival);
         mass = previousSurvival - survival;
@@ -1373,7 +1458,8 @@ function cborWriteUint(out: number[], major: number, value: bigint): void {
     out.push(major | Number(value));
     return;
   }
-  const [info, bytes] = value <= 0xffn ? [24, 1] : value <= 0xffffn ? [25, 2] : value <= 0xffffffffn ? [26, 4] : [27, 8];
+  const [info, bytes] =
+    value <= 0xffn ? [24, 1] : value <= 0xffffn ? [25, 2] : value <= 0xffffffffn ? [26, 4] : [27, 8];
   out.push(major | info);
   for (let i = bytes - 1; i >= 0; i--) out.push(Number((value >> BigInt(8 * i)) & 0xffn));
 }
@@ -1477,7 +1563,20 @@ function cborSkipItem(cursor: CborCursor, depth = 0): boolean {
 /** Format version 2 ignores unknown keys; version 1 data rejects them. */
 const EXPORT_VERSION = 2n;
 const STRICT_EXPORT_VERSION = 1n;
-const KEY = { version: 0, lowest: 1, highest: 2, figures: 3, totalCount: 4, min: 5, max: 6, normOffset: 7, convRatio: 8, countsLen: 9, counts: 10, ewma: 11 } as const;
+const KEY = {
+  version: 0,
+  lowest: 1,
+  highest: 2,
+  figures: 3,
+  totalCount: 4,
+  min: 5,
+  max: 6,
+  normOffset: 7,
+  convRatio: 8,
+  countsLen: 9,
+  counts: 10,
+  ewma: 11
+} as const;
 const EWMA_KEY = { alpha: 0, mean: 1, variance: 2, errorRate: 3, threshold: 4 } as const;
 
 // ---------------------------------------------------------------------------------------------
@@ -1485,7 +1584,13 @@ const EWMA_KEY = { alpha: 0, mean: 1, variance: 2, errorRate: 3, threshold: 4 } 
 // ---------------------------------------------------------------------------------------------
 
 /** Histogram::Options. */
-type HistogramOptions = { readonly lowest: bigint; readonly highest: bigint; readonly figures: number; readonly halfLife?: number; readonly threshold?: bigint };
+type HistogramOptions = {
+  readonly lowest: bigint;
+  readonly highest: bigint;
+  readonly figures: number;
+  readonly halfLife?: number;
+  readonly threshold?: bigint;
+};
 
 /** Histogram::DiffError other than kNone (kOutOfMemory cannot arise here). */
 type DiffError = "incompatible" | "reset" | "not-earlier";
@@ -1522,7 +1627,11 @@ class NativeHistogram {
 
   /** Histogram::CreateWithSameLayout: default options, so no EWMA. */
   createWithSameLayout(): NativeHistogram {
-    return NativeHistogram.create({ lowest: this.hdr.lowestDiscernibleValue, highest: this.hdr.highestTrackableValue, figures: this.hdr.significantFigures })!;
+    return NativeHistogram.create({
+      lowest: this.hdr.lowestDiscernibleValue,
+      highest: this.hdr.highestTrackableValue,
+      figures: this.hdr.significantFigures
+    })!;
   }
 
   /** CopyRecordedData. */
@@ -1554,7 +1663,8 @@ class NativeHistogram {
 
   /** Histogram::Diff: the values recorded after `other`, an earlier copy of this histogram, was taken. */
   diff(other: NativeHistogram): NativeHistogram | DiffError {
-    if (!this.isCompatible(other) || this.hdr.normalizingIndexOffset !== other.hdr.normalizingIndexOffset) return "incompatible";
+    if (!this.isCompatible(other) || this.hdr.normalizingIndexOffset !== other.hdr.normalizingIndexOffset)
+      return "incompatible";
     const diff = this.createWithSameLayout();
     NativeHistogram.copyRecordedData(diff.hdr, this.hdr);
     diff.exceeds = this.exceeds;
@@ -1769,7 +1879,8 @@ class NativeHistogram {
   /** The two histograms' counts at index i, 0 past either one's end, for the two-sample tests. */
   static #pairs(a: NativeHistogram, b: NativeHistogram, visit: (c1: bigint, c2: bigint) => void): void {
     const length = Math.max(a.hdr.countsLen, b.hdr.countsLen);
-    for (let i = 0; i < length; i++) visit(i < a.hdr.countsLen ? a.hdr.counts[i]! : 0n, i < b.hdr.countsLen ? b.hdr.counts[i]! : 0n);
+    for (let i = 0; i < length; i++)
+      visit(i < a.hdr.countsLen ? a.hdr.counts[i]! : 0n, i < b.hdr.countsLen ? b.hdr.counts[i]! : 0n);
   }
 
   /** Histogram::KsTest: the Kolmogorov-Smirnov statistic over the raw counts. */
@@ -1927,7 +2038,8 @@ class NativeHistogram {
   /** Histogram::GetRecordedSnapshotSource and the QrdeJob's snapshot: the cache, or one built now. */
   recordedSnapshot(useCache: boolean): { snapshot: RecordedSnapshot; generation: number; cacheHit: boolean } {
     const generation = this.mutationGeneration;
-    if (useCache && this.recordedSnapshotCache !== null) return { snapshot: this.recordedSnapshotCache, generation, cacheHit: true };
+    if (useCache && this.recordedSnapshotCache !== null)
+      return { snapshot: this.recordedSnapshotCache, generation, cacheHit: true };
     if (this.hdr.totalCount === 0n) return { snapshot: EMPTY_SNAPSHOT, generation, cacheHit: false };
     return { snapshot: buildRecordedSnapshot(this.hdr), generation, cacheHit: false };
   }
@@ -2186,7 +2298,8 @@ export function histogramClass(hrtime: () => bigint) {
 /** THROW_ERR_OUT_OF_RANGE, THROW_ERR_INVALID_ARG_VALUE and THROW_ERR_MEMORY_ALLOCATION_FAILED as histogram.cc words them. */
 const outOfRange = (message: string): Error => codedError(RangeError, "ERR_OUT_OF_RANGE", message);
 const invalidArgValue = (message: string): Error => codedError(TypeError, "ERR_INVALID_ARG_VALUE", message);
-const memoryAllocationFailed = (): Error => codedError(Error, "ERR_MEMORY_ALLOCATION_FAILED", "Failed to allocate memory");
+const memoryAllocationFailed = (): Error =>
+  codedError(Error, "ERR_MEMORY_ALLOCATION_FAILED", "Failed to allocate memory");
 
 /** HistogramBase::New and SlidingWindowHistogram::New's lowest or highest: an Integer, or a lossless int64 BigInt. */
 function histogramBound(value: number | bigint, name: string): bigint {
@@ -2237,7 +2350,8 @@ export function histogramClasses(hrtime: () => bigint) {
 
     /** HistogramImpl::DoImport: a recordable histogram from Export()'s bytes. */
     static import(data: unknown): Histogram {
-      if (!isTypedArray(data, "Uint8Array")) throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", "data must be a Uint8Array");
+      if (!isTypedArray(data, "Uint8Array"))
+        throw codedError(TypeError, "ERR_INVALID_ARG_TYPE", "data must be a Uint8Array");
       const view = data as Uint8Array;
       const histogram = NativeHistogram.import(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
       if (histogram === null) throw invalidArgValue("Invalid histogram export data");
@@ -2519,7 +2633,14 @@ export function histogramClasses(hrtime: () => bigint) {
     #hasCountRecords = false;
 
     /** SlidingWindowHistogram::New: (lowest, highest, figures, chunks, timeBased, rotateAt). */
-    constructor(lowest: unknown, highest: unknown, figures: unknown, chunks: unknown, timeBased: unknown, rotateAt: unknown) {
+    constructor(
+      lowest: unknown,
+      highest: unknown,
+      figures: unknown,
+      chunks: unknown,
+      timeBased: unknown,
+      rotateAt: unknown
+    ) {
       check(isNumberOrBigInt(lowest), "!args[0]->IsNumber() implies args[0]->IsBigInt()");
       check(isNumberOrBigInt(highest), "!args[1]->IsNumber() implies args[1]->IsBigInt()");
       check(isUint32(figures), "args[2]->IsUint32()");
@@ -2529,7 +2650,8 @@ export function histogramClasses(hrtime: () => bigint) {
       const low = histogramBound(lowest, "lowest");
       const high = histogramBound(highest, "highest");
       if (chunks === 0) throw outOfRange("options.chunks is out of range");
-      if (BigInt.asUintN(64, rotateAt) !== rotateAt || rotateAt === 0n) throw outOfRange("rotation interval is out of range");
+      if (BigInt.asUintN(64, rotateAt) !== rotateAt || rotateAt === 0n)
+        throw outOfRange("rotation interval is out of range");
       this.#options = { lowest: low, highest: high, figures: figures | 0 };
       this.#spare = NativeHistogram.create(this.#options);
       if (this.#spare === null) throw invalidArgValue("Invalid histogram options");
@@ -2602,7 +2724,11 @@ export function histogramClasses(hrtime: () => bigint) {
     /** SlidingWindowHistogram::Snapshot over CreateSnapshot: the window's chunks added into a new Histogram. */
     snapshot(): InstanceType<typeof Histogram> {
       const snapshot = NativeHistogram.create(this.#options)!;
-      const current = this.#timeBased ? this.#currentTimeGeneration() : this.#hasCountRecords ? this.#currentGeneration : null;
+      const current = this.#timeBased
+        ? this.#currentTimeGeneration()
+        : this.#hasCountRecords
+          ? this.#currentGeneration
+          : null;
       if (current !== null) {
         const length = BigInt(this.#chunks.length);
         this.#chunks.forEach((chunk, i) => {

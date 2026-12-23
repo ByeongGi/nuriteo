@@ -12,7 +12,19 @@ import { monacoFilePaths } from "./studio/editor-esbuild-plugins.ts";
 import type { RuntimeAdapter } from "../src/runtime/runtime-adapter.ts";
 
 declare global {
-  interface Window { __nuriteoRuntimeProbe: { activeWorkers: number; adapter?: RuntimeAdapter; createdWorkers: number; committedVersion?: number; committedEtag?: string; reloads: number; restoreMode: "download-failure" | "intervening" | "materialization-failure" | "not-saved" | "success"; runtimeActiveWorkers: number; runtimeCreatedWorkers: number } }
+  interface Window {
+    __nuriteoRuntimeProbe: {
+      activeWorkers: number;
+      adapter?: RuntimeAdapter;
+      createdWorkers: number;
+      committedVersion?: number;
+      committedEtag?: string;
+      reloads: number;
+      restoreMode: "download-failure" | "intervening" | "materialization-failure" | "not-saved" | "success";
+      runtimeActiveWorkers: number;
+      runtimeCreatedWorkers: number;
+    };
+  }
 }
 
 const webRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -20,7 +32,7 @@ const publicRoot = path.join(webRoot, "public");
 const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-runtime-browser-"));
 await build({
   bundle: true,
-    plugins: [monacoFilePaths],
+  plugins: [monacoFilePaths],
   entryPoints: [path.join(webRoot, "test/fixtures/runtime-journey.tsx")],
   format: "esm",
   jsx: "automatic",
@@ -29,7 +41,10 @@ await build({
   platform: "browser",
   target: "es2022"
 });
-fs.writeFileSync(path.join(fixtureRoot, "index.html"), '<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="/fixture.js"></script>\n');
+fs.writeFileSync(
+  path.join(fixtureRoot, "index.html"),
+  '<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="/fixture.js"></script>\n'
+);
 
 const csrf = `nrt_csrf_${"s".repeat(43)}`;
 const saveSessionId = "0199ee6c-c777-7000-8000-00000000b003";
@@ -48,20 +63,31 @@ const server = http.createServer(async (request, response) => {
       createAttempts += 1;
       const baseVersion = [1, 1, 2, 5][createAttempts - 1];
       assert.equal(request.headers["if-match"], `"project-v${baseVersion}"`);
-      assert.match(String(request.headers["idempotency-key"]), new RegExp(`^bundle-v${baseVersion}-[0-9a-f]{64}$`, "u"));
+      assert.match(
+        String(request.headers["idempotency-key"]),
+        new RegExp(`^bundle-v${baseVersion}-[0-9a-f]{64}$`, "u")
+      );
       if (createAttempts === 1) return problem(response, 503, "SERVICE_UNAVAILABLE");
       if (createAttempts === 3) return problem(response, 412, "PROJECT_VERSION_STALE");
       const body = await requestJson(request);
       response.statusCode = 201;
       response.setHeader("content-type", "application/json");
-      response.end(JSON.stringify({
-        expiresAt: "2026-10-04T12:00:00Z", idempotentRetry: false, partCount: 1,
-        sessionId: saveSessionId, uploadMode: "single", upload: {
-          transport: "direct",
-          method: "PUT", url: "https://storage.test/runtime-save", expectedBytes: body.physicalBytes,
-          headers: [{ name: "x-amz-checksum-sha256", value: body.sha256 }]
-        }
-      }));
+      response.end(
+        JSON.stringify({
+          expiresAt: "2026-10-04T12:00:00Z",
+          idempotentRetry: false,
+          partCount: 1,
+          sessionId: saveSessionId,
+          uploadMode: "single",
+          upload: {
+            transport: "direct",
+            method: "PUT",
+            url: "https://storage.test/runtime-save",
+            expectedBytes: body.physicalBytes,
+            headers: [{ name: "x-amz-checksum-sha256", value: body.sha256 }]
+          }
+        })
+      );
       return;
     }
     if (pathname.endsWith(`/${saveSessionId}/complete`) && request.method === "POST") {
@@ -77,12 +103,22 @@ const server = http.createServer(async (request, response) => {
   if (request.method === "GET" && /^\/api\/v1\/workspaces\/[^/]+\/[^/]+\/projects\/[^/]+$/u.test(pathname)) {
     response.setHeader("content-type", "application/json");
     response.setHeader("etag", '"project-v5"');
-    response.end(JSON.stringify({
-      id: "0199ee6c-c777-7000-8000-00000000b002", ownerType: "user", ownerId: "0199ee6c-c777-7000-8000-00000000b001",
-      storageScopeId: "0199ee6c-c777-7000-8000-00000000b001", slug: "runtime-journey", name: "Runtime Journey",
-      templateId: "vite-react", state: "active", createdAt: "2026-10-04T00:00:00Z", updatedAt: "2026-10-04T00:00:00Z",
-      archivedAt: null, version: 5
-    }));
+    response.end(
+      JSON.stringify({
+        id: "0199ee6c-c777-7000-8000-00000000b002",
+        ownerType: "user",
+        ownerId: "0199ee6c-c777-7000-8000-00000000b001",
+        storageScopeId: "0199ee6c-c777-7000-8000-00000000b001",
+        slug: "runtime-journey",
+        name: "Runtime Journey",
+        templateId: "vite-react",
+        state: "active",
+        createdAt: "2026-10-04T00:00:00Z",
+        updatedAt: "2026-10-04T00:00:00Z",
+        archivedAt: null,
+        version: 5
+      })
+    );
     return;
   }
   const root = pathname.startsWith("/runtime/")
@@ -111,20 +147,26 @@ try {
   await page.context().addCookies([{ name: "nuriteo_dev_csrf", value: csrf, url: applicationOrigin }]);
   await page.route("https://storage.test/runtime-save", async (route) => {
     if (route.request().method() === "OPTIONS") {
-      await route.fulfill({ status: 204, headers: {
-        "access-control-allow-origin": applicationOrigin,
-        "access-control-allow-methods": "PUT",
-        "access-control-allow-headers": "x-amz-checksum-sha256"
-      } });
+      await route.fulfill({
+        status: 204,
+        headers: {
+          "access-control-allow-origin": applicationOrigin,
+          "access-control-allow-methods": "PUT",
+          "access-control-allow-headers": "x-amz-checksum-sha256"
+        }
+      });
       return;
     }
     assert.equal(route.request().method(), "PUT");
     assert.ok((await route.request().postDataBuffer())?.byteLength);
-    await route.fulfill({ status: 200, headers: {
-      "access-control-allow-origin": applicationOrigin,
-      "access-control-expose-headers": "etag,x-amz-checksum-sha256",
-      etag: '"runtime-upload"'
-    } });
+    await route.fulfill({
+      status: 200,
+      headers: {
+        "access-control-allow-origin": applicationOrigin,
+        "access-control-expose-headers": "etag,x-amz-checksum-sha256",
+        etag: '"runtime-upload"'
+      }
+    });
   });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -146,11 +188,17 @@ try {
   await clickButton(page, "서버 저장 다시 시도");
   await page.getByText("서버 저장 v2 완료 · 로컬 초안과 일치", { exact: true }).waitFor({ timeout: 20_000 });
   await page.getByRole("button", { name: "서버에 저장됨", exact: true }).waitFor();
-  assert.deepEqual(await page.evaluate(() => ({
-    etag: window.__nuriteoRuntimeProbe.committedEtag,
-    version: window.__nuriteoRuntimeProbe.committedVersion
-  })), { etag: '"project-v2"', version: 2 });
-  assert.ok(saveRequests.some((entry) => entry.endsWith("/reconcile")), "unknown Save completion must reconcile");
+  assert.deepEqual(
+    await page.evaluate(() => ({
+      etag: window.__nuriteoRuntimeProbe.committedEtag,
+      version: window.__nuriteoRuntimeProbe.committedVersion
+    })),
+    { etag: '"project-v2"', version: 2 }
+  );
+  assert.ok(
+    saveRequests.some((entry) => entry.endsWith("/reconcile")),
+    "unknown Save completion must reconcile"
+  );
 
   await replaceEditorValue(page, "src/message.ts 편집기", 'export const label = "newer local draft";\n');
   await clickButton(page, "로컬 초안에 적용");
@@ -160,7 +208,11 @@ try {
   await clickButton(page, "서버 최신본 열기");
   const discardDialog = page.getByRole("alertdialog", { name: "내 초안을 버리고 서버 최신본을 열까요?" });
   await discardDialog.getByRole("button", { name: "취소" }).evaluate((button: HTMLButtonElement) => button.click());
-  assert.equal(await page.evaluate(() => window.__nuriteoRuntimeProbe.reloads), 0, "cancelling must keep the draft open");
+  assert.equal(
+    await page.evaluate(() => window.__nuriteoRuntimeProbe.reloads),
+    0,
+    "cancelling must keep the draft open"
+  );
   await clickButton(page, "서버 최신본 열기");
   await clickButton(page, "초안을 버리고 최신본 열기");
   assert.equal(await page.evaluate(() => window.__nuriteoRuntimeProbe.reloads), 1);
@@ -199,7 +251,7 @@ try {
   console.log("WEB-007 browser Save matrix ok (retry, reconcile, 412, local draft preservation, dispose)");
 } finally {
   await browser.close();
-  await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
   fs.rmSync(fixtureRoot, { force: true, recursive: true });
 }
 
@@ -217,11 +269,7 @@ async function requestJson(request: http.IncomingMessage): Promise<Record<string
   return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
 }
 
-async function replaceEditorValue(
-  page: import("@playwright/test").Page,
-  label: string,
-  value: string
-): Promise<void> {
+async function replaceEditorValue(page: import("@playwright/test").Page, label: string, value: string): Promise<void> {
   const editor = page.getByLabel(label);
   await editor.press("ControlOrMeta+A");
   await editor.pressSequentially(value, { delay: 1 });
@@ -240,5 +288,16 @@ async function clickButton(page: import("@playwright/test").Page, name: string):
 function problem(response: http.ServerResponse, status: number, code: string): void {
   response.statusCode = status;
   response.setHeader("content-type", "application/problem+json");
-  response.end(JSON.stringify({ type: "about:blank", title: "Rejected", status, detail: "Rejected.", instance: "/api/v1", code, request_id: "save-browser", errors: [] }));
+  response.end(
+    JSON.stringify({
+      type: "about:blank",
+      title: "Rejected",
+      status,
+      detail: "Rejected.",
+      instance: "/api/v1",
+      code,
+      request_id: "save-browser",
+      errors: []
+    })
+  );
 }

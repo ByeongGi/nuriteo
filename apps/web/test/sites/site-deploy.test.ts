@@ -4,7 +4,12 @@ import { createApiClient } from "@nuriteo/api-client";
 
 import { forwardDeploymentFile, forwardDeployCredential } from "../../src/lib/api/deploy-bff.ts";
 import { siteLabelForHost, siteResponse, sitesHostFromEnvironment } from "../../src/lib/sites/site-host.ts";
-import { checkDeployableFiles, deploySite, detectOutputDirectory, filesUnder } from "../../src/projects/studio/_utils/site-deploy.ts";
+import {
+  checkDeployableFiles,
+  deploySite,
+  detectOutputDirectory,
+  filesUnder
+} from "../../src/projects/studio/_utils/site-deploy.ts";
 import { readKernelOutput, runKernelBuild } from "../../src/projects/studio/_utils/site-deploy-sources.ts";
 import type { DeployTerminal, DeployWorkbench } from "../../src/projects/studio/_utils/site-deploy-sources.ts";
 
@@ -35,7 +40,14 @@ try {
 function sitesHostParsing(): void {
   assert.deepEqual(sitesHostFromEnvironment("https://sites.example.net/"), { host: "sites.example.net" });
   assert.deepEqual(sitesHostFromEnvironment("http://sites.localhost:3100"), { host: "sites.localhost" });
-  for (const value of [undefined, "", "http://sites.example.net", "https://sites.example.net/path", "https://10.0.0.1", "https://user@sites.example.net"]) {
+  for (const value of [
+    undefined,
+    "",
+    "http://sites.example.net",
+    "https://sites.example.net/path",
+    "https://10.0.0.1",
+    "https://user@sites.example.net"
+  ]) {
     assert.equal(sitesHostFromEnvironment(value), null, String(value));
   }
   const sites = { host: "sites.example.net" };
@@ -79,18 +91,36 @@ async function siteProxyIsolatesAndForwards(): Promise<void> {
   assert.equal(response.headers.get("x-internal"), null);
   assert.equal(await response.text(), "<h1>hi</h1>");
 
-  const post = await siteResponse(new Request("https://demo-abcdefgh.sites.example.net/", { method: "POST" }), "demo-abcdefgh", fetchStub);
+  const post = await siteResponse(
+    new Request("https://demo-abcdefgh.sites.example.net/", { method: "POST" }),
+    "demo-abcdefgh",
+    fetchStub
+  );
   assert.equal(post.status, 405);
   assert.equal(post.headers.get("x-content-type-options"), "nosniff");
-  const failing = await siteResponse(new Request("https://demo-abcdefgh.sites.example.net/"), "demo-abcdefgh", async () => new Response("boom", { status: 500 }));
+  const failing = await siteResponse(
+    new Request("https://demo-abcdefgh.sites.example.net/"),
+    "demo-abcdefgh",
+    async () => new Response("boom", { status: 500 })
+  );
   assert.equal(failing.status, 502);
-  const head = await siteResponse(new Request("https://demo-abcdefgh.sites.example.net/", { method: "HEAD" }), "demo-abcdefgh", fetchStub);
+  const head = await siteResponse(
+    new Request("https://demo-abcdefgh.sites.example.net/", { method: "HEAD" }),
+    "demo-abcdefgh",
+    fetchStub
+  );
   assert.equal(head.status, 200);
   assert.equal(await head.text(), "");
 }
 
 async function deploymentFileRelay(): Promise<void> {
-  const params = { ownerType: "users", ownerId: USER_ID, projectId: PROJECT_ID, deploymentId: DEPLOYMENT_ID, sha256: SHA };
+  const params = {
+    ownerType: "users",
+    ownerId: USER_ID,
+    projectId: PROJECT_ID,
+    deploymentId: DEPLOYMENT_ID,
+    sha256: SHA
+  };
   const path = `/api/v1/workspaces/users/${USER_ID}/projects/${PROJECT_ID}/deployments/${DEPLOYMENT_ID}/files/${SHA}`;
   let upstream: { url: string; headers: Headers; body: Uint8Array } | undefined;
   const fetchStub: typeof fetch = async (input, init) => {
@@ -105,25 +135,44 @@ async function deploymentFileRelay(): Promise<void> {
   assert.deepEqual([...upstream!.body], [1, 2, 3]);
 
   upstream = undefined;
-  assert.equal((await forwardDeploymentFile(fileRequest(path, { origin: "https://evil.example" }), params, fetchStub)).status, 403);
-  assert.equal((await forwardDeploymentFile(fileRequest(path, { "x-csrf-token": "nope" }), params, fetchStub)).status, 403);
-  assert.equal((await forwardDeploymentFile(fileRequest(path, { "content-type": "text/html" }), params, fetchStub)).status, 415);
-  assert.equal((await forwardDeploymentFile(fileRequest(path, { "content-length": String(11 * 1024 * 1024) }), params, fetchStub)).status, 413);
-  assert.equal((await forwardDeploymentFile(fileRequest(path, {}), { ...params, sha256: "../x" }, fetchStub)).status, 400);
+  assert.equal(
+    (await forwardDeploymentFile(fileRequest(path, { origin: "https://evil.example" }), params, fetchStub)).status,
+    403
+  );
+  assert.equal(
+    (await forwardDeploymentFile(fileRequest(path, { "x-csrf-token": "nope" }), params, fetchStub)).status,
+    403
+  );
+  assert.equal(
+    (await forwardDeploymentFile(fileRequest(path, { "content-type": "text/html" }), params, fetchStub)).status,
+    415
+  );
+  assert.equal(
+    (await forwardDeploymentFile(fileRequest(path, { "content-length": String(11 * 1024 * 1024) }), params, fetchStub))
+      .status,
+    413
+  );
+  assert.equal(
+    (await forwardDeploymentFile(fileRequest(path, {}), { ...params, sha256: "../x" }, fetchStub)).status,
+    400
+  );
   assert.equal(upstream, undefined);
 
-  const rejected = await forwardDeploymentFile(fileRequest(path, {}), params, async () => Response.json(
-    { status: 422 },
-    { status: 422, headers: { "content-type": "application/problem+json" } }
-  ));
+  const rejected = await forwardDeploymentFile(fileRequest(path, {}), params, async () =>
+    Response.json({ status: 422 }, { status: 422, headers: { "content-type": "application/problem+json" } })
+  );
   assert.equal(rejected.status, 422);
 }
 
 async function credentialRoutesRejectUnknownProviders(): Promise<void> {
-  const response = await forwardDeployCredential(new Request(`${ORIGIN}/api/v1/me/deploy-credentials/github`, {
-    method: "PUT",
-    headers: { host: "nuriteo.example.test", origin: ORIGIN, "x-csrf-token": CSRF }
-  }), "github", "PUT");
+  const response = await forwardDeployCredential(
+    new Request(`${ORIGIN}/api/v1/me/deploy-credentials/github`, {
+      method: "PUT",
+      headers: { host: "nuriteo.example.test", origin: ORIGIN, "x-csrf-token": CSRF }
+    }),
+    "github",
+    "PUT"
+  );
   assert.equal(response.status, 400);
 }
 
@@ -137,19 +186,34 @@ function outputSelection(): void {
     { path: "distant/other.txt", bytes: encoder.encode("y") },
     { path: "src/main.ts", bytes: encoder.encode("z") }
   ];
-  assert.deepEqual(filesUnder("dist", files).map((file) => file.path), ["index.html", "assets/app.js"]);
+  assert.deepEqual(
+    filesUnder("dist", files).map((file) => file.path),
+    ["index.html", "assets/app.js"]
+  );
   assert.equal(checkDeployableFiles(filesUnder("dist", files), LIMITS), undefined);
   assert.match(checkDeployableFiles([], LIMITS) ?? "", /배포할 파일이 없습니다/u);
   assert.match(checkDeployableFiles([{ path: "app.js", bytes: encoder.encode("x") }], LIMITS) ?? "", /index\.html/u);
   assert.match(checkDeployableFiles([{ path: "index.html", bytes: new Uint8Array(101) }], LIMITS) ?? "", /보다 커서/u);
-  assert.match(checkDeployableFiles([
-    { path: "index.html", bytes: new Uint8Array(90) },
-    { path: "b.html", bytes: new Uint8Array(90) }
-  ], LIMITS) ?? "", /한도/u);
-  assert.match(checkDeployableFiles([
-    { path: "index.html", bytes: new Uint8Array(1) },
-    { path: "a?b", bytes: new Uint8Array(1) }
-  ], LIMITS) ?? "", /파일 이름/u);
+  assert.match(
+    checkDeployableFiles(
+      [
+        { path: "index.html", bytes: new Uint8Array(90) },
+        { path: "b.html", bytes: new Uint8Array(90) }
+      ],
+      LIMITS
+    ) ?? "",
+    /한도/u
+  );
+  assert.match(
+    checkDeployableFiles(
+      [
+        { path: "index.html", bytes: new Uint8Array(1) },
+        { path: "a?b", bytes: new Uint8Array(1) }
+      ],
+      LIMITS
+    ) ?? "",
+    /파일 이름/u
+  );
 }
 
 async function deployUploadsOnlyMissingAndWaitsForPublish(): Promise<void> {
@@ -157,7 +221,10 @@ async function deployUploadsOnlyMissingAndWaitsForPublish(): Promise<void> {
   const indexSha = await sha256(index);
   const calls: string[] = [];
   const responses = [
-    Response.json({ deployment: deployment({ state: "uploading", readyAt: null, target: "netlify" }), uploadSha256: [indexSha] }, { status: 201 }),
+    Response.json(
+      { deployment: deployment({ state: "uploading", readyAt: null, target: "netlify" }), uploadSha256: [indexSha] },
+      { status: 201 }
+    ),
     Response.json(deployment({ state: "publishing", readyAt: null, target: "netlify" })),
     Response.json({ items: [deployment({ state: "publishing", readyAt: null, target: "netlify" })] }),
     Response.json({ items: [deployment({ state: "ready", target: "netlify", url: "https://demo.netlify.app" })] })
@@ -177,7 +244,10 @@ async function deployUploadsOnlyMissingAndWaitsForPublish(): Promise<void> {
     target: "netlify",
     spaFallback: true,
     promote: true,
-    files: [{ path: "index.html", bytes: index }, { path: "copy.html", bytes: index }],
+    files: [
+      { path: "index.html", bytes: index },
+      { path: "copy.html", bytes: index }
+    ],
     fetch: async (input, init) => {
       uploads.push(`${init?.method} ${String(input)} ${new Headers(init?.headers).get("x-csrf-token")}`);
       return new Response(null, { status: 204 });
@@ -187,17 +257,24 @@ async function deployUploadsOnlyMissingAndWaitsForPublish(): Promise<void> {
   });
   assert.equal(result.state, "ready");
   assert.equal(result.url, "https://demo.netlify.app");
-  assert.deepEqual(uploads, [`PUT /api/v1/workspaces/users/${USER_ID}/projects/${PROJECT_ID}/deployments/${DEPLOYMENT_ID}/files/${indexSha} ${CSRF}`]);
+  assert.deepEqual(uploads, [
+    `PUT /api/v1/workspaces/users/${USER_ID}/projects/${PROJECT_ID}/deployments/${DEPLOYMENT_ID}/files/${indexSha} ${CSRF}`
+  ]);
   assert.equal(calls.length, 4);
   assert.deepEqual([...new Set(phases)], ["hashing", "uploading", "finalizing", "publishing"]);
 }
 
 async function kernelBuildAndOutput(): Promise<void> {
   const inputs: string[] = [];
-  const files = new Map([["/workspace/dist/index.html", encoder.encode("<html>")], ["/workspace/dist/a/b.js", encoder.encode("b")]]);
+  const files = new Map([
+    ["/workspace/dist/index.html", encoder.encode("<html>")],
+    ["/workspace/dist/a/b.js", encoder.encode("b")]
+  ]);
   let exit!: (status: { kind: string; code?: number }) => void;
   const terminal: DeployTerminal = {
-    exited: new Promise((resolve) => { exit = resolve; }),
+    exited: new Promise((resolve) => {
+      exit = resolve;
+    }),
     onOutput: (listener) => {
       queueMicrotask(() => listener(encoder.encode("vite build\n")));
       return () => undefined;
@@ -215,7 +292,11 @@ async function kernelBuildAndOutput(): Promise<void> {
     },
     listTree: async (root) => {
       assert.equal(root, "/workspace/dist");
-      return [{ path: "a", kind: "directory" }, { path: "a/b.js", kind: "file" }, { path: "index.html", kind: "file" }];
+      return [
+        { path: "a", kind: "directory" },
+        { path: "a/b.js", kind: "file" },
+        { path: "index.html", kind: "file" }
+      ];
     },
     readFile: async (path) => files.get(path) ?? null
   };
@@ -224,7 +305,10 @@ async function kernelBuildAndOutput(): Promise<void> {
   assert.equal(build.ok, true);
   assert.deepEqual(inputs, ["npm run build; exit $?\n"]);
   const output = await readKernelOutput(workbench, "dist");
-  assert.deepEqual(output.map((file) => file.path), ["a/b.js", "index.html"]);
+  assert.deepEqual(
+    output.map((file) => file.path),
+    ["a/b.js", "index.html"]
+  );
 }
 
 function fileRequest(path: string, overrides: Record<string, string>): Request {

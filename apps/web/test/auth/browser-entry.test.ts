@@ -47,14 +47,18 @@ const core = http.createServer(async (request, response) => {
   if (request.method === "GET" && request.url === "/api/v1/me/workspaces") {
     if (request.headers.cookie?.includes("nrt_session=opaque") === true) {
       response.setHeader("content-type", "application/json");
-      response.end(JSON.stringify({
-        workspaces: [{
-          ownerType: "user",
-          ownerId: "0199ee6c-c777-7000-8000-000000009001",
-          displayLabel: "Personal Workspace",
-          storageScopeId: "0199ee6c-c777-7000-8000-000000009003"
-        }]
-      }));
+      response.end(
+        JSON.stringify({
+          workspaces: [
+            {
+              ownerType: "user",
+              ownerId: "0199ee6c-c777-7000-8000-000000009001",
+              displayLabel: "Personal Workspace",
+              storageScopeId: "0199ee6c-c777-7000-8000-000000009003"
+            }
+          ]
+        })
+      );
       return;
     }
     response.statusCode = 401;
@@ -65,18 +69,20 @@ const core = http.createServer(async (request, response) => {
 
   if (request.method === "GET" && request.url === "/api/v1/mfa") {
     response.setHeader("content-type", "application/json");
-    response.end(JSON.stringify({
-      localAccount: true,
-      enrolled: false,
-      pendingEnrollment: false,
-      recoveryCodesRemaining: 0,
-      policyMode: "off",
-      gracePeriodDays: 7,
-      required: false,
-      deadlineAt: null,
-      restricted: false,
-      notificationState: "none"
-    }));
+    response.end(
+      JSON.stringify({
+        localAccount: true,
+        enrolled: false,
+        pendingEnrollment: false,
+        recoveryCodesRemaining: 0,
+        policyMode: "off",
+        gracePeriodDays: 7,
+        required: false,
+        deadlineAt: null,
+        restricted: false,
+        notificationState: "none"
+      })
+    );
     return;
   }
 
@@ -163,8 +169,16 @@ try {
     await page.getByRole("heading", { name: "로그인" }).waitFor();
     assert.equal(new URL(page.url()).pathname, "/sign-in");
     await page.locator("button[type=submit]").click();
-    assert.equal(await page.getByText("이 항목을 입력하세요.").count(), 2, "missing values must be explained in Korean beside each field");
-    assert.equal(await page.locator("#email").evaluate((element) => element === document.activeElement), true, "focus must move to the first field to fix");
+    assert.equal(
+      await page.getByText("이 항목을 입력하세요.").count(),
+      2,
+      "missing values must be explained in Korean beside each field"
+    );
+    assert.equal(
+      await page.locator("#email").evaluate((element) => element === document.activeElement),
+      true,
+      "focus must move to the first field to fix"
+    );
 
     await page.getByLabel("이메일").fill("unknown@example.test");
     await page.getByLabel("비밀번호").fill("not-a-real-password");
@@ -184,9 +198,7 @@ try {
     await page.getByRole("button", { name: "로그인", exact: true }).click();
     await page.waitForURL("**/workspaces");
 
-    const cookieNames = (await page.context().cookies(origin))
-      .map((cookie) => cookie.name)
-      .sort();
+    const cookieNames = (await page.context().cookies(origin)).map((cookie) => cookie.name).sort();
     assert.deepEqual(cookieNames, ["nrt_csrf", "nrt_session"]);
 
     assert.equal(bffCalls.filter((call) => call === "create-session").length, 2);
@@ -221,7 +233,7 @@ async function reservePort(): Promise<number> {
   assert.ok(address && typeof address !== "string");
   const port = address.port;
   await new Promise<void>((resolve, reject) => {
-    reservation.close((error) => error ? reject(error) : resolve());
+    reservation.close((error) => (error ? reject(error) : resolve()));
   });
   return port;
 }

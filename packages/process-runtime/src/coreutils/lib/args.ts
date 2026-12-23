@@ -149,19 +149,36 @@ function longOption(table: readonly Opt[], name: string, arg: string): Opt {
   const matches = table.filter((opt) => opt.long?.startsWith(name) === true);
   const distinct = [...new Map(matches.map((opt) => [opt.key, opt])).values()];
   if (name !== "" && distinct.length === 1) return distinct[0] as Opt;
-  if (name !== "" && distinct.length > 1) throw new UsageError(`option '--${name}' is ambiguous; possibilities:${distinct.map((opt) => ` '--${opt.long ?? ""}'`).join("")}`);
+  if (name !== "" && distinct.length > 1)
+    throw new UsageError(
+      `option '--${name}' is ambiguous; possibilities:${distinct.map((opt) => ` '--${opt.long ?? ""}'`).join("")}`
+    );
   throw new UsageError(`unrecognized option '${arg}'`);
 }
 
 /** `--help` text: the synopsis, then each supported option. */
 export function helpText(name: string, usage: string, summary: string, table: readonly Opt[]): string {
   const rows = table.map((opt) => {
-    const value = opt.arg === "required" ? `${opt.long === undefined ? " " : "="}${opt.value ?? "ARG"}` : opt.arg === "optional" ? `[=${opt.value ?? "ARG"}]` : "";
-    const flags = [opt.short === undefined ? undefined : `-${opt.short}`, opt.long === undefined ? undefined : `--${opt.long}`].filter((flag) => flag !== undefined).join(", ");
+    const value =
+      opt.arg === "required"
+        ? `${opt.long === undefined ? " " : "="}${opt.value ?? "ARG"}`
+        : opt.arg === "optional"
+          ? `[=${opt.value ?? "ARG"}]`
+          : "";
+    const flags = [
+      opt.short === undefined ? undefined : `-${opt.short}`,
+      opt.long === undefined ? undefined : `--${opt.long}`
+    ]
+      .filter((flag) => flag !== undefined)
+      .join(", ");
     return [`  ${flags}${value}`, opt.help] as const;
   });
   const width = Math.min(Math.max(0, ...rows.map(([left]) => left.length)) + 2, 32);
-  const body = rows.map(([left, help]) => (left.length + 2 > width ? `${left}\n${" ".repeat(width)}${help}` : `${left.padEnd(width)}${help}`)).join("\n");
+  const body = rows
+    .map(([left, help]) =>
+      left.length + 2 > width ? `${left}\n${" ".repeat(width)}${help}` : `${left.padEnd(width)}${help}`
+    )
+    .join("\n");
   return [
     `Usage: ${name} ${usage}`,
     summary,

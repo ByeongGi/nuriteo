@@ -14,9 +14,14 @@ export const CACHE_READY = "vk-package-cache-ready";
 export const CACHE_CONNECT = "vk-package-cache-connect";
 
 /** App to cache over the control port. `attach` transfers a kernel's port with it. */
-export type CacheControlRequest = { readonly op: "attach" } | { readonly op: "usage"; readonly id: number } | { readonly op: "clear"; readonly id: number };
+export type CacheControlRequest =
+  | { readonly op: "attach" }
+  | { readonly op: "usage"; readonly id: number }
+  | { readonly op: "clear"; readonly id: number };
 export type CacheUsage = { readonly entries: number; readonly bytes: number };
-export type CacheControlReply = { readonly id: number; readonly ok: true; readonly usage: CacheUsage } | { readonly id: number; readonly ok: false; readonly message: string };
+export type CacheControlReply =
+  | { readonly id: number; readonly ok: true; readonly usage: CacheUsage }
+  | { readonly id: number; readonly ok: false; readonly message: string };
 
 const READY_TIMEOUT_MS = 10_000;
 /** After the document loaded, its script says it is ready within this; a host that answered 404 never does. */
@@ -27,7 +32,8 @@ function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-const count = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+const count = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 export function isCacheReady(value: unknown): boolean {
   return isRecord(value) && value["kind"] === CACHE_READY && value["version"] === CACHE_PROTOCOL_VERSION;
@@ -40,14 +46,16 @@ export function isCacheConnect(value: unknown): boolean {
 export function parseControlRequest(value: unknown): CacheControlRequest | undefined {
   if (!isRecord(value)) return undefined;
   if (value["op"] === "attach") return { op: "attach" };
-  if ((value["op"] === "usage" || value["op"] === "clear") && count(value["id"])) return { op: value["op"], id: value["id"] };
+  if ((value["op"] === "usage" || value["op"] === "clear") && count(value["id"]))
+    return { op: value["op"], id: value["id"] };
   return undefined;
 }
 
 export function parseControlReply(value: unknown): CacheControlReply | undefined {
   if (!isRecord(value) || !count(value["id"])) return undefined;
   const usage = value["usage"];
-  if (value["ok"] === true && isRecord(usage) && count(usage["entries"]) && count(usage["bytes"])) return { id: value["id"], ok: true, usage: { entries: usage["entries"], bytes: usage["bytes"] } };
+  if (value["ok"] === true && isRecord(usage) && count(usage["entries"]) && count(usage["bytes"]))
+    return { id: value["id"], ok: true, usage: { entries: usage["entries"], bytes: usage["bytes"] } };
   if (value["ok"] === false) return { id: value["id"], ok: false, message: String(value["message"]).slice(0, 500) };
   return undefined;
 }

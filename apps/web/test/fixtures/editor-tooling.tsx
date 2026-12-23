@@ -23,7 +23,12 @@ const files: Record<string, string> = {
   "package.json": `{ "name": "editor-tooling", "type": "module" }`,
   "src/App.jsx": `var greeting = "hello";\nexport function App() {\n  debugger;\n  return <p>{greeting}</p>;\n}\n`
 };
-const workspaceFiles = Object.keys(files).map((path) => ({ kind: "text" as const, name: path.split("/").at(-1) ?? path, path, sizeBytes: files[path]?.length ?? 0 }));
+const workspaceFiles = Object.keys(files).map((path) => ({
+  kind: "text" as const,
+  name: path.split("/").at(-1) ?? path,
+  path,
+  sizeBytes: files[path]?.length ?? 0
+}));
 
 function Fixture() {
   const [value, setValue] = useState(files["src/App.jsx"] ?? "");
@@ -55,6 +60,11 @@ function Fixture() {
   );
 }
 
-window.__editorToolingProbe = { diagnostics: [], formatForSave: async () => undefined, monaco, value: files["src/App.jsx"] ?? "" };
+window.__editorToolingProbe = {
+  diagnostics: [],
+  formatForSave: async () => undefined,
+  monaco,
+  value: files["src/App.jsx"] ?? ""
+};
 const root = document.getElementById("root");
 if (root) createRoot(root).render(<Fixture />);

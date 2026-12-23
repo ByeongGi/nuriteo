@@ -41,11 +41,9 @@ export function useNotificationPreferencesForm(initialPreferences: NotificationP
     await mutation.run(async () => {
       setFeedback(undefined);
       try {
-        const result = await updateNotificationPreferences(
-          createBrowserApiClient(),
-          parsed.data,
-          { csrfToken: readCsrfCredential() }
-        );
+        const result = await updateNotificationPreferences(createBrowserApiClient(), parsed.data, {
+          csrfToken: readCsrfCredential()
+        });
         setPreferences(result.data);
         setIsEdited(false);
         setFeedback({ error: false, text: m.saved });
@@ -68,7 +66,10 @@ export function useNotificationPreferencesForm(initialPreferences: NotificationP
   };
 }
 
-function preferenceFailure(error: unknown, m: Messages["accountPages"]["notificationPreferences"]): { readonly error: true; readonly text: string } {
+function preferenceFailure(
+  error: unknown,
+  m: Messages["accountPages"]["notificationPreferences"]
+): { readonly error: true; readonly text: string } {
   if (error instanceof ApiError && error.code === "COMMIT_OUTCOME_UNKNOWN") {
     return { error: true, text: m.outcomeUnknown };
   }

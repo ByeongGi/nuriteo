@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import http from "node:http";
 
 import { FetchPolicy, HostFetcher } from "../../../packages/browser-host/src/index.ts";
-import { createHttpClient, gunzip, gzip, integritySha512, sha256Hex } from "../../../packages/node-runtime/src/index.ts";
+import {
+  createHttpClient,
+  gunzip,
+  gzip,
+  integritySha512,
+  sha256Hex
+} from "../../../packages/node-runtime/src/index.ts";
 
 const packageBytes = new TextEncoder().encode("package tarball bytes".repeat(4096));
 const compressedBytes = gzip(packageBytes);
@@ -81,18 +87,9 @@ try {
     client.get(`${origin}/package.tgz`, { integrity: "sha512-bad" }),
     (error) => error.code === "EINTEGRITY"
   );
-  await assert.rejects(
-    client.get(`${origin}/package.tgz`, { maxBytes: 16 }),
-    (error) => error.code === "ETOOBIG"
-  );
-  await assert.rejects(
-    client.get(`${origin}/slow`, { timeoutMs: 5 }),
-    (error) => error.code === "FETCH_TIMEOUT"
-  );
-  await assert.rejects(
-    client.get("https://registry.npmjs.org/npm"),
-    (error) => error.name === "FetchPolicyError"
-  );
+  await assert.rejects(client.get(`${origin}/package.tgz`, { maxBytes: 16 }), (error) => error.code === "ETOOBIG");
+  await assert.rejects(client.get(`${origin}/slow`, { timeoutMs: 5 }), (error) => error.code === "FETCH_TIMEOUT");
+  await assert.rejects(client.get("https://registry.npmjs.org/npm"), (error) => error.name === "FetchPolicyError");
 } finally {
   await new Promise((resolve) => server.close(resolve));
 }

@@ -1,14 +1,19 @@
-
-
-
 import type { RegistryInstallResult } from "../../node-runtime/src/package-managers/registry-installer.ts";
-import { createPreviewRelay, createPreviewServiceWorker, createPreviewSessionRegistry } from "../../preview/src/index.ts";
+import {
+  createPreviewRelay,
+  createPreviewServiceWorker,
+  createPreviewSessionRegistry
+} from "../../preview/src/index.ts";
 import { createPreviewReliabilitySession } from "./reliability.ts";
 
 import { executeWorkspaceNode, executeWorkspacePackageScript, readWorkspacePackageScript } from "./package-script.ts";
 
 import { PHASES } from "./controller-contracts.ts";
-import type { PreviewWorkflowController, PreviewWorkflowControllerOptions, PreviewWorkflowListener } from "./controller-contracts.ts";
+import type {
+  PreviewWorkflowController,
+  PreviewWorkflowControllerOptions,
+  PreviewWorkflowListener
+} from "./controller-contracts.ts";
 import { createPreviewShellLifecycle } from "./shell-lifecycle.ts";
 
 import type { PreviewControllerScope } from "./controller-scope.ts";
@@ -75,20 +80,41 @@ export function createPreviewWorkflowController(
     lastPreviewPort: options.previewPort ?? 5173
   };
 
-
   const scope = {
     options,
-    get listeners() { return listeners; },
-    get disposed() { return disposed; },
-    set disposed(value: boolean) { disposed = value; },
-    get disposeComplete() { return disposeComplete; },
-    set disposeComplete(value: boolean) { disposeComplete = value; },
-    get operationGeneration() { return operationGeneration; },
-    set operationGeneration(value: number) { operationGeneration = value; },
-    get operationControllers() { return operationControllers; },
-    get sessionHeartbeat() { return sessionHeartbeat; },
-    set sessionHeartbeat(value: ReturnType<typeof setInterval> | null) { sessionHeartbeat = value; },
-    get state() { return state; }
+    get listeners() {
+      return listeners;
+    },
+    get disposed() {
+      return disposed;
+    },
+    set disposed(value: boolean) {
+      disposed = value;
+    },
+    get disposeComplete() {
+      return disposeComplete;
+    },
+    set disposeComplete(value: boolean) {
+      disposeComplete = value;
+    },
+    get operationGeneration() {
+      return operationGeneration;
+    },
+    set operationGeneration(value: number) {
+      operationGeneration = value;
+    },
+    get operationControllers() {
+      return operationControllers;
+    },
+    get sessionHeartbeat() {
+      return sessionHeartbeat;
+    },
+    set sessionHeartbeat(value: ReturnType<typeof setInterval> | null) {
+      sessionHeartbeat = value;
+    },
+    get state() {
+      return state;
+    }
   } as PreviewControllerScope;
   bindPreviewControllerSession(scope);
   bindPreviewControllerFiles(scope);
@@ -118,19 +144,23 @@ export function createPreviewWorkflowController(
       if (!state.workflow) return { stdout: "", stderr: "no workflow\n", exitCode: 1 };
       try {
         scope.setPhase(PHASES.installing);
-        const projectInstall = await scope.installProjectPackages(request) as { lifecycleOutput: string[]; registryInstall: RegistryInstallResult };
+        const projectInstall = (await scope.installProjectPackages(request)) as {
+          lifecycleOutput: string[];
+          registryInstall: RegistryInstallResult;
+        };
         const registryInstall = projectInstall.registryInstall;
         const lifecycleOutput = projectInstall.lifecycleOutput;
         scope.syncWorkflowFilesToProject();
         scope.setPhase(PHASES.installed);
         const installed = registryInstall.installed.map((entry) => `${entry.name}@${entry.version}`);
         const reused = registryInstall.reused.map((entry) => `${entry.name}@${entry.version}`);
-        const stdout = [
-          `설치됨 packages=${state.install?.packages.join(",") ?? ""}`,
-          ...(installed.length ? [`added ${installed.join(", ")}`] : []),
-          ...(reused.length ? [`reused ${reused.join(", ")}`] : []),
-          ...lifecycleOutput
-        ].join("\n") + "\n";
+        const stdout =
+          [
+            `설치됨 packages=${state.install?.packages.join(",") ?? ""}`,
+            ...(installed.length ? [`added ${installed.join(", ")}`] : []),
+            ...(reused.length ? [`reused ${reused.join(", ")}`] : []),
+            ...lifecycleOutput
+          ].join("\n") + "\n";
         scope.log(stdout.trim());
         return { stdout, stderr: "", exitCode: 0 };
       } catch (error) {

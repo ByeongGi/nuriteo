@@ -33,7 +33,9 @@ const control = new Int32Array(new SharedArrayBuffer(2 * ACTOR_WORDS * Int32Arra
 const spawn = (index: number, name: "K" | "C", role: string): Actor => ({
   index,
   name,
-  inbox: new Inbox(new Worker(new URL("./stepped-worker.ts", import.meta.url), { workerData: { role, control: control.buffer } })),
+  inbox: new Inbox(
+    new Worker(new URL("./stepped-worker.ts", import.meta.url), { workerData: { role, control: control.buffer } })
+  ),
   seq: 0
 });
 const kernel = spawn(0, "K", "kernel");
@@ -63,7 +65,13 @@ function grant(actor: Actor): void {
   awaitNext(actor);
 }
 
-type Outcome = { readonly trail: Branch[]; readonly steps: string[]; readonly served: boolean; readonly otherServed: boolean; readonly calls: number };
+type Outcome = {
+  readonly trail: Branch[];
+  readonly steps: string[];
+  readonly served: boolean;
+  readonly otherServed: boolean;
+  readonly calls: number;
+};
 
 async function runSchedule(scenario: Scenario, prefix: readonly number[]): Promise<Outcome> {
   for (const actor of [kernel, client]) {
@@ -156,16 +164,32 @@ try {
       const outcome = await runSchedule(scenario, prefix);
       schedules += 1;
       const schedule = outcome.steps.join(" ");
-      assert.ok(outcome.served, `${scenario.name}: lost wakeup, the kernel sleeps on an unchanged bell with a request pending after ${schedule}`);
-      assert.equal(outcome.otherServed, scenario.otherPending, `${scenario.name}: the other channel's request is served exactly when it was made`);
-      assert.equal(outcome.calls, scenario.otherPending ? 2 : 1, `${scenario.name}: every request served exactly once after ${schedule}`);
+      assert.ok(
+        outcome.served,
+        `${scenario.name}: lost wakeup, the kernel sleeps on an unchanged bell with a request pending after ${schedule}`
+      );
+      assert.equal(
+        outcome.otherServed,
+        scenario.otherPending,
+        `${scenario.name}: the other channel's request is served exactly when it was made`
+      );
+      assert.equal(
+        outcome.calls,
+        scenario.otherPending ? 2 : 1,
+        `${scenario.name}: every request served exactly once after ${schedule}`
+      );
       if (outcome.steps.some((step) => step.startsWith("C:add"))) rang += 1;
       const last = outcome.trail.findLastIndex((branch) => branch.choice === 0);
       if (last < 0) break;
       prefix = [...outcome.trail.slice(0, last).map((branch) => branch.choice), 1];
     }
-    assert.ok(rang > 0 && rang < schedules, `${scenario.name}: schedules cover both a client that rings and one that does not (${rang} of ${schedules} rang)`);
-    console.log(`  doorbell interleavings, ${scenario.name}: ${schedules} schedules, ${rang} rang the bell, 0 lost wakeups`);
+    assert.ok(
+      rang > 0 && rang < schedules,
+      `${scenario.name}: schedules cover both a client that rings and one that does not (${rang} of ${schedules} rang)`
+    );
+    console.log(
+      `  doorbell interleavings, ${scenario.name}: ${schedules} schedules, ${rang} rang the bell, 0 lost wakeups`
+    );
   }
 } finally {
   await Promise.all([kernel, client].map((actor) => actor.inbox.worker.terminate()));

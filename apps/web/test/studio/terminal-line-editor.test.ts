@@ -1,16 +1,27 @@
 import assert from "node:assert/strict";
 
-import { appendTerminalHistory, parseTerminalHistory, TERMINAL_HISTORY_LIMIT } from "../../src/projects/_utils/terminal-history.ts";
-import { TerminalLineEditor, terminalKeys, visibleWidth, type TerminalCompletion } from "../../src/projects/_utils/terminal-line-editor.ts";
+import {
+  appendTerminalHistory,
+  parseTerminalHistory,
+  TERMINAL_HISTORY_LIMIT
+} from "../../src/projects/_utils/terminal-history.ts";
+import {
+  TerminalLineEditor,
+  terminalKeys,
+  visibleWidth,
+  type TerminalCompletion
+} from "../../src/projects/_utils/terminal-line-editor.ts";
 
 const PROMPT = "\x1b[1;32m❯\x1b[0m ";
 
-function editor(options: {
-  history?: string[];
-  complete?: (before: string) => TerminalCompletion;
-  continues?: (command: string) => boolean;
-  columns?: number;
-} = {}): TerminalLineEditor {
+function editor(
+  options: {
+    history?: string[];
+    complete?: (before: string) => TerminalCompletion;
+    continues?: (command: string) => boolean;
+    columns?: number;
+  } = {}
+): TerminalLineEditor {
   const history = options.history ?? [];
   const created = new TerminalLineEditor({
     prompt: PROMPT,
@@ -43,11 +54,35 @@ assert.equal(visibleWidth("한글"), 4);
 
 // Line editing: cursor keys, ^A, ^E, ^W, ^U, ^K, Delete.
 const edit = editor();
-assert.equal(type(edit, [...chars("echo abc"), "\x1b[D", "\x1b[D", "X", "\x05", "Z", "\x01", "\x1b[C", "\x1b[C", "\x1b[C", "\x1b[C", "\x1b[C", "Q", "\r"]).command, "echo QaXbcZ");
+assert.equal(
+  type(edit, [
+    ...chars("echo abc"),
+    "\x1b[D",
+    "\x1b[D",
+    "X",
+    "\x05",
+    "Z",
+    "\x01",
+    "\x1b[C",
+    "\x1b[C",
+    "\x1b[C",
+    "\x1b[C",
+    "\x1b[C",
+    "Q",
+    "\r"
+  ]).command,
+  "echo QaXbcZ"
+);
 edit.resume();
-assert.equal(type(edit, [...chars("echo one two three"), "\x17", "\x17", ...chars("four"), "\r"]).command, "echo one four");
+assert.equal(
+  type(edit, [...chars("echo one two three"), "\x17", "\x17", ...chars("four"), "\r"]).command,
+  "echo one four"
+);
 edit.resume();
-assert.equal(type(edit, [...chars("junk"), "\x15", ...chars("echo kept tail"), "\x1bb", "\x0b", "\x7f", "\r"]).command, "echo kept");
+assert.equal(
+  type(edit, [...chars("junk"), "\x15", ...chars("echo kept tail"), "\x1bb", "\x0b", "\x7f", "\r"]).command,
+  "echo kept"
+);
 edit.resume();
 assert.equal(type(edit, [...chars("echo xy"), "\x1b[D", "\x1b[D", "\x1b[3~", "\r"]).command, "echo y");
 edit.resume();
@@ -65,15 +100,27 @@ assert.equal(type(recall, ["\x1b[A", "\x1b[A", "\r"]).command, "ls src");
 recall.resume();
 assert.equal(type(recall, [...chars("draft"), "\x10", "\x0e", "\r"]).command, "draft");
 recall.resume();
-assert.equal(type(recall, ["\x1b[A", "\x1b[A", "\x1b[A", "\x1b[A", "\x1b[B", "\r"]).command, "ls src", "Up stops at the oldest entry");
+assert.equal(
+  type(recall, ["\x1b[A", "\x1b[A", "\x1b[A", "\x1b[A", "\x1b[B", "\r"]).command,
+  "ls src",
+  "Up stops at the oldest entry"
+);
 recall.resume();
 const searched = type(recall, ["\x12", ...chars("npm")]);
 assert.match(searched.output, /\(reverse-i-search\)'npm': npm test/);
 assert.equal(type(recall, ["\x12", "\r"]).command, "npm run dev", "^R again goes further back; Enter runs the match");
 recall.resume();
-assert.equal(type(recall, ["\x12", ...chars("ls"), "\x05", ...chars(" -la"), "\r"]).command, "ls src -la", "an edit key accepts the match and edits it");
+assert.equal(
+  type(recall, ["\x12", ...chars("ls"), "\x05", ...chars(" -la"), "\r"]).command,
+  "ls src -la",
+  "an edit key accepts the match and edits it"
+);
 recall.resume();
-assert.equal(type(recall, [...chars("mine"), "\x12", ...chars("npm"), "\x07", "\r"]).command, "mine", "^G cancels the search");
+assert.equal(
+  type(recall, [...chars("mine"), "\x12", ...chars("npm"), "\x07", "\r"]).command,
+  "mine",
+  "^G cancels the search"
+);
 
 // Tab completion: a lone match, a common prefix, then a listing on the second Tab.
 const complete = (before: string): TerminalCompletion => {
@@ -127,8 +174,14 @@ assert.match(type(wrapped, ["\x01"]).output, /^\x1b\[1A\r/);
 // History storage: an earlier copy moves to the end, blanks are dropped, the list is bounded.
 assert.deepEqual(appendTerminalHistory(["ls", "pwd"], "ls"), ["pwd", "ls"]);
 assert.deepEqual(appendTerminalHistory(["ls"], "   "), ["ls"]);
-assert.equal(appendTerminalHistory(Array.from({ length: TERMINAL_HISTORY_LIMIT }, (_, index) => `echo ${index}`), "last").length, TERMINAL_HISTORY_LIMIT);
-assert.deepEqual(parseTerminalHistory("[\"ls\", 3, \"\", \"pwd\"]"), ["ls", "pwd"]);
+assert.equal(
+  appendTerminalHistory(
+    Array.from({ length: TERMINAL_HISTORY_LIMIT }, (_, index) => `echo ${index}`),
+    "last"
+  ).length,
+  TERMINAL_HISTORY_LIMIT
+);
+assert.deepEqual(parseTerminalHistory('["ls", 3, "", "pwd"]'), ["ls", "pwd"]);
 assert.deepEqual(parseTerminalHistory("not json"), []);
 assert.deepEqual(parseTerminalHistory(null), []);
 

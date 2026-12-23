@@ -6,8 +6,16 @@ import { NET_GRANT, isRequest } from "@nuriteo/browser-host/preview/protocol";
 
 import { formatMessage } from "#src/i18n/format.ts";
 import { useMessages } from "#src/i18n/i18n-provider.tsx";
-import { PREVIEW_WINDOW_CLOSED_POLL_MS, type StudioShellSession } from "@/projects/studio/_utils/studio-shell-session.ts";
-import { INITIAL_KERNEL_PREVIEW, nextKernelPreview, paneUrl, RESTART_GRACE_MS } from "#src/runtime/kernel/kernel-preview-state.ts";
+import {
+  PREVIEW_WINDOW_CLOSED_POLL_MS,
+  type StudioShellSession
+} from "@/projects/studio/_utils/studio-shell-session.ts";
+import {
+  INITIAL_KERNEL_PREVIEW,
+  nextKernelPreview,
+  paneUrl,
+  RESTART_GRACE_MS
+} from "#src/runtime/kernel/kernel-preview-state.ts";
 import type { StudioKernel } from "#src/runtime/kernel/studio-kernel.ts";
 import { createPreviewOriginUrl, createPreviewWindowUrl } from "#src/runtime/preview-origin-contract.ts";
 import type { PreviewOriginConfiguration } from "#src/runtime/preview-origin-contract.ts";
@@ -20,9 +28,16 @@ const noPorts = (): readonly number[] => NO_PORTS;
 const never = (): (() => void) => () => undefined;
 
 /** A preview origin for guest `port`, minted by the app's binding route; the kernel's preview starts at `/`. */
-async function mintPreviewUrl(configuration: PreviewOriginConfiguration, project: StudioShellSession["project"], port: number): Promise<string> {
+async function mintPreviewUrl(
+  configuration: PreviewOriginConfiguration,
+  project: StudioShellSession["project"],
+  port: number
+): Promise<string> {
   if (configuration.status === "disabled") throw new Error(configuration.message);
-  const { runtimeId } = await issueProjectBinding({ configuration, ownerId: project.ownerId, ownerType: project.ownerType, projectId: project.id }, port);
+  const { runtimeId } = await issueProjectBinding(
+    { configuration, ownerId: project.ownerId, ownerType: project.ownerType, projectId: project.id },
+    port
+  );
   return `${new URL(createPreviewOriginUrl(configuration, runtimeId, port).url).origin}/`;
 }
 
@@ -34,7 +49,11 @@ async function mintPreviewUrl(configuration: PreviewOriginConfiguration, project
  */
 export function useKernelPreview(session: StudioShellSession): void {
   const kernel: StudioKernel | undefined = session.virtualKernel === undefined ? undefined : session.kernel;
-  const ports = useSyncExternalStore(kernel?.subscribe ?? never, kernel?.getPorts ?? noPorts, kernel?.getPorts ?? noPorts);
+  const ports = useSyncExternalStore(
+    kernel?.subscribe ?? never,
+    kernel?.getPorts ?? noPorts,
+    kernel?.getPorts ?? noPorts
+  );
   const [state, dispatch] = useReducer(nextKernelPreview, INITIAL_KERNEL_PREVIEW);
   const latest = useRef(session);
   latest.current = session;
@@ -97,7 +116,9 @@ export function useKernelPreview(session: StudioShellSession): void {
     const grant = (event: MessageEvent): void => {
       const reply = event.ports[0];
       if (!isRequest(event.data) || reply === undefined) return;
-      const port = origins.current.get(event.origin) ?? (event.origin === location.origin && event.source !== null ? windows.current.get(event.source) : undefined);
+      const port =
+        origins.current.get(event.origin) ??
+        (event.origin === location.origin && event.source !== null ? windows.current.get(event.source) : undefined);
       if (port === undefined) return;
       kernel.netPort(port).then(
         (granted) => reply.postMessage({ kind: NET_GRANT }, [granted]),
@@ -154,12 +175,28 @@ export function useKernelPreview(session: StudioShellSession): void {
     const known = state.urls.get(port);
     const ready = (event: MessageEvent): void => {
       const data = event.data as { type?: unknown; previewWindowId?: unknown; version?: unknown } | null;
-      if (event.source !== popup || event.origin !== configuration.applicationOrigin || data?.type !== "nuriteo-preview-window:ready" || data.previewWindowId !== previewWindowId || data.version !== 1) return;
+      if (
+        event.source !== popup ||
+        event.origin !== configuration.applicationOrigin ||
+        data?.type !== "nuriteo-preview-window:ready" ||
+        data.previewWindowId !== previewWindowId ||
+        data.version !== 1
+      )
+        return;
       removeEventListener("message", ready);
       void (known === undefined ? mintPreviewUrl(configuration, current.project, port) : Promise.resolve(known)).then(
         (previewUrl) => {
           origins.current.set(new URL(previewUrl).origin, port);
-          popup.postMessage({ type: "nuriteo-preview-window:initialize", previewWindowId, projectName: current.project.name, url: previewUrl, version: 1 }, configuration.applicationOrigin);
+          popup.postMessage(
+            {
+              type: "nuriteo-preview-window:initialize",
+              previewWindowId,
+              projectName: current.project.name,
+              url: previewUrl,
+              version: 1
+            },
+            configuration.applicationOrigin
+          );
         },
         () => {
           popup.close();

@@ -1,6 +1,4 @@
-export {
-  detectPackageScripts
-} from "./package-detect.ts";
+export { detectPackageScripts } from "./package-detect.ts";
 export type {
   DetectPackageScriptsInput,
   OnboardingDiagnostic,
@@ -26,32 +24,14 @@ export type {
   TemplateRuntime
 } from "./templates.ts";
 
-export {
-  exportProjectZip,
-  importProjectZip
-} from "./zip-adapter.ts";
-export type {
-  ZipExportInput,
-  ZipImportResult,
-  ZipProjectFile
-} from "./zip-adapter.ts";
+export { exportProjectZip, importProjectZip } from "./zip-adapter.ts";
+export type { ZipExportInput, ZipImportResult, ZipProjectFile } from "./zip-adapter.ts";
 
-export {
-  importPublicGitHubRepo,
-  parseGitHubRepoUrl
-} from "./github-import.ts";
-export type {
-  GitHubImportOptions,
-  GitHubRepoRef
-} from "./github-import.ts";
+export { importPublicGitHubRepo, parseGitHubRepoUrl } from "./github-import.ts";
+export type { GitHubImportOptions, GitHubRepoRef } from "./github-import.ts";
 
-export {
-  createProjectHealthCheck
-} from "./health-check.ts";
-export type {
-  ProjectHealthInput,
-  ProjectHealthReport
-} from "./health-check.ts";
+export { createProjectHealthCheck } from "./health-check.ts";
+export type { ProjectHealthInput, ProjectHealthReport } from "./health-check.ts";
 
 export {
   exportMaterializedProjectZip,
@@ -59,7 +39,4 @@ export {
   materializeTemplate,
   materializeZip
 } from "./materialize.ts";
-export type {
-  MaterializeOptions,
-  MaterializedProject
-} from "./materialize.ts";
+export type { MaterializeOptions, MaterializedProject } from "./materialize.ts";

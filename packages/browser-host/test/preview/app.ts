@@ -2,7 +2,10 @@
 import { servePreviewFrames } from "../../src/preview/host.ts";
 
 const PREVIEW = /^http:\/\/p\d+\.preview\.localhost:\d+$/;
-servePreviewFrames(() => window.vk.netPort(), (origin) => PREVIEW.test(origin));
+servePreviewFrames(
+  () => window.vk.netPort(),
+  (origin) => PREVIEW.test(origin)
+);
 
 const preview = {
   url(port: number, path = "/"): string {

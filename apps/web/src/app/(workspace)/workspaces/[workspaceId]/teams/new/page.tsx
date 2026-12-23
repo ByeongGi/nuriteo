@@ -26,12 +26,21 @@ export default async function NewTeamPage({ params }: { readonly params: Promise
           description={w.teams.create.description}
           title={w.teams.create.title}
         />
-        <PageForm><TeamCreateForm organizationId={context.organization.id} workspaceId={workspaceId} /></PageForm>
+        <PageForm>
+          <TeamCreateForm organizationId={context.organization.id} workspaceId={workspaceId} />
+        </PageForm>
       </Page>
     );
   } catch (error) {
     unstable_rethrow(error);
     if (isExplicitlySignedOut(error)) redirect("/sign-in");
-    return <EntryUnavailable title={w.teams.create.loadFailed} description={w.teams.create.loadFailedDescription} reference={safeRequestReference(error)} retryHref={`/workspaces/${encodeURIComponent(workspaceId)}/teams/new`} />;
+    return (
+      <EntryUnavailable
+        title={w.teams.create.loadFailed}
+        description={w.teams.create.loadFailedDescription}
+        reference={safeRequestReference(error)}
+        retryHref={`/workspaces/${encodeURIComponent(workspaceId)}/teams/new`}
+      />
+    );
   }
 }

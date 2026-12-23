@@ -49,8 +49,11 @@ const MAX_INITIAL_PATH_LENGTH = 2_048;
 /** Serializes options to the query string both the embed route and the Studio route read. */
 export function embedUrlSearchParams(options: EmbedUrlOptions): URLSearchParams {
   const params = new URLSearchParams();
-  const files = options.openFile === undefined ? [] : (typeof options.openFile === "string" ? [options.openFile] : options.openFile);
-  const normalized = files.map((file) => normalizeProjectPath(file)).filter((file): file is string => file !== undefined);
+  const files =
+    options.openFile === undefined ? [] : typeof options.openFile === "string" ? [options.openFile] : options.openFile;
+  const normalized = files
+    .map((file) => normalizeProjectPath(file))
+    .filter((file): file is string => file !== undefined);
   if (normalized.length > 0) params.set("file", normalized.join(","));
   if (options.view !== undefined && options.view !== "both") params.set("view", options.view);
   if (options.terminal !== undefined) params.set("terminal", options.terminal ? "1" : "0");

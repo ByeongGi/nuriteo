@@ -10,7 +10,8 @@ const nativeAddonResult = {
   args: ["run", "postinstall"],
   cwd: "/workspace/app",
   commandKind: "run-script",
-  stderr: "native fallback is unsupported without a proven WASM adapter or browser polyfill: lightningcss-darwin-arm64\n",
+  stderr:
+    "native fallback is unsupported without a proven WASM adapter or browser polyfill: lightningcss-darwin-arm64\n",
   error: {
     code: "ERR_PM_NATIVE_ADDON_UNSUPPORTED",
     message: "native addon execution is unsupported"
@@ -26,7 +27,10 @@ assert.match(diagnostic.message, /npm/);
 const recovery = createPackageManagerRecoveryDiagnostic(nativeAddonResult, ["install log"]);
 assert.equal(recovery.diagnostic.code, "ERR_PM_NATIVE_ADDON_UNSUPPORTED");
 assert.equal(recovery.recovery.blocked, true);
-assert.deepEqual(recovery.recovery.actions.map((action) => action.kind), ["open-docs", "export-support-bundle"]);
+assert.deepEqual(
+  recovery.recovery.actions.map((action) => action.kind),
+  ["open-docs", "export-support-bundle"]
+);
 assert.equal(recovery.supportBundle.diagnostics[0].source, "package-manager");
 assert.match(recovery.supportBundle.logs.join("\n"), /install log/);
 

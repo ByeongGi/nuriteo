@@ -38,7 +38,9 @@ function StudioShellFallback() {
         {navigation?.back}
         <h1 className={barStyles.title()}>{navigation?.projectName}</h1>
       </header>
-      <StudioBootPanel busy title={t.studio.preparing}><p role="status">{t.studio.loadingEditor}</p></StudioBootPanel>
+      <StudioBootPanel busy title={t.studio.preparing}>
+        <p role="status">{t.studio.loadingEditor}</p>
+      </StudioBootPanel>
     </div>
   );
 }
@@ -55,10 +57,18 @@ interface Props {
 }
 
 export function ProjectStudioScreen(props: Props) {
-  const { commitProject, etag, openCount, project, reopenProject } = useProjectStudioScreen(props.project, props.projectEtag);
+  const { commitProject, etag, openCount, project, reopenProject } = useProjectStudioScreen(
+    props.project,
+    props.projectEtag
+  );
 
   return (
-    <ProjectStudioFrame project={project} userId={props.userId} workspaceLabel={props.workspaceLabel} workspaceScope={props.workspaceScope}>
+    <ProjectStudioFrame
+      project={project}
+      userId={props.userId}
+      workspaceLabel={props.workspaceLabel}
+      workspaceScope={props.workspaceScope}
+    >
       <ProjectIdeShell
         key={`${props.workspaceScope}:${project.id}:${project.state}:${openCount}`}
         {...(props.runtimeAssetRevision === undefined ? {} : { assetRevision: props.runtimeAssetRevision })}
@@ -75,7 +85,13 @@ export function ProjectStudioScreen(props: Props) {
   );
 }
 
-export function ProjectStudioFrame({ children, project, userId, workspaceLabel, workspaceScope }: Readonly<{
+export function ProjectStudioFrame({
+  children,
+  project,
+  userId,
+  workspaceLabel,
+  workspaceScope
+}: Readonly<{
   children: ReactNode;
   project: Project;
   userId?: string | undefined;
@@ -92,28 +108,63 @@ export function ProjectStudioFrame({ children, project, userId, workspaceLabel, 
   const t = useMessages();
 
   const navigation = {
-    back: <Link href={workspaceHref} className={barStyles.back()} aria-label={formatMessage(t.studio.backToProjects, { workspace: workspaceLabel })} title={formatMessage(t.studio.projectsOf, { workspace: workspaceLabel })}><StudioIcon name="back" /></Link>,
+    back: (
+      <Link
+        href={workspaceHref}
+        className={barStyles.back()}
+        aria-label={formatMessage(t.studio.backToProjects, { workspace: workspaceLabel })}
+        title={formatMessage(t.studio.projectsOf, { workspace: workspaceLabel })}
+      >
+        <StudioIcon name="back" />
+      </Link>
+    ),
     menuLinks: (
       <>
-        <MenuLinkItem className={menuLinkClass} render={<Link href={historyHref}>{t.studio.versionsAndRecovery}</Link>} />
+        <MenuLinkItem
+          className={menuLinkClass}
+          render={<Link href={historyHref}>{t.studio.versionsAndRecovery}</Link>}
+        />
         <MenuLinkItem className={menuLinkClass} render={<Link href={settingsHref}>{t.studio.manageProject}</Link>} />
-        <MenuLinkItem className={menuLinkClass} render={<Link href={`${projectBaseHref}/${encodeURIComponent(project.id)}/settings/share`}>{t.studio.shareLink}</Link>} />
+        <MenuLinkItem
+          className={menuLinkClass}
+          render={
+            <Link href={`${projectBaseHref}/${encodeURIComponent(project.id)}/settings/share`}>
+              {t.studio.shareLink}
+            </Link>
+          }
+        />
         <MenuItem onClick={() => setIsDuplicating(true)}>
           <StudioIcon name="copy" />
           <span>{t.studio.duplicateProject}</span>
         </MenuItem>
         {/* A new tab, so leaving for help never puts the local draft at risk. */}
-        <MenuLinkItem className={menuLinkClass} render={<a href="/help" rel="noopener" target="_blank">{t.studio.help}</a>} />
+        <MenuLinkItem
+          className={menuLinkClass}
+          render={
+            <a href="/help" rel="noopener" target="_blank">
+              {t.studio.help}
+            </a>
+          }
+        />
       </>
     ),
-    ...(origin === undefined ? {} : { origin: <ProjectOriginLabel className="min-w-0 truncate text-xs max-[48rem]:hidden" summary={origin} /> }),
+    ...(origin === undefined
+      ? {}
+      : { origin: <ProjectOriginLabel className="min-w-0 truncate text-xs max-[48rem]:hidden" summary={origin} /> }),
     links: [
       { href: workspaceHref, label: formatMessage(t.studio.projectsOf, { workspace: workspaceLabel }) },
       { href: historyHref, label: t.studio.versionsAndRecovery },
       { href: settingsHref, label: t.studio.manageProject }
     ],
     projectName: project.name,
-    restoreLink: <Link className={buttonVariants({ className: "mt-3 justify-self-center no-underline", variant: "primary" })} href={settingsHref}>{t.studio.goToManageProject}</Link>
+    restoreLink: (
+      <Link
+        className={buttonVariants({ className: "mt-3 justify-self-center no-underline", variant: "primary" })}
+        href={settingsHref}
+      >
+        {t.studio.goToManageProject}
+      </Link>
+    )
   };
 
   return (
