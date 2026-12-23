@@ -117,6 +117,8 @@
     "build:wali-probe": "node tests/fixtures/wali-probe/build.ts && node tests/fixtures/wali-libc/build.ts",
     "build:wali-git": "node tests/fixtures/wali-git/build.ts",
     "test:wali-git": "node packages/process-runtime/test/wali-git.test.ts",
+    "build:wali-rust": "node tests/fixtures/wali-rust/build.ts",
+    "test:wali-rust": "node packages/process-runtime/test/wali-rust.test.ts",
     "test:wali": "node packages/process-runtime/test/wali.test.ts && node packages/process-runtime/test/wali-libc.test.ts",
     "build:wasi-ripgrep": "node tests/fixtures/wasi-ripgrep/build.ts",
     "test:wasi-ripgrep": "node packages/process-runtime/test/wasm-ripgrep.test.ts",
