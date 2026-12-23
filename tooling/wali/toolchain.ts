@@ -44,8 +44,11 @@ const WALI_MUSL_COMMIT = "243ec00c3ffb910375db487d7eb24ea76d1e2c9f";
  * - setjmp: `setjmp` and `longjmp` are imports, and an engine cannot unwind a wasm stack for
  *   an import. The patch makes them plain functions for the compiler to lower to wasm
  *   exceptions (`SJLJ`) and adds the runtime that lowering calls.
+ * - fork: `fork` and `vfork` become a macro around `setjmp`. The child runs on in the parent's
+ *   instance; its `execve` or `_exit` has the host start a real process and jumps back, so
+ *   fork returns the pid in the parent (`wali.SYS_nuriteo_fork`, `SYS_nuriteo_fork_exit`).
  */
-const PATCHES = ["exit", "spawn", "setjmp"].map((name) =>
+const PATCHES = ["exit", "spawn", "setjmp", "fork"].map((name) =>
   fileURLToPath(new URL(`./wali-musl-${name}.patch`, import.meta.url))
 );
 
