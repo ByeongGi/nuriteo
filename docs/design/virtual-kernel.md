@@ -24,7 +24,7 @@
 |---|---|---|
 | G1 | 실제 npm CLI와 Vite가 고치지 않고 동작한다 | 동작한다. `pnpm test:npm-chrome`, `pnpm test:preview-vite-chrome`, `pnpm test:module-loader-vite` |
 | G2 | 실제 Next.js의 dev, build, start가 동작한다 | 동작한다. 묶음기 기본값은 webpack이다(8.5.9절). `pnpm test:next-chrome`, `pnpm test:next-default-chrome` |
-| G3 | 다시 빌드한 C, Rust 프로그램(git 등)이 동작한다 | WASI preview 1 명령이 프로세스로 돈다(`pnpm test:processes`, `pnpm test:processes-chrome`, Studio 터미널은 `pnpm test:kernel-terminal-chrome`). Linux ABI는 WALI를 쓰고 실행기 쪽이 있다(`pnpm test:wali`). 그 libc의 빌드, 소켓, 프로세스 생성, git은 아직이다([계획](virtual-kernel-g3.md)) |
+| G3 | 다시 빌드한 C, Rust 프로그램(git 등)이 동작한다 | WASI preview 1 명령이 프로세스로 돈다(`pnpm test:processes`, `pnpm test:processes-chrome`, Studio 터미널은 `pnpm test:kernel-terminal-chrome`). Linux ABI는 WALI이고, wali-musl로 링크한 C 프로그램이 소켓과 시그널 처리기까지 호스트와 같은 결과를 낸다(`pnpm test:wali`). 프로세스 생성과 git은 아직이다([계획](virtual-kernel-g3.md)) |
 | G4 | CPU 번역기를 거친 Linux 바이너리가 동작한다 | 시작하지 않았다. 커널은 ELF를 알아보지만 실행기가 없다 |
 
 G1에는 눈에 덜 띄는 요구가 들어 있다. Vite 8은 Rolldown을 쓰고, 이 환경에서 Rolldown은 wasm 바인딩(`@rolldown/binding-wasm32-wasi`)으로 돈다. 그 바인딩이 `node:wasi`와 `worker_threads`를 쓰므로 둘 다 G1의 범위다.
@@ -1018,7 +1018,7 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 
 - `fork`, `clone`, `execve`가 없다. 프로세스는 `nuriteo_spawn`으로만 만든다. `fork`에 의존하는 JS 도구는 동작하지 않는다.
 - `timerfd_*`, `pselect6`, `mknodat`, `flock`, `fallocate`, `sendfile`, `splice`, `copy_file_range`, `memfd_create`, `setitimer`는 `ENOSYS`다. 그래서 `mkfifo`와 장치 파일이 없다. libuv는 `timerfd`와 `pselect6`을 쓰지 않는다. 전체 목록은 `packages/protocol/syscall-status.md`에 있다.
-- wasm 실행기는 WASI preview 1 명령과 WALI 프로그램을 돌린다. WASI에는 작업 디렉터리, 프로세스 생성, 시그널 처리기, 소켓이 없다. WALI 쪽은 소켓, 스레드, 프로세스 생성이 아직 없다([G3 계획](virtual-kernel-g3.md) 4절, 5절). ELF 실행기는 없다(G4).
+- wasm 실행기는 WASI preview 1 명령과 WALI 프로그램을 돌린다. WASI에는 작업 디렉터리, 프로세스 생성, 시그널 처리기, 소켓이 없다. WALI 쪽은 스레드, 프로세스 생성, `epoll`이 아직 없다([G3 계획](virtual-kernel-g3.md) 4절, 5절). ELF 실행기는 없다(G4).
 - 시스템 콜 없이 도는 JS 무한 루프는 `SIGINT`를 받지 못한다. `SIGKILL`만 끝낸다.
 - 한 파일은 1 GiB까지다.
 - 한 프로젝트는 한 탭에서만 열린다. 두 번째 탭은 `held-elsewhere`를 받는다.

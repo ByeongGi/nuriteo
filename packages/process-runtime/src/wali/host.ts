@@ -6,7 +6,8 @@
 // layouts that differ are converted here. Memory mappings live in the wasm memory (./arena.ts).
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
-import type { IoctlRequest, Rusage, Siginfo, Stat, Sys, Timespec } from "../../../protocol/src/sys/index.ts";
+import type { IoctlRequest, Rusage, Siginfo, SockAddr, Stat, Sys, Timespec } from "../../../protocol/src/sys/index.ts";
+import { decodeSockaddr, encodeSockaddr } from "../../../protocol/src/sys/socket.ts";
 import { Killed } from "../runner.ts";
 import type { Signals } from "../signals.ts";
 import { Arena, PAGE, pageUp } from "./arena.ts";
@@ -460,6 +461,25 @@ function mmap(
   return at;
 }
 
+/** The socket address at `ptr`; its layout is the kernel's. */
+function readAddress(host: Wali, ptr: number, length: number): SockAddr {
+  try {
+    return decodeSockaddr(host.span(ptr, length >>> 0));
+  } catch (error) {
+    if (error instanceof RangeError) return fail(length >>> 0 < 2 ? ERRNO.EINVAL : ERRNO.EAFNOSUPPORT);
+    throw error;
+  }
+}
+
+/** Writes `addr` as far as the caller's room goes and its whole length to `*lengthPtr`, as Linux does. */
+function writeAddress(host: Wali, ptr: number, lengthPtr: number, addr: SockAddr | null): void {
+  if (ptr === 0 || lengthPtr === 0 || addr === null) return;
+  const length = host.fields(lengthPtr, 4);
+  const encoded = encodeSockaddr(addr);
+  host.put(ptr, encoded.subarray(0, Math.min(encoded.byteLength, length.getUint32(0, true))));
+  length.setUint32(0, encoded.byteLength, true);
+}
+
 const CALLS: Readonly<Record<string, Call>> = {
   read(host, [fd = 0, ptr = 0, count = 0]) {
     const into = host.span(ptr, count >>> 0);
@@ -523,6 +543,16 @@ const CALLS: Readonly<Record<string, Call>> = {
     const call = known.dir === "in" ? [known.name, host.span(ptr, known.size)] : ([known.name] as readonly unknown[]);
     const out = host.sys.ioctl(fd, ...(call as unknown as IoctlRequest));
     if (known.dir === "out") host.put(ptr, out.subarray(0, known.size));
+    return 0;
+  },
+  // The kernel has the descriptor form only.
+  truncate(host, [path = 0, length = 0]) {
+    const fd = host.sys.openat(AT.AT_FDCWD, host.path(path), O.O_WRONLY | O.O_CLOEXEC, 0);
+    try {
+      host.sys.ftruncate(fd, length);
+    } finally {
+      host.sys.close(fd);
+    }
     return 0;
   },
   ftruncate(host, [fd = 0, length = 0]) {
@@ -854,6 +884,69 @@ const CALLS: Readonly<Record<string, Call>> = {
     ),
   ppoll: (host, [ptr = 0, count = 0, timeout = 0, mask = 0, size = 0]) =>
     poll(host, ptr, count, timeout === 0 ? null : readTimespec(host, timeout), sigset(host, mask, size)),
+
+  socket: (host, [domain = 0, type = 0, protocol = 0]) => host.sys.socket(domain, type, protocol),
+  socketpair(host, [domain = 0, type = 0, protocol = 0, ptr = 0]) {
+    const fields = host.fields(ptr, 8);
+    const [first, second] = host.sys.socketpair(domain, type, protocol);
+    fields.setInt32(0, first, true);
+    fields.setInt32(4, second, true);
+    return 0;
+  },
+  bind(host, [fd = 0, addr = 0, length = 0]) {
+    host.sys.bind(fd, readAddress(host, addr, length));
+    return 0;
+  },
+  connect(host, [fd = 0, addr = 0, length = 0]) {
+    host.sys.connect(fd, readAddress(host, addr, length));
+    return 0;
+  },
+  listen(host, [fd = 0, backlog = 0]) {
+    host.sys.listen(fd, backlog);
+    return 0;
+  },
+  accept(host, [fd = 0, addr = 0, length = 0]) {
+    const accepted = host.sys.accept(fd);
+    writeAddress(host, addr, length, accepted.addr);
+    return accepted.fd;
+  },
+  accept4(host, [fd = 0, addr = 0, length = 0, flags = 0]) {
+    const accepted = host.sys.accept4(fd, flags);
+    writeAddress(host, addr, length, accepted.addr);
+    return accepted.fd;
+  },
+  getsockname(host, [fd = 0, addr = 0, length = 0]) {
+    writeAddress(host, addr, length, host.sys.getsockname(fd));
+    return 0;
+  },
+  getpeername(host, [fd = 0, addr = 0, length = 0]) {
+    writeAddress(host, addr, length, host.sys.getpeername(fd));
+    return 0;
+  },
+  sendto: (host, [fd = 0, ptr = 0, count = 0, flags = 0, addr = 0, length = 0]) =>
+    host.sys.sendto(fd, host.span(ptr, count >>> 0), flags, addr === 0 ? null : readAddress(host, addr, length)),
+  recvfrom(host, [fd = 0, ptr = 0, count = 0, flags = 0, addr = 0, length = 0]) {
+    const into = host.span(ptr, count >>> 0);
+    const received = host.sys.recvfrom(fd, into.byteLength, flags);
+    into.set(received.buf);
+    writeAddress(host, addr, length, received.src_addr);
+    return received.buf.byteLength;
+  },
+  setsockopt(host, [fd = 0, level = 0, name = 0, value = 0, length = 0]) {
+    host.sys.setsockopt(fd, level, name, host.span(value, length >>> 0));
+    return 0;
+  },
+  getsockopt(host, [fd = 0, level = 0, name = 0, value = 0, lengthPtr = 0]) {
+    const length = host.fields(lengthPtr, 4);
+    const option = host.sys.getsockopt(fd, level, name, host.span(value, length.getUint32(0, true)).byteLength);
+    host.put(value, option);
+    length.setUint32(0, option.byteLength, true);
+    return 0;
+  },
+  shutdown(host, [fd = 0, how = 0]) {
+    host.sys.shutdown(fd, how);
+    return 0;
+  },
 
   // One thread: nothing else can change the word or wake a waiter, so a wait that would block
   // can only end by its timeout or by a signal.
