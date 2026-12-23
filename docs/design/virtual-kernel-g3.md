@@ -133,7 +133,7 @@ ripgrep은 판을 고정해 호스트와 대조한다. `pnpm build:wasi-ripgrep`
 
 **레코드 잠금.** `fcntl`의 `F_GETLK`, `F_SETLK`, `F_SETLKW`는 커널의 잠금 표(`crates/system-core/src/vfs/locks.rs`)로 간다. 잠금은 inode의 바이트 범위에 걸리고 주인은 프로세스다. 한 프로세스의 잠금끼리는 부딪치지 않고 새 잠금이 같은 바이트의 옛 것을 바꾼다. 프로세스가 그 파일의 디스크립터를 어느 것이든 닫으면 그 파일에 건 잠금이 모두 풀리고, 끝나면 전부 풀린다. 자식은 물려받지 않는다. `F_SETLKW`는 막는 잠금이 풀리거나 약해질 때까지 멈추고, 서로 기다리는 고리가 되면 `EDEADLK`다. 커널의 `fcntl`은 셋째 인자를 수로만 받으므로 `struct flock`은 확장 호출 `nuriteo_fcntl_lock`으로 값째 건넨다. WALI 호스트의 `fcntl`이 세 명령을 그리로 보낸다. 커널 시험(`crates/system-core/tests/locks.rs`) 일곱 가지와 프로브의 `lock`(부모의 잠금을 자식이 보는 것, 기다리다 받는 것, 종료와 `close`로 풀리는 것)이 확인한다.
 
-WALI 저장소의 미리 빌드된 sqlite3 3.45.0(`examples/precompiled/sqlite/sqlite3.wasm`)도 손으로 돌려 봤다. 기본 VFS(잠금을 쓴다)로 파일 DB를 만들고, 따로 띄운 실행에서 고치고 읽고 `integrity_check`가 `ok`다. WAL 모드는 되지 않는다. 켠 뒤의 첫 질의가 `disk I/O error`인데, WAL이 쓰는 공유 메모리 파일(`-shm`)의 쓰기 가능한 공유 `mmap`이 없어서일 것으로 본다. 저장소의 시험에는 넣지 않았다.
+WALI 저장소의 미리 빌드된 sqlite3 3.45.0(`examples/precompiled/sqlite/sqlite3.wasm`)도 손으로 돌려 봤다. 기본 VFS(잠금을 쓴다)로 파일 DB를 만들고, 따로 띄운 실행에서 고치고 읽고 `integrity_check`가 `ok`다. WAL 모드는 `locking_mode=EXCLUSIVE`일 때만 된다. 그때는 sqlite가 WAL 색인을 자기 메모리에 두고, 그렇게 만든 DB를 따로 띄운 실행들이 고치고 읽고 검사한다. 기본 잠금 모드의 WAL은 `disk I/O error`다. 색인 파일(`-shm`)을 쓰기 가능한 공유 `mmap`으로 여는데 호스트가 그것을 `ENODEV`로 거절하기 때문이다. 프로세스마다 메모리가 따로라 한쪽의 쓰기가 다른 쪽에 바로 보이게 할 수 없고, 되는 척하면 sqlite가 DB를 망가뜨릴 수 있어 거절로 둔다. 저장소의 시험에는 넣지 않았다.
 
 **컴파일러.** clang 23이 `wasm32-unknown-linux-muslwali`를 안다. wasi-sdk 34가 그 clang과 wasm-ld를 담고 있어 LLVM 배포판(1.5 GB)을 받을 필요가 없다. rustc의 대상 이름 `wasm32-wali-linux-musl`을 clang에 주면 `long`이 32비트로 컴파일된다. clang의 드라이버가 찾는 `crt1.o`와 builtins의 자리가 이 sysroot, 이 SDK와 달라서 `-nostdlib`으로 직접 건다. builtins는 wasi-sdk의 스레드판을 쓴다. WALI 저장소가 쓰는 것도 wasi-sdk의 builtins다.
 
