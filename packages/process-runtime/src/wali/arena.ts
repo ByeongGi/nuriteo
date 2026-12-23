@@ -20,8 +20,26 @@ export function pageUp(length: number): number {
   return Math.ceil(length / PAGE) * PAGE;
 }
 
+/** Words of the shared state: a lock, then the fields, then the free list as pairs. */
+const LOCK = 0;
+const BASE = 1;
+const TOP = 2;
+const HIGH = 3;
+const SEEN = 4;
+const FREE_COUNT = 5;
+const FREE = 6;
+/** Ranges the free list can hold; a program reaches it only by freeing every other page. */
+const FREE_LIMIT = 8192;
+
+/**
+ * The fields below are a working copy. The arena's state is in a shared buffer, because every
+ * thread of a process has its own instance of this class over the one memory: each public
+ * method takes the lock, loads the copy, works on it and stores it back.
+ */
 export class Arena {
   readonly #memory: ArenaMemory;
+  readonly #state: Int32Array;
+  readonly #words: Uint32Array;
   /** The first address the arena may hand out: the end of the memory the module started with. */
   readonly base: number;
   /** Every page in `[base, top)` is mapped or on the free list. */
@@ -33,21 +51,91 @@ export class Arena {
   /** Unmapped ranges inside `[base, top)`: sorted, disjoint, never touching each other or `top`. */
   #free: Range[] = [];
 
-  constructor(memory: ArenaMemory) {
+  /** A new arena over `memory`, or with `state` the arena another thread made over it. */
+  constructor(memory: ArenaMemory, state?: SharedArrayBuffer) {
     this.#memory = memory;
-    this.base = pageUp(memory.size());
+    const buffer = state ?? new SharedArrayBuffer((FREE + FREE_LIMIT * 2) * 4);
+    this.#state = new Int32Array(buffer);
+    this.#words = new Uint32Array(buffer);
+    if (state === undefined) {
+      this.#words[BASE] = pageUp(memory.size());
+      this.#words[TOP] = this.#words[BASE];
+      this.#words[HIGH] = this.#words[BASE];
+      this.#words[SEEN] = memory.size();
+    }
+    this.base = this.#words[BASE] ?? 0;
     this.#top = this.base;
     this.#high = this.base;
     this.#seen = memory.size();
   }
 
+  /** What a thread's arena is made with. */
+  get state(): SharedArrayBuffer {
+    return this.#state.buffer as SharedArrayBuffer;
+  }
+
+  /** Runs `work` on the shared state with the lock held. */
+  #locked<T>(work: () => T): T {
+    while (Atomics.compareExchange(this.#state, LOCK, 0, 1) !== 0) Atomics.wait(this.#state, LOCK, 1, 10);
+    try {
+      const words = this.#words;
+      this.#top = words[TOP] ?? 0;
+      this.#high = words[HIGH] ?? 0;
+      this.#seen = words[SEEN] ?? 0;
+      this.#free = Array.from({ length: words[FREE_COUNT] ?? 0 }, (_, index): Range => [
+        words[FREE + index * 2] ?? 0,
+        words[FREE + index * 2 + 1] ?? 0
+      ]);
+      const result = work();
+      if (this.#free.length > FREE_LIMIT) throw new RangeError("the arena's free list is full");
+      words[TOP] = this.#top;
+      words[HIGH] = this.#high;
+      words[SEEN] = this.#seen;
+      words[FREE_COUNT] = this.#free.length;
+      this.#free.forEach(([start, end], index) => {
+        words[FREE + index * 2] = start;
+        words[FREE + index * 2 + 1] = end;
+      });
+      return result;
+    } finally {
+      Atomics.store(this.#state, LOCK, 0);
+      Atomics.notify(this.#state, LOCK, 1);
+    }
+  }
+
   /** Whether `[addr, addr + length)` lies in pages the arena has handed out or freed. */
   owns(addr: number, length: number): boolean {
-    return addr % PAGE === 0 && addr >= this.base && addr + pageUp(length) <= this.#top;
+    return this.#locked(() => this.#owns(addr, length));
   }
 
   /** Maps `length` bytes of zeros anywhere; undefined when the memory cannot grow that far. */
   map(length: number): number | undefined {
+    return this.#locked(() => this.#map(length));
+  }
+
+  /** Maps zeros over pages the arena already owns, as `MAP_FIXED` does; false for any other address. */
+  mapAt(addr: number, length: number): boolean {
+    return this.#locked(() => this.#mapAt(addr, length));
+  }
+
+  /** Unmaps the pages of `[addr, addr + length)` the arena owns; false when `addr` is not on a page. */
+  unmap(addr: number, length: number): boolean {
+    return this.#locked(() => this.#unmap(addr, length));
+  }
+
+  /**
+   * `mremap`: resizes the mapping at `addr` in place when the pages after it are free, and
+   * otherwise moves it if `mayMove`. Returns the new address, or undefined when it cannot.
+   */
+  remap(addr: number, oldLength: number, newLength: number, mayMove: boolean): number | undefined {
+    return this.#locked(() => this.#remap(addr, oldLength, newLength, mayMove));
+  }
+
+  #owns(addr: number, length: number): boolean {
+    return addr % PAGE === 0 && addr >= this.base && addr + pageUp(length) <= this.#top;
+  }
+
+  #map(length: number): number | undefined {
     const size = pageUp(length);
     if (size === 0) return undefined;
     const index = this.#free.findIndex(([start, end]) => end - start >= size);
@@ -62,9 +150,8 @@ export class Arena {
     return this.#extend(size);
   }
 
-  /** Maps zeros over pages the arena already owns, as `MAP_FIXED` does; false for any other address. */
-  mapAt(addr: number, length: number): boolean {
-    if (!this.owns(addr, length)) return false;
+  #mapAt(addr: number, length: number): boolean {
+    if (!this.#owns(addr, length)) return false;
     const end = addr + pageUp(length);
     this.#free = this.#free.flatMap(([start, stop]): Range[] => {
       if (stop <= addr || start >= end) return [[start, stop]];
@@ -77,8 +164,7 @@ export class Arena {
     return true;
   }
 
-  /** Unmaps the pages of `[addr, addr + length)` the arena owns; false when `addr` is not on a page. */
-  unmap(addr: number, length: number): boolean {
+  #unmap(addr: number, length: number): boolean {
     if (addr % PAGE !== 0) return false;
     const start = Math.max(addr, this.base);
     const end = Math.min(addr + pageUp(length), this.#top);
@@ -102,16 +188,12 @@ export class Arena {
     return true;
   }
 
-  /**
-   * `mremap`: resizes the mapping at `addr` in place when the pages after it are free, and
-   * otherwise moves it if `mayMove`. Returns the new address, or undefined when it cannot.
-   */
-  remap(addr: number, oldLength: number, newLength: number, mayMove: boolean): number | undefined {
+  #remap(addr: number, oldLength: number, newLength: number, mayMove: boolean): number | undefined {
     const oldSize = pageUp(oldLength);
     const newSize = pageUp(newLength);
-    if (newSize === 0 || !this.owns(addr, oldSize)) return undefined;
+    if (newSize === 0 || !this.#owns(addr, oldSize)) return undefined;
     if (newSize <= oldSize) {
-      this.unmap(addr + newSize, oldSize - newSize);
+      this.#unmap(addr + newSize, oldSize - newSize);
       return addr;
     }
     const tail = addr + oldSize;
@@ -120,15 +202,15 @@ export class Arena {
       if (grown === tail) return addr;
       if (grown === undefined && !mayMove) return undefined;
       // The program's own pages came in between; what was taken past them goes back.
-      if (grown !== undefined) this.unmap(grown, newSize - oldSize);
+      if (grown !== undefined) this.#unmap(grown, newSize - oldSize);
     }
     const next = this.#free.find(([start, end]) => start <= tail && end >= addr + newSize);
-    if (next !== undefined && this.mapAt(tail, newSize - oldSize)) return addr;
+    if (next !== undefined && this.#mapAt(tail, newSize - oldSize)) return addr;
     if (!mayMove) return undefined;
-    const moved = this.map(newSize);
+    const moved = this.#map(newSize);
     if (moved === undefined) return undefined;
     this.#memory.move(moved, addr, oldSize);
-    this.unmap(addr, oldSize);
+    this.#unmap(addr, oldSize);
     return moved;
   }
 

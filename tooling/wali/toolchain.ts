@@ -176,6 +176,8 @@ export function compileWali(sources: readonly string[], out: string, options: { 
     ...(root === undefined ? [] : [`-L${path.join(root, "lib")}`, "-lc", BUILTINS(sdk)]),
     "-Wl,--shared-memory",
     "-Wl,--max-memory=2147483648",
+    // A thread is a second instance on the first one's memory, so the memory is the host's to give.
+    ...(root === undefined ? [] : ["-Xlinker", "--import-memory=wali,memory"]),
     // A signal handler is a function table index, so the host needs the table.
     "-Wl,--export-table",
     "-o",

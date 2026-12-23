@@ -234,7 +234,8 @@ try {
         for (const argv of [
           ["probe", "jump"],
           ["probe", "spawn", "/workspace/libc-probe.wasm"],
-          ["probe", "fork", "/workspace/libc-probe.wasm"]
+          ["probe", "fork", "/workspace/libc-probe.wasm"],
+          ["probe", "threads"]
         ]) {
           const [libcRead, libcWrite] = await shell.pipe2(O.O_CLOEXEC);
           const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, "/workspace/libc-probe.wasm", {
@@ -328,7 +329,7 @@ try {
     );
   }
   if (libcPath !== undefined) {
-    const [jump, spawned, forked] = result.libcRuns;
+    const [jump, spawned, forked, threads] = result.libcRuns;
     assert.match(
       jump?.text ?? "",
       /^setjmp 0 on round 0\nsetjmp 10 on round 1\n[^]*out of the handler 2 times, still blocked 0\n/u,
@@ -347,6 +348,12 @@ try {
       "fork and exec in Chrome"
     );
     assert.deepEqual(forked?.status, { kind: "exited", code: 0 });
+    assert.match(
+      threads?.text ?? "",
+      /^thread 1 returned 11\n[^]*counter 80000, the main thread's own 7\nin turn: abcd\nechoed to a thread\n$/u,
+      "threads of a libc program in Chrome"
+    );
+    assert.deepEqual(threads?.status, { kind: "exited", code: 0 });
   }
   assert.deepEqual(
     result.snapshot.processes.map((process) => process.runner),
