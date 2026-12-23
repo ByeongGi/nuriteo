@@ -3,7 +3,7 @@
 // this machine, so a test compares the two outputs. Nothing here may print what differs
 // between machines: no ids, inode numbers, times or addresses.
 //
-//   probe <args|env|upper|cat|files|mem|signal|pipe|socket|spawn|sigstate|shell|jump|time|format|exit|atexit|abort> ...
+//   probe <args|env|upper|cat|files|mem|signal|pipe|socket|spawn|sigstate|shell|jump|fork|time|format|exit|atexit|abort> ...
 #define _DEFAULT_SOURCE
 #define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
@@ -461,6 +461,121 @@ static int run_jump(void) {
   return 0;
 }
 
+/** fork and exec, the way a program written for Unix starts a child. Everything is in one
+ *  function: where fork is an emulation, its caller has to be running still at the exec. */
+static int run_fork(char *self) {
+  int status;
+  setvbuf(stdout, NULL, _IONBF, 0);
+
+  pid_t pid = fork();
+  if (pid == 0) {
+    execl(self, "probe", "args", "from", "fork's child", (char *)NULL);
+    _exit(126);
+  }
+  pid_t reaped = waitpid(pid, &status, 0);
+  printf("exec: a pid %d, reaped ours %d, exit %d\n", pid > 0, reaped == pid, WEXITSTATUS(status));
+
+  // The child sends its output down a pipe and moves to another directory first.
+  int ends[2];
+  char buffer[256];
+  pipe(ends);
+  pid = fork();
+  if (pid == 0) {
+    close(ends[0]);
+    dup2(ends[1], 1);
+    dup2(ends[1], 2);
+    close(ends[1]);
+    chdir("/");
+    execl(self, "probe", "format", (char *)NULL);
+    _exit(126);
+  }
+  close(ends[1]);
+  size_t total = 0;
+  for (ssize_t got; (got = read(ends[0], buffer + total, sizeof buffer - 1 - total)) > 0;) total += (size_t)got;
+  buffer[total] = 0;
+  close(ends[0]);
+  waitpid(pid, &status, 0);
+  char *last = strstr(buffer, "getcwd");
+  printf("redirected: exit %d, %s", WEXITSTATUS(status), last == NULL ? "nothing\n" : last);
+
+  // A failed exec: the child reports errno through a close-on-exec pipe and leaves.
+  int notify[2];
+  int failure = 0;
+  pipe(notify);
+  fcntl(notify[1], F_SETFD, FD_CLOEXEC);
+  pid = fork();
+  if (pid == 0) {
+    close(notify[0]);
+    execl("./no-such-program", "none", (char *)NULL);
+    int code = errno;
+    write(notify[1], &code, sizeof code);
+    _exit(127);
+  }
+  close(notify[1]);
+  ssize_t told = read(notify[0], &failure, sizeof failure);
+  close(notify[0]);
+  waitpid(pid, &status, 0);
+  printf("failed exec: told %zd %s, exit %d\n", told, strerror(failure), WEXITSTATUS(status));
+
+  // The same pipe when exec succeeds: it closes, and the parent reads end of file.
+  pipe(notify);
+  fcntl(notify[1], F_SETFD, FD_CLOEXEC);
+  pid = fork();
+  if (pid == 0) {
+    close(notify[0]);
+    execl(self, "probe", "exit", "4", (char *)NULL);
+    _exit(127);
+  }
+  close(notify[1]);
+  told = read(notify[0], &failure, sizeof failure);
+  close(notify[0]);
+  waitpid(pid, &status, 0);
+  printf("good exec: told %zd, exit %d\n", told, WEXITSTATUS(status));
+
+  // A child that leaves without exec.
+  pid = fork();
+  if (pid == 0) _exit(5);
+  waitpid(pid, &status, 0);
+  printf("no exec: exited %d with %d\n", WIFEXITED(status), WEXITSTATUS(status));
+
+  // Signals set up between fork and exec reach the program.
+  signal(SIGTERM, SIG_IGN);
+  signal(SIGUSR2, SIG_IGN);
+  pid = fork();
+  if (pid == 0) {
+    sigset_t mask;
+    sigemptyset(&mask);
+    sigaddset(&mask, SIGUSR1);
+    sigprocmask(SIG_BLOCK, &mask, NULL);
+    signal(SIGTERM, SIG_DFL);
+    execl(self, "probe", "sigstate", (char *)NULL);
+    _exit(126);
+  }
+  waitpid(pid, &status, 0);
+  sigset_t ours;
+  sigprocmask(SIG_BLOCK, NULL, &ours);
+  struct sigaction term;
+  sigaction(SIGTERM, NULL, &term);
+  printf("the parent keeps its own: USR1 blocked %d, TERM ignored %d\n", sigismember(&ours, SIGUSR1),
+         term.sa_handler == SIG_IGN);
+  signal(SIGTERM, SIG_DFL);
+  signal(SIGUSR2, SIG_DFL);
+
+  // vfork and a search of PATH.
+  char *slash = strrchr(self, '/');
+  char path[512];
+  snprintf(path, sizeof path, "/nowhere:%.*s", (int)(slash - self), self);
+  setenv("PATH", path, 1);
+  pid = vfork();
+  if (pid == 0) {
+    execlp(slash + 1, "probe", "args", "by name", (char *)NULL);
+    _exit(126);
+  }
+  waitpid(pid, &status, 0);
+  printf("vfork and execlp: exit %d\n", WEXITSTATUS(status));
+  return 0;
+}
+
 static void last_words(void) { printf("atexit ran\n"); }
 
 int main(int argc, char **argv) {
@@ -490,6 +605,7 @@ int main(int argc, char **argv) {
   if (strcmp(command, "sigstate") == 0) return run_sigstate();
   if (strcmp(command, "shell") == 0) return run_shell();
   if (strcmp(command, "jump") == 0) return run_jump();
+  if (strcmp(command, "fork") == 0) return run_fork(argv[2]);
   if (strcmp(command, "time") == 0) return run_time();
   if (strcmp(command, "format") == 0) return run_format();
   if (strcmp(command, "exit") == 0) exit(atoi(argv[2]));

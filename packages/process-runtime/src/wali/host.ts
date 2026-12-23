@@ -131,6 +131,20 @@ const DEFAULT_ACTION: Action = { handler: SIG_DFL, flags: 0, mask: 0n };
 
 type Call = (host: Wali, args: readonly number[]) => number | undefined;
 
+/**
+ * What fork's child has done so far. The child is the parent's own instance until it calls
+ * `execve` or `_exit`, so what it does to its descriptors, directory and signals is kept here
+ * and given to the kernel's spawn call, which applies it in the new process.
+ */
+type Forked = {
+  readonly actions: SpawnAction[];
+  mask: bigint;
+  /** Signals the child set back to their default action. */
+  defaults: bigint;
+  setsid: boolean;
+  pgroup: number | undefined;
+};
+
 export class Wali {
   readonly #process: WaliProcess;
   readonly #sys: Sys;
@@ -255,6 +269,25 @@ export class Wali {
   /** Copies `data` into the memory at `ptr`. */
   put(ptr: number, data: Uint8Array): void {
     this.span(ptr, data.byteLength).set(data);
+  }
+
+  /** Set between `fork` returning 0 and the child's `execve` or `_exit`. */
+  forked: Forked | undefined;
+
+  /** Starts the program fork's child became, with what the child did first, and ends the child. */
+  spawnForked(path: Uint8Array | string, argv: readonly string[], envp: readonly string[]): number {
+    const forked = this.forked ?? fail(ERRNO.ENOSYS);
+    const pid = this.sys.nuriteo_spawn(AT.AT_FDCWD, path, {
+      argv,
+      envp,
+      actions: forked.actions,
+      sigmask: forked.mask,
+      sigdefault: forked.defaults,
+      ...(forked.pgroup === undefined ? {} : { pgroup: forked.pgroup }),
+      ...(forked.setsid ? { setsid: true } : {})
+    });
+    this.forked = undefined;
+    return pid;
   }
 
   action(signal: number): Action {
@@ -516,6 +549,73 @@ function writeAddress(host: Wali, ptr: number, lengthPtr: number, addr: SockAddr
   host.put(ptr, encoded.subarray(0, Math.min(encoded.byteLength, length.getUint32(0, true))));
   length.setUint32(0, encoded.byteLength, true);
 }
+
+/** The program that stands in for a fork child that ended without `execve`. */
+const SHELL = "/bin/sh";
+
+/**
+ * Calls of fork's child that are kept for the new process instead of done to this one. Every
+ * other call goes through as the parent's: reads and writes reach the same open files a real
+ * child would share.
+ */
+const CHILD_CALLS: Readonly<Record<string, (host: Wali, forked: Forked, args: readonly number[]) => number>> = {
+  close(_host, forked, [fd = 0]) {
+    forked.actions.push({ kind: "close", fd });
+    return 0;
+  },
+  dup2(_host, forked, [from = 0, to = 0]) {
+    if (from !== to) forked.actions.push({ kind: "dup2", from, to });
+    return to;
+  },
+  dup3(_host, forked, [from = 0, to = 0, flags = 0]) {
+    if (from === to) return fail(ERRNO.EINVAL);
+    // A close-on-exec copy would be gone by the time the program starts.
+    if ((flags & O.O_CLOEXEC) === 0) forked.actions.push({ kind: "dup2", from, to });
+    return to;
+  },
+  chdir(host, forked, [path = 0]) {
+    forked.actions.push({ kind: "chdir", path: host.path(path).slice() });
+    return 0;
+  },
+  fchdir(_host, forked, [fd = 0]) {
+    forked.actions.push({ kind: "fchdir", fd });
+    return 0;
+  },
+  setsid(host, forked) {
+    forked.setsid = true;
+    return host.sys.getpid();
+  },
+  setpgid(host, forked, [pid = 0, pgroup = 0]) {
+    if (pid !== 0 && pid !== host.sys.getpid()) return fail(ERRNO.ESRCH);
+    forked.pgroup = pgroup;
+    return 0;
+  },
+  rt_sigprocmask(host, forked, [how = 0, set = 0, old = 0, size = 0]) {
+    const change = sigset(host, set, size);
+    if (old !== 0) host.fields(old, SIGSET_SIZE).setBigUint64(0, forked.mask, true);
+    if (change === null) return 0;
+    if (how === SIG.SIG_BLOCK) forked.mask |= change;
+    else if (how === SIG.SIG_UNBLOCK) forked.mask &= ~change;
+    else if (how === SIG.SIG_SETMASK) forked.mask = change;
+    else return fail(ERRNO.EINVAL);
+    return 0;
+  },
+  // A handler means nothing to the program that follows; only "default" outlives execve here.
+  rt_sigaction(host, forked, [signal = 0, act = 0, old = 0, size = 0]) {
+    if (size !== SIGSET_SIZE || signal < 1 || signal > 64) return fail(ERRNO.EINVAL);
+    const before = host.action(signal);
+    if (act !== 0 && host.fields(act, KSIGACTION_SIZE).getUint32(0, true) === SIG_DFL) {
+      forked.defaults |= 1n << BigInt(signal - 1);
+    }
+    if (old !== 0) {
+      const fields = host.fields(old, KSIGACTION_SIZE, true);
+      fields.setUint32(0, before.handler, true);
+      fields.setBigUint64(4, BigInt(before.flags >>> 0), true);
+      fields.setBigUint64(16, before.mask, true);
+    }
+    return 0;
+  }
+};
 
 const CALLS: Readonly<Record<string, Call>> = {
   read(host, [fd = 0, ptr = 0, count = 0]) {
@@ -842,6 +942,27 @@ const CALLS: Readonly<Record<string, Call>> = {
     host.sys.tgkill(tgid, tid, signal);
     return 0;
   },
+  // fork, as the sysroot's libc has it (tooling/wali/wali-musl-fork.patch): fork returns 0 at
+  // once and the "child" runs on in this instance; its execve or _exit starts a real process.
+  nuriteo_fork(host) {
+    if (host.forked !== undefined) return fail(ERRNO.EAGAIN);
+    host.forked = {
+      actions: [],
+      mask: host.sys.rt_sigprocmask(SIG.SIG_BLOCK, null),
+      defaults: 0n,
+      setsid: false,
+      pgroup: undefined
+    };
+    return 0;
+  },
+  // In the child, a process that ends with `code` takes its place; the parent waits for that one.
+  nuriteo_fork_exit(host, [code = 0]) {
+    if (host.forked === undefined) return 0;
+    host.forked.actions.length = 0;
+    return host.spawnForked(SHELL, ["sh", "-c", `exit ${code & 0xff}`], []);
+  },
+  execve: (host, [path = 0, argv = 0, envp = 0]) =>
+    host.spawnForked(host.path(path).slice(), strings(host, argv), strings(host, envp)),
   // Not a Linux call: the sysroot's posix_spawn (tooling/wali/wali-musl-spawn.patch) imports it,
   // because a wasm instance cannot be cloned for fork. The flags are posix_spawn's.
   nuriteo_spawn(host, [path = 0, argv = 0, envp = 0, action = 0, flags = 0, pgroup = 0, mask = 0, def = 0]) {
@@ -1094,8 +1215,11 @@ export function waliImport(host: Wali, name: string): Import | undefined {
   if (!name.startsWith("SYS_")) return undefined;
   const call = CALLS[name.slice(4)];
   if (call === undefined) return () => BigInt(-ERRNO.ENOSYS);
+  const inChild = CHILD_CALLS[name.slice(4)];
   return (...args) => {
     try {
+      const forked = inChild === undefined ? undefined : host.forked;
+      if (forked !== undefined && inChild !== undefined) return BigInt(inChild(host, forked, args.map(Number)));
       return BigInt(call(host, args.map(Number)) ?? 0);
     } catch (error) {
       if (error instanceof Fault) return BigInt(-error.errno);

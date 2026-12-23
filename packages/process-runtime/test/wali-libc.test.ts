@@ -38,6 +38,7 @@ const CASES: readonly Case[] = [
   { args: ["spawn", SELF], label: "posix_spawn: file actions, attributes, PATH, exit and signal statuses" },
   { args: ["shell"], label: "system and popen through /bin/sh" },
   { args: ["jump"], label: "setjmp and longjmp, out of deep calls and out of a signal handler" },
+  { args: ["fork", SELF], label: "fork and exec: redirection, a failed exec, _exit, signals, vfork" },
   { args: ["time"], label: "nanosleep, time, gmtime" },
   { args: ["format"], label: "printf, libm, strtod, getcwd, stderr" },
   { args: ["exit", "9"], label: "exit code" },

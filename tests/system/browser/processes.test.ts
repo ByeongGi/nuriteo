@@ -233,7 +233,8 @@ try {
         await shell.chdir("/workspace");
         for (const argv of [
           ["probe", "jump"],
-          ["probe", "spawn", "/workspace/libc-probe.wasm"]
+          ["probe", "spawn", "/workspace/libc-probe.wasm"],
+          ["probe", "fork", "/workspace/libc-probe.wasm"]
         ]) {
           const [libcRead, libcWrite] = await shell.pipe2(O.O_CLOEXEC);
           const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, "/workspace/libc-probe.wasm", {
@@ -327,7 +328,7 @@ try {
     );
   }
   if (libcPath !== undefined) {
-    const [jump, spawned] = result.libcRuns;
+    const [jump, spawned, forked] = result.libcRuns;
     assert.match(
       jump?.text ?? "",
       /^setjmp 0 on round 0\nsetjmp 10 on round 1\n[^]*out of the handler 2 times, still blocked 0\n/u,
@@ -340,6 +341,12 @@ try {
       "a libc program spawns children in Chrome"
     );
     assert.deepEqual(spawned?.status, { kind: "exited", code: 0 });
+    assert.match(
+      forked?.text ?? "",
+      /^from\nfork's child\nexec: a pid 1, reaped ours 1, exit 0\n[^]*failed exec: told 4 No such file or directory, exit 127\n[^]*no exec: exited 1 with 5\n[^]*vfork and execlp: exit 0\n$/u,
+      "fork and exec in Chrome"
+    );
+    assert.deepEqual(forked?.status, { kind: "exited", code: 0 });
   }
   assert.deepEqual(
     result.snapshot.processes.map((process) => process.runner),
