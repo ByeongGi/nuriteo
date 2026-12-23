@@ -500,6 +500,12 @@ fn flag_values_match_libc() {
     assert_eq!(abi::fcntl::FD_CLOEXEC, libc::FD_CLOEXEC as u32, "FD_CLOEXEC");
     assert_eq!(abi::fcntl::F_SETPIPE_SZ, libc::F_SETPIPE_SZ as u32, "F_SETPIPE_SZ");
     assert_eq!(abi::fcntl::F_GETPIPE_SZ, libc::F_GETPIPE_SZ as u32, "F_GETPIPE_SZ");
+    assert_eq!(abi::fcntl::F_GETLK, libc::F_GETLK as u32, "F_GETLK");
+    assert_eq!(abi::fcntl::F_SETLK, libc::F_SETLK as u32, "F_SETLK");
+    assert_eq!(abi::fcntl::F_SETLKW, libc::F_SETLKW as u32, "F_SETLKW");
+    assert_eq!(abi::fcntl::F_RDLCK, libc::F_RDLCK as u32, "F_RDLCK");
+    assert_eq!(abi::fcntl::F_WRLCK, libc::F_WRLCK as u32, "F_WRLCK");
+    assert_eq!(abi::fcntl::F_UNLCK, libc::F_UNLCK as u32, "F_UNLCK");
     assert_eq!(abi::seek::SEEK_SET, libc::SEEK_SET as u32, "SEEK_SET");
     assert_eq!(abi::seek::SEEK_CUR, libc::SEEK_CUR as u32, "SEEK_CUR");
     assert_eq!(abi::seek::SEEK_END, libc::SEEK_END as u32, "SEEK_END");
@@ -1051,4 +1057,10 @@ fn struct_layouts_match_libc() {
     assert_eq!(offset_of!(libc::tms, tms_stime), abi::Tms::OFFSET_TMS_STIME, "tms.tms_stime");
     assert_eq!(offset_of!(libc::tms, tms_cutime), abi::Tms::OFFSET_TMS_CUTIME, "tms.tms_cutime");
     assert_eq!(offset_of!(libc::tms, tms_cstime), abi::Tms::OFFSET_TMS_CSTIME, "tms.tms_cstime");
+    assert_eq!(size_of::<libc::flock>(), abi::Flock::SIZE, "flock size");
+    assert_eq!(offset_of!(libc::flock, l_type), abi::Flock::OFFSET_L_TYPE, "flock.l_type");
+    assert_eq!(offset_of!(libc::flock, l_whence), abi::Flock::OFFSET_L_WHENCE, "flock.l_whence");
+    assert_eq!(offset_of!(libc::flock, l_start), abi::Flock::OFFSET_L_START, "flock.l_start");
+    assert_eq!(offset_of!(libc::flock, l_len), abi::Flock::OFFSET_L_LEN, "flock.l_len");
+    assert_eq!(offset_of!(libc::flock, l_pid), abi::Flock::OFFSET_L_PID, "flock.l_pid");
 }

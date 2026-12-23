@@ -6,7 +6,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 113 |
+| implemented | 114 |
 | enosys | 181 |
 | not_planned | 15 |
 
@@ -17,6 +17,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x8000 | `nuriteo_readfile` | implemented | openat(dirfd, path, O_RDONLY | O_CLOEXEC) + fstat + read until EOF or buf is full + close, in one round trip; returns the bytes read |
 | 0x8001 | `nuriteo_spawn` | implemented | posix_spawn of dirfd-relative path with the nuriteo_spawn_attr block: file actions, process group, session, signal mask and defaults; O_CLOEXEC descriptors close; returns the child pid (design 8.2) |
 | 0x8002 | `nuriteo_sigtake` | implemented | dequeues the next signal the caller's handler must run: applies the handler mask and SA_RESETHAND, writes nuriteo_signal (the mask to restore after the handler, then the siginfo), and returns the signal number, or 0 when none is deliverable |
+| 0x8003 | `nuriteo_fcntl_lock` | implemented | fcntl F_GETLK, F_SETLK and F_SETLKW: POSIX record locks on a regular file, owned by the process. The flock travels by value because fcntl's third argument has no pointer form here; F_GETLK writes the conflicting lock, or l_type F_UNLCK, to out, and the other two write the lock as given |
 
 ## Linux calls
 

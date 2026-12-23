@@ -317,7 +317,8 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "mseal": 462,
   "nuriteo_readfile": 0x8000,
   "nuriteo_spawn": 0x8001,
-  "nuriteo_sigtake": 0x8002
+  "nuriteo_sigtake": 0x8002,
+  "nuriteo_fcntl_lock": 0x8003
 });
 
 export const ERRNO = Object.freeze({
@@ -501,7 +502,13 @@ export const SYSCALL_FLAGS = Object.freeze({
     "F_DUPFD_CLOEXEC": 1030,
     "FD_CLOEXEC": 1,
     "F_SETPIPE_SZ": 1031,
-    "F_GETPIPE_SZ": 1032
+    "F_GETPIPE_SZ": 1032,
+    "F_GETLK": 5,
+    "F_SETLK": 6,
+    "F_SETLKW": 7,
+    "F_RDLCK": 0,
+    "F_WRLCK": 1,
+    "F_UNLCK": 2
   }),
   "seek": Object.freeze({
     "SEEK_SET": 0,

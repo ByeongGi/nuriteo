@@ -218,7 +218,13 @@
       "F_DUPFD_CLOEXEC": 1030,
       "FD_CLOEXEC": 1,
       "F_SETPIPE_SZ": 1031,
-      "F_GETPIPE_SZ": 1032
+      "F_GETPIPE_SZ": 1032,
+      "F_GETLK": 5,
+      "F_SETLK": 6,
+      "F_SETLKW": 7,
+      "F_RDLCK": 0,
+      "F_WRLCK": 1,
+      "F_UNLCK": 2
     },
     "seek": {
       "SEEK_SET": 0,
@@ -1964,6 +1970,42 @@
           "offset": 0,
           "size": 4,
           "type": "u32"
+        }
+      ]
+    },
+    "flock": {
+      "size": 32,
+      "align": 8,
+      "fields": [
+        {
+          "name": "l_type",
+          "offset": 0,
+          "size": 2,
+          "type": "i16"
+        },
+        {
+          "name": "l_whence",
+          "offset": 2,
+          "size": 2,
+          "type": "i16"
+        },
+        {
+          "name": "l_start",
+          "offset": 8,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "l_len",
+          "offset": 16,
+          "size": 8,
+          "type": "i64"
+        },
+        {
+          "name": "l_pid",
+          "offset": 24,
+          "size": 4,
+          "type": "i32"
         }
       ]
     }
@@ -5962,6 +6004,46 @@
       ],
       "ret": "signal",
       "retName": "sig"
+    },
+    {
+      "name": "nuriteo_fcntl_lock",
+      "nr": 32771,
+      "extension": true,
+      "status": "implemented",
+      "doc": "fcntl F_GETLK, F_SETLK and F_SETLKW: POSIX record locks on a regular file, owned by the process. The flock travels by value because fcntl's third argument has no pointer form here; F_GETLK writes the conflicting lock, or l_type F_UNLCK, to out, and the other two write the lock as given",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "cmd",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "lock",
+          "type": "struct",
+          "dir": "in",
+          "struct": "flock",
+          "size": {
+            "struct": "flock"
+          }
+        },
+        {
+          "name": "out",
+          "type": "struct",
+          "dir": "out",
+          "struct": "flock",
+          "size": {
+            "struct": "flock"
+          },
+          "nullable": true,
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     }
   ]
 }

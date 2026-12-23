@@ -634,6 +634,8 @@ pub mod nr {
     pub const NURITEO_SPAWN: u32 = 0x8001;
     /// `nuriteo_sigtake` (extension).
     pub const NURITEO_SIGTAKE: u32 = 0x8002;
+    /// `nuriteo_fcntl_lock` (extension).
+    pub const NURITEO_FCNTL_LOCK: u32 = 0x8003;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -971,6 +973,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_READFILE => ("nuriteo_readfile", Status::Implemented, true),
         nr::NURITEO_SPAWN => ("nuriteo_spawn", Status::Implemented, true),
         nr::NURITEO_SIGTAKE => ("nuriteo_sigtake", Status::Implemented, true),
+        nr::NURITEO_FCNTL_LOCK => ("nuriteo_fcntl_lock", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -1624,6 +1627,18 @@ pub mod fcntl {
     pub const F_SETPIPE_SZ: u32 = 1031;
     /// `F_GETPIPE_SZ`.
     pub const F_GETPIPE_SZ: u32 = 1032;
+    /// `F_GETLK`.
+    pub const F_GETLK: u32 = 5;
+    /// `F_SETLK`.
+    pub const F_SETLK: u32 = 6;
+    /// `F_SETLKW`.
+    pub const F_SETLKW: u32 = 7;
+    /// `F_RDLCK`.
+    pub const F_RDLCK: u32 = 0;
+    /// `F_WRLCK`.
+    pub const F_WRLCK: u32 = 1;
+    /// `F_UNLCK`.
+    pub const F_UNLCK: u32 = 2;
 }
 
 /// `seek` constants.
@@ -4572,6 +4587,66 @@ impl Gid {
     }
 }
 
+/// aarch64 Linux `flock` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Flock {
+    /// `l_type` field.
+    pub l_type: i16,
+    /// `l_whence` field.
+    pub l_whence: i16,
+    /// `l_start` field.
+    pub l_start: i64,
+    /// `l_len` field.
+    pub l_len: i64,
+    /// `l_pid` field.
+    pub l_pid: i32,
+}
+
+impl Flock {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 32;
+    /// Byte offset of `l_type`.
+    pub const OFFSET_L_TYPE: usize = 0;
+    /// Byte offset of `l_whence`.
+    pub const OFFSET_L_WHENCE: usize = 2;
+    /// Byte offset of `l_start`.
+    pub const OFFSET_L_START: usize = 8;
+    /// Byte offset of `l_len`.
+    pub const OFFSET_L_LEN: usize = 16;
+    /// Byte offset of `l_pid`.
+    pub const OFFSET_L_PID: usize = 24;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..2].copy_from_slice(&self.l_type.to_le_bytes());
+        out[2..4].copy_from_slice(&self.l_whence.to_le_bytes());
+        out[8..16].copy_from_slice(&self.l_start.to_le_bytes());
+        out[16..24].copy_from_slice(&self.l_len.to_le_bytes());
+        out[24..28].copy_from_slice(&self.l_pid.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            l_type: i16::from_le_bytes(field(bytes, 0)),
+            l_whence: i16::from_le_bytes(field(bytes, 2)),
+            l_start: i64::from_le_bytes(field(bytes, 8)),
+            l_len: i64::from_le_bytes(field(bytes, 16)),
+            l_pid: i32::from_le_bytes(field(bytes, 24)),
+        }
+    }
+}
+
 fn field<const N: usize>(bytes: &[u8], offset: usize) -> [u8; N] {
     let mut out = [0; N];
     out.copy_from_slice(&bytes[offset..offset + N]);
@@ -5633,6 +5708,19 @@ pub struct NuriteoSigtakeArgs<'f> {
     pub info: &'f mut [u8],
 }
 
+/// Arguments of `nuriteo_fcntl_lock`.
+#[derive(Debug)]
+pub struct NuriteoFcntlLockArgs<'f> {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `cmd` argument.
+    pub cmd: i32,
+    /// `lock` argument.
+    pub lock: Flock,
+    /// `out` argument.
+    pub out: Option<&'f mut [u8]>,
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -5922,6 +6010,8 @@ pub enum Syscall<'f> {
     NuriteoSpawn(NuriteoSpawnArgs<'f>),
     /// `nuriteo_sigtake` (0x8002).
     NuriteoSigtake(NuriteoSigtakeArgs<'f>),
+    /// `nuriteo_fcntl_lock` (0x8003).
+    NuriteoFcntlLock(NuriteoFcntlLockArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -6044,6 +6134,7 @@ impl Syscall<'_> {
             Self::NuriteoReadfile(_) => nr::NURITEO_READFILE,
             Self::NuriteoSpawn(_) => nr::NURITEO_SPAWN,
             Self::NuriteoSigtake(_) => nr::NURITEO_SIGTAKE,
+            Self::NuriteoFcntlLock(_) => nr::NURITEO_FCNTL_LOCK,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -6567,6 +6658,12 @@ pub(super) fn decode_args<'f>(
         }),
         nr::NURITEO_SIGTAKE => Syscall::NuriteoSigtake(NuriteoSigtakeArgs {
             info: r.output(a[0], 160)?,
+        }),
+        nr::NURITEO_FCNTL_LOCK => Syscall::NuriteoFcntlLock(NuriteoFcntlLockArgs {
+            fd: Fd::from_raw(a[0]),
+            cmd: sint(a[1]),
+            lock: Flock::decode(r.input(a[2], Flock::SIZE as u64)?),
+            out: if a[3] == 0 { None } else { Some(r.output(a[3], Flock::SIZE as u64)?) },
         }),
         other => Syscall::Unimplemented(other),
     })

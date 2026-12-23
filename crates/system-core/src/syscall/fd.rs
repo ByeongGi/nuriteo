@@ -1,16 +1,135 @@
 //! Handlers that operate on the descriptor table or on the node behind a descriptor.
 
-use super::{Cx, SysResult, count};
+use super::{CallResult, Cx, Stop, SysResult, count};
 use crate::abi::{
-    Cloexec, CloseRangeFlags, Errno, FcntlCmd, Fd, LinuxDirent64, Mode, OpenFlags, fcntl, inotify,
+    Cloexec, CloseRangeFlags, Errno, FcntlCmd, Fd, Flock, LinuxDirent64, Mode, OpenFlags, fcntl,
+    inotify, seek,
 };
 use crate::file::{FdEntry, FileKind};
+use crate::vfs::locks::{LockKind, Span};
 use crate::vfs::{MAY_EXEC, Vnode};
+use crate::wait::WaitKey;
+
+/// A constant of `struct flock`'s 16-bit fields.
+fn short(value: u32) -> i16 {
+    i16::try_from(value).expect("flock constants fit in 16 bits")
+}
 
 impl Cx<'_> {
     pub(super) fn close(&mut self, fd: Fd) -> SysResult {
         let entry = self.proc_mut().fds.remove(fd)?;
+        self.close_entry(entry);
+        Ok(0)
+    }
+
+    /// Closes a descriptor of the calling process: the process's record locks on the file go
+    /// with it, whichever descriptor took them.
+    fn close_entry(&mut self, entry: FdEntry) {
+        if let Vnode::Inode(inode) = entry.file.kind.vnode()
+            && self.vfs.locks.release(inode, self.pid)
+        {
+            self.woken.push(WaitKey::Lock(inode));
+        }
         self.release(entry);
+    }
+
+    /// `fcntl` with `F_GETLK`, `F_SETLK` or `F_SETLKW`.
+    pub(super) fn fcntl_lock(
+        &mut self,
+        fd: Fd,
+        cmd: i32,
+        lock: Flock,
+        out: Option<&mut [u8]>,
+    ) -> CallResult {
+        let pid = self.pid;
+        // A retry of a waiting call starts over; so does the record of whom it waits for.
+        self.vfs.locks.wait_for(pid, None);
+        let cmd = cmd.cast_unsigned();
+        if !matches!(cmd, fcntl::F_GETLK | fcntl::F_SETLK | fcntl::F_SETLKW) {
+            return Err(Errno::EINVAL.into());
+        }
+        let file = self.file(fd)?;
+        let Vnode::Inode(inode) = file.kind.vnode() else {
+            return Err(Errno::EINVAL.into());
+        };
+        let kind = match u32::try_from(lock.l_type) {
+            Ok(fcntl::F_RDLCK) => Some(LockKind::Read),
+            Ok(fcntl::F_WRLCK) => Some(LockKind::Write),
+            Ok(fcntl::F_UNLCK) => None,
+            _ => return Err(Errno::EINVAL.into()),
+        };
+        let base = match u32::try_from(lock.l_whence) {
+            Ok(seek::SEEK_SET) => 0,
+            Ok(seek::SEEK_CUR) => i64::try_from(file.offset.get()).expect("offsets fit in i64"),
+            Ok(seek::SEEK_END) => {
+                i64::try_from(self.vfs.inode_attr(inode).size).expect("sizes fit in i64")
+            }
+            _ => return Err(Errno::EINVAL.into()),
+        };
+        // A negative length names the bytes before the start; zero, every byte from it on.
+        let start = base.checked_add(lock.l_start).ok_or(Errno::EOVERFLOW)?;
+        let (start, end) = match lock.l_len {
+            0 => (start, None),
+            len if len > 0 => (start, Some(start.checked_add(len).ok_or(Errno::EOVERFLOW)?)),
+            len => (start.checked_add(len).ok_or(Errno::EINVAL)?, Some(start)),
+        };
+        let span = Span {
+            start: u64::try_from(start).map_err(|_| Errno::EINVAL)?,
+            end: end.map_or(Span::OPEN, i64::cast_unsigned),
+        };
+
+        if cmd == fcntl::F_GETLK {
+            let kind = kind.ok_or(Errno::EINVAL)?;
+            let out = out.ok_or(Errno::EFAULT)?;
+            let found = match self.vfs.locks.conflict(inode, pid, kind, span) {
+                None => Flock {
+                    l_type: short(fcntl::F_UNLCK),
+                    ..lock
+                },
+                Some(held) => Flock {
+                    l_type: match held.kind {
+                        LockKind::Read => short(fcntl::F_RDLCK),
+                        LockKind::Write => short(fcntl::F_WRLCK),
+                    },
+                    l_whence: short(seek::SEEK_SET),
+                    l_start: held.span.start.cast_signed(),
+                    l_len: match held.span.end {
+                        Span::OPEN => 0,
+                        end => (end - held.span.start).cast_signed(),
+                    },
+                    l_pid: held.owner.as_u32().cast_signed(),
+                },
+            };
+            found.encode(out);
+            return Ok(0);
+        }
+
+        let access = file.flags.get().access();
+        match kind {
+            Some(LockKind::Read) if !access.readable() => return Err(Errno::EBADF.into()),
+            Some(LockKind::Write) if !access.writable() => return Err(Errno::EBADF.into()),
+            _ => {}
+        }
+        if let Some(kind) = kind
+            && let Some(held) = self.vfs.locks.conflict(inode, pid, kind, span)
+        {
+            if cmd == fcntl::F_SETLK {
+                return Err(Errno::EAGAIN.into());
+            }
+            if self.vfs.locks.would_deadlock(pid, held.owner) {
+                return Err(Errno::EDEADLK.into());
+            }
+            self.vfs.locks.wait_for(pid, Some(held.owner));
+            self.pin(fd, &file);
+            return Err(Stop::Block(vec![WaitKey::Lock(inode)]));
+        }
+        if self.vfs.locks.set(inode, pid, kind, span) {
+            self.woken.push(WaitKey::Lock(inode));
+        }
+        // Only `F_GETLK` has an answer; the others hand the lock back as it came.
+        if let Some(out) = out {
+            lock.encode(out);
+        }
         Ok(0)
     }
 
@@ -26,7 +145,7 @@ impl Cx<'_> {
         match flags {
             CloseRangeFlags::Close => {
                 for entry in self.proc_mut().fds.remove_range(first, last) {
-                    self.release(entry);
+                    self.close_entry(entry);
                 }
             }
             CloseRangeFlags::SetCloexec => self.proc_mut().fds.set_cloexec_range(first, last),
@@ -152,7 +271,7 @@ impl Cx<'_> {
                 .fds
                 .insert_at(new, FdEntry { file, cloexec }, limit)?
         {
-            self.release(replaced);
+            self.close_entry(replaced);
         }
         Ok(i64::from(new.as_u32()))
     }

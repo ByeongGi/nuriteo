@@ -39,7 +39,7 @@ G3는 커널을 다시 만드는 일이 아니라 실행기를 하나 더 붙이
 |---|---|---|---|
 | 1 | wasm 실행기 배선. WASI 명령이 프로세스로 돈다 | ripgrep이 터미널에서 호스트와 같은 출력을 내고, 파이프와 `^C`가 동작한다 | 끝났다. 남은 측정은 4절에 있다 |
 | 2 | Linux ABI와 libc. `fork` 없는 C 프로그램 | 소켓과 시그널 처리기를 쓰는 C 프로그램이 호스트 Linux와 같은 결과를 낸다 | 끝났다. 남은 것은 5절에 있다 |
-| 3 | 프로세스 생성과 파일 `mmap` | C 프로그램이 자식을 띄우고 파이프로 결과를 받는다 | 완료 조건은 충족했다(`posix_spawn`, 5절). 레코드 잠금이 남았다 |
+| 3 | 프로세스 생성과 파일 `mmap` | C 프로그램이 자식을 띄우고 파이프로 결과를 받는다 | 완료 조건은 충족했다(`posix_spawn`, 5절). 레코드 잠금도 들어갔다 |
 | 4 | git | `init`, `add`, `commit`, `log`, `diff`, 로컬 `clone`이 호스트 git과 같다 | 완료 조건은 충족했다(6절). 원격 전송과 설치 경로가 남았다 |
 
 ### 3단계에서 할 일
@@ -48,7 +48,7 @@ G3는 커널을 다시 만드는 일이 아니라 실행기를 하나 더 붙이
 - `fork` 없는 `execve`. 자식을 띄우고 기다렸다가 그 상태로 끝나는 흉내는 pid가 바뀐다. 정하지 않았다.
 - 파일 `mmap`은 읽어서 복사하는 읽기 전용 매핑부터 한다.
 - `flock`, `pselect6`, `copy_file_range` 등은 커널의 `ENOSYS` 카운터로 실제로 불리는 것만 더한다. 각각 Linux 대조 스크립트와 함께 넣는다.
-- `fcntl`의 레코드 잠금(`F_SETLK` 등)이 커널에 없다. sqlite가 기본 설정에서 이것으로 멈춘다(5절).
+- `fcntl`의 레코드 잠금(`F_GETLK`, `F_SETLK`, `F_SETLKW`)은 커널에 있다(5절). `flock`과 `F_OFD_*` 잠금은 없다.
 - `setjmp`와 `longjmp`는 끝났다(5절).
 
 ### 4단계에서 할 일
@@ -107,7 +107,7 @@ ripgrep은 판을 고정해 호스트와 대조한다. `pnpm build:wasi-ripgrep`
 
 **libc와 호스트 대조.** `tooling/wali/toolchain.ts`가 wali-musl을 고정한 커밋(`243ec00c3ffb`)에서 받아 패치 넷을 얹고 wasi-sdk의 clang으로 빌드한다. 10초쯤 걸리고 `target/wali-toolchain`에 sysroot가 남는다. 첫 패치(`tooling/wali/wali-musl-exit.patch`)는 `_start`가 `main`이 돌아온 뒤 `exit()`를 거치게 한다. 원본은 `__proc_exit`를 바로 불러 stdio 버퍼와 `atexit` 처리기를 건너뛰고, 표준 출력이 터미널이 아니면 첫 줄 뒤의 출력이 사라진다.
 
-완료 조건의 시험은 `tests/fixtures/wali-libc/probe.c`다. 이식 가능한 C 프로그램 하나를 그 sysroot와 호스트의 `cc`로 각각 빌드하고(`pnpm build:wali-probe`), `packages/process-runtime/test/wali-libc.test.ts`가 21가지 실행의 출력과 끝난 방식을 비교한다(`pnpm test:wali`). 인자, 환경, 표준 입력, stdio와 파일, 디렉터리 읽기, 80 MB의 `malloc`, `sigaction`과 `siginfo_t`와 마스크, 파이프와 `poll`, 소켓(짝 소켓, Unix와 TCP 루프백의 듣기, 연결, 받기, 옵션, `shutdown`), 시계, `printf`와 libm, `atexit`, `abort`다. 로컬 호스트는 macOS이고 CI의 호스트가 Linux다.
+완료 조건의 시험은 `tests/fixtures/wali-libc/probe.c`다. 이식 가능한 C 프로그램 하나를 그 sysroot와 호스트의 `cc`로 각각 빌드하고(`pnpm build:wali-probe`), `packages/process-runtime/test/wali-libc.test.ts`가 22가지 실행의 출력과 끝난 방식을 비교한다(`pnpm test:wali`). 인자, 환경, 표준 입력, stdio와 파일, 디렉터리 읽기, 80 MB의 `malloc`, `sigaction`과 `siginfo_t`와 마스크, 파이프와 `poll`, 소켓(짝 소켓, Unix와 TCP 루프백의 듣기, 연결, 받기, 옵션, `shutdown`), 시계, `printf`와 libm, `atexit`, `abort`다. 로컬 호스트는 macOS이고 CI의 호스트가 Linux다.
 
 **프로세스 생성.** 둘째 패치(`tooling/wali/wali-musl-spawn.patch`)가 wali-musl의 `posix_spawn`을 바꾼다. 원본은 `clone`으로 메모리를 나눠 쓰는 자식을 만들고 그 안에서 파일 동작과 `execve`를 한다. wasm 인스턴스는 복제할 수 없으므로, 바꾼 판은 파일 동작과 속성을 그대로 가져오기 `wali.SYS_nuriteo_spawn`에 넘기고 호스트가 커널의 `nuriteo_spawn`으로 옮긴다. 실패는 `posix_spawn`의 반환값으로 바로 온다. `posix_spawnp`의 `PATH` 탐색은 libc 안에서 후보마다 이 호출을 해 본다. `system`과 `popen`은 `posix_spawn` 위에 있어 그대로 된다. 무시하도록 둔 시그널은 자식에 이어지고, 호스트는 처음 묻는 시그널의 처분을 커널에서 읽는다. 스케줄링 속성과 `POSIX_SPAWN_RESETIDS`는 무시한다.
 
@@ -131,7 +131,9 @@ ripgrep은 판을 고정해 호스트와 대조한다. `pnpm build:wasi-ripgrep`
 
 `packages/process-runtime/test/wali-rust.test.ts`가 같은 소스의 호스트 빌드와 10가지 실행을 비교한다(`pnpm test:wali-rust`). 인자, 환경, 표준 입력, `std::fs`, 컬렉션과 정렬과 실수 서식, `Mutex`와 채널을 쓰는 스레드, `std::process::Command`(출력 받기, 파이프로 입력 주기, 종료 코드, 환경), 종료 코드, panic(`abort`)이다. `Command`는 libc의 `posix_spawn`으로 간다.
 
-WALI 저장소의 미리 빌드된 sqlite3 3.45.0(`examples/precompiled/sqlite/sqlite3.wasm`)도 손으로 돌려 봤다. 커널 위에서 시작해 메모리 DB에 질의하고 파일 DB를 만들어 쓴다. 저장소의 시험에는 넣지 않았다.
+**레코드 잠금.** `fcntl`의 `F_GETLK`, `F_SETLK`, `F_SETLKW`는 커널의 잠금 표(`crates/system-core/src/vfs/locks.rs`)로 간다. 잠금은 inode의 바이트 범위에 걸리고 주인은 프로세스다. 한 프로세스의 잠금끼리는 부딪치지 않고 새 잠금이 같은 바이트의 옛 것을 바꾼다. 프로세스가 그 파일의 디스크립터를 어느 것이든 닫으면 그 파일에 건 잠금이 모두 풀리고, 끝나면 전부 풀린다. 자식은 물려받지 않는다. `F_SETLKW`는 막는 잠금이 풀리거나 약해질 때까지 멈추고, 서로 기다리는 고리가 되면 `EDEADLK`다. 커널의 `fcntl`은 셋째 인자를 수로만 받으므로 `struct flock`은 확장 호출 `nuriteo_fcntl_lock`으로 값째 건넨다. WALI 호스트의 `fcntl`이 세 명령을 그리로 보낸다. 커널 시험(`crates/system-core/tests/locks.rs`) 일곱 가지와 프로브의 `lock`(부모의 잠금을 자식이 보는 것, 기다리다 받는 것, 종료와 `close`로 풀리는 것)이 확인한다.
+
+WALI 저장소의 미리 빌드된 sqlite3 3.45.0(`examples/precompiled/sqlite/sqlite3.wasm`)도 손으로 돌려 봤다. 기본 VFS(잠금을 쓴다)로 파일 DB를 만들고, 따로 띄운 실행에서 고치고 읽고 `integrity_check`가 `ok`다. WAL 모드는 되지 않는다. 켠 뒤의 첫 질의가 `disk I/O error`인데, WAL이 쓰는 공유 메모리 파일(`-shm`)의 쓰기 가능한 공유 `mmap`이 없어서일 것으로 본다. 저장소의 시험에는 넣지 않았다.
 
 **컴파일러.** clang 23이 `wasm32-unknown-linux-muslwali`를 안다. wasi-sdk 34가 그 clang과 wasm-ld를 담고 있어 LLVM 배포판(1.5 GB)을 받을 필요가 없다. rustc의 대상 이름 `wasm32-wali-linux-musl`을 clang에 주면 `long`이 32비트로 컴파일된다. clang의 드라이버가 찾는 `crt1.o`와 builtins의 자리가 이 sysroot, 이 SDK와 달라서 `-nostdlib`으로 직접 건다. builtins는 wasi-sdk의 스레드판을 쓴다. WALI 저장소가 쓰는 것도 wasi-sdk의 builtins다.
 

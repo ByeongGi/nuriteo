@@ -9,7 +9,7 @@ use super::MountId;
 /// Identifies an inode: the mount whose store holds it and the store's number for it. `st_ino`
 /// is the store's number, so it survives a reboot of a persistent store.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct InodeId {
+pub struct InodeId {
     pub(crate) mount: MountId,
     pub(crate) ino: Ino,
 }
