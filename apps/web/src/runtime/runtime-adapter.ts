@@ -1,12 +1,6 @@
-import {
-  HostProcessTable,
-  type HostProcessTableOptions
-} from "@nuriteo/browser-host/process";
+import { HostProcessTable, type HostProcessTableOptions } from "@nuriteo/browser-host/process";
 import { redactRuntimeLog } from "@nuriteo/browser-host/redaction";
-import {
-  BrowserRuntimeSupervisor,
-  type BrowserRuntimeSupervisorOptions
-} from "@nuriteo/browser-host/supervisor";
+import { BrowserRuntimeSupervisor, type BrowserRuntimeSupervisorOptions } from "@nuriteo/browser-host/supervisor";
 import {
   createPreviewWorkflowController,
   type PreviewWorkflowController,
@@ -40,13 +34,7 @@ const UUID_V7 = "[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const UUID_V7_VALUE = new RegExp(`^${UUID_V7}$`, "u");
 const PROJECT_CONTEXT_KEYS = ["displayName", "id", "storageScopeId", "workspaceScopeId"] as const;
 
-export type RuntimeLifecycle =
-  | "idle"
-  | "mounting"
-  | "ready"
-  | "disposing"
-  | "disposed"
-  | "failed";
+export type RuntimeLifecycle = "idle" | "mounting" | "ready" | "disposing" | "disposed" | "failed";
 
 export interface RuntimePortInfo {
   readonly label: string;
@@ -137,7 +125,12 @@ export interface RuntimeTerminalRunOptions {
 }
 
 export interface RuntimeTerminalPort {
-  run(command: string, terminalId?: string, onOutput?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void, options?: RuntimeTerminalRunOptions): Promise<RuntimeTerminalRunResult>;
+  run(
+    command: string,
+    terminalId?: string,
+    onOutput?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void,
+    options?: RuntimeTerminalRunOptions
+  ): Promise<RuntimeTerminalRunResult>;
   complete(before: string, terminalId?: string): RuntimeTerminalCompletion;
   /** True when the shell needs more lines before the command can run (open quote, here-document, trailing |). */
   continues(command: string, terminalId?: string): boolean;
@@ -177,7 +170,15 @@ export interface RuntimeRecoveryPort {
 }
 
 /** Every project template; the virtual kernel starts each of them (kernel/kernel-starter.ts). */
-export type RuntimeStarterTemplate = ShippedStarterTemplate | "vite-vue" | "vite-svelte" | "vite-vanilla" | "node-express" | "next-dashboard" | "react-kanban" | "express-chat";
+export type RuntimeStarterTemplate =
+  | ShippedStarterTemplate
+  | "vite-vue"
+  | "vite-svelte"
+  | "vite-vanilla"
+  | "node-express"
+  | "next-dashboard"
+  | "react-kanban"
+  | "express-chat";
 /** The templates the shipped runtime materializes; the others run only on the virtual kernel. */
 export type ShippedStarterTemplate = "vite-react" | "next-app";
 
@@ -251,7 +252,12 @@ interface ProcessTableLike {
 interface ControllerLike {
   on: PreviewWorkflowController["on"];
   getSnapshot: PreviewWorkflowController["getSnapshot"];
-  runShellCommand(command: string, terminalId?: string, onOutput?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void, options?: RuntimeTerminalRunOptions): Promise<unknown>;
+  runShellCommand(
+    command: string,
+    terminalId?: string,
+    onOutput?: (chunk: { stream: "stdout" | "stderr"; data: string }) => void,
+    options?: RuntimeTerminalRunOptions
+  ): Promise<unknown>;
   completeShell?: PreviewWorkflowController["completeShell"];
   shellInputContinues?: PreviewWorkflowController["shellInputContinues"];
   writeShellInput: PreviewWorkflowController["writeShellInput"];
@@ -485,15 +491,17 @@ export function createRuntimeAdapter(dependencies: RuntimeAdapterDependencies = 
         hasWriter = await writerLease.acquire();
       } catch {
         writerLease = null;
-        appendDiagnostic(fixedDiagnostic(
-          "LOCAL_DRAFT_COORDINATION_UNAVAILABLE",
-          "This browser cannot coordinate Local Draft writers safely. Editing is disabled."
-        ), input.reportDiagnostic);
+        appendDiagnostic(
+          fixedDiagnostic(
+            "LOCAL_DRAFT_COORDINATION_UNAVAILABLE",
+            "This browser cannot coordinate Local Draft writers safely. Editing is disabled."
+          ),
+          input.reportDiagnostic
+        );
       }
-      const processTable = (dependencies.createProcessTable ?? defaultProcessTableFactory(
-        assets.processWorkerUrl,
-        assets.systemWasmUrl
-      ))({});
+      const processTable = (
+        dependencies.createProcessTable ?? defaultProcessTableFactory(assets.processWorkerUrl, assets.systemWasmUrl)
+      )({});
       constructingProcessTable = processTable;
       const supervisor = (dependencies.createSupervisor ?? ((options) => new BrowserRuntimeSupervisor(options)))({
         systemWorkerUrl: assets.systemWorkerUrl,
@@ -509,7 +517,9 @@ export function createRuntimeAdapter(dependencies: RuntimeAdapterDependencies = 
         workspaceProjectId: localDraftNamespace(project),
         workspaceRoot: projectRoot(project.id),
         relayTimeoutMs: input.policy.relayTimeoutMs,
-        ...(input.devServerChangeDiagnostics === undefined ? {} : { devServerChangeDiagnostics: input.devServerChangeDiagnostics }),
+        ...(input.devServerChangeDiagnostics === undefined
+          ? {}
+          : { devServerChangeDiagnostics: input.devServerChangeDiagnostics }),
         ...(input.processEnvironment === undefined ? {} : { processEnvironment: input.processEnvironment })
       });
       constructingController = controller;
@@ -540,30 +550,36 @@ export function createRuntimeAdapter(dependencies: RuntimeAdapterDependencies = 
       if (!isCurrent(current) || abortController.signal.aborted) return;
       state = { ...state, lifecycle: "ready" };
       applySnapshot(current, controller.getSnapshot());
-    } catch (error) {
+    } catch {
       if (state.lifecycle === "disposing" || state.lifecycle === "disposed") {
         await Promise.resolve();
         await disposePromise;
         return;
       }
-      const diagnostic = fixedDiagnostic("RUNTIME_BOOT_FAILED", "Runtime could not start. Dispose and retry this Project.");
+      const diagnostic = fixedDiagnostic(
+        "RUNTIME_BOOT_FAILED",
+        "Runtime could not start. Dispose and retry this Project."
+      );
       appendDiagnostic(diagnostic, input.reportDiagnostic);
       state = { ...state, lifecycle: "failed" };
       emit();
       if (owned) await cleanupOwned(owned, false);
-      else cleanupBlocked = !(await rollbackConstruction(
-        constructingController,
-        constructingProcessTable,
-        constructingSupervisor,
-        constructingWriterLease
-      ));
+      else
+        cleanupBlocked = !(await rollbackConstruction(
+          constructingController,
+          constructingProcessTable,
+          constructingSupervisor,
+          constructingWriterLease
+        ));
       throw new RuntimeAdapterError(diagnostic.code, diagnostic.message);
     }
   }
 
   function subscribe(listener: (state: RuntimeViewState) => void): () => void {
     listeners.add(listener);
-    return () => { listeners.delete(listener); };
+    return () => {
+      listeners.delete(listener);
+    };
   }
 
   function getState(): RuntimeViewState {
@@ -608,10 +624,26 @@ export function createRuntimeAdapter(dependencies: RuntimeAdapterDependencies = 
   async function cleanupOwned(current: OwnedRuntime, publishDisposed: boolean): Promise<boolean> {
     current.abortController.abort();
     const failures: string[] = [];
-    try { current.unsubscribe(); } catch { failures.push("subscription"); }
-    try { current.controller.dispose(); } catch { failures.push("controller"); }
-    try { current.processTable.teardown(); } catch { failures.push("process-table"); }
-    try { await current.writerLease?.release(); } catch { failures.push("local-draft-writer"); }
+    try {
+      current.unsubscribe();
+    } catch {
+      failures.push("subscription");
+    }
+    try {
+      current.controller.dispose();
+    } catch {
+      failures.push("controller");
+    }
+    try {
+      current.processTable.teardown();
+    } catch {
+      failures.push("process-table");
+    }
+    try {
+      await current.writerLease?.release();
+    } catch {
+      failures.push("local-draft-writer");
+    }
     try {
       await withTimeout(current.supervisor.teardown(), dependencies.cleanupTimeoutMs ?? DEFAULT_CLEANUP_TIMEOUT_MS);
     } catch {
@@ -619,10 +651,13 @@ export function createRuntimeAdapter(dependencies: RuntimeAdapterDependencies = 
     }
     if (failures.length > 0) {
       cleanupBlocked = true;
-      appendDiagnostic(fixedDiagnostic(
-        "RUNTIME_CLEANUP_FAILED",
-        `Runtime cleanup did not release: ${failures.join(", ")}. Retry disposal before mounting another Project.`
-      ), current.reportDiagnostic);
+      appendDiagnostic(
+        fixedDiagnostic(
+          "RUNTIME_CLEANUP_FAILED",
+          `Runtime cleanup did not release: ${failures.join(", ")}. Retry disposal before mounting another Project.`
+        ),
+        current.reportDiagnostic
+      );
       state = { ...state, lifecycle: "failed" };
       emit();
       return false;
@@ -655,17 +690,37 @@ export function createRuntimeAdapter(dependencies: RuntimeAdapterDependencies = 
     writerLease: LocalDraftWriterLease | null
   ): Promise<boolean> {
     const failures: string[] = [];
-    if (controller) try { controller.dispose(); } catch { failures.push("controller"); }
-    if (supervisor) try {
-      await withTimeout(supervisor.teardown(), dependencies.cleanupTimeoutMs ?? DEFAULT_CLEANUP_TIMEOUT_MS);
-    } catch { failures.push("supervisor"); }
-    if (processTable) try { processTable.teardown(); } catch { failures.push("process-table"); }
-    if (writerLease) try { await writerLease.release(); } catch { failures.push("local-draft-writer"); }
+    if (controller)
+      try {
+        controller.dispose();
+      } catch {
+        failures.push("controller");
+      }
+    if (supervisor)
+      try {
+        await withTimeout(supervisor.teardown(), dependencies.cleanupTimeoutMs ?? DEFAULT_CLEANUP_TIMEOUT_MS);
+      } catch {
+        failures.push("supervisor");
+      }
+    if (processTable)
+      try {
+        processTable.teardown();
+      } catch {
+        failures.push("process-table");
+      }
+    if (writerLease)
+      try {
+        await writerLease.release();
+      } catch {
+        failures.push("local-draft-writer");
+      }
     if (failures.length === 0) return true;
-    appendDiagnostic(fixedDiagnostic(
-      "RUNTIME_CLEANUP_FAILED",
-      `Runtime construction rollback did not release: ${failures.join(", ")}. Reload before mounting another Project.`
-    ));
+    appendDiagnostic(
+      fixedDiagnostic(
+        "RUNTIME_CLEANUP_FAILED",
+        `Runtime construction rollback did not release: ${failures.join(", ")}. Reload before mounting another Project.`
+      )
+    );
     state = { ...state, lifecycle: "failed" };
     emit();
     return false;
@@ -687,12 +742,17 @@ export function createRuntimeAdapter(dependencies: RuntimeAdapterDependencies = 
       hmrState: snapshot.hmrState,
       serverLogs: snapshot.logs.slice(-100),
       previewUrl: snapshot.previewUrl,
-      ports: snapshot.session && snapshot.previewUrl ? [{
-        label: "Preview",
-        port: snapshot.session.port,
-        status: snapshot.session.serverState,
-        url: snapshot.previewUrl
-      }] : [],
+      ports:
+        snapshot.session && snapshot.previewUrl
+          ? [
+              {
+                label: "Preview",
+                port: snapshot.session.port,
+                status: snapshot.session.serverState,
+                url: snapshot.previewUrl
+              }
+            ]
+          : [],
       processes,
       diagnostics,
       terminalProcessCount: processes.length
@@ -701,10 +761,16 @@ export function createRuntimeAdapter(dependencies: RuntimeAdapterDependencies = 
   }
 
   function appendDiagnostic(diagnostic: RuntimeDiagnostic, callback?: (diagnostic: RuntimeDiagnostic) => void): void {
-    adapterDiagnostics = [...adapterDiagnostics.filter((entry) => entry.code !== diagnostic.code), diagnostic].slice(-MAX_DIAGNOSTICS);
+    adapterDiagnostics = [...adapterDiagnostics.filter((entry) => entry.code !== diagnostic.code), diagnostic].slice(
+      -MAX_DIAGNOSTICS
+    );
     state = { ...state, diagnostics: combinedDiagnostics() };
     emit();
-    try { callback?.(diagnostic); } catch { /* consumer diagnostics must not break cleanup */ }
+    try {
+      callback?.(diagnostic);
+    } catch {
+      /* consumer diagnostics must not break cleanup */
+    }
   }
 
   function removeAdapterDiagnostics(...codes: string[]): void {
@@ -731,7 +797,11 @@ export function createRuntimeAdapter(dependencies: RuntimeAdapterDependencies = 
   function emit(): void {
     const snapshot = publicState();
     for (const listener of listeners) {
-      try { listener(snapshot); } catch { /* one consumer cannot block runtime ownership */ }
+      try {
+        listener(snapshot);
+      } catch {
+        /* one consumer cannot block runtime ownership */
+      }
     }
   }
 
@@ -797,13 +867,13 @@ function browserOrigin(): string {
 function validateProject(project: RuntimeMountInput["project"]): RuntimeMountInput["project"] {
   const keys = Object.keys(project).sort();
   if (
-    keys.length !== PROJECT_CONTEXT_KEYS.length
-    || keys.some((key, index) => key !== PROJECT_CONTEXT_KEYS[index])
-    || !UUID_V7_VALUE.test(project.id)
-    || !UUID_V7_VALUE.test(project.storageScopeId)
-    || !UUID_V7_VALUE.test(project.workspaceScopeId)
-    || project.storageScopeId !== project.workspaceScopeId
-    || !project.displayName.trim()
+    keys.length !== PROJECT_CONTEXT_KEYS.length ||
+    keys.some((key, index) => key !== PROJECT_CONTEXT_KEYS[index]) ||
+    !UUID_V7_VALUE.test(project.id) ||
+    !UUID_V7_VALUE.test(project.storageScopeId) ||
+    !UUID_V7_VALUE.test(project.workspaceScopeId) ||
+    project.storageScopeId !== project.workspaceScopeId ||
+    !project.displayName.trim()
   ) {
     throw new RuntimeAdapterError("RUNTIME_PROJECT_INVALID", "Runtime Project context is incomplete.");
   }
@@ -817,7 +887,14 @@ function localDraftNamespace(project: RuntimeMountInput["project"]): string {
 function validateAssets(assets: RuntimeMountInput["assets"], origin: string): RuntimeMountInput["assets"] {
   for (const [name, value] of Object.entries(assets)) {
     const url = value;
-    if (url.origin !== new URL(origin).origin || url.username || url.password || url.hash || url.search || !CONTENT_ADDRESSED_ASSET.test(url.pathname)) {
+    if (
+      url.origin !== new URL(origin).origin ||
+      url.username ||
+      url.password ||
+      url.hash ||
+      url.search ||
+      !CONTENT_ADDRESSED_ASSET.test(url.pathname)
+    ) {
       throw new RuntimeAdapterError(
         "RUNTIME_ASSET_INVALID",
         `${name} must be a same-origin content-addressed /runtime/<sha256>/ asset URL.`
@@ -839,29 +916,37 @@ function defaultProcessTableFactory(
   processWorkerUrl: URL,
   systemWasmUrl: URL
 ): (options: HostProcessTableOptions) => HostProcessTable {
-  return (options) => new HostProcessTable({
-    ...options,
-    workerInitialization: { systemWasmUrl },
-    workerFactory: (record) => new Worker(processWorkerUrl, { type: "module", name: `nuriteo-process-${record.pid}` })
-  });
+  return (options) =>
+    new HostProcessTable({
+      ...options,
+      workerInitialization: { systemWasmUrl },
+      workerFactory: (record) => new Worker(processWorkerUrl, { type: "module", name: `nuriteo-process-${record.pid}` })
+    });
 }
 
 function normalizeDiagnostic(input: PreviewWorkflowSnapshot["diagnostics"][number]): RuntimeDiagnostic {
   const level = input.level?.toLowerCase();
   return {
     code: boundedText(input.code ?? "RUNTIME_DIAGNOSTIC", 64),
-    severity: level === "error" ? "error" : (function () {
-    if (level === "warning" || level === "warn") {
-        return ("warning");
-    }
-    return ("info");
-})(),
+    severity:
+      level === "error"
+        ? "error"
+        : (function () {
+            if (level === "warning" || level === "warn") {
+              return "warning";
+            }
+            return "info";
+          })(),
     message: boundedText(redactRuntimeLog(input.message), MAX_DIAGNOSTIC_LENGTH),
     actions: normalizeRecoveryActions(input.recoveryActions)
   };
 }
 
-function fixedDiagnostic(code: string, message: string, actions: readonly RuntimeRecoveryAction[] = []): RuntimeDiagnostic {
+function fixedDiagnostic(
+  code: string,
+  message: string,
+  actions: readonly RuntimeRecoveryAction[] = []
+): RuntimeDiagnostic {
   return { code, severity: "error", message, actions };
 }
 
@@ -909,13 +994,20 @@ function boundedText(value: string, limit: number): string {
 }
 
 function raceAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  if (signal.aborted) return Promise.reject(new RuntimeAdapterError("RUNTIME_MOUNT_CANCELLED", "Runtime mount was cancelled."));
+  if (signal.aborted)
+    return Promise.reject(new RuntimeAdapterError("RUNTIME_MOUNT_CANCELLED", "Runtime mount was cancelled."));
   return new Promise((resolve, reject) => {
     const onAbort = () => reject(new RuntimeAdapterError("RUNTIME_MOUNT_CANCELLED", "Runtime mount was cancelled."));
     signal.addEventListener("abort", onAbort, { once: true });
     promise.then(
-      (value) => { signal.removeEventListener("abort", onAbort); resolve(value); },
-      (error) => { signal.removeEventListener("abort", onAbort); reject(error); }
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      }
     );
   });
 }
@@ -924,8 +1016,14 @@ function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("bounded cleanup timeout")), timeoutMs);
     promise.then(
-      (value) => { clearTimeout(timeout); resolve(value); },
-      (error) => { clearTimeout(timeout); reject(error); }
+      (value) => {
+        clearTimeout(timeout);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timeout);
+        reject(error);
+      }
     );
   });
 }

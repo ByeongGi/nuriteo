@@ -123,7 +123,7 @@ class Tar {
   safeName(name: string, what: "member names" | "hard link targets"): string {
     if (this.settings.absolute) return name;
     let prefix = 0;
-    for (let at = 0; at < name.length; ) {
+    for (let at = 0; at < name.length;) {
       if (name[at] === "." && name[at + 1] === "." && (name[at + 2] === "/" || at + 2 === name.length)) prefix = at + 2;
       const slash = name.indexOf("/", at);
       at = slash === -1 ? name.length : slash + 1;
@@ -165,7 +165,10 @@ class Tar {
     const mode = `${typeChar[member.type] ?? "-"}${permString(member.mode)}`;
     const user = this.settings.numericOwner || member.uname === "" ? String(member.uid) : member.uname;
     const group = this.settings.numericOwner || member.gname === "" ? String(member.gid) : member.gname;
-    const size = member.type === "3" || member.type === "4" ? `${member.devmajor},${member.devminor}` : String(member.type === "1" || member.type === "2" || member.type === "5" ? 0 : member.size);
+    const size =
+      member.type === "3" || member.type === "4"
+        ? `${member.devmajor},${member.devminor}`
+        : String(member.type === "1" || member.type === "2" || member.type === "5" ? 0 : member.size);
     const pad = user.length + 1 + group.length + 1 + size.length;
     if (pad > widths.ugs) widths.ugs = pad;
     const t = fields({ sec: member.mtime, nsec: 0 }, this.zone);
@@ -262,7 +265,8 @@ function parse(argv: readonly string[]): Settings {
     directory: undefined
   };
   const operation = (op: Operation): void => {
-    if (settings.operation !== undefined && settings.operation !== op) throw new Usage("You may not specify more than one '-Acdtrux', '--delete' or  '--test-label' option");
+    if (settings.operation !== undefined && settings.operation !== op)
+      throw new Usage("You may not specify more than one '-Acdtrux', '--delete' or  '--test-label' option");
     settings.operation = op;
   };
   const apply = (key: string, value: string | undefined): void => {
@@ -277,12 +281,15 @@ function parse(argv: readonly string[]): Settings {
       case "u":
       case "A":
       case "delete":
-        throw new Usage(`unsupported operation: ${key === "r" ? "--append" : key === "u" ? "--update" : key === "A" ? "--concatenate" : "--delete"}`);
+        throw new Usage(
+          `unsupported operation: ${key === "r" ? "--append" : key === "u" ? "--update" : key === "A" ? "--concatenate" : "--delete"}`
+        );
       case "f":
         settings.archive = value;
         return;
       case "C":
-        settings.directory = settings.directory === undefined || (value ?? "").startsWith("/") ? value : `${settings.directory}/${value}`;
+        settings.directory =
+          settings.directory === undefined || (value ?? "").startsWith("/") ? value : `${settings.directory}/${value}`;
         return;
       case "v":
         settings.verbose += 1;
@@ -338,11 +345,13 @@ function parse(argv: readonly string[]): Settings {
         settings.excludes.push(value ?? "");
         return;
       case "sort":
-        if (value !== "none" && value !== "name" && value !== "inode") throw new Usage(`invalid argument '${value ?? ""}' for '--sort'`);
+        if (value !== "none" && value !== "name" && value !== "inode")
+          throw new Usage(`invalid argument '${value ?? ""}' for '--sort'`);
         settings.sort = value === "name" ? "name" : "none";
         return;
       case "H":
-        if (!["ustar", "pax", "posix", "gnu", "oldgnu", "v7"].includes(value ?? "")) throw new Usage(`${value ?? ""}: Invalid archive format`);
+        if (!["ustar", "pax", "posix", "gnu", "oldgnu", "v7"].includes(value ?? ""))
+          throw new Usage(`${value ?? ""}: Invalid archive format`);
         return;
       case "no-recursion":
         settings.recursion = false;
@@ -383,7 +392,8 @@ function parse(argv: readonly string[]): Settings {
       const matches = Object.keys(LONG).filter((name) => name.startsWith(given));
       const exact = LONG[given];
       const chosen = exact !== undefined ? given : matches.length === 1 ? matches[0] : undefined;
-      if (chosen === undefined) throw new Usage(matches.length > 1 ? `option '${arg}' is ambiguous` : `unrecognized option '${arg}'`);
+      if (chosen === undefined)
+        throw new Usage(matches.length > 1 ? `option '${arg}' is ambiguous` : `unrecognized option '${arg}'`);
       const spec = LONG[chosen] as { key: string; arg?: boolean };
       let value: string | undefined;
       if (spec.arg === true) {
@@ -517,7 +527,8 @@ function header(member: Member, name: string, linkname: string): Uint8Array {
 function fitsUstar(name: string): boolean {
   const bytes = utf8(name);
   if (bytes.length <= 100) return true;
-  for (let at = bytes.length - 1; at > 0; at -= 1) if (bytes[at] === 0x2f && at <= 155 && bytes.length - at - 1 <= 100 && bytes.length - at - 1 > 0) return true;
+  for (let at = bytes.length - 1; at > 0; at -= 1)
+    if (bytes[at] === 0x2f && at <= 155 && bytes.length - at - 1 <= 100 && bytes.length - at - 1 > 0) return true;
   return false;
 }
 
@@ -565,7 +576,10 @@ function parsePax(data: Uint8Array): Map<string, string> {
 
 // ---- reading an archive ----
 
-type Pending = { kind: "data"; member: Member; left: number; sink: ((data: Uint8Array) => void) | undefined; end: () => void } | { kind: "meta"; type: string; buffer: Uint8Array; filled: number } | { kind: "skip"; left: number };
+type Pending =
+  | { kind: "data"; member: Member; left: number; sink: ((data: Uint8Array) => void) | undefined; end: () => void }
+  | { kind: "meta"; type: string; buffer: Uint8Array; filled: number }
+  | { kind: "skip"; left: number };
 
 /** A streaming tar reader: `push` bytes as they come; it calls `onMember` for each member. */
 class Reader {
@@ -579,7 +593,6 @@ class Reader {
   readonly #global = new Map<string, string>();
   ended = false;
   sawHeader = false;
-  #zeroBlocks = 0;
 
   constructor(onMember: (member: Member) => { sink: ((data: Uint8Array) => void) | undefined; end: () => void }) {
     this.#onMember = onMember;
@@ -641,7 +654,6 @@ class Reader {
 
   #header(block: Uint8Array): void {
     if (block.every((byte) => byte === 0)) {
-      this.#zeroBlocks += 1;
       // GNU tar stops at the first zero block (and warns only about a lone one); so do we.
       this.ended = true;
       return;
@@ -690,7 +702,8 @@ class Reader {
     if (carries && member.size > 0) this.#pending = { kind: "data", member, left: member.size, sink, end };
     else {
       end();
-      if (!carries && size > 0 && member.type !== "1" && member.type !== "2" && member.type !== "5") this.#pending = { kind: "skip", left: Math.ceil(size / BLOCK) * BLOCK };
+      if (!carries && size > 0 && member.type !== "1" && member.type !== "2" && member.type !== "5")
+        this.#pending = { kind: "skip", left: Math.ceil(size / BLOCK) * BLOCK };
     }
   }
 
@@ -710,7 +723,13 @@ class ArchiveError extends Error {}
 // ---- extraction ----
 
 type Delayed = { readonly path: string; readonly mode: number; readonly mtime: number };
-type DelayedLink = { readonly path: string; readonly target: string; readonly mtime: number; readonly dev: bigint; readonly ino: bigint };
+type DelayedLink = {
+  readonly path: string;
+  readonly target: string;
+  readonly mtime: number;
+  readonly dev: bigint;
+  readonly ino: bigint;
+};
 
 class Extractor {
   readonly #tar: Tar;
@@ -784,14 +803,26 @@ class Extractor {
   #times(path: string, mtime: number, follow: boolean): void {
     if (this.#tar.settings.touch) return;
     try {
-      this.#sys.utimensat(AT.AT_FDCWD, path, [{ tv_sec: 0, tv_nsec: UTIME_NOW }, { tv_sec: mtime, tv_nsec: 0 }], follow ? 0 : AT.AT_SYMLINK_NOFOLLOW);
+      this.#sys.utimensat(
+        AT.AT_FDCWD,
+        path,
+        [
+          { tv_sec: 0, tv_nsec: UTIME_NOW },
+          { tv_sec: mtime, tv_nsec: 0 }
+        ],
+        follow ? 0 : AT.AT_SYMLINK_NOFOLLOW
+      );
     } catch (error) {
       this.#fail(path, "Cannot utime", error);
     }
   }
 
   /** Starts `member` at `path`; returns where its data goes. */
-  member(member: Member, path: string, linkTarget: string | undefined): { sink: ((data: Uint8Array) => void) | undefined; end: () => void } {
+  member(
+    member: Member,
+    path: string,
+    linkTarget: string | undefined
+  ): { sink: ((data: Uint8Array) => void) | undefined; end: () => void } {
     const none = { sink: undefined, end: () => undefined };
     const sys = this.#sys;
     switch (member.type) {
@@ -855,12 +886,18 @@ class Extractor {
         return none;
       }
       default: {
-        if (member.type !== "0") this.#tar.say(`${this.#tar.quote(path)}: Unknown file type '${member.type}', extracted as normal file`);
+        if (member.type !== "0")
+          this.#tar.say(`${this.#tar.quote(path)}: Unknown file type '${member.type}', extracted as normal file`);
         this.#parents(path);
         if (!this.#clear(path, false)) return none;
         let fd: number;
         try {
-          fd = sys.openat(AT.AT_FDCWD, path, O.O_WRONLY | O.O_CREAT | O.O_EXCL | O.O_NOFOLLOW | O.O_CLOEXEC, this.#tar.settings.preserve ? 0o600 : this.#mode(member.mode));
+          fd = sys.openat(
+            AT.AT_FDCWD,
+            path,
+            O.O_WRONLY | O.O_CREAT | O.O_EXCL | O.O_NOFOLLOW | O.O_CLOEXEC,
+            this.#tar.settings.preserve ? 0o600 : this.#mode(member.mode)
+          );
         } catch (error) {
           this.#fail(path, "Cannot open", error);
           return { sink: undefined, end: () => undefined };
@@ -963,10 +1000,21 @@ function readArchive(tar: Tar, fd: number, push: (data: Uint8Array) => void, sto
     source.unread(head);
     let compression = settings.compression;
     const detected: Compression =
-      head[0] === 0x1f && head[1] === 0x8b ? "gzip" : head[0] === 0x42 && head[1] === 0x5a && head[2] === 0x68 ? "bzip2" : head[0] === 0xfd && head[1] === 0x37 && head[2] === 0x7a && head[3] === 0x58 ? "xz" : head[0] === 0x28 && head[1] === 0xb5 && head[2] === 0x2f && head[3] === 0xfd ? "zstd" : undefined;
+      head[0] === 0x1f && head[1] === 0x8b
+        ? "gzip"
+        : head[0] === 0x42 && head[1] === 0x5a && head[2] === 0x68
+          ? "bzip2"
+          : head[0] === 0xfd && head[1] === 0x37 && head[2] === 0x7a && head[3] === 0x58
+            ? "xz"
+            : head[0] === 0x28 && head[1] === 0xb5 && head[2] === 0x2f && head[3] === 0xfd
+              ? "zstd"
+              : undefined;
     if (compression === undefined && detected !== undefined) {
       // GNU tar recognises a compressed archive file by itself; on a pipe it asks for the option.
-      if (archive === "-") tar.fatal(`Archive is compressed. Use ${detected === "gzip" ? "-z" : detected === "bzip2" ? "-j" : detected === "xz" ? "-J" : "--zstd"} option`);
+      if (archive === "-")
+        tar.fatal(
+          `Archive is compressed. Use ${detected === "gzip" ? "-z" : detected === "bzip2" ? "-j" : detected === "xz" ? "-J" : "--zstd"} option`
+        );
       compression = detected;
     }
     if (compression !== undefined && compression !== "gzip") missingProgram(tar, compression);
@@ -989,13 +1037,20 @@ function readArchive(tar: Tar, fd: number, push: (data: Uint8Array) => void, sto
 
 /** GNU tar with no such compressor installed: on create it runs the program through /bin/sh, on read it execs it. */
 function missingProgram(tar: Tar, compression: Compression): never {
-  const program = compression === "bzip2" ? "bzip2" : compression === "xz" ? "xz" : compression === "zstd" ? "zstd" : "compress";
+  const program =
+    compression === "bzip2" ? "bzip2" : compression === "xz" ? "xz" : compression === "zstd" ? "zstd" : "compress";
   tar.out.flush();
   if (tar.settings.operation === "create") {
     writeAll(tar.sys, 2, utf8(`/bin/sh: 1: ${program}: not found\n`));
     return tar.fatal("Child returned status 127");
   }
-  writeAll(tar.sys, 2, utf8(`tar (child): ${program}: Cannot exec: No such file or directory\ntar (child): Error is not recoverable: exiting now\n`));
+  writeAll(
+    tar.sys,
+    2,
+    utf8(
+      `tar (child): ${program}: Cannot exec: No such file or directory\ntar (child): Error is not recoverable: exiting now\n`
+    )
+  );
   return tar.fatal("Child returned status 2");
 }
 
@@ -1034,9 +1089,12 @@ function listOrExtract(tar: Tar): void {
     const safe = tar.safeName(original, "member names");
     const matchName = safe.replace(/\/+$/, "");
     if (wanted.length > 0) {
-      const hit = wanted.find((entry) => matchName === entry.name || matchName.startsWith(`${entry.name}/`) || entry.name === "");
+      const hit = wanted.find(
+        (entry) => matchName === entry.name || matchName.startsWith(`${entry.name}/`) || entry.name === ""
+      );
       if (hit === undefined) return none;
-      for (const entry of wanted) if (matchName === entry.name || matchName.startsWith(`${entry.name}/`)) entry.found = true;
+      for (const entry of wanted)
+        if (matchName === entry.name || matchName.startsWith(`${entry.name}/`)) entry.found = true;
     }
     if (excluded(settings, safe)) return none;
     if (!extract) {
@@ -1065,7 +1123,12 @@ function listOrExtract(tar: Tar): void {
     return (extractor as Extractor).member(member, stripped === "" ? "." : stripped, linkTarget);
   });
   try {
-    readArchive(tar, archiveFd, (data) => reader.push(data), () => reader.ended);
+    readArchive(
+      tar,
+      archiveFd,
+      (data) => reader.push(data),
+      () => reader.ended
+    );
   } catch (error) {
     if (!(error instanceof ArchiveError)) throw error;
     tar.say(error.message);
@@ -1197,7 +1260,18 @@ function create(tar: Tar): void {
     const member: Member = {
       name,
       linkname: "",
-      type: kind === "dir" ? "5" : kind === "symlink" ? "2" : kind === "char" ? "3" : kind === "block" ? "4" : kind === "fifo" ? "6" : "0",
+      type:
+        kind === "dir"
+          ? "5"
+          : kind === "symlink"
+            ? "2"
+            : kind === "char"
+              ? "3"
+              : kind === "block"
+                ? "4"
+                : kind === "fifo"
+                  ? "6"
+                  : "0",
       mode: stat.st_mode & 0o7777,
       uid: stat.st_uid,
       gid: stat.st_gid,
@@ -1243,7 +1317,10 @@ function create(tar: Tar): void {
       const body = utf8(records.join(""));
       const trimmed = name.replace(/\/+$/, "");
       const slash = trimmed.lastIndexOf("/");
-      const paxName = `${slash === -1 ? "." : trimmed.slice(0, slash)}/PaxHeaders/${trimmed.slice(slash + 1)}`.slice(0, 100);
+      const paxName = `${slash === -1 ? "." : trimmed.slice(0, slash)}/PaxHeaders/${trimmed.slice(slash + 1)}`.slice(
+        0,
+        100
+      );
       const paxMember: Member = { ...member, type: "x", size: body.length, mode: 0o644 };
       writer.write(header(paxMember, utf8(paxName).length > 100 ? paxName.slice(0, 100) : paxName, ""));
       const padded = new Uint8Array(Math.ceil(body.length / BLOCK) * BLOCK);
@@ -1251,7 +1328,13 @@ function create(tar: Tar): void {
       writer.write(padded);
     }
     const shortName = fitsUstar(name) ? name : name.slice(-100).replace(/^[^/]*\//, "");
-    writer.write(header(member, fitsUstar(name) ? name : shortName, utf8(member.linkname).length > 100 ? member.linkname.slice(0, 100) : member.linkname));
+    writer.write(
+      header(
+        member,
+        fitsUstar(name) ? name : shortName,
+        utf8(member.linkname).length > 100 ? member.linkname.slice(0, 100) : member.linkname
+      )
+    );
     if (settings.verbose > 1) tar.verboseOut(tar.longLine(member, name, widths));
     else if (settings.verbose > 0) tar.verboseOut(`${tar.quote(name)}\n`);
     if (fileFd !== undefined) {
@@ -1389,7 +1472,8 @@ const tarProgram: Program = (context) => {
 function byBytes(a: string, b: string): number {
   const x = encoder.encode(a);
   const y = encoder.encode(b);
-  for (let at = 0; at < Math.min(x.length, y.length); at += 1) if (x[at] !== y[at]) return (x[at] as number) - (y[at] as number);
+  for (let at = 0; at < Math.min(x.length, y.length); at += 1)
+    if (x[at] !== y[at]) return (x[at] as number) - (y[at] as number);
   return x.length - y.length;
 }
 

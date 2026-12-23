@@ -51,11 +51,15 @@ Checks:
 
 ```bash
 pnpm check:workspace
+pnpm lint
+pnpm format:check
 pnpm check:types
 pnpm test:web
 pnpm test:workspace-runtime
 cargo test --workspace
 ```
+
+Lint with oxlint and format with oxfmt. `pnpm lint:fix` and `pnpm format` apply the fixes; both skip vendored, generated, and fixture files.
 
 The runtime and browser tests take npm packages (Next.js, Vite, and others) from tarballs pinned by version and integrity in each fixture's `tarballs.json` under `tests/fixtures/`. Fetch and verify them once, and after any pin changes:
 

@@ -30,10 +30,7 @@ testRequestScopedAuthenticatedBoundary();
 testAccessibleStateContract();
 
 function testSelectionContract(): void {
-  assert.equal(
-    resolveWorkspaceSelection([organization, personal], undefined),
-    personal.storageScopeId
-  );
+  assert.equal(resolveWorkspaceSelection([organization, personal], undefined), personal.storageScopeId);
   assert.equal(
     resolveWorkspaceSelection([personal, organization], organization.storageScopeId),
     organization.storageScopeId
@@ -104,20 +101,31 @@ function testAccessibleStateContract(): void {
   assert.match(shell, /<AccountMenu displayName=\{displayName\} email=\{email\}/u);
   assert.match(shell, /<WorkspaceSwitcher current=\{workspace\} workspaces=\{workspaces\} \/>/u);
   assert.match(shell, /area !== "admin" && isInstanceAdmin/u, "only instance administrators may see the admin entry");
-  assert.match(shell, /<DialogTrigger [^\n]+>메뉴<\/DialogTrigger>/u, "narrow screens need a named menu button");
+  assert.match(
+    shell,
+    /<DialogTrigger [^>]+>(?:\s|<AppIcon [^>]*\/>)*메뉴\s*<\/DialogTrigger>/u,
+    "narrow screens need a named menu button"
+  );
   assert.match(navigation, /<nav aria-label=\{label\}/u);
   assert.match(navigation, /aria-current=\{item === current \? "page" : undefined\}/u);
   assert.match(workspaceNavigation, /label="워크스페이스 메뉴"/u);
   assert.match(workspaceNavigation, /label: "프로젝트"/u);
   assert.doesNotMatch(workspaceNavigation, /[?&]workspace=/u);
   assert.match(workspaceLayout, /item\.storageScopeId === workspaceId/u);
-  assert.match(workspaceLayout, /if \(workspace === undefined\) redirect\("\/workspaces"\)/u, "a workspace outside the session must not render");
+  assert.match(
+    workspaceLayout,
+    /if \(workspace === undefined\) redirect\("\/workspaces"\)/u,
+    "a workspace outside the session must not render"
+  );
   assert.match(switcher, /aria-label=\{formatMessage\("\{name\} \{kind\}, 워크스페이스 전환", \{ kind, name \}\)\}/u);
   assert.match(switcher, /href=\{`\/workspaces\/\$\{encodeURIComponent\(workspace\.storageScopeId\)\}`\}/u);
-  assert.match(accountMenu, /aria-label=\{formatMessage\("\{name\} \{email\}, 계정 메뉴", \{ email, name: displayName \}\)\}/u);
+  assert.match(
+    accountMenu,
+    /aria-label=\{formatMessage\("\{name\} \{email\}, 계정 메뉴", \{ email, name: displayName \}\)\}/u
+  );
   assert.match(accountMenu, /useLogoutButton\(\)/u);
   assert.match(accountMenu, /onClick=\{\(\) => void logout\(\)\}/u);
-  assert.match(accountMenu, /\{error \? <p [^>]*role="alert">\{error\}/u);
+  assert.match(accountMenu, /\{error \? \(?\s*<p [^>]*role="alert">\s*\{error\}/u);
   assert.match(logout, /await deleteSession/u);
   assert.match(logout, /csrfToken: readCsrfCredential\(\)/u);
   assert.match(logout, /router\.replace\("\/sign-in"\)/u);

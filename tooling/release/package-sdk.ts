@@ -29,7 +29,7 @@ function sha256(file) {
   return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 
-function copyDir(source, target) {
+function copyDir(source) {
   fs.cpSync(path.join(root, source), path.join(packageRoot, source), { recursive: true });
 }
 
@@ -58,7 +58,8 @@ function rewritePackagedSource(target, replacements) {
   const file = path.join(packageRoot, target);
   let source = fs.readFileSync(file, "utf8");
   for (const [from, to] of replacements) {
-    if (!source.includes(from)) throw new Error(`${target} no longer contains ${from}; update the SDK packaging rewrite`);
+    if (!source.includes(from))
+      throw new Error(`${target} no longer contains ${from}; update the SDK packaging rewrite`);
     source = source.replaceAll(from, to);
   }
   fs.writeFileSync(file, source);
@@ -132,9 +133,7 @@ function rewritePackagedDeclarations() {
     ['"@nuriteo/browser-host/supervisor"', '"../../browser-host/src/supervisor"'],
     ['"@nuriteo/protocol"', '"../../protocol/src/index"']
   ]);
-  rewritePackagedSource("types/packages/sdk/src/index.d.ts", [
-    ['"@nuriteo/protocol"', '"../../protocol/src/index"']
-  ]);
+  rewritePackagedSource("types/packages/sdk/src/index.d.ts", [['"@nuriteo/protocol"', '"../../protocol/src/index"']]);
 }
 
 function emitCommonjsRuntime() {
@@ -173,7 +172,10 @@ function emitCommonjsRuntime() {
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
     fs.writeFileSync(outFile, rewriteCommonjsSpecifiers(output.outputText));
     if (output.sourceMapText) {
-      fs.writeFileSync(path.join(path.dirname(outFile), `${path.basename(outFile, ".cjs")}.js.map`), output.sourceMapText);
+      fs.writeFileSync(
+        path.join(path.dirname(outFile), `${path.basename(outFile, ".cjs")}.js.map`),
+        output.sourceMapText
+      );
     }
   }
 }
@@ -184,7 +186,7 @@ function browserTypescriptShim() {
     "const ScriptTarget = Object.freeze({ ES2024: 11 });",
     "const ImportsNotUsedAsValues = Object.freeze({ Remove: 0 });",
     "function transpileModule(source) {",
-    "  return { outputText: String(source), diagnostics: [], sourceMapText: \"\" };",
+    '  return { outputText: String(source), diagnostics: [], sourceMapText: "" };',
     "}",
     "const ts = Object.freeze({ ImportsNotUsedAsValues, ModuleKind, ScriptTarget, transpileModule });",
     "export { ImportsNotUsedAsValues, ModuleKind, ScriptTarget, transpileModule };",
@@ -194,9 +196,7 @@ function browserTypescriptShim() {
 }
 
 function rewriteCommonjsSpecifiers(source) {
-  return source
-    .replaceAll(".ts\")", ".cjs\")")
-    .replaceAll(".ts')", ".cjs')");
+  return source.replaceAll('.ts")', '.cjs")').replaceAll(".ts')", ".cjs')");
 }
 
 function listFiles(directory) {
@@ -229,7 +229,7 @@ for (const dir of [
   "packages/protocol",
   "compat/manifests"
 ]) {
-  copyDir(dir, path.join(packageRoot, dir));
+  copyDir(dir);
 }
 stageSdkWorkers();
 fs.mkdirSync(path.join(packageRoot, "vendor"), { recursive: true });
@@ -259,9 +259,7 @@ rewritePackagedSource("packages/sdk/src/container.ts", [
   ['"@nuriteo/browser-host/supervisor"', '"../../browser-host/src/supervisor.ts"'],
   ['"@nuriteo/protocol"', '"../../protocol/src/index.ts"']
 ]);
-rewritePackagedSource("packages/sdk/src/index.ts", [
-  ['"@nuriteo/protocol"', '"../../protocol/src/index.ts"']
-]);
+rewritePackagedSource("packages/sdk/src/index.ts", [['"@nuriteo/protocol"', '"../../protocol/src/index.ts"']]);
 rewritePackagedSource("packages/node-runtime/src/transforms/typescript.ts", [
   ['"typescript"', '"../../../../shims/typescript.js"']
 ]);
@@ -269,10 +267,16 @@ rewritePackagedSource("packages/node-runtime/src/builtins/zlib.ts", [
   ['"fflate"', '"../../../../node_modules/fflate/esm/browser.js"']
 ]);
 rewritePackagedSource("workers/process-worker.ts", [
-  ['new URL(url || "/runtime/system_wasm.wasm", self.location.origin)', 'new URL(url || "../assets/system_wasm.wasm", self.location.href)']
+  [
+    'new URL(url || "/runtime/system_wasm.wasm", self.location.origin)',
+    'new URL(url || "../assets/system_wasm.wasm", self.location.href)'
+  ]
 ]);
 writeFile("shims/typescript.js", browserTypescriptShim());
-writeFile("node_modules/fflate/esm/browser.js", fs.readFileSync(path.join(root, "node_modules/fflate/esm/browser.js"), "utf8"));
+writeFile(
+  "node_modules/fflate/esm/browser.js",
+  fs.readFileSync(path.join(root, "node_modules/fflate/esm/browser.js"), "utf8")
+);
 emitDeclarations();
 rewritePackagedDeclarations();
 emitCommonjsRuntime();
@@ -281,57 +285,75 @@ transpilePackagedTypescript();
 fs.mkdirSync(path.join(packageRoot, "assets"), { recursive: true });
 fs.copyFileSync(wasmSource, path.join(packageRoot, "assets/system_wasm.wasm"));
 
-writeFile("index.js", [
-  "export { Nuriteo, createContainer } from './packages/sdk/src/container.ts';",
-  "export { NuriteoServices, NuriteoFileSystemApi, NuriteoPackageManagerApi, NuriteoPreviewApi, NuriteoProcessApi, NuriteoProjectApi, registerNuriteoPreviewServiceWorker, resolveNuriteoWorkerAssets, SdkError } from './packages/sdk/src/services.ts';",
-  "export { NuriteoWebContainer, NuriteoWebContainerFileSystem, createNuriteoMountSnapshot, createNuriteoWebContainer } from './packages/sdk/src/webcontainer.ts';",
-  "export { createPreviewRelay, createPreviewServiceWorker, createPreviewSessionRegistry, createHmrClient } from './packages/preview/src/index.ts';",
-  "export { protocolVersion } from './packages/protocol/src/messages.ts';",
-  ""
-].join("\n"));
+writeFile(
+  "index.js",
+  [
+    "export { Nuriteo, createContainer } from './packages/sdk/src/container.ts';",
+    "export { NuriteoServices, NuriteoFileSystemApi, NuriteoPackageManagerApi, NuriteoPreviewApi, NuriteoProcessApi, NuriteoProjectApi, registerNuriteoPreviewServiceWorker, resolveNuriteoWorkerAssets, SdkError } from './packages/sdk/src/services.ts';",
+    "export { NuriteoWebContainer, NuriteoWebContainerFileSystem, createNuriteoMountSnapshot, createNuriteoWebContainer } from './packages/sdk/src/webcontainer.ts';",
+    "export { createPreviewRelay, createPreviewServiceWorker, createPreviewSessionRegistry, createHmrClient } from './packages/preview/src/index.ts';",
+    "export { protocolVersion } from './packages/protocol/src/messages.ts';",
+    ""
+  ].join("\n")
+);
 
-writeFile("index.d.ts", [
-  "export { Nuriteo, createContainer } from './types/packages/sdk/src/container';",
-  "export { NuriteoServices, NuriteoFileSystemApi, NuriteoPackageManagerApi, NuriteoPreviewApi, NuriteoProcessApi, NuriteoProjectApi, registerNuriteoPreviewServiceWorker, resolveNuriteoWorkerAssets, SdkError } from './types/packages/sdk/src/services';",
-  "export type { NuriteoCommandResult, NuriteoServicesOptions, NuriteoFileEntry, NuriteoFileSystemAdapter, NuriteoFileWatchEvent, NuriteoPackageCommandOptions, NuriteoPackageManagerAdapter, NuriteoPreviewAdapter, NuriteoPreviewEvent, NuriteoPreviewPort, NuriteoProcessAdapter, NuriteoProcessHandle, NuriteoProcessSpawnOptions, NuriteoProjectAdapter, NuriteoSdkTraceEvent, NuriteoWorkerAssets, RegisterNuriteoPreviewServiceWorkerOptions, SdkErrorCode } from './types/packages/sdk/src/services';",
-  "export { NuriteoWebContainer, NuriteoWebContainerFileSystem, createNuriteoMountSnapshot, createNuriteoWebContainer } from './types/packages/sdk/src/webcontainer';",
-  "export type { NuriteoCoepMode, NuriteoFileSystemTree, NuriteoFileSystemTreeNode, NuriteoMountSnapshot, NuriteoSpawnOptions, NuriteoWebContainerEventName, NuriteoWebContainerLifecycle, NuriteoWebContainerOptions } from './types/packages/sdk/src/webcontainer';",
-  "export { createPreviewRelay, createPreviewServiceWorker, createPreviewSessionRegistry, createHmrClient } from './types/packages/preview/src/index';",
-  "export { protocolVersion } from './types/packages/protocol/src/messages';",
-  ""
-].join("\n"));
+writeFile(
+  "index.d.ts",
+  [
+    "export { Nuriteo, createContainer } from './types/packages/sdk/src/container';",
+    "export { NuriteoServices, NuriteoFileSystemApi, NuriteoPackageManagerApi, NuriteoPreviewApi, NuriteoProcessApi, NuriteoProjectApi, registerNuriteoPreviewServiceWorker, resolveNuriteoWorkerAssets, SdkError } from './types/packages/sdk/src/services';",
+    "export type { NuriteoCommandResult, NuriteoServicesOptions, NuriteoFileEntry, NuriteoFileSystemAdapter, NuriteoFileWatchEvent, NuriteoPackageCommandOptions, NuriteoPackageManagerAdapter, NuriteoPreviewAdapter, NuriteoPreviewEvent, NuriteoPreviewPort, NuriteoProcessAdapter, NuriteoProcessHandle, NuriteoProcessSpawnOptions, NuriteoProjectAdapter, NuriteoSdkTraceEvent, NuriteoWorkerAssets, RegisterNuriteoPreviewServiceWorkerOptions, SdkErrorCode } from './types/packages/sdk/src/services';",
+    "export { NuriteoWebContainer, NuriteoWebContainerFileSystem, createNuriteoMountSnapshot, createNuriteoWebContainer } from './types/packages/sdk/src/webcontainer';",
+    "export type { NuriteoCoepMode, NuriteoFileSystemTree, NuriteoFileSystemTreeNode, NuriteoMountSnapshot, NuriteoSpawnOptions, NuriteoWebContainerEventName, NuriteoWebContainerLifecycle, NuriteoWebContainerOptions } from './types/packages/sdk/src/webcontainer';",
+    "export { createPreviewRelay, createPreviewServiceWorker, createPreviewSessionRegistry, createHmrClient } from './types/packages/preview/src/index';",
+    "export { protocolVersion } from './types/packages/protocol/src/messages';",
+    ""
+  ].join("\n")
+);
 
-writeFile("index.cjs", [
-  "\"use strict\";",
-  "Object.assign(exports, require('./cjs/packages/sdk/src/container.cjs'));",
-  "Object.assign(exports, require('./cjs/packages/sdk/src/services.cjs'));",
-  "Object.assign(exports, require('./cjs/packages/sdk/src/webcontainer.cjs'));",
-  "Object.assign(exports, require('./cjs/packages/preview/src/index.cjs'));",
-  "Object.assign(exports, require('./cjs/packages/protocol/src/messages.cjs'));",
-  ""
-].join("\n"));
+writeFile(
+  "index.cjs",
+  [
+    '"use strict";',
+    "Object.assign(exports, require('./cjs/packages/sdk/src/container.cjs'));",
+    "Object.assign(exports, require('./cjs/packages/sdk/src/services.cjs'));",
+    "Object.assign(exports, require('./cjs/packages/sdk/src/webcontainer.cjs'));",
+    "Object.assign(exports, require('./cjs/packages/preview/src/index.cjs'));",
+    "Object.assign(exports, require('./cjs/packages/protocol/src/messages.cjs'));",
+    ""
+  ].join("\n")
+);
 
-writeFile("package.json", `${JSON.stringify({
-  name: "@nuriteo/sdk",
-  version: sdkVersion,
-  license: sdkManifest.license,
-  repository: {
-    type: "git",
-    url: "git+https://github.com/ByeongGi/nuriteo.git"
-  },
-  publishConfig: sdkManifest.publishConfig,
-  type: "module",
-  types: "./index.d.ts",
-  exports: {
-    ".": {
+writeFile(
+  "package.json",
+  `${JSON.stringify(
+    {
+      name: "@nuriteo/sdk",
+      version: sdkVersion,
+      license: sdkManifest.license,
+      repository: {
+        type: "git",
+        url: "git+https://github.com/ByeongGi/nuriteo.git"
+      },
+      publishConfig: sdkManifest.publishConfig,
+      type: "module",
       types: "./index.d.ts",
-      require: "./index.cjs",
-      default: "./index.js"
-    }
-  }
-}, null, 2)}\n`);
+      exports: {
+        ".": {
+          types: "./index.d.ts",
+          require: "./index.cjs",
+          default: "./index.js"
+        }
+      }
+    },
+    null,
+    2
+  )}\n`
+);
 
-writeFile("README.md", `# NURITEO SDK
+writeFile(
+  "README.md",
+  `# NURITEO SDK
 
 Browser-native runtime SDK for booting NURITEO workers, running programs, and wiring preview primitives.
 
@@ -375,60 +397,71 @@ await container.teardown();
 \`\`\`
 
 See \`docs/productization/sdk-quickstart.md\` in the repository for the full productization quickstart.
-`);
+`
+);
 
-writeFile("asset-manifest.json", `${JSON.stringify({
-  schemaVersion: 1,
-  basePath: sdkBasePath,
-  requiredHeaders: {
-    "Cross-Origin-Opener-Policy": "same-origin",
-    "Cross-Origin-Embedder-Policy": "require-corp",
-    "Content-Security-Policy": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'"
-  },
-  mimeTypes: {
-    ".js": "text/javascript; charset=utf-8",
-    ".mjs": "text/javascript; charset=utf-8",
-    ".ts": "text/javascript; charset=utf-8",
-    ".json": "application/json; charset=utf-8",
-    ".wasm": "application/wasm"
-  },
-  assets: {
-    systemWorker: {
-      path: "workers/system-worker.ts",
-      sha256: sha256(path.join(packageRoot, "workers/system-worker.ts"))
+writeFile(
+  "asset-manifest.json",
+  `${JSON.stringify(
+    {
+      schemaVersion: 1,
+      basePath: sdkBasePath,
+      requiredHeaders: {
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+        "Content-Security-Policy":
+          "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self'"
+      },
+      mimeTypes: {
+        ".js": "text/javascript; charset=utf-8",
+        ".mjs": "text/javascript; charset=utf-8",
+        ".ts": "text/javascript; charset=utf-8",
+        ".json": "application/json; charset=utf-8",
+        ".wasm": "application/wasm"
+      },
+      assets: {
+        systemWorker: {
+          path: "workers/system-worker.ts",
+          sha256: sha256(path.join(packageRoot, "workers/system-worker.ts"))
+        },
+        processWorker: {
+          path: "workers/process-worker.ts",
+          sha256: sha256(path.join(packageRoot, "workers/process-worker.ts"))
+        },
+        yarnClassicFactory: {
+          path: "vendor/yarn-cli-1.22.22.mjs",
+          sha256: sha256(path.join(packageRoot, "vendor/yarn-cli-1.22.22.mjs"))
+        },
+        nextCliFactory: {
+          path: "vendor/next-cli-15.5.26.mjs",
+          sha256: sha256(path.join(packageRoot, "vendor/next-cli-15.5.26.mjs"))
+        },
+        viteStaticFactories: {
+          path: "vendor/vite-8.2.0/vite-cli-static-factories.mjs",
+          sha256: sha256(path.join(packageRoot, "vendor/vite-8.2.0/vite-cli-static-factories.mjs"))
+        },
+        rolldownWasiBinding: {
+          path: "vendor/vite-8.2.0/rolldown-wasi-binding.mjs",
+          sha256: sha256(path.join(packageRoot, "vendor/vite-8.2.0/rolldown-wasi-binding.mjs"))
+        },
+        rolldownWasi: {
+          path: "vendor/vite-8.2.0/assets/rolldown-binding.wasm",
+          sha256: sha256(path.join(packageRoot, "vendor/vite-8.2.0/assets/rolldown-binding.wasm"))
+        },
+        systemWasm: {
+          path: "assets/system_wasm.wasm",
+          sha256: sha256(path.join(packageRoot, "assets/system_wasm.wasm"))
+        }
+      }
     },
-    processWorker: {
-      path: "workers/process-worker.ts",
-      sha256: sha256(path.join(packageRoot, "workers/process-worker.ts"))
-    },
-    yarnClassicFactory: {
-      path: "vendor/yarn-cli-1.22.22.mjs",
-      sha256: sha256(path.join(packageRoot, "vendor/yarn-cli-1.22.22.mjs"))
-    },
-    nextCliFactory: {
-      path: "vendor/next-cli-15.5.26.mjs",
-      sha256: sha256(path.join(packageRoot, "vendor/next-cli-15.5.26.mjs"))
-    },
-    viteStaticFactories: {
-      path: "vendor/vite-8.2.0/vite-cli-static-factories.mjs",
-      sha256: sha256(path.join(packageRoot, "vendor/vite-8.2.0/vite-cli-static-factories.mjs"))
-    },
-    rolldownWasiBinding: {
-      path: "vendor/vite-8.2.0/rolldown-wasi-binding.mjs",
-      sha256: sha256(path.join(packageRoot, "vendor/vite-8.2.0/rolldown-wasi-binding.mjs"))
-    },
-    rolldownWasi: {
-      path: "vendor/vite-8.2.0/assets/rolldown-binding.wasm",
-      sha256: sha256(path.join(packageRoot, "vendor/vite-8.2.0/assets/rolldown-binding.wasm"))
-    },
-    systemWasm: {
-      path: "assets/system_wasm.wasm",
-      sha256: sha256(path.join(packageRoot, "assets/system_wasm.wasm"))
-    }
-  }
-}, null, 2)}\n`);
+    null,
+    2
+  )}\n`
+);
 
-writeFile("examples/sdk-consumer/public/index.html", `<!doctype html>
+writeFile(
+  "examples/sdk-consumer/public/index.html",
+  `<!doctype html>
 <html>
   <head>
     <meta charset="utf-8">
@@ -439,9 +472,12 @@ writeFile("examples/sdk-consumer/public/index.html", `<!doctype html>
     <script type="module" src="./app.js"></script>
   </body>
 </html>
-`);
+`
+);
 
-writeFile("examples/sdk-consumer/public/app.js", `import { NuriteoServices, createContainer, resolveNuriteoWorkerAssets } from ${JSON.stringify(sdkBaseUrl("index.js"))};
+writeFile(
+  "examples/sdk-consumer/public/app.js",
+  `import { NuriteoServices, createContainer, resolveNuriteoWorkerAssets } from ${JSON.stringify(sdkBaseUrl("index.js"))};
 
 const status = document.getElementById("status");
 
@@ -470,18 +506,12 @@ globalThis.__sdkConsumer = {
 };
 
 write("ready");
-`);
+`
+);
 
 const packCache = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-sdk-pack-"));
 try {
-  const pack = spawnSync("npm", [
-    "pack",
-    packageRoot,
-    "--pack-destination",
-    outRoot,
-    "--cache",
-    packCache
-  ], {
+  const pack = spawnSync("npm", ["pack", packageRoot, "--pack-destination", outRoot, "--cache", packCache], {
     cwd: root,
     encoding: "utf8",
     stdio: "pipe"
@@ -517,4 +547,6 @@ if (writeFingerprintFlag) {
 console.log(`sdk package written: ${path.relative(root, packageRoot)}`);
 console.log(`sdk package tarball written: ${path.relative(root, path.join(outRoot, packageTarballName))}`);
 console.log(`sdk asset base path: ${sdkBasePath}`);
-console.log(`sdk fingerprint preview: assetManifest=${fingerprint.sdkPackage.assetManifestSha256.slice(0, 12)}… tarball=${fingerprint.sdkPackage.tarballSha256.slice(0, 12)}…`);
+console.log(
+  `sdk fingerprint preview: assetManifest=${fingerprint.sdkPackage.assetManifestSha256.slice(0, 12)}… tarball=${fingerprint.sdkPackage.tarballSha256.slice(0, 12)}…`
+);
