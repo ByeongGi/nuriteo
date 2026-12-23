@@ -129,7 +129,7 @@ ripgrep은 판을 고정해 호스트와 대조한다. `pnpm build:wasi-ripgrep`
 
 **Rust.** rustc의 `wasm32-wali-linux-musl` 대상은 3등급이라 표준 라이브러리가 배포되지 않는다. `tests/fixtures/wali-rust/build.ts`가 날짜로 고정한 nightly(`nightly-2026-12-20`)와 `-Zbuild-std`로 표준 라이브러리까지 빌드하고, 이 절의 sysroot에 링크한다(`pnpm build:wali-rust`, 처음에 10초쯤). rustc가 가진 musl 시작 코드 대신 sysroot의 `crt1.o`를 걸고, 메모리는 C와 같이 가져오게 한다. 표준 라이브러리가 역추적을 위해 찾는 unwinder는 이 대상에 없어서 `tooling/wali/unwind.c`의 두 함수가 대신한다. 역추적은 프레임을 찾지 못한다.
 
-`packages/process-runtime/test/wali-rust.test.ts`가 같은 소스의 호스트 빌드와 10가지 실행을 비교한다(`pnpm test:wali-rust`). 인자, 환경, 표준 입력, `std::fs`, 컬렉션과 정렬과 실수 서식, `Mutex`와 채널을 쓰는 스레드, `std::process::Command`(출력 받기, 파이프로 입력 주기, 종료 코드, 환경), 종료 코드, panic(`abort`)이다. `Command`는 libc의 `posix_spawn`으로 간다.
+`packages/process-runtime/test/wali-rust.test.ts`가 같은 소스의 호스트 빌드와 10가지 실행을 비교한다(`pnpm test:wali-rust`). 인자, 환경, 표준 입력, `std::fs`, 컬렉션과 정렬과 실수 서식, `Mutex`와 채널을 쓰는 스레드, `std::process::Command`(출력 받기, 파이프로 입력 주기, 종료 코드, 환경), 종료 코드, panic(`abort`)이다. `Command`는 libc의 `posix_spawn`으로 간다. Chrome에서는 `files`, `threads`, `spawn` 셋을 돌려 출력을 확인한다.
 
 **레코드 잠금.** `fcntl`의 `F_GETLK`, `F_SETLK`, `F_SETLKW`는 커널의 잠금 표(`crates/system-core/src/vfs/locks.rs`)로 간다. 잠금은 inode의 바이트 범위에 걸리고 주인은 프로세스다. 한 프로세스의 잠금끼리는 부딪치지 않고 새 잠금이 같은 바이트의 옛 것을 바꾼다. 프로세스가 그 파일의 디스크립터를 어느 것이든 닫으면 그 파일에 건 잠금이 모두 풀리고, 끝나면 전부 풀린다. 자식은 물려받지 않는다. `F_SETLKW`는 막는 잠금이 풀리거나 약해질 때까지 멈추고, 서로 기다리는 고리가 되면 `EDEADLK`다. 커널의 `fcntl`은 셋째 인자를 수로만 받으므로 `struct flock`은 확장 호출 `nuriteo_fcntl_lock`으로 값째 건넨다. WALI 호스트의 `fcntl`이 세 명령을 그리로 보낸다. 커널 시험(`crates/system-core/tests/locks.rs`) 일곱 가지와 프로브의 `lock`(부모의 잠금을 자식이 보는 것, 기다리다 받는 것, 종료와 `close`로 풀리는 것)이 확인한다.
 
@@ -172,6 +172,6 @@ git 2.47.1이 커널 위에서 돈다. `tests/fixtures/wali-git/build.ts`가 git
 - 스레드 없이 빌드한 git은 `push`가 멈추고 `file://` clone이 트랩으로 끝났다. 그 git은 보조 절차를 `fork`한 자식에서 돌리고 그 자식이 `exit`로 끝나는데, 여기서는 자식이 부모와 같은 메모리를 쓰므로 부모의 `exit` 처리기 목록을 자식이 먼저 돌려 버린다. 그래서 스레드로 빌드한다.
 - 원격 저장소(`https`, `ssh`)는 빌드에서 뺐다.
 - git은 `/usr/bin`이 아니라 시험이 홈 디렉터리에 놓은 파일로 돈다. 셸 사용자는 `/usr/bin`에 쓸 수 없고, 프로그램을 시스템에 설치하는 경로가 아직 없다. `git-upload-pack` 같은 이름은 시험이 심볼릭 링크로 만든다.
-- 브라우저에서는 돌려 보지 않았다. Node의 커널 하네스에서만 확인했다.
+- Chrome에서는 한 줄기만 확인한다(`tests/system/browser/processes.test.ts`): 커밋, `file://` clone, 맨 저장소로 `push`, `pull`, `fsck`. 호스트와의 60단계 대조는 Node의 커널 하네스에서 한다.
 - 속도는 재지 않았다. 명령 하나가 30~80 ms쯤 걸렸고, 대부분은 3.7 MB 모듈의 컴파일일 것으로 본다. 컴파일된 모듈의 캐시가 없다.
 

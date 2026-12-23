@@ -4,7 +4,9 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 
+import { findGit } from "../../fixtures/wali-git/build.ts";
 import { findLibcProbe } from "../../fixtures/wali-libc/build.ts";
+import { findRustProbe } from "../../fixtures/wali-rust/build.ts";
 import { findProbe as findWaliProbe } from "../../fixtures/wali-probe/build.ts";
 import { buildProbe } from "../../fixtures/wasi-probe/build.ts";
 
@@ -17,6 +19,9 @@ const probePath = buildProbe().wasm;
 const waliPath = findWaliProbe();
 /** The probe linked against wali-musl, built by the same command. */
 const libcPath = findLibcProbe()?.wasm;
+/** git and the Rust probe built for WALI, when `pnpm build:wali-git` and `pnpm build:wali-rust` have run. */
+const gitPath = findGit();
+const rustPath = findRustProbe()?.wasm;
 const RUNS = Number(process.env["RUNS"] ?? "5");
 const SPAWNS = Number(process.env["SPAWNS"] ?? "60");
 /** A site path for the process runner; defaults to the unbundled test entry. */
@@ -59,9 +64,20 @@ try {
       headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
     })
   );
+  for (const [name, file] of [
+    ["wali-git.wasm", gitPath],
+    ["wali-rust-probe.wasm", rustPath]
+  ] as const) {
+    await page.route(`**/${name}`, (route) =>
+      route.fulfill({
+        body: file === undefined ? "" : fs.readFileSync(file),
+        headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
+      })
+    );
+  }
   await page.goto(baseUrl, { waitUntil: "load" });
   const result = await page.evaluate(
-    async ({ runs, spawns, entry, wali, libc }) => {
+    async ({ runs, spawns, entry, wali, libc, git, rust }) => {
       const { KernelWorkerClient } = await import("/packages/browser-host/src/kernel/kernel-worker-client.ts");
       const { AsyncClient, attachChannel } = await import("/packages/protocol/src/kernel-channel/index.ts");
       const { asyncSys, waitStatus } = await import("/packages/protocol/src/sys/index.ts");
@@ -248,6 +264,79 @@ try {
           libcRuns.push({ text, status: waitStatus((await reader.wait4(pid, 0)).wstatus) });
         }
       }
+      // Larger programs built for WALI: git over its pack protocol, and Rust's standard library.
+      const install = async (url: string, path: string): Promise<void> => {
+        const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+        const fd = await shell.openat(AT.AT_FDCWD, path, O.O_WRONLY | O.O_CREAT, 0o755);
+        for (let rest = bytes; rest.byteLength > 0;) {
+          rest = rest.subarray(await shell.write(fd, rest.subarray(0, 1 << 19)));
+        }
+        await shell.close(fd);
+      };
+      const capture = async (
+        path: string,
+        argv: string[],
+        envp: string[]
+      ): Promise<{ text: string; status: unknown }> => {
+        const [read, write] = await shell.pipe2(O.O_CLOEXEC);
+        const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, path, {
+          argv,
+          envp,
+          actions: [
+            { kind: "dup2", from: write, to: 1 },
+            { kind: "dup2", from: write, to: 2 }
+          ]
+        });
+        await shell.close(write);
+        const text = await drain(reader, read);
+        return { text, status: waitStatus((await reader.wait4(pid, 0)).wstatus) };
+      };
+      let gitRun: { text: string; status: unknown } | undefined;
+      if (git) {
+        await shell.mkdirat(AT.AT_FDCWD, "/home/user/bin", 0o755);
+        await shell.mkdirat(AT.AT_FDCWD, "/home/user/templates", 0o755);
+        await install("/wali-git.wasm", "/home/user/bin/git");
+        for (const name of ["git-upload-pack", "git-receive-pack"]) {
+          await shell.symlinkat("git", AT.AT_FDCWD, `/home/user/bin/${name}`);
+        }
+        const script = [
+          "mkdir /workspace/g && cd /workspace/g && git init -q -b main",
+          "echo one > a.txt && git add . && git commit -q -m first",
+          'git clone -q "file://$PWD" ../wire',
+          "git clone -q --bare . ../bare.git",
+          "echo two >> a.txt && git commit -q -am second",
+          "git push -q ../bare.git main && git -C ../bare.git log --format=%s main",
+          "git -C ../wire pull -q && git -C ../wire log --format=%s && cat ../wire/a.txt",
+          "git fsck && git status --short && echo clean"
+        ].join(" && ");
+        gitRun = await capture(
+          "/bin/sh",
+          ["sh", "-c", script],
+          [
+            "HOME=/home/user",
+            "PATH=/home/user/bin:/usr/bin:/bin",
+            "GIT_TEMPLATE_DIR=/home/user/templates",
+            "GIT_CONFIG_NOSYSTEM=1",
+            "GIT_CONFIG_GLOBAL=/dev/null",
+            "GIT_AUTHOR_NAME=Probe",
+            "GIT_AUTHOR_EMAIL=probe@example.com",
+            "GIT_COMMITTER_NAME=Probe",
+            "GIT_COMMITTER_EMAIL=probe@example.com"
+          ]
+        );
+      }
+      const rustRuns: { text: string; status: unknown }[] = [];
+      if (rust) {
+        await install("/wali-rust-probe.wasm", "/workspace/rust-probe.wasm");
+        await shell.chdir("/workspace");
+        for (const argv of [
+          ["rust-probe", "files"],
+          ["rust-probe", "threads"],
+          ["rust-probe", "spawn", "/workspace/rust-probe.wasm"]
+        ]) {
+          rustRuns.push(await capture("/workspace/rust-probe.wasm", argv, ["HOME=/home/user"]));
+        }
+      }
       const snapshot = await client.processes();
       kernelWorker.terminate();
 
@@ -271,11 +360,21 @@ try {
         spinStatus,
         waliRuns,
         libcRuns,
+        gitRun,
+        rustRuns,
         snapshot,
         bench
       };
     },
-    { runs: RUNS, spawns: SPAWNS, entry: RUNNER_ENTRY, wali: waliPath !== undefined, libc: libcPath !== undefined }
+    {
+      runs: RUNS,
+      spawns: SPAWNS,
+      entry: RUNNER_ENTRY,
+      wali: waliPath !== undefined,
+      libc: libcPath !== undefined,
+      git: gitPath !== undefined,
+      rust: rustPath !== undefined
+    }
   );
 
   assert.equal(result.isolated, true);
@@ -354,6 +453,33 @@ try {
       "threads of a libc program in Chrome"
     );
     assert.deepEqual(threads?.status, { kind: "exited", code: 0 });
+  }
+  if (gitPath !== undefined) {
+    assert.equal(
+      result.gitRun?.text,
+      "second\nfirst\nsecond\nfirst\none\ntwo\nclean\n",
+      "git commits, clones over file://, pushes and pulls in Chrome"
+    );
+    assert.deepEqual(result.gitRun?.status, { kind: "exited", code: 0 });
+  }
+  if (rustPath !== undefined) {
+    const [files, threads, spawned] = result.rustRuns;
+    assert.match(
+      files?.text ?? "",
+      /^file true len 16\n\["b.txt", "deep"\]\nwritten by rust\n[^]*gone true\n$/u,
+      "Rust's std::fs in Chrome"
+    );
+    assert.equal(
+      threads?.text,
+      "returned [10, 20, 30, 40], total 100000\nreceived [0, 1, 4, 9, 16]\n",
+      "Rust threads in Chrome"
+    );
+    assert.match(
+      spawned?.text ?? "",
+      /^output "from\\na child\\n" Some\(0\)\npiped "THROUGH PIPES\\n" Some\(0\)\nstatus Some\(7\)\n/u,
+      "Rust's std::process::Command in Chrome"
+    );
+    for (const run of result.rustRuns) assert.deepEqual(run.status, { kind: "exited", code: 0 });
   }
   assert.deepEqual(
     result.snapshot.processes.map((process) => process.runner),
