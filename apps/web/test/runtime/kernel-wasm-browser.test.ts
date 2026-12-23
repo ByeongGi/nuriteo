@@ -3,13 +3,15 @@
  * process worker on the runtime origin, under its CSP. The probe (tests/fixtures/wasi-probe) is
  * copied to the user's home, run by path through a shell pipe, and stopped with ^C on the PTY.
  * A ripgrep built for wasm32-wasip1 runs too when `pnpm build:wasi-ripgrep` has built one or
- * `NURITEO_RG_WASM` names one.
+ * `NURITEO_RG_WASM` names one, and so does the WALI probe (tests/fixtures/wali-probe) when
+ * `pnpm build:wali-probe` has built it.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { findProbe as findWaliProbe } from "../../../../tests/fixtures/wali-probe/build.ts";
 import { buildProbe } from "../../../../tests/fixtures/wasi-probe/build.ts";
 import { findRipgrep } from "../../../../tests/fixtures/wasi-ripgrep/build.ts";
 import {
@@ -38,6 +40,8 @@ const check = (name: string): void => {
 const programs = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-wasm-programs-"));
 fs.copyFileSync(buildProbe().wasm, path.join(programs, "probe.wasm"));
 if (RIPGREP !== undefined) fs.copyFileSync(RIPGREP, path.join(programs, "rg.wasm"));
+const WALI = findWaliProbe();
+if (WALI !== undefined) fs.copyFileSync(WALI, path.join(programs, "wali-probe.wasm"));
 for (const name of fs.readdirSync(programs)) fs.chmodSync(path.join(programs, name), 0o755);
 
 const fixtureRoot = await buildFixture();
@@ -76,6 +80,25 @@ try {
   mark = await type(page, "echo status $?");
   await until(page, mark, /\r\nstatus 130\r\n/u);
   check("^C on the terminal ends a wasm program that makes no system call, with status 130");
+
+  if (WALI !== undefined) {
+    mark = await type(
+      page,
+      `GREETING=studio ${BIN}/wali-probe.wasm env | grep GREETING; ${BIN}/wali-probe.wasm ids | head -4 | tail -1`
+    );
+    await until(page, mark, /\r\nGREETING=studio\r\ncwd \/\S+ \d+\r\n/u);
+    mark = await type(page, `${BIN}/wali-probe.wasm signal | tail -2`);
+    await until(page, mark, /\r\nbad signal -22\r\ndying\r\n/u);
+    mark = await type(page, `${BIN}/wali-probe.wasm spin`);
+    for (const started = Date.now(); !(await screen(page)).slice(mark).includes("spinning");) {
+      assert.ok(Date.now() - started < 30_000, "the spinning WALI program never printed");
+      await page.waitForTimeout(25);
+    }
+    await page.keyboard.press("Control+C");
+    mark = await type(page, "echo status $?");
+    await until(page, mark, /\r\nstatus 130\r\n/u);
+    check("a WALI program reads its environment and working directory, runs a signal handler, and ends on ^C");
+  }
 
   if (RIPGREP !== undefined) {
     mark = await type(page, `${BIN}/rg.wasm --version`);

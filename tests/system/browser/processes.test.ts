@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 
+import { findProbe as findWaliProbe } from "../../fixtures/wali-probe/build.ts";
 import { buildProbe } from "../../fixtures/wasi-probe/build.ts";
 
 const chromePath = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
@@ -11,6 +12,8 @@ if (!fs.existsSync(chromePath)) throw new Error(`Chrome not found at ${chromePat
 const wasmPath = new URL("../../../target/wasm32-unknown-unknown/release/kernel_wasm.wasm", import.meta.url);
 if (!fs.existsSync(wasmPath)) throw new Error(`${wasmPath.pathname} is missing; run pnpm build:kernel-wasm`);
 const probePath = buildProbe().wasm;
+/** The WALI probe, when `pnpm build:wali-probe` has built it; CI builds it before this test. */
+const waliPath = findWaliProbe();
 const RUNS = Number(process.env["RUNS"] ?? "5");
 const SPAWNS = Number(process.env["SPAWNS"] ?? "60");
 /** A site path for the process runner; defaults to the unbundled test entry. */
@@ -41,9 +44,15 @@ try {
       headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
     })
   );
+  await page.route("**/wali-probe.wasm", (route) =>
+    route.fulfill({
+      body: waliPath === undefined ? "" : fs.readFileSync(waliPath),
+      headers: { "Content-Type": "application/wasm", "Cross-Origin-Resource-Policy": "same-origin" }
+    })
+  );
   await page.goto(baseUrl, { waitUntil: "load" });
   const result = await page.evaluate(
-    async ({ runs, spawns, entry }) => {
+    async ({ runs, spawns, entry, wali }) => {
       const { KernelWorkerClient } = await import("/packages/browser-host/src/kernel/kernel-worker-client.ts");
       const { AsyncClient, attachChannel } = await import("/packages/protocol/src/kernel-channel/index.ts");
       const { asyncSys, waitStatus } = await import("/packages/protocol/src/sys/index.ts");
@@ -173,6 +182,33 @@ try {
       while (!spinning.includes("spinning\n")) spinning += decoder.decode((await reader.read(spinRead, 4096)).slice());
       await shell.kill(spinner, SIG.SIGINT);
       const spinStatus = waitStatus((await reader.wait4(spinner, 0)).wstatus);
+      // A WALI program: its memory is shared and grows under mmap, and a handler runs from the table.
+      const waliRuns: { text: string; status: unknown }[] = [];
+      if (wali) {
+        const waliBytes = new Uint8Array(await (await fetch("/wali-probe.wasm")).arrayBuffer());
+        const waliFd = await shell.openat(AT.AT_FDCWD, "/workspace/wali-probe.wasm", O.O_WRONLY | O.O_CREAT, 0o755);
+        await shell.write(waliFd, waliBytes);
+        await shell.close(waliFd);
+        const notesFd = await shell.openat(AT.AT_FDCWD, "/workspace/wali-notes.txt", O.O_WRONLY | O.O_CREAT, 0o644);
+        await shell.write(notesFd, new TextEncoder().encode("notes in chrome\n"));
+        await shell.close(notesFd);
+        await shell.chdir("/workspace");
+        for (const argv of [
+          ["probe", "env"],
+          ["probe", "mem", "wali-notes.txt"],
+          ["probe", "signal"]
+        ]) {
+          const [waliRead, waliWrite] = await shell.pipe2(O.O_CLOEXEC);
+          const pid = await shell.nuriteo_spawn(AT.AT_FDCWD, "/workspace/wali-probe.wasm", {
+            argv,
+            envp: ["WHERE=chrome"],
+            actions: [{ kind: "dup2", from: waliWrite, to: 1 }]
+          });
+          await shell.close(waliWrite);
+          const text = await drain(reader, waliRead);
+          waliRuns.push({ text, status: waitStatus((await reader.wait4(pid, 0)).wstatus) });
+        }
+      }
       const snapshot = await client.processes();
       kernelWorker.terminate();
 
@@ -194,11 +230,12 @@ try {
         wasmPiped,
         wasmStatus,
         spinStatus,
+        waliRuns,
         snapshot,
         bench
       };
     },
-    { runs: RUNS, spawns: SPAWNS, entry: RUNNER_ENTRY }
+    { runs: RUNS, spawns: SPAWNS, entry: RUNNER_ENTRY, wali: waliPath !== undefined }
   );
 
   assert.equal(result.isolated, true);
@@ -229,6 +266,28 @@ try {
     { kind: "signaled", signal: 2, core: false },
     "SIGINT ends a wasm program that makes no system call"
   );
+  if (waliPath !== undefined) {
+    const [env, mem, signal] = result.waliRuns;
+    assert.deepEqual(
+      env,
+      { text: "WHERE=chrome\n", status: { kind: "exited", code: 0 } },
+      "a WALI program reads its environment"
+    );
+    assert.match(
+      mem?.text ?? "",
+      /^mapped 1\nfresh pages are zero 1\n[^]*mremap kept the data 1\n[^]*file mapping notes in chrome\n/u
+    );
+    assert.deepEqual(mem?.status, { kind: "exited", code: 0 }, "mmap grows a shared wasm memory in Chrome");
+    assert.match(
+      signal?.text ?? "",
+      /^sigaction 0\nold handler is default 1\nhandler 10\nkill 0\ntaken 10\n[^]*dying\n$/u
+    );
+    assert.deepEqual(
+      signal?.status,
+      { kind: "signaled", signal: 15, core: false },
+      "a WALI handler runs, then SIGTERM's default action"
+    );
+  }
   assert.deepEqual(
     result.snapshot.processes.map((process) => process.runner),
     [false],

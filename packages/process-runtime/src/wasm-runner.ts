@@ -5,6 +5,7 @@ import { Killed } from "./runner.ts";
 import type { Program, ProgramContext } from "./runner.ts";
 import { clocksOf, IMPORTS, translate, Wasi, WasiFault } from "./wasi/preview1.ts";
 import type { Kind, WasiHost } from "./wasi/preview1.ts";
+import { Wali, waliImport } from "./wali/host.ts";
 
 const { at: AT, open: O, dirent: DT, signal: SIG } = SYSCALL_FLAGS;
 
@@ -108,10 +109,55 @@ function missingImport(module: WebAssembly.Module): string | undefined {
   return undefined;
 }
 
+/** The import module of the WebAssembly Linux Interface, which wali-musl links against. */
+const WALI_MODULE = "wali";
+
+/** Whether the module is a WALI program: it imports from `wali` and from nothing else. */
+function isWali(module: WebAssembly.Module): boolean {
+  const imports = WebAssembly.Module.imports(module);
+  return imports.length > 0 && imports.every(({ module: from }) => from === WALI_MODULE);
+}
+
 /**
- * Runs the WebAssembly module at `image.path` as a WASI preview 1 command: its `_start` with the
- * process's arguments, environment and descriptors 0 to 2. `proc_exit` ends the process; a trap
- * ends it as `abort` does.
+ * Runs a module linked against wali-musl: its `_start`, which asks the host for the arguments
+ * and the environment and ends with `__proc_exit`.
+ */
+async function runWali(
+  context: ProgramContext,
+  module: WebAssembly.Module,
+  refuse: (reason: string) => number
+): Promise<number> {
+  const { sys, image } = context;
+  const name = image.argv[0] ?? image.path;
+  const host = new Wali({
+    sys,
+    signals: context.signals,
+    argv: image.argv,
+    envp: image.envp,
+    exit: context.exit,
+    report: (message) => sys.write(2, encoder.encode(`${name}: ${message}\n`))
+  });
+  const imports: Record<string, WebAssembly.ImportValue> = {};
+  for (const { name: wanted, kind } of WebAssembly.Module.imports(module)) {
+    const provided = kind === "function" ? waliImport(host, wanted) : undefined;
+    if (provided === undefined)
+      return refuse(`needs the import ${WALI_MODULE}.${wanted}, which this WALI host does not have`);
+    imports[wanted] = provided;
+  }
+  const instance = await WebAssembly.instantiate(module, { [WALI_MODULE]: imports });
+  const { memory, _start: start, __indirect_function_table: table } = instance.exports;
+  if (!(memory instanceof WebAssembly.Memory)) return refuse("exports no memory");
+  if (typeof start !== "function") return refuse("exports no _start");
+  host.attach(memory, table instanceof WebAssembly.Table ? table : undefined);
+  start();
+  return 0;
+}
+
+/**
+ * Runs the WebAssembly module at `image.path`. A module that imports only from `wali` runs
+ * against the Linux syscall interface (./wali/host.ts); any other runs as a WASI preview 1
+ * command, with the process's arguments, environment and descriptors 0 to 2. Either way the
+ * entry is `_start`, and a trap ends the process as `abort` does.
  */
 export const wasmProgram: Program = async (context: ProgramContext): Promise<number> => {
   const { sys, image } = context;
@@ -126,8 +172,17 @@ export const wasmProgram: Program = async (context: ProgramContext): Promise<num
     if (!(error instanceof WebAssembly.CompileError)) throw error;
     return refuse(`not a valid WebAssembly module: ${error.message}`);
   }
+  if (isWali(module)) {
+    try {
+      return await runWali(context, module, refuse);
+    } catch (error) {
+      if (!(error instanceof WebAssembly.RuntimeError)) throw error;
+      sys.write(2, encoder.encode(`${image.argv[0] ?? image.path}: ${error.message}\n`));
+      throw new Killed(SIG.SIGABRT);
+    }
+  }
   const missing = missingImport(module);
-  if (missing !== undefined) return refuse(`needs the import ${missing}, which is not WASI preview 1`);
+  if (missing !== undefined) return refuse(`needs the import ${missing}, which is not WASI preview 1 or WALI`);
 
   const host: WasiHost = { sys, now: () => performance.now(), exit: context.exit };
   const state = new Wasi(host, clocksOf(host), image.argv, image.envp, preopens(sys), [0, 1, 2]);
