@@ -12,11 +12,11 @@ G3는 커널을 다시 만드는 일이 아니라 실행기를 하나 더 붙이
 
 | | WASI preview 1 | Linux 시스템 콜(WALI) |
 |---|---|---|
-| 툴체인 | 있는 그대로 쓴다. `rustc --target wasm32-wasip1`, wasi-sdk | 있는 것을 쓴다. clang의 `wasm32-unknown-linux-muslwali` 대상과 wali-musl. libc는 소스에서 빌드해야 한다 |
-| 커널 쪽 구현 | 있다. uvwasi를 시스템 콜 위로 옮긴 `packages/process-runtime/src/wasi/preview1.ts` | 일부 있다. `packages/process-runtime/src/wali/host.ts`가 시스템 콜마다 가져오기 `wali.SYS_<이름>`을 낸다 |
+| 툴체인 | 있는 그대로 쓴다. `rustc --target wasm32-wasip1`, wasi-sdk | 있는 것을 쓴다. clang의 `wasm32-unknown-linux-muslwali` 대상과 wali-musl. libc는 `tooling/wali/toolchain.ts`가 소스에서 빌드한다 |
+| 커널 쪽 구현 | 있다. uvwasi를 시스템 콜 위로 옮긴 `packages/process-runtime/src/wasi/preview1.ts` | 있다. `packages/process-runtime/src/wali/host.ts`가 시스템 콜마다 가져오기 `wali.SYS_<이름>`을 낸다 |
 | 프로세스 생성 | 없다 | `nuriteo_spawn`(3단계) |
 | 시그널 처리기 | 없다 | 있다 |
-| 소켓 | 없다 | 커널에 있다. 실행기 쪽 변환은 아직 없다 |
+| 소켓 | 없다 | 있다 |
 | 작업 디렉터리 | 없다(4절) | 있다 |
 
 1단계는 WASI로 실행기의 배선(이미지 분기, 로딩, 수명, 시험 틀)을 검증한다. 2단계부터 Linux ABI를 붙인다. 설계 문서 3절이 의도한 길은 Linux ABI이고, git은 그쪽이어야 돈다. 1단계에서 만든 배선은 두 ABI가 함께 쓴다.
@@ -38,15 +38,9 @@ G3는 커널을 다시 만드는 일이 아니라 실행기를 하나 더 붙이
 | 단계 | 목표 | 완료 조건 | 상태 |
 |---|---|---|---|
 | 1 | wasm 실행기 배선. WASI 명령이 프로세스로 돈다 | ripgrep이 터미널에서 호스트와 같은 출력을 내고, 파이프와 `^C`가 동작한다 | 끝났다. 남은 측정은 4절에 있다 |
-| 2 | Linux ABI와 libc. `fork` 없는 C 프로그램 | 소켓과 시그널 처리기를 쓰는 C 프로그램이 호스트 Linux와 같은 결과를 낸다 | 실행기 쪽이 있다(5절). libc 빌드와 소켓이 남았다 |
+| 2 | Linux ABI와 libc. `fork` 없는 C 프로그램 | 소켓과 시그널 처리기를 쓰는 C 프로그램이 호스트 Linux와 같은 결과를 낸다 | 끝났다. 남은 것은 5절에 있다 |
 | 3 | 프로세스 생성과 파일 `mmap` | C 프로그램이 자식을 띄우고 파이프로 결과를 받는다 | 시작하지 않았다 |
 | 4 | git | `init`, `add`, `commit`, `log`, `diff`, 로컬 `clone`이 호스트 git과 같다 | 시작하지 않았다 |
-
-### 2단계에서 할 일
-
-- 실행기의 WALI 호스트. 파일, 디렉터리, 시계, 프로세스 정보, 메모리, 시그널은 됐다(5절). 소켓, `epoll`, `select`가 남았다.
-- libc. wali-musl을 고정한 커밋에서 빌드해 sysroot를 만든다. 컴파일러는 wasi-sdk 34의 clang으로 충분하다(5절). `main`이 돌아온 뒤 stdio를 비우지 않는 시작 코드는 빌드할 때 고친다(5절).
-- 완료 조건의 시험. 소켓과 시그널 처리기를 쓰는 C 프로그램을 그 sysroot와 호스트의 컴파일러로 각각 빌드해 Linux에서 결과를 비교한다.
 
 ### 3단계에서 할 일
 
@@ -101,7 +95,7 @@ ripgrep은 판을 고정해 호스트와 대조한다. `pnpm build:wasi-ripgrep`
 
 **동작.** `wali`에서만 가져오는 wasm 모듈은 WALI 프로그램으로 돈다(`packages/process-runtime/src/wasm-runner.ts`의 `isWali`). 그 밖의 모듈은 전처럼 WASI 명령이다.
 
-- **시스템 콜.** `packages/process-runtime/src/wali/host.ts`가 호출 99개를 커널의 시스템 콜로 옮긴다. 결과는 값이거나 `-errno`다. 모듈이 가져오는 그 밖의 `SYS_*`는 `-ENOSYS`를 돌려준다. libc가 쓰지 않는 호출까지 가져오기 때문이다. 메모리 밖을 가리키는 포인터는 `EFAULT`다.
+- **시스템 콜.** `packages/process-runtime/src/wali/host.ts`가 호출 114개를 커널의 시스템 콜로 옮긴다. 소켓 주소의 배치는 커널과 같아 그대로 넘긴다. 결과는 값이거나 `-errno`다. 모듈이 가져오는 그 밖의 `SYS_*`는 `-ENOSYS`를 돌려준다. libc가 쓰지 않는 호출까지 가져오기 때문이다. 메모리 밖을 가리키는 포인터는 `EFAULT`다.
 - **메모리.** `mmap`은 모듈의 처음 크기 위쪽에서 4 KiB 쪽 단위로 자리를 준다(`wali/arena.ts`). 모자라면 wasm 메모리를 키우고, 풀린 쪽은 0으로 채워 다시 준다. `brk`는 움직이지 않는다. musl의 할당기는 그러면 `mmap`으로 넘어간다. `mprotect`와 `msync`는 할 일이 없다. 파일을 `MAP_PRIVATE`으로 매핑하면 읽어서 복사한다.
 - **환경.** libc는 시작할 때 엔진이 알려 준 파일을 `access`, `open`, `fstat`, `mmap`으로 읽는다. 실행기는 `/dev/null/wali-env`라는 이름을 알려 주고 그 네 호출을 직접 처리한다. 존재할 수 없는 경로라 가려지는 파일이 없고, 환경이 디스크에 쓰이지 않는다. 디스크립터 번호는 `/dev/null`을 열어 채운다. 줄바꿈이 든 값은 이 형식으로 전할 수 없다.
 - **시그널.** `rt_sigaction`은 커널에 처리기를 등록하고, 실행기가 시스템 콜 경계에서 꺼내 함수 표의 그 번호를 부른다. Node 계층과 같은 경로다(`Signals`). 마스크, 무시, 기본 동작은 커널의 것이다. `SA_SIGINFO` 처리기는 `siginfo_t`를 받는다.
@@ -109,22 +103,26 @@ ripgrep은 판을 고정해 호스트와 대조한다. `pnpm build:wasi-ripgrep`
 
 **시험.** libc 없이 `wali` 가져오기를 직접 부르는 C 프로그램(`tests/fixtures/wali-probe/probe.c`)이 픽스처다. 서명과 구조체 배치는 WALI 규격(`spec/wali/spec`)에서 옮겼다. `pnpm build:wali-probe`가 wasi-sdk 34를 SHA-256으로 고정해 받아(약 180 MB, `target/wali-toolchain`) 컴파일한다. `pnpm test:wali`(`packages/process-runtime/test/wali.test.ts`)가 15가지를 확인하고, 프로그램이 찍은 값을 시험이 자기 시스템 콜로 얻은 커널의 값과 비교한다. 다루는 것은 인자, 환경, `stat` 세 가지, 파일과 디렉터리, `*at` 호출, 바뀐 `open` 플래그, 파이프와 `poll`, 매핑, 시그널 처리기와 마스크, 시계, 한 스레드의 `futex`, `ENOSYS`, `EFAULT`, `SIGINT`다. 할당기는 `packages/process-runtime/test/wali-arena.test.ts`가 따로 본다(`pnpm test:processes`). Chrome에서는 `pnpm test:processes-chrome`이 빌드된 프로브로 환경, 매핑, 시그널 처리기를 돌리고, Studio 터미널에서는 `pnpm test:kernel-terminal-chrome`이 환경, 작업 디렉터리, 시그널 처리기, `^C`를 본다. 프로브가 없으면 두 시험은 그 부분을 건너뛰고, CI는 먼저 빌드한다.
 
-실제 libc로 링크된 프로그램도 손으로 돌려 봤다. WALI 저장소의 미리 빌드된 sqlite3 3.45.0(`examples/precompiled/sqlite/sqlite3.wasm`)이 커널 위에서 시작해 메모리 DB에 질의하고 파일 DB를 만들어 쓴다. 저장소의 시험에는 넣지 않았다.
+**libc와 호스트 대조.** `tooling/wali/toolchain.ts`가 wali-musl을 고정한 커밋(`243ec00c3ffb`)에서 받아 패치 하나를 얹고 wasi-sdk의 clang으로 빌드한다. 10초쯤 걸리고 `target/wali-toolchain`에 sysroot가 남는다. 패치(`tooling/wali/wali-musl-exit.patch`)는 `_start`가 `main`이 돌아온 뒤 `exit()`를 거치게 한다. 원본은 `__proc_exit`를 바로 불러 stdio 버퍼와 `atexit` 처리기를 건너뛰고, 표준 출력이 터미널이 아니면 첫 줄 뒤의 출력이 사라진다.
 
-**컴파일러.** clang 23이 `wasm32-unknown-linux-muslwali`를 안다. wasi-sdk 34가 그 clang과 wasm-ld를 담고 있어 LLVM 배포판(1.5 GB)을 받을 필요가 없다. rustc의 대상 이름 `wasm32-wali-linux-musl`을 clang에 주면 `long`이 32비트로 컴파일된다.
+완료 조건의 시험은 `tests/fixtures/wali-libc/probe.c`다. 이식 가능한 C 프로그램 하나를 그 sysroot와 호스트의 `cc`로 각각 빌드하고(`pnpm build:wali-probe`), `packages/process-runtime/test/wali-libc.test.ts`가 16가지 실행의 출력과 끝난 방식을 비교한다(`pnpm test:wali`). 인자, 환경, 표준 입력, stdio와 파일, 디렉터리 읽기, 80 MB의 `malloc`, `sigaction`과 `siginfo_t`와 마스크, 파이프와 `poll`, 소켓(짝 소켓, Unix와 TCP 루프백의 듣기, 연결, 받기, 옵션, `shutdown`), 시계, `printf`와 libm, `atexit`, `abort`다. 로컬 호스트는 macOS이고 CI의 호스트가 Linux다.
+
+WALI 저장소의 미리 빌드된 sqlite3 3.45.0(`examples/precompiled/sqlite/sqlite3.wasm`)도 손으로 돌려 봤다. 커널 위에서 시작해 메모리 DB에 질의하고 파일 DB를 만들어 쓴다. 저장소의 시험에는 넣지 않았다.
+
+**컴파일러.** clang 23이 `wasm32-unknown-linux-muslwali`를 안다. wasi-sdk 34가 그 clang과 wasm-ld를 담고 있어 LLVM 배포판(1.5 GB)을 받을 필요가 없다. rustc의 대상 이름 `wasm32-wali-linux-musl`을 clang에 주면 `long`이 32비트로 컴파일된다. clang의 드라이버가 찾는 `crt1.o`와 builtins의 자리가 이 sysroot, 이 SDK와 달라서 `-nostdlib`으로 직접 건다. builtins는 wasi-sdk의 스레드판을 쓴다. WALI 저장소가 쓰는 것도 wasi-sdk의 builtins다.
 
 **확인하지 않은 것.**
 
-- 호스트 Linux와의 대조. 프로브는 libc가 없어 호스트에서 빌드할 수 없다. 지금의 기준은 WALI 규격과 커널이 돌려주는 값이다. 완료 조건의 대조는 libc를 빌드한 뒤에 한다.
-- wali-musl의 빌드. 아직 하지 않았다.
-- `SA_SIGINFO` 처리기가 받는 `siginfo_t`의 배치. `si_signo`만 시험한다. `si_pid` 등의 자리는 64비트 Linux의 것을 가정했고 libc의 헤더와 맞춰 보지 않았다.
-- 호출 99개 중 시험이 부르는 것은 65개다. 나머지 34개는 타입 검사만 통과했다: `dup`, `dup3`, `pipe`, `fsync`, `fdatasync`, `renameat2`, `link`, `chmod`, `fchmod`, `chown` 넷, `clock_nanosleep`, `gettid`, `geteuid`, `getgid`, `getegid`, `getpgid`, `getsid`, `setsid`, `setpgid`, `set_tid_address`, `set_robust_list`, `sched_yield`, `sched_getaffinity`, `exit`, `tkill`, `tgkill`, `mprotect`, `msync`, `madvise`, `rt_sigsuspend`, `rt_sigreturn`. 이 중 일부는 sqlite3가 불렀다.
+- `siginfo_t`는 `si_signo`와 `si_pid`만 libc의 헤더로 확인했다. `SIGCHLD`의 `si_status` 같은 나머지 칸은 보지 않았다.
+- 시험이 어느 호출을 부르는지 세지 않았다. libc 없는 프로브가 직접 부르는 것이 65개이고, libc 프로브가 소켓 14개와 `truncate`를 더 지난다. `chown` 계열, `tkill`, `tgkill`, `setsid`, `setpgid`, `rt_sigsuspend`, `clock_nanosleep`, `sched_getaffinity`, `accept4`는 어느 시험도 부르지 않는다.
 - 시작 비용과 시스템 콜 하나의 비용. 구조체를 한 번 풀었다가 다시 짜므로 Node 계층보다 느릴 수 있다.
+- Rust. rustc의 `wasm32-wali-linux-musl`은 3등급이라 표준 라이브러리를 직접 빌드해야 한다. 해 보지 않았다.
+- C++. libc++를 이 sysroot로 빌드하지 않았다.
 
 **알려진 제약.**
 
-- **wali-musl의 시작 코드가 stdio를 비우지 않는다.** `_start`가 `main`이 돌아온 뒤 `exit()`를 거치지 않고 `__proc_exit`를 부른다(`crt/crt1-command.c`). 표준 출력이 터미널이 아니면 첫 줄 뒤의 출력이 버퍼에 남은 채 사라진다. 미리 빌드된 sqlite3에서 확인했다. 엔진은 libc의 버퍼에 손댈 수 없으므로 sysroot를 빌드할 때 시작 코드를 고쳐야 한다.
-- **소켓, `epoll`, `select`, `sendmsg`가 없다.** `ENOSYS`다.
+- **남이 빌드한 WALI 프로그램은 파이프로 출력을 잃을 수 있다.** 고치지 않은 wali-musl의 시작 코드 때문이다(위의 패치). 미리 빌드된 sqlite3에서 확인했다. 엔진은 libc의 버퍼에 손댈 수 없다.
+- **`epoll`, `select`, `sendmsg`, `recvmsg`가 없다.** `ENOSYS`다. 여러 디스크립터를 기다리는 길은 `poll`뿐이다.
 - **스레드가 없다.** `__wasm_thread_spawn`은 실패를 돌려주고 `pthread_create`가 `EAGAIN`이 된다. `futex`의 기다림은 시간 제한이나 시그널로만 끝난다.
 - **`setjmp`는 0을 돌려주고 `longjmp`는 프로세스를 끝낸다**(3단계).
 - **`fork`와 `execve`는 `ENOSYS`다**(3단계).
