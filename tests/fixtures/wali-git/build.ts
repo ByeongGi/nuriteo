@@ -3,7 +3,7 @@
  * of tooling/wali. `pnpm build:wali-git` builds it; tests call `requireGit`.
  *
  * What is left out is what the kernel or the sysroot does not have: curl, OpenSSL and expat
- * (no remote helpers), threads, and `daemonize`, whose child goes on without exec.
+ * (no remote helpers), and `daemonize`, whose child goes on without exec.
  */
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -108,10 +108,14 @@ export function buildGit(): string {
       `CFLAGS = ${flags.join(" ")} -I${zlib}`,
       // The driver finds neither this sysroot's crt1.o nor the SDK's builtins by itself.
       `LDFLAGS = -nostdlib ${path.join(root, "lib/crt1.o")} -L${path.join(root, "lib")} -L${zlib}` +
-        " -Wl,--shared-memory -Wl,--max-memory=2147483648 -Wl,--export-table -Wl,-z,stack-size=1048576",
+        " -Wl,--shared-memory -Wl,--max-memory=2147483648 -Wl,--export-table -Wl,-z,stack-size=1048576" +
+        // Imported, so that a thread's instance gets the same memory.
+        " -Xlinker --import-memory=wali,memory",
       `EXTLIBS += -lc ${BUILTINS(sdk)}`,
       ...["CURL", "OPENSSL", "EXPAT", "GETTEXT", "PERL", "PYTHON", "TCLTK", "ICONV"].map((name) => `NO_${name} = 1`),
-      "NO_PTHREADS = 1",
+      // pthreads are in libc.
+      "PTHREAD_LIBS =",
+      "PTHREAD_CFLAGS =",
       // Reads files instead of mapping them: a mapping here is a copy anyway.
       "NO_MMAP = 1",
       // musl's regexec has no REG_STARTEND.

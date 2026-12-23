@@ -3,9 +3,8 @@
  * repository on each side, and every output and exit status compared. Dates and identities are
  * fixed, so the object ids must be the same ones. Needs `pnpm build:wali-git` and a host `git`.
  *
- * Left out, because they do not work yet: anything that speaks the pack protocol between two
- * processes (`push`, `fetch`, a `file://` clone). Their helpers go on working in a forked child
- * without exec, which needs threads or a real fork.
+ * The steps that send a pack between two processes (`push`, `pull`, `fetch`, a `file://` clone)
+ * run git's helpers in threads.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -75,6 +74,20 @@ const STEPS: readonly Step[] = [
   git("clone", "-q", ".", "../copy"),
   git("-C", "../copy", "log", "--format=%H %s", "-2"),
   git("-C", "../copy", "branch", "-a"),
+  // The pack protocol: upload-pack and receive-pack on the other end of a pipe, with a
+  // sideband thread on this end.
+  sh('git clone -q "file://$PWD" ../wire'),
+  git("-C", "../wire", "log", "--format=%H %s", "-2"),
+  git("clone", "-q", "--bare", ".", "../bare.git"),
+  sh("echo pushed > p.txt"),
+  git("add", "p.txt"),
+  git("commit", "-q", "-m", "pushed"),
+  git("push", "-q", "../bare.git", "main"),
+  git("-C", "../bare.git", "log", "--format=%H %s", "-1", "main"),
+  git("-C", "../wire", "pull", "-q"),
+  git("-C", "../wire", "log", "--format=%H %s", "-1"),
+  git("-C", "../copy", "fetch", "-q"),
+  git("-C", "../copy", "rev-parse", "origin/main"),
   git("gc", "-q"),
   git("fsck"),
   git("log", "--all", "--format=%H", "--topo-order")

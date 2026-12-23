@@ -6,7 +6,7 @@
 
 G3는 커널을 다시 만드는 일이 아니라 실행기를 하나 더 붙이는 일이다. 커널은 실행 파일의 앞머리가 `\0asm`이면 이미지를 wasm으로 표시한다(`crates/system-core/src/syscall/spawn.rs`). 프로세스마다 워커 하나, 동기 시스템 콜 채널이라는 전송 구조는 그대로 쓴다.
 
-하지 않는 것: 일반 `fork`, 쓰기 가능한 공유 `mmap`, 동적 링킹(`dlopen`), pthread. 필요한 프로그램이 나오면 그때 넣는다. CPU 번역기(G4)는 이 계획 밖이다.
+하지 않는 것: 일반 `fork`, 쓰기 가능한 공유 `mmap`, 동적 링킹(`dlopen`). 필요한 프로그램이 나오면 그때 넣는다. CPU 번역기(G4)는 이 계획 밖이다.
 
 ## 2. ABI 두 갈래
 
@@ -40,7 +40,7 @@ G3는 커널을 다시 만드는 일이 아니라 실행기를 하나 더 붙이
 | 1 | wasm 실행기 배선. WASI 명령이 프로세스로 돈다 | ripgrep이 터미널에서 호스트와 같은 출력을 내고, 파이프와 `^C`가 동작한다 | 끝났다. 남은 측정은 4절에 있다 |
 | 2 | Linux ABI와 libc. `fork` 없는 C 프로그램 | 소켓과 시그널 처리기를 쓰는 C 프로그램이 호스트 Linux와 같은 결과를 낸다 | 끝났다. 남은 것은 5절에 있다 |
 | 3 | 프로세스 생성과 파일 `mmap` | C 프로그램이 자식을 띄우고 파이프로 결과를 받는다 | 완료 조건은 충족했다(`posix_spawn`, 5절). 레코드 잠금이 남았다 |
-| 4 | git | `init`, `add`, `commit`, `log`, `diff`, 로컬 `clone`이 호스트 git과 같다 | 완료 조건은 충족했다(6절). `push`, `fetch`, 설치 경로가 남았다 |
+| 4 | git | `init`, `add`, `commit`, `log`, `diff`, 로컬 `clone`이 호스트 git과 같다 | 완료 조건은 충족했다(6절). 원격 전송과 설치 경로가 남았다 |
 
 ### 3단계에서 할 일
 
@@ -54,7 +54,7 @@ G3는 커널을 다시 만드는 일이 아니라 실행기를 하나 더 붙이
 ### 4단계에서 할 일
 
 - git의 빌드와 로컬 작업은 끝났다(6절).
-- `push`, `fetch`, `file://` clone. 팩 프로토콜의 보조 절차(sideband 등)를 git은 스레드나, 스레드가 없으면 `exec` 없이 계속 도는 `fork` 자식으로 돌린다. 둘 다 없다. wasm 스레드(같은 메모리를 쓰는 인스턴스를 워커마다 하나)를 넣는 것이 길이다.
+- `push`, `fetch`, `file://` clone은 스레드가 들어가면서 된다(5절, 6절).
 - 바이너리 배포. `Kernel::install_program`은 자리 표시 파일만 놓으므로, 실제 바이트를 `/usr/bin`에 두는 경로와 컴파일된 모듈의 캐시가 필요하다.
 - 원격 저장소와의 통신은 중계 정책(설계 문서 9.1절)의 결정이 먼저다.
 
@@ -107,7 +107,7 @@ ripgrep은 판을 고정해 호스트와 대조한다. `pnpm build:wasi-ripgrep`
 
 **libc와 호스트 대조.** `tooling/wali/toolchain.ts`가 wali-musl을 고정한 커밋(`243ec00c3ffb`)에서 받아 패치 넷을 얹고 wasi-sdk의 clang으로 빌드한다. 10초쯤 걸리고 `target/wali-toolchain`에 sysroot가 남는다. 첫 패치(`tooling/wali/wali-musl-exit.patch`)는 `_start`가 `main`이 돌아온 뒤 `exit()`를 거치게 한다. 원본은 `__proc_exit`를 바로 불러 stdio 버퍼와 `atexit` 처리기를 건너뛰고, 표준 출력이 터미널이 아니면 첫 줄 뒤의 출력이 사라진다.
 
-완료 조건의 시험은 `tests/fixtures/wali-libc/probe.c`다. 이식 가능한 C 프로그램 하나를 그 sysroot와 호스트의 `cc`로 각각 빌드하고(`pnpm build:wali-probe`), `packages/process-runtime/test/wali-libc.test.ts`가 20가지 실행의 출력과 끝난 방식을 비교한다(`pnpm test:wali`). 인자, 환경, 표준 입력, stdio와 파일, 디렉터리 읽기, 80 MB의 `malloc`, `sigaction`과 `siginfo_t`와 마스크, 파이프와 `poll`, 소켓(짝 소켓, Unix와 TCP 루프백의 듣기, 연결, 받기, 옵션, `shutdown`), 시계, `printf`와 libm, `atexit`, `abort`다. 로컬 호스트는 macOS이고 CI의 호스트가 Linux다.
+완료 조건의 시험은 `tests/fixtures/wali-libc/probe.c`다. 이식 가능한 C 프로그램 하나를 그 sysroot와 호스트의 `cc`로 각각 빌드하고(`pnpm build:wali-probe`), `packages/process-runtime/test/wali-libc.test.ts`가 21가지 실행의 출력과 끝난 방식을 비교한다(`pnpm test:wali`). 인자, 환경, 표준 입력, stdio와 파일, 디렉터리 읽기, 80 MB의 `malloc`, `sigaction`과 `siginfo_t`와 마스크, 파이프와 `poll`, 소켓(짝 소켓, Unix와 TCP 루프백의 듣기, 연결, 받기, 옵션, `shutdown`), 시계, `printf`와 libm, `atexit`, `abort`다. 로컬 호스트는 macOS이고 CI의 호스트가 Linux다.
 
 **프로세스 생성.** 둘째 패치(`tooling/wali/wali-musl-spawn.patch`)가 wali-musl의 `posix_spawn`을 바꾼다. 원본은 `clone`으로 메모리를 나눠 쓰는 자식을 만들고 그 안에서 파일 동작과 `execve`를 한다. wasm 인스턴스는 복제할 수 없으므로, 바꾼 판은 파일 동작과 속성을 그대로 가져오기 `wali.SYS_nuriteo_spawn`에 넘기고 호스트가 커널의 `nuriteo_spawn`으로 옮긴다. 실패는 `posix_spawn`의 반환값으로 바로 온다. `posix_spawnp`의 `PATH` 탐색은 libc 안에서 후보마다 이 호출을 해 본다. `system`과 `popen`은 `posix_spawn` 위에 있어 그대로 된다. 무시하도록 둔 시그널은 자식에 이어지고, 호스트는 처음 묻는 시그널의 처분을 커널에서 읽는다. 스케줄링 속성과 `POSIX_SPAWN_RESETIDS`는 무시한다.
 
@@ -116,6 +116,16 @@ ripgrep은 판을 고정해 호스트와 대조한다. `pnpm build:wasi-ripgrep`
 **`setjmp`와 `longjmp`.** wali-musl은 이 둘을 엔진의 가져오기로 두는데, JavaScript 엔진은 가져오기 안에서 wasm 스택을 되감을 수 없다. 셋째 패치(`tooling/wali/wali-musl-setjmp.patch`)가 둘을 보통 함수로 선언하고, 툴체인이 libc와 모든 프로그램을 `-mexception-handling -mllvm -wasm-enable-sjlj`로 빌드한다. 컴파일러가 `setjmp` 호출을 wasm 예외의 `catch`로, `longjmp`를 `throw`로 바꾸고, 그 변환이 부르는 런타임 세 함수가 패치로 libc에 들어간다. 호스트는 관여하지 않는다. 시그널 처리기에서 뛰어나와도 마스크가 복구된다. 처리기를 부른 쪽(`Signals`)이 예외가 지나갈 때도 마스크를 되돌리기 때문이다. `sigsetjmp`의 둘째 인자는 보지 않는다. 프로브의 `jump`가 깊은 호출에서의 반복 점프, 값 0의 점프, 처리기에서의 점프 두 번을 호스트와 비교한다.
 
 **`fork`와 `exec`.** 넷째 패치(`tooling/wali/wali-musl-fork.patch`)가 `fork`와 `vfork`를 `setjmp`를 감싼 매크로로 바꾼다. 처음에는 0을 돌려주고 호스트를 자식 상태로 둔다. 자식은 부모의 인스턴스에서 계속 돌고, 호스트는 자식이 디스크립터, 작업 디렉터리, 시그널에 하는 일을 실행하지 않고 모아 둔다(아는 한계 참고). 자식이 `execve`를 부르면 호스트가 모아 둔 것과 함께 `nuriteo_spawn`으로 새 프로세스를 만들고 pid를 돌려주며, libc가 `longjmp`로 `fork`의 자리로 돌아가 부모에게 그 pid를 준다. `execve`가 실패하면 자식 상태가 이어져서, 자식이 오류를 파이프에 쓰고 `_exit`하는 관용구가 그대로 된다. `exec` 없는 `_exit(n)`은 `/bin/sh -c 'exit n'`이 자식 자리를 대신해, 부모의 `waitpid`가 그 상태를 본다. 프로브의 `fork`가 `exec`, 파이프와 `chdir` 뒤의 `exec`, 실패한 `exec`를 알리는 close-on-exec 파이프, `exec` 없는 `_exit`, `fork`와 `exec` 사이에 바꾼 시그널, `vfork`와 `execlp`를 호스트와 비교한다.
+
+**스레드.** 스레드는 같은 모듈의 인스턴스 하나를 같은 메모리 위에 더 만든 것이고, 자기 워커에서 돈다. 커널에는 Node의 `worker_threads`를 위해 만든 태스크와 스레드 워커의 경로가 있어 그것을 쓴다(설계 문서 8.7절).
+
+- 메모리는 모듈이 정의하지 않고 가져온다(`--import-memory=wali,memory`). 실행기가 모듈의 가져오기 절에서 크기를 읽어 공유 메모리를 만들고, 스레드에는 컴파일된 모듈과 그 메모리를 넘긴다. 메모리를 내보내기만 하는 모듈(남이 빌드한 것)은 스레드를 만들 수 없고 `pthread_create`가 `EAGAIN`이다.
+- `pthread_create`는 wali-musl이 `__wasm_thread_spawn`을 부르는 데서 온다. 호스트는 스레드 워커를 청하고, 그 워커가 자기 태스크 id를 공유 칸에 적을 때까지 기다려 그 값을 돌려준다. 그래서 libc가 아는 tid가 커널의 것이다. 스레드는 libc의 시작 함수(`__wasm_thread_start_libc`)로 들어가 스택과 TLS를 잡는다.
+- `futex`는 그 메모리에 대한 `Atomics.wait`와 `Atomics.notify`다. 커널은 프로그램의 메모리를 읽을 수 없으므로 커널의 `futex`를 쓰지 않는다. 기다리는 동안 50 ms마다 시스템 콜을 하나 해서 시그널을 받고 종료에 응한다. `FUTEX_REQUEUE`는 옮길 대기자를 깨우는 것으로 대신한다. `FUTEX_WAKE_OP`와 우선순위 상속 계열은 `ENOSYS`다.
+- `mmap`의 할당기 상태는 공유 버퍼에 두고 잠금으로 지킨다. 스레드마다 호스트가 따로 있기 때문이다.
+- 스레드의 `exit`는 그 스레드만, `exit_group`은 프로세스를 끝낸다.
+
+프로브의 `threads`가 뮤텍스로 지킨 카운터(스레드 넷, 2만 번씩), 스레드별 저장소, 스레드 안의 `malloc`, 조건 변수로 강제한 순서, `read`에 멈춘 스레드를 다른 스레드의 `write`로 깨우는 것을 호스트와 비교한다.
 
 WALI 저장소의 미리 빌드된 sqlite3 3.45.0(`examples/precompiled/sqlite/sqlite3.wasm`)도 손으로 돌려 봤다. 커널 위에서 시작해 메모리 DB에 질의하고 파일 DB를 만들어 쓴다. 저장소의 시험에는 넣지 않았다.
 
@@ -133,10 +143,11 @@ WALI 저장소의 미리 빌드된 sqlite3 3.45.0(`examples/precompiled/sqlite/s
 
 - **남이 빌드한 WALI 프로그램은 파이프로 출력을 잃을 수 있다.** 고치지 않은 wali-musl의 시작 코드 때문이다(위의 패치). 미리 빌드된 sqlite3에서 확인했다. 엔진은 libc의 버퍼에 손댈 수 없다.
 - **`epoll`, `select`, `sendmsg`, `recvmsg`가 없다.** `ENOSYS`다. 여러 디스크립터를 기다리는 길은 `poll`뿐이다.
-- **스레드가 없다.** `__wasm_thread_spawn`은 실패를 돌려주고 `pthread_create`가 `EAGAIN`이 된다. `futex`의 기다림은 시간 제한이나 시그널로만 끝난다.
+- **시그널 처리기는 설치한 스레드에서만 돈다.** 처리기 표가 스레드의 호스트마다 따로다. 다른 스레드가 그 시그널을 받으면 어떻게 되는지는 확인하지 않았다.
 - **남이 빌드한 WALI 프로그램의 `longjmp`는 프로세스를 끝낸다.** 그쪽은 `setjmp`를 가져오기로 부르고, 호스트는 0을 돌려줄 수 있을 뿐이다. wasm 예외를 쓰므로 이 sysroot로 빌드한 프로그램은 예외를 지원하는 엔진이 필요하다.
 - **`fork`는 `vfork`다.** 자식은 `exec`나 `_exit`까지 부모의 메모리에서 돌고, 그동안 부모는 멈춰 있다. 자식이 쓴 변수는 부모에 남는다. `fork`를 부른 함수가 `exec` 전에 돌아가면 돌아올 프레임이 없어 프로세스가 끝난다. 함수 포인터로 부른 `fork`와 자식 안의 `fork`는 실패한다. `exec` 없이 일을 계속하는 자식(데몬, 작업자 프로세스)은 되지 않는다.
 - **자식이 `exec` 전에 한 일 중 모아 두는 것은 정해져 있다.** `close`, `dup2`, `dup3`, `chdir`, `fchdir`, `setsid`, `setpgid`, 시그널 마스크, 기본값으로 되돌린 시그널이다. 그 밖의 호출은 부모의 것으로 바로 실행된다. 자식이 연 파일은 부모에도 남고, 자식이 `dup2`로 바꾼 번호에 `exec` 전에 쓰면 부모의 원래 파일로 간다. 자식의 `getpid`는 부모의 pid다.
+- **가변 인자의 `int`.** wali-musl의 `fcntl`과 `ioctl`은 셋째 인자를 64비트 `long`으로 읽는데, 프로그램이 `int`를 넘기면 위쪽 절반은 스택에 있던 값이다. 호스트는 수로 담을 수 없는 64비트 인자를 그런 것으로 보고 아래 32비트만 쓴다. git의 `fcntl(fd, F_SETFD, flags)`가 이것이었다.
 - **`fork` 없는 `execve`는 `ENOSYS`다.**
 - **남이 빌드한 WALI 프로그램은 자식을 만들 수 없다.** 고치지 않은 wali-musl의 `posix_spawn`은 `clone`을 부른다.
 - **쓰기 가능한 공유 파일 매핑은 `ENODEV`다.** 읽기 전용 공유 매핑은 매핑할 때의 복사본이다.
@@ -146,13 +157,13 @@ WALI 저장소의 미리 빌드된 sqlite3 3.45.0(`examples/precompiled/sqlite/s
 
 ## 6. 4단계의 현재 상태
 
-git 2.47.1이 커널 위에서 돈다. `tests/fixtures/wali-git/build.ts`가 git과 zlib 1.3.1의 릴리스 압축 파일을 SHA-256으로 고정해 받고(git의 값은 kernel.org의 `sha256sums.asc`와 같다) 5절의 툴체인으로 빌드한다(`pnpm build:wali-git`, 10초쯤, 3.7 MB). git의 소스는 고치지 않는다. 빌드 설정으로 뺀 것은 curl, OpenSSL, expat(원격 도우미), gettext, iconv, perl, 스레드, `mmap`(파일을 읽는 쪽을 쓴다), libc의 정규식(`REG_STARTEND`가 없다), `daemonize`다. `daemonize`는 `exec` 없이 계속 도는 자식을 만들기 때문에 뺐고, 그러면 자동 유지 보수가 앞에서 돈다.
+git 2.47.1이 커널 위에서 돈다. `tests/fixtures/wali-git/build.ts`가 git과 zlib 1.3.1의 릴리스 압축 파일을 SHA-256으로 고정해 받고(git의 값은 kernel.org의 `sha256sums.asc`와 같다) 5절의 툴체인으로 빌드한다(`pnpm build:wali-git`, 10초쯤, 3.7 MB). git의 소스는 고치지 않는다. 빌드 설정으로 뺀 것은 curl, OpenSSL, expat(원격 도우미), gettext, iconv, perl, `mmap`(파일을 읽는 쪽을 쓴다), libc의 정규식(`REG_STARTEND`가 없다), `daemonize`다. `daemonize`는 `exec` 없이 계속 도는 자식을 만들기 때문에 뺐고, 그러면 자동 유지 보수가 앞에서 돈다.
 
-**시험.** `packages/process-runtime/test/wali-git.test.ts`가 같은 명령 48개를 커널의 git과 호스트의 git에 각각 실행하고 출력과 종료 코드를 모두 비교한다(`pnpm test:wali-git`). 날짜와 작성자를 고정하므로 객체 id가 같아야 한다. `init`, `add`, `status`, `commit`, `log`, `cat-file`, `diff`, 브랜치와 `checkout`, 병합, 주석 태그, `show-ref`, `ls-files`, `blame`, `grep`, `rebase`, 충돌이 난 병합과 그 해결, 로컬 `clone`, `gc`, `fsck`다. 자식 프로세스는 3단계의 `fork`와 `exec` 흉내로 만든다. 로컬에서는 호스트의 git이 2.54이고 CI는 러너에 깔린 판이다. 판이 달라도 같아야 하는 출력만 골랐다.
+**시험.** `packages/process-runtime/test/wali-git.test.ts`가 같은 명령 60개를 커널의 git과 호스트의 git에 각각 실행하고 출력과 종료 코드를 모두 비교한다(`pnpm test:wali-git`). 날짜와 작성자를 고정하므로 객체 id가 같아야 한다. `init`, `add`, `status`, `commit`, `log`, `cat-file`, `diff`, 브랜치와 `checkout`, 병합, 주석 태그, `show-ref`, `ls-files`, `blame`, `grep`, `rebase`, 충돌이 난 병합과 그 해결, 로컬 `clone`, `file://` clone, 맨 저장소로의 `push`, `pull`, `fetch`, `gc`, `fsck`다. 자식 프로세스는 3단계의 `fork`와 `exec` 흉내로 만들고, 팩을 주고받는 쪽의 보조 절차(sideband)는 스레드에서 돈다. 로컬에서는 호스트의 git이 2.54이고 CI는 러너에 깔린 판이다. 판이 달라도 같아야 하는 출력만 골랐다.
 
 **되지 않는 것.**
 
-- `push`는 멈추고 `file://` clone은 트랩(`function signature mismatch`)으로 끝난다. 손으로 확인했고 시험에는 없다. 둘 다 팩을 주고받는 경로이고, 위의 할 일에 적은 이유다. 트랩은 부모가 끝날 때 libc의 `exit` 처리기 목록에서 난다. 스레드 없이 빌드한 git은 보조 절차를 `fork`한 자식에서 돌리고 그 자식이 `exit`로 끝나는데, 여기서는 자식이 부모와 같은 메모리를 쓰므로 부모의 처리기 목록을 자식이 먼저 돌려 버린다.
+- 스레드 없이 빌드한 git은 `push`가 멈추고 `file://` clone이 트랩으로 끝났다. 그 git은 보조 절차를 `fork`한 자식에서 돌리고 그 자식이 `exit`로 끝나는데, 여기서는 자식이 부모와 같은 메모리를 쓰므로 부모의 `exit` 처리기 목록을 자식이 먼저 돌려 버린다. 그래서 스레드로 빌드한다.
 - 원격 저장소(`https`, `ssh`)는 빌드에서 뺐다.
 - git은 `/usr/bin`이 아니라 시험이 홈 디렉터리에 놓은 파일로 돈다. 셸 사용자는 `/usr/bin`에 쓸 수 없고, 프로그램을 시스템에 설치하는 경로가 아직 없다. `git-upload-pack` 같은 이름은 시험이 심볼릭 링크로 만든다.
 - 브라우저에서는 돌려 보지 않았다. Node의 커널 하네스에서만 확인했다.

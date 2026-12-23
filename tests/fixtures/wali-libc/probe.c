@@ -3,7 +3,7 @@
 // this machine, so a test compares the two outputs. Nothing here may print what differs
 // between machines: no ids, inode numbers, times or addresses.
 //
-//   probe <args|env|upper|cat|files|mem|signal|pipe|socket|spawn|sigstate|shell|jump|fork|time|format|exit|atexit|abort> ...
+//   probe <args|env|upper|cat|files|mem|signal|pipe|socket|spawn|sigstate|shell|jump|fork|threads|time|format|exit|atexit|abort> ...
 #define _DEFAULT_SOURCE
 #define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
@@ -13,6 +13,7 @@
 #include <fcntl.h>
 #include <math.h>
 #include <poll.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <spawn.h>
@@ -576,6 +577,85 @@ static int run_fork(char *self) {
   return 0;
 }
 
+enum { WORKERS = 4, ROUNDS = 20000 };
+static pthread_mutex_t counter_lock = PTHREAD_MUTEX_INITIALIZER;
+static long counter;
+static _Thread_local int own = 7;
+
+static void *count(void *arg) {
+  long id = (long)arg;
+  own += (int)id;
+  // Memory from the allocator every thread shares, kept across the loop.
+  char *block = malloc(100000);
+  memset(block, (int)id, 100000);
+  for (int round = 0; round < ROUNDS; round += 1) {
+    pthread_mutex_lock(&counter_lock);
+    counter += 1;
+    pthread_mutex_unlock(&counter_lock);
+  }
+  long kept = block[0] == id && block[99999] == id && own == 7 + id;
+  free(block);
+  return (void *)(id * 10 + kept);
+}
+
+static pthread_mutex_t turn_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t turn_changed = PTHREAD_COND_INITIALIZER;
+static int turn;
+static char said[64];
+
+/** Waits for its turn on a condition variable, then passes it on: the order is forced. */
+static void *speak(void *arg) {
+  int mine = (int)(long)arg;
+  pthread_mutex_lock(&turn_lock);
+  while (turn != mine) pthread_cond_wait(&turn_changed, &turn_lock);
+  said[mine] = (char)('a' + mine);
+  turn += 1;
+  pthread_cond_broadcast(&turn_changed);
+  pthread_mutex_unlock(&turn_lock);
+  return NULL;
+}
+
+static void *through_a_pipe(void *arg) {
+  int *ends = arg;
+  char buffer[32];
+  ssize_t got = read(ends[0], buffer, sizeof buffer);
+  write(ends[1 + 2], buffer, (size_t)got);
+  return NULL;
+}
+
+static int run_threads(void) {
+  pthread_t workers[WORKERS];
+  void *result;
+  for (long id = 1; id <= WORKERS; id += 1) {
+    int failed = pthread_create(&workers[id - 1], NULL, count, (void *)id);
+    if (failed != 0) {
+      printf("pthread_create: %s\n", strerror(failed));
+      return 1;
+    }
+  }
+  for (long id = 1; id <= WORKERS; id += 1) {
+    pthread_join(workers[id - 1], &result);
+    printf("thread %ld returned %ld\n", id, (long)result);
+  }
+  printf("counter %ld, the main thread's own %d\n", counter, own);
+
+  for (long id = 0; id < WORKERS; id += 1) pthread_create(&workers[id], NULL, speak, (void *)(WORKERS - 1 - id));
+  for (long id = 0; id < WORKERS; id += 1) pthread_join(workers[id], NULL);
+  printf("in turn: %s\n", said);
+
+  // A thread blocked in read is woken by this thread's write, and answers on a second pipe.
+  int ends[4];
+  char buffer[32];
+  pipe(ends);
+  pipe(ends + 2);
+  pthread_create(&workers[0], NULL, through_a_pipe, ends);
+  write(ends[1], "to a thread", 11);
+  ssize_t got = read(ends[2], buffer, sizeof buffer);
+  pthread_join(workers[0], NULL);
+  printf("echoed %.*s\n", (int)got, buffer);
+  return 0;
+}
+
 static void last_words(void) { printf("atexit ran\n"); }
 
 int main(int argc, char **argv) {
@@ -606,6 +686,7 @@ int main(int argc, char **argv) {
   if (strcmp(command, "shell") == 0) return run_shell();
   if (strcmp(command, "jump") == 0) return run_jump();
   if (strcmp(command, "fork") == 0) return run_fork(argv[2]);
+  if (strcmp(command, "threads") == 0) return run_threads();
   if (strcmp(command, "time") == 0) return run_time();
   if (strcmp(command, "format") == 0) return run_format();
   if (strcmp(command, "exit") == 0) exit(atoi(argv[2]));

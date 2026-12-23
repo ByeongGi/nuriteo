@@ -29,11 +29,38 @@ export type WaliProcess = {
   readonly signals: Signals;
   readonly argv: readonly string[];
   readonly envp: readonly string[];
-  /** Ends the process with `exit_group(code)`; never returns. */
+  /** Ends this thread, and with it the process when it is the only one; never returns. */
   readonly exit: (code: number) => never;
+  /** Ends the process with `exit_group(code)`, whichever thread calls; never returns. */
+  readonly exitGroup: (code: number) => never;
+  /** Starts a thread of the process in a worker of its own; absent when the program cannot have one. */
+  readonly startThread?: (thread: WaliThread) => void;
   /** Writes a line about the program on fd 2. */
   readonly report: (message: string) => void;
 };
+
+/** What the threads of a process have in common: the compiled module, its memory, the arena's state. */
+export type WaliShared = {
+  readonly module: WebAssembly.Module;
+  readonly memory: WebAssembly.Memory;
+  readonly arena: SharedArrayBuffer;
+};
+
+/**
+ * What a new thread is started with. `arg` is libc's start argument, which holds the thread's
+ * stack and TLS. The thread writes its task id to `started` (or -1 when it could not start) and
+ * wakes the thread that waits there.
+ */
+export type WaliThread = WaliShared & {
+  readonly kind: typeof WALI_THREAD;
+  readonly arg: number;
+  readonly started: SharedArrayBuffer;
+};
+export const WALI_THREAD = "wali-thread";
+/** How long `pthread_create` waits for the thread's worker to load and report. */
+const THREAD_START_MS = 30_000;
+/** A blocked futex wait stops this often for a system call, which is where signals are taken. */
+const FUTEX_SLICE_MS = 50;
 
 /** A failure the host finds before the kernel is asked, as a Linux errno. */
 class Fault {
@@ -93,7 +120,12 @@ const MADV_DONTNEED = 4;
 const SS_DISABLE = 2;
 const FUTEX_CMD = 0x7f;
 const FUTEX_WAIT = 0;
+const FUTEX_WAKE = 1;
+const FUTEX_REQUEUE = 3;
+const FUTEX_CMP_REQUEUE = 4;
 const FUTEX_WAIT_BITSET = 9;
+const FUTEX_WAKE_BITSET = 10;
+const FUTEX_CLOCK_REALTIME = 256;
 /** `MAP_FAILED` is not a result here: a failed call returns `-errno` like any other. */
 
 /** The `ioctl` requests the kernel takes, by number, with what the argument points at. */
@@ -156,6 +188,8 @@ export class Wali {
   #arena: Arena | undefined;
   #bytes: Uint8Array | undefined;
   #view: DataView | undefined;
+  #words: Int32Array | undefined;
+  #module: WebAssembly.Module | undefined;
   /** The descriptor standing for the environment file while libc has it open. */
   #envFd: number | undefined;
   /** A page for the `siginfo_t` and `ucontext_t` a handler is given. */
@@ -169,24 +203,51 @@ export class Wali {
     this.#env = encoder.encode(process.envp.map((entry) => `${entry}\n`).join(""));
   }
 
-  /** Call once the module is instantiated; `table` is what a signal handler's number indexes. */
-  attach(memory: WebAssembly.Memory, table: WebAssembly.Table | undefined): void {
+  /**
+   * Call once the module is instantiated; `table` is what a signal handler's number indexes.
+   * `arena` is the state of the arena the process's first thread made, for any later thread.
+   * `module` lets the program start threads, which needs its memory to be an imported shared one.
+   */
+  attach(
+    memory: WebAssembly.Memory,
+    table: WebAssembly.Table | undefined,
+    arena?: SharedArrayBuffer,
+    module?: WebAssembly.Module
+  ): void {
     this.#memory = memory;
     this.#table = table;
-    this.#arena = new Arena({
-      size: () => memory.buffer.byteLength,
-      grow: (pages) => {
-        try {
-          memory.grow(pages);
-          return true;
-        } catch (error) {
-          if (error instanceof RangeError) return false;
-          throw error;
-        }
+    this.#module = module;
+    this.#arena = new Arena(
+      {
+        size: () => memory.buffer.byteLength,
+        grow: (pages) => {
+          try {
+            memory.grow(pages);
+            return true;
+          } catch (error) {
+            if (error instanceof RangeError) return false;
+            throw error;
+          }
+        },
+        zero: (start, end) => this.bytes().fill(0, start, end),
+        move: (to, from, length) => this.bytes().copyWithin(to, from, from + length)
       },
-      zero: (start, end) => this.bytes().fill(0, start, end),
-      move: (to, from, length) => this.bytes().copyWithin(to, from, from + length)
-    });
+      arena
+    );
+  }
+
+  /** What a thread started now would share, or undefined when the program cannot have threads. */
+  get shared(): WaliShared | undefined {
+    if (this.#module === undefined || this.#memory === undefined) return undefined;
+    return { module: this.#module, memory: this.#memory, arena: this.arena.state };
+  }
+
+  /** The memory as 32-bit words, for futexes; undefined when the memory is not shared. */
+  words(): Int32Array | undefined {
+    const buffer = this.#memory?.buffer as ArrayBufferLike | undefined;
+    if (!(buffer instanceof SharedArrayBuffer)) return undefined;
+    if (this.#words?.buffer !== buffer) this.#words = new Int32Array(buffer, 0, buffer.byteLength >>> 2);
+    return this.#words;
   }
 
   get sys(): Sys {
@@ -929,7 +990,7 @@ const CALLS: Readonly<Record<string, Call>> = {
     return mask.byteLength;
   },
   exit: (host, [code = 0]) => host.process.exit(code),
-  exit_group: (host, [code = 0]) => host.process.exit(code),
+  exit_group: (host, [code = 0]) => host.process.exitGroup(code),
   kill(host, [pid = 0, signal = 0]) {
     host.sys.kill(pid, signal);
     return 0;
@@ -1144,17 +1205,52 @@ const CALLS: Readonly<Record<string, Call>> = {
 
   // One thread: nothing else can change the word or wake a waiter, so a wait that would block
   // can only end by its timeout or by a signal.
-  futex(host, [addr = 0, op = 0, value = 0, timeout = 0]) {
+  futex(host, [addr = 0, op = 0, value = 0, timeout = 0, , value3 = 0]) {
     const command = op & FUTEX_CMD;
-    if (command !== FUTEX_WAIT && command !== FUTEX_WAIT_BITSET) return 0;
-    if (host.fields(addr, 4).getInt32(0, true) !== value) return fail(ERRNO.EAGAIN);
-    if (timeout === 0) {
-      host.sys.rt_sigsuspend(null);
-      return fail(ERRNO.EINTR);
+    const words = host.words();
+    const index = (addr >>> 0) / 4;
+    if (!Number.isInteger(index)) return fail(ERRNO.EINVAL);
+    if (words === undefined || index >= words.length) {
+      // A memory that is not shared has one thread: nothing can wake a wait or be woken.
+      if (command !== FUTEX_WAIT && command !== FUTEX_WAIT_BITSET) return 0;
+      if (host.fields(addr, 4).getInt32(0, true) !== value) return fail(ERRNO.EAGAIN);
+      if (timeout === 0) {
+        host.sys.rt_sigsuspend(null);
+        return fail(ERRNO.EINTR);
+      }
+      if (command === FUTEX_WAIT) host.sys.nanosleep(readTimespec(host, timeout));
+      else host.sys.clock_nanosleep(SYSCALL_FLAGS.clock.CLOCK_MONOTONIC, 1, readTimespec(host, timeout));
+      return fail(ERRNO.ETIMEDOUT);
     }
-    if (command === FUTEX_WAIT) host.sys.nanosleep(readTimespec(host, timeout));
-    else host.sys.clock_nanosleep(SYSCALL_FLAGS.clock.CLOCK_MONOTONIC, 1, readTimespec(host, timeout));
-    return fail(ERRNO.ETIMEDOUT);
+    if (command === FUTEX_WAKE || command === FUTEX_WAKE_BITSET) return Atomics.notify(words, index, value >>> 0);
+    if (command === FUTEX_REQUEUE || command === FUTEX_CMP_REQUEUE) {
+      if (command === FUTEX_CMP_REQUEUE && Atomics.load(words, index) !== value3) return fail(ERRNO.EAGAIN);
+      // The waiters that should move to the other futex are woken instead; each finds what it
+      // waited for still held and waits again, which a futex waiter must be ready for.
+      return Atomics.notify(words, index);
+    }
+    if (command !== FUTEX_WAIT && command !== FUTEX_WAIT_BITSET) return fail(ERRNO.ENOSYS);
+    if (Atomics.load(words, index) !== value) return fail(ERRNO.EAGAIN);
+    // FUTEX_WAIT's time is a length, FUTEX_WAIT_BITSET's a point on the clock the flag names.
+    let left = Number.POSITIVE_INFINITY;
+    if (timeout !== 0) {
+      const { tv_sec: seconds, tv_nsec: nanos } = readTimespec(host, timeout);
+      left = Number(seconds) * 1000 + Number(nanos) / 1e6;
+      if (command === FUTEX_WAIT_BITSET) {
+        const clock =
+          (op & FUTEX_CLOCK_REALTIME) !== 0 ? SYSCALL_FLAGS.clock.CLOCK_REALTIME : SYSCALL_FLAGS.clock.CLOCK_MONOTONIC;
+        const now = host.sys.clock_gettime(clock);
+        left -= Number(now.tv_sec) * 1000 + Number(now.tv_nsec) / 1e6;
+      }
+    }
+    for (;;) {
+      if (left <= 0) return fail(ERRNO.ETIMEDOUT);
+      const slice = Math.min(left, FUTEX_SLICE_MS);
+      if (Atomics.wait(words, index, value, slice) !== "timed-out") return 0;
+      left -= slice;
+      // A system call, so that a signal sent meanwhile is taken and a kill ends the wait.
+      host.sys.getpid();
+    }
   }
 };
 
@@ -1173,7 +1269,7 @@ const unsupported =
 const AUX: Readonly<Record<string, Aux>> = {
   __init: () => 0,
   __deinit: () => 0,
-  __proc_exit: (host, [code = 0]) => host.process.exit(code),
+  __proc_exit: (host, [code = 0]) => host.process.exitGroup(code),
   __cl_get_argc: (host) => host.process.argv.length,
   __cl_get_argv_len: (host, [index = 0]) => host.argument(index).byteLength,
   __cl_copy_argv(host, [ptr = 0, index = 0]) {
@@ -1191,8 +1287,20 @@ const AUX: Readonly<Record<string, Aux>> = {
     into[ENV_PATH.length] = 0;
     return 1;
   },
-  // A thread needs a second instance on the same memory in its own worker.
-  __wasm_thread_spawn: () => -1,
+  // A thread is a second instance of the module on the same memory, in a worker of its own.
+  // libc passes its start function, which every instance exports by name, and the argument.
+  __wasm_thread_spawn(host, [, arg = 0]) {
+    const { shared } = host;
+    const { startThread } = host.process;
+    if (shared === undefined || startThread === undefined) return -ERRNO.EAGAIN;
+    const started = new SharedArrayBuffer(4);
+    const cell = new Int32Array(started);
+    startThread({ kind: WALI_THREAD, ...shared, arg, started });
+    // The worker loads without this thread's help, so waiting here gives libc the real task id.
+    if (Atomics.wait(cell, 0, 0, THREAD_START_MS) === "timed-out") return -ERRNO.EAGAIN;
+    const tid = Atomics.load(cell, 0);
+    return tid > 0 ? tid : -ERRNO.EAGAIN;
+  },
   // The first return of setjmp; the second needs the stack longjmp would unwind to.
   setjmp: () => 0,
   _setjmp: () => 0,
@@ -1208,10 +1316,21 @@ const AUX: Readonly<Record<string, Aux>> = {
 
 type Import = (...args: readonly (number | bigint)[]) => number | bigint | undefined;
 
+const EXACT = BigInt(Number.MAX_SAFE_INTEGER);
+/**
+ * An argument as a number. A 64-bit one past what a number holds is not an offset or a length:
+ * it is an `int` a variadic libc function (`fcntl`, `ioctl`) read as a `long`, whose upper half
+ * is whatever lay next on the stack. Its lower half is the argument.
+ */
+function argument(value: number | bigint): number {
+  if (typeof value === "number") return value;
+  return value > EXACT || value < -EXACT ? Number(BigInt.asIntN(32, value)) : Number(value);
+}
+
 /** The import `wali.<name>`, or undefined when the host has nothing by that name. */
 export function waliImport(host: Wali, name: string): Import | undefined {
   const aux = AUX[name];
-  if (aux !== undefined) return (...args) => aux(host, args.map(Number));
+  if (aux !== undefined) return (...args) => aux(host, args.map(argument));
   if (!name.startsWith("SYS_")) return undefined;
   const call = CALLS[name.slice(4)];
   if (call === undefined) return () => BigInt(-ERRNO.ENOSYS);
@@ -1219,8 +1338,8 @@ export function waliImport(host: Wali, name: string): Import | undefined {
   return (...args) => {
     try {
       const forked = inChild === undefined ? undefined : host.forked;
-      if (forked !== undefined && inChild !== undefined) return BigInt(inChild(host, forked, args.map(Number)));
-      return BigInt(call(host, args.map(Number)) ?? 0);
+      if (forked !== undefined && inChild !== undefined) return BigInt(inChild(host, forked, args.map(argument)));
+      return BigInt(call(host, args.map(argument)) ?? 0);
     } catch (error) {
       if (error instanceof Fault) return BigInt(-error.errno);
       if (error instanceof SyscallError) return BigInt(-error.errno);
