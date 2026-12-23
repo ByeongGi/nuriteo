@@ -41,11 +41,18 @@ const WALI_MUSL_COMMIT = "243ec00c3ffb910375db487d7eb24ea76d1e2c9f";
  * - spawn: `posix_spawn` clones the process and runs the file actions in the child. A wasm
  *   instance cannot be cloned, so the patch hands them to the kernel's spawn call instead
  *   (`wali.SYS_nuriteo_spawn`). `system` and `popen` are built on it.
+ * - setjmp: `setjmp` and `longjmp` are imports, and an engine cannot unwind a wasm stack for
+ *   an import. The patch makes them plain functions for the compiler to lower to wasm
+ *   exceptions (`SJLJ`) and adds the runtime that lowering calls.
  */
-const PATCHES = ["exit", "spawn"].map((name) => fileURLToPath(new URL(`./wali-musl-${name}.patch`, import.meta.url)));
+const PATCHES = ["exit", "spawn", "setjmp"].map((name) =>
+  fileURLToPath(new URL(`./wali-musl-${name}.patch`, import.meta.url))
+);
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const TOOLCHAIN = path.join(ROOT, "target/wali-toolchain");
+/** Lowers `setjmp` and `longjmp` to wasm exceptions; libc and every program are built with it. */
+const SJLJ = ["-mexception-handling", "-mllvm", "-wasm-enable-sjlj"];
 /** clang's name for WALI: wasm32 with a 64-bit `long`. */
 const TARGET = "wasm32-unknown-linux-muslwali";
 
@@ -114,14 +121,25 @@ export function sysroot(): string {
       "CC = $(COMPILER_BIN)/clang",
       "ARCH = wasm32",
       "CROSS_COMPILE = llvm-",
+      `CFLAGS += ${SJLJ.join(" ")}`,
       `prefix = ${staging}`,
       `bindir = ${staging}/bin`,
       ""
     ].join("\n")
   );
-  const made = spawnSync("make", [`-j${os.availableParallelism()}`, "install"], { cwd: source, encoding: "utf8" });
-  if (made.status !== 0)
-    throw new Error(`building wali-musl failed\n${made.stdout.slice(-4000)}\n${made.stderr.slice(-4000)}`);
+  const made = spawnSync("make", [`-j${os.availableParallelism()}`, "install"], {
+    cwd: source,
+    encoding: "utf8",
+    // The build prints a megabyte of warnings, past the default limit.
+    maxBuffer: 1 << 28
+  });
+  if (made.status !== 0) {
+    // The output is thousands of lines of warnings; the log keeps it all and the error names what failed.
+    const log = path.join(TOOLCHAIN, "wali-musl-build.log");
+    fs.writeFileSync(log, `${made.stdout}\n${made.stderr}`);
+    const errors = made.stderr.split("\n").filter((line) => /error|\*\*\*/.test(line));
+    throw new Error(`building wali-musl failed (${log})\n${made.error?.message ?? errors.slice(0, 20).join("\n")}`);
+  }
   fs.renameSync(staging, out);
   return out;
 }
@@ -146,7 +164,7 @@ export function compileWali(sources: readonly string[], out: string, options: { 
     "-nostdlib",
     ...(root === undefined
       ? ["-ffreestanding", "-fno-builtin", "-Wl,--no-entry"]
-      : [`--sysroot=${root}`, path.join(root, "lib/crt1.o")]),
+      : [...SJLJ, `--sysroot=${root}`, path.join(root, "lib/crt1.o")]),
     ...sources,
     ...(root === undefined
       ? []
