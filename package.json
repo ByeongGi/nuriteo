@@ -114,6 +114,8 @@
     "bench:kernel-storage-chrome": "node tests/system/browser/kernel-storage-bench.ts",
     "test:kernel-persistence-chrome": "node tests/system/browser/kernel-persistence.test.ts",
     "test:processes": "node packages/process-runtime/test/run.ts",
+    "build:wali-probe": "node tests/fixtures/wali-probe/build.ts",
+    "test:wali": "node packages/process-runtime/test/wali.test.ts",
     "build:wasi-ripgrep": "node tests/fixtures/wasi-ripgrep/build.ts",
     "test:wasi-ripgrep": "node packages/process-runtime/test/wasm-ripgrep.test.ts",
     "test:processes-net": "node packages/process-runtime/test/net.test.ts",
