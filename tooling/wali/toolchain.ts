@@ -55,9 +55,9 @@ const PATCHES = ["exit", "spawn", "setjmp", "fork"].map((name) =>
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const TOOLCHAIN = path.join(ROOT, "target/wali-toolchain");
 /** Lowers `setjmp` and `longjmp` to wasm exceptions; libc and every program are built with it. */
-const SJLJ = ["-mexception-handling", "-mllvm", "-wasm-enable-sjlj"];
+export const SJLJ = ["-mexception-handling", "-mllvm", "-wasm-enable-sjlj"];
 /** clang's name for WALI: wasm32 with a 64-bit `long`. */
-const TARGET = "wasm32-unknown-linux-muslwali";
+export const TARGET = "wasm32-unknown-linux-muslwali";
 
 function run(command: string, args: readonly string[], cwd?: string): void {
   const ran = spawnSync(command, [...args], { stdio: ["ignore", "inherit", "inherit"], cwd });
@@ -147,6 +147,10 @@ export function sysroot(): string {
   return out;
 }
 
+/** compiler-rt's builtins use fixed-width types, so the WASI threads build serves this target. */
+export const BUILTINS = (sdk: string): string =>
+  path.join(sdk, "lib/clang/23/lib/wasm32-unknown-wasip1-threads/libclang_rt.builtins.a");
+
 /**
  * Compiles C `sources` into the WALI program `out`. With `libc`, links wali-musl's startup code
  * and libc; without, the program has no libc and exports its own `_start`.
@@ -169,14 +173,7 @@ export function compileWali(sources: readonly string[], out: string, options: { 
       ? ["-ffreestanding", "-fno-builtin", "-Wl,--no-entry"]
       : [...SJLJ, `--sysroot=${root}`, path.join(root, "lib/crt1.o")]),
     ...sources,
-    ...(root === undefined
-      ? []
-      : [
-          `-L${path.join(root, "lib")}`,
-          "-lc",
-          // compiler-rt's builtins use fixed-width types, so the WASI threads build serves this target.
-          path.join(sdk, "lib/clang/23/lib/wasm32-unknown-wasip1-threads/libclang_rt.builtins.a")
-        ]),
+    ...(root === undefined ? [] : [`-L${path.join(root, "lib")}`, "-lc", BUILTINS(sdk)]),
     "-Wl,--shared-memory",
     "-Wl,--max-memory=2147483648",
     // A signal handler is a function table index, so the host needs the table.
