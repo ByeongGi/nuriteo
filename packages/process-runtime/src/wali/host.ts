@@ -6,7 +6,16 @@
 // layouts that differ are converted here. Memory mappings live in the wasm memory (./arena.ts).
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
-import type { IoctlRequest, Rusage, Siginfo, SockAddr, Stat, Sys, Timespec } from "../../../protocol/src/sys/index.ts";
+import type {
+  IoctlRequest,
+  Rusage,
+  Siginfo,
+  SockAddr,
+  SpawnAction,
+  Stat,
+  Sys,
+  Timespec
+} from "../../../protocol/src/sys/index.ts";
 import { decodeSockaddr, encodeSockaddr } from "../../../protocol/src/sys/socket.ts";
 import { Killed } from "../runner.ts";
 import type { Signals } from "../signals.ts";
@@ -249,7 +258,19 @@ export class Wali {
   }
 
   action(signal: number): Action {
-    return this.#actions.get(signal) ?? DEFAULT_ACTION;
+    const known = this.#actions.get(signal);
+    if (known !== undefined) return known;
+    // Nothing set here yet: the disposition is the one the process started with, and an
+    // ignored signal stays ignored across a spawn.
+    let action = DEFAULT_ACTION;
+    try {
+      const inherited = this.sys.rt_sigaction(signal, null, SIGSET_SIZE);
+      if (inherited !== null && inherited.sa_handler === 1n) action = { ...DEFAULT_ACTION, handler: SIG_IGN };
+    } catch (error) {
+      if (!(error instanceof SyscallError)) throw error;
+    }
+    this.#actions.set(signal, action);
+    return action;
   }
 
   /** Installs `action` for `signal` as the kernel's disposition and remembers it for `oldact`. */
@@ -459,6 +480,22 @@ function mmap(
   if (at === undefined) return fail(ERRNO.ENOMEM);
   if (!anonymous) loadFile(host, fd, offset, at, length);
   return at;
+}
+
+/** musl's file action commands and posix_spawn's attribute flags. */
+const FDOP = { close: 1, dup2: 2, open: 3, chdir: 4, fchdir: 5 } as const;
+const SPAWN = { setpgroup: 2, setsigdef: 4, setsigmask: 8, setsid: 128 } as const;
+
+/** The strings of the null-terminated pointer array at `ptr`, as `argv` and `envp` are. */
+function strings(host: Wali, ptr: number): string[] {
+  const decoder = new TextDecoder();
+  const found: string[] = [];
+  for (let at = ptr >>> 0; ; at += 4) {
+    const text = host.fields(at, 4).getUint32(0, true);
+    if (text === 0) return found;
+    // A copy: the memory is shared, and a decoder refuses a shared view.
+    found.push(decoder.decode(host.path(text).slice()));
+  }
 }
 
 /** The socket address at `ptr`; its layout is the kernel's. */
@@ -804,6 +841,42 @@ const CALLS: Readonly<Record<string, Call>> = {
   tgkill(host, [tgid = 0, tid = 0, signal = 0]) {
     host.sys.tgkill(tgid, tid, signal);
     return 0;
+  },
+  // Not a Linux call: the sysroot's posix_spawn (tooling/wali/wali-musl-spawn.patch) imports it,
+  // because a wasm instance cannot be cloned for fork. The flags are posix_spawn's.
+  nuriteo_spawn(host, [path = 0, argv = 0, envp = 0, action = 0, flags = 0, pgroup = 0, mask = 0, def = 0]) {
+    const actions: SpawnAction[] = [];
+    // musl's `struct fdop`, oldest first by `prev`: next, prev, cmd, fd, srcfd, oflag, mode, path[].
+    for (let at = action >>> 0; at !== 0;) {
+      const op = host.fields(at, 28);
+      const fd = op.getInt32(12, true);
+      const command = op.getInt32(8, true);
+      if (command === FDOP.close) actions.push({ kind: "close", fd });
+      else if (command === FDOP.dup2) actions.push({ kind: "dup2", from: op.getInt32(16, true), to: fd });
+      else if (command === FDOP.open) {
+        const opened = host.path(at + 28).slice();
+        actions.push({
+          kind: "open",
+          fd,
+          path: opened,
+          flags: openFlagsIn(op.getInt32(20, true)),
+          mode: op.getUint32(24, true)
+        });
+      } else if (command === FDOP.chdir) actions.push({ kind: "chdir", path: host.path(at + 28).slice() });
+      else if (command === FDOP.fchdir) actions.push({ kind: "fchdir", fd });
+      else return fail(ERRNO.EINVAL);
+      at = op.getUint32(4, true);
+    }
+    const signals = (ptr: number): bigint => host.fields(ptr, 8).getBigUint64(0, true);
+    return host.sys.nuriteo_spawn(AT.AT_FDCWD, host.path(path).slice(), {
+      argv: strings(host, argv),
+      envp: strings(host, envp),
+      actions,
+      ...((flags & SPAWN.setpgroup) !== 0 ? { pgroup } : {}),
+      ...((flags & SPAWN.setsid) !== 0 ? { setsid: true } : {}),
+      ...((flags & SPAWN.setsigmask) !== 0 && mask !== 0 ? { sigmask: signals(mask) } : {}),
+      ...((flags & SPAWN.setsigdef) !== 0 && def !== 0 ? { sigdefault: signals(def) } : {})
+    });
   },
   wait4(host, [pid = 0, status = 0, options = 0, usage = 0]) {
     const waited = host.sys.wait4(pid, options);

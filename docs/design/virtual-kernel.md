@@ -1018,7 +1018,7 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 
 - `fork`, `clone`, `execve`가 없다. 프로세스는 `nuriteo_spawn`으로만 만든다. `fork`에 의존하는 JS 도구는 동작하지 않는다.
 - `timerfd_*`, `pselect6`, `mknodat`, `flock`, `fallocate`, `sendfile`, `splice`, `copy_file_range`, `memfd_create`, `setitimer`는 `ENOSYS`다. 그래서 `mkfifo`와 장치 파일이 없다. libuv는 `timerfd`와 `pselect6`을 쓰지 않는다. 전체 목록은 `packages/protocol/syscall-status.md`에 있다.
-- wasm 실행기는 WASI preview 1 명령과 WALI 프로그램을 돌린다. WASI에는 작업 디렉터리, 프로세스 생성, 시그널 처리기, 소켓이 없다. WALI 쪽은 스레드, 프로세스 생성, `epoll`이 아직 없다([G3 계획](virtual-kernel-g3.md) 4절, 5절). ELF 실행기는 없다(G4).
+- wasm 실행기는 WASI preview 1 명령과 WALI 프로그램을 돌린다. WASI에는 작업 디렉터리, 프로세스 생성, 시그널 처리기, 소켓이 없다. WALI 쪽은 `posix_spawn`으로 자식을 만들고, 스레드, `fork`, `execve`, `epoll`이 아직 없다([G3 계획](virtual-kernel-g3.md) 4절, 5절). ELF 실행기는 없다(G4).
 - 시스템 콜 없이 도는 JS 무한 루프는 `SIGINT`를 받지 못한다. `SIGKILL`만 끝낸다.
 - 한 파일은 1 GiB까지다.
 - 한 프로젝트는 한 탭에서만 열린다. 두 번째 탭은 `held-elsewhere`를 받는다.

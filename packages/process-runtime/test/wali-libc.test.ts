@@ -21,6 +21,8 @@ const PROBE = "/home/user/libc-probe.wasm";
 const NOTES = "notes for the probe\nsecond line\n";
 const ENV = { GREETING: "hi there", EMPTY: "" };
 
+/** `SELF` among the arguments stands for the program's own path, the kernel's or the host's. */
+const SELF = "SELF";
 type Case = { readonly args: readonly string[]; readonly input?: string; readonly label: string };
 const CASES: readonly Case[] = [
   { args: ["args", "one", "two words", "한글"], label: "argv" },
@@ -33,6 +35,8 @@ const CASES: readonly Case[] = [
   { args: ["signal"], label: "sigaction, siginfo, masks, SIG_IGN, death by SIGTERM" },
   { args: ["pipe"], label: "pipe, poll, O_NONBLOCK, fdopen" },
   { args: ["socket"], label: "socketpair, a Unix and a TCP listener with a client, options, shutdown" },
+  { args: ["spawn", SELF], label: "posix_spawn: file actions, attributes, PATH, exit and signal statuses" },
+  { args: ["shell"], label: "system and popen through /bin/sh" },
   { args: ["time"], label: "nanosleep, time, gmtime" },
   { args: ["format"], label: "printf, libm, strtod, getcwd, stderr" },
   { args: ["exit", "9"], label: "exit code" },
@@ -59,7 +63,7 @@ try {
   fs.writeFileSync(path.join(hostHome, "notes.txt"), NOTES);
 
   for (const { args, input, label } of CASES) {
-    const child = await spawn(machine, ["probe", ...args], {
+    const child = await spawn(machine, ["probe", ...args.map((arg) => (arg === SELF ? PROBE : arg))], {
       path: PROBE,
       env: Object.entries(ENV).map(([name, value]) => `${name}=${value}`),
       stdin: input !== undefined
@@ -70,7 +74,11 @@ try {
     }
     const output = await drain(machine, child.stdoutFd);
     const status = await wait(machine, child.pid);
-    const host = spawnSync(native, [...args], { cwd: hostHome, env: ENV, input: input ?? "", encoding: "utf8" });
+    const host = spawnSync(
+      native,
+      args.map((arg) => (arg === SELF ? native : arg)),
+      { cwd: hostHome, env: ENV, input: input ?? "", encoding: "utf8" }
+    );
     assert.equal(output, host.stdout + host.stderr, `probe ${args.join(" ")}`);
     const expected =
       host.signal === null

@@ -3,7 +3,7 @@
 // this machine, so a test compares the two outputs. Nothing here may print what differs
 // between machines: no ids, inode numbers, times or addresses.
 //
-//   probe <args|env|upper|cat|files|mem|signal|pipe|socket|time|format|exit|atexit|abort> ...
+//   probe <args|env|upper|cat|files|mem|signal|pipe|socket|spawn|sigstate|shell|time|format|exit|atexit|abort> ...
 #define _DEFAULT_SOURCE
 #define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
@@ -14,6 +14,7 @@
 #include <math.h>
 #include <poll.h>
 #include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +23,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -283,6 +285,133 @@ static int run_socket(void) {
   return 0;
 }
 
+/** Whether a signal is blocked, and whether another is ignored: what a spawned child inherits. */
+static int run_sigstate(void) {
+  sigset_t mask;
+  struct sigaction term, user;
+  sigprocmask(SIG_BLOCK, NULL, &mask);
+  sigaction(SIGTERM, NULL, &term);
+  sigaction(SIGUSR2, NULL, &user);
+  printf("USR1 blocked %d, TERM ignored %d, USR2 ignored %d\n", sigismember(&mask, SIGUSR1),
+         term.sa_handler == SIG_IGN, user.sa_handler == SIG_IGN);
+  return 0;
+}
+
+static void report(const char *label, int spawned, pid_t pid) {
+  int status = 0;
+  if (spawned != 0) {
+    printf("%s: not spawned: %s\n", label, strerror(spawned));
+    return;
+  }
+  pid_t reaped = waitpid(pid, &status, 0);
+  printf("%s: reaped ours %d", label, reaped == pid);
+  if (WIFEXITED(status)) printf(", exit %d\n", WEXITSTATUS(status));
+  else if (WIFSIGNALED(status)) printf(", signal %d\n", WTERMSIG(status));
+  else printf(", status %x\n", status);
+}
+
+/** Spawns this program, at `self`, in each way a caller would. */
+static int run_spawn(char *self) {
+  extern char **environ;
+  pid_t pid;
+  int spawned;
+  char buffer[256];
+  // Children write to the same pipe; nothing may sit in this buffer when they do.
+  setvbuf(stdout, NULL, _IONBF, 0);
+
+  char *plain[] = {"probe", "args", "from", "a child", NULL};
+  spawned = posix_spawn(&pid, self, NULL, NULL, plain, environ);
+  report("inherited stdout", spawned, pid);
+
+  char *env_args[] = {"probe", "env", "GREETING", "ONLY", NULL};
+  char *env[] = {"ONLY=the child's", NULL};
+  spawned = posix_spawn(&pid, self, NULL, NULL, env_args, env);
+  report("its own environment", spawned, pid);
+
+  char *code[] = {"probe", "exit", "7", NULL};
+  spawned = posix_spawn(&pid, self, NULL, NULL, code, environ);
+  report("exit code", spawned, pid);
+
+  char *aborts[] = {"probe", "abort", NULL};
+  spawned = posix_spawn(&pid, self, NULL, NULL, aborts, environ);
+  report("abort", spawned, pid);
+
+  spawned = posix_spawn(&pid, "./no-such-program", NULL, NULL, plain, environ);
+  report("missing program", spawned, pid);
+
+  // File actions: the child's stdin is a file it opens, its stdout a pipe this process reads.
+  int ends[2];
+  posix_spawn_file_actions_t actions;
+  char *upper[] = {"probe", "upper", NULL};
+  pipe(ends);
+  posix_spawn_file_actions_init(&actions);
+  posix_spawn_file_actions_addopen(&actions, 0, "notes.txt", O_RDONLY, 0);
+  posix_spawn_file_actions_adddup2(&actions, ends[1], 1);
+  posix_spawn_file_actions_addclose(&actions, ends[0]);
+  posix_spawn_file_actions_addclose(&actions, ends[1]);
+  spawned = posix_spawn(&pid, self, &actions, NULL, upper, environ);
+  posix_spawn_file_actions_destroy(&actions);
+  close(ends[1]);
+  size_t total = 0;
+  for (ssize_t got; (got = read(ends[0], buffer + total, sizeof buffer - 1 - total)) > 0;) total += (size_t)got;
+  buffer[total] = 0;
+  close(ends[0]);
+  printf("through a pipe: %s", buffer);
+  report("file actions", spawned, pid);
+
+  // Attributes: the child starts with a mask of its own, and one ignored signal back at default.
+  posix_spawnattr_t attributes;
+  sigset_t mask, defaults;
+  char *state[] = {"probe", "sigstate", NULL};
+  signal(SIGTERM, SIG_IGN);
+  signal(SIGUSR2, SIG_IGN);
+  spawned = posix_spawn(&pid, self, NULL, NULL, state, environ);
+  report("ignored signals are inherited", spawned, pid);
+  sigemptyset(&mask);
+  sigaddset(&mask, SIGUSR1);
+  sigemptyset(&defaults);
+  sigaddset(&defaults, SIGTERM);
+  posix_spawnattr_init(&attributes);
+  posix_spawnattr_setsigmask(&attributes, &mask);
+  posix_spawnattr_setsigdefault(&attributes, &defaults);
+  posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
+  spawned = posix_spawn(&pid, self, NULL, &attributes, state, environ);
+  posix_spawnattr_destroy(&attributes);
+  report("mask and defaults", spawned, pid);
+  signal(SIGTERM, SIG_DFL);
+  signal(SIGUSR2, SIG_DFL);
+
+  // posix_spawnp finds the program by name in PATH.
+  char *slash = strrchr(self, '/');
+  char path[512];
+  snprintf(path, sizeof path, "/nowhere:%.*s", (int)(slash - self), self);
+  setenv("PATH", path, 1);
+  spawned = posix_spawnp(&pid, slash + 1, NULL, NULL, plain, environ);
+  report("by name on PATH", spawned, pid);
+  spawned = posix_spawnp(&pid, "no-such-program", NULL, NULL, plain, environ);
+  report("missing name", spawned, pid);
+  return 0;
+}
+
+/** `system` and `popen`: /bin/sh by way of posix_spawn. */
+static int run_shell(void) {
+  char line[128];
+  setvbuf(stdout, NULL, _IONBF, 0);
+  int status = system("echo from the shell; exit 3");
+  printf("system exited %d with %d\n", WIFEXITED(status), WEXITSTATUS(status));
+  FILE *out = popen("echo read from popen", "r");
+  printf("popen %d\n", out != NULL);
+  if (out == NULL) return 1;
+  while (fgets(line, sizeof line, out) != NULL) printf("line: %s", line);
+  status = pclose(out);
+  printf("pclose exit %d\n", WEXITSTATUS(status));
+  FILE *in = popen("tr a-z A-Z", "w");
+  fprintf(in, "written to popen\n");
+  status = pclose(in);
+  printf("pclose exit %d\n", WEXITSTATUS(status));
+  return 0;
+}
+
 static void last_words(void) { printf("atexit ran\n"); }
 
 int main(int argc, char **argv) {
@@ -308,6 +437,9 @@ int main(int argc, char **argv) {
   if (strcmp(command, "signal") == 0) return run_signal();
   if (strcmp(command, "pipe") == 0) return run_pipe();
   if (strcmp(command, "socket") == 0) return run_socket();
+  if (strcmp(command, "spawn") == 0) return run_spawn(argv[2]);
+  if (strcmp(command, "sigstate") == 0) return run_sigstate();
+  if (strcmp(command, "shell") == 0) return run_shell();
   if (strcmp(command, "time") == 0) return run_time();
   if (strcmp(command, "format") == 0) return run_format();
   if (strcmp(command, "exit") == 0) exit(atoi(argv[2]));
