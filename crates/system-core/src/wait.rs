@@ -8,6 +8,7 @@ use crate::abi::{Fd, Timespec, frame_output};
 use crate::file::OpenFile;
 use crate::file::epoll::Epoll;
 use crate::task::{Pid, TaskId};
+use crate::vfs::InodeId;
 
 /// One of a task's two request slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -95,6 +96,8 @@ pub enum WaitKey {
     Signal(TaskId),
     /// The futex word was woken.
     Futex(FutexKey),
+    /// A record lock on the inode was dropped or weakened.
+    Lock(InodeId),
 }
 
 /// The two wait queues of a pollable object, with the count of wakeups each has seen.

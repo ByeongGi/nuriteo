@@ -3,6 +3,7 @@
 
 mod anon;
 mod inode;
+pub(crate) mod locks;
 mod procfs;
 mod seed;
 pub(crate) mod watch;
@@ -392,6 +393,8 @@ pub(crate) struct Vfs {
     /// The entry each inode that lost its last name while held had last; events on it still
     /// name that entry, as a Linux dentry keeps its parent after unlink.
     last_link: BTreeMap<InodeId, (InodeId, Vec<u8>)>,
+    /// POSIX record locks, by inode.
+    pub(crate) locks: locks::Locks,
 }
 
 /// Major number of pty slaves (`UNIX98_PTY_SLAVE_MAJOR`).
@@ -421,6 +424,7 @@ impl Vfs {
             ptys: BTreeMap::new(),
             watches: Watches::default(),
             last_link: BTreeMap::new(),
+            locks: locks::Locks::default(),
         };
         let root = vfs.push_stored(Fs::Memfs(Backing::Storage), root);
         vfs.acquire(Vnode::Inode(root));

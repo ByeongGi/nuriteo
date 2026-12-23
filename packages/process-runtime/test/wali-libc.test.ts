@@ -40,6 +40,7 @@ const CASES: readonly Case[] = [
   { args: ["jump"], label: "setjmp and longjmp, out of deep calls and out of a signal handler" },
   { args: ["fork", SELF], label: "fork and exec: redirection, a failed exec, _exit, signals, vfork" },
   { args: ["threads"], label: "threads: a mutex, thread-local storage, a condition variable, blocking I/O" },
+  { args: ["lock", SELF], label: "fcntl record locks: conflicts, F_GETLK, F_SETLKW, release on exit and on close" },
   { args: ["time"], label: "nanosleep, time, gmtime" },
   { args: ["format"], label: "printf, libm, strtod, getcwd, stderr" },
   { args: ["exit", "9"], label: "exit code" },

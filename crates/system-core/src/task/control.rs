@@ -486,6 +486,9 @@ impl Sys<'_> {
             }
             self.tasks.remove_task(task, now);
         }
+        for inode in self.vfs.locks.release_owner(pid) {
+            self.waits.fire(WaitKey::Lock(inode));
+        }
         for (_, entry) in fds.into_entries() {
             self.release(entry.file);
         }

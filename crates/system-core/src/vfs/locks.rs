@@ -1,0 +1,277 @@
+//! POSIX record locks (`fcntl` `F_SETLK`): byte ranges of an inode locked by a process.
+//!
+//! A process owns its locks, not a descriptor: one process's locks never conflict with each
+//! other, a new lock replaces what the process held on the same bytes, and closing any
+//! descriptor of the file drops every lock the process has on it. A spawned child has none.
+
+use std::collections::BTreeMap;
+
+use super::InodeId;
+use crate::task::Pid;
+
+/// How a range is locked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LockKind {
+    /// `F_RDLCK`: any number of processes may hold it together.
+    Read,
+    /// `F_WRLCK`: excludes every other process.
+    Write,
+}
+
+/// Bytes `start..end` of a file; a range to the end of the file, however it grows, ends at
+/// [`Span::OPEN`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Span {
+    pub(crate) start: u64,
+    pub(crate) end: u64,
+}
+
+impl Span {
+    /// The end of a range with no end.
+    pub(crate) const OPEN: u64 = u64::MAX;
+
+    fn overlaps(self, other: Self) -> bool {
+        self.start < other.end && other.start < self.end
+    }
+}
+
+/// One lock a process holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Held {
+    pub(crate) owner: Pid,
+    pub(crate) kind: LockKind,
+    pub(crate) span: Span,
+}
+
+/// The locks of every file, and which process each waiting `F_SETLKW` waits for.
+#[derive(Debug, Default)]
+pub(crate) struct Locks {
+    files: BTreeMap<InodeId, Vec<Held>>,
+    /// A process blocked in `F_SETLKW` and the owner of the lock in its way.
+    waiting: BTreeMap<Pid, Pid>,
+}
+
+impl Locks {
+    /// The first lock of another process that stops `owner` from locking `span` as `kind`.
+    pub(crate) fn conflict(
+        &self,
+        inode: InodeId,
+        owner: Pid,
+        kind: LockKind,
+        span: Span,
+    ) -> Option<Held> {
+        self.files.get(&inode)?.iter().copied().find(|held| {
+            held.owner != owner
+                && held.span.overlaps(span)
+                && (kind == LockKind::Write || held.kind == LockKind::Write)
+        })
+    }
+
+    /// Makes `span` what `kind` says for `owner`: locked that way, or unlocked for `None`. What
+    /// the owner held on those bytes is replaced; neighbours of the same kind are joined.
+    /// Returns whether another process may now be able to lock bytes it could not.
+    pub(crate) fn set(
+        &mut self,
+        inode: InodeId,
+        owner: Pid,
+        kind: Option<LockKind>,
+        span: Span,
+    ) -> bool {
+        let held = self.files.entry(inode).or_default();
+        let mut loosened = false;
+        let mut kept = Vec::with_capacity(held.len() + 2);
+        for lock in held.drain(..) {
+            if lock.owner != owner || !lock.span.overlaps(span) {
+                kept.push(lock);
+                continue;
+            }
+            loosened |= kind != Some(lock.kind) && kind != Some(LockKind::Write);
+            if lock.span.start < span.start {
+                kept.push(Held {
+                    span: Span {
+                        start: lock.span.start,
+                        end: span.start,
+                    },
+                    ..lock
+                });
+            }
+            if span.end < lock.span.end {
+                kept.push(Held {
+                    span: Span {
+                        start: span.end,
+                        end: lock.span.end,
+                    },
+                    ..lock
+                });
+            }
+        }
+        if let Some(kind) = kind {
+            let mut joined = span;
+            kept.retain(|lock| {
+                let touches = lock.owner == owner
+                    && lock.kind == kind
+                    && (lock.span.end == joined.start || lock.span.start == joined.end);
+                if touches {
+                    joined.start = joined.start.min(lock.span.start);
+                    joined.end = joined.end.max(lock.span.end);
+                }
+                !touches
+            });
+            kept.push(Held {
+                owner,
+                kind,
+                span: joined,
+            });
+        }
+        kept.sort_by_key(|lock| (lock.span.start, lock.owner));
+        if kept.is_empty() {
+            self.files.remove(&inode);
+        } else {
+            *held = kept;
+        }
+        loosened
+    }
+
+    /// Drops every lock `owner` has on `inode`, as closing one of its descriptors does. Returns
+    /// whether there was one.
+    pub(crate) fn release(&mut self, inode: InodeId, owner: Pid) -> bool {
+        let Some(held) = self.files.get_mut(&inode) else {
+            return false;
+        };
+        let before = held.len();
+        held.retain(|lock| lock.owner != owner);
+        let dropped = held.len() != before;
+        if held.is_empty() {
+            self.files.remove(&inode);
+        }
+        dropped
+    }
+
+    /// Drops everything of a process that ended; returns the files it had locks on.
+    pub(crate) fn release_owner(&mut self, owner: Pid) -> Vec<InodeId> {
+        self.waiting.remove(&owner);
+        let mut freed = Vec::new();
+        self.files.retain(|inode, held| {
+            let before = held.len();
+            held.retain(|lock| lock.owner != owner);
+            if held.len() != before {
+                freed.push(*inode);
+            }
+            !held.is_empty()
+        });
+        freed
+    }
+
+    /// Whether `owner` waiting for `blocker` would close a cycle of processes that each wait
+    /// for the next: the deadlock `F_SETLKW` refuses with `EDEADLK`.
+    pub(crate) fn would_deadlock(&self, owner: Pid, blocker: Pid) -> bool {
+        let mut at = blocker;
+        for _ in 0..self.waiting.len() {
+            match self.waiting.get(&at) {
+                Some(next) if *next == owner => return true,
+                Some(next) => at = *next,
+                None => return false,
+            }
+        }
+        false
+    }
+
+    /// Records that `owner` waits for `blocker`, or with `None` that it waits no more.
+    pub(crate) fn wait_for(&mut self, owner: Pid, blocker: Option<Pid>) {
+        match blocker {
+            Some(blocker) => self.waiting.insert(owner, blocker),
+            None => self.waiting.remove(&owner),
+        };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vfs::MountId;
+    use system_storage::Ino;
+
+    fn pids() -> (Pid, Pid) {
+        (Pid::new(10), Pid::new(11))
+    }
+
+    fn span(start: u64, end: u64) -> Span {
+        Span { start, end }
+    }
+
+    fn file() -> InodeId {
+        InodeId {
+            mount: MountId(0),
+            ino: Ino(7),
+        }
+    }
+
+    #[test]
+    fn readers_share_and_a_writer_excludes() {
+        let (a, b) = pids();
+        let mut locks = Locks::default();
+        locks.set(file(), a, Some(LockKind::Read), span(0, 10));
+        assert_eq!(locks.conflict(file(), b, LockKind::Read, span(5, 6)), None);
+        let found = locks.conflict(file(), b, LockKind::Write, span(9, 20));
+        assert_eq!(
+            found.map(|held| (held.owner, held.span)),
+            Some((a, span(0, 10)))
+        );
+        assert_eq!(
+            locks.conflict(file(), b, LockKind::Write, span(10, 20)),
+            None
+        );
+        assert_eq!(
+            locks.conflict(file(), a, LockKind::Write, span(0, 10)),
+            None
+        );
+    }
+
+    #[test]
+    fn a_new_lock_splits_and_joins_the_owners_ranges() {
+        let (a, b) = pids();
+        let mut locks = Locks::default();
+        locks.set(file(), a, Some(LockKind::Write), span(0, 100));
+        assert!(locks.set(file(), a, None, span(40, 60)));
+        assert_eq!(
+            locks.conflict(file(), b, LockKind::Read, span(40, 60)),
+            None
+        );
+        assert!(
+            locks
+                .conflict(file(), b, LockKind::Read, span(39, 41))
+                .is_some()
+        );
+        assert!(
+            locks
+                .conflict(file(), b, LockKind::Read, span(59, 61))
+                .is_some()
+        );
+        assert!(!locks.set(file(), a, Some(LockKind::Write), span(40, 60)));
+        assert_eq!(
+            locks.files[&file()],
+            [Held {
+                owner: a,
+                kind: LockKind::Write,
+                span: span(0, 100)
+            }]
+        );
+        assert!(locks.set(file(), a, Some(LockKind::Read), span(0, Span::OPEN)));
+        assert_eq!(locks.files[&file()].len(), 1);
+    }
+
+    #[test]
+    fn release_drops_a_processs_locks_and_a_cycle_is_a_deadlock() {
+        let (a, b) = pids();
+        let mut locks = Locks::default();
+        locks.set(file(), a, Some(LockKind::Write), span(0, 1));
+        locks.set(file(), b, Some(LockKind::Write), span(1, 2));
+        locks.wait_for(a, Some(b));
+        assert!(locks.would_deadlock(b, a));
+        assert!(!locks.would_deadlock(a, b));
+        assert!(locks.release(file(), a));
+        assert!(!locks.release(file(), a));
+        assert_eq!(locks.release_owner(b), [file()]);
+        assert!(locks.files.is_empty());
+    }
+}

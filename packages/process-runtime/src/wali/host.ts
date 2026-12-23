@@ -111,6 +111,10 @@ function openFlagsOut(flags: number): number {
 
 const F_GETFL = 3;
 const F_SETFL = 4;
+const F_GETLK = 5;
+const F_SETLKW = 7;
+/** `struct flock`: two shorts, then 64-bit start and length, then the pid. */
+const FLOCK_SIZE = 32;
 const PROT_WRITE = 2;
 const MAP_SHARED = 0x01;
 const MAP_FIXED = 0x10;
@@ -731,6 +735,26 @@ const CALLS: Readonly<Record<string, Call>> = {
   pipe2: (host, [ptr = 0, flags = 0]) => pipe(host, ptr, flags),
   fcntl(host, [fd = 0, cmd = 0, arg = 0]) {
     if (cmd === F_SETFL) return host.sys.fcntl(fd, cmd, openFlagsIn(arg));
+    if (cmd >= F_GETLK && cmd <= F_SETLKW) {
+      // Record locks take a pointer where the kernel's fcntl takes a number, so they have a
+      // call of their own. The lock's layout and constants are the kernel's.
+      const fields = new DataView(host.span(arg, FLOCK_SIZE).slice().buffer);
+      const found = host.sys.nuriteo_fcntl_lock(fd, cmd, {
+        l_type: fields.getInt16(0, true),
+        l_whence: fields.getInt16(2, true),
+        l_start: Number(fields.getBigInt64(8, true)),
+        l_len: Number(fields.getBigInt64(16, true)),
+        l_pid: 0
+      });
+      if (cmd !== F_GETLK) return 0;
+      fields.setInt16(0, found.l_type, true);
+      fields.setInt16(2, found.l_whence, true);
+      fields.setBigInt64(8, BigInt(found.l_start), true);
+      fields.setBigInt64(16, BigInt(found.l_len), true);
+      fields.setInt32(24, found.l_pid, true);
+      host.put(arg, new Uint8Array(fields.buffer));
+      return 0;
+    }
     const result = host.sys.fcntl(fd, cmd, arg);
     return cmd === F_GETFL ? openFlagsOut(result) : result;
   },

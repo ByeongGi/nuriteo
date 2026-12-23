@@ -918,6 +918,38 @@ export const Gid: StructDecoder<Gid> = {
   }
 };
 
+export type Flock = {
+  readonly l_type: number;
+  readonly l_whence: number;
+  readonly l_start: number;
+  readonly l_len: number;
+  readonly l_pid: number;
+};
+
+export const Flock: StructCodec<Flock> = {
+  size: 32,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      l_type: view.getInt16(0, true),
+      l_whence: view.getInt16(2, true),
+      l_start: i64(view, 8),
+      l_len: i64(view, 16),
+      l_pid: view.getInt32(24, true)
+    };
+  },
+  encode(value) {
+    const bytes = new Uint8Array(32);
+    const view = fields(bytes);
+    view.setInt16(0, value.l_type, true);
+    view.setInt16(2, value.l_whence, true);
+    setI64(view, 8, value.l_start);
+    setI64(view, 16, value.l_len);
+    view.setInt32(24, value.l_pid, true);
+    return bytes;
+  }
+};
+
 const LinuxDirent64Offsets = { d_reclen: 16 } as const;
 
 const SIGNAL_INFO_OFFSET = 32;
@@ -1026,7 +1058,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 113 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 114 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
   getcwd_bytes(size: number): Uint8Array;
@@ -1142,6 +1174,7 @@ export type Sys = {
   nuriteo_readfile(dirfd: number, path: Path, flags: number, bufsize: number): { readonly statbuf: Stat; readonly buf: Uint8Array };
   nuriteo_spawn(dirfd: number, path: Path, block: SpawnBlock): number;
   nuriteo_sigtake(): { readonly sig: number; readonly info: TakenSignal | null };
+  nuriteo_fcntl_lock(fd: number, cmd: number, lock: Flock): Flock;
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -1944,5 +1977,13 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     32770,
     (_room) => [output(160)],
     (result) => ({ sig: result.value, info: result.value > 0 ? { ...NuriteoSignal.decode(outputAt(result, 0)), info: Siginfo.decode(outputAt(result, 0).subarray(SIGNAL_INFO_OFFSET)) } : null })
+  ),
+  nuriteo_fcntl_lock: spec<Sys["nuriteo_fcntl_lock"]>(
+    32771,
+    (_room, [fd, cmd, lock]) => {
+      const lock_ = Flock.encode(lock);
+      return [fd, cmd, input(lock_), output(Flock.size)];
+    },
+    (result) => Flock.decode(outputAt(result, 0))
   )
 };

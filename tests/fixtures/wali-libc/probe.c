@@ -623,6 +623,89 @@ static void *through_a_pipe(void *arg) {
   return NULL;
 }
 
+static int lock_bytes(int fd, int command, short type, off_t start, off_t length) {
+  struct flock lock = {.l_type = type, .l_whence = SEEK_SET, .l_start = start, .l_len = length};
+  return fcntl(fd, command, &lock);
+}
+
+static void lock_query(int fd, short type, off_t start, off_t length) {
+  struct flock lock = {.l_type = type, .l_whence = SEEK_SET, .l_start = start, .l_len = length};
+  int result = fcntl(fd, F_GETLK, &lock);
+  if (lock.l_type == F_UNLCK) {
+    printf("  query %d+%d: %d, free\n", (int)start, (int)length, result);
+    return;
+  }
+  printf("  query %d+%d: %d, %s lock at %d+%d held by the parent: %d\n", (int)start, (int)length, result,
+         lock.l_type == F_WRLCK ? "a write" : "a read", (int)lock.l_start, (int)lock.l_len, lock.l_pid == getppid());
+}
+
+/* The child of run_lock: what another process sees of the parent's locks. */
+static int run_lock_child(const char *mode) {
+  int fd = open("locked.txt", O_RDWR);
+  setvbuf(stdout, NULL, _IONBF, 0);
+  if (strcmp(mode, "try") == 0) {
+    int result = lock_bytes(fd, F_SETLK, F_WRLCK, 5, 1);
+    int refused = result == -1 && (errno == EAGAIN || errno == EACCES);
+    printf("  write lock inside the parent's: %d, refused: %d\n", result, refused);
+    lock_query(fd, F_WRLCK, 0, 10);
+    lock_query(fd, F_WRLCK, 20, 10);
+    lock_query(fd, F_RDLCK, 20, 10);
+    lock_query(fd, F_WRLCK, 10, 10);
+    printf("  read lock beside the parent's read lock: %d\n", lock_bytes(fd, F_SETLK, F_RDLCK, 25, 1));
+    result = lock_bytes(fd, F_SETLK, F_WRLCK, 25, 1);
+    printf("  write lock there: %d\n", result);
+    printf("  write lock on free bytes to the end: %d\n", lock_bytes(fd, F_SETLK, F_WRLCK, 100, 0));
+    return 0;
+  }
+  if (strcmp(mode, "wait") == 0) {
+    printf("  child waits for byte 0\n");
+    int result = lock_bytes(fd, F_SETLKW, F_WRLCK, 0, 1);
+    printf("  child has byte 0: %d\n", result);
+    return 0;
+  }
+  printf("  write lock after the parent closed another descriptor: %d\n", lock_bytes(fd, F_SETLK, F_WRLCK, 0, 10));
+  return 0;
+}
+
+/* POSIX record locks between this process and children it spawns. */
+static int run_lock(char *self) {
+  extern char **environ;
+  pid_t pid;
+  int status;
+  setvbuf(stdout, NULL, _IONBF, 0);
+  int fd = open("locked.txt", O_RDWR | O_CREAT | O_TRUNC, 0644);
+  int result = lock_bytes(fd, F_SETLK, F_WRLCK, 0, 10);
+  printf("write lock 0+10: %d\n", result);
+  result = lock_bytes(fd, F_SETLK, F_RDLCK, 20, 10);
+  printf("read lock 20+10: %d\n", result);
+  lock_query(fd, F_WRLCK, 0, 0);
+
+  char *try[] = {"probe", "lock-child", "try", NULL};
+  posix_spawn(&pid, self, NULL, NULL, try, environ);
+  waitpid(pid, &status, 0);
+  printf("child exited %d; its locks went with it: %d\n", WEXITSTATUS(status), lock_bytes(fd, F_SETLK, F_WRLCK, 100, 0));
+
+  char *wait[] = {"probe", "lock-child", "wait", NULL};
+  posix_spawn(&pid, self, NULL, NULL, wait, environ);
+  struct timespec pause = {.tv_sec = 0, .tv_nsec = 300 * 1000 * 1000};
+  nanosleep(&pause, NULL);
+  printf("parent unlocks byte 0\n");
+  lock_bytes(fd, F_SETLK, F_UNLCK, 0, 1);
+  waitpid(pid, &status, 0);
+  printf("child exited %d\n", WEXITSTATUS(status));
+
+  // The whole file again, then close another descriptor of it: the locks go.
+  printf("write lock on everything: %d\n", lock_bytes(fd, F_SETLK, F_WRLCK, 0, 0));
+  close(open("locked.txt", O_RDONLY));
+  char *after[] = {"probe", "lock-child", "after", NULL};
+  posix_spawn(&pid, self, NULL, NULL, after, environ);
+  waitpid(pid, &status, 0);
+  printf("child exited %d\n", WEXITSTATUS(status));
+  close(fd);
+  unlink("locked.txt");
+  return 0;
+}
+
 static int run_threads(void) {
   pthread_t workers[WORKERS];
   void *result;
@@ -687,6 +770,8 @@ int main(int argc, char **argv) {
   if (strcmp(command, "jump") == 0) return run_jump();
   if (strcmp(command, "fork") == 0) return run_fork(argv[2]);
   if (strcmp(command, "threads") == 0) return run_threads();
+  if (strcmp(command, "lock") == 0) return run_lock(argv[2]);
+  if (strcmp(command, "lock-child") == 0) return run_lock_child(argv[2]);
   if (strcmp(command, "time") == 0) return run_time();
   if (strcmp(command, "format") == 0) return run_format();
   if (strcmp(command, "exit") == 0) exit(atoi(argv[2]));

@@ -121,6 +121,7 @@ pub(crate) fn dispatch(
         Syscall::RtSigsuspend(a) => cx.sigsuspend(a.mask, a.sigsetsize),
         Syscall::RtSigtimedwait(a) => cx.sigtimedwait(a.set, a.info, a.timeout, a.sigsetsize),
         Syscall::Futex(a) => cx.futex(a),
+        Syscall::NuriteoFcntlLock(a) => cx.fcntl_lock(a.fd, a.cmd, a.lock, a.out),
         Syscall::Connect(a) => cx.connect(a.fd, a.addr),
         Syscall::Accept(a) => cx.accept4(a.fd, a.addr, 0),
         Syscall::Accept4(a) => cx.accept4(a.fd, a.addr, a.flags),
@@ -235,6 +236,7 @@ impl Cx<'_> {
             | Syscall::RtSigsuspend(_)
             | Syscall::RtSigtimedwait(_)
             | Syscall::Futex(_)
+            | Syscall::NuriteoFcntlLock(_)
             | Syscall::Connect(_)
             | Syscall::Accept(_)
             | Syscall::Accept4(_)
