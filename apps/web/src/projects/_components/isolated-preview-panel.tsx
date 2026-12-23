@@ -59,7 +59,7 @@ export function IsolatedPreviewPanel({ disabledText, frameTitle, idleText, loadi
               title={frameTitle}
               className={styles.previewIframe()}
               src={previewUrl}
-              sandbox="allow-scripts allow-same-origin allow-forms"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals allow-popups"
               allow="cross-origin-isolated"
               referrerPolicy="no-referrer"
             />

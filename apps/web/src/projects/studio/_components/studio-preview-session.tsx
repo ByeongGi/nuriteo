@@ -561,7 +561,7 @@ export function StudioPreviewPanel({ session }: { readonly session: StudioShellS
         {hasIsolatedPreview && (
           <div className={css.previewFrame()}>
             <PreviewStage layout={layout} stageRef={stageRef} viewport={viewport}>
-              <iframe className="block size-full border-0 bg-white" ref={attachPreviewFrame} title={formatMessage(p.frameTitle, { name: project.name })} src={isolatedPreviewUrl} sandbox="allow-scripts allow-same-origin allow-forms" allow="cross-origin-isolated" referrerPolicy="no-referrer" />
+              <iframe className="block size-full border-0 bg-white" ref={attachPreviewFrame} title={formatMessage(p.frameTitle, { name: project.name })} src={isolatedPreviewUrl} sandbox="allow-scripts allow-same-origin allow-forms allow-downloads allow-modals allow-popups" allow="cross-origin-isolated" referrerPolicy="no-referrer" />
             </PreviewStage>
             {kernelPreview?.pane.status === "restarting" && (
               <div className={css.previewStopped()} role="status">
