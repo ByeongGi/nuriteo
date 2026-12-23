@@ -115,6 +115,8 @@
     "test:kernel-persistence-chrome": "node tests/system/browser/kernel-persistence.test.ts",
     "test:processes": "node packages/process-runtime/test/run.ts",
     "build:wali-probe": "node tests/fixtures/wali-probe/build.ts && node tests/fixtures/wali-libc/build.ts",
+    "build:wali-git": "node tests/fixtures/wali-git/build.ts",
+    "test:wali-git": "node packages/process-runtime/test/wali-git.test.ts",
     "test:wali": "node packages/process-runtime/test/wali.test.ts && node packages/process-runtime/test/wali-libc.test.ts",
     "build:wasi-ripgrep": "node tests/fixtures/wasi-ripgrep/build.ts",
     "test:wasi-ripgrep": "node packages/process-runtime/test/wasm-ripgrep.test.ts",
