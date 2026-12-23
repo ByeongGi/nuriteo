@@ -106,6 +106,8 @@ jobs:
       - run: SOAK_PROCESSES=1000 pnpm test:spawn-soak-chrome
       - run: pnpm test:node-suite-chrome
       - run: pnpm check:kernel-assets
+      - run: pnpm build:wasi-ripgrep
+      - run: pnpm test:wasi-ripgrep
       - run: pnpm test:kernel-terminal-chrome
       - run: pnpm --filter ./apps/web test:kernel-next-browser
       - run: pnpm test:preview-chrome

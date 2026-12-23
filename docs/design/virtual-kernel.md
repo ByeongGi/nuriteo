@@ -24,7 +24,7 @@
 |---|---|---|
 | G1 | 실제 npm CLI와 Vite가 고치지 않고 동작한다 | 동작한다. `pnpm test:npm-chrome`, `pnpm test:preview-vite-chrome`, `pnpm test:module-loader-vite` |
 | G2 | 실제 Next.js의 dev, build, start가 동작한다 | 동작한다. 묶음기 기본값은 webpack이다(8.5.9절). `pnpm test:next-chrome`, `pnpm test:next-default-chrome` |
-| G3 | 다시 빌드한 C, Rust 프로그램(git 등)이 동작한다 | 첫 단계만 있다. WASI preview 1 명령이 프로세스로 돈다(`pnpm test:processes`, `pnpm test:processes-chrome`; Studio 터미널에서는 미확인). Linux ABI의 libc와 git은 시작하지 않았다([계획](virtual-kernel-g3.md)) |
+| G3 | 다시 빌드한 C, Rust 프로그램(git 등)이 동작한다 | 첫 단계만 있다. WASI preview 1 명령이 프로세스로 돈다(`pnpm test:processes`, `pnpm test:processes-chrome`, Studio 터미널은 `pnpm test:kernel-terminal-chrome`). Linux ABI의 libc와 git은 시작하지 않았다([계획](virtual-kernel-g3.md)) |
 | G4 | CPU 번역기를 거친 Linux 바이너리가 동작한다 | 시작하지 않았다. 커널은 ELF를 알아보지만 실행기가 없다 |
 
 G1에는 눈에 덜 띄는 요구가 들어 있다. Vite 8은 Rolldown을 쓰고, 이 환경에서 Rolldown은 wasm 바인딩(`@rolldown/binding-wasm32-wasi`)으로 돈다. 그 바인딩이 `node:wasi`와 `worker_threads`를 쓰므로 둘 다 G1의 범위다.

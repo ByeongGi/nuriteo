@@ -11,6 +11,8 @@
  * Other knobs: CACHE=no-store (default immutable), ENTRY (a site path; default the marked
  * bundle), PROGRAMS (comma-separated workload names), COLD=0 to skip cold runs, WARM (the
  * runner's count of workers loaded ahead of demand), BURST (processes started at once; 0 skips).
+ * WASM=1 adds the WASI probe (tests/fixtures/wasi-probe), and with NURITEO_RG_WASM naming a
+ * ripgrep built for wasm32-wasip1, that too; a wasm program is read and compiled on every start.
  */
 import { chromium } from "@playwright/test";
 import type { Browser, Page } from "@playwright/test";
@@ -20,6 +22,7 @@ import path from "node:path";
 
 import type { SpawnBatch, SpawnSample } from "../../../packages/module-loader/test/browser/page.ts";
 import type { TestServer } from "../../../packages/module-loader/test/browser/server.ts";
+import { buildProbe } from "../../fixtures/wasi-probe/build.ts";
 
 const RUNS = Number(process.env["RUNS"] ?? "5");
 const SPAWNS = Number(process.env["SPAWNS"] ?? "30");
@@ -46,7 +49,26 @@ type Workload = {
   readonly argv: readonly string[];
   readonly stdout: string;
 };
+/** Where the wasm programs go: outside the bench directory, so listing it finds `hello.mjs` alone. */
+const WASM_BIN = "/home/user/wasm-bin";
+const WASM_FILES: readonly (readonly [string, string])[] =
+  process.env["WASM"] === "1"
+    ? [
+        ["probe.wasm", buildProbe().wasm] as const,
+        ...(process.env["NURITEO_RG_WASM"] === undefined ? [] : [["rg.wasm", process.env["NURITEO_RG_WASM"]] as const])
+      ]
+    : [];
+const WASM_WORKLOADS: Readonly<Record<string, Workload>> = {
+  "probe.wasm": {
+    name: "probe.wasm args",
+    path: `${WASM_BIN}/probe.wasm`,
+    argv: ["probe", "args", "x"],
+    stdout: "x\n"
+  },
+  "rg.wasm": { name: "rg.wasm --files", path: `${WASM_BIN}/rg.wasm`, argv: ["rg", "--files"], stdout: "hello.mjs\n" }
+};
 const WORKLOADS: readonly Workload[] = [
+  ...WASM_FILES.flatMap(([name]) => WASM_WORKLOADS[name] ?? []),
   { name: "true", path: "/bin/true", argv: ["true"], stdout: "" },
   { name: "sh -c true", path: "/bin/sh", argv: ["sh", "-c", "true"], stdout: "" },
   { name: "node -e 0", path: "/bin/node", argv: ["node", "-e", "0"], stdout: "" },
@@ -113,6 +135,15 @@ async function boot(session: Session): Promise<void> {
     },
     { dir: DIR, hello: HELLO }
   );
+  for (const [name, file] of WASM_FILES) {
+    await session.page.evaluate(
+      async ({ dir, path: target, base64 }) => {
+        await window.vk.mkdirs(dir);
+        await window.vk.writeBytes(target, base64, 0o755);
+      },
+      { dir: WASM_BIN, path: `${WASM_BIN}/${name}`, base64: fs.readFileSync(file).toString("base64") }
+    );
+  }
 }
 
 async function batch(side: Side, workload: Workload, count: number): Promise<SpawnBatch> {
@@ -172,7 +203,9 @@ try {
   }
   const bursts = new Map<string, number[]>();
   for (let run = 0; BURST > 0 && run < RUNS; run += 1) {
-    for (const workload of WORKLOADS.filter((candidate) => candidate.path !== "/bin/node")) {
+    for (const workload of WORKLOADS.filter(
+      (candidate) => candidate.path.startsWith("/bin/") && candidate.path !== "/bin/node"
+    )) {
       for (const side of run % 2 === 0 ? sides : [...sides].reverse()) {
         const result = await side.session.page.evaluate(
           ({ path: file, argv, count }) => window.vk.burst(file, argv, count),
