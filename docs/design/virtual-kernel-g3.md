@@ -127,6 +127,10 @@ ripgrep은 판을 고정해 호스트와 대조한다. `pnpm build:wasi-ripgrep`
 
 프로브의 `threads`가 뮤텍스로 지킨 카운터(스레드 넷, 2만 번씩), 스레드별 저장소, 스레드 안의 `malloc`, 조건 변수로 강제한 순서, `read`에 멈춘 스레드를 다른 스레드의 `write`로 깨우는 것을 호스트와 비교한다.
 
+**Rust.** rustc의 `wasm32-wali-linux-musl` 대상은 3등급이라 표준 라이브러리가 배포되지 않는다. `tests/fixtures/wali-rust/build.ts`가 날짜로 고정한 nightly(`nightly-2026-12-20`)와 `-Zbuild-std`로 표준 라이브러리까지 빌드하고, 이 절의 sysroot에 링크한다(`pnpm build:wali-rust`, 처음에 10초쯤). rustc가 가진 musl 시작 코드 대신 sysroot의 `crt1.o`를 걸고, 메모리는 C와 같이 가져오게 한다. 표준 라이브러리가 역추적을 위해 찾는 unwinder는 이 대상에 없어서 `tooling/wali/unwind.c`의 두 함수가 대신한다. 역추적은 프레임을 찾지 못한다.
+
+`packages/process-runtime/test/wali-rust.test.ts`가 같은 소스의 호스트 빌드와 10가지 실행을 비교한다(`pnpm test:wali-rust`). 인자, 환경, 표준 입력, `std::fs`, 컬렉션과 정렬과 실수 서식, `Mutex`와 채널을 쓰는 스레드, `std::process::Command`(출력 받기, 파이프로 입력 주기, 종료 코드, 환경), 종료 코드, panic(`abort`)이다. `Command`는 libc의 `posix_spawn`으로 간다.
+
 WALI 저장소의 미리 빌드된 sqlite3 3.45.0(`examples/precompiled/sqlite/sqlite3.wasm`)도 손으로 돌려 봤다. 커널 위에서 시작해 메모리 DB에 질의하고 파일 DB를 만들어 쓴다. 저장소의 시험에는 넣지 않았다.
 
 **컴파일러.** clang 23이 `wasm32-unknown-linux-muslwali`를 안다. wasi-sdk 34가 그 clang과 wasm-ld를 담고 있어 LLVM 배포판(1.5 GB)을 받을 필요가 없다. rustc의 대상 이름 `wasm32-wali-linux-musl`을 clang에 주면 `long`이 32비트로 컴파일된다. clang의 드라이버가 찾는 `crt1.o`와 builtins의 자리가 이 sysroot, 이 SDK와 달라서 `-nostdlib`으로 직접 건다. builtins는 wasi-sdk의 스레드판을 쓴다. WALI 저장소가 쓰는 것도 wasi-sdk의 builtins다.
@@ -136,7 +140,7 @@ WALI 저장소의 미리 빌드된 sqlite3 3.45.0(`examples/precompiled/sqlite/s
 - `siginfo_t`는 `si_signo`와 `si_pid`만 libc의 헤더로 확인했다. `SIGCHLD`의 `si_status` 같은 나머지 칸은 보지 않았다.
 - 시험이 어느 호출을 부르는지 세지 않았다. libc 없는 프로브가 직접 부르는 것이 65개이고, libc 프로브가 소켓 14개와 `truncate`를 더 지난다. `chown` 계열, `tkill`, `tgkill`, `setsid`, `setpgid`, `rt_sigsuspend`, `clock_nanosleep`, `sched_getaffinity`, `accept4`는 어느 시험도 부르지 않는다.
 - 시작 비용과 시스템 콜 하나의 비용. 구조체를 한 번 풀었다가 다시 짜므로 Node 계층보다 느릴 수 있다.
-- Rust. rustc의 `wasm32-wali-linux-musl`은 3등급이라 표준 라이브러리를 직접 빌드해야 한다. 해 보지 않았다.
+- Rust의 `tokio` 같은 비동기 런타임. `epoll`이 없어 되지 않을 것으로 본다. 돌려 보지 않았다.
 - C++. libc++를 이 sysroot로 빌드하지 않았다.
 
 **알려진 제약.**

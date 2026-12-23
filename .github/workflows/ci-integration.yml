@@ -110,6 +110,10 @@ jobs:
       - run: pnpm test:wali
       - run: pnpm build:wali-git
       - run: pnpm test:wali-git
+      # The WALI target is tier 3: its standard library is built from source by a pinned nightly.
+      - run: rustup toolchain install nightly-2026-12-20 --profile minimal --component rust-src
+      - run: pnpm build:wali-rust
+      - run: pnpm test:wali-rust
       - run: pnpm build:wasi-ripgrep
       - run: pnpm test:wasi-ripgrep
       - run: pnpm test:kernel-terminal-chrome
