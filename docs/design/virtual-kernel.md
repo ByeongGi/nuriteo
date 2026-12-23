@@ -24,7 +24,7 @@
 |---|---|---|
 | G1 | 실제 npm CLI와 Vite가 고치지 않고 동작한다 | 동작한다. `pnpm test:npm-chrome`, `pnpm test:preview-vite-chrome`, `pnpm test:module-loader-vite` |
 | G2 | 실제 Next.js의 dev, build, start가 동작한다 | 동작한다. 묶음기 기본값은 webpack이다(8.5.9절). `pnpm test:next-chrome`, `pnpm test:next-default-chrome` |
-| G3 | 다시 빌드한 C, Rust 프로그램(git 등)이 동작한다 | 시작하지 않았다. 커널은 wasm 매직을 알아보지만 wasm 실행기가 없다 |
+| G3 | 다시 빌드한 C, Rust 프로그램(git 등)이 동작한다 | 첫 단계만 있다. WASI preview 1 명령이 프로세스로 돈다(`pnpm test:processes`, `pnpm test:processes-chrome`; Studio 터미널에서는 미확인). Linux ABI의 libc와 git은 시작하지 않았다([계획](virtual-kernel-g3.md)) |
 | G4 | CPU 번역기를 거친 Linux 바이너리가 동작한다 | 시작하지 않았다. 커널은 ELF를 알아보지만 실행기가 없다 |
 
 G1에는 눈에 덜 띄는 요구가 들어 있다. Vite 8은 Rolldown을 쓰고, 이 환경에서 Rolldown은 wasm 바인딩(`@rolldown/binding-wasm32-wasi`)으로 돈다. 그 바인딩이 `node:wasi`와 `worker_threads`를 쓰므로 둘 다 G1의 범위다.
@@ -345,7 +345,7 @@ Linux의 시그널 번호 전체, 처리기, 마스크, `sigaltstack`, `rt_sigti
 
 ### 8.1 실행 파일과 실행기
 
-커널이 실행 파일의 앞 256바이트를 읽어 종류를 정한다(`crates/system-core/src/syscall/spawn.rs`). `#!` 줄이면 그 해석기를 따라가고(네 단계까지, 넘으면 `ELOOP`), wasm 매직이면 wasm, ELF이면 ELF로 표시한다. 빈 파일이나 해석기가 없는 `#!` 줄은 `ENOEXEC`다. 그 밖의 형식은 스크립트로 표시하고, 커널 호스트가 경로로 내장 프로그램을 찾아 실행하거나 `ENOEXEC`로 거부한다. wasm과 ELF 실행기는 아직 없다.
+커널이 실행 파일의 앞 256바이트를 읽어 종류를 정한다(`crates/system-core/src/syscall/spawn.rs`). `#!` 줄이면 그 해석기를 따라가고(네 단계까지, 넘으면 `ELOOP`), wasm 매직이면 wasm, ELF이면 ELF로 표시한다. 빈 파일이나 해석기가 없는 `#!` 줄은 `ENOEXEC`다. 그 밖의 형식은 스크립트로 표시하고, 커널 호스트가 경로로 내장 프로그램을 찾아 실행하거나 `ENOEXEC`로 거부한다. wasm 이미지는 실행기가 WASI preview 1 명령으로 돌린다(`packages/process-runtime/src/wasm-runner.ts`, [G3 계획](virtual-kernel-g3.md)). ELF 실행기는 아직 없고 `ENOEXEC`다.
 
 `node_modules/.bin`의 실행 파일은 `#!/usr/bin/env node`로 시작하고, npm의 수명 주기 스크립트는 `sh -c`로 실행된다. 그래서 내장 프로그램은 `/bin/sh`, `/bin/bash`(셸의 bash 모드), `/usr/bin/env`, `/bin/node`(Node 계층)이고, 여기에 코어 유틸리티(8.9절)가 더해진다(`packages/process-runtime/src/system-programs.ts`).
 
@@ -557,7 +557,7 @@ Rolldown의 wasm 바인딩이 Chrome에서 로드되고, `vite build`가 호스�
 - **스레드의 마지막 메시지는 `fin`이다.** 엔진은 포트 하나 안에서만 순서를 지킨다. 스레드가 끝날 때 종료 코드는 자기 포트로, 맨 `fin`은 가진 다른 모든 포트로 보낸다. 부모는 그것을 다 받은 뒤 `exit`를 낸다. 같은 스레드 안의 `close`도 그 전에 보낸 메시지 뒤에 온다.
 - **포트마다 공유 메모리 받은편지함이 있다.** `Atomics.wait`에 멈춘 워커는 엔진의 메시지를 받지 못한다. 그래서 전송할 것이 없는 메시지는 V8 직렬화 형식(`internalBinding('serdes')`)으로 받는 쪽의 받은편지함에 넣는다(`bindings/port-inbox.ts`). `receiveMessageOnPort`가 이를 동기로 읽는다. tinypool과 Piscina가 이 방식으로 작업을 받는다. `ArrayBuffer`만 옮기는 메시지도 받은편지함으로 간다. 바이트가 복사본을 싣고 보내는 쪽의 버퍼는 떼어 내므로, 양쪽에서 보이는 것은 전송과 같다(Angular 빌드가 파일 바이트를 Piscina 워커로 옮긴다). 포트를 옮기는 메시지는 엔진으로만 가므로 `Atomics.wait`에 멈춘 워커에 닿지 않는다(14절).
 - **Turbopack의 로더 워커는 주 스레드의 바인딩을 쓴다.** `@swissspidy/next-turbopack-wasi`는 `require`할 때마다 WASI 인스턴스(메모리와 정적 상태)를 따로 만든다. Turbopack은 로더(PostCSS, `turbopack.rules`)를 워커 스레드에서 돌리며 워커가 바인딩을 다시 불러 `workerCreated`, `recvTaskMessageInWorker`, `sendTaskMessage`를 부르는데, 네이티브 바인딩과 달리 이 호출이 주 스레드의 Turbopack이 아닌 빈 인스턴스로 가서 작업이 오지 않는다. 호스트 Node에서도 같다. 계층은 이 바인딩을 쓰는 프로세스에서 `worker_threads.Worker`를 감싸, 바인딩 경로를 대리 모듈로 바꾸고 호출을 워커의 포트로 주 스레드에 넘긴다(`turbopack-loader-bridge.ts`, `pnpm test:turbopack-loader-bridge-chrome`).
-- **`node:wasi`는 uvwasi를 커널 시스템 콜 위로 옮긴 TypeScript다**(`bindings/wasi.ts`). 경로 샌드박스와 오류 번호 변환을 포함한다.
+- **`node:wasi`는 uvwasi를 커널 시스템 콜 위로 옮긴 TypeScript다**(`packages/process-runtime/src/wasi/preview1.ts`, Node 쪽 인자 변환은 `bindings/wasi.ts`). 경로 샌드박스와 오류 번호 변환을 포함한다. wasm 실행기도 같은 구현을 쓴다.
 - **공유 메모리의 비용은 예약이다.** Rolldown은 초기 1 GiB, 최대 4 GiB인 공유 메모리를 만든다. Chrome에서 건드리지 않은 메모리는 약 1 MB만 상주하고, 건드린 만큼 상주한다. 한 워커에 124개까지 공존했다. 크기는 바인딩 로더에 고정되어 있고 바꾸는 환경 변수가 없다.
 
 ### 8.8 셸
@@ -1018,7 +1018,7 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 
 - `fork`, `clone`, `execve`가 없다. 프로세스는 `nuriteo_spawn`으로만 만든다. `fork`에 의존하는 JS 도구는 동작하지 않는다.
 - `timerfd_*`, `pselect6`, `mknodat`, `flock`, `fallocate`, `sendfile`, `splice`, `copy_file_range`, `memfd_create`, `setitimer`는 `ENOSYS`다. 그래서 `mkfifo`와 장치 파일이 없다. libuv는 `timerfd`와 `pselect6`을 쓰지 않는다. 전체 목록은 `packages/protocol/syscall-status.md`에 있다.
-- wasm 실행기와 ELF 실행기가 없다(G3, G4).
+- wasm 실행기는 WASI preview 1 명령만 돌린다. 작업 디렉터리, 프로세스 생성, 시그널 처리기, 소켓이 없다([G3 계획](virtual-kernel-g3.md) 4절). ELF 실행기는 없다(G4).
 - 시스템 콜 없이 도는 JS 무한 루프는 `SIGINT`를 받지 못한다. `SIGKILL`만 끝낸다.
 - 한 파일은 1 GiB까지다.
 - 한 프로젝트는 한 탭에서만 열린다. 두 번째 탭은 `held-elsewhere`를 받는다.

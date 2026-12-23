@@ -39,7 +39,7 @@ const ENOEXEC = 8;
 export type WorkerRunnerOptions = {
   /** The worker module every process runs; it receives the `Launch` and loads the program. */
   readonly entry: string;
-  /** Image paths the entry can run; any other image fails `nuriteo_spawn` with `ENOEXEC`. */
+  /** Built-in image paths the entry can run. A wasm image runs from its bytes; any other image fails `nuriteo_spawn` with `ENOEXEC`. */
   readonly programs: ReadonlySet<string>;
   /** Sent with every launch. */
   readonly shared?: unknown;
@@ -90,7 +90,9 @@ class WarmPool<Slot> {
   }
 }
 
+/** The entry runs a wasm image from its bytes and a script image only as one of its built-ins; nothing runs ELF. */
 function refuseUnknown(options: WorkerRunnerOptions, launch: Launch): void {
+  if (launch.image.kind === "wasm") return;
   if (launch.image.kind !== "script" || !options.programs.has(launch.image.path)) {
     throw new SpawnRefused(ENOEXEC, `no runner for ${launch.image.kind} image ${launch.image.path}`);
   }
