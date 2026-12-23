@@ -245,7 +245,9 @@ export async function runProcess(
   // Node lets a worker whose only work is a pending Atomics.waitAsync exit; this keeps it alive.
   setInterval(() => undefined, KEEP_ALIVE_MS);
   void process.watchSignals((error) => process.fail(error));
-  const program = programs.get(launch.image.path);
+  // A wasm image runs from its own bytes; any other is a built-in the kernel named by path.
+  const program =
+    launch.image.kind === "wasm" ? (await import("./wasm-runner.ts")).wasmProgram : programs.get(launch.image.path);
   if (program === undefined) {
     process.report(`${launch.image.path}: no such program`);
     return process.exit(NOT_FOUND);
