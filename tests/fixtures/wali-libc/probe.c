@@ -44,32 +44,41 @@ static int run_files(void) {
   char link[64];
   char *names[16];
   int count = 0;
+  // A call and what it left behind are never arguments of one printf: their order is unspecified.
+  int result;
   umask(022);
   printf("mkdir %d\n", mkdir("d", 0755));
-  printf("mkdir again %d %s\n", mkdir("d", 0755), strerror(errno));
+  result = mkdir("d", 0755);
+  printf("mkdir again %d %s\n", result, strerror(errno));
   FILE *file = fopen("d/a.txt", "w");
   fprintf(file, "%s %d\n", "written", 42);
   printf("fclose %d\n", fclose(file));
   printf("chmod %d\n", chmod("d/a.txt", 0640));
-  printf("stat %d", stat("d/a.txt", &st));
+  result = stat("d/a.txt", &st);
+  printf("stat %d", result);
   printf(" regular %d mode %o size %ld\n", S_ISREG(st.st_mode), (unsigned)(st.st_mode & 0777), (long)st.st_size);
   printf("rename %d\n", rename("d/a.txt", "d/b.txt"));
   printf("symlink %d\n", symlink("b.txt", "d/link"));
   ssize_t length = readlink("d/link", link, sizeof link - 1);
   link[length < 0 ? 0 : length] = 0;
   printf("readlink %s\n", link);
-  printf("lstat %d link %d\n", lstat("d/link", &st), S_ISLNK(st.st_mode));
+  result = lstat("d/link", &st);
+  printf("lstat %d link %d\n", result, S_ISLNK(st.st_mode));
   printf("truncate %d\n", truncate("d/b.txt", 7));
   run_cat("d/link");
-  printf("\naccess %d, missing %d %s\n", access("d/b.txt", R_OK), access("d/none", F_OK), strerror(errno));
+  printf("\naccess %d", access("d/b.txt", R_OK));
+  result = access("d/none", F_OK);
+  printf(", missing %d %s\n", result, strerror(errno));
   DIR *dir = opendir("d");
   for (struct dirent *entry; (entry = readdir(dir)) != NULL && count < 16;) names[count++] = strdup(entry->d_name);
   closedir(dir);
   qsort(names, (size_t)count, sizeof names[0], by_name);
   for (int index = 0; index < count; index += 1) printf("entry %s\n", names[index]);
-  printf("unlink %d %d\n", unlink("d/link"), unlink("d/b.txt"));
+  result = unlink("d/link");
+  printf("unlink %d %d\n", result, unlink("d/b.txt"));
   printf("rmdir %d\n", rmdir("d"));
-  printf("stat gone %d %s\n", stat("d", &st), strerror(errno));
+  result = stat("d", &st);
+  printf("stat gone %d %s\n", result, strerror(errno));
   return 0;
 }
 
@@ -122,7 +131,8 @@ static int run_signal(void) {
   sigemptyset(&action.sa_mask);
   printf("sigaction %d\n", sigaction(SIGUSR1, &action, &old));
   printf("old is default %d\n", old.sa_handler == SIG_DFL);
-  printf("raise %d, taken %d\n", raise(SIGUSR1), taken == SIGUSR1);
+  int raised = raise(SIGUSR1);
+  printf("raise %d, taken %d\n", raised, taken == SIGUSR1);
   sigaction(SIGUSR1, NULL, &old);
   printf("old is ours %d\n", old.sa_handler == on_signal);
 
@@ -155,11 +165,13 @@ static int run_pipe(void) {
   struct pollfd waiting = {ends[0], POLLIN, 0};
   printf("poll empty %d\n", poll(&waiting, 1, 0));
   printf("write %zd\n", write(ends[1], "ping", 4));
-  printf("poll ready %d, readable %d\n", poll(&waiting, 1, -1), (waiting.revents & POLLIN) != 0);
+  int ready = poll(&waiting, 1, -1);
+  printf("poll ready %d, readable %d\n", ready, (waiting.revents & POLLIN) != 0);
   ssize_t got = read(ends[0], buffer, sizeof buffer);
   printf("read %zd %.*s\n", got, (int)got, buffer);
   printf("nonblock %d\n", fcntl(ends[0], F_SETFL, fcntl(ends[0], F_GETFL) | O_NONBLOCK));
-  printf("read empty %zd %s\n", read(ends[0], buffer, 1), errno == EAGAIN ? "EAGAIN" : strerror(errno));
+  got = read(ends[0], buffer, 1);
+  printf("read empty %zd %s\n", got, errno == EAGAIN ? "EAGAIN" : strerror(errno));
   close(ends[1]);
   printf("read closed %zd\n", read(ends[0], buffer, 1));
   FILE *out = fdopen(dup(1), "w");
@@ -225,7 +237,8 @@ static void exchange(const char *label, int domain, struct sockaddr *addr, sockl
   printf(" read %zd %.*s\n", got, (int)(got < 0 ? 0 : got), buffer);
   int type = 0;
   socklen_t type_length = sizeof type;
-  printf("%s: SO_TYPE %d stream %d", label, getsockopt(client, SOL_SOCKET, SO_TYPE, &type, &type_length), type == SOCK_STREAM);
+  int option = getsockopt(client, SOL_SOCKET, SO_TYPE, &type, &type_length);
+  printf("%s: SO_TYPE %d stream %d", label, option, type == SOCK_STREAM);
   printf(" shutdown %d", shutdown(client, SHUT_WR));
   printf(" end of stream %zd\n", recv(served, buffer, sizeof buffer, 0));
   close(client);
@@ -263,8 +276,10 @@ static int run_socket(void) {
 
   int refused = socket(AF_INET, SOCK_STREAM, 0);
   loopback.sin_port = htons(1);
-  printf("connect to a closed port %d %s\n", connect(refused, (struct sockaddr *)&loopback, sizeof loopback), strerror(errno));
-  printf("socket of no family %d %s\n", socket(9999, SOCK_STREAM, 0), errno == EAFNOSUPPORT ? "EAFNOSUPPORT" : strerror(errno));
+  int result = connect(refused, (struct sockaddr *)&loopback, sizeof loopback);
+  printf("connect to a closed port %d %s\n", result, strerror(errno));
+  result = socket(9999, SOCK_STREAM, 0);
+  printf("socket of no family %d %s\n", result, errno == EAFNOSUPPORT ? "EAFNOSUPPORT" : strerror(errno));
   return 0;
 }
 
