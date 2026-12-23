@@ -35,10 +35,14 @@ const WALI_MUSL = "https://github.com/arjunr2/wali-musl.git";
 /** A commit is its own checksum: git refuses content that does not hash to it. */
 const WALI_MUSL_COMMIT = "243ec00c3ffb910375db487d7eb24ea76d1e2c9f";
 /**
- * wali-musl's `_start` ends the process without `exit()`, so buffered stdio is lost when `main`
- * returns. The patch sends it through `exit()`.
+ * What this directory changes in wali-musl.
+ * - exit: `_start` ends the process without `exit()`, so buffered stdio is lost when `main`
+ *   returns. The patch sends it through `exit()`.
+ * - spawn: `posix_spawn` clones the process and runs the file actions in the child. A wasm
+ *   instance cannot be cloned, so the patch hands them to the kernel's spawn call instead
+ *   (`wali.SYS_nuriteo_spawn`). `system` and `popen` are built on it.
  */
-const PATCH = fileURLToPath(new URL("./wali-musl-exit.patch", import.meta.url));
+const PATCHES = ["exit", "spawn"].map((name) => fileURLToPath(new URL(`./wali-musl-${name}.patch`, import.meta.url)));
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const TOOLCHAIN = path.join(ROOT, "target/wali-toolchain");
@@ -77,9 +81,11 @@ export function wasiSdk(): string {
   return sdk;
 }
 
-/** The sysroot's directory, named by the commit and the patch it was built from. */
+/** The sysroot's directory, named by the commit and the patches it was built from. */
 function sysrootPath(): string {
-  const patch = crypto.createHash("sha256").update(fs.readFileSync(PATCH)).digest("hex").slice(0, 8);
+  const hash = crypto.createHash("sha256");
+  for (const file of PATCHES) hash.update(fs.readFileSync(file));
+  const patch = hash.digest("hex").slice(0, 8);
   return path.join(TOOLCHAIN, `sysroot-${WALI_MUSL_COMMIT.slice(0, 12)}-${patch}`);
 }
 
@@ -94,7 +100,7 @@ export function sysroot(): string {
   run("git", ["init", "-q"], source);
   run("git", ["fetch", "-q", "--depth", "1", WALI_MUSL, WALI_MUSL_COMMIT], source);
   run("git", ["checkout", "-q", "FETCH_HEAD"], source);
-  run("git", ["apply", PATCH], source);
+  run("git", ["apply", ...PATCHES], source);
   // The sysroot is built aside and renamed, so a build that stops halfway leaves none.
   const staging = `${out}.partial`;
   fs.rmSync(staging, { recursive: true, force: true });
