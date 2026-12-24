@@ -330,3 +330,57 @@ fn harts_on_threads_share_the_memory() {
     });
     assert_eq!(backing[DATA as usize / 8], 200_000);
 }
+
+#[test]
+fn a_fence_i_tells_the_host_that_code_changed() {
+    // fence.i, then an addi the run must not reach; a plain fence goes on.
+    let (cpu, _, exit) = run(&[0x0000_100f, i(1, 0, 0, 3, 0x13)], |_| {});
+    assert_eq!(exit, Exit::Flush);
+    assert_eq!((cpu.pc, cpu.x[3]), (CODE + 4, 0));
+    let (cpu, _, exit) = run(&[0x0ff0_000f, i(1, 0, 0, 3, 0x13)], |_| {});
+    assert_eq!((exit, cpu.x[3]), (Exit::Ecall, 1));
+}
+
+#[test]
+fn a_watcher_sees_every_jump_and_taken_branch_and_may_stop_the_run() {
+    // x3 counts down from 5 around a loop: `addi x3, x3, -1; bne x3, x0, -4`, then a jump over
+    // one instruction.
+    let program = [
+        i(5, 0, 0, 3, 0x13),
+        i(-1, 3, 0, 3, 0x13),
+        0xfe01_9ee3,
+        0x0080_006f,
+        i(9, 0, 0, 4, 0x13),
+    ];
+    let mut backing = vec![0u8; SIZE];
+    for (index, word) in program.iter().chain(&[ECALL]).enumerate() {
+        let at = CODE as usize + index * 4;
+        backing[at..at + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    // SAFETY: `backing` outlives `memory` and nothing else touches it during the runs.
+    let memory = unsafe { Memory::new(backing.as_mut_ptr(), SIZE as u64) };
+    let tables = Tables::new();
+
+    let mut cpu = Cpu::new();
+    cpu.pc = CODE;
+    let mut seen = Vec::new();
+    let exit = cpu.run_watched(&memory, &tables, 1000, |pc| {
+        seen.push(pc);
+        None
+    });
+    assert_eq!((exit, cpu.x[3], cpu.x[4]), (Exit::Ecall, 0, 0));
+    // Four taken branches to the loop's head; the fifth falls through to the jump.
+    assert_eq!(seen, [CODE + 4, CODE + 4, CODE + 4, CODE + 4, CODE + 20]);
+
+    let mut cpu = Cpu::new();
+    cpu.pc = CODE;
+    let mut visits = 0;
+    let exit = cpu.run_watched(&memory, &tables, 1000, |_| {
+        visits += 1;
+        (visits == 3).then_some(Exit::Hot)
+    });
+    assert_eq!((exit, cpu.pc, cpu.x[3]), (Exit::Hot, CODE + 4, 2));
+    // The run goes on from where the watcher stopped it.
+    assert_eq!(cpu.run(&memory, &tables, 1000), Exit::Ecall);
+    assert_eq!(cpu.x[3], 0);
+}

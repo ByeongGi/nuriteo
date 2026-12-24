@@ -50,6 +50,13 @@ pub enum Exit {
     Illegal = 3,
     /// An access outside the memory, at the address in [`Cpu::fault`]; `pc` is at the instruction.
     Fault = 4,
+    /// `fence.i`: the program changed its code; `pc` is past the instruction.
+    Flush = 5,
+    /// [`Cpu::run_watched`] only: the watcher stopped the hart after a jump or a taken branch,
+    /// because the host has a translation of the code at `pc`.
+    Jump = 6,
+    /// [`Cpu::run_watched`] only: as [`Exit::Jump`], because the code at `pc` runs often.
+    Hot = 7,
 }
 
 /// The register state of the hart. The layout is fixed: the wasm host reads and writes it in place.
@@ -99,6 +106,8 @@ impl Default for Tables {
 /// What one instruction asks of the loop.
 enum Step {
     Next,
+    /// A jump or a taken branch: the next instruction is not the one after.
+    Jumped,
     Leave(Exit),
 }
 
@@ -128,6 +137,19 @@ impl Cpu {
 
     /// Executes up to `budget` instructions.
     pub fn run(&mut self, memory: &Memory, tables: &Tables, budget: u64) -> Exit {
+        self.run_watched(memory, tables, budget, |_| None)
+    }
+
+    /// Executes up to `budget` instructions, asking `watch` after every jump and taken branch
+    /// whether to stop there: it is given the target, which is where a basic block starts.
+    #[inline(always)]
+    pub fn run_watched(
+        &mut self,
+        memory: &Memory,
+        tables: &Tables,
+        budget: u64,
+        mut watch: impl FnMut(u64) -> Option<Exit>,
+    ) -> Exit {
         let mut left = budget;
         let exit = loop {
             if left == 0 {
@@ -136,6 +158,11 @@ impl Cpu {
             left -= 1;
             match self.step(memory, tables) {
                 Ok(Step::Next) => {}
+                Ok(Step::Jumped) => {
+                    if let Some(exit) = watch(self.pc) {
+                        break exit;
+                    }
+                }
                 Ok(Step::Leave(exit)) => break exit,
                 Err(Fault(addr)) => {
                     self.fault = addr;
@@ -171,7 +198,7 @@ impl Cpu {
         let imm_i = i64::from((insn as i32) >> 20) as u64;
         let a = self.x[rs1];
         let b = self.x[rs2];
-        let mut next = pc.wrapping_add(len);
+        let next = pc.wrapping_add(len);
         match insn & 0x7f {
             0x37 => self.set(rd, i64::from((insn & 0xffff_f000) as i32) as u64),
             0x17 => self.set(
@@ -184,12 +211,14 @@ impl Cpu {
                     | ((insn >> 20) & 1) << 11
                     | ((insn >> 21) & 0x3ff) << 1;
                 self.set(rd, next);
-                next = pc.wrapping_add(i64::from(imm as i32) as u64);
+                self.pc = pc.wrapping_add(i64::from(imm as i32) as u64);
+                return Ok(Step::Jumped);
             }
             0x67 => {
                 let target = a.wrapping_add(imm_i) & !1;
                 self.set(rd, next);
-                next = target;
+                self.pc = target;
+                return Ok(Step::Jumped);
             }
             0x63 => {
                 let taken = match f3 {
@@ -206,7 +235,8 @@ impl Cpu {
                         | ((insn >> 7) & 1) << 11
                         | ((insn >> 25) & 0x3f) << 5
                         | ((insn >> 8) & 0xf) << 1;
-                    next = pc.wrapping_add(i64::from(imm as i32) as u64);
+                    self.pc = pc.wrapping_add(i64::from(imm as i32) as u64);
+                    return Ok(Step::Jumped);
                 }
             }
             0x03 => {
@@ -316,7 +346,12 @@ impl Cpu {
                 };
                 self.set(rd, i64::from(value as i32) as u64);
             }
-            // fence and fence.i: one hart, and nothing is cached.
+            // fence.i: the program wrote code, which a host that translated the old code must know.
+            0x0f if f3 == 1 => {
+                self.pc = next;
+                return Ok(Step::Leave(Exit::Flush));
+            }
+            // fence: memory is ordered already.
             0x0f => {}
             0x73 => match (insn, f3) {
                 (0x73, _) => {

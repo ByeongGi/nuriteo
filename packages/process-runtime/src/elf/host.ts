@@ -237,6 +237,12 @@ export class ElfHost {
   /** The block of a thread's hart, to give back when it ends; 0 for the first thread. */
   block = 0;
 
+  /**
+   * A mapping `[address, length]` that is this thread's host's and not the program's: a fork
+   * does not copy it, and it goes when the thread does.
+   */
+  scratch: readonly [number, number] | undefined;
+
   constructor(machine: Machine, space: Space, process: ElfProcess) {
     this.machine = machine;
     this.space = space;
@@ -279,6 +285,7 @@ export class ElfHost {
     if (this.#process.thread) {
       // Nothing of the emulator is on the hart's stack here: `run` has returned.
       this.space.unmap(this.block, HART_BLOCK);
+      if (this.scratch !== undefined) this.space.unmap(this.scratch[0], this.scratch[1]);
       this.space.threads(-1);
       return this.#process.exit(code);
     }
@@ -755,6 +762,13 @@ function mmap(host: ElfHost): number {
     }
   }
   return at;
+}
+
+/** Pages have no protection here; what matters is that code about to be written is translated again. */
+function mprotect(host: ElfHost): number {
+  const [addr, length, prot] = [host.ptr(0), host.count(1), host.int(2)];
+  if ((prot & PROT_WRITE) !== 0) host.space.changing(addr, addr + pageUp(length));
+  return 0;
 }
 
 function mremap(host: ElfHost): number {
@@ -1241,7 +1255,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.munmap, (host) => (host.space.unmap(host.ptr(0), host.count(1)) ? 0 : -ERRNO.ENOMEM)],
   [NR.mremap, mremap],
   [NR.mmap, mmap],
-  [NR.mprotect, nothing],
+  [NR.mprotect, mprotect],
   [NR.msync, nothing],
   [NR.mlock, nothing],
   [NR.munlock, nothing],
@@ -1250,6 +1264,12 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.readahead, nothing],
   [NR.renameat2, pass(NR.renameat2, "i", "path", "i", "path", "u")],
   [NR.getrandom, pass(NR.getrandom, buffer(1), "u", "u")],
-  // riscv_flush_icache: nothing caches instructions.
-  [259, nothing]
+  // riscv_flush_icache: the program wrote code.
+  [
+    259,
+    (host) => {
+      host.space.invalidateCode();
+      return 0;
+    }
+  ]
 ]);

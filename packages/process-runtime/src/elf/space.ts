@@ -6,6 +6,10 @@
  * Every thread of a process has its own `Space` over the one memory, so the state is in a
  * shared buffer: each public method takes the lock, loads a working copy, works on it and
  * stores it back.
+ *
+ * It also keeps which pages a translator made code from (elf/jit.ts), and a count that moves
+ * when one of them is mapped over, unmapped or made writable, or when the program says it
+ * wrote code: every thread's translations are stale then.
  */
 
 export const PAGE = 4096;
@@ -121,13 +125,16 @@ const ARENA = 4;
 const THREADS = 5;
 const MAPPED_COUNT = 6;
 const USED_COUNT = 7;
-const RANGES = 8;
+const CODE_GENERATION = 8;
+const RANGES = 9;
 /**
  * Ranges each set can hold. A set this fragmented takes a program that maps thousands of
  * regions and frees every other one; `mmap` then fails with no room.
  */
 const RANGE_LIMIT = 8192;
 const USED = RANGES + RANGE_LIMIT * 2;
+/** One bit a page, after the ranges: the pages code was translated from. */
+const CODE = USED + RANGE_LIMIT * 2;
 
 /** Thrown inside a locked method when the result would not fit the shared state. */
 class Fragmented extends Error {}
@@ -137,6 +144,8 @@ export class Space {
   readonly #limit: number;
   readonly #state: Int32Array;
   readonly #words: Uint32Array;
+  /** Where the bits of the code pages end. */
+  readonly #codeEnd: number;
   readonly #mapped = new Ranges();
   /** Pages that were ever mapped: only they can hold anything but zeros. */
   readonly #used = new Ranges();
@@ -149,9 +158,46 @@ export class Space {
   constructor(limit: number, zero: (start: number, end: number) => void, state?: SharedArrayBuffer) {
     this.#limit = limit;
     this.#zero = zero;
-    const buffer = state ?? new SharedArrayBuffer((USED + RANGE_LIMIT * 2) * 4);
+    this.#codeEnd = CODE + Math.ceil((limit + PAGE) / PAGE / 32);
+    const buffer = state ?? new SharedArrayBuffer(this.#codeEnd * 4);
     this.#state = new Int32Array(buffer);
     this.#words = new Uint32Array(buffer);
+  }
+
+  /** Moves when translated code may no longer be what the memory holds. */
+  get codeGeneration(): number {
+    return Atomics.load(this.#state, CODE_GENERATION);
+  }
+
+  /** Records that code in `[start, end)` was translated. */
+  noteCode(start: number, end: number): void {
+    for (let page = Math.floor(start / PAGE); page * PAGE < end; page += 1) {
+      const word = CODE + (page >>> 5);
+      if (word < this.#codeEnd) Atomics.or(this.#state, word, 1 << (page & 31));
+    }
+  }
+
+  /** Makes every translation stale: the program changed code. */
+  invalidateCode(): void {
+    this.#state.fill(0, CODE, this.#codeEnd);
+    Atomics.add(this.#state, CODE_GENERATION, 1);
+  }
+
+  /** Makes the translations stale if any was made from a page of `[start, end)`, which is about to change. */
+  changing(start: number, end: number): void {
+    if (start >= end) return;
+    const [first, last] = [Math.floor(start / PAGE), Math.ceil(end / PAGE) - 1];
+    for (let word = first >>> 5; word <= last >>> 5 && CODE + word < this.#codeEnd; word += 1) {
+      let bits = Atomics.load(this.#state, CODE + word);
+      if (bits === 0) continue;
+      // Only the pages of the range, in the first word and the last.
+      if (word === first >>> 5) bits &= -1 << (first & 31);
+      if (word === last >>> 5) bits &= -1 >>> (31 - (last & 31));
+      if (bits !== 0) {
+        this.invalidateCode();
+        return;
+      }
+    }
   }
 
   /** What a thread's space is made with. */
@@ -240,7 +286,10 @@ export class Space {
       if (target > from) {
         if (!this.#mapped.free(from, target)) return this.#heapEnd;
         this.#fresh(from, target);
-      } else if (target < from) this.#mapped.remove(target, from);
+      } else if (target < from) {
+        this.changing(target, from);
+        this.#mapped.remove(target, from);
+      }
       this.#heapEnd = to;
       return to;
     }, before);
@@ -268,6 +317,7 @@ export class Space {
     const end = addr + pageUp(length);
     if (addr % PAGE !== 0 || addr < PAGE || end > this.#limit) return false;
     return this.#locked(() => {
+      this.changing(addr, end);
       this.#fresh(addr, end);
       return true;
     }, false);
@@ -276,6 +326,7 @@ export class Space {
   /** False when the hole would split the mapped ranges into more than the state holds. */
   unmap(addr: number, length: number): boolean {
     return this.#locked(() => {
+      this.changing(addr, addr + pageUp(length));
       this.#mapped.remove(addr, addr + pageUp(length));
       return true;
     }, false);

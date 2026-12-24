@@ -1,0 +1,1025 @@
+/**
+ * A translator from riscv64 code to WebAssembly, for the code a program spends its time in.
+ *
+ * The interpreter (crates/rv64-emu) decodes every instruction every time. Here a region of the
+ * program is decoded once into one wasm function: the registers are locals, a branch is a wasm
+ * branch, and a load is a bounds check and a load. An instruction this file has no translation
+ * for leaves the function, the interpreter runs that one, and the function is entered again
+ * after it; so anything the interpreter runs, a translated program runs too, and gives the
+ * same result.
+ *
+ * - A unit is the basic blocks reachable from one address by direct branches, within a window
+ *   around it. Each block is an entry: the function takes the index of the block to start at.
+ * - A jump whose target is not in the unit (a call, a return, a jump through a register) looks
+ *   the target up in a table in the memory and, when another unit has it, tail-calls that
+ *   unit. Otherwise it returns to `run`, which enters the target in the table or interprets.
+ * - The interpreter looks its jumps up in the same table, to hand over to translated code, and
+ *   counts the visits to the addresses it does not find: one visited often is translated.
+ * - Translated code is assumed not to change. The address space counts changes to the pages
+ *   code was translated from (`Space.codeGeneration`), and every unit is dropped when it moves.
+ */
+import { EXIT } from "./machine.ts";
+import type { ElfHost } from "./host.ts";
+import type { Machine } from "./machine.ts";
+import type { Space } from "./space.ts";
+
+/** Why a unit returned: to be dispatched again at `pc`, at an `ecall`, or for the interpreter to run the instruction at `pc`. */
+const LEFT = { dispatch: 0, ecall: 1, interpret: 7, chain: 2 } as const;
+
+/** Offsets in the `Cpu` struct of crates/rv64-emu/src/lib.rs. */
+const CPU = { x: 0, f: 256, pc: 512, executed: 544 } as const;
+const FLOOR = 4096;
+
+/** How far from its seed a unit may reach, and how much it may hold. */
+const WINDOW_BEFORE = 8 * 1024;
+const WINDOW_AFTER = 24 * 1024;
+const MAX_BLOCKS = 400;
+const MAX_INSTRUCTIONS = 4000;
+const MAX_BLOCK_LENGTH = 200;
+/**
+ * Times the interpreter must reach an address before the code around it is translated.
+ * Translating a block costs what interpreting it some hundreds of times does.
+ */
+const HOT = 64;
+/** Units before everything is dropped and translation starts over. */
+const MAX_UNITS = 4000;
+/** The most instructions asked of one call into translated code or the interpreter. */
+const MAX_FUEL = 0x3fff_ffff;
+/**
+ * The lookup table translated code chains through: entries of a pc, a table index and a block
+ * index. An address is entered when a chain misses it, over whatever shared its slot, so the
+ * table holds the targets the program jumps to now.
+ */
+const CACHE_SLOTS = 1 << 15;
+const CACHE_BYTES = CACHE_SLOTS * 16;
+/** After the table, the interpreter's count of visits for each slot. */
+const SCRATCH_BYTES = CACHE_BYTES + CACHE_SLOTS * 2;
+
+const I32 = 0x7f;
+const I64 = 0x7e;
+const F64 = 0x7c;
+const VOID = 0x40;
+
+/** Locals of a unit's function, after its parameters `cpu`, `entry` and `fuel`. */
+const L = {
+  cpu: 0,
+  entry: 1,
+  fuel: 2,
+  /** `x1` is local 3. */
+  x: 2,
+  addr: 34,
+  t1: 35,
+  t2: 36,
+  t3: 37,
+  t4: 38,
+  pc: 39,
+  code: 40,
+  count: 41,
+  wa: 42,
+  wb: 43,
+  slot: 44,
+  fa: 45
+} as const;
+
+/** Bytes of a module being written. */
+class Bytes {
+  #buffer = new Uint8Array(1024);
+  length = 0;
+
+  #room(count: number): void {
+    if (this.length + count <= this.#buffer.length) return;
+    const grown = new Uint8Array(Math.max(this.#buffer.length * 2, this.length + count));
+    grown.set(this.#buffer.subarray(0, this.length));
+    this.#buffer = grown;
+  }
+
+  byte(...values: number[]): this {
+    this.#room(values.length);
+    for (const value of values) this.#buffer[this.length++] = value;
+    return this;
+  }
+
+  u32(value: number): this {
+    this.#room(5);
+    let left = value >>> 0;
+    do {
+      const low = left & 0x7f;
+      left >>>= 7;
+      this.#buffer[this.length++] = left === 0 ? low : low | 0x80;
+    } while (left !== 0);
+    return this;
+  }
+
+  /** A signed LEB128 number: any 64-bit one as a bigint, or an integer a number holds exactly. */
+  signed(value: bigint | number): this {
+    this.#room(10);
+    if (typeof value === "number") {
+      for (let left = value; ;) {
+        const rest = Math.floor(left / 128);
+        const low = left - rest * 128;
+        const done = (rest === 0 && (low & 0x40) === 0) || (rest === -1 && (low & 0x40) !== 0);
+        this.#buffer[this.length++] = done ? low : low | 0x80;
+        if (done) return this;
+        left = rest;
+      }
+    }
+    for (let left = BigInt.asIntN(64, value); ;) {
+      const low = Number(left & 0x7fn);
+      left >>= 7n;
+      const done = (left === 0n && (low & 0x40) === 0) || (left === -1n && (low & 0x40) !== 0);
+      this.#buffer[this.length++] = done ? low : low | 0x80;
+      if (done) return this;
+    }
+  }
+
+  name(text: string): this {
+    this.u32(text.length);
+    for (let index = 0; index < text.length; index += 1) this.byte(text.charCodeAt(index));
+    return this;
+  }
+
+  append(other: Bytes): this {
+    this.#room(other.length);
+    this.#buffer.set(other.#buffer.subarray(0, other.length), this.length);
+    this.length += other.length;
+    return this;
+  }
+
+  section(id: number, body: Bytes): this {
+    return this.byte(id).u32(body.length).append(body);
+  }
+
+  /** What was written, as a buffer of its own. */
+  take(): Uint8Array<ArrayBuffer> {
+    return this.#buffer.slice(0, this.length);
+  }
+}
+
+type Instruction = { readonly pc: number; readonly insn: number; readonly length: number; readonly kind: Kind };
+type Block = { readonly start: number; readonly instructions: Instruction[]; end: number };
+
+const opcode = (insn: number): number => insn & 0x7f;
+const rd = (insn: number): number => (insn >>> 7) & 31;
+const rs1 = (insn: number): number => (insn >>> 15) & 31;
+const rs2 = (insn: number): number => (insn >>> 20) & 31;
+const f3 = (insn: number): number => (insn >>> 12) & 7;
+const f7 = (insn: number): number => insn >>> 25;
+const immI = (insn: number): number => insn >> 20;
+const immS = (insn: number): number => ((insn >> 25) << 5) | ((insn >>> 7) & 31);
+const immB = (insn: number): number =>
+  ((insn >> 31) << 12) | (((insn >>> 7) & 1) << 11) | (((insn >>> 25) & 0x3f) << 5) | (((insn >>> 8) & 0xf) << 1);
+const immJ = (insn: number): number =>
+  ((insn >> 31) << 20) | (insn & 0xf_f000) | (((insn >>> 20) & 1) << 11) | (((insn >>> 21) & 0x3ff) << 1);
+
+type Kind = "plain" | "branch" | "jal" | "jalr" | "ecall" | "interpret";
+
+/** The code of one unit: the function's body, written block by block. */
+class Unit {
+  readonly code = new Bytes();
+  /** Open `if`s around the instruction being written, inside its block. */
+  depth = 0;
+  /** The block being written, and how many there are. */
+  index = 0;
+  count = 0;
+  readonly starts: ReadonlyMap<number, number>;
+  readonly base: number;
+  readonly size: number;
+  touched = 0;
+
+  constructor(starts: ReadonlyMap<number, number>, base: number, size: number) {
+    this.starts = starts;
+    this.base = base;
+    this.size = size;
+    this.count = starts.size;
+  }
+
+  op(...values: number[]): this {
+    this.code.byte(...values);
+    return this;
+  }
+
+  get(local: number): this {
+    this.code.byte(0x20).u32(local);
+    return this;
+  }
+
+  set(local: number): this {
+    this.code.byte(0x21).u32(local);
+    return this;
+  }
+
+  tee(local: number): this {
+    this.code.byte(0x22).u32(local);
+    return this;
+  }
+
+  const64(value: bigint | number): this {
+    this.code.byte(0x42).signed(value);
+    return this;
+  }
+
+  const32(value: number): this {
+    this.code.byte(0x41).signed(value | 0);
+    return this;
+  }
+
+  /** Pushes register `x<reg>`. */
+  x(reg: number): this {
+    if (reg === 0) return this.const64(0);
+    this.touched |= 1 << reg;
+    return this.get(L.x + reg);
+  }
+
+  /** Pops into register `x<reg>`. */
+  setX(reg: number): this {
+    if (reg === 0) return this.op(0x1a);
+    this.touched |= 1 << reg;
+    return this.set(L.x + reg);
+  }
+
+  if(type = VOID): this {
+    this.depth += 1;
+    return this.op(0x04, type);
+  }
+
+  else(): this {
+    return this.op(0x05);
+  }
+
+  end(): this {
+    this.depth -= 1;
+    return this.op(0x0b);
+  }
+
+  /** A load or store instruction with its alignment and offset. */
+  memory(op: number, offset: number): this {
+    this.code.byte(op, 0).u32(offset);
+    return this;
+  }
+
+  /** Leaves the function with `pc` in the local and `code` for the caller. */
+  leave(code: number): this {
+    this.const32(code).set(L.code);
+    // Past the blocks still open, the dispatch loop, and out of the exit block.
+    this.code.byte(0x0c).u32(this.count - 1 - this.index + this.depth + 1);
+    return this;
+  }
+
+  leaveAt(pc: number, code: number): this {
+    return this.const64(pc).set(L.pc).leave(code);
+  }
+
+  /** Goes on at `pc`: in this unit when it has the block, through the lookup table when not. */
+  goto(pc: number): this {
+    const target = this.starts.get(pc);
+    if (target === undefined) return this.leaveAt(pc, LEFT.chain);
+    if (target > this.index) {
+      // Forward: the end of the target's wrapper is where its code starts.
+      this.code.byte(0x0c).u32(target - this.index - 1 + this.depth);
+      return this;
+    }
+    // Backward, which is what a loop is: leave when the fuel is spent, so signals get looked at.
+    this.get(L.count).get(L.fuel).op(0x4e).if().leaveAt(pc, LEFT.dispatch).end();
+    this.const32(target).set(L.entry);
+    this.code.byte(0x0c).u32(this.count - 1 - this.index + this.depth);
+    return this;
+  }
+
+  /**
+   * Goes on at the address in the `pc` local, which only the lookup table at memory index
+   * `cache` can say anything about: in this unit, `slot` of the table of units, when the entry
+   * says so, and out through the chain when not.
+   */
+  indirect(cache: number, slot: number): this {
+    this.get(L.pc)
+      .op(0xa7)
+      .const32(1)
+      .op(0x76)
+      .const32(CACHE_SLOTS - 1)
+      .op(0x71)
+      .const32(4)
+      .op(0x74);
+    this.const32(cache).op(0x6a).tee(L.slot).memory(0x29, 0).get(L.pc).op(0x51);
+    this.get(L.slot).memory(0x28, 8).const32(slot).op(0x46).op(0x71).if();
+    this.get(L.count).get(L.fuel).op(0x4e).if().leave(LEFT.dispatch).end();
+    this.get(L.slot).memory(0x28, 12).set(L.entry);
+    this.code.byte(0x0c).u32(this.count - 1 - this.index + this.depth);
+    return this.end().leave(LEFT.chain);
+  }
+
+  /**
+   * Leaves `rs1 + imm` in the address local and leaves the function for the interpreter when
+   * `width` bytes there are not all inside the guest's memory, so that it reports the fault.
+   */
+  address(insn: { readonly pc: number }, base: number, offset: number, width: number): this {
+    this.x(base).const64(offset).op(0x7c).tee(L.addr);
+    this.const64(FLOOR)
+      .op(0x7d)
+      .const64(this.size - FLOOR - width)
+      .op(0x56);
+    return this.if().leaveAt(insn.pc, LEFT.interpret).end();
+  }
+
+  /** Pushes the guest address in the address local as a memory index; `memory` adds the base. */
+  at(): this {
+    return this.get(L.addr).op(0xa7);
+  }
+
+  /** Pushes float register `f<reg>` as its 64 bits. */
+  f(reg: number): this {
+    return this.get(L.cpu).memory(0x29, CPU.f + reg * 8);
+  }
+
+  double(reg: number): this {
+    return this.get(L.cpu).memory(0x2b, CPU.f + reg * 8);
+  }
+
+  /** Pops an f64 into `f<reg>`, any NaN as the canonical one; `before` pushed the address. */
+  setDouble(reg: number): this {
+    this.set(L.fa);
+    this.get(L.cpu).const64(0x7ff8_0000_0000_0000n).get(L.fa).op(0xbd).get(L.fa).get(L.fa).op(0x62).op(0x1b);
+    return this.memory(0x37, CPU.f + reg * 8);
+  }
+}
+
+const BOX = 0xffff_ffff_0000_0000n;
+/** The wasm instructions of the loads and stores by `funct3`, and the bytes the loads read. */
+const LOAD = [0x30, 0x32, 0x34, 0x29, 0x31, 0x33, 0x35] as const;
+const LOAD_WIDTH = [1, 2, 4, 8, 1, 2, 4] as const;
+const STORE = [0x3c, 0x3d, 0x3e, 0x37] as const;
+/** The OP instructions that are one wasm instruction or two, by `funct7 << 4 | funct3`. */
+const OP_SIMPLE: Readonly<Record<number, readonly number[]>> = {
+  0x000: [0x7c],
+  0x200: [0x7d],
+  0x001: [0x86],
+  0x002: [0x53, 0xad],
+  0x003: [0x54, 0xad],
+  0x004: [0x85],
+  0x005: [0x88],
+  0x205: [0x87],
+  0x006: [0x84],
+  0x007: [0x83],
+  0x010: [0x7e]
+};
+const DOUBLE_ARITHMETIC: Readonly<Record<number, number>> = { 0x01: 0xa0, 0x05: 0xa1, 0x09: 0xa2, 0x0d: 0xa3 };
+const DOUBLE_COMPARE = [0x65, 0x63, 0x61] as const;
+/** What `fcvt` of a NaN gives, by the kind of integer. */
+const LARGEST = [0x7fff_ffffn, -1n, 0x7fff_ffff_ffff_ffffn, -1n] as const;
+
+/**
+ * Writes the instruction's translation to `unit` and returns true; returns false, having
+ * written nothing, when it has none. With no unit it only answers.
+ */
+function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn: number }): boolean {
+  const { insn } = at;
+  const d = rd(insn);
+  const a = rs1(insn);
+  const b = rs2(insn);
+  const kind = f3(insn);
+  const high = f7(insn);
+  switch (opcode(insn)) {
+    case 0x37:
+      unit?.const64((insn & ~0xfff) | 0).setX(d);
+      return true;
+    case 0x17:
+      unit?.const64(at.pc + ((insn & ~0xfff) | 0)).setX(d);
+      return true;
+    case 0x03: {
+      const load = LOAD[kind];
+      if (load === undefined) return false;
+      if (unit === undefined) return true;
+      unit.address(at, a, immI(insn), LOAD_WIDTH[kind] ?? 8);
+      unit.at().memory(load, unit.base).setX(d);
+      return true;
+    }
+    case 0x23: {
+      const store = STORE[kind];
+      if (store === undefined) return false;
+      if (unit === undefined) return true;
+      unit.address(at, a, immS(insn), 1 << kind);
+      unit.at().x(b).memory(store, unit.base);
+      return true;
+    }
+    case 0x13: {
+      const imm = immI(insn);
+      const shift = (insn >>> 20) & 63;
+      if (kind === 1 && high >> 1 !== 0) return false;
+      if (kind === 5 && high >> 1 !== 0 && high >> 1 !== 0x10) return false;
+      if (unit === undefined) return true;
+      unit.x(a);
+      if (kind === 0) unit.const64(imm).op(0x7c);
+      else if (kind === 1) unit.const64(shift).op(0x86);
+      else if (kind === 2) unit.const64(imm).op(0x53, 0xad);
+      else if (kind === 3) unit.const64(imm).op(0x54, 0xad);
+      else if (kind === 4) unit.const64(imm).op(0x85);
+      else if (kind === 5) unit.const64(shift).op(high >> 1 === 0 ? 0x88 : 0x87);
+      else if (kind === 6) unit.const64(imm).op(0x84);
+      else unit.const64(imm).op(0x83);
+      unit.setX(d);
+      return true;
+    }
+    case 0x1b: {
+      const shift = (insn >>> 20) & 31;
+      if (kind !== 0 && !(kind === 1 && high === 0) && !(kind === 5 && (high === 0 || high === 0x20))) return false;
+      if (unit === undefined) return true;
+      unit.x(a);
+      if (kind === 0) unit.const64(immI(insn)).op(0x7c);
+      else if (kind === 1) unit.const64(shift).op(0x86);
+      else if (high === 0) unit.const64(0xffff_ffff).op(0x83).const64(shift).op(0x88);
+      else unit.op(0xc4).const64(shift).op(0x87);
+      unit.op(0xc4).setX(d);
+      return true;
+    }
+    case 0x33: {
+      const ops = OP_SIMPLE[(high << 4) | kind];
+      if (ops !== undefined) {
+        unit
+          ?.x(a)
+          .x(b)
+          .op(...ops)
+          .setX(d);
+        return true;
+      }
+      if (high !== 1) return false;
+      if (unit === undefined) return true;
+      if (kind <= 3) {
+        // The high half of the unsigned product from four 32-bit ones, then the signs' share.
+        const low = 0xffff_ffff;
+        unit.x(a).const64(low).op(0x83).x(b).const64(low).op(0x83).op(0x7e).const64(32).op(0x88).set(L.t1);
+        unit.x(a).const64(32).op(0x88).x(b).const64(low).op(0x83).op(0x7e).set(L.t2);
+        unit.x(a).const64(low).op(0x83).x(b).const64(32).op(0x88).op(0x7e).set(L.t3);
+        unit.get(L.t1).get(L.t2).const64(low).op(0x83).op(0x7c).get(L.t3).op(0x7c).const64(32).op(0x88);
+        unit.get(L.t2).const64(32).op(0x88).op(0x7c);
+        unit.x(a).const64(32).op(0x88).x(b).const64(32).op(0x88).op(0x7e).op(0x7c);
+        if (kind === 1 || kind === 2) unit.x(a).const64(63).op(0x87).x(b).op(0x83).op(0x7d);
+        if (kind === 1) unit.x(b).const64(63).op(0x87).x(a).op(0x83).op(0x7d);
+        unit.setX(d);
+        return true;
+      }
+      unit.x(b).op(0x50).if(I64);
+      if (kind === 4 || kind === 5) unit.const64(-1);
+      else unit.x(a);
+      unit.else();
+      if (kind === 4) {
+        unit
+          .x(a)
+          .const64(-(2n ** 63n))
+          .op(0x51)
+          .x(b)
+          .const64(-1)
+          .op(0x51)
+          .op(0x71)
+          .if(I64);
+        unit.x(a).else().x(a).x(b).op(0x7f).end();
+      } else
+        unit
+          .x(a)
+          .x(b)
+          .op(kind === 5 ? 0x80 : kind === 6 ? 0x81 : 0x82);
+      unit.end().setX(d);
+      return true;
+    }
+    case 0x3b: {
+      const key = (high << 4) | kind;
+      if (key === 0x000 || key === 0x200 || key === 0x010) {
+        unit
+          ?.x(a)
+          .x(b)
+          .op(key === 0x000 ? 0x7c : key === 0x200 ? 0x7d : 0x7e, 0xc4)
+          .setX(d);
+        return true;
+      }
+      if (key === 0x001 || key === 0x005 || key === 0x205) {
+        if (unit === undefined) return true;
+        unit.x(a);
+        if (key === 0x005) unit.const64(0xffff_ffff).op(0x83);
+        if (key === 0x205) unit.op(0xc4);
+        unit
+          .x(b)
+          .const64(31)
+          .op(0x83)
+          .op(key === 0x001 ? 0x86 : key === 0x005 ? 0x88 : 0x87, 0xc4)
+          .setX(d);
+        return true;
+      }
+      if (high !== 1 || kind < 4) return false;
+      if (unit === undefined) return true;
+      unit.x(a).op(0xa7).set(L.wa).x(b).op(0xa7).set(L.wb);
+      unit.get(L.wb).op(0x45).if(I32);
+      if (kind === 4 || kind === 5) unit.const32(-1);
+      else unit.get(L.wa);
+      unit.else();
+      if (kind === 4) {
+        unit.get(L.wa).const32(-0x8000_0000).op(0x46).get(L.wb).const32(-1).op(0x46).op(0x71).if(I32);
+        unit.get(L.wa).else().get(L.wa).get(L.wb).op(0x6d).end();
+      } else
+        unit
+          .get(L.wa)
+          .get(L.wb)
+          .op(kind === 5 ? 0x6e : kind === 6 ? 0x6f : 0x70);
+      unit.end().op(0xac).setX(d);
+      return true;
+    }
+    // fence: memory is ordered already. fence.i is the interpreter's, which reports it.
+    case 0x0f:
+      return kind !== 1;
+    case 0x07: {
+      if (kind !== 2 && kind !== 3) return false;
+      if (unit === undefined) return true;
+      unit
+        .address(at, a, immI(insn), kind === 2 ? 4 : 8)
+        .get(L.cpu)
+        .at();
+      if (kind === 2) unit.memory(0x35, unit.base).const64(BOX).op(0x84);
+      else unit.memory(0x29, unit.base);
+      unit.memory(0x37, CPU.f + d * 8);
+      return true;
+    }
+    case 0x27: {
+      if (kind !== 2 && kind !== 3) return false;
+      if (unit === undefined) return true;
+      unit
+        .address(at, a, immS(insn), kind === 2 ? 4 : 8)
+        .at()
+        .f(b);
+      unit.memory(kind === 2 ? 0x3e : 0x37, unit.base);
+      return true;
+    }
+    case 0x53:
+      return float(unit, d, a, b, kind, high);
+    default:
+      return false;
+  }
+}
+
+/** The double-precision part of OP-FP that needs no rounding mode and no single. */
+function float(unit: Unit | undefined, d: number, a: number, b: number, kind: number, high: number): boolean {
+  const op = DOUBLE_ARITHMETIC[high];
+  if (op !== undefined) {
+    unit?.double(a).double(b).op(op).setDouble(d);
+    return true;
+  }
+  switch (high) {
+    case 0x2d:
+      unit?.double(a).op(0x9f).setDouble(d);
+      return true;
+    case 0x11: {
+      if (kind > 2) return false;
+      if (unit === undefined) return true;
+      const sign = -(2n ** 63n);
+      unit.get(L.cpu);
+      if (kind === 2) unit.f(a).f(b).const64(sign).op(0x83).op(0x85);
+      else {
+        unit.f(a).const64(~sign).op(0x83).f(b);
+        if (kind === 1) unit.const64(-1).op(0x85);
+        unit.const64(sign).op(0x83).op(0x84);
+      }
+      unit.memory(0x37, CPU.f + d * 8);
+      return true;
+    }
+    case 0x51:
+      if (kind > 2) return false;
+      unit
+        ?.double(a)
+        .double(b)
+        .op(DOUBLE_COMPARE[kind] ?? 0x61, 0xad)
+        .setX(d);
+      return true;
+    case 0x69: {
+      if (b > 3) return false;
+      if (unit === undefined) return true;
+      unit.get(L.cpu).x(a);
+      if (b === 0) unit.op(0xa7, 0xb7);
+      else if (b === 1) unit.op(0xa7, 0xb8);
+      else unit.op(b === 2 ? 0xb9 : 0xba);
+      unit.memory(0x39, CPU.f + d * 8);
+      return true;
+    }
+    case 0x61: {
+      // Toward zero only, which is what a C cast asks for; the other modes are the interpreter's.
+      if (kind !== 1 || b > 3) return false;
+      if (unit === undefined) return true;
+      // A NaN converts to the largest value; the saturating conversion would give 0.
+      const largest = LARGEST[b] ?? 0n;
+      unit.const64(largest).double(a);
+      if (b === 0) unit.op(0xfc, 0x02, 0xac);
+      else if (b === 1) unit.op(0xfc, 0x03, 0xac);
+      else unit.op(0xfc, b === 2 ? 0x06 : 0x07);
+      unit.double(a).double(a).op(0x62).op(0x1b).setX(d);
+      return true;
+    }
+    case 0x71:
+      if (kind !== 0) return false;
+      unit?.f(a).setX(d);
+      return true;
+    case 0x79:
+      if (kind !== 0) return false;
+      unit
+        ?.get(L.cpu)
+        .x(a)
+        .memory(0x37, CPU.f + d * 8);
+      return true;
+    case 0x70:
+      if (kind !== 0) return false;
+      unit?.f(a).op(0xc4).setX(d);
+      return true;
+    case 0x78:
+      if (kind !== 0) return false;
+      unit
+        ?.get(L.cpu)
+        .x(a)
+        .const64(0xffff_ffff)
+        .op(0x83)
+        .const64(BOX)
+        .op(0x84)
+        .memory(0x37, CPU.f + d * 8);
+      return true;
+    default:
+      return false;
+  }
+}
+
+function kindOf(at: { readonly pc: number; readonly insn: number }): Kind {
+  const { insn } = at;
+  switch (opcode(insn)) {
+    case 0x63:
+      return f3(insn) === 2 || f3(insn) === 3 ? "interpret" : "branch";
+    case 0x6f:
+      return "jal";
+    case 0x67:
+      return "jalr";
+    case 0x73:
+      return insn === 0x73 ? "ecall" : "interpret";
+    default:
+      return plain(undefined, at) ? "plain" : "interpret";
+  }
+}
+
+const BRANCH = [0x51, 0x52, 0, 0, 0x53, 0x59, 0x54, 0x5a] as const;
+
+type Hit = { readonly run: UnitFunction; readonly block: number; readonly slot: number };
+type UnitFunction = (cpu: number, entry: number, fuel: number) => number;
+
+/** Whether the engine has tail calls, which chaining from unit to unit needs. */
+function hasTailCalls(): boolean {
+  // (func (result i32) (return_call 0))
+  const body = [
+    0x00,
+    0x61,
+    0x73,
+    0x6d,
+    0x01,
+    0,
+    0,
+    0,
+    1,
+    5,
+    1,
+    0x60,
+    0,
+    1,
+    I32,
+    3,
+    2,
+    1,
+    0,
+    10,
+    6,
+    1,
+    4,
+    0,
+    0x12,
+    0,
+    0x0b
+  ];
+  return WebAssembly.validate(new Uint8Array(body));
+}
+
+export class Jit {
+  readonly #machine: Machine;
+  readonly #space: Space;
+  readonly #maxPages: number;
+  readonly #chain: boolean;
+  readonly #table: WebAssembly.Table;
+  /** Where the lookup table is in the guest's address space. */
+  readonly #cache: number;
+  #hits = new Map<number, Hit>();
+  /** Addresses a translation was tried from, which is not tried twice. */
+  #tried = new Set<number>();
+  #units = 0;
+  #generation: number;
+  /** While a unit is being made: the memory, and the instructions read from it. */
+  #view: DataView;
+  #decoded = new Map<number, Instruction>();
+  /** Counters for a host that asks how the program ran. */
+  readonly stats = { units: 0, blocks: 0, bytes: 0, flushes: 0, compileMs: 0 };
+
+  /**
+   * A translator for the hart of `host`, whose memory may have `maxPages` pages; undefined when
+   * there is no room for its lookup table.
+   */
+  static create(host: ElfHost, maxPages: number): Jit | undefined {
+    const cache = host.space.map(SCRATCH_BYTES);
+    if (cache === undefined) return undefined;
+    host.scratch = [cache, SCRATCH_BYTES];
+    return new Jit(host.machine, host.space, maxPages, cache);
+  }
+
+  private constructor(machine: Machine, space: Space, maxPages: number, cache: number) {
+    this.#machine = machine;
+    this.#space = space;
+    this.#maxPages = maxPages;
+    this.#cache = cache;
+    this.#chain = hasTailCalls();
+    this.#table = new WebAssembly.Table({ element: "anyfunc", initial: 256 });
+    this.#generation = space.codeGeneration;
+    this.#view = machine.view;
+  }
+
+  /** Drops every translation: the code they were made from may have changed. */
+  #flush(): void {
+    this.#hits = new Map();
+    this.#tried = new Set();
+    this.#units = 0;
+    this.#machine.bytes.fill(0, this.#cache, this.#cache + SCRATCH_BYTES);
+    this.stats.flushes += 1;
+  }
+
+  /**
+   * Runs the hart for about `budget` instructions, translated where it can be. Returns as the
+   * interpreter does: an `EXIT` code, with `EXIT.budget` when nothing else stopped it.
+   */
+  run(budget: number): number {
+    const machine = this.#machine;
+    let left = budget;
+    while (left > 0) {
+      const generation = this.#space.codeGeneration;
+      if (generation !== this.#generation) {
+        this.#generation = generation;
+        this.#flush();
+      }
+      const { pc } = machine;
+      const before = machine.executed;
+      const hit = this.#hits.get(pc);
+      if (hit !== undefined) {
+        // Here because nothing found `pc` in the table: now it is there.
+        const entry = (this.#cache + ((pc >>> 1) & (CACHE_SLOTS - 1)) * 16) / 4;
+        const { words } = machine;
+        words[entry] = pc;
+        words[entry + 1] = 0;
+        words[entry + 2] = hit.slot;
+        words[entry + 3] = hit.block;
+        const why = hit.run(machine.cpu, hit.block, Math.min(left, MAX_FUEL));
+        left -= Math.max(1, (machine.executed - before) >>> 0);
+        if (why === LEFT.ecall) return EXIT.ecall;
+        if (why === LEFT.interpret) {
+          const exit = machine.run(1);
+          left -= 1;
+          if (exit === EXIT.flush) this.#space.invalidateCode();
+          else if (exit !== EXIT.budget) return exit;
+        }
+        continue;
+      }
+      // The interpreter counts the jumps it makes; this visit came from somewhere else.
+      const heat = this.#cache + CACHE_BYTES + ((pc >>> 1) & (CACHE_SLOTS - 1)) * 2;
+      const visits = (machine.view.getUint16(heat, true) + 1) & 0xffff;
+      machine.view.setUint16(heat, visits, true);
+      if (visits === HOT && this.#warm(pc)) continue;
+      const exit = machine.runWatched(
+        Math.min(left, MAX_FUEL),
+        this.#cache,
+        this.#cache + CACHE_BYTES,
+        CACHE_SLOTS,
+        HOT
+      );
+      left -= Math.max(1, (machine.executed - before) >>> 0);
+      if (exit === EXIT.hot) this.#warm(machine.pc);
+      else if (exit === EXIT.flush) this.#space.invalidateCode();
+      else if (exit !== EXIT.budget && exit !== EXIT.jump) return exit;
+    }
+    return EXIT.budget;
+  }
+
+  /** Translates the code at `pc`, which is visited often, unless that was tried; true when `pc` is translated now. */
+  #warm(pc: number): boolean {
+    if (this.#tried.has(pc) || this.#hits.has(pc)) return false;
+    this.#tried.add(pc);
+    if (this.#units >= MAX_UNITS) this.#flush();
+    const started = performance.now();
+    this.#translate(pc);
+    this.stats.compileMs += performance.now() - started;
+    return this.#hits.has(pc);
+  }
+
+  /** The instruction at `pc`, or undefined when nothing there can be one. */
+  #read(pc: number): Instruction | undefined {
+    const known = this.#decoded.get(pc);
+    if (known !== undefined) return known;
+    const view = this.#view;
+    if (pc < FLOOR || pc % 2 !== 0 || pc + 4 > view.byteLength) return undefined;
+    const low = view.getUint16(pc, true);
+    const length = (low & 3) === 3 ? 4 : 2;
+    const insn = length === 4 ? view.getUint32(pc, true) | 0 : this.#machine.expand(low) | 0;
+    if (insn === 0) return undefined;
+    const at: Instruction = { pc, insn, length, kind: kindOf({ pc, insn }) };
+    this.#decoded.set(pc, at);
+    return at;
+  }
+
+  /** The blocks reachable from `seed` by direct branches inside the window, in address order. */
+  #discover(seed: number): Block[] {
+    const [low, high] = [Math.max(FLOOR, seed - WINDOW_BEFORE), seed + WINDOW_AFTER];
+    const starts = new Set<number>();
+    const work = [seed];
+    let instructions = 0;
+    while (work.length > 0 && starts.size < MAX_BLOCKS && instructions < MAX_INSTRUCTIONS) {
+      const start = work.pop() as number;
+      // Code another unit has stays that unit's: this one chains to it.
+      if (starts.has(start) || this.#hits.has(start) || start < low || start >= high) continue;
+      starts.add(start);
+      for (let pc = start, length = 0; length < MAX_BLOCK_LENGTH; length += 1) {
+        const at = this.#read(pc);
+        if (at === undefined) break;
+        instructions += 1;
+        const { kind } = at;
+        const next = pc + at.length;
+        if (kind === "plain") {
+          pc = next;
+          if (length === MAX_BLOCK_LENGTH - 1) work.push(next);
+          continue;
+        }
+        if (kind === "branch") work.push(next, pc + immB(at.insn));
+        else if (kind === "jal") {
+          work.push(pc + immJ(at.insn));
+          // Where the call returns to.
+          if (rd(at.insn) !== 0) work.push(next);
+        } else if (kind === "jalr") {
+          if (rd(at.insn) !== 0) work.push(next);
+        } else work.push(next);
+        break;
+      }
+    }
+    const sorted = [...starts].sort((left, right) => left - right);
+    return sorted.map((start, index) => {
+      const block: Block = { start, instructions: [], end: start };
+      const limit = sorted[index + 1] ?? Number.POSITIVE_INFINITY;
+      for (let pc = start; pc < limit && block.instructions.length < MAX_BLOCK_LENGTH;) {
+        const at = this.#read(pc);
+        if (at === undefined || (pc !== start && this.#hits.has(pc))) break;
+        block.instructions.push(at);
+        pc += at.length;
+        block.end = pc;
+        if (at.kind !== "plain") break;
+      }
+      return block;
+    });
+  }
+
+  #translate(seed: number): void {
+    this.#view = this.#machine.view;
+    this.#decoded.clear();
+    const blocks = this.#discover(seed).filter((block) => block.instructions.length > 0);
+    if (blocks.length === 0) return;
+    const { base, size } = this.#machine;
+    const starts = new Map(blocks.map((block, index) => [block.start, index]));
+    const unit = new Unit(starts, base, size);
+    const slot = this.#units;
+    blocks.forEach((block, index) => {
+      unit.index = index;
+      unit.depth = 0;
+      // The end of this block's wrapper: its code starts here.
+      unit.op(0x0b);
+      unit.get(L.count).const32(block.instructions.length).op(0x6a).set(L.count);
+      let open = true;
+      for (const at of block.instructions) {
+        const { insn, pc } = at;
+        const next = pc + at.length;
+        const { kind } = at;
+        if (kind === "plain") {
+          if (!plain(unit, at)) throw new Error(`no translation for ${(insn >>> 0).toString(16)}`);
+          continue;
+        }
+        open = false;
+        if (kind === "branch") {
+          unit
+            .x(rs1(insn))
+            .x(rs2(insn))
+            .op(BRANCH[f3(insn)] ?? 0x51);
+          unit
+            .if()
+            .goto(pc + immB(insn))
+            .end();
+          if (starts.get(next) !== index + 1) unit.goto(next);
+          else open = true;
+        } else if (kind === "jal") {
+          unit
+            .const64(next)
+            .setX(rd(insn))
+            .goto(pc + immJ(insn));
+        } else if (kind === "jalr") {
+          unit.x(rs1(insn)).const64(immI(insn)).op(0x7c).const64(-2).op(0x83).set(L.pc);
+          unit
+            .const64(next)
+            .setX(rd(insn))
+            .indirect(base + this.#cache, slot);
+        } else if (kind === "ecall") unit.leaveAt(next, LEFT.ecall);
+        else unit.leaveAt(pc, LEFT.interpret);
+      }
+      // A block that ran into the next one's start, or stopped at the length limit or at bytes that are no instruction.
+      if (open && starts.get(block.end) !== index + 1) unit.goto(block.end);
+    });
+    const module = this.#assemble(unit, blocks.length);
+    let run: UnitFunction;
+    try {
+      const instance = new WebAssembly.Instance(new WebAssembly.Module(module), {
+        e: { m: this.#machine.memory, t: this.#table }
+      });
+      run = instance.exports["f"] as UnitFunction;
+    } catch (error) {
+      if (error instanceof WebAssembly.CompileError || error instanceof WebAssembly.LinkError) {
+        throw new Error(`the translation of ${seed.toString(16)} is not valid: ${error.message}`, { cause: error });
+      }
+      throw error;
+    }
+    if (slot >= this.#table.length) this.#table.grow(Math.max(256, this.#table.length));
+    this.#table.set(slot, run as unknown as (...args: unknown[]) => unknown);
+    this.#units += 1;
+    blocks.forEach((block, index) => this.#hits.set(block.start, { run, block: index, slot }));
+    this.#space.noteCode(blocks[0]?.start ?? seed, blocks.at(-1)?.end ?? seed);
+    this.stats.units += 1;
+    this.stats.blocks += blocks.length;
+    this.stats.bytes += module.byteLength;
+  }
+
+  /** The module around a unit's code: the registers in, the dispatch, and the registers out. */
+  #assemble(unit: Unit, count: number): Uint8Array<ArrayBuffer> {
+    const body = new Bytes();
+    // Locals: 31 registers and 6 temporaries of 64 bits, 5 of 32 bits, one double.
+    body.u32(3).u32(37).byte(I64).u32(5).byte(I32).u32(1).byte(F64);
+    const registers = [...Array.from({ length: 31 }, (_, index) => index + 1)].filter(
+      (reg) => (unit.touched & (1 << reg)) !== 0
+    );
+    for (const reg of registers)
+      body
+        .byte(0x20)
+        .u32(L.cpu)
+        .byte(0x29, 0)
+        .u32(CPU.x + reg * 8)
+        .byte(0x21)
+        .u32(L.x + reg);
+    // block $exit, loop $dispatch, one block per entry, and the table of entries.
+    body.byte(0x02, VOID, 0x03, VOID);
+    for (let index = 0; index < count; index += 1) body.byte(0x02, VOID);
+    body.byte(0x20).u32(L.entry).byte(0x0e).u32(count);
+    for (let index = 0; index < count; index += 1) body.u32(index);
+    // The default, for an entry no block has; `run` passes none.
+    body.u32(0);
+    body.append(unit.code);
+    // The last block's code falls to the end of the loop only if it was not closed, which `translate` does not leave.
+    body.byte(0x00, 0x0b, 0x0b);
+    for (const reg of registers)
+      body
+        .byte(0x20)
+        .u32(L.cpu)
+        .byte(0x20)
+        .u32(L.x + reg)
+        .byte(0x37, 0)
+        .u32(CPU.x + reg * 8);
+    body.byte(0x20).u32(L.cpu).byte(0x20).u32(L.pc).byte(0x37, 0).u32(CPU.pc);
+    body.byte(0x20).u32(L.cpu).byte(0x20).u32(L.cpu).byte(0x29, 0).u32(CPU.executed);
+    body.byte(0x20).u32(L.count).byte(0xad, 0x7c, 0x37, 0).u32(CPU.executed);
+    body.byte(0x20).u32(L.code).byte(0x41).signed(LEFT.chain).byte(0x46, 0x04, VOID);
+    if (this.#chain) {
+      // With fuel left, the unit that has the target runs next, without a return to the host.
+      body.byte(0x20).u32(L.fuel).byte(0x20).u32(L.count).byte(0x6b, 0x22).u32(L.fuel).byte(0x41, 0, 0x4a, 0x04, VOID);
+      body
+        .byte(0x20)
+        .u32(L.pc)
+        .byte(0xa7, 0x41, 1, 0x76, 0x41)
+        .signed(CACHE_SLOTS - 1)
+        .byte(0x71, 0x41, 4, 0x74);
+      body
+        .byte(0x41)
+        .signed(this.#machine.base + this.#cache)
+        .byte(0x6a, 0x22)
+        .u32(L.slot);
+      body.byte(0x29, 0, 0).byte(0x20).u32(L.pc).byte(0x51, 0x04, VOID);
+      body.byte(0x20).u32(L.cpu).byte(0x20).u32(L.slot).byte(0x28, 0, 12).byte(0x20).u32(L.fuel);
+      body.byte(0x20).u32(L.slot).byte(0x28, 0, 8).byte(0x13, 0, 0);
+      body.byte(0x0b, 0x0b);
+    }
+    body.byte(0x41).signed(LEFT.dispatch).byte(0x0f, 0x0b);
+    body.byte(0x20).u32(L.code).byte(0x0b);
+
+    const module = new Bytes().byte(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
+    module.section(1, new Bytes().u32(1).byte(0x60).u32(3).byte(I32, I32, I32).u32(1).byte(I32));
+    const imports = new Bytes().u32(2);
+    imports.name("e").name("m").byte(0x02, 0x03).u32(1).u32(this.#maxPages);
+    imports.name("e").name("t").byte(0x01, 0x70, 0x00).u32(0);
+    module.section(2, imports);
+    module.section(3, new Bytes().u32(1).u32(0));
+    module.section(7, new Bytes().u32(1).name("f").byte(0x00).u32(0));
+    module.section(10, new Bytes().u32(1).u32(body.length).append(body));
+    return module.take();
+  }
+}

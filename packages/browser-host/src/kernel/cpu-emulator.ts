@@ -29,6 +29,8 @@ export type Emulator = {
   /** The 64 KiB pages the module needs for itself, and the most its memory may have. */
   readonly pages: number;
   readonly maxPages: number;
+  /** False to interpret every instruction and translate none; a host sets it to compare the two. */
+  readonly translate?: boolean;
 };
 
 class Reader {
@@ -125,10 +127,13 @@ export function prepareEmulator(module: Uint8Array): {
 }
 
 /** Compiles the emulator from the bytes of crates/rv64-emu's wasm build. */
-export async function compileEmulator(module: Uint8Array): Promise<Emulator> {
+export async function compileEmulator(
+  module: Uint8Array,
+  options: { readonly translate?: boolean } = {}
+): Promise<Emulator> {
   const { process, thread, pages, maxPages } = prepareEmulator(module);
   const [first, later] = await Promise.all([WebAssembly.compile(process), WebAssembly.compile(thread)]);
-  return { process: first, thread: later, pages, maxPages };
+  return { process: first, thread: later, pages, maxPages, translate: options.translate ?? true };
 }
 
 /** The emulator a host shared with this runner as `rv64`, if it gave one. */
@@ -136,8 +141,8 @@ export function emulatorOf(shared: unknown): Emulator | undefined {
   if (typeof shared !== "object" || shared === null || !("rv64" in shared)) return undefined;
   const { rv64 } = shared;
   if (typeof rv64 !== "object" || rv64 === null) return undefined;
-  const { process, thread, pages, maxPages } = rv64 as Record<string, unknown>;
+  const { process, thread, pages, maxPages, translate } = rv64 as Record<string, unknown>;
   if (!(process instanceof WebAssembly.Module) || !(thread instanceof WebAssembly.Module)) return undefined;
   if (typeof pages !== "number" || typeof maxPages !== "number") return undefined;
-  return { process, thread, pages, maxPages };
+  return { process, thread, pages, maxPages, translate: translate !== false };
 }
