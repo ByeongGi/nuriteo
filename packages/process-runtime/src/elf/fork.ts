@@ -56,6 +56,22 @@ function* dirty(memory: Uint8Array, start: number, end: number): Generator<[numb
   if (run >= 0) yield [start + run * PAGE, end];
 }
 
+/** `ranges` less the span `[address, length]` of `hole`. */
+function without(
+  ranges: readonly (readonly [number, number])[],
+  hole: readonly [number, number] | undefined
+): readonly (readonly [number, number])[] {
+  if (hole === undefined) return ranges;
+  const [from, to] = [hole[0], hole[0] + hole[1]];
+  return ranges.flatMap(([start, end]): (readonly [number, number])[] => {
+    if (end <= from || start >= to) return [[start, end]];
+    const kept: (readonly [number, number])[] = [];
+    if (start < from) kept.push([start, from]);
+    if (end > to) kept.push([to, end]);
+    return kept;
+  });
+}
+
 /**
  * `clone` without shared memory: starts a child that is a copy of this process and returns its
  * pid, or a negative errno. Every signal is blocked while the state is on its way, so no handler
@@ -83,7 +99,7 @@ export function fork(host: ElfHost, sys: Sys, cloned: Cloned): number {
     throw error;
   }
   sys.close(read);
-  const ranges = space.mapped;
+  const ranges = without(space.mapped, host.scratch);
   const head = new Uint8Array(HEADER + ranges.length * 8);
   const fields = new DataView(head.buffer);
   fields.setUint32(0, MAGIC, true);

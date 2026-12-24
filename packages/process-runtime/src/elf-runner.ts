@@ -10,6 +10,7 @@ import { emulatorOf } from "../../browser-host/src/kernel/cpu-emulator.ts";
 import { ELF_THREAD, ElfHost } from "./elf/host.ts";
 import type { ElfThread } from "./elf/host.ts";
 import { load, NotRunnable } from "./elf/image.ts";
+import { Jit } from "./elf/jit.ts";
 import type { Loaded } from "./elf/image.ts";
 import { EXIT, Machine, REG } from "./elf/machine.ts";
 import { PAGE, pageUp, Space } from "./elf/space.ts";
@@ -179,6 +180,8 @@ export const elfProgram: Program = (context: ProgramContext): number => {
         ports: []
       })
   });
+  const run = (): never =>
+    execute(context, host, emulator.translate === false ? undefined : Jit.create(host, emulator.maxPages));
 
   if (thread !== undefined) {
     const cell = new Int32Array(thread.started);
@@ -190,7 +193,7 @@ export const elfProgram: Program = (context: ProgramContext): number => {
     // The thread that asked stopped waiting: it has taken the block back.
     if (Atomics.compareExchange(cell, 0, 0, tid) !== 0) return context.exit(0);
     Atomics.notify(cell, 0);
-    return run(context, host);
+    return run();
   }
 
   if (image.resume !== undefined) {
@@ -200,7 +203,7 @@ export const elfProgram: Program = (context: ProgramContext): number => {
       if (error instanceof Orphaned) throw new Killed(SIG.SIGKILL);
       throw error;
     }
-    return run(context, host);
+    return run();
   }
   const stackTop = machine.size - PAGE;
   space.claim(stackTop - STACK_SIZE, stackTop);
@@ -220,16 +223,22 @@ export const elfProgram: Program = (context: ProgramContext): number => {
   }
   machine.setNumber(REG.sp, startStack(machine, stackTop, image.argv, image.envp, loaded, sys, image.path));
   machine.pc = loaded.entry;
-  return run(context, host);
+  return run();
 };
 
-/** Alternates running instructions with answering system calls and delivering signals; ends only by `exit`. */
-function run(context: ProgramContext, host: ElfHost): never {
+/**
+ * Alternates running instructions with answering system calls and delivering signals; ends only
+ * by `exit`. With `jit` the instructions run translated where they can be.
+ */
+function execute(context: ProgramContext, host: ElfHost, jit: Jit | undefined): never {
   const { signals } = context;
   const { machine } = host;
   for (;;) {
-    switch (machine.run(SLICE)) {
+    switch (jit === undefined ? machine.run(SLICE) : jit.run(SLICE)) {
       case EXIT.budget:
+        break;
+      case EXIT.flush:
+        host.space.invalidateCode();
         break;
       case EXIT.ecall:
         host.syscall();

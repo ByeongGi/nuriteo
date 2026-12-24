@@ -12,7 +12,7 @@
 
 use core::ptr::{addr_of, addr_of_mut};
 
-use crate::{Cpu, Memory, Tables};
+use crate::{Cpu, Exit, Memory, Tables};
 
 struct Machine {
     cpu: Cpu,
@@ -63,6 +63,55 @@ pub unsafe extern "C" fn rv_run(cpu: *mut Cpu, budget: u32) -> u32 {
         (Some(memory), Some(tables)) => {
             unsafe { &mut *cpu }.run(memory, tables, u64::from(budget)) as u32
         }
-        _ => crate::Exit::Fault as u32,
+        _ => Exit::Fault as u32,
     }
+}
+
+/// As [`rv_run`], for a host that translates code. After every jump and taken branch it looks
+/// the target up in the host's table of translations and returns [`Exit::Jump`] when the table
+/// has it; otherwise it counts the visit and returns [`Exit::Hot`] at the `hot`th.
+///
+/// `cache` has `slots` entries of 16 bytes that start with the address translated, and `heat`
+/// has `slots` counts; an address's slot is half of it modulo `slots`, a power of two.
+///
+/// # Safety
+///
+/// As for [`rv_run`]; `cache` must point at `slots * 16` readable bytes and `heat` at `slots`
+/// counts, readable and writable, that nothing else writes during the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rv_run_watched(
+    cpu: *mut Cpu,
+    budget: u32,
+    cache: *const u8,
+    heat: *mut u16,
+    slots: u32,
+    hot: u32,
+) -> u32 {
+    // SAFETY: as in `rv_run`.
+    let (memory, tables) = unsafe { (&*addr_of!(MACHINE.memory), &*addr_of!(MACHINE.tables)) };
+    let (Some(memory), Some(tables)) = (memory, tables) else {
+        return Exit::Fault as u32;
+    };
+    let mask = u64::from(slots.wrapping_sub(1));
+    let watch = |pc: u64| {
+        let slot = ((pc >> 1) & mask) as usize;
+        // SAFETY: `slot < slots`, inside both tables by the caller's contract.
+        unsafe {
+            if cache.add(slot * 16).cast::<u64>().read_unaligned() == pc {
+                return Some(Exit::Jump);
+            }
+            let count = heat.add(slot).read_unaligned().wrapping_add(1);
+            heat.add(slot).write_unaligned(count);
+            (u32::from(count) == hot).then_some(Exit::Hot)
+        }
+    };
+    // SAFETY: the caller's contract.
+    unsafe { &mut *cpu }.run_watched(memory, tables, u64::from(budget), watch) as u32
+}
+
+/// The 32-bit instruction a 16-bit one stands for, or 0 when it is not one: what a host that
+/// translates code decodes with.
+#[unsafe(no_mangle)]
+pub extern "C" fn rv_expand(compressed: u32) -> u32 {
+    crate::expand(compressed as u16)
 }

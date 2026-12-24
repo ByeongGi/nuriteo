@@ -6,7 +6,7 @@
 import type { Emulator } from "../../../browser-host/src/kernel/cpu-emulator.ts";
 
 /** Why `run` returned; the codes of `Exit` in crates/rv64-emu/src/lib.rs. */
-export const EXIT = { budget: 0, ecall: 1, break: 2, illegal: 3, fault: 4 } as const;
+export const EXIT = { budget: 0, ecall: 1, break: 2, illegal: 3, fault: 4, flush: 5, jump: 6, hot: 7 } as const;
 
 /** Register numbers by their ABI names. */
 export const REG = { ra: 1, sp: 2, tp: 4, a0: 10, a1: 11, a2: 12, a3: 13, a4: 14, a5: 15, a7: 17 } as const;
@@ -30,16 +30,28 @@ type Exports = {
   readonly rv_init: (base: number, size: number) => number;
   readonly rv_cpu: () => number;
   readonly rv_run: (cpu: number, budget: number) => number;
+  readonly rv_run_watched: (
+    cpu: number,
+    budget: number,
+    cache: number,
+    heat: number,
+    slots: number,
+    hot: number
+  ) => number;
+  readonly rv_expand: (compressed: number) => number;
   readonly stack: WebAssembly.Global;
 };
 
 function instantiate(module: WebAssembly.Module, memory: WebAssembly.Memory): Exports {
   const { exports } = new WebAssembly.Instance(module, { env: { memory } });
   const { rv_init: init, rv_cpu: cpu, rv_run: run, __stack_pointer: stack } = exports;
+  const { rv_run_watched: runWatched, rv_expand: expand } = exports;
   if (
     typeof init !== "function" ||
     typeof cpu !== "function" ||
     typeof run !== "function" ||
+    typeof runWatched !== "function" ||
+    typeof expand !== "function" ||
     !(stack instanceof WebAssembly.Global)
   ) {
     throw new TypeError("the module is not the rv64 emulator");
@@ -48,6 +60,8 @@ function instantiate(module: WebAssembly.Module, memory: WebAssembly.Memory): Ex
     rv_init: init as Exports["rv_init"],
     rv_cpu: cpu as Exports["rv_cpu"],
     rv_run: run as Exports["rv_run"],
+    rv_run_watched: runWatched as Exports["rv_run_watched"],
+    rv_expand: expand as Exports["rv_expand"],
     stack
   };
 }
@@ -61,7 +75,7 @@ export class Machine {
   readonly base: number;
   readonly #exports: Exports;
   /** Where this hart's registers are in `memory`. */
-  readonly #cpu: number;
+  readonly cpu: number;
   #bytes: Uint8Array | undefined;
   #view: DataView | undefined;
   #regs: DataView | undefined;
@@ -103,7 +117,7 @@ export class Machine {
     this.memory = memory;
     this.base = base;
     this.size = size;
-    this.#cpu = cpu;
+    this.cpu = cpu;
   }
 
   /**
@@ -114,7 +128,7 @@ export class Machine {
   spawn(block: number, stack: number, tls: number | undefined): void {
     const { buffer } = this.memory;
     const at = this.base + block + HART_STACK;
-    new Uint8Array(buffer, at, CPU.size).set(new Uint8Array(buffer, this.#cpu, CPU.size));
+    new Uint8Array(buffer, at, CPU.size).set(new Uint8Array(buffer, this.cpu, CPU.size));
     const regs = new DataView(buffer, at, CPU.size);
     regs.setBigUint64(CPU.x + REG.a0 * 8, 0n, true);
     regs.setBigUint64(CPU.x + REG.sp * 8, BigInt(stack), true);
@@ -129,7 +143,7 @@ export class Machine {
     if (this.#bytes?.buffer === buffer) return;
     this.#bytes = new Uint8Array(buffer, this.base, this.size);
     this.#view = new DataView(buffer, this.base, this.size);
-    this.#regs = new DataView(buffer, this.#cpu, CPU.size);
+    this.#regs = new DataView(buffer, this.cpu, CPU.size);
     this.#words = new Int32Array(buffer, this.base, this.size / 4);
   }
 
@@ -155,9 +169,34 @@ export class Machine {
     return this.#regs as DataView;
   }
 
-  /** Runs up to `budget` instructions; returns an `EXIT` code. */
+  /** Runs up to `budget` instructions; returns an `EXIT` code, which is never `EXIT.jump` or `EXIT.hot`. */
   run(budget: number): number {
-    return this.#exports.rv_run(this.#cpu, budget);
+    return this.#exports.rv_run(this.cpu, budget);
+  }
+
+  /**
+   * As `run`, for a translator. After every jump and taken branch it stops with `EXIT.jump`
+   * when the table of `slots` translations at guest address `cache` has the target, and with
+   * `EXIT.hot` when this is the target's `hot`th visit by the counts at `heat`.
+   */
+  runWatched(budget: number, cache: number, heat: number, slots: number, hot: number): number {
+    return this.#exports.rv_run_watched(this.cpu, budget, this.base + cache, this.base + heat, slots, hot);
+  }
+
+  /** The 32-bit instruction the 16-bit `compressed` stands for, or 0 when it is not one. */
+  expand(compressed: number): number {
+    return this.#exports.rv_expand(compressed);
+  }
+
+  /** Instructions this hart has run, modulo 2^32: for the difference between two readings. */
+  get executed(): number {
+    return this.#registers.getUint32(CPU.executed, true);
+  }
+
+  /** Instructions this hart has run. */
+  get instructions(): number {
+    const regs = this.#registers;
+    return regs.getUint32(CPU.executed + 4, true) * TWO_32 + regs.getUint32(CPU.executed, true);
   }
 
   x(reg: number): bigint {
@@ -193,7 +232,8 @@ export class Machine {
   }
 
   get pc(): number {
-    return Number(this.#registers.getBigUint64(CPU.pc, true));
+    const regs = this.#registers;
+    return regs.getUint32(CPU.pc + 4, true) * TWO_32 + regs.getUint32(CPU.pc, true);
   }
 
   set pc(value: number) {
@@ -208,7 +248,7 @@ export class Machine {
   /** `x1` to `x31`, `f0` to `f31`, `pc` and `fcsr`, as the bytes a signal frame or a fork carries. */
   get state(): Uint8Array {
     this.#refresh();
-    return new Uint8Array(this.memory.buffer, this.#cpu, CPU.fcsr + 8);
+    return new Uint8Array(this.memory.buffer, this.cpu, CPU.fcsr + 8);
   }
 }
 

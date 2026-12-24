@@ -25,7 +25,7 @@
 | G1 | 실제 npm CLI와 Vite가 고치지 않고 동작한다 | 동작한다. `pnpm test:npm-chrome`, `pnpm test:preview-vite-chrome`, `pnpm test:module-loader-vite` |
 | G2 | 실제 Next.js의 dev, build, start가 동작한다 | 동작한다. 묶음기 기본값은 webpack이다(8.5.9절). `pnpm test:next-chrome`, `pnpm test:next-default-chrome` |
 | G3 | 다시 빌드한 C, Rust 프로그램(git 등)이 동작한다 | WASI preview 1 명령이 프로세스로 돈다(`pnpm test:processes`, `pnpm test:processes-chrome`, Studio 터미널은 `pnpm test:kernel-terminal-chrome`). Linux ABI는 WALI이고, wali-musl로 링크한 C 프로그램이 소켓과 시그널 처리기까지 호스트와 같은 결과를 낸다(`pnpm test:wali`). 프로세스 생성과 git은 아직이다([계획](virtual-kernel-g3.md)) |
-| G4 | CPU 번역기를 거친 Linux 바이너리가 동작한다 | riscv64 바이너리가 해석기로 돈다. Alpine의 정적 busybox가 `fork`와 `exec`로 셸 스크립트를 돌리고, 동적 링커가 공유 libc를 올리고, 스레드가 돈다(`pnpm test:elf`, `pnpm test:processes-chrome`). Studio 터미널에서도 실행된다(`pnpm test:kernel-terminal-chrome`). x86-64 바이너리와 바이너리를 받는 경로는 없다([계획](virtual-kernel-g4.md)) |
+| G4 | CPU 번역기를 거친 Linux 바이너리가 동작한다 | riscv64 바이너리가 해석기로 돌고, 자주 도는 코드는 wasm으로 번역된다(`pnpm test:elf-jit`). Alpine의 정적 busybox가 `fork`와 `exec`로 셸 스크립트를 돌리고, 동적 링커가 공유 libc를 올리고, 스레드가 돈다(`pnpm test:elf`, `pnpm test:processes-chrome`). Studio 터미널에서도 실행된다(`pnpm test:kernel-terminal-chrome`). x86-64 바이너리와 바이너리를 받는 경로는 없다([계획](virtual-kernel-g4.md)) |
 
 G1에는 눈에 덜 띄는 요구가 들어 있다. Vite 8은 Rolldown을 쓰고, 이 환경에서 Rolldown은 wasm 바인딩(`@rolldown/binding-wasm32-wasi`)으로 돈다. 그 바인딩이 `node:wasi`와 `worker_threads`를 쓰므로 둘 다 G1의 범위다.
 
