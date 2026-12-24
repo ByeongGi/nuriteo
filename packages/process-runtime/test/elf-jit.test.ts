@@ -25,7 +25,7 @@ import { PAGE, Space } from "../src/elf/space.ts";
 const PROGRAMS = 400;
 const LENGTH = 48;
 /** Times a program's loop runs: past what makes the translator take it, and under 2048. */
-const ROUNDS = 150;
+const ROUNDS = 1200;
 const DATA_BYTES = PAGE;
 /**
  * Registers the random instructions leave alone: the data's address, the end of the address
@@ -163,6 +163,8 @@ function instructions(room: number): number[] {
         r(0x79, 0, reg(), 0, reg(), 0x53),
         r(0x70, 0, reg(), 0, target(), 0x53),
         r(0x78, 0, reg(), 0, reg(), 0x53),
+        // A read of the flags, the rounding mode or both.
+        i(pick([1, 2, 3]), 0, pick([2, 3, 6, 7]), target(), 0x73),
         // Only the interpreter has these: single precision, a dynamic rounding mode, a class, a fused multiply.
         r(0x00, reg(), reg(), 0, reg(), 0x53),
         r(0x61, below(4), reg(), pick([0, 2, 7]), target(), 0x53),
@@ -241,9 +243,13 @@ space.layout(16 * PAGE, 32 * PAGE, 64 * PAGE);
 const [code, data] = [space.map(16 * PAGE) ?? 0, space.map(DATA_BYTES) ?? 0];
 assert.ok(code !== 0 && data !== 0);
 const host = { machine, space, scratch: undefined } as unknown as ElfHost;
-const translator = Jit.create(host, emulator.maxPages);
-assert.ok(translator);
-const jit: Jit = translator;
+/** One translator as a program has it, and one that takes every other chain as a sample, so that its units are merged. */
+const translators = [
+  Jit.create(host, emulator.maxPages),
+  Jit.create(host, emulator.maxPages, { samplePeriod: 2, patience: 0 })
+];
+assert.ok(translators[0] !== undefined && translators[1] !== undefined);
+const [plain, merging]: [Jit, Jit] = [translators[0], translators[1]];
 
 /** The bytes under the end of the address space that an access at its edge can reach. */
 const EDGE_BYTES = 64;
@@ -287,9 +293,11 @@ for (let count = 0; count < PROGRAMS; count += 1) {
   fields.setBigUint64(CPU_STATE.x + DATA_REG * 8, BigInt(data), true);
   fields.setBigUint64(CPU_STATE.x + END_REG * 8, BigInt(machine.size), true);
   fields.setBigUint64(CPU_STATE.pc, BigInt(code), true);
+  fields.setBigUint64(CPU_STATE.fcsr, BigInt(below(32) | (below(5) << 5)), true);
   const memory = Uint8Array.from({ length: DATA_BYTES }, () => below(256));
 
   const expected = outcome(start, memory, () => machine.run(1 << 16));
+  const jit = count % 2 === 0 ? plain : merging;
   const actual = outcome(start, memory, () => jit.run(1 << 16));
   const listing = (): string =>
     words
@@ -315,11 +323,14 @@ for (let count = 0; count < PROGRAMS; count += 1) {
   assert.deepEqual(actual.edge, expected.edge, `program ${count}: the end of the memory differs\n${listing()}`);
 }
 
-assert.ok(jit.stats.units >= PROGRAMS / 2, `only ${jit.stats.units} programs were translated`);
+const units = plain.stats.units + merging.stats.units;
+const flushes = plain.stats.flushes + merging.stats.flushes;
+assert.ok(units >= PROGRAMS / 2, `only ${units} units were translated`);
+assert.ok(merging.stats.merges > PROGRAMS / 20, `only ${merging.stats.merges} merges`);
 assert.ok((exits.get(EXIT.ecall) ?? 0) > PROGRAMS / 4, "too few programs ran to their end");
 assert.ok((exits.get(EXIT.fault) ?? 0) > 0, "no program faulted");
 console.log(
   `the translator agrees with the interpreter on ${PROGRAMS} random programs ` +
     `(${exits.get(EXIT.ecall) ?? 0} ran to the end, ${exits.get(EXIT.fault) ?? 0} faulted, ` +
-    `${exits.get(EXIT.budget) ?? 0} never ended; ${jit.stats.units} units, ${jit.stats.flushes} flushes)`
+    `${exits.get(EXIT.budget) ?? 0} never ended; ${units} units, ${merging.stats.merges} merges, ${flushes} flushes)`
 );
