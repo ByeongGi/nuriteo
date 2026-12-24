@@ -1173,6 +1173,7 @@ export class Jit {
       this.#edges.set(Math.min(merged.slot, other) * 0x1_0000 + Math.max(merged.slot, other), seen);
     this.#enter(merged.slot, merged.run, merged.blocks);
     this.stats.merges += 1;
+    this.#space.noteMerge();
   }
 
   /** Enters the unit at `slot` for its blocks: from now on they are found. */

@@ -74,7 +74,8 @@ try {
     ["rv64-emu.wasm", elf?.emulator],
     ["elf-busybox.wasm", elf?.busybox],
     ["elf-probe.wasm", elf?.dynamicProbe],
-    ["elf-musl.wasm", elf?.musl]
+    ["elf-musl.wasm", elf?.musl],
+    ["elf-threads.wasm", elf?.threads]
   ] as const) {
     await page.route(`**/${name}`, (route) =>
       route.fulfill({
@@ -378,6 +379,9 @@ try {
         elfRuns.push(await capture("/home/user/rv/sh", ["sh", "-c", script], ["PATH=/home/user/rv"]));
         elfRuns.push(await capture("/home/user/rv/probe", ["probe", "format"], []));
         elfRuns.push(await capture("/home/user/rv/probe", ["probe", "threads"], []));
+        // Long enough for the translators of four threads to merge their units, which the process reports.
+        await install("/elf-threads.wasm", "/home/user/rv/threads");
+        elfRuns.push(await capture("/home/user/rv/threads", ["threads", "work"], ["NURITEO_TRANSLATOR_REPORT=1"]));
       }
       const snapshot = await client.processes();
       kernelWorker.terminate();
@@ -527,7 +531,7 @@ try {
     for (const run of result.rustRuns) assert.deepEqual(run.status, { kind: "exited", code: 0 });
   }
   if (elf !== undefined) {
-    const [script, dynamic, threads] = result.elfRuns;
+    const [script, dynamic, threads, work] = result.elfRuns;
     const sorted = `${Array.from({ length: 2000 }, (_, index) => 2000 - index).join(" ")} `;
     const digest = crypto.createHash("md5").update(sorted).digest("hex");
     assert.equal(
@@ -542,6 +546,13 @@ try {
     const hostThreads = spawnSync(elf.native, ["threads"], { encoding: "utf8" });
     assert.equal(threads?.text, hostThreads.stdout + hostThreads.stderr, "threads of a riscv64 program in Chrome");
     assert.deepEqual(threads?.status, { kind: "exited", code: 0 });
+    const hostWork = spawnSync(elf.threadsNative, ["work"], { encoding: "utf8" });
+    const report = /^translator: (\d+) merges\n$/m.exec(work?.text ?? "");
+    assert.ok(report, `no report of the translator in Chrome: ${JSON.stringify(work?.text)}`);
+    assert.equal(work?.text.replace(report[0], ""), hostWork.stdout, "threads that work in Chrome");
+    assert.ok(Number(report[1]) > 0, "no translated units were merged in Chrome");
+    assert.deepEqual(work?.status, { kind: "exited", code: 0 });
+    console.log(`riscv64 threads merged their translated units in Chrome (${report[1]} merges)`);
   }
   assert.deepEqual(
     result.snapshot.processes.map((process) => process.runner),

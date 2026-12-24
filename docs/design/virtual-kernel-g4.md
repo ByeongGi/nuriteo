@@ -126,7 +126,7 @@ G3는 `fork`를 `vfork` 식으로 흉내 냈다. 고치지 않은 바이너리�
 `pnpm test:elf`와 `pnpm test:elf-jit`(Node), `pnpm test:processes-chrome`(Chrome), `pnpm test:kernel-terminal-chrome`(Studio 터미널)이 본다. 앞의 셋과 뒤의 둘은 번역기를 켠 채로 돈다. 픽스처는 `pnpm build:elf-fixtures`가 만든다.
 
 - **호스트 대조.** `tests/fixtures/wali-libc/probe.c`를 riscv64 Linux용으로 정적 링크해 돌린 결과가 같은 소스를 이 기계의 컴파일러로 빌드해 돌린 결과와 같다. 22개 사례다: 인자와 환경, stdio, 파일, 80MB `malloc`, 시그널 처리기와 `siginfo`, 파이프와 `poll`, 유닉스와 TCP 소켓, `posix_spawn`, `system`과 `popen`, `setjmp`, `fork`와 `exec`, `vfork`, 레코드 잠금, 스레드(뮤텍스 경합, 스레드 지역 저장소, 조건 변수, 막히는 입출력), 시간, `printf`와 libm, 종료 코드, `abort`.
-- **스레드가 있는 프로세스의 끝과 `fork`.** `tests/fixtures/elf/threads.c`도 같은 방식으로 대조한다: 첫 스레드가 먼저 떠나는 경우, 다른 스레드가 `exit`하는 경우, 스레드가 둘인 프로세스의 `fork`, 스레드 48개의 생성과 합류.
+- **스레드가 있는 프로세스의 끝과 `fork`.** `tests/fixtures/elf/threads.c`도 같은 방식으로 대조한다: 첫 스레드가 먼저 떠나는 경우, 다른 스레드가 `exit`하는 경우, 스레드가 둘인 프로세스의 `fork`, 스레드 48개의 생성과 합류. 스레드 넷이 호출과 `switch`가 많은 루프를 600만 번씩 도는 경우도 있다. 번역기가 단위를 합칠 만큼 길고, 프로세스가 끝날 때 합친 횟수를 표준 오류에 적게 해(`NURITEO_TRANSLATOR_REPORT=1`) 실제로 합쳤는지 본다. Chrome에서도 같은 것을 본다(`pnpm test:processes-chrome`).
 - **동적 링킹.** 같은 프로그램을 공유 libc에 링크하고 Alpine의 `ld-musl-riscv64.so.1`로 올려 스레드를 포함한 다섯 사례가 같다.
 - **남이 빌드한 바이너리.** Alpine 3.20의 `busybox-static` 패키지에서 꺼낸 `busybox.static`이 셸 스크립트를 돌린다: `find`, `grep`, `awk`, `trap`과 `kill`, 백그라운드 작업과 `wait`, 명령 치환, heredoc, `seq | md5sum`, `gzip | gunzip`, `tar`. 셸이 내장 프로그램(`/bin/uname`)도 띄운다.
 - **해석기.** ISA가 결과를 정해 둔 가장자리(0으로 나누기, 범위를 넘는 변환, NaN 상자, `lr`/`sc`, 원자 연산, 폴트)와, 네 하트가 스레드 넷에서 한 워드에 `amoadd`를 20만 번 하는 것을 `crates/rv64-emu/tests/instructions.rs`가 본다.

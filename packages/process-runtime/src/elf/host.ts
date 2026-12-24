@@ -1158,7 +1158,13 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.syncfs, pass(NR.syncfs, "i")],
   [NR.utimensat, pass(NR.utimensat, "i", "path?", { in: 32, nullable: true }, "i")],
   [NR.exit, (host) => host.exit(host.int(0))],
-  [NR.exit_group, (host) => host.process.exitGroup(host.int(0))],
+  [
+    NR.exit_group,
+    (host) => {
+      if (host.space.report) host.sys.write(2, new TextEncoder().encode(`translator: ${host.space.merges} merges\n`));
+      return host.process.exitGroup(host.int(0));
+    }
+  ],
   [NR.waitid, pass(NR.waitid, "i", "i", { out: 128, nullable: true }, "i", { out: RUSAGE_SIZE, nullable: true })],
   [
     NR.wait4,
