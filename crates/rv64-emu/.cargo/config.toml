@@ -1,0 +1,21 @@
+# Read when cargo runs in this directory, which is how the WebAssembly module is built
+# (tooling/elf/build-emulator.ts, deploy/docker/web.Dockerfile). A build from the workspace root
+# does not see it: that is the native build, for the tests.
+#
+# The flags are what the module needs to run guest threads (packages/browser-host/src/kernel/
+# cpu-emulator.ts): atomic instructions for the guest's atomics, an imported memory with a
+# stated maximum that several instances can be given, and the stack pointer exported so that
+# each instance can be put on a stack of its own. The maximum is the guest's gigabyte of address
+# space and 64 MiB for the emulator itself.
+
+[build]
+target = "wasm32-unknown-unknown"
+target-dir = "../../target/rv64-emu"
+
+[target.wasm32-unknown-unknown]
+rustflags = [
+  "-Ctarget-feature=+atomics",
+  "-Clink-arg=--import-memory",
+  "-Clink-arg=--max-memory=1140850688",
+  "-Clink-arg=--export=__stack_pointer",
+]

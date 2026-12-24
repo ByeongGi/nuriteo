@@ -1,5 +1,7 @@
 //! The guest's address space: one flat span whose first page is never mapped.
 
+use core::sync::atomic::{AtomicU32, AtomicU64};
+
 /// The lowest address a guest may touch; below it is the null page.
 pub const FLOOR: u64 = 4096;
 
@@ -10,6 +12,13 @@ pub struct Memory {
     base: *mut u8,
     size: u64,
 }
+
+// SAFETY: the bytes are the guest's. Its harts run on several host threads and reach them only
+// through raw pointers and atomics, never through a Rust reference; two harts that race on a
+// plain load and store are the guest program's own data race, as on hardware.
+unsafe impl Send for Memory {}
+// SAFETY: as for `Send`.
+unsafe impl Sync for Memory {}
 
 /// The guest address an access faulted at.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,7 +51,8 @@ impl Memory {
     /// # Safety
     ///
     /// `base` must point at `size` readable and writable bytes that outlive the value and that
-    /// nothing else reads or writes through a Rust reference while it is used.
+    /// nothing else reads or writes through a Rust reference while it is used. `base` must be
+    /// aligned to 8 bytes for the atomic instructions.
     #[must_use]
     pub const unsafe fn new(base: *mut u8, size: u64) -> Self {
         Self { base, size }
@@ -63,6 +73,28 @@ impl Memory {
         }
         // SAFETY: `addr + len <= size`, inside the allocation `new` was given.
         Ok(unsafe { self.base.add(addr as usize) })
+    }
+
+    /// The 32-bit word at `addr` for an atomic instruction; an unaligned address faults, as the
+    /// A extension lets it.
+    #[inline(always)]
+    pub fn atomic32(&self, addr: u64) -> Result<&AtomicU32, Fault> {
+        if !addr.is_multiple_of(4) {
+            return Err(Fault(addr));
+        }
+        // SAFETY: inside the allocation and aligned; the guest's memory is only ever read and
+        // written through raw pointers and atomics, which may race.
+        Ok(unsafe { &*self.at(addr, 4)?.cast() })
+    }
+
+    /// The 64-bit word at `addr` for an atomic instruction.
+    #[inline(always)]
+    pub fn atomic64(&self, addr: u64) -> Result<&AtomicU64, Fault> {
+        if !addr.is_multiple_of(8) {
+            return Err(Fault(addr));
+        }
+        // SAFETY: as for `atomic32`.
+        Ok(unsafe { &*self.at(addr, 8)?.cast() })
     }
 
     access!(read8, write8, u8);

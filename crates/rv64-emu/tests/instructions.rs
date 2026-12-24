@@ -280,3 +280,53 @@ fn the_ways_out_of_run() {
     let (cpu, _, exit) = run(&[0x0000_006f], |_| {});
     assert_eq!((exit, cpu.executed), (Exit::Budget, 1000));
 }
+
+#[test]
+fn a_store_conditional_fails_when_the_word_changed_under_it() {
+    // lr.w x3,(x1); sw x5,0(x1); sc.w x4,x2,(x1): another hart's store is played by this one's.
+    let program = [
+        r(0x08, 0, 1, 2, 3, AMO),
+        0x0050_a023,
+        r(0x0c, 2, 1, 2, 4, AMO),
+    ];
+    let (cpu, memory, _) = run(&program, |cpu| {
+        cpu.x[1] = DATA;
+        cpu.x[2] = 99;
+        cpu.x[5] = 7;
+    });
+    assert_eq!(cpu.x[4], 1, "the word no longer holds what lr read");
+    assert_eq!(memory[DATA as usize], 7);
+}
+
+#[test]
+fn harts_on_threads_share_the_memory() {
+    // loop: amoadd.d x0,x2,(x1); addi x3,x3,-1; bnez x3,loop; ecall
+    let program = [r(1, 2, 1, 3, 0, AMO), i(-1, 3, 0, 3, 0x13), 0xfe01_9ce3];
+    let mut backing = vec![0u64; SIZE / 8];
+    let bytes = backing.as_mut_ptr().cast::<u8>();
+    for (index, word) in program.iter().chain(&[ECALL]).enumerate() {
+        // SAFETY: inside the allocation.
+        unsafe {
+            bytes
+                .add(CODE as usize + index * 4)
+                .cast::<u32>()
+                .write(word.to_le())
+        };
+    }
+    // SAFETY: `backing` outlives the threads, which touch it only through the harts.
+    let memory = unsafe { Memory::new(bytes, SIZE as u64) };
+    let tables = Tables::new();
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                let mut cpu = Cpu::new();
+                cpu.pc = CODE;
+                cpu.x[1] = DATA;
+                cpu.x[2] = 1;
+                cpu.x[3] = 50_000;
+                assert_eq!(cpu.run(&memory, &tables, u64::MAX), Exit::Ecall);
+            });
+        }
+    });
+    assert_eq!(backing[DATA as usize / 8], 200_000);
+}

@@ -25,7 +25,7 @@
 | G1 | 실제 npm CLI와 Vite가 고치지 않고 동작한다 | 동작한다. `pnpm test:npm-chrome`, `pnpm test:preview-vite-chrome`, `pnpm test:module-loader-vite` |
 | G2 | 실제 Next.js의 dev, build, start가 동작한다 | 동작한다. 묶음기 기본값은 webpack이다(8.5.9절). `pnpm test:next-chrome`, `pnpm test:next-default-chrome` |
 | G3 | 다시 빌드한 C, Rust 프로그램(git 등)이 동작한다 | WASI preview 1 명령이 프로세스로 돈다(`pnpm test:processes`, `pnpm test:processes-chrome`, Studio 터미널은 `pnpm test:kernel-terminal-chrome`). Linux ABI는 WALI이고, wali-musl로 링크한 C 프로그램이 소켓과 시그널 처리기까지 호스트와 같은 결과를 낸다(`pnpm test:wali`). 프로세스 생성과 git은 아직이다([계획](virtual-kernel-g3.md)) |
-| G4 | CPU 번역기를 거친 Linux 바이너리가 동작한다 | riscv64 바이너리가 해석기로 돈다. Alpine의 정적 busybox가 `fork`와 `exec`로 셸 스크립트를 돌리고, 동적 링커가 공유 libc를 올린다(`pnpm test:elf`, `pnpm test:processes-chrome`). 스레드와 제품 연결은 아직이다([계획](virtual-kernel-g4.md)) |
+| G4 | CPU 번역기를 거친 Linux 바이너리가 동작한다 | riscv64 바이너리가 해석기로 돈다. Alpine의 정적 busybox가 `fork`와 `exec`로 셸 스크립트를 돌리고, 동적 링커가 공유 libc를 올리고, 스레드가 돈다(`pnpm test:elf`, `pnpm test:processes-chrome`). Studio 터미널에서도 실행된다(`pnpm test:kernel-terminal-chrome`). x86-64 바이너리와 바이너리를 받는 경로는 없다([계획](virtual-kernel-g4.md)) |
 
 G1에는 눈에 덜 띄는 요구가 들어 있다. Vite 8은 Rolldown을 쓰고, 이 환경에서 Rolldown은 wasm 바인딩(`@rolldown/binding-wasm32-wasi`)으로 돈다. 그 바인딩이 `node:wasi`와 `worker_threads`를 쓰므로 둘 다 G1의 범위다.
 
@@ -345,7 +345,7 @@ Linux의 시그널 번호 전체, 처리기, 마스크, `sigaltstack`, `rt_sigti
 
 ### 8.1 실행 파일과 실행기
 
-커널이 실행 파일의 앞 256바이트를 읽어 종류를 정한다(`crates/system-core/src/syscall/spawn.rs`). `#!` 줄이면 그 해석기를 따라가고(네 단계까지, 넘으면 `ELOOP`), wasm 매직이면 wasm, ELF이면 ELF로 표시한다. 빈 파일이나 해석기가 없는 `#!` 줄은 `ENOEXEC`다. 그 밖의 형식은 스크립트로 표시하고, 커널 호스트가 경로로 내장 프로그램을 찾아 실행하거나 `ENOEXEC`로 거부한다. `nuriteo_exec`에서는 내장 프로그램의 자리 표시 파일만 그렇게 넘기고 나머지는 커널이 `ENOEXEC`로 답한다. 셸이 그 답을 보고 파일을 스크립트로 읽기 때문이다. wasm 이미지는 실행기가 WASI preview 1 명령으로 돌린다(`packages/process-runtime/src/wasm-runner.ts`, [G3 계획](virtual-kernel-g3.md)). ELF 이미지는 riscv64이면 CPU 해석기가 돌린다(`packages/process-runtime/src/elf-runner.ts`, [G4 계획](virtual-kernel-g4.md)). 호스트가 해석기 모듈을 주지 않았으면 `ENOEXEC`다.
+커널이 실행 파일의 앞 256바이트를 읽어 종류를 정한다(`crates/system-core/src/syscall/spawn.rs`). `#!` 줄이면 그 해석기를 따라가고(네 단계까지, 넘으면 `ELOOP`), wasm 매직이면 wasm, ELF이면 ELF로 표시한다. 빈 파일이나 해석기가 없는 `#!` 줄은 `ENOEXEC`다. 그 밖의 형식은 스크립트로 표시하고, 커널 호스트가 경로로 내장 프로그램을 찾아 실행하거나 `ENOEXEC`로 거부한다. `nuriteo_exec`에서는 내장 프로그램의 자리 표시 파일만 그렇게 넘기고 나머지는 커널이 `ENOEXEC`로 답한다. 셸이 그 답을 보고 파일을 스크립트로 읽기 때문이다. wasm 이미지는 실행기가 WASI preview 1 명령으로 돌린다(`packages/process-runtime/src/wasm-runner.ts`, [G3 계획](virtual-kernel-g3.md)). ELF 이미지는 riscv64이면 CPU 해석기가 돌린다(`packages/process-runtime/src/elf-runner.ts`, [G4 계획](virtual-kernel-g4.md)). 호스트가 해석기 모듈을 주지 않았으면 `ENOEXEC`다. 웹 앱은 준다.
 
 `node_modules/.bin`의 실행 파일은 `#!/usr/bin/env node`로 시작하고, npm의 수명 주기 스크립트는 `sh -c`로 실행된다. 그래서 내장 프로그램은 `/bin/sh`, `/bin/bash`(셸의 bash 모드), `/usr/bin/env`, `/bin/node`(Node 계층)이고, 여기에 코어 유틸리티(8.9절)가 더해진다(`packages/process-runtime/src/system-programs.ts`).
 
@@ -1018,7 +1018,7 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 
 - `fork`, `clone`, `execve`가 없다. 프로세스는 `nuriteo_spawn`으로만 만든다. `fork`에 의존하는 JS 도구는 동작하지 않는다.
 - `timerfd_*`, `pselect6`, `mknodat`, `flock`, `fallocate`, `sendfile`, `splice`, `copy_file_range`, `memfd_create`, `setitimer`는 `ENOSYS`다. 그래서 `mkfifo`와 장치 파일이 없다. libuv는 `timerfd`와 `pselect6`을 쓰지 않는다. 전체 목록은 `packages/protocol/syscall-status.md`에 있다.
-- wasm 실행기는 WASI preview 1 명령과 WALI 프로그램을 돌린다. WASI에는 작업 디렉터리, 프로세스 생성, 시그널 처리기, 소켓이 없다. WALI 쪽은 `posix_spawn`과 `vfork` 식 `fork`+`exec`로 자식을 만들고 git이 호스트와 같고(`pnpm test:wali-git`) Rust 프로그램도 돈다(`pnpm test:wali-rust`). 스레드가 있다. 일반 `fork`와 `epoll`이 아직 없다([G3 계획](virtual-kernel-g3.md) 4절, 5절). ELF 실행기는 riscv64 바이너리를 해석기로 돌린다. 진짜 `fork`와 `execve`가 있고 스레드는 없다([G4 계획](virtual-kernel-g4.md) 5절).
+- wasm 실행기는 WASI preview 1 명령과 WALI 프로그램을 돌린다. WASI에는 작업 디렉터리, 프로세스 생성, 시그널 처리기, 소켓이 없다. WALI 쪽은 `posix_spawn`과 `vfork` 식 `fork`+`exec`로 자식을 만들고 git이 호스트와 같고(`pnpm test:wali-git`) Rust 프로그램도 돈다(`pnpm test:wali-rust`). 스레드가 있다. 일반 `fork`와 `epoll`이 아직 없다([G3 계획](virtual-kernel-g3.md) 4절, 5절). ELF 실행기는 riscv64 바이너리를 해석기로 돌린다. 진짜 `fork`와 `execve`, 스레드가 있다. 페이지 보호와 JIT는 없다([G4 계획](virtual-kernel-g4.md) 6절).
 - 시스템 콜 없이 도는 JS 무한 루프는 `SIGINT`를 받지 못한다. `SIGKILL`만 끝낸다.
 - 한 파일은 1 GiB까지다.
 - 한 프로젝트는 한 탭에서만 열린다. 두 번째 탭은 `held-elsewhere`를 받는다.

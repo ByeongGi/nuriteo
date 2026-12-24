@@ -22,7 +22,7 @@ import { syncSys } from "../../../protocol/src/sys/index.ts";
 import type { SyncInvoker, Sys } from "../../../protocol/src/sys/index.ts";
 import { fork } from "./fork.ts";
 import type { Cloned } from "./fork.ts";
-import { CPU_STATE, REG } from "./machine.ts";
+import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
 import type { Machine } from "./machine.ts";
 import { PAGE, pageUp } from "./space.ts";
 import type { Space } from "./space.ts";
@@ -33,8 +33,42 @@ const { at: AT, open: O, signal: SIG, ioctl: IOCTL } = SYSCALL_FLAGS;
 export type ElfProcess = {
   /** The kernel's calls, without signal delivery: the host delivers signals to the guest itself. */
   readonly raw: SyncInvoker;
+  /** Ends this thread, and the process when it is the first one; never returns. */
   readonly exit: (code: number) => never;
+  /** Ends the process with `exit_group(code)`, whichever thread calls; never returns. */
+  readonly exitGroup: (code: number) => never;
+  /** Whether this is a thread the process started, not its first. */
+  readonly thread: boolean;
+  /** Whether a signal waits to be taken. */
+  readonly pending: () => boolean;
+  /** Starts a thread of the process in a worker of its own. */
+  readonly startThread: (thread: ElfThread) => void;
 };
+
+/**
+ * What a new thread is started with: the memory and the state of the address space it shares,
+ * and the block `Machine.spawn` put its registers in. The thread writes its task id to
+ * `started` (or -1 when it could not start) and wakes the thread that waits there.
+ */
+export type ElfThread = {
+  readonly kind: typeof ELF_THREAD;
+  readonly memory: WebAssembly.Memory;
+  readonly base: number;
+  readonly size: number;
+  readonly space: SharedArrayBuffer;
+  readonly block: number;
+  /** Where the thread writes its id before it runs (`CLONE_PARENT_SETTID`, `CLONE_CHILD_SETTID`), or 0. */
+  readonly setTid: readonly number[];
+  /** Where the thread writes 0 and wakes a futex when it ends (`CLONE_CHILD_CLEARTID`), or 0. */
+  readonly clearTid: number;
+  readonly trampoline: number;
+  readonly started: SharedArrayBuffer;
+};
+export const ELF_THREAD = "elf-thread";
+/** How long `clone` waits for the thread's worker to load and report. */
+const THREAD_START_MS = 30_000;
+/** A blocked futex wait stops this often to see whether a signal came. */
+const FUTEX_SLICE_MS = 50;
 
 /** A call that fails without reaching the kernel. */
 class Fault {
@@ -100,7 +134,6 @@ const FUTEX_WAKE_BITSET = 10;
 const FUTEX_CLOCK_REALTIME = 256;
 const CLOCK_REALTIME = 0;
 const CLOCK_MONOTONIC = 1;
-const TIMER_ABSTIME = 1;
 const PR_SET_NAME = 15;
 const SS_ONSTACK = 1;
 const SS_DISABLE = 2;
@@ -117,9 +150,8 @@ const CLONE_VFORK = 0x4000;
 const CLONE_THREAD = 0x1_0000;
 const CLONE_SETTLS = 0x8_0000;
 const CLONE_PARENT_SETTID = 0x10_0000;
+const CLONE_CHILD_CLEARTID = 0x20_0000;
 const CLONE_CHILD_SETTID = 0x100_0000;
-/** The thread pointer, `tp`. */
-const REG_TP = 4;
 /** Strings an `execve` may pass, as Linux's `MAX_ARG_STRINGS` bounds them far above any real use. */
 const MAX_STRINGS = 1 << 16;
 
@@ -200,6 +232,10 @@ export class ElfHost {
   #altstack = { sp: 0, size: 0, disabled: true };
   /** A page holding the code a handler returns to, which calls `rt_sigreturn`. */
   #trampoline = 0;
+  /** Where this thread's end is announced: `set_tid_address`, or `clone`'s `CLONE_CHILD_CLEARTID`. */
+  clearTid = 0;
+  /** The block of a thread's hart, to give back when it ends; 0 for the first thread. */
+  block = 0;
 
   constructor(machine: Machine, space: Space, process: ElfProcess) {
     this.machine = machine;
@@ -221,12 +257,65 @@ export class ElfHost {
     const { machine } = this;
     machine.setNumber(REG.a0, 0);
     if (stack !== 0) machine.setNumber(REG.sp, stack);
-    if ((flags & CLONE_SETTLS) !== 0) machine.setNumber(REG_TP, tls);
+    if ((flags & CLONE_SETTLS) !== 0) machine.setNumber(REG.tp, tls);
     if ((flags & CLONE_CHILD_SETTID) !== 0 && ctid !== 0) this.fields(ctid, 4).setInt32(0, tid, true);
   }
 
   get process(): ElfProcess {
     return this.#process;
+  }
+
+  /**
+   * The `exit` call: ends this thread. Whoever joins it waits on the futex at `clearTid`. The
+   * first thread stays as the process while others run, since the process ends with it: the
+   * last thread to leave ends the process, as libc has it do.
+   */
+  exit(code: number): never {
+    const { clearTid } = this;
+    if (clearTid !== 0 && clearTid % 4 === 0 && clearTid + 4 <= this.machine.size) {
+      Atomics.store(this.machine.words, clearTid / 4, 0);
+      Atomics.notify(this.machine.words, clearTid / 4, 1);
+    }
+    if (this.#process.thread) {
+      // Nothing of the emulator is on the hart's stack here: `run` has returned.
+      this.space.unmap(this.block, HART_BLOCK);
+      this.space.threads(-1);
+      return this.#process.exit(code);
+    }
+    if (this.space.threads(0) === 0) return this.#process.exit(code);
+    this.invoke(NR.rt_sigprocmask, [SIG.SIG_SETMASK, input(new Uint8Array(SIGSET_SIZE).fill(0xff)), 0, SIGSET_SIZE]);
+    // Until another thread ends the process, which stops this worker.
+    for (;;) this.invoke(NR.ppoll, [0, 0, 0, 0, SIGSET_SIZE]);
+  }
+
+  /** `clone` as a thread: a hart of its own on this memory, in a worker of its own. */
+  startThread(flags: number, stack: number, ptid: number, tls: number, ctid: number): number {
+    const block = this.space.map(HART_BLOCK);
+    if (block === undefined) return -ERRNO.ENOMEM;
+    this.machine.spawn(block, stack, (flags & CLONE_SETTLS) === 0 ? undefined : tls);
+    const started = new SharedArrayBuffer(4);
+    const cell = new Int32Array(started);
+    this.space.threads(1);
+    this.#process.startThread({
+      kind: ELF_THREAD,
+      memory: this.machine.memory,
+      base: this.machine.base,
+      size: this.machine.size,
+      space: this.space.state,
+      block,
+      setTid: [(flags & CLONE_PARENT_SETTID) === 0 ? 0 : ptid, (flags & CLONE_CHILD_SETTID) === 0 ? 0 : ctid],
+      clearTid: (flags & CLONE_CHILD_CLEARTID) === 0 ? 0 : ctid,
+      trampoline: this.#returnCode(),
+      started
+    });
+    // The worker loads without this thread's help, so waiting here gives libc the real task id.
+    // A worker that reports after the wait was given up finds -1 and ends without running.
+    if (Atomics.wait(cell, 0, 0, THREAD_START_MS) === "timed-out") Atomics.compareExchange(cell, 0, 0, -1);
+    const tid = Atomics.load(cell, 0);
+    if (tid > 0) return tid;
+    this.space.threads(-1);
+    this.space.unmap(block, HART_BLOCK);
+    return -ERRNO.EAGAIN;
   }
 
   get bytes(): Uint8Array {
@@ -698,34 +787,51 @@ function timespecAt(host: ElfHost, addr: number): FrameArg {
   return input(host.span(addr, 16));
 }
 
+/** Milliseconds until the time at `addr`: a length, or a point on `clock` when `absolute`. */
+function millisUntil(host: ElfHost, addr: number, absolute: number | undefined): number {
+  const fields = host.fields(addr, 16);
+  let left = Number(fields.getBigInt64(0, true)) * 1000 + Number(fields.getBigInt64(8, true)) / 1e6;
+  if (absolute !== undefined) {
+    const now = host.sys.clock_gettime(absolute);
+    left -= Number(now.tv_sec) * 1000 + Number(now.tv_nsec) / 1e6;
+  }
+  return left;
+}
+
 /**
- * The process has one thread, so a futex another thread would wake is never woken: a wait
- * sleeps for its timeout, or until a signal when it has none.
+ * Futexes are words of the memory every thread of the process shares, so waiting and waking
+ * are the engine's, without the kernel. A wait stops every `FUTEX_SLICE_MS` to see whether a
+ * signal came; it then ends with `EINTR`, and the handler runs before the program looks again.
  */
 function futex(host: ElfHost): number {
-  const [addr, op, value, timeout] = [host.ptr(0), host.int(1), host.uint(2), host.ptr(3)];
-  switch (op & FUTEX_CMD) {
-    case FUTEX_WAIT:
-    case FUTEX_WAIT_BITSET: {
-      if (host.fields(addr, 4).getUint32(0, true) !== value) return -ERRNO.EAGAIN;
-      if (timeout === 0) {
-        host.invoke(NR.ppoll, [0, 0, 0, 0, SIGSET_SIZE]);
-        return -ERRNO.EINTR;
-      }
-      if ((op & FUTEX_CMD) === FUTEX_WAIT) host.invoke(NR.nanosleep, [timespecAt(host, timeout), 0]);
-      else {
-        const clock = (op & FUTEX_CLOCK_REALTIME) !== 0 ? CLOCK_REALTIME : CLOCK_MONOTONIC;
-        host.invoke(NR.clock_nanosleep, [clock, TIMER_ABSTIME, timespecAt(host, timeout), 0]);
-      }
-      return -ERRNO.ETIMEDOUT;
-    }
-    case FUTEX_WAKE:
-    case FUTEX_WAKE_BITSET:
-    case FUTEX_REQUEUE:
-    case FUTEX_CMP_REQUEUE:
-      return 0;
-    default:
-      return -ERRNO.ENOSYS;
+  const [addr, op, value] = [host.ptr(0), host.int(1), host.int(2)];
+  const command = op & FUTEX_CMD;
+  const { words } = host.machine;
+  if (addr % 4 !== 0) return -ERRNO.EINVAL;
+  host.span(addr, 4);
+  const index = addr / 4;
+  if (command === FUTEX_WAKE || command === FUTEX_WAKE_BITSET) return Atomics.notify(words, index, host.uint(2));
+  if (command === FUTEX_REQUEUE || command === FUTEX_CMP_REQUEUE) {
+    if (command === FUTEX_CMP_REQUEUE && Atomics.load(words, index) !== host.int(5)) return -ERRNO.EAGAIN;
+    // The waiters that should move to the other futex are woken instead; each finds what it
+    // waited for still held and waits again, which a futex waiter must be ready for.
+    return Atomics.notify(words, index);
+  }
+  if (command !== FUTEX_WAIT && command !== FUTEX_WAIT_BITSET) return -ERRNO.ENOSYS;
+  if (Atomics.load(words, index) !== value) return -ERRNO.EAGAIN;
+  // FUTEX_WAIT's time is a length, FUTEX_WAIT_BITSET's a point on the clock the flag names.
+  const timeout = host.ptr(3);
+  const clock = (op & FUTEX_CLOCK_REALTIME) !== 0 ? CLOCK_REALTIME : CLOCK_MONOTONIC;
+  let left =
+    timeout === 0
+      ? Number.POSITIVE_INFINITY
+      : millisUntil(host, timeout, command === FUTEX_WAIT_BITSET ? clock : undefined);
+  for (;;) {
+    if (left <= 0) return -ERRNO.ETIMEDOUT;
+    if (host.process.pending()) return -ERRNO.EINTR;
+    const slice = Math.min(left, FUTEX_SLICE_MS);
+    if (Atomics.wait(words, index, value, slice) !== "timed-out") return 0;
+    left -= slice;
   }
 }
 
@@ -912,18 +1018,27 @@ function ids(nr: number): Call {
 }
 
 /**
- * `clone` as a fork. The child gets a copy of the memory even when the caller asked to share it
- * for a `vfork`: a parent that looks for what the child wrote does not find it, which the
- * `posix_spawn` and `vfork` of musl and glibc do not need. Threads are not here.
+ * `clone` as a thread or as a fork. A forked child gets a copy of the memory even when the
+ * caller asked to share it for a `vfork`: a parent that looks for what the child wrote does not
+ * find it, which the `posix_spawn` and `vfork` of musl and glibc do not need.
  */
 function clone(host: ElfHost): number {
   const flags = host.uint(0);
-  if ((flags & CLONE_THREAD) !== 0 || ((flags & CLONE_VM) !== 0 && (flags & CLONE_VFORK) === 0)) return -ERRNO.EAGAIN;
   // libc's fork passes two arguments: the registers of the others hold whatever was there.
   const wanted = (flag: number, index: number): number => ((flags & flag) === 0 ? 0 : host.ptr(index));
   const [stack, ptid] = [host.ptr(1), wanted(CLONE_PARENT_SETTID, 2)];
-  const [tls, ctid] = [wanted(CLONE_SETTLS, 3), wanted(CLONE_CHILD_SETTID, 4)];
+  const tls = wanted(CLONE_SETTLS, 3);
   if ((flags & CLONE_PARENT_SETTID) !== 0) host.span(ptid, 4);
+  if ((flags & CLONE_THREAD) !== 0) {
+    const tid = wanted(CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID, 4);
+    if (tid !== 0) host.span(tid, 4);
+    // A thread shares the memory, the files and the handlers, or it is not one.
+    if ((flags & CLONE_VM) === 0 || stack === 0) return -ERRNO.EINVAL;
+    return host.startThread(flags, stack, ptid, tls, tid);
+  }
+  // Memory shared with a process that is not a thread, and not for the length of a vfork.
+  if ((flags & CLONE_VM) !== 0 && (flags & CLONE_VFORK) === 0) return -ERRNO.EAGAIN;
+  const ctid = wanted(CLONE_CHILD_SETTID, 4);
   const pid = fork(host, host.sys, { flags, stack, tls, ctid });
   if (pid > 0 && (flags & CLONE_PARENT_SETTID) !== 0) host.fields(ptid, 4).setInt32(0, pid, true);
   return pid;
@@ -1028,8 +1143,8 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.fdatasync, pass(NR.fdatasync, "i")],
   [NR.syncfs, pass(NR.syncfs, "i")],
   [NR.utimensat, pass(NR.utimensat, "i", "path?", { in: 32, nullable: true }, "i")],
-  [NR.exit, (host) => host.process.exit(host.int(0))],
-  [NR.exit_group, (host) => host.process.exit(host.int(0))],
+  [NR.exit, (host) => host.exit(host.int(0))],
+  [NR.exit_group, (host) => host.process.exitGroup(host.int(0))],
   [NR.waitid, pass(NR.waitid, "i", "i", { out: 128, nullable: true }, "i", { out: RUSAGE_SIZE, nullable: true })],
   [
     NR.wait4,
@@ -1039,7 +1154,13 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       nullable: true
     })
   ],
-  [NR.set_tid_address, (host) => host.invoke(NR.gettid, [])],
+  [
+    NR.set_tid_address,
+    (host) => {
+      host.clearTid = host.ptr(0);
+      return host.invoke(NR.gettid, []);
+    }
+  ],
   [NR.set_robust_list, nothing],
   [NR.futex, futex],
   [NR.nanosleep, (host) => host.invoke(NR.nanosleep, [timespecAt(host, host.ptr(0)), 0])],
@@ -1117,7 +1238,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.clone, clone],
   [NR.execve, execve],
   [NR.brk, (host) => host.space.brk(host.ptr(0))],
-  [NR.munmap, (host) => (host.space.unmap(host.ptr(0), host.count(1)), 0)],
+  [NR.munmap, (host) => (host.space.unmap(host.ptr(0), host.count(1)) ? 0 : -ERRNO.ENOMEM)],
   [NR.mremap, mremap],
   [NR.mmap, mmap],
   [NR.mprotect, nothing],

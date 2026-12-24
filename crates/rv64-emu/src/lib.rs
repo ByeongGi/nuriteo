@@ -2,11 +2,14 @@
 //!
 //! [`Cpu::run`] executes instructions against a [`Memory`] until one needs the host: `ecall`
 //! (a system call, which the caller answers through the registers), `ebreak`, an instruction
-//! outside RV64IMAFDC with Zicsr and Zifencei, or an access outside the memory. There is one
-//! hart and no privileged state; `lr`/`sc` pairs always see their reservation unless another
-//! `sc` or `lr` moved it.
+//! outside RV64IMAFDC with Zicsr and Zifencei, or an access outside the memory. There is no
+//! privileged state.
 //!
-//! Built for `wasm32-unknown-unknown`, the crate exports one machine per instance (see `wasm`).
+//! A [`Cpu`] is one hart. Several may run at once over the same [`Memory`], each on a thread of
+//! its own: the A extension's instructions are atomic on the host, and an `sc` succeeds when the
+//! word still holds what its `lr` read.
+//!
+//! Built for `wasm32-unknown-unknown`, the crate exports a machine per memory (see `wasm`).
 
 mod compressed;
 mod float;
@@ -17,7 +20,21 @@ mod wasm;
 pub use compressed::expand;
 pub use memory::{FLOOR, Fault, Memory};
 
+use core::sync::atomic::Ordering::SeqCst;
+use core::sync::atomic::{AtomicI32, AtomicI64, AtomicU32, AtomicU64};
+
 use float::{bits_double, box_bits, box_single, double, single};
+
+/// The same word as a signed one, for `amomin` and `amomax`.
+fn signed64(cell: &AtomicU64) -> &AtomicI64 {
+    // SAFETY: the two types have the same size, alignment and validity.
+    unsafe { &*core::ptr::from_ref(cell).cast() }
+}
+
+fn signed32(cell: &AtomicU32) -> &AtomicI32 {
+    // SAFETY: as for `signed64`.
+    unsafe { &*core::ptr::from_ref(cell).cast() }
+}
 
 /// Why [`Cpu::run`] returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +70,8 @@ pub struct Cpu {
     pub reservation: u64,
     /// Instructions executed so far.
     pub executed: u64,
+    /// What `lr` read at [`Cpu::reservation`], sign-extended as `rd` got it.
+    pub reserved: u64,
 }
 
 /// The expansion of every 16-bit instruction, so decoding one is a load.
@@ -103,6 +122,7 @@ impl Cpu {
             fault: 0,
             reservation: NO_RESERVATION,
             executed: 0,
+            reserved: 0,
         }
     }
 
@@ -420,67 +440,70 @@ impl Cpu {
             3 => true,
             _ => return Ok(None),
         };
-        let load = |memory: &Memory| -> Result<u64, Fault> {
-            Ok(if wide {
-                memory.read64(addr)?
-            } else {
-                i64::from(memory.read32(addr)? as i32) as u64
-            })
-        };
-        let store = |memory: &Memory, value: u64| {
-            if wide {
-                memory.write64(addr, value)
-            } else {
-                memory.write32(addr, value as u32)
-            }
-        };
         let funct5 = insn >> 27;
-        match funct5 {
-            // lr
-            2 => {
-                let value = load(memory)?;
-                self.reservation = addr;
-                return Ok(Some(value));
-            }
-            // sc
-            3 => {
-                let held = self.reservation == addr;
-                self.reservation = NO_RESERVATION;
-                if held {
-                    store(memory, src)?;
+        Ok(Some(if wide {
+            let cell = memory.atomic64(addr)?;
+            match funct5 {
+                // lr
+                2 => {
+                    self.reservation = addr;
+                    self.reserved = cell.load(SeqCst);
+                    self.reserved
                 }
-                return Ok(Some(u64::from(!held)));
+                // sc
+                3 => {
+                    let held = self.reservation == addr;
+                    self.reservation = NO_RESERVATION;
+                    u64::from(
+                        !(held
+                            && cell
+                                .compare_exchange(self.reserved, src, SeqCst, SeqCst)
+                                .is_ok()),
+                    )
+                }
+                1 => cell.swap(src, SeqCst),
+                0 => cell.fetch_add(src, SeqCst),
+                4 => cell.fetch_xor(src, SeqCst),
+                12 => cell.fetch_and(src, SeqCst),
+                8 => cell.fetch_or(src, SeqCst),
+                16 => signed64(cell).fetch_min(src as i64, SeqCst) as u64,
+                20 => signed64(cell).fetch_max(src as i64, SeqCst) as u64,
+                24 => cell.fetch_min(src, SeqCst),
+                28 => cell.fetch_max(src, SeqCst),
+                _ => return Ok(None),
             }
-            _ => {}
-        }
-        let old = load(memory)?;
-        let narrow = |value: u64| {
-            if wide {
-                value
-            } else {
-                i64::from(value as i32) as u64
-            }
-        };
-        let (old_s, src_s) = (narrow(old) as i64, narrow(src) as i64);
-        let (old_u, src_u) = if wide {
-            (old, src)
         } else {
-            (u64::from(old as u32), u64::from(src as u32))
-        };
-        let new = match funct5 {
-            1 => src,
-            0 => old.wrapping_add(src),
-            4 => old ^ src,
-            12 => old & src,
-            8 => old | src,
-            16 => old_s.min(src_s) as u64,
-            20 => old_s.max(src_s) as u64,
-            24 => old_u.min(src_u),
-            28 => old_u.max(src_u),
-            _ => return Ok(None),
-        };
-        store(memory, new)?;
-        Ok(Some(old))
+            let cell = memory.atomic32(addr)?;
+            let src = src as u32;
+            let old = match funct5 {
+                2 => {
+                    self.reservation = addr;
+                    let value = cell.load(SeqCst);
+                    self.reserved = u64::from(value);
+                    value
+                }
+                3 => {
+                    let held = self.reservation == addr;
+                    self.reservation = NO_RESERVATION;
+                    let stored = held
+                        && cell
+                            .compare_exchange(self.reserved as u32, src, SeqCst, SeqCst)
+                            .is_ok();
+                    return Ok(Some(u64::from(!stored)));
+                }
+                1 => cell.swap(src, SeqCst),
+                0 => cell.fetch_add(src, SeqCst),
+                4 => cell.fetch_xor(src, SeqCst),
+                12 => cell.fetch_and(src, SeqCst),
+                8 => cell.fetch_or(src, SeqCst),
+                16 => signed32(cell).fetch_min(src as i32, SeqCst) as u32,
+                20 => signed32(cell).fetch_max(src as i32, SeqCst) as u32,
+                24 => cell.fetch_min(src, SeqCst),
+                28 => cell.fetch_max(src, SeqCst),
+                _ => return Ok(None),
+            };
+            i64::from(old as i32) as u64
+        }))
     }
 
     /// The OP-FP instructions; false for an encoding outside F and D.

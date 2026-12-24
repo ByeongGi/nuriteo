@@ -10,6 +10,7 @@ export const KERNEL_RUNTIME_MANIFEST = `${KERNEL_RUNTIME_ROOT}/manifest.json`;
 export const KERNEL_RUNTIME_FILES = {
   kernelWorker: "kernel-worker.js",
   kernelWasm: "kernel.wasm",
+  cpuEmulator: "rv64-emu.wasm",
   processWorker: "process-worker.js",
   nodeLib: "node-lib.bin",
   nodeNative: "node-native.wasm",

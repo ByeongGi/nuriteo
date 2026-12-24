@@ -4,13 +4,15 @@
  * copied to the user's home, run by path through a shell pipe, and stopped with ^C on the PTY.
  * A ripgrep built for wasm32-wasip1 runs too when `pnpm build:wasi-ripgrep` has built one or
  * `NURITEO_RG_WASM` names one, and so does the WALI probe (tests/fixtures/wali-probe) when
- * `pnpm build:wali-probe` has built it.
+ * `pnpm build:wali-probe` has built it. riscv64 Linux binaries run through the CPU emulator the
+ * product ships when `pnpm build:elf-fixtures` has fetched and built some.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { findElfFixtures, TEST_INTERPRETER } from "../../../../tests/fixtures/elf/build.ts";
 import { findProbe as findWaliProbe } from "../../../../tests/fixtures/wali-probe/build.ts";
 import { buildProbe } from "../../../../tests/fixtures/wasi-probe/build.ts";
 import { findRipgrep } from "../../../../tests/fixtures/wasi-ripgrep/build.ts";
@@ -42,6 +44,13 @@ fs.copyFileSync(buildProbe().wasm, path.join(programs, "probe.wasm"));
 if (RIPGREP !== undefined) fs.copyFileSync(RIPGREP, path.join(programs, "rg.wasm"));
 const WALI = findWaliProbe();
 if (WALI !== undefined) fs.copyFileSync(WALI, path.join(programs, "wali-probe.wasm"));
+const ELF = findElfFixtures();
+if (ELF !== undefined) {
+  fs.copyFileSync(ELF.busybox, path.join(programs, "busybox"));
+  fs.copyFileSync(ELF.probe, path.join(programs, "rv-probe"));
+  fs.copyFileSync(ELF.dynamicProbe, path.join(programs, "rv-probe-dynamic"));
+  fs.copyFileSync(ELF.musl, path.join(programs, path.basename(TEST_INTERPRETER)));
+}
 for (const name of fs.readdirSync(programs)) fs.chmodSync(path.join(programs, name), 0o755);
 
 const fixtureRoot = await buildFixture();
@@ -98,6 +107,33 @@ try {
     mark = await type(page, "echo status $?");
     await until(page, mark, /\r\nstatus 130\r\n/u);
     check("a WALI program reads its environment and working directory, runs a signal handler, and ends on ^C");
+  }
+
+  if (ELF !== undefined) {
+    mark = await type(page, `${BIN}/busybox uname -m; ${BIN}/busybox sh -c 'echo $((6 * 7)) | ${BIN}/busybox tr 2 9'`);
+    await until(page, mark, /\r\nriscv64\r\n49\r\n/u, 60_000);
+    check("Alpine's riscv64 busybox runs in the Studio terminal: its shell forks and pipes into another");
+
+    mark = await type(page, `${BIN}/rv-probe threads | tail -2`);
+    await until(page, mark, /\r\nin turn: abcd\r\nechoed to a thread\r\n/u, 60_000);
+    check("a riscv64 program runs threads");
+
+    mark = await type(
+      page,
+      `cp ${BIN}/${path.basename(TEST_INTERPRETER)} ${TEST_INTERPRETER} && ${BIN}/rv-probe-dynamic args dynamically linked`
+    );
+    await until(page, mark, /\r\ndynamically\r\nlinked\r\n/u, 60_000);
+    check("the dynamic linker loads a shared libc");
+
+    mark = await type(page, `${BIN}/busybox sh -c 'echo started; ${BIN}/busybox sleep 100'`);
+    for (const started = Date.now(); !/\r\nstarted\r\n/u.test((await screen(page)).slice(mark));) {
+      assert.ok(Date.now() - started < 60_000, "the emulated shell never printed");
+      await page.waitForTimeout(25);
+    }
+    await page.keyboard.press("Control+C");
+    mark = await type(page, "echo status $?");
+    await until(page, mark, /\r\nstatus 130\r\n/u);
+    check("^C on the terminal ends the emulated shell and its child, with status 130");
   }
 
   if (RIPGREP !== undefined) {
