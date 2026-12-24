@@ -126,7 +126,9 @@ const THREADS = 5;
 const MAPPED_COUNT = 6;
 const USED_COUNT = 7;
 const CODE_GENERATION = 8;
-const RANGES = 9;
+const MERGES = 9;
+const REPORT = 10;
+const RANGES = 11;
 /**
  * Ranges each set can hold. A set this fragmented takes a program that maps thousands of
  * regions and frees every other one; `mmap` then fails with no room.
@@ -162,6 +164,24 @@ export class Space {
     const buffer = state ?? new SharedArrayBuffer(this.#codeEnd * 4);
     this.#state = new Int32Array(buffer);
     this.#words = new Uint32Array(buffer);
+  }
+
+  /** Times a translator of any thread made several translated units one. */
+  get merges(): number {
+    return Atomics.load(this.#state, MERGES);
+  }
+
+  noteMerge(): void {
+    Atomics.add(this.#state, MERGES, 1);
+  }
+
+  /** Whether the process says what its translators did when it exits, which a test asks for. */
+  get report(): boolean {
+    return Atomics.load(this.#state, REPORT) !== 0;
+  }
+
+  set report(value: boolean) {
+    Atomics.store(this.#state, REPORT, value ? 1 : 0);
   }
 
   /** Moves when translated code may no longer be what the memory holds. */

@@ -37,6 +37,41 @@ static void *counts(void *arg) {
   return NULL;
 }
 
+/*
+ * Work for long enough that a translator makes its units one: calls of small functions, calls
+ * through a pointer and a switch in a loop, which is what an interpreter's loop is made of.
+ */
+struct work {
+  unsigned long long seed;
+  unsigned long long result;
+};
+
+__attribute__((noinline)) static unsigned long long triple(unsigned long long x) { return x * 3 + 1; }
+__attribute__((noinline)) static unsigned long long halve(unsigned long long x) { return (x >> 1) ^ 0x55; }
+__attribute__((noinline)) static unsigned long long both(unsigned long long x, unsigned long long y) {
+  return triple(x) + halve(y);
+}
+
+static void *worker(void *arg) {
+  struct work *work = arg;
+  unsigned long long (*const table[2])(unsigned long long) = {triple, halve};
+  unsigned long long sum = work->seed;
+  double real = 0.5;
+  for (unsigned long long round = 0; round < 6000000; round += 1) {
+    sum += both(round, sum);
+    sum ^= table[round & 1](sum + round);
+    switch (sum % 5) {
+      case 0: sum += 7; break;
+      case 1: sum = sum << 3 | sum >> 61; break;
+      case 2: real = (real + (double)(sum & 15)) * 0.5; break;
+      case 3: sum -= round; break;
+      default: sum *= 5; break;
+    }
+  }
+  work->result = sum + (unsigned long long)real;
+  return NULL;
+}
+
 int main(int argc, char **argv) {
   const char *mode = argc > 1 ? argv[1] : "";
   pthread_t thread;
@@ -80,6 +115,21 @@ int main(int argc, char **argv) {
     printf("joined %d threads\n", count);
     return 0;
   }
-  fprintf(stderr, "usage: threads main-exits|thread-exits|fork|many\n");
+  if (strcmp(mode, "work") == 0) {
+    pthread_t threads[4];
+    struct work works[4];
+    unsigned long long sum = 0;
+    for (int index = 0; index < 4; index += 1) {
+      works[index].seed = (unsigned long long)index + 1;
+      pthread_create(&threads[index], NULL, worker, &works[index]);
+    }
+    for (int index = 0; index < 4; index += 1) {
+      pthread_join(threads[index], NULL);
+      sum += works[index].result;
+    }
+    printf("worked %llu\n", sum);
+    return 0;
+  }
+  fprintf(stderr, "usage: threads main-exits|thread-exits|fork|many|work\n");
   return 2;
 }

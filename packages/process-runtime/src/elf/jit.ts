@@ -10,11 +10,20 @@
  *
  * - A unit is the basic blocks reachable from one address by direct branches, within a window
  *   around it. Each block is an entry: the function takes the index of the block to start at.
+ *   A branch's target is taken in only when the program was seen to jump there some times: most
+ *   code runs once or never, and translating it costs more than interpreting it.
  * - A jump whose target is not in the unit (a call, a return, a jump through a register) looks
  *   the target up in a table in the memory and, when another unit has it, tail-calls that
  *   unit. Otherwise it returns to `run`, which enters the target in the table or interprets.
  * - The interpreter looks its jumps up in the same table, to hand over to translated code, and
  *   counts the visits to the addresses it does not find: one visited often is translated.
+ * - Code that stays in its unit runs about as the machine would run it; a chain stores every
+ *   register and loads it again. So one chain in some thousands is a sample of which unit went
+ *   to which, and units that chain to each other often are made one unit (`#sample`, `#merge`),
+ *   inside which a call is a branch.
+ * - The engine compiles a function quickly and badly at first, and well only after it ran a
+ *   while. A merged unit takes the place of its parts once it is compiled well, which the time
+ *   its idle loop takes tells (`#spin`, `#ask`).
  * - Translated code is assumed not to change. The address space counts changes to the pages
  *   code was translated from (`Space.codeGeneration`), and every unit is dropped when it moves.
  */
@@ -24,23 +33,25 @@ import type { Machine } from "./machine.ts";
 import type { Space } from "./space.ts";
 
 /** Why a unit returned: to be dispatched again at `pc`, at an `ecall`, or for the interpreter to run the instruction at `pc`. */
-const LEFT = { dispatch: 0, ecall: 1, interpret: 7, chain: 2 } as const;
+const LEFT = { dispatch: 0, ecall: 1, interpret: 7, chain: 2, sample: 8 } as const;
 
 /** Offsets in the `Cpu` struct of crates/rv64-emu/src/lib.rs. */
-const CPU = { x: 0, f: 256, pc: 512, executed: 544 } as const;
+const CPU = { x: 0, f: 256, pc: 512, fcsr: 520, executed: 544 } as const;
 const FLOOR = 4096;
 
 /** How far from its seed a unit may reach, and how much it may hold. */
 const WINDOW_BEFORE = 8 * 1024;
 const WINDOW_AFTER = 24 * 1024;
 const MAX_BLOCKS = 400;
-const MAX_INSTRUCTIONS = 4000;
+const MAX_INSTRUCTIONS = MAX_BLOCKS * 10;
 const MAX_BLOCK_LENGTH = 200;
 /**
  * Times the interpreter must reach an address before the code around it is translated.
  * Translating a block costs what interpreting it some hundreds of times does.
  */
-const HOT = 64;
+const HOT = 256;
+/** Jumps to a branch's target, by the same counts, for a unit to take the target in: the rest is left to become hot itself. */
+const WARM = 8;
 /** Units before everything is dropped and translation starts over. */
 const MAX_UNITS = 4000;
 /** The most instructions asked of one call into translated code or the interpreter. */
@@ -52,8 +63,46 @@ const MAX_FUEL = 0x3fff_ffff;
  */
 const CACHE_SLOTS = 1 << 15;
 const CACHE_BYTES = CACHE_SLOTS * 16;
-/** After the table, the interpreter's count of visits for each slot. */
-const SCRATCH_BYTES = CACHE_BYTES + CACHE_SLOTS * 2;
+/** After the table, the interpreter's count of visits for each slot, and the countdown to the next sample. */
+const COUNTDOWN = CACHE_BYTES + CACHE_SLOTS * 2;
+/** And how many turns the idle loop of a unit takes (see `Jit.#spin`). */
+const SPIN = COUNTDOWN + 4;
+const SCRATCH_BYTES = COUNTDOWN + 8;
+/**
+ * A chain from one unit to another stores the registers and loads them again, which code that
+ * stays in its unit does not. One chain in this many returns to `run` as a sample of who chains
+ * to whom, and two units are made one when the samples between them say that the chains cost
+ * more than the translation: one sample for every so many blocks of the two.
+ */
+const SAMPLE_PERIOD = 4096;
+const BLOCKS_PER_SAMPLE = 8;
+/** Samples between two units for one to be taken along when the other is merged. */
+const NEAR_SAMPLES = 2;
+/** A unit this large is slow to compile well, and runs slowly until it is. */
+const MAX_MERGED_BLOCKS = 600;
+/** Past that, up to this many, for `LARGE_SAMPLES` times the samples: only a program that runs long comes to it. */
+const LARGE_MERGED_BLOCKS = 2000;
+const LARGE_SAMPLES = 4;
+/**
+ * The engine first compiles a function quickly and badly, and well only once it has run for a
+ * while; the well compiled one is some times faster. A merged unit would send code that runs
+ * well compiled back to badly compiled, so it is made, run idle until the engine takes it for
+ * hot, and put in the place of its parts when its idle loop has become fast, or after a while.
+ */
+const PROBE_TURNS = 32768;
+/** A turn of the outer idle loop counts for the size of the function with the engine, which wants about this many bytes. */
+const WARM_BYTES = 16_000_000;
+const PROBE_INTERVAL_MS = 2;
+/**
+ * A loop compiled well takes a fifth of the time or less. Which kind of core runs it changes as
+ * much, so a loop is only ever compared with another one run right before it.
+ */
+const FAST = 0.5;
+const AS_FAST = 1.7;
+const PATIENCE_MS = 50;
+const PATIENCE_MS_PER_BLOCK = 1;
+/** An entry no unit has as a block: its idle loop. */
+const IDLE = 0x7fff_ffff;
 
 const I32 = 0x7f;
 const I64 = 0x7e;
@@ -185,12 +234,14 @@ class Unit {
   readonly base: number;
   readonly size: number;
   touched = 0;
+  written = 0;
 
   constructor(starts: ReadonlyMap<number, number>, base: number, size: number) {
     this.starts = starts;
     this.base = base;
     this.size = size;
-    this.count = starts.size;
+    // And the idle loop's.
+    this.count = starts.size + 1;
   }
 
   op(...values: number[]): this {
@@ -234,6 +285,7 @@ class Unit {
   setX(reg: number): this {
     if (reg === 0) return this.op(0x1a);
     this.touched |= 1 << reg;
+    this.written |= 1 << reg;
     return this.set(L.x + reg);
   }
 
@@ -547,6 +599,19 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
     }
     case 0x53:
       return float(unit, d, a, b, kind, high);
+    case 0x73: {
+      // csrrs and csrrc with a zero operand only read, and the float CSRs are fields of `fcsr`.
+      const csr = insn >>> 20;
+      if ((kind & 3) < 2 || a !== 0 || csr < 1 || csr > 3) return false;
+      if (unit === undefined) return true;
+      unit.get(L.cpu).memory(0x29, CPU.fcsr);
+      if (csr === 2) unit.const64(5).op(0x88);
+      unit
+        .const64(csr === 1 ? 0x1f : csr === 2 ? 7 : 0xff)
+        .op(0x83)
+        .setX(d);
+      return true;
+    }
     default:
       return false;
   }
@@ -649,7 +714,7 @@ function kindOf(at: { readonly pc: number; readonly insn: number }): Kind {
     case 0x67:
       return "jalr";
     case 0x73:
-      return insn === 0x73 ? "ecall" : "interpret";
+      return insn === 0x73 ? "ecall" : plain(undefined, at) ? "plain" : "interpret";
     default:
       return plain(undefined, at) ? "plain" : "interpret";
   }
@@ -658,6 +723,15 @@ function kindOf(at: { readonly pc: number; readonly insn: number }): Kind {
 const BRANCH = [0x51, 0x52, 0, 0, 0x53, 0x59, 0x54, 0x5a] as const;
 
 type Hit = { readonly run: UnitFunction; readonly block: number; readonly slot: number };
+/** A unit made of the units at `slots`, not in their place yet. */
+type Merged = {
+  readonly slots: readonly number[];
+  readonly slot: number;
+  readonly run: UnitFunction;
+  readonly blocks: readonly Block[];
+  /** When it was made. */
+  readonly since: number;
+};
 type UnitFunction = (cpu: number, entry: number, fuel: number) => number;
 
 /** Whether the engine has tail calls, which chaining from unit to unit needs. */
@@ -695,6 +769,29 @@ function hasTailCalls(): boolean {
   return WebAssembly.validate(new Uint8Array(body));
 }
 
+type IdleLoop = (turns: number) => number;
+/** Nothing in a loop, to make it count for much with the engine: it compiles a function well after so many bytes of loops. */
+const IDLE_PADDING = 1024;
+
+/** A function that is only the idle loop of a unit, to compare a unit's with. */
+function idleLoop(): IdleLoop {
+  const body = new Bytes().u32(0).byte(0x03, VOID);
+  for (let count = 0; count < IDLE_PADDING; count += 1) body.byte(0x01);
+  body.byte(0x20, 0, 0x41, 1, 0x6b, 0x22, 0, 0x0d, 0, 0x0b, 0x41, 0, 0x0b);
+  const module = new Bytes().byte(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
+  module.section(1, new Bytes().u32(1).byte(0x60).u32(1).byte(I32).u32(1).byte(I32));
+  module.section(3, new Bytes().u32(1).u32(0));
+  module.section(7, new Bytes().u32(1).name("f").byte(0x00).u32(0));
+  module.section(10, new Bytes().u32(1).u32(body.length).append(body));
+  return new WebAssembly.Instance(new WebAssembly.Module(module.take())).exports["f"] as IdleLoop;
+}
+
+function milliseconds(run: () => void): number {
+  const started = performance.now();
+  run();
+  return performance.now() - started;
+}
+
 export class Jit {
   readonly #machine: Machine;
   readonly #space: Space;
@@ -703,7 +800,22 @@ export class Jit {
   readonly #table: WebAssembly.Table;
   /** Where the lookup table is in the guest's address space. */
   readonly #cache: number;
+  /** Chains between two samples. */
+  readonly #period: number;
+  /** How much of the usual wait a merged unit gets to be compiled well. */
+  readonly #patience: number;
   #hits = new Map<number, Hit>();
+  /** The block starts of each unit by its slot, the slots of dropped units, and the samples between two units. */
+  #starts = new Map<number, number[]>();
+  #free: number[] = [];
+  #edges = new Map<number, number>();
+  /** Merged units waiting to be compiled well, the slots of their parts, and when they were last asked. */
+  #waiting: Merged[] = [];
+  #frozen = new Set<number>();
+  #asked = 0;
+  /** The idle loop alone: compiled well, and before the engine was seen to have done that. */
+  #yardstick: IdleLoop | undefined;
+  #candidate: IdleLoop | undefined;
   /** Addresses a translation was tried from, which is not tried twice. */
   #tried = new Set<number>();
   #units = 0;
@@ -712,20 +824,39 @@ export class Jit {
   #view: DataView;
   #decoded = new Map<number, Instruction>();
   /** Counters for a host that asks how the program ran. */
-  readonly stats = { units: 0, blocks: 0, bytes: 0, flushes: 0, compileMs: 0 };
+  readonly stats = { units: 0, blocks: 0, bytes: 0, flushes: 0, merges: 0, compileMs: 0 };
 
   /**
    * A translator for the hart of `host`, whose memory may have `maxPages` pages; undefined when
-   * there is no room for its lookup table.
+   * there is no room for its lookup table. `samplePeriod` and `patience` are
+   * for a test that wants units merged soon: every so many chains a sample, and no wait with 0.
    */
-  static create(host: ElfHost, maxPages: number): Jit | undefined {
+  static create(
+    host: ElfHost,
+    maxPages: number,
+    options: { readonly samplePeriod?: number; readonly patience?: number } = {}
+  ): Jit | undefined {
     const cache = host.space.map(SCRATCH_BYTES);
     if (cache === undefined) return undefined;
     host.scratch = [cache, SCRATCH_BYTES];
-    return new Jit(host.machine, host.space, maxPages, cache);
+    return new Jit(
+      host.machine,
+      host.space,
+      maxPages,
+      cache,
+      options.samplePeriod ?? SAMPLE_PERIOD,
+      options.patience ?? 1
+    );
   }
 
-  private constructor(machine: Machine, space: Space, maxPages: number, cache: number) {
+  private constructor(
+    machine: Machine,
+    space: Space,
+    maxPages: number,
+    cache: number,
+    period: number,
+    patience: number
+  ) {
     this.#machine = machine;
     this.#space = space;
     this.#maxPages = maxPages;
@@ -734,6 +865,9 @@ export class Jit {
     this.#table = new WebAssembly.Table({ element: "anyfunc", initial: 256 });
     this.#generation = space.codeGeneration;
     this.#view = machine.view;
+    this.#period = period;
+    this.#patience = patience;
+    machine.view.setInt32(cache + COUNTDOWN, period, true);
   }
 
   /** Drops every translation: the code they were made from may have changed. */
@@ -741,7 +875,14 @@ export class Jit {
     this.#hits = new Map();
     this.#tried = new Set();
     this.#units = 0;
+    this.#starts = new Map();
+    this.#free = [];
+    this.#edges = new Map();
+    this.#waiting = [];
+    this.#frozen = new Set();
+    for (let slot = 0; slot < this.#table.length; slot += 1) this.#table.set(slot, null);
     this.#machine.bytes.fill(0, this.#cache, this.#cache + SCRATCH_BYTES);
+    this.#machine.view.setInt32(this.#cache + COUNTDOWN, this.#period, true);
     this.stats.flushes += 1;
   }
 
@@ -758,6 +899,7 @@ export class Jit {
         this.#generation = generation;
         this.#flush();
       }
+      if (this.#waiting.length > 0) this.#ask();
       const { pc } = machine;
       const before = machine.executed;
       const hit = this.#hits.get(pc);
@@ -772,6 +914,7 @@ export class Jit {
         const why = hit.run(machine.cpu, hit.block, Math.min(left, MAX_FUEL));
         left -= Math.max(1, (machine.executed - before) >>> 0);
         if (why === LEFT.ecall) return EXIT.ecall;
+        if (why >= LEFT.sample) this.#sample(why - LEFT.sample, machine.pc);
         if (why === LEFT.interpret) {
           const exit = machine.run(1);
           left -= 1;
@@ -826,6 +969,14 @@ export class Jit {
     return at;
   }
 
+  /**
+   * Whether the program ever jumped to `pc` outside translated code, by the interpreter's counts.
+   * Counts are shared by the addresses of a slot, so this may say yes for one that was not.
+   */
+  #visited(pc: number): boolean {
+    return this.#view.getUint16(this.#cache + CACHE_BYTES + ((pc >>> 1) & (CACHE_SLOTS - 1)) * 2, true) >= WARM;
+  }
+
   /** The blocks reachable from `seed` by direct branches inside the window, in address order. */
   #discover(seed: number): Block[] {
     const [low, high] = [Math.max(FLOOR, seed - WINDOW_BEFORE), seed + WINDOW_AFTER];
@@ -848,9 +999,11 @@ export class Jit {
           if (length === MAX_BLOCK_LENGTH - 1) work.push(next);
           continue;
         }
-        if (kind === "branch") work.push(next, pc + immB(at.insn));
-        else if (kind === "jal") {
-          work.push(pc + immJ(at.insn));
+        if (kind === "branch") {
+          work.push(next);
+          if (this.#visited(pc + immB(at.insn))) work.push(pc + immB(at.insn));
+        } else if (kind === "jal") {
+          if (this.#visited(pc + immJ(at.insn))) work.push(pc + immJ(at.insn));
           // Where the call returns to.
           if (rd(at.insn) !== 0) work.push(next);
         } else if (kind === "jalr") {
@@ -859,6 +1012,11 @@ export class Jit {
         break;
       }
     }
+    return this.#blocks(starts);
+  }
+
+  /** The blocks that start at `starts`, in address order: each ends at a jump, at the next start or at another unit's code. */
+  #blocks(starts: ReadonlySet<number>): Block[] {
     const sorted = [...starts].sort((left, right) => left - right);
     return sorted.map((start, index) => {
       const block: Block = { start, instructions: [], end: start };
@@ -880,10 +1038,162 @@ export class Jit {
     this.#decoded.clear();
     const blocks = this.#discover(seed).filter((block) => block.instructions.length > 0);
     if (blocks.length === 0) return;
+    const { slot, run } = this.#make(blocks);
+    this.#enter(slot, run, blocks);
+    this.#space.noteCode(blocks[0]?.start ?? seed, blocks.at(-1)?.end ?? seed);
+  }
+
+  /** A chain from the unit at slot `from` to `pc` was sampled: the two units are made one when that pays. */
+  #sample(from: number, pc: number): void {
+    this.#machine.view.setInt32(this.#cache + COUNTDOWN, this.#period, true);
+    const to = this.#hits.get(pc)?.slot;
+    if (to === undefined || to === from || this.#frozen.has(from) || this.#frozen.has(to)) return;
+    const [low, high] = from < to ? [from, to] : [to, from];
+    const key = low * 0x1_0000 + high;
+    const count = (this.#edges.get(key) ?? 0) + 1;
+    this.#edges.set(key, count);
+    const sizeOf = (slot: number): number => this.#starts.get(slot)?.length ?? 0;
+    let size = sizeOf(low) + sizeOf(high);
+    const large = size > MAX_MERGED_BLOCKS;
+    const limit = large ? LARGE_MERGED_BLOCKS : MAX_MERGED_BLOCKS;
+    // Too large together never comes true, so the pair is not looked at again.
+    if (size > limit || count * BLOCKS_PER_SAMPLE < size * (large ? LARGE_SAMPLES : 1)) return;
+    // With them, the units either was seen to chain with, the most often first: a merge
+    // translates all of it again, so it takes what it can at once.
+    const group = new Set([low, high]);
+    for (let grown = true; grown;) {
+      grown = false;
+      const near = [...this.#edges]
+        .map(([edge, seen]) => [Math.floor(edge / 0x1_0000), edge % 0x1_0000, seen] as const)
+        .filter(([a, b, seen]) => seen >= NEAR_SAMPLES && group.has(a) !== group.has(b))
+        .sort((left, right) => right[2] - left[2]);
+      for (const [a, b] of near) {
+        const other = group.has(a) ? b : a;
+        if (group.has(other) || this.#frozen.has(other) || size + sizeOf(other) > limit) continue;
+        group.add(other);
+        size += sizeOf(other);
+        grown = true;
+      }
+    }
+    const started = performance.now();
+    this.#merge([...group]);
+    this.stats.compileMs += performance.now() - started;
+  }
+
+  /** Makes one unit of all the blocks of the units at `slots`, to take their place when it is compiled well. */
+  #merge(slots: readonly number[]): void {
+    const starts = new Set(slots.flatMap((slot) => this.#starts.get(slot) ?? []));
+    this.#view = this.#machine.view;
+    this.#decoded.clear();
+    const blocks = this.#blocks(starts).filter((block) => block.instructions.length > 0);
+    const { slot, run, bytes } = this.#make(blocks);
+    const merged: Merged = { slots, slot, run, blocks, since: performance.now() };
+    if (this.#patience === 0) return this.#replace(merged);
+    this.#spin(run, 1, Math.min(0x1_0000, Math.ceil(WARM_BYTES / bytes)));
+    this.#fast();
+    for (const part of slots) this.#frozen.add(part);
+    this.#waiting.push(merged);
+  }
+
+  /**
+   * Runs the idle loop of a unit: `wide` turns around the whole function, each with `turns`
+   * turns of a loop of its own, and no instruction of the program. Returns the milliseconds.
+   */
+  #spin(run: UnitFunction, turns: number, wide: number): number {
+    const { view, cpu } = this.#machine;
+    view.setInt32(this.#cache + SPIN, turns, true);
+    const started = performance.now();
+    run(cpu, IDLE, wide);
+    return performance.now() - started;
+  }
+
+  /** What `PROBE_TURNS` turns of an idle loop take now when it is compiled well; undefined until the engine has compiled one of ours well. */
+  #fast(): number | undefined {
+    if (this.#yardstick === undefined) {
+      if (this.#candidate === undefined) {
+        this.#candidate = idleLoop();
+        this.#candidate(Math.ceil(WARM_BYTES / IDLE_PADDING));
+        return undefined;
+      }
+      const candidate = this.#candidate;
+      // A function made just now is compiled badly, once it has been called.
+      const fresh = idleLoop();
+      fresh(1);
+      const [slow, now] = [milliseconds(() => fresh(PROBE_TURNS)), milliseconds(() => candidate(PROBE_TURNS))];
+      if (now > slow * FAST) return undefined;
+      this.#yardstick = candidate;
+    }
+    const yardstick = this.#yardstick;
+    return milliseconds(() => yardstick(PROBE_TURNS));
+  }
+
+  /** Puts the merged units that are compiled well by now, or have waited long, in the place of their parts. */
+  #ask(): void {
+    const now = performance.now();
+    if (now - this.#asked < PROBE_INTERVAL_MS) return;
+    this.#asked = now;
+    const waiting = this.#waiting;
+    this.#waiting = [];
+    const fast = this.#fast();
+    for (const merged of waiting) {
+      const patience = (PATIENCE_MS + merged.blocks.length * PATIENCE_MS_PER_BLOCK) * this.#patience;
+      const well = fast !== undefined && this.#spin(merged.run, PROBE_TURNS, 1) < fast * AS_FAST;
+      if (well || now - merged.since >= patience) this.#replace(merged);
+      else this.#waiting.push(merged);
+    }
+  }
+
+  /** Drops the parts of `merged` and enters it: they chain to each other no more. */
+  #replace(merged: Merged): void {
+    const { slots } = merged;
+    const { words } = this.#machine;
+    for (const slot of slots) {
+      for (const start of this.#starts.get(slot) ?? []) {
+        this.#hits.delete(start);
+        // Nothing may find the old unit again.
+        const entry = (this.#cache + ((start >>> 1) & (CACHE_SLOTS - 1)) * 16) / 4;
+        if (words[entry] === start) words.fill(0, entry, entry + 4);
+      }
+      this.#starts.delete(slot);
+      this.#table.set(slot, null);
+      this.#free.push(slot);
+      this.#frozen.delete(slot);
+    }
+    // What was seen between the parts and the others is between the new unit and them.
+    const outside = new Map<number, number>();
+    for (const [edge, seen] of [...this.#edges]) {
+      const [a, b] = [Math.floor(edge / 0x1_0000), edge % 0x1_0000];
+      if (!slots.includes(a) && !slots.includes(b)) continue;
+      this.#edges.delete(edge);
+      if (slots.includes(a) && slots.includes(b)) continue;
+      const other = slots.includes(a) ? b : a;
+      outside.set(other, (outside.get(other) ?? 0) + seen);
+    }
+    for (const [other, seen] of outside)
+      this.#edges.set(Math.min(merged.slot, other) * 0x1_0000 + Math.max(merged.slot, other), seen);
+    this.#enter(merged.slot, merged.run, merged.blocks);
+    this.stats.merges += 1;
+    this.#space.noteMerge();
+  }
+
+  /** Enters the unit at `slot` for its blocks: from now on they are found. */
+  #enter(slot: number, run: UnitFunction, blocks: readonly Block[]): void {
+    this.#starts.set(
+      slot,
+      blocks.map((block) => block.start)
+    );
+    blocks.forEach((block, index) => this.#hits.set(block.start, { run, block: index, slot }));
+    this.stats.units += 1;
+    this.stats.blocks += blocks.length;
+  }
+
+  /** Makes a unit of `blocks`, which are in address order, at a slot of the table; nothing finds it yet. */
+  #make(blocks: readonly Block[]): { slot: number; run: UnitFunction; bytes: number } {
+    const seed = blocks[0]?.start ?? 0;
     const { base, size } = this.#machine;
     const starts = new Map(blocks.map((block, index) => [block.start, index]));
     const unit = new Unit(starts, base, size);
-    const slot = this.#units;
+    const slot = this.#free.pop() ?? this.#units++;
     blocks.forEach((block, index) => {
       unit.index = index;
       unit.depth = 0;
@@ -928,7 +1238,7 @@ export class Jit {
       // A block that ran into the next one's start, or stopped at the length limit or at bytes that are no instruction.
       if (open && starts.get(block.end) !== index + 1) unit.goto(block.end);
     });
-    const module = this.#assemble(unit, blocks.length);
+    const module = this.#assemble(unit, blocks.length, slot);
     let run: UnitFunction;
     try {
       const instance = new WebAssembly.Instance(new WebAssembly.Module(module), {
@@ -943,16 +1253,12 @@ export class Jit {
     }
     if (slot >= this.#table.length) this.#table.grow(Math.max(256, this.#table.length));
     this.#table.set(slot, run as unknown as (...args: unknown[]) => unknown);
-    this.#units += 1;
-    blocks.forEach((block, index) => this.#hits.set(block.start, { run, block: index, slot }));
-    this.#space.noteCode(blocks[0]?.start ?? seed, blocks.at(-1)?.end ?? seed);
-    this.stats.units += 1;
-    this.stats.blocks += blocks.length;
     this.stats.bytes += module.byteLength;
+    return { slot, run, bytes: module.byteLength };
   }
 
   /** The module around a unit's code: the registers in, the dispatch, and the registers out. */
-  #assemble(unit: Unit, count: number): Uint8Array<ArrayBuffer> {
+  #assemble(unit: Unit, count: number, slot: number): Uint8Array<ArrayBuffer> {
     const body = new Bytes();
     // Locals: 31 registers and 6 temporaries of 64 bits, 5 of 32 bits, one double.
     body.u32(3).u32(37).byte(I64).u32(5).byte(I32).u32(1).byte(F64);
@@ -969,15 +1275,22 @@ export class Jit {
         .u32(L.x + reg);
     // block $exit, loop $dispatch, one block per entry, and the table of entries.
     body.byte(0x02, VOID, 0x03, VOID);
-    for (let index = 0; index < count; index += 1) body.byte(0x02, VOID);
+    for (let index = 0; index <= count; index += 1) body.byte(0x02, VOID);
     body.byte(0x20).u32(L.entry).byte(0x0e).u32(count);
     for (let index = 0; index < count; index += 1) body.u32(index);
-    // The default, for an entry no block has; `run` passes none.
-    body.u32(0);
+    // The default, for an entry no block has: the idle loop, after the blocks.
+    body.u32(count);
     body.append(unit.code);
-    // The last block's code falls to the end of the loop only if it was not closed, which `translate` does not leave.
-    body.byte(0x00, 0x0b, 0x0b);
-    for (const reg of registers)
+    // The last block's code falls to the end of its wrapper only if it was not closed, which `#make` does not leave.
+    body.byte(0x00, 0x0b);
+    // The idle loop (see `#spin`): turns of its own, then one around the function while the fuel lasts.
+    const turns = this.#machine.base + this.#cache + SPIN;
+    body.byte(0x41).signed(turns).byte(0x28, 0, 0, 0x21).u32(L.wa);
+    body.byte(0x03, VOID, 0x20).u32(L.wa).byte(0x41, 1, 0x6b, 0x22).u32(L.wa).byte(0x0d, 0, 0x0b);
+    body.byte(0x20).u32(L.fuel).byte(0x41, 1, 0x6b, 0x22).u32(L.fuel).byte(0x41, 0, 0x4a, 0x0d, 0);
+    body.byte(0x41, 0, 0x0f);
+    body.byte(0x0b, 0x0b);
+    for (const reg of registers.filter((reg) => (unit.written & (1 << reg)) !== 0))
       body
         .byte(0x20)
         .u32(L.cpu)
@@ -992,6 +1305,15 @@ export class Jit {
     if (this.#chain) {
       // With fuel left, the unit that has the target runs next, without a return to the host.
       body.byte(0x20).u32(L.fuel).byte(0x20).u32(L.count).byte(0x6b, 0x22).u32(L.fuel).byte(0x41, 0, 0x4a, 0x04, VOID);
+      // One chain in `SAMPLE_PERIOD` tells `run` which unit it left.
+      const countdown = this.#machine.base + this.#cache + COUNTDOWN;
+      body.byte(0x41).signed(countdown).byte(0x41).signed(countdown).byte(0x28, 0, 0, 0x41, 1, 0x6b, 0x22).u32(L.wa);
+      body
+        .byte(0x36, 0, 0, 0x20)
+        .u32(L.wa)
+        .byte(0x45, 0x04, VOID, 0x41)
+        .signed(LEFT.sample + slot)
+        .byte(0x0f, 0x0b);
       body
         .byte(0x20)
         .u32(L.pc)

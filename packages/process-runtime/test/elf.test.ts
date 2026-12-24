@@ -179,6 +179,22 @@ async function probe(program: string, { args, input, label }: Case, native = fix
   console.log(`  ok ${label} (${host.signal ?? `exit ${host.status}`})`);
 }
 
+/**
+ * Four threads that each work long enough for their translator to make its units one: the
+ * result is the host's, and the process says that units were merged.
+ */
+async function merged(): Promise<void> {
+  const child = await spawn(machine, ["threads", "work"], { path: THREADS, env: ["NURITEO_TRANSLATOR_REPORT=1"] });
+  const output = await drain(machine, child.stdoutFd);
+  assert.deepEqual(await wait(machine, child.pid), { kind: "exited", code: 0 });
+  const host = spawnSync(fixtures.threadsNative, ["work"], { encoding: "utf8" });
+  const report = /^translator: (\d+) merges\n$/m.exec(output);
+  assert.ok(report, `no report of the translator in ${JSON.stringify(output)}`);
+  assert.equal(output.replace(report[0], ""), host.stdout, "threads work");
+  assert.ok(Number(report[1]) > 0, "no units were merged");
+  console.log(`  ok four threads work in merged units (${report[1]} merges)`);
+}
+
 try {
   await put(PROBE, new Uint8Array(fs.readFileSync(fixtures.probe)), 0o755);
   await put(THREADS, new Uint8Array(fs.readFileSync(fixtures.threads)), 0o755);
@@ -196,6 +212,7 @@ try {
   for (const entry of CASES) await probe(PROBE, entry);
   console.log("a process with threads ends and forks as on the host");
   for (const entry of THREAD_CASES) await probe(THREADS, entry, fixtures.threadsNative);
+  await merged();
   console.log("so does one the dynamic linker loads");
   for (const entry of CASES.filter(({ label }) => DYNAMIC.has(label))) await probe(DYNAMIC_PROBE, entry);
 
@@ -212,5 +229,5 @@ try {
   await shutdown(machine);
 }
 console.log(
-  `riscv64 Linux programs run on the kernel (${CASES.length + THREAD_CASES.length + DYNAMIC.size} cases and a script)`
+  `riscv64 Linux programs run on the kernel (${CASES.length + THREAD_CASES.length + DYNAMIC.size + 1} cases and a script)`
 );
