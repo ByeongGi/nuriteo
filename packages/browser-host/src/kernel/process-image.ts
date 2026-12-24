@@ -10,6 +10,8 @@ export type ProcessImage = {
   readonly argv: readonly string[];
   readonly envp: readonly string[];
   readonly kind: ImageKind;
+  /** For the child of `nuriteo_fork`: the token its parent passed, by which the runner finds the program state to resume. */
+  readonly resume?: number;
 };
 
 /** Services the kernel asks of the host for processes. None of them may call back into the kernel. */
@@ -45,6 +47,8 @@ export function decodeProcessImage(bytes: Uint8Array): ProcessImage {
   const path = string();
   const argv = strings();
   const envp = strings();
+  const resumes = u32() !== 0;
+  const token = u32();
   if (at !== bytes.byteLength) throw new RangeError(`process image has ${bytes.byteLength - at} trailing bytes`);
-  return { path, argv, envp, kind };
+  return { path, argv, envp, kind, ...(resumes ? { resume: token } : {}) };
 }

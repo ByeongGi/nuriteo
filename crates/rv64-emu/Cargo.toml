@@ -1,0 +1,16 @@
+[package]
+name = "rv64-emu"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+# The workspace's cast_possible_truncation deny is left out: an instruction decoder truncates
+# on purpose in most of its lines.
+[lints.rust]
+missing_docs = "deny"

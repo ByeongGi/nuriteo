@@ -1,9 +1,11 @@
 import { chromium } from "@playwright/test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs";
 
+import { findElfFixtures, TEST_INTERPRETER } from "../../fixtures/elf/build.ts";
 import { findGit } from "../../fixtures/wali-git/build.ts";
 import { findLibcProbe } from "../../fixtures/wali-libc/build.ts";
 import { findRustProbe } from "../../fixtures/wali-rust/build.ts";
@@ -22,6 +24,8 @@ const libcPath = findLibcProbe()?.wasm;
 /** git and the Rust probe built for WALI, when `pnpm build:wali-git` and `pnpm build:wali-rust` have run. */
 const gitPath = findGit();
 const rustPath = findRustProbe()?.wasm;
+/** riscv64 Linux programs and the CPU emulator that runs them, when `pnpm build:elf-fixtures` has run. */
+const elf = findElfFixtures();
 const RUNS = Number(process.env["RUNS"] ?? "5");
 const SPAWNS = Number(process.env["SPAWNS"] ?? "60");
 /** A site path for the process runner; defaults to the unbundled test entry. */
@@ -66,7 +70,11 @@ try {
   );
   for (const [name, file] of [
     ["wali-git.wasm", gitPath],
-    ["wali-rust-probe.wasm", rustPath]
+    ["wali-rust-probe.wasm", rustPath],
+    ["rv64-emu.wasm", elf?.emulator],
+    ["elf-busybox.wasm", elf?.busybox],
+    ["elf-probe.wasm", elf?.dynamicProbe],
+    ["elf-musl.wasm", elf?.musl]
   ] as const) {
     await page.route(`**/${name}`, (route) =>
       route.fulfill({
@@ -77,7 +85,7 @@ try {
   }
   await page.goto(baseUrl, { waitUntil: "load" });
   const result = await page.evaluate(
-    async ({ runs, spawns, entry, wali, libc, git, rust }) => {
+    async ({ runs, spawns, entry, wali, libc, git, rust, elf, interpreter }) => {
       const { KernelWorkerClient } = await import("/packages/browser-host/src/kernel/kernel-worker-client.ts");
       const { AsyncClient, attachChannel } = await import("/packages/protocol/src/kernel-channel/index.ts");
       const { asyncSys, waitStatus } = await import("/packages/protocol/src/sys/index.ts");
@@ -94,7 +102,12 @@ try {
           onMessage: (listener) => kernelWorker.addEventListener("message", (event) => listener(event.data))
         });
         await client.boot(await WebAssembly.compileStreaming(fetch("/kernel_wasm.wasm")), {
-          runner: { entry: new URL(entry, location.href).href, programs: [...PROGRAMS.keys()] }
+          runner: {
+            entry: new URL(entry, location.href).href,
+            programs: [...PROGRAMS.keys()],
+            // The CPU emulator, compiled once here and handed to every runner.
+            ...(elf ? { shared: { rv64: await WebAssembly.compileStreaming(fetch("/rv64-emu.wasm")) } } : {})
+          }
         });
         const opened = await client.spawn();
         const shell = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
@@ -337,6 +350,27 @@ try {
           rustRuns.push(await capture("/workspace/rust-probe.wasm", argv, ["HOME=/home/user"]));
         }
       }
+      // riscv64 Linux binaries through the CPU emulator: Alpine's busybox as a shell that forks
+      // and execs, and a program the dynamic linker loads.
+      const elfRuns: { text: string; status: unknown }[] = [];
+      if (elf) {
+        await shell.mkdirat(AT.AT_FDCWD, "/home/user/rv", 0o755);
+        await install("/elf-busybox.wasm", "/home/user/rv/busybox");
+        for (const applet of ["sh", "seq", "sort", "tr", "md5sum", "uname"]) {
+          await shell.symlinkat("busybox", AT.AT_FDCWD, `/home/user/rv/${applet}`);
+        }
+        await install("/elf-musl.wasm", interpreter);
+        await install("/elf-probe.wasm", "/home/user/rv/probe");
+        const script = [
+          "uname -m",
+          "seq 1 2000 | sort -rn | tr '\\n' ' ' | md5sum",
+          '(exit 3) || echo "subshell $?"',
+          "trap 'echo got TERM' TERM; kill -TERM $$",
+          'echo "captured $(echo inner | tr a-z A-Z)"'
+        ].join("; ");
+        elfRuns.push(await capture("/home/user/rv/sh", ["sh", "-c", script], ["PATH=/home/user/rv"]));
+        elfRuns.push(await capture("/home/user/rv/probe", ["probe", "format"], []));
+      }
       const snapshot = await client.processes();
       kernelWorker.terminate();
 
@@ -362,6 +396,7 @@ try {
         libcRuns,
         gitRun,
         rustRuns,
+        elfRuns,
         snapshot,
         bench
       };
@@ -373,7 +408,9 @@ try {
       wali: waliPath !== undefined,
       libc: libcPath !== undefined,
       git: gitPath !== undefined,
-      rust: rustPath !== undefined
+      rust: rustPath !== undefined,
+      elf: elf !== undefined,
+      interpreter: TEST_INTERPRETER
     }
   );
 
@@ -480,6 +517,20 @@ try {
       "Rust's std::process::Command in Chrome"
     );
     for (const run of result.rustRuns) assert.deepEqual(run.status, { kind: "exited", code: 0 });
+  }
+  if (elf !== undefined) {
+    const [script, dynamic] = result.elfRuns;
+    const sorted = `${Array.from({ length: 2000 }, (_, index) => 2000 - index).join(" ")} `;
+    const digest = crypto.createHash("md5").update(sorted).digest("hex");
+    assert.equal(
+      script?.text,
+      `riscv64\n${digest}  -\nsubshell 3\ngot TERM\ncaptured INNER\n`,
+      "Alpine's riscv64 busybox forks, execs, pipes and takes a signal in Chrome"
+    );
+    assert.deepEqual(script?.status, { kind: "exited", code: 0 });
+    const host = spawnSync(elf.native, ["format"], { encoding: "utf8" });
+    assert.equal(dynamic?.text, host.stdout + host.stderr, "a dynamically linked riscv64 program in Chrome");
+    assert.deepEqual(dynamic?.status, { kind: "exited", code: 0 });
   }
   assert.deepEqual(
     result.snapshot.processes.map((process) => process.runner),

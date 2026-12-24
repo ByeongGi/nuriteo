@@ -1,0 +1,596 @@
+//! A user-mode RV64GC interpreter: the CPU under Linux programs built for riscv64.
+//!
+//! [`Cpu::run`] executes instructions against a [`Memory`] until one needs the host: `ecall`
+//! (a system call, which the caller answers through the registers), `ebreak`, an instruction
+//! outside RV64IMAFDC with Zicsr and Zifencei, or an access outside the memory. There is one
+//! hart and no privileged state; `lr`/`sc` pairs always see their reservation unless another
+//! `sc` or `lr` moved it.
+//!
+//! Built for `wasm32-unknown-unknown`, the crate exports one machine per instance (see `wasm`).
+
+mod compressed;
+mod float;
+mod memory;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+
+pub use compressed::expand;
+pub use memory::{FLOOR, Fault, Memory};
+
+use float::{bits_double, box_bits, box_single, double, single};
+
+/// Why [`Cpu::run`] returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Exit {
+    /// The instruction budget ran out; `pc` is the next instruction.
+    Budget = 0,
+    /// `ecall`: the system call is in `a7` and `a0` to `a5`; `pc` is past the instruction.
+    Ecall = 1,
+    /// `ebreak`; `pc` is at the instruction.
+    Break = 2,
+    /// An instruction the interpreter does not have; `pc` is at it.
+    Illegal = 3,
+    /// An access outside the memory, at the address in [`Cpu::fault`]; `pc` is at the instruction.
+    Fault = 4,
+}
+
+/// The register state of the hart. The layout is fixed: the wasm host reads and writes it in place.
+#[derive(Debug, Clone)]
+#[repr(C)]
+pub struct Cpu {
+    /// `x0` to `x31`; `x0` stays zero.
+    pub x: [u64; 32],
+    /// `f0` to `f31` as bit patterns.
+    pub f: [u64; 32],
+    /// The next instruction.
+    pub pc: u64,
+    /// `fcsr`: the exception flags in bits 0 to 4 and the rounding mode in bits 5 to 7.
+    pub fcsr: u64,
+    /// The address of the last [`Exit::Fault`].
+    pub fault: u64,
+    /// The address `lr` reserved, or `u64::MAX`.
+    pub reservation: u64,
+    /// Instructions executed so far.
+    pub executed: u64,
+}
+
+/// The expansion of every 16-bit instruction, so decoding one is a load.
+#[derive(Debug)]
+pub struct Tables {
+    expanded: Box<[u32]>,
+}
+
+impl Tables {
+    /// Builds the tables.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            expanded: (0..=u16::MAX).map(expand).collect(),
+        }
+    }
+}
+
+impl Default for Tables {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// What one instruction asks of the loop.
+enum Step {
+    Next,
+    Leave(Exit),
+}
+
+const NO_RESERVATION: u64 = u64::MAX;
+
+impl Default for Cpu {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Cpu {
+    /// A hart with every register zero.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            x: [0; 32],
+            f: [0; 32],
+            pc: 0,
+            fcsr: 0,
+            fault: 0,
+            reservation: NO_RESERVATION,
+            executed: 0,
+        }
+    }
+
+    /// Executes up to `budget` instructions.
+    pub fn run(&mut self, memory: &Memory, tables: &Tables, budget: u64) -> Exit {
+        let mut left = budget;
+        let exit = loop {
+            if left == 0 {
+                break Exit::Budget;
+            }
+            left -= 1;
+            match self.step(memory, tables) {
+                Ok(Step::Next) => {}
+                Ok(Step::Leave(exit)) => break exit,
+                Err(Fault(addr)) => {
+                    self.fault = addr;
+                    break Exit::Fault;
+                }
+            }
+        };
+        self.executed += budget - left;
+        exit
+    }
+
+    #[inline(always)]
+    fn set(&mut self, rd: usize, value: u64) {
+        if rd != 0 {
+            self.x[rd] = value;
+        }
+    }
+
+    #[inline(always)]
+    fn step(&mut self, memory: &Memory, tables: &Tables) -> Result<Step, Fault> {
+        let pc = self.pc;
+        let low = memory.read16(pc)?;
+        let (insn, len) = if low & 3 == 3 {
+            (memory.read32(pc)?, 4)
+        } else {
+            (tables.expanded[usize::from(low)], 2)
+        };
+        let rd = ((insn >> 7) & 31) as usize;
+        let rs1 = ((insn >> 15) & 31) as usize;
+        let rs2 = ((insn >> 20) & 31) as usize;
+        let f3 = (insn >> 12) & 7;
+        let f7 = insn >> 25;
+        let imm_i = i64::from((insn as i32) >> 20) as u64;
+        let a = self.x[rs1];
+        let b = self.x[rs2];
+        let mut next = pc.wrapping_add(len);
+        match insn & 0x7f {
+            0x37 => self.set(rd, i64::from((insn & 0xffff_f000) as i32) as u64),
+            0x17 => self.set(
+                rd,
+                pc.wrapping_add(i64::from((insn & 0xffff_f000) as i32) as u64),
+            ),
+            0x6f => {
+                let imm = (((insn as i32) >> 31) << 20) as u32
+                    | (insn & 0xf_f000)
+                    | ((insn >> 20) & 1) << 11
+                    | ((insn >> 21) & 0x3ff) << 1;
+                self.set(rd, next);
+                next = pc.wrapping_add(i64::from(imm as i32) as u64);
+            }
+            0x67 => {
+                let target = a.wrapping_add(imm_i) & !1;
+                self.set(rd, next);
+                next = target;
+            }
+            0x63 => {
+                let taken = match f3 {
+                    0 => a == b,
+                    1 => a != b,
+                    4 => (a as i64) < (b as i64),
+                    5 => (a as i64) >= (b as i64),
+                    6 => a < b,
+                    7 => a >= b,
+                    _ => return Ok(Step::Leave(Exit::Illegal)),
+                };
+                if taken {
+                    let imm = (((insn as i32) >> 31) << 12) as u32
+                        | ((insn >> 7) & 1) << 11
+                        | ((insn >> 25) & 0x3f) << 5
+                        | ((insn >> 8) & 0xf) << 1;
+                    next = pc.wrapping_add(i64::from(imm as i32) as u64);
+                }
+            }
+            0x03 => {
+                let addr = a.wrapping_add(imm_i);
+                let value = match f3 {
+                    0 => i64::from(memory.read8(addr)? as i8) as u64,
+                    1 => i64::from(memory.read16(addr)? as i16) as u64,
+                    2 => i64::from(memory.read32(addr)? as i32) as u64,
+                    3 => memory.read64(addr)?,
+                    4 => u64::from(memory.read8(addr)?),
+                    5 => u64::from(memory.read16(addr)?),
+                    6 => u64::from(memory.read32(addr)?),
+                    _ => return Ok(Step::Leave(Exit::Illegal)),
+                };
+                self.set(rd, value);
+            }
+            0x23 => {
+                let imm =
+                    i64::from((((insn as i32) >> 25) << 5) | ((insn >> 7) & 31) as i32) as u64;
+                let addr = a.wrapping_add(imm);
+                match f3 {
+                    0 => memory.write8(addr, b as u8)?,
+                    1 => memory.write16(addr, b as u16)?,
+                    2 => memory.write32(addr, b as u32)?,
+                    3 => memory.write64(addr, b)?,
+                    _ => return Ok(Step::Leave(Exit::Illegal)),
+                }
+            }
+            0x13 => {
+                let shamt = (insn >> 20) & 63;
+                let value = match f3 {
+                    0 => a.wrapping_add(imm_i),
+                    1 if f7 >> 1 == 0 => a << shamt,
+                    2 => u64::from((a as i64) < (imm_i as i64)),
+                    3 => u64::from(a < imm_i),
+                    4 => a ^ imm_i,
+                    5 if f7 >> 1 == 0 => a >> shamt,
+                    5 if f7 >> 1 == 0x10 => ((a as i64) >> shamt) as u64,
+                    6 => a | imm_i,
+                    7 => a & imm_i,
+                    _ => return Ok(Step::Leave(Exit::Illegal)),
+                };
+                self.set(rd, value);
+            }
+            0x1b => {
+                let shamt = (insn >> 20) & 31;
+                let word = a as u32;
+                let value = match (f3, f7) {
+                    (0, _) => word.wrapping_add(imm_i as u32),
+                    (1, 0) => word << shamt,
+                    (5, 0) => word >> shamt,
+                    (5, 0x20) => ((word as i32) >> shamt) as u32,
+                    _ => return Ok(Step::Leave(Exit::Illegal)),
+                };
+                self.set(rd, i64::from(value as i32) as u64);
+            }
+            0x33 => {
+                let value = match (f7, f3) {
+                    (0, 0) => a.wrapping_add(b),
+                    (0x20, 0) => a.wrapping_sub(b),
+                    (0, 1) => a << (b & 63),
+                    (0, 2) => u64::from((a as i64) < (b as i64)),
+                    (0, 3) => u64::from(a < b),
+                    (0, 4) => a ^ b,
+                    (0, 5) => a >> (b & 63),
+                    (0x20, 5) => ((a as i64) >> (b & 63)) as u64,
+                    (0, 6) => a | b,
+                    (0, 7) => a & b,
+                    (1, 0) => a.wrapping_mul(b),
+                    (1, 1) => ((i128::from(a as i64) * i128::from(b as i64)) >> 64) as u64,
+                    (1, 2) => ((i128::from(a as i64) * i128::from(b)) >> 64) as u64,
+                    (1, 3) => ((u128::from(a) * u128::from(b)) >> 64) as u64,
+                    (1, 4) => match b as i64 {
+                        0 => u64::MAX,
+                        divisor => (a as i64).wrapping_div(divisor) as u64,
+                    },
+                    (1, 5) => a.checked_div(b).unwrap_or(u64::MAX),
+                    (1, 6) => match b as i64 {
+                        0 => a,
+                        divisor => (a as i64).wrapping_rem(divisor) as u64,
+                    },
+                    (1, 7) => a.checked_rem(b).unwrap_or(a),
+                    _ => return Ok(Step::Leave(Exit::Illegal)),
+                };
+                self.set(rd, value);
+            }
+            0x3b => {
+                let (a, b) = (a as u32, b as u32);
+                let value = match (f7, f3) {
+                    (0, 0) => a.wrapping_add(b),
+                    (0x20, 0) => a.wrapping_sub(b),
+                    (0, 1) => a << (b & 31),
+                    (0, 5) => a >> (b & 31),
+                    (0x20, 5) => ((a as i32) >> (b & 31)) as u32,
+                    (1, 0) => a.wrapping_mul(b),
+                    (1, 4) => match b as i32 {
+                        0 => u32::MAX,
+                        divisor => (a as i32).wrapping_div(divisor) as u32,
+                    },
+                    (1, 5) => a.checked_div(b).unwrap_or(u32::MAX),
+                    (1, 6) => match b as i32 {
+                        0 => a,
+                        divisor => (a as i32).wrapping_rem(divisor) as u32,
+                    },
+                    (1, 7) => a.checked_rem(b).unwrap_or(a),
+                    _ => return Ok(Step::Leave(Exit::Illegal)),
+                };
+                self.set(rd, i64::from(value as i32) as u64);
+            }
+            // fence and fence.i: one hart, and nothing is cached.
+            0x0f => {}
+            0x73 => match (insn, f3) {
+                (0x73, _) => {
+                    self.pc = next;
+                    return Ok(Step::Leave(Exit::Ecall));
+                }
+                (0x0010_0073, _) => return Ok(Step::Leave(Exit::Break)),
+                (_, 0 | 4) => return Ok(Step::Leave(Exit::Illegal)),
+                _ => {
+                    let Some(value) = self.csr(insn, rd, rs1, f3) else {
+                        return Ok(Step::Leave(Exit::Illegal));
+                    };
+                    self.set(rd, value);
+                }
+            },
+            0x2f => {
+                let Some(value) = self.atomic(memory, insn, a, b)? else {
+                    return Ok(Step::Leave(Exit::Illegal));
+                };
+                self.set(rd, value);
+            }
+            0x07 => {
+                let addr = a.wrapping_add(imm_i);
+                self.f[rd] = match f3 {
+                    2 => box_bits(memory.read32(addr)?),
+                    3 => memory.read64(addr)?,
+                    _ => return Ok(Step::Leave(Exit::Illegal)),
+                };
+            }
+            0x27 => {
+                let imm =
+                    i64::from((((insn as i32) >> 25) << 5) | ((insn >> 7) & 31) as i32) as u64;
+                let addr = a.wrapping_add(imm);
+                match f3 {
+                    2 => memory.write32(addr, self.f[rs2] as u32)?,
+                    3 => memory.write64(addr, self.f[rs2])?,
+                    _ => return Ok(Step::Leave(Exit::Illegal)),
+                }
+            }
+            op @ (0x43 | 0x47 | 0x4b | 0x4f) => {
+                let (x, y, z) = (self.f[rs1], self.f[rs2], self.f[(insn >> 27) as usize]);
+                // fmadd, fmsub, fnmsub, fnmadd: the product's and the addend's signs.
+                let (negate_product, negate_addend) = match op {
+                    0x43 => (false, false),
+                    0x47 => (false, true),
+                    0x4b => (true, false),
+                    _ => (true, true),
+                };
+                self.f[rd] = match f7 & 3 {
+                    0 => {
+                        let x = if negate_product {
+                            -single(x)
+                        } else {
+                            single(x)
+                        };
+                        let z = if negate_addend { -single(z) } else { single(z) };
+                        box_single(x.mul_add(single(y), z))
+                    }
+                    1 => {
+                        let x = if negate_product {
+                            -double(x)
+                        } else {
+                            double(x)
+                        };
+                        let z = if negate_addend { -double(z) } else { double(z) };
+                        bits_double(x.mul_add(double(y), z))
+                    }
+                    _ => return Ok(Step::Leave(Exit::Illegal)),
+                };
+            }
+            0x53 => {
+                if !self.float(insn, rd, rs1, rs2, f3, f7) {
+                    return Ok(Step::Leave(Exit::Illegal));
+                }
+            }
+            _ => return Ok(Step::Leave(Exit::Illegal)),
+        }
+        self.pc = next;
+        Ok(Step::Next)
+    }
+
+    /// Zicsr on the floating-point CSRs and the user counters; the old value, or `None` for any other CSR.
+    fn csr(&mut self, insn: u32, rd: usize, rs1: usize, f3: u32) -> Option<u64> {
+        let csr = insn >> 20;
+        let old = match csr {
+            1 => self.fcsr & 0x1f,
+            2 => (self.fcsr >> 5) & 7,
+            3 => self.fcsr & 0xff,
+            // cycle, time and instret all count instructions.
+            0xc00..=0xc02 => self.executed,
+            _ => return None,
+        };
+        let operand = if f3 & 4 == 0 { self.x[rs1] } else { rs1 as u64 };
+        // csrrs and csrrc with a zero operand only read.
+        let new = match f3 & 3 {
+            1 => operand,
+            2 if rs1 != 0 => old | operand,
+            3 if rs1 != 0 => old & !operand,
+            _ => return Some(old),
+        };
+        let _ = rd;
+        match csr {
+            1 => self.fcsr = (self.fcsr & !0x1f) | (new & 0x1f),
+            2 => self.fcsr = (self.fcsr & !0xe0) | ((new & 7) << 5),
+            3 => self.fcsr = new & 0xff,
+            _ => return None,
+        }
+        Some(old)
+    }
+
+    /// The A extension; the value for `rd`, or `None` for an encoding it does not have.
+    fn atomic(
+        &mut self,
+        memory: &Memory,
+        insn: u32,
+        addr: u64,
+        src: u64,
+    ) -> Result<Option<u64>, Fault> {
+        let wide = match (insn >> 12) & 7 {
+            2 => false,
+            3 => true,
+            _ => return Ok(None),
+        };
+        let load = |memory: &Memory| -> Result<u64, Fault> {
+            Ok(if wide {
+                memory.read64(addr)?
+            } else {
+                i64::from(memory.read32(addr)? as i32) as u64
+            })
+        };
+        let store = |memory: &Memory, value: u64| {
+            if wide {
+                memory.write64(addr, value)
+            } else {
+                memory.write32(addr, value as u32)
+            }
+        };
+        let funct5 = insn >> 27;
+        match funct5 {
+            // lr
+            2 => {
+                let value = load(memory)?;
+                self.reservation = addr;
+                return Ok(Some(value));
+            }
+            // sc
+            3 => {
+                let held = self.reservation == addr;
+                self.reservation = NO_RESERVATION;
+                if held {
+                    store(memory, src)?;
+                }
+                return Ok(Some(u64::from(!held)));
+            }
+            _ => {}
+        }
+        let old = load(memory)?;
+        let narrow = |value: u64| {
+            if wide {
+                value
+            } else {
+                i64::from(value as i32) as u64
+            }
+        };
+        let (old_s, src_s) = (narrow(old) as i64, narrow(src) as i64);
+        let (old_u, src_u) = if wide {
+            (old, src)
+        } else {
+            (u64::from(old as u32), u64::from(src as u32))
+        };
+        let new = match funct5 {
+            1 => src,
+            0 => old.wrapping_add(src),
+            4 => old ^ src,
+            12 => old & src,
+            8 => old | src,
+            16 => old_s.min(src_s) as u64,
+            20 => old_s.max(src_s) as u64,
+            24 => old_u.min(src_u),
+            28 => old_u.max(src_u),
+            _ => return Ok(None),
+        };
+        store(memory, new)?;
+        Ok(Some(old))
+    }
+
+    /// The OP-FP instructions; false for an encoding outside F and D.
+    fn float(&mut self, insn: u32, rd: usize, rs1: usize, rs2: usize, f3: u32, f7: u32) -> bool {
+        let (x, y) = (self.f[rs1], self.f[rs2]);
+        let rm = if f3 == 7 {
+            ((self.fcsr >> 5) & 7) as u32
+        } else {
+            f3
+        };
+        let kind = rs2 as u32;
+        let _ = insn;
+        match f7 {
+            0x00 => self.f[rd] = box_single(single(x) + single(y)),
+            0x04 => self.f[rd] = box_single(single(x) - single(y)),
+            0x08 => self.f[rd] = box_single(single(x) * single(y)),
+            0x0c => self.f[rd] = box_single(single(x) / single(y)),
+            0x2c => self.f[rd] = box_single(single(x).sqrt()),
+            0x01 => self.f[rd] = bits_double(double(x) + double(y)),
+            0x05 => self.f[rd] = bits_double(double(x) - double(y)),
+            0x09 => self.f[rd] = bits_double(double(x) * double(y)),
+            0x0d => self.f[rd] = bits_double(double(x) / double(y)),
+            0x2d => self.f[rd] = bits_double(double(x).sqrt()),
+            0x10 => {
+                let (x, y) = (single(x).to_bits(), single(y).to_bits());
+                const SIGN: u32 = 1 << 31;
+                self.f[rd] = box_bits(match f3 {
+                    0 => (x & !SIGN) | (y & SIGN),
+                    1 => (x & !SIGN) | (!y & SIGN),
+                    2 => x ^ (y & SIGN),
+                    _ => return false,
+                });
+            }
+            0x11 => {
+                const SIGN: u64 = 1 << 63;
+                self.f[rd] = match f3 {
+                    0 => (x & !SIGN) | (y & SIGN),
+                    1 => (x & !SIGN) | (!y & SIGN),
+                    2 => x ^ (y & SIGN),
+                    _ => return false,
+                };
+            }
+            0x14 => {
+                self.f[rd] = box_single(match f3 {
+                    0 => float::min32(single(x), single(y)),
+                    1 => float::max32(single(x), single(y)),
+                    _ => return false,
+                });
+            }
+            0x15 => {
+                self.f[rd] = bits_double(match f3 {
+                    0 => float::min64(double(x), double(y)),
+                    1 => float::max64(double(x), double(y)),
+                    _ => return false,
+                });
+            }
+            // fcvt.s.d and fcvt.d.s
+            0x20 if kind == 1 => self.f[rd] = box_single(double(x) as f32),
+            0x21 if kind == 0 => self.f[rd] = bits_double(f64::from(single(x))),
+            0x50 | 0x51 => {
+                let (x, y) = if f7 == 0x50 {
+                    (f64::from(single(x)), f64::from(single(y)))
+                } else {
+                    (double(x), double(y))
+                };
+                let value = match f3 {
+                    0 => x <= y,
+                    1 => x < y,
+                    2 => x == y,
+                    _ => return false,
+                };
+                self.set(rd, u64::from(value));
+            }
+            0x60 | 0x61 => {
+                let value = if f7 == 0x60 {
+                    f64::from(single(x))
+                } else {
+                    double(x)
+                };
+                let Some(value) = float::to_int(value, kind, rm) else {
+                    return false;
+                };
+                self.set(rd, value);
+            }
+            0x68 => {
+                let Some(value) = float::single_from_int(self.x[rs1], kind) else {
+                    return false;
+                };
+                self.f[rd] = box_single(value);
+            }
+            0x69 => {
+                let Some(value) = float::double_from_int(self.x[rs1], kind) else {
+                    return false;
+                };
+                self.f[rd] = bits_double(value);
+            }
+            0x70 => match f3 {
+                0 => self.set(rd, i64::from(x as u32 as i32) as u64),
+                1 => self.set(rd, float::class32(single(x))),
+                _ => return false,
+            },
+            0x71 => match f3 {
+                0 => self.set(rd, x),
+                1 => self.set(rd, float::class64(double(x))),
+                _ => return false,
+            },
+            0x78 if f3 == 0 => self.f[rd] = box_bits(self.x[rs1] as u32),
+            0x79 if f3 == 0 => self.f[rd] = self.x[rs1],
+            _ => return false,
+        }
+        true
+    }
+}

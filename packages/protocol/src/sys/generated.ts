@@ -1058,7 +1058,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 114 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 116 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
   getcwd_bytes(size: number): Uint8Array;
@@ -1175,6 +1175,8 @@ export type Sys = {
   nuriteo_spawn(dirfd: number, path: Path, block: SpawnBlock): number;
   nuriteo_sigtake(): { readonly sig: number; readonly info: TakenSignal | null };
   nuriteo_fcntl_lock(fd: number, cmd: number, lock: Flock): Flock;
+  nuriteo_fork(token: number): number;
+  nuriteo_exec(dirfd: number, path: Path, block: SpawnBlock): never;
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -1985,5 +1987,21 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [fd, cmd, input(lock_), output(Flock.size)];
     },
     (result) => Flock.decode(outputAt(result, 0))
+  ),
+  nuriteo_fork: spec<Sys["nuriteo_fork"]>(
+    32772,
+    (_room, [token]) => [token],
+    (result) => result.value
+  ),
+  nuriteo_exec: spec<Sys["nuriteo_exec"]>(
+    32773,
+    (_room, [dirfd, path, block]) => {
+      const path_ = cstring(path);
+      const block_ = spawnBlock(block);
+      return [dirfd, input(path_), input(block_), block_.byteLength];
+    },
+    () => {
+      throw new Error("nuriteo_exec returned");
+    }
   )
 };

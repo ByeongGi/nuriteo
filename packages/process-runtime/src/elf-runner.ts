@@ -1,0 +1,204 @@
+import { SyscallError } from "../../protocol/src/kernel-channel/index.ts";
+import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
+import { syncSys } from "../../protocol/src/sys/index.ts";
+import type { Sys } from "../../protocol/src/sys/index.ts";
+import { Killed } from "./runner.ts";
+import type { Program, ProgramContext } from "./runner.ts";
+import { Orphaned, resume } from "./elf/fork.ts";
+import { ElfHost } from "./elf/host.ts";
+import { load, NotRunnable } from "./elf/image.ts";
+import type { Loaded } from "./elf/image.ts";
+import { EXIT, Machine, REG } from "./elf/machine.ts";
+import { PAGE, pageUp, Space } from "./elf/space.ts";
+
+const { at: AT, open: O, signal: SIG } = SYSCALL_FLAGS;
+
+/** The status a shell reports for a file it found but could not run. */
+const CANNOT_RUN = 126;
+const READ_CHUNK = 1 << 20;
+/** Bytes of guest address space; pages are committed only as the program touches them. */
+const ADDRESS_SPACE = 1 << 30;
+const STACK_SIZE = 8 << 20;
+/** Room the heap may grow into before the mappings start. */
+const HEAP_ROOM = 256 << 20;
+/** Instructions between looks at the signal word. */
+const SLICE = 1 << 20;
+
+const AUX = {
+  null: 0,
+  phdr: 3,
+  phent: 4,
+  phnum: 5,
+  pagesz: 6,
+  base: 7,
+  flags: 8,
+  entry: 9,
+  uid: 11,
+  euid: 12,
+  gid: 13,
+  egid: 14,
+  platform: 15,
+  hwcap: 16,
+  clktck: 17,
+  secure: 23,
+  random: 25,
+  execfn: 31
+} as const;
+/** The `AT_HWCAP` of RV64GC: one bit per extension letter. */
+const HWCAP = [..."imafdc"].reduce((bits, letter) => bits | (1 << (letter.charCodeAt(0) - 97)), 0);
+const PLATFORM = "riscv64";
+
+const encoder = new TextEncoder();
+
+function readFile(sys: Sys, path: string | Uint8Array): Uint8Array {
+  const fd = sys.openat(AT.AT_FDCWD, path, O.O_RDONLY | O.O_CLOEXEC, 0);
+  try {
+    const chunks: Uint8Array[] = [];
+    let length = 0;
+    for (let chunk = sys.read(fd, READ_CHUNK); chunk.byteLength > 0; chunk = sys.read(fd, READ_CHUNK)) {
+      chunks.push(chunk.slice());
+      length += chunk.byteLength;
+    }
+    const bytes = new Uint8Array(length);
+    let at = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, at);
+      at += chunk.byteLength;
+    }
+    return bytes;
+  } finally {
+    sys.close(fd);
+  }
+}
+
+/** The emulator module the host shares with every runner, if it gave one. */
+function emulator(shared: unknown): WebAssembly.Module | undefined {
+  if (typeof shared !== "object" || shared === null || !("rv64" in shared)) return undefined;
+  return shared.rv64 instanceof WebAssembly.Module ? shared.rv64 : undefined;
+}
+
+/**
+ * Lays out the initial stack below `top` as the kernel does for `execve`: the strings, then
+ * `argc`, the argument and environment pointers, and the auxiliary vector. Returns the stack pointer.
+ */
+function startStack(
+  machine: Machine,
+  top: number,
+  argv: readonly string[],
+  envp: readonly string[],
+  loaded: Loaded,
+  sys: Sys,
+  path: string
+): number {
+  const { bytes, view } = machine;
+  let sp = top;
+  const push = (data: Uint8Array): number => {
+    sp -= data.byteLength + 1;
+    bytes.set(data, sp);
+    bytes[sp + data.byteLength] = 0;
+    return sp;
+  };
+  const execfn = push(encoder.encode(path));
+  const platform = push(encoder.encode(PLATFORM));
+  const random = push(sys.getrandom(15, 0));
+  const args = argv.map((arg) => push(encoder.encode(arg)));
+  const vars = envp.map((entry) => push(encoder.encode(entry)));
+  const aux: readonly (readonly [number, number])[] = [
+    [AUX.phdr, loaded.phdr],
+    [AUX.phent, loaded.phent],
+    [AUX.phnum, loaded.phnum],
+    [AUX.pagesz, PAGE],
+    [AUX.base, loaded.base],
+    [AUX.flags, 0],
+    [AUX.entry, loaded.programEntry],
+    [AUX.uid, sys.getuid()],
+    [AUX.euid, sys.geteuid()],
+    [AUX.gid, sys.getgid()],
+    [AUX.egid, sys.getegid()],
+    [AUX.platform, platform],
+    [AUX.hwcap, HWCAP],
+    [AUX.clktck, 100],
+    [AUX.secure, 0],
+    [AUX.random, random],
+    [AUX.execfn, execfn],
+    [AUX.null, 0]
+  ];
+  const words = [args.length, ...args, 0, ...vars, 0, ...aux.flat()];
+  sp -= words.length * 8;
+  sp -= sp % 16;
+  words.forEach((word, index) => view.setBigUint64(sp + index * 8, BigInt(word), true));
+  return sp;
+}
+
+/**
+ * Runs the riscv64 Linux program at `image.path` on the emulator the host shared: loads it and
+ * its interpreter, builds the stack, and then alternates running instructions with answering
+ * system calls and delivering signals. The program ends through `exit`; a fault ends it as the
+ * signal Linux would send.
+ */
+export const elfProgram: Program = (context: ProgramContext): number => {
+  const { image, raw } = context;
+  const name = image.argv[0] ?? image.path;
+  const sys = syncSys(raw);
+  const refuse = (reason: string): number => {
+    sys.write(2, encoder.encode(`${name}: ${reason}\n`));
+    return CANNOT_RUN;
+  };
+  const module = emulator(context.shared);
+  if (module === undefined) return refuse("cannot run a Linux binary: this host has no CPU emulator");
+  const machine = Machine.create(module, ADDRESS_SPACE);
+  if (machine === undefined) return refuse("no memory for the program's address space");
+  const space = new Space(machine.size - PAGE, (start, end) => machine.bytes.fill(0, start, end));
+  const host = new ElfHost(machine, space, { raw, exit: context.exit });
+
+  if (image.resume !== undefined) {
+    try {
+      resume(host, sys, image.resume);
+    } catch (error) {
+      if (error instanceof Orphaned) throw new Killed(SIG.SIGKILL);
+      throw error;
+    }
+    return run(context, host);
+  }
+  const stackTop = machine.size - PAGE;
+  space.claim(stackTop - STACK_SIZE, stackTop);
+  let loaded: Loaded;
+  try {
+    loaded = load(
+      readFile(sys, image.path),
+      machine.bytes,
+      space,
+      (path) => readFile(sys, path),
+      (end) => space.layout(end, end + HEAP_ROOM, pageUp(end + HEAP_ROOM))
+    );
+  } catch (error) {
+    if (error instanceof NotRunnable) return refuse(error.message);
+    if (error instanceof SyscallError && error.constructor === SyscallError) return refuse(error.message);
+    throw error;
+  }
+  machine.setNumber(REG.sp, startStack(machine, stackTop, image.argv, image.envp, loaded, sys, image.path));
+  machine.pc = loaded.entry;
+  return run(context, host);
+};
+
+/** Alternates running instructions with answering system calls and delivering signals; ends only by `exit`. */
+function run(context: ProgramContext, host: ElfHost): never {
+  const { signals } = context;
+  const { machine } = host;
+  for (;;) {
+    switch (machine.run(SLICE)) {
+      case EXIT.budget:
+        break;
+      case EXIT.ecall:
+        host.syscall();
+        break;
+      case EXIT.break:
+        throw new Killed(SIG.SIGTRAP);
+      case EXIT.illegal:
+        throw new Killed(SIG.SIGILL);
+      default:
+        throw new Killed(SIG.SIGSEGV);
+    }
+    if (signals.pending) host.deliverSignals();
+  }
+}

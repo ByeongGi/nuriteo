@@ -5,7 +5,7 @@ import { CHANNEL_FATAL, CHANNEL_WORD } from "../../protocol/src/kernel-channel/l
 import type { Channel } from "../../protocol/src/kernel-channel/layout.ts";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { parkSys, syncSys } from "../../protocol/src/sys/index.ts";
-import type { AsyncSys, Sys } from "../../protocol/src/sys/index.ts";
+import type { AsyncSys, SyncInvoker, Sys } from "../../protocol/src/sys/index.ts";
 import type { Launch } from "../../browser-host/src/kernel/process-host.ts";
 import { RUNNER_THREAD } from "../../browser-host/src/kernel/worker-runner.ts";
 import type { ProcessImage } from "../../browser-host/src/kernel/process-image.ts";
@@ -32,6 +32,8 @@ export type HostLink = {
 export type ProgramContext = {
   readonly sys: Sys;
   readonly park: AsyncSys;
+  /** The calls without signal delivery, for a program that delivers signals itself: `sys` runs JS handlers around every call. */
+  readonly raw: SyncInvoker;
   readonly argv: readonly string[];
   readonly env: Readonly<Record<string, string>>;
   readonly image: ProcessImage;
@@ -125,6 +127,7 @@ export class Process {
   readonly sys: Sys;
   readonly park: AsyncSys;
   readonly signals: Signals;
+  readonly raw: SyncInvoker;
   readonly #raw: Sys;
   readonly #name: string;
   readonly #thread: boolean;
@@ -138,6 +141,7 @@ export class Process {
     this.#channel = channel;
     const client = new SyncClient(channel);
     const parkClient = new ParkClient(channel);
+    this.raw = client;
     this.#raw = syncSys(client);
     this.#name = launch.image.argv[0] ?? launch.image.path;
     const signals = new Signals(this.#raw, channel.words);
@@ -245,9 +249,14 @@ export async function runProcess(
   // Node lets a worker whose only work is a pending Atomics.waitAsync exit; this keeps it alive.
   setInterval(() => undefined, KEEP_ALIVE_MS);
   void process.watchSignals((error) => process.fail(error));
-  // A wasm image runs from its own bytes; any other is a built-in the kernel named by path.
+  // A wasm or ELF image runs from its own bytes; any other is a built-in the kernel named by path.
+  const { kind } = launch.image;
   const program =
-    launch.image.kind === "wasm" ? (await import("./wasm-runner.ts")).wasmProgram : programs.get(launch.image.path);
+    kind === "wasm"
+      ? (await import("./wasm-runner.ts")).wasmProgram
+      : kind === "elf"
+        ? (await import("./elf-runner.ts")).elfProgram
+        : programs.get(launch.image.path);
   if (program === undefined) {
     process.report(`${launch.image.path}: no such program`);
     return process.exit(NOT_FOUND);
@@ -255,6 +264,7 @@ export async function runProcess(
   const context: ProgramContext = {
     sys: process.sys,
     park: process.park,
+    raw: process.raw,
     argv: launch.image.argv,
     env: environment(launch.image.envp),
     image: launch.image,

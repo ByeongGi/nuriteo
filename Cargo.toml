@@ -2,6 +2,7 @@
 members = [
   "crates/kernel-wasm",
   "crates/nuriteo-server",
+  "crates/rv64-emu",
   "crates/system-conformance",
   "crates/system-core",
   "crates/system-storage",

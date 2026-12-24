@@ -39,7 +39,8 @@ export function parseLaunch(value: unknown): Launch {
       path: fields["path"],
       argv: strings(fields["argv"], "argv"),
       envp: strings(fields["envp"], "envp"),
-      kind: imageKind(fields["kind"])
+      kind: imageKind(fields["kind"]),
+      ...(typeof fields["resume"] === "number" ? { resume: fields["resume"] } : {})
     },
     shared,
     ...(thread === undefined ? {} : { thread })
