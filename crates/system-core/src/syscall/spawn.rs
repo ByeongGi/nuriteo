@@ -1,12 +1,15 @@
 //! `nuriteo_spawn`: `posix_spawn` semantics in one call, and the executable formats it loads.
 
-use super::{Cx, SysResult};
+use super::{CallResult, Cx, Stop, SysResult};
 use crate::abi::{
-    Cloexec, DirFd, Errno, FileAction, NuriteoSpawnArgs, OpenatArgs, PathArg, SpawnRequest,
+    Cloexec, DirFd, Errno, FileAction, NuriteoExecArgs, NuriteoSpawnArgs, OpenatArgs, PathArg,
+    SpawnRequest,
 };
 use crate::file::FdTable;
+use crate::kernel::PROGRAM_PLACEHOLDER;
+use crate::task::control::Started;
 use crate::task::signal::{Action, SigSet};
-use crate::task::{Child, ImageKind, Pid, ProcessImage, TaskId};
+use crate::task::{Child, ExitStatus, ImageKind, Pid, ProcessImage, TaskId};
 use crate::vfs::{FileType, Follow, MAY_EXEC, Vnode};
 
 /// Bytes of an executable the kernel reads to classify it, as Linux `BINPRM_BUF_SIZE`.
@@ -24,6 +27,8 @@ enum Format {
     },
     Wasm,
     Elf,
+    /// The placeholder of a program the host has built in.
+    Builtin,
     /// No format the kernel knows: the host runs it by path or refuses with `ENOEXEC`.
     Other,
 }
@@ -87,7 +92,14 @@ impl Cx<'_> {
         }
         let argv = request.argv.iter().map(|arg| arg.to_vec()).collect();
         let envp = request.envp.iter().map(|var| var.to_vec()).collect();
-        let image = self.load(dirfd, path.as_bytes(), argv, envp)?;
+        let image = self.load(dirfd, path.as_bytes(), argv, envp, Unknown::Host)?;
+        self.become_image(&image);
+        Ok(image)
+    }
+
+    /// The part of an exec that changes the process: `O_CLOEXEC` descriptors close, caught
+    /// signals go back to their defaults, and `image` is what it runs.
+    fn become_image(&mut self, image: &ProcessImage) {
         let fds = std::mem::take(&mut self.proc_mut().fds);
         let (kept, closed): (Vec<_>, Vec<_>) = fds
             .into_entries()
@@ -104,7 +116,78 @@ impl Cx<'_> {
         process.fds = table;
         process.actions = process.actions.exec();
         process.image = image.clone();
-        Ok(image)
+    }
+
+    /// `nuriteo_fork`: a child that is a copy of the caller, whose runner gets `token` to
+    /// find the program state its parent's runner left for it.
+    pub(super) fn fork(&mut self, token: u32) -> SysResult {
+        let parent = self.proc();
+        let cwd = parent.cwd;
+        let image = ProcessImage {
+            resume: Some(token),
+            ..parent.image.clone()
+        };
+        let child = Child {
+            image: image.clone(),
+            fds: parent.fds.clone(),
+            actions: parent.actions.clone(),
+            mask: self.me().mask,
+            start: self.host.monotonic(),
+        };
+        let task = self.tasks.spawn(self.pid, child);
+        self.vfs.acquire(cwd);
+        let pid = Pid::new(task.as_u32());
+        match self.host.start_process(pid, image) {
+            Ok(()) => Ok(i64::from(pid.as_u32())),
+            Err(errno) => {
+                self.discard_child(task, pid);
+                Err(errno)
+            }
+        }
+    }
+
+    /// `nuriteo_exec`: the calling process becomes the program at `path`. Its other threads
+    /// end, every call it has parked is dropped, and the host swaps its runner for one of the
+    /// new image under the same pid. A failure before that leaves the process as it was; a
+    /// host that cannot start the new runner ends it with status 126.
+    pub(super) fn exec(&mut self, a: NuriteoExecArgs<'_>) -> CallResult {
+        let request = a.block;
+        if request.setsid
+            || request.pgroup.is_some()
+            || request.sigmask.is_some()
+            || request.sigdefault != 0
+            || !request.actions.is_empty()
+        {
+            return Err(Errno::EINVAL.into());
+        }
+        let argv = request.argv.iter().map(|arg| arg.to_vec()).collect();
+        let envp = request.envp.iter().map(|var| var.to_vec()).collect();
+        let image = self.load(a.dirfd, a.path.as_bytes(), argv, envp, Unknown::Refuse)?;
+        let pid = self.pid;
+        let main = TaskId::main(pid);
+        let now = self.host.monotonic();
+        for task in self.proc().tasks.clone() {
+            for parked in self.waits.cancel_task(task) {
+                for (_, pinned) in parked.state.pins {
+                    self.sys().release(pinned);
+                }
+            }
+            if task != main {
+                self.tasks.remove_task(task, now);
+            }
+        }
+        self.become_image(&image);
+        // The new runner's channel starts with no signal raised; the kernel's settle raises it again.
+        self.tasks
+            .task_mut(main)
+            .expect("the main task stays")
+            .flagged = false;
+        self.host.stop_process(pid);
+        if self.host.start_process(pid, image).is_err() {
+            self.sys()
+                .exit_with(pid, ExitStatus::Exited(CANNOT_RUN), Started::No);
+        }
+        Err(Stop::Replaced)
     }
 
     fn file_action(&mut self, action: FileAction<'_>) -> Result<(), Errno> {
@@ -157,6 +240,7 @@ impl Cx<'_> {
         path: &[u8],
         mut argv: Vec<Vec<u8>>,
         envp: Vec<Vec<u8>>,
+        unknown: Unknown,
     ) -> Result<ProcessImage, Errno> {
         let mut path = path.to_vec();
         for depth in 0..=MAX_INTERPRETERS {
@@ -187,13 +271,15 @@ impl Cx<'_> {
                 }
                 Format::Wasm => ImageKind::Wasm,
                 Format::Elf => ImageKind::Elf,
-                Format::Other => ImageKind::Script,
+                Format::Other if unknown == Unknown::Refuse => return Err(Errno::ENOEXEC),
+                Format::Builtin | Format::Other => ImageKind::Script,
             };
             return Ok(ProcessImage {
                 path: self.walker().path_of(node)?,
                 argv,
                 envp,
                 kind,
+                resume: None,
             });
         }
         unreachable!("the last depth returns ELOOP")
@@ -228,6 +314,18 @@ impl Cx<'_> {
     }
 }
 
+/// What `load` does with a file in no format the kernel knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unknown {
+    /// The host decides: it may have a program for the path, or refuse the spawn.
+    Host,
+    /// `ENOEXEC`, as `execve` reports it: a shell then runs the file as a script itself.
+    Refuse,
+}
+
+/// The exit status of a process whose new image could not be started, as shells report it.
+const CANNOT_RUN: u8 = 126;
+
 /// Reads the format from the head of an executable, as Linux `binfmt_script` parses `#!`.
 fn classify(head: &[u8]) -> Result<Format, Errno> {
     if head.is_empty() {
@@ -238,6 +336,9 @@ fn classify(head: &[u8]) -> Result<Format, Errno> {
     }
     if head.starts_with(b"\x7fELF") {
         return Ok(Format::Elf);
+    }
+    if head == PROGRAM_PLACEHOLDER {
+        return Ok(Format::Builtin);
     }
     let Some(line) = head.strip_prefix(b"#!") else {
         return Ok(Format::Other);
@@ -294,5 +395,6 @@ mod tests {
         assert_eq!(classify(b"\0asm\x01"), Ok(Format::Wasm));
         assert_eq!(classify(b"\x7fELF"), Ok(Format::Elf));
         assert_eq!(classify(b"plain text"), Ok(Format::Other));
+        assert_eq!(classify(PROGRAM_PLACEHOLDER), Ok(Format::Builtin));
     }
 }

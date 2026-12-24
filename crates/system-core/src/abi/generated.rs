@@ -636,6 +636,10 @@ pub mod nr {
     pub const NURITEO_SIGTAKE: u32 = 0x8002;
     /// `nuriteo_fcntl_lock` (extension).
     pub const NURITEO_FCNTL_LOCK: u32 = 0x8003;
+    /// `nuriteo_fork` (extension).
+    pub const NURITEO_FORK: u32 = 0x8004;
+    /// `nuriteo_exec` (extension).
+    pub const NURITEO_EXEC: u32 = 0x8005;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -974,6 +978,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_SPAWN => ("nuriteo_spawn", Status::Implemented, true),
         nr::NURITEO_SIGTAKE => ("nuriteo_sigtake", Status::Implemented, true),
         nr::NURITEO_FCNTL_LOCK => ("nuriteo_fcntl_lock", Status::Implemented, true),
+        nr::NURITEO_FORK => ("nuriteo_fork", Status::Implemented, true),
+        nr::NURITEO_EXEC => ("nuriteo_exec", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -5721,6 +5727,24 @@ pub struct NuriteoFcntlLockArgs<'f> {
     pub out: Option<&'f mut [u8]>,
 }
 
+/// Arguments of `nuriteo_fork`.
+#[derive(Debug)]
+pub struct NuriteoForkArgs {
+    /// `token` argument.
+    pub token: u32,
+}
+
+/// Arguments of `nuriteo_exec`.
+#[derive(Debug)]
+pub struct NuriteoExecArgs<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `block` argument.
+    pub block: SpawnRequest<'f>,
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -6012,6 +6036,10 @@ pub enum Syscall<'f> {
     NuriteoSigtake(NuriteoSigtakeArgs<'f>),
     /// `nuriteo_fcntl_lock` (0x8003).
     NuriteoFcntlLock(NuriteoFcntlLockArgs<'f>),
+    /// `nuriteo_fork` (0x8004).
+    NuriteoFork(NuriteoForkArgs),
+    /// `nuriteo_exec` (0x8005).
+    NuriteoExec(NuriteoExecArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -6135,6 +6163,8 @@ impl Syscall<'_> {
             Self::NuriteoSpawn(_) => nr::NURITEO_SPAWN,
             Self::NuriteoSigtake(_) => nr::NURITEO_SIGTAKE,
             Self::NuriteoFcntlLock(_) => nr::NURITEO_FCNTL_LOCK,
+            Self::NuriteoFork(_) => nr::NURITEO_FORK,
+            Self::NuriteoExec(_) => nr::NURITEO_EXEC,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -6664,6 +6694,14 @@ pub(super) fn decode_args<'f>(
             cmd: sint(a[1]),
             lock: Flock::decode(r.input(a[2], Flock::SIZE as u64)?),
             out: if a[3] == 0 { None } else { Some(r.output(a[3], Flock::SIZE as u64)?) },
+        }),
+        nr::NURITEO_FORK => Syscall::NuriteoFork(NuriteoForkArgs {
+            token: uint(a[0]),
+        }),
+        nr::NURITEO_EXEC => Syscall::NuriteoExec(NuriteoExecArgs {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path(a[1])?,
+            block: r.spawn_block(a[2], a[3])?,
         }),
         other => Syscall::Unimplemented(other),
     })

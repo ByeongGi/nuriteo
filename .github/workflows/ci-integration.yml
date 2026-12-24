@@ -82,6 +82,8 @@ jobs:
       # The WALI target is tier 3: its standard library is built from source by a pinned nightly.
       - run: rustup toolchain install nightly-2026-12-20 --profile minimal --component rust-src
       - run: pnpm build:wali-rust
+      # riscv64 Linux programs and the CPU emulator; zig and two Alpine packages are fetched by pinned hashes.
+      - run: pnpm build:elf-fixtures
       - run: pnpm test:processes-chrome
       - run: pnpm test:shell-chrome
       - run: pnpm test:network-chrome
@@ -115,6 +117,7 @@ jobs:
       - run: pnpm test:wali
       - run: pnpm test:wali-git
       - run: pnpm test:wali-rust
+      - run: pnpm test:elf
       - run: pnpm build:wasi-ripgrep
       - run: pnpm test:wasi-ripgrep
       - run: pnpm test:kernel-terminal-chrome

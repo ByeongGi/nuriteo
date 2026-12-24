@@ -42,6 +42,8 @@ pub(crate) enum Stop {
     Fail(Errno),
     /// The call waits until one of these keys fires or its deadline passes.
     Block(Vec<WaitKey>),
+    /// The caller's runner was replaced (`nuriteo_exec`): nothing is left to reply to.
+    Replaced,
 }
 
 impl From<Errno> for Stop {
@@ -122,6 +124,7 @@ pub(crate) fn dispatch(
         Syscall::RtSigtimedwait(a) => cx.sigtimedwait(a.set, a.info, a.timeout, a.sigsetsize),
         Syscall::Futex(a) => cx.futex(a),
         Syscall::NuriteoFcntlLock(a) => cx.fcntl_lock(a.fd, a.cmd, a.lock, a.out),
+        Syscall::NuriteoExec(a) => cx.exec(a),
         Syscall::Connect(a) => cx.connect(a.fd, a.addr),
         Syscall::Accept(a) => cx.accept4(a.fd, a.addr, 0),
         Syscall::Accept4(a) => cx.accept4(a.fd, a.addr, a.flags),
@@ -229,6 +232,7 @@ impl Cx<'_> {
             Syscall::Sigaltstack(a) => cx.sigaltstack(a.ss, a.old_ss),
             Syscall::NuriteoSigtake(a) => cx.sigtake(a.info),
             Syscall::NuriteoSpawn(a) => cx.spawn(a),
+            Syscall::NuriteoFork(a) => cx.fork(a.token),
             Syscall::Unimplemented(_) => Err(Errno::ENOSYS),
             Syscall::Ioctl(_)
             | Syscall::Wait4(_)
@@ -237,6 +241,7 @@ impl Cx<'_> {
             | Syscall::RtSigtimedwait(_)
             | Syscall::Futex(_)
             | Syscall::NuriteoFcntlLock(_)
+            | Syscall::NuriteoExec(_)
             | Syscall::Connect(_)
             | Syscall::Accept(_)
             | Syscall::Accept4(_)

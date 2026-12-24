@@ -6,7 +6,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 114 |
+| implemented | 116 |
 | enosys | 181 |
 | not_planned | 15 |
 
@@ -18,6 +18,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x8001 | `nuriteo_spawn` | implemented | posix_spawn of dirfd-relative path with the nuriteo_spawn_attr block: file actions, process group, session, signal mask and defaults; O_CLOEXEC descriptors close; returns the child pid (design 8.2) |
 | 0x8002 | `nuriteo_sigtake` | implemented | dequeues the next signal the caller's handler must run: applies the handler mask and SA_RESETHAND, writes nuriteo_signal (the mask to restore after the handler, then the siginfo), and returns the signal number, or 0 when none is deliverable |
 | 0x8003 | `nuriteo_fcntl_lock` | implemented | fcntl F_GETLK, F_SETLK and F_SETLKW: POSIX record locks on a regular file, owned by the process. The flock travels by value because fcntl's third argument has no pointer form here; F_GETLK writes the conflicting lock, or l_type F_UNLCK, to out, and the other two write the lock as given |
+| 0x8004 | `nuriteo_fork` | implemented | fork for a runner that can copy its own program state: the child is a copy of the calling process (descriptors with their O_CLOEXEC ones, dispositions, mask, working directory, image) and its runner is started with the token in the image, by which the two runners agree on how the child gets the parent's memory. Returns the child pid to the parent; the child's runner resumes the program itself |
+| 0x8005 | `nuriteo_exec` | implemented | execve of dirfd-relative path with the argv and envp of a nuriteo_spawn_attr block, whose other parts must be empty: the process keeps its pid, O_CLOEXEC descriptors close, caught signals reset, its other threads end, and its runner is replaced by one for the new image. Returns only on failure; a file in no format the kernel knows is ENOEXEC |
 
 ## Linux calls
 

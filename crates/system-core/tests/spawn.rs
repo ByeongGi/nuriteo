@@ -79,6 +79,7 @@ fn scripts_resolve_to_their_interpreter_and_the_host_starts_the_image() {
                 .to_vec(),
             envp: vec![b"HOME=/home/user".to_vec()],
             kind: ImageKind::Script,
+            resume: None,
         }
     );
     let wasm = spawn(&mut session, "/tmp/tool.wasm", &SpawnBlock::new(&[b"tool"]));
@@ -207,4 +208,180 @@ fn a_runner_that_vanishes_leaves_a_zombie_killed_by_sigkill() {
         vec![child],
         "a second report changes nothing"
     );
+}
+
+fn fork(session: &mut Session, token: u32) -> i64 {
+    let mut frame = FrameBuilder::new(nr::NURITEO_FORK, 1);
+    frame.arg(0, i64::from(token));
+    session.ret(&frame)
+}
+
+fn exec_frame(path: &str, block: &SpawnBlock) -> FrameBuilder {
+    let bytes = block.encode();
+    let mut frame = FrameBuilder::new(nr::NURITEO_EXEC, 1);
+    frame
+        .arg(0, i64::from(at::AT_FDCWD))
+        .input(1, &cstr(path))
+        .input(2, &bytes)
+        .arg(3, i64::try_from(bytes.len()).expect("small"));
+    frame
+}
+
+fn getfd(session: &mut Session, fd: i64) -> i64 {
+    let mut frame = FrameBuilder::new(nr::FCNTL, 1);
+    frame.arg(0, fd).arg(1, i64::from(fcntl::F_GETFD));
+    session.ret(&frame)
+}
+
+fn handler(session: &mut Session, signal: u32) -> u64 {
+    let mut frame = FrameBuilder::new(nr::RT_SIGACTION, 1);
+    frame.arg(0, i64::from(signal)).output(2, 32).arg(3, 8);
+    let (ret, out) = session.run(&frame);
+    assert_eq!(ret, 0);
+    u64::from_le_bytes(out[..8].try_into().expect("8 bytes"))
+}
+
+#[test]
+fn a_fork_copies_the_process_and_hands_the_token_to_the_childs_runner() {
+    let (mut session, runners) = boot();
+    let pid = spawn(&mut session, "/tmp/tool.wasm", &SpawnBlock::new(&[b"tool"]));
+    session.task = task(pid);
+    session.write_file("/tmp/data", b"abcdef");
+    let private = session.open("/tmp/data", open::O_RDONLY | open::O_CLOEXEC);
+    common::catch(&mut session.kernel, session.task, 10, 0);
+
+    let child = fork(&mut session, 0x0005_0004);
+    assert!(child > 0, "fork returned {child}");
+    let started = runners.started();
+    let (started_pid, image) = started.last().expect("the child's runner started");
+    assert_eq!(i64::from(started_pid.as_u32()), child);
+    assert_eq!(image.path, b"/tmp/tool.wasm");
+    assert_eq!(image.argv, vec![b"tool".to_vec()]);
+    assert_eq!(
+        image.resume,
+        Some(0x0005_0004),
+        "the token reaches the runner"
+    );
+
+    let parent = session.task;
+    session.task = task(child);
+    assert_eq!(session.ret(&FrameBuilder::new(nr::GETPPID, 1)), pid);
+    assert_eq!(
+        getfd(&mut session, private),
+        i64::from(fcntl::FD_CLOEXEC),
+        "O_CLOEXEC descriptors stay"
+    );
+    assert_eq!(handler(&mut session, 10), 0x1000, "handlers stay");
+    let mut read = FrameBuilder::new(nr::READ, 1);
+    read.arg(0, private).output(1, 2).arg(2, 2);
+    assert_eq!(session.run(&read), (2, b"ab".to_vec()));
+    let mut exit = FrameBuilder::new(nr::EXIT_GROUP, 1);
+    exit.arg(0, 3);
+    assert!(matches!(
+        session
+            .kernel
+            .submit(session.task, system_core::wait::Slot::Sync, exit.build()),
+        system_core::wait::SysOutcome::Exited
+    ));
+    session.task = parent;
+    assert_eq!(
+        session.run(&read),
+        (2, b"cd".to_vec()),
+        "the offset is shared with the child"
+    );
+    assert_eq!(wait4(&mut session, child), (child, 3 << 8));
+
+    runners.refuse(Some(Errno::EAGAIN));
+    assert_eq!(fork(&mut session, 1), errno(Errno::EAGAIN));
+    assert_eq!(
+        wait4(&mut session, -1).0,
+        errno(Errno::ECHILD),
+        "a refused fork leaves no child"
+    );
+}
+
+#[test]
+fn an_exec_keeps_the_pid_and_swaps_the_runner() {
+    let (mut session, runners) = boot();
+    session
+        .kernel
+        .install_program(b"/bin/builtin")
+        .expect("installed");
+    let pid = spawn(&mut session, "/tmp/tool.wasm", &SpawnBlock::new(&[b"tool"]));
+    let shell = session.task;
+    session.task = task(pid);
+    session.write_file("/tmp/data", b"abcdef");
+    let kept = session.open("/tmp/data", open::O_RDONLY);
+    let private = session.open("/tmp/data", open::O_RDONLY | open::O_CLOEXEC);
+    common::catch(&mut session.kernel, session.task, 10, 0);
+    common::ignore(&mut session.kernel, session.task, 12);
+
+    // Failures leave the process as it was.
+    let none = SpawnBlock::new(&[b"x"]);
+    assert_eq!(
+        session.ret(&exec_frame("/tmp/missing", &none)),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(
+        session.ret(&exec_frame("/tmp/env", &none)),
+        errno(Errno::ENOEXEC),
+        "a file in no known format is for the caller's shell to run"
+    );
+    let mut moved = SpawnBlock::new(&[b"x"]);
+    moved.pgroup(0);
+    assert_eq!(
+        session.ret(&exec_frame("/tmp/tool.wasm", &moved)),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(getfd(&mut session, private), i64::from(fcntl::FD_CLOEXEC));
+
+    let mut block = SpawnBlock::new(&[b"builtin", b"arg"]);
+    block.env(&[b"A=1"]);
+    let outcome = session.kernel.submit(
+        session.task,
+        system_core::wait::Slot::Sync,
+        exec_frame("/bin/builtin", &block).build(),
+    );
+    assert!(
+        matches!(outcome, system_core::wait::SysOutcome::Exited),
+        "no reply: {outcome:?}"
+    );
+    let child = Pid::from_raw(u32::try_from(pid).expect("a pid"));
+    assert_eq!(runners.stopped(), vec![child], "the old runner is stopped");
+    let started = runners.started();
+    let (started_pid, image) = started.last().expect("the new runner started");
+    assert_eq!(*started_pid, child, "under the same pid");
+    assert_eq!(
+        *image,
+        ProcessImage {
+            path: b"/bin/builtin".to_vec(),
+            argv: vec![b"builtin".to_vec(), b"arg".to_vec()],
+            envp: vec![b"A=1".to_vec()],
+            kind: ImageKind::Script,
+            resume: None,
+        }
+    );
+    assert_eq!(getfd(&mut session, kept), 0, "other descriptors stay");
+    assert_eq!(
+        getfd(&mut session, private),
+        errno(Errno::EBADF),
+        "O_CLOEXEC descriptors close"
+    );
+    assert_eq!(
+        handler(&mut session, 10),
+        0,
+        "caught signals go back to the default"
+    );
+    assert_eq!(handler(&mut session, 12), 1, "ignored signals stay ignored");
+
+    // A host that cannot run the new image ends the process: there is no old program to return to.
+    runners.refuse(Some(Errno::ENOEXEC));
+    let outcome = session.kernel.submit(
+        session.task,
+        system_core::wait::Slot::Sync,
+        exec_frame("/tmp/tool.wasm", &none).build(),
+    );
+    assert!(matches!(outcome, system_core::wait::SysOutcome::Exited));
+    session.task = shell;
+    assert_eq!(wait4(&mut session, pid), (pid, 126 << 8));
 }

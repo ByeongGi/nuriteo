@@ -1,0 +1,1134 @@
+/**
+ * The Linux system call interface of a riscv64 program, on the kernel's. riscv64 uses the same
+ * generic call table and structure layouts as the kernel's aarch64, so most calls go through
+ * as they are: a pointer argument becomes the bytes it points at, and what the kernel writes
+ * goes back into the guest's memory. What differs is listed where it is handled: a few `open`
+ * flags, `struct sigaction`, and everything about the address space, which is the runner's.
+ */
+import { FrameError, SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
+import type { FrameArg } from "../../../protocol/src/kernel-channel/index.ts";
+import {
+  inout,
+  input,
+  iovecIn,
+  iovecOut,
+  msghdrIn,
+  msghdrOut,
+  output
+} from "../../../protocol/src/kernel-channel/frame.ts";
+import type { CallResult } from "../../../protocol/src/kernel-channel/client-slot.ts";
+import { ERRNO, SYSCALL_FLAGS, SYSCALL_NUMBERS as NR } from "../../../protocol/src/syscall-abi.ts";
+import { syncSys } from "../../../protocol/src/sys/index.ts";
+import type { SyncInvoker, Sys } from "../../../protocol/src/sys/index.ts";
+import { fork } from "./fork.ts";
+import type { Cloned } from "./fork.ts";
+import { CPU_STATE, REG } from "./machine.ts";
+import type { Machine } from "./machine.ts";
+import { PAGE, pageUp } from "./space.ts";
+import type { Space } from "./space.ts";
+
+const { at: AT, open: O, signal: SIG, ioctl: IOCTL } = SYSCALL_FLAGS;
+
+/** What the host needs of the process it runs in. */
+export type ElfProcess = {
+  /** The kernel's calls, without signal delivery: the host delivers signals to the guest itself. */
+  readonly raw: SyncInvoker;
+  readonly exit: (code: number) => never;
+};
+
+/** A call that fails without reaching the kernel. */
+class Fault {
+  readonly errno: number;
+  constructor(errno: number) {
+    this.errno = errno;
+  }
+}
+
+const fail = (errno: number): never => {
+  throw new Fault(errno);
+};
+
+/** Bytes one frame carries; buffers are cut to what is left of it. */
+const ROOM = 1 << 19;
+const PATH_MAX = 4096;
+const IOV_MAX = 1024;
+const IOVEC_SIZE = 16;
+const SIGSET_SIZE = 8;
+const SOCKADDR_ROOM = 128;
+const MSGHDR_SIZE = 56;
+const UTS_FIELD = 65;
+const RUSAGE_SIZE = 144;
+const MACHINE = "riscv64";
+
+// riscv64 has the generic values where aarch64, which the kernel follows, has its own:
+// O_DIRECTORY and O_DIRECT trade places, as do O_NOFOLLOW and O_LARGEFILE.
+const OPEN_SWAPS: readonly (readonly [guest: number, kernel: number])[] = [
+  [0o200000, O.O_DIRECTORY],
+  [0o400000, O.O_NOFOLLOW],
+  [0o040000, O.O_DIRECT],
+  [0o100000, O.O_LARGEFILE]
+];
+const SWAPPED = OPEN_SWAPS.reduce((bits, [guest]) => bits | guest, 0);
+
+function openFlagsIn(flags: number): number {
+  return OPEN_SWAPS.reduce((out, [guest, kernel]) => ((flags & guest) === 0 ? out : out | kernel), flags & ~SWAPPED);
+}
+
+function openFlagsOut(flags: number): number {
+  return OPEN_SWAPS.reduce((out, [guest, kernel]) => ((flags & kernel) === 0 ? out : out | guest), flags & ~SWAPPED);
+}
+
+const F_GETFL = 3;
+const F_SETFL = 4;
+const F_GETLK = 5;
+const F_SETLKW = 7;
+const FLOCK_SIZE = 32;
+const PROT_WRITE = 2;
+const MAP_SHARED = 0x01;
+const MAP_FIXED = 0x10;
+const MAP_ANONYMOUS = 0x20;
+const MAP_FIXED_NOREPLACE = 0x10_0000;
+const MREMAP_MAYMOVE = 1;
+const MADV_DONTNEED = 4;
+const FUTEX_CMD = 0x7f;
+const FUTEX_WAIT = 0;
+const FUTEX_WAKE = 1;
+const FUTEX_REQUEUE = 3;
+const FUTEX_CMP_REQUEUE = 4;
+const FUTEX_WAIT_BITSET = 9;
+const FUTEX_WAKE_BITSET = 10;
+const FUTEX_CLOCK_REALTIME = 256;
+const CLOCK_REALTIME = 0;
+const CLOCK_MONOTONIC = 1;
+const TIMER_ABSTIME = 1;
+const PR_SET_NAME = 15;
+const SS_ONSTACK = 1;
+const SS_DISABLE = 2;
+const MINSIGSTKSZ = 2048;
+const POLLIN = 1;
+const POLLPRI = 2;
+const POLLOUT = 4;
+const POLLERR = 8;
+const POLLHUP = 16;
+const POLLNVAL = 32;
+const FD_SETSIZE = 1024;
+const CLONE_VM = 0x100;
+const CLONE_VFORK = 0x4000;
+const CLONE_THREAD = 0x1_0000;
+const CLONE_SETTLS = 0x8_0000;
+const CLONE_PARENT_SETTID = 0x10_0000;
+const CLONE_CHILD_SETTID = 0x100_0000;
+/** The thread pointer, `tp`. */
+const REG_TP = 4;
+/** Strings an `execve` may pass, as Linux's `MAX_ARG_STRINGS` bounds them far above any real use. */
+const MAX_STRINGS = 1 << 16;
+
+/** `struct sigaction` as riscv64 has it: no restorer. The kernel's has one at 16, then the mask. */
+const GUEST_SIGACTION = 24;
+const KERNEL_SIGACTION = 32;
+
+/** The signal frame: a `siginfo_t`, then a `ucontext_t` as riscv64 Linux lays it out. */
+const SIGINFO_SIZE = 128;
+const UC = { stack: 16, sigmask: 40, regs: 176, fp: 432, size: 960 } as const;
+const FRAME_SIZE = SIGINFO_SIZE + UC.size;
+/** `nuriteo_sigtake`'s reply: the handler, its flags and the mask to restore, then the siginfo. */
+const TAKEN = { handler: 0, flags: 8, mask: 16, info: 32, size: 160 } as const;
+
+/** The `ioctl` requests the kernel takes, with what the argument is. */
+const IOCTLS: ReadonlyMap<number, { readonly dir: "in" | "out" | "value" | "none"; readonly size: number }> = new Map(
+  (
+    [
+      ["FIOCLEX", "none", 0],
+      ["FIONCLEX", "none", 0],
+      ["FIONBIO", "in", 4],
+      ["FIOASYNC", "in", 4],
+      ["FIONREAD", "out", 4],
+      ["FIOQSIZE", "out", 8],
+      ["TCGETS", "out", 36],
+      ["TCSETS", "in", 36],
+      ["TCSETSW", "in", 36],
+      ["TCSETSF", "in", 36],
+      ["TIOCGWINSZ", "out", 8],
+      ["TIOCSWINSZ", "in", 8],
+      ["TIOCGPGRP", "out", 4],
+      ["TIOCSPGRP", "in", 4],
+      ["TIOCGSID", "out", 4],
+      ["TIOCGPTN", "out", 4],
+      ["TIOCSPTLCK", "in", 4],
+      ["TIOCOUTQ", "out", 4],
+      ["TIOCSCTTY", "value", 0],
+      ["TIOCNOTTY", "none", 0],
+      ["TIOCGPTPEER", "value", 0],
+      ["TCFLSH", "value", 0],
+      ["TCSBRK", "value", 0],
+      ["TCXONC", "value", 0]
+    ] as const
+  ).map(([name, dir, size]) => [IOCTL[name] >>> 0, { dir, size }])
+);
+
+/** How an output is copied back: all of it, the first `ret` units, all when `ret` is positive, or in sequence up to `ret` bytes. */
+type Written = "all" | "ret" | "pos" | "seq";
+type Out = { readonly addr: number; readonly length: number; readonly written: Written; readonly unit: number };
+
+/** A length: fixed, or `unit` bytes for each of what another argument counts. */
+type Size = number | { readonly arg: number; readonly unit?: number };
+
+/**
+ * What an argument is. `i`, `u` and `l` are an `int`, an `unsigned` and a `long`; a path is a C
+ * string, `path?` one that may be null. The rest point at memory the kernel reads, writes, or both.
+ */
+type Kind =
+  | "i"
+  | "u"
+  | "l"
+  | "path"
+  | "path?"
+  | { readonly in: Size; readonly nullable?: true }
+  | { readonly out: Size; readonly written?: Written; readonly nullable?: true }
+  | { readonly inout: Size }
+  | { readonly iov: "in" | "out"; readonly count: number };
+
+type Call = (host: ElfHost) => number | undefined;
+
+export class ElfHost {
+  readonly machine: Machine;
+  readonly space: Space;
+  readonly #process: ElfProcess;
+  /** The kernel's calls with typed arguments, for the calls made up of several. */
+  readonly sys: Sys;
+  /** The alternate signal stack: its base, size and whether it is disabled. */
+  #altstack = { sp: 0, size: 0, disabled: true };
+  /** A page holding the code a handler returns to, which calls `rt_sigreturn`. */
+  #trampoline = 0;
+
+  constructor(machine: Machine, space: Space, process: ElfProcess) {
+    this.machine = machine;
+    this.space = space;
+    this.#process = process;
+    this.sys = syncSys(process.raw);
+  }
+
+  get altstack(): { readonly sp: number; readonly size: number; readonly disabled: boolean } {
+    return this.#altstack;
+  }
+
+  set altstack(stack: { readonly sp: number; readonly size: number; readonly disabled: boolean }) {
+    this.#altstack = { ...stack };
+  }
+
+  /** What `clone` gives the child besides a copy: 0 from the call, and the stack, thread pointer and tid it asked for. */
+  cloneChild({ flags, stack, tls, ctid }: Cloned, tid: number): void {
+    const { machine } = this;
+    machine.setNumber(REG.a0, 0);
+    if (stack !== 0) machine.setNumber(REG.sp, stack);
+    if ((flags & CLONE_SETTLS) !== 0) machine.setNumber(REG_TP, tls);
+    if ((flags & CLONE_CHILD_SETTID) !== 0 && ctid !== 0) this.fields(ctid, 4).setInt32(0, tid, true);
+  }
+
+  get process(): ElfProcess {
+    return this.#process;
+  }
+
+  get bytes(): Uint8Array {
+    return this.machine.bytes;
+  }
+
+  get view(): DataView {
+    return this.machine.view;
+  }
+
+  int(index: number): number {
+    return this.machine.int(REG.a0 + index);
+  }
+
+  uint(index: number): number {
+    return this.machine.uint(REG.a0 + index);
+  }
+
+  long(index: number): number {
+    return this.machine.long(REG.a0 + index);
+  }
+
+  /** A `long` as the frame takes it: a number while it is exact. */
+  wide(index: number): number | bigint {
+    const value = this.long(index);
+    return Number.isSafeInteger(value) ? value : BigInt.asIntN(64, this.machine.x(REG.a0 + index));
+  }
+
+  /** A pointer argument: an address inside the 32-bit space, or 0. */
+  ptr(index: number): number {
+    if (this.machine.high(REG.a0 + index) !== 0) return fail(ERRNO.EFAULT);
+    return this.uint(index);
+  }
+
+  /** A size or count argument; one too large to be real is as large as anything here gets. */
+  count(index: number): number {
+    return this.machine.high(REG.a0 + index) !== 0 ? 0xffff_ffff : this.uint(index);
+  }
+
+  /** `length` bytes of the guest's memory at `addr`; `EFAULT` when they are not all inside it. */
+  span(addr: number, length: number): Uint8Array {
+    const { bytes } = this;
+    if (length === 0) return bytes.subarray(0, 0);
+    if (addr < PAGE || length < 0 || addr + length > bytes.byteLength) return fail(ERRNO.EFAULT);
+    return bytes.subarray(addr, addr + length);
+  }
+
+  fields(addr: number, length: number): DataView {
+    const bytes = this.span(addr, length);
+    return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+
+  /** The C string at `addr`, with its NUL. */
+  cstring(addr: number): Uint8Array {
+    const { bytes } = this;
+    if (addr < PAGE || addr >= bytes.byteLength) return fail(ERRNO.EFAULT);
+    const end = bytes.indexOf(0, addr);
+    if (end < 0) return fail(ERRNO.EFAULT);
+    if (end - addr >= PATH_MAX) return fail(ERRNO.ENAMETOOLONG);
+    return bytes.subarray(addr, end + 1);
+  }
+
+  /** One kernel call; `outs` says where each output of the reply goes. Returns the kernel's result. */
+  invoke(nr: number, args: readonly FrameArg[], outs: readonly Out[] = []): number {
+    return this.#process.raw.invoke(nr, args, (result: CallResult) => {
+      let left = result.value;
+      result.outputs.forEach((bytes, index) => {
+        const out = outs[index];
+        if (out === undefined) return;
+        let length = out.length;
+        if (out.written === "ret") length = Math.min(length, result.value * out.unit);
+        else if (out.written === "pos") length = result.value > 0 ? length : 0;
+        else if (out.written === "seq") {
+          length = Math.min(length, left);
+          left -= length;
+        }
+        if (length > 0) this.bytes.set(bytes.subarray(0, length), out.addr);
+      });
+      return result.value;
+    });
+  }
+
+  /** Runs system call `a7` and puts its result in `a0`; a call a handler interrupted is set to run again. */
+  syscall(): void {
+    const { machine } = this;
+    const nr = machine.long(REG.a7);
+    let result: number | undefined;
+    try {
+      const call = CALLS.get(nr);
+      result = call === undefined ? -ERRNO.ENOSYS : call(this);
+    } catch (error) {
+      if (error instanceof Fault) result = -error.errno;
+      else if (error instanceof SyscallError && error.errno === SIG.ERESTARTSYS) {
+        // `a0` still holds the first argument: back up to the `ecall`, which runs after the handler.
+        machine.pc -= 4;
+        return;
+      } else if (error instanceof SyscallError && error.constructor === SyscallError) result = -error.errno;
+      else if (error instanceof FrameError) result = -error.errno;
+      else throw error;
+    }
+    if (result !== undefined) machine.setNumber(REG.a0, result);
+  }
+
+  /** Whether `sp` is on the alternate signal stack. */
+  #onAltstack(sp: number): boolean {
+    const { sp: base, size, disabled } = this.#altstack;
+    return !disabled && sp > base && sp <= base + size;
+  }
+
+  sigaltstack(): number {
+    const [next, old] = [this.ptr(0), this.ptr(1)];
+    const sp = this.machine.uint(REG.sp);
+    if (old !== 0) {
+      const fields = this.fields(old, 24);
+      const { sp: base, size, disabled } = this.#altstack;
+      fields.setBigUint64(0, BigInt(base), true);
+      fields.setInt32(8, disabled ? SS_DISABLE : this.#onAltstack(sp) ? SS_ONSTACK : 0, true);
+      fields.setBigUint64(16, BigInt(size), true);
+    }
+    if (next !== 0) {
+      if (this.#onAltstack(sp)) return -ERRNO.EPERM;
+      const fields = this.fields(next, 24);
+      const flags = fields.getInt32(8, true);
+      if ((flags & SS_DISABLE) !== 0) this.#altstack = { sp: 0, size: 0, disabled: true };
+      else {
+        const size = Number(fields.getBigUint64(16, true));
+        if (size < MINSIGSTKSZ) return -ERRNO.ENOMEM;
+        this.#altstack = { sp: Number(fields.getBigUint64(0, true)), size, disabled: false };
+      }
+    }
+    return 0;
+  }
+
+  /**
+   * Takes every signal the kernel has a handler waiting for and sets the guest up to run each:
+   * a frame on its stack with the interrupted registers, the handler's arguments in `a0` to
+   * `a2`, and a return address that calls `rt_sigreturn`. The last taken runs first, as nested
+   * frames do. Returns how many were taken.
+   */
+  deliverSignals(): number {
+    const { machine } = this;
+    let taken = 0;
+    for (;;) {
+      let frameAt = 0;
+      const signal = this.#process.raw.invoke(NR.nuriteo_sigtake, [output(TAKEN.size)], (result: CallResult) => {
+        const reply = result.outputs[0];
+        if (result.value <= 0 || reply === undefined) return 0;
+        const head = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
+        const handler = head.getBigUint64(TAKEN.handler, true);
+        const flags = Number(head.getBigUint64(TAKEN.flags, true));
+        let sp = machine.uint(REG.sp);
+        if ((flags & SIG.SA_ONSTACK) !== 0 && !this.#altstack.disabled && !this.#onAltstack(sp)) {
+          sp = this.#altstack.sp + this.#altstack.size;
+        }
+        frameAt = sp - FRAME_SIZE;
+        frameAt -= frameAt % 16;
+        const frame = this.span(frameAt, FRAME_SIZE);
+        frame.fill(0);
+        frame.set(reply.subarray(TAKEN.info, TAKEN.info + SIGINFO_SIZE));
+        const fields = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+        const uc = SIGINFO_SIZE;
+        fields.setBigUint64(uc + UC.stack, BigInt(this.#altstack.sp), true);
+        fields.setInt32(uc + UC.stack + 8, this.#altstack.disabled ? SS_DISABLE : 0, true);
+        fields.setBigUint64(uc + UC.stack + 16, BigInt(this.#altstack.size), true);
+        fields.setBigUint64(uc + UC.sigmask, head.getBigUint64(TAKEN.mask, true), true);
+        const state = machine.state;
+        // The general registers with pc in x0's place, then the floating-point ones and fcsr.
+        frame.set(state.subarray(CPU_STATE.x, CPU_STATE.x + 256), uc + UC.regs);
+        frame.set(state.subarray(CPU_STATE.pc, CPU_STATE.pc + 8), uc + UC.regs);
+        frame.set(state.subarray(CPU_STATE.f, CPU_STATE.f + 256), uc + UC.fp);
+        frame.set(state.subarray(CPU_STATE.fcsr, CPU_STATE.fcsr + 4), uc + UC.fp + 256);
+        machine.setNumber(REG.a0, result.value);
+        machine.setNumber(REG.a1, frameAt);
+        machine.setNumber(REG.a2, frameAt + uc);
+        machine.setNumber(REG.ra, this.#returnCode());
+        machine.setNumber(REG.sp, frameAt);
+        machine.pc = Number(handler);
+        return result.value;
+      });
+      if (signal === 0) return taken;
+      taken += 1;
+    }
+  }
+
+  /** `rt_sigreturn`: the registers and the mask of the frame at `sp`. */
+  sigreturn(): undefined {
+    const { machine } = this;
+    const uc = machine.uint(REG.sp) + SIGINFO_SIZE;
+    const frame = this.span(uc, UC.size);
+    const state = machine.state;
+    state.set(frame.subarray(UC.regs + 8, UC.regs + 256), CPU_STATE.x + 8);
+    state.set(frame.subarray(UC.regs, UC.regs + 8), CPU_STATE.pc);
+    state.set(frame.subarray(UC.fp, UC.fp + 256), CPU_STATE.f);
+    state.set(frame.subarray(UC.fp + 256, UC.fp + 260), CPU_STATE.fcsr);
+    this.invoke(NR.rt_sigprocmask, [SIG.SIG_SETMASK, input(frame.slice(UC.sigmask, UC.sigmask + 8)), 0, SIGSET_SIZE]);
+    return undefined;
+  }
+
+  #returnCode(): number {
+    if (this.#trampoline === 0) {
+      const at = this.space.map(PAGE);
+      if (at === undefined) return 0;
+      // li a7, 139 (rt_sigreturn); ecall
+      this.view.setUint32(at, 0x08b0_0893, true);
+      this.view.setUint32(at + 4, 0x0000_0073, true);
+      this.#trampoline = at;
+    }
+    return this.#trampoline;
+  }
+
+  /** The trampoline's address, for a fork's child to keep. */
+  get trampoline(): number {
+    return this.#trampoline;
+  }
+
+  set trampoline(at: number) {
+    this.#trampoline = at;
+  }
+}
+
+/** A call that passes through: argument `n` of the guest is argument `n` of the kernel, as `kinds[n]`. */
+function pass(nr: number, ...kinds: readonly Kind[]): Call {
+  return (host) => {
+    const frame: FrameArg[] = [];
+    const outs: Out[] = [];
+    /** Counts cut to the room, by the argument that holds them. */
+    const counts = new Map<number, number>();
+    let room = ROOM;
+    const lengthOf = (size: Size): number => {
+      if (typeof size === "number") return size;
+      const unit = size.unit ?? 1;
+      const count = Math.min(counts.get(size.arg) ?? host.count(size.arg), Math.floor(room / unit));
+      counts.set(size.arg, count);
+      return count * unit;
+    };
+    kinds.forEach((kind, index) => {
+      if (typeof kind === "string") return;
+      const addr = host.ptr(index);
+      if ("iov" in kind) {
+        const count = Math.min(host.count(kind.count), IOV_MAX);
+        const vectors = host.fields(addr, count * IOVEC_SIZE);
+        const spans: { readonly addr: number; readonly length: number }[] = [];
+        for (let at = 0; at < count; at += 1) {
+          const base = vectors.getBigUint64(at * IOVEC_SIZE, true);
+          const asked = vectors.getBigUint64(at * IOVEC_SIZE + 8, true);
+          const length = Math.min(Number(BigInt.asUintN(32, asked)), room);
+          if (asked >> 32n !== 0n || base >> 32n !== 0n) return fail(ERRNO.EFAULT);
+          room -= length;
+          spans.push({ addr: Number(base), length });
+        }
+        counts.set(kind.count, count);
+        if (kind.iov === "in") frame[index] = iovecIn(spans.map((span) => host.span(span.addr, span.length)));
+        else {
+          for (const span of spans) {
+            host.span(span.addr, span.length);
+            outs.push({ ...span, written: "seq", unit: 1 });
+          }
+          frame[index] = iovecOut(spans.map((span) => span.length));
+        }
+        return;
+      }
+      if (addr === 0 && "nullable" in kind) {
+        frame[index] = 0;
+        return;
+      }
+      if ("in" in kind) {
+        const length = lengthOf(kind.in);
+        room -= length;
+        frame[index] = input(host.span(addr, length));
+      } else if ("out" in kind) {
+        const length = lengthOf(kind.out);
+        room -= length;
+        host.span(addr, length);
+        const unit = typeof kind.out === "number" ? 1 : (kind.out.unit ?? 1);
+        outs.push({ addr, length, written: kind.written ?? "all", unit });
+        frame[index] = output(length);
+      } else {
+        const length = lengthOf(kind.inout);
+        room -= length;
+        outs.push({ addr, length, written: "all", unit: 1 });
+        frame[index] = inout(host.span(addr, length));
+      }
+    });
+    kinds.forEach((kind, index) => {
+      if (typeof kind !== "string") return;
+      const counted = counts.get(index);
+      if (counted !== undefined) frame[index] = counted;
+      else if (kind === "i") frame[index] = host.int(index);
+      else if (kind === "u") frame[index] = host.uint(index);
+      else if (kind === "l") frame[index] = host.wide(index);
+      else {
+        const addr = host.ptr(index);
+        frame[index] = addr === 0 && kind === "path?" ? 0 : input(host.cstring(addr));
+      }
+    });
+    return host.invoke(nr, frame, outs);
+  };
+}
+
+const buffer = (arg: number): Kind => ({ out: { arg }, written: "ret" });
+const data = (arg: number): Kind => ({ in: { arg } });
+const SIGMASK: Kind = { in: SIGSET_SIZE, nullable: true };
+const TIMESPEC: Kind = { in: 16, nullable: true };
+
+/** A write goes out in as many frames as it takes, stopping at the first one the kernel cut short. */
+function writeAll(nr: number, positioned: boolean): Call {
+  return (host) => {
+    const [fd, addr, count] = [host.int(0), host.ptr(1), host.count(2)];
+    const bytes = host.span(addr, count);
+    let offset = positioned ? host.long(3) : 0;
+    let done = 0;
+    do {
+      const chunk = bytes.subarray(done, done + ROOM);
+      let wrote: number;
+      try {
+        wrote = host.invoke(
+          nr,
+          positioned ? [fd, input(chunk), chunk.byteLength, offset] : [fd, input(chunk), chunk.byteLength]
+        );
+      } catch (error) {
+        // An error after the first frame ends the write with the bytes already written.
+        if (done > 0 && error instanceof SyscallError && error.constructor === SyscallError) break;
+        throw error;
+      }
+      done += wrote;
+      offset += wrote;
+      if (wrote < chunk.byteLength) break;
+    } while (done < count);
+    return done;
+  };
+}
+
+/** Calls that report an address: the buffer and the `socklen_t` the kernel reads as its size and rewrites. */
+function sized(
+  nr: number,
+  bufferAt: number,
+  lead: (host: ElfHost, room: number) => { args: FrameArg[]; outs: Out[] }
+): Call {
+  return (host) => {
+    const [addr, lengthAt] = [host.ptr(bufferAt), host.ptr(bufferAt + 1)];
+    const capacity = addr === 0 || lengthAt === 0 ? 0 : Math.min(host.fields(lengthAt, 4).getUint32(0, true), ROOM);
+    const { args, outs } = lead(host, ROOM - capacity - 4);
+    if (addr === 0 || lengthAt === 0) return host.invoke(nr, [...args, 0, 0, ...trailing(host, nr)], outs);
+    host.span(addr, capacity);
+    const tail: Out[] = [
+      { addr, length: capacity, written: "all", unit: 1 },
+      { addr: lengthAt, length: 4, written: "all", unit: 1 }
+    ];
+    return host.invoke(
+      nr,
+      [...args, output(capacity), inout(host.span(lengthAt, 4)), ...trailing(host, nr)],
+      [...outs, ...tail]
+    );
+  };
+}
+
+/** `accept4`'s flags come after the address. */
+function trailing(host: ElfHost, nr: number): FrameArg[] {
+  return nr === NR.accept4 ? [host.int(3)] : [];
+}
+
+const fdOnly = (host: ElfHost): { args: FrameArg[]; outs: Out[] } => ({ args: [host.int(0)], outs: [] });
+
+function fcntl(host: ElfHost): number {
+  const [fd, cmd] = [host.int(0), host.int(1)];
+  if (cmd >= F_GETLK && cmd <= F_SETLKW) {
+    const at = host.ptr(2);
+    const lock = host.span(at, FLOCK_SIZE);
+    return host.invoke(
+      NR.nuriteo_fcntl_lock,
+      [fd, cmd, input(lock), output(FLOCK_SIZE)],
+      [{ addr: at, length: cmd === F_GETLK ? FLOCK_SIZE : 0, written: "all", unit: 1 }]
+    );
+  }
+  if (cmd === F_SETFL) return host.invoke(NR.fcntl, [fd, cmd, openFlagsIn(host.int(2))]);
+  const result = host.invoke(NR.fcntl, [fd, cmd, host.wide(2)]);
+  return cmd === F_GETFL ? openFlagsOut(result) : result;
+}
+
+function ioctl(host: ElfHost): number {
+  const [fd, request] = [host.int(0), host.uint(1)];
+  const shape = IOCTLS.get(request);
+  if (shape === undefined) return -ERRNO.ENOTTY;
+  if (shape.dir === "none") return host.invoke(NR.ioctl, [fd, request, 0]);
+  if (shape.dir === "value") return host.invoke(NR.ioctl, [fd, request, host.wide(2)]);
+  const at = host.ptr(2);
+  const bytes = host.span(at, shape.size);
+  if (shape.dir === "in") return host.invoke(NR.ioctl, [fd, request, input(bytes)]);
+  return host.invoke(
+    NR.ioctl,
+    [fd, request, output(shape.size)],
+    [{ addr: at, length: shape.size, written: "all", unit: 1 }]
+  );
+}
+
+/** Reads `length` bytes of `fd` from `offset` into memory at `addr`; what the file does not have stays zero. */
+function loadFile(host: ElfHost, fd: number, offset: number, addr: number, length: number): void {
+  for (let done = 0; done < length;) {
+    const want = Math.min(length - done, ROOM);
+    const got = host.invoke(
+      NR.pread64,
+      [fd, output(want), want, offset + done],
+      [{ addr: addr + done, length: want, written: "ret", unit: 1 }]
+    );
+    if (got === 0) return;
+    done += got;
+  }
+}
+
+function mmap(host: ElfHost): number {
+  const [hint, length, prot, flags, fd, offset] = [
+    host.ptr(0),
+    host.count(1),
+    host.int(2),
+    host.int(3),
+    host.int(4),
+    host.long(5)
+  ];
+  if (length === 0 || offset % PAGE !== 0) return -ERRNO.EINVAL;
+  if (length > host.bytes.byteLength) return -ERRNO.ENOMEM;
+  const anonymous = (flags & MAP_ANONYMOUS) !== 0;
+  // A shared mapping of a file would have to write back to it, which nothing here does.
+  if (!anonymous && (flags & MAP_SHARED) !== 0 && (prot & PROT_WRITE) !== 0) return -ERRNO.ENODEV;
+  let at: number | undefined;
+  if ((flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) !== 0) {
+    if ((flags & MAP_FIXED_NOREPLACE) !== 0 && !host.space.free(hint, hint + pageUp(length))) return -ERRNO.EEXIST;
+    if (!host.space.mapAt(hint, length)) return -ERRNO.ENOMEM;
+    at = hint;
+  } else at = host.space.map(length);
+  if (at === undefined) return -ERRNO.ENOMEM;
+  if (!anonymous) {
+    try {
+      loadFile(host, fd, offset, at, length);
+    } catch (error) {
+      host.space.unmap(at, length);
+      throw error;
+    }
+  }
+  return at;
+}
+
+function mremap(host: ElfHost): number {
+  const [old, oldLength, newLength, flags] = [host.ptr(0), pageUp(host.count(1)), pageUp(host.count(2)), host.int(3)];
+  if (old % PAGE !== 0 || newLength === 0) return -ERRNO.EINVAL;
+  if (!host.space.has(old, oldLength)) return -ERRNO.EFAULT;
+  if (newLength <= oldLength) {
+    host.space.unmap(old + newLength, oldLength - newLength);
+    return old;
+  }
+  if (host.space.free(old + oldLength, old + newLength) && host.space.mapAt(old + oldLength, newLength - oldLength)) {
+    return old;
+  }
+  if ((flags & MREMAP_MAYMOVE) === 0) return -ERRNO.ENOMEM;
+  const at = host.space.map(newLength);
+  if (at === undefined) return -ERRNO.ENOMEM;
+  host.bytes.copyWithin(at, old, old + oldLength);
+  host.space.unmap(old, oldLength);
+  return at;
+}
+
+function madvise(host: ElfHost): number {
+  const [addr, length, advice] = [host.ptr(0), host.count(1), host.int(2)];
+  if (advice === MADV_DONTNEED && host.space.has(addr, length)) host.span(addr, length).fill(0);
+  return 0;
+}
+
+/** A timespec in memory as the bytes of one frame argument. */
+function timespecAt(host: ElfHost, addr: number): FrameArg {
+  return input(host.span(addr, 16));
+}
+
+/**
+ * The process has one thread, so a futex another thread would wake is never woken: a wait
+ * sleeps for its timeout, or until a signal when it has none.
+ */
+function futex(host: ElfHost): number {
+  const [addr, op, value, timeout] = [host.ptr(0), host.int(1), host.uint(2), host.ptr(3)];
+  switch (op & FUTEX_CMD) {
+    case FUTEX_WAIT:
+    case FUTEX_WAIT_BITSET: {
+      if (host.fields(addr, 4).getUint32(0, true) !== value) return -ERRNO.EAGAIN;
+      if (timeout === 0) {
+        host.invoke(NR.ppoll, [0, 0, 0, 0, SIGSET_SIZE]);
+        return -ERRNO.EINTR;
+      }
+      if ((op & FUTEX_CMD) === FUTEX_WAIT) host.invoke(NR.nanosleep, [timespecAt(host, timeout), 0]);
+      else {
+        const clock = (op & FUTEX_CLOCK_REALTIME) !== 0 ? CLOCK_REALTIME : CLOCK_MONOTONIC;
+        host.invoke(NR.clock_nanosleep, [clock, TIMER_ABSTIME, timespecAt(host, timeout), 0]);
+      }
+      return -ERRNO.ETIMEDOUT;
+    }
+    case FUTEX_WAKE:
+    case FUTEX_WAKE_BITSET:
+    case FUTEX_REQUEUE:
+    case FUTEX_CMP_REQUEUE:
+      return 0;
+    default:
+      return -ERRNO.ENOSYS;
+  }
+}
+
+function sigaction(host: ElfHost): number {
+  const [signal, act, old] = [host.int(0), host.ptr(1), host.ptr(2)];
+  let next: FrameArg = 0;
+  if (act !== 0) {
+    const guest = host.span(act, GUEST_SIGACTION);
+    const kernel = new Uint8Array(KERNEL_SIGACTION);
+    kernel.set(guest.subarray(0, 16));
+    kernel.set(guest.subarray(16, 24), 24);
+    next = input(kernel);
+  }
+  if (old !== 0) host.span(old, GUEST_SIGACTION);
+  return host.process.raw.invoke(NR.rt_sigaction, [signal, next, output(KERNEL_SIGACTION), SIGSET_SIZE], (result) => {
+    const kernel = result.outputs[0];
+    if (old !== 0 && kernel !== undefined) {
+      host.bytes.set(kernel.subarray(0, 16), old);
+      host.bytes.set(kernel.subarray(24, 32), old + 16);
+    }
+    return result.value;
+  });
+}
+
+/** `pselect6` as the `ppoll` it is: the kernel has only the latter. */
+function pselect(host: ElfHost): number {
+  const count = host.int(0);
+  if (count < 0 || count > FD_SETSIZE) return -ERRNO.EINVAL;
+  const sets = [host.ptr(1), host.ptr(2), host.ptr(3)];
+  const events = [POLLIN, POLLOUT, POLLPRI];
+  const width = Math.ceil(count / 64) * 8;
+  const wanted = sets.map((at) => (at === 0 ? undefined : host.span(at, width).slice()));
+  const polled: { readonly fd: number; readonly events: number }[] = [];
+  for (let fd = 0; fd < count; fd += 1) {
+    let mask = 0;
+    wanted.forEach((set, index) => {
+      if (set !== undefined && ((set[fd >> 3] ?? 0) & (1 << (fd & 7))) !== 0) mask |= events[index] ?? 0;
+    });
+    if (mask !== 0) polled.push({ fd, events: mask });
+  }
+  const fds = new Uint8Array(polled.length * 8);
+  const fields = new DataView(fds.buffer);
+  polled.forEach(({ fd, events: mask }, index) => {
+    fields.setInt32(index * 8, fd, true);
+    fields.setInt16(index * 8 + 4, mask, true);
+  });
+  const [timeout, sigmask] = [host.ptr(4), host.ptr(5)];
+  // The sixth argument points at the mask's address and its size.
+  const maskAt = sigmask === 0 ? 0 : Number(host.fields(sigmask, 16).getBigUint64(0, true));
+  let ready = 0;
+  const results = wanted.map((set) => (set === undefined ? undefined : new Uint8Array(set.byteLength)));
+  let invalid = false;
+  host.process.raw.invoke(
+    NR.ppoll,
+    [
+      inout(fds),
+      polled.length,
+      timeout === 0 ? 0 : timespecAt(host, timeout),
+      maskAt === 0 ? 0 : input(host.span(maskAt, SIGSET_SIZE)),
+      SIGSET_SIZE
+    ],
+    (result) => {
+      const reply = result.outputs[0];
+      if (reply === undefined) return 0;
+      const out = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
+      polled.forEach(({ fd }, index) => {
+        const revents = out.getInt16(index * 8 + 6, true);
+        if ((revents & POLLNVAL) !== 0) invalid = true;
+        const hits = [revents & (POLLIN | POLLHUP | POLLERR), revents & (POLLOUT | POLLERR), revents & POLLPRI];
+        hits.forEach((hit, which) => {
+          const [asked, set] = [wanted[which], results[which]];
+          if (hit === 0 || asked === undefined || set === undefined) return;
+          if (((asked[fd >> 3] ?? 0) & (1 << (fd & 7))) === 0) return;
+          set[fd >> 3] = (set[fd >> 3] ?? 0) | (1 << (fd & 7));
+          ready += 1;
+        });
+      });
+      return result.value;
+    }
+  );
+  if (invalid) return -ERRNO.EBADF;
+  results.forEach((set, index) => {
+    if (set !== undefined) host.bytes.set(set, sets[index] ?? 0);
+  });
+  return ready;
+}
+
+/** The buffers a guest `msghdr` names: the address, the vectors, and the control bytes. */
+function message(
+  host: ElfHost,
+  at: number
+): {
+  name: number;
+  nameLength: number;
+  spans: { addr: number; length: number }[];
+  control: number;
+  controlLength: number;
+} {
+  const head = host.fields(at, MSGHDR_SIZE);
+  const small = (offset: number): number => {
+    const value = head.getBigUint64(offset, true);
+    return value >> 32n === 0n ? Number(value) : fail(ERRNO.EFAULT);
+  };
+  const count = Math.min(small(24), IOV_MAX);
+  const vectors = host.fields(small(16), count * IOVEC_SIZE);
+  let room = ROOM;
+  const spans = Array.from({ length: count }, (_, index) => {
+    const base = vectors.getBigUint64(index * IOVEC_SIZE, true);
+    const asked = vectors.getBigUint64(index * IOVEC_SIZE + 8, true);
+    if (base >> 32n !== 0n || asked >> 32n !== 0n) return fail(ERRNO.EFAULT);
+    const length = Math.min(Number(asked), room);
+    room -= length;
+    return { addr: Number(base), length };
+  });
+  return { name: small(0), nameLength: head.getUint32(8, true), spans, control: small(32), controlLength: small(40) };
+}
+
+function sendmsg(host: ElfHost): number {
+  const { name, nameLength, spans, control, controlLength } = message(host, host.ptr(1));
+  const frame = msghdrIn(
+    name === 0 ? null : host.span(name, nameLength),
+    spans.map(({ addr, length }) => host.span(addr, length)),
+    host.span(control, control === 0 ? 0 : controlLength)
+  );
+  return host.invoke(NR.sendmsg, [host.int(0), frame, host.uint(2)]);
+}
+
+function recvmsg(host: ElfHost): number {
+  const at = host.ptr(1);
+  const { name, nameLength, spans, control, controlLength } = message(host, at);
+  const nameRoom = name === 0 ? 0 : Math.min(nameLength, SOCKADDR_ROOM);
+  const controlRoom = control === 0 ? 0 : Math.min(controlLength, PAGE);
+  for (const { addr, length } of spans) host.span(addr, length);
+  const frame = msghdrOut(
+    nameRoom,
+    spans.map(({ length }) => length),
+    controlRoom
+  );
+  return host.process.raw.invoke(NR.recvmsg, [host.int(0), frame, host.uint(2)], (result) => {
+    const [header, ...rest] = result.outputs;
+    if (header === undefined) return result.value;
+    const head = new DataView(header.buffer, header.byteOffset, header.byteLength);
+    const guest = host.fields(at, MSGHDR_SIZE);
+    const gotName = head.getUint32(8, true);
+    const gotControl = Number(head.getBigUint64(40, true));
+    const nameBytes = nameRoom > 0 ? rest.shift() : undefined;
+    const controlBytes = controlRoom > 0 ? rest.pop() : undefined;
+    if (nameBytes !== undefined) host.bytes.set(nameBytes.subarray(0, Math.min(gotName, nameRoom)), name);
+    if (controlBytes !== undefined)
+      host.bytes.set(controlBytes.subarray(0, Math.min(gotControl, controlRoom)), control);
+    let left = result.value;
+    rest.forEach((bytes, index) => {
+      const span = spans[index];
+      if (span === undefined) return;
+      const length = Math.min(span.length, left);
+      left -= length;
+      host.bytes.set(bytes.subarray(0, length), span.addr);
+    });
+    guest.setUint32(8, gotName, true);
+    guest.setBigUint64(40, BigInt(gotControl), true);
+    guest.setInt32(48, head.getInt32(48, true), true);
+    return result.value;
+  });
+}
+
+function uname(host: ElfHost): number {
+  const at = host.ptr(0);
+  const result = pass(NR.uname, { out: UTS_FIELD * 6 })(host) ?? 0;
+  if (result === 0) {
+    const machine = host.span(at + UTS_FIELD * 4, UTS_FIELD);
+    machine.fill(0);
+    for (let index = 0; index < MACHINE.length; index += 1) machine[index] = MACHINE.charCodeAt(index);
+  }
+  return result;
+}
+
+/** The real, effective and saved ids, which are all one here. */
+function ids(nr: number): Call {
+  return (host) => {
+    const id = host.invoke(nr, []);
+    for (const index of [0, 1, 2]) host.fields(host.ptr(index), 4).setUint32(0, id, true);
+    return 0;
+  };
+}
+
+/**
+ * `clone` as a fork. The child gets a copy of the memory even when the caller asked to share it
+ * for a `vfork`: a parent that looks for what the child wrote does not find it, which the
+ * `posix_spawn` and `vfork` of musl and glibc do not need. Threads are not here.
+ */
+function clone(host: ElfHost): number {
+  const flags = host.uint(0);
+  if ((flags & CLONE_THREAD) !== 0 || ((flags & CLONE_VM) !== 0 && (flags & CLONE_VFORK) === 0)) return -ERRNO.EAGAIN;
+  // libc's fork passes two arguments: the registers of the others hold whatever was there.
+  const wanted = (flag: number, index: number): number => ((flags & flag) === 0 ? 0 : host.ptr(index));
+  const [stack, ptid] = [host.ptr(1), wanted(CLONE_PARENT_SETTID, 2)];
+  const [tls, ctid] = [wanted(CLONE_SETTLS, 3), wanted(CLONE_CHILD_SETTID, 4)];
+  if ((flags & CLONE_PARENT_SETTID) !== 0) host.span(ptid, 4);
+  const pid = fork(host, host.sys, { flags, stack, tls, ctid });
+  if (pid > 0 && (flags & CLONE_PARENT_SETTID) !== 0) host.fields(ptid, 4).setInt32(0, pid, true);
+  return pid;
+}
+
+const text = new TextDecoder();
+
+/** The strings a null-terminated array of pointers names. */
+function strings(host: ElfHost, at: number): string[] {
+  const found: string[] = [];
+  if (at === 0) return found;
+  for (let index = 0; index < MAX_STRINGS; index += 1) {
+    const pointer = host.fields(at + index * 8, 8).getBigUint64(0, true);
+    if (pointer === 0n) return found;
+    if (pointer >> 32n !== 0n) return fail(ERRNO.EFAULT);
+    found.push(text.decode(host.cstring(Number(pointer)).slice(0, -1)));
+  }
+  return fail(ERRNO.E2BIG);
+}
+
+/** `execve`: on success the kernel replaces this runner, and the call never returns. */
+function execve(host: ElfHost): number {
+  const path = host.cstring(host.ptr(0)).slice(0, -1);
+  return host.sys.nuriteo_exec(AT.AT_FDCWD, path, {
+    argv: strings(host, host.ptr(1)),
+    envp: strings(host, host.ptr(2))
+  });
+}
+
+/** `truncate` by path, which the kernel has only by descriptor. */
+function truncate(host: ElfHost): number {
+  const fd = host.invoke(NR.openat, [AT.AT_FDCWD, input(host.cstring(host.ptr(0))), O.O_WRONLY | O.O_CLOEXEC, 0]);
+  try {
+    return host.invoke(NR.ftruncate, [fd, host.wide(1)]);
+  } finally {
+    host.invoke(NR.close, [fd]);
+  }
+}
+
+const nothing: Call = () => 0;
+
+/** The calls by number. One the table lacks is `ENOSYS`, as it is for a call the kernel lacks. */
+const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
+  [NR.getcwd, pass(NR.getcwd, buffer(1), "u")],
+  [NR.eventfd2, pass(NR.eventfd2, "u", "i")],
+  [NR.epoll_create1, pass(NR.epoll_create1, "i")],
+  [NR.epoll_ctl, pass(NR.epoll_ctl, "i", "i", "i", { in: 16, nullable: true })],
+  [NR.epoll_pwait, pass(NR.epoll_pwait, "i", { out: { arg: 2, unit: 16 }, written: "ret" }, "i", "i", SIGMASK, "u")],
+  [
+    NR.epoll_pwait2,
+    pass(NR.epoll_pwait2, "i", { out: { arg: 2, unit: 16 }, written: "ret" }, "i", TIMESPEC, SIGMASK, "u")
+  ],
+  [NR.dup, pass(NR.dup, "i")],
+  [NR.dup3, pass(NR.dup3, "i", "i", "i")],
+  [NR.fcntl, fcntl],
+  [NR.inotify_init1, pass(NR.inotify_init1, "i")],
+  [NR.inotify_add_watch, pass(NR.inotify_add_watch, "i", "path", "u")],
+  [NR.inotify_rm_watch, pass(NR.inotify_rm_watch, "i", "i")],
+  [NR.ioctl, ioctl],
+  [NR.mkdirat, pass(NR.mkdirat, "i", "path", "u")],
+  [NR.unlinkat, pass(NR.unlinkat, "i", "path", "i")],
+  [NR.symlinkat, pass(NR.symlinkat, "path", "i", "path")],
+  [NR.linkat, pass(NR.linkat, "i", "path", "i", "path", "i")],
+  [NR.statfs, pass(NR.statfs, "path", { out: 120 })],
+  [NR.fstatfs, pass(NR.fstatfs, "i", { out: 120 })],
+  [NR.truncate, truncate],
+  [NR.ftruncate, pass(NR.ftruncate, "i", "l")],
+  [NR.faccessat, pass(NR.faccessat, "i", "path", "i")],
+  [NR.faccessat2, pass(NR.faccessat2, "i", "path", "i", "i")],
+  [NR.chdir, pass(NR.chdir, "path")],
+  [NR.fchdir, pass(NR.fchdir, "i")],
+  [NR.fchmod, pass(NR.fchmod, "i", "u")],
+  [NR.fchmodat, pass(NR.fchmodat, "i", "path", "u")],
+  [NR.fchownat, pass(NR.fchownat, "i", "path", "u", "u", "i")],
+  [NR.fchown, pass(NR.fchown, "i", "u", "u")],
+  [
+    NR.openat,
+    (host) =>
+      host.invoke(NR.openat, [host.int(0), input(host.cstring(host.ptr(1))), openFlagsIn(host.int(2)), host.uint(3)])
+  ],
+  [NR.close, pass(NR.close, "i")],
+  [NR.close_range, pass(NR.close_range, "u", "u", "u")],
+  [NR.pipe2, pass(NR.pipe2, { out: 8 }, "i")],
+  [NR.getdents64, pass(NR.getdents64, "i", buffer(2), "u")],
+  [NR.lseek, pass(NR.lseek, "i", "l", "i")],
+  [NR.read, pass(NR.read, "i", buffer(2), "u")],
+  [NR.write, writeAll(NR.write, false)],
+  [NR.readv, pass(NR.readv, "i", { iov: "out", count: 2 }, "i")],
+  [NR.writev, pass(NR.writev, "i", { iov: "in", count: 2 }, "i")],
+  [NR.pread64, pass(NR.pread64, "i", buffer(2), "u", "l")],
+  [NR.pwrite64, writeAll(NR.pwrite64, true)],
+  [NR.preadv, pass(NR.preadv, "i", { iov: "out", count: 2 }, "i", "l")],
+  [NR.pwritev, pass(NR.pwritev, "i", { iov: "in", count: 2 }, "i", "l")],
+  [NR.pselect6, pselect],
+  [NR.ppoll, pass(NR.ppoll, { inout: { arg: 1, unit: 8 } }, "u", TIMESPEC, SIGMASK, "u")],
+  [NR.readlinkat, pass(NR.readlinkat, "i", "path", buffer(3), "u")],
+  [NR.newfstatat, pass(NR.newfstatat, "i", "path", { out: 128 }, "i")],
+  [NR.fstat, pass(NR.fstat, "i", { out: 128 })],
+  [NR.statx, pass(NR.statx, "i", "path?", "i", "u", { out: 256 })],
+  [NR.sync, pass(NR.sync)],
+  [NR.fsync, pass(NR.fsync, "i")],
+  [NR.fdatasync, pass(NR.fdatasync, "i")],
+  [NR.syncfs, pass(NR.syncfs, "i")],
+  [NR.utimensat, pass(NR.utimensat, "i", "path?", { in: 32, nullable: true }, "i")],
+  [NR.exit, (host) => host.process.exit(host.int(0))],
+  [NR.exit_group, (host) => host.process.exit(host.int(0))],
+  [NR.waitid, pass(NR.waitid, "i", "i", { out: 128, nullable: true }, "i", { out: RUSAGE_SIZE, nullable: true })],
+  [
+    NR.wait4,
+    pass(NR.wait4, "i", { out: 4, written: "pos", nullable: true }, "i", {
+      out: RUSAGE_SIZE,
+      written: "pos",
+      nullable: true
+    })
+  ],
+  [NR.set_tid_address, (host) => host.invoke(NR.gettid, [])],
+  [NR.set_robust_list, nothing],
+  [NR.futex, futex],
+  [NR.nanosleep, (host) => host.invoke(NR.nanosleep, [timespecAt(host, host.ptr(0)), 0])],
+  [NR.clock_gettime, pass(NR.clock_gettime, "i", { out: 16 })],
+  [NR.clock_getres, pass(NR.clock_getres, "i", { out: 16, nullable: true })],
+  [
+    NR.clock_nanosleep,
+    (host) => host.invoke(NR.clock_nanosleep, [host.int(0), host.int(1), timespecAt(host, host.ptr(2)), 0])
+  ],
+  [NR.sched_getaffinity, pass(NR.sched_getaffinity, "i", "u", buffer(1))],
+  [NR.sched_yield, nothing],
+  [NR.kill, pass(NR.kill, "i", "i")],
+  [NR.tkill, pass(NR.tkill, "i", "i")],
+  [NR.tgkill, pass(NR.tgkill, "i", "i", "i")],
+  [NR.sigaltstack, (host) => host.sigaltstack()],
+  [NR.rt_sigsuspend, pass(NR.rt_sigsuspend, { in: SIGSET_SIZE }, "u")],
+  [NR.rt_sigaction, sigaction],
+  [NR.rt_sigprocmask, pass(NR.rt_sigprocmask, "i", SIGMASK, { out: SIGSET_SIZE, nullable: true }, "u")],
+  [NR.rt_sigpending, pass(NR.rt_sigpending, { out: SIGSET_SIZE }, "u")],
+  [
+    NR.rt_sigtimedwait,
+    pass(NR.rt_sigtimedwait, { in: SIGSET_SIZE }, { out: 128, written: "pos", nullable: true }, TIMESPEC, "u")
+  ],
+  [NR.rt_sigreturn, (host) => host.sigreturn()],
+  [NR.times, pass(NR.times, { out: 32, nullable: true })],
+  [NR.setpgid, pass(NR.setpgid, "i", "i")],
+  [NR.getpgid, pass(NR.getpgid, "i")],
+  [NR.getsid, pass(NR.getsid, "i")],
+  [NR.setsid, pass(NR.setsid)],
+  [NR.getgroups, pass(NR.getgroups, "i", { out: { arg: 0, unit: 4 }, written: "ret" })],
+  [NR.uname, uname],
+  [NR.getrlimit, pass(NR.getrlimit, "u", { out: 16 })],
+  [NR.setrlimit, pass(NR.setrlimit, "u", { in: 16 })],
+  [NR.prlimit64, pass(NR.prlimit64, "i", "u", { in: 16, nullable: true }, { out: 16, nullable: true })],
+  [NR.getrusage, (host) => (host.span(host.ptr(1), RUSAGE_SIZE).fill(0), 0)],
+  [NR.umask, pass(NR.umask, "u")],
+  [NR.prctl, (host) => (host.int(0) === PR_SET_NAME ? 0 : -ERRNO.EINVAL)],
+  [NR.gettimeofday, pass(NR.gettimeofday, { out: 16, nullable: true }, { out: 8, nullable: true })],
+  [NR.getpid, pass(NR.getpid)],
+  [NR.getppid, pass(NR.getppid)],
+  [NR.getuid, pass(NR.getuid)],
+  [NR.geteuid, pass(NR.geteuid)],
+  [NR.getgid, pass(NR.getgid)],
+  [NR.getegid, pass(NR.getegid)],
+  [NR.getresuid, ids(NR.getuid)],
+  [NR.getresgid, ids(NR.getgid)],
+  [NR.gettid, pass(NR.gettid)],
+  [NR.sysinfo, pass(NR.sysinfo, { out: 112 })],
+  [NR.socket, pass(NR.socket, "i", "i", "i")],
+  [NR.socketpair, pass(NR.socketpair, "i", "i", "i", { out: 8 })],
+  [NR.bind, pass(NR.bind, "i", data(2), "u")],
+  [NR.listen, pass(NR.listen, "i", "i")],
+  [NR.accept, sized(NR.accept, 1, fdOnly)],
+  [NR.accept4, sized(NR.accept4, 1, fdOnly)],
+  [NR.connect, pass(NR.connect, "i", data(2), "u")],
+  [NR.getsockname, sized(NR.getsockname, 1, fdOnly)],
+  [NR.getpeername, sized(NR.getpeername, 1, fdOnly)],
+  [NR.sendto, pass(NR.sendto, "i", data(2), "u", "u", { in: { arg: 5 }, nullable: true }, "u")],
+  [
+    NR.recvfrom,
+    sized(NR.recvfrom, 4, (host, room) => {
+      const [addr, length] = [host.ptr(1), Math.min(host.count(2), room)];
+      host.span(addr, length);
+      return {
+        args: [host.int(0), output(length), length, host.uint(3)],
+        outs: [{ addr, length, written: "ret", unit: 1 }]
+      };
+    })
+  ],
+  [NR.setsockopt, pass(NR.setsockopt, "i", "i", "i", data(4), "u")],
+  [NR.getsockopt, sized(NR.getsockopt, 3, (host) => ({ args: [host.int(0), host.int(1), host.int(2)], outs: [] }))],
+  [NR.shutdown, pass(NR.shutdown, "i", "i")],
+  [NR.sendmsg, sendmsg],
+  [NR.recvmsg, recvmsg],
+  [NR.clone, clone],
+  [NR.execve, execve],
+  [NR.brk, (host) => host.space.brk(host.ptr(0))],
+  [NR.munmap, (host) => (host.space.unmap(host.ptr(0), host.count(1)), 0)],
+  [NR.mremap, mremap],
+  [NR.mmap, mmap],
+  [NR.mprotect, nothing],
+  [NR.msync, nothing],
+  [NR.mlock, nothing],
+  [NR.munlock, nothing],
+  [NR.madvise, madvise],
+  [NR.fadvise64, nothing],
+  [NR.readahead, nothing],
+  [NR.renameat2, pass(NR.renameat2, "i", "path", "i", "path", "u")],
+  [NR.getrandom, pass(NR.getrandom, buffer(1), "u", "u")],
+  // riscv_flush_icache: nothing caches instructions.
+  [259, nothing]
+]);

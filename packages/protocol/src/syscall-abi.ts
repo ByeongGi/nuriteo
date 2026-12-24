@@ -318,7 +318,9 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_readfile": 0x8000,
   "nuriteo_spawn": 0x8001,
   "nuriteo_sigtake": 0x8002,
-  "nuriteo_fcntl_lock": 0x8003
+  "nuriteo_fcntl_lock": 0x8003,
+  "nuriteo_fork": 0x8004,
+  "nuriteo_exec": 0x8005
 });
 
 export const ERRNO = Object.freeze({

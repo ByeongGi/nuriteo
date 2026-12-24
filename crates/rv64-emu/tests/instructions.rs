@@ -1,0 +1,282 @@
+//! Instructions whose results the ISA spells out and a compiler rarely produces on purpose:
+//! division edge cases, conversions out of range, NaN boxing, atomics, and the ways out of `run`.
+
+use rv64_emu::{Cpu, Exit, Memory, Tables};
+
+const CODE: u64 = 0x1_0000;
+const DATA: u64 = 0x2_0000;
+const SIZE: usize = 0x4_0000;
+
+fn r(funct7: u32, rs2: u32, rs1: u32, funct3: u32, rd: u32, opcode: u32) -> u32 {
+    (funct7 << 25) | (rs2 << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | opcode
+}
+
+fn i(imm: i32, rs1: u32, funct3: u32, rd: u32, opcode: u32) -> u32 {
+    ((imm as u32 & 0xfff) << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | opcode
+}
+
+const ECALL: u32 = 0x73;
+const OP: u32 = 0x33;
+const OP_32: u32 = 0x3b;
+const OP_FP: u32 = 0x53;
+const AMO: u32 = 0x2f;
+
+/// Runs `program` followed by an `ecall`, with `setup` applied to the registers first.
+fn run(program: &[u32], setup: impl FnOnce(&mut Cpu)) -> (Cpu, Vec<u8>, Exit) {
+    let mut backing = vec![0u8; SIZE];
+    for (index, word) in program.iter().chain(&[ECALL]).enumerate() {
+        let at = CODE as usize + index * 4;
+        backing[at..at + 4].copy_from_slice(&word.to_le_bytes());
+    }
+    // SAFETY: `backing` outlives `memory`, and is read again only after the run.
+    let memory = unsafe { Memory::new(backing.as_mut_ptr(), SIZE as u64) };
+    let mut cpu = Cpu::new();
+    cpu.pc = CODE;
+    setup(&mut cpu);
+    let exit = cpu.run(&memory, &Tables::new(), 1000);
+    (cpu, backing, exit)
+}
+
+/// The value one register-register instruction leaves in `x3` for `x1` and `x2`.
+fn binary(insn: u32, a: u64, b: u64) -> u64 {
+    let (cpu, _, exit) = run(&[insn], |cpu| {
+        cpu.x[1] = a;
+        cpu.x[2] = b;
+    });
+    assert_eq!(exit, Exit::Ecall);
+    cpu.x[3]
+}
+
+#[test]
+fn division_by_zero_and_overflow_follow_the_isa() {
+    let min = i64::MIN as u64;
+    assert_eq!(binary(r(1, 2, 1, 4, 3, OP), 7, 0), u64::MAX, "div by zero");
+    assert_eq!(binary(r(1, 2, 1, 5, 3, OP), 7, 0), u64::MAX, "divu by zero");
+    assert_eq!(binary(r(1, 2, 1, 6, 3, OP), 7, 0), 7, "rem by zero");
+    assert_eq!(binary(r(1, 2, 1, 7, 3, OP), 7, 0), 7, "remu by zero");
+    assert_eq!(
+        binary(r(1, 2, 1, 4, 3, OP), min, u64::MAX),
+        min,
+        "div overflow"
+    );
+    assert_eq!(
+        binary(r(1, 2, 1, 6, 3, OP), min, u64::MAX),
+        0,
+        "rem overflow"
+    );
+    assert_eq!(
+        binary(r(1, 2, 1, 4, 3, OP), (-7i64) as u64, 2),
+        (-3i64) as u64
+    );
+    assert_eq!(
+        binary(r(1, 2, 1, 6, 3, OP), (-7i64) as u64, 2),
+        (-1i64) as u64
+    );
+    let word_min = i64::from(i32::MIN) as u64;
+    assert_eq!(
+        binary(r(1, 2, 1, 4, 3, OP_32), word_min, u64::MAX),
+        word_min,
+        "divw overflow"
+    );
+    assert_eq!(
+        binary(r(1, 2, 1, 5, 3, OP_32), 1, 0),
+        u64::MAX,
+        "divuw by zero sign-extends"
+    );
+}
+
+#[test]
+fn high_multiplies_and_word_operations_extend_as_specified() {
+    assert_eq!(
+        binary(r(1, 2, 1, 1, 3, OP), u64::MAX, u64::MAX),
+        0,
+        "mulh of -1 and -1"
+    );
+    assert_eq!(
+        binary(r(1, 2, 1, 3, 3, OP), u64::MAX, u64::MAX),
+        u64::MAX - 1,
+        "mulhu"
+    );
+    assert_eq!(
+        binary(r(1, 2, 1, 2, 3, OP), u64::MAX, u64::MAX),
+        u64::MAX,
+        "mulhsu"
+    );
+    assert_eq!(
+        binary(r(0, 2, 1, 0, 3, OP_32), 0x7fff_ffff, 1),
+        0xffff_ffff_8000_0000,
+        "addw"
+    );
+    assert_eq!(
+        binary(r(0x20, 2, 1, 5, 3, OP_32), 0x8000_0000, 4),
+        0xffff_ffff_f800_0000,
+        "sraw"
+    );
+    assert_eq!(
+        binary(r(0, 2, 1, 5, 3, OP), u64::MAX, 68),
+        u64::MAX >> 4,
+        "srl takes six bits"
+    );
+    assert_eq!(binary(r(0, 2, 1, 3, 3, OP), 1, u64::MAX), 1, "sltu");
+    assert_eq!(binary(r(0, 2, 1, 2, 3, OP), 1, u64::MAX), 0, "slt");
+}
+
+#[test]
+fn x0_stays_zero() {
+    let (cpu, _, _) = run(&[i(5, 0, 0, 0, 0x13), i(0, 0, 0, 3, 0x13)], |_| {});
+    assert_eq!((cpu.x[0], cpu.x[3]), (0, 0));
+}
+
+/// `fcvt` of the double in `f1` to an integer in `x3`, with `kind` in rs2 and `rm` in funct3.
+fn convert(value: f64, kind: u32, rm: u32) -> u64 {
+    let (cpu, _, _) = run(&[r(0x61, kind, 1, rm, 3, OP_FP)], |cpu| {
+        cpu.f[1] = value.to_bits()
+    });
+    cpu.x[3]
+}
+
+#[test]
+fn conversions_saturate_round_as_asked_and_turn_nan_into_the_largest() {
+    assert_eq!(convert(f64::NAN, 0, 1), i32::MAX as u64);
+    assert_eq!(convert(f64::NAN, 3, 1), u64::MAX);
+    assert_eq!(convert(-1.0, 1, 1), 0, "fcvt.wu of a negative");
+    assert_eq!(convert(1e30, 2, 1), i64::MAX as u64);
+    assert_eq!(convert(-1e30, 0, 1), i64::from(i32::MIN) as u64);
+    assert_eq!(
+        convert(4_000_000_000.0, 1, 1),
+        0xffff_ffff_ee6b_2800,
+        "fcvt.wu sign-extends its 32 bits"
+    );
+    for (rm, expected) in [(0, 2), (1, 2), (2, 2), (3, 3), (4, 3)] {
+        assert_eq!(convert(2.5, 2, rm), expected, "2.5 in mode {rm}");
+    }
+    for (rm, expected) in [(0, -2i64), (1, -2), (2, -3), (3, -2), (4, -3)] {
+        assert_eq!(convert(-2.5, 2, rm), expected as u64, "-2.5 in mode {rm}");
+    }
+    assert_eq!(convert(3.5, 2, 0), 4, "ties go to even");
+}
+
+#[test]
+fn singles_are_boxed_and_an_unboxed_register_reads_as_nan() {
+    // fadd.s f3, f1, f2 with a boxed 1.5 and 2.25.
+    let boxed = |value: f32| 0xffff_ffff_0000_0000 | u64::from(value.to_bits());
+    let (cpu, _, _) = run(&[r(0, 2, 1, 0, 3, OP_FP)], |cpu| {
+        cpu.f[1] = boxed(1.5);
+        cpu.f[2] = boxed(2.25);
+    });
+    assert_eq!(cpu.f[3], boxed(3.75));
+    // The same with f1 holding a double: it is not a boxed single, so the sum is the canonical NaN.
+    let (cpu, _, _) = run(&[r(0, 2, 1, 0, 3, OP_FP)], |cpu| {
+        cpu.f[1] = 1.5f64.to_bits();
+        cpu.f[2] = boxed(2.25);
+    });
+    assert_eq!(cpu.f[3], 0xffff_ffff_7fc0_0000);
+}
+
+#[test]
+fn minimum_classification_and_comparison_treat_zeros_and_nans_as_ieee_does() {
+    let double = |insn: u32, a: f64, b: f64| {
+        run(&[insn], |cpu| {
+            cpu.f[1] = a.to_bits();
+            cpu.f[2] = b.to_bits();
+        })
+        .0
+    };
+    assert_eq!(
+        double(r(0x15, 2, 1, 0, 3, OP_FP), 0.0, -0.0).f[3],
+        (-0.0f64).to_bits(),
+        "fmin"
+    );
+    assert_eq!(
+        double(r(0x15, 2, 1, 1, 3, OP_FP), 0.0, -0.0).f[3],
+        0.0f64.to_bits(),
+        "fmax"
+    );
+    assert_eq!(
+        double(r(0x15, 2, 1, 0, 3, OP_FP), f64::NAN, 2.0).f[3],
+        2.0f64.to_bits(),
+        "fmin with a NaN"
+    );
+    assert_eq!(
+        double(r(0x51, 2, 1, 2, 3, OP_FP), f64::NAN, f64::NAN).x[3],
+        0,
+        "feq of NaNs"
+    );
+    assert_eq!(double(r(0x51, 2, 1, 0, 3, OP_FP), 1.0, 1.0).x[3], 1, "fle");
+    let class = |value: f64| double(r(0x71, 0, 1, 1, 3, OP_FP), value, 0.0).x[3];
+    assert_eq!(class(f64::NEG_INFINITY), 1 << 0);
+    assert_eq!(class(-1.0), 1 << 1);
+    assert_eq!(class(-0.0), 1 << 3);
+    assert_eq!(class(0.0), 1 << 4);
+    assert_eq!(class(f64::MIN_POSITIVE / 2.0), 1 << 5);
+    assert_eq!(class(f64::INFINITY), 1 << 7);
+    assert_eq!(class(f64::NAN), 1 << 9);
+    assert_eq!(
+        class(f64::from_bits(0x7ff0_0000_0000_0001)),
+        1 << 8,
+        "a signaling NaN"
+    );
+}
+
+#[test]
+fn a_store_conditional_needs_its_reservation() {
+    // lr.d x3,(x1); sc.d x4,x2,(x1); sc.d x5,x2,(x1)
+    let program = [
+        r(0x08 | 1, 0, 1, 3, 3, AMO),
+        r(0x0c | 1, 2, 1, 3, 4, AMO),
+        r(0x0c | 1, 2, 1, 3, 5, AMO),
+    ];
+    let (cpu, memory, _) = run(&program, |cpu| {
+        cpu.x[1] = DATA;
+        cpu.x[2] = 99;
+    });
+    assert_eq!(
+        (cpu.x[3], cpu.x[4], cpu.x[5]),
+        (0, 0, 1),
+        "the second sc has no reservation"
+    );
+    assert_eq!(memory[DATA as usize], 99);
+}
+
+#[test]
+fn atomic_memory_operations_return_the_old_value() {
+    // amoadd.w x3,x2,(x1) then amomaxu.d x4,x2,(x1)
+    let program = [r(1, 2, 1, 2, 3, AMO), r(0x1c << 2 | 1, 2, 1, 3, 4, AMO)];
+    let (cpu, memory, _) = run(&program, |cpu| {
+        cpu.x[1] = DATA;
+        cpu.x[2] = u64::MAX;
+    });
+    assert_eq!(cpu.x[3], 0, "the word was zero");
+    assert_eq!(cpu.x[4], 0xffff_ffff, "the add wrote -1 to the low word");
+    assert_eq!(
+        memory[DATA as usize..DATA as usize + 8],
+        [0xff; 8],
+        "the unsigned maximum is all ones"
+    );
+}
+
+#[test]
+fn the_ways_out_of_run() {
+    let (cpu, _, exit) = run(&[], |_| {});
+    assert_eq!(
+        (exit, cpu.pc),
+        (Exit::Ecall, CODE + 4),
+        "pc is past an ecall"
+    );
+    let (cpu, _, exit) = run(&[0x0010_0073], |_| {});
+    assert_eq!((exit, cpu.pc), (Exit::Break, CODE));
+    let (cpu, _, exit) = run(&[0xffff_ffff], |_| {});
+    assert_eq!((exit, cpu.pc), (Exit::Illegal, CODE));
+    // ld x3, 8(x0): the null page.
+    let (cpu, _, exit) = run(&[i(8, 0, 3, 3, 0x03)], |_| {});
+    assert_eq!((exit, cpu.fault, cpu.pc), (Exit::Fault, 8, CODE));
+    // sd past the end.
+    let (cpu, _, exit) = run(&[0x0020_b023], |cpu| cpu.x[1] = SIZE as u64 - 4);
+    assert_eq!((exit, cpu.fault), (Exit::Fault, SIZE as u64 - 4));
+    // A jump to nowhere faults at the fetch.
+    let (cpu, _, exit) = run(&[i(0, 1, 0, 0, 0x67)], |cpu| cpu.x[1] = 1 << 40);
+    assert_eq!((exit, cpu.fault), (Exit::Fault, 1 << 40));
+    // An endless loop runs out of budget: jal x0, 0.
+    let (cpu, _, exit) = run(&[0x0000_006f], |_| {});
+    assert_eq!((exit, cpu.executed), (Exit::Budget, 1000));
+}

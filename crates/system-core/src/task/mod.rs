@@ -93,6 +93,9 @@ pub struct ProcessImage {
     pub envp: Vec<Vec<u8>>,
     /// How to run `path`.
     pub kind: ImageKind,
+    /// For the child of `nuriteo_fork`: the token its parent passed. The runner resumes the
+    /// parent's program instead of starting `path` anew.
+    pub resume: Option<u32>,
 }
 
 /// The single non-root user every process runs as.

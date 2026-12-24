@@ -543,7 +543,7 @@ impl Kernel {
             state.parked = true;
             result = self.attempt(task, &mut frame, &mut state).0;
         }
-        if self.tasks.task(task).is_none() {
+        if self.tasks.task(task).is_none() || matches!(result, Err(Stop::Replaced)) {
             self.release_pins(state.pins);
             return Ran::Gone;
         }
@@ -571,6 +571,7 @@ impl Kernel {
                 self.park(task, slot, frame, state, keys);
                 return Ran::Parked;
             }
+            Err(Stop::Replaced) => unreachable!("a replaced caller left above"),
         };
         self.finish_state(task, state, Some(ret));
         set_frame_ret(&mut frame, ret);

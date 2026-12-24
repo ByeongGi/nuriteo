@@ -6044,6 +6044,56 @@
         }
       ],
       "ret": "zero"
+    },
+    {
+      "name": "nuriteo_fork",
+      "nr": 32772,
+      "extension": true,
+      "status": "implemented",
+      "doc": "fork for a runner that can copy its own program state: the child is a copy of the calling process (descriptors with their O_CLOEXEC ones, dispositions, mask, working directory, image) and its runner is started with the token in the image, by which the two runners agree on how the child gets the parent's memory. Returns the child pid to the parent; the child's runner resumes the program itself",
+      "args": [
+        {
+          "name": "token",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "pid"
+    },
+    {
+      "name": "nuriteo_exec",
+      "nr": 32773,
+      "extension": true,
+      "status": "implemented",
+      "doc": "execve of dirfd-relative path with the argv and envp of a nuriteo_spawn_attr block, whose other parts must be empty: the process keeps its pid, O_CLOEXEC descriptors close, caught signals reset, its other threads end, and its runner is replaced by one for the new image. Returns only on failure; a file in no format the kernel knows is ENOEXEC",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "block",
+          "type": "spawn_block",
+          "dir": "in",
+          "size": {
+            "arg": "block_len"
+          }
+        },
+        {
+          "name": "block_len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "block"
+        }
+      ],
+      "ret": "none"
     }
   ]
 }

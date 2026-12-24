@@ -1,0 +1,198 @@
+/**
+ * riscv64 Linux programs on the kernel, through the CPU emulator (src/elf-runner.ts).
+ *
+ * - tests/fixtures/wali-libc/probe.c built for riscv64 Linux, statically and against a shared
+ *   libc, compared with the same source built by this machine's compiler: output and how it ended.
+ * - Alpine Linux's own static busybox running a shell script: fork, exec, pipes, signals, files.
+ *   Its last command but one is a program built into the runner, which the emulated shell
+ *   starts like any other: it reports the runner's own machine.
+ *
+ * Needs `pnpm build:elf-fixtures`.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
+import { requireElfFixtures, TEST_INTERPRETER } from "../../../tests/fixtures/elf/build.ts";
+import { bootMachine, drain, shutdown, spawn, wait } from "./harness.ts";
+
+const { at: AT, open: O } = SYSCALL_FLAGS;
+const encoder = new TextEncoder();
+const fixtures = requireElfFixtures();
+const HOME = "/workspace";
+const BIN = "/home/user/bin";
+const PROBE = "/home/user/libc-probe";
+const DYNAMIC_PROBE = "/home/user/libc-probe-dynamic";
+const NOTES = "notes for the probe\nsecond line\n";
+const ENV = { GREETING: "hi there", EMPTY: "" };
+
+/** `SELF` among the arguments stands for the program's own path, the kernel's or the host's. */
+const SELF = "SELF";
+type Case = { readonly args: readonly string[]; readonly input?: string; readonly label: string };
+const CASES: readonly Case[] = [
+  { args: ["args", "one", "two words", "한글"], label: "argv" },
+  { args: ["env", "GREETING", "EMPTY", "MISSING"], label: "getenv" },
+  { args: ["upper"], input: "piped in\nto stdin\n", label: "stdin to end of file" },
+  { args: ["cat", "notes.txt"], label: "fopen and fread" },
+  { args: ["cat", "missing"], label: "strerror of a failed fopen, exit 1" },
+  { args: ["files"], label: "mkdir, stat, rename, symlink, truncate, readdir, unlink" },
+  { args: ["mem"], label: "malloc, realloc and calloc over 80 MB" },
+  { args: ["signal"], label: "sigaction, siginfo, masks, SIG_IGN, death by SIGTERM" },
+  { args: ["pipe"], label: "pipe, poll, O_NONBLOCK, fdopen" },
+  { args: ["socket"], label: "socketpair, a Unix and a TCP listener with a client, options, shutdown" },
+  { args: ["spawn", SELF], label: "posix_spawn: file actions, attributes, PATH, exit and signal statuses" },
+  { args: ["shell"], label: "system and popen through /bin/sh" },
+  { args: ["jump"], label: "setjmp and longjmp, out of deep calls and out of a signal handler" },
+  { args: ["fork", SELF], label: "fork and exec: redirection, a failed exec, _exit, signals, vfork" },
+  { args: ["lock", SELF], label: "fcntl record locks: conflicts, F_GETLK, F_SETLKW, release on exit and on close" },
+  { args: ["time"], label: "nanosleep, time, gmtime" },
+  { args: ["format"], label: "printf, libm, strtod, getcwd, stderr" },
+  { args: ["exit", "9"], label: "exit code" },
+  { args: ["atexit"], label: "main returns: stdio is flushed and atexit runs" },
+  { args: ["abort"], label: "abort is SIGABRT" },
+  { args: ["nonsense"], label: "usage, exit 2" }
+];
+/** The cases run again with the program linked against the shared libc. */
+const DYNAMIC: ReadonlySet<string> = new Set([
+  "argv",
+  "fopen and fread",
+  "printf, libm, strtod, getcwd, stderr",
+  "abort is SIGABRT"
+]);
+
+/** Applets the script calls by name; each is a link to busybox, as in a busybox system. */
+const APPLETS = [
+  "awk",
+  "cat",
+  "find",
+  "grep",
+  "gunzip",
+  "gzip",
+  "head",
+  "md5sum",
+  "seq",
+  "sh",
+  "sleep",
+  "sort",
+  "tar",
+  "tr",
+  "uname",
+  "wc"
+];
+const SCRIPT = `set -e
+mkdir -p d/sub
+echo one > d/a.txt
+printf 'two\\nthree\\n' > d/sub/b.txt
+find d -type f | sort
+cat d/a.txt d/sub/b.txt | grep -n t
+awk 'BEGIN { for (i = 1; i <= 3; i++) s += i * 1.5; printf "%.2f\\n", s }'
+trap 'echo got TERM' TERM
+kill -TERM $$
+echo after the trap
+(sleep 0.1; echo background done) &
+wait
+echo "captured $(echo inner | tr a-z A-Z)"
+cat <<EOF | wc -c
+heredoc $((1 + 1))
+EOF
+seq 1 20000 | md5sum
+head -c 300000 /dev/zero | gzip | gunzip | wc -c
+tar cf - d | tar tf - | sort | head -3
+(exit 3) || echo "subshell $?"
+sh -c 'exit 7' || echo "child $?"
+uname -m
+/bin/uname -m
+kill -9 $$
+`;
+const SCRIPT_OUTPUT = `d/a.txt
+d/sub/b.txt
+2:two
+3:three
+9.00
+got TERM
+after the trap
+background done
+captured INNER
+10
+e071f707df7bbeee2a6a1eb48011ddd0  -
+300000
+d/
+d/a.txt
+d/sub/
+subshell 3
+child 7
+riscv64
+wasm32
+`;
+
+const rv64 = await WebAssembly.compile(fs.readFileSync(fixtures.emulator));
+const machine = await bootMachine(undefined, undefined, { rv64 });
+const { shell } = machine;
+/** The host program's working directory, with the same file the kernel side gets. */
+const hostHome = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-elf-"));
+
+async function put(file: string, bytes: Uint8Array, mode: number): Promise<void> {
+  const fd = await shell.openat(AT.AT_FDCWD, file, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, mode);
+  for (let rest = bytes; rest.byteLength > 0;) rest = rest.subarray(await shell.write(fd, rest.subarray(0, 1 << 19)));
+  await shell.close(fd);
+}
+
+async function probe(program: string, { args, input, label }: Case): Promise<void> {
+  const child = await spawn(machine, ["probe", ...args.map((arg) => (arg === SELF ? program : arg))], {
+    path: program,
+    env: Object.entries(ENV).map(([name, value]) => `${name}=${value}`),
+    stdin: input !== undefined
+  });
+  if (child.stdin !== undefined) {
+    await shell.write(child.stdin, encoder.encode(input ?? ""));
+    await shell.close(child.stdin);
+  }
+  const output = await drain(machine, child.stdoutFd);
+  const status = await wait(machine, child.pid);
+  const host = spawnSync(
+    fixtures.native,
+    args.map((arg) => (arg === SELF ? fixtures.native : arg)),
+    { cwd: hostHome, env: ENV, input: input ?? "", encoding: "utf8" }
+  );
+  assert.equal(output, host.stdout + host.stderr, `probe ${args.join(" ")}`);
+  const expected =
+    host.signal === null
+      ? { kind: "exited", code: host.status }
+      : { kind: "signaled", signal: os.constants.signals[host.signal], core: false };
+  assert.deepEqual(status, expected, `probe ${args.join(" ")}: how it ended`);
+  console.log(`  ok ${label} (${host.signal ?? `exit ${host.status}`})`);
+}
+
+try {
+  await put(PROBE, new Uint8Array(fs.readFileSync(fixtures.probe)), 0o755);
+  await put(DYNAMIC_PROBE, new Uint8Array(fs.readFileSync(fixtures.dynamicProbe)), 0o755);
+  await put(TEST_INTERPRETER, new Uint8Array(fs.readFileSync(fixtures.musl)), 0o755);
+  await shell.mkdirat(AT.AT_FDCWD, BIN, 0o755);
+  await put(`${BIN}/busybox`, new Uint8Array(fs.readFileSync(fixtures.busybox)), 0o755);
+  for (const applet of APPLETS) await shell.symlinkat("busybox", AT.AT_FDCWD, `${BIN}/${applet}`);
+  await shell.chdir(HOME);
+  await put("notes.txt", encoder.encode(NOTES), 0o644);
+  await put("script.sh", encoder.encode(SCRIPT), 0o644);
+  fs.writeFileSync(path.join(hostHome, "notes.txt"), NOTES);
+
+  console.log("a static riscv64 program matches the host build");
+  for (const entry of CASES) await probe(PROBE, entry);
+  console.log("so does one the dynamic linker loads");
+  for (const entry of CASES.filter(({ label }) => DYNAMIC.has(label))) await probe(DYNAMIC_PROBE, entry);
+
+  const script = await spawn(machine, ["sh", "script.sh"], { path: `${BIN}/sh`, env: [`PATH=${BIN}:/bin:/usr/bin`] });
+  assert.equal(await drain(machine, script.stdoutFd), SCRIPT_OUTPUT);
+  assert.deepEqual(await wait(machine, script.pid), {
+    kind: "signaled",
+    signal: os.constants.signals.SIGKILL,
+    core: false
+  });
+  console.log("Alpine's static busybox runs a shell script: fork, exec, pipes, a trap, a background job");
+} finally {
+  fs.rmSync(hostHome, { recursive: true });
+  await shutdown(machine);
+}
+console.log(`riscv64 Linux programs run on the kernel (${CASES.length + DYNAMIC.size} probe cases and a script)`);
