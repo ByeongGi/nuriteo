@@ -91,6 +91,7 @@ try {
       const { asyncSys, waitStatus } = await import("/packages/protocol/src/sys/index.ts");
       const { SYSCALL_FLAGS } = await import("/packages/protocol/src/syscall-abi.ts");
       const { BIN, PROGRAMS } = await import("/packages/process-runtime/test/programs.ts");
+      const { compileEmulator } = await import("/packages/browser-host/src/kernel/cpu-emulator.ts");
       const { sampleSpawns, summarize } = await import("/packages/process-runtime/test/spawn-bench.ts");
       const { open: O, at: AT, signal: SIG } = SYSCALL_FLAGS;
       const decoder = new TextDecoder();
@@ -106,7 +107,13 @@ try {
             entry: new URL(entry, location.href).href,
             programs: [...PROGRAMS.keys()],
             // The CPU emulator, compiled once here and handed to every runner.
-            ...(elf ? { shared: { rv64: await WebAssembly.compileStreaming(fetch("/rv64-emu.wasm")) } } : {})
+            ...(elf
+              ? {
+                  shared: {
+                    rv64: await compileEmulator(new Uint8Array(await (await fetch("/rv64-emu.wasm")).arrayBuffer()))
+                  }
+                }
+              : {})
           }
         });
         const opened = await client.spawn();
@@ -370,6 +377,7 @@ try {
         ].join("; ");
         elfRuns.push(await capture("/home/user/rv/sh", ["sh", "-c", script], ["PATH=/home/user/rv"]));
         elfRuns.push(await capture("/home/user/rv/probe", ["probe", "format"], []));
+        elfRuns.push(await capture("/home/user/rv/probe", ["probe", "threads"], []));
       }
       const snapshot = await client.processes();
       kernelWorker.terminate();
@@ -519,7 +527,7 @@ try {
     for (const run of result.rustRuns) assert.deepEqual(run.status, { kind: "exited", code: 0 });
   }
   if (elf !== undefined) {
-    const [script, dynamic] = result.elfRuns;
+    const [script, dynamic, threads] = result.elfRuns;
     const sorted = `${Array.from({ length: 2000 }, (_, index) => 2000 - index).join(" ")} `;
     const digest = crypto.createHash("md5").update(sorted).digest("hex");
     assert.equal(
@@ -531,6 +539,9 @@ try {
     const host = spawnSync(elf.native, ["format"], { encoding: "utf8" });
     assert.equal(dynamic?.text, host.stdout + host.stderr, "a dynamically linked riscv64 program in Chrome");
     assert.deepEqual(dynamic?.status, { kind: "exited", code: 0 });
+    const hostThreads = spawnSync(elf.native, ["threads"], { encoding: "utf8" });
+    assert.equal(threads?.text, hostThreads.stdout + hostThreads.stderr, "threads of a riscv64 program in Chrome");
+    assert.deepEqual(threads?.status, { kind: "exited", code: 0 });
   }
   assert.deepEqual(
     result.snapshot.processes.map((process) => process.runner),

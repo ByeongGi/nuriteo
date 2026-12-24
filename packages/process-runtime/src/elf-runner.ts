@@ -5,7 +5,10 @@ import type { Sys } from "../../protocol/src/sys/index.ts";
 import { Killed } from "./runner.ts";
 import type { Program, ProgramContext } from "./runner.ts";
 import { Orphaned, resume } from "./elf/fork.ts";
-import { ElfHost } from "./elf/host.ts";
+import { RUNNER_THREAD } from "../../browser-host/src/kernel/worker-runner.ts";
+import { emulatorOf } from "../../browser-host/src/kernel/cpu-emulator.ts";
+import { ELF_THREAD, ElfHost } from "./elf/host.ts";
+import type { ElfThread } from "./elf/host.ts";
 import { load, NotRunnable } from "./elf/image.ts";
 import type { Loaded } from "./elf/image.ts";
 import { EXIT, Machine, REG } from "./elf/machine.ts";
@@ -71,10 +74,12 @@ function readFile(sys: Sys, path: string | Uint8Array): Uint8Array {
   }
 }
 
-/** The emulator module the host shares with every runner, if it gave one. */
-function emulator(shared: unknown): WebAssembly.Module | undefined {
-  if (typeof shared !== "object" || shared === null || !("rv64" in shared)) return undefined;
-  return shared.rv64 instanceof WebAssembly.Module ? shared.rv64 : undefined;
+/** What `payload` is when the host started this worker as a thread of an ELF program. */
+function elfThread(payload: unknown): ElfThread | undefined {
+  if (typeof payload !== "object" || payload === null || !("kind" in payload) || payload.kind !== ELF_THREAD) {
+    return undefined;
+  }
+  return payload as ElfThread;
 }
 
 /**
@@ -144,12 +149,49 @@ export const elfProgram: Program = (context: ProgramContext): number => {
     sys.write(2, encoder.encode(`${name}: ${reason}\n`));
     return CANNOT_RUN;
   };
-  const module = emulator(context.shared);
-  if (module === undefined) return refuse("cannot run a Linux binary: this host has no CPU emulator");
-  const machine = Machine.create(module, ADDRESS_SPACE);
+  const emulator = emulatorOf(context.shared);
+  if (emulator === undefined) return refuse("cannot run a Linux binary: this host has no CPU emulator");
+  const thread = elfThread(context.thread);
+  const machine =
+    thread === undefined
+      ? Machine.create(emulator, ADDRESS_SPACE)
+      : Machine.thread(emulator, thread.memory, thread.base, thread.size, thread.block);
   if (machine === undefined) return refuse("no memory for the program's address space");
-  const space = new Space(machine.size - PAGE, (start, end) => machine.bytes.fill(0, start, end));
-  const host = new ElfHost(machine, space, { raw, exit: context.exit });
+  const space = new Space(machine.size - PAGE, (start, end) => machine.bytes.fill(0, start, end), thread?.space);
+  const host = new ElfHost(machine, space, {
+    raw,
+    exit: context.exit,
+    // In a thread `context.exit` ends the thread; the process is ended by the kernel's call.
+    exitGroup:
+      thread === undefined
+        ? context.exit
+        : (code) => {
+            sys.exit_group(code & 0xff);
+            return context.exit(code);
+          },
+    thread: thread !== undefined,
+    pending: () => context.signals.pending,
+    startThread: (start) =>
+      context.host.post({
+        kind: RUNNER_THREAD.start,
+        id: Math.floor(Math.random() * 0x7fff_ffff),
+        payload: start,
+        ports: []
+      })
+  });
+
+  if (thread !== undefined) {
+    const cell = new Int32Array(thread.started);
+    const tid = sys.gettid();
+    host.block = thread.block;
+    host.clearTid = thread.clearTid;
+    host.trampoline = thread.trampoline;
+    for (const at of thread.setTid) if (at !== 0) machine.view.setInt32(at, tid, true);
+    // The thread that asked stopped waiting: it has taken the block back.
+    if (Atomics.compareExchange(cell, 0, 0, tid) !== 0) return context.exit(0);
+    Atomics.notify(cell, 0);
+    return run(context, host);
+  }
 
   if (image.resume !== undefined) {
     try {

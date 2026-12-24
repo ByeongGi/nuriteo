@@ -92,8 +92,8 @@ class WarmPool<Slot> {
 
 /**
  * The entry runs a wasm image from its bytes and a script image only as one of its built-ins. An
- * ELF image needs a CPU emulator, which is the `rv64` module of `shared` (see
- * packages/process-runtime/src/elf-runner.ts); without one it is refused like any unknown format.
+ * ELF image needs a CPU emulator, which is `rv64` of `shared` (see
+ * ./cpu-emulator.ts); without one it is refused like any unknown format.
  */
 function refuseUnknown(options: WorkerRunnerOptions, launch: Launch): void {
   if (launch.image.kind === "wasm") return;

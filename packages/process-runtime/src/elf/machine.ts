@@ -1,76 +1,142 @@
 /**
- * One RV64GC hart and its memory: an instance of crates/rv64-emu. The guest's address space is
- * a span of the instance's own memory, so system calls read and write it in place.
+ * One RV64GC hart and the memory it runs on: an instance of crates/rv64-emu. The guest's address
+ * space is a span of that memory, so system calls read and write it in place. A guest thread is
+ * another hart, in another instance over the same memory.
  */
+import type { Emulator } from "../../../browser-host/src/kernel/cpu-emulator.ts";
 
 /** Why `run` returned; the codes of `Exit` in crates/rv64-emu/src/lib.rs. */
 export const EXIT = { budget: 0, ecall: 1, break: 2, illegal: 3, fault: 4 } as const;
 
 /** Register numbers by their ABI names. */
-export const REG = { ra: 1, sp: 2, a0: 10, a1: 11, a2: 12, a3: 13, a4: 14, a5: 15, a7: 17 } as const;
+export const REG = { ra: 1, sp: 2, tp: 4, a0: 10, a1: 11, a2: 12, a3: 13, a4: 14, a5: 15, a7: 17 } as const;
 
 /** Offsets in the `Cpu` struct of crates/rv64-emu/src/lib.rs. */
-const CPU = { x: 0, f: 256, pc: 512, fcsr: 520, fault: 528, size: 552 } as const;
+const CPU = { x: 0, f: 256, pc: 512, fcsr: 520, fault: 528, reservation: 536, executed: 544, size: 560 } as const;
 
 const WASM_PAGE = 65_536;
 const TWO_32 = 2 ** 32;
+/** Room for the emulator's own allocations, which it makes once, past the guest's space. */
+const SPARE_PAGES = 16;
+/**
+ * What a thread's instance runs on: the emulator's stack, with the hart's registers above it.
+ * The interpreter's frames are shallow; this is many times what they need.
+ */
+const HART_STACK = 192 * 1024;
+/** Bytes of guest address space a thread's hart takes for `HART_STACK` and its registers. */
+export const HART_BLOCK = HART_STACK + 4096;
 
 type Exports = {
-  readonly memory: WebAssembly.Memory;
-  readonly rv_init: (pages: number) => number;
+  readonly rv_init: (base: number, size: number) => number;
   readonly rv_cpu: () => number;
-  readonly rv_run: (budget: number) => number;
+  readonly rv_run: (cpu: number, budget: number) => number;
+  readonly stack: WebAssembly.Global;
 };
 
-function exportsOf(instance: WebAssembly.Instance): Exports {
-  const { memory, rv_init: init, rv_cpu: cpu, rv_run: run } = instance.exports;
+function instantiate(module: WebAssembly.Module, memory: WebAssembly.Memory): Exports {
+  const { exports } = new WebAssembly.Instance(module, { env: { memory } });
+  const { rv_init: init, rv_cpu: cpu, rv_run: run, __stack_pointer: stack } = exports;
   if (
-    !(memory instanceof WebAssembly.Memory) ||
     typeof init !== "function" ||
     typeof cpu !== "function" ||
-    typeof run !== "function"
+    typeof run !== "function" ||
+    !(stack instanceof WebAssembly.Global)
   ) {
     throw new TypeError("the module is not the rv64 emulator");
   }
   return {
-    memory,
     rv_init: init as Exports["rv_init"],
     rv_cpu: cpu as Exports["rv_cpu"],
-    rv_run: run as Exports["rv_run"]
+    rv_run: run as Exports["rv_run"],
+    stack
   };
 }
 
 export class Machine {
   /** Bytes of guest address space. */
   readonly size: number;
+  /** The memory every hart of the process runs on. */
+  readonly memory: WebAssembly.Memory;
+  /** Where guest address 0 is in `memory`. */
+  readonly base: number;
   readonly #exports: Exports;
-  readonly #base: number;
+  /** Where this hart's registers are in `memory`. */
   readonly #cpu: number;
   #bytes: Uint8Array | undefined;
   #view: DataView | undefined;
   #regs: DataView | undefined;
+  #words: Int32Array | undefined;
 
-  /** A machine with `size` bytes of zeroed address space; undefined when the memory cannot be had. */
-  static create(module: WebAssembly.Module, size: number): Machine | undefined {
-    const exports = exportsOf(new WebAssembly.Instance(module, {}));
-    const base = exports.rv_init(Math.ceil(size / WASM_PAGE));
-    return base === 0 ? undefined : new Machine(exports, base >>> 0, size);
+  /**
+   * A machine with `size` bytes of zeroed address space, for a process's first thread; undefined
+   * when the memory cannot be had.
+   */
+  static create(emulator: Emulator, size: number): Machine | undefined {
+    const pages = emulator.pages + Math.ceil(size / WASM_PAGE);
+    if (pages + SPARE_PAGES > emulator.maxPages) return undefined;
+    let memory: WebAssembly.Memory;
+    try {
+      memory = new WebAssembly.Memory({ initial: pages, maximum: emulator.maxPages, shared: true });
+    } catch (error) {
+      if (error instanceof RangeError) return undefined;
+      throw error;
+    }
+    const exports = instantiate(emulator.process, memory);
+    const base = emulator.pages * WASM_PAGE;
+    if (exports.rv_init(base, size) !== 1) return undefined;
+    return new Machine(exports, memory, base, size, exports.rv_cpu() >>> 0);
   }
 
-  private constructor(exports: Exports, base: number, size: number) {
+  /**
+   * A machine for a later thread of the process whose first thread made `memory`: the hart whose
+   * block of `HART_BLOCK` bytes is at guest address `block`, which `spawn` filled.
+   */
+  static thread(emulator: Emulator, memory: WebAssembly.Memory, base: number, size: number, block: number): Machine {
+    const exports = instantiate(emulator.thread, memory);
+    // The stack grows down from under the registers.
+    exports.stack.value = base + block + HART_STACK;
+    return new Machine(exports, memory, base, size, base + block + HART_STACK);
+  }
+
+  private constructor(exports: Exports, memory: WebAssembly.Memory, base: number, size: number, cpu: number) {
     this.#exports = exports;
-    this.#base = base;
+    this.memory = memory;
+    this.base = base;
     this.size = size;
-    this.#cpu = exports.rv_cpu() >>> 0;
+    this.#cpu = cpu;
   }
 
-  /** The views die when the instance's memory grows, which its allocator may do at any call. */
+  /**
+   * Sets up the hart of a new thread in the block at guest address `block`: this hart's
+   * registers as `clone` leaves them in the child, which returns 0 on the stack and with the
+   * thread pointer it was given.
+   */
+  spawn(block: number, stack: number, tls: number | undefined): void {
+    const { buffer } = this.memory;
+    const at = this.base + block + HART_STACK;
+    new Uint8Array(buffer, at, CPU.size).set(new Uint8Array(buffer, this.#cpu, CPU.size));
+    const regs = new DataView(buffer, at, CPU.size);
+    regs.setBigUint64(CPU.x + REG.a0 * 8, 0n, true);
+    regs.setBigUint64(CPU.x + REG.sp * 8, BigInt(stack), true);
+    if (tls !== undefined) regs.setBigUint64(CPU.x + REG.tp * 8, BigInt(tls), true);
+    regs.setBigUint64(CPU.reservation, 0xffff_ffff_ffff_ffffn, true);
+    regs.setBigUint64(CPU.executed, 0n, true);
+  }
+
+  /** A memory that grew has a new buffer; the emulator grows it once, for its own tables. */
   #refresh(): void {
-    const { buffer } = this.#exports.memory;
+    const { buffer } = this.memory;
     if (this.#bytes?.buffer === buffer) return;
-    this.#bytes = new Uint8Array(buffer, this.#base, this.size);
-    this.#view = new DataView(buffer, this.#base, this.size);
+    this.#bytes = new Uint8Array(buffer, this.base, this.size);
+    this.#view = new DataView(buffer, this.base, this.size);
     this.#regs = new DataView(buffer, this.#cpu, CPU.size);
+    this.#words = new Int32Array(buffer, this.base, this.size / 4);
+  }
+
+  /** The address space as 32-bit words, for futexes: a word's index is its address over 4. */
+  get words(): Int32Array {
+    this.#refresh();
+    return this.#words as Int32Array;
   }
 
   /** The whole address space, indexed by guest address. */
@@ -91,7 +157,7 @@ export class Machine {
 
   /** Runs up to `budget` instructions; returns an `EXIT` code. */
   run(budget: number): number {
-    return this.#exports.rv_run(budget);
+    return this.#exports.rv_run(this.#cpu, budget);
   }
 
   x(reg: number): bigint {
@@ -142,8 +208,7 @@ export class Machine {
   /** `x1` to `x31`, `f0` to `f31`, `pc` and `fcsr`, as the bytes a signal frame or a fork carries. */
   get state(): Uint8Array {
     this.#refresh();
-    const { buffer } = this.#exports.memory;
-    return new Uint8Array(buffer, this.#cpu, CPU.fcsr + 8);
+    return new Uint8Array(this.memory.buffer, this.#cpu, CPU.fcsr + 8);
   }
 }
 

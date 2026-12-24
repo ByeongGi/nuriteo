@@ -1,5 +1,6 @@
 // Builds the virtual kernel's runtime assets into public/kernel-runtime/<revision>/ with a
-// manifest and the kernel frame's document, from source every time: the kernel wasm (cargo),
+// manifest and the kernel frame's document, from source every time: the kernel wasm and the CPU
+// emulator that runs riscv64 Linux binaries (cargo),
 // Node's lib table and the bundled process worker (packages/node-layer/scripts), and the kernel
 // frame, kernel, module helper and module service workers (esbuild). A runtime origin serves them
 // (src/runtime/kernel/runtime-origin.ts). The preview's service worker and client, and the
@@ -8,7 +9,7 @@
 // Nothing here is checked in.
 //
 //   NURITEO_VIRTUAL_KERNEL=1 node tooling/build-kernel-runtime-assets.ts   build (without the flag: remove)
-//   NURITEO_KERNEL_WASM_PREBUILT=1                                          use target/.../kernel_wasm.wasm as it is, without cargo
+//   NURITEO_KERNEL_WASM_PREBUILT=1                                          use target/.../kernel_wasm.wasm and rv64_emu.wasm as they are, without cargo
 //   node tooling/build-kernel-runtime-assets.ts --check                     fail unless the output on disk is what the sources build
 import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -39,8 +40,9 @@ if (!check && !enabled) {
   process.exit(0);
 }
 
-function run(command: string, args: readonly string[]): void {
-  const result = spawnSync(command, args, { cwd: repositoryRoot, stdio: ["ignore", "ignore", "inherit"] });
+function run(command: string, args: readonly string[], directory = "."): void {
+  const cwd = path.join(repositoryRoot, directory);
+  const result = spawnSync(command, args, { cwd, stdio: ["ignore", "ignore", "inherit"] });
   if (result.status !== 0)
     throw new Error(`${command} ${args.join(" ")} exited with ${result.status ?? result.signal}`);
 }
@@ -90,8 +92,11 @@ async function guestProgram(entry: string): Promise<Uint8Array> {
 }
 
 // The Web image compiles the kernel in a Rust stage and copies the wasm in (deploy/docker/web.Dockerfile).
-if (process.env["NURITEO_KERNEL_WASM_PREBUILT"] !== "1")
+if (process.env["NURITEO_KERNEL_WASM_PREBUILT"] !== "1") {
   run("cargo", ["build", "-p", "kernel-wasm", "--release", "--target", "wasm32-unknown-unknown"]);
+  // In the crate's directory, where cargo reads the flags the module is built with (tooling/elf/build-emulator.ts).
+  run("cargo", ["build", "--locked", "--release", "--lib"], "crates/rv64-emu");
+}
 run(process.execPath, ["packages/node-layer/scripts/build-lib.ts"]);
 run(process.execPath, ["packages/node-layer/scripts/build-worker.ts"]);
 run(process.execPath, ["packages/node-layer/scripts/build-npm-image.ts"]);
@@ -100,6 +105,7 @@ const read = (relative: string): Uint8Array => fs.readFileSync(path.join(reposit
 const assets = new Map<string, Uint8Array>([
   [KERNEL_RUNTIME_FILES.kernelWorker, await bundle("packages/browser-host/src/kernel/kernel-worker.ts")],
   [KERNEL_RUNTIME_FILES.kernelWasm, read("target/wasm32-unknown-unknown/release/kernel_wasm.wasm")],
+  [KERNEL_RUNTIME_FILES.cpuEmulator, read("target/rv64-emu/wasm32-unknown-unknown/release/rv64_emu.wasm")],
   [KERNEL_RUNTIME_FILES.processWorker, read("packages/node-layer/dist/process-worker.js")],
   [KERNEL_RUNTIME_FILES.nodeLib, read("packages/node-layer/dist/node-lib.bin")],
   [KERNEL_RUNTIME_FILES.nodeNative, read("packages/node-layer/native/node-native.wasm")],

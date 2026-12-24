@@ -5,6 +5,7 @@
  * process for file access, and interactive terminals. This is the piece a product
  * page holds; it knows nothing of editors or React.
  */
+import { compileEmulator } from "./cpu-emulator.ts";
 import { AsyncClient, attachChannel, ERRNO, SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import { asyncSys } from "../../../protocol/src/sys/index.ts";
@@ -33,6 +34,8 @@ const { at: AT, open: O, mode: MODE, inotify: IN } = SYSCALL_FLAGS;
 export type WorkbenchAssets = {
   readonly kernelWorker: string;
   readonly kernelWasm: string;
+  /** crates/rv64-emu's module; with it the kernel runs riscv64 Linux binaries, without it they are refused. */
+  readonly cpuEmulator?: string;
   /** The bundled process worker; it is also the module service worker's scope, so make it unique per project. */
   readonly processWorker: string;
   readonly nodeLib: string;
@@ -151,13 +154,18 @@ export class KernelWorkbench {
     });
     const died = Promise.race([client.died, workerFailure(worker)]);
     try {
-      const [wasm, native, lib] = await Promise.race([
+      const [wasm, native, lib, , rv64] = await Promise.race([
         Promise.all([
           WebAssembly.compileStreaming(fetchOk(assets.kernelWasm)),
           WebAssembly.compileStreaming(fetchOk(assets.nodeNative)),
           fetchOk(assets.nodeLib).then(async (response) => shareLibTable(new Uint8Array(await response.arrayBuffer()))),
           // Before the boot below, which already loads process workers ahead of demand.
-          activateModuleServiceWorker({ serviceWorkerUrl: assets.moduleServiceWorker, scope: assets.processWorker })
+          activateModuleServiceWorker({ serviceWorkerUrl: assets.moduleServiceWorker, scope: assets.processWorker }),
+          assets.cpuEmulator === undefined
+            ? undefined
+            : fetchOk(assets.cpuEmulator).then(async (response) =>
+                compileEmulator(new Uint8Array(await response.arrayBuffer()))
+              )
         ]),
         died.then((message) => Promise.reject(new Error(message)))
       ]).catch((error: unknown) => {
@@ -176,7 +184,11 @@ export class KernelWorkbench {
         {
           storage,
           network,
-          runner: { entry: assets.processWorker, programs: assets.programs, shared: { native, lib, network: "bridge" } }
+          runner: {
+            entry: assets.processWorker,
+            programs: assets.programs,
+            shared: { native, lib, network: "bridge", ...(rv64 === undefined ? {} : { rv64 }) }
+          }
         },
         options.lockWaitMs ?? 3_000
       );

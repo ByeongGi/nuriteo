@@ -3,6 +3,7 @@
  *
  * - tests/fixtures/wali-libc/probe.c built for riscv64 Linux, statically and against a shared
  *   libc, compared with the same source built by this machine's compiler: output and how it ended.
+ * - tests/fixtures/elf/threads.c the same way: how a process with threads ends and forks.
  * - Alpine Linux's own static busybox running a shell script: fork, exec, pipes, signals, files.
  *   Its last command but one is a program built into the runner, which the emulated shell
  *   starts like any other: it reports the runner's own machine.
@@ -17,6 +18,7 @@ import path from "node:path";
 
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { requireElfFixtures, TEST_INTERPRETER } from "../../../tests/fixtures/elf/build.ts";
+import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
 import { bootMachine, drain, shutdown, spawn, wait } from "./harness.ts";
 
 const { at: AT, open: O } = SYSCALL_FLAGS;
@@ -48,6 +50,7 @@ const CASES: readonly Case[] = [
   { args: ["jump"], label: "setjmp and longjmp, out of deep calls and out of a signal handler" },
   { args: ["fork", SELF], label: "fork and exec: redirection, a failed exec, _exit, signals, vfork" },
   { args: ["lock", SELF], label: "fcntl record locks: conflicts, F_GETLK, F_SETLKW, release on exit and on close" },
+  { args: ["threads"], label: "threads: a mutex, thread-local storage, a condition variable, blocking I/O" },
   { args: ["time"], label: "nanosleep, time, gmtime" },
   { args: ["format"], label: "printf, libm, strtod, getcwd, stderr" },
   { args: ["exit", "9"], label: "exit code" },
@@ -55,10 +58,19 @@ const CASES: readonly Case[] = [
   { args: ["abort"], label: "abort is SIGABRT" },
   { args: ["nonsense"], label: "usage, exit 2" }
 ];
+/** tests/fixtures/elf/threads.c: what a WALI program cannot do, so the probe does not try. */
+const THREADS = "/home/user/threads";
+const THREAD_CASES: readonly Case[] = [
+  { args: ["main-exits"], label: "the first thread leaves and another runs on" },
+  { args: ["thread-exits"], label: "a thread other than the first exits the process, exit 3" },
+  { args: ["fork"], label: "a process with two threads forks a child with one" },
+  { args: ["many"], label: "48 threads created and joined in rounds" }
+];
 /** The cases run again with the program linked against the shared libc. */
 const DYNAMIC: ReadonlySet<string> = new Set([
   "argv",
   "fopen and fread",
+  "threads: a mutex, thread-local storage, a condition variable, blocking I/O",
   "printf, libm, strtod, getcwd, stderr",
   "abort is SIGABRT"
 ]);
@@ -128,7 +140,7 @@ riscv64
 wasm32
 `;
 
-const rv64 = await WebAssembly.compile(fs.readFileSync(fixtures.emulator));
+const rv64 = await compileEmulator(fs.readFileSync(fixtures.emulator));
 const machine = await bootMachine(undefined, undefined, { rv64 });
 const { shell } = machine;
 /** The host program's working directory, with the same file the kernel side gets. */
@@ -140,7 +152,8 @@ async function put(file: string, bytes: Uint8Array, mode: number): Promise<void>
   await shell.close(fd);
 }
 
-async function probe(program: string, { args, input, label }: Case): Promise<void> {
+/** Runs `program` on the kernel and `native` on this machine with the same arguments, and compares them. */
+async function probe(program: string, { args, input, label }: Case, native = fixtures.native): Promise<void> {
   const child = await spawn(machine, ["probe", ...args.map((arg) => (arg === SELF ? program : arg))], {
     path: program,
     env: Object.entries(ENV).map(([name, value]) => `${name}=${value}`),
@@ -153,8 +166,8 @@ async function probe(program: string, { args, input, label }: Case): Promise<voi
   const output = await drain(machine, child.stdoutFd);
   const status = await wait(machine, child.pid);
   const host = spawnSync(
-    fixtures.native,
-    args.map((arg) => (arg === SELF ? fixtures.native : arg)),
+    native,
+    args.map((arg) => (arg === SELF ? native : arg)),
     { cwd: hostHome, env: ENV, input: input ?? "", encoding: "utf8" }
   );
   assert.equal(output, host.stdout + host.stderr, `probe ${args.join(" ")}`);
@@ -168,6 +181,7 @@ async function probe(program: string, { args, input, label }: Case): Promise<voi
 
 try {
   await put(PROBE, new Uint8Array(fs.readFileSync(fixtures.probe)), 0o755);
+  await put(THREADS, new Uint8Array(fs.readFileSync(fixtures.threads)), 0o755);
   await put(DYNAMIC_PROBE, new Uint8Array(fs.readFileSync(fixtures.dynamicProbe)), 0o755);
   await put(TEST_INTERPRETER, new Uint8Array(fs.readFileSync(fixtures.musl)), 0o755);
   await shell.mkdirat(AT.AT_FDCWD, BIN, 0o755);
@@ -180,6 +194,8 @@ try {
 
   console.log("a static riscv64 program matches the host build");
   for (const entry of CASES) await probe(PROBE, entry);
+  console.log("a process with threads ends and forks as on the host");
+  for (const entry of THREAD_CASES) await probe(THREADS, entry, fixtures.threadsNative);
   console.log("so does one the dynamic linker loads");
   for (const entry of CASES.filter(({ label }) => DYNAMIC.has(label))) await probe(DYNAMIC_PROBE, entry);
 
@@ -195,4 +211,6 @@ try {
   fs.rmSync(hostHome, { recursive: true });
   await shutdown(machine);
 }
-console.log(`riscv64 Linux programs run on the kernel (${CASES.length + DYNAMIC.size} probe cases and a script)`);
+console.log(
+  `riscv64 Linux programs run on the kernel (${CASES.length + THREAD_CASES.length + DYNAMIC.size} cases and a script)`
+);

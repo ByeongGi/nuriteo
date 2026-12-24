@@ -2,6 +2,10 @@
  * Which pages of the guest's address space are mapped. The emulator's memory is one flat span
  * with no page protection, so this decides only where `mmap` and `brk` put things and what an
  * unmapped page reads as once it is mapped again: zero.
+ *
+ * Every thread of a process has its own `Space` over the one memory, so the state is in a
+ * shared buffer: each public method takes the lock, loads a working copy, works on it and
+ * stores it back.
  */
 
 export const PAGE = 4096;
@@ -17,6 +21,27 @@ export function pageUp(value: number): number {
 /** Disjoint half-open ranges, sorted. */
 class Ranges {
   readonly #spans: [start: number, end: number][] = [];
+
+  /** Replaces the set with the `count` ranges in `words` from `at`. */
+  load(words: Uint32Array, at: number, count: number): void {
+    this.#spans.length = 0;
+    for (let index = 0; index < count; index += 1) {
+      this.#spans.push([words[at + index * 2] ?? 0, words[at + index * 2 + 1] ?? 0]);
+    }
+  }
+
+  /** Writes the set to `words` from `at` and returns how many ranges it has. */
+  store(words: Uint32Array, at: number): number {
+    this.#spans.forEach(([start, end], index) => {
+      words[at + index * 2] = start;
+      words[at + index * 2 + 1] = end;
+    });
+    return this.#spans.length;
+  }
+
+  get length(): number {
+    return this.#spans.length;
+  }
 
   add(start: number, end: number): void {
     if (start >= end) return;
@@ -87,9 +112,31 @@ class Ranges {
   }
 }
 
+/** Words of the shared state: the lock, the scalars, the two range counts, then the ranges. */
+const LOCK = 0;
+const HEAP_START = 1;
+const HEAP_END = 2;
+const HEAP_LIMIT = 3;
+const ARENA = 4;
+const THREADS = 5;
+const MAPPED_COUNT = 6;
+const USED_COUNT = 7;
+const RANGES = 8;
+/**
+ * Ranges each set can hold. A set this fragmented takes a program that maps thousands of
+ * regions and frees every other one; `mmap` then fails with no room.
+ */
+const RANGE_LIMIT = 8192;
+const USED = RANGES + RANGE_LIMIT * 2;
+
+/** Thrown inside a locked method when the result would not fit the shared state. */
+class Fragmented extends Error {}
+
 export class Space {
   readonly #zero: (start: number, end: number) => void;
   readonly #limit: number;
+  readonly #state: Int32Array;
+  readonly #words: Uint32Array;
   readonly #mapped = new Ranges();
   /** Pages that were ever mapped: only they can hold anything but zeros. */
   readonly #used = new Ranges();
@@ -98,51 +145,105 @@ export class Space {
   #heapLimit = 0;
   #arena = 0;
 
-  constructor(limit: number, zero: (start: number, end: number) => void) {
+  /** A new space of `limit` bytes, or with `state` the space another thread made. */
+  constructor(limit: number, zero: (start: number, end: number) => void, state?: SharedArrayBuffer) {
     this.#limit = limit;
     this.#zero = zero;
+    const buffer = state ?? new SharedArrayBuffer((USED + RANGE_LIMIT * 2) * 4);
+    this.#state = new Int32Array(buffer);
+    this.#words = new Uint32Array(buffer);
+  }
+
+  /** What a thread's space is made with. */
+  get state(): SharedArrayBuffer {
+    return this.#state.buffer as SharedArrayBuffer;
+  }
+
+  /** Runs `work` on the shared state with the lock held; a result that does not fit is undone. */
+  #locked<T>(work: () => T, full: T): T {
+    while (Atomics.compareExchange(this.#state, LOCK, 0, 1) !== 0) Atomics.wait(this.#state, LOCK, 1, 10);
+    try {
+      const words = this.#words;
+      this.#heapStart = words[HEAP_START] ?? 0;
+      this.#heapEnd = words[HEAP_END] ?? 0;
+      this.#heapLimit = words[HEAP_LIMIT] ?? 0;
+      this.#arena = words[ARENA] ?? 0;
+      this.#mapped.load(words, RANGES, words[MAPPED_COUNT] ?? 0);
+      this.#used.load(words, USED, words[USED_COUNT] ?? 0);
+      const result = work();
+      if (this.#mapped.length > RANGE_LIMIT || this.#used.length > RANGE_LIMIT) throw new Fragmented();
+      words[HEAP_START] = this.#heapStart;
+      words[HEAP_END] = this.#heapEnd;
+      words[HEAP_LIMIT] = this.#heapLimit;
+      words[ARENA] = this.#arena;
+      words[MAPPED_COUNT] = this.#mapped.store(words, RANGES);
+      words[USED_COUNT] = this.#used.store(words, USED);
+      return result;
+    } catch (error) {
+      if (error instanceof Fragmented) return full;
+      throw error;
+    } finally {
+      Atomics.store(this.#state, LOCK, 0);
+      Atomics.notify(this.#state, LOCK, 1);
+    }
+  }
+
+  /** Counts a thread started besides the first, or one that ended; returns how many there are now. */
+  threads(change: -1 | 0 | 1): number {
+    return Atomics.add(this.#state, THREADS, change) + change;
   }
 
   /** The mapped ranges, for a fork to copy. */
   get mapped(): readonly (readonly [number, number])[] {
-    return this.#mapped.spans;
+    return this.#locked(() => this.#mapped.spans.map(([start, end]) => [start, end] as const), []);
   }
 
   /** Marks the pages of `[start, end)` mapped without touching their bytes: an image the loader wrote. */
   claim(start: number, end: number): void {
-    this.#mapped.add(pageDown(start), pageUp(end));
-    this.#used.add(pageDown(start), pageUp(end));
+    this.#locked(() => {
+      this.#mapped.add(pageDown(start), pageUp(end));
+      this.#used.add(pageDown(start), pageUp(end));
+    }, undefined);
   }
 
   /** Where the heap starts and how far it may grow; `mmap` places mappings from `arena` up. */
   layout(heap: number, heapLimit: number, arena: number): void {
-    this.#heapStart = this.#heapEnd = pageUp(heap);
-    this.#heapLimit = heapLimit;
-    this.#arena = arena;
+    this.#locked(() => {
+      this.#heapStart = this.#heapEnd = pageUp(heap);
+      this.#heapLimit = heapLimit;
+      this.#arena = arena;
+    }, undefined);
   }
 
   /** The state a fork's child restores besides the mapped ranges. */
   get breaks(): readonly [number, number, number, number] {
-    return [this.#heapStart, this.#heapEnd, this.#heapLimit, this.#arena];
+    return this.#locked(() => [this.#heapStart, this.#heapEnd, this.#heapLimit, this.#arena] as const, [
+      0, 0, 0, 0
+    ] as const);
   }
 
   restore([heapStart, heapEnd, heapLimit, arena]: readonly [number, number, number, number]): void {
-    this.#heapStart = heapStart;
-    this.#heapEnd = heapEnd;
-    this.#heapLimit = heapLimit;
-    this.#arena = arena;
+    this.#locked(() => {
+      this.#heapStart = heapStart;
+      this.#heapEnd = heapEnd;
+      this.#heapLimit = heapLimit;
+      this.#arena = arena;
+    }, undefined);
   }
 
   /** `brk`: moves the end of the heap to `to` when it can, and returns where it is. */
   brk(to: number): number {
-    if (to < this.#heapStart || to > this.#heapLimit) return this.#heapEnd;
-    const [from, target] = [pageUp(this.#heapEnd), pageUp(to)];
-    if (target > from) {
-      if (!this.#mapped.free(from, target)) return this.#heapEnd;
-      this.#fresh(from, target);
-    } else if (target < from) this.#mapped.remove(target, from);
-    this.#heapEnd = to;
-    return to;
+    const before = this.#words[HEAP_END] ?? 0;
+    return this.#locked(() => {
+      if (to < this.#heapStart || to > this.#heapLimit) return this.#heapEnd;
+      const [from, target] = [pageUp(this.#heapEnd), pageUp(to)];
+      if (target > from) {
+        if (!this.#mapped.free(from, target)) return this.#heapEnd;
+        this.#fresh(from, target);
+      } else if (target < from) this.#mapped.remove(target, from);
+      this.#heapEnd = to;
+      return to;
+    }, before);
   }
 
   #fresh(start: number, end: number): void {
@@ -153,32 +254,40 @@ export class Space {
 
   /** Maps `length` zeroed bytes wherever there is room; undefined when there is none. */
   map(length: number): number | undefined {
-    const size = pageUp(length);
-    const at = this.#mapped.gap(size, this.#arena, this.#limit);
-    if (at === undefined) return undefined;
-    this.#fresh(at, at + size);
-    return at;
+    return this.#locked(() => {
+      const size = pageUp(length);
+      const at = this.#mapped.gap(size, this.#arena, this.#limit);
+      if (at === undefined) return undefined;
+      this.#fresh(at, at + size);
+      return at;
+    }, undefined);
   }
 
-  /** Maps `length` zeroed bytes at `addr`, over whatever was there; false when outside the space. */
+  /** Maps `length` zeroed bytes at `addr`, over whatever was there; false when it cannot. */
   mapAt(addr: number, length: number): boolean {
     const end = addr + pageUp(length);
     if (addr % PAGE !== 0 || addr < PAGE || end > this.#limit) return false;
-    this.#fresh(addr, end);
-    return true;
+    return this.#locked(() => {
+      this.#fresh(addr, end);
+      return true;
+    }, false);
   }
 
-  unmap(addr: number, length: number): void {
-    this.#mapped.remove(addr, addr + pageUp(length));
+  /** False when the hole would split the mapped ranges into more than the state holds. */
+  unmap(addr: number, length: number): boolean {
+    return this.#locked(() => {
+      this.#mapped.remove(addr, addr + pageUp(length));
+      return true;
+    }, false);
   }
 
   /** Whether nothing is mapped in `[start, end)` and it lies inside the space. */
   free(start: number, end: number): boolean {
-    return end <= this.#limit && this.#mapped.free(start, end);
+    return end <= this.#limit && this.#locked(() => this.#mapped.free(start, end), false);
   }
 
   /** Whether every page of `[addr, addr + length)` is mapped. */
   has(addr: number, length: number): boolean {
-    return this.#mapped.covers(pageDown(addr), pageUp(addr + length));
+    return this.#locked(() => this.#mapped.covers(pageDown(addr), pageUp(addr + length)), false);
   }
 }

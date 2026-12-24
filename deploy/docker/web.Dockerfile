@@ -63,6 +63,8 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates crates
 
 RUN cargo build --locked -p kernel-wasm --release --target wasm32-unknown-unknown
+# The CPU emulator that runs riscv64 Linux binaries, with the flags of its own cargo configuration.
+RUN cd crates/rv64-emu && cargo build --locked --release --lib
 
 # The Web build with the kernel's runtime assets: Node's lib table, npm, the process worker and the
 # kernel's workers, around the wasm the stage above compiled.
@@ -85,6 +87,7 @@ COPY packages/node-layer packages/node-layer
 COPY packages/module-loader packages/module-loader
 COPY packages/process-runtime packages/process-runtime
 COPY --from=kernel-wasm /workspace/target/wasm32-unknown-unknown/release/kernel_wasm.wasm target/wasm32-unknown-unknown/release/kernel_wasm.wasm
+COPY --from=kernel-wasm /workspace/target/rv64-emu/wasm32-unknown-unknown/release/rv64_emu.wasm target/rv64-emu/wasm32-unknown-unknown/release/rv64_emu.wasm
 
 RUN NURITEO_VIRTUAL_KERNEL=1 NURITEO_KERNEL_WASM_PREBUILT=1 pnpm --filter @nuriteo/web build \
     && find apps/web/.next apps/web/public -exec touch -h -d "@${SOURCE_DATE_EPOCH}" {} +

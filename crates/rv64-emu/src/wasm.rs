@@ -1,16 +1,18 @@
-//! The exports of the WebAssembly build: one machine per instance.
+//! The exports of the WebAssembly build: one machine per memory, one hart per instance.
 //!
-//! The host calls [`rv_init`] once for the guest's address space, lays the program out in it,
-//! fills the registers through the pointer [`rv_cpu`] returns, and then alternates [`rv_run`]
-//! with answering what it returned for. The guest's memory is the instance's own linear memory
-//! from the offset `rv_init` returned, so the host reads and writes it without a call.
+//! The module imports its memory, which the host makes large enough for the guest's address
+//! space after the module's own pages. The process's first instance calls [`rv_init`] once with
+//! where that space is, lays the program out in it, fills the registers through the pointer
+//! [`rv_cpu`] returns, and then alternates [`rv_run`] with answering what it returned for.
+//!
+//! A guest thread is a second instance over the same memory, on a host thread of its own. It
+//! shares everything [`rv_init`] set up, so it calls only [`rv_run`], with registers the host
+//! put somewhere in the memory, after pointing the exported `__stack_pointer` at a stack of its
+//! own. Such an instance must not apply the module's data segments again: the host removes them.
 
-use core::arch::wasm32::memory_grow;
-use core::ptr::addr_of_mut;
+use core::ptr::{addr_of, addr_of_mut};
 
 use crate::{Cpu, Memory, Tables};
-
-const PAGE: usize = 65_536;
 
 struct Machine {
     cpu: Cpu,
@@ -24,43 +26,43 @@ static mut MACHINE: Machine = Machine {
     tables: None,
 };
 
-fn machine() -> &'static mut Machine {
-    // SAFETY: a wasm instance without threads runs one export at a time, and no export keeps the
-    // reference past its return.
-    unsafe { &mut *addr_of_mut!(MACHINE) }
-}
-
-/// Reserves `pages` 64 KiB pages of zeroed guest memory and returns the offset of guest address
-/// 0 in the instance's memory, or 0 when the memory cannot grow that far. Call once.
+/// Sets up the guest's address space: `size` zeroed bytes at offset `base` of the memory, with
+/// `base` a multiple of 8. Returns 1, or 0 when called a second time.
 #[unsafe(no_mangle)]
-pub extern "C" fn rv_init(pages: u32) -> u32 {
-    let machine = machine();
-    if machine.memory.is_some() {
+pub extern "C" fn rv_init(base: u32, size: u32) -> u32 {
+    // SAFETY: the host calls this once, from the process's first instance, before any thread exists.
+    let machine = unsafe { &mut *addr_of_mut!(MACHINE) };
+    if machine.memory.is_some() || !base.is_multiple_of(8) {
         return 0;
     }
-    let before = memory_grow(0, pages as usize);
-    if before == usize::MAX {
-        return 0;
-    }
-    let base = before * PAGE;
-    // SAFETY: the pages just grown belong to nothing else; the allocator only sees later growth.
-    machine.memory = Some(unsafe { Memory::new(base as *mut u8, (pages as u64) * PAGE as u64) });
+    // SAFETY: the host made the memory with these bytes for the guest alone.
+    machine.memory = Some(unsafe { Memory::new(base as *mut u8, u64::from(size)) });
     machine.tables = Some(Tables::new());
-    base as u32
+    1
 }
 
-/// The registers, laid out as [`Cpu`].
+/// The registers of the process's first thread, laid out as [`Cpu`].
 #[unsafe(no_mangle)]
 pub extern "C" fn rv_cpu() -> *mut Cpu {
-    &raw mut machine().cpu
+    // SAFETY: only the address is taken.
+    unsafe { &raw mut MACHINE.cpu }
 }
 
-/// Runs up to `budget` instructions and returns the [`crate::Exit`] code.
+/// Runs the hart whose registers are at `cpu` for up to `budget` instructions and returns the
+/// [`crate::Exit`] code.
+///
+/// # Safety
+///
+/// `cpu` must point at a [`Cpu`] that no other instance runs.
 #[unsafe(no_mangle)]
-pub extern "C" fn rv_run(budget: u32) -> u32 {
-    let machine = machine();
-    match (&machine.memory, &machine.tables) {
-        (Some(memory), Some(tables)) => machine.cpu.run(memory, tables, u64::from(budget)) as u32,
+pub unsafe extern "C" fn rv_run(cpu: *mut Cpu, budget: u32) -> u32 {
+    // SAFETY: after `rv_init` the two are only read, by every thread.
+    let (memory, tables) = unsafe { (&*addr_of!(MACHINE.memory), &*addr_of!(MACHINE.tables)) };
+    match (memory, tables) {
+        // SAFETY: the caller's contract.
+        (Some(memory), Some(tables)) => {
+            unsafe { &mut *cpu }.run(memory, tables, u64::from(budget)) as u32
+        }
         _ => crate::Exit::Fault as u32,
     }
 }

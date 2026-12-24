@@ -45,6 +45,7 @@ async function loadAssets(project: string): Promise<WorkbenchAssets> {
   return {
     kernelWorker: url(KERNEL_RUNTIME_FILES.kernelWorker),
     kernelWasm: url(KERNEL_RUNTIME_FILES.kernelWasm),
+    cpuEmulator: url(KERNEL_RUNTIME_FILES.cpuEmulator),
     processWorker: processWorker.href,
     nodeLib: url(KERNEL_RUNTIME_FILES.nodeLib),
     nodeNative: url(KERNEL_RUNTIME_FILES.nodeNative),
