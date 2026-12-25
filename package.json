@@ -130,6 +130,7 @@
     "test:elf-runtimes": "node packages/process-runtime/test/elf-runtimes.test.ts",
     "test:elf-servers": "node packages/process-runtime/test/elf-servers.test.ts",
     "test:elf-go": "node packages/process-runtime/test/elf-go.test.ts",
+    "test:elf-glibc": "node packages/process-runtime/test/elf-glibc.test.ts",
     "test:libc-test": "node packages/process-runtime/test/libc-test.test.ts",
     "build:wasi-ripgrep": "node tests/fixtures/wasi-ripgrep/build.ts",
     "test:wasi-ripgrep": "node packages/process-runtime/test/wasm-ripgrep.test.ts",

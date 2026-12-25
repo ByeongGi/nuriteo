@@ -51,7 +51,7 @@ function run(command: string, args: readonly string[], env?: NodeJS.ProcessEnv):
 }
 
 /** Downloads `url` to `file` and checks it; a file that does not match is removed. */
-function fetchChecked(url: string, file: string, sha256: string): void {
+export function fetchChecked(url: string, file: string, sha256: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   run("curl", ["-fsSL", "-o", file, url]);
   const digest = crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
@@ -141,7 +141,17 @@ function paxRecords(bytes: Uint8Array): Map<string, string> {
  * description, and the files. What the first two hold has a name that starts with a dot.
  */
 export function apkEntries(apk: Uint8Array): RootEntry[] {
-  const tar = zlib.gunzipSync(apk);
+  return tarEntries(zlib.gunzipSync(apk));
+}
+
+/** A name as a tar has it, from the root: some archives start each with `./`. */
+const fromRoot = (name: string): string => name.replace(/^(\.\/)+/u, "").replace(/\/+$/u, "");
+
+/**
+ * The files of a tar in its order. A name that starts with a dot is left out: an apk has its
+ * own records there. Long names are read as pax records or as GNU's entries before the file.
+ */
+export function tarEntries(tar: Uint8Array): RootEntry[] {
   const entries: RootEntry[] = [];
   let pax = new Map<string, string>();
   for (let at = 0; at + 512 <= tar.byteLength;) {
@@ -156,16 +166,21 @@ export function apkEntries(apk: Uint8Array): RootEntry[] {
       pax = paxRecords(body);
       continue;
     }
+    // GNU tar: the name, or the link's target, of the entry that follows.
+    if (type === "L" || type === "K") {
+      pax.set(type === "L" ? "path" : "linkpath", text.decode(body).replace(/\0.*$/su, ""));
+      continue;
+    }
     const prefix = field(header, 345, 155);
     const named = pax.get("path") ?? (prefix === "" ? field(header, 0, 100) : `${prefix}/${field(header, 0, 100)}`);
     const target = pax.get("linkpath") ?? field(header, 157, 100);
     pax = new Map();
-    const path_ = named.replace(/\/+$/u, "");
+    const path_ = fromRoot(named);
     if (path_ === "" || path_.startsWith(".")) continue;
     const mode = Number.parseInt(field(header, 100, 8).trim() || "0", 8) & 0o7777;
     if (type === "5") entries.push({ kind: "dir", path: path_, mode });
     else if (type === "2") entries.push({ kind: "symlink", path: path_, target });
-    else if (type === "1") entries.push({ kind: "link", path: path_, target });
+    else if (type === "1") entries.push({ kind: "link", path: path_, target: fromRoot(target) });
     else if (type === "0" || type === "\0") entries.push({ kind: "file", path: path_, mode, bytes: body });
     else throw new Error(`${path_} is a tar entry of type ${JSON.stringify(type)}`);
   }
