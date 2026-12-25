@@ -1153,7 +1153,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 154 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 155 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
   getcwd_bytes(size: number): Uint8Array;
@@ -1169,6 +1169,7 @@ export type Sys = {
   inotify_rm_watch(fd: number, wd: number): void;
   ioctl(fd: number, ...request: IoctlRequest): Uint8Array;
   flock(fd: number, operation: number): void;
+  mknodat(dirfd: number, path: Path, mode: number, dev: number): void;
   mkdirat(dirfd: number, path: Path, mode: number): void;
   unlinkat(dirfd: number, path: Path, flags: number): void;
   symlinkat(target: Path, newdirfd: number, linkpath: Path): void;
@@ -1397,6 +1398,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   flock: spec<Sys["flock"]>(
     32,
     (_room, [fd, operation]) => [fd, operation],
+    () => undefined
+  ),
+  mknodat: spec<Sys["mknodat"]>(
+    33,
+    (_room, [dirfd, path, mode, dev]) => {
+      const path_ = cstring(path);
+      return [dirfd, input(path_), mode, dev];
+    },
     () => undefined
   ),
   mkdirat: spec<Sys["mkdirat"]>(

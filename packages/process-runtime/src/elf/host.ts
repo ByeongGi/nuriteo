@@ -1549,6 +1549,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.inotify_rm_watch, pass(NR.inotify_rm_watch, "i", "i")],
   [NR.ioctl, ioctl],
   [NR.mkdirat, pass(NR.mkdirat, "i", "path", "u")],
+  [NR.mknodat, pass(NR.mknodat, "i", "path", "u", "u")],
   [NR.unlinkat, pass(NR.unlinkat, "i", "path", "i")],
   [NR.symlinkat, pass(NR.symlinkat, "path", "i", "path")],
   [NR.linkat, pass(NR.linkat, "i", "path", "i", "path", "i")],

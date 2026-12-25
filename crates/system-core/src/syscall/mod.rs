@@ -92,9 +92,11 @@ pub(crate) fn dispatch(
         next_id,
         state,
         woken,
+        fifo_wait: None,
     };
     cx.note_pending();
     match call {
+        Syscall::Openat(a) => cx.open_waiting(a),
         Syscall::Msgsnd(a) => cx.msgsnd(a),
         Syscall::Msgrcv(a) => cx.msgrcv(a),
         Syscall::Semop(a) => cx.semop(a.semid, a.sops, None),
@@ -152,7 +154,6 @@ impl Cx<'_> {
     fn immediate(&mut self, call: Syscall<'_>) -> SysResult {
         let cx = self;
         match call {
-            Syscall::Openat(a) => cx.openat(a),
             Syscall::Close(a) => cx.close(a.fd),
             Syscall::CloseRange(a) => cx.close_range(a.first, a.last, a.flags),
             Syscall::Pread64(a) => cx.readv(a.fd, &mut [a.buf], Some(a.offset)),
@@ -171,6 +172,7 @@ impl Cx<'_> {
             Syscall::Fstatfs(a) => cx.fstatfs(a.fd, a.buf),
             Syscall::Getdents64(a) => cx.getdents64(a.fd, a.dirp),
             Syscall::Mkdirat(a) => cx.mkdirat(a),
+            Syscall::Mknodat(a) => cx.mknodat(a),
             Syscall::Unlinkat(a) => cx.unlinkat(a),
             Syscall::Renameat2(a) => cx.renameat2(a),
             Syscall::Symlinkat(a) => cx.symlinkat(a),
@@ -300,6 +302,7 @@ impl Cx<'_> {
             | Syscall::Sendmsg(_)
             | Syscall::Recvfrom(_)
             | Syscall::Recvmsg(_)
+            | Syscall::Openat(_)
             | Syscall::Msgsnd(_)
             | Syscall::Msgrcv(_)
             | Syscall::Semop(_)
@@ -333,6 +336,8 @@ struct Cx<'k> {
     next_id: &'k mut u64,
     state: &'k mut CallState,
     woken: &'k mut Vec<WaitKey>,
+    /// The named pipe whose other end this call's `open` must wait for.
+    fifo_wait: Option<crate::vfs::InodeId>,
 }
 
 impl Cx<'_> {
@@ -557,6 +562,7 @@ pub(crate) fn restartable(number: u32) -> bool {
             | nr::IOCTL
             | nr::FUTEX
             | nr::MSGSND
+            | nr::OPENAT
             | nr::FLOCK
             | nr::MSGRCV
     )

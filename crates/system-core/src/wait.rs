@@ -98,6 +98,8 @@ pub enum WaitKey {
     Futex(FutexKey),
     /// A record lock on the inode was dropped or weakened.
     Lock(InodeId),
+    /// A process opened the named pipe, or began to wait in its open.
+    Fifo(InodeId),
     /// The System V queue or semaphore set with this id changed or was removed.
     Ipc(i32),
 }

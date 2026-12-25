@@ -701,7 +701,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::IOPRIO_SET => ("ioprio_set", Status::Enosys, false),
         nr::IOPRIO_GET => ("ioprio_get", Status::Enosys, false),
         nr::FLOCK => ("flock", Status::Implemented, false),
-        nr::MKNODAT => ("mknodat", Status::Enosys, false),
+        nr::MKNODAT => ("mknodat", Status::Implemented, false),
         nr::MKDIRAT => ("mkdirat", Status::Implemented, false),
         nr::UNLINKAT => ("unlinkat", Status::Implemented, false),
         nr::SYMLINKAT => ("symlinkat", Status::Implemented, false),
@@ -4964,6 +4964,19 @@ pub struct FlockArgs {
     pub operation: i32,
 }
 
+/// Arguments of `mknodat`.
+#[derive(Debug)]
+pub struct MknodatArgs<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `mode` argument.
+    pub mode: u32,
+    /// `dev` argument.
+    pub dev: u32,
+}
+
 /// Arguments of `mkdirat`.
 #[derive(Debug)]
 pub struct MkdiratArgs<'f> {
@@ -6410,6 +6423,8 @@ pub enum Syscall<'f> {
     Ioctl(IoctlArgs<'f>),
     /// `flock` (32).
     Flock(FlockArgs),
+    /// `mknodat` (33).
+    Mknodat(MknodatArgs<'f>),
     /// `mkdirat` (34).
     Mkdirat(MkdiratArgs<'f>),
     /// `unlinkat` (35).
@@ -6714,6 +6729,7 @@ impl Syscall<'_> {
             Self::InotifyRmWatch(_) => nr::INOTIFY_RM_WATCH,
             Self::Ioctl(_) => nr::IOCTL,
             Self::Flock(_) => nr::FLOCK,
+            Self::Mknodat(_) => nr::MKNODAT,
             Self::Mkdirat(_) => nr::MKDIRAT,
             Self::Unlinkat(_) => nr::UNLINKAT,
             Self::Symlinkat(_) => nr::SYMLINKAT,
@@ -6947,6 +6963,12 @@ pub(super) fn decode_args<'f>(
         nr::FLOCK => Syscall::Flock(FlockArgs {
             fd: Fd::from_raw(a[0]),
             operation: sint(a[1]),
+        }),
+        nr::MKNODAT => Syscall::Mknodat(MknodatArgs {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path(a[1])?,
+            mode: uint(a[2]),
+            dev: uint(a[3]),
         }),
         nr::MKDIRAT => Syscall::Mkdirat(MkdiratArgs {
             dirfd: DirFd::from_raw(a[0]),

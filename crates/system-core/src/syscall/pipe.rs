@@ -44,7 +44,7 @@ impl Cx<'_> {
     pub(super) fn read_blocking(&mut self, fd: Fd, bufs: &mut [&mut [u8]]) -> CallResult {
         let file = self.file(fd)?;
         let pipe = match &file.kind {
-            FileKind::PipeRead(pipe) => pipe,
+            FileKind::PipeRead(pipe) | FileKind::PipeBoth(pipe) => pipe,
             FileKind::EventFd(_) if bufs.is_empty() => return Ok(self.readv(fd, bufs, None)?),
             FileKind::EventFd(eventfd) => return self.eventfd_read(fd, &file, eventfd, bufs),
             FileKind::TimerFd(timer) => return self.timerfd_read(fd, &file, timer, bufs),
@@ -104,7 +104,7 @@ impl Cx<'_> {
     pub(super) fn write_blocking(&mut self, fd: Fd, bufs: &[&[u8]]) -> CallResult {
         let file = self.file(fd)?;
         let pipe = match &file.kind {
-            FileKind::PipeWrite(pipe) => pipe,
+            FileKind::PipeWrite(pipe) | FileKind::PipeBoth(pipe) => pipe,
             FileKind::EventFd(eventfd) => return self.eventfd_write(fd, &file, eventfd, bufs),
             FileKind::TimerFd(_) | FileKind::SignalFd(_) | FileKind::PidFd(_) => {
                 return Err(Errno::EINVAL.into());
@@ -178,14 +178,18 @@ impl Cx<'_> {
     /// `FIONREAD` on a pipe: unread bytes.
     pub(super) fn pipe_unread(file: &OpenFile) -> Option<usize> {
         match &file.kind {
-            FileKind::PipeRead(pipe) | FileKind::PipeWrite(pipe) => Some(pipe.borrow().len()),
+            FileKind::PipeRead(pipe) | FileKind::PipeWrite(pipe) | FileKind::PipeBoth(pipe) => {
+                Some(pipe.borrow().len())
+            }
             _ => None,
         }
     }
 
     /// `F_GETPIPE_SZ` and `F_SETPIPE_SZ`.
     pub(super) fn pipe_size(&mut self, file: &OpenFile, size: Option<u32>) -> SysResult {
-        let (FileKind::PipeRead(pipe) | FileKind::PipeWrite(pipe)) = &file.kind else {
+        let (FileKind::PipeRead(pipe) | FileKind::PipeWrite(pipe) | FileKind::PipeBoth(pipe)) =
+            &file.kind
+        else {
             return Err(Errno::EBADF);
         };
         let mut pipe = pipe.borrow_mut();

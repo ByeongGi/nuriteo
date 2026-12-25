@@ -2644,7 +2644,32 @@
     {
       "name": "mknodat",
       "nr": 33,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "a regular file, a FIFO or a socket node; a character device only for root; block devices and directories are EPERM",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "mode",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "dev",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "mkdirat",

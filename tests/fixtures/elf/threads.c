@@ -445,6 +445,49 @@ static int signal_files(void) {
   return 0;
 }
 
+/* A named pipe: the opens of its ends wait for each other. */
+static int named_pipe(void) {
+  const char *path = "/tmp/threads-fifo";
+  unlink(path);
+  printf("mkfifo: %s\n", outcome(mkfifo(path, 0600)));
+  printf("again: %s\n", outcome(mkfifo(path, 0600)));
+  struct stat status;
+  stat(path, &status);
+  printf("a FIFO: %s\n", S_ISFIFO(status.st_mode) ? "yes" : "no");
+  errno = 0;
+  int early = open(path, O_WRONLY | O_NONBLOCK);
+  printf("a writer with no reader: %s\n", early < 0 ? strerror(errno) : "opened");
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    int out = open(path, O_WRONLY);
+    write(out, "through the pipe", 16);
+    close(out);
+    _exit(0);
+  }
+  /* This open waits for the child's. */
+  int in = open(path, O_RDONLY);
+  char text[32] = {0};
+  long got = read(in, text, sizeof text - 1);
+  printf("read %ld: %s\n", got, text);
+  got = read(in, text, sizeof text);
+  printf("after the writer closed: %ld\n", got);
+  waitpid(child, NULL, 0);
+  close(in);
+  int both = open(path, O_RDWR);
+  write(both, "x", 1);
+  got = read(both, text, 1);
+  printf("both ends: %ld %c\n", got, text[0]);
+  fstat(both, &status);
+  printf("an open FIFO: %s\n", S_ISFIFO(status.st_mode) ? "yes" : "no");
+  printf("mknod of a file: %s\n", outcome(mknod("/tmp/threads-node", S_IFREG | 0600, 0)));
+  stat("/tmp/threads-node", &status);
+  printf("a regular file: %s\n", S_ISREG(status.st_mode) ? "yes" : "no");
+  unlink(path);
+  unlink("/tmp/threads-node");
+  return 0;
+}
+
 static int shared_mapping(void) {
   const char *path = "/tmp/threads-shared";
   int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
@@ -611,6 +654,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "files") == 0) return file_calls();
   if (strcmp(mode, "timerfd") == 0) return timer_files();
   if (strcmp(mode, "signalfd") == 0) return signal_files();
+  if (strcmp(mode, "fifo") == 0) return named_pipe();
 #endif
   fprintf(stderr, "usage: threads main-exits|thread-exits|fork|many|work\n");
   return 2;
