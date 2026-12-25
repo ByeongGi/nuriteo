@@ -967,14 +967,11 @@ function loadFile(host: ElfHost, fd: number, offset: number, addr: number, lengt
 }
 
 function mmap(host: ElfHost): number {
-  const [hint, length, prot, flags, fd, offset] = [
-    host.ptr(0),
-    host.count(1),
-    host.int(2),
-    host.int(3),
-    host.int(4),
-    host.long(5)
-  ];
+  const [length, prot, flags, fd, offset] = [host.count(1), host.int(2), host.int(3), host.int(4), host.long(5)];
+  const fixed = (flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) !== 0;
+  // Without MAP_FIXED the address is a hint, which may be anywhere in 64 bits and is not taken.
+  if (fixed && host.machine.high(REG.a0) !== 0) return -ERRNO.ENOMEM;
+  const hint = fixed ? host.uint(0) : 0;
   if (length === 0 || offset % PAGE !== 0) return -ERRNO.EINVAL;
   if (length > host.bytes.byteLength) return -ERRNO.ENOMEM;
   const anonymous = (flags & MAP_ANONYMOUS) !== 0;
@@ -983,7 +980,7 @@ function mmap(host: ElfHost): number {
   // Address space kept for later: nothing is written there until `mprotect` gives access.
   const reserved = anonymous && prot === 0;
   let at: number | undefined;
-  if ((flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) !== 0) {
+  if (fixed) {
     if ((flags & MAP_FIXED_NOREPLACE) !== 0 && !host.space.free(hint, hint + pageUp(length))) return -ERRNO.EEXIST;
     releaseShared(host, hint, length);
     if (!host.space.mapAt(hint, length, reserved)) return -ERRNO.ENOMEM;
