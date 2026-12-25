@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 214 |
-| enosys | 89 |
+| implemented | 216 |
+| enosys | 87 |
 | not_planned | 13 |
 
 ## Extension calls
@@ -68,8 +68,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 36 | `symlinkat` | implemented |
 | 37 | `linkat` | implemented |
 | 38 | `renameat` | enosys |
-| 39 | `umount2` | enosys |
-| 40 | `mount` | enosys |
+| 39 | `umount2` | implemented |
+| 40 | `mount` | implemented |
 | 41 | `pivot_root` | not_planned |
 | 42 | `nfsservctl` | enosys |
 | 43 | `statfs` | implemented |

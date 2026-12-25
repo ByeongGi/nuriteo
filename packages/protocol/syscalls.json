@@ -3200,12 +3200,60 @@
     {
       "name": "umount2",
       "nr": 39,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "by a process with CAP_SYS_ADMIN: takes away a filesystem that mount put there. EBUSY while a file of it is open or a process is in it, unless MNT_DETACH, and for the filesystems the kernel started with; EINVAL for what is no mount",
+      "args": [
+        {
+          "name": "target",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "mount",
       "nr": 40,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "by a process with CAP_SYS_ADMIN: a new tmpfs (or ramfs) on a directory, with mode, uid and gid from the options; its size is not limited. A change of propagation or a remount that asks for nothing succeeds. A second proc, sysfs, devtmpfs or devpts is EBUSY, a bind mount, a move and a read-only mount EINVAL, another type ENODEV",
+      "args": [
+        {
+          "name": "source",
+          "type": "path_or_null",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "target",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "fstype",
+          "type": "path_or_null",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "data",
+          "type": "path_or_null",
+          "dir": "in",
+          "size": "nul"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "pivot_root",

@@ -2399,6 +2399,8 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.faccessat2, pass(NR.faccessat2, "i", "path", "i", "i")],
   [NR.chdir, pass(NR.chdir, "path")],
   [NR.chroot, pass(NR.chroot, "path")],
+  [NR.mount, pass(NR.mount, "path?", "path", "path?", "l", "path?")],
+  [NR.umount2, pass(NR.umount2, "path", "i")],
   [NR.fchdir, pass(NR.fchdir, "i")],
   [NR.fchmod, pass(NR.fchmod, "i", "u")],
   [NR.fchmodat, pass(NR.fchmodat, "i", "path", "u")],

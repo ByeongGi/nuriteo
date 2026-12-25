@@ -246,6 +246,35 @@ try {
     `  ok vim draws a full screen on a terminal, edits what is typed and writes the file (${Math.round(performance.now() - started)} ms)`
   );
 
+  // busybox's mount and umount: a tmpfs covers a directory, shows in /proc/mounts, stays while a
+  // shell is in it, and gives the directory back.
+  const MOUNTS = `mkdir -p /mnt/a && echo under > /mnt/a/under
+mount -t tmpfs -o mode=755,size=1m scratch /mnt/a && echo in > /mnt/a/file && ls /mnt/a
+grep /mnt/a /proc/mounts
+df /mnt/a | tail -1 | awk '{ print $1, $6 }'
+cd /mnt/a && umount /mnt/a 2>&1; cd /
+umount /mnt/a && ls /mnt/a
+mount -t proc proc /mnt/a 2>&1
+mount --bind /tmp /mnt/a 2>&1
+true
+`;
+  assert.equal(
+    await run(root, ["sh", "-c", MOUNTS], "/bin/sh"),
+    `file
+tmpfs /mnt/a tmpfs rw,nosuid,nodev,relatime 0 0
+tmpfs /mnt/a
+umount: can't unmount /mnt/a: Resource busy
+under
+mount: mounting proc on /mnt/a failed: Resource busy
+mount: mounting /tmp on /mnt/a failed: Invalid argument
+`
+  );
+  assert.equal(
+    await run(machine, ["sh", "-c", "mount -t tmpfs none /tmp 2>&1; true"], "/bin/sh"),
+    "mount: permission denied (are you root?)\n"
+  );
+  console.log("  ok root mounts a tmpfs with mount and takes it away with umount; a user cannot");
+
   // The wall clock is this machine's own: root sets it, and everyone and every new file is of that time.
   // Last, so that nothing above is dated by it.
   assert.equal(

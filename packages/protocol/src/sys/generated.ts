@@ -1167,7 +1167,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 214 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 216 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1204,6 +1204,8 @@ export type Sys = {
   unlinkat(dirfd: number, path: Path, flags: number): void;
   symlinkat(target: Path, newdirfd: number, linkpath: Path): void;
   linkat(olddirfd: number, oldpath: Path, newdirfd: number, newpath: Path, flags: number): void;
+  umount2(target: Path, flags: number): void;
+  mount(source: Path | null, target: Path, fstype: Path | null, flags: number, data: Path | null): void;
   statfs(path: Path): Statfs;
   fstatfs(fd: number): Statfs;
   ftruncate(fd: number, length: number): void;
@@ -1656,6 +1658,25 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       const oldpath_ = cstring(oldpath);
       const newpath_ = cstring(newpath);
       return [olddirfd, input(oldpath_), newdirfd, input(newpath_), flags];
+    },
+    () => undefined
+  ),
+  umount2: spec<Sys["umount2"]>(
+    39,
+    (_room, [target, flags]) => {
+      const target_ = cstring(target);
+      return [input(target_), flags];
+    },
+    () => undefined
+  ),
+  mount: spec<Sys["mount"]>(
+    40,
+    (_room, [source, target, fstype, flags, data]) => {
+      const source_ = source === null ? null : cstring(source);
+      const target_ = cstring(target);
+      const fstype_ = fstype === null ? null : cstring(fstype);
+      const data_ = data === null ? null : cstring(data);
+      return [source_ === null ? 0 : input(source_), input(target_), fstype_ === null ? 0 : input(fstype_), flags, data_ === null ? 0 : input(data_)];
     },
     () => undefined
   ),
