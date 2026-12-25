@@ -11,8 +11,8 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 받는 것 | 호출 수 |
 |---|---|
 | 커널 | 204 |
-| 실행기 | 36 |
-| 없음 | 80 |
+| 실행기 | 39 |
+| 없음 | 77 |
 
 ## 시스템 콜
 
@@ -262,7 +262,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 241 | `perf_event_open` | 없음 |  |
 | 242 | `accept4` | 커널 |  |
 | 243 | `recvmmsg` | 실행기 |  |
-| 258 | `riscv_hwprobe` | 없음 |  |
+| 258 | `riscv_hwprobe` | 실행기 |  |
 | 259 | `riscv_flush_icache` | 실행기 |  |
 | 260 | `wait4` | 커널 |  |
 | 261 | `prlimit64` | 커널 |  |
@@ -278,8 +278,8 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 271 | `process_vm_writev` | 없음 |  |
 | 272 | `kcmp` | 없음 |  |
 | 273 | `finit_module` | 없음 |  |
-| 274 | `sched_setattr` | 없음 |  |
-| 275 | `sched_getattr` | 없음 |  |
+| 274 | `sched_setattr` | 실행기 |  |
+| 275 | `sched_getattr` | 실행기 |  |
 | 276 | `renameat2` | 커널 |  |
 | 277 | `seccomp` | 없음 |  |
 | 278 | `getrandom` | 커널 |  |

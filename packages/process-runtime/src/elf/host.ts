@@ -2250,6 +2250,98 @@ function semop(host: ElfHost, timed: boolean): number {
 
 const nothing: Call = () => 0;
 
+/** Calls of riscv64 Linux alone, which the kernel's table does not number. */
+const RISCV = { hwprobe: 258, flush_icache: 259 } as const;
+
+/** `struct riscv_hwprobe`: a key and its value, 8 bytes each. */
+const HWPROBE_PAIR = 16;
+/**
+ * What `riscv_hwprobe` says of the processor the emulator is (crates/rv64-emu): RV64GC and no
+ * more. A program that asks for a key Linux got later is told so, with -1 in its place.
+ */
+const HWPROBE: ReadonlyMap<bigint, bigint> = new Map([
+  // mvendorid, marchid, mimpid: no vendor's.
+  [0n, 0n],
+  [1n, 0n],
+  [2n, 0n],
+  // The base behavior: IMA.
+  [3n, 1n],
+  // Extensions: F and D, and C.
+  [4n, 3n],
+  // An access across a boundary is as fast as any other.
+  [5n, 3n],
+  // No cache block to zero.
+  [6n, 0n]
+]);
+
+function hwprobe(host: ElfHost): number {
+  const [pairs, count, setSize, cpus, flags] = [host.ptr(0), host.count(1), host.count(2), host.ptr(3), host.uint(4)];
+  // Which processors have the values a program names is a question for a machine with kinds of them.
+  if (flags !== 0) return -ERRNO.EINVAL;
+  if (setSize !== 0 && cpus === 0) return -ERRNO.EINVAL;
+  if (count === 0) return 0;
+  const fields = host.fields(pairs, count * HWPROBE_PAIR);
+  for (let index = 0; index < count; index += 1) {
+    const value = HWPROBE.get(fields.getBigInt64(index * HWPROBE_PAIR, true));
+    if (value === undefined) fields.setBigInt64(index * HWPROBE_PAIR, -1n, true);
+    fields.setBigUint64(index * HWPROBE_PAIR + 8, value ?? 0n, true);
+  }
+  return 0;
+}
+
+/**
+ * `riscv_flush_icache`: the program wrote code in the range and is about to run it, so what was
+ * translated from those pages is stale. The interpreter reads each instruction from the memory.
+ */
+function flushIcache(host: ElfHost): number {
+  const [start, end, flags] = [host.near(0), host.near(1), host.uint(2)];
+  // The one flag is to flush for this thread alone, which here is no less.
+  if ((flags & ~1) !== 0) return -ERRNO.EINVAL;
+  if (start < end) host.space.changing(start, end);
+  else host.space.invalidateCode();
+  return 0;
+}
+
+/** `struct sched_attr` as Linux first had it: what `sched_getattr` writes whatever more is asked. */
+const SCHED_ATTR = { size: 48, policy: 4, flags: 8, nice: 16, priority: 20 } as const;
+const PRIO_PROCESS = 0;
+/** The policies with a priority of their own, `SCHED_FIFO` and `SCHED_RR`; the others have a nice value. */
+const REAL_TIME = new Set([1, 2]);
+
+/** `sched_getattr`, from what the kernel keeps for `sched_getscheduler`, `sched_getparam` and `getpriority`. */
+function schedGetattr(host: ElfHost): number {
+  const [pid, at, size, flags] = [host.int(0), host.ptr(1), host.uint(2), host.uint(3)];
+  if (at === 0 || size < SCHED_ATTR.size || size > PAGE || flags !== 0) return -ERRNO.EINVAL;
+  const policy = host.invoke(NR.sched_getscheduler, [pid]);
+  const param = host.process.raw.invoke(NR.sched_getparam, [pid, output(4)], (result) => result.outputs[0]);
+  const priority = param === undefined ? 0 : new DataView(param.buffer, param.byteOffset, 4).getInt32(0, true);
+  // The call returns 20 less the nice value, so that no nice value reads as an error.
+  const nice = 20 - host.invoke(NR.getpriority, [PRIO_PROCESS, pid]);
+  const fields = host.fields(at, SCHED_ATTR.size);
+  new Uint8Array(fields.buffer, fields.byteOffset, SCHED_ATTR.size).fill(0);
+  fields.setUint32(0, SCHED_ATTR.size, true);
+  fields.setUint32(SCHED_ATTR.policy, policy, true);
+  fields.setInt32(SCHED_ATTR.nice, REAL_TIME.has(policy) ? 0 : nice, true);
+  fields.setUint32(SCHED_ATTR.priority, priority, true);
+  return 0;
+}
+
+/** `sched_setattr`: the policy and its priority, and for a policy without one the nice value. */
+function schedSetattr(host: ElfHost): number {
+  const [pid, at, flags] = [host.int(0), host.ptr(1), host.uint(2)];
+  if (at === 0 || flags !== 0) return -ERRNO.EINVAL;
+  const size = host.fields(at, 4).getUint32(0, true);
+  // A size of 0 is the first layout; one smaller than it is no layout.
+  if (size !== 0 && size < SCHED_ATTR.size) return -ERRNO.E2BIG;
+  const fields = host.fields(at, SCHED_ATTR.size);
+  const policy = fields.getUint32(SCHED_ATTR.policy, true);
+  // Only the flag that a child starts with the default policy is kept by no one here.
+  if (fields.getBigUint64(SCHED_ATTR.flags, true) !== 0n) return -ERRNO.EINVAL;
+  host.invoke(NR.sched_setscheduler, [pid, policy, fields.getUint32(SCHED_ATTR.priority, true)]);
+  if (!REAL_TIME.has(policy)) host.invoke(NR.setpriority, [PRIO_PROCESS, pid, fields.getInt32(SCHED_ATTR.nice, true)]);
+  return 0;
+}
+
 /** The Linux names of the calls by number, for the report of a call the kernel lacks. */
 const CALL_NAMES: ReadonlyMap<number, string> = new Map(Object.entries(NR).map(([name, nr]) => [nr, name]));
 
@@ -2468,6 +2560,10 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     (host) => host.invoke(NR.sched_setparam, [host.int(0), host.fields(host.ptr(1), 4).getInt32(0, true)])
   ],
   [NR.sched_getscheduler, pass(NR.sched_getscheduler, "i")],
+  [NR.sched_getattr, schedGetattr],
+  [NR.sched_setattr, schedSetattr],
+  [RISCV.hwprobe, hwprobe],
+  [RISCV.flush_icache, flushIcache],
   [NR.sched_getparam, pass(NR.sched_getparam, "i", { out: 4 })],
   [NR.sched_get_priority_max, pass(NR.sched_get_priority_max, "i")],
   [NR.sched_get_priority_min, pass(NR.sched_get_priority_min, "i")],
@@ -2614,15 +2710,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.fadvise64, nothing],
   [NR.readahead, nothing],
   [NR.renameat2, pass(NR.renameat2, "i", "path", "i", "path", "u")],
-  [NR.getrandom, pass(NR.getrandom, buffer(1), "u", "u")],
-  // riscv_flush_icache: the program wrote code.
-  [
-    259,
-    (host) => {
-      host.space.invalidateCode();
-      return 0;
-    }
-  ]
+  [NR.getrandom, pass(NR.getrandom, buffer(1), "u", "u")]
 ]);
 
 /** The numbers of the system calls a program can make, for the table of what is supported. */
