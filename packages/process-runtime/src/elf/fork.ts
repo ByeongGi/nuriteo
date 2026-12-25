@@ -16,7 +16,7 @@ const { open: O, signal: SIG } = SYSCALL_FLAGS;
 
 const MAGIC = 0x4b52_4f46;
 /** The numbers of the header, eight bytes each, after the magic and the range count. */
-const FIELDS = 12;
+const FIELDS = 13;
 const HEADER = 8 + FIELDS * 8 + 8 + CPU_STATE.size;
 const CHUNK = 1 << 19;
 const EVERY_SIGNAL = (1n << 64n) - 1n;
@@ -114,7 +114,8 @@ export function fork(host: ElfHost, sys: Sys, cloned: Cloned): number {
     host.trampoline,
     sp,
     size,
-    disabled ? 1 : 0
+    disabled ? 1 : 0,
+    space.sharedTable
   ];
   numbers.forEach((value, index) => fields.setBigUint64(8 + index * 8, BigInt(value), true));
   fields.setBigUint64(8 + FIELDS * 8, mask, true);
@@ -192,6 +193,8 @@ export function resume(host: ElfHost, sys: Sys, token: number): void {
   space.restore([number(4), number(5), number(6), number(7)]);
   host.trampoline = number(8);
   host.altstack = { sp: number(9), size: number(10), disabled: number(11) !== 0 };
+  // The table of shared file mappings is in the memory copied below, with the mappings' copies.
+  if (number(12) !== 0) space.adoptSharedTable(number(12));
   const mask = fields.getBigUint64(8 + FIELDS * 8, true);
   machine.state.set(head.subarray(16 + FIELDS * 8, HEADER));
   const ranges = new DataView(take(count * 8).buffer);
@@ -204,6 +207,8 @@ export function resume(host: ElfHost, sys: Sys, token: number): void {
     if (length === 0) break;
     fill(addr, length);
   }
+  // A thread of the parent may have held the table's lock when the memory was copied.
+  if (space.sharedTable !== 0) Atomics.store(machine.words, space.sharedTable / 4, 0);
   sys.close(read);
   host.cloneChild({ flags, stack, tls, ctid }, sys.gettid());
   sys.rt_sigprocmask(SIG.SIG_SETMASK, mask);

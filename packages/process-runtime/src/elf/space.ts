@@ -129,12 +129,14 @@ const CODE_GENERATION = 8;
 const MERGES = 9;
 const REPORT = 10;
 const REPORT_CALLS = 11;
+/** The page of the table of shared file mappings (elf/shared.ts), or 0 before the first. */
+const SHARED_TABLE = 12;
 /**
  * Counts of futex wakes, by address: a waiter that was between two looks at the clock when a
  * wake came finds its count changed. Addresses share counts, which wakes a waiter early at
  * worst, as a futex waiter must expect.
  */
-const WAKES = 12;
+const WAKES = 13;
 const WAKE_COUNTS = 256;
 const RANGES = WAKES + WAKE_COUNTS;
 /**
@@ -209,6 +211,17 @@ export class Space {
 
   set reportCalls(value: boolean) {
     Atomics.store(this.#state, REPORT_CALLS, value ? 1 : 0);
+  }
+
+  /** The page of the table of shared file mappings, or 0 when none was made. */
+  get sharedTable(): number {
+    return Atomics.load(this.#words, SHARED_TABLE);
+  }
+
+  /** Makes `page` the table unless a thread already made one, and returns the table. */
+  adoptSharedTable(page: number): number {
+    const had = Atomics.compareExchange(this.#words, SHARED_TABLE, 0, page);
+    return had === 0 ? page : had;
   }
 
   /** Moves when translated code may no longer be what the memory holds. */

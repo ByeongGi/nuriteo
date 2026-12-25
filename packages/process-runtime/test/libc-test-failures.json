@@ -2,21 +2,18 @@
   "reasons": {
     "libm": "musl's powf overflows when it rounds upward: powf(FLT_MAX, 1) is infinity there, from the library's own arithmetic. Not compared with a riscv64 machine",
     "libc": "the C library zig links (musl 1.2.5) answers otherwise than the test, without the kernel: strptime of %F %s %z, the last bit of strtold, regex back-references, getmntent's defaults, wordexp of positional parameters",
-    "sysv-ipc": "no System V IPC: msgget, semget and shmget are ENOSYS (#90)",
-    "shared-file-mapping": "a writable shared mapping of a file is refused, and sem_open makes one (#122)"
+    "sysv-ipc": "no System V IPC: msgget, semget and shmget are ENOSYS (#90)"
   },
   "failures": {
     "functional/ipc_msg": "sysv-ipc",
     "functional/ipc_sem": "sysv-ipc",
     "functional/ipc_shm": "sysv-ipc",
     "functional/mntent": "libc",
-    "functional/sem_open": "shared-file-mapping",
     "functional/strptime": "libc",
     "functional/strtold": "libc",
     "functional/wordexp": "libc",
     "math/powf": "libm",
     "regression/regex-backref-oob": "libc",
-    "regression/regexec-backref": "libc",
-    "regression/sem_close-unmap": "shared-file-mapping"
+    "regression/regexec-backref": "libc"
   }
 }

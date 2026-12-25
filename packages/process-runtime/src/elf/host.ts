@@ -23,6 +23,7 @@ import type { SyncInvoker, Sys } from "../../../protocol/src/sys/index.ts";
 import { fork } from "./fork.ts";
 import type { Cloned } from "./fork.ts";
 import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
+import { mapShared, releaseShared, syncAllShared, syncShared } from "./shared.ts";
 import type { Machine } from "./machine.ts";
 import { PAGE, pageUp } from "./space.ts";
 import type { Space } from "./space.ts";
@@ -299,6 +300,7 @@ export class ElfHost {
    */
   exit(code: number): never {
     this.#leaveRobust();
+    syncAllShared(this);
     const { clearTid } = this;
     if (clearTid !== 0 && clearTid % 4 === 0 && clearTid + 4 <= this.machine.size) {
       Atomics.store(this.machine.words, clearTid / 4, 0);
@@ -833,11 +835,12 @@ function mmap(host: ElfHost): number {
   if (length === 0 || offset % PAGE !== 0) return -ERRNO.EINVAL;
   if (length > host.bytes.byteLength) return -ERRNO.ENOMEM;
   const anonymous = (flags & MAP_ANONYMOUS) !== 0;
-  // A shared mapping of a file would have to write back to it, which nothing here does.
-  if (!anonymous && (flags & MAP_SHARED) !== 0 && (prot & PROT_WRITE) !== 0) return -ERRNO.ENODEV;
+  // What the program writes to a shared mapping of a file goes back to the file (elf/shared.ts).
+  const shared = !anonymous && (flags & MAP_SHARED) !== 0 && (prot & PROT_WRITE) !== 0;
   let at: number | undefined;
   if ((flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) !== 0) {
     if ((flags & MAP_FIXED_NOREPLACE) !== 0 && !host.space.free(hint, hint + pageUp(length))) return -ERRNO.EEXIST;
+    releaseShared(host, hint, length);
     if (!host.space.mapAt(hint, length)) return -ERRNO.ENOMEM;
     at = hint;
   } else at = host.space.map(length);
@@ -845,6 +848,11 @@ function mmap(host: ElfHost): number {
   if (!anonymous) {
     try {
       loadFile(host, fd, offset, at, length);
+      const failed = shared ? mapShared(host, fd, offset, at, length) : 0;
+      if (failed !== 0) {
+        host.space.unmap(at, length);
+        return failed;
+      }
     } catch (error) {
       host.space.unmap(at, length);
       throw error;
@@ -864,6 +872,8 @@ function mremap(host: ElfHost): number {
   const [old, oldLength, newLength, flags] = [host.ptr(0), pageUp(host.count(1)), pageUp(host.count(2)), host.int(3)];
   if (old % PAGE !== 0 || newLength === 0) return -ERRNO.EINVAL;
   if (!host.space.has(old, oldLength)) return -ERRNO.EFAULT;
+  // A shared file mapping that is resized or moved is written back and is the program's own from then on.
+  releaseShared(host, old, oldLength);
   if (newLength <= oldLength) {
     host.space.unmap(old + newLength, oldLength - newLength);
     return old;
@@ -1218,6 +1228,7 @@ function strings(host: ElfHost, at: number): string[] {
 /** `execve`: on success the kernel replaces this runner, and the call never returns. */
 function execve(host: ElfHost): number {
   const path = host.cstring(host.ptr(0)).slice(0, -1);
+  syncAllShared(host);
   return host.sys.nuriteo_exec(AT.AT_FDCWD, path, {
     argv: strings(host, host.ptr(1)),
     envp: strings(host, host.ptr(2))
@@ -1307,6 +1318,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     NR.exit_group,
     (host) => {
       if (host.space.report) host.sys.write(2, new TextEncoder().encode(`translator: ${host.space.merges} merges\n`));
+      syncAllShared(host);
       return host.process.exitGroup(host.int(0));
     }
   ],
@@ -1436,11 +1448,23 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.clone, clone],
   [NR.execve, execve],
   [NR.brk, (host) => host.space.brk(host.ptr(0))],
-  [NR.munmap, (host) => (host.space.unmap(host.ptr(0), host.count(1)) ? 0 : -ERRNO.ENOMEM)],
+  [
+    NR.munmap,
+    (host) => {
+      releaseShared(host, host.ptr(0), host.count(1));
+      return host.space.unmap(host.ptr(0), host.count(1)) ? 0 : -ERRNO.ENOMEM;
+    }
+  ],
   [NR.mremap, mremap],
   [NR.mmap, mmap],
   [NR.mprotect, mprotect],
-  [NR.msync, nothing],
+  [
+    NR.msync,
+    (host) => {
+      syncShared(host, host.ptr(0), host.count(1));
+      return 0;
+    }
+  ],
   [NR.mlock, nothing],
   [NR.munlock, nothing],
   [NR.madvise, madvise],

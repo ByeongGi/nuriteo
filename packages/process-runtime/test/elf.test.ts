@@ -237,6 +237,16 @@ added 8000
 robust: ok
 ${"the owner ended: EOWNERDEAD\nmade consistent: ok\nunlocked: ok\nlocked again: ok\n".repeat(2)}`;
 
+/** `threads shared`: a writable shared mapping of a file, and what of it reaches the file when. */
+const SHARED = `a file open for reading: Permission denied
+msync: ok
+after msync: msync...
+munmap: ok
+after munmap: msync... pwrite.. munmap..
+size 8292
+after the child exits: child...
+`;
+
 /** What macOS cannot build, held to what Linux prints: timers, the report of a call the kernel lacks, users. */
 async function linuxOnly(): Promise<void> {
   const run = async (mode: string, env: readonly string[], from = machine): Promise<string> => {
@@ -267,6 +277,15 @@ async function linuxOnly(): Promise<void> {
     );
   }
   console.log("  ok a priority-inheritance mutex excludes, and a robust one outlives its owner");
+  assert.equal(await run("shared", []), SHARED);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["shared"], { encoding: "utf8" }).stdout,
+      SHARED,
+      "shared on the host"
+    );
+  }
+  console.log("  ok a shared mapping of a file is written back by msync, munmap and exit, the changed pages only");
   assert.equal(await run("missing", []), "personality -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),
