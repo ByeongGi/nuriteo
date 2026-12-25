@@ -758,8 +758,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::TIMERFD_GETTIME => ("timerfd_gettime", Status::Implemented, false),
         nr::UTIMENSAT => ("utimensat", Status::Implemented, false),
         nr::ACCT => ("acct", Status::NotPlanned, false),
-        nr::CAPGET => ("capget", Status::Enosys, false),
-        nr::CAPSET => ("capset", Status::Enosys, false),
+        nr::CAPGET => ("capget", Status::Implemented, false),
+        nr::CAPSET => ("capset", Status::Implemented, false),
         nr::PERSONALITY => ("personality", Status::Enosys, false),
         nr::EXIT => ("exit", Status::Implemented, false),
         nr::EXIT_GROUP => ("exit_group", Status::Implemented, false),
@@ -835,7 +835,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SETRLIMIT => ("setrlimit", Status::Implemented, false),
         nr::GETRUSAGE => ("getrusage", Status::Enosys, false),
         nr::UMASK => ("umask", Status::Implemented, false),
-        nr::PRCTL => ("prctl", Status::Enosys, false),
+        nr::PRCTL => ("prctl", Status::Implemented, false),
         nr::GETCPU => ("getcpu", Status::Implemented, false),
         nr::GETTIMEOFDAY => ("gettimeofday", Status::Implemented, false),
         nr::SETTIMEOFDAY => ("settimeofday", Status::Enosys, false),
@@ -5508,6 +5508,28 @@ pub struct UtimensatArgs<'f> {
     pub flags: AtFlags,
 }
 
+/// Arguments of `capget`.
+#[derive(Debug)]
+pub struct CapgetArgs<'f> {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `sets` argument.
+    pub sets: &'f mut [u8],
+}
+
+/// Arguments of `capset`.
+#[derive(Debug)]
+pub struct CapsetArgs {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `effective` argument.
+    pub effective: i64,
+    /// `permitted` argument.
+    pub permitted: i64,
+    /// `inheritable` argument.
+    pub inheritable: i64,
+}
+
 /// Arguments of `exit`.
 #[derive(Debug)]
 pub struct ExitArgs {
@@ -6018,6 +6040,21 @@ pub struct SetrlimitArgs {
 pub struct UmaskArgs {
     /// `mask` argument.
     pub mask: Mode,
+}
+
+/// Arguments of `prctl`.
+#[derive(Debug)]
+pub struct PrctlArgs {
+    /// `option` argument.
+    pub option: i32,
+    /// `arg2` argument.
+    pub arg2: i64,
+    /// `arg3` argument.
+    pub arg3: i64,
+    /// `arg4` argument.
+    pub arg4: i64,
+    /// `arg5` argument.
+    pub arg5: i64,
 }
 
 /// Arguments of `getcpu`.
@@ -6778,6 +6815,10 @@ pub enum Syscall<'f> {
     TimerfdGettime(TimerfdGettimeArgs<'f>),
     /// `utimensat` (88).
     Utimensat(UtimensatArgs<'f>),
+    /// `capget` (90).
+    Capget(CapgetArgs<'f>),
+    /// `capset` (91).
+    Capset(CapsetArgs),
     /// `exit` (93).
     Exit(ExitArgs),
     /// `exit_group` (94).
@@ -6892,6 +6933,8 @@ pub enum Syscall<'f> {
     Setrlimit(SetrlimitArgs),
     /// `umask` (166).
     Umask(UmaskArgs),
+    /// `prctl` (167).
+    Prctl(PrctlArgs),
     /// `getcpu` (168).
     Getcpu(GetcpuArgs<'f>),
     /// `gettimeofday` (169).
@@ -7083,6 +7126,8 @@ impl Syscall<'_> {
             Self::TimerfdSettime(_) => nr::TIMERFD_SETTIME,
             Self::TimerfdGettime(_) => nr::TIMERFD_GETTIME,
             Self::Utimensat(_) => nr::UTIMENSAT,
+            Self::Capget(_) => nr::CAPGET,
+            Self::Capset(_) => nr::CAPSET,
             Self::Exit(_) => nr::EXIT,
             Self::ExitGroup(_) => nr::EXIT_GROUP,
             Self::Waitid(_) => nr::WAITID,
@@ -7140,6 +7185,7 @@ impl Syscall<'_> {
             Self::Getrlimit(_) => nr::GETRLIMIT,
             Self::Setrlimit(_) => nr::SETRLIMIT,
             Self::Umask(_) => nr::UMASK,
+            Self::Prctl(_) => nr::PRCTL,
             Self::Getcpu(_) => nr::GETCPU,
             Self::Gettimeofday(_) => nr::GETTIMEOFDAY,
             Self::Getpid => nr::GETPID,
@@ -7538,6 +7584,16 @@ pub(super) fn decode_args<'f>(
             times: r.timespec_pair_or_null(a[2])?,
             flags: AtFlags::decode(a[3], at::AT_SYMLINK_NOFOLLOW | at::AT_EMPTY_PATH)?,
         }),
+        nr::CAPGET => Syscall::Capget(CapgetArgs {
+            pid: sint(a[0]),
+            sets: r.output(a[1], 24)?,
+        }),
+        nr::CAPSET => Syscall::Capset(CapsetArgs {
+            pid: sint(a[0]),
+            effective: a[1],
+            permitted: a[2],
+            inheritable: a[3],
+        }),
         nr::EXIT => Syscall::Exit(ExitArgs {
             status: sint(a[0]),
         }),
@@ -7769,6 +7825,13 @@ pub(super) fn decode_args<'f>(
         }),
         nr::UMASK => Syscall::Umask(UmaskArgs {
             mask: Mode::from_raw(a[0]),
+        }),
+        nr::PRCTL => Syscall::Prctl(PrctlArgs {
+            option: sint(a[0]),
+            arg2: a[1],
+            arg3: a[2],
+            arg4: a[3],
+            arg5: a[4],
         }),
         nr::GETCPU => Syscall::Getcpu(GetcpuArgs {
             cpu: if a[0] == 0 { None } else { Some(r.output(a[0], 4)?) },

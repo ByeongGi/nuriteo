@@ -23,6 +23,7 @@ pub use seed::SeedError;
 pub(crate) use watch::{Update, Watches};
 
 use crate::abi::{Errno, Stat, Timespec, dirent, inotify, limits, magic, mode, statfs};
+use crate::task::caps::cap;
 use crate::task::{Cred, Pid, Tasks};
 
 /// Symlinks followed during one resolution before `ELOOP`, as in Linux `MAXSYMLINKS`.
@@ -233,11 +234,18 @@ impl Attr {
         self.kind == FileType::Directory
     }
 
-    /// Whether `cred` may do `want`. Root may read and write anything, search any directory,
-    /// and execute a file that anyone may execute.
+    /// Whether `cred` may do `want`. `CAP_DAC_OVERRIDE` reads and writes anything, searches
+    /// any directory, and executes a file that anyone may execute; `CAP_DAC_READ_SEARCH`
+    /// reads anything and searches any directory.
     pub(crate) fn permits(&self, cred: Cred, want: u32) -> bool {
-        if cred.is_root() {
-            return want & MAY_EXEC == 0 || self.is_dir() || self.perm & 0o111 != 0;
+        if cred.can(cap::DAC_OVERRIDE)
+            && (want & MAY_EXEC == 0 || self.is_dir() || self.perm & 0o111 != 0)
+        {
+            return true;
+        }
+        let searches = if self.is_dir() { MAY_EXEC } else { 0 };
+        if cred.can(cap::DAC_READ_SEARCH) && want & !(MAY_READ | searches) == 0 {
+            return true;
         }
         let granted = if cred.uid == self.uid {
             self.perm >> 6

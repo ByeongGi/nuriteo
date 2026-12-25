@@ -76,9 +76,6 @@ const NOMINAL_VM_KB: u64 = 65_536;
 const NOMINAL_RSS_KB: u64 = 16_384;
 const PAGE_KB: u64 = 4;
 
-/// Capabilities 0 to 40, every one Linux 6.12 defines.
-const ALL_CAPS: u64 = (1 << 41) - 1;
-
 /// Mount flags `/proc/mounts` spells out after `rw`, in Linux `show_mnt_opts` order.
 const MOUNT_OPTIONS: [(i64, &str); 4] = [
     (statfs::ST_NOSUID, "nosuid"),
@@ -640,7 +637,7 @@ impl Facts<'_> {
         let process = self.process;
         let pid = process.pid.as_u32();
         let cred = process.cred;
-        let caps = if cred.is_root() { ALL_CAPS } else { 0 };
+        let caps = cred.caps;
         let mut out = String::new();
         let mut line = |key: &str, value: &dyn std::fmt::Display| {
             writeln!(out, "{key}:\t{value}").expect("write to string");
@@ -710,12 +707,12 @@ impl Facts<'_> {
         line("SigBlk", &hex(self.blocked().raw()));
         line("SigIgn", &hex(self.ignored().raw()));
         line("SigCgt", &hex(self.caught().raw()));
-        line("CapInh", &hex(0));
-        line("CapPrm", &hex(caps));
-        line("CapEff", &hex(caps));
-        line("CapBnd", &hex(ALL_CAPS));
+        line("CapInh", &hex(caps.inheritable));
+        line("CapPrm", &hex(caps.permitted));
+        line("CapEff", &hex(caps.effective));
+        line("CapBnd", &hex(caps.bounding));
         line("CapAmb", &hex(0));
-        line("NoNewPrivs", &0);
+        line("NoNewPrivs", &u8::from(caps.no_new_privs));
         line("Seccomp", &0);
         line("Seccomp_filters", &0);
         line("Speculation_Store_Bypass", &"unknown");

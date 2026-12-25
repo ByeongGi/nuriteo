@@ -6,6 +6,7 @@
 
 use super::{Cx, SysResult, count};
 use crate::abi::{Errno, Timespec, rlimit};
+use crate::task::caps::cap;
 use crate::task::{Pid, TaskId};
 
 const PRIO_PROCESS: i32 = 0;
@@ -105,9 +106,9 @@ impl Cx<'_> {
                 continue;
             };
             let theirs = process.cred;
-            if !me.is_root() && me.uid != theirs.uid && me.uid != theirs.ruid {
+            if !me.can(cap::SYS_NICE) && me.uid != theirs.uid && me.uid != theirs.ruid {
                 result = Err(Errno::EPERM);
-            } else if !me.is_root() && nice < process.nice && nice < floor {
+            } else if !me.can(cap::SYS_NICE) && nice < process.nice && nice < floor {
                 result = Err(Errno::EACCES);
             } else {
                 process.nice = nice;
@@ -137,7 +138,7 @@ impl Cx<'_> {
             .and_then(|pid| self.tasks.get(pid))
             .map(|process| process.cred)
             .ok_or(Errno::ESRCH)?;
-        if me.is_root() || me.uid == theirs.uid || me.uid == theirs.ruid {
+        if me.can(cap::SYS_NICE) || me.uid == theirs.uid || me.uid == theirs.ruid {
             Ok(())
         } else {
             Err(Errno::EPERM)
@@ -155,7 +156,7 @@ impl Cx<'_> {
         }
         self.may_schedule(task)?;
         // `RLIMIT_RTPRIO` is 0: only root has real-time priorities.
-        if realtime(policy) && !self.cred().is_root() {
+        if realtime(policy) && !self.cred().can(cap::SYS_NICE) {
             return Err(Errno::EPERM);
         }
         let sched = &mut self

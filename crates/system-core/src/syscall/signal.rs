@@ -10,6 +10,7 @@ use crate::abi::{
 };
 use crate::file::signalfd::{PidFd, SIGINFO_SIZE, SignalFd};
 use crate::file::{FdEntry, FileKind, OpenFile};
+use crate::task::caps::cap;
 use crate::task::control::Target;
 use crate::task::signal::{Action, SigSet, Signal, info};
 use crate::task::{Pid, TaskId};
@@ -133,7 +134,7 @@ impl Cx<'_> {
             .iter()
             .any(|uid| *uid == to.ruid || *uid == to.suid);
         let allowed = pid == self.pid
-            || from.is_root()
+            || from.can(cap::KILL)
             || same_user
             || (signal == Some(Signal::CONT) && process.sid == me.sid);
         if !allowed {
@@ -556,7 +557,9 @@ impl Cx<'_> {
             _ => return Err(Errno::ESRCH),
         };
         let (me, them) = (self.cred(), theirs.cred);
-        if !me.is_root() && (me.uid != them.uid || me.uid != them.ruid || me.uid != them.suid) {
+        if !me.can(cap::SYS_PTRACE)
+            && (me.uid != them.uid || me.uid != them.ruid || me.uid != them.suid)
+        {
             return Err(Errno::EPERM);
         }
         let file = Rc::clone(&theirs.fds.get(target)?.file);

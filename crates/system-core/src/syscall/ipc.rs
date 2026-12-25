@@ -20,6 +20,7 @@ use crate::abi::{
     SemgetArgs, ShmatArgs, ShmctlArgs, ShmgetArgs, Timespec, open,
 };
 use crate::file::FileKind;
+use crate::task::caps::cap;
 use crate::task::{Cred, Pid, TaskId};
 use crate::vfs::{Follow, InodeId, Vnode};
 use crate::wait::WaitKey;
@@ -97,7 +98,7 @@ impl Perm {
     /// Whether `cred` has every bit of `want`: as the owner or the creator, else by group,
     /// else as anyone. Root has them all.
     fn permits(&self, cred: Cred, want: u32) -> bool {
-        if cred.is_root() {
+        if cred.can(cap::IPC_OWNER) {
             return true;
         }
         let granted = if cred.uid == self.uid || cred.uid == self.cuid {
@@ -112,7 +113,7 @@ impl Perm {
 
     /// Whether `cred` may change or remove the object.
     fn owned_by(&self, cred: Cred) -> bool {
-        cred.is_root() || cred.uid == self.uid || cred.uid == self.cuid
+        cred.can(cap::SYS_ADMIN) || cred.uid == self.uid || cred.uid == self.cuid
     }
 
     fn encode(&self, out: &mut [u8]) {
@@ -474,7 +475,7 @@ impl Cx<'_> {
                         .expect("eight bytes"),
                 );
                 let limit = usize::try_from(limit).map_err(|_| Errno::EINVAL)?;
-                if limit > MSGMNB && !cred.is_root() {
+                if limit > MSGMNB && !cred.can(cap::SYS_RESOURCE) {
                     return Err(Errno::EPERM);
                 }
                 queue.perm.set(a.set);

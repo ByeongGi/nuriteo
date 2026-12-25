@@ -187,6 +187,9 @@ impl Cx<'_> {
             Syscall::SchedSetaffinity(a) => cx.sched_setaffinity(a.pid, a.mask),
             Syscall::Getcpu(a) => cx.getcpu(a.cpu, a.node),
             Syscall::SchedYield => Ok(0),
+            Syscall::Capget(a) => cx.capget(a.pid, a.sets),
+            Syscall::Capset(a) => cx.capset(a.pid, [a.effective, a.permitted, a.inheritable]),
+            Syscall::Prctl(a) => cx.prctl(a.option, [a.arg2, a.arg3, a.arg4, a.arg5]),
             Syscall::Setxattr(a) => cx.setxattr(
                 a.path.as_bytes(),
                 Follow::Yes,

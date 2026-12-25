@@ -1489,6 +1489,59 @@ function mincore(host: ElfHost): number {
   return 0;
 }
 
+/** The versions of the capability calls: the first has one 32-bit set of each kind, the others two. */
+const CAP_VERSION = { V1: 0x19980330, V2: 0x20071026, V3: 0x20080522 } as const;
+/** One `__user_cap_data_struct`: effective, permitted, inheritable. */
+const CAP_DATA = 12;
+
+/**
+ * The 32-bit halves a version has, or none for a version there is not: the kernel then writes
+ * the one it prefers into the header, which is how a program asks for it.
+ */
+function capHalves(host: ElfHost): number | undefined {
+  const header = host.fields(host.ptr(0), 8);
+  const version = header.getUint32(0, true);
+  if (version === CAP_VERSION.V1) return 1;
+  if (version === CAP_VERSION.V2 || version === CAP_VERSION.V3) return 2;
+  header.setUint32(0, CAP_VERSION.V3, true);
+  return undefined;
+}
+
+/** `capget`: the kernel's three 64-bit sets, laid out as the version's 32-bit halves. */
+function capget(host: ElfHost): number {
+  const halves = capHalves(host);
+  const data = host.ptr(1);
+  if (halves === undefined) return data === 0 ? 0 : -ERRNO.EINVAL;
+  const pid = host.fields(host.ptr(0), 8).getInt32(4, true);
+  if (pid < 0) return -ERRNO.EINVAL;
+  if (data === 0) return 0;
+  const out = host.fields(data, halves * CAP_DATA);
+  const sets = host.process.raw.invoke(NR.capget, [pid, output(24)], (result) => result.outputs[0]);
+  if (sets === undefined) return -ERRNO.EIO;
+  const view = new DataView(sets.buffer, sets.byteOffset, sets.byteLength);
+  for (let half = 0; half < halves; half += 1) {
+    for (let set = 0; set < 3; set += 1) {
+      out.setUint32(half * CAP_DATA + set * 4, view.getUint32(set * 8 + half * 4, true), true);
+    }
+  }
+  return 0;
+}
+
+function capset(host: ElfHost): number {
+  const halves = capHalves(host);
+  if (halves === undefined) return -ERRNO.EINVAL;
+  const pid = host.fields(host.ptr(0), 8).getInt32(4, true);
+  const data = host.fields(host.ptr(1), halves * CAP_DATA);
+  const set = (index: number): bigint => {
+    let value = 0n;
+    for (let half = 0; half < halves; half += 1) {
+      value |= BigInt(data.getUint32(half * CAP_DATA + index * 4, true)) << BigInt(half * 32);
+    }
+    return value;
+  };
+  return host.invoke(NR.capset, [pid, set(0), set(1), set(2)]);
+}
+
 /** `truncate` by path, which the kernel has only by descriptor. */
 function truncate(host: ElfHost): number {
   const fd = host.invoke(NR.openat, [AT.AT_FDCWD, input(host.cstring(host.ptr(0))), O.O_WRONLY | O.O_CLOEXEC, 0]);
@@ -1875,7 +1928,15 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.prlimit64, pass(NR.prlimit64, "i", "u", { in: 16, nullable: true }, { out: 16, nullable: true })],
   [NR.getrusage, (host) => (host.span(host.ptr(1), RUSAGE_SIZE).fill(0), 0)],
   [NR.umask, pass(NR.umask, "u")],
-  [NR.prctl, (host) => (host.int(0) === PR_SET_NAME ? 0 : -ERRNO.EINVAL)],
+  [
+    NR.prctl,
+    (host) =>
+      host.int(0) === PR_SET_NAME
+        ? 0
+        : host.invoke(NR.prctl, [host.int(0), host.wide(1), host.wide(2), host.wide(3), host.wide(4)])
+  ],
+  [NR.capget, capget],
+  [NR.capset, capset],
   [NR.gettimeofday, pass(NR.gettimeofday, { out: 16, nullable: true }, { out: 8, nullable: true })],
   [NR.getpid, pass(NR.getpid)],
   [NR.getppid, pass(NR.getppid)],

@@ -7,6 +7,7 @@ use crate::abi::{
 };
 use crate::file::FdTable;
 use crate::kernel::PROGRAM_PLACEHOLDER;
+use crate::task::caps::cap;
 use crate::task::control::Started;
 use crate::task::signal::{Action, SigSet};
 use crate::task::{Child, ExitStatus, ImageKind, Pid, ProcessImage, TaskId};
@@ -38,7 +39,7 @@ impl Cx<'_> {
     /// root does. Linux counts the threads of the real user, as here.
     fn may_start_a_process(&self) -> Result<(), Errno> {
         let cred = self.cred();
-        if cred.is_root() {
+        if cred.can(cap::SYS_RESOURCE) || cred.can(cap::SYS_ADMIN) {
             return Ok(());
         }
         let limit = self
@@ -145,6 +146,10 @@ impl Cx<'_> {
         // No file's set-user-ID bit changes who runs it, as on a `nosuid` mount: the saved ids
         // become the effective ones and nothing else moves.
         (process.cred.suid, process.cred.sgid) = (process.cred.uid, process.cred.gid);
+        process.cred.caps = process
+            .cred
+            .caps
+            .after_exec(process.cred.ruid, process.cred.uid);
         process.image = image.clone();
     }
 
