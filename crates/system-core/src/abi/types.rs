@@ -438,6 +438,10 @@ pub enum FcntlCmd {
     SetFl(u32),
     /// `F_GETPIPE_SZ`.
     GetPipeSz,
+    /// `F_SETOWN`: the process, or as a negative number the process group, that `SIGIO` goes to.
+    SetOwn(i32),
+    /// `F_GETOWN`.
+    GetOwn,
     /// `F_SETPIPE_SZ` with the requested size in bytes.
     SetPipeSz(u32),
 }
@@ -464,6 +468,8 @@ impl FcntlCmd {
             fcntl::F_GETFL => Self::GetFl,
             fcntl::F_SETFL => Self::SetFl(low_u32(arg)),
             fcntl::F_GETPIPE_SZ => Self::GetPipeSz,
+            fcntl::F_SETOWN => Self::SetOwn(low_u32(arg).cast_signed()),
+            fcntl::F_GETOWN => Self::GetOwn,
             fcntl::F_SETPIPE_SZ => Self::SetPipeSz(low_u32(arg)),
             _ => return Err(Errno::EINVAL),
         })

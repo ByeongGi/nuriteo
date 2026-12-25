@@ -374,6 +374,36 @@ impl Cx<'_> {
             }
             FcntlCmd::GetFl => Ok(i64::from(raw.flags.get().bits())),
             FcntlCmd::GetPipeSz => self.pipe_size(&raw, None),
+            FcntlCmd::SetOwn(to) => {
+                let (uid, euid) = (self.cred().ruid, self.cred().uid);
+                let owners = &mut self.vfs.owners;
+                owners.retain(|owner| {
+                    owner
+                        .file
+                        .upgrade()
+                        .is_some_and(|file| !Rc::ptr_eq(&file, &raw))
+                });
+                if to != 0 {
+                    owners.push(crate::vfs::Owner {
+                        file: Rc::downgrade(&raw),
+                        to,
+                        uid,
+                        euid,
+                    });
+                }
+                Ok(0)
+            }
+            FcntlCmd::GetOwn => Ok(self
+                .vfs
+                .owners
+                .iter()
+                .find(|owner| {
+                    owner
+                        .file
+                        .upgrade()
+                        .is_some_and(|file| Rc::ptr_eq(&file, &raw))
+                })
+                .map_or(0, |owner| i64::from(owner.to))),
             FcntlCmd::SetPipeSz(size) => self.pipe_size(&raw, Some(size)),
             FcntlCmd::SetFl(requested) => {
                 let current = raw.flags.get().bits();

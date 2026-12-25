@@ -177,7 +177,7 @@ impl Kernel {
         let mut woken = Vec::new();
         self.vfs.timerfds.expire(now, &mut woken);
         for key in woken {
-            self.waits.fire(key);
+            self.sys().wake(key);
         }
         if self.upkeep.is_some_and(|at| at <= now) {
             self.upkeep = match self.vfs.maintain() {
@@ -259,7 +259,7 @@ impl Kernel {
         s.queues.wake_all(&mut woken);
         drop(s);
         for key in woken {
-            self.waits.fire(key);
+            self.sys().wake(key);
         }
     }
 
@@ -281,7 +281,7 @@ impl Kernel {
             let mut woken = Vec::new();
             sock.borrow_mut().queues.wake_writers(&mut woken);
             for key in woken {
-                self.waits.fire(key);
+                self.sys().wake(key);
             }
             self.settle();
         }
@@ -313,7 +313,7 @@ impl Kernel {
         }
         drop(s);
         for key in woken {
-            self.waits.fire(key);
+            self.sys().wake(key);
         }
         self.settle();
         n
@@ -360,7 +360,7 @@ impl Kernel {
             l.queues.wake_readers(&mut woken);
         }
         for key in woken {
-            self.waits.fire(key);
+            self.sys().wake(key);
         }
         self.settle();
         Ok(conn)
@@ -645,7 +645,7 @@ impl Kernel {
             }
         };
         for key in woken {
-            self.waits.fire(key);
+            self.sys().wake(key);
         }
         (result, number)
     }
@@ -679,7 +679,7 @@ impl Kernel {
     fn settle(&mut self) {
         loop {
             for key in std::mem::take(&mut self.vfs.watches.wakes) {
-                self.waits.fire(key);
+                self.sys().wake(key);
             }
             let Some((task, slot)) = self.waits.next_runnable() else {
                 break;

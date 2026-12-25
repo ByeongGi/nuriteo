@@ -149,6 +149,22 @@ impl FileKind {
         }
     }
 
+    /// Whether a wake of the queue `id`, of its readers or its writers, is news for this
+    /// file: the reading end of a pipe has none from the writers' side, nor the other way.
+    pub(crate) fn hears(&self, id: crate::wait::FileId, reading: bool) -> bool {
+        let listens = match self {
+            Self::PipeRead(_) => reading,
+            Self::PipeWrite(_) => !reading,
+            _ => true,
+        };
+        listens && self.queues().is_some_and(|queues| queues.id == id)
+    }
+
+    /// Whether readiness of the file can be waited for, and so signalled.
+    pub(crate) fn waitable(&self) -> bool {
+        self.queues().is_some()
+    }
+
     fn queues(&self) -> Option<Queues> {
         match self {
             Self::PipeRead(pipe) | Self::PipeWrite(pipe) | Self::PipeBoth(pipe) => {

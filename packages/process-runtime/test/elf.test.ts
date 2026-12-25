@@ -396,6 +396,18 @@ no new privileges: 0, set: ok, now 1
 and not unset: EINVAL
 `;
 
+/** `threads sigio`: signal-driven I/O on a pipe and a socket. */
+const SIGIO = `the owner at first: 0
+with no owner: quiet
+the owner is this process: yes
+told of the write: yes
+without O_ASYNC: quiet
+FIOASYNC on a socket: ok
+its flag is set: yes
+F_SETOWN: ok
+told of the message: yes
+`;
+
 /** What macOS cannot build, held to what Linux prints: timers, the report of a call the kernel lacks, users. */
 async function linuxOnly(): Promise<void> {
   const run = async (mode: string, env: readonly string[], from = machine): Promise<string> => {
@@ -492,6 +504,11 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["caps"], { encoding: "utf8" }).stdout, CAPS, "caps on the host");
   }
   console.log("  ok a user has no capabilities, and capset and prctl give none");
+  assert.equal(await run("sigio", []), SIGIO);
+  if (process.platform === "linux") {
+    assert.equal(spawnSync(fixtures.threadsNative, ["sigio"], { encoding: "utf8" }).stdout, SIGIO, "sigio on the host");
+  }
+  console.log("  ok a file with O_ASYNC tells its owner with SIGIO that it became ready");
   assert.equal(await run("missing", []), "personality -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),

@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use crate::abi::{Siginfo, signal as sig};
+use crate::abi::{Siginfo, open, signal as sig};
 use crate::file::pty::Pty;
 use crate::file::{self, OpenFile};
 use crate::host::Host;
@@ -360,7 +360,58 @@ impl Sys<'_> {
 
     fn fire(&mut self, woken: Vec<WaitKey>) {
         for key in woken {
-            self.waits.fire(key);
+            self.wake(key);
+        }
+    }
+
+    /// Wakes the calls waiting on `key`, and sends `SIGIO` to the owner of every open file with
+    /// `O_ASYNC` that the news is for (signal-driven I/O).
+    pub(crate) fn wake(&mut self, key: WaitKey) {
+        self.waits.fire(key);
+        let (id, reading) = match key {
+            WaitKey::Readable(id) => (id, true),
+            WaitKey::Writable(id) => (id, false),
+            _ => return,
+        };
+        if self.vfs.owners.is_empty() {
+            return;
+        }
+        self.vfs
+            .owners
+            .retain(|owner| owner.file.strong_count() > 0);
+        let owners: Vec<(i32, u32, u32)> = self
+            .vfs
+            .owners
+            .iter()
+            .filter(|owner| {
+                owner.file.upgrade().is_some_and(|file| {
+                    file.flags.get().has(open::O_ASYNC) && file.kind.hears(id, reading)
+                })
+            })
+            .map(|owner| (owner.to, owner.uid, owner.euid))
+            .collect();
+        let io = Signal::new(sig::SIGIO.cast_signed()).expect("SIGIO is a signal");
+        for (to, uid, euid) in owners {
+            let target = Pid::new(to.unsigned_abs());
+            let members = if to > 0 {
+                vec![target]
+            } else {
+                self.tasks.group(target)
+            };
+            for pid in members {
+                // As Linux's `sigio_perm`: root's files signal anyone, others their own user's.
+                let permitted = self.tasks.get(pid).is_some_and(|process| {
+                    let cred = &process.cred;
+                    euid == 0
+                        || [uid, euid]
+                            .iter()
+                            .any(|id| *id == cred.ruid || *id == cred.suid)
+                });
+                if permitted {
+                    let sent = info(io, sig::SI_KERNEL.cast_signed(), 0, 0);
+                    self.send(Target::Process(pid), io, sent);
+                }
+            }
         }
     }
 
@@ -498,7 +549,7 @@ impl Sys<'_> {
         let mut woken = Vec::new();
         self.vfs.pidfds.ended(pid, &mut woken);
         for key in woken {
-            self.waits.fire(key);
+            self.wake(key);
         }
         let seconds = self.host.now().tv_sec;
         for file in self.ipc.detach_all(pid, seconds) {

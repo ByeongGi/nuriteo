@@ -168,6 +168,8 @@ impl Cx<'_> {
     }
 }
 
+const PR_GET_DUMPABLE: i32 = 3;
+const PR_SET_DUMPABLE: i32 = 4;
 const PR_GET_KEEPCAPS: i32 = 7;
 const PR_SET_KEEPCAPS: i32 = 8;
 const PR_CAPBSET_READ: i32 = 23;
@@ -233,6 +235,18 @@ impl Cx<'_> {
                 Err(Errno::EINVAL)
             }
         };
+        match option {
+            PR_GET_DUMPABLE => return Ok(i64::from(self.proc().dumpable)),
+            PR_SET_DUMPABLE => {
+                self.proc_mut().dumpable = match arg {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(Errno::EINVAL),
+                };
+                return Ok(0);
+            }
+            _ => {}
+        }
         let may_set = self.cred().can(cap::SETPCAP);
         let caps = &mut self.proc_mut().cred.caps;
         match option {

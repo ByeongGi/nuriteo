@@ -132,6 +132,7 @@ jobs:
       - run: pnpm test:elf-jit
       - run: pnpm test:elf-root
       - run: pnpm test:elf-runtimes
+      - run: pnpm test:elf-servers
       - run: pnpm test:libc-test
       - run: pnpm build:wasi-ripgrep
       - run: pnpm test:wasi-ripgrep

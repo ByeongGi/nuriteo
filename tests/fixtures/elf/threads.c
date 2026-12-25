@@ -39,6 +39,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/resource.h>
+#include <sys/ioctl.h>
 #include <sys/prctl.h>
 #include <sys/time.h>
 #include <sys/socket.h>
@@ -804,6 +805,49 @@ static int capabilities(void) {
   return 0;
 }
 
+static volatile sig_atomic_t io_signals;
+
+static void on_io(int number) {
+  (void)number;
+  io_signals += 1;
+}
+
+/* Signal-driven I/O: a file with O_ASYNC tells its owner with SIGIO that it became ready. */
+static int signal_driven(void) {
+  struct sigaction action;
+  memset(&action, 0, sizeof action);
+  action.sa_handler = on_io;
+  sigemptyset(&action.sa_mask);
+  sigaction(SIGIO, &action, NULL);
+  int ends[2];
+  if (pipe(ends) != 0) return 1;
+  printf("the owner at first: %d\n", fcntl(ends[0], F_GETOWN));
+  int flags = fcntl(ends[0], F_GETFL);
+  fcntl(ends[0], F_SETFL, flags | O_ASYNC);
+  write(ends[1], "x", 1);
+  printf("with no owner: %s\n", io_signals == 0 ? "quiet" : "told");
+  fcntl(ends[0], F_SETOWN, getpid());
+  printf("the owner is this process: %s\n", fcntl(ends[0], F_GETOWN) == getpid() ? "yes" : "no");
+  write(ends[1], "x", 1);
+  printf("told of the write: %s\n", io_signals > 0 ? "yes" : "no");
+  fcntl(ends[0], F_SETFL, flags);
+  int before = io_signals;
+  write(ends[1], "x", 1);
+  printf("without O_ASYNC: %s\n", io_signals == before ? "quiet" : "told");
+
+  /* As nginx sets up the channel to a worker. */
+  int pair[2];
+  if (socketpair(AF_UNIX, SOCK_STREAM, 0, pair) != 0) return 1;
+  int on = 1;
+  printf("FIOASYNC on a socket: %s\n", outcome(ioctl(pair[0], FIOASYNC, &on)));
+  printf("its flag is set: %s\n", fcntl(pair[0], F_GETFL) & O_ASYNC ? "yes" : "no");
+  printf("F_SETOWN: %s\n", outcome(fcntl(pair[0], F_SETOWN, getpid())));
+  before = io_signals;
+  write(pair[1], "y", 1);
+  printf("told of the message: %s\n", io_signals > before ? "yes" : "no");
+  return 0;
+}
+
 static int shared_mapping(void) {
   const char *path = "/tmp/threads-shared";
   int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
@@ -976,6 +1020,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "sigqueue") == 0) return queued_signals();
   if (strcmp(mode, "calls") == 0) return composed_calls();
   if (strcmp(mode, "caps") == 0) return capabilities();
+  if (strcmp(mode, "sigio") == 0) return signal_driven();
   if (strcmp(mode, "said") == 0) {
     printf("the new program: %s\n", argc > 2 ? argv[2] : "");
     return 0;

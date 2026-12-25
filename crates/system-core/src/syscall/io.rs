@@ -259,12 +259,12 @@ impl Cx<'_> {
             IoctlRequest::Fioasync(arg) => {
                 let on = int(arg) != 0;
                 if on != file.flags.get().has(open::O_ASYNC) {
-                    if !matches!(
+                    // Only a file whose readiness can be waited for has it signalled.
+                    let random = matches!(
                         file.kind,
                         FileKind::Device(_, Device::Random | Device::Urandom)
-                            | FileKind::PtyMaster(..)
-                            | FileKind::PtySlave(..)
-                    ) {
+                    );
+                    if !random && !file.kind.waitable() {
                         return Err(Errno::ENOTTY);
                     }
                     set_flag(&file, open::O_ASYNC, on);

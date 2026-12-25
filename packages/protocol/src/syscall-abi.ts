@@ -505,6 +505,8 @@ export const SYSCALL_FLAGS = Object.freeze({
     "FD_CLOEXEC": 1,
     "F_SETPIPE_SZ": 1031,
     "F_GETPIPE_SZ": 1032,
+    "F_SETOWN": 8,
+    "F_GETOWN": 9,
     "F_GETLK": 5,
     "F_SETLK": 6,
     "F_SETLKW": 7,

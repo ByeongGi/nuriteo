@@ -251,6 +251,14 @@ fn prctl_reads_and_narrows_the_bounding_set() {
         raw(&mut kernel, user, nr::PRCTL, &[9999]),
         errno(Errno::EINVAL)
     );
+    // PR_GET_DUMPABLE and PR_SET_DUMPABLE: kept, and only 0 and 1 are set.
+    assert_eq!(raw(&mut kernel, user, nr::PRCTL, &[3]), 1);
+    assert_eq!(raw(&mut kernel, user, nr::PRCTL, &[4, 0]), 0);
+    assert_eq!(raw(&mut kernel, user, nr::PRCTL, &[3]), 0);
+    assert_eq!(
+        raw(&mut kernel, user, nr::PRCTL, &[4, 2]),
+        errno(Errno::EINVAL)
+    );
 
     let fd = call(
         &mut kernel,
