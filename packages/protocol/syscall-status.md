@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 212 |
-| enosys | 90 |
+| implemented | 213 |
+| enosys | 89 |
 | not_planned | 13 |
 
 ## Extension calls
@@ -79,7 +79,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 48 | `faccessat` | implemented |
 | 49 | `chdir` | implemented |
 | 50 | `fchdir` | implemented |
-| 51 | `chroot` | enosys |
+| 51 | `chroot` | implemented |
 | 52 | `fchmod` | implemented |
 | 53 | `fchmodat` | implemented |
 | 54 | `fchownat` | implemented |

@@ -17,6 +17,7 @@ pub(crate) mod cap {
     pub(crate) const SETUID: u32 = 7;
     pub(crate) const SETPCAP: u32 = 8;
     pub(crate) const IPC_OWNER: u32 = 15;
+    pub(crate) const SYS_CHROOT: u32 = 18;
     pub(crate) const SYS_PTRACE: u32 = 19;
     pub(crate) const SYS_ADMIN: u32 = 21;
     pub(crate) const SYS_TIME: u32 = 25;

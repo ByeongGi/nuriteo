@@ -725,7 +725,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::FACCESSAT => ("faccessat", Status::Implemented, false),
         nr::CHDIR => ("chdir", Status::Implemented, false),
         nr::FCHDIR => ("fchdir", Status::Implemented, false),
-        nr::CHROOT => ("chroot", Status::Enosys, false),
+        nr::CHROOT => ("chroot", Status::Implemented, false),
         nr::FCHMOD => ("fchmod", Status::Implemented, false),
         nr::FCHMODAT => ("fchmodat", Status::Implemented, false),
         nr::FCHOWNAT => ("fchownat", Status::Implemented, false),
@@ -5267,6 +5267,13 @@ pub struct FchdirArgs {
     pub fd: Fd,
 }
 
+/// Arguments of `chroot`.
+#[derive(Debug)]
+pub struct ChrootArgs<'f> {
+    /// `path` argument.
+    pub path: PathArg<'f>,
+}
+
 /// Arguments of `fchmod`.
 #[derive(Debug)]
 pub struct FchmodArgs {
@@ -7046,6 +7053,8 @@ pub enum Syscall<'f> {
     Chdir(ChdirArgs<'f>),
     /// `fchdir` (50).
     Fchdir(FchdirArgs),
+    /// `chroot` (51).
+    Chroot(ChrootArgs<'f>),
     /// `fchmod` (52).
     Fchmod(FchmodArgs),
     /// `fchmodat` (53).
@@ -7438,6 +7447,7 @@ impl Syscall<'_> {
             Self::Faccessat(_) => nr::FACCESSAT,
             Self::Chdir(_) => nr::CHDIR,
             Self::Fchdir(_) => nr::FCHDIR,
+            Self::Chroot(_) => nr::CHROOT,
             Self::Fchmod(_) => nr::FCHMOD,
             Self::Fchmodat(_) => nr::FCHMODAT,
             Self::Fchownat(_) => nr::FCHOWNAT,
@@ -7832,6 +7842,9 @@ pub(super) fn decode_args<'f>(
         }),
         nr::FCHDIR => Syscall::Fchdir(FchdirArgs {
             fd: Fd::from_raw(a[0]),
+        }),
+        nr::CHROOT => Syscall::Chroot(ChrootArgs {
+            path: r.path(a[0])?,
         }),
         nr::FCHMOD => Syscall::Fchmod(FchmodArgs {
             fd: Fd::from_raw(a[0]),

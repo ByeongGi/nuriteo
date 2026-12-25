@@ -394,3 +394,93 @@ fn the_process_limit_stops_a_users_fork_and_not_roots() {
     );
     assert!(raw(&mut kernel, root, nr::NURITEO_FORK, &[0]) > 0);
 }
+
+fn chroot(kernel: &mut Kernel, task: TaskId, path: &str) -> i64 {
+    let mut frame = FrameBuilder::new(nr::CHROOT, 1);
+    frame.input(0, &cstr(path));
+    call(kernel, task, &frame).0
+}
+
+fn chdir(kernel: &mut Kernel, task: TaskId, path: &str) -> i64 {
+    let mut frame = FrameBuilder::new(nr::CHDIR, 1);
+    frame.input(0, &cstr(path));
+    call(kernel, task, &frame).0
+}
+
+fn getcwd(kernel: &mut Kernel, task: TaskId) -> String {
+    let mut frame = FrameBuilder::new(nr::GETCWD, 1);
+    frame.output(0, 256).arg(1, 256);
+    let (ret, out) = call(kernel, task, &frame);
+    assert!(ret > 0, "getcwd");
+    let len = usize::try_from(ret).expect("a length") - 1;
+    String::from_utf8(out[..len].to_vec()).expect("a path")
+}
+
+fn exists(kernel: &mut Kernel, task: TaskId, path: &str) -> i64 {
+    path_call(kernel, task, nr::FACCESSAT, path, &[0])
+}
+
+#[test]
+fn chroot_makes_a_directory_the_root_of_a_process_and_its_children() {
+    let (mut kernel, user, root) = boot();
+    assert_eq!(
+        path_call(&mut kernel, root, nr::MKDIRAT, "/tmp/jail", &[0o755]),
+        0
+    );
+    assert_eq!(
+        path_call(&mut kernel, root, nr::MKDIRAT, "/tmp/jail/inner", &[0o755]),
+        0
+    );
+    assert_eq!(write(&mut kernel, root, "/tmp/jail/inside", 0o644), 0);
+    assert_eq!(write(&mut kernel, root, "/tmp/outside", 0o644), 0);
+    let mut link = FrameBuilder::new(nr::SYMLINKAT, 1);
+    link.input(0, &cstr("/inside"))
+        .arg(1, CWD)
+        .input(2, &cstr("/tmp/jail/link"));
+    assert_eq!(call(&mut kernel, root, &link).0, 0);
+
+    // Only a process with CAP_SYS_CHROOT may, and only to a directory there is.
+    assert_eq!(chroot(&mut kernel, user, "/tmp/jail"), errno(Errno::EPERM));
+    assert_eq!(
+        chroot(&mut kernel, root, "/tmp/jail/inside"),
+        errno(Errno::ENOTDIR)
+    );
+    assert_eq!(
+        chroot(&mut kernel, root, "/tmp/missing"),
+        errno(Errno::ENOENT)
+    );
+
+    assert_eq!(chroot(&mut kernel, root, "/tmp/jail"), 0);
+    // The working directory stayed outside, as on Linux, and names what it was.
+    assert_eq!(exists(&mut kernel, root, "tmp/outside"), 0);
+    assert_eq!(chdir(&mut kernel, root, "/"), 0);
+    assert_eq!(getcwd(&mut kernel, root), "/");
+    assert_eq!(exists(&mut kernel, root, "/inside"), 0);
+    assert_eq!(
+        exists(&mut kernel, root, "/tmp/outside"),
+        errno(Errno::ENOENT)
+    );
+    // `..` does not climb out, from the root or from below it, and neither does a link.
+    assert_eq!(
+        exists(&mut kernel, root, "/../outside"),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(exists(&mut kernel, root, "/inner/../../../inside"), 0);
+    assert_eq!(exists(&mut kernel, root, "/link"), 0);
+    assert_eq!(chdir(&mut kernel, root, "/inner"), 0);
+    assert_eq!(getcwd(&mut kernel, root), "/inner");
+    assert_eq!(chdir(&mut kernel, root, "../.."), 0);
+    assert_eq!(getcwd(&mut kernel, root), "/");
+
+    // A child starts where its parent is.
+    let pid = raw(&mut kernel, root, nr::NURITEO_FORK, &[0]);
+    let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
+    assert_eq!(exists(&mut kernel, child, "/inside"), 0);
+    assert_eq!(
+        exists(&mut kernel, child, "/tmp/outside"),
+        errno(Errno::ENOENT)
+    );
+    // The others see what they saw.
+    assert_eq!(exists(&mut kernel, user, "/tmp/outside"), 0);
+    assert_eq!(exists(&mut kernel, user, "/tmp/jail/inside"), 0);
+}

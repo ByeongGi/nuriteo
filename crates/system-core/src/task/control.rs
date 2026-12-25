@@ -530,7 +530,7 @@ impl Sys<'_> {
         process.report = None;
         process.shared = super::signal::Pending::default();
         process.timers.clear();
-        let cwd = process.cwd;
+        let (cwd, root) = (process.cwd, process.root);
         let now = self.host.monotonic();
         for task in tasks {
             for parked in self.waits.cancel_task(task) {
@@ -566,6 +566,7 @@ impl Sys<'_> {
             self.release(entry.file);
         }
         self.vfs.release(cwd);
+        self.vfs.release(root);
         if self
             .tasks
             .get(pid)

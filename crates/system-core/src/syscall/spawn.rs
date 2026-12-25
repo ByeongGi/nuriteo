@@ -65,7 +65,7 @@ impl Cx<'_> {
     pub(super) fn spawn(&mut self, a: NuriteoSpawnArgs<'_>) -> SysResult {
         self.may_start_a_process()?;
         let parent = self.proc();
-        let cwd = parent.cwd;
+        let (cwd, root) = (parent.cwd, parent.root);
         let child = Child {
             image: ProcessImage::default(),
             fds: parent.fds.clone(),
@@ -76,6 +76,7 @@ impl Cx<'_> {
         };
         let task = self.tasks.spawn(self.pid, child);
         self.vfs.acquire(cwd);
+        self.vfs.acquire(root);
         let pid = Pid::new(task.as_u32());
         let caller = std::mem::replace(&mut self.pid, pid);
         let prepared = self.prepare_child(task, a.dirfd, a.path, a.block);
@@ -161,7 +162,7 @@ impl Cx<'_> {
     pub(super) fn fork(&mut self, token: u32) -> SysResult {
         self.may_start_a_process()?;
         let parent = self.proc();
-        let cwd = parent.cwd;
+        let (cwd, root) = (parent.cwd, parent.root);
         let image = ProcessImage {
             resume: Some(token),
             ..parent.image.clone()
@@ -176,6 +177,7 @@ impl Cx<'_> {
         };
         let task = self.tasks.spawn(self.pid, child);
         self.vfs.acquire(cwd);
+        self.vfs.acquire(root);
         let pid = Pid::new(task.as_u32());
         self.ipc.fork(self.pid, pid);
         match self.host.start_process(pid, image) {
@@ -350,11 +352,12 @@ impl Cx<'_> {
     fn discard_child(&mut self, task: TaskId, pid: Pid) {
         let process = self.tasks.get_mut(pid).expect("the failed child exists");
         let fds = std::mem::take(&mut process.fds);
-        let cwd = process.cwd;
+        let (cwd, root) = (process.cwd, process.root);
         for (_, entry) in fds.into_entries() {
             self.release(entry);
         }
         self.vfs.release(cwd);
+        self.vfs.release(root);
         let now = self.host.monotonic();
         self.tasks.remove_task(task, now);
         self.tasks.remove(pid);

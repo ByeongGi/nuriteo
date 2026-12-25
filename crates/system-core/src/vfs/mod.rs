@@ -1125,6 +1125,8 @@ pub(crate) struct Walker<'a> {
     pub(crate) tasks: &'a Tasks,
     pub(crate) pid: Pid,
     pub(crate) cred: Cred,
+    /// Where `/` is for the process: `..` does not go above it.
+    pub(crate) root: Vnode,
 }
 
 impl Walker<'_> {
@@ -1178,8 +1180,11 @@ impl Walker<'_> {
         }
     }
 
-    /// The parent directory, crossing up out of a mount root.
+    /// The parent directory, crossing up out of a mount root; the process's root is its own.
     pub(crate) fn parent_of(&self, dir: Vnode) -> Vnode {
+        if dir == self.root {
+            return dir;
+        }
         if let Some(mountpoint) = self.vfs.covers(dir) {
             return self.parent_of(Vnode::Inode(mountpoint));
         }
@@ -1204,7 +1209,7 @@ impl Walker<'_> {
     /// Resolves every component but the last, following symlinks on the way.
     pub(crate) fn walk(&self, base: Vnode, path: &[u8], hops: &mut u32) -> Result<Parent, Errno> {
         let mut dir = if path.first() == Some(&b'/') {
-            self.vfs.root()
+            self.root
         } else {
             base
         };
@@ -1289,7 +1294,7 @@ impl Walker<'_> {
         hops: &mut u32,
     ) -> Result<Vnode, Errno> {
         let found = match &parent.last {
-            Last::Root => self.vfs.root(),
+            Last::Root => self.root,
             Last::Dot => parent.dir,
             Last::DotDot => self.parent_of(parent.dir),
             Last::Name(name) => {
@@ -1349,7 +1354,8 @@ impl Walker<'_> {
         }
         let mut parts: Vec<Vec<u8>> = Vec::new();
         let mut current = node;
-        while current != self.vfs.root() {
+        // A node outside the process's root is named from the root of the namespace.
+        while current != self.root && current != self.vfs.root() {
             if let Some(mountpoint) = self.vfs.covers(current) {
                 current = Vnode::Inode(mountpoint);
                 continue;

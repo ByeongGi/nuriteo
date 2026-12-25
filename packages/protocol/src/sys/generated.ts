@@ -1167,7 +1167,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 212 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 213 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1211,6 +1211,7 @@ export type Sys = {
   faccessat(dirfd: number, path: Path, mode: number): void;
   chdir(path: Path): void;
   fchdir(fd: number): void;
+  chroot(path: Path): void;
   fchmod(fd: number, mode: number): void;
   fchmodat(dirfd: number, path: Path, mode: number): void;
   fchownat(dirfd: number, path: Path, owner: number, group: number, flags: number): void;
@@ -1699,6 +1700,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   fchdir: spec<Sys["fchdir"]>(
     50,
     (_room, [fd]) => [fd],
+    () => undefined
+  ),
+  chroot: spec<Sys["chroot"]>(
+    51,
+    (_room, [path]) => {
+      const path_ = cstring(path);
+      return [input(path_)];
+    },
     () => undefined
   ),
   fchmod: spec<Sys["fchmod"]>(

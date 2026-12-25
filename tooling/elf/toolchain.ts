@@ -396,6 +396,38 @@ const ROOT_PACKAGES = {
   postgresql16: {
     file: "postgresql16-16.14-r0.apk",
     sha256: "621be45e98f1b6a0ec27b07695372ec275c2bbeec747065cd1548473690b2dd0"
+  },
+  skalibs: {
+    file: "skalibs-2.14.1.1-r0.apk",
+    sha256: "2860c5f479ce43842a2d4f8939197710bd5918cbb3694f73a0a61f73cc729b43"
+  },
+  "utmps-libs": {
+    file: "utmps-libs-0.1.2.2-r1.apk",
+    sha256: "76413a8c568f94cb4d5c774ab938737b69c01537facbedfa68f55d7285ce24df"
+  },
+  "openssh-keygen": {
+    file: "openssh-keygen-9.7_p1-r6.apk",
+    sha256: "7f2e4d8909fe2264824dbfd0880716086da78d7584e565098a14b0ae1203bef9"
+  },
+  "openssh-client-common": {
+    file: "openssh-client-common-9.7_p1-r6.apk",
+    sha256: "d2df786bf29e3ec24625376f5124354d2a55ef24fd9cbf04b06dfd0334914baa"
+  },
+  "openssh-client-default": {
+    file: "openssh-client-default-9.7_p1-r6.apk",
+    sha256: "bdf981cff5c92797f81f7f46c7bc8db27bd0705e08232515f35d21e439558e73"
+  },
+  "openssh-sftp-server": {
+    file: "openssh-sftp-server-9.7_p1-r6.apk",
+    sha256: "c73222e1a183543488f61999a9f79cd4487fe24fad2cdde60a96ca346ba6c6e7"
+  },
+  "openssh-server-common": {
+    file: "openssh-server-common-9.7_p1-r6.apk",
+    sha256: "fde35cc12762fa5c3fcdbb474b926e668069be2f700824f3270f5f7523a8da89"
+  },
+  "openssh-server": {
+    file: "openssh-server-9.7_p1-r6.apk",
+    sha256: "7f8f9e0053d6fd778a4ca980520f5caa660714815a5deb965a53b043992a0e24"
   }
 } as const;
 
@@ -481,8 +513,8 @@ export const RUNTIME_ROOT: readonly RootPackage[] = [
 ];
 
 /**
- * Servers on the shell and the C library, with the libraries they load: nginx, Redis, and
- * PostgreSQL with its client.
+ * Servers on the shell and the C library, with the libraries they load: nginx, Redis,
+ * PostgreSQL with its client, and the OpenSSH server with its clients.
  */
 export const SERVER_ROOT: readonly RootPackage[] = [
   "musl",
@@ -512,7 +544,16 @@ export const SERVER_ROOT: readonly RootPackage[] = [
   "libpq",
   "postgresql-common",
   "postgresql16-client",
-  "postgresql16"
+  "postgresql16",
+  "libedit",
+  "skalibs",
+  "utmps-libs",
+  "openssh-keygen",
+  "openssh-client-common",
+  "openssh-client-default",
+  "openssh-sftp-server",
+  "openssh-server-common",
+  "openssh-server"
 ];
 
 /** The apk of each package, fetched and checked first when it is not there (about 65 MB in all). */

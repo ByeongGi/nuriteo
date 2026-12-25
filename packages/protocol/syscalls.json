@@ -3370,7 +3370,16 @@
     {
       "name": "chroot",
       "nr": 51,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "fchmod",
