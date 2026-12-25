@@ -289,6 +289,7 @@ PTY는 커널의 파일 종류다. `/dev/ptmx`를 열면 마스터가 생기고 
 ### 6.8 시그널
 
 Linux의 시그널 번호 전체, 처리기, 마스크, `sigaltstack`, `rt_sigtimedwait`, 프로세스 그룹과 세션으로의 전달을 구현한다. 처리기가 등록된 시그널이 재운 호출에 오면 커널이 그 호출을 `EINTR`로 끝내고, 이미 옮긴 바이트가 있으면 그 수를 돌려준다. 기본 동작이 종료인 시그널이면 프로세스를 끝낸다. JS에서 시그널이 처리기에 닿는 방식은 8.4절에 있다. 커널은 코어 파일을 쓰지 않는다.
+- `sigqueue`(`rt_sigqueueinfo`, `rt_tgsigqueueinfo`, `siginfo`를 준 `pidfd_send_signal`)는 보내는 쪽이 만든 `siginfo`를 그대로 싣는다. 다른 프로세스에는 `si_code`가 음수이고 `SI_TKILL`이 아닐 때만 보낼 수 있다(`EPERM`). `kill`이나 커널이 보낸 것처럼 꾸밀 수 있는 것은 자신에게 보낼 때뿐이다. 실시간 시그널은 보낸 수만큼 순서대로 쌓이고 표준 시그널은 하나만 남는다. 받는 프로세스에 쌓인 수가 보내는 쪽의 `RLIMIT_SIGPENDING`에 이르면 `EAGAIN`이다. signalfd는 값을 `ssi_int`와 `ssi_ptr`로 알린다.
 
 ### 6.9 호스트 경계
 

@@ -1528,12 +1528,9 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.signalfd4, pass(NR.signalfd4, "i", { in: SIGSET_SIZE }, "u", "i")],
   [NR.pidfd_open, pass(NR.pidfd_open, "i", "u")],
   [NR.pidfd_getfd, pass(NR.pidfd_getfd, "i", "i", "u")],
-  [
-    NR.pidfd_send_signal,
-    // The third argument is a `siginfo` to send in place of the usual one, which is not supported.
-    (host) =>
-      host.ptr(2) === 0 ? host.invoke(NR.pidfd_send_signal, [host.int(0), host.int(1), host.uint(3)]) : -ERRNO.EINVAL
-  ],
+  [NR.pidfd_send_signal, pass(NR.pidfd_send_signal, "i", "i", { in: SIGINFO_SIZE, nullable: true }, "u")],
+  [NR.rt_sigqueueinfo, pass(NR.rt_sigqueueinfo, "i", "i", { in: SIGINFO_SIZE })],
+  [NR.rt_tgsigqueueinfo, pass(NR.rt_tgsigqueueinfo, "i", "i", "i", { in: SIGINFO_SIZE })],
   [NR.epoll_create1, pass(NR.epoll_create1, "i")],
   [NR.epoll_ctl, pass(NR.epoll_ctl, "i", "i", "i", { in: 16, nullable: true })],
   [NR.epoll_pwait, pass(NR.epoll_pwait, "i", { out: { arg: 2, unit: 16 }, written: "ret" }, "i", "i", SIGMASK, "u")],

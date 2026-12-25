@@ -6,7 +6,7 @@ use std::rc::Rc;
 use super::{CallResult, Cx, Stop, SysResult};
 use crate::abi::{
     Cloexec, Errno, Fd, NuriteoSignal, OpenFlags, Sigaction, Siginfo, StackT, Timespec, open,
-    signal as sig,
+    rlimit, signal as sig,
 };
 use crate::file::signalfd::{PidFd, SIGINFO_SIZE, SignalFd};
 use crate::file::{FdEntry, FileKind, OpenFile};
@@ -53,7 +53,7 @@ impl Cx<'_> {
         }
         let mut result = Err(Errno::EPERM);
         for target in targets {
-            let outcome = self.signal_process(Target::Process(target), target, signal);
+            let outcome = self.signal_process(Target::Process(target), target, signal, None);
             if outcome.is_ok() || result.is_err() {
                 result = outcome;
             }
@@ -71,12 +71,55 @@ impl Cx<'_> {
         if tgid.is_some_and(|tgid| tgid.cast_unsigned() != pid.as_u32()) {
             return Err(Errno::ESRCH);
         }
-        self.signal_process(Target::Task(task), pid, signal)
+        self.signal_process(Target::Task(task), pid, signal, None)
+    }
+
+    /// `rt_sigqueueinfo`: `signal` to a process with the `siginfo` the caller made.
+    pub(super) fn sigqueueinfo(&mut self, pid: i32, signal: i32, sent: Siginfo) -> SysResult {
+        let pid = Pid::new(
+            u32::try_from(pid)
+                .ok()
+                .filter(|pid| *pid != 0)
+                .ok_or(Errno::ESRCH)?,
+        );
+        self.tasks.get(pid).ok_or(Errno::ESRCH)?;
+        self.signal_process(Target::Process(pid), pid, signal, Some(sent))
+    }
+
+    /// `rt_tgsigqueueinfo`: the same to one thread.
+    pub(super) fn tgsigqueueinfo(
+        &mut self,
+        tgid: i32,
+        tid: i32,
+        signal: i32,
+        sent: Siginfo,
+    ) -> SysResult {
+        if tid <= 0 || tgid <= 0 {
+            return Err(Errno::EINVAL);
+        }
+        let task = TaskId::from_raw(tid.cast_unsigned());
+        let pid = self.tasks.pid_of(task).ok_or(Errno::ESRCH)?;
+        if tgid.cast_unsigned() != pid.as_u32() {
+            return Err(Errno::ESRCH);
+        }
+        self.signal_process(Target::Task(task), pid, signal, Some(sent))
     }
 
     /// Checks permission as Linux `check_kill_permission` does and sends `signal` unless it
-    /// is 0.
-    fn signal_process(&mut self, target: Target, pid: Pid, raw: i32) -> SysResult {
+    /// is 0. `queued` is the `siginfo` of a caller that made its own (`sigqueue`): only a
+    /// process signalling itself may make one that looks as if the kernel or `kill` sent it.
+    fn signal_process(
+        &mut self,
+        target: Target,
+        pid: Pid,
+        raw: i32,
+        queued: Option<Siginfo>,
+    ) -> SysResult {
+        if queued.is_some_and(|sent| {
+            pid != self.pid && (sent.si_code >= 0 || sent.si_code == sig::SI_TKILL)
+        }) {
+            return Err(Errno::EPERM);
+        }
         let signal = match raw {
             0 => None,
             raw => Some(Signal::new(raw).ok_or(Errno::EINVAL)?),
@@ -103,7 +146,28 @@ impl Cx<'_> {
             Target::Process(_) => sig::SI_USER.cast_signed(),
             Target::Task(_) => sig::SI_TKILL,
         };
-        let sent = info(signal, code, self.pid.as_u32(), self.cred().ruid);
+        let sent = match queued {
+            Some(sent) => {
+                // A signal that queues is refused when the receiver holds as many as the
+                // sender may queue, as Linux refuses what it cannot allocate.
+                let limit = self.proc().limits.get(rlimit::RLIMIT_SIGPENDING);
+                let held = self.tasks.get(pid).map_or(0, |process| {
+                    let tasks = process
+                        .tasks
+                        .iter()
+                        .filter_map(|task| self.tasks.task(*task));
+                    process.shared.len() + tasks.map(|task| task.pending.len()).sum::<usize>()
+                });
+                if signal.queues() && limit.is_some_and(|limit| held as u64 >= limit.rlim_cur) {
+                    return Err(Errno::EAGAIN);
+                }
+                Siginfo {
+                    si_signo: signal.raw(),
+                    ..sent
+                }
+            }
+            None => info(signal, code, self.pid.as_u32(), self.cred().ruid),
+        };
         self.sys().send(target, signal, sent);
         Ok(0)
     }
@@ -423,6 +487,13 @@ impl Cx<'_> {
                 put(44, taken.si_status.cast_unsigned());
                 put(48, taken.si_status.cast_unsigned());
                 put(52, taken.si_value_high.cast_unsigned());
+            } else if taken.si_code < 0 && taken.si_code != sig::SI_TKILL {
+                // A queued signal carries its sender and a value (`ssi_int`, `ssi_ptr`).
+                put(12, taken.si_pid.cast_unsigned());
+                put(16, taken.si_uid);
+                put(44, taken.si_status.cast_unsigned());
+                put(48, taken.si_status.cast_unsigned());
+                put(52, taken.si_value_high.cast_unsigned());
             } else {
                 put(12, taken.si_pid.cast_unsigned());
                 put(16, taken.si_uid);
@@ -500,8 +571,14 @@ impl Cx<'_> {
 
     /// `pidfd_send_signal`: `kill` of the process the descriptor names, and not of whichever
     /// process has its number later.
-    pub(super) fn pidfd_send_signal(&mut self, fd: Fd, signal: i32, flags: u32) -> SysResult {
-        if flags != 0 {
+    pub(super) fn pidfd_send_signal(
+        &mut self,
+        fd: Fd,
+        signal: i32,
+        sent: Option<Siginfo>,
+        flags: u32,
+    ) -> SysResult {
+        if flags != 0 || sent.is_some_and(|sent| sent.si_signo != signal) {
             return Err(Errno::EINVAL);
         }
         let file = self.file_raw(fd)?;
@@ -513,7 +590,7 @@ impl Cx<'_> {
         if ended && (self.tasks.get(pid).is_none() || self.tasks.live(pid).is_some()) {
             return Err(Errno::ESRCH);
         }
-        self.signal_process(Target::Process(pid), pid, signal)
+        self.signal_process(Target::Process(pid), pid, signal, sent)
     }
 }
 

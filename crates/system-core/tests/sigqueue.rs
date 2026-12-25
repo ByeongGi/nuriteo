@@ -1,0 +1,284 @@
+//! `sigqueue`: signals that carry a value, and who may send a `siginfo` of its own making.
+
+#![cfg(feature = "kernel")]
+
+mod common;
+
+use common::{call, errno};
+use system_core::abi::{Errno, FrameBuilder, Rlimit, Siginfo, Timespec, nr, signal};
+use system_core::{Kernel, Pid, ProcessImage, TaskId};
+
+const SI_QUEUE: i32 = -1;
+const SI_TKILL: i32 = -6;
+const SIGRTMIN: u32 = 34;
+const RLIMIT_SIGPENDING: i64 = 11;
+
+fn bit(signal: u32) -> u64 {
+    1 << (signal - 1)
+}
+
+fn block(kernel: &mut Kernel, task: TaskId, mask: u64) {
+    let mut frame = FrameBuilder::new(nr::RT_SIGPROCMASK, 1);
+    frame
+        .arg(0, i64::from(signal::SIG_BLOCK))
+        .input(1, &mask.to_le_bytes())
+        .arg(3, 8);
+    assert_eq!(call(kernel, task, &frame).0, 0);
+}
+
+fn pid_of(task: TaskId) -> i64 {
+    i64::from(task.as_u32())
+}
+
+/// What `sigqueue` sends: the sender, and `value` where `si_value` lies.
+fn queued(sender: TaskId, code: i32, value: u64) -> Vec<u8> {
+    let mut bytes = vec![0; Siginfo::SIZE];
+    Siginfo {
+        si_code: code,
+        si_pid: i32::try_from(sender.as_u32()).expect("a pid"),
+        si_uid: 1000,
+        si_status: (value & 0xffff_ffff) as u32 as i32,
+        si_value_high: (value >> 32) as u32 as i32,
+        ..Siginfo::default()
+    }
+    .encode(&mut bytes);
+    bytes
+}
+
+fn queue(kernel: &mut Kernel, from: TaskId, to: TaskId, sig: u32, code: i32, value: u64) -> i64 {
+    let mut frame = FrameBuilder::new(nr::RT_SIGQUEUEINFO, 1);
+    frame
+        .arg(0, pid_of(to))
+        .arg(1, i64::from(sig))
+        .input(2, &queued(from, code, value));
+    call(kernel, from, &frame).0
+}
+
+/// Takes a pending `signal` of `task` without waiting: the code and the value it carries.
+fn take(kernel: &mut Kernel, task: TaskId, signal: u32) -> Option<(i32, i32, u64)> {
+    let mut zero = vec![0; Timespec::SIZE];
+    Timespec::default().encode(&mut zero);
+    let mut frame = FrameBuilder::new(nr::RT_SIGTIMEDWAIT, 1);
+    frame
+        .input(0, &bit(signal).to_le_bytes())
+        .output(1, Siginfo::SIZE)
+        .input(2, &zero)
+        .arg(3, 8);
+    let (ret, out) = call(kernel, task, &frame);
+    if ret == errno(Errno::EAGAIN) {
+        return None;
+    }
+    assert_eq!(ret, i64::from(signal));
+    let info = Siginfo::decode(&out);
+    assert_eq!(info.si_signo.cast_unsigned(), signal);
+    let value = u64::from(info.si_status.cast_unsigned())
+        | (u64::from(info.si_value_high.cast_unsigned()) << 32);
+    Some((info.si_code, info.si_pid, value))
+}
+
+fn boot() -> (Kernel, TaskId, TaskId) {
+    let (mut kernel, one) = common::boot_first();
+    let two = common::first(&mut kernel);
+    (kernel, one, two)
+}
+
+#[test]
+fn queued_real_time_signals_arrive_each_with_its_value_in_order() {
+    let (mut kernel, sender, receiver) = boot();
+    block(&mut kernel, receiver, bit(SIGRTMIN) | bit(signal::SIGUSR1));
+    let big = 0x1234_5678_9abc_def0;
+    for value in [1, 2, big] {
+        assert_eq!(
+            queue(&mut kernel, sender, receiver, SIGRTMIN, SI_QUEUE, value),
+            0
+        );
+    }
+    let from = i32::try_from(sender.as_u32()).expect("a pid");
+    for value in [1, 2, big] {
+        assert_eq!(
+            take(&mut kernel, receiver, SIGRTMIN),
+            Some((SI_QUEUE, from, value))
+        );
+    }
+    assert_eq!(take(&mut kernel, receiver, SIGRTMIN), None);
+
+    // A standard signal is pending once, with the value of the first.
+    for value in [7, 8] {
+        assert_eq!(
+            queue(
+                &mut kernel,
+                sender,
+                receiver,
+                signal::SIGUSR1,
+                SI_QUEUE,
+                value
+            ),
+            0
+        );
+    }
+    assert_eq!(
+        take(&mut kernel, receiver, signal::SIGUSR1),
+        Some((SI_QUEUE, from, 7))
+    );
+    assert_eq!(take(&mut kernel, receiver, signal::SIGUSR1), None);
+    // Signal 0 asks only whether it could be sent.
+    assert_eq!(queue(&mut kernel, sender, receiver, 0, SI_QUEUE, 0), 0);
+    assert_eq!(
+        queue(&mut kernel, sender, receiver, 65, SI_QUEUE, 0),
+        errno(Errno::EINVAL)
+    );
+}
+
+#[test]
+fn only_a_process_signalling_itself_may_pose_as_kill_or_the_kernel() {
+    let (mut kernel, sender, receiver) = boot();
+    block(&mut kernel, receiver, bit(SIGRTMIN));
+    block(&mut kernel, sender, bit(SIGRTMIN));
+    for code in [0, 0x80, SI_TKILL] {
+        assert_eq!(
+            queue(&mut kernel, sender, receiver, SIGRTMIN, code, 0),
+            errno(Errno::EPERM),
+            "si_code {code}"
+        );
+        assert_eq!(queue(&mut kernel, sender, sender, SIGRTMIN, code, 0), 0);
+    }
+    assert_eq!(take(&mut kernel, receiver, SIGRTMIN), None);
+    let me = i32::try_from(sender.as_u32()).expect("a pid");
+    assert_eq!(take(&mut kernel, sender, SIGRTMIN), Some((0, me, 0)));
+
+    // Another user's process is not this user's to signal.
+    let root = kernel
+        .create_process_as(Pid::INIT, ProcessImage::default(), true)
+        .expect("init exists");
+    assert_eq!(
+        queue(&mut kernel, sender, root, SIGRTMIN, SI_QUEUE, 0),
+        errno(Errno::EPERM)
+    );
+    let mut missing = FrameBuilder::new(nr::RT_SIGQUEUEINFO, 1);
+    missing
+        .arg(0, 9999)
+        .arg(1, i64::from(SIGRTMIN))
+        .input(2, &queued(sender, SI_QUEUE, 0));
+    assert_eq!(call(&mut kernel, sender, &missing).0, errno(Errno::ESRCH));
+}
+
+#[test]
+fn a_thread_is_queued_to_by_its_id_and_a_pidfd_by_its_process() {
+    let (mut kernel, sender, receiver) = boot();
+    block(&mut kernel, receiver, bit(SIGRTMIN));
+    let to_thread = |tgid: TaskId, sig: u32| {
+        let mut frame = FrameBuilder::new(nr::RT_TGSIGQUEUEINFO, 1);
+        frame
+            .arg(0, pid_of(tgid))
+            .arg(1, pid_of(receiver))
+            .arg(2, i64::from(sig))
+            .input(3, &queued(sender, SI_QUEUE, 41));
+        frame
+    };
+    assert_eq!(
+        call(&mut kernel, sender, &to_thread(receiver, SIGRTMIN)).0,
+        0
+    );
+    assert_eq!(
+        call(&mut kernel, sender, &to_thread(sender, SIGRTMIN)).0,
+        errno(Errno::ESRCH),
+        "the thread is not of that process"
+    );
+    let from = i32::try_from(sender.as_u32()).expect("a pid");
+    assert_eq!(
+        take(&mut kernel, receiver, SIGRTMIN),
+        Some((SI_QUEUE, from, 41))
+    );
+
+    let mut open = FrameBuilder::new(nr::PIDFD_OPEN, 1);
+    open.arg(0, pid_of(receiver)).arg(1, 0);
+    let pidfd = call(&mut kernel, sender, &open).0;
+    assert!(pidfd >= 0);
+    let through = |sig: u32, named: u32| {
+        let mut info = queued(sender, SI_QUEUE, 42);
+        info[..4].copy_from_slice(&named.to_le_bytes());
+        let mut frame = FrameBuilder::new(nr::PIDFD_SEND_SIGNAL, 1);
+        frame
+            .arg(0, pidfd)
+            .arg(1, i64::from(sig))
+            .input(2, &info)
+            .arg(3, 0);
+        frame
+    };
+    assert_eq!(
+        call(&mut kernel, sender, &through(SIGRTMIN, signal::SIGUSR1)).0,
+        errno(Errno::EINVAL),
+        "the siginfo names another signal"
+    );
+    assert_eq!(call(&mut kernel, sender, &through(SIGRTMIN, SIGRTMIN)).0, 0);
+    assert_eq!(
+        take(&mut kernel, receiver, SIGRTMIN),
+        Some((SI_QUEUE, from, 42))
+    );
+}
+
+#[test]
+fn a_receiver_holding_as_many_as_the_sender_may_queue_takes_no_more() {
+    let (mut kernel, sender, receiver) = boot();
+    block(&mut kernel, receiver, bit(SIGRTMIN));
+    let mut limit = vec![0; Rlimit::SIZE];
+    Rlimit {
+        rlim_cur: 2,
+        rlim_max: 2,
+    }
+    .encode(&mut limit);
+    let mut frame = FrameBuilder::new(nr::PRLIMIT64, 1);
+    frame.arg(0, 0).arg(1, RLIMIT_SIGPENDING).input(2, &limit);
+    assert_eq!(call(&mut kernel, sender, &frame).0, 0);
+    assert_eq!(
+        queue(&mut kernel, sender, receiver, SIGRTMIN, SI_QUEUE, 1),
+        0
+    );
+    assert_eq!(
+        queue(&mut kernel, sender, receiver, SIGRTMIN, SI_QUEUE, 2),
+        0
+    );
+    assert_eq!(
+        queue(&mut kernel, sender, receiver, SIGRTMIN, SI_QUEUE, 3),
+        errno(Errno::EAGAIN)
+    );
+    assert!(take(&mut kernel, receiver, SIGRTMIN).is_some());
+    assert_eq!(
+        queue(&mut kernel, sender, receiver, SIGRTMIN, SI_QUEUE, 3),
+        0
+    );
+}
+
+#[test]
+fn a_signalfd_reports_the_value_of_a_queued_signal() {
+    let (mut kernel, sender, receiver) = boot();
+    block(&mut kernel, receiver, bit(SIGRTMIN));
+    let mut create = FrameBuilder::new(nr::SIGNALFD4, 1);
+    create
+        .arg(0, -1)
+        .input(1, &bit(SIGRTMIN).to_le_bytes())
+        .arg(2, 8)
+        .arg(3, 0);
+    let fd = call(&mut kernel, receiver, &create).0;
+    assert!(fd >= 0);
+    let value = 0x0000_0001_0000_002a;
+    assert_eq!(
+        queue(&mut kernel, sender, receiver, SIGRTMIN, SI_QUEUE, value),
+        0
+    );
+    let mut read = FrameBuilder::new(nr::READ, 1);
+    read.arg(0, fd).output(1, 128).arg(2, 128);
+    let (ret, record) = call(&mut kernel, receiver, &read);
+    assert_eq!(ret, 128);
+    let word = |at: usize| u32::from_le_bytes(record[at..at + 4].try_into().expect("four bytes"));
+    assert_eq!(word(0), SIGRTMIN, "ssi_signo");
+    assert_eq!(word(8).cast_signed(), SI_QUEUE, "ssi_code");
+    assert_eq!(word(12), sender.as_u32(), "ssi_pid");
+    assert_eq!(word(16), 1000, "ssi_uid");
+    assert_eq!(word(44), 0x2a, "ssi_int");
+    assert_eq!(
+        u64::from_le_bytes(record[48..56].try_into().expect("eight bytes")),
+        value,
+        "ssi_ptr"
+    );
+}

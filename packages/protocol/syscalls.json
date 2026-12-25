@@ -5075,7 +5075,30 @@
     {
       "name": "rt_sigqueueinfo",
       "nr": 138,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "sends a signal with the siginfo given (sigqueue); to another process only with a negative si_code other than SI_TKILL",
+      "args": [
+        {
+          "name": "pid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "sig",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "info",
+          "type": "struct",
+          "dir": "in",
+          "struct": "siginfo",
+          "size": {
+            "struct": "siginfo"
+          }
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "rt_sigreturn",
@@ -6669,7 +6692,35 @@
     {
       "name": "rt_tgsigqueueinfo",
       "nr": 240,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "rt_sigqueueinfo to one thread (pthread_sigqueue)",
+      "args": [
+        {
+          "name": "tgid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "tid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "sig",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "info",
+          "type": "struct",
+          "dir": "in",
+          "struct": "siginfo",
+          "size": {
+            "struct": "siginfo"
+          }
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "perf_event_open",
@@ -7079,7 +7130,7 @@
       "name": "pidfd_send_signal",
       "nr": 424,
       "status": "implemented",
-      "doc": "kill of the process of a pidfd; Linux has a siginfo before flags, which must be null and is left out here",
+      "doc": "kill of the process of a pidfd, or with a siginfo the signal rt_sigqueueinfo would send",
       "args": [
         {
           "name": "pidfd",
@@ -7090,6 +7141,16 @@
           "name": "sig",
           "type": "int",
           "dir": "in"
+        },
+        {
+          "name": "info",
+          "type": "struct",
+          "dir": "in",
+          "struct": "siginfo",
+          "size": {
+            "struct": "siginfo"
+          },
+          "nullable": true
         },
         {
           "name": "flags",

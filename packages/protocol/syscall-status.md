@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 179 |
-| enosys | 118 |
+| implemented | 181 |
+| enosys | 116 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -163,7 +163,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 135 | `rt_sigprocmask` | implemented |
 | 136 | `rt_sigpending` | implemented |
 | 137 | `rt_sigtimedwait` | implemented |
-| 138 | `rt_sigqueueinfo` | enosys |
+| 138 | `rt_sigqueueinfo` | implemented |
 | 139 | `rt_sigreturn` | enosys |
 | 140 | `setpriority` | implemented |
 | 141 | `getpriority` | implemented |
@@ -265,7 +265,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 237 | `set_mempolicy` | enosys |
 | 238 | `migrate_pages` | enosys |
 | 239 | `move_pages` | enosys |
-| 240 | `rt_tgsigqueueinfo` | enosys |
+| 240 | `rt_tgsigqueueinfo` | implemented |
 | 241 | `perf_event_open` | enosys |
 | 242 | `accept4` | implemented |
 | 243 | `recvmmsg` | enosys |
