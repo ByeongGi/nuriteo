@@ -160,7 +160,7 @@ impl Cx<'_> {
 
     fn clock(&self, clock: ClockId) -> Timespec {
         match clock {
-            ClockId::Realtime | ClockId::RealtimeCoarse | ClockId::Tai => self.host.now(),
+            ClockId::Realtime | ClockId::RealtimeCoarse | ClockId::Tai => self.now(),
             ClockId::Monotonic
             | ClockId::MonotonicRaw
             | ClockId::MonotonicCoarse
@@ -213,7 +213,7 @@ impl Cx<'_> {
         tz: Option<&mut [u8]>,
     ) -> SysResult {
         if let Some(out) = tv {
-            let now = self.host.now();
+            let now = self.now();
             Timeval {
                 tv_sec: now.tv_sec,
                 tv_usec: now.tv_nsec / 1000,
@@ -221,7 +221,12 @@ impl Cx<'_> {
             .encode(out);
         }
         if let Some(out) = tz {
-            Timezone::default().encode(out);
+            let (tz_minuteswest, tz_dsttime) = self.vfs.clock.zone;
+            Timezone {
+                tz_minuteswest,
+                tz_dsttime,
+            }
+            .encode(out);
         }
         Ok(0)
     }

@@ -440,6 +440,8 @@ pub(crate) struct Vfs {
     pub(crate) mqueues: BTreeMap<Vec<u8>, Rc<RefCell<crate::file::mqueue::Mqueue>>>,
     /// The host and domain names `uname` reports, as `sethostname` and `setdomainname` set.
     pub(crate) names: [Vec<u8>; 2],
+    /// The wall clock as programs set it.
+    pub(crate) clock: crate::time::WallClock,
     /// The kernel log `syslog` reads.
     pub(crate) log: Vec<u8>,
     /// Extended attributes, by inode and name, for as long as the inode lives.
@@ -483,6 +485,7 @@ impl Vfs {
             fifos: BTreeMap::new(),
             owners: Vec::new(),
             mqueues: BTreeMap::new(),
+            clock: crate::time::WallClock::default(),
             names: [
                 crate::identity::NODENAME.as_bytes().to_vec(),
                 crate::identity::DOMAINNAME.as_bytes().to_vec(),

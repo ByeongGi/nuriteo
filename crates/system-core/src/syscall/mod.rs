@@ -1,5 +1,6 @@
 //! Syscall handlers, grouped by what they operate on.
 
+mod clock;
 mod cred;
 mod fd;
 pub(crate) mod futex;
@@ -293,6 +294,12 @@ impl Cx<'_> {
             Syscall::Personality(a) => cx.personality(a.persona),
             Syscall::Setfsuid(a) => cx.setfsuid(a.uid),
             Syscall::Setfsgid(a) => cx.setfsgid(a.gid),
+            Syscall::ClockSettime(a) => cx.clock_settime(a.clockid, a.tp),
+            Syscall::Settimeofday(a) => {
+                cx.settimeofday(a.tv, (a.has_tz != 0).then_some((a.minuteswest, a.dsttime)))
+            }
+            Syscall::Adjtimex(a) => cx.adjtimex(a.request, a.state),
+            Syscall::ClockAdjtime(a) => cx.clock_adjtime(a.clockid, a.request, a.state),
             Syscall::Sethostname(a) => cx.set_name(0, a.name),
             Syscall::Setdomainname(a) => cx.set_name(1, a.name),
             Syscall::Syslog(a) => cx.syslog(a.action, a.buf),
@@ -409,8 +416,9 @@ struct Cx<'k> {
 }
 
 impl Cx<'_> {
+    /// The wall clock, as programs set it.
     fn now(&self) -> Timespec {
-        self.host.now()
+        self.vfs.clock.at(self.host.now())
     }
 
     fn sys(&mut self) -> Sys<'_> {

@@ -245,6 +245,23 @@ try {
   console.log(
     `  ok vim draws a full screen on a terminal, edits what is typed and writes the file (${Math.round(performance.now() - started)} ms)`
   );
+
+  // The wall clock is this machine's own: root sets it, and everyone and every new file is of that time.
+  // Last, so that nothing above is dated by it.
+  assert.equal(
+    await run(machine, ["sh", "-c", "date -u -s '2001-02-03 04:05:06' 2>&1; echo $?"], "/bin/sh"),
+    "date: can't set date: Operation not permitted\nSat Feb  3 04:05:06 UTC 2001\n0\n"
+  );
+  await run(root, ["date", "-u", "-s", "2001-02-03 04:05:06"], "/bin/date");
+  assert.equal(
+    await run(
+      machine,
+      ["sh", "-c", "date -u +%Y-%m-%dT%H:%M; touch /tmp/dated; date -u -r /tmp/dated +%Y-%m-%d"],
+      "/bin/sh"
+    ),
+    "2001-02-03T04:05\n2001-02-03\n"
+  );
+  console.log("  ok root sets the date with date -s; a user cannot, and sees the new one");
 } finally {
   await shutdown(machine);
 }

@@ -1167,7 +1167,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 199 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 203 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   setxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
   lsetxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
@@ -1252,6 +1252,7 @@ export type Sys = {
   timer_getoverrun(timerid: number): number;
   timer_settime(timerid: number, flags: number, new_value: Itimerspec): Itimerspec;
   timer_delete(timerid: number): void;
+  clock_settime(clockid: number, tp: Timespec): void;
   clock_gettime(clockid: number): Timespec;
   clock_getres(clockid: number): Timespec;
   clock_nanosleep(clockid: number, flags: number, req: Timespec): void;
@@ -1305,6 +1306,8 @@ export type Sys = {
   prctl(option: number, arg2: number, arg3: number, arg4: number, arg5: number): number;
   getcpu(): { readonly cpu: Uint8Array; readonly node: Uint8Array };
   gettimeofday(): { readonly tv: Timeval; readonly tz: Timezone };
+  settimeofday(tv: Uint8Array, has_tz: number, minuteswest: number, dsttime: number): void;
+  adjtimex(request: Uint8Array): { readonly clock_state: number; readonly state: Uint8Array };
   getpid(): number;
   getppid(): number;
   getuid(): number;
@@ -1352,6 +1355,7 @@ export type Sys = {
   accept4(fd: number, flags: number): { readonly fd: number; readonly addr: SockAddr };
   wait4(pid: number, options: number): { readonly pid: number; readonly wstatus: number | null; readonly rusage: Rusage | null };
   prlimit64(pid: number, resource: number, new_limit: Rlimit | null): Rlimit;
+  clock_adjtime(clockid: number, request: Uint8Array): { readonly clock_state: number; readonly state: Uint8Array };
   syncfs(fd: number): void;
   renameat2(olddirfd: number, oldpath: Path, newdirfd: number, newpath: Path, flags: number): void;
   getrandom(count: number, flags: number): Uint8Array;
@@ -1992,6 +1996,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (_room, [timerid]) => [timerid],
     () => undefined
   ),
+  clock_settime: spec<Sys["clock_settime"]>(
+    112,
+    (_room, [clockid, tp]) => {
+      const tp_ = Timespec.encode(tp);
+      return [clockid, input(tp_)];
+    },
+    () => undefined
+  ),
   clock_gettime: spec<Sys["clock_gettime"]>(
     113,
     (_room, [clockid]) => [clockid, output(Timespec.size)],
@@ -2302,6 +2314,29 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     169,
     (_room) => [output(Timeval.size), output(Timezone.size)],
     (result) => ({ tv: Timeval.decode(outputAt(result, 0)), tz: Timezone.decode(outputAt(result, 1)) })
+  ),
+  settimeofday: spec<Sys["settimeofday"]>(
+    170,
+    (room, [tv, has_tz, minuteswest, dsttime]) => {
+      const tv_ = fitBytes(tv, room);
+      return [input(tv_), tv_.byteLength, has_tz, minuteswest, dsttime];
+    },
+    () => undefined
+  ),
+  adjtimex: spec<Sys["adjtimex"]>(
+    171,
+    (room, [request]) => {
+      const request_ = fitBytes(request, room - 208);
+      return [input(request_), request_.byteLength, output(208)];
+    },
+    (result) => ({ clock_state: result.value, state: outputAt(result, 0).slice() }),
+    {
+      index: 0,
+      rest: ([request], n) => {
+        const left = advanceBytes(request, n);
+        return left === undefined ? undefined : [left];
+      }
+    }
   ),
   getpid: spec<Sys["getpid"]>(
     172,
@@ -2635,6 +2670,21 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [pid, resource, new_limit_ === null ? 0 : input(new_limit_), output(Rlimit.size)];
     },
     (result) => Rlimit.decode(outputAt(result, 0))
+  ),
+  clock_adjtime: spec<Sys["clock_adjtime"]>(
+    266,
+    (room, [clockid, request]) => {
+      const request_ = fitBytes(request, room - 208);
+      return [clockid, input(request_), request_.byteLength, output(208)];
+    },
+    (result) => ({ clock_state: result.value, state: outputAt(result, 0).slice() }),
+    {
+      index: 1,
+      rest: ([clockid, request], n) => {
+        const left = advanceBytes(request, n);
+        return left === undefined ? undefined : [clockid, left];
+      }
+    }
   ),
   syncfs: spec<Sys["syncfs"]>(
     267,

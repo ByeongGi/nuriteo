@@ -34,6 +34,12 @@ pub(crate) struct TimerFd {
     pub(crate) expiry: Option<Timespec>,
     /// Expirations no read has taken.
     pub(crate) count: u64,
+    /// Set to an absolute wall time: it moves when the wall clock is set.
+    pub(crate) absolute: bool,
+    /// `TFD_TIMER_CANCEL_ON_SET` on such a timer.
+    pub(crate) cancel: bool,
+    /// The wall clock was set since: the next read fails with `ECANCELED`.
+    pub(crate) cancelled: bool,
 }
 
 impl TimerFd {
@@ -44,12 +50,15 @@ impl TimerFd {
             interval: Timespec::default(),
             expiry: None,
             count: 0,
+            absolute: false,
+            cancel: false,
+            cancelled: false,
         }
     }
 
     /// Readiness as epoll bits: readable once it has expired.
     pub(crate) fn poll(&self) -> u32 {
-        if self.count > 0 {
+        if self.count > 0 || self.cancelled {
             epoll::EPOLLIN | epoll::EPOLLRDNORM
         } else {
             0
@@ -109,6 +118,22 @@ impl TimerFds {
             }
             true
         });
+    }
+
+    /// The wall clock went `delta` nanoseconds ahead: timers set to an absolute wall time are
+    /// due that much sooner, and those that asked hear of it.
+    pub(crate) fn clock_set(&mut self, delta: i128, woken: &mut Vec<WaitKey>) {
+        for timer in self.open.iter().filter_map(Weak::upgrade) {
+            let mut timer = timer.borrow_mut();
+            if !timer.absolute {
+                continue;
+            }
+            timer.expiry = timer.expiry.map(|at| time::shift(at, -delta));
+            if timer.cancel {
+                timer.cancelled = true;
+                timer.queues.wake_readers(woken);
+            }
+        }
     }
 
     /// The monotonic time at which one is next due.

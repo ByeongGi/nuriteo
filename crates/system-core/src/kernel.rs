@@ -341,7 +341,8 @@ impl Kernel {
         let server = {
             let l = listener.borrow();
             let cred = Cred::of(l.cred.uid, l.cred.gid);
-            let ino = self.vfs.new_socket_inode(cred, self.host.now());
+            let now = self.vfs.clock.at(self.host.now());
+            let ino = self.vfs.new_socket_inode(cred, now);
             let mut server = Socket::new(id, ino, l.domain, l.kind, l.protocol, l.cred);
             server.opts = l.opts;
             server.local = Some(SockAddr::Inet(dest));
@@ -507,7 +508,7 @@ impl Kernel {
         if self.vfs.entry(parent, name).is_some() {
             return Ok(());
         }
-        let now = self.host.now();
+        let now = self.vfs.clock.at(self.host.now());
         let id = self
             .vfs
             .create(parent, name.to_vec(), Kind::File, 0o755, Cred::ROOT, now)?;

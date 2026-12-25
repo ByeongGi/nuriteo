@@ -655,3 +655,386 @@ fn a_timerfd_is_readable_to_poll_once_it_expired_and_takes_the_wall_clock() {
         errno(Errno::EBADF)
     );
 }
+
+/// The test clock moves a little each time it is read: times are compared within a millisecond.
+macro_rules! assert_near {
+    ($left:expr, $right:expr $(,)?) => {{
+        let (left, right): (i64, i64) = ($left, $right);
+        assert!((left - right).abs() < MILLI, "{left} is not near {right}");
+    }};
+}
+
+fn root(kernel: &mut Kernel) -> TaskId {
+    kernel
+        .create_process_as(
+            system_core::Pid::INIT,
+            system_core::ProcessImage::default(),
+            true,
+        )
+        .expect("a root process")
+}
+
+/// A clock's time in nanoseconds.
+fn time_of(kernel: &mut Kernel, task: TaskId, clock: u32) -> i64 {
+    let mut frame = FrameBuilder::new(nr::CLOCK_GETTIME, 1);
+    frame.arg(0, i64::from(clock)).output(1, Timespec::SIZE);
+    let (ret, out) = call(kernel, task, &frame);
+    assert_eq!(ret, 0);
+    let now = Timespec::decode(&out);
+    now.tv_sec * SECOND + now.tv_nsec
+}
+
+fn set_clock(kernel: &mut Kernel, task: TaskId, clock: u32, tv_sec: i64, tv_nsec: i64) -> i64 {
+    let mut bytes = vec![0; Timespec::SIZE];
+    Timespec { tv_sec, tv_nsec }.encode(&mut bytes);
+    let mut frame = FrameBuilder::new(nr::CLOCK_SETTIME, 1);
+    frame.arg(0, i64::from(clock)).input(1, &bytes);
+    call(kernel, task, &frame).0
+}
+
+fn settimeofday(
+    kernel: &mut Kernel,
+    task: TaskId,
+    time: Option<(i64, i64)>,
+    west: Option<i64>,
+) -> i64 {
+    let mut frame = FrameBuilder::new(nr::SETTIMEOFDAY, 1);
+    let bytes: Vec<u8> = time
+        .map(|(sec, usec)| [sec.to_le_bytes(), usec.to_le_bytes()].concat())
+        .unwrap_or_default();
+    frame
+        .input(0, &bytes)
+        .arg(1, common::len(bytes.len()))
+        .arg(2, i64::from(west.is_some()))
+        .arg(3, west.unwrap_or(0));
+    call(kernel, task, &frame).0
+}
+
+#[test]
+fn the_wall_clock_is_set_by_an_administrator_for_everyone() {
+    let (mut kernel, clock, user) = boot();
+    let admin = root(&mut kernel);
+    clock.advance(SECOND);
+    let wall = time_of(&mut kernel, user, clock::CLOCK_REALTIME);
+    let steady = time_of(&mut kernel, user, clock::CLOCK_MONOTONIC);
+    let day = 86_400;
+    let target = wall / SECOND + day;
+    // Linux looks at the time before it looks at who asks.
+    assert_eq!(
+        set_clock(&mut kernel, user, clock::CLOCK_REALTIME, target, SECOND),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        set_clock(&mut kernel, user, clock::CLOCK_REALTIME, target, 0),
+        errno(Errno::EPERM)
+    );
+    assert_near!(time_of(&mut kernel, user, clock::CLOCK_REALTIME), wall);
+    // Only the wall clock can be set at all.
+    assert_eq!(
+        set_clock(&mut kernel, admin, clock::CLOCK_MONOTONIC, target, 0),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        set_clock(
+            &mut kernel,
+            admin,
+            clock::CLOCK_PROCESS_CPUTIME_ID,
+            target,
+            0
+        ),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        set_clock(&mut kernel, admin, 99, target, 0),
+        errno(Errno::EINVAL)
+    );
+    // A time at which the machine would have started before 1970.
+    assert_eq!(
+        set_clock(&mut kernel, admin, clock::CLOCK_REALTIME, 0, 0),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        set_clock(&mut kernel, admin, clock::CLOCK_REALTIME, target, 5),
+        0
+    );
+    assert_near!(
+        time_of(&mut kernel, user, clock::CLOCK_REALTIME),
+        target * SECOND + 5
+    );
+    assert_near!(time_of(&mut kernel, user, clock::CLOCK_MONOTONIC), steady);
+    // It goes on from there.
+    clock.advance(SECOND);
+    assert_near!(
+        time_of(&mut kernel, user, clock::CLOCK_REALTIME),
+        (target + 1) * SECOND + 5
+    );
+    // A file made now is of that time.
+    let made = common::openat(
+        "/tmp/after",
+        system_core::abi::open::O_CREAT | system_core::abi::open::O_WRONLY,
+        0o644,
+    );
+    let fd = call(&mut kernel, user, &made).0;
+    assert!(fd >= 0);
+    let mut stat = FrameBuilder::new(nr::FSTAT, 1);
+    stat.arg(0, fd).output(1, system_core::abi::Stat::SIZE);
+    let (ret, out) = call(&mut kernel, user, &stat);
+    assert_eq!(ret, 0);
+    assert_eq!(system_core::abi::Stat::decode(&out).st_mtime, target + 1);
+
+    // settimeofday: the same clock in microseconds, and a timezone that is only kept.
+    assert_eq!(
+        settimeofday(&mut kernel, user, None, None),
+        errno(Errno::EPERM)
+    );
+    assert_eq!(
+        settimeofday(&mut kernel, admin, Some((target, 1_000_001)), None),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        settimeofday(&mut kernel, admin, None, Some(16 * 60)),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        settimeofday(
+            &mut kernel,
+            admin,
+            Some((target - day, 250_000)),
+            Some(-540)
+        ),
+        0
+    );
+    assert_near!(
+        time_of(&mut kernel, user, clock::CLOCK_REALTIME),
+        (target - day) * SECOND + 250 * MILLI
+    );
+    let mut get = FrameBuilder::new(nr::GETTIMEOFDAY, 1);
+    get.output(0, 16).output(1, 8);
+    let (ret, out) = call(&mut kernel, user, &get);
+    assert_eq!(ret, 0);
+    assert_eq!(
+        i64::from_le_bytes(out[..8].try_into().unwrap()),
+        target - day
+    );
+    assert_eq!(i32::from_le_bytes(out[16..20].try_into().unwrap()), -540);
+}
+
+#[test]
+fn timers_set_to_a_wall_time_move_when_the_wall_clock_is_set() {
+    use system_core::wait::{Slot, SysOutcome};
+    const TFD_TIMER_CANCEL_ON_SET: i64 = 2;
+    let (mut kernel, clock, task) = boot();
+    let admin = root(&mut kernel);
+    block(&mut kernel, task, signal::SIGALRM);
+    clock.advance(SECOND);
+    let wall = time_of(&mut kernel, task, clock::CLOCK_REALTIME);
+    let realtime = i64::from(clock::CLOCK_REALTIME);
+    // Three timers due in ten seconds of wall time, and one due in ten seconds whatever the wall says.
+    let cancelled = raw(
+        &mut kernel,
+        task,
+        nr::TIMERFD_CREATE,
+        &[realtime, TFD_NONBLOCK],
+    );
+    let moved = raw(
+        &mut kernel,
+        task,
+        nr::TIMERFD_CREATE,
+        &[realtime, TFD_NONBLOCK],
+    );
+    let relative = raw(
+        &mut kernel,
+        task,
+        nr::TIMERFD_CREATE,
+        &[realtime, TFD_NONBLOCK],
+    );
+    let due = wall + 10 * SECOND;
+    let how = TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET;
+    assert_eq!(timerfd_set(&mut kernel, task, cancelled, how, due, 0), 0);
+    assert_eq!(
+        timerfd_set(&mut kernel, task, moved, TFD_TIMER_ABSTIME, due, 0),
+        0
+    );
+    assert_eq!(
+        timerfd_set(
+            &mut kernel,
+            task,
+            relative,
+            TFD_TIMER_CANCEL_ON_SET,
+            10 * SECOND,
+            0
+        ),
+        0
+    );
+    let posix = create(&mut kernel, task, clock::CLOCK_REALTIME, None);
+    assert_eq!(
+        settime(&mut kernel, task, posix, timer::TIMER_ABSTIME, due, 0).0,
+        0
+    );
+
+    // The wall clock jumps nine seconds ahead.
+    assert_eq!(
+        set_clock(
+            &mut kernel,
+            admin,
+            clock::CLOCK_REALTIME,
+            (wall + 9 * SECOND) / SECOND,
+            (wall + 9 * SECOND) % SECOND
+        ),
+        0
+    );
+    let read = |kernel: &mut Kernel, fd: i64| match kernel.submit(task, Slot::Sync, read_count(fd))
+    {
+        SysOutcome::Done(reply) => reply,
+        other => panic!("a read that does not wait: {other:?}"),
+    };
+    // The one that asked hears of it, once; the others do not.
+    assert_eq!(read(&mut kernel, cancelled).ret, errno(Errno::ECANCELED));
+    assert_eq!(read(&mut kernel, cancelled).ret, errno(Errno::EAGAIN));
+    assert_eq!(read(&mut kernel, moved).ret, errno(Errno::EAGAIN));
+    assert_eq!(read(&mut kernel, relative).ret, errno(Errno::EAGAIN));
+    assert_near!(timerfd_left(&mut kernel, task, cancelled).0, SECOND);
+    assert_near!(timerfd_left(&mut kernel, task, moved).0, SECOND);
+    assert_near!(timerfd_left(&mut kernel, task, relative).0, 10 * SECOND);
+    assert_near!(gettime(&mut kernel, task, posix).1, SECOND);
+
+    clock.advance(SECOND + MILLI);
+    kernel.tick();
+    assert_eq!(count(&read(&mut kernel, cancelled)), 1);
+    assert_eq!(count(&read(&mut kernel, moved)), 1);
+    assert_eq!(read(&mut kernel, relative).ret, errno(Errno::EAGAIN));
+    assert!(take(&mut kernel, task, signal::SIGALRM).is_some());
+
+    // Set back, a wall time is further away.
+    assert_eq!(
+        timerfd_set(
+            &mut kernel,
+            task,
+            moved,
+            TFD_TIMER_ABSTIME,
+            due + 20 * SECOND,
+            0
+        ),
+        0
+    );
+    let left = timerfd_left(&mut kernel, task, moved).0;
+    assert_eq!(
+        set_clock(
+            &mut kernel,
+            admin,
+            clock::CLOCK_REALTIME,
+            wall / SECOND,
+            wall % SECOND
+        ),
+        0
+    );
+    let now = time_of(&mut kernel, task, clock::CLOCK_REALTIME);
+    assert_near!(now, wall);
+    assert_near!(
+        timerfd_left(&mut kernel, task, moved).0,
+        due + 20 * SECOND - wall
+    );
+    assert!(timerfd_left(&mut kernel, task, moved).0 > left);
+}
+
+const TIMEX: usize = 208;
+
+/// `adjtimex` on `clock`, or the plain call for `None`: the return value and the struct.
+fn adjust(kernel: &mut Kernel, task: TaskId, clock: Option<u32>, request: &[u8]) -> (i64, Vec<u8>) {
+    let (number, at) = match clock {
+        Some(_) => (nr::CLOCK_ADJTIME, 1),
+        None => (nr::ADJTIMEX, 0),
+    };
+    let mut frame = FrameBuilder::new(number, 1);
+    if let Some(clock) = clock {
+        frame.arg(0, i64::from(clock));
+    }
+    frame
+        .input(at, request)
+        .arg(at + 1, common::len(request.len()))
+        .output(at + 2, TIMEX);
+    call(kernel, task, &frame)
+}
+
+fn timex(modes: u32, fields: &[(usize, i64)]) -> Vec<u8> {
+    let mut bytes = vec![0; TIMEX];
+    bytes[..4].copy_from_slice(&modes.to_le_bytes());
+    for (at, value) in fields {
+        bytes[*at..*at + 8].copy_from_slice(&value.to_le_bytes());
+    }
+    bytes
+}
+
+fn field(bytes: &[u8], at: usize) -> i64 {
+    i64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes"))
+}
+
+#[test]
+fn adjtimex_reports_to_anyone_and_changes_for_an_administrator() {
+    const ADJ_STATUS: u32 = 0x10;
+    const ADJ_SETOFFSET: u32 = 0x100;
+    const ADJ_NANO: u32 = 0x2000;
+    const ADJ_TICK: u32 = 0x4000;
+    const TIME_ERROR: i64 = 5;
+    const STA_UNSYNC: i64 = 0x40;
+    let (mut kernel, clock, user) = boot();
+    let admin = root(&mut kernel);
+    clock.advance(SECOND);
+    let wall = time_of(&mut kernel, user, clock::CLOCK_REALTIME);
+    // As a machine that just started: nothing disciplines the clock.
+    let (state, out) = adjust(&mut kernel, user, None, &timex(0, &[]));
+    assert_eq!(state, TIME_ERROR);
+    assert_eq!(field(&out, 40) & 0xffff_ffff, STA_UNSYNC);
+    assert_eq!(field(&out, 88), 10_000, "the tick in microseconds");
+    assert_near!(field(&out, 72) * SECOND + field(&out, 80) * 1000, wall);
+    // A change is for an administrator.
+    assert_eq!(
+        adjust(&mut kernel, user, None, &timex(ADJ_STATUS, &[])).0,
+        errno(Errno::EPERM)
+    );
+    assert_eq!(
+        adjust(&mut kernel, admin, None, &timex(ADJ_TICK, &[(88, 20_000)])).0,
+        errno(Errno::EINVAL)
+    );
+    let (state, out) = adjust(&mut kernel, admin, None, &timex(ADJ_STATUS, &[]));
+    assert_eq!(state, 0, "synchronized, says its administrator");
+    assert_eq!(field(&out, 40) & 0xffff_ffff, 0);
+    assert_eq!(adjust(&mut kernel, user, None, &timex(0, &[])).0, 0);
+    // A step, in nanoseconds: five and a half seconds ahead.
+    let step = timex(ADJ_SETOFFSET | ADJ_NANO, &[(72, 5), (80, SECOND / 2)]);
+    let (state, out) = adjust(&mut kernel, admin, Some(clock::CLOCK_REALTIME), &step);
+    assert_eq!(state, 0);
+    assert_near!(
+        field(&out, 72) * SECOND + field(&out, 80),
+        wall + 5 * SECOND + SECOND / 2
+    );
+    assert_near!(
+        time_of(&mut kernel, user, clock::CLOCK_REALTIME),
+        wall + 5 * SECOND + SECOND / 2
+    );
+    assert_eq!(
+        adjust(
+            &mut kernel,
+            admin,
+            Some(clock::CLOCK_REALTIME),
+            &timex(ADJ_SETOFFSET | ADJ_NANO, &[(80, SECOND)])
+        )
+        .0,
+        errno(Errno::EINVAL)
+    );
+    // No other clock is adjusted.
+    assert_eq!(
+        adjust(
+            &mut kernel,
+            admin,
+            Some(clock::CLOCK_MONOTONIC),
+            &timex(0, &[])
+        )
+        .0,
+        errno(Errno::EOPNOTSUPP)
+    );
+    assert_eq!(
+        adjust(&mut kernel, admin, Some(99), &timex(0, &[])).0,
+        errno(Errno::EINVAL)
+    );
+}

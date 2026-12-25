@@ -780,7 +780,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::TIMER_GETOVERRUN => ("timer_getoverrun", Status::Implemented, false),
         nr::TIMER_SETTIME => ("timer_settime", Status::Implemented, false),
         nr::TIMER_DELETE => ("timer_delete", Status::Implemented, false),
-        nr::CLOCK_SETTIME => ("clock_settime", Status::Enosys, false),
+        nr::CLOCK_SETTIME => ("clock_settime", Status::Implemented, false),
         nr::CLOCK_GETTIME => ("clock_gettime", Status::Implemented, false),
         nr::CLOCK_GETRES => ("clock_getres", Status::Implemented, false),
         nr::CLOCK_NANOSLEEP => ("clock_nanosleep", Status::Implemented, false),
@@ -838,8 +838,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::PRCTL => ("prctl", Status::Implemented, false),
         nr::GETCPU => ("getcpu", Status::Implemented, false),
         nr::GETTIMEOFDAY => ("gettimeofday", Status::Implemented, false),
-        nr::SETTIMEOFDAY => ("settimeofday", Status::Enosys, false),
-        nr::ADJTIMEX => ("adjtimex", Status::Enosys, false),
+        nr::SETTIMEOFDAY => ("settimeofday", Status::Implemented, false),
+        nr::ADJTIMEX => ("adjtimex", Status::Implemented, false),
         nr::GETPID => ("getpid", Status::Implemented, false),
         nr::GETPPID => ("getppid", Status::Implemented, false),
         nr::GETUID => ("getuid", Status::Implemented, false),
@@ -918,7 +918,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::FANOTIFY_MARK => ("fanotify_mark", Status::Enosys, false),
         nr::NAME_TO_HANDLE_AT => ("name_to_handle_at", Status::Enosys, false),
         nr::OPEN_BY_HANDLE_AT => ("open_by_handle_at", Status::Enosys, false),
-        nr::CLOCK_ADJTIME => ("clock_adjtime", Status::Enosys, false),
+        nr::CLOCK_ADJTIME => ("clock_adjtime", Status::Implemented, false),
         nr::SYNCFS => ("syncfs", Status::Implemented, false),
         nr::SETNS => ("setns", Status::NotPlanned, false),
         nr::SENDMMSG => ("sendmmsg", Status::Enosys, false),
@@ -5663,6 +5663,15 @@ pub struct TimerDeleteArgs {
     pub timerid: i32,
 }
 
+/// Arguments of `clock_settime`.
+#[derive(Debug)]
+pub struct ClockSettimeArgs {
+    /// `clockid` argument.
+    pub clockid: i32,
+    /// `tp` argument.
+    pub tp: Timespec,
+}
+
 /// Arguments of `clock_gettime`.
 #[derive(Debug)]
 pub struct ClockGettimeArgs<'f> {
@@ -6132,6 +6141,28 @@ pub struct GettimeofdayArgs<'f> {
     pub tz: Option<&'f mut [u8]>,
 }
 
+/// Arguments of `settimeofday`.
+#[derive(Debug)]
+pub struct SettimeofdayArgs<'f> {
+    /// `tv` argument.
+    pub tv: &'f [u8],
+    /// `has_tz` argument.
+    pub has_tz: i32,
+    /// `minuteswest` argument.
+    pub minuteswest: i32,
+    /// `dsttime` argument.
+    pub dsttime: i32,
+}
+
+/// Arguments of `adjtimex`.
+#[derive(Debug)]
+pub struct AdjtimexArgs<'f> {
+    /// `request` argument.
+    pub request: &'f [u8],
+    /// `state` argument.
+    pub state: &'f mut [u8],
+}
+
 /// Arguments of `sysinfo`.
 #[derive(Debug)]
 pub struct SysinfoArgs<'f> {
@@ -6568,6 +6599,17 @@ pub struct Prlimit64Args<'f> {
     pub old_limit: Option<&'f mut [u8]>,
 }
 
+/// Arguments of `clock_adjtime`.
+#[derive(Debug)]
+pub struct ClockAdjtimeArgs<'f> {
+    /// `clockid` argument.
+    pub clockid: i32,
+    /// `request` argument.
+    pub request: &'f [u8],
+    /// `state` argument.
+    pub state: &'f mut [u8],
+}
+
 /// Arguments of `syncfs`.
 #[derive(Debug)]
 pub struct SyncfsArgs {
@@ -6986,6 +7028,8 @@ pub enum Syscall<'f> {
     TimerSettime(TimerSettimeArgs<'f>),
     /// `timer_delete` (111).
     TimerDelete(TimerDeleteArgs),
+    /// `clock_settime` (112).
+    ClockSettime(ClockSettimeArgs),
     /// `clock_gettime` (113).
     ClockGettime(ClockGettimeArgs<'f>),
     /// `clock_getres` (114).
@@ -7092,6 +7136,10 @@ pub enum Syscall<'f> {
     Getcpu(GetcpuArgs<'f>),
     /// `gettimeofday` (169).
     Gettimeofday(GettimeofdayArgs<'f>),
+    /// `settimeofday` (170).
+    Settimeofday(SettimeofdayArgs<'f>),
+    /// `adjtimex` (171).
+    Adjtimex(AdjtimexArgs<'f>),
     /// `getpid` (172).
     Getpid,
     /// `getppid` (173).
@@ -7186,6 +7234,8 @@ pub enum Syscall<'f> {
     Wait4(Wait4Args<'f>),
     /// `prlimit64` (261).
     Prlimit64(Prlimit64Args<'f>),
+    /// `clock_adjtime` (266).
+    ClockAdjtime(ClockAdjtimeArgs<'f>),
     /// `syncfs` (267).
     Syncfs(SyncfsArgs),
     /// `renameat2` (276).
@@ -7311,6 +7361,7 @@ impl Syscall<'_> {
             Self::TimerGetoverrun(_) => nr::TIMER_GETOVERRUN,
             Self::TimerSettime(_) => nr::TIMER_SETTIME,
             Self::TimerDelete(_) => nr::TIMER_DELETE,
+            Self::ClockSettime(_) => nr::CLOCK_SETTIME,
             Self::ClockGettime(_) => nr::CLOCK_GETTIME,
             Self::ClockGetres(_) => nr::CLOCK_GETRES,
             Self::ClockNanosleep(_) => nr::CLOCK_NANOSLEEP,
@@ -7364,6 +7415,8 @@ impl Syscall<'_> {
             Self::Prctl(_) => nr::PRCTL,
             Self::Getcpu(_) => nr::GETCPU,
             Self::Gettimeofday(_) => nr::GETTIMEOFDAY,
+            Self::Settimeofday(_) => nr::SETTIMEOFDAY,
+            Self::Adjtimex(_) => nr::ADJTIMEX,
             Self::Getpid => nr::GETPID,
             Self::Getppid => nr::GETPPID,
             Self::Getuid => nr::GETUID,
@@ -7411,6 +7464,7 @@ impl Syscall<'_> {
             Self::Accept4(_) => nr::ACCEPT4,
             Self::Wait4(_) => nr::WAIT4,
             Self::Prlimit64(_) => nr::PRLIMIT64,
+            Self::ClockAdjtime(_) => nr::CLOCK_ADJTIME,
             Self::Syncfs(_) => nr::SYNCFS,
             Self::Renameat2(_) => nr::RENAMEAT2,
             Self::Getrandom(_) => nr::GETRANDOM,
@@ -7837,6 +7891,10 @@ pub(super) fn decode_args<'f>(
         nr::TIMER_DELETE => Syscall::TimerDelete(TimerDeleteArgs {
             timerid: sint(a[0]),
         }),
+        nr::CLOCK_SETTIME => Syscall::ClockSettime(ClockSettimeArgs {
+            clockid: sint(a[0]),
+            tp: Timespec::decode(r.input(a[1], Timespec::SIZE as u64)?),
+        }),
         nr::CLOCK_GETTIME => Syscall::ClockGettime(ClockGettimeArgs {
             clockid: ClockId::decode(a[0])?,
             tp: r.output(a[1], Timespec::SIZE as u64)?,
@@ -8048,6 +8106,16 @@ pub(super) fn decode_args<'f>(
             tv: if a[0] == 0 { None } else { Some(r.output(a[0], Timeval::SIZE as u64)?) },
             tz: if a[1] == 0 { None } else { Some(r.output(a[1], Timezone::SIZE as u64)?) },
         }),
+        nr::SETTIMEOFDAY => Syscall::Settimeofday(SettimeofdayArgs {
+            tv: r.input(a[0], len(a[1]))?,
+            has_tz: sint(a[2]),
+            minuteswest: sint(a[3]),
+            dsttime: sint(a[4]),
+        }),
+        nr::ADJTIMEX => Syscall::Adjtimex(AdjtimexArgs {
+            request: r.input(a[0], len(a[1]))?,
+            state: r.output(a[2], 208)?,
+        }),
         nr::GETPID => Syscall::Getpid,
         nr::GETPPID => Syscall::Getppid,
         nr::GETUID => Syscall::Getuid,
@@ -8252,6 +8320,11 @@ pub(super) fn decode_args<'f>(
             resource: uint(a[1]),
             new_limit: if a[2] == 0 { None } else { Some(Rlimit::decode(r.input(a[2], Rlimit::SIZE as u64)?)) },
             old_limit: if a[3] == 0 { None } else { Some(r.output(a[3], Rlimit::SIZE as u64)?) },
+        }),
+        nr::CLOCK_ADJTIME => Syscall::ClockAdjtime(ClockAdjtimeArgs {
+            clockid: sint(a[0]),
+            request: r.input(a[1], len(a[2]))?,
+            state: r.output(a[3], 208)?,
         }),
         nr::SYNCFS => Syscall::Syncfs(SyncfsArgs {
             fd: Fd::from_raw(a[0]),

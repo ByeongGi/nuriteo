@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 199 |
-| enosys | 100 |
+| implemented | 203 |
+| enosys | 96 |
 | not_planned | 13 |
 
 ## Extension calls
@@ -137,7 +137,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 109 | `timer_getoverrun` | implemented |
 | 110 | `timer_settime` | implemented |
 | 111 | `timer_delete` | implemented |
-| 112 | `clock_settime` | enosys |
+| 112 | `clock_settime` | implemented |
 | 113 | `clock_gettime` | implemented |
 | 114 | `clock_getres` | implemented |
 | 115 | `clock_nanosleep` | implemented |
@@ -195,8 +195,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 167 | `prctl` | implemented |
 | 168 | `getcpu` | implemented |
 | 169 | `gettimeofday` | implemented |
-| 170 | `settimeofday` | enosys |
-| 171 | `adjtimex` | enosys |
+| 170 | `settimeofday` | implemented |
+| 171 | `adjtimex` | implemented |
 | 172 | `getpid` | implemented |
 | 173 | `getppid` | implemented |
 | 174 | `getuid` | implemented |
@@ -275,7 +275,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 263 | `fanotify_mark` | enosys |
 | 264 | `name_to_handle_at` | enosys |
 | 265 | `open_by_handle_at` | enosys |
-| 266 | `clock_adjtime` | enosys |
+| 266 | `clock_adjtime` | implemented |
 | 267 | `syncfs` | implemented |
 | 268 | `setns` | not_planned |
 | 269 | `sendmmsg` | enosys |

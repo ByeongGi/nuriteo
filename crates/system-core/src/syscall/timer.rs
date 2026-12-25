@@ -137,12 +137,13 @@ impl Cx<'_> {
             Some(time::add(self.timer_now(clock), value))
         } else if wall {
             let now = self.host.monotonic();
-            Some(time::add(now, time::remaining(value, self.host.now())))
+            Some(time::add(now, time::remaining(value, self.now())))
         } else {
             Some(value)
         };
         let timer = self.proc_mut().timers.get_mut(id).expect("found above");
         timer.expiry = expiry;
+        timer.absolute = wall && absolute && expiry.is_some();
         timer.interval = next;
         timer.overrun = 0;
         if let Some(old) = old {
@@ -267,12 +268,15 @@ impl Cx<'_> {
         } else if how & TFD_TIMER_ABSTIME == 0 {
             Some(time::add(now, value))
         } else if timer.wall {
-            Some(time::add(now, time::remaining(value, self.host.now())))
+            Some(time::add(now, time::remaining(value, self.now())))
         } else {
             Some(value)
         };
         timer.interval = interval;
         timer.count = 0;
+        timer.absolute = timer.wall && how & TFD_TIMER_ABSTIME != 0 && timer.expiry.is_some();
+        timer.cancel = timer.absolute && how & TFD_TIMER_CANCEL_ON_SET != 0;
+        timer.cancelled = false;
         Ok(0)
     }
 
@@ -301,6 +305,10 @@ impl Cx<'_> {
         let now = self.host.monotonic();
         let mut timer = timer.borrow_mut();
         timer.expire(now);
+        if std::mem::take(&mut timer.cancelled) {
+            timer.count = 0;
+            return Err(Errno::ECANCELED.into());
+        }
         if timer.count == 0 {
             if file.flags.get().has(open::O_NONBLOCK) {
                 return Err(Errno::EAGAIN.into());

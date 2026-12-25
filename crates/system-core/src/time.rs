@@ -59,6 +59,70 @@ pub(crate) fn remaining(end: Timespec, start: Timespec) -> Timespec {
     Timespec { tv_sec, tv_nsec }
 }
 
+/// Nanoseconds in `time`.
+pub(crate) fn nanos(time: Timespec) -> i128 {
+    i128::from(time.tv_sec) * i128::from(NANOS) + i128::from(time.tv_nsec)
+}
+
+/// `time` moved `by` nanoseconds, no earlier than zero and no later than the largest time.
+pub(crate) fn shift(time: Timespec, by: i128) -> Timespec {
+    let moved = (nanos(time) + by).max(0);
+    let second = i128::from(NANOS);
+    match i64::try_from(moved / second) {
+        Ok(tv_sec) => Timespec {
+            tv_sec,
+            tv_nsec: i64::try_from(moved % second).expect("less than a second"),
+        },
+        Err(_) => Timespec {
+            tv_sec: i64::MAX,
+            tv_nsec: NANOS - 1,
+        },
+    }
+}
+
+/// `STA_UNSYNC`: nothing disciplines the clock.
+pub(crate) const STA_UNSYNC: i32 = 0x40;
+
+/// The wall clock as programs set it, and what `adjtimex` keeps for them.
+#[derive(Debug)]
+pub(crate) struct WallClock {
+    /// Nanoseconds the clock runs ahead of the host's.
+    pub(crate) ahead: i128,
+    /// `tz_minuteswest` and `tz_dsttime`, as `settimeofday` left them.
+    pub(crate) zone: (i32, i32),
+    pub(crate) freq: i64,
+    pub(crate) maxerror: i64,
+    pub(crate) esterror: i64,
+    pub(crate) status: i32,
+    pub(crate) constant: i64,
+    pub(crate) tick: i64,
+    pub(crate) tai: i32,
+}
+
+impl Default for WallClock {
+    /// As Linux boots: unsynchronized, sixteen seconds of possible error.
+    fn default() -> Self {
+        Self {
+            ahead: 0,
+            zone: (0, 0),
+            freq: 0,
+            maxerror: 16_000_000,
+            esterror: 16_000_000,
+            status: STA_UNSYNC,
+            constant: 2,
+            tick: 1_000_000 / USER_HZ,
+            tai: 0,
+        }
+    }
+}
+
+impl WallClock {
+    /// The wall time when the host's clock reads `host`.
+    pub(crate) fn at(&self, host: Timespec) -> Timespec {
+        shift(host, self.ahead)
+    }
+}
+
 /// A millisecond timeout as a `timespec`.
 pub(crate) fn from_millis(millis: i32) -> Timespec {
     let millis = i64::from(millis);
