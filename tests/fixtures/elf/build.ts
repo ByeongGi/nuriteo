@@ -1,7 +1,7 @@
 /**
  * What the ELF runner's tests run: the emulator, the portable C probe of ../wali-libc built
  * for riscv64 Linux (statically, and again against a shared libc) and for this machine, the
- * threads program of this directory built for both, and the Alpine binaries of
+ * threads program of this directory built for both, and the Alpine binaries and packages of
  * tooling/elf/toolchain.ts. `pnpm build:elf-fixtures` builds them all;
  * tests call `requireElfFixtures`.
  */
@@ -10,7 +10,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
 import { buildEmulator, EMULATOR } from "../../../tooling/elf/build-emulator.ts";
-import { alpineFile, compileRiscv } from "../../../tooling/elf/toolchain.ts";
+import { alpineFile, compileRiscv, fetchAlpineRoot } from "../../../tooling/elf/toolchain.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const SOURCE = fileURLToPath(new URL("../wali-libc/probe.c", import.meta.url));
@@ -83,6 +83,7 @@ export function buildElfFixtures(): ElfFixtures {
   if (!fresh(FIXTURES.native)) compileNative(SOURCE, FIXTURES.native);
   if (!fresh(FIXTURES.threads, THREADS_SOURCE)) compileRiscv([THREADS_SOURCE], FIXTURES.threads);
   if (!fresh(FIXTURES.threadsNative, THREADS_SOURCE)) compileNative(THREADS_SOURCE, FIXTURES.threadsNative);
+  fetchAlpineRoot();
   return { ...FIXTURES, busybox: alpineFile("busybox"), musl: alpineFile("musl") };
 }
 

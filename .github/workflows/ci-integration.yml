@@ -82,7 +82,12 @@ jobs:
       # The WALI target is tier 3: its standard library is built from source by a pinned nightly.
       - run: rustup toolchain install nightly-2026-12-20 --profile minimal --component rust-src
       - run: pnpm build:wali-rust
-      # riscv64 Linux programs and the CPU emulator; zig and two Alpine packages are fetched by pinned hashes.
+      # riscv64 Linux programs and the CPU emulator; zig and Alpine packages are fetched by pinned
+      # hashes. The packages of the root file system (about 50 MB) are kept between runs.
+      - uses: actions/cache@v4
+        with:
+          path: target/elf-toolchain/alpine-root
+          key: alpine-root-${{ hashFiles('tooling/elf/toolchain.ts') }}
       - run: pnpm build:elf-fixtures
       - run: pnpm test:processes-chrome
       - run: pnpm test:shell-chrome
@@ -119,6 +124,7 @@ jobs:
       - run: pnpm test:wali-rust
       - run: pnpm test:elf
       - run: pnpm test:elf-jit
+      - run: pnpm test:elf-root
       - run: pnpm build:wasi-ripgrep
       - run: pnpm test:wasi-ripgrep
       - run: pnpm test:kernel-terminal-chrome

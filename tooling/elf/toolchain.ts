@@ -1,7 +1,8 @@
 /**
  * What builds and supplies riscv64 Linux programs for the ELF runner's tests: zig, whose `cc`
- * cross-compiles C against a musl it carries, and two packages of Alpine Linux as examples of
- * binaries nobody here built. Everything lands in target/elf-toolchain. `NURITEO_ZIG` names a
+ * cross-compiles C against a musl it carries, and packages of Alpine Linux as examples of
+ * binaries nobody here built: two single files, and a root file system with gcc in it.
+ * Everything lands in target/elf-toolchain. `NURITEO_ZIG` names a
  * zig binary to use instead of fetching one (about 50 MB).
  */
 import { spawnSync } from "node:child_process";
@@ -105,6 +106,159 @@ function apkMember(apk: Uint8Array, member: string): Uint8Array {
     at += Math.ceil(size / 512) * 512;
   }
   throw new Error(`the package has no ${member}`);
+}
+
+/** One entry of a package's files: what to make at `path`, which starts at the root without a slash. */
+export type RootEntry =
+  | { readonly kind: "dir"; readonly path: string; readonly mode: number }
+  | { readonly kind: "file"; readonly path: string; readonly mode: number; readonly bytes: Uint8Array }
+  | { readonly kind: "symlink"; readonly path: string; readonly target: string }
+  /** A hard link to `target`, another path of the same package. */
+  | { readonly kind: "link"; readonly path: string; readonly target: string };
+
+const text = new TextDecoder();
+const field = (header: Uint8Array, at: number, length: number): string =>
+  text.decode(header.subarray(at, at + length)).replace(/\0.*$/su, "");
+
+/** The records of a pax extended header: `length key=value\n`, one after another. */
+function paxRecords(bytes: Uint8Array): Map<string, string> {
+  const records = new Map<string, string>();
+  for (let at = 0; at < bytes.byteLength;) {
+    const space = bytes.indexOf(0x20, at);
+    const length = Number(text.decode(bytes.subarray(at, space)));
+    if (space < 0 || !Number.isInteger(length) || length <= 0) break;
+    const record = text.decode(bytes.subarray(space + 1, at + length - 1));
+    const equals = record.indexOf("=");
+    records.set(record.slice(0, equals), record.slice(equals + 1));
+    at += length;
+  }
+  return records;
+}
+
+/**
+ * The files of an apk in the order the package has them, directories before what is in them.
+ * An apk is gzip streams one after another, each a tar: the signature, the package's
+ * description, and the files. What the first two hold has a name that starts with a dot.
+ */
+export function apkEntries(apk: Uint8Array): RootEntry[] {
+  const tar = zlib.gunzipSync(apk);
+  const entries: RootEntry[] = [];
+  let pax = new Map<string, string>();
+  for (let at = 0; at + 512 <= tar.byteLength;) {
+    const header = tar.subarray(at, at + 512);
+    at += 512;
+    if (header.every((byte) => byte === 0)) continue;
+    const size = Number.parseInt(field(header, 124, 12).trim() || "0", 8);
+    const body = tar.subarray(at, at + size);
+    at += Math.ceil(size / 512) * 512;
+    const type = String.fromCharCode(header[156] ?? 0);
+    if (type === "x") {
+      pax = paxRecords(body);
+      continue;
+    }
+    const prefix = field(header, 345, 155);
+    const named = pax.get("path") ?? (prefix === "" ? field(header, 0, 100) : `${prefix}/${field(header, 0, 100)}`);
+    const target = pax.get("linkpath") ?? field(header, 157, 100);
+    pax = new Map();
+    const path_ = named.replace(/\/+$/u, "");
+    if (path_ === "" || path_.startsWith(".")) continue;
+    const mode = Number.parseInt(field(header, 100, 8).trim() || "0", 8) & 0o7777;
+    if (type === "5") entries.push({ kind: "dir", path: path_, mode });
+    else if (type === "2") entries.push({ kind: "symlink", path: path_, target });
+    else if (type === "1") entries.push({ kind: "link", path: path_, target });
+    else if (type === "0" || type === "\0") entries.push({ kind: "file", path: path_, mode, bytes: body });
+    else throw new Error(`${path_} is a tar entry of type ${JSON.stringify(type)}`);
+  }
+  return entries;
+}
+
+/**
+ * Packages of Alpine 3.20 for riscv64 that make a root file system with a C compiler in it:
+ * the shell and tools, the C library and its headers, make, and gcc with what it loads.
+ */
+const ROOT_PACKAGES = {
+  busybox: {
+    file: "busybox-1.36.1-r31.apk",
+    sha256: "5d9a7221428193078892fd32d47bb38ad4cd45f5dacd731fe2a9def3fa48c532"
+  },
+  "busybox-binsh": {
+    file: "busybox-binsh-1.36.1-r31.apk",
+    sha256: "df9004c3a65d3fd2264f9596db53cccfbe1cd99960069f66a9ff02e1d17b0353"
+  },
+  musl: { file: "musl-1.2.5-r4.apk", sha256: "7c823cb32eaa4c586965296a65920827fa340c467ac535055eaf2340e98f8bf9" },
+  "musl-dev": {
+    file: "musl-dev-1.2.5-r4.apk",
+    sha256: "b02165965a06463e7417e6f37180743f33cfe6945057979f01f310ca563d75da"
+  },
+  make: { file: "make-4.4.1-r2.apk", sha256: "3a1f94c4f5cc0c4bdcec3c0713b24475fcbb59897e22c92da35693e95ca5c7ba" },
+  binutils: {
+    file: "binutils-2.42-r1.apk",
+    sha256: "7cf5b642a50c5e08468a465b0385d43bbba901a21f1f5d82e050d1d673dc1e7e"
+  },
+  gcc: {
+    file: "gcc-13.2.1_git20240309-r1.apk",
+    sha256: "57f66cff5ec853d7c7b6e51d571ad1f6e63d9f040fcfda7a98d7bd4ed6506217"
+  },
+  libgcc: {
+    file: "libgcc-13.2.1_git20240309-r1.apk",
+    sha256: "047e2bb311c1315d3ba0613a1e4e8e9e8127ddcbe53cb6608528ab0b67b0972f"
+  },
+  libgomp: {
+    file: "libgomp-13.2.1_git20240309-r1.apk",
+    sha256: "a8d7c0d2134987e2076c69ba534bffee8716652b32b902ed140dc14e63d78ec3"
+  },
+  libatomic: {
+    file: "libatomic-13.2.1_git20240309-r1.apk",
+    sha256: "49c6ea7ef26ea04afa631b419c5ebff79ba9f0f70235b9aa6796e71466a1e8c3"
+  },
+  gmp: { file: "gmp-6.3.0-r1.apk", sha256: "03344ffce7d0dc758d38adb2f90d9def53f433e83efc133c719d7b136214b0e2" },
+  mpfr4: { file: "mpfr4-4.2.1-r0.apk", sha256: "521c3c9b2a0dbd4119c8accb008795836aff9a24e5a9022914188ab1c48b9960" },
+  mpc1: { file: "mpc1-1.3.1-r1.apk", sha256: "65d4d855abc6764ccd739199f34899ad9ca8fe5ae97b01f3dad11679e75f9a30" },
+  isl26: { file: "isl26-0.26-r1.apk", sha256: "c643e1bca9965987fae7f3a689beafed79c2476c06cb631e734470cc8ba0d317" },
+  zlib: { file: "zlib-1.3.2-r0.apk", sha256: "e4608e41261aeb56de359cebec151015da3d7e1ca0227627fcc23b07c8fcca7f" },
+  "zstd-libs": {
+    file: "zstd-libs-1.5.6-r0.apk",
+    sha256: "035264d6ca884247b81fd12de3dbb2e4c54068e3926c4d71c3a2097d067e8bf7"
+  },
+  jansson: { file: "jansson-2.14-r4.apk", sha256: "9aad3564cbefc5ab7db94f31bf74cfd6d5be515852db1e1136738e692fc81696" }
+} as const;
+
+export type RootPackage = keyof typeof ROOT_PACKAGES;
+
+/** The root file system the tests unpack, in an order that puts what a package needs before it. */
+export const GCC_ROOT: readonly RootPackage[] = [
+  "musl",
+  "busybox",
+  "busybox-binsh",
+  "zlib",
+  "zstd-libs",
+  "jansson",
+  "gmp",
+  "mpfr4",
+  "mpc1",
+  "isl26",
+  "libgcc",
+  "libgomp",
+  "libatomic",
+  "binutils",
+  "musl-dev",
+  "gcc",
+  "make"
+];
+
+/** The apk of each package, fetched and checked first when it is not there (about 50 MB in all). */
+export function fetchAlpineRoot(packages: readonly RootPackage[] = GCC_ROOT): string[] {
+  return packages.map((name) => {
+    const { file, sha256 } = ROOT_PACKAGES[name];
+    const apk = path.join(TOOLCHAIN, "alpine-root", file);
+    if (!fs.existsSync(apk)) fetchChecked(`${ALPINE}/${file}`, apk, sha256);
+    return apk;
+  });
+}
+
+/** The files of Alpine packages, in the order given. */
+export function alpineRoot(packages: readonly RootPackage[] = GCC_ROOT): RootEntry[] {
+  return fetchAlpineRoot(packages).flatMap((apk) => apkEntries(fs.readFileSync(apk)));
 }
 
 /** One file of an Alpine package, fetched and checked first when it is not there; returns its path. */
