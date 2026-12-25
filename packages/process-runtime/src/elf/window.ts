@@ -1,10 +1,11 @@
 /**
  * Memory that processes share. A process's memory is its own, in no other process's reach,
- * so what a program maps as shared with no file (`mmap` with `MAP_SHARED | MAP_ANONYMOUS`) is
- * not in it: it is in the arena, one memory every runner of the machine has, and the program
- * sees it at guest addresses from `WINDOW` on, past the end of its own space. A forked child
- * sees the same bytes at the same addresses, and a store by one process is what the other
- * loads next, as on Linux.
+ * so what a program maps as shared (`mmap` with `MAP_SHARED`, of no file or for writing to a
+ * file, and a System V segment) is not in it: it is in the arena, one memory every runner of
+ * the machine has, and the program sees it at guest addresses from `WINDOW` on, past the end
+ * of its own space. A forked child sees the same bytes at the same addresses, processes that
+ * map the same part of a file are given the same pages, and a store by one process is what
+ * the other loads next, as on Linux. How a file's pages get to the file is in elf/shared.ts.
  *
  * The kernel says which pages of the arena are whose (`nuriteo_shared_map`); it gives a forked
  * child what its parent held and takes back what a process that ended held. Which pages this
@@ -117,20 +118,24 @@ export class Window {
     return true;
   }
 
-  /** `mmap` of `length` shared bytes with no file: their address, or a negative errno. */
-  map(length: number): number {
+  /**
+   * Asks the kernel for `pages` pages, of the file `fd` from `offset` or with `fd` -1 of no
+   * file, and makes them the program's. Returns their address and whether the caller must fill
+   * them from the file, or a negative errno.
+   */
+  #take(fd: number, offset: number, pages: number): { readonly addr: number; readonly fill: boolean } | number {
     const arena = this.#arena;
-    const pages = pageUp(length) / PAGE;
     if (arena === undefined || pages > WINDOW_SIZE / PAGE || !this.#prepare()) return -ERRNO.ENOMEM;
     let got: number;
     try {
-      got = this.#host.invoke(NR.nuriteo_shared_map, [-1, 0, pages]);
+      got = this.#host.invoke(NR.nuriteo_shared_map, [fd, offset, pages]);
     } catch (error) {
       if (error instanceof SyscallError && error.constructor === SyscallError) return -error.errno;
       throw error;
     }
-    const [page, used] = [Math.floor(got / 2), got % 2 === 1];
-    const end = (page + pages) * PAGE;
+    const [page, clear, fill] = [Math.floor(got / 4), (got & 1) !== 0, (got & 2) !== 0];
+    // A file's pages are followed by as many for what the file held (elf/shared.ts).
+    const end = (page + (fd < 0 ? pages : pages * 2)) * PAGE;
     try {
       // Another process may grow it at the same time: each asks for what is still missing.
       for (let size = arena.buffer.byteLength; size < end; size = arena.buffer.byteLength) {
@@ -141,9 +146,29 @@ export class Window {
       this.#host.invoke(NR.nuriteo_shared_unmap, [page, pages]);
       return -ERRNO.ENOMEM;
     }
-    if (used) this.bytes.fill(0, page * PAGE, end);
+    if (clear) this.bytes.fill(0, page * PAGE, end);
     this.#mark(page, pages, true);
-    return WINDOW + page * PAGE;
+    return { addr: WINDOW + page * PAGE, fill };
+  }
+
+  /** `mmap` of `length` shared bytes with no file: their address, or a negative errno. */
+  map(length: number): number {
+    const got = this.#take(-1, 0, pageUp(length) / PAGE);
+    return typeof got === "number" ? got : got.addr;
+  }
+
+  /**
+   * The pages every process that maps `length` bytes of the file `fd` from `offset` shares:
+   * their address, and whether the caller must fill them from the file and then call `ready`;
+   * or a negative errno, `EBUSY` when the file's pages cannot be this process's too.
+   */
+  mapFile(fd: number, offset: number, length: number): { readonly addr: number; readonly fill: boolean } | number {
+    return this.#take(fd, offset, pageUp(length) / PAGE);
+  }
+
+  /** The pages at `addr`, which `mapFile` said to fill, hold the file: others may map them. */
+  ready(addr: number): void {
+    this.#host.invoke(NR.nuriteo_shared_ready, [(addr - WINDOW) / PAGE]);
   }
 
   /** `munmap` of pages of the window: the process no longer holds them. */

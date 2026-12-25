@@ -4,9 +4,10 @@
 
 mod common;
 
-use common::{call, errno};
-use system_core::abi::{Errno, FrameBuilder, nr};
+use common::{call, errno, openat};
+use system_core::abi::{Errno, FrameBuilder, nr, open};
 use system_core::host::{TestClock, TestHost};
+use system_core::wait::{Reply, Slot, SysOutcome};
 use system_core::{Kernel, Pid, TaskId};
 
 const SECOND: i64 = 1_000_000_000;
@@ -27,7 +28,7 @@ fn raw(kernel: &mut Kernel, task: TaskId, number: u32, args: &[i64]) -> i64 {
     call(kernel, task, &frame).0
 }
 
-/// Maps `pages` shared pages with no file: twice the first page, plus one when they were used.
+/// Maps `pages` shared pages with no file: four times the first page, plus one when they were used.
 fn map(kernel: &mut Kernel, task: TaskId, pages: i64) -> i64 {
     raw(kernel, task, nr::NURITEO_SHARED_MAP, &[-1, 0, pages])
 }
@@ -39,8 +40,8 @@ fn unmap(kernel: &mut Kernel, task: TaskId, page: i64, pages: i64) -> i64 {
 #[test]
 fn a_forked_child_holds_what_its_parent_held() {
     let (mut kernel, clock, parent) = boot();
-    assert_eq!(map(&mut kernel, parent, 3), 2, "page 1, never used");
-    assert_eq!(map(&mut kernel, parent, 2), 8, "page 4");
+    assert_eq!(map(&mut kernel, parent, 3), 4, "page 1, never used");
+    assert_eq!(map(&mut kernel, parent, 2), 16, "page 4");
     let pid = raw(&mut kernel, parent, nr::NURITEO_FORK, &[0]);
     assert!(pid > 0);
     let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
@@ -48,12 +49,12 @@ fn a_forked_child_holds_what_its_parent_held() {
     assert_eq!(unmap(&mut kernel, parent, 4, 2), 0);
     clock.advance(3 * SECOND);
     // The child still holds every page: the next ones are new.
-    assert_eq!(map(&mut kernel, parent, 3), 12, "page 6");
+    assert_eq!(map(&mut kernel, parent, 3), 24, "page 6");
     assert_eq!(unmap(&mut kernel, child, 1, 3), 0);
     // Freed pages rest before they are anyone else's.
-    assert_eq!(map(&mut kernel, parent, 3), 18, "page 9");
+    assert_eq!(map(&mut kernel, parent, 3), 36, "page 9");
     clock.advance(3 * SECOND);
-    assert_eq!(map(&mut kernel, parent, 3), 3, "page 1, to be cleared");
+    assert_eq!(map(&mut kernel, parent, 3), 5, "page 1, to be cleared");
 }
 
 #[test]
@@ -61,12 +62,12 @@ fn a_process_that_ends_holds_nothing() {
     let (mut kernel, clock, parent) = boot();
     let pid = raw(&mut kernel, parent, nr::NURITEO_FORK, &[0]);
     let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
-    assert_eq!(map(&mut kernel, child, 4), 2);
+    assert_eq!(map(&mut kernel, child, 4), 4);
     let mut frame = FrameBuilder::new(nr::EXIT_GROUP, 1);
     frame.arg(0, 0);
-    let _ = kernel.submit(child, system_core::wait::Slot::Sync, frame.build());
+    let _ = kernel.submit(child, Slot::Sync, frame.build());
     clock.advance(3 * SECOND);
-    assert_eq!(map(&mut kernel, parent, 4), 3, "the pages the child held");
+    assert_eq!(map(&mut kernel, parent, 4), 5, "the pages the child held");
 }
 
 #[test]
@@ -76,10 +77,105 @@ fn what_cannot_be_mapped() {
     assert_eq!(map(&mut kernel, task, 1 << 18), errno(Errno::ENOMEM));
     assert_eq!(
         raw(&mut kernel, task, nr::NURITEO_SHARED_MAP, &[5, 0, 1]),
-        errno(Errno::EINVAL),
-        "pages of a file"
+        errno(Errno::EBADF),
+        "pages of a file that is not open"
+    );
+    let dir = call(&mut kernel, task, &openat("/tmp", open::O_RDONLY, 0)).0;
+    assert_eq!(
+        raw(&mut kernel, task, nr::NURITEO_SHARED_MAP, &[dir, 0, 1]),
+        errno(Errno::ENODEV),
+        "pages of what is no regular file"
     );
     assert_eq!(unmap(&mut kernel, task, 0, 1), errno(Errno::EINVAL));
     assert_eq!(unmap(&mut kernel, task, 1, 1 << 18), errno(Errno::EINVAL));
     assert_eq!(unmap(&mut kernel, task, 7, 2), 0, "pages nobody holds");
+}
+
+/// Maps `pages` pages of the file `fd` from its start.
+fn map_file(kernel: &mut Kernel, task: TaskId, fd: i64, pages: i64) -> i64 {
+    raw(kernel, task, nr::NURITEO_SHARED_MAP, &[fd, 0, pages])
+}
+
+#[test]
+fn processes_that_map_a_file_are_given_the_same_pages() {
+    let (mut kernel, clock, parent) = boot();
+    let fd = call(
+        &mut kernel,
+        parent,
+        &openat("/tmp/shared", open::O_RDWR | open::O_CREAT, 0o600),
+    )
+    .0;
+    assert!(fd >= 0);
+    let pid = raw(&mut kernel, parent, nr::NURITEO_FORK, &[0]);
+    let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
+    // The first to map it fills the pages; whoever maps it meanwhile waits.
+    assert_eq!(
+        map_file(&mut kernel, parent, fd, 2),
+        4 + 2,
+        "page 1, to fill"
+    );
+    let mut wait = FrameBuilder::new(nr::NURITEO_SHARED_MAP, 1);
+    wait.arg(0, fd).arg(1, 0).arg(2, 2);
+    assert_eq!(
+        kernel.submit(child, Slot::Sync, wait.build()),
+        SysOutcome::Blocked
+    );
+    assert_eq!(
+        raw(&mut kernel, parent, nr::NURITEO_SHARED_READY, &[5]),
+        errno(Errno::EINVAL),
+        "pages it does not fill"
+    );
+    assert_eq!(raw(&mut kernel, parent, nr::NURITEO_SHARED_READY, &[1]), 0);
+    let replies: Vec<Reply> = kernel.completions().collect();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].ret, 4, "the same pages, filled");
+    assert_eq!(
+        map_file(&mut kernel, parent, fd, 2),
+        errno(Errno::EBUSY),
+        "pages it already holds"
+    );
+    // After the two pages come two for what the file held: the next mapping is past them.
+    assert_eq!(map(&mut kernel, parent, 1), 5 * 4);
+    // Both let go: the next to map the file fills new pages.
+    assert_eq!(unmap(&mut kernel, parent, 1, 2), 0);
+    assert_eq!(
+        map_file(&mut kernel, parent, fd, 3),
+        errno(Errno::EBUSY),
+        "another length while the child holds it"
+    );
+    assert_eq!(unmap(&mut kernel, child, 1, 2), 0);
+    assert_eq!(map_file(&mut kernel, parent, fd, 3), 6 * 4 + 2);
+    assert_eq!(raw(&mut kernel, parent, nr::NURITEO_SHARED_READY, &[6]), 0);
+    clock.advance(3 * SECOND);
+    assert_eq!(map_file(&mut kernel, child, fd, 3), 6 * 4);
+}
+
+#[test]
+fn a_process_that_ends_while_it_fills_pages_leaves_them_to_the_next() {
+    let (mut kernel, _clock, parent) = boot();
+    let fd = call(
+        &mut kernel,
+        parent,
+        &openat("/tmp/shared", open::O_RDWR | open::O_CREAT, 0o600),
+    )
+    .0;
+    let pid = raw(&mut kernel, parent, nr::NURITEO_FORK, &[0]);
+    let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
+    assert_eq!(map_file(&mut kernel, child, fd, 2), 4 + 2);
+    let mut wait = FrameBuilder::new(nr::NURITEO_SHARED_MAP, 1);
+    wait.arg(0, fd).arg(1, 0).arg(2, 2);
+    assert_eq!(
+        kernel.submit(parent, Slot::Sync, wait.build()),
+        SysOutcome::Blocked
+    );
+    let mut frame = FrameBuilder::new(nr::EXIT_GROUP, 1);
+    frame.arg(0, 0);
+    let _ = kernel.submit(child, Slot::Sync, frame.build());
+    let replies: Vec<Reply> = kernel.completions().collect();
+    let mapped: Vec<i64> = replies
+        .iter()
+        .map(|reply| reply.ret)
+        .filter(|ret| *ret > 0)
+        .collect();
+    assert_eq!(mapped, [5 * 4 + 2], "new pages, for the parent to fill");
 }

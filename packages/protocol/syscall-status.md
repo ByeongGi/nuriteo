@@ -6,7 +6,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 211 |
+| implemented | 212 |
 | enosys | 90 |
 | not_planned | 13 |
 
@@ -20,8 +20,9 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x8003 | `nuriteo_fcntl_lock` | implemented | fcntl F_GETLK, F_SETLK and F_SETLKW: POSIX record locks on a regular file, owned by the process. The flock travels by value because fcntl's third argument has no pointer form here; F_GETLK writes the conflicting lock, or l_type F_UNLCK, to out, and the other two write the lock as given |
 | 0x8004 | `nuriteo_fork` | implemented | fork for a runner that can copy its own program state: the child is a copy of the calling process (descriptors with their O_CLOEXEC ones, dispositions, mask, working directory, image) and its runner is started with the token in the image, by which the two runners agree on how the child gets the parent's memory. Returns the child pid to the parent; the child's runner resumes the program itself |
 | 0x8005 | `nuriteo_exec` | implemented | execve of dirfd-relative path with the argv and envp of a nuriteo_spawn_attr block, whose other parts must be empty: the process keeps its pid, O_CLOEXEC descriptors close, caught signals reset, its other threads end, and its runner is replaced by one for the new image. Returns only on failure; a file in no format the kernel knows is ENOEXEC |
-| 0x8006 | `nuriteo_shared_map` | implemented | pages of the memory every process of the machine can be given, for a runner that maps them into its program: fd is -1 for pages no other process has. Returns twice the first page, plus one when the pages held something before and must be cleared. A forked child holds what its parent held; the pages are free again when no process holds them |
+| 0x8006 | `nuriteo_shared_map` | implemented | pages of the memory every process of the machine can be given, for a runner that maps them into its program: fd is -1 for pages no other process has, or a regular file whose pages from offset every process that maps them shares. Returns four times the first page, plus one when the pages held something before and must be cleared, plus two when the caller must fill them from the file and call nuriteo_shared_ready; a call for pages another process is filling waits. A file's pages are followed by as many for what the file held. EBUSY when the file is mapped with another length or the caller already holds its pages. A forked child holds what its parent held; the pages are free again when no process holds them |
 | 0x8007 | `nuriteo_shared_unmap` | implemented | the calling process no longer holds the pages from page on |
+| 0x8008 | `nuriteo_shared_ready` | implemented | the pages from page on, which the caller was told to fill from a file, hold it: the processes that wait to map them go on |
 
 ## Linux calls
 

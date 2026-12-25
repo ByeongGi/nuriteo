@@ -223,7 +223,7 @@ pub(crate) struct Ipc {
     sets: BTreeMap<i32, Set>,
     segments: BTreeMap<i32, Segment>,
     /// The memory processes share, by page.
-    pub(super) arena: super::arena::Arena,
+    pub(crate) arena: super::arena::Arena,
     /// The id the next object gets; ids are not used twice.
     next: i32,
     /// What `SEM_UNDO` operations of a process added to a semaphore, taken back when it ends.

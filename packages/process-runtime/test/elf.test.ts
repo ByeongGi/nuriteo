@@ -511,6 +511,17 @@ counted together: 40000 and 40000
 read into it: 6 "stored"
 the grandchild's store: g
 eight bytes across two pages: 1122334455667788
+a file mapped shared: from the file
+the child that mapped it too: 0
+what it stored: the child's store
+msync: ok
+in the file: the child's store
+shmat: ok
+the child that attached it too: 0
+what it stored: the child's store
+shmdt: ok
+attached again: the parent's store, the child's store
+shmctl: ok
 mprotect: ok
 madvise: ok
 kept: stored by the child
@@ -684,7 +695,9 @@ async function linuxOnly(): Promise<void> {
       "together on the host"
     );
   }
-  console.log("  ok a parent and its children share memory mapped shared: stores, atomics, locks, futexes");
+  console.log(
+    "  ok processes share memory mapped shared, a file's and a segment's too: stores, atomics, locks, futexes"
+  );
   assert.equal(await run("clock", []), CLOCK);
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["clock"], { encoding: "utf8" }).stdout, CLOCK, "clock on the host");

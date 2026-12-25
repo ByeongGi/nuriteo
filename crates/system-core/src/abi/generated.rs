@@ -644,6 +644,8 @@ pub mod nr {
     pub const NURITEO_SHARED_MAP: u32 = 0x8006;
     /// `nuriteo_shared_unmap` (extension).
     pub const NURITEO_SHARED_UNMAP: u32 = 0x8007;
+    /// `nuriteo_shared_ready` (extension).
+    pub const NURITEO_SHARED_READY: u32 = 0x8008;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -986,6 +988,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_EXEC => ("nuriteo_exec", Status::Implemented, true),
         nr::NURITEO_SHARED_MAP => ("nuriteo_shared_map", Status::Implemented, true),
         nr::NURITEO_SHARED_UNMAP => ("nuriteo_shared_unmap", Status::Implemented, true),
+        nr::NURITEO_SHARED_READY => ("nuriteo_shared_ready", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -6891,6 +6894,13 @@ pub struct NuriteoSharedUnmapArgs {
     pub pages: u32,
 }
 
+/// Arguments of `nuriteo_shared_ready`.
+#[derive(Debug)]
+pub struct NuriteoSharedReadyArgs {
+    /// `page` argument.
+    pub page: u32,
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -7376,6 +7386,8 @@ pub enum Syscall<'f> {
     NuriteoSharedMap(NuriteoSharedMapArgs),
     /// `nuriteo_shared_unmap` (0x8007).
     NuriteoSharedUnmap(NuriteoSharedUnmapArgs),
+    /// `nuriteo_shared_ready` (0x8008).
+    NuriteoSharedReady(NuriteoSharedReadyArgs),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -7596,6 +7608,7 @@ impl Syscall<'_> {
             Self::NuriteoExec(_) => nr::NURITEO_EXEC,
             Self::NuriteoSharedMap(_) => nr::NURITEO_SHARED_MAP,
             Self::NuriteoSharedUnmap(_) => nr::NURITEO_SHARED_UNMAP,
+            Self::NuriteoSharedReady(_) => nr::NURITEO_SHARED_READY,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -8564,6 +8577,9 @@ pub(super) fn decode_args<'f>(
         nr::NURITEO_SHARED_UNMAP => Syscall::NuriteoSharedUnmap(NuriteoSharedUnmapArgs {
             page: uint(a[0]),
             pages: uint(a[1]),
+        }),
+        nr::NURITEO_SHARED_READY => Syscall::NuriteoSharedReady(NuriteoSharedReadyArgs {
+            page: uint(a[0]),
         }),
         other => Syscall::Unimplemented(other),
     })

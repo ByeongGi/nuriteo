@@ -8263,7 +8263,7 @@
       "nr": 32774,
       "extension": true,
       "status": "implemented",
-      "doc": "pages of the memory every process of the machine can be given, for a runner that maps them into its program: fd is -1 for pages no other process has. Returns twice the first page, plus one when the pages held something before and must be cleared. A forked child holds what its parent held; the pages are free again when no process holds them",
+      "doc": "pages of the memory every process of the machine can be given, for a runner that maps them into its program: fd is -1 for pages no other process has, or a regular file whose pages from offset every process that maps them shares. Returns four times the first page, plus one when the pages held something before and must be cleared, plus two when the caller must fill them from the file and call nuriteo_shared_ready; a call for pages another process is filling waits. A file's pages are followed by as many for what the file held. EBUSY when the file is mapped with another length or the caller already holds its pages. A forked child holds what its parent held; the pages are free again when no process holds them",
       "args": [
         {
           "name": "fd",
@@ -8297,6 +8297,21 @@
         },
         {
           "name": "pages",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_shared_ready",
+      "nr": 32776,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the pages from page on, which the caller was told to fill from a file, hold it: the processes that wait to map them go on",
+      "args": [
+        {
+          "name": "page",
           "type": "uint",
           "dir": "in"
         }
