@@ -1,11 +1,9 @@
 {
   "reasons": {
     "libm": "musl's powf overflows when it rounds upward: powf(FLT_MAX, 1) is infinity there, from the library's own arithmetic. Not compared with a riscv64 machine",
-    "libc": "the C library zig links (musl 1.2.5) answers otherwise than the test, without the kernel: strptime of %F %s %z, the last bit of strtold, regex back-references, getmntent's defaults, wordexp of positional parameters",
-    "sysv-ipc": "no System V shared memory: shmget is ENOSYS (#90)"
+    "libc": "the C library zig links (musl 1.2.5) answers otherwise than the test, without the kernel: strptime of %F %s %z, the last bit of strtold, regex back-references, getmntent's defaults, wordexp of positional parameters"
   },
   "failures": {
-    "functional/ipc_shm": "sysv-ipc",
     "functional/mntent": "libc",
     "functional/strptime": "libc",
     "functional/strtold": "libc",

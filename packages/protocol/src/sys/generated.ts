@@ -1153,7 +1153,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 140 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 144 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
   getcwd_bytes(size: number): Uint8Array;
@@ -1265,6 +1265,10 @@ export type Sys = {
   semctl(semid: number, semnum: number, cmd: number, set: Uint8Array): { readonly value: number; readonly out: Uint8Array };
   semtimedop(semid: number, sops: Uint8Array, timeout: Timespec | null): void;
   semop(semid: number, sops: Uint8Array): void;
+  shmget(key: number, size: number, shmflg: number): number;
+  shmctl(shmid: number, cmd: number, set: Uint8Array): Uint8Array;
+  shmat(shmid: number, shmflg: number): number;
+  shmdt(shmid: number): void;
   socket(domain: number, type: number, protocol: number): number;
   socketpair(domain: number, type: number, protocol: number): [number, number];
   bind(fd: number, addr: SockAddr): void;
@@ -2050,6 +2054,29 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       const sops_ = fitBytes(sops, room);
       return [semid, input(sops_), sops_.byteLength];
     },
+    () => undefined
+  ),
+  shmget: spec<Sys["shmget"]>(
+    194,
+    (_room, [key, size, shmflg]) => [key, size, shmflg],
+    (result) => result.value
+  ),
+  shmctl: spec<Sys["shmctl"]>(
+    195,
+    (room, [shmid, cmd, set]) => {
+      const set_ = fitBytes(set, room - 112);
+      return [shmid, cmd, input(set_), set_.byteLength, output(112)];
+    },
+    (result) => outputAt(result, 0).slice()
+  ),
+  shmat: spec<Sys["shmat"]>(
+    196,
+    (_room, [shmid, shmflg]) => [shmid, shmflg],
+    (result) => result.value
+  ),
+  shmdt: spec<Sys["shmdt"]>(
+    197,
+    (_room, [shmid]) => [shmid],
     () => undefined
   ),
   socket: spec<Sys["socket"]>(

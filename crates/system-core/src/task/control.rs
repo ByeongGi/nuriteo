@@ -9,7 +9,7 @@ use crate::file::{self, OpenFile};
 use crate::host::Host;
 use crate::socket::{self, net::Net};
 use crate::syscall::ipc::Ipc;
-use crate::vfs::Vfs;
+use crate::vfs::{Vfs, Vnode};
 use crate::wait::{WaitKey, WaitQueues};
 
 use super::signal::{Action, DefaultAction, Handler, SigSet, Signal, info};
@@ -494,6 +494,10 @@ impl Sys<'_> {
         }
         for key in self.ipc.exit(pid) {
             self.waits.fire(key);
+        }
+        let seconds = self.host.now().tv_sec;
+        for file in self.ipc.detach_all(pid, seconds) {
+            self.vfs.release(Vnode::Inode(file));
         }
         for (_, entry) in fds.into_entries() {
             self.release(entry.file);

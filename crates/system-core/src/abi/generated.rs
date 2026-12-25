@@ -862,10 +862,10 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SEMCTL => ("semctl", Status::Implemented, false),
         nr::SEMTIMEDOP => ("semtimedop", Status::Implemented, false),
         nr::SEMOP => ("semop", Status::Implemented, false),
-        nr::SHMGET => ("shmget", Status::Enosys, false),
-        nr::SHMCTL => ("shmctl", Status::Enosys, false),
-        nr::SHMAT => ("shmat", Status::Enosys, false),
-        nr::SHMDT => ("shmdt", Status::Enosys, false),
+        nr::SHMGET => ("shmget", Status::Implemented, false),
+        nr::SHMCTL => ("shmctl", Status::Implemented, false),
+        nr::SHMAT => ("shmat", Status::Implemented, false),
+        nr::SHMDT => ("shmdt", Status::Implemented, false),
         nr::SOCKET => ("socket", Status::Implemented, false),
         nr::SOCKETPAIR => ("socketpair", Status::Implemented, false),
         nr::BIND => ("bind", Status::Implemented, false),
@@ -5828,6 +5828,46 @@ pub struct SemopArgs<'f> {
     pub sops: &'f [u8],
 }
 
+/// Arguments of `shmget`.
+#[derive(Debug)]
+pub struct ShmgetArgs {
+    /// `key` argument.
+    pub key: i32,
+    /// `size` argument.
+    pub size: i64,
+    /// `shmflg` argument.
+    pub shmflg: i32,
+}
+
+/// Arguments of `shmctl`.
+#[derive(Debug)]
+pub struct ShmctlArgs<'f> {
+    /// `shmid` argument.
+    pub shmid: i32,
+    /// `cmd` argument.
+    pub cmd: i32,
+    /// `set` argument.
+    pub set: &'f [u8],
+    /// `stat` argument.
+    pub stat: &'f mut [u8],
+}
+
+/// Arguments of `shmat`.
+#[derive(Debug)]
+pub struct ShmatArgs {
+    /// `shmid` argument.
+    pub shmid: i32,
+    /// `shmflg` argument.
+    pub shmflg: i32,
+}
+
+/// Arguments of `shmdt`.
+#[derive(Debug)]
+pub struct ShmdtArgs {
+    /// `shmid` argument.
+    pub shmid: i32,
+}
+
 /// Arguments of `socket`.
 #[derive(Debug)]
 pub struct SocketArgs {
@@ -6456,6 +6496,14 @@ pub enum Syscall<'f> {
     Semtimedop(SemtimedopArgs<'f>),
     /// `semop` (193).
     Semop(SemopArgs<'f>),
+    /// `shmget` (194).
+    Shmget(ShmgetArgs),
+    /// `shmctl` (195).
+    Shmctl(ShmctlArgs<'f>),
+    /// `shmat` (196).
+    Shmat(ShmatArgs),
+    /// `shmdt` (197).
+    Shmdt(ShmdtArgs),
     /// `socket` (198).
     Socket(SocketArgs),
     /// `socketpair` (199).
@@ -6636,6 +6684,10 @@ impl Syscall<'_> {
             Self::Semctl(_) => nr::SEMCTL,
             Self::Semtimedop(_) => nr::SEMTIMEDOP,
             Self::Semop(_) => nr::SEMOP,
+            Self::Shmget(_) => nr::SHMGET,
+            Self::Shmctl(_) => nr::SHMCTL,
+            Self::Shmat(_) => nr::SHMAT,
+            Self::Shmdt(_) => nr::SHMDT,
             Self::Socket(_) => nr::SOCKET,
             Self::Socketpair(_) => nr::SOCKETPAIR,
             Self::Bind(_) => nr::BIND,
@@ -7158,6 +7210,24 @@ pub(super) fn decode_args<'f>(
         nr::SEMOP => Syscall::Semop(SemopArgs {
             semid: sint(a[0]),
             sops: r.input(a[1], len(a[2]))?,
+        }),
+        nr::SHMGET => Syscall::Shmget(ShmgetArgs {
+            key: sint(a[0]),
+            size: a[1],
+            shmflg: sint(a[2]),
+        }),
+        nr::SHMCTL => Syscall::Shmctl(ShmctlArgs {
+            shmid: sint(a[0]),
+            cmd: sint(a[1]),
+            set: r.input(a[2], len(a[3]))?,
+            stat: r.output(a[4], 112)?,
+        }),
+        nr::SHMAT => Syscall::Shmat(ShmatArgs {
+            shmid: sint(a[0]),
+            shmflg: sint(a[1]),
+        }),
+        nr::SHMDT => Syscall::Shmdt(ShmdtArgs {
+            shmid: sint(a[0]),
         }),
         nr::SOCKET => Syscall::Socket(SocketArgs {
             domain: sint(a[0]),

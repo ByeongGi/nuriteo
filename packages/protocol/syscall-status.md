@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 140 |
-| enosys | 157 |
+| implemented | 144 |
+| enosys | 153 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -219,10 +219,10 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 191 | `semctl` | implemented |
 | 192 | `semtimedop` | implemented |
 | 193 | `semop` | implemented |
-| 194 | `shmget` | enosys |
-| 195 | `shmctl` | enosys |
-| 196 | `shmat` | enosys |
-| 197 | `shmdt` | enosys |
+| 194 | `shmget` | implemented |
+| 195 | `shmctl` | implemented |
+| 196 | `shmat` | implemented |
+| 197 | `shmdt` | implemented |
 | 198 | `socket` | implemented |
 | 199 | `socketpair` | implemented |
 | 200 | `bind` | implemented |

@@ -1,9 +1,13 @@
-//! System V message queues and semaphore sets.
+//! System V message queues, semaphore sets and shared memory segments.
 //!
-//! Both are objects of the kernel that every process reaches by a key or an id, with an owner
+//! All are objects of the kernel that every process reaches by a key or an id, with an owner
 //! and a mode as a file has. A call that cannot go on yet (a full queue, no message of the
 //! type asked for, a semaphore too low) waits on the object's key, which every change to the
 //! object fires; the call is then run again from the start.
+//!
+//! A shared memory segment is an unnamed file on the file system of `/dev/shm`. The kernel
+//! maps no memory, so `shmat` here counts the attachment and hands the runner a descriptor of
+//! that file, which the runner maps as it maps any file; `shmdt` takes the segment's id.
 //!
 //! What differs from Linux: a semaphore set has at most [`SEMMSL`] semaphores, `MSG_COPY` and
 //! the `IPC_INFO` family of commands are not there, and there is one IPC namespace.
@@ -12,9 +16,12 @@ use std::collections::{BTreeMap, VecDeque};
 
 use super::{CallResult, Cx, Stop, SysResult};
 use crate::abi::{
-    Errno, MsgctlArgs, MsggetArgs, MsgrcvArgs, MsgsndArgs, SemctlArgs, SemgetArgs, Timespec,
+    Cloexec, Errno, MsgctlArgs, MsggetArgs, MsgrcvArgs, MsgsndArgs, OpenFlags, SemctlArgs,
+    SemgetArgs, ShmatArgs, ShmctlArgs, ShmgetArgs, Timespec, open,
 };
+use crate::file::FileKind;
 use crate::task::{Cred, Pid, TaskId};
+use crate::vfs::{Follow, InodeId, Vnode};
 use crate::wait::WaitKey;
 
 const IPC_CREAT: i32 = 0o1000;
@@ -35,6 +42,9 @@ const GETNCNT: i32 = 14;
 const GETZCNT: i32 = 15;
 const SETVAL: i32 = 16;
 const SETALL: i32 = 17;
+const SHM_LOCK: i32 = 11;
+const SHM_UNLOCK: i32 = 12;
+const SHM_RDONLY: i32 = 0o10000;
 
 /// The longest text of a message.
 const MSGMAX: usize = 8192;
@@ -56,6 +66,8 @@ const PERM_SIZE: usize = 48;
 const MSQID_SIZE: usize = 120;
 /// `struct semid64_ds`.
 const SEMID_SIZE: usize = 88;
+/// `struct shmid64_ds`.
+const SHMID_SIZE: usize = 112;
 /// `struct sembuf`.
 const SEMBUF_SIZE: usize = 6;
 
@@ -185,11 +197,30 @@ struct Set {
     waiting: Vec<(TaskId, usize, Awaits)>,
 }
 
+#[derive(Debug)]
+struct Segment {
+    perm: Perm,
+    size: u64,
+    /// The unnamed file that holds the segment, held once.
+    file: InodeId,
+    /// Attachments by process.
+    attached: BTreeMap<Pid, u32>,
+    /// `IPC_RMID` was asked: the segment goes with its last attachment.
+    removed: bool,
+    creator: u32,
+    /// The process of the last `shmat` or `shmdt`.
+    last: u32,
+    attached_at: i64,
+    detached_at: i64,
+    changed: i64,
+}
+
 /// The System V objects of the kernel.
 #[derive(Debug, Default)]
 pub(crate) struct Ipc {
     queues: BTreeMap<i32, Queue>,
     sets: BTreeMap<i32, Set>,
+    segments: BTreeMap<i32, Segment>,
     /// The id the next object gets; ids are not used twice.
     next: i32,
     /// What `SEM_UNDO` operations of a process added to a semaphore, taken back when it ends.
@@ -201,6 +232,42 @@ impl Ipc {
         let id = self.next;
         self.next += 1;
         id
+    }
+
+    /// Ends every attachment of `pid` to a segment, as its end and its `execve` do. Returns
+    /// the files of the removed segments that nothing is attached to any more, for the caller
+    /// to release.
+    pub(crate) fn detach_all(&mut self, pid: Pid, now: i64) -> Vec<InodeId> {
+        for segment in self.segments.values_mut() {
+            if segment.attached.remove(&pid).is_some() {
+                segment.detached_at = now;
+                segment.last = pid.as_u32();
+            }
+        }
+        self.reap()
+    }
+
+    /// A forked child has what its parent had attached.
+    pub(crate) fn fork(&mut self, parent: Pid, child: Pid) {
+        for segment in self.segments.values_mut() {
+            if let Some(count) = segment.attached.get(&parent).copied() {
+                segment.attached.insert(child, count);
+            }
+        }
+    }
+
+    /// Drops the removed segments with no attachment and returns their files.
+    fn reap(&mut self) -> Vec<InodeId> {
+        let gone: Vec<i32> = self
+            .segments
+            .iter()
+            .filter(|(_, segment)| segment.removed && segment.attached.is_empty())
+            .map(|(id, _)| *id)
+            .collect();
+        gone.into_iter()
+            .filter_map(|id| self.segments.remove(&id))
+            .map(|segment| segment.file)
+            .collect()
     }
 
     /// A process ended: its `SEM_UNDO` adjustments are taken back. Returns the sets changed,
@@ -651,6 +718,153 @@ impl Cx<'_> {
                 self.ipc.sets.remove(&a.semid);
                 self.ipc.undo.retain(|(_, id, _), _| *id != a.semid);
                 self.woken.push(WaitKey::Ipc(a.semid));
+            }
+            _ => return Err(Errno::EINVAL),
+        }
+        Ok(0)
+    }
+
+    pub(super) fn shmget(&mut self, a: ShmgetArgs) -> SysResult {
+        let cred = self.cred();
+        let size = u64::try_from(a.size).map_err(|_| Errno::EINVAL)?;
+        let found = self
+            .ipc
+            .segments
+            .iter()
+            .find(|(_, segment)| segment.perm.key == a.key && !segment.removed)
+            .map(|(id, segment)| (*id, segment.perm));
+        if let Some(id) = find(found, a.key, a.shmflg, cred)? {
+            if size > self.ipc.segments[&id].size {
+                return Err(Errno::EINVAL);
+            }
+            return Ok(i64::from(id));
+        }
+        if size == 0 || size > super::io::MAX_FILE_BYTES {
+            return Err(Errno::EINVAL);
+        }
+        let now = self.now();
+        let mut hops = 0;
+        let walker = self.walker();
+        let parent = walker.walk(self.vfs.root(), b"/dev/shm", &mut hops)?;
+        let dir = walker
+            .lookup(&parent, Follow::Yes, &mut hops)?
+            .inode()
+            .ok_or(Errno::ENOSPC)?;
+        let file = self.vfs.tmpfile(dir, 0o600, Cred::ROOT, false, now)?;
+        if let Err(errno) = self.vfs.truncate(file, size, now) {
+            self.vfs.release(Vnode::Inode(file));
+            return Err(errno);
+        }
+        let id = self.ipc.id();
+        let pid = self.pid.as_u32();
+        self.ipc.segments.insert(
+            id,
+            Segment {
+                perm: Perm::new(a.key, cred, a.shmflg),
+                size,
+                file,
+                attached: BTreeMap::new(),
+                removed: false,
+                creator: pid,
+                last: 0,
+                attached_at: 0,
+                detached_at: 0,
+                changed: now.tv_sec,
+            },
+        );
+        Ok(i64::from(id))
+    }
+
+    /// Counts an attachment and opens the segment's file for the runner to map.
+    pub(super) fn shmat(&mut self, a: ShmatArgs) -> SysResult {
+        let (cred, pid, now) = (self.cred(), self.pid, self.seconds());
+        let read_only = a.shmflg & SHM_RDONLY != 0;
+        let segment = self.ipc.segments.get(&a.shmid).ok_or(Errno::EINVAL)?;
+        let want = if read_only { READ } else { READ | WRITE };
+        if !segment.perm.permits(cred, want) {
+            return Err(Errno::EACCES);
+        }
+        let access = if read_only {
+            open::O_RDONLY
+        } else {
+            open::O_RDWR
+        };
+        let file = FileKind::Regular(segment.file);
+        let fd = self.install(file, OpenFlags::from_bits(access), Cloexec::Close)?;
+        let segment = self
+            .ipc
+            .segments
+            .get_mut(&a.shmid)
+            .expect("the segment was just found");
+        *segment.attached.entry(pid).or_default() += 1;
+        segment.attached_at = now;
+        segment.last = pid.as_u32();
+        Ok(fd)
+    }
+
+    pub(super) fn shmdt(&mut self, id: i32) -> SysResult {
+        let (pid, now) = (self.pid, self.seconds());
+        let segment = self.ipc.segments.get_mut(&id).ok_or(Errno::EINVAL)?;
+        let count = segment.attached.get_mut(&pid).ok_or(Errno::EINVAL)?;
+        *count -= 1;
+        if *count == 0 {
+            segment.attached.remove(&pid);
+        }
+        segment.detached_at = now;
+        segment.last = pid.as_u32();
+        for file in self.ipc.reap() {
+            self.vfs.release(Vnode::Inode(file));
+        }
+        Ok(0)
+    }
+
+    pub(super) fn shmctl(&mut self, a: ShmctlArgs<'_>) -> SysResult {
+        let (cred, now) = (self.cred(), self.seconds());
+        let segment = self.ipc.segments.get_mut(&a.shmid).ok_or(Errno::EINVAL)?;
+        match a.cmd {
+            IPC_STAT => {
+                if !segment.perm.permits(cred, READ) {
+                    return Err(Errno::EACCES);
+                }
+                a.stat.fill(0);
+                segment.perm.encode(a.stat);
+                let attached: u32 = segment.attached.values().sum();
+                put(
+                    a.stat,
+                    PERM_SIZE,
+                    i64::try_from(segment.size).expect("sizes fit in i64"),
+                );
+                put(a.stat, PERM_SIZE + 8, segment.attached_at);
+                put(a.stat, PERM_SIZE + 16, segment.detached_at);
+                put(a.stat, PERM_SIZE + 24, segment.changed);
+                let pids = i64::from(segment.creator) | i64::from(segment.last) << 32;
+                put(a.stat, PERM_SIZE + 32, pids);
+                put(a.stat, PERM_SIZE + 40, i64::from(attached));
+            }
+            IPC_SET => {
+                if a.set.len() < SHMID_SIZE {
+                    return Err(Errno::EFAULT);
+                }
+                if !segment.perm.owned_by(cred) {
+                    return Err(Errno::EPERM);
+                }
+                segment.perm.set(a.set);
+                segment.changed = now;
+            }
+            IPC_RMID => {
+                if !segment.perm.owned_by(cred) {
+                    return Err(Errno::EPERM);
+                }
+                // Its key names nothing from now on; those attached keep it until they let go.
+                segment.removed = true;
+                for file in self.ipc.reap() {
+                    self.vfs.release(Vnode::Inode(file));
+                }
+            }
+            SHM_LOCK | SHM_UNLOCK => {
+                if !segment.perm.owned_by(cred) {
+                    return Err(Errno::EPERM);
+                }
             }
             _ => return Err(Errno::EINVAL),
         }

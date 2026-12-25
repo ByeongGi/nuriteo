@@ -5334,22 +5334,101 @@
     {
       "name": "shmget",
       "nr": 194,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "a System V shared memory segment by key. The kernel maps no memory: a segment is an unnamed file, and a runner maps it as it maps files",
+      "args": [
+        {
+          "name": "key",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "size",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "shmflg",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "id"
     },
     {
       "name": "shmctl",
       "nr": 195,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "IPC_STAT writes a shmid64_ds of 112 bytes to stat, IPC_SET reads one from set, IPC_RMID removes the segment once nothing is attached; SHM_LOCK and SHM_UNLOCK do nothing",
+      "args": [
+        {
+          "name": "shmid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "cmd",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "set",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "size"
+          }
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "set"
+        },
+        {
+          "name": "stat",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 112
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "shmat",
       "nr": 196,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "counts an attachment of the caller's process and returns a descriptor of the segment's file, read-only with SHM_RDONLY, for the runner to map; Linux takes an address and returns one",
+      "args": [
+        {
+          "name": "shmid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "shmflg",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "shmdt",
       "nr": 197,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "ends one attachment of the caller's process to the segment; Linux takes the address",
+      "args": [
+        {
+          "name": "shmid",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "socket",

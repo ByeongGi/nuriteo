@@ -1,4 +1,4 @@
-//! System V message queues and semaphore sets: keys, permissions, waiting, and what a process
+//! System V message queues, semaphore sets and shared memory segments: keys, permissions, waiting, and what a process
 //! that ends gives back.
 
 #![cfg(feature = "kernel")]
@@ -461,5 +461,116 @@ fn what_a_process_did_with_sem_undo_is_taken_back_when_it_ends() {
         value(&mut kernel, one, id, 0),
         0,
         "the waiter took what came back"
+    );
+}
+
+fn shmctl(kernel: &mut Kernel, task: TaskId, id: i64, command: i64) -> (i64, Vec<u8>) {
+    let mut frame = FrameBuilder::new(nr::SHMCTL, 1);
+    frame
+        .arg(0, id)
+        .arg(1, command)
+        .input(2, &[])
+        .arg(3, 0)
+        .output(4, 112);
+    call(kernel, task, &frame)
+}
+
+/// The attachments `IPC_STAT` counts.
+fn attached(kernel: &mut Kernel, task: TaskId, id: i64) -> i64 {
+    let (ret, ds) = shmctl(kernel, task, id, IPC_STAT);
+    assert_eq!(ret, 0);
+    i64::from_le_bytes(ds[88..96].try_into().expect("eight bytes"))
+}
+
+#[test]
+fn a_segment_is_a_file_of_its_size_that_those_attached_share() {
+    let (mut kernel, _, one, two, _) = boot();
+    let id = raw(&mut kernel, one, nr::SHMGET, &[5, 100, IPC_CREAT | 0o666]);
+    assert!(id >= 0);
+    assert_eq!(
+        raw(&mut kernel, one, nr::SHMGET, &[6, 0, IPC_CREAT | 0o666]),
+        errno(Errno::EINVAL),
+        "a new segment has a size"
+    );
+    assert_eq!(raw(&mut kernel, two, nr::SHMGET, &[5, 0, 0]), id);
+    assert_eq!(
+        raw(&mut kernel, two, nr::SHMGET, &[5, 200, 0]),
+        errno(Errno::EINVAL),
+        "larger than the segment"
+    );
+    let (_, ds) = shmctl(&mut kernel, one, id, IPC_STAT);
+    assert_eq!(
+        u64::from_le_bytes(ds[48..56].try_into().expect("eight bytes")),
+        100
+    );
+
+    // Both attach: each gets a descriptor of the one file.
+    let writer = raw(&mut kernel, one, nr::SHMAT, &[id, 0]);
+    let reader = raw(&mut kernel, two, nr::SHMAT, &[id, 0o10000]);
+    assert!(writer >= 0 && reader >= 0);
+    assert_eq!(attached(&mut kernel, one, id), 2);
+    let mut write = FrameBuilder::new(nr::PWRITE64, 1);
+    write.arg(0, writer).input(1, b"shared").arg(2, 6).arg(3, 0);
+    assert_eq!(call(&mut kernel, one, &write).0, 6);
+    let mut read = FrameBuilder::new(nr::PREAD64, 1);
+    read.arg(0, reader).output(1, 6).arg(2, 6).arg(3, 0);
+    assert_eq!(call(&mut kernel, two, &read), (6, b"shared".to_vec()));
+    let mut write = FrameBuilder::new(nr::PWRITE64, 1);
+    write.arg(0, reader).input(1, b"x").arg(2, 1).arg(3, 0);
+    assert_eq!(
+        call(&mut kernel, two, &write).0,
+        errno(Errno::EBADF),
+        "SHM_RDONLY"
+    );
+}
+
+#[test]
+fn a_removed_segment_lasts_until_its_last_attachment_ends() {
+    let (mut kernel, _, user, _, one) = boot();
+    let id = raw(&mut kernel, one, nr::SHMGET, &[5, 4096, IPC_CREAT | 0o600]);
+    assert_eq!(
+        raw(&mut kernel, user, nr::SHMAT, &[id, 0]),
+        errno(Errno::EACCES)
+    );
+    assert_eq!(
+        shmctl(&mut kernel, user, id, IPC_RMID).0,
+        errno(Errno::EPERM)
+    );
+    assert!(raw(&mut kernel, one, nr::SHMAT, &[id, 0]) >= 0);
+    assert_eq!(shmctl(&mut kernel, one, id, IPC_RMID).0, 0);
+    // Its key is free again, and the one attached still has it.
+    assert_eq!(
+        raw(&mut kernel, one, nr::SHMGET, &[5, 0, 0]),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(attached(&mut kernel, one, id), 1);
+    assert_eq!(raw(&mut kernel, one, nr::SHMDT, &[id]), 0);
+    assert_eq!(
+        shmctl(&mut kernel, one, id, IPC_STAT).0,
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        raw(&mut kernel, one, nr::SHMDT, &[id]),
+        errno(Errno::EINVAL)
+    );
+}
+
+#[test]
+fn a_process_that_ends_lets_go_of_what_it_attached() {
+    let (mut kernel, _, one, two, _) = boot();
+    let id = raw(&mut kernel, one, nr::SHMGET, &[0, 4096, 0o666]);
+    assert!(raw(&mut kernel, two, nr::SHMAT, &[id, 0]) >= 0);
+    assert!(raw(&mut kernel, two, nr::SHMAT, &[id, 0]) >= 0);
+    assert_eq!(attached(&mut kernel, one, id), 2);
+    assert_eq!(shmctl(&mut kernel, one, id, IPC_RMID).0, 0);
+    let mut exit = FrameBuilder::new(nr::EXIT_GROUP, 1);
+    exit.arg(0, 0);
+    assert_eq!(
+        kernel.submit(two, Slot::Sync, exit.build()),
+        SysOutcome::Exited
+    );
+    assert_eq!(
+        shmctl(&mut kernel, one, id, IPC_STAT).0,
+        errno(Errno::EINVAL)
     );
 }

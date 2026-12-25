@@ -23,7 +23,7 @@ import type { SyncInvoker, Sys } from "../../../protocol/src/sys/index.ts";
 import { fork } from "./fork.ts";
 import type { Cloned } from "./fork.ts";
 import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
-import { mapShared, releaseShared, syncAllShared, syncShared } from "./shared.ts";
+import { mapShared, releaseShared, segmentAt, syncAllShared, syncShared } from "./shared.ts";
 import type { Machine } from "./machine.ts";
 import { PAGE, pageUp } from "./space.ts";
 import type { Space } from "./space.ts";
@@ -1257,6 +1257,10 @@ const IPC = {
   SETALL: 17,
   MSQID: 120,
   SEMID: 88,
+  SHMID: 112,
+  SHM_RDONLY: 0o10000,
+  SHM_RND: 0o20000,
+  SHM_REMAP: 0o40000,
   SEMBUF: 6,
   /** The longest text of a message (`MSGMAX`). */
   MSGMAX: 8192,
@@ -1287,12 +1291,64 @@ function msgrcv(host: ElfHost): number {
   );
 }
 
-function msgctl(host: ElfHost): number {
+/** `msgctl` and `shmctl`: `IPC_SET` reads the structure of `size` bytes at the third argument and `IPC_STAT` writes it. */
+function control(host: ElfHost, nr: number, size: number): number {
   const [command, buffer] = [host.int(1) & ~IPC.IPC_64, host.ptr(2)];
-  const set = command === IPC.SET ? host.span(buffer, IPC.MSQID) : new Uint8Array(0);
-  const outs: Out[] = command === IPC.STAT ? [{ addr: buffer, length: IPC.MSQID, written: "all", unit: 1 }] : [];
-  if (command === IPC.STAT) host.span(buffer, IPC.MSQID);
-  return host.invoke(NR.msgctl, [host.int(0), command, input(set), set.byteLength, output(IPC.MSQID)], outs);
+  const set = command === IPC.SET ? host.span(buffer, size) : new Uint8Array(0);
+  const outs: Out[] = command === IPC.STAT ? [{ addr: buffer, length: size, written: "all", unit: 1 }] : [];
+  if (command === IPC.STAT) host.span(buffer, size);
+  return host.invoke(nr, [host.int(0), command, input(set), set.byteLength, output(size)], outs);
+}
+
+/** Where `shmat` puts a segment of `length` bytes, or the error. */
+function attachAt(host: ElfHost, hint: number, flags: number, length: number): number {
+  if (hint === 0) return host.space.map(length) ?? -ERRNO.ENOMEM;
+  const addr = (flags & IPC.SHM_RND) === 0 ? hint : hint - (hint % PAGE);
+  if (addr % PAGE !== 0) return -ERRNO.EINVAL;
+  if ((flags & IPC.SHM_REMAP) === 0 && !host.space.free(addr, addr + length)) return -ERRNO.EINVAL;
+  releaseShared(host, addr, length);
+  return host.space.mapAt(addr, length) ? addr : -ERRNO.ENOMEM;
+}
+
+/**
+ * `shmat`: the kernel counts the attachment and gives a descriptor of the segment's file,
+ * which is mapped here as a shared mapping of a file is (elf/shared.ts).
+ */
+function shmat(host: ElfHost): number {
+  const [id, hint, flags] = [host.int(0), host.ptr(1), host.int(2)];
+  const fd = host.invoke(NR.shmat, [id, flags & IPC.SHM_RDONLY]);
+  if (fd < 0) return fd;
+  let result = -ERRNO.ENOMEM;
+  try {
+    // What this process changed in its other attachments is in the file before it is read.
+    syncAllShared(host);
+    const size = host.sys.fstat(fd).st_size;
+    const length = pageUp(size);
+    const at = attachAt(host, hint, flags, length);
+    result = at;
+    if (at >= 0) {
+      loadFile(host, fd, 0, at, size);
+      const failed = mapShared(host, fd, 0, at, length, id, (flags & IPC.SHM_RDONLY) === 0);
+      if (failed !== 0) {
+        host.space.unmap(at, length);
+        result = failed;
+      }
+    }
+  } finally {
+    host.invoke(NR.close, [fd]);
+    if (result < 0) host.invoke(NR.shmdt, [id]);
+  }
+  return result;
+}
+
+/** `shmdt`: what the program changed is written back, and the kernel is told by the segment's id. */
+function shmdt(host: ElfHost): number {
+  const addr = host.ptr(0);
+  const attached = segmentAt(host, addr);
+  if (attached === undefined) return -ERRNO.EINVAL;
+  releaseShared(host, addr, attached.length);
+  host.space.unmap(addr, attached.length);
+  return host.invoke(NR.shmdt, [attached.id]);
 }
 
 /**
@@ -1454,7 +1510,11 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.msgget, pass(NR.msgget, "i", "i")],
   [NR.msgsnd, msgsnd],
   [NR.msgrcv, msgrcv],
-  [NR.msgctl, msgctl],
+  [NR.msgctl, (host) => control(host, NR.msgctl, IPC.MSQID)],
+  [NR.shmget, pass(NR.shmget, "i", "l", "i")],
+  [NR.shmat, shmat],
+  [NR.shmdt, shmdt],
+  [NR.shmctl, (host) => control(host, NR.shmctl, IPC.SHMID)],
   [NR.semget, pass(NR.semget, "i", "i", "i")],
   [NR.semctl, semctl],
   [NR.semop, (host) => semop(host, false)],
