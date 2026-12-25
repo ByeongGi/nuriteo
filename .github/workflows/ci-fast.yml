@@ -36,6 +36,7 @@ jobs:
       - run: pnpm check:types
       - run: pnpm --filter @nuriteo/web typecheck
       - run: pnpm check:protocol
+      - run: pnpm check:elf-status
       - run: pnpm test:protocol
       - run: pnpm test:kernel-channel
       - run: pnpm check:module-loader-builtins

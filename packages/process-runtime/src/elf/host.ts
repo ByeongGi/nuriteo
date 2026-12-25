@@ -187,36 +187,39 @@ const FRAME_SIZE = SIGINFO_SIZE + UC.size;
 const TAKEN = { handler: 0, flags: 8, mask: 16, info: 32, size: 160 } as const;
 
 /** The `ioctl` requests the kernel takes, with what the argument is. */
+const IOCTL_SHAPES = [
+  ["FIOCLEX", "none", 0],
+  ["FIONCLEX", "none", 0],
+  ["FIONBIO", "in", 4],
+  ["FIOASYNC", "in", 4],
+  ["FIONREAD", "out", 4],
+  ["FIOQSIZE", "out", 8],
+  ["TCGETS", "out", 36],
+  ["TCSETS", "in", 36],
+  ["TCSETSW", "in", 36],
+  ["TCSETSF", "in", 36],
+  ["TIOCGWINSZ", "out", 8],
+  ["TIOCSWINSZ", "in", 8],
+  ["TIOCGPGRP", "out", 4],
+  ["TIOCSPGRP", "in", 4],
+  ["TIOCGSID", "out", 4],
+  ["TIOCGPTN", "out", 4],
+  ["TIOCSPTLCK", "in", 4],
+  ["TIOCOUTQ", "out", 4],
+  ["TIOCSCTTY", "value", 0],
+  ["TIOCNOTTY", "none", 0],
+  ["TIOCGPTPEER", "value", 0],
+  ["TCFLSH", "value", 0],
+  ["TCSBRK", "value", 0],
+  ["TCXONC", "value", 0]
+] as const;
+
 const IOCTLS: ReadonlyMap<number, { readonly dir: "in" | "out" | "value" | "none"; readonly size: number }> = new Map(
-  (
-    [
-      ["FIOCLEX", "none", 0],
-      ["FIONCLEX", "none", 0],
-      ["FIONBIO", "in", 4],
-      ["FIOASYNC", "in", 4],
-      ["FIONREAD", "out", 4],
-      ["FIOQSIZE", "out", 8],
-      ["TCGETS", "out", 36],
-      ["TCSETS", "in", 36],
-      ["TCSETSW", "in", 36],
-      ["TCSETSF", "in", 36],
-      ["TIOCGWINSZ", "out", 8],
-      ["TIOCSWINSZ", "in", 8],
-      ["TIOCGPGRP", "out", 4],
-      ["TIOCSPGRP", "in", 4],
-      ["TIOCGSID", "out", 4],
-      ["TIOCGPTN", "out", 4],
-      ["TIOCSPTLCK", "in", 4],
-      ["TIOCOUTQ", "out", 4],
-      ["TIOCSCTTY", "value", 0],
-      ["TIOCNOTTY", "none", 0],
-      ["TIOCGPTPEER", "value", 0],
-      ["TCFLSH", "value", 0],
-      ["TCSBRK", "value", 0],
-      ["TCXONC", "value", 0]
-    ] as const
-  ).map(([name, dir, size]) => [IOCTL[name] >>> 0, { dir, size }])
+  IOCTL_SHAPES.map(([name, dir, size]) => [IOCTL[name] >>> 0, { dir, size }])
 );
+
+/** The names of the `ioctl` requests a program can make, for the table of what is supported. */
+export const ELF_IOCTLS: readonly string[] = IOCTL_SHAPES.map(([name]) => name);
 
 /** How an output is copied back: all of it, the first `ret` units, all when `ret` is positive, or in sequence up to `ret` bytes. */
 type Written = "all" | "ret" | "pos" | "seq";
@@ -2496,3 +2499,6 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     }
   ]
 ]);
+
+/** The numbers of the system calls a program can make, for the table of what is supported. */
+export const ELF_CALLS: readonly number[] = [...CALLS.keys()];
