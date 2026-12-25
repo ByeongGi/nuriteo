@@ -1,13 +1,12 @@
 {
   "reasons": {
-    "fp-flags": "the CPU emulator raises no floating-point exception flags: fflags stays 0",
-    "fp-rounding": "the CPU emulator rounds to nearest whatever the rounding mode is",
+    "fp-flags": "the CPU emulator raises no floating-point exception flags: fflags stays 0 (#120)",
+    "fp-rounding": "the CPU emulator rounds to nearest whatever the rounding mode is (#120)",
     "libm": "musl's libm is less exact than the test allows (the lines marked X): the answer is the C library's",
     "libc": "the C library zig links (musl 1.2.5) answers otherwise than the test, without the kernel: strptime of %F %s %z, the last bit of strtold, regex back-references, getmntent's defaults, wordexp of positional parameters",
     "sysv-ipc": "no System V IPC: msgget, semget and shmget are ENOSYS (#90)",
-    "pi-robust-mutex": "no priority-inheritance futexes and no robust list: FUTEX_LOCK_PI and set_robust_list are ENOSYS",
-    "shared-file-mapping": "a writable shared mapping of a file is refused, and sem_open makes one",
-    "rlimit-nproc": "RLIMIT_NPROC does not stop fork"
+    "pi-robust-mutex": "no priority-inheritance futexes and no robust list: FUTEX_LOCK_PI and set_robust_list are ENOSYS (#121)",
+    "shared-file-mapping": "a writable shared mapping of a file is refused, and sem_open makes one (#122)"
   },
   "failures": {
     "functional/ipc_msg": "sysv-ipc",
@@ -118,7 +117,6 @@
     "math/yn": "fp-flags",
     "math/ynf": "libm",
     "regression/pthread-robust-detach": "pi-robust-mutex",
-    "regression/pthread_atfork-errno-clobber": "rlimit-nproc",
     "regression/regex-backref-oob": "libc",
     "regression/regexec-backref": "libc",
     "regression/sem_close-unmap": "shared-file-mapping"

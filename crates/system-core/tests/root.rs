@@ -6,7 +6,7 @@
 mod common;
 
 use common::{call, cstr, errno, openat};
-use system_core::abi::{Errno, FrameBuilder, Stat, at, nr, open, signal};
+use system_core::abi::{Errno, FrameBuilder, Rlimit, Stat, at, nr, open, rlimit, signal};
 use system_core::host::TestHost;
 use system_core::{Kernel, Pid, ProcessImage, TaskId};
 
@@ -370,4 +370,27 @@ fn more_groups_than_the_kernel_keeps_are_refused() {
     assert_eq!(groups(&mut kernel, root), full);
     assert_eq!(setgroups(&mut kernel, root, &[]), 0);
     assert_eq!(groups(&mut kernel, root), Vec::<u32>::new());
+}
+
+#[test]
+fn the_process_limit_stops_a_users_fork_and_not_roots() {
+    let (mut kernel, user, root) = boot();
+    let none = Rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    let mut bytes = [0; Rlimit::SIZE];
+    none.encode(&mut bytes);
+    for task in [user, root] {
+        let mut limit = FrameBuilder::new(nr::SETRLIMIT, 1);
+        limit
+            .arg(0, i64::from(rlimit::RLIMIT_NPROC))
+            .input(1, &bytes);
+        assert_eq!(call(&mut kernel, task, &limit).0, 0);
+    }
+    assert_eq!(
+        raw(&mut kernel, user, nr::NURITEO_FORK, &[0]),
+        errno(Errno::EAGAIN)
+    );
+    assert!(raw(&mut kernel, root, nr::NURITEO_FORK, &[0]) > 0);
 }
