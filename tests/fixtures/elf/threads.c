@@ -56,6 +56,8 @@
 #include <sys/timex.h>
 #include <linux/aio_abi.h>
 #include <semaphore.h>
+#include <sys/ipc.h>
+#include <sys/shm.h>
 #include <stdatomic.h>
 #include <sys/eventfd.h>
 #include <sys/signalfd.h>
@@ -1333,6 +1335,57 @@ static int shared_memory(void) {
   wide = 0;
   memcpy(&wide, (char *)all + page - 5, sizeof wide);
   printf("eight bytes across two pages: %llx\n", (unsigned long long)wide);
+  /* A file that two processes each map shared: what one stores the other loads. */
+  int file = open("/tmp/threads-together", O_RDWR | O_CREAT | O_TRUNC, 0600);
+  if (file < 0 || ftruncate(file, (off_t)page) != 0 || pwrite(file, "from the file", 13, 0) != 13) return 1;
+  fflush(stdout);
+  child = fork();
+  if (child == 0) {
+    sem_wait(&all->ready);
+    char *mine = mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
+    if (mine == MAP_FAILED) _exit(2);
+    int saw = strcmp(mine + 100, "the parent's store") == 0 && strcmp(mine, "from the file") == 0;
+    strcpy(mine + 200, "the child's store");
+    _exit(saw ? 0 : 1);
+  }
+  char *mapped = mmap(NULL, page, PROT_READ | PROT_WRITE, MAP_SHARED, file, 0);
+  printf("a file mapped shared: %s\n", mapped == MAP_FAILED ? strerror(errno) : mapped);
+  strcpy(mapped + 100, "the parent's store");
+  sem_post(&all->ready);
+  waitpid(child, &status, 0);
+  printf("the child that mapped it too: %d\n", WEXITSTATUS(status));
+  printf("what it stored: %s\n", mapped + 200);
+  char stored[32] = "";
+  printf("msync: %s\n", outcome(msync(mapped, page, MS_SYNC)));
+  pread(file, stored, sizeof stored - 1, 200);
+  printf("in the file: %s\n", stored);
+  munmap(mapped, page);
+  close(file);
+  unlink("/tmp/threads-together");
+  /* A System V segment two processes each attach. */
+  int segment = shmget(IPC_PRIVATE, page, IPC_CREAT | 0600);
+  fflush(stdout);
+  child = fork();
+  if (child == 0) {
+    sem_wait(&all->ready);
+    char *mine = shmat(segment, NULL, 0);
+    if (mine == (void *)-1) _exit(2);
+    int saw = strcmp(mine + 100, "the parent's store") == 0;
+    strcpy(mine + 200, "the child's store");
+    _exit(shmdt(mine) == 0 && saw ? 0 : 1);
+  }
+  char *attached = shmat(segment, NULL, 0);
+  printf("shmat: %s\n", attached == (void *)-1 ? strerror(errno) : "ok");
+  strcpy(attached + 100, "the parent's store");
+  sem_post(&all->ready);
+  waitpid(child, &status, 0);
+  printf("the child that attached it too: %d\n", WEXITSTATUS(status));
+  printf("what it stored: %s\n", attached + 200);
+  printf("shmdt: %s\n", outcome(shmdt(attached)));
+  attached = shmat(segment, NULL, SHM_RDONLY);
+  printf("attached again: %s, %s\n", attached + 100, attached + 200);
+  shmdt(attached);
+  printf("shmctl: %s\n", outcome(shmctl(segment, IPC_RMID, NULL)));
   printf("mprotect: %s\n", outcome(mprotect(all, 3 * page, PROT_READ | PROT_WRITE)));
   printf("madvise: %s\n", outcome(madvise(all, 3 * page, MADV_DONTNEED)));
   printf("kept: %s\n", all->text);

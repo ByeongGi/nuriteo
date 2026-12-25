@@ -127,7 +127,7 @@ OS 규칙은 `system-core` 한 곳에만 있다. 나머지 계층은 그 규칙�
 - **번호.** Linux의 범용 시스템 콜 표(aarch64가 쓰는 표)를 쓴다. `openat`, `read`, `epoll_pwait` 같은 호출이 그 표의 번호 그대로다.
 - **구조체.** `stat`, `dirent64`, `termios`, `sockaddr`, `epoll_event`, `timespec` 등의 바이트 배치가 aarch64 Linux와 같다. 기준은 Linux 커널 헤더다. `crates/system-conformance/tests/abi_matches_libc.rs`가 `libc` 크레이트의 aarch64 Linux 정의와 하나씩 대조한다. libc와 커널의 값이 다르면 커널을 따른다. `O_LARGEFILE`이 그런 예다.
 - **오류.** 반환값이 음수이면 `-errno`이고 값은 Linux와 같다. 처리기가 `Errno`를 직접 돌려준다.
-- **확장.** Linux에 없는 호출은 `0x8000`부터 둔다. `nuriteo_readfile`(`openat`, `fstat`, `read`, `close`를 한 번의 왕복으로), `nuriteo_spawn`(8.2절), `nuriteo_sigtake`(8.4절), `nuriteo_fcntl_lock`(`fcntl`의 레코드 잠금 세 명령. `struct flock`을 값으로 받는다), `nuriteo_fork`와 `nuriteo_exec`(CPU 번역기 안의 프로그램이 부르는 `fork`와 `execve`. [G4 계획](virtual-kernel-g4.md) 4절), `nuriteo_shared_map`과 `nuriteo_shared_unmap`(프로세스들이 함께 보는 메모리의 페이지를 받고 놓는다. [공유 메모리](shared-memory.md)) 여덟이다.
+- **확장.** Linux에 없는 호출은 `0x8000`부터 둔다. `nuriteo_readfile`(`openat`, `fstat`, `read`, `close`를 한 번의 왕복으로), `nuriteo_spawn`(8.2절), `nuriteo_sigtake`(8.4절), `nuriteo_fcntl_lock`(`fcntl`의 레코드 잠금 세 명령. `struct flock`을 값으로 받는다), `nuriteo_fork`와 `nuriteo_exec`(CPU 번역기 안의 프로그램이 부르는 `fork`와 `execve`. [G4 계획](virtual-kernel-g4.md) 4절), `nuriteo_shared_map`, `nuriteo_shared_ready`, `nuriteo_shared_unmap`(프로세스들이 함께 보는 메모리의 페이지를 받고, 파일에서 채웠다고 알리고, 놓는다. [공유 메모리](shared-memory.md)) 아홉이다.
 
 **플랫폼 정체성은 ABI와 따로 정한다.** 구조체 배치는 aarch64이지만 Node가 보고하는 아키텍처는 `wasm32`다. 이 값들은 실제 npm과 Vite로 정했다(P6 실험, 호스트 Node 24.17과 npm 11.13).
 
@@ -341,11 +341,11 @@ Linux와 다른 점은 넷이다. id와 능력은 스레드가 아니라 프로�
 
 기다림은 다른 호출과 같다. 큐가 찼거나, 찾는 종류의 메시지가 없거나, 세마포어가 모자라면 호출은 객체의 대기 키(`WaitKey::Ipc`)에 걸리고, 객체가 바뀔 때마다 처음부터 다시 돈다. `semop`의 연산들은 모두 될 때만 한꺼번에 일어난다. 객체를 지우면 기다리던 호출이 `EIDRM`으로 끝난다. `SEM_UNDO`로 한 연산은 프로세스가 끝날 때 되돌린다.
 
-공유 메모리 세그먼트는 `/dev/shm`의 파일 시스템에 만든 이름 없는 파일이다. 커널은 메모리를 매핑하지 않으므로 `shmat`은 붙은 수를 세고 그 파일의 디스크립터를 돌려주며, 실행기가 공유 파일 매핑과 같은 방법으로 매핑한다(`elf/shared.ts`). 그래서 한계도 같다. 같은 세그먼트에 붙은 프로세스들은 서로의 변경을 `shmdt`, `msync`, 종료로 파일에 써진 뒤에야 본다. `IPC_RMID`로 지운 세그먼트는 마지막으로 붙은 프로세스가 떼거나 끝날 때 사라진다.
+공유 메모리 세그먼트는 `/dev/shm`의 파일 시스템에 만든 이름 없는 파일이다. 커널은 메모리를 매핑하지 않으므로 `shmat`은 붙은 수를 세고 그 파일의 디스크립터를 돌려주며, 실행기가 공유 파일 매핑과 같은 방법으로 매핑한다(`elf/shared.ts`). 같은 세그먼트에 붙은 프로세스들은 같은 페이지를 받아 서로의 변경을 바로 본다([공유 메모리](shared-memory.md)). 주소를 주고 붙인 세그먼트는 프로세스 자신의 사본이고, 그때는 `shmdt`, `msync`, 종료로 파일에 써진 뒤에야 다른 프로세스가 본다. `IPC_RMID`로 지운 세그먼트는 마지막으로 붙은 프로세스가 떼거나 끝날 때 사라진다.
 
 프레임은 리눅스의 인자와 조금 다르다. 메시지의 종류와 본문을 따로 받고(리눅스는 `long` 뒤에 본문이 붙은 한 덩이다), `msgctl`, `semctl`, `shmctl`은 읽을 것과 쓸 것을 다른 인자로 받는다. `shmat`은 주소 대신 디스크립터를 돌려주고 `shmdt`는 주소 대신 id를 받는다. ELF 실행기가 리눅스의 모양에서 옮긴다.
 
-리눅스와 다른 점: 세마포어 집합은 256개까지다. `MSG_COPY`와 `IPC_INFO` 계열 명령이 없다. IPC 이름 공간은 하나다. 공유 메모리 세그먼트는 프로세스 사이에서 바로 보이지 않는다(파일 없이 `mmap`한 공유 메모리는 바로 보인다. [공유 메모리](shared-memory.md)). POSIX 메시지 큐는 아직 없다.
+리눅스와 다른 점: 세마포어 집합은 256개까지다. `MSG_COPY`와 `IPC_INFO` 계열 명령이 없다. IPC 이름 공간은 하나다. 주소를 주고 붙인 공유 메모리 세그먼트는 프로세스 사이에서 바로 보이지 않는다. POSIX 메시지 큐는 아직 없다.
 
 ### 6.12 POSIX 메시지 큐
 

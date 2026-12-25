@@ -555,6 +555,13 @@ impl Sys<'_> {
         for file in self.ipc.detach_all(pid, seconds) {
             self.vfs.release(Vnode::Inode(file));
         }
+        let (files, woken) = self.ipc.arena.settle();
+        for file in files {
+            self.vfs.release(Vnode::Inode(file));
+        }
+        for key in woken {
+            self.wake(key);
+        }
         for (_, entry) in fds.into_entries() {
             self.release(entry.file);
         }

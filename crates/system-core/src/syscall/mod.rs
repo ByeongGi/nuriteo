@@ -105,6 +105,7 @@ pub(crate) fn dispatch(
         Syscall::Openat(a) => cx.open_waiting(a),
         Syscall::Msgsnd(a) => cx.msgsnd(a),
         Syscall::IoGetevents(a) => cx.io_getevents(a.ctx_id, a.min_nr, a.events, a.timeout),
+        Syscall::NuriteoSharedMap(a) => cx.shared_map(a.fd, a.offset, a.pages),
         Syscall::Tee(a) => cx.tee(a.fd_in, a.fd_out, a.len, a.flags),
         Syscall::MqTimedsend(a) => cx.mq_timedsend(a.mqdes, a.msg, a.prio, a.abs_timeout),
         Syscall::MqTimedreceive(a) => cx.mq_timedreceive(a.mqdes, a.msg, a.prio, a.abs_timeout),
@@ -366,8 +367,8 @@ impl Cx<'_> {
             Syscall::NuriteoSigtake(a) => cx.sigtake(a.info),
             Syscall::NuriteoSpawn(a) => cx.spawn(a),
             Syscall::NuriteoFork(a) => cx.fork(a.token),
-            Syscall::NuriteoSharedMap(a) => cx.shared_map(a.fd, a.offset, a.pages),
             Syscall::NuriteoSharedUnmap(a) => cx.shared_unmap(a.page, a.pages),
+            Syscall::NuriteoSharedReady(a) => cx.shared_ready(a.page),
             Syscall::Unimplemented(_) => Err(Errno::ENOSYS),
             Syscall::Ioctl(_)
             | Syscall::Wait4(_)
@@ -388,6 +389,7 @@ impl Cx<'_> {
             | Syscall::Openat(_)
             | Syscall::Msgsnd(_)
             | Syscall::IoGetevents(_)
+            | Syscall::NuriteoSharedMap(_)
             | Syscall::Tee(_)
             | Syscall::MqTimedsend(_)
             | Syscall::MqTimedreceive(_)

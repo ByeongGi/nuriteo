@@ -23,7 +23,7 @@ import type { SyncInvoker, Sys } from "../../../protocol/src/sys/index.ts";
 import { fork } from "./fork.ts";
 import type { Cloned } from "./fork.ts";
 import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
-import { mapShared, releaseShared, segmentAt, syncAllShared, syncShared } from "./shared.ts";
+import { mapFar, mapShared, releaseShared, segmentAt, syncAllShared, syncShared } from "./shared.ts";
 import { inWindow, Window, WINDOW } from "./window.ts";
 import type { Machine } from "./machine.ts";
 import { PAGE, pageUp } from "./space.ts";
@@ -1223,6 +1223,11 @@ function mmap(host: ElfHost): number {
   if (anonymous && (flags & MAP_SHARED) !== 0 && !fixed && !reserved && host.window.available) {
     return host.window.map(length);
   }
+  // A file mapped shared for writing is there too, with every process that maps it.
+  if (shared && !fixed) {
+    const far = mapFar(host, fd, offset, length, (addr) => loadFile(host, fd, offset, addr, length));
+    if (far !== undefined) return far;
+  }
   let at: number | undefined;
   if (fixed) {
     if ((flags & MAP_FIXED_NOREPLACE) !== 0 && !host.space.free(hint, hint + pageUp(length))) return -ERRNO.EEXIST;
@@ -1292,7 +1297,10 @@ function mremap(host: ElfHost): number {
     // Shared memory stays where every process that has it finds it: it shrinks, and no more.
     if (!host.window.holds(old, oldLength)) return -ERRNO.EFAULT;
     if (newLength > oldLength) return -ERRNO.ENOMEM;
-    if (newLength < oldLength) host.window.unmap(old + newLength, oldLength - newLength);
+    if (newLength < oldLength) {
+      releaseShared(host, old + newLength, oldLength - newLength);
+      host.window.unmap(old + newLength, oldLength - newLength);
+    }
     return old;
   }
   if (!host.space.has(old, oldLength)) return -ERRNO.EFAULT;
@@ -2144,9 +2152,13 @@ function shmat(host: ElfHost): number {
     syncAllShared(host);
     const size = host.sys.fstat(fd).st_size;
     const length = pageUp(size);
-    const at = attachAt(host, hint, flags, length);
+    const writable = (flags & IPC.SHM_RDONLY) === 0;
+    // Where the runner chooses the address, every process attached finds the same pages.
+    const far =
+      hint === 0 ? mapFar(host, fd, 0, length, (addr) => loadFile(host, fd, 0, addr, size), id, writable) : undefined;
+    const at = far ?? attachAt(host, hint, flags, length);
     result = at;
-    if (at >= 0) {
+    if (far === undefined && at >= 0) {
       loadFile(host, fd, 0, at, size);
       const failed = mapShared(host, fd, 0, at, length, id, (flags & IPC.SHM_RDONLY) === 0);
       if (failed !== 0) {
@@ -2163,11 +2175,12 @@ function shmat(host: ElfHost): number {
 
 /** `shmdt`: what the program changed is written back, and the kernel is told by the segment's id. */
 function shmdt(host: ElfHost): number {
-  const addr = host.near(0);
+  const addr = host.ptr(0);
   const attached = segmentAt(host, addr);
   if (attached === undefined) return -ERRNO.EINVAL;
   releaseShared(host, addr, attached.length);
-  host.space.unmap(addr, attached.length);
+  if (inWindow(addr)) host.window.unmap(addr, attached.length);
+  else host.space.unmap(addr, attached.length);
   return host.invoke(NR.shmdt, [attached.id]);
 }
 
@@ -2545,8 +2558,8 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     NR.munmap,
     (host) => {
       const [addr, length] = [host.ptr(0), host.count(1)];
-      if (inWindow(addr)) return host.window.unmap(addr, length);
       releaseShared(host, addr, length);
+      if (inWindow(addr)) return host.window.unmap(addr, length);
       return host.space.unmap(addr, length) ? 0 : -ERRNO.ENOMEM;
     }
   ],
@@ -2556,8 +2569,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [
     NR.msync,
     (host) => {
-      // Shared memory with no file has nothing to be written to.
-      if (!inWindow(host.ptr(0))) syncShared(host, host.ptr(0), host.count(1));
+      syncShared(host, host.ptr(0), host.count(1));
       return 0;
     }
   ],

@@ -222,6 +222,7 @@ impl Cx<'_> {
         for file in self.ipc.detach_all(pid, seconds) {
             self.vfs.release(Vnode::Inode(file));
         }
+        self.arena_settle();
         self.become_image(&image);
         // The new runner's channel starts with no signal raised; the kernel's settle raises it again.
         self.tasks

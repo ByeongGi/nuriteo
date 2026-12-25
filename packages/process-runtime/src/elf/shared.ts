@@ -1,35 +1,43 @@
 /**
- * Writable shared mappings of files. The guest's memory is the process's own, so a mapping
- * is a copy of the file, and what the program writes to it goes back to the file when the
- * kernel is asked: at `msync`, at `munmap`, when the process exits or executes another
- * program. Only the pages the program changed are written, found by comparing with a copy
- * kept from when the file was read; what others wrote to the rest of the file stays.
+ * Writable shared mappings of files. No memory is the file's own pages, so a mapping holds
+ * what was read from the file, and what the program writes to it goes back to the file when
+ * the kernel is asked: at `msync`, at `munmap`, when the process exits or executes another
+ * program. Only the pages that changed are written, found by comparing with a copy kept from
+ * when the file was read; what others wrote to the rest of the file stays.
  *
- * What Linux does that this does not: another process's writes to the file never show in a
- * mapping already made, two processes that map a file see each other's changes only through
- * the file, and a process killed by a signal writes nothing back.
+ * Where the runner chooses the address, the mapping is in the memory processes share
+ * (elf/window.ts), with its copy after it: every process that maps the same part of the file
+ * with the same length has the same pages, and sees at once what the others store. At an
+ * address the program chose, when the file is already mapped with another length, and for a
+ * second mapping of the same part in one process, the mapping is in the process's own memory,
+ * and then two processes see each other's changes only through the file.
  *
- * The table of mappings and the copies are in pages of the guest's memory that the program
- * was not told of, so every thread has them and a forked child gets its own. Each mapping
- * holds a descriptor of its file, a duplicate the program does not know: one that closes
- * every descriptor it has closes these, and then nothing is written back.
+ * What Linux does that this does not: what another process writes to the file with `write`
+ * never shows in a mapping already made, and a process killed by a signal writes nothing
+ * back, so what was stored to a mapping is lost when every process that had it was killed.
+ *
+ * The table of mappings is in a page of the guest's memory that the program was not told of,
+ * so every thread has it and a forked child gets its own. Each mapping holds a descriptor of
+ * its file, a duplicate the program does not know: one that closes every descriptor it has
+ * closes these, and then nothing is written back.
  *
  * A System V shared memory segment is such a mapping of the file the kernel keeps for it
- * (`shmat`), so it has the same limits: processes attached to one segment see each other's
- * changes only once they are written back. A segment attached read-only is in the table
- * too, with no descriptor and no copy, so that `shmdt` finds it.
- *
- * Memory mapped shared with no file is not here: processes see one another's stores to it
- * at once (elf/window.ts).
+ * (`shmat`). A segment attached read-only is in the table too, with no descriptor, so that
+ * `shmdt` finds it.
  */
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
 import type { ElfHost } from "./host.ts";
 import { PAGE, pageUp } from "./space.ts";
+import { WINDOW } from "./window.ts";
 
 const { fcntl: F, open: O } = SYSCALL_FLAGS;
 
-/** The table: a lock, then entries of the address, length, descriptor, copy, file offset and segment. */
+/**
+ * The table: a lock, then entries of the address, length, descriptor, copy, file offset,
+ * segment, and whether the two addresses are of the memory processes share, counted from its
+ * start.
+ */
 const LOCK = 0;
 const FIRST = 32;
 const ENTRY = 32;
@@ -48,6 +56,8 @@ type Entry = {
   offset: number;
   /** The id of the System V segment attached here, or -1. */
   segment: number;
+  /** Whether the mapping and its copy are in the memory processes share. */
+  far: boolean;
 };
 
 function quiet<T>(work: () => T): T | undefined {
@@ -77,27 +87,34 @@ function withTable<T>(
   const lock = table / 4 + LOCK;
   while (Atomics.compareExchange(words, lock, 0, 1) !== 0) Atomics.wait(words, lock, 1, 10);
   try {
-    const read = (at: number): Entry => ({
-      at,
-      addr: view.getUint32(at, true),
-      length: view.getUint32(at + 4, true),
-      fd: view.getInt32(at + 8, true),
-      copy: view.getUint32(at + 12, true),
-      offset: Number(view.getBigUint64(at + 16, true)),
-      segment: view.getInt32(at + 24, true) - 1
-    });
+    const read = (at: number): Entry => {
+      const far = view.getUint32(at + 28, true) !== 0;
+      const copy = view.getUint32(at + 12, true);
+      return {
+        at,
+        addr: view.getUint32(at, true) + (far ? WINDOW : 0),
+        length: view.getUint32(at + 4, true),
+        fd: view.getInt32(at + 8, true),
+        copy: far && copy !== 0 ? copy + WINDOW : copy,
+        offset: Number(view.getBigUint64(at + 16, true)),
+        segment: view.getInt32(at + 24, true) - 1,
+        far
+      };
+    };
     const all = Array.from({ length: ENTRIES }, (_, index) => read(table + FIRST + index * ENTRY));
     const result = work(
       all.filter((entry) => entry.length !== 0),
       () => all.find((entry) => entry.length === 0)
     );
     for (const entry of all) {
-      view.setUint32(entry.at, entry.addr, true);
+      const base = entry.far && entry.length !== 0 ? WINDOW : 0;
+      view.setUint32(entry.at, entry.addr - base, true);
       view.setUint32(entry.at + 4, entry.length, true);
       view.setInt32(entry.at + 8, entry.fd, true);
-      view.setUint32(entry.at + 12, entry.copy, true);
+      view.setUint32(entry.at + 12, entry.copy === 0 ? 0 : entry.copy - base, true);
       view.setBigUint64(entry.at + 16, BigInt(entry.offset), true);
       view.setInt32(entry.at + 24, entry.segment + 1, true);
+      view.setUint32(entry.at + 28, base === 0 ? 0 : 1, true);
     }
     return result;
   } finally {
@@ -109,7 +126,8 @@ function withTable<T>(
 /** Writes the pages of `[start, end)` that changed since they were read or last written, up to the file's end. */
 function write(host: ElfHost, entry: Entry, start: number, end: number): void {
   if (entry.fd < 0) return;
-  const { bytes } = host;
+  // The mapping and its copy, in the process's memory or in the one processes share.
+  const [bytes, base] = entry.far ? [host.window.bytes, WINDOW] : [host.bytes, 0];
   const size = quiet(() => host.sys.fstat(entry.fd).st_size);
   if (size === undefined) return;
   for (let page = start; page < end; page += PAGE) {
@@ -117,8 +135,8 @@ function write(host: ElfHost, entry: Entry, start: number, end: number): void {
     const length = Math.min(PAGE, end - page, size - (entry.offset + delta));
     if (length <= 0) return;
     const [now, was] = [
-      bytes.subarray(page, page + length),
-      bytes.subarray(entry.copy + delta, entry.copy + delta + length)
+      bytes.subarray(page - base, page - base + length),
+      bytes.subarray(entry.copy - base + delta, entry.copy - base + delta + length)
     ];
     if (now.every((byte, index) => byte === was[index])) continue;
     // A copy: the kernel is given bytes that no thread changes meanwhile.
@@ -147,7 +165,7 @@ export function mapShared(
     withTable(host, true, (_entries, free) => {
       const entry = free();
       if (entry === undefined) return false;
-      Object.assign(entry, { addr, length: size, fd: kept, copy, offset, segment });
+      Object.assign(entry, { addr, length: size, fd: kept, copy, offset, segment, far: false });
       return true;
     }) === true;
   if (!writable) return add(-1, 0) ? 0 : -ERRNO.ENOMEM;
@@ -165,6 +183,62 @@ export function mapShared(
   }
   host.bytes.copyWithin(copy, addr, addr + size);
   return 0;
+}
+
+/**
+ * Maps `length` bytes of `fd` from `offset` in the memory processes share, where every process
+ * that maps them finds the same pages: their address, a negative errno, or undefined when
+ * they cannot be there and the caller maps them in the process's own memory. `fill` reads the
+ * file to an address, for the first process to map it. `segment` and `writable` are as for
+ * `mapShared`.
+ */
+export function mapFar(
+  host: ElfHost,
+  fd: number,
+  offset: number,
+  length: number,
+  fill: (addr: number) => void,
+  segment = -1,
+  writable = true
+): number | undefined {
+  if (!host.window.available) return undefined;
+  if (writable && (host.sys.fcntl(fd, F.F_GETFL, 0) & O.O_ACCMODE) !== O.O_RDWR) return -ERRNO.EACCES;
+  const size = pageUp(length);
+  const got = host.window.mapFile(fd, offset, size);
+  if (typeof got === "number") return undefined;
+  const { addr } = got;
+  // What the file held is after the mapping: pages the program was not given.
+  const copy = addr + size;
+  let kept: number | undefined;
+  try {
+    if (got.fill) {
+      fill(addr);
+      const bytes = host.window.bytes;
+      bytes.copyWithin(copy - WINDOW, addr - WINDOW, addr - WINDOW + size);
+      host.window.ready(addr);
+    }
+    if (writable) {
+      kept =
+        quiet(() => host.sys.fcntl(fd, F.F_DUPFD_CLOEXEC, DESCRIPTORS_FROM)) ??
+        quiet(() => host.sys.fcntl(fd, F.F_DUPFD_CLOEXEC, 0));
+    }
+    const descriptor = kept ?? -1;
+    const added =
+      (!writable || kept !== undefined) &&
+      withTable(host, true, (_entries, free) => {
+        const entry = free();
+        if (entry === undefined) return false;
+        Object.assign(entry, { addr, length: size, fd: descriptor, copy, offset, segment, far: true });
+        return true;
+      }) === true;
+    if (added) return addr;
+  } catch (error) {
+    host.window.unmap(addr, size);
+    throw error;
+  }
+  if (kept !== undefined) quiet(() => host.sys.close(kept));
+  host.window.unmap(addr, size);
+  return -ERRNO.ENOMEM;
 }
 
 /** The System V segment attached at `addr` and the length of the attachment, for `shmdt`. */
@@ -207,7 +281,8 @@ export function releaseShared(host: ElfHost, addr: number, length: number): void
       if (from >= to) continue;
       const inside = from > entry.addr && to < last;
       write(host, entry, inside ? entry.addr : from, inside ? last : to);
-      const kept = entry.copy !== 0;
+      // A copy in the memory processes share goes with the pages, which the kernel takes back.
+      const kept = entry.copy !== 0 && !entry.far;
       if (inside || (from === entry.addr && to === last)) {
         if (entry.fd >= 0) quiet(() => host.sys.close(entry.fd));
         if (kept) freed.push([entry.copy, entry.length]);
@@ -218,7 +293,7 @@ export function releaseShared(host: ElfHost, addr: number, length: number): void
         Object.assign(entry, {
           addr: to,
           length: entry.length - cut,
-          copy: kept ? entry.copy + cut : 0,
+          copy: entry.copy === 0 ? 0 : entry.copy + cut,
           offset: entry.offset + cut
         });
       } else {
