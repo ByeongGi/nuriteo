@@ -707,6 +707,24 @@ impl Cx<'_> {
         self.set_cwd(node);
         Ok(0)
     }
+
+    /// Makes a directory the `/` of the caller and of the processes it starts from then on.
+    /// The working directory stays where it is, as on Linux, and so do open descriptors.
+    pub(super) fn chroot(&mut self, path: &[u8]) -> SysResult {
+        let node = self.resolve_at(DirFd::Cwd, path, Follow::Yes)?;
+        let walker = self.walker();
+        if !walker.attr(node).is_dir() {
+            return Err(Errno::ENOTDIR);
+        }
+        if !walker.permits(node, MAY_EXEC) {
+            return Err(Errno::EACCES);
+        }
+        if !self.cred().can(cap::SYS_CHROOT) {
+            return Err(Errno::EPERM);
+        }
+        self.set_root(node);
+        Ok(0)
+    }
 }
 
 fn nsec_valid(nsec: i64) -> bool {

@@ -2,7 +2,7 @@
  * Servers of Alpine Linux for riscv64, as Alpine built them, at `/`: Redis and nginx listen on
  * the loopback address and answer clients that are other processes of the same machine, and
  * PostgreSQL, a process for each client over memory they all share, answers `psql` on a
- * socket in the file system.
+ * socket in the file system, and the OpenSSH server, started by root, lets a user in by key.
  *
  * Needs `pnpm build:elf-fixtures`.
  */
@@ -190,6 +190,62 @@ ROLLBACK
 0
 `;
 
+/** What root does for the OpenSSH server: its user, its empty root, the host's keys, the server. */
+const SSHD = `set -e
+echo 'sshd:x:22:22:sshd:/dev/null:/sbin/nologin' >> /etc/passwd
+echo 'sshd:x:22:' >> /etc/group
+mkdir -p /var/empty
+ssh-keygen -A > /dev/null 2>&1
+/usr/sbin/sshd -p 2222 -o ListenAddress=127.0.0.1 -o AllowTcpForwarding=yes -E /tmp/sshd.log
+chmod 644 /tmp/sshd.log
+`;
+
+/**
+ * A user of the OpenSSH server: a key of their own, commands, a status, a pipe, a terminal,
+ * a login refused, files copied by scp and sftp, and a port forwarded through the connection.
+ */
+const SSH = `set -e
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
+cp ~/.ssh/id_ed25519.pub ~/.ssh/authorized_keys
+printf 'Host box\n  HostName 127.0.0.1\n  Port 2222\n  User user\n  StrictHostKeyChecking accept-new\n  BatchMode yes\n  LogLevel ERROR\n' > ~/.ssh/config
+ssh box 'echo hello over ssh; id -un; echo $SSH_CONNECTION | cut -d" " -f1,3'
+ssh box 'exit 7' || echo "the remote status: $?"
+echo 'through a pipe' | ssh box 'tr a-z A-Z'
+ssh -tt box 'tty; echo on a terminal' < /dev/null | tr -d '\r'
+ssh root@127.0.0.1 -p 2222 -o BatchMode=yes -o StrictHostKeyChecking=no -o LogLevel=ERROR true > /tmp/refused 2>&1 || echo "as another user: $?"
+tr -d '\\r' < /tmp/refused
+seq 1 20000 > /tmp/numbers
+scp -q /tmp/numbers box:/tmp/copied
+cmp /tmp/numbers /tmp/copied && echo 'scp: the same bytes'
+printf 'put /tmp/numbers /tmp/by-sftp\nls -1 /tmp/by-sftp\n' | sftp -q -b - box
+cmp /tmp/numbers /tmp/by-sftp && echo 'sftp: the same bytes'
+(echo 'from a forwarded port' | nc -l -p 7000 127.0.0.1 > /dev/null 2>&1 &)
+sleep 0.3
+ssh -f -N -L 7001:127.0.0.1:7000 box
+sleep 0.5
+nc 127.0.0.1 7001 < /dev/null
+grep -c 'Accepted publickey for user' /tmp/sshd.log
+`;
+
+const SSH_OUTPUT = `hello over ssh
+user
+127.0.0.1 127.0.0.1
+the remote status: 7
+THROUGH A PIPE
+/dev/pts/0
+on a terminal
+as another user: 255
+root@127.0.0.1: Permission denied (publickey,password,keyboard-interactive).
+scp: the same bytes
+sftp> put /tmp/numbers /tmp/by-sftp
+sftp> ls -1 /tmp/by-sftp
+/tmp/by-sftp
+sftp: the same bytes
+from a forwarded port
+7
+`;
+
 const fixtures = requireElfFixtures();
 const rv64 = await compileEmulator(fs.readFileSync(fixtures.emulator));
 const machine = await bootMachine(undefined, [], { rv64 });
@@ -234,7 +290,14 @@ try {
   console.log(
     `  ok PostgreSQL: a new cluster, clients at once, an index, a join, a query by two workers, a rollback, a restart (${Math.round(performance.now() - started)} ms)`
   );
+
+  started = performance.now();
+  assert.equal(await run(root, ["sh", "-c", SSHD], "/bin/sh"), "");
+  assert.equal(await run(machine, ["sh", "-c", SSH], "/bin/sh"), SSH_OUTPUT);
+  console.log(
+    `  ok OpenSSH: a login by key, commands, a terminal, a refused login, scp, sftp, a forwarded port (${Math.round(performance.now() - started)} ms)`
+  );
 } finally {
   await shutdown(machine);
 }
-console.log("servers of Alpine Linux as packaged: Redis, nginx, PostgreSQL");
+console.log("servers of Alpine Linux as packaged: Redis, nginx, PostgreSQL, OpenSSH");

@@ -114,6 +114,8 @@ impl Kernel {
     ) -> Result<Self, SeedError> {
         let mut vfs = Vfs::new(host.now(), root, tmp)?;
         let root = vfs.root();
+        // Init holds it twice: as its working directory and as its root.
+        vfs.acquire(root);
         vfs.acquire(root);
         Ok(Self {
             tasks: Tasks::new(root, host.monotonic()),
@@ -398,7 +400,8 @@ impl Kernel {
         image: ProcessImage,
         root: bool,
     ) -> Option<TaskId> {
-        let cwd = self.tasks.live(parent)?.cwd;
+        let from = self.tasks.live(parent)?;
+        let (cwd, root_dir) = (from.cwd, from.root);
         let child = Child {
             image,
             fds: FdTable::default(),
@@ -409,6 +412,7 @@ impl Kernel {
         };
         let task = self.tasks.spawn(parent, child);
         self.vfs.acquire(cwd);
+        self.vfs.acquire(root_dir);
         Some(task)
     }
 
@@ -448,6 +452,7 @@ impl Kernel {
             tasks: &self.tasks,
             pid: Pid::INIT,
             cred: self.tasks.get(Pid::INIT).expect("init lives").cred,
+            root: self.vfs.root(),
         };
         let mut hops = 0;
         let parent = walker.walk(self.vfs.root(), path, &mut hops)?;

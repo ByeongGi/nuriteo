@@ -360,6 +360,8 @@ pub(crate) struct Process {
     pub(crate) pgid: Pid,
     pub(crate) sid: Pid,
     pub(crate) cwd: Vnode,
+    /// Where `/` is for this process: the root of the namespace until it calls `chroot`.
+    pub(crate) root: Vnode,
     pub(crate) umask: Mode,
     /// The nice value, -20 to 19: kept and reported, with no effect on scheduling.
     pub(crate) nice: i32,
@@ -476,6 +478,7 @@ impl Tasks {
                 pgid: pid,
                 sid: pid,
                 cwd: init_cwd,
+                root: init_cwd,
                 umask: Mode::new(DEFAULT_UMASK),
                 nice: 0,
                 personality: 0,
@@ -521,6 +524,7 @@ impl Tasks {
             pgid: from.pgid,
             sid: from.sid,
             cwd: from.cwd,
+            root: from.root,
             umask: from.umask,
             nice: from.nice,
             personality: from.personality,

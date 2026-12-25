@@ -244,6 +244,7 @@ impl Cx<'_> {
             Syscall::Fallocate(a) => cx.fallocate(a.fd, a.mode, a.offset, a.len),
             Syscall::Getcwd(a) => cx.getcwd(a.buf),
             Syscall::Chdir(a) => cx.chdir(a.path.as_bytes()),
+            Syscall::Chroot(a) => cx.chroot(a.path.as_bytes()),
             Syscall::Fchdir(a) => cx.fchdir(a.fd),
             Syscall::Dup(a) => cx.dup(a.oldfd),
             Syscall::Dup3(a) => cx.dup3(a.oldfd, a.newfd, a.flags.0),
@@ -483,6 +484,7 @@ impl Cx<'_> {
             tasks: self.tasks,
             pid: self.pid,
             cred: self.fs_cred(),
+            root: self.proc().root,
         }
     }
 
@@ -558,7 +560,7 @@ impl Cx<'_> {
     /// The directory a relative path starts from.
     fn base(&self, dirfd: DirFd, path: &[u8]) -> Result<Vnode, Errno> {
         if path.first() == Some(&b'/') {
-            return Ok(self.vfs.root());
+            return Ok(self.proc().root);
         }
         self.dirfd_node(dirfd, Require::Directory)
     }
@@ -624,6 +626,12 @@ impl Cx<'_> {
     fn set_cwd(&mut self, dir: Vnode) {
         self.vfs.acquire(dir);
         let old = std::mem::replace(&mut self.proc_mut().cwd, dir);
+        self.vfs.release(old);
+    }
+
+    fn set_root(&mut self, dir: Vnode) {
+        self.vfs.acquire(dir);
+        let old = std::mem::replace(&mut self.proc_mut().root, dir);
         self.vfs.release(old);
     }
 }
