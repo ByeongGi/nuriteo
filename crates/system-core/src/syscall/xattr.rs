@@ -75,7 +75,7 @@ impl Cx<'_> {
 
     /// Whether the caller may change the attribute `name` of `id`.
     fn may_set_xattr(&self, id: InodeId, name: &[u8]) -> Result<(), Errno> {
-        let cred = self.cred();
+        let cred = self.fs_cred();
         let attr = self.vfs.inode_attr(id);
         match space(name)? {
             Space::Trusted | Space::Security if !cred.can(cap::SYS_ADMIN) => Err(Errno::EPERM),

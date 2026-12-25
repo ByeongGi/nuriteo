@@ -3,6 +3,7 @@
 use super::{Cx, SysResult, count};
 use crate::abi::{ClockId, Errno, Gid, Sysinfo, Timespec, Timeval, Timezone, Tms, Utsname};
 use crate::identity;
+use crate::task::caps::cap;
 use crate::time::ticks;
 
 /// Resolution of the high-resolution clocks.
@@ -16,18 +17,118 @@ const COARSE_RES: Timespec = Timespec {
     tv_nsec: 1_000_000,
 };
 
+/// The longest host or domain name: a field of `utsname` less its terminator.
+const NAME_MAX: usize = 64;
+const SYSLOG_READ_ALL: i32 = 3;
+const SYSLOG_READ_CLEAR: i32 = 4;
+const SYSLOG_CLEAR: i32 = 5;
+const SYSLOG_CONSOLE_LEVEL: i32 = 8;
+const SYSLOG_SIZE_BUFFER: i32 = 10;
+/// The size `syslog` reports for the log buffer.
+const LOG_BUFFER: i64 = 1 << 14;
+const RUSAGE_SELF: i32 = 0;
+const RUSAGE_CHILDREN: i32 = -1;
+const RUSAGE_THREAD: i32 = 1;
+
+/// A name as a field of `utsname`.
+fn uts_bytes(name: &[u8]) -> [u8; 65] {
+    let mut field = [0; 65];
+    field[..name.len()].copy_from_slice(name);
+    field
+}
+
 impl Cx<'_> {
     pub(super) fn uname(&mut self, out: &mut [u8]) -> SysResult {
         Utsname {
             sysname: uts_field(identity::SYSNAME),
-            nodename: uts_field(identity::NODENAME),
+            nodename: uts_bytes(&self.vfs.names[0]),
             release: uts_field(identity::RELEASE),
             version: uts_field(identity::VERSION),
             machine: uts_field(identity::MACHINE),
-            domainname: uts_field(identity::DOMAINNAME),
+            domainname: uts_bytes(&self.vfs.names[1]),
         }
         .encode(out);
         Ok(0)
+    }
+
+    /// `sethostname` (`which` 0) and `setdomainname` (1).
+    pub(super) fn set_name(&mut self, which: usize, name: &[u8]) -> SysResult {
+        if !self.cred().can(cap::SYS_ADMIN) {
+            return Err(Errno::EPERM);
+        }
+        if name.len() > NAME_MAX {
+            return Err(Errno::EINVAL);
+        }
+        self.vfs.names[which] = name.to_vec();
+        Ok(0)
+    }
+
+    /// `personality`: the previous one; `0xffffffff` only asks.
+    pub(super) fn personality(&mut self, persona: u32) -> SysResult {
+        let process = self.proc_mut();
+        let old = process.personality;
+        if persona != u32::MAX {
+            process.personality = persona;
+        }
+        Ok(i64::from(old))
+    }
+
+    /// `syslog`. No message arrives after boot, so the read that waits for one returns 0.
+    pub(super) fn syslog(&mut self, action: i32, buf: &mut [u8]) -> SysResult {
+        let open_to_all = matches!(action, SYSLOG_READ_ALL | SYSLOG_SIZE_BUFFER);
+        // Linux asks who calls before it looks at what is asked.
+        if !open_to_all && !self.cred().can(cap::SYSLOG) && !self.cred().can(cap::SYS_ADMIN) {
+            return Err(Errno::EPERM);
+        }
+        if !(0..=SYSLOG_SIZE_BUFFER).contains(&action) {
+            return Err(Errno::EINVAL);
+        }
+        match action {
+            SYSLOG_READ_ALL | SYSLOG_READ_CLEAR => {
+                // The newest messages that fit, as Linux.
+                let log = &self.vfs.log;
+                let from = log.len().saturating_sub(buf.len());
+                let copied = log.len() - from;
+                buf[..copied].copy_from_slice(&log[from..]);
+                if action == SYSLOG_READ_CLEAR {
+                    self.vfs.log.clear();
+                }
+                Ok(count(copied))
+            }
+            SYSLOG_CLEAR => {
+                self.vfs.log.clear();
+                Ok(0)
+            }
+            // The level arrives where the length does.
+            SYSLOG_CONSOLE_LEVEL if !(1..=8).contains(&buf.len()) => Err(Errno::EINVAL),
+            SYSLOG_SIZE_BUFFER => Ok(LOG_BUFFER),
+            _ => Ok(0),
+        }
+    }
+
+    /// `getrusage`. The kernel splits no system time out of the CPU clock and counts no
+    /// faults or switches: the user time is the CPU time and the rest is zero.
+    pub(super) fn getrusage(&mut self, who: i32, out: &mut [u8]) -> SysResult {
+        let now = self.host.monotonic();
+        let used = match who {
+            RUSAGE_SELF => self.tasks.cpu_time(self.proc(), now),
+            RUSAGE_CHILDREN => self.proc().children_cpu,
+            RUSAGE_THREAD => self.me().cpu.used(now),
+            _ => return Err(Errno::EINVAL),
+        };
+        out.fill(0);
+        out[..8].copy_from_slice(&used.tv_sec.to_le_bytes());
+        out[8..16].copy_from_slice(&(used.tv_nsec / 1000).to_le_bytes());
+        Ok(0)
+    }
+
+    /// `swapon` and `swapoff`: nothing is a swap area.
+    pub(super) fn swap(&mut self) -> SysResult {
+        if self.cred().can(cap::SYS_ADMIN) {
+            Err(Errno::EINVAL)
+        } else {
+            Err(Errno::EPERM)
+        }
     }
 
     pub(super) fn sysinfo(&mut self, out: &mut [u8]) -> SysResult {

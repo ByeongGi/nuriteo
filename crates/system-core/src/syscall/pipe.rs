@@ -13,7 +13,7 @@ impl Cx<'_> {
     pub(super) fn pipe2(&mut self, out: &mut [u8], flags: PipeFlags) -> SysResult {
         let id = self.new_file_id();
         let now = self.now();
-        let ino = self.vfs.new_pipe_inode(self.cred(), now);
+        let ino = self.vfs.new_pipe_inode(self.fs_cred(), now);
         let pipe = Rc::new(RefCell::new(Pipe::new(id, ino)));
         self.vfs.pipe_inode_mut(ino).pipe = Rc::downgrade(&pipe);
         let nonblock = flags.bits() & open::O_NONBLOCK;

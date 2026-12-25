@@ -324,6 +324,16 @@ Linux와 다른 점은 다섯이다. id와 능력은 스레드가 아니라 프�
 
 `HOME`은 커널이 정하지 않는다. 터미널과 Studio가 환경으로 넘기고, Node 계층은 환경에 없으면 `/etc/passwd`에서 읽는다.
 
+관리용 호출은 다음과 같다.
+
+- `sethostname`, `setdomainname`: `CAP_SYS_ADMIN`이 있는 프로세스가 64바이트까지 정하고 `uname`이 그것을 보고한다. Linux처럼 권한을 길이보다 먼저 본다.
+- `setfsuid`, `setfsgid`: 파일 접근을 검사하는 사용자와 그룹이다. 실효 id가 바뀔 때마다 그것을 따르고, 따로 정하면 경로 탐색, 파일 생성과 소유, 확장 속성이 그 id로 검사된다(`Cred::for_files`). 호출은 바꾸지 못해도 오류 없이 이전 값을 돌려준다. root가 파일에 대해 다른 사용자가 되면 파일에 대한 권능(`CAP_DAC_OVERRIDE` 등)을 잃는다.
+- `personality`: 값을 간직하고 자식이 물려받는다. 프로그램의 실행에는 영향이 없다.
+- `syslog`: 커널 로그는 부팅 때 쓴 한 줄이다. 전부 읽기와 버퍼 크기는 누구나, 나머지는 `CAP_SYSLOG`가 있어야 한다. 메시지를 기다리는 읽기는 0을 돌려준다.
+- `getrusage`: 프로세스, 기다린 자식들, 호출한 스레드의 CPU 시간을 사용자 시간으로 준다. 나머지 항목은 0이다.
+- `swapon`, `swapoff`: 스왑이 없다. 권한이 없으면 `EPERM`, 있으면 `EINVAL`이다.
+- 시각 설정(`clock_settime`, `settimeofday`, `adjtimex`), `reboot`, 키링, 쿼터, NUMA 호출은 `ENOSYS`이다.
+
 ### 6.11 System V IPC
 
 메시지 큐(`msgget`, `msgsnd`, `msgrcv`, `msgctl`), 세마포어 집합(`semget`, `semop`, `semtimedop`, `semctl`), 공유 메모리 세그먼트(`shmget`, `shmat`, `shmdt`, `shmctl`)는 커널의 객체다(`syscall/ipc.rs`). 키나 id로 찾고, 파일처럼 주인과 모드가 있다. 주인, 만든 사용자, 그룹, 그 밖의 순서로 읽기와 쓰기 비트를 보고 root는 모두 통과한다.

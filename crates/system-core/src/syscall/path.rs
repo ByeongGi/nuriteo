@@ -26,7 +26,7 @@ impl Cx<'_> {
     pub(super) fn openat(&mut self, a: OpenatArgs<'_>) -> SysResult {
         let flags = a.flags;
         let creating = flags.has(open::O_CREAT);
-        let cred = self.cred();
+        let cred = self.fs_cred();
         let mut hops = 0;
         let mut parent = self.walk_at(a.dirfd, a.path.as_bytes(), &mut hops)?;
         if flags.tmpfile() {
@@ -113,7 +113,7 @@ impl Cx<'_> {
         } else {
             0o777
         };
-        let cred = self.cred();
+        let cred = self.fs_cred();
         let id = Vnode::Inode(self.memory_file(perm, cred)?);
         let cloexec = if flags & MFD_CLOEXEC != 0 {
             open::O_CLOEXEC
@@ -158,7 +158,7 @@ impl Cx<'_> {
             | FileType::Socket
             | FileType::Anon => {}
         }
-        let cred = self.cred();
+        let cred = self.fs_cred();
         if !created && !attr.permits(cred, want) {
             return Err(Errno::EACCES);
         }
@@ -235,7 +235,7 @@ impl Cx<'_> {
     }
 
     pub(super) fn mkdirat(&mut self, a: MkdiratArgs<'_>) -> SysResult {
-        let cred = self.cred();
+        let cred = self.fs_cred();
         let parent = self.walk_at(a.dirfd, a.path.as_bytes(), &mut 0)?;
         let walker = self.walker();
         let Some(name) = parent.name() else {
@@ -274,7 +274,7 @@ impl Cx<'_> {
             Some(pipe) => pipe,
             None => {
                 let now = self.now();
-                let ino = self.vfs.new_pipe_inode(self.cred(), now);
+                let ino = self.vfs.new_pipe_inode(self.fs_cred(), now);
                 let mut pipe = Pipe::new(self.new_file_id(), ino);
                 (pipe.readers, pipe.writers) = (0, 0);
                 let pipe = Rc::new(RefCell::new(pipe));
@@ -329,7 +329,7 @@ impl Cx<'_> {
 
     /// `mknodat`: a regular file, a named pipe, a socket node, or for root a character device.
     pub(super) fn mknodat(&mut self, a: MknodatArgs<'_>) -> SysResult {
-        let cred = self.cred();
+        let cred = self.fs_cred();
         let kind = match a.mode & mode::S_IFMT {
             0 | mode::S_IFREG => Kind::File,
             mode::S_IFIFO => Kind::Fifo,
@@ -493,7 +493,7 @@ impl Cx<'_> {
         }
         let (old_name, new_name) = (old_name.to_vec(), new_name.to_vec());
         let now = self.now();
-        let cred = self.cred();
+        let cred = self.fs_cred();
         match a.flags {
             RenameFlags::Exchange => self
                 .vfs
@@ -512,7 +512,7 @@ impl Cx<'_> {
 
     pub(super) fn symlinkat(&mut self, a: SymlinkatArgs<'_>) -> SysResult {
         let target = nonempty(a.target.as_bytes())?.to_vec();
-        let cred = self.cred();
+        let cred = self.fs_cred();
         let parent = self.walk_at(a.newdirfd, a.linkpath.as_bytes(), &mut 0)?;
         let name = self.creatable_name(&parent.last, parent.dir, parent.trailing_slash)?;
         self.walker().require_dir_writable(parent.dir)?;
@@ -659,7 +659,7 @@ impl Cx<'_> {
             return Ok(0);
         }
         let walker = self.walker();
-        let owner = self.cred().owns(walker.attr(node).uid);
+        let owner = self.fs_cred().owns(walker.attr(node).uid);
         match times {
             Some(_) if !owner => return Err(Errno::EPERM),
             None if !owner && !walker.permits(node, MAY_WRITE) => return Err(Errno::EACCES),

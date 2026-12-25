@@ -1167,7 +1167,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 184 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 193 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   setxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
   lsetxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
@@ -1238,6 +1238,7 @@ export type Sys = {
   utimensat(dirfd: number, path: Path | null, times: readonly [Timespec, Timespec] | null, flags: number): void;
   capget(pid: number): Uint8Array;
   capset(pid: number, effective: number, permitted: number, inheritable: number): void;
+  personality(persona: number): number;
   exit(status: number): never;
   exit_group(status: number): never;
   waitid(idtype: number, id: number, options: number): { readonly infop: Siginfo; readonly rusage: Rusage };
@@ -1254,6 +1255,7 @@ export type Sys = {
   clock_gettime(clockid: number): Timespec;
   clock_getres(clockid: number): Timespec;
   clock_nanosleep(clockid: number, flags: number, req: Timespec): void;
+  syslog(action: number, len: number): Uint8Array;
   sched_setparam(pid: number, priority: number): void;
   sched_setscheduler(pid: number, policy: number, priority: number): void;
   sched_getscheduler(pid: number): number;
@@ -1284,6 +1286,8 @@ export type Sys = {
   getresuid(): { readonly ruid: number; readonly euid: number; readonly suid: number };
   setresgid(rgid: number, egid: number, sgid: number): void;
   getresgid(): { readonly rgid: number; readonly egid: number; readonly sgid: number };
+  setfsuid(uid: number): number;
+  setfsgid(gid: number): number;
   times(): { readonly ticks: number; readonly buf: Tms };
   setpgid(pid: number, pgid: number): void;
   getpgid(pid: number): number;
@@ -1292,8 +1296,11 @@ export type Sys = {
   getgroups(size: number): Gid[];
   setgroups(list: readonly Gid[]): void;
   uname(): Utsname;
+  sethostname(name: Uint8Array): void;
+  setdomainname(name: Uint8Array): void;
   getrlimit(resource: number): Rlimit;
   setrlimit(resource: number, rlim: Rlimit): void;
+  getrusage(who: number): Uint8Array;
   umask(mask: number): number;
   prctl(option: number, arg2: number, arg3: number, arg4: number, arg5: number): number;
   getcpu(): { readonly cpu: Uint8Array; readonly node: Uint8Array };
@@ -1333,6 +1340,8 @@ export type Sys = {
   shutdown(fd: number, how: number): void;
   sendmsg(fd: number, msg: SendMessage, flags: number): number;
   recvmsg(fd: number, msg: ReceiveRequest, flags: number): ReceivedMessage;
+  swapon(path: Path, flags: number): void;
+  swapoff(path: Path): void;
   rt_tgsigqueueinfo(tgid: number, tid: number, sig: number, info: Siginfo): void;
   accept4(fd: number, flags: number): { readonly fd: number; readonly addr: SockAddr };
   wait4(pid: number, options: number): { readonly pid: number; readonly wstatus: number | null; readonly rusage: Rusage | null };
@@ -1886,6 +1895,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (_room, [pid, effective, permitted, inheritable]) => [pid, effective, permitted, inheritable],
     () => undefined
   ),
+  personality: spec<Sys["personality"]>(
+    92,
+    (_room, [persona]) => [persona],
+    (result) => result.value
+  ),
   exit: spec<Sys["exit"]>(
     93,
     (_room, [status]) => [status],
@@ -1989,6 +2003,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [clockid, flags, input(req_), 0];
     },
     () => undefined
+  ),
+  syslog: spec<Sys["syslog"]>(
+    116,
+    (room, [action, len]) => {
+      const len_ = fit(len, room);
+      return [action, output(len_), len_];
+    },
+    (result) => written(result, 0)
   ),
   sched_setparam: spec<Sys["sched_setparam"]>(
     118,
@@ -2165,6 +2187,16 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (_room) => [output(4), output(4), output(4)],
     (result) => ({ rgid: fields(outputAt(result, 0)).getInt32(0, true), egid: fields(outputAt(result, 1)).getInt32(0, true), sgid: fields(outputAt(result, 2)).getInt32(0, true) })
   ),
+  setfsuid: spec<Sys["setfsuid"]>(
+    151,
+    (_room, [uid]) => [uid],
+    (result) => result.value
+  ),
+  setfsgid: spec<Sys["setfsgid"]>(
+    152,
+    (_room, [gid]) => [gid],
+    (result) => result.value
+  ),
   times: spec<Sys["times"]>(
     153,
     (_room) => [output(Tms.size)],
@@ -2211,6 +2243,22 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (_room) => [output(Utsname.size)],
     (result) => Utsname.decode(outputAt(result, 0))
   ),
+  sethostname: spec<Sys["sethostname"]>(
+    161,
+    (room, [name]) => {
+      const name_ = fitBytes(name, room);
+      return [input(name_), name_.byteLength];
+    },
+    () => undefined
+  ),
+  setdomainname: spec<Sys["setdomainname"]>(
+    162,
+    (room, [name]) => {
+      const name_ = fitBytes(name, room);
+      return [input(name_), name_.byteLength];
+    },
+    () => undefined
+  ),
   getrlimit: spec<Sys["getrlimit"]>(
     163,
     (_room, [resource]) => [resource, output(Rlimit.size)],
@@ -2223,6 +2271,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [resource, input(rlim_)];
     },
     () => undefined
+  ),
+  getrusage: spec<Sys["getrusage"]>(
+    165,
+    (_room, [who]) => [who, output(144)],
+    (result) => outputAt(result, 0).slice()
   ),
   umask: spec<Sys["umask"]>(
     166,
@@ -2483,6 +2536,22 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [fd, msg_, flags];
     },
     (result) => receivedMessage(result, 0)
+  ),
+  swapon: spec<Sys["swapon"]>(
+    224,
+    (_room, [path, flags]) => {
+      const path_ = cstring(path);
+      return [input(path_), flags];
+    },
+    () => undefined
+  ),
+  swapoff: spec<Sys["swapoff"]>(
+    225,
+    (_room, [path]) => {
+      const path_ = cstring(path);
+      return [input(path_)];
+    },
+    () => undefined
   ),
   rt_tgsigqueueinfo: spec<Sys["rt_tgsigqueueinfo"]>(
     240,

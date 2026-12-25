@@ -436,6 +436,10 @@ pub(crate) struct Vfs {
     /// The owners `F_SETOWN` gave open files: whom `SIGIO` goes to when a file with `O_ASYNC`
     /// becomes ready.
     pub(crate) owners: Vec<Owner>,
+    /// The host and domain names `uname` reports, as `sethostname` and `setdomainname` set.
+    pub(crate) names: [Vec<u8>; 2],
+    /// The kernel log `syslog` reads.
+    pub(crate) log: Vec<u8>,
     /// Extended attributes, by inode and name, for as long as the inode lives.
     pub(crate) xattrs: BTreeMap<InodeId, BTreeMap<Vec<u8>, Vec<u8>>>,
     /// The open timerfds, which the tick expires.
@@ -476,6 +480,16 @@ impl Vfs {
             locks: locks::Locks::default(),
             fifos: BTreeMap::new(),
             owners: Vec::new(),
+            names: [
+                crate::identity::NODENAME.as_bytes().to_vec(),
+                crate::identity::DOMAINNAME.as_bytes().to_vec(),
+            ],
+            log: format!(
+                "<5>[    0.000000] Linux version {} {}\n",
+                crate::identity::RELEASE,
+                crate::identity::VERSION
+            )
+            .into_bytes(),
             xattrs: BTreeMap::new(),
             timerfds: crate::file::timerfd::TimerFds::default(),
             pidfds: crate::file::signalfd::PidFds::default(),

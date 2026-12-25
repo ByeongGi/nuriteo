@@ -40,7 +40,12 @@
 #include <sys/syscall.h>
 #include <sys/resource.h>
 #include <sys/ioctl.h>
+#include <sys/fsuid.h>
+#include <sys/klog.h>
+#include <sys/personality.h>
 #include <sys/prctl.h>
+#include <sys/swap.h>
+#include <sys/utsname.h>
 #include <sys/time.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
@@ -128,8 +133,8 @@ static int timers(void) {
 
 static int missing(void) {
   errno = 0;
-  long result = syscall(SYS_personality, 0xffffffffUL);
-  printf("personality %ld %s\n", result, strerror(errno));
+  long result = syscall(SYS_kexec_load, 0, 0, 0, 0);
+  printf("kexec_load %ld %s\n", result, strerror(errno));
   return 0;
 }
 
@@ -805,6 +810,38 @@ static int capabilities(void) {
   return 0;
 }
 
+/* Calls of administration, as a user who is no administrator. */
+static int administration(void) {
+  struct utsname names;
+  uname(&names);
+  printf("a host name: %s\n", names.nodename[0] != 0 ? "yes" : "no");
+  printf("sethostname: %s\n", outcome(sethostname("mine", 4)));
+  printf("sethostname, too long: %s\n", outcome(sethostname("mine", 65)));
+  printf("setdomainname: %s\n", outcome(setdomainname("mine", 4)));
+  uname(&names);
+  printf("the name stays: %s\n", strcmp(names.nodename, "mine") != 0 ? "yes" : "no");
+
+  printf("the execution domain: %d\n", personality(0xffffffff));
+  printf("set: %d\n", personality(ADDR_NO_RANDOMIZE));
+  printf("kept: %s\n", personality(0xffffffff) == ADDR_NO_RANDOMIZE ? "yes" : "no");
+  personality(0);
+
+  int user = (int)geteuid();
+  printf("the filesystem user is the effective one: %s\n", setfsuid(-1) == user ? "yes" : "no");
+  setfsuid(0);
+  printf("a user does not become root for files: %s\n", setfsuid(-1) == user ? "yes" : "no");
+  printf("nor its group: %s\n", (setfsgid(0), setfsgid(-1)) == (int)getegid() ? "yes" : "no");
+
+  printf("clearing the kernel log: %s\n", outcome(klogctl(5, NULL, 0)));
+  struct rusage usage;
+  printf("getrusage: %s\n", outcome(getrusage(RUSAGE_SELF, &usage)));
+  printf("getrusage of the children: %s\n", outcome(getrusage(RUSAGE_CHILDREN, &usage)));
+  printf("getrusage of no one: %s\n", outcome(getrusage(42, &usage)));
+  printf("swapon: %s\n", outcome(swapon("/tmp/no-swap", 0)));
+  printf("swapoff: %s\n", outcome(swapoff("/tmp/no-swap")));
+  return 0;
+}
+
 static volatile sig_atomic_t io_signals;
 
 static void on_io(int number) {
@@ -1021,6 +1058,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "calls") == 0) return composed_calls();
   if (strcmp(mode, "caps") == 0) return capabilities();
   if (strcmp(mode, "sigio") == 0) return signal_driven();
+  if (strcmp(mode, "admin") == 0) return administration();
   if (strcmp(mode, "said") == 0) {
     printf("the new program: %s\n", argc > 2 ? argv[2] : "");
     return 0;

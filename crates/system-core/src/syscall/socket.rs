@@ -54,7 +54,7 @@ impl Cx<'_> {
     fn new_socket(&mut self, domain: Domain, kind: Kind, protocol: u32) -> SocketRef {
         let id = self.new_file_id();
         let now = self.now();
-        let ino = self.vfs.new_socket_inode(self.cred(), now);
+        let ino = self.vfs.new_socket_inode(self.fs_cred(), now);
         let ucred = self.ucred();
         Rc::new(RefCell::new(Socket::new(
             id, ino, domain, kind, protocol, ucred,
@@ -249,7 +249,7 @@ impl Cx<'_> {
                 let dir = Vfs::stored(parent.dir)?;
                 let perm = 0o777 & !self.proc().umask.bits();
                 let now = self.now();
-                let cred = self.cred();
+                let cred = self.fs_cred();
                 let inode =
                     self.vfs
                         .create(dir, name.to_vec(), NodeKind::Socket, perm, cred, now)?;
