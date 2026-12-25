@@ -9,6 +9,7 @@ use crate::file::{FdEntry, FileKind};
 use crate::vfs::locks::{LockKind, Span};
 use crate::vfs::{MAY_EXEC, Vnode};
 use crate::wait::WaitKey;
+use std::rc::Rc;
 
 /// A constant of `struct flock`'s 16-bit fields.
 fn short(value: u32) -> i16 {
@@ -31,6 +32,84 @@ impl Cx<'_> {
             self.woken.push(WaitKey::Lock(inode));
         }
         self.release(entry);
+    }
+
+    /// `flock`: the description's lock on the whole file.
+    pub(super) fn flock(&mut self, fd: Fd, operation: i32) -> CallResult {
+        const LOCK_SH: i32 = 1;
+        const LOCK_EX: i32 = 2;
+        const LOCK_NB: i32 = 4;
+        const LOCK_UN: i32 = 8;
+        let file = self.file(fd)?;
+        let kind = match operation & !LOCK_NB {
+            LOCK_SH => Some(LockKind::Read),
+            LOCK_EX => Some(LockKind::Write),
+            LOCK_UN => None,
+            _ => return Err(Errno::EINVAL.into()),
+        };
+        let Vnode::Inode(inode) = file.kind.vnode() else {
+            // Nothing else can open what is not in a file system, so the lock is the caller's.
+            return Ok(0);
+        };
+        let description = Rc::as_ptr(&file).addr();
+        if let Some(kind) = kind
+            && self.vfs.locks.flock_conflict(inode, description, kind)
+        {
+            if operation & LOCK_NB != 0 {
+                return Err(Errno::EAGAIN.into());
+            }
+            self.pin(fd, &file);
+            return Err(Stop::Block(vec![WaitKey::Lock(inode)]));
+        }
+        if self.vfs.locks.flock(inode, description, kind) {
+            self.woken.push(WaitKey::Lock(inode));
+        }
+        Ok(0)
+    }
+
+    /// `fallocate`: no space is reserved here, so what is left is the size and the zeros.
+    pub(super) fn fallocate(&mut self, fd: Fd, mode: i32, offset: i64, len: i64) -> SysResult {
+        const KEEP_SIZE: i32 = 1;
+        const PUNCH_HOLE: i32 = 2;
+        const ZERO_RANGE: i32 = 0x10;
+        let file = self.file(fd)?;
+        if offset < 0 || len <= 0 {
+            return Err(Errno::EINVAL);
+        }
+        if !file.access().writable() {
+            return Err(Errno::EBADF);
+        }
+        let id = match &file.kind {
+            FileKind::Regular(id) => *id,
+            FileKind::PipeRead(_) | FileKind::PipeWrite(_) => return Err(Errno::ESPIPE),
+            FileKind::Directory(_) => return Err(Errno::EISDIR),
+            _ => return Err(Errno::ENODEV),
+        };
+        let zero = match mode {
+            0 | KEEP_SIZE => false,
+            ZERO_RANGE => true,
+            mode if mode == PUNCH_HOLE | KEEP_SIZE || mode == ZERO_RANGE | KEEP_SIZE => true,
+            _ => return Err(Errno::EOPNOTSUPP),
+        };
+        let (start, len) = (offset.cast_unsigned(), len.cast_unsigned());
+        let end = start.checked_add(len).ok_or(Errno::EFBIG)?;
+        if end > super::io::MAX_FILE_BYTES {
+            return Err(Errno::EFBIG);
+        }
+        let now = self.now();
+        let size = self.vfs.inode_attr(id).size;
+        if zero && start < size {
+            let length = usize::try_from(end.min(size) - start).expect("file sizes fit in usize");
+            self.vfs.write(id, start, &vec![0; length], now)?;
+        }
+        if mode & KEEP_SIZE == 0 && end > size {
+            self.vfs.truncate(id, end, now)?;
+        }
+        if zero || (mode & KEEP_SIZE == 0 && end > size) {
+            self.vfs
+                .notify_path(Vnode::Inode(id), crate::abi::inotify::IN_MODIFY);
+        }
+        Ok(0)
     }
 
     /// `fcntl` with `F_GETLK`, `F_SETLK` or `F_SETLKW`.

@@ -217,3 +217,156 @@ fn a_cycle_of_waiters_is_refused_as_a_deadlock() {
     assert_eq!(set(&mut kernel, b, fb, fcntl::F_UNLCK, 0, 0), 0);
     assert_eq!(finished(&mut kernel), [(a, 0)]);
 }
+
+const LOCK_SH: i64 = 1;
+const LOCK_EX: i64 = 2;
+const LOCK_NB: i64 = 4;
+const LOCK_UN: i64 = 8;
+
+fn flock(fd: i64, operation: i64) -> Vec<u8> {
+    let mut frame = FrameBuilder::new(nr::FLOCK, 1);
+    frame.arg(0, fd).arg(1, operation);
+    frame.build()
+}
+
+fn flock_now(kernel: &mut Kernel, task: TaskId, fd: i64, operation: i64) -> i64 {
+    match kernel.submit(task, Slot::Sync, flock(fd, operation)) {
+        SysOutcome::Done(reply) => reply.ret,
+        other => panic!("flock did not finish: {other:?}"),
+    }
+}
+
+fn simple(kernel: &mut Kernel, task: TaskId, number: u32, args: &[i64]) -> i64 {
+    let mut frame = FrameBuilder::new(number, 1);
+    for (index, arg) in args.iter().enumerate() {
+        frame.arg(index, *arg);
+    }
+    call(kernel, task, &frame).0
+}
+
+#[test]
+fn flock_belongs_to_the_open_file_description_and_not_to_the_process() {
+    let (mut kernel, a, b) = boot();
+    let first = open_rw(&mut kernel, a);
+    let same = simple(&mut kernel, a, nr::DUP, &[first]);
+    let second = open_rw(&mut kernel, a);
+    let theirs = open_rw(&mut kernel, b);
+    assert_eq!(flock_now(&mut kernel, a, first, LOCK_EX), 0);
+    assert_eq!(
+        flock_now(&mut kernel, a, same, LOCK_EX | LOCK_NB),
+        0,
+        "one description"
+    );
+    // Another open of the same process is another description.
+    assert_eq!(
+        flock_now(&mut kernel, a, second, LOCK_SH | LOCK_NB),
+        errno(Errno::EAGAIN)
+    );
+    assert_eq!(
+        flock_now(&mut kernel, b, theirs, LOCK_EX | LOCK_NB),
+        errno(Errno::EAGAIN)
+    );
+    // A record lock does not see it.
+    assert_eq!(set(&mut kernel, b, theirs, fcntl::F_WRLCK, 0, 0), 0);
+    assert_eq!(flock_now(&mut kernel, a, same, LOCK_SH), 0);
+    assert_eq!(flock_now(&mut kernel, b, theirs, LOCK_SH | LOCK_NB), 0);
+    assert_eq!(
+        flock_now(&mut kernel, a, first, LOCK_EX | LOCK_NB),
+        errno(Errno::EAGAIN)
+    );
+    assert_eq!(flock_now(&mut kernel, a, first, 3), errno(Errno::EINVAL));
+    assert_eq!(flock_now(&mut kernel, a, 99, LOCK_SH), errno(Errno::EBADF));
+}
+
+#[test]
+fn a_waiting_flock_gets_the_lock_when_the_last_descriptor_closes() {
+    let (mut kernel, a, b) = boot();
+    let first = open_rw(&mut kernel, a);
+    let same = simple(&mut kernel, a, nr::DUP, &[first]);
+    let theirs = open_rw(&mut kernel, b);
+    assert_eq!(flock_now(&mut kernel, a, first, LOCK_EX), 0);
+    assert_eq!(
+        kernel.submit(b, Slot::Sync, flock(theirs, LOCK_EX)),
+        SysOutcome::Blocked
+    );
+    assert_eq!(simple(&mut kernel, a, nr::CLOSE, &[first]), 0);
+    assert_eq!(finished(&mut kernel), [], "the duplicate still holds it");
+    assert_eq!(simple(&mut kernel, a, nr::CLOSE, &[same]), 0);
+    assert_eq!(finished(&mut kernel), [(b, 0)]);
+    // An unlock does the same for the next one.
+    let again = open_rw(&mut kernel, a);
+    assert_eq!(
+        kernel.submit(a, Slot::Sync, flock(again, LOCK_SH)),
+        SysOutcome::Blocked
+    );
+    assert_eq!(flock_now(&mut kernel, b, theirs, LOCK_UN), 0);
+    assert_eq!(finished(&mut kernel), [(a, 0)]);
+}
+
+fn size(kernel: &mut Kernel, task: TaskId, fd: i64) -> i64 {
+    simple(kernel, task, nr::LSEEK, &[fd, 0, i64::from(seek::SEEK_END)])
+}
+
+#[test]
+fn fallocate_grows_a_file_and_writes_zeros_and_reserves_nothing() {
+    const KEEP_SIZE: i64 = 1;
+    const PUNCH_HOLE: i64 = 2;
+    const ZERO_RANGE: i64 = 0x10;
+    let (mut kernel, a, _) = boot();
+    let fd = open_rw(&mut kernel, a);
+    assert_eq!(simple(&mut kernel, a, nr::FALLOCATE, &[fd, 0, 0, 5000]), 0);
+    assert_eq!(size(&mut kernel, a, fd), 5000);
+    assert_eq!(simple(&mut kernel, a, nr::FALLOCATE, &[fd, 0, 0, 100]), 0);
+    assert_eq!(size(&mut kernel, a, fd), 5000, "never shorter");
+    assert_eq!(
+        simple(&mut kernel, a, nr::FALLOCATE, &[fd, KEEP_SIZE, 0, 9000]),
+        0
+    );
+    assert_eq!(size(&mut kernel, a, fd), 5000);
+
+    let mut write = FrameBuilder::new(nr::PWRITE64, 1);
+    write
+        .arg(0, fd)
+        .input(1, b"abcdefgh")
+        .arg(2, 8)
+        .arg(3, 4996);
+    assert_eq!(call(&mut kernel, a, &write).0, 8);
+    let read = |kernel: &mut Kernel| {
+        let mut read = FrameBuilder::new(nr::PREAD64, 1);
+        read.arg(0, fd).output(1, 12).arg(2, 12).arg(3, 4996);
+        let (count, bytes) = call(kernel, a, &read);
+        (
+            count,
+            bytes[..usize::try_from(count).expect("a count")].to_vec(),
+        )
+    };
+    // A hole in the last bytes and past the end: the size stays.
+    let punch = [fd, PUNCH_HOLE | KEEP_SIZE, 4998, 100];
+    assert_eq!(simple(&mut kernel, a, nr::FALLOCATE, &punch), 0);
+    assert_eq!(read(&mut kernel), (8, b"ab\0\0\0\0\0\0".to_vec()));
+    // Zeroing past the end grows the file.
+    assert_eq!(
+        simple(&mut kernel, a, nr::FALLOCATE, &[fd, ZERO_RANGE, 4996, 12]),
+        0
+    );
+    assert_eq!(read(&mut kernel), (12, vec![0; 12]));
+
+    assert_eq!(
+        simple(&mut kernel, a, nr::FALLOCATE, &[fd, 0, 0, 0]),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        simple(&mut kernel, a, nr::FALLOCATE, &[fd, PUNCH_HOLE, 0, 10]),
+        errno(Errno::EOPNOTSUPP),
+        "a hole keeps the size"
+    );
+    assert_eq!(
+        simple(&mut kernel, a, nr::FALLOCATE, &[fd, 0, 0, 1 << 40]),
+        errno(Errno::EFBIG)
+    );
+    let (reader, _) = call(&mut kernel, a, &openat(PATH, open::O_RDONLY, 0));
+    assert_eq!(
+        simple(&mut kernel, a, nr::FALLOCATE, &[reader, 0, 0, 10]),
+        errno(Errno::EBADF)
+    );
+}

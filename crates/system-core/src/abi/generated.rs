@@ -700,7 +700,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::IOCTL => ("ioctl", Status::Implemented, false),
         nr::IOPRIO_SET => ("ioprio_set", Status::Enosys, false),
         nr::IOPRIO_GET => ("ioprio_get", Status::Enosys, false),
-        nr::FLOCK => ("flock", Status::Enosys, false),
+        nr::FLOCK => ("flock", Status::Implemented, false),
         nr::MKNODAT => ("mknodat", Status::Enosys, false),
         nr::MKDIRAT => ("mkdirat", Status::Implemented, false),
         nr::UNLINKAT => ("unlinkat", Status::Implemented, false),
@@ -715,7 +715,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::FSTATFS => ("fstatfs", Status::Implemented, false),
         nr::TRUNCATE => ("truncate", Status::Enosys, false),
         nr::FTRUNCATE => ("ftruncate", Status::Implemented, false),
-        nr::FALLOCATE => ("fallocate", Status::Enosys, false),
+        nr::FALLOCATE => ("fallocate", Status::Implemented, false),
         nr::FACCESSAT => ("faccessat", Status::Implemented, false),
         nr::CHDIR => ("chdir", Status::Implemented, false),
         nr::FCHDIR => ("fchdir", Status::Implemented, false),
@@ -4955,6 +4955,15 @@ pub struct IoctlArgs<'f> {
     pub request: IoctlRequest<'f>,
 }
 
+/// Arguments of `flock`.
+#[derive(Debug)]
+pub struct FlockArgs {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `operation` argument.
+    pub operation: i32,
+}
+
 /// Arguments of `mkdirat`.
 #[derive(Debug)]
 pub struct MkdiratArgs<'f> {
@@ -5028,6 +5037,19 @@ pub struct FtruncateArgs {
     pub fd: Fd,
     /// `length` argument.
     pub length: i64,
+}
+
+/// Arguments of `fallocate`.
+#[derive(Debug)]
+pub struct FallocateArgs {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `mode` argument.
+    pub mode: i32,
+    /// `offset` argument.
+    pub offset: i64,
+    /// `len` argument.
+    pub len: i64,
 }
 
 /// Arguments of `faccessat`.
@@ -6302,6 +6324,8 @@ pub enum Syscall<'f> {
     InotifyRmWatch(InotifyRmWatchArgs),
     /// `ioctl` (29).
     Ioctl(IoctlArgs<'f>),
+    /// `flock` (32).
+    Flock(FlockArgs),
     /// `mkdirat` (34).
     Mkdirat(MkdiratArgs<'f>),
     /// `unlinkat` (35).
@@ -6316,6 +6340,8 @@ pub enum Syscall<'f> {
     Fstatfs(FstatfsArgs<'f>),
     /// `ftruncate` (46).
     Ftruncate(FtruncateArgs),
+    /// `fallocate` (47).
+    Fallocate(FallocateArgs),
     /// `faccessat` (48).
     Faccessat(FaccessatArgs<'f>),
     /// `chdir` (49).
@@ -6587,6 +6613,7 @@ impl Syscall<'_> {
             Self::InotifyAddWatch(_) => nr::INOTIFY_ADD_WATCH,
             Self::InotifyRmWatch(_) => nr::INOTIFY_RM_WATCH,
             Self::Ioctl(_) => nr::IOCTL,
+            Self::Flock(_) => nr::FLOCK,
             Self::Mkdirat(_) => nr::MKDIRAT,
             Self::Unlinkat(_) => nr::UNLINKAT,
             Self::Symlinkat(_) => nr::SYMLINKAT,
@@ -6594,6 +6621,7 @@ impl Syscall<'_> {
             Self::Statfs(_) => nr::STATFS,
             Self::Fstatfs(_) => nr::FSTATFS,
             Self::Ftruncate(_) => nr::FTRUNCATE,
+            Self::Fallocate(_) => nr::FALLOCATE,
             Self::Faccessat(_) => nr::FACCESSAT,
             Self::Chdir(_) => nr::CHDIR,
             Self::Fchdir(_) => nr::FCHDIR,
@@ -6808,6 +6836,10 @@ pub(super) fn decode_args<'f>(
                 request => IoctlRequest::Other { request, arg: a[2] },
             },
         }),
+        nr::FLOCK => Syscall::Flock(FlockArgs {
+            fd: Fd::from_raw(a[0]),
+            operation: sint(a[1]),
+        }),
         nr::MKDIRAT => Syscall::Mkdirat(MkdiratArgs {
             dirfd: DirFd::from_raw(a[0]),
             path: r.path(a[1])?,
@@ -6841,6 +6873,12 @@ pub(super) fn decode_args<'f>(
         nr::FTRUNCATE => Syscall::Ftruncate(FtruncateArgs {
             fd: Fd::from_raw(a[0]),
             length: a[1],
+        }),
+        nr::FALLOCATE => Syscall::Fallocate(FallocateArgs {
+            fd: Fd::from_raw(a[0]),
+            mode: sint(a[1]),
+            offset: a[2],
+            len: a[3],
         }),
         nr::FACCESSAT => Syscall::Faccessat(FaccessatArgs {
             dirfd: DirFd::from_raw(a[0]),

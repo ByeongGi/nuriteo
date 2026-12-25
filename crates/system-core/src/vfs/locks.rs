@@ -1,8 +1,12 @@
-//! POSIX record locks (`fcntl` `F_SETLK`): byte ranges of an inode locked by a process.
+//! POSIX record locks (`fcntl` `F_SETLK`): byte ranges of an inode locked by a process; and
+//! `flock` locks: a whole inode locked by an open file description.
 //!
 //! A process owns its locks, not a descriptor: one process's locks never conflict with each
 //! other, a new lock replaces what the process held on the same bytes, and closing any
 //! descriptor of the file drops every lock the process has on it. A spawned child has none.
+//!
+//! An open file description owns its `flock` lock: the descriptors `dup` and `fork` make
+//! share it, and it goes when the last of them closes. The two kinds do not see each other.
 
 use std::collections::BTreeMap;
 
@@ -49,7 +53,12 @@ pub(crate) struct Locks {
     files: BTreeMap<InodeId, Vec<Held>>,
     /// A process blocked in `F_SETLKW` and the owner of the lock in its way.
     waiting: BTreeMap<Pid, Pid>,
+    /// The `flock` locks of each file, by the description that holds them.
+    whole: BTreeMap<InodeId, Vec<(Description, LockKind)>>,
 }
+
+/// What names an open file description while it is open.
+pub(crate) type Description = usize;
 
 impl Locks {
     /// The first lock of another process that stops `owner` from locking `span` as `kind`.
@@ -130,6 +139,43 @@ impl Locks {
             *held = kept;
         }
         loosened
+    }
+
+    /// Whether a description other than `owner` holds a `flock` lock that stops `kind`.
+    pub(crate) fn flock_conflict(
+        &self,
+        inode: InodeId,
+        owner: Description,
+        kind: LockKind,
+    ) -> bool {
+        self.whole.get(&inode).is_some_and(|held| {
+            held.iter().any(|(other, theirs)| {
+                *other != owner && (kind == LockKind::Write || *theirs == LockKind::Write)
+            })
+        })
+    }
+
+    /// Makes `owner`'s `flock` lock on `inode` what `kind` says, or none. Returns whether a
+    /// description that waits may now be able to lock.
+    pub(crate) fn flock(
+        &mut self,
+        inode: InodeId,
+        owner: Description,
+        kind: Option<LockKind>,
+    ) -> bool {
+        let held = self.whole.entry(inode).or_default();
+        let before = held
+            .iter()
+            .find(|(other, _)| *other == owner)
+            .map(|(_, kind)| *kind);
+        held.retain(|(other, _)| *other != owner);
+        if let Some(kind) = kind {
+            held.push((owner, kind));
+        }
+        if held.is_empty() {
+            self.whole.remove(&inode);
+        }
+        before.is_some() && before != kind && kind != Some(LockKind::Write)
     }
 
     /// Drops every lock `owner` has on `inode`, as closing one of its descriptors does. Returns

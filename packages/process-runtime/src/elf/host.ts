@@ -483,6 +483,13 @@ export class ElfHost {
     });
   }
 
+  /** Runs a reading call whose buffer is the frame's first output, and returns the bytes read. */
+  take(nr: number, args: readonly FrameArg[]): Uint8Array {
+    return this.#process.raw.invoke(nr, args, (result: CallResult) =>
+      (result.outputs[0] ?? new Uint8Array(0)).slice(0, Math.max(result.value, 0))
+    );
+  }
+
   /** Says once, when the program asked to be told, that it made call `nr`, which the kernel lacks. */
   #missing(nr: number): void {
     if (!this.space.reportCalls || this.#reported.has(nr)) return;
@@ -744,6 +751,118 @@ function writeAll(nr: number, positioned: boolean): Call {
     } while (done < count);
     return done;
   };
+}
+
+/** One end of a copy between descriptors: its descriptor, and where in the file, or `undefined` for where the descriptor is. */
+type End = { readonly fd: number; at: number | undefined };
+
+/**
+ * Moves up to `count` bytes from one descriptor to another and returns how many, as
+ * `sendfile`, `copy_file_range` and `splice` do. With `whole`, it goes on until `count` or
+ * the end of the source; without, it moves what one read gives.
+ *
+ * A source with a position is read at it and never past what was written, so an error or a
+ * full destination loses nothing. A source without one (a pipe) is read first, and what was
+ * read is then written to the end, waiting if it must.
+ */
+function move(host: ElfHost, from: End, to: End, count: number, whole: boolean): number {
+  let done = 0;
+  const failed = (error: unknown): boolean =>
+    done > 0 && error instanceof SyscallError && error.constructor === SyscallError;
+  while (done < count) {
+    const want = Math.min(count - done, ROOM);
+    let chunk: Uint8Array;
+    try {
+      chunk =
+        from.at === undefined
+          ? host.take(NR.read, [from.fd, output(want), want])
+          : host.take(NR.pread64, [from.fd, output(want), want, from.at]);
+    } catch (error) {
+      if (failed(error)) break;
+      throw error;
+    }
+    if (chunk.byteLength === 0) break;
+    let wrote = 0;
+    try {
+      while (wrote < chunk.byteLength) {
+        const rest = chunk.subarray(wrote);
+        const args: FrameArg[] = [to.fd, input(rest), rest.byteLength];
+        const some = to.at === undefined ? host.invoke(NR.write, args) : host.invoke(NR.pwrite64, [...args, to.at]);
+        wrote += some;
+        if (to.at !== undefined) to.at += some;
+        // A source with a position keeps what a short write left; a pipe's bytes must all go.
+        if (from.at !== undefined) break;
+      }
+    } catch (error) {
+      done += wrote;
+      if (from.at !== undefined) from.at += wrote;
+      if (failed(error)) break;
+      throw error;
+    }
+    done += wrote;
+    if (from.at !== undefined) from.at += wrote;
+    if (!whole || wrote < chunk.byteLength) break;
+  }
+  return done;
+}
+
+const SEEK_SET = 0;
+const SEEK_CUR = 1;
+
+/** Where descriptor `fd` is in its file; a descriptor with no position is `ESPIPE`. */
+function position(host: ElfHost, fd: number): number {
+  return host.invoke(NR.lseek, [fd, 0, SEEK_CUR]);
+}
+
+/** The `loff_t` at `addr`, an offset the program passes by pointer. */
+function offsetAt(host: ElfHost, addr: number): number {
+  const offset = Number(host.fields(addr, 8).getBigInt64(0, true));
+  if (offset < 0) throw new Fault(ERRNO.EINVAL);
+  return offset;
+}
+
+function putOffset(host: ElfHost, addr: number, offset: number): void {
+  host.fields(addr, 8).setBigInt64(0, BigInt(offset), true);
+}
+
+/** `sendfile(out, in, offset, count)`: the source is a file, read at `*offset` or where `in` is. */
+function sendfile(host: ElfHost): number {
+  const [out, source, pointer, count] = [host.int(0), host.int(1), host.ptr(2), host.count(3)];
+  const from: End = { fd: source, at: pointer === 0 ? position(host, source) : offsetAt(host, pointer) };
+  const start = from.at ?? 0;
+  const done = move(host, from, { fd: out, at: undefined }, count, true);
+  if (pointer === 0) host.invoke(NR.lseek, [source, start + done, SEEK_SET]);
+  else putOffset(host, pointer, start + done);
+  return done;
+}
+
+/** `copy_file_range(in, off_in, out, off_out, len, flags)`: both are files. */
+function copyFileRange(host: ElfHost): number {
+  const [source, sourceAt, target, targetAt] = [host.int(0), host.ptr(1), host.int(2), host.ptr(3)];
+  if (host.int(5) !== 0) return -ERRNO.EINVAL;
+  const from: End = { fd: source, at: sourceAt === 0 ? position(host, source) : offsetAt(host, sourceAt) };
+  const to: End = { fd: target, at: targetAt === 0 ? position(host, target) : offsetAt(host, targetAt) };
+  const [fromStart, toStart] = [from.at ?? 0, to.at ?? 0];
+  const done = move(host, from, to, host.count(4), true);
+  if (sourceAt === 0) host.invoke(NR.lseek, [source, fromStart + done, SEEK_SET]);
+  else putOffset(host, sourceAt, fromStart + done);
+  if (targetAt === 0) host.invoke(NR.lseek, [target, toStart + done, SEEK_SET]);
+  else putOffset(host, targetAt, toStart + done);
+  return done;
+}
+
+/**
+ * `splice(in, off_in, out, off_out, len, flags)`: one end is a pipe, which has no offset.
+ * The bytes are copied, not moved by page, which a program cannot tell.
+ */
+function splice(host: ElfHost): number {
+  const [source, sourceAt, target, targetAt] = [host.int(0), host.ptr(1), host.int(2), host.ptr(3)];
+  const from: End = { fd: source, at: sourceAt === 0 ? undefined : offsetAt(host, sourceAt) };
+  const to: End = { fd: target, at: targetAt === 0 ? undefined : offsetAt(host, targetAt) };
+  const done = move(host, from, to, host.count(4), false);
+  if (from.at !== undefined) putOffset(host, sourceAt, from.at);
+  if (to.at !== undefined) putOffset(host, targetAt, to.at);
+  return done;
 }
 
 /** Calls that report an address: the buffer and the `socklen_t` the kernel reads as its size and rewrites. */
@@ -1424,6 +1543,11 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.fstatfs, pass(NR.fstatfs, "i", { out: 120 })],
   [NR.truncate, truncate],
   [NR.ftruncate, pass(NR.ftruncate, "i", "l")],
+  [NR.fallocate, pass(NR.fallocate, "i", "i", "l", "l")],
+  [NR.flock, pass(NR.flock, "i", "i")],
+  [NR.sendfile, sendfile],
+  [NR.copy_file_range, copyFileRange],
+  [NR.splice, splice],
   [NR.faccessat, pass(NR.faccessat, "i", "path", "i")],
   [NR.faccessat2, pass(NR.faccessat2, "i", "path", "i", "i")],
   [NR.chdir, pass(NR.chdir, "path")],

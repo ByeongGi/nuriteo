@@ -1153,7 +1153,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 144 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 146 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
   getcwd_bytes(size: number): Uint8Array;
@@ -1168,6 +1168,7 @@ export type Sys = {
   inotify_add_watch(fd: number, path: Path, mask: number): number;
   inotify_rm_watch(fd: number, wd: number): void;
   ioctl(fd: number, ...request: IoctlRequest): Uint8Array;
+  flock(fd: number, operation: number): void;
   mkdirat(dirfd: number, path: Path, mode: number): void;
   unlinkat(dirfd: number, path: Path, flags: number): void;
   symlinkat(target: Path, newdirfd: number, linkpath: Path): void;
@@ -1175,6 +1176,7 @@ export type Sys = {
   statfs(path: Path): Statfs;
   fstatfs(fd: number): Statfs;
   ftruncate(fd: number, length: number): void;
+  fallocate(fd: number, mode: number, offset: number, len: number): void;
   faccessat(dirfd: number, path: Path, mode: number): void;
   chdir(path: Path): void;
   fchdir(fd: number): void;
@@ -1384,6 +1386,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (_room, [fd, ...request]) => [fd, IOCTL[request[0]].request, ioctlArg(request)],
     (result) => result.outputs[0]?.slice() ?? new Uint8Array()
   ),
+  flock: spec<Sys["flock"]>(
+    32,
+    (_room, [fd, operation]) => [fd, operation],
+    () => undefined
+  ),
   mkdirat: spec<Sys["mkdirat"]>(
     34,
     (_room, [dirfd, path, mode]) => {
@@ -1434,6 +1441,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   ftruncate: spec<Sys["ftruncate"]>(
     46,
     (_room, [fd, length]) => [fd, length],
+    () => undefined
+  ),
+  fallocate: spec<Sys["fallocate"]>(
+    47,
+    (_room, [fd, mode, offset, len]) => [fd, mode, offset, len],
     () => undefined
   ),
   faccessat: spec<Sys["faccessat"]>(

@@ -214,6 +214,12 @@ u32 in_len  u32 out_len       // 헤더 뒤에 붙는 바이트 길이
 
 한 파일은 1 GiB까지 자란다. 그보다 크게 쓰면 `EFBIG`이다. 파일 내용이 wasm32 메모리(최대 4 GiB) 안에 있기 때문이다(`syscall/io.rs`).
 
+파일 잠금은 두 가지이고 서로를 보지 않는다. `fcntl`의 레코드 잠금은 프로세스가 가진 바이트 범위이고, `flock`은 열린 파일 기술(open file description)이 가진 파일 전체의 잠금이다. `dup`과 `fork`로 생긴 디스크립터는 `flock` 잠금을 함께 갖고, 마지막 디스크립터가 닫힐 때 풀린다(`vfs/locks.rs`).
+
+`fallocate`는 공간을 예약하지 않는다. 모드 0은 파일을 `offset + len`까지 늘리고, `FALLOC_FL_KEEP_SIZE`만 주면 아무 일도 하지 않으며, `FALLOC_FL_PUNCH_HOLE`과 `FALLOC_FL_ZERO_RANGE`는 0을 쓴다. 나머지 모드는 `EOPNOTSUPP`이다.
+
+`sendfile`, `copy_file_range`, `splice`는 커널 호출이 아니라 ELF 실행기가 읽기와 쓰기로 옮긴다(`elf/host.ts`). 위치가 있는 쪽은 쓴 만큼만 위치를 옮기므로 오류나 가득 찬 목적지에서 잃는 바이트가 없다. `tee`와 `vmsplice`는 없다.
+
 ### 6.4 영속 저장소
 
 커널이 마운트하는 파일 시스템은 `system_storage::FileStore` 트레이트 하나다(`crates/system-storage/src/fs.rs`). `/`는 `Store`이고 `/tmp`와 `/dev`는 `MemStore`다. 경로 해석, 권한 검사, `st_blocks`와 `st_dev` 계산, inotify 전달은 커널에 남는다. 시스템 콜은 백엔드를 묻지 않는다.

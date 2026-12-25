@@ -247,6 +247,34 @@ size 8292
 after the child exits: child...
 `;
 
+/** `threads files`: `flock`, `fallocate`, and the calls that copy between descriptors. */
+const FILES = `exclusive: ok
+the duplicate, again: ok
+another open: Resource temporarily unavailable
+to shared: ok
+another open, shared: ok
+back to exclusive: Resource temporarily unavailable
+exclusive once it is alone: ok
+the parent lets go
+the child got it: ok
+bad operation: Invalid argument
+fallocate: ok
+size 5000
+keep size: ok
+punch: ok
+size 5000, abcd....ijklmnop
+no length: Invalid argument
+a pipe: ESPIPE
+read-only: Bad file descriptor
+sendfile 5 "23456", offset 7, the descriptor at 0
+sendfile 3 "789", the descriptor at 10
+sendfile at the end: 0
+copy_file_range 4 "01234567890123", offsets 4 14
+copy_file_range 14 "01234567890123", the descriptors at 14 14
+splice to a pipe 6, offset 9
+splice from a pipe 6 "03456787890123", offset 7
+`;
+
 /** What macOS cannot build, held to what Linux prints: timers, the report of a call the kernel lacks, users. */
 async function linuxOnly(): Promise<void> {
   const run = async (mode: string, env: readonly string[], from = machine): Promise<string> => {
@@ -286,6 +314,11 @@ async function linuxOnly(): Promise<void> {
     );
   }
   console.log("  ok a shared mapping of a file is written back by msync, munmap and exit, the changed pages only");
+  assert.equal(await run("files", []), FILES);
+  if (process.platform === "linux") {
+    assert.equal(spawnSync(fixtures.threadsNative, ["files"], { encoding: "utf8" }).stdout, FILES, "files on the host");
+  }
+  console.log("  ok flock belongs to the open file description; fallocate, sendfile, copy_file_range and splice");
   assert.equal(await run("missing", []), "personality -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),

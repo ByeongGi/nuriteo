@@ -30,7 +30,9 @@
 
 #ifdef __linux__
 #include <errno.h>
+#include <sys/file.h>
 #include <sys/mman.h>
+#include <sys/sendfile.h>
 #include <fcntl.h>
 #include <grp.h>
 #include <signal.h>
@@ -226,6 +228,115 @@ static const char *in_file(int fd, long at) {
   return text;
 }
 
+static const char *outcome(int result) {
+  return result == 0 ? "ok" : strerror(errno);
+}
+
+/* flock, fallocate, and the calls that copy between descriptors. */
+static int file_calls(void) {
+  const char *path = "/tmp/threads-files";
+  int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  int other = open(path, O_RDWR);
+  if (fd < 0 || other < 0) return 1;
+
+  /* A lock belongs to the open file description: a duplicate shares it, another open does not. */
+  int same = dup(fd);
+  printf("exclusive: %s\n", outcome(flock(fd, LOCK_EX)));
+  printf("the duplicate, again: %s\n", outcome(flock(same, LOCK_EX | LOCK_NB)));
+  printf("another open: %s\n", outcome(flock(other, LOCK_SH | LOCK_NB)));
+  printf("to shared: %s\n", outcome(flock(same, LOCK_SH)));
+  printf("another open, shared: %s\n", outcome(flock(other, LOCK_SH | LOCK_NB)));
+  printf("back to exclusive: %s\n", outcome(flock(fd, LOCK_EX | LOCK_NB)));
+  flock(other, LOCK_UN);
+  printf("exclusive once it is alone: %s\n", outcome(flock(fd, LOCK_EX | LOCK_NB)));
+  fflush(stdout);
+  /* A child waits for the lock, which the description gives up with its last descriptor. */
+  int ready[2];
+  if (pipe(ready) != 0) return 1;
+  pid_t child = fork();
+  if (child == 0) {
+    /* Its copies of the descriptors are of the same description, which holds the lock. */
+    close(fd);
+    close(same);
+    int theirs = open(path, O_RDWR);
+    write(ready[1], "r", 1);
+    int result = flock(theirs, LOCK_EX);
+    printf("the child got it: %s\n", outcome(result));
+    fflush(stdout);
+    _exit(0);
+  }
+  char byte;
+  read(ready[0], &byte, 1);
+  close(same);
+  usleep(20000);
+  printf("the parent lets go\n");
+  fflush(stdout);
+  close(fd);
+  waitpid(child, NULL, 0);
+  printf("bad operation: %s\n", outcome(flock(other, 3)));
+
+  fd = open(path, O_RDWR);
+  struct stat status;
+  printf("fallocate: %s\n", outcome(fallocate(fd, 0, 0, 5000)));
+  fstat(fd, &status);
+  printf("size %ld\n", (long)status.st_size);
+  pwrite(fd, "abcdefghijklmnop", 16, 0);
+  printf("keep size: %s\n", outcome(fallocate(fd, FALLOC_FL_KEEP_SIZE, 0, 9000)));
+  printf("punch: %s\n", outcome(fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, 4, 4)));
+  fstat(fd, &status);
+  char text[17] = {0};
+  pread(fd, text, 16, 0);
+  for (int at = 0; at < 16; at++) if (text[at] == 0) text[at] = '.';
+  printf("size %ld, %s\n", (long)status.st_size, text);
+  printf("no length: %s\n", outcome(fallocate(fd, 0, 0, 0)));
+  /* By number: the C libraries word this one differently. */
+  printf("a pipe: %s\n", fallocate(ready[1], 0, 0, 10) == -1 && errno == ESPIPE ? "ESPIPE" : "not ESPIPE");
+  printf("read-only: %s\n", outcome(fallocate(open(path, O_RDONLY), 0, 0, 10)));
+
+  /* sendfile: from a position it is given, and from the descriptor's own. */
+  ftruncate(fd, 0);
+  pwrite(fd, "0123456789", 10, 0);
+  int pipes[2];
+  if (pipe(pipes) != 0) return 1;
+  off_t at = 2;
+  char got[32] = {0};
+  long sent = sendfile(pipes[1], fd, &at, 5);
+  read(pipes[0], got, sizeof got - 1);
+  printf("sendfile %ld \"%s\", offset %ld, the descriptor at %ld\n", sent, got, (long)at, (long)lseek(fd, 0, SEEK_CUR));
+  memset(got, 0, sizeof got);
+  lseek(fd, 7, SEEK_SET);
+  sent = sendfile(pipes[1], fd, NULL, 100);
+  read(pipes[0], got, sizeof got - 1);
+  printf("sendfile %ld \"%s\", the descriptor at %ld\n", sent, got, (long)lseek(fd, 0, SEEK_CUR));
+  printf("sendfile at the end: %ld\n", (long)sendfile(pipes[1], fd, NULL, 100));
+
+  /* copy_file_range: within one file, and to the descriptor's own position. */
+  off_t from = 0, to = 10;
+  long copied = copy_file_range(fd, &from, fd, &to, 4, 0);
+  memset(got, 0, sizeof got);
+  pread(fd, got, 31, 0);
+  printf("copy_file_range %ld \"%s\", offsets %ld %ld\n", copied, got, (long)from, (long)to);
+  int target = open("/tmp/threads-files-copy", O_RDWR | O_CREAT | O_TRUNC, 0600);
+  lseek(fd, 0, SEEK_SET);
+  copied = copy_file_range(fd, NULL, target, NULL, 1000, 0);
+  memset(got, 0, sizeof got);
+  pread(target, got, 31, 0);
+  printf("copy_file_range %ld \"%s\", the descriptors at %ld %ld\n", copied, got, (long)lseek(fd, 0, SEEK_CUR), (long)lseek(target, 0, SEEK_CUR));
+
+  /* splice: a file to a pipe, and the pipe to a file. */
+  from = 3;
+  long moved = splice(fd, &from, pipes[1], NULL, 6, 0);
+  printf("splice to a pipe %ld, offset %ld\n", moved, (long)from);
+  to = 1;
+  moved = splice(pipes[0], NULL, target, &to, 100, 0);
+  memset(got, 0, sizeof got);
+  pread(target, got, 31, 0);
+  printf("splice from a pipe %ld \"%s\", offset %ld\n", moved, got, (long)to);
+  unlink(path);
+  unlink("/tmp/threads-files-copy");
+  return 0;
+}
+
 static int shared_mapping(void) {
   const char *path = "/tmp/threads-shared";
   int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
@@ -389,6 +500,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "ids") == 0) return ids();
   if (strcmp(mode, "mutexes") == 0) return mutexes();
   if (strcmp(mode, "shared") == 0) return shared_mapping();
+  if (strcmp(mode, "files") == 0) return file_calls();
 #endif
   fprintf(stderr, "usage: threads main-exits|thread-exits|fork|many|work\n");
   return 2;
