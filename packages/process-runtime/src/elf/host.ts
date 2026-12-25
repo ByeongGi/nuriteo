@@ -162,6 +162,7 @@ const POLLHUP = 16;
 const POLLNVAL = 32;
 const FD_SETSIZE = 1024;
 const CLONE_VM = 0x100;
+const CLONE_PIDFD = 0x1000;
 const CLONE_VFORK = 0x4000;
 const CLONE_THREAD = 0x1_0000;
 const CLONE_SETTLS = 0x8_0000;
@@ -1440,22 +1441,158 @@ function clone(host: ElfHost): number {
   const flags = host.uint(0);
   // libc's fork passes two arguments: the registers of the others hold whatever was there.
   const wanted = (flag: number, index: number): number => ((flags & flag) === 0 ? 0 : host.ptr(index));
-  const [stack, ptid] = [host.ptr(1), wanted(CLONE_PARENT_SETTID, 2)];
-  const tls = wanted(CLONE_SETTLS, 3);
+  // `clone` returns the descriptor of CLONE_PIDFD where CLONE_PARENT_SETTID puts the tid.
+  const ptid = wanted(CLONE_PARENT_SETTID | CLONE_PIDFD, 2);
+  if ((flags & CLONE_PIDFD) !== 0 && (flags & CLONE_PARENT_SETTID) !== 0) return -ERRNO.EINVAL;
+  return cloneWith(host, {
+    flags,
+    stack: host.ptr(1),
+    ptid: (flags & CLONE_PARENT_SETTID) === 0 ? 0 : ptid,
+    pidfd: (flags & CLONE_PIDFD) === 0 ? 0 : ptid,
+    tls: wanted(CLONE_SETTLS, 3),
+    ctid: wanted(CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID, 4)
+  });
+}
+
+/** What `clone` and `clone3` ask for: the flags with the exit signal, and where things go. */
+type CloneRequest = {
+  readonly flags: number;
+  readonly stack: number;
+  readonly ptid: number;
+  readonly pidfd: number;
+  readonly tls: number;
+  readonly ctid: number;
+};
+
+function cloneWith(host: ElfHost, { flags, stack, ptid, pidfd, tls, ctid }: CloneRequest): number {
   if ((flags & CLONE_PARENT_SETTID) !== 0) host.span(ptid, 4);
+  if ((flags & CLONE_PIDFD) !== 0) host.span(pidfd, 4);
   if ((flags & CLONE_THREAD) !== 0) {
-    const tid = wanted(CLONE_CHILD_SETTID | CLONE_CHILD_CLEARTID, 4);
-    if (tid !== 0) host.span(tid, 4);
-    // A thread shares the memory, the files and the handlers, or it is not one.
-    if ((flags & CLONE_VM) === 0 || stack === 0) return -ERRNO.EINVAL;
-    return host.startThread(flags, stack, ptid, tls, tid);
+    if (ctid !== 0) host.span(ctid, 4);
+    // A thread shares the memory, the files and the handlers, or it is not one; and no
+    // descriptor names a thread.
+    if ((flags & CLONE_VM) === 0 || stack === 0 || (flags & CLONE_PIDFD) !== 0) return -ERRNO.EINVAL;
+    return host.startThread(flags, stack, ptid, tls, ctid);
   }
   // Memory shared with a process that is not a thread, and not for the length of a vfork.
   if ((flags & CLONE_VM) !== 0 && (flags & CLONE_VFORK) === 0) return -ERRNO.EAGAIN;
-  const ctid = wanted(CLONE_CHILD_SETTID, 4);
-  const pid = fork(host, host.sys, { flags, stack, tls, ctid });
+  const pid = fork(host, host.sys, { flags, stack, tls, ctid: (flags & CLONE_CHILD_SETTID) === 0 ? 0 : ctid });
   if (pid > 0 && (flags & CLONE_PARENT_SETTID) !== 0) host.fields(ptid, 4).setInt32(0, pid, true);
+  if (pid > 0 && (flags & CLONE_PIDFD) !== 0) {
+    host.fields(pidfd, 4).setInt32(0, host.invoke(NR.pidfd_open, [pid, 0]), true);
+  }
   return pid;
+}
+
+/** `struct clone_args`: eight fields at first, eleven by now, each 8 bytes. */
+const CLONE_ARGS = { first: 64, known: 88 };
+const CSIGNAL = 0xff;
+
+/** A structure the program sizes itself: bytes past what is known here must be zero (`E2BIG`). */
+function versioned(host: ElfHost, at: number, size: number, first: number, known: number): DataView {
+  if (size < first) return fail(ERRNO.EINVAL);
+  if (size > PAGE) return fail(ERRNO.E2BIG);
+  const given = host.span(at, size);
+  if (given.subarray(known).some((byte) => byte !== 0)) return fail(ERRNO.E2BIG);
+  const fields = new Uint8Array(known);
+  fields.set(given.subarray(0, known));
+  return new DataView(fields.buffer);
+}
+
+/** A 64-bit field that must be an address or a count here: below 4 GiB. */
+function low(fields: DataView, at: number): number {
+  const value = fields.getBigUint64(at, true);
+  return value >> 32n === 0n ? Number(value) : fail(ERRNO.EINVAL);
+}
+
+/**
+ * `clone3`: `clone` with its arguments in a structure, the exit signal apart from the flags,
+ * and the stack given by its lowest address and size. Choosing the child's pid (`set_tid`) and
+ * its cgroup are not done.
+ */
+function clone3(host: ElfHost): number {
+  const fields = versioned(host, host.ptr(0), host.count(1), CLONE_ARGS.first, CLONE_ARGS.known);
+  const [flags, signal] = [fields.getBigUint64(0, true), fields.getBigUint64(32, true)];
+  if (flags >> 32n !== 0n || (Number(flags) & CSIGNAL) !== 0 || signal > BigInt(CSIGNAL)) return -ERRNO.EINVAL;
+  const [stack, stackSize] = [low(fields, 40), low(fields, 48)];
+  if ((stack === 0) !== (stackSize === 0)) return -ERRNO.EINVAL;
+  // set_tid and its size, then the cgroup.
+  if (fields.getBigUint64(64, true) !== 0n || fields.getBigUint64(72, true) !== 0n) return -ERRNO.EPERM;
+  const wanted = Number(flags);
+  if ((wanted & CLONE_THREAD) !== 0 && signal !== 0n) return -ERRNO.EINVAL;
+  return cloneWith(host, {
+    flags: (wanted | Number(signal)) >>> 0,
+    stack: stack + stackSize,
+    pidfd: low(fields, 8),
+    ctid: low(fields, 16),
+    ptid: low(fields, 24),
+    tls: low(fields, 56)
+  });
+}
+
+/** `struct open_how`: flags, mode and how the path is resolved, each 8 bytes. */
+const OPEN_HOW = 24;
+const O_CREAT = 0o100;
+const O_TMPFILE = 0o20000000;
+const RESOLVE = { known: 0x3f, cached: 0x20 };
+
+/**
+ * `openat2`: `openat` that refuses what it does not know. A path can be opened with no
+ * restriction on how it is resolved. `RESOLVE_CACHED` answers that it would have to wait; the
+ * other restrictions answer `ENOSYS`, so that a program takes the way it has for kernels
+ * without `openat2` and nothing is opened with a restriction that was not applied.
+ */
+function openat2(host: ElfHost): number {
+  const how = versioned(host, host.ptr(2), host.count(3), OPEN_HOW, OPEN_HOW);
+  const [flags, mode, resolve] = [how.getBigUint64(0, true), how.getBigUint64(8, true), how.getBigUint64(16, true)];
+  if (flags >> 32n !== 0n || mode > 0o7777n || resolve > BigInt(RESOLVE.known)) return -ERRNO.EINVAL;
+  const wanted = Number(flags);
+  if (mode !== 0n && (wanted & (O_CREAT | O_TMPFILE)) === 0) return -ERRNO.EINVAL;
+  const path = input(host.cstring(host.ptr(1)));
+  if ((Number(resolve) & RESOLVE.cached) !== 0) return -ERRNO.EAGAIN;
+  if (resolve !== 0n) return -ERRNO.ENOSYS;
+  return host.invoke(NR.openat, [host.int(0), path, openFlagsIn(wanted), Number(mode)]);
+}
+
+/** `struct futex_waitv`: the value, the address, the flags and a word that must be zero. */
+const FUTEX_WAITV = { size: 24, most: 128, word: 2, sizes: 3, private: 128 };
+/** How long a wait on several futexes sleeps between looks at them. */
+const WAITV_SLICE_MS = 1;
+
+/**
+ * `futex_waitv`: waits until one of several futexes is woken and returns which. A worker can
+ * sleep on one address only, so this sleeps on the first for a moment at a time and looks at
+ * the counts of wakes of all of them. A wake of an address that shares a count with one of
+ * them ends the wait too, as a waiter must expect.
+ */
+function futexWaitv(host: ElfHost): number {
+  const [at, count, flags, timeout, clock] = [host.ptr(0), host.uint(1), host.uint(2), host.ptr(3), host.int(4)];
+  if (flags !== 0 || count === 0 || count > FUTEX_WAITV.most) return -ERRNO.EINVAL;
+  if (timeout !== 0 && clock !== CLOCK_REALTIME && clock !== CLOCK_MONOTONIC) return -ERRNO.EINVAL;
+  const { words } = host.machine;
+  const waiters: { addr: number; value: number; wakes: number }[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const entry = host.fields(at + index * FUTEX_WAITV.size, FUTEX_WAITV.size);
+    const [value, addr, how] = [entry.getBigUint64(0, true), entry.getBigUint64(8, true), entry.getUint32(16, true)];
+    if (entry.getUint32(20, true) !== 0 || (how & ~FUTEX_WAITV.private) !== FUTEX_WAITV.word) return -ERRNO.EINVAL;
+    if (addr >> 32n !== 0n) return -ERRNO.EFAULT;
+    if (Number(addr) % 4 !== 0 || value >> 32n !== 0n) return -ERRNO.EINVAL;
+    host.span(Number(addr), 4);
+    waiters.push({ addr: Number(addr), value: Number(value) | 0, wakes: host.space.wakes(Number(addr)) });
+  }
+  if (waiters.some(({ addr, value }) => Atomics.load(words, addr / 4) !== value)) return -ERRNO.EAGAIN;
+  let left = timeout === 0 ? Number.POSITIVE_INFINITY : millisUntil(host, timeout, clock);
+  const first = waiters[0] as { addr: number };
+  for (;;) {
+    const woken = waiters.findIndex(({ addr, wakes }) => host.space.wakes(addr) !== wakes);
+    if (woken >= 0) return woken;
+    if (left <= 0) return -ERRNO.ETIMEDOUT;
+    if (host.process.pending()) return -ERRNO.EINTR;
+    const slice = Math.min(left, WAITV_SLICE_MS);
+    // Whatever the first word holds, this only sleeps: the counts say whether a wake came.
+    Atomics.wait(words, first.addr / 4, Atomics.load(words, first.addr / 4), slice);
+    left -= slice;
+  }
 }
 
 const text = new TextDecoder();
@@ -1825,6 +1962,9 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   ],
   [NR.close, pass(NR.close, "i")],
   [NR.close_range, pass(NR.close_range, "u", "u", "u")],
+  [NR.openat2, openat2],
+  [NR.clone3, clone3],
+  [NR.futex_waitv, futexWaitv],
   [NR.pipe2, pass(NR.pipe2, { out: 8 }, "i")],
   [NR.getdents64, pass(NR.getdents64, "i", buffer(2), "u")],
   [NR.lseek, pass(NR.lseek, "i", "l", "i")],
