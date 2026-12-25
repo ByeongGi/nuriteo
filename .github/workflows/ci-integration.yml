@@ -89,6 +89,12 @@ jobs:
           path: target/elf-toolchain/alpine-root
           key: alpine-root-${{ hashFiles('tooling/elf/toolchain.ts') }}
       - run: pnpm build:elf-fixtures
+      # musl's test suite at a pinned commit, built for riscv64: 337 programs.
+      - uses: actions/cache@v4
+        with:
+          path: target/elf-toolchain/libc-test
+          key: libc-test-${{ hashFiles('tooling/elf/libc-test.ts') }}
+      - run: pnpm build:libc-test
       - run: pnpm test:processes-chrome
       - run: pnpm test:shell-chrome
       - run: pnpm test:network-chrome
@@ -125,6 +131,7 @@ jobs:
       - run: pnpm test:elf
       - run: pnpm test:elf-jit
       - run: pnpm test:elf-root
+      - run: pnpm test:libc-test
       - run: pnpm build:wasi-ripgrep
       - run: pnpm test:wasi-ripgrep
       - run: pnpm test:kernel-terminal-chrome

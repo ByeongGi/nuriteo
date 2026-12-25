@@ -293,7 +293,12 @@ for (let count = 0; count < PROGRAMS; count += 1) {
   fields.setBigUint64(CPU_STATE.x + DATA_REG * 8, BigInt(data), true);
   fields.setBigUint64(CPU_STATE.x + END_REG * 8, BigInt(machine.size), true);
   fields.setBigUint64(CPU_STATE.pc, BigInt(code), true);
-  fields.setBigUint64(CPU_STATE.fcsr, BigInt(below(32) | (below(5) << 5)), true);
+  // Most harts start as a program does, rounding to nearest even with no interest in the
+  // flags, and run translated code. One in eight starts in another rounding mode and one in
+  // eight marked as a hart that looks at its flags: the translator gives those to the interpreter.
+  const mode = below(8) === 0 ? 1 + below(4) : 0;
+  const precise = below(8) === 0 ? 1n << 32n : 0n;
+  fields.setBigUint64(CPU_STATE.fcsr, BigInt(below(32) | (mode << 5)) | precise, true);
   const memory = Uint8Array.from({ length: DATA_BYTES }, () => below(256));
 
   const expected = outcome(start, memory, () => machine.run(1 << 16));

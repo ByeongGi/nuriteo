@@ -205,7 +205,7 @@ u32 in_len  u32 out_len       // 헤더 뒤에 붙는 바이트 길이
 |---|---|---|
 | `/` | 프로젝트, `node_modules`, 홈 디렉터리, `/usr`, `/etc`, `/bin` | 영속 저장소(6.4절) |
 | `/tmp` | 임시 파일. 모드 1777 | 메모리. 부팅마다 빈다 |
-| `/dev` | `null`, `zero`, `full`, `random`, `urandom`, `tty`, `ptmx`, `pts/`, 심볼릭 링크 `fd`, `stdin`, `stdout`, `stderr` | 메모리(devtmpfs) |
+| `/dev` | `null`, `zero`, `full`, `random`, `urandom`, `tty`, `ptmx`, `pts/`, `shm/`(모드 1777), 심볼릭 링크 `fd`, `stdin`, `stdout`, `stderr` | 메모리(devtmpfs) |
 | `/proc` | `cpuinfo`, `loadavg`, `meminfo`, `stat`, `uptime`, `version`, `mounts`, `self`, 그리고 pid마다 `cmdline`, `cwd`, `environ`, `exe`, `fd`, `mounts`, `stat`, `status` | 합성 |
 
 부팅이 씨앗(seed)으로 만드는 것은 `/etc`의 `passwd`, `group`, `hosts`, `hostname`, `resolv.conf`, `os-release`, `/usr/share/zoneinfo/UTC`를 가리키는 `/etc/localtime`, 그리고 `/bin`, `/usr/bin`, `/root`, `/home/user`, `/workspace`(uid 1000 소유)다(`crates/system-core/src/vfs/seed.rs`). 프로그램은 호스트가 `Kernel::install_program`으로 `/bin`과 `/usr/bin`에 둔다. 그 이름에 이미 무언가 있으면 그대로 둔다. root가 놓은 배포판의 파일이나 링크가 내장 프로그램과 이름이 같으면 디스크에 있는 것, 곧 배포판의 것이 돈다.

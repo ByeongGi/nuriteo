@@ -13,11 +13,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-import { ERRNO, SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
+import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
-import { alpineRoot, GCC_ROOT, type RootEntry } from "../../../tooling/elf/toolchain.ts";
+import { alpineRoot, GCC_ROOT } from "../../../tooling/elf/toolchain.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
-import { asRoot, bootMachine, drain, shutdown, spawn, wait, type Machine } from "./harness.ts";
+import { asRoot, bootMachine, drain, installRoot, shutdown, spawn, wait, type Machine } from "./harness.ts";
 
 const { at: AT, open: O } = SYSCALL_FLAGS;
 const encoder = new TextEncoder();
@@ -57,45 +57,6 @@ clean:
 \trm -f hello hello.o
 `;
 
-function errnoOf(error: unknown): number | undefined {
-  return (error as { errno?: number }).errno;
-}
-
-/** Makes each entry at `/` as the shell, which must be root; what holds a name already gives way to the package's. */
-async function install(shell: Machine["shell"], entries: readonly RootEntry[]): Promise<void> {
-  const replacing = async (path: string, make: () => Promise<unknown>): Promise<void> => {
-    try {
-      await make();
-    } catch (error) {
-      if (errnoOf(error) !== ERRNO.EEXIST) throw error;
-      await shell.unlinkat(AT.AT_FDCWD, path, 0);
-      await make();
-    }
-  };
-  for (const entry of entries) {
-    const path = `/${entry.path}`;
-    if (entry.kind === "dir") {
-      await shell.mkdirat(AT.AT_FDCWD, path, entry.mode).catch((error: unknown) => {
-        if (errnoOf(error) !== ERRNO.EEXIST) throw error;
-      });
-    } else if (entry.kind === "symlink") {
-      await replacing(path, () => shell.symlinkat(entry.target, AT.AT_FDCWD, path));
-    } else if (entry.kind === "link") {
-      await replacing(path, () => shell.linkat(AT.AT_FDCWD, `/${entry.target}`, AT.AT_FDCWD, path, 0));
-    } else {
-      const flags = O.O_WRONLY | O.O_CREAT | O.O_EXCL | O.O_CLOEXEC;
-      let fd = -1;
-      await replacing(path, async () => {
-        fd = await shell.openat(AT.AT_FDCWD, path, flags, entry.mode);
-      });
-      for (let rest = entry.bytes; rest.byteLength > 0;)
-        rest = rest.subarray(await shell.write(fd, rest.subarray(0, 1 << 19)));
-      await shell.fchmod(fd, entry.mode);
-      await shell.close(fd);
-    }
-  }
-}
-
 const fixtures = requireElfFixtures();
 const rv64 = await compileEmulator(fs.readFileSync(fixtures.emulator));
 // No built-in programs: every program of this machine is the distribution's.
@@ -113,7 +74,7 @@ try {
   const root = await asRoot(machine);
   const entries = alpineRoot().filter((entry) => !LEFT_OUT.test(entry.path));
   let started = performance.now();
-  await install(root.shell, entries);
+  await installRoot(root.shell, entries);
   const size = entries.reduce((sum, entry) => sum + (entry.kind === "file" ? entry.bytes.byteLength : 0), 0);
   console.log(
     `  ok root unpacked ${entries.length} entries of ${GCC_ROOT.length} Alpine packages at / (${Math.round(size / 1e6)} MB, ${Math.round(performance.now() - started)} ms)`

@@ -129,7 +129,14 @@ const CODE_GENERATION = 8;
 const MERGES = 9;
 const REPORT = 10;
 const REPORT_CALLS = 11;
-const RANGES = 12;
+/**
+ * Counts of futex wakes, by address: a waiter that was between two looks at the clock when a
+ * wake came finds its count changed. Addresses share counts, which wakes a waiter early at
+ * worst, as a futex waiter must expect.
+ */
+const WAKES = 12;
+const WAKE_COUNTS = 256;
+const RANGES = WAKES + WAKE_COUNTS;
 /**
  * Ranges each set can hold. A set this fragmented takes a program that maps thousands of
  * regions and frees every other one; `mmap` then fails with no room.
@@ -165,6 +172,16 @@ export class Space {
     const buffer = state ?? new SharedArrayBuffer(this.#codeEnd * 4);
     this.#state = new Int32Array(buffer);
     this.#words = new Uint32Array(buffer);
+  }
+
+  /** How many wakes the futex at `addr`, or one that shares its count, has had. */
+  wakes(addr: number): number {
+    return Atomics.load(this.#state, WAKES + ((addr >>> 2) & (WAKE_COUNTS - 1)));
+  }
+
+  /** Counts a wake of the futex at `addr`, before its waiters are told. */
+  noteWake(addr: number): void {
+    Atomics.add(this.#state, WAKES + ((addr >>> 2) & (WAKE_COUNTS - 1)), 1);
   }
 
   /** Times a translator of any thread made several translated units one. */

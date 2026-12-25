@@ -14,6 +14,7 @@
 mod compressed;
 mod float;
 mod memory;
+mod soft;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
@@ -24,6 +25,11 @@ use core::sync::atomic::Ordering::SeqCst;
 use core::sync::atomic::{AtomicI32, AtomicI64, AtomicU32, AtomicU64};
 
 use float::{bits_double, box_bits, box_single, double, single};
+use soft::{DOUBLE, Round, SINGLE};
+
+/// Set in [`Cpu::fcsr`] above the register's eight bits once the program has written it or
+/// read the flags: from then on the hart's arithmetic is that of `soft`, which raises them.
+pub const PRECISE: u64 = 1 << 32;
 
 /// The same word as a signed one, for `amomin` and `amomax`.
 fn signed64(cell: &AtomicU64) -> &AtomicI64 {
@@ -69,7 +75,8 @@ pub struct Cpu {
     pub f: [u64; 32],
     /// The next instruction.
     pub pc: u64,
-    /// `fcsr`: the exception flags in bits 0 to 4 and the rounding mode in bits 5 to 7.
+    /// `fcsr`: the exception flags in bits 0 to 4 and the rounding mode in bits 5 to 7, and
+    /// [`PRECISE`] above them.
     pub fcsr: u64,
     /// The address of the last [`Exit::Fault`].
     pub fault: u64,
@@ -400,6 +407,35 @@ impl Cpu {
                     0x4b => (true, false),
                     _ => (true, true),
                 };
+                if self.fcsr >> 5 != 0 || (f3 != 0 && f3 != 7) {
+                    let wide = match f7 & 3 {
+                        0 => false,
+                        1 => true,
+                        _ => return Ok(Step::Leave(Exit::Illegal)),
+                    };
+                    let Some(mode) = self.rounding(f3) else {
+                        return Ok(Step::Leave(Exit::Illegal));
+                    };
+                    let (format, sign) = if wide {
+                        (DOUBLE, 1 << 63)
+                    } else {
+                        (SINGLE, 1 << 31)
+                    };
+                    let read = |reg: u64| {
+                        if wide {
+                            reg
+                        } else {
+                            u64::from(single(reg).to_bits())
+                        }
+                    };
+                    let x = read(x) ^ if negate_product { sign } else { 0 };
+                    let z = read(z) ^ if negate_addend { sign } else { 0 };
+                    let (value, flags) = format.fused(x, read(y), z, mode, true);
+                    self.fcsr |= flags;
+                    self.f[rd] = if wide { value } else { box_bits(value as u32) };
+                    self.pc = next;
+                    return Ok(Step::Next);
+                }
                 self.f[rd] = match f7 & 3 {
                     0 => {
                         let x = if negate_product {
@@ -444,6 +480,11 @@ impl Cpu {
             0xc00..=0xc02 => self.executed,
             _ => return None,
         };
+        // A program that looks at the flags, or sets them or the rounding mode, gets them
+        // right from here on. Reading the rounding mode alone asks for nothing.
+        if csr == 1 || csr == 3 {
+            self.fcsr |= PRECISE;
+        }
         let operand = if f3 & 4 == 0 { self.x[rs1] } else { rs1 as u64 };
         // csrrs and csrrc with a zero operand only read.
         let new = match f3 & 3 {
@@ -459,6 +500,7 @@ impl Cpu {
             3 => self.fcsr = new & 0xff,
             _ => return None,
         }
+        self.fcsr |= PRECISE;
         Some(old)
     }
 
@@ -543,6 +585,107 @@ impl Cpu {
 
     /// The OP-FP instructions; false for an encoding outside F and D.
     fn float(&mut self, insn: u32, rd: usize, rs1: usize, rs2: usize, f3: u32, f7: u32) -> bool {
+        // Conversions to an integer round here in any mode; the rest only to nearest even.
+        let rounds = matches!(f7 & !1, 0x00 | 0x04 | 0x08 | 0x0c | 0x2c | 0x20 | 0x68);
+        if self.fcsr >> 5 != 0 || (rounds && f3 != 0 && f3 != 7) {
+            return self.float_soft(insn, rd, rs1, rs2, f3, f7);
+        }
+        self.float_host(insn, rd, rs1, rs2, f3, f7)
+    }
+
+    /// The rounding mode of an instruction whose `rm` field is `f3`; `None` when reserved.
+    fn rounding(&self, f3: u32) -> Option<Round> {
+        Round::new(if f3 == 7 {
+            ((self.fcsr >> 5) & 7) as u32
+        } else {
+            f3
+        })
+    }
+
+    /// OP-FP for a hart that is [`PRECISE`] or rounds another way than to nearest even: the
+    /// result in the mode asked for, and its flags into `fcsr`.
+    fn float_soft(
+        &mut self,
+        insn: u32,
+        rd: usize,
+        rs1: usize,
+        rs2: usize,
+        f3: u32,
+        f7: u32,
+    ) -> bool {
+        let wide = f7 & 1 != 0;
+        let format = if wide { DOUBLE } else { SINGLE };
+        let read = |reg: u64| {
+            if wide {
+                reg
+            } else {
+                u64::from(single(reg).to_bits())
+            }
+        };
+        let (x, y) = (read(self.f[rs1]), read(self.f[rs2]));
+        let kind = rs2 as u32;
+        let (value, flags) = match f7 & !1 {
+            0x00 | 0x04 | 0x08 | 0x0c | 0x2c | 0x20 | 0x68 => {
+                let Some(mode) = self.rounding(f3) else {
+                    return false;
+                };
+                match f7 & !1 {
+                    0x00 => format.add(x, y, false, mode),
+                    0x04 => format.add(x, y, true, mode),
+                    0x08 => format.multiply(x, y, mode),
+                    0x0c => format.divide(x, y, mode),
+                    0x2c => format.square_root(x, mode),
+                    // fcvt.s.d and fcvt.d.s
+                    0x20 if !wide && kind == 1 => DOUBLE.convert(self.f[rs1], SINGLE, mode),
+                    0x20 if wide && kind == 0 => {
+                        SINGLE.convert(x_single(self.f[rs1]), DOUBLE, mode)
+                    }
+                    0x68 if kind < 4 => format.of_integer(self.x[rs1], kind, mode),
+                    _ => return false,
+                }
+            }
+            0x14 => {
+                if !self.float_host(insn, rd, rs1, rs2, f3, f7) {
+                    return false;
+                }
+                self.fcsr |= format.signals(x, y);
+                return true;
+            }
+            0x50 => {
+                if f3 > 2 {
+                    return false;
+                }
+                let (value, flags) = format.compare(x, y, f3);
+                self.fcsr |= flags;
+                self.set(rd, u64::from(value));
+                return true;
+            }
+            0x60 => {
+                let (Some(mode), true) = (self.rounding(f3), kind < 4) else {
+                    return false;
+                };
+                let (value, flags) = format.to_integer(x, kind, mode);
+                self.fcsr |= flags;
+                self.set(rd, value);
+                return true;
+            }
+            _ => return self.float_host(insn, rd, rs1, rs2, f3, f7),
+        };
+        self.fcsr |= flags;
+        self.f[rd] = if wide { value } else { box_bits(value as u32) };
+        true
+    }
+
+    /// OP-FP on the host's arithmetic: to nearest even, no flags.
+    fn float_host(
+        &mut self,
+        insn: u32,
+        rd: usize,
+        rs1: usize,
+        rs2: usize,
+        f3: u32,
+        f7: u32,
+    ) -> bool {
         let (x, y) = (self.f[rs1], self.f[rs2]);
         let rm = if f3 == 7 {
             ((self.fcsr >> 5) & 7) as u32
@@ -651,4 +794,9 @@ impl Cpu {
         }
         true
     }
+}
+
+/// The bits of the single in a register.
+fn x_single(reg: u64) -> u64 {
+    u64::from(single(reg).to_bits())
 }

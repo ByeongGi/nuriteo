@@ -3,7 +3,7 @@ import { Worker } from "node:worker_threads";
 
 import { AsyncClient, attachChannel } from "../../protocol/src/kernel-channel/index.ts";
 import type { TaskId } from "../../protocol/src/kernel-channel/index.ts";
-import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
+import { ERRNO, SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { asyncSys, waitStatus } from "../../protocol/src/sys/index.ts";
 import type { AsyncSys, SpawnAction, WaitStatus } from "../../protocol/src/sys/index.ts";
 import { KernelWorkerClient } from "../../browser-host/src/kernel/kernel-worker-client.ts";
@@ -78,6 +78,53 @@ export async function asRoot(machine: Machine): Promise<Machine> {
       throw new Error(`the root shell's /dev/null landed off fd ${fd}`);
   }
   return { ...machine, shell, reader, shellPid: pid };
+}
+
+/** One entry of a root file system: what to make at `path`, which starts at the root without a slash. */
+export type RootEntry =
+  | { readonly kind: "dir"; readonly path: string; readonly mode: number }
+  | { readonly kind: "file"; readonly path: string; readonly mode: number; readonly bytes: Uint8Array }
+  | { readonly kind: "symlink"; readonly path: string; readonly target: string }
+  | { readonly kind: "link"; readonly path: string; readonly target: string };
+
+const errnoOf = (error: unknown): number | undefined => (error as { errno?: number }).errno;
+
+/**
+ * Makes each entry at `/` as `shell`, which must be root. A directory that is there stays; any
+ * other name that is taken gives way to the entry: a distribution's file replaces a built-in one.
+ */
+export async function installRoot(shell: AsyncSys, entries: readonly RootEntry[]): Promise<void> {
+  const replacing = async (path: string, make: () => Promise<unknown>): Promise<void> => {
+    try {
+      await make();
+    } catch (error) {
+      if (errnoOf(error) !== ERRNO.EEXIST) throw error;
+      await shell.unlinkat(AT.AT_FDCWD, path, 0);
+      await make();
+    }
+  };
+  for (const entry of entries) {
+    const path = `/${entry.path}`;
+    if (entry.kind === "dir") {
+      await shell.mkdirat(AT.AT_FDCWD, path, entry.mode).catch((error: unknown) => {
+        if (errnoOf(error) !== ERRNO.EEXIST) throw error;
+      });
+    } else if (entry.kind === "symlink") {
+      await replacing(path, () => shell.symlinkat(entry.target, AT.AT_FDCWD, path));
+    } else if (entry.kind === "link") {
+      await replacing(path, () => shell.linkat(AT.AT_FDCWD, `/${entry.target}`, AT.AT_FDCWD, path, 0));
+    } else {
+      let fd = -1;
+      await replacing(path, async () => {
+        fd = await shell.openat(AT.AT_FDCWD, path, O.O_WRONLY | O.O_CREAT | O.O_EXCL | O.O_CLOEXEC, entry.mode);
+      });
+      for (let rest = entry.bytes; rest.byteLength > 0;)
+        rest = rest.subarray(await shell.write(fd, rest.subarray(0, 1 << 19)));
+      // The mode as the package has it, whatever the umask took from it.
+      await shell.fchmod(fd, entry.mode);
+      await shell.close(fd);
+    }
+  }
 }
 
 export async function shutdown(machine: Machine): Promise<void> {

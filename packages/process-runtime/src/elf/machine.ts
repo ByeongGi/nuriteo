@@ -188,6 +188,16 @@ export class Machine {
     return this.#exports.rv_expand(compressed);
   }
 
+  /**
+   * Whether the hart's arithmetic must be the interpreter's: `fcsr` has a rounding mode other
+   * than to nearest even, or the mark of a hart that looks at its exception flags (`PRECISE`
+   * in crates/rv64-emu/src/lib.rs).
+   */
+  get precise(): boolean {
+    const registers = this.#registers;
+    return registers.getUint32(CPU.fcsr, true) >>> 5 !== 0 || registers.getUint32(CPU.fcsr + 4, true) !== 0;
+  }
+
   /** Instructions this hart has run, modulo 2^32: for the difference between two readings. */
   get executed(): number {
     return this.#registers.getUint32(CPU.executed, true);

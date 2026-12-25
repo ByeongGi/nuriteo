@@ -3,7 +3,7 @@
 use super::{CallResult, Cx, Stop, SysResult};
 use crate::abi::{
     Cloexec, DirFd, Errno, FileAction, NuriteoExecArgs, NuriteoSpawnArgs, OpenatArgs, PathArg,
-    SpawnRequest,
+    SpawnRequest, rlimit,
 };
 use crate::file::FdTable;
 use crate::kernel::PROGRAM_PLACEHOLDER;
@@ -34,10 +34,35 @@ enum Format {
 }
 
 impl Cx<'_> {
+    /// `RLIMIT_NPROC`: a user whose threads already number the soft limit starts no process;
+    /// root does. Linux counts the threads of the real user, as here.
+    fn may_start_a_process(&self) -> Result<(), Errno> {
+        let cred = self.cred();
+        if cred.is_root() {
+            return Ok(());
+        }
+        let limit = self
+            .proc()
+            .limits
+            .get(rlimit::RLIMIT_NPROC)
+            .map_or(u64::MAX, |limit| limit.rlim_cur);
+        let running = self
+            .tasks
+            .threads()
+            .filter_map(|task| self.tasks.get(task.pid))
+            .filter(|process| process.cred.ruid == cred.ruid)
+            .count();
+        if u64::try_from(running).unwrap_or(u64::MAX) >= limit {
+            return Err(Errno::EAGAIN);
+        }
+        Ok(())
+    }
+
     /// Creates a child as `posix_spawn` does: signal defaults, session, process group, file
     /// actions, and mask in glibc's order, then the exec of `path`, which closes `O_CLOEXEC`
     /// descriptors and resets caught signals. A failure leaves no child behind.
     pub(super) fn spawn(&mut self, a: NuriteoSpawnArgs<'_>) -> SysResult {
+        self.may_start_a_process()?;
         let parent = self.proc();
         let cwd = parent.cwd;
         let child = Child {
@@ -126,6 +151,7 @@ impl Cx<'_> {
     /// `nuriteo_fork`: a child that is a copy of the caller, whose runner gets `token` to
     /// find the program state its parent's runner left for it.
     pub(super) fn fork(&mut self, token: u32) -> SysResult {
+        self.may_start_a_process()?;
         let parent = self.proc();
         let cwd = parent.cwd;
         let image = ProcessImage {

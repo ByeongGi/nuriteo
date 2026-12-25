@@ -123,7 +123,7 @@ G3는 `fork`를 `vfork` 식으로 흉내 냈다. 고치지 않은 바이너리�
 
 ### 확인한 것
 
-`pnpm test:elf`, `pnpm test:elf-jit`, `pnpm test:elf-root`(Node), `pnpm test:processes-chrome`(Chrome), `pnpm test:kernel-terminal-chrome`(Studio 터미널)이 본다. 앞의 셋과 뒤의 둘은 번역기를 켠 채로 돈다. 픽스처는 `pnpm build:elf-fixtures`가 만든다.
+`pnpm test:elf`, `pnpm test:elf-jit`, `pnpm test:elf-root`, `pnpm test:libc-test`(Node), `pnpm test:processes-chrome`(Chrome), `pnpm test:kernel-terminal-chrome`(Studio 터미널)이 본다. 앞의 셋과 뒤의 둘은 번역기를 켠 채로 돈다. 픽스처는 `pnpm build:elf-fixtures`가 만든다.
 
 - **호스트 대조.** `tests/fixtures/wali-libc/probe.c`를 riscv64 Linux용으로 정적 링크해 돌린 결과가 같은 소스를 이 기계의 컴파일러로 빌드해 돌린 결과와 같다. 22개 사례다: 인자와 환경, stdio, 파일, 80MB `malloc`, 시그널 처리기와 `siginfo`, 파이프와 `poll`, 유닉스와 TCP 소켓, `posix_spawn`, `system`과 `popen`, `setjmp`, `fork`와 `exec`, `vfork`, 레코드 잠금, 스레드(뮤텍스 경합, 스레드 지역 저장소, 조건 변수, 막히는 입출력), 시간, `printf`와 libm, 종료 코드, `abort`.
 - **스레드가 있는 프로세스의 끝과 `fork`.** `tests/fixtures/elf/threads.c`도 같은 방식으로 대조한다: 첫 스레드가 먼저 떠나는 경우, 다른 스레드가 `exit`하는 경우, 스레드가 둘인 프로세스의 `fork`, 스레드 48개의 생성과 합류. 스레드 넷이 호출과 `switch`가 많은 루프를 600만 번씩 도는 경우도 있다. 번역기가 단위를 합칠 만큼 길고, 프로세스가 끝날 때 합친 횟수를 표준 오류에 적게 해(`NURITEO_TRANSLATOR_REPORT=1`) 실제로 합쳤는지 본다. Chrome에서도 같은 것을 본다(`pnpm test:processes-chrome`).
@@ -138,13 +138,16 @@ G3는 `fork`를 `vfork` 식으로 흉내 냈다. 고치지 않은 바이너리�
 - **타이머.** `threads timers`는 시그널로 받는 타이머, 프로그램이 시스템 콜 없이 계산하는 동안 오는 반복 타이머, C 라이브러리가 스레드로 받는 타이머(`SIGEV_THREAD`), `setitimer`와 `alarm`을 쓴다. macOS에는 `timer_create`가 없어 호스트 빌드와 대조하지 못하므로 리눅스가 찍는 내용을 시험에 적어 두고, 리눅스에서 돌 때는 호스트 빌드와도 대조한다. vim은 `timer_create`가 실패하면 전체 화면에서 멈췄는데, 타이머가 생긴 뒤로 열기·입력·치환·저장이 된다(손으로 확인했다).
 - **사용자와 root.** `threads ids`를 사용자와 root로 돌린다. 사용자는 `/usr`에 쓰지 못하고 다른 사용자가 되지 못한다. root는 `/usr`에 쓰고, `seteuid`로 잠시 사용자가 되었다가 돌아오고, `setgroups`, `setgid`, `setuid`로 사용자가 된 뒤에는 돌아오지 못한다.
 - **배포판 루트.** `pnpm test:elf-root`가 Alpine 3.20의 패키지 17개(musl, busybox, binutils, gcc 13.2.1, make와 그것들이 올리는 라이브러리)를 root로 `/`에 푼다. 패키지에 든 경로 그대로다. busybox가 root로 자기 링크를 만들고, 사용자의 셸이 그 도구들로 파이프라인을 돌린다. gcc가 `cc1`, `as`, `ld`, 헤더, `crt1.o`, libc를 스스로 찾아 C 프로그램을 컴파일하고 링크하며, make가 Makefile로 같은 일을 하고 최신 여부를 안다. 경로 옵션은 어디에도 주지 않는다. tcc(Alpine edge)도 `/`에 놓으면 옵션 없이 동적, 정적 프로그램을 만든다(손으로 확인했다).
+- **libc-test.** musl이 스스로를 재는 테스트 모음을 고정한 커밋에서 받아 riscv64 정적 프로그램 337개로 빌드하고(`pnpm build:libc-test`), busybox가 있는 루트에서 사용자로 하나씩 돌린다(`pnpm test:libc-test`). 0으로 끝나면 통과다. 지금 322개가 통과한다. 실패하는 15개는 `packages/process-runtime/test/libc-test-failures.json`에 원인별로 적혀 있다: musl의 `powf`가 위쪽 반올림에서 넘친다(1), zig가 링크하는 musl 1.2.5의 답이 테스트와 다르다(6), System V IPC가 없다(3), 우선순위 상속과 robust 뮤텍스가 없다(3), 파일의 쓰기 가능한 공유 매핑을 거절한다(2). 목록에 없는 테스트가 실패하거나 목록에 있는 테스트가 통과하면 시험이 실패한다. 테스트마다 출력과 끝난 방식은 `target/libc-test-results.json`에 남는다. 공유 객체를 올리는 테스트(`dlopen`, `tls_*_dso`)와 컴파일만 하는 `api`는 빌드하지 않는다.
+- **프로세스 수 한도.** `RLIMIT_NPROC`을 넘으면 `fork`와 `nuriteo_spawn`이 `EAGAIN`이다. 실제 사용자의 스레드 수를 세고 root는 예외다. libc-test가 찾았다.
+- **futex.** libc-test가 두 가지를 더 드러냈다. 대기가 깨우기 없이 워드 값만 바뀌어도 끝났다(이제 Linux처럼 깨우기, 시간, 시그널로만 끝난다. 대기가 시그널을 살피느라 멈춘 사이에 온 깨우기는 주소별 횟수로 알아챈다). 대기 중인 스레드에 시그널이 닿는 데 50ms까지 걸렸다(이제 10ms).
 - **없는 호출의 보고.** 환경에 `NURITEO_SYSCALL_REPORT=1`이 있으면 스레드가 커널에 없는 호출을 처음 부를 때 `nuriteo: no system call <이름> (<번호>)`를 표준 오류에 쓴다. `threads missing`이 이를 확인한다.
 
 ### 한계
 
 - **스레드의 남은 것.** 스레드 생성은 워커 하나를 띄우는 값이다. `futex`의 우선순위 상속(`FUTEX_LOCK_PI`)과 견고한 뮤텍스 목록(`set_robust_list`)은 없다. 스레드가 여럿인 프로세스의 `fork`는 부른 스레드만 가진 자식을 만들지만, 다른 스레드의 하트 덩이가 자식에 매핑된 채 남는다.
 - **페이지 보호가 없다.** `mprotect`는 아무 일도 하지 않는다. 읽기 전용 구역에 쓰거나 실행 불가 구역으로 뛰어도 폴트가 나지 않는다. 주소 공간 밖과 널 페이지만 `SIGSEGV`다. 스택 가드 페이지에 기대는 프로그램은 다르게 죽는다.
-- **부동소수점.** 산술은 늘 가장 가까운 짝수로 반올림한다. `frm`의 다른 모드는 정수 변환에만 쓰인다. 예외 플래그(`fflags`)는 쌓이지 않는다. `fma`는 wasm에 없어 소프트웨어로 계산한다.
+- **부동소수점.** `fcsr`을 건드리지 않는 프로그램의 산술은 호스트의 것이다. 가장 가까운 짝수로 반올림하고 예외 플래그를 세우지 않는다. 프로그램이 `fcsr`을 쓰거나 `fflags`를 읽으면(`feclearexcept`, `fetestexcept`, `fesetround`) 그 하트는 그때부터 정수로 계산하는 IEEE 754 산술(`crates/rv64-emu/src/soft.rs`)로 돈다. 다섯 반올림 모드를 따르고 다섯 플래그를 세운다. 이 하트는 번역된 코드를 쓰지 않고 해석기로만 돌아서 느리다. `fork`한 자식과 새 스레드가 이 상태를 물려받는다. 리눅스와 다른 점은 하나다. 플래그를 처음 읽기 전의 연산이 세웠을 플래그는 없다. 명령에 다른 반올림 모드가 적힌 연산은 어느 하트에서나 그 모드로 계산한다.
 - **속도.** wasm의 해석기는 개발 기계의 Node에서 150~200 MIPS다(네이티브로 빌드하면 470 MIPS쯤). 번역기가 오래 도는 계산을 5~18배 올린다(6절). 호출이 없는 루프는 네이티브와 비슷하고, 호출이 많은 코드는 네이티브의 몇 분의 일이다. 남은 값은 세 가지다. 합친 단위가 잘 컴파일되기까지 0.1~0.5초가 걸려 짧은 실행은 이득을 다 못 본다. `fork`와 `exec`로 생긴 프로세스는 번역을 처음부터 다시 한다. 부동소수점 레지스터는 메모리에 둔다. 브라우저에서의 수치는 재지 않았다.
 - **번역기는 꼬리 호출이 있는 엔진에서 제 속도가 난다.** 없으면 단위를 오갈 때마다 호스트를 거치고 단위를 합치지도 않는다. 합친 단위를 언제 바꿀지는 시계로 정하므로(6절) 시계가 거친 환경에서는 정해 둔 시간(블록 하나에 1ms)을 다 기다린 뒤에 바꾼다. 스레드마다 표로 주소 공간 576KB를 쓴다.
 - **`fork`가 비싸다.** 메모리를 파이프로 보낸다(4절).

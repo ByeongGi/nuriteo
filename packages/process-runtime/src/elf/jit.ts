@@ -600,16 +600,10 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
     case 0x53:
       return float(unit, d, a, b, kind, high);
     case 0x73: {
-      // csrrs and csrrc with a zero operand only read, and the float CSRs are fields of `fcsr`.
-      const csr = insn >>> 20;
-      if ((kind & 3) < 2 || a !== 0 || csr < 1 || csr > 3) return false;
-      if (unit === undefined) return true;
-      unit.get(L.cpu).memory(0x29, CPU.fcsr);
-      if (csr === 2) unit.const64(5).op(0x88);
-      unit
-        .const64(csr === 1 ? 0x1f : csr === 2 ? 7 : 0xff)
-        .op(0x83)
-        .setX(d);
+      // csrrs and csrrc with a zero operand only read. Only the rounding mode is read here:
+      // a read of the flags is the interpreter's, which computes them from then on.
+      if ((kind & 3) < 2 || a !== 0 || insn >>> 20 !== 2) return false;
+      unit?.get(L.cpu).memory(0x29, CPU.fcsr).const64(5).op(0x88).const64(7).op(0x83).setX(d);
       return true;
     }
     default:
@@ -617,15 +611,23 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
   }
 }
 
-/** The double-precision part of OP-FP that needs no rounding mode and no single. */
+/**
+ * The double-precision part of OP-FP as wasm computes it: to nearest even, with no exception
+ * flags. That is right for a hart whose `fcsr` asks for nothing else, and `Translator.run`
+ * gives any other hart to the interpreter; an instruction that names another rounding mode
+ * itself is the interpreter's too.
+ */
 function float(unit: Unit | undefined, d: number, a: number, b: number, kind: number, high: number): boolean {
+  const nearest = kind === 0 || kind === 7;
   const op = DOUBLE_ARITHMETIC[high];
   if (op !== undefined) {
+    if (!nearest) return false;
     unit?.double(a).double(b).op(op).setDouble(d);
     return true;
   }
   switch (high) {
     case 0x2d:
+      if (!nearest) return false;
       unit?.double(a).op(0x9f).setDouble(d);
       return true;
     case 0x11: {
@@ -651,7 +653,8 @@ function float(unit: Unit | undefined, d: number, a: number, b: number, kind: nu
         .setX(d);
       return true;
     case 0x69: {
-      if (b > 3) return false;
+      // A 64-bit integer may not fit a double, and then the mode matters.
+      if (b > 3 || (b > 1 && !nearest)) return false;
       if (unit === undefined) return true;
       unit.get(L.cpu).x(a);
       if (b === 0) unit.op(0xa7, 0xb7);
@@ -902,6 +905,14 @@ export class Jit {
       if (this.#waiting.length > 0) this.#ask();
       const { pc } = machine;
       const before = machine.executed;
+      // Translated code rounds to nearest even and raises no exception flags.
+      if (machine.precise) {
+        const exit = machine.run(Math.min(left, MAX_FUEL));
+        left -= Math.max(1, (machine.executed - before) >>> 0);
+        if (exit === EXIT.flush) this.#space.invalidateCode();
+        else if (exit !== EXIT.budget) return exit;
+        continue;
+      }
       const hit = this.#hits.get(pc);
       if (hit !== undefined) {
         // Here because nothing found `pc` in the table: now it is there.

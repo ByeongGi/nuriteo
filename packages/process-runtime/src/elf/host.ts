@@ -67,8 +67,12 @@ export type ElfThread = {
 export const ELF_THREAD = "elf-thread";
 /** How long `clone` waits for the thread's worker to load and report. */
 const THREAD_START_MS = 30_000;
-/** A blocked futex wait stops this often to see whether a signal came. */
-const FUTEX_SLICE_MS = 50;
+/**
+ * A blocked futex wait stops this often to see whether a signal came, so a signal for a thread
+ * that waits reaches it within this time: a cancelled thread is expected to notice well inside
+ * 30 ms. A stop costs a few microseconds, a hundred times a second for each waiting thread.
+ */
+const FUTEX_SLICE_MS = 10;
 
 /** A call that fails without reaching the kernel. */
 class Fault {
@@ -282,6 +286,7 @@ export class ElfHost {
     const { clearTid } = this;
     if (clearTid !== 0 && clearTid % 4 === 0 && clearTid + 4 <= this.machine.size) {
       Atomics.store(this.machine.words, clearTid / 4, 0);
+      this.space.noteWake(clearTid);
       Atomics.notify(this.machine.words, clearTid / 4, 1);
     }
     if (this.#process.thread) {
@@ -831,6 +836,11 @@ function millisUntil(host: ElfHost, addr: number, absolute: number | undefined):
  * Futexes are words of the memory every thread of the process shares, so waiting and waking
  * are the engine's, without the kernel. A wait stops every `FUTEX_SLICE_MS` to see whether a
  * signal came; it then ends with `EINTR`, and the handler runs before the program looks again.
+ *
+ * As on Linux a wait ends by a wake, its time, or a signal, and not because the word changed:
+ * a thread left waiting on a word that something else now uses stays asleep. A wake that
+ * comes while the waiter is between two stops is not lost: wakes are counted by address
+ * (`Space.noteWake`), and the waiter looks at the count when it stops.
  */
 function futex(host: ElfHost): number {
   const [addr, op, value] = [host.ptr(0), host.int(1), host.int(2)];
@@ -839,14 +849,19 @@ function futex(host: ElfHost): number {
   if (addr % 4 !== 0) return -ERRNO.EINVAL;
   host.span(addr, 4);
   const index = addr / 4;
-  if (command === FUTEX_WAKE || command === FUTEX_WAKE_BITSET) return Atomics.notify(words, index, host.uint(2));
+  if (command === FUTEX_WAKE || command === FUTEX_WAKE_BITSET) {
+    host.space.noteWake(addr);
+    return Atomics.notify(words, index, host.uint(2));
+  }
   if (command === FUTEX_REQUEUE || command === FUTEX_CMP_REQUEUE) {
     if (command === FUTEX_CMP_REQUEUE && Atomics.load(words, index) !== host.int(5)) return -ERRNO.EAGAIN;
     // The waiters that should move to the other futex are woken instead; each finds what it
     // waited for still held and waits again, which a futex waiter must be ready for.
+    host.space.noteWake(addr);
     return Atomics.notify(words, index);
   }
   if (command !== FUTEX_WAIT && command !== FUTEX_WAIT_BITSET) return -ERRNO.ENOSYS;
+  const wakes = host.space.wakes(addr);
   if (Atomics.load(words, index) !== value) return -ERRNO.EAGAIN;
   // FUTEX_WAIT's time is a length, FUTEX_WAIT_BITSET's a point on the clock the flag names.
   const timeout = host.ptr(3);
@@ -855,12 +870,17 @@ function futex(host: ElfHost): number {
     timeout === 0
       ? Number.POSITIVE_INFINITY
       : millisUntil(host, timeout, command === FUTEX_WAIT_BITSET ? clock : undefined);
-  for (;;) {
+  for (let expected = value, first = true; ; first = false) {
     if (left <= 0) return -ERRNO.ETIMEDOUT;
     if (host.process.pending()) return -ERRNO.EINTR;
     const slice = Math.min(left, FUTEX_SLICE_MS);
-    if (Atomics.wait(words, index, value, slice) !== "timed-out") return 0;
-    left -= slice;
+    const ended = Atomics.wait(words, index, expected, slice);
+    if (ended === "ok" || host.space.wakes(addr) !== wakes) return 0;
+    // The word changed between the look at it and the wait: at the start that is `EAGAIN`.
+    if (ended === "not-equal" && first) return -ERRNO.EAGAIN;
+    if (ended === "timed-out") left -= slice;
+    // Whatever the word holds by now, the wait goes on: only a wake ends it.
+    expected = Atomics.load(words, index);
   }
 }
 
