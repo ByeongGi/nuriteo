@@ -1,7 +1,7 @@
 //! Instructions whose results the ISA spells out and a compiler rarely produces on purpose:
 //! division edge cases, conversions out of range, NaN boxing, atomics, and the ways out of `run`.
 
-use rv64_emu::{Cpu, Exit, Memory, Tables};
+use rv64_emu::{Cpu, Exit, Memory, PRECISE, Tables};
 
 const CODE: u64 = 0x1_0000;
 const DATA: u64 = 0x2_0000;
@@ -383,4 +383,94 @@ fn a_watcher_sees_every_jump_and_taken_branch_and_may_stop_the_run() {
     // The run goes on from where the watcher stopped it.
     assert_eq!(cpu.run(&memory, &tables, 1000), Exit::Ecall);
     assert_eq!(cpu.x[3], 0);
+}
+
+const SYSTEM: u32 = 0x73;
+/// `fdiv.d f3, f1, f2` in the dynamic rounding mode.
+const DIVIDE: u32 = (0x0d << 25) | (2 << 20) | (1 << 15) | (7 << 12) | (3 << 7) | OP_FP;
+
+/// What `program` leaves in `f3` and `fcsr` for the doubles `a` in `f1` and `b` in `f2`.
+fn doubles(program: &[u32], a: f64, b: f64) -> (f64, u64) {
+    let (cpu, _, exit) = run(program, |cpu| {
+        cpu.f[1] = a.to_bits();
+        cpu.f[2] = b.to_bits();
+    });
+    assert_eq!(exit, Exit::Ecall);
+    (f64::from_bits(cpu.f[3]), cpu.fcsr)
+}
+
+#[test]
+fn a_hart_that_never_looks_at_fcsr_computes_no_flags() {
+    assert_eq!(doubles(&[DIVIDE], 1.0, 0.0), (f64::INFINITY, 0));
+    // Reading the rounding mode asks for nothing: csrrs x5, frm, x0.
+    let read_mode = i(2, 0, 2, 5, SYSTEM);
+    assert_eq!(doubles(&[read_mode, DIVIDE], 1.0, 3.0).1, 0);
+}
+
+#[test]
+fn a_hart_that_wrote_or_read_the_flags_raises_them() {
+    // csrrw x0, fflags, x0 clears them, as feclearexcept does.
+    let clear = i(1, 0, 1, 0, SYSTEM);
+    assert_eq!(
+        doubles(&[clear, DIVIDE], 1.0, 0.0),
+        (f64::INFINITY, PRECISE | 8)
+    );
+    assert_eq!(doubles(&[clear, DIVIDE], 1.0, 3.0).1, PRECISE | 1);
+    assert_eq!(doubles(&[clear, DIVIDE], 1.0, 4.0), (0.25, PRECISE));
+    let (nan, fcsr) = doubles(&[clear, DIVIDE], 0.0, 0.0);
+    assert!(nan.is_nan());
+    assert_eq!(fcsr, PRECISE | 16);
+    // csrrs x5, fflags, x0 reads them, as fetestexcept does: what follows is counted.
+    let read = i(1, 0, 2, 5, SYSTEM);
+    assert_eq!(doubles(&[DIVIDE, read, DIVIDE], 1.0, 3.0).1, PRECISE | 1);
+    // The flags stay until cleared.
+    let exact = r(0x01, 1, 1, 7, 4, OP_FP);
+    assert_eq!(doubles(&[clear, DIVIDE, exact], 1.0, 3.0).1, PRECISE | 1);
+    // A comparison of a NaN is invalid unless it asks only for equality: flt, then feq.
+    let nan = f64::NAN;
+    assert_eq!(
+        doubles(&[clear, r(0x51, 2, 1, 1, 5, OP_FP)], nan, 1.0).1,
+        PRECISE | 16
+    );
+    assert_eq!(
+        doubles(&[clear, r(0x51, 2, 1, 2, 5, OP_FP)], nan, 1.0).1,
+        PRECISE
+    );
+    // fcvt.w.d of a value out of range is invalid, and of a fraction inexact.
+    assert_eq!(
+        doubles(&[clear, r(0x61, 0, 1, 1, 5, OP_FP)], 1e30, 0.0).1,
+        PRECISE | 16
+    );
+    assert_eq!(
+        doubles(&[clear, r(0x61, 0, 1, 1, 5, OP_FP)], 2.5, 0.0).1,
+        PRECISE | 1
+    );
+}
+
+#[test]
+fn arithmetic_rounds_in_the_mode_of_frm_or_of_the_instruction() {
+    let third = 1.0 / 3.0;
+    // csrrwi x0, frm, mode.
+    let mode = |mode: u32| i(2, mode, 5, 0, SYSTEM);
+    assert_eq!(doubles(&[mode(0), DIVIDE], 1.0, 3.0).0, third);
+    assert_eq!(doubles(&[mode(1), DIVIDE], 1.0, 3.0).0, third);
+    assert_eq!(doubles(&[mode(2), DIVIDE], 1.0, 3.0).0, third);
+    assert_eq!(doubles(&[mode(3), DIVIDE], 1.0, 3.0).0, third.next_up());
+    assert_eq!(
+        doubles(&[mode(2), DIVIDE], -1.0, 3.0).0,
+        (-third).next_down()
+    );
+    assert_eq!(
+        doubles(&[mode(3), DIVIDE], 1.0, 3.0).1,
+        PRECISE | (3 << 5) | 1
+    );
+    // fdiv.d with rm = 3 in the instruction, on a hart that never wrote fcsr.
+    let up = (DIVIDE & !(7 << 12)) | (3 << 12);
+    assert_eq!(doubles(&[up], 1.0, 3.0).0, third.next_up());
+    // fmadd.d f3, f1, f2, f1 upward: 1 * 2^-60 + 1.
+    let fused = (1 << 27) | (1 << 25) | (2 << 20) | (1 << 15) | (3 << 12) | (3 << 7) | 0x43;
+    assert_eq!(doubles(&[fused], 1.0, 2f64.powi(-60)).0, 1f64.next_up());
+    // A reserved mode in frm makes an instruction that uses it illegal.
+    let (_, _, exit) = run(&[mode(5), DIVIDE], |_| {});
+    assert_eq!(exit, Exit::Illegal);
 }

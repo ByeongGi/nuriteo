@@ -1,9 +1,9 @@
 //! F and D arithmetic on the bit patterns the registers hold.
 //!
 //! A single-precision value sits in the low half of a 64-bit register with the high half all
-//! ones (NaN boxing); any other pattern reads as the canonical NaN. Arithmetic rounds to nearest
-//! even whatever `frm` says, and the accrued exception flags stay clear: programs that switch
-//! the rounding mode for arithmetic or read `fflags` get the default answer.
+//! ones (NaN boxing); any other pattern reads as the canonical NaN. Arithmetic here is the
+//! host's: it rounds to nearest even and raises no exception flags. A hart that asks for
+//! another rounding mode or looks at `fflags` computes in `soft` instead.
 
 const BOX: u64 = 0xffff_ffff_0000_0000;
 const NAN32: u32 = 0x7fc0_0000;
