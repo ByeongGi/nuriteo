@@ -102,6 +102,7 @@ pub(crate) fn dispatch(
     match call {
         Syscall::Openat(a) => cx.open_waiting(a),
         Syscall::Msgsnd(a) => cx.msgsnd(a),
+        Syscall::Tee(a) => cx.tee(a.fd_in, a.fd_out, a.len, a.flags),
         Syscall::MqTimedsend(a) => cx.mq_timedsend(a.mqdes, a.msg, a.prio, a.abs_timeout),
         Syscall::MqTimedreceive(a) => cx.mq_timedreceive(a.mqdes, a.msg, a.prio, a.abs_timeout),
         Syscall::Msgrcv(a) => cx.msgrcv(a),
@@ -168,6 +169,7 @@ impl Cx<'_> {
             Syscall::Pwritev(a) => cx.writev(a.fd, &a.iov, Some(a.offset)),
             Syscall::Lseek(a) => cx.lseek(a.fd, a.offset, a.whence),
             Syscall::Fsync(a) => cx.fsync(a.fd),
+            Syscall::SyncFileRange(a) => cx.sync_file_range(a.fd, a.offset, a.nbytes, a.flags),
             Syscall::Fdatasync(a) => cx.fsync(a.fd),
             Syscall::Sync => cx.sync(),
             Syscall::Syncfs(a) => cx.syncfs(a.fd),
@@ -377,6 +379,7 @@ impl Cx<'_> {
             | Syscall::Recvmsg(_)
             | Syscall::Openat(_)
             | Syscall::Msgsnd(_)
+            | Syscall::Tee(_)
             | Syscall::MqTimedsend(_)
             | Syscall::MqTimedreceive(_)
             | Syscall::Msgrcv(_)

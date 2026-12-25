@@ -279,3 +279,97 @@ fn small_writes_stay_whole_when_the_pipe_is_nearly_full() {
     assert_eq!(k.ret(&read(r, 4096)), 4096);
     assert_eq!(k.ret(&write(w, &[2; 4000])), 4000);
 }
+
+fn tee(source: i64, target: i64, len: i64, flags: i64) -> FrameBuilder {
+    let mut frame = FrameBuilder::new(nr::TEE, 1);
+    frame
+        .arg(0, source)
+        .arg(1, target)
+        .arg(2, len)
+        .arg(3, flags);
+    frame
+}
+
+#[test]
+fn tee_copies_what_a_pipe_holds_and_leaves_it_there() {
+    const SPLICE_F_NONBLOCK: i64 = 2;
+    let mut k = Pipes::new();
+    let (r, w) = k.pipe(0);
+    let (copy_r, copy_w) = k.pipe(0);
+    assert_eq!(k.ret(&write(w, b"duplicated")), 10);
+    assert_eq!(k.ret(&tee(r, copy_w, 4, 0)), 4);
+    assert_eq!(k.ret(&tee(r, copy_w, 100, 0)), 10);
+    assert_eq!(
+        &k.done(k.main, &read(copy_r, 64)).output()[..14],
+        b"duplduplicated"
+    );
+    assert_eq!(&k.done(k.main, &read(r, 64)).output()[..10], b"duplicated");
+
+    // What Linux rejects: other flags, a file that is no pipe, a pipe to itself, the wrong ends.
+    assert_eq!(k.ret(&tee(r, copy_w, 1, 16)), errno(Errno::EINVAL));
+    assert_eq!(k.ret(&tee(r, copy_w, 0, 0)), 0);
+    assert_eq!(k.ret(&tee(r, w, 1, 0)), errno(Errno::EINVAL));
+    assert_eq!(k.ret(&tee(w, copy_w, 1, 0)), errno(Errno::EBADF));
+    assert_eq!(k.ret(&tee(r, copy_r, 1, 0)), errno(Errno::EBADF));
+    assert_eq!(k.ret(&tee(99, copy_w, 1, 0)), errno(Errno::EBADF));
+    let file = k.ret(&common::openat(
+        "/tmp/tee",
+        open::O_CREAT | open::O_RDWR,
+        0o600,
+    ));
+    assert_eq!(k.ret(&tee(file, copy_w, 1, 0)), errno(Errno::EINVAL));
+
+    // An empty pipe: not waiting is EAGAIN; waiting ends when something is written.
+    assert_eq!(
+        k.ret(&tee(r, copy_w, 8, SPLICE_F_NONBLOCK)),
+        errno(Errno::EAGAIN)
+    );
+    let waiter = k.thread();
+    assert_eq!(k.submit(waiter, &tee(r, copy_w, 8, 0)), SysOutcome::Blocked);
+    assert_eq!(k.ret(&write(w, b"late")), 4);
+    assert_eq!(k.completions(), vec![(waiter, 4)]);
+    assert_eq!(&k.done(k.main, &read(copy_r, 64)).output()[..4], b"late");
+
+    // A full target: what fits is not waited for twice.
+    let filler = vec![b'x'; CAPACITY];
+    assert_eq!(k.ret(&write(copy_w, &filler)), count(CAPACITY));
+    assert_eq!(
+        k.ret(&tee(r, copy_w, 4, SPLICE_F_NONBLOCK)),
+        errno(Errno::EAGAIN)
+    );
+    assert_eq!(k.submit(waiter, &tee(r, copy_w, 4, 0)), SysOutcome::Blocked);
+    assert_eq!(k.done(k.main, &read(copy_r, CAPACITY)).ret, count(CAPACITY));
+    assert_eq!(k.completions(), vec![(waiter, 4)]);
+
+    // No writer left on an empty source is the end; no reader on the target is EPIPE.
+    assert_eq!(k.done(k.main, &read(r, 64)).ret, 4);
+    assert_eq!(k.ret(&close(w)), 0);
+    assert_eq!(k.ret(&tee(r, copy_w, 4, 0)), 0);
+    let (r2, w2) = k.pipe(0);
+    assert_eq!(k.ret(&write(w2, b"more")), 4);
+    assert_eq!(k.ret(&close(copy_r)), 0);
+    assert_eq!(k.ret(&tee(r2, copy_w, 4, 0)), errno(Errno::EPIPE));
+}
+
+#[test]
+fn sync_file_range_checks_what_linux_checks() {
+    let mut k = Pipes::new();
+    let (r, _w) = k.pipe(0);
+    let file = k.ret(&common::openat(
+        "/tmp/range",
+        open::O_CREAT | open::O_RDWR,
+        0o600,
+    ));
+    let range = |fd: i64, offset: i64, len: i64, flags: i64| {
+        let mut frame = FrameBuilder::new(nr::SYNC_FILE_RANGE, 1);
+        frame.arg(0, fd).arg(1, offset).arg(2, len).arg(3, flags);
+        frame
+    };
+    assert_eq!(k.ret(&range(file, 0, 0, 7)), 0);
+    assert_eq!(k.ret(&range(file, 4096, 4096, 2)), 0);
+    assert_eq!(k.ret(&range(file, 0, 0, 8)), errno(Errno::EINVAL));
+    assert_eq!(k.ret(&range(file, -1, 0, 0)), errno(Errno::EINVAL));
+    assert_eq!(k.ret(&range(file, 10, -20, 0)), errno(Errno::EINVAL));
+    assert_eq!(k.ret(&range(r, 0, 0, 0)), errno(Errno::ESPIPE));
+    assert_eq!(k.ret(&range(99, 0, 0, 0)), errno(Errno::EBADF));
+}

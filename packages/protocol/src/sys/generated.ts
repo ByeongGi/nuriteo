@@ -1167,7 +1167,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 203 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 205 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   setxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
   lsetxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
@@ -1226,12 +1226,14 @@ export type Sys = {
   pwritev(fd: number, buffers: readonly Uint8Array[], offset: number): number;
   ppoll(fds: readonly Pollfd[], tmo_p: Timespec | null, sigmask: bigint | null): { readonly ready: number; readonly fds: Pollfd[] };
   signalfd4(fd: number, mask: bigint | null, flags: number): number;
+  tee(fd_in: number, fd_out: number, len: number, flags: number): number;
   readlinkat(dirfd: number, path: Path, bufsiz: number): Uint8Array;
   newfstatat(dirfd: number, path: Path, flags: number): Stat;
   fstat(fd: number): Stat;
   sync(): void;
   fsync(fd: number): void;
   fdatasync(fd: number): void;
+  sync_file_range(fd: number, offset: number, nbytes: number, flags: number): void;
   timerfd_create(clockid: number, flags: number): number;
   timerfd_settime(fd: number, flags: number, new_value: Itimerspec): Itimerspec;
   timerfd_gettime(fd: number): Itimerspec;
@@ -1831,6 +1833,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     (result) => result.value
   ),
+  tee: spec<Sys["tee"]>(
+    77,
+    (_room, [fd_in, fd_out, len, flags]) => [fd_in, fd_out, len, flags],
+    (result) => result.value
+  ),
   readlinkat: spec<Sys["readlinkat"]>(
     78,
     (room, [dirfd, path, bufsiz]) => {
@@ -1866,6 +1873,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   fdatasync: spec<Sys["fdatasync"]>(
     83,
     (_room, [fd]) => [fd],
+    () => undefined
+  ),
+  sync_file_range: spec<Sys["sync_file_range"]>(
+    84,
+    (_room, [fd, offset, nbytes, flags]) => [fd, offset, nbytes, flags],
     () => undefined
   ),
   timerfd_create: spec<Sys["timerfd_create"]>(

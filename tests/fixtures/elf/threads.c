@@ -350,6 +350,41 @@ static int file_calls(void) {
   memset(got, 0, sizeof got);
   pread(target, got, 31, 0);
   printf("splice from a pipe %ld \"%s\", offset %ld\n", moved, got, (long)to);
+
+  /* tee: what one pipe holds goes to another and stays where it was. */
+  int second[2];
+  if (pipe(second) != 0) return 1;
+  write(pipes[1], "duplicated", 10);
+  long teed = tee(pipes[0], second[1], 100, 0);
+  memset(got, 0, sizeof got);
+  long kept = read(pipes[0], got, sizeof got - 1);
+  printf("tee %ld, the source still has %ld \"%s\"\n", teed, kept, got);
+  memset(got, 0, sizeof got);
+  long copy = read(second[0], got, sizeof got - 1);
+  printf("and the copy %ld \"%s\"\n", copy, got);
+  long empty = tee(pipes[0], second[1], 100, SPLICE_F_NONBLOCK);
+  printf("tee of an empty pipe, not waiting: %s\n", empty == -1 && errno == EAGAIN ? "EAGAIN" : "other");
+  long plain = tee(fd, second[1], 100, 0);
+  printf("tee of a file: %s\n", outcome((int)plain));
+
+  /* vmsplice: memory to a pipe, and what a pipe holds to memory. */
+  struct iovec parts[2] = {{"from ", 5}, {"memory", 6}};
+  long given = vmsplice(second[1], parts, 2, 0);
+  memset(got, 0, sizeof got);
+  read(second[0], got, sizeof got - 1);
+  printf("vmsplice %ld \"%s\"\n", given, got);
+  write(second[1], "to memory", 9);
+  char into[16] = {0};
+  struct iovec room = {into, sizeof into - 1};
+  long taken = vmsplice(second[0], &room, 1, 0);
+  printf("vmsplice from a pipe %ld \"%s\"\n", taken, into);
+  long refused = vmsplice(fd, parts, 2, 0);
+  printf("vmsplice of a file: %s\n", refused == -1 && errno == EBADF ? "EBADF" : "other");
+
+  printf("sync_file_range: %s\n", outcome(sync_file_range(fd, 0, 0, SYNC_FILE_RANGE_WRITE)));
+  int ranged = sync_file_range(second[0], 0, 0, 0);
+  printf("of a pipe: %s\n", ranged == -1 && errno == ESPIPE ? "ESPIPE" : "other");
+  printf("with a flag it has not: %s\n", outcome(sync_file_range(fd, 0, 0, 8)));
   unlink(path);
   unlink("/tmp/threads-files-copy");
   return 0;

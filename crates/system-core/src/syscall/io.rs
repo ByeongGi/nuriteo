@@ -359,6 +359,29 @@ impl Cx<'_> {
         Ok(self.ioctl(fd, request)?)
     }
 
+    /// `sync_file_range`: Linux's checks, and nothing more. The call promises no durability,
+    /// and when data reaches storage is the store's to decide.
+    pub(super) fn sync_file_range(
+        &mut self,
+        fd: Fd,
+        offset: i64,
+        len: i64,
+        flags: u32,
+    ) -> SysResult {
+        const VALID: u32 = 7;
+        let file = self.file(fd)?;
+        if flags & !VALID != 0
+            || offset < 0
+            || offset.checked_add(len).is_none_or(|end| end < offset)
+        {
+            return Err(Errno::EINVAL);
+        }
+        match file.kind {
+            FileKind::Regular(_) | FileKind::Directory(_) => Ok(0),
+            _ => Err(Errno::ESPIPE),
+        }
+    }
+
     pub(super) fn fsync(&mut self, fd: Fd) -> SysResult {
         let file = self.file(fd)?;
         let node = match file.kind {

@@ -869,6 +869,26 @@ function splice(host: ElfHost): number {
   return done;
 }
 
+const F_GETPIPE_SZ = 1032;
+const O_ACCMODE = 3;
+const O_WRONLY = 1;
+
+/**
+ * `vmsplice(fd, iov, count, flags)`: memory to a pipe, or what a pipe holds to memory. The bytes
+ * are copied, which a program cannot tell; `SPLICE_F_NONBLOCK` is the descriptor's `O_NONBLOCK`.
+ */
+function vmsplice(host: ElfHost): number {
+  const fd = host.int(0);
+  if ((host.uint(3) & ~0xf) !== 0) return -ERRNO.EINVAL;
+  // Only a pipe has a size to ask for.
+  if (host.invoke(NR.fcntl, [fd, F_GETPIPE_SZ, 0]) < 0) return -ERRNO.EBADF;
+  const writes = (host.invoke(NR.fcntl, [fd, F_GETFL, 0]) & O_ACCMODE) === O_WRONLY;
+  const call = writes
+    ? pass(NR.writev, "i", { iov: "in", count: 2 }, "i")
+    : pass(NR.readv, "i", { iov: "out", count: 2 }, "i");
+  return call(host) ?? 0;
+}
+
 /** Calls that report an address: the buffer and the `socklen_t` the kernel reads as its size and rewrites. */
 function sized(
   nr: number,
@@ -1992,6 +2012,9 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.sendfile, sendfile],
   [NR.copy_file_range, copyFileRange],
   [NR.splice, splice],
+  [NR.tee, pass(NR.tee, "i", "i", "l", "u")],
+  [NR.vmsplice, vmsplice],
+  [NR.sync_file_range, pass(NR.sync_file_range, "i", "l", "l", "u")],
   [NR.faccessat, pass(NR.faccessat, "i", "path", "i")],
   [NR.faccessat2, pass(NR.faccessat2, "i", "path", "i", "i")],
   [NR.chdir, pass(NR.chdir, "path")],

@@ -175,6 +175,76 @@ impl Cx<'_> {
         Ok(count(done))
     }
 
+    /// `tee`: copies up to `len` bytes of what the pipe `source` holds into the pipe `target`.
+    /// The bytes stay in `source`. Linux shares the pages; a program sees the same.
+    pub(super) fn tee(&mut self, source: Fd, target: Fd, len: i64, flags: u32) -> CallResult {
+        const SPLICE_F_NONBLOCK: u32 = 2;
+        const SPLICE_F_ALL: u32 = 0xf;
+        if flags & !SPLICE_F_ALL != 0 {
+            return Err(Errno::EINVAL.into());
+        }
+        let Ok(len) = usize::try_from(len) else {
+            return Err(Errno::EINVAL.into());
+        };
+        if len == 0 {
+            return Ok(0);
+        }
+        let (from_file, to_file) = (self.file(source)?, self.file(target)?);
+        if !from_file.access().readable() || !to_file.access().writable() {
+            return Err(Errno::EBADF.into());
+        }
+        let pipe_of = |file: &OpenFile| match &file.kind {
+            FileKind::PipeRead(pipe) | FileKind::PipeWrite(pipe) | FileKind::PipeBoth(pipe) => {
+                Some(Rc::clone(pipe))
+            }
+            _ => None,
+        };
+        let (Some(from), Some(to)) = (pipe_of(&from_file), pipe_of(&to_file)) else {
+            return Err(Errno::EINVAL.into());
+        };
+        if Rc::ptr_eq(&from, &to) {
+            return Err(Errno::EINVAL.into());
+        }
+        let waits = flags & SPLICE_F_NONBLOCK == 0
+            && !from_file.flags.get().has(open::O_NONBLOCK)
+            && !to_file.flags.get().has(open::O_NONBLOCK);
+        let (from, mut to) = (from.borrow(), to.borrow_mut());
+        if from.is_empty() {
+            if from.writers == 0 {
+                return Ok(0);
+            }
+            if !waits {
+                return Err(Errno::EAGAIN.into());
+            }
+            let key = WaitKey::Readable(from.queues.id);
+            drop((from, to));
+            self.pin(source, &from_file);
+            return Err(Stop::Block(vec![key]));
+        }
+        if to.readers == 0 {
+            drop((from, to));
+            self.raise_sigpipe();
+            return Err(Errno::EPIPE.into());
+        }
+        if to.is_full() {
+            if !waits {
+                return Err(Errno::EAGAIN.into());
+            }
+            let key = WaitKey::Writable(to.queues.id);
+            drop((from, to));
+            self.pin(target, &to_file);
+            return Err(Stop::Block(vec![key]));
+        }
+        let data = from.peek(len);
+        let copied = to.fill(&data, false);
+        to.queues.wake_readers(self.woken);
+        let now = self.now();
+        let inode = self.vfs.pipe_inode_mut(to.ino);
+        inode.mtime = now;
+        inode.ctime = now;
+        Ok(count(copied))
+    }
+
     /// `FIONREAD` on a pipe: unread bytes.
     pub(super) fn pipe_unread(file: &OpenFile) -> Option<usize> {
         match &file.kind {

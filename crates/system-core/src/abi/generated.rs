@@ -745,14 +745,14 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SIGNALFD4 => ("signalfd4", Status::Implemented, false),
         nr::VMSPLICE => ("vmsplice", Status::Enosys, false),
         nr::SPLICE => ("splice", Status::Enosys, false),
-        nr::TEE => ("tee", Status::Enosys, false),
+        nr::TEE => ("tee", Status::Implemented, false),
         nr::READLINKAT => ("readlinkat", Status::Implemented, false),
         nr::NEWFSTATAT => ("newfstatat", Status::Implemented, false),
         nr::FSTAT => ("fstat", Status::Implemented, false),
         nr::SYNC => ("sync", Status::Implemented, false),
         nr::FSYNC => ("fsync", Status::Implemented, false),
         nr::FDATASYNC => ("fdatasync", Status::Implemented, false),
-        nr::SYNC_FILE_RANGE => ("sync_file_range", Status::Enosys, false),
+        nr::SYNC_FILE_RANGE => ("sync_file_range", Status::Implemented, false),
         nr::TIMERFD_CREATE => ("timerfd_create", Status::Implemented, false),
         nr::TIMERFD_SETTIME => ("timerfd_settime", Status::Implemented, false),
         nr::TIMERFD_GETTIME => ("timerfd_gettime", Status::Implemented, false),
@@ -5421,6 +5421,19 @@ pub struct Signalfd4Args {
     pub flags: i32,
 }
 
+/// Arguments of `tee`.
+#[derive(Debug)]
+pub struct TeeArgs {
+    /// `fd_in` argument.
+    pub fd_in: Fd,
+    /// `fd_out` argument.
+    pub fd_out: Fd,
+    /// `len` argument.
+    pub len: i64,
+    /// `flags` argument.
+    pub flags: u32,
+}
+
 /// Arguments of `readlinkat`.
 #[derive(Debug)]
 pub struct ReadlinkatArgs<'f> {
@@ -5466,6 +5479,19 @@ pub struct FsyncArgs {
 pub struct FdatasyncArgs {
     /// `fd` argument.
     pub fd: Fd,
+}
+
+/// Arguments of `sync_file_range`.
+#[derive(Debug)]
+pub struct SyncFileRangeArgs {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `offset` argument.
+    pub offset: i64,
+    /// `nbytes` argument.
+    pub nbytes: i64,
+    /// `flags` argument.
+    pub flags: u32,
 }
 
 /// Arguments of `timerfd_create`.
@@ -6976,6 +7002,8 @@ pub enum Syscall<'f> {
     Ppoll(PpollArgs<'f>),
     /// `signalfd4` (74).
     Signalfd4(Signalfd4Args),
+    /// `tee` (77).
+    Tee(TeeArgs),
     /// `readlinkat` (78).
     Readlinkat(ReadlinkatArgs<'f>),
     /// `newfstatat` (79).
@@ -6988,6 +7016,8 @@ pub enum Syscall<'f> {
     Fsync(FsyncArgs),
     /// `fdatasync` (83).
     Fdatasync(FdatasyncArgs),
+    /// `sync_file_range` (84).
+    SyncFileRange(SyncFileRangeArgs),
     /// `timerfd_create` (85).
     TimerfdCreate(TimerfdCreateArgs),
     /// `timerfd_settime` (86).
@@ -7335,12 +7365,14 @@ impl Syscall<'_> {
             Self::Pwritev(_) => nr::PWRITEV,
             Self::Ppoll(_) => nr::PPOLL,
             Self::Signalfd4(_) => nr::SIGNALFD4,
+            Self::Tee(_) => nr::TEE,
             Self::Readlinkat(_) => nr::READLINKAT,
             Self::Newfstatat(_) => nr::NEWFSTATAT,
             Self::Fstat(_) => nr::FSTAT,
             Self::Sync => nr::SYNC,
             Self::Fsync(_) => nr::FSYNC,
             Self::Fdatasync(_) => nr::FDATASYNC,
+            Self::SyncFileRange(_) => nr::SYNC_FILE_RANGE,
             Self::TimerfdCreate(_) => nr::TIMERFD_CREATE,
             Self::TimerfdSettime(_) => nr::TIMERFD_SETTIME,
             Self::TimerfdGettime(_) => nr::TIMERFD_GETTIME,
@@ -7780,6 +7812,12 @@ pub(super) fn decode_args<'f>(
             sizemask: uint(a[2]),
             flags: sint(a[3]),
         }),
+        nr::TEE => Syscall::Tee(TeeArgs {
+            fd_in: Fd::from_raw(a[0]),
+            fd_out: Fd::from_raw(a[1]),
+            len: a[2],
+            flags: uint(a[3]),
+        }),
         nr::READLINKAT => Syscall::Readlinkat(ReadlinkatArgs {
             dirfd: DirFd::from_raw(a[0]),
             path: r.path(a[1])?,
@@ -7801,6 +7839,12 @@ pub(super) fn decode_args<'f>(
         }),
         nr::FDATASYNC => Syscall::Fdatasync(FdatasyncArgs {
             fd: Fd::from_raw(a[0]),
+        }),
+        nr::SYNC_FILE_RANGE => Syscall::SyncFileRange(SyncFileRangeArgs {
+            fd: Fd::from_raw(a[0]),
+            offset: a[1],
+            nbytes: a[2],
+            flags: uint(a[3]),
         }),
         nr::TIMERFD_CREATE => Syscall::TimerfdCreate(TimerfdCreateArgs {
             clockid: sint(a[0]),
