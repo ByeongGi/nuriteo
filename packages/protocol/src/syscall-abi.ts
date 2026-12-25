@@ -705,7 +705,10 @@ export const SYSCALL_FLAGS = Object.freeze({
     "EFD_NONBLOCK": 2048
   }),
   "timer": Object.freeze({
-    "TIMER_ABSTIME": 1
+    "TIMER_ABSTIME": 1,
+    "ITIMER_REAL": 0,
+    "ITIMER_VIRTUAL": 1,
+    "ITIMER_PROF": 2
   }),
   "wait": Object.freeze({
     "WNOHANG": 1,
@@ -769,6 +772,10 @@ export const SYSCALL_FLAGS = Object.freeze({
     "SI_KERNEL": 128,
     "SI_QUEUE": -1,
     "SI_TKILL": -6,
+    "SI_TIMER": -2,
+    "SIGEV_SIGNAL": 0,
+    "SIGEV_NONE": 1,
+    "SIGEV_THREAD_ID": 4,
     "CLD_EXITED": 1,
     "CLD_KILLED": 2,
     "CLD_DUMPED": 3,

@@ -770,16 +770,16 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SET_ROBUST_LIST => ("set_robust_list", Status::Enosys, false),
         nr::GET_ROBUST_LIST => ("get_robust_list", Status::Enosys, false),
         nr::NANOSLEEP => ("nanosleep", Status::Implemented, false),
-        nr::GETITIMER => ("getitimer", Status::Enosys, false),
-        nr::SETITIMER => ("setitimer", Status::Enosys, false),
+        nr::GETITIMER => ("getitimer", Status::Implemented, false),
+        nr::SETITIMER => ("setitimer", Status::Implemented, false),
         nr::KEXEC_LOAD => ("kexec_load", Status::NotPlanned, false),
         nr::INIT_MODULE => ("init_module", Status::NotPlanned, false),
         nr::DELETE_MODULE => ("delete_module", Status::NotPlanned, false),
-        nr::TIMER_CREATE => ("timer_create", Status::Enosys, false),
-        nr::TIMER_GETTIME => ("timer_gettime", Status::Enosys, false),
-        nr::TIMER_GETOVERRUN => ("timer_getoverrun", Status::Enosys, false),
-        nr::TIMER_SETTIME => ("timer_settime", Status::Enosys, false),
-        nr::TIMER_DELETE => ("timer_delete", Status::Enosys, false),
+        nr::TIMER_CREATE => ("timer_create", Status::Implemented, false),
+        nr::TIMER_GETTIME => ("timer_gettime", Status::Implemented, false),
+        nr::TIMER_GETOVERRUN => ("timer_getoverrun", Status::Implemented, false),
+        nr::TIMER_SETTIME => ("timer_settime", Status::Implemented, false),
+        nr::TIMER_DELETE => ("timer_delete", Status::Implemented, false),
         nr::CLOCK_SETTIME => ("clock_settime", Status::Enosys, false),
         nr::CLOCK_GETTIME => ("clock_gettime", Status::Implemented, false),
         nr::CLOCK_GETRES => ("clock_getres", Status::Implemented, false),
@@ -2035,6 +2035,12 @@ pub mod eventfd {
 pub mod timer {
     /// `TIMER_ABSTIME`.
     pub const TIMER_ABSTIME: u32 = 1;
+    /// `ITIMER_REAL`.
+    pub const ITIMER_REAL: u32 = 0;
+    /// `ITIMER_VIRTUAL`.
+    pub const ITIMER_VIRTUAL: u32 = 1;
+    /// `ITIMER_PROF`.
+    pub const ITIMER_PROF: u32 = 2;
 }
 
 /// `wait` constants.
@@ -2161,6 +2167,14 @@ pub mod signal {
     pub const SI_QUEUE: i32 = -1;
     /// `SI_TKILL`.
     pub const SI_TKILL: i32 = -6;
+    /// `SI_TIMER`.
+    pub const SI_TIMER: i32 = -2;
+    /// `SIGEV_SIGNAL`.
+    pub const SIGEV_SIGNAL: u32 = 0;
+    /// `SIGEV_NONE`.
+    pub const SIGEV_NONE: u32 = 1;
+    /// `SIGEV_THREAD_ID`.
+    pub const SIGEV_THREAD_ID: u32 = 4;
     /// `CLD_EXITED`.
     pub const CLD_EXITED: u32 = 1;
     /// `CLD_KILLED`.
@@ -3572,6 +3586,8 @@ pub struct Siginfo {
     pub si_uid: u32,
     /// `si_status` field.
     pub si_status: i32,
+    /// `si_value_high` field.
+    pub si_value_high: i32,
     /// `si_utime` field.
     pub si_utime: i64,
     /// `si_stime` field.
@@ -3593,6 +3609,8 @@ impl Siginfo {
     pub const OFFSET_SI_UID: usize = 20;
     /// Byte offset of `si_status`.
     pub const OFFSET_SI_STATUS: usize = 24;
+    /// Byte offset of `si_value_high`.
+    pub const OFFSET_SI_VALUE_HIGH: usize = 28;
     /// Byte offset of `si_utime`.
     pub const OFFSET_SI_UTIME: usize = 32;
     /// Byte offset of `si_stime`.
@@ -3611,6 +3629,7 @@ impl Siginfo {
         out[16..20].copy_from_slice(&self.si_pid.to_le_bytes());
         out[20..24].copy_from_slice(&self.si_uid.to_le_bytes());
         out[24..28].copy_from_slice(&self.si_status.to_le_bytes());
+        out[28..32].copy_from_slice(&self.si_value_high.to_le_bytes());
         out[32..40].copy_from_slice(&self.si_utime.to_le_bytes());
         out[40..48].copy_from_slice(&self.si_stime.to_le_bytes());
     }
@@ -3629,6 +3648,7 @@ impl Siginfo {
             si_pid: i32::from_le_bytes(field(bytes, 16)),
             si_uid: u32::from_le_bytes(field(bytes, 20)),
             si_status: i32::from_le_bytes(field(bytes, 24)),
+            si_value_high: i32::from_le_bytes(field(bytes, 28)),
             si_utime: i64::from_le_bytes(field(bytes, 32)),
             si_stime: i64::from_le_bytes(field(bytes, 40)),
         }
@@ -4653,6 +4673,168 @@ impl Flock {
     }
 }
 
+/// aarch64 Linux `itimerspec` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Itimerspec {
+    /// `it_interval_sec` field.
+    pub it_interval_sec: i64,
+    /// `it_interval_nsec` field.
+    pub it_interval_nsec: i64,
+    /// `it_value_sec` field.
+    pub it_value_sec: i64,
+    /// `it_value_nsec` field.
+    pub it_value_nsec: i64,
+}
+
+impl Itimerspec {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 32;
+    /// Byte offset of `it_interval_sec`.
+    pub const OFFSET_IT_INTERVAL_SEC: usize = 0;
+    /// Byte offset of `it_interval_nsec`.
+    pub const OFFSET_IT_INTERVAL_NSEC: usize = 8;
+    /// Byte offset of `it_value_sec`.
+    pub const OFFSET_IT_VALUE_SEC: usize = 16;
+    /// Byte offset of `it_value_nsec`.
+    pub const OFFSET_IT_VALUE_NSEC: usize = 24;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..8].copy_from_slice(&self.it_interval_sec.to_le_bytes());
+        out[8..16].copy_from_slice(&self.it_interval_nsec.to_le_bytes());
+        out[16..24].copy_from_slice(&self.it_value_sec.to_le_bytes());
+        out[24..32].copy_from_slice(&self.it_value_nsec.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            it_interval_sec: i64::from_le_bytes(field(bytes, 0)),
+            it_interval_nsec: i64::from_le_bytes(field(bytes, 8)),
+            it_value_sec: i64::from_le_bytes(field(bytes, 16)),
+            it_value_nsec: i64::from_le_bytes(field(bytes, 24)),
+        }
+    }
+}
+
+/// aarch64 Linux `itimerval` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Itimerval {
+    /// `it_interval_sec` field.
+    pub it_interval_sec: i64,
+    /// `it_interval_usec` field.
+    pub it_interval_usec: i64,
+    /// `it_value_sec` field.
+    pub it_value_sec: i64,
+    /// `it_value_usec` field.
+    pub it_value_usec: i64,
+}
+
+impl Itimerval {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 32;
+    /// Byte offset of `it_interval_sec`.
+    pub const OFFSET_IT_INTERVAL_SEC: usize = 0;
+    /// Byte offset of `it_interval_usec`.
+    pub const OFFSET_IT_INTERVAL_USEC: usize = 8;
+    /// Byte offset of `it_value_sec`.
+    pub const OFFSET_IT_VALUE_SEC: usize = 16;
+    /// Byte offset of `it_value_usec`.
+    pub const OFFSET_IT_VALUE_USEC: usize = 24;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..8].copy_from_slice(&self.it_interval_sec.to_le_bytes());
+        out[8..16].copy_from_slice(&self.it_interval_usec.to_le_bytes());
+        out[16..24].copy_from_slice(&self.it_value_sec.to_le_bytes());
+        out[24..32].copy_from_slice(&self.it_value_usec.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            it_interval_sec: i64::from_le_bytes(field(bytes, 0)),
+            it_interval_usec: i64::from_le_bytes(field(bytes, 8)),
+            it_value_sec: i64::from_le_bytes(field(bytes, 16)),
+            it_value_usec: i64::from_le_bytes(field(bytes, 24)),
+        }
+    }
+}
+
+/// aarch64 Linux `sigevent` with padding omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Sigevent {
+    /// `sigev_value` field.
+    pub sigev_value: u64,
+    /// `sigev_signo` field.
+    pub sigev_signo: i32,
+    /// `sigev_notify` field.
+    pub sigev_notify: i32,
+    /// `sigev_notify_thread_id` field.
+    pub sigev_notify_thread_id: i32,
+}
+
+impl Sigevent {
+    /// Byte size of the encoded struct.
+    pub const SIZE: usize = 64;
+    /// Byte offset of `sigev_value`.
+    pub const OFFSET_SIGEV_VALUE: usize = 0;
+    /// Byte offset of `sigev_signo`.
+    pub const OFFSET_SIGEV_SIGNO: usize = 8;
+    /// Byte offset of `sigev_notify`.
+    pub const OFFSET_SIGEV_NOTIFY: usize = 12;
+    /// Byte offset of `sigev_notify_thread_id`.
+    pub const OFFSET_SIGEV_NOTIFY_THREAD_ID: usize = 16;
+
+    /// Writes the struct into the first `SIZE` bytes of `out`, zeroing padding.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `out` is shorter than `SIZE`.
+    pub fn encode(&self, out: &mut [u8]) {
+        out[..Self::SIZE].fill(0);
+        out[0..8].copy_from_slice(&self.sigev_value.to_le_bytes());
+        out[8..12].copy_from_slice(&self.sigev_signo.to_le_bytes());
+        out[12..16].copy_from_slice(&self.sigev_notify.to_le_bytes());
+        out[16..20].copy_from_slice(&self.sigev_notify_thread_id.to_le_bytes());
+    }
+
+    /// Reads the struct from the first `SIZE` bytes of `bytes`.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bytes` is shorter than `SIZE`.
+    #[must_use]
+    pub fn decode(bytes: &[u8]) -> Self {
+        Self {
+            sigev_value: u64::from_le_bytes(field(bytes, 0)),
+            sigev_signo: i32::from_le_bytes(field(bytes, 8)),
+            sigev_notify: i32::from_le_bytes(field(bytes, 12)),
+            sigev_notify_thread_id: i32::from_le_bytes(field(bytes, 16)),
+        }
+    }
+}
+
 fn field<const N: usize>(bytes: &[u8], offset: usize) -> [u8; N] {
     let mut out = [0; N];
     out.copy_from_slice(&bytes[offset..offset + N]);
@@ -5174,6 +5356,73 @@ pub struct NanosleepArgs<'f> {
     pub req: Timespec,
     /// `rem` argument.
     pub rem: Option<&'f mut [u8]>,
+}
+
+/// Arguments of `getitimer`.
+#[derive(Debug)]
+pub struct GetitimerArgs<'f> {
+    /// `which` argument.
+    pub which: i32,
+    /// `curr_value` argument.
+    pub curr_value: &'f mut [u8],
+}
+
+/// Arguments of `setitimer`.
+#[derive(Debug)]
+pub struct SetitimerArgs<'f> {
+    /// `which` argument.
+    pub which: i32,
+    /// `new_value` argument.
+    pub new_value: Option<Itimerval>,
+    /// `old_value` argument.
+    pub old_value: Option<&'f mut [u8]>,
+}
+
+/// Arguments of `timer_create`.
+#[derive(Debug)]
+pub struct TimerCreateArgs<'f> {
+    /// `clockid` argument.
+    pub clockid: i32,
+    /// `sevp` argument.
+    pub sevp: Option<Sigevent>,
+    /// `timerid` argument.
+    pub timerid: &'f mut [u8],
+}
+
+/// Arguments of `timer_gettime`.
+#[derive(Debug)]
+pub struct TimerGettimeArgs<'f> {
+    /// `timerid` argument.
+    pub timerid: i32,
+    /// `curr_value` argument.
+    pub curr_value: &'f mut [u8],
+}
+
+/// Arguments of `timer_getoverrun`.
+#[derive(Debug)]
+pub struct TimerGetoverrunArgs {
+    /// `timerid` argument.
+    pub timerid: i32,
+}
+
+/// Arguments of `timer_settime`.
+#[derive(Debug)]
+pub struct TimerSettimeArgs<'f> {
+    /// `timerid` argument.
+    pub timerid: i32,
+    /// `flags` argument.
+    pub flags: i32,
+    /// `new_value` argument.
+    pub new_value: Itimerspec,
+    /// `old_value` argument.
+    pub old_value: Option<&'f mut [u8]>,
+}
+
+/// Arguments of `timer_delete`.
+#[derive(Debug)]
+pub struct TimerDeleteArgs {
+    /// `timerid` argument.
+    pub timerid: i32,
 }
 
 /// Arguments of `clock_gettime`.
@@ -5914,6 +6163,20 @@ pub enum Syscall<'f> {
     Futex(FutexArgs),
     /// `nanosleep` (101).
     Nanosleep(NanosleepArgs<'f>),
+    /// `getitimer` (102).
+    Getitimer(GetitimerArgs<'f>),
+    /// `setitimer` (103).
+    Setitimer(SetitimerArgs<'f>),
+    /// `timer_create` (107).
+    TimerCreate(TimerCreateArgs<'f>),
+    /// `timer_gettime` (108).
+    TimerGettime(TimerGettimeArgs<'f>),
+    /// `timer_getoverrun` (109).
+    TimerGetoverrun(TimerGetoverrunArgs),
+    /// `timer_settime` (110).
+    TimerSettime(TimerSettimeArgs<'f>),
+    /// `timer_delete` (111).
+    TimerDelete(TimerDeleteArgs),
     /// `clock_gettime` (113).
     ClockGettime(ClockGettimeArgs<'f>),
     /// `clock_getres` (114).
@@ -6102,6 +6365,13 @@ impl Syscall<'_> {
             Self::SetTidAddress => nr::SET_TID_ADDRESS,
             Self::Futex(_) => nr::FUTEX,
             Self::Nanosleep(_) => nr::NANOSLEEP,
+            Self::Getitimer(_) => nr::GETITIMER,
+            Self::Setitimer(_) => nr::SETITIMER,
+            Self::TimerCreate(_) => nr::TIMER_CREATE,
+            Self::TimerGettime(_) => nr::TIMER_GETTIME,
+            Self::TimerGetoverrun(_) => nr::TIMER_GETOVERRUN,
+            Self::TimerSettime(_) => nr::TIMER_SETTIME,
+            Self::TimerDelete(_) => nr::TIMER_DELETE,
             Self::ClockGettime(_) => nr::CLOCK_GETTIME,
             Self::ClockGetres(_) => nr::CLOCK_GETRES,
             Self::ClockNanosleep(_) => nr::CLOCK_NANOSLEEP,
@@ -6437,6 +6707,36 @@ pub(super) fn decode_args<'f>(
         nr::NANOSLEEP => Syscall::Nanosleep(NanosleepArgs {
             req: Timespec::decode(r.input(a[0], Timespec::SIZE as u64)?),
             rem: if a[1] == 0 { None } else { Some(r.output(a[1], Timespec::SIZE as u64)?) },
+        }),
+        nr::GETITIMER => Syscall::Getitimer(GetitimerArgs {
+            which: sint(a[0]),
+            curr_value: r.output(a[1], Itimerval::SIZE as u64)?,
+        }),
+        nr::SETITIMER => Syscall::Setitimer(SetitimerArgs {
+            which: sint(a[0]),
+            new_value: if a[1] == 0 { None } else { Some(Itimerval::decode(r.input(a[1], Itimerval::SIZE as u64)?)) },
+            old_value: if a[2] == 0 { None } else { Some(r.output(a[2], Itimerval::SIZE as u64)?) },
+        }),
+        nr::TIMER_CREATE => Syscall::TimerCreate(TimerCreateArgs {
+            clockid: sint(a[0]),
+            sevp: if a[1] == 0 { None } else { Some(Sigevent::decode(r.input(a[1], Sigevent::SIZE as u64)?)) },
+            timerid: r.output(a[2], 4)?,
+        }),
+        nr::TIMER_GETTIME => Syscall::TimerGettime(TimerGettimeArgs {
+            timerid: sint(a[0]),
+            curr_value: r.output(a[1], Itimerspec::SIZE as u64)?,
+        }),
+        nr::TIMER_GETOVERRUN => Syscall::TimerGetoverrun(TimerGetoverrunArgs {
+            timerid: sint(a[0]),
+        }),
+        nr::TIMER_SETTIME => Syscall::TimerSettime(TimerSettimeArgs {
+            timerid: sint(a[0]),
+            flags: sint(a[1]),
+            new_value: Itimerspec::decode(r.input(a[2], Itimerspec::SIZE as u64)?),
+            old_value: if a[3] == 0 { None } else { Some(r.output(a[3], Itimerspec::SIZE as u64)?) },
+        }),
+        nr::TIMER_DELETE => Syscall::TimerDelete(TimerDeleteArgs {
+            timerid: sint(a[0]),
         }),
         nr::CLOCK_GETTIME => Syscall::ClockGettime(ClockGettimeArgs {
             clockid: ClockId::decode(a[0])?,

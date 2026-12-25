@@ -179,6 +179,50 @@ async function probe(program: string, { args, input, label }: Case, native = fix
   console.log(`  ok ${label} (${host.signal ?? `exit ${host.status}`})`);
 }
 
+/** What Linux prints for `threads timers`. */
+const TIMERS = `create 0
+set 0
+armed 1
+signal: fired 1, SI_TIMER 1, value 42
+disarmed 1
+interval: fired three times while computing 1, overrun 1
+delete 0
+create for a thread 0
+thread: value 7
+delete 0
+setitimer 0
+none before 1
+alarm: 1
+alarm left 0
+no such clock -1 Invalid argument
+`;
+
+/** What macOS cannot build, held to what Linux prints: timers, and the report of a call the kernel lacks. */
+async function linuxOnly(): Promise<void> {
+  const run = async (mode: string, env: readonly string[]): Promise<string> => {
+    const child = await spawn(machine, ["threads", mode], { path: THREADS, env });
+    const output = await drain(machine, child.stdoutFd);
+    assert.deepEqual(await wait(machine, child.pid), { kind: "exited", code: 0 }, `threads ${mode}`);
+    return output;
+  };
+  assert.equal(await run("timers", []), TIMERS);
+  // On Linux the host's build says whether that is what Linux prints.
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["timers"], { encoding: "utf8" }).stdout,
+      TIMERS,
+      "timers on the host"
+    );
+  }
+  console.log("  ok timers: by signal, while computing, by a thread, the interval timer of alarm");
+  assert.equal(await run("missing", []), "personality -1 Function not implemented\n");
+  assert.equal(
+    await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),
+    "nuriteo: no system call personality (92)\npersonality -1 Function not implemented\n"
+  );
+  console.log("  ok a call the kernel lacks is ENOSYS, and the program can be told which");
+}
+
 /**
  * Four threads that each work long enough for their translator to make its units one: the
  * result is the host's, and the process says that units were merged.
@@ -213,6 +257,7 @@ try {
   console.log("a process with threads ends and forks as on the host");
   for (const entry of THREAD_CASES) await probe(THREADS, entry, fixtures.threadsNative);
   await merged();
+  await linuxOnly();
   console.log("so does one the dynamic linker loads");
   for (const entry of CASES.filter(({ label }) => DYNAMIC.has(label))) await probe(DYNAMIC_PROBE, entry);
 
@@ -229,5 +274,5 @@ try {
   await shutdown(machine);
 }
 console.log(
-  `riscv64 Linux programs run on the kernel (${CASES.length + THREAD_CASES.length + DYNAMIC.size + 1} cases and a script)`
+  `riscv64 Linux programs run on the kernel (${CASES.length + THREAD_CASES.length + DYNAMIC.size + 3} cases and a script)`
 );

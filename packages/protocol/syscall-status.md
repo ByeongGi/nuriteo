@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 116 |
-| enosys | 181 |
+| implemented | 123 |
+| enosys | 174 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -127,16 +127,16 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 99 | `set_robust_list` | enosys |
 | 100 | `get_robust_list` | enosys |
 | 101 | `nanosleep` | implemented |
-| 102 | `getitimer` | enosys |
-| 103 | `setitimer` | enosys |
+| 102 | `getitimer` | implemented |
+| 103 | `setitimer` | implemented |
 | 104 | `kexec_load` | not_planned |
 | 105 | `init_module` | not_planned |
 | 106 | `delete_module` | not_planned |
-| 107 | `timer_create` | enosys |
-| 108 | `timer_gettime` | enosys |
-| 109 | `timer_getoverrun` | enosys |
-| 110 | `timer_settime` | enosys |
-| 111 | `timer_delete` | enosys |
+| 107 | `timer_create` | implemented |
+| 108 | `timer_gettime` | implemented |
+| 109 | `timer_getoverrun` | implemented |
+| 110 | `timer_settime` | implemented |
+| 111 | `timer_delete` | implemented |
 | 112 | `clock_settime` | enosys |
 | 113 | `clock_gettime` | implemented |
 | 114 | `clock_getres` | implemented |

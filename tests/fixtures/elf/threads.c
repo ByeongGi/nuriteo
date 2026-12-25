@@ -7,6 +7,12 @@
  *   threads thread-exits   a thread other than the first calls exit
  *   threads fork           a process with a second thread forks; the child has one
  *   threads many           threads created and joined in rounds, their stacks reused
+ *   threads work           four threads that compute for long enough to be translated
+ *
+ * And what only Linux has, which the test holds to what Linux prints:
+ *
+ *   threads timers         POSIX timers by signal and by thread, an interval timer, an alarm
+ *   threads missing        a system call the kernel lacks
  */
 #include <pthread.h>
 #include <stdio.h>
@@ -14,6 +20,95 @@
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#ifdef __linux__
+#include <errno.h>
+#include <signal.h>
+#include <sys/syscall.h>
+#include <sys/time.h>
+#include <time.h>
+
+static volatile sig_atomic_t fired, code, value, alarms, from_thread;
+
+static void on_timer(int signal, siginfo_t *info, void *context) {
+  (void)signal, (void)context;
+  fired += 1;
+  code = info->si_code;
+  value = info->si_value.sival_int;
+}
+
+static void on_alarm(int signal) {
+  (void)signal;
+  alarms += 1;
+}
+
+static void on_thread(union sigval sent) { from_thread = sent.sival_int; }
+
+static int timers(void) {
+  struct sigaction action = {.sa_sigaction = on_timer, .sa_flags = SA_SIGINFO};
+  sigset_t blocked, old;
+  timer_t timer;
+  struct itimerspec left;
+  sigaction(SIGUSR1, &action, NULL);
+  sigemptyset(&blocked);
+  sigaddset(&blocked, SIGUSR1);
+  sigaddset(&blocked, SIGALRM);
+  sigprocmask(SIG_BLOCK, &blocked, &old);
+
+  /* Once, by a signal that carries a value; the handler runs while the program waits. */
+  struct sigevent by_signal = {.sigev_notify = SIGEV_SIGNAL, .sigev_signo = SIGUSR1, .sigev_value.sival_int = 42};
+  printf("create %d\n", timer_create(CLOCK_MONOTONIC, &by_signal, &timer));
+  struct itimerspec once = {{0, 0}, {0, 20000000}};
+  printf("set %d\n", timer_settime(timer, 0, &once, NULL));
+  timer_gettime(timer, &left);
+  printf("armed %d\n", left.it_value.tv_sec == 0 && left.it_value.tv_nsec > 0 && left.it_value.tv_nsec <= 20000000);
+  while (fired == 0) sigsuspend(&old);
+  printf("signal: fired %d, SI_TIMER %d, value %d\n", (int)fired, code == SI_TIMER, (int)value);
+  timer_gettime(timer, &left);
+  printf("disarmed %d\n", left.it_value.tv_sec == 0 && left.it_value.tv_nsec == 0);
+
+  /* Every 5 ms, while the program computes and makes no system call. */
+  fired = 0;
+  struct itimerspec every = {{0, 5000000}, {0, 5000000}};
+  timer_settime(timer, 0, &every, NULL);
+  sigprocmask(SIG_SETMASK, &old, NULL);
+  volatile unsigned long spun = 0;
+  while (fired < 3) spun += 1;
+  sigprocmask(SIG_BLOCK, &blocked, NULL);
+  printf("interval: fired three times while computing %d, overrun %d\n", spun > 0, timer_getoverrun(timer) >= 0);
+  printf("delete %d\n", timer_delete(timer));
+
+  /* By a thread the C library makes. */
+  struct sigevent by_thread = {.sigev_notify = SIGEV_THREAD, .sigev_notify_function = on_thread, .sigev_value.sival_int = 7};
+  printf("create for a thread %d\n", timer_create(CLOCK_REALTIME, &by_thread, &timer));
+  timer_settime(timer, 0, &once, NULL);
+  struct timespec nap = {0, 1000000};
+  while (from_thread == 0) nanosleep(&nap, NULL);
+  printf("thread: value %d\n", (int)from_thread);
+  printf("delete %d\n", timer_delete(timer));
+
+  /* The interval timer alarm is made of. */
+  signal(SIGALRM, on_alarm);
+  struct itimerval soon = {{0, 0}, {0, 10000}};
+  struct itimerval before;
+  printf("setitimer %d\n", setitimer(ITIMER_REAL, &soon, &before));
+  printf("none before %d\n", before.it_value.tv_sec == 0 && before.it_value.tv_usec == 0);
+  while (alarms == 0) sigsuspend(&old);
+  printf("alarm: %d\n", (int)alarms);
+  printf("alarm left %u\n", alarm(0));
+
+  errno = 0;
+  printf("no such clock %d %s\n", timer_create(99, NULL, &timer), strerror(errno));
+  return 0;
+}
+
+static int missing(void) {
+  errno = 0;
+  long result = syscall(SYS_personality, 0xffffffffUL);
+  printf("personality %ld %s\n", result, strerror(errno));
+  return 0;
+}
+#endif
 
 static int gate[2];
 
@@ -130,6 +225,10 @@ int main(int argc, char **argv) {
     printf("worked %llu\n", sum);
     return 0;
   }
+#ifdef __linux__
+  if (strcmp(mode, "timers") == 0) return timers();
+  if (strcmp(mode, "missing") == 0) return missing();
+#endif
   fprintf(stderr, "usage: threads main-exits|thread-exits|fork|many|work\n");
   return 2;
 }

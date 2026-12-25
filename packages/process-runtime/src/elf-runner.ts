@@ -29,6 +29,11 @@ const HEAP_ROOM = 256 << 20;
 const SLICE = 1 << 20;
 /** In a program's environment: it writes `translator: <n> merges` to its standard error when it exits, for a test to read. */
 const TRANSLATOR_REPORT = "NURITEO_TRANSLATOR_REPORT=1";
+/**
+ * In a program's environment: each thread writes `nuriteo: no system call <name> (<number>)` to its
+ * standard error the first time it makes a call the kernel lacks.
+ */
+const CALL_REPORT = "NURITEO_SYSCALL_REPORT=1";
 
 const AUX = {
   null: 0,
@@ -183,6 +188,7 @@ export const elfProgram: Program = (context: ProgramContext): number => {
       })
   });
   if (thread === undefined && image.envp.includes(TRANSLATOR_REPORT)) space.report = true;
+  if (thread === undefined && image.envp.includes(CALL_REPORT)) space.reportCalls = true;
   const run = (): never =>
     execute(context, host, emulator.translate === false ? undefined : Jit.create(host, emulator.maxPages));
 

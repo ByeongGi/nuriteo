@@ -135,6 +135,9 @@ G3는 `fork`를 `vfork` 식으로 흉내 냈다. 고치지 않은 바이너리�
 
 툴체인은 zig 0.16.0의 `cc`다(`tooling/elf/toolchain.ts`). musl과 riscv64 교차 컴파일을 한 바이너리에 담고 있어 sysroot를 따로 빌드하지 않는다. zig와 Alpine 패키지는 SHA-256을 고정해 받는다.
 
+- **타이머.** `threads timers`는 시그널로 받는 타이머, 프로그램이 시스템 콜 없이 계산하는 동안 오는 반복 타이머, C 라이브러리가 스레드로 받는 타이머(`SIGEV_THREAD`), `setitimer`와 `alarm`을 쓴다. macOS에는 `timer_create`가 없어 호스트 빌드와 대조하지 못하므로 리눅스가 찍는 내용을 시험에 적어 두고, 리눅스에서 돌 때는 호스트 빌드와도 대조한다. vim은 `timer_create`가 실패하면 전체 화면에서 멈췄는데, 타이머가 생긴 뒤로 열기·입력·치환·저장이 된다(손으로 확인했다).
+- **없는 호출의 보고.** 환경에 `NURITEO_SYSCALL_REPORT=1`이 있으면 스레드가 커널에 없는 호출을 처음 부를 때 `nuriteo: no system call <이름> (<번호>)`를 표준 오류에 쓴다. `threads missing`이 이를 확인한다.
+
 ### 한계
 
 - **스레드의 남은 것.** 스레드 생성은 워커 하나를 띄우는 값이다. `futex`의 우선순위 상속(`FUTEX_LOCK_PI`)과 견고한 뮤텍스 목록(`set_robust_list`)은 없다. 스레드가 여럿인 프로세스의 `fork`는 부른 스레드만 가진 자식을 만들지만, 다른 스레드의 하트 덩이가 자식에 매핑된 채 남는다.

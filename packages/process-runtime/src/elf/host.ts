@@ -234,6 +234,8 @@ export class ElfHost {
   #trampoline = 0;
   /** Where this thread's end is announced: `set_tid_address`, or `clone`'s `CLONE_CHILD_CLEARTID`. */
   clearTid = 0;
+  /** The calls the kernel lacks that this thread was already told of. */
+  readonly #reported = new Set<number>();
   /** The block of a thread's hart, to give back when it ends; 0 for the first thread. */
   block = 0;
 
@@ -405,6 +407,18 @@ export class ElfHost {
     });
   }
 
+  /** Says once, when the program asked to be told, that it made call `nr`, which the kernel lacks. */
+  #missing(nr: number): void {
+    if (!this.space.reportCalls || this.#reported.has(nr)) return;
+    this.#reported.add(nr);
+    const name = CALL_NAMES.get(nr) ?? "unknown";
+    try {
+      this.sys.write(2, new TextEncoder().encode(`nuriteo: no system call ${name} (${nr})\n`));
+    } catch {
+      // A closed standard error has nowhere to say it.
+    }
+  }
+
   /** Runs system call `a7` and puts its result in `a0`; a call a handler interrupted is set to run again. */
   syscall(): void {
     const { machine } = this;
@@ -412,6 +426,7 @@ export class ElfHost {
     let result: number | undefined;
     try {
       const call = CALLS.get(nr);
+      if (call === undefined) this.#missing(nr);
       result = call === undefined ? -ERRNO.ENOSYS : call(this);
     } catch (error) {
       if (error instanceof Fault) result = -error.errno;
@@ -1094,6 +1109,9 @@ function truncate(host: ElfHost): number {
 
 const nothing: Call = () => 0;
 
+/** The Linux names of the calls by number, for the report of a call the kernel lacks. */
+const CALL_NAMES: ReadonlyMap<number, string> = new Map(Object.entries(NR).map(([name, nr]) => [nr, name]));
+
 /** The calls by number. One the table lacks is `ENOSYS`, as it is for a call the kernel lacks. */
 const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.getcwd, pass(NR.getcwd, buffer(1), "u")],
@@ -1206,6 +1224,13 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   ],
   [NR.rt_sigreturn, (host) => host.sigreturn()],
   [NR.times, pass(NR.times, { out: 32, nullable: true })],
+  [NR.getitimer, pass(NR.getitimer, "i", { out: 32 })],
+  [NR.setitimer, pass(NR.setitimer, "i", { in: 32, nullable: true }, { out: 32, nullable: true })],
+  [NR.timer_create, pass(NR.timer_create, "i", { in: 64, nullable: true }, { out: 4 })],
+  [NR.timer_gettime, pass(NR.timer_gettime, "i", { out: 32 })],
+  [NR.timer_getoverrun, pass(NR.timer_getoverrun, "i")],
+  [NR.timer_settime, pass(NR.timer_settime, "i", "i", { in: 32 }, { out: 32, nullable: true })],
+  [NR.timer_delete, pass(NR.timer_delete, "i")],
   [NR.setpgid, pass(NR.setpgid, "i", "i")],
   [NR.getpgid, pass(NR.getpgid, "i")],
   [NR.getsid, pass(NR.getsid, "i")],

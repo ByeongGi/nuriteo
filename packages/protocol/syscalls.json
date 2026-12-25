@@ -419,7 +419,10 @@
       "EFD_NONBLOCK": 2048
     },
     "timer": {
-      "TIMER_ABSTIME": 1
+      "TIMER_ABSTIME": 1,
+      "ITIMER_REAL": 0,
+      "ITIMER_VIRTUAL": 1,
+      "ITIMER_PROF": 2
     },
     "wait": {
       "WNOHANG": 1,
@@ -483,6 +486,10 @@
       "SI_KERNEL": 128,
       "SI_QUEUE": -1,
       "SI_TKILL": -6,
+      "SI_TIMER": -2,
+      "SIGEV_SIGNAL": 0,
+      "SIGEV_NONE": 1,
+      "SIGEV_THREAD_ID": 4,
       "CLD_EXITED": 1,
       "CLD_KILLED": 2,
       "CLD_DUMPED": 3,
@@ -1409,6 +1416,13 @@
           "libc": null
         },
         {
+          "name": "si_value_high",
+          "offset": 28,
+          "size": 4,
+          "type": "i32",
+          "libc": null
+        },
+        {
           "name": "si_utime",
           "offset": 32,
           "size": 8,
@@ -2004,6 +2018,104 @@
         {
           "name": "l_pid",
           "offset": 24,
+          "size": 4,
+          "type": "i32"
+        }
+      ]
+    },
+    "itimerspec": {
+      "size": 32,
+      "align": 8,
+      "fields": [
+        {
+          "name": "it_interval_sec",
+          "offset": 0,
+          "size": 8,
+          "type": "i64",
+          "libc": null
+        },
+        {
+          "name": "it_interval_nsec",
+          "offset": 8,
+          "size": 8,
+          "type": "i64",
+          "libc": null
+        },
+        {
+          "name": "it_value_sec",
+          "offset": 16,
+          "size": 8,
+          "type": "i64",
+          "libc": null
+        },
+        {
+          "name": "it_value_nsec",
+          "offset": 24,
+          "size": 8,
+          "type": "i64",
+          "libc": null
+        }
+      ]
+    },
+    "itimerval": {
+      "size": 32,
+      "align": 8,
+      "fields": [
+        {
+          "name": "it_interval_sec",
+          "offset": 0,
+          "size": 8,
+          "type": "i64",
+          "libc": null
+        },
+        {
+          "name": "it_interval_usec",
+          "offset": 8,
+          "size": 8,
+          "type": "i64",
+          "libc": null
+        },
+        {
+          "name": "it_value_sec",
+          "offset": 16,
+          "size": 8,
+          "type": "i64",
+          "libc": null
+        },
+        {
+          "name": "it_value_usec",
+          "offset": 24,
+          "size": 8,
+          "type": "i64",
+          "libc": null
+        }
+      ]
+    },
+    "sigevent": {
+      "size": 64,
+      "align": 8,
+      "fields": [
+        {
+          "name": "sigev_value",
+          "offset": 0,
+          "size": 8,
+          "type": "u64"
+        },
+        {
+          "name": "sigev_signo",
+          "offset": 8,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "sigev_notify",
+          "offset": 12,
+          "size": 4,
+          "type": "i32"
+        },
+        {
+          "name": "sigev_notify_thread_id",
+          "offset": 16,
           "size": 4,
           "type": "i32"
         }
@@ -3740,12 +3852,59 @@
     {
       "name": "getitimer",
       "nr": 102,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "which",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "curr_value",
+          "type": "struct",
+          "dir": "out",
+          "struct": "itimerval",
+          "size": {
+            "struct": "itimerval"
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "setitimer",
       "nr": 103,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "which",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "new_value",
+          "type": "struct",
+          "dir": "in",
+          "struct": "itimerval",
+          "size": {
+            "struct": "itimerval"
+          },
+          "nullable": true
+        },
+        {
+          "name": "old_value",
+          "type": "struct",
+          "dir": "out",
+          "struct": "itimerval",
+          "size": {
+            "struct": "itimerval"
+          },
+          "written": "all",
+          "nullable": true
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "kexec_load",
@@ -3765,27 +3924,122 @@
     {
       "name": "timer_create",
       "nr": 107,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "clockid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "sevp",
+          "type": "struct",
+          "dir": "in",
+          "struct": "sigevent",
+          "size": {
+            "struct": "sigevent"
+          },
+          "nullable": true
+        },
+        {
+          "name": "timerid",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 4
+          },
+          "written": "all",
+          "records": "i32"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "timer_gettime",
       "nr": 108,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "timerid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "curr_value",
+          "type": "struct",
+          "dir": "out",
+          "struct": "itimerspec",
+          "size": {
+            "struct": "itimerspec"
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "timer_getoverrun",
       "nr": 109,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "timerid",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "timer_settime",
       "nr": 110,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "timerid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "new_value",
+          "type": "struct",
+          "dir": "in",
+          "struct": "itimerspec",
+          "size": {
+            "struct": "itimerspec"
+          }
+        },
+        {
+          "name": "old_value",
+          "type": "struct",
+          "dir": "out",
+          "struct": "itimerspec",
+          "size": {
+            "struct": "itimerspec"
+          },
+          "written": "all",
+          "nullable": true
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "timer_delete",
       "nr": 111,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "timerid",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "clock_settime",

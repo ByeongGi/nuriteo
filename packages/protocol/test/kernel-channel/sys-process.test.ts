@@ -52,6 +52,7 @@ const SPAWN = SYSCALL_FLAGS.spawn;
     si_pid,
     si_uid: 1000,
     si_status,
+    si_value_high: 0,
     si_utime: 0,
     si_stime: 0
   });

@@ -659,6 +659,9 @@ fn flag_values_match_libc() {
     assert_eq!(abi::eventfd::EFD_CLOEXEC, libc::EFD_CLOEXEC as u32, "EFD_CLOEXEC");
     assert_eq!(abi::eventfd::EFD_NONBLOCK, libc::EFD_NONBLOCK as u32, "EFD_NONBLOCK");
     assert_eq!(abi::timer::TIMER_ABSTIME, libc::TIMER_ABSTIME as u32, "TIMER_ABSTIME");
+    assert_eq!(abi::timer::ITIMER_REAL, libc::ITIMER_REAL as u32, "ITIMER_REAL");
+    assert_eq!(abi::timer::ITIMER_VIRTUAL, libc::ITIMER_VIRTUAL as u32, "ITIMER_VIRTUAL");
+    assert_eq!(abi::timer::ITIMER_PROF, libc::ITIMER_PROF as u32, "ITIMER_PROF");
     assert_eq!(abi::wait::WNOHANG, libc::WNOHANG as u32, "WNOHANG");
     assert_eq!(abi::wait::WUNTRACED, libc::WUNTRACED as u32, "WUNTRACED");
     assert_eq!(abi::wait::WSTOPPED, libc::WSTOPPED as u32, "WSTOPPED");
@@ -717,6 +720,10 @@ fn flag_values_match_libc() {
     assert_eq!(abi::signal::SI_KERNEL, libc::SI_KERNEL as u32, "SI_KERNEL");
     assert_eq!(abi::signal::SI_QUEUE, libc::SI_QUEUE as i32, "SI_QUEUE");
     assert_eq!(abi::signal::SI_TKILL, libc::SI_TKILL as i32, "SI_TKILL");
+    assert_eq!(abi::signal::SI_TIMER, libc::SI_TIMER as i32, "SI_TIMER");
+    assert_eq!(abi::signal::SIGEV_SIGNAL, libc::SIGEV_SIGNAL as u32, "SIGEV_SIGNAL");
+    assert_eq!(abi::signal::SIGEV_NONE, libc::SIGEV_NONE as u32, "SIGEV_NONE");
+    assert_eq!(abi::signal::SIGEV_THREAD_ID, libc::SIGEV_THREAD_ID as u32, "SIGEV_THREAD_ID");
     assert_eq!(abi::signal::CLD_EXITED, libc::CLD_EXITED as u32, "CLD_EXITED");
     assert_eq!(abi::signal::CLD_KILLED, libc::CLD_KILLED as u32, "CLD_KILLED");
     assert_eq!(abi::signal::CLD_DUMPED, libc::CLD_DUMPED as u32, "CLD_DUMPED");
@@ -1063,4 +1070,13 @@ fn struct_layouts_match_libc() {
     assert_eq!(offset_of!(libc::flock, l_start), abi::Flock::OFFSET_L_START, "flock.l_start");
     assert_eq!(offset_of!(libc::flock, l_len), abi::Flock::OFFSET_L_LEN, "flock.l_len");
     assert_eq!(offset_of!(libc::flock, l_pid), abi::Flock::OFFSET_L_PID, "flock.l_pid");
+    assert_eq!(size_of::<libc::itimerspec>(), abi::Itimerspec::SIZE, "itimerspec size");
+
+    assert_eq!(size_of::<libc::itimerval>(), abi::Itimerval::SIZE, "itimerval size");
+
+    assert_eq!(size_of::<libc::sigevent>(), abi::Sigevent::SIZE, "sigevent size");
+    assert_eq!(offset_of!(libc::sigevent, sigev_value), abi::Sigevent::OFFSET_SIGEV_VALUE, "sigevent.sigev_value");
+    assert_eq!(offset_of!(libc::sigevent, sigev_signo), abi::Sigevent::OFFSET_SIGEV_SIGNO, "sigevent.sigev_signo");
+    assert_eq!(offset_of!(libc::sigevent, sigev_notify), abi::Sigevent::OFFSET_SIGEV_NOTIFY, "sigevent.sigev_notify");
+    assert_eq!(offset_of!(libc::sigevent, sigev_notify_thread_id), abi::Sigevent::OFFSET_SIGEV_NOTIFY_THREAD_ID, "sigevent.sigev_notify_thread_id");
 }

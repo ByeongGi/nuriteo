@@ -469,6 +469,7 @@ export type Siginfo = {
   readonly si_pid: number;
   readonly si_uid: number;
   readonly si_status: number;
+  readonly si_value_high: number;
   readonly si_utime: number;
   readonly si_stime: number;
 };
@@ -484,6 +485,7 @@ export const Siginfo: StructDecoder<Siginfo> = {
       si_pid: view.getInt32(16, true),
       si_uid: view.getUint32(20, true),
       si_status: view.getInt32(24, true),
+      si_value_high: view.getInt32(28, true),
       si_utime: i64(view, 32),
       si_stime: i64(view, 40)
     };
@@ -950,6 +952,93 @@ export const Flock: StructCodec<Flock> = {
   }
 };
 
+export type Itimerspec = {
+  readonly it_interval_sec: number;
+  readonly it_interval_nsec: number;
+  readonly it_value_sec: number;
+  readonly it_value_nsec: number;
+};
+
+export const Itimerspec: StructCodec<Itimerspec> = {
+  size: 32,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      it_interval_sec: i64(view, 0),
+      it_interval_nsec: i64(view, 8),
+      it_value_sec: i64(view, 16),
+      it_value_nsec: i64(view, 24)
+    };
+  },
+  encode(value) {
+    const bytes = new Uint8Array(32);
+    const view = fields(bytes);
+    setI64(view, 0, value.it_interval_sec);
+    setI64(view, 8, value.it_interval_nsec);
+    setI64(view, 16, value.it_value_sec);
+    setI64(view, 24, value.it_value_nsec);
+    return bytes;
+  }
+};
+
+export type Itimerval = {
+  readonly it_interval_sec: number;
+  readonly it_interval_usec: number;
+  readonly it_value_sec: number;
+  readonly it_value_usec: number;
+};
+
+export const Itimerval: StructCodec<Itimerval> = {
+  size: 32,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      it_interval_sec: i64(view, 0),
+      it_interval_usec: i64(view, 8),
+      it_value_sec: i64(view, 16),
+      it_value_usec: i64(view, 24)
+    };
+  },
+  encode(value) {
+    const bytes = new Uint8Array(32);
+    const view = fields(bytes);
+    setI64(view, 0, value.it_interval_sec);
+    setI64(view, 8, value.it_interval_usec);
+    setI64(view, 16, value.it_value_sec);
+    setI64(view, 24, value.it_value_usec);
+    return bytes;
+  }
+};
+
+export type Sigevent = {
+  readonly sigev_value: bigint;
+  readonly sigev_signo: number;
+  readonly sigev_notify: number;
+  readonly sigev_notify_thread_id: number;
+};
+
+export const Sigevent: StructCodec<Sigevent> = {
+  size: 64,
+  decode(bytes) {
+    const view = fields(bytes);
+    return {
+      sigev_value: u64(view, 0),
+      sigev_signo: view.getInt32(8, true),
+      sigev_notify: view.getInt32(12, true),
+      sigev_notify_thread_id: view.getInt32(16, true)
+    };
+  },
+  encode(value) {
+    const bytes = new Uint8Array(64);
+    const view = fields(bytes);
+    setU64(view, 0, value.sigev_value);
+    view.setInt32(8, value.sigev_signo, true);
+    view.setInt32(12, value.sigev_notify, true);
+    view.setInt32(16, value.sigev_notify_thread_id, true);
+    return bytes;
+  }
+};
+
 const LinuxDirent64Offsets = { d_reclen: 16 } as const;
 
 const SIGNAL_INFO_OFFSET = 32;
@@ -1058,7 +1147,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 116 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 123 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
   getcwd_bytes(size: number): Uint8Array;
@@ -1114,6 +1203,13 @@ export type Sys = {
   set_tid_address(): number;
   futex(uaddr: NuriteoFutexWord, futex_op: number, val: number, timeout: Timespec | number | null, uaddr2: NuriteoFutexWord | null, val3: number): number;
   nanosleep(req: Timespec): void;
+  getitimer(which: number): Itimerval;
+  setitimer(which: number, new_value: Itimerval | null): Itimerval;
+  timer_create(clockid: number, sevp: Sigevent | null): number;
+  timer_gettime(timerid: number): Itimerspec;
+  timer_getoverrun(timerid: number): number;
+  timer_settime(timerid: number, flags: number, new_value: Itimerspec): Itimerspec;
+  timer_delete(timerid: number): void;
   clock_gettime(clockid: number): Timespec;
   clock_getres(clockid: number): Timespec;
   clock_nanosleep(clockid: number, flags: number, req: Timespec): void;
@@ -1585,6 +1681,50 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       const req_ = Timespec.encode(req);
       return [input(req_), 0];
     },
+    () => undefined
+  ),
+  getitimer: spec<Sys["getitimer"]>(
+    102,
+    (_room, [which]) => [which, output(Itimerval.size)],
+    (result) => Itimerval.decode(outputAt(result, 0))
+  ),
+  setitimer: spec<Sys["setitimer"]>(
+    103,
+    (_room, [which, new_value]) => {
+      const new_value_ = new_value === null ? null : Itimerval.encode(new_value);
+      return [which, new_value_ === null ? 0 : input(new_value_), output(Itimerval.size)];
+    },
+    (result) => Itimerval.decode(outputAt(result, 0))
+  ),
+  timer_create: spec<Sys["timer_create"]>(
+    107,
+    (_room, [clockid, sevp]) => {
+      const sevp_ = sevp === null ? null : Sigevent.encode(sevp);
+      return [clockid, sevp_ === null ? 0 : input(sevp_), output(4)];
+    },
+    (result) => fields(outputAt(result, 0)).getInt32(0, true)
+  ),
+  timer_gettime: spec<Sys["timer_gettime"]>(
+    108,
+    (_room, [timerid]) => [timerid, output(Itimerspec.size)],
+    (result) => Itimerspec.decode(outputAt(result, 0))
+  ),
+  timer_getoverrun: spec<Sys["timer_getoverrun"]>(
+    109,
+    (_room, [timerid]) => [timerid],
+    (result) => result.value
+  ),
+  timer_settime: spec<Sys["timer_settime"]>(
+    110,
+    (_room, [timerid, flags, new_value]) => {
+      const new_value_ = Itimerspec.encode(new_value);
+      return [timerid, flags, input(new_value_), output(Itimerspec.size)];
+    },
+    (result) => Itimerspec.decode(outputAt(result, 0))
+  ),
+  timer_delete: spec<Sys["timer_delete"]>(
+    111,
+    (_room, [timerid]) => [timerid],
     () => undefined
   ),
   clock_gettime: spec<Sys["clock_gettime"]>(
