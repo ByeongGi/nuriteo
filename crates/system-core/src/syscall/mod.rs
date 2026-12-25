@@ -241,6 +241,12 @@ impl Cx<'_> {
             Syscall::NuriteoReadfile(a) => cx.readfile(a),
             Syscall::Pipe2(a) => cx.pipe2(a.pipefd, a.flags),
             Syscall::Eventfd2(a) => cx.eventfd2(a.initval, a.flags),
+            Syscall::TimerfdCreate(a) => cx.timerfd_create(a.clockid, a.flags),
+            Syscall::TimerfdSettime(a) => {
+                cx.timerfd_settime(a.fd, a.flags, a.new_value, a.old_value)
+            }
+            Syscall::TimerfdGettime(a) => cx.timerfd_gettime(a.fd, a.curr_value),
+            Syscall::MemfdCreate(a) => cx.memfd_create(a.flags),
             Syscall::EpollCreate1(a) => cx.epoll_create1(a.flags),
             Syscall::EpollCtl(a) => cx.epoll_ctl(a.epfd, a.op, a.fd, a.event),
             Syscall::InotifyInit1(a) => cx.inotify_init1(a.flags),

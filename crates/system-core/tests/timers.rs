@@ -7,8 +7,8 @@ mod common;
 
 use common::{call, errno};
 use system_core::abi::{
-    Errno, FrameBuilder, Itimerspec, Itimerval, Sigevent, Siginfo, Timespec, clock, nr, signal,
-    timer,
+    EpollEvent, Errno, FrameBuilder, Itimerspec, Itimerval, Sigevent, Siginfo, Timespec, clock,
+    epoll, nr, signal, timer,
 };
 use system_core::host::{TestClock, TestHost};
 use system_core::{Kernel, TaskId};
@@ -472,5 +472,186 @@ fn the_profiling_timer_counts_the_time_the_process_runs() {
         take(&mut kernel, task, signal::SIGPROF),
         None,
         "a zero value stops it"
+    );
+}
+
+const TFD_NONBLOCK: i64 = 0o4000;
+const TFD_TIMER_ABSTIME: i64 = 1;
+
+fn timerfd_set(
+    kernel: &mut Kernel,
+    task: TaskId,
+    fd: i64,
+    flags: i64,
+    value: i64,
+    interval: i64,
+) -> i64 {
+    let mut frame = FrameBuilder::new(nr::TIMERFD_SETTIME, 1);
+    frame
+        .arg(0, fd)
+        .arg(1, flags)
+        .input(2, &spec(value, interval))
+        .output(3, Itimerspec::SIZE);
+    call(kernel, task, &frame).0
+}
+
+fn timerfd_left(kernel: &mut Kernel, task: TaskId, fd: i64) -> (i64, i64) {
+    let mut frame = FrameBuilder::new(nr::TIMERFD_GETTIME, 1);
+    frame.arg(0, fd).output(1, Itimerspec::SIZE);
+    let (ret, out) = call(kernel, task, &frame);
+    assert_eq!(ret, 0);
+    let now = Itimerspec::decode(&out);
+    (
+        now.it_value_sec * SECOND + now.it_value_nsec,
+        now.it_interval_sec * SECOND + now.it_interval_nsec,
+    )
+}
+
+fn read_count(fd: i64) -> Vec<u8> {
+    let mut frame = FrameBuilder::new(nr::READ, 1);
+    frame.arg(0, fd).output(1, 8).arg(2, 8);
+    frame.build()
+}
+
+fn count(reply: &system_core::wait::Reply) -> u64 {
+    assert_eq!(reply.ret, 8);
+    u64::from_le_bytes(reply.output()[..8].try_into().expect("eight bytes"))
+}
+
+#[test]
+fn a_timerfd_is_read_as_the_expirations_since_the_last_read() {
+    use system_core::wait::{Slot, SysOutcome};
+    let (mut kernel, clock, task) = boot();
+    let fd = raw(
+        &mut kernel,
+        task,
+        nr::TIMERFD_CREATE,
+        &[i64::from(clock::CLOCK_MONOTONIC), 0],
+    );
+    assert!(fd >= 0);
+    assert_eq!(timerfd_left(&mut kernel, task, fd), (0, 0), "disarmed");
+    assert_eq!(timerfd_set(&mut kernel, task, fd, 0, SECOND, SECOND / 4), 0);
+    let wake = clock.wake_request().expect("the host is asked to wake");
+    let asked = wake.tv_sec * SECOND + wake.tv_nsec;
+    assert!((SECOND..SECOND + MILLI).contains(&asked), "{asked}");
+
+    // A read waits for the first expiration, which the tick brings.
+    assert_eq!(
+        kernel.submit(task, Slot::Sync, read_count(fd)),
+        SysOutcome::Blocked
+    );
+    clock.advance(SECOND / 2);
+    kernel.tick();
+    assert_eq!(kernel.completions().count(), 0);
+    clock.advance_to(wake);
+    kernel.tick();
+    let replies: Vec<_> = kernel.completions().collect();
+    assert_eq!(replies.iter().map(count).collect::<Vec<_>>(), [1]);
+
+    // Three more intervals pass without a tick: a read counts them itself.
+    clock.advance(3 * SECOND / 4 + MILLI);
+    match kernel.submit(task, Slot::Sync, read_count(fd)) {
+        SysOutcome::Done(reply) => assert_eq!(count(&reply), 3),
+        other => panic!("the read did not finish: {other:?}"),
+    }
+    let (left, interval) = timerfd_left(&mut kernel, task, fd);
+    assert_eq!(interval, SECOND / 4);
+    assert!((1..SECOND / 4).contains(&left), "{left}");
+
+    // Setting it again forgets what was not read; zero disarms it.
+    clock.advance(SECOND);
+    assert_eq!(timerfd_set(&mut kernel, task, fd, 0, 0, 0), 0);
+    assert_eq!(timerfd_left(&mut kernel, task, fd), (0, 0));
+    assert_eq!(
+        kernel.submit(task, Slot::Sync, read_count(fd)),
+        SysOutcome::Blocked
+    );
+}
+
+#[test]
+fn a_timerfd_is_readable_to_poll_once_it_expired_and_takes_the_wall_clock() {
+    use system_core::wait::{Slot, SysOutcome};
+    let (mut kernel, clock, task) = boot();
+    let fd = raw(
+        &mut kernel,
+        task,
+        nr::TIMERFD_CREATE,
+        &[i64::from(clock::CLOCK_REALTIME), TFD_NONBLOCK],
+    );
+    match kernel.submit(task, Slot::Sync, read_count(fd)) {
+        SysOutcome::Done(reply) => assert_eq!(reply.ret, errno(Errno::EAGAIN)),
+        other => panic!("a read without O_NONBLOCK semantics: {other:?}"),
+    }
+    // An epoll that watches it waits until the tick expires it.
+    let ep = raw(&mut kernel, task, nr::EPOLL_CREATE1, &[0]);
+    let mut event = vec![0; EpollEvent::SIZE];
+    EpollEvent {
+        events: epoll::EPOLLIN,
+        data: 7,
+    }
+    .encode(&mut event);
+    let mut add = FrameBuilder::new(nr::EPOLL_CTL, 1);
+    add.arg(0, ep)
+        .arg(1, i64::from(epoll::EPOLL_CTL_ADD))
+        .arg(2, fd)
+        .input(3, &event);
+    assert_eq!(call(&mut kernel, task, &add).0, 0);
+    let mut wait = FrameBuilder::new(nr::EPOLL_PWAIT, 1);
+    wait.arg(0, ep)
+        .output(1, EpollEvent::SIZE)
+        .arg(2, 1)
+        .arg(3, -1);
+    assert_eq!(timerfd_set(&mut kernel, task, fd, 0, SECOND, 0), 0);
+    assert_eq!(
+        kernel.submit(task, Slot::Sync, wait.build()),
+        SysOutcome::Blocked
+    );
+    clock.advance(SECOND + MILLI);
+    kernel.tick();
+    let replies: Vec<_> = kernel.completions().collect();
+    assert_eq!(
+        replies.iter().map(|reply| reply.ret).collect::<Vec<_>>(),
+        [1]
+    );
+    assert_eq!(EpollEvent::decode(replies[0].output()).data, 7);
+    match kernel.submit(task, Slot::Sync, read_count(fd)) {
+        SysOutcome::Done(reply) => assert_eq!(count(&reply), 1),
+        other => panic!("the read did not finish: {other:?}"),
+    }
+
+    // An absolute wall time that passed is due at once.
+    assert_eq!(
+        timerfd_set(&mut kernel, task, fd, TFD_TIMER_ABSTIME, 1, 0),
+        0
+    );
+    match kernel.submit(task, Slot::Sync, read_count(fd)) {
+        SysOutcome::Done(reply) => assert_eq!(count(&reply), 1),
+        other => panic!("the read did not finish: {other:?}"),
+    }
+
+    assert_eq!(
+        raw(
+            &mut kernel,
+            task,
+            nr::TIMERFD_CREATE,
+            &[i64::from(clock::CLOCK_PROCESS_CPUTIME_ID), 0]
+        ),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        raw(&mut kernel, task, nr::TIMERFD_CREATE, &[0, 1]),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        timerfd_set(&mut kernel, task, fd, 4, SECOND, 0),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        timerfd_set(&mut kernel, task, ep, 0, SECOND, 0),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        timerfd_set(&mut kernel, task, 77, 0, SECOND, 0),
+        errno(Errno::EBADF)
     );
 }

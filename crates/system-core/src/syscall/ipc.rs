@@ -724,6 +724,20 @@ impl Cx<'_> {
         Ok(0)
     }
 
+    /// Makes an unnamed file on the file system of `/dev/shm`, held once: the memory of a
+    /// shared memory segment or of a `memfd_create`.
+    pub(super) fn memory_file(&mut self, perm: u32, owner: Cred) -> Result<InodeId, Errno> {
+        let now = self.now();
+        let mut hops = 0;
+        let walker = self.walker();
+        let parent = walker.walk(self.vfs.root(), b"/dev/shm", &mut hops)?;
+        let dir = walker
+            .lookup(&parent, Follow::Yes, &mut hops)?
+            .inode()
+            .ok_or(Errno::ENOSPC)?;
+        self.vfs.tmpfile(dir, perm, owner, false, now)
+    }
+
     pub(super) fn shmget(&mut self, a: ShmgetArgs) -> SysResult {
         let cred = self.cred();
         let size = u64::try_from(a.size).map_err(|_| Errno::EINVAL)?;
@@ -743,14 +757,7 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         let now = self.now();
-        let mut hops = 0;
-        let walker = self.walker();
-        let parent = walker.walk(self.vfs.root(), b"/dev/shm", &mut hops)?;
-        let dir = walker
-            .lookup(&parent, Follow::Yes, &mut hops)?
-            .inode()
-            .ok_or(Errno::ENOSPC)?;
-        let file = self.vfs.tmpfile(dir, 0o600, Cred::ROOT, false, now)?;
+        let file = self.memory_file(0o600, Cred::ROOT)?;
         if let Err(errno) = self.vfs.truncate(file, size, now) {
             self.vfs.release(Vnode::Inode(file));
             return Err(errno);

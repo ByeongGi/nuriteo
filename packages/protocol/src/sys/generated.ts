@@ -1153,7 +1153,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 146 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 150 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
   getcwd_bytes(size: number): Uint8Array;
@@ -1204,6 +1204,9 @@ export type Sys = {
   sync(): void;
   fsync(fd: number): void;
   fdatasync(fd: number): void;
+  timerfd_create(clockid: number, flags: number): number;
+  timerfd_settime(fd: number, flags: number, new_value: Itimerspec): Itimerspec;
+  timerfd_gettime(fd: number): Itimerspec;
   utimensat(dirfd: number, path: Path | null, times: readonly [Timespec, Timespec] | null, flags: number): void;
   exit(status: number): never;
   exit_group(status: number): never;
@@ -1292,6 +1295,7 @@ export type Sys = {
   syncfs(fd: number): void;
   renameat2(olddirfd: number, oldpath: Path, newdirfd: number, newpath: Path, flags: number): void;
   getrandom(count: number, flags: number): Uint8Array;
+  memfd_create(name: Path, flags: number): number;
   statx(dirfd: number, path: Path | null, flags: number, mask: number): Statx;
   close_range(first: number, last: number, flags: number): void;
   faccessat2(dirfd: number, path: Path, mode: number, flags: number): void;
@@ -1670,6 +1674,24 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     83,
     (_room, [fd]) => [fd],
     () => undefined
+  ),
+  timerfd_create: spec<Sys["timerfd_create"]>(
+    85,
+    (_room, [clockid, flags]) => [clockid, flags],
+    (result) => result.value
+  ),
+  timerfd_settime: spec<Sys["timerfd_settime"]>(
+    86,
+    (_room, [fd, flags, new_value]) => {
+      const new_value_ = Itimerspec.encode(new_value);
+      return [fd, flags, input(new_value_), output(Itimerspec.size)];
+    },
+    (result) => Itimerspec.decode(outputAt(result, 0))
+  ),
+  timerfd_gettime: spec<Sys["timerfd_gettime"]>(
+    87,
+    (_room, [fd]) => [fd, output(Itimerspec.size)],
+    (result) => Itimerspec.decode(outputAt(result, 0))
   ),
   utimensat: spec<Sys["utimensat"]>(
     88,
@@ -2241,6 +2263,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [output(count_), count_, flags];
     },
     (result) => written(result, 0)
+  ),
+  memfd_create: spec<Sys["memfd_create"]>(
+    279,
+    (_room, [name, flags]) => {
+      const name_ = cstring(name);
+      return [input(name_), flags];
+    },
+    (result) => result.value
   ),
   statx: spec<Sys["statx"]>(
     291,

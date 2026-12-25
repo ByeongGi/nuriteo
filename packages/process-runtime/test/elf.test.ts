@@ -275,6 +275,21 @@ splice to a pipe 6, offset 9
 splice from a pipe 6 "03456787890123", offset 7
 `;
 
+/** `threads timerfd`: a timerfd read, polled and counted, and a `memfd_create` file. */
+const TIMERFD = `before it is set: -1 Resource temporarily unavailable
+set: ok
+epoll: 1 event, data 42
+read: 8, at least one: yes
+read later: 8, at least five: yes
+interval 10000000 ns, time left: yes
+disarmed: -1 Resource temporarily unavailable
+a past wall time: 8, 1
+a clock it cannot count: Invalid argument
+memfd: ok
+through the descriptor: mapped..
+size 8192, links 0
+`;
+
 /** What macOS cannot build, held to what Linux prints: timers, the report of a call the kernel lacks, users. */
 async function linuxOnly(): Promise<void> {
   const run = async (mode: string, env: readonly string[], from = machine): Promise<string> => {
@@ -319,6 +334,15 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["files"], { encoding: "utf8" }).stdout, FILES, "files on the host");
   }
   console.log("  ok flock belongs to the open file description; fallocate, sendfile, copy_file_range and splice");
+  assert.equal(await run("timerfd", []), TIMERFD);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["timerfd"], { encoding: "utf8" }).stdout,
+      TIMERFD,
+      "timerfd on the host"
+    );
+  }
+  console.log("  ok a timerfd counts its expirations for read and epoll; memfd_create makes a file to map");
   assert.equal(await run("missing", []), "personality -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),

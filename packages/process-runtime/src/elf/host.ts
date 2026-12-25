@@ -1521,6 +1521,10 @@ const CALL_NAMES: ReadonlyMap<number, string> = new Map(Object.entries(NR).map((
 const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.getcwd, pass(NR.getcwd, buffer(1), "u")],
   [NR.eventfd2, pass(NR.eventfd2, "u", "i")],
+  [NR.timerfd_create, pass(NR.timerfd_create, "i", "i")],
+  [NR.timerfd_settime, pass(NR.timerfd_settime, "i", "i", { in: 32 }, { out: 32, nullable: true })],
+  [NR.timerfd_gettime, pass(NR.timerfd_gettime, "i", { out: 32 })],
+  [NR.memfd_create, pass(NR.memfd_create, "path", "u")],
   [NR.epoll_create1, pass(NR.epoll_create1, "i")],
   [NR.epoll_ctl, pass(NR.epoll_ctl, "i", "i", "i", { in: 16, nullable: true })],
   [NR.epoll_pwait, pass(NR.epoll_pwait, "i", { out: { arg: 2, unit: 16 }, written: "ret" }, "i", "i", SIGMASK, "u")],

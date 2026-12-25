@@ -1,13 +1,20 @@
 //! Timers: `timer_create` and its calls, `setitimer` and `getitimer`.
 
-use super::{Cx, SysResult};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use super::{CallResult, Cx, Stop, SysResult};
 use crate::abi::{
-    Errno, Itimerspec, Itimerval, Sigevent, Timespec, clock, signal as sig, timer as flags,
+    Cloexec, Errno, Fd, Itimerspec, Itimerval, OpenFlags, Sigevent, Timespec, clock, open,
+    signal as sig, timer as flags,
 };
+use crate::file::timerfd::TimerFd;
+use crate::file::{FileKind, OpenFile};
 use crate::task::TaskId;
 use crate::task::signal::Signal;
 use crate::task::timer::{Clock, Notify, Timer, TimerId};
 use crate::time;
+use crate::wait::WaitKey;
 
 const MICROS: i64 = 1_000_000;
 
@@ -197,6 +204,115 @@ impl Cx<'_> {
             encode_val(before.0, before.1, old);
         }
         Ok(0)
+    }
+
+    pub(super) fn timerfd_create(&mut self, clock: i32, flags: i32) -> SysResult {
+        const TFD_NONBLOCK: u32 = open::O_NONBLOCK;
+        const TFD_CLOEXEC: u32 = open::O_CLOEXEC;
+        let flags = flags.cast_unsigned();
+        if flags & !(TFD_NONBLOCK | TFD_CLOEXEC) != 0 {
+            return Err(Errno::EINVAL);
+        }
+        let wall = match clock.cast_unsigned() {
+            clock::CLOCK_REALTIME => true,
+            clock::CLOCK_MONOTONIC | clock::CLOCK_BOOTTIME => false,
+            _ => return Err(Errno::EINVAL),
+        };
+        let timer = Rc::new(RefCell::new(TimerFd::new(self.new_file_id(), wall)));
+        self.vfs.timerfds.add(&timer);
+        let cloexec = if flags & TFD_CLOEXEC != 0 {
+            Cloexec::Close
+        } else {
+            Cloexec::Keep
+        };
+        let status = open::O_RDWR | (flags & TFD_NONBLOCK);
+        self.install(
+            FileKind::TimerFd(timer),
+            OpenFlags::from_bits(status),
+            cloexec,
+        )
+    }
+
+    fn timerfd(&self, fd: Fd) -> Result<Rc<RefCell<TimerFd>>, Errno> {
+        match &self.file(fd)?.kind {
+            FileKind::TimerFd(timer) => Ok(Rc::clone(timer)),
+            _ => Err(Errno::EINVAL),
+        }
+    }
+
+    pub(super) fn timerfd_settime(
+        &mut self,
+        fd: Fd,
+        how: i32,
+        new: Itimerspec,
+        old: Option<&mut [u8]>,
+    ) -> SysResult {
+        const TFD_TIMER_ABSTIME: u32 = 1;
+        const TFD_TIMER_CANCEL_ON_SET: u32 = 2;
+        let timer = self.timerfd(fd)?;
+        let how = how.cast_unsigned();
+        if how & !(TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET) != 0 {
+            return Err(Errno::EINVAL);
+        }
+        let interval = spec(new.it_interval_sec, new.it_interval_nsec)?;
+        let value = spec(new.it_value_sec, new.it_value_nsec)?;
+        let now = self.host.monotonic();
+        let mut timer = timer.borrow_mut();
+        timer.expire(now);
+        if let Some(old) = old {
+            encode_spec(timer.left(now), timer.interval, old);
+        }
+        timer.expiry = if value == Timespec::default() {
+            None
+        } else if how & TFD_TIMER_ABSTIME == 0 {
+            Some(time::add(now, value))
+        } else if timer.wall {
+            Some(time::add(now, time::remaining(value, self.host.now())))
+        } else {
+            Some(value)
+        };
+        timer.interval = interval;
+        timer.count = 0;
+        Ok(0)
+    }
+
+    pub(super) fn timerfd_gettime(&mut self, fd: Fd, out: &mut [u8]) -> SysResult {
+        let timer = self.timerfd(fd)?;
+        let now = self.host.monotonic();
+        let mut timer = timer.borrow_mut();
+        if timer.expire(now) {
+            timer.queues.wake_readers(self.woken);
+        }
+        encode_spec(timer.left(now), timer.interval, out);
+        Ok(0)
+    }
+
+    /// `read` of a timerfd: the expirations since the last read, once there is one.
+    pub(super) fn timerfd_read(
+        &mut self,
+        fd: Fd,
+        file: &Rc<OpenFile>,
+        timer: &RefCell<TimerFd>,
+        bufs: &mut [&mut [u8]],
+    ) -> CallResult {
+        if bufs.iter().map(|buf| buf.len()).sum::<usize>() < 8 {
+            return Err(Errno::EINVAL.into());
+        }
+        let now = self.host.monotonic();
+        let mut timer = timer.borrow_mut();
+        timer.expire(now);
+        if timer.count == 0 {
+            if file.flags.get().has(open::O_NONBLOCK) {
+                return Err(Errno::EAGAIN.into());
+            }
+            let key = WaitKey::Readable(timer.queues.id);
+            drop(timer);
+            self.pin(fd, file);
+            return Err(Stop::Block(vec![key]));
+        }
+        let count = std::mem::take(&mut timer.count);
+        super::pipe::scatter(&count.to_le_bytes(), bufs);
+        Ok(8)
     }
 }
 

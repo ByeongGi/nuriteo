@@ -80,6 +80,7 @@ impl Cx<'_> {
             FileKind::PipeRead(_)
             | FileKind::PipeWrite(_)
             | FileKind::EventFd(_)
+            | FileKind::TimerFd(_)
             | FileKind::Inotify(_)
             | FileKind::Socket(_) => {
                 unreachable!("pipes, eventfds, inotify, and sockets read through read_blocking")
@@ -160,6 +161,7 @@ impl Cx<'_> {
             | FileKind::PipeRead(_)
             | FileKind::PipeWrite(_)
             | FileKind::EventFd(_)
+            | FileKind::TimerFd(_)
             | FileKind::Inotify(_)
             | FileKind::Socket(_)
             | FileKind::PtyMaster(..)
@@ -191,7 +193,7 @@ impl Cx<'_> {
         let current = i64::try_from(file.offset.get()).expect("offsets fit in i64");
         if matches!(
             file.kind,
-            FileKind::Epoll(_) | FileKind::EventFd(_) | FileKind::Inotify(_)
+            FileKind::Epoll(_) | FileKind::EventFd(_) | FileKind::Inotify(_) | FileKind::TimerFd(_)
         ) {
             return Ok(current);
         }
@@ -220,6 +222,7 @@ impl Cx<'_> {
                 | FileKind::PipeWrite(_)
                 | FileKind::Epoll(_)
                 | FileKind::EventFd(_)
+                | FileKind::TimerFd(_)
                 | FileKind::Inotify(_)
                 | FileKind::Socket(_)
                 | FileKind::PtyMaster(..)
@@ -351,6 +354,7 @@ impl Cx<'_> {
             | FileKind::PipeWrite(_)
             | FileKind::Epoll(_)
             | FileKind::EventFd(_)
+            | FileKind::TimerFd(_)
             | FileKind::Inotify(_)
             | FileKind::Socket(_)
             | FileKind::PtyMaster(..)

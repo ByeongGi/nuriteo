@@ -88,6 +88,34 @@ impl Cx<'_> {
         self.open_node(node, flags, created)
     }
 
+    /// `memfd_create`: an unnamed file in memory. Its name is for people and is not kept.
+    pub(super) fn memfd_create(&mut self, flags: u32) -> SysResult {
+        const MFD_CLOEXEC: u32 = 1;
+        const MFD_ALLOW_SEALING: u32 = 2;
+        const MFD_NOEXEC_SEAL: u32 = 8;
+        const MFD_EXEC: u32 = 0x10;
+        if flags & !(MFD_CLOEXEC | MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL | MFD_EXEC) != 0
+            || flags & (MFD_NOEXEC_SEAL | MFD_EXEC) == MFD_NOEXEC_SEAL | MFD_EXEC
+        {
+            return Err(Errno::EINVAL);
+        }
+        let perm = if flags & MFD_NOEXEC_SEAL != 0 {
+            0o666
+        } else {
+            0o777
+        };
+        let cred = self.cred();
+        let id = Vnode::Inode(self.memory_file(perm, cred)?);
+        let cloexec = if flags & MFD_CLOEXEC != 0 {
+            open::O_CLOEXEC
+        } else {
+            0
+        };
+        let opened = self.open_node(id, OpenFlags::from_bits(open::O_RDWR | cloexec), true);
+        self.vfs.release(id);
+        opened
+    }
+
     /// Opens a resolved node with `flags`, as Linux `do_open` and `may_open` do.
     fn open_node(&mut self, node: Vnode, flags: OpenFlags, created: bool) -> SysResult {
         let attr = self.walker().attr(node);
