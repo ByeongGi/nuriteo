@@ -444,6 +444,11 @@ const ROOT_PACKAGES = {
   mariadb: {
     file: "mariadb-10.11.18-r0.apk",
     sha256: "053852ca1f68491100792bad66305cf81c6f8dba022e8a0f61fd49209ef49f94"
+  },
+  go: {
+    file: "go-1.22.10-r0.apk",
+    sha256: "0cca7f3c40b9adb15053a3372d73f4e6076705a67fc8397eb71b0c44beb6f2d6",
+    community: true
   }
 } as const;
 
@@ -576,6 +581,9 @@ export const SERVER_ROOT: readonly RootPackage[] = [
   "mariadb-client",
   "mariadb"
 ];
+
+/** The Go toolchain on the shell and the C library; it needs no C compiler to build Go alone. */
+export const GO_ROOT: readonly RootPackage[] = ["musl", "busybox", "busybox-binsh", "go"];
 
 /** The apk of each package, fetched and checked first when it is not there (about 65 MB for the compiler's root, 160 MB for the servers'). */
 export function fetchAlpineRoot(packages: readonly RootPackage[] = GCC_ROOT): string[] {
