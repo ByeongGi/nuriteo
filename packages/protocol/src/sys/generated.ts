@@ -1167,7 +1167,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 193 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 199 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   setxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
   lsetxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
@@ -1313,6 +1313,12 @@ export type Sys = {
   getegid(): number;
   gettid(): number;
   sysinfo(): Sysinfo;
+  mq_open(name: Path, oflag: number, mode: number, attr: Uint8Array): number;
+  mq_unlink(name: Path): void;
+  mq_timedsend(mqdes: number, msg: Uint8Array, prio: number, abs_timeout: Timespec | null): void;
+  mq_timedreceive(mqdes: number, len: number, abs_timeout: Timespec | null): { readonly msg: Uint8Array; readonly prio: Uint8Array };
+  mq_notify(mqdes: number, sevp: Uint8Array): void;
+  mq_getsetattr(mqdes: number, newattr: Uint8Array): Uint8Array;
   msgget(key: number, msgflg: number): number;
   msgctl(msqid: number, cmd: number, set: Uint8Array): Uint8Array;
   msgrcv(msqid: number, msgsz: number, msgtyp: number, msgflg: number): { readonly mtext: Uint8Array; readonly mtype: bigint };
@@ -2336,6 +2342,57 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     179,
     (_room) => [output(Sysinfo.size)],
     (result) => Sysinfo.decode(outputAt(result, 0))
+  ),
+  mq_open: spec<Sys["mq_open"]>(
+    180,
+    (room, [name, oflag, mode, attr]) => {
+      const name_ = cstring(name);
+      const attr_ = fitBytes(attr, room - name_.byteLength);
+      return [input(name_), oflag, mode, input(attr_), attr_.byteLength];
+    },
+    (result) => result.value
+  ),
+  mq_unlink: spec<Sys["mq_unlink"]>(
+    181,
+    (_room, [name]) => {
+      const name_ = cstring(name);
+      return [input(name_)];
+    },
+    () => undefined
+  ),
+  mq_timedsend: spec<Sys["mq_timedsend"]>(
+    182,
+    (room, [mqdes, msg, prio, abs_timeout]) => {
+      const abs_timeout_ = abs_timeout === null ? null : Timespec.encode(abs_timeout);
+      const msg_ = fitBytes(msg, room - (abs_timeout_?.byteLength ?? 0));
+      return [mqdes, input(msg_), msg_.byteLength, prio, abs_timeout_ === null ? 0 : input(abs_timeout_)];
+    },
+    () => undefined
+  ),
+  mq_timedreceive: spec<Sys["mq_timedreceive"]>(
+    183,
+    (room, [mqdes, len, abs_timeout]) => {
+      const abs_timeout_ = abs_timeout === null ? null : Timespec.encode(abs_timeout);
+      const len_ = fit(len, room - 4 - (abs_timeout_?.byteLength ?? 0));
+      return [mqdes, output(len_), len_, output(4), abs_timeout_ === null ? 0 : input(abs_timeout_)];
+    },
+    (result) => ({ msg: written(result, 0), prio: outputAt(result, 1).slice() })
+  ),
+  mq_notify: spec<Sys["mq_notify"]>(
+    184,
+    (room, [mqdes, sevp]) => {
+      const sevp_ = fitBytes(sevp, room);
+      return [mqdes, input(sevp_), sevp_.byteLength];
+    },
+    () => undefined
+  ),
+  mq_getsetattr: spec<Sys["mq_getsetattr"]>(
+    185,
+    (room, [mqdes, newattr]) => {
+      const newattr_ = fitBytes(newattr, room - 64);
+      return [mqdes, input(newattr_), newattr_.byteLength, output(64)];
+    },
+    (result) => outputAt(result, 0).slice()
   ),
   msgget: spec<Sys["msgget"]>(
     186,

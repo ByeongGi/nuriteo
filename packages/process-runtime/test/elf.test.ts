@@ -396,6 +396,30 @@ no new privileges: 0, set: ok, now 1
 and not unset: EINVAL
 `;
 
+/** `threads mqueue`: POSIX message queues through the C library. */
+const MQUEUE = `a queue: ok
+made twice: EEXIST
+holds 4 of 32 bytes, 0 now, not waiting: yes
+after three: 3
+poll: in out
+  30 urgent
+  1 low
+  1 low too
+empty: EAGAIN
+a small buffer: EMSGSIZE
+a large message: EMSGSIZE
+full: EAGAIN
+notify: ok
+notify twice: EBUSY
+told by the queue: yes, with 42
+waited for: from the child (2)
+waiting until a time past: ETIMEDOUT
+unlink: ok
+opened by the name again: ENOENT
+the descriptor still sends: ok
+closed: ok
+`;
+
 /** `threads newcalls`: clone3, openat2, futex_waitv. */
 const NEWCALLS = `clone3 made a child: yes
 its tid was stored: yes
@@ -572,6 +596,15 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["admin"], { encoding: "utf8" }).stdout, ADMIN, "admin on the host");
   }
   console.log("  ok the names of the system, the execution domain, the filesystem user, the kernel log, usage, swap");
+  assert.equal(await run("mqueue", []), MQUEUE);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["mqueue"], { encoding: "utf8" }).stdout,
+      MQUEUE,
+      "mqueue on the host"
+    );
+  }
+  console.log("  ok POSIX message queues: priorities, limits, notification by a signal, a child by name");
   assert.equal(await run("newcalls", []), NEWCALLS);
   if (process.platform === "linux") {
     assert.equal(

@@ -3,6 +3,7 @@
 pub(crate) mod epoll;
 pub(crate) mod eventfd;
 pub(crate) mod inotify;
+pub(crate) mod mqueue;
 pub(crate) mod pipe;
 pub(crate) mod pty;
 pub(crate) mod signalfd;
@@ -66,6 +67,8 @@ pub(crate) enum FileKind {
     PipeBoth(Rc<RefCell<Pipe>>),
     Epoll(Rc<RefCell<Epoll>>),
     EventFd(Rc<RefCell<EventFd>>),
+    /// A POSIX message queue.
+    Mqueue(Rc<RefCell<mqueue::Mqueue>>),
     TimerFd(Rc<RefCell<TimerFd>>),
     SignalFd(Rc<RefCell<SignalFd>>),
     PidFd(Rc<RefCell<PidFd>>),
@@ -91,6 +94,7 @@ impl FileKind {
             }
             Self::Epoll(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Eventpoll)),
             Self::EventFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Eventfd)),
+            Self::Mqueue(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Mqueue)),
             Self::TimerFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Timerfd)),
             Self::SignalFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Signalfd)),
             Self::PidFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Pidfd)),
@@ -109,6 +113,7 @@ impl FileKind {
                 pipe.poll(End::Read) | pipe.poll(End::Write)
             }
             Self::EventFd(eventfd) => eventfd.borrow().poll(),
+            Self::Mqueue(queue) => queue.borrow().poll(),
             Self::TimerFd(timer) => timer.borrow().poll(),
             Self::SignalFd(signals) => signals.borrow().poll(),
             Self::PidFd(process) => process.borrow().poll(),
@@ -171,6 +176,7 @@ impl FileKind {
                 Some(pipe.borrow().queues)
             }
             Self::EventFd(eventfd) => Some(eventfd.borrow().queues),
+            Self::Mqueue(queue) => Some(queue.borrow().queues),
             Self::TimerFd(timer) => Some(timer.borrow().queues),
             Self::SignalFd(signals) => Some(signals.borrow().queues),
             Self::PidFd(process) => Some(process.borrow().queues),
@@ -197,6 +203,7 @@ impl FileKind {
                 | Self::PipeBoth(_)
                 | Self::Epoll(_)
                 | Self::EventFd(_)
+                | Self::Mqueue(_)
                 | Self::TimerFd(_)
                 | Self::SignalFd(_)
                 | Self::PidFd(_)
@@ -302,6 +309,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         | FileKind::Path(_)
         | FileKind::Epoll(_)
         | FileKind::EventFd(_)
+        | FileKind::Mqueue(_)
         | FileKind::TimerFd(_)
         | FileKind::SignalFd(_)
         | FileKind::PidFd(_) => {}

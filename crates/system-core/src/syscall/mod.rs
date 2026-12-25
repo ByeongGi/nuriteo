@@ -6,6 +6,7 @@ pub(crate) mod futex;
 mod inotify;
 mod io;
 pub(crate) mod ipc;
+mod mqueue;
 mod path;
 mod pipe;
 mod poll;
@@ -100,6 +101,8 @@ pub(crate) fn dispatch(
     match call {
         Syscall::Openat(a) => cx.open_waiting(a),
         Syscall::Msgsnd(a) => cx.msgsnd(a),
+        Syscall::MqTimedsend(a) => cx.mq_timedsend(a.mqdes, a.msg, a.prio, a.abs_timeout),
+        Syscall::MqTimedreceive(a) => cx.mq_timedreceive(a.mqdes, a.msg, a.prio, a.abs_timeout),
         Syscall::Msgrcv(a) => cx.msgrcv(a),
         Syscall::Semop(a) => cx.semop(a.semid, a.sops, None),
         Syscall::Semtimedop(a) => cx.semop(a.semid, a.sops, a.timeout),
@@ -301,6 +304,10 @@ impl Cx<'_> {
             Syscall::NuriteoReadfile(a) => cx.readfile(a),
             Syscall::Pipe2(a) => cx.pipe2(a.pipefd, a.flags),
             Syscall::Eventfd2(a) => cx.eventfd2(a.initval, a.flags),
+            Syscall::MqOpen(a) => cx.mq_open(a.name.as_bytes(), a.oflag, a.mode, a.attr),
+            Syscall::MqUnlink(a) => cx.mq_unlink(a.name.as_bytes()),
+            Syscall::MqNotify(a) => cx.mq_notify(a.mqdes, a.sevp),
+            Syscall::MqGetsetattr(a) => cx.mq_getsetattr(a.mqdes, a.newattr, a.oldattr),
             Syscall::TimerfdCreate(a) => cx.timerfd_create(a.clockid, a.flags),
             Syscall::TimerfdSettime(a) => {
                 cx.timerfd_settime(a.fd, a.flags, a.new_value, a.old_value)
@@ -363,6 +370,8 @@ impl Cx<'_> {
             | Syscall::Recvmsg(_)
             | Syscall::Openat(_)
             | Syscall::Msgsnd(_)
+            | Syscall::MqTimedsend(_)
+            | Syscall::MqTimedreceive(_)
             | Syscall::Msgrcv(_)
             | Syscall::Semop(_)
             | Syscall::Semtimedop(_)

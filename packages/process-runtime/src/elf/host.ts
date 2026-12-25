@@ -97,6 +97,9 @@ const SOCKADDR_ROOM = 128;
 const MSGHDR_SIZE = 56;
 const UTS_FIELD = 65;
 const RUSAGE_SIZE = 144;
+/** `struct mq_attr` and `struct sigevent`. */
+const MQ_ATTR = 64;
+const SIGEVENT_SIZE = 64;
 const MACHINE = "riscv64";
 
 // riscv64 has the generic values where aarch64, which the kernel follows, has its own:
@@ -1420,6 +1423,20 @@ function syslog(host: ElfHost): number {
   return host.invoke(NR.syslog, [action, output(level), level]);
 }
 
+/** A structure of `size` bytes the program may leave out, as the kernel takes it: the bytes and their count. */
+function optional(host: ElfHost, index: number, size: number): [FrameArg, number] {
+  const at = host.ptr(index);
+  return at === 0 ? [input(new Uint8Array(0)), 0] : [input(host.span(at, size)), size];
+}
+
+function mqGetsetattr(host: ElfHost): number {
+  const old = host.ptr(2);
+  if (old === 0) return host.invoke(NR.mq_getsetattr, [host.int(0), ...optional(host, 1, MQ_ATTR), 0]);
+  host.span(old, MQ_ATTR);
+  const out = { addr: old, length: MQ_ATTR, unit: 1, written: "all" as const };
+  return host.invoke(NR.mq_getsetattr, [host.int(0), ...optional(host, 1, MQ_ATTR), output(MQ_ATTR)], [out]);
+}
+
 function uname(host: ElfHost): number {
   const at = host.ptr(0);
   const result = pass(NR.uname, { out: UTS_FIELD * 6 })(host) ?? 0;
@@ -1963,6 +1980,24 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.close, pass(NR.close, "i")],
   [NR.close_range, pass(NR.close_range, "u", "u", "u")],
   [NR.openat2, openat2],
+  [
+    NR.mq_open,
+    (host) =>
+      host.invoke(NR.mq_open, [
+        input(host.cstring(host.ptr(0))),
+        openFlagsIn(host.int(1)),
+        host.uint(2),
+        ...optional(host, 3, MQ_ATTR)
+      ])
+  ],
+  [NR.mq_unlink, pass(NR.mq_unlink, "path")],
+  [NR.mq_timedsend, pass(NR.mq_timedsend, "i", data(2), "u", "u", { in: 16, nullable: true })],
+  [
+    NR.mq_timedreceive,
+    pass(NR.mq_timedreceive, "i", buffer(2), "u", { out: 4, nullable: true }, { in: 16, nullable: true })
+  ],
+  [NR.mq_notify, (host) => host.invoke(NR.mq_notify, [host.int(0), ...optional(host, 1, SIGEVENT_SIZE)])],
+  [NR.mq_getsetattr, mqGetsetattr],
   [NR.clone3, clone3],
   [NR.futex_waitv, futexWaitv],
   [NR.pipe2, pass(NR.pipe2, { out: 8 }, "i")],

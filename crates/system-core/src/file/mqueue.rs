@@ -1,0 +1,115 @@
+//! POSIX message queues: named queues of messages with priorities.
+
+use std::collections::VecDeque;
+
+use crate::abi::epoll;
+use crate::task::{Cred, Pid, TaskId};
+use crate::wait::{FileId, Queues};
+
+/// What `mq_open` gives a queue made without attributes, and the most a process without
+/// `CAP_SYS_RESOURCE` may ask for: Linux's `msg_default`, `msg_max`, `msgsize_default` and
+/// `msgsize_max`.
+pub(crate) const MESSAGES: usize = 10;
+pub(crate) const MESSAGE_SIZE: usize = 8192;
+/// The most a queue holds whoever asks, and the largest message: Linux's hard limits.
+pub(crate) const MESSAGES_MOST: usize = 65536;
+pub(crate) const MESSAGE_SIZE_MOST: usize = 16 << 20;
+/// One more than the highest priority (`MQ_PRIO_MAX`).
+pub(crate) const PRIORITIES: u32 = 32768;
+
+/// Who is told once that a message arrived on the empty queue.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Notify {
+    pub(crate) pid: Pid,
+    /// The signal to send, or `None` for a registration that sends nothing (`SIGEV_NONE`).
+    pub(crate) signal: Option<i32>,
+    pub(crate) value: u64,
+}
+
+#[derive(Debug)]
+pub(crate) struct Mqueue {
+    pub(crate) queues: Queues,
+    /// By priority, highest first; among equals the oldest first.
+    messages: VecDeque<(u32, Vec<u8>)>,
+    pub(crate) capacity: usize,
+    pub(crate) message_size: usize,
+    pub(crate) uid: u32,
+    pub(crate) gid: u32,
+    pub(crate) mode: u32,
+    pub(crate) notify: Option<Notify>,
+    /// Tasks that wait in `mq_timedreceive`: a message that one of them takes notifies no one.
+    pub(crate) receivers: Vec<TaskId>,
+}
+
+impl Mqueue {
+    pub(crate) fn new(
+        id: FileId,
+        capacity: usize,
+        message_size: usize,
+        cred: Cred,
+        mode: u32,
+    ) -> Self {
+        Self {
+            queues: Queues::new(id),
+            messages: VecDeque::new(),
+            capacity,
+            message_size,
+            uid: cred.uid,
+            gid: cred.gid,
+            mode,
+            notify: None,
+            receivers: Vec::new(),
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.messages.len()
+    }
+
+    pub(crate) fn full(&self) -> bool {
+        self.messages.len() >= self.capacity
+    }
+
+    /// Whether `cred` may open the queue for reading and for writing, by its mode.
+    pub(crate) fn permits(&self, cred: Cred, read: bool, write: bool) -> bool {
+        if cred.can(crate::task::caps::cap::DAC_OVERRIDE) {
+            return true;
+        }
+        let shift = if cred.uid == self.uid {
+            6
+        } else if cred.gid == self.gid || cred.groups.as_slice().contains(&self.gid) {
+            3
+        } else {
+            0
+        };
+        let bits = self.mode >> shift;
+        (!read || bits & 4 != 0) && (!write || bits & 2 != 0)
+    }
+
+    /// Adds a message behind those of its priority and above.
+    pub(crate) fn push(&mut self, priority: u32, data: Vec<u8>) {
+        let at = self
+            .messages
+            .iter()
+            .position(|(other, _)| *other < priority)
+            .unwrap_or(self.messages.len());
+        self.messages.insert(at, (priority, data));
+    }
+
+    /// The oldest message of the highest priority.
+    pub(crate) fn pop(&mut self) -> Option<(u32, Vec<u8>)> {
+        self.messages.pop_front()
+    }
+
+    /// Readiness as epoll bits: a message to take, room for one more.
+    pub(crate) fn poll(&self) -> u32 {
+        let mut events = 0;
+        if !self.messages.is_empty() {
+            events |= epoll::EPOLLIN | epoll::EPOLLRDNORM;
+        }
+        if !self.full() {
+            events |= epoll::EPOLLOUT | epoll::EPOLLWRNORM;
+        }
+        events
+    }
+}
