@@ -848,12 +848,12 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::GETEGID => ("getegid", Status::Implemented, false),
         nr::GETTID => ("gettid", Status::Implemented, false),
         nr::SYSINFO => ("sysinfo", Status::Implemented, false),
-        nr::MQ_OPEN => ("mq_open", Status::Enosys, false),
-        nr::MQ_UNLINK => ("mq_unlink", Status::Enosys, false),
-        nr::MQ_TIMEDSEND => ("mq_timedsend", Status::Enosys, false),
-        nr::MQ_TIMEDRECEIVE => ("mq_timedreceive", Status::Enosys, false),
-        nr::MQ_NOTIFY => ("mq_notify", Status::Enosys, false),
-        nr::MQ_GETSETATTR => ("mq_getsetattr", Status::Enosys, false),
+        nr::MQ_OPEN => ("mq_open", Status::Implemented, false),
+        nr::MQ_UNLINK => ("mq_unlink", Status::Implemented, false),
+        nr::MQ_TIMEDSEND => ("mq_timedsend", Status::Implemented, false),
+        nr::MQ_TIMEDRECEIVE => ("mq_timedreceive", Status::Implemented, false),
+        nr::MQ_NOTIFY => ("mq_notify", Status::Implemented, false),
+        nr::MQ_GETSETATTR => ("mq_getsetattr", Status::Implemented, false),
         nr::MSGGET => ("msgget", Status::Implemented, false),
         nr::MSGCTL => ("msgctl", Status::Implemented, false),
         nr::MSGRCV => ("msgrcv", Status::Implemented, false),
@@ -6139,6 +6139,72 @@ pub struct SysinfoArgs<'f> {
     pub info: &'f mut [u8],
 }
 
+/// Arguments of `mq_open`.
+#[derive(Debug)]
+pub struct MqOpenArgs<'f> {
+    /// `name` argument.
+    pub name: PathArg<'f>,
+    /// `oflag` argument.
+    pub oflag: OpenFlags,
+    /// `mode` argument.
+    pub mode: u32,
+    /// `attr` argument.
+    pub attr: &'f [u8],
+}
+
+/// Arguments of `mq_unlink`.
+#[derive(Debug)]
+pub struct MqUnlinkArgs<'f> {
+    /// `name` argument.
+    pub name: PathArg<'f>,
+}
+
+/// Arguments of `mq_timedsend`.
+#[derive(Debug)]
+pub struct MqTimedsendArgs<'f> {
+    /// `mqdes` argument.
+    pub mqdes: Fd,
+    /// `msg` argument.
+    pub msg: &'f [u8],
+    /// `prio` argument.
+    pub prio: u32,
+    /// `abs_timeout` argument.
+    pub abs_timeout: Option<Timespec>,
+}
+
+/// Arguments of `mq_timedreceive`.
+#[derive(Debug)]
+pub struct MqTimedreceiveArgs<'f> {
+    /// `mqdes` argument.
+    pub mqdes: Fd,
+    /// `msg` argument.
+    pub msg: &'f mut [u8],
+    /// `prio` argument.
+    pub prio: Option<&'f mut [u8]>,
+    /// `abs_timeout` argument.
+    pub abs_timeout: Option<Timespec>,
+}
+
+/// Arguments of `mq_notify`.
+#[derive(Debug)]
+pub struct MqNotifyArgs<'f> {
+    /// `mqdes` argument.
+    pub mqdes: Fd,
+    /// `sevp` argument.
+    pub sevp: &'f [u8],
+}
+
+/// Arguments of `mq_getsetattr`.
+#[derive(Debug)]
+pub struct MqGetsetattrArgs<'f> {
+    /// `mqdes` argument.
+    pub mqdes: Fd,
+    /// `newattr` argument.
+    pub newattr: &'f [u8],
+    /// `oldattr` argument.
+    pub oldattr: Option<&'f mut [u8]>,
+}
+
 /// Arguments of `msgget`.
 #[derive(Debug)]
 pub struct MsggetArgs {
@@ -7042,6 +7108,18 @@ pub enum Syscall<'f> {
     Gettid,
     /// `sysinfo` (179).
     Sysinfo(SysinfoArgs<'f>),
+    /// `mq_open` (180).
+    MqOpen(MqOpenArgs<'f>),
+    /// `mq_unlink` (181).
+    MqUnlink(MqUnlinkArgs<'f>),
+    /// `mq_timedsend` (182).
+    MqTimedsend(MqTimedsendArgs<'f>),
+    /// `mq_timedreceive` (183).
+    MqTimedreceive(MqTimedreceiveArgs<'f>),
+    /// `mq_notify` (184).
+    MqNotify(MqNotifyArgs<'f>),
+    /// `mq_getsetattr` (185).
+    MqGetsetattr(MqGetsetattrArgs<'f>),
     /// `msgget` (186).
     Msgget(MsggetArgs),
     /// `msgctl` (187).
@@ -7294,6 +7372,12 @@ impl Syscall<'_> {
             Self::Getegid => nr::GETEGID,
             Self::Gettid => nr::GETTID,
             Self::Sysinfo(_) => nr::SYSINFO,
+            Self::MqOpen(_) => nr::MQ_OPEN,
+            Self::MqUnlink(_) => nr::MQ_UNLINK,
+            Self::MqTimedsend(_) => nr::MQ_TIMEDSEND,
+            Self::MqTimedreceive(_) => nr::MQ_TIMEDRECEIVE,
+            Self::MqNotify(_) => nr::MQ_NOTIFY,
+            Self::MqGetsetattr(_) => nr::MQ_GETSETATTR,
             Self::Msgget(_) => nr::MSGGET,
             Self::Msgctl(_) => nr::MSGCTL,
             Self::Msgrcv(_) => nr::MSGRCV,
@@ -7973,6 +8057,36 @@ pub(super) fn decode_args<'f>(
         nr::GETTID => Syscall::Gettid,
         nr::SYSINFO => Syscall::Sysinfo(SysinfoArgs {
             info: r.output(a[0], Sysinfo::SIZE as u64)?,
+        }),
+        nr::MQ_OPEN => Syscall::MqOpen(MqOpenArgs {
+            name: r.path(a[0])?,
+            oflag: OpenFlags::decode(a[1])?,
+            mode: uint(a[2]),
+            attr: r.input(a[3], len(a[4]))?,
+        }),
+        nr::MQ_UNLINK => Syscall::MqUnlink(MqUnlinkArgs {
+            name: r.path(a[0])?,
+        }),
+        nr::MQ_TIMEDSEND => Syscall::MqTimedsend(MqTimedsendArgs {
+            mqdes: Fd::from_raw(a[0]),
+            msg: r.input(a[1], len(a[2]))?,
+            prio: uint(a[3]),
+            abs_timeout: if a[4] == 0 { None } else { Some(Timespec::decode(r.input(a[4], Timespec::SIZE as u64)?)) },
+        }),
+        nr::MQ_TIMEDRECEIVE => Syscall::MqTimedreceive(MqTimedreceiveArgs {
+            mqdes: Fd::from_raw(a[0]),
+            msg: r.output(a[1], len(a[2]))?,
+            prio: if a[3] == 0 { None } else { Some(r.output(a[3], 4)?) },
+            abs_timeout: if a[4] == 0 { None } else { Some(Timespec::decode(r.input(a[4], Timespec::SIZE as u64)?)) },
+        }),
+        nr::MQ_NOTIFY => Syscall::MqNotify(MqNotifyArgs {
+            mqdes: Fd::from_raw(a[0]),
+            sevp: r.input(a[1], len(a[2]))?,
+        }),
+        nr::MQ_GETSETATTR => Syscall::MqGetsetattr(MqGetsetattrArgs {
+            mqdes: Fd::from_raw(a[0]),
+            newattr: r.input(a[1], len(a[2]))?,
+            oldattr: if a[3] == 0 { None } else { Some(r.output(a[3], 64)?) },
         }),
         nr::MSGGET => Syscall::Msgget(MsggetArgs {
             key: sint(a[0]),

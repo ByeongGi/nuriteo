@@ -29,6 +29,7 @@
 #include <unistd.h>
 
 #ifdef __linux__
+#include <mqueue.h>
 #include <errno.h>
 #include <sys/file.h>
 #include <sys/mman.h>
@@ -812,6 +813,105 @@ static int capabilities(void) {
   return 0;
 }
 
+static volatile sig_atomic_t queue_code, queue_value;
+
+static void on_queue(int number, siginfo_t *info, void *context) {
+  (void)number;
+  (void)context;
+  queue_code = info->si_code;
+  queue_value = info->si_value.sival_int;
+}
+
+static const char *queued(long result) {
+  if (result >= 0) return "ok";
+  switch (errno) {
+    case EAGAIN: return "EAGAIN";
+    case EMSGSIZE: return "EMSGSIZE";
+    case ETIMEDOUT: return "ETIMEDOUT";
+    case ENOENT: return "ENOENT";
+    case EEXIST: return "EEXIST";
+    case EBUSY: return "EBUSY";
+    case EINVAL: return "EINVAL";
+    case EBADF: return "EBADF";
+    default: return strerror(errno);
+  }
+}
+
+/* POSIX message queues, through the C library. */
+static int message_queues(void) {
+  char name[64];
+  snprintf(name, sizeof name, "/threads-mq-%d", (int)getpid());
+  mq_unlink(name);
+  struct mq_attr attr = {.mq_maxmsg = 4, .mq_msgsize = 32};
+  mqd_t queue = mq_open(name, O_CREAT | O_EXCL | O_RDWR | O_NONBLOCK, 0600, &attr);
+  printf("a queue: %s\n", queued(queue));
+  printf("made twice: %s\n", queued(mq_open(name, O_CREAT | O_EXCL | O_RDWR, 0600, &attr)));
+  struct mq_attr found;
+  mq_getattr(queue, &found);
+  printf("holds %ld of %ld bytes, %ld now, not waiting: %s\n", found.mq_maxmsg, found.mq_msgsize, found.mq_curmsgs,
+         found.mq_flags & O_NONBLOCK ? "yes" : "no");
+
+  mq_send(queue, "low", 3, 1);
+  mq_send(queue, "urgent", 6, 30);
+  mq_send(queue, "low too", 7, 1);
+  mq_getattr(queue, &found);
+  printf("after three: %ld\n", found.mq_curmsgs);
+  struct pollfd ready = {.fd = (int)queue, .events = POLLIN | POLLOUT};
+  poll(&ready, 1, 0);
+  printf("poll: %s%s\n", ready.revents & POLLIN ? "in " : "", ready.revents & POLLOUT ? "out" : "");
+  char text[33];
+  for (int i = 0; i < 3; i++) {
+    unsigned priority = 0;
+    ssize_t length = mq_receive(queue, text, 32, &priority);
+    text[length < 0 ? 0 : length] = 0;
+    printf("  %u %s\n", priority, text);
+  }
+  printf("empty: %s\n", queued(mq_receive(queue, text, 32, NULL)));
+  printf("a small buffer: %s\n", queued(mq_receive(queue, text, 31, NULL)));
+  printf("a large message: %s\n", queued(mq_send(queue, name, 33, 0)));
+  for (int i = 0; i < 4; i++) mq_send(queue, "fill", 4, 0);
+  printf("full: %s\n", queued(mq_send(queue, "fill", 4, 0)));
+  for (int i = 0; i < 4; i++) mq_receive(queue, text, 32, NULL);
+
+  struct sigaction action;
+  memset(&action, 0, sizeof action);
+  action.sa_sigaction = on_queue;
+  action.sa_flags = SA_SIGINFO;
+  sigaction(SIGUSR1, &action, NULL);
+  struct sigevent event = {.sigev_notify = SIGEV_SIGNAL, .sigev_signo = SIGUSR1, .sigev_value.sival_int = 42};
+  printf("notify: %s\n", queued(mq_notify(queue, &event)));
+  printf("notify twice: %s\n", queued(mq_notify(queue, &event)));
+  mq_send(queue, "news", 4, 0);
+  printf("told by the queue: %s, with %d\n", queue_code == SI_MESGQ ? "yes" : "no", (int)queue_value);
+  mq_receive(queue, text, 32, NULL);
+
+  /* A child opens the queue by name; the parent waits for what it sends. */
+  attr.mq_flags = 0;
+  mq_setattr(queue, &attr, NULL);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    mqd_t theirs = mq_open(name, O_WRONLY);
+    struct timespec pause = {0, 20 * 1000 * 1000};
+    nanosleep(&pause, NULL);
+    _exit(mq_send(theirs, "from the child", 14, 2) == 0 ? 0 : 1);
+  }
+  unsigned priority = 0;
+  ssize_t length = mq_receive(queue, text, 32, &priority);
+  text[length < 0 ? 0 : length] = 0;
+  printf("waited for: %s (%u)\n", text, priority);
+  int status = 0;
+  waitpid(child, &status, 0);
+  struct timespec past = {1, 0};
+  printf("waiting until a time past: %s\n", queued(mq_timedreceive(queue, text, 32, NULL, &past)));
+
+  printf("unlink: %s\n", queued(mq_unlink(name)));
+  printf("opened by the name again: %s\n", queued(mq_open(name, O_RDONLY)));
+  printf("the descriptor still sends: %s\n", queued(mq_send(queue, "kept", 4, 0)));
+  printf("closed: %s\n", queued(mq_close(queue)));
+  return 0;
+}
+
 /* The structures of clone3, openat2 and futex_waitv, as the kernel has them. */
 struct clone3_args {
   uint64_t flags, pidfd, child_tid, parent_tid, exit_signal, stack, stack_size, tls;
@@ -1225,6 +1325,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "admin") == 0) return administration();
   if (strcmp(mode, "memlimit") == 0) return memory_limits();
   if (strcmp(mode, "newcalls") == 0) return newer_calls();
+  if (strcmp(mode, "mqueue") == 0) return message_queues();
   if (strcmp(mode, "said") == 0) {
     printf("the new program: %s\n", argc > 2 ? argv[2] : "");
     return 0;

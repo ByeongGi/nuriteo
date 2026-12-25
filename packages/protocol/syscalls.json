@@ -5881,32 +5881,214 @@
     {
       "name": "mq_open",
       "nr": 180,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "a POSIX message queue by name, without the leading slash; the descriptor closes on exec. attr is struct mq_attr; no bytes for none",
+      "args": [
+        {
+          "name": "name",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "oflag",
+          "type": "open_flags",
+          "dir": "in"
+        },
+        {
+          "name": "mode",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "attr",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "attr_size"
+          }
+        },
+        {
+          "name": "attr_size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "attr"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "mq_unlink",
       "nr": 181,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "removes the name; the queue lasts until its descriptors close",
+      "args": [
+        {
+          "name": "name",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "mq_timedsend",
       "nr": 182,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "waits for room until the wall-clock time, unless O_NONBLOCK",
+      "args": [
+        {
+          "name": "mqdes",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "msg",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "msg"
+        },
+        {
+          "name": "prio",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "abs_timeout",
+          "type": "struct",
+          "dir": "in",
+          "struct": "timespec",
+          "size": {
+            "struct": "timespec"
+          },
+          "nullable": true
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "mq_timedreceive",
       "nr": 183,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the oldest message of the highest priority",
+      "args": [
+        {
+          "name": "mqdes",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "msg",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "msg"
+        },
+        {
+          "name": "prio",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 4
+          },
+          "written": "all",
+          "nullable": true
+        },
+        {
+          "name": "abs_timeout",
+          "type": "struct",
+          "dir": "in",
+          "struct": "timespec",
+          "size": {
+            "struct": "timespec"
+          },
+          "nullable": true
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "mq_notify",
       "nr": 184,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "registers the caller to be told once of a message on the empty queue, by a signal or not at all; SIGEV_THREAD is EINVAL; no bytes for none",
+      "args": [
+        {
+          "name": "mqdes",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "sevp",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "sevp_size"
+          }
+        },
+        {
+          "name": "sevp_size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "sevp"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "mq_getsetattr",
       "nr": 185,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "struct mq_attr; only O_NONBLOCK changes; no bytes of newattr for none",
+      "args": [
+        {
+          "name": "mqdes",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "newattr",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "newattr_size"
+          }
+        },
+        {
+          "name": "newattr_size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "newattr"
+        },
+        {
+          "name": "oldattr",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 64
+          },
+          "written": "all",
+          "nullable": true
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "msgget",

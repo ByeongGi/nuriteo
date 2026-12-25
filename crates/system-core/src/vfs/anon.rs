@@ -29,6 +29,7 @@ pub(crate) enum AnonNode {
 pub(crate) enum AnonClass {
     Eventpoll,
     Eventfd,
+    Mqueue,
     Inotify,
     Timerfd,
     Signalfd,
@@ -43,6 +44,7 @@ impl AnonNode {
             Self::Socket(ino) => format!("socket:[{ino}]").into_bytes(),
             Self::Inode(AnonClass::Eventpoll) => b"anon_inode:[eventpoll]".to_vec(),
             Self::Inode(AnonClass::Eventfd) => b"anon_inode:[eventfd]".to_vec(),
+            Self::Inode(AnonClass::Mqueue) => b"anon_inode:[mqueue]".to_vec(),
             Self::Inode(AnonClass::Inotify) => b"anon_inode:inotify".to_vec(),
             Self::Inode(AnonClass::Timerfd) => b"anon_inode:[timerfd]".to_vec(),
             Self::Inode(AnonClass::Signalfd) => b"anon_inode:[signalfd]".to_vec(),

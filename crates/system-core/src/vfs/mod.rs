@@ -436,6 +436,8 @@ pub(crate) struct Vfs {
     /// The owners `F_SETOWN` gave open files: whom `SIGIO` goes to when a file with `O_ASYNC`
     /// becomes ready.
     pub(crate) owners: Vec<Owner>,
+    /// The POSIX message queues by name.
+    pub(crate) mqueues: BTreeMap<Vec<u8>, Rc<RefCell<crate::file::mqueue::Mqueue>>>,
     /// The host and domain names `uname` reports, as `sethostname` and `setdomainname` set.
     pub(crate) names: [Vec<u8>; 2],
     /// The kernel log `syslog` reads.
@@ -480,6 +482,7 @@ impl Vfs {
             locks: locks::Locks::default(),
             fifos: BTreeMap::new(),
             owners: Vec::new(),
+            mqueues: BTreeMap::new(),
             names: [
                 crate::identity::NODENAME.as_bytes().to_vec(),
                 crate::identity::DOMAINNAME.as_bytes().to_vec(),
