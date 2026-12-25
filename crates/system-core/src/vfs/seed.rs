@@ -72,6 +72,8 @@ const SEED: &[Seed] = &[
     Seed::Device("/dev/tty", 5, 0),
     Seed::Device("/dev/ptmx", 5, 2),
     Seed::Dir("/dev/pts", 0o755, Cred::ROOT),
+    // Where libc keeps POSIX shared memory and named semaphores: anyone's to write, as `/tmp`.
+    Seed::Dir("/dev/shm", 0o1777, Cred::ROOT),
     Seed::Symlink("/dev/fd", "/proc/self/fd"),
     Seed::Symlink("/dev/stdin", "/proc/self/fd/0"),
     Seed::Symlink("/dev/stdout", "/proc/self/fd/1"),

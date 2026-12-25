@@ -123,7 +123,7 @@ G3는 `fork`를 `vfork` 식으로 흉내 냈다. 고치지 않은 바이너리�
 
 ### 확인한 것
 
-`pnpm test:elf`, `pnpm test:elf-jit`, `pnpm test:elf-root`(Node), `pnpm test:processes-chrome`(Chrome), `pnpm test:kernel-terminal-chrome`(Studio 터미널)이 본다. 앞의 셋과 뒤의 둘은 번역기를 켠 채로 돈다. 픽스처는 `pnpm build:elf-fixtures`가 만든다.
+`pnpm test:elf`, `pnpm test:elf-jit`, `pnpm test:elf-root`, `pnpm test:libc-test`(Node), `pnpm test:processes-chrome`(Chrome), `pnpm test:kernel-terminal-chrome`(Studio 터미널)이 본다. 앞의 셋과 뒤의 둘은 번역기를 켠 채로 돈다. 픽스처는 `pnpm build:elf-fixtures`가 만든다.
 
 - **호스트 대조.** `tests/fixtures/wali-libc/probe.c`를 riscv64 Linux용으로 정적 링크해 돌린 결과가 같은 소스를 이 기계의 컴파일러로 빌드해 돌린 결과와 같다. 22개 사례다: 인자와 환경, stdio, 파일, 80MB `malloc`, 시그널 처리기와 `siginfo`, 파이프와 `poll`, 유닉스와 TCP 소켓, `posix_spawn`, `system`과 `popen`, `setjmp`, `fork`와 `exec`, `vfork`, 레코드 잠금, 스레드(뮤텍스 경합, 스레드 지역 저장소, 조건 변수, 막히는 입출력), 시간, `printf`와 libm, 종료 코드, `abort`.
 - **스레드가 있는 프로세스의 끝과 `fork`.** `tests/fixtures/elf/threads.c`도 같은 방식으로 대조한다: 첫 스레드가 먼저 떠나는 경우, 다른 스레드가 `exit`하는 경우, 스레드가 둘인 프로세스의 `fork`, 스레드 48개의 생성과 합류. 스레드 넷이 호출과 `switch`가 많은 루프를 600만 번씩 도는 경우도 있다. 번역기가 단위를 합칠 만큼 길고, 프로세스가 끝날 때 합친 횟수를 표준 오류에 적게 해(`NURITEO_TRANSLATOR_REPORT=1`) 실제로 합쳤는지 본다. Chrome에서도 같은 것을 본다(`pnpm test:processes-chrome`).
@@ -138,6 +138,8 @@ G3는 `fork`를 `vfork` 식으로 흉내 냈다. 고치지 않은 바이너리�
 - **타이머.** `threads timers`는 시그널로 받는 타이머, 프로그램이 시스템 콜 없이 계산하는 동안 오는 반복 타이머, C 라이브러리가 스레드로 받는 타이머(`SIGEV_THREAD`), `setitimer`와 `alarm`을 쓴다. macOS에는 `timer_create`가 없어 호스트 빌드와 대조하지 못하므로 리눅스가 찍는 내용을 시험에 적어 두고, 리눅스에서 돌 때는 호스트 빌드와도 대조한다. vim은 `timer_create`가 실패하면 전체 화면에서 멈췄는데, 타이머가 생긴 뒤로 열기·입력·치환·저장이 된다(손으로 확인했다).
 - **사용자와 root.** `threads ids`를 사용자와 root로 돌린다. 사용자는 `/usr`에 쓰지 못하고 다른 사용자가 되지 못한다. root는 `/usr`에 쓰고, `seteuid`로 잠시 사용자가 되었다가 돌아오고, `setgroups`, `setgid`, `setuid`로 사용자가 된 뒤에는 돌아오지 못한다.
 - **배포판 루트.** `pnpm test:elf-root`가 Alpine 3.20의 패키지 17개(musl, busybox, binutils, gcc 13.2.1, make와 그것들이 올리는 라이브러리)를 root로 `/`에 푼다. 패키지에 든 경로 그대로다. busybox가 root로 자기 링크를 만들고, 사용자의 셸이 그 도구들로 파이프라인을 돌린다. gcc가 `cc1`, `as`, `ld`, 헤더, `crt1.o`, libc를 스스로 찾아 C 프로그램을 컴파일하고 링크하며, make가 Makefile로 같은 일을 하고 최신 여부를 안다. 경로 옵션은 어디에도 주지 않는다. tcc(Alpine edge)도 `/`에 놓으면 옵션 없이 동적, 정적 프로그램을 만든다(손으로 확인했다).
+- **libc-test.** musl이 스스로를 재는 테스트 모음을 고정한 커밋에서 받아 riscv64 정적 프로그램 337개로 빌드하고(`pnpm build:libc-test`), busybox가 있는 루트에서 사용자로 하나씩 돌린다(`pnpm test:libc-test`). 0으로 끝나면 통과다. 지금 225개가 통과한다. 실패하는 112개는 `packages/process-runtime/test/libc-test-failures.json`에 원인별로 적혀 있다: 에뮬레이터가 부동소수점 예외 플래그를 세우지 않는다(79), 반올림 모드를 따르지 않는다(9), musl의 libm이 테스트가 허용하는 것보다 덜 정확하다(9), zig가 링크하는 musl 1.2.5의 답이 테스트와 다르다(6), System V IPC가 없다(3), 우선순위 상속과 robust 뮤텍스가 없다(3), 파일의 쓰기 가능한 공유 매핑을 거절한다(2), `RLIMIT_NPROC`이 `fork`를 막지 않는다(1). 목록에 없는 테스트가 실패하거나 목록에 있는 테스트가 통과하면 시험이 실패한다. 테스트마다 출력과 끝난 방식은 `target/libc-test-results.json`에 남는다. 공유 객체를 올리는 테스트(`dlopen`, `tls_*_dso`)와 컴파일만 하는 `api`는 빌드하지 않는다.
+- **futex.** libc-test가 두 가지를 드러냈다. 대기가 깨우기 없이 워드 값만 바뀌어도 끝났다(이제 Linux처럼 깨우기, 시간, 시그널로만 끝난다. 대기가 시그널을 살피느라 멈춘 사이에 온 깨우기는 주소별 횟수로 알아챈다). 대기 중인 스레드에 시그널이 닿는 데 50ms까지 걸렸다(이제 10ms).
 - **없는 호출의 보고.** 환경에 `NURITEO_SYSCALL_REPORT=1`이 있으면 스레드가 커널에 없는 호출을 처음 부를 때 `nuriteo: no system call <이름> (<번호>)`를 표준 오류에 쓴다. `threads missing`이 이를 확인한다.
 
 ### 한계
