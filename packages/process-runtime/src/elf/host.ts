@@ -869,6 +869,175 @@ function splice(host: ElfHost): number {
   return done;
 }
 
+/** What `call` returns, or the negative errno of the system call that failed in it. */
+function errnoOf(call: () => number): number {
+  try {
+    return call();
+  } catch (error) {
+    if (error instanceof SyscallError && error.constructor === SyscallError) return -error.errno;
+    throw error;
+  }
+}
+
+/** `sizeof(struct iocb)` and `sizeof(struct io_event)`. */
+const IOCB = 64;
+const IO_EVENT = 32;
+const IOCB_CMD = { PREAD: 0, PWRITE: 1, FSYNC: 2, FDSYNC: 3, NOOP: 6, PREADV: 7, PWRITEV: 8 } as const;
+const IOCB_FLAG_RESFD = 1;
+
+/**
+ * `io_setup(nr_events, ctxp)`: the context's id is the address of a page of zeroes, as libaio
+ * expects of it: it looks there for a ring of events it could read without a call, and finds none.
+ */
+function ioSetup(host: ElfHost): number {
+  const slot = host.fields(host.ptr(1), 8);
+  if (slot.getBigUint64(0, true) !== 0n) return -ERRNO.EINVAL;
+  const page = host.space.map(PAGE);
+  if (page === undefined) return -ERRNO.ENOMEM;
+  const made = errnoOf(() => host.invoke(NR.io_setup, [host.uint(0), page]));
+  if (made < 0) {
+    host.space.unmap(page, PAGE);
+    return made;
+  }
+  slot.setBigUint64(0, BigInt(page), true);
+  return 0;
+}
+
+function ioDestroy(host: ElfHost): number {
+  const id = host.wide(0);
+  host.invoke(NR.io_destroy, [id]);
+  host.space.unmap(Number(id), PAGE);
+  return 0;
+}
+
+/** Reads or writes `length` bytes of memory at `addr`, at `offset` of `fd`; a file with no position takes them in order. */
+function transfer(host: ElfHost, writes: boolean, fd: number, addr: number, length: number, offset: number): number {
+  host.span(addr, length);
+  let [done, seekable] = [0, true];
+  while (done < length) {
+    const want = Math.min(length - done, ROOM);
+    const data = writes ? input(host.span(addr + done, want)) : output(want);
+    const outs: Out[] = writes ? [] : [{ addr: addr + done, length: want, written: "ret", unit: 1 }];
+    let moved: number;
+    try {
+      moved = seekable
+        ? host.invoke(writes ? NR.pwrite64 : NR.pread64, [fd, data, want, offset + done], outs)
+        : host.invoke(writes ? NR.write : NR.read, [fd, data, want], outs);
+    } catch (error) {
+      if (seekable && done === 0 && error instanceof SyscallError && error.errno === ERRNO.ESPIPE) {
+        seekable = false;
+        continue;
+      }
+      if (done > 0 && error instanceof SyscallError && error.constructor === SyscallError) break;
+      throw error;
+    }
+    done += moved;
+    if (moved < want) break;
+  }
+  return done;
+}
+
+/** One submitted operation, done now: its result as an `io_event` reports it. */
+function operate(host: ElfHost, iocb: DataView): number {
+  const [opcode, fd] = [iocb.getUint16(16, true), iocb.getInt32(20, true)];
+  const [buffer, length, offset] = [
+    iocb.getBigUint64(24, true),
+    iocb.getBigUint64(32, true),
+    iocb.getBigInt64(40, true)
+  ];
+  if (opcode === IOCB_CMD.NOOP) return 0;
+  if (opcode === IOCB_CMD.FSYNC) return host.invoke(NR.fsync, [fd]);
+  if (opcode === IOCB_CMD.FDSYNC) return host.invoke(NR.fdatasync, [fd]);
+  if (buffer > 0xffff_ffffn) return fail(ERRNO.EFAULT);
+  if (length > 0x7fff_ffffn || offset < 0n || offset > BigInt(Number.MAX_SAFE_INTEGER)) return fail(ERRNO.EINVAL);
+  const [addr, size, at] = [Number(buffer), Number(length), Number(offset)];
+  if (opcode === IOCB_CMD.PREAD || opcode === IOCB_CMD.PWRITE) {
+    return transfer(host, opcode === IOCB_CMD.PWRITE, fd, addr, size, at);
+  }
+  if (opcode !== IOCB_CMD.PREADV && opcode !== IOCB_CMD.PWRITEV) return fail(ERRNO.EINVAL);
+  // The buffer is an array of `struct iovec` and the length their number.
+  if (size > IOV_MAX) return fail(ERRNO.EINVAL);
+  const vectors = host.fields(addr, size * 16);
+  let done = 0;
+  for (let index = 0; index < size; index += 1) {
+    const [base, span] = [vectors.getBigUint64(index * 16, true), vectors.getBigUint64(index * 16 + 8, true)];
+    if (base > 0xffff_ffffn || span > 0x7fff_ffffn) return fail(ERRNO.EFAULT);
+    const moved = transfer(host, opcode === IOCB_CMD.PWRITEV, fd, Number(base), Number(span), at + done);
+    done += moved;
+    if (moved < Number(span)) break;
+  }
+  return done;
+}
+
+/**
+ * `io_submit(ctx, nr, iocbpp)`: each operation is done as it is submitted, with the ordinary
+ * calls, and the kernel queues the events. A program sees I/O that completed quickly.
+ */
+function ioSubmit(host: ElfHost): number {
+  const [id, count] = [host.wide(0), host.long(1)];
+  if (count < 0) return -ERRNO.EINVAL;
+  const room = host.invoke(NR.io_submit, [id, input(new Uint8Array(0)), 0]);
+  if (count === 0) return 0;
+  if (room === 0) return -ERRNO.EAGAIN;
+  const wanted = Math.min(count, room, Math.floor(ROOM / IO_EVENT));
+  const list = host.fields(host.ptr(2), wanted * 8);
+  const events = new DataView(new ArrayBuffer(wanted * IO_EVENT));
+  let done = 0;
+  let failure = 0;
+  for (; done < wanted; done += 1) {
+    const at = list.getBigUint64(done * 8, true);
+    let result: number;
+    try {
+      if (at > 0xffff_ffffn) fail(ERRNO.EFAULT);
+      const iocb = host.fields(Number(at), IOCB);
+      // What the operation itself answers is its event's; what stops it from starting is the call's.
+      try {
+        result = operate(host, iocb);
+      } catch (error) {
+        if (!(error instanceof SyscallError) || error.constructor !== SyscallError) throw error;
+        if (error.errno === ERRNO.EBADF || error.errno === ERRNO.EINVAL || error.errno === ERRNO.EFAULT) throw error;
+        result = -error.errno;
+      }
+      events.setBigUint64(done * IO_EVENT, iocb.getBigUint64(0, true), true);
+      events.setBigUint64(done * IO_EVENT + 8, at, true);
+      events.setBigInt64(done * IO_EVENT + 16, BigInt(result), true);
+      if ((iocb.getUint32(56, true) & IOCB_FLAG_RESFD) !== 0) {
+        const one = new Uint8Array(8);
+        one[0] = 1;
+        errnoOf(() => host.invoke(NR.write, [iocb.getInt32(60, true), input(one), 8]));
+      }
+    } catch (error) {
+      if (error instanceof Fault) failure = -error.errno;
+      else if (error instanceof SyscallError && error.constructor === SyscallError) failure = -error.errno;
+      else throw error;
+      break;
+    }
+  }
+  if (done > 0)
+    host.invoke(NR.io_submit, [id, input(new Uint8Array(events.buffer, 0, done * IO_EVENT)), done * IO_EVENT]);
+  return done > 0 ? done : failure;
+}
+
+/** `io_getevents(ctx, min_nr, nr, events, timeout)`. */
+function ioGetevents(host: ElfHost): number {
+  const [id, least, most, at, timeout] = [host.wide(0), host.long(1), host.long(2), host.ptr(3), host.ptr(4)];
+  if (least < 0 || most < 0 || least > most) return -ERRNO.EINVAL;
+  const room = Math.min(most, Math.floor(ROOM / IO_EVENT)) * IO_EVENT;
+  host.span(at, room);
+  const bytes = host.invoke(
+    NR.io_getevents,
+    [id, Math.min(least, room / IO_EVENT), output(room), room, timeout === 0 ? 0 : timespecAt(host, timeout)],
+    [{ addr: at, length: room, written: "ret", unit: 1 }]
+  );
+  return bytes / IO_EVENT;
+}
+
+/** `io_cancel`: nothing is ever in flight, so there is nothing to cancel in a context that exists. */
+function ioCancel(host: ElfHost): number {
+  host.invoke(NR.io_submit, [host.wide(0), input(new Uint8Array(0)), 0]);
+  return -ERRNO.EINVAL;
+}
+
 const F_GETPIPE_SZ = 1032;
 const O_ACCMODE = 3;
 const O_WRONLY = 1;
@@ -881,7 +1050,7 @@ function vmsplice(host: ElfHost): number {
   const fd = host.int(0);
   if ((host.uint(3) & ~0xf) !== 0) return -ERRNO.EINVAL;
   // Only a pipe has a size to ask for.
-  if (host.invoke(NR.fcntl, [fd, F_GETPIPE_SZ, 0]) < 0) return -ERRNO.EBADF;
+  if (errnoOf(() => host.invoke(NR.fcntl, [fd, F_GETPIPE_SZ, 0])) < 0) return -ERRNO.EBADF;
   const writes = (host.invoke(NR.fcntl, [fd, F_GETFL, 0]) & O_ACCMODE) === O_WRONLY;
   const call = writes
     ? pass(NR.writev, "i", { iov: "in", count: 2 }, "i")
@@ -2009,6 +2178,11 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.sendfile, sendfile],
   [NR.copy_file_range, copyFileRange],
   [NR.splice, splice],
+  [NR.io_setup, ioSetup],
+  [NR.io_destroy, ioDestroy],
+  [NR.io_submit, ioSubmit],
+  [NR.io_getevents, ioGetevents],
+  [NR.io_cancel, ioCancel],
   [NR.tee, pass(NR.tee, "i", "i", "l", "u")],
   [NR.vmsplice, vmsplice],
   [NR.sync_file_range, pass(NR.sync_file_range, "i", "l", "l", "u")],

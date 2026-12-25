@@ -33,6 +33,7 @@ export type RetSizedTail = {
 
 /** By syscall number: the output region ends with a tail of which only the first `ret` units are written. */
 export const RET_SIZED_TAIL: ReadonlyMap<number, RetSizedTail> = new Map([
+  [4, { prefix: 0, pointer: 2, length: 3, unit: 1 }],
   [8, { prefix: 0, pointer: 2, length: 3, unit: 1 }],
   [9, { prefix: 0, pointer: 2, length: 3, unit: 1 }],
   [10, { prefix: 0, pointer: 2, length: 3, unit: 1 }],

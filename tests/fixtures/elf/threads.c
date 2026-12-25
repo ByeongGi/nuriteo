@@ -54,6 +54,8 @@
 #include <stdint.h>
 #include <sys/timerfd.h>
 #include <sys/timex.h>
+#include <linux/aio_abi.h>
+#include <sys/eventfd.h>
 #include <sys/signalfd.h>
 #include <poll.h>
 #include <sys/epoll.h>
@@ -1188,6 +1190,77 @@ static int administration(void) {
   return 0;
 }
 
+/* Linux AIO by its system calls: operations submitted to a context, their events taken from it. */
+static int async_io(void) {
+  aio_context_t context = 0;
+  printf("io_setup: %s\n", outcome((int)syscall(SYS_io_setup, 8, &context)));
+  printf("over a context that is set: %s\n", outcome((int)syscall(SYS_io_setup, 8, &context)));
+  int fd = open("/tmp/threads-aio", O_RDWR | O_CREAT | O_TRUNC, 0600);
+  int notify = eventfd(0, EFD_NONBLOCK);
+  char text[32] = {0};
+  struct iocb write_it, read_it, sync_it, *list[3] = {&write_it, &read_it, &sync_it};
+  memset(&write_it, 0, sizeof write_it);
+  write_it.aio_data = 1;
+  write_it.aio_lio_opcode = IOCB_CMD_PWRITE;
+  write_it.aio_fildes = (unsigned)fd;
+  write_it.aio_buf = (unsigned long)"asynchronous";
+  write_it.aio_nbytes = 12;
+  write_it.aio_offset = 4;
+  printf("a write submitted: %ld\n", syscall(SYS_io_submit, context, 1, list));
+  struct io_event events[4];
+  memset(events, 0, sizeof events);
+  long got = syscall(SYS_io_getevents, context, 1, 4, events, NULL);
+  printf("its event: %ld, data %llu, result %lld, the same request: %s\n", got, (unsigned long long)events[0].data,
+         (long long)events[0].res, events[0].obj == (unsigned long)&write_it ? "yes" : "no");
+
+  memset(&read_it, 0, sizeof read_it);
+  read_it.aio_data = 2;
+  read_it.aio_lio_opcode = IOCB_CMD_PREAD;
+  read_it.aio_fildes = (unsigned)fd;
+  read_it.aio_buf = (unsigned long)text;
+  read_it.aio_nbytes = sizeof text - 1;
+  read_it.aio_flags = IOCB_FLAG_RESFD;
+  read_it.aio_resfd = (unsigned)notify;
+  memset(&sync_it, 0, sizeof sync_it);
+  sync_it.aio_data = 3;
+  sync_it.aio_lio_opcode = IOCB_CMD_FDSYNC;
+  sync_it.aio_fildes = (unsigned)fd;
+  printf("a read and a sync submitted: %ld\n", syscall(SYS_io_submit, context, 2, list + 1));
+  uint64_t told = 0;
+  long heard = read(notify, &told, sizeof told);
+  printf("the eventfd heard: %ld %llu\n", heard, (unsigned long long)told);
+  memset(events, 0, sizeof events);
+  got = syscall(SYS_io_getevents, context, 2, 4, events, NULL);
+  printf("their events: %ld\n", got);
+  for (long i = 0; i < got; i++) printf("  data %llu, result %lld\n", (unsigned long long)events[i].data, (long long)events[i].res);
+  for (int i = 0; i < 4; i++) text[i] = '.';
+  printf("read: \"%s\"\n", text);
+
+  struct timespec none = {0, 0};
+  printf("no event, not waiting: %ld\n", syscall(SYS_io_getevents, context, 1, 4, events, &none));
+  struct timespec brief = {0, 20000000};
+  printf("no event in 20 ms: %ld\n", syscall(SYS_io_getevents, context, 1, 4, events, &brief));
+  printf("more at least than at most: %s\n", outcome((int)syscall(SYS_io_getevents, context, 5, 4, events, NULL)));
+
+  struct iocb bad, *bad_list[1] = {&bad};
+  memset(&bad, 0, sizeof bad);
+  bad.aio_lio_opcode = IOCB_CMD_PREAD;
+  bad.aio_fildes = (unsigned)-1;
+  bad.aio_buf = (unsigned long)text;
+  bad.aio_nbytes = 4;
+  printf("a descriptor that is not open: %s\n", outcome((int)syscall(SYS_io_submit, context, 1, bad_list)));
+  bad.aio_fildes = (unsigned)fd;
+  bad.aio_lio_opcode = 99;
+  printf("an operation there is not: %s\n", outcome((int)syscall(SYS_io_submit, context, 1, bad_list)));
+  printf("nothing submitted: %ld\n", syscall(SYS_io_submit, context, 0, bad_list));
+  printf("io_cancel of what is done: %s\n", outcome((int)syscall(SYS_io_cancel, context, &write_it, events)));
+  printf("io_destroy: %s\n", outcome((int)syscall(SYS_io_destroy, context)));
+  printf("again: %s\n", outcome((int)syscall(SYS_io_destroy, context)));
+  printf("events of no context: %s\n", outcome((int)syscall(SYS_io_getevents, context, 0, 4, events, &none)));
+  unlink("/tmp/threads-aio");
+  return 0;
+}
+
 /* The wall clock is an administrator's to set; anyone reads how it is kept. */
 static int wall_clock(void) {
 #ifdef __linux__
@@ -1448,6 +1521,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "mqueue") == 0) return message_queues();
   if (strcmp(mode, "highmem") == 0) return high_memory();
   if (strcmp(mode, "clock") == 0) return wall_clock();
+  if (strcmp(mode, "aio") == 0) return async_io();
   if (strcmp(mode, "said") == 0) {
     printf("the new program: %s\n", argc > 2 ? argv[2] : "");
     return 0;
