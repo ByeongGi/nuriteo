@@ -222,6 +222,8 @@ pub(crate) struct Ipc {
     queues: BTreeMap<i32, Queue>,
     sets: BTreeMap<i32, Set>,
     segments: BTreeMap<i32, Segment>,
+    /// The memory processes share, by page.
+    pub(super) arena: super::arena::Arena,
     /// The id the next object gets; ids are not used twice.
     next: i32,
     /// What `SEM_UNDO` operations of a process added to a semaphore, taken back when it ends.
@@ -239,6 +241,7 @@ impl Ipc {
     /// the files of the removed segments that nothing is attached to any more, for the caller
     /// to release.
     pub(crate) fn detach_all(&mut self, pid: Pid, now: i64) -> Vec<InodeId> {
+        self.arena.leave(pid, now);
         for segment in self.segments.values_mut() {
             if segment.attached.remove(&pid).is_some() {
                 segment.detached_at = now;
@@ -250,6 +253,7 @@ impl Ipc {
 
     /// A forked child has what its parent had attached.
     pub(crate) fn fork(&mut self, parent: Pid, child: Pid) {
+        self.arena.fork(parent, child);
         for segment in self.segments.values_mut() {
             if let Some(count) = segment.attached.get(&parent).copied() {
                 segment.attached.insert(child, count);

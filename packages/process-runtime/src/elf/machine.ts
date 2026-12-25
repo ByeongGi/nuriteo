@@ -3,7 +3,8 @@
  * space is a span of that memory, so system calls read and write it in place. A guest thread is
  * another hart, in another instance over the same memory.
  */
-import type { Emulator } from "../../../browser-host/src/kernel/cpu-emulator.ts";
+import { ARENA_PAGES, type Emulator } from "../../../browser-host/src/kernel/cpu-emulator.ts";
+import { farImports } from "./far.ts";
 
 /** Why `run` returned; the codes of `Exit` in crates/rv64-emu/src/lib.rs. */
 export const EXIT = { budget: 0, ecall: 1, break: 2, illegal: 3, fault: 4, flush: 5, jump: 6, hot: 7 } as const;
@@ -29,6 +30,10 @@ export const HART_BLOCK = HART_STACK + 4096;
 type Exports = {
   readonly rv_init: (base: number, size: number) => number;
   readonly rv_cpu: () => number;
+  readonly rv_window: (held: number) => number;
+  readonly rv_far_can: WebAssembly.ExportValue;
+  readonly rv_far_load: WebAssembly.ExportValue;
+  readonly rv_far_store: WebAssembly.ExportValue;
   readonly rv_run: (cpu: number, budget: number) => number;
   readonly rv_run_watched: (
     cpu: number,
@@ -42,9 +47,10 @@ type Exports = {
   readonly stack: WebAssembly.Global;
 };
 
-function instantiate(module: WebAssembly.Module, memory: WebAssembly.Memory): Exports {
-  const { exports } = new WebAssembly.Instance(module, { env: { memory } });
-  const { rv_init: init, rv_cpu: cpu, rv_run: run, __stack_pointer: stack } = exports;
+function instantiate(emulator: Emulator, module: WebAssembly.Module, memory: WebAssembly.Memory): Exports {
+  const far = farImports(emulator.arena, ARENA_PAGES);
+  const { exports } = new WebAssembly.Instance(module, { env: { memory }, far });
+  const { rv_init: init, rv_cpu: cpu, rv_run: run, __stack_pointer: stack, rv_window: window } = exports;
   const { rv_run_watched: runWatched, rv_expand: expand } = exports;
   if (
     typeof init !== "function" ||
@@ -52,6 +58,10 @@ function instantiate(module: WebAssembly.Module, memory: WebAssembly.Memory): Ex
     typeof run !== "function" ||
     typeof runWatched !== "function" ||
     typeof expand !== "function" ||
+    typeof window !== "function" ||
+    typeof exports["rv_far_can"] !== "function" ||
+    typeof exports["rv_far_load"] !== "function" ||
+    typeof exports["rv_far_store"] !== "function" ||
     !(stack instanceof WebAssembly.Global)
   ) {
     throw new TypeError("the module is not the rv64 emulator");
@@ -59,6 +69,10 @@ function instantiate(module: WebAssembly.Module, memory: WebAssembly.Memory): Ex
   return {
     rv_init: init as Exports["rv_init"],
     rv_cpu: cpu as Exports["rv_cpu"],
+    rv_window: window as Exports["rv_window"],
+    rv_far_can: exports["rv_far_can"],
+    rv_far_load: exports["rv_far_load"],
+    rv_far_store: exports["rv_far_store"],
     rv_run: run as Exports["rv_run"],
     rv_run_watched: runWatched as Exports["rv_run_watched"],
     rv_expand: expand as Exports["rv_expand"],
@@ -95,7 +109,7 @@ export class Machine {
       if (error instanceof RangeError) return undefined;
       throw error;
     }
-    const exports = instantiate(emulator.process, memory);
+    const exports = instantiate(emulator, emulator.process, memory);
     const base = emulator.pages * WASM_PAGE;
     if (exports.rv_init(base, size) !== 1) return undefined;
     return new Machine(exports, memory, base, size, exports.rv_cpu() >>> 0);
@@ -106,7 +120,7 @@ export class Machine {
    * block of `HART_BLOCK` bytes is at guest address `block`, which `spawn` filled.
    */
   static thread(emulator: Emulator, memory: WebAssembly.Memory, base: number, size: number, block: number): Machine {
-    const exports = instantiate(emulator.thread, memory);
+    const exports = instantiate(emulator, emulator.thread, memory);
     // The stack grows down from under the registers.
     exports.stack.value = base + block + HART_STACK;
     return new Machine(exports, memory, base, size, base + block + HART_STACK);
@@ -135,6 +149,27 @@ export class Machine {
     if (tls !== undefined) regs.setBigUint64(CPU.x + REG.tp * 8, BigInt(tls), true);
     regs.setBigUint64(CPU.reservation, 0xffff_ffff_ffff_ffffn, true);
     regs.setBigUint64(CPU.executed, 0n, true);
+  }
+
+  /**
+   * From now on the bytes at guest address `held` say which pages of the memory processes share
+   * (elf/window.ts) this one holds; every thread of the process reads them.
+   */
+  share(held: number): void {
+    this.#exports.rv_window(this.base + held);
+  }
+
+  /**
+   * What translated code calls for an address outside the process's own space: whether it is
+   * shared memory the process holds, a load from it and a store to it (crates/rv64-emu).
+   */
+  get far(): {
+    readonly can: WebAssembly.ExportValue;
+    readonly load: WebAssembly.ExportValue;
+    readonly store: WebAssembly.ExportValue;
+  } {
+    const { rv_far_can: can, rv_far_load: load, rv_far_store: store } = this.#exports;
+    return { can, load, store };
   }
 
   /** A memory that grew has a new buffer; the emulator grows it once, for its own tables. */

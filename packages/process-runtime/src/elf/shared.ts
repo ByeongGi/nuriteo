@@ -18,6 +18,9 @@
  * (`shmat`), so it has the same limits: processes attached to one segment see each other's
  * changes only once they are written back. A segment attached read-only is in the table
  * too, with no descriptor and no copy, so that `shmdt` finds it.
+ *
+ * Memory mapped shared with no file is not here: processes see one another's stores to it
+ * at once (elf/window.ts).
  */
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";

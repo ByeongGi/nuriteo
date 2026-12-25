@@ -139,12 +139,14 @@ const AS_LIMIT = 13;
 const DATA_LIMIT = 14;
 const UNCOUNTED = 15;
 const RESERVED_COUNT = 16;
+/** Where the set of pages held of the memory processes share is (elf/window.ts), or 0 before the first. */
+const HELD = 17;
 /**
  * Counts of futex wakes, by address: a waiter that was between two looks at the clock when a
  * wake came finds its count changed. Addresses share counts, which wakes a waiter early at
  * worst, as a futex waiter must expect.
  */
-const WAKES = 17;
+const WAKES = 18;
 const WAKE_COUNTS = 256;
 const RANGES = WAKES + WAKE_COUNTS;
 /**
@@ -236,6 +238,17 @@ export class Space {
   adoptSharedTable(page: number): number {
     const had = Atomics.compareExchange(this.#words, SHARED_TABLE, 0, page);
     return had === 0 ? page : had;
+  }
+
+  /** Where the set of pages held of the shared memory is, or 0 when none was mapped. */
+  get held(): number {
+    return Atomics.load(this.#words, HELD);
+  }
+
+  /** Makes the pages at `set` the set unless a thread already made one, and returns the set. */
+  adoptHeld(set: number): number {
+    const had = Atomics.compareExchange(this.#words, HELD, 0, set);
+    return had === 0 ? set : had;
   }
 
   /** Moves when translated code may no longer be what the memory holds. */

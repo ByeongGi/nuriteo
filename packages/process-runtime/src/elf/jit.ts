@@ -33,6 +33,9 @@ import type { Machine } from "./machine.ts";
 import type { Space } from "./space.ts";
 
 /** Why a unit returned: to be dispatched again at `pc`, at an `ecall`, or for the interpreter to run the instruction at `pc`. */
+/** The functions a unit imports when it may reach shared memory, by their index. */
+const FAR = { can: 0, load: 1, store: 2 } as const;
+
 const LEFT = { dispatch: 0, ecall: 1, interpret: 7, chain: 2, sample: 8 } as const;
 
 /** Offsets in the `Cpu` struct of crates/rv64-emu/src/lib.rs. */
@@ -235,11 +238,14 @@ class Unit {
   readonly size: number;
   touched = 0;
   written = 0;
+  /** Whether a load or store outside the process's space may be of shared memory (elf/window.ts). */
+  readonly far: boolean;
 
-  constructor(starts: ReadonlyMap<number, number>, base: number, size: number) {
+  constructor(starts: ReadonlyMap<number, number>, base: number, size: number, far: boolean) {
     this.starts = starts;
     this.base = base;
     this.size = size;
+    this.far = far;
     // And the idle loop's.
     this.count = starts.size + 1;
   }
@@ -360,16 +366,48 @@ class Unit {
   }
 
   /**
-   * Leaves `rs1 + imm` in the address local and leaves the function for the interpreter when
-   * `width` bytes there are not all inside the guest's memory, so that it reports the fault.
+   * Leaves `rs1 + imm` in the address local and writes `near`, the access for `width` bytes
+   * there that are all inside the guest's memory. When they are not, the code written leaves
+   * the function for the interpreter, so that it reports the fault; or, in a process that
+   * holds shared memory, does `far` when the bytes are of that.
    */
-  address(insn: { readonly pc: number }, base: number, offset: number, width: number): this {
+  access(
+    insn: { readonly pc: number },
+    base: number,
+    offset: number,
+    width: number,
+    near: () => void,
+    far: () => void
+  ): this {
     this.x(base).const64(offset).op(0x7c).tee(L.addr);
     this.const64(FLOOR)
       .op(0x7d)
       .const64(this.size - FLOOR - width)
       .op(0x56);
-    return this.if().leaveAt(insn.pc, LEFT.interpret).end();
+    if (!this.far) {
+      this.if().leaveAt(insn.pc, LEFT.interpret).end();
+      near();
+      return this;
+    }
+    this.if();
+    this.get(L.addr).const32(width).op(0x10, FAR.can).op(0x45);
+    this.if().leaveAt(insn.pc, LEFT.interpret).end();
+    far();
+    this.op(0x05);
+    near();
+    return this.end();
+  }
+
+  /** Pushes what the emulator loads at the address local, as load `kind` (its `funct3`) extends it. */
+  farLoad(kind: number): this {
+    return this.get(L.addr).const32(kind).op(0x10, FAR.load);
+  }
+
+  /** Stores the `1 << kind` low bytes of what `value` pushes at the address local, through the emulator. */
+  farStore(kind: number, value: () => void): this {
+    this.get(L.addr).const32(kind);
+    value();
+    return this.op(0x10, FAR.store);
   }
 
   /** Pushes the guest address in the address local as a memory index; `memory` adds the base. */
@@ -440,16 +478,28 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
       const load = LOAD[kind];
       if (load === undefined) return false;
       if (unit === undefined) return true;
-      unit.address(at, a, immI(insn), LOAD_WIDTH[kind] ?? 8);
-      unit.at().memory(load, unit.base).setX(d);
+      unit.access(
+        at,
+        a,
+        immI(insn),
+        LOAD_WIDTH[kind] ?? 8,
+        () => unit.at().memory(load, unit.base).setX(d),
+        () => unit.farLoad(kind).setX(d)
+      );
       return true;
     }
     case 0x23: {
       const store = STORE[kind];
       if (store === undefined) return false;
       if (unit === undefined) return true;
-      unit.address(at, a, immS(insn), 1 << kind);
-      unit.at().x(b).memory(store, unit.base);
+      unit.access(
+        at,
+        a,
+        immS(insn),
+        1 << kind,
+        () => unit.at().x(b).memory(store, unit.base),
+        () => unit.farStore(kind, () => unit.x(b))
+      );
       return true;
     }
     case 0x13: {
@@ -578,23 +628,40 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
     case 0x07: {
       if (kind !== 2 && kind !== 3) return false;
       if (unit === undefined) return true;
-      unit
-        .address(at, a, immI(insn), kind === 2 ? 4 : 8)
-        .get(L.cpu)
-        .at();
-      if (kind === 2) unit.memory(0x35, unit.base).const64(BOX).op(0x84);
-      else unit.memory(0x29, unit.base);
-      unit.memory(0x37, CPU.f + d * 8);
+      unit.access(
+        at,
+        a,
+        immI(insn),
+        kind === 2 ? 4 : 8,
+        () => {
+          unit.get(L.cpu).at();
+          if (kind === 2) unit.memory(0x35, unit.base).const64(BOX).op(0x84);
+          else unit.memory(0x29, unit.base);
+          unit.memory(0x37, CPU.f + d * 8);
+        },
+        () => {
+          // A single is loaded as 32 bits with no sign and boxed, a double as it is.
+          unit.get(L.cpu).farLoad(kind === 2 ? 6 : 3);
+          if (kind === 2) unit.const64(BOX).op(0x84);
+          unit.memory(0x37, CPU.f + d * 8);
+        }
+      );
       return true;
     }
     case 0x27: {
       if (kind !== 2 && kind !== 3) return false;
       if (unit === undefined) return true;
-      unit
-        .address(at, a, immS(insn), kind === 2 ? 4 : 8)
-        .at()
-        .f(b);
-      unit.memory(kind === 2 ? 0x3e : 0x37, unit.base);
+      unit.access(
+        at,
+        a,
+        immS(insn),
+        kind === 2 ? 4 : 8,
+        () => {
+          unit.at().f(b);
+          unit.memory(kind === 2 ? 0x3e : 0x37, unit.base);
+        },
+        () => unit.farStore(kind, () => unit.f(b))
+      );
       return true;
     }
     case 0x53:
@@ -1203,7 +1270,7 @@ export class Jit {
     const seed = blocks[0]?.start ?? 0;
     const { base, size } = this.#machine;
     const starts = new Map(blocks.map((block, index) => [block.start, index]));
-    const unit = new Unit(starts, base, size);
+    const unit = new Unit(starts, base, size, this.#space.held !== 0);
     const slot = this.#free.pop() ?? this.#units++;
     blocks.forEach((block, index) => {
       unit.index = index;
@@ -1253,7 +1320,7 @@ export class Jit {
     let run: UnitFunction;
     try {
       const instance = new WebAssembly.Instance(new WebAssembly.Module(module), {
-        e: { m: this.#machine.memory, t: this.#table }
+        e: { m: this.#machine.memory, t: this.#table, ...this.#machine.far }
       });
       run = instance.exports["f"] as UnitFunction;
     } catch (error) {
@@ -1355,13 +1422,40 @@ export class Jit {
     body.byte(0x20).u32(L.code).byte(0x0b);
 
     const module = new Bytes().byte(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
-    module.section(1, new Bytes().u32(1).byte(0x60).u32(3).byte(I32, I32, I32).u32(1).byte(I32));
-    const imports = new Bytes().u32(2);
+    const types = new Bytes()
+      .u32(unit.far ? 4 : 1)
+      .byte(0x60)
+      .u32(3)
+      .byte(I32, I32, I32)
+      .u32(1)
+      .byte(I32);
+    const imports = new Bytes().u32(unit.far ? 5 : 2);
+    if (unit.far) {
+      // The emulator's `rv_far_can`, `rv_far_load` and `rv_far_store`, as functions 0 to 2 (`FAR`).
+      types.byte(0x60).u32(2).byte(I64, I32).u32(1).byte(I32);
+      types.byte(0x60).u32(2).byte(I64, I32).u32(1).byte(I64);
+      types.byte(0x60).u32(3).byte(I64, I32, I64).u32(0);
+      ["can", "load", "store"].forEach((name, index) =>
+        imports
+          .name("e")
+          .name(name)
+          .byte(0x00)
+          .u32(index + 1)
+      );
+    }
+    module.section(1, types);
     imports.name("e").name("m").byte(0x02, 0x03).u32(1).u32(this.#maxPages);
     imports.name("e").name("t").byte(0x01, 0x70, 0x00).u32(0);
     module.section(2, imports);
     module.section(3, new Bytes().u32(1).u32(0));
-    module.section(7, new Bytes().u32(1).name("f").byte(0x00).u32(0));
+    module.section(
+      7,
+      new Bytes()
+        .u32(1)
+        .name("f")
+        .byte(0x00)
+        .u32(unit.far ? 3 : 0)
+    );
     module.section(10, new Bytes().u32(1).u32(body.length).append(body));
     return module.take();
   }

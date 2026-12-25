@@ -55,6 +55,8 @@
 #include <sys/timerfd.h>
 #include <sys/timex.h>
 #include <linux/aio_abi.h>
+#include <semaphore.h>
+#include <stdatomic.h>
 #include <sys/eventfd.h>
 #include <sys/signalfd.h>
 #include <poll.h>
@@ -1261,6 +1263,86 @@ static int async_io(void) {
   return 0;
 }
 
+/* What a parent and the children it forks share: memory mapped shared, with no file. */
+struct together {
+  pthread_mutex_t lock;
+  sem_t ready;
+  atomic_int counted;
+  int plain;
+  int word;
+  char text[64];
+};
+
+static void count_together(struct together *all) {
+  for (int round = 0; round < 20000; round += 1) {
+    atomic_fetch_add(&all->counted, 1);
+    pthread_mutex_lock(&all->lock);
+    all->plain += 1;
+    pthread_mutex_unlock(&all->lock);
+  }
+}
+
+static int shared_memory(void) {
+  const size_t page = 4096;
+  struct together *all = mmap(NULL, 3 * page, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  printf("mmap: %s\n", all == MAP_FAILED ? strerror(errno) : "ok");
+  if (all == MAP_FAILED) return 1;
+  printf("zeros: %s\n", all->counted == 0 && all->text[0] == 0 ? "yes" : "no");
+  pthread_mutexattr_t shared;
+  pthread_mutexattr_init(&shared);
+  pthread_mutexattr_setpshared(&shared, PTHREAD_PROCESS_SHARED);
+  pthread_mutex_init(&all->lock, &shared);
+  sem_init(&all->ready, 1, 0);
+  int feed[2];
+  if (pipe(feed) != 0) return 1;
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    strcpy(all->text, "stored by the child");
+    sem_post(&all->ready);
+    /* FUTEX_WAIT: until the parent stores the word and wakes whoever waits on it. */
+    while (all->word == 0) syscall(SYS_futex, &all->word, 0, 0, NULL, NULL, 0);
+    count_together(all);
+    /* A system call reads what it writes from the shared memory. */
+    if (write(feed[1], all->text, 6) != 6) _exit(2);
+    pid_t grandchild = fork();
+    if (grandchild == 0) {
+      all->text[40] = 'g';
+      _exit(0);
+    }
+    waitpid(grandchild, NULL, 0);
+    _exit(all->word == 7 ? 0 : 1);
+  }
+  sem_wait(&all->ready);
+  printf("the child's store: %s\n", all->text);
+  all->word = 7;
+  /* FUTEX_WAKE */
+  syscall(SYS_futex, &all->word, 1, 1, NULL, NULL, 0);
+  count_together(all);
+  int status = 0;
+  waitpid(child, &status, 0);
+  printf("the child: %d\n", WEXITSTATUS(status));
+  printf("counted together: %d and %d\n", atomic_load(&all->counted), all->plain);
+  /* A system call writes what it reads into the shared memory, here across two pages. */
+  char *into = (char *)all + 2 * page - 3;
+  ssize_t got = read(feed[0], into, 16);
+  printf("read into it: %zd \"%.*s\"\n", got, (int)got, into);
+  printf("the grandchild's store: %c\n", all->text[40]);
+  uint64_t wide = 0x1122334455667788;
+  memcpy((char *)all + page - 5, &wide, sizeof wide);
+  wide = 0;
+  memcpy(&wide, (char *)all + page - 5, sizeof wide);
+  printf("eight bytes across two pages: %llx\n", (unsigned long long)wide);
+  printf("mprotect: %s\n", outcome(mprotect(all, 3 * page, PROT_READ | PROT_WRITE)));
+  printf("madvise: %s\n", outcome(madvise(all, 3 * page, MADV_DONTNEED)));
+  printf("kept: %s\n", all->text);
+  printf("msync: %s\n", outcome(msync(all, 3 * page, MS_SYNC)));
+  printf("munmap of the last page: %s\n", outcome(munmap((char *)all + 2 * page, page)));
+  printf("the rest: %c\n", all->text[40]);
+  printf("munmap: %s\n", outcome(munmap(all, 2 * page)));
+  return 0;
+}
+
 /* The wall clock is an administrator's to set; anyone reads how it is kept. */
 static int wall_clock(void) {
 #ifdef __linux__
@@ -1522,6 +1604,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "highmem") == 0) return high_memory();
   if (strcmp(mode, "clock") == 0) return wall_clock();
   if (strcmp(mode, "aio") == 0) return async_io();
+  if (strcmp(mode, "together") == 0) return shared_memory();
   if (strcmp(mode, "said") == 0) {
     printf("the new program: %s\n", argc > 2 ? argv[2] : "");
     return 0;

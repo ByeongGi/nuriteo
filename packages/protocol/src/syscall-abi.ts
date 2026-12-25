@@ -320,7 +320,9 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_sigtake": 0x8002,
   "nuriteo_fcntl_lock": 0x8003,
   "nuriteo_fork": 0x8004,
-  "nuriteo_exec": 0x8005
+  "nuriteo_exec": 0x8005,
+  "nuriteo_shared_map": 0x8006,
+  "nuriteo_shared_unmap": 0x8007
 });
 
 export const ERRNO = Object.freeze({
