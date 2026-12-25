@@ -17,7 +17,7 @@ import os from "node:os";
 import path from "node:path";
 
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
-import { requireElfFixtures, TEST_INTERPRETER } from "../../../tests/fixtures/elf/build.ts";
+import { INTERPRETER, requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
 import { asRoot, bootMachine, drain, shutdown, spawn, wait } from "./harness.ts";
 
@@ -146,10 +146,10 @@ const { shell } = machine;
 /** The host program's working directory, with the same file the kernel side gets. */
 const hostHome = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-elf-"));
 
-async function put(file: string, bytes: Uint8Array, mode: number): Promise<void> {
-  const fd = await shell.openat(AT.AT_FDCWD, file, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, mode);
-  for (let rest = bytes; rest.byteLength > 0;) rest = rest.subarray(await shell.write(fd, rest.subarray(0, 1 << 19)));
-  await shell.close(fd);
+async function put(file: string, bytes: Uint8Array, mode: number, as = shell): Promise<void> {
+  const fd = await as.openat(AT.AT_FDCWD, file, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, mode);
+  for (let rest = bytes; rest.byteLength > 0;) rest = rest.subarray(await as.write(fd, rest.subarray(0, 1 << 19)));
+  await as.close(fd);
 }
 
 /** Runs `program` on the kernel and `native` on this machine with the same arguments, and compares them. */
@@ -279,8 +279,11 @@ async function merged(): Promise<void> {
 try {
   await put(PROBE, new Uint8Array(fs.readFileSync(fixtures.probe)), 0o755);
   await put(THREADS, new Uint8Array(fs.readFileSync(fixtures.threads)), 0o755);
-  await put(DYNAMIC_PROBE, new Uint8Array(fs.readFileSync(fixtures.dynamicProbe)), 0o755);
-  await put(TEST_INTERPRETER, new Uint8Array(fs.readFileSync(fixtures.musl)), 0o755);
+  await put(DYNAMIC_PROBE, new Uint8Array(fs.readFileSync(fixtures.sharedProbe)), 0o755);
+  // The dynamic linker goes where a Linux root has it, which is root's to write.
+  const root = (await asRoot(machine)).shell;
+  await root.mkdirat(AT.AT_FDCWD, path.dirname(INTERPRETER), 0o755);
+  await put(INTERPRETER, new Uint8Array(fs.readFileSync(fixtures.musl)), 0o755, root);
   await shell.mkdirat(AT.AT_FDCWD, BIN, 0o755);
   await put(`${BIN}/busybox`, new Uint8Array(fs.readFileSync(fixtures.busybox)), 0o755);
   for (const applet of APPLETS) await shell.symlinkat("busybox", AT.AT_FDCWD, `${BIN}/${applet}`);
@@ -295,7 +298,7 @@ try {
   for (const entry of THREAD_CASES) await probe(THREADS, entry, fixtures.threadsNative);
   await merged();
   await linuxOnly();
-  console.log("so does one the dynamic linker loads");
+  console.log("so does one the dynamic linker loads, from /lib where root put it");
   for (const entry of CASES.filter(({ label }) => DYNAMIC.has(label))) await probe(DYNAMIC_PROBE, entry);
 
   const script = await spawn(machine, ["sh", "script.sh"], { path: `${BIN}/sh`, env: [`PATH=${BIN}:/bin:/usr/bin`] });
