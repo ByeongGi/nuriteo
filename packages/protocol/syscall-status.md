@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 203 |
-| enosys | 96 |
+| implemented | 205 |
+| enosys | 94 |
 | not_planned | 13 |
 
 ## Extension calls
@@ -102,14 +102,14 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 74 | `signalfd4` | implemented |
 | 75 | `vmsplice` | enosys |
 | 76 | `splice` | enosys |
-| 77 | `tee` | enosys |
+| 77 | `tee` | implemented |
 | 78 | `readlinkat` | implemented |
 | 79 | `newfstatat` | implemented |
 | 80 | `fstat` | implemented |
 | 81 | `sync` | implemented |
 | 82 | `fsync` | implemented |
 | 83 | `fdatasync` | implemented |
-| 84 | `sync_file_range` | enosys |
+| 84 | `sync_file_range` | implemented |
 | 85 | `timerfd_create` | implemented |
 | 86 | `timerfd_settime` | implemented |
 | 87 | `timerfd_gettime` | implemented |

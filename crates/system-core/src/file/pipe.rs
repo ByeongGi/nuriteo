@@ -119,6 +119,19 @@ impl Pipe {
         out
     }
 
+    /// Up to `want` bytes from the front, which stay in the pipe: what `tee` copies.
+    pub(crate) fn peek(&self, want: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        for buf in &self.bufs {
+            let take = (buf.page.len() - buf.start).min(want - out.len());
+            out.extend_from_slice(&buf.page[buf.start..buf.start + take]);
+            if out.len() == want {
+                break;
+            }
+        }
+        out
+    }
+
     /// The first step of a fresh write: the part of `total` beyond whole pages goes into the
     /// last buffer when that buffer takes merges and has room. Returns the bytes taken.
     pub(crate) fn merge(&mut self, data: &[u8], total: usize) -> usize {

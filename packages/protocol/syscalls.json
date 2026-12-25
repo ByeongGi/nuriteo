@@ -3873,7 +3873,32 @@
     {
       "name": "tee",
       "nr": 77,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "copies what the pipe fd_in holds to the pipe fd_out and leaves it there; waits for data and for room unless SPLICE_F_NONBLOCK or O_NONBLOCK",
+      "args": [
+        {
+          "name": "fd_in",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "fd_out",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "len",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count",
+      "retName": "copied"
     },
     {
       "name": "readlinkat",
@@ -4009,7 +4034,31 @@
     {
       "name": "sync_file_range",
       "nr": 84,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "checks its arguments and the kind of file; when data reaches storage is the store's to decide",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "offset",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "nbytes",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "timerfd_create",

@@ -273,6 +273,16 @@ copy_file_range 4 "01234567890123", offsets 4 14
 copy_file_range 14 "01234567890123", the descriptors at 14 14
 splice to a pipe 6, offset 9
 splice from a pipe 6 "03456787890123", offset 7
+tee 10, the source still has 10 "duplicated"
+and the copy 10 "duplicated"
+tee of an empty pipe, not waiting: EAGAIN
+tee of a file: Invalid argument
+vmsplice 11 "from memory"
+vmsplice from a pipe 9 "to memory"
+vmsplice of a file: EBADF
+sync_file_range: ok
+of a pipe: ESPIPE
+with a flag it has not: Invalid argument
 `;
 
 /** `threads timerfd`: a timerfd read, polled and counted, and a `memfd_create` file. */
