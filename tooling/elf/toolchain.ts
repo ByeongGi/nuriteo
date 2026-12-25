@@ -235,7 +235,71 @@ const ROOT_PACKAGES = {
     file: "vim-common-9.1.0707-r0.apk",
     sha256: "22bbe12f51e9a2115a6360a79bca13c13f36c7ab955aa8e86c649851e48d4fc3"
   },
-  vim: { file: "vim-9.1.0707-r0.apk", sha256: "cb4e0e4ab4a4d9cdfe6a97fe8bd7ddc2631e146b69b8e5c782f75aba5926c8b4" }
+  vim: { file: "vim-9.1.0707-r0.apk", sha256: "cb4e0e4ab4a4d9cdfe6a97fe8bd7ddc2631e146b69b8e5c782f75aba5926c8b4" },
+  libbz2: {
+    file: "libbz2-1.0.8-r6.apk",
+    sha256: "c77bf50aca276387df614923dd9ea03bd20137ab4f0c1542c92181e75dfe3082"
+  },
+  perl: {
+    file: "perl-5.38.5-r0.apk",
+    sha256: "83b5d521973f372119785806c00cf048a76c6340f4f32fd447e954df162aec6b"
+  },
+  "lua5.4-libs": {
+    file: "lua5.4-libs-5.4.6-r1.apk",
+    sha256: "5d614e92d026973db637122140f2400d88b0ebc9ddc8a25698a78cde0cee7eef"
+  },
+  "lua5.4": {
+    file: "lua5.4-5.4.6-r1.apk",
+    sha256: "d58297cdd96205d96da1a140f3462d946df2b0825afa1ec5fb737c75160f769a"
+  },
+  libcrypto3: {
+    file: "libcrypto3-3.3.7-r0.apk",
+    sha256: "3b612a9b1015218fd7767f9d1f028b4838a67c70409c5b11373dccd344c32407"
+  },
+  libssl3: {
+    file: "libssl3-3.3.7-r0.apk",
+    sha256: "bc9628ea58aa7e2e76c9e78f6c525cfa06866de2145fd9e2203efa89ab68ef2b"
+  },
+  libexpat: {
+    file: "libexpat-2.8.1-r0.apk",
+    sha256: "0c5b520b37cb3b9d2a72b296854ec6da8c7cd05aaa8176c36610f4959029afc1"
+  },
+  libffi: {
+    file: "libffi-3.4.6-r0.apk",
+    sha256: "2d42ba0e00d72abf0b40b02b27040c4528955e981c6d0e625d4014eead275789"
+  },
+  gdbm: {
+    file: "gdbm-1.23-r1.apk",
+    sha256: "a3979d511a11a1943610e4c6e9dbf99de19c35e594823d06d46d0907f8d7f3d0"
+  },
+  "xz-libs": {
+    file: "xz-libs-5.8.3-r0.apk",
+    sha256: "103ab4805041999b40f8c5b504abeaf8b8078d60c3389c40666f57363ef93de1"
+  },
+  mpdecimal: {
+    file: "mpdecimal-4.0.0-r0.apk",
+    sha256: "9da7c9edb581106bf2c62b88333c06d674c010b475a943b4a00a69e370c59293"
+  },
+  "libstdc++": {
+    file: "libstdc++-13.2.1_git20240309-r1.apk",
+    sha256: "a93d1146bb090cb1eb252616f4a50217039ea6a00170f5b585d1777beb505241"
+  },
+  libpanelw: {
+    file: "libpanelw-6.4_p20240420-r2.apk",
+    sha256: "6d7e4f6456488bf03a794f648e9e65ef17d42d234f513f1b320a473f0b5b6466"
+  },
+  readline: {
+    file: "readline-8.2.10-r0.apk",
+    sha256: "ed73196a31945110889400d1e8aadd51c3ef92b3bab955c80e50d47af5f69b64"
+  },
+  "sqlite-libs": {
+    file: "sqlite-libs-3.45.3-r3.apk",
+    sha256: "6f9aaa00718e16654953687ac45bfe8291dbffce7748c14dd51687fedc1623bd"
+  },
+  python3: {
+    file: "python3-3.12.13-r0.apk",
+    sha256: "0b86a52ad2a4f45517878e6b8dcc710b1a362aa0ca9986e3fd1327d4126aae8e"
+  }
 } as const;
 
 export type RootPackage = keyof typeof ROOT_PACKAGES;
@@ -266,6 +330,36 @@ export const GIT_PACKAGES: readonly RootPackage[] = ["pcre2", "git"];
 
 /** vim with its runtime files, and the terminal descriptions it draws by. */
 export const VIM_PACKAGES: readonly RootPackage[] = ["ncurses-terminfo-base", "libncursesw", "vim-common", "vim"];
+
+/**
+ * Language runtimes on the shell and the C library: Lua 5.4, Perl 5.38 and Python 3.12 with the
+ * libraries their modules load.
+ */
+export const RUNTIME_ROOT: readonly RootPackage[] = [
+  "musl",
+  "busybox",
+  "busybox-binsh",
+  "zlib",
+  "libbz2",
+  "lua5.4-libs",
+  "lua5.4",
+  "perl",
+  "libgcc",
+  "libstdc++",
+  "libcrypto3",
+  "libssl3",
+  "libexpat",
+  "libffi",
+  "gdbm",
+  "xz-libs",
+  "mpdecimal",
+  "ncurses-terminfo-base",
+  "libncursesw",
+  "libpanelw",
+  "readline",
+  "sqlite-libs",
+  "python3"
+];
 
 /** The apk of each package, fetched and checked first when it is not there (about 65 MB in all). */
 export function fetchAlpineRoot(packages: readonly RootPackage[] = GCC_ROOT): string[] {
