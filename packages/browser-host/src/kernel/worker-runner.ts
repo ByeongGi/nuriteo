@@ -1,3 +1,4 @@
+import { withArena } from "./cpu-emulator.ts";
 import { SpawnRefused } from "./process-host.ts";
 import type { OpenedChannel } from "../../../protocol/src/kernel-channel/index.ts";
 import type { Launch, Runner, RunnerEnd, RunnerFactory, RunnerHooks } from "./process-host.ts";
@@ -259,7 +260,8 @@ function nodeSlots(
 }
 
 /** Runs each process and thread in its own `worker_threads` worker. */
-export async function nodeWorkerRunners(options: WorkerRunnerOptions): Promise<RunnerFactory> {
+export async function nodeWorkerRunners(given: WorkerRunnerOptions): Promise<RunnerFactory> {
+  const options = { ...given, shared: withArena(given.shared) };
   const { Worker } = await import("node:worker_threads");
   const slot = nodeSlots(Worker, options);
   return (launch, hooks) => {
@@ -374,7 +376,8 @@ function browserSlot(entry: string, failedUnclaimed: () => void): BrowserSlot {
  * before its program runs or when the host terminates it; the runner turns every other failure
  * into an exit.
  */
-export function browserWorkerRunners(options: WorkerRunnerOptions): RunnerFactory {
+export function browserWorkerRunners(given: WorkerRunnerOptions): RunnerFactory {
+  const options = { ...given, shared: withArena(given.shared) };
   const pool = new WarmPool<BrowserSlot>(options.warm ?? BROWSER_WARM, (failedUnclaimed) =>
     browserSlot(options.entry, failedUnclaimed)
   );

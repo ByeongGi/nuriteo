@@ -24,6 +24,7 @@ import { fork } from "./fork.ts";
 import type { Cloned } from "./fork.ts";
 import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
 import { mapShared, releaseShared, segmentAt, syncAllShared, syncShared } from "./shared.ts";
+import { inWindow, Window, WINDOW } from "./window.ts";
 import type { Machine } from "./machine.ts";
 import { PAGE, pageUp } from "./space.ts";
 import type { Space } from "./space.ts";
@@ -44,6 +45,8 @@ export type ElfProcess = {
   readonly pending: () => boolean;
   /** Starts a thread of the process in a worker of its own. */
   readonly startThread: (thread: ElfThread) => void;
+  /** The memory the processes of the machine share (elf/window.ts), when the host has one. */
+  readonly arena?: WebAssembly.Memory | undefined;
 };
 
 /**
@@ -251,6 +254,8 @@ export class ElfHost {
   readonly #process: ElfProcess;
   /** The kernel's calls with typed arguments, for the calls made up of several. */
   readonly sys: Sys;
+  /** The memory this process shares with others. */
+  readonly window: Window;
   /** The alternate signal stack: its base, size and whether it is disabled. */
   #altstack = { sp: 0, size: 0, disabled: true };
   /** A page holding the code a handler returns to, which calls `rt_sigreturn`. */
@@ -277,6 +282,7 @@ export class ElfHost {
     this.space = space;
     this.#process = process;
     this.sys = syncSys(process.raw);
+    this.window = new Window(process.arena, this);
   }
 
   get altstack(): { readonly sp: number; readonly size: number; readonly disabled: boolean } {
@@ -309,10 +315,11 @@ export class ElfHost {
     this.#leaveRobust();
     syncAllShared(this);
     const { clearTid } = this;
-    if (clearTid !== 0 && clearTid % 4 === 0 && clearTid + 4 <= this.machine.size) {
-      Atomics.store(this.machine.words, clearTid / 4, 0);
-      this.space.noteWake(clearTid);
-      Atomics.notify(this.machine.words, clearTid / 4, 1);
+    const cell = clearTid === 0 ? undefined : this.cell(clearTid);
+    if (cell !== undefined) {
+      Atomics.store(cell.words, cell.index, 0);
+      this.noteWake(clearTid);
+      Atomics.notify(cell.words, cell.index, 1);
     }
     if (this.#process.thread) {
       // Nothing of the emulator is on the hart's stack here: `run` has returned.
@@ -341,32 +348,32 @@ export class ElfHost {
    */
   #leaveRobust(): void {
     const head = this.robustList;
-    const { space, machine } = this;
     const word = (addr: number): number | undefined => {
-      if (addr < PAGE || addr % 8 !== 0 || !space.has(addr, 8)) return undefined;
-      const value = machine.view.getBigUint64(addr, true);
-      return value >> 32n === 0n ? Number(value) : undefined;
+      if (addr % 8 !== 0 || !this.mapped(addr, 8)) return undefined;
+      const value = this.fields(addr, 8).getBigUint64(0, true);
+      return value >> 32n === 0n || inWindow(Number(value)) ? Number(value) : undefined;
     };
-    if (head < PAGE || !space.has(head, ROBUST_HEAD)) return;
+    if (!this.mapped(head, ROBUST_HEAD)) return;
     const first = word(head);
     if (first === undefined) return;
     // The word of a futex is often before its entry: the offset is signed.
-    const offset = Number(machine.view.getBigInt64(head + 8, true));
+    const offset = Number(this.fields(head + 8, 8).getBigInt64(0, true));
     const pending = word(head + 16);
     const { tid } = this;
     // The low bit of an entry marks a priority-inheritance futex.
     const at = (entry: number): number => entry - (entry % 2);
     const died = (entry: number): void => {
       const addr = at(entry) + offset;
-      if (addr < PAGE || addr % 4 !== 0 || !space.has(addr, 4)) return;
-      const { words } = machine;
+      const cell = this.mapped(addr, 4) ? this.cell(addr) : undefined;
+      if (cell === undefined) return;
+      const { words, index } = cell;
       for (;;) {
-        const old = Atomics.load(words, addr / 4);
+        const old = Atomics.load(words, index);
         if ((old & FUTEX_TID) !== tid) return;
-        if (Atomics.compareExchange(words, addr / 4, old, (old & FUTEX_WAITERS) | FUTEX_OWNER_DIED) !== old) continue;
-        space.noteWake(addr);
+        if (Atomics.compareExchange(words, index, old, (old & FUTEX_WAITERS) | FUTEX_OWNER_DIED) !== old) continue;
+        this.noteWake(addr);
         // A plain futex wakes one waiter; those of a priority-inheritance futex all look again.
-        Atomics.notify(words, addr / 4, entry % 2 === 0 ? 1 : undefined);
+        Atomics.notify(words, index, entry % 2 === 0 ? 1 : undefined);
         return;
       }
     };
@@ -436,10 +443,52 @@ export class ElfHost {
     return Number.isSafeInteger(value) ? value : BigInt.asIntN(64, this.machine.x(REG.a0 + index));
   }
 
-  /** A pointer argument: an address inside the 32-bit space, or 0. */
-  ptr(index: number): number {
+  /** A pointer argument: an address of the process's own space, or 0. */
+  near(index: number): number {
     if (this.machine.high(REG.a0 + index) !== 0) return fail(ERRNO.EFAULT);
     return this.uint(index);
+  }
+
+  /** A pointer argument: an address of the process's space or of the memory it shares, or 0. */
+  ptr(index: number): number {
+    const high = this.machine.high(REG.a0 + index);
+    if (high === 0) return this.uint(index);
+    const addr = high * 2 ** 32 + this.uint(index);
+    return inWindow(addr) ? addr : fail(ERRNO.EFAULT);
+  }
+
+  /** The address a 64-bit field of the program's holds, as `ptr` has it. */
+  address(value: bigint): number {
+    const addr = Number(BigInt.asUintN(64, value));
+    return addr < 2 ** 32 || inWindow(addr) ? addr : fail(ERRNO.EFAULT);
+  }
+
+  /** Whether the program has the `length` bytes at `addr` mapped. */
+  mapped(addr: number, length: number): boolean {
+    if (inWindow(addr)) return this.window.holds(addr, length);
+    return addr >= PAGE && this.space.has(addr, length);
+  }
+
+  /**
+   * The memory the futex at `addr` is a word of, and its index there; undefined for an address
+   * that is no word of the program's memory.
+   */
+  cell(addr: number): { readonly words: Int32Array; readonly index: number } | undefined {
+    if (addr % 4 !== 0) return undefined;
+    if (inWindow(addr)) {
+      return this.window.holds(addr, 4) ? { words: this.window.words, index: (addr - WINDOW) / 4 } : undefined;
+    }
+    return addr < PAGE || addr + 4 > this.machine.size ? undefined : { words: this.machine.words, index: addr / 4 };
+  }
+
+  /** How many wakes the futex at `addr` has had, from this process or, in shared memory, any. */
+  wakes(addr: number): number {
+    return inWindow(addr) ? this.window.wakes(addr) : this.space.wakes(addr);
+  }
+
+  noteWake(addr: number): void {
+    if (inWindow(addr)) this.window.noteWake(addr);
+    else this.space.noteWake(addr);
   }
 
   /** A size or count argument; one too large to be real is as large as anything here gets. */
@@ -451,6 +500,7 @@ export class ElfHost {
   span(addr: number, length: number): Uint8Array {
     const { bytes } = this;
     if (length === 0) return bytes.subarray(0, 0);
+    if (addr >= WINDOW) return this.window.span(addr, length) ?? fail(ERRNO.EFAULT);
     if (addr < PAGE || length < 0 || addr + length > bytes.byteLength) return fail(ERRNO.EFAULT);
     return bytes.subarray(addr, addr + length);
   }
@@ -462,12 +512,29 @@ export class ElfHost {
 
   /** The C string at `addr`, with its NUL. */
   cstring(addr: number): Uint8Array {
+    if (addr >= WINDOW) return this.#farString(addr);
     const { bytes } = this;
     if (addr < PAGE || addr >= bytes.byteLength) return fail(ERRNO.EFAULT);
     const end = bytes.indexOf(0, addr);
     if (end < 0) return fail(ERRNO.EFAULT);
     if (end - addr >= PATH_MAX) return fail(ERRNO.ENAMETOOLONG);
     return bytes.subarray(addr, end + 1);
+  }
+
+  /** `cstring` for a string in the memory processes share, read page by page of what is held. */
+  #farString(addr: number): Uint8Array {
+    for (let end = addr; end - addr < PATH_MAX;) {
+      const room = PAGE - (end % PAGE);
+      const nul = this.span(end, room).indexOf(0);
+      if (nul >= 0) return this.span(addr, end - addr + nul + 1);
+      end += room;
+    }
+    return fail(ERRNO.ENAMETOOLONG);
+  }
+
+  /** Writes `bytes` to the program's memory at `addr`. */
+  put(addr: number, bytes: Uint8Array): void {
+    if (bytes.byteLength > 0) this.span(addr, bytes.byteLength).set(bytes);
   }
 
   /** One kernel call; `outs` says where each output of the reply goes. Returns the kernel's result. */
@@ -484,7 +551,7 @@ export class ElfHost {
           length = Math.min(length, left);
           left -= length;
         }
-        if (length > 0) this.bytes.set(bytes.subarray(0, length), out.addr);
+        if (length > 0) this.put(out.addr, bytes.subarray(0, length));
       });
       return result.value;
     });
@@ -674,9 +741,9 @@ function pass(nr: number, ...kinds: readonly Kind[]): Call {
           const base = vectors.getBigUint64(at * IOVEC_SIZE, true);
           const asked = vectors.getBigUint64(at * IOVEC_SIZE + 8, true);
           const length = Math.min(Number(BigInt.asUintN(32, asked)), room);
-          if (asked >> 32n !== 0n || base >> 32n !== 0n) return fail(ERRNO.EFAULT);
+          if (asked >> 32n !== 0n) return fail(ERRNO.EFAULT);
           room -= length;
-          spans.push({ addr: Number(base), length });
+          spans.push({ addr: host.address(base), length });
         }
         counts.set(kind.count, count);
         if (kind.iov === "in") frame[index] = iovecIn(spans.map((span) => host.span(span.addr, span.length)));
@@ -909,7 +976,7 @@ function ioSetup(host: ElfHost): number {
 function ioDestroy(host: ElfHost): number {
   const id = host.wide(0);
   host.invoke(NR.io_destroy, [id]);
-  host.space.unmap(Number(id), PAGE);
+  if (Number(id) < 2 ** 32) host.space.unmap(Number(id), PAGE);
   return 0;
 }
 
@@ -1151,6 +1218,11 @@ function mmap(host: ElfHost): number {
   const shared = !anonymous && (flags & MAP_SHARED) !== 0 && (prot & PROT_WRITE) !== 0;
   // Address space kept for later: nothing is written there until `mprotect` gives access.
   const reserved = anonymous && prot === 0;
+  // Shared with no file: what a forked child shares with its parent (elf/window.ts). At an
+  // address the program chose it is the process's own, and a child gets a copy.
+  if (anonymous && (flags & MAP_SHARED) !== 0 && !fixed && !reserved && host.window.available) {
+    return host.window.map(length);
+  }
   let at: number | undefined;
   if (fixed) {
     if ((flags & MAP_FIXED_NOREPLACE) !== 0 && !host.space.free(hint, hint + pageUp(length))) return -ERRNO.EEXIST;
@@ -1207,6 +1279,7 @@ function limited(call: Call, limitAt?: number): Call {
 /** Pages have no protection here; what matters is that code about to be written is translated again. */
 function mprotect(host: ElfHost): number {
   const [addr, length, prot] = [host.ptr(0), host.count(1), host.int(2)];
+  if (inWindow(addr)) return host.window.holds(addr, length) ? 0 : -ERRNO.ENOMEM;
   if ((prot & PROT_WRITE) !== 0) host.space.changing(addr, addr + pageUp(length));
   if (prot !== 0) host.space.access(addr, length);
   return 0;
@@ -1215,6 +1288,13 @@ function mprotect(host: ElfHost): number {
 function mremap(host: ElfHost): number {
   const [old, oldLength, newLength, flags] = [host.ptr(0), pageUp(host.count(1)), pageUp(host.count(2)), host.int(3)];
   if (old % PAGE !== 0 || newLength === 0) return -ERRNO.EINVAL;
+  if (inWindow(old)) {
+    // Shared memory stays where every process that has it finds it: it shrinks, and no more.
+    if (!host.window.holds(old, oldLength)) return -ERRNO.EFAULT;
+    if (newLength > oldLength) return -ERRNO.ENOMEM;
+    if (newLength < oldLength) host.window.unmap(old + newLength, oldLength - newLength);
+    return old;
+  }
   if (!host.space.has(old, oldLength)) return -ERRNO.EFAULT;
   // A shared file mapping that is resized or moved is written back and is the program's own from then on.
   releaseShared(host, old, oldLength);
@@ -1235,6 +1315,8 @@ function mremap(host: ElfHost): number {
 
 function madvise(host: ElfHost): number {
   const [addr, length, advice] = [host.ptr(0), host.count(1), host.int(2)];
+  // What is shared keeps what it holds, as on Linux.
+  if (inWindow(addr)) return 0;
   if (advice === MADV_DONTNEED && host.space.has(addr, length)) host.span(addr, length).fill(0);
   return 0;
 }
@@ -1268,19 +1350,18 @@ function millisUntil(host: ElfHost, addr: number, absolute: number | undefined):
 function futex(host: ElfHost): number {
   const [addr, op, value] = [host.ptr(0), host.int(1), host.int(2)];
   const command = op & FUTEX_CMD;
-  const { words } = host.machine;
   if (addr % 4 !== 0) return -ERRNO.EINVAL;
   host.span(addr, 4);
-  const index = addr / 4;
+  const { words, index } = host.cell(addr) ?? fail(ERRNO.EFAULT);
   if (command === FUTEX_WAKE || command === FUTEX_WAKE_BITSET) {
-    host.space.noteWake(addr);
+    host.noteWake(addr);
     return Atomics.notify(words, index, host.uint(2));
   }
   if (command === FUTEX_REQUEUE || command === FUTEX_CMP_REQUEUE) {
     if (command === FUTEX_CMP_REQUEUE && Atomics.load(words, index) !== host.int(5)) return -ERRNO.EAGAIN;
     // The waiters that should move to the other futex are woken instead; each finds what it
     // waited for still held and waits again, which a futex waiter must be ready for.
-    host.space.noteWake(addr);
+    host.noteWake(addr);
     return Atomics.notify(words, index);
   }
   if (command === FUTEX_LOCK_PI || command === FUTEX_TRYLOCK_PI) return lockPi(host, addr, command === FUTEX_LOCK_PI);
@@ -1289,12 +1370,12 @@ function futex(host: ElfHost): number {
     if ((old & FUTEX_TID) !== host.tid) return -ERRNO.EPERM;
     // Whoever waits takes the futex itself when it looks again, and leaves the mark of waiters on it.
     Atomics.store(words, index, 0);
-    host.space.noteWake(addr);
+    host.noteWake(addr);
     Atomics.notify(words, index);
     return 0;
   }
   if (command !== FUTEX_WAIT && command !== FUTEX_WAIT_BITSET) return -ERRNO.ENOSYS;
-  const wakes = host.space.wakes(addr);
+  const wakes = host.wakes(addr);
   if (Atomics.load(words, index) !== value) return -ERRNO.EAGAIN;
   // FUTEX_WAIT's time is a length, FUTEX_WAIT_BITSET's a point on the clock the flag names.
   const timeout = host.ptr(3);
@@ -1308,7 +1389,7 @@ function futex(host: ElfHost): number {
     if (host.process.pending()) return -ERRNO.EINTR;
     const slice = Math.min(left, FUTEX_SLICE_MS);
     const ended = Atomics.wait(words, index, expected, slice);
-    if (ended === "ok" || host.space.wakes(addr) !== wakes) return 0;
+    if (ended === "ok" || host.wakes(addr) !== wakes) return 0;
     // The word changed between the look at it and the wait: at the start that is `EAGAIN`.
     if (ended === "not-equal" && first) return -ERRNO.EAGAIN;
     if (ended === "timed-out") left -= slice;
@@ -1327,8 +1408,7 @@ function futex(host: ElfHost): number {
  * its robust list naming the futex is waited for, where Linux answers `ESRCH`.
  */
 function lockPi(host: ElfHost, addr: number, wait: boolean): number {
-  const { words } = host.machine;
-  const index = addr / 4;
+  const { words, index } = host.cell(addr) ?? fail(ERRNO.EFAULT);
   const { tid } = host;
   const timeout = wait ? host.ptr(3) : 0;
   let waited = false;
@@ -1367,8 +1447,8 @@ function sigaction(host: ElfHost): number {
   return host.process.raw.invoke(NR.rt_sigaction, [signal, next, output(KERNEL_SIGACTION), SIGSET_SIZE], (result) => {
     const kernel = result.outputs[0];
     if (old !== 0 && kernel !== undefined) {
-      host.bytes.set(kernel.subarray(0, 16), old);
-      host.bytes.set(kernel.subarray(24, 32), old + 16);
+      host.put(old, kernel.subarray(0, 16));
+      host.put(old + 16, kernel.subarray(24, 32));
     }
     return result.value;
   });
@@ -1432,7 +1512,7 @@ function pselect(host: ElfHost): number {
   );
   if (invalid) return -ERRNO.EBADF;
   results.forEach((set, index) => {
-    if (set !== undefined) host.bytes.set(set, sets[index] ?? 0);
+    if (set !== undefined) host.put(sets[index] ?? 0, set);
   });
   return ready;
 }
@@ -1563,16 +1643,15 @@ function receiveOne(host: ElfHost, at: number, flags: number): number {
     const gotControl = Number(head.getBigUint64(40, true));
     const nameBytes = nameRoom > 0 ? rest.shift() : undefined;
     const controlBytes = controlRoom > 0 ? rest.pop() : undefined;
-    if (nameBytes !== undefined) host.bytes.set(nameBytes.subarray(0, Math.min(gotName, nameRoom)), name);
-    if (controlBytes !== undefined)
-      host.bytes.set(controlBytes.subarray(0, Math.min(gotControl, controlRoom)), control);
+    if (nameBytes !== undefined) host.put(name, nameBytes.subarray(0, Math.min(gotName, nameRoom)));
+    if (controlBytes !== undefined) host.put(control, controlBytes.subarray(0, Math.min(gotControl, controlRoom)));
     let left = result.value;
     rest.forEach((bytes, index) => {
       const span = spans[index];
       if (span === undefined) return;
       const length = Math.min(span.length, left);
       left -= length;
-      host.bytes.set(bytes.subarray(0, length), span.addr);
+      host.put(span.addr, bytes.subarray(0, length));
     });
     guest.setUint32(8, gotName, true);
     guest.setBigUint64(40, BigInt(gotControl), true);
@@ -1803,28 +1882,28 @@ function futexWaitv(host: ElfHost): number {
   const [at, count, flags, timeout, clock] = [host.ptr(0), host.uint(1), host.uint(2), host.ptr(3), host.int(4)];
   if (flags !== 0 || count === 0 || count > FUTEX_WAITV.most) return -ERRNO.EINVAL;
   if (timeout !== 0 && clock !== CLOCK_REALTIME && clock !== CLOCK_MONOTONIC) return -ERRNO.EINVAL;
-  const { words } = host.machine;
-  const waiters: { addr: number; value: number; wakes: number }[] = [];
+  const waiters: { addr: number; value: number; wakes: number; words: Int32Array; index: number }[] = [];
   for (let index = 0; index < count; index += 1) {
     const entry = host.fields(at + index * FUTEX_WAITV.size, FUTEX_WAITV.size);
     const [value, addr, how] = [entry.getBigUint64(0, true), entry.getBigUint64(8, true), entry.getUint32(16, true)];
     if (entry.getUint32(20, true) !== 0 || (how & ~FUTEX_WAITV.private) !== FUTEX_WAITV.word) return -ERRNO.EINVAL;
-    if (addr >> 32n !== 0n) return -ERRNO.EFAULT;
-    if (Number(addr) % 4 !== 0 || value >> 32n !== 0n) return -ERRNO.EINVAL;
-    host.span(Number(addr), 4);
-    waiters.push({ addr: Number(addr), value: Number(value) | 0, wakes: host.space.wakes(Number(addr)) });
+    const word = host.address(addr);
+    if (word % 4 !== 0 || value >> 32n !== 0n) return -ERRNO.EINVAL;
+    host.span(word, 4);
+    const cell = host.cell(word) ?? fail(ERRNO.EFAULT);
+    waiters.push({ addr: word, value: Number(value) | 0, wakes: host.wakes(word), ...cell });
   }
-  if (waiters.some(({ addr, value }) => Atomics.load(words, addr / 4) !== value)) return -ERRNO.EAGAIN;
+  if (waiters.some(({ words, index, value }) => Atomics.load(words, index) !== value)) return -ERRNO.EAGAIN;
   let left = timeout === 0 ? Number.POSITIVE_INFINITY : millisUntil(host, timeout, clock);
-  const first = waiters[0] as { addr: number };
+  const first = waiters[0] as { words: Int32Array; index: number };
   for (;;) {
-    const woken = waiters.findIndex(({ addr, wakes }) => host.space.wakes(addr) !== wakes);
+    const woken = waiters.findIndex(({ addr, wakes }) => host.wakes(addr) !== wakes);
     if (woken >= 0) return woken;
     if (left <= 0) return -ERRNO.ETIMEDOUT;
     if (host.process.pending()) return -ERRNO.EINTR;
     const slice = Math.min(left, WAITV_SLICE_MS);
     // Whatever the first word holds, this only sleeps: the counts say whether a wake came.
-    Atomics.wait(words, first.addr / 4, Atomics.load(words, first.addr / 4), slice);
+    Atomics.wait(first.words, first.index, Atomics.load(first.words, first.index), slice);
     left -= slice;
   }
 }
@@ -1904,7 +1983,7 @@ const MCL = { CURRENT: 1, FUTURE: 2, ONFAULT: 4 } as const;
 function mlock2(host: ElfHost): number {
   if ((host.int(2) & ~MLOCK_ONFAULT) !== 0) return -ERRNO.EINVAL;
   const [addr, length] = [host.ptr(0), host.count(1)];
-  return length === 0 || host.space.has(addr, length) ? 0 : -ERRNO.ENOMEM;
+  return length === 0 || host.mapped(addr, length) ? 0 : -ERRNO.ENOMEM;
 }
 
 function mlockall(host: ElfHost): number {
@@ -1918,7 +1997,7 @@ function mincore(host: ElfHost): number {
   const [addr, length] = [host.ptr(0), host.count(1)];
   if (addr % PAGE !== 0) return -ERRNO.EINVAL;
   if (length === 0) return 0;
-  if (!host.space.has(addr, length)) return -ERRNO.ENOMEM;
+  if (!host.mapped(addr, length)) return -ERRNO.ENOMEM;
   host.span(host.ptr(2), pageUp(length) / PAGE).fill(1);
   return 0;
 }
@@ -2056,7 +2135,7 @@ function attachAt(host: ElfHost, hint: number, flags: number, length: number): n
  * which is mapped here as a shared mapping of a file is (elf/shared.ts).
  */
 function shmat(host: ElfHost): number {
-  const [id, hint, flags] = [host.int(0), host.ptr(1), host.int(2)];
+  const [id, hint, flags] = [host.int(0), host.near(1), host.int(2)];
   const fd = host.invoke(NR.shmat, [id, flags & IPC.SHM_RDONLY]);
   if (fd < 0) return fd;
   let result = -ERRNO.ENOMEM;
@@ -2084,7 +2163,7 @@ function shmat(host: ElfHost): number {
 
 /** `shmdt`: what the program changed is written back, and the kernel is told by the segment's id. */
 function shmdt(host: ElfHost): number {
-  const addr = host.ptr(0);
+  const addr = host.near(0);
   const attached = segmentAt(host, addr);
   if (attached === undefined) return -ERRNO.EINVAL;
   releaseShared(host, addr, attached.length);
@@ -2461,12 +2540,14 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.clone, clone],
   [NR.execve, execve],
   [NR.execveat, execveat],
-  [NR.brk, (host) => host.space.brk(host.ptr(0))],
+  [NR.brk, (host) => host.space.brk(host.near(0))],
   [
     NR.munmap,
     (host) => {
-      releaseShared(host, host.ptr(0), host.count(1));
-      return host.space.unmap(host.ptr(0), host.count(1)) ? 0 : -ERRNO.ENOMEM;
+      const [addr, length] = [host.ptr(0), host.count(1)];
+      if (inWindow(addr)) return host.window.unmap(addr, length);
+      releaseShared(host, addr, length);
+      return host.space.unmap(addr, length) ? 0 : -ERRNO.ENOMEM;
     }
   ],
   [NR.mremap, mremap],
@@ -2475,7 +2556,8 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [
     NR.msync,
     (host) => {
-      syncShared(host, host.ptr(0), host.count(1));
+      // Shared memory with no file has nothing to be written to.
+      if (!inWindow(host.ptr(0))) syncShared(host, host.ptr(0), host.count(1));
       return 0;
     }
   ],

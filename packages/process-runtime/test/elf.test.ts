@@ -502,6 +502,24 @@ swapon: Operation not permitted
 swapoff: Operation not permitted
 `;
 
+/** `threads together`: memory a parent and the children it forks share. */
+const TOGETHER = `mmap: ok
+zeros: yes
+the child's store: stored by the child
+the child: 0
+counted together: 40000 and 40000
+read into it: 6 "stored"
+the grandchild's store: g
+eight bytes across two pages: 1122334455667788
+mprotect: ok
+madvise: ok
+kept: stored by the child
+msync: ok
+munmap of the last page: ok
+the rest: g
+munmap: ok
+`;
+
 /** `threads aio`: Linux AIO by its system calls. */
 const AIO = `io_setup: ok
 over a context that is set: Invalid argument
@@ -658,6 +676,15 @@ async function linuxOnly(): Promise<void> {
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["aio"], { encoding: "utf8" }).stdout, AIO, "aio on the host");
   }
+  assert.equal(await run("together", []), TOGETHER);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["together"], { encoding: "utf8" }).stdout,
+      TOGETHER,
+      "together on the host"
+    );
+  }
+  console.log("  ok a parent and its children share memory mapped shared: stores, atomics, locks, futexes");
   assert.equal(await run("clock", []), CLOCK);
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["clock"], { encoding: "utf8" }).stdout, CLOCK, "clock on the host");

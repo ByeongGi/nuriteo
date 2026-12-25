@@ -8257,6 +8257,51 @@
         }
       ],
       "ret": "none"
+    },
+    {
+      "name": "nuriteo_shared_map",
+      "nr": 32774,
+      "extension": true,
+      "status": "implemented",
+      "doc": "pages of the memory every process of the machine can be given, for a runner that maps them into its program: fd is -1 for pages no other process has. Returns twice the first page, plus one when the pages held something before and must be cleared. A forked child holds what its parent held; the pages are free again when no process holds them",
+      "args": [
+        {
+          "name": "fd",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "offset",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "pages",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "nuriteo_shared_unmap",
+      "nr": 32775,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the calling process no longer holds the pages from page on",
+      "args": [
+        {
+          "name": "page",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "pages",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     }
   ]
 }

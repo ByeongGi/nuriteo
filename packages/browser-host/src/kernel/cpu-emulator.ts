@@ -31,7 +31,26 @@ export type Emulator = {
   readonly maxPages: number;
   /** False to interpret every instruction and translate none; a host sets it to compare the two. */
   readonly translate?: boolean;
+  /** The memory the processes of one machine share, which a runner's host adds (`withArena`). */
+  readonly arena?: WebAssembly.Memory;
 };
+
+/** The 64 KiB pages the arena may have: 1 GiB, what crates/rv64-emu has a window for. */
+export const ARENA_PAGES = 16_384;
+
+/**
+ * `shared` with an arena for the ELF programs of one machine, when it has an emulator and the
+ * engine has shared memories. A host calls it once for each kernel: the kernel keeps count of
+ * the arena's pages, so two kernels must not have the same one.
+ */
+export function withArena(shared: unknown): unknown {
+  if (typeof shared !== "object" || shared === null || !("rv64" in shared) || "arena" in shared) return shared;
+  try {
+    return { ...shared, arena: new WebAssembly.Memory({ initial: 1, maximum: ARENA_PAGES, shared: true }) };
+  } catch {
+    return shared;
+  }
+}
 
 class Reader {
   readonly bytes: Uint8Array;
@@ -144,5 +163,13 @@ export function emulatorOf(shared: unknown): Emulator | undefined {
   const { process, thread, pages, maxPages, translate } = rv64 as Record<string, unknown>;
   if (!(process instanceof WebAssembly.Module) || !(thread instanceof WebAssembly.Module)) return undefined;
   if (typeof pages !== "number" || typeof maxPages !== "number") return undefined;
-  return { process, thread, pages, maxPages, translate: translate !== false };
+  const arena = "arena" in shared && shared.arena instanceof WebAssembly.Memory ? shared.arena : undefined;
+  return {
+    process,
+    thread,
+    pages,
+    maxPages,
+    translate: translate !== false,
+    ...(arena === undefined ? {} : { arena })
+  };
 }

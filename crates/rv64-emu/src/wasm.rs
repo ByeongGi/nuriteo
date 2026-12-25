@@ -41,6 +41,81 @@ pub extern "C" fn rv_init(base: u32, size: u32) -> u32 {
     1
 }
 
+/// From now on the byte at `held` and those after it say which pages of the memory processes
+/// share this one was given, a bit for each. Returns 1, or 0 before [`rv_init`].
+///
+/// # Safety
+///
+/// `held` must point at a bit for every page of the window ([`crate::WINDOW_SIZE`] over 4096
+/// of them), which stay readable while the machine runs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rv_window(held: *mut u8) -> u32 {
+    // SAFETY: after `rv_init` the memory is only read; what this sets is atomic.
+    let Some(memory) = (unsafe { &*addr_of!(MACHINE.memory) }) else {
+        return 0;
+    };
+    // SAFETY: the caller's contract.
+    unsafe { memory.share(held) };
+    1
+}
+
+/// Whether the `len` bytes at guest address `addr` are shared memory the process was given:
+/// what translated code asks before [`rv_far_load`] and [`rv_far_store`].
+#[unsafe(no_mangle)]
+pub extern "C" fn rv_far_can(addr: u64, len: u32) -> u32 {
+    // SAFETY: after `rv_init` the memory is only read.
+    let memory = unsafe { &*addr_of!(MACHINE.memory) };
+    u32::from(
+        memory
+            .as_ref()
+            .is_some_and(|memory| memory.shares(addr, u64::from(len))),
+    )
+}
+
+/// What a load instruction with `funct3` of `kind` reads at `addr`, for translated code that
+/// found the address outside the process's own space; 0 where nothing can be read.
+#[unsafe(no_mangle)]
+#[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
+pub extern "C" fn rv_far_load(addr: u64, kind: u32) -> u64 {
+    // SAFETY: as in `rv_far_can`.
+    let Some(memory) = (unsafe { &*addr_of!(MACHINE.memory) }) else {
+        return 0;
+    };
+    let value = match kind {
+        0 => memory
+            .read8(addr)
+            .map(|value| i64::from(value as i8) as u64),
+        1 => memory
+            .read16(addr)
+            .map(|value| i64::from(value as i16) as u64),
+        2 => memory
+            .read32(addr)
+            .map(|value| i64::from(value as i32) as u64),
+        4 => memory.read8(addr).map(u64::from),
+        5 => memory.read16(addr).map(u64::from),
+        6 => memory.read32(addr).map(u64::from),
+        _ => memory.read64(addr),
+    };
+    value.unwrap_or(0)
+}
+
+/// Stores the low `1 << kind` bytes of `value` at `addr`, as [`rv_far_load`] reads them.
+#[unsafe(no_mangle)]
+#[allow(clippy::cast_possible_truncation)]
+pub extern "C" fn rv_far_store(addr: u64, kind: u32, value: u64) {
+    // SAFETY: as in `rv_far_can`.
+    let Some(memory) = (unsafe { &*addr_of!(MACHINE.memory) }) else {
+        return;
+    };
+    // Translated code asked `rv_far_can` first: what cannot be stored is not.
+    let _ = match kind {
+        0 => memory.write8(addr, value as u8),
+        1 => memory.write16(addr, value as u16),
+        2 => memory.write32(addr, value as u32),
+        _ => memory.write64(addr, value),
+    };
+}
+
 /// The registers of the process's first thread, laid out as [`Cpu`].
 #[unsafe(no_mangle)]
 pub extern "C" fn rv_cpu() -> *mut Cpu {

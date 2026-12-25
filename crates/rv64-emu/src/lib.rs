@@ -19,7 +19,7 @@ mod soft;
 mod wasm;
 
 pub use compressed::expand;
-pub use memory::{FLOOR, Fault, Memory};
+pub use memory::{FLOOR, Fault, Memory, WINDOW, WINDOW_SIZE};
 
 use core::sync::atomic::Ordering::SeqCst;
 use core::sync::atomic::{AtomicI32, AtomicI64, AtomicU32, AtomicU64};
@@ -518,6 +518,9 @@ impl Cpu {
             _ => return Ok(None),
         };
         let funct5 = insn >> 27;
+        if addr >= WINDOW {
+            return self.far_atomic(memory, funct5, wide, addr, src);
+        }
         Ok(Some(if wide {
             let cell = memory.atomic64(addr)?;
             match funct5 {
@@ -581,6 +584,65 @@ impl Cpu {
             };
             i64::from(old as i32) as u64
         }))
+    }
+
+    /// [`Self::atomic`] on a word of the memory processes share.
+    #[cold]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+    fn far_atomic(
+        &mut self,
+        memory: &Memory,
+        funct5: u32,
+        wide: bool,
+        addr: u64,
+        src: u64,
+    ) -> Result<Option<u64>, Fault> {
+        let cell = memory.far_cell(addr, wide)?;
+        // A 32-bit word is its 32 bits here, and sign-extended in `rd`.
+        let narrow = |value: u64| u64::from(value as u32);
+        let extended = |value: u64| {
+            if wide {
+                value
+            } else {
+                i64::from(value as u32 as i32) as u64
+            }
+        };
+        let src = if wide { src } else { narrow(src) };
+        let signed = |value: u64| extended(value) as i64;
+        let change: fn(u64, u64) -> u64 = match funct5 {
+            // lr
+            2 => {
+                self.reservation = addr;
+                self.reserved = cell.load();
+                return Ok(Some(extended(self.reserved)));
+            }
+            // sc
+            3 => {
+                let held = self.reservation == addr;
+                self.reservation = NO_RESERVATION;
+                return Ok(Some(u64::from(!(held && cell.replace(self.reserved, src)))));
+            }
+            1 => |_, src| src,
+            0 => u64::wrapping_add,
+            4 => |old, src| old ^ src,
+            12 => |old, src| old & src,
+            8 => |old, src| old | src,
+            24 => u64::min,
+            28 => u64::max,
+            16 | 20 => {
+                let least = funct5 == 16;
+                let old = cell.update(|old| {
+                    if (signed(old) < signed(src)) == least {
+                        old
+                    } else {
+                        src
+                    }
+                });
+                return Ok(Some(extended(old)));
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(extended(cell.update(|old| change(old, src)))))
     }
 
     /// The OP-FP instructions; false for an encoding outside F and D.

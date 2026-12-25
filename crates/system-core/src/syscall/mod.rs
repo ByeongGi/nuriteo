@@ -1,6 +1,7 @@
 //! Syscall handlers, grouped by what they operate on.
 
 pub(crate) mod aio;
+pub(crate) mod arena;
 mod clock;
 mod cred;
 mod fd;
@@ -365,6 +366,8 @@ impl Cx<'_> {
             Syscall::NuriteoSigtake(a) => cx.sigtake(a.info),
             Syscall::NuriteoSpawn(a) => cx.spawn(a),
             Syscall::NuriteoFork(a) => cx.fork(a.token),
+            Syscall::NuriteoSharedMap(a) => cx.shared_map(a.fd, a.offset, a.pages),
+            Syscall::NuriteoSharedUnmap(a) => cx.shared_unmap(a.page, a.pages),
             Syscall::Unimplemented(_) => Err(Errno::ENOSYS),
             Syscall::Ioctl(_)
             | Syscall::Wait4(_)

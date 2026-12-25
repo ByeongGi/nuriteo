@@ -193,6 +193,7 @@ export const elfProgram: Program = (context: ProgramContext): number => {
             return context.exit(code);
           },
     thread: thread !== undefined,
+    arena: emulator.arena,
     pending: () => context.signals.pending,
     startThread: (start) =>
       context.host.post({
@@ -214,7 +215,9 @@ export const elfProgram: Program = (context: ProgramContext): number => {
     host.block = thread.block;
     host.clearTid = thread.clearTid;
     host.trampoline = thread.trampoline;
-    for (const at of thread.setTid) if (at !== 0) machine.view.setInt32(at, tid, true);
+    for (const at of thread.setTid) {
+      if (at !== 0 && (at < machine.size - 4 || host.window.holds(at, 4))) host.fields(at, 4).setInt32(0, tid, true);
+    }
     // The thread that asked stopped waiting: it has taken the block back.
     if (Atomics.compareExchange(cell, 0, 0, tid) !== 0) return context.exit(0);
     Atomics.notify(cell, 0);

@@ -640,6 +640,10 @@ pub mod nr {
     pub const NURITEO_FORK: u32 = 0x8004;
     /// `nuriteo_exec` (extension).
     pub const NURITEO_EXEC: u32 = 0x8005;
+    /// `nuriteo_shared_map` (extension).
+    pub const NURITEO_SHARED_MAP: u32 = 0x8006;
+    /// `nuriteo_shared_unmap` (extension).
+    pub const NURITEO_SHARED_UNMAP: u32 = 0x8007;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -980,6 +984,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_FCNTL_LOCK => ("nuriteo_fcntl_lock", Status::Implemented, true),
         nr::NURITEO_FORK => ("nuriteo_fork", Status::Implemented, true),
         nr::NURITEO_EXEC => ("nuriteo_exec", Status::Implemented, true),
+        nr::NURITEO_SHARED_MAP => ("nuriteo_shared_map", Status::Implemented, true),
+        nr::NURITEO_SHARED_UNMAP => ("nuriteo_shared_unmap", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -6865,6 +6871,26 @@ pub struct NuriteoExecArgs<'f> {
     pub block: SpawnRequest<'f>,
 }
 
+/// Arguments of `nuriteo_shared_map`.
+#[derive(Debug)]
+pub struct NuriteoSharedMapArgs {
+    /// `fd` argument.
+    pub fd: i32,
+    /// `offset` argument.
+    pub offset: i64,
+    /// `pages` argument.
+    pub pages: u32,
+}
+
+/// Arguments of `nuriteo_shared_unmap`.
+#[derive(Debug)]
+pub struct NuriteoSharedUnmapArgs {
+    /// `page` argument.
+    pub page: u32,
+    /// `pages` argument.
+    pub pages: u32,
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -7346,6 +7372,10 @@ pub enum Syscall<'f> {
     NuriteoFork(NuriteoForkArgs),
     /// `nuriteo_exec` (0x8005).
     NuriteoExec(NuriteoExecArgs<'f>),
+    /// `nuriteo_shared_map` (0x8006).
+    NuriteoSharedMap(NuriteoSharedMapArgs),
+    /// `nuriteo_shared_unmap` (0x8007).
+    NuriteoSharedUnmap(NuriteoSharedUnmapArgs),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -7564,6 +7594,8 @@ impl Syscall<'_> {
             Self::NuriteoFcntlLock(_) => nr::NURITEO_FCNTL_LOCK,
             Self::NuriteoFork(_) => nr::NURITEO_FORK,
             Self::NuriteoExec(_) => nr::NURITEO_EXEC,
+            Self::NuriteoSharedMap(_) => nr::NURITEO_SHARED_MAP,
+            Self::NuriteoSharedUnmap(_) => nr::NURITEO_SHARED_UNMAP,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -8523,6 +8555,15 @@ pub(super) fn decode_args<'f>(
             dirfd: DirFd::from_raw(a[0]),
             path: r.path(a[1])?,
             block: r.spawn_block(a[2], a[3])?,
+        }),
+        nr::NURITEO_SHARED_MAP => Syscall::NuriteoSharedMap(NuriteoSharedMapArgs {
+            fd: sint(a[0]),
+            offset: a[1],
+            pages: uint(a[2]),
+        }),
+        nr::NURITEO_SHARED_UNMAP => Syscall::NuriteoSharedUnmap(NuriteoSharedUnmapArgs {
+            page: uint(a[0]),
+            pages: uint(a[1]),
         }),
         other => Syscall::Unimplemented(other),
     })
