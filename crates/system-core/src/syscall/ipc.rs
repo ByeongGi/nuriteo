@@ -1,0 +1,873 @@
+//! System V message queues, semaphore sets and shared memory segments.
+//!
+//! All are objects of the kernel that every process reaches by a key or an id, with an owner
+//! and a mode as a file has. A call that cannot go on yet (a full queue, no message of the
+//! type asked for, a semaphore too low) waits on the object's key, which every change to the
+//! object fires; the call is then run again from the start.
+//!
+//! A shared memory segment is an unnamed file on the file system of `/dev/shm`. The kernel
+//! maps no memory, so `shmat` here counts the attachment and hands the runner a descriptor of
+//! that file, which the runner maps as it maps any file; `shmdt` takes the segment's id.
+//!
+//! What differs from Linux: a semaphore set has at most [`SEMMSL`] semaphores, `MSG_COPY` and
+//! the `IPC_INFO` family of commands are not there, and there is one IPC namespace.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use super::{CallResult, Cx, Stop, SysResult};
+use crate::abi::{
+    Cloexec, Errno, MsgctlArgs, MsggetArgs, MsgrcvArgs, MsgsndArgs, OpenFlags, SemctlArgs,
+    SemgetArgs, ShmatArgs, ShmctlArgs, ShmgetArgs, Timespec, open,
+};
+use crate::file::FileKind;
+use crate::task::{Cred, Pid, TaskId};
+use crate::vfs::{Follow, InodeId, Vnode};
+use crate::wait::WaitKey;
+
+const IPC_CREAT: i32 = 0o1000;
+const IPC_EXCL: i32 = 0o2000;
+const IPC_NOWAIT: i32 = 0o4000;
+const MSG_NOERROR: i32 = 0o10000;
+const MSG_EXCEPT: i32 = 0o20000;
+const MSG_COPY: i32 = 0o40000;
+const SEM_UNDO: i32 = 0x1000;
+
+const IPC_RMID: i32 = 0;
+const IPC_SET: i32 = 1;
+const IPC_STAT: i32 = 2;
+const GETPID: i32 = 11;
+const GETVAL: i32 = 12;
+const GETALL: i32 = 13;
+const GETNCNT: i32 = 14;
+const GETZCNT: i32 = 15;
+const SETVAL: i32 = 16;
+const SETALL: i32 = 17;
+const SHM_LOCK: i32 = 11;
+const SHM_UNLOCK: i32 = 12;
+const SHM_RDONLY: i32 = 0o10000;
+
+/// The longest text of a message.
+const MSGMAX: usize = 8192;
+/// The bytes a queue holds unless root raises it.
+const MSGMNB: usize = 16384;
+/// The most semaphores of a set.
+const SEMMSL: usize = 256;
+/// The highest value of a semaphore.
+const SEMVMX: i32 = 32767;
+/// The most operations of one `semop`.
+const SEMOPM: usize = 500;
+
+const READ: u32 = 0o4;
+const WRITE: u32 = 0o2;
+
+/// `struct ipc64_perm` as the 64-bit ABI has it.
+const PERM_SIZE: usize = 48;
+/// `struct msqid64_ds`.
+const MSQID_SIZE: usize = 120;
+/// `struct semid64_ds`.
+const SEMID_SIZE: usize = 88;
+/// `struct shmid64_ds`.
+const SHMID_SIZE: usize = 112;
+/// `struct sembuf`.
+const SEMBUF_SIZE: usize = 6;
+
+/// Who owns an object and who may use it.
+#[derive(Debug, Clone, Copy)]
+struct Perm {
+    key: i32,
+    uid: u32,
+    gid: u32,
+    cuid: u32,
+    cgid: u32,
+    mode: u32,
+}
+
+impl Perm {
+    fn new(key: i32, cred: Cred, flags: i32) -> Self {
+        Self {
+            key,
+            uid: cred.uid,
+            gid: cred.gid,
+            cuid: cred.uid,
+            cgid: cred.gid,
+            mode: flags.cast_unsigned() & 0o777,
+        }
+    }
+
+    /// Whether `cred` has every bit of `want`: as the owner or the creator, else by group,
+    /// else as anyone. Root has them all.
+    fn permits(&self, cred: Cred, want: u32) -> bool {
+        if cred.is_root() {
+            return true;
+        }
+        let granted = if cred.uid == self.uid || cred.uid == self.cuid {
+            self.mode >> 6
+        } else if cred.in_group(self.gid) || cred.in_group(self.cgid) {
+            self.mode >> 3
+        } else {
+            self.mode
+        } & 0o7;
+        want & !granted == 0
+    }
+
+    /// Whether `cred` may change or remove the object.
+    fn owned_by(&self, cred: Cred) -> bool {
+        cred.is_root() || cred.uid == self.uid || cred.uid == self.cuid
+    }
+
+    fn encode(&self, out: &mut [u8]) {
+        let fields = [
+            self.key.cast_unsigned(),
+            self.uid,
+            self.gid,
+            self.cuid,
+            self.cgid,
+            self.mode,
+        ];
+        for (index, field) in fields.iter().enumerate() {
+            out[index * 4..index * 4 + 4].copy_from_slice(&field.to_le_bytes());
+        }
+    }
+
+    /// `IPC_SET`: the owner, the group and the mode of the `ipc64_perm` in `from`.
+    fn set(&mut self, from: &[u8]) {
+        let field = |index: usize| {
+            u32::from_le_bytes(
+                from[index * 4..index * 4 + 4]
+                    .try_into()
+                    .expect("four bytes"),
+            )
+        };
+        self.uid = field(1);
+        self.gid = field(2);
+        self.mode = field(5) & 0o777;
+    }
+}
+
+fn put(out: &mut [u8], at: usize, value: i64) {
+    out[at..at + 8].copy_from_slice(&value.to_le_bytes());
+}
+
+fn count(value: usize) -> i64 {
+    i64::try_from(value).expect("counts fit in i64")
+}
+
+#[derive(Debug)]
+struct Message {
+    kind: i64,
+    text: Vec<u8>,
+}
+
+#[derive(Debug)]
+struct Queue {
+    perm: Perm,
+    messages: VecDeque<Message>,
+    /// The bytes of the texts queued.
+    bytes: usize,
+    /// The most bytes the queue holds.
+    limit: usize,
+    sent: i64,
+    received: i64,
+    changed: i64,
+    sender: u32,
+    receiver: u32,
+}
+
+/// What a waiting `semop` waits for on one semaphore.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Awaits {
+    Increase,
+    Zero,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Semaphore {
+    value: i32,
+    /// The process of the last operation.
+    pid: u32,
+}
+
+#[derive(Debug)]
+struct Set {
+    perm: Perm,
+    semaphores: Vec<Semaphore>,
+    operated: i64,
+    changed: i64,
+    /// The calls waiting on the set, for `GETNCNT` and `GETZCNT`.
+    waiting: Vec<(TaskId, usize, Awaits)>,
+}
+
+#[derive(Debug)]
+struct Segment {
+    perm: Perm,
+    size: u64,
+    /// The unnamed file that holds the segment, held once.
+    file: InodeId,
+    /// Attachments by process.
+    attached: BTreeMap<Pid, u32>,
+    /// `IPC_RMID` was asked: the segment goes with its last attachment.
+    removed: bool,
+    creator: u32,
+    /// The process of the last `shmat` or `shmdt`.
+    last: u32,
+    attached_at: i64,
+    detached_at: i64,
+    changed: i64,
+}
+
+/// The System V objects of the kernel.
+#[derive(Debug, Default)]
+pub(crate) struct Ipc {
+    queues: BTreeMap<i32, Queue>,
+    sets: BTreeMap<i32, Set>,
+    segments: BTreeMap<i32, Segment>,
+    /// The id the next object gets; ids are not used twice.
+    next: i32,
+    /// What `SEM_UNDO` operations of a process added to a semaphore, taken back when it ends.
+    undo: BTreeMap<(Pid, i32, usize), i32>,
+}
+
+impl Ipc {
+    fn id(&mut self) -> i32 {
+        let id = self.next;
+        self.next += 1;
+        id
+    }
+
+    /// Ends every attachment of `pid` to a segment, as its end and its `execve` do. Returns
+    /// the files of the removed segments that nothing is attached to any more, for the caller
+    /// to release.
+    pub(crate) fn detach_all(&mut self, pid: Pid, now: i64) -> Vec<InodeId> {
+        for segment in self.segments.values_mut() {
+            if segment.attached.remove(&pid).is_some() {
+                segment.detached_at = now;
+                segment.last = pid.as_u32();
+            }
+        }
+        self.reap()
+    }
+
+    /// A forked child has what its parent had attached.
+    pub(crate) fn fork(&mut self, parent: Pid, child: Pid) {
+        for segment in self.segments.values_mut() {
+            if let Some(count) = segment.attached.get(&parent).copied() {
+                segment.attached.insert(child, count);
+            }
+        }
+    }
+
+    /// Drops the removed segments with no attachment and returns their files.
+    fn reap(&mut self) -> Vec<InodeId> {
+        let gone: Vec<i32> = self
+            .segments
+            .iter()
+            .filter(|(_, segment)| segment.removed && segment.attached.is_empty())
+            .map(|(id, _)| *id)
+            .collect();
+        gone.into_iter()
+            .filter_map(|id| self.segments.remove(&id))
+            .map(|segment| segment.file)
+            .collect()
+    }
+
+    /// A process ended: its `SEM_UNDO` adjustments are taken back. Returns the sets changed,
+    /// whose waiters must look again.
+    pub(crate) fn exit(&mut self, pid: Pid) -> Vec<WaitKey> {
+        let mine: Vec<(Pid, i32, usize)> = self
+            .undo
+            .range((pid, i32::MIN, 0)..=(pid, i32::MAX, usize::MAX))
+            .map(|(key, _)| *key)
+            .collect();
+        let mut changed = Vec::new();
+        for key in mine {
+            let adjust = self.undo.remove(&key).expect("the key was just listed");
+            let (_, id, index) = key;
+            if let Some(semaphore) = self
+                .sets
+                .get_mut(&id)
+                .and_then(|set| set.semaphores.get_mut(index))
+            {
+                semaphore.value = (semaphore.value + adjust).clamp(0, SEMVMX);
+                semaphore.pid = pid.as_u32();
+                changed.push(WaitKey::Ipc(id));
+            }
+        }
+        changed
+    }
+}
+
+/// What `msgget` and `semget` do with a key: the object that has it, when the caller may use
+/// it as `flags` asks, or `None` when one is to be made.
+fn find(
+    found: Option<(i32, Perm)>,
+    key: i32,
+    flags: i32,
+    cred: Cred,
+) -> Result<Option<i32>, Errno> {
+    let Some((id, perm)) = found.filter(|_| key != 0) else {
+        return if key == 0 || flags & IPC_CREAT != 0 {
+            Ok(None)
+        } else {
+            Err(Errno::ENOENT)
+        };
+    };
+    if flags & IPC_CREAT != 0 && flags & IPC_EXCL != 0 {
+        return Err(Errno::EEXIST);
+    }
+    let asked = flags.cast_unsigned() & 0o777;
+    let want = (asked >> 6 | asked >> 3 | asked) & 0o7;
+    if !perm.permits(cred, want) {
+        return Err(Errno::EACCES);
+    }
+    Ok(Some(id))
+}
+
+impl Cx<'_> {
+    fn seconds(&self) -> i64 {
+        self.now().tv_sec
+    }
+
+    /// The errno for an id that names nothing: the object was removed while the call waited
+    /// for it, or it never was.
+    fn gone(&self) -> Errno {
+        if self.state.parked {
+            Errno::EIDRM
+        } else {
+            Errno::EINVAL
+        }
+    }
+
+    pub(super) fn msgget(&mut self, a: MsggetArgs) -> SysResult {
+        let cred = self.cred();
+        let found = self
+            .ipc
+            .queues
+            .iter()
+            .find(|(_, queue)| queue.perm.key == a.key)
+            .map(|(id, queue)| (*id, queue.perm));
+        if let Some(id) = find(found, a.key, a.msgflg, cred)? {
+            return Ok(i64::from(id));
+        }
+        let id = self.ipc.id();
+        let now = self.seconds();
+        self.ipc.queues.insert(
+            id,
+            Queue {
+                perm: Perm::new(a.key, cred, a.msgflg),
+                messages: VecDeque::new(),
+                bytes: 0,
+                limit: MSGMNB,
+                sent: 0,
+                received: 0,
+                changed: now,
+                sender: 0,
+                receiver: 0,
+            },
+        );
+        Ok(i64::from(id))
+    }
+
+    pub(super) fn msgsnd(&mut self, a: MsgsndArgs<'_>) -> CallResult {
+        if a.mtype < 1 || a.mtext.len() > MSGMAX {
+            return Err(Errno::EINVAL.into());
+        }
+        let (cred, pid, now, gone) = (self.cred(), self.pid, self.seconds(), self.gone());
+        let queue = self.ipc.queues.get_mut(&a.msqid).ok_or(gone)?;
+        if !queue.perm.permits(cred, WRITE) {
+            return Err(Errno::EACCES.into());
+        }
+        if queue.bytes + a.mtext.len() > queue.limit {
+            if a.msgflg & IPC_NOWAIT != 0 {
+                return Err(Errno::EAGAIN.into());
+            }
+            return Err(Stop::Block(vec![WaitKey::Ipc(a.msqid)]));
+        }
+        queue.bytes += a.mtext.len();
+        queue.messages.push_back(Message {
+            kind: a.mtype,
+            text: a.mtext.to_vec(),
+        });
+        queue.sent = now;
+        queue.sender = pid.as_u32();
+        self.woken.push(WaitKey::Ipc(a.msqid));
+        Ok(0)
+    }
+
+    pub(super) fn msgrcv(&mut self, a: MsgrcvArgs<'_>) -> CallResult {
+        if a.msgflg & MSG_COPY != 0 {
+            return Err(Errno::ENOSYS.into());
+        }
+        let (cred, pid, now, gone) = (self.cred(), self.pid, self.seconds(), self.gone());
+        let queue = self.ipc.queues.get_mut(&a.msqid).ok_or(gone)?;
+        if !queue.perm.permits(cred, READ) {
+            return Err(Errno::EACCES.into());
+        }
+        // The first message, the first of a type, the first not of it, or the first of the
+        // lowest type up to a bound.
+        let found = match a.msgtyp {
+            0 => (!queue.messages.is_empty()).then_some(0),
+            kind if kind > 0 => {
+                let except = a.msgflg & MSG_EXCEPT != 0;
+                queue
+                    .messages
+                    .iter()
+                    .position(|message| (message.kind == kind) != except)
+            }
+            bound => queue
+                .messages
+                .iter()
+                .enumerate()
+                .filter(|(_, message)| message.kind <= bound.saturating_neg())
+                .min_by_key(|(_, message)| message.kind)
+                .map(|(index, _)| index),
+        };
+        let Some(index) = found else {
+            if a.msgflg & IPC_NOWAIT != 0 {
+                return Err(Errno::ENOMSG.into());
+            }
+            return Err(Stop::Block(vec![WaitKey::Ipc(a.msqid)]));
+        };
+        let length = queue.messages[index].text.len();
+        if length > a.mtext.len() && a.msgflg & MSG_NOERROR == 0 {
+            return Err(Errno::E2BIG.into());
+        }
+        let message = queue.messages.remove(index).expect("the index was found");
+        let taken = length.min(a.mtext.len());
+        a.mtext[..taken].copy_from_slice(&message.text[..taken]);
+        a.mtype.copy_from_slice(&message.kind.to_le_bytes());
+        queue.bytes -= length;
+        queue.received = now;
+        queue.receiver = pid.as_u32();
+        self.woken.push(WaitKey::Ipc(a.msqid));
+        Ok(count(taken))
+    }
+
+    pub(super) fn msgctl(&mut self, a: MsgctlArgs<'_>) -> SysResult {
+        let (cred, now) = (self.cred(), self.seconds());
+        let queue = self.ipc.queues.get_mut(&a.msqid).ok_or(Errno::EINVAL)?;
+        match a.cmd {
+            IPC_STAT => {
+                if !queue.perm.permits(cred, READ) {
+                    return Err(Errno::EACCES);
+                }
+                a.stat.fill(0);
+                queue.perm.encode(a.stat);
+                put(a.stat, PERM_SIZE, queue.sent);
+                put(a.stat, PERM_SIZE + 8, queue.received);
+                put(a.stat, PERM_SIZE + 16, queue.changed);
+                put(a.stat, PERM_SIZE + 24, count(queue.bytes));
+                put(a.stat, PERM_SIZE + 32, count(queue.messages.len()));
+                put(a.stat, PERM_SIZE + 40, count(queue.limit));
+                let pids = i64::from(queue.sender) | i64::from(queue.receiver) << 32;
+                put(a.stat, PERM_SIZE + 48, pids);
+            }
+            IPC_SET => {
+                if a.set.len() < MSQID_SIZE {
+                    return Err(Errno::EFAULT);
+                }
+                if !queue.perm.owned_by(cred) {
+                    return Err(Errno::EPERM);
+                }
+                let limit = u64::from_le_bytes(
+                    a.set[PERM_SIZE + 40..PERM_SIZE + 48]
+                        .try_into()
+                        .expect("eight bytes"),
+                );
+                let limit = usize::try_from(limit).map_err(|_| Errno::EINVAL)?;
+                if limit > MSGMNB && !cred.is_root() {
+                    return Err(Errno::EPERM);
+                }
+                queue.perm.set(a.set);
+                queue.limit = limit;
+                queue.changed = now;
+                self.woken.push(WaitKey::Ipc(a.msqid));
+            }
+            IPC_RMID => {
+                if !queue.perm.owned_by(cred) {
+                    return Err(Errno::EPERM);
+                }
+                self.ipc.queues.remove(&a.msqid);
+                self.woken.push(WaitKey::Ipc(a.msqid));
+            }
+            _ => return Err(Errno::EINVAL),
+        }
+        Ok(0)
+    }
+
+    pub(super) fn semget(&mut self, a: SemgetArgs) -> SysResult {
+        let cred = self.cred();
+        let asked = usize::try_from(a.nsems).map_err(|_| Errno::EINVAL)?;
+        let found = self
+            .ipc
+            .sets
+            .iter()
+            .find(|(_, set)| set.perm.key == a.key)
+            .map(|(id, set)| (*id, set.perm));
+        if let Some(id) = find(found, a.key, a.semflg, cred)? {
+            if asked > self.ipc.sets[&id].semaphores.len() {
+                return Err(Errno::EINVAL);
+            }
+            return Ok(i64::from(id));
+        }
+        if asked == 0 || asked > SEMMSL {
+            return Err(Errno::EINVAL);
+        }
+        let id = self.ipc.id();
+        let now = self.seconds();
+        self.ipc.sets.insert(
+            id,
+            Set {
+                perm: Perm::new(a.key, cred, a.semflg),
+                semaphores: vec![Semaphore::default(); asked],
+                operated: 0,
+                changed: now,
+                waiting: Vec::new(),
+            },
+        );
+        Ok(i64::from(id))
+    }
+
+    /// `semop` and `semtimedop`: every operation at once, or none and a wait.
+    pub(super) fn semop(
+        &mut self,
+        semid: i32,
+        sops: &[u8],
+        timeout: Option<Timespec>,
+    ) -> CallResult {
+        self.deadline(timeout);
+        let operations: Vec<(usize, i32, i32)> = sops
+            .chunks_exact(SEMBUF_SIZE)
+            .map(|op| {
+                let field = |at: usize| [op[at], op[at + 1]];
+                (
+                    usize::from(u16::from_le_bytes(field(0))),
+                    i32::from(i16::from_le_bytes(field(2))),
+                    i32::from(i16::from_le_bytes(field(4))),
+                )
+            })
+            .collect();
+        if operations.is_empty() || !sops.len().is_multiple_of(SEMBUF_SIZE) {
+            return Err(Errno::EINVAL.into());
+        }
+        if operations.len() > SEMOPM {
+            return Err(Errno::E2BIG.into());
+        }
+        let (cred, pid, task, now, gone) = (
+            self.cred(),
+            self.pid,
+            self.task,
+            self.seconds(),
+            self.gone(),
+        );
+        let (expired, interrupted) = (self.expired(), self.state.interrupted);
+        let set = self.ipc.sets.get_mut(&semid).ok_or(gone)?;
+        // Whatever this call waited for when it last ran, it looks again.
+        set.waiting.retain(|(waiter, _, _)| *waiter != task);
+        if operations
+            .iter()
+            .any(|(index, _, _)| *index >= set.semaphores.len())
+        {
+            return Err(Errno::EFBIG.into());
+        }
+        let alters = operations.iter().any(|(_, change, _)| *change != 0);
+        if !set.perm.permits(cred, if alters { WRITE } else { READ }) {
+            return Err(Errno::EACCES.into());
+        }
+        let mut values: Vec<i32> = set.semaphores.iter().map(|sem| sem.value).collect();
+        let mut blocked = None;
+        for (index, change, flags) in &operations {
+            let value = &mut values[*index];
+            if *change > 0 {
+                if *value + change > SEMVMX {
+                    return Err(Errno::ERANGE.into());
+                }
+                *value += change;
+            } else if *change < 0 && *value + change >= 0 {
+                *value += change;
+            } else if *change < 0 {
+                blocked = Some((*index, Awaits::Increase, *flags));
+                break;
+            } else if *value != 0 {
+                blocked = Some((*index, Awaits::Zero, *flags));
+                break;
+            }
+        }
+        if let Some((index, awaits, flags)) = blocked {
+            if flags & IPC_NOWAIT != 0 || expired {
+                return Err(Errno::EAGAIN.into());
+            }
+            // An interrupted call is about to return: it waits for nothing.
+            if !interrupted {
+                set.waiting.push((task, index, awaits));
+            }
+            return Err(Stop::Block(vec![WaitKey::Ipc(semid)]));
+        }
+        for (index, change, flags) in &operations {
+            set.semaphores[*index].pid = pid.as_u32();
+            if flags & SEM_UNDO != 0 && *change != 0 {
+                *self.ipc.undo.entry((pid, semid, *index)).or_default() -= change;
+            }
+        }
+        for (semaphore, value) in set.semaphores.iter_mut().zip(values) {
+            semaphore.value = value;
+        }
+        set.operated = now;
+        self.woken.push(WaitKey::Ipc(semid));
+        Ok(0)
+    }
+
+    pub(super) fn semctl(&mut self, a: SemctlArgs<'_>) -> SysResult {
+        let (cred, pid, now) = (self.cred(), self.pid, self.seconds());
+        let live: Vec<TaskId> = self
+            .ipc
+            .sets
+            .get(&a.semid)
+            .map(|set| {
+                set.waiting
+                    .iter()
+                    .map(|(task, _, _)| *task)
+                    .filter(|task| self.tasks.task(*task).is_some())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let set = self.ipc.sets.get_mut(&a.semid).ok_or(Errno::EINVAL)?;
+        set.waiting.retain(|(task, _, _)| live.contains(task));
+        let reads = matches!(
+            a.cmd,
+            GETVAL | GETPID | GETNCNT | GETZCNT | GETALL | IPC_STAT
+        );
+        let writes = matches!(a.cmd, SETVAL | SETALL);
+        if (reads && !set.perm.permits(cred, READ)) || (writes && !set.perm.permits(cred, WRITE)) {
+            return Err(Errno::EACCES);
+        }
+        let one = matches!(a.cmd, GETVAL | GETPID | GETNCNT | GETZCNT | SETVAL);
+        let index = usize::try_from(a.semnum).unwrap_or(usize::MAX);
+        if one && index >= set.semaphores.len() {
+            return Err(Errno::EINVAL);
+        }
+        let waiting = |set: &Set, awaits: Awaits| {
+            count(
+                set.waiting
+                    .iter()
+                    .filter(|(_, at, what)| *at == index && *what == awaits)
+                    .count(),
+            )
+        };
+        match a.cmd {
+            GETVAL => return Ok(i64::from(set.semaphores[index].value)),
+            GETPID => return Ok(i64::from(set.semaphores[index].pid)),
+            GETNCNT => return Ok(waiting(set, Awaits::Increase)),
+            GETZCNT => return Ok(waiting(set, Awaits::Zero)),
+            GETALL => {
+                for (semaphore, out) in set.semaphores.iter().zip(a.out.chunks_exact_mut(2)) {
+                    let value = u16::try_from(semaphore.value).expect("values are below 32768");
+                    out.copy_from_slice(&value.to_le_bytes());
+                }
+            }
+            IPC_STAT => {
+                a.out[..SEMID_SIZE].fill(0);
+                set.perm.encode(a.out);
+                put(a.out, PERM_SIZE, set.operated);
+                put(a.out, PERM_SIZE + 8, set.changed);
+                put(a.out, PERM_SIZE + 16, count(set.semaphores.len()));
+            }
+            SETVAL | SETALL => {
+                let values: Vec<i32> = if a.cmd == SETVAL {
+                    let bytes = a.set.get(..4).ok_or(Errno::EFAULT)?;
+                    vec![i32::from_le_bytes(bytes.try_into().expect("four bytes"))]
+                } else {
+                    if a.set.len() != set.semaphores.len() * 2 {
+                        return Err(Errno::EFAULT);
+                    }
+                    a.set
+                        .chunks_exact(2)
+                        .map(|value| i32::from(u16::from_le_bytes([value[0], value[1]])))
+                        .collect()
+                };
+                if values.iter().any(|value| !(0..=SEMVMX).contains(value)) {
+                    return Err(Errno::ERANGE);
+                }
+                let first = if a.cmd == SETVAL { index } else { 0 };
+                for (offset, value) in values.into_iter().enumerate() {
+                    set.semaphores[first + offset] = Semaphore {
+                        value,
+                        pid: pid.as_u32(),
+                    };
+                    // A value set outright is no longer what any process adjusted.
+                    self.ipc
+                        .undo
+                        .retain(|(_, id, at), _| *id != a.semid || *at != first + offset);
+                }
+                set.changed = now;
+                self.woken.push(WaitKey::Ipc(a.semid));
+            }
+            IPC_SET => {
+                if a.set.len() < SEMID_SIZE {
+                    return Err(Errno::EFAULT);
+                }
+                if !set.perm.owned_by(cred) {
+                    return Err(Errno::EPERM);
+                }
+                set.perm.set(a.set);
+                set.changed = now;
+            }
+            IPC_RMID => {
+                if !set.perm.owned_by(cred) {
+                    return Err(Errno::EPERM);
+                }
+                self.ipc.sets.remove(&a.semid);
+                self.ipc.undo.retain(|(_, id, _), _| *id != a.semid);
+                self.woken.push(WaitKey::Ipc(a.semid));
+            }
+            _ => return Err(Errno::EINVAL),
+        }
+        Ok(0)
+    }
+
+    pub(super) fn shmget(&mut self, a: ShmgetArgs) -> SysResult {
+        let cred = self.cred();
+        let size = u64::try_from(a.size).map_err(|_| Errno::EINVAL)?;
+        let found = self
+            .ipc
+            .segments
+            .iter()
+            .find(|(_, segment)| segment.perm.key == a.key && !segment.removed)
+            .map(|(id, segment)| (*id, segment.perm));
+        if let Some(id) = find(found, a.key, a.shmflg, cred)? {
+            if size > self.ipc.segments[&id].size {
+                return Err(Errno::EINVAL);
+            }
+            return Ok(i64::from(id));
+        }
+        if size == 0 || size > super::io::MAX_FILE_BYTES {
+            return Err(Errno::EINVAL);
+        }
+        let now = self.now();
+        let mut hops = 0;
+        let walker = self.walker();
+        let parent = walker.walk(self.vfs.root(), b"/dev/shm", &mut hops)?;
+        let dir = walker
+            .lookup(&parent, Follow::Yes, &mut hops)?
+            .inode()
+            .ok_or(Errno::ENOSPC)?;
+        let file = self.vfs.tmpfile(dir, 0o600, Cred::ROOT, false, now)?;
+        if let Err(errno) = self.vfs.truncate(file, size, now) {
+            self.vfs.release(Vnode::Inode(file));
+            return Err(errno);
+        }
+        let id = self.ipc.id();
+        let pid = self.pid.as_u32();
+        self.ipc.segments.insert(
+            id,
+            Segment {
+                perm: Perm::new(a.key, cred, a.shmflg),
+                size,
+                file,
+                attached: BTreeMap::new(),
+                removed: false,
+                creator: pid,
+                last: 0,
+                attached_at: 0,
+                detached_at: 0,
+                changed: now.tv_sec,
+            },
+        );
+        Ok(i64::from(id))
+    }
+
+    /// Counts an attachment and opens the segment's file for the runner to map.
+    pub(super) fn shmat(&mut self, a: ShmatArgs) -> SysResult {
+        let (cred, pid, now) = (self.cred(), self.pid, self.seconds());
+        let read_only = a.shmflg & SHM_RDONLY != 0;
+        let segment = self.ipc.segments.get(&a.shmid).ok_or(Errno::EINVAL)?;
+        let want = if read_only { READ } else { READ | WRITE };
+        if !segment.perm.permits(cred, want) {
+            return Err(Errno::EACCES);
+        }
+        let access = if read_only {
+            open::O_RDONLY
+        } else {
+            open::O_RDWR
+        };
+        let file = FileKind::Regular(segment.file);
+        let fd = self.install(file, OpenFlags::from_bits(access), Cloexec::Close)?;
+        let segment = self
+            .ipc
+            .segments
+            .get_mut(&a.shmid)
+            .expect("the segment was just found");
+        *segment.attached.entry(pid).or_default() += 1;
+        segment.attached_at = now;
+        segment.last = pid.as_u32();
+        Ok(fd)
+    }
+
+    pub(super) fn shmdt(&mut self, id: i32) -> SysResult {
+        let (pid, now) = (self.pid, self.seconds());
+        let segment = self.ipc.segments.get_mut(&id).ok_or(Errno::EINVAL)?;
+        let count = segment.attached.get_mut(&pid).ok_or(Errno::EINVAL)?;
+        *count -= 1;
+        if *count == 0 {
+            segment.attached.remove(&pid);
+        }
+        segment.detached_at = now;
+        segment.last = pid.as_u32();
+        for file in self.ipc.reap() {
+            self.vfs.release(Vnode::Inode(file));
+        }
+        Ok(0)
+    }
+
+    pub(super) fn shmctl(&mut self, a: ShmctlArgs<'_>) -> SysResult {
+        let (cred, now) = (self.cred(), self.seconds());
+        let segment = self.ipc.segments.get_mut(&a.shmid).ok_or(Errno::EINVAL)?;
+        match a.cmd {
+            IPC_STAT => {
+                if !segment.perm.permits(cred, READ) {
+                    return Err(Errno::EACCES);
+                }
+                a.stat.fill(0);
+                segment.perm.encode(a.stat);
+                let attached: u32 = segment.attached.values().sum();
+                put(
+                    a.stat,
+                    PERM_SIZE,
+                    i64::try_from(segment.size).expect("sizes fit in i64"),
+                );
+                put(a.stat, PERM_SIZE + 8, segment.attached_at);
+                put(a.stat, PERM_SIZE + 16, segment.detached_at);
+                put(a.stat, PERM_SIZE + 24, segment.changed);
+                let pids = i64::from(segment.creator) | i64::from(segment.last) << 32;
+                put(a.stat, PERM_SIZE + 32, pids);
+                put(a.stat, PERM_SIZE + 40, i64::from(attached));
+            }
+            IPC_SET => {
+                if a.set.len() < SHMID_SIZE {
+                    return Err(Errno::EFAULT);
+                }
+                if !segment.perm.owned_by(cred) {
+                    return Err(Errno::EPERM);
+                }
+                segment.perm.set(a.set);
+                segment.changed = now;
+            }
+            IPC_RMID => {
+                if !segment.perm.owned_by(cred) {
+                    return Err(Errno::EPERM);
+                }
+                // Its key names nothing from now on; those attached keep it until they let go.
+                segment.removed = true;
+                for file in self.ipc.reap() {
+                    self.vfs.release(Vnode::Inode(file));
+                }
+            }
+            SHM_LOCK | SHM_UNLOCK => {
+                if !segment.perm.owned_by(cred) {
+                    return Err(Errno::EPERM);
+                }
+            }
+            _ => return Err(Errno::EINVAL),
+        }
+        Ok(0)
+    }
+}

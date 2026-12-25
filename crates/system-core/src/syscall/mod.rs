@@ -5,6 +5,7 @@ mod fd;
 pub(crate) mod futex;
 mod inotify;
 mod io;
+pub(crate) mod ipc;
 mod path;
 mod pipe;
 mod poll;
@@ -74,6 +75,7 @@ pub(crate) fn dispatch(
         waits,
         futexes,
         net,
+        ipc,
         ..
     } = kernel;
     let pid = tasks.pid_of(task).ok_or(Errno::ESRCH)?;
@@ -86,11 +88,16 @@ pub(crate) fn dispatch(
         waits,
         futexes,
         net,
+        ipc,
         next_id,
         state,
         woken,
     };
     match call {
+        Syscall::Msgsnd(a) => cx.msgsnd(a),
+        Syscall::Msgrcv(a) => cx.msgrcv(a),
+        Syscall::Semop(a) => cx.semop(a.semid, a.sops, None),
+        Syscall::Semtimedop(a) => cx.semop(a.semid, a.sops, a.timeout),
         Syscall::Read(a) => cx.read_blocking(a.fd, &mut [a.buf]),
         Syscall::Readv(mut a) => {
             if a.iov.iter().all(|buf| buf.is_empty()) {
@@ -200,6 +207,14 @@ impl Cx<'_> {
             Syscall::Setgroups(a) => cx.setgroups(a.size, a.list),
             Syscall::Getgid => Ok(i64::from(cx.cred().rgid)),
             Syscall::Getegid => Ok(i64::from(cx.cred().gid)),
+            Syscall::Msgget(a) => cx.msgget(a),
+            Syscall::Msgctl(a) => cx.msgctl(a),
+            Syscall::Semget(a) => cx.semget(a),
+            Syscall::Shmget(a) => cx.shmget(a),
+            Syscall::Shmat(a) => cx.shmat(a),
+            Syscall::Shmdt(a) => cx.shmdt(a.shmid),
+            Syscall::Shmctl(a) => cx.shmctl(a),
+            Syscall::Semctl(a) => cx.semctl(a),
             Syscall::Prlimit64(a) => cx.prlimit(a.pid, a.resource, a.new_limit, a.old_limit),
             Syscall::Getrlimit(a) => cx.prlimit(0, a.resource, None, Some(a.rlim)),
             Syscall::Setrlimit(a) => cx.prlimit(0, a.resource, Some(a.rlim), None),
@@ -271,6 +286,10 @@ impl Cx<'_> {
             | Syscall::Sendmsg(_)
             | Syscall::Recvfrom(_)
             | Syscall::Recvmsg(_)
+            | Syscall::Msgsnd(_)
+            | Syscall::Msgrcv(_)
+            | Syscall::Semop(_)
+            | Syscall::Semtimedop(_)
             | Syscall::Read(_)
             | Syscall::Readv(_)
             | Syscall::Write(_)
@@ -296,6 +315,7 @@ struct Cx<'k> {
     waits: &'k mut WaitQueues,
     futexes: &'k mut futex::Futexes,
     net: &'k mut Net,
+    ipc: &'k mut ipc::Ipc,
     next_id: &'k mut u64,
     state: &'k mut CallState,
     woken: &'k mut Vec<WaitKey>,
@@ -313,6 +333,7 @@ impl Cx<'_> {
             host: self.host,
             waits: self.waits,
             net: self.net,
+            ipc: self.ipc,
         }
     }
 
@@ -521,6 +542,8 @@ pub(crate) fn restartable(number: u32) -> bool {
             | nr::WAITID
             | nr::IOCTL
             | nr::FUTEX
+            | nr::MSGSND
+            | nr::MSGRCV
     )
 }
 

@@ -13,6 +13,11 @@
  * was not told of, so every thread has them and a forked child gets its own. Each mapping
  * holds a descriptor of its file, a duplicate the program does not know: one that closes
  * every descriptor it has closes these, and then nothing is written back.
+ *
+ * A System V shared memory segment is such a mapping of the file the kernel keeps for it
+ * (`shmat`), so it has the same limits: processes attached to one segment see each other's
+ * changes only once they are written back. A segment attached read-only is in the table
+ * too, with no descriptor and no copy, so that `shmdt` finds it.
  */
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
@@ -21,7 +26,7 @@ import { PAGE, pageUp } from "./space.ts";
 
 const { fcntl: F, open: O } = SYSCALL_FLAGS;
 
-/** The table: a lock, then entries of the address, length, descriptor, copy and file offset. */
+/** The table: a lock, then entries of the address, length, descriptor, copy, file offset and segment. */
 const LOCK = 0;
 const FIRST = 32;
 const ENTRY = 32;
@@ -29,7 +34,18 @@ const ENTRIES = (PAGE - FIRST) / ENTRY;
 /** Where the duplicates are put, away from the numbers a program expects to get. */
 const DESCRIPTORS_FROM = 512;
 
-type Entry = { readonly at: number; addr: number; length: number; fd: number; copy: number; offset: number };
+type Entry = {
+  readonly at: number;
+  addr: number;
+  length: number;
+  /** The duplicate descriptor, or -1 for a mapping that is not written back. */
+  fd: number;
+  /** Where the copy is, or 0 with no descriptor. */
+  copy: number;
+  offset: number;
+  /** The id of the System V segment attached here, or -1. */
+  segment: number;
+};
 
 function quiet<T>(work: () => T): T | undefined {
   try {
@@ -64,7 +80,8 @@ function withTable<T>(
       length: view.getUint32(at + 4, true),
       fd: view.getInt32(at + 8, true),
       copy: view.getUint32(at + 12, true),
-      offset: Number(view.getBigUint64(at + 16, true))
+      offset: Number(view.getBigUint64(at + 16, true)),
+      segment: view.getInt32(at + 24, true) - 1
     });
     const all = Array.from({ length: ENTRIES }, (_, index) => read(table + FIRST + index * ENTRY));
     const result = work(
@@ -77,6 +94,7 @@ function withTable<T>(
       view.setInt32(entry.at + 8, entry.fd, true);
       view.setUint32(entry.at + 12, entry.copy, true);
       view.setBigUint64(entry.at + 16, BigInt(entry.offset), true);
+      view.setInt32(entry.at + 24, entry.segment + 1, true);
     }
     return result;
   } finally {
@@ -87,6 +105,7 @@ function withTable<T>(
 
 /** Writes the pages of `[start, end)` that changed since they were read or last written, up to the file's end. */
 function write(host: ElfHost, entry: Entry, start: number, end: number): void {
+  if (entry.fd < 0) return;
   const { bytes } = host;
   const size = quiet(() => host.sys.fstat(entry.fd).st_size);
   if (size === undefined) return;
@@ -108,32 +127,49 @@ function write(host: ElfHost, entry: Entry, start: number, end: number): void {
 
 /**
  * Makes the `length` bytes at `addr`, just read from `fd` at `offset`, a shared mapping of
- * that file; 0, or the error `mmap` fails with.
+ * that file; 0, or the error `mmap` fails with. `segment` is the id of the System V segment
+ * the file is, and a segment attached read-only (`writable` false) is only recorded.
  */
-export function mapShared(host: ElfHost, fd: number, offset: number, addr: number, length: number): number {
+export function mapShared(
+  host: ElfHost,
+  fd: number,
+  offset: number,
+  addr: number,
+  length: number,
+  segment = -1,
+  writable = true
+): number {
+  const size = pageUp(length);
+  const add = (kept: number, copy: number): boolean =>
+    withTable(host, true, (_entries, free) => {
+      const entry = free();
+      if (entry === undefined) return false;
+      Object.assign(entry, { addr, length: size, fd: kept, copy, offset, segment });
+      return true;
+    }) === true;
+  if (!writable) return add(-1, 0) ? 0 : -ERRNO.ENOMEM;
   // As on Linux, the file must be open for reading and writing.
   if ((host.sys.fcntl(fd, F.F_GETFL, 0) & O.O_ACCMODE) !== O.O_RDWR) return -ERRNO.EACCES;
-  const size = pageUp(length);
   const copy = host.space.map(size);
   if (copy === undefined) return -ERRNO.ENOMEM;
   const kept =
     quiet(() => host.sys.fcntl(fd, F.F_DUPFD_CLOEXEC, DESCRIPTORS_FROM)) ??
     quiet(() => host.sys.fcntl(fd, F.F_DUPFD_CLOEXEC, 0));
-  const added =
-    kept !== undefined &&
-    withTable(host, true, (_entries, free) => {
-      const entry = free();
-      if (entry === undefined) return false;
-      Object.assign(entry, { addr, length: size, fd: kept, copy, offset });
-      return true;
-    }) === true;
-  if (!added) {
+  if (kept === undefined || !add(kept, copy)) {
     if (kept !== undefined) quiet(() => host.sys.close(kept));
     host.space.unmap(copy, size);
     return -ERRNO.ENOMEM;
   }
   host.bytes.copyWithin(copy, addr, addr + size);
   return 0;
+}
+
+/** The System V segment attached at `addr` and the length of the attachment, for `shmdt`. */
+export function segmentAt(host: ElfHost, addr: number): { readonly id: number; readonly length: number } | undefined {
+  return withTable(host, false, (entries) => {
+    const entry = entries.find((other) => other.addr === addr && other.segment >= 0);
+    return entry === undefined ? undefined : { id: entry.segment, length: entry.length };
+  });
 }
 
 /** `msync`: writes back what changed in `[addr, addr + length)`. */
@@ -168,21 +204,22 @@ export function releaseShared(host: ElfHost, addr: number, length: number): void
       if (from >= to) continue;
       const inside = from > entry.addr && to < last;
       write(host, entry, inside ? entry.addr : from, inside ? last : to);
+      const kept = entry.copy !== 0;
       if (inside || (from === entry.addr && to === last)) {
-        quiet(() => host.sys.close(entry.fd));
-        freed.push([entry.copy, entry.length]);
+        if (entry.fd >= 0) quiet(() => host.sys.close(entry.fd));
+        if (kept) freed.push([entry.copy, entry.length]);
         entry.length = 0;
       } else if (from === entry.addr) {
         const cut = to - entry.addr;
-        freed.push([entry.copy, cut]);
+        if (kept) freed.push([entry.copy, cut]);
         Object.assign(entry, {
           addr: to,
           length: entry.length - cut,
-          copy: entry.copy + cut,
+          copy: kept ? entry.copy + cut : 0,
           offset: entry.offset + cut
         });
       } else {
-        freed.push([entry.copy + (from - entry.addr), last - from]);
+        if (kept) freed.push([entry.copy + (from - entry.addr), last - from]);
         entry.length = from - entry.addr;
       }
     }

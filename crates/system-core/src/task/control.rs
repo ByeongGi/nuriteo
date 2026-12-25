@@ -8,7 +8,8 @@ use crate::file::pty::Pty;
 use crate::file::{self, OpenFile};
 use crate::host::Host;
 use crate::socket::{self, net::Net};
-use crate::vfs::Vfs;
+use crate::syscall::ipc::Ipc;
+use crate::vfs::{Vfs, Vnode};
 use crate::wait::{WaitKey, WaitQueues};
 
 use super::signal::{Action, DefaultAction, Handler, SigSet, Signal, info};
@@ -30,6 +31,7 @@ pub(crate) struct Sys<'k> {
     pub(crate) host: &'k mut dyn Host,
     pub(crate) waits: &'k mut WaitQueues,
     pub(crate) net: &'k mut Net,
+    pub(crate) ipc: &'k mut Ipc,
 }
 
 /// A signal the runner must deliver: its `siginfo`, the action it runs under, and the mask to
@@ -489,6 +491,13 @@ impl Sys<'_> {
         }
         for inode in self.vfs.locks.release_owner(pid) {
             self.waits.fire(WaitKey::Lock(inode));
+        }
+        for key in self.ipc.exit(pid) {
+            self.waits.fire(key);
+        }
+        let seconds = self.host.now().tv_sec;
+        for file in self.ipc.detach_all(pid, seconds) {
+            self.vfs.release(Vnode::Inode(file));
         }
         for (_, entry) in fds.into_entries() {
             self.release(entry.file);

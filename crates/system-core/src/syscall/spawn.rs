@@ -169,6 +169,7 @@ impl Cx<'_> {
         let task = self.tasks.spawn(self.pid, child);
         self.vfs.acquire(cwd);
         let pid = Pid::new(task.as_u32());
+        self.ipc.fork(self.pid, pid);
         match self.host.start_process(pid, image) {
             Ok(()) => Ok(i64::from(pid.as_u32())),
             Err(errno) => {
@@ -207,6 +208,11 @@ impl Cx<'_> {
             if task != main {
                 self.tasks.remove_task(task, now);
             }
+        }
+        // A new program has nothing attached.
+        let seconds = self.now().tv_sec;
+        for file in self.ipc.detach_all(pid, seconds) {
+            self.vfs.release(Vnode::Inode(file));
         }
         self.become_image(&image);
         // The new runner's channel starts with no signal raised; the kernel's settle raises it again.

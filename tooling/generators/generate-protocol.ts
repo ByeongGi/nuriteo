@@ -234,6 +234,7 @@ const argKinds = {
   access_mode: { type: "AccessMode", decode: (a) => `AccessMode::decode(${a})?` },
   whence: { type: "Whence", decode: (a) => `Whence::decode(${a})?` },
   off: { type: "i64", decode: (a) => a },
+  long: { type: "i64", decode: (a) => a },
   uint: { type: "u32", decode: (a) => `uint(${a})` },
   pid: { type: "i32", decode: (a) => `sint(${a})` },
   int: { type: "i32", decode: (a) => `sint(${a})` },

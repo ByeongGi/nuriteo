@@ -41,6 +41,7 @@ pub struct Kernel {
     pub(crate) next_id: u64,
     pub(crate) waits: WaitQueues,
     pub(crate) futexes: syscall::futex::Futexes,
+    pub(crate) ipc: syscall::ipc::Ipc,
     pub(crate) net: Net,
     enosys: BTreeMap<u32, u64>,
     /// The last host watch id handed out.
@@ -121,6 +122,7 @@ impl Kernel {
             next_id: 1,
             waits: WaitQueues::default(),
             futexes: syscall::futex::Futexes::default(),
+            ipc: syscall::ipc::Ipc::default(),
             net: Net::default(),
             enosys: BTreeMap::new(),
             last_watch: 0,
@@ -522,6 +524,7 @@ impl Kernel {
             host: self.host.as_mut(),
             waits: &mut self.waits,
             net: &mut self.net,
+            ipc: &mut self.ipc,
         }
     }
 

@@ -5048,62 +5048,387 @@
     {
       "name": "msgget",
       "nr": 186,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "a System V message queue by key, made with IPC_CREAT; IPC_PRIVATE always makes one",
+      "args": [
+        {
+          "name": "key",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "msgflg",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "id"
     },
     {
       "name": "msgctl",
       "nr": 187,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "IPC_STAT writes a msqid64_ds of 120 bytes to stat, IPC_SET reads one from set, IPC_RMID removes the queue; the argument a command does not use is ignored",
+      "args": [
+        {
+          "name": "msqid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "cmd",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "set",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "size"
+          }
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "set"
+        },
+        {
+          "name": "stat",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 120
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "msgrcv",
       "nr": 188,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "returns the length of the text; the type comes apart from it, as in msgsnd. MSG_COPY is not supported",
+      "args": [
+        {
+          "name": "msqid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "mtext",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "msgsz"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "msgsz",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "mtext"
+        },
+        {
+          "name": "msgtyp",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "msgflg",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "mtype",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 8
+          },
+          "written": "all",
+          "records": "u64"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "msgsnd",
       "nr": 189,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the message is its type and its text apart: Linux's msgp points at a long followed by the text. Waits while the queue is full unless IPC_NOWAIT",
+      "args": [
+        {
+          "name": "msqid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "mtype",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "mtext",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "msgsz"
+          }
+        },
+        {
+          "name": "msgsz",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "mtext"
+        },
+        {
+          "name": "msgflg",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "semget",
       "nr": 190,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "a System V semaphore set by key; a set has at most 256 semaphores",
+      "args": [
+        {
+          "name": "key",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "nsems",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "semflg",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "id"
     },
     {
       "name": "semctl",
       "nr": 191,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "returns the value GETVAL, GETPID, GETNCNT and GETZCNT ask for, else 0. set carries what the command reads: the int of SETVAL, the unsigned shorts of SETALL, the semid64_ds of IPC_SET. out receives the semid64_ds of IPC_STAT (88 bytes) or the unsigned shorts of GETALL",
+      "args": [
+        {
+          "name": "semid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "semnum",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "cmd",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "set",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "size"
+          }
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "set"
+        },
+        {
+          "name": "out",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 512
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "count",
+      "retName": "value"
     },
     {
       "name": "semtimedop",
       "nr": 192,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "as semop, giving up with EAGAIN after timeout",
+      "args": [
+        {
+          "name": "semid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "sops",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "size"
+          }
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "sops"
+        },
+        {
+          "name": "timeout",
+          "type": "struct",
+          "dir": "in",
+          "struct": "timespec",
+          "size": {
+            "struct": "timespec"
+          },
+          "nullable": true
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "semop",
       "nr": 193,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "sops is nsops sembuf records of 6 bytes, size their bytes; waits until every operation can be done at once",
+      "args": [
+        {
+          "name": "semid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "sops",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "size"
+          }
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "sops"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "shmget",
       "nr": 194,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "a System V shared memory segment by key. The kernel maps no memory: a segment is an unnamed file, and a runner maps it as it maps files",
+      "args": [
+        {
+          "name": "key",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "size",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "shmflg",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "id"
     },
     {
       "name": "shmctl",
       "nr": 195,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "IPC_STAT writes a shmid64_ds of 112 bytes to stat, IPC_SET reads one from set, IPC_RMID removes the segment once nothing is attached; SHM_LOCK and SHM_UNLOCK do nothing",
+      "args": [
+        {
+          "name": "shmid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "cmd",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "set",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "size"
+          }
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "set"
+        },
+        {
+          "name": "stat",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 112
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "shmat",
       "nr": 196,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "counts an attachment of the caller's process and returns a descriptor of the segment's file, read-only with SHM_RDONLY, for the runner to map; Linux takes an address and returns one",
+      "args": [
+        {
+          "name": "shmid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "shmflg",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "shmdt",
       "nr": 197,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "ends one attachment of the caller's process to the segment; Linux takes the address",
+      "args": [
+        {
+          "name": "shmid",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "socket",
