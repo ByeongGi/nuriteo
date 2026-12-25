@@ -70,6 +70,12 @@ clean:
 `;
 
 /** A repository's life: made, committed to, changed, branched, merged, packed, cloned. */
+/** `ulimit -v` takes KiB: 64 MiB of address space, under which a buffer of 128 MiB cannot be had. */
+const LIMITED = `ulimit -v
+(ulimit -v 65536; ulimit -v; dd if=/dev/zero of=/dev/null bs=128M count=1 2>&1; echo "under the limit: $?")
+dd if=/dev/zero of=/dev/null bs=128M count=1 2> /dev/null; echo "without: $?"
+`;
+
 const GIT_SESSION = `set -e
 git init -q -b main repo
 cd repo
@@ -194,6 +200,13 @@ try {
   );
 
   started = performance.now();
+  // A limit the shell sets on itself reaches the programs it runs: dd cannot have its buffer.
+  assert.equal(
+    await run(machine, ["sh", "-c", LIMITED], "/bin/sh"),
+    "unlimited\n65536\ndd: out of memory\nunder the limit: 1\nwithout: 0\n"
+  );
+  console.log("  ok ulimit -v in the shell bounds the memory of the programs it starts");
+
   assert.equal(await run(machine, ["sh", "-c", GIT_SESSION], "/bin/sh"), GIT_OUTPUT);
   console.log(
     `  ok git makes a repository, commits, shows what changed, branches, merges and packs (${Math.round(performance.now() - started)} ms)`
