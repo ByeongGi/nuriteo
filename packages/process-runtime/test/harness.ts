@@ -99,7 +99,11 @@ export async function installRoot(shell: AsyncSys, entries: readonly RootEntry[]
       await make();
     } catch (error) {
       if (errnoOf(error) !== ERRNO.EEXIST) throw error;
-      await shell.unlinkat(AT.AT_FDCWD, path, 0);
+      // An empty directory gives way too: a distribution whose `/bin` is a link into `/usr`.
+      await shell.unlinkat(AT.AT_FDCWD, path, 0).catch((failed: unknown) => {
+        if (errnoOf(failed) !== ERRNO.EISDIR) throw failed;
+        return shell.unlinkat(AT.AT_FDCWD, path, AT.AT_REMOVEDIR);
+      });
       await make();
     }
   };

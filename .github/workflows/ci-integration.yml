@@ -134,6 +134,12 @@ jobs:
       - run: pnpm test:elf-runtimes
       - run: pnpm test:elf-servers
       - run: pnpm test:elf-go
+      # Programs of Debian linked against glibc, fetched by pinned hashes from snapshot.debian.org.
+      - uses: actions/cache@v4
+        with:
+          path: target/elf-toolchain/debian-root
+          key: debian-root-${{ hashFiles('tooling/elf/debian.ts') }}
+      - run: pnpm test:elf-glibc
       - run: pnpm test:libc-test
       - run: pnpm build:wasi-ripgrep
       - run: pnpm test:wasi-ripgrep
