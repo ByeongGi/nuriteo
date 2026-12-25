@@ -4,9 +4,9 @@
 
 mod common;
 
-use common::{Session, errno};
-use system_core::Kernel;
+use common::{Session, call, cstr, errno, openat};
 use system_core::abi::{Errno, FrameBuilder, Stat, nr, open};
+use system_core::{Kernel, PROGRAM_PLACEHOLDER, Pid, ProcessImage};
 
 fn stat(session: &mut Session, path: &str) -> Result<Stat, i64> {
     let mut frame = FrameBuilder::new(nr::NEWFSTATAT, 1);
@@ -70,4 +70,51 @@ fn the_host_installs_executable_placeholders_that_spawn_as_scripts() {
         (0o100_755, 0),
         "a root-owned executable"
     );
+}
+
+/// What `path` holds, read by `task`.
+fn read(kernel: &mut Kernel, task: system_core::TaskId, path: &str) -> Vec<u8> {
+    let (fd, _) = call(kernel, task, &openat(path, open::O_RDONLY, 0));
+    assert!(fd >= 0, "open {path}");
+    let mut frame = FrameBuilder::new(nr::READ, 1);
+    frame.arg(0, fd).output(1, 64).arg(2, 64);
+    let (count, out) = call(kernel, task, &frame);
+    out[..usize::try_from(count).expect("a count")].to_vec()
+}
+
+const SHELL: &[u8] = b"\x7fELF of a distribution";
+
+#[test]
+fn a_program_root_put_at_the_name_stays_and_a_placeholder_fills_only_what_is_free() {
+    let mut session = Session::new();
+    let kernel: &mut Kernel = &mut session.kernel;
+    let root = kernel
+        .create_process_as(Pid::INIT, ProcessImage::default(), true)
+        .expect("init exists");
+    // A distribution's shell, and its `awk` as a link to it.
+    let create = open::O_CREAT | open::O_WRONLY;
+    let (fd, _) = call(kernel, root, &openat("/bin/sh", create, 0o755));
+    let mut write = FrameBuilder::new(nr::WRITE, 1);
+    let written = i64::try_from(SHELL.len()).expect("a short file");
+    write.arg(0, fd).input(1, SHELL).arg(2, written);
+    assert_eq!(call(kernel, root, &write).0, written);
+    let mut link = FrameBuilder::new(nr::SYMLINKAT, 1);
+    link.input(0, &cstr("sh"))
+        .arg(1, -100)
+        .input(2, &cstr("/usr/bin/awk"));
+    assert_eq!(call(kernel, root, &link).0, 0);
+
+    for path in [&b"/bin/sh"[..], b"/usr/bin/awk", b"/bin/echo"] {
+        assert_eq!(kernel.install_program(path), Ok(()));
+    }
+    assert_eq!(read(kernel, root, "/bin/sh"), SHELL);
+    let mut readlink = FrameBuilder::new(nr::READLINKAT, 1);
+    readlink
+        .arg(0, -100)
+        .input(1, &cstr("/usr/bin/awk"))
+        .output(2, 16)
+        .arg(3, 16);
+    let (length, target) = call(kernel, root, &readlink);
+    assert_eq!((length, &target[..2]), (2, &b"sh"[..]), "still the link");
+    assert_eq!(read(kernel, root, "/bin/echo"), PROGRAM_PLACEHOLDER);
 }

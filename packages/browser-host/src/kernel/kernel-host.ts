@@ -211,7 +211,8 @@ export class KernelHost implements KernelHandler<HostEvent> {
   /**
    * Installs a root-owned executable placeholder at each path, a direct child of `/bin` or
    * `/usr/bin`, for a built-in program the runner provides; `nuriteo_spawn` of the path then
-   * starts it. Idempotent.
+   * starts it. Idempotent, and a name that already holds something keeps it: a distribution's own
+   * program of that name is the one that runs.
    *
    * @throws an `Error` with `errno` for any other path.
    */

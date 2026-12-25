@@ -22,7 +22,7 @@ use crate::task::control::{Started, Sys};
 use crate::task::signal::{Actions, SigSet, Signal};
 use crate::task::{Child, Cred, ExitStatus, Life, Pid, ProcessImage, TaskId, Tasks};
 use crate::vfs::watch::{Owner, WatchEvent, WatchId};
-use crate::vfs::{FileType, Follow, Kind, SeedError, Update, Vfs, Vnode, Walker};
+use crate::vfs::{Follow, Kind, SeedError, Update, Vfs, Vnode, Walker};
 use crate::wait::WaitKey;
 use crate::wait::{CallState, Parked, Reply, Resume, Slot, SysOutcome, WaitQueues};
 
@@ -469,14 +469,16 @@ impl Kernel {
     }
 
     /// Installs a built-in program's placeholder at `path`, a direct child of `/bin` or
-    /// `/usr/bin`: a root-owned file of mode 0755 holding [`PROGRAM_PLACEHOLDER`], replacing
-    /// what an earlier install left. No process may write there; this is the host's way in.
+    /// `/usr/bin`: a root-owned file of mode 0755 holding [`PROGRAM_PLACEHOLDER`]. No user may
+    /// write there; this is the host's way in.
+    ///
+    /// What already holds the name stays. A placeholder is left alone, so installing on every
+    /// boot of a persistent root writes nothing; and a file or link that root put there, a
+    /// distribution's own program of that name, is the one that runs.
     ///
     /// # Errors
     ///
-    /// `EINVAL` for any other path, `EEXIST` when something other than a regular file holds the
-    /// name, and `EIO` or `ENOSPC` when the store fails. A placeholder already in place is left
-    /// alone, so installing on every boot of a persistent root writes nothing.
+    /// `EINVAL` for any other path, and `EIO` or `ENOSPC` when the store fails.
     pub fn install_program(&mut self, path: &[u8]) -> Result<(), Errno> {
         let (dir, name) = [&b"/bin/"[..], b"/usr/bin/"]
             .into_iter()
@@ -495,24 +497,13 @@ impl Kernel {
                 .entry(parent, part)
                 .expect("/bin and /usr/bin are seeded");
         }
+        if self.vfs.entry(parent, name).is_some() {
+            return Ok(());
+        }
         let now = self.host.now();
-        let id = match self.vfs.entry(parent, name) {
-            Some(id) if self.vfs.inode_attr(id).kind != FileType::Regular => {
-                return Err(Errno::EEXIST);
-            }
-            Some(id) => {
-                let mut held = vec![0; PROGRAM_PLACEHOLDER.len() + 1];
-                let n = self.vfs.read(id, 0, &mut held)?;
-                if held[..n] == *PROGRAM_PLACEHOLDER {
-                    return Ok(());
-                }
-                self.vfs.truncate(id, 0, now)?;
-                id
-            }
-            None => self
-                .vfs
-                .create(parent, name.to_vec(), Kind::File, 0o755, Cred::ROOT, now)?,
-        };
+        let id = self
+            .vfs
+            .create(parent, name.to_vec(), Kind::File, 0o755, Cred::ROOT, now)?;
         self.vfs.write(id, 0, PROGRAM_PLACEHOLDER, now)?;
         self.vfs.notify_path(Vnode::Inode(id), inotify::IN_MODIFY);
         self.settle();
