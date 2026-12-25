@@ -22,6 +22,22 @@ const CANNOT_RUN = 126;
 const READ_CHUNK = 1 << 20;
 /** Bytes of guest address space; pages are committed only as the program touches them. */
 const ADDRESS_SPACE = 1 << 30;
+/**
+ * A program started with this in its environment gets that many MiB of address space, within
+ * the bounds: runtimes that reserve gigabytes they may never use need more than the default.
+ */
+const ADDRESS_SPACE_VARIABLE = "NURITEO_ADDRESS_SPACE=";
+const ADDRESS_SPACE_BOUNDS = { least: 64, most: 3840 };
+
+/** The bytes of address space for a program with the environment `envp`. */
+function addressSpace(envp: readonly string[]): number {
+  const asked = envp.find((entry) => entry.startsWith(ADDRESS_SPACE_VARIABLE));
+  if (asked === undefined) return ADDRESS_SPACE;
+  const text = asked.slice(ADDRESS_SPACE_VARIABLE.length);
+  const mib = /^\d{1,5}$/u.test(text) ? Number(text) : Number.NaN;
+  if (!(mib >= ADDRESS_SPACE_BOUNDS.least && mib <= ADDRESS_SPACE_BOUNDS.most)) return ADDRESS_SPACE;
+  return mib * (1 << 20);
+}
 /** Room the heap may grow into before the mappings start. */
 const HEAP_ROOM = 256 << 20;
 /** Instructions between looks at the signal word. */
@@ -161,7 +177,7 @@ export const elfProgram: Program = (context: ProgramContext): number => {
   const thread = elfThread(context.thread);
   const machine =
     thread === undefined
-      ? Machine.create(emulator, ADDRESS_SPACE)
+      ? Machine.create(emulator, addressSpace(image.envp))
       : Machine.thread(emulator, thread.memory, thread.base, thread.size, thread.block);
   if (machine === undefined) return refuse("no memory for the program's address space");
   const space = new Space(machine.size - PAGE, (start, end) => machine.bytes.fill(0, start, end), thread?.space);

@@ -813,6 +813,52 @@ static int capabilities(void) {
   return 0;
 }
 
+static const char *mapping(void *at);
+
+/* More than 2 GiB of address space: reserved, then used a piece at a time, and kept over a fork. */
+static int high_memory(void) {
+  const size_t gib = (size_t)1 << 30;
+  const int anonymous = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
+  char *reserved = mmap(NULL, 2 * gib + gib / 2, PROT_NONE, anonymous, -1, 0);
+  printf("2.5 GiB reserved: %s\n", mapping(reserved));
+  if (reserved == MAP_FAILED) return 0;
+  /* A page at each end of the reservation and one in the middle. */
+  char *pages[3] = {reserved, reserved + gib + gib / 4, reserved + 2 * gib + gib / 2 - 4096};
+  for (int i = 0; i < 3; i++) {
+    printf("a page made usable: %s\n", outcome(mprotect(pages[i], 4096, PROT_READ | PROT_WRITE)));
+    snprintf(pages[i], 4096, "page %d", i);
+  }
+  printf("the highest is past 2 GiB of this mapping: %s\n", (size_t)(pages[2] - reserved) > 2 * gib ? "yes" : "no");
+  char *used = mmap(NULL, gib / 2, PROT_READ | PROT_WRITE, anonymous, -1, 0);
+  printf("512 MiB more, usable: %s\n", mapping(used));
+  used[0] = 'a';
+  used[gib / 2 - 1] = 'z';
+  uint32_t *word = (uint32_t *)(pages[2] + 2048);
+  printf("a futex up there, nobody waiting: %ld\n", syscall(SYS_futex, word, 1 /* FUTEX_WAKE */, 1, NULL, NULL, 0));
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    int same = used[0] == 'a' && used[gib / 2 - 1] == 'z';
+    for (int i = 0; i < 3; i++) {
+      char expected[16];
+      snprintf(expected, sizeof expected, "page %d", i);
+      same = same && strcmp(pages[i], expected) == 0;
+    }
+    /* What the child writes is its own. */
+    strcpy(pages[2], "the child's");
+    _exit(same ? 0 : 1);
+  }
+  int status = 0;
+  waitpid(child, &status, 0);
+  printf("the child saw it all: %s\n", WIFEXITED(status) && WEXITSTATUS(status) == 0 ? "yes" : "no");
+  printf("the parent keeps its own: %s\n", pages[2]);
+  printf("unmapped: %s\n", outcome(munmap(reserved, 2 * gib + gib / 2)));
+  munmap(used, gib / 2);
+  char *again = mmap(NULL, 3 * gib, PROT_NONE, anonymous, -1, 0);
+  printf("3 GiB in one piece: %s\n", mapping(again));
+  return 0;
+}
+
 static volatile sig_atomic_t queue_code, queue_value;
 
 static void on_queue(int number, siginfo_t *info, void *context) {
@@ -1326,6 +1372,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "memlimit") == 0) return memory_limits();
   if (strcmp(mode, "newcalls") == 0) return newer_calls();
   if (strcmp(mode, "mqueue") == 0) return message_queues();
+  if (strcmp(mode, "highmem") == 0) return high_memory();
   if (strcmp(mode, "said") == 0) {
     printf("the new program: %s\n", argc > 2 ? argv[2] : "");
     return 0;

@@ -57,20 +57,22 @@ function* dirty(memory: Uint8Array, start: number, end: number): Generator<[numb
 }
 
 /** `ranges` less the span `[address, length]` of `hole`. */
-function without(
-  ranges: readonly (readonly [number, number])[],
-  hole: readonly [number, number] | undefined
-): readonly (readonly [number, number])[] {
+type Mapped = readonly [start: number, end: number, reserved: boolean];
+
+function without(ranges: readonly Mapped[], hole: readonly [number, number] | undefined): readonly Mapped[] {
   if (hole === undefined) return ranges;
   const [from, to] = [hole[0], hole[0] + hole[1]];
-  return ranges.flatMap(([start, end]): (readonly [number, number])[] => {
-    if (end <= from || start >= to) return [[start, end]];
-    const kept: (readonly [number, number])[] = [];
-    if (start < from) kept.push([start, from]);
-    if (end > to) kept.push([to, end]);
+  return ranges.flatMap(([start, end, reserved]): Mapped[] => {
+    if (end <= from || start >= to) return [[start, end, reserved]];
+    const kept: Mapped[] = [];
+    if (start < from) kept.push([start, from, reserved]);
+    if (end > to) kept.push([to, end, reserved]);
     return kept;
   });
 }
+
+/** Ranges start on pages, so the lowest bit of a start is free to say that the range is only reserved. */
+const RESERVED = 1;
 
 /**
  * `clone` without shared memory: starts a child that is a copy of this process and returns its
@@ -120,15 +122,17 @@ export function fork(host: ElfHost, sys: Sys, cloned: Cloned): number {
   numbers.forEach((value, index) => fields.setBigUint64(8 + index * 8, BigInt(value), true));
   fields.setBigUint64(8 + FIELDS * 8, mask, true);
   head.set(machine.state, 16 + FIELDS * 8);
-  ranges.forEach(([start, end], index) => {
-    fields.setUint32(HEADER + index * 8, start, true);
+  ranges.forEach(([start, end, reserved], index) => {
+    fields.setUint32(HEADER + index * 8, reserved ? start | RESERVED : start, true);
     fields.setUint32(HEADER + index * 8 + 4, end, true);
   });
   try {
     writeAll(sys, write, head);
     const record = new Uint8Array(8);
     const lengths = new DataView(record.buffer);
-    for (const [start, end] of ranges) {
+    for (const [start, end, reserved] of ranges) {
+      // Reserved address space holds nothing: there is nothing to look for in it.
+      if (reserved) continue;
       for (const [from, to] of dirty(machine.bytes, start, end)) {
         lengths.setUint32(0, from, true);
         lengths.setUint32(4, to - from, true);
@@ -199,7 +203,10 @@ export function resume(host: ElfHost, sys: Sys, token: number): void {
   machine.state.set(head.subarray(16 + FIELDS * 8, HEADER));
   const ranges = new DataView(take(count * 8).buffer);
   for (let index = 0; index < count; index += 1) {
-    space.claim(ranges.getUint32(index * 8, true), ranges.getUint32(index * 8 + 4, true));
+    const [marked, end] = [ranges.getUint32(index * 8, true), ranges.getUint32(index * 8 + 4, true)];
+    const start = (marked & ~RESERVED) >>> 0;
+    space.claim(start, end);
+    if ((marked & RESERVED) !== 0) space.reserve(start, end);
   }
   for (;;) {
     const record = new DataView(take(8).buffer);

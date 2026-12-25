@@ -138,12 +138,13 @@ const SHARED_TABLE = 12;
 const AS_LIMIT = 13;
 const DATA_LIMIT = 14;
 const UNCOUNTED = 15;
+const RESERVED_COUNT = 16;
 /**
  * Counts of futex wakes, by address: a waiter that was between two looks at the clock when a
  * wake came finds its count changed. Addresses share counts, which wakes a waiter early at
  * worst, as a futex waiter must expect.
  */
-const WAKES = 16;
+const WAKES = 17;
 const WAKE_COUNTS = 256;
 const RANGES = WAKES + WAKE_COUNTS;
 /**
@@ -152,8 +153,13 @@ const RANGES = WAKES + WAKE_COUNTS;
  */
 const RANGE_LIMIT = 8192;
 const USED = RANGES + RANGE_LIMIT * 2;
+/**
+ * Mapped with no access (`PROT_NONE`) and not made accessible since: address space a program
+ * keeps for later. Nothing can have been written there, so a fork has nothing to look for.
+ */
+const RESERVED = USED + RANGE_LIMIT * 2;
 /** One bit a page, after the ranges: the pages code was translated from. */
-const CODE = USED + RANGE_LIMIT * 2;
+const CODE = RESERVED + RANGE_LIMIT * 2;
 
 /** Thrown inside a locked method when the result would not fit the shared state. */
 class Fragmented extends Error {}
@@ -168,6 +174,7 @@ export class Space {
   readonly #mapped = new Ranges();
   /** Pages that were ever mapped: only they can hold anything but zeros. */
   readonly #used = new Ranges();
+  readonly #reserved = new Ranges();
   #heapStart = 0;
   #heapEnd = 0;
   #heapLimit = 0;
@@ -283,14 +290,18 @@ export class Space {
       this.#arena = words[ARENA] ?? 0;
       this.#mapped.load(words, RANGES, words[MAPPED_COUNT] ?? 0);
       this.#used.load(words, USED, words[USED_COUNT] ?? 0);
+      this.#reserved.load(words, RESERVED, words[RESERVED_COUNT] ?? 0);
       const result = work();
-      if (this.#mapped.length > RANGE_LIMIT || this.#used.length > RANGE_LIMIT) throw new Fragmented();
+      if (Math.max(this.#mapped.length, this.#used.length, this.#reserved.length) > RANGE_LIMIT) {
+        throw new Fragmented();
+      }
       words[HEAP_START] = this.#heapStart;
       words[HEAP_END] = this.#heapEnd;
       words[HEAP_LIMIT] = this.#heapLimit;
       words[ARENA] = this.#arena;
       words[MAPPED_COUNT] = this.#mapped.store(words, RANGES);
       words[USED_COUNT] = this.#used.store(words, USED);
+      words[RESERVED_COUNT] = this.#reserved.store(words, RESERVED);
       return result;
     } catch (error) {
       if (error instanceof Fragmented) return full;
@@ -326,9 +337,31 @@ export class Space {
     return Atomics.add(this.#state, THREADS, change) + change;
   }
 
-  /** The mapped ranges, for a fork to copy. */
-  get mapped(): readonly (readonly [number, number])[] {
-    return this.#locked(() => this.#mapped.spans.map(([start, end]) => [start, end] as const), []);
+  /** The mapped ranges, for a fork to copy: each with whether it is only reserved. */
+  get mapped(): readonly (readonly [number, number, boolean])[] {
+    return this.#locked(() => {
+      const pieces: [number, number, boolean][] = [];
+      for (const [start, end] of this.#mapped.spans) {
+        let at = start;
+        for (const [from, to] of this.#reserved.within(start, end)) {
+          if (from > at) pieces.push([at, from, false]);
+          pieces.push([from, to, true]);
+          at = to;
+        }
+        if (at < end) pieces.push([at, end, false]);
+      }
+      return pieces;
+    }, []);
+  }
+
+  /** Marks `[start, end)`, which is mapped, as only reserved: what a fork's child restores. */
+  reserve(start: number, end: number): void {
+    this.#locked(() => this.#reserved.add(start, end), undefined);
+  }
+
+  /** The program made `[addr, addr + length)` accessible: it may hold anything from now on. */
+  access(addr: number, length: number): void {
+    this.#locked(() => this.#reserved.remove(pageDown(addr), pageUp(addr + length)), undefined);
   }
 
   /** Marks the pages of `[start, end)` mapped without touching their bytes: an image the loader wrote. */
@@ -378,6 +411,7 @@ export class Space {
       } else if (target < from) {
         this.changing(target, from);
         this.#mapped.remove(target, from);
+        this.#reserved.remove(target, from);
       }
       this.#heapEnd = to;
       return to;
@@ -388,6 +422,7 @@ export class Space {
     for (const [from, to] of this.#used.within(start, end)) this.#zero(from, to);
     this.#mapped.add(start, end);
     this.#used.add(start, end);
+    this.#reserved.remove(start, end);
   }
 
   /**
@@ -395,18 +430,22 @@ export class Space {
    * limit of the address space is reached. `replaces` bytes are about to be unmapped: a
    * mapping that moves counts once.
    */
-  map(length: number, replaces = 0): number | undefined {
+  map(length: number, replaces = 0, reserved = false): number | undefined {
     return this.#locked(() => {
       const size = pageUp(length);
       const at = this.#mapped.gap(size, this.#arena, this.#limit);
       if (at === undefined || !this.#room(size - replaces)) return undefined;
       this.#fresh(at, at + size);
+      if (reserved) this.#reserved.add(at, at + size);
       return at;
     }, undefined);
   }
 
-  /** Maps `length` zeroed bytes at `addr`, over whatever was there; false when it cannot. */
-  mapAt(addr: number, length: number): boolean {
+  /**
+   * Maps `length` zeroed bytes at `addr`, over whatever was there; false when it cannot.
+   * `reserved` when the mapping has no access.
+   */
+  mapAt(addr: number, length: number, reserved = false): boolean {
     const end = addr + pageUp(length);
     if (addr % PAGE !== 0 || addr < PAGE || end > this.#limit) return false;
     return this.#locked(() => {
@@ -416,6 +455,7 @@ export class Space {
       if (!this.#room(end - addr - covered)) return false;
       this.changing(addr, end);
       this.#fresh(addr, end);
+      if (reserved) this.#reserved.add(addr, end);
       return true;
     }, false);
   }
@@ -425,6 +465,7 @@ export class Space {
     return this.#locked(() => {
       this.changing(addr, addr + pageUp(length));
       this.#mapped.remove(addr, addr + pageUp(length));
+      this.#reserved.remove(addr, addr + pageUp(length));
       return true;
     }, false);
   }
