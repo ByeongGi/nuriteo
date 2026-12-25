@@ -14,12 +14,14 @@ import { fetchChecked, tarEntries, type RootEntry } from "./toolchain.ts";
 const SNAPSHOT = "https://snapshot.debian.org/archive/debian/20261225T000000Z";
 const OUT = path.join(fileURLToPath(new URL("../../", import.meta.url)), "target/elf-toolchain/debian-root");
 
+type Pinned = { readonly file: string; readonly sha256: string };
+
 /**
  * A root file system with bash, dash, the GNU tools, Python, Perl and a statically linked
  * busybox, and what they depend on. `base-files` is first: its links make `/lib` and `/sbin`
  * names of directories in `/usr`, where every other package has its files.
  */
-const GLIBC_ROOT: readonly { readonly file: string; readonly sha256: string }[] = [
+const GLIBC_ROOT: readonly Pinned[] = [
   {
     file: "pool/main/b/base-files/base-files_13.8+deb13u8_riscv64.deb",
     sha256: "0469b8533bbdbeb71009939962b08009b4a941b23cbf7890fb9c503bbcc34eb7"
@@ -238,6 +240,297 @@ const GLIBC_ROOT: readonly { readonly file: string; readonly sha256: string }[] 
   }
 ];
 
+/**
+ * What the root needs besides to build Rust programs: rustc with the LLVM it loads and the
+ * standard library's crates, cargo, and gcc with binutils and the C library's files to link.
+ */
+const RUST_PACKAGES: readonly Pinned[] = [
+  {
+    file: "pool/main/b/binutils/binutils_2.44-3_riscv64.deb",
+    sha256: "ddf2b4062fa81d395ac30e300ca311d32d651ac8b90054c36796291a20e6ead7"
+  },
+  {
+    file: "pool/main/b/binutils/binutils-common_2.44-3_riscv64.deb",
+    sha256: "675d2dd0e92cc1a568ef1ad894085279edb443310eac1ff4bf1b0d6b0692c692"
+  },
+  {
+    file: "pool/main/b/binutils/binutils-riscv64-linux-gnu_2.44-3_riscv64.deb",
+    sha256: "ae60bead73969d094213e84acc44c439355ebf1c14b3caf243a238a1b7bcdd2f"
+  },
+  {
+    file: "pool/main/r/rustc/cargo_1.85.1+dfsg1-1+deb13u1_riscv64.deb",
+    sha256: "679d4a2a4309cc82fc6fe7cee44827a188bca6cbf8b08c4a291aae7c1ead03b5"
+  },
+  {
+    file: "pool/main/g/gcc-defaults/cpp_14.2.0-1_riscv64.deb",
+    sha256: "c9532105be39176de36e85a3ab14e712eaf0804c69abe8d4ff96ab15cb329623"
+  },
+  {
+    file: "pool/main/g/gcc-14/cpp-14_14.2.0-19_riscv64.deb",
+    sha256: "9d8c472b70ceda3df4d8bb678deb07d22018c75759a3c1f7cdc931276926176e"
+  },
+  {
+    file: "pool/main/g/gcc-14/cpp-14-riscv64-linux-gnu_14.2.0-19_riscv64.deb",
+    sha256: "dc0d479fddb20b44faf24d3238a004c1e4f3c8767ae973205ceccb8146c13b21"
+  },
+  {
+    file: "pool/main/g/gcc-defaults/cpp-riscv64-linux-gnu_14.2.0-1_riscv64.deb",
+    sha256: "40151e60a03677acd829c9b93cebadbe16963c89cffe396a666962bf2955631d"
+  },
+  {
+    file: "pool/main/g/gcc-defaults/gcc_14.2.0-1_riscv64.deb",
+    sha256: "6f1ee79977470cb2867581cc98b7aaafcc263ddc675c7e61201174f9c734744b"
+  },
+  {
+    file: "pool/main/g/gcc-14/gcc-14_14.2.0-19_riscv64.deb",
+    sha256: "4bd5c3076d7c1d3e96f4349dfe03e378e7a6efa4a560b0a8a127ec501520af95"
+  },
+  {
+    file: "pool/main/g/gcc-14/gcc-14-riscv64-linux-gnu_14.2.0-19_riscv64.deb",
+    sha256: "a614eab8d3e81ce644adb77594c3a2021f93ad36a6976cb35182dcfdbeb837b3"
+  },
+  {
+    file: "pool/main/g/gcc-defaults/gcc-riscv64-linux-gnu_14.2.0-1_riscv64.deb",
+    sha256: "80b7ed93a84587e17eee478da5331dfb8864c66d61b981605de5ac1afa850a8d"
+  },
+  {
+    file: "pool/main/g/gcc-14/libasan8_14.2.0-19_riscv64.deb",
+    sha256: "20402f20123d50ccb5525f61af51edee8961e86f00e6db0114f092065a91601d"
+  },
+  {
+    file: "pool/main/g/gcc-14/libatomic1_14.2.0-19_riscv64.deb",
+    sha256: "ebaf12b2de00a4b567f70c629c0ff744dc92491029b3219d59c05c733f200c65"
+  },
+  {
+    file: "pool/main/b/binutils/libbinutils_2.44-3_riscv64.deb",
+    sha256: "2b2e0ede3363ce51f81cc67a78e48769494dbd9c6e27b88037b291f8fdb9f092"
+  },
+  {
+    file: "pool/main/b/brotli/libbrotli1_1.1.0-2+deb13u1_riscv64.deb",
+    sha256: "93f980dac5148465d122e115062f9052c43a8ae3f6115c9776ba1441f46f0d31"
+  },
+  {
+    file: "pool/main/libb/libbsd/libbsd0_0.12.2-2_riscv64.deb",
+    sha256: "1ba7054b1de3931ebe3a7be38a1ba3cd5dbfe4eb647fc259425af8db76f89660"
+  },
+  {
+    file: "pool/main/g/glibc/libc-dev-bin_2.41-12+deb13u5_riscv64.deb",
+    sha256: "cfb3bc1686576292362c2989cfc176a76a3bd513f1e4a5b800f023075a9b85af"
+  },
+  {
+    file: "pool/main/g/glibc/libc6-dev_2.41-12+deb13u5_riscv64.deb",
+    sha256: "2dc323eca5898a6792e6e41779f50d317f0e919da1856c5d9b306142b53fe3e7"
+  },
+  {
+    file: "pool/main/g/gcc-14/libcc1-0_14.2.0-19_riscv64.deb",
+    sha256: "513e69786b0bf0794be7a381c8b9b11f89b0eefd29253238e1b225a9c5f9f3cc"
+  },
+  {
+    file: "pool/main/e/e2fsprogs/libcom-err2_1.47.2-3+b12_riscv64.deb",
+    sha256: "3a922c714a2eab2fd5860cbb7dc9a619dd2d4b60f8111b49c7b9583c74f469c4"
+  },
+  {
+    file: "pool/main/libx/libxcrypt/libcrypt-dev_4.4.38-1_riscv64.deb",
+    sha256: "dd62fc6aab1d993726134da2081c4e7a834b9c6948713496e3e60294a17cc553"
+  },
+  {
+    file: "pool/main/b/binutils/libctf-nobfd0_2.44-3_riscv64.deb",
+    sha256: "81842ce7e0a370c336568326f112b6e64a70aeaaeedd7d0b05e4e17eac1f44ce"
+  },
+  {
+    file: "pool/main/b/binutils/libctf0_2.44-3_riscv64.deb",
+    sha256: "760c1be78ac01bc4147a99d8f33d0eaf8c01d626216f60e08665b08dfcf844e2"
+  },
+  {
+    file: "pool/main/c/curl/libcurl4t64_8.14.1-2+deb13u7_riscv64.deb",
+    sha256: "34696964e53f18bc9e284e6f4322a4fae3e1d552a81a3f3da72d608f77d4d888"
+  },
+  {
+    file: "pool/main/libe/libedit/libedit2_3.1-20250104-1_riscv64.deb",
+    sha256: "7a770e1c14a7b587e46423fd29f531f4af0e7beca543a241ce9628dd50256d5e"
+  },
+  {
+    file: "pool/main/g/gcc-14/libgcc-14-dev_14.2.0-19_riscv64.deb",
+    sha256: "d7811e6b1984251d786b2ca938ae7f21fdf9d0d8364f0bd85b1d87bf17e82db5"
+  },
+  {
+    file: "pool/main/libg/libgit2/libgit2-1.9_1.9.0+ds-2+deb13u1_riscv64.deb",
+    sha256: "863fe7379bf08acb5be916c12dbeb734d27ce9fc81a331d03bec0b2e54994957"
+  },
+  {
+    file: "pool/main/g/gnutls28/libgnutls30t64_3.8.9-3+deb13u4_riscv64.deb",
+    sha256: "2afdbd6c5ec40b2981d95949b34d04a8b404245336485cc97ee09c29c4549f23"
+  },
+  {
+    file: "pool/main/g/gcc-14/libgomp1_14.2.0-19_riscv64.deb",
+    sha256: "0d457810c609eed431d438aa3e7a0c5a6974d3dca8e16ecd8fe38a949ba63b0f"
+  },
+  {
+    file: "pool/main/b/binutils/libgprofng0_2.44-3_riscv64.deb",
+    sha256: "8cc591ec74e6a5e9d1b6eade4b7e12d5fe89367b0ef47dfad5b700c6c1fabf97"
+  },
+  {
+    file: "pool/main/k/krb5/libgssapi-krb5-2_1.21.3-5+deb13u1_riscv64.deb",
+    sha256: "5c6548bd80842cc7b96b50a926606ca2cdc3510508f1a598f92730ef5dce7e28"
+  },
+  {
+    file: "pool/main/n/nettle/libhogweed6t64_3.10.1-1_riscv64.deb",
+    sha256: "627a0a47e5256c2e681fb6405b68b12e4c16b193afdaa1c63d67b891baf8fb51"
+  },
+  {
+    file: "pool/main/h/http-parser/libhttp-parser2.9_2.9.4-6+b2_riscv64.deb",
+    sha256: "6bf95696a2e2220915300c7226187e503757f4b091f64572e5d95d4a24a8a716"
+  },
+  {
+    file: "pool/main/libi/libidn2/libidn2-0_2.3.8-2_riscv64.deb",
+    sha256: "bbedb5eacf03878007aa288e8993b0ca7509282366d94a5399fbdd19f79b9fe3"
+  },
+  {
+    file: "pool/main/i/isl/libisl23_0.27-1_riscv64.deb",
+    sha256: "a1f2887d542e7cea6983a4c8128dbbe364838b345df8debb7e5740c486274cbf"
+  },
+  {
+    file: "pool/main/g/gcc-14/libitm1_14.2.0-19_riscv64.deb",
+    sha256: "ae4dea7b54fb4b15e5b3e2fc7118681e8586aab3a760e7bc75ad485f3b8d706b"
+  },
+  {
+    file: "pool/main/j/jansson/libjansson4_2.14-2+b3_riscv64.deb",
+    sha256: "e1733fcdcb84cb9da1e16ccbc520ee4057850ab1434a38c9d42efa2f11d883d2"
+  },
+  {
+    file: "pool/main/k/krb5/libk5crypto3_1.21.3-5+deb13u1_riscv64.deb",
+    sha256: "68a070fafe6c866ed5f720516cc3e9c7d4e31b3ca1c5474eafd54889cd3b9120"
+  },
+  {
+    file: "pool/main/k/keyutils/libkeyutils1_1.6.3-6_riscv64.deb",
+    sha256: "7ecada902f4f5ca27d3bbf97d3f3bd3974d284fae231257d30c09f92942e702e"
+  },
+  {
+    file: "pool/main/k/krb5/libkrb5-3_1.21.3-5+deb13u1_riscv64.deb",
+    sha256: "d54f89626dc5ad82402da1d3d311941c91e26e82cbb2409e070b6308fa8ae51e"
+  },
+  {
+    file: "pool/main/k/krb5/libkrb5support0_1.21.3-5+deb13u1_riscv64.deb",
+    sha256: "e257753081d457c92146f48e7c149a4785eb23045d7635da97eb4bc3e6182a4a"
+  },
+  {
+    file: "pool/main/o/openldap/libldap2_2.6.10+dfsg-1_riscv64.deb",
+    sha256: "4023013f687f993bbeaca93d573bcbf1b2f7b0b545a697d030bcebc42d728b9a"
+  },
+  {
+    file: "pool/main/l/llvm-toolchain-19/libllvm19_19.1.7-3+b1_riscv64.deb",
+    sha256: "14ac302f9c0111f0ee5559aec7cf2afb028f878e731bcf46722d54a7d0282757"
+  },
+  {
+    file: "pool/main/g/gcc-14/liblsan0_14.2.0-19_riscv64.deb",
+    sha256: "e3a51783a09121165140d41f624e7bf4005cd04aa92b73508e977e5857ab9c67"
+  },
+  {
+    file: "pool/main/m/mbedtls/libmbedcrypto16_3.6.6-0.1~deb13u1_riscv64.deb",
+    sha256: "6c5242f85103a7c2939321d9caa40a21bb2a2f94b60ea6228f25ed57447c2190"
+  },
+  {
+    file: "pool/main/m/mbedtls/libmbedtls21_3.6.6-0.1~deb13u1_riscv64.deb",
+    sha256: "43c53cb2e66a9a422ea19443d9ef27546572aafcf980366b4dfec5997a0901f2"
+  },
+  {
+    file: "pool/main/m/mbedtls/libmbedx509-7_3.6.6-0.1~deb13u1_riscv64.deb",
+    sha256: "a0f8147f9c725c87af2b61e90e47a8fc585c6f82778f155ff2252fa0a74c3003"
+  },
+  {
+    file: "pool/main/m/mpclib3/libmpc3_1.3.1-1+b3_riscv64.deb",
+    sha256: "e7525c563ee18a80c6d40f1652aafaddf56e17a6a5d94ea2dafa600d0792d93e"
+  },
+  {
+    file: "pool/main/n/nettle/libnettle8t64_3.10.1-1_riscv64.deb",
+    sha256: "c69e8bd70176287e5edc802606ebe348c90ce7e0944c85bd86badbbe07ad4198"
+  },
+  {
+    file: "pool/main/n/nghttp2/libnghttp2-14_1.64.0-1.1+deb13u2_riscv64.deb",
+    sha256: "c71cee03230a41559077a35699642e7a66719692c25b6ce235ff4a17d45bb400"
+  },
+  {
+    file: "pool/main/n/nghttp3/libnghttp3-9_1.8.0-1_riscv64.deb",
+    sha256: "84cf89bf1e4ccd166d85673ddbe876d3e37ea12b9a3d7b9093cda9ff1889f459"
+  },
+  {
+    file: "pool/main/p/p11-kit/libp11-kit0_0.25.5-3_riscv64.deb",
+    sha256: "e9229b3d60ad109da1304aababf9b762474bf2b6dcba071a3029ca127e93084a"
+  },
+  {
+    file: "pool/main/libp/libpsl/libpsl5t64_0.21.2-1.1+b1_riscv64.deb",
+    sha256: "c22214553c77746316eb6f2bbbd59cc9460e6dffecd7990be13fe099ac064177"
+  },
+  {
+    file: "pool/main/r/rtmpdump/librtmp1_2.4+20151223.gitfa8646d.1-2+b5_riscv64.deb",
+    sha256: "41ebf6426f931edc22b89a8abb30ee3a8b5d9f72d6e358b4a5ceb04ad4513fc5"
+  },
+  {
+    file: "pool/main/c/cyrus-sasl2/libsasl2-2_2.1.28+dfsg1-9_riscv64.deb",
+    sha256: "5dd5c6c1b32a20ceb6da07e923430d1d91ba3c05049d74ad1ddca0a55f9d2cd5"
+  },
+  {
+    file: "pool/main/c/cyrus-sasl2/libsasl2-modules-db_2.1.28+dfsg1-9_riscv64.deb",
+    sha256: "d2c43fefb768a4c1171c6dd67007f2b83e0b855e996930fee740af6391779d9c"
+  },
+  {
+    file: "pool/main/b/binutils/libsframe1_2.44-3_riscv64.deb",
+    sha256: "04a57c2d769c2532b96ec8064daf9e15b3bffcc80e5931c0d99e88d9cb9547f6"
+  },
+  {
+    file: "pool/main/libs/libssh2/libssh2-1t64_1.11.1-1+deb13u2_riscv64.deb",
+    sha256: "6e0d7817b563640a52874d27b25e0ccdf525ce14b29e187f64d64ecf1fc40237"
+  },
+  {
+    file: "pool/main/r/rustc/libstd-rust-1.85_1.85.1+dfsg1-1+deb13u1_riscv64.deb",
+    sha256: "74912022860fd462b04b9881e9023360e4e9906b17f5ce476d5229fb29a55228"
+  },
+  {
+    file: "pool/main/r/rustc/libstd-rust-dev_1.85.1+dfsg1-1+deb13u1_riscv64.deb",
+    sha256: "948a12e8b28583b26380ff48fe9141f55028383c9e899fb058189614d25a9609"
+  },
+  {
+    file: "pool/main/g/gcc-14/libstdc++6_14.2.0-19_riscv64.deb",
+    sha256: "f285313f34e0d8f65463c669fac8eb29760a3f3fd6459005dd3110cdd2b10fd7"
+  },
+  {
+    file: "pool/main/libt/libtasn1-6/libtasn1-6_4.20.0-2+deb13u1_riscv64.deb",
+    sha256: "588d3be1be14a9ccf40cb2f257429840e689798cfc4a85300b9a673ed77439c1"
+  },
+  {
+    file: "pool/main/g/gcc-14/libtsan2_14.2.0-19_riscv64.deb",
+    sha256: "e0eb30d78b9cf21566e55e7918cbfe76ecb5f1e8b5088d76b1b14f066992482b"
+  },
+  {
+    file: "pool/main/g/gcc-14/libubsan1_14.2.0-19_riscv64.deb",
+    sha256: "1aaad6a83a337cb8d8568d5db6fbb1457baba0016cd09f5d836c5bccc3fe3562"
+  },
+  {
+    file: "pool/main/libu/libunistring/libunistring5_1.3-2_riscv64.deb",
+    sha256: "8075f64a8589ae75d1400625b004f615aac3cd4bd0447680b505dd905e4f5062"
+  },
+  {
+    file: "pool/main/libx/libxml2/libxml2_2.12.7+dfsg+really2.9.14-2.1+deb13u3_riscv64.deb",
+    sha256: "77004ef1c170a52c598b66e305542b33b128e24289aee1a447203b3b625dc932"
+  },
+  {
+    file: "pool/main/z/z3/libz3-4_4.13.3-1_riscv64.deb",
+    sha256: "d88894828afe069beb9a5a22750d02061156ff3fafa0cede8f7adef7fe18e3fa"
+  },
+  {
+    file: "pool/main/l/linux/linux-libc-dev_6.12.107-1_all.deb",
+    sha256: "dc68dd53c7356598d005866da0d19d7bd33af2a62971aced624cdf04492902b4"
+  },
+  {
+    file: "pool/main/r/rpcsvc-proto/rpcsvc-proto_1.4.3-1+b2_riscv64.deb",
+    sha256: "c4fd6438e7ce3b9273a52a9645649e478f389c5da1df2c3da33c9bcb728898b2"
+  },
+  {
+    file: "pool/main/r/rustc/rustc_1.85.1+dfsg1-1+deb13u1_riscv64.deb",
+    sha256: "f4304e9499321a83d1283184a1689bf39be25c6fd860b068577771ebbad41fe1"
+  }
+];
+
 /** The member of an `ar` archive whose name starts with `prefix`. */
 function arMember(archive: Uint8Array, prefix: string): { readonly name: string; readonly bytes: Uint8Array } {
   const text = new TextDecoder();
@@ -268,11 +561,21 @@ export function debEntries(deb: Uint8Array): RootEntry[] {
   return tarEntries(ran.stdout);
 }
 
-/** The files of the packages of `GLIBC_ROOT`, each fetched and checked first when it is not there (about 30 MB). */
-export function debianRoot(): RootEntry[] {
-  return GLIBC_ROOT.flatMap(({ file, sha256 }) => {
+/** The files of `packages`, each fetched and checked first when it is not there. */
+function unpacked(packages: readonly Pinned[]): RootEntry[] {
+  return packages.flatMap(({ file, sha256 }) => {
     const deb = path.join(OUT, path.basename(file));
     if (!fs.existsSync(deb)) fetchChecked(`${SNAPSHOT}/${file}`, deb, sha256);
     return debEntries(fs.readFileSync(deb));
   });
+}
+
+/** The files of the root with the shells, the tools, Python and Perl (about 30 MB of packages). */
+export function debianRoot(): RootEntry[] {
+  return unpacked(GLIBC_ROOT);
+}
+
+/** That root with the Rust toolchain and gcc in it (about 190 MB of packages). */
+export function debianRustRoot(): RootEntry[] {
+  return unpacked([...GLIBC_ROOT, ...RUST_PACKAGES]);
 }
