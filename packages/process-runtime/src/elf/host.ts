@@ -980,6 +980,35 @@ function mmap(host: ElfHost): number {
   return at;
 }
 
+const RLIMIT_DATA = 2;
+const RLIMIT_AS = 9;
+/** Room kept for the main stack, which counts toward no limit until the program uses it. */
+export const STACK_SIZE = 8 << 20;
+
+/**
+ * Takes the limits on memory from the kernel, which keeps them: `RLIMIT_AS` bounds what `mmap`,
+ * `mremap` and `brk` map, `RLIMIT_DATA` the heap `brk` grows. A limit another process sets with
+ * `prlimit` is seen at the next `execve`.
+ */
+export function adoptLimits(host: ElfHost): void {
+  const soft = (resource: number): number | undefined => {
+    const limit = host.process.raw.invoke(NR.getrlimit, [resource, output(16)], (result) => result.outputs[0]);
+    if (limit === undefined) return undefined;
+    const bytes = new DataView(limit.buffer, limit.byteOffset, limit.byteLength).getBigUint64(0, true);
+    return bytes > BigInt(Number.MAX_SAFE_INTEGER) ? undefined : Number(bytes);
+  };
+  host.space.limits(soft(RLIMIT_AS), soft(RLIMIT_DATA), STACK_SIZE);
+}
+
+/** A call that may have set a limit: `limitAt` is the argument with the new one, if it can be null. */
+function limited(call: Call, limitAt?: number): Call {
+  return (host) => {
+    const result = call(host);
+    if ((result ?? 0) === 0 && (limitAt === undefined || host.ptr(limitAt) !== 0)) adoptLimits(host);
+    return result;
+  };
+}
+
 /** Pages have no protection here; what matters is that code about to be written is translated again. */
 function mprotect(host: ElfHost): number {
   const [addr, length, prot] = [host.ptr(0), host.count(1), host.int(2)];
@@ -1001,7 +1030,7 @@ function mremap(host: ElfHost): number {
     return old;
   }
   if ((flags & MREMAP_MAYMOVE) === 0) return -ERRNO.ENOMEM;
-  const at = host.space.map(newLength);
+  const at = host.space.map(newLength, oldLength);
   if (at === undefined) return -ERRNO.ENOMEM;
   host.bytes.copyWithin(at, old, old + oldLength);
   host.space.unmap(old, oldLength);
@@ -1958,8 +1987,8 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.getgroups, pass(NR.getgroups, "i", { out: { arg: 0, unit: 4 }, written: "ret" })],
   [NR.uname, uname],
   [NR.getrlimit, pass(NR.getrlimit, "u", { out: 16 })],
-  [NR.setrlimit, pass(NR.setrlimit, "u", { in: 16 })],
-  [NR.prlimit64, pass(NR.prlimit64, "i", "u", { in: 16, nullable: true }, { out: 16, nullable: true })],
+  [NR.setrlimit, limited(pass(NR.setrlimit, "u", { in: 16 }))],
+  [NR.prlimit64, limited(pass(NR.prlimit64, "i", "u", { in: 16, nullable: true }, { out: 16, nullable: true }), 2)],
   [NR.getrusage, pass(NR.getrusage, "i", { out: RUSAGE_SIZE })],
   [NR.personality, pass(NR.personality, "u")],
   [NR.setfsuid, pass(NR.setfsuid, "u")],

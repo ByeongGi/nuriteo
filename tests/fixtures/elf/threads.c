@@ -810,6 +810,60 @@ static int capabilities(void) {
   return 0;
 }
 
+/* The C libraries word ENOMEM differently. */
+static const char *mapping(void *at) {
+  if (at != MAP_FAILED) return "ok";
+  return errno == ENOMEM ? "ENOMEM" : strerror(errno);
+}
+
+/* Moves the end of the heap by `by` bytes with the system call: musl's sbrk refuses to. */
+static const char *heap(intptr_t by) {
+  long end = syscall(SYS_brk, 0);
+  return syscall(SYS_brk, end + by) == end + by ? "ok" : "ENOMEM";
+}
+
+/* RLIMIT_DATA bounds the heap brk grows, RLIMIT_AS what is mapped at all. */
+static int memory_limits(void) {
+  const size_t mib = 1 << 20;
+  struct rlimit limit;
+  getrlimit(RLIMIT_AS, &limit);
+  printf("no limit at first: %s\n", limit.rlim_cur == RLIM_INFINITY ? "yes" : "no");
+
+  struct rlimit data = {.rlim_cur = 4 * mib, .rlim_max = RLIM_INFINITY};
+  printf("a limit of 4 MiB on data: %s\n", outcome(setrlimit(RLIMIT_DATA, &data)));
+  printf("the heap grows 64 KiB: %s\n", heap(64 << 10));
+  printf("the heap grows 16 MiB: %s\n", heap(16 * (intptr_t)mib));
+  data.rlim_cur = RLIM_INFINITY;
+  setrlimit(RLIMIT_DATA, &data);
+  printf("with the limit gone: %s\n", heap(16 * (intptr_t)mib));
+  heap(-(16 * (intptr_t)mib));
+
+  limit.rlim_cur = 256 * mib;
+  printf("a limit of 256 MiB on the address space: %s\n", outcome(setrlimit(RLIMIT_AS, &limit)));
+  const int anonymous = MAP_PRIVATE | MAP_ANONYMOUS;
+  void *small = mmap(NULL, 16 * mib, PROT_READ | PROT_WRITE, anonymous, -1, 0);
+  printf("16 MiB: %s\n", mapping(small));
+  printf("512 MiB: %s\n", mapping(mmap(NULL, 512 * mib, PROT_READ | PROT_WRITE, anonymous, -1, 0)));
+  printf("512 MiB reserved and not used: %s\n",
+         mapping(mmap(NULL, 512 * mib, PROT_NONE, anonymous | MAP_NORESERVE, -1, 0)));
+  /* Volatile: a compiler otherwise takes an allocation nobody uses to succeed. */
+  void *volatile block = malloc(512 * mib);
+  printf("malloc of 512 MiB: %s\n", block == NULL ? "ENOMEM" : "ok");
+  free(block);
+  void *grown = mremap(small, 16 * mib, 500 * mib, MREMAP_MAYMOVE);
+  printf("growing 16 MiB to 500: %s\n", mapping(grown));
+  grown = mremap(small, 16 * mib, 32 * mib, MREMAP_MAYMOVE);
+  printf("growing it to 32: %s\n", mapping(grown));
+  if (grown != MAP_FAILED) munmap(grown, 32 * mib);
+
+  limit.rlim_cur = RLIM_INFINITY;
+  setrlimit(RLIMIT_AS, &limit);
+  void *large = mmap(NULL, 512 * mib, PROT_NONE, anonymous | MAP_NORESERVE, -1, 0);
+  printf("512 MiB with the limit gone: %s\n", mapping(large));
+  if (large != MAP_FAILED) munmap(large, 512 * mib);
+  return 0;
+}
+
 /* Calls of administration, as a user who is no administrator. */
 static int administration(void) {
   struct utsname names;
@@ -1059,6 +1113,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "caps") == 0) return capabilities();
   if (strcmp(mode, "sigio") == 0) return signal_driven();
   if (strcmp(mode, "admin") == 0) return administration();
+  if (strcmp(mode, "memlimit") == 0) return memory_limits();
   if (strcmp(mode, "said") == 0) {
     printf("the new program: %s\n", argc > 2 ? argv[2] : "");
     return 0;

@@ -132,11 +132,18 @@ const REPORT_CALLS = 11;
 /** The page of the table of shared file mappings (elf/shared.ts), or 0 before the first. */
 const SHARED_TABLE = 12;
 /**
+ * `RLIMIT_AS` and `RLIMIT_DATA` in pages plus one, or 0 for no limit, and the pages mapped that
+ * count toward neither: the room kept for the main stack, which Linux counts only as it grows.
+ */
+const AS_LIMIT = 13;
+const DATA_LIMIT = 14;
+const UNCOUNTED = 15;
+/**
  * Counts of futex wakes, by address: a waiter that was between two looks at the clock when a
  * wake came finds its count changed. Addresses share counts, which wakes a waiter early at
  * worst, as a futex waiter must expect.
  */
-const WAKES = 13;
+const WAKES = 16;
 const WAKE_COUNTS = 256;
 const RANGES = WAKES + WAKE_COUNTS;
 /**
@@ -294,6 +301,26 @@ export class Space {
     }
   }
 
+  /**
+   * The limits of the process: bytes of address space and of heap, undefined for none, and the
+   * bytes mapped that count toward neither.
+   */
+  limits(addressSpace: number | undefined, data: number | undefined, uncounted: number): void {
+    const pages = (bytes: number | undefined): number => (bytes === undefined ? 0 : Math.floor(bytes / PAGE) + 1);
+    Atomics.store(this.#state, AS_LIMIT, pages(addressSpace));
+    Atomics.store(this.#state, DATA_LIMIT, pages(data));
+    Atomics.store(this.#state, UNCOUNTED, Math.floor(uncounted / PAGE));
+  }
+
+  /** Whether `bytes` more may be mapped under `RLIMIT_AS`; called with the lock held. */
+  #room(bytes: number): boolean {
+    const limit = this.#words[AS_LIMIT] ?? 0;
+    if (limit === 0 || bytes <= 0) return true;
+    let mapped = 0;
+    for (const [start, end] of this.#mapped.spans) mapped += end - start;
+    return mapped / PAGE - (this.#words[UNCOUNTED] ?? 0) + bytes / PAGE <= limit - 1;
+  }
+
   /** Counts a thread started besides the first, or one that ended; returns how many there are now. */
   threads(change: -1 | 0 | 1): number {
     return Atomics.add(this.#state, THREADS, change) + change;
@@ -344,7 +371,9 @@ export class Space {
       if (to < this.#heapStart || to > this.#heapLimit) return this.#heapEnd;
       const [from, target] = [pageUp(this.#heapEnd), pageUp(to)];
       if (target > from) {
-        if (!this.#mapped.free(from, target)) return this.#heapEnd;
+        const data = this.#words[DATA_LIMIT] ?? 0;
+        if (data !== 0 && (target - this.#heapStart) / PAGE > data - 1) return this.#heapEnd;
+        if (!this.#mapped.free(from, target) || !this.#room(target - from)) return this.#heapEnd;
         this.#fresh(from, target);
       } else if (target < from) {
         this.changing(target, from);
@@ -361,12 +390,16 @@ export class Space {
     this.#used.add(start, end);
   }
 
-  /** Maps `length` zeroed bytes wherever there is room; undefined when there is none. */
-  map(length: number): number | undefined {
+  /**
+   * Maps `length` zeroed bytes wherever there is room; undefined when there is none or the
+   * limit of the address space is reached. `replaces` bytes are about to be unmapped: a
+   * mapping that moves counts once.
+   */
+  map(length: number, replaces = 0): number | undefined {
     return this.#locked(() => {
       const size = pageUp(length);
       const at = this.#mapped.gap(size, this.#arena, this.#limit);
-      if (at === undefined) return undefined;
+      if (at === undefined || !this.#room(size - replaces)) return undefined;
       this.#fresh(at, at + size);
       return at;
     }, undefined);
@@ -377,6 +410,10 @@ export class Space {
     const end = addr + pageUp(length);
     if (addr % PAGE !== 0 || addr < PAGE || end > this.#limit) return false;
     return this.#locked(() => {
+      // What is mapped there already is replaced, and counts once.
+      let covered = 0;
+      for (const [from, to] of this.#mapped.within(addr, end)) covered += to - from;
+      if (!this.#room(end - addr - covered)) return false;
       this.changing(addr, end);
       this.#fresh(addr, end);
       return true;

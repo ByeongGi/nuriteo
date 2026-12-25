@@ -7,7 +7,7 @@ import type { Program, ProgramContext } from "./runner.ts";
 import { Orphaned, resume } from "./elf/fork.ts";
 import { RUNNER_THREAD } from "../../browser-host/src/kernel/worker-runner.ts";
 import { emulatorOf } from "../../browser-host/src/kernel/cpu-emulator.ts";
-import { ELF_THREAD, ElfHost } from "./elf/host.ts";
+import { adoptLimits, ELF_THREAD, ElfHost, STACK_SIZE } from "./elf/host.ts";
 import type { ElfThread } from "./elf/host.ts";
 import { load, NotRunnable } from "./elf/image.ts";
 import { Jit } from "./elf/jit.ts";
@@ -22,7 +22,6 @@ const CANNOT_RUN = 126;
 const READ_CHUNK = 1 << 20;
 /** Bytes of guest address space; pages are committed only as the program touches them. */
 const ADDRESS_SPACE = 1 << 30;
-const STACK_SIZE = 8 << 20;
 /** Room the heap may grow into before the mappings start. */
 const HEAP_ROOM = 256 << 20;
 /** Instructions between looks at the signal word. */
@@ -187,6 +186,7 @@ export const elfProgram: Program = (context: ProgramContext): number => {
         ports: []
       })
   });
+  if (thread === undefined) adoptLimits(host);
   if (thread === undefined && image.envp.includes(TRANSLATOR_REPORT)) space.report = true;
   if (thread === undefined && image.envp.includes(CALL_REPORT)) space.reportCalls = true;
   const run = (): never =>

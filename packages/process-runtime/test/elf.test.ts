@@ -396,6 +396,22 @@ no new privileges: 0, set: ok, now 1
 and not unset: EINVAL
 `;
 
+/** `threads memlimit`: the limits on the heap and on the address space. */
+const MEMLIMIT = `no limit at first: yes
+a limit of 4 MiB on data: ok
+the heap grows 64 KiB: ok
+the heap grows 16 MiB: ENOMEM
+with the limit gone: ok
+a limit of 256 MiB on the address space: ok
+16 MiB: ok
+512 MiB: ENOMEM
+512 MiB reserved and not used: ENOMEM
+malloc of 512 MiB: ENOMEM
+growing 16 MiB to 500: ENOMEM
+growing it to 32: ok
+512 MiB with the limit gone: ok
+`;
+
 /** `threads admin`: calls of administration, as a user. */
 const ADMIN = `a host name: yes
 sethostname: Operation not permitted
@@ -534,6 +550,15 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["admin"], { encoding: "utf8" }).stdout, ADMIN, "admin on the host");
   }
   console.log("  ok the names of the system, the execution domain, the filesystem user, the kernel log, usage, swap");
+  assert.equal(await run("memlimit", []), MEMLIMIT);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["memlimit"], { encoding: "utf8" }).stdout,
+      MEMLIMIT,
+      "memlimit on the host"
+    );
+  }
+  console.log("  ok RLIMIT_DATA bounds the heap and RLIMIT_AS what mmap, mremap and malloc can have");
   assert.equal(await run("missing", []), "kexec_load -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),
