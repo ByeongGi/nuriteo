@@ -715,8 +715,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SYMLINKAT => ("symlinkat", Status::Implemented, false),
         nr::LINKAT => ("linkat", Status::Implemented, false),
         nr::RENAMEAT => ("renameat", Status::Enosys, false),
-        nr::UMOUNT2 => ("umount2", Status::Enosys, false),
-        nr::MOUNT => ("mount", Status::Enosys, false),
+        nr::UMOUNT2 => ("umount2", Status::Implemented, false),
+        nr::MOUNT => ("mount", Status::Implemented, false),
         nr::PIVOT_ROOT => ("pivot_root", Status::NotPlanned, false),
         nr::NFSSERVCTL => ("nfsservctl", Status::Enosys, false),
         nr::STATFS => ("statfs", Status::Implemented, false),
@@ -5205,6 +5205,30 @@ pub struct LinkatArgs<'f> {
     pub flags: AtFlags,
 }
 
+/// Arguments of `umount2`.
+#[derive(Debug)]
+pub struct Umount2Args<'f> {
+    /// `target` argument.
+    pub target: PathArg<'f>,
+    /// `flags` argument.
+    pub flags: i32,
+}
+
+/// Arguments of `mount`.
+#[derive(Debug)]
+pub struct MountArgs<'f> {
+    /// `source` argument.
+    pub source: Option<PathArg<'f>>,
+    /// `target` argument.
+    pub target: PathArg<'f>,
+    /// `fstype` argument.
+    pub fstype: Option<PathArg<'f>>,
+    /// `flags` argument.
+    pub flags: i64,
+    /// `data` argument.
+    pub data: Option<PathArg<'f>>,
+}
+
 /// Arguments of `statfs`.
 #[derive(Debug)]
 pub struct StatfsArgs<'f> {
@@ -7053,6 +7077,10 @@ pub enum Syscall<'f> {
     Symlinkat(SymlinkatArgs<'f>),
     /// `linkat` (37).
     Linkat(LinkatArgs<'f>),
+    /// `umount2` (39).
+    Umount2(Umount2Args<'f>),
+    /// `mount` (40).
+    Mount(MountArgs<'f>),
     /// `statfs` (43).
     Statfs(StatfsArgs<'f>),
     /// `fstatfs` (44).
@@ -7456,6 +7484,8 @@ impl Syscall<'_> {
             Self::Unlinkat(_) => nr::UNLINKAT,
             Self::Symlinkat(_) => nr::SYMLINKAT,
             Self::Linkat(_) => nr::LINKAT,
+            Self::Umount2(_) => nr::UMOUNT2,
+            Self::Mount(_) => nr::MOUNT,
             Self::Statfs(_) => nr::STATFS,
             Self::Fstatfs(_) => nr::FSTATFS,
             Self::Ftruncate(_) => nr::FTRUNCATE,
@@ -7830,6 +7860,17 @@ pub(super) fn decode_args<'f>(
             newdirfd: DirFd::from_raw(a[2]),
             newpath: r.path(a[3])?,
             flags: AtFlags::decode(a[4], at::AT_SYMLINK_FOLLOW | at::AT_EMPTY_PATH)?,
+        }),
+        nr::UMOUNT2 => Syscall::Umount2(Umount2Args {
+            target: r.path(a[0])?,
+            flags: sint(a[1]),
+        }),
+        nr::MOUNT => Syscall::Mount(MountArgs {
+            source: r.path_or_null(a[0])?,
+            target: r.path(a[1])?,
+            fstype: r.path_or_null(a[2])?,
+            flags: a[3],
+            data: r.path_or_null(a[4])?,
         }),
         nr::STATFS => Syscall::Statfs(StatfsArgs {
             path: r.path(a[0])?,

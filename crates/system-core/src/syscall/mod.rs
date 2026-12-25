@@ -9,6 +9,7 @@ pub(crate) mod futex;
 mod inotify;
 mod io;
 pub(crate) mod ipc;
+mod mount;
 mod mqueue;
 mod path;
 mod pipe;
@@ -245,6 +246,8 @@ impl Cx<'_> {
             Syscall::Getcwd(a) => cx.getcwd(a.buf),
             Syscall::Chdir(a) => cx.chdir(a.path.as_bytes()),
             Syscall::Chroot(a) => cx.chroot(a.path.as_bytes()),
+            Syscall::Mount(a) => cx.mount(&a),
+            Syscall::Umount2(a) => cx.umount(a.target.as_bytes(), a.flags),
             Syscall::Fchdir(a) => cx.fchdir(a.fd),
             Syscall::Dup(a) => cx.dup(a.oldfd),
             Syscall::Dup3(a) => cx.dup3(a.oldfd, a.newfd, a.flags.0),

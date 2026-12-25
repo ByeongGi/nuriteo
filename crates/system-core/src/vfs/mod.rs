@@ -119,6 +119,11 @@ pub(crate) struct Mount {
     pub(crate) dev: DevNumber,
     /// The inodes of a stored filesystem; `None` for `/proc` and the pseudo filesystems.
     store: Option<Store>,
+    /// How many times an inode of it is held: by open files, working directories, and the
+    /// mounts on its directories.
+    held: u64,
+    /// Whether `mount` put it there after the kernel started; only such a mount is taken away.
+    added: bool,
 }
 
 /// A node of the namespace: a stored inode or a synthesized `/proc` entry.
@@ -532,8 +537,69 @@ impl Vfs {
                 minor: id.0 + 1,
             },
             store,
+            held: 0,
+            added: false,
         });
         id
+    }
+
+    /// Mounts an empty filesystem in memory on the directory `at`, as `mount` asks for a tmpfs:
+    /// its root has mode `perm` and belongs to `uid` and `gid`.
+    pub(crate) fn mount_tmpfs(
+        &mut self,
+        at: InodeId,
+        perm: u32,
+        (uid, gid): (u32, u32),
+        now: Timespec,
+    ) {
+        let mount = self.mount(at, Fs::Memfs(Backing::Memory), perm, now, None);
+        self.mounts[index(mount)].added = true;
+        let root = InodeId {
+            mount,
+            ino: Ino::ROOT,
+        };
+        let owner = SetAttr {
+            uid: Some(uid),
+            gid: Some(gid),
+            ..SetAttr::default()
+        };
+        self.set_attr(root, owner, now);
+    }
+
+    /// Whether `node` is the root of a filesystem mounted on a directory.
+    pub(crate) fn is_mount_root(&self, node: Vnode) -> bool {
+        self.covers(node).is_some()
+    }
+
+    /// Takes away the filesystem whose root is `root`, which `mount` put there. What it held
+    /// is freed when nothing of it is in use; `lazy` takes it from the names while something
+    /// is, and whoever has a file of it open keeps the file.
+    ///
+    /// # Errors
+    /// `EINVAL` when `root` is not the root of a mounted filesystem. `EBUSY` for a filesystem
+    /// the kernel started with, for one with a filesystem mounted inside, and unless `lazy`
+    /// for one with an open file or a process's directory in it.
+    pub(crate) fn unmount(&mut self, root: Vnode, lazy: bool, now: Timespec) -> Result<(), Errno> {
+        let Some(at) = self.covers(root) else {
+            return Err(Errno::EINVAL);
+        };
+        let id = self.mount_of(root);
+        let mount = &self.mounts[index(id)];
+        // The mount's own hold on its root is the one that is always there.
+        let busy = mount.held > 1;
+        if !mount.added || (busy && !lazy) {
+            return Err(Errno::EBUSY);
+        }
+        self.covered.remove(&at);
+        self.mounts[index(id)].mountpoint = None;
+        self.release(Vnode::Inode(at));
+        self.release(root);
+        if !busy {
+            // Nothing names an inode of it any more: its files go.
+            let empty = MemStore::with_root(0o755, stored_time(now));
+            self.mounts[index(id)].store = Some(Store(Box::new(empty)));
+        }
+        Ok(())
     }
 
     /// Mounts a new filesystem on the directory `at`; a stored filesystem gets `store`, or an
@@ -751,10 +817,12 @@ impl Vfs {
     /// Keeps a node alive for an open file or a working directory.
     pub(crate) fn acquire(&mut self, node: Vnode) {
         match node {
-            Vnode::Inode(id) => self
-                .store_mut(id.mount)
-                .retain(id.ino)
-                .expect("a held inode exists"),
+            Vnode::Inode(id) => {
+                self.store_mut(id.mount)
+                    .retain(id.ino)
+                    .expect("a held inode exists");
+                self.mounts[index(id.mount)].held += 1;
+            }
             Vnode::Anon(anon) => self.acquire_anon(anon),
             Vnode::Proc(_) => {}
         }
@@ -768,6 +836,8 @@ impl Vfs {
                     .store_mut(id.mount)
                     .release(id.ino)
                     .expect("a released inode was held");
+                let held = &mut self.mounts[index(id.mount)].held;
+                *held = held.saturating_sub(1);
                 self.reap(id.mount, freed);
             }
             Vnode::Anon(anon) => self.release_anon(anon),
@@ -900,6 +970,8 @@ impl Vfs {
             .store_mut(dir.mount)
             .tmpfile(dir.ino, node, linkable, stored_time(now))
             .map_err(store_errno)?;
+        // The store made it held once, as `acquire` would have.
+        self.mounts[index(dir.mount)].held += 1;
         Ok(InodeId {
             mount: dir.mount,
             ino,

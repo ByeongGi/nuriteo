@@ -484,3 +484,194 @@ fn chroot_makes_a_directory_the_root_of_a_process_and_its_children() {
     assert_eq!(exists(&mut kernel, user, "/tmp/outside"), 0);
     assert_eq!(exists(&mut kernel, user, "/tmp/jail/inside"), 0);
 }
+
+const MS_RDONLY: i64 = 1;
+const MS_REMOUNT: i64 = 32;
+const MS_BIND: i64 = 4096;
+const MS_PRIVATE: i64 = 1 << 18;
+const MS_REC: i64 = 16384;
+const MNT_DETACH: i64 = 2;
+
+fn mount(
+    kernel: &mut Kernel,
+    task: TaskId,
+    target: &str,
+    fstype: &str,
+    flags: i64,
+    data: Option<&str>,
+) -> i64 {
+    let mut frame = FrameBuilder::new(nr::MOUNT, 1);
+    frame
+        .input(0, &cstr("none"))
+        .input(1, &cstr(target))
+        .input(2, &cstr(fstype))
+        .arg(3, flags);
+    if let Some(data) = data {
+        frame.input(4, &cstr(data));
+    }
+    call(kernel, task, &frame).0
+}
+
+fn umount(kernel: &mut Kernel, task: TaskId, target: &str, flags: i64) -> i64 {
+    let mut frame = FrameBuilder::new(nr::UMOUNT2, 1);
+    frame.input(0, &cstr(target)).arg(1, flags);
+    call(kernel, task, &frame).0
+}
+
+fn read_all(kernel: &mut Kernel, task: TaskId, path: &str) -> String {
+    let (fd, _) = call(kernel, task, &openat(path, open::O_RDONLY, 0));
+    assert!(fd >= 0, "open {path}: {fd}");
+    let mut read = FrameBuilder::new(nr::READ, 1);
+    read.arg(0, fd).output(1, 4096).arg(2, 4096);
+    let (count, out) = call(kernel, task, &read);
+    assert!(count >= 0);
+    let mut close = FrameBuilder::new(nr::CLOSE, 1);
+    close.arg(0, fd);
+    assert_eq!(call(kernel, task, &close).0, 0);
+    String::from_utf8(out).expect("text")
+}
+
+#[test]
+fn root_mounts_a_filesystem_in_memory_on_a_directory_and_takes_it_away() {
+    let (mut kernel, user, root) = boot();
+    assert_eq!(
+        path_call(&mut kernel, root, nr::MKDIRAT, "/mnt", &[0o755]),
+        0
+    );
+    assert_eq!(write(&mut kernel, root, "/mnt/under", 0o644), 0);
+    let before = stat(&mut kernel, user, "/mnt");
+    assert_eq!(
+        mount(&mut kernel, user, "/mnt", "tmpfs", 0, None),
+        errno(Errno::EPERM),
+        "a user mounts nothing"
+    );
+    assert_eq!(
+        mount(&mut kernel, root, "/mnt/under", "tmpfs", 0, None),
+        errno(Errno::ENOTDIR)
+    );
+    assert_eq!(
+        mount(&mut kernel, root, "/nowhere", "tmpfs", 0, None),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(
+        mount(&mut kernel, root, "/mnt", "ext4", 0, None),
+        errno(Errno::ENODEV)
+    );
+    assert_eq!(
+        mount(&mut kernel, root, "/mnt", "proc", 0, None),
+        errno(Errno::EBUSY),
+        "there is one /proc"
+    );
+    assert_eq!(
+        mount(&mut kernel, root, "/mnt", "tmpfs", 0, Some("colour=red")),
+        errno(Errno::EINVAL)
+    );
+    for refused in [MS_BIND, MS_RDONLY] {
+        assert_eq!(
+            mount(&mut kernel, root, "/mnt", "tmpfs", refused, None),
+            errno(Errno::EINVAL)
+        );
+    }
+    assert_eq!(
+        mount(
+            &mut kernel,
+            root,
+            "/mnt",
+            "tmpfs",
+            0,
+            Some("size=64m,mode=750,uid=1000,gid=5")
+        ),
+        0
+    );
+    // The directory is the new filesystem's root: its own device, mode and owner, and empty.
+    let mounted = stat(&mut kernel, user, "/mnt");
+    assert_ne!(mounted.st_dev, before.st_dev);
+    assert_eq!(
+        (mounted.st_mode & 0o7777, mounted.st_uid, mounted.st_gid),
+        (0o750, 1000, 5)
+    );
+    assert_eq!(
+        path_call(&mut kernel, user, nr::FACCESSAT, "/mnt/under", &[0]),
+        errno(Errno::ENOENT),
+        "what the directory had is covered"
+    );
+    assert_eq!(write(&mut kernel, user, "/mnt/file", 0o644), 0);
+    assert!(
+        read_all(&mut kernel, user, "/proc/mounts").contains("tmpfs /mnt tmpfs rw"),
+        "{}",
+        read_all(&mut kernel, user, "/proc/mounts")
+    );
+    // A remount and a change of propagation ask for nothing that is not so already.
+    assert_eq!(mount(&mut kernel, root, "/mnt", "", MS_REMOUNT, None), 0);
+    assert_eq!(
+        mount(&mut kernel, root, "/mnt/file", "", MS_REMOUNT, None),
+        errno(Errno::EINVAL),
+        "not a mount"
+    );
+    assert_eq!(
+        mount(&mut kernel, root, "/", "", MS_REC | MS_PRIVATE, None),
+        0
+    );
+
+    assert_eq!(umount(&mut kernel, user, "/mnt", 0), errno(Errno::EPERM));
+    assert_eq!(
+        umount(&mut kernel, root, "/mnt/file", 0),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        umount(&mut kernel, root, "/tmp", 0),
+        errno(Errno::EBUSY),
+        "what the kernel started with stays"
+    );
+    // Busy while a file of it is open.
+    let (fd, _) = call(&mut kernel, user, &openat("/mnt/file", open::O_RDONLY, 0));
+    assert!(fd >= 0);
+    assert_eq!(umount(&mut kernel, root, "/mnt", 0), errno(Errno::EBUSY));
+    let mut close = FrameBuilder::new(nr::CLOSE, 1);
+    close.arg(0, fd);
+    assert_eq!(call(&mut kernel, user, &close).0, 0);
+    // And while a file with no name is.
+    let unnamed = openat("/mnt", open::O_TMPFILE | open::O_RDWR, 0o600);
+    let (fd, _) = call(&mut kernel, root, &unnamed);
+    assert!(fd >= 0, "{fd}");
+    assert_eq!(umount(&mut kernel, root, "/mnt", 0), errno(Errno::EBUSY));
+    let mut close = FrameBuilder::new(nr::CLOSE, 1);
+    close.arg(0, fd);
+    assert_eq!(call(&mut kernel, root, &close).0, 0);
+    // And while a process is in it.
+    let mut chdir = FrameBuilder::new(nr::CHDIR, 1);
+    chdir.input(0, &cstr("/mnt"));
+    assert_eq!(call(&mut kernel, user, &chdir).0, 0);
+    assert_eq!(umount(&mut kernel, root, "/mnt", 0), errno(Errno::EBUSY));
+    let mut chdir = FrameBuilder::new(nr::CHDIR, 1);
+    chdir.input(0, &cstr("/"));
+    assert_eq!(call(&mut kernel, user, &chdir).0, 0);
+    assert_eq!(umount(&mut kernel, root, "/mnt", 0), 0);
+    assert_eq!(
+        path_call(&mut kernel, user, nr::FACCESSAT, "/mnt/under", &[0]),
+        0,
+        "what was under it is back"
+    );
+    assert_eq!(stat(&mut kernel, user, "/mnt").st_dev, before.st_dev);
+    assert!(!read_all(&mut kernel, user, "/proc/mounts").contains(" /mnt "));
+    assert_eq!(umount(&mut kernel, root, "/mnt", 0), errno(Errno::EINVAL));
+
+    // Mounted again it is empty; detached while a file is open, the file stays readable.
+    assert_eq!(mount(&mut kernel, root, "/mnt", "tmpfs", 0, None), 0);
+    assert_eq!(
+        path_call(&mut kernel, user, nr::FACCESSAT, "/mnt/file", &[0]),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(stat(&mut kernel, user, "/mnt").st_mode & 0o7777, 0o1777);
+    assert_eq!(write(&mut kernel, user, "/mnt/kept", 0o644), 0);
+    let (fd, _) = call(&mut kernel, user, &openat("/mnt/kept", open::O_RDONLY, 0));
+    assert!(fd >= 0);
+    assert_eq!(umount(&mut kernel, root, "/mnt", MNT_DETACH), 0);
+    assert_eq!(
+        path_call(&mut kernel, user, nr::FACCESSAT, "/mnt/kept", &[0]),
+        errno(Errno::ENOENT)
+    );
+    let mut fstat = FrameBuilder::new(nr::FSTAT, 1);
+    fstat.arg(0, fd).output(1, Stat::SIZE);
+    assert_eq!(call(&mut kernel, user, &fstat).0, 0);
+}
