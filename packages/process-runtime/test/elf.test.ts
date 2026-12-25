@@ -315,6 +315,21 @@ mknod of a file: ok
 a regular file: yes
 `;
 
+/** `threads sched`: nice values, policies and CPU affinity. */
+const SCHED = `nice 0
+raise it: ok
+nice 5
+lower it: Permission denied
+policy 0
+real time: Operation not permitted
+batch: ok
+policy 3
+priority 0, of 1 to 99 for SCHED_RR
+pin to CPU 0: ok
+1 CPU, running on 0
+no CPU: Invalid argument
+`;
+
 /** What macOS cannot build, held to what Linux prints: timers, the report of a call the kernel lacks, users. */
 async function linuxOnly(): Promise<void> {
   const run = async (mode: string, env: readonly string[], from = machine): Promise<string> => {
@@ -382,6 +397,11 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["fifo"], { encoding: "utf8" }).stdout, FIFO, "fifo on the host");
   }
   console.log("  ok the opens of a named pipe's ends wait for each other; mknod makes files");
+  assert.equal(await run("sched", []), SCHED);
+  if (process.platform === "linux") {
+    assert.equal(spawnSync(fixtures.threadsNative, ["sched"], { encoding: "utf8" }).stdout, SCHED, "sched on the host");
+  }
+  console.log("  ok nice values, scheduling policies and CPU affinity are kept and refused as on Linux");
   assert.equal(await run("missing", []), "personality -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),

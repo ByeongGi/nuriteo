@@ -786,16 +786,16 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::CLOCK_NANOSLEEP => ("clock_nanosleep", Status::Implemented, false),
         nr::SYSLOG => ("syslog", Status::Enosys, false),
         nr::PTRACE => ("ptrace", Status::Enosys, false),
-        nr::SCHED_SETPARAM => ("sched_setparam", Status::Enosys, false),
-        nr::SCHED_SETSCHEDULER => ("sched_setscheduler", Status::Enosys, false),
-        nr::SCHED_GETSCHEDULER => ("sched_getscheduler", Status::Enosys, false),
-        nr::SCHED_GETPARAM => ("sched_getparam", Status::Enosys, false),
-        nr::SCHED_SETAFFINITY => ("sched_setaffinity", Status::Enosys, false),
+        nr::SCHED_SETPARAM => ("sched_setparam", Status::Implemented, false),
+        nr::SCHED_SETSCHEDULER => ("sched_setscheduler", Status::Implemented, false),
+        nr::SCHED_GETSCHEDULER => ("sched_getscheduler", Status::Implemented, false),
+        nr::SCHED_GETPARAM => ("sched_getparam", Status::Implemented, false),
+        nr::SCHED_SETAFFINITY => ("sched_setaffinity", Status::Implemented, false),
         nr::SCHED_GETAFFINITY => ("sched_getaffinity", Status::Implemented, false),
-        nr::SCHED_YIELD => ("sched_yield", Status::Enosys, false),
-        nr::SCHED_GET_PRIORITY_MAX => ("sched_get_priority_max", Status::Enosys, false),
-        nr::SCHED_GET_PRIORITY_MIN => ("sched_get_priority_min", Status::Enosys, false),
-        nr::SCHED_RR_GET_INTERVAL => ("sched_rr_get_interval", Status::Enosys, false),
+        nr::SCHED_YIELD => ("sched_yield", Status::Implemented, false),
+        nr::SCHED_GET_PRIORITY_MAX => ("sched_get_priority_max", Status::Implemented, false),
+        nr::SCHED_GET_PRIORITY_MIN => ("sched_get_priority_min", Status::Implemented, false),
+        nr::SCHED_RR_GET_INTERVAL => ("sched_rr_get_interval", Status::Implemented, false),
         nr::RESTART_SYSCALL => ("restart_syscall", Status::Enosys, false),
         nr::KILL => ("kill", Status::Implemented, false),
         nr::TKILL => ("tkill", Status::Implemented, false),
@@ -808,8 +808,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::RT_SIGTIMEDWAIT => ("rt_sigtimedwait", Status::Implemented, false),
         nr::RT_SIGQUEUEINFO => ("rt_sigqueueinfo", Status::Enosys, false),
         nr::RT_SIGRETURN => ("rt_sigreturn", Status::Enosys, false),
-        nr::SETPRIORITY => ("setpriority", Status::Enosys, false),
-        nr::GETPRIORITY => ("getpriority", Status::Enosys, false),
+        nr::SETPRIORITY => ("setpriority", Status::Implemented, false),
+        nr::GETPRIORITY => ("getpriority", Status::Implemented, false),
         nr::REBOOT => ("reboot", Status::NotPlanned, false),
         nr::SETREGID => ("setregid", Status::Implemented, false),
         nr::SETGID => ("setgid", Status::Implemented, false),
@@ -836,7 +836,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::GETRUSAGE => ("getrusage", Status::Enosys, false),
         nr::UMASK => ("umask", Status::Implemented, false),
         nr::PRCTL => ("prctl", Status::Enosys, false),
-        nr::GETCPU => ("getcpu", Status::Enosys, false),
+        nr::GETCPU => ("getcpu", Status::Implemented, false),
         nr::GETTIMEOFDAY => ("gettimeofday", Status::Implemented, false),
         nr::SETTIMEOFDAY => ("settimeofday", Status::Enosys, false),
         nr::ADJTIMEX => ("adjtimex", Status::Enosys, false),
@@ -5535,6 +5535,51 @@ pub struct ClockNanosleepArgs<'f> {
     pub rem: Option<&'f mut [u8]>,
 }
 
+/// Arguments of `sched_setparam`.
+#[derive(Debug)]
+pub struct SchedSetparamArgs {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `priority` argument.
+    pub priority: i32,
+}
+
+/// Arguments of `sched_setscheduler`.
+#[derive(Debug)]
+pub struct SchedSetschedulerArgs {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `policy` argument.
+    pub policy: i32,
+    /// `priority` argument.
+    pub priority: i32,
+}
+
+/// Arguments of `sched_getscheduler`.
+#[derive(Debug)]
+pub struct SchedGetschedulerArgs {
+    /// `pid` argument.
+    pub pid: i32,
+}
+
+/// Arguments of `sched_getparam`.
+#[derive(Debug)]
+pub struct SchedGetparamArgs<'f> {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `param` argument.
+    pub param: &'f mut [u8],
+}
+
+/// Arguments of `sched_setaffinity`.
+#[derive(Debug)]
+pub struct SchedSetaffinityArgs<'f> {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `mask` argument.
+    pub mask: &'f [u8],
+}
+
 /// Arguments of `sched_getaffinity`.
 #[derive(Debug)]
 pub struct SchedGetaffinityArgs<'f> {
@@ -5542,6 +5587,29 @@ pub struct SchedGetaffinityArgs<'f> {
     pub pid: i32,
     /// `mask` argument.
     pub mask: &'f mut [u8],
+}
+
+/// Arguments of `sched_get_priority_max`.
+#[derive(Debug)]
+pub struct SchedGetPriorityMaxArgs {
+    /// `policy` argument.
+    pub policy: i32,
+}
+
+/// Arguments of `sched_get_priority_min`.
+#[derive(Debug)]
+pub struct SchedGetPriorityMinArgs {
+    /// `policy` argument.
+    pub policy: i32,
+}
+
+/// Arguments of `sched_rr_get_interval`.
+#[derive(Debug)]
+pub struct SchedRrGetIntervalArgs<'f> {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `interval` argument.
+    pub interval: &'f mut [u8],
 }
 
 /// Arguments of `kill`.
@@ -5637,6 +5705,26 @@ pub struct RtSigtimedwaitArgs<'f> {
     pub timeout: Option<Timespec>,
     /// `sigsetsize` argument.
     pub sigsetsize: u32,
+}
+
+/// Arguments of `setpriority`.
+#[derive(Debug)]
+pub struct SetpriorityArgs {
+    /// `which` argument.
+    pub which: i32,
+    /// `who` argument.
+    pub who: i32,
+    /// `prio` argument.
+    pub prio: i32,
+}
+
+/// Arguments of `getpriority`.
+#[derive(Debug)]
+pub struct GetpriorityArgs {
+    /// `which` argument.
+    pub which: i32,
+    /// `who` argument.
+    pub who: i32,
 }
 
 /// Arguments of `setregid`.
@@ -5793,6 +5881,15 @@ pub struct SetrlimitArgs {
 pub struct UmaskArgs {
     /// `mask` argument.
     pub mask: Mode,
+}
+
+/// Arguments of `getcpu`.
+#[derive(Debug)]
+pub struct GetcpuArgs<'f> {
+    /// `cpu` argument.
+    pub cpu: Option<&'f mut [u8]>,
+    /// `node` argument.
+    pub node: Option<&'f mut [u8]>,
 }
 
 /// Arguments of `gettimeofday`.
@@ -6537,8 +6634,26 @@ pub enum Syscall<'f> {
     ClockGetres(ClockGetresArgs<'f>),
     /// `clock_nanosleep` (115).
     ClockNanosleep(ClockNanosleepArgs<'f>),
+    /// `sched_setparam` (118).
+    SchedSetparam(SchedSetparamArgs),
+    /// `sched_setscheduler` (119).
+    SchedSetscheduler(SchedSetschedulerArgs),
+    /// `sched_getscheduler` (120).
+    SchedGetscheduler(SchedGetschedulerArgs),
+    /// `sched_getparam` (121).
+    SchedGetparam(SchedGetparamArgs<'f>),
+    /// `sched_setaffinity` (122).
+    SchedSetaffinity(SchedSetaffinityArgs<'f>),
     /// `sched_getaffinity` (123).
     SchedGetaffinity(SchedGetaffinityArgs<'f>),
+    /// `sched_yield` (124).
+    SchedYield,
+    /// `sched_get_priority_max` (125).
+    SchedGetPriorityMax(SchedGetPriorityMaxArgs),
+    /// `sched_get_priority_min` (126).
+    SchedGetPriorityMin(SchedGetPriorityMinArgs),
+    /// `sched_rr_get_interval` (127).
+    SchedRrGetInterval(SchedRrGetIntervalArgs<'f>),
     /// `kill` (129).
     Kill(KillArgs),
     /// `tkill` (130).
@@ -6557,6 +6672,10 @@ pub enum Syscall<'f> {
     RtSigpending(RtSigpendingArgs<'f>),
     /// `rt_sigtimedwait` (137).
     RtSigtimedwait(RtSigtimedwaitArgs<'f>),
+    /// `setpriority` (140).
+    Setpriority(SetpriorityArgs),
+    /// `getpriority` (141).
+    Getpriority(GetpriorityArgs),
     /// `setregid` (143).
     Setregid(SetregidArgs),
     /// `setgid` (144).
@@ -6595,6 +6714,8 @@ pub enum Syscall<'f> {
     Setrlimit(SetrlimitArgs),
     /// `umask` (166).
     Umask(UmaskArgs),
+    /// `getcpu` (168).
+    Getcpu(GetcpuArgs<'f>),
     /// `gettimeofday` (169).
     Gettimeofday(GettimeofdayArgs<'f>),
     /// `getpid` (172).
@@ -6786,7 +6907,16 @@ impl Syscall<'_> {
             Self::ClockGettime(_) => nr::CLOCK_GETTIME,
             Self::ClockGetres(_) => nr::CLOCK_GETRES,
             Self::ClockNanosleep(_) => nr::CLOCK_NANOSLEEP,
+            Self::SchedSetparam(_) => nr::SCHED_SETPARAM,
+            Self::SchedSetscheduler(_) => nr::SCHED_SETSCHEDULER,
+            Self::SchedGetscheduler(_) => nr::SCHED_GETSCHEDULER,
+            Self::SchedGetparam(_) => nr::SCHED_GETPARAM,
+            Self::SchedSetaffinity(_) => nr::SCHED_SETAFFINITY,
             Self::SchedGetaffinity(_) => nr::SCHED_GETAFFINITY,
+            Self::SchedYield => nr::SCHED_YIELD,
+            Self::SchedGetPriorityMax(_) => nr::SCHED_GET_PRIORITY_MAX,
+            Self::SchedGetPriorityMin(_) => nr::SCHED_GET_PRIORITY_MIN,
+            Self::SchedRrGetInterval(_) => nr::SCHED_RR_GET_INTERVAL,
             Self::Kill(_) => nr::KILL,
             Self::Tkill(_) => nr::TKILL,
             Self::Tgkill(_) => nr::TGKILL,
@@ -6796,6 +6926,8 @@ impl Syscall<'_> {
             Self::RtSigprocmask(_) => nr::RT_SIGPROCMASK,
             Self::RtSigpending(_) => nr::RT_SIGPENDING,
             Self::RtSigtimedwait(_) => nr::RT_SIGTIMEDWAIT,
+            Self::Setpriority(_) => nr::SETPRIORITY,
+            Self::Getpriority(_) => nr::GETPRIORITY,
             Self::Setregid(_) => nr::SETREGID,
             Self::Setgid(_) => nr::SETGID,
             Self::Setreuid(_) => nr::SETREUID,
@@ -6815,6 +6947,7 @@ impl Syscall<'_> {
             Self::Getrlimit(_) => nr::GETRLIMIT,
             Self::Setrlimit(_) => nr::SETRLIMIT,
             Self::Umask(_) => nr::UMASK,
+            Self::Getcpu(_) => nr::GETCPU,
             Self::Gettimeofday(_) => nr::GETTIMEOFDAY,
             Self::Getpid => nr::GETPID,
             Self::Getppid => nr::GETPPID,
@@ -7224,9 +7357,40 @@ pub(super) fn decode_args<'f>(
             req: Timespec::decode(r.input(a[2], Timespec::SIZE as u64)?),
             rem: if a[3] == 0 { None } else { Some(r.output(a[3], Timespec::SIZE as u64)?) },
         }),
+        nr::SCHED_SETPARAM => Syscall::SchedSetparam(SchedSetparamArgs {
+            pid: sint(a[0]),
+            priority: sint(a[1]),
+        }),
+        nr::SCHED_SETSCHEDULER => Syscall::SchedSetscheduler(SchedSetschedulerArgs {
+            pid: sint(a[0]),
+            policy: sint(a[1]),
+            priority: sint(a[2]),
+        }),
+        nr::SCHED_GETSCHEDULER => Syscall::SchedGetscheduler(SchedGetschedulerArgs {
+            pid: sint(a[0]),
+        }),
+        nr::SCHED_GETPARAM => Syscall::SchedGetparam(SchedGetparamArgs {
+            pid: sint(a[0]),
+            param: r.output(a[1], 4)?,
+        }),
+        nr::SCHED_SETAFFINITY => Syscall::SchedSetaffinity(SchedSetaffinityArgs {
+            pid: sint(a[0]),
+            mask: r.input(a[2], len(a[1]))?,
+        }),
         nr::SCHED_GETAFFINITY => Syscall::SchedGetaffinity(SchedGetaffinityArgs {
             pid: sint(a[0]),
             mask: r.output(a[2], len(a[1]))?,
+        }),
+        nr::SCHED_YIELD => Syscall::SchedYield,
+        nr::SCHED_GET_PRIORITY_MAX => Syscall::SchedGetPriorityMax(SchedGetPriorityMaxArgs {
+            policy: sint(a[0]),
+        }),
+        nr::SCHED_GET_PRIORITY_MIN => Syscall::SchedGetPriorityMin(SchedGetPriorityMinArgs {
+            policy: sint(a[0]),
+        }),
+        nr::SCHED_RR_GET_INTERVAL => Syscall::SchedRrGetInterval(SchedRrGetIntervalArgs {
+            pid: sint(a[0]),
+            interval: r.output(a[1], Timespec::SIZE as u64)?,
         }),
         nr::KILL => Syscall::Kill(KillArgs {
             pid: sint(a[0]),
@@ -7270,6 +7434,15 @@ pub(super) fn decode_args<'f>(
             info: if a[1] == 0 { None } else { Some(r.output(a[1], Siginfo::SIZE as u64)?) },
             timeout: if a[2] == 0 { None } else { Some(Timespec::decode(r.input(a[2], Timespec::SIZE as u64)?)) },
             sigsetsize: uint(a[3]),
+        }),
+        nr::SETPRIORITY => Syscall::Setpriority(SetpriorityArgs {
+            which: sint(a[0]),
+            who: sint(a[1]),
+            prio: sint(a[2]),
+        }),
+        nr::GETPRIORITY => Syscall::Getpriority(GetpriorityArgs {
+            which: sint(a[0]),
+            who: sint(a[1]),
         }),
         nr::SETREGID => Syscall::Setregid(SetregidArgs {
             rgid: owner_id(a[0]),
@@ -7340,6 +7513,10 @@ pub(super) fn decode_args<'f>(
         }),
         nr::UMASK => Syscall::Umask(UmaskArgs {
             mask: Mode::from_raw(a[0]),
+        }),
+        nr::GETCPU => Syscall::Getcpu(GetcpuArgs {
+            cpu: if a[0] == 0 { None } else { Some(r.output(a[0], 4)?) },
+            node: if a[1] == 0 { None } else { Some(r.output(a[1], 4)?) },
         }),
         nr::GETTIMEOFDAY => Syscall::Gettimeofday(GettimeofdayArgs {
             tv: if a[0] == 0 { None } else { Some(r.output(a[0], Timeval::SIZE as u64)?) },

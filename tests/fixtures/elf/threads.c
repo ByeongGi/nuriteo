@@ -38,6 +38,7 @@
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
+#include <sys/resource.h>
 #include <sys/time.h>
 #include <stdint.h>
 #include <sys/timerfd.h>
@@ -488,6 +489,35 @@ static int named_pipe(void) {
   return 0;
 }
 
+/* Nice values, policies and CPU affinity: kept, reported, and refused as Linux refuses. */
+static int scheduling(void) {
+  printf("nice %d\n", getpriority(PRIO_PROCESS, 0));
+  printf("raise it: %s\n", outcome(setpriority(PRIO_PROCESS, 0, 5)));
+  printf("nice %d\n", getpriority(PRIO_PROCESS, 0));
+  printf("lower it: %s\n", outcome(setpriority(PRIO_PROCESS, 0, 0)));
+  /* By system call: musl's wrappers of these four only fail. */
+  printf("policy %ld\n", syscall(SYS_sched_getscheduler, 0));
+  struct sched_param param = {.sched_priority = 10};
+  printf("real time: %s\n", outcome((int)syscall(SYS_sched_setscheduler, 0, SCHED_FIFO, &param)));
+  param.sched_priority = 0;
+  printf("batch: %s\n", outcome((int)syscall(SYS_sched_setscheduler, 0, SCHED_BATCH, &param)));
+  printf("policy %ld\n", syscall(SYS_sched_getscheduler, 0));
+  param.sched_priority = 7;
+  syscall(SYS_sched_getparam, 0, &param);
+  printf("priority %d, of %d to %d for SCHED_RR\n", param.sched_priority, sched_get_priority_min(SCHED_RR),
+         sched_get_priority_max(SCHED_RR));
+  cpu_set_t set;
+  CPU_ZERO(&set);
+  CPU_SET(0, &set);
+  printf("pin to CPU 0: %s\n", outcome(sched_setaffinity(0, sizeof set, &set)));
+  CPU_ZERO(&set);
+  sched_getaffinity(0, sizeof set, &set);
+  printf("%d CPU, running on %d\n", CPU_COUNT(&set), sched_getcpu());
+  CPU_ZERO(&set);
+  printf("no CPU: %s\n", outcome(sched_setaffinity(0, sizeof set, &set)));
+  return 0;
+}
+
 static int shared_mapping(void) {
   const char *path = "/tmp/threads-shared";
   int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
@@ -655,6 +685,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "timerfd") == 0) return timer_files();
   if (strcmp(mode, "signalfd") == 0) return signal_files();
   if (strcmp(mode, "fifo") == 0) return named_pipe();
+  if (strcmp(mode, "sched") == 0) return scheduling();
 #endif
   fprintf(stderr, "usage: threads main-exits|thread-exits|fork|many|work\n");
   return 2;

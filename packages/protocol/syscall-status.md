@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 155 |
-| enosys | 142 |
+| implemented | 167 |
+| enosys | 130 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -143,16 +143,16 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 115 | `clock_nanosleep` | implemented |
 | 116 | `syslog` | enosys |
 | 117 | `ptrace` | enosys |
-| 118 | `sched_setparam` | enosys |
-| 119 | `sched_setscheduler` | enosys |
-| 120 | `sched_getscheduler` | enosys |
-| 121 | `sched_getparam` | enosys |
-| 122 | `sched_setaffinity` | enosys |
+| 118 | `sched_setparam` | implemented |
+| 119 | `sched_setscheduler` | implemented |
+| 120 | `sched_getscheduler` | implemented |
+| 121 | `sched_getparam` | implemented |
+| 122 | `sched_setaffinity` | implemented |
 | 123 | `sched_getaffinity` | implemented |
-| 124 | `sched_yield` | enosys |
-| 125 | `sched_get_priority_max` | enosys |
-| 126 | `sched_get_priority_min` | enosys |
-| 127 | `sched_rr_get_interval` | enosys |
+| 124 | `sched_yield` | implemented |
+| 125 | `sched_get_priority_max` | implemented |
+| 126 | `sched_get_priority_min` | implemented |
+| 127 | `sched_rr_get_interval` | implemented |
 | 128 | `restart_syscall` | enosys |
 | 129 | `kill` | implemented |
 | 130 | `tkill` | implemented |
@@ -165,8 +165,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 137 | `rt_sigtimedwait` | implemented |
 | 138 | `rt_sigqueueinfo` | enosys |
 | 139 | `rt_sigreturn` | enosys |
-| 140 | `setpriority` | enosys |
-| 141 | `getpriority` | enosys |
+| 140 | `setpriority` | implemented |
+| 141 | `getpriority` | implemented |
 | 142 | `reboot` | not_planned |
 | 143 | `setregid` | implemented |
 | 144 | `setgid` | implemented |
@@ -193,7 +193,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 165 | `getrusage` | enosys |
 | 166 | `umask` | implemented |
 | 167 | `prctl` | enosys |
-| 168 | `getcpu` | enosys |
+| 168 | `getcpu` | implemented |
 | 169 | `gettimeofday` | implemented |
 | 170 | `settimeofday` | enosys |
 | 171 | `adjtimex` | enosys |

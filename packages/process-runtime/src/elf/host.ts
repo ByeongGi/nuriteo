@@ -1666,6 +1666,25 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   ],
   [NR.sched_getaffinity, pass(NR.sched_getaffinity, "i", "u", buffer(1))],
   [NR.sched_yield, nothing],
+  [NR.getpriority, pass(NR.getpriority, "i", "i")],
+  [NR.setpriority, pass(NR.setpriority, "i", "i", "i")],
+  // Linux passes the priority in a `struct sched_param`, which is one `int`.
+  [
+    NR.sched_setscheduler,
+    (host) =>
+      host.invoke(NR.sched_setscheduler, [host.int(0), host.int(1), host.fields(host.ptr(2), 4).getInt32(0, true)])
+  ],
+  [
+    NR.sched_setparam,
+    (host) => host.invoke(NR.sched_setparam, [host.int(0), host.fields(host.ptr(1), 4).getInt32(0, true)])
+  ],
+  [NR.sched_getscheduler, pass(NR.sched_getscheduler, "i")],
+  [NR.sched_getparam, pass(NR.sched_getparam, "i", { out: 4 })],
+  [NR.sched_get_priority_max, pass(NR.sched_get_priority_max, "i")],
+  [NR.sched_get_priority_min, pass(NR.sched_get_priority_min, "i")],
+  [NR.sched_rr_get_interval, pass(NR.sched_rr_get_interval, "i", { out: 16 })],
+  [NR.sched_setaffinity, pass(NR.sched_setaffinity, "i", "u", data(1))],
+  [NR.getcpu, pass(NR.getcpu, { out: 4, nullable: true }, { out: 4, nullable: true })],
   [NR.kill, pass(NR.kill, "i", "i")],
   [NR.tkill, pass(NR.tkill, "i", "i")],
   [NR.tgkill, pass(NR.tgkill, "i", "i", "i")],

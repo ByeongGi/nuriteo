@@ -4301,27 +4301,111 @@
     {
       "name": "sched_setparam",
       "nr": 118,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "keeps the priority of a thread under its policy. Linux passes it in a sched_param",
+      "args": [
+        {
+          "name": "pid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "priority",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "sched_setscheduler",
       "nr": 119,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "keeps the policy and priority of a thread; real-time policies are for root. Linux passes the priority in a sched_param",
+      "args": [
+        {
+          "name": "pid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "policy",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "priority",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "sched_getscheduler",
       "nr": 120,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the policy of a thread",
+      "args": [
+        {
+          "name": "pid",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "count",
+      "retName": "policy"
     },
     {
       "name": "sched_getparam",
       "nr": 121,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the priority of a thread, as a sched_param",
+      "args": [
+        {
+          "name": "pid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "param",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 4
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "sched_setaffinity",
       "nr": 122,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "keeps the CPUs of the mask that exist as what sched_getaffinity and getcpu report; a mask with none of them is EINVAL",
+      "args": [
+        {
+          "name": "pid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "mask"
+        },
+        {
+          "name": "mask",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "sched_getaffinity",
@@ -4354,22 +4438,64 @@
     {
       "name": "sched_yield",
       "nr": 124,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "returns at once: the host schedules the workers",
+      "args": [],
+      "ret": "zero"
     },
     {
       "name": "sched_get_priority_max",
       "nr": 125,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "99 for the real-time policies and 0 for the others",
+      "args": [
+        {
+          "name": "policy",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "count",
+      "retName": "priority"
     },
     {
       "name": "sched_get_priority_min",
       "nr": 126,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "1 for the real-time policies and 0 for the others",
+      "args": [
+        {
+          "name": "policy",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "count",
+      "retName": "priority"
     },
     {
       "name": "sched_rr_get_interval",
       "nr": 127,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "always 100 ms",
+      "args": [
+        {
+          "name": "pid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "interval",
+          "type": "struct",
+          "dir": "out",
+          "struct": "timespec",
+          "size": {
+            "struct": "timespec"
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "restart_syscall",
@@ -4642,12 +4768,46 @@
     {
       "name": "setpriority",
       "nr": 140,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "sets the nice value; a user may lower it only as far as RLIMIT_NICE allows. The value changes nothing about when the process runs",
+      "args": [
+        {
+          "name": "which",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "who",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "prio",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "getpriority",
       "nr": 141,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "20 less the lowest nice value of the processes named, as the Linux system call returns it",
+      "args": [
+        {
+          "name": "which",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "who",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "count",
+      "retName": "priority"
     },
     {
       "name": "reboot",
@@ -5063,7 +5223,31 @@
     {
       "name": "getcpu",
       "nr": 168,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the first CPU the caller may run on, and node 0",
+      "args": [
+        {
+          "name": "cpu",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 4
+          },
+          "written": "all",
+          "nullable": true
+        },
+        {
+          "name": "node",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 4
+          },
+          "written": "all",
+          "nullable": true
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "gettimeofday",
