@@ -4034,7 +4034,7 @@
       "name": "timerfd_settime",
       "nr": 86,
       "status": "implemented",
-      "doc": "TFD_TIMER_ABSTIME sets an absolute time on the timer's clock; TFD_TIMER_CANCEL_ON_SET is accepted and the wall clock is never set",
+      "doc": "TFD_TIMER_ABSTIME sets an absolute time on the timer's clock; with TFD_TIMER_CANCEL_ON_SET as well, on a wall clock, a read fails with ECANCELED once the wall clock was set",
       "args": [
         {
           "name": "fd",
@@ -4572,7 +4572,25 @@
     {
       "name": "clock_settime",
       "nr": 112,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "CLOCK_REALTIME only, by a process with CAP_SYS_TIME: the wall clock of this kernel, not of the host. Timers set to an absolute wall time move with it",
+      "args": [
+        {
+          "name": "clockid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "tp",
+          "type": "struct",
+          "dir": "in",
+          "struct": "timespec",
+          "size": {
+            "struct": "timespec"
+          }
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "clock_gettime",
@@ -5804,12 +5822,73 @@
     {
       "name": "settimeofday",
       "nr": 170,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "struct timeval; no bytes for none. The timezone comes apart, with whether there is one, and is kept for gettimeofday",
+      "args": [
+        {
+          "name": "tv",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "tv_size"
+          }
+        },
+        {
+          "name": "tv_size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "tv"
+        },
+        {
+          "name": "has_tz",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "minuteswest",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "dsttime",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "adjtimex",
       "nr": 171,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "struct timex in and out. Reading is for anyone; changes need CAP_SYS_TIME. ADJ_SETOFFSET steps the clock; the clock is never slewed",
+      "args": [
+        {
+          "name": "request",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "request_size"
+          }
+        },
+        {
+          "name": "request_size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "request"
+        },
+        {
+          "name": "state",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 208
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "count",
+      "retName": "clock_state"
     },
     {
       "name": "getpid",
@@ -7257,7 +7336,40 @@
     {
       "name": "clock_adjtime",
       "nr": 266,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "adjtimex for CLOCK_REALTIME",
+      "args": [
+        {
+          "name": "clockid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "request",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "request_size"
+          }
+        },
+        {
+          "name": "request_size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "request"
+        },
+        {
+          "name": "state",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 208
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "count",
+      "retName": "clock_state"
     },
     {
       "name": "syncfs",

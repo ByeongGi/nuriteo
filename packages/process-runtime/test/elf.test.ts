@@ -492,6 +492,22 @@ swapon: Operation not permitted
 swapoff: Operation not permitted
 `;
 
+/** `threads clock`: the wall clock is root's to set; `elf-root.test.ts` sets it. */
+const CLOCK = `clock_settime: Operation not permitted
+to no time at all: Invalid argument
+of the steady clock: Invalid argument
+of the CPU time: Invalid argument
+settimeofday: Operation not permitted
+with too many microseconds: Invalid argument
+adjtimex reads: ok
+the tick: 10000
+its time is the wall's: yes
+adjtimex changes: Operation not permitted
+the steady clock adjusted: EOPNOTSUPP
+a timer that hears of a set clock: ok
+nothing to hear yet: yes
+`;
+
 /** `threads sigio`: signal-driven I/O on a pipe and a socket. */
 const SIGIO = `the owner at first: 0
 with no owner: quiet
@@ -605,6 +621,10 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["sigio"], { encoding: "utf8" }).stdout, SIGIO, "sigio on the host");
   }
   console.log("  ok a file with O_ASYNC tells its owner with SIGIO that it became ready");
+  assert.equal(await run("clock", []), CLOCK);
+  if (process.platform === "linux") {
+    assert.equal(spawnSync(fixtures.threadsNative, ["clock"], { encoding: "utf8" }).stdout, CLOCK, "clock on the host");
+  }
   assert.equal(await run("admin", []), ADMIN);
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["admin"], { encoding: "utf8" }).stdout, ADMIN, "admin on the host");

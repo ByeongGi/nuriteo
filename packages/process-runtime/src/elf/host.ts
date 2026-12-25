@@ -1432,6 +1432,31 @@ function optional(host: ElfHost, index: number, size: number): [FrameArg, number
   return at === 0 ? [input(new Uint8Array(0)), 0] : [input(host.span(at, size)), size];
 }
 
+/** `sizeof(struct timex)`. */
+const TIMEX = 208;
+
+/** `adjtimex` and, with the clock first, `clock_adjtime`: the struct at argument `index` goes in and comes back. */
+function adjustClock(nr: number, index: number): Call {
+  return (host) => {
+    const at = host.ptr(index);
+    const request = input(host.span(at, TIMEX));
+    const lead = index === 0 ? [] : [host.int(0)];
+    return host.invoke(
+      nr,
+      [...lead, request, TIMEX, output(TIMEX)],
+      [{ addr: at, length: TIMEX, written: "all", unit: 1 }]
+    );
+  };
+}
+
+/** `settimeofday(tv, tz)`: the timezone goes as its two numbers. */
+function settimeofday(host: ElfHost): number {
+  const zoneAt = host.ptr(1);
+  const zone = zoneAt === 0 ? undefined : host.fields(zoneAt, 8);
+  const [west, dst] = zone === undefined ? [0, 0] : [zone.getInt32(0, true), zone.getInt32(4, true)];
+  return host.invoke(NR.settimeofday, [...optional(host, 0, 16), zone === undefined ? 0 : 1, west, dst]);
+}
+
 function mqGetsetattr(host: ElfHost): number {
   const old = host.ptr(2);
   if (old === 0) return host.invoke(NR.mq_getsetattr, [host.int(0), ...optional(host, 1, MQ_ATTR), 0]);
@@ -2170,6 +2195,10 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.getrusage, pass(NR.getrusage, "i", { out: RUSAGE_SIZE })],
   [NR.personality, pass(NR.personality, "u")],
   [NR.setfsuid, pass(NR.setfsuid, "u")],
+  [NR.clock_settime, (host) => host.invoke(NR.clock_settime, [host.int(0), timespecAt(host, host.ptr(1))])],
+  [NR.settimeofday, settimeofday],
+  [NR.adjtimex, adjustClock(NR.adjtimex, 0)],
+  [NR.clock_adjtime, adjustClock(NR.clock_adjtime, 1)],
   [NR.setfsgid, pass(NR.setfsgid, "u")],
   [NR.sethostname, nameOfSystem(NR.sethostname)],
   [NR.setdomainname, nameOfSystem(NR.setdomainname)],

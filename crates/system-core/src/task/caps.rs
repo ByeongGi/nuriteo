@@ -19,6 +19,7 @@ pub(crate) mod cap {
     pub(crate) const IPC_OWNER: u32 = 15;
     pub(crate) const SYS_PTRACE: u32 = 19;
     pub(crate) const SYS_ADMIN: u32 = 21;
+    pub(crate) const SYS_TIME: u32 = 25;
     pub(crate) const SYSLOG: u32 = 34;
     pub(crate) const SYS_NICE: u32 = 23;
     pub(crate) const SYS_RESOURCE: u32 = 24;

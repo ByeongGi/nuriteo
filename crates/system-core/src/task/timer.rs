@@ -82,6 +82,8 @@ pub(crate) struct Timer {
     pub(crate) interval: Timespec,
     /// When it next expires, on its clock; `None` while disarmed.
     pub(crate) expiry: Option<Timespec>,
+    /// Set to an absolute wall time: it moves when the wall clock is set.
+    pub(crate) absolute: bool,
     /// Expirations the last signal stood for besides the first: `timer_getoverrun`.
     pub(crate) overrun: i32,
 }
@@ -94,6 +96,7 @@ impl Timer {
             notify,
             interval: Timespec::default(),
             expiry: None,
+            absolute: false,
             overrun: 0,
         }
     }
@@ -164,6 +167,14 @@ impl Timers {
             return None;
         }
         (0..).find(|id| !self.timers.contains_key(&TimerId::Posix(*id)))
+    }
+
+    /// The wall clock went `delta` nanoseconds ahead: timers set to an absolute wall time are
+    /// due that much sooner.
+    pub(crate) fn clock_set(&mut self, delta: i128) {
+        for timer in self.timers.values_mut().filter(|timer| timer.absolute) {
+            timer.expiry = timer.expiry.map(|at| crate::time::shift(at, -delta));
+        }
     }
 
     /// What `execve` keeps: the interval timers. POSIX timers are deleted.

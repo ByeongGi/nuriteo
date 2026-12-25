@@ -43,7 +43,7 @@ impl Cx<'_> {
         if self.state.deadline.is_none() {
             let now = self.host.monotonic();
             let target = if wall {
-                time::add(now, time::remaining(req, self.host.now()))
+                time::add(now, time::remaining(req, self.now()))
             } else {
                 req
             };

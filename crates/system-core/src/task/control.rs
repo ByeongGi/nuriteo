@@ -551,7 +551,7 @@ impl Sys<'_> {
         for key in woken {
             self.wake(key);
         }
-        let seconds = self.host.now().tv_sec;
+        let seconds = self.vfs.clock.at(self.host.now()).tv_sec;
         for file in self.ipc.detach_all(pid, seconds) {
             self.vfs.release(Vnode::Inode(file));
         }

@@ -203,7 +203,7 @@ impl Cx<'_> {
         if !realtime {
             return at;
         }
-        let ahead = crate::time::remaining(at, self.host.now());
+        let ahead = crate::time::remaining(at, self.now());
         crate::time::add(self.host.monotonic(), ahead)
     }
 

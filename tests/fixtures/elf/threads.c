@@ -53,6 +53,7 @@
 #include <sys/xattr.h>
 #include <stdint.h>
 #include <sys/timerfd.h>
+#include <sys/timex.h>
 #include <sys/signalfd.h>
 #include <poll.h>
 #include <sys/epoll.h>
@@ -1152,6 +1153,44 @@ static int administration(void) {
   return 0;
 }
 
+/* The wall clock is an administrator's to set; anyone reads how it is kept. */
+static int wall_clock(void) {
+#ifdef __linux__
+  struct timespec now;
+  clock_gettime(CLOCK_REALTIME, &now);
+  printf("clock_settime: %s\n", outcome(clock_settime(CLOCK_REALTIME, &now)));
+  struct timespec bad = {now.tv_sec, 1000000000};
+  printf("to no time at all: %s\n", outcome(clock_settime(CLOCK_REALTIME, &bad)));
+  printf("of the steady clock: %s\n", outcome(clock_settime(CLOCK_MONOTONIC, &now)));
+  printf("of the CPU time: %s\n", outcome(clock_settime(CLOCK_PROCESS_CPUTIME_ID, &now)));
+  struct timeval day = {now.tv_sec, 0};
+  printf("settimeofday: %s\n", outcome((int)syscall(SYS_settimeofday, &day, NULL)));
+  day.tv_usec = 2000000;
+  printf("with too many microseconds: %s\n", outcome((int)syscall(SYS_settimeofday, &day, NULL)));
+
+  struct timex state;
+  memset(&state, 0, sizeof state);
+  printf("adjtimex reads: %s\n", adjtimex(&state) >= 0 ? "ok" : strerror(errno));
+  printf("the tick: %ld\n", (long)state.tick);
+  printf("its time is the wall's: %s\n", state.time.tv_sec - now.tv_sec <= 1 ? "yes" : "no");
+  memset(&state, 0, sizeof state);
+  state.modes = ADJ_STATUS;
+  printf("adjtimex changes: %s\n", outcome(adjtimex(&state) < 0 ? -1 : 0));
+  memset(&state, 0, sizeof state);
+  int adjusted = clock_adjtime(CLOCK_MONOTONIC, &state);
+  printf("the steady clock adjusted: %s\n", adjusted < 0 && errno == EOPNOTSUPP ? "EOPNOTSUPP" : "other");
+
+  int timer = timerfd_create(CLOCK_REALTIME, TFD_NONBLOCK);
+  struct itimerspec when = {{0, 0}, {now.tv_sec + 3600, 0}};
+  int how = TFD_TIMER_ABSTIME | TFD_TIMER_CANCEL_ON_SET;
+  printf("a timer that hears of a set clock: %s\n", outcome(timerfd_settime(timer, how, &when, NULL)));
+  uint64_t count;
+  printf("nothing to hear yet: %s\n", read(timer, &count, sizeof count) < 0 && errno == EAGAIN ? "yes" : "no");
+  close(timer);
+#endif
+  return 0;
+}
+
 static volatile sig_atomic_t io_signals;
 
 static void on_io(int number) {
@@ -1373,6 +1412,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "newcalls") == 0) return newer_calls();
   if (strcmp(mode, "mqueue") == 0) return message_queues();
   if (strcmp(mode, "highmem") == 0) return high_memory();
+  if (strcmp(mode, "clock") == 0) return wall_clock();
   if (strcmp(mode, "said") == 0) {
     printf("the new program: %s\n", argc > 2 ? argv[2] : "");
     return 0;
