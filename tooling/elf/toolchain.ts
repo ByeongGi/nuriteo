@@ -300,6 +300,38 @@ const ROOT_PACKAGES = {
     file: "python3-3.12.13-r0.apk",
     sha256: "0b86a52ad2a4f45517878e6b8dcc710b1a362aa0ca9986e3fd1327d4126aae8e"
   },
+  yaml: { file: "yaml-0.2.5-r2.apk", sha256: "3f921f00b3acb2c855668c2b0b3fc63b26ae48f0faa4a8d53b68b1f82c5e4539" },
+  libucontext: {
+    file: "libucontext-1.2-r3.apk",
+    sha256: "84b76b16d53df4fd73d4fca88068456a18cb771346e312b7b703a2bad8363ac2"
+  },
+  "ruby-libs": {
+    file: "ruby-libs-3.3.10-r0.apk",
+    sha256: "0fdfd3a8b90da2840e8fca93ba3fa0c9177c40f3de443c5ea037905e723c15cb"
+  },
+  ruby: { file: "ruby-3.3.10-r0.apk", sha256: "4c702b78418ea6f1e911c3ae581f8f8676571500699c40f3b5a84ca37e71f34c" },
+  libxml2: {
+    file: "libxml2-2.12.10-r0.apk",
+    sha256: "e79942af8ffea6ef6902d2adf02b45e9a270ec03756f9fdd0f0d834537db2c9d"
+  },
+  libedit: {
+    file: "libedit-20240517.3.1-r0.apk",
+    sha256: "b1a603e0e10cd5fc52e76527832739b92973e9f0ec3e94f7a98b721ff768caa4"
+  },
+  "argon2-libs": {
+    file: "argon2-libs-20190702-r5.apk",
+    sha256: "3e33f573638fe4d7e6f15873dbeb96624cfdce64e7e5033e7fe4108f80aed9c8"
+  },
+  "php83-common": {
+    file: "php83-common-8.3.36-r0.apk",
+    sha256: "f1a2e2e6269649e5950c5c80cbb04f52272230e01112d7c260b26e3d3e3cbf2b",
+    community: true
+  },
+  php83: {
+    file: "php83-8.3.36-r0.apk",
+    sha256: "cfdb6797403ce5b6b01c02a2da2abfee17ddc57cb244c3cc46c19805cb051939",
+    community: true
+  },
   pcre: { file: "pcre-8.45-r3.apk", sha256: "1ac55e6e04dd34383ed44206768ab18f9b6bd61844ed260d264fe8cce98edcd0" },
   nginx: { file: "nginx-1.26.3-r0.apk", sha256: "8d2b8a7f3be658837b18bc4222e3ee75d78d8d4fbed6e7302188239e33e55928" },
   redis: {
@@ -368,7 +400,18 @@ export const RUNTIME_ROOT: readonly RootPackage[] = [
   "libpanelw",
   "readline",
   "sqlite-libs",
-  "python3"
+  "python3",
+  "gmp",
+  "yaml",
+  "libucontext",
+  "ruby-libs",
+  "ruby",
+  "pcre2",
+  "libxml2",
+  "libedit",
+  "argon2-libs",
+  "php83-common",
+  "php83"
 ];
 
 /** Servers on the shell and the C library: nginx and Redis with the libraries they load. */
