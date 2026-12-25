@@ -14,11 +14,14 @@
  *   threads timers         POSIX timers by signal and by thread, an interval timer, an alarm
  *   threads missing        a system call the kernel lacks
  *   threads ids            the user and groups it runs as, changed as far as it may
+ *   threads mutexes        a priority-inheritance mutex, and a robust one whose owner ends
+ *   threads shared         what is written to a shared mapping of a file reaches the file
  */
 #ifdef __linux__
 #define _GNU_SOURCE
 #endif
 #include <pthread.h>
+#include <sched.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +30,8 @@
 
 #ifdef __linux__
 #include <errno.h>
+#include <sys/mman.h>
+#include <fcntl.h>
 #include <grp.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -154,6 +159,115 @@ static int ids(void) {
 }
 #endif
 
+#ifdef __linux__
+static pthread_mutex_t shared;
+static int total;
+
+static void *adds(void *arg) {
+  (void)arg;
+  for (int i = 0; i < 2000; i++) {
+    pthread_mutex_lock(&shared);
+    total++;
+    pthread_mutex_unlock(&shared);
+  }
+  return NULL;
+}
+
+/* Ends holding the mutex, by the system call itself: the C library gets no chance to let go. */
+static void *leaves(void *arg) {
+  pthread_mutex_lock(&shared);
+  __atomic_store_n((int *)arg, 1, __ATOMIC_SEQ_CST);
+  syscall(SYS_exit, 0);
+  return NULL;
+}
+
+static int mutexes(void) {
+  pthread_mutexattr_t attr;
+  pthread_t threads[4];
+  pthread_mutexattr_init(&attr);
+  said("priority inheritance", pthread_mutexattr_setprotocol(&attr, PTHREAD_PRIO_INHERIT) == 0 ? 0 : -1);
+  pthread_mutex_init(&shared, &attr);
+  for (int i = 0; i < 4; i++) pthread_create(&threads[i], NULL, adds, NULL);
+  for (int i = 0; i < 4; i++) pthread_join(threads[i], NULL);
+  printf("added %d\n", total);
+  fflush(stdout);
+  pthread_mutex_destroy(&shared);
+
+  said("robust", pthread_mutexattr_setrobust(&attr, PTHREAD_MUTEX_ROBUST) == 0 ? 0 : -1);
+  for (int pi = 0; pi < 2; pi++) {
+    pthread_mutexattr_setprotocol(&attr, pi ? PTHREAD_PRIO_INHERIT : PTHREAD_PRIO_NONE);
+    pthread_mutexattr_setpshared(&attr, PTHREAD_PROCESS_SHARED);
+    pthread_mutex_init(&shared, &attr);
+    int held = 0;
+    pthread_create(&threads[0], NULL, leaves, &held);
+    while (!__atomic_load_n(&held, __ATOMIC_SEQ_CST)) sched_yield();
+    int locked = pthread_mutex_lock(&shared);
+    printf("the owner ended: %s\n", locked == EOWNERDEAD ? "EOWNERDEAD" : locked == 0 ? "locked" : strerror(locked));
+    said("made consistent", pthread_mutex_consistent(&shared) == 0 ? 0 : -1);
+    said("unlocked", pthread_mutex_unlock(&shared) == 0 ? 0 : -1);
+    said("locked again", pthread_mutex_lock(&shared) == 0 ? 0 : -1);
+    pthread_mutex_unlock(&shared);
+    pthread_mutex_destroy(&shared);
+    fflush(stdout);
+  }
+  /* The thread that left is still counted by the C library; the process ends without it. */
+  _exit(0);
+}
+#endif
+
+#ifdef __linux__
+/* The eight bytes of the file at `at`, as text. */
+static const char *in_file(int fd, long at) {
+  static char texts[4][9];
+  static int next;
+  char *text = texts[next++ % 4];
+  memset(text, 0, 9);
+  if (pread(fd, text, 8, at) != 8) return "short";
+  return text;
+}
+
+static int shared_mapping(void) {
+  const char *path = "/tmp/threads-shared";
+  int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0 || ftruncate(fd, 8192 + 100) != 0) return 1;
+  int reader = open(path, O_RDONLY);
+  errno = 0;
+  void *refused = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, reader, 0);
+  printf("a file open for reading: %s\n", refused == MAP_FAILED ? strerror(errno) : "mapped");
+  char *map = mmap(NULL, 3 * 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (map == MAP_FAILED) return 1;
+  memcpy(map, "msync...", 8);
+  said("msync", msync(map, 4096, MS_SYNC));
+  printf("after msync: %s\n", in_file(reader, 0));
+  /* The second page is written through the descriptor and the third through the mapping. */
+  if (pwrite(fd, "pwrite..", 8, 4096) != 8) return 1;
+  memcpy(map + 8192, "munmap..", 8);
+  /* Past the end of the file: it stays in the mapping. */
+  memcpy(map + 8192 + 200, "beyond..", 8);
+  close(fd);
+  said("munmap", munmap(map, 3 * 4096));
+  printf("after munmap: %s %s %s\n", in_file(reader, 0), in_file(reader, 4096), in_file(reader, 8192));
+  struct stat status;
+  fstat(reader, &status);
+  printf("size %ld\n", (long)status.st_size);
+  fflush(stdout);
+  /* A child maps the file and leaves without unmapping it. */
+  pid_t child = fork();
+  if (child == 0) {
+    int again = open(path, O_RDWR);
+    char *theirs = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, again, 0);
+    if (theirs == MAP_FAILED) _exit(1);
+    memcpy(theirs, "child...", 8);
+    exit(0);
+  }
+  int ended;
+  waitpid(child, &ended, 0);
+  printf("after the child exits: %s\n", in_file(reader, 0));
+  unlink(path);
+  return 0;
+}
+#endif
+
 static int gate[2];
 
 /* Waits for a byte on the gate, so that what it prints comes after what the writer printed. */
@@ -273,6 +387,8 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "timers") == 0) return timers();
   if (strcmp(mode, "missing") == 0) return missing();
   if (strcmp(mode, "ids") == 0) return ids();
+  if (strcmp(mode, "mutexes") == 0) return mutexes();
+  if (strcmp(mode, "shared") == 0) return shared_mapping();
 #endif
   fprintf(stderr, "usage: threads main-exits|thread-exits|fork|many|work\n");
   return 2;

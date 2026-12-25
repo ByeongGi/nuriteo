@@ -23,6 +23,7 @@ import type { SyncInvoker, Sys } from "../../../protocol/src/sys/index.ts";
 import { fork } from "./fork.ts";
 import type { Cloned } from "./fork.ts";
 import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
+import { mapShared, releaseShared, syncAllShared, syncShared } from "./shared.ts";
 import type { Machine } from "./machine.ts";
 import { PAGE, pageUp } from "./space.ts";
 import type { Space } from "./space.ts";
@@ -133,6 +134,17 @@ const FUTEX_WAIT = 0;
 const FUTEX_WAKE = 1;
 const FUTEX_REQUEUE = 3;
 const FUTEX_CMP_REQUEUE = 4;
+const FUTEX_LOCK_PI = 6;
+const FUTEX_UNLOCK_PI = 7;
+const FUTEX_TRYLOCK_PI = 8;
+/** The word of a priority-inheritance or robust futex: its owner's task id and two marks. */
+const FUTEX_TID = 0x3fff_ffff;
+const FUTEX_OWNER_DIED = 0x4000_0000;
+const FUTEX_WAITERS = 0x8000_0000 | 0;
+/** `struct robust_list_head`: the first entry, the offset of the word from an entry, the entry being changed. */
+const ROBUST_HEAD = 24;
+/** The most entries of a robust list the kernel walks (`ROBUST_LIST_LIMIT`). */
+const ROBUST_LIMIT = 2048;
 const FUTEX_WAIT_BITSET = 9;
 const FUTEX_WAKE_BITSET = 10;
 const FUTEX_CLOCK_REALTIME = 256;
@@ -238,6 +250,10 @@ export class ElfHost {
   #trampoline = 0;
   /** Where this thread's end is announced: `set_tid_address`, or `clone`'s `CLONE_CHILD_CLEARTID`. */
   clearTid = 0;
+  /** `set_robust_list`: the head of the list of the robust futexes this thread holds, or 0. */
+  robustList = 0;
+  /** This thread's task id, once asked. */
+  #tid = 0;
   /** The calls the kernel lacks that this thread was already told of. */
   readonly #reported = new Set<number>();
   /** The block of a thread's hart, to give back when it ends; 0 for the first thread. */
@@ -283,6 +299,8 @@ export class ElfHost {
    * last thread to leave ends the process, as libc has it do.
    */
   exit(code: number): never {
+    this.#leaveRobust();
+    syncAllShared(this);
     const { clearTid } = this;
     if (clearTid !== 0 && clearTid % 4 === 0 && clearTid + 4 <= this.machine.size) {
       Atomics.store(this.machine.words, clearTid / 4, 0);
@@ -300,6 +318,59 @@ export class ElfHost {
     this.invoke(NR.rt_sigprocmask, [SIG.SIG_SETMASK, input(new Uint8Array(SIGSET_SIZE).fill(0xff)), 0, SIGSET_SIZE]);
     // Until another thread ends the process, which stops this worker.
     for (;;) this.invoke(NR.ppoll, [0, 0, 0, 0, SIGSET_SIZE]);
+  }
+
+  /** This thread's task id. */
+  get tid(): number {
+    if (this.#tid === 0) this.#tid = this.invoke(NR.gettid, []);
+    return this.#tid;
+  }
+
+  /**
+   * What the kernel does with a thread's robust list when the thread ends: every futex on it
+   * that the thread still owns is marked `FUTEX_OWNER_DIED` and one waiter is woken, which
+   * then gets `EOWNERDEAD` from libc. A list that is not in mapped memory is left alone, as
+   * a fault in it is on Linux.
+   */
+  #leaveRobust(): void {
+    const head = this.robustList;
+    const { space, machine } = this;
+    const word = (addr: number): number | undefined => {
+      if (addr < PAGE || addr % 8 !== 0 || !space.has(addr, 8)) return undefined;
+      const value = machine.view.getBigUint64(addr, true);
+      return value >> 32n === 0n ? Number(value) : undefined;
+    };
+    if (head < PAGE || !space.has(head, ROBUST_HEAD)) return;
+    const first = word(head);
+    if (first === undefined) return;
+    // The word of a futex is often before its entry: the offset is signed.
+    const offset = Number(machine.view.getBigInt64(head + 8, true));
+    const pending = word(head + 16);
+    const { tid } = this;
+    // The low bit of an entry marks a priority-inheritance futex.
+    const at = (entry: number): number => entry - (entry % 2);
+    const died = (entry: number): void => {
+      const addr = at(entry) + offset;
+      if (addr < PAGE || addr % 4 !== 0 || !space.has(addr, 4)) return;
+      const { words } = machine;
+      for (;;) {
+        const old = Atomics.load(words, addr / 4);
+        if ((old & FUTEX_TID) !== tid) return;
+        if (Atomics.compareExchange(words, addr / 4, old, (old & FUTEX_WAITERS) | FUTEX_OWNER_DIED) !== old) continue;
+        space.noteWake(addr);
+        // A plain futex wakes one waiter; those of a priority-inheritance futex all look again.
+        Atomics.notify(words, addr / 4, entry % 2 === 0 ? 1 : undefined);
+        return;
+      }
+    };
+    let entry = first;
+    for (let count = 0; at(entry) !== head && count < ROBUST_LIMIT; count += 1) {
+      const next = word(at(entry));
+      if (next === undefined) break;
+      if (entry !== pending) died(entry);
+      entry = next;
+    }
+    if (pending !== undefined && pending !== 0) died(pending);
   }
 
   /** `clone` as a thread: a hart of its own on this memory, in a worker of its own. */
@@ -764,11 +835,12 @@ function mmap(host: ElfHost): number {
   if (length === 0 || offset % PAGE !== 0) return -ERRNO.EINVAL;
   if (length > host.bytes.byteLength) return -ERRNO.ENOMEM;
   const anonymous = (flags & MAP_ANONYMOUS) !== 0;
-  // A shared mapping of a file would have to write back to it, which nothing here does.
-  if (!anonymous && (flags & MAP_SHARED) !== 0 && (prot & PROT_WRITE) !== 0) return -ERRNO.ENODEV;
+  // What the program writes to a shared mapping of a file goes back to the file (elf/shared.ts).
+  const shared = !anonymous && (flags & MAP_SHARED) !== 0 && (prot & PROT_WRITE) !== 0;
   let at: number | undefined;
   if ((flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) !== 0) {
     if ((flags & MAP_FIXED_NOREPLACE) !== 0 && !host.space.free(hint, hint + pageUp(length))) return -ERRNO.EEXIST;
+    releaseShared(host, hint, length);
     if (!host.space.mapAt(hint, length)) return -ERRNO.ENOMEM;
     at = hint;
   } else at = host.space.map(length);
@@ -776,6 +848,11 @@ function mmap(host: ElfHost): number {
   if (!anonymous) {
     try {
       loadFile(host, fd, offset, at, length);
+      const failed = shared ? mapShared(host, fd, offset, at, length) : 0;
+      if (failed !== 0) {
+        host.space.unmap(at, length);
+        return failed;
+      }
     } catch (error) {
       host.space.unmap(at, length);
       throw error;
@@ -795,6 +872,8 @@ function mremap(host: ElfHost): number {
   const [old, oldLength, newLength, flags] = [host.ptr(0), pageUp(host.count(1)), pageUp(host.count(2)), host.int(3)];
   if (old % PAGE !== 0 || newLength === 0) return -ERRNO.EINVAL;
   if (!host.space.has(old, oldLength)) return -ERRNO.EFAULT;
+  // A shared file mapping that is resized or moved is written back and is the program's own from then on.
+  releaseShared(host, old, oldLength);
   if (newLength <= oldLength) {
     host.space.unmap(old + newLength, oldLength - newLength);
     return old;
@@ -860,6 +939,16 @@ function futex(host: ElfHost): number {
     host.space.noteWake(addr);
     return Atomics.notify(words, index);
   }
+  if (command === FUTEX_LOCK_PI || command === FUTEX_TRYLOCK_PI) return lockPi(host, addr, command === FUTEX_LOCK_PI);
+  if (command === FUTEX_UNLOCK_PI) {
+    const old = Atomics.load(words, index);
+    if ((old & FUTEX_TID) !== host.tid) return -ERRNO.EPERM;
+    // Whoever waits takes the futex itself when it looks again, and leaves the mark of waiters on it.
+    Atomics.store(words, index, 0);
+    host.space.noteWake(addr);
+    Atomics.notify(words, index);
+    return 0;
+  }
   if (command !== FUTEX_WAIT && command !== FUTEX_WAIT_BITSET) return -ERRNO.ENOSYS;
   const wakes = host.space.wakes(addr);
   if (Atomics.load(words, index) !== value) return -ERRNO.EAGAIN;
@@ -881,6 +970,42 @@ function futex(host: ElfHost): number {
     if (ended === "timed-out") left -= slice;
     // Whatever the word holds by now, the wait goes on: only a wake ends it.
     expected = Atomics.load(words, index);
+  }
+}
+
+/**
+ * `FUTEX_LOCK_PI` and `FUTEX_TRYLOCK_PI`: the word holds its owner's task id, and the kernel
+ * is asked only when it is taken. The caller gets the futex when the word has no owner; it
+ * keeps `FUTEX_OWNER_DIED`, from which libc reports `EOWNERDEAD`. A caller that had to wait
+ * leaves `FUTEX_WAITERS` in the word, so that the unlock comes here and wakes the others.
+ *
+ * No task has a priority to lend here, so nothing is inherited. An owner that ended without
+ * its robust list naming the futex is waited for, where Linux answers `ESRCH`.
+ */
+function lockPi(host: ElfHost, addr: number, wait: boolean): number {
+  const { words } = host.machine;
+  const index = addr / 4;
+  const { tid } = host;
+  const timeout = wait ? host.ptr(3) : 0;
+  let waited = false;
+  for (;;) {
+    const old = Atomics.load(words, index);
+    const owner = old & FUTEX_TID;
+    if (owner === 0) {
+      const mine = tid | (old & (FUTEX_OWNER_DIED | FUTEX_WAITERS)) | (waited ? FUTEX_WAITERS : 0);
+      if (Atomics.compareExchange(words, index, old, mine) === old) return 0;
+      continue;
+    }
+    if (owner === tid) return -ERRNO.EDEADLK;
+    if (!wait) return -ERRNO.EAGAIN;
+    const marked = old | FUTEX_WAITERS;
+    if (marked !== old && Atomics.compareExchange(words, index, old, marked) !== old) continue;
+    // The time is a point on the realtime clock.
+    const left = timeout === 0 ? Number.POSITIVE_INFINITY : millisUntil(host, timeout, CLOCK_REALTIME);
+    if (left <= 0) return -ERRNO.ETIMEDOUT;
+    if (host.process.pending()) return -ERRNO.EINTR;
+    waited = true;
+    Atomics.wait(words, index, marked, Math.min(left, FUTEX_SLICE_MS));
   }
 }
 
@@ -1103,6 +1228,7 @@ function strings(host: ElfHost, at: number): string[] {
 /** `execve`: on success the kernel replaces this runner, and the call never returns. */
 function execve(host: ElfHost): number {
   const path = host.cstring(host.ptr(0)).slice(0, -1);
+  syncAllShared(host);
   return host.sys.nuriteo_exec(AT.AT_FDCWD, path, {
     argv: strings(host, host.ptr(1)),
     envp: strings(host, host.ptr(2))
@@ -1192,6 +1318,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     NR.exit_group,
     (host) => {
       if (host.space.report) host.sys.write(2, new TextEncoder().encode(`translator: ${host.space.merges} merges\n`));
+      syncAllShared(host);
       return host.process.exitGroup(host.int(0));
     }
   ],
@@ -1211,7 +1338,26 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       return host.invoke(NR.gettid, []);
     }
   ],
-  [NR.set_robust_list, nothing],
+  [
+    NR.set_robust_list,
+    (host) => {
+      if (host.long(1) !== ROBUST_HEAD) return -ERRNO.EINVAL;
+      host.robustList = host.ptr(0);
+      return 0;
+    }
+  ],
+  [
+    NR.get_robust_list,
+    (host) => {
+      // Another thread's list is its host's to know; only the caller's own is answered.
+      const pid = host.int(0);
+      if (pid !== 0 && pid !== host.tid) return -ERRNO.ESRCH;
+      const [head, length] = [host.fields(host.ptr(1), 8), host.fields(host.ptr(2), 8)];
+      head.setBigUint64(0, BigInt(host.robustList), true);
+      length.setBigUint64(0, BigInt(ROBUST_HEAD), true);
+      return 0;
+    }
+  ],
   [NR.futex, futex],
   [NR.nanosleep, (host) => host.invoke(NR.nanosleep, [timespecAt(host, host.ptr(0)), 0])],
   [NR.clock_gettime, pass(NR.clock_gettime, "i", { out: 16 })],
@@ -1302,11 +1448,23 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.clone, clone],
   [NR.execve, execve],
   [NR.brk, (host) => host.space.brk(host.ptr(0))],
-  [NR.munmap, (host) => (host.space.unmap(host.ptr(0), host.count(1)) ? 0 : -ERRNO.ENOMEM)],
+  [
+    NR.munmap,
+    (host) => {
+      releaseShared(host, host.ptr(0), host.count(1));
+      return host.space.unmap(host.ptr(0), host.count(1)) ? 0 : -ERRNO.ENOMEM;
+    }
+  ],
   [NR.mremap, mremap],
   [NR.mmap, mmap],
   [NR.mprotect, mprotect],
-  [NR.msync, nothing],
+  [
+    NR.msync,
+    (host) => {
+      syncShared(host, host.ptr(0), host.count(1));
+      return 0;
+    }
+  ],
   [NR.mlock, nothing],
   [NR.munlock, nothing],
   [NR.madvise, madvise],
