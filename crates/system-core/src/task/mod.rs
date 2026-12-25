@@ -335,6 +335,8 @@ pub(crate) struct Process {
     pub(crate) umask: Mode,
     /// The nice value, -20 to 19: kept and reported, with no effect on scheduling.
     pub(crate) nice: i32,
+    /// `PR_SET_DUMPABLE`: kept and reported. No core is dumped either way.
+    pub(crate) dumpable: bool,
     pub(crate) fds: FdTable,
     pub(crate) cred: Cred,
     pub(crate) limits: Limits,
@@ -442,6 +444,7 @@ impl Tasks {
                 cwd: init_cwd,
                 umask: Mode::new(DEFAULT_UMASK),
                 nice: 0,
+                dumpable: true,
                 fds: FdTable::default(),
                 cred: Cred::ROOT,
                 limits: Limits::boot(),
@@ -483,6 +486,7 @@ impl Tasks {
             cwd: from.cwd,
             umask: from.umask,
             nice: from.nice,
+            dumpable: from.dumpable,
             fds: child.fds,
             cred: match child.cred {
                 Some(cred) => cred,

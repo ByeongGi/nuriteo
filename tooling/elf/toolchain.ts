@@ -299,10 +299,20 @@ const ROOT_PACKAGES = {
   python3: {
     file: "python3-3.12.13-r0.apk",
     sha256: "0b86a52ad2a4f45517878e6b8dcc710b1a362aa0ca9986e3fd1327d4126aae8e"
+  },
+  pcre: { file: "pcre-8.45-r3.apk", sha256: "1ac55e6e04dd34383ed44206768ab18f9b6bd61844ed260d264fe8cce98edcd0" },
+  nginx: { file: "nginx-1.26.3-r0.apk", sha256: "8d2b8a7f3be658837b18bc4222e3ee75d78d8d4fbed6e7302188239e33e55928" },
+  redis: {
+    file: "redis-7.2.9-r0.apk",
+    sha256: "29fc806bdd573bb73f3aee3b4d149d36c12dd07da1cd71dedb5e1032c44ddd49",
+    community: true
   }
 } as const;
 
 export type RootPackage = keyof typeof ROOT_PACKAGES;
+
+/** A package file and its digest; `community` when it is in that repository and not in `main`. */
+type PinnedPackage = { readonly file: string; readonly sha256: string; readonly community?: boolean };
 
 /** The root file system the tests unpack, in an order that puts what a package needs before it. */
 export const GCC_ROOT: readonly RootPackage[] = [
@@ -361,12 +371,26 @@ export const RUNTIME_ROOT: readonly RootPackage[] = [
   "python3"
 ];
 
+/** Servers on the shell and the C library: nginx and Redis with the libraries they load. */
+export const SERVER_ROOT: readonly RootPackage[] = [
+  "musl",
+  "busybox",
+  "busybox-binsh",
+  "zlib",
+  "pcre",
+  "libcrypto3",
+  "libssl3",
+  "nginx",
+  "redis"
+];
+
 /** The apk of each package, fetched and checked first when it is not there (about 65 MB in all). */
 export function fetchAlpineRoot(packages: readonly RootPackage[] = GCC_ROOT): string[] {
   return packages.map((name) => {
-    const { file, sha256 } = ROOT_PACKAGES[name];
+    const { file, sha256, community }: PinnedPackage = ROOT_PACKAGES[name];
     const apk = path.join(TOOLCHAIN, "alpine-root", file);
-    if (!fs.existsSync(apk)) fetchChecked(`${ALPINE}/${file}`, apk, sha256);
+    const repository = community === true ? ALPINE.replace("/main/", "/community/") : ALPINE;
+    if (!fs.existsSync(apk)) fetchChecked(`${repository}/${file}`, apk, sha256);
     return apk;
   });
 }

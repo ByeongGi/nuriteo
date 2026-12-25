@@ -500,6 +500,8 @@ fn flag_values_match_libc() {
     assert_eq!(abi::fcntl::FD_CLOEXEC, libc::FD_CLOEXEC as u32, "FD_CLOEXEC");
     assert_eq!(abi::fcntl::F_SETPIPE_SZ, libc::F_SETPIPE_SZ as u32, "F_SETPIPE_SZ");
     assert_eq!(abi::fcntl::F_GETPIPE_SZ, libc::F_GETPIPE_SZ as u32, "F_GETPIPE_SZ");
+    assert_eq!(abi::fcntl::F_SETOWN, libc::F_SETOWN as u32, "F_SETOWN");
+    assert_eq!(abi::fcntl::F_GETOWN, libc::F_GETOWN as u32, "F_GETOWN");
     assert_eq!(abi::fcntl::F_GETLK, libc::F_GETLK as u32, "F_GETLK");
     assert_eq!(abi::fcntl::F_SETLK, libc::F_SETLK as u32, "F_SETLK");
     assert_eq!(abi::fcntl::F_SETLKW, libc::F_SETLKW as u32, "F_SETLKW");

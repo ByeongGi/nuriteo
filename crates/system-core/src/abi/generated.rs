@@ -1633,6 +1633,10 @@ pub mod fcntl {
     pub const F_SETPIPE_SZ: u32 = 1031;
     /// `F_GETPIPE_SZ`.
     pub const F_GETPIPE_SZ: u32 = 1032;
+    /// `F_SETOWN`.
+    pub const F_SETOWN: u32 = 8;
+    /// `F_GETOWN`.
+    pub const F_GETOWN: u32 = 9;
     /// `F_GETLK`.
     pub const F_GETLK: u32 = 5;
     /// `F_SETLK`.

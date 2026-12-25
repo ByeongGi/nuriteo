@@ -399,6 +399,18 @@ fn kernel_time(time: system_storage::Timespec) -> Timespec {
     }
 }
 
+/// Whom `SIGIO` of an open file goes to, and on whose behalf.
+#[derive(Debug)]
+pub(crate) struct Owner {
+    pub(crate) file: std::rc::Weak<crate::file::OpenFile>,
+    /// A process, or as a negative number a process group.
+    pub(crate) to: i32,
+    /// The real and effective user of the process that named the owner: the signal reaches
+    /// only processes that user could signal.
+    pub(crate) uid: u32,
+    pub(crate) euid: u32,
+}
+
 #[derive(Debug)]
 pub(crate) struct Vfs {
     mounts: Vec<Mount>,
@@ -421,6 +433,9 @@ pub(crate) struct Vfs {
     pub(crate) locks: locks::Locks,
     /// The named pipes that are open or being opened.
     pub(crate) fifos: BTreeMap<InodeId, Fifo>,
+    /// The owners `F_SETOWN` gave open files: whom `SIGIO` goes to when a file with `O_ASYNC`
+    /// becomes ready.
+    pub(crate) owners: Vec<Owner>,
     /// Extended attributes, by inode and name, for as long as the inode lives.
     pub(crate) xattrs: BTreeMap<InodeId, BTreeMap<Vec<u8>, Vec<u8>>>,
     /// The open timerfds, which the tick expires.
@@ -460,6 +475,7 @@ impl Vfs {
             last_link: BTreeMap::new(),
             locks: locks::Locks::default(),
             fifos: BTreeMap::new(),
+            owners: Vec::new(),
             xattrs: BTreeMap::new(),
             timerfds: crate::file::timerfd::TimerFds::default(),
             pidfds: crate::file::signalfd::PidFds::default(),

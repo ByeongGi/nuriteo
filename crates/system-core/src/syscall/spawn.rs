@@ -150,6 +150,7 @@ impl Cx<'_> {
             .cred
             .caps
             .after_exec(process.cred.ruid, process.cred.uid);
+        process.dumpable = true;
         process.image = image.clone();
     }
 
