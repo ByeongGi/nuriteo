@@ -13,7 +13,11 @@
  *
  *   threads timers         POSIX timers by signal and by thread, an interval timer, an alarm
  *   threads missing        a system call the kernel lacks
+ *   threads ids            the user and groups it runs as, changed as far as it may
  */
+#ifdef __linux__
+#define _GNU_SOURCE
+#endif
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,7 +27,9 @@
 
 #ifdef __linux__
 #include <errno.h>
+#include <grp.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/time.h>
 #include <time.h>
@@ -106,6 +112,44 @@ static int missing(void) {
   errno = 0;
   long result = syscall(SYS_personality, 0xffffffffUL);
   printf("personality %ld %s\n", result, strerror(errno));
+  return 0;
+}
+
+static void said(const char *what, int result) {
+  const char *how = result == 0 ? "ok" : strerror(errno);
+  printf("%s: %s\n", what, how);
+}
+
+static void users(void) {
+  uid_t real, effective, saved;
+  getresuid(&real, &effective, &saved);
+  printf("users %u %u %u\n", (unsigned)real, (unsigned)effective, (unsigned)saved);
+}
+
+/* What root may do and a user may not, and root becoming a user: for a while, then for good. */
+static int ids(void) {
+  const char *made = "/usr/made-by-ids";
+  users();
+  said("mkdir in /usr", mkdir(made, 0755));
+  rmdir(made);
+  gid_t wanted[2] = {1000, 27};
+  said("setgroups", setgroups(2, wanted));
+  said("seteuid 1000", seteuid(1000));
+  users();
+  said("mkdir in /usr", mkdir(made, 0755));
+  said("the real user may write /usr", access("/usr", W_OK));
+  said("seteuid 0", seteuid(0));
+  said("setgid 1000", setgid(1000));
+  said("setuid 1000", setuid(1000));
+  users();
+  gid_t real, effective, saved, groups[8];
+  getresgid(&real, &effective, &saved);
+  printf("groups %u %u %u and", (unsigned)real, (unsigned)effective, (unsigned)saved);
+  int count = getgroups(8, groups);
+  for (int index = 0; index < count; index += 1) printf(" %u", (unsigned)groups[index]);
+  printf("\n");
+  said("setuid 0", setuid(0));
+  said("mkdir in /usr", mkdir(made, 0755));
   return 0;
 }
 #endif
@@ -228,6 +272,7 @@ int main(int argc, char **argv) {
 #ifdef __linux__
   if (strcmp(mode, "timers") == 0) return timers();
   if (strcmp(mode, "missing") == 0) return missing();
+  if (strcmp(mode, "ids") == 0) return ids();
 #endif
   fprintf(stderr, "usage: threads main-exits|thread-exits|fork|many|work\n");
   return 2;

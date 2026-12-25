@@ -125,7 +125,7 @@ impl Cx<'_> {
         if !created && !attr.permits(cred, want) {
             return Err(Errno::EACCES);
         }
-        if flags.has(open::O_NOATIME) && attr.uid != cred.uid {
+        if flags.has(open::O_NOATIME) && !cred.owns(attr.uid) {
             return Err(Errno::EPERM);
         }
         let truncate = flags.has(open::O_TRUNC) && !created && attr.kind == FileType::Regular;
@@ -453,16 +453,28 @@ impl Cx<'_> {
         flags: Option<AtFlags>,
     ) -> SysResult {
         let has = |flag| flags.is_some_and(|flags| flags.has(flag));
-        let node = self.resolve_or_empty(
-            dirfd,
-            path,
-            has(at::AT_EMPTY_PATH),
-            follow_unless(has(at::AT_SYMLINK_NOFOLLOW)),
-        )?;
-        if !self.walker().permits(node, mode.bits()) {
-            return Err(Errno::EACCES);
+        // Without `AT_EACCESS` the question is what the real user may do, on the way to the
+        // file as well: the check runs as that user, as Linux runs it under other credentials.
+        let cred = self.cred();
+        if !has(at::AT_EACCESS) {
+            self.proc_mut().cred = cred.real();
         }
-        Ok(0)
+        let allowed = self
+            .resolve_or_empty(
+                dirfd,
+                path,
+                has(at::AT_EMPTY_PATH),
+                follow_unless(has(at::AT_SYMLINK_NOFOLLOW)),
+            )
+            .and_then(|node| {
+                if self.walker().permits(node, mode.bits()) {
+                    Ok(0)
+                } else {
+                    Err(Errno::EACCES)
+                }
+            });
+        self.proc_mut().cred = cred;
+        allowed
     }
 
     pub(super) fn fchmodat(&mut self, a: FchmodatArgs<'_>) -> SysResult {
@@ -503,7 +515,7 @@ impl Cx<'_> {
             return Ok(0);
         }
         let walker = self.walker();
-        let owner = walker.attr(node).uid == self.cred().uid;
+        let owner = self.cred().owns(walker.attr(node).uid);
         match times {
             Some(_) if !owner => return Err(Errno::EPERM),
             None if !owner && !walker.permits(node, MAY_WRITE) => return Err(Errno::EACCES),

@@ -4500,42 +4500,186 @@
     {
       "name": "setregid",
       "nr": 143,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "rgid",
+          "type": "owner_id",
+          "dir": "in"
+        },
+        {
+          "name": "egid",
+          "type": "owner_id",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "setgid",
       "nr": 144,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "gid",
+          "type": "owner_id",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "setreuid",
       "nr": 145,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "ruid",
+          "type": "owner_id",
+          "dir": "in"
+        },
+        {
+          "name": "euid",
+          "type": "owner_id",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "setuid",
       "nr": 146,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "uid",
+          "type": "owner_id",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "setresuid",
       "nr": 147,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "ruid",
+          "type": "owner_id",
+          "dir": "in"
+        },
+        {
+          "name": "euid",
+          "type": "owner_id",
+          "dir": "in"
+        },
+        {
+          "name": "suid",
+          "type": "owner_id",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "getresuid",
       "nr": 148,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "ruid",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 4
+          },
+          "written": "all",
+          "records": "i32"
+        },
+        {
+          "name": "euid",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 4
+          },
+          "written": "all",
+          "records": "i32"
+        },
+        {
+          "name": "suid",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 4
+          },
+          "written": "all",
+          "records": "i32"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "setresgid",
       "nr": 149,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "rgid",
+          "type": "owner_id",
+          "dir": "in"
+        },
+        {
+          "name": "egid",
+          "type": "owner_id",
+          "dir": "in"
+        },
+        {
+          "name": "sgid",
+          "type": "owner_id",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "getresgid",
       "nr": 150,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "rgid",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 4
+          },
+          "written": "all",
+          "records": "i32"
+        },
+        {
+          "name": "egid",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 4
+          },
+          "written": "all",
+          "records": "i32"
+        },
+        {
+          "name": "sgid",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 4
+          },
+          "written": "all",
+          "records": "i32"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "setfsuid",
@@ -4644,7 +4788,24 @@
     {
       "name": "setgroups",
       "nr": 159,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "size",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "list",
+          "type": "struct_array",
+          "dir": "in",
+          "struct": "gid",
+          "count": {
+            "arg": "size"
+          }
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "uname",

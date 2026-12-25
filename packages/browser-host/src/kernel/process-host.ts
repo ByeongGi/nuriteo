@@ -130,9 +130,12 @@ export class ProcessHost {
     return host;
   }
 
-  /** A process with no runner, under `parent` (default: init), for a client such as the main thread. */
-  spawn(parent: number = INIT_TASK): OpenedChannel {
-    const opened = this.kernel.spawn(parent);
+  /**
+   * A process with no runner, under `parent` (default: init), for a client such as the main thread.
+   * With `root` it runs as root.
+   */
+  spawn(parent: number = INIT_TASK, root = false): OpenedChannel {
+    const opened = this.kernel.spawn(parent, root);
     this.#processes.set(opened.task, {
       pid: opened.task,
       tasks: new Map([[opened.task, words(opened.endpoint)]]),

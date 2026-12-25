@@ -411,6 +411,12 @@ impl<'f> Regions<'f> {
         self.output(ptr, count * size as u64)
     }
 
+    /// `count` records of `size` bytes the caller passes in; a count below zero is none.
+    pub(super) fn input_array(&self, ptr: i64, count: i64, size: usize) -> Result<&'f [u8], Errno> {
+        let count = u64::try_from(sint(count)).unwrap_or(0);
+        self.input(ptr, count * size as u64)
+    }
+
     /// A socket address of `len` bytes, as Linux `move_addr_to_kernel` checks it: a length
     /// below zero or above `sockaddr_storage` is `EINVAL`.
     pub(super) fn sockaddr(&self, ptr: i64, len: i64) -> Result<&'f [u8], Errno> {

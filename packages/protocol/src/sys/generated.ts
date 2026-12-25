@@ -910,13 +910,19 @@ export type Gid = {
   readonly gid: number;
 };
 
-export const Gid: StructDecoder<Gid> = {
+export const Gid: StructCodec<Gid> = {
   size: 4,
   decode(bytes) {
     const view = fields(bytes);
     return {
       gid: view.getUint32(0, true)
     };
+  },
+  encode(value) {
+    const bytes = new Uint8Array(4);
+    const view = fields(bytes);
+    view.setUint32(0, value.gid, true);
+    return bytes;
   }
 };
 
@@ -1147,7 +1153,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 123 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 132 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
   getcwd_bytes(size: number): Uint8Array;
@@ -1223,12 +1229,21 @@ export type Sys = {
   rt_sigprocmask(how: number, set: bigint | null): bigint;
   rt_sigpending(): bigint;
   rt_sigtimedwait(set: bigint | null, timeout: Timespec | null): { readonly sig: number; readonly info: Siginfo | null };
+  setregid(rgid: number, egid: number): void;
+  setgid(gid: number): void;
+  setreuid(ruid: number, euid: number): void;
+  setuid(uid: number): void;
+  setresuid(ruid: number, euid: number, suid: number): void;
+  getresuid(): { readonly ruid: number; readonly euid: number; readonly suid: number };
+  setresgid(rgid: number, egid: number, sgid: number): void;
+  getresgid(): { readonly rgid: number; readonly egid: number; readonly sgid: number };
   times(): { readonly ticks: number; readonly buf: Tms };
   setpgid(pid: number, pgid: number): void;
   getpgid(pid: number): number;
   getsid(pid: number): number;
   setsid(): number;
   getgroups(size: number): Gid[];
+  setgroups(list: readonly Gid[]): void;
   uname(): Utsname;
   getrlimit(resource: number): Rlimit;
   setrlimit(resource: number, rlim: Rlimit): void;
@@ -1814,6 +1829,46 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     (result) => ({ sig: result.value, info: result.value > 0 ? Siginfo.decode(outputAt(result, 0)) : null })
   ),
+  setregid: spec<Sys["setregid"]>(
+    143,
+    (_room, [rgid, egid]) => [rgid, egid],
+    () => undefined
+  ),
+  setgid: spec<Sys["setgid"]>(
+    144,
+    (_room, [gid]) => [gid],
+    () => undefined
+  ),
+  setreuid: spec<Sys["setreuid"]>(
+    145,
+    (_room, [ruid, euid]) => [ruid, euid],
+    () => undefined
+  ),
+  setuid: spec<Sys["setuid"]>(
+    146,
+    (_room, [uid]) => [uid],
+    () => undefined
+  ),
+  setresuid: spec<Sys["setresuid"]>(
+    147,
+    (_room, [ruid, euid, suid]) => [ruid, euid, suid],
+    () => undefined
+  ),
+  getresuid: spec<Sys["getresuid"]>(
+    148,
+    (_room) => [output(4), output(4), output(4)],
+    (result) => ({ ruid: fields(outputAt(result, 0)).getInt32(0, true), euid: fields(outputAt(result, 1)).getInt32(0, true), suid: fields(outputAt(result, 2)).getInt32(0, true) })
+  ),
+  setresgid: spec<Sys["setresgid"]>(
+    149,
+    (_room, [rgid, egid, sgid]) => [rgid, egid, sgid],
+    () => undefined
+  ),
+  getresgid: spec<Sys["getresgid"]>(
+    150,
+    (_room) => [output(4), output(4), output(4)],
+    (result) => ({ rgid: fields(outputAt(result, 0)).getInt32(0, true), egid: fields(outputAt(result, 1)).getInt32(0, true), sgid: fields(outputAt(result, 2)).getInt32(0, true) })
+  ),
   times: spec<Sys["times"]>(
     153,
     (_room) => [output(Tms.size)],
@@ -1846,6 +1901,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [size_, output(Math.max(size_, 0) * Gid.size)];
     },
     (result) => structs(outputAt(result, 0), result.value, Gid)
+  ),
+  setgroups: spec<Sys["setgroups"]>(
+    159,
+    (_room, [list]) => {
+      const list_ = encodeArray(list, Gid);
+      return [list.length, input(list_)];
+    },
+    () => undefined
   ),
   uname: spec<Sys["uname"]>(
     160,

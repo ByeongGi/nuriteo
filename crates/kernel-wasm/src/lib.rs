@@ -278,12 +278,12 @@ pub extern "C" fn kernel_cancel(task: u32, slot: u32) -> u32 {
     with_driver(|driver| u32::from(driver.cancel(task, slot)))
 }
 
-/// Creates a child process of the process `parent` (`1` is init); returns its task id, or `0`
-/// when `parent` is not a live process.
+/// Creates a child process of the process `parent` (`1` is init), which runs as root when
+/// `root` is not `0`; returns its task id, or `0` when `parent` is not a live process.
 #[must_use]
 #[unsafe(no_mangle)]
-pub extern "C" fn kernel_create_process(parent: u32) -> u32 {
-    with_driver(|driver| driver.create_process(parent).unwrap_or(0))
+pub extern "C" fn kernel_create_process(parent: u32, root: u32) -> u32 {
+    with_driver(|driver| driver.create_process(parent, root != 0).unwrap_or(0))
 }
 
 /// The pid of the process `task` belongs to, or `0` when the task has exited.

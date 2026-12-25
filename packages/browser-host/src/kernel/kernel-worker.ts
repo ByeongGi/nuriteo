@@ -182,7 +182,7 @@ async function execute(command: Exclude<KernelCommand, { kind: "panic" }>): Prom
       return null;
     }
     case "spawn":
-      return running().spawn(command.parent);
+      return running().spawn(command.parent, command.root === true);
     case "thread":
       return running().thread(command.sibling);
     case "release":

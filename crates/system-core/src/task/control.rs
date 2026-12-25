@@ -318,7 +318,7 @@ impl Sys<'_> {
     /// Sends the parent `SIGCHLD` for a stop or continue unless it asked not to.
     fn notify_job(&mut self, pid: Pid, report: JobReport) {
         let process = self.tasks.get(pid).expect("reporting a known process");
-        let (parent, uid) = (process.parent, process.cred.uid);
+        let (parent, uid) = (process.parent, process.cred.ruid);
         let Some(parent_process) = self.tasks.live(parent) else {
             return;
         };
@@ -404,7 +404,7 @@ impl Sys<'_> {
             return;
         };
         process.tty_old_pgrp = None;
-        let uid = process.cred.uid;
+        let uid = process.cred.ruid;
         let sent = |signal: Signal| {
             if exiting {
                 info(signal, sig::SI_KERNEL.cast_signed(), 0, 0)
@@ -555,7 +555,7 @@ impl Sys<'_> {
     /// or ignores `SIGCHLD` or set `SA_NOCLDWAIT`.
     fn notify_exit(&mut self, pid: Pid, status: ExitStatus) {
         let process = self.tasks.get(pid).expect("exiting process");
-        let (parent, uid) = (process.parent, process.cred.uid);
+        let (parent, uid) = (process.parent, process.cred.ruid);
         if parent == Pid::INIT {
             self.tasks.remove(pid);
             return;

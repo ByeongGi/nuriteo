@@ -392,8 +392,14 @@ function argField(call, arg, index) {
     };
   }
   if (arg.type === "struct_array") {
-    if (arg.dir === "in") throw new Error(`${call.name}.${arg.name}: input struct arrays are not supported`);
     const count = `a[${argIndex(call, arg.count.arg)}]`;
+    if (arg.dir === "in") {
+      return {
+        type: "&'f [u8]",
+        borrows: true,
+        decode: `r.input_array(${raw}, ${count}, ${structName(arg.struct)}::SIZE)?`
+      };
+    }
     return {
       type: "&'f mut [u8]",
       borrows: true,

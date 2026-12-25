@@ -119,7 +119,7 @@ type Exports = {
   readonly kernel_next_completion: () => number;
   readonly kernel_tick: () => number;
   readonly kernel_cancel: (task: number, slot: number) => number;
-  readonly kernel_create_process: (parent: number) => number;
+  readonly kernel_create_process: (parent: number, root: number) => number;
   readonly kernel_create_thread: (sibling: number) => number;
   readonly kernel_pid_of: (task: number) => number;
   readonly kernel_start_failed: (pid: number) => number;
@@ -397,8 +397,8 @@ export class KernelModule {
     return this.#exports.kernel_cancel(task, slot) !== 0;
   }
 
-  createProcess(parent: number): number | undefined {
-    const task = this.#exports.kernel_create_process(parent);
+  createProcess(parent: number, root = false): number | undefined {
+    const task = this.#exports.kernel_create_process(parent, root ? 1 : 0);
     return task === 0 ? undefined : task;
   }
 

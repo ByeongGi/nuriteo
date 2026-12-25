@@ -46,6 +46,7 @@ impl Cx<'_> {
             actions: parent.actions.clone(),
             mask: self.me().mask,
             start: self.host.monotonic(),
+            cred: None,
         };
         let task = self.tasks.spawn(self.pid, child);
         self.vfs.acquire(cwd);
@@ -116,6 +117,9 @@ impl Cx<'_> {
         process.fds = table;
         process.actions = process.actions.exec();
         process.timers.exec();
+        // No file's set-user-ID bit changes who runs it, as on a `nosuid` mount: the saved ids
+        // become the effective ones and nothing else moves.
+        (process.cred.suid, process.cred.sgid) = (process.cred.uid, process.cred.gid);
         process.image = image.clone();
     }
 
@@ -134,6 +138,7 @@ impl Cx<'_> {
             actions: parent.actions.clone(),
             mask: self.me().mask,
             start: self.host.monotonic(),
+            cred: None,
         };
         let task = self.tasks.spawn(self.pid, child);
         self.vfs.acquire(cwd);

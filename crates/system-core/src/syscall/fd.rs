@@ -306,7 +306,7 @@ impl Cx<'_> {
                 {
                     return Err(Errno::EINVAL);
                 }
-                if adding_noatime && self.walker().attr(raw.kind.vnode()).uid != self.cred().uid {
+                if adding_noatime && !self.cred().owns(self.walker().attr(raw.kind.vnode()).uid) {
                     return Err(Errno::EPERM);
                 }
                 let kept = current & !OpenFlags::SETFL_MASK;

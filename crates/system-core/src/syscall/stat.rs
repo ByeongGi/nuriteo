@@ -156,10 +156,10 @@ impl Cx<'_> {
         let now = self.now();
         let cred = self.cred();
         let meta = self.meta(node)?;
-        if meta.uid != cred.uid {
+        if !cred.owns(meta.uid) {
             return Err(Errno::EPERM);
         }
-        self.set_meta(node, mode.bits(), None, now);
+        self.set_meta(node, mode.bits(), None, None, now);
         self.vfs.notify_path(node, inotify::IN_ATTRIB);
         Ok(0)
     }
@@ -173,17 +173,20 @@ impl Cx<'_> {
         let now = self.now();
         let cred = self.cred();
         let meta = self.meta(node)?;
-        let is_owner = meta.uid == cred.uid;
-        if owner.is_some_and(|uid| !is_owner || uid != meta.uid) {
+        // Root gives a file to anyone; an owner keeps it and moves it among its own groups.
+        let root = cred.is_root();
+        let is_owner = cred.owns(meta.uid);
+        if owner.is_some_and(|uid| !root && (!is_owner || uid != meta.uid)) {
             return Err(Errno::EPERM);
         }
-        if group.is_some_and(|gid| !is_owner || (gid != meta.gid && gid != cred.gid)) {
+        if group.is_some_and(|gid| !root && (!is_owner || (gid != meta.gid && !cred.in_group(gid))))
+        {
             return Err(Errno::EPERM);
         }
         let mut perm = meta.perm;
         if !meta.dir {
             perm &= !mode::S_ISUID;
-            let in_group = meta.gid == cred.gid;
+            let in_group = cred.in_group(meta.gid);
             if perm & mode::S_ISGID != 0 && (perm & 0o010 != 0 || !in_group) {
                 perm &= !mode::S_ISGID;
             }
@@ -191,7 +194,7 @@ impl Cx<'_> {
         if perm != meta.perm && !is_owner {
             return Err(Errno::EPERM);
         }
-        self.set_meta(node, perm, group, now);
+        self.set_meta(node, perm, owner, group, now);
         if owner.is_some() || group.is_some() {
             self.vfs.notify_path(node, inotify::IN_ATTRIB);
         }
@@ -227,11 +230,19 @@ impl Cx<'_> {
 
     /// Sets the mode bits and, when given, the group of a node [`Cx::meta`] accepted, and
     /// stamps its `ctime`.
-    fn set_meta(&mut self, node: Vnode, perm: u32, gid: Option<u32>, now: Timespec) {
+    fn set_meta(
+        &mut self,
+        node: Vnode,
+        perm: u32,
+        uid: Option<u32>,
+        gid: Option<u32>,
+        now: Timespec,
+    ) {
         match node {
             Vnode::Inode(id) => {
                 let set = crate::storage::SetAttr {
                     perm: Some(perm),
+                    uid,
                     gid,
                     ..crate::storage::SetAttr::default()
                 };
@@ -240,12 +251,14 @@ impl Cx<'_> {
             Vnode::Anon(AnonNode::Pipe(ino)) => {
                 let inode = self.vfs.pipe_inode_mut(ino);
                 inode.perm = perm;
+                inode.uid = uid.unwrap_or(inode.uid);
                 inode.gid = gid.unwrap_or(inode.gid);
                 inode.ctime = now;
             }
             Vnode::Anon(AnonNode::Socket(ino)) => {
                 let inode = self.vfs.socket_inode_mut(ino);
                 inode.perm = perm;
+                inode.uid = uid.unwrap_or(inode.uid);
                 inode.gid = gid.unwrap_or(inode.gid);
                 inode.ctime = now;
             }

@@ -19,7 +19,7 @@ import path from "node:path";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { requireElfFixtures, TEST_INTERPRETER } from "../../../tests/fixtures/elf/build.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
-import { bootMachine, drain, shutdown, spawn, wait } from "./harness.ts";
+import { asRoot, bootMachine, drain, shutdown, spawn, wait } from "./harness.ts";
 
 const { at: AT, open: O } = SYSCALL_FLAGS;
 const encoder = new TextEncoder();
@@ -197,14 +197,51 @@ alarm left 0
 no such clock -1 Invalid argument
 `;
 
-/** What macOS cannot build, held to what Linux prints: timers, and the report of a call the kernel lacks. */
+/** `threads ids` started by root: it does what a user may not, acts as a user, and then becomes one. */
+const IDS_OF_ROOT = `users 0 0 0
+mkdir in /usr: ok
+setgroups: ok
+seteuid 1000: ok
+users 0 1000 0
+mkdir in /usr: Permission denied
+the real user may write /usr: ok
+seteuid 0: ok
+setgid 1000: ok
+setuid 1000: ok
+users 1000 1000 1000
+groups 1000 1000 1000 and 1000 27
+setuid 0: Operation not permitted
+mkdir in /usr: Permission denied
+`;
+
+/** And started by the user every other process is. */
+const IDS_OF_USER = `users 1000 1000 1000
+mkdir in /usr: Permission denied
+setgroups: Operation not permitted
+seteuid 1000: ok
+users 1000 1000 1000
+mkdir in /usr: Permission denied
+the real user may write /usr: Permission denied
+seteuid 0: Operation not permitted
+setgid 1000: ok
+setuid 1000: ok
+users 1000 1000 1000
+groups 1000 1000 1000 and 1000
+setuid 0: Operation not permitted
+mkdir in /usr: Permission denied
+`;
+
+/** What macOS cannot build, held to what Linux prints: timers, the report of a call the kernel lacks, users. */
 async function linuxOnly(): Promise<void> {
-  const run = async (mode: string, env: readonly string[]): Promise<string> => {
-    const child = await spawn(machine, ["threads", mode], { path: THREADS, env });
-    const output = await drain(machine, child.stdoutFd);
-    assert.deepEqual(await wait(machine, child.pid), { kind: "exited", code: 0 }, `threads ${mode}`);
+  const run = async (mode: string, env: readonly string[], from = machine): Promise<string> => {
+    const child = await spawn(from, ["threads", mode], { path: THREADS, env });
+    const output = await drain(from, child.stdoutFd);
+    assert.deepEqual(await wait(from, child.pid), { kind: "exited", code: 0 }, `threads ${mode}`);
     return output;
   };
+  assert.equal(await run("ids", []), IDS_OF_USER);
+  assert.equal(await run("ids", [], await asRoot(machine)), IDS_OF_ROOT);
+  console.log("  ok a user stays a user; root writes /usr, acts as a user, and becomes one for good");
   assert.equal(await run("timers", []), TIMERS);
   // On Linux the host's build says whether that is what Linux prints.
   if (process.platform === "linux") {
@@ -274,5 +311,5 @@ try {
   await shutdown(machine);
 }
 console.log(
-  `riscv64 Linux programs run on the kernel (${CASES.length + THREAD_CASES.length + DYNAMIC.size + 3} cases and a script)`
+  `riscv64 Linux programs run on the kernel (${CASES.length + THREAD_CASES.length + DYNAMIC.size + 4} cases and a script)`
 );

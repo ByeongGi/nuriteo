@@ -132,9 +132,18 @@ export class KernelWorkerClient {
     return () => target.removeEventListener("pagehide", hidden);
   }
 
-  /** A new process under `parent` (default: init) with its own channel and no runner: the caller drives it. */
-  async spawn(parent?: TaskId): Promise<OpenedChannel> {
-    return parseOpened(await this.#request(parent === undefined ? { kind: "spawn" } : { kind: "spawn", parent }));
+  /**
+   * A new process under `parent` (default: init) with its own channel and no runner: the caller drives
+   * it. With `root` it runs as root, and so do the processes it starts.
+   */
+  async spawn(parent?: TaskId, options: { readonly root?: boolean } = {}): Promise<OpenedChannel> {
+    return parseOpened(
+      await this.#request({
+        kind: "spawn",
+        ...(parent === undefined ? {} : { parent }),
+        ...(options.root === true ? { root: true } : {})
+      })
+    );
   }
 
   /** A new thread in the process of `sibling`, sharing its descriptors, with its own channel. */

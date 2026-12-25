@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 123 |
-| enosys | 174 |
+| implemented | 132 |
+| enosys | 165 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -168,14 +168,14 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 140 | `setpriority` | enosys |
 | 141 | `getpriority` | enosys |
 | 142 | `reboot` | not_planned |
-| 143 | `setregid` | enosys |
-| 144 | `setgid` | enosys |
-| 145 | `setreuid` | enosys |
-| 146 | `setuid` | enosys |
-| 147 | `setresuid` | enosys |
-| 148 | `getresuid` | enosys |
-| 149 | `setresgid` | enosys |
-| 150 | `getresgid` | enosys |
+| 143 | `setregid` | implemented |
+| 144 | `setgid` | implemented |
+| 145 | `setreuid` | implemented |
+| 146 | `setuid` | implemented |
+| 147 | `setresuid` | implemented |
+| 148 | `getresuid` | implemented |
+| 149 | `setresgid` | implemented |
+| 150 | `getresgid` | implemented |
 | 151 | `setfsuid` | enosys |
 | 152 | `setfsgid` | enosys |
 | 153 | `times` | implemented |
@@ -184,7 +184,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 156 | `getsid` | implemented |
 | 157 | `setsid` | implemented |
 | 158 | `getgroups` | implemented |
-| 159 | `setgroups` | enosys |
+| 159 | `setgroups` | implemented |
 | 160 | `uname` | implemented |
 | 161 | `sethostname` | enosys |
 | 162 | `setdomainname` | enosys |

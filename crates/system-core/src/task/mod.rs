@@ -99,29 +99,106 @@ pub struct ProcessImage {
     pub resume: Option<u32>,
 }
 
-/// The single non-root user every process runs as.
+/// The user a process runs as: the one regular user, or root when the host started it so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Cred {
+    /// The effective user: whom permission checks see and who owns the files it creates.
     pub(crate) uid: u32,
+    /// The effective group.
     pub(crate) gid: u32,
-    /// Supplementary groups: the primary group alone, as a login session has it.
-    pub(crate) groups: &'static [u32],
+    /// The real user: who started it, whom `getuid` and a signal it sends name.
+    pub(crate) ruid: u32,
+    /// The saved user, to which the effective one may return.
+    pub(crate) suid: u32,
+    /// The real group.
+    pub(crate) rgid: u32,
+    /// The saved group.
+    pub(crate) sgid: u32,
+    /// Supplementary groups.
+    pub(crate) groups: Groups,
+}
+
+/// The supplementary groups of a process: at most [`Groups::MAX`], where Linux takes 65536.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Groups {
+    len: u8,
+    ids: [u32; Self::MAX],
+}
+
+impl Groups {
+    /// What Linux called `NGROUPS_MAX` up to 2.6.3.
+    pub(crate) const MAX: usize = 32;
+
+    /// The one group a login session has: the primary group.
+    const fn one(gid: u32) -> Self {
+        let mut ids = [0; Self::MAX];
+        ids[0] = gid;
+        Self { len: 1, ids }
+    }
+
+    /// `None` when there are more than [`Groups::MAX`].
+    pub(crate) fn new(list: impl Iterator<Item = u32>) -> Option<Self> {
+        let mut groups = Self {
+            len: 0,
+            ids: [0; Self::MAX],
+        };
+        for id in list {
+            *groups.ids.get_mut(usize::from(groups.len))? = id;
+            groups.len += 1;
+        }
+        Some(groups)
+    }
+
+    pub(crate) fn as_slice(&self) -> &[u32] {
+        &self.ids[..usize::from(self.len)]
+    }
 }
 
 impl Cred {
     /// uid and gid 1000: the first regular user on common Linux distributions.
-    pub(crate) const USER: Self = Self {
-        uid: 1000,
-        gid: 1000,
-        groups: &[1000],
-    };
+    pub(crate) const USER: Self = Self::of(1000, 1000);
 
     /// Owner of the boot-time directories.
-    pub(crate) const ROOT: Self = Self {
-        uid: 0,
-        gid: 0,
-        groups: &[0],
-    };
+    pub(crate) const ROOT: Self = Self::of(0, 0);
+
+    /// One user and group as the real, effective, and saved ones, and the group as the only
+    /// supplementary group.
+    pub(crate) const fn of(uid: u32, gid: u32) -> Self {
+        Self {
+            uid,
+            gid,
+            ruid: uid,
+            suid: uid,
+            rgid: gid,
+            sgid: gid,
+            groups: Groups::one(gid),
+        }
+    }
+
+    /// Whether `gid` is its effective group or one of its supplementary groups.
+    pub(crate) fn in_group(self, gid: u32) -> bool {
+        self.gid == gid || self.groups.as_slice().contains(&gid)
+    }
+
+    /// As it is for a permission check `access` makes: the real user and group in place of
+    /// the effective ones.
+    pub(crate) fn real(self) -> Self {
+        Self {
+            uid: self.ruid,
+            gid: self.rgid,
+            ..self
+        }
+    }
+
+    /// The superuser, whom permission bits and ownership do not hold back.
+    pub(crate) fn is_root(self) -> bool {
+        self.uid == 0
+    }
+
+    /// Whether it may do what the owner `uid` of a file may: the owner itself, or root.
+    pub(crate) fn owns(self, uid: u32) -> bool {
+        self.is_root() || self.uid == uid
+    }
 }
 
 /// Default file mode creation mask, as set by common Linux login shells.
@@ -385,10 +462,10 @@ impl Tasks {
             cwd: from.cwd,
             umask: from.umask,
             fds: child.fds,
-            cred: if from.pid == Pid::INIT {
-                Cred::USER
-            } else {
-                from.cred
+            cred: match child.cred {
+                Some(cred) => cred,
+                None if from.pid == Pid::INIT => Cred::USER,
+                None => from.cred,
             },
             limits: from.limits,
             image: child.image,
@@ -525,4 +602,6 @@ pub(crate) struct Child {
     pub(crate) actions: Actions,
     pub(crate) mask: SigSet,
     pub(crate) start: Timespec,
+    /// The user it runs as, when that is not its parent's.
+    pub(crate) cred: Option<Cred>,
 }
