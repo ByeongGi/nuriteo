@@ -1242,18 +1242,84 @@ function message(
   return { name: small(0), nameLength: head.getUint32(8, true), spans, control: small(32), controlLength: small(40) };
 }
 
-function sendmsg(host: ElfHost): number {
-  const { name, nameLength, spans, control, controlLength } = message(host, host.ptr(1));
+/** `sendmsg` of the guest `msghdr` at `at`. */
+function sendOne(host: ElfHost, at: number, flags: number): number {
+  const { name, nameLength, spans, control, controlLength } = message(host, at);
   const frame = msghdrIn(
     name === 0 ? null : host.span(name, nameLength),
     spans.map(({ addr, length }) => host.span(addr, length)),
     host.span(control, control === 0 ? 0 : controlLength)
   );
-  return host.invoke(NR.sendmsg, [host.int(0), frame, host.uint(2)]);
+  return host.invoke(NR.sendmsg, [host.int(0), frame, flags]);
+}
+
+function sendmsg(host: ElfHost): number {
+  return sendOne(host, host.ptr(1), host.uint(2));
 }
 
 function recvmsg(host: ElfHost): number {
-  const at = host.ptr(1);
+  return receiveOne(host, host.ptr(1), host.uint(2));
+}
+
+/** Whether `error` is the kernel's refusal of a call, which ends a run of calls that began well. */
+const refused = (error: unknown): boolean => error instanceof SyscallError && error.constructor === SyscallError;
+
+/** A guest `mmsghdr`: a `msghdr`, then the length of what was sent or received. */
+const MMSGHDR_SIZE = 64;
+const MSG_DONTWAIT = 0x40;
+const MSG_WAITFORONE = 0x10000;
+/** Linux's `UIO_MAXIOV`, the most messages one call takes. */
+const MMSG_MAX = 1024;
+
+/**
+ * `sendmmsg`: `sendmsg` of each message in turn, until one is refused. The messages sent are the
+ * result; the refusal is, when it was the first.
+ */
+function sendmmsg(host: ElfHost): number {
+  const [vector, count, flags] = [host.ptr(1), Math.min(host.uint(2), MMSG_MAX), host.uint(3)];
+  let sent = 0;
+  for (; sent < count; sent += 1) {
+    const at = vector + sent * MMSGHDR_SIZE;
+    try {
+      const length = sendOne(host, at, flags);
+      host.fields(at, MMSGHDR_SIZE).setUint32(MSGHDR_SIZE, length, true);
+    } catch (error) {
+      if (sent > 0 && refused(error)) break;
+      throw error;
+    }
+  }
+  return sent;
+}
+
+/**
+ * `recvmmsg`: `recvmsg` into each message in turn. `MSG_WAITFORONE` waits for the first only, and
+ * the time allowed is looked at after each message, as Linux does.
+ */
+function recvmmsg(host: ElfHost): number {
+  const [vector, count, timeout] = [host.ptr(1), Math.min(host.uint(2), MMSG_MAX), host.ptr(4)];
+  let flags = host.uint(3);
+  const allowed = timeout === 0 ? undefined : millisUntil(host, timeout, undefined);
+  if (allowed !== undefined && allowed < 0) return -ERRNO.EINVAL;
+  const started = performance.now();
+  let received = 0;
+  while (received < count) {
+    const at = vector + received * MMSGHDR_SIZE;
+    try {
+      const length = receiveOne(host, at, flags & ~MSG_WAITFORONE);
+      host.fields(at, MMSGHDR_SIZE).setUint32(MSGHDR_SIZE, length, true);
+    } catch (error) {
+      if (received > 0 && refused(error)) break;
+      throw error;
+    }
+    received += 1;
+    if (flags & MSG_WAITFORONE) flags |= MSG_DONTWAIT;
+    if (allowed !== undefined && performance.now() - started >= allowed) break;
+  }
+  return received;
+}
+
+/** `recvmsg` into the guest `msghdr` at `at`. */
+function receiveOne(host: ElfHost, at: number, flags: number): number {
   const { name, nameLength, spans, control, controlLength } = message(host, at);
   const nameRoom = name === 0 ? 0 : Math.min(nameLength, SOCKADDR_ROOM);
   const controlRoom = control === 0 ? 0 : Math.min(controlLength, PAGE);
@@ -1263,7 +1329,7 @@ function recvmsg(host: ElfHost): number {
     spans.map(({ length }) => length),
     controlRoom
   );
-  return host.process.raw.invoke(NR.recvmsg, [host.int(0), frame, host.uint(2)], (result) => {
+  return host.process.raw.invoke(NR.recvmsg, [host.int(0), frame, flags], (result) => {
     const [header, ...rest] = result.outputs;
     if (header === undefined) return result.value;
     const head = new DataView(header.buffer, header.byteOffset, header.byteLength);
@@ -1352,6 +1418,75 @@ function execve(host: ElfHost): number {
     argv: strings(host, host.ptr(1)),
     envp: strings(host, host.ptr(2))
   });
+}
+
+const AT_EMPTY_PATH = 0x1000;
+const AT_SYMLINK_NOFOLLOW = 0x100;
+
+/**
+ * `execveat`: `execve` of a path under a directory, or with `AT_EMPTY_PATH` of the open file
+ * itself (`fexecve`), which the kernel reaches as `/proc/self/fd/N`.
+ */
+function execveat(host: ElfHost): number {
+  const [dirfd, flags] = [host.int(0), host.int(4)];
+  if ((flags & ~(AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW)) !== 0) return -ERRNO.EINVAL;
+  const named = host.cstring(host.ptr(1));
+  let [from, path] = [dirfd, named.slice(0, -1)];
+  if (path.length === 0) {
+    if ((flags & AT_EMPTY_PATH) === 0) return -ERRNO.ENOENT;
+    [from, path] = [AT.AT_FDCWD, new TextEncoder().encode(`/proc/self/fd/${dirfd}`)];
+  } else if ((flags & AT_SYMLINK_NOFOLLOW) !== 0) {
+    // A link is not followed to its program: reading it as a link must fail.
+    try {
+      host.take(NR.readlinkat, [dirfd, input(named), output(1), 1]);
+      return -ERRNO.ELOOP;
+    } catch (error) {
+      if (!refused(error)) throw error;
+    }
+  }
+  const [argv, envp] = [strings(host, host.ptr(2)), strings(host, host.ptr(3))];
+  syncAllShared(host);
+  return host.sys.nuriteo_exec(from, path, { argv, envp });
+}
+
+/** The flags of `preadv2` and `pwritev2`. Nothing waits for a device, so the syncing ones hold. */
+const RWF = { HIPRI: 1, DSYNC: 2, SYNC: 4 } as const;
+
+/**
+ * `preadv2` and `pwritev2`: the call at an offset, or at the file's position when the offset is
+ * -1. `RWF_NOWAIT` and `RWF_APPEND` are not supported.
+ */
+const vectored =
+  (positioned: Call, sequential: Call): Call =>
+  (host) => {
+    if ((host.int(5) & ~(RWF.HIPRI | RWF.DSYNC | RWF.SYNC)) !== 0) return -ERRNO.EOPNOTSUPP;
+    return host.long(3) === -1 ? sequential(host) : positioned(host);
+  };
+
+const MLOCK_ONFAULT = 1;
+const MCL = { CURRENT: 1, FUTURE: 2, ONFAULT: 4 } as const;
+
+/** `mlock2`: memory is never paged out, so there is nothing to do for a range that is mapped. */
+function mlock2(host: ElfHost): number {
+  if ((host.int(2) & ~MLOCK_ONFAULT) !== 0) return -ERRNO.EINVAL;
+  const [addr, length] = [host.ptr(0), host.count(1)];
+  return length === 0 || host.space.has(addr, length) ? 0 : -ERRNO.ENOMEM;
+}
+
+function mlockall(host: ElfHost): number {
+  const flags = host.int(0);
+  const invalid = flags === 0 || (flags & ~(MCL.CURRENT | MCL.FUTURE | MCL.ONFAULT)) !== 0 || flags === MCL.ONFAULT;
+  return invalid ? -ERRNO.EINVAL : 0;
+}
+
+/** `mincore`: every page of a mapped range is in memory. */
+function mincore(host: ElfHost): number {
+  const [addr, length] = [host.ptr(0), host.count(1)];
+  if (addr % PAGE !== 0) return -ERRNO.EINVAL;
+  if (length === 0) return 0;
+  if (!host.space.has(addr, length)) return -ERRNO.ENOMEM;
+  host.span(host.ptr(2), pageUp(length) / PAGE).fill(1);
+  return 0;
 }
 
 /** `truncate` by path, which the kernel has only by descriptor. */
@@ -1585,6 +1720,20 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.pwrite64, writeAll(NR.pwrite64, true)],
   [NR.preadv, pass(NR.preadv, "i", { iov: "out", count: 2 }, "i", "l")],
   [NR.pwritev, pass(NR.pwritev, "i", { iov: "in", count: 2 }, "i", "l")],
+  [
+    NR.preadv2,
+    vectored(
+      pass(NR.preadv, "i", { iov: "out", count: 2 }, "i", "l"),
+      pass(NR.readv, "i", { iov: "out", count: 2 }, "i")
+    )
+  ],
+  [
+    NR.pwritev2,
+    vectored(
+      pass(NR.pwritev, "i", { iov: "in", count: 2 }, "i", "l"),
+      pass(NR.writev, "i", { iov: "in", count: 2 }, "i")
+    )
+  ],
   [NR.pselect6, pselect],
   [NR.ppoll, pass(NR.ppoll, { inout: { arg: 1, unit: 8 } }, "u", TIMESPEC, SIGMASK, "u")],
   [NR.readlinkat, pass(NR.readlinkat, "i", "path", buffer(3), "u")],
@@ -1771,8 +1920,11 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.shutdown, pass(NR.shutdown, "i", "i")],
   [NR.sendmsg, sendmsg],
   [NR.recvmsg, recvmsg],
+  [NR.sendmmsg, sendmmsg],
+  [NR.recvmmsg, recvmmsg],
   [NR.clone, clone],
   [NR.execve, execve],
+  [NR.execveat, execveat],
   [NR.brk, (host) => host.space.brk(host.ptr(0))],
   [
     NR.munmap,
@@ -1793,6 +1945,10 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   ],
   [NR.mlock, nothing],
   [NR.munlock, nothing],
+  [NR.mlock2, mlock2],
+  [NR.mlockall, mlockall],
+  [NR.munlockall, nothing],
+  [NR.mincore, mincore],
   [NR.madvise, madvise],
   [NR.fadvise64, nothing],
   [NR.readahead, nothing],

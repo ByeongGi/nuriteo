@@ -40,6 +40,8 @@
 #include <sys/syscall.h>
 #include <sys/resource.h>
 #include <sys/time.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
 #include <sys/xattr.h>
 #include <stdint.h>
 #include <sys/timerfd.h>
@@ -677,6 +679,88 @@ static int queued_signals(void) {
   return 0;
 }
 
+extern char **environ;
+
+/* Calls made of ones the kernel has: preadv2, pwritev2, sendmmsg, recvmmsg, the memory locks, execveat. */
+static int composed_calls(void) {
+  const char *path = "/tmp/threads-calls";
+  int fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0600);
+  char left[4] = {0}, right[8] = {0};
+  struct iovec out[2] = {{"abcd", 4}, {"efghij", 6}};
+  printf("pwritev2 at 2: %ld\n", syscall(SYS_pwritev2, fd, out, 2, 2L, 0L, 0));
+  /* The write first, then where it left the position: not as two arguments of one call. */
+  long put = syscall(SYS_pwritev2, fd, out, 1, -1L, -1L, 0);
+  printf("pwritev2 at the position: %ld, now at %ld\n", put, (long)lseek(fd, 0, SEEK_CUR));
+  struct iovec in[2] = {{left, 3}, {right, 7}};
+  long got = syscall(SYS_preadv2, fd, in, 2, 1L, 0L, 0);
+  printf("preadv2 at 1: %ld \"%s\" \"%s\", still at %ld\n", got, left, right, (long)lseek(fd, 0, SEEK_CUR));
+  lseek(fd, 0, SEEK_SET);
+  memset(right, 0, sizeof right);
+  got = syscall(SYS_preadv2, fd, in, 1, -1L, -1L, 0);
+  printf("preadv2 at the position: %ld \"%s\", now at %ld\n", got, left, (long)lseek(fd, 0, SEEK_CUR));
+  errno = 0;
+  got = syscall(SYS_preadv2, fd, in, 1, 0L, 0L, 0x4000);
+  printf("a flag there is not: %s\n", got < 0 && errno == EOPNOTSUPP ? "EOPNOTSUPP" : "another answer");
+  close(fd);
+  unlink(path);
+
+  int pair[2];
+  if (socketpair(AF_UNIX, SOCK_DGRAM, 0, pair) != 0) return 1;
+  struct iovec parts[3] = {{"one", 3}, {"three", 5}, {"fifteen letters", 15}};
+  struct mmsghdr sending[3];
+  memset(sending, 0, sizeof sending);
+  for (int at = 0; at < 3; at += 1) {
+    sending[at].msg_hdr.msg_iov = &parts[at];
+    sending[at].msg_hdr.msg_iovlen = 1;
+  }
+  int sent = sendmmsg(pair[0], sending, 3, 0);
+  printf("sendmmsg: %d, of %u %u %u bytes\n", sent, sending[0].msg_len, sending[1].msg_len, sending[2].msg_len);
+  char texts[4][32];
+  struct iovec rooms[4];
+  struct mmsghdr receiving[4];
+  memset(receiving, 0, sizeof receiving);
+  memset(texts, 0, sizeof texts);
+  for (int at = 0; at < 4; at += 1) {
+    rooms[at] = (struct iovec){texts[at], sizeof texts[at] - 1};
+    receiving[at].msg_hdr.msg_iov = &rooms[at];
+    receiving[at].msg_hdr.msg_iovlen = 1;
+  }
+  int received = recvmmsg(pair[1], receiving, 4, MSG_WAITFORONE, NULL);
+  printf("recvmmsg: %d:", received);
+  for (int at = 0; at < received; at += 1) printf(" %u \"%s\"", receiving[at].msg_len, texts[at]);
+  errno = 0;
+  received = recvmmsg(pair[1], receiving, 4, MSG_DONTWAIT, NULL);
+  printf("\nnothing left: %s\n", received < 0 && errno == EAGAIN ? "EAGAIN" : "another answer");
+
+  char *page = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  page[0] = page[4096] = 1;
+  unsigned char in_core[2] = {0, 0};
+  int result = mincore(page, 8192, in_core);
+  printf("mincore: %s, in memory: %d %d\n", outcome(result), in_core[0] & 1, in_core[1] & 1);
+  errno = 0;
+  result = mincore(page + 1, 4096, in_core);
+  printf("of an address inside a page: %s\n", result < 0 && errno == EINVAL ? "EINVAL" : "another answer");
+  munmap(page + 4096, 4096);
+  errno = 0;
+  result = mincore(page, 8192, in_core);
+  printf("of a range with a hole: %s\n", result < 0 && errno == ENOMEM ? "ENOMEM" : "another answer");
+  printf("mlock2: %s, with a flag there is not: %s\n", outcome((int)syscall(SYS_mlock2, page, 4096L, 0)),
+         failure(syscall(SYS_mlock2, page, 4096L, 0x80)));
+  printf("mlockall of nothing: %s; munlockall: %s\n", failure(mlockall(0)), outcome(munlockall()));
+
+  errno = 0;
+  char *said[] = {"threads", "said", "by descriptor", NULL};
+  result = (int)syscall(SYS_execveat, AT_FDCWD, "", said, environ, 0);
+  printf("execveat of no path: %s\n", failure(result));
+  result = (int)syscall(SYS_execveat, AT_FDCWD, "/proc/self/exe", said, environ, 0x4000);
+  printf("with a flag there is not: %s\n", failure(result));
+  fflush(stdout);
+  fd = open("/proc/self/exe", O_RDONLY);
+  fexecve(fd, said, environ);
+  printf("fexecve failed: %s\n", strerror(errno));
+  return 1;
+}
+
 static int shared_mapping(void) {
   const char *path = "/tmp/threads-shared";
   int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
@@ -847,6 +931,11 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "sched") == 0) return scheduling();
   if (strcmp(mode, "xattr") == 0) return attributes();
   if (strcmp(mode, "sigqueue") == 0) return queued_signals();
+  if (strcmp(mode, "calls") == 0) return composed_calls();
+  if (strcmp(mode, "said") == 0) {
+    printf("the new program: %s\n", argc > 2 ? argv[2] : "");
+    return 0;
+  }
 #endif
   fprintf(stderr, "usage: threads main-exits|thread-exits|fork|many|work\n");
   return 2;
