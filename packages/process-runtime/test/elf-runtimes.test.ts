@@ -130,6 +130,115 @@ from a child 3
 1267650600228229401496703205376 0.3333333333 b'\\xc3\\xa9'
 `;
 
+/** Ruby: its library, extensions loaded from shared objects, fibers, threads, children. */
+const RUBY = `require 'json'
+require 'digest'
+require 'zlib'
+require 'tempfile'
+require 'socket'
+puts "#{RUBY_VERSION[0, 3]} #{RUBY_PLATFORM}"
+puts %w[pear apple fig].sort_by { |word| [word.size, word] }.join(",")
+puts JSON.generate({ "n" => [1, 2.5, nil], "s" => "é" })
+puts JSON.parse('{"a":{"b":[1,2,3]}}')["a"]["b"].sum
+puts Digest::SHA256.hexdigest("nuriteo")[0, 16]
+puts Digest::MD5.hexdigest("nuriteo")
+packed = Zlib::Deflate.deflate("a" * 1000)
+puts "#{packed.size < 50} #{Zlib::Inflate.inflate(packed).size}"
+puts 2**100
+puts (1..10).each_slice(3).map(&:sum).inspect
+fiber = Fiber.new { |given| Fiber.yield(given * 2) + 1 }
+puts "#{fiber.resume(5)} #{fiber.resume(10)}"
+queue = Queue.new
+4.times.map { |i| Thread.new { queue << i * i } }.each(&:join)
+puts 4.times.map { queue.pop }.sort.inspect
+Tempfile.create("t") do |file|
+  file.write("line1\\nline2\\n")
+  file.flush
+  puts File.readlines(file.path).size
+end
+puts IO.popen(["echo", "from a child"], &:read)
+Process.wait(fork { exit 3 })
+puts $?.exitstatus
+reader, writer = IO.pipe
+writer.puts "through a pipe"
+writer.close
+puts reader.read
+here, there = UNIXSocket.pair
+here.send("ping", 0)
+puts there.recv(4)
+puts format("%.3f %05d %x", Math.sqrt(2), 42, 255)
+puts "done"
+`;
+
+const RUBY_OUTPUT = `3.3 riscv64-linux-musl
+fig,pear,apple
+{"n":[1,2.5,null],"s":"é"}
+6
+b417cb3eaf79e4f4
+dd8975a6bcfdca9dda234c7d2e59016c
+true 1000
+1267650600228229401496703205376
+[6, 15, 24, 10]
+10 11
+[0, 1, 4, 9]
+2
+from a child
+3
+through a pipe
+ping
+1.414 00042 ff
+done
+`;
+
+/** PHP: its built-in functions, PCRE, Argon2 from a library, files, children through pipes. */
+const PHP = `<?php
+echo PHP_MAJOR_VERSION, ".", PHP_MINOR_VERSION, " ", PHP_OS, " ", php_uname("m"), "\\n";
+$words = ["pear", "apple", "fig"];
+usort($words, fn($a, $b) => [strlen($a), $a] <=> [strlen($b), $b]);
+echo implode(",", $words), "\\n";
+echo json_encode(["n" => [1, 2.5, null], "s" => "é"], JSON_UNESCAPED_UNICODE), "\\n";
+echo array_sum(json_decode('{"a":{"b":[1,2,3]}}', true)["a"]["b"]), "\\n";
+echo substr(hash("sha256", "nuriteo"), 0, 16), "\\n";
+echo md5("nuriteo"), "\\n";
+echo preg_replace('/(\\\\w+)@(\\\\w+)/', '$2 at $1', "user@host"), "\\n";
+echo sprintf("%.3f %05d %x", sqrt(2), 42, 255), "\\n";
+$file = tempnam(sys_get_temp_dir(), "t");
+file_put_contents($file, "line1\\nline2\\n");
+echo count(file($file)), "\\n";
+unlink($file);
+echo trim(shell_exec("echo from a child")), "\\n";
+$child = proc_open(["cat"], [0 => ["pipe", "r"], 1 => ["pipe", "w"]], $pipes);
+fwrite($pipes[0], "through a pipe\\n");
+fclose($pipes[0]);
+echo stream_get_contents($pipes[1]);
+fclose($pipes[1]);
+echo proc_close($child), "\\n";
+echo password_verify("secret", password_hash("secret", PASSWORD_ARGON2ID)) ? "argon2 ok" : "argon2 failed", "\\n";
+echo intdiv(PHP_INT_MAX, 2), "\\n";
+echo date("Y-m-d", 86400 * 365), "\\n";
+echo implode(",", array_map(fn($x) => $x ** 2, range(1, 5))), "\\n";
+echo "done\\n";
+`;
+
+const PHP_OUTPUT = `8.3 Linux riscv64
+fig,pear,apple
+{"n":[1,2.5,null],"s":"é"}
+6
+b417cb3eaf79e4f4
+dd8975a6bcfdca9dda234c7d2e59016c
+host at user
+1.414 00042 ff
+2
+from a child
+through a pipe
+0
+argon2 ok
+4611686018427387903
+1971-01-01
+1,4,9,16,25
+done
+`;
+
 const fixtures = requireElfFixtures();
 const rv64 = await compileEmulator(fs.readFileSync(fixtures.emulator));
 const machine = await bootMachine(undefined, [], { rv64 });
@@ -157,7 +266,9 @@ try {
   for (const [name, content] of [
     ["program.lua", LUA],
     ["program.pl", PERL],
-    ["program.py", PYTHON]
+    ["program.py", PYTHON],
+    ["program.rb", RUBY],
+    ["program.php", PHP]
   ] as const) {
     const fd = await shell.openat(AT.AT_FDCWD, name, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, 0o644);
     await shell.write(fd, encoder.encode(content));
@@ -182,7 +293,19 @@ try {
   console.log(
     `  ok Python: json, hashlib, zlib, bz2, lzma, decimal, sqlite3, subprocess, threads (${Math.round(performance.now() - started)} ms)`
   );
+
+  started = performance.now();
+  assert.equal(await run(machine, ["ruby", "program.rb"], "/usr/bin/ruby"), RUBY_OUTPUT);
+  console.log(
+    `  ok Ruby: json, digest, zlib, a fiber, threads, a temporary file, popen, fork, a socket pair (${Math.round(performance.now() - started)} ms)`
+  );
+
+  started = performance.now();
+  assert.equal(await run(machine, ["php83", "program.php"], "/usr/bin/php83"), PHP_OUTPUT);
+  console.log(
+    `  ok PHP: json, hashes, PCRE, Argon2, files, a child through a shell and through pipes (${Math.round(performance.now() - started)} ms)`
+  );
 } finally {
   await shutdown(machine);
 }
-console.log("language runtimes of Alpine Linux as packaged: Lua, Perl, Python");
+console.log("language runtimes of Alpine Linux as packaged: Lua, Perl, Python, Ruby, PHP");
