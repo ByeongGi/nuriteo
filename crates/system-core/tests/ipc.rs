@@ -574,3 +574,28 @@ fn a_process_that_ends_lets_go_of_what_it_attached() {
         errno(Errno::EINVAL)
     );
 }
+
+#[test]
+fn memfd_create_makes_an_unnamed_file_that_is_read_and_written() {
+    let (mut kernel, _, one, _, _) = boot();
+    let mut create = FrameBuilder::new(nr::MEMFD_CREATE, 1);
+    create.input(0, b"name\0").arg(1, 1);
+    let fd = call(&mut kernel, one, &create).0;
+    assert!(fd >= 0, "{fd}");
+    assert_eq!(raw(&mut kernel, one, nr::FTRUNCATE, &[fd, 4096]), 0);
+    let mut write = FrameBuilder::new(nr::PWRITE64, 1);
+    write.arg(0, fd).input(1, b"memory").arg(2, 6).arg(3, 4090);
+    assert_eq!(call(&mut kernel, one, &write).0, 6);
+    let mut read = FrameBuilder::new(nr::PREAD64, 1);
+    read.arg(0, fd).output(1, 6).arg(2, 6).arg(3, 4090);
+    assert_eq!(call(&mut kernel, one, &read), (6, b"memory".to_vec()));
+    // FD_CLOEXEC is set by MFD_CLOEXEC.
+    assert_eq!(raw(&mut kernel, one, nr::FCNTL, &[fd, 1]), 1);
+    let mut bad = FrameBuilder::new(nr::MEMFD_CREATE, 1);
+    bad.input(0, b"name\0").arg(1, 4);
+    assert_eq!(
+        call(&mut kernel, one, &bad).0,
+        errno(Errno::EINVAL),
+        "MFD_HUGETLB"
+    );
+}

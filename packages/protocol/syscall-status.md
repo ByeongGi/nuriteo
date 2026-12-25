@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 146 |
-| enosys | 151 |
+| implemented | 150 |
+| enosys | 147 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -110,9 +110,9 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 82 | `fsync` | implemented |
 | 83 | `fdatasync` | implemented |
 | 84 | `sync_file_range` | enosys |
-| 85 | `timerfd_create` | enosys |
-| 86 | `timerfd_settime` | enosys |
-| 87 | `timerfd_gettime` | enosys |
+| 85 | `timerfd_create` | implemented |
+| 86 | `timerfd_settime` | implemented |
+| 87 | `timerfd_gettime` | implemented |
 | 88 | `utimensat` | implemented |
 | 89 | `acct` | not_planned |
 | 90 | `capget` | enosys |
@@ -288,7 +288,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 276 | `renameat2` | implemented |
 | 277 | `seccomp` | enosys |
 | 278 | `getrandom` | implemented |
-| 279 | `memfd_create` | enosys |
+| 279 | `memfd_create` | implemented |
 | 280 | `bpf` | enosys |
 | 281 | `execveat` | enosys |
 | 282 | `userfaultfd` | enosys |

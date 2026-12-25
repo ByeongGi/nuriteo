@@ -400,6 +400,8 @@ pub(crate) struct Vfs {
     last_link: BTreeMap<InodeId, (InodeId, Vec<u8>)>,
     /// POSIX record locks, by inode.
     pub(crate) locks: locks::Locks,
+    /// The open timerfds, which the tick expires.
+    pub(crate) timerfds: crate::file::timerfd::TimerFds,
 }
 
 /// Major number of pty slaves (`UNIX98_PTY_SLAVE_MAJOR`).
@@ -430,6 +432,7 @@ impl Vfs {
             watches: Watches::default(),
             last_link: BTreeMap::new(),
             locks: locks::Locks::default(),
+            timerfds: crate::file::timerfd::TimerFds::default(),
         };
         let root = vfs.push_stored(Fs::Memfs(Backing::Storage), root);
         vfs.acquire(Vnode::Inode(root));

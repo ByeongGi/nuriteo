@@ -39,6 +39,9 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/time.h>
+#include <stdint.h>
+#include <sys/timerfd.h>
+#include <sys/epoll.h>
 #include <time.h>
 
 static volatile sig_atomic_t fired, code, value, alarms, from_thread;
@@ -337,6 +340,58 @@ static int file_calls(void) {
   return 0;
 }
 
+/* A timerfd read, polled and counted; a file made by memfd_create and mapped. */
+static int timer_files(void) {
+  int timer = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK);
+  uint64_t count = 0;
+  errno = 0;
+  long got = read(timer, &count, sizeof count);
+  printf("before it is set: %ld %s\n", got, strerror(errno));
+  struct itimerspec spec = {.it_value = {0, 20000000}, .it_interval = {0, 10000000}};
+  printf("set: %s\n", outcome(timerfd_settime(timer, 0, &spec, NULL)));
+  int poller = epoll_create1(0);
+  struct epoll_event event = {.events = EPOLLIN, .data.u32 = 42};
+  epoll_ctl(poller, EPOLL_CTL_ADD, timer, &event);
+  struct epoll_event ready;
+  int events = epoll_wait(poller, &ready, 1, 2000);
+  printf("epoll: %d event, data %u\n", events, events == 1 ? ready.data.u32 : 0);
+  got = read(timer, &count, sizeof count);
+  printf("read: %ld, at least one: %s\n", got, count >= 1 ? "yes" : "no");
+  /* Five more intervals pass while nothing reads. */
+  usleep(55000);
+  got = read(timer, &count, sizeof count);
+  printf("read later: %ld, at least five: %s\n", got, count >= 5 ? "yes" : "no");
+  struct itimerspec now;
+  timerfd_gettime(timer, &now);
+  printf("interval %ld ns, time left: %s\n", now.it_interval.tv_nsec,
+         now.it_value.tv_sec == 0 && now.it_value.tv_nsec > 0 && now.it_value.tv_nsec <= 10000000 ? "yes" : "no");
+  struct itimerspec off = {0};
+  timerfd_settime(timer, 0, &off, &now);
+  errno = 0;
+  got = read(timer, &count, sizeof count);
+  printf("disarmed: %ld %s\n", got, strerror(errno));
+  /* A blocking timer on the wall clock, set to a time that passed. */
+  int wall = timerfd_create(CLOCK_REALTIME, TFD_CLOEXEC);
+  struct itimerspec past = {.it_value = {1, 0}};
+  timerfd_settime(wall, TFD_TIMER_ABSTIME, &past, NULL);
+  got = read(wall, &count, sizeof count);
+  printf("a past wall time: %ld, %llu\n", got, (unsigned long long)count);
+  printf("a clock it cannot count: %s\n", outcome(timerfd_create(CLOCK_PROCESS_CPUTIME_ID, 0) < 0 ? -1 : 0));
+
+  int memory = memfd_create("scratch", MFD_CLOEXEC);
+  printf("memfd: %s\n", outcome(memory < 0 ? -1 : 0));
+  if (ftruncate(memory, 8192) != 0) return 1;
+  char *map = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, memory, 0);
+  if (map == MAP_FAILED) return 1;
+  memcpy(map + 4096, "mapped..", 8);
+  msync(map, 8192, MS_SYNC);
+  printf("through the descriptor: %s\n", in_file(memory, 4096));
+  struct stat status;
+  fstat(memory, &status);
+  printf("size %ld, links %ld\n", (long)status.st_size, (long)status.st_nlink);
+  return 0;
+}
+
 static int shared_mapping(void) {
   const char *path = "/tmp/threads-shared";
   int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
@@ -501,6 +556,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "mutexes") == 0) return mutexes();
   if (strcmp(mode, "shared") == 0) return shared_mapping();
   if (strcmp(mode, "files") == 0) return file_calls();
+  if (strcmp(mode, "timerfd") == 0) return timer_files();
 #endif
   fprintf(stderr, "usage: threads main-exits|thread-exits|fork|many|work\n");
   return 2;

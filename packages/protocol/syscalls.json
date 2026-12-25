@@ -3643,17 +3643,84 @@
     {
       "name": "timerfd_create",
       "nr": 85,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "a timer read as a count of expirations; CLOCK_REALTIME, CLOCK_MONOTONIC and CLOCK_BOOTTIME",
+      "args": [
+        {
+          "name": "clockid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "timerfd_settime",
       "nr": 86,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "TFD_TIMER_ABSTIME sets an absolute time on the timer's clock; TFD_TIMER_CANCEL_ON_SET is accepted and the wall clock is never set",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "new_value",
+          "type": "struct",
+          "dir": "in",
+          "struct": "itimerspec",
+          "size": {
+            "struct": "itimerspec"
+          }
+        },
+        {
+          "name": "old_value",
+          "type": "struct",
+          "dir": "out",
+          "struct": "itimerspec",
+          "size": {
+            "struct": "itimerspec"
+          },
+          "written": "all",
+          "nullable": true
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "timerfd_gettime",
       "nr": 87,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the time left and the interval",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "curr_value",
+          "type": "struct",
+          "dir": "out",
+          "struct": "itimerspec",
+          "size": {
+            "struct": "itimerspec"
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "utimensat",
@@ -6323,7 +6390,22 @@
     {
       "name": "memfd_create",
       "nr": 279,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "an unnamed file in memory, open for reading and writing; the name is not kept and there are no seals (F_ADD_SEALS is EINVAL)",
+      "args": [
+        {
+          "name": "name",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "bpf",

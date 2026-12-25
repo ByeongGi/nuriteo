@@ -753,9 +753,9 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::FSYNC => ("fsync", Status::Implemented, false),
         nr::FDATASYNC => ("fdatasync", Status::Implemented, false),
         nr::SYNC_FILE_RANGE => ("sync_file_range", Status::Enosys, false),
-        nr::TIMERFD_CREATE => ("timerfd_create", Status::Enosys, false),
-        nr::TIMERFD_SETTIME => ("timerfd_settime", Status::Enosys, false),
-        nr::TIMERFD_GETTIME => ("timerfd_gettime", Status::Enosys, false),
+        nr::TIMERFD_CREATE => ("timerfd_create", Status::Implemented, false),
+        nr::TIMERFD_SETTIME => ("timerfd_settime", Status::Implemented, false),
+        nr::TIMERFD_GETTIME => ("timerfd_gettime", Status::Implemented, false),
         nr::UTIMENSAT => ("utimensat", Status::Implemented, false),
         nr::ACCT => ("acct", Status::NotPlanned, false),
         nr::CAPGET => ("capget", Status::Enosys, false),
@@ -931,7 +931,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::RENAMEAT2 => ("renameat2", Status::Implemented, false),
         nr::SECCOMP => ("seccomp", Status::Enosys, false),
         nr::GETRANDOM => ("getrandom", Status::Implemented, false),
-        nr::MEMFD_CREATE => ("memfd_create", Status::Enosys, false),
+        nr::MEMFD_CREATE => ("memfd_create", Status::Implemented, false),
         nr::BPF => ("bpf", Status::Enosys, false),
         nr::EXECVEAT => ("execveat", Status::Enosys, false),
         nr::USERFAULTFD => ("userfaultfd", Status::Enosys, false),
@@ -5312,6 +5312,37 @@ pub struct FdatasyncArgs {
     pub fd: Fd,
 }
 
+/// Arguments of `timerfd_create`.
+#[derive(Debug)]
+pub struct TimerfdCreateArgs {
+    /// `clockid` argument.
+    pub clockid: i32,
+    /// `flags` argument.
+    pub flags: i32,
+}
+
+/// Arguments of `timerfd_settime`.
+#[derive(Debug)]
+pub struct TimerfdSettimeArgs<'f> {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `flags` argument.
+    pub flags: i32,
+    /// `new_value` argument.
+    pub new_value: Itimerspec,
+    /// `old_value` argument.
+    pub old_value: Option<&'f mut [u8]>,
+}
+
+/// Arguments of `timerfd_gettime`.
+#[derive(Debug)]
+pub struct TimerfdGettimeArgs<'f> {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `curr_value` argument.
+    pub curr_value: &'f mut [u8],
+}
+
 /// Arguments of `utimensat`.
 #[derive(Debug)]
 pub struct UtimensatArgs<'f> {
@@ -6119,6 +6150,15 @@ pub struct GetrandomArgs<'f> {
     pub flags: GetrandomFlags,
 }
 
+/// Arguments of `memfd_create`.
+#[derive(Debug)]
+pub struct MemfdCreateArgs<'f> {
+    /// `name` argument.
+    pub name: PathArg<'f>,
+    /// `flags` argument.
+    pub flags: u32,
+}
+
 /// Arguments of `statx`.
 #[derive(Debug)]
 pub struct StatxArgs<'f> {
@@ -6396,6 +6436,12 @@ pub enum Syscall<'f> {
     Fsync(FsyncArgs),
     /// `fdatasync` (83).
     Fdatasync(FdatasyncArgs),
+    /// `timerfd_create` (85).
+    TimerfdCreate(TimerfdCreateArgs),
+    /// `timerfd_settime` (86).
+    TimerfdSettime(TimerfdSettimeArgs<'f>),
+    /// `timerfd_gettime` (87).
+    TimerfdGettime(TimerfdGettimeArgs<'f>),
     /// `utimensat` (88).
     Utimensat(UtimensatArgs<'f>),
     /// `exit` (93).
@@ -6572,6 +6618,8 @@ pub enum Syscall<'f> {
     Renameat2(Renameat2Args<'f>),
     /// `getrandom` (278).
     Getrandom(GetrandomArgs<'f>),
+    /// `memfd_create` (279).
+    MemfdCreate(MemfdCreateArgs<'f>),
     /// `statx` (291).
     Statx(StatxArgs<'f>),
     /// `close_range` (436).
@@ -6649,6 +6697,9 @@ impl Syscall<'_> {
             Self::Sync => nr::SYNC,
             Self::Fsync(_) => nr::FSYNC,
             Self::Fdatasync(_) => nr::FDATASYNC,
+            Self::TimerfdCreate(_) => nr::TIMERFD_CREATE,
+            Self::TimerfdSettime(_) => nr::TIMERFD_SETTIME,
+            Self::TimerfdGettime(_) => nr::TIMERFD_GETTIME,
             Self::Utimensat(_) => nr::UTIMENSAT,
             Self::Exit(_) => nr::EXIT,
             Self::ExitGroup(_) => nr::EXIT_GROUP,
@@ -6737,6 +6788,7 @@ impl Syscall<'_> {
             Self::Syncfs(_) => nr::SYNCFS,
             Self::Renameat2(_) => nr::RENAMEAT2,
             Self::Getrandom(_) => nr::GETRANDOM,
+            Self::MemfdCreate(_) => nr::MEMFD_CREATE,
             Self::Statx(_) => nr::STATX,
             Self::CloseRange(_) => nr::CLOSE_RANGE,
             Self::Faccessat2(_) => nr::FACCESSAT2,
@@ -6997,6 +7049,20 @@ pub(super) fn decode_args<'f>(
         }),
         nr::FDATASYNC => Syscall::Fdatasync(FdatasyncArgs {
             fd: Fd::from_raw(a[0]),
+        }),
+        nr::TIMERFD_CREATE => Syscall::TimerfdCreate(TimerfdCreateArgs {
+            clockid: sint(a[0]),
+            flags: sint(a[1]),
+        }),
+        nr::TIMERFD_SETTIME => Syscall::TimerfdSettime(TimerfdSettimeArgs {
+            fd: Fd::from_raw(a[0]),
+            flags: sint(a[1]),
+            new_value: Itimerspec::decode(r.input(a[2], Itimerspec::SIZE as u64)?),
+            old_value: if a[3] == 0 { None } else { Some(r.output(a[3], Itimerspec::SIZE as u64)?) },
+        }),
+        nr::TIMERFD_GETTIME => Syscall::TimerfdGettime(TimerfdGettimeArgs {
+            fd: Fd::from_raw(a[0]),
+            curr_value: r.output(a[1], Itimerspec::SIZE as u64)?,
         }),
         nr::UTIMENSAT => Syscall::Utimensat(UtimensatArgs {
             dirfd: DirFd::from_raw(a[0]),
@@ -7370,6 +7436,10 @@ pub(super) fn decode_args<'f>(
         nr::GETRANDOM => Syscall::Getrandom(GetrandomArgs {
             buf: r.output(a[0], len(a[1]))?,
             flags: GetrandomFlags::decode(a[2])?,
+        }),
+        nr::MEMFD_CREATE => Syscall::MemfdCreate(MemfdCreateArgs {
+            name: r.path(a[0])?,
+            flags: uint(a[1]),
         }),
         nr::STATX => Syscall::Statx(StatxArgs {
             dirfd: DirFd::from_raw(a[0]),

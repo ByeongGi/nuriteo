@@ -30,6 +30,7 @@ pub(crate) enum AnonClass {
     Eventpoll,
     Eventfd,
     Inotify,
+    Timerfd,
 }
 
 impl AnonNode {
@@ -41,6 +42,7 @@ impl AnonNode {
             Self::Inode(AnonClass::Eventpoll) => b"anon_inode:[eventpoll]".to_vec(),
             Self::Inode(AnonClass::Eventfd) => b"anon_inode:[eventfd]".to_vec(),
             Self::Inode(AnonClass::Inotify) => b"anon_inode:inotify".to_vec(),
+            Self::Inode(AnonClass::Timerfd) => b"anon_inode:[timerfd]".to_vec(),
             Self::Root => b"/".to_vec(),
         }
     }

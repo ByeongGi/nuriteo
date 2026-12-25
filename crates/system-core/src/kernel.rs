@@ -174,6 +174,11 @@ impl Kernel {
         for (target, signal, info) in self.tasks.expire_timers(now) {
             self.sys().send(target, signal, info);
         }
+        let mut woken = Vec::new();
+        self.vfs.timerfds.expire(now, &mut woken);
+        for key in woken {
+            self.waits.fire(key);
+        }
         if self.upkeep.is_some_and(|at| at <= now) {
             self.upkeep = match self.vfs.maintain() {
                 Ok(true) => Some(crate::time::add(now, UPKEEP_GAP)),
@@ -691,10 +696,16 @@ impl Kernel {
             self.upkeep = Some(crate::time::add(self.host.monotonic(), COMMIT_INTERVAL));
         }
         let timers = self.tasks.timer_wake(self.host.monotonic());
-        let next = [self.waits.earliest_deadline(), self.upkeep, timers]
-            .into_iter()
-            .flatten()
-            .min();
+        let timerfds = self.vfs.timerfds.next();
+        let next = [
+            self.waits.earliest_deadline(),
+            self.upkeep,
+            timers,
+            timerfds,
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         if let Some(at) = next
             && next != self.waits.armed
         {
