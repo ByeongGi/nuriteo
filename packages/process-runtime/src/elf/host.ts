@@ -133,6 +133,17 @@ const FUTEX_WAIT = 0;
 const FUTEX_WAKE = 1;
 const FUTEX_REQUEUE = 3;
 const FUTEX_CMP_REQUEUE = 4;
+const FUTEX_LOCK_PI = 6;
+const FUTEX_UNLOCK_PI = 7;
+const FUTEX_TRYLOCK_PI = 8;
+/** The word of a priority-inheritance or robust futex: its owner's task id and two marks. */
+const FUTEX_TID = 0x3fff_ffff;
+const FUTEX_OWNER_DIED = 0x4000_0000;
+const FUTEX_WAITERS = 0x8000_0000 | 0;
+/** `struct robust_list_head`: the first entry, the offset of the word from an entry, the entry being changed. */
+const ROBUST_HEAD = 24;
+/** The most entries of a robust list the kernel walks (`ROBUST_LIST_LIMIT`). */
+const ROBUST_LIMIT = 2048;
 const FUTEX_WAIT_BITSET = 9;
 const FUTEX_WAKE_BITSET = 10;
 const FUTEX_CLOCK_REALTIME = 256;
@@ -238,6 +249,10 @@ export class ElfHost {
   #trampoline = 0;
   /** Where this thread's end is announced: `set_tid_address`, or `clone`'s `CLONE_CHILD_CLEARTID`. */
   clearTid = 0;
+  /** `set_robust_list`: the head of the list of the robust futexes this thread holds, or 0. */
+  robustList = 0;
+  /** This thread's task id, once asked. */
+  #tid = 0;
   /** The calls the kernel lacks that this thread was already told of. */
   readonly #reported = new Set<number>();
   /** The block of a thread's hart, to give back when it ends; 0 for the first thread. */
@@ -283,6 +298,7 @@ export class ElfHost {
    * last thread to leave ends the process, as libc has it do.
    */
   exit(code: number): never {
+    this.#leaveRobust();
     const { clearTid } = this;
     if (clearTid !== 0 && clearTid % 4 === 0 && clearTid + 4 <= this.machine.size) {
       Atomics.store(this.machine.words, clearTid / 4, 0);
@@ -300,6 +316,59 @@ export class ElfHost {
     this.invoke(NR.rt_sigprocmask, [SIG.SIG_SETMASK, input(new Uint8Array(SIGSET_SIZE).fill(0xff)), 0, SIGSET_SIZE]);
     // Until another thread ends the process, which stops this worker.
     for (;;) this.invoke(NR.ppoll, [0, 0, 0, 0, SIGSET_SIZE]);
+  }
+
+  /** This thread's task id. */
+  get tid(): number {
+    if (this.#tid === 0) this.#tid = this.invoke(NR.gettid, []);
+    return this.#tid;
+  }
+
+  /**
+   * What the kernel does with a thread's robust list when the thread ends: every futex on it
+   * that the thread still owns is marked `FUTEX_OWNER_DIED` and one waiter is woken, which
+   * then gets `EOWNERDEAD` from libc. A list that is not in mapped memory is left alone, as
+   * a fault in it is on Linux.
+   */
+  #leaveRobust(): void {
+    const head = this.robustList;
+    const { space, machine } = this;
+    const word = (addr: number): number | undefined => {
+      if (addr < PAGE || addr % 8 !== 0 || !space.has(addr, 8)) return undefined;
+      const value = machine.view.getBigUint64(addr, true);
+      return value >> 32n === 0n ? Number(value) : undefined;
+    };
+    if (head < PAGE || !space.has(head, ROBUST_HEAD)) return;
+    const first = word(head);
+    if (first === undefined) return;
+    // The word of a futex is often before its entry: the offset is signed.
+    const offset = Number(machine.view.getBigInt64(head + 8, true));
+    const pending = word(head + 16);
+    const { tid } = this;
+    // The low bit of an entry marks a priority-inheritance futex.
+    const at = (entry: number): number => entry - (entry % 2);
+    const died = (entry: number): void => {
+      const addr = at(entry) + offset;
+      if (addr < PAGE || addr % 4 !== 0 || !space.has(addr, 4)) return;
+      const { words } = machine;
+      for (;;) {
+        const old = Atomics.load(words, addr / 4);
+        if ((old & FUTEX_TID) !== tid) return;
+        if (Atomics.compareExchange(words, addr / 4, old, (old & FUTEX_WAITERS) | FUTEX_OWNER_DIED) !== old) continue;
+        space.noteWake(addr);
+        // A plain futex wakes one waiter; those of a priority-inheritance futex all look again.
+        Atomics.notify(words, addr / 4, entry % 2 === 0 ? 1 : undefined);
+        return;
+      }
+    };
+    let entry = first;
+    for (let count = 0; at(entry) !== head && count < ROBUST_LIMIT; count += 1) {
+      const next = word(at(entry));
+      if (next === undefined) break;
+      if (entry !== pending) died(entry);
+      entry = next;
+    }
+    if (pending !== undefined && pending !== 0) died(pending);
   }
 
   /** `clone` as a thread: a hart of its own on this memory, in a worker of its own. */
@@ -860,6 +929,16 @@ function futex(host: ElfHost): number {
     host.space.noteWake(addr);
     return Atomics.notify(words, index);
   }
+  if (command === FUTEX_LOCK_PI || command === FUTEX_TRYLOCK_PI) return lockPi(host, addr, command === FUTEX_LOCK_PI);
+  if (command === FUTEX_UNLOCK_PI) {
+    const old = Atomics.load(words, index);
+    if ((old & FUTEX_TID) !== host.tid) return -ERRNO.EPERM;
+    // Whoever waits takes the futex itself when it looks again, and leaves the mark of waiters on it.
+    Atomics.store(words, index, 0);
+    host.space.noteWake(addr);
+    Atomics.notify(words, index);
+    return 0;
+  }
   if (command !== FUTEX_WAIT && command !== FUTEX_WAIT_BITSET) return -ERRNO.ENOSYS;
   const wakes = host.space.wakes(addr);
   if (Atomics.load(words, index) !== value) return -ERRNO.EAGAIN;
@@ -881,6 +960,42 @@ function futex(host: ElfHost): number {
     if (ended === "timed-out") left -= slice;
     // Whatever the word holds by now, the wait goes on: only a wake ends it.
     expected = Atomics.load(words, index);
+  }
+}
+
+/**
+ * `FUTEX_LOCK_PI` and `FUTEX_TRYLOCK_PI`: the word holds its owner's task id, and the kernel
+ * is asked only when it is taken. The caller gets the futex when the word has no owner; it
+ * keeps `FUTEX_OWNER_DIED`, from which libc reports `EOWNERDEAD`. A caller that had to wait
+ * leaves `FUTEX_WAITERS` in the word, so that the unlock comes here and wakes the others.
+ *
+ * No task has a priority to lend here, so nothing is inherited. An owner that ended without
+ * its robust list naming the futex is waited for, where Linux answers `ESRCH`.
+ */
+function lockPi(host: ElfHost, addr: number, wait: boolean): number {
+  const { words } = host.machine;
+  const index = addr / 4;
+  const { tid } = host;
+  const timeout = wait ? host.ptr(3) : 0;
+  let waited = false;
+  for (;;) {
+    const old = Atomics.load(words, index);
+    const owner = old & FUTEX_TID;
+    if (owner === 0) {
+      const mine = tid | (old & (FUTEX_OWNER_DIED | FUTEX_WAITERS)) | (waited ? FUTEX_WAITERS : 0);
+      if (Atomics.compareExchange(words, index, old, mine) === old) return 0;
+      continue;
+    }
+    if (owner === tid) return -ERRNO.EDEADLK;
+    if (!wait) return -ERRNO.EAGAIN;
+    const marked = old | FUTEX_WAITERS;
+    if (marked !== old && Atomics.compareExchange(words, index, old, marked) !== old) continue;
+    // The time is a point on the realtime clock.
+    const left = timeout === 0 ? Number.POSITIVE_INFINITY : millisUntil(host, timeout, CLOCK_REALTIME);
+    if (left <= 0) return -ERRNO.ETIMEDOUT;
+    if (host.process.pending()) return -ERRNO.EINTR;
+    waited = true;
+    Atomics.wait(words, index, marked, Math.min(left, FUTEX_SLICE_MS));
   }
 }
 
@@ -1211,7 +1326,26 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       return host.invoke(NR.gettid, []);
     }
   ],
-  [NR.set_robust_list, nothing],
+  [
+    NR.set_robust_list,
+    (host) => {
+      if (host.long(1) !== ROBUST_HEAD) return -ERRNO.EINVAL;
+      host.robustList = host.ptr(0);
+      return 0;
+    }
+  ],
+  [
+    NR.get_robust_list,
+    (host) => {
+      // Another thread's list is its host's to know; only the caller's own is answered.
+      const pid = host.int(0);
+      if (pid !== 0 && pid !== host.tid) return -ERRNO.ESRCH;
+      const [head, length] = [host.fields(host.ptr(1), 8), host.fields(host.ptr(2), 8)];
+      head.setBigUint64(0, BigInt(host.robustList), true);
+      length.setBigUint64(0, BigInt(ROBUST_HEAD), true);
+      return 0;
+    }
+  ],
   [NR.futex, futex],
   [NR.nanosleep, (host) => host.invoke(NR.nanosleep, [timespecAt(host, host.ptr(0)), 0])],
   [NR.clock_gettime, pass(NR.clock_gettime, "i", { out: 16 })],

@@ -231,6 +231,12 @@ setuid 0: Operation not permitted
 mkdir in /usr: Permission denied
 `;
 
+/** `threads mutexes`: four threads under a priority-inheritance mutex, then a robust mutex, plain and inheriting, whose owner ends. */
+const MUTEXES = `priority inheritance: ok
+added 8000
+robust: ok
+${"the owner ended: EOWNERDEAD\nmade consistent: ok\nunlocked: ok\nlocked again: ok\n".repeat(2)}`;
+
 /** What macOS cannot build, held to what Linux prints: timers, the report of a call the kernel lacks, users. */
 async function linuxOnly(): Promise<void> {
   const run = async (mode: string, env: readonly string[], from = machine): Promise<string> => {
@@ -252,6 +258,15 @@ async function linuxOnly(): Promise<void> {
     );
   }
   console.log("  ok timers: by signal, while computing, by a thread, the interval timer of alarm");
+  assert.equal(await run("mutexes", []), MUTEXES);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["mutexes"], { encoding: "utf8" }).stdout,
+      MUTEXES,
+      "mutexes on the host"
+    );
+  }
+  console.log("  ok a priority-inheritance mutex excludes, and a robust one outlives its owner");
   assert.equal(await run("missing", []), "personality -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),
