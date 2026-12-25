@@ -236,9 +236,18 @@ impl Cx<'_> {
         mask
     }
 
+    /// The task an affinity call names. Linux looks a negative id up like any other and finds
+    /// no such task, where the other scheduling calls refuse it as an argument.
+    fn affinity_task(&self, pid: i32) -> Result<TaskId, Errno> {
+        if pid < 0 {
+            return Err(Errno::ESRCH);
+        }
+        self.sched_task(pid)
+    }
+
     /// `sched_setaffinity`: the CPUs of the mask that exist; none of them is an error.
     pub(super) fn sched_setaffinity(&mut self, pid: i32, mask: &[u8]) -> SysResult {
-        let task = self.sched_task(pid)?;
+        let task = self.affinity_task(pid)?;
         self.may_schedule(task)?;
         let mut allowed = self.every_cpu();
         for (index, byte) in allowed.iter_mut().enumerate() {
@@ -252,7 +261,7 @@ impl Cx<'_> {
     }
 
     pub(super) fn sched_getaffinity(&mut self, pid: i32, mask: &mut [u8]) -> SysResult {
-        let task = self.sched_task(pid)?;
+        let task = self.affinity_task(pid)?;
         let every = self.every_cpu();
         let cpus = usize::try_from(self.host.cpu_count()).expect("u32 fits in usize");
         if mask.len() * 8 < cpus || !mask.len().is_multiple_of(8) {
