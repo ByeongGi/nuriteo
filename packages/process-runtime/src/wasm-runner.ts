@@ -205,6 +205,8 @@ async function runWali(
         kind: RUNNER_THREAD.start,
         id: Math.floor(Math.random() * 0x7fff_ffff),
         payload: start,
+        // A thread of Linux goes on after the thread that made it has ended.
+        lasting: true,
         ports: []
       }),
     report: (message) => sys.write(2, encoder.encode(`${name}: ${message}\n`))

@@ -232,7 +232,8 @@ mkdir in /usr: Permission denied
 `;
 
 /** `threads mutexes`: four threads under a priority-inheritance mutex, then a robust mutex, plain and inheriting, whose owner ends. */
-const MUTEXES = `priority inheritance: ok
+const MUTEXES = `a thread whose maker ended: ran
+priority inheritance: ok
 added 8000
 robust: ok
 ${"the owner ended: EOWNERDEAD\nmade consistent: ok\nunlocked: ok\nlocked again: ok\n".repeat(2)}`;

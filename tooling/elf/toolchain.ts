@@ -428,6 +428,22 @@ const ROOT_PACKAGES = {
   "openssh-server": {
     file: "openssh-server-9.7_p1-r6.apk",
     sha256: "7f8f9e0053d6fd778a4ca980520f5caa660714815a5deb965a53b043992a0e24"
+  },
+  libaio: {
+    file: "libaio-0.3.113-r2.apk",
+    sha256: "d4795dd852c80d2473e655934f49bf6c63f3eab984547b2bfe6bd596daf883fc"
+  },
+  "mariadb-common": {
+    file: "mariadb-common-10.11.18-r0.apk",
+    sha256: "7ec58148ff2cd7bd8efc4cfe40842e9939f08b193dd709a7f86218241c1de857"
+  },
+  "mariadb-client": {
+    file: "mariadb-client-10.11.18-r0.apk",
+    sha256: "7cfde3e392c154d93c64f2f931b29338e4eb5f65aaa88d364a55df80c57c02d5"
+  },
+  mariadb: {
+    file: "mariadb-10.11.18-r0.apk",
+    sha256: "053852ca1f68491100792bad66305cf81c6f8dba022e8a0f61fd49209ef49f94"
   }
 } as const;
 
@@ -514,7 +530,7 @@ export const RUNTIME_ROOT: readonly RootPackage[] = [
 
 /**
  * Servers on the shell and the C library, with the libraries they load: nginx, Redis,
- * PostgreSQL with its client, and the OpenSSH server with its clients.
+ * PostgreSQL with its client, the OpenSSH server with its clients, and MariaDB with its client.
  */
 export const SERVER_ROOT: readonly RootPackage[] = [
   "musl",
@@ -553,10 +569,15 @@ export const SERVER_ROOT: readonly RootPackage[] = [
   "openssh-client-default",
   "openssh-sftp-server",
   "openssh-server-common",
-  "openssh-server"
+  "openssh-server",
+  "pcre2",
+  "libaio",
+  "mariadb-common",
+  "mariadb-client",
+  "mariadb"
 ];
 
-/** The apk of each package, fetched and checked first when it is not there (about 65 MB in all). */
+/** The apk of each package, fetched and checked first when it is not there (about 65 MB for the compiler's root, 160 MB for the servers'). */
 export function fetchAlpineRoot(packages: readonly RootPackage[] = GCC_ROOT): string[] {
   return packages.map((name) => {
     const { file, sha256, community }: PinnedPackage = ROOT_PACKAGES[name];
