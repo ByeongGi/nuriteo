@@ -240,12 +240,15 @@ class Unit {
   written = 0;
   /** Whether a load or store outside the process's space may be of shared memory (elf/window.ts). */
   readonly far: boolean;
+  /** Where the set of pages the program may not read is (elf/guard.ts), or 0 when it has none. */
+  readonly guard: number;
 
-  constructor(starts: ReadonlyMap<number, number>, base: number, size: number, far: boolean) {
+  constructor(starts: ReadonlyMap<number, number>, base: number, size: number, far: boolean, guard: number) {
     this.starts = starts;
     this.base = base;
     this.size = size;
     this.far = far;
+    this.guard = guard;
     // And the idle loop's.
     this.count = starts.size + 1;
   }
@@ -398,6 +401,22 @@ class Unit {
     return this.end();
   }
 
+  /**
+   * What a load that discards its result is for: leaves for the interpreter, which faults, when
+   * the page at the address local is one the program may not read. Nothing when it has none.
+   */
+  probe(insn: { readonly pc: number }): this {
+    if (this.guard === 0) return this;
+    // The byte of the set with the page's bit, then the bit.
+    this.get(L.addr)
+      .const64(15)
+      .op(0x88)
+      .op(0xa7)
+      .memory(0x2d, this.base + this.guard);
+    this.get(L.addr).const64(12).op(0x88).op(0xa7).const32(7).op(0x71).op(0x76).const32(1).op(0x71);
+    return this.if().leaveAt(insn.pc, LEFT.interpret).end();
+  }
+
   /** Pushes what the emulator loads at the address local, as load `kind` (its `funct3`) extends it. */
   farLoad(kind: number): this {
     return this.get(L.addr).const32(kind).op(0x10, FAR.load);
@@ -483,7 +502,7 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
         a,
         immI(insn),
         LOAD_WIDTH[kind] ?? 8,
-        () => unit.at().memory(load, unit.base).setX(d),
+        () => (d === 0 ? unit.probe(at) : unit).at().memory(load, unit.base).setX(d),
         () => unit.farLoad(kind).setX(d)
       );
       return true;
@@ -1270,7 +1289,7 @@ export class Jit {
     const seed = blocks[0]?.start ?? 0;
     const { base, size } = this.#machine;
     const starts = new Map(blocks.map((block, index) => [block.start, index]));
-    const unit = new Unit(starts, base, size, this.#space.held !== 0);
+    const unit = new Unit(starts, base, size, this.#space.held !== 0, this.#space.guard);
     const slot = this.#free.pop() ?? this.#units++;
     blocks.forEach((block, index) => {
       unit.index = index;

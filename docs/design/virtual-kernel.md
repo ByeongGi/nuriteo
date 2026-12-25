@@ -127,7 +127,7 @@ OS 규칙은 `system-core` 한 곳에만 있다. 나머지 계층은 그 규칙�
 - **번호.** Linux의 범용 시스템 콜 표(aarch64가 쓰는 표)를 쓴다. `openat`, `read`, `epoll_pwait` 같은 호출이 그 표의 번호 그대로다.
 - **구조체.** `stat`, `dirent64`, `termios`, `sockaddr`, `epoll_event`, `timespec` 등의 바이트 배치가 aarch64 Linux와 같다. 기준은 Linux 커널 헤더다. `crates/system-conformance/tests/abi_matches_libc.rs`가 `libc` 크레이트의 aarch64 Linux 정의와 하나씩 대조한다. libc와 커널의 값이 다르면 커널을 따른다. `O_LARGEFILE`이 그런 예다.
 - **오류.** 반환값이 음수이면 `-errno`이고 값은 Linux와 같다. 처리기가 `Errno`를 직접 돌려준다.
-- **확장.** Linux에 없는 호출은 `0x8000`부터 둔다. `nuriteo_readfile`(`openat`, `fstat`, `read`, `close`를 한 번의 왕복으로), `nuriteo_spawn`(8.2절), `nuriteo_sigtake`(8.4절), `nuriteo_fcntl_lock`(`fcntl`의 레코드 잠금 세 명령. `struct flock`을 값으로 받는다), `nuriteo_fork`와 `nuriteo_exec`(CPU 번역기 안의 프로그램이 부르는 `fork`와 `execve`. [G4 계획](virtual-kernel-g4.md) 4절), `nuriteo_shared_map`, `nuriteo_shared_ready`, `nuriteo_shared_unmap`(프로세스들이 함께 보는 메모리의 페이지를 받고, 파일에서 채웠다고 알리고, 놓는다. [공유 메모리](shared-memory.md)) 아홉이다.
+- **확장.** Linux에 없는 호출은 `0x8000`부터 둔다. `nuriteo_readfile`(`openat`, `fstat`, `read`, `close`를 한 번의 왕복으로), `nuriteo_spawn`(8.2절), `nuriteo_sigtake`(8.4절), `nuriteo_fcntl_lock`(`fcntl`의 레코드 잠금 세 명령. `struct flock`을 값으로 받는다), `nuriteo_fork`와 `nuriteo_exec`(CPU 번역기 안의 프로그램이 부르는 `fork`와 `execve`. [G4 계획](virtual-kernel-g4.md) 4절), `nuriteo_shared_map`, `nuriteo_shared_ready`, `nuriteo_shared_unmap`(프로세스들이 함께 보는 메모리의 페이지를 받고, 파일에서 채웠다고 알리고, 놓는다. [공유 메모리](shared-memory.md)), `nuriteo_fault`(CPU 번역기 안의 프로그램이 폴트를 냈을 때 그 스레드에 `SIGSEGV`, `SIGILL`, `SIGTRAP` 같은 시그널을 주소와 함께 보낸다) 열이다.
 
 **플랫폼 정체성은 ABI와 따로 정한다.** 구조체 배치는 aarch64이지만 Node가 보고하는 아키텍처는 `wasm32`다. 이 값들은 실제 npm과 Vite로 정했다(P6 실험, 호스트 Node 24.17과 npm 11.13).
 

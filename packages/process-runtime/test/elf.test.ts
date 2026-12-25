@@ -409,6 +409,18 @@ the signal at the parent's end: 0, set: ok, now 1, a signal there is not: EINVAL
 the child of a process that ended: told
 `;
 
+/** `threads traps`: a fault goes to the program's handler, and ends a program that has none. */
+const TRAPS = `a read of address 16: the handler was told 16, nothing mapped there: yes
+a write, and the handler ran again: 2 times
+in another thread: told 40
+a poll of a page taken away: stopped 1, at byte 12 of it, by its protection: yes
+given back: stopped 0, and it holds 7
+a child with no handler: ended by SIGSEGV
+a child that ignores the signal: ended by SIGSEGV
+a child that blocks it: ended by SIGSEGV
+and the program goes on
+`;
+
 /** `threads highmem` with 3840 MiB of address space, and with the 1 GiB a program has unless it asks. */
 const HIGHMEM = `2.5 GiB reserved: ok
 a page made usable: ok
@@ -690,6 +702,11 @@ async function linuxOnly(): Promise<void> {
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["aio"], { encoding: "utf8" }).stdout, AIO, "aio on the host");
   }
+  assert.equal(await run("traps", []), TRAPS);
+  if (process.platform === "linux") {
+    assert.equal(spawnSync(fixtures.threadsNative, ["traps"], { encoding: "utf8" }).stdout, TRAPS, "traps on the host");
+  }
+  console.log("  ok a fault goes to the program's handler with its address, and ends a program without one");
   assert.equal(await run("together", []), TOGETHER);
   if (process.platform === "linux") {
     assert.equal(

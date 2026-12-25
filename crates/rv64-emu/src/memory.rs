@@ -123,6 +123,8 @@ pub struct Memory {
     /// One bit for each page of the window: set for those the process was given. Null until
     /// it is given the first.
     held: AtomicPtr<u8>,
+    /// A bit for each page of the memory: set when the program may not read the page.
+    guard: AtomicPtr<u8>,
 }
 
 /// A word of the shared memory an atomic instruction is for.
@@ -217,6 +219,39 @@ impl Memory {
             base,
             size,
             held: AtomicPtr::new(null_mut()),
+            guard: AtomicPtr::new(null_mut()),
+        }
+    }
+
+    /// From now on bit `n` of `guard` says that page `n` of the memory may not be read.
+    ///
+    /// # Safety
+    ///
+    /// `guard` must point at a bit for every page of the memory, readable for as long as the
+    /// value is used. The host may change them meanwhile.
+    pub unsafe fn guard(&self, guard: *mut u8) {
+        self.guard.store(guard, Relaxed);
+    }
+
+    /// What a load does whose result goes nowhere: it is there for the fault alone, as the
+    /// poll of a runtime that stops its threads by taking a page away. The memory has no page
+    /// protection of its own, so only such a load looks whether the page may be read; a load
+    /// that keeps its result reads the page whatever the program made of it.
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::cast_possible_truncation)]
+    pub fn probe(&self, addr: u64) -> Result<(), Fault> {
+        let guard = self.guard.load(Relaxed);
+        if guard.is_null() || addr >= self.size {
+            return Ok(());
+        }
+        let page = addr / WINDOW_PAGE;
+        // SAFETY: `guard` was given a bit for every page below `size`.
+        let bits = unsafe { guard.add((page / 8) as usize).read() };
+        if bits & (1 << (page % 8)) == 0 {
+            Ok(())
+        } else {
+            Err(Fault(addr))
         }
     }
 
@@ -325,6 +360,47 @@ mod tests {
 
     const PAGE: u64 = WINDOW_PAGE;
     const CODE: u64 = 0x1000;
+
+    #[test]
+    fn only_a_load_that_discards_its_result_looks_at_the_pages_taken_away() {
+        let mut own = vec![0u64; 0x800];
+        // Page 2 may not be read.
+        let mut taken = [0b0100u8];
+        // SAFETY: `own` outlives `memory`.
+        let memory = unsafe { Memory::new(own.as_mut_ptr().cast(), 0x4000) };
+        let at = 2 * PAGE + 16;
+        assert_eq!(memory.probe(at), Ok(()), "before any page is taken away");
+        // SAFETY: lives to the end of the test, and has a bit for each of the four pages.
+        unsafe { memory.guard(taken.as_mut_ptr()) };
+        assert_eq!(memory.probe(at), Err(Fault(at)));
+        assert_eq!(memory.probe(PAGE + 16), Ok(()));
+        assert_eq!(
+            memory.probe(0x4000),
+            Ok(()),
+            "past the end is the load's to fault at"
+        );
+        // A load that keeps its result, and a store, go through.
+        assert_eq!(memory.write64(at, 7), Ok(()));
+        assert_eq!(memory.read64(at), Ok(7));
+
+        // `lwu zero, 16(a0)` faults at the page; `lwu a1, 16(a0)` reads it.
+        let tables = Tables::new();
+        let mut cpu = Cpu::default();
+        memory.write32(CODE, 0x0105_6003).expect("code");
+        memory.write32(CODE + 4, 0x0105_6583).expect("code");
+        cpu.pc = CODE;
+        cpu.x[10] = 2 * PAGE;
+        assert_eq!(cpu.run(&memory, &tables, 2), Exit::Fault);
+        assert_eq!((cpu.pc, cpu.fault), (CODE, at));
+        cpu.pc = CODE + 4;
+        assert_eq!(cpu.run(&memory, &tables, 1), Exit::Budget);
+        assert_eq!(cpu.x[11], 7);
+        // Given back: the bit the machine looks at is cleared in place.
+        // SAFETY: the pointer `guard` was given, still live.
+        unsafe { taken.as_mut_ptr().write(0) };
+        cpu.pc = CODE;
+        assert_eq!(cpu.run(&memory, &tables, 1), Exit::Budget);
+    }
 
     /// One test, since the shared memory of a test run is one.
     #[test]

@@ -256,6 +256,12 @@ export const elfProgram: Program = (context: ProgramContext): number => {
   return run();
 };
 
+/** `si_code` of a breakpoint, of an instruction that is not one, of an address with nothing mapped, and of a page that may not be read. */
+const TRAP_BRKPT = 1;
+const ILL_ILLOPC = 1;
+const SEGV_MAPERR = 1;
+const SEGV_ACCERR = 2;
+
 /**
  * Alternates running instructions with answering system calls and delivering signals; ends only
  * by `exit`. With `jit` the instructions run translated where they can be.
@@ -274,11 +280,18 @@ function execute(context: ProgramContext, host: ElfHost, jit: Jit | undefined): 
         host.syscall();
         break;
       case EXIT.break:
-        throw new Killed(SIG.SIGTRAP);
+        if (!host.trap(SIG.SIGTRAP, TRAP_BRKPT, BigInt(machine.pc))) throw new Killed(SIG.SIGTRAP);
+        break;
       case EXIT.illegal:
-        throw new Killed(SIG.SIGILL);
-      default:
-        throw new Killed(SIG.SIGSEGV);
+        if (!host.trap(SIG.SIGILL, ILL_ILLOPC, BigInt(machine.pc))) throw new Killed(SIG.SIGILL);
+        break;
+      default: {
+        // A page that is mapped faults only where the program may not read it (elf/guard.ts).
+        const at = machine.fault;
+        const mapped = at < BigInt(machine.size) && host.space.has(Number(at), 1);
+        if (!host.trap(SIG.SIGSEGV, mapped ? SEGV_ACCERR : SEGV_MAPERR, at)) throw new Killed(SIG.SIGSEGV);
+        break;
+      }
     }
     if (signals.pending) host.deliverSignals();
   }

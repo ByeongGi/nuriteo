@@ -6,7 +6,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 213 |
+| implemented | 214 |
 | enosys | 89 |
 | not_planned | 13 |
 
@@ -23,6 +23,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x8006 | `nuriteo_shared_map` | implemented | pages of the memory every process of the machine can be given, for a runner that maps them into its program: fd is -1 for pages no other process has, or a regular file whose pages from offset every process that maps them shares. Returns four times the first page, plus one when the pages held something before and must be cleared, plus two when the caller must fill them from the file and call nuriteo_shared_ready; a call for pages another process is filling waits. A file's pages are followed by as many for what the file held. EBUSY when the file is mapped with another length or the caller already holds its pages. A forked child holds what its parent held; the pages are free again when no process holds them |
 | 0x8007 | `nuriteo_shared_unmap` | implemented | the calling process no longer holds the pages from page on |
 | 0x8008 | `nuriteo_shared_ready` | implemented | the pages from page on, which the caller was told to fill from a file, hold it: the processes that wait to map them go on |
+| 0x8009 | `nuriteo_fault` | implemented | the calling thread ran an instruction that faults: sends it signal (SIGILL, SIGTRAP, SIGBUS, SIGFPE or SIGSEGV) with si_code code and si_addr addr, as the kernel of a machine does at a trap. A handler takes it at the next nuriteo_sigtake; the process ends by the signal when it has none, or when it blocks or ignores the signal |
 
 ## Linux calls
 

@@ -646,6 +646,8 @@ pub mod nr {
     pub const NURITEO_SHARED_UNMAP: u32 = 0x8007;
     /// `nuriteo_shared_ready` (extension).
     pub const NURITEO_SHARED_READY: u32 = 0x8008;
+    /// `nuriteo_fault` (extension).
+    pub const NURITEO_FAULT: u32 = 0x8009;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -989,6 +991,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_SHARED_MAP => ("nuriteo_shared_map", Status::Implemented, true),
         nr::NURITEO_SHARED_UNMAP => ("nuriteo_shared_unmap", Status::Implemented, true),
         nr::NURITEO_SHARED_READY => ("nuriteo_shared_ready", Status::Implemented, true),
+        nr::NURITEO_FAULT => ("nuriteo_fault", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -6908,6 +6911,17 @@ pub struct NuriteoSharedReadyArgs {
     pub page: u32,
 }
 
+/// Arguments of `nuriteo_fault`.
+#[derive(Debug)]
+pub struct NuriteoFaultArgs {
+    /// `signal` argument.
+    pub signal: i32,
+    /// `code` argument.
+    pub code: i32,
+    /// `addr` argument.
+    pub addr: i64,
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -7397,6 +7411,8 @@ pub enum Syscall<'f> {
     NuriteoSharedUnmap(NuriteoSharedUnmapArgs),
     /// `nuriteo_shared_ready` (0x8008).
     NuriteoSharedReady(NuriteoSharedReadyArgs),
+    /// `nuriteo_fault` (0x8009).
+    NuriteoFault(NuriteoFaultArgs),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -7619,6 +7635,7 @@ impl Syscall<'_> {
             Self::NuriteoSharedMap(_) => nr::NURITEO_SHARED_MAP,
             Self::NuriteoSharedUnmap(_) => nr::NURITEO_SHARED_UNMAP,
             Self::NuriteoSharedReady(_) => nr::NURITEO_SHARED_READY,
+            Self::NuriteoFault(_) => nr::NURITEO_FAULT,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -8593,6 +8610,11 @@ pub(super) fn decode_args<'f>(
         }),
         nr::NURITEO_SHARED_READY => Syscall::NuriteoSharedReady(NuriteoSharedReadyArgs {
             page: uint(a[0]),
+        }),
+        nr::NURITEO_FAULT => Syscall::NuriteoFault(NuriteoFaultArgs {
+            signal: sint(a[0]),
+            code: sint(a[1]),
+            addr: a[2],
         }),
         other => Syscall::Unimplemented(other),
     })

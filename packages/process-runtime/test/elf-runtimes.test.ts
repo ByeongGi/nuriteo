@@ -1,7 +1,8 @@
 /**
  * Language runtimes of Alpine Linux for riscv64, as Alpine built them, at `/`: Lua, Perl,
- * Python, Ruby, PHP and Node.js run programs that use their standard libraries, the modules
- * those load from shared objects, files, child processes and threads.
+ * Python, Ruby, PHP, Node.js, QuickJS and the Java virtual machine run programs that use their
+ * standard libraries, the modules those load from shared objects, files, child processes and
+ * threads.
  *
  * Needs `pnpm build:elf-fixtures`.
  */
@@ -336,6 +337,121 @@ rename seen.txt
 a signal
 `;
 
+const QUICKJS = `import * as std from "std";
+import * as os from "os";
+const words = "the quick brown fox jumps over the lazy dog".split(" ");
+console.log(words.map((word) => word.length).reduce((a, b) => a + b), [...new Set(words)].length);
+console.log(2n ** 100n, JSON.stringify({ a: [1, 2, { b: null }] }));
+const file = std.open("quickjs.txt", "w");
+file.puts("from quickjs\\n");
+file.close();
+console.log(std.loadFile("quickjs.txt").trim(), os.remove("quickjs.txt"));
+class Counter { #count = 3; get count() { return this.#count; } }
+function* squares() { for (let i = 1; i <= 3; i++) yield i * i; }
+console.log(new Counter().count, [...squares()].join(), /(?<year>\\d{4})/.exec("in 2026").groups.year);
+Promise.resolve(41).then((value) => console.log("a promise", value + 1));
+`;
+
+const QUICKJS_OUTPUT = `35 8
+1267650600228229401496703205376 {"a":[1,2,{"b":null}]}
+from quickjs 0
+3 1,4,9 2026
+a promise 42
+`;
+
+/** numpy, whose arrays are a C extension over OpenBLAS, which starts threads of its own. */
+const NUMPY = `import numpy as np
+a = np.arange(12, dtype=np.float64).reshape(3, 4)
+print(a.sum(), a.mean(axis=0).tolist(), (a @ a.T).trace())
+print(np.linalg.det(np.array([[2.0, 1.0], [1.0, 3.0]])).round(6), np.linalg.inv(np.array([[2.0, 0.0], [0.0, 4.0]])).tolist())
+print(np.sort(np.array([3, 1, 2])).tolist(), np.fft.fft(np.ones(4)).real.tolist(), np.__version__)
+big = np.random.default_rng(7).random((200, 200))
+print(np.allclose(big @ np.linalg.inv(big), np.eye(200)), int(np.linalg.matrix_rank(big)))
+`;
+
+const NUMPY_OUTPUT = `66.0 [4.0, 5.0, 6.0, 7.0] 506.0
+5.0 [[0.5, 0.0], [0.0, 0.25]]
+[1, 2, 3] [4.0, 0.0, 0.0, 0.0] 1.25.2
+True 200
+`;
+
+/**
+ * A program the Java virtual machine compiles from source and runs: HotSpot makes machine code
+ * as it goes, takes faults of its own making in its signal handlers, and stops its threads for
+ * a collection by taking away a page they poll, which the last line is about.
+ */
+const JAVA = `import java.util.*;
+import java.util.concurrent.*;
+import java.util.stream.*;
+
+public class Program {
+  record Point(int x, int y) {}
+  static volatile boolean stop;
+
+  static long spin() {
+    long n = 0;
+    for (long i = 0; !stop && i < 40_000_000_000L; i++) n += i ^ (n >>> 3);
+    return n;
+  }
+
+  public static void main(String[] args) throws Exception {
+    System.out.println("java " + Runtime.version().feature());
+    var words = List.of("the", "quick", "brown", "fox", "jumps", "over", "the", "lazy", "dog");
+    System.out.println(words.stream().collect(Collectors.groupingBy(String::length, () -> new TreeMap<Integer, Long>(), Collectors.counting())));
+    var pool = Executors.newFixedThreadPool(4);
+    var sums = new ArrayList<Future<Long>>();
+    for (int task = 1; task <= 8; task++) {
+      final int n = task;
+      sums.add(pool.submit(() -> LongStream.rangeClosed(1, 100000L * n).sum()));
+    }
+    long total = 0;
+    for (var sum : sums) total += sum.get();
+    pool.shutdown();
+    System.out.println("threads summed " + total);
+    System.out.println(new Point(3, 4) + " " + java.math.BigInteger.TWO.pow(100));
+    var path = java.nio.file.Path.of("java.txt");
+    java.nio.file.Files.writeString(path, "written by java\\n");
+    System.out.print(java.nio.file.Files.readString(path));
+    java.nio.file.Files.delete(path);
+    try {
+      Object nothing = null;
+      nothing.hashCode();
+    } catch (NullPointerException caught) {
+      System.out.println("a null pointer was caught");
+    }
+    byte[][] kept = new byte[64][];
+    for (int i = 0; i < 400; i++) kept[i % 64] = new byte[1 << 20];
+    for (int warm = 0; warm < 3; warm++) {
+      stop = false;
+      Thread warming = new Thread(Program::spin);
+      warming.start();
+      Thread.sleep(300);
+      stop = true;
+      warming.join();
+    }
+    stop = false;
+    Thread spinner = new Thread(Program::spin);
+    spinner.start();
+    Thread.sleep(500);
+    long before = System.nanoTime();
+    System.gc();
+    long millis = (System.nanoTime() - before) / 1_000_000;
+    stop = true;
+    spinner.join();
+    System.out.println("a collection stopped a thread in compiled code: " + (millis < 10_000) + ", megabyte arrays kept: " + kept.length);
+  }
+}
+`;
+
+const JAVA_OUTPUT = `java 21
+{3=4, 4=2, 5=3}
+threads summed 1020001800000
+Point[x=3, y=4] 1267650600228229401496703205376
+written by java
+a null pointer was caught
+a collection stopped a thread in compiled code: true, megabyte arrays kept: 64
+`;
+
 const fixtures = requireElfFixtures();
 const rv64 = await compileEmulator(fs.readFileSync(fixtures.emulator));
 const machine = await bootMachine(undefined, [], { rv64 });
@@ -366,7 +482,10 @@ try {
     ["program.py", PYTHON],
     ["program.rb", RUBY],
     ["program.php", PHP],
-    ["program.js", NODE]
+    ["program.js", NODE],
+    ["quick.js", QUICKJS],
+    ["arrays.py", NUMPY],
+    ["Program.java", JAVA]
   ] as const) {
     const fd = await shell.openat(AT.AT_FDCWD, name, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, 0o644);
     await shell.write(fd, encoder.encode(content));
@@ -409,7 +528,29 @@ try {
   console.log(
     `  ok Node.js: V8, hashes, gzip, files, children, a worker thread, HTTP over loopback, streams, a watched directory (${Math.round(performance.now() - started)} ms)`
   );
+
+  started = performance.now();
+  assert.equal(await run(machine, ["qjs", "quick.js"], "/usr/bin/qjs"), QUICKJS_OUTPUT);
+  console.log(
+    `  ok QuickJS: big integers, JSON, files, private fields, a generator, a promise (${Math.round(performance.now() - started)} ms)`
+  );
+
+  started = performance.now();
+  assert.equal(await run(machine, ["python3", "arrays.py"], "/usr/bin/python3"), NUMPY_OUTPUT);
+  console.log(
+    `  ok numpy: arrays, linear algebra over OpenBLAS and its threads, a transform (${Math.round(performance.now() - started)} ms)`
+  );
+
+  // The virtual machine reserves more address space than the 1 GiB a program has unless it asks.
+  started = performance.now();
+  const java = ["env", "NURITEO_ADDRESS_SPACE=3840", "/usr/lib/jvm/java-21-openjdk/bin/java", "Program.java"];
+  assert.equal(await run(machine, java, "/usr/bin/env"), JAVA_OUTPUT);
+  console.log(
+    `  ok Java: javac and HotSpot's compiled code, threads, files, a caught null pointer, a collection at a safepoint (${Math.round(performance.now() - started)} ms)`
+  );
 } finally {
   await shutdown(machine);
 }
-console.log("language runtimes of Alpine Linux as packaged: Lua, Perl, Python, Ruby, PHP, Node.js");
+console.log(
+  "language runtimes of Alpine Linux as packaged: Lua, Perl, Python, Ruby, PHP, Node.js, QuickJS, numpy, Java"
+);

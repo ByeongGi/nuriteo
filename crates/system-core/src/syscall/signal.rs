@@ -386,6 +386,43 @@ impl Cx<'_> {
         Ok(i64::from(delivery.info.si_signo))
     }
 
+    /// A trap of the calling thread: the signal a kernel sends for an instruction that faults,
+    /// with the address in `si_addr`. As Linux's `force_sig`, a thread that blocks or ignores
+    /// the signal does not get past it: the action goes back to the default, which ends the
+    /// process.
+    pub(super) fn fault(&mut self, signal: i32, code: i32, addr: i64) -> SysResult {
+        let signal = Signal::new(signal)
+            .filter(|signal| {
+                [
+                    sig::SIGILL,
+                    sig::SIGTRAP,
+                    sig::SIGBUS,
+                    sig::SIGFPE,
+                    sig::SIGSEGV,
+                ]
+                .iter()
+                .any(|raw| raw.cast_signed() == signal.raw())
+            })
+            .ok_or(Errno::EINVAL)?;
+        let task = self.task;
+        if self.me().mask.has(signal) || self.proc().actions.get(signal).ignores(signal) {
+            self.proc_mut().actions.set(signal, Action::DEFAULT);
+            let me = self.me_mut();
+            me.mask = me.mask.without(signal);
+        }
+        // `si_addr` is where a signal from a process has its pid and uid: its two halves.
+        let [low, high] = [addr, addr >> 32].map(|half| (half & 0xffff_ffff) as u32);
+        let sent = Siginfo {
+            si_signo: signal.raw(),
+            si_code: code,
+            si_pid: low.cast_signed(),
+            si_uid: high,
+            ..Siginfo::default()
+        };
+        self.sys().send(Target::Task(task), signal, sent);
+        Ok(0)
+    }
+
     pub(super) fn raise_sigpipe(&mut self) {
         let sent = info(
             Signal::PIPE,

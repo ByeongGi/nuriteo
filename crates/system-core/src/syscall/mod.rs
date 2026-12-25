@@ -370,6 +370,7 @@ impl Cx<'_> {
             Syscall::NuriteoFork(a) => cx.fork(a.token),
             Syscall::NuriteoSharedUnmap(a) => cx.shared_unmap(a.page, a.pages),
             Syscall::NuriteoSharedReady(a) => cx.shared_ready(a.page),
+            Syscall::NuriteoFault(a) => cx.fault(a.signal, a.code, a.addr),
             Syscall::Unimplemented(_) => Err(Errno::ENOSYS),
             Syscall::Ioctl(_)
             | Syscall::Wait4(_)

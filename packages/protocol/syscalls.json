@@ -8326,6 +8326,31 @@
         }
       ],
       "ret": "zero"
+    },
+    {
+      "name": "nuriteo_fault",
+      "nr": 32777,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the calling thread ran an instruction that faults: sends it signal (SIGILL, SIGTRAP, SIGBUS, SIGFPE or SIGSEGV) with si_code code and si_addr addr, as the kernel of a machine does at a trap. A handler takes it at the next nuriteo_sigtake; the process ends by the signal when it has none, or when it blocks or ignores the signal",
+      "args": [
+        {
+          "name": "signal",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "code",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     }
   ]
 }
