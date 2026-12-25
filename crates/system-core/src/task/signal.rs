@@ -47,7 +47,7 @@ impl Signal {
     }
 
     /// Whether another instance queues behind a pending one, as real-time signals do.
-    fn queues(self) -> bool {
+    pub(crate) fn queues(self) -> bool {
         self.0 >= SIGRTMIN
     }
 

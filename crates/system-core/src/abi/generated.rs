@@ -806,7 +806,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::RT_SIGPROCMASK => ("rt_sigprocmask", Status::Implemented, false),
         nr::RT_SIGPENDING => ("rt_sigpending", Status::Implemented, false),
         nr::RT_SIGTIMEDWAIT => ("rt_sigtimedwait", Status::Implemented, false),
-        nr::RT_SIGQUEUEINFO => ("rt_sigqueueinfo", Status::Enosys, false),
+        nr::RT_SIGQUEUEINFO => ("rt_sigqueueinfo", Status::Implemented, false),
         nr::RT_SIGRETURN => ("rt_sigreturn", Status::Enosys, false),
         nr::SETPRIORITY => ("setpriority", Status::Implemented, false),
         nr::GETPRIORITY => ("getpriority", Status::Implemented, false),
@@ -908,7 +908,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SET_MEMPOLICY => ("set_mempolicy", Status::Enosys, false),
         nr::MIGRATE_PAGES => ("migrate_pages", Status::Enosys, false),
         nr::MOVE_PAGES => ("move_pages", Status::Enosys, false),
-        nr::RT_TGSIGQUEUEINFO => ("rt_tgsigqueueinfo", Status::Enosys, false),
+        nr::RT_TGSIGQUEUEINFO => ("rt_tgsigqueueinfo", Status::Implemented, false),
         nr::PERF_EVENT_OPEN => ("perf_event_open", Status::Enosys, false),
         nr::ACCEPT4 => ("accept4", Status::Implemented, false),
         nr::RECVMMSG => ("recvmmsg", Status::Enosys, false),
@@ -5833,6 +5833,17 @@ pub struct RtSigtimedwaitArgs<'f> {
     pub sigsetsize: u32,
 }
 
+/// Arguments of `rt_sigqueueinfo`.
+#[derive(Debug)]
+pub struct RtSigqueueinfoArgs {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `sig` argument.
+    pub sig: i32,
+    /// `info` argument.
+    pub info: Siginfo,
+}
+
 /// Arguments of `setpriority`.
 #[derive(Debug)]
 pub struct SetpriorityArgs {
@@ -6331,6 +6342,19 @@ pub struct RecvmsgArgs<'f> {
     pub flags: u32,
 }
 
+/// Arguments of `rt_tgsigqueueinfo`.
+#[derive(Debug)]
+pub struct RtTgsigqueueinfoArgs {
+    /// `tgid` argument.
+    pub tgid: i32,
+    /// `tid` argument.
+    pub tid: i32,
+    /// `sig` argument.
+    pub sig: i32,
+    /// `info` argument.
+    pub info: Siginfo,
+}
+
 /// Arguments of `accept4`.
 #[derive(Debug)]
 pub struct Accept4Args<'f> {
@@ -6430,6 +6454,8 @@ pub struct PidfdSendSignalArgs {
     pub pidfd: Fd,
     /// `sig` argument.
     pub sig: i32,
+    /// `info` argument.
+    pub info: Option<Siginfo>,
     /// `flags` argument.
     pub flags: u32,
 }
@@ -6822,6 +6848,8 @@ pub enum Syscall<'f> {
     RtSigpending(RtSigpendingArgs<'f>),
     /// `rt_sigtimedwait` (137).
     RtSigtimedwait(RtSigtimedwaitArgs<'f>),
+    /// `rt_sigqueueinfo` (138).
+    RtSigqueueinfo(RtSigqueueinfoArgs),
     /// `setpriority` (140).
     Setpriority(SetpriorityArgs),
     /// `getpriority` (141).
@@ -6938,6 +6966,8 @@ pub enum Syscall<'f> {
     Sendmsg(SendmsgArgs<'f>),
     /// `recvmsg` (212).
     Recvmsg(RecvmsgArgs<'f>),
+    /// `rt_tgsigqueueinfo` (240).
+    RtTgsigqueueinfo(RtTgsigqueueinfoArgs),
     /// `accept4` (242).
     Accept4(Accept4Args<'f>),
     /// `wait4` (260).
@@ -7088,6 +7118,7 @@ impl Syscall<'_> {
             Self::RtSigprocmask(_) => nr::RT_SIGPROCMASK,
             Self::RtSigpending(_) => nr::RT_SIGPENDING,
             Self::RtSigtimedwait(_) => nr::RT_SIGTIMEDWAIT,
+            Self::RtSigqueueinfo(_) => nr::RT_SIGQUEUEINFO,
             Self::Setpriority(_) => nr::SETPRIORITY,
             Self::Getpriority(_) => nr::GETPRIORITY,
             Self::Setregid(_) => nr::SETREGID,
@@ -7146,6 +7177,7 @@ impl Syscall<'_> {
             Self::Shutdown(_) => nr::SHUTDOWN,
             Self::Sendmsg(_) => nr::SENDMSG,
             Self::Recvmsg(_) => nr::RECVMSG,
+            Self::RtTgsigqueueinfo(_) => nr::RT_TGSIGQUEUEINFO,
             Self::Accept4(_) => nr::ACCEPT4,
             Self::Wait4(_) => nr::WAIT4,
             Self::Prlimit64(_) => nr::PRLIMIT64,
@@ -7654,6 +7686,11 @@ pub(super) fn decode_args<'f>(
             timeout: if a[2] == 0 { None } else { Some(Timespec::decode(r.input(a[2], Timespec::SIZE as u64)?)) },
             sigsetsize: uint(a[3]),
         }),
+        nr::RT_SIGQUEUEINFO => Syscall::RtSigqueueinfo(RtSigqueueinfoArgs {
+            pid: sint(a[0]),
+            sig: sint(a[1]),
+            info: Siginfo::decode(r.input(a[2], Siginfo::SIZE as u64)?),
+        }),
         nr::SETPRIORITY => Syscall::Setpriority(SetpriorityArgs {
             which: sint(a[0]),
             who: sint(a[1]),
@@ -7886,6 +7923,12 @@ pub(super) fn decode_args<'f>(
             msg: r.msghdr_out(a[1])?,
             flags: uint(a[2]),
         }),
+        nr::RT_TGSIGQUEUEINFO => Syscall::RtTgsigqueueinfo(RtTgsigqueueinfoArgs {
+            tgid: sint(a[0]),
+            tid: sint(a[1]),
+            sig: sint(a[2]),
+            info: Siginfo::decode(r.input(a[3], Siginfo::SIZE as u64)?),
+        }),
         nr::ACCEPT4 => Syscall::Accept4(Accept4Args {
             fd: Fd::from_raw(a[0]),
             addr: r.sized_out(a[1], a[2])?,
@@ -7931,7 +7974,8 @@ pub(super) fn decode_args<'f>(
         nr::PIDFD_SEND_SIGNAL => Syscall::PidfdSendSignal(PidfdSendSignalArgs {
             pidfd: Fd::from_raw(a[0]),
             sig: sint(a[1]),
-            flags: uint(a[2]),
+            info: if a[2] == 0 { None } else { Some(Siginfo::decode(r.input(a[2], Siginfo::SIZE as u64)?)) },
+            flags: uint(a[3]),
         }),
         nr::PIDFD_OPEN => Syscall::PidfdOpen(PidfdOpenArgs {
             pid: sint(a[0]),

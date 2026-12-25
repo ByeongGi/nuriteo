@@ -583,6 +583,100 @@ static int attributes(void) {
   return 0;
 }
 
+static volatile int queued_values[8];
+static volatile int queued_count;
+static volatile int queued_code_ok = 1;
+static volatile int queued_sender_ok = 1;
+
+static void queued_handler(int number, siginfo_t *info, void *context) {
+  (void)number;
+  (void)context;
+  if (queued_count < 8) queued_values[queued_count++] = info->si_value.sival_int;
+  if (info->si_code != SI_QUEUE) queued_code_ok = 0;
+  if (info->si_pid != getpid() || info->si_uid != getuid()) queued_sender_ok = 0;
+}
+
+/* The siginfo sigqueue makes, for the calls the C library has no wrapper of. */
+static void queued_info(siginfo_t *info, int number, int code, int value) {
+  memset(info, 0, sizeof *info);
+  info->si_signo = number;
+  info->si_code = code;
+  info->si_pid = getpid();
+  info->si_uid = getuid();
+  info->si_value.sival_int = value;
+}
+
+/* sigqueue: signals that carry a value, each instance of a real-time signal kept. */
+static int queued_signals(void) {
+  struct sigaction action;
+  memset(&action, 0, sizeof action);
+  action.sa_sigaction = queued_handler;
+  action.sa_flags = SA_SIGINFO;
+  sigemptyset(&action.sa_mask);
+  sigaction(SIGRTMIN, &action, NULL);
+  sigset_t set;
+  sigemptyset(&set);
+  sigaddset(&set, SIGRTMIN);
+  sigaddset(&set, SIGRTMIN + 1);
+  sigaddset(&set, SIGUSR1);
+  sigprocmask(SIG_BLOCK, &set, NULL);
+  for (int value = 11; value <= 33; value += 11) sigqueue(getpid(), SIGRTMIN, (union sigval){.sival_int = value});
+  sigset_t one;
+  sigemptyset(&one);
+  sigaddset(&one, SIGRTMIN);
+  sigprocmask(SIG_UNBLOCK, &one, NULL);
+  printf("handled %d in order: %d %d %d\n", queued_count, queued_values[0], queued_values[1], queued_values[2]);
+  printf("each queued: %s, from this process: %s\n", queued_code_ok ? "yes" : "no", queued_sender_ok ? "yes" : "no");
+
+  /* A standard signal is pending once, however often it is queued. */
+  sigqueue(getpid(), SIGUSR1, (union sigval){.sival_int = 5});
+  sigqueue(getpid(), SIGUSR1, (union sigval){.sival_int = 6});
+  sigemptyset(&one);
+  sigaddset(&one, SIGUSR1);
+  struct timespec none = {0, 0};
+  siginfo_t info;
+  int first = sigtimedwait(&one, &info, &none);
+  int value = info.si_value.sival_int;
+  int second = sigtimedwait(&one, &info, &none);
+  printf("a standard signal queued twice: %s with %d, then %s\n", first == SIGUSR1 ? "SIGUSR1" : "nothing", value,
+         second < 0 ? "nothing" : "another");
+
+  /* To one thread, by the system call pthread_sigqueue makes. */
+  queued_info(&info, SIGRTMIN + 1, SI_QUEUE, 99);
+  long sent = syscall(SYS_rt_tgsigqueueinfo, getpid(), (pid_t)syscall(SYS_gettid), SIGRTMIN + 1, &info);
+  sigemptyset(&one);
+  sigaddset(&one, SIGRTMIN + 1);
+  memset(&info, 0, sizeof info);
+  int taken = sigtimedwait(&one, &info, &none);
+  printf("to this thread: %s, value %d\n", sent == 0 && taken == SIGRTMIN + 1 ? "taken" : "lost",
+         info.si_value.sival_int);
+  fflush(stdout);
+
+  int ready[2];
+  if (pipe(ready) != 0) return 1;
+  pid_t child = fork();
+  if (child == 0) {
+    sigqueue(getppid(), SIGRTMIN + 1, (union sigval){.sival_int = 77});
+    char byte;
+    read(ready[0], &byte, 1);
+    _exit(0);
+  }
+  memset(&info, 0, sizeof info);
+  taken = sigwaitinfo(&one, &info);
+  printf("from the child: value %d, its pid: %s, queued: %s\n", info.si_value.sival_int,
+         info.si_pid == child ? "yes" : "no", info.si_code == SI_QUEUE ? "yes" : "no");
+  /* Only a process signalling itself may say that kill or the kernel sent it. */
+  queued_info(&info, SIGUSR1, SI_USER, 0);
+  errno = 0;
+  sent = syscall(SYS_rt_sigqueueinfo, child, SIGUSR1, &info);
+  printf("posing as kill to the child: %s\n", sent == 0 ? "sent" : failure(sent));
+  sent = syscall(SYS_rt_sigqueueinfo, getpid(), SIGUSR1, &info);
+  printf("and to itself: %s\n", sent == 0 ? "sent" : failure(sent));
+  write(ready[1], "x", 1);
+  waitpid(child, NULL, 0);
+  return 0;
+}
+
 static int shared_mapping(void) {
   const char *path = "/tmp/threads-shared";
   int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
@@ -752,6 +846,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "fifo") == 0) return named_pipe();
   if (strcmp(mode, "sched") == 0) return scheduling();
   if (strcmp(mode, "xattr") == 0) return attributes();
+  if (strcmp(mode, "sigqueue") == 0) return queued_signals();
 #endif
   fprintf(stderr, "usage: threads main-exits|thread-exits|fork|many|work\n");
   return 2;

@@ -352,6 +352,16 @@ remove: ok, again: ENODATA
 left: 11 bytes of names
 `;
 
+/** `threads sigqueue`: signals that carry a value. */
+const SIGQUEUE = `handled 3 in order: 11 22 33
+each queued: yes, from this process: yes
+a standard signal queued twice: SIGUSR1 with 5, then nothing
+to this thread: taken, value 99
+from the child: value 77, its pid: yes, queued: yes
+posing as kill to the child: EPERM
+and to itself: sent
+`;
+
 /** What macOS cannot build, held to what Linux prints: timers, the report of a call the kernel lacks, users. */
 async function linuxOnly(): Promise<void> {
   const run = async (mode: string, env: readonly string[], from = machine): Promise<string> => {
@@ -429,6 +439,15 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["xattr"], { encoding: "utf8" }).stdout, XATTR, "xattr on the host");
   }
   console.log("  ok extended attributes in user.* are set, read, listed and removed");
+  assert.equal(await run("sigqueue", []), SIGQUEUE);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["sigqueue"], { encoding: "utf8" }).stdout,
+      SIGQUEUE,
+      "sigqueue on the host"
+    );
+  }
+  console.log("  ok queued signals arrive each with its value, in order");
   assert.equal(await run("missing", []), "personality -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),

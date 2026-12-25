@@ -474,7 +474,7 @@ export type Siginfo = {
   readonly si_stime: number;
 };
 
-export const Siginfo: StructDecoder<Siginfo> = {
+export const Siginfo: StructCodec<Siginfo> = {
   size: 128,
   decode(bytes) {
     const view = fields(bytes);
@@ -489,6 +489,20 @@ export const Siginfo: StructDecoder<Siginfo> = {
       si_utime: i64(view, 32),
       si_stime: i64(view, 40)
     };
+  },
+  encode(value) {
+    const bytes = new Uint8Array(128);
+    const view = fields(bytes);
+    view.setInt32(0, value.si_signo, true);
+    view.setInt32(4, value.si_errno, true);
+    view.setInt32(8, value.si_code, true);
+    view.setInt32(16, value.si_pid, true);
+    view.setUint32(20, value.si_uid, true);
+    view.setInt32(24, value.si_status, true);
+    view.setInt32(28, value.si_value_high, true);
+    setI64(view, 32, value.si_utime);
+    setI64(view, 40, value.si_stime);
+    return bytes;
   }
 };
 
@@ -1153,7 +1167,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 179 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 181 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   setxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
   lsetxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
@@ -1257,6 +1271,7 @@ export type Sys = {
   rt_sigprocmask(how: number, set: bigint | null): bigint;
   rt_sigpending(): bigint;
   rt_sigtimedwait(set: bigint | null, timeout: Timespec | null): { readonly sig: number; readonly info: Siginfo | null };
+  rt_sigqueueinfo(pid: number, sig: number, info: Siginfo): void;
   setpriority(which: number, who: number, prio: number): void;
   getpriority(which: number, who: number): number;
   setregid(rgid: number, egid: number): void;
@@ -1315,6 +1330,7 @@ export type Sys = {
   shutdown(fd: number, how: number): void;
   sendmsg(fd: number, msg: SendMessage, flags: number): number;
   recvmsg(fd: number, msg: ReceiveRequest, flags: number): ReceivedMessage;
+  rt_tgsigqueueinfo(tgid: number, tid: number, sig: number, info: Siginfo): void;
   accept4(fd: number, flags: number): { readonly fd: number; readonly addr: SockAddr };
   wait4(pid: number, options: number): { readonly pid: number; readonly wstatus: number | null; readonly rusage: Rusage | null };
   prlimit64(pid: number, resource: number, new_limit: Rlimit | null): Rlimit;
@@ -1323,7 +1339,7 @@ export type Sys = {
   getrandom(count: number, flags: number): Uint8Array;
   memfd_create(name: Path, flags: number): number;
   statx(dirfd: number, path: Path | null, flags: number, mask: number): Statx;
-  pidfd_send_signal(pidfd: number, sig: number, flags: number): void;
+  pidfd_send_signal(pidfd: number, sig: number, info: Siginfo | null, flags: number): void;
   pidfd_open(pid: number, flags: number): number;
   close_range(first: number, last: number, flags: number): void;
   pidfd_getfd(pidfd: number, targetfd: number, flags: number): number;
@@ -2078,6 +2094,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     (result) => ({ sig: result.value, info: result.value > 0 ? Siginfo.decode(outputAt(result, 0)) : null })
   ),
+  rt_sigqueueinfo: spec<Sys["rt_sigqueueinfo"]>(
+    138,
+    (_room, [pid, sig, info]) => {
+      const info_ = Siginfo.encode(info);
+      return [pid, sig, input(info_)];
+    },
+    () => undefined
+  ),
   setpriority: spec<Sys["setpriority"]>(
     140,
     (_room, [which, who, prio]) => [which, who, prio],
@@ -2442,6 +2466,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     (result) => receivedMessage(result, 0)
   ),
+  rt_tgsigqueueinfo: spec<Sys["rt_tgsigqueueinfo"]>(
+    240,
+    (_room, [tgid, tid, sig, info]) => {
+      const info_ = Siginfo.encode(info);
+      return [tgid, tid, sig, input(info_)];
+    },
+    () => undefined
+  ),
   accept4: spec<Sys["accept4"]>(
     242,
     (_room, [fd, flags]) => [fd, output(SOCKADDR_ROOM), inout(socklen(SOCKADDR_ROOM)), flags],
@@ -2500,7 +2532,10 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   ),
   pidfd_send_signal: spec<Sys["pidfd_send_signal"]>(
     424,
-    (_room, [pidfd, sig, flags]) => [pidfd, sig, flags],
+    (_room, [pidfd, sig, info, flags]) => {
+      const info_ = info === null ? null : Siginfo.encode(info);
+      return [pidfd, sig, info_ === null ? 0 : input(info_), flags];
+    },
     () => undefined
   ),
   pidfd_open: spec<Sys["pidfd_open"]>(
