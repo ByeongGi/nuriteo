@@ -316,7 +316,9 @@ Linux의 시그널 번호 전체, 처리기, 마스크, `sigaltstack`, `rt_sigti
 
 시스템 콜로는 root가 될 수 없다. 호스트가 `Kernel::create_process_as`(워커 클라이언트의 `spawn(parent, { root: true })`)로 시작한 프로세스와 그 자식만 root다. `/usr`와 `/etc`에 배포판 파일을 놓는 설치가 이 길을 쓴다. root는 `setuid`로 사용자가 될 수 있고, 저장 id까지 바꾸면 돌아오지 못한다.
 
-Linux와 다른 점은 넷이다. id는 스레드가 아니라 프로세스의 것이다(libc가 어차피 모든 스레드에 적용한다). 보조 그룹은 32개까지다(Linux는 65536개). 실행 파일의 set-user-ID 비트는 `nosuid` 마운트처럼 무시한다. 능력(capability)은 따로 없고 uid 0이 전부를 가진다. `setfsuid`, `setfsgid`, `capget`, `capset`은 `ENOSYS`다.
+**능력(capability).** root가 통과하는 검사는 모두 유효 집합의 능력 하나를 묻는다(`task/caps.rs`). 파일 권한은 `CAP_DAC_OVERRIDE`와 `CAP_DAC_READ_SEARCH`, 남의 파일을 다루는 것은 `CAP_FOWNER`, `chown`은 `CAP_CHOWN`, 시그널은 `CAP_KILL`, id를 바꾸는 것은 `CAP_SETUID`와 `CAP_SETGID`, 우선순위와 실시간 정책은 `CAP_SYS_NICE`, 자원 한도는 `CAP_SYS_RESOURCE`, 장치 노드는 `CAP_MKNOD`, System V IPC는 `CAP_IPC_OWNER`, `trusted.*` 속성은 `CAP_SYS_ADMIN`이다. root로 시작한 프로세스는 전부를, 사용자는 아무것도 갖지 않는다. `capset`은 내려놓기만 한다. 허용 집합은 줄기만 하고 유효 집합은 그 안에 있어야 한다. uid가 바뀌면 Linux `cap_task_fix_setuid`대로 따라간다. 유효 uid가 0을 떠나면 유효 집합이 비고, 돌아오면 허용 집합이 다시 유효해지며, 세 uid가 모두 0을 떠나면 허용 집합도 빈다(`PR_SET_KEEPCAPS`면 남는다). `execve`는 root에게 경계 집합(`PR_CAPBSET_DROP`으로 줄인다)과 상속 집합을 주고 그 밖의 사용자에게는 아무것도 주지 않는다. `prctl`은 이 설정들과 `PR_SET_NO_NEW_PRIVS`를 받는다. `capget`과 `capset`의 프레임은 64비트 집합 셋이고, 리눅스의 버전 헤더와 32비트 반쪽은 ELF 실행기가 옮긴다.
+
+Linux와 다른 점은 다섯이다. id와 능력은 스레드가 아니라 프로세스의 것이다(libc가 어차피 모든 스레드에 적용한다). 보조 그룹은 32개까지다(Linux는 65536개). 실행 파일의 set-user-ID 비트는 `nosuid` 마운트처럼 무시한다. 파일 능력과 주변(ambient) 집합, securebits가 없다. `setfsuid`와 `setfsgid`는 `ENOSYS`다.
 
 `HOME`은 커널이 정하지 않는다. 터미널과 Studio가 환경으로 넘기고, Node 계층은 환경에 없으면 `/etc/passwd`에서 읽는다.
 

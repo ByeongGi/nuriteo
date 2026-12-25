@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 181 |
-| enosys | 116 |
+| implemented | 184 |
+| enosys | 113 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -115,8 +115,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 87 | `timerfd_gettime` | implemented |
 | 88 | `utimensat` | implemented |
 | 89 | `acct` | not_planned |
-| 90 | `capget` | enosys |
-| 91 | `capset` | enosys |
+| 90 | `capget` | implemented |
+| 91 | `capset` | implemented |
 | 92 | `personality` | enosys |
 | 93 | `exit` | implemented |
 | 94 | `exit_group` | implemented |
@@ -192,7 +192,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 164 | `setrlimit` | implemented |
 | 165 | `getrusage` | enosys |
 | 166 | `umask` | implemented |
-| 167 | `prctl` | enosys |
+| 167 | `prctl` | implemented |
 | 168 | `getcpu` | implemented |
 | 169 | `gettimeofday` | implemented |
 | 170 | `settimeofday` | enosys |

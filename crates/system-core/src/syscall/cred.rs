@@ -6,7 +6,8 @@
 
 use super::{Cx, SysResult};
 use crate::abi::Errno;
-use crate::task::Groups;
+use crate::task::caps::cap;
+use crate::task::{Groups, Pid};
 
 /// The real, effective, and saved id of a user or of a group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,8 +95,12 @@ impl Cx<'_> {
             effective: cred.uid,
             saved: cred.suid,
         };
-        let new = change(old, cred.is_root())?;
+        let new = change(old, cred.can(cap::SETUID))?;
         (cred.ruid, cred.uid, cred.suid) = (new.real, new.effective, new.saved);
+        cred.caps = cred.caps.after_setuid(
+            [old.real, old.effective, old.saved],
+            [new.real, new.effective, new.saved],
+        );
         Ok(0)
     }
 
@@ -106,7 +111,7 @@ impl Cx<'_> {
             effective: cred.gid,
             saved: cred.sgid,
         };
-        let new = change(old, cred.is_root())?;
+        let new = change(old, cred.can(cap::SETGID))?;
         (cred.rgid, cred.gid, cred.sgid) = (new.real, new.effective, new.saved);
         Ok(0)
     }
@@ -148,7 +153,7 @@ impl Cx<'_> {
     /// Replaces the supplementary groups, which only root may do. More than [`Groups::MAX`]
     /// is `EINVAL`, as more than `NGROUPS_MAX` is on Linux; the limit here is lower.
     pub(super) fn setgroups(&mut self, size: i32, list: &[u8]) -> SysResult {
-        if !self.cred().is_root() {
+        if !self.cred().can(cap::SETGID) {
             return Err(Errno::EPERM);
         }
         let ids = list
@@ -160,6 +165,119 @@ impl Cx<'_> {
             .ok_or(Errno::EINVAL)?;
         self.proc_mut().cred.groups = groups;
         Ok(0)
+    }
+}
+
+const PR_GET_KEEPCAPS: i32 = 7;
+const PR_SET_KEEPCAPS: i32 = 8;
+const PR_CAPBSET_READ: i32 = 23;
+const PR_CAPBSET_DROP: i32 = 24;
+const PR_GET_SECUREBITS: i32 = 27;
+const PR_SET_NO_NEW_PRIVS: i32 = 38;
+const PR_GET_NO_NEW_PRIVS: i32 = 39;
+const PR_CAP_AMBIENT: i32 = 47;
+const PR_CAP_AMBIENT_IS_SET: i64 = 1;
+const PR_CAP_AMBIENT_RAISE: i64 = 2;
+const PR_CAP_AMBIENT_LOWER: i64 = 3;
+const PR_CAP_AMBIENT_CLEAR_ALL: i64 = 4;
+
+/// The bit of the capability a `prctl` argument names.
+fn cap_bit(raw: i64) -> Result<u64, Errno> {
+    u32::try_from(raw)
+        .ok()
+        .filter(|cap| *cap <= cap::LAST)
+        .map(|cap| 1 << cap)
+        .ok_or(Errno::EINVAL)
+}
+
+impl Cx<'_> {
+    /// `capget`: the effective, permitted and inheritable sets of a process.
+    pub(super) fn capget(&mut self, pid: i32, out: &mut [u8]) -> SysResult {
+        let caps = match pid {
+            0 => self.cred().caps,
+            pid => {
+                let pid = Pid::new(u32::try_from(pid).map_err(|_| Errno::EINVAL)?);
+                self.tasks.live(pid).ok_or(Errno::ESRCH)?.cred.caps
+            }
+        };
+        for (out, set) in
+            out.chunks_exact_mut(8)
+                .zip([caps.effective, caps.permitted, caps.inheritable])
+        {
+            out.copy_from_slice(&set.to_le_bytes());
+        }
+        Ok(0)
+    }
+
+    /// `capset`: of the caller only, and only what gives nothing new.
+    pub(super) fn capset(&mut self, pid: i32, sets: [i64; 3]) -> SysResult {
+        if pid != 0 && pid.cast_unsigned() != self.pid.as_u32() {
+            return Err(Errno::EPERM);
+        }
+        let [effective, permitted, inheritable] = sets.map(i64::cast_unsigned);
+        let cred = &mut self.proc_mut().cred;
+        cred.caps = cred
+            .caps
+            .set(effective, permitted, inheritable)
+            .ok_or(Errno::EPERM)?;
+        Ok(0)
+    }
+
+    /// The `prctl` options that read and change how capabilities are kept.
+    pub(super) fn prctl(&mut self, option: i32, args: [i64; 4]) -> SysResult {
+        let [arg, rest @ ..] = args;
+        let unused = |rest: &[i64]| {
+            if rest.iter().all(|arg| *arg == 0) {
+                Ok(())
+            } else {
+                Err(Errno::EINVAL)
+            }
+        };
+        let may_set = self.cred().can(cap::SETPCAP);
+        let caps = &mut self.proc_mut().cred.caps;
+        match option {
+            PR_GET_KEEPCAPS => Ok(i64::from(caps.keep)),
+            PR_SET_KEEPCAPS => {
+                caps.keep = match arg {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(Errno::EINVAL),
+                };
+                Ok(0)
+            }
+            PR_CAPBSET_READ => Ok(i64::from(caps.bounding & cap_bit(arg)? != 0)),
+            PR_CAPBSET_DROP => {
+                if !may_set {
+                    return Err(Errno::EPERM);
+                }
+                caps.bounding &= !cap_bit(arg)?;
+                Ok(0)
+            }
+            PR_GET_SECUREBITS => Ok(0),
+            PR_SET_NO_NEW_PRIVS => {
+                if arg != 1 {
+                    return Err(Errno::EINVAL);
+                }
+                unused(&rest)?;
+                caps.no_new_privs = true;
+                Ok(0)
+            }
+            PR_GET_NO_NEW_PRIVS => {
+                unused(&args)?;
+                Ok(i64::from(caps.no_new_privs))
+            }
+            // There is no ambient set: none is raised, and none can be.
+            PR_CAP_AMBIENT => match arg {
+                PR_CAP_AMBIENT_CLEAR_ALL => unused(&rest).map(|()| 0),
+                PR_CAP_AMBIENT_IS_SET | PR_CAP_AMBIENT_LOWER => {
+                    cap_bit(rest[0])?;
+                    unused(&rest[1..]).map(|()| 0)
+                }
+                PR_CAP_AMBIENT_RAISE => cap_bit(rest[0]).and(Err(Errno::EPERM)),
+                _ => Err(Errno::EINVAL),
+            },
+            _ => Err(Errno::EINVAL),
+        }
     }
 }
 

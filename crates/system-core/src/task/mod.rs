@@ -1,5 +1,6 @@
 //! Processes, tasks, process groups, sessions, and signal state.
 
+pub(crate) mod caps;
 pub(crate) mod control;
 pub(crate) mod cpu;
 pub(crate) mod signal;
@@ -9,6 +10,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use self::caps::{Caps, cap};
 use crate::abi::{Mode, RLIM_INFINITY, Rlimit, StackT, Timespec, rlimit, signal as sig};
 use crate::file::FdTable;
 use crate::file::pty::Pty;
@@ -116,6 +118,8 @@ pub(crate) struct Cred {
     pub(crate) sgid: u32,
     /// Supplementary groups.
     pub(crate) groups: Groups,
+    /// The capabilities it has and how they change.
+    pub(crate) caps: Caps,
 }
 
 /// The supplementary groups of a process: at most [`Groups::MAX`], where Linux takes 65536.
@@ -172,6 +176,7 @@ impl Cred {
             rgid: gid,
             sgid: gid,
             groups: Groups::one(gid),
+            caps: Caps::of(uid),
         }
     }
 
@@ -181,23 +186,33 @@ impl Cred {
     }
 
     /// As it is for a permission check `access` makes: the real user and group in place of
-    /// the effective ones.
+    /// the effective ones, and the capabilities a real root has.
     pub(crate) fn real(self) -> Self {
+        let effective = if self.ruid == 0 {
+            self.caps.permitted
+        } else {
+            0
+        };
         Self {
             uid: self.ruid,
             gid: self.rgid,
+            caps: Caps {
+                effective,
+                ..self.caps
+            },
             ..self
         }
     }
 
-    /// The superuser, whom permission bits and ownership do not hold back.
-    pub(crate) fn is_root(self) -> bool {
-        self.uid == 0
+    /// Whether it has the capability `cap` in effect: one part of what root may do.
+    pub(crate) fn can(self, cap: u32) -> bool {
+        self.caps.effective & (1 << cap) != 0
     }
 
-    /// Whether it may do what the owner `uid` of a file may: the owner itself, or root.
+    /// Whether it may do what the owner `uid` of a file may: the owner itself, or one with
+    /// `CAP_FOWNER`.
     pub(crate) fn owns(self, uid: u32) -> bool {
-        self.is_root() || self.uid == uid
+        self.can(cap::FOWNER) || self.uid == uid
     }
 }
 

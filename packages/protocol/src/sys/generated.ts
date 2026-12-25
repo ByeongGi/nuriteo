@@ -1167,7 +1167,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 181 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 184 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   setxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
   lsetxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
@@ -1236,6 +1236,8 @@ export type Sys = {
   timerfd_settime(fd: number, flags: number, new_value: Itimerspec): Itimerspec;
   timerfd_gettime(fd: number): Itimerspec;
   utimensat(dirfd: number, path: Path | null, times: readonly [Timespec, Timespec] | null, flags: number): void;
+  capget(pid: number): Uint8Array;
+  capset(pid: number, effective: number, permitted: number, inheritable: number): void;
   exit(status: number): never;
   exit_group(status: number): never;
   waitid(idtype: number, id: number, options: number): { readonly infop: Siginfo; readonly rusage: Rusage };
@@ -1293,6 +1295,7 @@ export type Sys = {
   getrlimit(resource: number): Rlimit;
   setrlimit(resource: number, rlim: Rlimit): void;
   umask(mask: number): number;
+  prctl(option: number, arg2: number, arg3: number, arg4: number, arg5: number): number;
   getcpu(): { readonly cpu: Uint8Array; readonly node: Uint8Array };
   gettimeofday(): { readonly tv: Timeval; readonly tz: Timezone };
   getpid(): number;
@@ -1873,6 +1876,16 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     () => undefined
   ),
+  capget: spec<Sys["capget"]>(
+    90,
+    (_room, [pid]) => [pid, output(24)],
+    (result) => outputAt(result, 0).slice()
+  ),
+  capset: spec<Sys["capset"]>(
+    91,
+    (_room, [pid, effective, permitted, inheritable]) => [pid, effective, permitted, inheritable],
+    () => undefined
+  ),
   exit: spec<Sys["exit"]>(
     93,
     (_room, [status]) => [status],
@@ -2214,6 +2227,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   umask: spec<Sys["umask"]>(
     166,
     (_room, [mask]) => [mask],
+    (result) => result.value
+  ),
+  prctl: spec<Sys["prctl"]>(
+    167,
+    (_room, [option, arg2, arg3, arg4, arg5]) => [option, arg2, arg3, arg4, arg5],
     (result) => result.value
   ),
   getcpu: spec<Sys["getcpu"]>(

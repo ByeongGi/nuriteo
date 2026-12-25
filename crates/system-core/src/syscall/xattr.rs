@@ -8,6 +8,7 @@
 use super::{Cx, Follow, SysResult, count};
 use crate::abi::{DirFd, Errno, Fd, inotify};
 use crate::storage::SetAttr;
+use crate::task::caps::cap;
 use crate::vfs::{FileType, InodeId, MAY_READ, MAY_WRITE, Vnode};
 
 const XATTR_CREATE: i32 = 1;
@@ -77,7 +78,7 @@ impl Cx<'_> {
         let cred = self.cred();
         let attr = self.vfs.inode_attr(id);
         match space(name)? {
-            Space::Trusted | Space::Security if !cred.is_root() => Err(Errno::EPERM),
+            Space::Trusted | Space::Security if !cred.can(cap::SYS_ADMIN) => Err(Errno::EPERM),
             Space::Trusted | Space::Security => Ok(()),
             // The mode of a link or a special file says who may use it, not who may
             // label it: only files and directories have user attributes.
@@ -136,7 +137,7 @@ impl Cx<'_> {
         let attr = self.vfs.inode_attr(id);
         match kind {
             // What a user cannot set it is told is not there.
-            Space::Trusted if !self.cred().is_root() => return Err(Errno::ENODATA),
+            Space::Trusted if !self.cred().can(cap::SYS_ADMIN) => return Err(Errno::ENODATA),
             Space::User if !matches!(attr.kind, FileType::Regular | FileType::Directory) => {
                 return Err(Errno::ENODATA);
             }
@@ -154,7 +155,7 @@ impl Cx<'_> {
 
     /// The names of the attributes, each ended by a NUL; a user is not shown `trusted.*`.
     fn list_xattr(&mut self, node: Vnode, out: &mut [u8]) -> SysResult {
-        let root = self.cred().is_root();
+        let root = self.cred().can(cap::SYS_ADMIN);
         let mut names = Vec::new();
         if let Vnode::Inode(id) = node {
             for name in self

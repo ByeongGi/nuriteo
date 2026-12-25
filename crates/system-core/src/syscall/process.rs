@@ -4,6 +4,7 @@
 use super::{CallResult, Cx, Stop, SysResult, count};
 use crate::abi::{Errno, Fd, Mode, Rlimit, Rusage, Siginfo, rlimit, wait};
 use crate::file::FileKind;
+use crate::task::caps::cap;
 use crate::task::control::child_info;
 use crate::task::{ExitStatus, JobReport, Life, NR_OPEN, Pid, Process, TaskId};
 use crate::time::add;
@@ -50,7 +51,7 @@ impl Cx<'_> {
         // root's to see and to set.
         let theirs = process.cred;
         let same_user = [theirs.uid, theirs.ruid, theirs.suid] == [me.ruid; 3];
-        if pid != self.pid && !me.is_root() && !same_user {
+        if pid != self.pid && !me.can(cap::SYS_RESOURCE) && !same_user {
             return Err(Errno::EPERM);
         }
         if let Some(new) = new {
@@ -61,7 +62,7 @@ impl Cx<'_> {
                 return Err(Errno::EPERM);
             }
             // Only root raises a hard limit.
-            if new.rlim_max > current.rlim_max && !me.is_root() {
+            if new.rlim_max > current.rlim_max && !me.can(cap::SYS_RESOURCE) {
                 return Err(Errno::EPERM);
             }
         }

@@ -5,6 +5,7 @@ use crate::abi::{
     DirFd, Errno, Mode, NewfstatatArgs, Stat, Statfs, Statx, StatxArgs, Timespec, at, inotify,
     mode, statx,
 };
+use crate::task::caps::cap;
 use crate::vfs::{AnonNode, Follow, Fs, Vnode};
 
 /// Ownership and mode of a node, as `chmod` and `chown` check them.
@@ -174,7 +175,7 @@ impl Cx<'_> {
         let cred = self.cred();
         let meta = self.meta(node)?;
         // Root gives a file to anyone; an owner keeps it and moves it among its own groups.
-        let root = cred.is_root();
+        let root = cred.can(cap::CHOWN);
         let is_owner = cred.owns(meta.uid);
         if owner.is_some_and(|uid| !root && (!is_owner || uid != meta.uid)) {
             return Err(Errno::EPERM);

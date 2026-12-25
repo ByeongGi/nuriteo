@@ -39,6 +39,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/resource.h>
+#include <sys/prctl.h>
 #include <sys/time.h>
 #include <sys/socket.h>
 #include <sys/uio.h>
@@ -761,6 +762,50 @@ static int composed_calls(void) {
   return 1;
 }
 
+/* The header and one half of the sets of capget and capset, which the C library does not declare. */
+struct cap_header {
+  uint32_t version;
+  int pid;
+};
+struct cap_half {
+  uint32_t effective, permitted, inheritable;
+};
+
+/* What a user has of root's privilege: nothing, and no way to more. */
+static int capabilities(void) {
+  struct cap_header header = {0, 0};
+  long result = syscall(SYS_capget, &header, NULL);
+  printf("asking for the version: %s, 0x%x\n", outcome((int)result), header.version);
+  struct cap_half sets[2];
+  memset(sets, 0xff, sizeof sets);
+  header.version = 0x20080522;
+  result = syscall(SYS_capget, &header, sets);
+  printf("capget: %s, effective %x %x, permitted %x %x, inheritable %x %x\n", outcome((int)result),
+         sets[0].effective, sets[1].effective, sets[0].permitted, sets[1].permitted, sets[0].inheritable,
+         sets[1].inheritable);
+  header.version = 7;
+  result = syscall(SYS_capget, &header, sets);
+  printf("a version there is not: %s, told 0x%x\n", failure(result), header.version);
+  printf("giving up nothing: %s\n", failure(syscall(SYS_capset, &header, sets)));
+  sets[0].permitted = sets[0].effective = 1;
+  printf("taking CAP_CHOWN: %s\n", failure(syscall(SYS_capset, &header, sets)));
+  header.pid = 1;
+  sets[0].permitted = sets[0].effective = 0;
+  printf("the sets of another process: %s\n", failure(syscall(SYS_capset, &header, sets)));
+
+  printf("CAP_CHOWN is in the bounding set: %d\n", prctl(PR_CAPBSET_READ, 0, 0, 0, 0));
+  printf("dropping it from there: %s\n", failure(prctl(PR_CAPBSET_DROP, 0, 0, 0, 0)));
+  printf("a capability there is not: %s\n", failure(prctl(PR_CAPBSET_READ, 200, 0, 0, 0)));
+  printf("keepcaps: %d", prctl(PR_GET_KEEPCAPS, 0, 0, 0, 0));
+  printf(", set: %s", failure(prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0)));
+  printf(", now %d\n", prctl(PR_GET_KEEPCAPS, 0, 0, 0, 0));
+  printf("no new privileges: %d", prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0));
+  printf(", set: %s", failure(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)));
+  printf(", now %d\n", prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0));
+  printf("and not unset: %s\n", failure(prctl(PR_SET_NO_NEW_PRIVS, 0, 0, 0, 0)));
+  return 0;
+}
+
 static int shared_mapping(void) {
   const char *path = "/tmp/threads-shared";
   int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
@@ -932,6 +977,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "xattr") == 0) return attributes();
   if (strcmp(mode, "sigqueue") == 0) return queued_signals();
   if (strcmp(mode, "calls") == 0) return composed_calls();
+  if (strcmp(mode, "caps") == 0) return capabilities();
   if (strcmp(mode, "said") == 0) {
     printf("the new program: %s\n", argc > 2 ? argv[2] : "");
     return 0;

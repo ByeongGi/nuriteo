@@ -4135,12 +4135,54 @@
     {
       "name": "capget",
       "nr": 90,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the capability sets of a process as three 64-bit sets: effective, permitted, inheritable. Linux's versioned header and 32-bit halves are the caller's to make",
+      "args": [
+        {
+          "name": "pid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "sets",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 24
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "capset",
       "nr": 91,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "replaces the caller's capability sets, which only gives capabilities up: pid is 0 or the caller. The sets are the process's, not the thread's",
+      "args": [
+        {
+          "name": "pid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "effective",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "permitted",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "inheritable",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "personality",
@@ -5558,7 +5600,37 @@
     {
       "name": "prctl",
       "nr": 167,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "PR_GET_KEEPCAPS, PR_SET_KEEPCAPS, PR_CAPBSET_READ, PR_CAPBSET_DROP, PR_GET_SECUREBITS, PR_SET_NO_NEW_PRIVS, PR_GET_NO_NEW_PRIVS, PR_CAP_AMBIENT (there is no ambient set); other options are EINVAL",
+      "args": [
+        {
+          "name": "option",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "arg2",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "arg3",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "arg4",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "arg5",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "count",
+      "retName": "value"
     },
     {
       "name": "getcpu",

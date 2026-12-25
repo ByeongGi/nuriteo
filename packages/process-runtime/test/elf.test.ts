@@ -381,6 +381,21 @@ with a flag there is not: EINVAL
 the new program: by descriptor
 `;
 
+/** `threads caps`: a user has none of root's capabilities and gets none. */
+const CAPS = `asking for the version: ok, 0x20080522
+capget: ok, effective 0 0, permitted 0 0, inheritable 0 0
+a version there is not: EINVAL, told 0x20080522
+giving up nothing: ok
+taking CAP_CHOWN: EPERM
+the sets of another process: EPERM
+CAP_CHOWN is in the bounding set: 1
+dropping it from there: EPERM
+a capability there is not: EINVAL
+keepcaps: 0, set: ok, now 1
+no new privileges: 0, set: ok, now 1
+and not unset: EINVAL
+`;
+
 /** What macOS cannot build, held to what Linux prints: timers, the report of a call the kernel lacks, users. */
 async function linuxOnly(): Promise<void> {
   const run = async (mode: string, env: readonly string[], from = machine): Promise<string> => {
@@ -472,6 +487,11 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["calls"], { encoding: "utf8" }).stdout, CALLS, "calls on the host");
   }
   console.log("  ok preadv2, pwritev2, sendmmsg, recvmmsg, the memory locks and execveat");
+  assert.equal(await run("caps", []), CAPS);
+  if (process.platform === "linux") {
+    assert.equal(spawnSync(fixtures.threadsNative, ["caps"], { encoding: "utf8" }).stdout, CAPS, "caps on the host");
+  }
+  console.log("  ok a user has no capabilities, and capset and prctl give none");
   assert.equal(await run("missing", []), "personality -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),

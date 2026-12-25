@@ -14,6 +14,7 @@ use crate::abi::{
 };
 use crate::file::pipe::Pipe;
 use crate::file::{Device, FileKind};
+use crate::task::caps::cap;
 use crate::vfs::{
     AnonNode, DevNumber, FileType, Follow, InodeId, Kind, Last, Link, MAY_EXEC, MAY_READ,
     MAY_WRITE, Vfs, Vnode,
@@ -333,7 +334,9 @@ impl Cx<'_> {
             0 | mode::S_IFREG => Kind::File,
             mode::S_IFIFO => Kind::Fifo,
             mode::S_IFSOCK => Kind::Socket,
-            mode::S_IFCHR if cred.is_root() => Kind::CharDev(DevNumber::decode(u64::from(a.dev))),
+            mode::S_IFCHR if cred.can(cap::MKNOD) => {
+                Kind::CharDev(DevNumber::decode(u64::from(a.dev)))
+            }
             mode::S_IFCHR | mode::S_IFBLK | mode::S_IFDIR => return Err(Errno::EPERM),
             _ => return Err(Errno::EINVAL),
         };
