@@ -57,7 +57,7 @@ export type KernelCommand =
     }
   | { readonly kind: "sync"; readonly id: number }
   | { readonly kind: "storage"; readonly id: number }
-  | { readonly kind: "spawn"; readonly id: number; readonly parent?: number }
+  | { readonly kind: "spawn"; readonly id: number; readonly parent?: number; readonly root?: boolean }
   | { readonly kind: "thread"; readonly id: number; readonly sibling: number }
   | { readonly kind: "release"; readonly id: number; readonly task: TaskId }
   | { readonly kind: "enosys"; readonly id: number }
@@ -142,7 +142,14 @@ export function parseCommand(value: unknown): KernelCommand {
       return { kind, id: integer(record, "id") };
     case "spawn": {
       const parent = optionalInteger(record, "parent");
-      return parent === undefined ? { kind, id: integer(record, "id") } : { kind, id: integer(record, "id"), parent };
+      const { root } = record;
+      if (root !== undefined && typeof root !== "boolean") throw new TypeError("root must be a boolean");
+      return {
+        kind,
+        id: integer(record, "id"),
+        ...(parent === undefined ? {} : { parent }),
+        ...(root === true ? { root } : {})
+      };
     }
     case "thread":
       return { kind, id: integer(record, "id"), sibling: integer(record, "sibling") };

@@ -1038,14 +1038,6 @@ function uname(host: ElfHost): number {
 }
 
 /** The real, effective and saved ids, which are all one here. */
-function ids(nr: number): Call {
-  return (host) => {
-    const id = host.invoke(nr, []);
-    for (const index of [0, 1, 2]) host.fields(host.ptr(index), 4).setUint32(0, id, true);
-    return 0;
-  };
-}
-
 /**
  * `clone` as a thread or as a fork. A forked child gets a copy of the memory even when the
  * caller asked to share it for a `vfork`: a parent that looks for what the child wrote does not
@@ -1250,8 +1242,15 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.geteuid, pass(NR.geteuid)],
   [NR.getgid, pass(NR.getgid)],
   [NR.getegid, pass(NR.getegid)],
-  [NR.getresuid, ids(NR.getuid)],
-  [NR.getresgid, ids(NR.getgid)],
+  [NR.getresuid, pass(NR.getresuid, { out: 4 }, { out: 4 }, { out: 4 })],
+  [NR.getresgid, pass(NR.getresgid, { out: 4 }, { out: 4 }, { out: 4 })],
+  [NR.setuid, pass(NR.setuid, "u")],
+  [NR.setgid, pass(NR.setgid, "u")],
+  [NR.setreuid, pass(NR.setreuid, "u", "u")],
+  [NR.setregid, pass(NR.setregid, "u", "u")],
+  [NR.setresuid, pass(NR.setresuid, "u", "u", "u")],
+  [NR.setresgid, pass(NR.setresgid, "u", "u", "u")],
+  [NR.setgroups, pass(NR.setgroups, "i", { in: { arg: 0, unit: 4 } })],
   [NR.gettid, pass(NR.gettid)],
   [NR.sysinfo, pass(NR.sysinfo, { out: 112 })],
   [NR.socket, pass(NR.socket, "i", "i", "i")],

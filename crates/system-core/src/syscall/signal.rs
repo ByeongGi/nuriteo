@@ -76,8 +76,15 @@ impl Cx<'_> {
         };
         let process = self.tasks.get(pid).ok_or(Errno::ESRCH)?;
         let me = self.proc();
+        // Linux `kill_ok_by_cred`: the sender's real or effective user is the target's real or
+        // saved one, or the sender is root.
+        let (from, to) = (me.cred, process.cred);
+        let same_user = [from.uid, from.ruid]
+            .iter()
+            .any(|uid| *uid == to.ruid || *uid == to.suid);
         let allowed = pid == self.pid
-            || process.cred.uid == me.cred.uid
+            || from.is_root()
+            || same_user
             || (signal == Some(Signal::CONT) && process.sid == me.sid);
         if !allowed {
             return Err(Errno::EPERM);
@@ -89,7 +96,7 @@ impl Cx<'_> {
             Target::Process(_) => sig::SI_USER.cast_signed(),
             Target::Task(_) => sig::SI_TKILL,
         };
-        let sent = info(signal, code, self.pid.as_u32(), self.cred().uid);
+        let sent = info(signal, code, self.pid.as_u32(), self.cred().ruid);
         self.sys().send(target, signal, sent);
         Ok(0)
     }
@@ -312,7 +319,7 @@ impl Cx<'_> {
             Signal::PIPE,
             sig::SI_USER.cast_signed(),
             self.pid.as_u32(),
-            self.cred().uid,
+            self.cred().ruid,
         );
         let task = self.task;
         self.sys().send(Target::Task(task), Signal::PIPE, sent);

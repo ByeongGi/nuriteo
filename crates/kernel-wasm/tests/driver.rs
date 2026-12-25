@@ -24,7 +24,7 @@ fn done(driver: &mut Driver, task: u32, frame: &[u8]) -> (i64, Vec<u8>) {
 /// A driver with its first process, a child of init, as a host creates it for its shell.
 fn boot() -> (Driver, u32) {
     let mut driver = Driver::new(TestHost::default());
-    let first = driver.create_process(1).expect("init exists");
+    let first = driver.create_process(1, false).expect("init exists");
     (driver, first)
 }
 
@@ -117,8 +117,8 @@ fn a_parked_read_completes_when_another_task_writes() {
 #[test]
 fn cancelling_a_parked_call_drops_it_without_a_reply() {
     let mut driver = Driver::new(TestHost::default());
-    let child = driver.create_process(1).expect("child of init");
-    assert!(driver.create_process(4242).is_none());
+    let child = driver.create_process(1, false).expect("child of init");
+    assert!(driver.create_process(4242, false).is_none());
     let (read_end, _write_end) = pipe(&mut driver, child);
     let read = FrameBuilder::new(nr::READ, child)
         .arg(0, read_end)

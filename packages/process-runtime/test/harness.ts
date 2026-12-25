@@ -33,8 +33,11 @@ export type Machine = {
 /** A process this thread drives, with a second channel (a thread of it) for calls that block. */
 export type HostProcess = { readonly pid: TaskId; readonly sys: AsyncSys; readonly reader: AsyncSys };
 
-export async function hostProcess(client: KernelWorkerClient): Promise<HostProcess> {
-  const opened = await client.spawn();
+export async function hostProcess(
+  client: KernelWorkerClient,
+  options: { readonly root?: boolean } = {}
+): Promise<HostProcess> {
+  const opened = await client.spawn(undefined, options);
   const sys = asyncSys(new AsyncClient(attachChannel(opened.endpoint)));
   const reader = asyncSys(new AsyncClient(attachChannel((await client.thread(opened.task)).endpoint)));
   return { pid: opened.task, sys, reader };
@@ -65,6 +68,16 @@ export async function bootMachine(
       throw new Error(`the shell's /dev/null landed off fd ${fd}`);
   }
   return { client, worker, shell, reader, shellPid: pid };
+}
+
+/** The machine with a second shell that runs as root, and so does what it spawns. */
+export async function asRoot(machine: Machine): Promise<Machine> {
+  const { pid, sys: shell, reader } = await hostProcess(machine.client, { root: true });
+  for (const fd of [0, 1, 2]) {
+    if ((await shell.openat(AT.AT_FDCWD, "/dev/null", O.O_RDWR, 0)) !== fd)
+      throw new Error(`the root shell's /dev/null landed off fd ${fd}`);
+  }
+  return { ...machine, shell, reader, shellPid: pid };
 }
 
 export async function shutdown(machine: Machine): Promise<void> {

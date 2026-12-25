@@ -1,5 +1,6 @@
 //! Syscall handlers, grouped by what they operate on.
 
+mod cred;
 mod fd;
 pub(crate) mod futex;
 mod inotify;
@@ -186,8 +187,19 @@ impl Cx<'_> {
             Syscall::Getpid => Ok(i64::from(cx.pid.as_u32())),
             Syscall::Getppid => Ok(i64::from(cx.proc().parent.as_u32())),
             Syscall::Gettid => Ok(i64::from(cx.task.as_u32())),
-            Syscall::Getuid | Syscall::Geteuid => Ok(i64::from(cx.cred().uid)),
-            Syscall::Getgid | Syscall::Getegid => Ok(i64::from(cx.cred().gid)),
+            Syscall::Getuid => Ok(i64::from(cx.cred().ruid)),
+            Syscall::Geteuid => Ok(i64::from(cx.cred().uid)),
+            Syscall::Setuid(a) => cx.setuid(a.uid),
+            Syscall::Setgid(a) => cx.setgid(a.gid),
+            Syscall::Setreuid(a) => cx.setreuid(a.ruid, a.euid),
+            Syscall::Setregid(a) => cx.setregid(a.rgid, a.egid),
+            Syscall::Setresuid(a) => cx.setresuid([a.ruid, a.euid, a.suid]),
+            Syscall::Setresgid(a) => cx.setresgid([a.rgid, a.egid, a.sgid]),
+            Syscall::Getresuid(a) => cx.getresuid([a.ruid, a.euid, a.suid]),
+            Syscall::Getresgid(a) => cx.getresgid([a.rgid, a.egid, a.sgid]),
+            Syscall::Setgroups(a) => cx.setgroups(a.size, a.list),
+            Syscall::Getgid => Ok(i64::from(cx.cred().rgid)),
+            Syscall::Getegid => Ok(i64::from(cx.cred().gid)),
             Syscall::Prlimit64(a) => cx.prlimit(a.pid, a.resource, a.new_limit, a.old_limit),
             Syscall::Getrlimit(a) => cx.prlimit(0, a.resource, None, Some(a.rlim)),
             Syscall::Setrlimit(a) => cx.prlimit(0, a.resource, Some(a.rlim), None),

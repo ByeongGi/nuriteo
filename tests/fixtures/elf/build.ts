@@ -18,14 +18,18 @@ const THREADS_SOURCE = fileURLToPath(new URL("./threads.c", import.meta.url));
 const OUT = `${ROOT}target/elf-fixtures/`;
 
 /** Where the dynamic linker is in a Linux root, and where a test, which is not root, can put it. */
-const INTERPRETER = "/lib/ld-musl-riscv64.so.1";
+export const INTERPRETER = "/lib/ld-musl-riscv64.so.1";
 export const TEST_INTERPRETER = "/tmp/ld-musl-riscv64.so.1";
 
 export type ElfFixtures = {
   /** crates/rv64-emu as a WebAssembly module. */
   readonly emulator: string;
-  /** The probe as a static riscv64 program, as a dynamic one, and built for this machine. */
+  /**
+   * The probe as a static riscv64 program, as a dynamic one that names `INTERPRETER`, the same
+   * naming `TEST_INTERPRETER`, and built for this machine.
+   */
   readonly probe: string;
+  readonly sharedProbe: string;
   readonly dynamicProbe: string;
   readonly native: string;
   /** threads.c as a static riscv64 program and built for this machine. */
@@ -39,6 +43,7 @@ export type ElfFixtures = {
 const FIXTURES = {
   emulator: EMULATOR,
   probe: `${OUT}libc-probe`,
+  sharedProbe: `${OUT}libc-probe-shared`,
   dynamicProbe: `${OUT}libc-probe-dynamic`,
   native: `${OUT}libc-probe-native`,
   threads: `${OUT}threads`,
@@ -70,8 +75,9 @@ function relocateInterpreter(file: string): void {
 export function buildElfFixtures(): ElfFixtures {
   buildEmulator();
   if (!fresh(FIXTURES.probe)) compileRiscv([SOURCE], FIXTURES.probe);
+  if (!fresh(FIXTURES.sharedProbe)) compileRiscv([SOURCE], FIXTURES.sharedProbe, { dynamic: true });
   if (!fresh(FIXTURES.dynamicProbe)) {
-    compileRiscv([SOURCE], FIXTURES.dynamicProbe, { dynamic: true });
+    fs.copyFileSync(FIXTURES.sharedProbe, FIXTURES.dynamicProbe);
     relocateInterpreter(FIXTURES.dynamicProbe);
   }
   if (!fresh(FIXTURES.native)) compileNative(SOURCE, FIXTURES.native);
@@ -83,6 +89,7 @@ export function buildElfFixtures(): ElfFixtures {
 /** The fixtures when all are built and none is older than the probe's source. */
 export function findElfFixtures(): ElfFixtures | undefined {
   const built = fs.existsSync(EMULATOR) && fresh(FIXTURES.probe) &&
+    fresh(FIXTURES.sharedProbe) &&
     fresh(FIXTURES.dynamicProbe) &&
     fresh(FIXTURES.native) &&
     fresh(FIXTURES.threads, THREADS_SOURCE) &&

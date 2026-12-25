@@ -811,14 +811,14 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SETPRIORITY => ("setpriority", Status::Enosys, false),
         nr::GETPRIORITY => ("getpriority", Status::Enosys, false),
         nr::REBOOT => ("reboot", Status::NotPlanned, false),
-        nr::SETREGID => ("setregid", Status::Enosys, false),
-        nr::SETGID => ("setgid", Status::Enosys, false),
-        nr::SETREUID => ("setreuid", Status::Enosys, false),
-        nr::SETUID => ("setuid", Status::Enosys, false),
-        nr::SETRESUID => ("setresuid", Status::Enosys, false),
-        nr::GETRESUID => ("getresuid", Status::Enosys, false),
-        nr::SETRESGID => ("setresgid", Status::Enosys, false),
-        nr::GETRESGID => ("getresgid", Status::Enosys, false),
+        nr::SETREGID => ("setregid", Status::Implemented, false),
+        nr::SETGID => ("setgid", Status::Implemented, false),
+        nr::SETREUID => ("setreuid", Status::Implemented, false),
+        nr::SETUID => ("setuid", Status::Implemented, false),
+        nr::SETRESUID => ("setresuid", Status::Implemented, false),
+        nr::GETRESUID => ("getresuid", Status::Implemented, false),
+        nr::SETRESGID => ("setresgid", Status::Implemented, false),
+        nr::GETRESGID => ("getresgid", Status::Implemented, false),
         nr::SETFSUID => ("setfsuid", Status::Enosys, false),
         nr::SETFSGID => ("setfsgid", Status::Enosys, false),
         nr::TIMES => ("times", Status::Implemented, false),
@@ -827,7 +827,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::GETSID => ("getsid", Status::Implemented, false),
         nr::SETSID => ("setsid", Status::Implemented, false),
         nr::GETGROUPS => ("getgroups", Status::Implemented, false),
-        nr::SETGROUPS => ("setgroups", Status::Enosys, false),
+        nr::SETGROUPS => ("setgroups", Status::Implemented, false),
         nr::UNAME => ("uname", Status::Implemented, false),
         nr::SETHOSTNAME => ("sethostname", Status::Enosys, false),
         nr::SETDOMAINNAME => ("setdomainname", Status::Enosys, false),
@@ -5560,6 +5560,82 @@ pub struct RtSigtimedwaitArgs<'f> {
     pub sigsetsize: u32,
 }
 
+/// Arguments of `setregid`.
+#[derive(Debug)]
+pub struct SetregidArgs {
+    /// `rgid` argument.
+    pub rgid: Option<u32>,
+    /// `egid` argument.
+    pub egid: Option<u32>,
+}
+
+/// Arguments of `setgid`.
+#[derive(Debug)]
+pub struct SetgidArgs {
+    /// `gid` argument.
+    pub gid: Option<u32>,
+}
+
+/// Arguments of `setreuid`.
+#[derive(Debug)]
+pub struct SetreuidArgs {
+    /// `ruid` argument.
+    pub ruid: Option<u32>,
+    /// `euid` argument.
+    pub euid: Option<u32>,
+}
+
+/// Arguments of `setuid`.
+#[derive(Debug)]
+pub struct SetuidArgs {
+    /// `uid` argument.
+    pub uid: Option<u32>,
+}
+
+/// Arguments of `setresuid`.
+#[derive(Debug)]
+pub struct SetresuidArgs {
+    /// `ruid` argument.
+    pub ruid: Option<u32>,
+    /// `euid` argument.
+    pub euid: Option<u32>,
+    /// `suid` argument.
+    pub suid: Option<u32>,
+}
+
+/// Arguments of `getresuid`.
+#[derive(Debug)]
+pub struct GetresuidArgs<'f> {
+    /// `ruid` argument.
+    pub ruid: &'f mut [u8],
+    /// `euid` argument.
+    pub euid: &'f mut [u8],
+    /// `suid` argument.
+    pub suid: &'f mut [u8],
+}
+
+/// Arguments of `setresgid`.
+#[derive(Debug)]
+pub struct SetresgidArgs {
+    /// `rgid` argument.
+    pub rgid: Option<u32>,
+    /// `egid` argument.
+    pub egid: Option<u32>,
+    /// `sgid` argument.
+    pub sgid: Option<u32>,
+}
+
+/// Arguments of `getresgid`.
+#[derive(Debug)]
+pub struct GetresgidArgs<'f> {
+    /// `rgid` argument.
+    pub rgid: &'f mut [u8],
+    /// `egid` argument.
+    pub egid: &'f mut [u8],
+    /// `sgid` argument.
+    pub sgid: &'f mut [u8],
+}
+
 /// Arguments of `times`.
 #[derive(Debug)]
 pub struct TimesArgs<'f> {
@@ -5597,6 +5673,15 @@ pub struct GetgroupsArgs<'f> {
     pub size: i32,
     /// `list` argument.
     pub list: &'f mut [u8],
+}
+
+/// Arguments of `setgroups`.
+#[derive(Debug)]
+pub struct SetgroupsArgs<'f> {
+    /// `size` argument.
+    pub size: i32,
+    /// `list` argument.
+    pub list: &'f [u8],
 }
 
 /// Arguments of `uname`.
@@ -6203,6 +6288,22 @@ pub enum Syscall<'f> {
     RtSigpending(RtSigpendingArgs<'f>),
     /// `rt_sigtimedwait` (137).
     RtSigtimedwait(RtSigtimedwaitArgs<'f>),
+    /// `setregid` (143).
+    Setregid(SetregidArgs),
+    /// `setgid` (144).
+    Setgid(SetgidArgs),
+    /// `setreuid` (145).
+    Setreuid(SetreuidArgs),
+    /// `setuid` (146).
+    Setuid(SetuidArgs),
+    /// `setresuid` (147).
+    Setresuid(SetresuidArgs),
+    /// `getresuid` (148).
+    Getresuid(GetresuidArgs<'f>),
+    /// `setresgid` (149).
+    Setresgid(SetresgidArgs),
+    /// `getresgid` (150).
+    Getresgid(GetresgidArgs<'f>),
     /// `times` (153).
     Times(TimesArgs<'f>),
     /// `setpgid` (154).
@@ -6215,6 +6316,8 @@ pub enum Syscall<'f> {
     Setsid,
     /// `getgroups` (158).
     Getgroups(GetgroupsArgs<'f>),
+    /// `setgroups` (159).
+    Setgroups(SetgroupsArgs<'f>),
     /// `uname` (160).
     Uname(UnameArgs<'f>),
     /// `getrlimit` (163).
@@ -6385,12 +6488,21 @@ impl Syscall<'_> {
             Self::RtSigprocmask(_) => nr::RT_SIGPROCMASK,
             Self::RtSigpending(_) => nr::RT_SIGPENDING,
             Self::RtSigtimedwait(_) => nr::RT_SIGTIMEDWAIT,
+            Self::Setregid(_) => nr::SETREGID,
+            Self::Setgid(_) => nr::SETGID,
+            Self::Setreuid(_) => nr::SETREUID,
+            Self::Setuid(_) => nr::SETUID,
+            Self::Setresuid(_) => nr::SETRESUID,
+            Self::Getresuid(_) => nr::GETRESUID,
+            Self::Setresgid(_) => nr::SETRESGID,
+            Self::Getresgid(_) => nr::GETRESGID,
             Self::Times(_) => nr::TIMES,
             Self::Setpgid(_) => nr::SETPGID,
             Self::Getpgid(_) => nr::GETPGID,
             Self::Getsid(_) => nr::GETSID,
             Self::Setsid => nr::SETSID,
             Self::Getgroups(_) => nr::GETGROUPS,
+            Self::Setgroups(_) => nr::SETGROUPS,
             Self::Uname(_) => nr::UNAME,
             Self::Getrlimit(_) => nr::GETRLIMIT,
             Self::Setrlimit(_) => nr::SETRLIMIT,
@@ -6799,6 +6911,40 @@ pub(super) fn decode_args<'f>(
             timeout: if a[2] == 0 { None } else { Some(Timespec::decode(r.input(a[2], Timespec::SIZE as u64)?)) },
             sigsetsize: uint(a[3]),
         }),
+        nr::SETREGID => Syscall::Setregid(SetregidArgs {
+            rgid: owner_id(a[0]),
+            egid: owner_id(a[1]),
+        }),
+        nr::SETGID => Syscall::Setgid(SetgidArgs {
+            gid: owner_id(a[0]),
+        }),
+        nr::SETREUID => Syscall::Setreuid(SetreuidArgs {
+            ruid: owner_id(a[0]),
+            euid: owner_id(a[1]),
+        }),
+        nr::SETUID => Syscall::Setuid(SetuidArgs {
+            uid: owner_id(a[0]),
+        }),
+        nr::SETRESUID => Syscall::Setresuid(SetresuidArgs {
+            ruid: owner_id(a[0]),
+            euid: owner_id(a[1]),
+            suid: owner_id(a[2]),
+        }),
+        nr::GETRESUID => Syscall::Getresuid(GetresuidArgs {
+            ruid: r.output(a[0], 4)?,
+            euid: r.output(a[1], 4)?,
+            suid: r.output(a[2], 4)?,
+        }),
+        nr::SETRESGID => Syscall::Setresgid(SetresgidArgs {
+            rgid: owner_id(a[0]),
+            egid: owner_id(a[1]),
+            sgid: owner_id(a[2]),
+        }),
+        nr::GETRESGID => Syscall::Getresgid(GetresgidArgs {
+            rgid: r.output(a[0], 4)?,
+            egid: r.output(a[1], 4)?,
+            sgid: r.output(a[2], 4)?,
+        }),
         nr::TIMES => Syscall::Times(TimesArgs {
             buf: if a[0] == 0 { None } else { Some(r.output(a[0], Tms::SIZE as u64)?) },
         }),
@@ -6816,6 +6962,10 @@ pub(super) fn decode_args<'f>(
         nr::GETGROUPS => Syscall::Getgroups(GetgroupsArgs {
             size: sint(a[0]),
             list: r.array(a[1], a[0], Gid::SIZE)?,
+        }),
+        nr::SETGROUPS => Syscall::Setgroups(SetgroupsArgs {
+            size: sint(a[0]),
+            list: r.input_array(a[1], a[0], Gid::SIZE)?,
         }),
         nr::UNAME => Syscall::Uname(UnameArgs {
             buf: r.output(a[0], Utsname::SIZE as u64)?,

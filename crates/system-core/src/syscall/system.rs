@@ -87,7 +87,7 @@ impl Cx<'_> {
     }
 
     pub(super) fn getgroups(&mut self, size: i32, list: &mut [u8]) -> SysResult {
-        getgroups(self.cred().groups, size, list)
+        getgroups(self.cred().groups.as_slice(), size, list)
     }
 
     pub(super) fn clock_gettime(&mut self, clock: ClockId, out: &mut [u8]) -> SysResult {

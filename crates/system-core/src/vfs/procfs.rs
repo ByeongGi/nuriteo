@@ -438,13 +438,13 @@ impl Walker<'_> {
             .tasks
             .threads()
             .filter_map(|task| Some((task, self.tasks.get(task.pid)?)))
-            .filter(|(_, owner)| owner.cred.uid == process.cred.uid)
+            .filter(|(_, owner)| owner.cred.ruid == process.cred.ruid)
             .map(|(task, _)| task.pending.len())
             .sum::<usize>()
             + self
                 .tasks
                 .processes()
-                .filter(|other| other.cred.uid == process.cred.uid)
+                .filter(|other| other.cred.ruid == process.cred.ruid)
                 .map(|other| other.shared.len())
                 .sum::<usize>();
         Facts {
@@ -639,8 +639,8 @@ impl Facts<'_> {
     fn status(&self) -> String {
         let process = self.process;
         let pid = process.pid.as_u32();
-        let (uid, gid) = (process.cred.uid, process.cred.gid);
-        let caps = if uid == 0 { ALL_CAPS } else { 0 };
+        let cred = process.cred;
+        let caps = if cred.is_root() { ALL_CAPS } else { 0 };
         let mut out = String::new();
         let mut line = |key: &str, value: &dyn std::fmt::Display| {
             writeln!(out, "{key}:\t{value}").expect("write to string");
@@ -656,10 +656,17 @@ impl Facts<'_> {
         line("Pid", &pid);
         line("PPid", &process.parent.as_u32());
         line("TracerPid", &0);
-        line("Uid", &format!("{uid}\t{uid}\t{uid}\t{uid}"));
-        line("Gid", &format!("{gid}\t{gid}\t{gid}\t{gid}"));
+        let (uid, gid) = (cred.uid, cred.gid);
+        line(
+            "Uid",
+            &format!("{}\t{uid}\t{}\t{uid}", cred.ruid, cred.suid),
+        );
+        line(
+            "Gid",
+            &format!("{}\t{gid}\t{}\t{gid}", cred.rgid, cred.sgid),
+        );
         line("FDSize", &self.fd_size());
-        let groups: Vec<String> = process.cred.groups.iter().map(u32::to_string).collect();
+        let groups: Vec<String> = cred.groups.as_slice().iter().map(u32::to_string).collect();
         line("Groups", &format!("{} ", groups.join(" ")));
         line("NStgid", &pid);
         line("NSpid", &pid);

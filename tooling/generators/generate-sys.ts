@@ -262,7 +262,7 @@ function sentStructs(table: Table): Set<string> {
   const sent = new Set<string>();
   for (const call of table.syscalls) {
     for (const arg of call.args ?? []) {
-      if ((arg.type === "struct" && arg.dir === "in") || (arg.type === "struct_array" && arg.dir === "inout")) {
+      if ((arg.type === "struct" && arg.dir === "in") || (arg.type === "struct_array" && arg.dir !== "out")) {
         sent.add(arg.struct ?? "");
       }
       if (arg.type === "timespec_pair_or_null" || arg.type === "futex_timeout") sent.add("timespec");
@@ -310,7 +310,7 @@ function planArgs(call: Call): Planned {
       if (target.type === "sockopt_out") return { param: `${name}: number`, frame: `inout(socklen(${name}))` };
       const cap = typeof target.size === "object" ? target.size.max : undefined;
       if (target.type === "bytes" && target.dir === "out" && cap !== undefined) return { frame: `${cap}` };
-      if (target.type === "struct_array" && target.dir === "inout") return { frame: `${target.name}.length` };
+      if (target.type === "struct_array" && target.dir !== "out") return { frame: `${target.name}.length` };
       if (target.type === "bytes" && target.dir === "out") {
         return {
           param: `${name}: number`,
@@ -385,6 +385,14 @@ function planArgs(call: Call): Planned {
       }
       case "struct_array": {
         const type = structOf(call, arg);
+        if (arg.dir === "in") {
+          return {
+            param: `${name}: readonly ${type}[]`,
+            pre: `const ${name}_ = encodeArray(${name}, ${type});`,
+            fixed: `${name}_.byteLength`,
+            frame: `input(${name}_)`
+          };
+        }
         if (arg.dir === "inout") {
           outputs.push({
             name,

@@ -333,11 +333,7 @@ impl Kernel {
         self.next_id += 1;
         let server = {
             let l = listener.borrow();
-            let cred = Cred {
-                uid: l.cred.uid,
-                gid: l.cred.gid,
-                groups: &[],
-            };
+            let cred = Cred::of(l.cred.uid, l.cred.gid);
             let ino = self.vfs.new_socket_inode(cred, self.host.now());
             let mut server = Socket::new(id, ino, l.domain, l.kind, l.protocol, l.cred);
             server.opts = l.opts;
@@ -382,6 +378,18 @@ impl Kernel {
     ///
     /// Returns `None` when `parent` is not a live process.
     pub fn create_process(&mut self, parent: Pid, image: ProcessImage) -> Option<TaskId> {
+        self.create_process_as(parent, image, false)
+    }
+
+    /// As [`Kernel::create_process`]; with `root` the child runs as root, whom ownership and
+    /// permission bits do not hold back, and so do the processes it starts. No system call
+    /// makes a process root: this is the host's way to install what `/usr` and `/etc` hold.
+    pub fn create_process_as(
+        &mut self,
+        parent: Pid,
+        image: ProcessImage,
+        root: bool,
+    ) -> Option<TaskId> {
         let cwd = self.tasks.live(parent)?.cwd;
         let child = Child {
             image,
@@ -389,6 +397,7 @@ impl Kernel {
             actions: Actions::default(),
             mask: SigSet::EMPTY,
             start: self.host.monotonic(),
+            cred: root.then_some(Cred::ROOT),
         };
         let task = self.tasks.spawn(parent, child);
         self.vfs.acquire(cwd);

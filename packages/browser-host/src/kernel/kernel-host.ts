@@ -263,10 +263,13 @@ export class KernelHost implements KernelHandler<HostEvent> {
     return this.server.run(this);
   }
 
-  /** Creates a process under `parent` and opens its channel. */
-  spawn(parent: number = INIT_TASK): OpenedChannel {
+  /**
+   * Creates a process under `parent` and opens its channel. With `root` it runs as root, and so do
+   * the processes it starts: the way to install what `/usr` and `/etc` hold.
+   */
+  spawn(parent: number = INIT_TASK, root = false): OpenedChannel {
     return this.#open(
-      this.#call(() => this.#module.createProcess(parent)),
+      this.#call(() => this.#module.createProcess(parent, root)),
       `parent task ${parent}`
     );
   }

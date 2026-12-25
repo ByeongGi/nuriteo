@@ -252,12 +252,12 @@ impl Driver {
         cancelled
     }
 
-    /// Creates a child process of the process `parent` (`1` is init) with an empty image;
-    /// returns its task id, which equals its pid.
-    pub fn create_process(&mut self, parent: u32) -> Option<u32> {
-        let child = self
-            .kernel
-            .create_process(Pid::from_raw(parent), ProcessImage::default())?;
+    /// Creates a child process of the process `parent` (`1` is init) with an empty image, as
+    /// root when `root`; returns its task id, which equals its pid.
+    pub fn create_process(&mut self, parent: u32, root: bool) -> Option<u32> {
+        let child =
+            self.kernel
+                .create_process_as(Pid::from_raw(parent), ProcessImage::default(), root)?;
         Some(child.as_u32())
     }
 

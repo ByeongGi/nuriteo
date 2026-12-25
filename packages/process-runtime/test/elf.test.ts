@@ -17,9 +17,9 @@ import os from "node:os";
 import path from "node:path";
 
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
-import { requireElfFixtures, TEST_INTERPRETER } from "../../../tests/fixtures/elf/build.ts";
+import { INTERPRETER, requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
-import { bootMachine, drain, shutdown, spawn, wait } from "./harness.ts";
+import { asRoot, bootMachine, drain, shutdown, spawn, wait } from "./harness.ts";
 
 const { at: AT, open: O } = SYSCALL_FLAGS;
 const encoder = new TextEncoder();
@@ -146,10 +146,10 @@ const { shell } = machine;
 /** The host program's working directory, with the same file the kernel side gets. */
 const hostHome = fs.mkdtempSync(path.join(os.tmpdir(), "nuriteo-elf-"));
 
-async function put(file: string, bytes: Uint8Array, mode: number): Promise<void> {
-  const fd = await shell.openat(AT.AT_FDCWD, file, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, mode);
-  for (let rest = bytes; rest.byteLength > 0;) rest = rest.subarray(await shell.write(fd, rest.subarray(0, 1 << 19)));
-  await shell.close(fd);
+async function put(file: string, bytes: Uint8Array, mode: number, as = shell): Promise<void> {
+  const fd = await as.openat(AT.AT_FDCWD, file, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, mode);
+  for (let rest = bytes; rest.byteLength > 0;) rest = rest.subarray(await as.write(fd, rest.subarray(0, 1 << 19)));
+  await as.close(fd);
 }
 
 /** Runs `program` on the kernel and `native` on this machine with the same arguments, and compares them. */
@@ -197,14 +197,51 @@ alarm left 0
 no such clock -1 Invalid argument
 `;
 
-/** What macOS cannot build, held to what Linux prints: timers, and the report of a call the kernel lacks. */
+/** `threads ids` started by root: it does what a user may not, acts as a user, and then becomes one. */
+const IDS_OF_ROOT = `users 0 0 0
+mkdir in /usr: ok
+setgroups: ok
+seteuid 1000: ok
+users 0 1000 0
+mkdir in /usr: Permission denied
+the real user may write /usr: ok
+seteuid 0: ok
+setgid 1000: ok
+setuid 1000: ok
+users 1000 1000 1000
+groups 1000 1000 1000 and 1000 27
+setuid 0: Operation not permitted
+mkdir in /usr: Permission denied
+`;
+
+/** And started by the user every other process is. */
+const IDS_OF_USER = `users 1000 1000 1000
+mkdir in /usr: Permission denied
+setgroups: Operation not permitted
+seteuid 1000: ok
+users 1000 1000 1000
+mkdir in /usr: Permission denied
+the real user may write /usr: Permission denied
+seteuid 0: Operation not permitted
+setgid 1000: ok
+setuid 1000: ok
+users 1000 1000 1000
+groups 1000 1000 1000 and 1000
+setuid 0: Operation not permitted
+mkdir in /usr: Permission denied
+`;
+
+/** What macOS cannot build, held to what Linux prints: timers, the report of a call the kernel lacks, users. */
 async function linuxOnly(): Promise<void> {
-  const run = async (mode: string, env: readonly string[]): Promise<string> => {
-    const child = await spawn(machine, ["threads", mode], { path: THREADS, env });
-    const output = await drain(machine, child.stdoutFd);
-    assert.deepEqual(await wait(machine, child.pid), { kind: "exited", code: 0 }, `threads ${mode}`);
+  const run = async (mode: string, env: readonly string[], from = machine): Promise<string> => {
+    const child = await spawn(from, ["threads", mode], { path: THREADS, env });
+    const output = await drain(from, child.stdoutFd);
+    assert.deepEqual(await wait(from, child.pid), { kind: "exited", code: 0 }, `threads ${mode}`);
     return output;
   };
+  assert.equal(await run("ids", []), IDS_OF_USER);
+  assert.equal(await run("ids", [], await asRoot(machine)), IDS_OF_ROOT);
+  console.log("  ok a user stays a user; root writes /usr, acts as a user, and becomes one for good");
   assert.equal(await run("timers", []), TIMERS);
   // On Linux the host's build says whether that is what Linux prints.
   if (process.platform === "linux") {
@@ -242,8 +279,11 @@ async function merged(): Promise<void> {
 try {
   await put(PROBE, new Uint8Array(fs.readFileSync(fixtures.probe)), 0o755);
   await put(THREADS, new Uint8Array(fs.readFileSync(fixtures.threads)), 0o755);
-  await put(DYNAMIC_PROBE, new Uint8Array(fs.readFileSync(fixtures.dynamicProbe)), 0o755);
-  await put(TEST_INTERPRETER, new Uint8Array(fs.readFileSync(fixtures.musl)), 0o755);
+  await put(DYNAMIC_PROBE, new Uint8Array(fs.readFileSync(fixtures.sharedProbe)), 0o755);
+  // The dynamic linker goes where a Linux root has it, which is root's to write.
+  const root = (await asRoot(machine)).shell;
+  await root.mkdirat(AT.AT_FDCWD, path.dirname(INTERPRETER), 0o755);
+  await put(INTERPRETER, new Uint8Array(fs.readFileSync(fixtures.musl)), 0o755, root);
   await shell.mkdirat(AT.AT_FDCWD, BIN, 0o755);
   await put(`${BIN}/busybox`, new Uint8Array(fs.readFileSync(fixtures.busybox)), 0o755);
   for (const applet of APPLETS) await shell.symlinkat("busybox", AT.AT_FDCWD, `${BIN}/${applet}`);
@@ -258,7 +298,7 @@ try {
   for (const entry of THREAD_CASES) await probe(THREADS, entry, fixtures.threadsNative);
   await merged();
   await linuxOnly();
-  console.log("so does one the dynamic linker loads");
+  console.log("so does one the dynamic linker loads, from /lib where root put it");
   for (const entry of CASES.filter(({ label }) => DYNAMIC.has(label))) await probe(DYNAMIC_PROBE, entry);
 
   const script = await spawn(machine, ["sh", "script.sh"], { path: `${BIN}/sh`, env: [`PATH=${BIN}:/bin:/usr/bin`] });
@@ -274,5 +314,5 @@ try {
   await shutdown(machine);
 }
 console.log(
-  `riscv64 Linux programs run on the kernel (${CASES.length + THREAD_CASES.length + DYNAMIC.size + 3} cases and a script)`
+  `riscv64 Linux programs run on the kernel (${CASES.length + THREAD_CASES.length + DYNAMIC.size + 4} cases and a script)`
 );

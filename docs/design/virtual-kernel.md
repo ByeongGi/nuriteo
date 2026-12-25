@@ -288,10 +288,16 @@ Linux의 시그널 번호 전체, 처리기, 마스크, `sigaltstack`, `rt_sigti
 | 항목 | 값 |
 |---|---|
 | `uname` | `Linux`, `nuriteo`, `6.12.0-nuriteo`, `wasm32` |
-| 사용자 | 모든 프로세스가 uid와 gid 1000, 보조 그룹 `[1000]`, umask 022. `/etc/passwd`의 홈은 `/home/user` |
+| 사용자 | 프로세스는 uid와 gid 1000, 보조 그룹 `[1000]`, umask 022로 시작한다. `/etc/passwd`의 홈은 `/home/user`. 호스트가 root로 시작한 프로세스만 uid 0이다(아래) |
 | `RLIMIT_NOFILE` | 1024(소프트), 4096(하드) |
 | `/etc/resolv.conf` | `nameserver 127.0.0.1` |
 | 시간대 | UTC |
+
+**사용자와 root.** 프로세스는 실제, 유효, 저장 uid와 gid, 그리고 보조 그룹을 가진다. 권한 검사와 새 파일의 소유자는 유효 id를 따르고, `getuid`와 시그널의 `si_uid`, `access`는 실제 id를 따른다. `setuid`, `setgid`, `setreuid`, `setregid`, `setresuid`, `setresgid`, `getresuid`, `getresgid`, `setgroups`가 Linux `kernel/sys.c`의 규칙대로 동작한다(`syscall/cred.rs`). uid 0은 권한 비트와 소유권에 막히지 않는다. 읽고 쓰기는 항상 되고, 실행은 실행 비트가 하나라도 있어야 된다. 남의 파일을 `chown`, `chmod`하고, 스티키 디렉터리에서 남의 파일을 지우고, 어느 프로세스에나 시그널을 보낸다.
+
+시스템 콜로는 root가 될 수 없다. 호스트가 `Kernel::create_process_as`(워커 클라이언트의 `spawn(parent, { root: true })`)로 시작한 프로세스와 그 자식만 root다. `/usr`와 `/etc`에 배포판 파일을 놓는 설치가 이 길을 쓴다. root는 `setuid`로 사용자가 될 수 있고, 저장 id까지 바꾸면 돌아오지 못한다.
+
+Linux와 다른 점은 넷이다. id는 스레드가 아니라 프로세스의 것이다(libc가 어차피 모든 스레드에 적용한다). 보조 그룹은 32개까지다(Linux는 65536개). 실행 파일의 set-user-ID 비트는 `nosuid` 마운트처럼 무시한다. 능력(capability)은 따로 없고 uid 0이 전부를 가진다. `setfsuid`, `setfsgid`, `capget`, `capset`은 `ENOSYS`다.
 
 `HOME`은 커널이 정하지 않는다. 터미널과 Studio가 환경으로 넘기고, Node 계층은 환경에 없으면 `/etc/passwd`에서 읽는다.
 

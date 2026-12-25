@@ -233,10 +233,15 @@ impl Attr {
         self.kind == FileType::Directory
     }
 
+    /// Whether `cred` may do `want`. Root may read and write anything, search any directory,
+    /// and execute a file that anyone may execute.
     pub(crate) fn permits(&self, cred: Cred, want: u32) -> bool {
+        if cred.is_root() {
+            return want & MAY_EXEC == 0 || self.is_dir() || self.perm & 0o111 != 0;
+        }
         let granted = if cred.uid == self.uid {
             self.perm >> 6
-        } else if cred.gid == self.gid {
+        } else if cred.in_group(self.gid) {
             self.perm >> 3
         } else {
             self.perm
@@ -1086,8 +1091,8 @@ impl Walker<'_> {
         self.require_dir_writable(dir)?;
         let dir = self.attr(dir);
         if dir.perm & mode::S_ISVTX != 0
-            && dir.uid != self.cred.uid
-            && self.attr(victim).uid != self.cred.uid
+            && !self.cred.owns(dir.uid)
+            && !self.cred.owns(self.attr(victim).uid)
         {
             return Err(Errno::EPERM);
         }
