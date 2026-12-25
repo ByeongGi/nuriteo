@@ -673,18 +673,18 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::IO_SUBMIT => ("io_submit", Status::Enosys, false),
         nr::IO_CANCEL => ("io_cancel", Status::Enosys, false),
         nr::IO_GETEVENTS => ("io_getevents", Status::Enosys, false),
-        nr::SETXATTR => ("setxattr", Status::Enosys, false),
-        nr::LSETXATTR => ("lsetxattr", Status::Enosys, false),
-        nr::FSETXATTR => ("fsetxattr", Status::Enosys, false),
-        nr::GETXATTR => ("getxattr", Status::Enosys, false),
-        nr::LGETXATTR => ("lgetxattr", Status::Enosys, false),
-        nr::FGETXATTR => ("fgetxattr", Status::Enosys, false),
-        nr::LISTXATTR => ("listxattr", Status::Enosys, false),
-        nr::LLISTXATTR => ("llistxattr", Status::Enosys, false),
-        nr::FLISTXATTR => ("flistxattr", Status::Enosys, false),
-        nr::REMOVEXATTR => ("removexattr", Status::Enosys, false),
-        nr::LREMOVEXATTR => ("lremovexattr", Status::Enosys, false),
-        nr::FREMOVEXATTR => ("fremovexattr", Status::Enosys, false),
+        nr::SETXATTR => ("setxattr", Status::Implemented, false),
+        nr::LSETXATTR => ("lsetxattr", Status::Implemented, false),
+        nr::FSETXATTR => ("fsetxattr", Status::Implemented, false),
+        nr::GETXATTR => ("getxattr", Status::Implemented, false),
+        nr::LGETXATTR => ("lgetxattr", Status::Implemented, false),
+        nr::FGETXATTR => ("fgetxattr", Status::Implemented, false),
+        nr::LISTXATTR => ("listxattr", Status::Implemented, false),
+        nr::LLISTXATTR => ("llistxattr", Status::Implemented, false),
+        nr::FLISTXATTR => ("flistxattr", Status::Implemented, false),
+        nr::REMOVEXATTR => ("removexattr", Status::Implemented, false),
+        nr::LREMOVEXATTR => ("lremovexattr", Status::Implemented, false),
+        nr::FREMOVEXATTR => ("fremovexattr", Status::Implemented, false),
         nr::GETCWD => ("getcwd", Status::Implemented, false),
         nr::LOOKUP_DCOOKIE => ("lookup_dcookie", Status::Enosys, false),
         nr::EVENTFD2 => ("eventfd2", Status::Implemented, false),
@@ -4841,6 +4841,132 @@ fn field<const N: usize>(bytes: &[u8], offset: usize) -> [u8; N] {
     out
 }
 
+/// Arguments of `setxattr`.
+#[derive(Debug)]
+pub struct SetxattrArgs<'f> {
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `name` argument.
+    pub name: PathArg<'f>,
+    /// `value` argument.
+    pub value: &'f [u8],
+    /// `flags` argument.
+    pub flags: i32,
+}
+
+/// Arguments of `lsetxattr`.
+#[derive(Debug)]
+pub struct LsetxattrArgs<'f> {
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `name` argument.
+    pub name: PathArg<'f>,
+    /// `value` argument.
+    pub value: &'f [u8],
+    /// `flags` argument.
+    pub flags: i32,
+}
+
+/// Arguments of `fsetxattr`.
+#[derive(Debug)]
+pub struct FsetxattrArgs<'f> {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `name` argument.
+    pub name: PathArg<'f>,
+    /// `value` argument.
+    pub value: &'f [u8],
+    /// `flags` argument.
+    pub flags: i32,
+}
+
+/// Arguments of `getxattr`.
+#[derive(Debug)]
+pub struct GetxattrArgs<'f> {
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `name` argument.
+    pub name: PathArg<'f>,
+    /// `value` argument.
+    pub value: &'f mut [u8],
+}
+
+/// Arguments of `lgetxattr`.
+#[derive(Debug)]
+pub struct LgetxattrArgs<'f> {
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `name` argument.
+    pub name: PathArg<'f>,
+    /// `value` argument.
+    pub value: &'f mut [u8],
+}
+
+/// Arguments of `fgetxattr`.
+#[derive(Debug)]
+pub struct FgetxattrArgs<'f> {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `name` argument.
+    pub name: PathArg<'f>,
+    /// `value` argument.
+    pub value: &'f mut [u8],
+}
+
+/// Arguments of `listxattr`.
+#[derive(Debug)]
+pub struct ListxattrArgs<'f> {
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `list` argument.
+    pub list: &'f mut [u8],
+}
+
+/// Arguments of `llistxattr`.
+#[derive(Debug)]
+pub struct LlistxattrArgs<'f> {
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `list` argument.
+    pub list: &'f mut [u8],
+}
+
+/// Arguments of `flistxattr`.
+#[derive(Debug)]
+pub struct FlistxattrArgs<'f> {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `list` argument.
+    pub list: &'f mut [u8],
+}
+
+/// Arguments of `removexattr`.
+#[derive(Debug)]
+pub struct RemovexattrArgs<'f> {
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `name` argument.
+    pub name: PathArg<'f>,
+}
+
+/// Arguments of `lremovexattr`.
+#[derive(Debug)]
+pub struct LremovexattrArgs<'f> {
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `name` argument.
+    pub name: PathArg<'f>,
+}
+
+/// Arguments of `fremovexattr`.
+#[derive(Debug)]
+pub struct FremovexattrArgs<'f> {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `name` argument.
+    pub name: PathArg<'f>,
+}
+
 /// Arguments of `getcwd`.
 #[derive(Debug)]
 pub struct GetcwdArgs<'f> {
@@ -6494,6 +6620,30 @@ pub enum IoctlRequest<'f> {
 /// A decoded syscall request with typed arguments.
 #[derive(Debug)]
 pub enum Syscall<'f> {
+    /// `setxattr` (5).
+    Setxattr(SetxattrArgs<'f>),
+    /// `lsetxattr` (6).
+    Lsetxattr(LsetxattrArgs<'f>),
+    /// `fsetxattr` (7).
+    Fsetxattr(FsetxattrArgs<'f>),
+    /// `getxattr` (8).
+    Getxattr(GetxattrArgs<'f>),
+    /// `lgetxattr` (9).
+    Lgetxattr(LgetxattrArgs<'f>),
+    /// `fgetxattr` (10).
+    Fgetxattr(FgetxattrArgs<'f>),
+    /// `listxattr` (11).
+    Listxattr(ListxattrArgs<'f>),
+    /// `llistxattr` (12).
+    Llistxattr(LlistxattrArgs<'f>),
+    /// `flistxattr` (13).
+    Flistxattr(FlistxattrArgs<'f>),
+    /// `removexattr` (14).
+    Removexattr(RemovexattrArgs<'f>),
+    /// `lremovexattr` (15).
+    Lremovexattr(LremovexattrArgs<'f>),
+    /// `fremovexattr` (16).
+    Fremovexattr(FremovexattrArgs<'f>),
     /// `getcwd` (17).
     Getcwd(GetcwdArgs<'f>),
     /// `eventfd2` (19).
@@ -6837,6 +6987,18 @@ impl Syscall<'_> {
     #[must_use]
     pub fn nr(&self) -> u32 {
         match self {
+            Self::Setxattr(_) => nr::SETXATTR,
+            Self::Lsetxattr(_) => nr::LSETXATTR,
+            Self::Fsetxattr(_) => nr::FSETXATTR,
+            Self::Getxattr(_) => nr::GETXATTR,
+            Self::Lgetxattr(_) => nr::LGETXATTR,
+            Self::Fgetxattr(_) => nr::FGETXATTR,
+            Self::Listxattr(_) => nr::LISTXATTR,
+            Self::Llistxattr(_) => nr::LLISTXATTR,
+            Self::Flistxattr(_) => nr::FLISTXATTR,
+            Self::Removexattr(_) => nr::REMOVEXATTR,
+            Self::Lremovexattr(_) => nr::LREMOVEXATTR,
+            Self::Fremovexattr(_) => nr::FREMOVEXATTR,
             Self::Getcwd(_) => nr::GETCWD,
             Self::Eventfd2(_) => nr::EVENTFD2,
             Self::EpollCreate1(_) => nr::EPOLL_CREATE1,
@@ -7016,6 +7178,63 @@ pub(super) fn decode_args<'f>(
     r: &mut Regions<'f>,
 ) -> Result<Syscall<'f>, Errno> {
     Ok(match number {
+        nr::SETXATTR => Syscall::Setxattr(SetxattrArgs {
+            path: r.path(a[0])?,
+            name: r.path(a[1])?,
+            value: r.input(a[2], len(a[3]))?,
+            flags: sint(a[4]),
+        }),
+        nr::LSETXATTR => Syscall::Lsetxattr(LsetxattrArgs {
+            path: r.path(a[0])?,
+            name: r.path(a[1])?,
+            value: r.input(a[2], len(a[3]))?,
+            flags: sint(a[4]),
+        }),
+        nr::FSETXATTR => Syscall::Fsetxattr(FsetxattrArgs {
+            fd: Fd::from_raw(a[0]),
+            name: r.path(a[1])?,
+            value: r.input(a[2], len(a[3]))?,
+            flags: sint(a[4]),
+        }),
+        nr::GETXATTR => Syscall::Getxattr(GetxattrArgs {
+            path: r.path(a[0])?,
+            name: r.path(a[1])?,
+            value: r.output(a[2], len(a[3]))?,
+        }),
+        nr::LGETXATTR => Syscall::Lgetxattr(LgetxattrArgs {
+            path: r.path(a[0])?,
+            name: r.path(a[1])?,
+            value: r.output(a[2], len(a[3]))?,
+        }),
+        nr::FGETXATTR => Syscall::Fgetxattr(FgetxattrArgs {
+            fd: Fd::from_raw(a[0]),
+            name: r.path(a[1])?,
+            value: r.output(a[2], len(a[3]))?,
+        }),
+        nr::LISTXATTR => Syscall::Listxattr(ListxattrArgs {
+            path: r.path(a[0])?,
+            list: r.output(a[1], len(a[2]))?,
+        }),
+        nr::LLISTXATTR => Syscall::Llistxattr(LlistxattrArgs {
+            path: r.path(a[0])?,
+            list: r.output(a[1], len(a[2]))?,
+        }),
+        nr::FLISTXATTR => Syscall::Flistxattr(FlistxattrArgs {
+            fd: Fd::from_raw(a[0]),
+            list: r.output(a[1], len(a[2]))?,
+        }),
+        nr::REMOVEXATTR => Syscall::Removexattr(RemovexattrArgs {
+            path: r.path(a[0])?,
+            name: r.path(a[1])?,
+        }),
+        nr::LREMOVEXATTR => Syscall::Lremovexattr(LremovexattrArgs {
+            path: r.path(a[0])?,
+            name: r.path(a[1])?,
+        }),
+        nr::FREMOVEXATTR => Syscall::Fremovexattr(FremovexattrArgs {
+            fd: Fd::from_raw(a[0]),
+            name: r.path(a[1])?,
+        }),
         nr::GETCWD => Syscall::Getcwd(GetcwdArgs {
             buf: r.output(a[0], len(a[1]))?,
         }),

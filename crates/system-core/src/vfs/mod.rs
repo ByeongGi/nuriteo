@@ -413,6 +413,8 @@ pub(crate) struct Vfs {
     pub(crate) locks: locks::Locks,
     /// The named pipes that are open or being opened.
     pub(crate) fifos: BTreeMap<InodeId, Fifo>,
+    /// Extended attributes, by inode and name, for as long as the inode lives.
+    pub(crate) xattrs: BTreeMap<InodeId, BTreeMap<Vec<u8>, Vec<u8>>>,
     /// The open timerfds, which the tick expires.
     pub(crate) timerfds: crate::file::timerfd::TimerFds,
     /// The open pidfds, which are told when their process ends.
@@ -450,6 +452,7 @@ impl Vfs {
             last_link: BTreeMap::new(),
             locks: locks::Locks::default(),
             fifos: BTreeMap::new(),
+            xattrs: BTreeMap::new(),
             timerfds: crate::file::timerfd::TimerFds::default(),
             pidfds: crate::file::signalfd::PidFds::default(),
             pending_now: Rc::new(Cell::new(0)),

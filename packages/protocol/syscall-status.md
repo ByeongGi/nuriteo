@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 167 |
-| enosys | 130 |
+| implemented | 179 |
+| enosys | 118 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -30,18 +30,18 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 2 | `io_submit` | enosys |
 | 3 | `io_cancel` | enosys |
 | 4 | `io_getevents` | enosys |
-| 5 | `setxattr` | enosys |
-| 6 | `lsetxattr` | enosys |
-| 7 | `fsetxattr` | enosys |
-| 8 | `getxattr` | enosys |
-| 9 | `lgetxattr` | enosys |
-| 10 | `fgetxattr` | enosys |
-| 11 | `listxattr` | enosys |
-| 12 | `llistxattr` | enosys |
-| 13 | `flistxattr` | enosys |
-| 14 | `removexattr` | enosys |
-| 15 | `lremovexattr` | enosys |
-| 16 | `fremovexattr` | enosys |
+| 5 | `setxattr` | implemented |
+| 6 | `lsetxattr` | implemented |
+| 7 | `fsetxattr` | implemented |
+| 8 | `getxattr` | implemented |
+| 9 | `lgetxattr` | implemented |
+| 10 | `fgetxattr` | implemented |
+| 11 | `listxattr` | implemented |
+| 12 | `llistxattr` | implemented |
+| 13 | `flistxattr` | implemented |
+| 14 | `removexattr` | implemented |
+| 15 | `lremovexattr` | implemented |
+| 16 | `fremovexattr` | implemented |
 | 17 | `getcwd` | implemented |
 | 18 | `lookup_dcookie` | enosys |
 | 19 | `eventfd2` | implemented |
