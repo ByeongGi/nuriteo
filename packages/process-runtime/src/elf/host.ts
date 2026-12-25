@@ -960,13 +960,15 @@ function mmap(host: ElfHost): number {
   const anonymous = (flags & MAP_ANONYMOUS) !== 0;
   // What the program writes to a shared mapping of a file goes back to the file (elf/shared.ts).
   const shared = !anonymous && (flags & MAP_SHARED) !== 0 && (prot & PROT_WRITE) !== 0;
+  // Address space kept for later: nothing is written there until `mprotect` gives access.
+  const reserved = anonymous && prot === 0;
   let at: number | undefined;
   if ((flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) !== 0) {
     if ((flags & MAP_FIXED_NOREPLACE) !== 0 && !host.space.free(hint, hint + pageUp(length))) return -ERRNO.EEXIST;
     releaseShared(host, hint, length);
-    if (!host.space.mapAt(hint, length)) return -ERRNO.ENOMEM;
+    if (!host.space.mapAt(hint, length, reserved)) return -ERRNO.ENOMEM;
     at = hint;
-  } else at = host.space.map(length);
+  } else at = host.space.map(length, 0, reserved);
   if (at === undefined) return -ERRNO.ENOMEM;
   if (!anonymous) {
     try {
@@ -1017,6 +1019,7 @@ function limited(call: Call, limitAt?: number): Call {
 function mprotect(host: ElfHost): number {
   const [addr, length, prot] = [host.ptr(0), host.count(1), host.int(2)];
   if ((prot & PROT_WRITE) !== 0) host.space.changing(addr, addr + pageUp(length));
+  if (prot !== 0) host.space.access(addr, length);
   return 0;
 }
 

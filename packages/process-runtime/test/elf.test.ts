@@ -396,6 +396,20 @@ no new privileges: 0, set: ok, now 1
 and not unset: EINVAL
 `;
 
+/** `threads highmem` with 3840 MiB of address space, and with the 1 GiB a program has unless it asks. */
+const HIGHMEM = `2.5 GiB reserved: ok
+a page made usable: ok
+a page made usable: ok
+a page made usable: ok
+the highest is past 2 GiB of this mapping: yes
+512 MiB more, usable: ok
+a futex up there, nobody waiting: 0
+the child saw it all: yes
+the parent keeps its own: page 2
+unmapped: ok
+3 GiB in one piece: ok
+`;
+
 /** `threads mqueue`: POSIX message queues through the C library. */
 const MQUEUE = `a queue: ok
 made twice: EEXIST
@@ -596,6 +610,16 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["admin"], { encoding: "utf8" }).stdout, ADMIN, "admin on the host");
   }
   console.log("  ok the names of the system, the execution domain, the filesystem user, the kernel log, usage, swap");
+  assert.equal(await run("highmem", ["NURITEO_ADDRESS_SPACE=3840"]), HIGHMEM);
+  assert.equal(await run("highmem", []), "2.5 GiB reserved: ENOMEM\n");
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["highmem"], { encoding: "utf8" }).stdout,
+      HIGHMEM,
+      "highmem on the host"
+    );
+  }
+  console.log("  ok a program that asks has 3.75 GiB of address space: reserved, used in pieces, kept over a fork");
   assert.equal(await run("mqueue", []), MQUEUE);
   if (process.platform === "linux") {
     assert.equal(

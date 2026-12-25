@@ -1296,7 +1296,11 @@ export class Jit {
     body.byte(0x00, 0x0b);
     // The idle loop (see `#spin`): turns of its own, then one around the function while the fuel lasts.
     const turns = this.#machine.base + this.#cache + SPIN;
-    body.byte(0x41).signed(turns).byte(0x28, 0, 0, 0x21).u32(L.wa);
+    body
+      .byte(0x41)
+      .signed(turns | 0)
+      .byte(0x28, 0, 0, 0x21)
+      .u32(L.wa);
     body.byte(0x03, VOID, 0x20).u32(L.wa).byte(0x41, 1, 0x6b, 0x22).u32(L.wa).byte(0x0d, 0, 0x0b);
     body.byte(0x20).u32(L.fuel).byte(0x41, 1, 0x6b, 0x22).u32(L.fuel).byte(0x41, 0, 0x4a, 0x0d, 0);
     body.byte(0x41, 0, 0x0f);
@@ -1318,7 +1322,13 @@ export class Jit {
       body.byte(0x20).u32(L.fuel).byte(0x20).u32(L.count).byte(0x6b, 0x22).u32(L.fuel).byte(0x41, 0, 0x4a, 0x04, VOID);
       // One chain in `SAMPLE_PERIOD` tells `run` which unit it left.
       const countdown = this.#machine.base + this.#cache + COUNTDOWN;
-      body.byte(0x41).signed(countdown).byte(0x41).signed(countdown).byte(0x28, 0, 0, 0x41, 1, 0x6b, 0x22).u32(L.wa);
+      body
+        .byte(0x41)
+        .signed(countdown | 0)
+        .byte(0x41)
+        .signed(countdown | 0)
+        .byte(0x28, 0, 0, 0x41, 1, 0x6b, 0x22)
+        .u32(L.wa);
       body
         .byte(0x36, 0, 0, 0x20)
         .u32(L.wa)
@@ -1333,7 +1343,7 @@ export class Jit {
         .byte(0x71, 0x41, 4, 0x74);
       body
         .byte(0x41)
-        .signed(this.#machine.base + this.#cache)
+        .signed((this.#machine.base + this.#cache) | 0)
         .byte(0x6a, 0x22)
         .u32(L.slot);
       body.byte(0x29, 0, 0).byte(0x20).u32(L.pc).byte(0x51, 0x04, VOID);
