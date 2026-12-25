@@ -13,6 +13,10 @@ export const RUNNER_WAITING = "nuriteo-runner-waiting";
  * Thread requests a process's workers send their host. `start` carries an opaque `payload` the
  * thread receives as `Launch.thread`, and the ports it holds; `stop` ends the thread `id` at once.
  * A thread worker sends `exit` right before its `exit` syscall.
+ *
+ * A thread ends with the worker that asked for it, as a worker of Node does, unless `start` has
+ * `lasting: true`: such a thread is the process's, as a thread of Linux is, and goes on after
+ * the one that started it has ended.
  */
 export const RUNNER_THREAD = {
   start: "nuriteo-thread-start",
@@ -132,13 +136,16 @@ type Thread = {
   readonly opened: OpenedChannel;
   readonly worker: HostedWorker;
   readonly parent: HostedWorker;
+  /** Whether it outlives the thread that asked for it. */
+  readonly lasting: boolean;
   running: boolean;
 };
 
 /**
  * The workers of one process: its main runner and the threads its workers ask for. Each thread
  * is a kernel task of the process with its own channel and worker, started with the process's
- * launch plus the requester's payload. Ending a thread ends the threads it started.
+ * launch plus the requester's payload. Ending a thread ends the threads it started, except
+ * those that were asked to last.
  */
 class ProcessWorkers {
   readonly #launch: Launch;
@@ -157,7 +164,7 @@ class ProcessWorkers {
     const fields = fieldsOf(data);
     const id = fields?.["id"];
     if (fields?.["kind"] === RUNNER_THREAD.start && typeof id === "number")
-      this.#open(from, id, fields["payload"], ports);
+      this.#open(from, id, fields["payload"], ports, fields["lasting"] === true);
     else if (fields?.["kind"] === RUNNER_THREAD.stop && typeof id === "number") this.#stop(from, id);
     else return false;
     return true;
@@ -168,7 +175,7 @@ class ProcessWorkers {
     this.#threads.clear();
   }
 
-  #open(parent: HostedWorker, id: number, payload: unknown, ports: readonly Transferable[]): void {
+  #open(parent: HostedWorker, id: number, payload: unknown, ports: readonly Transferable[], lasting: boolean): void {
     let opened;
     try {
       opened = this.#hooks.openThread();
@@ -189,6 +196,7 @@ class ProcessWorkers {
       id,
       opened,
       parent,
+      lasting,
       running: false,
       worker: this.#start(
         (data, nested) => {
@@ -216,7 +224,7 @@ class ProcessWorkers {
   #end(thread: Thread, event: ThreadEvent, exited: boolean): void {
     if (!this.#threads.delete(thread)) return;
     for (const child of [...this.#threads])
-      if (child.parent === thread.worker)
+      if (child.parent === thread.worker && !child.lasting)
         this.#end(child, { kind: RUNNER_THREAD.event, id: child.id, event: "stopped" }, false);
     thread.worker.terminate();
     this.#hooks.closeThread(thread.opened, exited);

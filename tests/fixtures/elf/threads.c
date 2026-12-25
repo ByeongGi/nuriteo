@@ -207,9 +207,40 @@ static void *leaves(void *arg) {
   return NULL;
 }
 
+/* A thread made by a thread that has since ended: it waits to be told, then says it ran. */
+static sem_t outlives_go, outlives_done;
+static pthread_t outliving;
+
+static void *outlives(void *arg) {
+  (void)arg;
+  sem_wait(&outlives_go);
+  sem_post(&outlives_done);
+  return NULL;
+}
+
+static void *makes_a_thread(void *arg) {
+  (void)arg;
+  pthread_create(&outliving, NULL, outlives, NULL);
+  return NULL;
+}
+
 static int mutexes(void) {
   pthread_mutexattr_t attr;
   pthread_t threads[4];
+  /* A thread goes on after the thread that made it has ended. */
+  pthread_t maker;
+  struct timespec until;
+  sem_init(&outlives_go, 0, 0);
+  sem_init(&outlives_done, 0, 0);
+  pthread_create(&maker, NULL, makes_a_thread, NULL);
+  pthread_join(maker, NULL);
+  usleep(50000);
+  sem_post(&outlives_go);
+  clock_gettime(CLOCK_REALTIME, &until);
+  until.tv_sec += 10;
+  int outlived = sem_timedwait(&outlives_done, &until);
+  if (outlived == 0) pthread_join(outliving, NULL);
+  printf("a thread whose maker ended: %s\n", outlived == 0 ? "ran" : "gone");
   pthread_mutexattr_init(&attr);
   said("priority inheritance", pthread_mutexattr_setprotocol(&attr, PTHREAD_PRIO_INHERIT) == 0 ? 0 : -1);
   pthread_mutex_init(&shared, &attr);

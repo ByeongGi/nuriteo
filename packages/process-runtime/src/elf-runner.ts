@@ -200,6 +200,8 @@ export const elfProgram: Program = (context: ProgramContext): number => {
         kind: RUNNER_THREAD.start,
         id: Math.floor(Math.random() * 0x7fff_ffff),
         payload: start,
+        // A thread of Linux goes on after the thread that made it has ended.
+        lasting: true,
         ports: []
       })
   });

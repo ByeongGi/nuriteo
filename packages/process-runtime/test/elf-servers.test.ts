@@ -2,7 +2,8 @@
  * Servers of Alpine Linux for riscv64, as Alpine built them, at `/`: Redis and nginx listen on
  * the loopback address and answer clients that are other processes of the same machine, and
  * PostgreSQL, a process for each client over memory they all share, answers `psql` on a
- * socket in the file system, and the OpenSSH server, started by root, lets a user in by key.
+ * socket in the file system, the OpenSSH server, started by root, lets a user in by key, and
+ * MariaDB, a thread for each client and pools of threads behind them, answers its client.
  *
  * Needs `pnpm build:elf-fixtures`.
  */
@@ -246,6 +247,62 @@ from a forwarded port
 7
 `;
 
+/**
+ * MariaDB as a user: the system tables, InnoDB with asynchronous writes, a transaction, an
+ * index, a rollback, and a restart that finds what was committed. InnoDB reserves address
+ * space for the largest buffer pool it may be resized to, 128 GiB unless told; a process here
+ * has less than 4 GiB, so the configuration names a size.
+ */
+const MARIADB = `set -e
+printf '[mariadbd]\\ninnodb_buffer_pool_size_max=64M\\ninnodb_buffer_pool_size=64M\\n' > ~/.my.cnf
+mariadb-install-db --datadir=/tmp/my --auth-root-authentication-method=normal --skip-test-db > /tmp/my-install.log 2>&1
+serve() {
+  mariadbd --datadir=/tmp/my --socket=/tmp/my.sock --skip-networking >> /tmp/my.log 2>&1 &
+  for attempt in $(seq 300); do
+    mariadb-admin --socket=/tmp/my.sock -u root ping > /dev/null 2>&1 && break
+    sleep 0.2
+  done
+}
+sql() { mariadb --socket=/tmp/my.sock -u root -N -B "$@"; }
+serve
+sql -e "select 1 + 1"
+sql -e "create database shop"
+sql shop -e "create table account (id int primary key, owner varchar(40) not null, balance int not null) engine=InnoDB"
+sql shop -e "insert into account select seq, concat('owner ', seq), 100 from seq_1_to_1000"
+sql shop -e "select count(*), sum(balance) from account"
+clients=""
+for client in 1 2 3; do
+  sql shop -e "start transaction; update account set balance = balance - 10 where id = $client; update account set balance = balance + 10 where id = 500 + $client; commit" &
+  clients="$clients $!"
+done
+wait $clients
+sql shop -e "select sum(balance) from account; select id, balance from account where id in (1, 501) order by id"
+sql shop -e "create index by_owner on account (owner); select id from account where owner = 'owner 77'"
+sql shop -e "select a.id, b.id from account a join account b on b.id = a.id + 500 where a.id = 3"
+sql shop -e "begin; delete from account; rollback; select count(*) from account"
+mariadb-admin --socket=/tmp/my.sock -u root shutdown
+wait
+serve
+sql shop -e "select count(*), sum(balance), max(balance) from account"
+mariadb-admin --socket=/tmp/my.sock -u root shutdown
+wait
+grep -c 'ready for connections' /tmp/my.log
+grep -c 'ERROR' /tmp/my.log || true
+`;
+
+const MARIADB_OUTPUT = `2
+1000\t100000
+100000
+1\t90
+501\t110
+77
+3\t503
+1000
+1000\t100000\t110
+2
+0
+`;
+
 const fixtures = requireElfFixtures();
 const rv64 = await compileEmulator(fs.readFileSync(fixtures.emulator));
 const machine = await bootMachine(undefined, [], { rv64 });
@@ -297,7 +354,13 @@ try {
   console.log(
     `  ok OpenSSH: a login by key, commands, a terminal, a refused login, scp, sftp, a forwarded port (${Math.round(performance.now() - started)} ms)`
   );
+
+  started = performance.now();
+  assert.equal(await run(machine, ["sh", "-c", MARIADB], "/bin/sh"), MARIADB_OUTPUT);
+  console.log(
+    `  ok MariaDB: the system tables, clients at once, an index, a join, a rollback, a restart (${Math.round(performance.now() - started)} ms)`
+  );
 } finally {
   await shutdown(machine);
 }
-console.log("servers of Alpine Linux as packaged: Redis, nginx, PostgreSQL, OpenSSH");
+console.log("servers of Alpine Linux as packaged: Redis, nginx, PostgreSQL, OpenSSH, MariaDB");
