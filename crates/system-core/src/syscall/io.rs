@@ -79,6 +79,7 @@ impl Cx<'_> {
             FileKind::PtyMaster(..) | FileKind::PtySlave(..) => return Err(Errno::EAGAIN),
             FileKind::PipeRead(_)
             | FileKind::PipeWrite(_)
+            | FileKind::PipeBoth(_)
             | FileKind::EventFd(_)
             | FileKind::TimerFd(_)
             | FileKind::SignalFd(_)
@@ -162,6 +163,7 @@ impl Cx<'_> {
             | FileKind::Path(_)
             | FileKind::PipeRead(_)
             | FileKind::PipeWrite(_)
+            | FileKind::PipeBoth(_)
             | FileKind::EventFd(_)
             | FileKind::TimerFd(_)
             | FileKind::SignalFd(_)
@@ -229,6 +231,7 @@ impl Cx<'_> {
             (
                 FileKind::PipeRead(_)
                 | FileKind::PipeWrite(_)
+                | FileKind::PipeBoth(_)
                 | FileKind::Epoll(_)
                 | FileKind::EventFd(_)
                 | FileKind::TimerFd(_)
@@ -363,6 +366,7 @@ impl Cx<'_> {
             | FileKind::Path(_)
             | FileKind::PipeRead(_)
             | FileKind::PipeWrite(_)
+            | FileKind::PipeBoth(_)
             | FileKind::Epoll(_)
             | FileKind::EventFd(_)
             | FileKind::TimerFd(_)

@@ -302,6 +302,19 @@ waitid: ok, exit 3
 signal after the wait: No such process
 `;
 
+/** `threads fifo`: a named pipe whose opens wait for each other, and `mknod`. */
+const FIFO = `mkfifo: ok
+again: File exists
+a FIFO: yes
+a writer with no reader: No such device or address
+read 16: through the pipe
+after the writer closed: 0
+both ends: 1 x
+an open FIFO: yes
+mknod of a file: ok
+a regular file: yes
+`;
+
 /** What macOS cannot build, held to what Linux prints: timers, the report of a call the kernel lacks, users. */
 async function linuxOnly(): Promise<void> {
   const run = async (mode: string, env: readonly string[], from = machine): Promise<string> => {
@@ -364,6 +377,11 @@ async function linuxOnly(): Promise<void> {
     );
   }
   console.log("  ok a signalfd reads blocked signals; a pidfd is polled, signalled and waited for");
+  assert.equal(await run("fifo", []), FIFO);
+  if (process.platform === "linux") {
+    assert.equal(spawnSync(fixtures.threadsNative, ["fifo"], { encoding: "utf8" }).stdout, FIFO, "fifo on the host");
+  }
+  console.log("  ok the opens of a named pipe's ends wait for each other; mknod makes files");
   assert.equal(await run("missing", []), "personality -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),

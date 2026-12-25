@@ -1,17 +1,25 @@
 //! Handlers that resolve paths: open, create, remove, rename, link, access, and ownership.
 
-use super::{Cx, Require, SysResult, count, follow_unless, nonempty, readfile_flags};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use super::{
+    CallResult, Cx, Require, Stop, SysResult, count, follow_unless, nonempty, readfile_flags,
+};
 use crate::abi::{
     Access, AccessMode, AtFlags, Cloexec, DirFd, Errno, FchmodatArgs, FchownatArgs, LinkatArgs,
-    MkdiratArgs, Mode, NuriteoReadfileArgs, OpenFlags, OpenatArgs, ReadlinkatArgs, RenameFlags,
-    Renameat2Args, SymlinkatArgs, Timespec, UnlinkatArgs, UtimensatArgs, Whiteout, at, inotify,
-    open, utime,
+    MkdiratArgs, MknodatArgs, Mode, NuriteoReadfileArgs, OpenFlags, OpenatArgs, ReadlinkatArgs,
+    RenameFlags, Renameat2Args, SymlinkatArgs, Timespec, UnlinkatArgs, UtimensatArgs, Whiteout, at,
+    inotify, mode, open, utime,
 };
+use crate::file::pipe::Pipe;
 use crate::file::{Device, FileKind};
 use crate::vfs::{
-    AnonNode, DevNumber, FileType, Follow, Kind, Last, Link, MAY_EXEC, MAY_READ, MAY_WRITE, Vfs,
-    Vnode,
+    AnonNode, DevNumber, FileType, Follow, InodeId, Kind, Last, Link, MAY_EXEC, MAY_READ,
+    MAY_WRITE, Vfs, Vnode,
 };
+
+use crate::wait::WaitKey;
 
 impl Cx<'_> {
     pub(super) fn openat(&mut self, a: OpenatArgs<'_>) -> SysResult {
@@ -168,6 +176,7 @@ impl Cx<'_> {
                 Some(kind) => kind?,
                 None => FileKind::Device(id, Device::for_number(attr.rdev)?),
             },
+            (FileType::Fifo, Vnode::Inode(id)) => self.open_fifo(id, flags)?,
             (FileType::Fifo, Vnode::Anon(AnonNode::Pipe(ino))) => {
                 let pipe = self.vfs.pipe(ino);
                 match flags.access() {
@@ -241,6 +250,110 @@ impl Cx<'_> {
         let name = name.to_vec();
         let now = self.now();
         self.vfs.create(dir, name, Kind::Dir, perm, cred, now)?;
+        Ok(0)
+    }
+
+    /// `openat` that waits where `open` of a named pipe waits for its other end.
+    pub(super) fn open_waiting(&mut self, a: OpenatArgs<'_>) -> CallResult {
+        match self.openat(a) {
+            Err(errno) => match self.fifo_wait.take() {
+                Some(fifo) => Err(Stop::Block(vec![WaitKey::Fifo(fifo)])),
+                None => Err(errno.into()),
+            },
+            Ok(fd) => Ok(fd),
+        }
+    }
+
+    /// Opens named pipe `id`. A reader waits for a writer and a writer for a reader, each
+    /// counting the other's wait as its presence, so the two opens finish together;
+    /// `O_NONBLOCK` reads at once and writes only to a reader; `O_RDWR` is both ends.
+    fn open_fifo(&mut self, id: InodeId, flags: OpenFlags) -> Result<FileKind, Errno> {
+        let task = self.task;
+        let pipe = match self.vfs.fifos.get(&id).and_then(|fifo| fifo.pipe.upgrade()) {
+            Some(pipe) => pipe,
+            None => {
+                let now = self.now();
+                let ino = self.vfs.new_pipe_inode(self.cred(), now);
+                let mut pipe = Pipe::new(self.new_file_id(), ino);
+                (pipe.readers, pipe.writers) = (0, 0);
+                let pipe = Rc::new(RefCell::new(pipe));
+                self.vfs.pipe_inode_mut(ino).pipe = Rc::downgrade(&pipe);
+                self.vfs.fifos.entry(id).or_default().pipe = Rc::downgrade(&pipe);
+                pipe
+            }
+        };
+        let tasks = &*self.tasks;
+        let fifo = self.vfs.fifos.get_mut(&id).expect("made above");
+        // A task that ended while it waited is not an end of the pipe.
+        fifo.readers.retain(|waiter| tasks.task(*waiter).is_some());
+        fifo.writers.retain(|waiter| tasks.task(*waiter).is_some());
+        fifo.readers.remove(&task);
+        fifo.writers.remove(&task);
+        let nonblock = flags.has(open::O_NONBLOCK);
+        let (readers, writers) = (pipe.borrow().readers, pipe.borrow().writers);
+        let kind = match flags.access() {
+            Access::Read if writers > 0 || !fifo.writers.is_empty() || nonblock => {
+                pipe.borrow_mut().readers += 1;
+                FileKind::PipeRead(pipe)
+            }
+            Access::Write if readers > 0 || !fifo.readers.is_empty() => {
+                pipe.borrow_mut().writers += 1;
+                FileKind::PipeWrite(pipe)
+            }
+            Access::Write if nonblock => return Err(Errno::ENXIO),
+            Access::ReadWrite | Access::None => {
+                let mut ends = pipe.borrow_mut();
+                ends.readers += 1;
+                ends.writers += 1;
+                drop(ends);
+                FileKind::PipeBoth(pipe)
+            }
+            access => {
+                // A call a signal interrupts ends here and leaves no trace of its wait.
+                if !self.state.interrupted {
+                    if access == Access::Read {
+                        fifo.readers.insert(task);
+                    } else {
+                        fifo.writers.insert(task);
+                    }
+                    self.woken.push(WaitKey::Fifo(id));
+                }
+                self.fifo_wait = Some(id);
+                return Err(Errno::EINTR);
+            }
+        };
+        self.woken.push(WaitKey::Fifo(id));
+        Ok(kind)
+    }
+
+    /// `mknodat`: a regular file, a named pipe, a socket node, or for root a character device.
+    pub(super) fn mknodat(&mut self, a: MknodatArgs<'_>) -> SysResult {
+        let cred = self.cred();
+        let kind = match a.mode & mode::S_IFMT {
+            0 | mode::S_IFREG => Kind::File,
+            mode::S_IFIFO => Kind::Fifo,
+            mode::S_IFSOCK => Kind::Socket,
+            mode::S_IFCHR if cred.is_root() => Kind::CharDev(DevNumber::decode(u64::from(a.dev))),
+            mode::S_IFCHR | mode::S_IFBLK | mode::S_IFDIR => return Err(Errno::EPERM),
+            _ => return Err(Errno::EINVAL),
+        };
+        let parent = self.walk_at(a.dirfd, a.path.as_bytes(), &mut 0)?;
+        let walker = self.walker();
+        let Some(name) = parent.name() else {
+            return Err(Errno::EEXIST);
+        };
+        if walker.entry(parent.dir, name).is_some() {
+            return Err(Errno::EEXIST);
+        }
+        parent.dir.require_creatable()?;
+        walker.require_dir_writable(parent.dir)?;
+        let dir = Vfs::stored(parent.dir)?;
+        let perm = a.mode & 0o7777 & !self.proc().umask.bits();
+        let name = name.to_vec();
+        let now = self.now();
+        let id = self.vfs.create(dir, name, kind, perm, cred, now)?;
+        // A named pipe that had this inode before it is not this one.
+        self.vfs.fifos.remove(&id);
         Ok(0)
     }
 

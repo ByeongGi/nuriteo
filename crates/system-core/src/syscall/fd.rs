@@ -81,7 +81,9 @@ impl Cx<'_> {
         }
         let id = match &file.kind {
             FileKind::Regular(id) => *id,
-            FileKind::PipeRead(_) | FileKind::PipeWrite(_) => return Err(Errno::ESPIPE),
+            FileKind::PipeRead(_) | FileKind::PipeWrite(_) | FileKind::PipeBoth(_) => {
+                return Err(Errno::ESPIPE);
+            }
             FileKind::Directory(_) => return Err(Errno::EISDIR),
             _ => return Err(Errno::ENODEV),
         };
@@ -380,7 +382,10 @@ impl Cx<'_> {
                 if adding_direct
                     && !matches!(
                         raw.kind,
-                        FileKind::Regular(_) | FileKind::PipeRead(_) | FileKind::PipeWrite(_)
+                        FileKind::Regular(_)
+                            | FileKind::PipeRead(_)
+                            | FileKind::PipeWrite(_)
+                            | FileKind::PipeBoth(_)
                     )
                 {
                     return Err(Errno::EINVAL);

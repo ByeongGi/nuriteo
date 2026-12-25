@@ -328,6 +328,7 @@ pub(crate) enum Kind {
     Dir,
     Symlink(Vec<u8>),
     CharDev(DevNumber),
+    Fifo,
     Socket,
 }
 
@@ -338,9 +339,19 @@ impl Kind {
             Self::Dir => NodeKind::Directory,
             Self::Symlink(target) => NodeKind::Symlink(target),
             Self::CharDev(number) => NodeKind::CharDev(number.encode()),
+            Self::Fifo => NodeKind::Fifo,
             Self::Socket => NodeKind::Socket,
         }
     }
+}
+
+/// A named pipe some process has open or waits to open. The pipe lives while a descriptor of
+/// it is open; the tasks are those blocked in `open` until the other end is opened.
+#[derive(Debug, Default)]
+pub(crate) struct Fifo {
+    pub(crate) pipe: Weak<RefCell<crate::file::pipe::Pipe>>,
+    pub(crate) readers: std::collections::BTreeSet<crate::task::TaskId>,
+    pub(crate) writers: std::collections::BTreeSet<crate::task::TaskId>,
 }
 
 /// The errno a store failure reports; the kernel checks names, kinds, and emptiness first, so
@@ -400,6 +411,8 @@ pub(crate) struct Vfs {
     last_link: BTreeMap<InodeId, (InodeId, Vec<u8>)>,
     /// POSIX record locks, by inode.
     pub(crate) locks: locks::Locks,
+    /// The named pipes that are open or being opened.
+    pub(crate) fifos: BTreeMap<InodeId, Fifo>,
     /// The open timerfds, which the tick expires.
     pub(crate) timerfds: crate::file::timerfd::TimerFds,
     /// The open pidfds, which are told when their process ends.
@@ -436,6 +449,7 @@ impl Vfs {
             watches: Watches::default(),
             last_link: BTreeMap::new(),
             locks: locks::Locks::default(),
+            fifos: BTreeMap::new(),
             timerfds: crate::file::timerfd::TimerFds::default(),
             pidfds: crate::file::signalfd::PidFds::default(),
             pending_now: Rc::new(Cell::new(0)),

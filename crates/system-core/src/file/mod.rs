@@ -62,6 +62,8 @@ pub(crate) enum FileKind {
     Path(Vnode),
     PipeRead(Rc<RefCell<Pipe>>),
     PipeWrite(Rc<RefCell<Pipe>>),
+    /// A named pipe opened `O_RDWR`: both ends in one description.
+    PipeBoth(Rc<RefCell<Pipe>>),
     Epoll(Rc<RefCell<Epoll>>),
     EventFd(Rc<RefCell<EventFd>>),
     TimerFd(Rc<RefCell<TimerFd>>),
@@ -84,7 +86,7 @@ impl FileKind {
             | Self::PtySlave(_, id) => Vnode::Inode(*id),
             Self::Directory(node) | Self::Path(node) => *node,
             Self::Proc(node, _) => Vnode::Proc(*node),
-            Self::PipeRead(pipe) | Self::PipeWrite(pipe) => {
+            Self::PipeRead(pipe) | Self::PipeWrite(pipe) | Self::PipeBoth(pipe) => {
                 Vnode::Anon(AnonNode::Pipe(pipe.borrow().ino))
             }
             Self::Epoll(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Eventpoll)),
@@ -102,6 +104,10 @@ impl FileKind {
         match self {
             Self::PipeRead(pipe) => pipe.borrow().poll(End::Read),
             Self::PipeWrite(pipe) => pipe.borrow().poll(End::Write),
+            Self::PipeBoth(pipe) => {
+                let pipe = pipe.borrow();
+                pipe.poll(End::Read) | pipe.poll(End::Write)
+            }
             Self::EventFd(eventfd) => eventfd.borrow().poll(),
             Self::TimerFd(timer) => timer.borrow().poll(),
             Self::SignalFd(signals) => signals.borrow().poll(),
@@ -145,7 +151,9 @@ impl FileKind {
 
     fn queues(&self) -> Option<Queues> {
         match self {
-            Self::PipeRead(pipe) | Self::PipeWrite(pipe) => Some(pipe.borrow().queues),
+            Self::PipeRead(pipe) | Self::PipeWrite(pipe) | Self::PipeBoth(pipe) => {
+                Some(pipe.borrow().queues)
+            }
             Self::EventFd(eventfd) => Some(eventfd.borrow().queues),
             Self::TimerFd(timer) => Some(timer.borrow().queues),
             Self::SignalFd(signals) => Some(signals.borrow().queues),
@@ -170,6 +178,7 @@ impl FileKind {
             self,
             Self::PipeRead(_)
                 | Self::PipeWrite(_)
+                | Self::PipeBoth(_)
                 | Self::Epoll(_)
                 | Self::EventFd(_)
                 | Self::TimerFd(_)
@@ -241,6 +250,12 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         }
         FileKind::PipeWrite(pipe) => {
             let mut pipe = pipe.borrow_mut();
+            pipe.writers -= 1;
+            pipe.queues.wake_all(woken);
+        }
+        FileKind::PipeBoth(pipe) => {
+            let mut pipe = pipe.borrow_mut();
+            pipe.readers -= 1;
             pipe.writers -= 1;
             pipe.queues.wake_all(woken);
         }
