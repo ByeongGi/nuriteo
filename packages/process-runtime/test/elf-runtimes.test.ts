@@ -1,7 +1,7 @@
 /**
- * Language runtimes of Alpine Linux for riscv64, as Alpine built them, at `/`: Lua, Perl and
- * Python run programs that use their standard libraries, the modules those load from shared
- * objects, files, child processes and threads.
+ * Language runtimes of Alpine Linux for riscv64, as Alpine built them, at `/`: Lua, Perl,
+ * Python, Ruby, PHP and Node.js run programs that use their standard libraries, the modules
+ * those load from shared objects, files, child processes and threads.
  *
  * Needs `pnpm build:elf-fixtures`.
  */
@@ -239,6 +239,103 @@ argon2 ok
 done
 `;
 
+/**
+ * Node.js: V8 compiling as it runs, hashes and compression from libraries, files, children, a
+ * worker thread, an HTTP server and its clients over loopback, streams, a watched directory.
+ */
+const NODE = `const http = require("node:http");
+const fsp = require("node:fs/promises");
+const { pipeline } = require("node:stream/promises");
+const { createReadStream, createWriteStream } = require("node:fs");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const crypto = require("node:crypto");
+const zlib = require("node:zlib");
+const { execFileSync, spawn } = require("node:child_process");
+const { Worker, isMainThread, parentPort, workerData } = require("node:worker_threads");
+if (!isMainThread) {
+  let sum = 0;
+  for (let i = 1; i <= workerData; i++) sum += i;
+  parentPort.postMessage(sum);
+} else {
+  (async () => {
+    console.log(process.version.split(".")[0], process.platform, process.arch, os.endianness());
+    const words = "the quick brown fox jumps over the lazy dog".split(" ");
+    console.log(words.sort((a, b) => b.length - a.length || a.localeCompare(b)).slice(0, 4).join(" "));
+    console.log(crypto.createHash("sha256").update("nuriteo").digest("hex").slice(0, 16));
+    const packed = zlib.gzipSync(Buffer.from("abc".repeat(1000)));
+    console.log(packed.length < 100, zlib.gunzipSync(packed).length);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "node-"));
+    fs.writeFileSync(path.join(dir, "a.txt"), "one\\ntwo\\n");
+    console.log(fs.readFileSync(path.join(dir, "a.txt"), "utf8").split("\\n").length - 1, fs.readdirSync(dir));
+    fs.rmSync(dir, { recursive: true });
+    console.log(execFileSync("sh", ["-c", "echo from a child; exit 0"]).toString().trim());
+    const code = await new Promise((resolve) => spawn("sh", ["-c", "exit 3"]).on("exit", resolve));
+    console.log("a child exits", code);
+    const sum = await new Promise((resolve, reject) => {
+      const worker = new Worker(__filename, { workerData: 100000 });
+      worker.on("message", resolve).on("error", reject);
+    });
+    console.log("a worker thread", sum);
+    const started = Date.now();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    console.log("a timer", Date.now() - started >= 19);
+    console.log(new Intl.NumberFormat("en-US").format(1234567.891), JSON.stringify({ a: [1, { b: null }] }));
+    console.log(BigInt(2) ** BigInt(100), [1, 2, 3].map((x) => x ** 2).reduce((a, b) => a + b));
+    let fib = (n) => (n < 2 ? n : fib(n - 1) + fib(n - 2));
+    console.log("fib", fib(27));
+    const server = http.createServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => (body += chunk)).on("end", () => {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(JSON.stringify({ method: request.method, url: request.url, length: body.length }));
+      });
+    });
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address();
+    const answer = await fetch(\`http://127.0.0.1:\${port}/echo?x=1\`, { method: "POST", body: "hello server" });
+    console.log(answer.status, await answer.text());
+    const many = await Promise.all([1, 2, 3].map((n) => fetch(\`http://127.0.0.1:\${port}/\${n}\`).then((r) => r.json())));
+    console.log(many.map((one) => one.url).join(" "));
+    server.close();
+    await fsp.writeFile("big.txt", "line\\n".repeat(20000));
+    await pipeline(createReadStream("big.txt"), zlib.createGzip(), createWriteStream("big.gz"));
+    const [plain, zipped] = [await fsp.stat("big.txt"), await fsp.stat("big.gz")];
+    console.log(plain.size, zipped.size < 1000);
+    await fsp.rm("big.txt"); await fsp.rm("big.gz");
+    const watched = await new Promise((resolve) => {
+      const watcher = require("node:fs").watch(".", (event, name) => { watcher.close(); resolve(\`\${event} \${name}\`); });
+      fsp.writeFile("seen.txt", "x");
+    });
+    console.log(watched);
+    await fsp.rm("seen.txt");
+    process.on("SIGUSR1", () => { console.log("a signal"); });
+    process.kill(process.pid, "SIGUSR1");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  })();
+}
+`;
+
+const NODE_OUTPUT = `v20 linux riscv64 LE
+brown jumps quick lazy
+b417cb3eaf79e4f4
+true 3000
+2 [ 'a.txt' ]
+from a child
+a child exits 3
+a worker thread 5000050000
+a timer true
+1,234,567.891 {"a":[1,{"b":null}]}
+1267650600228229401496703205376n 14
+fib 196418
+200 {"method":"POST","url":"/echo?x=1","length":12}
+/1 /2 /3
+100000 true
+rename seen.txt
+a signal
+`;
+
 const fixtures = requireElfFixtures();
 const rv64 = await compileEmulator(fs.readFileSync(fixtures.emulator));
 const machine = await bootMachine(undefined, [], { rv64 });
@@ -268,7 +365,8 @@ try {
     ["program.pl", PERL],
     ["program.py", PYTHON],
     ["program.rb", RUBY],
-    ["program.php", PHP]
+    ["program.php", PHP],
+    ["program.js", NODE]
   ] as const) {
     const fd = await shell.openat(AT.AT_FDCWD, name, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, 0o644);
     await shell.write(fd, encoder.encode(content));
@@ -305,7 +403,13 @@ try {
   console.log(
     `  ok PHP: json, hashes, PCRE, Argon2, files, a child through a shell and through pipes (${Math.round(performance.now() - started)} ms)`
   );
+
+  started = performance.now();
+  assert.equal(await run(machine, ["node", "program.js"], "/usr/bin/node"), NODE_OUTPUT);
+  console.log(
+    `  ok Node.js: V8, hashes, gzip, files, children, a worker thread, HTTP over loopback, streams, a watched directory (${Math.round(performance.now() - started)} ms)`
+  );
 } finally {
   await shutdown(machine);
 }
-console.log("language runtimes of Alpine Linux as packaged: Lua, Perl, Python, Ruby, PHP");
+console.log("language runtimes of Alpine Linux as packaged: Lua, Perl, Python, Ruby, PHP, Node.js");

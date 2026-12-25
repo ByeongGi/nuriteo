@@ -338,6 +338,38 @@ const ROOT_PACKAGES = {
     file: "redis-7.2.9-r0.apk",
     sha256: "29fc806bdd573bb73f3aee3b4d149d36c12dd07da1cd71dedb5e1032c44ddd49",
     community: true
+  },
+  "ada-libs": {
+    file: "ada-libs-2.7.8-r0.apk",
+    sha256: "ee1a727b16e16fadd5a7c2dc21ad67bd7dee5bf74428608c62b61e254907b754"
+  },
+  libbase64: {
+    file: "libbase64-0.5.2-r0.apk",
+    sha256: "42580d0e1d4ef16260b39c8e03449c79895ed405baece36901eca4c8cfc2631b"
+  },
+  "brotli-libs": {
+    file: "brotli-libs-1.1.0-r2.apk",
+    sha256: "4a0239cf68110cc66bf8dd9a504ea8c4578143eeeaddc92333f57a937a12c028"
+  },
+  "c-ares": {
+    file: "c-ares-1.33.1-r0.apk",
+    sha256: "be8d60902b6336b2d28d6c472ac3d2326a928ccc93ce11fd56ad637bdf847d1f"
+  },
+  "icu-data-en": {
+    file: "icu-data-en-74.2-r1.apk",
+    sha256: "8379704f436d9239599f28db4a982e405134f9cbd55a74c67a35326d10f7f026"
+  },
+  "icu-libs": {
+    file: "icu-libs-74.2-r1.apk",
+    sha256: "4c30f0eaa8c33ee3d24239ea2b0d31e154ed919eb8f93ee45c119d5bc2597045"
+  },
+  "nghttp2-libs": {
+    file: "nghttp2-libs-1.62.1-r0.apk",
+    sha256: "4a12cd7a6c7313e5e9ae9c266735f321ea4b5b704b64aed4e24a6b8f49a88ce8"
+  },
+  nodejs: {
+    file: "nodejs-20.15.1-r0.apk",
+    sha256: "38c141b0af11ee086a0847e8a9aecd6c408f9fe0cb1959cdc4015d7f5f6c551d"
   }
 } as const;
 
@@ -411,7 +443,15 @@ export const RUNTIME_ROOT: readonly RootPackage[] = [
   "libedit",
   "argon2-libs",
   "php83-common",
-  "php83"
+  "php83",
+  "ada-libs",
+  "libbase64",
+  "brotli-libs",
+  "c-ares",
+  "icu-data-en",
+  "icu-libs",
+  "nghttp2-libs",
+  "nodejs"
 ];
 
 /** Servers on the shell and the C library: nginx and Redis with the libraries they load. */
