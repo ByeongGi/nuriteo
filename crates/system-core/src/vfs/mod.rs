@@ -8,7 +8,7 @@ mod procfs;
 mod seed;
 pub(crate) mod watch;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
 
@@ -402,6 +402,10 @@ pub(crate) struct Vfs {
     pub(crate) locks: locks::Locks,
     /// The open timerfds, which the tick expires.
     pub(crate) timerfds: crate::file::timerfd::TimerFds,
+    /// The open pidfds, which are told when their process ends.
+    pub(crate) pidfds: crate::file::signalfd::PidFds,
+    /// The pending signals of the task whose call runs, which the signalfds read.
+    pub(crate) pending_now: Rc<Cell<u64>>,
 }
 
 /// Major number of pty slaves (`UNIX98_PTY_SLAVE_MAJOR`).
@@ -433,6 +437,8 @@ impl Vfs {
             last_link: BTreeMap::new(),
             locks: locks::Locks::default(),
             timerfds: crate::file::timerfd::TimerFds::default(),
+            pidfds: crate::file::signalfd::PidFds::default(),
+            pending_now: Rc::new(Cell::new(0)),
         };
         let root = vfs.push_stored(Fs::Memfs(Backing::Storage), root);
         vfs.acquire(Vnode::Inode(root));

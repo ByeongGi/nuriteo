@@ -290,6 +290,18 @@ through the descriptor: mapped..
 size 8192, links 0
 `;
 
+/** `threads signalfd`: blocked signals read from a signalfd, and a child watched through a pidfd. */
+const SIGNALFD = `nothing pending: -1 Resource temporarily unavailable
+poll: 1
+read 128: signal 10 from itself
+read 128: signal 15 from the child
+pidfd while it runs: poll 0
+signal 0: ok
+after it ends: poll 1
+waitid: ok, exit 3
+signal after the wait: No such process
+`;
+
 /** What macOS cannot build, held to what Linux prints: timers, the report of a call the kernel lacks, users. */
 async function linuxOnly(): Promise<void> {
   const run = async (mode: string, env: readonly string[], from = machine): Promise<string> => {
@@ -343,6 +355,15 @@ async function linuxOnly(): Promise<void> {
     );
   }
   console.log("  ok a timerfd counts its expirations for read and epoll; memfd_create makes a file to map");
+  assert.equal(await run("signalfd", []), SIGNALFD);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["signalfd"], { encoding: "utf8" }).stdout,
+      SIGNALFD,
+      "signalfd on the host"
+    );
+  }
+  console.log("  ok a signalfd reads blocked signals; a pidfd is polled, signalled and waited for");
   assert.equal(await run("missing", []), "personality -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),

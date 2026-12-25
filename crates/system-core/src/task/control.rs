@@ -495,6 +495,11 @@ impl Sys<'_> {
         for key in self.ipc.exit(pid) {
             self.waits.fire(key);
         }
+        let mut woken = Vec::new();
+        self.vfs.pidfds.ended(pid, &mut woken);
+        for key in woken {
+            self.waits.fire(key);
+        }
         let seconds = self.host.now().tv_sec;
         for file in self.ipc.detach_all(pid, seconds) {
             self.vfs.release(Vnode::Inode(file));

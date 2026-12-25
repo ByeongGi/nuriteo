@@ -1153,7 +1153,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 150 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 154 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
   getcwd_bytes(size: number): Uint8Array;
@@ -1198,6 +1198,7 @@ export type Sys = {
   preadv(fd: number, lengths: readonly number[], offset: number): Uint8Array[];
   pwritev(fd: number, buffers: readonly Uint8Array[], offset: number): number;
   ppoll(fds: readonly Pollfd[], tmo_p: Timespec | null, sigmask: bigint | null): { readonly ready: number; readonly fds: Pollfd[] };
+  signalfd4(fd: number, mask: bigint | null, flags: number): number;
   readlinkat(dirfd: number, path: Path, bufsiz: number): Uint8Array;
   newfstatat(dirfd: number, path: Path, flags: number): Stat;
   fstat(fd: number): Stat;
@@ -1297,7 +1298,10 @@ export type Sys = {
   getrandom(count: number, flags: number): Uint8Array;
   memfd_create(name: Path, flags: number): number;
   statx(dirfd: number, path: Path | null, flags: number, mask: number): Statx;
+  pidfd_send_signal(pidfd: number, sig: number, flags: number): void;
+  pidfd_open(pid: number, flags: number): number;
   close_range(first: number, last: number, flags: number): void;
+  pidfd_getfd(pidfd: number, targetfd: number, flags: number): number;
   faccessat2(dirfd: number, path: Path, mode: number, flags: number): void;
   epoll_pwait2(epfd: number, maxevents: number, timeout: Timespec | null, sigmask: bigint | null): EpollEvent[];
   nuriteo_readfile(dirfd: number, path: Path, flags: number, bufsize: number): { readonly statbuf: Stat; readonly buf: Uint8Array };
@@ -1637,6 +1641,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       const fdsCount = outputAt(result, 0).byteLength / Pollfd.size;
       return { ready: result.value, fds: structs(outputAt(result, 0), fdsCount, Pollfd) };
     }
+  ),
+  signalfd4: spec<Sys["signalfd4"]>(
+    74,
+    (_room, [fd, mask, flags]) => {
+      const mask_ = mask === null ? null : u64Bytes(mask);
+      return [fd, mask_ === null ? 0 : input(mask_), 8, flags];
+    },
+    (result) => result.value
   ),
   readlinkat: spec<Sys["readlinkat"]>(
     78,
@@ -2280,10 +2292,25 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     (result) => Statx.decode(outputAt(result, 0))
   ),
+  pidfd_send_signal: spec<Sys["pidfd_send_signal"]>(
+    424,
+    (_room, [pidfd, sig, flags]) => [pidfd, sig, flags],
+    () => undefined
+  ),
+  pidfd_open: spec<Sys["pidfd_open"]>(
+    434,
+    (_room, [pid, flags]) => [pid, flags],
+    (result) => result.value
+  ),
   close_range: spec<Sys["close_range"]>(
     436,
     (_room, [first, last, flags]) => [first, last, flags],
     () => undefined
+  ),
+  pidfd_getfd: spec<Sys["pidfd_getfd"]>(
+    438,
+    (_room, [pidfd, targetfd, flags]) => [pidfd, targetfd, flags],
+    (result) => result.value
   ),
   faccessat2: spec<Sys["faccessat2"]>(
     439,

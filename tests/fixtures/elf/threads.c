@@ -41,6 +41,8 @@
 #include <sys/time.h>
 #include <stdint.h>
 #include <sys/timerfd.h>
+#include <sys/signalfd.h>
+#include <poll.h>
 #include <sys/epoll.h>
 #include <time.h>
 
@@ -392,6 +394,57 @@ static int timer_files(void) {
   return 0;
 }
 
+/* Blocked signals read from a signalfd, and a child watched through a pidfd. */
+static int signal_files(void) {
+  sigset_t mask;
+  sigemptyset(&mask);
+  sigaddset(&mask, SIGUSR1);
+  sigaddset(&mask, SIGTERM);
+  sigprocmask(SIG_BLOCK, &mask, NULL);
+  int signals = signalfd(-1, &mask, SFD_NONBLOCK | SFD_CLOEXEC);
+  struct signalfd_siginfo info;
+  errno = 0;
+  long got = read(signals, &info, sizeof info);
+  printf("nothing pending: %ld %s\n", got, strerror(errno));
+  kill(getpid(), SIGUSR1);
+  struct pollfd poller = {.fd = signals, .events = POLLIN};
+  printf("poll: %d\n", poll(&poller, 1, 1000));
+  got = read(signals, &info, sizeof info);
+  printf("read %ld: signal %u from %s\n", got, info.ssi_signo, info.ssi_pid == (uint32_t)getpid() ? "itself" : "another");
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    kill(getppid(), SIGTERM);
+    _exit(7);
+  }
+  poll(&poller, 1, 2000);
+  got = read(signals, &info, sizeof info);
+  printf("read %ld: signal %u from %s\n", got, info.ssi_signo, info.ssi_pid == (uint32_t)child ? "the child" : "another");
+  waitpid(child, NULL, 0);
+  fflush(stdout);
+
+  int gate[2];
+  if (pipe(gate) != 0) return 1;
+  pid_t second = fork();
+  if (second == 0) {
+    char byte;
+    read(gate[0], &byte, 1);
+    _exit(3);
+  }
+  int process = (int)syscall(SYS_pidfd_open, second, 0);
+  struct pollfd watcher = {.fd = process, .events = POLLIN};
+  printf("pidfd while it runs: poll %d\n", poll(&watcher, 1, 0));
+  printf("signal 0: %s\n", outcome((int)syscall(SYS_pidfd_send_signal, process, 0, NULL, 0)));
+  write(gate[1], "g", 1);
+  printf("after it ends: poll %d\n", poll(&watcher, 1, 2000));
+  siginfo_t status;
+  memset(&status, 0, sizeof status);
+  printf("waitid: %s, ", outcome(waitid(P_PIDFD, (id_t)process, &status, WEXITED)));
+  printf("exit %d\n", status.si_status);
+  printf("signal after the wait: %s\n", outcome((int)syscall(SYS_pidfd_send_signal, process, SIGTERM, NULL, 0)));
+  return 0;
+}
+
 static int shared_mapping(void) {
   const char *path = "/tmp/threads-shared";
   int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
@@ -557,6 +610,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "shared") == 0) return shared_mapping();
   if (strcmp(mode, "files") == 0) return file_calls();
   if (strcmp(mode, "timerfd") == 0) return timer_files();
+  if (strcmp(mode, "signalfd") == 0) return signal_files();
 #endif
   fprintf(stderr, "usage: threads main-exits|thread-exits|fork|many|work\n");
   return 2;
