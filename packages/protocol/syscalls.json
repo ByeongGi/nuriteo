@@ -2151,62 +2151,379 @@
     {
       "name": "setxattr",
       "nr": 5,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "sets an attribute in user.*, or as root in trusted.* and security.*; system.* is EOPNOTSUPP. Attributes are kept in memory, not in the stores",
+      "args": [
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "name",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "value",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "size"
+          }
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "value"
+        },
+        {
+          "name": "flags",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "lsetxattr",
       "nr": 6,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "sets an attribute in user.*, or as root in trusted.* and security.*; system.* is EOPNOTSUPP. Attributes are kept in memory, not in the stores of a symbolic link itself",
+      "args": [
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "name",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "value",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "size"
+          }
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "value"
+        },
+        {
+          "name": "flags",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "fsetxattr",
       "nr": 7,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "sets an attribute in user.*, or as root in trusted.* and security.*; system.* is EOPNOTSUPP. Attributes are kept in memory, not in the stores of an open file",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "name",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "value",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "size"
+          }
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "value"
+        },
+        {
+          "name": "flags",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "getxattr",
       "nr": 8,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "reads an attribute; a size of 0 asks for its length",
+      "args": [
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "name",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "value",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "size"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "value"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "lgetxattr",
       "nr": 9,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "reads an attribute of a symbolic link itself; a size of 0 asks for its length",
+      "args": [
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "name",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "value",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "size"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "value"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "fgetxattr",
       "nr": 10,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "reads an attribute of an open file; a size of 0 asks for its length",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "name",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "value",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "size"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "value"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "listxattr",
       "nr": 11,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the attribute names, each ended by a NUL; a size of 0 asks for their length",
+      "args": [
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "list",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "size"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "list"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "llistxattr",
       "nr": 12,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the attribute names of a symbolic link itself, each ended by a NUL; a size of 0 asks for their length",
+      "args": [
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "list",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "size"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "list"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "flistxattr",
       "nr": 13,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the attribute names of an open file, each ended by a NUL; a size of 0 asks for their length",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "list",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "size"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "list"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "removexattr",
       "nr": 14,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "removes an attribute",
+      "args": [
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "name",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "lremovexattr",
       "nr": 15,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "removes an attribute of a symbolic link itself",
+      "args": [
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "name",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "fremovexattr",
       "nr": 16,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "removes an attribute of an open file",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "name",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "getcwd",

@@ -330,6 +330,28 @@ pin to CPU 0: ok
 no CPU: Invalid argument
 `;
 
+/** `threads xattr`: extended attributes in `user.*`. */
+const XATTR = `none yet: ENODATA, 0 listed
+set: ok
+create again: EEXIST
+replace a missing one: ENODATA
+replace: ok
+its size: 7
+read 7: second!
+too little room: ERANGE
+an empty one: ok
+its size: 0
+21 bytes of names; user.note: yes, user.empty: yes, user.other: no
+the size of the list: 21; too little room: ERANGE
+trusted, as a user: EPERM
+no name space: EOPNOTSUPP
+a name space alone: EINVAL
+a missing file: ENOENT
+through a link: 7; on the link: EPERM
+remove: ok, again: ENODATA
+left: 11 bytes of names
+`;
+
 /** What macOS cannot build, held to what Linux prints: timers, the report of a call the kernel lacks, users. */
 async function linuxOnly(): Promise<void> {
   const run = async (mode: string, env: readonly string[], from = machine): Promise<string> => {
@@ -402,6 +424,11 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["sched"], { encoding: "utf8" }).stdout, SCHED, "sched on the host");
   }
   console.log("  ok nice values, scheduling policies and CPU affinity are kept and refused as on Linux");
+  assert.equal(await run("xattr", []), XATTR);
+  if (process.platform === "linux") {
+    assert.equal(spawnSync(fixtures.threadsNative, ["xattr"], { encoding: "utf8" }).stdout, XATTR, "xattr on the host");
+  }
+  console.log("  ok extended attributes in user.* are set, read, listed and removed");
   assert.equal(await run("missing", []), "personality -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),

@@ -40,6 +40,7 @@
 #include <sys/syscall.h>
 #include <sys/resource.h>
 #include <sys/time.h>
+#include <sys/xattr.h>
 #include <stdint.h>
 #include <sys/timerfd.h>
 #include <sys/signalfd.h>
@@ -518,6 +519,69 @@ static int scheduling(void) {
   return 0;
 }
 
+/* The error of a failed call by name: the C libraries word some of these differently. */
+static const char *failure(long result) {
+  if (result >= 0) return "ok";
+  switch (errno) {
+    case ENODATA: return "ENODATA";
+    case ERANGE: return "ERANGE";
+    case EEXIST: return "EEXIST";
+    case EPERM: return "EPERM";
+    case EOPNOTSUPP: return "EOPNOTSUPP";
+    case EINVAL: return "EINVAL";
+    case ENOENT: return "ENOENT";
+    default: return "another error";
+  }
+}
+
+/* Whether a list of names, each ended by a NUL, has `name`: file systems order them differently. */
+static const char *listed(const char *names, long length, const char *name) {
+  for (long at = 0; at < length; at += (long)strlen(names + at) + 1) {
+    if (strcmp(names + at, name) == 0) return "yes";
+  }
+  return "no";
+}
+
+/* Extended attributes in user.*: set, read, list, remove. */
+static int attributes(void) {
+  const char *path = "threads-xattr";
+  unlink(path);
+  int fd = open(path, O_CREAT | O_RDWR, 0600);
+  char value[32] = {0};
+  char names[64] = {0};
+  printf("none yet: %s, %ld listed\n", failure(getxattr(path, "user.note", value, sizeof value)),
+         (long)listxattr(path, names, sizeof names));
+  printf("set: %s\n", failure(setxattr(path, "user.note", "first", 5, XATTR_CREATE)));
+  printf("create again: %s\n", failure(setxattr(path, "user.note", "x", 1, XATTR_CREATE)));
+  printf("replace a missing one: %s\n", failure(setxattr(path, "user.other", "x", 1, XATTR_REPLACE)));
+  printf("replace: %s\n", failure(fsetxattr(fd, "user.note", "second!", 7, XATTR_REPLACE)));
+  printf("its size: %ld\n", (long)getxattr(path, "user.note", NULL, 0));
+  long got = fgetxattr(fd, "user.note", value, sizeof value);
+  printf("read %ld: %.*s\n", got, (int)(got > 0 ? got : 0), value);
+  printf("too little room: %s\n", failure(getxattr(path, "user.note", value, 3)));
+  printf("an empty one: %s\n", failure(setxattr(path, "user.empty", "", 0, 0)));
+  printf("its size: %ld\n", (long)getxattr(path, "user.empty", value, sizeof value));
+  long length = listxattr(path, names, sizeof names);
+  printf("%ld bytes of names; user.note: %s, user.empty: %s, user.other: %s\n", length,
+         listed(names, length, "user.note"), listed(names, length, "user.empty"), listed(names, length, "user.other"));
+  printf("the size of the list: %ld; too little room: %s\n", (long)flistxattr(fd, NULL, 0),
+         failure(listxattr(path, names, 4)));
+  printf("trusted, as a user: %s\n", failure(setxattr(path, "trusted.note", "x", 1, 0)));
+  printf("no name space: %s\n", failure(setxattr(path, "note", "x", 1, 0)));
+  printf("a name space alone: %s\n", failure(setxattr(path, "user.", "x", 1, 0)));
+  printf("a missing file: %s\n", failure(getxattr("threads-xattr-missing", "user.note", value, sizeof value)));
+  symlink(path, "threads-xattr-link");
+  printf("through a link: %ld; on the link: %s\n", (long)getxattr("threads-xattr-link", "user.note", NULL, 0),
+         failure(lsetxattr("threads-xattr-link", "user.note", "x", 1, 0)));
+  printf("remove: %s, again: %s\n", failure(removexattr(path, "user.note")),
+         failure(fremovexattr(fd, "user.note")));
+  printf("left: %ld bytes of names\n", (long)listxattr(path, names, sizeof names));
+  close(fd);
+  unlink("threads-xattr-link");
+  unlink(path);
+  return 0;
+}
+
 static int shared_mapping(void) {
   const char *path = "/tmp/threads-shared";
   int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
@@ -686,6 +750,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "signalfd") == 0) return signal_files();
   if (strcmp(mode, "fifo") == 0) return named_pipe();
   if (strcmp(mode, "sched") == 0) return scheduling();
+  if (strcmp(mode, "xattr") == 0) return attributes();
 #endif
   fprintf(stderr, "usage: threads main-exits|thread-exits|fork|many|work\n");
   return 2;

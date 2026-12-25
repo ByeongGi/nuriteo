@@ -199,6 +199,8 @@ u32 in_len  u32 out_len       // 헤더 뒤에 붙는 바이트 길이
 
 timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지는 않는다. 커널의 `tick`이 기한이 된 timerfd를 만료시켜 읽는 쪽을 깨우고, `read`와 `timerfd_gettime`은 그 순간까지 지난 만료를 먼저 센다(`file/timerfd.rs`). signalfd는 막아 둔 시그널을 `signalfd_siginfo` 레코드로 읽는다. 읽을 수 있는지는 묻는 태스크의 대기 중인 시그널에 달려 있는데 파일은 태스크를 보지 못한다. 그래서 커널이 호출을 실행할 때마다 그 태스크의 대기 시그널 집합을 모든 signalfd가 함께 보는 칸에 적는다(signalfd가 하나도 열려 있지 않으면 적지 않는다). 재운 호출은 그 태스크에 시그널이 오면 다시 실행되므로 `read`, `ppoll`, epoll이 따로 깨울 것 없이 본다. pidfd(`pidfd_open`)는 프로세스가 끝나면 읽을 수 있게 되고, `pidfd_send_signal`과 `waitid(P_PIDFD)`는 번호가 아니라 그 프로세스를 가리킨다(`file/signalfd.rs`).
 
+확장 속성(`setxattr`, `getxattr`, `listxattr`, `removexattr`과 `l`, `f` 변형)은 inode에 붙은 이름과 값이다. `user.*`는 일반 파일과 디렉터리에만 두며 파일의 읽기·쓰기 권한을 따르고, sticky 디렉터리는 소유자만 바꾼다. `trusted.*`와 `security.*`는 root만 바꾸고, `trusted.*`는 사용자에게 보이지 않는다. 접근 제어 목록이 없으므로 `system.*`와 이름 공간이 없는 이름은 `EOPNOTSUPP`이다. 값은 저장소가 아니라 커널의 메모리에 inode가 사는 동안 둔다. 그래서 저장되는 파일 시스템의 속성도 커널이 다시 뜨면 사라진다(`syscall/xattr.rs`).
+
 이름 있는 파이프(`mknodat`의 `S_IFIFO`)는 열려 있는 동안만 파이프 객체를 가진다. 읽는 쪽의 `open`은 쓰는 쪽을, 쓰는 쪽의 `open`은 읽는 쪽을 기다리는데, 서로 상대가 기다리는 것을 상대가 있는 것으로 쳐서 두 `open`이 함께 끝난다. `O_NONBLOCK`으로 읽기는 바로 열리고 쓰기는 읽는 쪽이 없으면 `ENXIO`이며, `O_RDWR`은 양 끝을 한 번에 연다. 그래서 `openat`은 기다릴 수 있는 호출이다. 열린 FIFO의 `fstat`은 파일 시스템의 inode가 아니라 파이프의 것을 보고한다. `mknodat`은 일반 파일, FIFO, 소켓 노드를 만들고 문자 장치는 root만 만든다.
 
 `memfd_create`는 `/dev/shm`의 파일 시스템에 이름 없는 파일을 만들어 연다. 이름은 남기지 않고 봉인(`F_ADD_SEALS`)은 없다.

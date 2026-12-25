@@ -21,6 +21,7 @@ mod system;
 mod time;
 mod timer;
 mod tty;
+mod xattr;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -186,6 +187,38 @@ impl Cx<'_> {
             Syscall::SchedSetaffinity(a) => cx.sched_setaffinity(a.pid, a.mask),
             Syscall::Getcpu(a) => cx.getcpu(a.cpu, a.node),
             Syscall::SchedYield => Ok(0),
+            Syscall::Setxattr(a) => cx.setxattr(
+                a.path.as_bytes(),
+                Follow::Yes,
+                a.name.as_bytes(),
+                a.value,
+                a.flags,
+            ),
+            Syscall::Lsetxattr(a) => cx.setxattr(
+                a.path.as_bytes(),
+                Follow::No,
+                a.name.as_bytes(),
+                a.value,
+                a.flags,
+            ),
+            Syscall::Fsetxattr(a) => cx.fsetxattr(a.fd, a.name.as_bytes(), a.value, a.flags),
+            Syscall::Getxattr(a) => {
+                cx.getxattr(a.path.as_bytes(), Follow::Yes, a.name.as_bytes(), a.value)
+            }
+            Syscall::Lgetxattr(a) => {
+                cx.getxattr(a.path.as_bytes(), Follow::No, a.name.as_bytes(), a.value)
+            }
+            Syscall::Fgetxattr(a) => cx.fgetxattr(a.fd, a.name.as_bytes(), a.value),
+            Syscall::Listxattr(a) => cx.listxattr(a.path.as_bytes(), Follow::Yes, a.list),
+            Syscall::Llistxattr(a) => cx.listxattr(a.path.as_bytes(), Follow::No, a.list),
+            Syscall::Flistxattr(a) => cx.flistxattr(a.fd, a.list),
+            Syscall::Removexattr(a) => {
+                cx.removexattr(a.path.as_bytes(), Follow::Yes, a.name.as_bytes())
+            }
+            Syscall::Lremovexattr(a) => {
+                cx.removexattr(a.path.as_bytes(), Follow::No, a.name.as_bytes())
+            }
+            Syscall::Fremovexattr(a) => cx.fremovexattr(a.fd, a.name.as_bytes()),
             Syscall::Unlinkat(a) => cx.unlinkat(a),
             Syscall::Renameat2(a) => cx.renameat2(a),
             Syscall::Symlinkat(a) => cx.symlinkat(a),

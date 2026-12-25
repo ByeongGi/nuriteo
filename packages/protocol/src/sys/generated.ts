@@ -1153,8 +1153,20 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 167 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 179 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
+  setxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
+  lsetxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
+  fsetxattr(fd: number, name: Path, value: Uint8Array, flags: number): void;
+  getxattr(path: Path, name: Path, size: number): Uint8Array;
+  lgetxattr(path: Path, name: Path, size: number): Uint8Array;
+  fgetxattr(fd: number, name: Path, size: number): Uint8Array;
+  listxattr(path: Path, size: number): Uint8Array;
+  llistxattr(path: Path, size: number): Uint8Array;
+  flistxattr(fd: number, size: number): Uint8Array;
+  removexattr(path: Path, name: Path): void;
+  lremovexattr(path: Path, name: Path): void;
+  fremovexattr(fd: number, name: Path): void;
   getcwd(size: number): string;
   getcwd_bytes(size: number): Uint8Array;
   eventfd2(initval: number, flags: number): number;
@@ -1326,6 +1338,116 @@ export type Sys = {
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
+  setxattr: spec<Sys["setxattr"]>(
+    5,
+    (room, [path, name, value, flags]) => {
+      const path_ = cstring(path);
+      const name_ = cstring(name);
+      const value_ = fitBytes(value, room - path_.byteLength - name_.byteLength);
+      return [input(path_), input(name_), input(value_), value_.byteLength, flags];
+    },
+    () => undefined
+  ),
+  lsetxattr: spec<Sys["lsetxattr"]>(
+    6,
+    (room, [path, name, value, flags]) => {
+      const path_ = cstring(path);
+      const name_ = cstring(name);
+      const value_ = fitBytes(value, room - path_.byteLength - name_.byteLength);
+      return [input(path_), input(name_), input(value_), value_.byteLength, flags];
+    },
+    () => undefined
+  ),
+  fsetxattr: spec<Sys["fsetxattr"]>(
+    7,
+    (room, [fd, name, value, flags]) => {
+      const name_ = cstring(name);
+      const value_ = fitBytes(value, room - name_.byteLength);
+      return [fd, input(name_), input(value_), value_.byteLength, flags];
+    },
+    () => undefined
+  ),
+  getxattr: spec<Sys["getxattr"]>(
+    8,
+    (room, [path, name, size]) => {
+      const path_ = cstring(path);
+      const name_ = cstring(name);
+      const size_ = fit(size, room - path_.byteLength - name_.byteLength);
+      return [input(path_), input(name_), output(size_), size_];
+    },
+    (result) => written(result, 0)
+  ),
+  lgetxattr: spec<Sys["lgetxattr"]>(
+    9,
+    (room, [path, name, size]) => {
+      const path_ = cstring(path);
+      const name_ = cstring(name);
+      const size_ = fit(size, room - path_.byteLength - name_.byteLength);
+      return [input(path_), input(name_), output(size_), size_];
+    },
+    (result) => written(result, 0)
+  ),
+  fgetxattr: spec<Sys["fgetxattr"]>(
+    10,
+    (room, [fd, name, size]) => {
+      const name_ = cstring(name);
+      const size_ = fit(size, room - name_.byteLength);
+      return [fd, input(name_), output(size_), size_];
+    },
+    (result) => written(result, 0)
+  ),
+  listxattr: spec<Sys["listxattr"]>(
+    11,
+    (room, [path, size]) => {
+      const path_ = cstring(path);
+      const size_ = fit(size, room - path_.byteLength);
+      return [input(path_), output(size_), size_];
+    },
+    (result) => written(result, 0)
+  ),
+  llistxattr: spec<Sys["llistxattr"]>(
+    12,
+    (room, [path, size]) => {
+      const path_ = cstring(path);
+      const size_ = fit(size, room - path_.byteLength);
+      return [input(path_), output(size_), size_];
+    },
+    (result) => written(result, 0)
+  ),
+  flistxattr: spec<Sys["flistxattr"]>(
+    13,
+    (room, [fd, size]) => {
+      const size_ = fit(size, room);
+      return [fd, output(size_), size_];
+    },
+    (result) => written(result, 0)
+  ),
+  removexattr: spec<Sys["removexattr"]>(
+    14,
+    (_room, [path, name]) => {
+      const path_ = cstring(path);
+      const name_ = cstring(name);
+      return [input(path_), input(name_)];
+    },
+    () => undefined
+  ),
+  lremovexattr: spec<Sys["lremovexattr"]>(
+    15,
+    (_room, [path, name]) => {
+      const path_ = cstring(path);
+      const name_ = cstring(name);
+      return [input(path_), input(name_)];
+    },
+    () => undefined
+  ),
+  fremovexattr: spec<Sys["fremovexattr"]>(
+    16,
+    (_room, [fd, name]) => {
+      const name_ = cstring(name);
+      return [fd, input(name_)];
+    },
+    () => undefined
+  ),
   getcwd: spec<Sys["getcwd"]>(
     17,
     (room, [size]) => {

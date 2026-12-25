@@ -1667,6 +1667,18 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.sched_getaffinity, pass(NR.sched_getaffinity, "i", "u", buffer(1))],
   [NR.sched_yield, nothing],
   [NR.getpriority, pass(NR.getpriority, "i", "i")],
+  [NR.setxattr, pass(NR.setxattr, "path", "path", data(3), "u", "i")],
+  [NR.lsetxattr, pass(NR.lsetxattr, "path", "path", data(3), "u", "i")],
+  [NR.fsetxattr, pass(NR.fsetxattr, "i", "path", data(3), "u", "i")],
+  [NR.getxattr, pass(NR.getxattr, "path", "path", buffer(3), "u")],
+  [NR.lgetxattr, pass(NR.lgetxattr, "path", "path", buffer(3), "u")],
+  [NR.fgetxattr, pass(NR.fgetxattr, "i", "path", buffer(3), "u")],
+  [NR.listxattr, pass(NR.listxattr, "path", buffer(2), "u")],
+  [NR.llistxattr, pass(NR.llistxattr, "path", buffer(2), "u")],
+  [NR.flistxattr, pass(NR.flistxattr, "i", buffer(2), "u")],
+  [NR.removexattr, pass(NR.removexattr, "path", "path")],
+  [NR.lremovexattr, pass(NR.lremovexattr, "path", "path")],
+  [NR.fremovexattr, pass(NR.fremovexattr, "i", "path")],
   [NR.setpriority, pass(NR.setpriority, "i", "i", "i")],
   // Linux passes the priority in a `struct sched_param`, which is one `int`.
   [
