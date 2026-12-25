@@ -220,7 +220,22 @@ const ROOT_PACKAGES = {
     file: "zstd-libs-1.5.6-r0.apk",
     sha256: "035264d6ca884247b81fd12de3dbb2e4c54068e3926c4d71c3a2097d067e8bf7"
   },
-  jansson: { file: "jansson-2.14-r4.apk", sha256: "9aad3564cbefc5ab7db94f31bf74cfd6d5be515852db1e1136738e692fc81696" }
+  jansson: { file: "jansson-2.14-r4.apk", sha256: "9aad3564cbefc5ab7db94f31bf74cfd6d5be515852db1e1136738e692fc81696" },
+  pcre2: { file: "pcre2-10.43-r0.apk", sha256: "8ea9e995511404a039785d669ab9a05f7b77f30f9a51a932e386f33ba837b014" },
+  git: { file: "git-2.45.4-r0.apk", sha256: "f96de562b55accf4e4c0e159ab654f91c81ae78ca9844d7b34968c5a95ca90d2" },
+  "ncurses-terminfo-base": {
+    file: "ncurses-terminfo-base-6.4_p20240420-r2.apk",
+    sha256: "4aaf6cd5ff2119fa0d7f50d398cc9f1da79844745663ae04d784bf910bda7e98"
+  },
+  libncursesw: {
+    file: "libncursesw-6.4_p20240420-r2.apk",
+    sha256: "6f3301380905cf1dbd29387ef9c8a45b2f4bebcdd4f08691e6aaa5505d9618b1"
+  },
+  "vim-common": {
+    file: "vim-common-9.1.0707-r0.apk",
+    sha256: "22bbe12f51e9a2115a6360a79bca13c13f36c7ab955aa8e86c649851e48d4fc3"
+  },
+  vim: { file: "vim-9.1.0707-r0.apk", sha256: "cb4e0e4ab4a4d9cdfe6a97fe8bd7ddc2631e146b69b8e5c782f75aba5926c8b4" }
 } as const;
 
 export type RootPackage = keyof typeof ROOT_PACKAGES;
@@ -246,7 +261,13 @@ export const GCC_ROOT: readonly RootPackage[] = [
   "make"
 ];
 
-/** The apk of each package, fetched and checked first when it is not there (about 50 MB in all). */
+/** git and what it loads to work on a repository on this machine; its network helpers need more. */
+export const GIT_PACKAGES: readonly RootPackage[] = ["pcre2", "git"];
+
+/** vim with its runtime files, and the terminal descriptions it draws by. */
+export const VIM_PACKAGES: readonly RootPackage[] = ["ncurses-terminfo-base", "libncursesw", "vim-common", "vim"];
+
+/** The apk of each package, fetched and checked first when it is not there (about 65 MB in all). */
 export function fetchAlpineRoot(packages: readonly RootPackage[] = GCC_ROOT): string[] {
   return packages.map((name) => {
     const { file, sha256 } = ROOT_PACKAGES[name];
