@@ -821,6 +821,14 @@ struct cap_half {
 };
 
 /* What a user has of root's privilege: nothing, and no way to more. */
+static int parent_death_fd;
+
+static void on_parent_death(int signal) {
+  (void)signal;
+  if (write(parent_death_fd, "d", 1) != 1) _exit(1);
+  _exit(0);
+}
+
 static int capabilities(void) {
   struct cap_header header = {0, 0};
   long result = syscall(SYS_capget, &header, NULL);
@@ -852,6 +860,35 @@ static int capabilities(void) {
   printf(", set: %s", failure(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)));
   printf(", now %d\n", prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0));
   printf("and not unset: %s\n", failure(prctl(PR_SET_NO_NEW_PRIVS, 0, 0, 0, 0)));
+  /* A process that asks is sent a signal when its parent ends. */
+  int told = -1;
+  prctl(PR_GET_PDEATHSIG, &told);
+  printf("the signal at the parent's end: %d", told);
+  printf(", set: %s", failure(prctl(PR_SET_PDEATHSIG, SIGUSR1)));
+  prctl(PR_GET_PDEATHSIG, &told);
+  printf(", now %d", told == SIGUSR1);
+  printf(", a signal there is not: %s\n", failure(prctl(PR_SET_PDEATHSIG, 9999)));
+  prctl(PR_SET_PDEATHSIG, 0);
+  int ready[2], tell[2];
+  if (pipe(ready) != 0 || pipe(tell) != 0) return 1;
+  fflush(stdout);
+  pid_t middle = fork();
+  if (middle == 0) {
+    pid_t last = fork();
+    if (last == 0) {
+      parent_death_fd = tell[1];
+      signal(SIGUSR1, on_parent_death);
+      prctl(PR_SET_PDEATHSIG, SIGUSR1);
+      if (write(ready[1], "r", 1) != 1) _exit(1);
+      for (;;) pause();
+    }
+    char byte;
+    _exit(read(ready[0], &byte, 1) == 1 ? 0 : 1);
+  }
+  waitpid(middle, NULL, 0);
+  char heard = '?';
+  close(tell[1]);
+  printf("the child of a process that ended: %s\n", read(tell[0], &heard, 1) == 1 && heard == 'd' ? "told" : "not told");
   return 0;
 }
 

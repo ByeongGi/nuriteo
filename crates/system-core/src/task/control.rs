@@ -600,11 +600,18 @@ impl Sys<'_> {
         let children =
             std::mem::take(&mut self.tasks.get_mut(pid).expect("exiting process").children);
         let father_pgid = self.pgid(pid);
+        let father_uid = self.tasks.get(pid).expect("exiting process").cred.uid;
         for child in children {
             let entry = self.tasks.get_mut(child).expect("children exist");
             entry.parent = Pid::INIT;
             let zombie = entry.is_zombie();
+            let told = entry.parent_death.filter(|_| !zombie);
             let child_pgid = entry.pgid;
+            // `PR_SET_PDEATHSIG`: the child asked to be told.
+            if let Some(signal) = told {
+                let sent = info(signal, sig::SI_USER.cast_signed(), pid.as_u32(), father_uid);
+                self.send(Target::Process(child), signal, sent);
+            }
             self.tasks
                 .get_mut(Pid::INIT)
                 .expect("init exists")

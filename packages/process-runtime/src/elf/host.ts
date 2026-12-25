@@ -156,6 +156,7 @@ const FUTEX_WAKE_BITSET = 10;
 const FUTEX_CLOCK_REALTIME = 256;
 const CLOCK_REALTIME = 0;
 const CLOCK_MONOTONIC = 1;
+const PR_GET_PDEATHSIG = 2;
 const PR_SET_NAME = 15;
 const SS_ONSTACK = 1;
 const SS_DISABLE = 2;
@@ -2497,10 +2498,17 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.umask, pass(NR.umask, "u")],
   [
     NR.prctl,
-    (host) =>
-      host.int(0) === PR_SET_NAME
-        ? 0
-        : host.invoke(NR.prctl, [host.int(0), host.wide(1), host.wide(2), host.wide(3), host.wide(4)])
+    (host) => {
+      const option = host.int(0);
+      if (option === PR_SET_NAME) return 0;
+      if (option === PR_GET_PDEATHSIG) {
+        // The kernel returns the signal; Linux stores it where the second argument points.
+        const at = host.fields(host.ptr(1), 4);
+        at.setInt32(0, host.invoke(NR.prctl, [option, 0, 0, 0, 0]), true);
+        return 0;
+      }
+      return host.invoke(NR.prctl, [option, host.wide(1), host.wide(2), host.wide(3), host.wide(4)]);
+    }
   ],
   [NR.capget, capget],
   [NR.capset, capset],
