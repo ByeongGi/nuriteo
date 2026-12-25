@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 150 |
-| enosys | 147 |
+| implemented | 153 |
+| enosys | 144 |
 | not_planned | 15 |
 
 ## Extension calls
@@ -99,7 +99,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 71 | `sendfile` | enosys |
 | 72 | `pselect6` | enosys |
 | 73 | `ppoll` | implemented |
-| 74 | `signalfd4` | enosys |
+| 74 | `signalfd4` | implemented |
 | 75 | `vmsplice` | enosys |
 | 76 | `splice` | enosys |
 | 77 | `tee` | enosys |
@@ -303,7 +303,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 291 | `statx` | implemented |
 | 293 | `rseq` | enosys |
 | 294 | `kexec_file_load` | not_planned |
-| 424 | `pidfd_send_signal` | enosys |
+| 424 | `pidfd_send_signal` | implemented |
 | 425 | `io_uring_setup` | not_planned |
 | 426 | `io_uring_enter` | not_planned |
 | 427 | `io_uring_register` | not_planned |
@@ -313,7 +313,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 431 | `fsconfig` | enosys |
 | 432 | `fsmount` | enosys |
 | 433 | `fspick` | enosys |
-| 434 | `pidfd_open` | enosys |
+| 434 | `pidfd_open` | implemented |
 | 435 | `clone3` | enosys |
 | 436 | `close_range` | implemented |
 | 437 | `openat2` | enosys |

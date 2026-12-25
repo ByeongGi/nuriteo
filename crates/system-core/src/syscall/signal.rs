@@ -1,13 +1,20 @@
 //! Signals: sending, dispositions, masks, waiting, and handing signals to the runner.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use super::{CallResult, Cx, Stop, SysResult};
-use crate::abi::Errno;
-use crate::abi::{NuriteoSignal, Sigaction, Siginfo, StackT, Timespec, signal as sig};
+use crate::abi::{
+    Cloexec, Errno, Fd, NuriteoSignal, OpenFlags, Sigaction, Siginfo, StackT, Timespec, open,
+    signal as sig,
+};
+use crate::file::signalfd::{PidFd, SIGINFO_SIZE, SignalFd};
+use crate::file::{FileKind, OpenFile};
 use crate::task::control::Target;
 use crate::task::signal::{Action, SigSet, Signal, info};
 use crate::task::{Pid, TaskId};
 use crate::time;
-use crate::wait::WaitKey;
+use crate::wait::{Queues, WaitKey};
 
 /// Byte offset of the `siginfo` in a `nuriteo_sigtake` output.
 const TAKE_INFO: usize = NuriteoSignal::SIZE - Siginfo::SIZE;
@@ -323,6 +330,160 @@ impl Cx<'_> {
         );
         let task = self.task;
         self.sys().send(Target::Task(task), Signal::PIPE, sent);
+    }
+
+    /// Puts the pending signals of the calling task where the signalfds read them. Nothing
+    /// looks while no signalfd is open.
+    pub(super) fn note_pending(&mut self) {
+        if Rc::strong_count(&self.vfs.pending_now) > 1 {
+            let pending = self.me().pending.set().union(self.proc().shared.set());
+            self.vfs.pending_now.set(pending.raw());
+        }
+    }
+
+    /// `signalfd4`: a new signalfd, or a new mask for one.
+    pub(super) fn signalfd4(
+        &mut self,
+        fd: i32,
+        mask: Option<u64>,
+        size: u32,
+        flags: i32,
+    ) -> SysResult {
+        const SFD_NONBLOCK: u32 = open::O_NONBLOCK;
+        const SFD_CLOEXEC: u32 = open::O_CLOEXEC;
+        let flags = flags.cast_unsigned();
+        if size != 8 || flags & !(SFD_NONBLOCK | SFD_CLOEXEC) != 0 {
+            return Err(Errno::EINVAL);
+        }
+        let mask = SigSet::blockable(mask.ok_or(Errno::EFAULT)?);
+        if fd != -1 {
+            let file = self.file(Fd::new(u32::try_from(fd).map_err(|_| Errno::EBADF)?))?;
+            let FileKind::SignalFd(signals) = &file.kind else {
+                return Err(Errno::EINVAL);
+            };
+            signals.borrow_mut().mask = mask;
+            return Ok(i64::from(fd));
+        }
+        let pending = Rc::clone(&self.vfs.pending_now);
+        let signals = SignalFd::new(self.new_file_id(), mask, pending);
+        self.note_pending();
+        let cloexec = if flags & SFD_CLOEXEC != 0 {
+            Cloexec::Close
+        } else {
+            Cloexec::Keep
+        };
+        self.install(
+            FileKind::SignalFd(Rc::new(RefCell::new(signals))),
+            OpenFlags::from_bits(open::O_RDWR | (flags & SFD_NONBLOCK)),
+            cloexec,
+        )
+    }
+
+    /// The next pending signal of `mask`, taken as `rt_sigtimedwait` takes it: the task's own
+    /// before the process's.
+    fn take_pending(&mut self, mask: SigSet) -> Option<Siginfo> {
+        let own = self.me().pending.set().intersect(mask);
+        if let Some(signal) = own.delivery_order().next() {
+            return self.me_mut().pending.take(signal);
+        }
+        let shared = self.proc().shared.set().intersect(mask);
+        let signal = shared.delivery_order().next()?;
+        self.proc_mut().shared.take(signal)
+    }
+
+    /// `read` of a signalfd: as many pending signals of its mask as the buffer holds.
+    pub(super) fn signalfd_read(
+        &mut self,
+        fd: Fd,
+        file: &Rc<OpenFile>,
+        signals: &RefCell<SignalFd>,
+        bufs: &mut [&mut [u8]],
+    ) -> CallResult {
+        let room = bufs.iter().map(|buf| buf.len()).sum::<usize>() / SIGINFO_SIZE;
+        if room == 0 {
+            return Err(Errno::EINVAL.into());
+        }
+        let mask = signals.borrow().mask;
+        let mut records = Vec::new();
+        while records.len() < room * SIGINFO_SIZE {
+            let Some(taken) = self.take_pending(mask) else {
+                break;
+            };
+            let mut record = [0u8; SIGINFO_SIZE];
+            let mut put = |at: usize, value: u32| {
+                record[at..at + 4].copy_from_slice(&value.to_le_bytes());
+            };
+            put(0, taken.si_signo.cast_unsigned());
+            put(4, taken.si_errno.cast_unsigned());
+            put(8, taken.si_code.cast_unsigned());
+            if taken.si_code == sig::SI_TIMER {
+                // A timer's signal carries its id, its overrun and its value.
+                put(24, taken.si_pid.cast_unsigned());
+                put(32, taken.si_uid);
+                put(44, taken.si_status.cast_unsigned());
+                put(48, taken.si_status.cast_unsigned());
+                put(52, taken.si_value_high.cast_unsigned());
+            } else {
+                put(12, taken.si_pid.cast_unsigned());
+                put(16, taken.si_uid);
+                put(40, taken.si_status.cast_unsigned());
+            }
+            records.extend_from_slice(&record);
+        }
+        self.note_pending();
+        if records.is_empty() {
+            if file.flags.get().has(open::O_NONBLOCK) {
+                return Err(Errno::EAGAIN.into());
+            }
+            let key = WaitKey::Readable(signals.borrow().queues.id);
+            self.pin(fd, file);
+            // Every parked call runs again when a signal is sent to its task.
+            return Err(Stop::Block(vec![key]));
+        }
+        super::pipe::scatter(&records, bufs);
+        Ok(i64::try_from(records.len()).expect("a buffer's length"))
+    }
+
+    /// `pidfd_open`: a descriptor of a process, which may have ended and not been waited for.
+    pub(super) fn pidfd_open(&mut self, pid: i32, flags: u32) -> SysResult {
+        const PIDFD_NONBLOCK: u32 = open::O_NONBLOCK;
+        if flags & !PIDFD_NONBLOCK != 0 || pid <= 0 {
+            return Err(Errno::EINVAL);
+        }
+        let pid = Pid::new(pid.cast_unsigned());
+        if self.tasks.get(pid).is_none() {
+            return Err(Errno::ESRCH);
+        }
+        let ended = self.tasks.live(pid).is_none();
+        let process = Rc::new(RefCell::new(PidFd {
+            queues: Queues::new(self.new_file_id()),
+            pid,
+            ended,
+        }));
+        self.vfs.pidfds.add(&process);
+        self.install(
+            FileKind::PidFd(process),
+            OpenFlags::from_bits(open::O_RDWR | flags),
+            Cloexec::Close,
+        )
+    }
+
+    /// `pidfd_send_signal`: `kill` of the process the descriptor names, and not of whichever
+    /// process has its number later.
+    pub(super) fn pidfd_send_signal(&mut self, fd: Fd, signal: i32, flags: u32) -> SysResult {
+        if flags != 0 {
+            return Err(Errno::EINVAL);
+        }
+        let file = self.file_raw(fd)?;
+        let FileKind::PidFd(process) = &file.kind else {
+            return Err(Errno::EBADF);
+        };
+        let (pid, ended) = (process.borrow().pid, process.borrow().ended);
+        // Once it ended, its number names it only until it is waited for.
+        if ended && (self.tasks.get(pid).is_none() || self.tasks.live(pid).is_some()) {
+            return Err(Errno::ESRCH);
+        }
+        self.signal_process(Target::Process(pid), pid, signal)
     }
 }
 

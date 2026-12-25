@@ -93,6 +93,7 @@ pub(crate) fn dispatch(
         state,
         woken,
     };
+    cx.note_pending();
     match call {
         Syscall::Msgsnd(a) => cx.msgsnd(a),
         Syscall::Msgrcv(a) => cx.msgrcv(a),
@@ -247,6 +248,9 @@ impl Cx<'_> {
             }
             Syscall::TimerfdGettime(a) => cx.timerfd_gettime(a.fd, a.curr_value),
             Syscall::MemfdCreate(a) => cx.memfd_create(a.flags),
+            Syscall::Signalfd4(a) => cx.signalfd4(a.fd, a.mask, a.sizemask, a.flags),
+            Syscall::PidfdOpen(a) => cx.pidfd_open(a.pid, a.flags),
+            Syscall::PidfdSendSignal(a) => cx.pidfd_send_signal(a.pidfd, a.sig, a.flags),
             Syscall::EpollCreate1(a) => cx.epoll_create1(a.flags),
             Syscall::EpollCtl(a) => cx.epoll_ctl(a.epfd, a.op, a.fd, a.event),
             Syscall::InotifyInit1(a) => cx.inotify_init1(a.flags),

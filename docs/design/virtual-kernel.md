@@ -193,9 +193,11 @@ u32 in_len  u32 out_len       // 헤더 뒤에 붙는 바이트 길이
 
 ### 6.2 디스크립터
 
-프로세스마다 디스크립터 표가 하나이고, 모든 종류(일반 파일, 디렉터리, 파이프 양 끝, PTY 마스터와 슬레이브, 소켓, epoll, eventfd, timerfd, inotify)가 열린 파일 하나로 들어온다. 가장 낮은 빈 번호를 재사용하고, `dup`과 상속은 같은 열린 파일(오프셋과 플래그)을 공유한다. `O_CLOEXEC`가 붙은 디스크립터는 `nuriteo_spawn`에서 닫힌다. `execve`와 같은 규칙이다.
+프로세스마다 디스크립터 표가 하나이고, 모든 종류(일반 파일, 디렉터리, 파이프 양 끝, PTY 마스터와 슬레이브, 소켓, epoll, eventfd, timerfd, signalfd, pidfd, inotify)가 열린 파일 하나로 들어온다. 가장 낮은 빈 번호를 재사용하고, `dup`과 상속은 같은 열린 파일(오프셋과 플래그)을 공유한다. `O_CLOEXEC`가 붙은 디스크립터는 `nuriteo_spawn`에서 닫힌다. `execve`와 같은 규칙이다.
 
-timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지는 않는다. 커널의 `tick`이 기한이 된 timerfd를 만료시켜 읽는 쪽을 깨우고, `read`와 `timerfd_gettime`은 그 순간까지 지난 만료를 먼저 센다(`file/timerfd.rs`). `memfd_create`는 `/dev/shm`의 파일 시스템에 이름 없는 파일을 만들어 연다. 이름은 남기지 않고 봉인(`F_ADD_SEALS`)은 없다.
+timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지는 않는다. 커널의 `tick`이 기한이 된 timerfd를 만료시켜 읽는 쪽을 깨우고, `read`와 `timerfd_gettime`은 그 순간까지 지난 만료를 먼저 센다(`file/timerfd.rs`). signalfd는 막아 둔 시그널을 `signalfd_siginfo` 레코드로 읽는다. 읽을 수 있는지는 묻는 태스크의 대기 중인 시그널에 달려 있는데 파일은 태스크를 보지 못한다. 그래서 커널이 호출을 실행할 때마다 그 태스크의 대기 시그널 집합을 모든 signalfd가 함께 보는 칸에 적는다(signalfd가 하나도 열려 있지 않으면 적지 않는다). 재운 호출은 그 태스크에 시그널이 오면 다시 실행되므로 `read`, `ppoll`, epoll이 따로 깨울 것 없이 본다. pidfd(`pidfd_open`)는 프로세스가 끝나면 읽을 수 있게 되고, `pidfd_send_signal`과 `waitid(P_PIDFD)`는 번호가 아니라 그 프로세스를 가리킨다(`file/signalfd.rs`).
+
+`memfd_create`는 `/dev/shm`의 파일 시스템에 이름 없는 파일을 만들어 연다. 이름은 남기지 않고 봉인(`F_ADD_SEALS`)은 없다.
 
 종류를 트레이트 객체가 아니라 열거형으로 둔다. 종류가 커널 안의 닫힌 집합이고, `read`, `write`, `poll`, `ioctl`, `close`가 그 열거형에 대한 한 번의 분기가 되기 때문이다.
 

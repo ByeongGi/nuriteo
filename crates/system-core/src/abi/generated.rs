@@ -742,7 +742,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SENDFILE => ("sendfile", Status::Enosys, false),
         nr::PSELECT6 => ("pselect6", Status::Enosys, false),
         nr::PPOLL => ("ppoll", Status::Implemented, false),
-        nr::SIGNALFD4 => ("signalfd4", Status::Enosys, false),
+        nr::SIGNALFD4 => ("signalfd4", Status::Implemented, false),
         nr::VMSPLICE => ("vmsplice", Status::Enosys, false),
         nr::SPLICE => ("splice", Status::Enosys, false),
         nr::TEE => ("tee", Status::Enosys, false),
@@ -946,7 +946,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::STATX => ("statx", Status::Implemented, false),
         nr::RSEQ => ("rseq", Status::Enosys, false),
         nr::KEXEC_FILE_LOAD => ("kexec_file_load", Status::NotPlanned, false),
-        nr::PIDFD_SEND_SIGNAL => ("pidfd_send_signal", Status::Enosys, false),
+        nr::PIDFD_SEND_SIGNAL => ("pidfd_send_signal", Status::Implemented, false),
         nr::IO_URING_SETUP => ("io_uring_setup", Status::NotPlanned, false),
         nr::IO_URING_ENTER => ("io_uring_enter", Status::NotPlanned, false),
         nr::IO_URING_REGISTER => ("io_uring_register", Status::NotPlanned, false),
@@ -956,7 +956,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::FSCONFIG => ("fsconfig", Status::Enosys, false),
         nr::FSMOUNT => ("fsmount", Status::Enosys, false),
         nr::FSPICK => ("fspick", Status::Enosys, false),
-        nr::PIDFD_OPEN => ("pidfd_open", Status::Enosys, false),
+        nr::PIDFD_OPEN => ("pidfd_open", Status::Implemented, false),
         nr::CLONE3 => ("clone3", Status::Enosys, false),
         nr::CLOSE_RANGE => ("close_range", Status::Implemented, false),
         nr::OPENAT2 => ("openat2", Status::Enosys, false),
@@ -5265,6 +5265,19 @@ pub struct PpollArgs<'f> {
     pub sigmask: Option<u64>,
 }
 
+/// Arguments of `signalfd4`.
+#[derive(Debug)]
+pub struct Signalfd4Args {
+    /// `fd` argument.
+    pub fd: i32,
+    /// `mask` argument.
+    pub mask: Option<u64>,
+    /// `sizemask` argument.
+    pub sizemask: u32,
+    /// `flags` argument.
+    pub flags: i32,
+}
+
 /// Arguments of `readlinkat`.
 #[derive(Debug)]
 pub struct ReadlinkatArgs<'f> {
@@ -6174,6 +6187,26 @@ pub struct StatxArgs<'f> {
     pub statxbuf: &'f mut [u8],
 }
 
+/// Arguments of `pidfd_send_signal`.
+#[derive(Debug)]
+pub struct PidfdSendSignalArgs {
+    /// `pidfd` argument.
+    pub pidfd: Fd,
+    /// `sig` argument.
+    pub sig: i32,
+    /// `flags` argument.
+    pub flags: u32,
+}
+
+/// Arguments of `pidfd_open`.
+#[derive(Debug)]
+pub struct PidfdOpenArgs {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `flags` argument.
+    pub flags: u32,
+}
+
 /// Arguments of `close_range`.
 #[derive(Debug)]
 pub struct CloseRangeArgs {
@@ -6424,6 +6457,8 @@ pub enum Syscall<'f> {
     Pwritev(PwritevArgs<'f>),
     /// `ppoll` (73).
     Ppoll(PpollArgs<'f>),
+    /// `signalfd4` (74).
+    Signalfd4(Signalfd4Args),
     /// `readlinkat` (78).
     Readlinkat(ReadlinkatArgs<'f>),
     /// `newfstatat` (79).
@@ -6622,6 +6657,10 @@ pub enum Syscall<'f> {
     MemfdCreate(MemfdCreateArgs<'f>),
     /// `statx` (291).
     Statx(StatxArgs<'f>),
+    /// `pidfd_send_signal` (424).
+    PidfdSendSignal(PidfdSendSignalArgs),
+    /// `pidfd_open` (434).
+    PidfdOpen(PidfdOpenArgs),
     /// `close_range` (436).
     CloseRange(CloseRangeArgs),
     /// `faccessat2` (439).
@@ -6691,6 +6730,7 @@ impl Syscall<'_> {
             Self::Preadv(_) => nr::PREADV,
             Self::Pwritev(_) => nr::PWRITEV,
             Self::Ppoll(_) => nr::PPOLL,
+            Self::Signalfd4(_) => nr::SIGNALFD4,
             Self::Readlinkat(_) => nr::READLINKAT,
             Self::Newfstatat(_) => nr::NEWFSTATAT,
             Self::Fstat(_) => nr::FSTAT,
@@ -6790,6 +6830,8 @@ impl Syscall<'_> {
             Self::Getrandom(_) => nr::GETRANDOM,
             Self::MemfdCreate(_) => nr::MEMFD_CREATE,
             Self::Statx(_) => nr::STATX,
+            Self::PidfdSendSignal(_) => nr::PIDFD_SEND_SIGNAL,
+            Self::PidfdOpen(_) => nr::PIDFD_OPEN,
             Self::CloseRange(_) => nr::CLOSE_RANGE,
             Self::Faccessat2(_) => nr::FACCESSAT2,
             Self::EpollPwait2(_) => nr::EPOLL_PWAIT2,
@@ -7027,6 +7069,12 @@ pub(super) fn decode_args<'f>(
             nfds: uint(a[1]),
             tmo_p: if a[2] == 0 { None } else { Some(Timespec::decode(r.input(a[2], Timespec::SIZE as u64)?)) },
             sigmask: r.sigset(a[3], a[4])?,
+        }),
+        nr::SIGNALFD4 => Syscall::Signalfd4(Signalfd4Args {
+            fd: sint(a[0]),
+            mask: r.sigset(a[1], a[2])?,
+            sizemask: uint(a[2]),
+            flags: sint(a[3]),
         }),
         nr::READLINKAT => Syscall::Readlinkat(ReadlinkatArgs {
             dirfd: DirFd::from_raw(a[0]),
@@ -7447,6 +7495,15 @@ pub(super) fn decode_args<'f>(
             flags: AtFlags::decode_exclusive(a[2], at::AT_SYMLINK_NOFOLLOW | at::AT_NO_AUTOMOUNT | at::AT_EMPTY_PATH | at::AT_STATX_FORCE_SYNC | at::AT_STATX_DONT_SYNC, at::AT_STATX_FORCE_SYNC | at::AT_STATX_DONT_SYNC)?,
             mask: StatxMask::decode(a[3])?,
             statxbuf: r.output(a[4], Statx::SIZE as u64)?,
+        }),
+        nr::PIDFD_SEND_SIGNAL => Syscall::PidfdSendSignal(PidfdSendSignalArgs {
+            pidfd: Fd::from_raw(a[0]),
+            sig: sint(a[1]),
+            flags: uint(a[2]),
+        }),
+        nr::PIDFD_OPEN => Syscall::PidfdOpen(PidfdOpenArgs {
+            pid: sint(a[0]),
+            flags: uint(a[1]),
         }),
         nr::CLOSE_RANGE => Syscall::CloseRange(CloseRangeArgs {
             first: uint(a[0]),

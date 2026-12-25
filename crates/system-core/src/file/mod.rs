@@ -5,6 +5,7 @@ pub(crate) mod eventfd;
 pub(crate) mod inotify;
 pub(crate) mod pipe;
 pub(crate) mod pty;
+pub(crate) mod signalfd;
 pub(crate) mod timerfd;
 
 use std::cell::{Cell, RefCell};
@@ -19,6 +20,7 @@ use epoll::Epoll;
 use eventfd::EventFd;
 use pipe::{End, Pipe};
 use pty::Pty;
+use signalfd::{PidFd, SignalFd};
 use timerfd::TimerFd;
 
 /// What `poll` reports for files without a poll operation, as Linux `DEFAULT_POLLMASK`.
@@ -63,6 +65,8 @@ pub(crate) enum FileKind {
     Epoll(Rc<RefCell<Epoll>>),
     EventFd(Rc<RefCell<EventFd>>),
     TimerFd(Rc<RefCell<TimerFd>>),
+    SignalFd(Rc<RefCell<SignalFd>>),
+    PidFd(Rc<RefCell<PidFd>>),
     Inotify(Rc<RefCell<inotify::Inotify>>),
     Socket(SocketRef),
     /// A pty master, opened through the `/dev/ptmx` inode.
@@ -86,6 +90,8 @@ impl FileKind {
             Self::Epoll(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Eventpoll)),
             Self::EventFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Eventfd)),
             Self::TimerFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Timerfd)),
+            Self::SignalFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Signalfd)),
+            Self::PidFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Pidfd)),
             Self::Inotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Inotify)),
             Self::Socket(sock) => Vnode::Anon(AnonNode::Socket(sock.borrow().ino)),
         }
@@ -98,6 +104,8 @@ impl FileKind {
             Self::PipeWrite(pipe) => pipe.borrow().poll(End::Write),
             Self::EventFd(eventfd) => eventfd.borrow().poll(),
             Self::TimerFd(timer) => timer.borrow().poll(),
+            Self::SignalFd(signals) => signals.borrow().poll(),
+            Self::PidFd(process) => process.borrow().poll(),
             Self::Inotify(inotify) => inotify.borrow().poll(),
             Self::Socket(sock) => sock.borrow().poll(),
             Self::PtyMaster(pty, _) => pty.borrow().master_poll(),
@@ -140,6 +148,8 @@ impl FileKind {
             Self::PipeRead(pipe) | Self::PipeWrite(pipe) => Some(pipe.borrow().queues),
             Self::EventFd(eventfd) => Some(eventfd.borrow().queues),
             Self::TimerFd(timer) => Some(timer.borrow().queues),
+            Self::SignalFd(signals) => Some(signals.borrow().queues),
+            Self::PidFd(process) => Some(process.borrow().queues),
             Self::Inotify(inotify) => Some(inotify.borrow().queues),
             Self::Socket(sock) => Some(sock.borrow().queues),
             Self::Epoll(epoll) => Some(epoll.borrow().queues),
@@ -163,6 +173,8 @@ impl FileKind {
                 | Self::Epoll(_)
                 | Self::EventFd(_)
                 | Self::TimerFd(_)
+                | Self::SignalFd(_)
+                | Self::PidFd(_)
                 | Self::Inotify(_)
                 | Self::Socket(_)
                 | Self::PtyMaster(..)
@@ -259,7 +271,9 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         | FileKind::Path(_)
         | FileKind::Epoll(_)
         | FileKind::EventFd(_)
-        | FileKind::TimerFd(_) => {}
+        | FileKind::TimerFd(_)
+        | FileKind::SignalFd(_)
+        | FileKind::PidFd(_) => {}
     }
     vfs.release(file.kind.vnode());
     closed

@@ -2,7 +2,8 @@
 //! exit, wait, process groups, and sessions.
 
 use super::{CallResult, Cx, Stop, SysResult, count};
-use crate::abi::{Errno, Mode, Rlimit, Rusage, Siginfo, rlimit, wait};
+use crate::abi::{Errno, Fd, Mode, Rlimit, Rusage, Siginfo, rlimit, wait};
+use crate::file::FileKind;
 use crate::task::control::child_info;
 use crate::task::{ExitStatus, JobReport, Life, NR_OPEN, Pid, Process, TaskId};
 use crate::time::add;
@@ -207,7 +208,13 @@ impl Cx<'_> {
             Ok(wait::P_PID) if id > 0 => Select::Pid(Pid::new(id.cast_unsigned())),
             Ok(wait::P_PGID) if id == 0 => Select::Group(self.proc().pgid),
             Ok(wait::P_PGID) if id > 0 => Select::Group(Pid::new(id.cast_unsigned())),
-            Ok(wait::P_PIDFD) => return Err(Errno::EBADF.into()),
+            Ok(wait::P_PIDFD) => match &self
+                .file(Fd::new(u32::try_from(id).map_err(|_| Errno::EBADF)?))?
+                .kind
+            {
+                FileKind::PidFd(process) => Select::Pid(process.borrow().pid),
+                _ => return Err(Errno::EBADF.into()),
+            },
             _ => return Err(Errno::EINVAL.into()),
         };
         let consume = if options & wait::WNOWAIT == 0 {

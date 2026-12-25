@@ -3487,7 +3487,34 @@
     {
       "name": "signalfd4",
       "nr": 74,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "fd -1 makes a descriptor read as signalfd_siginfo records of the pending signals in mask; another fd must be a signalfd, whose mask is replaced",
+      "args": [
+        {
+          "name": "fd",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "mask",
+          "type": "sigset",
+          "dir": "in",
+          "size": {
+            "arg": "sizemask"
+          }
+        },
+        {
+          "name": "sizemask",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "vmsplice",
@@ -6525,7 +6552,26 @@
     {
       "name": "pidfd_send_signal",
       "nr": 424,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "kill of the process of a pidfd; Linux has a siginfo before flags, which must be null and is left out here",
+      "args": [
+        {
+          "name": "pidfd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "sig",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "io_uring_setup",
@@ -6575,7 +6621,21 @@
     {
       "name": "pidfd_open",
       "nr": 434,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "a descriptor of a process, readable to poll once the process has ended; PIDFD_NONBLOCK",
+      "args": [
+        {
+          "name": "pid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "clone3",
