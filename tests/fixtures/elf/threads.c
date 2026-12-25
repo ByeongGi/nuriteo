@@ -812,6 +812,114 @@ static int capabilities(void) {
   return 0;
 }
 
+/* The structures of clone3, openat2 and futex_waitv, as the kernel has them. */
+struct clone3_args {
+  uint64_t flags, pidfd, child_tid, parent_tid, exit_signal, stack, stack_size, tls;
+};
+struct open2_how {
+  uint64_t flags, mode, resolve;
+};
+struct waitv_entry {
+  uint64_t value, address;
+  uint32_t flags, reserved;
+};
+
+static uint32_t waited_words[2];
+
+static void *wake_second(void *unused) {
+  (void)unused;
+  struct timespec pause = {0, 50 * 1000 * 1000};
+  nanosleep(&pause, NULL);
+  syscall(SYS_futex, &waited_words[1], 1 /* FUTEX_WAKE */, 1, NULL, NULL, 0);
+  return NULL;
+}
+
+static const char *named(long result) {
+  if (result >= 0) return "ok";
+  switch (errno) {
+    case EINVAL: return "EINVAL";
+    case EAGAIN: return "EAGAIN";
+    case ETIMEDOUT: return "ETIMEDOUT";
+    case E2BIG: return "E2BIG";
+    case EFAULT: return "EFAULT";
+    case ENOENT: return "ENOENT";
+    default: return strerror(errno);
+  }
+}
+
+/* clone3, openat2, futex_waitv: the calls newer programs try first. */
+static int newer_calls(void) {
+  int pidfd = -1;
+  pid_t parent_tid = 0;
+  struct clone3_args args = {.flags = 0x1000 /* CLONE_PIDFD */ | CLONE_PARENT_SETTID,
+                             .pidfd = (uint64_t)(uintptr_t)&pidfd,
+                             .parent_tid = (uint64_t)(uintptr_t)&parent_tid,
+                             .exit_signal = SIGCHLD};
+  fflush(stdout);
+  long child = syscall(435, &args, sizeof args);
+  if (child == 0) _exit(7);
+  int status = 0;
+  printf("clone3 made a child: %s\n", child > 0 ? "yes" : named(child));
+  printf("its tid was stored: %s\n", parent_tid == child ? "yes" : "no");
+  struct pollfd ended = {.fd = pidfd, .events = POLLIN};
+  printf("its descriptor reports the end: %d\n", poll(&ended, 1, 5000));
+  printf("it exited with: %d\n", waitpid((pid_t)child, &status, 0) == child ? WEXITSTATUS(status) : -1);
+  close(pidfd);
+  printf("clone3 with a short structure: %s\n", named(syscall(435, &args, 8)));
+  args.flags = SIGCHLD;
+  printf("clone3 with a signal among the flags: %s\n", named(syscall(435, &args, sizeof args)));
+  args.flags = 0;
+  args.stack = 4096;
+  printf("clone3 with a stack of no size: %s\n", named(syscall(435, &args, sizeof args)));
+
+  const char *path = "/tmp/threads-openat2";
+  unlink(path);
+  struct open2_how how = {.flags = O_CREAT | O_RDWR | O_CLOEXEC, .mode = 0600};
+  long fd = syscall(437, AT_FDCWD, path, &how, sizeof how);
+  printf("openat2 creates: %s\n", named(fd));
+  struct stat made;
+  fstat((int)fd, &made);
+  printf("with the mode: %o\n", (unsigned)(made.st_mode & 0777));
+  close((int)fd);
+  how.flags = O_RDONLY;
+  printf("openat2 with a mode and nothing to create: %s\n", named(syscall(437, AT_FDCWD, path, &how, sizeof how)));
+  how.mode = 0;
+  printf("openat2 with a short structure: %s\n", named(syscall(437, AT_FDCWD, path, &how, 8)));
+  how.resolve = 0x8000;
+  printf("openat2 with an unknown restriction: %s\n", named(syscall(437, AT_FDCWD, path, &how, sizeof how)));
+  how.resolve = 0;
+  how.flags = 1ull << 40;
+  printf("openat2 with an unknown flag: %s\n", named(syscall(437, AT_FDCWD, path, &how, sizeof how)));
+  how.flags = O_RDONLY;
+  printf("openat2 of nothing: %s\n", named(syscall(437, AT_FDCWD, "/tmp/threads-none", &how, sizeof how)));
+  unlink(path);
+
+  struct waitv_entry entries[2] = {
+      {.value = 0, .address = (uint64_t)(uintptr_t)&waited_words[0], .flags = 2 /* FUTEX_32 */},
+      {.value = 0, .address = (uint64_t)(uintptr_t)&waited_words[1], .flags = 2},
+  };
+  struct timespec until;
+  clock_gettime(CLOCK_MONOTONIC, &until);
+  until.tv_nsec += 20 * 1000 * 1000;
+  if (until.tv_nsec >= 1000000000) {
+    until.tv_sec += 1;
+    until.tv_nsec -= 1000000000;
+  }
+  printf("futex_waitv with no wake: %s\n", named(syscall(449, entries, 2, 0, &until, CLOCK_MONOTONIC)));
+  entries[1].value = 5;
+  printf("futex_waitv with another value: %s\n", named(syscall(449, entries, 2, 0, NULL, 0)));
+  entries[1].value = 0;
+  printf("futex_waitv of none: %s\n", named(syscall(449, entries, 0, 0, NULL, 0)));
+  entries[0].flags = 0;
+  printf("futex_waitv of a futex of no size: %s\n", named(syscall(449, entries, 2, 0, NULL, 0)));
+  entries[0].flags = 2;
+  pthread_t waker;
+  pthread_create(&waker, NULL, wake_second, NULL);
+  printf("futex_waitv woken at: %ld\n", syscall(449, entries, 2, 0, NULL, 0));
+  pthread_join(waker, NULL);
+  return 0;
+}
+
 /* The C libraries word ENOMEM differently. */
 static const char *mapping(void *at) {
   if (at != MAP_FAILED) return "ok";
@@ -1116,6 +1224,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "sigio") == 0) return signal_driven();
   if (strcmp(mode, "admin") == 0) return administration();
   if (strcmp(mode, "memlimit") == 0) return memory_limits();
+  if (strcmp(mode, "newcalls") == 0) return newer_calls();
   if (strcmp(mode, "said") == 0) {
     printf("the new program: %s\n", argc > 2 ? argv[2] : "");
     return 0;

@@ -396,6 +396,28 @@ no new privileges: 0, set: ok, now 1
 and not unset: EINVAL
 `;
 
+/** `threads newcalls`: clone3, openat2, futex_waitv. */
+const NEWCALLS = `clone3 made a child: yes
+its tid was stored: yes
+its descriptor reports the end: 1
+it exited with: 7
+clone3 with a short structure: EINVAL
+clone3 with a signal among the flags: EINVAL
+clone3 with a stack of no size: EINVAL
+openat2 creates: ok
+with the mode: 600
+openat2 with a mode and nothing to create: EINVAL
+openat2 with a short structure: EINVAL
+openat2 with an unknown restriction: EINVAL
+openat2 with an unknown flag: EINVAL
+openat2 of nothing: ENOENT
+futex_waitv with no wake: ETIMEDOUT
+futex_waitv with another value: EAGAIN
+futex_waitv of none: EINVAL
+futex_waitv of a futex of no size: EINVAL
+futex_waitv woken at: 1
+`;
+
 /** `threads memlimit`: the limits on the heap and on the address space. */
 const MEMLIMIT = `no limit at first: yes
 a limit of 4 MiB on data: ok
@@ -550,6 +572,15 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["admin"], { encoding: "utf8" }).stdout, ADMIN, "admin on the host");
   }
   console.log("  ok the names of the system, the execution domain, the filesystem user, the kernel log, usage, swap");
+  assert.equal(await run("newcalls", []), NEWCALLS);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["newcalls"], { encoding: "utf8" }).stdout,
+      NEWCALLS,
+      "newcalls on the host"
+    );
+  }
+  console.log("  ok clone3 with a pidfd, openat2, futex_waitv");
   assert.equal(await run("memlimit", []), MEMLIMIT);
   if (process.platform === "linux") {
     assert.equal(
