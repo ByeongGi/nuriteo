@@ -15,16 +15,28 @@ import fs from "node:fs";
 
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
-import { alpineRoot, GCC_ROOT } from "../../../tooling/elf/toolchain.ts";
+import { Winsize } from "../../protocol/src/sys/index.ts";
+import { alpineRoot, GCC_ROOT, GIT_PACKAGES, VIM_PACKAGES } from "../../../tooling/elf/toolchain.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
-import { asRoot, bootMachine, drain, installRoot, shutdown, spawn, wait, type Machine } from "./harness.ts";
+import {
+  asRoot,
+  bootMachine,
+  drain,
+  hostProcess,
+  installRoot,
+  Lines,
+  shutdown,
+  spawn,
+  wait,
+  type Machine
+} from "./harness.ts";
 
 const { at: AT, open: O } = SYSCALL_FLAGS;
 const encoder = new TextEncoder();
 const ENV = ["PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/home/user", "TMPDIR=/tmp"];
 
 /** What gcc does not need to compile C: the link-time optimizer, plugin headers, and manual pages. */
-const LEFT_OUT = /(^|\/)(lto1|lto-dump)$|\/plugin\/|^usr\/share\//u;
+const LEFT_OUT = /(^|\/)(lto1|lto-dump)$|\/plugin\/|^usr\/share\/(?!(git-core|vim|terminfo)(\/|$))/u;
 
 const HELLO = `#include <math.h>
 #include <stdio.h>
@@ -57,6 +69,58 @@ clean:
 \trm -f hello hello.o
 `;
 
+/** A repository's life: made, committed to, changed, branched, merged, packed, cloned. */
+const GIT_SESSION = `set -e
+git init -q -b main repo
+cd repo
+git config user.name Tester
+git config user.email tester@example.com
+cp ../hello.c .
+git add hello.c
+git commit -q -m first
+echo '// more' >> hello.c
+git status --short
+git diff --stat
+git commit -q -am second
+git checkout -q -b side HEAD~1
+echo side > note
+git add note
+git commit -q -m 'on the side'
+git checkout -q main
+git merge -q --no-edit side
+git log --format=%s --first-parent
+git log --format=%s -n 1 side
+git rev-list --count HEAD
+git branch --list
+git gc -q
+git count-objects -v | grep -E '^(count|in-pack|packs)'
+git fsck --strict
+cd ..
+git clone -q repo copy
+git -C copy log --format=%s -n 1
+git -C copy show --stat --format= HEAD~1 | head -n 1
+`;
+
+const GIT_OUTPUT = [
+  " M hello.c",
+  " hello.c | 1 +",
+  " 1 file changed, 1 insertion(+)",
+  "Merge branch 'side'",
+  "second",
+  "first",
+  "on the side",
+  "4",
+  "* main",
+  "  side",
+  "count: 0",
+  // Four commits, the tree of each, and three files.
+  "in-pack: 11",
+  "packs: 1",
+  "Merge branch 'side'",
+  " hello.c | 1 +",
+  ""
+].join("\n");
+
 const fixtures = requireElfFixtures();
 const rv64 = await compileEmulator(fs.readFileSync(fixtures.emulator));
 // No built-in programs: every program of this machine is the distribution's.
@@ -72,12 +136,13 @@ async function run(as: Machine, argv: readonly string[], path: string): Promise<
 
 try {
   const root = await asRoot(machine);
-  const entries = alpineRoot().filter((entry) => !LEFT_OUT.test(entry.path));
+  const packages = [...GCC_ROOT, ...GIT_PACKAGES, ...VIM_PACKAGES];
+  const entries = alpineRoot(packages).filter((entry) => !LEFT_OUT.test(entry.path));
   let started = performance.now();
   await installRoot(root.shell, entries);
   const size = entries.reduce((sum, entry) => sum + (entry.kind === "file" ? entry.bytes.byteLength : 0), 0);
   console.log(
-    `  ok root unpacked ${entries.length} entries of ${GCC_ROOT.length} Alpine packages at / (${Math.round(size / 1e6)} MB, ${Math.round(performance.now() - started)} ms)`
+    `  ok root unpacked ${entries.length} entries of ${packages.length} Alpine packages at / (${Math.round(size / 1e6)} MB, ${Math.round(performance.now() - started)} ms)`
   );
 
   // Alpine's busybox takes its own path from its first argument.
@@ -127,7 +192,47 @@ try {
   console.log(
     `  ok make builds it from a Makefile, knows when it is up to date, and cleans (${Math.round(performance.now() - started)} ms)`
   );
+
+  started = performance.now();
+  assert.equal(await run(machine, ["sh", "-c", GIT_SESSION], "/bin/sh"), GIT_OUTPUT);
+  console.log(
+    `  ok git makes a repository, commits, shows what changed, branches, merges and packs (${Math.round(performance.now() - started)} ms)`
+  );
+
+  // vim on a terminal: it draws the whole screen, and what is typed goes into the file.
+  started = performance.now();
+  const terminal = await hostProcess(machine.client);
+  const { sys } = terminal;
+  const master = await sys.openat(AT.AT_FDCWD, "/dev/ptmx", O.O_RDWR | O.O_NOCTTY | O.O_CLOEXEC, 0);
+  await sys.ioctl(master, "TIOCSPTLCK", new Uint8Array(4));
+  const slave = `/dev/pts/${new DataView((await sys.ioctl(master, "TIOCGPTN")).buffer).getInt32(0, true)}`;
+  await sys.ioctl(master, "TIOCSWINSZ", Winsize.encode({ ws_row: 24, ws_col: 80, ws_xpixel: 0, ws_ypixel: 0 }));
+  const screen = new Lines(terminal.reader, master);
+  const type = (text: string): Promise<number> => sys.write(master, encoder.encode(text));
+  const vim = await sys.nuriteo_spawn(AT.AT_FDCWD, "/usr/bin/vim", {
+    argv: ["vim", "note.txt"],
+    envp: [...ENV, "TERM=xterm"],
+    setsid: true,
+    actions: [
+      { kind: "open", fd: 0, path: slave, flags: O.O_RDWR, mode: 0 },
+      { kind: "dup2", from: 0, to: 1 },
+      { kind: "dup2", from: 0, to: 2 },
+      { kind: "chdir", path: "/workspace" }
+    ]
+  });
+  const opened = await screen.until('"note.txt" [New]', 30_000);
+  assert.ok(opened.includes("\x1b[?1049h"), "vim switches to the other screen");
+  await type("ihello from vim\x1b");
+  await screen.until("hello from vim", 10_000);
+  await type(":s/vim/the editor/\r");
+  await screen.until("the editor", 10_000);
+  await type(":wq\r");
+  assert.deepEqual(await wait(terminal, vim), { kind: "exited", code: 0 });
+  assert.equal(await run(machine, ["cat", "/workspace/note.txt"], "/bin/cat"), "hello from the editor\n");
+  console.log(
+    `  ok vim draws a full screen on a terminal, edits what is typed and writes the file (${Math.round(performance.now() - started)} ms)`
+  );
 } finally {
   await shutdown(machine);
 }
-console.log("a distribution's root file system at /: busybox, gcc and make of Alpine Linux as packaged");
+console.log("a distribution's root file system at /: busybox, gcc, make, git and vim of Alpine Linux as packaged");
