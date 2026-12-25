@@ -576,8 +576,9 @@ static int attributes(void) {
   symlink(path, "threads-xattr-link");
   printf("through a link: %ld; on the link: %s\n", (long)getxattr("threads-xattr-link", "user.note", NULL, 0),
          failure(lsetxattr("threads-xattr-link", "user.note", "x", 1, 0)));
-  printf("remove: %s, again: %s\n", failure(removexattr(path, "user.note")),
-         failure(fremovexattr(fd, "user.note")));
+  /* One after the other: the order in which a call's arguments are worked out is the compiler's. */
+  const char *removed = failure(removexattr(path, "user.note"));
+  printf("remove: %s, again: %s\n", removed, failure(fremovexattr(fd, "user.note")));
   printf("left: %ld bytes of names\n", (long)listxattr(path, names, sizeof names));
   close(fd);
   unlink("threads-xattr-link");
