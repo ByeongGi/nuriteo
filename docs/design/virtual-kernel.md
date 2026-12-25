@@ -243,7 +243,7 @@ u32 in_len  u32 out_len       // 헤더 뒤에 붙는 바이트 길이
 처리기는 끝까지 실행되어 `SysOutcome`을 돌려준다. `Done`은 결과를 담고, `Blocked`는 호출을 재웠다는 뜻이며, `Exited`는 호출자가 끝났다는 뜻이다(`crates/system-core/src/wait.rs`).
 
 - **커널은 멈추지 않는다. 멈추는 것은 호출자다.** 프로세스 워커는 응답이 올 때까지 기다린다(7.2절).
-- **깨우면 처음부터 다시 실행한다.** 재운 호출은 (태스크, 슬롯)별로 프레임과 함께 보관된다. 대기 키(`Readable`, `Writable`, `ChildOf`, `Signal`, `Futex`)가 울리거나 기한이 지나면 같은 호출을 다시 실행한다.
+- **깨우면 처음부터 다시 실행한다.** 재운 호출은 (태스크, 슬롯)별로 프레임과 함께 보관된다. 대기 키(`Readable`, `Writable`, `ChildOf`, `Signal`, `Futex`, `Lock`, `Ipc`)가 울리거나 기한이 지나면 같은 호출을 다시 실행한다.
 - **부분 진행은 `Resume`에 남긴다.** 처음부터 다시 실행하는 것만으로는 틀리는 호출이 있다. 64 KiB 파이프에 1 MiB를 쓰는 `write`는 Linux에서 일부를 쓰고 계속 기다렸다가 전체 길이를 돌려준다. 처리기는 옮긴 만큼을 확정하고 `Resume::Written { done }`으로 재운다. 바깥으로의 `connect`는 호스트 요청을 한 번만 보내야 하므로 `Resume::Connecting`으로 표시한다.
 - **기한은 첫 실행에서 정한다.** `epoll_pwait`, `ppoll`, `nanosleep`, `futex`의 상대 시간 제한은 첫 실행 때 절대 시각으로 바꾼다. 다시 실행할 때 새로 계산하지 않는다.
 - **준비 상태는 밑의 객체에 속한다.** 대기 키의 `FileId`는 열린 파일이 아니라 파이프, eventfd, epoll 같은 객체를 가리킨다. 재운 `read` 중에 디스크립터가 닫혀도 Linux처럼 그 파일은 호출이 끝날 때까지 유지된다.
@@ -300,6 +300,16 @@ Linux의 시그널 번호 전체, 처리기, 마스크, `sigaltstack`, `rt_sigti
 Linux와 다른 점은 넷이다. id는 스레드가 아니라 프로세스의 것이다(libc가 어차피 모든 스레드에 적용한다). 보조 그룹은 32개까지다(Linux는 65536개). 실행 파일의 set-user-ID 비트는 `nosuid` 마운트처럼 무시한다. 능력(capability)은 따로 없고 uid 0이 전부를 가진다. `setfsuid`, `setfsgid`, `capget`, `capset`은 `ENOSYS`다.
 
 `HOME`은 커널이 정하지 않는다. 터미널과 Studio가 환경으로 넘기고, Node 계층은 환경에 없으면 `/etc/passwd`에서 읽는다.
+
+### 6.11 System V IPC
+
+메시지 큐(`msgget`, `msgsnd`, `msgrcv`, `msgctl`)와 세마포어 집합(`semget`, `semop`, `semtimedop`, `semctl`)은 커널의 객체다(`syscall/ipc.rs`). 키나 id로 찾고, 파일처럼 주인과 모드가 있다. 주인, 만든 사용자, 그룹, 그 밖의 순서로 읽기와 쓰기 비트를 보고 root는 모두 통과한다.
+
+기다림은 다른 호출과 같다. 큐가 찼거나, 찾는 종류의 메시지가 없거나, 세마포어가 모자라면 호출은 객체의 대기 키(`WaitKey::Ipc`)에 걸리고, 객체가 바뀔 때마다 처음부터 다시 돈다. `semop`의 연산들은 모두 될 때만 한꺼번에 일어난다. 객체를 지우면 기다리던 호출이 `EIDRM`으로 끝난다. `SEM_UNDO`로 한 연산은 프로세스가 끝날 때 되돌린다.
+
+프레임은 리눅스의 인자와 조금 다르다. 메시지의 종류와 본문을 따로 받고(리눅스는 `long` 뒤에 본문이 붙은 한 덩이다), `msgctl`과 `semctl`은 읽을 것과 쓸 것을 다른 인자로 받는다. ELF 실행기가 리눅스의 모양에서 옮긴다.
+
+리눅스와 다른 점: 세마포어 집합은 256개까지다. `MSG_COPY`와 `IPC_INFO` 계열 명령이 없다. IPC 이름 공간은 하나다. System V 공유 메모리와 POSIX 메시지 큐는 아직 없다.
 
 ## 7. 전송
 

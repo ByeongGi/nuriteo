@@ -1,0 +1,465 @@
+//! System V message queues and semaphore sets: keys, permissions, waiting, and what a process
+//! that ends gives back.
+
+#![cfg(feature = "kernel")]
+
+mod common;
+
+use common::{call, errno};
+use system_core::abi::{Errno, FrameBuilder, Timespec, nr};
+use system_core::host::{TestClock, TestHost};
+use system_core::wait::{Reply, Slot, SysOutcome};
+use system_core::{Kernel, Pid, ProcessImage, TaskId};
+
+const IPC_CREAT: i64 = 0o1000;
+const IPC_EXCL: i64 = 0o2000;
+const IPC_NOWAIT: i64 = 0o4000;
+const MSG_NOERROR: i64 = 0o10000;
+const SEM_UNDO: i16 = 0x1000;
+const IPC_RMID: i64 = 0;
+const IPC_STAT: i64 = 2;
+const GETVAL: i64 = 12;
+const GETALL: i64 = 13;
+const GETNCNT: i64 = 14;
+const GETZCNT: i64 = 15;
+const SETVAL: i64 = 16;
+const SETALL: i64 = 17;
+
+/// A kernel with two processes of the user and one of root.
+fn boot() -> (Kernel, TestClock, TaskId, TaskId, TaskId) {
+    let host = TestHost::default();
+    let clock = host.clock();
+    let mut kernel = Kernel::new(host);
+    let one = common::first(&mut kernel);
+    let two = common::first(&mut kernel);
+    let root = kernel
+        .create_process_as(Pid::INIT, ProcessImage::default(), true)
+        .expect("init exists");
+    (kernel, clock, one, two, root)
+}
+
+fn raw(kernel: &mut Kernel, task: TaskId, number: u32, args: &[i64]) -> i64 {
+    let mut frame = FrameBuilder::new(number, 1);
+    for (index, arg) in args.iter().enumerate() {
+        frame.arg(index, *arg);
+    }
+    call(kernel, task, &frame).0
+}
+
+fn send(id: i64, kind: i64, text: &[u8], flags: i64) -> Vec<u8> {
+    let mut frame = FrameBuilder::new(nr::MSGSND, 1);
+    frame
+        .arg(0, id)
+        .arg(1, kind)
+        .input(2, text)
+        .arg(3, i64::try_from(text.len()).expect("a short text"))
+        .arg(4, flags);
+    frame.build()
+}
+
+fn receive(id: i64, room: usize, kind: i64, flags: i64) -> Vec<u8> {
+    let mut frame = FrameBuilder::new(nr::MSGRCV, 1);
+    frame
+        .arg(0, id)
+        .output(1, room)
+        .arg(2, i64::try_from(room).expect("a small room"))
+        .arg(3, kind)
+        .arg(4, flags)
+        .output(5, 8);
+    frame.build()
+}
+
+fn done(outcome: SysOutcome) -> Reply {
+    match outcome {
+        SysOutcome::Done(reply) => reply,
+        other => panic!("expected a finished call, got {other:?}"),
+    }
+}
+
+/// The text and the type of a received message.
+fn message(reply: &Reply, room: usize) -> (Vec<u8>, i64) {
+    let length = usize::try_from(reply.ret).expect("a message was received");
+    let output = reply.output();
+    let kind = i64::from_le_bytes(output[room..room + 8].try_into().expect("eight bytes"));
+    (output[..length].to_vec(), kind)
+}
+
+fn operations(ops: &[(u16, i16, i16)]) -> Vec<u8> {
+    ops.iter()
+        .flat_map(|(index, change, flags)| {
+            [
+                index.to_le_bytes(),
+                change.to_le_bytes(),
+                flags.to_le_bytes(),
+            ]
+            .concat()
+        })
+        .collect()
+}
+
+fn semop(id: i64, ops: &[(u16, i16, i16)]) -> Vec<u8> {
+    let bytes = operations(ops);
+    let mut frame = FrameBuilder::new(nr::SEMOP, 1);
+    frame
+        .arg(0, id)
+        .input(1, &bytes)
+        .arg(2, i64::try_from(bytes.len()).expect("few operations"));
+    frame.build()
+}
+
+fn semctl(
+    kernel: &mut Kernel,
+    task: TaskId,
+    id: i64,
+    index: i64,
+    command: i64,
+    set: &[u8],
+) -> (i64, Vec<u8>) {
+    let mut frame = FrameBuilder::new(nr::SEMCTL, 1);
+    frame
+        .arg(0, id)
+        .arg(1, index)
+        .arg(2, command)
+        .input(3, set)
+        .arg(4, i64::try_from(set.len()).expect("a short input"))
+        .output(5, 512);
+    call(kernel, task, &frame)
+}
+
+fn value(kernel: &mut Kernel, task: TaskId, id: i64, index: i64) -> i64 {
+    semctl(kernel, task, id, index, GETVAL, &[]).0
+}
+
+#[test]
+fn a_key_names_one_queue_and_ipc_private_always_a_new_one() {
+    let (mut kernel, _, one, two, _) = boot();
+    let id = raw(&mut kernel, one, nr::MSGGET, &[7, IPC_CREAT | 0o666]);
+    assert!(id >= 0);
+    assert_eq!(raw(&mut kernel, two, nr::MSGGET, &[7, 0]), id);
+    assert_eq!(
+        raw(&mut kernel, two, nr::MSGGET, &[7, IPC_CREAT | 0o666]),
+        id
+    );
+    assert_eq!(
+        raw(
+            &mut kernel,
+            two,
+            nr::MSGGET,
+            &[7, IPC_CREAT | IPC_EXCL | 0o666]
+        ),
+        errno(Errno::EEXIST)
+    );
+    assert_eq!(
+        raw(&mut kernel, two, nr::MSGGET, &[8, 0]),
+        errno(Errno::ENOENT)
+    );
+    let private = raw(&mut kernel, one, nr::MSGGET, &[0, 0o600]);
+    assert_ne!(raw(&mut kernel, one, nr::MSGGET, &[0, 0o600]), private);
+}
+
+#[test]
+fn messages_come_out_by_type_and_a_short_room_is_an_error_or_a_cut() {
+    let (mut kernel, _, one, _, _) = boot();
+    let id = raw(&mut kernel, one, nr::MSGGET, &[0, 0o600]);
+    for (kind, text) in [(3, "three"), (1, "one"), (2, "two"), (1, "uno")] {
+        assert_eq!(
+            done(kernel.submit(one, Slot::Sync, send(id, kind, text.as_bytes(), 0))).ret,
+            0
+        );
+    }
+    let mut take = |kind: i64, flags: i64| {
+        let reply = done(kernel.submit(one, Slot::Sync, receive(id, 16, kind, flags)));
+        if reply.ret < 0 {
+            return Err(reply.ret);
+        }
+        let (text, kind) = message(&reply, 16);
+        Ok((String::from_utf8(text).expect("text"), kind))
+    };
+    assert_eq!(take(2, 0), Ok(("two".into(), 2)), "the first of a type");
+    assert_eq!(
+        take(-2, 0),
+        Ok(("one".into(), 1)),
+        "the lowest type up to 2"
+    );
+    assert_eq!(take(0, 0), Ok(("three".into(), 3)), "the first of any");
+    assert_eq!(take(5, IPC_NOWAIT), Err(errno(Errno::ENOMSG)));
+    let short = done(kernel.submit(one, Slot::Sync, receive(id, 2, 1, 0)));
+    assert_eq!(short.ret, errno(Errno::E2BIG), "the message stays");
+    let cut = done(kernel.submit(one, Slot::Sync, receive(id, 2, 1, MSG_NOERROR)));
+    assert_eq!(message(&cut, 2), (b"un".to_vec(), 1));
+    assert_eq!(
+        done(kernel.submit(one, Slot::Sync, send(id, 0, b"x", 0))).ret,
+        errno(Errno::EINVAL),
+        "a type is positive"
+    );
+}
+
+#[test]
+fn a_receiver_waits_for_a_message_and_a_sender_for_room() {
+    let (mut kernel, _, one, two, _) = boot();
+    let id = raw(&mut kernel, one, nr::MSGGET, &[0, 0o666]);
+    assert_eq!(
+        kernel.submit(two, Slot::Sync, receive(id, 8, 4, 0)),
+        SysOutcome::Blocked
+    );
+    // A message of another type wakes the receiver, which goes on waiting.
+    assert_eq!(
+        done(kernel.submit(one, Slot::Sync, send(id, 3, b"no", 0))).ret,
+        0
+    );
+    kernel.tick();
+    assert_eq!(kernel.completions().count(), 0);
+    assert_eq!(
+        done(kernel.submit(one, Slot::Sync, send(id, 4, b"yes", 0))).ret,
+        0
+    );
+    kernel.tick();
+    let replies: Vec<Reply> = kernel.completions().collect();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(message(&replies[0], 8), (b"yes".to_vec(), 4));
+
+    // The queue holds 16384 bytes: two messages of 8192 fill it.
+    let full = vec![0u8; 8192];
+    assert_eq!(
+        done(kernel.submit(one, Slot::Sync, receive(id, 8, 3, 0))).ret,
+        2
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            done(kernel.submit(one, Slot::Sync, send(id, 1, &full, 0))).ret,
+            0
+        );
+    }
+    assert_eq!(
+        done(kernel.submit(one, Slot::Sync, send(id, 1, b"more", IPC_NOWAIT))).ret,
+        errno(Errno::EAGAIN)
+    );
+    assert_eq!(
+        kernel.submit(two, Slot::Sync, send(id, 1, b"more", 0)),
+        SysOutcome::Blocked
+    );
+    assert_eq!(
+        done(kernel.submit(one, Slot::Sync, receive(id, 8192, 0, 0))).ret,
+        8192
+    );
+    kernel.tick();
+    let replies: Vec<Reply> = kernel.completions().collect();
+    assert_eq!(
+        replies.iter().map(|reply| reply.ret).collect::<Vec<_>>(),
+        [0]
+    );
+}
+
+#[test]
+fn removing_a_queue_ends_the_calls_that_wait_on_it() {
+    let (mut kernel, _, one, two, _) = boot();
+    let id = raw(&mut kernel, one, nr::MSGGET, &[0, 0o666]);
+    assert_eq!(
+        kernel.submit(two, Slot::Sync, receive(id, 8, 0, 0)),
+        SysOutcome::Blocked
+    );
+    let mut remove = FrameBuilder::new(nr::MSGCTL, 1);
+    remove
+        .arg(0, id)
+        .arg(1, IPC_RMID)
+        .input(2, &[])
+        .arg(3, 0)
+        .output(4, 120);
+    assert_eq!(call(&mut kernel, one, &remove).0, 0);
+    kernel.tick();
+    let replies: Vec<Reply> = kernel.completions().collect();
+    assert_eq!(
+        replies.iter().map(|reply| reply.ret).collect::<Vec<_>>(),
+        [errno(Errno::EIDRM)]
+    );
+    assert_eq!(
+        done(kernel.submit(one, Slot::Sync, receive(id, 8, 0, 0))).ret,
+        errno(Errno::EINVAL)
+    );
+}
+
+#[test]
+fn the_mode_of_a_queue_decides_who_may_use_it_and_its_owner_who_removes_it() {
+    let (mut kernel, _, one, _, root) = boot();
+    let id = raw(&mut kernel, root, nr::MSGGET, &[9, IPC_CREAT | 0o644]);
+    assert_eq!(
+        done(kernel.submit(one, Slot::Sync, send(id, 1, b"x", 0))).ret,
+        errno(Errno::EACCES),
+        "others may only read"
+    );
+    assert_eq!(
+        raw(&mut kernel, one, nr::MSGGET, &[9, 0o222]),
+        errno(Errno::EACCES)
+    );
+    assert_eq!(
+        done(kernel.submit(root, Slot::Sync, send(id, 1, b"x", 0))).ret,
+        0
+    );
+    assert_eq!(
+        done(kernel.submit(one, Slot::Sync, receive(id, 8, 0, 0))).ret,
+        1
+    );
+    let mut stat = FrameBuilder::new(nr::MSGCTL, 1);
+    stat.arg(0, id)
+        .arg(1, IPC_STAT)
+        .input(2, &[])
+        .arg(3, 0)
+        .output(4, 120);
+    let (ret, ds) = call(&mut kernel, one, &stat);
+    assert_eq!(ret, 0);
+    let field = |at: usize| u32::from_le_bytes(ds[at..at + 4].try_into().expect("four bytes"));
+    assert_eq!(
+        (field(0), field(4), field(20)),
+        (9, 0, 0o644),
+        "key, owner, mode"
+    );
+    let mut remove = FrameBuilder::new(nr::MSGCTL, 1);
+    remove
+        .arg(0, id)
+        .arg(1, IPC_RMID)
+        .input(2, &[])
+        .arg(3, 0)
+        .output(4, 120);
+    assert_eq!(call(&mut kernel, one, &remove).0, errno(Errno::EPERM));
+    assert_eq!(call(&mut kernel, root, &remove).0, 0);
+}
+
+#[test]
+fn the_operations_of_one_semop_happen_together_or_not_at_all() {
+    let (mut kernel, _, one, two, _) = boot();
+    let id = raw(&mut kernel, one, nr::SEMGET, &[0, 2, 0o666]);
+    assert_eq!(
+        raw(&mut kernel, one, nr::SEMGET, &[0, 0, 0o666]),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(semctl(&mut kernel, one, id, 0, SETALL, &[2, 0, 0, 0]).0, 0);
+    // The second operation cannot be done, so the first is not either.
+    let both = semop(id, &[(0, -1, 0), (1, -1, 0)]);
+    assert_eq!(kernel.submit(two, Slot::Sync, both), SysOutcome::Blocked);
+    assert_eq!(value(&mut kernel, one, id, 0), 2);
+    assert_eq!(semctl(&mut kernel, one, id, 1, GETNCNT, &[]).0, 1);
+    assert_eq!(semctl(&mut kernel, one, id, 0, GETNCNT, &[]).0, 0);
+    assert_eq!(
+        done(kernel.submit(one, Slot::Sync, semop(id, &[(1, 1, 0)]))).ret,
+        0
+    );
+    kernel.tick();
+    assert_eq!(
+        kernel
+            .completions()
+            .map(|reply| reply.ret)
+            .collect::<Vec<_>>(),
+        [0]
+    );
+    let (_, all) = semctl(&mut kernel, one, id, 0, GETALL, &[]);
+    assert_eq!(all[..4], [1, 0, 0, 0]);
+    assert_eq!(semctl(&mut kernel, one, id, 1, GETNCNT, &[]).0, 0);
+    assert_eq!(
+        done(kernel.submit(one, Slot::Sync, semop(id, &[(1, -1, 0o4000)]))).ret,
+        errno(Errno::EAGAIN),
+        "IPC_NOWAIT"
+    );
+    assert_eq!(
+        done(kernel.submit(one, Slot::Sync, semop(id, &[(2, 1, 0)]))).ret,
+        errno(Errno::EFBIG)
+    );
+    assert_eq!(
+        semctl(&mut kernel, one, id, 0, SETVAL, &40000i32.to_le_bytes()).0,
+        errno(Errno::ERANGE)
+    );
+}
+
+#[test]
+fn a_wait_for_zero_ends_when_the_semaphore_reaches_it() {
+    let (mut kernel, _, one, two, _) = boot();
+    let id = raw(&mut kernel, one, nr::SEMGET, &[0, 1, 0o666]);
+    assert_eq!(
+        semctl(&mut kernel, one, id, 0, SETVAL, &1i32.to_le_bytes()).0,
+        0
+    );
+    assert_eq!(
+        kernel.submit(two, Slot::Sync, semop(id, &[(0, 0, 0)])),
+        SysOutcome::Blocked
+    );
+    assert_eq!(semctl(&mut kernel, one, id, 0, GETZCNT, &[]).0, 1);
+    assert_eq!(
+        done(kernel.submit(one, Slot::Sync, semop(id, &[(0, -1, 0)]))).ret,
+        0
+    );
+    kernel.tick();
+    assert_eq!(
+        kernel
+            .completions()
+            .map(|reply| reply.ret)
+            .collect::<Vec<_>>(),
+        [0]
+    );
+}
+
+#[test]
+fn semtimedop_gives_up_at_its_time() {
+    let (mut kernel, clock, one, _, _) = boot();
+    let id = raw(&mut kernel, one, nr::SEMGET, &[0, 1, 0o666]);
+    let bytes = operations(&[(0, -1, 0)]);
+    let mut time = vec![0; Timespec::SIZE];
+    Timespec {
+        tv_sec: 2,
+        tv_nsec: 0,
+    }
+    .encode(&mut time);
+    let mut frame = FrameBuilder::new(nr::SEMTIMEDOP, 1);
+    frame.arg(0, id).input(1, &bytes).arg(2, 6).input(3, &time);
+    assert_eq!(
+        kernel.submit(one, Slot::Sync, frame.build()),
+        SysOutcome::Blocked
+    );
+    let wake = clock.wake_request().expect("the kernel asked for a wakeup");
+    clock.advance_to(wake);
+    kernel.tick();
+    assert_eq!(
+        kernel
+            .completions()
+            .map(|reply| reply.ret)
+            .collect::<Vec<_>>(),
+        [errno(Errno::EAGAIN)]
+    );
+}
+
+#[test]
+fn what_a_process_did_with_sem_undo_is_taken_back_when_it_ends() {
+    let (mut kernel, _, one, two, _) = boot();
+    let id = raw(&mut kernel, one, nr::SEMGET, &[0, 1, 0o666]);
+    assert_eq!(
+        semctl(&mut kernel, one, id, 0, SETVAL, &1i32.to_le_bytes()).0,
+        0
+    );
+    // The second process takes the semaphore, as a lock, and ends without giving it back.
+    assert_eq!(
+        done(kernel.submit(two, Slot::Sync, semop(id, &[(0, -1, SEM_UNDO)]))).ret,
+        0
+    );
+    assert_eq!(value(&mut kernel, one, id, 0), 0);
+    assert_eq!(
+        kernel.submit(one, Slot::Sync, semop(id, &[(0, -1, 0)])),
+        SysOutcome::Blocked
+    );
+    let mut exit = FrameBuilder::new(nr::EXIT_GROUP, 1);
+    exit.arg(0, 0);
+    assert_eq!(
+        kernel.submit(two, Slot::Sync, exit.build()),
+        SysOutcome::Exited
+    );
+    kernel.tick();
+    assert_eq!(
+        kernel
+            .completions()
+            .map(|reply| reply.ret)
+            .collect::<Vec<_>>(),
+        [0]
+    );
+    assert_eq!(
+        value(&mut kernel, one, id, 0),
+        0,
+        "the waiter took what came back"
+    );
+}

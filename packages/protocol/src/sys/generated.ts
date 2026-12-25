@@ -1153,7 +1153,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 132 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 140 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
   getcwd_bytes(size: number): Uint8Array;
@@ -1257,6 +1257,14 @@ export type Sys = {
   getegid(): number;
   gettid(): number;
   sysinfo(): Sysinfo;
+  msgget(key: number, msgflg: number): number;
+  msgctl(msqid: number, cmd: number, set: Uint8Array): Uint8Array;
+  msgrcv(msqid: number, msgsz: number, msgtyp: number, msgflg: number): { readonly mtext: Uint8Array; readonly mtype: bigint };
+  msgsnd(msqid: number, mtype: number, mtext: Uint8Array, msgflg: number): void;
+  semget(key: number, nsems: number, semflg: number): number;
+  semctl(semid: number, semnum: number, cmd: number, set: Uint8Array): { readonly value: number; readonly out: Uint8Array };
+  semtimedop(semid: number, sops: Uint8Array, timeout: Timespec | null): void;
+  semop(semid: number, sops: Uint8Array): void;
   socket(domain: number, type: number, protocol: number): number;
   socketpair(domain: number, type: number, protocol: number): [number, number];
   bind(fd: number, addr: SockAddr): void;
@@ -1977,6 +1985,72 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     179,
     (_room) => [output(Sysinfo.size)],
     (result) => Sysinfo.decode(outputAt(result, 0))
+  ),
+  msgget: spec<Sys["msgget"]>(
+    186,
+    (_room, [key, msgflg]) => [key, msgflg],
+    (result) => result.value
+  ),
+  msgctl: spec<Sys["msgctl"]>(
+    187,
+    (room, [msqid, cmd, set]) => {
+      const set_ = fitBytes(set, room - 120);
+      return [msqid, cmd, input(set_), set_.byteLength, output(120)];
+    },
+    (result) => outputAt(result, 0).slice()
+  ),
+  msgrcv: spec<Sys["msgrcv"]>(
+    188,
+    (room, [msqid, msgsz, msgtyp, msgflg]) => {
+      const msgsz_ = fit(msgsz, room - 8);
+      return [msqid, output(msgsz_), msgsz_, msgtyp, msgflg, output(8)];
+    },
+    (result) => ({ mtext: written(result, 0), mtype: u64(fields(outputAt(result, 1)), 0) })
+  ),
+  msgsnd: spec<Sys["msgsnd"]>(
+    189,
+    (room, [msqid, mtype, mtext, msgflg]) => {
+      const mtext_ = fitBytes(mtext, room);
+      return [msqid, mtype, input(mtext_), mtext_.byteLength, msgflg];
+    },
+    () => undefined
+  ),
+  semget: spec<Sys["semget"]>(
+    190,
+    (_room, [key, nsems, semflg]) => [key, nsems, semflg],
+    (result) => result.value
+  ),
+  semctl: spec<Sys["semctl"]>(
+    191,
+    (room, [semid, semnum, cmd, set]) => {
+      const set_ = fitBytes(set, room - 512);
+      return [semid, semnum, cmd, input(set_), set_.byteLength, output(512)];
+    },
+    (result) => ({ value: result.value, out: outputAt(result, 0).slice() }),
+    {
+      index: 3,
+      rest: ([semid, semnum, cmd, set], n) => {
+        const left = advanceBytes(set, n);
+        return left === undefined ? undefined : [semid, semnum, cmd, left];
+      }
+    }
+  ),
+  semtimedop: spec<Sys["semtimedop"]>(
+    192,
+    (room, [semid, sops, timeout]) => {
+      const timeout_ = timeout === null ? null : Timespec.encode(timeout);
+      const sops_ = fitBytes(sops, room - (timeout_?.byteLength ?? 0));
+      return [semid, input(sops_), sops_.byteLength, timeout_ === null ? 0 : input(timeout_)];
+    },
+    () => undefined
+  ),
+  semop: spec<Sys["semop"]>(
+    193,
+    (room, [semid, sops]) => {
+      const sops_ = fitBytes(sops, room);
+      return [semid, input(sops_), sops_.byteLength];
+    },
+    () => undefined
   ),
   socket: spec<Sys["socket"]>(
     198,

@@ -98,6 +98,8 @@ pub enum WaitKey {
     Futex(FutexKey),
     /// A record lock on the inode was dropped or weakened.
     Lock(InodeId),
+    /// The System V queue or semaphore set with this id changed or was removed.
+    Ipc(i32),
 }
 
 /// The two wait queues of a pollable object, with the count of wakeups each has seen.

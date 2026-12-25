@@ -1245,6 +1245,98 @@ function truncate(host: ElfHost): number {
   }
 }
 
+/** System V IPC: the commands, and the sizes of what they read and write. */
+const IPC = {
+  RMID: 0,
+  SET: 1,
+  STAT: 2,
+  /** The mark of the 64-bit structures on a command, which are the only ones here. */
+  IPC_64: 0x100,
+  GETALL: 13,
+  SETVAL: 16,
+  SETALL: 17,
+  MSQID: 120,
+  SEMID: 88,
+  SEMBUF: 6,
+  /** The longest text of a message (`MSGMAX`). */
+  MSGMAX: 8192,
+  /** The room for what `semctl` writes: the kernel's limit of semaphores in a set, two bytes each. */
+  SEM_OUT: 512
+} as const;
+
+/** `msgsnd`: Linux's message is a `long` type followed by the text; the kernel takes them apart. */
+function msgsnd(host: ElfHost): number {
+  const [message, length] = [host.ptr(1), host.count(2)];
+  if (length > IPC.MSGMAX) return -ERRNO.EINVAL;
+  const kind = host.fields(message, 8).getBigInt64(0, true);
+  return host.invoke(NR.msgsnd, [host.int(0), kind, input(host.span(message + 8, length)), length, host.int(4)]);
+}
+
+function msgrcv(host: ElfHost): number {
+  const message = host.ptr(1);
+  // No message is longer than `MSGMAX`, whatever room the program says it has.
+  const room = Math.min(host.count(2), IPC.MSGMAX);
+  host.span(message, 8 + room);
+  return host.invoke(
+    NR.msgrcv,
+    [host.int(0), output(room), room, host.wide(3), host.int(4), output(8)],
+    [
+      { addr: message + 8, length: room, written: "ret", unit: 1 },
+      { addr: message, length: 8, written: "all", unit: 1 }
+    ]
+  );
+}
+
+function msgctl(host: ElfHost): number {
+  const [command, buffer] = [host.int(1) & ~IPC.IPC_64, host.ptr(2)];
+  const set = command === IPC.SET ? host.span(buffer, IPC.MSQID) : new Uint8Array(0);
+  const outs: Out[] = command === IPC.STAT ? [{ addr: buffer, length: IPC.MSQID, written: "all", unit: 1 }] : [];
+  if (command === IPC.STAT) host.span(buffer, IPC.MSQID);
+  return host.invoke(NR.msgctl, [host.int(0), command, input(set), set.byteLength, output(IPC.MSQID)], outs);
+}
+
+/**
+ * `semctl`: the fourth argument is a value for `SETVAL` and a pointer for the commands that
+ * read or write memory. `GETALL` and `SETALL` move one `unsigned short` for each semaphore
+ * of the set, which `IPC_STAT` tells.
+ */
+function semctl(host: ElfHost): number {
+  const [id, number, command] = [host.int(0), host.int(1), host.int(2) & ~IPC.IPC_64];
+  const call = (set: Uint8Array, outs: readonly Out[]): number =>
+    host.invoke(NR.semctl, [id, number, command, input(set), set.byteLength, output(IPC.SEM_OUT)], outs);
+  const none = new Uint8Array(0);
+  if (command === IPC.SETVAL) {
+    const value = new Uint8Array(4);
+    new DataView(value.buffer).setInt32(0, host.int(3), true);
+    return call(value, []);
+  }
+  if (command !== IPC.STAT && command !== IPC.SET && command !== IPC.GETALL && command !== IPC.SETALL) {
+    return call(none, []);
+  }
+  const buffer = host.ptr(3);
+  if (command === IPC.SET) return call(host.span(buffer, IPC.SEMID), []);
+  if (command === IPC.STAT) {
+    host.span(buffer, IPC.SEMID);
+    return call(none, [{ addr: buffer, length: IPC.SEMID, written: "all", unit: 1 }]);
+  }
+  const { out } = host.sys.semctl(id, 0, IPC.STAT, none);
+  const bytes = Number(new DataView(out.buffer, out.byteOffset).getBigUint64(64, true)) * 2;
+  host.span(buffer, bytes);
+  if (command === IPC.SETALL) return call(host.span(buffer, bytes), []);
+  return call(none, [{ addr: buffer, length: bytes, written: "all", unit: 1 }]);
+}
+
+/** `semop` and `semtimedop`: the operations are `sembuf` records of six bytes. */
+function semop(host: ElfHost, timed: boolean): number {
+  const count = host.count(2);
+  if (count > 0xffff) return -ERRNO.E2BIG;
+  const operations = host.span(host.ptr(1), count * IPC.SEMBUF);
+  const args: FrameArg[] = [host.int(0), input(operations), operations.byteLength];
+  if (!timed) return host.invoke(NR.semop, args);
+  const timeout = host.ptr(3);
+  return host.invoke(NR.semtimedop, [...args, timeout === 0 ? 0 : timespecAt(host, timeout)]);
+}
+
 const nothing: Call = () => 0;
 
 /** The Linux names of the calls by number, for the report of a call the kernel lacks. */
@@ -1359,6 +1451,14 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     }
   ],
   [NR.futex, futex],
+  [NR.msgget, pass(NR.msgget, "i", "i")],
+  [NR.msgsnd, msgsnd],
+  [NR.msgrcv, msgrcv],
+  [NR.msgctl, msgctl],
+  [NR.semget, pass(NR.semget, "i", "i", "i")],
+  [NR.semctl, semctl],
+  [NR.semop, (host) => semop(host, false)],
+  [NR.semtimedop, (host) => semop(host, true)],
   [NR.nanosleep, (host) => host.invoke(NR.nanosleep, [timespecAt(host, host.ptr(0)), 0])],
   [NR.clock_gettime, pass(NR.clock_gettime, "i", { out: 16 })],
   [NR.clock_getres, pass(NR.clock_getres, "i", { out: 16, nullable: true })],
