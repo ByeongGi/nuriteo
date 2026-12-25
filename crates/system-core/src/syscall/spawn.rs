@@ -115,6 +115,7 @@ impl Cx<'_> {
         let process = self.proc_mut();
         process.fds = table;
         process.actions = process.actions.exec();
+        process.timers.exec();
         process.image = image.clone();
     }
 

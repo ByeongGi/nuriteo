@@ -16,6 +16,7 @@ mod spawn;
 mod stat;
 mod system;
 mod time;
+mod timer;
 mod tty;
 
 use std::cell::Cell;
@@ -194,6 +195,15 @@ impl Cx<'_> {
             Syscall::Uname(a) => cx.uname(a.buf),
             Syscall::Sysinfo(a) => cx.sysinfo(a.info),
             Syscall::Times(a) => cx.times(a.buf),
+            Syscall::Getitimer(a) => cx.getitimer(a.which, a.curr_value),
+            Syscall::Setitimer(a) => cx.setitimer(a.which, a.new_value, a.old_value),
+            Syscall::TimerCreate(a) => cx.timer_create(a.clockid, a.sevp, a.timerid),
+            Syscall::TimerGettime(a) => cx.timer_gettime(a.timerid, a.curr_value),
+            Syscall::TimerGetoverrun(a) => cx.timer_getoverrun(a.timerid),
+            Syscall::TimerSettime(a) => {
+                cx.timer_settime(a.timerid, a.flags, a.new_value, a.old_value)
+            }
+            Syscall::TimerDelete(a) => cx.timer_delete(a.timerid),
             Syscall::Getgroups(a) => cx.getgroups(a.size, a.list),
             Syscall::Getrandom(a) => cx.getrandom(a.buf),
             Syscall::ClockGettime(a) => cx.clock_gettime(a.clockid, a.tp),

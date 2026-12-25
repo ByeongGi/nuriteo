@@ -128,7 +128,8 @@ const USED_COUNT = 7;
 const CODE_GENERATION = 8;
 const MERGES = 9;
 const REPORT = 10;
-const RANGES = 11;
+const REPORT_CALLS = 11;
+const RANGES = 12;
 /**
  * Ranges each set can hold. A set this fragmented takes a program that maps thousands of
  * regions and frees every other one; `mmap` then fails with no room.
@@ -182,6 +183,15 @@ export class Space {
 
   set report(value: boolean) {
     Atomics.store(this.#state, REPORT, value ? 1 : 0);
+  }
+
+  /** Whether a thread says which system calls it made that the kernel lacks, as it makes them. */
+  get reportCalls(): boolean {
+    return Atomics.load(this.#state, REPORT_CALLS) !== 0;
+  }
+
+  set reportCalls(value: boolean) {
+    Atomics.store(this.#state, REPORT_CALLS, value ? 1 : 0);
   }
 
   /** Moves when translated code may no longer be what the memory holds. */

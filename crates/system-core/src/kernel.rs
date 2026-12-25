@@ -169,6 +169,9 @@ impl Kernel {
     pub fn tick(&mut self) {
         let now = self.host.monotonic();
         self.waits.expire(now);
+        for (target, signal, info) in self.tasks.expire_timers(now) {
+            self.sys().send(target, signal, info);
+        }
         if self.upkeep.is_some_and(|at| at <= now) {
             self.upkeep = match self.vfs.maintain() {
                 Ok(true) => Some(crate::time::add(now, UPKEEP_GAP)),
@@ -684,10 +687,11 @@ impl Kernel {
         if self.upkeep.is_none() && self.vfs.uncommitted() {
             self.upkeep = Some(crate::time::add(self.host.monotonic(), COMMIT_INTERVAL));
         }
-        let next = match (self.waits.earliest_deadline(), self.upkeep) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        let timers = self.tasks.timer_wake(self.host.monotonic());
+        let next = [self.waits.earliest_deadline(), self.upkeep, timers]
+            .into_iter()
+            .flatten()
+            .min();
         if let Some(at) = next
             && next != self.waits.armed
         {

@@ -3,6 +3,7 @@
 pub(crate) mod control;
 pub(crate) mod cpu;
 pub(crate) mod signal;
+pub(crate) mod timer;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -264,6 +265,7 @@ pub(crate) struct Process {
     pub(crate) ended_cpu: Timespec,
     /// CPU time of the children this process waited for, and of theirs: `cutime`.
     pub(crate) children_cpu: Timespec,
+    pub(crate) timers: timer::Timers,
 }
 
 impl Process {
@@ -357,6 +359,7 @@ impl Tasks {
                 tty_old_pgrp: None,
                 ended_cpu: Timespec::default(),
                 children_cpu: Timespec::default(),
+                timers: timer::Timers::default(),
             },
         );
         tasks
@@ -400,6 +403,7 @@ impl Tasks {
             tty_old_pgrp: None,
             ended_cpu: Timespec::default(),
             children_cpu: Timespec::default(),
+            timers: timer::Timers::default(),
         };
         self.processes.insert(pid, process);
         self.tasks

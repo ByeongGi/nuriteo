@@ -1017,8 +1017,9 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 **커널과 프로세스**
 
 - `fork`, `clone`, `execve`가 없다. 프로세스는 `nuriteo_spawn`으로만 만든다. `fork`에 의존하는 JS 도구는 동작하지 않는다.
-- `timerfd_*`, `pselect6`, `mknodat`, `flock`, `fallocate`, `sendfile`, `splice`, `copy_file_range`, `memfd_create`, `setitimer`는 `ENOSYS`다. 그래서 `mkfifo`와 장치 파일이 없다. libuv는 `timerfd`와 `pselect6`을 쓰지 않는다. 전체 목록은 `packages/protocol/syscall-status.md`에 있다.
+- `timerfd_*`, `pselect6`, `mknodat`, `flock`, `fallocate`, `sendfile`, `splice`, `copy_file_range`, `memfd_create`는 `ENOSYS`다. 그래서 `mkfifo`와 장치 파일이 없다. libuv는 `timerfd`와 `pselect6`을 쓰지 않는다. 전체 목록은 `packages/protocol/syscall-status.md`에 있다.
 - wasm 실행기는 WASI preview 1 명령과 WALI 프로그램을 돌린다. WASI에는 작업 디렉터리, 프로세스 생성, 시그널 처리기, 소켓이 없다. WALI 쪽은 `posix_spawn`과 `vfork` 식 `fork`+`exec`로 자식을 만들고 git이 호스트와 같고(`pnpm test:wali-git`) Rust 프로그램도 돈다(`pnpm test:wali-rust`). 스레드가 있다. 일반 `fork`와 `epoll`이 아직 없다([G3 계획](virtual-kernel-g3.md) 4절, 5절). ELF 실행기는 riscv64 바이너리를 해석기로 돌린다. 진짜 `fork`와 `execve`, 스레드가 있다. 페이지 보호와 JIT는 없다([G4 계획](virtual-kernel-g4.md) 6절).
+- POSIX 타이머(`timer_create` 계열)와 간격 타이머(`setitimer`, `getitimer`)가 있다. 타이머는 단조 시계나 CPU 시간으로 간다. 벽시계로 만든 타이머의 절대 시각은 설정할 때 단조 시각으로 바꿔 둔다. 리눅스와 다른 점은 둘이다. 넘침(`timer_getoverrun`, `si_overrun`)은 한 번의 만료 처리에서 놓친 횟수만 세고, 시그널이 대기 중인 동안 다시 만료된 횟수는 더하지 않는다. 커널이 사용자 시간과 시스템 시간을 가르지 않아 `ITIMER_VIRTUAL`과 `ITIMER_PROF`가 같은 CPU 시간으로 간다.
 - 시스템 콜 없이 도는 JS 무한 루프는 `SIGINT`를 받지 못한다. `SIGKILL`만 끝낸다.
 - 한 파일은 1 GiB까지다.
 - 한 프로젝트는 한 탭에서만 열린다. 두 번째 탭은 `held-elsewhere`를 받는다.

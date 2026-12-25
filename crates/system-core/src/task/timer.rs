@@ -1,0 +1,333 @@
+//! Timers of a process: the POSIX timers of `timer_create` and the three interval timers of
+//! `setitimer`.
+//!
+//! A timer counts monotonic time or CPU time. One set on the wall clock keeps a monotonic
+//! deadline fixed when it is set, as `clock_nanosleep` does, so a later change of the wall
+//! clock does not move it.
+
+use std::collections::BTreeMap;
+
+use super::control::Target;
+use super::signal::{Signal, info};
+use super::{Pid, TaskId, Tasks};
+use crate::abi::{Siginfo, Timespec, signal as sig};
+use crate::time::{add, remaining};
+
+const NANOS: i128 = 1_000_000_000;
+
+/// The shortest wait before a timer on CPU time is looked at again.
+const CPU_GRAIN: i128 = 1_000_000;
+
+/// The most POSIX timers one process has.
+pub(crate) const MAX_TIMERS: usize = 1024;
+
+fn nanos(time: Timespec) -> i128 {
+    i128::from(time.tv_sec) * NANOS + i128::from(time.tv_nsec)
+}
+
+fn from_nanos(nanos: i128) -> Timespec {
+    match i64::try_from(nanos / NANOS) {
+        Ok(tv_sec) => Timespec {
+            tv_sec,
+            tv_nsec: i64::try_from(nanos % NANOS).expect("less than a second"),
+        },
+        Err(_) => Timespec {
+            tv_sec: i64::MAX,
+            tv_nsec: 0,
+        },
+    }
+}
+
+/// The time a timer counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Clock {
+    Monotonic,
+    /// CPU time of every thread of the process.
+    Process,
+    /// CPU time of one thread.
+    Thread(TaskId),
+}
+
+/// A timer of a process: one of the interval timers, or a POSIX timer by its id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TimerId {
+    Real,
+    Virtual,
+    Prof,
+    Posix(i32),
+}
+
+/// What a timer does when it expires.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Notify {
+    /// `SIGEV_NONE`: the timer only counts.
+    None,
+    /// `SIGEV_SIGNAL`, or `SIGEV_THREAD_ID` with a task: a signal that carries `value`.
+    Signal {
+        signal: Signal,
+        value: u64,
+        task: Option<TaskId>,
+    },
+    /// An interval timer's signal, which comes from the kernel.
+    Interval(Signal),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Timer {
+    pub(crate) clock: Clock,
+    /// Made on a wall clock: an absolute time it is set to is a wall time.
+    pub(crate) wall: bool,
+    pub(crate) notify: Notify,
+    /// The time between expirations; zero for a timer that expires once.
+    pub(crate) interval: Timespec,
+    /// When it next expires, on its clock; `None` while disarmed.
+    pub(crate) expiry: Option<Timespec>,
+    /// Expirations the last signal stood for besides the first: `timer_getoverrun`.
+    pub(crate) overrun: i32,
+}
+
+impl Timer {
+    pub(crate) fn new(clock: Clock, notify: Notify) -> Self {
+        Self {
+            clock,
+            wall: false,
+            notify,
+            interval: Timespec::default(),
+            expiry: None,
+            overrun: 0,
+        }
+    }
+
+    /// Time until it expires when its clock reads `now`: zero while disarmed, and never zero
+    /// while armed, as Linux reports a timer that is due.
+    pub(crate) fn left(&self, now: Timespec) -> Timespec {
+        match self.expiry {
+            None => Timespec::default(),
+            Some(at) if at <= now => Timespec {
+                tv_sec: 0,
+                tv_nsec: 1,
+            },
+            Some(at) => remaining(at, now),
+        }
+    }
+
+    /// The expirations up to `now` on its clock, after which it is armed for the next one or
+    /// disarmed.
+    fn expire(&mut self, now: Timespec) -> Option<i128> {
+        let at = self.expiry.filter(|at| *at <= now)?;
+        let step = nanos(self.interval);
+        if step == 0 {
+            self.expiry = None;
+            return Some(1);
+        }
+        let count = nanos(remaining(now, at)) / step + 1;
+        self.expiry = Some(add(at, from_nanos(count * step)));
+        Some(count)
+    }
+}
+
+/// The timers of one process. A child of `fork` starts with none.
+#[derive(Debug, Default)]
+pub(crate) struct Timers {
+    timers: BTreeMap<TimerId, Timer>,
+}
+
+impl Timers {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.timers.is_empty()
+    }
+
+    pub(crate) fn get(&self, id: TimerId) -> Option<&Timer> {
+        self.timers.get(&id)
+    }
+
+    pub(crate) fn get_mut(&mut self, id: TimerId) -> Option<&mut Timer> {
+        self.timers.get_mut(&id)
+    }
+
+    pub(crate) fn insert(&mut self, id: TimerId, timer: Timer) {
+        self.timers.insert(id, timer);
+    }
+
+    pub(crate) fn remove(&mut self, id: TimerId) -> Option<Timer> {
+        self.timers.remove(&id)
+    }
+
+    /// The lowest id no POSIX timer has, or `None` when the process has as many as it may.
+    pub(crate) fn free_id(&self) -> Option<i32> {
+        let used = self
+            .timers
+            .keys()
+            .filter(|id| matches!(id, TimerId::Posix(_)))
+            .count();
+        if used >= MAX_TIMERS {
+            return None;
+        }
+        (0..).find(|id| !self.timers.contains_key(&TimerId::Posix(*id)))
+    }
+
+    /// What `execve` keeps: the interval timers. POSIX timers are deleted.
+    pub(crate) fn exec(&mut self) {
+        self.timers.retain(|id, _| !matches!(id, TimerId::Posix(_)));
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.timers.clear();
+    }
+}
+
+impl Tasks {
+    /// What `clock` of process `pid` reads at monotonic `now`; `None` for a thread that ended.
+    pub(crate) fn timer_clock(&self, pid: Pid, clock: Clock, now: Timespec) -> Option<Timespec> {
+        match clock {
+            Clock::Monotonic => Some(now),
+            Clock::Process => self.get(pid).map(|process| self.cpu_time(process, now)),
+            Clock::Thread(task) => self.task(task).map(|task| task.cpu.used(now)),
+        }
+    }
+
+    /// The monotonic time at which a timer may next be due. A timer on CPU time is looked at
+    /// again when the threads it counts could have run for what it has left, and not at all
+    /// while none of them runs.
+    pub(crate) fn timer_wake(&self, now: Timespec) -> Option<Timespec> {
+        self.processes()
+            .filter(|process| !process.timers.is_empty())
+            .flat_map(|process| {
+                process.timers.timers.values().filter_map(|timer| {
+                    let at = timer.expiry?;
+                    let running =
+                        |task: &TaskId| self.task(*task).is_some_and(|task| !task.cpu.is_parked());
+                    let threads = match timer.clock {
+                        Clock::Monotonic => return Some(at),
+                        Clock::Process => process.tasks.iter().filter(|task| running(task)).count(),
+                        Clock::Thread(task) => usize::from(running(&task)),
+                    };
+                    if threads == 0 {
+                        return None;
+                    }
+                    let read = self.timer_clock(process.pid, timer.clock, now)?;
+                    let left = nanos(remaining(at, read)) / i128::try_from(threads).unwrap_or(1);
+                    Some(add(now, from_nanos(left.max(CPU_GRAIN))))
+                })
+            })
+            .min()
+    }
+
+    /// Expires every timer that is due at monotonic `now` and returns the signals to send.
+    pub(crate) fn expire_timers(&mut self, now: Timespec) -> Vec<(Target, Signal, Siginfo)> {
+        let due: Vec<(Pid, TimerId, Timespec)> = self
+            .processes()
+            .flat_map(|process| {
+                process.timers.timers.iter().filter_map(|(id, timer)| {
+                    let read = self.timer_clock(process.pid, timer.clock, now)?;
+                    timer
+                        .expiry
+                        .is_some_and(|at| at <= read)
+                        .then_some((process.pid, *id, read))
+                })
+            })
+            .collect();
+        let mut signals = Vec::new();
+        for (pid, id, read) in due {
+            let Some(timer) = self
+                .get_mut(pid)
+                .and_then(|process| process.timers.get_mut(id))
+            else {
+                continue;
+            };
+            let Some(count) = timer.expire(read) else {
+                continue;
+            };
+            let overrun = i32::try_from(count - 1).unwrap_or(i32::MAX);
+            timer.overrun = overrun;
+            match timer.notify {
+                Notify::None => {}
+                Notify::Interval(signal) => signals.push((
+                    Target::Process(pid),
+                    signal,
+                    info(signal, sig::SI_KERNEL.cast_signed(), 0, 0),
+                )),
+                Notify::Signal {
+                    signal,
+                    value,
+                    task,
+                } => {
+                    let TimerId::Posix(number) = id else {
+                        continue;
+                    };
+                    // `si_tid`, `si_overrun` and `si_value` lie where `kill`'s pid, uid and
+                    // status do.
+                    let sent = Siginfo {
+                        si_signo: signal.raw(),
+                        si_code: sig::SI_TIMER,
+                        si_pid: number,
+                        si_uid: overrun.cast_unsigned(),
+                        si_status: (value & 0xffff_ffff) as u32 as i32,
+                        si_value_high: (value >> 32) as u32 as i32,
+                        ..Siginfo::default()
+                    };
+                    let target = task.map_or(Target::Process(pid), Target::Task);
+                    signals.push((target, signal, sent));
+                }
+            }
+        }
+        signals
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(tv_sec: i64, tv_nsec: i64) -> Timespec {
+        Timespec { tv_sec, tv_nsec }
+    }
+
+    #[test]
+    fn a_timer_without_an_interval_expires_once() {
+        let mut timer = Timer::new(Clock::Monotonic, Notify::None);
+        timer.expiry = Some(at(5, 0));
+        assert_eq!(timer.expire(at(4, 999_999_999)), None);
+        assert_eq!(timer.expire(at(5, 0)), Some(1));
+        assert_eq!(timer.expiry, None);
+        assert_eq!(timer.expire(at(9, 0)), None);
+    }
+
+    #[test]
+    fn an_interval_timer_counts_what_it_missed_and_keeps_its_phase() {
+        let mut timer = Timer::new(Clock::Monotonic, Notify::None);
+        timer.expiry = Some(at(1, 0));
+        timer.interval = at(0, 300_000_000);
+        // Due at 1.0, 1.3, 1.6, 1.9: four by 2.0, and the next is 2.2.
+        assert_eq!(timer.expire(at(2, 0)), Some(4));
+        assert_eq!(timer.expiry, Some(at(2, 200_000_000)));
+        assert_eq!(timer.expire(at(2, 200_000_000)), Some(1));
+        assert_eq!(timer.expiry, Some(at(2, 500_000_000)));
+    }
+
+    #[test]
+    fn time_left_is_zero_only_while_disarmed() {
+        let mut timer = Timer::new(Clock::Monotonic, Notify::None);
+        assert_eq!(timer.left(at(3, 0)), at(0, 0));
+        timer.expiry = Some(at(5, 500));
+        assert_eq!(timer.left(at(3, 0)), at(2, 500));
+        assert_eq!(timer.left(at(7, 0)), at(0, 1));
+    }
+
+    #[test]
+    fn ids_are_the_lowest_free_ones_and_exec_keeps_the_interval_timers() {
+        let mut timers = Timers::default();
+        let timer = Timer::new(Clock::Monotonic, Notify::None);
+        for _ in 0..3 {
+            let id = timers.free_id().unwrap();
+            timers.insert(TimerId::Posix(id), timer);
+        }
+        timers.remove(TimerId::Posix(1));
+        assert_eq!(timers.free_id(), Some(1));
+        timers.insert(TimerId::Real, timer);
+        timers.exec();
+        assert!(timers.get(TimerId::Real).is_some());
+        assert!(timers.get(TimerId::Posix(0)).is_none());
+        assert_eq!(timers.free_id(), Some(0));
+    }
+}

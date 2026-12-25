@@ -476,6 +476,7 @@ impl Sys<'_> {
         process.life = Life::Zombie(status);
         process.report = None;
         process.shared = super::signal::Pending::default();
+        process.timers.clear();
         let cwd = process.cwd;
         let now = self.host.monotonic();
         for task in tasks {
