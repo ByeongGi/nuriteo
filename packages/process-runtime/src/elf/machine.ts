@@ -31,6 +31,7 @@ type Exports = {
   readonly rv_init: (base: number, size: number) => number;
   readonly rv_cpu: () => number;
   readonly rv_window: (held: number) => number;
+  readonly rv_guard: (guard: number) => number;
   readonly rv_far_can: WebAssembly.ExportValue;
   readonly rv_far_load: WebAssembly.ExportValue;
   readonly rv_far_store: WebAssembly.ExportValue;
@@ -59,6 +60,7 @@ function instantiate(emulator: Emulator, module: WebAssembly.Module, memory: Web
     typeof runWatched !== "function" ||
     typeof expand !== "function" ||
     typeof window !== "function" ||
+    typeof exports["rv_guard"] !== "function" ||
     typeof exports["rv_far_can"] !== "function" ||
     typeof exports["rv_far_load"] !== "function" ||
     typeof exports["rv_far_store"] !== "function" ||
@@ -70,6 +72,7 @@ function instantiate(emulator: Emulator, module: WebAssembly.Module, memory: Web
     rv_init: init as Exports["rv_init"],
     rv_cpu: cpu as Exports["rv_cpu"],
     rv_window: window as Exports["rv_window"],
+    rv_guard: exports["rv_guard"] as Exports["rv_guard"],
     rv_far_can: exports["rv_far_can"],
     rv_far_load: exports["rv_far_load"],
     rv_far_store: exports["rv_far_store"],
@@ -157,6 +160,14 @@ export class Machine {
    */
   share(held: number): void {
     this.#exports.rv_window(this.base + held);
+  }
+
+  /**
+   * From now on the bytes at guest address `set` say which pages the program may not read
+   * (elf/guard.ts); every thread of the process reads them.
+   */
+  guard(set: number): void {
+    this.#exports.rv_guard(this.base + set);
   }
 
   /**

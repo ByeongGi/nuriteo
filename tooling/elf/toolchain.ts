@@ -445,6 +445,26 @@ const ROOT_PACKAGES = {
     file: "mariadb-10.11.18-r0.apk",
     sha256: "053852ca1f68491100792bad66305cf81c6f8dba022e8a0f61fd49209ef49f94"
   },
+  quickjs: {
+    file: "quickjs-0.20240113-r0.apk",
+    sha256: "abca1703b888864278fa5704e47643bdc3ecb13dc56596c57497a0518b2532c9",
+    community: true
+  },
+  openblas: {
+    file: "openblas-0.3.28-r0.apk",
+    sha256: "13eb4db9b46137f7babd076c3475928f1862e478fbda9b5438f4cb639db1cb9c",
+    community: true
+  },
+  "py3-numpy": {
+    file: "py3-numpy-1.25.2-r1.apk",
+    sha256: "0e81d84cc24268144614ece937e7dfe01a1d8164e6ddc7164b379cc2444d2064",
+    community: true
+  },
+  "openjdk21-jre-headless": {
+    file: "openjdk21-jre-headless-21.0.8_p9-r0.apk",
+    sha256: "3312763189edcd18921bd193a177fed8d3ae7ddb20b317caced6a9ba7e8e7d89",
+    community: true
+  },
   go: {
     file: "go-1.22.10-r0.apk",
     sha256: "0cca7f3c40b9adb15053a3372d73f4e6076705a67fc8397eb71b0c44beb6f2d6",
@@ -530,7 +550,11 @@ export const RUNTIME_ROOT: readonly RootPackage[] = [
   "icu-data-en",
   "icu-libs",
   "nghttp2-libs",
-  "nodejs"
+  "nodejs",
+  "quickjs",
+  "openblas",
+  "py3-numpy",
+  "openjdk21-jre-headless"
 ];
 
 /**

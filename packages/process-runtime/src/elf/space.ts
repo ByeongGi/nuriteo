@@ -141,12 +141,14 @@ const UNCOUNTED = 15;
 const RESERVED_COUNT = 16;
 /** Where the set of pages held of the memory processes share is (elf/window.ts), or 0 before the first. */
 const HELD = 17;
+/** Where the set of pages the program may not read is (elf/guard.ts), or 0 before the first. */
+const GUARD = 18;
 /**
  * Counts of futex wakes, by address: a waiter that was between two looks at the clock when a
  * wake came finds its count changed. Addresses share counts, which wakes a waiter early at
  * worst, as a futex waiter must expect.
  */
-const WAKES = 18;
+const WAKES = 19;
 const WAKE_COUNTS = 256;
 const RANGES = WAKES + WAKE_COUNTS;
 /**
@@ -248,6 +250,17 @@ export class Space {
   /** Makes the pages at `set` the set unless a thread already made one, and returns the set. */
   adoptHeld(set: number): number {
     const had = Atomics.compareExchange(this.#words, HELD, 0, set);
+    return had === 0 ? set : had;
+  }
+
+  /** Where the set of pages the program may not read is, or 0 when it has taken none away. */
+  get guard(): number {
+    return Atomics.load(this.#words, GUARD);
+  }
+
+  /** Makes the pages at `set` the set unless a thread already made one, and returns the set. */
+  adoptGuard(set: number): number {
+    const had = Atomics.compareExchange(this.#words, GUARD, 0, set);
     return had === 0 ? set : had;
   }
 

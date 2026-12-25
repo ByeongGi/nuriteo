@@ -63,6 +63,13 @@ func recovered() (text string) {
 	return "nothing"
 }
 
+// The runtime turns the fault of a nil pointer into a panic, in its handler for SIGSEGV.
+func dereferenced() (text string) {
+	defer func() { text = recover().(error).Error() }()
+	var nothing *square
+	return string(rune(nothing.side))
+}
+
 func main() {
 	var mutex sync.Mutex
 	var group sync.WaitGroup
@@ -127,6 +134,7 @@ func main() {
 
 	text := recovered()
 	println("recovered from a panic:", text[:len("runtime error: index out of range")])
+	println("and from a nil pointer:", dereferenced())
 }
 `;
 
@@ -147,6 +155,7 @@ a map counted 3 4
 methods through an interface 19
 allocated 300 MiB a megabyte at a time, kept 1
 recovered from a panic: runtime error: index out of range
+and from a nil pointer: runtime error: invalid memory address or nil pointer dereference
 package main
 
 func main() { println("formatted") }

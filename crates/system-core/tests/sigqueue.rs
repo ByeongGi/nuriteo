@@ -347,3 +347,78 @@ fn a_process_is_told_of_its_parents_end_when_it_asked() {
         0
     );
 }
+
+fn blocked(kernel: &mut Kernel, task: TaskId) -> u64 {
+    let mut frame = FrameBuilder::new(nr::RT_SIGPROCMASK, 1);
+    frame
+        .arg(0, i64::from(signal::SIG_BLOCK))
+        .output(2, 8)
+        .arg(3, 8);
+    let (ret, out) = call(kernel, task, &frame);
+    assert_eq!(ret, 0);
+    u64::from_le_bytes(out.try_into().expect("a signal set"))
+}
+
+#[test]
+fn a_fault_of_the_program_is_a_signal_to_the_thread_that_made_it() {
+    const SEGV_MAPERR: i64 = 1;
+    let (mut kernel, task, other) = boot();
+    let segv = i64::from(signal::SIGSEGV);
+    // Only what a fault is: no other signal can be made this way.
+    for not_a_fault in [
+        i64::from(signal::SIGUSR1),
+        i64::from(signal::SIGKILL),
+        0,
+        999,
+    ] {
+        assert_eq!(
+            raw(
+                &mut kernel,
+                task,
+                nr::NURITEO_FAULT,
+                &[not_a_fault, SEGV_MAPERR, 16]
+            ),
+            errno(Errno::EINVAL)
+        );
+    }
+    // With a handler the signal is the thread's to take, with the address.
+    common::catch(&mut kernel, task, signal::SIGSEGV, 0);
+    block(&mut kernel, task, bit(signal::SIGUSR2));
+    let addr = 0x0012_3456_789a_bcde_i64;
+    assert_eq!(
+        raw(
+            &mut kernel,
+            task,
+            nr::NURITEO_FAULT,
+            &[segv, SEGV_MAPERR, addr]
+        ),
+        0
+    );
+    assert_eq!(blocked(&mut kernel, task), bit(signal::SIGUSR2));
+    // `si_addr` is where the pid and the uid of a sent signal are.
+    let mut zero = vec![0; Timespec::SIZE];
+    Timespec::default().encode(&mut zero);
+    let mut frame = FrameBuilder::new(nr::RT_SIGTIMEDWAIT, 1);
+    frame
+        .input(0, &bit(signal::SIGSEGV).to_le_bytes())
+        .output(1, Siginfo::SIZE)
+        .input(2, &zero)
+        .arg(3, 8);
+    let (ret, out) = call(&mut kernel, task, &frame);
+    assert_eq!(ret, segv);
+    let info = Siginfo::decode(&out);
+    assert_eq!(i64::from(info.si_code), SEGV_MAPERR);
+    let told = u64::from(info.si_pid.cast_unsigned()) | (u64::from(info.si_uid) << 32);
+    assert_eq!(told, addr.cast_unsigned());
+    // A thread that blocks the signal is not spared the fault: its handler is set aside and the
+    // process ends by the signal before the call returns, as after Linux's `force_sig`.
+    common::catch(&mut kernel, other, signal::SIGSEGV, 0);
+    block(&mut kernel, other, bit(signal::SIGSEGV));
+    let mut fault = FrameBuilder::new(nr::NURITEO_FAULT, 1);
+    fault.arg(0, segv).arg(1, SEGV_MAPERR).arg(2, 16);
+    let outcome = kernel.submit(other, system_core::wait::Slot::Sync, fault.build());
+    assert!(
+        matches!(outcome, system_core::wait::SysOutcome::Exited),
+        "{outcome:?}"
+    );
+}

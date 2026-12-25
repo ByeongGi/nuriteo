@@ -22,6 +22,7 @@ import { syncSys } from "../../../protocol/src/sys/index.ts";
 import type { SyncInvoker, Sys } from "../../../protocol/src/sys/index.ts";
 import { fork } from "./fork.ts";
 import type { Cloned } from "./fork.ts";
+import { guard, prepareGuard } from "./guard.ts";
 import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
 import { mapFar, mapShared, releaseShared, segmentAt, syncAllShared, syncShared } from "./shared.ts";
 import { inWindow, Window, WINDOW } from "./window.ts";
@@ -129,6 +130,8 @@ const F_GETLK = 5;
 const F_SETLKW = 7;
 const FLOCK_SIZE = 32;
 const PROT_WRITE = 2;
+/** `PROT_READ | PROT_WRITE | PROT_EXEC`: a page with none of them is `PROT_NONE`. */
+const PROT_ACCESS = 7;
 const MAP_SHARED = 0x01;
 const MAP_FIXED = 0x10;
 const MAP_ANONYMOUS = 0x20;
@@ -597,6 +600,18 @@ export class ElfHost {
       else throw error;
     }
     if (result !== undefined) machine.setNumber(REG.a0, result);
+  }
+
+  /**
+   * What a machine does at a trap: the thread is sent `signal` with `addr` in its `siginfo`. A
+   * handler of the program runs next, with the program counter still at the instruction, so
+   * that it may repair what faulted and return there, or return elsewhere. Without a handler,
+   * or when the thread blocks the signal, the kernel ends the process inside the call. False
+   * when no handler took the signal.
+   */
+  trap(signal: number, code: number, addr: bigint): boolean {
+    this.invoke(NR.nuriteo_fault, [signal, code, BigInt.asIntN(64, addr)]);
+    return this.deliverSignals() !== 0;
   }
 
   /** Whether `sp` is on the alternate signal stack. */
@@ -1229,6 +1244,7 @@ function mmap(host: ElfHost): number {
     const far = mapFar(host, fd, offset, length, (addr) => loadFile(host, fd, offset, addr, length));
     if (far !== undefined) return far;
   }
+  if ((prot & PROT_ACCESS) === 0) prepareGuard(host);
   let at: number | undefined;
   if (fixed) {
     if ((flags & MAP_FIXED_NOREPLACE) !== 0 && !host.space.free(hint, hint + pageUp(length))) return -ERRNO.EEXIST;
@@ -1250,6 +1266,7 @@ function mmap(host: ElfHost): number {
       throw error;
     }
   }
+  guard(host, at, length, (prot & PROT_ACCESS) === 0);
   return at;
 }
 
@@ -1282,10 +1299,14 @@ function limited(call: Call, limitAt?: number): Call {
   };
 }
 
-/** Pages have no protection here; what matters is that code about to be written is translated again. */
+/**
+ * Pages have no protection here, but for a load that is there to fault (elf/guard.ts); what
+ * matters besides is that code about to be written is translated again.
+ */
 function mprotect(host: ElfHost): number {
   const [addr, length, prot] = [host.ptr(0), host.count(1), host.int(2)];
   if (inWindow(addr)) return host.window.holds(addr, length) ? 0 : -ERRNO.ENOMEM;
+  guard(host, addr, length, (prot & PROT_ACCESS) === 0);
   if ((prot & PROT_WRITE) !== 0) host.space.changing(addr, addr + pageUp(length));
   if (prot !== 0) host.space.access(addr, length);
   return 0;
@@ -2569,6 +2590,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       const [addr, length] = [host.ptr(0), host.count(1)];
       releaseShared(host, addr, length);
       if (inWindow(addr)) return host.window.unmap(addr, length);
+      guard(host, addr, length, false);
       return host.space.unmap(addr, length) ? 0 : -ERRNO.ENOMEM;
     }
   ],

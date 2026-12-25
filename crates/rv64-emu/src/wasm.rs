@@ -59,6 +59,25 @@ pub unsafe extern "C" fn rv_window(held: *mut u8) -> u32 {
     1
 }
 
+/// From now on the byte at `guard` and those after it say which pages of the memory the program
+/// may not read, a bit for each: a load that discards its result faults there. Returns 1, or
+/// 0 before [`rv_init`].
+///
+/// # Safety
+///
+/// `guard` must point at a bit for every page of the memory, which stay readable while the
+/// machine runs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rv_guard(guard: *mut u8) -> u32 {
+    // SAFETY: after `rv_init` the memory is only read; what this sets is atomic.
+    let Some(memory) = (unsafe { &*addr_of!(MACHINE.memory) }) else {
+        return 0;
+    };
+    // SAFETY: the caller's contract.
+    unsafe { memory.guard(guard) };
+    1
+}
+
 /// Whether the `len` bytes at guest address `addr` are shared memory the process was given:
 /// what translated code asks before [`rv_far_load`] and [`rv_far_store`].
 #[unsafe(no_mangle)]

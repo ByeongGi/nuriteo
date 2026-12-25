@@ -1167,7 +1167,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 213 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 214 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1383,6 +1383,7 @@ export type Sys = {
   nuriteo_shared_map(fd: number, offset: number, pages: number): number;
   nuriteo_shared_unmap(page: number, pages: number): void;
   nuriteo_shared_ready(page: number): void;
+  nuriteo_fault(signal: number, code: number, addr: number): void;
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -2887,6 +2888,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   nuriteo_shared_ready: spec<Sys["nuriteo_shared_ready"]>(
     32776,
     (_room, [page]) => [page],
+    () => undefined
+  ),
+  nuriteo_fault: spec<Sys["nuriteo_fault"]>(
+    32777,
+    (_room, [signal, code, addr]) => [signal, code, addr],
     () => undefined
   )
 };

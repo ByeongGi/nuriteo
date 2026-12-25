@@ -56,6 +56,7 @@
 #include <sys/timex.h>
 #include <linux/aio_abi.h>
 #include <semaphore.h>
+#include <setjmp.h>
 #include <sys/ipc.h>
 #include <sys/shm.h>
 #include <stdatomic.h>
@@ -852,6 +853,103 @@ struct cap_half {
 };
 
 /* What a user has of root's privilege: nothing, and no way to more. */
+/* A fault of the program's own: its handler is told where, and goes on from somewhere else. */
+static sigjmp_buf out_of_fault;
+static volatile long fault_at = -1;
+static volatile int fault_code, fault_depth;
+
+/* A load whose result goes nowhere: what a runtime polls a page with, to be stopped by a fault. */
+static void polls(volatile int *page) {
+#ifdef __riscv
+  __asm__ volatile("lwu zero, 0(%0)" : : "r"(page) : "memory");
+#else
+  (void)*page;
+#endif
+}
+
+static volatile int fault_protected;
+
+static void on_fault(int signal, siginfo_t *info, void *context) {
+  (void)context;
+  fault_at = (long)info->si_addr;
+  fault_code = info->si_code == SEGV_MAPERR;
+  fault_protected = info->si_code == SEGV_ACCERR;
+  fault_depth += signal == SIGSEGV;
+  siglongjmp(out_of_fault, 1);
+}
+
+static void *faults_in_a_thread(void *arg) {
+  volatile int *nothing = (volatile int *)arg;
+  if (sigsetjmp(out_of_fault, 1) == 0) *nothing = 1;
+  return (void *)fault_at;
+}
+
+/* How a child that reads address 24 ends, having first done `prepare`. */
+static const char *fault_ends(void (*prepare)(void)) {
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    prepare();
+    volatile int *nothing = (volatile int *)24;
+    _exit(*nothing);
+  }
+  int status;
+  waitpid(child, &status, 0);
+  if (WIFSIGNALED(status)) return WTERMSIG(status) == SIGSEGV ? "ended by SIGSEGV" : "ended by another signal";
+  return "exited";
+}
+
+static void default_first(void) { signal(SIGSEGV, SIG_DFL); }
+
+static void ignores_first(void) { signal(SIGSEGV, SIG_IGN); }
+
+static void blocks_first(void) {
+  struct sigaction act = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO};
+  sigaction(SIGSEGV, &act, NULL);
+  sigset_t set;
+  sigemptyset(&set);
+  sigaddset(&set, SIGSEGV);
+  sigprocmask(SIG_BLOCK, &set, NULL);
+}
+
+static int traps(void) {
+  struct sigaction act = {.sa_sigaction = on_fault, .sa_flags = SA_SIGINFO};
+  sigemptyset(&act.sa_mask);
+  sigaction(SIGSEGV, &act, NULL);
+  volatile int *nothing = (volatile int *)16;
+  volatile int reads = 0;
+  if (sigsetjmp(out_of_fault, 1) == 0) reads = *nothing;
+  printf("a read of address 16: the handler was told %ld, nothing mapped there: %s\n", fault_at, fault_code ? "yes" : "no");
+  if (sigsetjmp(out_of_fault, 1) == 0) *nothing = reads;
+  printf("a write, and the handler ran again: %d times\n", fault_depth);
+  pthread_t thread;
+  void *told;
+  pthread_create(&thread, NULL, faults_in_a_thread, (void *)40);
+  pthread_join(thread, &told);
+  printf("in another thread: told %ld\n", (long)told);
+  /* A page taken away stops the thread that polls it, and one given back does not. */
+  volatile int *page = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  page[1] = 7;
+  polls(page);
+  mprotect((void *)page, 4096, PROT_NONE);
+  int stopped = 0;
+  if (sigsetjmp(out_of_fault, 1) == 0) polls(page + 3);
+  else stopped = 1;
+  printf("a poll of a page taken away: stopped %d, at byte %ld of it, by its protection: %s\n", stopped,
+         fault_at - (long)page, fault_protected ? "yes" : "no");
+  mprotect((void *)page, 4096, PROT_READ);
+  stopped = 0;
+  if (sigsetjmp(out_of_fault, 1) == 0) polls(page);
+  else stopped = 1;
+  printf("given back: stopped %d, and it holds %d\n", stopped, page[1]);
+  munmap((void *)page, 4096);
+  printf("a child with no handler: %s\n", fault_ends(default_first));
+  printf("a child that ignores the signal: %s\n", fault_ends(ignores_first));
+  printf("a child that blocks it: %s\n", fault_ends(blocks_first));
+  printf("and the program goes on\n");
+  return 0;
+}
+
 static int parent_death_fd;
 
 static void on_parent_death(int signal) {
@@ -1717,6 +1815,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "sigqueue") == 0) return queued_signals();
   if (strcmp(mode, "calls") == 0) return composed_calls();
   if (strcmp(mode, "caps") == 0) return capabilities();
+  if (strcmp(mode, "traps") == 0) return traps();
   if (strcmp(mode, "sigio") == 0) return signal_driven();
   if (strcmp(mode, "admin") == 0) return administration();
   if (strcmp(mode, "memlimit") == 0) return memory_limits();

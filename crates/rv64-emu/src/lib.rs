@@ -258,6 +258,9 @@ impl Cpu {
                     6 => u64::from(memory.read32(addr)?),
                     _ => return Ok(Step::Leave(Exit::Illegal)),
                 };
+                if rd == 0 {
+                    memory.probe(addr)?;
+                }
                 self.set(rd, value);
             }
             0x23 => {
