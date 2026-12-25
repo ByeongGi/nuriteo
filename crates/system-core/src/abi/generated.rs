@@ -668,11 +668,11 @@ pub struct SyscallInfo {
 #[must_use]
 pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
     let (name, status, extension) = match number {
-        nr::IO_SETUP => ("io_setup", Status::Enosys, false),
-        nr::IO_DESTROY => ("io_destroy", Status::Enosys, false),
-        nr::IO_SUBMIT => ("io_submit", Status::Enosys, false),
+        nr::IO_SETUP => ("io_setup", Status::Implemented, false),
+        nr::IO_DESTROY => ("io_destroy", Status::Implemented, false),
+        nr::IO_SUBMIT => ("io_submit", Status::Implemented, false),
         nr::IO_CANCEL => ("io_cancel", Status::Enosys, false),
-        nr::IO_GETEVENTS => ("io_getevents", Status::Enosys, false),
+        nr::IO_GETEVENTS => ("io_getevents", Status::Implemented, false),
         nr::SETXATTR => ("setxattr", Status::Implemented, false),
         nr::LSETXATTR => ("lsetxattr", Status::Implemented, false),
         nr::FSETXATTR => ("fsetxattr", Status::Implemented, false),
@@ -4845,6 +4845,44 @@ fn field<const N: usize>(bytes: &[u8], offset: usize) -> [u8; N] {
     out
 }
 
+/// Arguments of `io_setup`.
+#[derive(Debug)]
+pub struct IoSetupArgs {
+    /// `nr_events` argument.
+    pub nr_events: u32,
+    /// `id` argument.
+    pub id: i64,
+}
+
+/// Arguments of `io_destroy`.
+#[derive(Debug)]
+pub struct IoDestroyArgs {
+    /// `ctx_id` argument.
+    pub ctx_id: i64,
+}
+
+/// Arguments of `io_submit`.
+#[derive(Debug)]
+pub struct IoSubmitArgs<'f> {
+    /// `ctx_id` argument.
+    pub ctx_id: i64,
+    /// `events` argument.
+    pub events: &'f [u8],
+}
+
+/// Arguments of `io_getevents`.
+#[derive(Debug)]
+pub struct IoGeteventsArgs<'f> {
+    /// `ctx_id` argument.
+    pub ctx_id: i64,
+    /// `min_nr` argument.
+    pub min_nr: i64,
+    /// `events` argument.
+    pub events: &'f mut [u8],
+    /// `timeout` argument.
+    pub timeout: Option<Timespec>,
+}
+
 /// Arguments of `setxattr`.
 #[derive(Debug)]
 pub struct SetxattrArgs<'f> {
@@ -6890,6 +6928,14 @@ pub enum IoctlRequest<'f> {
 /// A decoded syscall request with typed arguments.
 #[derive(Debug)]
 pub enum Syscall<'f> {
+    /// `io_setup` (0).
+    IoSetup(IoSetupArgs),
+    /// `io_destroy` (1).
+    IoDestroy(IoDestroyArgs),
+    /// `io_submit` (2).
+    IoSubmit(IoSubmitArgs<'f>),
+    /// `io_getevents` (4).
+    IoGetevents(IoGeteventsArgs<'f>),
     /// `setxattr` (5).
     Setxattr(SetxattrArgs<'f>),
     /// `lsetxattr` (6).
@@ -7309,6 +7355,10 @@ impl Syscall<'_> {
     #[must_use]
     pub fn nr(&self) -> u32 {
         match self {
+            Self::IoSetup(_) => nr::IO_SETUP,
+            Self::IoDestroy(_) => nr::IO_DESTROY,
+            Self::IoSubmit(_) => nr::IO_SUBMIT,
+            Self::IoGetevents(_) => nr::IO_GETEVENTS,
             Self::Setxattr(_) => nr::SETXATTR,
             Self::Lsetxattr(_) => nr::LSETXATTR,
             Self::Fsetxattr(_) => nr::FSETXATTR,
@@ -7526,6 +7576,23 @@ pub(super) fn decode_args<'f>(
     r: &mut Regions<'f>,
 ) -> Result<Syscall<'f>, Errno> {
     Ok(match number {
+        nr::IO_SETUP => Syscall::IoSetup(IoSetupArgs {
+            nr_events: uint(a[0]),
+            id: a[1],
+        }),
+        nr::IO_DESTROY => Syscall::IoDestroy(IoDestroyArgs {
+            ctx_id: a[0],
+        }),
+        nr::IO_SUBMIT => Syscall::IoSubmit(IoSubmitArgs {
+            ctx_id: a[0],
+            events: r.input(a[1], len(a[2]))?,
+        }),
+        nr::IO_GETEVENTS => Syscall::IoGetevents(IoGeteventsArgs {
+            ctx_id: a[0],
+            min_nr: a[1],
+            events: r.output(a[2], len(a[3]))?,
+            timeout: if a[4] == 0 { None } else { Some(Timespec::decode(r.input(a[4], Timespec::SIZE as u64)?)) },
+        }),
         nr::SETXATTR => Syscall::Setxattr(SetxattrArgs {
             path: r.path(a[0])?,
             name: r.path(a[1])?,

@@ -502,6 +502,29 @@ swapon: Operation not permitted
 swapoff: Operation not permitted
 `;
 
+/** `threads aio`: Linux AIO by its system calls. */
+const AIO = `io_setup: ok
+over a context that is set: Invalid argument
+a write submitted: 1
+its event: 1, data 1, result 12, the same request: yes
+a read and a sync submitted: 2
+the eventfd heard: 8 1
+their events: 2
+  data 2, result 16
+  data 3, result 0
+read: "....asynchronous"
+no event, not waiting: 0
+no event in 20 ms: 0
+more at least than at most: Invalid argument
+a descriptor that is not open: Bad file descriptor
+an operation there is not: Invalid argument
+nothing submitted: 0
+io_cancel of what is done: Invalid argument
+io_destroy: ok
+again: Invalid argument
+events of no context: Invalid argument
+`;
+
 /** `threads clock`: the wall clock is root's to set; `elf-root.test.ts` sets it. */
 const CLOCK = `clock_settime: Operation not permitted
 to no time at all: Invalid argument
@@ -631,6 +654,10 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["sigio"], { encoding: "utf8" }).stdout, SIGIO, "sigio on the host");
   }
   console.log("  ok a file with O_ASYNC tells its owner with SIGIO that it became ready");
+  assert.equal(await run("aio", []), AIO);
+  if (process.platform === "linux") {
+    assert.equal(spawnSync(fixtures.threadsNative, ["aio"], { encoding: "utf8" }).stdout, AIO, "aio on the host");
+  }
   assert.equal(await run("clock", []), CLOCK);
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["clock"], { encoding: "utf8" }).stdout, CLOCK, "clock on the host");

@@ -359,6 +359,18 @@ Linux와 다른 점은 넷이다. id와 능력은 스레드가 아니라 프로�
 - 디스크립터는 `poll`과 `epoll`로 기다릴 수 있고 `exec`에서 닫힌다.
 - `mq_notify`: 한 프로세스가 등록해, 빈 큐에 메시지가 오고 받으려고 기다리는 태스크가 없을 때 한 번 신호(`SI_MESGQ`, 등록한 값)를 받는다. `SIGEV_NONE`은 등록만 한다. 스레드로 알리는 `SIGEV_THREAD`는 `EINVAL`이다. 등록한 프로세스가 끝나면 등록이 없는 것으로 본다. 디스크립터를 닫는 것만으로는 등록이 풀리지 않는다.
 
+### 6.13 Linux AIO
+
+`io_setup`, `io_destroy`, `io_submit`, `io_getevents`, `io_cancel`이 있다(`syscall/aio.rs`, ELF 호스트의 `ioSubmit`).
+
+- 컨텍스트는 프로세스의 완료 사건 큐다. 스레드가 함께 쓰고, `fork`의 자식은 갖지 않으며, `execve`에서 사라진다.
+- 연산은 제출할 때 끝난다. 호스트가 `io_submit`에서 연산마다 보통의 호출(`pread64`, `pwrite64`, `fsync`, `fdatasync`)을 하고 끝난 사건을 커널에 넘긴다. 프로그램에게는 빨리 끝난 I/O로 보인다. 버퍼를 거치는 파일에서 Linux도 그렇게 한다. 위치가 없는 파일(파이프, 소켓)은 `read`와 `write`로 하므로 제출이 기다릴 수 있다.
+- 연산은 `PREAD`, `PWRITE`, `FSYNC`, `FDSYNC`, `NOOP`, `PREADV`, `PWRITEV`다. `POLL`은 `EINVAL`이다. 열리지 않은 디스크립터와 없는 연산은 호출의 오류이고, 연산이 낸 오류는 사건의 결과다.
+- `IOCB_FLAG_RESFD`가 있으면 끝날 때 그 eventfd에 1을 더한다.
+- 컨텍스트의 id는 호스트가 매핑한 0으로 찬 쪽의 주소다. Linux의 id도 주소이고 libaio가 거기서 사건 고리를 찾는다. 고리가 없으니 libaio는 호출로 넘어온다.
+- `io_getevents`는 최소 개수가 찰 때까지 또는 시한(상대 시간)까지 기다린다. 기다리는 중에 컨텍스트가 없어지면 `EINVAL`이다.
+- `io_cancel`은 진행 중인 연산이 없으므로 늘 `EINVAL`이다. `io_pgetevents`와 `io_uring`은 없다.
+
 ## 7. 전송
 
 ### 7.1 채널 배치

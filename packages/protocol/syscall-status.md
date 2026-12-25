@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 205 |
-| enosys | 94 |
+| implemented | 209 |
+| enosys | 90 |
 | not_planned | 13 |
 
 ## Extension calls
@@ -25,11 +25,11 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Number | Name | Status |
 |---|---|---|
-| 0 | `io_setup` | enosys |
-| 1 | `io_destroy` | enosys |
-| 2 | `io_submit` | enosys |
+| 0 | `io_setup` | implemented |
+| 1 | `io_destroy` | implemented |
+| 2 | `io_submit` | implemented |
 | 3 | `io_cancel` | enosys |
-| 4 | `io_getevents` | enosys |
+| 4 | `io_getevents` | implemented |
 | 5 | `setxattr` | implemented |
 | 6 | `lsetxattr` | implemented |
 | 7 | `fsetxattr` | implemented |

@@ -1,5 +1,6 @@
 //! Syscall handlers, grouped by what they operate on.
 
+pub(crate) mod aio;
 mod clock;
 mod cred;
 mod fd;
@@ -102,6 +103,7 @@ pub(crate) fn dispatch(
     match call {
         Syscall::Openat(a) => cx.open_waiting(a),
         Syscall::Msgsnd(a) => cx.msgsnd(a),
+        Syscall::IoGetevents(a) => cx.io_getevents(a.ctx_id, a.min_nr, a.events, a.timeout),
         Syscall::Tee(a) => cx.tee(a.fd_in, a.fd_out, a.len, a.flags),
         Syscall::MqTimedsend(a) => cx.mq_timedsend(a.mqdes, a.msg, a.prio, a.abs_timeout),
         Syscall::MqTimedreceive(a) => cx.mq_timedreceive(a.mqdes, a.msg, a.prio, a.abs_timeout),
@@ -169,6 +171,9 @@ impl Cx<'_> {
             Syscall::Pwritev(a) => cx.writev(a.fd, &a.iov, Some(a.offset)),
             Syscall::Lseek(a) => cx.lseek(a.fd, a.offset, a.whence),
             Syscall::Fsync(a) => cx.fsync(a.fd),
+            Syscall::IoSetup(a) => cx.io_setup(a.nr_events, a.id),
+            Syscall::IoDestroy(a) => cx.io_destroy(a.ctx_id),
+            Syscall::IoSubmit(a) => cx.io_submit(a.ctx_id, a.events),
             Syscall::SyncFileRange(a) => cx.sync_file_range(a.fd, a.offset, a.nbytes, a.flags),
             Syscall::Fdatasync(a) => cx.fsync(a.fd),
             Syscall::Sync => cx.sync(),
@@ -379,6 +384,7 @@ impl Cx<'_> {
             | Syscall::Recvmsg(_)
             | Syscall::Openat(_)
             | Syscall::Msgsnd(_)
+            | Syscall::IoGetevents(_)
             | Syscall::Tee(_)
             | Syscall::MqTimedsend(_)
             | Syscall::MqTimedreceive(_)

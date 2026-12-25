@@ -2128,17 +2128,64 @@
     {
       "name": "io_setup",
       "nr": 0,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "an AIO context for nr_events under id, which is the address of a page the caller mapped for it: Linux's id is an address that libaio reads",
+      "args": [
+        {
+          "name": "nr_events",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "id",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "io_destroy",
       "nr": 1,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "removes the context; whoever waits for its events gets EINVAL",
+      "args": [
+        {
+          "name": "ctx_id",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "io_submit",
       "nr": 2,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the caller has done the operations: events are the finished struct io_event, 32 bytes each, to queue. Returns the room left; with no events it only asks",
+      "args": [
+        {
+          "name": "ctx_id",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "events",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "events"
+        }
+      ],
+      "ret": "count",
+      "retName": "room"
     },
     {
       "name": "io_cancel",
@@ -2148,7 +2195,47 @@
     {
       "name": "io_getevents",
       "nr": 4,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "struct io_event, 32 bytes each, as many as fit in events; waits for min_nr of them or for the timeout, which is relative. Returns the bytes written, 32 an event",
+      "args": [
+        {
+          "name": "ctx_id",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "min_nr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "events",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "size"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "events"
+        },
+        {
+          "name": "timeout",
+          "type": "struct",
+          "dir": "in",
+          "struct": "timespec",
+          "size": {
+            "struct": "timespec"
+          },
+          "nullable": true
+        }
+      ],
+      "ret": "count",
+      "retName": "bytes"
     },
     {
       "name": "setxattr",

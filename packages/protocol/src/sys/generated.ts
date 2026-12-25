@@ -1167,8 +1167,12 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 205 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 209 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
+  io_setup(nr_events: number, id: number): void;
+  io_destroy(ctx_id: number): void;
+  io_submit(ctx_id: number, events: Uint8Array): number;
+  io_getevents(ctx_id: number, min_nr: number, size: number, timeout: Timespec | null): Uint8Array;
   setxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
   lsetxattr(path: Path, name: Path, value: Uint8Array, flags: number): void;
   fsetxattr(fd: number, name: Path, value: Uint8Array, flags: number): void;
@@ -1378,6 +1382,40 @@ export type Sys = {
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
+  io_setup: spec<Sys["io_setup"]>(
+    0,
+    (_room, [nr_events, id]) => [nr_events, id],
+    () => undefined
+  ),
+  io_destroy: spec<Sys["io_destroy"]>(
+    1,
+    (_room, [ctx_id]) => [ctx_id],
+    () => undefined
+  ),
+  io_submit: spec<Sys["io_submit"]>(
+    2,
+    (room, [ctx_id, events]) => {
+      const events_ = fitBytes(events, room);
+      return [ctx_id, input(events_), events_.byteLength];
+    },
+    (result) => result.value,
+    {
+      index: 1,
+      rest: ([ctx_id, events], n) => {
+        const left = advanceBytes(events, n);
+        return left === undefined ? undefined : [ctx_id, left];
+      }
+    }
+  ),
+  io_getevents: spec<Sys["io_getevents"]>(
+    4,
+    (room, [ctx_id, min_nr, size, timeout]) => {
+      const timeout_ = timeout === null ? null : Timespec.encode(timeout);
+      const size_ = fit(size, room - (timeout_?.byteLength ?? 0));
+      return [ctx_id, min_nr, output(size_), size_, timeout_ === null ? 0 : input(timeout_)];
+    },
+    (result) => written(result, 0)
+  ),
   setxattr: spec<Sys["setxattr"]>(
     5,
     (room, [path, name, value, flags]) => {
