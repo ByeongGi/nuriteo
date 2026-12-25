@@ -251,4 +251,7 @@ fn the_cpus_a_task_asks_for_are_what_it_is_told_it_runs_on() {
         set_affinity(&mut kernel, user, 9999, 1),
         errno(Errno::ESRCH)
     );
+    // A negative id is a task that is not there, not a bad argument.
+    assert_eq!(set_affinity(&mut kernel, user, -1, 1), errno(Errno::ESRCH));
+    assert_eq!(affinity(&mut kernel, user, -1).0, errno(Errno::ESRCH));
 }
