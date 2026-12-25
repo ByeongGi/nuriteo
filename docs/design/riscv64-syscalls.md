@@ -185,7 +185,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 164 | `setrlimit` | 커널 |  |
 | 165 | `getrusage` | 커널 | CPU time of the process, its waited-for children or the calling thread, as user time; the other fields are zero |
 | 166 | `umask` | 커널 |  |
-| 167 | `prctl` | 커널 | PR_GET_DUMPABLE, PR_SET_DUMPABLE, PR_GET_KEEPCAPS, PR_SET_KEEPCAPS, PR_CAPBSET_READ, PR_CAPBSET_DROP, PR_GET_SECUREBITS, PR_SET_NO_NEW_PRIVS, PR_GET_NO_NEW_PRIVS, PR_CAP_AMBIENT (there is no ambient set); other options are EINVAL |
+| 167 | `prctl` | 커널 | PR_SET_PDEATHSIG, PR_GET_PDEATHSIG (returned, not stored), PR_GET_DUMPABLE, PR_SET_DUMPABLE, PR_GET_KEEPCAPS, PR_SET_KEEPCAPS, PR_CAPBSET_READ, PR_CAPBSET_DROP, PR_GET_SECUREBITS, PR_SET_NO_NEW_PRIVS, PR_GET_NO_NEW_PRIVS, PR_CAP_AMBIENT (there is no ambient set); other options are EINVAL |
 | 168 | `getcpu` | 커널 | the first CPU the caller may run on, and node 0 |
 | 169 | `gettimeofday` | 커널 |  |
 | 170 | `settimeofday` | 커널 | struct timeval; no bytes for none. The timezone comes apart, with whether there is one, and is kept for gettimeofday |

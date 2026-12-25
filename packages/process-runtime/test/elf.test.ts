@@ -404,6 +404,8 @@ a capability there is not: EINVAL
 keepcaps: 0, set: ok, now 1
 no new privileges: 0, set: ok, now 1
 and not unset: EINVAL
+the signal at the parent's end: 0, set: ok, now 1, a signal there is not: EINVAL
+the child of a process that ended: told
 `;
 
 /** `threads highmem` with 3840 MiB of address space, and with the 1 GiB a program has unless it asks. */

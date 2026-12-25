@@ -370,6 +370,32 @@ const ROOT_PACKAGES = {
   nodejs: {
     file: "nodejs-20.15.1-r0.apk",
     sha256: "38c141b0af11ee086a0847e8a9aecd6c408f9fe0cb1959cdc4015d7f5f6c551d"
+  },
+  tzdata: { file: "tzdata-2026b-r0.apk", sha256: "85b5f5cde6d119d7d4438949a04a48ad8b2990abec54b5a1147a399a7a3c6732" },
+  "lz4-libs": {
+    file: "lz4-libs-1.9.4-r5.apk",
+    sha256: "7bdf3d24195744d5ba8f578bac6e997a4a01f7ea7d7d53156cd804529419039f"
+  },
+  libsasl: {
+    file: "libsasl-2.1.28-r6.apk",
+    sha256: "0917fdfcc10b5341addc115483b03a97354fb77b78001a00a0eba5c50acae2ab"
+  },
+  libldap: {
+    file: "libldap-2.6.8-r0.apk",
+    sha256: "921704aa238fb5bdfcce8dd718c7b925f70f14e908bcb7dad2dc2d3fee200f60"
+  },
+  libpq: { file: "libpq-16.14-r0.apk", sha256: "ef5ab60334c657fb041acb808431ceb47f57aa8b27467d3f30efb212a9a25f03" },
+  "postgresql-common": {
+    file: "postgresql-common-1.2-r1.apk",
+    sha256: "582b97529e37cd20504bebfddbe94a909440e41155070bc460af1f2dba68b7ec"
+  },
+  "postgresql16-client": {
+    file: "postgresql16-client-16.14-r0.apk",
+    sha256: "11d7ed1b20038875fc17fac7d731cf259777086549880ddd39cbdbbecb2f2b2d"
+  },
+  postgresql16: {
+    file: "postgresql16-16.14-r0.apk",
+    sha256: "621be45e98f1b6a0ec27b07695372ec275c2bbeec747065cd1548473690b2dd0"
   }
 } as const;
 
@@ -454,7 +480,10 @@ export const RUNTIME_ROOT: readonly RootPackage[] = [
   "nodejs"
 ];
 
-/** Servers on the shell and the C library: nginx and Redis with the libraries they load. */
+/**
+ * Servers on the shell and the C library, with the libraries they load: nginx, Redis, and
+ * PostgreSQL with its client.
+ */
 export const SERVER_ROOT: readonly RootPackage[] = [
   "musl",
   "busybox",
@@ -464,7 +493,26 @@ export const SERVER_ROOT: readonly RootPackage[] = [
   "libcrypto3",
   "libssl3",
   "nginx",
-  "redis"
+  "redis",
+  "zstd-libs",
+  "lz4-libs",
+  "xz-libs",
+  "libgcc",
+  "libstdc++",
+  "ncurses-terminfo-base",
+  "libncursesw",
+  "readline",
+  "gdbm",
+  "libsasl",
+  "libldap",
+  "libxml2",
+  "icu-data-en",
+  "icu-libs",
+  "tzdata",
+  "libpq",
+  "postgresql-common",
+  "postgresql16-client",
+  "postgresql16"
 ];
 
 /** The apk of each package, fetched and checked first when it is not there (about 65 MB in all). */

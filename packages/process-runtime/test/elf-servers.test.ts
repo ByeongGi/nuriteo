@@ -1,6 +1,8 @@
 /**
  * Servers of Alpine Linux for riscv64, as Alpine built them, at `/`: Redis and nginx listen on
- * the loopback address and answer clients that are other processes of the same machine.
+ * the loopback address and answer clients that are other processes of the same machine, and
+ * PostgreSQL, a process for each client over memory they all share, answers `psql` on a
+ * socket in the file system.
  *
  * Needs `pnpm build:elf-fixtures`.
  */
@@ -123,6 +125,71 @@ stopped
 "GET /missing HTTP/1.1" 404
 `;
 
+/**
+ * PostgreSQL as a user: a cluster made by `initdb`, clients at the same time, a query that
+ * workers share (memory they map for it), and a restart that finds what was committed.
+ */
+const POSTGRES = `set -e
+PATH=/usr/libexec/postgresql16:$PATH
+initdb -D /tmp/pg -A trust > /tmp/initdb.log 2>&1
+serve() {
+  postgres -D /tmp/pg -k /tmp -c listen_addresses='' >> /tmp/pg.log 2>&1 &
+  for attempt in $(seq 150); do
+    pg_isready -h /tmp -d postgres -q && break
+    sleep 0.2
+  done
+}
+sql() { psql -h /tmp -d postgres -At -v ON_ERROR_STOP=1 "$@"; }
+serve
+sql -c "select 1 + 1"
+sql -c "create table account (id int primary key, owner text not null, balance int not null)"
+sql -c "insert into account select n, 'owner ' || n, 100 from generate_series(1, 1000) n"
+sql -c "select count(*), sum(balance) from account"
+clients=""
+for client in 1 2 3; do
+  sql -c "begin; update account set balance = balance - 10 where id = $client; update account set balance = balance + 10 where id = 500 + $client; commit" > /dev/null &
+  clients="$clients $!"
+done
+wait $clients
+sql -c "select sum(balance) from account"
+sql -c "select id, balance from account where id in (1, 501) order by id"
+sql -c "create index on account (owner)" -c "analyze account" -c "select id from account where owner = 'owner 77'"
+sql -c "select a.id, b.id from account a join account b on b.id = a.id + 500 where a.id = 3"
+sql -c "set max_parallel_workers_per_gather = 2" -c "set parallel_setup_cost = 0" -c "set parallel_tuple_cost = 0" \
+  -c "set min_parallel_table_scan_size = 0" \
+  -c "explain (analyze, costs off, timing off, summary off) select count(*) from account" | grep 'Workers Launched'
+sql -c "begin; delete from account; rollback" -c "select count(*) from account"
+pg_ctl -D /tmp/pg stop -m fast > /dev/null
+wait
+serve
+sql -c "select count(*), sum(balance), max(balance) from account"
+pg_ctl -D /tmp/pg stop -m fast > /dev/null
+wait
+grep -c 'database system is ready to accept connections' /tmp/pg.log
+grep -c -E 'PANIC|ERROR' /tmp/pg.log || true
+`;
+
+const POSTGRES_OUTPUT = `2
+CREATE TABLE
+INSERT 0 1000
+1000|100000
+100000
+1|90
+501|110
+CREATE INDEX
+ANALYZE
+77
+3|503
+        Workers Launched: 2
+BEGIN
+DELETE 1000
+ROLLBACK
+1000
+1000|100000|110
+2
+0
+`;
+
 const fixtures = requireElfFixtures();
 const rv64 = await compileEmulator(fs.readFileSync(fixtures.emulator));
 const machine = await bootMachine(undefined, [], { rv64 });
@@ -161,7 +228,13 @@ try {
   console.log(
     `  ok nginx: a master and its worker serve a file, a configured answer and a 404, and quit on a signal (${Math.round(performance.now() - started)} ms)`
   );
+
+  started = performance.now();
+  assert.equal(await run(machine, ["sh", "-c", POSTGRES], "/bin/sh"), POSTGRES_OUTPUT);
+  console.log(
+    `  ok PostgreSQL: a new cluster, clients at once, an index, a join, a query by two workers, a rollback, a restart (${Math.round(performance.now() - started)} ms)`
+  );
 } finally {
   await shutdown(machine);
 }
-console.log("servers of Alpine Linux as packaged: Redis, nginx");
+console.log("servers of Alpine Linux as packaged: Redis, nginx, PostgreSQL");

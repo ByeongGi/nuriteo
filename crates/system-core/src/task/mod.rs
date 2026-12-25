@@ -367,6 +367,8 @@ pub(crate) struct Process {
     pub(crate) personality: u32,
     /// `PR_SET_DUMPABLE`: kept and reported. No core is dumped either way.
     pub(crate) dumpable: bool,
+    /// `PR_SET_PDEATHSIG`: the signal this process gets when its parent ends.
+    pub(crate) parent_death: Option<Signal>,
     /// AIO contexts by id. A fork's child has none and `execve` drops them, as Linux.
     pub(crate) aio: std::collections::BTreeMap<i64, crate::syscall::aio::AioContext>,
     pub(crate) fds: FdTable,
@@ -478,6 +480,7 @@ impl Tasks {
                 nice: 0,
                 personality: 0,
                 dumpable: true,
+                parent_death: None,
                 aio: std::collections::BTreeMap::new(),
                 fds: FdTable::default(),
                 cred: Cred::ROOT,
@@ -522,6 +525,8 @@ impl Tasks {
             nice: from.nice,
             personality: from.personality,
             dumpable: from.dumpable,
+            // A child does not inherit it.
+            parent_death: None,
             aio: std::collections::BTreeMap::new(),
             fds: child.fds,
             cred: match child.cred {

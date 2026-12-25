@@ -282,3 +282,68 @@ fn a_signalfd_reports_the_value_of_a_queued_signal() {
         "ssi_ptr"
     );
 }
+
+fn raw(kernel: &mut Kernel, task: TaskId, number: u32, args: &[i64]) -> i64 {
+    let mut frame = FrameBuilder::new(number, 1);
+    for (index, arg) in args.iter().enumerate() {
+        frame.arg(index, *arg);
+    }
+    call(kernel, task, &frame).0
+}
+
+fn pending(kernel: &mut Kernel, task: TaskId) -> u64 {
+    let mut frame = FrameBuilder::new(nr::RT_SIGPENDING, 1);
+    frame.output(0, 8).arg(1, 8);
+    let (ret, out) = call(kernel, task, &frame);
+    assert_eq!(ret, 0);
+    u64::from_le_bytes(out.try_into().expect("a signal set"))
+}
+
+/// `PR_SET_PDEATHSIG` and `PR_GET_PDEATHSIG`.
+const PR_SET_PDEATHSIG: i64 = 1;
+const PR_GET_PDEATHSIG: i64 = 2;
+
+#[test]
+fn a_process_is_told_of_its_parents_end_when_it_asked() {
+    let mut kernel = Kernel::new(system_core::host::TestHost::default());
+    let parent = common::first(&mut kernel);
+    let fork = |kernel: &mut Kernel| {
+        let pid = raw(kernel, parent, nr::NURITEO_FORK, &[0]);
+        TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")))
+    };
+    let (asked, silent) = (fork(&mut kernel), fork(&mut kernel));
+    let usr1 = i64::from(signal::SIGUSR1);
+    assert_eq!(raw(&mut kernel, asked, nr::PRCTL, &[PR_GET_PDEATHSIG]), 0);
+    assert_eq!(
+        raw(&mut kernel, asked, nr::PRCTL, &[PR_SET_PDEATHSIG, 9999]),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        raw(&mut kernel, asked, nr::PRCTL, &[PR_SET_PDEATHSIG, usr1]),
+        0
+    );
+    assert_eq!(
+        raw(&mut kernel, asked, nr::PRCTL, &[PR_GET_PDEATHSIG]),
+        usr1
+    );
+    // A child of the one that asked did not ask.
+    let pid = raw(&mut kernel, asked, nr::NURITEO_FORK, &[0]);
+    let grandchild = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
+    assert_eq!(
+        raw(&mut kernel, grandchild, nr::PRCTL, &[PR_GET_PDEATHSIG]),
+        0
+    );
+    for task in [asked, silent] {
+        block(&mut kernel, task, bit(signal::SIGUSR1));
+    }
+    let mut exit = FrameBuilder::new(nr::EXIT_GROUP, 1);
+    exit.arg(0, 0);
+    let _ = kernel.submit(parent, system_core::wait::Slot::Sync, exit.build());
+    assert_eq!(pending(&mut kernel, asked), bit(signal::SIGUSR1));
+    assert_eq!(pending(&mut kernel, silent), 0);
+    // Asking for no signal takes the request back.
+    assert_eq!(
+        raw(&mut kernel, silent, nr::PRCTL, &[PR_SET_PDEATHSIG, 0]),
+        0
+    );
+}

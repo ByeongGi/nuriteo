@@ -7,6 +7,7 @@
 use super::{Cx, SysResult};
 use crate::abi::Errno;
 use crate::task::caps::cap;
+use crate::task::signal::Signal;
 use crate::task::{Groups, Pid};
 
 /// The real, effective, and saved id of a user or of a group.
@@ -193,6 +194,8 @@ impl Cx<'_> {
     }
 }
 
+const PR_SET_PDEATHSIG: i32 = 1;
+const PR_GET_PDEATHSIG: i32 = 2;
 const PR_GET_DUMPABLE: i32 = 3;
 const PR_SET_DUMPABLE: i32 = 4;
 const PR_GET_KEEPCAPS: i32 = 7;
@@ -262,6 +265,19 @@ impl Cx<'_> {
         };
         match option {
             PR_GET_DUMPABLE => return Ok(i64::from(self.proc().dumpable)),
+            PR_SET_PDEATHSIG => {
+                self.proc_mut().parent_death = match i32::try_from(arg) {
+                    Ok(0) => None,
+                    Ok(raw) => Some(Signal::new(raw).ok_or(Errno::EINVAL)?),
+                    Err(_) => return Err(Errno::EINVAL),
+                };
+                return Ok(0);
+            }
+            // Linux stores it where the second argument points; the caller's runner does that.
+            PR_GET_PDEATHSIG => {
+                let signal = self.proc().parent_death;
+                return Ok(signal.map_or(0, |signal| i64::from(signal.number())));
+            }
             PR_SET_DUMPABLE => {
                 self.proc_mut().dumpable = match arg {
                     0 => false,
