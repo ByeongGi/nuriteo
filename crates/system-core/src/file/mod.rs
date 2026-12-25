@@ -195,9 +195,16 @@ pub(crate) enum Closed {
 
 /// Drops one reference to an open file description, closing it when it was the last.
 pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey>) -> Closed {
+    let description = Rc::as_ptr(&file).addr();
     let Ok(file) = Rc::try_unwrap(file) else {
         return Closed::Nothing;
     };
+    // The last descriptor of the description is closed: its `flock` lock goes.
+    if let Vnode::Inode(inode) = file.kind.vnode()
+        && vfs.locks.flock(inode, description, None)
+    {
+        woken.push(WaitKey::Lock(inode));
+    }
     if !matches!(file.kind, FileKind::Path(_)) {
         let mask = if file.access().writable() {
             IN_CLOSE_WRITE

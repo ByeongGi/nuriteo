@@ -2625,7 +2625,21 @@
     {
       "name": "flock",
       "nr": 32,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "a lock on the whole file that the open file description owns: descriptors made by dup and fork share it, and it goes when the last of them closes. Apart from fcntl's record locks, as on Linux",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "operation",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "mknodat",
@@ -2845,7 +2859,31 @@
     {
       "name": "fallocate",
       "nr": 47,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "mode 0 grows the file to offset + len; FALLOC_FL_KEEP_SIZE alone does nothing, since no space is reserved; FALLOC_FL_PUNCH_HOLE and FALLOC_FL_ZERO_RANGE write zeros; other modes are EOPNOTSUPP",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "mode",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "offset",
+          "type": "off",
+          "dir": "in"
+        },
+        {
+          "name": "len",
+          "type": "off",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "faccessat",

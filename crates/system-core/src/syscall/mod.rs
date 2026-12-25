@@ -133,6 +133,7 @@ pub(crate) fn dispatch(
         Syscall::RtSigtimedwait(a) => cx.sigtimedwait(a.set, a.info, a.timeout, a.sigsetsize),
         Syscall::Futex(a) => cx.futex(a),
         Syscall::NuriteoFcntlLock(a) => cx.fcntl_lock(a.fd, a.cmd, a.lock, a.out),
+        Syscall::Flock(a) => cx.flock(a.fd, a.operation),
         Syscall::NuriteoExec(a) => cx.exec(a),
         Syscall::Connect(a) => cx.connect(a.fd, a.addr),
         Syscall::Accept(a) => cx.accept4(a.fd, a.addr, 0),
@@ -175,6 +176,7 @@ impl Cx<'_> {
             Syscall::Readlinkat(a) => cx.readlinkat(a),
             Syscall::Linkat(a) => cx.linkat(a),
             Syscall::Ftruncate(a) => cx.ftruncate(a.fd, a.length),
+            Syscall::Fallocate(a) => cx.fallocate(a.fd, a.mode, a.offset, a.len),
             Syscall::Getcwd(a) => cx.getcwd(a.buf),
             Syscall::Chdir(a) => cx.chdir(a.path.as_bytes()),
             Syscall::Fchdir(a) => cx.fchdir(a.fd),
@@ -278,6 +280,7 @@ impl Cx<'_> {
             | Syscall::RtSigtimedwait(_)
             | Syscall::Futex(_)
             | Syscall::NuriteoFcntlLock(_)
+            | Syscall::Flock(_)
             | Syscall::NuriteoExec(_)
             | Syscall::Connect(_)
             | Syscall::Accept(_)
@@ -543,6 +546,7 @@ pub(crate) fn restartable(number: u32) -> bool {
             | nr::IOCTL
             | nr::FUTEX
             | nr::MSGSND
+            | nr::FLOCK
             | nr::MSGRCV
     )
 }
