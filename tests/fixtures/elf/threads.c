@@ -97,8 +97,8 @@ static int timers(void) {
   printf("alarm: %d\n", (int)alarms);
   printf("alarm left %u\n", alarm(0));
 
-  errno = 0;
-  printf("no such clock %d %s\n", timer_create(99, NULL, &timer), strerror(errno));
+  int refused = timer_create(99, NULL, &timer);
+  printf("no such clock %d %s\n", refused, strerror(errno));
   return 0;
 }
 
