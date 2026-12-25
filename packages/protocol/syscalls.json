@@ -4189,7 +4189,17 @@
     {
       "name": "personality",
       "nr": 92,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "sets the execution domain unless it is 0xffffffff; kept and inherited, with no effect on how programs run",
+      "args": [
+        {
+          "name": "persona",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count",
+      "retName": "previous"
     },
     {
       "name": "exit",
@@ -4652,7 +4662,31 @@
     {
       "name": "syslog",
       "nr": 116,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the kernel log: one line written at boot. Reading all of it and asking its size are for anyone, the rest for CAP_SYSLOG. A read that would wait for a message returns 0",
+      "args": [
+        {
+          "name": "action",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "ptrace",
@@ -5385,12 +5419,32 @@
     {
       "name": "setfsuid",
       "nr": 151,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the user that file access is checked as; follows the effective user whenever that changes. Returns the previous one whether or not it changed",
+      "args": [
+        {
+          "name": "uid",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count",
+      "retName": "previous"
     },
     {
       "name": "setfsgid",
       "nr": 152,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the group that file access is checked as",
+      "args": [
+        {
+          "name": "gid",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "count",
+      "retName": "previous"
     },
     {
       "name": "times",
@@ -5529,12 +5583,48 @@
     {
       "name": "sethostname",
       "nr": 161,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "at most 64 bytes, by a process with CAP_SYS_ADMIN; uname reports it",
+      "args": [
+        {
+          "name": "name",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "name"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "setdomainname",
       "nr": 162,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "at most 64 bytes, by a process with CAP_SYS_ADMIN; uname reports it",
+      "args": [
+        {
+          "name": "name",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "name"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "getrlimit",
@@ -5584,7 +5674,25 @@
     {
       "name": "getrusage",
       "nr": 165,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "CPU time of the process, its waited-for children or the calling thread, as user time; the other fields are zero",
+      "args": [
+        {
+          "name": "who",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "usage",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 144
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "umask",
@@ -6686,12 +6794,37 @@
     {
       "name": "swapon",
       "nr": 224,
-      "status": "not_planned"
+      "status": "implemented",
+      "doc": "there is no swap: EPERM without CAP_SYS_ADMIN, and EINVAL with it, as for a file that is no swap area",
+      "args": [
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "swapoff",
       "nr": 225,
-      "status": "not_planned"
+      "status": "implemented",
+      "doc": "there is no swap: EPERM without CAP_SYS_ADMIN, and EINVAL with it",
+      "args": [
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "mprotect",

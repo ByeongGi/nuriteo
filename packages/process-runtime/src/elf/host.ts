@@ -1356,6 +1356,40 @@ function receiveOne(host: ElfHost, at: number, flags: number): number {
   });
 }
 
+/**
+ * `sethostname` and `setdomainname`. Linux refuses the caller before it refuses the length, and
+ * the length before it reads the name: a length no name has goes to the kernel as a name one
+ * byte too long, with nothing read.
+ */
+function nameOfSystem(nr: number): Call {
+  const forward = pass(nr, data(1), "u");
+  return (host) => {
+    const length = host.int(1);
+    if (length >= 0 && length < UTS_FIELD) return forward(host);
+    return host.invoke(nr, [input(new Uint8Array(UTS_FIELD)), UTS_FIELD]);
+  };
+}
+
+/** The `syslog` actions that fill the buffer; in the rest the third argument is no length. */
+const SYSLOG_READS = new Set([2, 3, 4]);
+const SYSLOG_CONSOLE_LEVEL = 8;
+
+/**
+ * `syslog(action, buffer, length)`. The kernel takes the console level of action 8 as a length
+ * with no buffer behind it.
+ */
+function syslog(host: ElfHost): number {
+  const action = host.int(0);
+  const length = host.int(2);
+  if (SYSLOG_READS.has(action)) {
+    if (length < 0 || host.ptr(1) === 0) return -ERRNO.EINVAL;
+    return pass(NR.syslog, "i", buffer(2), "u")(host) ?? 0;
+  }
+  const level = action === SYSLOG_CONSOLE_LEVEL ? length : 0;
+  if (level < 0 || level > 64) return -ERRNO.EINVAL;
+  return host.invoke(NR.syslog, [action, output(level), level]);
+}
+
 function uname(host: ElfHost): number {
   const at = host.ptr(0);
   const result = pass(NR.uname, { out: UTS_FIELD * 6 })(host) ?? 0;
@@ -1926,7 +1960,15 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.getrlimit, pass(NR.getrlimit, "u", { out: 16 })],
   [NR.setrlimit, pass(NR.setrlimit, "u", { in: 16 })],
   [NR.prlimit64, pass(NR.prlimit64, "i", "u", { in: 16, nullable: true }, { out: 16, nullable: true })],
-  [NR.getrusage, (host) => (host.span(host.ptr(1), RUSAGE_SIZE).fill(0), 0)],
+  [NR.getrusage, pass(NR.getrusage, "i", { out: RUSAGE_SIZE })],
+  [NR.personality, pass(NR.personality, "u")],
+  [NR.setfsuid, pass(NR.setfsuid, "u")],
+  [NR.setfsgid, pass(NR.setfsgid, "u")],
+  [NR.sethostname, nameOfSystem(NR.sethostname)],
+  [NR.setdomainname, nameOfSystem(NR.setdomainname)],
+  [NR.syslog, syslog],
+  [NR.swapon, pass(NR.swapon, "path", "i")],
+  [NR.swapoff, pass(NR.swapoff, "path")],
   [NR.umask, pass(NR.umask, "u")],
   [
     NR.prctl,

@@ -88,6 +88,29 @@ impl Ids {
 type Change<'a> = &'a dyn Fn(Ids, bool) -> Result<Ids, Errno>;
 
 impl Cx<'_> {
+    /// `setfsuid`: the previous filesystem user, whether or not `uid` could replace it. It
+    /// can when it is one of the ids the process has, or with `CAP_SETUID`.
+    pub(super) fn setfsuid(&mut self, uid: u32) -> SysResult {
+        let cred = &mut self.proc_mut().cred;
+        let old = cred.fsuid;
+        let has = [cred.ruid, cred.uid, cred.suid, old].contains(&uid);
+        if uid != u32::MAX && (has || cred.can(cap::SETUID)) {
+            cred.fsuid = uid;
+        }
+        Ok(i64::from(old))
+    }
+
+    /// `setfsgid`, as [`Cx::setfsuid`] for the group.
+    pub(super) fn setfsgid(&mut self, gid: u32) -> SysResult {
+        let cred = &mut self.proc_mut().cred;
+        let old = cred.fsgid;
+        let has = [cred.rgid, cred.gid, cred.sgid, old].contains(&gid);
+        if gid != u32::MAX && (has || cred.can(cap::SETGID)) {
+            cred.fsgid = gid;
+        }
+        Ok(i64::from(old))
+    }
+
     fn change_user(&mut self, change: Change<'_>) -> SysResult {
         let cred = &mut self.proc_mut().cred;
         let old = Ids {
@@ -97,6 +120,7 @@ impl Cx<'_> {
         };
         let new = change(old, cred.can(cap::SETUID))?;
         (cred.ruid, cred.uid, cred.suid) = (new.real, new.effective, new.saved);
+        cred.fsuid = new.effective;
         cred.caps = cred.caps.after_setuid(
             [old.real, old.effective, old.saved],
             [new.real, new.effective, new.saved],
@@ -113,6 +137,7 @@ impl Cx<'_> {
         };
         let new = change(old, cred.can(cap::SETGID))?;
         (cred.rgid, cred.gid, cred.sgid) = (new.real, new.effective, new.saved);
+        cred.fsgid = new.effective;
         Ok(0)
     }
 

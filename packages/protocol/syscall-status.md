@@ -6,9 +6,9 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 184 |
-| enosys | 113 |
-| not_planned | 15 |
+| implemented | 193 |
+| enosys | 106 |
+| not_planned | 13 |
 
 ## Extension calls
 
@@ -117,7 +117,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 89 | `acct` | not_planned |
 | 90 | `capget` | implemented |
 | 91 | `capset` | implemented |
-| 92 | `personality` | enosys |
+| 92 | `personality` | implemented |
 | 93 | `exit` | implemented |
 | 94 | `exit_group` | implemented |
 | 95 | `waitid` | implemented |
@@ -141,7 +141,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 113 | `clock_gettime` | implemented |
 | 114 | `clock_getres` | implemented |
 | 115 | `clock_nanosleep` | implemented |
-| 116 | `syslog` | enosys |
+| 116 | `syslog` | implemented |
 | 117 | `ptrace` | enosys |
 | 118 | `sched_setparam` | implemented |
 | 119 | `sched_setscheduler` | implemented |
@@ -176,8 +176,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 148 | `getresuid` | implemented |
 | 149 | `setresgid` | implemented |
 | 150 | `getresgid` | implemented |
-| 151 | `setfsuid` | enosys |
-| 152 | `setfsgid` | enosys |
+| 151 | `setfsuid` | implemented |
+| 152 | `setfsgid` | implemented |
 | 153 | `times` | implemented |
 | 154 | `setpgid` | implemented |
 | 155 | `getpgid` | implemented |
@@ -186,11 +186,11 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 158 | `getgroups` | implemented |
 | 159 | `setgroups` | implemented |
 | 160 | `uname` | implemented |
-| 161 | `sethostname` | enosys |
-| 162 | `setdomainname` | enosys |
+| 161 | `sethostname` | implemented |
+| 162 | `setdomainname` | implemented |
 | 163 | `getrlimit` | implemented |
 | 164 | `setrlimit` | implemented |
-| 165 | `getrusage` | enosys |
+| 165 | `getrusage` | implemented |
 | 166 | `umask` | implemented |
 | 167 | `prctl` | implemented |
 | 168 | `getcpu` | implemented |
@@ -249,8 +249,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 221 | `execve` | enosys |
 | 222 | `mmap` | enosys |
 | 223 | `fadvise64` | enosys |
-| 224 | `swapon` | not_planned |
-| 225 | `swapoff` | not_planned |
+| 224 | `swapon` | implemented |
+| 225 | `swapoff` | implemented |
 | 226 | `mprotect` | enosys |
 | 227 | `msync` | enosys |
 | 228 | `mlock` | enosys |

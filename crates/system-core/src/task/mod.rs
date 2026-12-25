@@ -116,6 +116,10 @@ pub(crate) struct Cred {
     pub(crate) rgid: u32,
     /// The saved group.
     pub(crate) sgid: u32,
+    /// The user file access is checked as (`setfsuid`): the effective one unless set apart.
+    pub(crate) fsuid: u32,
+    /// The group file access is checked as.
+    pub(crate) fsgid: u32,
     /// Supplementary groups.
     pub(crate) groups: Groups,
     /// The capabilities it has and how they change.
@@ -171,6 +175,8 @@ impl Cred {
         Self {
             uid,
             gid,
+            fsuid: uid,
+            fsgid: gid,
             ruid: uid,
             suid: uid,
             rgid: gid,
@@ -196,6 +202,8 @@ impl Cred {
         Self {
             uid: self.ruid,
             gid: self.rgid,
+            fsuid: self.ruid,
+            fsgid: self.rgid,
             caps: Caps {
                 effective,
                 ..self.caps
@@ -213,6 +221,26 @@ impl Cred {
     /// `CAP_FOWNER`.
     pub(crate) fn owns(self, uid: u32) -> bool {
         self.can(cap::FOWNER) || self.uid == uid
+    }
+
+    /// The credentials file access is checked with: the filesystem user and group in place of
+    /// the effective ones. As Linux, root acting as another user for files loses the
+    /// capabilities over files, and a user acting as root for files has those it is permitted.
+    pub(crate) fn for_files(self) -> Self {
+        const OVER_FILES: u64 = 1 << cap::CHOWN
+            | 1 << cap::DAC_OVERRIDE
+            | 1 << cap::DAC_READ_SEARCH
+            | 1 << cap::FOWNER
+            | 1 << cap::MKNOD;
+        let mut cred = self;
+        if self.uid == 0 && self.fsuid != 0 {
+            cred.caps.effective &= !OVER_FILES;
+        } else if self.uid != 0 && self.fsuid == 0 {
+            cred.caps.effective |= cred.caps.permitted & OVER_FILES;
+        }
+        cred.uid = self.fsuid;
+        cred.gid = self.fsgid;
+        cred
     }
 }
 
@@ -335,6 +363,8 @@ pub(crate) struct Process {
     pub(crate) umask: Mode,
     /// The nice value, -20 to 19: kept and reported, with no effect on scheduling.
     pub(crate) nice: i32,
+    /// `personality`: kept and inherited.
+    pub(crate) personality: u32,
     /// `PR_SET_DUMPABLE`: kept and reported. No core is dumped either way.
     pub(crate) dumpable: bool,
     pub(crate) fds: FdTable,
@@ -444,6 +474,7 @@ impl Tasks {
                 cwd: init_cwd,
                 umask: Mode::new(DEFAULT_UMASK),
                 nice: 0,
+                personality: 0,
                 dumpable: true,
                 fds: FdTable::default(),
                 cred: Cred::ROOT,
@@ -486,6 +517,7 @@ impl Tasks {
             cwd: from.cwd,
             umask: from.umask,
             nice: from.nice,
+            personality: from.personality,
             dumpable: from.dumpable,
             fds: child.fds,
             cred: match child.cred {

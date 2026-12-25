@@ -760,7 +760,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::ACCT => ("acct", Status::NotPlanned, false),
         nr::CAPGET => ("capget", Status::Implemented, false),
         nr::CAPSET => ("capset", Status::Implemented, false),
-        nr::PERSONALITY => ("personality", Status::Enosys, false),
+        nr::PERSONALITY => ("personality", Status::Implemented, false),
         nr::EXIT => ("exit", Status::Implemented, false),
         nr::EXIT_GROUP => ("exit_group", Status::Implemented, false),
         nr::WAITID => ("waitid", Status::Implemented, false),
@@ -784,7 +784,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::CLOCK_GETTIME => ("clock_gettime", Status::Implemented, false),
         nr::CLOCK_GETRES => ("clock_getres", Status::Implemented, false),
         nr::CLOCK_NANOSLEEP => ("clock_nanosleep", Status::Implemented, false),
-        nr::SYSLOG => ("syslog", Status::Enosys, false),
+        nr::SYSLOG => ("syslog", Status::Implemented, false),
         nr::PTRACE => ("ptrace", Status::Enosys, false),
         nr::SCHED_SETPARAM => ("sched_setparam", Status::Implemented, false),
         nr::SCHED_SETSCHEDULER => ("sched_setscheduler", Status::Implemented, false),
@@ -819,8 +819,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::GETRESUID => ("getresuid", Status::Implemented, false),
         nr::SETRESGID => ("setresgid", Status::Implemented, false),
         nr::GETRESGID => ("getresgid", Status::Implemented, false),
-        nr::SETFSUID => ("setfsuid", Status::Enosys, false),
-        nr::SETFSGID => ("setfsgid", Status::Enosys, false),
+        nr::SETFSUID => ("setfsuid", Status::Implemented, false),
+        nr::SETFSGID => ("setfsgid", Status::Implemented, false),
         nr::TIMES => ("times", Status::Implemented, false),
         nr::SETPGID => ("setpgid", Status::Implemented, false),
         nr::GETPGID => ("getpgid", Status::Implemented, false),
@@ -829,11 +829,11 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::GETGROUPS => ("getgroups", Status::Implemented, false),
         nr::SETGROUPS => ("setgroups", Status::Implemented, false),
         nr::UNAME => ("uname", Status::Implemented, false),
-        nr::SETHOSTNAME => ("sethostname", Status::Enosys, false),
-        nr::SETDOMAINNAME => ("setdomainname", Status::Enosys, false),
+        nr::SETHOSTNAME => ("sethostname", Status::Implemented, false),
+        nr::SETDOMAINNAME => ("setdomainname", Status::Implemented, false),
         nr::GETRLIMIT => ("getrlimit", Status::Implemented, false),
         nr::SETRLIMIT => ("setrlimit", Status::Implemented, false),
-        nr::GETRUSAGE => ("getrusage", Status::Enosys, false),
+        nr::GETRUSAGE => ("getrusage", Status::Implemented, false),
         nr::UMASK => ("umask", Status::Implemented, false),
         nr::PRCTL => ("prctl", Status::Implemented, false),
         nr::GETCPU => ("getcpu", Status::Implemented, false),
@@ -892,8 +892,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::EXECVE => ("execve", Status::Enosys, false),
         nr::MMAP => ("mmap", Status::Enosys, false),
         nr::FADVISE64 => ("fadvise64", Status::Enosys, false),
-        nr::SWAPON => ("swapon", Status::NotPlanned, false),
-        nr::SWAPOFF => ("swapoff", Status::NotPlanned, false),
+        nr::SWAPON => ("swapon", Status::Implemented, false),
+        nr::SWAPOFF => ("swapoff", Status::Implemented, false),
         nr::MPROTECT => ("mprotect", Status::Enosys, false),
         nr::MSYNC => ("msync", Status::Enosys, false),
         nr::MLOCK => ("mlock", Status::Enosys, false),
@@ -5534,6 +5534,13 @@ pub struct CapsetArgs {
     pub inheritable: i64,
 }
 
+/// Arguments of `personality`.
+#[derive(Debug)]
+pub struct PersonalityArgs {
+    /// `persona` argument.
+    pub persona: u32,
+}
+
 /// Arguments of `exit`.
 #[derive(Debug)]
 pub struct ExitArgs {
@@ -5685,6 +5692,15 @@ pub struct ClockNanosleepArgs<'f> {
     pub req: Timespec,
     /// `rem` argument.
     pub rem: Option<&'f mut [u8]>,
+}
+
+/// Arguments of `syslog`.
+#[derive(Debug)]
+pub struct SyslogArgs<'f> {
+    /// `action` argument.
+    pub action: i32,
+    /// `buf` argument.
+    pub buf: &'f mut [u8],
 }
 
 /// Arguments of `sched_setparam`.
@@ -5966,6 +5982,20 @@ pub struct GetresgidArgs<'f> {
     pub sgid: &'f mut [u8],
 }
 
+/// Arguments of `setfsuid`.
+#[derive(Debug)]
+pub struct SetfsuidArgs {
+    /// `uid` argument.
+    pub uid: u32,
+}
+
+/// Arguments of `setfsgid`.
+#[derive(Debug)]
+pub struct SetfsgidArgs {
+    /// `gid` argument.
+    pub gid: u32,
+}
+
 /// Arguments of `times`.
 #[derive(Debug)]
 pub struct TimesArgs<'f> {
@@ -6021,6 +6051,20 @@ pub struct UnameArgs<'f> {
     pub buf: &'f mut [u8],
 }
 
+/// Arguments of `sethostname`.
+#[derive(Debug)]
+pub struct SethostnameArgs<'f> {
+    /// `name` argument.
+    pub name: &'f [u8],
+}
+
+/// Arguments of `setdomainname`.
+#[derive(Debug)]
+pub struct SetdomainnameArgs<'f> {
+    /// `name` argument.
+    pub name: &'f [u8],
+}
+
 /// Arguments of `getrlimit`.
 #[derive(Debug)]
 pub struct GetrlimitArgs<'f> {
@@ -6037,6 +6081,15 @@ pub struct SetrlimitArgs {
     pub resource: u32,
     /// `rlim` argument.
     pub rlim: Rlimit,
+}
+
+/// Arguments of `getrusage`.
+#[derive(Debug)]
+pub struct GetrusageArgs<'f> {
+    /// `who` argument.
+    pub who: i32,
+    /// `usage` argument.
+    pub usage: &'f mut [u8],
 }
 
 /// Arguments of `umask`.
@@ -6381,6 +6434,22 @@ pub struct RecvmsgArgs<'f> {
     pub msg: MsgOut<'f>,
     /// `flags` argument.
     pub flags: u32,
+}
+
+/// Arguments of `swapon`.
+#[derive(Debug)]
+pub struct SwaponArgs<'f> {
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `flags` argument.
+    pub flags: i32,
+}
+
+/// Arguments of `swapoff`.
+#[derive(Debug)]
+pub struct SwapoffArgs<'f> {
+    /// `path` argument.
+    pub path: PathArg<'f>,
 }
 
 /// Arguments of `rt_tgsigqueueinfo`.
@@ -6823,6 +6892,8 @@ pub enum Syscall<'f> {
     Capget(CapgetArgs<'f>),
     /// `capset` (91).
     Capset(CapsetArgs),
+    /// `personality` (92).
+    Personality(PersonalityArgs),
     /// `exit` (93).
     Exit(ExitArgs),
     /// `exit_group` (94).
@@ -6855,6 +6926,8 @@ pub enum Syscall<'f> {
     ClockGetres(ClockGetresArgs<'f>),
     /// `clock_nanosleep` (115).
     ClockNanosleep(ClockNanosleepArgs<'f>),
+    /// `syslog` (116).
+    Syslog(SyslogArgs<'f>),
     /// `sched_setparam` (118).
     SchedSetparam(SchedSetparamArgs),
     /// `sched_setscheduler` (119).
@@ -6915,6 +6988,10 @@ pub enum Syscall<'f> {
     Setresgid(SetresgidArgs),
     /// `getresgid` (150).
     Getresgid(GetresgidArgs<'f>),
+    /// `setfsuid` (151).
+    Setfsuid(SetfsuidArgs),
+    /// `setfsgid` (152).
+    Setfsgid(SetfsgidArgs),
     /// `times` (153).
     Times(TimesArgs<'f>),
     /// `setpgid` (154).
@@ -6931,10 +7008,16 @@ pub enum Syscall<'f> {
     Setgroups(SetgroupsArgs<'f>),
     /// `uname` (160).
     Uname(UnameArgs<'f>),
+    /// `sethostname` (161).
+    Sethostname(SethostnameArgs<'f>),
+    /// `setdomainname` (162).
+    Setdomainname(SetdomainnameArgs<'f>),
     /// `getrlimit` (163).
     Getrlimit(GetrlimitArgs<'f>),
     /// `setrlimit` (164).
     Setrlimit(SetrlimitArgs),
+    /// `getrusage` (165).
+    Getrusage(GetrusageArgs<'f>),
     /// `umask` (166).
     Umask(UmaskArgs),
     /// `prctl` (167).
@@ -7013,6 +7096,10 @@ pub enum Syscall<'f> {
     Sendmsg(SendmsgArgs<'f>),
     /// `recvmsg` (212).
     Recvmsg(RecvmsgArgs<'f>),
+    /// `swapon` (224).
+    Swapon(SwaponArgs<'f>),
+    /// `swapoff` (225).
+    Swapoff(SwapoffArgs<'f>),
     /// `rt_tgsigqueueinfo` (240).
     RtTgsigqueueinfo(RtTgsigqueueinfoArgs),
     /// `accept4` (242).
@@ -7132,6 +7219,7 @@ impl Syscall<'_> {
             Self::Utimensat(_) => nr::UTIMENSAT,
             Self::Capget(_) => nr::CAPGET,
             Self::Capset(_) => nr::CAPSET,
+            Self::Personality(_) => nr::PERSONALITY,
             Self::Exit(_) => nr::EXIT,
             Self::ExitGroup(_) => nr::EXIT_GROUP,
             Self::Waitid(_) => nr::WAITID,
@@ -7148,6 +7236,7 @@ impl Syscall<'_> {
             Self::ClockGettime(_) => nr::CLOCK_GETTIME,
             Self::ClockGetres(_) => nr::CLOCK_GETRES,
             Self::ClockNanosleep(_) => nr::CLOCK_NANOSLEEP,
+            Self::Syslog(_) => nr::SYSLOG,
             Self::SchedSetparam(_) => nr::SCHED_SETPARAM,
             Self::SchedSetscheduler(_) => nr::SCHED_SETSCHEDULER,
             Self::SchedGetscheduler(_) => nr::SCHED_GETSCHEDULER,
@@ -7178,6 +7267,8 @@ impl Syscall<'_> {
             Self::Getresuid(_) => nr::GETRESUID,
             Self::Setresgid(_) => nr::SETRESGID,
             Self::Getresgid(_) => nr::GETRESGID,
+            Self::Setfsuid(_) => nr::SETFSUID,
+            Self::Setfsgid(_) => nr::SETFSGID,
             Self::Times(_) => nr::TIMES,
             Self::Setpgid(_) => nr::SETPGID,
             Self::Getpgid(_) => nr::GETPGID,
@@ -7186,8 +7277,11 @@ impl Syscall<'_> {
             Self::Getgroups(_) => nr::GETGROUPS,
             Self::Setgroups(_) => nr::SETGROUPS,
             Self::Uname(_) => nr::UNAME,
+            Self::Sethostname(_) => nr::SETHOSTNAME,
+            Self::Setdomainname(_) => nr::SETDOMAINNAME,
             Self::Getrlimit(_) => nr::GETRLIMIT,
             Self::Setrlimit(_) => nr::SETRLIMIT,
+            Self::Getrusage(_) => nr::GETRUSAGE,
             Self::Umask(_) => nr::UMASK,
             Self::Prctl(_) => nr::PRCTL,
             Self::Getcpu(_) => nr::GETCPU,
@@ -7227,6 +7321,8 @@ impl Syscall<'_> {
             Self::Shutdown(_) => nr::SHUTDOWN,
             Self::Sendmsg(_) => nr::SENDMSG,
             Self::Recvmsg(_) => nr::RECVMSG,
+            Self::Swapon(_) => nr::SWAPON,
+            Self::Swapoff(_) => nr::SWAPOFF,
             Self::RtTgsigqueueinfo(_) => nr::RT_TGSIGQUEUEINFO,
             Self::Accept4(_) => nr::ACCEPT4,
             Self::Wait4(_) => nr::WAIT4,
@@ -7598,6 +7694,9 @@ pub(super) fn decode_args<'f>(
             permitted: a[2],
             inheritable: a[3],
         }),
+        nr::PERSONALITY => Syscall::Personality(PersonalityArgs {
+            persona: uint(a[0]),
+        }),
         nr::EXIT => Syscall::Exit(ExitArgs {
             status: sint(a[0]),
         }),
@@ -7667,6 +7766,10 @@ pub(super) fn decode_args<'f>(
             flags: sint(a[1]),
             req: Timespec::decode(r.input(a[2], Timespec::SIZE as u64)?),
             rem: if a[3] == 0 { None } else { Some(r.output(a[3], Timespec::SIZE as u64)?) },
+        }),
+        nr::SYSLOG => Syscall::Syslog(SyslogArgs {
+            action: sint(a[0]),
+            buf: r.output(a[1], len(a[2]))?,
         }),
         nr::SCHED_SETPARAM => Syscall::SchedSetparam(SchedSetparamArgs {
             pid: sint(a[0]),
@@ -7794,6 +7897,12 @@ pub(super) fn decode_args<'f>(
             egid: r.output(a[1], 4)?,
             sgid: r.output(a[2], 4)?,
         }),
+        nr::SETFSUID => Syscall::Setfsuid(SetfsuidArgs {
+            uid: uint(a[0]),
+        }),
+        nr::SETFSGID => Syscall::Setfsgid(SetfsgidArgs {
+            gid: uint(a[0]),
+        }),
         nr::TIMES => Syscall::Times(TimesArgs {
             buf: if a[0] == 0 { None } else { Some(r.output(a[0], Tms::SIZE as u64)?) },
         }),
@@ -7819,6 +7928,12 @@ pub(super) fn decode_args<'f>(
         nr::UNAME => Syscall::Uname(UnameArgs {
             buf: r.output(a[0], Utsname::SIZE as u64)?,
         }),
+        nr::SETHOSTNAME => Syscall::Sethostname(SethostnameArgs {
+            name: r.input(a[0], len(a[1]))?,
+        }),
+        nr::SETDOMAINNAME => Syscall::Setdomainname(SetdomainnameArgs {
+            name: r.input(a[0], len(a[1]))?,
+        }),
         nr::GETRLIMIT => Syscall::Getrlimit(GetrlimitArgs {
             resource: uint(a[0]),
             rlim: r.output(a[1], Rlimit::SIZE as u64)?,
@@ -7826,6 +7941,10 @@ pub(super) fn decode_args<'f>(
         nr::SETRLIMIT => Syscall::Setrlimit(SetrlimitArgs {
             resource: uint(a[0]),
             rlim: Rlimit::decode(r.input(a[1], Rlimit::SIZE as u64)?),
+        }),
+        nr::GETRUSAGE => Syscall::Getrusage(GetrusageArgs {
+            who: sint(a[0]),
+            usage: r.output(a[1], 144)?,
         }),
         nr::UMASK => Syscall::Umask(UmaskArgs {
             mask: Mode::from_raw(a[0]),
@@ -7989,6 +8108,13 @@ pub(super) fn decode_args<'f>(
             fd: Fd::from_raw(a[0]),
             msg: r.msghdr_out(a[1])?,
             flags: uint(a[2]),
+        }),
+        nr::SWAPON => Syscall::Swapon(SwaponArgs {
+            path: r.path(a[0])?,
+            flags: sint(a[1]),
+        }),
+        nr::SWAPOFF => Syscall::Swapoff(SwapoffArgs {
+            path: r.path(a[0])?,
         }),
         nr::RT_TGSIGQUEUEINFO => Syscall::RtTgsigqueueinfo(RtTgsigqueueinfoArgs {
             tgid: sint(a[0]),

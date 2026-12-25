@@ -396,6 +396,26 @@ no new privileges: 0, set: ok, now 1
 and not unset: EINVAL
 `;
 
+/** `threads admin`: calls of administration, as a user. */
+const ADMIN = `a host name: yes
+sethostname: Operation not permitted
+sethostname, too long: Operation not permitted
+setdomainname: Operation not permitted
+the name stays: yes
+the execution domain: 0
+set: 0
+kept: yes
+the filesystem user is the effective one: yes
+a user does not become root for files: yes
+nor its group: yes
+clearing the kernel log: Operation not permitted
+getrusage: ok
+getrusage of the children: ok
+getrusage of no one: Invalid argument
+swapon: Operation not permitted
+swapoff: Operation not permitted
+`;
+
 /** `threads sigio`: signal-driven I/O on a pipe and a socket. */
 const SIGIO = `the owner at first: 0
 with no owner: quiet
@@ -509,10 +529,15 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["sigio"], { encoding: "utf8" }).stdout, SIGIO, "sigio on the host");
   }
   console.log("  ok a file with O_ASYNC tells its owner with SIGIO that it became ready");
-  assert.equal(await run("missing", []), "personality -1 Function not implemented\n");
+  assert.equal(await run("admin", []), ADMIN);
+  if (process.platform === "linux") {
+    assert.equal(spawnSync(fixtures.threadsNative, ["admin"], { encoding: "utf8" }).stdout, ADMIN, "admin on the host");
+  }
+  console.log("  ok the names of the system, the execution domain, the filesystem user, the kernel log, usage, swap");
+  assert.equal(await run("missing", []), "kexec_load -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),
-    "nuriteo: no system call personality (92)\npersonality -1 Function not implemented\n"
+    "nuriteo: no system call kexec_load (104)\nkexec_load -1 Function not implemented\n"
   );
   console.log("  ok a call the kernel lacks is ENOSYS, and the program can be told which");
 }

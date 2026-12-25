@@ -155,7 +155,7 @@ impl Cx<'_> {
 
     pub(super) fn chmod_node(&mut self, node: Vnode, mode: Mode) -> SysResult {
         let now = self.now();
-        let cred = self.cred();
+        let cred = self.fs_cred();
         let meta = self.meta(node)?;
         if !cred.owns(meta.uid) {
             return Err(Errno::EPERM);
@@ -172,7 +172,7 @@ impl Cx<'_> {
         group: Option<u32>,
     ) -> SysResult {
         let now = self.now();
-        let cred = self.cred();
+        let cred = self.fs_cred();
         let meta = self.meta(node)?;
         // Root gives a file to anyone; an owner keeps it and moves it among its own groups.
         let root = cred.can(cap::CHOWN);

@@ -287,6 +287,14 @@ impl Cx<'_> {
             Syscall::TimerDelete(a) => cx.timer_delete(a.timerid),
             Syscall::Getgroups(a) => cx.getgroups(a.size, a.list),
             Syscall::Getrandom(a) => cx.getrandom(a.buf),
+            Syscall::Personality(a) => cx.personality(a.persona),
+            Syscall::Setfsuid(a) => cx.setfsuid(a.uid),
+            Syscall::Setfsgid(a) => cx.setfsgid(a.gid),
+            Syscall::Sethostname(a) => cx.set_name(0, a.name),
+            Syscall::Setdomainname(a) => cx.set_name(1, a.name),
+            Syscall::Syslog(a) => cx.syslog(a.action, a.buf),
+            Syscall::Getrusage(a) => cx.getrusage(a.who, a.usage),
+            Syscall::Swapon(_) | Syscall::Swapoff(_) => cx.swap(),
             Syscall::ClockGettime(a) => cx.clock_gettime(a.clockid, a.tp),
             Syscall::ClockGetres(a) => cx.clock_getres(a.clockid, a.res),
             Syscall::Gettimeofday(a) => cx.gettimeofday(a.tv, a.tz),
@@ -433,12 +441,17 @@ impl Cx<'_> {
         self.proc().cred
     }
 
+    /// The credentials file access is checked with; see [`Cred::for_files`].
+    fn fs_cred(&self) -> Cred {
+        self.proc().cred.for_files()
+    }
+
     fn walker(&self) -> Walker<'_> {
         Walker {
             vfs: self.vfs,
             tasks: self.tasks,
             pid: self.pid,
-            cred: self.cred(),
+            cred: self.fs_cred(),
         }
     }
 
