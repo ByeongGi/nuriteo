@@ -582,8 +582,9 @@ static int attributes(void) {
   symlink(path, "threads-xattr-link");
   printf("through a link: %ld; on the link: %s\n", (long)getxattr("threads-xattr-link", "user.note", NULL, 0),
          failure(lsetxattr("threads-xattr-link", "user.note", "x", 1, 0)));
-  printf("remove: %s, again: %s\n", failure(removexattr(path, "user.note")),
-         failure(fremovexattr(fd, "user.note")));
+  /* One after the other: the order in which a call's arguments are worked out is the compiler's. */
+  const char *removed = failure(removexattr(path, "user.note"));
+  printf("remove: %s, again: %s\n", removed, failure(fremovexattr(fd, "user.note")));
   printf("left: %ld bytes of names\n", (long)listxattr(path, names, sizeof names));
   close(fd);
   unlink("threads-xattr-link");
@@ -694,8 +695,9 @@ static int composed_calls(void) {
   char left[4] = {0}, right[8] = {0};
   struct iovec out[2] = {{"abcd", 4}, {"efghij", 6}};
   printf("pwritev2 at 2: %ld\n", syscall(SYS_pwritev2, fd, out, 2, 2L, 0L, 0));
-  printf("pwritev2 at the position: %ld, now at %ld\n", syscall(SYS_pwritev2, fd, out, 1, -1L, -1L, 0),
-         (long)lseek(fd, 0, SEEK_CUR));
+  /* The write first, then where it left the position: not as two arguments of one call. */
+  long put = syscall(SYS_pwritev2, fd, out, 1, -1L, -1L, 0);
+  printf("pwritev2 at the position: %ld, now at %ld\n", put, (long)lseek(fd, 0, SEEK_CUR));
   struct iovec in[2] = {{left, 3}, {right, 7}};
   long got = syscall(SYS_preadv2, fd, in, 2, 1L, 0L, 0);
   printf("preadv2 at 1: %ld \"%s\" \"%s\", still at %ld\n", got, left, right, (long)lseek(fd, 0, SEEK_CUR));
