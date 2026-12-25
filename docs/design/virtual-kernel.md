@@ -320,7 +320,7 @@ Linux의 시그널 번호 전체, 처리기, 마스크, `sigaltstack`, `rt_sigti
 
 **능력(capability).** root가 통과하는 검사는 모두 유효 집합의 능력 하나를 묻는다(`task/caps.rs`). 파일 권한은 `CAP_DAC_OVERRIDE`와 `CAP_DAC_READ_SEARCH`, 남의 파일을 다루는 것은 `CAP_FOWNER`, `chown`은 `CAP_CHOWN`, 시그널은 `CAP_KILL`, id를 바꾸는 것은 `CAP_SETUID`와 `CAP_SETGID`, 우선순위와 실시간 정책은 `CAP_SYS_NICE`, 자원 한도는 `CAP_SYS_RESOURCE`, 장치 노드는 `CAP_MKNOD`, System V IPC는 `CAP_IPC_OWNER`, `trusted.*` 속성은 `CAP_SYS_ADMIN`이다. root로 시작한 프로세스는 전부를, 사용자는 아무것도 갖지 않는다. `capset`은 내려놓기만 한다. 허용 집합은 줄기만 하고 유효 집합은 그 안에 있어야 한다. uid가 바뀌면 Linux `cap_task_fix_setuid`대로 따라간다. 유효 uid가 0을 떠나면 유효 집합이 비고, 돌아오면 허용 집합이 다시 유효해지며, 세 uid가 모두 0을 떠나면 허용 집합도 빈다(`PR_SET_KEEPCAPS`면 남는다). `execve`는 root에게 경계 집합(`PR_CAPBSET_DROP`으로 줄인다)과 상속 집합을 주고 그 밖의 사용자에게는 아무것도 주지 않는다. `prctl`은 이 설정들과 `PR_SET_NO_NEW_PRIVS`, `PR_SET_DUMPABLE`을 받는다. `capget`과 `capset`의 프레임은 64비트 집합 셋이고, 리눅스의 버전 헤더와 32비트 반쪽은 ELF 실행기가 옮긴다.
 
-Linux와 다른 점은 다섯이다. id와 능력은 스레드가 아니라 프로세스의 것이다(libc가 어차피 모든 스레드에 적용한다). 보조 그룹은 32개까지다(Linux는 65536개). 실행 파일의 set-user-ID 비트는 `nosuid` 마운트처럼 무시한다. 파일 능력과 주변(ambient) 집합, securebits가 없다. `setfsuid`와 `setfsgid`는 `ENOSYS`다.
+Linux와 다른 점은 넷이다. id와 능력은 스레드가 아니라 프로세스의 것이다(libc가 어차피 모든 스레드에 적용한다). 보조 그룹은 32개까지다(Linux는 65536개). 실행 파일의 set-user-ID 비트는 `nosuid` 마운트처럼 무시한다. 파일 능력과 주변(ambient) 집합, securebits가 없다.
 
 `HOME`은 커널이 정하지 않는다. 터미널과 Studio가 환경으로 넘기고, Node 계층은 환경에 없으면 `/etc/passwd`에서 읽는다.
 
@@ -332,6 +332,7 @@ Linux와 다른 점은 다섯이다. id와 능력은 스레드가 아니라 프�
 - `syslog`: 커널 로그는 부팅 때 쓴 한 줄이다. 전부 읽기와 버퍼 크기는 누구나, 나머지는 `CAP_SYSLOG`가 있어야 한다. 메시지를 기다리는 읽기는 0을 돌려준다.
 - `getrusage`: 프로세스, 기다린 자식들, 호출한 스레드의 CPU 시간을 사용자 시간으로 준다. 나머지 항목은 0이다.
 - `swapon`, `swapoff`: 스왑이 없다. 권한이 없으면 `EPERM`, 있으면 `EINVAL`이다.
+- `clock_settime`, `settimeofday`, `adjtimex`, `clock_adjtime`: 벽시계는 이 커널의 것이다. 호스트 시계보다 얼마나 앞서는지를 기억하고(`time::WallClock`), `CAP_SYS_TIME`이 있는 프로세스가 정한다. 호스트의 시계는 건드리지 않는다. `CLOCK_REALTIME`만 정할 수 있고 다른 시계는 `EINVAL`이다. Linux처럼 시각이 유효한지를 먼저 보고 권한을 본다. 시계가 정해지면 벽시계의 절대 시각에 맞춘 timerfd와 POSIX 타이머가 함께 움직이고, `TFD_TIMER_CANCEL_ON_SET`을 건 timerfd의 다음 `read`는 `ECANCELED`다. 이미 자고 있는 절대 시각 `clock_nanosleep`과 시한이 있는 futex, 메시지 큐 대기는 움직이지 않는다. `adjtimex`는 누구나 읽고, 바꾸는 것은 관리자다. 바꾼 값(주파수, 상태, 틱)은 기억해 돌려줄 뿐이고 `ADJ_SETOFFSET`만 시계를 옮긴다. 시계를 서서히 맞추는 일(slew)은 없다. 시간대(`tz`)는 기억해 `gettimeofday`가 돌려준다.
 - 시각 설정(`clock_settime`, `settimeofday`, `adjtimex`), `reboot`, 키링, 쿼터, NUMA 호출은 `ENOSYS`이다.
 
 ### 6.11 System V IPC
