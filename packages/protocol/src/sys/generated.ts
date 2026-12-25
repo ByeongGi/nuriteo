@@ -1153,7 +1153,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 155 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 167 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
   getcwd_bytes(size: number): Uint8Array;
@@ -1226,7 +1226,16 @@ export type Sys = {
   clock_gettime(clockid: number): Timespec;
   clock_getres(clockid: number): Timespec;
   clock_nanosleep(clockid: number, flags: number, req: Timespec): void;
+  sched_setparam(pid: number, priority: number): void;
+  sched_setscheduler(pid: number, policy: number, priority: number): void;
+  sched_getscheduler(pid: number): number;
+  sched_getparam(pid: number): Uint8Array;
+  sched_setaffinity(pid: number, mask: Uint8Array): void;
   sched_getaffinity(pid: number, len: number): Uint8Array;
+  sched_yield(): void;
+  sched_get_priority_max(policy: number): number;
+  sched_get_priority_min(policy: number): number;
+  sched_rr_get_interval(pid: number): Timespec;
   kill(pid: number, sig: number): void;
   tkill(tid: number, sig: number): void;
   tgkill(tgid: number, tid: number, sig: number): void;
@@ -1236,6 +1245,8 @@ export type Sys = {
   rt_sigprocmask(how: number, set: bigint | null): bigint;
   rt_sigpending(): bigint;
   rt_sigtimedwait(set: bigint | null, timeout: Timespec | null): { readonly sig: number; readonly info: Siginfo | null };
+  setpriority(which: number, who: number, prio: number): void;
+  getpriority(which: number, who: number): number;
   setregid(rgid: number, egid: number): void;
   setgid(gid: number): void;
   setreuid(ruid: number, euid: number): void;
@@ -1255,6 +1266,7 @@ export type Sys = {
   getrlimit(resource: number): Rlimit;
   setrlimit(resource: number, rlim: Rlimit): void;
   umask(mask: number): number;
+  getcpu(): { readonly cpu: Uint8Array; readonly node: Uint8Array };
   gettimeofday(): { readonly tv: Timeval; readonly tz: Timezone };
   getpid(): number;
   getppid(): number;
@@ -1827,6 +1839,34 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     () => undefined
   ),
+  sched_setparam: spec<Sys["sched_setparam"]>(
+    118,
+    (_room, [pid, priority]) => [pid, priority],
+    () => undefined
+  ),
+  sched_setscheduler: spec<Sys["sched_setscheduler"]>(
+    119,
+    (_room, [pid, policy, priority]) => [pid, policy, priority],
+    () => undefined
+  ),
+  sched_getscheduler: spec<Sys["sched_getscheduler"]>(
+    120,
+    (_room, [pid]) => [pid],
+    (result) => result.value
+  ),
+  sched_getparam: spec<Sys["sched_getparam"]>(
+    121,
+    (_room, [pid]) => [pid, output(4)],
+    (result) => outputAt(result, 0).slice()
+  ),
+  sched_setaffinity: spec<Sys["sched_setaffinity"]>(
+    122,
+    (room, [pid, mask]) => {
+      const mask_ = fitBytes(mask, room);
+      return [pid, mask_.byteLength, input(mask_)];
+    },
+    () => undefined
+  ),
   sched_getaffinity: spec<Sys["sched_getaffinity"]>(
     123,
     (room, [pid, len]) => {
@@ -1834,6 +1874,26 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [pid, len_, output(len_)];
     },
     (result) => written(result, 0)
+  ),
+  sched_yield: spec<Sys["sched_yield"]>(
+    124,
+    (_room) => [],
+    () => undefined
+  ),
+  sched_get_priority_max: spec<Sys["sched_get_priority_max"]>(
+    125,
+    (_room, [policy]) => [policy],
+    (result) => result.value
+  ),
+  sched_get_priority_min: spec<Sys["sched_get_priority_min"]>(
+    126,
+    (_room, [policy]) => [policy],
+    (result) => result.value
+  ),
+  sched_rr_get_interval: spec<Sys["sched_rr_get_interval"]>(
+    127,
+    (_room, [pid]) => [pid, output(Timespec.size)],
+    (result) => Timespec.decode(outputAt(result, 0))
   ),
   kill: spec<Sys["kill"]>(
     129,
@@ -1895,6 +1955,16 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [set_ === null ? 0 : input(set_), output(Siginfo.size), timeout_ === null ? 0 : input(timeout_), 8];
     },
     (result) => ({ sig: result.value, info: result.value > 0 ? Siginfo.decode(outputAt(result, 0)) : null })
+  ),
+  setpriority: spec<Sys["setpriority"]>(
+    140,
+    (_room, [which, who, prio]) => [which, who, prio],
+    () => undefined
+  ),
+  getpriority: spec<Sys["getpriority"]>(
+    141,
+    (_room, [which, who]) => [which, who],
+    (result) => result.value
   ),
   setregid: spec<Sys["setregid"]>(
     143,
@@ -1999,6 +2069,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     166,
     (_room, [mask]) => [mask],
     (result) => result.value
+  ),
+  getcpu: spec<Sys["getcpu"]>(
+    168,
+    (_room) => [output(4), output(4)],
+    (result) => ({ cpu: outputAt(result, 0).slice(), node: outputAt(result, 1).slice() })
   ),
   gettimeofday: spec<Sys["gettimeofday"]>(
     169,

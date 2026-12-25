@@ -1,0 +1,287 @@
+//! Scheduling: nice values, policies, CPU affinity.
+//!
+//! Nothing here changes when a task runs: the host's scheduler runs the workers. The calls
+//! keep what a program sets and report it back, and refuse what Linux refuses, so that a
+//! program that lowers its priority or pins a thread goes on as it would on Linux.
+
+use super::{Cx, SysResult, count};
+use crate::abi::{Errno, Timespec, rlimit};
+use crate::task::{Pid, TaskId};
+
+const PRIO_PROCESS: i32 = 0;
+const PRIO_PGRP: i32 = 1;
+const PRIO_USER: i32 = 2;
+const NICE_MIN: i32 = -20;
+const NICE_MAX: i32 = 19;
+
+const SCHED_OTHER: u32 = 0;
+const SCHED_FIFO: u32 = 1;
+const SCHED_RR: u32 = 2;
+const SCHED_BATCH: u32 = 3;
+const SCHED_IDLE: u32 = 5;
+const SCHED_DEADLINE: u32 = 6;
+const SCHED_RESET_ON_FORK: u32 = 0x4000_0000;
+const RT_PRIORITY_MAX: i32 = 99;
+/// The time slice `sched_rr_get_interval` reports, as Linux's default for `SCHED_RR`.
+const RR_INTERVAL: Timespec = Timespec {
+    tv_sec: 0,
+    tv_nsec: 100_000_000,
+};
+
+/// How a task asked to be scheduled.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Sched {
+    pub(crate) policy: u32,
+    pub(crate) priority: i32,
+    /// The CPUs the task asked to run on, as a bit set; `None` is all of them.
+    pub(crate) affinity: Option<Vec<u8>>,
+}
+
+fn realtime(policy: u32) -> bool {
+    matches!(policy, SCHED_FIFO | SCHED_RR)
+}
+
+impl Cx<'_> {
+    /// The processes `which` and `who` name for `getpriority` and `setpriority`.
+    fn priority_targets(&self, which: i32, who: i32) -> Result<Vec<Pid>, Errno> {
+        let who = u32::try_from(who).map_err(|_| Errno::ESRCH)?;
+        let me = self.proc();
+        let found: Vec<Pid> = match which {
+            PRIO_PROCESS if who == 0 => vec![self.pid],
+            PRIO_PROCESS => self
+                .tasks
+                .live(Pid::new(who))
+                .iter()
+                .map(|p| p.pid)
+                .collect(),
+            PRIO_PGRP => self
+                .tasks
+                .group(if who == 0 { me.pgid } else { Pid::new(who) }),
+            PRIO_USER => {
+                let uid = if who == 0 { me.cred.uid } else { who };
+                self.tasks
+                    .processes()
+                    .filter(|process| process.cred.uid == uid && !process.is_zombie())
+                    .map(|process| process.pid)
+                    .collect()
+            }
+            _ => return Err(Errno::EINVAL),
+        };
+        if found.is_empty() {
+            return Err(Errno::ESRCH);
+        }
+        Ok(found)
+    }
+
+    /// `getpriority`: 20 less the lowest nice value of the processes named, as the system
+    /// call returns it; the C library turns it back.
+    pub(super) fn getpriority(&mut self, which: i32, who: i32) -> SysResult {
+        let nice = self
+            .priority_targets(which, who)?
+            .into_iter()
+            .filter_map(|pid| self.tasks.get(pid))
+            .map(|process| process.nice)
+            .min()
+            .ok_or(Errno::ESRCH)?;
+        Ok(i64::from(20 - nice))
+    }
+
+    /// `setpriority`: a user sets the nice value of its own processes and may only raise it
+    /// past what `RLIMIT_NICE` allows.
+    pub(super) fn setpriority(&mut self, which: i32, who: i32, nice: i32) -> SysResult {
+        let nice = nice.clamp(NICE_MIN, NICE_MAX);
+        let me = self.cred();
+        let limit = self.proc().limits.get(rlimit::RLIMIT_NICE);
+        // A limit of r lets the nice value go down to 20 - r.
+        let floor = limit.map_or(NICE_MAX + 1, |limit| {
+            20 - i32::try_from(limit.rlim_cur.min(40)).expect("at most 40")
+        });
+        let targets = self.priority_targets(which, who)?;
+        // As Linux `set_one_prio`: a refusal is the result, and success only where nothing
+        // was refused.
+        let mut result = Err(Errno::ESRCH);
+        for pid in targets {
+            let Some(process) = self.tasks.get_mut(pid) else {
+                continue;
+            };
+            let theirs = process.cred;
+            if !me.is_root() && me.uid != theirs.uid && me.uid != theirs.ruid {
+                result = Err(Errno::EPERM);
+            } else if !me.is_root() && nice < process.nice && nice < floor {
+                result = Err(Errno::EACCES);
+            } else {
+                process.nice = nice;
+                if result == Err(Errno::ESRCH) {
+                    result = Ok(0);
+                }
+            }
+        }
+        result
+    }
+
+    /// The task a scheduling call names by thread id; 0 is the caller.
+    fn sched_task(&self, pid: i32) -> Result<TaskId, Errno> {
+        if pid == 0 {
+            return Ok(self.task);
+        }
+        let task = TaskId::from_raw(u32::try_from(pid).map_err(|_| Errno::EINVAL)?);
+        self.tasks.task(task).map(|_| task).ok_or(Errno::ESRCH)
+    }
+
+    /// Whether the caller may change how `task` is scheduled.
+    fn may_schedule(&self, task: TaskId) -> Result<(), Errno> {
+        let me = self.cred();
+        let theirs = self
+            .tasks
+            .pid_of(task)
+            .and_then(|pid| self.tasks.get(pid))
+            .map(|process| process.cred)
+            .ok_or(Errno::ESRCH)?;
+        if me.is_root() || me.uid == theirs.uid || me.uid == theirs.ruid {
+            Ok(())
+        } else {
+            Err(Errno::EPERM)
+        }
+    }
+
+    fn set_schedule(&mut self, task: TaskId, policy: u32, priority: i32) -> SysResult {
+        let valid = match policy {
+            SCHED_OTHER | SCHED_BATCH | SCHED_IDLE => priority == 0,
+            SCHED_FIFO | SCHED_RR => (1..=RT_PRIORITY_MAX).contains(&priority),
+            _ => false,
+        };
+        if !valid {
+            return Err(Errno::EINVAL);
+        }
+        self.may_schedule(task)?;
+        // `RLIMIT_RTPRIO` is 0: only root has real-time priorities.
+        if realtime(policy) && !self.cred().is_root() {
+            return Err(Errno::EPERM);
+        }
+        let sched = &mut self
+            .tasks
+            .task_mut(task)
+            .expect("found by sched_task")
+            .sched;
+        (sched.policy, sched.priority) = (policy, priority);
+        Ok(0)
+    }
+
+    pub(super) fn sched_setscheduler(&mut self, pid: i32, policy: i32, priority: i32) -> SysResult {
+        if pid < 0 || policy < 0 {
+            return Err(Errno::EINVAL);
+        }
+        let task = self.sched_task(pid)?;
+        self.set_schedule(
+            task,
+            policy.cast_unsigned() & !SCHED_RESET_ON_FORK,
+            priority,
+        )
+    }
+
+    pub(super) fn sched_setparam(&mut self, pid: i32, priority: i32) -> SysResult {
+        if pid < 0 {
+            return Err(Errno::EINVAL);
+        }
+        let task = self.sched_task(pid)?;
+        let policy = self.tasks.task(task).expect("found").sched.policy;
+        self.set_schedule(task, policy, priority)
+    }
+
+    pub(super) fn sched_getscheduler(&mut self, pid: i32) -> SysResult {
+        if pid < 0 {
+            return Err(Errno::EINVAL);
+        }
+        let task = self.sched_task(pid)?;
+        Ok(i64::from(
+            self.tasks.task(task).expect("found").sched.policy,
+        ))
+    }
+
+    pub(super) fn sched_getparam(&mut self, pid: i32, out: &mut [u8]) -> SysResult {
+        if pid < 0 {
+            return Err(Errno::EINVAL);
+        }
+        let task = self.sched_task(pid)?;
+        let priority = self.tasks.task(task).expect("found").sched.priority;
+        out[..4].copy_from_slice(&priority.to_le_bytes());
+        Ok(0)
+    }
+
+    pub(super) fn sched_priority_bound(policy: i32, max: bool) -> SysResult {
+        match u32::try_from(policy) {
+            Ok(SCHED_FIFO | SCHED_RR) => Ok(if max { i64::from(RT_PRIORITY_MAX) } else { 1 }),
+            Ok(SCHED_OTHER | SCHED_BATCH | SCHED_IDLE | SCHED_DEADLINE) => Ok(0),
+            _ => Err(Errno::EINVAL),
+        }
+    }
+
+    pub(super) fn sched_rr_get_interval(&mut self, pid: i32, out: &mut [u8]) -> SysResult {
+        if pid < 0 {
+            return Err(Errno::EINVAL);
+        }
+        self.sched_task(pid)?;
+        RR_INTERVAL.encode(out);
+        Ok(0)
+    }
+
+    /// The bit set of the CPUs there are, in as many bytes as `sched_getaffinity` writes.
+    fn every_cpu(&self) -> Vec<u8> {
+        let cpus = usize::try_from(self.host.cpu_count()).expect("u32 fits in usize");
+        let mut mask = vec![0; cpus.div_ceil(64) * 8];
+        for cpu in 0..cpus {
+            mask[cpu / 8] |= 1 << (cpu % 8);
+        }
+        mask
+    }
+
+    /// `sched_setaffinity`: the CPUs of the mask that exist; none of them is an error.
+    pub(super) fn sched_setaffinity(&mut self, pid: i32, mask: &[u8]) -> SysResult {
+        let task = self.sched_task(pid)?;
+        self.may_schedule(task)?;
+        let mut allowed = self.every_cpu();
+        for (index, byte) in allowed.iter_mut().enumerate() {
+            *byte &= mask.get(index).copied().unwrap_or(0);
+        }
+        if allowed.iter().all(|byte| *byte == 0) {
+            return Err(Errno::EINVAL);
+        }
+        self.tasks.task_mut(task).expect("found").sched.affinity = Some(allowed);
+        Ok(0)
+    }
+
+    pub(super) fn sched_getaffinity(&mut self, pid: i32, mask: &mut [u8]) -> SysResult {
+        let task = self.sched_task(pid)?;
+        let every = self.every_cpu();
+        let cpus = usize::try_from(self.host.cpu_count()).expect("u32 fits in usize");
+        if mask.len() * 8 < cpus || !mask.len().is_multiple_of(8) {
+            return Err(Errno::EINVAL);
+        }
+        let allowed = self.tasks.task(task).expect("found").sched.affinity.clone();
+        let allowed = allowed.unwrap_or(every);
+        let written = mask.len().min(allowed.len());
+        mask[..written].copy_from_slice(&allowed[..written]);
+        Ok(count(written))
+    }
+
+    /// `getcpu`: the first CPU the caller may run on, on node 0.
+    pub(super) fn getcpu(&mut self, cpu: Option<&mut [u8]>, node: Option<&mut [u8]>) -> SysResult {
+        let allowed = self.me().sched.affinity.clone();
+        let first = allowed
+            .iter()
+            .flatten()
+            .enumerate()
+            .find(|(_, byte)| **byte != 0)
+            .map_or(0, |(index, byte)| {
+                index * 8 + byte.trailing_zeros() as usize
+            });
+        if let Some(cpu) = cpu {
+            let first = u32::try_from(first).expect("a CPU number");
+            cpu[..4].copy_from_slice(&first.to_le_bytes());
+        }
+        if let Some(node) = node {
+            node[..4].fill(0);
+        }
+        Ok(0)
+    }
+}

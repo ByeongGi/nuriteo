@@ -43,8 +43,16 @@ impl Cx<'_> {
         old: Option<&mut [u8]>,
     ) -> SysResult {
         let pid = self.target(pid)?;
+        let me = self.cred();
         let process = self.tasks.get_mut(pid).expect("target checked the pid");
         let current = process.limits.get(resource).ok_or(Errno::EINVAL)?;
+        // Linux `check_prlimit_permission`: the limits of another process are its user's and
+        // root's to see and to set.
+        let theirs = process.cred;
+        let same_user = [theirs.uid, theirs.ruid, theirs.suid] == [me.ruid; 3];
+        if pid != self.pid && !me.is_root() && !same_user {
+            return Err(Errno::EPERM);
+        }
         if let Some(new) = new {
             if new.rlim_cur > new.rlim_max {
                 return Err(Errno::EINVAL);
@@ -52,7 +60,8 @@ impl Cx<'_> {
             if resource == rlimit::RLIMIT_NOFILE && new.rlim_max > NR_OPEN {
                 return Err(Errno::EPERM);
             }
-            if new.rlim_max > current.rlim_max {
+            // Only root raises a hard limit.
+            if new.rlim_max > current.rlim_max && !me.is_root() {
                 return Err(Errno::EPERM);
             }
         }
@@ -63,21 +72,6 @@ impl Cx<'_> {
             process.limits.set(resource, new);
         }
         Ok(0)
-    }
-
-    pub(super) fn sched_getaffinity(&mut self, pid: i32, mask: &mut [u8]) -> SysResult {
-        self.target(pid)?;
-        let cpus = usize::try_from(self.host.cpu_count()).expect("u32 fits in usize");
-        if mask.len() * 8 < cpus || !mask.len().is_multiple_of(8) {
-            return Err(Errno::EINVAL);
-        }
-        let size = cpus.div_ceil(64) * 8;
-        let written = mask.len().min(size);
-        mask[..written].fill(0);
-        for cpu in 0..cpus.min(written * 8) {
-            mask[cpu / 8] |= 1 << (cpu % 8);
-        }
-        Ok(count(written))
     }
 }
 

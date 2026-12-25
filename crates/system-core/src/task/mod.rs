@@ -318,6 +318,8 @@ pub(crate) struct Process {
     pub(crate) sid: Pid,
     pub(crate) cwd: Vnode,
     pub(crate) umask: Mode,
+    /// The nice value, -20 to 19: kept and reported, with no effect on scheduling.
+    pub(crate) nice: i32,
     pub(crate) fds: FdTable,
     pub(crate) cred: Cred,
     pub(crate) limits: Limits,
@@ -376,6 +378,8 @@ pub(crate) struct Task {
     /// Whether the host was told the task has a signal for its runner.
     pub(crate) flagged: bool,
     pub(crate) cpu: CpuClock,
+    /// The policy, priority and CPUs the task asked for.
+    pub(crate) sched: crate::syscall::sched::Sched,
 }
 
 impl Task {
@@ -392,6 +396,7 @@ impl Task {
             },
             flagged: false,
             cpu: CpuClock::started(now),
+            sched: crate::syscall::sched::Sched::default(),
         }
     }
 }
@@ -421,6 +426,7 @@ impl Tasks {
                 sid: pid,
                 cwd: init_cwd,
                 umask: Mode::new(DEFAULT_UMASK),
+                nice: 0,
                 fds: FdTable::default(),
                 cred: Cred::ROOT,
                 limits: Limits::boot(),
@@ -461,6 +467,7 @@ impl Tasks {
             sid: from.sid,
             cwd: from.cwd,
             umask: from.umask,
+            nice: from.nice,
             fds: child.fds,
             cred: match child.cred {
                 Some(cred) => cred,

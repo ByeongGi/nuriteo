@@ -10,6 +10,7 @@ mod path;
 mod pipe;
 mod poll;
 mod process;
+pub(crate) mod sched;
 mod signal;
 mod socket;
 mod sockio;
@@ -173,6 +174,18 @@ impl Cx<'_> {
             Syscall::Getdents64(a) => cx.getdents64(a.fd, a.dirp),
             Syscall::Mkdirat(a) => cx.mkdirat(a),
             Syscall::Mknodat(a) => cx.mknodat(a),
+            Syscall::Getpriority(a) => cx.getpriority(a.which, a.who),
+            Syscall::Setpriority(a) => cx.setpriority(a.which, a.who, a.prio),
+            Syscall::SchedSetscheduler(a) => cx.sched_setscheduler(a.pid, a.policy, a.priority),
+            Syscall::SchedSetparam(a) => cx.sched_setparam(a.pid, a.priority),
+            Syscall::SchedGetscheduler(a) => cx.sched_getscheduler(a.pid),
+            Syscall::SchedGetparam(a) => cx.sched_getparam(a.pid, a.param),
+            Syscall::SchedGetPriorityMax(a) => Cx::sched_priority_bound(a.policy, true),
+            Syscall::SchedGetPriorityMin(a) => Cx::sched_priority_bound(a.policy, false),
+            Syscall::SchedRrGetInterval(a) => cx.sched_rr_get_interval(a.pid, a.interval),
+            Syscall::SchedSetaffinity(a) => cx.sched_setaffinity(a.pid, a.mask),
+            Syscall::Getcpu(a) => cx.getcpu(a.cpu, a.node),
+            Syscall::SchedYield => Ok(0),
             Syscall::Unlinkat(a) => cx.unlinkat(a),
             Syscall::Renameat2(a) => cx.renameat2(a),
             Syscall::Symlinkat(a) => cx.symlinkat(a),
