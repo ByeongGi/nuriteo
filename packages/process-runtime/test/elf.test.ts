@@ -410,6 +410,21 @@ the child of a process that ended: told
 `;
 
 /** `threads traps`: a fault goes to the program's handler, and ends a program that has none. */
+/** The scheduling calls that take a structure, which a Linux host answers the same. */
+const SCHED_ATTR = `sched_getattr: ok, size 48, policy 0, nice 0, priority 0
+into too little room: Invalid argument
+sched_setattr with a nice value of 5: ok, getpriority says 5, sched_getattr 5
+a real-time policy for a user: Operation not permitted
+`;
+
+/** And what only a riscv64 program asks. */
+const MACHINE = `${SCHED_ATTR}riscv_hwprobe: ok, the base is IMA: 1, F and D: 1, C: 1, unaligned accesses are fast: yes
+a key there is not: -1 with 0
+flags there are not: Invalid argument
+code written: ok, ran to 2100000; written again and flushed: ok, ran to 2700000
+a flag there is not: Invalid argument
+`;
+
 const TRAPS = `a read of address 16: the handler was told 16, nothing mapped there: yes
 a write, and the handler ran again: 2 times
 in another thread: told 40
@@ -707,6 +722,12 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["traps"], { encoding: "utf8" }).stdout, TRAPS, "traps on the host");
   }
   console.log("  ok a fault goes to the program's handler with its address, and ends a program without one");
+  assert.equal(await run("machine", []), MACHINE);
+  if (process.platform === "linux") {
+    const host = spawnSync(fixtures.threadsNative, ["machine"], { encoding: "utf8" }).stdout;
+    assert.equal(host, SCHED_ATTR, "machine on the host");
+  }
+  console.log("  ok sched_getattr and sched_setattr, riscv_hwprobe, and code written again and flushed runs anew");
   assert.equal(await run("together", []), TOGETHER);
   if (process.platform === "linux") {
     assert.equal(

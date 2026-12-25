@@ -958,6 +958,69 @@ static void on_parent_death(int signal) {
   _exit(0);
 }
 
+/* `struct sched_attr` as Linux first had it. */
+struct attr_of_thread {
+  unsigned size, policy;
+  unsigned long long flags;
+  int nice;
+  unsigned priority;
+  unsigned long long runtime, deadline, period;
+};
+
+/* What only a riscv64 program asks, and the scheduling calls that take a structure. */
+static int of_the_machine(void) {
+  struct attr_of_thread attr;
+  memset(&attr, 0xff, sizeof attr);
+  long result = syscall(SYS_sched_getattr, 0, &attr, sizeof attr, 0);
+  printf("sched_getattr: %s, size %u, policy %u, nice %d, priority %u\n", outcome((int)result), attr.size, attr.policy,
+         attr.nice, attr.priority);
+  printf("into too little room: %s\n", outcome((int)syscall(SYS_sched_getattr, 0, &attr, 8, 0)));
+  memset(&attr, 0, sizeof attr);
+  attr.size = sizeof attr;
+  attr.nice = 5;
+  result = syscall(SYS_sched_setattr, 0, &attr, 0);
+  errno = 0;
+  int nice_now = getpriority(PRIO_PROCESS, 0);
+  memset(&attr, 0xff, sizeof attr);
+  syscall(SYS_sched_getattr, 0, &attr, sizeof attr, 0);
+  printf("sched_setattr with a nice value of 5: %s, getpriority says %d, sched_getattr %d\n", outcome((int)result),
+         nice_now, attr.nice);
+  memset(&attr, 0, sizeof attr);
+  attr.size = sizeof attr;
+  attr.policy = SCHED_FIFO;
+  attr.priority = 10;
+  printf("a real-time policy for a user: %s\n", outcome((int)syscall(SYS_sched_setattr, 0, &attr, 0)));
+#ifdef __riscv
+  struct {
+    long long key;
+    unsigned long long value;
+  } pairs[4] = {{3, 99}, {4, 99}, {5, 99}, {1000, 99}};
+  result = syscall(258, pairs, 4, 0, NULL, 0);
+  printf("riscv_hwprobe: %s, the base is IMA: %llu, F and D: %llu, C: %llu, unaligned accesses are fast: %s\n",
+         outcome((int)result), pairs[0].value & 1, pairs[1].value & 1, (pairs[1].value >> 1) & 1,
+         (pairs[2].value & 7) == 3 ? "yes" : "no");
+  printf("a key there is not: %lld with %llu\n", pairs[3].key, pairs[3].value);
+  printf("flags there are not: %s\n", outcome((int)syscall(258, pairs, 1, 0, NULL, 0x80)));
+  /* Code the program writes, runs until it is translated, writes again and flushes. */
+  unsigned *code = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  code[0] = 0x00000513 | (7u << 20); /* li a0, 7 */
+  code[1] = 0x00008067;              /* ret */
+  int (*made)(void) = (int (*)(void))code;
+  long flushed = syscall(259, code, code + 2, 0);
+  long sum = 0;
+  for (int i = 0; i < 300000; i++) sum += made();
+  code[0] = 0x00000513 | (9u << 20);
+  long again = syscall(259, code, code + 2, 0);
+  long after = 0;
+  for (int i = 0; i < 300000; i++) after += made();
+  printf("code written: %s, ran to %ld; written again and flushed: %s, ran to %ld\n", outcome((int)flushed), sum,
+         outcome((int)again), after);
+  printf("a flag there is not: %s\n", outcome((int)syscall(259, code, code + 2, 8)));
+  munmap(code, 4096);
+#endif
+  return 0;
+}
+
 static int capabilities(void) {
   struct cap_header header = {0, 0};
   long result = syscall(SYS_capget, &header, NULL);
@@ -1816,6 +1879,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "calls") == 0) return composed_calls();
   if (strcmp(mode, "caps") == 0) return capabilities();
   if (strcmp(mode, "traps") == 0) return traps();
+  if (strcmp(mode, "machine") == 0) return of_the_machine();
   if (strcmp(mode, "sigio") == 0) return signal_driven();
   if (strcmp(mode, "admin") == 0) return administration();
   if (strcmp(mode, "memlimit") == 0) return memory_limits();
