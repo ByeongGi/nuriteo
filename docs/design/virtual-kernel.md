@@ -230,6 +230,8 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 
 `sendfile`, `copy_file_range`, `splice`는 커널 호출이 아니라 ELF 실행기가 읽기와 쓰기로 옮긴다(`elf/host.ts`). 위치가 있는 쪽은 쓴 만큼만 위치를 옮기므로 오류나 가득 찬 목적지에서 잃는 바이트가 없다. `tee`와 `vmsplice`는 없다.
 
+같은 식으로 실행기가 커널에 있는 호출로 만드는 것이 더 있다. `preadv2`와 `pwritev2`는 오프셋이 -1이면 파일 위치에서, 아니면 그 오프셋에서 읽고 쓴다. 장치를 기다리는 일이 없으므로 `RWF_DSYNC`, `RWF_SYNC`, `RWF_HIPRI`는 받기만 하고, `RWF_NOWAIT`와 `RWF_APPEND`는 `EOPNOTSUPP`이다. `sendmmsg`와 `recvmmsg`는 메시지마다 `sendmsg`와 `recvmsg`를 부르고, 하나라도 오간 뒤의 오류는 오간 수로 끝난다. `execveat`은 디렉터리 아래의 경로를 실행하고, `AT_EMPTY_PATH`(`fexecve`)는 `/proc/self/fd/N`으로 연 파일 자체를 실행한다. 메모리는 디스크로 내려가지 않으므로 `mlock2`, `mlockall`, `munlockall`은 인자만 검사하고, `mincore`는 매핑된 범위의 모든 페이지가 메모리에 있다고 답한다. 이 호출들은 WALI 프로그램에는 없다.
+
 ### 6.4 영속 저장소
 
 커널이 마운트하는 파일 시스템은 `system_storage::FileStore` 트레이트 하나다(`crates/system-storage/src/fs.rs`). `/`는 `Store`이고 `/tmp`와 `/dev`는 `MemStore`다. 경로 해석, 권한 검사, `st_blocks`와 `st_dev` 계산, inotify 전달은 커널에 남는다. 시스템 콜은 백엔드를 묻지 않는다.
@@ -1052,7 +1054,7 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 **커널과 프로세스**
 
 - `fork`, `clone`, `execve`가 없다. 프로세스는 `nuriteo_spawn`으로만 만든다. `fork`에 의존하는 JS 도구는 동작하지 않는다.
-- `timerfd_*`, `pselect6`, `mknodat`, `flock`, `fallocate`, `sendfile`, `splice`, `copy_file_range`, `memfd_create`는 `ENOSYS`다. 그래서 `mkfifo`와 장치 파일이 없다. libuv는 `timerfd`와 `pselect6`을 쓰지 않는다. 전체 목록은 `packages/protocol/syscall-status.md`에 있다.
+- 커널에 없는 호출은 `ENOSYS`다. 커널의 목록은 `packages/protocol/syscall-status.md`에 있다. `sendfile`, `splice`, `copy_file_range`, `pselect6`처럼 ELF 실행기가 커널 호출로 만들어 주는 것은 그 표에서 `ENOSYS`이고 riscv64 프로그램에만 있다(6.3절).
 - wasm 실행기는 WASI preview 1 명령과 WALI 프로그램을 돌린다. WASI에는 작업 디렉터리, 프로세스 생성, 시그널 처리기, 소켓이 없다. WALI 쪽은 `posix_spawn`과 `vfork` 식 `fork`+`exec`로 자식을 만들고 git이 호스트와 같고(`pnpm test:wali-git`) Rust 프로그램도 돈다(`pnpm test:wali-rust`). 스레드가 있다. 일반 `fork`와 `epoll`이 아직 없다([G3 계획](virtual-kernel-g3.md) 4절, 5절). ELF 실행기는 riscv64 바이너리를 해석기로 돌린다. 진짜 `fork`와 `execve`, 스레드가 있다. 페이지 보호와 JIT는 없다([G4 계획](virtual-kernel-g4.md) 6절).
 - POSIX 타이머(`timer_create` 계열)와 간격 타이머(`setitimer`, `getitimer`)가 있다. 타이머는 단조 시계나 CPU 시간으로 간다. 벽시계로 만든 타이머의 절대 시각은 설정할 때 단조 시각으로 바꿔 둔다. 리눅스와 다른 점은 둘이다. 넘침(`timer_getoverrun`, `si_overrun`)은 한 번의 만료 처리에서 놓친 횟수만 세고, 시그널이 대기 중인 동안 다시 만료된 횟수는 더하지 않는다. 커널이 사용자 시간과 시스템 시간을 가르지 않아 `ITIMER_VIRTUAL`과 `ITIMER_PROF`가 같은 CPU 시간으로 간다.
 - 시스템 콜 없이 도는 JS 무한 루프는 `SIGINT`를 받지 못한다. `SIGKILL`만 끝낸다.

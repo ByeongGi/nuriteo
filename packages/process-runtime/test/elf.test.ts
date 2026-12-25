@@ -362,6 +362,25 @@ posing as kill to the child: EPERM
 and to itself: sent
 `;
 
+/** `threads calls`: calls the runner makes of ones the kernel has. */
+const CALLS = `pwritev2 at 2: 10
+pwritev2 at the position: 4, now at 4
+preadv2 at 1: 10 "bcd" "cdefghi", still at 4
+preadv2 at the position: 3 "abc", now at 3
+a flag there is not: EOPNOTSUPP
+sendmmsg: 3, of 3 5 15 bytes
+recvmmsg: 3: 3 "one" 5 "three" 15 "fifteen letters"
+nothing left: EAGAIN
+mincore: ok, in memory: 1 1
+of an address inside a page: EINVAL
+of a range with a hole: ENOMEM
+mlock2: ok, with a flag there is not: EINVAL
+mlockall of nothing: EINVAL; munlockall: ok
+execveat of no path: ENOENT
+with a flag there is not: EINVAL
+the new program: by descriptor
+`;
+
 /** What macOS cannot build, held to what Linux prints: timers, the report of a call the kernel lacks, users. */
 async function linuxOnly(): Promise<void> {
   const run = async (mode: string, env: readonly string[], from = machine): Promise<string> => {
@@ -448,6 +467,11 @@ async function linuxOnly(): Promise<void> {
     );
   }
   console.log("  ok queued signals arrive each with its value, in order");
+  assert.equal(await run("calls", []), CALLS);
+  if (process.platform === "linux") {
+    assert.equal(spawnSync(fixtures.threadsNative, ["calls"], { encoding: "utf8" }).stdout, CALLS, "calls on the host");
+  }
+  console.log("  ok preadv2, pwritev2, sendmmsg, recvmmsg, the memory locks and execveat");
   assert.equal(await run("missing", []), "personality -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),
