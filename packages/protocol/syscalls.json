@@ -6673,7 +6673,26 @@
     {
       "name": "pidfd_getfd",
       "nr": 438,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "a duplicate, with FD_CLOEXEC, of descriptor targetfd of the process of a pidfd; allowed for root and for the user the process runs as",
+      "args": [
+        {
+          "name": "pidfd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "targetfd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "faccessat2",

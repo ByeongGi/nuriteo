@@ -960,7 +960,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::CLONE3 => ("clone3", Status::Enosys, false),
         nr::CLOSE_RANGE => ("close_range", Status::Implemented, false),
         nr::OPENAT2 => ("openat2", Status::Enosys, false),
-        nr::PIDFD_GETFD => ("pidfd_getfd", Status::Enosys, false),
+        nr::PIDFD_GETFD => ("pidfd_getfd", Status::Implemented, false),
         nr::FACCESSAT2 => ("faccessat2", Status::Implemented, false),
         nr::PROCESS_MADVISE => ("process_madvise", Status::Enosys, false),
         nr::EPOLL_PWAIT2 => ("epoll_pwait2", Status::Implemented, false),
@@ -6218,6 +6218,17 @@ pub struct CloseRangeArgs {
     pub flags: CloseRangeFlags,
 }
 
+/// Arguments of `pidfd_getfd`.
+#[derive(Debug)]
+pub struct PidfdGetfdArgs {
+    /// `pidfd` argument.
+    pub pidfd: Fd,
+    /// `targetfd` argument.
+    pub targetfd: Fd,
+    /// `flags` argument.
+    pub flags: u32,
+}
+
 /// Arguments of `faccessat2`.
 #[derive(Debug)]
 pub struct Faccessat2Args<'f> {
@@ -6663,6 +6674,8 @@ pub enum Syscall<'f> {
     PidfdOpen(PidfdOpenArgs),
     /// `close_range` (436).
     CloseRange(CloseRangeArgs),
+    /// `pidfd_getfd` (438).
+    PidfdGetfd(PidfdGetfdArgs),
     /// `faccessat2` (439).
     Faccessat2(Faccessat2Args<'f>),
     /// `epoll_pwait2` (441).
@@ -6833,6 +6846,7 @@ impl Syscall<'_> {
             Self::PidfdSendSignal(_) => nr::PIDFD_SEND_SIGNAL,
             Self::PidfdOpen(_) => nr::PIDFD_OPEN,
             Self::CloseRange(_) => nr::CLOSE_RANGE,
+            Self::PidfdGetfd(_) => nr::PIDFD_GETFD,
             Self::Faccessat2(_) => nr::FACCESSAT2,
             Self::EpollPwait2(_) => nr::EPOLL_PWAIT2,
             Self::NuriteoReadfile(_) => nr::NURITEO_READFILE,
@@ -7509,6 +7523,11 @@ pub(super) fn decode_args<'f>(
             first: uint(a[0]),
             last: uint(a[1]),
             flags: CloseRangeFlags::decode(a[2])?,
+        }),
+        nr::PIDFD_GETFD => Syscall::PidfdGetfd(PidfdGetfdArgs {
+            pidfd: Fd::from_raw(a[0]),
+            targetfd: Fd::from_raw(a[1]),
+            flags: uint(a[2]),
         }),
         nr::FACCESSAT2 => Syscall::Faccessat2(Faccessat2Args {
             dirfd: DirFd::from_raw(a[0]),

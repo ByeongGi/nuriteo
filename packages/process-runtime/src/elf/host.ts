@@ -1527,6 +1527,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.memfd_create, pass(NR.memfd_create, "path", "u")],
   [NR.signalfd4, pass(NR.signalfd4, "i", { in: SIGSET_SIZE }, "u", "i")],
   [NR.pidfd_open, pass(NR.pidfd_open, "i", "u")],
+  [NR.pidfd_getfd, pass(NR.pidfd_getfd, "i", "i", "u")],
   [
     NR.pidfd_send_signal,
     // The third argument is a `siginfo` to send in place of the usual one, which is not supported.

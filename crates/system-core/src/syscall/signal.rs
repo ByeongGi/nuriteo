@@ -9,7 +9,7 @@ use crate::abi::{
     signal as sig,
 };
 use crate::file::signalfd::{PidFd, SIGINFO_SIZE, SignalFd};
-use crate::file::{FileKind, OpenFile};
+use crate::file::{FdEntry, FileKind, OpenFile};
 use crate::task::control::Target;
 use crate::task::signal::{Action, SigSet, Signal, info};
 use crate::task::{Pid, TaskId};
@@ -466,6 +466,36 @@ impl Cx<'_> {
             OpenFlags::from_bits(open::O_RDWR | flags),
             Cloexec::Close,
         )
+    }
+
+    /// `pidfd_getfd`: a descriptor of the caller for an open file of the pidfd's process.
+    /// Linux asks for the right to trace the process; here that is root, or being the user
+    /// the process runs as and was started as.
+    pub(super) fn pidfd_getfd(&mut self, fd: Fd, target: Fd, flags: u32) -> SysResult {
+        if flags != 0 {
+            return Err(Errno::EINVAL);
+        }
+        let file = self.file_raw(fd)?;
+        let FileKind::PidFd(process) = &file.kind else {
+            return Err(Errno::EBADF);
+        };
+        let (pid, ended) = (process.borrow().pid, process.borrow().ended);
+        let theirs = match self.tasks.live(pid) {
+            Some(theirs) if !ended => theirs,
+            _ => return Err(Errno::ESRCH),
+        };
+        let (me, them) = (self.cred(), theirs.cred);
+        if !me.is_root() && (me.uid != them.uid || me.uid != them.ruid || me.uid != them.suid) {
+            return Err(Errno::EPERM);
+        }
+        let file = Rc::clone(&theirs.fds.get(target)?.file);
+        let limit = self.proc().limits.nofile();
+        let entry = FdEntry {
+            file,
+            cloexec: Cloexec::Close,
+        };
+        let new = self.proc_mut().fds.insert_lowest(entry, 0, limit)?;
+        Ok(i64::from(new.as_u32()))
     }
 
     /// `pidfd_send_signal`: `kill` of the process the descriptor names, and not of whichever

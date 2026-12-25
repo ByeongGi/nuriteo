@@ -293,3 +293,51 @@ fn a_pidfd_is_readable_once_its_process_ended_and_signals_only_that_process() {
         errno(Errno::EBADF)
     );
 }
+
+#[test]
+fn pidfd_getfd_shares_an_open_file_of_the_process_with_the_caller() {
+    let (mut kernel, task) = common::boot_first();
+    let other = common::first(&mut kernel);
+    let root = kernel
+        .create_process_as(
+            system_core::Pid::INIT,
+            system_core::ProcessImage::default(),
+            true,
+        )
+        .expect("init exists");
+    // The other process has an eventfd with a count of 5.
+    let theirs = raw(&mut kernel, other, nr::EVENTFD2, &[5, 0]);
+    let process = raw(&mut kernel, task, nr::PIDFD_OPEN, &[pid_of(other), 0]);
+    let mine = raw(&mut kernel, task, nr::PIDFD_GETFD, &[process, theirs, 0]);
+    assert!(mine >= 0, "{mine}");
+    assert_eq!(
+        raw(&mut kernel, task, nr::FCNTL, &[mine, 1]),
+        1,
+        "FD_CLOEXEC"
+    );
+    let mut read = FrameBuilder::new(nr::READ, 1);
+    read.arg(0, mine).output(1, 8).arg(2, 8);
+    let (ret, count) = call(&mut kernel, task, &read);
+    assert_eq!(
+        (ret, count),
+        (8, 5u64.to_le_bytes().to_vec()),
+        "the same open file"
+    );
+
+    assert_eq!(
+        raw(&mut kernel, task, nr::PIDFD_GETFD, &[process, 99, 0]),
+        errno(Errno::EBADF)
+    );
+    assert_eq!(
+        raw(&mut kernel, task, nr::PIDFD_GETFD, &[process, theirs, 1]),
+        errno(Errno::EINVAL)
+    );
+    // A user may not take a descriptor of root's process; root may take anyone's.
+    let roots = raw(&mut kernel, task, nr::PIDFD_OPEN, &[pid_of(root), 0]);
+    assert_eq!(
+        raw(&mut kernel, task, nr::PIDFD_GETFD, &[roots, 0, 0]),
+        errno(Errno::EPERM)
+    );
+    let users = raw(&mut kernel, root, nr::PIDFD_OPEN, &[pid_of(other), 0]);
+    assert!(raw(&mut kernel, root, nr::PIDFD_GETFD, &[users, theirs, 0]) >= 0);
+}

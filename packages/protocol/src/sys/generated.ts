@@ -1153,7 +1153,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 153 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 154 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   getcwd(size: number): string;
   getcwd_bytes(size: number): Uint8Array;
@@ -1301,6 +1301,7 @@ export type Sys = {
   pidfd_send_signal(pidfd: number, sig: number, flags: number): void;
   pidfd_open(pid: number, flags: number): number;
   close_range(first: number, last: number, flags: number): void;
+  pidfd_getfd(pidfd: number, targetfd: number, flags: number): number;
   faccessat2(dirfd: number, path: Path, mode: number, flags: number): void;
   epoll_pwait2(epfd: number, maxevents: number, timeout: Timespec | null, sigmask: bigint | null): EpollEvent[];
   nuriteo_readfile(dirfd: number, path: Path, flags: number, bufsize: number): { readonly statbuf: Stat; readonly buf: Uint8Array };
@@ -2305,6 +2306,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     436,
     (_room, [first, last, flags]) => [first, last, flags],
     () => undefined
+  ),
+  pidfd_getfd: spec<Sys["pidfd_getfd"]>(
+    438,
+    (_room, [pidfd, targetfd, flags]) => [pidfd, targetfd, flags],
+    (result) => result.value
   ),
   faccessat2: spec<Sys["faccessat2"]>(
     439,
