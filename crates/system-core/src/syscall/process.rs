@@ -2,7 +2,7 @@
 //! exit, wait, process groups, and sessions.
 
 use super::{CallResult, Cx, Stop, SysResult, count};
-use crate::abi::{Errno, Fd, Mode, Rlimit, Rusage, Siginfo, rlimit, wait};
+use crate::abi::{Errno, Fd, Mode, Rlimit, Rusage, Siginfo, Timespec, rlimit, wait};
 use crate::file::FileKind;
 use crate::task::caps::cap;
 use crate::task::control::child_info;
@@ -90,6 +90,18 @@ struct Found {
     pid: Pid,
     uid: u32,
     change: Change,
+    /// CPU time of the child and of the children it waited for.
+    cpu: Timespec,
+}
+
+/// What `wait4` and `waitid` say a child used. As in `getrusage`, the user time is the CPU
+/// time and the rest is zero.
+fn usage(cpu: Timespec) -> Rusage {
+    Rusage {
+        ru_utime_sec: cpu.tv_sec,
+        ru_utime_usec: cpu.tv_nsec / 1000,
+        ..Rusage::default()
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -167,7 +179,7 @@ impl Cx<'_> {
                     out.copy_from_slice(&found.change.wstatus().to_le_bytes());
                 }
                 if let Some(out) = rusage {
-                    Rusage::default().encode(out);
+                    usage(found.cpu).encode(out);
                 }
                 Ok(i64::from(found.pid.as_u32()))
             }
@@ -230,7 +242,9 @@ impl Cx<'_> {
             info.encode(out);
         }
         if let Some(out) = rusage {
-            Rusage::default().encode(out);
+            found
+                .map_or_else(Rusage::default, |found| usage(found.cpu))
+                .encode(out);
         }
         Ok(0)
     }
@@ -255,7 +269,10 @@ impl Cx<'_> {
         if eligible.is_empty() {
             return Err(Errno::ECHILD);
         }
+        let now = self.host.monotonic();
         for child in eligible {
+            let process = self.tasks.get(child).expect("children exist");
+            let cpu = add(self.tasks.cpu_time(process, now), process.children_cpu);
             let process = self.tasks.get_mut(child).expect("children exist");
             let uid = process.cred.uid;
             let change = match (process.life, process.report) {
@@ -290,6 +307,7 @@ impl Cx<'_> {
                 pid: child,
                 uid,
                 change,
+                cpu,
             }));
         }
         Ok(None)

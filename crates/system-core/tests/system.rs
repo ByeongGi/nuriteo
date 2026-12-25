@@ -351,8 +351,18 @@ fn times_counts_ticks_since_boot_and_the_cpu_time_of_waited_children() {
         "a zombie's time counts once it is waited for"
     );
     let mut wait = FrameBuilder::new(nr::WAIT4, 1);
-    wait.arg(0, -1).arg(2, 0);
-    assert_eq!(session.ret(&wait), i64::from(child.as_u32()));
+    wait.arg(0, -1).arg(2, 0).output(3, 144);
+    let (pid, usage) = session.run(&wait);
+    assert_eq!(pid, i64::from(child.as_u32()));
+    let field = |at: usize| i64::from_le_bytes(usage[at..at + 8].try_into().expect("8 bytes"));
+    // The clock of the test moves a little with each call.
+    assert!(
+        field(0) == 1 && (500_000..500_100).contains(&field(8)),
+        "wait4 says what the child used: {}.{:06}",
+        field(0),
+        field(8)
+    );
+    assert!(usage[16..].iter().all(|byte| *byte == 0));
     let (_, waited) = times(&mut session);
     assert_eq!(waited.tms_cutime, 150, "the child's time ends at its exit");
     assert_eq!(waited.tms_cstime, 0);
