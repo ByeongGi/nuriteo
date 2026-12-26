@@ -715,3 +715,38 @@ fn maps_is_empty_until_the_runner_of_the_process_says_what_it_holds() {
     flags.arg(0, fd).arg(1, 1);
     assert_eq!(session.ret(&flags), 1, "F_GETFD: FD_CLOEXEC");
 }
+
+#[test]
+fn a_riscv64_program_reads_the_cpuinfo_of_its_machine() {
+    let mut session = Session::new();
+    let pid = session.kernel.pid_of(session.task).expect("alive");
+    let image = ProcessImage {
+        kind: system_core::ImageKind::Elf,
+        ..ProcessImage::default()
+    };
+    let program = session.kernel.create_process(pid, image).expect("a child");
+    let (fd, _) = common::call(
+        &mut session.kernel,
+        program,
+        &common::openat("/proc/cpuinfo", 0, 0),
+    );
+    assert!(fd >= 0);
+    let mut read = FrameBuilder::new(nr::READ, 1);
+    read.arg(0, fd).output(1, 1 << 16).arg(2, 1 << 16);
+    let (count, out) = common::call(&mut session.kernel, program, &read);
+    let cpuinfo =
+        String::from_utf8(out[..usize::try_from(count).expect("read")].to_vec()).expect("utf8");
+    let harts: Vec<&str> = cpuinfo.split_terminator("\n\n").collect();
+    let counted = text(&mut session, "/proc/cpuinfo")
+        .lines()
+        .filter(|line| line.starts_with("processor"))
+        .count();
+    assert_eq!(harts.len(), counted, "as many harts as the kernel has CPUs");
+    assert_eq!(
+        harts[0],
+        "processor\t: 0\nhart\t\t: 0\nisa\t\t: rv64imafdc\nmmu\t\t: sv39\n\
+         mvendorid\t: 0x0\nmarchid\t\t: 0x0\nmimpid\t\t: 0x0"
+    );
+    // Another kind of program reads of the kernel's own machine.
+    assert!(text(&mut session, "/proc/cpuinfo").contains("model name"));
+}

@@ -235,6 +235,11 @@ pub(crate) struct SystemInfo {
 }
 
 impl ProcNode {
+    /// Whether this is `/proc/cpuinfo`, which reads differently by the machine of the reader.
+    pub(crate) fn is_cpuinfo(self) -> bool {
+        self == Self::Info(ProcInfo::Cpuinfo)
+    }
+
     /// `/proc/<pid>/maps`.
     pub(crate) fn maps_of(pid: Pid) -> Self {
         Self::Pid(pid, PidNode::Maps)
@@ -1044,6 +1049,22 @@ fn cpuinfo(info: &SystemInfo) -> Vec<u8> {
             "processor\t: {cpu}\nmodel name\t: {}\nBogoMIPS\t: 0.00\nFeatures\t: {}\n",
             identity::CPU_MODEL,
             identity::CPU_FEATURES
+        )
+        .expect("write to string");
+    }
+    out.into_bytes()
+}
+
+/// `/proc/cpuinfo` as a riscv64 Linux writes it, for a program of that machine: the harts the
+/// emulator gives it, with the instruction set the emulator runs.
+pub(crate) fn cpuinfo_riscv64(info: &SystemInfo) -> Vec<u8> {
+    let mut out = String::new();
+    for cpu in 0..info.cpus {
+        writeln!(
+            out,
+            "processor\t: {cpu}\nhart\t\t: {cpu}\nisa\t\t: {}\nmmu\t\t: sv39\n\
+             mvendorid\t: 0x0\nmarchid\t\t: 0x0\nmimpid\t\t: 0x0\n",
+            identity::RISCV64_ISA
         )
         .expect("write to string");
     }
