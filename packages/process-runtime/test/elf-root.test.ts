@@ -38,6 +38,31 @@ const ENV = ["PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/home/user", "TMPDIR=/tm
 /** What gcc does not need to compile C: the link-time optimizer, plugin headers, and manual pages. */
 const LEFT_OUT = /(^|\/)(lto1|lto-dump)$|\/plugin\/|^usr\/share\/(?!(git-core|vim|terminfo)(\/|$))/u;
 
+/** Says who runs it and whether its C library trusts the environment. */
+const WHO = `#include <stdio.h>
+#include <stdlib.h>
+#include <sys/auxv.h>
+#include <unistd.h>
+
+int main(void) {
+  const char *kept = secure_getenv("KEPT");
+  printf("user %d as %d, secure %lu, the variable is %s\\n", (int)getuid(), (int)geteuid(),
+         getauxval(AT_SECURE), kept ? kept : "not trusted");
+  FILE *made = fopen("/etc/made-by-who", "w");
+  printf("writes where root does: %s\\n", made ? "yes" : "no");
+  return 0;
+}
+`;
+
+/** Builds it at a path of the root file system and, with the same bits, on /tmp, which is \`nosuid\`. */
+const MARKED = `set -e
+mkdir -p /usr/local/bin
+gcc -D_GNU_SOURCE -o /usr/local/bin/who /tmp/who.c
+chmod 4755 /usr/local/bin/who
+cp /usr/local/bin/who /tmp/who
+chmod 4755 /tmp/who
+`;
+
 const HELLO = `#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -274,6 +299,18 @@ mount: mounting /tmp on /mnt/a failed: Invalid argument
     "mount: permission denied (are you root?)\n"
   );
   console.log("  ok root mounts a tmpfs with mount and takes it away with umount; a user cannot");
+
+  // A set-user-ID program: root compiles one and marks it, and a user who runs it is root in it.
+  await run(root, ["sh", "-c", `cat > /tmp/who.c <<'EOF'\n${WHO}EOF\n${MARKED}`], "/bin/sh");
+  assert.equal(
+    await run(machine, ["sh", "-c", "KEPT=yes /usr/local/bin/who; KEPT=yes /tmp/who"], "/bin/sh"),
+    `user 1000 as 0, secure 1, the variable is not trusted
+writes where root does: yes
+user 1000 as 1000, secure 0, the variable is yes
+writes where root does: no
+`
+  );
+  console.log("  ok a set-user-ID program runs as root for a user, and not from a nosuid mount");
 
   // The wall clock is this machine's own: root sets it, and everyone and every new file is of that time.
   // Last, so that nothing above is dated by it.

@@ -12,6 +12,7 @@ pub(crate) mod cap {
     pub(crate) const DAC_OVERRIDE: u32 = 1;
     pub(crate) const DAC_READ_SEARCH: u32 = 2;
     pub(crate) const FOWNER: u32 = 3;
+    pub(crate) const FSETID: u32 = 4;
     pub(crate) const KILL: u32 = 5;
     pub(crate) const SETGID: u32 = 6;
     pub(crate) const SETUID: u32 = 7;
@@ -45,7 +46,8 @@ pub(crate) struct Caps {
     pub(crate) bounding: u64,
     /// `PR_SET_KEEPCAPS`: the permitted set outlives leaving root.
     pub(crate) keep: bool,
-    /// `PR_SET_NO_NEW_PRIVS`. No file here gives privilege, so nothing reads it.
+    /// `PR_SET_NO_NEW_PRIVS`: the set-user-ID and set-group-ID bits of what it executes do
+    /// nothing.
     pub(crate) no_new_privs: bool,
 }
 

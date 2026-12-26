@@ -675,3 +675,142 @@ fn root_mounts_a_filesystem_in_memory_on_a_directory_and_takes_it_away() {
     fstat.arg(0, fd).output(1, Stat::SIZE);
     assert_eq!(call(&mut kernel, user, &fstat).0, 0);
 }
+
+/// Makes `path` an executable with `data` in it, owned and with the mode given.
+fn program(kernel: &mut Kernel, root: TaskId, path: &str, data: &[u8], owner: [i64; 2], mode: i64) {
+    let flags = open::O_WRONLY | open::O_CREAT | open::O_TRUNC;
+    let (fd, _) = call(kernel, root, &openat(path, flags, 0o755));
+    assert!(fd >= 0, "create {path}: {fd}");
+    let mut put = FrameBuilder::new(nr::WRITE, 1);
+    put.arg(0, fd)
+        .input(1, data)
+        .arg(2, i64::try_from(data.len()).expect("small"));
+    assert!(call(kernel, root, &put).0 > 0);
+    assert_eq!(raw(kernel, root, nr::CLOSE, &[fd]), 0);
+    assert_eq!(
+        path_call(kernel, root, nr::FCHOWNAT, path, &[owner[0], owner[1], 0]),
+        0
+    );
+    assert_eq!(path_call(kernel, root, nr::FCHMODAT, path, &[mode]), 0);
+}
+
+/// Spawns `path` from `task` and returns the main thread of the child.
+fn run(kernel: &mut Kernel, task: TaskId, path: &str) -> TaskId {
+    let block = system_core::abi::SpawnBlock::new(&[b"program"]).encode();
+    let mut frame = FrameBuilder::new(nr::NURITEO_SPAWN, 1);
+    frame
+        .arg(0, CWD)
+        .input(1, &cstr(path))
+        .input(2, &block)
+        .arg(3, i64::try_from(block.len()).expect("small"));
+    let pid = call(kernel, task, &frame).0;
+    assert!(pid > 0, "spawn {path}: {pid}");
+    TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")))
+}
+
+#[test]
+fn a_set_user_id_program_runs_as_the_owner_of_its_file() {
+    const WASM: &[u8] = b"\0asm\x01\0\0\0";
+    const PR_GET_DUMPABLE: i64 = 3;
+    const PR_SET_NO_NEW_PRIVS: i64 = 38;
+    let (mut kernel, user, root) = boot();
+    let [uid, _, _] = three(&mut kernel, user, nr::GETRESUID);
+    let [gid, _, _] = three(&mut kernel, user, nr::GETRESGID);
+    assert_ne!(uid, 0);
+
+    // The owner's user id becomes the effective and the saved one; the real one stays.
+    program(&mut kernel, root, "/as-root", WASM, [0, 0], 0o4755);
+    let child = run(&mut kernel, user, "/as-root");
+    assert_eq!(three(&mut kernel, child, nr::GETRESUID), [uid, 0, 0]);
+    assert_eq!(three(&mut kernel, child, nr::GETRESGID), [gid; 3]);
+    assert_eq!(
+        raw(&mut kernel, child, nr::PRCTL, &[PR_GET_DUMPABLE]),
+        0,
+        "not for the user who started it to look into"
+    );
+    // It is root for what root may do, and may become root for good.
+    assert_eq!(write(&mut kernel, child, "/made-by-it", 0o644), 0);
+    assert_eq!(raw(&mut kernel, child, nr::SETUID, &[0]), 0);
+    assert_eq!(three(&mut kernel, child, nr::GETRESUID), [0; 3]);
+
+    // The group of a file its group can execute, and not of one it cannot.
+    program(&mut kernel, root, "/as-group", WASM, [0, 50], 0o2755);
+    let child = run(&mut kernel, user, "/as-group");
+    assert_eq!(three(&mut kernel, child, nr::GETRESUID), [uid; 3]);
+    assert_eq!(three(&mut kernel, child, nr::GETRESGID), [gid, 50, 50]);
+    program(&mut kernel, root, "/no-group", WASM, [0, 50], 0o2745);
+    let child = run(&mut kernel, user, "/no-group");
+    assert_eq!(three(&mut kernel, child, nr::GETRESGID), [gid; 3]);
+
+    // A script gains nothing from its own bits: the file that runs is its interpreter.
+    program(
+        &mut kernel,
+        root,
+        "/interpreter",
+        b"built-in",
+        [0, 0],
+        0o755,
+    );
+    program(
+        &mut kernel,
+        root,
+        "/script",
+        b"#!/interpreter\n",
+        [0, 0],
+        0o4755,
+    );
+    let child = run(&mut kernel, user, "/script");
+    assert_eq!(three(&mut kernel, child, nr::GETRESUID), [uid; 3]);
+
+    // Nothing on a mount that is `nosuid`, as /tmp is.
+    program(&mut kernel, root, "/tmp/as-root", WASM, [0, 0], 0o4755);
+    let child = run(&mut kernel, user, "/tmp/as-root");
+    assert_eq!(three(&mut kernel, child, nr::GETRESUID), [uid; 3]);
+    assert_eq!(raw(&mut kernel, child, nr::PRCTL, &[PR_GET_DUMPABLE]), 1);
+
+    // And nothing for a process that asked for no new privileges, or its children.
+    assert_eq!(
+        raw(
+            &mut kernel,
+            child,
+            nr::PRCTL,
+            &[PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0]
+        ),
+        0
+    );
+    let grandchild = run(&mut kernel, child, "/as-root");
+    assert_eq!(three(&mut kernel, grandchild, nr::GETRESUID), [uid; 3]);
+}
+
+#[test]
+fn writing_a_file_takes_its_set_id_bits_unless_root_writes() {
+    let (mut kernel, user, root) = boot();
+    let [uid, _, _] = three(&mut kernel, user, nr::GETRESUID);
+    let owner = [i64::from(uid), 0];
+    program(&mut kernel, root, "/owned", b"first", owner, 0o6775);
+    assert_eq!(stat(&mut kernel, root, "/owned").st_mode & 0o7777, 0o6775);
+    let put = |kernel: &mut Kernel, task: TaskId| {
+        let (fd, _) = call(kernel, task, &openat("/owned", open::O_WRONLY, 0));
+        assert!(fd >= 0, "{fd}");
+        let mut put = FrameBuilder::new(nr::WRITE, 1);
+        put.arg(0, fd).input(1, b"again").arg(2, 5);
+        assert_eq!(call(kernel, task, &put).0, 5);
+        assert_eq!(raw(kernel, task, nr::CLOSE, &[fd]), 0);
+    };
+    put(&mut kernel, root);
+    assert_eq!(
+        stat(&mut kernel, root, "/owned").st_mode & 0o7777,
+        0o6775,
+        "root has CAP_FSETID"
+    );
+    put(&mut kernel, user);
+    assert_eq!(stat(&mut kernel, root, "/owned").st_mode & 0o7777, 0o775);
+    // Truncating does the same.
+    assert_eq!(
+        path_call(&mut kernel, root, nr::FCHMODAT, "/owned", &[0o4775]),
+        0
+    );
+    let (fd, _) = call(&mut kernel, user, &openat("/owned", open::O_WRONLY, 0));
+    assert_eq!(raw(&mut kernel, user, nr::FTRUNCATE, &[fd, 1]), 0);
+    assert_eq!(stat(&mut kernel, root, "/owned").st_mode & 0o7777, 0o775);
+}
