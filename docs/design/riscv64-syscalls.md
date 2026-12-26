@@ -216,7 +216,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 195 | `shmctl` | 커널 | IPC_STAT writes a shmid64_ds of 112 bytes to stat, IPC_SET reads one from set, IPC_RMID removes the segment once nothing is attached; SHM_LOCK and SHM_UNLOCK do nothing |
 | 196 | `shmat` | 커널 | counts an attachment of the caller's process and returns a descriptor of the segment's file, read-only with SHM_RDONLY, for the runner to map; Linux takes an address and returns one |
 | 197 | `shmdt` | 커널 | ends one attachment of the caller's process to the segment; Linux takes the address |
-| 198 | `socket` | 커널 |  |
+| 198 | `socket` | 커널 | AF_UNIX, AF_INET and AF_INET6, stream and datagram; AF_NETLINK with NETLINK_ROUTE, which answers the dumps of links (RTM_GETLINK) and addresses (RTM_GETADDR) that getifaddrs makes and a link asked for by index, and says EOPNOTSUPP to the rest |
 | 199 | `socketpair` | 커널 |  |
 | 200 | `bind` | 커널 |  |
 | 201 | `listen` | 커널 |  |
@@ -343,6 +343,6 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 실행기가 넘기는 요청이다. 그 밖의 요청은 `ENOTTY`다.
 
-`FIOCLEX`, `FIONCLEX`, `FIONBIO`, `FIOASYNC`, `FIONREAD`, `FIOQSIZE`, `TCGETS`, `TCSETS`, `TCSETSW`, `TCSETSF`, `TIOCGWINSZ`, `TIOCSWINSZ`, `TIOCGPGRP`, `TIOCSPGRP`, `TIOCGSID`, `TIOCGPTN`, `TIOCSPTLCK`, `TIOCOUTQ`, `TIOCSCTTY`, `TIOCNOTTY`, `TIOCGPTPEER`, `TCFLSH`, `TCSBRK`, `TCXONC`
+`FIOCLEX`, `FIONCLEX`, `FIONBIO`, `FIOASYNC`, `FIONREAD`, `FIOQSIZE`, `TCGETS`, `TCSETS`, `TCSETSW`, `TCSETSF`, `TIOCGWINSZ`, `TIOCSWINSZ`, `TIOCGPGRP`, `TIOCSPGRP`, `TIOCGSID`, `TIOCGPTN`, `TIOCSPTLCK`, `TIOCOUTQ`, `TIOCSCTTY`, `TIOCNOTTY`, `TIOCGPTPEER`, `TCFLSH`, `TCSBRK`, `TCXONC`, `SIOCGIFNAME`, `SIOCGIFCONF`, `SIOCGIFFLAGS`, `SIOCGIFADDR`, `SIOCGIFBRDADDR`, `SIOCGIFNETMASK`, `SIOCGIFMTU`, `SIOCGIFHWADDR`, `SIOCGIFINDEX`, `SIOCGIFTXQLEN`
 
 `fcntl` 명령, `prctl` 옵션, 소켓 옵션처럼 인자로 갈리는 나머지는 이 표에 없다. 커널의 호출 표(`packages/protocol/syscall-status.md`)와 설계 문서(`docs/design/virtual-kernel.md`)가 적는다.

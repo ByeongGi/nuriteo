@@ -435,3 +435,215 @@ fn closing_a_listener_resets_host_connections_it_never_accepted() {
     assert_eq!(rig.close(listener), 0);
     assert_eq!(rig.notices.resets(), [conn]);
 }
+
+/// A netlink message with no attributes: a header and a body.
+fn netlink_request(kind: u16, flags: u16, seq: u32, body: &[u8]) -> Vec<u8> {
+    let length = u32::try_from(16 + body.len()).expect("a short message");
+    let mut message = length.to_le_bytes().to_vec();
+    message.extend_from_slice(&kind.to_le_bytes());
+    message.extend_from_slice(&flags.to_le_bytes());
+    message.extend_from_slice(&seq.to_le_bytes());
+    message.extend_from_slice(&[0; 4]);
+    message.extend_from_slice(body);
+    message
+}
+
+/// The type, sequence number and port of every message in a datagram.
+fn netlink_messages(mut datagram: &[u8]) -> Vec<(u16, u32, u32)> {
+    let mut found = Vec::new();
+    while datagram.len() >= 16 {
+        let word = |at: usize| u32::from_le_bytes(datagram[at..at + 4].try_into().expect("four"));
+        let length = word(0) as usize;
+        found.push((
+            u16::try_from(word(4) & 0xffff).expect("masked"),
+            word(8),
+            word(12),
+        ));
+        datagram = &datagram[length.next_multiple_of(4).min(datagram.len())..];
+    }
+    found
+}
+
+#[test]
+fn a_routing_socket_answers_the_dumps_getifaddrs_makes() {
+    const NETLINK: [u8; 12] = [16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    const RTM_NEWLINK: u16 = 16;
+    const RTM_GETLINK: u16 = 18;
+    const RTM_NEWADDR: u16 = 20;
+    const RTM_GETADDR: u16 = 22;
+    const NLMSG_ERROR: u16 = 2;
+    const NLMSG_DONE: u16 = 3;
+    const DUMP: u16 = 0x301;
+    let mut rig = Rig::new();
+    let own = rig.kernel.pid_of(rig.main).expect("alive").as_u32();
+    assert_eq!(
+        rig.socket(so::AF_NETLINK, so::SOCK_STREAM),
+        errno(Errno::ESOCKTNOSUPPORT)
+    );
+    let mut other = FrameBuilder::new(nr::SOCKET, 1);
+    other
+        .arg(0, i64::from(so::AF_NETLINK))
+        .arg(1, i64::from(so::SOCK_RAW))
+        .arg(2, 15);
+    assert_eq!(
+        rig.ret(&other),
+        errno(Errno::EPROTONOSUPPORT),
+        "NETLINK_KOBJECT_UEVENT"
+    );
+    let fd = rig.socket(so::AF_NETLINK, so::SOCK_RAW | so::SOCK_CLOEXEC);
+    assert!(fd >= 0, "{fd}");
+
+    // Bound to no port of its own choosing, its port is the process.
+    let mut bind = FrameBuilder::new(nr::BIND, 1);
+    bind.arg(0, fd).input(1, &NETLINK).arg(2, 12);
+    assert_eq!(rig.ret(&bind), 0);
+    let mut name = FrameBuilder::new(nr::GETSOCKNAME, 1);
+    name.arg(0, fd)
+        .output(1, 12)
+        .inout(2, &12_u32.to_le_bytes());
+    let (ret, out) = call(&mut rig.kernel, rig.main, &name);
+    assert_eq!(ret, 0);
+    assert_eq!(out[..2], [16, 0]);
+    assert_eq!(out[4..8], own.to_le_bytes());
+
+    let send = |rig: &mut Rig, message: &[u8]| {
+        let mut frame = FrameBuilder::new(nr::SENDTO, 1);
+        frame
+            .arg(0, fd)
+            .input(1, message)
+            .arg(2, i64::try_from(message.len()).expect("small"))
+            .arg(3, 0)
+            .input(4, &NETLINK)
+            .arg(5, 12);
+        rig.ret(&frame)
+    };
+    let recv = |rig: &mut Rig| {
+        let mut frame = FrameBuilder::new(nr::RECVFROM, 1);
+        frame
+            .arg(0, fd)
+            .output(1, 4096)
+            .arg(2, 4096)
+            .arg(3, i64::from(so::MSG_DONTWAIT))
+            .output(4, 12)
+            .inout(5, &12_u32.to_le_bytes());
+        call(&mut rig.kernel, rig.main, &frame)
+    };
+
+    assert_eq!(recv(&mut rig).0, errno(Errno::EAGAIN), "nothing was asked");
+    let links = netlink_request(RTM_GETLINK, DUMP, 1, &[0; 16]);
+    assert_eq!(send(&mut rig, &links), 32);
+    let (length, datagram) = recv(&mut rig);
+    assert!(length > 0, "{length}");
+    let length = usize::try_from(length).expect("a length");
+    assert_eq!(
+        netlink_messages(&datagram[..length]),
+        [(RTM_NEWLINK, 1, own), (RTM_NEWLINK, 1, own)],
+        "lo and eth0"
+    );
+    // The sender is the kernel: a netlink address with port 0.
+    assert_eq!(datagram[4096..4096 + 8], [16, 0, 0, 0, 0, 0, 0, 0]);
+    let (length, datagram) = recv(&mut rig);
+    let length = usize::try_from(length).expect("a length");
+    assert_eq!(
+        netlink_messages(&datagram[..length]),
+        [(NLMSG_DONE, 1, own)]
+    );
+
+    let addresses = netlink_request(RTM_GETADDR, DUMP, 2, &[0; 8]);
+    assert_eq!(send(&mut rig, &addresses), 24);
+    let (length, datagram) = recv(&mut rig);
+    let length = usize::try_from(length).expect("a length");
+    assert_eq!(
+        netlink_messages(&datagram[..length]),
+        [(RTM_NEWADDR, 2, own); 4],
+        "each interface's IPv4 and IPv6 address"
+    );
+    let (length, datagram) = recv(&mut rig);
+    let length = usize::try_from(length).expect("a length");
+    assert_eq!(
+        netlink_messages(&datagram[..length]),
+        [(NLMSG_DONE, 2, own)]
+    );
+
+    // What the kernel does not answer is an error message, not a failed call.
+    let routes = netlink_request(26, DUMP, 3, &[0; 12]);
+    assert_eq!(send(&mut rig, &routes), 28);
+    let (length, datagram) = recv(&mut rig);
+    let length = usize::try_from(length).expect("a length");
+    assert_eq!(
+        netlink_messages(&datagram[..length])[0],
+        (NLMSG_ERROR, 3, own)
+    );
+    assert_eq!(datagram[16..20], (-95_i32).to_le_bytes(), "EOPNOTSUPP");
+    assert_eq!(recv(&mut rig).0, errno(Errno::EAGAIN));
+
+    // No other port is there to hear.
+    let mut elsewhere = NETLINK;
+    elsewhere[4] = 77;
+    let mut frame = FrameBuilder::new(nr::SENDTO, 1);
+    frame
+        .arg(0, fd)
+        .input(1, &links)
+        .arg(2, 32)
+        .arg(3, 0)
+        .input(4, &elsewhere)
+        .arg(5, 12);
+    assert_eq!(rig.ret(&frame), errno(Errno::ECONNREFUSED));
+}
+
+#[test]
+fn a_socket_tells_the_interfaces_by_ioctl() {
+    const SIOCGIFCONF: i64 = 0x8912;
+    const SIOCGIFFLAGS: i64 = 0x8913;
+    const SIOCGIFADDR: i64 = 0x8915;
+    let mut rig = Rig::new();
+    let fd = rig.socket(so::AF_INET, so::SOCK_DGRAM);
+    let ask = |rig: &mut Rig, fd: i64, request: i64, name: &str, room: usize| {
+        let mut frame = FrameBuilder::new(nr::NURITEO_NETDEVICE, 1);
+        frame
+            .arg(0, fd)
+            .arg(1, request)
+            .input(2, &common::cstr(name))
+            .arg(3, 0)
+            .output(4, room)
+            .arg(5, i64::try_from(room).expect("small"));
+        call(&mut rig.kernel, rig.main, &frame)
+    };
+    let (ret, all) = ask(&mut rig, fd, SIOCGIFCONF, "", 400);
+    assert_eq!(ret, 80, "two interfaces");
+    assert_eq!(all[..3], *b"lo\0");
+    assert_eq!(all[20..24], [127, 0, 0, 1]);
+    assert_eq!(all[40..45], *b"eth0\0");
+    assert_eq!(
+        ask(&mut rig, fd, SIOCGIFCONF, "", 60).0,
+        40,
+        "whole ones only"
+    );
+    let (ret, flags) = ask(&mut rig, fd, SIOCGIFFLAGS, "eth0", 40);
+    assert_eq!(
+        (ret, u16::from_le_bytes([flags[16], flags[17]])),
+        (40, 0x1043)
+    );
+    let (_, address) = ask(&mut rig, fd, SIOCGIFADDR, "eth0", 40);
+    assert_eq!(address[20..24], [10, 0, 2, 15]);
+    assert_eq!(
+        ask(&mut rig, fd, SIOCGIFADDR, "wlan0", 40).0,
+        errno(Errno::ENODEV)
+    );
+    assert_eq!(ask(&mut rig, fd, 0x8914, "lo", 40).0, errno(Errno::ENOTTY));
+    assert_eq!(
+        ask(&mut rig, 99, SIOCGIFADDR, "lo", 40).0,
+        errno(Errno::EBADF)
+    );
+    // Only a socket takes these requests.
+    let (file, _) = call(
+        &mut rig.kernel,
+        rig.main,
+        &common::openat("/tmp/plain", 0o102, 0o644),
+    );
+    assert!(file >= 0);
+    assert_eq!(
+        ask(&mut rig, file, SIOCGIFADDR, "lo", 40).0,
+        errno(Errno::ENOTTY)
+    );
+}

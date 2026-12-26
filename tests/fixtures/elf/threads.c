@@ -65,6 +65,10 @@
 #include <poll.h>
 #include <sys/epoll.h>
 #include <time.h>
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
 
 static volatile sig_atomic_t fired, code, value, alarms, from_thread;
 
@@ -1425,6 +1429,55 @@ static int memory_limits(void) {
   return 0;
 }
 
+/* The interfaces of the machine: getifaddrs, which asks a routing socket, and the ioctls of a socket. */
+static int interfaces(void) {
+  struct ifaddrs *list = NULL;
+  printf("getifaddrs: %s\n", outcome(getifaddrs(&list)));
+  int others = 0;
+  for (struct ifaddrs *each = list; each != NULL; each = each->ifa_next) {
+    if (strcmp(each->ifa_name, "lo") != 0) {
+      others += each->ifa_addr != NULL && each->ifa_addr->sa_family == AF_INET;
+      continue;
+    }
+    char text[INET_ADDRSTRLEN] = "", mask[INET_ADDRSTRLEN] = "";
+    int family = each->ifa_addr == NULL ? 0 : each->ifa_addr->sa_family;
+    if (family == AF_INET) {
+      inet_ntop(family, &((struct sockaddr_in *)each->ifa_addr)->sin_addr, text, sizeof text);
+      inet_ntop(family, &((struct sockaddr_in *)each->ifa_netmask)->sin_addr, mask, sizeof mask);
+      printf("lo, IPv4 %s mask %s, loopback %s\n", text, mask, each->ifa_flags & IFF_LOOPBACK ? "yes" : "no");
+    } else if (family == AF_PACKET) {
+      printf("lo, the link, up %s\n", each->ifa_flags & IFF_UP ? "yes" : "no");
+    }
+  }
+  printf("another interface with an IPv4 address: %s\n", others > 0 ? "yes" : "no");
+  freeifaddrs(list);
+  printf("the index of lo: %u, the name of 1: %s\n", if_nametoindex("lo"),
+         if_indextoname(1, (char[IF_NAMESIZE]){0}));
+  printf("the index of nothing: %u %s\n", if_nametoindex("nothing0"), strerror(errno));
+
+  int fd = socket(AF_INET, SOCK_DGRAM, 0);
+  struct ifreq one = {.ifr_name = "lo"};
+  printf("SIOCGIFADDR: %s", outcome(ioctl(fd, SIOCGIFADDR, &one)));
+  printf(", %s\n", inet_ntoa(((struct sockaddr_in *)&one.ifr_addr)->sin_addr));
+  printf("SIOCGIFFLAGS: %s", outcome(ioctl(fd, SIOCGIFFLAGS, &one)));
+  printf(", loopback %s\n", one.ifr_flags & IFF_LOOPBACK ? "yes" : "no");
+  printf("SIOCGIFMTU: %s, %d\n", outcome(ioctl(fd, SIOCGIFMTU, &one)), one.ifr_mtu);
+  struct ifreq none = {.ifr_name = "nothing0"};
+  printf("of nothing: %s\n", outcome(ioctl(fd, SIOCGIFADDR, &none)));
+  struct ifreq room[8];
+  struct ifconf all = {.ifc_len = sizeof room, .ifc_req = room};
+  printf("SIOCGIFCONF: %s", outcome(ioctl(fd, SIOCGIFCONF, &all)));
+  int count = all.ifc_len / (int)sizeof room[0], found = 0;
+  for (int index = 0; index < count; index++) found += strcmp(room[index].ifr_name, "lo") == 0;
+  printf(", lo among %s\n", found == 1 && count > 1 ? "several" : "few");
+  all = (struct ifconf){0};
+  ioctl(fd, SIOCGIFCONF, &all);
+  printf("with no room it says how much: %s\n", all.ifc_len == count * (int)sizeof room[0] ? "yes" : "no");
+  int file = open("/dev/null", O_RDONLY);
+  printf("of a file that is no socket: %s\n", outcome(ioctl(file, SIOCGIFADDR, &one)));
+  return 0;
+}
+
 static volatile sig_atomic_t over_size, over_time;
 
 static void on_limit(int signal) {
@@ -1980,6 +2033,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "admin") == 0) return administration();
   if (strcmp(mode, "memlimit") == 0) return memory_limits();
   if (strcmp(mode, "uselimit") == 0) return use_limits();
+  if (strcmp(mode, "interfaces") == 0) return interfaces();
   if (strcmp(mode, "newcalls") == 0) return newer_calls();
   if (strcmp(mode, "mqueue") == 0) return message_queues();
   if (strcmp(mode, "highmem") == 0) return high_memory();

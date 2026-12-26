@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::rc::Rc;
 
-use super::{CallResult, Cx, Stop, SysResult};
+use super::{CallResult, Cx, Stop, SysResult, count};
 use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, SizedOut, open, socket as so};
 use crate::file::{FileKind, OpenFile};
 use crate::host::PortEvent;
@@ -15,6 +15,7 @@ use crate::socket::addr::{
 };
 use crate::socket::conn::{self, proto, v6};
 use crate::socket::net::{BindRequest, Proto};
+use crate::socket::netif::{self, RELAY_V4, RELAY_V6};
 use crate::socket::{
     Domain, Kind, Link, Listener, Pending, Phase, SEND_SHUTDOWN, SHUTDOWN_MASK, Socket, SocketRef,
     Ucred,
@@ -26,10 +27,8 @@ use crate::wait::{Resume, WaitKey};
 const TYPE_MASK: i32 = 0xf;
 /// `net.core.somaxconn`.
 const SOMAXCONN: usize = 4096;
-/// The source address a relayed IPv4 connection reports for itself.
-const RELAY_V4: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
-/// The source address a relayed IPv6 connection reports for itself.
-const RELAY_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0, 0, 0, 0, 0, 0, 0x15);
+/// Bytes of `struct sockaddr_nl`.
+const SOCKADDR_NL: usize = 12;
 
 impl Cx<'_> {
     /// The socket behind `fd`; other files fail with `ENOTSOCK`.
@@ -103,6 +102,7 @@ impl Cx<'_> {
             so::AF_UNIX => Domain::Unix,
             so::AF_INET => Domain::Inet,
             so::AF_INET6 => Domain::Inet6,
+            so::AF_NETLINK => Domain::Netlink,
             _ => return Err(Errno::EAFNOSUPPORT),
         };
         if base > 10 {
@@ -110,6 +110,16 @@ impl Cx<'_> {
         }
         let base = base.cast_unsigned();
         let protocol = protocol.cast_unsigned();
+        if domain == Domain::Netlink {
+            // Of the protocols of netlink only the first, `NETLINK_ROUTE`, is here.
+            return match base {
+                so::SOCK_RAW | so::SOCK_DGRAM if protocol == 0 => {
+                    Ok((domain, Kind::Dgram, 0, flags))
+                }
+                so::SOCK_RAW | so::SOCK_DGRAM => Err(Errno::EPROTONOSUPPORT),
+                _ => Err(Errno::ESOCKTNOSUPPORT),
+            };
+        }
         if domain == Domain::Unix {
             if protocol != 0 && protocol != so::AF_UNIX {
                 return Err(Errno::EPROTONOSUPPORT);
@@ -138,6 +148,11 @@ impl Cx<'_> {
     pub(super) fn socket(&mut self, domain: i32, ty: i32, protocol: i32) -> SysResult {
         let (domain, kind, protocol, flags) = Self::socket_args(domain, ty, protocol)?;
         let sock = self.new_socket(domain, kind, protocol);
+        if domain == Domain::Netlink {
+            // Its port is the process, as Linux names the first such socket of one.
+            let port = self.pid.as_u32();
+            sock.borrow_mut().local = Some(SockAddr::Netlink { port, groups: 0 });
+        }
         self.install_socket(sock, flags)
     }
 
@@ -178,6 +193,16 @@ impl Cx<'_> {
         let domain = sock.borrow().domain;
         match domain {
             Domain::Unix => self.bind_unix(&sock, addr),
+            Domain::Netlink => {
+                // A port of its own choosing, or the one it has; the groups have no news.
+                let SockAddr::Netlink { port, groups } = netlink_addr(addr)? else {
+                    unreachable!("netlink_addr returns a netlink address");
+                };
+                let mut s = sock.borrow_mut();
+                let port = if port == 0 { self.pid.as_u32() } else { port };
+                s.local = Some(SockAddr::Netlink { port, groups });
+                Ok(0)
+            }
             Domain::Inet | Domain::Inet6 => {
                 let addr = bind_addr(domain, addr, sock.borrow().opts.v6only)?;
                 self.bind_inet(&sock, addr)?;
@@ -305,7 +330,9 @@ impl Cx<'_> {
             } else {
                 let any = match domain {
                     Domain::Inet6 => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
-                    Domain::Inet | Domain::Unix => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                    Domain::Inet | Domain::Unix | Domain::Netlink => {
+                        IpAddr::V4(Ipv4Addr::UNSPECIFIED)
+                    }
                 };
                 self.bind_inet(&sock, SocketAddr::new(any, 0))?;
             }
@@ -351,6 +378,10 @@ impl Cx<'_> {
             let s = sock.borrow();
             (s.domain, s.kind)
         };
+        if domain == Domain::Netlink {
+            sock.borrow_mut().remote = Some(netlink_addr(addr)?);
+            return Ok(0);
+        }
         if family_of(addr) == Some(so::AF_UNSPEC) && domain != Domain::Unix {
             return Ok(self.disconnect(&sock)?);
         }
@@ -720,6 +751,9 @@ impl Cx<'_> {
             _ => return Err(Errno::EINVAL),
         };
         let domain = sock.borrow().domain;
+        if domain == Domain::Netlink {
+            return Err(Errno::EOPNOTSUPP);
+        }
         if domain == Domain::Unix {
             return Ok(self.shutdown_unix(&sock, how));
         }
@@ -837,6 +871,25 @@ impl Cx<'_> {
         0
     }
 
+    /// `nuriteo_netdevice`: a `SIOCGIF` request of `ioctl`, which any socket takes.
+    pub(super) fn netdevice(
+        &mut self,
+        fd: Fd,
+        request: u32,
+        name: &[u8],
+        index: u32,
+        out: &mut [u8],
+    ) -> SysResult {
+        self.socket_of(fd).map_err(|errno| match errno {
+            Errno::ENOTSOCK => Errno::ENOTTY,
+            other => other,
+        })?;
+        let answer = netif::request(request, name, index)?;
+        let whole = out.len().min(answer.len()) / netif::IFREQ * netif::IFREQ;
+        out[..whole].copy_from_slice(&answer[..whole]);
+        Ok(count(whole))
+    }
+
     pub(super) fn getsockname(&mut self, fd: Fd, addr: Option<SizedOut<'_>>) -> SysResult {
         let (_, sock) = self.socket_of(fd)?;
         let mut out = addr.ok_or(Errno::EFAULT)?;
@@ -865,10 +918,23 @@ impl Cx<'_> {
     }
 }
 
+/// A `sockaddr_nl`, as `netlink_bind` and `netlink_connect` check one.
+pub(super) fn netlink_addr(bytes: &[u8]) -> Result<SockAddr, Errno> {
+    if bytes.len() < SOCKADDR_NL || family_of(bytes) != Some(so::AF_NETLINK) {
+        return Err(Errno::EINVAL);
+    }
+    let word = |at: usize| u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes"));
+    Ok(SockAddr::Netlink {
+        port: word(4),
+        groups: word(8),
+    })
+}
+
 /// The name `getsockname` reports before `bind`.
 fn unbound(domain: Domain) -> SockAddr {
     match domain {
         Domain::Unix => SockAddr::Unix(UnixAddr::Unnamed),
+        Domain::Netlink => SockAddr::Netlink { port: 0, groups: 0 },
         Domain::Inet => SockAddr::Inet(SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0)),
         Domain::Inet6 => SockAddr::Inet(SocketAddr::V6(SocketAddrV6::new(
             Ipv6Addr::UNSPECIFIED,
@@ -902,7 +968,7 @@ fn bind_addr(domain: Domain, bytes: &[u8], v6only: bool) -> Result<SocketAddr, E
             }
             SocketAddr::V6(addr)
         }
-        Domain::Unix => unreachable!("Unix sockets bind by name"),
+        Domain::Unix | Domain::Netlink => unreachable!("these sockets bind by name"),
     };
     if !addr.ip().is_unspecified() && !is_loopback(addr.ip()) && !mapped_any(addr.ip()) {
         return Err(Errno::EADDRNOTAVAIL);
@@ -935,7 +1001,7 @@ fn connect_addr(domain: Domain, bytes: &[u8], v6only: bool) -> Result<SocketAddr
             }
             Ok(SocketAddr::V6(addr))
         }
-        Domain::Unix => unreachable!("Unix sockets connect by name"),
+        Domain::Unix | Domain::Netlink => unreachable!("these sockets connect by name"),
     }
 }
 

@@ -374,6 +374,9 @@ impl Cx<'_> {
             Syscall::NuriteoSharedUnmap(a) => cx.shared_unmap(a.page, a.pages),
             Syscall::NuriteoSharedReady(a) => cx.shared_ready(a.page),
             Syscall::NuriteoFault(a) => cx.fault(a.signal, a.code, a.addr),
+            Syscall::NuriteoNetdevice(a) => {
+                cx.netdevice(a.fd, a.request, a.name.as_bytes(), a.index, a.out)
+            }
             Syscall::Unimplemented(_) => Err(Errno::ENOSYS),
             Syscall::Ioctl(_)
             | Syscall::Wait4(_)

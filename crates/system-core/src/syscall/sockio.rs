@@ -239,6 +239,9 @@ impl Cx<'_> {
         if sock.borrow().domain == Domain::Unix {
             return self.unix_dgram_send(sock, data, fds, dest, nonblock);
         }
+        if sock.borrow().domain == Domain::Netlink {
+            return Ok(self.netlink_send(sock, data, dest)?);
+        }
         let (domain, v6only) = {
             let s = sock.borrow();
             (s.domain, s.opts.v6only)
@@ -280,7 +283,7 @@ impl Cx<'_> {
             let port = self.net.bind(sock, request)?;
             let any = match domain {
                 Domain::Inet6 => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
-                Domain::Inet | Domain::Unix => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+                Domain::Inet | Domain::Unix | Domain::Netlink => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             };
             let mut s = sock.borrow_mut();
             s.local = Some(SockAddr::Inet(SocketAddr::new(any, port)));
@@ -337,6 +340,36 @@ impl Cx<'_> {
                 }
             }
         }
+        Ok(count(data.len()))
+    }
+
+    /// A datagram of a routing socket: the kernel reads the requests in it, and what it
+    /// answers is there for the socket to read. Only the kernel, port 0, is there to hear.
+    fn netlink_send(
+        &mut self,
+        sock: &SocketRef,
+        data: &[u8],
+        dest: Option<&[u8]>,
+    ) -> super::SysResult {
+        let dest = match dest {
+            Some(bytes) => Some(super::socket::netlink_addr(bytes)?),
+            None => sock.borrow().remote.clone(),
+        };
+        if let Some(SockAddr::Netlink { port, .. }) = dest
+            && port != 0
+        {
+            return Err(Errno::ECONNREFUSED);
+        }
+        let mut s = sock.borrow_mut();
+        let port = match s.local {
+            Some(SockAddr::Netlink { port, .. }) => port,
+            _ => self.pid.as_u32(),
+        };
+        let kernel = SockAddr::Netlink { port: 0, groups: 0 };
+        for answer in crate::socket::netif::answer(data, port) {
+            s.rx.push(Record::new(answer, Some(kernel.clone()), Vec::new()));
+        }
+        s.queues.wake_readers(self.woken);
         Ok(count(data.len()))
     }
 
@@ -738,7 +771,7 @@ fn udp_dest(domain: Domain, bytes: &[u8], v6only: bool) -> Result<SocketAddr, Er
             }
             SocketAddr::V6(addr)
         }
-        Domain::Unix => unreachable!("Unix sockets send by name"),
+        Domain::Unix | Domain::Netlink => unreachable!("these sockets send by name"),
     };
     if addr.port() == 0 {
         return Err(Errno::EINVAL);

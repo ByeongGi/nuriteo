@@ -6,7 +6,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 216 |
+| implemented | 217 |
 | enosys | 87 |
 | not_planned | 13 |
 
@@ -24,6 +24,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x8007 | `nuriteo_shared_unmap` | implemented | the calling process no longer holds the pages from page on |
 | 0x8008 | `nuriteo_shared_ready` | implemented | the pages from page on, which the caller was told to fill from a file, hold it: the processes that wait to map them go on |
 | 0x8009 | `nuriteo_fault` | implemented | the calling thread ran an instruction that faults: sends it signal (SIGILL, SIGTRAP, SIGBUS, SIGFPE or SIGSEGV) with si_code code and si_addr addr, as the kernel of a machine does at a trap. A handler takes it at the next nuriteo_sigtake; the process ends by the signal when it has none, or when it blocks or ignores the signal |
+| 0x800a | `nuriteo_netdevice` | implemented | the SIOCGIF requests of ioctl on a socket, whose argument is a struct ifreq read and written; here the interface is named by name, or for SIOCGIFNAME by index. SIOCGIFNAME, SIOCGIFFLAGS, SIOCGIFADDR, SIOCGIFBRDADDR, SIOCGIFNETMASK, SIOCGIFMTU, SIOCGIFHWADDR, SIOCGIFINDEX and SIOCGIFTXQLEN write the ifreq to out, and SIOCGIFCONF one ifreq for every interface with its IPv4 address. Returns the bytes written, which are whole ifreqs and as many as out holds. The interfaces are lo and eth0, the host's relay |
 
 ## Linux calls
 
