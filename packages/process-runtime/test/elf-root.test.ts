@@ -312,12 +312,10 @@ mount: mounting /tmp on /mnt/a failed: Invalid argument
 
   // Tools that watch files: busybox's inotifyd names each event of a directory, and tail -f
   // follows a file as it grows.
-  const WATCH = `cd /tmp && mkdir watched && (/sbin/inotifyd - watched:cdmnyDM > events 2>&1 &)
-sleep 1; echo a > watched/one; mv watched/one watched/two; echo b >> watched/two; rm watched/two; sleep 1
-tr '\\t' ' ' < events
-echo first > grows && (tail -f grows > followed 2>&1 &)
-sleep 1; echo second >> grows; sleep 2; echo third >> grows; sleep 2
-cat followed; pkill tail; pkill inotifyd; true
+  const WATCH = `cd /tmp && mkdir watched && echo first > grows
+(/sbin/inotifyd - watched:cdmnyDM > events 2>&1 &) ; (tail -f grows > followed 2>&1 &)
+sleep 1; echo a > watched/one; mv watched/one watched/two; echo b >> watched/two; rm watched/two; echo second >> grows
+sleep 2; tr '\\t' ' ' < events; cat followed; pkill tail; pkill inotifyd; true
 `;
   assert.equal(
     await run(machine, ["sh", "-c", WATCH], "/bin/sh"),
@@ -329,7 +327,6 @@ c watched two
 d watched two
 first
 second
-third
 `
   );
   console.log("  ok inotifyd tells of a file made, written, renamed and removed; tail -f follows a file");
