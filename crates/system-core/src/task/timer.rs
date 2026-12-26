@@ -10,10 +10,21 @@ use std::collections::BTreeMap;
 use super::control::Target;
 use super::signal::{Signal, info};
 use super::{Pid, TaskId, Tasks};
-use crate::abi::{Siginfo, Timespec, signal as sig};
+use crate::abi::{RLIM_INFINITY, Siginfo, Timespec, rlimit, signal as sig};
 use crate::time::{add, remaining};
 
 const NANOS: i128 = 1_000_000_000;
+
+/// The soft and the hard `RLIMIT_CPU` of a live process in nanoseconds of CPU time; `None`
+/// without a soft limit. A soft limit of no seconds is one second, as on Linux.
+fn cpu_limit(process: &super::Process) -> Option<(i128, Option<i128>)> {
+    let limit = process.limits.get(rlimit::RLIMIT_CPU)?;
+    if limit.rlim_cur == RLIM_INFINITY || process.is_zombie() {
+        return None;
+    }
+    let hard = (limit.rlim_max != RLIM_INFINITY).then(|| i128::from(limit.rlim_max) * NANOS);
+    Some((i128::from(limit.rlim_cur.max(1)) * NANOS, hard))
+}
 
 /// The shortest wait before a timer on CPU time is looked at again.
 const CPU_GRAIN: i128 = 1_000_000;
@@ -222,6 +233,58 @@ impl Tasks {
                 })
             })
             .min()
+    }
+
+    /// The monotonic time at which a process may next reach its `RLIMIT_CPU`.
+    pub(crate) fn cpu_limit_wake(&self, now: Timespec) -> Option<Timespec> {
+        self.processes()
+            .filter_map(|process| {
+                let (soft, _) = cpu_limit(process)?;
+                let left = soft - nanos(self.cpu_time(process, now));
+                if left <= 0 {
+                    return Some(now);
+                }
+                let running =
+                    |task: &&TaskId| self.task(**task).is_some_and(|task| !task.cpu.is_parked());
+                let threads = process.tasks.iter().filter(running).count();
+                let threads = i128::try_from(threads)
+                    .ok()
+                    .filter(|threads| *threads > 0)?;
+                Some(add(now, from_nanos((left / threads).max(CPU_GRAIN))))
+            })
+            .min()
+    }
+
+    /// `RLIMIT_CPU` at monotonic `now`, as Linux `check_process_timers`: a process that has
+    /// used its soft limit gets `SIGXCPU` and a limit one second later, so it is told again
+    /// every second; one that has used its hard limit is killed.
+    pub(crate) fn expire_cpu_limits(&mut self, now: Timespec) -> Vec<(Target, Signal, Siginfo)> {
+        let due: Vec<(Pid, bool)> = self
+            .processes()
+            .filter_map(|process| {
+                let (soft, hard) = cpu_limit(process)?;
+                let used = nanos(self.cpu_time(process, now));
+                (used >= soft).then_some((process.pid, hard.is_some_and(|hard| used >= hard)))
+            })
+            .collect();
+        let mut signals = Vec::new();
+        for (pid, kill) in due {
+            let signal = if kill { Signal::KILL } else { Signal::XCPU };
+            if !kill && let Some(process) = self.get_mut(pid) {
+                let mut limit = process
+                    .limits
+                    .get(rlimit::RLIMIT_CPU)
+                    .expect("a known limit");
+                limit.rlim_cur = limit.rlim_cur.max(1) + 1;
+                process.limits.set(rlimit::RLIMIT_CPU, limit);
+            }
+            signals.push((
+                Target::Process(pid),
+                signal,
+                info(signal, sig::SI_KERNEL.cast_signed(), 0, 0),
+            ));
+        }
+        signals
     }
 
     /// Expires every timer that is due at monotonic `now` and returns the signals to send.

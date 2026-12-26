@@ -7515,7 +7515,8 @@
           "nullable": true
         }
       ],
-      "ret": "zero"
+      "ret": "zero",
+      "doc": "the limits the kernel applies: RLIMIT_NOFILE, RLIMIT_NPROC, RLIMIT_SIGPENDING, RLIMIT_NICE, RLIMIT_FSIZE (SIGXFSZ and EFBIG) and RLIMIT_CPU (SIGXCPU every second past the soft limit, SIGKILL at the hard one); the ELF runner applies RLIMIT_AS and RLIMIT_DATA. The others are kept and returned"
     },
     {
       "name": "fanotify_init",

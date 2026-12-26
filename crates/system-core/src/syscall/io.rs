@@ -187,10 +187,15 @@ impl Cx<'_> {
         if buf.is_empty() {
             return Ok((start, 0));
         }
+        // A write that starts below `RLIMIT_FSIZE` is cut at it; one that starts at it fails.
+        let limit = self.file_size_limit();
+        if start >= limit {
+            return Err(self.past_file_size_limit());
+        }
         if start >= MAX_FILE_BYTES {
             return Err(Errno::EFBIG);
         }
-        let room = usize::try_from(MAX_FILE_BYTES - start).expect("fits usize");
+        let room = usize::try_from(MAX_FILE_BYTES.min(limit) - start).expect("fits usize");
         let buf = &buf[..buf.len().min(room)];
         self.vfs.write(id, start, buf, now)?;
         Ok((start + buf.len() as u64, buf.len()))

@@ -528,6 +528,19 @@ growing it to 32: ok
 512 MiB with the limit gone: ok
 `;
 
+/** `threads uselimit`: the limits on the size of a file and on CPU time. */
+const USELIMIT = `a limit of 4096 bytes on files: ok
+3000 bytes: 3000
+3000 more: 1096, signals 0
+at the limit: -1 File too large, signals 1
+ftruncate past it: File too large, signals 2
+ftruncate inside it: ok
+past the hard limit: killed
+a limit of a second of CPU: ok
+told once, after a second and before three: yes
+the limit is now at 2 seconds
+`;
+
 /** `threads admin`: calls of administration, as a user. */
 const ADMIN = `a host name: yes
 sethostname: Operation not permitted
@@ -801,6 +814,15 @@ async function linuxOnly(): Promise<void> {
     );
   }
   console.log("  ok RLIMIT_DATA bounds the heap and RLIMIT_AS what mmap, mremap and malloc can have");
+  assert.equal(await run("uselimit", []), USELIMIT);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["uselimit"], { encoding: "utf8" }).stdout,
+      USELIMIT,
+      "uselimit on the host"
+    );
+  }
+  console.log("  ok RLIMIT_FSIZE sends SIGXFSZ, RLIMIT_CPU SIGXCPU and at the hard limit SIGKILL");
   assert.equal(await run("missing", []), "kexec_load -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),
