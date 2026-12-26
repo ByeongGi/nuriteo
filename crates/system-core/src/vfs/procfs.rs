@@ -950,8 +950,13 @@ impl Walker<'_> {
                 continue;
             }
             let target = self.path_of(mount.root).unwrap_or_default();
-            let flags = mount.fs.statfs_kind().1;
-            let options = std::iter::once("rw")
+            let flags = mount.flags;
+            let access = if flags & statfs::ST_RDONLY == 0 {
+                "rw"
+            } else {
+                "ro"
+            };
+            let options = std::iter::once(access)
                 .chain(
                     MOUNT_OPTIONS
                         .iter()

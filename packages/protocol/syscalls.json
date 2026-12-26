@@ -3233,7 +3233,7 @@
       "name": "mount",
       "nr": 40,
       "status": "implemented",
-      "doc": "by a process with CAP_SYS_ADMIN: a new tmpfs (or ramfs) on a directory, with mode, uid and gid from the options; its size is not limited. A change of propagation or a remount that asks for nothing succeeds. A second proc, sysfs, devtmpfs or devpts is EBUSY, a bind mount, a move and a read-only mount EINVAL, another type ENODEV",
+      "doc": "by a process with CAP_SYS_ADMIN: a new tmpfs (or ramfs) on a directory, with mode, uid and gid from the options; its size is not limited. MS_RDONLY, MS_NOSUID, MS_NODEV and MS_NOEXEC are kept and MS_REMOUNT changes them: a read-only mount refuses every change with EROFS, and does not become one (EBUSY) while a file of it is open for writing. A change of propagation succeeds. A second proc, sysfs, devtmpfs or devpts is EBUSY, a bind mount and a move EINVAL, another type ENODEV",
       "args": [
         {
           "name": "source",

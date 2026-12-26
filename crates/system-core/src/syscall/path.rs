@@ -35,6 +35,7 @@ impl Cx<'_> {
             if !walker.attr(dir).is_dir() {
                 return Err(Errno::ENOTDIR);
             }
+            self.vfs.require_writable_mount(dir)?;
             if !walker.permits(dir, MAY_WRITE | MAY_EXEC) {
                 return Err(Errno::EACCES);
             }
@@ -170,6 +171,12 @@ impl Cx<'_> {
         let cred = self.fs_cred();
         if !created && !attr.permits(cred, want) {
             return Err(Errno::EACCES);
+        }
+        // A device, a FIFO or a socket of a read-only filesystem is still written to: what is
+        // written is not kept there.
+        let kept_there = matches!(attr.kind, FileType::Regular | FileType::Directory);
+        if kept_there && (want & MAY_WRITE != 0 || flags.has(open::O_TRUNC)) {
+            self.vfs.require_writable_mount(node)?;
         }
         if flags.has(open::O_NOATIME) && !cred.owns(attr.uid) {
             return Err(Errno::EPERM);
@@ -626,6 +633,13 @@ impl Cx<'_> {
                 follow_unless(has(at::AT_SYMLINK_NOFOLLOW)),
             )
             .and_then(|node| {
+                let kept_there = matches!(
+                    self.walker().attr(node).kind,
+                    FileType::Regular | FileType::Directory | FileType::Symlink
+                );
+                if kept_there && mode.bits() & MAY_WRITE != 0 {
+                    self.vfs.require_writable_mount(node)?;
+                }
                 if self.walker().permits(node, mode.bits()) {
                     Ok(0)
                 } else {
@@ -672,6 +686,9 @@ impl Cx<'_> {
         };
         if times.is_some_and(|times| times.iter().all(|time| time.tv_nsec == utime::UTIME_OMIT)) {
             return Ok(0);
+        }
+        if matches!(node, Vnode::Inode(_)) {
+            self.vfs.require_writable_mount(node)?;
         }
         let walker = self.walker();
         let owner = self.fs_cred().owns(walker.attr(node).uid);

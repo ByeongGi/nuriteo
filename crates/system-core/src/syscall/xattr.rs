@@ -75,6 +75,7 @@ impl Cx<'_> {
 
     /// Whether the caller may change the attribute `name` of `id`.
     fn may_set_xattr(&self, id: InodeId, name: &[u8]) -> Result<(), Errno> {
+        self.vfs.require_writable_mount(Vnode::Inode(id))?;
         let cred = self.fs_cred();
         let attr = self.vfs.inode_attr(id);
         match space(name)? {
