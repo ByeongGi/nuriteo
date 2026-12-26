@@ -7,8 +7,8 @@ mod common;
 
 use common::{call, errno};
 use system_core::abi::{
-    EpollEvent, Errno, FrameBuilder, Itimerspec, Itimerval, Sigevent, Siginfo, Timespec, clock,
-    epoll, nr, signal, timer,
+    EpollEvent, Errno, FrameBuilder, Itimerspec, Itimerval, Rlimit, Sigevent, Siginfo, Timespec,
+    clock, epoll, nr, open, rlimit, signal, timer,
 };
 use system_core::host::{TestClock, TestHost};
 use system_core::{Kernel, TaskId};
@@ -1037,4 +1037,99 @@ fn adjtimex_reports_to_anyone_and_changes_for_an_administrator() {
         adjust(&mut kernel, admin, Some(99), &timex(0, &[])).0,
         errno(Errno::EINVAL)
     );
+}
+
+/// Sets a limit of the calling process and returns what it was.
+fn limit(kernel: &mut Kernel, task: TaskId, resource: u32, new: Option<(u64, u64)>) -> Rlimit {
+    let mut frame = FrameBuilder::new(nr::PRLIMIT64, 1);
+    frame
+        .arg(0, 0)
+        .arg(1, i64::from(resource))
+        .output(3, Rlimit::SIZE);
+    let mut bytes = vec![0; Rlimit::SIZE];
+    if let Some((rlim_cur, rlim_max)) = new {
+        Rlimit { rlim_cur, rlim_max }.encode(&mut bytes);
+        frame.input(2, &bytes);
+    }
+    let (ret, out) = call(kernel, task, &frame);
+    assert_eq!(ret, 0);
+    Rlimit::decode(&out)
+}
+
+#[test]
+fn a_process_past_its_cpu_limit_is_told_every_second_and_killed_at_the_hard_one() {
+    let (mut kernel, clock, task) = boot();
+    block(&mut kernel, task, signal::SIGXCPU);
+    limit(&mut kernel, task, rlimit::RLIMIT_CPU, Some((1, 3)));
+    assert!(
+        clock.wake_request().is_some(),
+        "a running thread may use the time up"
+    );
+    clock.advance(SECOND / 2);
+    kernel.tick();
+    assert_eq!(take(&mut kernel, task, signal::SIGXCPU), None, "not yet");
+    clock.advance(SECOND / 2 + MILLI);
+    kernel.tick();
+    let info = take(&mut kernel, task, signal::SIGXCPU).expect("the soft limit");
+    assert_eq!(info.si_code, signal::SI_KERNEL.cast_signed());
+    kernel.tick();
+    assert_eq!(take(&mut kernel, task, signal::SIGXCPU), None, "once");
+    // The soft limit is a second later now, which is how the next one comes.
+    assert_eq!(
+        limit(&mut kernel, task, rlimit::RLIMIT_CPU, None).rlim_cur,
+        2
+    );
+    clock.advance(SECOND);
+    kernel.tick();
+    assert!(take(&mut kernel, task, signal::SIGXCPU).is_some());
+    assert!(kernel.pid_of(task).is_some());
+    clock.advance(SECOND);
+    kernel.tick();
+    assert_eq!(kernel.pid_of(task), None, "killed at the hard limit");
+}
+
+#[test]
+fn a_file_grown_past_the_size_limit_is_a_signal_and_efbig() {
+    let (mut kernel, _, task) = boot();
+    block(&mut kernel, task, signal::SIGXFSZ);
+    limit(&mut kernel, task, rlimit::RLIMIT_FSIZE, Some((100, 100)));
+    let (fd, _) = call(
+        &mut kernel,
+        task,
+        &common::openat("/tmp/limited", open::O_CREAT | open::O_RDWR, 0o644),
+    );
+    assert!(fd >= 0);
+    let pwrite = |kernel: &mut Kernel, at: i64| {
+        let mut frame = FrameBuilder::new(nr::PWRITE64, 1);
+        frame.arg(0, fd).input(1, &[7; 60]).arg(2, 60).arg(3, at);
+        call(kernel, task, &frame).0
+    };
+    let raw = |kernel: &mut Kernel, number: u32, args: &[i64]| {
+        let mut frame = FrameBuilder::new(number, 1);
+        for (index, arg) in args.iter().enumerate() {
+            frame.arg(index, *arg);
+        }
+        call(kernel, task, &frame).0
+    };
+    assert_eq!(pwrite(&mut kernel, 0), 60);
+    assert_eq!(pwrite(&mut kernel, 60), 40, "cut at the limit");
+    assert_eq!(take(&mut kernel, task, signal::SIGXFSZ), None);
+    assert_eq!(pwrite(&mut kernel, 100), errno(Errno::EFBIG));
+    let info = take(&mut kernel, task, signal::SIGXFSZ).expect("a write at the limit");
+    assert_eq!(info.si_code, signal::SI_USER.cast_signed());
+    assert_eq!(
+        raw(&mut kernel, nr::FTRUNCATE, &[fd, 200]),
+        errno(Errno::EFBIG)
+    );
+    assert!(take(&mut kernel, task, signal::SIGXFSZ).is_some());
+    assert_eq!(
+        raw(&mut kernel, nr::FALLOCATE, &[fd, 0, 0, 200]),
+        errno(Errno::EFBIG)
+    );
+    assert!(take(&mut kernel, task, signal::SIGXFSZ).is_some());
+    // What stays inside the limit, shrinking included, is as before.
+    assert_eq!(raw(&mut kernel, nr::FTRUNCATE, &[fd, 100]), 0);
+    assert_eq!(raw(&mut kernel, nr::FTRUNCATE, &[fd, 10]), 0);
+    assert_eq!(raw(&mut kernel, nr::FALLOCATE, &[fd, 0, 0, 100]), 0);
+    assert_eq!(take(&mut kernel, task, signal::SIGXFSZ), None);
 }

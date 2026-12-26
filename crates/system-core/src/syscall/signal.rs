@@ -424,14 +424,32 @@ impl Cx<'_> {
     }
 
     pub(super) fn raise_sigpipe(&mut self) {
+        self.raise(Signal::PIPE);
+    }
+
+    /// `RLIMIT_FSIZE`: the most bytes a file this process writes or lengthens may hold.
+    pub(super) fn file_size_limit(&self) -> u64 {
+        let limit = self.proc().limits.get(rlimit::RLIMIT_FSIZE);
+        limit.map_or(crate::abi::RLIM_INFINITY, |limit| limit.rlim_cur)
+    }
+
+    /// A file would grow past `RLIMIT_FSIZE`: the thread gets `SIGXFSZ`, and the call `EFBIG`
+    /// when the signal does not end the process.
+    pub(super) fn past_file_size_limit(&mut self) -> Errno {
+        self.raise(Signal::XFSZ);
+        Errno::EFBIG
+    }
+
+    /// Sends the calling thread a signal the kernel makes for what the thread did.
+    fn raise(&mut self, signal: Signal) {
         let sent = info(
-            Signal::PIPE,
+            signal,
             sig::SI_USER.cast_signed(),
             self.pid.as_u32(),
             self.cred().ruid,
         );
         let task = self.task;
-        self.sys().send(Target::Task(task), Signal::PIPE, sent);
+        self.sys().send(Target::Task(task), signal, sent);
     }
 
     /// Puts the pending signals of the calling task where the signalfds read them. Nothing

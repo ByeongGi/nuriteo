@@ -173,7 +173,9 @@ impl Kernel {
     pub fn tick(&mut self) {
         let now = self.host.monotonic();
         self.waits.expire(now);
-        for (target, signal, info) in self.tasks.expire_timers(now) {
+        let mut signals = self.tasks.expire_timers(now);
+        signals.extend(self.tasks.expire_cpu_limits(now));
+        for (target, signal, info) in signals {
             self.sys().send(target, signal, info);
         }
         let mut woken = Vec::new();
@@ -701,7 +703,9 @@ impl Kernel {
         if self.upkeep.is_none() && self.vfs.uncommitted() {
             self.upkeep = Some(crate::time::add(self.host.monotonic(), COMMIT_INTERVAL));
         }
-        let timers = self.tasks.timer_wake(self.host.monotonic());
+        let now = self.host.monotonic();
+        let timers = [self.tasks.timer_wake(now), self.tasks.cpu_limit_wake(now)];
+        let timers = timers.into_iter().flatten().min();
         let timerfds = self.vfs.timerfds.next();
         let next = [
             self.waits.earliest_deadline(),

@@ -1425,6 +1425,68 @@ static int memory_limits(void) {
   return 0;
 }
 
+static volatile sig_atomic_t over_size, over_time;
+
+static void on_limit(int signal) {
+  if (signal == SIGXFSZ) over_size++;
+  else over_time++;
+}
+
+static double cpu_seconds(void) {
+  struct timespec used;
+  clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &used);
+  return (double)used.tv_sec + (double)used.tv_nsec / 1e9;
+}
+
+/* RLIMIT_FSIZE bounds the file a write or ftruncate makes, RLIMIT_CPU the time a process runs. */
+static int use_limits(void) {
+  struct sigaction action = {.sa_handler = on_limit};
+  sigaction(SIGXFSZ, &action, NULL);
+  sigaction(SIGXCPU, &action, NULL);
+  const char *path = "/tmp/threads-limited";
+  int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) return 1;
+  struct rlimit size = {.rlim_cur = 4096, .rlim_max = RLIM_INFINITY};
+  printf("a limit of 4096 bytes on files: %s\n", outcome(setrlimit(RLIMIT_FSIZE, &size)));
+  char block[3000] = {0};
+  printf("3000 bytes: %zd\n", write(fd, block, sizeof block));
+  printf("3000 more: %zd, signals %d\n", write(fd, block, sizeof block), (int)over_size);
+  ssize_t more = write(fd, block, sizeof block);
+  printf("at the limit: %zd %s, signals %d\n", more, strerror(errno), (int)over_size);
+  printf("ftruncate past it: %s, signals %d\n", outcome(ftruncate(fd, 8192)), (int)over_size);
+  printf("ftruncate inside it: %s\n", outcome(ftruncate(fd, 100)));
+  close(fd);
+  unlink(path);
+  fflush(stdout);
+
+  /* A child that ignores the signal of the soft limit is killed at the hard one. */
+  pid_t child = fork();
+  if (child == 0) {
+    struct rlimit time = {.rlim_cur = 1, .rlim_max = 2};
+    signal(SIGXCPU, SIG_IGN);
+    if (setrlimit(RLIMIT_CPU, &time) != 0) _exit(1);
+    for (volatile unsigned long spin = 0;; spin++) {
+    }
+  }
+  int status = 0;
+  waitpid(child, &status, 0);
+  printf("past the hard limit: %s\n",
+         WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL ? "killed" : "not killed");
+
+  struct rlimit time = {.rlim_cur = 1, .rlim_max = RLIM_INFINITY};
+  printf("a limit of a second of CPU: %s\n", outcome(setrlimit(RLIMIT_CPU, &time)));
+  while (!over_time && cpu_seconds() < 5) {
+    for (volatile int spin = 0; spin < 100000; spin++) {
+    }
+  }
+  double used = cpu_seconds();
+  printf("told once, after a second and before three: %s\n",
+         over_time == 1 && used >= 0.9 && used < 3 ? "yes" : "no");
+  getrlimit(RLIMIT_CPU, &time);
+  printf("the limit is now at %ld seconds\n", (long)time.rlim_cur);
+  return 0;
+}
+
 /* Calls of administration, as a user who is no administrator. */
 static int administration(void) {
   struct utsname names;
@@ -1917,6 +1979,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "sigio") == 0) return signal_driven();
   if (strcmp(mode, "admin") == 0) return administration();
   if (strcmp(mode, "memlimit") == 0) return memory_limits();
+  if (strcmp(mode, "uselimit") == 0) return use_limits();
   if (strcmp(mode, "newcalls") == 0) return newer_calls();
   if (strcmp(mode, "mqueue") == 0) return message_queues();
   if (strcmp(mode, "highmem") == 0) return high_memory();

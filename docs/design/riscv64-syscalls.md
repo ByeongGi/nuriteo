@@ -265,7 +265,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 258 | `riscv_hwprobe` | 실행기 |  |
 | 259 | `riscv_flush_icache` | 실행기 |  |
 | 260 | `wait4` | 커널 |  |
-| 261 | `prlimit64` | 커널 |  |
+| 261 | `prlimit64` | 커널 | the limits the kernel applies: RLIMIT_NOFILE, RLIMIT_NPROC, RLIMIT_SIGPENDING, RLIMIT_NICE, RLIMIT_FSIZE (SIGXFSZ and EFBIG) and RLIMIT_CPU (SIGXCPU every second past the soft limit, SIGKILL at the hard one); the ELF runner applies RLIMIT_AS and RLIMIT_DATA. The others are kept and returned |
 | 262 | `fanotify_init` | 없음 |  |
 | 263 | `fanotify_mark` | 없음 |  |
 | 264 | `name_to_handle_at` | 없음 |  |

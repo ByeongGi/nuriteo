@@ -100,6 +100,9 @@ impl Cx<'_> {
         }
         let now = self.now();
         let size = self.vfs.inode_attr(id).size;
+        if mode & KEEP_SIZE == 0 && end > size && end > self.file_size_limit() {
+            return Err(self.past_file_size_limit());
+        }
         if zero && start < size {
             let length = usize::try_from(end.min(size) - start).expect("file sizes fit in usize");
             self.vfs.write(id, start, &vec![0; length], now)?;
@@ -314,6 +317,9 @@ impl Cx<'_> {
         };
         if !file.access().writable() {
             return Err(Errno::EINVAL);
+        }
+        if length > self.vfs.inode_attr(id).size && length > self.file_size_limit() {
+            return Err(self.past_file_size_limit());
         }
         if length > super::io::MAX_FILE_BYTES {
             return Err(Errno::EFBIG);
