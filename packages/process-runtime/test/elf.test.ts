@@ -554,7 +554,7 @@ SIOCGIFMTU: ok, 65536
 of nothing: No such device
 SIOCGIFCONF: ok, lo among several
 with no room it says how much: yes
-of a file that is no socket: Not a tty
+of a file that is no socket: ENOTTY
 `;
 
 /** `threads seccomp`: strict mode, and filters that answer for calls. */
@@ -562,20 +562,20 @@ const SECCOMP = `no mode: 0
 in strict mode write works
 a call strict mode forbids: killed
 SECCOMP_RET_ALLOW is there: ok
-an action nobody knows: Not supported
+an action nobody knows: EOPNOTSUPP
 a program with no return: Invalid argument
 a flag nobody knows: Invalid argument
 a filter: ok
 the mode: 2
 getppid: -1 Operation not permitted
 getpid still works: yes
-close(1234): -1 Cross-device link
+close(1234): -1 No such file or directory
 close(1235): -1 Bad file descriptor
 a trap: SIGSYS for getuid yes, code 1, errno 5, with the address yes
 in a thread made after: Operation not permitted
 a child inherits it, and the call that kills: SIGSYS
 a second filter, through prctl: ok
-umask: -1 Result not representable
+umask: -1 Permission denied
 getppid: -1 Operation not permitted
 strict mode after a filter: Invalid argument
 `;

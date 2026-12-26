@@ -1483,7 +1483,9 @@ static int interfaces(void) {
   ioctl(fd, SIOCGIFCONF, &all);
   printf("with no room it says how much: %s\n", all.ifc_len == count * (int)sizeof room[0] ? "yes" : "no");
   int file = open("/dev/null", O_RDONLY);
-  printf("of a file that is no socket: %s\n", outcome(ioctl(file, SIOCGIFADDR, &one)));
+  /* By its name: the C libraries word ENOTTY differently. */
+  int asked = ioctl(file, SIOCGIFADDR, &one);
+  printf("of a file that is no socket: %s\n", asked == -1 && errno == ENOTTY ? "ENOTTY" : outcome(asked));
   return 0;
 }
 
@@ -1559,7 +1561,9 @@ static int seccomp_modes(void) {
 
   uint32_t allow = SECCOMP_RET_ALLOW, unknown = 0x12340000;
   printf("SECCOMP_RET_ALLOW is there: %s\n", outcome((int)syscall(SYS_seccomp, SECCOMP_GET_ACTION_AVAIL, 0, &allow)));
-  printf("an action nobody knows: %s\n", outcome((int)syscall(SYS_seccomp, SECCOMP_GET_ACTION_AVAIL, 0, &unknown)));
+  /* By its name: the C libraries word EOPNOTSUPP differently. */
+  long asked = syscall(SYS_seccomp, SECCOMP_GET_ACTION_AVAIL, 0, &unknown);
+  printf("an action nobody knows: %s\n", asked == -1 && errno == EOPNOTSUPP ? "EOPNOTSUPP" : outcome((int)asked));
 
   struct sock_filter rules[] = {
     BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
@@ -1575,7 +1579,7 @@ static int seccomp_modes(void) {
     BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_close, 0, 3),
     BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
     BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 1234, 0, 1),
-    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EXDEV),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOENT),
     BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
   };
   struct sock_fprog filter = {.len = sizeof rules / sizeof rules[0], .filter = rules};
@@ -1613,7 +1617,7 @@ static int seccomp_modes(void) {
   struct sock_filter more[] = {
     BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
     BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_umask, 0, 1),
-    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ERANGE),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
     BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
   };
   struct sock_fprog second = {.len = sizeof more / sizeof more[0], .filter = more};
@@ -1640,7 +1644,9 @@ static int use_limits(void) {
   printf("3000 more: %zd, signals %d\n", write(fd, block, sizeof block), (int)over_size);
   ssize_t more = write(fd, block, sizeof block);
   printf("at the limit: %zd %s, signals %d\n", more, strerror(errno), (int)over_size);
-  printf("ftruncate past it: %s, signals %d\n", outcome(ftruncate(fd, 8192)), (int)over_size);
+  /* The call is made before its signal is counted: C does not order a call's arguments. */
+  const char *past = outcome(ftruncate(fd, 8192));
+  printf("ftruncate past it: %s, signals %d\n", past, (int)over_size);
   printf("ftruncate inside it: %s\n", outcome(ftruncate(fd, 100)));
   close(fd);
   unlink(path);
