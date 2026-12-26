@@ -18,7 +18,7 @@ use crate::file::pty::Pty;
 
 pub(crate) use anon::{AnonClass, AnonNode};
 pub(crate) use inode::{DevNumber, InodeId};
-pub(crate) use procfs::{ProcNode, SystemInfo, uuid};
+pub(crate) use procfs::{ProcNode, SystemInfo, cpuinfo_riscv64, uuid};
 pub use seed::SeedError;
 pub(crate) use watch::{Update, Watches};
 

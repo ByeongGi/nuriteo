@@ -204,6 +204,13 @@ impl Cx<'_> {
                 self.fill_random(&mut random);
                 FileKind::Proc(proc, crate::vfs::uuid(random).into())
             }
+            // A riscv64 program is told of the machine it runs on, which is the emulator's.
+            (FileType::Regular, Vnode::Proc(proc))
+                if proc.is_cpuinfo() && self.proc().image.kind == crate::ImageKind::Elf =>
+            {
+                let info = self.system_info();
+                FileKind::Proc(proc, crate::vfs::cpuinfo_riscv64(&info).into())
+            }
             (FileType::Regular, Vnode::Proc(proc)) => {
                 let info = self.system_info();
                 FileKind::Proc(proc, self.walker().proc_content(proc, &info).into())
