@@ -213,6 +213,7 @@ impl Cx<'_> {
         if let (true, Vnode::Inode(id)) = (truncate, node) {
             let now = self.now();
             self.vfs.truncate(id, 0, now)?;
+            self.drop_file_privilege(id);
             self.vfs.notify_path(node, inotify::IN_MODIFY);
         }
         Ok(fd)

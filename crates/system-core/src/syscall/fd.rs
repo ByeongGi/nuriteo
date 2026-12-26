@@ -326,6 +326,7 @@ impl Cx<'_> {
         }
         let now = self.now();
         self.vfs.truncate(id, length, now)?;
+        self.drop_file_privilege(id);
         self.vfs
             .notify_path(Vnode::Inode(id), crate::abi::inotify::IN_MODIFY);
         Ok(0)

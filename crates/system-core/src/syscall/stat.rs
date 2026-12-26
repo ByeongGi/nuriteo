@@ -236,6 +236,23 @@ impl Cx<'_> {
         })
     }
 
+    /// A file whose content changed gives no ids to who runs it, as Linux `file_remove_privs`
+    /// has it: the set-user-ID bit goes, and the set-group-ID bit of a file its group can
+    /// execute. A process with `CAP_FSETID` leaves them.
+    pub(super) fn drop_file_privilege(&mut self, file: crate::vfs::InodeId) {
+        let perm = self.vfs.inode_attr(file).perm;
+        let group = mode::S_ISGID | 0o010;
+        let mut kept = perm & !mode::S_ISUID;
+        if perm & group == group {
+            kept &= !mode::S_ISGID;
+        }
+        if kept == perm || self.fs_cred().can(cap::FSETID) {
+            return;
+        }
+        let now = self.now();
+        self.set_meta(Vnode::Inode(file), kept, None, None, now);
+    }
+
     /// Sets the mode bits and, when given, the group of a node [`Cx::meta`] accepted, and
     /// stamps its `ctime`.
     fn set_meta(

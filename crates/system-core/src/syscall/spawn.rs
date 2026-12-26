@@ -120,14 +120,18 @@ impl Cx<'_> {
         }
         let argv = request.argv.iter().map(|arg| arg.to_vec()).collect();
         let envp = request.envp.iter().map(|var| var.to_vec()).collect();
-        let image = self.load(dirfd, path.as_bytes(), argv, envp, Unknown::Host)?;
-        self.become_image(&image);
+        let (image, gained) = self.load(dirfd, path.as_bytes(), argv, envp, Unknown::Host)?;
+        self.become_image(&image, gained);
         Ok(image)
     }
 
     /// The part of an exec that changes the process: `O_CLOEXEC` descriptors close, caught
     /// signals go back to their defaults, and `image` is what it runs.
-    fn become_image(&mut self, image: &ProcessImage) {
+    ///
+    /// The file's set-user-ID and set-group-ID bits change who it runs as, as Linux
+    /// `bprm_fill_uid` has it: the effective ids become the file's, unless the process asked
+    /// for no new privileges. The saved and the file system ids follow the effective ones.
+    fn become_image(&mut self, image: &ProcessImage, gained: Gained) {
         let fds = std::mem::take(&mut self.proc_mut().fds);
         let (kept, closed): (Vec<_>, Vec<_>) = fds
             .into_entries()
@@ -144,14 +148,19 @@ impl Cx<'_> {
         process.fds = table;
         process.actions = process.actions.exec();
         process.timers.exec();
-        // No file's set-user-ID bit changes who runs it, as on a `nosuid` mount: the saved ids
-        // become the effective ones and nothing else moves.
+        if !process.cred.caps.no_new_privs {
+            process.cred.uid = gained.uid.unwrap_or(process.cred.uid);
+            process.cred.gid = gained.gid.unwrap_or(process.cred.gid);
+        }
         (process.cred.suid, process.cred.sgid) = (process.cred.uid, process.cred.gid);
         process.cred.caps = process
             .cred
             .caps
             .after_exec(process.cred.ruid, process.cred.uid);
-        process.dumpable = true;
+        // A program that runs as someone other than who started it is not for that user to
+        // look into: Linux `suid_dumpable` 0.
+        process.dumpable =
+            (process.cred.uid, process.cred.gid) == (process.cred.ruid, process.cred.rgid);
         process.aio.clear();
         (process.cred.fsuid, process.cred.fsgid) = (process.cred.uid, process.cred.gid);
         process.image = image.clone();
@@ -205,7 +214,7 @@ impl Cx<'_> {
         }
         let argv = request.argv.iter().map(|arg| arg.to_vec()).collect();
         let envp = request.envp.iter().map(|var| var.to_vec()).collect();
-        let image = self.load(a.dirfd, a.path.as_bytes(), argv, envp, Unknown::Refuse)?;
+        let (image, gained) = self.load(a.dirfd, a.path.as_bytes(), argv, envp, Unknown::Refuse)?;
         let pid = self.pid;
         let main = TaskId::main(pid);
         let now = self.host.monotonic();
@@ -225,7 +234,7 @@ impl Cx<'_> {
             self.vfs.release(Vnode::Inode(file));
         }
         self.arena_settle();
-        self.become_image(&image);
+        self.become_image(&image, gained);
         // The new runner's channel starts with no signal raised; the kernel's settle raises it again.
         self.tasks
             .task_mut(main)
@@ -282,7 +291,8 @@ impl Cx<'_> {
         Ok(())
     }
 
-    /// Resolves the executable and follows `#!` lines, as Linux `exec_binprm` does.
+    /// Resolves the executable and follows `#!` lines, as Linux `exec_binprm` does. The ids
+    /// gained are those of the file that runs, the interpreter of a script and not the script.
     fn load(
         &mut self,
         mut dirfd: DirFd,
@@ -290,7 +300,7 @@ impl Cx<'_> {
         mut argv: Vec<Vec<u8>>,
         envp: Vec<Vec<u8>>,
         unknown: Unknown,
-    ) -> Result<ProcessImage, Errno> {
+    ) -> Result<(ProcessImage, Gained), Errno> {
         let mut path = path.to_vec();
         for depth in 0..=MAX_INTERPRETERS {
             let node = self.resolve_at(dirfd, &path, Follow::Yes)?;
@@ -323,13 +333,24 @@ impl Cx<'_> {
                 Format::Other if unknown == Unknown::Refuse => return Err(Errno::ENOEXEC),
                 Format::Builtin | Format::Other => ImageKind::Script,
             };
-            return Ok(ProcessImage {
+            let (_, mount_flags) = self.vfs.mount_entry(attr.mount).fs.statfs_kind();
+            let gained = if mount_flags & crate::abi::statfs::ST_NOSUID != 0 {
+                Gained::default()
+            } else {
+                let group = crate::abi::mode::S_ISGID | 0o010;
+                Gained {
+                    uid: (attr.perm & crate::abi::mode::S_ISUID != 0).then_some(attr.uid),
+                    gid: (attr.perm & group == group).then_some(attr.gid),
+                }
+            };
+            let image = ProcessImage {
                 path: self.walker().path_of(node)?,
                 argv,
                 envp,
                 kind,
                 resume: None,
-            });
+            };
+            return Ok((image, gained));
         }
         unreachable!("the last depth returns ELOOP")
     }
@@ -362,6 +383,14 @@ impl Cx<'_> {
         self.tasks.remove_task(task, now);
         self.tasks.remove(pid);
     }
+}
+
+/// The ids the set-user-ID and set-group-ID bits of an executable give the process that runs
+/// it: none on a `nosuid` mount, and no group from a file its group cannot execute.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Gained {
+    uid: Option<u32>,
+    gid: Option<u32>,
 }
 
 /// What `load` does with a file in no format the kernel knows.

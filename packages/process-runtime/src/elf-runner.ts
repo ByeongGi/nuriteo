@@ -131,6 +131,7 @@ function startStack(
   const random = push(sys.getrandom(15, 0));
   const args = argv.map((arg) => push(encoder.encode(arg)));
   const vars = envp.map((entry) => push(encoder.encode(entry)));
+  const [uid, euid, gid, egid] = [sys.getuid(), sys.geteuid(), sys.getgid(), sys.getegid()];
   const aux: readonly (readonly [number, number])[] = [
     [AUX.phdr, loaded.phdr],
     [AUX.phent, loaded.phent],
@@ -139,14 +140,15 @@ function startStack(
     [AUX.base, loaded.base],
     [AUX.flags, 0],
     [AUX.entry, loaded.programEntry],
-    [AUX.uid, sys.getuid()],
-    [AUX.euid, sys.geteuid()],
-    [AUX.gid, sys.getgid()],
-    [AUX.egid, sys.getegid()],
+    [AUX.uid, uid],
+    [AUX.euid, euid],
+    [AUX.gid, gid],
+    [AUX.egid, egid],
     [AUX.platform, platform],
     [AUX.hwcap, HWCAP],
     [AUX.clktck, 100],
-    [AUX.secure, 0],
+    // A set-user-ID or set-group-ID program: its C library then trusts no environment variable.
+    [AUX.secure, uid !== euid || gid !== egid ? 1 : 0],
     [AUX.random, random],
     [AUX.execfn, execfn],
     [AUX.null, 0]

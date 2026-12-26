@@ -198,6 +198,7 @@ impl Cx<'_> {
         let room = usize::try_from(MAX_FILE_BYTES.min(limit) - start).expect("fits usize");
         let buf = &buf[..buf.len().min(room)];
         self.vfs.write(id, start, buf, now)?;
+        self.drop_file_privilege(id);
         Ok((start + buf.len() as u64, buf.len()))
     }
 

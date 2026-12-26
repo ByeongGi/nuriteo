@@ -322,7 +322,9 @@ Linux의 시그널 번호 전체, 처리기, 마스크, `sigaltstack`, `rt_sigti
 
 **능력(capability).** root가 통과하는 검사는 모두 유효 집합의 능력 하나를 묻는다(`task/caps.rs`). 파일 권한은 `CAP_DAC_OVERRIDE`와 `CAP_DAC_READ_SEARCH`, 남의 파일을 다루는 것은 `CAP_FOWNER`, `chown`은 `CAP_CHOWN`, 시그널은 `CAP_KILL`, id를 바꾸는 것은 `CAP_SETUID`와 `CAP_SETGID`, 우선순위와 실시간 정책은 `CAP_SYS_NICE`, 자원 한도는 `CAP_SYS_RESOURCE`, 장치 노드는 `CAP_MKNOD`, System V IPC는 `CAP_IPC_OWNER`, `trusted.*` 속성은 `CAP_SYS_ADMIN`이다. root로 시작한 프로세스는 전부를, 사용자는 아무것도 갖지 않는다. `capset`은 내려놓기만 한다. 허용 집합은 줄기만 하고 유효 집합은 그 안에 있어야 한다. uid가 바뀌면 Linux `cap_task_fix_setuid`대로 따라간다. 유효 uid가 0을 떠나면 유효 집합이 비고, 돌아오면 허용 집합이 다시 유효해지며, 세 uid가 모두 0을 떠나면 허용 집합도 빈다(`PR_SET_KEEPCAPS`면 남는다). `execve`는 root에게 경계 집합(`PR_CAPBSET_DROP`으로 줄인다)과 상속 집합을 주고 그 밖의 사용자에게는 아무것도 주지 않는다. `prctl`은 이 설정들과 `PR_SET_NO_NEW_PRIVS`, `PR_SET_DUMPABLE`을 받는다. `capget`과 `capset`의 프레임은 64비트 집합 셋이고, 리눅스의 버전 헤더와 32비트 반쪽은 ELF 실행기가 옮긴다.
 
-Linux와 다른 점은 넷이다. id와 능력은 스레드가 아니라 프로세스의 것이다(libc가 어차피 모든 스레드에 적용한다). 보조 그룹은 32개까지다(Linux는 65536개). 실행 파일의 set-user-ID 비트는 `nosuid` 마운트처럼 무시한다. 파일 능력과 주변(ambient) 집합, securebits가 없다.
+실행 파일의 set-user-ID와 set-group-ID 비트는 그 프로그램을 실행하는 프로세스의 유효 id를 파일의 주인과 그룹으로 바꾼다(`syscall/spawn.rs`의 `become_image`). 저장된 id와 파일 시스템 id가 유효 id를 따르고 실제 id는 그대로다. set-group-ID는 그룹이 실행할 수 있는 파일의 것만 따른다. `#!` 스크립트는 스크립트가 아니라 인터프리터 파일의 비트를 본다. `nosuid` 마운트(`/tmp`, `/dev`, `/proc`, `mount`로 붙인 tmpfs)의 파일과 `PR_SET_NO_NEW_PRIVS`를 한 프로세스에서는 비트가 아무 일도 하지 않는다. 그렇게 유효 id가 실제 id와 달라진 프로세스는 `PR_GET_DUMPABLE`이 0이고, ELF 실행기가 `AT_SECURE`를 1로 주어 C 라이브러리가 환경 변수를 믿지 않는다. `CAP_FSETID`가 없는 프로세스가 파일에 쓰거나 길이를 바꾸면 그 파일의 두 비트가 지워진다.
+
+Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로세스의 것이다(libc가 어차피 모든 스레드에 적용한다). 보조 그룹은 32개까지다(Linux는 65536개). 파일 능력과 주변(ambient) 집합, securebits가 없다.
 
 `HOME`은 커널이 정하지 않는다. 터미널과 Studio가 환경으로 넘기고, Node 계층은 환경에 없으면 `/etc/passwd`에서 읽는다.
 
