@@ -10,6 +10,9 @@ use super::{Link, Socket, SocketRef};
 use crate::abi::Errno;
 use crate::vfs::InodeId;
 
+/// `net.core.somaxconn`.
+pub(crate) const SOMAXCONN: usize = 4096;
+
 /// `net.ipv4.ip_local_port_range`.
 pub(crate) const EPHEMERAL: std::ops::RangeInclusive<u16> = 32_768..=60_999;
 

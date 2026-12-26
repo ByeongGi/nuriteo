@@ -14,7 +14,7 @@ use crate::socket::addr::{
     parse_v6,
 };
 use crate::socket::conn::{self, proto, v6};
-use crate::socket::net::{BindRequest, Proto};
+use crate::socket::net::{BindRequest, Proto, SOMAXCONN};
 use crate::socket::netif::{self, RELAY_V4, RELAY_V6};
 use crate::socket::{
     Domain, Kind, Link, Listener, Pending, Phase, SEND_SHUTDOWN, SHUTDOWN_MASK, Socket, SocketRef,
@@ -25,8 +25,6 @@ use crate::wait::{Resume, WaitKey};
 
 /// Linux `SOCK_TYPE_MASK`.
 const TYPE_MASK: i32 = 0xf;
-/// `net.core.somaxconn`.
-const SOMAXCONN: usize = 4096;
 /// Bytes of `struct sockaddr_nl`.
 const SOCKADDR_NL: usize = 12;
 

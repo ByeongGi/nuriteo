@@ -633,6 +633,7 @@ fn flag_values_match_libc() {
     assert_eq!(abi::ioctl::TIOCGPTPEER, libc::TIOCGPTPEER as u32, "TIOCGPTPEER");
     assert_eq!(abi::magic::TMPFS_MAGIC, libc::TMPFS_MAGIC as i64, "TMPFS_MAGIC");
     assert_eq!(abi::magic::PROC_SUPER_MAGIC, libc::PROC_SUPER_MAGIC as i64, "PROC_SUPER_MAGIC");
+    assert_eq!(abi::magic::SYSFS_MAGIC, libc::SYSFS_MAGIC as i64, "SYSFS_MAGIC");
     assert_eq!(abi::statfs::ST_RDONLY, libc::ST_RDONLY as i64, "ST_RDONLY");
     assert_eq!(abi::statfs::ST_NOSUID, libc::ST_NOSUID as i64, "ST_NOSUID");
     assert_eq!(abi::statfs::ST_NODEV, libc::ST_NODEV as i64, "ST_NODEV");

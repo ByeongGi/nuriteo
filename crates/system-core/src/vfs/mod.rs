@@ -18,7 +18,7 @@ use crate::file::pty::Pty;
 
 pub(crate) use anon::{AnonClass, AnonNode};
 pub(crate) use inode::{DevNumber, InodeId};
-pub(crate) use procfs::{ProcNode, SystemInfo};
+pub(crate) use procfs::{ProcNode, SystemInfo, uuid};
 pub use seed::SeedError;
 pub(crate) use watch::{Update, Watches};
 
@@ -56,6 +56,8 @@ pub(crate) enum Fs {
     Devtmpfs,
     /// `/proc`: synthesized from kernel state on every lookup.
     Proc,
+    /// `/sys`: the files that say how many CPUs there are.
+    Sysfs,
     /// pipefs: the inodes of pipes; never mounted on a path.
     Pipefs,
     /// anon_inodefs: the inode epoll and eventfd files share; never mounted on a path.
@@ -70,6 +72,10 @@ impl Fs {
         match self {
             Self::Proc => (
                 magic::PROC_SUPER_MAGIC,
+                statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_NOEXEC | statfs::ST_RELATIME,
+            ),
+            Self::Sysfs => (
+                magic::SYSFS_MAGIC,
                 statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_NOEXEC | statfs::ST_RELATIME,
             ),
             Self::Memfs(Backing::Storage) => (magic::TMPFS_MAGIC, statfs::ST_RELATIME),
@@ -91,6 +97,7 @@ impl Fs {
             Self::Memfs(Backing::Memory) => "tmpfs",
             Self::Devtmpfs => "devtmpfs",
             Self::Proc => "proc",
+            Self::Sysfs => "sysfs",
             Self::Pipefs => "pipefs",
             Self::AnonInodefs => "anon_inodefs",
             Self::Sockfs => "sockfs",
@@ -634,6 +641,10 @@ impl Vfs {
                 root.mount
             }
             Fs::Proc => self.push_mount(fs, Vnode::Proc(ProcNode::Root), None),
+            Fs::Sysfs => {
+                let root = ProcNode::Fixed(procfs::Fixed::sys_root());
+                self.push_mount(fs, Vnode::Proc(root), None)
+            }
             Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => {
                 unreachable!("pseudo filesystems have no mountpoint")
             }
@@ -714,19 +725,23 @@ impl Vfs {
         &self.mounts[index(id)]
     }
 
-    pub(crate) fn proc_mount(&self) -> MountId {
+    /// The mount of `/proc`, or of `/sys`: both are there from boot.
+    fn synthesized_mount(&self, fs: Fs) -> MountId {
         let index = self
             .mounts
             .iter()
-            .position(|mount| mount.fs == Fs::Proc)
-            .expect("/proc is mounted at boot");
+            .position(|mount| mount.fs == fs)
+            .expect("/proc and /sys are mounted at boot");
         MountId(u32::try_from(index).expect("few mounts"))
     }
 
     pub(crate) fn mount_of(&self, node: Vnode) -> MountId {
         match node {
             Vnode::Inode(id) => id.mount,
-            Vnode::Proc(_) => self.proc_mount(),
+            Vnode::Proc(ProcNode::Fixed(fixed)) if fixed.in_sys() => {
+                self.synthesized_mount(Fs::Sysfs)
+            }
+            Vnode::Proc(_) => self.synthesized_mount(Fs::Proc),
             Vnode::Anon(AnonNode::Pipe(_)) => self.pipefs,
             Vnode::Anon(AnonNode::Socket(_)) => self.sockfs,
             Vnode::Anon(AnonNode::Inode(_) | AnonNode::Root) => self.anonfs,

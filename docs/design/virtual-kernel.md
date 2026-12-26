@@ -216,7 +216,10 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 | `/` | 프로젝트, `node_modules`, 홈 디렉터리, `/usr`, `/etc`, `/bin` | 영속 저장소(6.4절) |
 | `/tmp` | 임시 파일. 모드 1777 | 메모리. 부팅마다 빈다 |
 | `/dev` | `null`, `zero`, `full`, `random`, `urandom`, `tty`, `ptmx`, `pts/`, `shm/`(모드 1777), 심볼릭 링크 `fd`, `stdin`, `stdout`, `stderr` | 메모리(devtmpfs) |
-| `/proc` | `cpuinfo`, `loadavg`, `meminfo`, `stat`, `uptime`, `version`, `mounts`, `self`, 그리고 pid마다 `cmdline`, `cwd`, `environ`, `exe`, `fd`, `mounts`, `stat`, `status` | 합성 |
+| `/proc` | `cpuinfo`, `loadavg`, `meminfo`, `stat`, `uptime`, `version`, `mounts`, `filesystems`, `self`, `net/dev`, `sys/` 아래의 값들, 그리고 pid마다 `cmdline`, `cwd`, `environ`, `exe`, `fd`, `mounts`, `stat`, `status` | 합성 |
+| `/sys` | `devices/system/cpu/`의 `online`, `possible`, `present` | 합성(sysfs) |
+
+`/proc/sys`에는 커널이 실제로 따르는 값만 있고 쓸 수 없다(`vfs/procfs.rs`의 `FIXED`). `kernel/`의 `hostname`, `domainname`, `ostype`, `osrelease`, `version`, `ngroups_max`(32), `cap_last_cap`, 열 때마다 새 값을 주는 `random/uuid`, `fs/`의 `nr_open`, `pipe-max-size`, `net/core/somaxconn`, `net/ipv4/ip_local_port_range`다. `/proc/net/dev`는 두 인터페이스를 보이되 커널이 세지 않는 계수는 0이다. `/proc/filesystems`는 커널이 가진 파일 시스템 종류다. `/proc/<pid>/maps`와 `auxv`는 없다. 주소 공간은 커널이 아니라 실행기가 가졌기 때문이다.
 
 부팅이 씨앗(seed)으로 만드는 것은 `/etc`의 `passwd`, `group`, `hosts`, `hostname`, `resolv.conf`, `os-release`, `/usr/share/zoneinfo/UTC`를 가리키는 `/etc/localtime`, 그리고 `/bin`, `/usr/bin`, `/root`, `/home/user`, `/workspace`(uid 1000 소유)다(`crates/system-core/src/vfs/seed.rs`). 프로그램은 호스트가 `Kernel::install_program`으로 `/bin`과 `/usr/bin`에 둔다. 그 이름에 이미 무언가 있으면 그대로 둔다. root가 놓은 배포판의 파일이나 링크가 내장 프로그램과 이름이 같으면 디스크에 있는 것, 곧 배포판의 것이 돈다.
 
@@ -250,7 +253,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 - **탭 하나가 프로젝트 하나를 연다.** OPFS 동기 접근 핸들은 배타 잠금이고, 첫 탭이 잡고 있으면 두 번째 탭은 어떤 모드로도 열지 못했다(P2). 커널 워커는 부팅 전에 Web Lock `vk-storage:<project>`를 `ifAvailable`로 잡는다. 다른 탭은 `held-elsewhere`를 받는다. 새로고침 직후에는 이전 페이지의 워커가 잠금을 쥐고 있을 수 있으므로 `KernelWorkbench`가 200 ms마다 최대 3초 다시 시도한다.
 - **inode 번호.** `st_ino`는 저장소의 inode 번호라 재부팅 뒤에도 같다. 열린 파일과 현재 디렉터리는 저장소가 `retain`과 `release`로 센다. 지운 뒤에도 열린 inode는 마지막으로 닫힐 때 해제된다.
 
-**무엇이 남는가.** `/` 전체가 저장소 하나다. `/home/user`, `/workspace`, `/usr`, `/etc`, `/bin`이 모두 남는다. 따로 나누면 그 사이의 `rename`이 `EXDEV`가 되어 npm처럼 옮기는 도구가 복사로 바뀌기 때문이다. `/tmp`, `/dev`, `/proc`은 남기지 않는다. 마운트 지점 디렉터리는 `/`에 남고 그 위의 마운트는 매번 새로 만든다.
+**무엇이 남는가.** `/` 전체가 저장소 하나다. `/home/user`, `/workspace`, `/usr`, `/etc`, `/bin`이 모두 남는다. 따로 나누면 그 사이의 `rename`이 `EXDEV`가 되어 npm처럼 옮기는 도구가 복사로 바뀌기 때문이다. `/tmp`, `/dev`, `/proc`, `/sys`는 남기지 않는다. 마운트 지점 디렉터리는 `/`에 남고 그 위의 마운트는 매번 새로 만든다.
 
 **두 번째 부팅.** 씨앗은 없는 항목만 만든다. 사용자가 고친 `/etc/hosts`는 덮지 않는다. 씨앗 자리에 다른 종류의 파일이 있으면 부팅이 실패한다. 형식 판이 다르면 부팅이 실패하고 자동 이전은 하지 않는다. 커널 wasm의 `kernel_boot`는 상태 코드를 돌려주고, JS는 이를 `KernelBootError`(`held-elsewhere`, `corrupt`, `version`, `device`, `seed`)로 바꾼다(`packages/browser-host/src/kernel/kernel-module.ts`).
 
@@ -276,7 +279,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 - **커널 안의 연결.** `AF_UNIX`, 그리고 루프백(`127.0.0.0/8`, `::1`)의 `AF_INET`과 `AF_INET6`을 커널 안에서 처리한다. 스트림과 데이터그램(UDP)이 있다. 게스트는 루프백, 와일드카드, Unix 주소에만 묶을 수 있다. 버퍼 크기와 `SO_RCVBUF`의 두 배 규칙은 Linux 기본값(212992)을 따른다.
 - **커널 밖으로의 연결.** 루프백이 아닌 주소로의 `connect`는 `Host::net_connect`로 가고, 커널 호스트의 중계가 받는다(9.1절). 중계가 없으면 `ENETUNREACH`다. 바이트는 당겨 가는 방식이다. 게스트가 보낸 바이트가 빈 중계 버퍼에 들어오면 커널이 `net_send_ready`를 부르고 호스트가 `Kernel::net_take`로 가져간다. 중계 버퍼(`RELAY_BUFFER`, 256 KiB)가 차면 게스트의 쓰기가 기다린다. 받은 바이트는 `Kernel::net_give`로 넣는다. 커널은 게스트의 수신 버퍼에 들어가는 만큼만 받고, 호스트는 나머지를 `net_recv_ready` 뒤에 다시 낸다.
 - **바깥에서 안으로의 연결.** 커널 워커는 `Kernel::net_accept(dest, peer)`로 게스트 리스너에 연결을 만든다. 커널이 `dest`에 맞는 리스너를 Linux의 바인딩 규칙대로 고른다. 와일드카드(`0.0.0.0`, `::`)에도 묶이고, `IPV6_V6ONLY`가 없는 `::`는 IPv4 목적지도 받는다. 리스너가 없으면 `ECONNREFUSED`, 백로그가 차면 `EAGAIN`이다. 미리보기가 이 길을 쓴다(9.2절).
-- **인터페이스.** 네트워크 인터페이스는 둘이고 바뀌지 않는다(`socket/netif.rs`). `lo`는 커널 안의 루프백이고(`127.0.0.1/8`, `::1/128`), `eth0`은 호스트의 중계를 대신한다. 그 주소 `10.0.2.15/24`와 `fd00::15/64`는 중계된 연결이 자기 주소로 알리는 값이다. 프로그램이 묻는 길은 둘이다. `AF_NETLINK`의 `NETLINK_ROUTE` 소켓은 `getifaddrs`와 `ip addr`가 보내는 링크 덤프(`RTM_GETLINK`)와 주소 덤프(`RTM_GETADDR`), 번호로 묻는 링크 하나에 답하고, 나머지 요청(라우팅 표, 설정 변경)에는 `EOPNOTSUPP`를 담은 `NLMSG_ERROR`로 답한다. 소켓의 포트 번호는 프로세스 id이고, 그룹에 가입해도 소식은 오지 않는다. 소켓의 `ioctl`은 `SIOCGIFCONF`, `SIOCGIFFLAGS`, `SIOCGIFADDR`, `SIOCGIFNETMASK`, `SIOCGIFBRDADDR`, `SIOCGIFMTU`, `SIOCGIFHWADDR`, `SIOCGIFINDEX`, `SIOCGIFNAME`, `SIOCGIFTXQLEN`에 답한다. `/proc/net`은 없다.
+- **인터페이스.** 네트워크 인터페이스는 둘이고 바뀌지 않는다(`socket/netif.rs`). `lo`는 커널 안의 루프백이고(`127.0.0.1/8`, `::1/128`), `eth0`은 호스트의 중계를 대신한다. 그 주소 `10.0.2.15/24`와 `fd00::15/64`는 중계된 연결이 자기 주소로 알리는 값이다. 프로그램이 묻는 길은 둘이다. `AF_NETLINK`의 `NETLINK_ROUTE` 소켓은 `getifaddrs`와 `ip addr`가 보내는 링크 덤프(`RTM_GETLINK`)와 주소 덤프(`RTM_GETADDR`), 번호로 묻는 링크 하나에 답하고, 나머지 요청(라우팅 표, 설정 변경)에는 `EOPNOTSUPP`를 담은 `NLMSG_ERROR`로 답한다. 소켓의 포트 번호는 프로세스 id이고, 그룹에 가입해도 소식은 오지 않는다. 소켓의 `ioctl`은 `SIOCGIFCONF`, `SIOCGIFFLAGS`, `SIOCGIFADDR`, `SIOCGIFNETMASK`, `SIOCGIFBRDADDR`, `SIOCGIFMTU`, `SIOCGIFHWADDR`, `SIOCGIFINDEX`, `SIOCGIFNAME`, `SIOCGIFTXQLEN`에 답한다. `/proc/net/dev`도 같은 둘을 보인다.
 - **포트 사건.** `listen`과 닫힘은 호스트에 `port_event`로 알려진다. 사건은 묶인 주소를 그대로 알린다. Vite는 `localhost`에 묶고 Node는 이를 `::1`로 풀 수 있으므로, 연결하는 쪽은 `127.0.0.1`을 가정하지 않고 커널이 아는 주소를 쓴다.
 - **FIN 뒤의 RST.** 상대의 FIN을 받은 뒤 RST가 와도 읽기는 파일 끝을 돌려준다. Linux와 같다(`socket/mod.rs`).
 

@@ -300,6 +300,31 @@ mount: mounting /tmp on /mnt/a failed: Invalid argument
   );
   console.log("  ok root mounts a tmpfs with mount and takes it away with umount; a user cannot");
 
+  // What the tools of administration read: the interfaces, /proc/sys, /proc/net and /sys.
+  assert.equal(
+    await run(
+      machine,
+      [
+        "sh",
+        "-c",
+        "/sbin/ip -o addr | awk '{print $2, $3, $4}'; /sbin/ifconfig | grep -c 'RX packets'; /sbin/sysctl -n kernel.ostype net.core.somaxconn; " +
+          'mount | grep -c \'^sysfs on /sys\'; test "0-$(($(nproc) - 1))" = "$(cat /sys/devices/system/cpu/online)" && echo counted'
+      ],
+      "/bin/sh"
+    ),
+    `lo inet 127.0.0.1/8
+lo inet6 ::1/128
+eth0 inet 10.0.2.15/24
+eth0 inet6 fd00::15/64
+2
+Linux
+4096
+1
+counted
+`
+  );
+  console.log("  ok ip, ifconfig and sysctl show the interfaces and the kernel's settings; /sys counts the CPUs");
+
   // A set-user-ID program: root compiles one and marks it, and a user who runs it is root in it.
   await run(root, ["sh", "-c", `cat > /tmp/who.c <<'EOF'\n${WHO}EOF\n${MARKED}`], "/bin/sh");
   assert.equal(

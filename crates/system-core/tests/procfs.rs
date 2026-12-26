@@ -5,8 +5,8 @@
 
 mod common;
 
-use common::{Session, catch, cstr, ignore, tgkill};
-use system_core::abi::{FrameBuilder, SpawnBlock, at, nr, open, signal as sig};
+use common::{Session, catch, cstr, errno, ignore, tgkill};
+use system_core::abi::{Errno, FrameBuilder, SpawnBlock, at, nr, open, signal as sig};
 use system_core::host::TestHost;
 use system_core::wait::{Slot, SysOutcome};
 use system_core::{Kernel, Pid, ProcessImage, TaskId};
@@ -440,6 +440,7 @@ fn mounts_lists_the_mount_table_and_proc_mounts_links_to_it() {
             "tmpfs /tmp tmpfs rw,nosuid,nodev,relatime 0 0",
             "devtmpfs /dev devtmpfs rw,nosuid,nodev,relatime 0 0",
             "proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0",
+            "sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0",
         ],
         "every mount in mount order, flags as statfs reports them"
     );
@@ -516,4 +517,144 @@ fn cpuinfo_describes_each_processor_in_a_block() {
             "{block}"
         );
     }
+}
+
+#[test]
+fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
+    let mut session = Session::new();
+    let names = |listed: Vec<(String, u8)>| -> Vec<String> {
+        let mut names: Vec<String> = listed.into_iter().map(|(name, _)| name).collect();
+        names.retain(|name| name != "." && name != "..");
+        names.sort();
+        names
+    };
+    let root = names(session.list("/proc"));
+    for expected in ["filesystems", "net", "sys"] {
+        assert!(
+            root.contains(&expected.to_owned()),
+            "{expected} in {root:?}"
+        );
+    }
+    assert_eq!(names(session.list("/proc/sys")), ["fs", "kernel", "net"]);
+    assert_eq!(names(session.list("/proc/sys/net")), ["core", "ipv4"]);
+    assert_eq!(
+        names(session.list("/proc/sys/kernel")),
+        [
+            "cap_last_cap",
+            "domainname",
+            "hostname",
+            "ngroups_max",
+            "osrelease",
+            "ostype",
+            "random",
+            "version"
+        ]
+    );
+    assert_eq!(text(&mut session, "/proc/sys/kernel/ostype"), "Linux\n");
+    assert_eq!(text(&mut session, "/proc/sys/kernel/hostname"), "nuriteo\n");
+    assert_eq!(text(&mut session, "/proc/sys/kernel/cap_last_cap"), "40\n");
+    assert_eq!(text(&mut session, "/proc/sys/kernel/ngroups_max"), "32\n");
+    assert_eq!(text(&mut session, "/proc/sys/fs/nr_open"), "1048576\n");
+    assert_eq!(
+        text(&mut session, "/proc/sys/fs/pipe-max-size"),
+        "1048576\n"
+    );
+    assert_eq!(text(&mut session, "/proc/sys/net/core/somaxconn"), "4096\n");
+    assert_eq!(
+        text(&mut session, "/proc/sys/net/ipv4/ip_local_port_range"),
+        "32768\t60999\n"
+    );
+    assert_eq!(
+        text(&mut session, "/proc/filesystems"),
+        "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tdevtmpfs\nnodev\tsockfs\nnodev\tpipefs\n"
+    );
+    // The interfaces a routing socket tells of, with counters nobody keeps.
+    let devices = text(&mut session, "/proc/net/dev");
+    let lines: Vec<&str> = devices.lines().collect();
+    assert_eq!(lines.len(), 4, "{devices}");
+    assert!(lines[0].starts_with("Inter-|") && lines[1].starts_with(" face |"));
+    for (line, name) in lines[2..].iter().zip(["lo", "eth0"]) {
+        let (interface, counters) = line.split_once(':').expect("a name and its counters");
+        assert_eq!(interface.trim(), name);
+        assert_eq!(counters.split_whitespace().collect::<Vec<_>>(), ["0"; 16]);
+    }
+    // A new UUID at every open, of version 4.
+    let (one, two) = (
+        text(&mut session, "/proc/sys/kernel/random/uuid"),
+        text(&mut session, "/proc/sys/kernel/random/uuid"),
+    );
+    assert_eq!(one.len(), 37);
+    assert_eq!(one.as_bytes()[14], b'4');
+    assert_eq!(
+        one.char_indices()
+            .filter(|(_, letter)| *letter == '-')
+            .map(|(at, _)| at)
+            .collect::<Vec<_>>(),
+        [8, 13, 18, 23]
+    );
+    assert_ne!(one, two);
+
+    // Nothing there is written, by root either, and a name that is not there is not found.
+    assert_eq!(
+        session.open("/proc/sys/kernel/hostname", open::O_WRONLY),
+        errno(Errno::EACCES)
+    );
+    assert_eq!(
+        session.read_file("/proc/sys/kernel/nothing"),
+        Err(errno(Errno::ENOENT))
+    );
+    assert_eq!(
+        session.read_file("/proc/sys/kernel/hostname/more"),
+        Err(errno(Errno::ENOTDIR))
+    );
+}
+
+#[test]
+fn sys_counts_the_cpus_and_is_a_filesystem_of_its_own() {
+    let mut session = Session::new();
+    let cpus = text(&mut session, "/proc/cpuinfo")
+        .lines()
+        .filter(|line| line.starts_with("processor"))
+        .count();
+    let range = if cpus == 1 {
+        "0\n".to_owned()
+    } else {
+        format!("0-{}\n", cpus - 1)
+    };
+    for file in ["online", "possible", "present"] {
+        let path = format!("/sys/devices/system/cpu/{file}");
+        assert_eq!(text(&mut session, &path), range, "{path}");
+    }
+    let mut listed: Vec<String> = session
+        .list("/sys/devices/system/cpu")
+        .into_iter()
+        .map(|(name, _)| name)
+        .filter(|name| name != "." && name != "..")
+        .collect();
+    listed.sort();
+    assert_eq!(listed, ["online", "possible", "present"]);
+    assert_eq!(session.list("/sys").len(), 3, "., .. and devices");
+    // Its own device and type, apart from /proc's.
+    let mut statfs = FrameBuilder::new(nr::STATFS, 1);
+    statfs.input(0, &cstr("/sys/devices")).output(1, 120);
+    let (ret, out) = session.run(&statfs);
+    assert_eq!(ret, 0);
+    assert_eq!(out[..8], 0x6265_6572_i64.to_le_bytes(), "SYSFS_MAGIC");
+    // The way back up leaves the mount.
+    assert_eq!(
+        session.readlink("/proc/self/cwd").map(|_| ()),
+        Ok(()),
+        "the caller has a directory"
+    );
+    let mut chdir = FrameBuilder::new(nr::CHDIR, 1);
+    chdir.input(0, &cstr("/sys/devices/system"));
+    assert_eq!(session.ret(&chdir), 0);
+    assert_eq!(
+        session.readlink("/proc/self/cwd"),
+        Ok(b"/sys/devices/system".to_vec())
+    );
+    assert_eq!(
+        text(&mut session, "../../../proc/sys/kernel/ostype"),
+        "Linux\n"
+    );
 }

@@ -178,6 +178,11 @@ impl Cx<'_> {
         let kind = match (attr.kind, node) {
             (FileType::Directory, _) => FileKind::Directory(node),
             (FileType::Regular, Vnode::Inode(id)) => FileKind::Regular(id),
+            (FileType::Regular, Vnode::Proc(proc)) if proc.is_uuid() => {
+                let mut random = [0; 16];
+                self.fill_random(&mut random);
+                FileKind::Proc(proc, crate::vfs::uuid(random).into())
+            }
             (FileType::Regular, Vnode::Proc(proc)) => {
                 let info = self.system_info();
                 FileKind::Proc(proc, self.walker().proc_content(proc, &info).into())

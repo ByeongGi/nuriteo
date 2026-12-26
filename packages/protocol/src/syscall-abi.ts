@@ -674,7 +674,8 @@ export const SYSCALL_FLAGS = Object.freeze({
     "PROC_SUPER_MAGIC": 40864,
     "PIPEFS_MAGIC": 1346981957,
     "ANON_INODE_FS_MAGIC": 151263540,
-    "SOCKFS_MAGIC": 1397703499
+    "SOCKFS_MAGIC": 1397703499,
+    "SYSFS_MAGIC": 1650812274
   }),
   "statfs": Object.freeze({
     "ST_RDONLY": 1,

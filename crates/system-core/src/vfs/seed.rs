@@ -80,6 +80,8 @@ const SEED: &[Seed] = &[
     Seed::Symlink("/dev/stderr", "/proc/self/fd/2"),
     Seed::Dir("/proc", 0o555, Cred::ROOT),
     Seed::Mount("/proc", Fs::Proc, 0o555),
+    Seed::Dir("/sys", 0o555, Cred::ROOT),
+    Seed::Mount("/sys", Fs::Sysfs, 0o555),
     Seed::Dir("/etc", 0o755, Cred::ROOT),
     Seed::File("/etc/passwd", 0o644, PASSWD.as_bytes()),
     Seed::File("/etc/group", 0o644, GROUP.as_bytes()),

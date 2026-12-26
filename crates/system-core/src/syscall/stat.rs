@@ -131,7 +131,7 @@ impl Cx<'_> {
         ];
         let (f_type, f_flags) = mount.fs.statfs_kind();
         let (blocks, used_blocks, files, used_files) = match mount.fs {
-            Fs::Proc | Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => (0, 0, 0, 0),
+            Fs::Proc | Fs::Sysfs | Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => (0, 0, 0, 0),
             Fs::Memfs(_) | Fs::Devtmpfs => {
                 let blocks = self.host.memory_bytes() / 2 / PAGE;
                 let used = self.vfs.used_bytes(id).div_ceil(PAGE);
