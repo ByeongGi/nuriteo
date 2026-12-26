@@ -1,9 +1,13 @@
 //! Handlers for system-wide facts: identity, memory, randomness, and clocks.
 
 use super::{Cx, SysResult, count};
+use crate::abi::signal as sig;
 use crate::abi::{ClockId, Errno, Gid, Sysinfo, Timespec, Timeval, Timezone, Tms, Utsname};
 use crate::identity;
+use crate::task::Pid;
 use crate::task::caps::cap;
+use crate::task::control::Target;
+use crate::task::signal::{Signal, info};
 use crate::time::ticks;
 
 /// Resolution of the high-resolution clocks.
@@ -110,16 +114,59 @@ impl Cx<'_> {
     /// faults or switches: the user time is the CPU time and the rest is zero.
     pub(super) fn getrusage(&mut self, who: i32, out: &mut [u8]) -> SysResult {
         let now = self.host.monotonic();
-        let used = match who {
-            RUSAGE_SELF => self.tasks.cpu_time(self.proc(), now),
-            RUSAGE_CHILDREN => self.proc().children_cpu,
-            RUSAGE_THREAD => self.me().cpu.used(now),
+        // `ru_nvcsw`: the times a thread gave up the CPU, which here is to wait in a call.
+        const RU_NVCSW: usize = 128;
+        let (used, waits) = match who {
+            RUSAGE_SELF => {
+                let process = self.proc();
+                let threads = process
+                    .tasks
+                    .iter()
+                    .filter_map(|task| self.tasks.task(*task));
+                let waits = threads.map(|task| task.cpu.parks).sum::<u64>() + process.ended_parks;
+                (self.tasks.cpu_time(process, now), waits)
+            }
+            RUSAGE_CHILDREN => (self.proc().children_cpu, 0),
+            RUSAGE_THREAD => (self.me().cpu.used(now), self.me().cpu.parks),
             _ => return Err(Errno::EINVAL),
         };
         out.fill(0);
         out[..8].copy_from_slice(&used.tv_sec.to_le_bytes());
         out[8..16].copy_from_slice(&(used.tv_nsec / 1000).to_le_bytes());
+        out[RU_NVCSW..RU_NVCSW + 8].copy_from_slice(&waits.to_le_bytes());
         Ok(0)
+    }
+
+    /// `reboot`, as Linux answers it in a container: the commands that stop a machine end
+    /// every process. Nothing starts them again: that is the host's to do.
+    pub(super) fn reboot(&mut self, magic: u32, magic2: u32, cmd: u32) -> SysResult {
+        const MAGIC: u32 = 0xfee1_dead;
+        const MAGIC2: [u32; 4] = [672_274_793, 85_072_278, 369_367_448, 537_993_216];
+        const CAD_OFF: u32 = 0;
+        const CAD_ON: u32 = 0x89ab_cdef;
+        const RESTART: u32 = 0x0123_4567;
+        const HALT: u32 = 0xcdef_0123;
+        const POWER_OFF: u32 = 0x4321_fedc;
+        const RESTART2: u32 = 0xa1b2_c3d4;
+        if !self.cred().can(cap::SYS_BOOT) {
+            return Err(Errno::EPERM);
+        }
+        if magic != MAGIC || !MAGIC2.contains(&magic2) {
+            return Err(Errno::EINVAL);
+        }
+        match cmd {
+            // Ctrl-Alt-Del has no key here to mean anything.
+            CAD_OFF | CAD_ON => Ok(0),
+            RESTART | RESTART2 | HALT | POWER_OFF => {
+                let all: Vec<Pid> = self.tasks.processes().map(|process| process.pid).collect();
+                for pid in all.into_iter().filter(|pid| *pid != Pid::INIT) {
+                    let sent = info(Signal::KILL, sig::SI_KERNEL.cast_signed(), 0, 0);
+                    self.sys().send(Target::Process(pid), Signal::KILL, sent);
+                }
+                Ok(0)
+            }
+            _ => Err(Errno::EINVAL),
+        }
     }
 
     /// `swapon` and `swapoff`: nothing is a swap area.

@@ -10,9 +10,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 | 받는 것 | 호출 수 |
 |---|---|
-| 커널 | 206 |
+| 커널 | 207 |
 | 실행기 | 39 |
-| 없음 | 75 |
+| 없음 | 74 |
 
 ## 시스템 콜
 
@@ -160,7 +160,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 139 | `rt_sigreturn` | 실행기 |  |
 | 140 | `setpriority` | 커널 | sets the nice value; a user may lower it only as far as RLIMIT_NICE allows. The value changes nothing about when the process runs |
 | 141 | `getpriority` | 커널 | 20 less the lowest nice value of the processes named, as the Linux system call returns it |
-| 142 | `reboot` | 없음 |  |
+| 142 | `reboot` | 커널 | by a process with CAP_SYS_BOOT, with the magic numbers of Linux. RESTART, RESTART2, HALT and POWER_OFF end every process with SIGKILL, as they end the processes of a container; nothing starts them again. CAD_ON and CAD_OFF do nothing. KEXEC, SW_SUSPEND and unknown commands are EINVAL |
 | 143 | `setregid` | 커널 |  |
 | 144 | `setgid` | 커널 |  |
 | 145 | `setreuid` | 커널 |  |
@@ -183,7 +183,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 162 | `setdomainname` | 커널 | at most 64 bytes, by a process with CAP_SYS_ADMIN; uname reports it |
 | 163 | `getrlimit` | 커널 |  |
 | 164 | `setrlimit` | 커널 |  |
-| 165 | `getrusage` | 커널 | CPU time of the process, its waited-for children or the calling thread, as user time; the other fields are zero |
+| 165 | `getrusage` | 커널 | CPU time of the process, its waited-for children or the calling thread, as user time, and for the process or the thread the times it waited in a call (ru_nvcsw); the other fields are zero |
 | 166 | `umask` | 커널 |  |
 | 167 | `prctl` | 커널 | PR_SET_PDEATHSIG, PR_GET_PDEATHSIG (returned, not stored), PR_GET_DUMPABLE, PR_SET_DUMPABLE, PR_GET_KEEPCAPS, PR_SET_KEEPCAPS, PR_CAPBSET_READ, PR_CAPBSET_DROP, PR_GET_SECUREBITS, PR_SET_NO_NEW_PRIVS, PR_GET_NO_NEW_PRIVS, PR_CAP_AMBIENT (there is no ambient set); other options are EINVAL |
 | 168 | `getcpu` | 커널 | the first CPU the caller may run on, and node 0 |

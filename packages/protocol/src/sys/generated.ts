@@ -1167,7 +1167,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 217 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 218 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1288,6 +1288,7 @@ export type Sys = {
   rt_sigqueueinfo(pid: number, sig: number, info: Siginfo): void;
   setpriority(which: number, who: number, prio: number): void;
   getpriority(which: number, who: number): number;
+  reboot(magic: number, magic2: number, cmd: number, arg: number): void;
   setregid(rgid: number, egid: number): void;
   setgid(gid: number): void;
   setreuid(ruid: number, euid: number): void;
@@ -2249,6 +2250,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     141,
     (_room, [which, who]) => [which, who],
     (result) => result.value
+  ),
+  reboot: spec<Sys["reboot"]>(
+    142,
+    (_room, [magic, magic2, cmd, arg]) => [magic, magic2, cmd, arg],
+    () => undefined
   ),
   setregid: spec<Sys["setregid"]>(
     143,

@@ -492,3 +492,57 @@ fn only_a_background_reader_of_the_terminal_gets_sigttin() {
         (rig.pid(child), 0x157f)
     );
 }
+
+#[test]
+fn a_signal_to_the_process_goes_to_a_thread_that_does_not_block_it() {
+    let mut rig = Rig::new();
+    let main = rig.child(rig.shell);
+    let second = rig.kernel.create_thread(main).expect("a thread");
+    let third = rig.kernel.create_thread(main).expect("a thread");
+    common::catch(&mut rig.kernel, main, signal::SIGUSR1, 0);
+    common::catch(&mut rig.kernel, main, signal::SIGUSR2, 0);
+    let pid = rig.pid(main);
+    let kill = |rig: &mut Rig, signal: u32| {
+        assert_eq!(rig.raw(rig.shell, nr::KILL, &[pid, i64::from(signal)]), 0);
+    };
+
+    // Each thread has a mask of its own: the main thread and the second block SIGUSR1.
+    rig.block(main, signal::SIGUSR1);
+    rig.block(second, signal::SIGUSR1);
+    kill(&mut rig, signal::SIGUSR1);
+    assert_eq!(rig.runners.flagged(), [third], "the one that lets it in");
+    // The main thread takes what it does not block, before any other.
+    kill(&mut rig, signal::SIGUSR2);
+    assert_eq!(rig.runners.flagged(), [main, third]);
+
+    // Blocked by all, it waits for the process, and the thread that asks for it takes it.
+    let mut rig = Rig::new();
+    let main = rig.child(rig.shell);
+    let second = rig.kernel.create_thread(main).expect("a thread");
+    common::catch(&mut rig.kernel, main, signal::SIGUSR1, 0);
+    rig.block(main, signal::SIGUSR1);
+    rig.block(second, signal::SIGUSR1);
+    let mut wait = FrameBuilder::new(nr::RT_SIGTIMEDWAIT, 1);
+    wait.input(0, &bit(signal::SIGUSR1).to_le_bytes())
+        .output(1, Siginfo::SIZE)
+        .arg(3, 8);
+    let parked = rig.kernel.submit(second, Slot::Sync, wait.build());
+    assert!(matches!(parked, SysOutcome::Blocked), "{parked:?}");
+    let pid = rig.pid(main);
+    assert_eq!(
+        rig.raw(rig.shell, nr::KILL, &[pid, i64::from(signal::SIGUSR1)]),
+        0
+    );
+    let replies: Vec<_> = rig.kernel.completions().collect();
+    assert_eq!(replies.len(), 1, "the wait returned");
+    assert_eq!(replies[0].ret, i64::from(signal::SIGUSR1));
+    assert!(rig.runners.flagged().is_empty(), "no handler runs for it");
+    // Gone from the process: the main thread that now lets it in finds nothing.
+    let mut unblock = FrameBuilder::new(nr::RT_SIGPROCMASK, 1);
+    unblock
+        .arg(0, i64::from(signal::SIG_UNBLOCK))
+        .input(1, &bit(signal::SIGUSR1).to_le_bytes())
+        .arg(3, 8);
+    assert_eq!(common::call(&mut rig.kernel, main, &unblock).0, 0);
+    assert!(rig.runners.flagged().is_empty());
+}
