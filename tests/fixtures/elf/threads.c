@@ -498,11 +498,13 @@ static int timer_files(void) {
   fstat(memory, &status);
   printf("size %ld, links %ld\n", (long)status.st_size, (long)status.st_nlink);
   /* Seals: one not made for them takes none; one made for them stops shrinking, growing, writing. */
-  printf("seals of a plain one: %d, adding one: %s\n", fcntl(memory, F_GET_SEALS),
-         outcome(fcntl(memory, F_ADD_SEALS, F_SEAL_WRITE)));
+  /* Each is read before the call that would change it: C does not order a call's arguments. */
+  int seals = fcntl(memory, F_GET_SEALS);
+  printf("seals of a plain one: %d, adding one: %s\n", seals, outcome(fcntl(memory, F_ADD_SEALS, F_SEAL_WRITE)));
   int sealed = memfd_create("sealed", MFD_CLOEXEC | MFD_ALLOW_SEALING);
   if (ftruncate(sealed, 4096) != 0 || pwrite(sealed, "kept", 4, 0) != 4) return 1;
-  printf("seals at first: %d, sealing its size: %s\n", fcntl(sealed, F_GET_SEALS),
+  seals = fcntl(sealed, F_GET_SEALS);
+  printf("seals at first: %d, sealing its size: %s\n", seals,
          outcome(fcntl(sealed, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW)));
   printf("shrinking: %s\n", outcome(ftruncate(sealed, 100)));
   printf("growing: %s\n", outcome(ftruncate(sealed, 8192)));
@@ -514,7 +516,8 @@ static int timer_files(void) {
   char *readable = mmap(NULL, 4096, PROT_READ, MAP_SHARED, sealed, 0);
   printf("mapping it to read: %s, it holds %.4s\n", outcome(readable == MAP_FAILED ? -1 : 0),
          readable == MAP_FAILED ? "" : readable);
-  printf("seals now: %d, one more: %s\n", fcntl(sealed, F_GET_SEALS), outcome(fcntl(sealed, F_ADD_SEALS, F_SEAL_GROW)));
+  seals = fcntl(sealed, F_GET_SEALS);
+  printf("seals now: %d, one more: %s\n", seals, outcome(fcntl(sealed, F_ADD_SEALS, F_SEAL_GROW)));
   return 0;
 }
 
