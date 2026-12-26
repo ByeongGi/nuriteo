@@ -3,6 +3,7 @@
 pub(crate) mod caps;
 pub(crate) mod control;
 pub(crate) mod cpu;
+pub(crate) mod seccomp;
 pub(crate) mod signal;
 pub(crate) mod timer;
 
@@ -435,6 +436,8 @@ pub(crate) struct Task {
     pub(crate) cpu: CpuClock,
     /// The policy, priority and CPUs the task asked for.
     pub(crate) sched: crate::syscall::sched::Sched,
+    /// What the task's system calls go through.
+    pub(crate) seccomp: seccomp::Seccomp,
 }
 
 impl Task {
@@ -452,6 +455,7 @@ impl Task {
             flagged: false,
             cpu: CpuClock::started(now),
             sched: crate::syscall::sched::Sched::default(),
+            seccomp: seccomp::Seccomp::Off,
         }
     }
 }
@@ -558,8 +562,9 @@ impl Tasks {
             timers: timer::Timers::default(),
         };
         self.processes.insert(pid, process);
-        self.tasks
-            .insert(TaskId(pid.0), Task::new(pid, child.mask, child.start));
+        let mut first = Task::new(pid, child.mask, child.start);
+        first.seccomp = child.seccomp;
+        self.tasks.insert(TaskId(pid.0), first);
         TaskId(pid.0)
     }
 
@@ -680,4 +685,6 @@ pub(crate) struct Child {
     pub(crate) start: Timespec,
     /// The user it runs as, when that is not its parent's.
     pub(crate) cred: Option<Cred>,
+    /// The seccomp mode and filters of the thread that starts it.
+    pub(crate) seccomp: seccomp::Seccomp,
 }

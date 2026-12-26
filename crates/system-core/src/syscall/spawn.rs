@@ -73,6 +73,7 @@ impl Cx<'_> {
             mask: self.me().mask,
             start: self.host.monotonic(),
             cred: None,
+            seccomp: self.me().seccomp.clone(),
         };
         let task = self.tasks.spawn(self.pid, child);
         self.vfs.acquire(cwd);
@@ -183,6 +184,7 @@ impl Cx<'_> {
             mask: self.me().mask,
             start: self.host.monotonic(),
             cred: None,
+            seccomp: self.me().seccomp.clone(),
         };
         let task = self.tasks.spawn(self.pid, child);
         self.vfs.acquire(cwd);

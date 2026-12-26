@@ -495,6 +495,11 @@ impl Sys<'_> {
 
     /// Ends one task; the process exits with `code` when it was the last.
     pub(crate) fn exit_task(&mut self, task: TaskId, code: u8) {
+        self.end_task(task, ExitStatus::Exited(code));
+    }
+
+    /// Ends one task; the process ends with `status` when it was the last.
+    pub(crate) fn end_task(&mut self, task: TaskId, status: ExitStatus) {
         let Some(pid) = self.tasks.pid_of(task) else {
             return;
         };
@@ -505,7 +510,7 @@ impl Sys<'_> {
         }
         let now = self.host.monotonic();
         if self.tasks.remove_task(task, now) {
-            self.exit(pid, ExitStatus::Exited(code));
+            self.exit(pid, status);
         }
     }
 

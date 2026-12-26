@@ -346,6 +346,12 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
 - 키링(`add_key`, `request_key`, `keyctl`), 쿼터(`quotactl`, `quotactl_fd`), NUMA(`mbind`, `get_mempolicy`, `set_mempolicy`, `migrate_pages`, `move_pages`) 호출은 `ENOSYS`이다. 그 기능 없이(`CONFIG_KEYS`, `CONFIG_QUOTA`, `CONFIG_NUMA`) 빌드한 Linux가 내는 값이고, 프로그램은 이 값을 보고 기능 없이 간다.
 - `rseq`, `membarrier`: `ENOSYS`이다. 등록만 받는 `rseq`는 두지 않는다. `rseq`를 믿는 프로그램은 같은 CPU 번호를 받은 스레드가 동시에 돌지 않고 선점되면 커널이 임계 구간을 되돌린다고 여기는데, 스레드는 호스트의 워커여서 커널이 그 둘을 지킬 수 없다. `membarrier`도 다른 워커에 메모리 장벽을 강제할 방법이 없다. `ENOSYS`는 그 기능 없이 빌드한 Linux의 값이어서 glibc는 `rseq` 없이 가고 musl은 `membarrier` 대신 시그널로 스레드를 맞춘다.
 - 프로세스에 온 시그널은 그것을 막지 않은 스레드가 받는다. 주 스레드가 막지 않았으면 주 스레드이고, 아니면 막지 않은 첫 스레드다(`task/control.rs`의 `picks`). 모두가 막았으면 프로세스에 남아 있다가 마스크를 푼 스레드나 `sigtimedwait`로 기다리는 스레드가 가져간다.
+- seccomp: 스레드가 자기 호출에 거는 제한이다(`task/seccomp.rs`, `syscall/seccomp.rs`). 모드와 필터는 커널이 스레드마다 간직하고, 스레드가 만드는 스레드와 프로세스가 물려받으며 `execve`를 넘어 남는다. 한번 건 것은 풀 수 없다.
+  - 엄격 모드(`SECCOMP_SET_MODE_STRICT`, `prctl(PR_SET_SECCOMP, 1)`)는 `read`, `write`, `exit`, `rt_sigreturn`만 통과시키고 다른 호출을 한 스레드를 `SIGKILL`로 끝낸다.
+  - 필터 모드(`SECCOMP_SET_MODE_FILTER`)는 고전 BPF 프로그램이다. `no_new_privs`나 `CAP_SYS_ADMIN`이 있어야 걸 수 있다(`EACCES`). 프로그램은 Linux가 받는 것만 받는다. seccomp에 허용된 명령만 있고, 점프가 프로그램 안에 머물고, 쓰지 않은 칸을 읽지 않고, 끝이 반환이어야 한다(`EINVAL`). 필터는 `struct seccomp_data`(호출 번호, `AUDIT_ARCH_RISCV64`, 호출한 자리, 인자 여섯)를 읽고 판정을 돌려준다. 필터가 여럿이면 가장 엄한 판정이 이긴다.
+  - 판정: `ALLOW`와 `LOG`는 호출을 한다. `ERRNO`는 호출 없이 그 errno를 돌려준다. `TRAP`은 호출 없이 스레드에 `SIGSYS`를 보낸다(`si_code`는 `SYS_SECCOMP`, `si_syscall`, `si_arch`, `si_call_addr`, `si_errno`). 막거나 무시해도 피할 수 없다. `KILL_THREAD`는 스레드를, `KILL_PROCESS`와 모르는 판정은 프로세스를 `SIGSYS`로 끝낸다. `TRACE`와 `USER_NOTIF`는 추적자가 없을 때처럼 `ENOSYS`다.
+  - `SECCOMP_FILTER_FLAG_TSYNC`는 프로세스의 모든 스레드에 건다. 호출한 스레드에 없는 필터를 가진 스레드가 있으면 아무것도 바꾸지 않고 그 스레드의 id를 돌려준다. 알림 받는 디스크립터(`NEW_LISTENER`)는 없다(`EINVAL`).
+  - 판정은 호출을 하는 쪽에서 묻는다. 프로그램의 호출 번호와 인자를 그대로 가진 것은 실행기이기 때문이다. 실행기는 프로세스에 모드가 걸려 있으면 호출마다 `nuriteo_seccomp`로 `seccomp_data`를 가져와 답대로 한다. 모드가 없는 프로세스는 묻지 않으므로 드는 것이 없다. 실행기는 프로그램이 건드릴 수 없는 호스트 코드여서 이 물음을 건너뛸 길이 프로그램에 없다.
 
 ### 6.11 System V IPC
 

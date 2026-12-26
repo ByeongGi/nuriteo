@@ -557,6 +557,29 @@ with no room it says how much: yes
 of a file that is no socket: Not a tty
 `;
 
+/** `threads seccomp`: strict mode, and filters that answer for calls. */
+const SECCOMP = `no mode: 0
+in strict mode write works
+a call strict mode forbids: killed
+SECCOMP_RET_ALLOW is there: ok
+an action nobody knows: Not supported
+a program with no return: Invalid argument
+a flag nobody knows: Invalid argument
+a filter: ok
+the mode: 2
+getppid: -1 Operation not permitted
+getpid still works: yes
+close(1234): -1 Cross-device link
+close(1235): -1 Bad file descriptor
+a trap: SIGSYS for getuid yes, code 1, errno 5, with the address yes
+in a thread made after: Operation not permitted
+a child inherits it, and the call that kills: SIGSYS
+a second filter, through prctl: ok
+umask: -1 Result not representable
+getppid: -1 Operation not permitted
+strict mode after a filter: Invalid argument
+`;
+
 /** `threads admin`: calls of administration, as a user. */
 const ADMIN = `a host name: yes
 sethostname: Operation not permitted
@@ -848,6 +871,15 @@ async function linuxOnly(): Promise<void> {
     );
   }
   console.log("  ok getifaddrs asks a routing socket for lo and eth0; a socket answers the SIOCGIF requests");
+  assert.equal(await run("seccomp", []), SECCOMP);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["seccomp"], { encoding: "utf8" }).stdout,
+      SECCOMP,
+      "seccomp on the host"
+    );
+  }
+  console.log("  ok seccomp: strict mode kills, a filter answers with an errno, SIGSYS or death, and is inherited");
   assert.equal(await run("missing", []), "kexec_load -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),

@@ -650,6 +650,8 @@ pub mod nr {
     pub const NURITEO_FAULT: u32 = 0x8009;
     /// `nuriteo_netdevice` (extension).
     pub const NURITEO_NETDEVICE: u32 = 0x800a;
+    /// `nuriteo_seccomp` (extension).
+    pub const NURITEO_SECCOMP: u32 = 0x800b;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -939,7 +941,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SCHED_SETATTR => ("sched_setattr", Status::Enosys, false),
         nr::SCHED_GETATTR => ("sched_getattr", Status::Enosys, false),
         nr::RENAMEAT2 => ("renameat2", Status::Implemented, false),
-        nr::SECCOMP => ("seccomp", Status::Enosys, false),
+        nr::SECCOMP => ("seccomp", Status::Implemented, false),
         nr::GETRANDOM => ("getrandom", Status::Implemented, false),
         nr::MEMFD_CREATE => ("memfd_create", Status::Implemented, false),
         nr::BPF => ("bpf", Status::Enosys, false),
@@ -995,6 +997,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_SHARED_READY => ("nuriteo_shared_ready", Status::Implemented, true),
         nr::NURITEO_FAULT => ("nuriteo_fault", Status::Implemented, true),
         nr::NURITEO_NETDEVICE => ("nuriteo_netdevice", Status::Implemented, true),
+        nr::NURITEO_SECCOMP => ("nuriteo_seccomp", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -6779,6 +6782,17 @@ pub struct Renameat2Args<'f> {
     pub flags: RenameFlags,
 }
 
+/// Arguments of `seccomp`.
+#[derive(Debug)]
+pub struct SeccompArgs<'f> {
+    /// `operation` argument.
+    pub operation: u32,
+    /// `flags` argument.
+    pub flags: u32,
+    /// `args` argument.
+    pub args: &'f [u8],
+}
+
 /// Arguments of `getrandom`.
 #[derive(Debug)]
 pub struct GetrandomArgs<'f> {
@@ -6999,6 +7013,13 @@ pub struct NuriteoNetdeviceArgs<'f> {
     pub index: u32,
     /// `out` argument.
     pub out: &'f mut [u8],
+}
+
+/// Arguments of `nuriteo_seccomp`.
+#[derive(Debug)]
+pub struct NuriteoSeccompArgs<'f> {
+    /// `data` argument.
+    pub data: &'f [u8],
 }
 
 /// An `ioctl` request with its argument decoded by request number.
@@ -7460,6 +7481,8 @@ pub enum Syscall<'f> {
     Syncfs(SyncfsArgs),
     /// `renameat2` (276).
     Renameat2(Renameat2Args<'f>),
+    /// `seccomp` (277).
+    Seccomp(SeccompArgs<'f>),
     /// `getrandom` (278).
     Getrandom(GetrandomArgs<'f>),
     /// `memfd_create` (279).
@@ -7500,6 +7523,8 @@ pub enum Syscall<'f> {
     NuriteoFault(NuriteoFaultArgs),
     /// `nuriteo_netdevice` (0x800a).
     NuriteoNetdevice(NuriteoNetdeviceArgs<'f>),
+    /// `nuriteo_seccomp` (0x800b).
+    NuriteoSeccomp(NuriteoSeccompArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -7707,6 +7732,7 @@ impl Syscall<'_> {
             Self::ClockAdjtime(_) => nr::CLOCK_ADJTIME,
             Self::Syncfs(_) => nr::SYNCFS,
             Self::Renameat2(_) => nr::RENAMEAT2,
+            Self::Seccomp(_) => nr::SECCOMP,
             Self::Getrandom(_) => nr::GETRANDOM,
             Self::MemfdCreate(_) => nr::MEMFD_CREATE,
             Self::Statx(_) => nr::STATX,
@@ -7727,6 +7753,7 @@ impl Syscall<'_> {
             Self::NuriteoSharedReady(_) => nr::NURITEO_SHARED_READY,
             Self::NuriteoFault(_) => nr::NURITEO_FAULT,
             Self::NuriteoNetdevice(_) => nr::NURITEO_NETDEVICE,
+            Self::NuriteoSeccomp(_) => nr::NURITEO_SECCOMP,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -8630,6 +8657,11 @@ pub(super) fn decode_args<'f>(
             newpath: r.path(a[3])?,
             flags: RenameFlags::decode(a[4])?,
         }),
+        nr::SECCOMP => Syscall::Seccomp(SeccompArgs {
+            operation: uint(a[0]),
+            flags: uint(a[1]),
+            args: r.input(a[2], len(a[3]))?,
+        }),
         nr::GETRANDOM => Syscall::Getrandom(GetrandomArgs {
             buf: r.output(a[0], len(a[1]))?,
             flags: GetrandomFlags::decode(a[2])?,
@@ -8730,6 +8762,9 @@ pub(super) fn decode_args<'f>(
             name: r.path(a[2])?,
             index: uint(a[3]),
             out: r.output(a[4], len(a[5]))?,
+        }),
+        nr::NURITEO_SECCOMP => Syscall::NuriteoSeccomp(NuriteoSeccompArgs {
+            data: r.input(a[0], len(a[1]))?,
         }),
         other => Syscall::Unimplemented(other),
     })

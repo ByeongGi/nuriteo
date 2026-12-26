@@ -143,12 +143,14 @@ const RESERVED_COUNT = 16;
 const HELD = 17;
 /** Where the set of pages the program may not read is (elf/guard.ts), or 0 before the first. */
 const GUARD = 18;
+/** Whether a thread of the process has a seccomp mode, so that calls are brought to it first. */
+const SCREENED = 19;
 /**
  * Counts of futex wakes, by address: a waiter that was between two looks at the clock when a
  * wake came finds its count changed. Addresses share counts, which wakes a waiter early at
  * worst, as a futex waiter must expect.
  */
-const WAKES = 19;
+const WAKES = 20;
 const WAKE_COUNTS = 256;
 const RANGES = WAKES + WAKE_COUNTS;
 /**
@@ -229,6 +231,18 @@ export class Space {
 
   set reportCalls(value: boolean) {
     Atomics.store(this.#state, REPORT_CALLS, value ? 1 : 0);
+  }
+
+  /**
+   * Whether calls are brought to the kernel's seccomp before they are made. Set for the whole
+   * process when one thread takes a mode: a thread without one is answered that it may go on.
+   */
+  get screened(): boolean {
+    return Atomics.load(this.#state, SCREENED) !== 0;
+  }
+
+  set screened(value: boolean) {
+    Atomics.store(this.#state, SCREENED, value ? 1 : 0);
   }
 
   /** The page of the table of shared file mappings, or 0 when none was made. */
