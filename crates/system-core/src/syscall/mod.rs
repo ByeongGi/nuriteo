@@ -318,6 +318,7 @@ impl Cx<'_> {
             Syscall::Syslog(a) => cx.syslog(a.action, a.buf),
             Syscall::Getrusage(a) => cx.getrusage(a.who, a.usage),
             Syscall::Swapon(_) | Syscall::Swapoff(_) => cx.swap(),
+            Syscall::Reboot(a) => cx.reboot(a.magic, a.magic2, a.cmd),
             Syscall::ClockGettime(a) => cx.clock_gettime(a.clockid, a.tp),
             Syscall::ClockGetres(a) => cx.clock_getres(a.clockid, a.res),
             Syscall::Gettimeofday(a) => cx.gettimeofday(a.tv, a.tz),

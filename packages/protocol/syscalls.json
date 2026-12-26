@@ -5453,7 +5453,31 @@
     {
       "name": "reboot",
       "nr": 142,
-      "status": "not_planned"
+      "status": "implemented",
+      "doc": "by a process with CAP_SYS_BOOT, with the magic numbers of Linux. RESTART, RESTART2, HALT and POWER_OFF end every process with SIGKILL, as they end the processes of a container; nothing starts them again. CAD_ON and CAD_OFF do nothing. KEXEC, SW_SUSPEND and unknown commands are EINVAL",
+      "args": [
+        {
+          "name": "magic",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "magic2",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "cmd",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "arg",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "setregid",
@@ -5898,7 +5922,7 @@
       "name": "getrusage",
       "nr": 165,
       "status": "implemented",
-      "doc": "CPU time of the process, its waited-for children or the calling thread, as user time; the other fields are zero",
+      "doc": "CPU time of the process, its waited-for children or the calling thread, as user time, and for the process or the thread the times it waited in a call (ru_nvcsw); the other fields are zero",
       "args": [
         {
           "name": "who",

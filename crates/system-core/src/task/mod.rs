@@ -395,6 +395,8 @@ pub(crate) struct Process {
     pub(crate) tty_old_pgrp: Option<Pid>,
     /// CPU time of the threads that ended.
     pub(crate) ended_cpu: Timespec,
+    /// Times its ended threads parked.
+    pub(crate) ended_parks: u64,
     /// CPU time of the children this process waited for, and of theirs: `cutime`.
     pub(crate) children_cpu: Timespec,
     pub(crate) timers: timer::Timers,
@@ -499,6 +501,7 @@ impl Tasks {
                 ctty: None,
                 tty_old_pgrp: None,
                 ended_cpu: Timespec::default(),
+                ended_parks: 0,
                 children_cpu: Timespec::default(),
                 timers: timer::Timers::default(),
             },
@@ -550,6 +553,7 @@ impl Tasks {
             ctty: from.ctty.clone(),
             tty_old_pgrp: None,
             ended_cpu: Timespec::default(),
+            ended_parks: 0,
             children_cpu: Timespec::default(),
             timers: timer::Timers::default(),
         };
@@ -581,6 +585,7 @@ impl Tasks {
             .get_mut(removed.pid)
             .expect("tasks belong to processes");
         process.ended_cpu = crate::time::add(process.ended_cpu, removed.cpu.used(now));
+        process.ended_parks += removed.cpu.parks;
         process.tasks.retain(|other| *other != task);
         process.tasks.is_empty()
     }

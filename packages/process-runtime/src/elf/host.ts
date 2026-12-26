@@ -2690,6 +2690,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.setdomainname, nameOfSystem(NR.setdomainname)],
   [NR.syslog, syslog],
   [NR.swapon, pass(NR.swapon, "path", "i")],
+  [NR.reboot, pass(NR.reboot, "u", "u", "u", "l")],
   [NR.swapoff, pass(NR.swapoff, "path")],
   [NR.umask, pass(NR.umask, "u")],
   [

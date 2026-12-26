@@ -6,9 +6,9 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 217 |
+| implemented | 218 |
 | enosys | 87 |
-| not_planned | 13 |
+| not_planned | 12 |
 
 ## Extension calls
 
@@ -172,7 +172,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 139 | `rt_sigreturn` | enosys |
 | 140 | `setpriority` | implemented |
 | 141 | `getpriority` | implemented |
-| 142 | `reboot` | not_planned |
+| 142 | `reboot` | implemented |
 | 143 | `setregid` | implemented |
 | 144 | `setgid` | implemented |
 | 145 | `setreuid` | implemented |

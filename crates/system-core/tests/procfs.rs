@@ -658,3 +658,23 @@ fn sys_counts_the_cpus_and_is_a_filesystem_of_its_own() {
         "Linux\n"
     );
 }
+
+#[test]
+fn getrusage_counts_the_times_a_thread_waited_as_status_does() {
+    let mut session = Session::new();
+    let pid = session.kernel.pid_of(session.task).expect("alive").as_u32();
+    let waits = |session: &mut Session, who: i64| {
+        let mut frame = FrameBuilder::new(nr::GETRUSAGE, 1);
+        frame.arg(0, who).output(1, 144);
+        let (ret, out) = session.run(&frame);
+        assert_eq!(ret, 0);
+        u64::from_le_bytes(out[128..136].try_into().expect("eight bytes"))
+    };
+    let lines = status(&mut session, pid);
+    let counted: u64 = value(&lines, "voluntary_ctxt_switches")
+        .parse()
+        .expect("a count");
+    assert_eq!(waits(&mut session, 0), counted, "RUSAGE_SELF");
+    assert_eq!(waits(&mut session, 1), counted, "RUSAGE_THREAD");
+    assert_eq!(waits(&mut session, -1), 0, "no child was waited for");
+}

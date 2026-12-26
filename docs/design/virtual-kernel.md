@@ -338,10 +338,14 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
 - `setfsuid`, `setfsgid`: 파일 접근을 검사하는 사용자와 그룹이다. 실효 id가 바뀔 때마다 그것을 따르고, 따로 정하면 경로 탐색, 파일 생성과 소유, 확장 속성이 그 id로 검사된다(`Cred::for_files`). 호출은 바꾸지 못해도 오류 없이 이전 값을 돌려준다. root가 파일에 대해 다른 사용자가 되면 파일에 대한 권능(`CAP_DAC_OVERRIDE` 등)을 잃는다.
 - `personality`: 값을 간직하고 자식이 물려받는다. 프로그램의 실행에는 영향이 없다.
 - `syslog`: 커널 로그는 부팅 때 쓴 한 줄이다. 전부 읽기와 버퍼 크기는 누구나, 나머지는 `CAP_SYSLOG`가 있어야 한다. 메시지를 기다리는 읽기는 0을 돌려준다.
-- `getrusage`: 프로세스, 기다린 자식들, 호출한 스레드의 CPU 시간을 사용자 시간으로 준다. 나머지 항목은 0이다.
+- `getrusage`: 프로세스, 기다린 자식들, 호출한 스레드의 CPU 시간을 사용자 시간으로 준다. 프로세스와 스레드에는 호출 안에서 기다린 횟수(`ru_nvcsw`)도 준다. `/proc/<pid>/status`의 `voluntary_ctxt_switches`와 같은 수다. 나머지 항목은 0이다. 메모리와 페이지 폴트는 실행기의 것이어서 커널이 모른다.
 - `swapon`, `swapoff`: 스왑이 없다. 권한이 없으면 `EPERM`, 있으면 `EINVAL`이다.
 - `clock_settime`, `settimeofday`, `adjtimex`, `clock_adjtime`: 벽시계는 이 커널의 것이다. 호스트 시계보다 얼마나 앞서는지를 기억하고(`time::WallClock`), `CAP_SYS_TIME`이 있는 프로세스가 정한다. 호스트의 시계는 건드리지 않는다. `CLOCK_REALTIME`만 정할 수 있고 다른 시계는 `EINVAL`이다. Linux처럼 시각이 유효한지를 먼저 보고 권한을 본다. 시계가 정해지면 벽시계의 절대 시각에 맞춘 timerfd와 POSIX 타이머가 함께 움직이고, `TFD_TIMER_CANCEL_ON_SET`을 건 timerfd의 다음 `read`는 `ECANCELED`다. 이미 자고 있는 절대 시각 `clock_nanosleep`과 시한이 있는 futex, 메시지 큐 대기는 움직이지 않는다. `adjtimex`는 누구나 읽고, 바꾸는 것은 관리자다. 바꾼 값(주파수, 상태, 틱)은 기억해 돌려줄 뿐이고 `ADJ_SETOFFSET`만 시계를 옮긴다. 시계를 서서히 맞추는 일(slew)은 없다. 시간대(`tz`)는 기억해 `gettimeofday`가 돌려준다.
-- `reboot`, 키링, 쿼터, NUMA 호출은 `ENOSYS`이다. 시각 설정(`clock_settime`, `settimeofday`, `adjtimex`)은 `CAP_SYS_TIME`이 있는 프로세스가 한다.
+- `reboot`: `CAP_SYS_BOOT`이 있는 프로세스가 Linux의 매직 넘버와 함께 부른다. 권한을 먼저 보고(`EPERM`) 매직 넘버와 명령을 본다(`EINVAL`). 재시작, 정지, 전원 끄기는 Linux가 컨테이너 안에서 하듯 모든 프로세스를 `SIGKILL`로 끝낸다. 부른 프로세스도 끝난다. 커널의 init(pid 1)은 남고, 다시 시작하는 일은 호스트의 몫이다. Ctrl-Alt-Del 설정(`CAD_ON`, `CAD_OFF`)은 받고 아무 일도 하지 않는다. `KEXEC`과 `SW_SUSPEND`는 `EINVAL`이다.
+- init: pid 1은 커널이 가진 프로세스이고 프로그램이 아니다. 부모를 잃은 프로세스는 init의 자식이 되고, 그렇게 끝난 프로세스는 기다리는 이 없이 곧 사라진다. init은 시그널로 끝나지 않는다.
+- 키링(`add_key`, `request_key`, `keyctl`), 쿼터(`quotactl`, `quotactl_fd`), NUMA(`mbind`, `get_mempolicy`, `set_mempolicy`, `migrate_pages`, `move_pages`) 호출은 `ENOSYS`이다. 그 기능 없이(`CONFIG_KEYS`, `CONFIG_QUOTA`, `CONFIG_NUMA`) 빌드한 Linux가 내는 값이고, 프로그램은 이 값을 보고 기능 없이 간다.
+- `rseq`, `membarrier`: `ENOSYS`이다. 등록만 받는 `rseq`는 두지 않는다. `rseq`를 믿는 프로그램은 같은 CPU 번호를 받은 스레드가 동시에 돌지 않고 선점되면 커널이 임계 구간을 되돌린다고 여기는데, 스레드는 호스트의 워커여서 커널이 그 둘을 지킬 수 없다. `membarrier`도 다른 워커에 메모리 장벽을 강제할 방법이 없다. `ENOSYS`는 그 기능 없이 빌드한 Linux의 값이어서 glibc는 `rseq` 없이 가고 musl은 `membarrier` 대신 시그널로 스레드를 맞춘다.
+- 프로세스에 온 시그널은 그것을 막지 않은 스레드가 받는다. 주 스레드가 막지 않았으면 주 스레드이고, 아니면 막지 않은 첫 스레드다(`task/control.rs`의 `picks`). 모두가 막았으면 프로세스에 남아 있다가 마스크를 푼 스레드나 `sigtimedwait`로 기다리는 스레드가 가져간다.
 
 ### 6.11 System V IPC
 

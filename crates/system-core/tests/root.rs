@@ -814,3 +814,46 @@ fn writing_a_file_takes_its_set_id_bits_unless_root_writes() {
     assert_eq!(raw(&mut kernel, user, nr::FTRUNCATE, &[fd, 1]), 0);
     assert_eq!(stat(&mut kernel, root, "/owned").st_mode & 0o7777, 0o775);
 }
+
+#[test]
+fn reboot_is_roots_and_ends_every_process() {
+    const MAGIC: i64 = 0xfee1_dead;
+    const MAGIC2: i64 = 672_274_793;
+    const CAD_OFF: i64 = 0;
+    const POWER_OFF: i64 = 0x4321_fedc;
+    let (mut kernel, user, root) = boot();
+    assert_eq!(
+        raw(&mut kernel, user, nr::REBOOT, &[MAGIC, MAGIC2, POWER_OFF]),
+        errno(Errno::EPERM)
+    );
+    assert_eq!(
+        raw(&mut kernel, user, nr::REBOOT, &[1, 2, 3]),
+        errno(Errno::EPERM),
+        "who asks comes before what is asked"
+    );
+    assert_eq!(
+        raw(&mut kernel, root, nr::REBOOT, &[MAGIC, 7, POWER_OFF]),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        raw(&mut kernel, root, nr::REBOOT, &[MAGIC, MAGIC2, 0x1111]),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        raw(&mut kernel, root, nr::REBOOT, &[MAGIC, MAGIC2, CAD_OFF]),
+        0
+    );
+    assert!(kernel.pid_of(user).is_some() && kernel.pid_of(root).is_some());
+
+    // The call that stops the machine never comes back to its caller, and nobody else is left.
+    let mut frame = FrameBuilder::new(nr::REBOOT, 1);
+    frame.arg(0, MAGIC).arg(1, MAGIC2).arg(2, POWER_OFF);
+    let _ = kernel.submit(root, system_core::wait::Slot::Sync, frame.build());
+    assert_eq!(kernel.pid_of(root), None);
+    assert_eq!(kernel.pid_of(user), None);
+    // The kernel's own init stays, for the host to start processes under again.
+    let again = kernel
+        .create_process_as(Pid::INIT, ProcessImage::default(), false)
+        .expect("init exists");
+    assert!(kernel.pid_of(again).is_some());
+}

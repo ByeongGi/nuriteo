@@ -820,7 +820,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::RT_SIGRETURN => ("rt_sigreturn", Status::Enosys, false),
         nr::SETPRIORITY => ("setpriority", Status::Implemented, false),
         nr::GETPRIORITY => ("getpriority", Status::Implemented, false),
-        nr::REBOOT => ("reboot", Status::NotPlanned, false),
+        nr::REBOOT => ("reboot", Status::Implemented, false),
         nr::SETREGID => ("setregid", Status::Implemented, false),
         nr::SETGID => ("setgid", Status::Implemented, false),
         nr::SETREUID => ("setreuid", Status::Implemented, false),
@@ -6049,6 +6049,19 @@ pub struct GetpriorityArgs {
     pub who: i32,
 }
 
+/// Arguments of `reboot`.
+#[derive(Debug)]
+pub struct RebootArgs {
+    /// `magic` argument.
+    pub magic: u32,
+    /// `magic2` argument.
+    pub magic2: u32,
+    /// `cmd` argument.
+    pub cmd: u32,
+    /// `arg` argument.
+    pub arg: i64,
+}
+
 /// Arguments of `setregid`.
 #[derive(Debug)]
 pub struct SetregidArgs {
@@ -7287,6 +7300,8 @@ pub enum Syscall<'f> {
     Setpriority(SetpriorityArgs),
     /// `getpriority` (141).
     Getpriority(GetpriorityArgs),
+    /// `reboot` (142).
+    Reboot(RebootArgs),
     /// `setregid` (143).
     Setregid(SetregidArgs),
     /// `setgid` (144).
@@ -7612,6 +7627,7 @@ impl Syscall<'_> {
             Self::RtSigqueueinfo(_) => nr::RT_SIGQUEUEINFO,
             Self::Setpriority(_) => nr::SETPRIORITY,
             Self::Getpriority(_) => nr::GETPRIORITY,
+            Self::Reboot(_) => nr::REBOOT,
             Self::Setregid(_) => nr::SETREGID,
             Self::Setgid(_) => nr::SETGID,
             Self::Setreuid(_) => nr::SETREUID,
@@ -8276,6 +8292,12 @@ pub(super) fn decode_args<'f>(
         nr::GETPRIORITY => Syscall::Getpriority(GetpriorityArgs {
             which: sint(a[0]),
             who: sint(a[1]),
+        }),
+        nr::REBOOT => Syscall::Reboot(RebootArgs {
+            magic: uint(a[0]),
+            magic2: uint(a[1]),
+            cmd: uint(a[2]),
+            arg: a[3],
         }),
         nr::SETREGID => Syscall::Setregid(SetregidArgs {
             rgid: owner_id(a[0]),
