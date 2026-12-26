@@ -1640,7 +1640,9 @@ static int use_limits(void) {
   printf("3000 more: %zd, signals %d\n", write(fd, block, sizeof block), (int)over_size);
   ssize_t more = write(fd, block, sizeof block);
   printf("at the limit: %zd %s, signals %d\n", more, strerror(errno), (int)over_size);
-  printf("ftruncate past it: %s, signals %d\n", outcome(ftruncate(fd, 8192)), (int)over_size);
+  /* The call is made before its signal is counted: C does not order a call's arguments. */
+  const char *past = outcome(ftruncate(fd, 8192));
+  printf("ftruncate past it: %s, signals %d\n", past, (int)over_size);
   printf("ftruncate inside it: %s\n", outcome(ftruncate(fd, 100)));
   close(fd);
   unlink(path);
