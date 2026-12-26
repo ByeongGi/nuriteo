@@ -370,3 +370,108 @@ fn fallocate_grows_a_file_and_writes_zeros_and_reserves_nothing() {
         errno(Errno::EBADF)
     );
 }
+
+fn close(kernel: &mut Kernel, task: TaskId, fd: i64) {
+    let mut frame = FrameBuilder::new(nr::CLOSE, 1);
+    frame.arg(0, fd);
+    assert_eq!(call(kernel, task, &frame).0, 0);
+}
+
+fn ofd(kernel: &mut Kernel, task: TaskId, fd: i64, kind: u32, start: i64, len: i64) -> i64 {
+    lock(kernel, task, fd, fcntl::F_OFD_SETLK, kind, start, len).0
+}
+
+#[test]
+fn a_lock_of_an_open_file_description_is_its_own_and_ends_with_it() {
+    let (mut kernel, a, b) = boot();
+    // Two descriptions in one process, and a second descriptor of the first.
+    let (one, two) = (open_rw(&mut kernel, a), open_rw(&mut kernel, a));
+    let mut dup = FrameBuilder::new(nr::DUP, 1);
+    dup.arg(0, one);
+    let copy = call(&mut kernel, a, &dup).0;
+    assert!(copy >= 0);
+    assert_eq!(ofd(&mut kernel, a, one, fcntl::F_WRLCK, 0, 10), 0);
+    // The other description of the same process is another owner; a descriptor of the same
+    // description is the owner, and so replaces the lock.
+    assert_eq!(
+        ofd(&mut kernel, a, two, fcntl::F_RDLCK, 5, 1),
+        errno(Errno::EAGAIN)
+    );
+    assert_eq!(ofd(&mut kernel, a, copy, fcntl::F_RDLCK, 0, 10), 0);
+    assert_eq!(ofd(&mut kernel, a, two, fcntl::F_RDLCK, 5, 1), 0);
+    assert_eq!(
+        ofd(&mut kernel, a, copy, fcntl::F_WRLCK, 0, 10),
+        errno(Errno::EAGAIN)
+    );
+    assert_eq!(ofd(&mut kernel, a, two, fcntl::F_UNLCK, 0, 0), 0);
+    assert_eq!(ofd(&mut kernel, a, copy, fcntl::F_WRLCK, 0, 10), 0);
+    // The process's own record lock is another owner too, and another process's.
+    assert_eq!(
+        set(&mut kernel, a, two, fcntl::F_WRLCK, 0, 1),
+        errno(Errno::EAGAIN),
+        "the process that took it, through another description"
+    );
+    let fb = open_rw(&mut kernel, b);
+    assert_eq!(
+        set(&mut kernel, b, fb, fcntl::F_RDLCK, 9, 1),
+        errno(Errno::EAGAIN)
+    );
+    // Asked what is in the way, a process is told a lock with no process: -1.
+    let (ret, found) = lock(&mut kernel, b, fb, fcntl::F_GETLK, fcntl::F_WRLCK, 0, 0);
+    assert_eq!(
+        (ret, found.l_type, found.l_start, found.l_len, found.l_pid),
+        (0, 1, 0, 10, -1)
+    );
+    let (ret, found) = lock(
+        &mut kernel,
+        a,
+        copy,
+        fcntl::F_OFD_GETLK,
+        fcntl::F_WRLCK,
+        0,
+        0,
+    );
+    assert_eq!(
+        (ret, u32::try_from(found.l_type)),
+        (0, Ok(fcntl::F_UNLCK)),
+        "its own"
+    );
+    // A field Linux wants clear.
+    let mut bad = vec![0; Flock::SIZE];
+    Flock {
+        l_type: i16::try_from(fcntl::F_RDLCK).expect("a lock type"),
+        l_whence: 0,
+        l_start: 0,
+        l_len: 1,
+        l_pid: 7,
+    }
+    .encode(&mut bad);
+    let mut wrong = FrameBuilder::new(nr::NURITEO_FCNTL_LOCK, 1);
+    wrong
+        .arg(0, one)
+        .arg(1, i64::from(fcntl::F_OFD_SETLK))
+        .input(2, &bad)
+        .output(3, Flock::SIZE);
+    assert_eq!(call(&mut kernel, a, &wrong).0, errno(Errno::EINVAL));
+
+    // Closing another descriptor of the file drops the process's locks, and not this one;
+    // closing one of the description's two leaves it; closing the last ends it.
+    close(&mut kernel, a, two);
+    assert_eq!(
+        set(&mut kernel, b, fb, fcntl::F_RDLCK, 9, 1),
+        errno(Errno::EAGAIN)
+    );
+    close(&mut kernel, a, one);
+    assert_eq!(
+        set(&mut kernel, b, fb, fcntl::F_RDLCK, 9, 1),
+        errno(Errno::EAGAIN)
+    );
+    // A process waits for it, and is let in when the description closes.
+    let waiting = frame(fb, fcntl::F_SETLKW, fcntl::F_WRLCK, 0, 10);
+    assert!(matches!(
+        kernel.submit(b, Slot::Sync, waiting),
+        SysOutcome::Blocked
+    ));
+    close(&mut kernel, a, copy);
+    assert_eq!(finished(&mut kernel), vec![(b, 0)]);
+}

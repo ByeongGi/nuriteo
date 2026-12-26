@@ -516,7 +516,18 @@ export const SYSCALL_FLAGS = Object.freeze({
     "F_SETLKW": 7,
     "F_RDLCK": 0,
     "F_WRLCK": 1,
-    "F_UNLCK": 2
+    "F_UNLCK": 2,
+    "F_OFD_GETLK": 36,
+    "F_OFD_SETLK": 37,
+    "F_OFD_SETLKW": 38,
+    "F_ADD_SEALS": 1033,
+    "F_GET_SEALS": 1034,
+    "F_SEAL_SEAL": 1,
+    "F_SEAL_SHRINK": 2,
+    "F_SEAL_GROW": 4,
+    "F_SEAL_WRITE": 8,
+    "F_SEAL_FUTURE_WRITE": 16,
+    "F_SEAL_EXEC": 32
   }),
   "seek": Object.freeze({
     "SEEK_SET": 0,

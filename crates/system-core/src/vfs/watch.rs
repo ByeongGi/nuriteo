@@ -282,6 +282,7 @@ impl Vfs {
             let id = InodeId { mount, ino };
             self.last_link.remove(&id);
             self.xattrs.remove(&id);
+            self.seals.remove(&id);
             self.fifos.remove(&id);
             let node = Vnode::Inode(id);
             if !self.watches.marks.contains_key(&node) {

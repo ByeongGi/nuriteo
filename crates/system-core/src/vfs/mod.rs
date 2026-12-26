@@ -451,6 +451,8 @@ pub(crate) struct Vfs {
     pub(crate) log: Vec<u8>,
     /// Extended attributes, by inode and name, for as long as the inode lives.
     pub(crate) xattrs: BTreeMap<InodeId, BTreeMap<Vec<u8>, Vec<u8>>>,
+    /// The seals (`F_SEAL_*`) of the files `memfd_create` made; no other file has an entry.
+    pub(crate) seals: BTreeMap<InodeId, u32>,
     /// The open timerfds, which the tick expires.
     pub(crate) timerfds: crate::file::timerfd::TimerFds,
     /// The open pidfds, which are told when their process ends.
@@ -502,6 +504,7 @@ impl Vfs {
             )
             .into_bytes(),
             xattrs: BTreeMap::new(),
+            seals: BTreeMap::new(),
             timerfds: crate::file::timerfd::TimerFds::default(),
             pidfds: crate::file::signalfd::PidFds::default(),
             pending_now: Rc::new(Cell::new(0)),
@@ -1127,6 +1130,15 @@ impl Vfs {
         data: &[u8],
         now: Timespec,
     ) -> Result<(), Errno> {
+        if let Some(seals) = self.seals.get(&id).copied() {
+            let grows = off.saturating_add(data.len() as u64) > self.inode_attr(id).size;
+            if seals & (crate::abi::fcntl::F_SEAL_WRITE | crate::abi::fcntl::F_SEAL_FUTURE_WRITE)
+                != 0
+                || (grows && seals & crate::abi::fcntl::F_SEAL_GROW != 0)
+            {
+                return Err(Errno::EPERM);
+            }
+        }
         self.store_mut(id.mount)
             .write(id.ino, off, data, stored_time(now))
             .map_err(store_errno)
@@ -1137,6 +1149,14 @@ impl Vfs {
     /// # Errors
     /// `ENOSPC` when memory cannot hold the bytes.
     pub(crate) fn truncate(&mut self, id: InodeId, len: u64, now: Timespec) -> Result<(), Errno> {
+        if let Some(seals) = self.seals.get(&id).copied() {
+            let size = self.inode_attr(id).size;
+            if (len < size && seals & crate::abi::fcntl::F_SEAL_SHRINK != 0)
+                || (len > size && seals & crate::abi::fcntl::F_SEAL_GROW != 0)
+            {
+                return Err(Errno::EPERM);
+            }
+        }
         self.store_mut(id.mount)
             .truncate(id.ino, len, stored_time(now))
             .map_err(store_errno)

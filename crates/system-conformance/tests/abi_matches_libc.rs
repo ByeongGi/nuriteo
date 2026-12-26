@@ -508,6 +508,17 @@ fn flag_values_match_libc() {
     assert_eq!(abi::fcntl::F_RDLCK, libc::F_RDLCK as u32, "F_RDLCK");
     assert_eq!(abi::fcntl::F_WRLCK, libc::F_WRLCK as u32, "F_WRLCK");
     assert_eq!(abi::fcntl::F_UNLCK, libc::F_UNLCK as u32, "F_UNLCK");
+    assert_eq!(abi::fcntl::F_OFD_GETLK, libc::F_OFD_GETLK as u32, "F_OFD_GETLK");
+    assert_eq!(abi::fcntl::F_OFD_SETLK, libc::F_OFD_SETLK as u32, "F_OFD_SETLK");
+    assert_eq!(abi::fcntl::F_OFD_SETLKW, libc::F_OFD_SETLKW as u32, "F_OFD_SETLKW");
+    assert_eq!(abi::fcntl::F_ADD_SEALS, libc::F_ADD_SEALS as u32, "F_ADD_SEALS");
+    assert_eq!(abi::fcntl::F_GET_SEALS, libc::F_GET_SEALS as u32, "F_GET_SEALS");
+    assert_eq!(abi::fcntl::F_SEAL_SEAL, libc::F_SEAL_SEAL as u32, "F_SEAL_SEAL");
+    assert_eq!(abi::fcntl::F_SEAL_SHRINK, libc::F_SEAL_SHRINK as u32, "F_SEAL_SHRINK");
+    assert_eq!(abi::fcntl::F_SEAL_GROW, libc::F_SEAL_GROW as u32, "F_SEAL_GROW");
+    assert_eq!(abi::fcntl::F_SEAL_WRITE, libc::F_SEAL_WRITE as u32, "F_SEAL_WRITE");
+    assert_eq!(abi::fcntl::F_SEAL_FUTURE_WRITE, libc::F_SEAL_FUTURE_WRITE as u32, "F_SEAL_FUTURE_WRITE");
+    assert_eq!(abi::fcntl::F_SEAL_EXEC, libc::F_SEAL_EXEC as u32, "F_SEAL_EXEC");
     assert_eq!(abi::seek::SEEK_SET, libc::SEEK_SET as u32, "SEEK_SET");
     assert_eq!(abi::seek::SEEK_CUR, libc::SEEK_CUR as u32, "SEEK_CUR");
     assert_eq!(abi::seek::SEEK_END, libc::SEEK_END as u32, "SEEK_END");
