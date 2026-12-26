@@ -2034,7 +2034,56 @@ function openat2(host: ElfHost): number {
   const path = input(host.cstring(host.ptr(1)));
   if ((Number(resolve) & RESOLVE.cached) !== 0) return -ERRNO.EAGAIN;
   if (resolve !== 0n) return -ERRNO.ENOSYS;
+  const own = ownMaps(host, path.bytes, openFlagsIn(wanted));
+  if (own !== undefined) return own;
   return host.invoke(NR.openat, [host.int(0), path, openFlagsIn(wanted), Number(mode)]);
+}
+
+const PROC = new TextEncoder().encode("/proc/");
+/** Where the name of a mapping starts in a line of `/proc/<pid>/maps`. */
+const MAPS_NAME_COLUMN = 73;
+
+/**
+ * The lines of `/proc/<pid>/maps` for this process: the ranges it has mapped, with the heap and
+ * the main thread's stack named. The machine has no page protection, so what is mapped is read,
+ * written and run; what is only reserved has no access.
+ */
+function mapsOf(host: ElfHost): Uint8Array {
+  const [heapStart, heapEnd] = host.space.breaks;
+  const stackTop = host.machine.size - PAGE;
+  const named: readonly (readonly [number, number, string])[] = [
+    [heapStart, heapEnd, "[heap]"],
+    [stackTop - STACK_SIZE, stackTop, "[stack]"]
+  ];
+  const cuts = named.flatMap(([start, end]) => [start, end]);
+  const hex = (addr: number): string => addr.toString(16).padStart(8, "0");
+  let text = "";
+  for (const [start, end, reserved] of host.space.mapped) {
+    // A range that holds a named one is told in pieces: the name is of its own lines.
+    const edges = [start, ...cuts.filter((cut) => cut > start && cut < end).sort((a, b) => a - b), end];
+    for (let index = 0; index + 1 < edges.length; index += 1) {
+      const [from, to] = [edges[index] ?? start, edges[index + 1] ?? end];
+      const name = named.find(([low, high]) => from >= low && to <= high && high > low)?.[2];
+      const line = `${hex(from)}-${hex(to)} ${reserved ? "---p" : "rwxp"} 00000000 00:00 0`;
+      text += name === undefined ? `${line}\n` : `${line.padEnd(MAPS_NAME_COLUMN)}${name}\n`;
+    }
+  }
+  return new TextEncoder().encode(text);
+}
+
+/**
+ * Opens the process's own `/proc/<pid>/maps` when `path` names it and `flags` only read: the
+ * kernel holds the file, and this runner, which has the address space, says what is in it.
+ * Undefined for every other path.
+ */
+function ownMaps(host: ElfHost, path: Uint8Array, flags: number): number | undefined {
+  if (path.length < PROC.length || PROC.some((byte, index) => path[index] !== byte)) return undefined;
+  if ((flags & (O.O_ACCMODE | O.O_PATH | O.O_DIRECTORY)) !== 0) return undefined;
+  const name = new TextDecoder().decode(path.subarray(0, path.length - 1));
+  const own = ["/proc/self/maps", "/proc/thread-self/maps", `/proc/${host.sys.getpid()}/maps`];
+  if (!own.includes(name)) return undefined;
+  const maps = mapsOf(host);
+  return host.invoke(NR.nuriteo_maps, [input(maps), maps.length, (flags & O.O_CLOEXEC) === 0 ? 0 : 1]);
 }
 
 /** `struct futex_waitv`: the value, the address, the flags and a word that must be zero. */
@@ -2548,8 +2597,11 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.fchown, pass(NR.fchown, "i", "u", "u")],
   [
     NR.openat,
-    (host) =>
-      host.invoke(NR.openat, [host.int(0), input(host.cstring(host.ptr(1))), openFlagsIn(host.int(2)), host.uint(3)])
+    (host) => {
+      const path = host.cstring(host.ptr(1));
+      const flags = openFlagsIn(host.int(2));
+      return ownMaps(host, path, flags) ?? host.invoke(NR.openat, [host.int(0), input(path), flags, host.uint(3)]);
+    }
   ],
   [NR.close, pass(NR.close, "i")],
   [NR.close_range, pass(NR.close_range, "u", "u", "u")],

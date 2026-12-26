@@ -135,6 +135,20 @@ impl Cx<'_> {
         opened
     }
 
+    /// The caller's `/proc/<pid>/maps`, open for reading, with the lines its runner wrote.
+    pub(super) fn open_maps(&mut self, maps: &[u8], cloexec: u32) -> SysResult {
+        let node = crate::vfs::ProcNode::maps_of(self.pid);
+        let cloexec = if cloexec == 0 {
+            Cloexec::Keep
+        } else {
+            Cloexec::Close
+        };
+        let kind = FileKind::Proc(node, maps.to_vec().into());
+        let fd = self.install(kind, OpenFlags::from_bits(open::O_RDONLY), cloexec)?;
+        self.vfs.notify_path(Vnode::Proc(node), inotify::IN_OPEN);
+        Ok(fd)
+    }
+
     /// Opens a resolved node with `flags`, as Linux `do_open` and `may_open` do.
     fn open_node(&mut self, node: Vnode, flags: OpenFlags, created: bool) -> SysResult {
         let attr = self.walker().attr(node);

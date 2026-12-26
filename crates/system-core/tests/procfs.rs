@@ -678,3 +678,40 @@ fn getrusage_counts_the_times_a_thread_waited_as_status_does() {
     assert_eq!(waits(&mut session, 1), counted, "RUSAGE_THREAD");
     assert_eq!(waits(&mut session, -1), 0, "no child was waited for");
 }
+
+#[test]
+fn maps_is_empty_until_the_runner_of_the_process_says_what_it_holds() {
+    let mut session = Session::new();
+    let pid = session.kernel.pid_of(session.task).expect("alive").as_u32();
+    let listed = session.list("/proc/self");
+    assert!(listed.iter().any(|(name, _)| name == "maps"), "{listed:?}");
+    // The kernel does not have the address space: read as any other file, it holds nothing.
+    assert_eq!(text(&mut session, &format!("/proc/{pid}/maps")), "");
+    assert_eq!(
+        session.open("/proc/self/maps", open::O_WRONLY),
+        errno(Errno::EACCES)
+    );
+
+    let lines = b"00010000-00020000 rwxp 00000000 00:00 0\n";
+    let mut maps = FrameBuilder::new(nr::NURITEO_MAPS, 1);
+    maps.input(0, lines)
+        .arg(1, common::len(lines.len()))
+        .arg(2, 1);
+    let fd = session.ret(&maps);
+    assert!(fd >= 0, "nuriteo_maps: {fd}");
+    let mut read = FrameBuilder::new(nr::READ, 1);
+    read.arg(0, fd).output(1, 256).arg(2, 256);
+    let (count, out) = session.run(&read);
+    assert_eq!(&out[..usize::try_from(count).expect("read")], lines);
+    // It is the file of that name, open for reading only, and closed on exec as asked.
+    assert_eq!(
+        session.readlink(&format!("/proc/self/fd/{fd}")),
+        Ok(format!("/proc/{pid}/maps").into_bytes())
+    );
+    let mut write = FrameBuilder::new(nr::WRITE, 1);
+    write.arg(0, fd).input(1, b"x").arg(2, 1);
+    assert_eq!(session.ret(&write), errno(Errno::EBADF));
+    let mut flags = FrameBuilder::new(nr::FCNTL, 1);
+    flags.arg(0, fd).arg(1, 1);
+    assert_eq!(session.ret(&flags), 1, "F_GETFD: FD_CLOEXEC");
+}

@@ -175,6 +175,9 @@ pub(crate) enum PidNode {
     Exe,
     Fds,
     Fd(u32),
+    /// The address space, which the process's runner has: empty unless the process reads its
+    /// own, when its runner says what it holds (`nuriteo_maps`).
+    Maps,
     Mounts,
     Stat,
     Status,
@@ -189,12 +192,13 @@ const INFOS: [(&[u8], ProcInfo); 6] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 8] = [
+const PID_ENTRIES: [(&[u8], PidNode); 9] = [
     (b"cmdline", PidNode::Cmdline),
     (b"cwd", PidNode::Cwd),
     (b"environ", PidNode::Environ),
     (b"exe", PidNode::Exe),
     (b"fd", PidNode::Fds),
+    (b"maps", PidNode::Maps),
     (b"mounts", PidNode::Mounts),
     (b"stat", PidNode::Stat),
     (b"status", PidNode::Status),
@@ -231,6 +235,11 @@ pub(crate) struct SystemInfo {
 }
 
 impl ProcNode {
+    /// `/proc/<pid>/maps`.
+    pub(crate) fn maps_of(pid: Pid) -> Self {
+        Self::Pid(pid, PidNode::Maps)
+    }
+
     pub(crate) fn parent(self) -> Self {
         match self {
             Self::Root
@@ -283,6 +292,7 @@ impl ProcNode {
                 _,
                 PidNode::Cmdline
                 | PidNode::Environ
+                | PidNode::Maps
                 | PidNode::Mounts
                 | PidNode::Stat
                 | PidNode::Status,
@@ -321,6 +331,7 @@ impl PidNode {
             Self::Environ => 7,
             Self::Mounts => 8,
             Self::Status => 9,
+            Self::Maps => 10,
         }
     }
 }
@@ -358,7 +369,11 @@ impl Walker<'_> {
             ProcNode::Info(_)
             | ProcNode::Pid(
                 _,
-                PidNode::Cmdline | PidNode::Mounts | PidNode::Stat | PidNode::Status,
+                PidNode::Cmdline
+                | PidNode::Maps
+                | PidNode::Mounts
+                | PidNode::Stat
+                | PidNode::Status,
             ) => 0o444,
             ProcNode::Pid(_, PidNode::Fds) => 0o500,
             ProcNode::Pid(pid, PidNode::Fd(fd)) => self.fd_link_perm(pid, fd),
@@ -513,6 +528,7 @@ impl Walker<'_> {
             | PidNode::Cmdline
             | PidNode::Environ
             | PidNode::Fds
+            | PidNode::Maps
             | PidNode::Mounts
             | PidNode::Stat
             | PidNode::Status => return None,
@@ -555,6 +571,7 @@ impl Walker<'_> {
                     | PidNode::Exe
                     | PidNode::Fds
                     | PidNode::Fd(_)
+                    | PidNode::Maps
                     | PidNode::Mounts => Vec::new(),
                 }
             }),

@@ -1630,6 +1630,45 @@ static int seccomp_modes(void) {
   return 0;
 }
 
+/* The name of the mapping of /proc/self/maps that holds `addr`: "" for one with none, NULL when no line holds it. */
+static const char *mapping_of(const void *addr) {
+  static char name[256];
+  FILE *maps = fopen("/proc/self/maps", "r");
+  if (maps == NULL) return NULL;
+  char line[512];
+  const char *found = NULL;
+  while (found == NULL && fgets(line, sizeof line, maps) != NULL) {
+    unsigned long start = 0, end = 0;
+    char perms[8] = "";
+    name[0] = 0;
+    if (sscanf(line, "%lx-%lx %7s %*s %*s %*s %255[^\n]", &start, &end, perms, name) < 3) continue;
+    if ((unsigned long)addr >= start && (unsigned long)addr < end && perms[0] == 'r') found = name;
+  }
+  fclose(maps);
+  return found;
+}
+
+/* /proc/self/maps: the process finds what it has mapped there. */
+static int own_maps(void) {
+  int local = 0;
+  const char *stack = mapping_of(&local);
+  printf("a local variable is in: %s\n", stack == NULL ? "nothing" : stack);
+  char *block = mmap(NULL, 1 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  const char *anonymous = mapping_of(block + 4096);
+  printf("a mapping it made is there: %s\n", anonymous == NULL ? "no" : "yes");
+  printf("the program's code is there: %s\n", mapping_of((void *)own_maps) == NULL ? "no" : "yes");
+  munmap(block, 1 << 20);
+  printf("and gone when unmapped: %s\n", mapping_of(block + 4096) == NULL ? "yes" : "no");
+  int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+  struct stat info;
+  int stated = fstat(fd, &info);
+  printf("the file: %s, a regular file %s\n", outcome(stated), S_ISREG(info.st_mode) ? "yes" : "no");
+  int writing = open("/proc/self/maps", O_WRONLY);
+  printf("for writing: %s\n", writing == -1 && errno == EACCES ? "EACCES" : "opened");
+  close(fd);
+  return 0;
+}
+
 static int use_limits(void) {
   struct sigaction action = {.sa_handler = on_limit};
   sigaction(SIGXFSZ, &action, NULL);
@@ -2175,6 +2214,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "uselimit") == 0) return use_limits();
   if (strcmp(mode, "interfaces") == 0) return interfaces();
   if (strcmp(mode, "seccomp") == 0) return seccomp_modes();
+  if (strcmp(mode, "maps") == 0) return own_maps();
   if (strcmp(mode, "newcalls") == 0) return newer_calls();
   if (strcmp(mode, "mqueue") == 0) return message_queues();
   if (strcmp(mode, "highmem") == 0) return high_memory();

@@ -652,6 +652,8 @@ pub mod nr {
     pub const NURITEO_NETDEVICE: u32 = 0x800a;
     /// `nuriteo_seccomp` (extension).
     pub const NURITEO_SECCOMP: u32 = 0x800b;
+    /// `nuriteo_maps` (extension).
+    pub const NURITEO_MAPS: u32 = 0x800c;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -998,6 +1000,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_FAULT => ("nuriteo_fault", Status::Implemented, true),
         nr::NURITEO_NETDEVICE => ("nuriteo_netdevice", Status::Implemented, true),
         nr::NURITEO_SECCOMP => ("nuriteo_seccomp", Status::Implemented, true),
+        nr::NURITEO_MAPS => ("nuriteo_maps", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -7022,6 +7025,15 @@ pub struct NuriteoSeccompArgs<'f> {
     pub data: &'f [u8],
 }
 
+/// Arguments of `nuriteo_maps`.
+#[derive(Debug)]
+pub struct NuriteoMapsArgs<'f> {
+    /// `maps` argument.
+    pub maps: &'f [u8],
+    /// `cloexec` argument.
+    pub cloexec: u32,
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -7525,6 +7537,8 @@ pub enum Syscall<'f> {
     NuriteoNetdevice(NuriteoNetdeviceArgs<'f>),
     /// `nuriteo_seccomp` (0x800b).
     NuriteoSeccomp(NuriteoSeccompArgs<'f>),
+    /// `nuriteo_maps` (0x800c).
+    NuriteoMaps(NuriteoMapsArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -7754,6 +7768,7 @@ impl Syscall<'_> {
             Self::NuriteoFault(_) => nr::NURITEO_FAULT,
             Self::NuriteoNetdevice(_) => nr::NURITEO_NETDEVICE,
             Self::NuriteoSeccomp(_) => nr::NURITEO_SECCOMP,
+            Self::NuriteoMaps(_) => nr::NURITEO_MAPS,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -8765,6 +8780,10 @@ pub(super) fn decode_args<'f>(
         }),
         nr::NURITEO_SECCOMP => Syscall::NuriteoSeccomp(NuriteoSeccompArgs {
             data: r.input(a[0], len(a[1]))?,
+        }),
+        nr::NURITEO_MAPS => Syscall::NuriteoMaps(NuriteoMapsArgs {
+            maps: r.input(a[0], len(a[1]))?,
+            cloexec: uint(a[2]),
         }),
         other => Syscall::Unimplemented(other),
     })
