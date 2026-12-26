@@ -15,7 +15,8 @@ export type SignalListener = (signal: number) => void;
  * The kernel handler only records the signal and queues a loop task, so listeners run between
  * callbacks as uv_signal_t's do, never inside the syscall the signal interrupted. Signals that
  * arrive together are dispatched lowest number first, the order Linux delivers them in and libuv
- * reads them from its signal pipe; the runtime runs the handlers of one burst in reverse.
+ * reads them from its signal pipe; the runtime runs the handlers of one burst in reverse. They
+ * run after the callbacks of the descriptors that were ready when the signal came, as libuv's do.
  */
 export class SignalRouter {
   readonly #signals: Signals;
@@ -54,7 +55,7 @@ export class SignalRouter {
   }
 
   #arrive(signal: number): void {
-    if (this.#arrived.size === 0) this.#loop.post(() => this.#dispatch());
+    if (this.#arrived.size === 0) this.#loop.postAfterIo(() => this.#dispatch());
     this.#arrived.add(signal);
   }
 

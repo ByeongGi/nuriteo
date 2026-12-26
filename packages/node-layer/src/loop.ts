@@ -76,6 +76,8 @@ export class Loop {
   #wakefd = -1;
   #parked = false;
   #readinessInFlight = 0;
+  /** Tasks that run after the callbacks of the next readiness reported. */
+  readonly #afterIo: (() => void)[] = [];
 
   constructor(options: { host: Host; kernel: Kernel; onUncaught: (error: unknown) => void; onIdle: () => void }) {
     this.#host = options.host;
@@ -130,6 +132,24 @@ export class Loop {
     if (this.#stopped) return;
     this.#queue.push(task);
     this.#schedule();
+  }
+
+  /**
+   * Queues `task` behind the callbacks of the descriptors that are ready by now. libuv reads its
+   * signals from a pipe in the same poll as every other descriptor and runs their handlers after
+   * the I/O of that poll, so a child's last message is seen before its exit. Here a signal comes
+   * by another way than readiness does, and may get ahead of readiness that was there first.
+   */
+  postAfterIo(task: () => void): void {
+    this.post(() => {
+      // Readiness already reported: its callbacks are queued, and the task goes behind them.
+      if (this.#readinessInFlight > 0) this.post(task);
+      // A wait is out: it is made to return, with what is ready, and the task follows that.
+      else if (this.#parked) {
+        this.#afterIo.push(task);
+        this.#wake();
+      } else task();
+    });
   }
 
   ref(handle: object): void {
@@ -377,6 +397,7 @@ export class Loop {
         this.#park();
       });
     }
+    for (const task of this.#afterIo.splice(0)) this.post(task);
     this.#park();
   }
 }
