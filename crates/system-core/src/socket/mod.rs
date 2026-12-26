@@ -10,6 +10,7 @@
 pub(crate) mod addr;
 pub(crate) mod conn;
 pub(crate) mod net;
+pub(crate) mod netif;
 pub(crate) mod queue;
 
 use std::cell::RefCell;
@@ -45,6 +46,8 @@ pub(crate) enum Domain {
     Unix,
     Inet,
     Inet6,
+    /// A routing socket: `AF_NETLINK` with `NETLINK_ROUTE`.
+    Netlink,
 }
 
 impl Domain {
@@ -53,6 +56,7 @@ impl Domain {
             Self::Unix => socket::AF_UNIX,
             Self::Inet => socket::AF_INET,
             Self::Inet6 => socket::AF_INET6,
+            Self::Netlink => socket::AF_NETLINK,
         }
     }
 }

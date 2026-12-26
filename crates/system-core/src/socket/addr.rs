@@ -23,6 +23,11 @@ pub(crate) enum UnixAddr {
 pub(crate) enum SockAddr {
     Inet(SocketAddr),
     Unix(UnixAddr),
+    /// A `sockaddr_nl`: the port of a routing socket, 0 for the kernel, and its groups.
+    Netlink {
+        port: u32,
+        groups: u32,
+    },
 }
 
 impl SockAddr {
@@ -61,6 +66,13 @@ impl SockAddr {
                 .encode(&mut bytes);
                 bytes
             }
+            Self::Netlink { port, groups } => [
+                &family(socket::AF_NETLINK).to_le_bytes()[..],
+                &[0, 0],
+                &port.to_le_bytes(),
+                &groups.to_le_bytes(),
+            ]
+            .concat(),
             Self::Unix(name) => {
                 let mut bytes = vec![0; SockaddrUn::SIZE];
                 SockaddrUn {
@@ -86,7 +98,7 @@ impl SockAddr {
     pub(crate) fn inet(&self) -> Option<SocketAddr> {
         match self {
             Self::Inet(addr) => Some(*addr),
-            Self::Unix(_) => None,
+            Self::Unix(_) | Self::Netlink { .. } => None,
         }
     }
 }

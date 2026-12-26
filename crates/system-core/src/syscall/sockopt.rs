@@ -39,7 +39,7 @@ fn level(raw: i32) -> Level {
 /// layer, whose `setsockopt` says `ENOPROTOOPT` and whose IPv4 `getsockopt` says
 /// `EOPNOTSUPP`.
 fn protocol_level(sock: &Socket, level: Level, get: bool) -> Result<(), Errno> {
-    if sock.domain == Domain::Unix {
+    if matches!(sock.domain, Domain::Unix | Domain::Netlink) {
         return Err(Errno::EOPNOTSUPP);
     }
     let fits = match level {

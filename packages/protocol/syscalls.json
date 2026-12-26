@@ -6779,7 +6779,8 @@
           "dir": "in"
         }
       ],
-      "ret": "fd"
+      "ret": "fd",
+      "doc": "AF_UNIX, AF_INET and AF_INET6, stream and datagram; AF_NETLINK with NETLINK_ROUTE, which answers the dumps of links (RTM_GETLINK) and addresses (RTM_GETADDR) that getifaddrs makes and a link asked for by index, and says EOPNOTSUPP to the rest"
     },
     {
       "name": "socketpair",
@@ -8411,6 +8412,52 @@
         }
       ],
       "ret": "zero"
+    },
+    {
+      "name": "nuriteo_netdevice",
+      "nr": 32778,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the SIOCGIF requests of ioctl on a socket, whose argument is a struct ifreq read and written; here the interface is named by name, or for SIOCGIFNAME by index. SIOCGIFNAME, SIOCGIFFLAGS, SIOCGIFADDR, SIOCGIFBRDADDR, SIOCGIFNETMASK, SIOCGIFMTU, SIOCGIFHWADDR, SIOCGIFINDEX and SIOCGIFTXQLEN write the ifreq to out, and SIOCGIFCONF one ifreq for every interface with its IPv4 address. Returns the bytes written, which are whole ifreqs and as many as out holds. The interfaces are lo and eth0, the host's relay",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "request",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "name",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "index",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "out",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "count"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "count",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "out"
+        }
+      ],
+      "ret": "count"
     }
   ]
 }

@@ -228,8 +228,33 @@ const IOCTLS: ReadonlyMap<number, { readonly dir: "in" | "out" | "value" | "none
   IOCTL_SHAPES.map(([name, dir, size]) => [IOCTL[name] >>> 0, { dir, size }])
 );
 
+/**
+ * The `SIOCGIF` requests of a socket. Their argument is a `struct ifreq` the kernel reads the
+ * interface from and writes its answer to, or for `SIOCGIFCONF` a `struct ifconf` that points
+ * at room for one `ifreq` an interface.
+ */
+const NETDEVICE = {
+  SIOCGIFNAME: 0x8910,
+  SIOCGIFCONF: 0x8912,
+  SIOCGIFFLAGS: 0x8913,
+  SIOCGIFADDR: 0x8915,
+  SIOCGIFBRDADDR: 0x8919,
+  SIOCGIFNETMASK: 0x891b,
+  SIOCGIFMTU: 0x8921,
+  SIOCGIFHWADDR: 0x8927,
+  SIOCGIFINDEX: 0x8933,
+  SIOCGIFTXQLEN: 0x8942
+} as const;
+const NETDEVICES: ReadonlySet<number> = new Set(Object.values(NETDEVICE));
+/** `struct ifreq`: a name of `IFNAMSIZ` bytes and a union, whose first word is the index. */
+const IFREQ = { size: 40, name: 16 } as const;
+/** `struct ifconf`: the bytes of room, and after padding the address of the room. */
+const IFCONF = { size: 16, length: 0, buffer: 8 } as const;
+/** More interfaces than a machine here has. */
+const IFREQS = 16;
+
 /** The names of the `ioctl` requests a program can make, for the table of what is supported. */
-export const ELF_IOCTLS: readonly string[] = IOCTL_SHAPES.map(([name]) => name);
+export const ELF_IOCTLS: readonly string[] = [...IOCTL_SHAPES.map(([name]) => name), ...Object.keys(NETDEVICE)];
 
 /** How an output is copied back: all of it, the first `ret` units, all when `ret` is positive, or in sequence up to `ret` bytes. */
 type Written = "all" | "ret" | "pos" | "seq";
@@ -1194,8 +1219,39 @@ function fcntl(host: ElfHost): number {
   return cmd === F_GETFL ? openFlagsOut(result) : result;
 }
 
+/** A `SIOCGIF` request: `nuriteo_netdevice` with the interface the `ifreq` names. */
+function netdevice(host: ElfHost, fd: number, request: number): number {
+  const at = host.ptr(2);
+  if (request === NETDEVICE.SIOCGIFCONF) {
+    const conf = host.fields(at, IFCONF.size);
+    const buffer = Number(conf.getBigUint64(IFCONF.buffer, true));
+    // With nowhere to put them, the call says how many bytes there are.
+    const asked = buffer === 0 ? IFREQS * IFREQ.size : Math.max(0, conf.getInt32(IFCONF.length, true));
+    const room = Math.min(asked, IFREQS * IFREQ.size);
+    const written = host.invoke(
+      NR.nuriteo_netdevice,
+      [fd, request, input(new Uint8Array(1)), 0, output(room), room],
+      buffer === 0 ? [] : [{ addr: buffer, length: room, written: "ret", unit: 1 }]
+    );
+    host.fields(at, IFCONF.size).setInt32(IFCONF.length, written, true);
+    return 0;
+  }
+  const ifreq = host.span(at, IFREQ.size);
+  const end = ifreq.subarray(0, IFREQ.name).indexOf(0);
+  const name = new Uint8Array((end < 0 ? IFREQ.name : end) + 1);
+  name.set(ifreq.subarray(0, name.length - 1));
+  const index = host.fields(at, IFREQ.size).getUint32(IFREQ.name, true);
+  host.invoke(
+    NR.nuriteo_netdevice,
+    [fd, request, input(name), index, output(IFREQ.size), IFREQ.size],
+    [{ addr: at, length: IFREQ.size, written: "ret", unit: 1 }]
+  );
+  return 0;
+}
+
 function ioctl(host: ElfHost): number {
   const [fd, request] = [host.int(0), host.uint(1)];
+  if (NETDEVICES.has(request)) return netdevice(host, fd, request);
   const shape = IOCTLS.get(request);
   if (shape === undefined) return -ERRNO.ENOTTY;
   if (shape.dir === "none") return host.invoke(NR.ioctl, [fd, request, 0]);

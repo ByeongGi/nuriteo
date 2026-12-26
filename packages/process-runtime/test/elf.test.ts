@@ -541,6 +541,22 @@ told once, after a second and before three: yes
 the limit is now at 2 seconds
 `;
 
+/** `threads interfaces`: what `getifaddrs` and the `SIOCGIF` requests say of the loopback. */
+const INTERFACES = `getifaddrs: ok
+lo, the link, up yes
+lo, IPv4 127.0.0.1 mask 255.0.0.0, loopback yes
+another interface with an IPv4 address: yes
+the index of lo: 1, the name of 1: lo
+the index of nothing: 0 No such device
+SIOCGIFADDR: ok, 127.0.0.1
+SIOCGIFFLAGS: ok, loopback yes
+SIOCGIFMTU: ok, 65536
+of nothing: No such device
+SIOCGIFCONF: ok, lo among several
+with no room it says how much: yes
+of a file that is no socket: ENOTTY
+`;
+
 /** `threads admin`: calls of administration, as a user. */
 const ADMIN = `a host name: yes
 sethostname: Operation not permitted
@@ -823,6 +839,15 @@ async function linuxOnly(): Promise<void> {
     );
   }
   console.log("  ok RLIMIT_FSIZE sends SIGXFSZ, RLIMIT_CPU SIGXCPU and at the hard limit SIGKILL");
+  assert.equal(await run("interfaces", []), INTERFACES);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["interfaces"], { encoding: "utf8" }).stdout,
+      INTERFACES,
+      "interfaces on the host"
+    );
+  }
+  console.log("  ok getifaddrs asks a routing socket for lo and eth0; a socket answers the SIOCGIF requests");
   assert.equal(await run("missing", []), "kexec_load -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),

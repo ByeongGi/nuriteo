@@ -648,6 +648,8 @@ pub mod nr {
     pub const NURITEO_SHARED_READY: u32 = 0x8008;
     /// `nuriteo_fault` (extension).
     pub const NURITEO_FAULT: u32 = 0x8009;
+    /// `nuriteo_netdevice` (extension).
+    pub const NURITEO_NETDEVICE: u32 = 0x800a;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -992,6 +994,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_SHARED_UNMAP => ("nuriteo_shared_unmap", Status::Implemented, true),
         nr::NURITEO_SHARED_READY => ("nuriteo_shared_ready", Status::Implemented, true),
         nr::NURITEO_FAULT => ("nuriteo_fault", Status::Implemented, true),
+        nr::NURITEO_NETDEVICE => ("nuriteo_netdevice", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -6968,6 +6971,21 @@ pub struct NuriteoFaultArgs {
     pub addr: i64,
 }
 
+/// Arguments of `nuriteo_netdevice`.
+#[derive(Debug)]
+pub struct NuriteoNetdeviceArgs<'f> {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `request` argument.
+    pub request: u32,
+    /// `name` argument.
+    pub name: PathArg<'f>,
+    /// `index` argument.
+    pub index: u32,
+    /// `out` argument.
+    pub out: &'f mut [u8],
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -7463,6 +7481,8 @@ pub enum Syscall<'f> {
     NuriteoSharedReady(NuriteoSharedReadyArgs),
     /// `nuriteo_fault` (0x8009).
     NuriteoFault(NuriteoFaultArgs),
+    /// `nuriteo_netdevice` (0x800a).
+    NuriteoNetdevice(NuriteoNetdeviceArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -7688,6 +7708,7 @@ impl Syscall<'_> {
             Self::NuriteoSharedUnmap(_) => nr::NURITEO_SHARED_UNMAP,
             Self::NuriteoSharedReady(_) => nr::NURITEO_SHARED_READY,
             Self::NuriteoFault(_) => nr::NURITEO_FAULT,
+            Self::NuriteoNetdevice(_) => nr::NURITEO_NETDEVICE,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -8678,6 +8699,13 @@ pub(super) fn decode_args<'f>(
             signal: sint(a[0]),
             code: sint(a[1]),
             addr: a[2],
+        }),
+        nr::NURITEO_NETDEVICE => Syscall::NuriteoNetdevice(NuriteoNetdeviceArgs {
+            fd: Fd::from_raw(a[0]),
+            request: uint(a[1]),
+            name: r.path(a[2])?,
+            index: uint(a[3]),
+            out: r.output(a[4], len(a[5]))?,
         }),
         other => Syscall::Unimplemented(other),
     })
