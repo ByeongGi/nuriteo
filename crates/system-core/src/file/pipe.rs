@@ -13,7 +13,7 @@ pub(crate) const PAGE: usize = 4096;
 /// Buffers in a new pipe: 64 KiB.
 const DEFAULT_SLOTS: usize = 16;
 /// Linux `fs.pipe-max-size` default: the largest size an unprivileged `F_SETPIPE_SZ` may set.
-const MAX_SIZE: u64 = 1_048_576;
+pub(crate) const MAX_SIZE: u64 = 1_048_576;
 
 /// One page of pipe data; the unread bytes are `page[start..]`.
 #[derive(Debug)]

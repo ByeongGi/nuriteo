@@ -1,8 +1,9 @@
-//! `/proc`: nodes synthesized from the process table and host facts on every lookup.
+//! `/proc`: nodes synthesized from the process table and host facts on every lookup. `/sys`
+//! is made of the same nodes: the few of its files that say how many CPUs there are.
 
 use std::fmt::Write;
 
-use super::{Attr, DevNumber, DirEntry, FileType, Link, PTS_MAJOR, Vfs, Walker};
+use super::{Attr, Backing, DevNumber, DirEntry, FileType, Fs, Link, PTS_MAJOR, Vfs, Walker};
 use crate::abi::{Errno, Timespec, rlimit, statfs};
 use crate::identity;
 use crate::task::signal::{Handler, NSIG, SigSet, Signal};
@@ -18,6 +19,139 @@ pub(crate) enum ProcNode {
     MountsLink,
     Info(ProcInfo),
     Pid(Pid, PidNode),
+    /// A file or a directory that is always there, under `/proc` or `/sys`.
+    Fixed(Fixed),
+}
+
+/// What a file that is always there says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FixedFile {
+    Filesystems,
+    NetDev,
+    NrOpen,
+    PipeMaxSize,
+    CapLastCap,
+    Domainname,
+    Hostname,
+    NgroupsMax,
+    Osrelease,
+    Ostype,
+    /// A new random UUID at every open, which the opener makes: it has the host's randomness.
+    Uuid,
+    Version,
+    Somaxconn,
+    PortRange,
+    /// The CPUs there are, as a range.
+    Cpus,
+}
+
+/// The files and directories that are always there, by path; a directory has no file. Every
+/// value under `/proc/sys` is one this kernel goes by, and none can be written.
+const FIXED: &[(&str, Option<FixedFile>)] = &[
+    ("/proc/filesystems", Some(FixedFile::Filesystems)),
+    ("/proc/net", None),
+    ("/proc/net/dev", Some(FixedFile::NetDev)),
+    ("/proc/sys", None),
+    ("/proc/sys/fs", None),
+    ("/proc/sys/fs/nr_open", Some(FixedFile::NrOpen)),
+    ("/proc/sys/fs/pipe-max-size", Some(FixedFile::PipeMaxSize)),
+    ("/proc/sys/kernel", None),
+    ("/proc/sys/kernel/cap_last_cap", Some(FixedFile::CapLastCap)),
+    ("/proc/sys/kernel/domainname", Some(FixedFile::Domainname)),
+    ("/proc/sys/kernel/hostname", Some(FixedFile::Hostname)),
+    ("/proc/sys/kernel/ngroups_max", Some(FixedFile::NgroupsMax)),
+    ("/proc/sys/kernel/osrelease", Some(FixedFile::Osrelease)),
+    ("/proc/sys/kernel/ostype", Some(FixedFile::Ostype)),
+    ("/proc/sys/kernel/random", None),
+    ("/proc/sys/kernel/random/uuid", Some(FixedFile::Uuid)),
+    ("/proc/sys/kernel/version", Some(FixedFile::Version)),
+    ("/proc/sys/net", None),
+    ("/proc/sys/net/core", None),
+    ("/proc/sys/net/core/somaxconn", Some(FixedFile::Somaxconn)),
+    ("/proc/sys/net/ipv4", None),
+    (
+        "/proc/sys/net/ipv4/ip_local_port_range",
+        Some(FixedFile::PortRange),
+    ),
+    (SYS, None),
+    ("/sys/devices", None),
+    ("/sys/devices/system", None),
+    ("/sys/devices/system/cpu", None),
+    ("/sys/devices/system/cpu/online", Some(FixedFile::Cpus)),
+    ("/sys/devices/system/cpu/possible", Some(FixedFile::Cpus)),
+    ("/sys/devices/system/cpu/present", Some(FixedFile::Cpus)),
+];
+
+const PROC: &str = "/proc";
+const SYS: &str = "/sys";
+
+/// One entry of [`FIXED`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct Fixed(u16);
+
+impl Fixed {
+    fn at(path: &str) -> Option<Self> {
+        let index = FIXED.iter().position(|(known, _)| *known == path)?;
+        Some(Self(u16::try_from(index).expect("a short table")))
+    }
+
+    /// The root of `/sys`.
+    pub(crate) fn sys_root() -> Self {
+        Self::at(SYS).expect("/sys is listed")
+    }
+
+    fn path(self) -> &'static str {
+        FIXED[usize::from(self.0)].0
+    }
+
+    fn file(self) -> Option<FixedFile> {
+        FIXED[usize::from(self.0)].1
+    }
+
+    /// The directory an entry is in, and its name there.
+    fn split(path: &'static str) -> (&'static str, &'static str) {
+        path.rsplit_once('/').expect("an absolute path")
+    }
+
+    /// Whether the entry is of `/sys` and not of `/proc`.
+    pub(crate) fn in_sys(self) -> bool {
+        self.path().starts_with(SYS)
+    }
+
+    fn parent(self) -> ProcNode {
+        match Self::split(self.path()).0 {
+            "" => ProcNode::Fixed(self),
+            PROC => ProcNode::Root,
+            dir => ProcNode::Fixed(Self::at(dir).expect("every directory is listed")),
+        }
+    }
+
+    /// The entries of the directory at `dir`.
+    fn children(dir: &'static str) -> impl Iterator<Item = Self> {
+        (0..FIXED.len())
+            .map(|index| Self(u16::try_from(index).expect("a short table")))
+            .filter(move |entry| Self::split(entry.path()).0 == dir)
+    }
+
+    fn child(dir: &'static str, name: &[u8]) -> Option<Self> {
+        Self::children(dir).find(|entry| Self::split(entry.path()).1.as_bytes() == name)
+    }
+}
+
+/// A version 4 UUID of 16 random bytes, as `/proc/sys/kernel/random/uuid` prints one.
+pub(crate) fn uuid(mut random: [u8; 16]) -> Vec<u8> {
+    random[6] = random[6] & 0x0f | 0x40;
+    random[8] = random[8] & 0x3f | 0x80;
+    let hex: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}\n",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
+    .into_bytes()
 }
 
 /// A system-wide file directly under `/proc`.
@@ -106,7 +240,13 @@ impl ProcNode {
             | Self::Pid(_, PidNode::Dir) => Self::Root,
             Self::Pid(pid, PidNode::Fd(_)) => Self::Pid(pid, PidNode::Fds),
             Self::Pid(pid, _) => Self::Pid(pid, PidNode::Dir),
+            Self::Fixed(fixed) => fixed.parent(),
         }
+    }
+
+    /// Whether this is the file whose content its opener makes: a random UUID.
+    pub(crate) fn is_uuid(self) -> bool {
+        matches!(self, Self::Fixed(fixed) if fixed.file() == Some(FixedFile::Uuid))
     }
 
     pub(crate) fn name(self) -> Vec<u8> {
@@ -119,6 +259,7 @@ impl ProcNode {
                 .find(|(_, known)| *known == info)
                 .map(|(name, _)| name.to_vec())
                 .expect("every info file is listed"),
+            Self::Fixed(fixed) => Fixed::split(fixed.path()).1.as_bytes().to_vec(),
             Self::Pid(pid, PidNode::Dir) => pid.as_u32().to_string().into_bytes(),
             Self::Pid(_, PidNode::Fd(fd)) => fd.to_string().into_bytes(),
             Self::Pid(_, node) => PID_ENTRIES
@@ -132,6 +273,8 @@ impl ProcNode {
     fn kind(self) -> FileType {
         match self {
             Self::Root | Self::Pid(_, PidNode::Dir | PidNode::Fds) => FileType::Directory,
+            Self::Fixed(fixed) if fixed.file().is_none() => FileType::Directory,
+            Self::Fixed(_) => FileType::Regular,
             Self::SelfLink
             | Self::MountsLink
             | Self::Pid(_, PidNode::Cwd | PidNode::Exe | PidNode::Fd(_)) => FileType::Symlink,
@@ -153,6 +296,7 @@ impl ProcNode {
             Self::SelfLink => 2,
             Self::MountsLink => 3,
             Self::Info(info) => 4 + info as u64,
+            Self::Fixed(fixed) => 0x1000 + u64::from(fixed.0),
             Self::Pid(pid, node) => {
                 let tag = match node {
                     PidNode::Fd(fd) => 0x8000_0000 | u64::from(fd),
@@ -196,13 +340,17 @@ impl Walker<'_> {
     pub(super) fn proc_attr(&self, node: ProcNode) -> Attr {
         let owner = match node {
             ProcNode::Pid(pid, _) => self.process(pid).map_or(Cred::ROOT, |process| process.cred),
-            ProcNode::Root | ProcNode::SelfLink | ProcNode::MountsLink | ProcNode::Info(_) => {
-                Cred::ROOT
-            }
+            ProcNode::Root
+            | ProcNode::SelfLink
+            | ProcNode::MountsLink
+            | ProcNode::Info(_)
+            | ProcNode::Fixed(_) => Cred::ROOT,
         };
         let kind = node.kind();
         let perm = match node {
             ProcNode::Root | ProcNode::Pid(_, PidNode::Dir) => 0o555,
+            ProcNode::Fixed(fixed) if fixed.file().is_none() => 0o555,
+            ProcNode::Fixed(_) => 0o444,
             ProcNode::SelfLink
             | ProcNode::MountsLink
             | ProcNode::Pid(_, PidNode::Cwd | PidNode::Exe) => 0o777,
@@ -227,7 +375,7 @@ impl Walker<'_> {
             blksize: 1024,
             rdev: DevNumber::NONE,
             ino: node.ino(),
-            mount: self.vfs.proc_mount(),
+            mount: self.vfs.mount_of(super::Vnode::Proc(node)),
             atime: boot,
             mtime: boot,
             ctime: boot,
@@ -266,6 +414,9 @@ impl Walker<'_> {
                 if let Some((_, info)) = INFOS.iter().find(|(known, _)| *known == name) {
                     return Some(ProcNode::Info(*info));
                 }
+                if let Some(fixed) = Fixed::child(PROC, name) {
+                    return Some(ProcNode::Fixed(fixed));
+                }
                 let pid = Pid::new(parse_number(name)?);
                 self.process(pid)?;
                 Some(ProcNode::Pid(pid, PidNode::Dir))
@@ -282,9 +433,14 @@ impl Walker<'_> {
                 self.process(pid)?.fds.get(crate::abi::Fd::new(fd)).ok()?;
                 Some(ProcNode::Pid(pid, PidNode::Fd(fd)))
             }
-            ProcNode::SelfLink | ProcNode::MountsLink | ProcNode::Info(_) | ProcNode::Pid(_, _) => {
-                None
+            ProcNode::Fixed(fixed) if fixed.file().is_none() => {
+                Fixed::child(fixed.path(), name).map(ProcNode::Fixed)
             }
+            ProcNode::SelfLink
+            | ProcNode::MountsLink
+            | ProcNode::Info(_)
+            | ProcNode::Pid(_, _)
+            | ProcNode::Fixed(_) => None,
         }
     }
 
@@ -298,6 +454,7 @@ impl Walker<'_> {
             ProcNode::Root => [ProcNode::SelfLink, ProcNode::MountsLink]
                 .into_iter()
                 .chain(INFOS.iter().map(|(_, info)| ProcNode::Info(*info)))
+                .chain(Fixed::children(PROC).map(ProcNode::Fixed))
                 .chain(
                     self.tasks
                         .processes()
@@ -318,9 +475,14 @@ impl Walker<'_> {
                         .collect()
                 })
             }
-            ProcNode::SelfLink | ProcNode::MountsLink | ProcNode::Info(_) | ProcNode::Pid(_, _) => {
-                Vec::new()
-            }
+            ProcNode::Fixed(fixed) if fixed.file().is_none() => Fixed::children(fixed.path())
+                .map(|child| entry(ProcNode::Fixed(child)))
+                .collect(),
+            ProcNode::SelfLink
+            | ProcNode::MountsLink
+            | ProcNode::Info(_)
+            | ProcNode::Pid(_, _)
+            | ProcNode::Fixed(_) => Vec::new(),
         }
     }
 
@@ -331,7 +493,9 @@ impl Walker<'_> {
                     Some(Ok(Link::Path(self.pid.as_u32().to_string().into_bytes())))
                 }
                 ProcNode::MountsLink => Some(Ok(Link::Path(b"self/mounts".to_vec()))),
-                ProcNode::Root | ProcNode::Info(_) | ProcNode::Pid(_, _) => None,
+                ProcNode::Root | ProcNode::Info(_) | ProcNode::Pid(_, _) | ProcNode::Fixed(_) => {
+                    None
+                }
             };
         };
         let process = self.process(pid);
@@ -394,7 +558,40 @@ impl Walker<'_> {
                     | PidNode::Mounts => Vec::new(),
                 }
             }),
+            ProcNode::Fixed(fixed) => self.fixed_content(fixed, info),
             ProcNode::Root | ProcNode::SelfLink | ProcNode::MountsLink => Vec::new(),
+        }
+    }
+
+    /// What a file that is always there says right now.
+    fn fixed_content(&self, fixed: Fixed, info: &SystemInfo) -> Vec<u8> {
+        let line = |value: &dyn std::fmt::Display| format!("{value}\n").into_bytes();
+        let name = |name: &[u8]| [name, b"\n"].concat();
+        match fixed.file() {
+            None | Some(FixedFile::Uuid) => Vec::new(),
+            // The types there are to mount; none is on a block device.
+            Some(FixedFile::Filesystems) => [Fs::Sysfs, Fs::Memfs(Backing::Memory), Fs::Proc]
+                .into_iter()
+                .chain([Fs::Devtmpfs, Fs::Sockfs, Fs::Pipefs])
+                .flat_map(|fs| format!("nodev\t{}\n", fs.name()).into_bytes())
+                .collect(),
+            Some(FixedFile::NetDev) => net_dev(),
+            Some(FixedFile::NrOpen) => line(&crate::task::NR_OPEN),
+            Some(FixedFile::PipeMaxSize) => line(&crate::file::pipe::MAX_SIZE),
+            Some(FixedFile::CapLastCap) => line(&crate::task::caps::cap::LAST),
+            Some(FixedFile::Domainname) => name(&self.vfs.names[1]),
+            Some(FixedFile::Hostname) => name(&self.vfs.names[0]),
+            Some(FixedFile::NgroupsMax) => line(&crate::task::Groups::MAX),
+            Some(FixedFile::Osrelease) => line(&identity::RELEASE),
+            Some(FixedFile::Ostype) => line(&identity::SYSNAME),
+            Some(FixedFile::Version) => line(&identity::VERSION),
+            Some(FixedFile::Somaxconn) => line(&crate::socket::net::SOMAXCONN),
+            Some(FixedFile::PortRange) => {
+                let range = crate::socket::net::EPHEMERAL;
+                format!("{}\t{}\n", range.start(), range.end()).into_bytes()
+            }
+            Some(FixedFile::Cpus) if info.cpus <= 1 => b"0\n".to_vec(),
+            Some(FixedFile::Cpus) => format!("0-{}\n", info.cpus - 1).into_bytes(),
         }
     }
 
@@ -791,6 +988,24 @@ fn meminfo(info: &SystemInfo) -> Vec<u8> {
     let mut out = String::new();
     for (label, value) in rows {
         writeln!(out, "{label:<16}{value:>8} kB").expect("write to string");
+    }
+    out.into_bytes()
+}
+
+/// `/proc/net/dev`: the interfaces and their counters, which the kernel does not keep.
+fn net_dev() -> Vec<u8> {
+    let mut out = String::from(
+        "Inter-|   Receive                                                |  Transmit\n \
+         face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs \
+         drop fifo colls carrier compressed\n",
+    );
+    for interface in &crate::socket::netif::INTERFACES {
+        writeln!(
+            out,
+            "{:>6}: {:7} {:7} {:4} {:4} {:4} {:5} {:10} {:9} {:8} {:7} {:4} {:4} {:4} {:5} {:7} {:10}",
+            interface.name, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+        )
+        .expect("write to string");
     }
     out.into_bytes()
 }

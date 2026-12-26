@@ -1978,6 +1978,8 @@ pub mod magic {
     pub const ANON_INODE_FS_MAGIC: i64 = 151263540;
     /// `SOCKFS_MAGIC`.
     pub const SOCKFS_MAGIC: i64 = 1397703499;
+    /// `SYSFS_MAGIC`.
+    pub const SYSFS_MAGIC: i64 = 1650812274;
 }
 
 /// `statfs` constants.
