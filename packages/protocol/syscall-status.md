@@ -6,7 +6,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 220 |
+| implemented | 221 |
 | enosys | 86 |
 | not_planned | 12 |
 
@@ -26,6 +26,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x8009 | `nuriteo_fault` | implemented | the calling thread ran an instruction that faults: sends it signal (SIGILL, SIGTRAP, SIGBUS, SIGFPE or SIGSEGV) with si_code code and si_addr addr, as the kernel of a machine does at a trap. A handler takes it at the next nuriteo_sigtake; the process ends by the signal when it has none, or when it blocks or ignores the signal |
 | 0x800a | `nuriteo_netdevice` | implemented | the SIOCGIF requests of ioctl on a socket, whose argument is a struct ifreq read and written; here the interface is named by name, or for SIOCGIFNAME by index. SIOCGIFNAME, SIOCGIFFLAGS, SIOCGIFADDR, SIOCGIFBRDADDR, SIOCGIFNETMASK, SIOCGIFMTU, SIOCGIFHWADDR, SIOCGIFINDEX and SIOCGIFTXQLEN write the ifreq to out, and SIOCGIFCONF one ifreq for every interface with its IPv4 address. Returns the bytes written, which are whole ifreqs and as many as out holds. The interfaces are lo and eth0, the host's relay |
 | 0x800b | `nuriteo_seccomp` | implemented | what the caller's seccomp mode says of a system call it is about to make: data is its struct seccomp_data (nr, arch, instruction_pointer, args), 64 bytes. Returns the verdict as SECCOMP_RET_*: ALLOW to make the call, ERRNO with the errno to return in its place, or TRAP after the thread was sent SIGSYS. A call that TRACE or USER_NOTIF would hand to a tracer is ERRNO with ENOSYS, as without a tracer. A verdict that kills, or a call strict mode forbids, ends the thread or the process inside this call |
+| 0x800c | `nuriteo_maps` | implemented | opens the caller's /proc/<pid>/maps for reading with maps as what it holds: the address space of a process is its runner's, so the runner writes the lines when the process opens its own file. cloexec is 1 for O_CLOEXEC. The file of another process reads as empty |
 
 ## Linux calls
 

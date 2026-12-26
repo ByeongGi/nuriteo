@@ -378,6 +378,7 @@ impl Cx<'_> {
             Syscall::NuriteoFault(a) => cx.fault(a.signal, a.code, a.addr),
             Syscall::Seccomp(a) => cx.seccomp(a.operation, a.flags, a.args),
             Syscall::NuriteoSeccomp(a) => cx.seccomp_check(a.data),
+            Syscall::NuriteoMaps(a) => cx.open_maps(a.maps, a.cloexec),
             Syscall::NuriteoNetdevice(a) => {
                 cx.netdevice(a.fd, a.request, a.name.as_bytes(), a.index, a.out)
             }

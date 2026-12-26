@@ -310,6 +310,27 @@ mount: mounting /tmp on /mnt/a failed: Invalid argument
   );
   console.log("  ok root mounts a tmpfs with mount and takes it away with umount; a user cannot");
 
+  // Tools that watch files: busybox's inotifyd names each event of a directory, and tail -f
+  // follows a file as it grows.
+  const WATCH = `cd /tmp && mkdir watched && echo first > grows
+(/sbin/inotifyd - watched:cdmnyDM > events 2>&1 &) ; (tail -f grows > followed 2>&1 &)
+sleep 1; echo a > watched/one; mv watched/one watched/two; echo b >> watched/two; rm watched/two; echo second >> grows
+sleep 2; tr '\\t' ' ' < events; cat followed; pkill tail; pkill inotifyd; true
+`;
+  assert.equal(
+    await run(machine, ["sh", "-c", WATCH], "/bin/sh"),
+    `n watched one
+c watched one
+m watched one
+y watched two
+c watched two
+d watched two
+first
+second
+`
+  );
+  console.log("  ok inotifyd tells of a file made, written, renamed and removed; tail -f follows a file");
+
   // What the tools of administration read: the interfaces, /proc/sys, /proc/net and /sys.
   assert.equal(
     await run(

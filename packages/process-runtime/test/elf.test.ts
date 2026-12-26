@@ -580,6 +580,15 @@ getppid: -1 Operation not permitted
 strict mode after a filter: Invalid argument
 `;
 
+/** `threads maps`: what the process finds in its own `/proc/self/maps`. */
+const MAPS = `a local variable is in: [stack]
+a mapping it made is there: yes
+the program's code is there: yes
+and gone when unmapped: yes
+the file: ok, a regular file yes
+for writing: EACCES
+`;
+
 /** `threads admin`: calls of administration, as a user. */
 const ADMIN = `a host name: yes
 sethostname: Operation not permitted
@@ -880,6 +889,11 @@ async function linuxOnly(): Promise<void> {
     );
   }
   console.log("  ok seccomp: strict mode kills, a filter answers with an errno, SIGSYS or death, and is inherited");
+  assert.equal(await run("maps", []), MAPS);
+  if (process.platform === "linux") {
+    assert.equal(spawnSync(fixtures.threadsNative, ["maps"], { encoding: "utf8" }).stdout, MAPS, "maps on the host");
+  }
+  console.log("  ok /proc/self/maps holds the stack, the code and what the program maps");
   assert.equal(await run("missing", []), "kexec_load -1 Function not implemented\n");
   assert.equal(
     await run("missing", ["NURITEO_SYSCALL_REPORT=1"]),

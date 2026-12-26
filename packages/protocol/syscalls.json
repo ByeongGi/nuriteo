@@ -8535,6 +8535,35 @@
         }
       ],
       "ret": "count"
+    },
+    {
+      "name": "nuriteo_maps",
+      "nr": 32780,
+      "extension": true,
+      "status": "implemented",
+      "doc": "opens the caller's /proc/<pid>/maps for reading with maps as what it holds: the address space of a process is its runner's, so the runner writes the lines when the process opens its own file. cloexec is 1 for O_CLOEXEC. The file of another process reads as empty",
+      "args": [
+        {
+          "name": "maps",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "maps"
+        },
+        {
+          "name": "cloexec",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     }
   ]
 }
