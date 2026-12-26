@@ -1456,7 +1456,8 @@ static int interfaces(void) {
   freeifaddrs(list);
   printf("the index of lo: %u, the name of 1: %s\n", if_nametoindex("lo"),
          if_indextoname(1, (char[IF_NAMESIZE]){0}));
-  printf("the index of nothing: %u %s\n", if_nametoindex("nothing0"), strerror(errno));
+  unsigned missing = if_nametoindex("nothing0");
+  printf("the index of nothing: %u %s\n", missing, strerror(errno));
 
   int fd = socket(AF_INET, SOCK_DGRAM, 0);
   struct ifreq one = {.ifr_name = "lo"};
@@ -1464,7 +1465,8 @@ static int interfaces(void) {
   printf(", %s\n", inet_ntoa(((struct sockaddr_in *)&one.ifr_addr)->sin_addr));
   printf("SIOCGIFFLAGS: %s", outcome(ioctl(fd, SIOCGIFFLAGS, &one)));
   printf(", loopback %s\n", one.ifr_flags & IFF_LOOPBACK ? "yes" : "no");
-  printf("SIOCGIFMTU: %s, %d\n", outcome(ioctl(fd, SIOCGIFMTU, &one)), one.ifr_mtu);
+  printf("SIOCGIFMTU: %s", outcome(ioctl(fd, SIOCGIFMTU, &one)));
+  printf(", %d\n", one.ifr_mtu);
   struct ifreq none = {.ifr_name = "nothing0"};
   printf("of nothing: %s\n", outcome(ioctl(fd, SIOCGIFADDR, &none)));
   struct ifreq room[8];
