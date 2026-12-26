@@ -58,7 +58,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 37 | `linkat` | 커널 |  |
 | 38 | `renameat` | 없음 |  |
 | 39 | `umount2` | 커널 | by a process with CAP_SYS_ADMIN: takes away a filesystem that mount put there. EBUSY while a file of it is open or a process is in it, unless MNT_DETACH, and for the filesystems the kernel started with; EINVAL for what is no mount |
-| 40 | `mount` | 커널 | by a process with CAP_SYS_ADMIN: a new tmpfs (or ramfs) on a directory, with mode, uid and gid from the options; its size is not limited. A change of propagation or a remount that asks for nothing succeeds. A second proc, sysfs, devtmpfs or devpts is EBUSY, a bind mount, a move and a read-only mount EINVAL, another type ENODEV |
+| 40 | `mount` | 커널 | by a process with CAP_SYS_ADMIN: a new tmpfs (or ramfs) on a directory, with mode, uid and gid from the options; its size is not limited. MS_RDONLY, MS_NOSUID, MS_NODEV and MS_NOEXEC are kept and MS_REMOUNT changes them: a read-only mount refuses every change with EROFS, and does not become one (EBUSY) while a file of it is open for writing. A change of propagation succeeds. A second proc, sysfs, devtmpfs or devpts is EBUSY, a bind mount and a move EINVAL, another type ENODEV |
 | 41 | `pivot_root` | 없음 |  |
 | 42 | `nfsservctl` | 없음 |  |
 | 43 | `statfs` | 커널 |  |

@@ -131,6 +131,8 @@ pub(crate) struct Mount {
     held: u64,
     /// Whether `mount` put it there after the kernel started; only such a mount is taken away.
     added: bool,
+    /// The `ST_*` flags of the mount: read-only, and what it does not let its files be.
+    pub(crate) flags: i64,
 }
 
 /// A node of the namespace: a stored inode or a synthesized `/proc` entry.
@@ -549,6 +551,7 @@ impl Vfs {
             store,
             held: 0,
             added: false,
+            flags: fs.statfs_kind().1,
         });
         id
     }
@@ -560,10 +563,12 @@ impl Vfs {
         at: InodeId,
         perm: u32,
         (uid, gid): (u32, u32),
+        flags: i64,
         now: Timespec,
     ) {
         let mount = self.mount(at, Fs::Memfs(Backing::Memory), perm, now, None);
         self.mounts[index(mount)].added = true;
+        self.mounts[index(mount)].flags = flags;
         let root = InodeId {
             mount,
             ino: Ino::ROOT,
@@ -574,6 +579,25 @@ impl Vfs {
             ..SetAttr::default()
         };
         self.set_attr(root, owner, now);
+    }
+
+    /// Sets the `ST_*` flags of a mount, as a remount does.
+    pub(crate) fn set_mount_flags(&mut self, id: MountId, flags: i64) {
+        self.mounts[index(id)].flags = flags;
+    }
+
+    /// Whether the filesystem `node` is of is mounted read-only.
+    pub(crate) fn read_only(&self, node: Vnode) -> bool {
+        self.mounts[index(self.mount_of(node))].flags & statfs::ST_RDONLY != 0
+    }
+
+    /// `EROFS` for a node of a filesystem mounted read-only.
+    pub(crate) fn require_writable_mount(&self, node: Vnode) -> Result<(), Errno> {
+        if self.read_only(node) {
+            Err(Errno::EROFS)
+        } else {
+            Ok(())
+        }
     }
 
     /// Whether `node` is the root of a filesystem mounted on a directory.
@@ -1145,6 +1169,7 @@ impl Vfs {
         data: &[u8],
         now: Timespec,
     ) -> Result<(), Errno> {
+        self.require_writable_mount(Vnode::Inode(id))?;
         if let Some(seals) = self.seals.get(&id).copied() {
             let grows = off.saturating_add(data.len() as u64) > self.inode_attr(id).size;
             if seals & (crate::abi::fcntl::F_SEAL_WRITE | crate::abi::fcntl::F_SEAL_FUTURE_WRITE)
@@ -1164,6 +1189,7 @@ impl Vfs {
     /// # Errors
     /// `ENOSPC` when memory cannot hold the bytes.
     pub(crate) fn truncate(&mut self, id: InodeId, len: u64, now: Timespec) -> Result<(), Errno> {
+        self.require_writable_mount(Vnode::Inode(id))?;
         if let Some(seals) = self.seals.get(&id).copied() {
             let size = self.inode_attr(id).size;
             if (len < size && seals & crate::abi::fcntl::F_SEAL_SHRINK != 0)
@@ -1262,6 +1288,7 @@ impl Walker<'_> {
         if self.attr(dir).nlink == 0 {
             return Err(Errno::ENOENT);
         }
+        self.vfs.require_writable_mount(dir)?;
         self.require(dir, MAY_WRITE | MAY_EXEC)
     }
 

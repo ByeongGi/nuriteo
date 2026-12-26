@@ -1,14 +1,20 @@
 //! `mount` and `umount2`: filesystems in memory that a program puts on a directory.
 //!
 //! There is one mount namespace and every filesystem is mounted once, so what Linux does with
-//! one filesystem in several places (a bind mount, a second `/proc`) is refused here.
+//! one filesystem in several places (a bind mount, a second `/proc`) is refused here. A mount
+//! has the flags of Linux: read-only, and no set-user-ID programs, devices or programs at all.
 
 use super::{Cx, SysResult};
+use crate::abi::Access;
+use crate::abi::statfs;
 use crate::abi::{Errno, MountArgs};
+use crate::file::FileKind;
 use crate::task::caps::cap;
-use crate::vfs::{Follow, Vfs};
+use crate::vfs::{Follow, Vfs, Vnode};
 
 const MS_RDONLY: i64 = 1;
+/// `MS_RDONLY`, `MS_NOSUID`, `MS_NODEV` and `MS_NOEXEC`, which have the values of their `ST_*`.
+const MS_KEPT: i64 = statfs::ST_RDONLY | statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_NOEXEC;
 const MS_REMOUNT: i64 = 32;
 const MS_BIND: i64 = 4096;
 const MS_MOVE: i64 = 8192;
@@ -72,16 +78,23 @@ impl Cx<'_> {
         if flags & MS_PROPAGATION != 0 {
             return Ok(0);
         }
-        // Nothing here keeps a filesystem from being written, so a mount may not be told it is.
-        if flags & (MS_BIND | MS_MOVE | MS_RDONLY) != 0 {
-            return Err(Errno::EINVAL);
-        }
+        let kept = (flags & MS_KEPT) | statfs::ST_RELATIME;
+        // A remount changes the flags of what is mounted there; with MS_BIND Linux changes
+        // them for that one place, which is the only place here.
         if flags & MS_REMOUNT != 0 {
-            return if self.vfs.is_mount_root(target) || target == self.vfs.root() {
-                Ok(0)
-            } else {
-                Err(Errno::EINVAL)
-            };
+            if !self.vfs.is_mount_root(target) && target != self.vfs.root() {
+                return Err(Errno::EINVAL);
+            }
+            let mount = self.vfs.mount_of(target);
+            let was = self.vfs.mount_entry(mount).flags;
+            if kept & MS_RDONLY != 0 && was & MS_RDONLY == 0 && self.written_to(target) {
+                return Err(Errno::EBUSY);
+            }
+            self.vfs.set_mount_flags(mount, kept);
+            return Ok(0);
+        }
+        if flags & (MS_BIND | MS_MOVE) != 0 {
+            return Err(Errno::EINVAL);
         }
         if !self.walker().attr(target).is_dir() {
             return Err(Errno::ENOTDIR);
@@ -98,8 +111,24 @@ impl Cx<'_> {
         let cred = self.cred();
         let owner = (found.uid.unwrap_or(cred.uid), found.gid.unwrap_or(cred.gid));
         let now = self.now();
-        self.vfs.mount_tmpfs(at, found.perm, owner, now);
+        self.vfs.mount_tmpfs(at, found.perm, owner, kept, now);
         Ok(0)
+    }
+
+    /// Whether a file of the filesystem `root` is of is open for writing, which keeps the
+    /// filesystem from becoming read-only.
+    fn written_to(&self, root: Vnode) -> bool {
+        let mount = self.vfs.mount_of(root);
+        self.tasks.processes().any(|process| {
+            process.fds.iter().any(|(_, entry)| {
+                let writes = matches!(entry.file.access(), Access::Write | Access::ReadWrite);
+                let there = match entry.file.kind {
+                    FileKind::Regular(id) => id.mount == mount,
+                    _ => false,
+                };
+                writes && there
+            })
+        })
     }
 
     pub(super) fn umount(&mut self, target: &[u8], flags: i32) -> SysResult {

@@ -335,7 +335,10 @@ impl Cx<'_> {
                 Format::Other if unknown == Unknown::Refuse => return Err(Errno::ENOEXEC),
                 Format::Builtin | Format::Other => ImageKind::Script,
             };
-            let (_, mount_flags) = self.vfs.mount_entry(attr.mount).fs.statfs_kind();
+            let mount_flags = self.vfs.mount_entry(attr.mount).flags;
+            if mount_flags & crate::abi::statfs::ST_NOEXEC != 0 {
+                return Err(Errno::EACCES);
+            }
             let gained = if mount_flags & crate::abi::statfs::ST_NOSUID != 0 {
                 Gained::default()
             } else {

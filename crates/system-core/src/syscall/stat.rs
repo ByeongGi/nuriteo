@@ -129,7 +129,7 @@ impl Cx<'_> {
             i32::try_from(mount.dev.encode()).expect("small device numbers"),
             0,
         ];
-        let (f_type, f_flags) = mount.fs.statfs_kind();
+        let (f_type, f_flags) = (mount.fs.statfs_kind().0, mount.flags);
         let (blocks, used_blocks, files, used_files) = match mount.fs {
             Fs::Proc | Fs::Sysfs | Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => (0, 0, 0, 0),
             Fs::Memfs(_) | Fs::Devtmpfs => {
@@ -212,6 +212,9 @@ impl Cx<'_> {
     /// The fields `chmod` and `chown` check; `/proc` refuses with `EPERM` and the anon inode
     /// with `EOPNOTSUPP`.
     fn meta(&self, node: Vnode) -> Result<Meta, Errno> {
+        if matches!(node, Vnode::Inode(_)) {
+            self.vfs.require_writable_mount(node)?;
+        }
         let (uid, gid, perm, dir) = match node {
             Vnode::Inode(id) => {
                 let attr = self.vfs.inode_attr(id);

@@ -278,7 +278,11 @@ mount -t tmpfs -o mode=755,size=1m scratch /mnt/a && echo in > /mnt/a/file && ls
 grep /mnt/a /proc/mounts
 df /mnt/a | tail -1 | awk '{ print $1, $6 }'
 cd /mnt/a && umount /mnt/a 2>&1; cd /
+mount -o remount,ro,nosuid /mnt/a && grep /mnt/a /proc/mounts
+echo more > /mnt/a/more 2>&1; rm /mnt/a/file 2>&1; cat /mnt/a/file
+mount -o remount,rw /mnt/a && echo more > /mnt/a/more && cat /mnt/a/more
 umount /mnt/a && ls /mnt/a
+mount -t tmpfs -o ro,noexec scratch /mnt/a && grep /mnt/a /proc/mounts && umount /mnt/a
 mount -t proc proc /mnt/a 2>&1
 mount --bind /tmp /mnt/a 2>&1
 true
@@ -286,10 +290,16 @@ true
   assert.equal(
     await run(root, ["sh", "-c", MOUNTS], "/bin/sh"),
     `file
-tmpfs /mnt/a tmpfs rw,nosuid,nodev,relatime 0 0
+tmpfs /mnt/a tmpfs rw,relatime 0 0
 tmpfs /mnt/a
 umount: can't unmount /mnt/a: Resource busy
+tmpfs /mnt/a tmpfs ro,nosuid,relatime 0 0
+sh: can't create /mnt/a/more: Read-only file system
+rm: can't remove '/mnt/a/file': Read-only file system
+in
+more
 under
+tmpfs /mnt/a tmpfs ro,noexec,relatime 0 0
 mount: mounting proc on /mnt/a failed: Resource busy
 mount: mounting /tmp on /mnt/a failed: Invalid argument
 `

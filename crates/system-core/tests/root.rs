@@ -566,12 +566,10 @@ fn root_mounts_a_filesystem_in_memory_on_a_directory_and_takes_it_away() {
         mount(&mut kernel, root, "/mnt", "tmpfs", 0, Some("colour=red")),
         errno(Errno::EINVAL)
     );
-    for refused in [MS_BIND, MS_RDONLY] {
-        assert_eq!(
-            mount(&mut kernel, root, "/mnt", "tmpfs", refused, None),
-            errno(Errno::EINVAL)
-        );
-    }
+    assert_eq!(
+        mount(&mut kernel, root, "/mnt", "tmpfs", MS_BIND, None),
+        errno(Errno::EINVAL)
+    );
     assert_eq!(
         mount(
             &mut kernel,
@@ -856,4 +854,178 @@ fn reboot_is_roots_and_ends_every_process() {
         .create_process_as(Pid::INIT, ProcessImage::default(), false)
         .expect("init exists");
     assert!(kernel.pid_of(again).is_some());
+}
+
+/// The mount line of `target` in `/proc/mounts`: its options.
+fn options(kernel: &mut Kernel, task: TaskId, target: &str) -> String {
+    let mounts = read_all(kernel, task, "/proc/mounts");
+    let line = mounts
+        .lines()
+        .find(|line| line.split(' ').nth(1) == Some(target))
+        .unwrap_or_else(|| panic!("{target} in {mounts}"));
+    line.split(' ').nth(3).expect("options").to_owned()
+}
+
+#[test]
+fn a_read_only_mount_keeps_what_it_has() {
+    const MS_NOSUID: i64 = 2;
+    const MS_NOEXEC: i64 = 8;
+    const ST_RDONLY: i64 = 1;
+    let (mut kernel, user, root) = boot();
+    for dir in ["/mnt", "/ro"] {
+        assert_eq!(path_call(&mut kernel, root, nr::MKDIRAT, dir, &[0o755]), 0);
+    }
+    // A mount has the flags it was asked for, and no others.
+    assert_eq!(mount(&mut kernel, root, "/mnt", "tmpfs", 0, None), 0);
+    assert_eq!(options(&mut kernel, user, "/mnt"), "rw,relatime");
+    for path in ["/mnt/file", "/mnt/open"] {
+        assert_eq!(write(&mut kernel, user, path, 0o666), 0);
+    }
+    assert_eq!(
+        path_call(&mut kernel, user, nr::MKDIRAT, "/mnt/dir", &[0o777]),
+        0
+    );
+
+    // While a file of it is open for writing it does not become read-only.
+    let (held, _) = call(&mut kernel, user, &openat("/mnt/open", open::O_WRONLY, 0));
+    assert!(held >= 0);
+    let remount = MS_REMOUNT | MS_RDONLY;
+    assert_eq!(
+        mount(&mut kernel, root, "/mnt", "", remount, None),
+        errno(Errno::EBUSY)
+    );
+    assert_eq!(raw(&mut kernel, user, nr::CLOSE, &[held]), 0);
+    assert_eq!(
+        mount(&mut kernel, user, "/mnt", "", remount, None),
+        errno(Errno::EPERM)
+    );
+    assert_eq!(
+        mount(&mut kernel, root, "/mnt/dir", "", remount, None),
+        errno(Errno::EINVAL),
+        "not where a filesystem is mounted"
+    );
+    assert_eq!(mount(&mut kernel, root, "/mnt", "", remount, None), 0);
+    assert_eq!(options(&mut kernel, user, "/mnt"), "ro,relatime");
+    let mut statfs = FrameBuilder::new(nr::STATFS, 1);
+    statfs.input(0, &cstr("/mnt/file")).output(1, 120);
+    let (ret, out) = call(&mut kernel, user, &statfs);
+    assert_eq!(ret, 0);
+    let flags = i64::from_le_bytes(out[80..88].try_into().expect("eight bytes"));
+    assert_eq!(flags & ST_RDONLY, ST_RDONLY, "f_flags");
+
+    // Nothing of it changes, for root either.
+    let erofs = errno(Errno::EROFS);
+    for task in [user, root] {
+        assert_eq!(write(&mut kernel, task, "/mnt/new", 0o644), erofs);
+        assert_eq!(write(&mut kernel, task, "/mnt/file", 0o644), erofs);
+        let (fd, _) = call(&mut kernel, task, &openat("/mnt/file", open::O_RDWR, 0));
+        assert_eq!(fd, erofs);
+        assert_eq!(
+            path_call(&mut kernel, task, nr::MKDIRAT, "/mnt/more", &[0o755]),
+            erofs
+        );
+        assert_eq!(
+            path_call(&mut kernel, task, nr::UNLINKAT, "/mnt/file", &[0]),
+            erofs
+        );
+        assert_eq!(
+            path_call(
+                &mut kernel,
+                task,
+                nr::UNLINKAT,
+                "/mnt/dir",
+                &[i64::from(at::AT_REMOVEDIR)]
+            ),
+            erofs
+        );
+        assert_eq!(
+            path_call(&mut kernel, task, nr::FCHMODAT, "/mnt/file", &[0o600]),
+            erofs
+        );
+        assert_eq!(
+            path_call(
+                &mut kernel,
+                task,
+                nr::FCHOWNAT,
+                "/mnt/file",
+                &[1000, 1000, 0]
+            ),
+            erofs
+        );
+        assert_eq!(
+            path_call(&mut kernel, task, nr::UTIMENSAT, "/mnt/file", &[0, 0]),
+            erofs
+        );
+        assert_eq!(
+            path_call(&mut kernel, task, nr::FACCESSAT, "/mnt/file", &[2]),
+            erofs,
+            "W_OK"
+        );
+        let mut rename = FrameBuilder::new(nr::RENAMEAT2, 1);
+        rename
+            .arg(0, CWD)
+            .input(1, &cstr("/mnt/file"))
+            .arg(2, CWD)
+            .input(3, &cstr("/mnt/renamed"))
+            .arg(4, 0);
+        assert_eq!(call(&mut kernel, task, &rename).0, erofs);
+    }
+    // It is read as before.
+    let (fd, _) = call(&mut kernel, user, &openat("/mnt/file", open::O_RDONLY, 0));
+    assert!(fd >= 0);
+    assert_eq!(raw(&mut kernel, user, nr::CLOSE, &[fd]), 0);
+    assert_eq!(
+        path_call(&mut kernel, user, nr::FACCESSAT, "/mnt/file", &[4]),
+        0
+    );
+    // What is beside it is written as before.
+    assert_eq!(write(&mut kernel, user, "/tmp/beside", 0o644), 0);
+
+    // And it is made writable again.
+    assert_eq!(mount(&mut kernel, root, "/mnt", "", MS_REMOUNT, None), 0);
+    assert_eq!(options(&mut kernel, user, "/mnt"), "rw,relatime");
+    assert_eq!(write(&mut kernel, user, "/mnt/new", 0o644), 0);
+
+    // A mount that starts read-only, with the other flags it was asked for.
+    let asked = MS_RDONLY | MS_NOSUID | MS_NOEXEC;
+    assert_eq!(mount(&mut kernel, root, "/ro", "tmpfs", asked, None), 0);
+    assert_eq!(
+        options(&mut kernel, user, "/ro"),
+        "ro,nosuid,noexec,relatime"
+    );
+    assert_eq!(write(&mut kernel, root, "/ro/file", 0o644), erofs);
+}
+
+#[test]
+fn a_noexec_mount_runs_no_program_and_a_nosuid_mount_gives_no_id() {
+    const WASM: &[u8] = b"\0asm\x01\0\0\0";
+    const MS_NOSUID: i64 = 2;
+    const MS_NOEXEC: i64 = 8;
+    let (mut kernel, user, root) = boot();
+    let uid = u32::try_from(raw(&mut kernel, user, nr::GETUID, &[])).expect("a uid");
+    assert_eq!(
+        path_call(&mut kernel, root, nr::MKDIRAT, "/mnt", &[0o755]),
+        0
+    );
+    // A tmpfs mounted with no flags lets a set-user-ID program be one.
+    assert_eq!(mount(&mut kernel, root, "/mnt", "tmpfs", 0, None), 0);
+    program(&mut kernel, root, "/mnt/as-root", WASM, [0, 0], 0o4755);
+    let child = run(&mut kernel, user, "/mnt/as-root");
+    assert_eq!(three(&mut kernel, child, nr::GETRESUID), [uid, 0, 0]);
+    // Remounted nosuid, it does not.
+    let remount = MS_REMOUNT | MS_NOSUID;
+    assert_eq!(mount(&mut kernel, root, "/mnt", "", remount, None), 0);
+    let child = run(&mut kernel, user, "/mnt/as-root");
+    assert_eq!(three(&mut kernel, child, nr::GETRESUID), [uid; 3]);
+    // Remounted noexec, nothing of it runs.
+    let remount = MS_REMOUNT | MS_NOEXEC;
+    assert_eq!(mount(&mut kernel, root, "/mnt", "", remount, None), 0);
+    let block = system_core::abi::SpawnBlock::new(&[b"program"]).encode();
+    let mut spawn = FrameBuilder::new(nr::NURITEO_SPAWN, 1);
+    spawn
+        .arg(0, CWD)
+        .input(1, &cstr("/mnt/as-root"))
+        .input(2, &block)
+        .arg(3, i64::try_from(block.len()).expect("small"));
+    assert_eq!(call(&mut kernel, user, &spawn).0, errno(Errno::EACCES));
 }
