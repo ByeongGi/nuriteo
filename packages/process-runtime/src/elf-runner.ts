@@ -19,6 +19,7 @@ const { at: AT, open: O, signal: SIG } = SYSCALL_FLAGS;
 
 /** The status a shell reports for a file it found but could not run. */
 const CANNOT_RUN = 126;
+const PR_GET_SECCOMP = 21;
 const READ_CHUNK = 1 << 20;
 /** Bytes of guest address space; pages are committed only as the program touches them. */
 const ADDRESS_SPACE = 1 << 30;
@@ -208,6 +209,8 @@ export const elfProgram: Program = (context: ProgramContext): number => {
       })
   });
   if (thread === undefined) adoptLimits(host);
+  // The seccomp mode a process inherits: its calls are screened from the first.
+  if (thread === undefined && sys.prctl(PR_GET_SECCOMP, 0, 0, 0, 0) !== 0) space.screened = true;
   if (thread === undefined && image.envp.includes(TRANSLATOR_REPORT)) space.report = true;
   if (thread === undefined && image.envp.includes(CALL_REPORT)) space.reportCalls = true;
   const run = (): never =>

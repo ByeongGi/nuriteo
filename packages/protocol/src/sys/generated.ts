@@ -1167,7 +1167,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 218 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 220 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1368,6 +1368,7 @@ export type Sys = {
   clock_adjtime(clockid: number, request: Uint8Array): { readonly clock_state: number; readonly state: Uint8Array };
   syncfs(fd: number): void;
   renameat2(olddirfd: number, oldpath: Path, newdirfd: number, newpath: Path, flags: number): void;
+  seccomp(operation: number, flags: number, args: Uint8Array): number;
   getrandom(count: number, flags: number): Uint8Array;
   memfd_create(name: Path, flags: number): number;
   statx(dirfd: number, path: Path | null, flags: number, mask: number): Statx;
@@ -1388,6 +1389,7 @@ export type Sys = {
   nuriteo_shared_ready(page: number): void;
   nuriteo_fault(signal: number, code: number, addr: number): void;
   nuriteo_netdevice(fd: number, request: number, name: Path, index: number, count: number): Uint8Array;
+  nuriteo_seccomp(data: Uint8Array): number;
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -2791,6 +2793,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     () => undefined
   ),
+  seccomp: spec<Sys["seccomp"]>(
+    277,
+    (room, [operation, flags, args]) => {
+      const args_ = fitBytes(args, room);
+      return [operation, flags, input(args_), args_.byteLength];
+    },
+    (result) => result.value
+  ),
   getrandom: spec<Sys["getrandom"]>(
     278,
     (room, [count, flags]) => {
@@ -2931,5 +2941,20 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [fd, request, input(name_), index, output(count_), count_];
     },
     (result) => written(result, 0)
+  ),
+  nuriteo_seccomp: spec<Sys["nuriteo_seccomp"]>(
+    32779,
+    (room, [data]) => {
+      const data_ = fitBytes(data, room);
+      return [input(data_), data_.byteLength];
+    },
+    (result) => result.value,
+    {
+      index: 0,
+      rest: ([data], n) => {
+        const left = advanceBytes(data, n);
+        return left === undefined ? undefined : [left];
+      }
+    }
   )
 };

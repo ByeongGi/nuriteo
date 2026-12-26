@@ -5958,7 +5958,7 @@
       "name": "prctl",
       "nr": 167,
       "status": "implemented",
-      "doc": "PR_SET_PDEATHSIG, PR_GET_PDEATHSIG (returned, not stored), PR_GET_DUMPABLE, PR_SET_DUMPABLE, PR_GET_KEEPCAPS, PR_SET_KEEPCAPS, PR_CAPBSET_READ, PR_CAPBSET_DROP, PR_GET_SECUREBITS, PR_SET_NO_NEW_PRIVS, PR_GET_NO_NEW_PRIVS, PR_CAP_AMBIENT (there is no ambient set); other options are EINVAL",
+      "doc": "PR_SET_PDEATHSIG, PR_GET_PDEATHSIG (returned, not stored), PR_GET_DUMPABLE, PR_SET_DUMPABLE, PR_GET_KEEPCAPS, PR_SET_KEEPCAPS, PR_CAPBSET_READ, PR_CAPBSET_DROP, PR_GET_SECUREBITS, PR_GET_SECCOMP, PR_SET_SECCOMP (strict mode; a filter goes through seccomp), PR_SET_NO_NEW_PRIVS, PR_GET_NO_NEW_PRIVS, PR_CAP_AMBIENT (there is no ambient set); other options are EINVAL",
       "args": [
         {
           "name": "option",
@@ -7693,7 +7693,35 @@
     {
       "name": "seccomp",
       "nr": 277,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "SECCOMP_SET_MODE_STRICT, SECCOMP_SET_MODE_FILTER (flags TSYNC, LOG and SPEC_ALLOW; a listener is EINVAL) and SECCOMP_GET_ACTION_AVAIL. Here args is the bytes the third argument points to and len their length: the struct sock_filter array of the program, or the action asked about. A filter needs no_new_privs or CAP_SYS_ADMIN. The kernel keeps the filters and what a thread starts inherits them; the caller's runner asks nuriteo_seccomp before each call",
+      "args": [
+        {
+          "name": "operation",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "args",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "args"
+        }
+      ],
+      "ret": "pid"
     },
     {
       "name": "getrandom",
@@ -8480,6 +8508,30 @@
           "type": "size",
           "dir": "in",
           "sizeOf": "out"
+        }
+      ],
+      "ret": "count"
+    },
+    {
+      "name": "nuriteo_seccomp",
+      "nr": 32779,
+      "extension": true,
+      "status": "implemented",
+      "doc": "what the caller's seccomp mode says of a system call it is about to make: data is its struct seccomp_data (nr, arch, instruction_pointer, args), 64 bytes. Returns the verdict as SECCOMP_RET_*: ALLOW to make the call, ERRNO with the errno to return in its place, or TRAP after the thread was sent SIGSYS. A call that TRACE or USER_NOTIF would hand to a tracer is ERRNO with ENOSYS, as without a tracer. A verdict that kills, or a call strict mode forbids, ends the thread or the process inside this call",
+      "args": [
+        {
+          "name": "data",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "data"
         }
       ],
       "ret": "count"

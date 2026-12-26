@@ -910,8 +910,12 @@ impl Facts<'_> {
         line("CapBnd", &hex(caps.bounding));
         line("CapAmb", &hex(0));
         line("NoNewPrivs", &u8::from(caps.no_new_privs));
-        line("Seccomp", &0);
-        line("Seccomp_filters", &0);
+        let seccomp = self.leader.map(|leader| &leader.seccomp);
+        line("Seccomp", &seccomp.map_or(0, |seccomp| seccomp.mode()));
+        line(
+            "Seccomp_filters",
+            &seccomp.map_or(0, |seccomp| seccomp.filters()),
+        );
         line("Speculation_Store_Bypass", &"unknown");
         line("SpeculationIndirectBranch", &"unknown");
         line(

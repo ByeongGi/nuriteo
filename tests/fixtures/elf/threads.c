@@ -68,6 +68,10 @@
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <stddef.h>
 #include <netinet/in.h>
 
 static volatile sig_atomic_t fired, code, value, alarms, from_thread;
@@ -1499,6 +1503,133 @@ static double cpu_seconds(void) {
 }
 
 /* RLIMIT_FSIZE bounds the file a write or ftruncate makes, RLIMIT_CPU the time a process runs. */
+#if defined(__riscv)
+#define THIS_ARCH AUDIT_ARCH_RISCV64
+#elif defined(__x86_64__)
+#define THIS_ARCH AUDIT_ARCH_X86_64
+#elif defined(__aarch64__)
+#define THIS_ARCH AUDIT_ARCH_AARCH64
+#endif
+
+static volatile sig_atomic_t trapped_call, trapped_code, trapped_errno, trapped_at;
+
+static void on_trap(int signal, siginfo_t *info, void *context) {
+  (void)signal, (void)context;
+  trapped_call = info->si_syscall;
+  trapped_code = info->si_code;
+  trapped_errno = info->si_errno;
+  trapped_at = info->si_call_addr != NULL;
+}
+
+static void *call_in_a_thread(void *result) {
+  *(long *)result = syscall(SYS_getppid) == -1 ? errno : 0;
+  return NULL;
+}
+
+/* How a child that `ends` itself went: the signal that killed it, or 0. */
+static int killed_by(void (*ends)(void)) {
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    ends();
+    _exit(0);
+  }
+  int status = 0;
+  waitpid(child, &status, 0);
+  return WIFSIGNALED(status) ? WTERMSIG(status) : 0;
+}
+
+static void in_strict_mode(void) {
+  if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_STRICT) != 0) _exit(1);
+  static const char said[] = "in strict mode write works\n";
+  write(1, said, sizeof said - 1);
+  syscall(SYS_getpid);
+  write(1, "not reached\n", 12);
+}
+
+static void by_a_filter(void) {
+  long refused = syscall(SYS_getppid) == -1 ? errno : 0;
+  if (refused != EPERM) _exit(2);
+  syscall(SYS_getgid);
+}
+
+/* seccomp: strict mode, and filters that answer for calls with an errno, a signal or death. */
+static int seccomp_modes(void) {
+  printf("no mode: %d\n", prctl(PR_GET_SECCOMP));
+  int strict = killed_by(in_strict_mode);
+  printf("a call strict mode forbids: %s\n", strict == SIGKILL ? "killed" : "not killed");
+
+  uint32_t allow = SECCOMP_RET_ALLOW, unknown = 0x12340000;
+  printf("SECCOMP_RET_ALLOW is there: %s\n", outcome((int)syscall(SYS_seccomp, SECCOMP_GET_ACTION_AVAIL, 0, &allow)));
+  /* By its name: the C libraries word EOPNOTSUPP differently. */
+  long asked = syscall(SYS_seccomp, SECCOMP_GET_ACTION_AVAIL, 0, &unknown);
+  printf("an action nobody knows: %s\n", asked == -1 && errno == EOPNOTSUPP ? "EOPNOTSUPP" : outcome((int)asked));
+
+  struct sock_filter rules[] = {
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, THIS_ARCH, 1, 0),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_getppid, 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EPERM),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_getuid, 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP | 5),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_getgid, 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_close, 0, 3),
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 1234, 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOENT),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+  };
+  struct sock_fprog filter = {.len = sizeof rules / sizeof rules[0], .filter = rules};
+  struct sock_filter broken[] = {BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0)};
+  struct sock_fprog no_return = {.len = 1, .filter = broken};
+  prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
+  printf("a program with no return: %s\n", outcome((int)syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &no_return)));
+  printf("a flag nobody knows: %s\n", outcome((int)syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 1 << 20, &filter)));
+  printf("a filter: %s\n", outcome((int)syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, 0, &filter)));
+  printf("the mode: %d\n", prctl(PR_GET_SECCOMP));
+
+  long parent = syscall(SYS_getppid);
+  printf("getppid: %ld %s\n", parent, strerror(errno));
+  printf("getpid still works: %s\n", syscall(SYS_getpid) > 0 ? "yes" : "no");
+  int closed = close(1234);
+  printf("close(1234): %d %s\n", closed, strerror(errno));
+  closed = close(1235);
+  printf("close(1235): %d %s\n", closed, strerror(errno));
+
+  struct sigaction action = {.sa_sigaction = on_trap, .sa_flags = SA_SIGINFO};
+  sigaction(SIGSYS, &action, NULL);
+  syscall(SYS_getuid);
+  printf("a trap: SIGSYS for getuid %s, code %d, errno %d, with the address %s\n", trapped_call == SYS_getuid ? "yes" : "no",
+         (int)trapped_code, (int)trapped_errno, trapped_at ? "yes" : "no");
+
+  pthread_t thread;
+  long in_thread = -1;
+  pthread_create(&thread, NULL, call_in_a_thread, &in_thread);
+  pthread_join(thread, NULL);
+  printf("in a thread made after: %s\n", strerror((int)in_thread));
+  int by_filter = killed_by(by_a_filter);
+  printf("a child inherits it, and the call that kills: %s\n", by_filter == SIGSYS ? "SIGSYS" : "not SIGSYS");
+
+  /* A second filter cannot give back what the first took, and takes more. */
+  struct sock_filter more[] = {
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_umask, 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+  };
+  struct sock_fprog second = {.len = sizeof more / sizeof more[0], .filter = more};
+  printf("a second filter, through prctl: %s\n", outcome(prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &second)));
+  long mask = syscall(SYS_umask, 022);
+  printf("umask: %ld %s\n", mask, strerror(errno));
+  parent = syscall(SYS_getppid);
+  printf("getppid: %ld %s\n", parent, strerror(errno));
+  printf("strict mode after a filter: %s\n", outcome(prctl(PR_SET_SECCOMP, SECCOMP_MODE_STRICT)));
+  return 0;
+}
+
 static int use_limits(void) {
   struct sigaction action = {.sa_handler = on_limit};
   sigaction(SIGXFSZ, &action, NULL);
@@ -2043,6 +2174,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "memlimit") == 0) return memory_limits();
   if (strcmp(mode, "uselimit") == 0) return use_limits();
   if (strcmp(mode, "interfaces") == 0) return interfaces();
+  if (strcmp(mode, "seccomp") == 0) return seccomp_modes();
   if (strcmp(mode, "newcalls") == 0) return newer_calls();
   if (strcmp(mode, "mqueue") == 0) return message_queues();
   if (strcmp(mode, "highmem") == 0) return high_memory();

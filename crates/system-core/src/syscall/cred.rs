@@ -202,6 +202,8 @@ const PR_GET_KEEPCAPS: i32 = 7;
 const PR_SET_KEEPCAPS: i32 = 8;
 const PR_CAPBSET_READ: i32 = 23;
 const PR_CAPBSET_DROP: i32 = 24;
+const PR_GET_SECCOMP: i32 = 21;
+const PR_SET_SECCOMP: i32 = 22;
 const PR_GET_SECUREBITS: i32 = 27;
 const PR_SET_NO_NEW_PRIVS: i32 = 38;
 const PR_GET_NO_NEW_PRIVS: i32 = 39;
@@ -265,6 +267,15 @@ impl Cx<'_> {
         };
         match option {
             PR_GET_DUMPABLE => return Ok(i64::from(self.proc().dumpable)),
+            PR_GET_SECCOMP => return Ok(i64::from(self.me().seccomp.mode())),
+            // A filter is a pointer to a program, which the runner brings through `seccomp`.
+            PR_SET_SECCOMP => {
+                return if arg == 1 {
+                    self.seccomp_strict()
+                } else {
+                    Err(Errno::EINVAL)
+                };
+            }
             PR_SET_PDEATHSIG => {
                 self.proc_mut().parent_death = match i32::try_from(arg) {
                     Ok(0) => None,

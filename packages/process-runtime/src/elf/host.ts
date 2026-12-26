@@ -164,6 +164,23 @@ const CLOCK_REALTIME = 0;
 const CLOCK_MONOTONIC = 1;
 const PR_GET_PDEATHSIG = 2;
 const PR_SET_NAME = 15;
+const PR_SET_SECCOMP = 22;
+const SECCOMP_MODE_STRICT = 1;
+const SECCOMP_MODE_FILTER = 2;
+const SECCOMP_SET_MODE_FILTER = 1;
+const SECCOMP_GET_ACTION_AVAIL = 2;
+/** `BPF_MAXINSNS`: the most instructions a filter holds. */
+const SECCOMP_MAX_PROGRAM = 4096;
+/** `SECCOMP_RET_*`: the action is the high half of a verdict and its data the low. */
+const SECCOMP_RET_ACTION = 0xffff_0000;
+const SECCOMP_RET_ERRNO = 0x0005_0000;
+const SECCOMP_RET_ALLOW = 0x7fff_0000;
+const SECCOMP_RET_DATA = 0xffff;
+/** `sizeof(struct seccomp_data)`, and `AUDIT_ARCH_RISCV64` in its `arch`. */
+const SECCOMP_DATA = 64;
+const AUDIT_ARCH_RISCV64 = 0xc000_00f3;
+/** What `#screen` answers for a call that is not made and whose registers stay as they are. */
+const TRAPPED = Symbol("trapped");
 const SS_ONSTACK = 1;
 const SS_DISABLE = 2;
 const MINSIGSTKSZ = 2048;
@@ -608,15 +625,43 @@ export class ElfHost {
     }
   }
 
+  /**
+   * Brings call `nr` to the seccomp mode of the thread before it is made: undefined to make it,
+   * the errno to return in its place, or `TRAPPED` when the thread was sent `SIGSYS` instead.
+   * A verdict that kills ends the thread inside the kernel's call.
+   */
+  #screen(nr: number): number | typeof TRAPPED | undefined {
+    const { machine } = this;
+    const data = new Uint8Array(SECCOMP_DATA);
+    const view = new DataView(data.buffer);
+    view.setInt32(0, nr | 0, true);
+    view.setUint32(4, AUDIT_ARCH_RISCV64, true);
+    // Where the call returns to, as Linux has it by now.
+    view.setBigUint64(8, BigInt(machine.pc), true);
+    for (let index = 0; index < 6; index += 1) {
+      view.setBigUint64(16 + index * 8, BigInt.asUintN(64, machine.x(REG.a0 + index)), true);
+    }
+    const verdict = this.invoke(NR.nuriteo_seccomp, [input(data), SECCOMP_DATA]) >>> 0;
+    const action = (verdict & SECCOMP_RET_ACTION) >>> 0;
+    if (action === SECCOMP_RET_ALLOW) return undefined;
+    if (action === SECCOMP_RET_ERRNO) return 0 - (verdict & SECCOMP_RET_DATA);
+    return TRAPPED;
+  }
+
   /** Runs system call `a7` and puts its result in `a0`; a call a handler interrupted is set to run again. */
   syscall(): void {
     const { machine } = this;
     const nr = machine.long(REG.a7);
     let result: number | undefined;
     try {
+      const screened = this.space.screened ? this.#screen(nr) : undefined;
+      if (screened === TRAPPED) return;
       const call = CALLS.get(nr);
-      if (call === undefined) this.#missing(nr);
-      result = call === undefined ? -ERRNO.ENOSYS : call(this);
+      if (screened !== undefined) result = screened;
+      else if (call === undefined) {
+        this.#missing(nr);
+        result = -ERRNO.ENOSYS;
+      } else result = call(this);
     } catch (error) {
       if (error instanceof Fault) result = -error.errno;
       else if (error instanceof SyscallError && error.errno === SIG.ERESTARTSYS) {
@@ -1771,6 +1816,25 @@ function receiveOne(host: ElfHost, at: number, flags: number): number {
  * the length before it reads the name: a length no name has goes to the kernel as a name one
  * byte too long, with nothing read.
  */
+/**
+ * `seccomp(operation, flags, args)`. The kernel takes what `args` points to: for a filter the
+ * instructions of the `struct sock_fprog`, for `SECCOMP_GET_ACTION_AVAIL` the action. Once a
+ * thread has a mode, every call of the process is brought to the kernel first.
+ */
+function seccomp(host: ElfHost, operation: number, flags: number, addr: number): number {
+  let args: Uint8Array = new Uint8Array(0);
+  if (operation === SECCOMP_SET_MODE_FILTER) {
+    const program = host.fields(addr, 16);
+    const length = program.getUint16(0, true);
+    if (length === 0 || length > SECCOMP_MAX_PROGRAM) return fail(ERRNO.EINVAL);
+    args = host.span(host.address(program.getBigUint64(8, true)), length * 8);
+  } else if (operation === SECCOMP_GET_ACTION_AVAIL) args = host.span(addr, 4);
+  else if (addr !== 0) return fail(ERRNO.EINVAL);
+  const result = host.invoke(NR.seccomp, [operation, flags, input(args), args.length]);
+  if (operation !== SECCOMP_GET_ACTION_AVAIL && result === 0) host.space.screened = true;
+  return result;
+}
+
 function nameOfSystem(nr: number): Call {
   const forward = pass(nr, data(1), "u");
   return (host) => {
@@ -2704,9 +2768,15 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
         at.setInt32(0, host.invoke(NR.prctl, [option, 0, 0, 0, 0]), true);
         return 0;
       }
-      return host.invoke(NR.prctl, [option, host.wide(1), host.wide(2), host.wide(3), host.wide(4)]);
+      if (option === PR_SET_SECCOMP && host.long(1) === SECCOMP_MODE_FILTER) {
+        return seccomp(host, SECCOMP_SET_MODE_FILTER, 0, host.ptr(2));
+      }
+      const result = host.invoke(NR.prctl, [option, host.wide(1), host.wide(2), host.wide(3), host.wide(4)]);
+      if (option === PR_SET_SECCOMP && host.long(1) === SECCOMP_MODE_STRICT) host.space.screened = true;
+      return result;
     }
   ],
+  [NR.seccomp, (host) => seccomp(host, host.uint(0), host.uint(1), host.ptr(2))],
   [NR.capget, capget],
   [NR.capset, capset],
   [NR.gettimeofday, pass(NR.gettimeofday, { out: 16, nullable: true }, { out: 8, nullable: true })],

@@ -411,6 +411,7 @@ impl Kernel {
             mask: SigSet::EMPTY,
             start: self.host.monotonic(),
             cred: root.then_some(Cred::ROOT),
+            seccomp: crate::task::seccomp::Seccomp::Off,
         };
         let task = self.tasks.spawn(parent, child);
         self.vfs.acquire(cwd);
@@ -424,9 +425,12 @@ impl Kernel {
     /// Returns `None` when `sibling` does not exist.
     pub fn create_thread(&mut self, sibling: TaskId) -> Option<TaskId> {
         let entry = self.tasks.task(sibling)?;
-        let (pid, mask) = (entry.pid, entry.mask);
+        let (pid, mask, seccomp) = (entry.pid, entry.mask, entry.seccomp.clone());
         let now = self.host.monotonic();
-        Some(self.tasks.add_task(pid, mask, now))
+        let thread = self.tasks.add_task(pid, mask, now);
+        // A thread starts under the filters of the one that made it.
+        self.tasks.task_mut(thread).expect("just added").seccomp = seccomp;
+        Some(thread)
     }
 
     /// The process `task` belongs to, or `None` when the task has exited.

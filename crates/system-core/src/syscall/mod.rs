@@ -16,6 +16,7 @@ mod pipe;
 mod poll;
 mod process;
 pub(crate) mod sched;
+mod seccomp;
 mod signal;
 mod socket;
 mod sockio;
@@ -375,6 +376,8 @@ impl Cx<'_> {
             Syscall::NuriteoSharedUnmap(a) => cx.shared_unmap(a.page, a.pages),
             Syscall::NuriteoSharedReady(a) => cx.shared_ready(a.page),
             Syscall::NuriteoFault(a) => cx.fault(a.signal, a.code, a.addr),
+            Syscall::Seccomp(a) => cx.seccomp(a.operation, a.flags, a.args),
+            Syscall::NuriteoSeccomp(a) => cx.seccomp_check(a.data),
             Syscall::NuriteoNetdevice(a) => {
                 cx.netdevice(a.fd, a.request, a.name.as_bytes(), a.index, a.out)
             }

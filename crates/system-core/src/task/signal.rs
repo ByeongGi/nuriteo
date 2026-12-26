@@ -26,6 +26,7 @@ impl Signal {
     pub(crate) const WINCH: Self = Self(sig::SIGWINCH);
     pub(crate) const XCPU: Self = Self(sig::SIGXCPU);
     pub(crate) const XFSZ: Self = Self(sig::SIGXFSZ);
+    pub(crate) const SYS: Self = Self(sig::SIGSYS);
 
     /// The signal numbered `raw`, or `None` outside 1 to 64.
     pub(crate) fn new(raw: i32) -> Option<Self> {

@@ -404,12 +404,6 @@ impl Cx<'_> {
                 .any(|raw| raw.cast_signed() == signal.raw())
             })
             .ok_or(Errno::EINVAL)?;
-        let task = self.task;
-        if self.me().mask.has(signal) || self.proc().actions.get(signal).ignores(signal) {
-            self.proc_mut().actions.set(signal, Action::DEFAULT);
-            let me = self.me_mut();
-            me.mask = me.mask.without(signal);
-        }
         // `si_addr` is where a signal from a process has its pid and uid: its two halves.
         let [low, high] = [addr, addr >> 32].map(|half| (half & 0xffff_ffff) as u32);
         let sent = Siginfo {
@@ -419,8 +413,20 @@ impl Cx<'_> {
             si_uid: high,
             ..Siginfo::default()
         };
-        self.sys().send(Target::Task(task), signal, sent);
+        self.force(signal, sent);
         Ok(0)
+    }
+
+    /// Linux's `force_sig`: the calling thread gets `signal` whether it wants it or not. One it
+    /// blocks or ignores goes back to the default action, which ends the process.
+    pub(super) fn force(&mut self, signal: Signal, sent: Siginfo) {
+        let task = self.task;
+        if self.me().mask.has(signal) || self.proc().actions.get(signal).ignores(signal) {
+            self.proc_mut().actions.set(signal, Action::DEFAULT);
+            let me = self.me_mut();
+            me.mask = me.mask.without(signal);
+        }
+        self.sys().send(Target::Task(task), signal, sent);
     }
 
     pub(super) fn raise_sigpipe(&mut self) {
