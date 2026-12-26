@@ -554,7 +554,7 @@ SIOCGIFMTU: ok, 65536
 of nothing: No such device
 SIOCGIFCONF: ok, lo among several
 with no room it says how much: yes
-of a file that is no socket: Not a tty
+of a file that is no socket: ENOTTY
 `;
 
 /** `threads seccomp`: strict mode, and filters that answer for calls. */

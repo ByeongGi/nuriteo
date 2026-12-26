@@ -1483,7 +1483,9 @@ static int interfaces(void) {
   ioctl(fd, SIOCGIFCONF, &all);
   printf("with no room it says how much: %s\n", all.ifc_len == count * (int)sizeof room[0] ? "yes" : "no");
   int file = open("/dev/null", O_RDONLY);
-  printf("of a file that is no socket: %s\n", outcome(ioctl(file, SIOCGIFADDR, &one)));
+  /* By its name: the C libraries word ENOTTY differently. */
+  int asked = ioctl(file, SIOCGIFADDR, &one);
+  printf("of a file that is no socket: %s\n", asked == -1 && errno == ENOTTY ? "ENOTTY" : outcome(asked));
   return 0;
 }
 
