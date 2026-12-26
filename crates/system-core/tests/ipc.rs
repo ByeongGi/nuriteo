@@ -599,3 +599,106 @@ fn memfd_create_makes_an_unnamed_file_that_is_read_and_written() {
         "MFD_HUGETLB"
     );
 }
+
+#[test]
+fn a_memfd_made_for_it_is_sealed_against_shrinking_growing_and_writing() {
+    const F_ADD_SEALS: i64 = 1033;
+    const F_GET_SEALS: i64 = 1034;
+    const SEAL: i64 = 1;
+    const SHRINK: i64 = 2;
+    const GROW: i64 = 4;
+    const WRITE: i64 = 8;
+    const EXEC: i64 = 32;
+    let (mut kernel, _, one, _, _) = boot();
+    let make = |kernel: &mut Kernel, flags: i64| {
+        let mut create = FrameBuilder::new(nr::MEMFD_CREATE, 1);
+        create.input(0, b"name\0").arg(1, flags);
+        let fd = call(kernel, one, &create).0;
+        assert!(fd >= 0, "{fd}");
+        fd
+    };
+    let pwrite = |kernel: &mut Kernel, fd: i64, at: i64| {
+        let mut write = FrameBuilder::new(nr::PWRITE64, 1);
+        write.arg(0, fd).input(1, b"ab").arg(2, 2).arg(3, at);
+        call(kernel, one, &write).0
+    };
+    let denied = errno(Errno::EPERM);
+
+    // Not made to be sealed: it has the seal that stops seals, and takes no other.
+    let plain = make(&mut kernel, 0);
+    assert_eq!(
+        raw(&mut kernel, one, nr::FCNTL, &[plain, F_GET_SEALS]),
+        SEAL
+    );
+    assert_eq!(
+        raw(&mut kernel, one, nr::FCNTL, &[plain, F_ADD_SEALS, WRITE]),
+        denied
+    );
+
+    let fd = make(&mut kernel, 2);
+    assert_eq!(raw(&mut kernel, one, nr::FCNTL, &[fd, F_GET_SEALS]), 0);
+    assert_eq!(raw(&mut kernel, one, nr::FTRUNCATE, &[fd, 100]), 0);
+    assert_eq!(
+        raw(&mut kernel, one, nr::FCNTL, &[fd, F_ADD_SEALS, 0x1000]),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        raw(&mut kernel, one, nr::FCNTL, &[fd, F_ADD_SEALS, SHRINK]),
+        0
+    );
+    assert_eq!(raw(&mut kernel, one, nr::FTRUNCATE, &[fd, 50]), denied);
+    assert_eq!(raw(&mut kernel, one, nr::FTRUNCATE, &[fd, 200]), 0);
+    assert_eq!(
+        raw(&mut kernel, one, nr::FCNTL, &[fd, F_ADD_SEALS, GROW]),
+        0
+    );
+    assert_eq!(raw(&mut kernel, one, nr::FTRUNCATE, &[fd, 300]), denied);
+    assert_eq!(pwrite(&mut kernel, fd, 199), denied, "past the end");
+    assert_eq!(pwrite(&mut kernel, fd, 10), 2, "inside what it has");
+    assert_eq!(
+        raw(&mut kernel, one, nr::FCNTL, &[fd, F_ADD_SEALS, WRITE]),
+        0
+    );
+    assert_eq!(pwrite(&mut kernel, fd, 10), denied);
+    assert_eq!(
+        raw(&mut kernel, one, nr::FCNTL, &[fd, F_GET_SEALS]),
+        SHRINK | GROW | WRITE
+    );
+    let mut read = FrameBuilder::new(nr::PREAD64, 1);
+    read.arg(0, fd).output(1, 2).arg(2, 2).arg(3, 10);
+    assert_eq!(call(&mut kernel, one, &read), (2, b"ab".to_vec()));
+    // The seal of seals ends it.
+    assert_eq!(
+        raw(&mut kernel, one, nr::FCNTL, &[fd, F_ADD_SEALS, SEAL]),
+        0
+    );
+    assert_eq!(
+        raw(&mut kernel, one, nr::FCNTL, &[fd, F_ADD_SEALS, SEAL]),
+        denied
+    );
+
+    // Made without execute bits, it keeps them off.
+    let noexec = make(&mut kernel, 8);
+    assert_eq!(
+        raw(&mut kernel, one, nr::FCNTL, &[noexec, F_GET_SEALS]),
+        EXEC
+    );
+    assert_eq!(raw(&mut kernel, one, nr::FCHMOD, &[noexec, 0o777]), denied);
+    assert_eq!(raw(&mut kernel, one, nr::FCHMOD, &[noexec, 0o600]), 0);
+
+    // A file that is no memfd has no seals to ask for.
+    let (file, _) = call(
+        &mut kernel,
+        one,
+        &common::openat(
+            "/tmp/plain",
+            system_core::abi::open::O_CREAT | system_core::abi::open::O_RDWR,
+            0o644,
+        ),
+    );
+    assert!(file >= 0);
+    assert_eq!(
+        raw(&mut kernel, one, nr::FCNTL, &[file, F_GET_SEALS]),
+        errno(Errno::EINVAL)
+    );
+}

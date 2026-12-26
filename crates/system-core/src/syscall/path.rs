@@ -114,7 +114,16 @@ impl Cx<'_> {
             0o777
         };
         let cred = self.fs_cred();
-        let id = Vnode::Inode(self.memory_file(perm, cred)?);
+        let file = self.memory_file(perm, cred)?;
+        // A file that was not made to be sealed is sealed against seals from the start; one
+        // made without execute bits keeps them off.
+        let seals = match flags & (MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL) {
+            0 => crate::abi::fcntl::F_SEAL_SEAL,
+            sealing if sealing & MFD_NOEXEC_SEAL != 0 => crate::abi::fcntl::F_SEAL_EXEC,
+            _ => 0,
+        };
+        self.vfs.seals.insert(file, seals);
+        let id = Vnode::Inode(file);
         let cloexec = if flags & MFD_CLOEXEC != 0 {
             open::O_CLOEXEC
         } else {

@@ -203,7 +203,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 
 이름 있는 파이프(`mknodat`의 `S_IFIFO`)는 열려 있는 동안만 파이프 객체를 가진다. 읽는 쪽의 `open`은 쓰는 쪽을, 쓰는 쪽의 `open`은 읽는 쪽을 기다리는데, 서로 상대가 기다리는 것을 상대가 있는 것으로 쳐서 두 `open`이 함께 끝난다. `O_NONBLOCK`으로 읽기는 바로 열리고 쓰기는 읽는 쪽이 없으면 `ENXIO`이며, `O_RDWR`은 양 끝을 한 번에 연다. 그래서 `openat`은 기다릴 수 있는 호출이다. 열린 FIFO의 `fstat`은 파일 시스템의 inode가 아니라 파이프의 것을 보고한다. `mknodat`은 일반 파일, FIFO, 소켓 노드를 만들고 문자 장치는 root만 만든다.
 
-`memfd_create`는 `/dev/shm`의 파일 시스템에 이름 없는 파일을 만들어 연다. 이름은 남기지 않고 봉인(`F_ADD_SEALS`)은 없다.
+`memfd_create`는 `/dev/shm`의 파일 시스템에 이름 없는 파일을 만들어 연다. 이름은 남기지 않는다. `MFD_ALLOW_SEALING`이나 `MFD_NOEXEC_SEAL`로 만든 파일은 `fcntl`의 `F_ADD_SEALS`로 봉인한다. `F_SEAL_SHRINK`와 `F_SEAL_GROW`는 크기를 줄이거나 늘리는 `ftruncate`, `fallocate`, 끝을 넘는 쓰기를, `F_SEAL_WRITE`와 `F_SEAL_FUTURE_WRITE`는 쓰기와 쓰기 가능한 공유 매핑을, `F_SEAL_EXEC`는 실행 비트를 바꾸는 `fchmod`를 `EPERM`으로 막고, `F_SEAL_SEAL`은 봉인을 더 못 하게 한다. 그렇게 만들지 않은 파일은 처음부터 `F_SEAL_SEAL`이다. Linux와 다른 점이 하나 있다. 이미 있는 쓰기 가능한 공유 매핑은 커널이 모르므로 `F_SEAL_WRITE`가 `EBUSY`를 내지 않는다.
 
 종류를 트레이트 객체가 아니라 열거형으로 둔다. 종류가 커널 안의 닫힌 집합이고, `read`, `write`, `poll`, `ioctl`, `close`가 그 열거형에 대한 한 번의 분기가 되기 때문이다.
 
@@ -226,7 +226,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 
 한 파일은 1 GiB까지 자란다. 그보다 크게 쓰면 `EFBIG`이다. 파일 내용이 wasm32 메모리(최대 4 GiB) 안에 있기 때문이다(`syscall/io.rs`).
 
-파일 잠금은 두 가지이고 서로를 보지 않는다. `fcntl`의 레코드 잠금은 프로세스가 가진 바이트 범위이고, `flock`은 열린 파일 기술(open file description)이 가진 파일 전체의 잠금이다. `dup`과 `fork`로 생긴 디스크립터는 `flock` 잠금을 함께 갖고, 마지막 디스크립터가 닫힐 때 풀린다(`vfs/locks.rs`).
+파일 잠금은 두 가지이고 서로를 보지 않는다. `fcntl`의 레코드 잠금은 프로세스가 가진 바이트 범위이고, `flock`은 열린 파일 기술(open file description)이 가진 파일 전체의 잠금이다. `dup`과 `fork`로 생긴 디스크립터는 `flock` 잠금을 함께 갖고, 마지막 디스크립터가 닫힐 때 풀린다(`vfs/locks.rs`). `F_OFD_SETLK` 계열은 레코드 잠금과 같은 바이트 범위 잠금인데 주인이 열린 파일 기술이다. 같은 프로세스의 다른 기술이나 그 프로세스의 레코드 잠금과도 부딪히고, 기술의 마지막 디스크립터가 닫힐 때 풀리며, `F_GETLK`은 그런 잠금의 `l_pid`를 -1로 알린다. 교착 검사는 프로세스가 주인인 잠금끼리만 한다.
 
 `fallocate`는 공간을 예약하지 않는다. 모드 0은 파일을 `offset + len`까지 늘리고, `FALLOC_FL_KEEP_SIZE`만 주면 아무 일도 하지 않으며, `FALLOC_FL_PUNCH_HOLE`과 `FALLOC_FL_ZERO_RANGE`는 0을 쓴다. 나머지 모드는 `EOPNOTSUPP`이다.
 
@@ -335,7 +335,7 @@ Linux와 다른 점은 넷이다. id와 능력은 스레드가 아니라 프로�
 - `getrusage`: 프로세스, 기다린 자식들, 호출한 스레드의 CPU 시간을 사용자 시간으로 준다. 나머지 항목은 0이다.
 - `swapon`, `swapoff`: 스왑이 없다. 권한이 없으면 `EPERM`, 있으면 `EINVAL`이다.
 - `clock_settime`, `settimeofday`, `adjtimex`, `clock_adjtime`: 벽시계는 이 커널의 것이다. 호스트 시계보다 얼마나 앞서는지를 기억하고(`time::WallClock`), `CAP_SYS_TIME`이 있는 프로세스가 정한다. 호스트의 시계는 건드리지 않는다. `CLOCK_REALTIME`만 정할 수 있고 다른 시계는 `EINVAL`이다. Linux처럼 시각이 유효한지를 먼저 보고 권한을 본다. 시계가 정해지면 벽시계의 절대 시각에 맞춘 timerfd와 POSIX 타이머가 함께 움직이고, `TFD_TIMER_CANCEL_ON_SET`을 건 timerfd의 다음 `read`는 `ECANCELED`다. 이미 자고 있는 절대 시각 `clock_nanosleep`과 시한이 있는 futex, 메시지 큐 대기는 움직이지 않는다. `adjtimex`는 누구나 읽고, 바꾸는 것은 관리자다. 바꾼 값(주파수, 상태, 틱)은 기억해 돌려줄 뿐이고 `ADJ_SETOFFSET`만 시계를 옮긴다. 시계를 서서히 맞추는 일(slew)은 없다. 시간대(`tz`)는 기억해 `gettimeofday`가 돌려준다.
-- 시각 설정(`clock_settime`, `settimeofday`, `adjtimex`), `reboot`, 키링, 쿼터, NUMA 호출은 `ENOSYS`이다.
+- `reboot`, 키링, 쿼터, NUMA 호출은 `ENOSYS`이다. 시각 설정(`clock_settime`, `settimeofday`, `adjtimex`)은 `CAP_SYS_TIME`이 있는 프로세스가 한다.
 
 ### 6.11 System V IPC
 

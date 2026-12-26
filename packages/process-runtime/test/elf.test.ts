@@ -256,6 +256,12 @@ to shared: ok
 another open, shared: ok
 back to exclusive: Resource temporarily unavailable
 exclusive once it is alone: ok
+a range for the description: ok
+its duplicate, again: ok
+another open of this process: Resource temporarily unavailable
+and the process's own lock: Resource temporarily unavailable
+what is in the way has no process: -1
+once it is unlocked: ok
 the parent lets go
 the child got it: ok
 bad operation: Invalid argument
@@ -299,6 +305,16 @@ a clock it cannot count: Invalid argument
 memfd: ok
 through the descriptor: mapped..
 size 8192, links 0
+seals of a plain one: 1, adding one: Operation not permitted
+seals at first: 0, sealing its size: ok
+shrinking: Operation not permitted
+growing: Operation not permitted
+writing inside: ok
+sealing writes: ok
+writing: Operation not permitted
+mapping it shared to write: Operation not permitted
+mapping it to read: ok, it holds over
+seals now: 15, one more: Operation not permitted
 `;
 
 /** `threads signalfd`: blocked signals read from a signalfd, and a child watched through a pidfd. */

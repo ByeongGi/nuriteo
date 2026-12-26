@@ -6,7 +6,7 @@ use crate::abi::{
     inotify, seek,
 };
 use crate::file::{FdEntry, FileKind};
-use crate::vfs::locks::{LockKind, Span};
+use crate::vfs::locks::{LockKind, Owner, Span};
 use crate::vfs::{MAY_EXEC, Vnode};
 use crate::wait::WaitKey;
 use std::rc::Rc;
@@ -114,7 +114,8 @@ impl Cx<'_> {
         Ok(0)
     }
 
-    /// `fcntl` with `F_GETLK`, `F_SETLK` or `F_SETLKW`.
+    /// `fcntl` with `F_GETLK`, `F_SETLK` or `F_SETLKW`, or with the three of `F_OFD_`, whose
+    /// lock the open file description owns.
     pub(super) fn fcntl_lock(
         &mut self,
         fd: Fd,
@@ -126,10 +127,29 @@ impl Cx<'_> {
         // A retry of a waiting call starts over; so does the record of whom it waits for.
         self.vfs.locks.wait_for(pid, None);
         let cmd = cmd.cast_unsigned();
+        let of_description = matches!(
+            cmd,
+            fcntl::F_OFD_GETLK | fcntl::F_OFD_SETLK | fcntl::F_OFD_SETLKW
+        );
+        let cmd = match cmd {
+            fcntl::F_OFD_GETLK => fcntl::F_GETLK,
+            fcntl::F_OFD_SETLK => fcntl::F_SETLK,
+            fcntl::F_OFD_SETLKW => fcntl::F_SETLKW,
+            other => other,
+        };
         if !matches!(cmd, fcntl::F_GETLK | fcntl::F_SETLK | fcntl::F_SETLKW) {
             return Err(Errno::EINVAL.into());
         }
+        // Linux wants the field it will answer in to be clear.
+        if of_description && lock.l_pid != 0 {
+            return Err(Errno::EINVAL.into());
+        }
         let file = self.file(fd)?;
+        let owner = if of_description {
+            Owner::Description(Rc::as_ptr(&file).addr())
+        } else {
+            Owner::Process(pid)
+        };
         let Vnode::Inode(inode) = file.kind.vnode() else {
             return Err(Errno::EINVAL.into());
         };
@@ -162,7 +182,7 @@ impl Cx<'_> {
         if cmd == fcntl::F_GETLK {
             let kind = kind.ok_or(Errno::EINVAL)?;
             let out = out.ok_or(Errno::EFAULT)?;
-            let found = match self.vfs.locks.conflict(inode, pid, kind, span) {
+            let found = match self.vfs.locks.conflict(inode, owner, kind, span) {
                 None => Flock {
                     l_type: short(fcntl::F_UNLCK),
                     ..lock
@@ -178,7 +198,10 @@ impl Cx<'_> {
                         Span::OPEN => 0,
                         end => (end - held.span.start).cast_signed(),
                     },
-                    l_pid: held.owner.as_u32().cast_signed(),
+                    l_pid: match held.owner {
+                        Owner::Process(holder) => holder.as_u32().cast_signed(),
+                        Owner::Description(_) => -1,
+                    },
                 },
             };
             found.encode(out);
@@ -192,19 +215,23 @@ impl Cx<'_> {
             _ => {}
         }
         if let Some(kind) = kind
-            && let Some(held) = self.vfs.locks.conflict(inode, pid, kind, span)
+            && let Some(held) = self.vfs.locks.conflict(inode, owner, kind, span)
         {
             if cmd == fcntl::F_SETLK {
                 return Err(Errno::EAGAIN.into());
             }
-            if self.vfs.locks.would_deadlock(pid, held.owner) {
-                return Err(Errno::EDEADLK.into());
+            // Only a process that waits for a process can be part of a cycle the kernel sees:
+            // a description may be shared, and Linux looks for no deadlock among such locks.
+            if let (Owner::Process(_), Owner::Process(holder)) = (owner, held.owner) {
+                if self.vfs.locks.would_deadlock(pid, holder) {
+                    return Err(Errno::EDEADLK.into());
+                }
+                self.vfs.locks.wait_for(pid, Some(holder));
             }
-            self.vfs.locks.wait_for(pid, Some(held.owner));
             self.pin(fd, &file);
             return Err(Stop::Block(vec![WaitKey::Lock(inode)]));
         }
-        if self.vfs.locks.set(inode, pid, kind, span) {
+        if self.vfs.locks.set(inode, owner, kind, span) {
             self.woken.push(WaitKey::Lock(inode));
         }
         // Only `F_GETLK` has an answer; the others hand the lock back as it came.
@@ -405,6 +432,31 @@ impl Cx<'_> {
                 })
                 .map_or(0, |owner| i64::from(owner.to))),
             FcntlCmd::SetPipeSz(size) => self.pipe_size(&raw, Some(size)),
+            FcntlCmd::GetSeals => {
+                let seals = raw.kind.vnode().inode();
+                let seals = seals.and_then(|file| self.vfs.seals.get(&file));
+                seals.map(|seals| i64::from(*seals)).ok_or(Errno::EINVAL)
+            }
+            FcntlCmd::AddSeals(add) => {
+                const KNOWN: u32 = fcntl::F_SEAL_SEAL
+                    | fcntl::F_SEAL_SHRINK
+                    | fcntl::F_SEAL_GROW
+                    | fcntl::F_SEAL_WRITE
+                    | fcntl::F_SEAL_FUTURE_WRITE
+                    | fcntl::F_SEAL_EXEC;
+                let file = raw.kind.vnode().inode().ok_or(Errno::EINVAL)?;
+                let Some(seals) = self.vfs.seals.get_mut(&file) else {
+                    return Err(Errno::EINVAL);
+                };
+                if add & !KNOWN != 0 {
+                    return Err(Errno::EINVAL);
+                }
+                if !raw.access().writable() || *seals & fcntl::F_SEAL_SEAL != 0 {
+                    return Err(Errno::EPERM);
+                }
+                *seals |= add;
+                Ok(0)
+            }
             FcntlCmd::SetFl(requested) => {
                 let current = raw.flags.get().bits();
                 let adding_noatime = requested & !current & crate::abi::open::O_NOATIME != 0;

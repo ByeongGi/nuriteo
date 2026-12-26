@@ -128,6 +128,9 @@ const F_GETFL = 3;
 const F_SETFL = 4;
 const F_GETLK = 5;
 const F_SETLKW = 7;
+/** The record locks an open file description owns: `F_OFD_GETLK` to `F_OFD_SETLKW`. */
+const F_OFD_GETLK = 36;
+const F_OFD_SETLKW = 38;
 const FLOCK_SIZE = 32;
 const PROT_WRITE = 2;
 /** `PROT_READ | PROT_WRITE | PROT_EXEC`: a page with none of them is `PROT_NONE`. */
@@ -1177,13 +1180,13 @@ const fdOnly = (host: ElfHost): { args: FrameArg[]; outs: Out[] } => ({ args: [h
 
 function fcntl(host: ElfHost): number {
   const [fd, cmd] = [host.int(0), host.int(1)];
-  if (cmd >= F_GETLK && cmd <= F_SETLKW) {
+  if ((cmd >= F_GETLK && cmd <= F_SETLKW) || (cmd >= F_OFD_GETLK && cmd <= F_OFD_SETLKW)) {
     const at = host.ptr(2);
     const lock = host.span(at, FLOCK_SIZE);
     return host.invoke(
       NR.nuriteo_fcntl_lock,
       [fd, cmd, input(lock), output(FLOCK_SIZE)],
-      [{ addr: at, length: cmd === F_GETLK ? FLOCK_SIZE : 0, written: "all", unit: 1 }]
+      [{ addr: at, length: cmd === F_GETLK || cmd === F_OFD_GETLK ? FLOCK_SIZE : 0, written: "all", unit: 1 }]
     );
   }
   if (cmd === F_SETFL) return host.invoke(NR.fcntl, [fd, cmd, openFlagsIn(host.int(2))]);
@@ -1221,6 +1224,21 @@ function loadFile(host: ElfHost, fd: number, offset: number, addr: number, lengt
   }
 }
 
+const F_GET_SEALS = 1034;
+/** `F_SEAL_WRITE | F_SEAL_FUTURE_WRITE`. */
+const SEALED_WRITES = 8 | 16;
+
+/** Whether `fd` is a file `memfd_create` made that was sealed against writing. */
+function writeSealed(host: ElfHost, fd: number): boolean {
+  try {
+    return (host.invoke(NR.fcntl, [fd, F_GET_SEALS, 0]) & SEALED_WRITES) !== 0;
+  } catch (error) {
+    // No memfd: it has no seals.
+    if (error instanceof SyscallError && error.constructor === SyscallError) return false;
+    throw error;
+  }
+}
+
 function mmap(host: ElfHost): number {
   const [length, prot, flags, fd, offset] = [host.count(1), host.int(2), host.int(3), host.int(4), host.long(5)];
   const fixed = (flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) !== 0;
@@ -1232,6 +1250,8 @@ function mmap(host: ElfHost): number {
   const anonymous = (flags & MAP_ANONYMOUS) !== 0;
   // What the program writes to a shared mapping of a file goes back to the file (elf/shared.ts).
   const shared = !anonymous && (flags & MAP_SHARED) !== 0 && (prot & PROT_WRITE) !== 0;
+  // A memfd sealed against writing is not mapped shared for writing either.
+  if (shared && writeSealed(host, fd)) return -ERRNO.EPERM;
   // Address space kept for later: nothing is written there until `mprotect` gives access.
   const reserved = anonymous && prot === 0;
   // Shared with no file: what a forked child shares with its parent (elf/window.ts). At an

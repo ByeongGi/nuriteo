@@ -160,6 +160,13 @@ impl Cx<'_> {
         if !cred.owns(meta.uid) {
             return Err(Errno::EPERM);
         }
+        // A file sealed with F_SEAL_EXEC keeps its execute bits as they are.
+        let sealed = node.inode().and_then(|file| self.vfs.seals.get(&file));
+        if sealed.is_some_and(|seals| seals & crate::abi::fcntl::F_SEAL_EXEC != 0)
+            && (mode.bits() ^ meta.perm) & 0o111 != 0
+        {
+            return Err(Errno::EPERM);
+        }
         self.set_meta(node, mode.bits(), None, None, now);
         self.vfs.notify_path(node, inotify::IN_ATTRIB);
         Ok(0)

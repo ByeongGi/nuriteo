@@ -283,7 +283,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 276 | `renameat2` | 커널 |  |
 | 277 | `seccomp` | 없음 |  |
 | 278 | `getrandom` | 커널 |  |
-| 279 | `memfd_create` | 커널 | an unnamed file in memory, open for reading and writing; the name is not kept and there are no seals (F_ADD_SEALS is EINVAL) |
+| 279 | `memfd_create` | 커널 | an unnamed file in memory, open for reading and writing; the name is not kept. With MFD_ALLOW_SEALING or MFD_NOEXEC_SEAL fcntl F_ADD_SEALS seals it against shrinking, growing, writing and a change of its execute bits; without, it starts sealed against seals |
 | 280 | `bpf` | 없음 |  |
 | 281 | `execveat` | 실행기 |  |
 | 282 | `userfaultfd` | 없음 |  |

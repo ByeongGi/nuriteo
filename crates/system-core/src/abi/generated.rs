@@ -1661,6 +1661,28 @@ pub mod fcntl {
     pub const F_WRLCK: u32 = 1;
     /// `F_UNLCK`.
     pub const F_UNLCK: u32 = 2;
+    /// `F_OFD_GETLK`.
+    pub const F_OFD_GETLK: u32 = 36;
+    /// `F_OFD_SETLK`.
+    pub const F_OFD_SETLK: u32 = 37;
+    /// `F_OFD_SETLKW`.
+    pub const F_OFD_SETLKW: u32 = 38;
+    /// `F_ADD_SEALS`.
+    pub const F_ADD_SEALS: u32 = 1033;
+    /// `F_GET_SEALS`.
+    pub const F_GET_SEALS: u32 = 1034;
+    /// `F_SEAL_SEAL`.
+    pub const F_SEAL_SEAL: u32 = 1;
+    /// `F_SEAL_SHRINK`.
+    pub const F_SEAL_SHRINK: u32 = 2;
+    /// `F_SEAL_GROW`.
+    pub const F_SEAL_GROW: u32 = 4;
+    /// `F_SEAL_WRITE`.
+    pub const F_SEAL_WRITE: u32 = 8;
+    /// `F_SEAL_FUTURE_WRITE`.
+    pub const F_SEAL_FUTURE_WRITE: u32 = 16;
+    /// `F_SEAL_EXEC`.
+    pub const F_SEAL_EXEC: u32 = 32;
 }
 
 /// `seek` constants.

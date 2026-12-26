@@ -305,6 +305,22 @@ static int file_calls(void) {
   printf("back to exclusive: %s\n", outcome(flock(fd, LOCK_EX | LOCK_NB)));
   flock(other, LOCK_UN);
   printf("exclusive once it is alone: %s\n", outcome(flock(fd, LOCK_EX | LOCK_NB)));
+  /* A record lock of an open file description: the same process's other open is another owner. */
+  struct flock range = {.l_type = F_WRLCK, .l_whence = SEEK_SET, .l_start = 0, .l_len = 10};
+  printf("a range for the description: %s\n", outcome(fcntl(fd, F_OFD_SETLK, &range)));
+  printf("its duplicate, again: %s\n", outcome(fcntl(same, F_OFD_SETLK, &range)));
+  printf("another open of this process: %s\n", outcome(fcntl(other, F_OFD_SETLK, &range)));
+  range.l_type = F_RDLCK;
+  printf("and the process's own lock: %s\n", outcome(fcntl(other, F_SETLK, &range)));
+  range.l_type = F_WRLCK;
+  fcntl(other, F_GETLK, &range);
+  printf("what is in the way has no process: %d\n", (int)range.l_pid);
+  range = (struct flock){.l_type = F_UNLCK, .l_whence = SEEK_SET};
+  fcntl(fd, F_OFD_SETLK, &range);
+  range.l_type = F_WRLCK;
+  printf("once it is unlocked: %s\n", outcome(fcntl(other, F_OFD_SETLK, &range)));
+  range.l_type = F_UNLCK;
+  fcntl(other, F_OFD_SETLK, &range);
   fflush(stdout);
   /* A child waits for the lock, which the description gives up with its last descriptor. */
   int ready[2];
@@ -477,6 +493,24 @@ static int timer_files(void) {
   struct stat status;
   fstat(memory, &status);
   printf("size %ld, links %ld\n", (long)status.st_size, (long)status.st_nlink);
+  /* Seals: one not made for them takes none; one made for them stops shrinking, growing, writing. */
+  printf("seals of a plain one: %d, adding one: %s\n", fcntl(memory, F_GET_SEALS),
+         outcome(fcntl(memory, F_ADD_SEALS, F_SEAL_WRITE)));
+  int sealed = memfd_create("sealed", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+  if (ftruncate(sealed, 4096) != 0 || pwrite(sealed, "kept", 4, 0) != 4) return 1;
+  printf("seals at first: %d, sealing its size: %s\n", fcntl(sealed, F_GET_SEALS),
+         outcome(fcntl(sealed, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW)));
+  printf("shrinking: %s\n", outcome(ftruncate(sealed, 100)));
+  printf("growing: %s\n", outcome(ftruncate(sealed, 8192)));
+  printf("writing inside: %s\n", outcome(pwrite(sealed, "over", 4, 0) == 4 ? 0 : -1));
+  printf("sealing writes: %s\n", outcome(fcntl(sealed, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SEAL)));
+  printf("writing: %s\n", outcome(pwrite(sealed, "more", 4, 0) == 4 ? 0 : -1));
+  void *writable = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, sealed, 0);
+  printf("mapping it shared to write: %s\n", outcome(writable == MAP_FAILED ? -1 : 0));
+  char *readable = mmap(NULL, 4096, PROT_READ, MAP_SHARED, sealed, 0);
+  printf("mapping it to read: %s, it holds %.4s\n", outcome(readable == MAP_FAILED ? -1 : 0),
+         readable == MAP_FAILED ? "" : readable);
+  printf("seals now: %d, one more: %s\n", fcntl(sealed, F_GET_SEALS), outcome(fcntl(sealed, F_ADD_SEALS, F_SEAL_GROW)));
   return 0;
 }
 

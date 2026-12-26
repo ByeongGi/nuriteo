@@ -5,6 +5,10 @@
 //! other, a new lock replaces what the process held on the same bytes, and closing any
 //! descriptor of the file drops every lock the process has on it. A spawned child has none.
 //!
+//! A record lock taken with `F_OFD_SETLK` is the same but for its owner, an open file
+//! description: it conflicts with the locks of every other owner, the process that took it
+//! included, and goes when the description's last descriptor closes.
+//!
 //! An open file description owns its `flock` lock: the descriptors `dup` and `fork` make
 //! share it, and it goes when the last of them closes. The two kinds do not see each other.
 
@@ -39,10 +43,25 @@ impl Span {
     }
 }
 
-/// One lock a process holds.
+/// Who holds a record lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Owner {
+    /// `F_SETLK`: the process.
+    Process(Pid),
+    /// `F_OFD_SETLK`: the open file description.
+    Description(Description),
+}
+
+impl From<Pid> for Owner {
+    fn from(pid: Pid) -> Self {
+        Self::Process(pid)
+    }
+}
+
+/// One lock an owner holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Held {
-    pub(crate) owner: Pid,
+    pub(crate) owner: Owner,
     pub(crate) kind: LockKind,
     pub(crate) span: Span,
 }
@@ -65,10 +84,11 @@ impl Locks {
     pub(crate) fn conflict(
         &self,
         inode: InodeId,
-        owner: Pid,
+        owner: impl Into<Owner>,
         kind: LockKind,
         span: Span,
     ) -> Option<Held> {
+        let owner = owner.into();
         self.files.get(&inode)?.iter().copied().find(|held| {
             held.owner != owner
                 && held.span.overlaps(span)
@@ -82,10 +102,11 @@ impl Locks {
     pub(crate) fn set(
         &mut self,
         inode: InodeId,
-        owner: Pid,
+        owner: impl Into<Owner>,
         kind: Option<LockKind>,
         span: Span,
     ) -> bool {
+        let owner = owner.into();
         let held = self.files.entry(inode).or_default();
         let mut loosened = false;
         let mut kept = Vec::with_capacity(held.len() + 2);
@@ -180,7 +201,8 @@ impl Locks {
 
     /// Drops every lock `owner` has on `inode`, as closing one of its descriptors does. Returns
     /// whether there was one.
-    pub(crate) fn release(&mut self, inode: InodeId, owner: Pid) -> bool {
+    pub(crate) fn release(&mut self, inode: InodeId, owner: impl Into<Owner>) -> bool {
+        let owner = owner.into();
         let Some(held) = self.files.get_mut(&inode) else {
             return false;
         };
@@ -196,6 +218,7 @@ impl Locks {
     /// Drops everything of a process that ended; returns the files it had locks on.
     pub(crate) fn release_owner(&mut self, owner: Pid) -> Vec<InodeId> {
         self.waiting.remove(&owner);
+        let owner = Owner::Process(owner);
         let mut freed = Vec::new();
         self.files.retain(|inode, held| {
             let before = held.len();
@@ -261,7 +284,7 @@ mod tests {
         let found = locks.conflict(file(), b, LockKind::Write, span(9, 20));
         assert_eq!(
             found.map(|held| (held.owner, held.span)),
-            Some((a, span(0, 10)))
+            Some((Owner::Process(a), span(0, 10)))
         );
         assert_eq!(
             locks.conflict(file(), b, LockKind::Write, span(10, 20)),
@@ -297,7 +320,7 @@ mod tests {
         assert_eq!(
             locks.files[&file()],
             [Held {
-                owner: a,
+                owner: Owner::Process(a),
                 kind: LockKind::Write,
                 span: span(0, 100)
             }]

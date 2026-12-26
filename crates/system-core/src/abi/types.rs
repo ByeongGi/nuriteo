@@ -444,6 +444,10 @@ pub enum FcntlCmd {
     GetOwn,
     /// `F_SETPIPE_SZ` with the requested size in bytes.
     SetPipeSz(u32),
+    /// `F_ADD_SEALS` with the seals to add.
+    AddSeals(u32),
+    /// `F_GET_SEALS`.
+    GetSeals,
 }
 
 impl FcntlCmd {
@@ -471,6 +475,8 @@ impl FcntlCmd {
             fcntl::F_SETOWN => Self::SetOwn(low_u32(arg).cast_signed()),
             fcntl::F_GETOWN => Self::GetOwn,
             fcntl::F_SETPIPE_SZ => Self::SetPipeSz(low_u32(arg)),
+            fcntl::F_ADD_SEALS => Self::AddSeals(low_u32(arg)),
+            fcntl::F_GET_SEALS => Self::GetSeals,
             _ => return Err(Errno::EINVAL),
         })
     }
