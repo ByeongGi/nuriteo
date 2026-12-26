@@ -498,11 +498,13 @@ static int timer_files(void) {
   fstat(memory, &status);
   printf("size %ld, links %ld\n", (long)status.st_size, (long)status.st_nlink);
   /* Seals: one not made for them takes none; one made for them stops shrinking, growing, writing. */
-  printf("seals of a plain one: %d, adding one: %s\n", fcntl(memory, F_GET_SEALS),
-         outcome(fcntl(memory, F_ADD_SEALS, F_SEAL_WRITE)));
+  /* Each is read before the call that would change it: C does not order a call's arguments. */
+  int seals = fcntl(memory, F_GET_SEALS);
+  printf("seals of a plain one: %d, adding one: %s\n", seals, outcome(fcntl(memory, F_ADD_SEALS, F_SEAL_WRITE)));
   int sealed = memfd_create("sealed", MFD_CLOEXEC | MFD_ALLOW_SEALING);
   if (ftruncate(sealed, 4096) != 0 || pwrite(sealed, "kept", 4, 0) != 4) return 1;
-  printf("seals at first: %d, sealing its size: %s\n", fcntl(sealed, F_GET_SEALS),
+  seals = fcntl(sealed, F_GET_SEALS);
+  printf("seals at first: %d, sealing its size: %s\n", seals,
          outcome(fcntl(sealed, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW)));
   printf("shrinking: %s\n", outcome(ftruncate(sealed, 100)));
   printf("growing: %s\n", outcome(ftruncate(sealed, 8192)));
@@ -514,7 +516,8 @@ static int timer_files(void) {
   char *readable = mmap(NULL, 4096, PROT_READ, MAP_SHARED, sealed, 0);
   printf("mapping it to read: %s, it holds %.4s\n", outcome(readable == MAP_FAILED ? -1 : 0),
          readable == MAP_FAILED ? "" : readable);
-  printf("seals now: %d, one more: %s\n", fcntl(sealed, F_GET_SEALS), outcome(fcntl(sealed, F_ADD_SEALS, F_SEAL_GROW)));
+  seals = fcntl(sealed, F_GET_SEALS);
+  printf("seals now: %d, one more: %s\n", seals, outcome(fcntl(sealed, F_ADD_SEALS, F_SEAL_GROW)));
   return 0;
 }
 
@@ -1453,7 +1456,8 @@ static int interfaces(void) {
   freeifaddrs(list);
   printf("the index of lo: %u, the name of 1: %s\n", if_nametoindex("lo"),
          if_indextoname(1, (char[IF_NAMESIZE]){0}));
-  printf("the index of nothing: %u %s\n", if_nametoindex("nothing0"), strerror(errno));
+  unsigned missing = if_nametoindex("nothing0");
+  printf("the index of nothing: %u %s\n", missing, strerror(errno));
 
   int fd = socket(AF_INET, SOCK_DGRAM, 0);
   struct ifreq one = {.ifr_name = "lo"};
@@ -1461,7 +1465,8 @@ static int interfaces(void) {
   printf(", %s\n", inet_ntoa(((struct sockaddr_in *)&one.ifr_addr)->sin_addr));
   printf("SIOCGIFFLAGS: %s", outcome(ioctl(fd, SIOCGIFFLAGS, &one)));
   printf(", loopback %s\n", one.ifr_flags & IFF_LOOPBACK ? "yes" : "no");
-  printf("SIOCGIFMTU: %s, %d\n", outcome(ioctl(fd, SIOCGIFMTU, &one)), one.ifr_mtu);
+  printf("SIOCGIFMTU: %s", outcome(ioctl(fd, SIOCGIFMTU, &one)));
+  printf(", %d\n", one.ifr_mtu);
   struct ifreq none = {.ifr_name = "nothing0"};
   printf("of nothing: %s\n", outcome(ioctl(fd, SIOCGIFADDR, &none)));
   struct ifreq room[8];
