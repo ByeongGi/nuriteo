@@ -1167,7 +1167,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 221 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 224 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1378,6 +1378,9 @@ export type Sys = {
   pidfd_getfd(pidfd: number, targetfd: number, flags: number): number;
   faccessat2(dirfd: number, path: Path, mode: number, flags: number): void;
   epoll_pwait2(epfd: number, maxevents: number, timeout: Timespec | null, sigmask: bigint | null): EpollEvent[];
+  landlock_create_ruleset(attr: Uint8Array, flags: number): number;
+  landlock_add_rule(ruleset_fd: number, rule_type: number, attr: Uint8Array, flags: number): void;
+  landlock_restrict_self(ruleset_fd: number, flags: number): void;
   nuriteo_readfile(dirfd: number, path: Path, flags: number, bufsize: number): { readonly statbuf: Stat; readonly buf: Uint8Array };
   nuriteo_spawn(dirfd: number, path: Path, block: SpawnBlock): number;
   nuriteo_sigtake(): { readonly sig: number; readonly info: TakenSignal | null };
@@ -2866,6 +2869,27 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [epfd, output(Math.max(maxevents_, 0) * EpollEvent.size), maxevents_, timeout_ === null ? 0 : input(timeout_), sigmask_ === null ? 0 : input(sigmask_), 8];
     },
     (result) => structs(outputAt(result, 0), result.value, EpollEvent)
+  ),
+  landlock_create_ruleset: spec<Sys["landlock_create_ruleset"]>(
+    444,
+    (room, [attr, flags]) => {
+      const attr_ = fitBytes(attr, room);
+      return [input(attr_), attr_.byteLength, flags];
+    },
+    (result) => result.value
+  ),
+  landlock_add_rule: spec<Sys["landlock_add_rule"]>(
+    445,
+    (room, [ruleset_fd, rule_type, attr, flags]) => {
+      const attr_ = fitBytes(attr, room);
+      return [ruleset_fd, rule_type, input(attr_), attr_.byteLength, flags];
+    },
+    () => undefined
+  ),
+  landlock_restrict_self: spec<Sys["landlock_restrict_self"]>(
+    446,
+    (_room, [ruleset_fd, flags]) => [ruleset_fd, flags],
+    () => undefined
   ),
   nuriteo_readfile: spec<Sys["nuriteo_readfile"]>(
     32768,

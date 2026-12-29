@@ -354,6 +354,13 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - 판정: `ALLOW`와 `LOG`는 호출을 한다. `ERRNO`는 호출 없이 그 errno를 돌려준다. `TRAP`은 호출 없이 스레드에 `SIGSYS`를 보낸다(`si_code`는 `SYS_SECCOMP`, `si_syscall`, `si_arch`, `si_call_addr`, `si_errno`). 막거나 무시해도 피할 수 없다. `KILL_THREAD`는 스레드를, `KILL_PROCESS`와 모르는 판정은 프로세스를 `SIGSYS`로 끝낸다. `TRACE`와 `USER_NOTIF`는 추적자가 없을 때처럼 `ENOSYS`다.
   - `SECCOMP_FILTER_FLAG_TSYNC`는 프로세스의 모든 스레드에 건다. 호출한 스레드에 없는 필터를 가진 스레드가 있으면 아무것도 바꾸지 않고 그 스레드의 id를 돌려준다. 알림 받는 디스크립터(`NEW_LISTENER`)는 없다(`EINVAL`).
   - 판정은 호출을 하는 쪽에서 묻는다. 프로그램의 호출 번호와 인자를 그대로 가진 것은 실행기이기 때문이다. 실행기는 프로세스에 모드가 걸려 있으면 호출마다 `nuriteo_seccomp`로 `seccomp_data`를 가져와 답대로 한다. 모드가 없는 프로세스는 묻지 않으므로 드는 것이 없다. 실행기는 프로그램이 건드릴 수 없는 호스트 코드여서 이 물음을 건너뛸 길이 프로그램에 없다.
+- Landlock: 스레드가 자기 파일 접근에 거는 제한이다(`task/landlock.rs`, `syscall/landlock.rs`). ABI 3까지, 곧 파일 접근 권한 열다섯 가지(`REFER`와 `TRUNCATE` 포함)를 말한다. 네트워크 규칙, 장치 `ioctl` 권한, scope는 없다.
+  - `landlock_create_ruleset`은 다룰 접근을 적은 ruleset 디스크립터를 만든다. `landlock_add_rule`은 디스크립터가 가리키는 파일이나 디렉터리와 그 아래에 접근을 허락하는 규칙을 더한다. `landlock_restrict_self`는 ruleset을 호출한 스레드의 도메인에 한 겹으로 얹는다. `no_new_privs`나 `CAP_SYS_ADMIN`이 있어야 하고(`EPERM`), 열여섯 겹까지다(`E2BIG`). 도메인은 스레드가 만드는 스레드와 프로세스가 물려받고 `execve`를 넘어 남으며, 풀 수 없다.
+  - 판정은 겹마다 한다. 겹이 다루는 접근은 파일 자신이나 그 위 디렉터리 어딘가의 규칙이 허락해야 하고, 모든 겹이 허락해야 접근이 된다. 다루지 않는 접근은 그 겹이 막지 않는다. 위로 올라갈 때는 마운트 지점을 넘어 올라간다. 파일은 이름으로 찾은 디렉터리에 있는 것으로 본다(`Walker::locate`). 심볼릭 링크는 따라간 끝의 자리로 본다.
+  - 묻는 곳은 Linux의 훅과 같다. 열 때 읽기·쓰기·목록·`O_TRUNC`, 실행할 때 `EXECUTE`, 만들 때(`open(O_CREAT)`, `mkdir`, `mknod`, `symlink`, 유닉스 소켓 `bind`) 부모 디렉터리의 `MAKE_*`, 지울 때 `REMOVE_*`를 묻는다. 막히면 `EACCES`다. `O_PATH`, `stat`, `chdir`, `chmod` 같은 것은 묻지 않는다. 파이프나 소켓처럼 계층에 없는 파일도 묻지 않는다.
+  - 다른 디렉터리로 옮기거나 링크하는 것은 두 디렉터리 모두에 `REFER`가 있어야 한다. `REFER`는 다루지 않는 겹도 막는다. 옮긴 자리에서 어느 겹이 원래 자리보다 더 많이 허락하게 되어도 안 된다. 이 둘은 `EXDEV`이고, 만들기나 지우기 권한이 없으면 `EACCES`가 먼저다.
+  - 이미 연 디스크립터는 하던 일을 계속한다. `ftruncate`만은 열 때 `TRUNCATE`가 막혀 있었으면 그 디스크립터로도 막힌다.
+  - Linux와 다른 점: riscv64 실행기는 `truncate(path)`를 열고 `ftruncate`하는 것으로 하므로 `TRUNCATE`에 더해 `WRITE_FILE`도 묻게 된다. 규칙이 가리킨 파일이 지워져도 Linux는 inode를 붙들지만 여기서는 붙들지 않는다. 지워진 파일의 규칙은 아무것도 허락하지 않게 된다.
 
 ### 6.11 System V IPC
 

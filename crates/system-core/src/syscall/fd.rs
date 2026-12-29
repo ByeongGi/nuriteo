@@ -318,6 +318,9 @@ impl Cx<'_> {
         if !file.access().writable() {
             return Err(Errno::EINVAL);
         }
+        if file.no_truncate.get() {
+            return Err(Errno::EACCES);
+        }
         if length > self.vfs.inode_attr(id).size && length > self.file_size_limit() {
             return Err(self.past_file_size_limit());
         }

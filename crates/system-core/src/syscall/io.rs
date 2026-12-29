@@ -86,6 +86,7 @@ impl Cx<'_> {
             | FileKind::SignalFd(_)
             | FileKind::PidFd(_)
             | FileKind::Inotify(_)
+            | FileKind::Landlock(_)
             | FileKind::Socket(_) => {
                 unreachable!("pipes, eventfds, inotify, and sockets read through read_blocking")
             }
@@ -171,6 +172,7 @@ impl Cx<'_> {
             | FileKind::SignalFd(_)
             | FileKind::PidFd(_)
             | FileKind::Inotify(_)
+            | FileKind::Landlock(_)
             | FileKind::Socket(_)
             | FileKind::PtyMaster(..)
             | FileKind::PtySlave(..) => {
@@ -211,6 +213,7 @@ impl Cx<'_> {
                 | FileKind::EventFd(_)
                 | FileKind::Mqueue(_)
                 | FileKind::Inotify(_)
+                | FileKind::Landlock(_)
                 | FileKind::TimerFd(_)
                 | FileKind::SignalFd(_)
                 | FileKind::PidFd(_)
@@ -248,6 +251,7 @@ impl Cx<'_> {
                 | FileKind::SignalFd(_)
                 | FileKind::PidFd(_)
                 | FileKind::Inotify(_)
+                | FileKind::Landlock(_)
                 | FileKind::Socket(_)
                 | FileKind::PtyMaster(..)
                 | FileKind::PtySlave(..),
@@ -407,6 +411,7 @@ impl Cx<'_> {
             | FileKind::SignalFd(_)
             | FileKind::PidFd(_)
             | FileKind::Inotify(_)
+            | FileKind::Landlock(_)
             | FileKind::Socket(_)
             | FileKind::PtyMaster(..)
             | FileKind::PtySlave(..) => return Err(Errno::EINVAL),

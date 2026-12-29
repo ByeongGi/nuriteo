@@ -49,7 +49,7 @@ impl Cx<'_> {
             FileKind::EventFd(eventfd) => return self.eventfd_read(fd, &file, eventfd, bufs),
             FileKind::TimerFd(timer) => return self.timerfd_read(fd, &file, timer, bufs),
             FileKind::SignalFd(signals) => return self.signalfd_read(fd, &file, signals, bufs),
-            FileKind::PidFd(_) => return Err(Errno::EINVAL.into()),
+            FileKind::PidFd(_) | FileKind::Landlock(_) => return Err(Errno::EINVAL.into()),
             FileKind::Inotify(inotify) => return self.inotify_read(fd, &file, inotify, bufs),
             FileKind::Socket(_) => {
                 let received = self.sock_recv(fd, bufs, 0)?;
@@ -106,7 +106,10 @@ impl Cx<'_> {
         let pipe = match &file.kind {
             FileKind::PipeWrite(pipe) | FileKind::PipeBoth(pipe) => pipe,
             FileKind::EventFd(eventfd) => return self.eventfd_write(fd, &file, eventfd, bufs),
-            FileKind::TimerFd(_) | FileKind::SignalFd(_) | FileKind::PidFd(_) => {
+            FileKind::TimerFd(_)
+            | FileKind::SignalFd(_)
+            | FileKind::PidFd(_)
+            | FileKind::Landlock(_) => {
                 return Err(Errno::EINVAL.into());
             }
             FileKind::Socket(_) => return self.sock_send(fd, bufs, 0, None, &[]),

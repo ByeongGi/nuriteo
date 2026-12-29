@@ -9,6 +9,7 @@ pub(crate) mod futex;
 mod inotify;
 mod io;
 pub(crate) mod ipc;
+mod landlock;
 mod mount;
 mod mqueue;
 mod path;
@@ -377,6 +378,11 @@ impl Cx<'_> {
             Syscall::NuriteoSharedReady(a) => cx.shared_ready(a.page),
             Syscall::NuriteoFault(a) => cx.fault(a.signal, a.code, a.addr),
             Syscall::Seccomp(a) => cx.seccomp(a.operation, a.flags, a.args),
+            Syscall::LandlockCreateRuleset(a) => cx.landlock_create_ruleset(a.attr, a.flags),
+            Syscall::LandlockAddRule(a) => {
+                cx.landlock_add_rule(a.ruleset_fd, a.rule_type, a.attr, a.flags)
+            }
+            Syscall::LandlockRestrictSelf(a) => cx.landlock_restrict_self(a.ruleset_fd, a.flags),
             Syscall::NuriteoSeccomp(a) => cx.seccomp_check(a.data),
             Syscall::NuriteoMaps(a) => cx.open_maps(a.maps, a.cloexec),
             Syscall::NuriteoNetdevice(a) => {
@@ -595,9 +601,19 @@ impl Cx<'_> {
     }
 
     fn resolve_at(&self, dirfd: DirFd, path: &[u8], follow: Follow) -> Result<Vnode, Errno> {
+        self.locate_at(dirfd, path, follow).map(|(node, _)| node)
+    }
+
+    /// [`Cx::resolve_at`], and the directory the node was found in when a name led to it.
+    fn locate_at(
+        &self,
+        dirfd: DirFd,
+        path: &[u8],
+        follow: Follow,
+    ) -> Result<(Vnode, Option<Vnode>), Errno> {
         let mut hops = 0;
         let parent = self.walk_at(dirfd, path, &mut hops)?;
-        self.walker().lookup(&parent, follow, &mut hops)
+        self.walker().locate(&parent, follow, &mut hops)
     }
 
     /// Resolves `path`, or the `dirfd` itself when the path is empty and `AT_EMPTY_PATH` is set.
@@ -619,6 +635,7 @@ impl Cx<'_> {
         let file = Rc::new(OpenFile {
             flags: Cell::new(flags),
             offset: Cell::new(0),
+            no_truncate: Cell::new(false),
             kind,
         });
         let limit = self.proc().limits.nofile();

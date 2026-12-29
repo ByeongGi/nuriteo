@@ -580,6 +580,58 @@ getppid: -1 Operation not permitted
 strict mode after a filter: Invalid argument
 `;
 
+/** `threads landlock`: rulesets, and what a process that restricted itself may still do. */
+const LANDLOCK = `the version is 3 or later: yes
+a ruleset of nothing: ENOMSG
+of an access nobody knows: EINVAL
+of a struct too short: EINVAL
+the version with a struct: EINVAL
+a ruleset: ok, closed on exec yes
+a rule allowing nothing: ENOMSG
+allowing what is not handled: EINVAL
+on no descriptor: EBADF
+a directory's access on a file: EINVAL
+of a type nobody knows: EINVAL
+in what is no ruleset: EBADFD
+open: ok
+same: ok
+drop: ok
+no_new_privs: ok
+a flag nobody knows: EINVAL
+with what is no ruleset: EBADFD
+restricted: ok
+read open/a: ok
+write open/a: EACCES
+read closed/b: EACCES
+through the descriptor from before: 1
+list open: ok
+list closed: EACCES
+a path to closed: ok
+stat closed/b: ok
+open/a by a link in closed: ok
+closed/b by a link in open: EACCES
+make open/new: ok
+make closed/new: EACCES
+remove open/new: ok
+remove closed/b: EACCES
+a directory in open, which is not handled: ok
+write drop/w: ok, 2
+truncate it: EACCES
+open it truncating: EACCES
+rename in open: ok
+to same, which allows no more: ok
+to drop, where it could be written: EXDEV
+from drop, to where it could be read: EXDEV
+to closed: EACCES
+a link from same in open: ok
+a link from same in drop: EXDEV
+a child reads same/c: ok
+a child reads closed/b: EACCES
+a second layer with no rule: ok
+read same/c: EACCES
+the parent is not restricted, and cleans up: ok
+`;
+
 /** `threads maps`: what the process finds in its own `/proc/self/maps`. */
 const MAPS = `a local variable is in: [stack]
 a mapping it made is there: yes
@@ -889,6 +941,13 @@ async function linuxOnly(): Promise<void> {
     );
   }
   console.log("  ok seccomp: strict mode kills, a filter answers with an errno, SIGSYS or death, and is inherited");
+  assert.equal(await run("landlock", []), LANDLOCK);
+  if (process.platform === "linux") {
+    // A host whose kernel has no Landlock, or has it turned off, has nothing to compare.
+    const native = spawnSync(fixtures.threadsNative, ["landlock"], { encoding: "utf8" }).stdout;
+    if (native !== "no landlock\n") assert.equal(native, LANDLOCK, "landlock on the host");
+  }
+  console.log("  ok landlock: a ruleset's layers deny opening, making, removing and moving outside its rules");
   assert.equal(await run("maps", []), MAPS);
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["maps"], { encoding: "utf8" }).stdout, MAPS, "maps on the host");

@@ -412,6 +412,7 @@ impl Kernel {
             start: self.host.monotonic(),
             cred: root.then_some(Cred::ROOT),
             seccomp: crate::task::seccomp::Seccomp::Off,
+            landlock: crate::task::landlock::Domain::default(),
         };
         let task = self.tasks.spawn(parent, child);
         self.vfs.acquire(cwd);
@@ -426,10 +427,13 @@ impl Kernel {
     pub fn create_thread(&mut self, sibling: TaskId) -> Option<TaskId> {
         let entry = self.tasks.task(sibling)?;
         let (pid, mask, seccomp) = (entry.pid, entry.mask, entry.seccomp.clone());
+        let landlock = entry.landlock.clone();
         let now = self.host.monotonic();
         let thread = self.tasks.add_task(pid, mask, now);
-        // A thread starts under the filters of the one that made it.
-        self.tasks.task_mut(thread).expect("just added").seccomp = seccomp;
+        // A thread starts under the filters and in the Landlock domain of the one that made it.
+        let made = self.tasks.task_mut(thread).expect("just added");
+        made.seccomp = seccomp;
+        made.landlock = landlock;
         Some(thread)
     }
 

@@ -1835,6 +1835,36 @@ function seccomp(host: ElfHost, operation: number, flags: number, addr: number):
   return result;
 }
 
+/** The longest `struct landlock_ruleset_attr` taken: a page, as Linux takes. */
+const LANDLOCK_ATTR_MAX = 4096;
+const LANDLOCK_RULE_PATH_BENEATH = 1;
+/** `sizeof(struct landlock_path_beneath_attr)`, which is packed. */
+const LANDLOCK_PATH_BENEATH = 12;
+
+/**
+ * `landlock_create_ruleset(attr, size, flags)`. The kernel takes the bytes `attr` points to.
+ * With a flag (the version question) there must be no struct.
+ */
+function landlockCreateRuleset(host: ElfHost): number {
+  const [addr, size, flags] = [host.ptr(0), host.long(1), host.uint(2)];
+  if (flags !== 0) {
+    if (addr !== 0 || size !== 0) return fail(ERRNO.EINVAL);
+    return host.invoke(NR.landlock_create_ruleset, [input(new Uint8Array(0)), 0, flags]);
+  }
+  if (size > LANDLOCK_ATTR_MAX) return fail(ERRNO.E2BIG);
+  const attr = host.span(addr, size);
+  return host.invoke(NR.landlock_create_ruleset, [input(attr), attr.length, flags]);
+}
+
+/** `landlock_add_rule(ruleset_fd, rule_type, rule_attr, flags)`: a rule on a file hierarchy. */
+function landlockAddRule(host: ElfHost): number {
+  const type = host.uint(1);
+  // Of another type the kernel says EINVAL, after it has looked at the flags and the ruleset.
+  let attr: Uint8Array = new Uint8Array(0);
+  if (type === LANDLOCK_RULE_PATH_BENEATH) attr = host.span(host.ptr(2), LANDLOCK_PATH_BENEATH);
+  return host.invoke(NR.landlock_add_rule, [host.int(0), type, input(attr), attr.length, host.uint(3)]);
+}
+
 function nameOfSystem(nr: number): Call {
   const forward = pass(nr, data(1), "u");
   return (host) => {
@@ -2829,6 +2859,9 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     }
   ],
   [NR.seccomp, (host) => seccomp(host, host.uint(0), host.uint(1), host.ptr(2))],
+  [NR.landlock_create_ruleset, landlockCreateRuleset],
+  [NR.landlock_add_rule, landlockAddRule],
+  [NR.landlock_restrict_self, pass(NR.landlock_restrict_self, "i", "u")],
   [NR.capget, capget],
   [NR.capset, capset],
   [NR.gettimeofday, pass(NR.gettimeofday, { out: 16, nullable: true }, { out: 8, nullable: true })],

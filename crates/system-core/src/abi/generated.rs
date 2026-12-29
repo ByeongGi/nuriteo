@@ -980,9 +980,9 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::EPOLL_PWAIT2 => ("epoll_pwait2", Status::Implemented, false),
         nr::MOUNT_SETATTR => ("mount_setattr", Status::Enosys, false),
         nr::QUOTACTL_FD => ("quotactl_fd", Status::Enosys, false),
-        nr::LANDLOCK_CREATE_RULESET => ("landlock_create_ruleset", Status::Enosys, false),
-        nr::LANDLOCK_ADD_RULE => ("landlock_add_rule", Status::Enosys, false),
-        nr::LANDLOCK_RESTRICT_SELF => ("landlock_restrict_self", Status::Enosys, false),
+        nr::LANDLOCK_CREATE_RULESET => ("landlock_create_ruleset", Status::Implemented, false),
+        nr::LANDLOCK_ADD_RULE => ("landlock_add_rule", Status::Implemented, false),
+        nr::LANDLOCK_RESTRICT_SELF => ("landlock_restrict_self", Status::Implemented, false),
         nr::MEMFD_SECRET => ("memfd_secret", Status::Enosys, false),
         nr::PROCESS_MRELEASE => ("process_mrelease", Status::Enosys, false),
         nr::FUTEX_WAITV => ("futex_waitv", Status::Enosys, false),
@@ -6901,6 +6901,37 @@ pub struct EpollPwait2Args<'f> {
     pub sigmask: Option<u64>,
 }
 
+/// Arguments of `landlock_create_ruleset`.
+#[derive(Debug)]
+pub struct LandlockCreateRulesetArgs<'f> {
+    /// `attr` argument.
+    pub attr: &'f [u8],
+    /// `flags` argument.
+    pub flags: u32,
+}
+
+/// Arguments of `landlock_add_rule`.
+#[derive(Debug)]
+pub struct LandlockAddRuleArgs<'f> {
+    /// `ruleset_fd` argument.
+    pub ruleset_fd: Fd,
+    /// `rule_type` argument.
+    pub rule_type: u32,
+    /// `attr` argument.
+    pub attr: &'f [u8],
+    /// `flags` argument.
+    pub flags: u32,
+}
+
+/// Arguments of `landlock_restrict_self`.
+#[derive(Debug)]
+pub struct LandlockRestrictSelfArgs {
+    /// `ruleset_fd` argument.
+    pub ruleset_fd: Fd,
+    /// `flags` argument.
+    pub flags: u32,
+}
+
 /// Arguments of `nuriteo_readfile`.
 #[derive(Debug)]
 pub struct NuriteoReadfileArgs<'f> {
@@ -7513,6 +7544,12 @@ pub enum Syscall<'f> {
     Faccessat2(Faccessat2Args<'f>),
     /// `epoll_pwait2` (441).
     EpollPwait2(EpollPwait2Args<'f>),
+    /// `landlock_create_ruleset` (444).
+    LandlockCreateRuleset(LandlockCreateRulesetArgs<'f>),
+    /// `landlock_add_rule` (445).
+    LandlockAddRule(LandlockAddRuleArgs<'f>),
+    /// `landlock_restrict_self` (446).
+    LandlockRestrictSelf(LandlockRestrictSelfArgs),
     /// `nuriteo_readfile` (0x8000).
     NuriteoReadfile(NuriteoReadfileArgs<'f>),
     /// `nuriteo_spawn` (0x8001).
@@ -7756,6 +7793,9 @@ impl Syscall<'_> {
             Self::PidfdGetfd(_) => nr::PIDFD_GETFD,
             Self::Faccessat2(_) => nr::FACCESSAT2,
             Self::EpollPwait2(_) => nr::EPOLL_PWAIT2,
+            Self::LandlockCreateRuleset(_) => nr::LANDLOCK_CREATE_RULESET,
+            Self::LandlockAddRule(_) => nr::LANDLOCK_ADD_RULE,
+            Self::LandlockRestrictSelf(_) => nr::LANDLOCK_RESTRICT_SELF,
             Self::NuriteoReadfile(_) => nr::NURITEO_READFILE,
             Self::NuriteoSpawn(_) => nr::NURITEO_SPAWN,
             Self::NuriteoSigtake(_) => nr::NURITEO_SIGTAKE,
@@ -8724,6 +8764,20 @@ pub(super) fn decode_args<'f>(
             maxevents: sint(a[2]),
             timeout: if a[3] == 0 { None } else { Some(Timespec::decode(r.input(a[3], Timespec::SIZE as u64)?)) },
             sigmask: r.sigset(a[4], a[5])?,
+        }),
+        nr::LANDLOCK_CREATE_RULESET => Syscall::LandlockCreateRuleset(LandlockCreateRulesetArgs {
+            attr: r.input(a[0], len(a[1]))?,
+            flags: uint(a[2]),
+        }),
+        nr::LANDLOCK_ADD_RULE => Syscall::LandlockAddRule(LandlockAddRuleArgs {
+            ruleset_fd: Fd::from_raw(a[0]),
+            rule_type: uint(a[1]),
+            attr: r.input(a[2], len(a[3]))?,
+            flags: uint(a[4]),
+        }),
+        nr::LANDLOCK_RESTRICT_SELF => Syscall::LandlockRestrictSelf(LandlockRestrictSelfArgs {
+            ruleset_fd: Fd::from_raw(a[0]),
+            flags: uint(a[1]),
         }),
         nr::NURITEO_READFILE => Syscall::NuriteoReadfile(NuriteoReadfileArgs {
             dirfd: DirFd::from_raw(a[0]),

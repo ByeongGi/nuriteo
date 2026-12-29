@@ -7,7 +7,7 @@ use super::{
     CallResult, Cx, Require, Stop, SysResult, count, follow_unless, nonempty, readfile_flags,
 };
 use crate::abi::{
-    Access, AccessMode, AtFlags, Cloexec, DirFd, Errno, FchmodatArgs, FchownatArgs, LinkatArgs,
+    Access, AccessMode, AtFlags, Cloexec, DirFd, Errno, FchmodatArgs, FchownatArgs, Fd, LinkatArgs,
     MkdiratArgs, MknodatArgs, Mode, NuriteoReadfileArgs, OpenFlags, OpenatArgs, ReadlinkatArgs,
     RenameFlags, Renameat2Args, SymlinkatArgs, Timespec, UnlinkatArgs, UtimensatArgs, Whiteout, at,
     inotify, mode, open, utime,
@@ -15,6 +15,7 @@ use crate::abi::{
 use crate::file::pipe::Pipe;
 use crate::file::{Device, FileKind};
 use crate::task::caps::cap;
+use crate::task::landlock::access;
 use crate::vfs::{
     AnonNode, DevNumber, FileType, Follow, InodeId, Kind, Last, Link, MAY_EXEC, MAY_READ,
     MAY_WRITE, Vfs, Vnode,
@@ -39,20 +40,24 @@ impl Cx<'_> {
             if !walker.permits(dir, MAY_WRITE | MAY_EXEC) {
                 return Err(Errno::EACCES);
             }
+            let above = dir;
             let dir = dir.inode().ok_or(Errno::EOPNOTSUPP)?;
             let perm = a.mode.bits() & !self.proc().umask.bits();
             let linkable = !flags.has(open::O_EXCL);
             let now = self.now();
             let id = Vnode::Inode(self.vfs.tmpfile(dir, perm, cred, linkable, now)?);
-            let opened = self.open_node(id, flags, true);
+            let opened = self
+                .landlock_open(id, Some(above), flags)
+                .and_then(|()| self.open_node(id, flags, true));
             self.vfs.release(id);
             return opened;
         }
-        let (node, created) = loop {
+        let (node, found_in, created) = loop {
             let walker = self.walker();
             if !creating {
                 let follow = follow_unless(flags.has(open::O_NOFOLLOW));
-                break (walker.lookup(&parent, follow, &mut hops)?, false);
+                let (node, found_in) = walker.locate(&parent, follow, &mut hops)?;
+                break (node, found_in, false);
             }
             if parent.trailing_slash {
                 return Err(Errno::EISDIR);
@@ -65,7 +70,7 @@ impl Cx<'_> {
                 Some(existing) => match walker.link(existing) {
                     Some(_) if flags.has(open::O_NOFOLLOW) => return Err(Errno::ELOOP),
                     Some(link) => match link? {
-                        Link::Jump(node) => break (node, false),
+                        Link::Jump(node) => break (node, None, false),
                         Link::Path(target) => {
                             hops += 1;
                             if hops > crate::vfs::MAX_SYMLINKS {
@@ -80,22 +85,30 @@ impl Cx<'_> {
                         if walker.attr(node).is_dir() {
                             return Err(Errno::EISDIR);
                         }
-                        break (node, false);
+                        break (node, Some(parent.dir), false);
                     }
                 },
                 None => {
                     parent.dir.require_creatable()?;
+                    self.landlock(parent.dir, None, access::MAKE_REG)?;
                     walker.require_dir_writable(parent.dir)?;
                     let dir = Vfs::stored(parent.dir)?;
                     let perm = a.mode.bits() & !self.proc().umask.bits();
                     let name = name.to_vec();
                     let now = self.now();
                     let id = self.vfs.create(dir, name, Kind::File, perm, cred, now)?;
-                    break (Vnode::Inode(id), true);
+                    break (Vnode::Inode(id), Some(parent.dir), true);
                 }
             }
         };
-        self.open_node(node, flags, created)
+        self.landlock_open(node, found_in, flags)?;
+        let fd = self.open_node(node, flags, created)?;
+        // What may not truncate the file by its name may not through the descriptor either.
+        if self.landlock_denied(node, found_in, access::TRUNCATE) != 0 {
+            let fd = Fd::new(u32::try_from(fd).expect("a descriptor"));
+            self.file_raw(fd)?.no_truncate.set(true);
+        }
+        Ok(fd)
     }
 
     /// `memfd_create`: an unnamed file in memory. Its name is for people and is not kept.
@@ -288,6 +301,7 @@ impl Cx<'_> {
             return Err(Errno::EEXIST);
         }
         parent.dir.require_creatable()?;
+        self.landlock(parent.dir, None, access::MAKE_DIR)?;
         walker.require_dir_writable(parent.dir)?;
         let dir = Vfs::stored(parent.dir)?;
         let perm = a.mode.bits() & 0o1777 & !self.proc().umask.bits();
@@ -392,6 +406,13 @@ impl Cx<'_> {
             return Err(Errno::EEXIST);
         }
         parent.dir.require_creatable()?;
+        let made = match kind {
+            Kind::Fifo => access::MAKE_FIFO,
+            Kind::Socket => access::MAKE_SOCK,
+            Kind::CharDev(_) => access::MAKE_CHAR,
+            _ => access::MAKE_REG,
+        };
+        self.landlock(parent.dir, None, made)?;
         walker.require_dir_writable(parent.dir)?;
         let dir = Vfs::stored(parent.dir)?;
         let perm = a.mode & 0o7777 & !self.proc().umask.bits();
@@ -424,6 +445,12 @@ impl Cx<'_> {
             });
         }
         parent.dir.require_stored_dir()?;
+        let removed = if is_dir {
+            access::REMOVE_DIR
+        } else {
+            access::REMOVE_FILE
+        };
+        self.landlock(parent.dir, None, removed)?;
         walker.require_may_delete(parent.dir, victim)?;
         match (removedir, is_dir) {
             (true, false) => return Err(Errno::ENOTDIR),
@@ -497,6 +524,29 @@ impl Cx<'_> {
             return Ok(0);
         }
         old.dir.require_stored_dir()?;
+        if self.landlocked() {
+            let moved = walker.attr(source).kind;
+            let replaced = target.map(|target| walker.attr(target).kind);
+            let mut leave = super::landlock::remove(moved);
+            let mut enter = super::landlock::make(moved);
+            match replaced {
+                Some(kind) if exchange => {
+                    leave |= super::landlock::make(kind);
+                    enter |= super::landlock::remove(kind);
+                }
+                Some(kind) => enter |= super::landlock::remove(kind),
+                None => {}
+            }
+            if old.dir == new.dir {
+                self.landlock(old.dir, None, leave | enter)?;
+            } else {
+                let mut moves = vec![(source, old.dir, new.dir)];
+                if exchange {
+                    moves.extend(target.map(|target| (target, new.dir, old.dir)));
+                }
+                self.landlock_refer(&moves, &[(old.dir, leave), (new.dir, enter)])?;
+            }
+        }
         walker.require_may_delete(old.dir, source)?;
         match target {
             Some(target) => {
@@ -558,6 +608,7 @@ impl Cx<'_> {
         let cred = self.fs_cred();
         let parent = self.walk_at(a.newdirfd, a.linkpath.as_bytes(), &mut 0)?;
         let name = self.creatable_name(&parent.last, parent.dir, parent.trailing_slash)?;
+        self.landlock(parent.dir, None, access::MAKE_SYM)?;
         self.walker().require_dir_writable(parent.dir)?;
         let dir = Vfs::stored(parent.dir)?;
         let now = self.now();
@@ -612,14 +663,34 @@ impl Cx<'_> {
             a.flags.has(at::AT_EMPTY_PATH),
             follow,
         )?;
+        // Where the file is linked from, for a Landlock domain: by its name when it has one.
+        let source_dir = match a.oldpath.as_bytes() {
+            [] => None,
+            path if self.landlocked() => self.locate_at(a.olddirfd, path, follow)?.1,
+            _ => None,
+        };
         let parent = self.walk_at(a.newdirfd, a.newpath.as_bytes(), &mut 0)?;
         let name = self.creatable_name(&parent.last, parent.dir, parent.trailing_slash)?;
         if self.vfs.mount_of(source) != self.vfs.mount_of(parent.dir) {
             return Err(Errno::EXDEV);
         }
         let walker = self.walker();
-        walker.require_dir_writable(parent.dir)?;
         let attr = walker.attr(source);
+        if self.landlocked() {
+            let made = super::landlock::make(attr.kind);
+            let from = source_dir.or_else(|| {
+                let (dir, _) = self.vfs.links(source.inode()?).into_iter().next()?;
+                Some(Vnode::Inode(dir))
+            });
+            match from {
+                Some(from) if from != parent.dir => self.landlock_refer(
+                    &[(source, from, parent.dir)],
+                    &[(from, 0), (parent.dir, made)],
+                )?,
+                _ => self.landlock(parent.dir, None, made)?,
+            }
+        }
+        walker.require_dir_writable(parent.dir)?;
         if attr.is_dir() {
             return Err(Errno::EPERM);
         }
