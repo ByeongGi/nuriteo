@@ -386,6 +386,7 @@ impl Cx<'_> {
             Syscall::LandlockRestrictSelf(a) => cx.landlock_restrict_self(a.ruleset_fd, a.flags),
             Syscall::NuriteoSeccomp(a) => cx.seccomp_check(a.data),
             Syscall::NuriteoAuxv(a) => cx.set_auxv(a.auxv),
+            Syscall::NuriteoUnsupported(a) => cx.unsupported(a.kind, a.number, a.args),
             Syscall::PerfEventOpen(a) => {
                 cx.perf_event_open(a.attr, a.pid, a.cpu, a.group_fd, a.flags)
             }

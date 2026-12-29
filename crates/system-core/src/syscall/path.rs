@@ -148,6 +148,19 @@ impl Cx<'_> {
         opened
     }
 
+    /// `nuriteo_unsupported`: a refusal the caller's runner made, counted with the kernel's own.
+    pub(super) fn unsupported(&mut self, kind: u32, number: i64, args: &[u8]) -> SysResult {
+        let kind = crate::task::unsupported::Kind::from_raw(kind).ok_or(Errno::EINVAL)?;
+        let args: &[u8; 48] = args.try_into().map_err(|_| Errno::EINVAL)?;
+        let mut words = [0; 6];
+        for (word, bytes) in words.iter_mut().zip(args.chunks_exact(8)) {
+            *word = i64::from_le_bytes(bytes.try_into().expect("eight bytes"));
+        }
+        self.tasks
+            .note_unsupported(self.pid, kind, number.cast_unsigned(), words);
+        Ok(0)
+    }
+
     /// `nuriteo_auxv`: the auxiliary vector the caller's runner gave its program.
     pub(super) fn set_auxv(&mut self, auxv: &[u8]) -> SysResult {
         const PAIR: usize = 16;

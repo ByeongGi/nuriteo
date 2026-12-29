@@ -8725,6 +8725,40 @@
         }
       ],
       "ret": "zero"
+    },
+    {
+      "name": "nuriteo_unsupported",
+      "nr": 32782,
+      "extension": true,
+      "status": "implemented",
+      "doc": "counts a refusal the caller's runner made on its own, for /proc/unsupported: kind is 0 for a system call, 1 for an ioctl request, 2 for a fcntl command and 3 for a prctl option, number is which, and args is the six 8-byte arguments of the call. The kernel counts by itself what it refuses",
+      "args": [
+        {
+          "name": "kind",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "number",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "args",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "args"
+        }
+      ],
+      "ret": "zero"
     }
   ]
 }

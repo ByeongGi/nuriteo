@@ -6,7 +6,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 226 |
+| implemented | 227 |
 | enosys | 82 |
 | not_planned | 12 |
 
@@ -28,6 +28,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x800b | `nuriteo_seccomp` | implemented | what the caller's seccomp mode says of a system call it is about to make: data is its struct seccomp_data (nr, arch, instruction_pointer, args), 64 bytes. Returns the verdict as SECCOMP_RET_*: ALLOW to make the call, ERRNO with the errno to return in its place, or TRAP after the thread was sent SIGSYS. A call that TRACE or USER_NOTIF would hand to a tracer is ERRNO with ENOSYS, as without a tracer. A verdict that kills, or a call strict mode forbids, ends the thread or the process inside this call |
 | 0x800c | `nuriteo_maps` | implemented | opens the caller's /proc/<pid>/maps for reading with maps as what it holds: the address space of a process is its runner's, so the runner writes the lines when the process opens its own file. cloexec is 1 for O_CLOEXEC. The file of another process reads as empty |
 | 0x800d | `nuriteo_auxv` | implemented | tells the kernel the auxiliary vector the caller's runner put on the stack of its program, as the 16-byte pairs of /proc/<pid>/auxv with the AT_NULL pair last; at most 1024 bytes. A fork's child has its parent's, and a new image has none until its runner tells |
+| 0x800e | `nuriteo_unsupported` | implemented | counts a refusal the caller's runner made on its own, for /proc/unsupported: kind is 0 for a system call, 1 for an ioctl request, 2 for a fcntl command and 3 for a prctl option, number is which, and args is the six 8-byte arguments of the call. The kernel counts by itself what it refuses |
 
 ## Linux calls
 

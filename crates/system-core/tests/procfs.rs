@@ -755,6 +755,48 @@ fn auxv_is_what_the_runner_told_of_and_a_fork_keeps() {
 }
 
 #[test]
+fn unsupported_counts_what_programs_asked_for_in_vain() {
+    let mut session = Session::new();
+    let pid = session.kernel.pid_of(session.task).expect("alive").as_u32();
+    assert_eq!(text(&mut session, "/proc/unsupported"), "");
+    // A call the table lists and the kernel lacks, twice; an option and a request nobody knows.
+    for first in [1, 5] {
+        let mut bpf = FrameBuilder::new(nr::BPF, 1);
+        bpf.arg(0, first).arg(1, 2);
+        assert_eq!(session.ret(&bpf), errno(Errno::ENOSYS));
+    }
+    let mut prctl = FrameBuilder::new(nr::PRCTL, 1);
+    prctl.arg(0, 9999).arg(1, 3);
+    assert_eq!(session.ret(&prctl), errno(Errno::EINVAL));
+    let fd = session.open("/tmp", open::O_RDONLY);
+    let mut ioctl = FrameBuilder::new(nr::IOCTL, 1);
+    ioctl.arg(0, fd).arg(1, 0xdead).arg(2, 7);
+    assert_eq!(session.ret(&ioctl), errno(Errno::ENOTTY));
+    let mut fcntl = FrameBuilder::new(nr::FCNTL, 1);
+    fcntl.arg(0, fd).arg(1, 777).arg(2, 4);
+    assert_eq!(session.ret(&fcntl), errno(Errno::EINVAL));
+    // What a runner refused on its own.
+    let mut told = FrameBuilder::new(nr::NURITEO_UNSUPPORTED, 1);
+    let args: Vec<u8> = (1u64..=6).flat_map(u64::to_le_bytes).collect();
+    told.arg(0, 0).arg(1, 1023).input(2, &args).arg(3, 48);
+    assert_eq!(session.ret(&told), 0);
+    told.arg(0, 9);
+    assert_eq!(session.ret(&told), errno(Errno::EINVAL));
+
+    let bpf = nr::BPF;
+    assert_eq!(
+        text(&mut session, "/proc/unsupported"),
+        format!(
+            "{pid} init syscall {bpf} bpf 2 0x5 0x2 0x0 0x0 0x0 0x0\n\
+             {pid} init syscall 1023 - 1 0x1 0x2 0x3 0x4 0x5 0x6\n\
+             {pid} init ioctl 0xdead - 1 {fd:#x} 0xdead 0x7 0x0 0x0 0x0\n\
+             {pid} init fcntl 777 - 1 {fd:#x} 0x309 0x4 0x0 0x0 0x0\n\
+             {pid} init prctl 9999 - 1 0x270f 0x3 0x0 0x0 0x0 0x0\n"
+        )
+    );
+}
+
+#[test]
 fn a_riscv64_program_reads_the_cpuinfo_of_its_machine() {
     let mut session = Session::new();
     let pid = session.kernel.pid_of(session.task).expect("alive");

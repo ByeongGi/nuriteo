@@ -34,6 +34,20 @@ pub struct Request<'f> {
     pub call: Syscall<'f>,
 }
 
+/// The call number and the six arguments of a request frame as it holds them, zero for a frame
+/// too short to.
+pub(crate) fn raw_call(frame: &[u8]) -> (u32, [i64; FRAME_ARG_COUNT]) {
+    let mut args = [0; FRAME_ARG_COUNT];
+    let mut number = 0;
+    if frame.len() >= FRAME_HEADER_LENGTH {
+        number = u32_at(frame, NR);
+        for (index, arg) in args.iter_mut().enumerate() {
+            *arg = i64_at(frame, ARGS + index * 8);
+        }
+    }
+    (number, args)
+}
+
 /// Decodes a request frame, borrowing its input and output regions.
 ///
 /// # Errors

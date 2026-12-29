@@ -619,7 +619,19 @@ export class ElfHost {
   }
 
   /** Says once, when the program asked to be told, that it made call `nr`, which the kernel lacks. */
+  /**
+   * Tells the kernel of a refusal made here, for `/proc/unsupported`: `kind` 0 is a system
+   * call and 1 an `ioctl` request, and the arguments are the call's as the program gave them.
+   */
+  unsupported(kind: number, number: number): void {
+    const args = new Uint8Array(48);
+    const view = new DataView(args.buffer);
+    for (let index = 0; index < 6; index += 1) view.setBigUint64(index * 8, this.machine.x(REG.a0 + index), true);
+    this.invoke(NR.nuriteo_unsupported, [kind, number, input(args), args.length]);
+  }
+
   #missing(nr: number): void {
+    this.unsupported(0, nr);
     if (!this.space.reportCalls || this.#reported.has(nr)) return;
     this.#reported.add(nr);
     const name = CALL_NAMES.get(nr) ?? "unknown";
@@ -1303,7 +1315,10 @@ function ioctl(host: ElfHost): number {
   const [fd, request] = [host.int(0), host.uint(1)];
   if (NETDEVICES.has(request)) return netdevice(host, fd, request);
   const shape = IOCTLS.get(request);
-  if (shape === undefined) return -ERRNO.ENOTTY;
+  if (shape === undefined) {
+    host.unsupported(1, request);
+    return -ERRNO.ENOTTY;
+  }
   if (shape.dir === "none") return host.invoke(NR.ioctl, [fd, request, 0]);
   if (shape.dir === "value") return host.invoke(NR.ioctl, [fd, request, host.wide(2)]);
   const at = host.ptr(2);
