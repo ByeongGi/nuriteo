@@ -103,6 +103,19 @@ impl Cx<'_> {
         let fstype = a.fstype.as_ref().map_or(&b""[..], |name| name.as_bytes());
         match fstype {
             b"tmpfs" | b"ramfs" => {}
+            // The tree of control groups is in `/sys` from boot: mounting it there is done,
+            // and there is no other place for it.
+            b"cgroup2" => {
+                let tree = crate::vfs::ProcNode::Cgroup(
+                    crate::task::cgroup::ROOT,
+                    crate::vfs::CgFile::Dir,
+                );
+                return if target == Vnode::Proc(tree) {
+                    Ok(0)
+                } else {
+                    Err(Errno::EBUSY)
+                };
+            }
             // There is one of each, and it is mounted here too: what Linux does for these,
             // but for a devpts, which is a new one there.
             b"proc" | b"sysfs" | b"devtmpfs" | b"devpts" => {

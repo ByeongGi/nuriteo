@@ -385,10 +385,11 @@ umount /tmp/r/pts /tmp/r/dev /tmp/r/sys /tmp/r/proc; ls /tmp/r/proc | wc -l; gre
 `;
   assert.equal(
     await run(root, ["sh", "-c", NEWROOT], "/bin/sh"),
-    "4\n/\nproc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n" +
+    "5\n/\nproc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n" +
       "sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0\n" +
+      "cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec,relatime 0 0\n" +
       "devtmpfs /dev devtmpfs rw,nosuid,nodev,relatime 0 0\n" +
-      "devtmpfs /pts devtmpfs rw,nosuid,nodev,relatime 0 0\ndevices\n/bin/busybox\n0\n0\n"
+      "devtmpfs /pts devtmpfs rw,nosuid,nodev,relatime 0 0\ndevices\nfs\n/bin/busybox\n0\n0\n"
   );
   console.log("  ok a new root gets /proc, /sys and the devices mounted in it, and chroot runs a shell there");
 
@@ -409,6 +410,21 @@ test "$(unshare -m readlink /proc/self/ns/mnt)" != "$(readlink /proc/self/ns/mnt
       "tmpfs / tmpfs rw,nosuid,nodev,relatime 0 0\n0\n0\n0\nmade\napart\n"
   );
   console.log("  ok unshare -m gives a shell mounts of its own; pivot_root makes a directory its root");
+
+  // Control groups by the shell: mkdir makes one, a pid written to cgroup.procs moves a shell
+  // in, and pids.max stops its fork.
+  const GROUPS = `cd /sys/fs/cgroup; cat cgroup.controllers; echo "+pids +memory +cpu" > cgroup.subtree_control
+mkdir job; cat job/cgroup.controllers job/pids.max job/cgroup.events; cat /proc/self/cgroup
+sh -c 'echo $$ > /sys/fs/cgroup/job/cgroup.procs; cat /proc/self/cgroup
+grep populated /sys/fs/cgroup/job/cgroup.events; echo 1 > /sys/fs/cgroup/job/pids.max; cat /proc/self/cgroup 2>&1; true'
+grep populated job/cgroup.events; rmdir job; ls | grep -c job; grep -c "^cgroup2 /sys/fs/cgroup " /proc/mounts; true
+`;
+  assert.equal(
+    await run(root, ["sh", "-c", GROUPS], "/bin/sh"),
+    "cpu memory pids\ncpu memory pids\nmax\npopulated 0\nfrozen 0\n0::/\n0::/job\n" +
+      "populated 1\nsh: can't fork: Resource temporarily unavailable\npopulated 0\n0\n1\n"
+  );
+  console.log("  ok a control group is made with mkdir, takes a shell in, and stops the fork over pids.max");
 
   // ipcs lists what System V IPC holds, by the commands that walk every object; a new IPC
   // namespace has none of it, and ipcrm removes by key.

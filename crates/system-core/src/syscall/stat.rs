@@ -23,6 +23,9 @@ const ST_VALID: i64 = 0x20;
 /// Page size `statfs` reports block counts in.
 const PAGE: u64 = 4096;
 
+/// `f_type` of the cgroup v2 filesystem.
+const CGROUP2_SUPER_MAGIC: i64 = 0x6367_7270;
+
 impl Cx<'_> {
     pub(super) fn stat_node(&self, node: Vnode) -> Stat {
         let attr = self.walker().attr(node);
@@ -130,6 +133,11 @@ impl Cx<'_> {
             0,
         ];
         let (f_type, f_flags) = (mount.fs.statfs_kind().0, mount.flags);
+        // The tree of control groups is a filesystem of its own to who asks which.
+        let f_type = match node {
+            Vnode::Proc(crate::vfs::ProcNode::Cgroup(..)) => CGROUP2_SUPER_MAGIC,
+            _ => f_type,
+        };
         let (blocks, used_blocks, files, used_files) = match mount.fs {
             Fs::Proc | Fs::Sysfs | Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => (0, 0, 0, 0),
             Fs::Memfs(_) | Fs::Devtmpfs => {

@@ -1545,3 +1545,225 @@ fn pivot_root_makes_a_mount_the_root_of_a_mount_namespace() {
     assert_eq!(read_all(kernel, user, "/tmp/new/here"), "new");
     assert_eq!(exists(kernel, user, "/tmp/plain"), 0);
 }
+
+fn rmdir(kernel: &mut Kernel, task: TaskId, path: &str) -> i64 {
+    path_call(
+        kernel,
+        task,
+        nr::UNLINKAT,
+        path,
+        &[i64::from(at::AT_REMOVEDIR)],
+    )
+}
+
+/// Writes a setting to a file that is there, as `echo value > file` does.
+fn set(kernel: &mut Kernel, task: TaskId, path: &str, text: &str) -> i64 {
+    let (fd, _) = call(
+        kernel,
+        task,
+        &openat(path, open::O_WRONLY | open::O_TRUNC, 0),
+    );
+    if fd < 0 {
+        return fd;
+    }
+    let mut frame = FrameBuilder::new(nr::WRITE, 1);
+    frame
+        .arg(0, fd)
+        .input(1, text.as_bytes())
+        .arg(2, i64::try_from(text.len()).expect("short"));
+    let written = call(kernel, task, &frame).0;
+    assert_eq!(raw(kernel, task, nr::CLOSE, &[fd]), 0);
+    written
+}
+
+#[test]
+fn control_groups_are_directories_under_sys_fs_cgroup() {
+    const CG: &str = "/sys/fs/cgroup";
+    let (mut kernel, user, root) = boot();
+    let kernel = &mut kernel;
+    let me = pid_number(kernel, root);
+
+    // The tree is there from boot, and every process starts at its root.
+    assert_eq!(read_all(kernel, user, "/proc/self/cgroup"), "0::/\n");
+    assert_eq!(
+        read_all(kernel, user, "/sys/fs/cgroup/cgroup.controllers"),
+        "cpu memory pids\n"
+    );
+    assert!(read_all(kernel, user, "/sys/fs/cgroup/cgroup.procs").contains(&format!("{me}\n")));
+    assert_eq!(
+        exists(kernel, user, "/sys/fs/cgroup/pids.max"),
+        errno(Errno::ENOENT)
+    );
+    assert!(read_all(kernel, user, "/proc/mounts").contains("cgroup2 /sys/fs/cgroup cgroup2 "));
+    assert_eq!(mount(kernel, root, CG, "cgroup2", 0, None), 0);
+    let mut statfs = FrameBuilder::new(nr::STATFS, 1);
+    statfs.input(0, &cstr(CG)).output(1, 120);
+    let (ret, out) = call(kernel, user, &statfs);
+    assert_eq!(ret, 0);
+    assert_eq!(&out[..8], &0x6367_7270_i64.to_le_bytes());
+
+    // A group is made with mkdir, by who may; it has the files of a group.
+    assert_eq!(
+        path_call(kernel, user, nr::MKDIRAT, "/sys/fs/cgroup/job", &[0o755]),
+        errno(Errno::EACCES)
+    );
+    mkdir(kernel, root, "/sys/fs/cgroup/job");
+    assert_eq!(
+        path_call(kernel, root, nr::MKDIRAT, "/sys/fs/cgroup/job", &[0o755]),
+        errno(Errno::EEXIST)
+    );
+    mkdir(kernel, root, "/sys/fs/cgroup/job/inner");
+    assert_eq!(
+        read_all(kernel, user, "/sys/fs/cgroup/job/pids.max"),
+        "max\n"
+    );
+    assert_eq!(
+        read_all(kernel, user, "/sys/fs/cgroup/job/cpu.max"),
+        "max 100000\n"
+    );
+    assert_eq!(
+        read_all(kernel, user, "/sys/fs/cgroup/job/cgroup.events"),
+        "populated 0\nfrozen 0\n"
+    );
+    assert_eq!(
+        read_all(kernel, user, "/sys/fs/cgroup/job/cgroup.controllers"),
+        "\n"
+    );
+    assert_eq!(
+        set(
+            kernel,
+            root,
+            "/sys/fs/cgroup/cgroup.subtree_control",
+            "+pids +memory"
+        ),
+        13
+    );
+    assert_eq!(
+        read_all(kernel, user, "/sys/fs/cgroup/job/cgroup.controllers"),
+        "memory pids\n"
+    );
+    assert_eq!(chdir(kernel, user, "/sys/fs/cgroup/job/inner"), 0);
+    assert_eq!(getcwd(kernel, user), "/sys/fs/cgroup/job/inner");
+    assert_eq!(chdir(kernel, user, "../.."), 0);
+    assert_eq!(getcwd(kernel, user), CG);
+    assert_eq!(chdir(kernel, user, "/"), 0);
+
+    // A process moves by its pid written to cgroup.procs, and its children start there.
+    assert_eq!(
+        set(kernel, user, "/sys/fs/cgroup/job/cgroup.procs", "0"),
+        errno(Errno::EACCES)
+    );
+    assert_eq!(
+        set(kernel, root, "/sys/fs/cgroup/job/cgroup.procs", "999999"),
+        errno(Errno::ESRCH)
+    );
+    assert_eq!(
+        set(kernel, root, "/sys/fs/cgroup/job/cgroup.procs", "0\n"),
+        2
+    );
+    assert_eq!(read_all(kernel, root, "/proc/self/cgroup"), "0::/job\n");
+    assert_eq!(
+        read_all(kernel, user, "/sys/fs/cgroup/job/cgroup.procs"),
+        format!("{me}\n")
+    );
+    assert_eq!(
+        read_all(kernel, user, "/sys/fs/cgroup/job/cgroup.events"),
+        "populated 1\nfrozen 0\n"
+    );
+    assert_eq!(
+        read_all(kernel, user, "/sys/fs/cgroup/job/pids.current"),
+        "1\n"
+    );
+    assert!(!read_all(kernel, user, "/sys/fs/cgroup/cgroup.procs").contains(&format!("{me}\n")));
+    let pid = raw(kernel, root, nr::NURITEO_FORK, &[0]);
+    let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
+    assert_eq!(read_all(kernel, child, "/proc/self/cgroup"), "0::/job\n");
+    assert_eq!(
+        read_all(kernel, user, "/sys/fs/cgroup/job/pids.current"),
+        "2\n"
+    );
+
+    // The limit on tasks holds root back, in the group and from above it.
+    assert_eq!(
+        set(kernel, root, "/sys/fs/cgroup/job/pids.max", "two"),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(set(kernel, root, "/sys/fs/cgroup/job/pids.max", "2\n"), 2);
+    assert_eq!(read_all(kernel, user, "/sys/fs/cgroup/job/pids.max"), "2\n");
+    assert_eq!(
+        raw(kernel, root, nr::NURITEO_FORK, &[0]),
+        errno(Errno::EAGAIN)
+    );
+    assert_eq!(
+        set(kernel, child, "/sys/fs/cgroup/job/inner/cgroup.procs", "0"),
+        1
+    );
+    assert_eq!(
+        read_all(kernel, child, "/proc/self/cgroup"),
+        "0::/job/inner\n"
+    );
+    assert_eq!(
+        read_all(kernel, user, "/sys/fs/cgroup/job/pids.current"),
+        "2\n"
+    );
+    assert_eq!(
+        raw(kernel, child, nr::NURITEO_FORK, &[0]),
+        errno(Errno::EAGAIN)
+    );
+    let outside = root_process(kernel);
+    assert_eq!(
+        set(kernel, outside, "/sys/fs/cgroup/job/cgroup.procs", "0"),
+        errno(Errno::EAGAIN),
+        "no room to move in"
+    );
+    assert_eq!(set(kernel, root, "/sys/fs/cgroup/job/pids.max", "max"), 3);
+    assert!(raw(kernel, child, nr::NURITEO_FORK, &[0]) > 0);
+
+    // The other limits are kept as they are written.
+    assert_eq!(
+        set(kernel, root, "/sys/fs/cgroup/job/memory.max", "1048576"),
+        7
+    );
+    assert_eq!(
+        read_all(kernel, user, "/sys/fs/cgroup/job/memory.max"),
+        "1048576\n"
+    );
+    assert_eq!(
+        set(kernel, root, "/sys/fs/cgroup/job/cpu.max", "50000 100000"),
+        12
+    );
+    assert_eq!(
+        read_all(kernel, user, "/sys/fs/cgroup/job/cpu.max"),
+        "50000 100000\n"
+    );
+    assert_eq!(set(kernel, root, "/sys/fs/cgroup/job/cpu.max", "max"), 3);
+    assert_eq!(
+        read_all(kernel, user, "/sys/fs/cgroup/job/cpu.max"),
+        "max 100000\n"
+    );
+    assert!(read_all(kernel, user, "/sys/fs/cgroup/job/cpu.stat").starts_with("usage_usec "));
+    assert_eq!(
+        set(kernel, root, "/sys/fs/cgroup/job/pids.current", "1"),
+        errno(Errno::EINVAL)
+    );
+
+    // A group with a process or a group in it stays.
+    assert_eq!(
+        rmdir(kernel, root, "/sys/fs/cgroup/job"),
+        errno(Errno::EBUSY)
+    );
+    assert_eq!(
+        rmdir(kernel, root, "/sys/fs/cgroup/job/inner"),
+        errno(Errno::EBUSY)
+    );
+    mkdir(kernel, root, "/sys/fs/cgroup/spare");
+    assert_eq!(
+        rmdir(kernel, user, "/sys/fs/cgroup/spare"),
+        errno(Errno::EACCES)
+    );
+    assert_eq!(rmdir(kernel, root, "/sys/fs/cgroup/spare"), 0);
+    assert_eq!(
+        exists(kernel, user, "/sys/fs/cgroup/spare"),
+        errno(Errno::ENOENT)
+    );
+}

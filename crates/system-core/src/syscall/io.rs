@@ -158,6 +158,12 @@ impl Cx<'_> {
     ) -> Result<(u64, usize), Errno> {
         let id = match file.kind {
             FileKind::Regular(id) => id,
+            // A file of a control group takes a setting; the others of `/proc` and `/sys`
+            // take nothing.
+            FileKind::Proc(crate::vfs::ProcNode::Cgroup(group, setting), _) => {
+                self.cgroup_write(group, setting, buf)?;
+                return Ok((offset + buf.len() as u64, buf.len()));
+            }
             FileKind::Device(_, Device::Full) => return Err(Errno::ENOSPC),
             FileKind::Device(_, Device::Null | Device::Zero | Device::Random | Device::Urandom) => {
                 return Ok((offset + buf.len() as u64, buf.len()));

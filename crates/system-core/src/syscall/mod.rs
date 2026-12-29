@@ -2,6 +2,7 @@
 
 pub(crate) mod aio;
 pub(crate) mod arena;
+mod cgroup;
 mod clock;
 mod cred;
 mod fanotify;

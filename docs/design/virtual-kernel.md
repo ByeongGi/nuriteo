@@ -383,6 +383,12 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - `unshare(CLONE_NEWUTS)`는 `CAP_SYS_ADMIN`이 있어야 하고, 지금 이름을 그대로 가진 새 네임스페이스로 옮긴다. `unshare(CLONE_NEWIPC)`는 빈 네임스페이스로 옮긴다. 키와 id는 그 안에서만 통하고, id는 네임스페이스가 달라도 겹치지 않는다(Linux는 네임스페이스마다 따로 센다). 스레드도 열린 파일도 남지 않은 IPC 네임스페이스는 끝나고, 그 안의 큐와 세마포어는 없어지며 공유 메모리는 붙어 있는 프로세스가 뗄 때 없어진다. 다른 `CLONE_NEW*`는 `EINVAL`이다(그 네임스페이스 없이 빌드한 Linux와 같다). `CLONE_FS`, `CLONE_FILES`와 스레드가 나눠 쓰는 것의 플래그는 스레드가 하나면 할 일이 없고, 여럿이면 `EINVAL`이다. Linux는 스레드가 여럿이어도 디스크립터 표와 작업 디렉터리를 떼어 주지만 여기서는 그 둘이 프로세스의 것이다. `CLONE_SYSVSEM`은 받기만 하고 `SEM_UNDO`를 되돌리지 않는다.
   - `/proc/<pid>/ns`에는 Linux와 같은 열 개의 링크가 있다. 부팅 때부터 있는 네임스페이스의 번호는 Linux의 고정 번호다(`uts:[4026531838]` 등). 링크를 열면 네임스페이스의 파일이고, 열려 있는 동안 그 네임스페이스는 스레드가 없어도 남는다.
   - `setns`는 네임스페이스의 파일이나 pidfd를 받는다. `CAP_SYS_ADMIN`이 있어야 한다. UTS, IPC, 마운트가 아닌 것은 모두가 같은 곳에 있으므로 들어가도 달라지는 것이 없고, 사용자 네임스페이스는 Linux처럼 `EINVAL`이다.
+- 제어 그룹(cgroup v2, `task/cgroup.rs`, `vfs/cgroupfs.rs`, `syscall/cgroup.rs`): `/sys/fs/cgroup` 아래 디렉터리가 그룹이고 프로세스는 하나의 그룹에 있다. 부팅 때는 모두 루트 그룹에 있고 자식은 부모의 그룹에서 시작한다.
+  - `mkdir`이 그룹을 만들고 `rmdir`이 지운다(프로세스나 하위 그룹이 있으면 `EBUSY`). `cgroup.procs`에 pid를 쓰면(0은 자기 자신) 그 프로세스가 옮겨 간다. `/proc/<pid>/cgroup`은 `0::/경로`다.
+  - 파일은 `cgroup.controllers`, `cgroup.subtree_control`, `cgroup.procs`, `cgroup.threads`, `cgroup.events`, `cgroup.type`, `pids.max`, `pids.current`, `memory.max`, `memory.current`, `cpu.max`, `cpu.stat`이다. 루트 그룹에는 Linux처럼 제한 파일이 없다.
+  - 지키는 제한은 `pids.max` 하나다. 그 그룹이나 위 그룹이 가득 차면 프로세스를 새로 만드는 호출이 root에게도 `EAGAIN`이고, 가득 찬 그룹으로 옮겨 가는 것도 `EAGAIN`이다. 호스트가 만드는 스레드는 세기만 하고 막지 않는다.
+  - `memory.max`와 `cpu.max`는 쓴 값을 그대로 돌려줄 뿐 아무것도 막지 않는다. 프로그램의 메모리는 러너의 것이고, 그룹에 시간을 덜 주는 스케줄러가 없다. `memory.current`는 러너가 알린 상주 메모리의 합이고 `cpu.stat`은 지금 그 그룹에 있는 프로세스의 CPU 시간이다.
+  - 트리는 `/sys` 안에 있다. `statfs`는 cgroup v2의 종류 번호를 내고 `/proc/mounts`에 `cgroup2` 줄이 나오며 `mount -t cgroup2`는 `/sys/fs/cgroup`에서만 성공한다(다른 자리는 `EBUSY`). `cgroup.freeze`, `cgroup.kill`, 스레드 모드, 위임(일반 사용자의 그룹), cgroup 네임스페이스, v1 계층은 없다.
   - 없는 것: PID, 마운트, 네트워크, 사용자, cgroup, 시간 네임스페이스, `clone`의 `CLONE_NEW*`, `ioctl(NS_GET_*)`. 네임스페이스의 파일은 nsfs가 아니라 anon inode의 파일시스템에 있다.
 - fanotify(`file/fanotify.rs`, `vfs/fanwatch.rs`, `syscall/fanotify.rs`): 파일을 핸들로 알리는 그룹만 있다(`FAN_REPORT_FID`, `FAN_REPORT_DIR_FID`, `FAN_REPORT_NAME`). 사건에는 디스크립터가 없고(`FAN_NOFD`) `fanotify_event_info_fid` 레코드가 뒤따른다. 핸들은 `name_to_handle_at`이 주는 것과 같다.
   - 권한 없는 사용자도 이런 그룹을 만들고 파일과 디렉터리에 마크를 건다(Linux 5.13부터와 같다). 남이 한 일의 pid는 0으로 온다. 파일시스템 마크(`FAN_MARK_FILESYSTEM`), `FAN_REPORT_TID`, `FAN_UNLIMITED_QUEUE`는 `CAP_SYS_ADMIN`이 있어야 한다.
