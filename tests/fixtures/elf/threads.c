@@ -2182,7 +2182,8 @@ static void fan_events(int fan, const char *after, const struct file_handle *dir
         if (mask & bits[index].bit) used += (size_t)snprintf(text + used, sizeof text - used, "%s%s", mask & (bits[index].bit - 1) & 0x400003ce ? "|" : "", bits[index].name);
       }
       used += (size_t)snprintf(text + used, sizeof text - used, " %s%s", pid == getpid() ? "by me" : "by another", fd == -1 ? "" : " with a descriptor");
-      for (ssize_t info = at + metadata; info + 32 <= at + (ssize_t)length;) {
+      /* A record is its header, the filesystem and a handle of whatever length the filesystem gives. */
+      for (ssize_t info = at + metadata; info + 20 <= at + (ssize_t)length;) {
         uint16_t size;
         int record_fsid[2];
         memcpy(&size, buffer + info + 2, 2);
