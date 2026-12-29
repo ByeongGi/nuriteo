@@ -1172,7 +1172,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 236 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 238 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1203,6 +1203,8 @@ export type Sys = {
   inotify_add_watch(fd: number, path: Path, mask: number): number;
   inotify_rm_watch(fd: number, wd: number): void;
   ioctl(fd: number, ...request: IoctlRequest): Uint8Array;
+  ioprio_set(which: number, who: number, ioprio: number): void;
+  ioprio_get(which: number, who: number): number;
   flock(fd: number, operation: number): void;
   mknodat(dirfd: number, path: Path, mode: number, dev: number): void;
   mkdirat(dirfd: number, path: Path, mode: number): void;
@@ -1638,6 +1640,16 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     29,
     (_room, [fd, ...request]) => [fd, IOCTL[request[0]].request, ioctlArg(request)],
     (result) => result.outputs[0]?.slice() ?? new Uint8Array()
+  ),
+  ioprio_set: spec<Sys["ioprio_set"]>(
+    30,
+    (_room, [which, who, ioprio]) => [which, who, ioprio],
+    () => undefined
+  ),
+  ioprio_get: spec<Sys["ioprio_get"]>(
+    31,
+    (_room, [which, who]) => [which, who],
+    (result) => result.value
   ),
   flock: spec<Sys["flock"]>(
     32,

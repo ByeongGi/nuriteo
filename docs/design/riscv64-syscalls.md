@@ -10,9 +10,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 | 받는 것 | 호출 수 |
 |---|---|
-| 커널 | 218 |
+| 커널 | 220 |
 | 실행기 | 39 |
-| 없음 | 63 |
+| 없음 | 61 |
 
 ## 시스템 콜
 
@@ -48,8 +48,8 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 27 | `inotify_add_watch` | 커널 |  |
 | 28 | `inotify_rm_watch` | 커널 |  |
 | 29 | `ioctl` | 커널 |  |
-| 30 | `ioprio_set` | 없음 |  |
-| 31 | `ioprio_get` | 없음 |  |
+| 30 | `ioprio_set` | 커널 | kept and reported, with no effect on I/O, and inherited by a child. The real-time class needs CAP_SYS_ADMIN or CAP_SYS_NICE; another user's process needs CAP_SYS_NICE |
+| 31 | `ioprio_get` | 커널 | the I/O priority of the process, group or user named; of several, the best. One that set none has 0 (IOPRIO_CLASS_NONE) |
 | 32 | `flock` | 커널 | a lock on the whole file that the open file description owns: descriptors made by dup and fork share it, and it goes when the last of them closes. Apart from fcntl's record locks, as on Linux |
 | 33 | `mknodat` | 커널 | a regular file, a FIFO or a socket node; a character device only for root; block devices and directories are EPERM |
 | 34 | `mkdirat` | 커널 |  |

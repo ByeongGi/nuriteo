@@ -255,3 +255,61 @@ fn the_cpus_a_task_asks_for_are_what_it_is_told_it_runs_on() {
     assert_eq!(set_affinity(&mut kernel, user, -1, 1), errno(Errno::ESRCH));
     assert_eq!(affinity(&mut kernel, user, -1).0, errno(Errno::ESRCH));
 }
+
+#[test]
+fn an_io_priority_is_kept_and_the_real_time_class_is_for_root() {
+    const WHO_PROCESS: i64 = 1;
+    const WHO_PGRP: i64 = 2;
+    const WHO_USER: i64 = 3;
+    let value = |class: i64, level: i64| (class << 13) | level;
+    let (mut kernel, user, root) = boot();
+    let me = i64::from(user.as_u32());
+    let get =
+        |kernel: &mut Kernel, task, which, who| raw(kernel, task, nr::IOPRIO_GET, &[which, who]);
+    let set = |kernel: &mut Kernel, task, which, who, ioprio| {
+        raw(kernel, task, nr::IOPRIO_SET, &[which, who, ioprio])
+    };
+
+    // One that set none has none.
+    assert_eq!(get(&mut kernel, user, WHO_PROCESS, 0), 0);
+    assert_eq!(set(&mut kernel, user, WHO_PROCESS, 0, value(2, 3)), 0);
+    assert_eq!(get(&mut kernel, user, WHO_PROCESS, me), value(2, 3));
+    assert_eq!(set(&mut kernel, user, WHO_PROCESS, 0, value(3, 0)), 0);
+    assert_eq!(get(&mut kernel, root, WHO_USER, 1000), value(3, 0));
+
+    // What is refused: a class there is not, no class with a level, the real-time class for a
+    // user, a process there is not, another's process, and a way to name one there is not.
+    for (which, who, ioprio, want) in [
+        (WHO_PROCESS, 0, value(4, 0), Errno::EINVAL),
+        (WHO_PROCESS, 0, value(0, 1), Errno::EINVAL),
+        (WHO_PROCESS, 0, value(1, 0), Errno::EPERM),
+        (WHO_PROCESS, 9999, value(2, 0), Errno::ESRCH),
+        (
+            WHO_PROCESS,
+            i64::from(root.as_u32()),
+            value(2, 0),
+            Errno::EPERM,
+        ),
+        (0, 0, value(2, 0), Errno::EINVAL),
+        (4, 0, value(2, 0), Errno::EINVAL),
+    ] {
+        assert_eq!(
+            set(&mut kernel, user, which, who, ioprio),
+            errno(want),
+            "{which} {who} {ioprio:#x}"
+        );
+    }
+    assert_eq!(get(&mut kernel, user, 0, 0), errno(Errno::EINVAL));
+    assert_eq!(
+        get(&mut kernel, user, WHO_PROCESS, 9999),
+        errno(Errno::ESRCH)
+    );
+
+    // Root has the real-time class, and of a group the best is told: one with none counts as
+    // best effort at level 4, which idle is worse than and real time better.
+    assert_eq!(get(&mut kernel, user, WHO_PGRP, 0), value(2, 4));
+    assert_eq!(set(&mut kernel, root, WHO_PROCESS, 0, value(1, 2)), 0);
+    assert_eq!(get(&mut kernel, user, WHO_PGRP, 0), value(1, 2));
+    assert_eq!(set(&mut kernel, root, WHO_PROCESS, me, 0), 0);
+    assert_eq!(get(&mut kernel, user, WHO_PROCESS, 0), 0);
+}

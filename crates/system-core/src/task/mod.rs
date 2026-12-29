@@ -378,6 +378,8 @@ pub(crate) struct Process {
     pub(crate) umask: Mode,
     /// The nice value, -20 to 19: kept and reported, with no effect on scheduling.
     pub(crate) nice: i32,
+    /// The I/O priority `ioprio_set` gave: kept and reported, with no effect.
+    pub(crate) ioprio: u16,
     /// `personality`: kept and inherited.
     pub(crate) personality: u32,
     /// `PR_SET_DUMPABLE`: kept and reported. No core is dumped either way.
@@ -542,6 +544,7 @@ impl Tasks {
                 root: init_cwd,
                 umask: Mode::new(DEFAULT_UMASK),
                 nice: 0,
+                ioprio: 0,
                 personality: 0,
                 dumpable: true,
                 parent_death: None,
@@ -593,6 +596,7 @@ impl Tasks {
             root: from.root,
             umask: from.umask,
             nice: from.nice,
+            ioprio: from.ioprio,
             personality: from.personality,
             dumpable: from.dumpable,
             // A child does not inherit it.

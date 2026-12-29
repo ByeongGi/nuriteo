@@ -12,6 +12,13 @@ use crate::task::{Pid, TaskId};
 const PRIO_PROCESS: i32 = 0;
 const PRIO_PGRP: i32 = 1;
 const PRIO_USER: i32 = 2;
+const IOPRIO_CLASS_SHIFT: u32 = 13;
+const IOPRIO_CLASS_NONE: i32 = 0;
+const IOPRIO_CLASS_RT: i32 = 1;
+const IOPRIO_CLASS_BE: i32 = 2;
+const IOPRIO_CLASS_IDLE: i32 = 3;
+/// What a process that set none is taken to have where two are compared: best effort, level 4.
+const IOPRIO_NORM: u16 = (2 << IOPRIO_CLASS_SHIFT) | 4;
 const NICE_MIN: i32 = -20;
 const NICE_MAX: i32 = 19;
 
@@ -72,6 +79,61 @@ impl Cx<'_> {
             return Err(Errno::ESRCH);
         }
         Ok(found)
+    }
+
+    /// `ioprio_get`: the I/O priority of the process named, and of several the best, as Linux
+    /// `ioprio_best` has it. The priorities are of processes here, where Linux has one for
+    /// each thread.
+    pub(super) fn ioprio_get(&mut self, which: i32, who: i32) -> SysResult {
+        let best = self
+            .ioprio_targets(which, who)?
+            .into_iter()
+            .filter_map(|pid| self.tasks.get(pid))
+            .map(|process| process.ioprio)
+            .reduce(|one, other| {
+                let valued = |ioprio: u16| if ioprio == 0 { IOPRIO_NORM } else { ioprio };
+                valued(one).min(valued(other))
+            })
+            .ok_or(Errno::ESRCH)?;
+        Ok(i64::from(best))
+    }
+
+    /// `ioprio_set`: kept and reported. The real-time class is for one with `CAP_SYS_ADMIN`
+    /// or `CAP_SYS_NICE`.
+    pub(super) fn ioprio_set(&mut self, which: i32, who: i32, ioprio: i32) -> SysResult {
+        let class = ioprio >> IOPRIO_CLASS_SHIFT;
+        let data = ioprio & ((1 << IOPRIO_CLASS_SHIFT) - 1);
+        let me = self.cred();
+        match class {
+            IOPRIO_CLASS_RT if !me.can(cap::SYS_ADMIN) && !me.can(cap::SYS_NICE) => {
+                return Err(Errno::EPERM);
+            }
+            IOPRIO_CLASS_RT | IOPRIO_CLASS_BE | IOPRIO_CLASS_IDLE => {}
+            IOPRIO_CLASS_NONE if data == 0 => {}
+            _ => return Err(Errno::EINVAL),
+        }
+        let kept = u16::try_from(ioprio).map_err(|_| Errno::EINVAL)?;
+        let mut result = Err(Errno::ESRCH);
+        for pid in self.ioprio_targets(which, who)? {
+            let Some(process) = self.tasks.get_mut(pid) else {
+                continue;
+            };
+            let theirs = process.cred;
+            if !me.can(cap::SYS_NICE) && me.uid != theirs.uid && me.uid != theirs.ruid {
+                return Err(Errno::EPERM);
+            }
+            process.ioprio = kept;
+            result = Ok(0);
+        }
+        result
+    }
+
+    /// The processes `IOPRIO_WHO_PROCESS` (1), `IOPRIO_WHO_PGRP` and `IOPRIO_WHO_USER` name.
+    fn ioprio_targets(&self, which: i32, who: i32) -> Result<Vec<Pid>, Errno> {
+        if !(1..=3).contains(&which) {
+            return Err(Errno::EINVAL);
+        }
+        self.priority_targets(which - 1, who)
     }
 
     /// `getpriority`: 20 less the lowest nice value of the processes named, as the system

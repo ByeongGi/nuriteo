@@ -3062,12 +3062,46 @@
     {
       "name": "ioprio_set",
       "nr": 30,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "kept and reported, with no effect on I/O, and inherited by a child. The real-time class needs CAP_SYS_ADMIN or CAP_SYS_NICE; another user's process needs CAP_SYS_NICE",
+      "args": [
+        {
+          "name": "which",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "who",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "ioprio",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "ioprio_get",
       "nr": 31,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the I/O priority of the process, group or user named; of several, the best. One that set none has 0 (IOPRIO_CLASS_NONE)",
+      "args": [
+        {
+          "name": "which",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "who",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "count",
+      "retName": "ioprio"
     },
     {
       "name": "flock",
