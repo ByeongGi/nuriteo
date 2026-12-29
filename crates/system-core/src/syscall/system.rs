@@ -159,6 +159,22 @@ impl Cx<'_> {
         match cmd {
             // Ctrl-Alt-Del has no key here to mean anything.
             CAD_OFF | CAD_ON => Ok(0),
+            // In a PID namespace it is the namespace that goes down: its init ends as if
+            // killed, by SIGHUP for a restart and by SIGINT for a halt, which is how whoever
+            // waits for it learns what was asked.
+            RESTART | RESTART2 | HALT | POWER_OFF if !self.proc().pid_ns.is_boot() => {
+                let ns = std::rc::Rc::clone(&self.proc().pid_ns);
+                let signal = if matches!(cmd, RESTART | RESTART2) {
+                    Signal::HUP
+                } else {
+                    Signal::INT
+                };
+                if let Some(init) = ns.init() {
+                    let status = crate::task::ExitStatus::Signaled(signal);
+                    self.sys().exit(Pid::new(init), status);
+                }
+                Ok(0)
+            }
             RESTART | RESTART2 | HALT | POWER_OFF => {
                 let all: Vec<Pid> = self.tasks.processes().map(|process| process.pid).collect();
                 for pid in all.into_iter().filter(|pid| *pid != Pid::INIT) {

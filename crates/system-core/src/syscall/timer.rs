@@ -93,7 +93,7 @@ impl Cx<'_> {
                     sig::SIGEV_THREAD_ID => {
                         let task = u32::try_from(event.sigev_notify_thread_id)
                             .ok()
-                            .map(TaskId::from_raw)
+                            .map(|tid| TaskId::from_raw(self.pid_in(tid)))
                             .filter(|task| self.tasks.pid_of(*task) == Some(self.pid))
                             .ok_or(Errno::EINVAL)?;
                         Notify::Signal {

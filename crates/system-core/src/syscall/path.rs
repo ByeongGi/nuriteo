@@ -322,6 +322,9 @@ impl Cx<'_> {
                     crate::vfs::NsKind::Mnt => {
                         NsFile::Mnt(self.tasks.mnt_by_ino(ino).ok_or(Errno::ENOENT)?)
                     }
+                    crate::vfs::NsKind::Pid => {
+                        NsFile::Pid(self.tasks.pid_ns_by_ino(ino).ok_or(Errno::ENOENT)?)
+                    }
                     other => NsFile::Boot(other),
                 })
             }

@@ -161,8 +161,15 @@ pub(crate) fn dispatch(
         Syscall::Nanosleep(a) => cx.nanosleep(a.req, a.rem),
         Syscall::ClockNanosleep(a) => cx.clock_nanosleep(a.clockid, a.flags, a.req, a.rem),
         Syscall::Ioctl(a) => cx.ioctl_blocking(a.fd, a.request),
-        Syscall::Wait4(a) => cx.wait4(a.pid, a.wstatus, a.options, a.rusage),
-        Syscall::Waitid(a) => cx.waitid(a.idtype, a.id, a.infop, a.options, a.rusage),
+        Syscall::Wait4(a) => {
+            let pid = cx.pid_in_signed(a.pid);
+            let waited = cx.wait4(pid, a.wstatus, a.options, a.rusage)?;
+            Ok(cx.pid_ret(waited))
+        }
+        Syscall::Waitid(a) => {
+            let id = cx.waitid_in(a.idtype, a.id);
+            cx.waitid(a.idtype, id, a.infop, a.options, a.rusage)
+        }
         Syscall::RtSigsuspend(a) => cx.sigsuspend(a.mask, a.sigsetsize),
         Syscall::RtSigtimedwait(a) => cx.sigtimedwait(a.set, a.info, a.timeout, a.sigsetsize),
         Syscall::Futex(a) => cx.futex(a),
@@ -208,22 +215,31 @@ impl Cx<'_> {
             Syscall::Getdents64(a) => cx.getdents64(a.fd, a.dirp),
             Syscall::Mkdirat(a) => cx.mkdirat(a),
             Syscall::Mknodat(a) => cx.mknodat(a),
-            Syscall::IoprioGet(a) => cx.ioprio_get(a.which, a.who),
-            Syscall::IoprioSet(a) => cx.ioprio_set(a.which, a.who, a.ioprio),
-            Syscall::Getpriority(a) => cx.getpriority(a.which, a.who),
-            Syscall::Setpriority(a) => cx.setpriority(a.which, a.who, a.prio),
-            Syscall::SchedSetscheduler(a) => cx.sched_setscheduler(a.pid, a.policy, a.priority),
-            Syscall::SchedSetparam(a) => cx.sched_setparam(a.pid, a.priority),
-            Syscall::SchedGetscheduler(a) => cx.sched_getscheduler(a.pid),
-            Syscall::SchedGetparam(a) => cx.sched_getparam(a.pid, a.param),
+            Syscall::IoprioGet(a) => cx.ioprio_get(a.which, cx.who_in(a.which, a.who, 3)),
+            Syscall::IoprioSet(a) => cx.ioprio_set(a.which, cx.who_in(a.which, a.who, 3), a.ioprio),
+            Syscall::Getpriority(a) => cx.getpriority(a.which, cx.who_in(a.which, a.who, 2)),
+            Syscall::Setpriority(a) => {
+                cx.setpriority(a.which, cx.who_in(a.which, a.who, 2), a.prio)
+            }
+            Syscall::SchedSetscheduler(a) => {
+                cx.sched_setscheduler(cx.pid_in_signed(a.pid), a.policy, a.priority)
+            }
+            Syscall::SchedSetparam(a) => cx.sched_setparam(cx.pid_in_signed(a.pid), a.priority),
+            Syscall::SchedGetscheduler(a) => cx.sched_getscheduler(cx.pid_in_signed(a.pid)),
+            Syscall::SchedGetparam(a) => cx.sched_getparam(cx.pid_in_signed(a.pid), a.param),
             Syscall::SchedGetPriorityMax(a) => Cx::sched_priority_bound(a.policy, true),
             Syscall::SchedGetPriorityMin(a) => Cx::sched_priority_bound(a.policy, false),
-            Syscall::SchedRrGetInterval(a) => cx.sched_rr_get_interval(a.pid, a.interval),
-            Syscall::SchedSetaffinity(a) => cx.sched_setaffinity(a.pid, a.mask),
+            Syscall::SchedRrGetInterval(a) => {
+                cx.sched_rr_get_interval(cx.pid_in_signed(a.pid), a.interval)
+            }
+            Syscall::SchedSetaffinity(a) => cx.sched_setaffinity(cx.pid_in_signed(a.pid), a.mask),
             Syscall::Getcpu(a) => cx.getcpu(a.cpu, a.node),
             Syscall::SchedYield => Ok(0),
-            Syscall::Capget(a) => cx.capget(a.pid, a.sets),
-            Syscall::Capset(a) => cx.capset(a.pid, [a.effective, a.permitted, a.inheritable]),
+            Syscall::Capget(a) => cx.capget(cx.pid_in_signed(a.pid), a.sets),
+            Syscall::Capset(a) => cx.capset(
+                cx.pid_in_signed(a.pid),
+                [a.effective, a.permitted, a.inheritable],
+            ),
             Syscall::Prctl(a) => cx.prctl(a.option, [a.arg2, a.arg3, a.arg4, a.arg5]),
             Syscall::Setxattr(a) => cx.setxattr(
                 a.path.as_bytes(),
@@ -284,9 +300,10 @@ impl Cx<'_> {
             Syscall::Fchownat(a) => cx.fchownat(a),
             Syscall::Utimensat(a) => cx.utimensat(a),
             Syscall::Umask(a) => Ok(cx.umask(a.mask)),
-            Syscall::Getpid => Ok(i64::from(cx.pid.as_u32())),
-            Syscall::Getppid => Ok(i64::from(cx.proc().parent.as_u32())),
-            Syscall::Gettid => Ok(i64::from(cx.task.as_u32())),
+            Syscall::Getpid => Ok(i64::from(cx.pid_out(cx.pid.as_u32()))),
+            // The parent of the init of a PID namespace is not seen from there: 0.
+            Syscall::Getppid => Ok(i64::from(cx.pid_out(cx.proc().parent.as_u32()))),
+            Syscall::Gettid => Ok(i64::from(cx.pid_out(cx.task.as_u32()))),
             Syscall::Getuid => Ok(i64::from(cx.cred().ruid)),
             Syscall::Geteuid => Ok(i64::from(cx.cred().uid)),
             Syscall::Setuid(a) => cx.setuid(a.uid),
@@ -308,10 +325,15 @@ impl Cx<'_> {
             Syscall::Shmdt(a) => cx.shmdt(a.shmid),
             Syscall::Shmctl(a) => cx.shmctl(a),
             Syscall::Semctl(a) => cx.semctl(a),
-            Syscall::Prlimit64(a) => cx.prlimit(a.pid, a.resource, a.new_limit, a.old_limit),
+            Syscall::Prlimit64(a) => cx.prlimit(
+                cx.pid_in_signed(a.pid),
+                a.resource,
+                a.new_limit,
+                a.old_limit,
+            ),
             Syscall::Getrlimit(a) => cx.prlimit(0, a.resource, None, Some(a.rlim)),
             Syscall::Setrlimit(a) => cx.prlimit(0, a.resource, Some(a.rlim), None),
-            Syscall::SchedGetaffinity(a) => cx.sched_getaffinity(a.pid, a.mask),
+            Syscall::SchedGetaffinity(a) => cx.sched_getaffinity(cx.pid_in_signed(a.pid), a.mask),
             Syscall::Uname(a) => cx.uname(a.buf),
             Syscall::Sysinfo(a) => cx.sysinfo(a.info),
             Syscall::Times(a) => cx.times(a.buf),
@@ -360,11 +382,16 @@ impl Cx<'_> {
             Syscall::TimerfdGettime(a) => cx.timerfd_gettime(a.fd, a.curr_value),
             Syscall::MemfdCreate(a) => cx.memfd_create(a.flags),
             Syscall::Signalfd4(a) => cx.signalfd4(a.fd, a.mask, a.sizemask, a.flags),
-            Syscall::PidfdOpen(a) => cx.pidfd_open(a.pid, a.flags),
+            Syscall::PidfdOpen(a) => cx.pidfd_open(cx.pid_in_signed(a.pid), a.flags),
             Syscall::PidfdGetfd(a) => cx.pidfd_getfd(a.pidfd, a.targetfd, a.flags),
             Syscall::PidfdSendSignal(a) => cx.pidfd_send_signal(a.pidfd, a.sig, a.info, a.flags),
-            Syscall::RtSigqueueinfo(a) => cx.sigqueueinfo(a.pid, a.sig, a.info),
-            Syscall::RtTgsigqueueinfo(a) => cx.tgsigqueueinfo(a.tgid, a.tid, a.sig, a.info),
+            Syscall::RtSigqueueinfo(a) => cx.sigqueueinfo(cx.pid_in_signed(a.pid), a.sig, a.info),
+            Syscall::RtTgsigqueueinfo(a) => cx.tgsigqueueinfo(
+                cx.pid_in_signed(a.tgid),
+                cx.pid_in_signed(a.tid),
+                a.sig,
+                a.info,
+            ),
             Syscall::EpollCreate1(a) => cx.epoll_create1(a.flags),
             Syscall::EpollCtl(a) => cx.epoll_ctl(a.epfd, a.op, a.fd, a.event),
             Syscall::InotifyInit1(a) => cx.inotify_init1(a.flags),
@@ -381,25 +408,35 @@ impl Cx<'_> {
             Syscall::InotifyRmWatch(a) => cx.inotify_rm_watch(a.fd, a.wd),
             Syscall::Exit(a) => cx.exit_thread(a.status),
             Syscall::ExitGroup(a) => cx.exit_group(a.status),
-            Syscall::SetTidAddress => Ok(i64::from(cx.task.as_u32())),
-            Syscall::Getpgid(a) => cx.getpgid(a.pid),
-            Syscall::Setpgid(a) => cx.setpgid(a.pid, a.pgid),
-            Syscall::Getsid(a) => cx.getsid(a.pid),
-            Syscall::Setsid => cx.setsid(),
-            Syscall::Kill(a) => cx.kill(a.pid, a.sig),
-            Syscall::Tkill(a) => cx.tgkill(None, a.tid, a.sig),
-            Syscall::Tgkill(a) => cx.tgkill(Some(a.tgid), a.tid, a.sig),
+            Syscall::SetTidAddress => Ok(i64::from(cx.pid_out(cx.task.as_u32()))),
+            Syscall::Getpgid(a) => cx
+                .getpgid(cx.pid_in_signed(a.pid))
+                .map(|pgid| cx.pid_ret(pgid)),
+            Syscall::Setpgid(a) => cx.setpgid(cx.pid_in_signed(a.pid), cx.pid_in_signed(a.pgid)),
+            Syscall::Getsid(a) => cx
+                .getsid(cx.pid_in_signed(a.pid))
+                .map(|sid| cx.pid_ret(sid)),
+            Syscall::Setsid => cx.setsid().map(|sid| cx.pid_ret(sid)),
+            Syscall::Kill(a) => cx.kill(cx.pid_in_signed(a.pid), a.sig),
+            Syscall::Tkill(a) => cx.tgkill(None, cx.pid_in_signed(a.tid), a.sig),
+            Syscall::Tgkill(a) => cx.tgkill(
+                Some(cx.pid_in_signed(a.tgid)),
+                cx.pid_in_signed(a.tid),
+                a.sig,
+            ),
             Syscall::RtSigaction(a) => cx.sigaction(a.sig, a.act, a.oact, a.sigsetsize),
             Syscall::RtSigprocmask(a) => cx.sigprocmask(a.how, a.set, a.oset, a.sigsetsize),
             Syscall::RtSigpending(a) => cx.sigpending(a.set, a.sigsetsize),
             Syscall::Sigaltstack(a) => cx.sigaltstack(a.ss, a.old_ss),
             Syscall::NuriteoSigtake(a) => cx.sigtake(a.info),
-            Syscall::NuriteoSpawn(a) => cx.spawn(a),
-            Syscall::NuriteoFork(a) => cx.fork(a.token),
+            Syscall::NuriteoSpawn(a) => cx.spawn(a).map(|pid| cx.pid_ret(pid)),
+            Syscall::NuriteoFork(a) => cx.fork(a.token).map(|pid| cx.pid_ret(pid)),
             Syscall::NuriteoSharedUnmap(a) => cx.shared_unmap(a.page, a.pages),
             Syscall::NuriteoSharedReady(a) => cx.shared_ready(a.page),
             Syscall::NuriteoFault(a) => cx.fault(a.signal, a.code, a.addr),
-            Syscall::Seccomp(a) => cx.seccomp(a.operation, a.flags, a.args),
+            Syscall::Seccomp(a) => cx
+                .seccomp(a.operation, a.flags, a.args)
+                .map(|tid| cx.pid_ret(tid)),
             Syscall::LandlockCreateRuleset(a) => cx.landlock_create_ruleset(a.attr, a.flags),
             Syscall::LandlockAddRule(a) => {
                 cx.landlock_add_rule(a.ruleset_fd, a.rule_type, a.attr, a.flags)
@@ -420,7 +457,7 @@ impl Cx<'_> {
             Syscall::NuriteoGetComm(a) => cx.get_comm(a.buf),
             Syscall::NuriteoUnsupported(a) => cx.unsupported(a.kind, a.number, a.args),
             Syscall::PerfEventOpen(a) => {
-                cx.perf_event_open(a.attr, a.pid, a.cpu, a.group_fd, a.flags)
+                cx.perf_event_open(a.attr, cx.pid_in_signed(a.pid), a.cpu, a.group_fd, a.flags)
             }
             Syscall::NuriteoMaps(a) => cx.open_maps(a.maps, a.cloexec),
             Syscall::NuriteoNetdevice(a) => {

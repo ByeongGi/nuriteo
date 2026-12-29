@@ -159,8 +159,8 @@ impl Walker<'_> {
                 let populated = u8::from(self.tasks.cgroup_tasks(group) > 0);
                 format!("populated {populated}\nfrozen 0\n")
             }
-            CgFile::Procs => self.tasks.cgroup_ids(group, false),
-            CgFile::Threads => self.tasks.cgroup_ids(group, true),
+            CgFile::Procs => self.tasks.cgroup_ids(group, false, &self.viewer()),
+            CgFile::Threads => self.tasks.cgroup_ids(group, true, &self.viewer()),
             CgFile::Type => "domain\n".to_string(),
             CgFile::CpuMax => format!("{} {}\n", max(found.cpu_max.0), found.cpu_max.1),
             CgFile::CpuStat => {

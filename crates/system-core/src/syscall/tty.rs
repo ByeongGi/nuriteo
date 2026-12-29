@@ -315,14 +315,14 @@ impl Cx<'_> {
                     return Err(Errno::ENOTTY.into());
                 }
                 let pgrp = pty.borrow().pgrp.map_or(0, |pgrp| pgrp.as_u32());
-                out.copy_from_slice(&pgrp.to_le_bytes());
+                out.copy_from_slice(&self.pid_out(pgrp).to_le_bytes());
             }
             IoctlRequest::Tiocgsid(out) => {
                 if !master && !self.is_ctty(&pty) {
                     return Err(Errno::ENOTTY.into());
                 }
                 let sid = pty.borrow().session.ok_or(Errno::ENOTTY)?;
-                out.copy_from_slice(&sid.as_u32().to_le_bytes());
+                out.copy_from_slice(&self.pid_out(sid.as_u32()).to_le_bytes());
             }
             IoctlRequest::Tiocspgrp(bytes) => self.tiocspgrp(&pty, int(bytes))?,
             IoctlRequest::Tiocgptn(out) if master => {
@@ -418,7 +418,7 @@ impl Cx<'_> {
         if !self.is_ctty(pty) || pty.borrow().session != Some(sid) {
             return Err(Errno::ENOTTY.into());
         }
-        let pgrp = crate::task::Pid::new(pgrp.cast_unsigned());
+        let pgrp = crate::task::Pid::new(self.pid_in(pgrp.cast_unsigned()));
         let session = self
             .tasks
             .processes()

@@ -30,6 +30,12 @@ impl Cx<'_> {
                 .tasks
                 .processes()
                 .filter(|process| process.pid != Pid::INIT && process.pid != self.pid)
+                // In a PID namespace: what is seen from it, but for its init.
+                .filter(|process| {
+                    let ns = &self.proc().pid_ns;
+                    let pid = process.pid.as_u32();
+                    ns.number(pid) != 0 && ns.init() != Some(pid)
+                })
                 .map(|process| process.pid)
                 .collect(),
             pid if pid > 0 => vec![Pid::new(pid.cast_unsigned())]

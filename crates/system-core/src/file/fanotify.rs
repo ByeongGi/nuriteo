@@ -143,7 +143,12 @@ impl Fanotify {
     /// # Errors
     ///
     /// `EINVAL` when the first event does not fit.
-    pub(crate) fn read(&mut self, buf: &mut [u8], reader: u32) -> Result<usize, Errno> {
+    pub(crate) fn read(
+        &mut self,
+        buf: &mut [u8],
+        reader: u32,
+        seen: impl Fn(u32) -> u32,
+    ) -> Result<usize, Errno> {
         let mut written = 0;
         while let Some(event) = self.events.front() {
             let len = event_len(event);
@@ -158,7 +163,8 @@ impl Fanotify {
             } else {
                 event.pid
             };
-            encode(event, who, record);
+            // By the number the reader knows it by; 0 for one it does not see.
+            encode(event, seen(who), record);
             written += len;
             self.events.pop_front();
         }
@@ -266,9 +272,9 @@ mod tests {
         group.push(event(MODIFY, 5, infos), &mut Vec::new());
         // 24 of metadata, 32 and the name padded to 8, and 32.
         assert_eq!(group.pending(), 24 + 40 + 32);
-        assert_eq!(group.read(&mut [0; 95], 5), Err(Errno::EINVAL));
+        assert_eq!(group.read(&mut [0; 95], 5, |pid| pid), Err(Errno::EINVAL));
         let mut buf = [0xff; 128];
-        assert_eq!(group.read(&mut buf, 6), Ok(96));
+        assert_eq!(group.read(&mut buf, 6, |pid| pid), Ok(96));
         assert_eq!(u32::from_le_bytes(buf[..4].try_into().unwrap()), 96);
         assert_eq!((buf[4], buf[6]), (3, 24));
         assert_eq!(i32::from_le_bytes(buf[16..20].try_into().unwrap()), -1);

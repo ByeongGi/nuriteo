@@ -237,7 +237,9 @@ impl Cx<'_> {
         if let Some(out) = infop {
             let info = found.map_or_else(Siginfo::default, |found| {
                 let (code, status) = found.change.child_code();
-                child_info(found.pid, found.uid, code, status)
+                let mut info = child_info(found.pid, found.uid, code, status);
+                info.si_pid = self.pid_out(found.pid.as_u32()).cast_signed();
+                info
             });
             info.encode(out);
         }

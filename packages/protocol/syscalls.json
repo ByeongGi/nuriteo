@@ -4644,7 +4644,7 @@
       "name": "unshare",
       "nr": 97,
       "status": "implemented",
-      "doc": "CLONE_NEWUTS and CLONE_NEWIPC, by a thread with CAP_SYS_ADMIN: a new UTS namespace has the names of the old, a new IPC namespace is empty. The other namespaces are not made (EINVAL, as a kernel built without them). CLONE_FS, CLONE_FILES and the flags of what threads share do nothing in a process of one thread and are EINVAL in one of several",
+      "doc": "CLONE_NEWUTS, CLONE_NEWIPC, CLONE_NEWNS and CLONE_NEWPID, by a thread with CAP_SYS_ADMIN: a new UTS namespace has the names of the old, a new IPC namespace is empty, a new mount namespace is a copy of the mounts, and after CLONE_NEWPID (once, in a process of one thread) the children start in a new PID namespace, the first as its pid 1. The other namespaces are not made (EINVAL, as a kernel built without them). CLONE_FS, CLONE_FILES and the flags of what threads share do nothing in a process of one thread and are EINVAL in one of several",
       "args": [
         {
           "name": "flags",
@@ -7925,7 +7925,7 @@
       "name": "setns",
       "nr": 268,
       "status": "implemented",
-      "doc": "fd is a file of /proc/<pid>/ns (nstype 0 or its kind) or a pidfd (nstype the CLONE_NEW* flags to join); needs CAP_SYS_ADMIN. Joining a UTS or an IPC namespace changes the names and the IPC objects the thread sees; the others are the ones every thread is in",
+      "doc": "fd is a file of /proc/<pid>/ns (nstype 0 or its kind) or a pidfd (nstype the CLONE_NEW* flags to join); needs CAP_SYS_ADMIN. Joining a UTS, an IPC or a mount namespace changes the names, the IPC objects and the mounts the caller sees; joining a PID namespace, which must be the caller's own or one below it, is where its children start. The others are the ones every thread is in",
       "args": [
         {
           "name": "fd",

@@ -128,6 +128,18 @@ impl Cx<'_> {
             // There is one of each, and it is mounted here too: what Linux does for these,
             // but for a devpts, which is a new one there.
             b"proc" | b"sysfs" | b"devtmpfs" | b"devpts" => {
+                // On the `/proc` or `/sys` there is, a second is what is there already: it
+                // shows each reader the processes of its own PID namespace as it is, which is
+                // what `unshare --mount-proc` mounts one for.
+                let there = self.vfs.mount_entry(self.vfs.mount_of(target));
+                let same = match fstype {
+                    b"proc" => there.fs == Fs::Proc,
+                    b"sysfs" => there.fs == Fs::Sysfs,
+                    _ => false,
+                };
+                if same && there.root == target {
+                    return Ok(0);
+                }
                 let at = Vfs::stored(target).map_err(|_| Errno::EBUSY)?;
                 let (dev, pts) = self.vfs.dev_dirs().ok_or(Errno::ENODEV)?;
                 match fstype {

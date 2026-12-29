@@ -472,7 +472,9 @@ impl Cx<'_> {
         }
         let claimed = crate::abi::Ucred::decode(body);
         let own = self.ucred();
-        if claimed.pid.cast_unsigned() != own.pid
+        // Its pid as the sender knows it, which is how it goes to the receiver: one in
+        // another PID namespace is not given the number it knows the sender by.
+        if claimed.pid.cast_unsigned() != self.pid_out(own.pid)
             || claimed.uid != own.uid
             || claimed.gid != own.gid
         {

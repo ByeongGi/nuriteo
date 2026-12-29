@@ -450,6 +450,22 @@ mount -t ext2 -o ro /tmp/e4.img /mnt/img; ls /mnt/img | wc -l; losetup -a | wc -
 
   // ipcs lists what System V IPC holds, by the commands that walk every object; a new IPC
   // namespace has none of it, and ipcrm removes by key.
+  // A PID namespace: the shell in it is pid 1 and sees only what is in it, and busybox's init
+  // boots as pid 1, runs its inittab, adopts an orphan and goes down by its own poweroff.
+  const NUMBERED = `unshare -p -f --mount-proc sh -c 'ls /proc > /tmp/pids; echo "pid $$ of $PPID, $(grep -c "^[0-9]" /tmp/pids) seen"; kill -9 1; sleep 3 & echo "then $!"; ps -o pid,ppid,comm | grep sleep'
+cat > /etc/inittab <<'X'
+::sysinit:/bin/sh -c 'echo "sysinit by $PPID" >> /tmp/init.log'
+::wait:/bin/sh -c '(sleep 1; echo "an orphan of $PPID" >> /tmp/init.log) &'
+::once:/bin/sh -c 'sleep 2; echo "halt asked" >> /tmp/init.log; busybox poweroff'
+::shutdown:/bin/sh -c 'echo "going down" >> /tmp/init.log'
+X
+unshare -p -f --mount-proc /sbin/init > /dev/null 2>&1 < /dev/null; echo "init ended: $?"; cat /tmp/init.log; rm /etc/inittab; true`;
+  assert.equal(
+    await run(root, ["sh", "-c", NUMBERED], "/bin/sh"),
+    "pid 1 of 0, 2 seen\nthen 4\n    4     1 sleep\ninit ended: 130\nsysinit by 1\nan orphan of 1\nhalt asked\ngoing down\n"
+  );
+  console.log("  ok a PID namespace numbers from 1; busybox init boots in one as pid 1 and powers off");
+
   const IPCS = `cat > /tmp/mk.c <<'X'
 #include <sys/ipc.h>
 #include <sys/msg.h>

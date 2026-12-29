@@ -1,6 +1,6 @@
 //! `unshare` and `setns`.
 //!
-//! A UTS, an IPC and a mount namespace are made; see [`crate::task::ns`]. A kernel built without a kind of
+//! A UTS, an IPC, a mount and a PID namespace are made; see [`crate::task::ns`]. A kernel built without a kind of
 //! namespace answers `EINVAL` to the flag that makes one, and so does this.
 
 use std::rc::Rc;
@@ -34,7 +34,7 @@ impl Cx<'_> {
         // What the threads of a process share cannot be taken apart: for the memory, the
         // handlers and the group that is Linux, and here the descriptors and the working
         // directory are the process's too, and with the directory the mount namespace.
-        let apart = flags & (shared | NsKind::Mnt.flag()) != 0;
+        let apart = flags & (shared | NsKind::Mnt.flag() | NsKind::Pid.flag()) != 0;
         if apart && self.proc().tasks.len() > 1 {
             return Err(Errno::EINVAL);
         }
@@ -46,8 +46,18 @@ impl Cx<'_> {
             if !self.cred().can(cap::SYS_ADMIN) {
                 return Err(Errno::EPERM);
             }
-            if made & !(NsKind::Uts.flag() | NsKind::Ipc.flag() | NsKind::Mnt.flag()) != 0 {
+            let kinds = [NsKind::Uts, NsKind::Ipc, NsKind::Mnt, NsKind::Pid];
+            if made & !kinds.iter().fold(0, |all, kind| all | kind.flag()) != 0 {
                 return Err(Errno::EINVAL);
+            }
+            // A PID namespace is for the children the process has from now on: it stays in
+            // its own, and names another for them once.
+            if made & NsKind::Pid.flag() != 0 {
+                let own = Rc::clone(&self.proc().pid_ns);
+                if self.proc().pid_ns_children.ino != own.ino {
+                    return Err(Errno::EINVAL);
+                }
+                self.proc_mut().pid_ns_children = self.tasks.new_pid_ns(&own);
             }
             if made & NsKind::Mnt.flag() != 0 {
                 self.unshare_mounts()?;
@@ -70,6 +80,7 @@ impl Cx<'_> {
     pub(super) fn setns(&mut self, fd: Fd, nstype: u32) -> SysResult {
         let file = self.file(fd)?;
         let mut mnt = None;
+        let mut pid_ns = None;
         let (uts, ipc) = match &file.kind {
             FileKind::Ns(ns) => {
                 if nstype != 0 && nstype != ns.kind().flag() {
@@ -83,6 +94,10 @@ impl Cx<'_> {
                     NsFile::Ipc(ipc) => (None, Some(Rc::clone(ipc))),
                     NsFile::Mnt(to) => {
                         mnt = Some(Rc::clone(to));
+                        (None, None)
+                    }
+                    NsFile::Pid(to) => {
+                        pid_ns = Some(Rc::clone(to));
                         (None, None)
                     }
                     // Linux lets no one into the user namespace it is in.
@@ -107,6 +122,12 @@ impl Cx<'_> {
                 if nstype & NsKind::Mnt.flag() != 0 {
                     mnt = self.tasks.get(pid).map(|process| Rc::clone(&process.mnt));
                 }
+                if nstype & NsKind::Pid.flag() != 0 {
+                    pid_ns = self
+                        .tasks
+                        .get(pid)
+                        .map(|process| Rc::clone(&process.pid_ns));
+                }
                 (
                     (nstype & NsKind::Uts.flag() != 0).then(|| self.tasks.uts_of(pid)),
                     (nstype & NsKind::Ipc.flag() != 0).then(|| self.tasks.ipc_of(pid)),
@@ -114,6 +135,16 @@ impl Cx<'_> {
             }
             _ => return Err(Errno::EINVAL),
         };
+        // Into a PID namespace go the children the process has from now on, and only into
+        // its own or one under it: there is no way up.
+        if let Some(to) = &pid_ns
+            && (!self.proc().pid_ns.holds(to) || to.ended())
+        {
+            return Err(Errno::EINVAL);
+        }
+        if let Some(to) = pid_ns {
+            self.proc_mut().pid_ns_children = to;
+        }
         if let Some(uts) = uts {
             self.me_mut().uts = uts;
         }
@@ -135,6 +166,58 @@ impl Cx<'_> {
             self.proc_mut().mnt = mnt;
         }
         Ok(0)
+    }
+
+    /// The number the caller knows the process or thread `pid` by: its number in the caller's
+    /// PID namespace, and 0 for one that is not seen from there.
+    pub(super) fn pid_out(&self, pid: u32) -> u32 {
+        self.proc().pid_ns.number(pid)
+    }
+
+    /// The process or thread the caller names with `number`; a number that names nothing in
+    /// its PID namespace is one no process has.
+    pub(super) fn pid_in(&self, number: u32) -> u32 {
+        self.proc().pid_ns.named(number)
+    }
+
+    /// [`Cx::pid_in`] for an argument that names a process when positive and a process group
+    /// when negative; 0 and -1 name no one by number.
+    pub(super) fn pid_in_signed(&self, number: i32) -> i32 {
+        match number {
+            0 | -1 | i32::MIN => number,
+            number if number > 0 => self.pid_in(number.cast_unsigned()).cast_signed(),
+            number => -self.pid_in(number.unsigned_abs()).cast_signed(),
+        }
+    }
+
+    /// A pid a call returns, as the caller knows it; what is not a pid, 0 and an error
+    /// among it, is as it was.
+    pub(super) fn pid_ret(&self, pid: i64) -> i64 {
+        match u32::try_from(pid) {
+            Ok(pid) if pid > 0 => i64::from(self.pid_out(pid)),
+            _ => pid,
+        }
+    }
+
+    /// The `who` of a call that names a process or a process group by it, unless `which` is
+    /// `user`, the one that names a user.
+    pub(super) fn who_in(&self, which: i32, who: i32, user: i32) -> i32 {
+        if which == user {
+            who
+        } else {
+            self.pid_in_signed(who)
+        }
+    }
+
+    /// The `id` of `waitid`, which is a pid for `P_PID` and `P_PGID`.
+    pub(super) fn waitid_in(&self, idtype: i32, id: i32) -> i32 {
+        const P_PID: i32 = 1;
+        const P_PGID: i32 = 2;
+        if idtype == P_PID || idtype == P_PGID {
+            self.pid_in_signed(id)
+        } else {
+            id
+        }
     }
 
     /// A mount namespace of the caller's own: a copy of every mount of the one it is in.

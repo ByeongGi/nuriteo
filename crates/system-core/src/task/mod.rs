@@ -378,6 +378,10 @@ pub(crate) struct Process {
     pub(crate) root: Vnode,
     /// The mount namespace it is in.
     pub(crate) mnt: Rc<ns::MntNs>,
+    /// The PID namespace it is in, from its start to its end.
+    pub(crate) pid_ns: Rc<ns::PidNs>,
+    /// The PID namespace its children start in: its own, or one `unshare` or `setns` named.
+    pub(crate) pid_ns_children: Rc<ns::PidNs>,
     /// The control group it is in.
     pub(crate) cgroup: u32,
     pub(crate) umask: Mode,
@@ -532,6 +536,8 @@ pub(crate) struct Tasks {
     ipc_made: Vec<(u64, std::rc::Weak<ns::IpcNs>)>,
     /// The mount namespace there is from boot.
     mnt: Rc<ns::MntNs>,
+    /// The PID namespace there is from boot.
+    pid_ns: Rc<ns::PidNs>,
     /// The mount namespaces made that have not ended.
     mnt_made: Vec<(u64, std::rc::Weak<ns::MntNs>)>,
     /// The tree of control groups.
@@ -559,6 +565,7 @@ impl Tasks {
                 ino: crate::vfs::NsKind::Mnt.boot_ino(),
                 root: std::cell::Cell::new(init_cwd),
             }),
+            pid_ns: ns::PidNs::boot(),
             mnt_made: Vec::new(),
             cgroups: cgroup::Cgroups::new(),
             next_ns: ns::FIRST_MADE,
@@ -574,6 +581,8 @@ impl Tasks {
                 cwd: init_cwd,
                 root: init_cwd,
                 mnt: Rc::clone(&tasks.mnt),
+                pid_ns: Rc::clone(&tasks.pid_ns),
+                pid_ns_children: Rc::clone(&tasks.pid_ns),
                 cgroup: cgroup::ROOT,
                 umask: Mode::new(DEFAULT_UMASK),
                 nice: 0,
@@ -621,6 +630,7 @@ impl Tasks {
         let pid = self.allocate();
         let from = self.processes.get_mut(&parent).expect("the parent exists");
         from.children.push(pid);
+        from.pid_ns_children.admit(pid.0);
         let process = Process {
             pid,
             parent,
@@ -629,6 +639,8 @@ impl Tasks {
             cwd: from.cwd,
             root: from.root,
             mnt: Rc::clone(&from.mnt),
+            pid_ns: Rc::clone(&from.pid_ns_children),
+            pid_ns_children: Rc::clone(&from.pid_ns_children),
             cgroup: from.cgroup,
             umask: from.umask,
             nice: from.nice,
@@ -677,6 +689,9 @@ impl Tasks {
     pub(crate) fn add_task(&mut self, pid: Pid, mask: SigSet, now: Timespec) -> TaskId {
         self.count_load(now);
         let id = TaskId(self.allocate().0);
+        if let Some(process) = self.processes.get(&pid) {
+            process.pid_ns.admit(id.0);
+        }
         let (uts, ipc) = (self.uts_of(pid), self.ipc_of(pid));
         self.tasks.insert(id, Task::new(pid, mask, now, uts, ipc));
         self.processes
@@ -859,6 +874,33 @@ impl Tasks {
             .map(|process| Rc::clone(&process.mnt))
     }
 
+    /// A new PID namespace under `parent`.
+    pub(crate) fn new_pid_ns(&mut self, parent: &Rc<ns::PidNs>) -> Rc<ns::PidNs> {
+        self.next_ns += 1;
+        ns::PidNs::made(self.next_ns - 1, Some(Rc::clone(parent)))
+    }
+
+    /// The PID namespace with the inode number `ino` that a process is in or starts its
+    /// children in.
+    pub(crate) fn pid_ns_by_ino(&self, ino: u64) -> Option<Rc<ns::PidNs>> {
+        self.processes
+            .values()
+            .flat_map(|process| [&process.pid_ns, &process.pid_ns_children])
+            .find(|ns| ns.ino == ino)
+            .map(Rc::clone)
+    }
+
+    /// The processes of the PID namespace `ns` and of the namespaces under it that have not
+    /// ended, but for `init`.
+    pub(crate) fn in_pid_ns(&self, ns: &ns::PidNs, init: Pid) -> Vec<Pid> {
+        self.processes
+            .values()
+            .filter(|process| process.pid != init && !process.is_zombie())
+            .filter(|process| ns.holds(&process.pid_ns))
+            .map(|process| process.pid)
+            .collect()
+    }
+
     /// A new mount namespace, whose root `root` will be set to; its number is the one the
     /// mounts copied for it are made under.
     pub(crate) fn new_mnt(&mut self, root: Vnode) -> Rc<ns::MntNs> {
@@ -985,7 +1027,7 @@ impl Tasks {
 
     /// The pids of the group, or the ids of its threads, one a line: `cgroup.procs` and
     /// `cgroup.threads`.
-    pub(crate) fn cgroup_ids(&self, id: u32, threads: bool) -> String {
+    pub(crate) fn cgroup_ids(&self, id: u32, threads: bool, viewer: &ns::PidNs) -> String {
         let mut out = String::new();
         for process in self.in_cgroup(id) {
             let ids: Vec<u32> = if threads {
@@ -993,7 +1035,12 @@ impl Tasks {
             } else {
                 vec![process.pid.0]
             };
-            for id in ids {
+            // By the numbers of the reader; what it does not see is left out.
+            for id in ids
+                .into_iter()
+                .map(|id| viewer.number(id))
+                .filter(|id| *id != 0)
+            {
                 out.push_str(&format!("{id}\n"));
             }
         }

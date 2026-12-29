@@ -202,7 +202,7 @@ impl Cx<'_> {
                         end => (end - held.span.start).cast_signed(),
                     },
                     l_pid: match held.owner {
-                        Owner::Process(holder) => holder.as_u32().cast_signed(),
+                        Owner::Process(holder) => self.pid_out(holder.as_u32()).cast_signed(),
                         Owner::Description(_) => -1,
                     },
                 },
@@ -420,6 +420,9 @@ impl Cx<'_> {
                         .upgrade()
                         .is_some_and(|file| !Rc::ptr_eq(&file, &raw))
                 });
+                // A process, or a process group when negative, by the caller's numbers.
+                let to = self.pid_in_signed(to);
+                let owners = &mut self.vfs.owners;
                 if to != 0 {
                     owners.push(crate::vfs::Owner {
                         file: Rc::downgrade(&raw),
@@ -430,17 +433,17 @@ impl Cx<'_> {
                 }
                 Ok(0)
             }
-            FcntlCmd::GetOwn => Ok(self
-                .vfs
-                .owners
-                .iter()
-                .find(|owner| {
+            FcntlCmd::GetOwn => {
+                let owner = self.vfs.owners.iter().find(|owner| {
                     owner
                         .file
                         .upgrade()
                         .is_some_and(|file| Rc::ptr_eq(&file, &raw))
-                })
-                .map_or(0, |owner| i64::from(owner.to))),
+                });
+                let to = owner.map_or(0, |owner| owner.to);
+                let seen = self.pid_out(to.unsigned_abs()).cast_signed();
+                Ok(i64::from(if to < 0 { -seen } else { seen }))
+            }
             FcntlCmd::SetPipeSz(size) => self.pipe_size(&raw, Some(size)),
             FcntlCmd::GetSeals => {
                 let seals = self.vfs.canon_node(raw.kind.vnode()).inode();
