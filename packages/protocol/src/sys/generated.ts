@@ -1132,7 +1132,7 @@ export function spawnBlock(block: SpawnBlock): Uint8Array {
 }
 
 /** An `ioctl` request by name; input requests carry their argument bytes, value requests a number. */
-export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number] | ["PERF_EVENT_IOC_ENABLE", value: number] | ["PERF_EVENT_IOC_DISABLE", value: number] | ["PERF_EVENT_IOC_REFRESH", value: number] | ["PERF_EVENT_IOC_RESET", value: number] | ["PERF_EVENT_IOC_ID"];
+export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number] | ["PERF_EVENT_IOC_ENABLE", value: number] | ["PERF_EVENT_IOC_DISABLE", value: number] | ["PERF_EVENT_IOC_REFRESH", value: number] | ["PERF_EVENT_IOC_RESET", value: number] | ["PERF_EVENT_IOC_ID"] | ["LOOP_SET_FD", value: number] | ["LOOP_CLR_FD"] | ["LOOP_SET_STATUS64", arg: Uint8Array] | ["LOOP_GET_STATUS64"] | ["LOOP_CONFIGURE", arg: Uint8Array] | ["LOOP_CTL_GET_FREE"] | ["BLKROGET"] | ["BLKGETSIZE"] | ["BLKSSZGET"] | ["BLKGETSIZE64"];
 
 const IOCTL = {
   FIOCLEX: { request: 0x5451, dir: "none", size: 0 },
@@ -1163,7 +1163,17 @@ const IOCTL = {
   PERF_EVENT_IOC_DISABLE: { request: 0x2401, dir: "value", size: 0 },
   PERF_EVENT_IOC_REFRESH: { request: 0x2402, dir: "value", size: 0 },
   PERF_EVENT_IOC_RESET: { request: 0x2403, dir: "value", size: 0 },
-  PERF_EVENT_IOC_ID: { request: 0x80082407, dir: "out", size: 8 }
+  PERF_EVENT_IOC_ID: { request: 0x80082407, dir: "out", size: 8 },
+  LOOP_SET_FD: { request: 0x4c00, dir: "value", size: 0 },
+  LOOP_CLR_FD: { request: 0x4c01, dir: "none", size: 0 },
+  LOOP_SET_STATUS64: { request: 0x4c04, dir: "in", size: 232 },
+  LOOP_GET_STATUS64: { request: 0x4c05, dir: "out", size: 232 },
+  LOOP_CONFIGURE: { request: 0x4c0a, dir: "in", size: 304 },
+  LOOP_CTL_GET_FREE: { request: 0x4c82, dir: "none", size: 0 },
+  BLKROGET: { request: 0x125e, dir: "out", size: 4 },
+  BLKGETSIZE: { request: 0x1260, dir: "out", size: 8 },
+  BLKSSZGET: { request: 0x1268, dir: "out", size: 4 },
+  BLKGETSIZE64: { request: 0x80081272, dir: "out", size: 8 }
 } as const;
 
 function ioctlArg(request: IoctlRequest): FrameArg {

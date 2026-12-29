@@ -23,7 +23,17 @@
     "ioctl.PERF_EVENT_IOC_DISABLE": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
     "ioctl.PERF_EVENT_IOC_REFRESH": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
     "ioctl.PERF_EVENT_IOC_RESET": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
-    "ioctl.PERF_EVENT_IOC_ID": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with"
+    "ioctl.PERF_EVENT_IOC_ID": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
+    "ioctl.LOOP_SET_FD": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
+    "ioctl.LOOP_CLR_FD": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
+    "ioctl.LOOP_SET_STATUS64": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
+    "ioctl.LOOP_GET_STATUS64": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
+    "ioctl.LOOP_CONFIGURE": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
+    "ioctl.LOOP_CTL_GET_FREE": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
+    "ioctl.BLKROGET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
+    "ioctl.BLKGETSIZE": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
+    "ioctl.BLKSSZGET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
+    "ioctl.BLKGETSIZE64": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with"
   },
   "frame": {
     "magic": "CCON",
@@ -386,7 +396,17 @@
       "PERF_EVENT_IOC_DISABLE": 9217,
       "PERF_EVENT_IOC_REFRESH": 9218,
       "PERF_EVENT_IOC_RESET": 9219,
-      "PERF_EVENT_IOC_ID": 2148017159
+      "PERF_EVENT_IOC_ID": 2148017159,
+      "LOOP_SET_FD": 19456,
+      "LOOP_CLR_FD": 19457,
+      "LOOP_SET_STATUS64": 19460,
+      "LOOP_GET_STATUS64": 19461,
+      "LOOP_CONFIGURE": 19466,
+      "LOOP_CTL_GET_FREE": 19586,
+      "BLKROGET": 4702,
+      "BLKGETSIZE": 4704,
+      "BLKSSZGET": 4712,
+      "BLKGETSIZE64": 2148012658
     },
     "magic": {
       "TMPFS_MAGIC": 16914836,
@@ -3042,6 +3062,58 @@
               "dir": "value"
             },
             "PERF_EVENT_IOC_ID": {
+              "dir": "out",
+              "size": {
+                "fixed": 8
+              },
+              "written": "all"
+            },
+            "LOOP_SET_FD": {
+              "dir": "value"
+            },
+            "LOOP_CLR_FD": null,
+            "LOOP_SET_STATUS64": {
+              "dir": "in",
+              "size": {
+                "fixed": 232
+              }
+            },
+            "LOOP_GET_STATUS64": {
+              "dir": "out",
+              "size": {
+                "fixed": 232
+              },
+              "written": "all"
+            },
+            "LOOP_CONFIGURE": {
+              "dir": "in",
+              "size": {
+                "fixed": 304
+              }
+            },
+            "LOOP_CTL_GET_FREE": null,
+            "BLKROGET": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "BLKGETSIZE": {
+              "dir": "out",
+              "size": {
+                "fixed": 8
+              },
+              "written": "all"
+            },
+            "BLKSSZGET": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "BLKGETSIZE64": {
               "dir": "out",
               "size": {
                 "fixed": 8

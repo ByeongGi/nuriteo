@@ -382,6 +382,16 @@ impl Cx<'_> {
             | IoctlRequest::PerfEventIocRefresh(_)
             | IoctlRequest::PerfEventIocReset(_)
             | IoctlRequest::PerfEventIocId(_)
+            | IoctlRequest::LoopSetFd(_)
+            | IoctlRequest::LoopClrFd
+            | IoctlRequest::LoopSetStatus64(_)
+            | IoctlRequest::LoopGetStatus64(_)
+            | IoctlRequest::LoopConfigure(_)
+            | IoctlRequest::LoopCtlGetFree
+            | IoctlRequest::Blkroget(_)
+            | IoctlRequest::Blkgetsize(_)
+            | IoctlRequest::Blksszget(_)
+            | IoctlRequest::Blkgetsize64(_)
             | IoctlRequest::Other { .. } => {
                 return Err(Errno::ENOTTY.into());
             }

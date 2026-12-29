@@ -23,6 +23,7 @@ pub(crate) mod access {
     pub(crate) const MAKE_REG: u64 = 1 << 8;
     pub(crate) const MAKE_SOCK: u64 = 1 << 9;
     pub(crate) const MAKE_FIFO: u64 = 1 << 10;
+    pub(crate) const MAKE_BLOCK: u64 = 1 << 11;
     pub(crate) const MAKE_SYM: u64 = 1 << 12;
     pub(crate) const REFER: u64 = 1 << 13;
     pub(crate) const TRUNCATE: u64 = 1 << 14;

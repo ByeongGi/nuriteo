@@ -35,6 +35,8 @@ enum Seed {
     File(&'static str, u32, &'static [u8]),
     Symlink(&'static str, &'static str),
     Device(&'static str, u32, u32),
+    /// A block device, which only root reads and writes.
+    Block(&'static str, u32, u32),
 }
 
 /// tzdata 2026f `UTC` in TZif v2 slim form (an empty version 1 block). The tz database is in
@@ -71,6 +73,15 @@ const SEED: &[Seed] = &[
     Seed::Device("/dev/urandom", 1, 9),
     Seed::Device("/dev/tty", 5, 0),
     Seed::Device("/dev/ptmx", 5, 2),
+    Seed::Device("/dev/loop-control", 10, 237),
+    Seed::Block("/dev/loop0", 7, 0),
+    Seed::Block("/dev/loop1", 7, 1),
+    Seed::Block("/dev/loop2", 7, 2),
+    Seed::Block("/dev/loop3", 7, 3),
+    Seed::Block("/dev/loop4", 7, 4),
+    Seed::Block("/dev/loop5", 7, 5),
+    Seed::Block("/dev/loop6", 7, 6),
+    Seed::Block("/dev/loop7", 7, 7),
     Seed::Dir("/dev/pts", 0o755, Cred::ROOT),
     // Where libc keeps POSIX shared memory and named semaphores: anyone's to write, as `/tmp`.
     Seed::Dir("/dev/shm", 0o1777, Cred::ROOT),
@@ -124,7 +135,8 @@ impl Seed {
             | Self::Mount(path, ..)
             | Self::File(path, ..)
             | Self::Symlink(path, _)
-            | Self::Device(path, ..) => path,
+            | Self::Device(path, ..)
+            | Self::Block(path, ..) => path,
         }
     }
 }
@@ -155,9 +167,18 @@ fn place(
             let kind = Kind::Symlink(target.as_bytes().to_vec());
             vfs.create(dir, name, kind, 0o777, Cred::ROOT, now)?;
         }
+        // What says which loop device is free is root's to ask, as the devices are.
+        (Seed::Device(_, major @ 10, minor), None) => {
+            let kind = Kind::CharDev(DevNumber { major, minor });
+            vfs.create(dir, name, kind, 0o660, Cred::ROOT, now)?;
+        }
         (Seed::Device(_, major, minor), None) => {
             let kind = Kind::CharDev(DevNumber { major, minor });
             vfs.create(dir, name, kind, 0o666, Cred::ROOT, now)?;
+        }
+        (Seed::Block(_, major, minor), None) => {
+            let kind = Kind::BlockDev(DevNumber { major, minor });
+            vfs.create(dir, name, kind, 0o660, Cred::ROOT, now)?;
         }
     }
     Ok(())

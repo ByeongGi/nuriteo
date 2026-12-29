@@ -53,7 +53,7 @@ impl Cx<'_> {
         };
         let attr = self.walker().attr(node);
         let mount = self.vfs.mount_entry(attr.mount);
-        let stored = matches!(mount.fs, Fs::Memfs(_) | Fs::Devtmpfs);
+        let stored = matches!(mount.fs, Fs::Memfs(_) | Fs::Devtmpfs | Fs::Ext(_));
         let requested = a.mask.bits();
         let mut mask = statx::STATX_BASIC_STATS | statx::STATX_MNT_ID;
         if stored && requested & statx::STATX_BTIME != 0 {
@@ -144,6 +144,12 @@ impl Cx<'_> {
                 let blocks = self.host.memory_bytes() / 2 / PAGE;
                 let used = self.vfs.used_bytes(id).div_ceil(PAGE);
                 (blocks, used, blocks, self.vfs.inode_count(id))
+            }
+            // An image is full: what it holds is all it will hold.
+            Fs::Ext(_) => {
+                let used = self.vfs.used_bytes(id).div_ceil(PAGE);
+                let files = self.vfs.inode_count(id);
+                (used, used, files, files)
             }
         };
         Statfs {

@@ -42,6 +42,7 @@ mod cache;
 mod codec;
 mod data;
 mod device;
+pub mod ext;
 mod fs;
 #[cfg(target_arch = "wasm32")]
 mod host_device;

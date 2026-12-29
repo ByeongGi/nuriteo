@@ -193,9 +193,16 @@ fn mknodat_makes_files_and_for_root_devices() {
         call(&mut kernel, user, &openat("/tmp/null", open::O_RDWR, 0)).0,
         errno(Errno::EACCES)
     );
+    // A block device is root's to make too; one with no driver is not opened.
     assert_eq!(
-        mknod(&mut kernel, root, "/tmp/disk", S_IFBLK | 0o600, 0),
+        mknod(&mut kernel, user, "/tmp/disk", S_IFBLK | 0o600, 0),
         errno(Errno::EPERM)
+    );
+    assert_eq!(mknod(&mut kernel, root, "/tmp/disk", S_IFBLK | 0o600, 0), 0);
+    assert_eq!(kind(&mut kernel, user, "/tmp/disk"), 0o060_000);
+    assert_eq!(
+        call(&mut kernel, root, &openat("/tmp/disk", open::O_RDONLY, 0)).0,
+        errno(Errno::ENXIO)
     );
     assert_eq!(
         mknod(&mut kernel, user, "/tmp/missing/node", S_IFIFO | 0o600, 0),

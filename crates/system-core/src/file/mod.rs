@@ -37,6 +37,10 @@ pub(crate) enum Device {
     Full,
     Random,
     Urandom,
+    /// `/dev/loop-control`, which says which loop device is free.
+    LoopControl,
+    /// The block device `/dev/loopN`.
+    Loop(u32),
 }
 
 impl Device {
@@ -48,8 +52,19 @@ impl Device {
             (1, 7) => Self::Full,
             (1, 8) => Self::Random,
             (1, 9) => Self::Urandom,
+            (10, 237) => Self::LoopControl,
             _ => return Err(Errno::ENXIO),
         })
+    }
+
+    /// The driver for the number of a block device, of which there are the loop devices.
+    pub(crate) fn for_block(number: DevNumber) -> Result<Self, Errno> {
+        use crate::vfs::loopdev::{LOOP_MAJOR, LOOPS};
+        if number.major == LOOP_MAJOR && number.minor < LOOPS {
+            Ok(Self::Loop(number.minor))
+        } else {
+            Err(Errno::ENXIO)
+        }
     }
 }
 

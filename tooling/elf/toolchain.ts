@@ -259,6 +259,30 @@ const ROOT_PACKAGES = {
     file: "perl-5.38.5-r0.apk",
     sha256: "83b5d521973f372119785806c00cf048a76c6340f4f32fd447e954df162aec6b"
   },
+  libuuid: {
+    file: "libuuid-2.40.1-r1.apk",
+    sha256: "77be720d12ee330d56ac1643b14456f93e1bd121efc3854a1764cfd96cf25563"
+  },
+  libeconf: {
+    file: "libeconf-0.6.3-r0.apk",
+    sha256: "52ac7f5ce0f41c38820fd0dc73d18cfa41f15ba030bdfe53427596e302f13f67"
+  },
+  libblkid: {
+    file: "libblkid-2.40.1-r1.apk",
+    sha256: "0e67ec550e03cf00316d1b20d6abb39d2f459d5594626ebd610745cff10fd212"
+  },
+  libcom_err: {
+    file: "libcom_err-1.47.0-r5.apk",
+    sha256: "6f579f400efc34a75aef2c9f6a7649d334c3e4b18ec829d24389d2ed574cd332"
+  },
+  "e2fsprogs-libs": {
+    file: "e2fsprogs-libs-1.47.0-r5.apk",
+    sha256: "ccca2c1d15a878a3537ae8454a1978cd25cd9200dc6d818b85ed1a5468b59d15"
+  },
+  e2fsprogs: {
+    file: "e2fsprogs-1.47.0-r5.apk",
+    sha256: "7ddf6aa6fda168eacc26b4d3f40ced8ce834298e26700448f0fb42e6c980fdcb"
+  },
   "lua5.4-libs": {
     file: "lua5.4-libs-5.4.6-r1.apk",
     sha256: "5d614e92d026973db637122140f2400d88b0ebc9ddc8a25698a78cde0cee7eef"
@@ -515,6 +539,16 @@ export const GCC_ROOT: readonly RootPackage[] = [
 
 /** git and what it loads to work on a repository on this machine; its network helpers need more. */
 export const GIT_PACKAGES: readonly RootPackage[] = ["pcre2", "git"];
+
+/** mke2fs and debugfs of e2fsprogs, which make and read ext2, ext3 and ext4 images. */
+export const E2FS_PACKAGES: readonly RootPackage[] = [
+  "libuuid",
+  "libeconf",
+  "libblkid",
+  "libcom_err",
+  "e2fsprogs-libs",
+  "e2fsprogs"
+];
 
 /** vim with its runtime files, and the terminal descriptions it draws by. */
 export const VIM_PACKAGES: readonly RootPackage[] = ["ncurses-terminfo-base", "libncursesw", "vim-common", "vim"];

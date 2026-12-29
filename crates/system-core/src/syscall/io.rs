@@ -73,6 +73,10 @@ impl Cx<'_> {
                 self.fill_random(buf);
                 return Ok(buf.len());
             }
+            FileKind::Device(_, Device::Loop(number)) => {
+                return self.loop_read(*number, offset, buf);
+            }
+            FileKind::Device(_, Device::LoopControl) => return Err(Errno::EINVAL),
             FileKind::Directory(_) => return Err(Errno::EISDIR),
             FileKind::Path(_) => return Err(Errno::EBADF),
             FileKind::Epoll(_) => return Err(Errno::EINVAL),
@@ -165,6 +169,9 @@ impl Cx<'_> {
                 return Ok((offset + buf.len() as u64, buf.len()));
             }
             FileKind::Device(_, Device::Full) => return Err(Errno::ENOSPC),
+            // A loop device shows its file and writes nothing to it.
+            FileKind::Device(_, Device::Loop(_)) => return Err(Errno::EPERM),
+            FileKind::Device(_, Device::LoopControl) => return Err(Errno::EINVAL),
             FileKind::Device(_, Device::Null | Device::Zero | Device::Random | Device::Urandom) => {
                 return Ok((offset + buf.len() as u64, buf.len()));
             }
@@ -243,6 +250,12 @@ impl Cx<'_> {
             (FileKind::Device(_, Device::Random | Device::Urandom), _) => return Ok(current),
             (_, Whence::Set) => Some(offset),
             (_, Whence::Cur) => current.checked_add(offset),
+            (FileKind::Device(_, Device::Loop(number)), Whence::End) => {
+                self.loop_size(*number).cast_signed().checked_add(offset)
+            }
+            (FileKind::Device(_, Device::Loop(_) | Device::LoopControl), _) => {
+                return Err(Errno::EINVAL);
+            }
             (FileKind::Directory(_) | FileKind::Proc(..), _) => return Err(Errno::EINVAL),
             (FileKind::Regular(id), whence) => {
                 let size = i64::try_from(self.vfs.inode_attr(*id).size).expect("sizes fit in i64");
@@ -324,6 +337,39 @@ impl Cx<'_> {
                 };
                 out.copy_from_slice(&i32::try_from(unread).unwrap_or(i32::MAX).to_le_bytes());
             }
+            IoctlRequest::LoopCtlGetFree
+                if matches!(file.kind, FileKind::Device(_, Device::LoopControl)) =>
+            {
+                return self.vfs.loop_free().map(i64::from).ok_or(Errno::ENOSPC);
+            }
+            IoctlRequest::LoopSetFd(backing) if let Some(number) = Self::loop_of(&file) => {
+                self.loop_set_fd(number, backing)?;
+            }
+            IoctlRequest::LoopClrFd if let Some(number) = Self::loop_of(&file) => {
+                self.vfs.loop_detach(number)?;
+            }
+            IoctlRequest::LoopSetStatus64(status) if let Some(number) = Self::loop_of(&file) => {
+                self.loop_set_status(number, status)?;
+            }
+            IoctlRequest::LoopGetStatus64(out) if let Some(number) = Self::loop_of(&file) => {
+                self.loop_status(number, out)?;
+            }
+            IoctlRequest::LoopConfigure(config) if let Some(number) = Self::loop_of(&file) => {
+                self.loop_configure(number, config)?;
+            }
+            IoctlRequest::Blkgetsize64(out) if let Some(number) = Self::loop_of(&file) => {
+                out.copy_from_slice(&self.loop_size(number).to_le_bytes());
+            }
+            // In sectors of 512 bytes, which is also the size of a sector.
+            IoctlRequest::Blkgetsize(out) if let Some(number) = Self::loop_of(&file) => {
+                out.copy_from_slice(&(self.loop_size(number) / 512).to_le_bytes());
+            }
+            IoctlRequest::Blksszget(out) if Self::loop_of(&file).is_some() => {
+                out.copy_from_slice(&512_i32.to_le_bytes());
+            }
+            IoctlRequest::Blkroget(out) if Self::loop_of(&file).is_some() => {
+                out.copy_from_slice(&1_i32.to_le_bytes());
+            }
             IoctlRequest::PerfEventIocEnable(_) if let FileKind::Perf(counter) = &file.kind => {
                 self.perf_seen(counter).enable();
             }
@@ -367,6 +413,16 @@ impl Cx<'_> {
             | IoctlRequest::PerfEventIocRefresh(_)
             | IoctlRequest::PerfEventIocReset(_)
             | IoctlRequest::PerfEventIocId(_)
+            | IoctlRequest::LoopSetFd(_)
+            | IoctlRequest::LoopClrFd
+            | IoctlRequest::LoopSetStatus64(_)
+            | IoctlRequest::LoopGetStatus64(_)
+            | IoctlRequest::LoopConfigure(_)
+            | IoctlRequest::LoopCtlGetFree
+            | IoctlRequest::Blkroget(_)
+            | IoctlRequest::Blkgetsize(_)
+            | IoctlRequest::Blksszget(_)
+            | IoctlRequest::Blkgetsize64(_)
             | IoctlRequest::Other { .. }
             | IoctlRequest::Tcgets(_)
             | IoctlRequest::Tcsets(_)
@@ -492,9 +548,11 @@ impl Cx<'_> {
     }
 }
 
-/// Whether transfers move the file offset; Linux memory devices leave it alone.
+/// Whether transfers move the file offset; Linux memory devices leave it alone, and a block
+/// device is read from where the last read ended.
 fn advances(file: &OpenFile) -> bool {
     !matches!(file.kind, FileKind::Device(..))
+        || matches!(file.kind, FileKind::Device(_, Device::Loop(_)))
 }
 
 fn int(bytes: &[u8]) -> i32 {

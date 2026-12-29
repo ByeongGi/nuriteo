@@ -16,7 +16,7 @@ import fs from "node:fs";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
 import { Winsize } from "../../protocol/src/sys/index.ts";
-import { alpineRoot, GCC_ROOT, GIT_PACKAGES, VIM_PACKAGES } from "../../../tooling/elf/toolchain.ts";
+import { alpineRoot, E2FS_PACKAGES, GCC_ROOT, GIT_PACKAGES, VIM_PACKAGES } from "../../../tooling/elf/toolchain.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
 import {
   asRoot,
@@ -167,7 +167,7 @@ async function run(as: Machine, argv: readonly string[], path: string): Promise<
 
 try {
   const root = await asRoot(machine);
-  const packages = [...GCC_ROOT, ...GIT_PACKAGES, ...VIM_PACKAGES];
+  const packages = [...GCC_ROOT, ...GIT_PACKAGES, ...VIM_PACKAGES, ...E2FS_PACKAGES];
   const entries = alpineRoot(packages).filter((entry) => !LEFT_OUT.test(entry.path));
   let started = performance.now();
   await installRoot(root.shell, entries);
@@ -283,7 +283,7 @@ echo more > /mnt/a/more 2>&1; rm /mnt/a/file 2>&1; cat /mnt/a/file
 mount -o remount,rw /mnt/a && echo more > /mnt/a/more && cat /mnt/a/more
 umount /mnt/a && ls /mnt/a
 mount -t tmpfs -o ro,noexec scratch /mnt/a && grep /mnt/a /proc/mounts && umount /mnt/a
-mount -t ext4 none /mnt/a 2>&1
+mount -t btrfs none /mnt/a 2>&1
 true
 `;
   assert.equal(
@@ -425,6 +425,28 @@ grep populated job/cgroup.events; rmdir job; ls | grep -c job; grep -c "^cgroup2
       "populated 1\nsh: can't fork: Resource temporarily unavailable\npopulated 0\n0\n1\n"
   );
   console.log("  ok a control group is made with mkdir, takes a shell in, and stops the fork over pids.max");
+
+  // A filesystem in a file: mke2fs of e2fsprogs makes an ext4 and an ext2 image of a tree, and
+  // mount puts each on a directory through a loop device, read-only, which umount frees. An
+  // image with what came after ext2 is not mounted as ext2.
+  const IMAGES = `export PATH=$PATH:/sbin:/usr/sbin
+mkdir -p /tmp/tree/sub /mnt/img; echo hello > /tmp/tree/hello; seq 1 20000 > /tmp/tree/sub/nums; ln -s hello /tmp/tree/link
+mke2fs -q -t ext4 -d /tmp/tree /tmp/e4.img 2M >/dev/null 2>&1; mount /tmp/e4.img /mnt/img 2>&1
+ls /mnt/img; cat /mnt/img/link; md5sum < /mnt/img/sub/nums; seq 1 20000 | md5sum; grep /mnt/img /proc/mounts
+echo x > /mnt/img/new; losetup -a; umount /mnt/img; losetup -a | wc -l
+mke2fs -q -t ext2 -d /tmp/tree /tmp/e2.img 1M >/dev/null 2>&1; mount -t ext4 -o ro,loop /tmp/e2.img /mnt/img
+wc -l < /mnt/img/sub/nums; grep /mnt/img /proc/mounts; umount /mnt/img
+mount -t ext2 -o ro /tmp/e4.img /mnt/img; ls /mnt/img | wc -l; losetup -a | wc -l; true
+`;
+  assert.equal(
+    await run(root, ["sh", "-c", IMAGES], "/bin/sh"),
+    "hello\nlink\nlost+found\nsub\nhello\n" +
+      "e071f707df7bbeee2a6a1eb48011ddd0  -\ne071f707df7bbeee2a6a1eb48011ddd0  -\n" +
+      "/dev/loop0 /mnt/img ext4 ro,relatime 0 0\nsh: can't create /mnt/img/new: Read-only file system\n" +
+      "/dev/loop0: 0 /tmp/e4.img\n0\n20000\n/dev/loop0 /mnt/img ext4 ro,relatime 0 0\n" +
+      "mount: mounting /dev/loop0 on /mnt/img failed: Invalid argument\n0\n0\n"
+  );
+  console.log("  ok mke2fs makes ext4 and ext2 images, and mount shows each through a loop device, read-only");
 
   // ipcs lists what System V IPC holds, by the commands that walk every object; a new IPC
   // namespace has none of it, and ipcrm removes by key.

@@ -249,6 +249,7 @@ impl Cx<'_> {
             FileType::Directory
             | FileType::Regular
             | FileType::CharDev
+            | FileType::BlockDev
             | FileType::Fifo
             | FileType::Socket
             | FileType::Anon => {}
@@ -290,6 +291,9 @@ impl Cx<'_> {
                 Some(kind) => kind?,
                 None => FileKind::Device(id, Device::for_number(attr.rdev)?),
             },
+            (FileType::BlockDev, Vnode::Inode(id)) => {
+                FileKind::Device(id, Device::for_block(attr.rdev)?)
+            }
             (FileType::Fifo, Vnode::Inode(id)) => self.open_fifo(id, flags)?,
             (FileType::Fifo, Vnode::Anon(AnonNode::Pipe(ino))) => {
                 let pipe = self.vfs.pipe(ino);
@@ -322,8 +326,8 @@ impl Cx<'_> {
                 })
             }
             (FileType::Anon | FileType::Socket, _) => return Err(Errno::ENXIO),
-            (FileType::CharDev, Vnode::Proc(_))
-            | (FileType::Regular | FileType::CharDev, Vnode::Anon(_))
+            (FileType::CharDev | FileType::BlockDev, Vnode::Proc(_))
+            | (FileType::Regular | FileType::CharDev | FileType::BlockDev, Vnode::Anon(_))
             | (FileType::Symlink | FileType::Fifo, _) => {
                 unreachable!("/proc has no devices; symlinks and anon nodes returned above")
             }
@@ -465,7 +469,7 @@ impl Cx<'_> {
         Ok(kind)
     }
 
-    /// `mknodat`: a regular file, a named pipe, a socket node, or for root a character device.
+    /// `mknodat`: a regular file, a named pipe, a socket node, or for root a device.
     pub(super) fn mknodat(&mut self, a: MknodatArgs<'_>) -> SysResult {
         let cred = self.fs_cred();
         let kind = match a.mode & mode::S_IFMT {
@@ -474,6 +478,9 @@ impl Cx<'_> {
             mode::S_IFSOCK => Kind::Socket,
             mode::S_IFCHR if cred.can(cap::MKNOD) => {
                 Kind::CharDev(DevNumber::decode(u64::from(a.dev)))
+            }
+            mode::S_IFBLK if cred.can(cap::MKNOD) => {
+                Kind::BlockDev(DevNumber::decode(u64::from(a.dev)))
             }
             mode::S_IFCHR | mode::S_IFBLK | mode::S_IFDIR => return Err(Errno::EPERM),
             _ => return Err(Errno::EINVAL),
@@ -491,6 +498,7 @@ impl Cx<'_> {
             Kind::Fifo => access::MAKE_FIFO,
             Kind::Socket => access::MAKE_SOCK,
             Kind::CharDev(_) => access::MAKE_CHAR,
+            Kind::BlockDev(_) => access::MAKE_BLOCK,
             _ => access::MAKE_REG,
         };
         self.landlock(parent.dir, None, made)?;

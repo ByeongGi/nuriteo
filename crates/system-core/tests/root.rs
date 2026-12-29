@@ -555,11 +555,11 @@ fn root_mounts_a_filesystem_in_memory_on_a_directory_and_takes_it_away() {
         errno(Errno::ENOENT)
     );
     assert_eq!(
-        mount(&mut kernel, root, "/mnt", "ext4", 0, None),
+        mount(&mut kernel, root, "/mnt", "btrfs", 0, None),
         errno(Errno::ENODEV)
     );
     assert_eq!(
-        mount(&mut kernel, root, "/mnt", "ext4", 0, None),
+        mount(&mut kernel, root, "/mnt", "btrfs", 0, None),
         errno(Errno::ENODEV)
     );
     assert_eq!(
@@ -1765,5 +1765,453 @@ fn control_groups_are_directories_under_sys_fs_cgroup() {
     assert_eq!(
         exists(kernel, user, "/sys/fs/cgroup/spare"),
         errno(Errno::ENOENT)
+    );
+}
+
+/// An image `mke2fs` made, from the fixture that holds its chunks that are not all zeros.
+fn ext_image(name: &str) -> Vec<u8> {
+    let path = format!(
+        "{}/../system-storage/tests/fixtures/{name}.chunks",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let stored = std::fs::read(path).expect("the fixture is there");
+    let chunks = u32::from_le_bytes(stored[..4].try_into().expect("a count")) as usize;
+    let mut data = vec![0; chunks * 4096];
+    for record in stored[4..].chunks(4 + 4096) {
+        let index = u32::from_le_bytes(record[..4].try_into().expect("an index")) as usize;
+        data[index * 4096..(index + 1) * 4096].copy_from_slice(&record[4..]);
+    }
+    data
+}
+
+fn store(kernel: &mut Kernel, task: TaskId, path: &str, data: &[u8]) {
+    let flags = open::O_WRONLY | open::O_CREAT | open::O_TRUNC;
+    let (fd, _) = call(kernel, task, &openat(path, flags, 0o644));
+    assert!(fd >= 0, "open {path}: {fd}");
+    for piece in data.chunks(64 * 1024) {
+        let mut frame = FrameBuilder::new(nr::WRITE, 1);
+        frame
+            .arg(0, fd)
+            .input(1, piece)
+            .arg(2, i64::try_from(piece.len()).expect("a piece"));
+        assert_eq!(
+            call(kernel, task, &frame).0,
+            i64::try_from(piece.len()).expect("a piece")
+        );
+    }
+    assert_eq!(raw(kernel, task, nr::CLOSE, &[fd]), 0);
+}
+
+fn mount_image(
+    kernel: &mut Kernel,
+    task: TaskId,
+    source: &str,
+    target: &str,
+    kind: &str,
+    flags: i64,
+) -> i64 {
+    let mut frame = FrameBuilder::new(nr::MOUNT, 1);
+    frame
+        .input(0, &cstr(source))
+        .input(1, &cstr(target))
+        .input(2, &cstr(kind))
+        .arg(3, flags);
+    call(kernel, task, &frame).0
+}
+
+#[test]
+fn an_ext_image_in_a_file_is_mounted_read_only() {
+    const MNT_DETACH: i64 = 2;
+    let (mut kernel, user, root) = boot();
+    let kernel = &mut kernel;
+    mkdir(kernel, root, "/tmp/disk");
+    store(kernel, root, "/tmp/ext4.img", &ext_image("ext4-4k"));
+    store(kernel, root, "/tmp/ext2.img", &ext_image("ext2-1k"));
+    assert_eq!(put(kernel, root, "/tmp/not.img", "not a filesystem"), 16);
+
+    // Who may, of what, and how.
+    assert_eq!(
+        mount_image(
+            kernel,
+            user,
+            "/tmp/ext4.img",
+            "/tmp/disk",
+            "ext4",
+            MS_RDONLY
+        ),
+        errno(Errno::EPERM)
+    );
+    assert_eq!(
+        mount_image(kernel, root, "/tmp/ext4.img", "/tmp/disk", "ext4", 0),
+        errno(Errno::EACCES),
+        "it is not written, and mount asks again read-only"
+    );
+    assert_eq!(
+        mount_image(kernel, root, "/tmp/not.img", "/tmp/disk", "ext4", MS_RDONLY),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        mount_image(kernel, root, "/tmp", "/tmp/disk", "ext4", MS_RDONLY),
+        errno(Errno::ENOTBLK)
+    );
+    assert_eq!(
+        mount_image(
+            kernel,
+            root,
+            "/tmp/none.img",
+            "/tmp/disk",
+            "ext4",
+            MS_RDONLY
+        ),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(
+        mount_image(
+            kernel,
+            root,
+            "/tmp/ext4.img",
+            "/tmp/disk",
+            "ext4",
+            MS_RDONLY
+        ),
+        0
+    );
+
+    // The files of the image, as they were made.
+    assert_eq!(read_all(kernel, user, "/tmp/disk/hello"), "hello\n");
+    assert_eq!(
+        read_all(kernel, user, "/tmp/disk/many/file-with-a-longish-name-9"),
+        "9\n"
+    );
+    assert_eq!(link_of(kernel, user, "/tmp/disk/link"), "hello");
+    assert_eq!(read_all(kernel, user, "/tmp/disk/link"), "hello\n");
+    let hello = stat(kernel, user, "/tmp/disk/hello");
+    assert_eq!(
+        (hello.st_mode, hello.st_nlink, hello.st_size),
+        (0o104_755, 2, 6)
+    );
+    assert_eq!(hello.st_mtime, 981_173_106);
+    let hard = stat(kernel, user, "/tmp/disk/sparse");
+    assert_eq!(hard.st_size, 200_006);
+    let sub = stat(kernel, user, "/tmp/disk/sub");
+    assert_eq!((sub.st_mode, sub.st_uid, sub.st_gid), (0o040_750, 1000, 5));
+    assert!(read_all(kernel, root, "/tmp/disk/sub/big").starts_with("1\n2\n3\n"));
+    assert_eq!(
+        put(kernel, user, "/tmp/disk/null", "gone"),
+        errno(Errno::EACCES)
+    );
+    assert_eq!(
+        put(kernel, root, "/tmp/disk/null", "gone"),
+        4,
+        "a device node of the image is the device"
+    );
+    assert_eq!(chdir(kernel, root, "/tmp/disk/sub/deep"), 0);
+    assert_eq!(getcwd(kernel, root), "/tmp/disk/sub/deep");
+    assert_eq!(chdir(kernel, root, "../.."), 0);
+    assert_eq!(getcwd(kernel, root), "/tmp/disk");
+    assert_eq!(chdir(kernel, root, "/"), 0);
+    assert!(
+        read_all(kernel, user, "/proc/mounts")
+            .contains("/tmp/ext4.img /tmp/disk ext4 ro,relatime 0 0")
+    );
+    assert!(read_all(kernel, user, "/proc/filesystems").contains("\text4\n"));
+    let mut statfs = FrameBuilder::new(nr::STATFS, 1);
+    statfs.input(0, &cstr("/tmp/disk")).output(1, 120);
+    let (ret, out) = call(kernel, user, &statfs);
+    assert_eq!(ret, 0);
+    assert_eq!(&out[..8], &0xef53_i64.to_le_bytes());
+
+    // Nothing of it is written, by root or after a remount.
+    assert_eq!(put(kernel, root, "/tmp/disk/new", "x"), errno(Errno::EROFS));
+    assert_eq!(
+        put(kernel, root, "/tmp/disk/hello", "x"),
+        errno(Errno::EROFS)
+    );
+    assert_eq!(
+        rmdir(kernel, root, "/tmp/disk/sub/deep"),
+        errno(Errno::EROFS)
+    );
+    assert_eq!(
+        mount(kernel, root, "/tmp/disk", "none", MS_REMOUNT, None),
+        errno(Errno::EROFS)
+    );
+    assert_eq!(
+        mount(
+            kernel,
+            root,
+            "/tmp/disk",
+            "none",
+            MS_REMOUNT | MS_RDONLY,
+            None
+        ),
+        0
+    );
+
+    // What is written to the file after does not show; the mount goes, and another comes.
+    assert_eq!(put(kernel, root, "/tmp/ext4.img", "more"), 4);
+    assert_eq!(read_all(kernel, user, "/tmp/disk/hello"), "hello\n");
+    assert_eq!(chdir(kernel, user, "/tmp/disk"), 0);
+    assert_eq!(umount(kernel, root, "/tmp/disk", 0), errno(Errno::EBUSY));
+    assert_eq!(chdir(kernel, user, "/"), 0);
+    assert_eq!(umount(kernel, root, "/tmp/disk", 0), 0);
+    assert_eq!(
+        exists(kernel, user, "/tmp/disk/hello"),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(
+        mount_image(
+            kernel,
+            root,
+            "/tmp/ext2.img",
+            "/tmp/disk",
+            "ext2",
+            MS_RDONLY
+        ),
+        0
+    );
+    let big = read_all(kernel, root, "/tmp/disk/sub/big");
+    assert!(big.starts_with("1\n2\n3\n"));
+    assert!(
+        read_all(kernel, user, "/proc/mounts")
+            .contains("/tmp/ext2.img /tmp/disk ext2 ro,relatime 0 0")
+    );
+    assert_eq!(umount(kernel, root, "/tmp/disk", MNT_DETACH), 0);
+}
+
+fn ioctl_in(kernel: &mut Kernel, task: TaskId, fd: i64, request: i64, input: &[u8]) -> i64 {
+    let mut frame = FrameBuilder::new(nr::IOCTL, 1);
+    frame.arg(0, fd).arg(1, request).input(2, input);
+    call(kernel, task, &frame).0
+}
+
+fn ioctl_out(
+    kernel: &mut Kernel,
+    task: TaskId,
+    fd: i64,
+    request: i64,
+    room: usize,
+) -> (i64, Vec<u8>) {
+    let mut frame = FrameBuilder::new(nr::IOCTL, 1);
+    frame.arg(0, fd).arg(1, request).output(2, room);
+    call(kernel, task, &frame)
+}
+
+#[test]
+fn a_loop_device_shows_a_file_as_a_block_device_to_mount() {
+    const LOOP_SET_FD: i64 = 0x4c00;
+    const LOOP_CLR_FD: i64 = 0x4c01;
+    const LOOP_SET_STATUS64: i64 = 0x4c04;
+    const LOOP_GET_STATUS64: i64 = 0x4c05;
+    const LOOP_CONFIGURE: i64 = 0x4c0a;
+    const LOOP_CTL_GET_FREE: i64 = 0x4c82;
+    const BLKGETSIZE64: i64 = 0x8008_1272;
+    const BLKSSZGET: i64 = 0x1268;
+    const LO_FLAGS_READ_ONLY: u32 = 1;
+    const LO_FLAGS_AUTOCLEAR: u32 = 4;
+    let (mut kernel, user, root) = boot();
+    let kernel = &mut kernel;
+    let image = ext_image("ext4-4k");
+    mkdir(kernel, root, "/tmp/disk");
+    store(kernel, root, "/tmp/ext4.img", &image);
+    store(kernel, root, "/tmp/ext2.img", &ext_image("ext2-1k"));
+
+    // The devices are root's, and block devices; root makes another node of one.
+    let node = stat(kernel, user, "/dev/loop0");
+    assert_eq!((node.st_mode, node.st_rdev), (0o060_660, 7 << 8));
+    assert_eq!(
+        call(kernel, user, &openat("/dev/loop0", open::O_RDONLY, 0)).0,
+        errno(Errno::EACCES)
+    );
+    let mut mknod = FrameBuilder::new(nr::MKNODAT, 1);
+    mknod
+        .arg(0, -100)
+        .input(1, &cstr("/tmp/loop1"))
+        .arg(2, 0o060_600)
+        .arg(3, (7 << 8) | 1);
+    assert_eq!(call(kernel, user, &mknod).0, errno(Errno::EPERM));
+    assert_eq!(call(kernel, root, &mknod).0, 0);
+    let made = stat(kernel, root, "/tmp/loop1");
+    assert_eq!((made.st_mode, made.st_rdev), (0o060_600, (7 << 8) | 1));
+    mknod.input(1, &cstr("/tmp/loop99")).arg(3, (7 << 8) | 99);
+    assert_eq!(call(kernel, root, &mknod).0, 0);
+    assert_eq!(
+        call(kernel, root, &openat("/tmp/loop99", open::O_RDONLY, 0)).0,
+        errno(Errno::ENXIO)
+    );
+
+    // Which is free, and one given a file.
+    let (control, _) = call(kernel, root, &openat("/dev/loop-control", open::O_RDWR, 0));
+    assert!(control >= 0);
+    assert_eq!(
+        raw(kernel, root, nr::IOCTL, &[control, LOOP_CTL_GET_FREE, 0]),
+        0
+    );
+    let (device, _) = call(kernel, root, &openat("/dev/loop0", open::O_RDONLY, 0));
+    let (file, _) = call(kernel, root, &openat("/tmp/ext4.img", open::O_RDONLY, 0));
+    assert!(device >= 0 && file >= 0);
+    assert_eq!(
+        ioctl_out(kernel, root, device, LOOP_GET_STATUS64, 232).0,
+        errno(Errno::ENXIO)
+    );
+    assert_eq!(
+        ioctl_out(kernel, root, device, BLKGETSIZE64, 8),
+        (0, vec![0; 8])
+    );
+    assert_eq!(
+        mount_image(kernel, root, "/dev/loop0", "/tmp/disk", "ext4", MS_RDONLY),
+        errno(Errno::EINVAL),
+        "a device with no file has no filesystem"
+    );
+    assert_eq!(
+        raw(kernel, root, nr::IOCTL, &[device, LOOP_SET_FD, control]),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        raw(kernel, root, nr::IOCTL, &[device, LOOP_SET_FD, 99]),
+        errno(Errno::EBADF)
+    );
+    assert_eq!(
+        raw(kernel, root, nr::IOCTL, &[file, LOOP_SET_FD, file]),
+        errno(Errno::ENOTTY)
+    );
+    assert_eq!(
+        raw(kernel, root, nr::IOCTL, &[device, LOOP_SET_FD, file]),
+        0
+    );
+    assert_eq!(
+        raw(kernel, root, nr::IOCTL, &[device, LOOP_SET_FD, file]),
+        errno(Errno::EBUSY)
+    );
+    assert_eq!(
+        raw(kernel, root, nr::IOCTL, &[control, LOOP_CTL_GET_FREE, 0]),
+        1
+    );
+    let size = image.len() as u64;
+    assert_eq!(
+        ioctl_out(kernel, root, device, BLKGETSIZE64, 8),
+        (0, size.to_le_bytes().to_vec())
+    );
+    assert_eq!(
+        ioctl_out(kernel, root, device, BLKSSZGET, 4),
+        (0, 512_i32.to_le_bytes().to_vec())
+    );
+
+    // The device reads as the file, and is not written.
+    let mut read = FrameBuilder::new(nr::PREAD64, 1);
+    read.arg(0, device).output(1, 2).arg(2, 2).arg(3, 1024 + 56);
+    assert_eq!(
+        call(kernel, root, &read),
+        (2, vec![0x53, 0xef]),
+        "the magic of the superblock"
+    );
+    read.arg(3, i64::try_from(size).expect("small") - 1);
+    assert_eq!(call(kernel, root, &read).0, 1, "up to the end of the file");
+    // A read goes on from where the last ended, as of a file.
+    assert_eq!(
+        raw(kernel, root, nr::LSEEK, &[device, 1024 + 56, 0]),
+        1024 + 56
+    );
+    let mut next = FrameBuilder::new(nr::READ, 1);
+    next.arg(0, device).output(1, 1).arg(2, 1);
+    assert_eq!(call(kernel, root, &next), (1, vec![0x53]));
+    assert_eq!(call(kernel, root, &next), (1, vec![0xef]));
+    assert_eq!(
+        raw(kernel, root, nr::LSEEK, &[device, 0, 2]),
+        i64::try_from(size).expect("small")
+    );
+    let (writer, _) = call(kernel, root, &openat("/dev/loop0", open::O_WRONLY, 0));
+    let mut write = FrameBuilder::new(nr::WRITE, 1);
+    write.arg(0, writer).input(1, b"x").arg(2, 1);
+    assert_eq!(call(kernel, root, &write).0, errno(Errno::EPERM));
+
+    // Its status: what was set, and what it is of.
+    let mut status = vec![0_u8; 232];
+    status[52..56].copy_from_slice(&LO_FLAGS_AUTOCLEAR.to_le_bytes());
+    status[56..69].copy_from_slice(b"/tmp/ext4.img");
+    assert_eq!(
+        ioctl_in(kernel, root, device, LOOP_SET_STATUS64, &status),
+        0
+    );
+    let (ret, got) = ioctl_out(kernel, root, device, LOOP_GET_STATUS64, 232);
+    assert_eq!(ret, 0);
+    let backing = stat(kernel, root, "/tmp/ext4.img");
+    assert_eq!(got[8..16], backing.st_ino.to_le_bytes());
+    assert_eq!(got[40..44], 0_u32.to_le_bytes(), "lo_number");
+    assert_eq!(
+        got[52..56],
+        (LO_FLAGS_READ_ONLY | LO_FLAGS_AUTOCLEAR).to_le_bytes()
+    );
+    assert_eq!(&got[56..70], b"/tmp/ext4.img\0");
+
+    // Mounted from the device; the file stays with it while it is mounted, and goes with the
+    // mount, as it was set to.
+    assert_eq!(
+        mount_image(kernel, root, "/dev/loop0", "/tmp/disk", "ext2", MS_RDONLY),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        mount_image(kernel, root, "/dev/loop0", "/tmp/disk", "ext3", MS_RDONLY),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        mount_image(kernel, root, "/dev/loop0", "/tmp/disk", "ext4", MS_RDONLY),
+        0
+    );
+    assert_eq!(read_all(kernel, user, "/tmp/disk/hello"), "hello\n");
+    assert!(
+        read_all(kernel, user, "/proc/mounts")
+            .contains("/dev/loop0 /tmp/disk ext4 ro,relatime 0 0")
+    );
+    assert_eq!(raw(kernel, root, nr::IOCTL, &[device, LOOP_CLR_FD, 0]), 0);
+    assert_eq!(
+        ioctl_out(kernel, root, device, LOOP_GET_STATUS64, 232).0,
+        0,
+        "still mounted"
+    );
+    assert_eq!(umount(kernel, root, "/tmp/disk", 0), 0);
+    assert_eq!(
+        ioctl_out(kernel, root, device, LOOP_GET_STATUS64, 232).0,
+        errno(Errno::ENXIO)
+    );
+    assert_eq!(
+        raw(kernel, root, nr::IOCTL, &[control, LOOP_CTL_GET_FREE, 0]),
+        0
+    );
+
+    // In one request, from where in the file it starts; and taken away by hand.
+    let (file, _) = call(kernel, root, &openat("/tmp/ext2.img", open::O_RDONLY, 0));
+    let (second, _) = call(kernel, root, &openat("/tmp/loop1", open::O_RDONLY, 0));
+    let mut config = vec![0_u8; 304];
+    config[..4].copy_from_slice(&u32::try_from(file).expect("a descriptor").to_le_bytes());
+    config[8 + 24..8 + 32].copy_from_slice(&1024_u64.to_le_bytes());
+    config[8 + 32..8 + 40].copy_from_slice(&4096_u64.to_le_bytes());
+    assert_eq!(ioctl_in(kernel, root, second, LOOP_CONFIGURE, &config), 0);
+    assert_eq!(
+        ioctl_in(kernel, root, second, LOOP_CONFIGURE, &config),
+        errno(Errno::EBUSY)
+    );
+    assert_eq!(
+        ioctl_out(kernel, root, second, BLKGETSIZE64, 8),
+        (0, 4096_u64.to_le_bytes().to_vec())
+    );
+    read.arg(0, second).arg(3, 56);
+    assert_eq!(
+        call(kernel, root, &read),
+        (2, vec![0x53, 0xef]),
+        "the device starts 1024 bytes in"
+    );
+    assert_eq!(
+        mount_image(kernel, root, "/tmp/loop1", "/tmp/disk", "ext2", MS_RDONLY),
+        errno(Errno::EINVAL),
+        "from there it is no filesystem"
+    );
+    assert_eq!(raw(kernel, root, nr::IOCTL, &[second, LOOP_CLR_FD, 0]), 0);
+    assert_eq!(
+        raw(kernel, root, nr::IOCTL, &[second, LOOP_CLR_FD, 0]),
+        errno(Errno::ENXIO)
+    );
+    assert_eq!(
+        raw(kernel, root, nr::IOCTL, &[control, LOOP_CTL_GET_FREE, 0]),
+        0
     );
 }
