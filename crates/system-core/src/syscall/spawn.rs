@@ -69,6 +69,7 @@ impl Cx<'_> {
         let child = Child {
             image: ProcessImage::default(),
             uts: std::rc::Rc::clone(&self.me().uts),
+            ipc: std::rc::Rc::clone(&self.me().ipc),
             fds: parent.fds.clone(),
             actions: parent.actions.clone(),
             mask: self.me().mask,
@@ -194,6 +195,7 @@ impl Cx<'_> {
         let child = Child {
             image: image.clone(),
             uts: std::rc::Rc::clone(&self.me().uts),
+            ipc: std::rc::Rc::clone(&self.me().ipc),
             fds: parent.fds.clone(),
             actions: parent.actions.clone(),
             mask: self.me().mask,

@@ -411,6 +411,7 @@ impl Kernel {
         let child = Child {
             image,
             uts: self.tasks.uts_of(parent),
+            ipc: self.tasks.ipc_of(parent),
             fds: FdTable::default(),
             actions: Actions::default(),
             mask: SigSet::EMPTY,
@@ -437,6 +438,7 @@ impl Kernel {
         let (pid, mask, seccomp) = (entry.pid, entry.mask, entry.seccomp.clone());
         let (landlock, comm) = (entry.landlock.clone(), entry.comm.clone());
         let uts = std::rc::Rc::clone(&entry.uts);
+        let ipc = std::rc::Rc::clone(&entry.ipc);
         let now = self.host.monotonic();
         let thread = self.tasks.add_task(pid, mask, now);
         // A thread starts under the filters and in the Landlock domain of the one that made it.
@@ -445,6 +447,7 @@ impl Kernel {
         made.landlock = landlock;
         made.comm = comm;
         made.uts = uts;
+        made.ipc = ipc;
         Some(thread)
     }
 

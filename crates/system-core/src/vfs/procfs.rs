@@ -618,6 +618,7 @@ impl Walker<'_> {
             PidNode::NsLink(kind) => process.filter(|process| !process.is_zombie()).map(|_| {
                 let ino = match kind {
                     super::NsKind::Uts => self.tasks.uts_of(pid).ino,
+                    super::NsKind::Ipc => self.tasks.ipc_of(pid).ino,
                     other => other.boot_ino(),
                 };
                 Link::Jump(super::Vnode::Anon(super::AnonNode::Ns(kind.of(), ino)))

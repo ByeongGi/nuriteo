@@ -10,7 +10,9 @@
 //! that file, which the runner maps as it maps any file; `shmdt` takes the segment's id.
 //!
 //! What differs from Linux: a semaphore set has at most [`SEMMSL`] semaphores, `MSG_COPY` and
-//! the `IPC_INFO` family of commands are not there, and there is one IPC namespace.
+//! the `IPC_INFO` family of commands are not there. An object is in the IPC namespace of the
+//! thread that made it; ids are not used twice across namespaces, where Linux counts them
+//! in each.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -75,6 +77,8 @@ const SEMBUF_SIZE: usize = 6;
 /// Who owns an object and who may use it.
 #[derive(Debug, Clone, Copy)]
 struct Perm {
+    /// The IPC namespace the object is in, by its inode number.
+    ns: u64,
     key: i32,
     uid: u32,
     gid: u32,
@@ -84,8 +88,9 @@ struct Perm {
 }
 
 impl Perm {
-    fn new(key: i32, cred: Cred, flags: i32) -> Self {
+    fn new(ns: u64, key: i32, cred: Cred, flags: i32) -> Self {
         Self {
+            ns,
             key,
             uid: cred.uid,
             gid: cred.gid,
@@ -328,6 +333,51 @@ fn find(
 }
 
 impl Cx<'_> {
+    /// The IPC namespace of the calling thread, which the objects it sees are in.
+    fn ipc_ns(&self) -> u64 {
+        self.me().ipc.ino
+    }
+
+    /// An IPC namespace that no thread is in and no file is open on ends: its queues and
+    /// semaphore sets go, and its segments when nothing is attached to them any more.
+    pub(super) fn end_ipc(&mut self, ns: u64) {
+        let queues: Vec<i32> = self
+            .ipc
+            .queues
+            .iter()
+            .filter(|(_, queue)| queue.perm.ns == ns)
+            .map(|(id, _)| *id)
+            .collect();
+        let sets: Vec<i32> = self
+            .ipc
+            .sets
+            .iter()
+            .filter(|(_, set)| set.perm.ns == ns)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in queues {
+            self.ipc.queues.remove(&id);
+            self.woken.push(WaitKey::Ipc(id));
+        }
+        for id in sets {
+            self.ipc.sets.remove(&id);
+            self.ipc.undo.retain(|(_, set, _), _| *set != id);
+            self.woken.push(WaitKey::Ipc(id));
+        }
+        for segment in self
+            .ipc
+            .segments
+            .values_mut()
+            .filter(|segment| segment.perm.ns == ns)
+        {
+            segment.removed = true;
+        }
+        for file in self.ipc.reap() {
+            self.vfs.release(Vnode::Inode(file));
+        }
+        self.vfs.mqueues.retain(|(of, _), _| *of != ns);
+    }
+
     fn seconds(&self) -> i64 {
         self.now().tv_sec
     }
@@ -344,11 +394,12 @@ impl Cx<'_> {
 
     pub(super) fn msgget(&mut self, a: MsggetArgs) -> SysResult {
         let cred = self.cred();
+        let ns = self.ipc_ns();
         let found = self
             .ipc
             .queues
             .iter()
-            .find(|(_, queue)| queue.perm.key == a.key)
+            .find(|(_, queue)| queue.perm.key == a.key && queue.perm.ns == ns)
             .map(|(id, queue)| (*id, queue.perm));
         if let Some(id) = find(found, a.key, a.msgflg, cred)? {
             return Ok(i64::from(id));
@@ -358,7 +409,7 @@ impl Cx<'_> {
         self.ipc.queues.insert(
             id,
             Queue {
-                perm: Perm::new(a.key, cred, a.msgflg),
+                perm: Perm::new(ns, a.key, cred, a.msgflg),
                 messages: VecDeque::new(),
                 bytes: 0,
                 limit: MSGMNB,
@@ -377,7 +428,13 @@ impl Cx<'_> {
             return Err(Errno::EINVAL.into());
         }
         let (cred, pid, now, gone) = (self.cred(), self.pid, self.seconds(), self.gone());
-        let queue = self.ipc.queues.get_mut(&a.msqid).ok_or(gone)?;
+        let ns = self.ipc_ns();
+        let queue = self
+            .ipc
+            .queues
+            .get_mut(&a.msqid)
+            .filter(|found| found.perm.ns == ns)
+            .ok_or(gone)?;
         if !queue.perm.permits(cred, WRITE) {
             return Err(Errno::EACCES.into());
         }
@@ -403,7 +460,13 @@ impl Cx<'_> {
             return Err(Errno::ENOSYS.into());
         }
         let (cred, pid, now, gone) = (self.cred(), self.pid, self.seconds(), self.gone());
-        let queue = self.ipc.queues.get_mut(&a.msqid).ok_or(gone)?;
+        let ns = self.ipc_ns();
+        let queue = self
+            .ipc
+            .queues
+            .get_mut(&a.msqid)
+            .filter(|found| found.perm.ns == ns)
+            .ok_or(gone)?;
         if !queue.perm.permits(cred, READ) {
             return Err(Errno::EACCES.into());
         }
@@ -449,7 +512,13 @@ impl Cx<'_> {
 
     pub(super) fn msgctl(&mut self, a: MsgctlArgs<'_>) -> SysResult {
         let (cred, now) = (self.cred(), self.seconds());
-        let queue = self.ipc.queues.get_mut(&a.msqid).ok_or(Errno::EINVAL)?;
+        let ns = self.ipc_ns();
+        let queue = self
+            .ipc
+            .queues
+            .get_mut(&a.msqid)
+            .filter(|found| found.perm.ns == ns)
+            .ok_or(Errno::EINVAL)?;
         match a.cmd {
             IPC_STAT => {
                 if !queue.perm.permits(cred, READ) {
@@ -500,13 +569,14 @@ impl Cx<'_> {
     }
 
     pub(super) fn semget(&mut self, a: SemgetArgs) -> SysResult {
+        let ns = self.ipc_ns();
         let cred = self.cred();
         let asked = usize::try_from(a.nsems).map_err(|_| Errno::EINVAL)?;
         let found = self
             .ipc
             .sets
             .iter()
-            .find(|(_, set)| set.perm.key == a.key)
+            .find(|(_, set)| set.perm.key == a.key && set.perm.ns == ns)
             .map(|(id, set)| (*id, set.perm));
         if let Some(id) = find(found, a.key, a.semflg, cred)? {
             if asked > self.ipc.sets[&id].semaphores.len() {
@@ -522,7 +592,7 @@ impl Cx<'_> {
         self.ipc.sets.insert(
             id,
             Set {
-                perm: Perm::new(a.key, cred, a.semflg),
+                perm: Perm::new(ns, a.key, cred, a.semflg),
                 semaphores: vec![Semaphore::default(); asked],
                 operated: 0,
                 changed: now,
@@ -565,7 +635,13 @@ impl Cx<'_> {
             self.gone(),
         );
         let (expired, interrupted) = (self.expired(), self.state.interrupted);
-        let set = self.ipc.sets.get_mut(&semid).ok_or(gone)?;
+        let ns = self.ipc_ns();
+        let set = self
+            .ipc
+            .sets
+            .get_mut(&semid)
+            .filter(|found| found.perm.ns == ns)
+            .ok_or(gone)?;
         // Whatever this call waited for when it last ran, it looks again.
         set.waiting.retain(|(waiter, _, _)| *waiter != task);
         if operations
@@ -635,7 +711,13 @@ impl Cx<'_> {
                     .collect()
             })
             .unwrap_or_default();
-        let set = self.ipc.sets.get_mut(&a.semid).ok_or(Errno::EINVAL)?;
+        let ns = self.ipc_ns();
+        let set = self
+            .ipc
+            .sets
+            .get_mut(&a.semid)
+            .filter(|found| found.perm.ns == ns)
+            .ok_or(Errno::EINVAL)?;
         set.waiting.retain(|(task, _, _)| live.contains(task));
         let reads = matches!(
             a.cmd,
@@ -744,13 +826,16 @@ impl Cx<'_> {
     }
 
     pub(super) fn shmget(&mut self, a: ShmgetArgs) -> SysResult {
+        let ns = self.ipc_ns();
         let cred = self.cred();
         let size = u64::try_from(a.size).map_err(|_| Errno::EINVAL)?;
         let found = self
             .ipc
             .segments
             .iter()
-            .find(|(_, segment)| segment.perm.key == a.key && !segment.removed)
+            .find(|(_, segment)| {
+                segment.perm.key == a.key && segment.perm.ns == ns && !segment.removed
+            })
             .map(|(id, segment)| (*id, segment.perm));
         if let Some(id) = find(found, a.key, a.shmflg, cred)? {
             if size > self.ipc.segments[&id].size {
@@ -772,7 +857,7 @@ impl Cx<'_> {
         self.ipc.segments.insert(
             id,
             Segment {
-                perm: Perm::new(a.key, cred, a.shmflg),
+                perm: Perm::new(ns, a.key, cred, a.shmflg),
                 size,
                 file,
                 attached: BTreeMap::new(),
@@ -791,7 +876,13 @@ impl Cx<'_> {
     pub(super) fn shmat(&mut self, a: ShmatArgs) -> SysResult {
         let (cred, pid, now) = (self.cred(), self.pid, self.seconds());
         let read_only = a.shmflg & SHM_RDONLY != 0;
-        let segment = self.ipc.segments.get(&a.shmid).ok_or(Errno::EINVAL)?;
+        let ns = self.ipc_ns();
+        let segment = self
+            .ipc
+            .segments
+            .get(&a.shmid)
+            .filter(|found| found.perm.ns == ns)
+            .ok_or(Errno::EINVAL)?;
         let want = if read_only { READ } else { READ | WRITE };
         if !segment.perm.permits(cred, want) {
             return Err(Errno::EACCES);
@@ -816,7 +907,13 @@ impl Cx<'_> {
 
     pub(super) fn shmdt(&mut self, id: i32) -> SysResult {
         let (pid, now) = (self.pid, self.seconds());
-        let segment = self.ipc.segments.get_mut(&id).ok_or(Errno::EINVAL)?;
+        let ns = self.ipc_ns();
+        let segment = self
+            .ipc
+            .segments
+            .get_mut(&id)
+            .filter(|found| found.perm.ns == ns)
+            .ok_or(Errno::EINVAL)?;
         let count = segment.attached.get_mut(&pid).ok_or(Errno::EINVAL)?;
         *count -= 1;
         if *count == 0 {
@@ -832,7 +929,13 @@ impl Cx<'_> {
 
     pub(super) fn shmctl(&mut self, a: ShmctlArgs<'_>) -> SysResult {
         let (cred, now) = (self.cred(), self.seconds());
-        let segment = self.ipc.segments.get_mut(&a.shmid).ok_or(Errno::EINVAL)?;
+        let ns = self.ipc_ns();
+        let segment = self
+            .ipc
+            .segments
+            .get_mut(&a.shmid)
+            .filter(|found| found.perm.ns == ns)
+            .ok_or(Errno::EINVAL)?;
         match a.cmd {
             IPC_STAT => {
                 if !segment.perm.permits(cred, READ) {

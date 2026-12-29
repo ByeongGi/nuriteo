@@ -109,6 +109,10 @@ pub(crate) fn dispatch(
         woken,
         fifo_wait: None,
     };
+    // The objects of an IPC namespace that ended since the last call go with it.
+    for ended in cx.tasks.ended_ipc() {
+        cx.end_ipc(ended);
+    }
     cx.note_pending();
     match call {
         Syscall::Openat(a) => cx.open_waiting(a),

@@ -274,3 +274,83 @@ fn a_thread_is_in_a_namespace_of_its_own_and_a_pidfd_leads_into_one() {
     );
     assert_eq!(host(kernel, second), "inner");
 }
+
+#[test]
+fn a_new_ipc_namespace_is_empty_and_its_objects_end_with_it() {
+    const CLONE_NEWIPC: i64 = 0x0800_0000;
+    const IPC_CREAT: i64 = 0o1000;
+    const IPC_STAT: i64 = 2;
+    let mut session = Session::new();
+    let me = session.task;
+    let first = root(&mut session);
+    let second = root(&mut session);
+    let kernel = &mut session.kernel;
+    assert_eq!(
+        raw(kernel, me, nr::UNSHARE, &[CLONE_NEWIPC]),
+        errno(Errno::EPERM)
+    );
+
+    // A queue and a set made outside, by a key.
+    let outside = raw(kernel, second, nr::MSGGET, &[77, IPC_CREAT | 0o666]);
+    assert!(outside >= 0, "{outside}");
+    assert_eq!(raw(kernel, first, nr::MSGGET, &[77, 0]), outside);
+
+    // In a new namespace the key names nothing, and neither does the id.
+    assert_eq!(raw(kernel, first, nr::UNSHARE, &[CLONE_NEWIPC]), 0);
+    assert_eq!(
+        raw(kernel, first, nr::MSGGET, &[77, 0]),
+        errno(Errno::ENOENT)
+    );
+    let mut stat = FrameBuilder::new(nr::MSGCTL, 1);
+    stat.arg(0, outside)
+        .arg(1, IPC_STAT)
+        .input(2, &[])
+        .arg(3, 0)
+        .output(4, 120);
+    assert_eq!(call(kernel, first, &stat).0, errno(Errno::EINVAL));
+    let inside = raw(kernel, first, nr::MSGGET, &[77, IPC_CREAT | 0o666]);
+    assert!(inside >= 0 && inside != outside, "{inside}");
+    let set = raw(kernel, first, nr::SEMGET, &[5, 1, IPC_CREAT | 0o666]);
+    assert!(set >= 0, "{set}");
+    assert_eq!(
+        raw(kernel, second, nr::SEMGET, &[5, 1, 0]),
+        errno(Errno::ENOENT)
+    );
+    let first_pid = pid(kernel, first);
+    let link_of = format!("/proc/{first_pid}/ns/ipc");
+    let made = link(kernel, me, &link_of);
+    assert_ne!(made, "ipc:[4026531839]");
+    assert_eq!(link(kernel, me, "/proc/self/ns/ipc"), "ipc:[4026531839]");
+
+    // Another goes in by the file, and sees what is there.
+    let (fd, _) = call(kernel, second, &openat(&link_of, open::O_RDONLY, 0));
+    assert!(fd >= 0, "{fd}");
+    assert_eq!(
+        raw(kernel, second, nr::SETNS, &[fd, CLONE_NEWUTS]),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(raw(kernel, second, nr::SETNS, &[fd, CLONE_NEWIPC]), 0);
+    assert_eq!(raw(kernel, second, nr::MSGGET, &[77, 0]), inside);
+    assert_eq!(raw(kernel, second, nr::SEMGET, &[5, 1, 0]), set);
+
+    // The two leave: the first for a newer one, the second back to the one from boot. The
+    // file still holds the namespace, and what is in it.
+    assert_eq!(raw(kernel, first, nr::UNSHARE, &[CLONE_NEWIPC]), 0);
+    let (boot, _) = call(kernel, second, &openat("/proc/1/ns/ipc", open::O_RDONLY, 0));
+    assert_eq!(raw(kernel, second, nr::SETNS, &[boot, 0]), 0);
+    assert_eq!(raw(kernel, second, nr::MSGGET, &[77, 0]), outside);
+    assert_eq!(raw(kernel, second, nr::SETNS, &[fd, 0]), 0);
+    assert_eq!(raw(kernel, second, nr::MSGGET, &[77, 0]), inside);
+    assert_eq!(raw(kernel, second, nr::SETNS, &[boot, 0]), 0);
+
+    // The file closed, nothing holds it: its objects are gone, and going in is not possible.
+    assert_eq!(raw(kernel, second, nr::CLOSE, &[fd]), 0);
+    assert_eq!(raw(kernel, second, nr::UNSHARE, &[CLONE_NEWIPC]), 0);
+    assert_eq!(
+        raw(kernel, second, nr::MSGGET, &[77, 0]),
+        errno(Errno::ENOENT),
+        "a new one is empty"
+    );
+    let id = raw(kernel, second, nr::MSGGET, &[77, IPC_CREAT | 0o666]);
+    assert!(id > inside, "ids are not used twice: {id}");
+}
