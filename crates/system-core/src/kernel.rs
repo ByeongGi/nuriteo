@@ -73,6 +73,10 @@ impl std::fmt::Debug for Kernel {
     }
 }
 
+/// The lock commands of `fcntl`, which come as `nuriteo_fcntl_lock`: `F_GETLK` to `F_SETLKW` and
+/// the three of `F_OFD_`.
+const FCNTL_LOCKS: [i64; 6] = [5, 6, 7, 36, 37, 38];
+
 impl Kernel {
     /// Boots a kernel whose `/` lives in memory; see [`Kernel::with_root`].
     pub fn new(host: impl Host + 'static) -> Self {
@@ -644,9 +648,21 @@ impl Kernel {
         state: &mut CallState,
     ) -> (Result<i64, Stop>, u32) {
         let mut woken = Vec::new();
-        let raw = crate::abi::raw_args(frame);
+        let (asked, raw) = crate::abi::raw_call(frame);
         let (result, number) = match decode_request(frame) {
-            Err(errno) => (Err(Stop::Fail(errno)), 0),
+            Err(errno) => {
+                // A `fcntl` command nobody knows is refused where the frame is read.
+                let unknown = asked == crate::abi::nr::FCNTL
+                    && errno == Errno::EINVAL
+                    && crate::abi::FcntlCmd::decode(raw[1], 0).is_err()
+                    && !FCNTL_LOCKS.contains(&raw[1]);
+                if let (true, Some(pid)) = (unknown, self.tasks.task(task).map(|task| task.pid)) {
+                    let kind = crate::task::unsupported::Kind::Fcntl;
+                    self.tasks
+                        .note_unsupported(pid, kind, raw[1].cast_unsigned(), raw);
+                }
+                (Err(Stop::Fail(errno)), 0)
+            }
             Ok(Request {
                 call: Syscall::Unimplemented(number),
                 ..

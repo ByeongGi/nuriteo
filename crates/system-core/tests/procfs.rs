@@ -772,6 +772,9 @@ fn unsupported_counts_what_programs_asked_for_in_vain() {
     let mut ioctl = FrameBuilder::new(nr::IOCTL, 1);
     ioctl.arg(0, fd).arg(1, 0xdead).arg(2, 7);
     assert_eq!(session.ret(&ioctl), errno(Errno::ENOTTY));
+    let mut fcntl = FrameBuilder::new(nr::FCNTL, 1);
+    fcntl.arg(0, fd).arg(1, 777).arg(2, 4);
+    assert_eq!(session.ret(&fcntl), errno(Errno::EINVAL));
     // What a runner refused on its own.
     let mut told = FrameBuilder::new(nr::NURITEO_UNSUPPORTED, 1);
     let args: Vec<u8> = (1u64..=6).flat_map(u64::to_le_bytes).collect();
@@ -787,6 +790,7 @@ fn unsupported_counts_what_programs_asked_for_in_vain() {
             "{pid} init syscall {bpf} bpf 2 0x5 0x2 0x0 0x0 0x0 0x0\n\
              {pid} init syscall 1023 - 1 0x1 0x2 0x3 0x4 0x5 0x6\n\
              {pid} init ioctl 0xdead - 1 {fd:#x} 0xdead 0x7 0x0 0x0 0x0\n\
+             {pid} init fcntl 777 - 1 {fd:#x} 0x309 0x4 0x0 0x0 0x0\n\
              {pid} init prctl 9999 - 1 0x270f 0x3 0x0 0x0 0x0 0x0\n"
         )
     );

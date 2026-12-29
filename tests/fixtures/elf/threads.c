@@ -1915,6 +1915,7 @@ static int unsupported_calls(void) {
   syscall(1023, 7L, 8L, 0L);
   syscall(1023, 9L, 10L, 11L);
   ioctl(1, 0xdead, 5);
+  fcntl(1, 777, 4);
   prctl(9999, 1, 2, 3, 4);
   FILE *log = fopen("/proc/unsupported", "r");
   if (log == NULL) {
