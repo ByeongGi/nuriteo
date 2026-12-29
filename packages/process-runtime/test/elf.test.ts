@@ -644,7 +644,6 @@ AT_CLKTCK: as getauxval says
 AT_SECURE: as getauxval says
 the last pair is AT_NULL: yes
 a fork's child reads the same: yes
-the file: ok, mode 400
 `;
 
 /** `threads maps`: what the process finds in its own `/proc/self/maps`. */

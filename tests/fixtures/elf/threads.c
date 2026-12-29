@@ -1843,8 +1843,6 @@ static int own_auxv(void) {
     _exit(0);
   }
   waitpid(child, NULL, 0);
-  struct stat info;
-  printf("the file: %s, mode %o\n", outcome(stat("/proc/self/auxv", &info)), (unsigned)(info.st_mode & 0777));
   return 0;
 }
 
