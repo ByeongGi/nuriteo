@@ -674,6 +674,13 @@ fcntl 777 - 1 0x1 0x309 0x4
 prctl 9999 - 1 0x270f 0x1 0x2
 `;
 
+/** `threads memory`: `/proc/self/statm` follows what the process maps. */
+const MEMORY = `it has pages, and no more resident than mapped: yes
+a mapping of 8192 pages, written: size grew by them yes, resident by them yes
+one with no access: size grew yes, resident grew no
+unmapped: size fell by both yes, resident fell yes
+`;
+
 /** `threads maps`: what the process finds in its own `/proc/self/maps`. */
 const MAPS = `a local variable is in: [stack]
 a mapping it made is there: yes
@@ -1009,6 +1016,15 @@ async function linuxOnly(): Promise<void> {
   console.log(
     "  ok /proc/unsupported counts the system calls, ioctl requests, fcntl commands and prctl options refused as unknown"
   );
+  assert.equal(await run("memory", []), MEMORY);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["memory"], { encoding: "utf8" }).stdout,
+      MEMORY,
+      "memory on the host"
+    );
+  }
+  console.log("  ok /proc/self/statm follows what the process maps, reserves and unmaps");
   assert.equal(await run("maps", []), MAPS);
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["maps"], { encoding: "utf8" }).stdout, MAPS, "maps on the host");

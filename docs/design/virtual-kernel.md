@@ -216,10 +216,12 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 | `/` | 프로젝트, `node_modules`, 홈 디렉터리, `/usr`, `/etc`, `/bin` | 영속 저장소(6.4절) |
 | `/tmp` | 임시 파일. 모드 1777 | 메모리. 부팅마다 빈다 |
 | `/dev` | `null`, `zero`, `full`, `random`, `urandom`, `tty`, `ptmx`, `pts/`, `shm/`(모드 1777), 심볼릭 링크 `fd`, `stdin`, `stdout`, `stderr` | 메모리(devtmpfs) |
-| `/proc` | `cpuinfo`, `loadavg`, `meminfo`, `stat`, `uptime`, `version`, `mounts`, `filesystems`, `unsupported`, `self`, `net/dev`, `sys/` 아래의 값들, 그리고 pid마다 `cmdline`, `auxv`, `cwd`, `environ`, `exe`, `fd`, `maps`, `mounts`, `stat`, `status` | 합성 |
+| `/proc` | `cpuinfo`, `loadavg`, `meminfo`, `stat`, `uptime`, `version`, `mounts`, `filesystems`, `unsupported`, `self`, `net/dev`, `sys/` 아래의 값들, 그리고 pid마다 `cmdline`, `auxv`, `cwd`, `environ`, `exe`, `fd`, `maps`, `mounts`, `stat`, `statm`, `status` | 합성 |
 | `/sys` | `devices/system/cpu/`의 `online`, `possible`, `present` | 합성(sysfs) |
 
 `/proc/unsupported`는 Linux에 없는 이 커널의 파일이다. 프로그램이 청했으나 커널에 없는 것을 프로세스별로 센다(`task/unsupported.rs`). 없는 시스템 콜(`ENOSYS`), 모르는 `ioctl` 요청, 모르는 `fcntl` 명령, 모르는 `prctl` 옵션이 대상이다. 한 줄에 pid, 프로그램 이름, 종류, 번호, 시스템 콜 이름(없으면 `-`), 횟수, 마지막 호출의 인자 여섯 개가 온다. 프로세스가 끝나도 줄은 남고, 4096줄을 넘으면 넘친 횟수만 센다. riscv64 실행기가 스스로 거절한 호출은 `nuriteo_unsupported`로 알린다.
+
+프로세스의 메모리 값(`stat`의 `vsize`와 `rss`, `statm`, `status`의 `Vm*`)은 실행기가 알린다. 주소 공간은 실행기의 것이어서, riscv64 실행기가 매핑이 64 KiB 넘게 달라질 때마다 `nuriteo_memory`로 매핑한 바이트와 그 가운데 예약만 한 것이 아닌 바이트를 알린다. 에뮬레이터는 페이지를 건드렸는지 세지 않으므로 접근할 수 있게 매핑한 것을 모두 상주로 본다. Linux의 RSS보다 클 수 있다. 실행기가 알리지 않는 프로그램(riscv64가 아닌 것)은 명목값(64 MiB, 16 MiB)이다.
 
 `/proc/<pid>/auxv`는 프로그램이 시작할 때 받은 보조 벡터다. 벡터는 실행기가 스택에 놓으므로, 실행기가 `nuriteo_auxv`로 그 사본을 커널에 알리고 커널이 프로세스마다 간직한다. `fork`한 자식은 부모의 것을 갖고, `execve`하면 새 이미지의 실행기가 알릴 때까지 비어 있다. 소유자만 읽는다(0400). riscv64가 아닌 프로그램은 보조 벡터가 없어 빈 파일이다.
 

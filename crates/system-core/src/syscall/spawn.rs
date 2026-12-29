@@ -76,6 +76,7 @@ impl Cx<'_> {
             seccomp: self.me().seccomp.clone(),
             landlock: self.me().landlock.clone(),
             auxv: std::rc::Rc::from([]),
+            memory: None,
         };
         let task = self.tasks.spawn(self.pid, child);
         self.vfs.acquire(cwd);
@@ -169,6 +170,7 @@ impl Cx<'_> {
         process.image = image.clone();
         // The stack the vector was on is gone; the new image's runner tells of its own.
         process.auxv = std::rc::Rc::from([]);
+        process.memory = None;
     }
 
     /// `nuriteo_fork`: a child that is a copy of the caller, whose runner gets `token` to
@@ -191,6 +193,7 @@ impl Cx<'_> {
             seccomp: self.me().seccomp.clone(),
             landlock: self.me().landlock.clone(),
             auxv: std::rc::Rc::clone(&parent.auxv),
+            memory: parent.memory,
         };
         let task = self.tasks.spawn(self.pid, child);
         self.vfs.acquire(cwd);

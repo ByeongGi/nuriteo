@@ -1939,6 +1939,38 @@ static int unsupported_calls(void) {
   return 0;
 }
 
+/* The first two numbers of /proc/self/statm: the pages mapped, and those resident. */
+static void statm(long *size, long *resident) {
+  *size = *resident = -1;
+  FILE *file = fopen("/proc/self/statm", "r");
+  if (file == NULL) return;
+  if (fscanf(file, "%ld %ld", size, resident) != 2) *size = *resident = -1;
+  fclose(file);
+}
+
+/* /proc/self/statm follows what the process maps. */
+static int own_memory(void) {
+  const long pages = 8192;
+  long before = 0, rss_before = 0, with = 0, rss_with = 0, reserved = 0, rss_reserved = 0, after = 0, rss_after = 0;
+  statm(&before, &rss_before);
+  printf("it has pages, and no more resident than mapped: %s\n", before > 0 && rss_before > 0 && rss_before <= before ? "yes" : "no");
+  char *block = mmap(NULL, (size_t)pages * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  for (long page = 0; page < pages; page++) block[page * 4096] = 1;
+  statm(&with, &rss_with);
+  printf("a mapping of 8192 pages, written: size grew by them %s, resident by them %s\n", with - before >= pages ? "yes" : "no",
+         rss_with - rss_before >= pages - 64 ? "yes" : "no");
+  char *none = mmap(NULL, (size_t)pages * 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  statm(&reserved, &rss_reserved);
+  printf("one with no access: size grew %s, resident grew %s\n", reserved - with >= pages ? "yes" : "no",
+         rss_reserved - rss_with >= pages / 2 ? "yes" : "no");
+  munmap(none, (size_t)pages * 4096);
+  munmap(block, (size_t)pages * 4096);
+  statm(&after, &rss_after);
+  printf("unmapped: size fell by both %s, resident fell %s\n", reserved - after >= 2 * pages ? "yes" : "no",
+         rss_with - rss_after >= pages - 64 ? "yes" : "no");
+  return 0;
+}
+
 static int use_limits(void) {
   struct sigaction action = {.sa_handler = on_limit};
   sigaction(SIGXFSZ, &action, NULL);
@@ -2485,6 +2517,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "interfaces") == 0) return interfaces();
   if (strcmp(mode, "seccomp") == 0) return seccomp_modes();
   if (strcmp(mode, "maps") == 0) return own_maps();
+  if (strcmp(mode, "memory") == 0) return own_memory();
   if (strcmp(mode, "unsupported") == 0) return unsupported_calls();
   if (strcmp(mode, "perf") == 0) return perf_counters();
   if (strcmp(mode, "auxv") == 0) return own_auxv();

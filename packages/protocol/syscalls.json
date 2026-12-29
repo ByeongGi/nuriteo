@@ -8759,6 +8759,26 @@
         }
       ],
       "ret": "zero"
+    },
+    {
+      "name": "nuriteo_memory",
+      "nr": 32783,
+      "extension": true,
+      "status": "implemented",
+      "doc": "tells the kernel how much the caller's runner has mapped for its program, for /proc/<pid>/stat, statm and status: size is the bytes of address space mapped, resident those of it that are not only reserved. A fork's child has its parent's figures, and a new image the nominal ones until its runner tells",
+      "args": [
+        {
+          "name": "size",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "resident",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     }
   ]
 }
