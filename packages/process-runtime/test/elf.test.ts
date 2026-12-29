@@ -700,6 +700,27 @@ one name gone, the other holds it: ok
 every name gone: -1 ESTALE
 `;
 
+/** `threads uts`: the namespaces a process shows, and what is refused whoever asks. */
+const NAMESPACES = `the link of a namespace: uts:[...]
+the one children are made in: pid:[...]
+the file is the namespace: yes
+into it as another kind: -1 EINVAL
+into a file that is none: -1 EINVAL
+into no file: -1 EBADF
+`;
+const NAMESPACES_OF_A_USER = `${NAMESPACES}a new one, for a user: -1 EPERM
+into one, for a user: -1 EPERM
+`;
+const NAMESPACES_OF_ROOT = `${NAMESPACES}the child, in a new one: 0, named as before
+and renamed: inner
+its link is another: yes
+the parent, meanwhile: as before
+into the child's: 0, named inner
+the child, renamed by the parent: both
+the child gone, the parent in it yet: both
+back into the first: 0, as before
+`;
+
 /** `threads fanotify`: what a user's fanotify group is told of a directory it marks. */
 const FANOTIFY = `a group that reports descriptors, for a user: -1 EPERM
 names without the directory's handle: -1 EINVAL
@@ -1077,6 +1098,15 @@ async function linuxOnly(): Promise<void> {
   }
   assert.equal(await run("handles", [], await asRoot(machine)), HANDLES_OF_ROOT);
   console.log("  ok a file has one handle under every name; root opens by it until the file is gone");
+  assert.equal(await run("uts", []), NAMESPACES_OF_A_USER);
+  if (process.platform === "linux") {
+    const native = spawnSync(fixtures.threadsNative, ["uts"], { encoding: "utf8" }).stdout;
+    assert.equal(native, NAMESPACES_OF_A_USER, "namespaces on the host");
+  }
+  assert.equal(await run("uts", [], await asRoot(machine)), NAMESPACES_OF_ROOT);
+  console.log(
+    "  ok a process shows its namespaces; root makes a UTS namespace with names of its own and joins another's"
+  );
   assert.equal(await run("fanotify", []), FANOTIFY);
   if (process.platform === "linux") {
     // A host that keeps fanotify from its users has nothing to compare.

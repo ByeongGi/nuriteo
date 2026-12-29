@@ -4,6 +4,7 @@ pub(crate) mod caps;
 pub(crate) mod control;
 pub(crate) mod cpu;
 pub(crate) mod landlock;
+pub(crate) mod ns;
 pub(crate) mod seccomp;
 pub(crate) mod signal;
 pub(crate) mod timer;
@@ -472,10 +473,12 @@ pub(crate) struct Task {
     /// The name the thread gave itself (`PR_SET_NAME`) or began with: that of the thread that
     /// made it. `None` is the name of its process's image.
     pub(crate) comm: Option<Vec<u8>>,
+    /// The UTS namespace the task is in.
+    pub(crate) uts: Rc<ns::Uts>,
 }
 
 impl Task {
-    fn new(pid: Pid, mask: SigSet, now: Timespec) -> Self {
+    fn new(pid: Pid, mask: SigSet, now: Timespec, uts: Rc<ns::Uts>) -> Self {
         Self {
             pid,
             mask,
@@ -492,6 +495,7 @@ impl Task {
             seccomp: seccomp::Seccomp::Off,
             landlock: landlock::Domain::default(),
             comm: None,
+            uts,
         }
     }
 }
@@ -507,6 +511,10 @@ pub(crate) struct Tasks {
     load: cpu::Load,
     /// The CPU time of the processes that are gone: reaped, with every thread ended.
     gone_cpu: Timespec,
+    /// The UTS namespace there is from boot.
+    uts: Rc<ns::Uts>,
+    /// The inode number of the next namespace made.
+    next_ns: u64,
 }
 
 impl Tasks {
@@ -519,6 +527,8 @@ impl Tasks {
             unsupported: unsupported::Log::default(),
             load: cpu::Load::started(start),
             gone_cpu: Timespec::default(),
+            uts: ns::Uts::boot(),
+            next_ns: ns::FIRST_MADE,
         };
         let pid = tasks.allocate();
         tasks.processes.insert(
@@ -614,7 +624,7 @@ impl Tasks {
             timers: timer::Timers::default(),
         };
         self.processes.insert(pid, process);
-        let mut first = Task::new(pid, child.mask, child.start);
+        let mut first = Task::new(pid, child.mask, child.start, child.uts);
         first.seccomp = child.seccomp;
         first.landlock = child.landlock;
         self.tasks.insert(TaskId(pid.0), first);
@@ -625,7 +635,8 @@ impl Tasks {
     pub(crate) fn add_task(&mut self, pid: Pid, mask: SigSet, now: Timespec) -> TaskId {
         self.count_load(now);
         let id = TaskId(self.allocate().0);
-        self.tasks.insert(id, Task::new(pid, mask, now));
+        let uts = self.uts_of(pid);
+        self.tasks.insert(id, Task::new(pid, mask, now, uts));
         self.processes
             .get_mut(&pid)
             .expect("the process exists")
@@ -733,6 +744,32 @@ impl Tasks {
         self.tasks.values()
     }
 
+    /// The UTS namespace of the process `pid`: the one its first thread is in. A process with
+    /// no thread, as the init of the kernel, is in the one there is from boot.
+    pub(crate) fn uts_of(&self, pid: Pid) -> Rc<ns::Uts> {
+        self.get(pid)
+            .and_then(|process| process.tasks.first())
+            .and_then(|task| self.task(*task))
+            .map_or_else(|| Rc::clone(&self.uts), |task| Rc::clone(&task.uts))
+    }
+
+    /// The UTS namespace with the inode number `ino` that a thread is in.
+    pub(crate) fn uts_by_ino(&self, ino: u64) -> Option<Rc<ns::Uts>> {
+        if self.uts.ino == ino {
+            return Some(Rc::clone(&self.uts));
+        }
+        self.tasks
+            .values()
+            .find(|task| task.uts.ino == ino)
+            .map(|task| Rc::clone(&task.uts))
+    }
+
+    /// A new UTS namespace with the names of `from`.
+    pub(crate) fn new_uts(&mut self, from: &ns::Uts) -> Rc<ns::Uts> {
+        self.next_ns += 1;
+        from.copy(self.next_ns - 1)
+    }
+
     /// The pid or task id allocated last.
     pub(crate) fn last_id(&self) -> u32 {
         self.next - 1
@@ -821,6 +858,8 @@ impl Tasks {
 #[derive(Debug)]
 pub(crate) struct Child {
     pub(crate) image: ProcessImage,
+    /// The UTS namespace of the thread that starts it.
+    pub(crate) uts: Rc<ns::Uts>,
     pub(crate) fds: FdTable,
     pub(crate) actions: Actions,
     pub(crate) mask: SigSet,

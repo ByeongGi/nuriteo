@@ -43,19 +43,21 @@ fn uts_bytes(name: &[u8]) -> [u8; 65] {
 
 impl Cx<'_> {
     pub(super) fn uname(&mut self, out: &mut [u8]) -> SysResult {
+        let names = self.me().uts.names.borrow();
         Utsname {
             sysname: uts_field(identity::SYSNAME),
-            nodename: uts_bytes(&self.vfs.names[0]),
+            nodename: uts_bytes(&names[0]),
             release: uts_field(identity::RELEASE),
             version: uts_field(identity::VERSION),
             machine: uts_field(identity::MACHINE),
-            domainname: uts_bytes(&self.vfs.names[1]),
+            domainname: uts_bytes(&names[1]),
         }
         .encode(out);
         Ok(0)
     }
 
-    /// `sethostname` (`which` 0) and `setdomainname` (1).
+    /// `sethostname` (`which` 0) and `setdomainname` (1): the names of the UTS namespace the
+    /// thread is in.
     pub(super) fn set_name(&mut self, which: usize, name: &[u8]) -> SysResult {
         if !self.cred().can(cap::SYS_ADMIN) {
             return Err(Errno::EPERM);
@@ -63,7 +65,7 @@ impl Cx<'_> {
         if name.len() > NAME_MAX {
             return Err(Errno::EINVAL);
         }
-        self.vfs.names[which] = name.to_vec();
+        self.me().uts.names.borrow_mut()[which] = name.to_vec();
         Ok(0)
     }
 

@@ -20,8 +20,102 @@ pub(crate) enum AnonNode {
     Socket(u64),
     /// The shared anon inode, seen through a file of this class.
     Inode(AnonClass),
+    /// A namespace, by its kind and inode number: what a link of `/proc/<pid>/ns` leads to.
+    Ns(NsKind, u64),
     /// The root of a pseudo filesystem; no file refers to it.
     Root,
+}
+
+/// A kind of namespace, as `/proc/<pid>/ns` lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum NsKind {
+    Cgroup,
+    Ipc,
+    Mnt,
+    Net,
+    Pid,
+    PidForChildren,
+    Time,
+    TimeForChildren,
+    User,
+    Uts,
+}
+
+impl NsKind {
+    pub(crate) const ALL: [Self; 10] = [
+        Self::Cgroup,
+        Self::Ipc,
+        Self::Mnt,
+        Self::Net,
+        Self::Pid,
+        Self::PidForChildren,
+        Self::Time,
+        Self::TimeForChildren,
+        Self::User,
+        Self::Uts,
+    ];
+
+    /// The name of the entry in `/proc/<pid>/ns`.
+    pub(crate) fn entry(self) -> &'static str {
+        match self {
+            Self::PidForChildren => "pid_for_children",
+            Self::TimeForChildren => "time_for_children",
+            other => other.of().name(),
+        }
+    }
+
+    /// The kind of the namespace itself: the one children are made in is a namespace like
+    /// the one the task is in.
+    pub(crate) fn of(self) -> Self {
+        match self {
+            Self::PidForChildren => Self::Pid,
+            Self::TimeForChildren => Self::Time,
+            other => other,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self.of() {
+            Self::Cgroup => "cgroup",
+            Self::Ipc => "ipc",
+            Self::Mnt => "mnt",
+            Self::Net => "net",
+            Self::Pid | Self::PidForChildren => "pid",
+            Self::Time | Self::TimeForChildren => "time",
+            Self::User => "user",
+            Self::Uts => "uts",
+        }
+    }
+
+    /// The `CLONE_NEW*` flag that makes one.
+    pub(crate) fn flag(self) -> u32 {
+        match self.of() {
+            Self::Cgroup => 0x0200_0000,
+            Self::Ipc => 0x0800_0000,
+            Self::Mnt => 0x0002_0000,
+            Self::Net => 0x4000_0000,
+            Self::Pid | Self::PidForChildren => 0x2000_0000,
+            Self::Time | Self::TimeForChildren => 0x80,
+            Self::User => 0x1000_0000,
+            Self::Uts => 0x0400_0000,
+        }
+    }
+
+    /// The inode number of the namespace there is from boot: the fixed ones of Linux
+    /// (`PROC_UTS_INIT_INO` and the like), and for the two Linux numbers as it boots, what it
+    /// usually gives them.
+    pub(crate) fn boot_ino(self) -> u64 {
+        match self.of() {
+            Self::Ipc => 0xefff_ffff,
+            Self::Uts => 0xefff_fffe,
+            Self::User => 0xefff_fffd,
+            Self::Pid | Self::PidForChildren => 0xefff_fffc,
+            Self::Cgroup => 0xefff_fffb,
+            Self::Time | Self::TimeForChildren => 0xefff_fffa,
+            Self::Net => 0xf000_0000,
+            Self::Mnt => 0xf000_0001,
+        }
+    }
 }
 
 /// What an anon-inode file is, as its `/proc/<pid>/fd` link names it.
@@ -55,6 +149,7 @@ impl AnonNode {
             Self::Inode(AnonClass::Timerfd) => b"anon_inode:[timerfd]".to_vec(),
             Self::Inode(AnonClass::Signalfd) => b"anon_inode:[signalfd]".to_vec(),
             Self::Inode(AnonClass::Pidfd) => b"anon_inode:[pidfd]".to_vec(),
+            Self::Ns(kind, ino) => format!("{}:[{ino}]", kind.name()).into_bytes(),
             Self::Root => b"/".to_vec(),
         }
     }
@@ -171,7 +266,7 @@ impl Vfs {
         match node {
             AnonNode::Pipe(ino) => self.pipe_inode_mut(ino).refs += 1,
             AnonNode::Socket(ino) => self.socket_inode_mut(ino).refs += 1,
-            AnonNode::Inode(_) | AnonNode::Root => {}
+            AnonNode::Inode(_) | AnonNode::Ns(..) | AnonNode::Root => {}
         }
     }
 
@@ -191,7 +286,7 @@ impl Vfs {
                     self.anon.sockets.remove(&ino);
                 }
             }
-            AnonNode::Inode(_) | AnonNode::Root => {}
+            AnonNode::Inode(_) | AnonNode::Ns(..) | AnonNode::Root => {}
         }
     }
 
@@ -208,6 +303,11 @@ impl Vfs {
                 let times = (inode.atime, inode.mtime, inode.ctime);
                 let owner = (inode.uid, inode.gid, inode.perm);
                 (FileType::Socket, ino, owner, times, self.sockfs)
+            }
+            AnonNode::Ns(_, ino) => {
+                let boot = (self.boot, self.boot, self.boot);
+                let owner = (Cred::ROOT.uid, Cred::ROOT.gid, 0o444);
+                (FileType::Regular, ino, owner, boot, self.anonfs)
             }
             AnonNode::Inode(_) | AnonNode::Root => {
                 let boot = (self.boot, self.boot, self.boot);

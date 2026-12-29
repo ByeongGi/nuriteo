@@ -228,7 +228,9 @@ impl Cx<'_> {
                 let inode = self.vfs.socket_inode(ino);
                 (inode.uid, inode.gid, inode.perm, false)
             }
-            Vnode::Anon(AnonNode::Inode(_) | AnonNode::Root) => return Err(Errno::EOPNOTSUPP),
+            Vnode::Anon(AnonNode::Inode(_) | AnonNode::Ns(..) | AnonNode::Root) => {
+                return Err(Errno::EOPNOTSUPP);
+            }
             Vnode::Proc(_) => return Err(Errno::EPERM),
         };
         Ok(Meta {
@@ -290,7 +292,8 @@ impl Cx<'_> {
                 inode.gid = gid.unwrap_or(inode.gid);
                 inode.ctime = now;
             }
-            Vnode::Anon(AnonNode::Inode(_) | AnonNode::Root) | Vnode::Proc(_) => {
+            Vnode::Anon(AnonNode::Inode(_) | AnonNode::Ns(..) | AnonNode::Root)
+            | Vnode::Proc(_) => {
                 unreachable!("meta refuses these nodes")
             }
         }

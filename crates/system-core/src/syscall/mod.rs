@@ -14,6 +14,7 @@ pub(crate) mod ipc;
 mod landlock;
 mod mount;
 mod mqueue;
+mod ns;
 mod path;
 mod perf;
 mod pipe;
@@ -320,6 +321,8 @@ impl Cx<'_> {
             }
             Syscall::Adjtimex(a) => cx.adjtimex(a.request, a.state),
             Syscall::ClockAdjtime(a) => cx.clock_adjtime(a.clockid, a.request, a.state),
+            Syscall::Unshare(a) => cx.unshare(a.flags),
+            Syscall::Setns(a) => cx.setns(a.fd, a.nstype),
             Syscall::Sethostname(a) => cx.set_name(0, a.name),
             Syscall::Setdomainname(a) => cx.set_name(1, a.name),
             Syscall::Syslog(a) => cx.syslog(a.action, a.buf),
