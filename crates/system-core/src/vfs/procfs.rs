@@ -619,6 +619,7 @@ impl Walker<'_> {
                 let ino = match kind {
                     super::NsKind::Uts => self.tasks.uts_of(pid).ino,
                     super::NsKind::Ipc => self.tasks.ipc_of(pid).ino,
+                    super::NsKind::Mnt => self.process(pid).map_or(0, |process| process.mnt.ino),
                     other => other.boot_ino(),
                 };
                 Link::Jump(super::Vnode::Anon(super::AnonNode::Ns(kind.of(), ino)))

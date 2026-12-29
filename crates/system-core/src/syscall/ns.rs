@@ -1,16 +1,16 @@
 //! `unshare` and `setns`.
 //!
-//! A UTS and an IPC namespace are made; see [`crate::task::ns`]. A kernel built without a kind of
+//! A UTS, an IPC and a mount namespace are made; see [`crate::task::ns`]. A kernel built without a kind of
 //! namespace answers `EINVAL` to the flag that makes one, and so does this.
 
 use std::rc::Rc;
 
 use super::{Cx, SysResult};
-use crate::abi::{Errno, Fd};
+use crate::abi::{DirFd, Errno, Fd};
 use crate::file::FileKind;
 use crate::task::caps::cap;
 use crate::task::ns::NsFile;
-use crate::vfs::NsKind;
+use crate::vfs::{Follow, InodeId, MountId, NsKind, Vfs, Vnode};
 
 const CLONE_VM: u32 = 0x100;
 const CLONE_FS: u32 = 0x200;
@@ -33,8 +33,9 @@ impl Cx<'_> {
         }
         // What the threads of a process share cannot be taken apart: for the memory, the
         // handlers and the group that is Linux, and here the descriptors and the working
-        // directory are the process's too.
-        if flags & shared != 0 && self.proc().tasks.len() > 1 {
+        // directory are the process's too, and with the directory the mount namespace.
+        let apart = flags & (shared | NsKind::Mnt.flag()) != 0;
+        if apart && self.proc().tasks.len() > 1 {
             return Err(Errno::EINVAL);
         }
         if flags & NsKind::User.flag() != 0 {
@@ -45,8 +46,11 @@ impl Cx<'_> {
             if !self.cred().can(cap::SYS_ADMIN) {
                 return Err(Errno::EPERM);
             }
-            if made & !(NsKind::Uts.flag() | NsKind::Ipc.flag()) != 0 {
+            if made & !(NsKind::Uts.flag() | NsKind::Ipc.flag() | NsKind::Mnt.flag()) != 0 {
                 return Err(Errno::EINVAL);
+            }
+            if made & NsKind::Mnt.flag() != 0 {
+                self.unshare_mounts()?;
             }
             if made & NsKind::Uts.flag() != 0 {
                 let old = Rc::clone(&self.me().uts);
@@ -65,6 +69,7 @@ impl Cx<'_> {
     /// of the process that the flags name.
     pub(super) fn setns(&mut self, fd: Fd, nstype: u32) -> SysResult {
         let file = self.file(fd)?;
+        let mut mnt = None;
         let (uts, ipc) = match &file.kind {
             FileKind::Ns(ns) => {
                 if nstype != 0 && nstype != ns.kind().flag() {
@@ -76,6 +81,10 @@ impl Cx<'_> {
                 match ns {
                     NsFile::Uts(uts) => (Some(Rc::clone(uts)), None),
                     NsFile::Ipc(ipc) => (None, Some(Rc::clone(ipc))),
+                    NsFile::Mnt(to) => {
+                        mnt = Some(Rc::clone(to));
+                        (None, None)
+                    }
                     // Linux lets no one into the user namespace it is in.
                     NsFile::Boot(NsKind::User) => return Err(Errno::EINVAL),
                     NsFile::Boot(_) => (None, None),
@@ -95,6 +104,9 @@ impl Cx<'_> {
                 if nstype & NsKind::User.flag() != 0 {
                     return Err(Errno::EINVAL);
                 }
+                if nstype & NsKind::Mnt.flag() != 0 {
+                    mnt = self.tasks.get(pid).map(|process| Rc::clone(&process.mnt));
+                }
                 (
                     (nstype & NsKind::Uts.flag() != 0).then(|| self.tasks.uts_of(pid)),
                     (nstype & NsKind::Ipc.flag() != 0).then(|| self.tasks.ipc_of(pid)),
@@ -108,6 +120,112 @@ impl Cx<'_> {
         if let Some(ipc) = ipc {
             self.me_mut().ipc = ipc;
         }
+        // Into a mount namespace: the root and the working directory become its root, as on
+        // Linux, which asks for the right to `chroot` too.
+        if let Some(mnt) = mnt {
+            if !self.cred().can(cap::SYS_CHROOT) {
+                return Err(Errno::EPERM);
+            }
+            if self.proc().tasks.len() > 1 {
+                return Err(Errno::EINVAL);
+            }
+            let root = mnt.root.get();
+            self.set_root(root);
+            self.set_cwd(root);
+            self.proc_mut().mnt = mnt;
+        }
         Ok(0)
     }
+
+    /// A mount namespace of the caller's own: a copy of every mount of the one it is in.
+    /// What is mounted or taken away in one is not in the other from then on.
+    fn unshare_mounts(&mut self) -> Result<(), Errno> {
+        let old = self.proc().mnt.root.get();
+        let from = Vfs::stored(old).map_err(|_| Errno::EINVAL)?;
+        let made = self.tasks.new_mnt(old);
+        let copies = self.vfs.copy_namespace(from, made.ino);
+        let copy_of = |node: Vnode| match node {
+            Vnode::Inode(id) => Vnode::Inode(copied(&copies, id)),
+            Vnode::Proc(_) | Vnode::Anon(_) => node,
+        };
+        made.root.set(copy_of(old));
+        let (root, cwd) = (copy_of(self.proc().root), copy_of(self.proc().cwd));
+        self.set_root(root);
+        self.set_cwd(cwd);
+        self.proc_mut().mnt = made;
+        Ok(())
+    }
+
+    /// `pivot_root`: the mount at `new_root` becomes the root of the caller's mount
+    /// namespace, and the mount that was is put on `put_old`, a directory under `new_root`.
+    /// Every process of the namespace whose root or working directory was the old root has
+    /// the new one. Linux does it in the namespace there is from boot too; here that one keeps
+    /// its root, which the kernel's own files are named from.
+    pub(super) fn pivot_root(&mut self, new_root: &[u8], put_old: &[u8]) -> SysResult {
+        if !self.cred().can(cap::SYS_ADMIN) {
+            return Err(Errno::EPERM);
+        }
+        let new = self.resolve_at(DirFd::Cwd, new_root, Follow::Yes)?;
+        let put = self.resolve_at(DirFd::Cwd, put_old, Follow::Yes)?;
+        let walker = self.walker();
+        if !walker.attr(new).is_dir() || !walker.attr(put).is_dir() {
+            return Err(Errno::ENOTDIR);
+        }
+        let mnt = Rc::clone(&self.proc().mnt);
+        let old = mnt.root.get();
+        // The caller's root is the root of the namespace, the new root is another mount, and
+        // the old root goes to a place that is reached from the new one.
+        if self.proc().root != old || mnt.ino == NsKind::Mnt.boot_ino() {
+            return Err(Errno::EINVAL);
+        }
+        if self.vfs.mount_of(new) == self.vfs.mount_of(old) {
+            return Err(Errno::EBUSY);
+        }
+        // Linux stacks the old root on the new one when the two are the same directory.
+        if put == new {
+            return Err(Errno::EINVAL);
+        }
+        let mut at = put;
+        while at != new {
+            let up = walker.parent_of(at);
+            if up == at {
+                return Err(Errno::EINVAL);
+            }
+            at = up;
+        }
+        let put = Vfs::stored(put).map_err(|_| Errno::EINVAL)?;
+        self.vfs.pivot(mnt.ino, old, new, put)?;
+        mnt.root.set(new);
+        let inside: Vec<_> = self
+            .tasks
+            .processes()
+            .filter(|process| Rc::ptr_eq(&process.mnt, &mnt))
+            .map(|process| (process.pid, process.root == old, process.cwd == old))
+            .collect();
+        for (pid, root, cwd) in inside {
+            for moved in [root, cwd] {
+                if moved {
+                    self.vfs.acquire(new);
+                    self.vfs.release(old);
+                }
+            }
+            let process = self.tasks.get_mut(pid).expect("it was listed");
+            if root {
+                process.root = new;
+            }
+            if cwd {
+                process.cwd = new;
+            }
+        }
+        Ok(0)
+    }
+}
+
+/// The inode `id` in the copy of its mount, or itself when its mount has none.
+fn copied(copies: &[(MountId, MountId)], id: InodeId) -> InodeId {
+    let mount = copies
+        .iter()
+        .find(|(from, _)| *from == id.mount)
+        .map_or(id.mount, |(_, copy)| *copy);
+    InodeId { mount, ino: id.ino }
 }

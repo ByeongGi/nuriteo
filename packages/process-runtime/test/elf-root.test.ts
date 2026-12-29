@@ -392,6 +392,24 @@ umount /tmp/r/pts /tmp/r/dev /tmp/r/sys /tmp/r/proc; ls /tmp/r/proc | wc -l; gre
   );
   console.log("  ok a new root gets /proc, /sys and the devices mounted in it, and chroot runs a shell there");
 
+  // A mount namespace as a container runtime makes one: what a shell mounts after unshare -m
+  // is its own, pivot_root makes a directory its root, and the old root is let go.
+  const CONTAINED = `mkdir -p /tmp/c/bin /tmp/c/lib /tmp/c/proc /tmp/c/old /tmp/seen
+cp /bin/busybox /tmp/c/bin/; cp -P /lib/ld-musl-riscv64.so.1 /lib/libc.musl-riscv64.so.1 /tmp/c/lib/
+unshare -m sh -c 'mount -t tmpfs none /tmp/seen; echo in > /tmp/seen/f; ls /tmp/seen
+mount --bind /tmp/c /tmp/c; cd /tmp/c; busybox pivot_root . old; cd /; /bin/busybox ls /
+/bin/busybox mount -t proc proc /proc; /bin/busybox ls /old/tmp/seen; /bin/busybox umount -l /old
+/bin/busybox cat /proc/mounts; /bin/busybox ls /old | /bin/busybox wc -l; echo made > /made'
+ls /tmp/seen | wc -l; grep -c seen /proc/mounts; cat /tmp/c/made
+test "$(unshare -m readlink /proc/self/ns/mnt)" != "$(readlink /proc/self/ns/mnt)" && echo apart; true
+`;
+  assert.equal(
+    await run(root, ["sh", "-c", CONTAINED], "/bin/sh"),
+    "f\nbin\nlib\nold\nproc\nf\nproc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n" +
+      "tmpfs / tmpfs rw,nosuid,nodev,relatime 0 0\n0\n0\n0\nmade\napart\n"
+  );
+  console.log("  ok unshare -m gives a shell mounts of its own; pivot_root makes a directory its root");
+
   // ipcs lists what System V IPC holds, by the commands that walk every object; a new IPC
   // namespace has none of it, and ipcrm removes by key.
   const IPCS = `cat > /tmp/mk.c <<'X'

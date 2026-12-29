@@ -375,6 +375,8 @@ pub(crate) struct Process {
     pub(crate) cwd: Vnode,
     /// Where `/` is for this process: the root of the namespace until it calls `chroot`.
     pub(crate) root: Vnode,
+    /// The mount namespace it is in.
+    pub(crate) mnt: Rc<ns::MntNs>,
     pub(crate) umask: Mode,
     /// The nice value, -20 to 19: kept and reported, with no effect on scheduling.
     pub(crate) nice: i32,
@@ -522,6 +524,10 @@ pub(crate) struct Tasks {
     ipc: Rc<ns::IpcNs>,
     /// The IPC namespaces made since, to see when one ends.
     ipc_made: Vec<(u64, std::rc::Weak<ns::IpcNs>)>,
+    /// The mount namespace there is from boot.
+    mnt: Rc<ns::MntNs>,
+    /// The mount namespaces made that have not ended.
+    mnt_made: Vec<(u64, std::rc::Weak<ns::MntNs>)>,
     /// The inode number of the next namespace made.
     next_ns: u64,
 }
@@ -541,6 +547,11 @@ impl Tasks {
                 ino: crate::vfs::NsKind::Ipc.boot_ino(),
             }),
             ipc_made: Vec::new(),
+            mnt: Rc::new(ns::MntNs {
+                ino: crate::vfs::NsKind::Mnt.boot_ino(),
+                root: std::cell::Cell::new(init_cwd),
+            }),
+            mnt_made: Vec::new(),
             next_ns: ns::FIRST_MADE,
         };
         let pid = tasks.allocate();
@@ -553,6 +564,7 @@ impl Tasks {
                 sid: pid,
                 cwd: init_cwd,
                 root: init_cwd,
+                mnt: Rc::clone(&tasks.mnt),
                 umask: Mode::new(DEFAULT_UMASK),
                 nice: 0,
                 ioprio: 0,
@@ -605,6 +617,7 @@ impl Tasks {
             sid: from.sid,
             cwd: from.cwd,
             root: from.root,
+            mnt: Rc::clone(&from.mnt),
             umask: from.umask,
             nice: from.nice,
             ioprio: from.ioprio,
@@ -821,6 +834,41 @@ impl Tasks {
             .map(|(ino, _)| *ino)
             .collect();
         self.ipc_made.retain(|(_, made)| made.strong_count() > 0);
+        ended
+    }
+
+    /// The mount namespace with the inode number `ino` that a process is in.
+    pub(crate) fn mnt_by_ino(&self, ino: u64) -> Option<Rc<ns::MntNs>> {
+        self.processes
+            .values()
+            .find(|process| process.mnt.ino == ino)
+            .map(|process| Rc::clone(&process.mnt))
+    }
+
+    /// A new mount namespace, whose root `root` will be set to; its number is the one the
+    /// mounts copied for it are made under.
+    pub(crate) fn new_mnt(&mut self, root: Vnode) -> Rc<ns::MntNs> {
+        self.next_ns += 1;
+        let made = Rc::new(ns::MntNs {
+            ino: self.next_ns - 1,
+            root: std::cell::Cell::new(root),
+        });
+        self.mnt_made.push((made.ino, Rc::downgrade(&made)));
+        made
+    }
+
+    /// The mount namespaces that ended since this was last asked.
+    pub(crate) fn ended_mnt(&mut self) -> Vec<u64> {
+        if self.mnt_made.is_empty() {
+            return Vec::new();
+        }
+        let ended = self
+            .mnt_made
+            .iter()
+            .filter(|(_, made)| made.strong_count() == 0)
+            .map(|(ino, _)| *ino)
+            .collect();
+        self.mnt_made.retain(|(_, made)| made.strong_count() > 0);
         ended
     }
 

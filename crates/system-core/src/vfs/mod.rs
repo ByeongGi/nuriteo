@@ -133,6 +133,8 @@ pub(crate) struct Mount {
     /// The other directories `/proc` or `/sys` is mounted on: it has no inodes that could say
     /// which mount they were reached through, so it is one mount in several places.
     also: Vec<InodeId>,
+    /// The mount namespace this mount is the root of, when it is one made after boot.
+    top_of: Option<u64>,
     /// How many times an inode of it is held: by open files, working directories, and the
     /// mounts on its directories.
     held: u64,
@@ -553,6 +555,7 @@ impl Vfs {
             store,
             shares: None,
             also: Vec::new(),
+            top_of: None,
             held: 0,
             added: false,
             flags: fs.statfs_kind().1,
@@ -623,25 +626,22 @@ impl Vfs {
         };
         let id = self.mount_of(root);
         let mount = &self.mounts[index(id)];
-        // The mount's own hold on its root is the one that is always there. A bind mount of
-        // the filesystem keeps its store in use as an open file does.
-        let bound = self.mounts.iter().any(|other| {
-            other.shares == Some(id) && (other.mountpoint.is_some() || other.held > 0)
-        });
-        let busy = mount.held > 1 || bound;
-        let shared = mount.shares.is_some();
+        // The mount's own hold on its root is the one that is always there.
+        let busy = mount.held > 1;
         if !mount.added || (busy && !lazy) {
             return Err(Errno::EBUSY);
         }
+        // What is mounted in it goes with it, which only a lazy call finds there.
+        let mut inside = self.tree(id);
+        inside.remove(0);
+        self.detach(inside, now);
         self.covered.remove(&at);
         self.mounts[index(id)].mountpoint = None;
         self.release(Vnode::Inode(at));
         self.release(root);
-        if !busy && !shared {
-            // Nothing names an inode of it any more: its files go.
-            let empty = MemStore::with_root(0o755, stored_time(now));
-            self.mounts[index(id)].store = Some(Store(Box::new(empty)));
-        }
+        // Its files go when nothing names an inode of them any more: no open file, and no
+        // other mount of the same filesystem.
+        self.reclaim(self.owner(id), now);
         Ok(())
     }
 
@@ -877,6 +877,15 @@ impl Vfs {
     /// Mounts the directory `source` a second time, on the directory `at`: a bind mount. The
     /// new mount has the flags of the one `source` is in, as on Linux.
     pub(crate) fn bind(&mut self, source: InodeId, at: InodeId) -> MountId {
+        let id = self.bind_apart(source);
+        self.mounts[index(id)].mountpoint = Some(at);
+        self.acquire(Vnode::Inode(at));
+        self.covered.insert(at, id);
+        id
+    }
+
+    /// A mount of the directory `source` that is on no directory.
+    fn bind_apart(&mut self, source: InodeId) -> MountId {
         let from = &self.mounts[index(source.mount)];
         let (fs, dev, flags) = (from.fs, from.dev, from.flags);
         let shares = Some(self.owner(source.mount));
@@ -888,25 +897,173 @@ impl Vfs {
         self.mounts.push(Mount {
             fs,
             root,
-            mountpoint: Some(at),
+            mountpoint: None,
             dev,
             store: None,
             shares,
             also: Vec::new(),
+            top_of: None,
             held: 0,
             added: true,
             flags,
         });
         self.acquire(root);
-        self.acquire(Vnode::Inode(at));
-        self.covered.insert(at, id);
         id
+    }
+
+    /// A copy of the mounts of a namespace, for the new mount namespace `ns`: a mount of the
+    /// root directory `root`, and of everything mounted under it. Each mount that has a copy
+    /// is returned with the copy, the root first.
+    pub(crate) fn copy_namespace(&mut self, root: InodeId, ns: u64) -> Vec<(MountId, MountId)> {
+        let top = self.bind_apart(root);
+        self.mounts[index(top)].top_of = Some(ns);
+        let copies = self.bind_below(root, top);
+        // `/proc` and `/sys` are where they were.
+        for fs in [Fs::Proc, Fs::Sysfs] {
+            let id = self.synthesized_mount(fs);
+            let mount = &self.mounts[index(id)];
+            let points: Vec<InodeId> = mount
+                .mountpoint
+                .iter()
+                .chain(&mount.also)
+                .copied()
+                .collect();
+            for point in points {
+                if let Some((_, copy)) = copies.iter().find(|(copied, _)| *copied == point.mount) {
+                    self.mount_also(
+                        fs,
+                        InodeId {
+                            mount: *copy,
+                            ino: point.ino,
+                        },
+                    );
+                }
+            }
+        }
+        copies
+    }
+
+    /// The mounts that are in the tree of the mount `top`: itself and those mounted in it.
+    fn tree(&self, top: MountId) -> Vec<MountId> {
+        let mut tree = vec![top];
+        let mut at = 0;
+        while at < tree.len() {
+            for (id, mount) in self.mounts() {
+                let inside = mount
+                    .mountpoint
+                    .is_some_and(|point| point.mount == tree[at]);
+                if inside && mount.root.inode().is_some() && !tree.contains(&id) {
+                    tree.push(id);
+                }
+            }
+            at += 1;
+        }
+        tree
+    }
+
+    /// Takes away every mount of the mount namespace `ns`, which no process is in any more.
+    pub(crate) fn end_namespace(&mut self, ns: u64, now: Timespec) {
+        let Some(top) = self
+            .mounts
+            .iter()
+            .position(|mount| mount.top_of == Some(ns))
+        else {
+            return;
+        };
+        let top = MountId(u32::try_from(top).expect("few mounts"));
+        let tree = self.tree(top);
+        self.detach(tree, now);
+    }
+
+    /// Takes the mounts of `tree` away from the directories they are on, and `/proc` and
+    /// `/sys` from the directories of those mounts. `tree` is as [`Vfs::tree`] gives it.
+    fn detach(&mut self, tree: Vec<MountId>, now: Timespec) {
+        for fs in [Fs::Proc, Fs::Sysfs] {
+            let id = self.synthesized_mount(fs);
+            let points = self.mounts[index(id)].also.clone();
+            for point in points
+                .into_iter()
+                .filter(|point| tree.contains(&point.mount))
+            {
+                self.unmount_also(point);
+            }
+        }
+        // The deepest first, so that each is in use by nothing when its turn comes.
+        for id in tree.into_iter().rev() {
+            let mount = &mut self.mounts[index(id)];
+            let (root, point) = (mount.root, mount.mountpoint.take());
+            mount.top_of = None;
+            if let Some(point) = point {
+                self.covered.remove(&point);
+                self.release(Vnode::Inode(point));
+            }
+            self.release(root);
+            self.reclaim(self.owner(id), now);
+        }
+    }
+
+    /// Frees the files of the filesystem the mount `owner` has the store of, when it is
+    /// mounted nowhere and nothing of it is in use.
+    fn reclaim(&mut self, owner: MountId, now: Timespec) {
+        let used =
+            |mount: &Mount| mount.mountpoint.is_some() || mount.top_of.is_some() || mount.held > 0;
+        let mount = &self.mounts[index(owner)];
+        let bound = self
+            .mounts
+            .iter()
+            .any(|other| other.shares == Some(owner) && used(other));
+        if mount.added && mount.store.is_some() && !used(mount) && !bound {
+            let empty = MemStore::with_root(0o755, stored_time(now));
+            self.mounts[index(owner)].store = Some(Store(Box::new(empty)));
+        }
+    }
+
+    /// Makes the mount whose root is `new_root` the root of the mount namespace `ns`, and puts
+    /// the mount that was on the directory `put_old`, as `pivot_root` does.
+    ///
+    /// # Errors
+    /// `EINVAL` when `new_root` is not the root of a mount on a directory, or `old_root` is
+    /// not the root of the namespace.
+    pub(crate) fn pivot(
+        &mut self,
+        ns: u64,
+        old_root: Vnode,
+        new_root: Vnode,
+        put_old: InodeId,
+    ) -> Result<(), Errno> {
+        let (old, new) = (self.mount_of(old_root), self.mount_of(new_root));
+        let at = self.covers(new_root).ok_or(Errno::EINVAL)?;
+        if self.mounts[index(old)].top_of != Some(ns) || self.mounts[index(old)].root != old_root {
+            return Err(Errno::EINVAL);
+        }
+        self.covered.remove(&at);
+        self.release(Vnode::Inode(at));
+        self.mounts[index(new)].mountpoint = None;
+        self.mounts[index(new)].top_of = Some(ns);
+        self.acquire(Vnode::Inode(put_old));
+        self.covered.insert(put_old, old);
+        self.mounts[index(old)].mountpoint = Some(put_old);
+        self.mounts[index(old)].top_of = None;
+        Ok(())
+    }
+
+    /// Whether `node` is the root of a mount that is on no directory: the root of a
+    /// namespace, or of a mount taken away while in use. There is nothing above it.
+    pub(crate) fn is_top(&self, node: Vnode) -> bool {
+        let mount = &self.mounts[index(self.mount_of(node))];
+        mount.root == node && mount.mountpoint.is_none()
     }
 
     /// [`Vfs::bind`], and the stored filesystems mounted under `source` bound at the same
     /// places under `at`, as `MS_REC` asks. `/proc` and `/sys` are not: they are mounted once.
     pub(crate) fn bind_tree(&mut self, source: InodeId, at: InodeId) {
         let top = self.bind(source, at);
+        self.bind_below(source, top);
+    }
+
+    /// Binds the stored filesystems mounted under `source` at the same places in `top`, a
+    /// mount of `source` made just now. Each mount that has a copy is returned with the copy.
+    fn bind_below(&mut self, source: InodeId, top: MountId) -> Vec<(MountId, MountId)> {
         let before = self.mounts.len() - 1;
         // Each mount that has a copy, with the copy.
         let mut copies = vec![(source.mount, top)];
@@ -928,6 +1085,7 @@ impl Vfs {
             let made = self.bind(root, InodeId { mount: copy, ino });
             copies.push((id, made));
         }
+        copies
     }
 
     /// Whether the directory `dir` is `ancestor` or below it, in one mount.
@@ -1516,6 +1674,9 @@ impl Walker<'_> {
                 at = Vnode::Inode(mountpoint);
                 continue;
             }
+            if self.vfs.is_top(at) {
+                return false;
+            }
             let Vnode::Inode(id) = at else {
                 return false;
             };
@@ -1533,6 +1694,9 @@ impl Walker<'_> {
         }
         if let Some(mountpoint) = self.covers(dir) {
             return self.parent_of(Vnode::Inode(mountpoint));
+        }
+        if self.vfs.is_top(dir) {
+            return dir;
         }
         match dir {
             Vnode::Inode(id) => Vnode::Inode(self.vfs.mem_parent(id)),
@@ -1730,6 +1894,9 @@ impl Walker<'_> {
             if let Some(mountpoint) = self.covers(current) {
                 current = Vnode::Inode(mountpoint);
                 continue;
+            }
+            if self.vfs.is_top(current) {
+                break;
             }
             match current {
                 Vnode::Inode(id) => {
