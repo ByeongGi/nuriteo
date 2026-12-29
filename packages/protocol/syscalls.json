@@ -7614,12 +7614,56 @@
     {
       "name": "fanotify_init",
       "nr": 262,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "a fanotify group that reports files by their handles: FAN_REPORT_FID, FAN_REPORT_DIR_FID and FAN_REPORT_NAME, with FAN_REPORT_TID, FAN_UNLIMITED_QUEUE and FAN_UNLIMITED_MARKS for one with CAP_SYS_ADMIN. A group that reports descriptors, which only one with CAP_SYS_ADMIN may make, is ENOSYS; the classes of permission events, FAN_REPORT_PIDFD and FAN_REPORT_TARGET_FID are EINVAL",
+      "args": [
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "event_f_flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "fanotify_mark",
       "nr": 263,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "adds to, takes from or flushes the marks of a fanotify group: on a file or directory, or with FAN_MARK_FILESYSTEM on a filesystem for one with CAP_SYS_ADMIN. A mount mark is EINVAL, as are FAN_MARK_IGNORE, FAN_MARK_EVICTABLE, FAN_RENAME, FAN_FS_ERROR and the permission events",
+      "args": [
+        {
+          "name": "fanotify_fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "mask",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path_or_null",
+          "dir": "in",
+          "size": "nul"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "name_to_handle_at",

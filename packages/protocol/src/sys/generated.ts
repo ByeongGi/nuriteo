@@ -1172,7 +1172,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 232 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 234 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1371,6 +1371,8 @@ export type Sys = {
   accept4(fd: number, flags: number): { readonly fd: number; readonly addr: SockAddr };
   wait4(pid: number, options: number): { readonly pid: number; readonly wstatus: number | null; readonly rusage: Rusage | null };
   prlimit64(pid: number, resource: number, new_limit: Rlimit | null): Rlimit;
+  fanotify_init(flags: number, event_f_flags: number): number;
+  fanotify_mark(fanotify_fd: number, flags: number, mask: number, dirfd: number, path: Path | null): void;
   name_to_handle_at(dirfd: number, path: Path, size: number, flags: number): Uint8Array;
   open_by_handle_at(mount_fd: number, handle: Uint8Array, flags: number): number;
   clock_adjtime(clockid: number, request: Uint8Array): { readonly clock_state: number; readonly state: Uint8Array };
@@ -2788,6 +2790,19 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [pid, resource, new_limit_ === null ? 0 : input(new_limit_), output(Rlimit.size)];
     },
     (result) => Rlimit.decode(outputAt(result, 0))
+  ),
+  fanotify_init: spec<Sys["fanotify_init"]>(
+    262,
+    (_room, [flags, event_f_flags]) => [flags, event_f_flags],
+    (result) => result.value
+  ),
+  fanotify_mark: spec<Sys["fanotify_mark"]>(
+    263,
+    (_room, [fanotify_fd, flags, mask, dirfd, path]) => {
+      const path_ = path === null ? null : cstring(path);
+      return [fanotify_fd, flags, mask, dirfd, path_ === null ? 0 : input(path_)];
+    },
+    () => undefined
   ),
   name_to_handle_at: spec<Sys["name_to_handle_at"]>(
     264,

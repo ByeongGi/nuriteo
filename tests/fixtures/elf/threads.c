@@ -62,6 +62,8 @@
 #include <sys/shm.h>
 #include <stdatomic.h>
 #include <sys/eventfd.h>
+#include <sys/fanotify.h>
+#include <sys/vfs.h>
 #include <sys/signalfd.h>
 #include <poll.h>
 #include <sys/epoll.h>
@@ -1316,6 +1318,8 @@ static const char *named(long result) {
     case EPERM: return "EPERM";
     case ENOSPC: return "ENOSPC";
     case ESRCH: return "ESRCH";
+    case ENOTDIR: return "ENOTDIR";
+    case ENOSYS: return "ENOSYS";
     case EOVERFLOW: return "EOVERFLOW";
     case ESTALE: return "ESTALE";
     case EOPNOTSUPP: return "EOPNOTSUPP";
@@ -2149,6 +2153,144 @@ static int file_handles(int as_root) {
   return 0;
 }
 
+/* What a fanotify group that reports handles is told of a directory: each event as its mask,
+   who did it, and its records, where a handle is told from the two the caller knows. */
+static void fan_events(int fan, const char *after, const struct file_handle *dir, const struct file_handle *file, const int fsid[2]) {
+  static const struct {
+    unsigned bit;
+    const char *name;
+  } bits[] = {{0x2, "MODIFY"}, {0x4, "ATTRIB"}, {0x8, "CLOSE_WRITE"}, {0x40, "MOVED_FROM"}, {0x80, "MOVED_TO"},
+              {0x100, "CREATE"}, {0x200, "DELETE"}, {0x40000000, "ONDIR"}};
+  unsigned char buffer[4096];
+  char text[2048] = "";
+  size_t used = 0;
+  for (;;) {
+    ssize_t count = read(fan, buffer, sizeof buffer);
+    if (count <= 0) break;
+    for (ssize_t at = 0; at + 24 <= count;) {
+      uint32_t length;
+      uint16_t metadata;
+      uint64_t mask;
+      int32_t fd, pid;
+      memcpy(&length, buffer + at, 4);
+      memcpy(&metadata, buffer + at + 6, 2);
+      memcpy(&mask, buffer + at + 8, 8);
+      memcpy(&fd, buffer + at + 16, 4);
+      memcpy(&pid, buffer + at + 20, 4);
+      used += (size_t)snprintf(text + used, sizeof text - used, " ");
+      for (size_t index = 0; index < sizeof bits / sizeof *bits; index++) {
+        if (mask & bits[index].bit) used += (size_t)snprintf(text + used, sizeof text - used, "%s%s", mask & (bits[index].bit - 1) & 0x400003ce ? "|" : "", bits[index].name);
+      }
+      used += (size_t)snprintf(text + used, sizeof text - used, " %s%s", pid == getpid() ? "by me" : "by another", fd == -1 ? "" : " with a descriptor");
+      /* A record is its header, the filesystem and a handle of whatever length the filesystem gives. */
+      for (ssize_t info = at + metadata; info + 20 <= at + (ssize_t)length;) {
+        uint16_t size;
+        int record_fsid[2];
+        memcpy(&size, buffer + info + 2, 2);
+        memcpy(record_fsid, buffer + info + 4, 8);
+        const struct file_handle *handle = (const struct file_handle *)(buffer + info + 12);
+        const char *whose = same_handle(handle, dir) ? "the directory" : file != NULL && same_handle(handle, file) ? "the file" : "another";
+        const char *kind = buffer[info] == 1 ? "FID" : buffer[info] == 2 ? "DFID_NAME" : buffer[info] == 3 ? "DFID" : "?";
+        used += (size_t)snprintf(text + used, sizeof text - used, ", %s %s", kind, whose);
+        if (buffer[info] == 2) used += (size_t)snprintf(text + used, sizeof text - used, " \"%s\"", (const char *)handle->f_handle + handle->handle_bytes);
+        if (record_fsid[0] != fsid[0] || record_fsid[1] != fsid[1]) used += (size_t)snprintf(text + used, sizeof text - used, " of another filesystem");
+        if (size == 0) break;
+        info += size;
+      }
+      used += (size_t)snprintf(text + used, sizeof text - used, ";");
+      if (length == 0) break;
+      at += length;
+    }
+  }
+  printf("%s:%s\n", after, used == 0 ? " nothing" : text);
+}
+
+/* fanotify as one without privilege has it: a group that reports handles, marks on files. */
+static int use_fanotify(void) {
+  union {
+    struct file_handle handle;
+    char room[sizeof(struct file_handle) + MAX_HANDLE_SZ];
+  } of_dir, of_file;
+  const char *dir = "/tmp/nuriteo-fanotify";
+  int mount = 0;
+  char path[128];
+  const char *names[] = {"one", "two"};
+  for (size_t index = 0; index < 2; index++) {
+    snprintf(path, sizeof path, "%s/%s", dir, names[index]);
+    unlink(path);
+  }
+  snprintf(path, sizeof path, "%s/sub", dir);
+  rmdir(path);
+  rmdir(dir);
+  int fan = fanotify_init(0x200 | 0xc00 | FAN_NONBLOCK | FAN_CLOEXEC, O_RDONLY);
+  if (fan < 0) {
+    /* A host that keeps fanotify from its users, or has none. */
+    printf("no fanotify\n");
+    return 0;
+  }
+  if (mkdir(dir, 0755) != 0) return 1;
+  int at = open(dir, O_RDONLY | O_DIRECTORY);
+  struct statfs fs;
+  if (statfs(dir, &fs) != 0 || handle_of(at, "", AT_EMPTY_PATH, &of_dir.handle, &mount) != 0) return 1;
+  int fsid[2];
+  memcpy(fsid, &fs.f_fsid, sizeof fsid);
+
+  long result = fanotify_init(0, O_RDONLY);
+  printf("a group that reports descriptors, for a user: %ld %s\n", result, named(result));
+  result = fanotify_init(0x800, O_RDONLY);
+  printf("names without the directory's handle: %ld %s\n", result, named(result));
+  result = fanotify_init(0x200, 3);
+  printf("no way to open a file: %ld %s\n", result, named(result));
+  result = fanotify_mark(fan, FAN_MARK_ADD | 0x100, FAN_MODIFY, AT_FDCWD, dir);
+  printf("a mark on a filesystem, for a user: %ld %s\n", result, named(result));
+  result = fanotify_mark(fan, FAN_MARK_ADD, 0, AT_FDCWD, dir);
+  printf("a mark that asks for nothing: %ld %s\n", result, named(result));
+  result = fanotify_mark(fan, FAN_MARK_REMOVE, FAN_MODIFY, AT_FDCWD, dir);
+  printf("removing a mark there is not: %ld %s\n", result, named(result));
+  result = fanotify_mark(at, FAN_MARK_ADD, FAN_MODIFY, AT_FDCWD, dir);
+  printf("a descriptor that is no group: %ld %s\n", result, named(result));
+  result = fanotify_mark(fan, FAN_MARK_ADD | FAN_MARK_ONLYDIR, FAN_MODIFY, AT_FDCWD, "/proc/self/exe");
+  printf("FAN_MARK_ONLYDIR on a file: %ld %s\n", result, named(result));
+
+  uint64_t asked = FAN_MODIFY | FAN_ATTRIB | FAN_CLOSE_WRITE | 0x40 | 0x80 | 0x100 | 0x200 | FAN_EVENT_ON_CHILD | FAN_ONDIR;
+  result = fanotify_mark(fan, FAN_MARK_ADD, asked, AT_FDCWD, dir);
+  printf("a mark on a directory: %ld\n", result);
+  fan_events(fan, "nothing done", &of_dir.handle, NULL, fsid);
+
+  int fd = openat(at, "one", O_CREAT | O_WRONLY, 0644);
+  if (write(fd, "x", 1) != 1) return 1;
+  close(fd);
+  handle_of(at, "one", 0, &of_file.handle, &mount);
+  fan_events(fan, "a file made, written and closed", &of_dir.handle, &of_file.handle, fsid);
+  mkdirat(at, "sub", 0755);
+  fan_events(fan, "a directory made", &of_dir.handle, &of_file.handle, fsid);
+  renameat(at, "one", at, "two");
+  fan_events(fan, "the file renamed", &of_dir.handle, &of_file.handle, fsid);
+  fchmodat(at, "two", 0600, 0);
+  fan_events(fan, "its mode changed", &of_dir.handle, &of_file.handle, fsid);
+  fd = openat(at, "two", O_RDONLY);
+  char byte;
+  if (read(fd, &byte, 1) != 1) return 1;
+  close(fd);
+  fan_events(fan, "read, which was not asked for", &of_dir.handle, &of_file.handle, fsid);
+  unlinkat(at, "two", 0);
+  fan_events(fan, "the file removed", &of_dir.handle, &of_file.handle, fsid);
+  unlinkat(at, "sub", AT_REMOVEDIR);
+  fan_events(fan, "the directory removed", &of_dir.handle, &of_file.handle, fsid);
+  fchmod(at, 0700);
+  fan_events(fan, "the mode of the marked directory changed", &of_dir.handle, &of_file.handle, fsid);
+
+  result = fanotify_mark(fan, FAN_MARK_REMOVE, asked, AT_FDCWD, dir);
+  close(openat(at, "one", O_CREAT | O_WRONLY, 0644));
+  fan_events(fan, "the mark removed, and a file made", &of_dir.handle, NULL, fsid);
+  printf("removing it: %ld\n", result);
+  unlinkat(at, "one", 0);
+  close(at);
+  close(fan);
+  rmdir(dir);
+  return 0;
+}
+
 static int use_limits(void) {
   struct sigaction action = {.sa_handler = on_limit};
   sigaction(SIGXFSZ, &action, NULL);
@@ -2696,6 +2838,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "seccomp") == 0) return seccomp_modes();
   if (strcmp(mode, "maps") == 0) return own_maps();
   if (strcmp(mode, "memory") == 0) return own_memory();
+  if (strcmp(mode, "fanotify") == 0) return use_fanotify();
   if (strcmp(mode, "handles") == 0) return file_handles(geteuid() == 0);
   if (strcmp(mode, "comm") == 0) return own_comm(argc > 2);
   if (strcmp(mode, "unsupported") == 0) return unsupported_calls();

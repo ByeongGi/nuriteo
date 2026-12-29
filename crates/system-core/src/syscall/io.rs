@@ -86,6 +86,7 @@ impl Cx<'_> {
             | FileKind::SignalFd(_)
             | FileKind::PidFd(_)
             | FileKind::Inotify(_)
+            | FileKind::Fanotify(_)
             | FileKind::Landlock(_)
             | FileKind::Perf(_)
             | FileKind::Socket(_) => {
@@ -173,6 +174,7 @@ impl Cx<'_> {
             | FileKind::SignalFd(_)
             | FileKind::PidFd(_)
             | FileKind::Inotify(_)
+            | FileKind::Fanotify(_)
             | FileKind::Landlock(_)
             | FileKind::Perf(_)
             | FileKind::Socket(_)
@@ -215,6 +217,7 @@ impl Cx<'_> {
                 | FileKind::EventFd(_)
                 | FileKind::Mqueue(_)
                 | FileKind::Inotify(_)
+                | FileKind::Fanotify(_)
                 | FileKind::Landlock(_)
                 | FileKind::Perf(_)
                 | FileKind::TimerFd(_)
@@ -254,6 +257,7 @@ impl Cx<'_> {
                 | FileKind::SignalFd(_)
                 | FileKind::PidFd(_)
                 | FileKind::Inotify(_)
+                | FileKind::Fanotify(_)
                 | FileKind::Landlock(_)
                 | FileKind::Perf(_)
                 | FileKind::Socket(_)
@@ -325,6 +329,10 @@ impl Cx<'_> {
             // A counter that takes no samples has none to be refilled.
             IoctlRequest::PerfEventIocRefresh(_) if matches!(file.kind, FileKind::Perf(_)) => {
                 return Err(Errno::EINVAL);
+            }
+            IoctlRequest::Fionread(out) if let FileKind::Fanotify(group) = &file.kind => {
+                let pending = i32::try_from(group.borrow().pending()).unwrap_or(i32::MAX);
+                out.copy_from_slice(&pending.to_le_bytes());
             }
             IoctlRequest::Fionread(out) if let FileKind::Inotify(inotify) = &file.kind => {
                 let pending = i32::try_from(inotify.borrow().pending()).unwrap_or(i32::MAX);
@@ -441,6 +449,7 @@ impl Cx<'_> {
             | FileKind::SignalFd(_)
             | FileKind::PidFd(_)
             | FileKind::Inotify(_)
+            | FileKind::Fanotify(_)
             | FileKind::Landlock(_)
             | FileKind::Perf(_)
             | FileKind::Socket(_)

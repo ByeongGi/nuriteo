@@ -700,6 +700,29 @@ one name gone, the other holds it: ok
 every name gone: -1 ESTALE
 `;
 
+/** `threads fanotify`: what a user's fanotify group is told of a directory it marks. */
+const FANOTIFY = `a group that reports descriptors, for a user: -1 EPERM
+names without the directory's handle: -1 EINVAL
+no way to open a file: -1 EINVAL
+a mark on a filesystem, for a user: -1 EPERM
+a mark that asks for nothing: -1 EINVAL
+removing a mark there is not: -1 ENOENT
+a descriptor that is no group: -1 EINVAL
+FAN_MARK_ONLYDIR on a file: -1 ENOTDIR
+a mark on a directory: 0
+nothing done: nothing
+a file made, written and closed: CREATE by me, DFID_NAME the directory "one"; MODIFY|CLOSE_WRITE by me, DFID_NAME the directory "one", FID the file;
+a directory made: CREATE|ONDIR by me, DFID_NAME the directory "sub";
+the file renamed: MOVED_FROM by me, DFID_NAME the directory "one"; MOVED_TO by me, DFID_NAME the directory "two";
+its mode changed: ATTRIB by me, DFID_NAME the directory "two", FID the file;
+read, which was not asked for: nothing
+the file removed: DELETE by me, DFID_NAME the directory "two";
+the directory removed: DELETE|ONDIR by me, DFID_NAME the directory "sub";
+the mode of the marked directory changed: ATTRIB|ONDIR by me, DFID_NAME the directory ".";
+the mark removed, and a file made: nothing
+removing it: 0
+`;
+
 /** `threads memory`: `/proc/self/statm` follows what the process maps. */
 const MEMORY = `it has pages, and no more resident than mapped: yes
 a mapping of 8192 pages, written: size grew by them yes, resident by them yes
@@ -1054,6 +1077,16 @@ async function linuxOnly(): Promise<void> {
   }
   assert.equal(await run("handles", [], await asRoot(machine)), HANDLES_OF_ROOT);
   console.log("  ok a file has one handle under every name; root opens by it until the file is gone");
+  assert.equal(await run("fanotify", []), FANOTIFY);
+  if (process.platform === "linux") {
+    // A host that keeps fanotify from its users has nothing to compare.
+    const native = spawnSync(fixtures.threadsNative, ["fanotify"], { encoding: "utf8" }).stdout;
+    if (native !== "no fanotify\n") assert.equal(native, FANOTIFY, "fanotify on the host");
+    else console.log("  -- this host gives its users no fanotify: not compared with it");
+  }
+  console.log(
+    "  ok fanotify tells a user of what is made, written, renamed and removed in a directory, by handle and name"
+  );
   assert.equal(await run("memory", []), MEMORY);
   if (process.platform === "linux") {
     assert.equal(

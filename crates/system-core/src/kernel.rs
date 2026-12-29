@@ -536,6 +536,8 @@ impl Kernel {
             .vfs
             .create(parent, name.to_vec(), Kind::File, 0o755, Cred::ROOT, now)?;
         self.vfs.write(id, 0, PROGRAM_PLACEHOLDER, now)?;
+        // The host does this, not a process.
+        self.vfs.watches.fan.actor = (0, 0);
         self.vfs.notify_path(Vnode::Inode(id), inotify::IN_MODIFY);
         self.settle();
         Ok(())
