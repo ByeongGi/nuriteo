@@ -477,10 +477,12 @@ pub(crate) struct Task {
     pub(crate) comm: Option<Vec<u8>>,
     /// The UTS namespace the task is in.
     pub(crate) uts: Rc<ns::Uts>,
+    /// The IPC namespace the task is in.
+    pub(crate) ipc: Rc<ns::IpcNs>,
 }
 
 impl Task {
-    fn new(pid: Pid, mask: SigSet, now: Timespec, uts: Rc<ns::Uts>) -> Self {
+    fn new(pid: Pid, mask: SigSet, now: Timespec, uts: Rc<ns::Uts>, ipc: Rc<ns::IpcNs>) -> Self {
         Self {
             pid,
             mask,
@@ -498,6 +500,7 @@ impl Task {
             landlock: landlock::Domain::default(),
             comm: None,
             uts,
+            ipc,
         }
     }
 }
@@ -515,6 +518,10 @@ pub(crate) struct Tasks {
     gone_cpu: Timespec,
     /// The UTS namespace there is from boot.
     uts: Rc<ns::Uts>,
+    /// The IPC namespace there is from boot.
+    ipc: Rc<ns::IpcNs>,
+    /// The IPC namespaces made since, to see when one ends.
+    ipc_made: Vec<(u64, std::rc::Weak<ns::IpcNs>)>,
     /// The inode number of the next namespace made.
     next_ns: u64,
 }
@@ -530,6 +537,10 @@ impl Tasks {
             load: cpu::Load::started(start),
             gone_cpu: Timespec::default(),
             uts: ns::Uts::boot(),
+            ipc: Rc::new(ns::IpcNs {
+                ino: crate::vfs::NsKind::Ipc.boot_ino(),
+            }),
+            ipc_made: Vec::new(),
             next_ns: ns::FIRST_MADE,
         };
         let pid = tasks.allocate();
@@ -628,7 +639,7 @@ impl Tasks {
             timers: timer::Timers::default(),
         };
         self.processes.insert(pid, process);
-        let mut first = Task::new(pid, child.mask, child.start, child.uts);
+        let mut first = Task::new(pid, child.mask, child.start, child.uts, child.ipc);
         first.seccomp = child.seccomp;
         first.landlock = child.landlock;
         self.tasks.insert(TaskId(pid.0), first);
@@ -639,8 +650,8 @@ impl Tasks {
     pub(crate) fn add_task(&mut self, pid: Pid, mask: SigSet, now: Timespec) -> TaskId {
         self.count_load(now);
         let id = TaskId(self.allocate().0);
-        let uts = self.uts_of(pid);
-        self.tasks.insert(id, Task::new(pid, mask, now, uts));
+        let (uts, ipc) = (self.uts_of(pid), self.ipc_of(pid));
+        self.tasks.insert(id, Task::new(pid, mask, now, uts, ipc));
         self.processes
             .get_mut(&pid)
             .expect("the process exists")
@@ -768,6 +779,51 @@ impl Tasks {
             .map(|task| Rc::clone(&task.uts))
     }
 
+    /// The IPC namespace of the process `pid`: the one its first thread is in.
+    pub(crate) fn ipc_of(&self, pid: Pid) -> Rc<ns::IpcNs> {
+        self.get(pid)
+            .and_then(|process| process.tasks.first())
+            .and_then(|task| self.task(*task))
+            .map_or_else(|| Rc::clone(&self.ipc), |task| Rc::clone(&task.ipc))
+    }
+
+    /// The IPC namespace with the inode number `ino` that a thread is in.
+    pub(crate) fn ipc_by_ino(&self, ino: u64) -> Option<Rc<ns::IpcNs>> {
+        if self.ipc.ino == ino {
+            return Some(Rc::clone(&self.ipc));
+        }
+        self.tasks
+            .values()
+            .find(|task| task.ipc.ino == ino)
+            .map(|task| Rc::clone(&task.ipc))
+    }
+
+    /// A new, empty IPC namespace.
+    pub(crate) fn new_ipc(&mut self) -> Rc<ns::IpcNs> {
+        self.next_ns += 1;
+        let made = Rc::new(ns::IpcNs {
+            ino: self.next_ns - 1,
+        });
+        self.ipc_made.push((made.ino, Rc::downgrade(&made)));
+        made
+    }
+
+    /// The IPC namespaces that ended since this was last asked: no thread is in them and no
+    /// file is open on them.
+    pub(crate) fn ended_ipc(&mut self) -> Vec<u64> {
+        if self.ipc_made.is_empty() {
+            return Vec::new();
+        }
+        let ended = self
+            .ipc_made
+            .iter()
+            .filter(|(_, made)| made.strong_count() == 0)
+            .map(|(ino, _)| *ino)
+            .collect();
+        self.ipc_made.retain(|(_, made)| made.strong_count() > 0);
+        ended
+    }
+
     /// A new UTS namespace with the names of `from`.
     pub(crate) fn new_uts(&mut self, from: &ns::Uts) -> Rc<ns::Uts> {
         self.next_ns += 1;
@@ -864,6 +920,8 @@ pub(crate) struct Child {
     pub(crate) image: ProcessImage,
     /// The UTS namespace of the thread that starts it.
     pub(crate) uts: Rc<ns::Uts>,
+    /// The IPC namespace of the thread that starts it.
+    pub(crate) ipc: Rc<ns::IpcNs>,
     pub(crate) fds: FdTable,
     pub(crate) actions: Actions,
     pub(crate) mask: SigSet,

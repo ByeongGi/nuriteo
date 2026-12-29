@@ -131,7 +131,24 @@ export async function installRoot(shell: AsyncSys, entries: readonly RootEntry[]
   }
 }
 
+/** What the kernel logged that programs asked for and it does not have, as the machine was shut down. */
+let unsupported = "";
+process.on("exit", (code) => {
+  if (code !== 0 && unsupported !== "")
+    console.error(`\n/proc/unsupported, what programs asked for that the kernel does not have:\n${unsupported}`);
+});
+
+/**
+ * Stops the machine. What `/proc/unsupported` holds is kept, and printed if the test fails: a
+ * call the kernel does not have is the first place to look.
+ */
 export async function shutdown(machine: Machine): Promise<void> {
+  // A kernel that no longer answers has nothing to say; the failure itself is what is reported.
+  const log = (async () => {
+    const fd = await machine.shell.openat(AT.AT_FDCWD, "/proc/unsupported", O.O_RDONLY, 0);
+    return drain(machine, fd);
+  })().catch(() => "");
+  unsupported += await Promise.race([log, new Promise<string>((resolve) => setTimeout(resolve, 2_000, "").unref())]);
   await machine.client.stop();
   await machine.worker.terminate();
 }

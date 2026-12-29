@@ -452,7 +452,8 @@ pub(crate) struct Vfs {
     /// becomes ready.
     pub(crate) owners: Vec<Owner>,
     /// The POSIX message queues by name.
-    pub(crate) mqueues: BTreeMap<Vec<u8>, Rc<RefCell<crate::file::mqueue::Mqueue>>>,
+    /// The POSIX message queues, by the IPC namespace they are in and their name.
+    pub(crate) mqueues: BTreeMap<(u64, Vec<u8>), Rc<RefCell<crate::file::mqueue::Mqueue>>>,
     /// The wall clock as programs set it.
     pub(crate) clock: crate::time::WallClock,
     /// The kernel log `syslog` reads.

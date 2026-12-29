@@ -348,11 +348,12 @@ top -b -n 1 | grep -c '^CPU:'; awk '{ print NF }' /proc/loadavg
 unshare -u sh -c 'hostname inner; hostname; echo $$ > /tmp/apart; exec sleep 30' &
 while [ ! -s /tmp/apart ]; do sleep 0.1; done
 nsenter -t $(cat /tmp/apart) -u hostname; kill $(cat /tmp/apart); wait; hostname
+test "$(unshare -i readlink /proc/self/ns/ipc)" != "$(readlink /proc/self/ns/ipc)" && echo an IPC namespace apart
 ionice -c 2 -n 3 ionice; ionice -c 3 ionice; ionice
 `;
   assert.equal(
     await run(root, ["sh", "-c", APART], "/bin/sh"),
-    "inner\ninner\nnuriteo\nbest-effort: prio 3\nidle\nnone: prio 0\n"
+    "inner\ninner\nnuriteo\nan IPC namespace apart\nbest-effort: prio 3\nidle\nnone: prio 0\n"
   );
   console.log("  ok unshare gives a shell a host name of its own and nsenter goes in; ionice sets a priority");
 

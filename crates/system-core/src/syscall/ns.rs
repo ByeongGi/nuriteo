@@ -1,6 +1,6 @@
 //! `unshare` and `setns`.
 //!
-//! Only a UTS namespace is made; see [`crate::task::ns`]. A kernel built without a kind of
+//! A UTS and an IPC namespace are made; see [`crate::task::ns`]. A kernel built without a kind of
 //! namespace answers `EINVAL` to the flag that makes one, and so does this.
 
 use std::rc::Rc;
@@ -45,11 +45,18 @@ impl Cx<'_> {
             if !self.cred().can(cap::SYS_ADMIN) {
                 return Err(Errno::EPERM);
             }
-            if made != NsKind::Uts.flag() {
+            if made & !(NsKind::Uts.flag() | NsKind::Ipc.flag()) != 0 {
                 return Err(Errno::EINVAL);
             }
-            let old = Rc::clone(&self.me().uts);
-            self.me_mut().uts = self.tasks.new_uts(&old);
+            if made & NsKind::Uts.flag() != 0 {
+                let old = Rc::clone(&self.me().uts);
+                self.me_mut().uts = self.tasks.new_uts(&old);
+            }
+            // A new IPC namespace is empty. What the thread attached stays attached, as on
+            // Linux, and the adjustments its `SEM_UNDO` left are taken back when it ends.
+            if made & NsKind::Ipc.flag() != 0 {
+                self.me_mut().ipc = self.tasks.new_ipc();
+            }
         }
         Ok(0)
     }
@@ -58,7 +65,7 @@ impl Cx<'_> {
     /// of the process that the flags name.
     pub(super) fn setns(&mut self, fd: Fd, nstype: u32) -> SysResult {
         let file = self.file(fd)?;
-        let uts = match &file.kind {
+        let (uts, ipc) = match &file.kind {
             FileKind::Ns(ns) => {
                 if nstype != 0 && nstype != ns.kind().flag() {
                     return Err(Errno::EINVAL);
@@ -67,10 +74,11 @@ impl Cx<'_> {
                     return Err(Errno::EPERM);
                 }
                 match ns {
-                    NsFile::Uts(uts) => Some(Rc::clone(uts)),
+                    NsFile::Uts(uts) => (Some(Rc::clone(uts)), None),
+                    NsFile::Ipc(ipc) => (None, Some(Rc::clone(ipc))),
                     // Linux lets no one into the user namespace it is in.
                     NsFile::Boot(NsKind::User) => return Err(Errno::EINVAL),
-                    NsFile::Boot(_) => None,
+                    NsFile::Boot(_) => (None, None),
                 }
             }
             FileKind::PidFd(process) => {
@@ -87,12 +95,18 @@ impl Cx<'_> {
                 if nstype & NsKind::User.flag() != 0 {
                     return Err(Errno::EINVAL);
                 }
-                (nstype & NsKind::Uts.flag() != 0).then(|| self.tasks.uts_of(pid))
+                (
+                    (nstype & NsKind::Uts.flag() != 0).then(|| self.tasks.uts_of(pid)),
+                    (nstype & NsKind::Ipc.flag() != 0).then(|| self.tasks.ipc_of(pid)),
+                )
             }
             _ => return Err(Errno::EINVAL),
         };
         if let Some(uts) = uts {
             self.me_mut().uts = uts;
+        }
+        if let Some(ipc) = ipc {
+            self.me_mut().ipc = ipc;
         }
         Ok(0)
     }

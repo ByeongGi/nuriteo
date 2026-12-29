@@ -115,7 +115,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 94 | `exit_group` | 커널 |  |
 | 95 | `waitid` | 커널 |  |
 | 96 | `set_tid_address` | 커널 |  |
-| 97 | `unshare` | 커널 | CLONE_NEWUTS, by a thread with CAP_SYS_ADMIN, puts it in a new UTS namespace with the names of the old; the other namespaces are not made (EINVAL, as a kernel built without them). CLONE_FS, CLONE_FILES and the flags of what threads share do nothing in a process of one thread and are EINVAL in one of several |
+| 97 | `unshare` | 커널 | CLONE_NEWUTS and CLONE_NEWIPC, by a thread with CAP_SYS_ADMIN: a new UTS namespace has the names of the old, a new IPC namespace is empty. The other namespaces are not made (EINVAL, as a kernel built without them). CLONE_FS, CLONE_FILES and the flags of what threads share do nothing in a process of one thread and are EINVAL in one of several |
 | 98 | `futex` | 커널 | uaddr and uaddr2 point at nuriteo_futex_word records holding the guest address the key names and the word value the runner read; the kernel compares that value with val (val3 for FUTEX_CMP_REQUEUE) and fails with EAGAIN on a mismatch |
 | 99 | `set_robust_list` | 실행기 |  |
 | 100 | `get_robust_list` | 실행기 |  |
@@ -272,7 +272,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 265 | `open_by_handle_at` | 커널 | opens the file of a handle on the filesystem of mount_fd, for one with CAP_DAC_READ_SEARCH. Here handle is the handle type and the bytes of the handle, 16 bytes for one this kernel made. ESTALE for a handle of another kind or of a file that is gone |
 | 266 | `clock_adjtime` | 커널 | adjtimex for CLOCK_REALTIME |
 | 267 | `syncfs` | 커널 |  |
-| 268 | `setns` | 커널 | fd is a file of /proc/<pid>/ns (nstype 0 or its kind) or a pidfd (nstype the CLONE_NEW* flags to join); needs CAP_SYS_ADMIN. Joining a UTS namespace changes the names the thread sees; the others are the ones every thread is in |
+| 268 | `setns` | 커널 | fd is a file of /proc/<pid>/ns (nstype 0 or its kind) or a pidfd (nstype the CLONE_NEW* flags to join); needs CAP_SYS_ADMIN. Joining a UTS or an IPC namespace changes the names and the IPC objects the thread sees; the others are the ones every thread is in |
 | 269 | `sendmmsg` | 실행기 |  |
 | 270 | `process_vm_readv` | 없음 |  |
 | 271 | `process_vm_writev` | 없음 |  |

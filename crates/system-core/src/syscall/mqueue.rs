@@ -84,7 +84,7 @@ impl Cx<'_> {
             open::O_RDWR => (true, true),
             _ => return Err(Errno::EINVAL),
         };
-        let queue = match self.vfs.mqueues.get(name) {
+        let queue = match self.vfs.mqueues.get(&(self.me().ipc.ino, name.to_vec())) {
             Some(_) if flags.has(open::O_CREAT) && flags.has(open::O_EXCL) => {
                 return Err(Errno::EEXIST);
             }
@@ -120,7 +120,9 @@ impl Cx<'_> {
                 let id = self.new_file_id();
                 let mode = mode & 0o777 & !self.proc().umask.bits();
                 let queue = Rc::new(RefCell::new(Mqueue::new(id, capacity, size, cred, mode)));
-                self.vfs.mqueues.insert(name.to_vec(), Rc::clone(&queue));
+                self.vfs
+                    .mqueues
+                    .insert((self.me().ipc.ino, name.to_vec()), Rc::clone(&queue));
                 queue
             }
         };
@@ -139,11 +141,12 @@ impl Cx<'_> {
             return Err(Errno::ENAMETOOLONG);
         }
         let cred = self.fs_cred();
-        let queue = self.vfs.mqueues.get(name).ok_or(Errno::ENOENT)?;
+        let named = (self.me().ipc.ino, name.to_vec());
+        let queue = self.vfs.mqueues.get(&named).ok_or(Errno::ENOENT)?;
         if !cred.owns(queue.borrow().uid) {
             return Err(Errno::EACCES);
         }
-        self.vfs.mqueues.remove(name);
+        self.vfs.mqueues.remove(&named);
         Ok(0)
     }
 

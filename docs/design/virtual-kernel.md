@@ -370,12 +370,12 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - `SECCOMP_FILTER_FLAG_TSYNC`는 프로세스의 모든 스레드에 건다. 호출한 스레드에 없는 필터를 가진 스레드가 있으면 아무것도 바꾸지 않고 그 스레드의 id를 돌려준다. 알림 받는 디스크립터(`NEW_LISTENER`)는 없다(`EINVAL`).
   - 판정은 호출을 하는 쪽에서 묻는다. 프로그램의 호출 번호와 인자를 그대로 가진 것은 실행기이기 때문이다. 실행기는 프로세스에 모드가 걸려 있으면 호출마다 `nuriteo_seccomp`로 `seccomp_data`를 가져와 답대로 한다. 모드가 없는 프로세스는 묻지 않으므로 드는 것이 없다. 실행기는 프로그램이 건드릴 수 없는 호스트 코드여서 이 물음을 건너뛸 길이 프로그램에 없다.
 - I/O 우선순위(`ioprio_get`, `ioprio_set`, `syscall/sched.rs`): nice 값처럼 간직하고 알려 줄 뿐 I/O에는 영향이 없다. 프로세스마다 하나이고(Linux는 스레드마다) 자식이 물려받는다. 실시간 클래스는 `CAP_SYS_ADMIN`이나 `CAP_SYS_NICE`가 있어야 한다. 여럿을 물으면 Linux `ioprio_best`처럼 가장 좋은 것을 준다.
-- 네임스페이스(`task/ns.rs`, `syscall/ns.rs`): 새로 만들 수 있는 것은 UTS 네임스페이스 하나다. 호스트 이름과 도메인 이름이 여기에 있다.
+- 네임스페이스(`task/ns.rs`, `syscall/ns.rs`): 새로 만들 수 있는 것은 UTS 네임스페이스(호스트 이름과 도메인 이름)와 IPC 네임스페이스(System V 메시지 큐·세마포어·공유 메모리, POSIX 메시지 큐)다.
   - Linux처럼 스레드마다 네임스페이스가 있다. 스레드가 만든 스레드와 프로세스는 같은 곳에서 시작한다. `/proc/sys/kernel/hostname`은 읽는 프로세스의 첫 스레드 것을 보인다.
-  - `unshare(CLONE_NEWUTS)`는 `CAP_SYS_ADMIN`이 있어야 하고, 지금 이름을 그대로 가진 새 네임스페이스로 옮긴다. 다른 `CLONE_NEW*`는 `EINVAL`이다(그 네임스페이스 없이 빌드한 Linux와 같다). `CLONE_FS`, `CLONE_FILES`와 스레드가 나눠 쓰는 것의 플래그는 스레드가 하나면 할 일이 없고, 여럿이면 `EINVAL`이다. Linux는 스레드가 여럿이어도 디스크립터 표와 작업 디렉터리를 떼어 주지만 여기서는 그 둘이 프로세스의 것이다. `CLONE_SYSVSEM`은 받기만 하고 `SEM_UNDO`를 되돌리지 않는다.
+  - `unshare(CLONE_NEWUTS)`는 `CAP_SYS_ADMIN`이 있어야 하고, 지금 이름을 그대로 가진 새 네임스페이스로 옮긴다. `unshare(CLONE_NEWIPC)`는 빈 네임스페이스로 옮긴다. 키와 id는 그 안에서만 통하고, id는 네임스페이스가 달라도 겹치지 않는다(Linux는 네임스페이스마다 따로 센다). 스레드도 열린 파일도 남지 않은 IPC 네임스페이스는 끝나고, 그 안의 큐와 세마포어는 없어지며 공유 메모리는 붙어 있는 프로세스가 뗄 때 없어진다. 다른 `CLONE_NEW*`는 `EINVAL`이다(그 네임스페이스 없이 빌드한 Linux와 같다). `CLONE_FS`, `CLONE_FILES`와 스레드가 나눠 쓰는 것의 플래그는 스레드가 하나면 할 일이 없고, 여럿이면 `EINVAL`이다. Linux는 스레드가 여럿이어도 디스크립터 표와 작업 디렉터리를 떼어 주지만 여기서는 그 둘이 프로세스의 것이다. `CLONE_SYSVSEM`은 받기만 하고 `SEM_UNDO`를 되돌리지 않는다.
   - `/proc/<pid>/ns`에는 Linux와 같은 열 개의 링크가 있다. 부팅 때부터 있는 네임스페이스의 번호는 Linux의 고정 번호다(`uts:[4026531838]` 등). 링크를 열면 네임스페이스의 파일이고, 열려 있는 동안 그 네임스페이스는 스레드가 없어도 남는다.
-  - `setns`는 네임스페이스의 파일이나 pidfd를 받는다. `CAP_SYS_ADMIN`이 있어야 한다. UTS가 아닌 것은 모두가 같은 곳에 있으므로 들어가도 달라지는 것이 없고, 사용자 네임스페이스는 Linux처럼 `EINVAL`이다.
-  - 없는 것: PID, 마운트, IPC, 네트워크, 사용자, cgroup, 시간 네임스페이스, `clone`의 `CLONE_NEW*`, `ioctl(NS_GET_*)`. 네임스페이스의 파일은 nsfs가 아니라 anon inode의 파일시스템에 있다.
+  - `setns`는 네임스페이스의 파일이나 pidfd를 받는다. `CAP_SYS_ADMIN`이 있어야 한다. UTS와 IPC가 아닌 것은 모두가 같은 곳에 있으므로 들어가도 달라지는 것이 없고, 사용자 네임스페이스는 Linux처럼 `EINVAL`이다.
+  - 없는 것: PID, 마운트, 네트워크, 사용자, cgroup, 시간 네임스페이스, `clone`의 `CLONE_NEW*`, `ioctl(NS_GET_*)`. 네임스페이스의 파일은 nsfs가 아니라 anon inode의 파일시스템에 있다.
 - fanotify(`file/fanotify.rs`, `vfs/fanwatch.rs`, `syscall/fanotify.rs`): 파일을 핸들로 알리는 그룹만 있다(`FAN_REPORT_FID`, `FAN_REPORT_DIR_FID`, `FAN_REPORT_NAME`). 사건에는 디스크립터가 없고(`FAN_NOFD`) `fanotify_event_info_fid` 레코드가 뒤따른다. 핸들은 `name_to_handle_at`이 주는 것과 같다.
   - 권한 없는 사용자도 이런 그룹을 만들고 파일과 디렉터리에 마크를 건다(Linux 5.13부터와 같다). 남이 한 일의 pid는 0으로 온다. 파일시스템 마크(`FAN_MARK_FILESYSTEM`), `FAN_REPORT_TID`, `FAN_UNLIMITED_QUEUE`는 `CAP_SYS_ADMIN`이 있어야 한다.
   - 사건이 누구에게 가는지는 Linux `fanotify_group_event_mask`를 따른다. 그룹마다 사건 하나가 가고, 파일의 마크, 디렉터리의 마크(`FAN_EVENT_ON_CHILD`), 파일시스템의 마크가 청한 비트를 합친 뒤 무시 마스크의 비트를 뺀다. 디렉터리가 대상인 사건은 `FAN_ONDIR`이 있는 마크에만 간다. 항목이 생기고 없어지고 옮겨지는 사건은 디렉터리의 사건이다.
