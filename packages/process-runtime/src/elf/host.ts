@@ -2423,6 +2423,22 @@ const IPC = {
   MSQID: 120,
   SEMID: 88,
   SHMID: 112,
+  /** `IPC_INFO`, and the commands of `msgctl`, `shmctl` and `semctl` that write what is in use or take an index. */
+  INFO: 3,
+  MSG_STAT: 11,
+  MSG_INFO: 12,
+  MSG_STAT_ANY: 13,
+  SHM_STAT: 13,
+  SHM_INFO: 14,
+  SHM_STAT_ANY: 15,
+  SEM_STAT: 18,
+  SEM_INFO: 19,
+  SEM_STAT_ANY: 20,
+  /** `struct msginfo`, `struct seminfo`, `struct shminfo64` and `struct shm_info`. */
+  MSGINFO: 32,
+  SEMINFO: 40,
+  SHMINFO: 72,
+  SHM_INFO_SIZE: 48,
   SHM_RDONLY: 0o10000,
   SHM_RND: 0o20000,
   SHM_REMAP: 0o40000,
@@ -2456,12 +2472,17 @@ function msgrcv(host: ElfHost): number {
   );
 }
 
-/** `msgctl` and `shmctl`: `IPC_SET` reads the structure of `size` bytes at the third argument and `IPC_STAT` writes it. */
-function control(host: ElfHost, nr: number, size: number): number {
+/**
+ * `msgctl` and `shmctl`: `IPC_SET` reads the structure of `size` bytes at the third argument and
+ * `IPC_STAT` writes it. `written` has the other commands that write, with how many bytes: the
+ * `*_STAT` ones that take an index, and the `*_INFO` ones with a structure of their own.
+ */
+function control(host: ElfHost, nr: number, size: number, written: ReadonlyMap<number, number>): number {
   const [command, buffer] = [host.int(1) & ~IPC.IPC_64, host.ptr(2)];
   const set = command === IPC.SET ? host.span(buffer, size) : new Uint8Array(0);
-  const outs: Out[] = command === IPC.STAT ? [{ addr: buffer, length: size, written: "all", unit: 1 }] : [];
-  if (command === IPC.STAT) host.span(buffer, size);
+  const length = command === IPC.STAT ? size : (written.get(command) ?? 0);
+  const outs: Out[] = length > 0 ? [{ addr: buffer, length, written: "all", unit: 1 }] : [];
+  if (length > 0) host.span(buffer, length);
   return host.invoke(nr, [host.int(0), command, input(set), set.byteLength, output(size)], outs);
 }
 
@@ -2536,12 +2557,18 @@ function semctl(host: ElfHost): number {
     new DataView(value.buffer).setInt32(0, host.int(3), true);
     return call(value, []);
   }
-  if (command !== IPC.STAT && command !== IPC.SET && command !== IPC.GETALL && command !== IPC.SETALL) {
+  const stats = command === IPC.STAT || command === IPC.SEM_STAT || command === IPC.SEM_STAT_ANY;
+  const infos = command === IPC.INFO || command === IPC.SEM_INFO;
+  if (!stats && !infos && command !== IPC.SET && command !== IPC.GETALL && command !== IPC.SETALL) {
     return call(none, []);
   }
   const buffer = host.ptr(3);
+  if (infos) {
+    host.span(buffer, IPC.SEMINFO);
+    return call(none, [{ addr: buffer, length: IPC.SEMINFO, written: "all", unit: 1 }]);
+  }
   if (command === IPC.SET) return call(host.span(buffer, IPC.SEMID), []);
-  if (command === IPC.STAT) {
+  if (stats) {
     host.span(buffer, IPC.SEMID);
     return call(none, [{ addr: buffer, length: IPC.SEMID, written: "all", unit: 1 }]);
   }
@@ -2837,11 +2864,39 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.msgget, pass(NR.msgget, "i", "i")],
   [NR.msgsnd, msgsnd],
   [NR.msgrcv, msgrcv],
-  [NR.msgctl, (host) => control(host, NR.msgctl, IPC.MSQID)],
+  [
+    NR.msgctl,
+    (host) =>
+      control(
+        host,
+        NR.msgctl,
+        IPC.MSQID,
+        new Map([
+          [IPC.INFO, IPC.MSGINFO],
+          [IPC.MSG_INFO, IPC.MSGINFO],
+          [IPC.MSG_STAT, IPC.MSQID],
+          [IPC.MSG_STAT_ANY, IPC.MSQID]
+        ])
+      )
+  ],
   [NR.shmget, pass(NR.shmget, "i", "l", "i")],
   [NR.shmat, shmat],
   [NR.shmdt, shmdt],
-  [NR.shmctl, (host) => control(host, NR.shmctl, IPC.SHMID)],
+  [
+    NR.shmctl,
+    (host) =>
+      control(
+        host,
+        NR.shmctl,
+        IPC.SHMID,
+        new Map([
+          [IPC.INFO, IPC.SHMINFO],
+          [IPC.SHM_INFO, IPC.SHM_INFO_SIZE],
+          [IPC.SHM_STAT, IPC.SHMID],
+          [IPC.SHM_STAT_ANY, IPC.SHMID]
+        ])
+      )
+  ],
   [NR.semget, pass(NR.semget, "i", "i", "i")],
   [NR.semctl, semctl],
   [NR.semop, (host) => semop(host, false)],

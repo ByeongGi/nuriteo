@@ -702,3 +702,108 @@ fn a_memfd_made_for_it_is_sealed_against_shrinking_growing_and_writing() {
         errno(Errno::EINVAL)
     );
 }
+
+/// `msgctl`, `shmctl` (`stat` at 4) or `semctl` (`out` at 5) with a command that writes.
+fn info(kernel: &mut Kernel, task: TaskId, number: u32, id: i64, command: i64) -> (i64, Vec<u8>) {
+    let mut frame = FrameBuilder::new(number, 1);
+    if number == nr::SEMCTL {
+        frame
+            .arg(0, id)
+            .arg(1, 0)
+            .arg(2, command)
+            .input(3, &[])
+            .arg(4, 0)
+            .output(5, 512);
+    } else {
+        let size = if number == nr::MSGCTL { 120 } else { 112 };
+        frame
+            .arg(0, id)
+            .arg(1, command)
+            .input(2, &[])
+            .arg(3, 0)
+            .output(4, size);
+    }
+    call(kernel, task, &frame)
+}
+
+#[test]
+fn the_info_commands_tell_the_limits_and_what_is_in_use_as_ipcs_asks() {
+    const IPC_INFO: i64 = 3;
+    const MSG_STAT: i64 = 11;
+    const MSG_INFO: i64 = 12;
+    const MSG_STAT_ANY: i64 = 13;
+    const SEM_STAT: i64 = 18;
+    const SEM_INFO: i64 = 19;
+    const SHM_STAT: i64 = 13;
+    const SHM_INFO: i64 = 14;
+    let (mut kernel, _, one, two, _) = boot();
+    let kernel = &mut kernel;
+    let int = |bytes: &[u8], field: usize| {
+        i32::from_le_bytes(bytes[field * 4..field * 4 + 4].try_into().expect("four"))
+    };
+    let long = |bytes: &[u8], field: usize| {
+        u64::from_le_bytes(bytes[field * 8..field * 8 + 8].try_into().expect("eight"))
+    };
+
+    // Nothing made: the limits, and index 0 as the highest.
+    let (highest, limits) = info(kernel, one, nr::MSGCTL, 0, IPC_INFO);
+    assert_eq!(highest, 0);
+    assert_eq!(
+        (int(&limits, 2), int(&limits, 3), int(&limits, 4)),
+        (8192, 16384, 32000),
+        "msgmax, msgmnb, msgmni"
+    );
+
+    // A queue no one reads, with a message; a set; a segment.
+    let queue = raw(kernel, one, nr::MSGGET, &[7, IPC_CREAT | 0o200]);
+    assert_eq!(
+        done(kernel.submit(one, Slot::Sync, send(queue, 1, b"hello", 0))).ret,
+        0
+    );
+    let set = raw(kernel, one, nr::SEMGET, &[8, 3, IPC_CREAT | 0o644]);
+    let segment = raw(kernel, one, nr::SHMGET, &[9, 5000, IPC_CREAT | 0o644]);
+    assert!(queue >= 0 && set > queue && segment > set);
+
+    let (highest, used) = info(kernel, two, nr::MSGCTL, 0, MSG_INFO);
+    assert_eq!(highest, queue);
+    assert_eq!((int(&used, 0), int(&used, 1), int(&used, 6)), (1, 1, 5));
+    let (highest, used) = info(kernel, two, nr::SEMCTL, 0, SEM_INFO);
+    assert_eq!(highest, set);
+    assert_eq!(
+        (int(&used, 7), int(&used, 9)),
+        (1, 3),
+        "sets and semaphores"
+    );
+    let (_, limits) = info(kernel, two, nr::SEMCTL, 0, IPC_INFO);
+    assert_eq!(
+        (int(&limits, 1), int(&limits, 4), int(&limits, 5)),
+        (32000, 256, 500)
+    );
+    let (highest, used) = info(kernel, two, nr::SHMCTL, 0, SHM_INFO);
+    assert_eq!(highest, segment);
+    assert_eq!((int(&used, 0), long(&used, 1), long(&used, 2)), (1, 2, 2));
+    let (_, limits) = info(kernel, two, nr::SHMCTL, 0, IPC_INFO);
+    assert_eq!(
+        (long(&limits, 1), long(&limits, 2)),
+        (1, 4096),
+        "shmmin, shmmni"
+    );
+
+    // By index, which returns the id: with the permission IPC_STAT asks, or with none.
+    assert_eq!(
+        info(kernel, two, nr::MSGCTL, queue, MSG_STAT).0,
+        errno(Errno::EACCES)
+    );
+    let (id, stat) = info(kernel, two, nr::MSGCTL, queue, MSG_STAT_ANY);
+    assert_eq!(
+        (id, int(&stat, 0), long(&stat, 9)),
+        (queue, 7, 5),
+        "key, bytes"
+    );
+    assert_eq!(info(kernel, two, nr::SEMCTL, set, SEM_STAT).0, set);
+    assert_eq!(info(kernel, two, nr::SHMCTL, segment, SHM_STAT).0, segment);
+    assert_eq!(
+        info(kernel, two, nr::SHMCTL, segment + 1, SHM_STAT).0,
+        errno(Errno::EINVAL)
+    );
+}

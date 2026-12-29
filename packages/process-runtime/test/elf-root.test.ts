@@ -357,6 +357,33 @@ ionice -c 2 -n 3 ionice; ionice -c 3 ionice; ionice
   );
   console.log("  ok unshare gives a shell a host name of its own and nsenter goes in; ionice sets a priority");
 
+  // ipcs lists what System V IPC holds, by the commands that walk every object; a new IPC
+  // namespace has none of it, and ipcrm removes by key.
+  const IPCS = `cat > /tmp/mk.c <<'X'
+#include <sys/ipc.h>
+#include <sys/msg.h>
+#include <sys/sem.h>
+#include <sys/shm.h>
+int main(void) {
+  struct { long type; char text[5]; } message = {1, "hello"};
+  int queue = msgget(0x11, IPC_CREAT | 0644);
+  msgsnd(queue, &message, 5, 0);
+  return semget(0x22, 3, IPC_CREAT | 0600) < 0 || shmget(0x33, 8192, IPC_CREAT | 0640) < 0;
+}
+X
+gcc /tmp/mk.c -o /tmp/mk && /tmp/mk
+ipcs | awk '/^0x/ { print $1, $3, $4, $5, $6 }'
+ipcs -u | grep -E 'used space|pages allocated|allocated semaphores'
+unshare -i ipcs | grep -c '^0x'
+ipcrm -Q 0x11 -S 0x22 -M 0x33; ipcs | grep -c '^0x'; true
+`;
+  assert.equal(
+    await run(root, ["sh", "-c", IPCS], "/bin/sh"),
+    "0x00000011 root 644 5 1\n0x00000033 root 640 8192 0\n0x00000022 root 600 3 \n" +
+      "used space = 5 bytes\npages allocated 2\nallocated semaphores = 3\n0\n0\n"
+  );
+  console.log("  ok ipcs lists the queues, segments and sets with what they hold; ipcrm removes them");
+
   // What the tools of administration read: the interfaces, /proc/sys, /proc/net and /sys.
   assert.equal(
     await run(

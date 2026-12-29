@@ -1341,7 +1341,7 @@ export type Sys = {
   mq_notify(mqdes: number, sevp: Uint8Array): void;
   mq_getsetattr(mqdes: number, newattr: Uint8Array): Uint8Array;
   msgget(key: number, msgflg: number): number;
-  msgctl(msqid: number, cmd: number, set: Uint8Array): Uint8Array;
+  msgctl(msqid: number, cmd: number, set: Uint8Array): { readonly index: number; readonly stat: Uint8Array };
   msgrcv(msqid: number, msgsz: number, msgtyp: number, msgflg: number): { readonly mtext: Uint8Array; readonly mtype: bigint };
   msgsnd(msqid: number, mtype: number, mtext: Uint8Array, msgflg: number): void;
   semget(key: number, nsems: number, semflg: number): number;
@@ -1349,7 +1349,7 @@ export type Sys = {
   semtimedop(semid: number, sops: Uint8Array, timeout: Timespec | null): void;
   semop(semid: number, sops: Uint8Array): void;
   shmget(key: number, size: number, shmflg: number): number;
-  shmctl(shmid: number, cmd: number, set: Uint8Array): Uint8Array;
+  shmctl(shmid: number, cmd: number, set: Uint8Array): { readonly index: number; readonly stat: Uint8Array };
   shmat(shmid: number, shmflg: number): number;
   shmdt(shmid: number): void;
   socket(domain: number, type: number, protocol: number): number;
@@ -2571,7 +2571,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       const set_ = fitBytes(set, room - 120);
       return [msqid, cmd, input(set_), set_.byteLength, output(120)];
     },
-    (result) => outputAt(result, 0).slice()
+    (result) => ({ index: result.value, stat: outputAt(result, 0).slice() }),
+    {
+      index: 2,
+      rest: ([msqid, cmd, set], n) => {
+        const left = advanceBytes(set, n);
+        return left === undefined ? undefined : [msqid, cmd, left];
+      }
+    }
   ),
   msgrcv: spec<Sys["msgrcv"]>(
     188,
@@ -2637,7 +2644,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       const set_ = fitBytes(set, room - 112);
       return [shmid, cmd, input(set_), set_.byteLength, output(112)];
     },
-    (result) => outputAt(result, 0).slice()
+    (result) => ({ index: result.value, stat: outputAt(result, 0).slice() }),
+    {
+      index: 2,
+      rest: ([shmid, cmd, set], n) => {
+        const left = advanceBytes(set, n);
+        return left === undefined ? undefined : [shmid, cmd, left];
+      }
+    }
   ),
   shmat: spec<Sys["shmat"]>(
     196,
