@@ -38,6 +38,10 @@ impl Cx<'_> {
     /// `RLIMIT_NPROC`: a user whose threads already number the soft limit starts no process;
     /// root does. Linux counts the threads of the real user, as here.
     fn may_start_a_process(&self) -> Result<(), Errno> {
+        // A PID namespace whose init ended takes no process, which Linux says so.
+        if self.proc().pid_ns_children.ended() {
+            return Err(Errno::ENOMEM);
+        }
         // The control group's limit holds root back too.
         if !self.tasks.cgroup_has_room(self.pid) {
             return Err(Errno::EAGAIN);

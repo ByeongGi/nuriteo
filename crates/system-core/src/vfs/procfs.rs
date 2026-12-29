@@ -2,6 +2,7 @@
 //! is made of the same nodes: the few of its files that say how many CPUs there are.
 
 use std::fmt::Write;
+use std::rc::Rc;
 
 use super::cgroupfs::CgFile;
 use super::{Attr, Backing, DevNumber, DirEntry, FileType, Fs, Link, PTS_MAJOR, Walker};
@@ -456,8 +457,23 @@ impl Walker<'_> {
     pub(super) fn proc_name(&self, node: ProcNode) -> Vec<u8> {
         match node {
             ProcNode::Cgroup(group, CgFile::Dir) => self.cg_name(group),
+            // A process by the number the reader knows it by.
+            ProcNode::Pid(pid, PidNode::Dir) => {
+                self.viewer().number(pid.as_u32()).to_string().into_bytes()
+            }
             _ => node.name(),
         }
+    }
+
+    /// The PID namespace of the reader, whose numbers `/proc` shows: the processes that are
+    /// seen from there, each by its number there. Linux shows the namespace of whoever
+    /// mounted the `/proc`; here it is the reader's, whichever `/proc` it reads.
+    pub(super) fn viewer(&self) -> Rc<crate::task::ns::PidNs> {
+        let reader = self
+            .tasks
+            .get(self.pid)
+            .or_else(|| self.tasks.get(Pid::INIT));
+        Rc::clone(&reader.expect("init lives").pid_ns)
     }
 
     fn process(&self, pid: Pid) -> Option<&Process> {
@@ -559,7 +575,7 @@ impl Walker<'_> {
                 if let Some(fixed) = Fixed::child(PROC, name) {
                     return Some(ProcNode::Fixed(fixed));
                 }
-                let pid = Pid::new(parse_number(name)?);
+                let pid = Pid::new(self.viewer().named(parse_number(name)?));
                 self.process(pid)?;
                 Some(ProcNode::Pid(pid, PidNode::Dir))
             }
@@ -609,12 +625,19 @@ impl Walker<'_> {
                 .into_iter()
                 .chain(INFOS.iter().map(|(_, info)| ProcNode::Info(*info)))
                 .chain(Fixed::children(PROC).map(ProcNode::Fixed))
-                .chain(
-                    self.tasks
-                        .processes()
-                        .map(|process| ProcNode::Pid(process.pid, PidNode::Dir)),
-                )
                 .map(entry)
+                .chain({
+                    let viewer = self.viewer();
+                    let seen = self.tasks.processes().filter_map(move |process| {
+                        let node = ProcNode::Pid(process.pid, PidNode::Dir);
+                        let number = viewer.number(process.pid.as_u32());
+                        (number != 0).then(|| DirEntry {
+                            name: number.to_string().into_bytes(),
+                            ..entry(node)
+                        })
+                    });
+                    seen.collect::<Vec<_>>()
+                })
                 .collect(),
             ProcNode::Pid(pid, PidNode::Dir) => PID_ENTRIES
                 .iter()
@@ -656,7 +679,8 @@ impl Walker<'_> {
         let ProcNode::Pid(pid, entry) = node else {
             return match node {
                 ProcNode::SelfLink => {
-                    Some(Ok(Link::Path(self.pid.as_u32().to_string().into_bytes())))
+                    let own = self.viewer().number(self.pid.as_u32());
+                    Some(Ok(Link::Path(own.to_string().into_bytes())))
                 }
                 ProcNode::MountsLink => Some(Ok(Link::Path(b"self/mounts".to_vec()))),
                 ProcNode::Root
@@ -683,6 +707,10 @@ impl Walker<'_> {
                     super::NsKind::Uts => self.tasks.uts_of(pid).ino,
                     super::NsKind::Ipc => self.tasks.ipc_of(pid).ino,
                     super::NsKind::Mnt => self.process(pid).map_or(0, |process| process.mnt.ino),
+                    super::NsKind::Pid => self.process(pid).map_or(0, |process| process.pid_ns.ino),
+                    super::NsKind::PidForChildren => self
+                        .process(pid)
+                        .map_or(0, |process| process.pid_ns_children.ino),
                     other => other.boot_ino(),
                 };
                 Link::Jump(super::Vnode::Anon(super::AnonNode::Ns(kind.of(), ino)))
@@ -815,7 +843,8 @@ impl Walker<'_> {
             };
             (
                 device.encode(),
-                pty.pgrp.map_or(0, |pgrp| i64::from(pgrp.as_u32())),
+                pty.pgrp
+                    .map_or(0, |pgrp| i64::from(self.viewer().number(pgrp.as_u32()))),
             )
         });
         let queued = self
@@ -840,6 +869,7 @@ impl Walker<'_> {
             tpgid,
             queued,
             cpus: info.cpus,
+            viewer: self.viewer(),
         }
     }
 }
@@ -895,6 +925,8 @@ struct Facts<'a> {
     /// Signals queued for the process's user.
     queued: usize,
     cpus: u32,
+    /// The PID namespace of the reader, by whose numbers the processes are named.
+    viewer: Rc<crate::task::ns::PidNs>,
 }
 
 impl Facts<'_> {
@@ -925,6 +957,27 @@ impl Facts<'_> {
 
     fn caught(&self) -> SigSet {
         self.handled(|handler| matches!(handler, Handler::Catch(_)))
+    }
+
+    /// The number the reader knows `pid` by; 0 for one it does not see.
+    fn seen(&self, pid: Pid) -> u32 {
+        self.viewer.number(pid.as_u32())
+    }
+
+    /// The numbers of `pid` from the reader's PID namespace down to the one the process is
+    /// in, as the `NS` lines of `status` list them.
+    fn nested(&self, pid: Pid) -> String {
+        let mut chain = Vec::new();
+        let mut at = Some(&self.process.pid_ns);
+        while let Some(ns) = at {
+            chain.push(ns.number(pid.as_u32()).to_string());
+            if ns.ino == self.viewer.ino {
+                break;
+            }
+            at = ns.parent.as_ref();
+        }
+        chain.reverse();
+        chain.join("\t")
     }
 
     /// The name of the process: that of its first thread.
@@ -979,12 +1032,12 @@ impl Facts<'_> {
             Life::Running | Life::Stopped => 0,
         };
         let fields: [String; 52] = [
-            process.pid.as_u32().to_string(),
+            self.seen(process.pid).to_string(),
             format!("({})", String::from_utf8_lossy(&self.comm())),
             self.state.letter().to_string(),
-            process.parent.as_u32().to_string(),
-            process.pgid.as_u32().to_string(),
-            process.sid.as_u32().to_string(),
+            self.seen(process.parent).to_string(),
+            self.seen(process.pgid).to_string(),
+            self.seen(process.sid).to_string(),
             self.tty_nr.to_string(),
             self.tpgid.to_string(),
             "4194304".to_string(),
@@ -1041,7 +1094,7 @@ impl Facts<'_> {
     /// zombie, as Linux leaves it out for a task without memory.
     fn status(&self) -> String {
         let process = self.process;
-        let pid = process.pid.as_u32();
+        let pid = self.seen(process.pid);
         let cred = process.cred;
         let caps = cred.caps;
         let mut out = String::new();
@@ -1057,7 +1110,7 @@ impl Facts<'_> {
         line("Tgid", &pid);
         line("Ngid", &0);
         line("Pid", &pid);
-        line("PPid", &process.parent.as_u32());
+        line("PPid", &self.seen(process.parent));
         line("TracerPid", &0);
         let (uid, gid) = (cred.uid, cred.gid);
         line(
@@ -1071,10 +1124,10 @@ impl Facts<'_> {
         line("FDSize", &self.fd_size());
         let groups: Vec<String> = cred.groups.as_slice().iter().map(u32::to_string).collect();
         line("Groups", &format!("{} ", groups.join(" ")));
-        line("NStgid", &pid);
-        line("NSpid", &pid);
-        line("NSpgid", &process.pgid.as_u32());
-        line("NSsid", &process.sid.as_u32());
+        line("NStgid", &self.nested(process.pid));
+        line("NSpid", &self.nested(process.pid));
+        line("NSpgid", &self.nested(process.pgid));
+        line("NSsid", &self.nested(process.sid));
         line("Kthread", &0);
         if let Some((size, rss)) = self.memory_kb() {
             let kb = |value: u64| format!("{value:>8} kB");

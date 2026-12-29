@@ -571,6 +571,7 @@ impl Cx<'_> {
             a.stat[28..30].copy_from_slice(&u16::MAX.to_le_bytes());
             return Ok(i64::from(mine().map(|(id, _)| *id).max().unwrap_or(0)));
         }
+        let viewer = std::rc::Rc::clone(&self.proc().pid_ns);
         let queue = self
             .ipc
             .queues
@@ -590,7 +591,9 @@ impl Cx<'_> {
                 put(a.stat, PERM_SIZE + 24, count(queue.bytes));
                 put(a.stat, PERM_SIZE + 32, count(queue.messages.len()));
                 put(a.stat, PERM_SIZE + 40, count(queue.limit));
-                let pids = i64::from(queue.sender) | i64::from(queue.receiver) << 32;
+                let (sender, receiver) =
+                    (viewer.number(queue.sender), viewer.number(queue.receiver));
+                let pids = i64::from(sender) | i64::from(receiver) << 32;
                 put(a.stat, PERM_SIZE + 48, pids);
                 if a.cmd != IPC_STAT {
                     return Ok(i64::from(a.msqid));
@@ -802,6 +805,7 @@ impl Cx<'_> {
             put_ints(a.out, &limits);
             return Ok(i64::from(mine().map(|(id, _)| *id).max().unwrap_or(0)));
         }
+        let viewer = std::rc::Rc::clone(&self.proc().pid_ns);
         let set = self
             .ipc
             .sets
@@ -832,7 +836,7 @@ impl Cx<'_> {
         };
         match a.cmd {
             GETVAL => return Ok(i64::from(set.semaphores[index].value)),
-            GETPID => return Ok(i64::from(set.semaphores[index].pid)),
+            GETPID => return Ok(i64::from(viewer.number(set.semaphores[index].pid))),
             GETNCNT => return Ok(waiting(set, Awaits::Increase)),
             GETZCNT => return Ok(waiting(set, Awaits::Zero)),
             GETALL => {
@@ -1044,6 +1048,7 @@ impl Cx<'_> {
             }
             return Ok(i64::from(mine().map(|(id, _)| *id).max().unwrap_or(0)));
         }
+        let viewer = std::rc::Rc::clone(&self.proc().pid_ns);
         let segment = self
             .ipc
             .segments
@@ -1066,7 +1071,8 @@ impl Cx<'_> {
                 put(a.stat, PERM_SIZE + 8, segment.attached_at);
                 put(a.stat, PERM_SIZE + 16, segment.detached_at);
                 put(a.stat, PERM_SIZE + 24, segment.changed);
-                let pids = i64::from(segment.creator) | i64::from(segment.last) << 32;
+                let (creator, last) = (viewer.number(segment.creator), viewer.number(segment.last));
+                let pids = i64::from(creator) | i64::from(last) << 32;
                 put(a.stat, PERM_SIZE + 32, pids);
                 put(a.stat, PERM_SIZE + 40, i64::from(attached));
                 if a.cmd != IPC_STAT {

@@ -225,12 +225,13 @@ impl Cx<'_> {
             return Err(Stop::Block(vec![key]));
         }
         let reader = self.pid.as_u32();
+        let viewer = Rc::clone(&self.proc().pid_ns);
         let mut total = 0;
         for buf in bufs.iter_mut() {
             if queue.is_empty() {
                 break;
             }
-            match queue.read(buf, reader) {
+            match queue.read(buf, reader, |pid| viewer.number(pid)) {
                 Ok(n) => total += n,
                 Err(errno) if total == 0 => return Err(errno.into()),
                 Err(_) => break,

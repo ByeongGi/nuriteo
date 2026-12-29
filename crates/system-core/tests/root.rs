@@ -1254,8 +1254,8 @@ fn proc_sys_and_the_devices_are_mounted_in_a_second_place_for_a_new_root() {
     assert_eq!(mount(kernel, root, "/tmp/new/pts", "devpts", 0, options), 0);
     assert_eq!(
         mount(kernel, root, "/proc", "proc", 0, None),
-        errno(Errno::EBUSY),
-        "not on itself"
+        0,
+        "on itself it is what is there, as `unshare --mount-proc` asks"
     );
 
     // The same files, by the new names.

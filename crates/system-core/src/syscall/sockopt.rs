@@ -192,7 +192,7 @@ impl Cx<'_> {
                     let cred = s.peer_cred;
                     let mut bytes = vec![0; Ucred::SIZE];
                     Ucred {
-                        pid: cred.map_or(0, |cred| cred.pid.cast_signed()),
+                        pid: cred.map_or(0, |cred| self.pid_out(cred.pid).cast_signed()),
                         uid: cred.map_or(NO_ID, |cred| cred.uid),
                         gid: cred.map_or(NO_ID, |cred| cred.gid),
                     }

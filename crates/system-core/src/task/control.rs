@@ -34,6 +34,38 @@ pub(crate) struct Sys<'k> {
     pub(crate) ipc: &'k mut Ipc,
 }
 
+/// Whether `si_pid` of `info` is a process: the sender of a signal that a process sent, or
+/// the child `SIGCHLD` is about. In the others the same bytes are a timer or an address.
+fn names_sender(signal: Signal, info: &Siginfo) -> bool {
+    const SI_MESGQ: i32 = -3;
+    let sent = [
+        sig::SI_USER.cast_signed(),
+        sig::SI_QUEUE,
+        sig::SI_TKILL,
+        SI_MESGQ,
+    ];
+    sent.contains(&info.si_code) || (signal == Signal::CHLD && info.si_code > 0)
+}
+
+/// Whether the signal is the fault of the thread it is sent to: an instruction of its own
+/// that could not go on.
+fn is_fault(signal: Signal, info: &Siginfo) -> bool {
+    info.si_code > 0
+        && FAULTS
+            .iter()
+            .any(|fault| fault.cast_signed() == signal.raw())
+}
+
+/// The signals a thread's own instruction can bring on it.
+const FAULTS: [u32; 6] = [
+    sig::SIGSEGV,
+    sig::SIGBUS,
+    sig::SIGILL,
+    sig::SIGFPE,
+    sig::SIGTRAP,
+    sig::SIGSYS,
+];
+
 /// A signal the runner must deliver: its `siginfo`, the action it runs under, and the mask to
 /// restore when the handler returns.
 #[derive(Debug, Clone, Copy)]
@@ -59,6 +91,37 @@ impl Sys<'_> {
         };
         if pid == Pid::INIT {
             return;
+        }
+        // The init of a PID namespace gets only the signals it has a handler for. Nothing in
+        // its namespace ends or stops it; from outside `SIGKILL` and `SIGSTOP` do, and a fault
+        // of its own ends it as any process.
+        // One it blocks is kept: it may take it with `sigtimedwait`, or have a handler by the
+        // time it lets it in.
+        let waits = task
+            .or_else(|| process.tasks.first().copied())
+            .and_then(|task| self.tasks.task(task))
+            .is_some_and(|task| task.mask.has(signal));
+        let forced = signal == Signal::KILL || signal == Signal::STOP;
+        if process.pid_ns.init() == Some(pid.as_u32())
+            && process.actions.get(signal).handler == Handler::Default
+            && !is_fault(signal, &info)
+            && (forced || !waits)
+        {
+            let inside = names_sender(signal, &info)
+                && self
+                    .tasks
+                    .get(Pid::new(info.si_pid.cast_unsigned()))
+                    .is_some_and(|sender| process.pid_ns.holds(&sender.pid_ns));
+            if inside || (signal != Signal::KILL && signal != Signal::STOP) {
+                return;
+            }
+        }
+        // The sender, as the one that gets the signal knows it: its number in that one's PID
+        // namespace, and 0 for a sender that is not seen from there.
+        let mut info = info;
+        if !process.pid_ns.is_boot() && names_sender(signal, &info) {
+            let sender = process.pid_ns.number(info.si_pid.cast_unsigned());
+            info.si_pid = sender.cast_signed();
         }
         if signal == Signal::KILL {
             self.exit(pid, ExitStatus::Signaled(signal));
@@ -150,9 +213,17 @@ impl Sys<'_> {
             let Some((task, signal)) = self.next_default(pid) else {
                 break;
             };
+            // The init of a PID namespace is not ended or stopped by a signal it has no
+            // handler for, but by its own fault and by a `SIGSTOP` that got to it.
+            let shielded = process.pid_ns.init() == Some(pid.as_u32())
+                && signal != Signal::STOP
+                && !FAULTS
+                    .iter()
+                    .any(|fault| fault.cast_signed() == signal.raw());
             self.dequeue(task, signal);
             match signal.default_action() {
                 DefaultAction::Ignore | DefaultAction::Continue => {}
+                _ if shielded => {}
                 DefaultAction::Terminate | DefaultAction::Core => {
                     self.exit(pid, ExitStatus::Signaled(signal));
                     return;
@@ -529,6 +600,16 @@ impl Sys<'_> {
         if process.is_zombie() || pid == Pid::INIT {
             return;
         }
+        // The init of a PID namespace takes the namespace with it: nothing starts there any
+        // more, and what is in it, and in the namespaces under it, is killed.
+        if process.pid_ns.init() == Some(pid.as_u32()) {
+            let ns = Rc::clone(&process.pid_ns);
+            ns.end();
+            for other in self.tasks.in_pid_ns(&ns, pid) {
+                self.exit(other, ExitStatus::Signaled(Signal::KILL));
+            }
+        }
+        let process = self.tasks.get_mut(pid).expect("it has not ended");
         let tasks = std::mem::take(&mut process.tasks);
         let fds = std::mem::take(&mut process.fds);
         process.life = Life::Zombie(status);
@@ -603,18 +684,32 @@ impl Sys<'_> {
     /// Who the children of `pid` go to when it ends: its nearest ancestor that asked for them
     /// with `PR_SET_CHILD_SUBREAPER` and is alive, or init.
     fn reaper_of(&self, pid: Pid) -> Pid {
+        // In a PID namespace the init of the namespace is what the kernel's init is outside,
+        // and a subreaper gets only what is in its own namespace.
+        let ns = self
+            .tasks
+            .get(pid)
+            .map(|process| Rc::clone(&process.pid_ns));
+        let ns_init = ns
+            .as_ref()
+            .and_then(|ns| ns.init())
+            .map(Pid::new)
+            .filter(|init| *init != pid && self.tasks.live(*init).is_some());
         let mut at = pid;
         while let Some(process) = self.tasks.get(at) {
             let up = process.parent;
-            if up == Pid::INIT || up == at {
+            if up == Pid::INIT || up == at || Some(up) == ns_init {
                 break;
             }
-            if self.tasks.live(up).is_some_and(|parent| parent.subreaper) {
+            let reaps = self.tasks.live(up).is_some_and(|parent| {
+                parent.subreaper && ns.as_ref().is_some_and(|ns| ns.ino == parent.pid_ns.ino)
+            });
+            if reaps {
                 return up;
             }
             at = up;
         }
-        Pid::INIT
+        ns_init.unwrap_or(Pid::INIT)
     }
 
     /// Hands the children of an exiting `pid` to its subreaper, which waits for them as for
@@ -626,6 +721,7 @@ impl Sys<'_> {
         let father_pgid = self.pgid(pid);
         let father_uid = self.tasks.get(pid).expect("exiting process").cred.uid;
         let reaper = self.reaper_of(pid);
+        let father_ns = Rc::clone(&self.tasks.get(pid).expect("exiting process").pid_ns);
         for child in children {
             let entry = self.tasks.get_mut(child).expect("children exist");
             entry.parent = reaper;
@@ -642,6 +738,11 @@ impl Sys<'_> {
                 .expect("the reaper lives")
                 .children
                 .push(child);
+            // What ended with the namespace of its init has no one to be waited for by.
+            if zombie && father_ns.init() == Some(pid.as_u32()) {
+                self.tasks.remove(child);
+                continue;
+            }
             if zombie {
                 // Told of it as of a child that ended just now; init keeps none.
                 let life = &self.tasks.get(child).expect("children exist").life;

@@ -155,7 +155,7 @@ fn a_new_uts_namespace_has_names_of_its_own() {
     let first = root(&mut session);
     let kernel = &mut session.kernel;
     assert_eq!(
-        raw(kernel, first, nr::UNSHARE, &[CLONE_NEWUTS | CLONE_NEWPID]),
+        raw(kernel, first, nr::UNSHARE, &[CLONE_NEWUTS | CLONE_NEWNET]),
         errno(Errno::EINVAL)
     );
     assert_eq!(raw(kernel, first, nr::UNSHARE, &[CLONE_NEWUTS]), 0);
@@ -353,4 +353,301 @@ fn a_new_ipc_namespace_is_empty_and_its_objects_end_with_it() {
     );
     let id = raw(kernel, second, nr::MSGGET, &[77, IPC_CREAT | 0o666]);
     assert!(id > inside, "ids are not used twice: {id}");
+}
+
+/// The numeric names `getdents64` lists in `/proc` for `task`: the processes it sees.
+fn processes(kernel: &mut Kernel, task: TaskId) -> Vec<u32> {
+    let flags = open::O_RDONLY | open::O_DIRECTORY;
+    let (fd, _) = call(kernel, task, &openat("/proc", flags, 0));
+    assert!(fd >= 0);
+    let mut seen = Vec::new();
+    loop {
+        let mut getdents = FrameBuilder::new(nr::GETDENTS64, 1);
+        getdents.arg(0, fd).output(1, 8192).arg(2, 8192);
+        let (n, out) = call(kernel, task, &getdents);
+        if n <= 0 {
+            break;
+        }
+        let mut rest = &out[..usize::try_from(n).expect("positive")];
+        while !rest.is_empty() {
+            let reclen = usize::from(u16::from_le_bytes([rest[16], rest[17]]));
+            let name = &rest[19..reclen];
+            let end = name
+                .iter()
+                .position(|byte| *byte == 0)
+                .unwrap_or(name.len());
+            if let Ok(number) = String::from_utf8_lossy(&name[..end]).parse() {
+                seen.push(number);
+            }
+            rest = &rest[reclen..];
+        }
+    }
+    assert_eq!(raw(kernel, task, nr::CLOSE, &[fd]), 0);
+    seen.sort_unstable();
+    seen
+}
+
+fn contents(kernel: &mut Kernel, task: TaskId, path: &str) -> String {
+    let (fd, _) = call(kernel, task, &openat(path, open::O_RDONLY, 0));
+    assert!(fd >= 0, "{path}: {fd}");
+    let mut read = FrameBuilder::new(nr::READ, 1);
+    read.arg(0, fd).output(1, 4096).arg(2, 4096);
+    let (count, out) = call(kernel, task, &read);
+    assert_eq!(raw(kernel, task, nr::CLOSE, &[fd]), 0);
+    String::from_utf8(out[..usize::try_from(count).expect("read")].to_vec()).expect("utf8")
+}
+
+/// Forks `of`; returns the child and the pid the parent was given. `outside` is a process
+/// of the namespace from boot, which sees every process: the child is the newest it sees.
+fn fork(kernel: &mut Kernel, of: TaskId, outside: TaskId) -> (TaskId, i64) {
+    let returned = raw(kernel, of, nr::NURITEO_FORK, &[0]);
+    assert!(returned > 0, "fork: {returned}");
+    let made = *processes(kernel, outside)
+        .last()
+        .expect("a process was made");
+    (TaskId::main(Pid::from_raw(made)), returned)
+}
+
+fn exit(kernel: &mut Kernel, task: TaskId, code: i64) {
+    let mut frame = FrameBuilder::new(nr::EXIT_GROUP, 1);
+    frame.arg(0, code);
+    let _ = kernel.submit(task, system_core::wait::Slot::Sync, frame.build());
+}
+
+fn wait(kernel: &mut Kernel, task: TaskId) -> (i64, i32) {
+    const WNOHANG: i64 = 1;
+    let mut frame = FrameBuilder::new(nr::WAIT4, 1);
+    frame.arg(0, -1).output(1, 4).arg(2, WNOHANG).arg(3, 0);
+    let (pid, status) = call(kernel, task, &frame);
+    (
+        pid,
+        i32::from_le_bytes(status[..4].try_into().expect("a status")),
+    )
+}
+
+#[test]
+fn a_new_pid_namespace_numbers_its_processes_from_one_and_ends_with_its_init() {
+    const SIGTERM: i64 = 15;
+    const SIGKILL: i64 = 9;
+    const SIGSTOP: i64 = 19;
+    let mut session = Session::new();
+    let user = session.task;
+    let first = root(&mut session);
+    let other = root(&mut session);
+    let kernel = &mut session.kernel;
+    let boot = link(kernel, first, "/proc/self/ns/pid");
+    assert_eq!(boot, "pid:[4026531836]");
+
+    // Root asks for one, once; it stays where it is, and its children start in the new one.
+    assert_eq!(
+        raw(kernel, user, nr::UNSHARE, &[CLONE_NEWPID]),
+        errno(Errno::EPERM)
+    );
+    assert_eq!(raw(kernel, first, nr::UNSHARE, &[CLONE_NEWPID]), 0);
+    assert_eq!(
+        raw(kernel, first, nr::UNSHARE, &[CLONE_NEWPID]),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        raw(kernel, first, nr::GETPID, &[]),
+        i64::from(pid(kernel, first))
+    );
+    assert_eq!(link(kernel, first, "/proc/self/ns/pid"), boot);
+    let made = link(kernel, first, "/proc/self/ns/pid_for_children");
+    assert_ne!(made, boot);
+
+    // The first child is its init: pid 1, with a parent it does not see.
+    let (init, init_outside) = fork(kernel, first, first);
+    assert_eq!(
+        init_outside,
+        i64::from(pid(kernel, init)),
+        "its parent knows it by the number outside"
+    );
+    assert_eq!(raw(kernel, init, nr::GETPID, &[]), 1);
+    assert_eq!(raw(kernel, init, nr::GETTID, &[]), 1);
+    assert_eq!(raw(kernel, init, nr::GETPPID, &[]), 0);
+    assert_eq!(link(kernel, init, "/proc/self/ns/pid"), made);
+    assert_eq!(link(kernel, init, "/proc/self"), "1");
+    let (second, returned) = fork(kernel, init, first);
+    assert_eq!(returned, 2);
+    assert_eq!(raw(kernel, second, nr::GETPID, &[]), 2);
+    assert_eq!(raw(kernel, second, nr::GETPPID, &[]), 1);
+    // Its group and session are those of a process outside, which have no number here.
+    assert_eq!(raw(kernel, second, nr::GETPGID, &[0]), 0);
+    assert_eq!(raw(kernel, second, nr::GETSID, &[0]), 0);
+    assert_eq!(raw(kernel, second, nr::SETPGID, &[0, 0]), 0);
+    assert_eq!(raw(kernel, second, nr::GETPGID, &[0]), 2);
+    assert_eq!(raw(kernel, init, nr::GETPGID, &[2]), 2);
+    assert_eq!(raw(kernel, init, nr::SETSID, &[]), 1);
+    // A thread is numbered there too.
+    let thread = kernel.create_thread(second).expect("a thread");
+    assert_eq!(raw(kernel, thread, nr::GETTID, &[]), 3);
+    assert_eq!(raw(kernel, thread, nr::GETPID, &[]), 2);
+    assert_eq!(raw(kernel, second, nr::TGKILL, &[2, 3, 0]), 0);
+    assert_eq!(
+        raw(kernel, second, nr::TGKILL, &[2, 99, 0]),
+        errno(Errno::ESRCH)
+    );
+
+    // What is seen: from inside the processes of the namespace, from outside all of them.
+    assert_eq!(processes(kernel, second), [1, 2]);
+    let outside = processes(kernel, first);
+    assert!(outside.contains(&pid(kernel, init)) && outside.contains(&pid(kernel, second)));
+    assert!(outside.contains(&1) && outside.len() > 4);
+    let status = contents(kernel, second, "/proc/2/status");
+    assert!(
+        status.contains("\nPid:\t2\n") && status.contains("\nPPid:\t1\n"),
+        "{status}"
+    );
+    assert!(status.contains("\nNSpid:\t2\n"), "{status}");
+    let (init_pid, second_pid) = (pid(kernel, init), pid(kernel, second));
+    let status = contents(kernel, first, &format!("/proc/{second_pid}/status"));
+    assert!(
+        status.contains(&format!("\nPid:\t{second_pid}\n")),
+        "{status}"
+    );
+    assert!(
+        status.contains(&format!("\nPPid:\t{init_pid}\n")),
+        "{status}"
+    );
+    assert!(
+        status.contains(&format!("\nNSpid:\t{second_pid}\t2\n")),
+        "{status}"
+    );
+    assert!(contents(kernel, init, "/proc/1/stat").starts_with("1 ("));
+    assert_eq!(
+        contents(kernel, init, "/proc/1/status")
+            .matches("\nPPid:\t0\n")
+            .count(),
+        1
+    );
+    let far = i64::from(pid(kernel, first));
+    assert_eq!(
+        call(
+            kernel,
+            second,
+            &openat(&format!("/proc/{}/status", far + 50), open::O_RDONLY, 0)
+        )
+        .0,
+        errno(Errno::ENOENT)
+    );
+
+    // A process outside is not there to signal; the init is, and nothing of its namespace
+    // ends or stops it. From outside only SIGKILL and SIGSTOP do, which is tried last.
+    assert_eq!(
+        raw(kernel, second, nr::KILL, &[999, 0]),
+        errno(Errno::ESRCH)
+    );
+    assert_eq!(raw(kernel, second, nr::KILL, &[1, 0]), 0);
+    for signal in [SIGTERM, SIGKILL, SIGSTOP] {
+        assert_eq!(raw(kernel, second, nr::KILL, &[1, signal]), 0);
+        assert_eq!(raw(kernel, init, nr::GETPID, &[]), 1, "signal {signal}");
+    }
+    assert_eq!(raw(kernel, first, nr::KILL, &[init_outside, SIGTERM]), 0);
+    assert_eq!(raw(kernel, init, nr::GETPID, &[]), 1);
+    assert_eq!(
+        raw(kernel, second, nr::KILL, &[-1, 0]),
+        errno(Errno::ESRCH),
+        "no one but itself and init"
+    );
+
+    // Another process sends its children in: a pid of their own, and no parent they see.
+    let path = format!("/proc/{init_pid}/ns/pid");
+    let (fd, _) = call(kernel, other, &openat(&path, open::O_RDONLY, 0));
+    assert!(fd >= 0);
+    assert_eq!(
+        raw(kernel, other, nr::SETNS, &[fd, CLONE_NEWUTS]),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(raw(kernel, other, nr::SETNS, &[fd, CLONE_NEWPID]), 0);
+    let (joined, _) = fork(kernel, other, first);
+    assert_eq!(raw(kernel, joined, nr::GETPID, &[]), 4);
+    assert_eq!(raw(kernel, joined, nr::GETPPID, &[]), 0);
+    // And from inside there is no way out: the namespace above is not one to go into.
+    let (up, _) = call(
+        kernel,
+        other,
+        &openat("/proc/self/ns/pid", open::O_RDONLY, 0),
+    );
+    assert_eq!(
+        raw(kernel, other, nr::SETNS, &[up, CLONE_NEWPID]),
+        0,
+        "its own"
+    );
+    assert_eq!(raw(kernel, other, nr::SETNS, &[fd, CLONE_NEWPID]), 0);
+
+    // An orphan of the namespace is its init's, which waits for what ended.
+    let (third, returned) = fork(kernel, second, first);
+    assert_eq!(returned, 5);
+    exit(kernel, second, 7);
+    assert_eq!(raw(kernel, third, nr::GETPPID, &[]), 1);
+    assert_eq!(wait(kernel, init), (2, 7 << 8));
+    assert_eq!(processes(kernel, third), [1, 4, 5]);
+
+    // The init ends, and with it everything in the namespace; nothing more starts there.
+    exit(kernel, init, 3);
+    assert!(kernel.pid_of(third).is_none() && kernel.pid_of(joined).is_none());
+    assert_eq!(wait(kernel, first), (init_outside, 3 << 8));
+    assert_eq!(
+        raw(kernel, first, nr::NURITEO_FORK, &[0]),
+        errno(Errno::ENOMEM)
+    );
+    assert_eq!(
+        raw(kernel, other, nr::NURITEO_FORK, &[0]),
+        errno(Errno::ENOMEM)
+    );
+    let (waited, status) = wait(kernel, other);
+    assert_eq!(
+        (waited, status & 0x7f),
+        (i64::from(joined.as_u32()), 9),
+        "killed"
+    );
+}
+
+#[test]
+fn the_init_of_a_pid_namespace_keeps_what_it_blocks_and_reboot_ends_the_namespace() {
+    const SIGTERM: i64 = 15;
+    const SIG_BLOCK: i64 = 0;
+    const POWER_OFF: i64 = 0x4321_fedc;
+    const RESTART: i64 = 0x0123_4567;
+    let mut session = Session::new();
+    let first = root(&mut session);
+    let kernel = &mut session.kernel;
+    for (cmd, signal) in [(POWER_OFF, 2), (RESTART, 1)] {
+        let parent = fork(kernel, first, first).0;
+        assert_eq!(raw(kernel, parent, nr::UNSHARE, &[CLONE_NEWPID]), 0);
+        let (init, outside) = fork(kernel, parent, first);
+        let (other, _) = fork(kernel, init, first);
+
+        // A signal it has no handler for is dropped, but one it blocks waits for it.
+        assert_eq!(raw(kernel, other, nr::KILL, &[1, SIGTERM]), 0);
+        let mut pending = FrameBuilder::new(nr::RT_SIGPENDING, 1);
+        pending.output(0, 8).arg(1, 8);
+        assert_eq!(call(kernel, init, &pending).1[..8], [0; 8]);
+        let mut block = FrameBuilder::new(nr::RT_SIGPROCMASK, 1);
+        let term = 1u64 << (SIGTERM - 1);
+        block
+            .arg(0, SIG_BLOCK)
+            .input(1, &term.to_le_bytes())
+            .arg(3, 8);
+        assert_eq!(call(kernel, init, &block).0, 0);
+        assert_eq!(raw(kernel, other, nr::KILL, &[1, SIGTERM]), 0);
+        assert_eq!(call(kernel, init, &pending).1[..8], term.to_le_bytes());
+        assert_eq!(raw(kernel, init, nr::GETPID, &[]), 1);
+
+        // `reboot` in the namespace is the end of the namespace, told by how its init died.
+        // The caller ends in its own call, which has no result to give.
+        let mut reboot = FrameBuilder::new(nr::REBOOT, 1);
+        reboot.arg(0, 0xfee1_dead).arg(1, 672_274_793).arg(2, cmd);
+        let _ = kernel.submit(other, system_core::wait::Slot::Sync, reboot.build());
+        assert!(kernel.pid_of(other).is_none() && kernel.pid_of(init).is_none());
+        let (waited, status) = wait(kernel, parent);
+        assert_eq!((waited, status), (outside, signal));
+        assert_eq!(
+            raw(kernel, first, nr::GETPID, &[]),
+            i64::from(pid(kernel, first))
+        );
+        exit(kernel, parent, 0);
+        let _ = wait(kernel, first);
+    }
 }

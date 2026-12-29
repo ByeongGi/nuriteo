@@ -60,7 +60,11 @@ impl Cx<'_> {
         match file {
             CgFile::Procs => {
                 let pid: u32 = first.parse().map_err(|_| Errno::EINVAL)?;
-                let pid = if pid == 0 { self.pid } else { Pid::new(pid) };
+                let pid = if pid == 0 {
+                    self.pid
+                } else {
+                    Pid::new(self.pid_in(pid))
+                };
                 let process = self.tasks.live(pid).ok_or(Errno::ESRCH)?;
                 // One more task where it goes, unless it is under that limit already.
                 let from = process.cgroup;
