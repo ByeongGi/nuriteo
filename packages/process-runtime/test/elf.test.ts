@@ -848,7 +848,7 @@ a read that fails, a nop linked to it and one that is not: 3
 an eventfd registered: 0; no such operation and a close: 2
   19: -22
   20: 0
-the eventfd counted: 8 2; the descriptor is closed: yes
+the eventfd counted: 8, yes; the descriptor is closed: yes
 a wait of 10 ms for nothing: -1, ETIME: yes
 a pipe entered as a ring: -1, EOPNOTSUPP: yes
 closed: 0
@@ -1013,7 +1013,7 @@ async function linuxOnly(): Promise<void> {
   assert.equal(await run("uring", []), URING);
   if (process.platform === "linux") {
     // A host that keeps io_uring from its programs says so in one line, and is not compared.
-    const native = spawnSync(fixtures.threadsNative, ["uring"], { encoding: "utf8" }).stdout;
+    const native = spawnSync(fixtures.threadsNative, ["uring"], { encoding: "utf8", timeout: 60_000 }).stdout;
     if (native !== "io_uring: none here\n") assert.equal(native, URING, "uring on the host");
   }
   console.log("  ok io_uring: reads, writes, sockets, timeouts, polls, cancels and links through the rings");

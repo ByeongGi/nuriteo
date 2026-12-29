@@ -2612,15 +2612,17 @@ static int uring(void) {
   // An operation there is not, a descriptor closed by the ring, and the count on an eventfd.
   int counter = eventfd(0, 0);
   int registered = (int)syscall(SYS_io_uring_register, ring.fd, IORING_REGISTER_EVENTFD, &counter, 1);
-  sqe = ring_sqe(&ring, 200, -1, 19);
+  // The one there is not comes last: Linux submits nothing after an entry it cannot start.
   sqe = ring_sqe(&ring, IORING_OP_CLOSE, ends[0], 20);
+  sqe = ring_sqe(&ring, 200, -1, 19);
   submitted = ring_enter(&ring, 2, 2);
   uint64_t counted = 0;
   ssize_t got = read(counter, &counted, sizeof counted);
   printf("an eventfd registered: %d; no such operation and a close: %d\n", registered, submitted);
   ring_results(&ring);
   drained = read(ends[0], data, sizeof data);
-  printf("the eventfd counted: %zd %llu; the descriptor is closed: %s\n", got, (unsigned long long)counted, drained < 0 && errno == EBADF ? "yes" : "no");
+  // How many completions one count stands for is Linux's to choose: it counts once for those it posts together.
+  printf("the eventfd counted: %zd, %s; the descriptor is closed: %s\n", got, counted > 0 ? "yes" : "no", drained < 0 && errno == EBADF ? "yes" : "no");
 
   // A wait with a time of its own, and nothing to wait for.
   struct __kernel_timespec brief = {.tv_sec = 0, .tv_nsec = 10 * 1000 * 1000};
