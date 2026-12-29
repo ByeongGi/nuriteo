@@ -252,6 +252,8 @@ impl Cx<'_> {
         let FileKind::Regular(inode) = self.file(fd)?.kind else {
             return Err(Errno::ENODEV.into());
         };
+        // One memory for a file, by whichever mount of its filesystem it was opened.
+        let inode = self.vfs.canon(inode);
         if offset < 0 || offset % 4096 != 0 || pages == 0 || pages > PAGES / 2 {
             return Err(Errno::EINVAL.into());
         }

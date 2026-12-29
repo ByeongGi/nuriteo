@@ -284,7 +284,7 @@ mount -o remount,rw /mnt/a && echo more > /mnt/a/more && cat /mnt/a/more
 umount /mnt/a && ls /mnt/a
 mount -t tmpfs -o ro,noexec scratch /mnt/a && grep /mnt/a /proc/mounts && umount /mnt/a
 mount -t proc proc /mnt/a 2>&1
-mount --bind /tmp /mnt/a 2>&1
+mount --bind /proc /mnt/a 2>&1
 true
 `;
   assert.equal(
@@ -301,7 +301,7 @@ more
 under
 tmpfs /mnt/a tmpfs ro,noexec,relatime 0 0
 mount: mounting proc on /mnt/a failed: Resource busy
-mount: mounting /tmp on /mnt/a failed: Invalid argument
+mount: mounting /proc on /mnt/a failed: Invalid argument
 `
   );
   assert.equal(
@@ -356,6 +356,24 @@ ionice -c 2 -n 3 ionice; ionice -c 3 ionice; ionice
     "inner\ninner\nnuriteo\nan IPC namespace apart\nbest-effort: prio 3\nidle\nnone: prio 0\n"
   );
   console.log("  ok unshare gives a shell a host name of its own and nsenter goes in; ionice sets a priority");
+
+  // mount --bind shows a directory in a second place: one file by two names, read-only by
+  // one of them alone; --rbind brings what is mounted below, and --move takes the mount away.
+  const BOUND = `mkdir -p /tmp/a/in /tmp/b /tmp/c; echo hi > /tmp/a/in/f
+mount --bind /tmp/a /tmp/b; echo more >> /tmp/b/in/f; cat /tmp/a/in/f
+grep -c ' /tmp/b tmpfs ' /proc/mounts; cd /tmp/b/in; pwd -P; cd /
+mount -o remount,bind,ro /tmp/b; touch /tmp/b/x 2>&1; touch /tmp/a/x; ls /tmp/b
+mv /tmp/a/x /tmp/b/y 2>&1; umount /tmp/b; ls /tmp/b | wc -l
+mount -t tmpfs none /tmp/a/in; echo deep > /tmp/a/in/g
+mount --rbind /tmp/a /tmp/b; mount --move /tmp/b /tmp/c; cat /tmp/c/in/g; ls /tmp/b | wc -l
+umount /tmp/c/in /tmp/c /tmp/a/in; cat /tmp/a/in/f; true
+`;
+  assert.equal(
+    await run(root, ["sh", "-c", BOUND], "/bin/sh"),
+    "hi\nmore\n1\n/tmp/b/in\ntouch: /tmp/b/x: Read-only file system\nin\nx\n" +
+      "mv: can't create '/tmp/b/y': Read-only file system\n0\ndeep\n0\nhi\nmore\n"
+  );
+  console.log("  ok mount --bind shows a directory in a second place, read-only there alone; --rbind and --move");
 
   // ipcs lists what System V IPC holds, by the commands that walk every object; a new IPC
   // namespace has none of it, and ipcrm removes by key.

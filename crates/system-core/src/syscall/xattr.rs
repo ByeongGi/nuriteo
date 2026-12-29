@@ -110,7 +110,7 @@ impl Cx<'_> {
         if value.len() > SIZE_MAX {
             return Err(Errno::E2BIG);
         }
-        let id = Self::xattr_inode(node)?;
+        let id = self.vfs.canon(Self::xattr_inode(node)?);
         self.may_set_xattr(id, name)?;
         let held = self
             .vfs
@@ -134,7 +134,7 @@ impl Cx<'_> {
 
     fn get_xattr(&mut self, node: Vnode, name: &[u8], out: &mut [u8]) -> SysResult {
         let kind = space(name)?;
-        let id = Self::xattr_inode(node)?;
+        let id = self.vfs.canon(Self::xattr_inode(node)?);
         let attr = self.vfs.inode_attr(id);
         match kind {
             // What a user cannot set it is told is not there.
@@ -177,7 +177,7 @@ impl Cx<'_> {
 
     fn remove_xattr(&mut self, node: Vnode, name: &[u8]) -> SysResult {
         space(name)?;
-        let id = Self::xattr_inode(node)?;
+        let id = self.vfs.canon(Self::xattr_inode(node)?);
         self.may_set_xattr(id, name)?;
         let all = self.vfs.xattrs.get_mut(&id).ok_or(Errno::ENODATA)?;
         all.remove(name).ok_or(Errno::ENODATA)?;

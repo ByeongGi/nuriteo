@@ -188,9 +188,9 @@ impl Cx<'_> {
             return Err(Errno::ENODEV);
         };
         let target = if kind == MARK_FILESYSTEM {
-            Target::Filesystem(id.mount)
+            Target::Filesystem(self.vfs.owner(id.mount))
         } else {
-            Target::Inode(id)
+            Target::Inode(self.vfs.canon(id))
         };
         let marks = &mut self.vfs.watches.fan;
         if command == MARK_ADD {

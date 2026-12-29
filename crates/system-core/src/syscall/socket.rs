@@ -277,7 +277,8 @@ impl Cx<'_> {
                 let inode =
                     self.vfs
                         .create(dir, name.to_vec(), NodeKind::Socket, perm, cred, now)?;
-                self.net.bind_unix_path(inode, sock);
+                // One name, by whichever mount of its filesystem it is reached.
+                self.net.bind_unix_path(self.vfs.canon(inode), sock);
                 let mut s = sock.borrow_mut();
                 s.path_inode = Some(inode);
                 s.local = Some(SockAddr::Unix(UnixAddr::Path(path)));
@@ -618,7 +619,7 @@ impl Cx<'_> {
                 let Vnode::Inode(id) = node else {
                     return Err(Errno::ECONNREFUSED);
                 };
-                Some(id)
+                Some(self.vfs.canon(id))
             }
             UnixAddr::Abstract(_) | UnixAddr::Unnamed => None,
         };

@@ -528,7 +528,8 @@ fn read_all(kernel: &mut Kernel, task: TaskId, path: &str) -> String {
     let mut close = FrameBuilder::new(nr::CLOSE, 1);
     close.arg(0, fd);
     assert_eq!(call(kernel, task, &close).0, 0);
-    String::from_utf8(out).expect("text")
+    let count = usize::try_from(count).expect("a count");
+    String::from_utf8(out[..count].to_vec()).expect("text")
 }
 
 #[test]
@@ -568,7 +569,8 @@ fn root_mounts_a_filesystem_in_memory_on_a_directory_and_takes_it_away() {
     );
     assert_eq!(
         mount(&mut kernel, root, "/mnt", "tmpfs", MS_BIND, None),
-        errno(Errno::EINVAL)
+        errno(Errno::ENOENT),
+        "a bind mount is of a directory there is"
     );
     assert_eq!(
         mount(
@@ -1028,4 +1030,201 @@ fn a_noexec_mount_runs_no_program_and_a_nosuid_mount_gives_no_id() {
         .input(2, &block)
         .arg(3, i64::try_from(block.len()).expect("small"));
     assert_eq!(call(&mut kernel, user, &spawn).0, errno(Errno::EACCES));
+}
+
+fn mount_from(kernel: &mut Kernel, task: TaskId, source: &str, target: &str, flags: i64) -> i64 {
+    let mut frame = FrameBuilder::new(nr::MOUNT, 1);
+    frame
+        .input(0, &cstr(source))
+        .input(1, &cstr(target))
+        .arg(3, flags);
+    call(kernel, task, &frame).0
+}
+
+fn mkdir(kernel: &mut Kernel, task: TaskId, path: &str) {
+    assert_eq!(
+        path_call(kernel, task, nr::MKDIRAT, path, &[0o755]),
+        0,
+        "{path}"
+    );
+}
+
+fn put(kernel: &mut Kernel, task: TaskId, path: &str, text: &str) -> i64 {
+    let flags = open::O_WRONLY | open::O_CREAT | open::O_APPEND;
+    let (fd, _) = call(kernel, task, &openat(path, flags, 0o644));
+    if fd < 0 {
+        return fd;
+    }
+    let mut frame = FrameBuilder::new(nr::WRITE, 1);
+    frame
+        .arg(0, fd)
+        .input(1, text.as_bytes())
+        .arg(2, i64::try_from(text.len()).expect("short"));
+    let written = call(kernel, task, &frame).0;
+    assert_eq!(raw(kernel, task, nr::CLOSE, &[fd]), 0);
+    written
+}
+
+#[test]
+fn a_bind_mount_shows_a_directory_in_a_second_place() {
+    const MS_REC: i64 = 16384;
+    const MS_MOVE: i64 = 8192;
+    let (mut kernel, user, root) = boot();
+    let kernel = &mut kernel;
+    for dir in [
+        "/tmp/src",
+        "/tmp/src/sub",
+        "/tmp/src/sub/deep",
+        "/tmp/dst",
+        "/tmp/other",
+    ] {
+        mkdir(kernel, root, dir);
+    }
+    assert_eq!(put(kernel, root, "/tmp/src/sub/file", "one"), 3);
+
+    // Who may, and of what.
+    assert_eq!(
+        mount_from(kernel, user, "/tmp/src", "/tmp/dst", MS_BIND),
+        errno(Errno::EPERM)
+    );
+    assert_eq!(
+        mount_from(kernel, root, "/tmp/none", "/tmp/dst", MS_BIND),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(
+        mount_from(kernel, root, "/tmp/src/sub/file", "/tmp/dst", MS_BIND),
+        errno(Errno::ENOTDIR)
+    );
+    assert_eq!(
+        mount_from(kernel, root, "/proc", "/tmp/dst", MS_BIND),
+        errno(Errno::EINVAL),
+        "/proc is mounted once"
+    );
+
+    // A directory below the root of its filesystem, in a second place: one file, two names.
+    assert_eq!(
+        mount_from(kernel, root, "/tmp/src/sub", "/tmp/dst", MS_BIND),
+        0
+    );
+    assert_eq!(read_all(kernel, user, "/tmp/dst/file"), "one");
+    assert_eq!(put(kernel, root, "/tmp/dst/file", "two"), 3);
+    assert_eq!(read_all(kernel, user, "/tmp/src/sub/file"), "onetwo");
+    let (there, here) = (
+        stat(kernel, user, "/tmp/src/sub/file"),
+        stat(kernel, user, "/tmp/dst/file"),
+    );
+    assert_eq!((there.st_dev, there.st_ino), (here.st_dev, here.st_ino));
+    assert_eq!(put(kernel, root, "/tmp/src/sub/made", "x"), 1);
+    assert_eq!(exists(kernel, user, "/tmp/dst/made"), 0);
+
+    // The path is the one walked: up from the mount is the directory it is on.
+    assert_eq!(chdir(kernel, user, "/tmp/dst/deep"), 0);
+    assert_eq!(getcwd(kernel, user), "/tmp/dst/deep");
+    assert_eq!(chdir(kernel, user, "../.."), 0);
+    assert_eq!(getcwd(kernel, user), "/tmp");
+    assert_eq!(chdir(kernel, user, "/"), 0);
+    assert!(read_all(kernel, user, "/proc/mounts").contains(" /tmp/dst tmpfs rw"));
+
+    // Two mounts are two filesystems to a rename and a link, though the files are one.
+    let mut rename = FrameBuilder::new(nr::RENAMEAT2, 1);
+    rename
+        .arg(0, CWD)
+        .input(1, &cstr("/tmp/src/sub/made"))
+        .arg(2, CWD)
+        .input(3, &cstr("/tmp/dst/moved"))
+        .arg(4, 0);
+    assert_eq!(call(kernel, root, &rename).0, errno(Errno::EXDEV));
+
+    // The flags are the mount's: read-only here, and written there.
+    let remount = MS_REMOUNT | MS_BIND | MS_RDONLY;
+    assert_eq!(mount(kernel, root, "/tmp/dst", "none", remount, None), 0);
+    assert_eq!(
+        put(kernel, root, "/tmp/dst/file", "no"),
+        errno(Errno::EROFS)
+    );
+    assert_eq!(put(kernel, root, "/tmp/src/sub/file", "!"), 1);
+    assert_eq!(read_all(kernel, user, "/tmp/dst/file"), "onetwo!");
+
+    // A lock taken by one name holds by the other.
+    let (first, _) = call(
+        kernel,
+        root,
+        &openat("/tmp/src/sub/file", open::O_RDONLY, 0),
+    );
+    let (second, _) = call(kernel, user, &openat("/tmp/dst/file", open::O_RDONLY, 0));
+    assert_eq!(raw(kernel, root, nr::FLOCK, &[first, 2]), 0);
+    assert_eq!(
+        raw(kernel, user, nr::FLOCK, &[second, 2 | 4]),
+        errno(Errno::EAGAIN)
+    );
+    assert_eq!(raw(kernel, root, nr::CLOSE, &[first]), 0);
+    assert_eq!(raw(kernel, user, nr::FLOCK, &[second, 2 | 4]), 0);
+
+    // A watch on the directory by one name sees what is made by the other.
+    let watch = raw(kernel, user, nr::INOTIFY_INIT1, &[0o4000]);
+    let mut add = FrameBuilder::new(nr::INOTIFY_ADD_WATCH, 1);
+    add.arg(0, watch).input(1, &cstr("/tmp/dst")).arg(2, 0x100);
+    assert_eq!(call(kernel, user, &add).0, 1);
+    assert_eq!(put(kernel, root, "/tmp/src/sub/seen", "x"), 1);
+    let mut event = FrameBuilder::new(nr::READ, 1);
+    event.arg(0, watch).output(1, 64).arg(2, 64);
+    let (count, out) = call(kernel, user, &event);
+    assert!(count >= 20, "an event: {count}");
+    assert_eq!(&out[16..20], b"seen");
+    assert_eq!(raw(kernel, user, nr::CLOSE, &[watch]), 0);
+
+    // In use it stays, and so does what it is a mount of.
+    assert_eq!(umount(kernel, root, "/tmp/dst", 0), errno(Errno::EBUSY));
+    assert_eq!(raw(kernel, user, nr::CLOSE, &[second]), 0);
+
+    // The mount moves, and goes; the directory it was of is as it was.
+    assert_eq!(
+        mount_from(kernel, root, "/tmp/dst", "/tmp/other", MS_MOVE),
+        0
+    );
+    assert_eq!(exists(kernel, user, "/tmp/dst/file"), errno(Errno::ENOENT));
+    assert_eq!(read_all(kernel, user, "/tmp/other/file"), "onetwo!");
+    assert_eq!(umount(kernel, root, "/tmp/other", 0), 0);
+    assert_eq!(
+        exists(kernel, user, "/tmp/other/file"),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(read_all(kernel, user, "/tmp/src/sub/file"), "onetwo!");
+
+    // With MS_REC, what is mounted below comes too; without, the directory under it shows.
+    assert_eq!(
+        mount(kernel, root, "/tmp/src/sub/deep", "tmpfs", 0, None),
+        0
+    );
+    assert_eq!(put(kernel, root, "/tmp/src/sub/deep/inner", "in"), 2);
+    assert_eq!(mount_from(kernel, root, "/tmp/src", "/tmp/dst", MS_BIND), 0);
+    assert_eq!(exists(kernel, user, "/tmp/dst/sub/file"), 0);
+    assert_eq!(
+        exists(kernel, user, "/tmp/dst/sub/deep/inner"),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(
+        umount(kernel, root, "/tmp/src/sub/deep", 0),
+        0,
+        "a bind of the filesystem above does not hold the one below"
+    );
+    assert_eq!(
+        mount(kernel, root, "/tmp/src/sub/deep", "tmpfs", 0, None),
+        0
+    );
+    assert_eq!(put(kernel, root, "/tmp/src/sub/deep/inner", "in"), 2);
+    assert_eq!(umount(kernel, root, "/tmp/dst", 0), 0);
+    assert_eq!(
+        mount_from(kernel, root, "/tmp/src", "/tmp/dst", MS_BIND | MS_REC),
+        0
+    );
+    assert_eq!(read_all(kernel, user, "/tmp/dst/sub/deep/inner"), "in");
+    assert_eq!(
+        umount(kernel, root, "/tmp/src/sub/deep", 0),
+        errno(Errno::EBUSY),
+        "it is mounted in another place too"
+    );
+    assert_eq!(umount(kernel, root, "/tmp/dst/sub/deep", 0), 0);
+    assert_eq!(umount(kernel, root, "/tmp/src/sub/deep", 0), 0);
+    assert_eq!(umount(kernel, root, "/tmp/dst", 0), 0);
 }
