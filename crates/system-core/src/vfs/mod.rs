@@ -469,6 +469,8 @@ pub(crate) struct Vfs {
     ptys: BTreeMap<u32, Weak<RefCell<Pty>>>,
     /// inotify watches and host subscriptions, and the events waiting for the kernel.
     pub(crate) watches: Watches,
+    /// What io_uring calls left to do once they returned.
+    pub(crate) uring: crate::file::uring::Deferred,
     /// The entry each inode that lost its last name while held had last; events on it still
     /// name that entry, as a Linux dentry keeps its parent after unlink.
     last_link: BTreeMap<InodeId, (InodeId, Vec<u8>)>,
@@ -525,6 +527,7 @@ impl Vfs {
             loops: Default::default(),
             ptys: BTreeMap::new(),
             watches: Watches::default(),
+            uring: crate::file::uring::Deferred::default(),
             last_link: BTreeMap::new(),
             locks: locks::Locks::default(),
             fifos: BTreeMap::new(),

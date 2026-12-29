@@ -459,7 +459,24 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
 - `IOCB_FLAG_RESFD`가 있으면 끝날 때 그 eventfd에 1을 더한다.
 - 컨텍스트의 id는 호스트가 매핑한 0으로 찬 쪽의 주소다. Linux의 id도 주소이고 libaio가 거기서 사건 고리를 찾는다. 고리가 없으니 libaio는 호출로 넘어온다.
 - `io_getevents`는 최소 개수가 찰 때까지 또는 시한(상대 시간)까지 기다린다. 기다리는 중에 컨텍스트가 없어지면 `EINVAL`이다.
-- `io_cancel`은 진행 중인 연산이 없으므로 늘 `EINVAL`이다. `io_pgetevents`와 `io_uring`은 없다.
+- `io_cancel`은 진행 중인 연산이 없으므로 늘 `EINVAL`이다. `io_pgetevents`는 없다.
+
+### 6.14 io_uring
+
+`io_uring_setup`, `io_uring_enter`, `io_uring_register`가 있다(`file/uring.rs`, `syscall/uring.rs`, `kernel.rs`의 `ring_*`, ELF 호스트의 `ioUringEnter`).
+
+Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본다. 여기서는 커널이 프로그램의 메모리를 보지 못하므로 고리는 프로그램의 메모리에만 있고, 호스트가 `io_uring_enter` 안에서 고리와 커널 사이를 나른다.
+
+- 호스트는 `io_uring_setup`에서 고리와 제출 항목의 메모리를 잡고 배치를 정해 `io_uring_params`로 알린다(`IORING_FEAT_SINGLE_MMAP`). 커널은 그 주소와 크기를 기억해 두고, 디스크립터를 쓰는 스레드의 호스트가 물어 간다. 그 디스크립터의 `mmap`은 이미 있는 메모리의 주소를 돌려준다.
+- 제출 항목 하나는 같은 일을 하는 보통의 시스템 콜이다. 호스트가 항목의 필드를 그 호출의 인자로 놓고 프레임을 만들어 커널에 넘긴다(`ElfHost.plan`이 호출 처리기를 돌려, 커널에 보낼 호출을 보내지 않고 받아 낸다). 커널은 프레임을 그 태스크의 호출로 돌리되 결과를 호스트가 아니라 고리에 쌓는다. 기다려야 하는 연산은 자기 자리(`Slot::Op`)에 주차된 호출이고, 보통의 호출을 깨우는 것이 그것도 깨운다. 그래서 읽기·쓰기·`accept`·`poll`·시간 제한이 기다리는 방식은 보통의 호출과 같은 코드다. 시그널은 연산을 끊지 않는다.
+- 연산은 `NOP`, `READ`, `WRITE`, `READV`, `WRITEV`, `FSYNC`, `POLL_ADD`, `POLL_REMOVE`, `TIMEOUT`, `TIMEOUT_REMOVE`, `ASYNC_CANCEL`, `ACCEPT`, `CONNECT`, `SEND`, `RECV`, `SENDMSG`, `SHUTDOWN`, `OPENAT`, `CLOSE`, `STATX`다. 나머지(`RECVMSG`, `LINK_TIMEOUT`, 고정 파일과 고정 버퍼, 버퍼 고르기, 여러 번 끝나는 연산)는 그 항목의 결과가 `EINVAL`이다. `IORING_REGISTER_PROBE`가 같은 목록을 알린다.
+- 위치가 있는 읽기와 쓰기가 위치 없는 파일(파이프, 소켓)에서 `ESPIPE`이면 커널이 위치 없는 호출로 다시 한다. Linux의 io_uring도 그런 파일에서는 위치를 보지 않는다.
+- `IOSQE_IO_LINK`로 이어진 항목은 앞의 것이 성공해야 시작하고, 앞의 것이 실패하면 `ECANCELED`로 끝난다. `IOSQE_CQE_SKIP_SUCCESS`는 성공한 항목의 완료를 만들지 않는다. `ASYNC_CANCEL`은 `user_data`로 기다리는 연산을 찾아 `ECANCELED`로 끝내고, 없으면 `ENOENT`다. `TIMEOUT`은 시간이 차면 `ETIME`이며 완료 개수를 세는 방식(`off`)은 보지 않는다.
+- 완료는 `io_uring_enter` 때에만 완료 고리로 옮겨진다(커널의 `nuriteo_uring_take`). 제출만 하는 호출도 그때 끝나 있는 것은 옮기므로, 기다리지 않는 연산은 Linux처럼 호출이 돌아올 때 고리에 있다. 나중에 끝나는 연산은 다음 호출이 옮긴다. 호출 없이 고리만 들여다보는 프로그램을 위해, 돌고 있는 연산이나 옮기지 못한 완료가 있으면 제출 고리의 플래그에 `IORING_SQ_TASKRUN`을 세워 둔다. liburing의 `io_uring_peek_cqe`가 그것을 보고 호출한다. 완료 고리가 가득 차면 완료는 커널에 남고(`IORING_FEAT_NODROP`) `IORING_SQ_CQ_OVERFLOW`가 선다.
+- 디스크립터는 커널이 완료를 들고 있는 동안 읽을 수 있다고 보인다(`poll`, epoll). `IORING_REGISTER_EVENTFD`의 eventfd에는 완료마다 1을 더한다. `io_uring_enter`의 `IORING_ENTER_EXT_ARG`는 시한만 쓰고 시그널 마스크는 쓰지 않는다.
+- `SQPOLL`, `IOPOLL`, 큰 항목(`SQE128`, `CQE32`), 등록한 고리 디스크립터는 `EINVAL`이다. seccomp 필터는 고리의 연산을 보지 않는다(Linux도 그렇다). `fork`의 자식은 고리의 메모리를 복사해 가지므로 부모와 같은 고리를 쓰지 못한다.
+- 닫히면 기다리던 연산은 버려진다. 태스크가 끝나면 그 태스크가 제출한 연산도 버려진다.
+- 검증: 커널 테스트(`tests/uring.rs`), 시스템 콜을 직접 부르는 픽스처(`threads uring`, Linux의 출력과 비교), Alpine 루트에서 gcc로 liburing에 링크한 프로그램(`elf-root.test.ts`).
 
 ## 7. 전송
 

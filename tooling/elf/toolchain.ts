@@ -291,6 +291,18 @@ const ROOT_PACKAGES = {
     file: "openrc-0.54-r1.apk",
     sha256: "5759ec2e636a4c23aa20c93143943a8eb86a27cb9a833bc7fcd48055b69f27af"
   },
+  "linux-headers": {
+    file: "linux-headers-6.6-r0.apk",
+    sha256: "86884cb4b7ed685fefc57b05a032197c79e122b1fe9d78d2c2d766aa5e687c1d"
+  },
+  liburing: {
+    file: "liburing-2.6-r0.apk",
+    sha256: "7ad0bee33e3e6b000726575a4972f9c9e9a5d3b407b5174cabc79c154c827a11"
+  },
+  "liburing-dev": {
+    file: "liburing-dev-2.6-r0.apk",
+    sha256: "4763060c57f698dc362a94a1b3727c93493b15a7fad8ab54dd6d2cb39480dc52"
+  },
   "lua5.4-libs": {
     file: "lua5.4-libs-5.4.6-r1.apk",
     sha256: "5d614e92d026973db637122140f2400d88b0ebc9ddc8a25698a78cde0cee7eef"
@@ -560,6 +572,9 @@ export const E2FS_PACKAGES: readonly RootPackage[] = [
 
 /** OpenRC, the service manager Alpine boots with: `openrc`, `rc-service`, `rc-update`, `rc-status`. */
 export const OPENRC_PACKAGES: readonly RootPackage[] = ["libcap2", "openrc"];
+
+/** liburing with its headers, and the kernel's headers they include: what a program that uses io_uring is built against. */
+export const URING_PACKAGES: readonly RootPackage[] = ["linux-headers", "liburing", "liburing-dev"];
 
 /** vim with its runtime files, and the terminal descriptions it draws by. */
 export const VIM_PACKAGES: readonly RootPackage[] = ["ncurses-terminfo-base", "libncursesw", "vim-common", "vim"];

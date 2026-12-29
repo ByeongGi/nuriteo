@@ -209,7 +209,9 @@ impl Cx<'_> {
         let mut done = match self.state.resume {
             Resume::Fresh => 0,
             Resume::Written { done } => done,
-            Resume::Connecting => unreachable!("ptys never connect"),
+            Resume::Connecting | Resume::Submitted { .. } => {
+                unreachable!("ptys never connect")
+            }
         };
         let mut signals = Vec::new();
         let mut inner = pty.borrow_mut();

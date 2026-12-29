@@ -664,6 +664,8 @@ pub mod nr {
     pub const NURITEO_SET_COMM: u32 = 0x8010;
     /// `nuriteo_get_comm` (extension).
     pub const NURITEO_GET_COMM: u32 = 0x8011;
+    /// `nuriteo_uring_take` (extension).
+    pub const NURITEO_URING_TAKE: u32 = 0x8012;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -971,9 +973,9 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::RSEQ => ("rseq", Status::Enosys, false),
         nr::KEXEC_FILE_LOAD => ("kexec_file_load", Status::NotPlanned, false),
         nr::PIDFD_SEND_SIGNAL => ("pidfd_send_signal", Status::Implemented, false),
-        nr::IO_URING_SETUP => ("io_uring_setup", Status::NotPlanned, false),
-        nr::IO_URING_ENTER => ("io_uring_enter", Status::NotPlanned, false),
-        nr::IO_URING_REGISTER => ("io_uring_register", Status::NotPlanned, false),
+        nr::IO_URING_SETUP => ("io_uring_setup", Status::Implemented, false),
+        nr::IO_URING_ENTER => ("io_uring_enter", Status::Implemented, false),
+        nr::IO_URING_REGISTER => ("io_uring_register", Status::Implemented, false),
         nr::OPEN_TREE => ("open_tree", Status::Enosys, false),
         nr::MOVE_MOUNT => ("move_mount", Status::Enosys, false),
         nr::FSOPEN => ("fsopen", Status::Enosys, false),
@@ -1016,6 +1018,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_MEMORY => ("nuriteo_memory", Status::Implemented, true),
         nr::NURITEO_SET_COMM => ("nuriteo_set_comm", Status::Implemented, true),
         nr::NURITEO_GET_COMM => ("nuriteo_get_comm", Status::Implemented, true),
+        nr::NURITEO_URING_TAKE => ("nuriteo_uring_take", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -6995,6 +6998,41 @@ pub struct PidfdSendSignalArgs {
     pub flags: u32,
 }
 
+/// Arguments of `io_uring_setup`.
+#[derive(Debug)]
+pub struct IoUringSetupArgs {
+    /// `sq_entries` argument.
+    pub sq_entries: u32,
+    /// `cq_entries` argument.
+    pub cq_entries: u32,
+    /// `ring_addr` argument.
+    pub ring_addr: i64,
+    /// `sqes_addr` argument.
+    pub sqes_addr: i64,
+}
+
+/// Arguments of `io_uring_enter`.
+#[derive(Debug)]
+pub struct IoUringEnterArgs<'f> {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `ring_addr` argument.
+    pub ring_addr: i64,
+    /// `given` argument.
+    pub given: &'f [u8],
+}
+
+/// Arguments of `io_uring_register`.
+#[derive(Debug)]
+pub struct IoUringRegisterArgs {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `opcode` argument.
+    pub opcode: u32,
+    /// `value` argument.
+    pub value: i64,
+}
+
 /// Arguments of `pidfd_open`.
 #[derive(Debug)]
 pub struct PidfdOpenArgs {
@@ -7257,6 +7295,21 @@ pub struct NuriteoSetCommArgs<'f> {
 pub struct NuriteoGetCommArgs<'f> {
     /// `buf` argument.
     pub buf: &'f mut [u8],
+}
+
+/// Arguments of `nuriteo_uring_take`.
+#[derive(Debug)]
+pub struct NuriteoUringTakeArgs<'f> {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `ring_addr` argument.
+    pub ring_addr: i64,
+    /// `want` argument.
+    pub want: i64,
+    /// `out` argument.
+    pub out: &'f mut [u8],
+    /// `timeout` argument.
+    pub timeout: Option<Timespec>,
 }
 
 /// An `ioctl` request with its argument decoded by request number.
@@ -7778,6 +7831,12 @@ pub enum Syscall<'f> {
     Statx(StatxArgs<'f>),
     /// `pidfd_send_signal` (424).
     PidfdSendSignal(PidfdSendSignalArgs),
+    /// `io_uring_setup` (425).
+    IoUringSetup(IoUringSetupArgs),
+    /// `io_uring_enter` (426).
+    IoUringEnter(IoUringEnterArgs<'f>),
+    /// `io_uring_register` (427).
+    IoUringRegister(IoUringRegisterArgs),
     /// `pidfd_open` (434).
     PidfdOpen(PidfdOpenArgs),
     /// `close_range` (436).
@@ -7830,6 +7889,8 @@ pub enum Syscall<'f> {
     NuriteoSetComm(NuriteoSetCommArgs<'f>),
     /// `nuriteo_get_comm` (0x8011).
     NuriteoGetComm(NuriteoGetCommArgs<'f>),
+    /// `nuriteo_uring_take` (0x8012).
+    NuriteoUringTake(NuriteoUringTakeArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -8052,6 +8113,9 @@ impl Syscall<'_> {
             Self::MemfdCreate(_) => nr::MEMFD_CREATE,
             Self::Statx(_) => nr::STATX,
             Self::PidfdSendSignal(_) => nr::PIDFD_SEND_SIGNAL,
+            Self::IoUringSetup(_) => nr::IO_URING_SETUP,
+            Self::IoUringEnter(_) => nr::IO_URING_ENTER,
+            Self::IoUringRegister(_) => nr::IO_URING_REGISTER,
             Self::PidfdOpen(_) => nr::PIDFD_OPEN,
             Self::CloseRange(_) => nr::CLOSE_RANGE,
             Self::PidfdGetfd(_) => nr::PIDFD_GETFD,
@@ -8078,6 +8142,7 @@ impl Syscall<'_> {
             Self::NuriteoMemory(_) => nr::NURITEO_MEMORY,
             Self::NuriteoSetComm(_) => nr::NURITEO_SET_COMM,
             Self::NuriteoGetComm(_) => nr::NURITEO_GET_COMM,
+            Self::NuriteoUringTake(_) => nr::NURITEO_URING_TAKE,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -9071,6 +9136,22 @@ pub(super) fn decode_args<'f>(
             info: if a[2] == 0 { None } else { Some(Siginfo::decode(r.input(a[2], Siginfo::SIZE as u64)?)) },
             flags: uint(a[3]),
         }),
+        nr::IO_URING_SETUP => Syscall::IoUringSetup(IoUringSetupArgs {
+            sq_entries: uint(a[0]),
+            cq_entries: uint(a[1]),
+            ring_addr: a[2],
+            sqes_addr: a[3],
+        }),
+        nr::IO_URING_ENTER => Syscall::IoUringEnter(IoUringEnterArgs {
+            fd: Fd::from_raw(a[0]),
+            ring_addr: a[1],
+            given: r.input(a[2], len(a[3]))?,
+        }),
+        nr::IO_URING_REGISTER => Syscall::IoUringRegister(IoUringRegisterArgs {
+            fd: Fd::from_raw(a[0]),
+            opcode: uint(a[1]),
+            value: a[2],
+        }),
         nr::PIDFD_OPEN => Syscall::PidfdOpen(PidfdOpenArgs {
             pid: sint(a[0]),
             flags: uint(a[1]),
@@ -9189,6 +9270,13 @@ pub(super) fn decode_args<'f>(
         }),
         nr::NURITEO_GET_COMM => Syscall::NuriteoGetComm(NuriteoGetCommArgs {
             buf: r.output(a[0], len(a[1]))?,
+        }),
+        nr::NURITEO_URING_TAKE => Syscall::NuriteoUringTake(NuriteoUringTakeArgs {
+            fd: Fd::from_raw(a[0]),
+            ring_addr: a[1],
+            want: a[2],
+            out: r.output(a[3], len(a[4]))?,
+            timeout: if a[5] == 0 { None } else { Some(Timespec::decode(r.input(a[5], Timespec::SIZE as u64)?)) },
         }),
         other => Syscall::Unimplemented(other),
     })

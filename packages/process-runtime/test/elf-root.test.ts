@@ -22,6 +22,7 @@ import {
   GCC_ROOT,
   GIT_PACKAGES,
   OPENRC_PACKAGES,
+  URING_PACKAGES,
   VIM_PACKAGES
 } from "../../../tooling/elf/toolchain.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
@@ -174,7 +175,14 @@ async function run(as: Machine, argv: readonly string[], path: string): Promise<
 
 try {
   const root = await asRoot(machine);
-  const packages = [...GCC_ROOT, ...GIT_PACKAGES, ...VIM_PACKAGES, ...E2FS_PACKAGES, ...OPENRC_PACKAGES];
+  const packages = [
+    ...GCC_ROOT,
+    ...GIT_PACKAGES,
+    ...VIM_PACKAGES,
+    ...E2FS_PACKAGES,
+    ...OPENRC_PACKAGES,
+    ...URING_PACKAGES
+  ];
   const entries = alpineRoot(packages).filter((entry) => !LEFT_OUT.test(entry.path));
   let started = performance.now();
   await installRoot(root.shell, entries);
@@ -508,6 +516,69 @@ ps -o comm | grep -c sleep; rm /etc/inittab /etc/fstab; true`;
       "Runlevel: default\n ticker [ started ]\n * status: started\nbox\nticked\n0\n0\n"
   );
   console.log("  ok busybox init boots OpenRC as pid 1: runlevels, a service started and stopped, poweroff");
+
+  // A program built here against liburing, as the distribution packages it, uses io_uring.
+  const RINGS = `cat > /tmp/ur.c <<'X'
+#include <liburing.h>
+#include <stdio.h>
+#include <unistd.h>
+int main(void) {
+  struct io_uring ring;
+  int r = io_uring_queue_init(8, &ring, 0);
+  printf("queue_init: %d\\n", r);
+  int p[2];
+  if (pipe(p)) return 1;
+  char buf[16] = {0};
+  struct io_uring_sqe *s = io_uring_get_sqe(&ring);
+  io_uring_prep_write(s, p[1], "liburing", 8, 0);
+  io_uring_sqe_set_data64(s, 1);
+  s = io_uring_get_sqe(&ring);
+  io_uring_prep_read(s, p[0], buf, sizeof buf, 0);
+  io_uring_sqe_set_data64(s, 2);
+  r = io_uring_submit_and_wait(&ring, 2);
+  printf("submitted: %d\\n", r);
+  struct io_uring_cqe *c;
+  for (int i = 0; i < 2; i++) {
+    io_uring_wait_cqe(&ring, &c);
+    printf("  %llu: %d\\n", (unsigned long long)c->user_data, c->res);
+    io_uring_cqe_seen(&ring, c);
+  }
+  printf("read: %s\\n", buf);
+  struct __kernel_timespec ts = {0, 10000000};
+  r = io_uring_wait_cqe_timeout(&ring, &c, &ts);
+  printf("wait with a timeout: %d\\n", r);
+  s = io_uring_get_sqe(&ring);
+  io_uring_prep_timeout(s, &ts, 0, 0);
+  io_uring_sqe_set_data64(s, 3);
+  r = io_uring_submit(&ring);
+  io_uring_wait_cqe(&ring, &c);
+  printf("a timeout: submitted %d\\n  %llu: %d\\n", r, (unsigned long long)c->user_data, c->res);
+  io_uring_cqe_seen(&ring, c);
+  s = io_uring_get_sqe(&ring);
+  io_uring_prep_read(s, p[0], buf, sizeof buf, 0);
+  io_uring_sqe_set_data64(s, 4);
+  r = io_uring_submit(&ring);
+  int peeked = io_uring_peek_cqe(&ring, &c);
+  if (write(p[1], "x", 1) != 1) return 1;
+  io_uring_wait_cqe(&ring, &c);
+  printf("a read that waits: submitted %d, peek %d\\n  %llu: %d\\n", r, peeked, (unsigned long long)c->user_data, c->res);
+  io_uring_cqe_seen(&ring, c);
+  struct io_uring_probe *probe = io_uring_get_probe_ring(&ring);
+  printf("probe: read %d, accept %d, a made-up operation %d\\n", io_uring_opcode_supported(probe, IORING_OP_READ), io_uring_opcode_supported(probe, IORING_OP_ACCEPT), io_uring_opcode_supported(probe, 200));
+  io_uring_free_probe(probe);
+  io_uring_queue_exit(&ring);
+  printf("exit\\n");
+  return 0;
+}
+X
+gcc -O1 -D_GNU_SOURCE -o /tmp/ur /tmp/ur.c -luring && /tmp/ur; true`;
+  assert.equal(
+    await run(root, ["sh", "-c", RINGS], "/bin/sh"),
+    "queue_init: 0\nsubmitted: 2\n  1: 8\n  2: 8\nread: liburing\nwait with a timeout: -62\n" +
+      "a timeout: submitted 1\n  3: -62\na read that waits: submitted 1, peek -11\n  4: 1\n" +
+      "probe: read 1, accept 1, a made-up operation 0\nexit\n"
+  );
+  console.log("  ok gcc builds a program against liburing, which reads, writes, waits and times out through a ring");
 
   const IPCS = `cat > /tmp/mk.c <<'X'
 #include <sys/ipc.h>

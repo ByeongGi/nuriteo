@@ -10,6 +10,7 @@ pub(crate) mod pipe;
 pub(crate) mod pty;
 pub(crate) mod signalfd;
 pub(crate) mod timerfd;
+pub(crate) mod uring;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -94,6 +95,8 @@ pub(crate) enum FileKind {
     Fanotify(Rc<RefCell<fanotify::Fanotify>>),
     /// A counter `perf_event_open` made.
     Perf(Rc<RefCell<perf::Counter>>),
+    /// An io_uring.
+    Ring(Rc<RefCell<uring::Ring>>),
     /// A Landlock ruleset being filled.
     Landlock(Rc<RefCell<crate::task::landlock::Ruleset>>),
     /// A namespace, opened through `/proc/<pid>/ns`.
@@ -128,6 +131,7 @@ impl FileKind {
             Self::Landlock(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Landlock)),
             Self::Ns(ns) => Vnode::Anon(AnonNode::Ns(ns.kind(), ns.ino())),
             Self::Perf(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Perf)),
+            Self::Ring(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Uring)),
             Self::Socket(sock) => Vnode::Anon(AnonNode::Socket(sock.borrow().ino)),
         }
     }
@@ -148,6 +152,7 @@ impl FileKind {
             Self::PidFd(process) => process.borrow().poll(),
             Self::Inotify(inotify) => inotify.borrow().poll(),
             Self::Fanotify(group) => group.borrow().poll(),
+            Self::Ring(ring) => ring.borrow().poll(),
             Self::Socket(sock) => sock.borrow().poll(),
             Self::PtyMaster(pty, _) => pty.borrow().master_poll(),
             Self::PtySlave(pty, _) => pty.borrow().slave_poll(),
@@ -215,6 +220,7 @@ impl FileKind {
             Self::PidFd(process) => Some(process.borrow().queues),
             Self::Inotify(inotify) => Some(inotify.borrow().queues),
             Self::Fanotify(group) => Some(group.borrow().queues),
+            Self::Ring(ring) => Some(ring.borrow().queues),
             Self::Socket(sock) => Some(sock.borrow().queues),
             Self::Epoll(epoll) => Some(epoll.borrow().queues),
             Self::PtyMaster(pty, _) => Some(pty.borrow().master_queues),
@@ -249,6 +255,7 @@ impl FileKind {
                 | Self::Landlock(_)
                 | Self::Ns(_)
                 | Self::Perf(_)
+                | Self::Ring(_)
                 | Self::Socket(_)
                 | Self::PtyMaster(..)
                 | Self::PtySlave(..)
@@ -355,6 +362,8 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
             vfs.watches.fan.flush(group, true);
         }
         FileKind::Socket(sock) => closed = Closed::Socket(Rc::clone(sock)),
+        // What it still runs is given up, once the call that closed it returned.
+        FileKind::Ring(ring) => vfs.uring.closed.push(Rc::clone(ring)),
         FileKind::Regular(_)
         | FileKind::Directory(_)
         | FileKind::Device(..)

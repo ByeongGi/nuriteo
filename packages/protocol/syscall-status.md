@@ -6,9 +6,9 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 239 |
+| implemented | 243 |
 | enosys | 76 |
-| not_planned | 9 |
+| not_planned | 6 |
 
 ## Extension calls
 
@@ -32,6 +32,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x800f | `nuriteo_memory` | implemented | tells the kernel how much the caller's runner has mapped for its program, for /proc/<pid>/stat, statm and status: size is the bytes of address space mapped, resident those of it that are not only reserved. A fork's child has its parent's figures, and a new image the nominal ones until its runner tells |
 | 0x8010 | `nuriteo_set_comm` | implemented | prctl PR_SET_NAME, whose name is in the memory of the caller: names the calling thread with the first 15 bytes of name. The name of a process, which /proc/<pid>/comm, stat and status read, is that of its first thread |
 | 0x8011 | `nuriteo_get_comm` | implemented | prctl PR_GET_NAME: writes the name of the calling thread and a zero byte to buf and returns the bytes written; ERANGE when buf is too short |
+| 0x8012 | `nuriteo_uring_take` | implemented | the collecting half of io_uring_enter: waits until the ring has as many completions as the low half of want says, or for the timeout, which is relative, and writes up to as many as its high half says to out, each with the output of its frame, after 12 bytes: the operations still running, the completions left, and the size the first of them needs when out was too small for it. Returns the bytes written |
 
 ## Linux calls
 
@@ -316,9 +317,9 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 293 | `rseq` | enosys |
 | 294 | `kexec_file_load` | not_planned |
 | 424 | `pidfd_send_signal` | implemented |
-| 425 | `io_uring_setup` | not_planned |
-| 426 | `io_uring_enter` | not_planned |
-| 427 | `io_uring_register` | not_planned |
+| 425 | `io_uring_setup` | implemented |
+| 426 | `io_uring_enter` | implemented |
+| 427 | `io_uring_register` | implemented |
 | 428 | `open_tree` | enosys |
 | 429 | `move_mount` | enosys |
 | 430 | `fsopen` | enosys |

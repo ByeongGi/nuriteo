@@ -94,6 +94,15 @@ pub fn set_frame_ret(frame: &mut [u8], ret: i64) {
     frame[RET..RET + 8].copy_from_slice(&ret.to_le_bytes());
 }
 
+/// Makes a frame a request for the call `number`, with the arguments it has.
+///
+/// # Panics
+///
+/// Panics when the frame is shorter than the header.
+pub fn set_frame_nr(frame: &mut [u8], number: u32) {
+    frame[NR..NR + 4].copy_from_slice(&number.to_le_bytes());
+}
+
 /// Reads the return value from a frame header.
 ///
 /// # Panics

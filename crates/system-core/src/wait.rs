@@ -17,6 +17,10 @@ pub enum Slot {
     Sync,
     /// The event loop's long wait, such as `epoll_pwait`.
     Park,
+    /// An operation of an io_uring, which is a call the kernel makes for the task and no host
+    /// submits: its result goes to the ring.
+    #[doc(hidden)]
+    Op(u64),
 }
 
 /// What submitting a request did.
@@ -39,7 +43,7 @@ pub struct Reply {
     pub slot: Slot,
     /// Return value; a negative value is `-errno`.
     pub ret: i64,
-    frame: Vec<u8>,
+    pub(crate) frame: Vec<u8>,
 }
 
 impl Reply {
@@ -68,6 +72,11 @@ pub enum Resume {
     },
     /// An outbound connect was already requested from the host.
     Connecting,
+    /// `io_uring_enter` took the entries it was given, and waits for completions.
+    Submitted {
+        /// Entries taken.
+        count: usize,
+    },
 }
 
 /// Identifies a pollable kernel object: a pipe, an eventfd, or an epoll instance.
@@ -161,6 +170,8 @@ pub(crate) struct CallState {
     pub(crate) seen: usize,
     /// The futex queue entry of a waiting `futex` call.
     pub(crate) futex: Option<u64>,
+    /// The io_uring operation the call is, in a [`Slot::Op`].
+    pub(crate) op: Option<Box<crate::file::uring::Op>>,
 }
 
 impl CallState {
@@ -174,6 +185,7 @@ impl CallState {
             temp_mask: false,
             seen: 0,
             futex: None,
+            op: None,
         }
     }
 }
@@ -198,6 +210,7 @@ pub(crate) struct WaitQueues {
     timers: BTreeSet<(Timespec, Ticket)>,
     runnable: BTreeSet<Ticket>,
     next_seq: u64,
+    next_op: u64,
     pub(crate) completions: VecDeque<Reply>,
     /// The deadline the host was last asked to wake the kernel at.
     pub(crate) armed: Option<Timespec>,
@@ -219,7 +232,10 @@ impl WaitQueues {
         mut keys: Vec<WaitKey>,
     ) {
         state.parked = true;
-        keys.push(WaitKey::Signal(task));
+        // A signal interrupts what the task waits in, not what a ring does for it.
+        if !matches!(slot, Slot::Op(_)) {
+            keys.push(WaitKey::Signal(task));
+        }
         let seq = self.next_seq;
         self.next_seq += 1;
         let ticket = (seq, task, slot);
@@ -260,6 +276,36 @@ impl WaitQueues {
         Some(parked)
     }
 
+    /// A slot for an operation of an io_uring.
+    pub(crate) fn op_slot(&mut self) -> Slot {
+        self.next_op += 1;
+        Slot::Op(self.next_op)
+    }
+
+    /// The waiting operations of `ring`, in the order they were started; with `user_data`
+    /// only the ones submitted with it.
+    pub(crate) fn ops_of(
+        &self,
+        ring: &Rc<RefCell<crate::file::uring::Ring>>,
+        user_data: Option<u64>,
+    ) -> Vec<(TaskId, Slot)> {
+        let mut found: Vec<(u64, TaskId, Slot)> = self
+            .parked
+            .iter()
+            .filter(|(_, parked)| {
+                parked.state.op.as_ref().is_some_and(|op| {
+                    Rc::ptr_eq(&op.ring, ring) && user_data.is_none_or(|data| op.user_data == data)
+                })
+            })
+            .map(|((task, slot), parked)| (parked.seq, *task, *slot))
+            .collect();
+        found.sort_unstable();
+        found
+            .into_iter()
+            .map(|(_, task, slot)| (task, slot))
+            .collect()
+    }
+
     /// Whether a parked call holds the futex queue entry `token`.
     pub(crate) fn holds_futex(&self, token: u64) -> bool {
         self.parked
@@ -269,7 +315,12 @@ impl WaitQueues {
 
     /// Removes every call `task` has parked.
     pub(crate) fn cancel_task(&mut self, task: TaskId) -> Vec<Parked> {
-        [Slot::Sync, Slot::Park]
+        let slots: Vec<Slot> = self
+            .parked
+            .range((task, Slot::Sync)..=(task, Slot::Op(u64::MAX)))
+            .map(|((_, slot), _)| *slot)
+            .collect();
+        slots
             .into_iter()
             .filter_map(|slot| self.take(task, slot))
             .collect()
