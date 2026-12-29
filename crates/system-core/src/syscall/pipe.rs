@@ -52,6 +52,7 @@ impl Cx<'_> {
             FileKind::PidFd(_) | FileKind::Landlock(_) => return Err(Errno::EINVAL.into()),
             FileKind::Perf(counter) => return Ok(self.perf_read(counter, bufs)?),
             FileKind::Inotify(inotify) => return self.inotify_read(fd, &file, inotify, bufs),
+            FileKind::Fanotify(group) => return self.fanotify_read(fd, &file, group, bufs),
             FileKind::Socket(_) => {
                 let received = self.sock_recv(fd, bufs, 0)?;
                 for file in received.fds {

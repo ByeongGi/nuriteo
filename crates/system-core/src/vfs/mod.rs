@@ -2,6 +2,7 @@
 //! semantics, and the mutations stored filesystems support.
 
 mod anon;
+pub(crate) mod fanwatch;
 mod inode;
 pub(crate) mod locks;
 mod procfs;

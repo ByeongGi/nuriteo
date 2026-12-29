@@ -2,6 +2,7 @@
 
 pub(crate) mod epoll;
 pub(crate) mod eventfd;
+pub(crate) mod fanotify;
 pub(crate) mod inotify;
 pub(crate) mod mqueue;
 pub(crate) mod perf;
@@ -74,6 +75,8 @@ pub(crate) enum FileKind {
     SignalFd(Rc<RefCell<SignalFd>>),
     PidFd(Rc<RefCell<PidFd>>),
     Inotify(Rc<RefCell<inotify::Inotify>>),
+    /// A fanotify group.
+    Fanotify(Rc<RefCell<fanotify::Fanotify>>),
     /// A counter `perf_event_open` made.
     Perf(Rc<RefCell<perf::Counter>>),
     /// A Landlock ruleset being filled.
@@ -104,6 +107,7 @@ impl FileKind {
             Self::SignalFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Signalfd)),
             Self::PidFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Pidfd)),
             Self::Inotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Inotify)),
+            Self::Fanotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Fanotify)),
             Self::Landlock(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Landlock)),
             Self::Perf(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Perf)),
             Self::Socket(sock) => Vnode::Anon(AnonNode::Socket(sock.borrow().ino)),
@@ -125,6 +129,7 @@ impl FileKind {
             Self::SignalFd(signals) => signals.borrow().poll(),
             Self::PidFd(process) => process.borrow().poll(),
             Self::Inotify(inotify) => inotify.borrow().poll(),
+            Self::Fanotify(group) => group.borrow().poll(),
             Self::Socket(sock) => sock.borrow().poll(),
             Self::PtyMaster(pty, _) => pty.borrow().master_poll(),
             Self::PtySlave(pty, _) => pty.borrow().slave_poll(),
@@ -190,6 +195,7 @@ impl FileKind {
             Self::SignalFd(signals) => Some(signals.borrow().queues),
             Self::PidFd(process) => Some(process.borrow().queues),
             Self::Inotify(inotify) => Some(inotify.borrow().queues),
+            Self::Fanotify(group) => Some(group.borrow().queues),
             Self::Socket(sock) => Some(sock.borrow().queues),
             Self::Epoll(epoll) => Some(epoll.borrow().queues),
             Self::PtyMaster(pty, _) => Some(pty.borrow().master_queues),
@@ -219,6 +225,7 @@ impl FileKind {
                 | Self::SignalFd(_)
                 | Self::PidFd(_)
                 | Self::Inotify(_)
+                | Self::Fanotify(_)
                 | Self::Landlock(_)
                 | Self::Perf(_)
                 | Self::Socket(_)
@@ -322,6 +329,10 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
             }
         }
         FileKind::Inotify(inotify) => vfs.watches.forget(&watch::inotify_owner(inotify)),
+        FileKind::Fanotify(group) => {
+            vfs.watches.fan.flush(group, false);
+            vfs.watches.fan.flush(group, true);
+        }
         FileKind::Socket(sock) => closed = Closed::Socket(Rc::clone(sock)),
         FileKind::Regular(_)
         | FileKind::Directory(_)

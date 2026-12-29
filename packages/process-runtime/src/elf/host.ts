@@ -2971,6 +2971,8 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.landlock_add_rule, landlockAddRule],
   [NR.landlock_restrict_self, pass(NR.landlock_restrict_self, "i", "u")],
   [NR.name_to_handle_at, nameToHandleAt],
+  [NR.fanotify_init, (host) => host.invoke(NR.fanotify_init, [host.uint(0), openFlagsIn(host.uint(1))])],
+  [NR.fanotify_mark, pass(NR.fanotify_mark, "i", "u", "l", "i", "path?")],
   [NR.open_by_handle_at, openByHandleAt],
   [NR.capget, capget],
   [NR.capset, capset],

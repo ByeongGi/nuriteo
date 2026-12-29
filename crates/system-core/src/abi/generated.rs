@@ -938,8 +938,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::RECVMMSG => ("recvmmsg", Status::Enosys, false),
         nr::WAIT4 => ("wait4", Status::Implemented, false),
         nr::PRLIMIT64 => ("prlimit64", Status::Implemented, false),
-        nr::FANOTIFY_INIT => ("fanotify_init", Status::Enosys, false),
-        nr::FANOTIFY_MARK => ("fanotify_mark", Status::Enosys, false),
+        nr::FANOTIFY_INIT => ("fanotify_init", Status::Implemented, false),
+        nr::FANOTIFY_MARK => ("fanotify_mark", Status::Implemented, false),
         nr::NAME_TO_HANDLE_AT => ("name_to_handle_at", Status::Implemented, false),
         nr::OPEN_BY_HANDLE_AT => ("open_by_handle_at", Status::Implemented, false),
         nr::CLOCK_ADJTIME => ("clock_adjtime", Status::Implemented, false),
@@ -6792,6 +6792,30 @@ pub struct Prlimit64Args<'f> {
     pub old_limit: Option<&'f mut [u8]>,
 }
 
+/// Arguments of `fanotify_init`.
+#[derive(Debug)]
+pub struct FanotifyInitArgs {
+    /// `flags` argument.
+    pub flags: u32,
+    /// `event_f_flags` argument.
+    pub event_f_flags: u32,
+}
+
+/// Arguments of `fanotify_mark`.
+#[derive(Debug)]
+pub struct FanotifyMarkArgs<'f> {
+    /// `fanotify_fd` argument.
+    pub fanotify_fd: Fd,
+    /// `flags` argument.
+    pub flags: u32,
+    /// `mask` argument.
+    pub mask: i64,
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: Option<PathArg<'f>>,
+}
+
 /// Arguments of `name_to_handle_at`.
 #[derive(Debug)]
 pub struct NameToHandleAtArgs<'f> {
@@ -7635,6 +7659,10 @@ pub enum Syscall<'f> {
     Wait4(Wait4Args<'f>),
     /// `prlimit64` (261).
     Prlimit64(Prlimit64Args<'f>),
+    /// `fanotify_init` (262).
+    FanotifyInit(FanotifyInitArgs),
+    /// `fanotify_mark` (263).
+    FanotifyMark(FanotifyMarkArgs<'f>),
     /// `name_to_handle_at` (264).
     NameToHandleAt(NameToHandleAtArgs<'f>),
     /// `open_by_handle_at` (265).
@@ -7912,6 +7940,8 @@ impl Syscall<'_> {
             Self::Accept4(_) => nr::ACCEPT4,
             Self::Wait4(_) => nr::WAIT4,
             Self::Prlimit64(_) => nr::PRLIMIT64,
+            Self::FanotifyInit(_) => nr::FANOTIFY_INIT,
+            Self::FanotifyMark(_) => nr::FANOTIFY_MARK,
             Self::NameToHandleAt(_) => nr::NAME_TO_HANDLE_AT,
             Self::OpenByHandleAt(_) => nr::OPEN_BY_HANDLE_AT,
             Self::ClockAdjtime(_) => nr::CLOCK_ADJTIME,
@@ -8847,6 +8877,17 @@ pub(super) fn decode_args<'f>(
             resource: uint(a[1]),
             new_limit: if a[2] == 0 { None } else { Some(Rlimit::decode(r.input(a[2], Rlimit::SIZE as u64)?)) },
             old_limit: if a[3] == 0 { None } else { Some(r.output(a[3], Rlimit::SIZE as u64)?) },
+        }),
+        nr::FANOTIFY_INIT => Syscall::FanotifyInit(FanotifyInitArgs {
+            flags: uint(a[0]),
+            event_f_flags: uint(a[1]),
+        }),
+        nr::FANOTIFY_MARK => Syscall::FanotifyMark(FanotifyMarkArgs {
+            fanotify_fd: Fd::from_raw(a[0]),
+            flags: uint(a[1]),
+            mask: a[2],
+            dirfd: DirFd::from_raw(a[3]),
+            path: r.path_or_null(a[4])?,
         }),
         nr::NAME_TO_HANDLE_AT => Syscall::NameToHandleAt(NameToHandleAtArgs {
             dirfd: DirFd::from_raw(a[0]),

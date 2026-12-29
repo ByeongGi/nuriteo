@@ -10,9 +10,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 | 받는 것 | 호출 수 |
 |---|---|
-| 커널 | 214 |
+| 커널 | 216 |
 | 실행기 | 39 |
-| 없음 | 67 |
+| 없음 | 65 |
 
 ## 시스템 콜
 
@@ -266,8 +266,8 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 259 | `riscv_flush_icache` | 실행기 |  |
 | 260 | `wait4` | 커널 |  |
 | 261 | `prlimit64` | 커널 | the limits the kernel applies: RLIMIT_NOFILE, RLIMIT_NPROC, RLIMIT_SIGPENDING, RLIMIT_NICE, RLIMIT_FSIZE (SIGXFSZ and EFBIG) and RLIMIT_CPU (SIGXCPU every second past the soft limit, SIGKILL at the hard one); the ELF runner applies RLIMIT_AS and RLIMIT_DATA. The others are kept and returned |
-| 262 | `fanotify_init` | 없음 |  |
-| 263 | `fanotify_mark` | 없음 |  |
+| 262 | `fanotify_init` | 커널 | a fanotify group that reports files by their handles: FAN_REPORT_FID, FAN_REPORT_DIR_FID and FAN_REPORT_NAME, with FAN_REPORT_TID, FAN_UNLIMITED_QUEUE and FAN_UNLIMITED_MARKS for one with CAP_SYS_ADMIN. A group that reports descriptors, which only one with CAP_SYS_ADMIN may make, is ENOSYS; the classes of permission events, FAN_REPORT_PIDFD and FAN_REPORT_TARGET_FID are EINVAL |
+| 263 | `fanotify_mark` | 커널 | adds to, takes from or flushes the marks of a fanotify group: on a file or directory, or with FAN_MARK_FILESYSTEM on a filesystem for one with CAP_SYS_ADMIN. A mount mark is EINVAL, as are FAN_MARK_IGNORE, FAN_MARK_EVICTABLE, FAN_RENAME, FAN_FS_ERROR and the permission events |
 | 264 | `name_to_handle_at` | 커널 | the handle of a file, which names it for open_by_handle_at whatever becomes of its names. Here handle is 20 bytes the kernel fills, and returns the count of: the mount id as statx has it, the handle type, and the 12 bytes of the handle; the caller's struct file_handle and its EOVERFLOW for one too short are its runner's. A symbolic link is not followed without AT_SYMLINK_FOLLOW. /proc, /sys and what has no inode of a stored filesystem are EOPNOTSUPP |
 | 265 | `open_by_handle_at` | 커널 | opens the file of a handle on the filesystem of mount_fd, for one with CAP_DAC_READ_SEARCH. Here handle is the handle type and the bytes of the handle, 16 bytes for one this kernel made. ESTALE for a handle of another kind or of a file that is gone |
 | 266 | `clock_adjtime` | 커널 | adjtimex for CLOCK_REALTIME |

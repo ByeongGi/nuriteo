@@ -95,6 +95,8 @@ pub(crate) struct Watches {
     pub(crate) host_ready: bool,
     /// Readable keys of inotify instances that got events, for the kernel to fire.
     pub(crate) wakes: Vec<WaitKey>,
+    /// The fanotify marks.
+    pub(crate) fan: super::fanwatch::Marks,
 }
 
 impl Watches {
@@ -230,21 +232,30 @@ impl Vfs {
 
     /// An event about the entry `name` of `dir`, such as `IN_CREATE`.
     pub(super) fn notify_name(&mut self, dir: InodeId, name: &[u8], mask: u32, cookie: u32) {
+        self.fan_dirent(dir, name, mask);
         self.deliver(Vnode::Inode(dir), mask, cookie, Some(name), false);
     }
 
     /// An event only the node's own marks see, such as `IN_MOVE_SELF`.
     pub(super) fn notify_inode(&mut self, node: Vnode, mask: u32) {
+        if !self.watches.fan.is_empty() {
+            self.fan_object(node, mask | self.node_isdir(node), false);
+        }
         self.deliver(node, mask, 0, None, false);
     }
 
     /// An event about a node reached through a path or an open file, such as `IN_MODIFY`: the
     /// marks of each directory naming it see it with the name, then its own marks.
     pub(crate) fn notify_path(&mut self, node: Vnode, mask: u32) {
-        if self.watches.marks.is_empty() {
+        // Nobody watches: the usual case, and this is on the way of every read and write.
+        if self.watches.marks.is_empty() && self.watches.fan.is_empty() {
             return;
         }
         let mask = mask | self.node_isdir(node);
+        self.fan_object(node, mask, true);
+        if self.watches.marks.is_empty() {
+            return;
+        }
         if let Vnode::Inode(id) = node {
             let mut links = self.links(id);
             let unlinked = links.is_empty();
@@ -285,6 +296,8 @@ impl Vfs {
             self.seals.remove(&id);
             self.fifos.remove(&id);
             let node = Vnode::Inode(id);
+            self.fan_object(node, inotify::IN_DELETE_SELF, false);
+            self.fan_gone(id);
             if !self.watches.marks.contains_key(&node) {
                 continue;
             }

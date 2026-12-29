@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 232 |
-| enosys | 80 |
+| implemented | 234 |
+| enosys | 78 |
 | not_planned | 12 |
 
 ## Extension calls
@@ -283,8 +283,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 243 | `recvmmsg` | enosys |
 | 260 | `wait4` | implemented |
 | 261 | `prlimit64` | implemented |
-| 262 | `fanotify_init` | enosys |
-| 263 | `fanotify_mark` | enosys |
+| 262 | `fanotify_init` | implemented |
+| 263 | `fanotify_mark` | implemented |
 | 264 | `name_to_handle_at` | implemented |
 | 265 | `open_by_handle_at` | implemented |
 | 266 | `clock_adjtime` | implemented |

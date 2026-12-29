@@ -4,6 +4,7 @@ pub(crate) mod aio;
 pub(crate) mod arena;
 mod clock;
 mod cred;
+mod fanotify;
 mod fd;
 pub(crate) mod futex;
 mod handle;
@@ -90,6 +91,8 @@ pub(crate) fn dispatch(
         ..
     } = kernel;
     let pid = tasks.pid_of(task).ok_or(Errno::ESRCH)?;
+    // Who an event of the namespace is by, for the fanotify groups that are told of it.
+    vfs.watches.fan.actor = (pid.as_u32(), task.as_u32());
     let mut cx = Cx {
         task,
         pid,
@@ -388,6 +391,10 @@ impl Cx<'_> {
             Syscall::NuriteoSeccomp(a) => cx.seccomp_check(a.data),
             Syscall::NuriteoAuxv(a) => cx.set_auxv(a.auxv),
             Syscall::NuriteoMemory(a) => cx.set_memory(a.size, a.resident),
+            Syscall::FanotifyInit(a) => cx.fanotify_init(a.flags, a.event_f_flags),
+            Syscall::FanotifyMark(a) => {
+                cx.fanotify_mark(a.fanotify_fd, a.flags, a.mask, a.dirfd, a.path)
+            }
             Syscall::NameToHandleAt(a) => {
                 cx.name_to_handle_at(a.dirfd, a.path.as_bytes(), a.handle, a.flags)
             }
