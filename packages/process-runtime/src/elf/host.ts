@@ -1922,6 +1922,45 @@ function landlockAddRule(host: ElfHost): number {
   return host.invoke(NR.landlock_add_rule, [host.int(0), type, input(attr), attr.length, host.uint(3)]);
 }
 
+/** `MAX_HANDLE_SZ`, and what the kernel fills for a handle: the mount id, the type and the handle. */
+const MAX_HANDLE = 128;
+const HANDLE_RECORD = 20;
+
+/**
+ * `name_to_handle_at`: the kernel gives the mount id and the handle, and the `struct file_handle`
+ * of the program, with its `EOVERFLOW` when too short, is made here.
+ */
+function nameToHandleAt(host: ElfHost): number {
+  const header = host.fields(host.ptr(2), 8);
+  const room = header.getUint32(0, true);
+  if (room > MAX_HANDLE) return -ERRNO.EINVAL;
+  const path = input(host.cstring(host.ptr(1)));
+  const record = host.take(NR.name_to_handle_at, [
+    host.int(0),
+    path,
+    output(HANDLE_RECORD),
+    HANDLE_RECORD,
+    host.uint(4)
+  ]);
+  const handle = record.subarray(8);
+  host.span(host.ptr(3), 4).set(record.subarray(0, 4));
+  header.setUint32(0, handle.length, true);
+  header.setInt32(4, new DataView(record.buffer, record.byteOffset + 4, 4).getInt32(0, true), true);
+  if (room < handle.length) return -ERRNO.EOVERFLOW;
+  host.span(host.ptr(2) + 8, handle.length).set(handle);
+  return 0;
+}
+
+/** `open_by_handle_at`: the kernel takes the type and the bytes of the handle. */
+function openByHandleAt(host: ElfHost): number {
+  const at = host.ptr(1);
+  const length = host.fields(at, 8).getUint32(0, true);
+  if (length === 0 || length > MAX_HANDLE) return -ERRNO.EINVAL;
+  // The type and the handle follow the length.
+  const handle = host.span(at + 4, 4 + length);
+  return host.invoke(NR.open_by_handle_at, [host.int(0), input(handle), handle.length, openFlagsIn(host.int(2))]);
+}
+
 function nameOfSystem(nr: number): Call {
   const forward = pass(nr, data(1), "u");
   return (host) => {
@@ -2931,6 +2970,8 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.landlock_create_ruleset, landlockCreateRuleset],
   [NR.landlock_add_rule, landlockAddRule],
   [NR.landlock_restrict_self, pass(NR.landlock_restrict_self, "i", "u")],
+  [NR.name_to_handle_at, nameToHandleAt],
+  [NR.open_by_handle_at, openByHandleAt],
   [NR.capget, capget],
   [NR.capset, capset],
   [NR.gettimeofday, pass(NR.gettimeofday, { out: 16, nullable: true }, { out: 8, nullable: true })],

@@ -1172,7 +1172,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 230 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 232 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1371,6 +1371,8 @@ export type Sys = {
   accept4(fd: number, flags: number): { readonly fd: number; readonly addr: SockAddr };
   wait4(pid: number, options: number): { readonly pid: number; readonly wstatus: number | null; readonly rusage: Rusage | null };
   prlimit64(pid: number, resource: number, new_limit: Rlimit | null): Rlimit;
+  name_to_handle_at(dirfd: number, path: Path, size: number, flags: number): Uint8Array;
+  open_by_handle_at(mount_fd: number, handle: Uint8Array, flags: number): number;
   clock_adjtime(clockid: number, request: Uint8Array): { readonly clock_state: number; readonly state: Uint8Array };
   syncfs(fd: number): void;
   renameat2(olddirfd: number, oldpath: Path, newdirfd: number, newpath: Path, flags: number): void;
@@ -2786,6 +2788,23 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [pid, resource, new_limit_ === null ? 0 : input(new_limit_), output(Rlimit.size)];
     },
     (result) => Rlimit.decode(outputAt(result, 0))
+  ),
+  name_to_handle_at: spec<Sys["name_to_handle_at"]>(
+    264,
+    (room, [dirfd, path, size, flags]) => {
+      const path_ = cstring(path);
+      const size_ = fit(size, room - path_.byteLength);
+      return [dirfd, input(path_), output(size_), size_, flags];
+    },
+    (result) => written(result, 0)
+  ),
+  open_by_handle_at: spec<Sys["open_by_handle_at"]>(
+    265,
+    (room, [mount_fd, handle, flags]) => {
+      const handle_ = fitBytes(handle, room);
+      return [mount_fd, input(handle_), handle_.byteLength, flags];
+    },
+    (result) => result.value
   ),
   clock_adjtime: spec<Sys["clock_adjtime"]>(
     266,

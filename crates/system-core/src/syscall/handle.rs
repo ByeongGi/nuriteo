@@ -1,0 +1,87 @@
+//! File handles: `name_to_handle_at` and `open_by_handle_at`.
+//!
+//! A handle names an inode of a stored filesystem by its number. A store never gives a number
+//! twice, so a handle needs no generation: one whose inode is gone is stale for good.
+
+use super::{Cx, Require, SysResult, count};
+use crate::abi::{DirFd, Errno, OpenFlags, at};
+use crate::task::caps::cap;
+use crate::vfs::{Follow, InodeId, Vnode};
+
+/// `FILEID_INO64_GEN`: a 64-bit inode number and a generation.
+const HANDLE_TYPE: i32 = 0x81;
+/// The bytes of a handle: the inode number and the generation, which is zero.
+const HANDLE_BYTES: usize = 12;
+/// `MAX_HANDLE_SZ`.
+const MAX_HANDLE: usize = 128;
+/// What `name_to_handle_at` fills: the mount id, the type, and the handle.
+const RECORD: usize = 8 + HANDLE_BYTES;
+/// `AT_HANDLE_FID`: a handle only to tell files apart, which Linux makes of any filesystem.
+const AT_HANDLE_FID: u32 = 0x200;
+
+impl Cx<'_> {
+    pub(super) fn name_to_handle_at(
+        &mut self,
+        dirfd: DirFd,
+        path: &[u8],
+        out: &mut [u8],
+        flags: u32,
+    ) -> SysResult {
+        if flags & !(at::AT_SYMLINK_FOLLOW | at::AT_EMPTY_PATH | AT_HANDLE_FID) != 0 {
+            return Err(Errno::EINVAL);
+        }
+        if out.len() != RECORD {
+            return Err(Errno::EINVAL);
+        }
+        let follow = if flags & at::AT_SYMLINK_FOLLOW == 0 {
+            Follow::No
+        } else {
+            Follow::Yes
+        };
+        let node = self.resolve_or_empty(dirfd, path, flags & at::AT_EMPTY_PATH != 0, follow)?;
+        // A file of `/proc` or `/sys`, a pipe or a socket has no number that stays.
+        let Vnode::Inode(id) = node else {
+            return Err(Errno::EOPNOTSUPP);
+        };
+        let mount = self.vfs.mount_entry(id.mount).dev.minor;
+        out[..4].copy_from_slice(&mount.cast_signed().to_le_bytes());
+        out[4..8].copy_from_slice(&HANDLE_TYPE.to_le_bytes());
+        out[8..16].copy_from_slice(&id.ino.0.to_le_bytes());
+        out[16..].fill(0);
+        Ok(count(RECORD))
+    }
+
+    pub(super) fn open_by_handle_at(
+        &mut self,
+        mount_fd: DirFd,
+        handle: &[u8],
+        flags: OpenFlags,
+    ) -> SysResult {
+        if !self.cred().can(cap::DAC_READ_SEARCH) {
+            return Err(Errno::EPERM);
+        }
+        let Some((kind, bytes)) = handle.split_first_chunk::<4>() else {
+            return Err(Errno::EINVAL);
+        };
+        if bytes.is_empty() || bytes.len() > MAX_HANDLE {
+            return Err(Errno::EINVAL);
+        }
+        let within = self.dirfd_node(mount_fd, Require::Any)?;
+        if i32::from_le_bytes(*kind) != HANDLE_TYPE || bytes.len() != HANDLE_BYTES {
+            return Err(Errno::ESTALE);
+        }
+        let Vnode::Inode(at) = within else {
+            return Err(Errno::ESTALE);
+        };
+        let (ino, generation) = bytes.split_at(8);
+        let ino = u64::from_le_bytes(ino.try_into().expect("eight bytes"));
+        let id = InodeId {
+            mount: at.mount,
+            ino: system_storage::Ino(ino),
+        };
+        if generation != [0; 4] || !self.vfs.exists(id) {
+            return Err(Errno::ESTALE);
+        }
+        self.open_node(Vnode::Inode(id), flags, false)
+    }
+}
