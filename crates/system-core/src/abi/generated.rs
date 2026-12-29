@@ -658,6 +658,8 @@ pub mod nr {
     pub const NURITEO_AUXV: u32 = 0x800d;
     /// `nuriteo_unsupported` (extension).
     pub const NURITEO_UNSUPPORTED: u32 = 0x800e;
+    /// `nuriteo_memory` (extension).
+    pub const NURITEO_MEMORY: u32 = 0x800f;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -1007,6 +1009,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_MAPS => ("nuriteo_maps", Status::Implemented, true),
         nr::NURITEO_AUXV => ("nuriteo_auxv", Status::Implemented, true),
         nr::NURITEO_UNSUPPORTED => ("nuriteo_unsupported", Status::Implemented, true),
+        nr::NURITEO_MEMORY => ("nuriteo_memory", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -7114,6 +7117,15 @@ pub struct NuriteoUnsupportedArgs<'f> {
     pub args: &'f [u8],
 }
 
+/// Arguments of `nuriteo_memory`.
+#[derive(Debug)]
+pub struct NuriteoMemoryArgs {
+    /// `size` argument.
+    pub size: i64,
+    /// `resident` argument.
+    pub resident: i64,
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -7641,6 +7653,8 @@ pub enum Syscall<'f> {
     NuriteoAuxv(NuriteoAuxvArgs<'f>),
     /// `nuriteo_unsupported` (0x800e).
     NuriteoUnsupported(NuriteoUnsupportedArgs<'f>),
+    /// `nuriteo_memory` (0x800f).
+    NuriteoMemory(NuriteoMemoryArgs),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -7877,6 +7891,7 @@ impl Syscall<'_> {
             Self::NuriteoMaps(_) => nr::NURITEO_MAPS,
             Self::NuriteoAuxv(_) => nr::NURITEO_AUXV,
             Self::NuriteoUnsupported(_) => nr::NURITEO_UNSUPPORTED,
+            Self::NuriteoMemory(_) => nr::NURITEO_MEMORY,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -8926,6 +8941,10 @@ pub(super) fn decode_args<'f>(
             kind: uint(a[0]),
             number: a[1],
             args: r.input(a[2], len(a[3]))?,
+        }),
+        nr::NURITEO_MEMORY => Syscall::NuriteoMemory(NuriteoMemoryArgs {
+            size: a[0],
+            resident: a[1],
         }),
         other => Syscall::Unimplemented(other),
     })

@@ -402,6 +402,9 @@ pub(crate) struct Process {
     pub(crate) ended_parks: u64,
     /// The auxiliary vector its runner gave its program, as `/proc/<pid>/auxv` reads.
     pub(crate) auxv: Rc<[u8]>,
+    /// The bytes its runner has mapped for it, and those of them not only reserved; `None`
+    /// for a program whose runner does not tell.
+    pub(crate) memory: Option<(u64, u64)>,
     /// CPU time of the children this process waited for, and of theirs: `cutime`.
     pub(crate) children_cpu: Timespec,
     pub(crate) timers: timer::Timers,
@@ -517,6 +520,7 @@ impl Tasks {
                 ended_cpu: Timespec::default(),
                 ended_parks: 0,
                 auxv: Rc::from([]),
+                memory: None,
                 children_cpu: Timespec::default(),
                 timers: timer::Timers::default(),
             },
@@ -570,6 +574,7 @@ impl Tasks {
             ended_cpu: Timespec::default(),
             ended_parks: 0,
             auxv: child.auxv,
+            memory: child.memory,
             children_cpu: Timespec::default(),
             timers: timer::Timers::default(),
         };
@@ -718,4 +723,6 @@ pub(crate) struct Child {
     pub(crate) landlock: landlock::Domain,
     /// The auxiliary vector of the image: its parent's for a fork, none for a new image.
     pub(crate) auxv: Rc<[u8]>,
+    /// What its runner has mapped: its parent's for a fork.
+    pub(crate) memory: Option<(u64, u64)>,
 }

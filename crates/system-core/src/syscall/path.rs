@@ -161,6 +161,17 @@ impl Cx<'_> {
         Ok(0)
     }
 
+    /// `nuriteo_memory`: what the caller's runner has mapped for its program.
+    pub(super) fn set_memory(&mut self, size: i64, resident: i64) -> SysResult {
+        let size = u64::try_from(size).map_err(|_| Errno::EINVAL)?;
+        let resident = u64::try_from(resident).map_err(|_| Errno::EINVAL)?;
+        if resident > size {
+            return Err(Errno::EINVAL);
+        }
+        self.proc_mut().memory = Some((size, resident));
+        Ok(0)
+    }
+
     /// `nuriteo_auxv`: the auxiliary vector the caller's runner gave its program.
     pub(super) fn set_auxv(&mut self, auxv: &[u8]) -> SysResult {
         const PAIR: usize = 16;

@@ -180,6 +180,8 @@ pub(crate) enum PidNode {
     /// The address space, which the process's runner has: empty unless the process reads its
     /// own, when its runner says what it holds (`nuriteo_maps`).
     Maps,
+    /// `statm`: the memory figures in pages.
+    Statm,
     /// The auxiliary vector the process's runner told of.
     Auxv,
     Mounts,
@@ -197,7 +199,7 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 10] = [
+const PID_ENTRIES: [(&[u8], PidNode); 11] = [
     (b"auxv", PidNode::Auxv),
     (b"cmdline", PidNode::Cmdline),
     (b"cwd", PidNode::Cwd),
@@ -207,6 +209,7 @@ const PID_ENTRIES: [(&[u8], PidNode); 10] = [
     (b"maps", PidNode::Maps),
     (b"mounts", PidNode::Mounts),
     (b"stat", PidNode::Stat),
+    (b"statm", PidNode::Statm),
     (b"status", PidNode::Status),
 ];
 
@@ -307,6 +310,7 @@ impl ProcNode {
                 | PidNode::Maps
                 | PidNode::Mounts
                 | PidNode::Stat
+                | PidNode::Statm
                 | PidNode::Status,
             ) => FileType::Regular,
         }
@@ -345,6 +349,7 @@ impl PidNode {
             Self::Status => 9,
             Self::Maps => 10,
             Self::Auxv => 11,
+            Self::Statm => 12,
         }
     }
 }
@@ -386,6 +391,7 @@ impl Walker<'_> {
                 | PidNode::Maps
                 | PidNode::Mounts
                 | PidNode::Stat
+                | PidNode::Statm
                 | PidNode::Status,
             ) => 0o444,
             ProcNode::Pid(_, PidNode::Fds) => 0o500,
@@ -545,6 +551,7 @@ impl Walker<'_> {
             | PidNode::Maps
             | PidNode::Mounts
             | PidNode::Stat
+            | PidNode::Statm
             | PidNode::Status => return None,
         };
         Some(link.ok_or(Errno::ENOENT))
@@ -582,6 +589,7 @@ impl Walker<'_> {
                     PidNode::Auxv if process.is_zombie() => Vec::new(),
                     PidNode::Auxv => process.auxv.to_vec(),
                     PidNode::Stat => self.facts(process, info).stat().into_bytes(),
+                    PidNode::Statm => self.facts(process, info).statm().into_bytes(),
                     PidNode::Status => self.facts(process, info).status().into_bytes(),
                     PidNode::Dir
                     | PidNode::Cwd
@@ -773,7 +781,11 @@ impl Facts<'_> {
 
     /// `(VmSize, VmRSS)` in KiB; a zombie has released its memory.
     fn memory_kb(&self) -> Option<(u64, u64)> {
-        (self.state != RunState::Zombie).then_some((NOMINAL_VM_KB, NOMINAL_RSS_KB))
+        (self.state != RunState::Zombie).then(|| match self.process.memory {
+            Some((size, resident)) => (size.div_ceil(1024), resident.div_ceil(1024)),
+            // A program whose runner does not tell: figures that are plausible and no more.
+            None => (NOMINAL_VM_KB, NOMINAL_RSS_KB),
+        })
     }
 
     /// `FDSize`: the slots of the descriptor table, which Linux grows in powers of two.
@@ -785,6 +797,14 @@ impl Facts<'_> {
             Some(top) if top >= 64 => (top / 128 + 1).next_power_of_two() * 128,
             _ => 64,
         }
+    }
+
+    /// `/proc/<pid>/statm`: size, resident, shared, text, lib, data and dirty, in pages. What is
+    /// resident is counted as data; nothing is told of what is shared or of the text.
+    fn statm(&self) -> String {
+        let (size, rss) = self.memory_kb().unwrap_or((0, 0));
+        let (size, rss) = (size / PAGE_KB, rss / PAGE_KB);
+        format!("{size} {rss} 0 0 0 {rss} 0\n")
     }
 
     /// `/proc/<pid>/stat`: the 52 fields of Linux `do_task_stat`, with zeros for what the

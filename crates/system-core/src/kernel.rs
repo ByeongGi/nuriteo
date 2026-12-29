@@ -418,6 +418,7 @@ impl Kernel {
             seccomp: crate::task::seccomp::Seccomp::Off,
             landlock: crate::task::landlock::Domain::default(),
             auxv: std::rc::Rc::from([]),
+            memory: None,
         };
         let task = self.tasks.spawn(parent, child);
         self.vfs.acquire(cwd);

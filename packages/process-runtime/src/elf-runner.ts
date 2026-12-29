@@ -260,6 +260,7 @@ export const elfProgram: Program = (context: ProgramContext): number => {
     throw error;
   }
   machine.setNumber(REG.sp, startStack(machine, stackTop, image.argv, image.envp, loaded, sys, image.path));
+  host.noteMemory();
   machine.pc = loaded.entry;
   return run();
 };

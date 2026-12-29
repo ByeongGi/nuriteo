@@ -630,6 +630,20 @@ export class ElfHost {
     this.invoke(NR.nuriteo_unsupported, [kind, number, input(args), args.length]);
   }
 
+  /** What this thread last told the kernel was mapped, and not only reserved. */
+  #told: readonly [number, number] = [-MEMORY_STEP, -MEMORY_STEP];
+
+  /**
+   * Tells the kernel how much is mapped, for `/proc/<pid>/stat` and the like, when it has
+   * changed by enough to be worth a call.
+   */
+  noteMemory(): void {
+    const usage = this.space.usage;
+    if (Math.abs(usage[0] - this.#told[0]) < MEMORY_STEP && Math.abs(usage[1] - this.#told[1]) < MEMORY_STEP) return;
+    this.#told = usage;
+    this.invoke(NR.nuriteo_memory, [usage[0], usage[1]]);
+  }
+
   #missing(nr: number): void {
     this.unsupported(0, nr);
     if (!this.space.reportCalls || this.#reported.has(nr)) return;
@@ -679,6 +693,7 @@ export class ElfHost {
         this.#missing(nr);
         result = -ERRNO.ENOSYS;
       } else result = call(this);
+      if (MEMORY_CALLS.has(nr)) this.noteMemory();
     } catch (error) {
       if (error instanceof Fault) result = -error.errno;
       else if (error instanceof SyscallError && error.errno === SIG.ERESTARTSYS) {
@@ -1869,6 +1884,10 @@ function perfEventOpen(host: ElfHost): number {
   const attr = host.span(addr, size);
   return host.invoke(NR.perf_event_open, [input(attr), size, host.int(1), host.int(2), host.int(3), host.uint(4)]);
 }
+
+/** The calls that change how much is mapped, and the change the kernel is told of. */
+const MEMORY_CALLS: ReadonlySet<number> = new Set([NR.brk, NR.mmap, NR.munmap, NR.mremap, NR.mprotect]);
+const MEMORY_STEP = 64 * 1024;
 
 /** The longest `struct landlock_ruleset_attr` taken: a page, as Linux takes. */
 const LANDLOCK_ATTR_MAX = 4096;

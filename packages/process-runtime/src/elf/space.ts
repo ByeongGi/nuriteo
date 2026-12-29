@@ -377,6 +377,19 @@ export class Space {
     return Atomics.add(this.#state, THREADS, change) + change;
   }
 
+  /** The bytes mapped, and those of them that are not only reserved. */
+  get usage(): readonly [number, number] {
+    return this.#locked(
+      () => {
+        let [mapped, reserved] = [0, 0];
+        for (const [start, end] of this.#mapped.spans) mapped += end - start;
+        for (const [start, end] of this.#reserved.spans) reserved += end - start;
+        return [mapped, Math.max(0, mapped - reserved)] as const;
+      },
+      [0, 0] as const
+    );
+  }
+
   /** The mapped ranges, for a fork to copy: each with whether it is only reserved. */
   get mapped(): readonly (readonly [number, number, boolean])[] {
     return this.#locked(() => {

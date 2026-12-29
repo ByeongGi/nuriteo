@@ -797,6 +797,48 @@ fn unsupported_counts_what_programs_asked_for_in_vain() {
 }
 
 #[test]
+fn memory_figures_are_what_the_runner_told_of() {
+    let mut session = Session::new();
+    // A program whose runner does not tell has nominal figures: 64 MiB mapped, 16 resident.
+    assert_eq!(
+        text(&mut session, "/proc/self/statm"),
+        "16384 4096 0 0 0 4096 0\n"
+    );
+    let tell = |session: &mut Session, size: i64, resident: i64| {
+        let mut frame = FrameBuilder::new(nr::NURITEO_MEMORY, 1);
+        frame.arg(0, size).arg(1, resident);
+        session.ret(&frame)
+    };
+    assert_eq!(tell(&mut session, 4096, 8192), errno(Errno::EINVAL));
+    assert_eq!(tell(&mut session, -1, 0), errno(Errno::EINVAL));
+    assert_eq!(tell(&mut session, 8 << 20, 4 << 20), 0);
+    assert_eq!(
+        text(&mut session, "/proc/self/statm"),
+        "2048 1024 0 0 0 1024 0\n"
+    );
+    let status = text(&mut session, "/proc/self/status");
+    assert!(status.contains("VmSize:\t    8192 kB\n"), "{status}");
+    assert!(status.contains("VmRSS:\t    4096 kB\n"), "{status}");
+    let stat = text(&mut session, "/proc/self/stat");
+    let fields: Vec<&str> = stat
+        .rsplit(") ")
+        .next()
+        .expect("fields")
+        .split(' ')
+        .collect();
+    // vsize in bytes and rss in pages: fields 23 and 24, after the name.
+    assert_eq!((fields[20], fields[21]), ("8388608", "1024"));
+
+    let mut fork = FrameBuilder::new(nr::NURITEO_FORK, 1);
+    fork.arg(0, 0);
+    let child = session.ret(&fork);
+    assert_eq!(
+        text(&mut session, &format!("/proc/{child}/statm")),
+        "2048 1024 0 0 0 1024 0\n"
+    );
+}
+
+#[test]
 fn a_riscv64_program_reads_the_cpuinfo_of_its_machine() {
     let mut session = Session::new();
     let pid = session.kernel.pid_of(session.task).expect("alive");

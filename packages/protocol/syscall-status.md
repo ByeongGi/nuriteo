@@ -6,7 +6,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 227 |
+| implemented | 228 |
 | enosys | 82 |
 | not_planned | 12 |
 
@@ -29,6 +29,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x800c | `nuriteo_maps` | implemented | opens the caller's /proc/<pid>/maps for reading with maps as what it holds: the address space of a process is its runner's, so the runner writes the lines when the process opens its own file. cloexec is 1 for O_CLOEXEC. The file of another process reads as empty |
 | 0x800d | `nuriteo_auxv` | implemented | tells the kernel the auxiliary vector the caller's runner put on the stack of its program, as the 16-byte pairs of /proc/<pid>/auxv with the AT_NULL pair last; at most 1024 bytes. A fork's child has its parent's, and a new image has none until its runner tells |
 | 0x800e | `nuriteo_unsupported` | implemented | counts a refusal the caller's runner made on its own, for /proc/unsupported: kind is 0 for a system call, 1 for an ioctl request, 2 for a fcntl command and 3 for a prctl option, number is which, and args is the six 8-byte arguments of the call. The kernel counts by itself what it refuses |
+| 0x800f | `nuriteo_memory` | implemented | tells the kernel how much the caller's runner has mapped for its program, for /proc/<pid>/stat, statm and status: size is the bytes of address space mapped, resident those of it that are not only reserved. A fork's child has its parent's figures, and a new image the nominal ones until its runner tells |
 
 ## Linux calls
 
