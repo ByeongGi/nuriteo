@@ -10,9 +10,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 | 받는 것 | 호출 수 |
 |---|---|
-| 커널 | 208 |
+| 커널 | 211 |
 | 실행기 | 39 |
-| 없음 | 73 |
+| 없음 | 70 |
 
 ## 시스템 콜
 
@@ -319,9 +319,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 441 | `epoll_pwait2` | 커널 |  |
 | 442 | `mount_setattr` | 없음 |  |
 | 443 | `quotactl_fd` | 없음 |  |
-| 444 | `landlock_create_ruleset` | 없음 |  |
-| 445 | `landlock_add_rule` | 없음 |  |
-| 446 | `landlock_restrict_self` | 없음 |  |
+| 444 | `landlock_create_ruleset` | 커널 | A ruleset of file accesses (LANDLOCK_ACCESS_FS_* of ABI 3: through REFER and TRUNCATE), or with LANDLOCK_CREATE_RULESET_VERSION and no attr the ABI version, 3. Here attr is the bytes of the struct landlock_ruleset_attr and size their length; a longer struct of a later ABI is taken when its other fields are zero, else E2BIG. There are no network rules, device ioctl right or scopes |
+| 445 | `landlock_add_rule` | 커널 | LANDLOCK_RULE_PATH_BENEATH: allows accesses on the file or directory of parent_fd and beneath it. Here attr is the 12 bytes of the struct landlock_path_beneath_attr and len their length. Any other rule type is EINVAL |
+| 446 | `landlock_restrict_self` | 커널 | Adds the ruleset as a layer of the calling thread's domain, which what it starts inherits and nothing lifts; needs no_new_privs or CAP_SYS_ADMIN. Checked where files are opened (read, write, truncate, list), executed, made, removed, linked and renamed; a descriptor already open keeps what it could do, except ftruncate |
 | 447 | `memfd_secret` | 없음 |  |
 | 448 | `process_mrelease` | 없음 |  |
 | 449 | `futex_waitv` | 실행기 |  |

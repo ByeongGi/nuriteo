@@ -73,6 +73,8 @@ pub(crate) enum FileKind {
     SignalFd(Rc<RefCell<SignalFd>>),
     PidFd(Rc<RefCell<PidFd>>),
     Inotify(Rc<RefCell<inotify::Inotify>>),
+    /// A Landlock ruleset being filled.
+    Landlock(Rc<RefCell<crate::task::landlock::Ruleset>>),
     Socket(SocketRef),
     /// A pty master, opened through the `/dev/ptmx` inode.
     PtyMaster(Rc<RefCell<Pty>>, InodeId),
@@ -99,6 +101,7 @@ impl FileKind {
             Self::SignalFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Signalfd)),
             Self::PidFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Pidfd)),
             Self::Inotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Inotify)),
+            Self::Landlock(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Landlock)),
             Self::Socket(sock) => Vnode::Anon(AnonNode::Socket(sock.borrow().ino)),
         }
     }
@@ -127,6 +130,7 @@ impl FileKind {
             | Self::Directory(_)
             | Self::Device(..)
             | Self::Proc(..)
+            | Self::Landlock(_)
             | Self::Path(_) => ALWAYS_READY,
         }
     }
@@ -189,6 +193,7 @@ impl FileKind {
             | Self::Directory(_)
             | Self::Device(..)
             | Self::Proc(..)
+            | Self::Landlock(_)
             | Self::Path(_) => None,
         }
     }
@@ -208,6 +213,7 @@ impl FileKind {
                 | Self::SignalFd(_)
                 | Self::PidFd(_)
                 | Self::Inotify(_)
+                | Self::Landlock(_)
                 | Self::Socket(_)
                 | Self::PtyMaster(..)
                 | Self::PtySlave(..)
@@ -220,6 +226,9 @@ impl FileKind {
 pub(crate) struct OpenFile {
     pub(crate) flags: Cell<OpenFlags>,
     pub(crate) offset: Cell<u64>,
+    /// Set where the Landlock domain of the opener denied truncating the file: `ftruncate`
+    /// through this description is refused, whoever holds it.
+    pub(crate) no_truncate: Cell<bool>,
     pub(crate) kind: FileKind,
 }
 
@@ -317,6 +326,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         | FileKind::Mqueue(_)
         | FileKind::TimerFd(_)
         | FileKind::SignalFd(_)
+        | FileKind::Landlock(_)
         | FileKind::PidFd(_) => {}
     }
     vfs.release(file.kind.vnode());

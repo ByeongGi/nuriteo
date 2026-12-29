@@ -3,6 +3,7 @@
 pub(crate) mod caps;
 pub(crate) mod control;
 pub(crate) mod cpu;
+pub(crate) mod landlock;
 pub(crate) mod seccomp;
 pub(crate) mod signal;
 pub(crate) mod timer;
@@ -438,6 +439,8 @@ pub(crate) struct Task {
     pub(crate) sched: crate::syscall::sched::Sched,
     /// What the task's system calls go through.
     pub(crate) seccomp: seccomp::Seccomp,
+    /// The Landlock layers the task restricted itself with.
+    pub(crate) landlock: landlock::Domain,
 }
 
 impl Task {
@@ -456,6 +459,7 @@ impl Task {
             cpu: CpuClock::started(now),
             sched: crate::syscall::sched::Sched::default(),
             seccomp: seccomp::Seccomp::Off,
+            landlock: landlock::Domain::default(),
         }
     }
 }
@@ -564,6 +568,7 @@ impl Tasks {
         self.processes.insert(pid, process);
         let mut first = Task::new(pid, child.mask, child.start);
         first.seccomp = child.seccomp;
+        first.landlock = child.landlock;
         self.tasks.insert(TaskId(pid.0), first);
         TaskId(pid.0)
     }
@@ -687,4 +692,6 @@ pub(crate) struct Child {
     pub(crate) cred: Option<Cred>,
     /// The seccomp mode and filters of the thread that starts it.
     pub(crate) seccomp: seccomp::Seccomp,
+    /// The Landlock domain of the thread that starts it.
+    pub(crate) landlock: landlock::Domain,
 }

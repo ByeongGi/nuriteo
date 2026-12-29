@@ -74,6 +74,7 @@ impl Cx<'_> {
             start: self.host.monotonic(),
             cred: None,
             seccomp: self.me().seccomp.clone(),
+            landlock: self.me().landlock.clone(),
         };
         let task = self.tasks.spawn(self.pid, child);
         self.vfs.acquire(cwd);
@@ -185,6 +186,7 @@ impl Cx<'_> {
             start: self.host.monotonic(),
             cred: None,
             seccomp: self.me().seccomp.clone(),
+            landlock: self.me().landlock.clone(),
         };
         let task = self.tasks.spawn(self.pid, child);
         self.vfs.acquire(cwd);
@@ -305,7 +307,7 @@ impl Cx<'_> {
     ) -> Result<(ProcessImage, Gained), Errno> {
         let mut path = path.to_vec();
         for depth in 0..=MAX_INTERPRETERS {
-            let node = self.resolve_at(dirfd, &path, Follow::Yes)?;
+            let (node, found_in) = self.locate_at(dirfd, &path, Follow::Yes)?;
             let walker = self.walker();
             let attr = walker.attr(node);
             if attr.kind != FileType::Regular || attr.perm & 0o111 == 0 {
@@ -314,6 +316,7 @@ impl Cx<'_> {
             if !walker.permits(node, MAY_EXEC) {
                 return Err(Errno::EACCES);
             }
+            self.landlock(node, found_in, crate::task::landlock::access::EXECUTE)?;
             let head = self.head(node)?;
             let kind = match classify(&head)? {
                 Format::Interpreter { interpreter, arg } => {

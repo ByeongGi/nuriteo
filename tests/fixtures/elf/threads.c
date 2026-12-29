@@ -70,6 +70,7 @@
 #include <net/if.h>
 #include <linux/audit.h>
 #include <linux/filter.h>
+#include <linux/landlock.h>
 #include <linux/seccomp.h>
 #include <stddef.h>
 #include <netinet/in.h>
@@ -1305,6 +1306,12 @@ static const char *named(long result) {
     case E2BIG: return "E2BIG";
     case EFAULT: return "EFAULT";
     case ENOENT: return "ENOENT";
+    case EACCES: return "EACCES";
+    case EXDEV: return "EXDEV";
+    case ENOMSG: return "ENOMSG";
+    case EBADF: return "EBADF";
+    case EBADFD: return "EBADFD";
+    case EPERM: return "EPERM";
     default: return strerror(errno);
   }
 }
@@ -1666,6 +1673,140 @@ static int own_maps(void) {
   int writing = open("/proc/self/maps", O_WRONLY);
   printf("for writing: %s\n", writing == -1 && errno == EACCES ? "EACCES" : "opened");
   close(fd);
+  return 0;
+}
+
+#ifndef SYS_landlock_create_ruleset
+#define SYS_landlock_create_ruleset 444
+#define SYS_landlock_add_rule 445
+#define SYS_landlock_restrict_self 446
+#endif
+
+static long closed_after(int fd) {
+  if (fd >= 0) close(fd);
+  return fd;
+}
+
+static long rule_beneath(int ruleset, const char *path, unsigned long long allowed) {
+  struct landlock_path_beneath_attr rule = {.allowed_access = allowed, .parent_fd = open(path, O_PATH | O_CLOEXEC)};
+  long added = syscall(SYS_landlock_add_rule, ruleset, LANDLOCK_RULE_PATH_BENEATH, &rule, 0);
+  int kept = errno;
+  if (rule.parent_fd >= 0) close(rule.parent_fd);
+  errno = kept;
+  return added;
+}
+
+static void put(const char *path) {
+  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  write(fd, "x", 1);
+  close(fd);
+}
+
+static void in_a_domain(void) {
+  const unsigned long long read_file = LANDLOCK_ACCESS_FS_READ_FILE, write_file = LANDLOCK_ACCESS_FS_WRITE_FILE;
+  const unsigned long long moves = LANDLOCK_ACCESS_FS_MAKE_REG | LANDLOCK_ACCESS_FS_REMOVE_FILE | LANDLOCK_ACCESS_FS_REFER;
+  struct landlock_ruleset_attr attr = {0};
+  printf("a ruleset of nothing: %s\n", named(syscall(SYS_landlock_create_ruleset, &attr, sizeof attr, 0)));
+  attr.handled_access_fs = 1ull << 40;
+  printf("of an access nobody knows: %s\n", named(syscall(SYS_landlock_create_ruleset, &attr, sizeof attr, 0)));
+  attr.handled_access_fs = read_file | write_file | moves | LANDLOCK_ACCESS_FS_READ_DIR | LANDLOCK_ACCESS_FS_TRUNCATE;
+  printf("of a struct too short: %s\n", named(syscall(SYS_landlock_create_ruleset, &attr, 4, 0)));
+  printf("the version with a struct: %s\n", named(syscall(SYS_landlock_create_ruleset, &attr, sizeof attr, LANDLOCK_CREATE_RULESET_VERSION)));
+  int ruleset = (int)syscall(SYS_landlock_create_ruleset, &attr, sizeof attr, 0);
+  printf("a ruleset: %s, closed on exec %s\n", named(ruleset), fcntl(ruleset, F_GETFD) == FD_CLOEXEC ? "yes" : "no");
+
+  printf("a rule allowing nothing: %s\n", named(rule_beneath(ruleset, "open", 0)));
+  printf("allowing what is not handled: %s\n", named(rule_beneath(ruleset, "open", LANDLOCK_ACCESS_FS_EXECUTE)));
+  printf("on no descriptor: %s\n", named(rule_beneath(ruleset, "missing", read_file)));
+  printf("a directory's access on a file: %s\n", named(rule_beneath(ruleset, "open/a", LANDLOCK_ACCESS_FS_READ_DIR)));
+  struct landlock_path_beneath_attr rule = {.allowed_access = read_file, .parent_fd = 0};
+  printf("of a type nobody knows: %s\n", named(syscall(SYS_landlock_add_rule, ruleset, 99, &rule, 0)));
+  printf("in what is no ruleset: %s\n", named(syscall(SYS_landlock_add_rule, 1, LANDLOCK_RULE_PATH_BENEATH, &rule, 0)));
+  printf("open: %s\n", named(rule_beneath(ruleset, "open", read_file | moves | LANDLOCK_ACCESS_FS_READ_DIR)));
+  printf("same: %s\n", named(rule_beneath(ruleset, "same", read_file | moves)));
+  printf("drop: %s\n", named(rule_beneath(ruleset, "drop", write_file | moves)));
+
+  int held = open("closed/b", O_RDONLY);
+  printf("no_new_privs: %s\n", named(prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0)));
+  printf("a flag nobody knows: %s\n", named(syscall(SYS_landlock_restrict_self, ruleset, 1 << 20)));
+  printf("with what is no ruleset: %s\n", named(syscall(SYS_landlock_restrict_self, held, 0)));
+  printf("restricted: %s\n", named(syscall(SYS_landlock_restrict_self, ruleset, 0)));
+  close(ruleset);
+
+  printf("read open/a: %s\n", named(closed_after(open("open/a", O_RDONLY))));
+  printf("write open/a: %s\n", named(closed_after(open("open/a", O_WRONLY))));
+  printf("read closed/b: %s\n", named(closed_after(open("closed/b", O_RDONLY))));
+  char byte = 0;
+  printf("through the descriptor from before: %zd\n", read(held, &byte, 1));
+  printf("list open: %s\n", named(closed_after(open("open", O_RDONLY | O_DIRECTORY))));
+  printf("list closed: %s\n", named(closed_after(open("closed", O_RDONLY | O_DIRECTORY))));
+  printf("a path to closed: %s\n", named(closed_after(open("closed", O_PATH))));
+  struct stat info;
+  printf("stat closed/b: %s\n", named(stat("closed/b", &info)));
+  printf("open/a by a link in closed: %s\n", named(closed_after(open("closed/in", O_RDONLY))));
+  printf("closed/b by a link in open: %s\n", named(closed_after(open("open/out", O_RDONLY))));
+  printf("make open/new: %s\n", named(closed_after(open("open/new", O_RDONLY | O_CREAT, 0600))));
+  printf("make closed/new: %s\n", named(closed_after(open("closed/new", O_RDONLY | O_CREAT, 0600))));
+  printf("remove open/new: %s\n", named(unlink("open/new")));
+  printf("remove closed/b: %s\n", named(unlink("closed/b")));
+  printf("a directory in open, which is not handled: %s\n", named(mkdir("open/dir", 0700)));
+
+  int writing = open("drop/w", O_WRONLY);
+  printf("write drop/w: %s, %zd\n", named(writing), write(writing, "yz", 2));
+  printf("truncate it: %s\n", named(ftruncate(writing, 0)));
+  printf("open it truncating: %s\n", named(closed_after(open("drop/w", O_WRONLY | O_TRUNC))));
+  close(writing);
+
+  printf("rename in open: %s\n", named(rename("open/a", "open/c")));
+  printf("to same, which allows no more: %s\n", named(rename("open/c", "same/c")));
+  printf("to drop, where it could be written: %s\n", named(rename("same/c", "drop/c")));
+  printf("from drop, to where it could be read: %s\n", named(rename("drop/w", "open/w")));
+  printf("to closed: %s\n", named(rename("same/c", "closed/c")));
+  printf("a link from same in open: %s\n", named(link("same/c", "open/l")));
+  printf("a link from same in drop: %s\n", named(link("same/c", "drop/l")));
+
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    printf("a child reads same/c: %s\n", named(closed_after(open("same/c", O_RDONLY))));
+    printf("a child reads closed/b: %s\n", named(closed_after(open("closed/b", O_RDONLY))));
+    fflush(stdout);
+    _exit(0);
+  }
+  waitpid(child, NULL, 0);
+
+  attr.handled_access_fs = read_file;
+  ruleset = (int)syscall(SYS_landlock_create_ruleset, &attr, sizeof attr, 0);
+  printf("a second layer with no rule: %s\n", named(syscall(SYS_landlock_restrict_self, ruleset, 0)));
+  printf("read same/c: %s\n", named(closed_after(open("same/c", O_RDONLY))));
+  fflush(stdout);
+}
+
+/* Landlock: a process restricts its own use of the file hierarchy, and what it starts. */
+static int landlock(void) {
+  long version = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
+  if (version < 0) {
+    printf("no landlock\n");
+    return 0;
+  }
+  printf("the version is 3 or later: %s\n", version >= 3 ? "yes" : "no");
+  char base[] = "/tmp/threads-landlock-XXXXXX";
+  if (mkdtemp(base) == NULL || chdir(base) != 0) return 1;
+  static const char *const dirs[] = {"open", "same", "drop", "closed"};
+  for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) mkdir(dirs[i], 0700);
+  put("open/a");
+  put("closed/b");
+  put("drop/w");
+  symlink("../open/a", "closed/in");
+  symlink("../closed/b", "open/out");
+  killed_by(in_a_domain);
+  static const char *const left[] = {"open/a", "open/c", "open/new", "open/l", "open/out", "open/w", "same/c",
+                                     "drop/w", "drop/c", "drop/l", "closed/b", "closed/in", "closed/new", "closed/c"};
+  for (size_t i = 0; i < sizeof left / sizeof *left; i++) unlink(left[i]);
+  rmdir("open/dir");
+  for (size_t i = 0; i < sizeof dirs / sizeof *dirs; i++) rmdir(dirs[i]);
+  chdir("/");
+  printf("the parent is not restricted, and cleans up: %s\n", named(rmdir(base)));
   return 0;
 }
 
@@ -2215,6 +2356,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "interfaces") == 0) return interfaces();
   if (strcmp(mode, "seccomp") == 0) return seccomp_modes();
   if (strcmp(mode, "maps") == 0) return own_maps();
+  if (strcmp(mode, "landlock") == 0) return landlock();
   if (strcmp(mode, "newcalls") == 0) return newer_calls();
   if (strcmp(mode, "mqueue") == 0) return message_queues();
   if (strcmp(mode, "highmem") == 0) return high_memory();

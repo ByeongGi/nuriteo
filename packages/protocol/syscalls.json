@@ -8146,17 +8146,87 @@
     {
       "name": "landlock_create_ruleset",
       "nr": 444,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "A ruleset of file accesses (LANDLOCK_ACCESS_FS_* of ABI 3: through REFER and TRUNCATE), or with LANDLOCK_CREATE_RULESET_VERSION and no attr the ABI version, 3. Here attr is the bytes of the struct landlock_ruleset_attr and size their length; a longer struct of a later ABI is taken when its other fields are zero, else E2BIG. There are no network rules, device ioctl right or scopes",
+      "args": [
+        {
+          "name": "attr",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "size"
+          }
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "attr"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "landlock_add_rule",
       "nr": 445,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "LANDLOCK_RULE_PATH_BENEATH: allows accesses on the file or directory of parent_fd and beneath it. Here attr is the 12 bytes of the struct landlock_path_beneath_attr and len their length. Any other rule type is EINVAL",
+      "args": [
+        {
+          "name": "ruleset_fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "rule_type",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "attr",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "attr"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "landlock_restrict_self",
       "nr": 446,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "Adds the ruleset as a layer of the calling thread's domain, which what it starts inherits and nothing lifts; needs no_new_privs or CAP_SYS_ADMIN. Checked where files are opened (read, write, truncate, list), executed, made, removed, linked and renamed; a descriptor already open keeps what it could do, except ftruncate",
+      "args": [
+        {
+          "name": "ruleset_fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "memfd_secret",

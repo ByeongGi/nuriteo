@@ -265,6 +265,7 @@ impl Cx<'_> {
                     return Err(Errno::EADDRINUSE);
                 }
                 parent.dir.require_creatable()?;
+                self.landlock(parent.dir, None, crate::task::landlock::access::MAKE_SOCK)?;
                 walker.require_dir_writable(parent.dir)?;
                 if bound {
                     return Err(Errno::EINVAL);

@@ -788,7 +788,7 @@ impl Vfs {
     }
 
     /// Returns the mountpoint a mount root covers, or `None` for any other node.
-    fn covers(&self, node: Vnode) -> Option<InodeId> {
+    pub(crate) fn covers(&self, node: Vnode) -> Option<InodeId> {
         let mount = &self.mounts[index(self.mount_of(node))];
         if mount.root == node {
             mount.mountpoint
@@ -1427,24 +1427,49 @@ impl Walker<'_> {
         follow: Follow,
         hops: &mut u32,
     ) -> Result<Vnode, Errno> {
-        let found = match &parent.last {
-            Last::Root => self.root,
-            Last::Dot => parent.dir,
-            Last::DotDot => self.parent_of(parent.dir),
+        self.locate(parent, follow, hops).map(|(found, _)| found)
+    }
+
+    /// [`Walker::lookup`], and the directory the node was found in: the one whose entry names
+    /// it, after the symlinks followed. `None` for `.`, `..`, the root, and what a link of
+    /// `/proc` jumped to.
+    pub(crate) fn locate(
+        &self,
+        parent: &Parent,
+        follow: Follow,
+        hops: &mut u32,
+    ) -> Result<(Vnode, Option<Vnode>), Errno> {
+        let (found, dir) = match &parent.last {
+            Last::Root => (self.root, None),
+            Last::Dot => (parent.dir, None),
+            Last::DotDot => (self.parent_of(parent.dir), None),
             Last::Name(name) => {
                 let child = self.entry(parent.dir, name).ok_or(Errno::ENOENT)?;
                 match self.link(child) {
                     Some(link) if follow == Follow::Yes || parent.trailing_slash => {
-                        self.follow_link(parent.dir, link?, hops)?
+                        *hops += 1;
+                        if *hops > MAX_SYMLINKS {
+                            return Err(Errno::ELOOP);
+                        }
+                        match link? {
+                            Link::Jump(node) => (node, None),
+                            Link::Path(target) if target.is_empty() => {
+                                return Err(Errno::ENOENT);
+                            }
+                            Link::Path(target) => {
+                                let inner = self.walk(parent.dir, &target, hops)?;
+                                self.locate(&inner, Follow::Yes, hops)?
+                            }
+                        }
                     }
-                    Some(_) | None => self.vfs.cross(child),
+                    Some(_) | None => (self.vfs.cross(child), Some(parent.dir)),
                 }
             }
         };
         if parent.trailing_slash && !self.attr(found).is_dir() {
             return Err(Errno::ENOTDIR);
         }
-        Ok(found)
+        Ok((found, dir))
     }
 
     /// The records `getdents64` returns for `dir`, starting with `.` and `..`.

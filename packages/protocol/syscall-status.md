@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 221 |
-| enosys | 86 |
+| implemented | 224 |
+| enosys | 83 |
 | not_planned | 12 |
 
 ## Extension calls
@@ -330,9 +330,9 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 441 | `epoll_pwait2` | implemented |
 | 442 | `mount_setattr` | enosys |
 | 443 | `quotactl_fd` | enosys |
-| 444 | `landlock_create_ruleset` | enosys |
-| 445 | `landlock_add_rule` | enosys |
-| 446 | `landlock_restrict_self` | enosys |
+| 444 | `landlock_create_ruleset` | implemented |
+| 445 | `landlock_add_rule` | implemented |
+| 446 | `landlock_restrict_self` | implemented |
 | 447 | `memfd_secret` | enosys |
 | 448 | `process_mrelease` | enosys |
 | 449 | `futex_waitv` | enosys |
