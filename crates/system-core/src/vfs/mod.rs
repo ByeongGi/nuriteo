@@ -130,6 +130,9 @@ pub(crate) struct Mount {
     store: Option<Store>,
     /// For a bind mount, the mount whose store its inodes are in.
     shares: Option<MountId>,
+    /// The other directories `/proc` or `/sys` is mounted on: it has no inodes that could say
+    /// which mount they were reached through, so it is one mount in several places.
+    also: Vec<InodeId>,
     /// How many times an inode of it is held: by open files, working directories, and the
     /// mounts on its directories.
     held: u64,
@@ -549,6 +552,7 @@ impl Vfs {
             },
             store,
             shares: None,
+            also: Vec::new(),
             held: 0,
             added: false,
             flags: fs.statfs_kind().1,
@@ -792,6 +796,52 @@ impl Vfs {
         }
     }
 
+    /// Mounts `/proc` or `/sys` (`fs`) on the directory `at` as well.
+    pub(crate) fn mount_also(&mut self, fs: Fs, at: InodeId) {
+        let id = self.synthesized_mount(fs);
+        self.acquire(Vnode::Inode(at));
+        self.covered.insert(at, id);
+        self.mounts[index(id)].also.push(at);
+    }
+
+    /// Takes `/proc` or `/sys` away from the directory `at`, where [`Vfs::mount_also`] put it;
+    /// whether it was there.
+    pub(crate) fn unmount_also(&mut self, at: InodeId) -> bool {
+        let Some(id) = self.covered.get(&at).copied() else {
+            return false;
+        };
+        let also = &mut self.mounts[index(id)].also;
+        let Some(found) = also.iter().position(|point| *point == at) else {
+            return false;
+        };
+        also.remove(found);
+        self.covered.remove(&at);
+        self.release(Vnode::Inode(at));
+        true
+    }
+
+    /// Every directory the mount whose root is `node` is on, the first one first; none for a
+    /// node that is no mount root.
+    pub(crate) fn mountpoints(&self, node: Vnode) -> Vec<InodeId> {
+        let mount = &self.mounts[index(self.mount_of(node))];
+        if mount.root != node {
+            return Vec::new();
+        }
+        mount
+            .mountpoint
+            .iter()
+            .chain(&mount.also)
+            .copied()
+            .collect()
+    }
+
+    /// The root of the filesystem of devices, and its `pts` directory.
+    pub(crate) fn dev_dirs(&self) -> Option<(InodeId, Option<InodeId>)> {
+        let mount = self.mounts.iter().find(|mount| mount.fs == Fs::Devtmpfs)?;
+        let root = mount.root.inode()?;
+        Some((root, self.entry(root, b"pts")))
+    }
+
     /// Returns the mountpoint a mount root covers, or `None` for any other node.
     pub(crate) fn covers(&self, node: Vnode) -> Option<InodeId> {
         let mount = &self.mounts[index(self.mount_of(node))];
@@ -842,6 +892,7 @@ impl Vfs {
             dev,
             store: None,
             shares,
+            also: Vec::new(),
             held: 0,
             added: true,
             flags,
@@ -1434,11 +1485,53 @@ impl Walker<'_> {
     }
 
     /// The parent directory, crossing up out of a mount root; the process's root is its own.
+    /// The mountpoint a mount root covers. `/proc` and `/sys` may be on several directories:
+    /// the one under the root of this walk is meant, so `..` does not leave a `chroot`.
+    fn covers(&self, node: Vnode) -> Option<InodeId> {
+        let first = self.vfs.covers(node)?;
+        if !matches!(node, Vnode::Proc(_)) {
+            return Some(first);
+        }
+        let points = self.vfs.mountpoints(node);
+        if points.len() < 2 {
+            return Some(first);
+        }
+        let inside = points
+            .iter()
+            .find(|point| self.is_inside(Vnode::Inode(**point)));
+        Some(inside.copied().unwrap_or(first))
+    }
+
+    /// Whether `node` is at or below the root of this walk.
+    pub(super) fn is_inside(&self, node: Vnode) -> bool {
+        let mut at = node;
+        loop {
+            if at == self.root {
+                return true;
+            }
+            if at == self.vfs.root() {
+                return false;
+            }
+            if let Some(mountpoint) = self.vfs.covers(at) {
+                at = Vnode::Inode(mountpoint);
+                continue;
+            }
+            let Vnode::Inode(id) = at else {
+                return false;
+            };
+            let parent = self.vfs.mem_parent(id);
+            if parent == id {
+                return false;
+            }
+            at = Vnode::Inode(parent);
+        }
+    }
+
     pub(crate) fn parent_of(&self, dir: Vnode) -> Vnode {
         if dir == self.root {
             return dir;
         }
-        if let Some(mountpoint) = self.vfs.covers(dir) {
+        if let Some(mountpoint) = self.covers(dir) {
             return self.parent_of(Vnode::Inode(mountpoint));
         }
         match dir {
@@ -1634,7 +1727,7 @@ impl Walker<'_> {
         let mut current = node;
         // A node outside the process's root is named from the root of the namespace.
         while current != self.root && current != self.vfs.root() {
-            if let Some(mountpoint) = self.vfs.covers(current) {
+            if let Some(mountpoint) = self.covers(current) {
                 current = Vnode::Inode(mountpoint);
                 continue;
             }

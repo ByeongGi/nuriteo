@@ -3,7 +3,7 @@
 
 use std::fmt::Write;
 
-use super::{Attr, Backing, DevNumber, DirEntry, FileType, Fs, Link, PTS_MAJOR, Vfs, Walker};
+use super::{Attr, Backing, DevNumber, DirEntry, FileType, Fs, Link, PTS_MAJOR, Walker};
 use crate::abi::{Errno, Timespec, rlimit, statfs};
 use crate::identity;
 use crate::task::signal::{Handler, NSIG, SigSet, Signal};
@@ -1081,11 +1081,16 @@ impl Walker<'_> {
     /// with the options `statfs` reports as flags.
     fn mounts(&self) -> Vec<u8> {
         let mut out = String::new();
-        for (id, mount) in self.vfs.mounts() {
-            if mount.mountpoint.is_none() && id != Vfs::ROOT_MOUNT {
-                continue;
-            }
-            let target = self.path_of(mount.root).unwrap_or_default();
+        for (_, mount) in self.vfs.mounts() {
+            // What the reader can reach: the mount its root is the root of, and the mounts on
+            // directories under its root.
+            let top = (mount.root == self.root).then(|| b"/".to_vec());
+            let points = self.vfs.mountpoints(mount.root).into_iter();
+            let points = points.map(super::Vnode::Inode);
+            let below = points
+                .filter(|at| self.is_inside(*at))
+                .filter_map(|at| self.path_of(at).ok());
+            let targets: Vec<Vec<u8>> = top.into_iter().chain(below).collect();
             let flags = mount.flags;
             let access = if flags & statfs::ST_RDONLY == 0 {
                 "rw"
@@ -1102,12 +1107,10 @@ impl Walker<'_> {
                 .collect::<Vec<_>>()
                 .join(",");
             let name = mount.fs.name();
-            writeln!(
-                out,
-                "{name} {} {name} {options} 0 0",
-                String::from_utf8_lossy(&target)
-            )
-            .expect("write to string");
+            for target in targets {
+                let target = String::from_utf8_lossy(&target);
+                writeln!(out, "{name} {target} {name} {options} 0 0").expect("write to string");
+            }
         }
         out.into_bytes()
     }
