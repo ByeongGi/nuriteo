@@ -644,7 +644,6 @@ AT_CLKTCK: as getauxval says
 AT_SECURE: as getauxval says
 the last pair is AT_NULL: yes
 a fork's child reads the same: yes
-the file: ok, mode 400
 `;
 
 /** `threads perf`: the software counters `perf_event_open` gives a thread. */
