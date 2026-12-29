@@ -50,6 +50,7 @@ impl Cx<'_> {
             FileKind::TimerFd(timer) => return self.timerfd_read(fd, &file, timer, bufs),
             FileKind::SignalFd(signals) => return self.signalfd_read(fd, &file, signals, bufs),
             FileKind::PidFd(_) | FileKind::Landlock(_) => return Err(Errno::EINVAL.into()),
+            FileKind::Perf(counter) => return Ok(self.perf_read(counter, bufs)?),
             FileKind::Inotify(inotify) => return self.inotify_read(fd, &file, inotify, bufs),
             FileKind::Socket(_) => {
                 let received = self.sock_recv(fd, bufs, 0)?;
@@ -109,6 +110,7 @@ impl Cx<'_> {
             FileKind::TimerFd(_)
             | FileKind::SignalFd(_)
             | FileKind::PidFd(_)
+            | FileKind::Perf(_)
             | FileKind::Landlock(_) => {
                 return Err(Errno::EINVAL.into());
             }

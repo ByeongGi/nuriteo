@@ -72,6 +72,7 @@
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/landlock.h>
+#include <linux/perf_event.h>
 #include <linux/seccomp.h>
 #include <stddef.h>
 #include <netinet/in.h>
@@ -1313,6 +1314,8 @@ static const char *named(long result) {
     case EBADF: return "EBADF";
     case EBADFD: return "EBADFD";
     case EPERM: return "EPERM";
+    case ENOSPC: return "ENOSPC";
+    case ESRCH: return "ESRCH";
     default: return strerror(errno);
   }
 }
@@ -1845,6 +1848,67 @@ static int own_auxv(void) {
   waitpid(child, NULL, 0);
   struct stat info;
   printf("the file: %s, mode %o\n", outcome(stat("/proc/self/auxv", &info)), (unsigned)(info.st_mode & 0777));
+  return 0;
+}
+
+static long perf_open(struct perf_event_attr *attr, pid_t pid, int cpu, unsigned long flags) {
+  attr->size = sizeof *attr;
+  return syscall(SYS_perf_event_open, attr, pid, cpu, -1, flags);
+}
+
+static volatile unsigned long spun;
+
+/* perf_event_open: the software counters of a thread. */
+static int perf_counters(void) {
+  struct perf_event_attr clock = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_TASK_CLOCK, .disabled = 1};
+  int fd = (int)perf_open(&clock, 0, -1, PERF_FLAG_FD_CLOEXEC);
+  if (fd < 0 && (errno == EACCES || errno == EPERM || errno == ENOSYS)) {
+    printf("no perf\n");
+    return 0;
+  }
+  printf("a task clock: %s, closed on exec %s\n", named(fd), fcntl(fd, F_GETFD) == FD_CLOEXEC ? "yes" : "no");
+  unsigned long long count = 1;
+  printf("read before it is enabled: %zd bytes, %llu\n", read(fd, &count, sizeof count), count);
+  printf("enable: %s\n", named(ioctl(fd, PERF_EVENT_IOC_ENABLE, 0)));
+  for (unsigned long i = 0; i < 3000000; i++) spun += i;
+  printf("disable: %s\n", named(ioctl(fd, PERF_EVENT_IOC_DISABLE, 0)));
+  unsigned long long first = 0, second = 0;
+  read(fd, &first, sizeof first);
+  for (unsigned long i = 0; i < 300000; i++) spun += i;
+  read(fd, &second, sizeof second);
+  printf("it counted while enabled: %s, and not after: %s\n", first > 0 ? "yes" : "no", first == second ? "yes" : "no");
+  printf("reset: %s\n", named(ioctl(fd, PERF_EVENT_IOC_RESET, 0)));
+  read(fd, &count, sizeof count);
+  printf("after a reset: %llu\n", count);
+  char small[4];
+  printf("a read with no room: %s\n", named(read(fd, small, sizeof small)));
+  printf("a write: %s\n", named(write(fd, small, sizeof small)));
+  printf("refresh of a counter that takes no samples: %s\n", named(ioctl(fd, PERF_EVENT_IOC_REFRESH, 1)));
+  close(fd);
+
+  struct perf_event_attr timed = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_CPU_CLOCK,
+                                  .read_format = PERF_FORMAT_TOTAL_TIME_ENABLED | PERF_FORMAT_TOTAL_TIME_RUNNING | PERF_FORMAT_ID};
+  fd = (int)perf_open(&timed, 0, -1, 0);
+  for (unsigned long i = 0; i < 3000000; i++) spun += i;
+  unsigned long long all[4] = {0};
+  ssize_t got = read(fd, all, sizeof all);
+  unsigned long long id = 0;
+  int asked = ioctl(fd, PERF_EVENT_IOC_ID, &id);
+  printf("a cpu clock with its times and id: %zd bytes, counting %s, enabled %s, running %s, the id ioctl gives %s\n", got,
+         all[0] > 0 ? "yes" : "no", all[1] > 0 ? "yes" : "no", all[1] == all[2] ? "all of it" : "part of it",
+         asked == 0 && id == all[3] ? "yes" : "no");
+  printf("not closed on exec unless asked: %s\n", fcntl(fd, F_GETFD) == 0 ? "yes" : "no");
+  close(fd);
+
+  struct perf_event_attr faults = {.type = PERF_TYPE_SOFTWARE, .config = PERF_COUNT_SW_CPU_MIGRATIONS};
+  printf("migrations: %s\n", named(closed_after((int)perf_open(&faults, 0, -1, 0))));
+  struct perf_event_attr unknown = {.type = PERF_TYPE_SOFTWARE, .config = 1000};
+  printf("a software event nobody knows: %s\n", named(perf_open(&unknown, 0, -1, 0)));
+  printf("a flag nobody knows: %s\n", named(perf_open(&clock, 0, -1, 1ul << 20)));
+  printf("of a thread that is not there: %s\n", named(perf_open(&clock, 0x3ffffffe, -1, 0)));
+  printf("of every thread and no processor: %s\n", named(perf_open(&clock, -1, -1, 0)));
+  clock.read_format = 1ull << 40;
+  printf("a read format nobody knows: %s\n", named(perf_open(&clock, 0, -1, 0)));
   return 0;
 }
 
@@ -2394,6 +2458,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "interfaces") == 0) return interfaces();
   if (strcmp(mode, "seccomp") == 0) return seccomp_modes();
   if (strcmp(mode, "maps") == 0) return own_maps();
+  if (strcmp(mode, "perf") == 0) return perf_counters();
   if (strcmp(mode, "auxv") == 0) return own_auxv();
   if (strcmp(mode, "landlock") == 0) return landlock();
   if (strcmp(mode, "newcalls") == 0) return newer_calls();

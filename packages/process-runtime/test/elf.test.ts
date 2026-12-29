@@ -647,6 +647,27 @@ a fork's child reads the same: yes
 the file: ok, mode 400
 `;
 
+/** `threads perf`: the software counters `perf_event_open` gives a thread. */
+const PERF = `a task clock: ok, closed on exec yes
+read before it is enabled: 8 bytes, 0
+enable: ok
+disable: ok
+it counted while enabled: yes, and not after: yes
+reset: ok
+after a reset: 0
+a read with no room: ENOSPC
+a write: EINVAL
+refresh of a counter that takes no samples: EINVAL
+a cpu clock with its times and id: 32 bytes, counting yes, enabled yes, running all of it, the id ioctl gives yes
+not closed on exec unless asked: yes
+migrations: ok
+a software event nobody knows: ENOENT
+a flag nobody knows: EINVAL
+of a thread that is not there: ESRCH
+of every thread and no processor: EINVAL
+a read format nobody knows: EINVAL
+`;
+
 /** `threads maps`: what the process finds in its own `/proc/self/maps`. */
 const MAPS = `a local variable is in: [stack]
 a mapping it made is there: yes
@@ -968,6 +989,13 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["auxv"], { encoding: "utf8" }).stdout, AUXV, "auxv on the host");
   }
   console.log("  ok /proc/self/auxv is the auxiliary vector the program was started with, and a fork's child's");
+  assert.equal(await run("perf", []), PERF);
+  if (process.platform === "linux") {
+    // A host that keeps counters from its users (perf_event_paranoid) has nothing to compare.
+    const native = spawnSync(fixtures.threadsNative, ["perf"], { encoding: "utf8" }).stdout;
+    if (native !== "no perf\n") assert.equal(native, PERF, "perf on the host");
+  }
+  console.log("  ok perf_event_open counts the time a thread runs, while enabled, and refuses what nothing counts");
   assert.equal(await run("maps", []), MAPS);
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["maps"], { encoding: "utf8" }).stdout, MAPS, "maps on the host");

@@ -238,7 +238,12 @@ const IOCTL_SHAPES = [
   ["TIOCGPTPEER", "value", 0],
   ["TCFLSH", "value", 0],
   ["TCSBRK", "value", 0],
-  ["TCXONC", "value", 0]
+  ["TCXONC", "value", 0],
+  ["PERF_EVENT_IOC_ENABLE", "value", 0],
+  ["PERF_EVENT_IOC_DISABLE", "value", 0],
+  ["PERF_EVENT_IOC_REFRESH", "value", 0],
+  ["PERF_EVENT_IOC_RESET", "value", 0],
+  ["PERF_EVENT_IOC_ID", "out", 8]
 ] as const;
 
 const IOCTLS: ReadonlyMap<number, { readonly dir: "in" | "out" | "value" | "none"; readonly size: number }> = new Map(
@@ -1835,6 +1840,21 @@ function seccomp(host: ElfHost, operation: number, flags: number, addr: number):
   return result;
 }
 
+/** `PERF_ATTR_SIZE_VER0`, the shortest `struct perf_event_attr`, and the longest taken. */
+const PERF_ATTR = { shortest: 64, longest: 4096, size: 4 } as const;
+
+/**
+ * `perf_event_open(attr, pid, cpu, group_fd, flags)`. The struct says its own size in its
+ * second word, zero for the first version's; the kernel takes that many bytes.
+ */
+function perfEventOpen(host: ElfHost): number {
+  const addr = host.ptr(0);
+  const size = host.fields(addr, 8).getUint32(PERF_ATTR.size, true) || PERF_ATTR.shortest;
+  if (size < PERF_ATTR.shortest || size > PERF_ATTR.longest) return fail(ERRNO.E2BIG);
+  const attr = host.span(addr, size);
+  return host.invoke(NR.perf_event_open, [input(attr), size, host.int(1), host.int(2), host.int(3), host.uint(4)]);
+}
+
 /** The longest `struct landlock_ruleset_attr` taken: a page, as Linux takes. */
 const LANDLOCK_ATTR_MAX = 4096;
 const LANDLOCK_RULE_PATH_BENEATH = 1;
@@ -2859,6 +2879,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     }
   ],
   [NR.seccomp, (host) => seccomp(host, host.uint(0), host.uint(1), host.ptr(2))],
+  [NR.perf_event_open, perfEventOpen],
   [NR.landlock_create_ruleset, landlockCreateRuleset],
   [NR.landlock_add_rule, landlockAddRule],
   [NR.landlock_restrict_self, pass(NR.landlock_restrict_self, "i", "u")],

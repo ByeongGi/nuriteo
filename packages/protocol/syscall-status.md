@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 225 |
-| enosys | 83 |
+| implemented | 226 |
+| enosys | 82 |
 | not_planned | 12 |
 
 ## Extension calls
@@ -274,7 +274,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 238 | `migrate_pages` | enosys |
 | 239 | `move_pages` | enosys |
 | 240 | `rt_tgsigqueueinfo` | implemented |
-| 241 | `perf_event_open` | enosys |
+| 241 | `perf_event_open` | implemented |
 | 242 | `accept4` | implemented |
 | 243 | `recvmmsg` | enosys |
 | 260 | `wait4` | implemented |

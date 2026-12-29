@@ -4,6 +4,7 @@ pub(crate) mod epoll;
 pub(crate) mod eventfd;
 pub(crate) mod inotify;
 pub(crate) mod mqueue;
+pub(crate) mod perf;
 pub(crate) mod pipe;
 pub(crate) mod pty;
 pub(crate) mod signalfd;
@@ -73,6 +74,8 @@ pub(crate) enum FileKind {
     SignalFd(Rc<RefCell<SignalFd>>),
     PidFd(Rc<RefCell<PidFd>>),
     Inotify(Rc<RefCell<inotify::Inotify>>),
+    /// A counter `perf_event_open` made.
+    Perf(Rc<RefCell<perf::Counter>>),
     /// A Landlock ruleset being filled.
     Landlock(Rc<RefCell<crate::task::landlock::Ruleset>>),
     Socket(SocketRef),
@@ -102,6 +105,7 @@ impl FileKind {
             Self::PidFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Pidfd)),
             Self::Inotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Inotify)),
             Self::Landlock(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Landlock)),
+            Self::Perf(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Perf)),
             Self::Socket(sock) => Vnode::Anon(AnonNode::Socket(sock.borrow().ino)),
         }
     }
@@ -131,6 +135,7 @@ impl FileKind {
             | Self::Device(..)
             | Self::Proc(..)
             | Self::Landlock(_)
+            | Self::Perf(_)
             | Self::Path(_) => ALWAYS_READY,
         }
     }
@@ -194,6 +199,7 @@ impl FileKind {
             | Self::Device(..)
             | Self::Proc(..)
             | Self::Landlock(_)
+            | Self::Perf(_)
             | Self::Path(_) => None,
         }
     }
@@ -214,6 +220,7 @@ impl FileKind {
                 | Self::PidFd(_)
                 | Self::Inotify(_)
                 | Self::Landlock(_)
+                | Self::Perf(_)
                 | Self::Socket(_)
                 | Self::PtyMaster(..)
                 | Self::PtySlave(..)
@@ -327,6 +334,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         | FileKind::TimerFd(_)
         | FileKind::SignalFd(_)
         | FileKind::Landlock(_)
+        | FileKind::Perf(_)
         | FileKind::PidFd(_) => {}
     }
     vfs.release(file.kind.vnode());

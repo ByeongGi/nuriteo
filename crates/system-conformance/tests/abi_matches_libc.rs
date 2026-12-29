@@ -631,6 +631,11 @@ fn flag_values_match_libc() {
     assert_eq!(abi::ioctl::TIOCGPTN, libc::TIOCGPTN as u32, "TIOCGPTN");
     assert_eq!(abi::ioctl::TIOCSPTLCK, libc::TIOCSPTLCK as u32, "TIOCSPTLCK");
     assert_eq!(abi::ioctl::TIOCGPTPEER, libc::TIOCGPTPEER as u32, "TIOCGPTPEER");
+    assert_eq!(abi::ioctl::PERF_EVENT_IOC_ENABLE, libc::PERF_EVENT_IOC_ENABLE as u32, "PERF_EVENT_IOC_ENABLE");
+    assert_eq!(abi::ioctl::PERF_EVENT_IOC_DISABLE, libc::PERF_EVENT_IOC_DISABLE as u32, "PERF_EVENT_IOC_DISABLE");
+    assert_eq!(abi::ioctl::PERF_EVENT_IOC_REFRESH, libc::PERF_EVENT_IOC_REFRESH as u32, "PERF_EVENT_IOC_REFRESH");
+    assert_eq!(abi::ioctl::PERF_EVENT_IOC_RESET, libc::PERF_EVENT_IOC_RESET as u32, "PERF_EVENT_IOC_RESET");
+    assert_eq!(abi::ioctl::PERF_EVENT_IOC_ID, libc::PERF_EVENT_IOC_ID as u32, "PERF_EVENT_IOC_ID");
     assert_eq!(abi::magic::TMPFS_MAGIC, libc::TMPFS_MAGIC as i64, "TMPFS_MAGIC");
     assert_eq!(abi::magic::PROC_SUPER_MAGIC, libc::PROC_SUPER_MAGIC as i64, "PROC_SUPER_MAGIC");
     assert_eq!(abi::magic::SYSFS_MAGIC, libc::SYSFS_MAGIC as i64, "SYSFS_MAGIC");

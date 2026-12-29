@@ -13,6 +13,7 @@ mod landlock;
 mod mount;
 mod mqueue;
 mod path;
+mod perf;
 mod pipe;
 mod poll;
 mod process;
@@ -385,6 +386,9 @@ impl Cx<'_> {
             Syscall::LandlockRestrictSelf(a) => cx.landlock_restrict_self(a.ruleset_fd, a.flags),
             Syscall::NuriteoSeccomp(a) => cx.seccomp_check(a.data),
             Syscall::NuriteoAuxv(a) => cx.set_auxv(a.auxv),
+            Syscall::PerfEventOpen(a) => {
+                cx.perf_event_open(a.attr, a.pid, a.cpu, a.group_fd, a.flags)
+            }
             Syscall::NuriteoMaps(a) => cx.open_maps(a.maps, a.cloexec),
             Syscall::NuriteoNetdevice(a) => {
                 cx.netdevice(a.fd, a.request, a.name.as_bytes(), a.index, a.out)
