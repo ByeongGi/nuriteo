@@ -270,6 +270,11 @@ impl Cx<'_> {
     pub(super) fn ioctl(&mut self, fd: Fd, request: IoctlRequest<'_>) -> SysResult {
         let file = self.file(fd)?;
         let attr = self.walker().attr(file.kind.vnode());
+        if let IoctlRequest::Other { request, arg } = &request {
+            let (kind, request) = (crate::task::unsupported::Kind::Ioctl, u64::from(*request));
+            let args = [i64::from(fd.as_u32()), request.cast_signed(), *arg, 0, 0, 0];
+            self.tasks.note_unsupported(self.pid, kind, request, args);
+        }
         match request {
             IoctlRequest::Fioclex => self.proc_mut().fds.get_mut(fd)?.cloexec = Cloexec::Close,
             IoctlRequest::Fionclex => self.proc_mut().fds.get_mut(fd)?.cloexec = Cloexec::Keep,

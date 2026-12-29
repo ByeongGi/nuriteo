@@ -668,6 +668,12 @@ of every thread and no processor: EINVAL
 a read format nobody knows: EINVAL
 `;
 
+/** `threads unsupported`: what `/proc/unsupported` says the program asked for in vain. */
+const UNSUPPORTED = `syscall 1023 - 2 0x9 0xa 0xb
+ioctl 0xdead - 1 0x1 0xdead 0x5
+prctl 9999 - 1 0x270f 0x1 0x2
+`;
+
 /** `threads maps`: what the process finds in its own `/proc/self/maps`. */
 const MAPS = `a local variable is in: [stack]
 a mapping it made is there: yes
@@ -996,6 +1002,9 @@ async function linuxOnly(): Promise<void> {
     if (native !== "no perf\n") assert.equal(native, PERF, "perf on the host");
   }
   console.log("  ok perf_event_open counts the time a thread runs, while enabled, and refuses what nothing counts");
+  // A file of this kernel alone: there is no host to compare with.
+  assert.equal(await run("unsupported", []), UNSUPPORTED);
+  console.log("  ok /proc/unsupported counts the system calls, ioctl requests and prctl options refused as unknown");
   assert.equal(await run("maps", []), MAPS);
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["maps"], { encoding: "utf8" }).stdout, MAPS, "maps on the host");

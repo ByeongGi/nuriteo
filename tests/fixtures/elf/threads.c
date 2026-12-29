@@ -1912,6 +1912,34 @@ static int perf_counters(void) {
   return 0;
 }
 
+/* /proc/unsupported: what this program asked for that the kernel does not have. Not a file of Linux. */
+static int unsupported_calls(void) {
+  syscall(1023, 7L, 8L, 0L);
+  syscall(1023, 9L, 10L, 11L);
+  ioctl(1, 0xdead, 5);
+  prctl(9999, 1, 2, 3, 4);
+  FILE *log = fopen("/proc/unsupported", "r");
+  if (log == NULL) {
+    printf("no log\n");
+    return 0;
+  }
+  char line[512];
+  while (fgets(line, sizeof line, log) != NULL) {
+    int pid = 0, used = 0;
+    char comm[64];
+    if (sscanf(line, "%d %63s %n", &pid, comm, &used) != 2 || pid != getpid()) continue;
+    /* The kind, the number, the name, the count and the first three arguments: the rest is what the registers held. */
+    char *end = line + used;
+    for (int fields = 0; fields < 7 && *end != 0 && *end != '\n'; fields++) {
+      end += strcspn(end, " \n");
+      if (*end == ' ' && fields < 6) end++;
+    }
+    printf("%.*s\n", (int)(end - (line + used)), line + used);
+  }
+  fclose(log);
+  return 0;
+}
+
 static int use_limits(void) {
   struct sigaction action = {.sa_handler = on_limit};
   sigaction(SIGXFSZ, &action, NULL);
@@ -2458,6 +2486,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "interfaces") == 0) return interfaces();
   if (strcmp(mode, "seccomp") == 0) return seccomp_modes();
   if (strcmp(mode, "maps") == 0) return own_maps();
+  if (strcmp(mode, "unsupported") == 0) return unsupported_calls();
   if (strcmp(mode, "perf") == 0) return perf_counters();
   if (strcmp(mode, "auxv") == 0) return own_auxv();
   if (strcmp(mode, "landlock") == 0) return landlock();

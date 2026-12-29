@@ -656,6 +656,8 @@ pub mod nr {
     pub const NURITEO_MAPS: u32 = 0x800c;
     /// `nuriteo_auxv` (extension).
     pub const NURITEO_AUXV: u32 = 0x800d;
+    /// `nuriteo_unsupported` (extension).
+    pub const NURITEO_UNSUPPORTED: u32 = 0x800e;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -1004,6 +1006,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_SECCOMP => ("nuriteo_seccomp", Status::Implemented, true),
         nr::NURITEO_MAPS => ("nuriteo_maps", Status::Implemented, true),
         nr::NURITEO_AUXV => ("nuriteo_auxv", Status::Implemented, true),
+        nr::NURITEO_UNSUPPORTED => ("nuriteo_unsupported", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -7100,6 +7103,17 @@ pub struct NuriteoAuxvArgs<'f> {
     pub auxv: &'f [u8],
 }
 
+/// Arguments of `nuriteo_unsupported`.
+#[derive(Debug)]
+pub struct NuriteoUnsupportedArgs<'f> {
+    /// `kind` argument.
+    pub kind: u32,
+    /// `number` argument.
+    pub number: i64,
+    /// `args` argument.
+    pub args: &'f [u8],
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -7625,6 +7639,8 @@ pub enum Syscall<'f> {
     NuriteoMaps(NuriteoMapsArgs<'f>),
     /// `nuriteo_auxv` (0x800d).
     NuriteoAuxv(NuriteoAuxvArgs<'f>),
+    /// `nuriteo_unsupported` (0x800e).
+    NuriteoUnsupported(NuriteoUnsupportedArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -7860,6 +7876,7 @@ impl Syscall<'_> {
             Self::NuriteoSeccomp(_) => nr::NURITEO_SECCOMP,
             Self::NuriteoMaps(_) => nr::NURITEO_MAPS,
             Self::NuriteoAuxv(_) => nr::NURITEO_AUXV,
+            Self::NuriteoUnsupported(_) => nr::NURITEO_UNSUPPORTED,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -8904,6 +8921,11 @@ pub(super) fn decode_args<'f>(
         }),
         nr::NURITEO_AUXV => Syscall::NuriteoAuxv(NuriteoAuxvArgs {
             auxv: r.input(a[0], len(a[1]))?,
+        }),
+        nr::NURITEO_UNSUPPORTED => Syscall::NuriteoUnsupported(NuriteoUnsupportedArgs {
+            kind: uint(a[0]),
+            number: a[1],
+            args: r.input(a[2], len(a[3]))?,
         }),
         other => Syscall::Unimplemented(other),
     })

@@ -162,6 +162,8 @@ pub(crate) enum ProcInfo {
     Meminfo,
     Stat,
     Uptime,
+    /// What programs asked for that the kernel does not have; not a file of Linux.
+    Unsupported,
     Version,
 }
 
@@ -185,11 +187,12 @@ pub(crate) enum PidNode {
     Status,
 }
 
-const INFOS: [(&[u8], ProcInfo); 6] = [
+const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"cpuinfo", ProcInfo::Cpuinfo),
     (b"loadavg", ProcInfo::Loadavg),
     (b"meminfo", ProcInfo::Meminfo),
     (b"stat", ProcInfo::Stat),
+    (b"unsupported", ProcInfo::Unsupported),
     (b"uptime", ProcInfo::Uptime),
     (b"version", ProcInfo::Version),
 ];
@@ -555,6 +558,7 @@ impl Walker<'_> {
             ProcNode::Info(ProcInfo::Meminfo) => meminfo(info),
             ProcNode::Info(ProcInfo::Stat) => stat(self.vfs.boot, info),
             ProcNode::Info(ProcInfo::Uptime) => uptime(info),
+            ProcNode::Info(ProcInfo::Unsupported) => self.tasks.unsupported.render(),
             ProcNode::Info(ProcInfo::Version) => format!(
                 "Linux version {} ({}@{}) {}\n",
                 identity::RELEASE,

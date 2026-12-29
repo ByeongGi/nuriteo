@@ -7,6 +7,7 @@ pub(crate) mod landlock;
 pub(crate) mod seccomp;
 pub(crate) mod signal;
 pub(crate) mod timer;
+pub(crate) mod unsupported;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -471,6 +472,8 @@ pub(crate) struct Tasks {
     processes: BTreeMap<Pid, Process>,
     tasks: BTreeMap<TaskId, Task>,
     next: u32,
+    /// What programs asked for that the kernel does not have.
+    pub(crate) unsupported: unsupported::Log,
 }
 
 impl Tasks {
@@ -480,6 +483,7 @@ impl Tasks {
             processes: BTreeMap::new(),
             tasks: BTreeMap::new(),
             next: 1,
+            unsupported: unsupported::Log::default(),
         };
         let pid = tasks.allocate();
         tasks.processes.insert(
@@ -606,6 +610,20 @@ impl Tasks {
 
     pub(crate) fn pid_of(&self, task: TaskId) -> Option<Pid> {
         self.tasks.get(&task).map(|task| task.pid)
+    }
+
+    /// Counts a refusal of `number` to process `pid` for `/proc/unsupported`.
+    pub(crate) fn note_unsupported(
+        &mut self,
+        pid: Pid,
+        kind: unsupported::Kind,
+        number: u64,
+        args: [i64; 6],
+    ) {
+        let comm = self.get(pid).map(Process::comm).unwrap_or_default();
+        let args = args.map(i64::cast_unsigned);
+        self.unsupported
+            .note(pid.as_u32(), &comm, kind, number, args);
     }
 
     pub(crate) fn task(&self, task: TaskId) -> Option<&Task> {

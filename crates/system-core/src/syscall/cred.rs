@@ -342,7 +342,13 @@ impl Cx<'_> {
                 PR_CAP_AMBIENT_RAISE => cap_bit(rest[0]).and(Err(Errno::EPERM)),
                 _ => Err(Errno::EINVAL),
             },
-            _ => Err(Errno::EINVAL),
+            _ => {
+                let kind = crate::task::unsupported::Kind::Prctl;
+                let number = u64::from(option.cast_unsigned());
+                let args = [i64::from(option), arg, rest[0], rest[1], rest[2], 0];
+                self.tasks.note_unsupported(self.pid, kind, number, args);
+                Err(Errno::EINVAL)
+            }
         }
     }
 }

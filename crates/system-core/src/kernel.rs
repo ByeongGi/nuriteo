@@ -644,6 +644,7 @@ impl Kernel {
         state: &mut CallState,
     ) -> (Result<i64, Stop>, u32) {
         let mut woken = Vec::new();
+        let raw = crate::abi::raw_args(frame);
         let (result, number) = match decode_request(frame) {
             Err(errno) => (Err(Stop::Fail(errno)), 0),
             Ok(Request {
@@ -651,6 +652,11 @@ impl Kernel {
                 ..
             }) => {
                 *self.enosys.entry(number).or_default() += 1;
+                if let Some(pid) = self.tasks.task(task).map(|task| task.pid) {
+                    let kind = crate::task::unsupported::Kind::Syscall;
+                    self.tasks
+                        .note_unsupported(pid, kind, u64::from(number), raw);
+                }
                 (Err(Stop::Fail(Errno::ENOSYS)), number)
             }
             Ok(request) => {
