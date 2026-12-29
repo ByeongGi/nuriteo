@@ -10,7 +10,7 @@
 //! that file, which the runner maps as it maps any file; `shmdt` takes the segment's id.
 //!
 //! What differs from Linux: a semaphore set has at most [`SEMMSL`] semaphores, `MSG_COPY` and
-//! the `IPC_INFO` family of commands are not there. An object is in the IPC namespace of the
+//! is not there. An object is in the IPC namespace of the
 //! thread that made it; ids are not used twice across namespaces, where Linux counts them
 //! in each.
 
@@ -38,6 +38,25 @@ const SEM_UNDO: i32 = 0x1000;
 const IPC_RMID: i32 = 0;
 const IPC_SET: i32 = 1;
 const IPC_STAT: i32 = 2;
+/// The limits, and with `MSG_INFO`, `SEM_INFO` and `SHM_INFO` what is in use; they return the
+/// highest index in use, which is the highest id here.
+const IPC_INFO: i32 = 3;
+/// `IPC_STAT` of the object at an index, which returns its id; an index is an id here. The
+/// `_ANY` ones ask no permission.
+const MSG_STAT: i32 = 11;
+const MSG_INFO: i32 = 12;
+const MSG_STAT_ANY: i32 = 13;
+const SEM_STAT: i32 = 18;
+const SEM_INFO: i32 = 19;
+const SEM_STAT_ANY: i32 = 20;
+const SHM_STAT: i32 = 13;
+const SHM_INFO: i32 = 14;
+const SHM_STAT_ANY: i32 = 15;
+/// The most objects of a kind Linux allows by default (`MSGMNI`, `SEMMNI`), and segments.
+const IPCMNI: i32 = 32000;
+const SHMMNI: u64 = 4096;
+/// The most bytes of a segment and of all, as Linux's default.
+const SHMMAX: u64 = u64::MAX - (1 << 24);
 const GETPID: i32 = 11;
 const GETVAL: i32 = 12;
 const GETALL: i32 = 13;
@@ -148,6 +167,17 @@ impl Perm {
         self.gid = field(2);
         self.mode = field(5) & 0o777;
     }
+}
+
+/// Writes `values` as the `int` fields of a structure.
+fn put_ints(out: &mut [u8], values: &[i32]) {
+    for (field, value) in out.chunks_exact_mut(4).zip(values) {
+        field.copy_from_slice(&value.to_le_bytes());
+    }
+}
+
+fn int(value: usize) -> i32 {
+    i32::try_from(value).unwrap_or(i32::MAX)
 }
 
 fn put(out: &mut [u8], at: usize, value: i64) {
@@ -513,6 +543,34 @@ impl Cx<'_> {
     pub(super) fn msgctl(&mut self, a: MsgctlArgs<'_>) -> SysResult {
         let (cred, now) = (self.cred(), self.seconds());
         let ns = self.ipc_ns();
+        if matches!(a.cmd, IPC_INFO | MSG_INFO) {
+            let mine = || {
+                self.ipc
+                    .queues
+                    .iter()
+                    .filter(|(_, queue)| queue.perm.ns == ns)
+            };
+            // `struct msginfo`: msgpool, msgmap, msgmax, msgmnb, msgmni, msgssz, msgtql, and a
+            // short. `MSG_INFO` has the queues, the messages and their bytes in three of them.
+            let (pool, map, tql) = if a.cmd == MSG_INFO {
+                (
+                    int(mine().count()),
+                    int(mine().map(|(_, queue)| queue.messages.len()).sum()),
+                    int(mine().map(|(_, queue)| queue.bytes).sum()),
+                )
+            } else {
+                (
+                    int(MSGMNB) / 1024 * (IPCMNI / 1024),
+                    int(MSGMNB),
+                    int(MSGMNB),
+                )
+            };
+            let limits = [pool, map, int(MSGMAX), int(MSGMNB), IPCMNI, 16, tql];
+            a.stat.fill(0);
+            put_ints(a.stat, &limits);
+            a.stat[28..30].copy_from_slice(&u16::MAX.to_le_bytes());
+            return Ok(i64::from(mine().map(|(id, _)| *id).max().unwrap_or(0)));
+        }
         let queue = self
             .ipc
             .queues
@@ -520,8 +578,8 @@ impl Cx<'_> {
             .filter(|found| found.perm.ns == ns)
             .ok_or(Errno::EINVAL)?;
         match a.cmd {
-            IPC_STAT => {
-                if !queue.perm.permits(cred, READ) {
+            IPC_STAT | MSG_STAT | MSG_STAT_ANY => {
+                if a.cmd != MSG_STAT_ANY && !queue.perm.permits(cred, READ) {
                     return Err(Errno::EACCES);
                 }
                 a.stat.fill(0);
@@ -534,6 +592,9 @@ impl Cx<'_> {
                 put(a.stat, PERM_SIZE + 40, count(queue.limit));
                 let pids = i64::from(queue.sender) | i64::from(queue.receiver) << 32;
                 put(a.stat, PERM_SIZE + 48, pids);
+                if a.cmd != IPC_STAT {
+                    return Ok(i64::from(a.msqid));
+                }
             }
             IPC_SET => {
                 if a.set.len() < MSQID_SIZE {
@@ -712,6 +773,35 @@ impl Cx<'_> {
             })
             .unwrap_or_default();
         let ns = self.ipc_ns();
+        if matches!(a.cmd, IPC_INFO | SEM_INFO) {
+            let mine = || self.ipc.sets.iter().filter(|(_, set)| set.perm.ns == ns);
+            // `struct seminfo`: semmap, semmni, semmns, semmnu, semmsl, semopm, semume, semusz,
+            // semvmx, semaem. `SEM_INFO` has the sets and the semaphores in use in the last
+            // but two and the last.
+            let all = IPCMNI.saturating_mul(int(SEMMSL));
+            let (usz, aem) = if a.cmd == SEM_INFO {
+                (
+                    int(mine().count()),
+                    int(mine().map(|(_, set)| set.semaphores.len()).sum()),
+                )
+            } else {
+                (20, SEMVMX)
+            };
+            let limits = [
+                all,
+                IPCMNI,
+                all,
+                all,
+                int(SEMMSL),
+                int(SEMOPM),
+                int(SEMOPM),
+                usz,
+                SEMVMX,
+                aem,
+            ];
+            put_ints(a.out, &limits);
+            return Ok(i64::from(mine().map(|(id, _)| *id).max().unwrap_or(0)));
+        }
         let set = self
             .ipc
             .sets
@@ -721,7 +811,7 @@ impl Cx<'_> {
         set.waiting.retain(|(task, _, _)| live.contains(task));
         let reads = matches!(
             a.cmd,
-            GETVAL | GETPID | GETNCNT | GETZCNT | GETALL | IPC_STAT
+            GETVAL | GETPID | GETNCNT | GETZCNT | GETALL | IPC_STAT | SEM_STAT
         );
         let writes = matches!(a.cmd, SETVAL | SETALL);
         if (reads && !set.perm.permits(cred, READ)) || (writes && !set.perm.permits(cred, WRITE)) {
@@ -751,12 +841,15 @@ impl Cx<'_> {
                     out.copy_from_slice(&value.to_le_bytes());
                 }
             }
-            IPC_STAT => {
+            IPC_STAT | SEM_STAT | SEM_STAT_ANY => {
                 a.out[..SEMID_SIZE].fill(0);
                 set.perm.encode(a.out);
                 put(a.out, PERM_SIZE, set.operated);
                 put(a.out, PERM_SIZE + 8, set.changed);
                 put(a.out, PERM_SIZE + 16, count(set.semaphores.len()));
+                if a.cmd != IPC_STAT {
+                    return Ok(i64::from(a.semid));
+                }
             }
             SETVAL | SETALL => {
                 let values: Vec<i32> = if a.cmd == SETVAL {
@@ -930,6 +1023,27 @@ impl Cx<'_> {
     pub(super) fn shmctl(&mut self, a: ShmctlArgs<'_>) -> SysResult {
         let (cred, now) = (self.cred(), self.seconds());
         let ns = self.ipc_ns();
+        if matches!(a.cmd, IPC_INFO | SHM_INFO) {
+            let mine = || {
+                self.ipc
+                    .segments
+                    .iter()
+                    .filter(|(_, segment)| segment.perm.ns == ns)
+            };
+            a.stat.fill(0);
+            let fields: [u64; 5] = if a.cmd == SHM_INFO {
+                // `struct shm_info`: the segments, and their pages, all of them resident.
+                let pages = mine().map(|(_, segment)| segment.size.div_ceil(4096)).sum();
+                [mine().count() as u64, pages, pages, 0, 0]
+            } else {
+                // `struct shminfo64`: shmmax, shmmin, shmmni, shmseg, shmall.
+                [SHMMAX, 1, SHMMNI, SHMMNI, SHMMAX]
+            };
+            for (field, value) in a.stat.chunks_exact_mut(8).zip(fields) {
+                field.copy_from_slice(&value.to_le_bytes());
+            }
+            return Ok(i64::from(mine().map(|(id, _)| *id).max().unwrap_or(0)));
+        }
         let segment = self
             .ipc
             .segments
@@ -937,8 +1051,8 @@ impl Cx<'_> {
             .filter(|found| found.perm.ns == ns)
             .ok_or(Errno::EINVAL)?;
         match a.cmd {
-            IPC_STAT => {
-                if !segment.perm.permits(cred, READ) {
+            IPC_STAT | SHM_STAT | SHM_STAT_ANY => {
+                if a.cmd != SHM_STAT_ANY && !segment.perm.permits(cred, READ) {
                     return Err(Errno::EACCES);
                 }
                 a.stat.fill(0);
@@ -955,6 +1069,9 @@ impl Cx<'_> {
                 let pids = i64::from(segment.creator) | i64::from(segment.last) << 32;
                 put(a.stat, PERM_SIZE + 32, pids);
                 put(a.stat, PERM_SIZE + 40, i64::from(attached));
+                if a.cmd != IPC_STAT {
+                    return Ok(i64::from(a.shmid));
+                }
             }
             IPC_SET => {
                 if a.set.len() < SHMID_SIZE {

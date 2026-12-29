@@ -6493,7 +6493,7 @@
       "name": "msgctl",
       "nr": 187,
       "status": "implemented",
-      "doc": "IPC_STAT writes a msqid64_ds of 120 bytes to stat, IPC_SET reads one from set, IPC_RMID removes the queue; the argument a command does not use is ignored",
+      "doc": "IPC_STAT writes a msqid64_ds of 120 bytes to stat, IPC_SET reads one from set, IPC_RMID removes the queue; the argument a command does not use is ignored; IPC_INFO and MSG_INFO write a msginfo (32 bytes) and return the highest id in use; MSG_STAT and MSG_STAT_ANY are IPC_STAT that returns the id, for an index, which is an id here",
       "args": [
         {
           "name": "msqid",
@@ -6529,7 +6529,8 @@
           "written": "all"
         }
       ],
-      "ret": "zero"
+      "ret": "count",
+      "retName": "index"
     },
     {
       "name": "msgrcv",
@@ -6646,7 +6647,7 @@
       "name": "semctl",
       "nr": 191,
       "status": "implemented",
-      "doc": "returns the value GETVAL, GETPID, GETNCNT and GETZCNT ask for, else 0. set carries what the command reads: the int of SETVAL, the unsigned shorts of SETALL, the semid64_ds of IPC_SET. out receives the semid64_ds of IPC_STAT (88 bytes) or the unsigned shorts of GETALL",
+      "doc": "returns the value GETVAL, GETPID, GETNCNT and GETZCNT ask for, else 0. set carries what the command reads: the int of SETVAL, the unsigned shorts of SETALL, the semid64_ds of IPC_SET. out receives the semid64_ds of IPC_STAT (88 bytes) or the unsigned shorts of GETALL; IPC_INFO and SEM_INFO write a seminfo (40 bytes) and return the highest id in use; SEM_STAT and SEM_STAT_ANY are IPC_STAT that returns the id",
       "args": [
         {
           "name": "semid",
@@ -6784,7 +6785,7 @@
       "name": "shmctl",
       "nr": 195,
       "status": "implemented",
-      "doc": "IPC_STAT writes a shmid64_ds of 112 bytes to stat, IPC_SET reads one from set, IPC_RMID removes the segment once nothing is attached; SHM_LOCK and SHM_UNLOCK do nothing",
+      "doc": "IPC_STAT writes a shmid64_ds of 112 bytes to stat, IPC_SET reads one from set, IPC_RMID removes the segment once nothing is attached; SHM_LOCK and SHM_UNLOCK do nothing; IPC_INFO writes a shminfo64 (72 bytes), SHM_INFO a shm_info (48), and they return the highest id in use; SHM_STAT and SHM_STAT_ANY are IPC_STAT that returns the id",
       "args": [
         {
           "name": "shmid",
@@ -6820,7 +6821,8 @@
           "written": "all"
         }
       ],
-      "ret": "zero"
+      "ret": "count",
+      "retName": "index"
     },
     {
       "name": "shmat",

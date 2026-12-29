@@ -205,15 +205,15 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 184 | `mq_notify` | 커널 | registers the caller to be told once of a message on the empty queue, by a signal or not at all; SIGEV_THREAD is EINVAL; no bytes for none |
 | 185 | `mq_getsetattr` | 커널 | struct mq_attr; only O_NONBLOCK changes; no bytes of newattr for none |
 | 186 | `msgget` | 커널 | a System V message queue by key, made with IPC_CREAT; IPC_PRIVATE always makes one |
-| 187 | `msgctl` | 커널 | IPC_STAT writes a msqid64_ds of 120 bytes to stat, IPC_SET reads one from set, IPC_RMID removes the queue; the argument a command does not use is ignored |
+| 187 | `msgctl` | 커널 | IPC_STAT writes a msqid64_ds of 120 bytes to stat, IPC_SET reads one from set, IPC_RMID removes the queue; the argument a command does not use is ignored; IPC_INFO and MSG_INFO write a msginfo (32 bytes) and return the highest id in use; MSG_STAT and MSG_STAT_ANY are IPC_STAT that returns the id, for an index, which is an id here |
 | 188 | `msgrcv` | 커널 | returns the length of the text; the type comes apart from it, as in msgsnd. MSG_COPY is not supported |
 | 189 | `msgsnd` | 커널 | the message is its type and its text apart: Linux's msgp points at a long followed by the text. Waits while the queue is full unless IPC_NOWAIT |
 | 190 | `semget` | 커널 | a System V semaphore set by key; a set has at most 256 semaphores |
-| 191 | `semctl` | 커널 | returns the value GETVAL, GETPID, GETNCNT and GETZCNT ask for, else 0. set carries what the command reads: the int of SETVAL, the unsigned shorts of SETALL, the semid64_ds of IPC_SET. out receives the semid64_ds of IPC_STAT (88 bytes) or the unsigned shorts of GETALL |
+| 191 | `semctl` | 커널 | returns the value GETVAL, GETPID, GETNCNT and GETZCNT ask for, else 0. set carries what the command reads: the int of SETVAL, the unsigned shorts of SETALL, the semid64_ds of IPC_SET. out receives the semid64_ds of IPC_STAT (88 bytes) or the unsigned shorts of GETALL; IPC_INFO and SEM_INFO write a seminfo (40 bytes) and return the highest id in use; SEM_STAT and SEM_STAT_ANY are IPC_STAT that returns the id |
 | 192 | `semtimedop` | 커널 | as semop, giving up with EAGAIN after timeout |
 | 193 | `semop` | 커널 | sops is nsops sembuf records of 6 bytes, size their bytes; waits until every operation can be done at once |
 | 194 | `shmget` | 커널 | a System V shared memory segment by key. The kernel maps no memory: a segment is an unnamed file, and a runner maps it as it maps files |
-| 195 | `shmctl` | 커널 | IPC_STAT writes a shmid64_ds of 112 bytes to stat, IPC_SET reads one from set, IPC_RMID removes the segment once nothing is attached; SHM_LOCK and SHM_UNLOCK do nothing |
+| 195 | `shmctl` | 커널 | IPC_STAT writes a shmid64_ds of 112 bytes to stat, IPC_SET reads one from set, IPC_RMID removes the segment once nothing is attached; SHM_LOCK and SHM_UNLOCK do nothing; IPC_INFO writes a shminfo64 (72 bytes), SHM_INFO a shm_info (48), and they return the highest id in use; SHM_STAT and SHM_STAT_ANY are IPC_STAT that returns the id |
 | 196 | `shmat` | 커널 | counts an attachment of the caller's process and returns a descriptor of the segment's file, read-only with SHM_RDONLY, for the runner to map; Linux takes an address and returns one |
 | 197 | `shmdt` | 커널 | ends one attachment of the caller's process to the segment; Linux takes the address |
 | 198 | `socket` | 커널 | AF_UNIX, AF_INET and AF_INET6, stream and datagram; AF_NETLINK with NETLINK_ROUTE, which answers the dumps of links (RTM_GETLINK) and addresses (RTM_GETADDR) that getifaddrs makes and a link asked for by index, and says EOPNOTSUPP to the rest |
