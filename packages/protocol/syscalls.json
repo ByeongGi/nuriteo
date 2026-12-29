@@ -18,7 +18,12 @@
     "spawn.SPAWN_OPEN": "NURITEO spawn block action kinds; no libc value",
     "spawn.SPAWN_CHDIR": "NURITEO spawn block action kinds; no libc value",
     "spawn.SPAWN_FCHDIR": "NURITEO spawn block action kinds; no libc value",
-    "magic.SOCKFS_MAGIC": "libc does not define it; the socket fstatfs differential script checks f_type"
+    "magic.SOCKFS_MAGIC": "libc does not define it; the socket fstatfs differential script checks f_type",
+    "ioctl.PERF_EVENT_IOC_ENABLE": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
+    "ioctl.PERF_EVENT_IOC_DISABLE": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
+    "ioctl.PERF_EVENT_IOC_REFRESH": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
+    "ioctl.PERF_EVENT_IOC_RESET": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
+    "ioctl.PERF_EVENT_IOC_ID": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with"
   },
   "frame": {
     "magic": "CCON",
