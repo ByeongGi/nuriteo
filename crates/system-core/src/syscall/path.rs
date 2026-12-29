@@ -374,6 +374,11 @@ impl Cx<'_> {
         if walker.entry(parent.dir, name).is_some() {
             return Err(Errno::EEXIST);
         }
+        if let Vnode::Proc(crate::vfs::ProcNode::Cgroup(group, crate::vfs::CgFile::Dir)) =
+            parent.dir
+        {
+            return self.cgroup_mkdir(parent.dir, group, name);
+        }
         parent.dir.require_creatable()?;
         self.landlock(parent.dir, None, access::MAKE_DIR)?;
         walker.require_dir_writable(parent.dir)?;
@@ -520,6 +525,9 @@ impl Cx<'_> {
             } else {
                 Errno::ENOTDIR
             });
+        }
+        if let Vnode::Proc(crate::vfs::ProcNode::Cgroup(group, crate::vfs::CgFile::Dir)) = victim {
+            return self.cgroup_rmdir(parent.dir, group, removedir);
         }
         parent.dir.require_stored_dir()?;
         let removed = if is_dir {

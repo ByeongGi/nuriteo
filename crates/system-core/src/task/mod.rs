@@ -1,6 +1,7 @@
 //! Processes, tasks, process groups, sessions, and signal state.
 
 pub(crate) mod caps;
+pub(crate) mod cgroup;
 pub(crate) mod control;
 pub(crate) mod cpu;
 pub(crate) mod landlock;
@@ -377,6 +378,8 @@ pub(crate) struct Process {
     pub(crate) root: Vnode,
     /// The mount namespace it is in.
     pub(crate) mnt: Rc<ns::MntNs>,
+    /// The control group it is in.
+    pub(crate) cgroup: u32,
     pub(crate) umask: Mode,
     /// The nice value, -20 to 19: kept and reported, with no effect on scheduling.
     pub(crate) nice: i32,
@@ -528,6 +531,8 @@ pub(crate) struct Tasks {
     mnt: Rc<ns::MntNs>,
     /// The mount namespaces made that have not ended.
     mnt_made: Vec<(u64, std::rc::Weak<ns::MntNs>)>,
+    /// The tree of control groups.
+    pub(crate) cgroups: cgroup::Cgroups,
     /// The inode number of the next namespace made.
     next_ns: u64,
 }
@@ -552,6 +557,7 @@ impl Tasks {
                 root: std::cell::Cell::new(init_cwd),
             }),
             mnt_made: Vec::new(),
+            cgroups: cgroup::Cgroups::new(),
             next_ns: ns::FIRST_MADE,
         };
         let pid = tasks.allocate();
@@ -565,6 +571,7 @@ impl Tasks {
                 cwd: init_cwd,
                 root: init_cwd,
                 mnt: Rc::clone(&tasks.mnt),
+                cgroup: cgroup::ROOT,
                 umask: Mode::new(DEFAULT_UMASK),
                 nice: 0,
                 ioprio: 0,
@@ -618,6 +625,7 @@ impl Tasks {
             cwd: from.cwd,
             root: from.root,
             mnt: Rc::clone(&from.mnt),
+            cgroup: from.cgroup,
             umask: from.umask,
             nice: from.nice,
             ioprio: from.ioprio,
@@ -948,6 +956,77 @@ impl Tasks {
             .and_then(|task| self.task(*task))
             .and_then(|task| task.comm.clone())
             .unwrap_or_else(|| process.comm())
+    }
+
+    /// The processes in the group `id` itself that have not ended.
+    fn in_cgroup(&self, id: u32) -> impl Iterator<Item = &Process> {
+        self.processes
+            .values()
+            .filter(move |process| process.cgroup == id && !process.is_zombie())
+    }
+
+    /// The processes of the group `id` and of the groups below it.
+    fn under_cgroup(&self, id: u32) -> impl Iterator<Item = &Process> {
+        self.processes.values().filter(move |process| {
+            !process.is_zombie() && self.cgroups.is_within(process.cgroup, id)
+        })
+    }
+
+    /// Whether a process is in the group `id` itself: such a group is not removed.
+    pub(crate) fn cgroup_has_processes(&self, id: u32) -> bool {
+        self.in_cgroup(id).next().is_some()
+    }
+
+    /// The pids of the group, or the ids of its threads, one a line: `cgroup.procs` and
+    /// `cgroup.threads`.
+    pub(crate) fn cgroup_ids(&self, id: u32, threads: bool) -> String {
+        let mut out = String::new();
+        for process in self.in_cgroup(id) {
+            let ids: Vec<u32> = if threads {
+                process.tasks.iter().map(|task| task.0).collect()
+            } else {
+                vec![process.pid.0]
+            };
+            for id in ids {
+                out.push_str(&format!("{id}\n"));
+            }
+        }
+        out
+    }
+
+    /// The tasks of the group and the groups below it: `pids.current`.
+    pub(crate) fn cgroup_tasks(&self, id: u32) -> u64 {
+        self.under_cgroup(id)
+            .map(|process| process.tasks.len().max(1) as u64)
+            .sum()
+    }
+
+    /// The bytes the runners hold for the programs of the group and the groups below it.
+    pub(crate) fn cgroup_memory(&self, id: u32) -> u64 {
+        self.under_cgroup(id)
+            .filter_map(|process| process.memory)
+            .map(|(_, resident)| resident)
+            .sum()
+    }
+
+    /// The CPU time of the processes now in the group and the groups below it.
+    pub(crate) fn cgroup_cpu(&self, id: u32, now: Timespec) -> Timespec {
+        self.under_cgroup(id)
+            .fold(Timespec::default(), |sum, process| {
+                crate::time::add(sum, self.cpu_time(process, now))
+            })
+    }
+
+    /// Whether the group of `pid` and every group above it has room for one more task, by
+    /// its `pids.max`.
+    pub(crate) fn cgroup_has_room(&self, pid: Pid) -> bool {
+        let Some(process) = self.get(pid) else {
+            return true;
+        };
+        self.cgroups.up_from(process.cgroup).into_iter().all(|id| {
+            let limit = self.cgroups.get(id).and_then(|group| group.pids_max);
+            limit.is_none_or(|limit| self.cgroup_tasks(id) < limit)
+        })
     }
 
     /// CPU time of every thread of `process`, the ended ones included.

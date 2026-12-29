@@ -38,6 +38,10 @@ impl Cx<'_> {
     /// `RLIMIT_NPROC`: a user whose threads already number the soft limit starts no process;
     /// root does. Linux counts the threads of the real user, as here.
     fn may_start_a_process(&self) -> Result<(), Errno> {
+        // The control group's limit holds root back too.
+        if !self.tasks.cgroup_has_room(self.pid) {
+            return Err(Errno::EAGAIN);
+        }
         let cred = self.cred();
         if cred.can(cap::SYS_RESOURCE) || cred.can(cap::SYS_ADMIN) {
             return Ok(());

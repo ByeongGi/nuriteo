@@ -3,9 +3,11 @@
 
 use std::fmt::Write;
 
+use super::cgroupfs::CgFile;
 use super::{Attr, Backing, DevNumber, DirEntry, FileType, Fs, Link, PTS_MAJOR, Walker};
 use crate::abi::{Errno, Timespec, rlimit, statfs};
 use crate::identity;
+use crate::task::cgroup;
 use crate::task::signal::{Handler, NSIG, SigSet, Signal};
 use crate::task::{Cred, Life, Pid, Process, Task};
 
@@ -21,6 +23,8 @@ pub(crate) enum ProcNode {
     Pid(Pid, PidNode),
     /// A file or a directory that is always there, under `/proc` or `/sys`.
     Fixed(Fixed),
+    /// A directory or a file of a control group, under `/sys/fs/cgroup`.
+    Cgroup(u32, CgFile),
 }
 
 /// What a file that is always there says.
@@ -80,7 +84,11 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/sys/devices/system/cpu/online", Some(FixedFile::Cpus)),
     ("/sys/devices/system/cpu/possible", Some(FixedFile::Cpus)),
     ("/sys/devices/system/cpu/present", Some(FixedFile::Cpus)),
+    ("/sys/fs", None),
 ];
+
+/// The directory the tree of control groups is in, and its name there.
+const CGROUP_AT: (&str, &[u8]) = ("/sys/fs", b"cgroup");
 
 const PROC: &str = "/proc";
 const SYS: &str = "/sys";
@@ -192,6 +200,8 @@ pub(crate) enum PidNode {
     NsLink(super::NsKind),
     Stat,
     Status,
+    /// `cgroup`: the control group the process is in.
+    Cgroup,
 }
 
 const INFOS: [(&[u8], ProcInfo); 7] = [
@@ -204,8 +214,9 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 13] = [
+const PID_ENTRIES: [(&[u8], PidNode); 14] = [
     (b"auxv", PidNode::Auxv),
+    (b"cgroup", PidNode::Cgroup),
     (b"cmdline", PidNode::Cmdline),
     (b"comm", PidNode::Comm),
     (b"cwd", PidNode::Cwd),
@@ -313,6 +324,12 @@ impl ProcNode {
             Self::Pid(pid, PidNode::NsLink(_)) => Self::Pid(pid, PidNode::Ns),
             Self::Pid(pid, _) => Self::Pid(pid, PidNode::Dir),
             Self::Fixed(fixed) => fixed.parent(),
+            // The directory above a group's is known to the table of groups; see
+            // [`Walker::proc_parent`]. This is the one above the tree.
+            Self::Cgroup(_, CgFile::Dir) => {
+                Self::Fixed(Fixed::at(CGROUP_AT.0).expect("it is listed"))
+            }
+            Self::Cgroup(group, _) => Self::Cgroup(group, CgFile::Dir),
         }
     }
 
@@ -332,6 +349,7 @@ impl ProcNode {
                 .map(|(name, _)| name.to_vec())
                 .expect("every info file is listed"),
             Self::Fixed(fixed) => Fixed::split(fixed.path()).1.as_bytes().to_vec(),
+            Self::Cgroup(_, file) => file.name().as_bytes().to_vec(),
             Self::Pid(pid, PidNode::Dir) => pid.as_u32().to_string().into_bytes(),
             Self::Pid(_, PidNode::Fd(fd)) => fd.to_string().into_bytes(),
             Self::Pid(_, PidNode::NsLink(kind)) => kind.entry().as_bytes().to_vec(),
@@ -350,6 +368,7 @@ impl ProcNode {
             }
             Self::Fixed(fixed) if fixed.file().is_none() => FileType::Directory,
             Self::Fixed(_) => FileType::Regular,
+            Self::Cgroup(_, file) => file.kind(),
             Self::SelfLink
             | Self::MountsLink
             | Self::Pid(_, PidNode::Cwd | PidNode::Exe | PidNode::Fd(_) | PidNode::NsLink(_)) => {
@@ -366,18 +385,20 @@ impl ProcNode {
                 | PidNode::Stat
                 | PidNode::Statm
                 | PidNode::Comm
-                | PidNode::Status,
+                | PidNode::Status
+                | PidNode::Cgroup,
             ) => FileType::Regular,
         }
     }
 
-    fn ino(self) -> u64 {
+    pub(super) fn ino(self) -> u64 {
         match self {
             Self::Root => 1,
             Self::SelfLink => 2,
             Self::MountsLink => 3,
             Self::Info(info) => 4 + info as u64,
             Self::Fixed(fixed) => 0x1000 + u64::from(fixed.0),
+            Self::Cgroup(group, file) => 0x2000_0000 + (u64::from(group) << 8) + file.ordinal(),
             Self::Pid(pid, node) => {
                 let tag = match node {
                     PidNode::Fd(fd) => 0x8000_0000 | u64::from(fd),
@@ -407,6 +428,7 @@ impl PidNode {
             Self::Statm => 12,
             Self::Comm => 13,
             Self::Ns => 14,
+            Self::Cgroup => 15,
             Self::NsLink(kind) => 16 + kind as u64,
         }
     }
@@ -420,6 +442,24 @@ fn parse_number(name: &[u8]) -> Option<u32> {
 }
 
 impl Walker<'_> {
+    /// The directory above `node`.
+    pub(super) fn proc_parent(&self, node: ProcNode) -> ProcNode {
+        match node {
+            ProcNode::Cgroup(group, CgFile::Dir) => {
+                self.cg_parent(group).unwrap_or_else(|| node.parent())
+            }
+            _ => node.parent(),
+        }
+    }
+
+    /// The name of `node` in the directory above it.
+    pub(super) fn proc_name(&self, node: ProcNode) -> Vec<u8> {
+        match node {
+            ProcNode::Cgroup(group, CgFile::Dir) => self.cg_name(group),
+            _ => node.name(),
+        }
+    }
+
     fn process(&self, pid: Pid) -> Option<&Process> {
         self.tasks.get(pid)
     }
@@ -431,13 +471,15 @@ impl Walker<'_> {
             | ProcNode::SelfLink
             | ProcNode::MountsLink
             | ProcNode::Info(_)
-            | ProcNode::Fixed(_) => Cred::ROOT,
+            | ProcNode::Fixed(_)
+            | ProcNode::Cgroup(..) => Cred::ROOT,
         };
         let kind = node.kind();
         let perm = match node {
             ProcNode::Root | ProcNode::Pid(_, PidNode::Dir) => 0o555,
             ProcNode::Fixed(fixed) if fixed.file().is_none() => 0o555,
             ProcNode::Fixed(_) => 0o444,
+            ProcNode::Cgroup(_, file) => file.perm(),
             ProcNode::SelfLink
             | ProcNode::MountsLink
             | ProcNode::Pid(_, PidNode::Cwd | PidNode::Exe | PidNode::NsLink(_)) => 0o777,
@@ -452,7 +494,8 @@ impl Walker<'_> {
                 | PidNode::Stat
                 | PidNode::Statm
                 | PidNode::Comm
-                | PidNode::Status,
+                | PidNode::Status
+                | PidNode::Cgroup,
             ) => 0o444,
             ProcNode::Pid(_, PidNode::Fds) => 0o500,
             ProcNode::Pid(pid, PidNode::Fd(fd)) => self.fd_link_perm(pid, fd),
@@ -463,7 +506,12 @@ impl Walker<'_> {
             perm,
             uid: owner.uid,
             gid: owner.gid,
-            nlink: if kind == FileType::Directory { 2 } else { 1 },
+            nlink: match node {
+                // A group that was removed: its directory is of no name any more.
+                ProcNode::Cgroup(group, _) if !self.cg_exists(group) => 0,
+                _ if kind == FileType::Directory => 2,
+                _ => 1,
+            },
             size: 0,
             blocks: 0,
             blksize: 1024,
@@ -535,8 +583,13 @@ impl Walker<'_> {
                 Some(ProcNode::Pid(pid, PidNode::Fd(fd)))
             }
             ProcNode::Fixed(fixed) if fixed.file().is_none() => {
+                if (fixed.path(), name) == CGROUP_AT {
+                    return Some(ProcNode::Cgroup(cgroup::ROOT, CgFile::Dir));
+                }
                 Fixed::child(fixed.path(), name).map(ProcNode::Fixed)
             }
+            ProcNode::Cgroup(group, CgFile::Dir) => self.cg_entry(group, name),
+            ProcNode::Cgroup(..) => None,
             ProcNode::SelfLink
             | ProcNode::MountsLink
             | ProcNode::Info(_)
@@ -580,9 +633,17 @@ impl Walker<'_> {
                         .collect()
                 })
             }
-            ProcNode::Fixed(fixed) if fixed.file().is_none() => Fixed::children(fixed.path())
-                .map(|child| entry(ProcNode::Fixed(child)))
-                .collect(),
+            ProcNode::Fixed(fixed) if fixed.file().is_none() => {
+                let tree = ProcNode::Cgroup(cgroup::ROOT, CgFile::Dir);
+                let tree = (fixed.path() == CGROUP_AT.0).then_some(tree);
+                Fixed::children(fixed.path())
+                    .map(ProcNode::Fixed)
+                    .chain(tree)
+                    .map(entry)
+                    .collect()
+            }
+            ProcNode::Cgroup(group, CgFile::Dir) => self.cg_list(group),
+            ProcNode::Cgroup(..) => Vec::new(),
             ProcNode::SelfLink
             | ProcNode::MountsLink
             | ProcNode::Info(_)
@@ -598,9 +659,11 @@ impl Walker<'_> {
                     Some(Ok(Link::Path(self.pid.as_u32().to_string().into_bytes())))
                 }
                 ProcNode::MountsLink => Some(Ok(Link::Path(b"self/mounts".to_vec()))),
-                ProcNode::Root | ProcNode::Info(_) | ProcNode::Pid(_, _) | ProcNode::Fixed(_) => {
-                    None
-                }
+                ProcNode::Root
+                | ProcNode::Info(_)
+                | ProcNode::Pid(_, _)
+                | ProcNode::Fixed(_)
+                | ProcNode::Cgroup(..) => None,
             };
         };
         let process = self.process(pid);
@@ -635,6 +698,7 @@ impl Walker<'_> {
             | PidNode::Stat
             | PidNode::Statm
             | PidNode::Comm
+            | PidNode::Cgroup
             | PidNode::Status => return None,
         };
         Some(link.ok_or(Errno::ENOENT))
@@ -679,6 +743,10 @@ impl Walker<'_> {
                     PidNode::Stat => self.facts(process, info).stat().into_bytes(),
                     PidNode::Statm => self.facts(process, info).statm().into_bytes(),
                     PidNode::Status => self.facts(process, info).status().into_bytes(),
+                    PidNode::Cgroup => {
+                        let path = self.tasks.cgroups.path(process.cgroup);
+                        [b"0::".as_slice(), &path, b"\n"].concat()
+                    }
                     PidNode::Dir
                     | PidNode::Cwd
                     | PidNode::Exe
@@ -691,6 +759,7 @@ impl Walker<'_> {
                 }
             }),
             ProcNode::Fixed(fixed) => self.fixed_content(fixed, info),
+            ProcNode::Cgroup(group, file) => self.cg_content(group, file, info.uptime),
             ProcNode::Root | ProcNode::SelfLink | ProcNode::MountsLink => Vec::new(),
         }
     }
@@ -1111,6 +1180,12 @@ impl Walker<'_> {
             for target in targets {
                 let target = String::from_utf8_lossy(&target);
                 writeln!(out, "{name} {target} {name} {options} 0 0").expect("write to string");
+                // The tree of control groups is in `/sys`, where Linux mounts a filesystem
+                // of its own; programs look for that line.
+                if mount.fs == Fs::Sysfs {
+                    let at = format!("{target}/fs/cgroup");
+                    writeln!(out, "cgroup2 {at} cgroup2 {options} 0 0").expect("write to string");
+                }
             }
         }
         out.into_bytes()

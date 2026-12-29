@@ -441,6 +441,7 @@ fn mounts_lists_the_mount_table_and_proc_mounts_links_to_it() {
             "devtmpfs /dev devtmpfs rw,nosuid,nodev,relatime 0 0",
             "proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0",
             "sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0",
+            "cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec,relatime 0 0",
         ],
         "every mount in mount order, flags as statfs reports them"
     );
@@ -788,7 +789,7 @@ fn sys_counts_the_cpus_and_is_a_filesystem_of_its_own() {
         .collect();
     listed.sort();
     assert_eq!(listed, ["online", "possible", "present"]);
-    assert_eq!(session.list("/sys").len(), 3, "., .. and devices");
+    assert_eq!(session.list("/sys").len(), 4, "., .., devices and fs");
     // Its own device and type, apart from /proc's.
     let mut statfs = FrameBuilder::new(nr::STATFS, 1);
     statfs.input(0, &cstr("/sys/devices")).output(1, 120);

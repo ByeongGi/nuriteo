@@ -2,6 +2,7 @@
 //! semantics, and the mutations stored filesystems support.
 
 mod anon;
+pub(crate) mod cgroupfs;
 pub(crate) mod fanwatch;
 mod inode;
 pub(crate) mod locks;
@@ -18,6 +19,7 @@ use system_storage::{FileStore, Ino, MemStore, NewInode, NodeKind, RenameMode, S
 use crate::file::pty::Pty;
 
 pub(crate) use anon::{AnonClass, AnonNode, NsKind};
+pub(crate) use cgroupfs::CgFile;
 pub(crate) use inode::{DevNumber, InodeId};
 pub(crate) use procfs::{ProcNode, SystemInfo, cpuinfo_riscv64, fixed_load, uuid};
 pub use seed::SeedError;
@@ -774,6 +776,7 @@ impl Vfs {
             Vnode::Proc(ProcNode::Fixed(fixed)) if fixed.in_sys() => {
                 self.synthesized_mount(Fs::Sysfs)
             }
+            Vnode::Proc(ProcNode::Cgroup(..)) => self.synthesized_mount(Fs::Sysfs),
             Vnode::Proc(_) => self.synthesized_mount(Fs::Proc),
             Vnode::Anon(AnonNode::Pipe(_)) => self.pipefs,
             Vnode::Anon(AnonNode::Socket(_)) => self.sockfs,
@@ -1700,7 +1703,7 @@ impl Walker<'_> {
         }
         match dir {
             Vnode::Inode(id) => Vnode::Inode(self.vfs.mem_parent(id)),
-            Vnode::Proc(node) => Vnode::Proc(node.parent()),
+            Vnode::Proc(node) => Vnode::Proc(self.proc_parent(node)),
             Vnode::Anon(_) => dir,
         }
     }
@@ -1906,7 +1909,7 @@ impl Walker<'_> {
                     current = Vnode::Inode(parent);
                 }
                 Vnode::Proc(proc) => {
-                    parts.push(proc.name());
+                    parts.push(self.proc_name(proc));
                     current = self.parent_of(current);
                 }
                 Vnode::Anon(_) => unreachable!("anon nodes return early"),
