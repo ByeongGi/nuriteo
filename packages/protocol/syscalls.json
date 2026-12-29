@@ -4522,7 +4522,16 @@
     {
       "name": "unshare",
       "nr": 97,
-      "status": "not_planned"
+      "status": "implemented",
+      "doc": "CLONE_NEWUTS, by a thread with CAP_SYS_ADMIN, puts it in a new UTS namespace with the names of the old; the other namespaces are not made (EINVAL, as a kernel built without them). CLONE_FS, CLONE_FILES and the flags of what threads share do nothing in a process of one thread and are EINVAL in one of several",
+      "args": [
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "futex",
@@ -7792,7 +7801,21 @@
     {
       "name": "setns",
       "nr": 268,
-      "status": "not_planned"
+      "status": "implemented",
+      "doc": "fd is a file of /proc/<pid>/ns (nstype 0 or its kind) or a pidfd (nstype the CLONE_NEW* flags to join); needs CAP_SYS_ADMIN. Joining a UTS namespace changes the names the thread sees; the others are the ones every thread is in",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "nstype",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "sendmmsg",

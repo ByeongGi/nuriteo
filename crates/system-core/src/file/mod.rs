@@ -81,6 +81,8 @@ pub(crate) enum FileKind {
     Perf(Rc<RefCell<perf::Counter>>),
     /// A Landlock ruleset being filled.
     Landlock(Rc<RefCell<crate::task::landlock::Ruleset>>),
+    /// A namespace, opened through `/proc/<pid>/ns`.
+    Ns(crate::task::ns::NsFile),
     Socket(SocketRef),
     /// A pty master, opened through the `/dev/ptmx` inode.
     PtyMaster(Rc<RefCell<Pty>>, InodeId),
@@ -109,6 +111,7 @@ impl FileKind {
             Self::Inotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Inotify)),
             Self::Fanotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Fanotify)),
             Self::Landlock(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Landlock)),
+            Self::Ns(ns) => Vnode::Anon(AnonNode::Ns(ns.kind(), ns.ino())),
             Self::Perf(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Perf)),
             Self::Socket(sock) => Vnode::Anon(AnonNode::Socket(sock.borrow().ino)),
         }
@@ -140,6 +143,7 @@ impl FileKind {
             | Self::Device(..)
             | Self::Proc(..)
             | Self::Landlock(_)
+            | Self::Ns(_)
             | Self::Perf(_)
             | Self::Path(_) => ALWAYS_READY,
         }
@@ -205,6 +209,7 @@ impl FileKind {
             | Self::Device(..)
             | Self::Proc(..)
             | Self::Landlock(_)
+            | Self::Ns(_)
             | Self::Perf(_)
             | Self::Path(_) => None,
         }
@@ -227,6 +232,7 @@ impl FileKind {
                 | Self::Inotify(_)
                 | Self::Fanotify(_)
                 | Self::Landlock(_)
+                | Self::Ns(_)
                 | Self::Perf(_)
                 | Self::Socket(_)
                 | Self::PtyMaster(..)
@@ -345,6 +351,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         | FileKind::TimerFd(_)
         | FileKind::SignalFd(_)
         | FileKind::Landlock(_)
+        | FileKind::Ns(_)
         | FileKind::Perf(_)
         | FileKind::PidFd(_) => {}
     }

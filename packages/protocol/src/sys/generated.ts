@@ -1172,7 +1172,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 234 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 236 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1257,6 +1257,7 @@ export type Sys = {
   exit_group(status: number): never;
   waitid(idtype: number, id: number, options: number): { readonly infop: Siginfo; readonly rusage: Rusage };
   set_tid_address(): number;
+  unshare(flags: number): void;
   futex(uaddr: NuriteoFutexWord, futex_op: number, val: number, timeout: Timespec | number | null, uaddr2: NuriteoFutexWord | null, val3: number): number;
   nanosleep(req: Timespec): void;
   getitimer(which: number): Itimerval;
@@ -1377,6 +1378,7 @@ export type Sys = {
   open_by_handle_at(mount_fd: number, handle: Uint8Array, flags: number): number;
   clock_adjtime(clockid: number, request: Uint8Array): { readonly clock_state: number; readonly state: Uint8Array };
   syncfs(fd: number): void;
+  setns(fd: number, nstype: number): void;
   renameat2(olddirfd: number, oldpath: Path, newdirfd: number, newpath: Path, flags: number): void;
   seccomp(operation: number, flags: number, args: Uint8Array): number;
   getrandom(count: number, flags: number): Uint8Array;
@@ -2040,6 +2042,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     96,
     (_room) => [0],
     (result) => result.value
+  ),
+  unshare: spec<Sys["unshare"]>(
+    97,
+    (_room, [flags]) => [flags],
+    () => undefined
   ),
   futex: spec<Sys["futex"]>(
     98,
@@ -2839,6 +2846,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   syncfs: spec<Sys["syncfs"]>(
     267,
     (_room, [fd]) => [fd],
+    () => undefined
+  ),
+  setns: spec<Sys["setns"]>(
+    268,
+    (_room, [fd, nstype]) => [fd, nstype],
     () => undefined
   ),
   renameat2: spec<Sys["renameat2"]>(

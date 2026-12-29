@@ -2755,6 +2755,92 @@ static void *worker(void *arg) {
   return NULL;
 }
 
+#ifdef __linux__
+/* The host name, or "as before" when it is the one given. */
+static const char *host_now(const char *before) {
+  static struct utsname now;
+  uname(&now);
+  return strcmp(now.nodename, before) == 0 ? "as before" : now.nodename;
+}
+
+/* The link of a namespace, with its number left out when it is of the kind expected. */
+static void ns_link(const char *what, const char *path, const char *kind, char *link, size_t size) {
+  ssize_t length = readlink(path, link, size - 1);
+  link[length < 0 ? 0 : length] = 0;
+  size_t prefix = strlen(kind);
+  int shaped = strncmp(link, kind, prefix) == 0 && link[prefix] == ':' && link[prefix + 1] == '[';
+  printf("%s: %s%s\n", what, shaped ? kind : link, shaped ? ":[...]" : "");
+}
+
+/*
+ * Namespaces: a process shows the ones it is in, a user makes and joins none, and root makes a
+ * UTS namespace, whose names are its own, and goes into another's.
+ */
+static int uts_namespace(int root) {
+  char mine[64], other[64], want[64];
+  ns_link("the link of a namespace", "/proc/self/ns/uts", "uts", mine, sizeof mine);
+  ns_link("the one children are made in", "/proc/self/ns/pid_for_children", "pid", other, sizeof other);
+  int first = open("/proc/self/ns/uts", O_RDONLY);
+  struct stat st;
+  fstat(first, &st);
+  snprintf(want, sizeof want, "uts:[%lu]", (unsigned long)st.st_ino);
+  printf("the file is the namespace: %s\n", strcmp(want, mine) == 0 ? "yes" : "no");
+  long result = setns(first, CLONE_NEWNET);
+  printf("into it as another kind: %ld %s\n", result, named(result));
+  int plain = open("/proc/self/status", O_RDONLY);
+  result = setns(plain, 0);
+  printf("into a file that is none: %ld %s\n", result, named(result));
+  close(plain);
+  result = setns(-1, 0);
+  printf("into no file: %ld %s\n", result, named(result));
+  if (!root) {
+    result = unshare(CLONE_NEWUTS);
+    printf("a new one, for a user: %ld %s\n", result, named(result));
+    result = setns(first, 0);
+    printf("into one, for a user: %ld %s\n", result, named(result));
+    return 0;
+  }
+
+  struct utsname before;
+  uname(&before);
+  int to_parent[2], to_child[2];
+  if (pipe(to_parent) != 0 || pipe(to_child) != 0) return 1;
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    char byte = 0, its[64];
+    result = unshare(CLONE_NEWUTS);
+    printf("the child, in a new one: %ld, named %s\n", result, host_now(before.nodename));
+    sethostname("inner", 5);
+    printf("and renamed: %s\n", host_now(before.nodename));
+    ssize_t length = readlink("/proc/self/ns/uts", its, sizeof its - 1);
+    its[length < 0 ? 0 : length] = 0;
+    printf("its link is another: %s\n", strcmp(its, mine) != 0 ? "yes" : "no");
+    fflush(stdout);
+    write(to_parent[1], &byte, 1);
+    read(to_child[0], &byte, 1);
+    printf("the child, renamed by the parent: %s\n", host_now(before.nodename));
+    fflush(stdout);
+    _exit(0);
+  }
+  char byte = 0, path[64];
+  read(to_parent[0], &byte, 1);
+  printf("the parent, meanwhile: %s\n", host_now(before.nodename));
+  snprintf(path, sizeof path, "/proc/%d/ns/uts", (int)child);
+  int theirs = open(path, O_RDONLY);
+  result = setns(theirs, CLONE_NEWUTS);
+  printf("into the child's: %ld, named %s\n", result, host_now(before.nodename));
+  sethostname("both", 4);
+  fflush(stdout);
+  write(to_child[1], &byte, 1);
+  waitpid(child, NULL, 0);
+  printf("the child gone, the parent in it yet: %s\n", host_now(before.nodename));
+  result = setns(first, 0);
+  printf("back into the first: %ld, %s\n", result, host_now(before.nodename));
+  return 0;
+}
+#endif
+
 int main(int argc, char **argv) {
   const char *mode = argc > 1 ? argv[1] : "";
   pthread_t thread;
@@ -2840,6 +2926,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "memory") == 0) return own_memory();
   if (strcmp(mode, "fanotify") == 0) return use_fanotify();
   if (strcmp(mode, "handles") == 0) return file_handles(geteuid() == 0);
+  if (strcmp(mode, "uts") == 0) return uts_namespace(geteuid() == 0);
   if (strcmp(mode, "comm") == 0) return own_comm(argc > 2);
   if (strcmp(mode, "unsupported") == 0) return unsupported_calls();
   if (strcmp(mode, "perf") == 0) return perf_counters();

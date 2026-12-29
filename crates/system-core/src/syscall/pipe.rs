@@ -49,7 +49,9 @@ impl Cx<'_> {
             FileKind::EventFd(eventfd) => return self.eventfd_read(fd, &file, eventfd, bufs),
             FileKind::TimerFd(timer) => return self.timerfd_read(fd, &file, timer, bufs),
             FileKind::SignalFd(signals) => return self.signalfd_read(fd, &file, signals, bufs),
-            FileKind::PidFd(_) | FileKind::Landlock(_) => return Err(Errno::EINVAL.into()),
+            FileKind::PidFd(_) | FileKind::Landlock(_) | FileKind::Ns(_) => {
+                return Err(Errno::EINVAL.into());
+            }
             FileKind::Perf(counter) => return Ok(self.perf_read(counter, bufs)?),
             FileKind::Inotify(inotify) => return self.inotify_read(fd, &file, inotify, bufs),
             FileKind::Fanotify(group) => return self.fanotify_read(fd, &file, group, bufs),
@@ -112,7 +114,8 @@ impl Cx<'_> {
             | FileKind::SignalFd(_)
             | FileKind::PidFd(_)
             | FileKind::Perf(_)
-            | FileKind::Landlock(_) => {
+            | FileKind::Landlock(_)
+            | FileKind::Ns(_) => {
                 return Err(Errno::EINVAL.into());
             }
             FileKind::Socket(_) => return self.sock_send(fd, bufs, 0, None, &[]),

@@ -17,7 +17,7 @@ use system_storage::{FileStore, Ino, MemStore, NewInode, NodeKind, RenameMode, S
 
 use crate::file::pty::Pty;
 
-pub(crate) use anon::{AnonClass, AnonNode};
+pub(crate) use anon::{AnonClass, AnonNode, NsKind};
 pub(crate) use inode::{DevNumber, InodeId};
 pub(crate) use procfs::{ProcNode, SystemInfo, cpuinfo_riscv64, fixed_load, uuid};
 pub use seed::SeedError;
@@ -453,8 +453,6 @@ pub(crate) struct Vfs {
     pub(crate) owners: Vec<Owner>,
     /// The POSIX message queues by name.
     pub(crate) mqueues: BTreeMap<Vec<u8>, Rc<RefCell<crate::file::mqueue::Mqueue>>>,
-    /// The host and domain names `uname` reports, as `sethostname` and `setdomainname` set.
-    pub(crate) names: [Vec<u8>; 2],
     /// The wall clock as programs set it.
     pub(crate) clock: crate::time::WallClock,
     /// The kernel log `syslog` reads.
@@ -503,10 +501,6 @@ impl Vfs {
             owners: Vec::new(),
             mqueues: BTreeMap::new(),
             clock: crate::time::WallClock::default(),
-            names: [
-                crate::identity::NODENAME.as_bytes().to_vec(),
-                crate::identity::DOMAINNAME.as_bytes().to_vec(),
-            ],
             log: format!(
                 "<5>[    0.000000] Linux version {} {}\n",
                 crate::identity::RELEASE,
@@ -769,7 +763,7 @@ impl Vfs {
             Vnode::Proc(_) => self.synthesized_mount(Fs::Proc),
             Vnode::Anon(AnonNode::Pipe(_)) => self.pipefs,
             Vnode::Anon(AnonNode::Socket(_)) => self.sockfs,
-            Vnode::Anon(AnonNode::Inode(_) | AnonNode::Root) => self.anonfs,
+            Vnode::Anon(AnonNode::Inode(_) | AnonNode::Ns(..) | AnonNode::Root) => self.anonfs,
         }
     }
 

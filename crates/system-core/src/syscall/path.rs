@@ -305,6 +305,16 @@ impl Cx<'_> {
                     Access::ReadWrite | Access::None => return Err(Errno::ENXIO),
                 }
             }
+            (FileType::Regular, Vnode::Anon(AnonNode::Ns(kind, ino))) => {
+                use crate::task::ns::NsFile;
+                FileKind::Ns(match kind {
+                    // No thread is in it any more, and the link was of a file open on it.
+                    crate::vfs::NsKind::Uts => {
+                        NsFile::Uts(self.tasks.uts_by_ino(ino).ok_or(Errno::ENOENT)?)
+                    }
+                    other => NsFile::Boot(other),
+                })
+            }
             (FileType::Anon | FileType::Socket, _) => return Err(Errno::ENXIO),
             (FileType::CharDev, Vnode::Proc(_))
             | (FileType::Regular | FileType::CharDev, Vnode::Anon(_))

@@ -789,7 +789,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::EXIT_GROUP => ("exit_group", Status::Implemented, false),
         nr::WAITID => ("waitid", Status::Implemented, false),
         nr::SET_TID_ADDRESS => ("set_tid_address", Status::Implemented, false),
-        nr::UNSHARE => ("unshare", Status::NotPlanned, false),
+        nr::UNSHARE => ("unshare", Status::Implemented, false),
         nr::FUTEX => ("futex", Status::Implemented, false),
         nr::SET_ROBUST_LIST => ("set_robust_list", Status::Enosys, false),
         nr::GET_ROBUST_LIST => ("get_robust_list", Status::Enosys, false),
@@ -944,7 +944,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::OPEN_BY_HANDLE_AT => ("open_by_handle_at", Status::Implemented, false),
         nr::CLOCK_ADJTIME => ("clock_adjtime", Status::Implemented, false),
         nr::SYNCFS => ("syncfs", Status::Implemented, false),
-        nr::SETNS => ("setns", Status::NotPlanned, false),
+        nr::SETNS => ("setns", Status::Implemented, false),
         nr::SENDMMSG => ("sendmmsg", Status::Enosys, false),
         nr::PROCESS_VM_READV => ("process_vm_readv", Status::Enosys, false),
         nr::PROCESS_VM_WRITEV => ("process_vm_writev", Status::Enosys, false),
@@ -5735,6 +5735,13 @@ pub struct WaitidArgs<'f> {
     pub rusage: Option<&'f mut [u8]>,
 }
 
+/// Arguments of `unshare`.
+#[derive(Debug)]
+pub struct UnshareArgs {
+    /// `flags` argument.
+    pub flags: u32,
+}
+
 /// Arguments of `futex`.
 #[derive(Debug)]
 pub struct FutexArgs {
@@ -6858,6 +6865,15 @@ pub struct SyncfsArgs {
     pub fd: Fd,
 }
 
+/// Arguments of `setns`.
+#[derive(Debug)]
+pub struct SetnsArgs {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `nstype` argument.
+    pub nstype: u32,
+}
+
 /// Arguments of `renameat2`.
 #[derive(Debug)]
 pub struct Renameat2Args<'f> {
@@ -7431,6 +7447,8 @@ pub enum Syscall<'f> {
     Waitid(WaitidArgs<'f>),
     /// `set_tid_address` (96).
     SetTidAddress,
+    /// `unshare` (97).
+    Unshare(UnshareArgs),
     /// `futex` (98).
     Futex(FutexArgs),
     /// `nanosleep` (101).
@@ -7671,6 +7689,8 @@ pub enum Syscall<'f> {
     ClockAdjtime(ClockAdjtimeArgs<'f>),
     /// `syncfs` (267).
     Syncfs(SyncfsArgs),
+    /// `setns` (268).
+    Setns(SetnsArgs),
     /// `renameat2` (276).
     Renameat2(Renameat2Args<'f>),
     /// `seccomp` (277).
@@ -7826,6 +7846,7 @@ impl Syscall<'_> {
             Self::ExitGroup(_) => nr::EXIT_GROUP,
             Self::Waitid(_) => nr::WAITID,
             Self::SetTidAddress => nr::SET_TID_ADDRESS,
+            Self::Unshare(_) => nr::UNSHARE,
             Self::Futex(_) => nr::FUTEX,
             Self::Nanosleep(_) => nr::NANOSLEEP,
             Self::Getitimer(_) => nr::GETITIMER,
@@ -7946,6 +7967,7 @@ impl Syscall<'_> {
             Self::OpenByHandleAt(_) => nr::OPEN_BY_HANDLE_AT,
             Self::ClockAdjtime(_) => nr::CLOCK_ADJTIME,
             Self::Syncfs(_) => nr::SYNCFS,
+            Self::Setns(_) => nr::SETNS,
             Self::Renameat2(_) => nr::RENAMEAT2,
             Self::Seccomp(_) => nr::SECCOMP,
             Self::Getrandom(_) => nr::GETRANDOM,
@@ -8393,6 +8415,9 @@ pub(super) fn decode_args<'f>(
             rusage: if a[4] == 0 { None } else { Some(r.output(a[4], Rusage::SIZE as u64)?) },
         }),
         nr::SET_TID_ADDRESS => Syscall::SetTidAddress,
+        nr::UNSHARE => Syscall::Unshare(UnshareArgs {
+            flags: uint(a[0]),
+        }),
         nr::FUTEX => Syscall::Futex(FutexArgs {
             uaddr: r.futex_word(a[0])?,
             futex_op: sint(a[1]),
@@ -8907,6 +8932,10 @@ pub(super) fn decode_args<'f>(
         }),
         nr::SYNCFS => Syscall::Syncfs(SyncfsArgs {
             fd: Fd::from_raw(a[0]),
+        }),
+        nr::SETNS => Syscall::Setns(SetnsArgs {
+            fd: Fd::from_raw(a[0]),
+            nstype: uint(a[1]),
         }),
         nr::RENAMEAT2 => Syscall::Renameat2(Renameat2Args {
             olddirfd: DirFd::from_raw(a[0]),

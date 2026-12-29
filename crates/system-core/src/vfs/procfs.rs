@@ -187,6 +187,9 @@ pub(crate) enum PidNode {
     /// The auxiliary vector the process's runner told of.
     Auxv,
     Mounts,
+    /// `ns`: a link for each namespace the process is in.
+    Ns,
+    NsLink(super::NsKind),
     Stat,
     Status,
 }
@@ -201,7 +204,7 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 12] = [
+const PID_ENTRIES: [(&[u8], PidNode); 13] = [
     (b"auxv", PidNode::Auxv),
     (b"cmdline", PidNode::Cmdline),
     (b"comm", PidNode::Comm),
@@ -211,6 +214,7 @@ const PID_ENTRIES: [(&[u8], PidNode); 12] = [
     (b"fd", PidNode::Fds),
     (b"maps", PidNode::Maps),
     (b"mounts", PidNode::Mounts),
+    (b"ns", PidNode::Ns),
     (b"stat", PidNode::Stat),
     (b"statm", PidNode::Statm),
     (b"status", PidNode::Status),
@@ -306,6 +310,7 @@ impl ProcNode {
             | Self::Info(_)
             | Self::Pid(_, PidNode::Dir) => Self::Root,
             Self::Pid(pid, PidNode::Fd(_)) => Self::Pid(pid, PidNode::Fds),
+            Self::Pid(pid, PidNode::NsLink(_)) => Self::Pid(pid, PidNode::Ns),
             Self::Pid(pid, _) => Self::Pid(pid, PidNode::Dir),
             Self::Fixed(fixed) => fixed.parent(),
         }
@@ -329,6 +334,7 @@ impl ProcNode {
             Self::Fixed(fixed) => Fixed::split(fixed.path()).1.as_bytes().to_vec(),
             Self::Pid(pid, PidNode::Dir) => pid.as_u32().to_string().into_bytes(),
             Self::Pid(_, PidNode::Fd(fd)) => fd.to_string().into_bytes(),
+            Self::Pid(_, PidNode::NsLink(kind)) => kind.entry().as_bytes().to_vec(),
             Self::Pid(_, node) => PID_ENTRIES
                 .iter()
                 .find(|(_, known)| *known == node)
@@ -339,12 +345,16 @@ impl ProcNode {
 
     fn kind(self) -> FileType {
         match self {
-            Self::Root | Self::Pid(_, PidNode::Dir | PidNode::Fds) => FileType::Directory,
+            Self::Root | Self::Pid(_, PidNode::Dir | PidNode::Fds | PidNode::Ns) => {
+                FileType::Directory
+            }
             Self::Fixed(fixed) if fixed.file().is_none() => FileType::Directory,
             Self::Fixed(_) => FileType::Regular,
             Self::SelfLink
             | Self::MountsLink
-            | Self::Pid(_, PidNode::Cwd | PidNode::Exe | PidNode::Fd(_)) => FileType::Symlink,
+            | Self::Pid(_, PidNode::Cwd | PidNode::Exe | PidNode::Fd(_) | PidNode::NsLink(_)) => {
+                FileType::Symlink
+            }
             Self::Info(_)
             | Self::Pid(
                 _,
@@ -396,6 +406,8 @@ impl PidNode {
             Self::Auxv => 11,
             Self::Statm => 12,
             Self::Comm => 13,
+            Self::Ns => 14,
+            Self::NsLink(kind) => 16 + kind as u64,
         }
     }
 }
@@ -428,7 +440,8 @@ impl Walker<'_> {
             ProcNode::Fixed(_) => 0o444,
             ProcNode::SelfLink
             | ProcNode::MountsLink
-            | ProcNode::Pid(_, PidNode::Cwd | PidNode::Exe) => 0o777,
+            | ProcNode::Pid(_, PidNode::Cwd | PidNode::Exe | PidNode::NsLink(_)) => 0o777,
+            ProcNode::Pid(_, PidNode::Ns) => 0o511,
             ProcNode::Pid(_, PidNode::Environ | PidNode::Auxv) => 0o400,
             ProcNode::Info(_)
             | ProcNode::Pid(
@@ -509,6 +522,13 @@ impl Walker<'_> {
                     .find(|(known, _)| *known == name)
                     .map(|(_, entry)| ProcNode::Pid(pid, *entry))
             }
+            ProcNode::Pid(pid, PidNode::Ns) => {
+                self.process(pid)?;
+                super::NsKind::ALL
+                    .into_iter()
+                    .find(|kind| kind.entry().as_bytes() == name)
+                    .map(|kind| ProcNode::Pid(pid, PidNode::NsLink(kind)))
+            }
             ProcNode::Pid(pid, PidNode::Fds) => {
                 let fd = parse_number(name)?;
                 self.process(pid)?.fds.get(crate::abi::Fd::new(fd)).ok()?;
@@ -546,6 +566,10 @@ impl Walker<'_> {
             ProcNode::Pid(pid, PidNode::Dir) => PID_ENTRIES
                 .iter()
                 .map(|(_, node)| entry(ProcNode::Pid(pid, *node)))
+                .collect(),
+            ProcNode::Pid(pid, PidNode::Ns) => super::NsKind::ALL
+                .into_iter()
+                .map(|kind| entry(ProcNode::Pid(pid, PidNode::NsLink(kind))))
                 .collect(),
             ProcNode::Pid(pid, PidNode::Fds) => {
                 self.process(pid).map_or_else(Vec::new, |process| {
@@ -590,7 +614,16 @@ impl Walker<'_> {
             PidNode::Fd(fd) => process
                 .and_then(|process| process.fds.get(crate::abi::Fd::new(fd)).ok())
                 .map(|entry| Link::Jump(entry.file.kind.vnode())),
+            // A process that ended is in no namespace.
+            PidNode::NsLink(kind) => process.filter(|process| !process.is_zombie()).map(|_| {
+                let ino = match kind {
+                    super::NsKind::Uts => self.tasks.uts_of(pid).ino,
+                    other => other.boot_ino(),
+                };
+                Link::Jump(super::Vnode::Anon(super::AnonNode::Ns(kind.of(), ino)))
+            }),
             PidNode::Dir
+            | PidNode::Ns
             | PidNode::Cmdline
             | PidNode::Environ
             | PidNode::Auxv
@@ -649,6 +682,8 @@ impl Walker<'_> {
                     | PidNode::Exe
                     | PidNode::Fds
                     | PidNode::Fd(_)
+                    | PidNode::Ns
+                    | PidNode::NsLink(_)
                     | PidNode::Maps
                     | PidNode::Mounts => Vec::new(),
                 }
@@ -674,8 +709,8 @@ impl Walker<'_> {
             Some(FixedFile::NrOpen) => line(&crate::task::NR_OPEN),
             Some(FixedFile::PipeMaxSize) => line(&crate::file::pipe::MAX_SIZE),
             Some(FixedFile::CapLastCap) => line(&crate::task::caps::cap::LAST),
-            Some(FixedFile::Domainname) => name(&self.vfs.names[1]),
-            Some(FixedFile::Hostname) => name(&self.vfs.names[0]),
+            Some(FixedFile::Domainname) => name(&self.tasks.uts_of(self.pid).names.borrow()[1]),
+            Some(FixedFile::Hostname) => name(&self.tasks.uts_of(self.pid).names.borrow()[0]),
             Some(FixedFile::NgroupsMax) => line(&crate::task::Groups::MAX),
             Some(FixedFile::Osrelease) => line(&identity::RELEASE),
             Some(FixedFile::Ostype) => line(&identity::SYSNAME),
