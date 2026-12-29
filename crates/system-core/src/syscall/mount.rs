@@ -10,7 +10,7 @@ use crate::abi::statfs;
 use crate::abi::{Errno, MountArgs};
 use crate::file::FileKind;
 use crate::task::caps::cap;
-use crate::vfs::{Follow, Vfs, Vnode};
+use crate::vfs::{Follow, Fs, Vfs, Vnode};
 
 const MS_RDONLY: i64 = 1;
 /// `MS_RDONLY`, `MS_NOSUID`, `MS_NODEV` and `MS_NOEXEC`, which have the values of their `ST_*`.
@@ -103,8 +103,19 @@ impl Cx<'_> {
         let fstype = a.fstype.as_ref().map_or(&b""[..], |name| name.as_bytes());
         match fstype {
             b"tmpfs" | b"ramfs" => {}
-            // There is one of each, where the kernel put it.
-            b"proc" | b"sysfs" | b"devtmpfs" | b"devpts" => return Err(Errno::EBUSY),
+            // There is one of each, and it is mounted here too: what Linux does for these,
+            // but for a devpts, which is a new one there.
+            b"proc" | b"sysfs" | b"devtmpfs" | b"devpts" => {
+                let at = Vfs::stored(target).map_err(|_| Errno::EBUSY)?;
+                let (dev, pts) = self.vfs.dev_dirs().ok_or(Errno::ENODEV)?;
+                match fstype {
+                    b"proc" => self.vfs.mount_also(Fs::Proc, at),
+                    b"sysfs" => self.vfs.mount_also(Fs::Sysfs, at),
+                    b"devtmpfs" => drop(self.vfs.bind(dev, at)),
+                    _ => drop(self.vfs.bind(pts.ok_or(Errno::ENODEV)?, at)),
+                }
+                return Ok(0);
+            }
             _ => return Err(Errno::ENODEV),
         }
         let found = options(a.data.as_ref().map_or(&b""[..], |data| data.as_bytes()))?;
@@ -131,7 +142,15 @@ impl Cx<'_> {
             self.vfs.move_mount(source, at)?;
             return Ok(0);
         }
-        // `/proc` and `/sys` have no store to mount again.
+        // `/proc` and `/sys` have no store to mount again: the one mount is here too.
+        if let Vnode::Proc(_) = source {
+            if !self.vfs.is_mount_root(source) {
+                return Err(Errno::EINVAL);
+            }
+            let fs = self.vfs.mount_entry(self.vfs.mount_of(source)).fs;
+            self.vfs.mount_also(fs, at);
+            return Ok(0);
+        }
         let source = Vfs::stored(source).map_err(|_| Errno::EINVAL)?;
         if flags & MS_REC != 0 {
             self.vfs.bind_tree(source, at);
@@ -176,6 +195,18 @@ impl Cx<'_> {
         // no mark is kept here, so a program that asks again is told the same.
         if flags & MNT_EXPIRE != 0 {
             return Err(Errno::EAGAIN);
+        }
+        // `/proc` and `/sys` are one mount wherever they are: the path says which place.
+        if let Vnode::Proc(_) = root {
+            let walker = self.walker();
+            let parent = walker.walk(self.proc().cwd, target, &mut 0)?;
+            let at = parent
+                .name()
+                .and_then(|name| walker.entry(parent.dir, name))
+                .and_then(Vnode::inode);
+            if at.is_some_and(|at| self.vfs.unmount_also(at)) {
+                return Ok(0);
+            }
         }
         let now = self.now();
         self.vfs.unmount(root, flags & MNT_DETACH != 0, now)?;

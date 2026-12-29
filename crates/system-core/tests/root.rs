@@ -559,9 +559,8 @@ fn root_mounts_a_filesystem_in_memory_on_a_directory_and_takes_it_away() {
         errno(Errno::ENODEV)
     );
     assert_eq!(
-        mount(&mut kernel, root, "/mnt", "proc", 0, None),
-        errno(Errno::EBUSY),
-        "there is one /proc"
+        mount(&mut kernel, root, "/mnt", "ext4", 0, None),
+        errno(Errno::ENODEV)
     );
     assert_eq!(
         mount(&mut kernel, root, "/mnt", "tmpfs", 0, Some("colour=red")),
@@ -1096,9 +1095,9 @@ fn a_bind_mount_shows_a_directory_in_a_second_place() {
         errno(Errno::ENOTDIR)
     );
     assert_eq!(
-        mount_from(kernel, root, "/proc", "/tmp/dst", MS_BIND),
+        mount_from(kernel, root, "/proc/self", "/tmp/dst", MS_BIND),
         errno(Errno::EINVAL),
-        "/proc is mounted once"
+        "of /proc, only all of it"
     );
 
     // A directory below the root of its filesystem, in a second place: one file, two names.
@@ -1227,4 +1226,96 @@ fn a_bind_mount_shows_a_directory_in_a_second_place() {
     assert_eq!(umount(kernel, root, "/tmp/dst/sub/deep", 0), 0);
     assert_eq!(umount(kernel, root, "/tmp/src/sub/deep", 0), 0);
     assert_eq!(umount(kernel, root, "/tmp/dst", 0), 0);
+}
+
+#[test]
+fn proc_sys_and_the_devices_are_mounted_in_a_second_place_for_a_new_root() {
+    let (mut kernel, user, root) = boot();
+    let kernel = &mut kernel;
+    for dir in [
+        "/tmp/new",
+        "/tmp/new/proc",
+        "/tmp/new/sys",
+        "/tmp/new/dev",
+        "/tmp/new/pts",
+    ] {
+        mkdir(kernel, root, dir);
+    }
+    assert_eq!(
+        mount(kernel, user, "/tmp/new/proc", "proc", 0, None),
+        errno(Errno::EPERM)
+    );
+    assert_eq!(mount(kernel, root, "/tmp/new/proc", "proc", 0, None), 0);
+    assert_eq!(mount(kernel, root, "/tmp/new/sys", "sysfs", 0, None), 0);
+    assert_eq!(mount(kernel, root, "/tmp/new/dev", "devtmpfs", 0, None), 0);
+    let options = Some("gid=5,mode=620,ptmxmode=666");
+    assert_eq!(mount(kernel, root, "/tmp/new/pts", "devpts", 0, options), 0);
+    assert_eq!(
+        mount(kernel, root, "/proc", "proc", 0, None),
+        errno(Errno::EBUSY),
+        "not on itself"
+    );
+
+    // The same files, by the new names.
+    assert_eq!(
+        read_all(kernel, user, "/tmp/new/proc/version"),
+        read_all(kernel, user, "/proc/version")
+    );
+    assert_eq!(exists(kernel, user, "/tmp/new/sys/devices/system/cpu"), 0);
+    let (there, here) = (
+        stat(kernel, user, "/dev/null"),
+        stat(kernel, user, "/tmp/new/dev/null"),
+    );
+    assert_eq!(
+        (there.st_dev, there.st_ino, there.st_rdev),
+        (here.st_dev, here.st_ino, here.st_rdev)
+    );
+    assert_eq!(put(kernel, user, "/tmp/new/dev/null", "gone"), 4);
+    let mounts = read_all(kernel, user, "/proc/mounts");
+    for line in [
+        "proc /proc proc",
+        "proc /tmp/new/proc proc",
+        "sysfs /tmp/new/sys sysfs",
+    ] {
+        assert!(mounts.contains(line), "{line} in {mounts}");
+    }
+
+    // From outside, up from the second place is the directory it is on.
+    assert_eq!(chdir(kernel, user, "/tmp/new/proc/self/.."), 0);
+    assert_eq!(exists(kernel, user, "../proc/version"), 0);
+    assert_eq!(chdir(kernel, user, "/"), 0);
+
+    // A process whose root is the new one has its /proc there, and does not leave by it.
+    let inside = kernel
+        .create_process_as(Pid::INIT, ProcessImage::default(), true)
+        .expect("init exists");
+    assert_eq!(chroot(kernel, inside, "/tmp/new"), 0);
+    assert_eq!(chdir(kernel, inside, "/proc/self"), 0);
+    assert!(getcwd(kernel, inside).starts_with("/proc/"));
+    assert_eq!(chdir(kernel, inside, "../.."), 0);
+    assert_eq!(getcwd(kernel, inside), "/");
+    let seen = read_all(kernel, inside, "/proc/mounts");
+    assert!(seen.contains("proc /proc proc") && seen.contains("devtmpfs /dev devtmpfs"));
+    assert_eq!(seen.matches(" /proc ").count(), 1, "{seen}");
+    assert!(!seen.contains("/tmp"), "{seen}");
+    assert_eq!(exists(kernel, inside, "tmp"), errno(Errno::ENOENT));
+    assert_eq!(exists(kernel, inside, "/dev/null"), 0);
+    assert_eq!(chdir(kernel, inside, "/"), 0);
+
+    // Each is taken away from where it was put, and the first stays.
+    for at in [
+        "/tmp/new/proc",
+        "/tmp/new/sys",
+        "/tmp/new/dev",
+        "/tmp/new/pts",
+    ] {
+        assert_eq!(umount(kernel, root, at, 0), 0, "{at}");
+    }
+    assert_eq!(
+        exists(kernel, user, "/tmp/new/proc/version"),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(exists(kernel, user, "/proc/version"), 0);
+    assert_eq!(exists(kernel, user, "/dev/null"), 0);
+    assert_eq!(umount(kernel, root, "/proc", 0), errno(Errno::EBUSY));
 }

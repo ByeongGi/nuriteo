@@ -283,8 +283,7 @@ echo more > /mnt/a/more 2>&1; rm /mnt/a/file 2>&1; cat /mnt/a/file
 mount -o remount,rw /mnt/a && echo more > /mnt/a/more && cat /mnt/a/more
 umount /mnt/a && ls /mnt/a
 mount -t tmpfs -o ro,noexec scratch /mnt/a && grep /mnt/a /proc/mounts && umount /mnt/a
-mount -t proc proc /mnt/a 2>&1
-mount --bind /proc /mnt/a 2>&1
+mount -t ext4 none /mnt/a 2>&1
 true
 `;
   assert.equal(
@@ -300,8 +299,7 @@ in
 more
 under
 tmpfs /mnt/a tmpfs ro,noexec,relatime 0 0
-mount: mounting proc on /mnt/a failed: Resource busy
-mount: mounting /proc on /mnt/a failed: Invalid argument
+mount: mounting none on /mnt/a failed: No such device
 `
   );
   assert.equal(
@@ -374,6 +372,25 @@ umount /tmp/c/in /tmp/c /tmp/a/in; cat /tmp/a/in/f; true
       "mv: can't create '/tmp/b/y': Read-only file system\n0\ndeep\n0\nhi\nmore\n"
   );
   console.log("  ok mount --bind shows a directory in a second place, read-only there alone; --rbind and --move");
+
+  // A new root as a container or an installer makes it: /proc, /sys and the devices mounted
+  // in it, and a shell whose root it is, which sees its own mounts and does not leave by `..`.
+  const NEWROOT = `mkdir -p /tmp/r/bin /tmp/r/lib /tmp/r/proc /tmp/r/sys /tmp/r/dev /tmp/r/pts
+cp /bin/busybox /tmp/r/bin/; cp -P /lib/ld-musl-riscv64.so.1 /lib/libc.musl-riscv64.so.1 /tmp/r/lib/
+mount -t proc proc /tmp/r/proc; mount -t sysfs sys /tmp/r/sys; mount -t devtmpfs dev /tmp/r/dev
+mount -t devpts -o gid=5,mode=620 devpts /tmp/r/pts; grep -c /tmp/r /proc/mounts
+busybox chroot /tmp/r /bin/busybox sh -c 'cd /proc/self/../..; /bin/busybox pwd; echo x > /dev/null
+/bin/busybox cat /proc/mounts; /bin/busybox ls /sys; /bin/busybox readlink /proc/self/exe'
+umount /tmp/r/pts /tmp/r/dev /tmp/r/sys /tmp/r/proc; ls /tmp/r/proc | wc -l; grep -c /tmp/r /proc/mounts; true
+`;
+  assert.equal(
+    await run(root, ["sh", "-c", NEWROOT], "/bin/sh"),
+    "4\n/\nproc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n" +
+      "sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0\n" +
+      "devtmpfs /dev devtmpfs rw,nosuid,nodev,relatime 0 0\n" +
+      "devtmpfs /pts devtmpfs rw,nosuid,nodev,relatime 0 0\ndevices\n/bin/busybox\n0\n0\n"
+  );
+  console.log("  ok a new root gets /proc, /sys and the devices mounted in it, and chroot runs a shell there");
 
   // ipcs lists what System V IPC holds, by the commands that walk every object; a new IPC
   // namespace has none of it, and ipcrm removes by key.
