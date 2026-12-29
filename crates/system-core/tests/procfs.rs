@@ -717,6 +717,44 @@ fn maps_is_empty_until_the_runner_of_the_process_says_what_it_holds() {
 }
 
 #[test]
+fn auxv_is_what_the_runner_told_of_and_a_fork_keeps() {
+    let mut session = Session::new();
+    let listed = session.list("/proc/self");
+    assert!(listed.iter().any(|(name, _)| name == "auxv"), "{listed:?}");
+    assert_eq!(session.read_file("/proc/self/auxv"), Ok(Vec::new()));
+    let tell = |session: &mut Session, auxv: &[u8]| {
+        let mut frame = FrameBuilder::new(nr::NURITEO_AUXV, 1);
+        frame.input(0, auxv).arg(1, common::len(auxv.len()));
+        session.ret(&frame)
+    };
+    assert_eq!(tell(&mut session, &[]), errno(Errno::EINVAL));
+    assert_eq!(tell(&mut session, &[0; 24]), errno(Errno::EINVAL));
+    assert_eq!(tell(&mut session, &[0; 1040]), errno(Errno::EINVAL));
+    // AT_PAGESZ 4096, then AT_NULL.
+    let mut auxv = Vec::new();
+    for word in [6u64, 4096, 0, 0] {
+        auxv.extend_from_slice(&word.to_le_bytes());
+    }
+    assert_eq!(tell(&mut session, &auxv), 0);
+    assert_eq!(session.read_file("/proc/self/auxv"), Ok(auxv.clone()));
+    assert_eq!(
+        session.open("/proc/self/auxv", open::O_WRONLY),
+        errno(Errno::EACCES)
+    );
+
+    let mut fork = FrameBuilder::new(nr::NURITEO_FORK, 1);
+    fork.arg(0, 0);
+    let child = session.ret(&fork);
+    assert!(child > 0, "fork: {child}");
+    assert_eq!(session.read_file(&format!("/proc/{child}/auxv")), Ok(auxv));
+    // Another user's is not for this one to read.
+    assert_eq!(
+        session.open("/proc/1/auxv", open::O_RDONLY),
+        errno(Errno::EACCES)
+    );
+}
+
+#[test]
 fn a_riscv64_program_reads_the_cpuinfo_of_its_machine() {
     let mut session = Session::new();
     let pid = session.kernel.pid_of(session.task).expect("alive");

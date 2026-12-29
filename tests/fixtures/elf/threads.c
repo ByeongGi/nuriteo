@@ -44,6 +44,7 @@
 #include <sys/fsuid.h>
 #include <sys/klog.h>
 #include <sys/personality.h>
+#include <sys/auxv.h>
 #include <sys/prctl.h>
 #include <sys/swap.h>
 #include <sys/utsname.h>
@@ -1810,6 +1811,43 @@ static int landlock(void) {
   return 0;
 }
 
+/* /proc/self/auxv: the auxiliary vector the program was started with. */
+static int own_auxv(void) {
+  unsigned long pairs[128];
+  int fd = open("/proc/self/auxv", O_RDONLY);
+  ssize_t got = fd < 0 ? -1 : read(fd, pairs, sizeof pairs);
+  close(fd);
+  printf("read whole pairs: %s\n", got > 0 && got % 16 == 0 ? "yes" : "no");
+  size_t count = got > 0 ? (size_t)got / 16 : 0;
+  static const struct {
+    unsigned long type;
+    const char *name;
+  } wanted[] = {{AT_PAGESZ, "AT_PAGESZ"}, {AT_PHDR, "AT_PHDR"}, {AT_PHNUM, "AT_PHNUM"}, {AT_ENTRY, "AT_ENTRY"},
+                {AT_UID, "AT_UID"},       {AT_RANDOM, "AT_RANDOM"}, {AT_CLKTCK, "AT_CLKTCK"}, {AT_SECURE, "AT_SECURE"}};
+  for (size_t w = 0; w < sizeof wanted / sizeof *wanted; w++) {
+    const char *found = "missing";
+    for (size_t i = 0; i < count; i++) {
+      if (pairs[2 * i] == wanted[w].type) found = pairs[2 * i + 1] == getauxval(wanted[w].type) ? "as getauxval says" : "different";
+    }
+    printf("%s: %s\n", wanted[w].name, found);
+  }
+  printf("the last pair is AT_NULL: %s\n", count > 0 && pairs[2 * count - 2] == AT_NULL ? "yes" : "no");
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    unsigned long again[128];
+    int file = open("/proc/self/auxv", O_RDONLY);
+    ssize_t same = read(file, again, sizeof again);
+    printf("a fork's child reads the same: %s\n", same == got && memcmp(again, pairs, (size_t)got) == 0 ? "yes" : "no");
+    fflush(stdout);
+    _exit(0);
+  }
+  waitpid(child, NULL, 0);
+  struct stat info;
+  printf("the file: %s, mode %o\n", outcome(stat("/proc/self/auxv", &info)), (unsigned)(info.st_mode & 0777));
+  return 0;
+}
+
 static int use_limits(void) {
   struct sigaction action = {.sa_handler = on_limit};
   sigaction(SIGXFSZ, &action, NULL);
@@ -2356,6 +2394,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "interfaces") == 0) return interfaces();
   if (strcmp(mode, "seccomp") == 0) return seccomp_modes();
   if (strcmp(mode, "maps") == 0) return own_maps();
+  if (strcmp(mode, "auxv") == 0) return own_auxv();
   if (strcmp(mode, "landlock") == 0) return landlock();
   if (strcmp(mode, "newcalls") == 0) return newer_calls();
   if (strcmp(mode, "mqueue") == 0) return message_queues();

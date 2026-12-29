@@ -632,6 +632,21 @@ read same/c: EACCES
 the parent is not restricted, and cleans up: ok
 `;
 
+/** `threads auxv`: the auxiliary vector in `/proc/self/auxv` is the one the program got. */
+const AUXV = `read whole pairs: yes
+AT_PAGESZ: as getauxval says
+AT_PHDR: as getauxval says
+AT_PHNUM: as getauxval says
+AT_ENTRY: as getauxval says
+AT_UID: as getauxval says
+AT_RANDOM: as getauxval says
+AT_CLKTCK: as getauxval says
+AT_SECURE: as getauxval says
+the last pair is AT_NULL: yes
+a fork's child reads the same: yes
+the file: ok, mode 400
+`;
+
 /** `threads maps`: what the process finds in its own `/proc/self/maps`. */
 const MAPS = `a local variable is in: [stack]
 a mapping it made is there: yes
@@ -948,6 +963,11 @@ async function linuxOnly(): Promise<void> {
     if (native !== "no landlock\n") assert.equal(native, LANDLOCK, "landlock on the host");
   }
   console.log("  ok landlock: a ruleset's layers deny opening, making, removing and moving outside its rules");
+  assert.equal(await run("auxv", []), AUXV);
+  if (process.platform === "linux") {
+    assert.equal(spawnSync(fixtures.threadsNative, ["auxv"], { encoding: "utf8" }).stdout, AUXV, "auxv on the host");
+  }
+  console.log("  ok /proc/self/auxv is the auxiliary vector the program was started with, and a fork's child's");
   assert.equal(await run("maps", []), MAPS);
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["maps"], { encoding: "utf8" }).stdout, MAPS, "maps on the host");

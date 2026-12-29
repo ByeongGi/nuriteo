@@ -158,6 +158,9 @@ function startStack(
   sp -= words.length * 8;
   sp -= sp % 16;
   words.forEach((word, index) => view.setBigUint64(sp + index * 8, BigInt(word), true));
+  // The kernel keeps a copy, which is what /proc/<pid>/auxv reads.
+  const pairs = aux.flat();
+  sys.nuriteo_auxv(bytes.slice(sp + (words.length - pairs.length) * 8, sp + words.length * 8));
   return sp;
 }
 

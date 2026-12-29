@@ -216,8 +216,10 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 | `/` | 프로젝트, `node_modules`, 홈 디렉터리, `/usr`, `/etc`, `/bin` | 영속 저장소(6.4절) |
 | `/tmp` | 임시 파일. 모드 1777 | 메모리. 부팅마다 빈다 |
 | `/dev` | `null`, `zero`, `full`, `random`, `urandom`, `tty`, `ptmx`, `pts/`, `shm/`(모드 1777), 심볼릭 링크 `fd`, `stdin`, `stdout`, `stderr` | 메모리(devtmpfs) |
-| `/proc` | `cpuinfo`, `loadavg`, `meminfo`, `stat`, `uptime`, `version`, `mounts`, `filesystems`, `self`, `net/dev`, `sys/` 아래의 값들, 그리고 pid마다 `cmdline`, `cwd`, `environ`, `exe`, `fd`, `maps`, `mounts`, `stat`, `status` | 합성 |
+| `/proc` | `cpuinfo`, `loadavg`, `meminfo`, `stat`, `uptime`, `version`, `mounts`, `filesystems`, `self`, `net/dev`, `sys/` 아래의 값들, 그리고 pid마다 `cmdline`, `auxv`, `cwd`, `environ`, `exe`, `fd`, `maps`, `mounts`, `stat`, `status` | 합성 |
 | `/sys` | `devices/system/cpu/`의 `online`, `possible`, `present` | 합성(sysfs) |
+
+`/proc/<pid>/auxv`는 프로그램이 시작할 때 받은 보조 벡터다. 벡터는 실행기가 스택에 놓으므로, 실행기가 `nuriteo_auxv`로 그 사본을 커널에 알리고 커널이 프로세스마다 간직한다. `fork`한 자식은 부모의 것을 갖고, `execve`하면 새 이미지의 실행기가 알릴 때까지 비어 있다. 소유자만 읽는다(0400). riscv64가 아닌 프로그램은 보조 벡터가 없어 빈 파일이다.
 
 `/proc/sys`에는 커널이 실제로 따르는 값만 있고 쓸 수 없다(`vfs/procfs.rs`의 `FIXED`). `kernel/`의 `hostname`, `domainname`, `ostype`, `osrelease`, `version`, `ngroups_max`(32), `cap_last_cap`, 열 때마다 새 값을 주는 `random/uuid`, `fs/`의 `nr_open`, `pipe-max-size`, `net/core/somaxconn`, `net/ipv4/ip_local_port_range`다. `/proc/net/dev`는 두 인터페이스를 보이되 커널이 세지 않는 계수는 0이다. `/proc/filesystems`는 커널이 가진 파일 시스템 종류다. `/proc/cpuinfo`는 읽는 프로그램의 기계에 따라 다르다. riscv64 프로그램(ELF)에는 riscv64 Linux의 형식으로 에뮬레이터의 hart를 보인다(`processor`, `hart`, `isa`는 `rv64imafdc`, `mmu`는 `sv39`). 그 밖의 프로그램에는 커널이 도는 기계(WebAssembly)를 보인다. `/proc/<pid>/maps`는 프로세스가 자기 것을 열 때만 내용이 있다. 주소 공간은 커널이 아니라 실행기가 가졌기 때문이다. 프로그램이 `/proc/self/maps`(또는 자기 pid의 것)를 읽으려고 열면 실행기가 매핑된 범위를 줄로 써서 `nuriteo_maps`로 넘기고, 커널은 그 내용을 담은 그 파일을 연다. 힙은 `[heap]`, 주 스레드의 스택은 `[stack]`으로 이름 붙는다. 이 기계에는 페이지 보호가 없어서 매핑된 범위는 `rwxp`, 예약만 된 범위는 `---p`다. 파일 이름과 오프셋은 싣지 않는다. 다른 프로세스의 `maps`는 Linux의 커널 스레드처럼 빈 파일로 읽힌다. `auxv`는 없다.
 

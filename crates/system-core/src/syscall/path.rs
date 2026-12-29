@@ -148,6 +148,17 @@ impl Cx<'_> {
         opened
     }
 
+    /// `nuriteo_auxv`: the auxiliary vector the caller's runner gave its program.
+    pub(super) fn set_auxv(&mut self, auxv: &[u8]) -> SysResult {
+        const PAIR: usize = 16;
+        const MOST: usize = 1024;
+        if auxv.is_empty() || auxv.len() > MOST || !auxv.len().is_multiple_of(PAIR) {
+            return Err(Errno::EINVAL);
+        }
+        self.proc_mut().auxv = auxv.into();
+        Ok(0)
+    }
+
     /// The caller's `/proc/<pid>/maps`, open for reading, with the lines its runner wrote.
     pub(super) fn open_maps(&mut self, maps: &[u8], cloexec: u32) -> SysResult {
         let node = crate::vfs::ProcNode::maps_of(self.pid);
