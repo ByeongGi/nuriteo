@@ -16,7 +16,14 @@ import fs from "node:fs";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
 import { Winsize } from "../../protocol/src/sys/index.ts";
-import { alpineRoot, E2FS_PACKAGES, GCC_ROOT, GIT_PACKAGES, VIM_PACKAGES } from "../../../tooling/elf/toolchain.ts";
+import {
+  alpineRoot,
+  E2FS_PACKAGES,
+  GCC_ROOT,
+  GIT_PACKAGES,
+  OPENRC_PACKAGES,
+  VIM_PACKAGES
+} from "../../../tooling/elf/toolchain.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
 import {
   asRoot,
@@ -167,7 +174,7 @@ async function run(as: Machine, argv: readonly string[], path: string): Promise<
 
 try {
   const root = await asRoot(machine);
-  const packages = [...GCC_ROOT, ...GIT_PACKAGES, ...VIM_PACKAGES, ...E2FS_PACKAGES];
+  const packages = [...GCC_ROOT, ...GIT_PACKAGES, ...VIM_PACKAGES, ...E2FS_PACKAGES, ...OPENRC_PACKAGES];
   const entries = alpineRoot(packages).filter((entry) => !LEFT_OUT.test(entry.path));
   let started = performance.now();
   await installRoot(root.shell, entries);
@@ -186,7 +193,7 @@ try {
       ["sh", "-c", "id -u; ls /bin | wc -l; echo three two one | tr ' ' '\\n' | sort | head -n 1; readlink /bin/sh"],
       "/bin/sh"
     ),
-    "1000\n82\none\n/bin/busybox\n"
+    "1000\n83\none\n/bin/busybox\n"
   );
   console.log("  ok busybox made its links as root; a user's shell runs a pipeline of them");
 
@@ -465,6 +472,42 @@ unshare -p -f --mount-proc /sbin/init > /dev/null 2>&1 < /dev/null; echo "init e
     "pid 1 of 0, 2 seen\nthen 4\n    4     1 sleep\ninit ended: 130\nsysinit by 1\nan orphan of 1\nhalt asked\ngoing down\n"
   );
   console.log("  ok a PID namespace numbers from 1; busybox init boots in one as pid 1 and powers off");
+
+  // The boot of a distribution: busybox's init as pid 1 of a PID namespace runs OpenRC through
+  // its runlevels, which mounts what it needs, sets the host name and starts a service under
+  // start-stop-daemon; rc-status sees it, and poweroff stops it and takes the namespace down.
+  const BOOTED = `export PATH=$PATH:/sbin:/usr/sbin; touch /etc/fstab; echo box > /etc/hostname
+cat > /etc/init.d/ticker <<'X'
+#!/sbin/openrc-run
+description="writes a line every second"
+command="/bin/sh"
+command_args="-c 'while :; do echo tick >> /tmp/ticks; sleep 1; done'"
+command_background=true
+pidfile="/run/ticker.pid"
+depend() { need localmount; }
+X
+chmod +x /etc/init.d/ticker
+for s in procfs devfs sysfs; do rc-update -q add $s sysinit; done
+for s in hostname bootmisc localmount; do rc-update -q add $s boot; done
+rc-update -q add ticker default; rc-update -q add killprocs shutdown; rc-update -q add mount-ro shutdown
+cat > /etc/inittab <<'X'
+::sysinit:/sbin/openrc sysinit
+::sysinit:/sbin/openrc boot
+::wait:/sbin/openrc default
+::once:/bin/sh -c 'sleep 3; rc-status default > /tmp/status 2>&1; rc-service ticker status >> /tmp/status 2>&1; hostname >> /tmp/status; busybox poweroff'
+::shutdown:/sbin/openrc shutdown
+X
+unshare -p -f -u -m --mount-proc /sbin/init > /tmp/boot.log 2>&1 < /dev/null; echo "init ended: $?"
+grep -E "is starting up|Setting hostname|(Starting|Stopping) ticker|Killing remaining|poweroff" /tmp/boot.log | tr -d '\\r' | sed -e 's/^ *\\** *//' -e 's/ Linux.*//'
+tr -s ' ' < /tmp/status; test -s /tmp/ticks && echo ticked; hostname | grep -c box
+ps -o comm | grep -c sleep; rm /etc/inittab /etc/fstab; true`;
+  assert.equal(
+    await run(root, ["sh", "-c", BOOTED], "/bin/sh"),
+    "init ended: 130\nOpenRC 0.54 is starting up\nSetting hostname ... [ ok ]\nStarting ticker ... [ ok ]\n" +
+      "Stopping ticker ... [ ok ]\nKilling remaining processes ... [ ok ]\nRequesting system poweroff\n" +
+      "Runlevel: default\n ticker [ started ]\n * status: started\nbox\nticked\n0\n0\n"
+  );
+  console.log("  ok busybox init boots OpenRC as pid 1: runlevels, a service started and stopped, poweroff");
 
   const IPCS = `cat > /tmp/mk.c <<'X'
 #include <sys/ipc.h>

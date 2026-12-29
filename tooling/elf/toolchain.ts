@@ -283,6 +283,14 @@ const ROOT_PACKAGES = {
     file: "e2fsprogs-1.47.0-r5.apk",
     sha256: "7ddf6aa6fda168eacc26b4d3f40ced8ce834298e26700448f0fb42e6c980fdcb"
   },
+  libcap2: {
+    file: "libcap2-2.78-r0.apk",
+    sha256: "b175c50936412b90ee9029912922544e1e5adcd8495b8d746f3815ef1a161162"
+  },
+  openrc: {
+    file: "openrc-0.54-r1.apk",
+    sha256: "5759ec2e636a4c23aa20c93143943a8eb86a27cb9a833bc7fcd48055b69f27af"
+  },
   "lua5.4-libs": {
     file: "lua5.4-libs-5.4.6-r1.apk",
     sha256: "5d614e92d026973db637122140f2400d88b0ebc9ddc8a25698a78cde0cee7eef"
@@ -549,6 +557,9 @@ export const E2FS_PACKAGES: readonly RootPackage[] = [
   "e2fsprogs-libs",
   "e2fsprogs"
 ];
+
+/** OpenRC, the service manager Alpine boots with: `openrc`, `rc-service`, `rc-update`, `rc-status`. */
+export const OPENRC_PACKAGES: readonly RootPackage[] = ["libcap2", "openrc"];
 
 /** vim with its runtime files, and the terminal descriptions it draws by. */
 export const VIM_PACKAGES: readonly RootPackage[] = ["ncurses-terminfo-base", "libncursesw", "vim-common", "vim"];
