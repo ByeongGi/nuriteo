@@ -46,7 +46,8 @@ jobs:
   integration:
     name: Runtime and browser (serial)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # A passing run takes about 45 minutes, and a slow Playwright install adds five.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
