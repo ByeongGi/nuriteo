@@ -2856,6 +2856,8 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.sched_getaffinity, pass(NR.sched_getaffinity, "i", "u", buffer(1))],
   [NR.sched_yield, nothing],
   [NR.getpriority, pass(NR.getpriority, "i", "i")],
+  [NR.ioprio_get, pass(NR.ioprio_get, "i", "i")],
+  [NR.ioprio_set, pass(NR.ioprio_set, "i", "i", "i")],
   [NR.setxattr, pass(NR.setxattr, "path", "path", data(3), "u", "i")],
   [NR.lsetxattr, pass(NR.lsetxattr, "path", "path", data(3), "u", "i")],
   [NR.fsetxattr, pass(NR.fsetxattr, "i", "path", data(3), "u", "i")],

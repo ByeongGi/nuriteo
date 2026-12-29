@@ -722,8 +722,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::INOTIFY_ADD_WATCH => ("inotify_add_watch", Status::Implemented, false),
         nr::INOTIFY_RM_WATCH => ("inotify_rm_watch", Status::Implemented, false),
         nr::IOCTL => ("ioctl", Status::Implemented, false),
-        nr::IOPRIO_SET => ("ioprio_set", Status::Enosys, false),
-        nr::IOPRIO_GET => ("ioprio_get", Status::Enosys, false),
+        nr::IOPRIO_SET => ("ioprio_set", Status::Implemented, false),
+        nr::IOPRIO_GET => ("ioprio_get", Status::Implemented, false),
         nr::FLOCK => ("flock", Status::Implemented, false),
         nr::MKNODAT => ("mknodat", Status::Implemented, false),
         nr::MKDIRAT => ("mkdirat", Status::Implemented, false),
@@ -5193,6 +5193,26 @@ pub struct IoctlArgs<'f> {
     pub request: IoctlRequest<'f>,
 }
 
+/// Arguments of `ioprio_set`.
+#[derive(Debug)]
+pub struct IoprioSetArgs {
+    /// `which` argument.
+    pub which: i32,
+    /// `who` argument.
+    pub who: i32,
+    /// `ioprio` argument.
+    pub ioprio: i32,
+}
+
+/// Arguments of `ioprio_get`.
+#[derive(Debug)]
+pub struct IoprioGetArgs {
+    /// `which` argument.
+    pub which: i32,
+    /// `who` argument.
+    pub who: i32,
+}
+
 /// Arguments of `flock`.
 #[derive(Debug)]
 pub struct FlockArgs {
@@ -7339,6 +7359,10 @@ pub enum Syscall<'f> {
     InotifyRmWatch(InotifyRmWatchArgs),
     /// `ioctl` (29).
     Ioctl(IoctlArgs<'f>),
+    /// `ioprio_set` (30).
+    IoprioSet(IoprioSetArgs),
+    /// `ioprio_get` (31).
+    IoprioGet(IoprioGetArgs),
     /// `flock` (32).
     Flock(FlockArgs),
     /// `mknodat` (33).
@@ -7792,6 +7816,8 @@ impl Syscall<'_> {
             Self::InotifyAddWatch(_) => nr::INOTIFY_ADD_WATCH,
             Self::InotifyRmWatch(_) => nr::INOTIFY_RM_WATCH,
             Self::Ioctl(_) => nr::IOCTL,
+            Self::IoprioSet(_) => nr::IOPRIO_SET,
+            Self::IoprioGet(_) => nr::IOPRIO_GET,
             Self::Flock(_) => nr::FLOCK,
             Self::Mknodat(_) => nr::MKNODAT,
             Self::Mkdirat(_) => nr::MKDIRAT,
@@ -8167,6 +8193,15 @@ pub(super) fn decode_args<'f>(
                 ioctl::PERF_EVENT_IOC_ID => IoctlRequest::PerfEventIocId(r.output(a[2], 8)?),
                 request => IoctlRequest::Other { request, arg: a[2] },
             },
+        }),
+        nr::IOPRIO_SET => Syscall::IoprioSet(IoprioSetArgs {
+            which: sint(a[0]),
+            who: sint(a[1]),
+            ioprio: sint(a[2]),
+        }),
+        nr::IOPRIO_GET => Syscall::IoprioGet(IoprioGetArgs {
+            which: sint(a[0]),
+            who: sint(a[1]),
         }),
         nr::FLOCK => Syscall::Flock(FlockArgs {
             fd: Fd::from_raw(a[0]),

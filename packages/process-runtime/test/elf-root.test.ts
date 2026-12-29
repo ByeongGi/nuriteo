@@ -342,6 +342,20 @@ top -b -n 1 | grep -c '^CPU:'; awk '{ print NF }' /proc/loadavg
   assert.equal(await run(machine, ["sh", "-c", LOOK], "/bin/sh"), "1\nsleep\na-script\ncounted\n1\n5\n");
   console.log("  ok ps names a process as it was called; free counts what programs hold; top reads the CPUs");
 
+  // unshare and nsenter of busybox: a shell in a new UTS namespace has a host name of its own,
+  // which another command sees by going in. And ionice: an I/O priority is kept and inherited.
+  const APART = `rm -f /tmp/apart
+unshare -u sh -c 'hostname inner; hostname; echo $$ > /tmp/apart; exec sleep 30' &
+while [ ! -s /tmp/apart ]; do sleep 0.1; done
+nsenter -t $(cat /tmp/apart) -u hostname; kill $(cat /tmp/apart); wait; hostname
+ionice -c 2 -n 3 ionice; ionice -c 3 ionice; ionice
+`;
+  assert.equal(
+    await run(root, ["sh", "-c", APART], "/bin/sh"),
+    "inner\ninner\nnuriteo\nbest-effort: prio 3\nidle\nnone: prio 0\n"
+  );
+  console.log("  ok unshare gives a shell a host name of its own and nsenter goes in; ionice sets a priority");
+
   // What the tools of administration read: the interfaces, /proc/sys, /proc/net and /sys.
   assert.equal(
     await run(

@@ -369,6 +369,7 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - 판정: `ALLOW`와 `LOG`는 호출을 한다. `ERRNO`는 호출 없이 그 errno를 돌려준다. `TRAP`은 호출 없이 스레드에 `SIGSYS`를 보낸다(`si_code`는 `SYS_SECCOMP`, `si_syscall`, `si_arch`, `si_call_addr`, `si_errno`). 막거나 무시해도 피할 수 없다. `KILL_THREAD`는 스레드를, `KILL_PROCESS`와 모르는 판정은 프로세스를 `SIGSYS`로 끝낸다. `TRACE`와 `USER_NOTIF`는 추적자가 없을 때처럼 `ENOSYS`다.
   - `SECCOMP_FILTER_FLAG_TSYNC`는 프로세스의 모든 스레드에 건다. 호출한 스레드에 없는 필터를 가진 스레드가 있으면 아무것도 바꾸지 않고 그 스레드의 id를 돌려준다. 알림 받는 디스크립터(`NEW_LISTENER`)는 없다(`EINVAL`).
   - 판정은 호출을 하는 쪽에서 묻는다. 프로그램의 호출 번호와 인자를 그대로 가진 것은 실행기이기 때문이다. 실행기는 프로세스에 모드가 걸려 있으면 호출마다 `nuriteo_seccomp`로 `seccomp_data`를 가져와 답대로 한다. 모드가 없는 프로세스는 묻지 않으므로 드는 것이 없다. 실행기는 프로그램이 건드릴 수 없는 호스트 코드여서 이 물음을 건너뛸 길이 프로그램에 없다.
+- I/O 우선순위(`ioprio_get`, `ioprio_set`, `syscall/sched.rs`): nice 값처럼 간직하고 알려 줄 뿐 I/O에는 영향이 없다. 프로세스마다 하나이고(Linux는 스레드마다) 자식이 물려받는다. 실시간 클래스는 `CAP_SYS_ADMIN`이나 `CAP_SYS_NICE`가 있어야 한다. 여럿을 물으면 Linux `ioprio_best`처럼 가장 좋은 것을 준다.
 - 네임스페이스(`task/ns.rs`, `syscall/ns.rs`): 새로 만들 수 있는 것은 UTS 네임스페이스 하나다. 호스트 이름과 도메인 이름이 여기에 있다.
   - Linux처럼 스레드마다 네임스페이스가 있다. 스레드가 만든 스레드와 프로세스는 같은 곳에서 시작한다. `/proc/sys/kernel/hostname`은 읽는 프로세스의 첫 스레드 것을 보인다.
   - `unshare(CLONE_NEWUTS)`는 `CAP_SYS_ADMIN`이 있어야 하고, 지금 이름을 그대로 가진 새 네임스페이스로 옮긴다. 다른 `CLONE_NEW*`는 `EINVAL`이다(그 네임스페이스 없이 빌드한 Linux와 같다). `CLONE_FS`, `CLONE_FILES`와 스레드가 나눠 쓰는 것의 플래그는 스레드가 하나면 할 일이 없고, 여럿이면 `EINVAL`이다. Linux는 스레드가 여럿이어도 디스크립터 표와 작업 디렉터리를 떼어 주지만 여기서는 그 둘이 프로세스의 것이다. `CLONE_SYSVSEM`은 받기만 하고 `SEM_UNDO`를 되돌리지 않는다.

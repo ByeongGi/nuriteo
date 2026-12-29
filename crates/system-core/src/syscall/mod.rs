@@ -197,6 +197,8 @@ impl Cx<'_> {
             Syscall::Getdents64(a) => cx.getdents64(a.fd, a.dirp),
             Syscall::Mkdirat(a) => cx.mkdirat(a),
             Syscall::Mknodat(a) => cx.mknodat(a),
+            Syscall::IoprioGet(a) => cx.ioprio_get(a.which, a.who),
+            Syscall::IoprioSet(a) => cx.ioprio_set(a.which, a.who, a.ioprio),
             Syscall::Getpriority(a) => cx.getpriority(a.which, a.who),
             Syscall::Setpriority(a) => cx.setpriority(a.which, a.who, a.prio),
             Syscall::SchedSetscheduler(a) => cx.sched_setscheduler(a.pid, a.policy, a.priority),
