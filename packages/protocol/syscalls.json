@@ -8243,17 +8243,88 @@
     {
       "name": "io_uring_setup",
       "nr": 425,
-      "status": "not_planned"
+      "status": "implemented",
+      "doc": "a ring of sq_entries submissions and cq_entries completions, powers of two, whose memory the caller mapped at ring_addr and sqes_addr of the program: the kernel only remembers the addresses, for whoever uses the descriptor next. The descriptor is close-on-exec",
+      "args": [
+        {
+          "name": "sq_entries",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "cq_entries",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "ring_addr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "sqes_addr",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "io_uring_enter",
       "nr": 426,
-      "status": "not_planned"
+      "status": "implemented",
+      "doc": "the submitting half: given is the submitted entries, each the frame of the call that does its work, and ring_addr the address the caller has for the rings (ESTALE when it is not the ring's). They are started before it returns. Returns how many were taken, with bit 32 set when completions wait and bit 33 when operations still run",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "ring_addr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "given",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "given"
+        }
+      ],
+      "ret": "long"
     },
     {
       "name": "io_uring_register",
       "nr": 427,
-      "status": "not_planned"
+      "status": "implemented",
+      "doc": "IORING_REGISTER_EVENTFD (and _ASYNC) with the eventfd as value, IORING_UNREGISTER_EVENTFD; 0x100, 0x101 and 0x102 answer where the rings and the entries are mapped and how many there are. The rest is EINVAL",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "opcode",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "value",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "long"
     },
     {
       "name": "open_tree",
@@ -9081,6 +9152,57 @@
         }
       ],
       "ret": "count"
+    },
+    {
+      "name": "nuriteo_uring_take",
+      "nr": 32786,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the collecting half of io_uring_enter: waits until the ring has as many completions as the low half of want says, or for the timeout, which is relative, and writes up to as many as its high half says to out, each with the output of its frame, after 12 bytes: the operations still running, the completions left, and the size the first of them needs when out was too small for it. Returns the bytes written",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "ring_addr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "want",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "out",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "size"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "out"
+        },
+        {
+          "name": "timeout",
+          "type": "struct",
+          "dir": "in",
+          "struct": "timespec",
+          "size": {
+            "struct": "timespec"
+          },
+          "nullable": true
+        }
+      ],
+      "ret": "count",
+      "retName": "bytes"
     }
   ]
 }

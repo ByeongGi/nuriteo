@@ -10,9 +10,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 | 받는 것 | 호출 수 |
 |---|---|
-| 커널 | 221 |
+| 커널 | 224 |
 | 실행기 | 39 |
-| 없음 | 60 |
+| 없음 | 57 |
 
 ## 시스템 콜
 
@@ -300,9 +300,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 293 | `rseq` | 없음 |  |
 | 294 | `kexec_file_load` | 없음 |  |
 | 424 | `pidfd_send_signal` | 커널 | kill of the process of a pidfd, or with a siginfo the signal rt_sigqueueinfo would send |
-| 425 | `io_uring_setup` | 없음 |  |
-| 426 | `io_uring_enter` | 없음 |  |
-| 427 | `io_uring_register` | 없음 |  |
+| 425 | `io_uring_setup` | 커널 | a ring of sq_entries submissions and cq_entries completions, powers of two, whose memory the caller mapped at ring_addr and sqes_addr of the program: the kernel only remembers the addresses, for whoever uses the descriptor next. The descriptor is close-on-exec |
+| 426 | `io_uring_enter` | 커널 | the submitting half: given is the submitted entries, each the frame of the call that does its work, and ring_addr the address the caller has for the rings (ESTALE when it is not the ring's). They are started before it returns. Returns how many were taken, with bit 32 set when completions wait and bit 33 when operations still run |
+| 427 | `io_uring_register` | 커널 | IORING_REGISTER_EVENTFD (and _ASYNC) with the eventfd as value, IORING_UNREGISTER_EVENTFD; 0x100, 0x101 and 0x102 answer where the rings and the entries are mapped and how many there are. The rest is EINVAL |
 | 428 | `open_tree` | 없음 |  |
 | 429 | `move_mount` | 없음 |  |
 | 430 | `fsopen` | 없음 |  |

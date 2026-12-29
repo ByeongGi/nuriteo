@@ -39,6 +39,7 @@ pub fn slot_to_raw(slot: Slot) -> u32 {
     match slot {
         Slot::Sync => 0,
         Slot::Park => 1,
+        Slot::Op(_) => unreachable!("a ring's operation replies to its ring, not to a host"),
     }
 }
 

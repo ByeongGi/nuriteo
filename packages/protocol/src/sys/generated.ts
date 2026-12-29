@@ -1182,7 +1182,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 239 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 243 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1398,6 +1398,9 @@ export type Sys = {
   memfd_create(name: Path, flags: number): number;
   statx(dirfd: number, path: Path | null, flags: number, mask: number): Statx;
   pidfd_send_signal(pidfd: number, sig: number, info: Siginfo | null, flags: number): void;
+  io_uring_setup(sq_entries: number, cq_entries: number, ring_addr: number, sqes_addr: number): number;
+  io_uring_enter(fd: number, ring_addr: number, given: Uint8Array): number;
+  io_uring_register(fd: number, opcode: number, value: number): number;
   pidfd_open(pid: number, flags: number): number;
   close_range(first: number, last: number, flags: number): void;
   pidfd_getfd(pidfd: number, targetfd: number, flags: number): number;
@@ -1424,6 +1427,7 @@ export type Sys = {
   nuriteo_memory(size: number, resident: number): void;
   nuriteo_set_comm(name: Uint8Array): void;
   nuriteo_get_comm(size: number): Uint8Array;
+  nuriteo_uring_take(fd: number, ring_addr: number, want: number, size: number, timeout: Timespec | null): Uint8Array;
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -2948,6 +2952,24 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     () => undefined
   ),
+  io_uring_setup: spec<Sys["io_uring_setup"]>(
+    425,
+    (_room, [sq_entries, cq_entries, ring_addr, sqes_addr]) => [sq_entries, cq_entries, ring_addr, sqes_addr],
+    (result) => result.value
+  ),
+  io_uring_enter: spec<Sys["io_uring_enter"]>(
+    426,
+    (room, [fd, ring_addr, given]) => {
+      const given_ = fitBytes(given, room);
+      return [fd, ring_addr, input(given_), given_.byteLength];
+    },
+    (result) => result.value
+  ),
+  io_uring_register: spec<Sys["io_uring_register"]>(
+    427,
+    (_room, [fd, opcode, value]) => [fd, opcode, value],
+    (result) => result.value
+  ),
   pidfd_open: spec<Sys["pidfd_open"]>(
     434,
     (_room, [pid, flags]) => [pid, flags],
@@ -3135,6 +3157,15 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (room, [size]) => {
       const size_ = fit(size, room);
       return [output(size_), size_];
+    },
+    (result) => written(result, 0)
+  ),
+  nuriteo_uring_take: spec<Sys["nuriteo_uring_take"]>(
+    32786,
+    (room, [fd, ring_addr, want, size, timeout]) => {
+      const timeout_ = timeout === null ? null : Timespec.encode(timeout);
+      const size_ = fit(size, room - (timeout_?.byteLength ?? 0));
+      return [fd, ring_addr, want, output(size_), size_, timeout_ === null ? 0 : input(timeout_)];
     },
     (result) => written(result, 0)
   )

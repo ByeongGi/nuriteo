@@ -811,6 +811,49 @@ the rest: g
 munmap: ok
 `;
 
+/** `threads uring`: io_uring by its system calls. */
+const URING = `setup: 4 and 8 entries, one mapping: yes
+a nop, a write and a read submitted: 3
+  1: 0
+  2: 4
+  3: 4
+read: "ring"
+a timeout of 20 ms submitted: 1, back after them: yes
+  4: -62
+a read of an empty pipe submitted: 1, complete: 0
+cancelled: 1
+  5: -125
+  6: 0
+cancelled again: 1
+  7: -2
+a read submitted: 1, then 4 written, waited: 0
+  8: 4
+read: "late"
+a poll submitted: 1, readable: yes, 1 byte there
+a receive and a send submitted: 2
+  10: 4
+  11: 4
+received: "ping"
+an accept submitted: 1, connect: 0, accepted a descriptor: yes
+read from it: 1
+  13: 2
+read: "hi"
+a write and the read linked to it: 2
+  14: 2
+  15: 2
+a read that fails, a nop linked to it and one that is not: 3
+  16: -9
+  17: -125
+  18: 0
+an eventfd registered: 0; no such operation and a close: 2
+  19: -22
+  20: 0
+the eventfd counted: 8, yes; the descriptor is closed: yes
+a wait of 10 ms for nothing: -1, ETIME: yes
+a pipe entered as a ring: -1, EOPNOTSUPP: yes
+closed: 0
+`;
+
 /** `threads aio`: Linux AIO by its system calls. */
 const AIO = `io_setup: ok
 over a context that is set: Invalid argument
@@ -967,6 +1010,13 @@ async function linuxOnly(): Promise<void> {
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["aio"], { encoding: "utf8" }).stdout, AIO, "aio on the host");
   }
+  assert.equal(await run("uring", []), URING);
+  if (process.platform === "linux") {
+    // A host that keeps io_uring from its programs says so in one line, and is not compared.
+    const native = spawnSync(fixtures.threadsNative, ["uring"], { encoding: "utf8", timeout: 60_000 }).stdout;
+    if (native !== "io_uring: none here\n") assert.equal(native, URING, "uring on the host");
+  }
+  console.log("  ok io_uring: reads, writes, sockets, timeouts, polls, cancels and links through the rings");
   assert.equal(await run("traps", []), TRAPS);
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["traps"], { encoding: "utf8" }).stdout, TRAPS, "traps on the host");

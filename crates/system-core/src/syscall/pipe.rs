@@ -114,6 +114,7 @@ impl Cx<'_> {
             | FileKind::SignalFd(_)
             | FileKind::PidFd(_)
             | FileKind::Perf(_)
+            | FileKind::Ring(_)
             | FileKind::Landlock(_)
             | FileKind::Ns(_) => {
                 return Err(Errno::EINVAL.into());
@@ -138,7 +139,9 @@ impl Cx<'_> {
         let mut done = match self.state.resume {
             Resume::Fresh => 0,
             Resume::Written { done } => done,
-            Resume::Connecting => unreachable!("pipes never connect"),
+            Resume::Connecting | Resume::Submitted { .. } => {
+                unreachable!("pipes never connect")
+            }
         };
         let start = done;
         let fresh = !self.state.parked;

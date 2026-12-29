@@ -94,6 +94,7 @@ impl Cx<'_> {
             | FileKind::Landlock(_)
             | FileKind::Ns(_)
             | FileKind::Perf(_)
+            | FileKind::Ring(_)
             | FileKind::Socket(_) => {
                 unreachable!("pipes, eventfds, inotify, and sockets read through read_blocking")
             }
@@ -192,6 +193,7 @@ impl Cx<'_> {
             | FileKind::Landlock(_)
             | FileKind::Ns(_)
             | FileKind::Perf(_)
+            | FileKind::Ring(_)
             | FileKind::Socket(_)
             | FileKind::PtyMaster(..)
             | FileKind::PtySlave(..) => {
@@ -236,6 +238,7 @@ impl Cx<'_> {
                 | FileKind::Landlock(_)
                 | FileKind::Ns(_)
                 | FileKind::Perf(_)
+                | FileKind::Ring(_)
                 | FileKind::TimerFd(_)
                 | FileKind::SignalFd(_)
                 | FileKind::PidFd(_)
@@ -283,6 +286,7 @@ impl Cx<'_> {
                 | FileKind::Landlock(_)
                 | FileKind::Ns(_)
                 | FileKind::Perf(_)
+                | FileKind::Ring(_)
                 | FileKind::Socket(_)
                 | FileKind::PtyMaster(..)
                 | FileKind::PtySlave(..),
@@ -519,6 +523,7 @@ impl Cx<'_> {
             | FileKind::Landlock(_)
             | FileKind::Ns(_)
             | FileKind::Perf(_)
+            | FileKind::Ring(_)
             | FileKind::Socket(_)
             | FileKind::PtyMaster(..)
             | FileKind::PtySlave(..) => return Err(Errno::EINVAL),

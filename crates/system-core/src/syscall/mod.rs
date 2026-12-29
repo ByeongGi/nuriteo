@@ -34,6 +34,7 @@ mod system;
 mod time;
 mod timer;
 mod tty;
+mod uring;
 mod xattr;
 
 use std::cell::Cell;
@@ -125,6 +126,8 @@ pub(crate) fn dispatch(
         Syscall::Openat(a) => cx.open_waiting(a),
         Syscall::Msgsnd(a) => cx.msgsnd(a),
         Syscall::IoGetevents(a) => cx.io_getevents(a.ctx_id, a.min_nr, a.events, a.timeout),
+        Syscall::IoUringEnter(a) => cx.io_uring_enter(a.fd, a.ring_addr, a.given),
+        Syscall::NuriteoUringTake(a) => cx.uring_take(a.fd, a.ring_addr, a.want, a.out, a.timeout),
         Syscall::NuriteoSharedMap(a) => cx.shared_map(a.fd, a.offset, a.pages),
         Syscall::Tee(a) => cx.tee(a.fd_in, a.fd_out, a.len, a.flags),
         Syscall::MqTimedsend(a) => cx.mq_timedsend(a.mqdes, a.msg, a.prio, a.abs_timeout),
@@ -203,6 +206,10 @@ impl Cx<'_> {
             Syscall::IoSetup(a) => cx.io_setup(a.nr_events, a.id),
             Syscall::IoDestroy(a) => cx.io_destroy(a.ctx_id),
             Syscall::IoSubmit(a) => cx.io_submit(a.ctx_id, a.events),
+            Syscall::IoUringSetup(a) => {
+                cx.io_uring_setup(a.sq_entries, a.cq_entries, a.ring_addr, a.sqes_addr)
+            }
+            Syscall::IoUringRegister(a) => cx.io_uring_register(a.fd, a.opcode, a.value),
             Syscall::SyncFileRange(a) => cx.sync_file_range(a.fd, a.offset, a.nbytes, a.flags),
             Syscall::Fdatasync(a) => cx.fsync(a.fd),
             Syscall::Sync => cx.sync(),
@@ -483,6 +490,8 @@ impl Cx<'_> {
             | Syscall::Openat(_)
             | Syscall::Msgsnd(_)
             | Syscall::IoGetevents(_)
+            | Syscall::IoUringEnter(_)
+            | Syscall::NuriteoUringTake(_)
             | Syscall::NuriteoSharedMap(_)
             | Syscall::Tee(_)
             | Syscall::MqTimedsend(_)

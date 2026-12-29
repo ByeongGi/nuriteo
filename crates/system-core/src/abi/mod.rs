@@ -9,7 +9,9 @@ mod generated;
 mod types;
 
 pub(crate) use frame::raw_call;
-pub use frame::{FrameBuilder, Request, decode_request, frame_output, frame_ret, set_frame_ret};
+pub use frame::{
+    FrameBuilder, Request, decode_request, frame_output, frame_ret, set_frame_nr, set_frame_ret,
+};
 pub use generated::*;
 pub use types::{
     Access, AccessMode, AtFlags, ClockId, Cloexec, CloseRangeFlags, DirFd, Dup3Flags,

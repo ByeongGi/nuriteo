@@ -332,7 +332,8 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_unsupported": 0x800e,
   "nuriteo_memory": 0x800f,
   "nuriteo_set_comm": 0x8010,
-  "nuriteo_get_comm": 0x8011
+  "nuriteo_get_comm": 0x8011,
+  "nuriteo_uring_take": 0x8012
 });
 
 export const ERRNO = Object.freeze({
