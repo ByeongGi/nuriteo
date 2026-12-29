@@ -161,7 +161,8 @@ impl Cx<'_> {
             return Err(Errno::EPERM);
         }
         // A file sealed with F_SEAL_EXEC keeps its execute bits as they are.
-        let sealed = node.inode().and_then(|file| self.vfs.seals.get(&file));
+        let sealed = self.vfs.canon_node(node).inode();
+        let sealed = sealed.and_then(|file| self.vfs.seals.get(&file));
         if sealed.is_some_and(|seals| seals & crate::abi::fcntl::F_SEAL_EXEC != 0)
             && (mode.bits() ^ meta.perm) & 0o111 != 0
         {

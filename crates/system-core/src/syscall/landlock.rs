@@ -120,7 +120,10 @@ impl Cx<'_> {
         if !self.walker().attr(node).is_dir() && allowed & !access::FILE != 0 {
             return Err(Errno::EINVAL);
         }
-        ruleset.borrow_mut().allow(node, allowed);
+        // A rule is on the file, by whichever mount of its filesystem it is reached.
+        ruleset
+            .borrow_mut()
+            .allow(self.vfs.canon_node(node), allowed);
         Ok(0)
     }
 
@@ -175,6 +178,9 @@ impl Cx<'_> {
             chain.extend(at);
         }
         chain
+            .into_iter()
+            .map(|node| self.vfs.canon_node(node))
+            .collect()
     }
 
     /// The accesses of `want` the caller's domain denies on `node`, found in `dir`.
@@ -252,7 +258,7 @@ impl Cx<'_> {
                 access::FILE
             };
             // Where it was, the rules on the file itself count with those above it.
-            let mut here = vec![*node];
+            let mut here = vec![self.vfs.canon_node(*node)];
             here.extend(self.landlock_chain(*from, None));
             let there = self.landlock_chain(*to, None);
             self.me().landlock.gains(&here, &there, kinds)

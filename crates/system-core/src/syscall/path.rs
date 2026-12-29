@@ -397,6 +397,8 @@ impl Cx<'_> {
     /// counting the other's wait as its presence, so the two opens finish together;
     /// `O_NONBLOCK` reads at once and writes only to a reader; `O_RDWR` is both ends.
     fn open_fifo(&mut self, id: InodeId, flags: OpenFlags) -> Result<FileKind, Errno> {
+        // One pipe, by whichever mount of its filesystem the name was reached.
+        let id = self.vfs.canon(id);
         let task = self.task;
         let pipe = match self.vfs.fifos.get(&id).and_then(|fifo| fifo.pipe.upgrade()) {
             Some(pipe) => pipe,
@@ -491,6 +493,7 @@ impl Cx<'_> {
         let now = self.now();
         let id = self.vfs.create(dir, name, kind, perm, cred, now)?;
         // A named pipe that had this inode before it is not this one.
+        let id = self.vfs.canon(id);
         self.vfs.fifos.remove(&id);
         Ok(0)
     }

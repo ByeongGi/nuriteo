@@ -1,8 +1,8 @@
 //! `mount` and `umount2`: filesystems in memory that a program puts on a directory.
 //!
-//! There is one mount namespace and every filesystem is mounted once, so what Linux does with
-//! one filesystem in several places (a bind mount, a second `/proc`) is refused here. A mount
-//! has the flags of Linux: read-only, and no set-user-ID programs, devices or programs at all.
+//! There is one mount namespace. A stored filesystem is mounted in several places by a bind
+//! mount, each with flags of its own; `/proc` and `/sys` are mounted once. A mount has the
+//! flags of Linux: read-only, and no set-user-ID programs, devices or programs at all.
 
 use super::{Cx, SysResult};
 use crate::abi::Access;
@@ -18,6 +18,7 @@ const MS_KEPT: i64 = statfs::ST_RDONLY | statfs::ST_NOSUID | statfs::ST_NODEV | 
 const MS_REMOUNT: i64 = 32;
 const MS_BIND: i64 = 4096;
 const MS_MOVE: i64 = 8192;
+const MS_REC: i64 = 16384;
 /// `MS_UNBINDABLE`, `MS_PRIVATE`, `MS_SLAVE`, `MS_SHARED`: how mounts spread to other namespaces.
 const MS_PROPAGATION: i64 = (1 << 17) | (1 << 18) | (1 << 19) | (1 << 20);
 /// `MS_MGC_VAL`, which old programs put in the high half of the flags.
@@ -94,7 +95,7 @@ impl Cx<'_> {
             return Ok(0);
         }
         if flags & (MS_BIND | MS_MOVE) != 0 {
-            return Err(Errno::EINVAL);
+            return self.mount_again(a, target, flags);
         }
         if !self.walker().attr(target).is_dir() {
             return Err(Errno::ENOTDIR);
@@ -112,6 +113,31 @@ impl Cx<'_> {
         let owner = (found.uid.unwrap_or(cred.uid), found.gid.unwrap_or(cred.gid));
         let now = self.now();
         self.vfs.mount_tmpfs(at, found.perm, owner, kept, now);
+        Ok(0)
+    }
+
+    /// `MS_BIND`: the directory `source` is mounted on `target` too, with `MS_REC` and what is
+    /// mounted under it. `MS_MOVE`: the mount at `source` goes to `target`.
+    fn mount_again(&mut self, a: &MountArgs<'_>, target: Vnode, flags: i64) -> SysResult {
+        let source = a.source.as_ref().ok_or(Errno::EFAULT)?;
+        let source = self.resolve_at(crate::abi::DirFd::Cwd, source.as_bytes(), Follow::Yes)?;
+        let (from, onto) = (self.walker().attr(source), self.walker().attr(target));
+        // A file is bound on a file on Linux; only directories are here.
+        if !from.is_dir() || !onto.is_dir() {
+            return Err(Errno::ENOTDIR);
+        }
+        let at = Vfs::stored(target).map_err(|_| Errno::EINVAL)?;
+        if flags & MS_MOVE != 0 {
+            self.vfs.move_mount(source, at)?;
+            return Ok(0);
+        }
+        // `/proc` and `/sys` have no store to mount again.
+        let source = Vfs::stored(source).map_err(|_| Errno::EINVAL)?;
+        if flags & MS_REC != 0 {
+            self.vfs.bind_tree(source, at);
+        } else {
+            self.vfs.bind(source, at);
+        }
         Ok(0)
     }
 

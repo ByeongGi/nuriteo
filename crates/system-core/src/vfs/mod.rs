@@ -117,7 +117,8 @@ impl std::fmt::Debug for Store {
     }
 }
 
-/// One mounted filesystem; every filesystem is mounted exactly once.
+/// One mount. A filesystem is mounted once by the mount that has its store; a bind mount is
+/// another mount of the same store, whose inodes it names under its own id.
 #[derive(Debug)]
 pub(crate) struct Mount {
     pub(crate) fs: Fs,
@@ -127,6 +128,8 @@ pub(crate) struct Mount {
     pub(crate) dev: DevNumber,
     /// The inodes of a stored filesystem; `None` for `/proc` and the pseudo filesystems.
     store: Option<Store>,
+    /// For a bind mount, the mount whose store its inodes are in.
+    shares: Option<MountId>,
     /// How many times an inode of it is held: by open files, working directories, and the
     /// mounts on its directories.
     held: u64,
@@ -545,6 +548,7 @@ impl Vfs {
                 minor: id.0 + 1,
             },
             store,
+            shares: None,
             held: 0,
             added: false,
             flags: fs.statfs_kind().1,
@@ -615,8 +619,13 @@ impl Vfs {
         };
         let id = self.mount_of(root);
         let mount = &self.mounts[index(id)];
-        // The mount's own hold on its root is the one that is always there.
-        let busy = mount.held > 1;
+        // The mount's own hold on its root is the one that is always there. A bind mount of
+        // the filesystem keeps its store in use as an open file does.
+        let bound = self.mounts.iter().any(|other| {
+            other.shares == Some(id) && (other.mountpoint.is_some() || other.held > 0)
+        });
+        let busy = mount.held > 1 || bound;
+        let shared = mount.shares.is_some();
         if !mount.added || (busy && !lazy) {
             return Err(Errno::EBUSY);
         }
@@ -624,7 +633,7 @@ impl Vfs {
         self.mounts[index(id)].mountpoint = None;
         self.release(Vnode::Inode(at));
         self.release(root);
-        if !busy {
+        if !busy && !shared {
             // Nothing names an inode of it any more: its files go.
             let empty = MemStore::with_root(0o755, stored_time(now));
             self.mounts[index(id)].store = Some(Store(Box::new(empty)));
@@ -793,7 +802,119 @@ impl Vfs {
         }
     }
 
+    /// The mount whose store the inodes of `mount` are in: itself, unless it is a bind mount.
+    pub(crate) fn owner(&self, mount: MountId) -> MountId {
+        self.mounts[index(mount)].shares.unwrap_or(mount)
+    }
+
+    /// The one id of an inode, whichever mount it was reached through: what the kernel keeps
+    /// of a file (its locks, its watches, its attributes) is kept under this.
+    pub(crate) fn canon(&self, id: InodeId) -> InodeId {
+        InodeId {
+            mount: self.owner(id.mount),
+            ino: id.ino,
+        }
+    }
+
+    /// [`Vfs::canon`] of a node; a node that is no stored inode is itself.
+    pub(crate) fn canon_node(&self, node: Vnode) -> Vnode {
+        match node {
+            Vnode::Inode(id) => Vnode::Inode(self.canon(id)),
+            Vnode::Proc(_) | Vnode::Anon(_) => node,
+        }
+    }
+
+    /// Mounts the directory `source` a second time, on the directory `at`: a bind mount. The
+    /// new mount has the flags of the one `source` is in, as on Linux.
+    pub(crate) fn bind(&mut self, source: InodeId, at: InodeId) -> MountId {
+        let from = &self.mounts[index(source.mount)];
+        let (fs, dev, flags) = (from.fs, from.dev, from.flags);
+        let shares = Some(self.owner(source.mount));
+        let id = MountId(u32::try_from(self.mounts.len()).expect("few mounts"));
+        let root = Vnode::Inode(InodeId {
+            mount: id,
+            ino: source.ino,
+        });
+        self.mounts.push(Mount {
+            fs,
+            root,
+            mountpoint: Some(at),
+            dev,
+            store: None,
+            shares,
+            held: 0,
+            added: true,
+            flags,
+        });
+        self.acquire(root);
+        self.acquire(Vnode::Inode(at));
+        self.covered.insert(at, id);
+        id
+    }
+
+    /// [`Vfs::bind`], and the stored filesystems mounted under `source` bound at the same
+    /// places under `at`, as `MS_REC` asks. `/proc` and `/sys` are not: they are mounted once.
+    pub(crate) fn bind_tree(&mut self, source: InodeId, at: InodeId) {
+        let top = self.bind(source, at);
+        let before = self.mounts.len() - 1;
+        // Each mount that has a copy, with the copy.
+        let mut copies = vec![(source.mount, top)];
+        loop {
+            let next = (0..before).find_map(|at| {
+                let id = MountId(u32::try_from(at).expect("few mounts"));
+                let mount = &self.mounts[at];
+                let (point, root) = (mount.mountpoint?, mount.root.inode()?);
+                if copies.iter().any(|(copied, _)| *copied == id) {
+                    return None;
+                }
+                let (_, copy) = copies.iter().find(|(copied, _)| *copied == point.mount)?;
+                let inside = point.mount != source.mount || self.is_under(point, source);
+                inside.then_some((id, root, *copy, point.ino))
+            });
+            let Some((id, root, copy, ino)) = next else {
+                break;
+            };
+            let made = self.bind(root, InodeId { mount: copy, ino });
+            copies.push((id, made));
+        }
+    }
+
+    /// Whether the directory `dir` is `ancestor` or below it, in one mount.
+    fn is_under(&self, dir: InodeId, ancestor: InodeId) -> bool {
+        let root = self.mounts[index(dir.mount)].root;
+        let mut at = dir;
+        loop {
+            if at == ancestor {
+                return true;
+            }
+            if Vnode::Inode(at) == root || at.ino == Ino::ROOT {
+                return false;
+            }
+            at = self.mem_parent(at);
+        }
+    }
+
+    /// Moves the mount whose root is `root` onto the directory `at`, as `MS_MOVE` asks.
+    ///
+    /// # Errors
+    /// `EINVAL` when `root` is not the root of a mount put there by `mount`, or `at` is in
+    /// that mount.
+    pub(crate) fn move_mount(&mut self, root: Vnode, at: InodeId) -> Result<(), Errno> {
+        let old = self.covers(root).ok_or(Errno::EINVAL)?;
+        let id = self.mount_of(root);
+        if !self.mounts[index(id)].added || at.mount == id {
+            return Err(Errno::EINVAL);
+        }
+        self.acquire(Vnode::Inode(at));
+        self.covered.remove(&old);
+        self.release(Vnode::Inode(old));
+        self.covered.insert(at, id);
+        self.mounts[index(id)].mountpoint = Some(at);
+        Ok(())
+    }
+
     fn store(&self, mount: MountId) -> &dyn FileStore {
+        let mount = self.owner(mount);
         self.mounts[index(mount)]
             .store
             .as_ref()
@@ -802,6 +923,7 @@ impl Vfs {
     }
 
     fn store_mut(&mut self, mount: MountId) -> &mut dyn FileStore {
+        let mount = self.owner(mount);
         self.mounts[index(mount)]
             .store
             .as_mut()
@@ -876,7 +998,7 @@ impl Vfs {
                     .expect("a released inode was held");
                 let held = &mut self.mounts[index(id.mount)].held;
                 *held = held.saturating_sub(1);
-                self.reap(id.mount, freed);
+                self.reap(self.owner(id.mount), freed);
             }
             Vnode::Anon(anon) => self.release_anon(anon),
             Vnode::Proc(_) => {}
@@ -1041,7 +1163,8 @@ impl Vfs {
     /// Notes the entry an inode that is still held just lost as its last.
     fn remember_last_link(&mut self, id: InodeId, entry: (InodeId, &[u8])) {
         if self.exists(id) && self.links(id).is_empty() {
-            self.last_link.insert(id, (entry.0, entry.1.to_vec()));
+            let (id, dir) = (self.canon(id), self.canon(entry.0));
+            self.last_link.insert(id, (dir, entry.1.to_vec()));
         }
     }
 
@@ -1166,7 +1289,7 @@ impl Vfs {
         now: Timespec,
     ) -> Result<(), Errno> {
         self.require_writable_mount(Vnode::Inode(id))?;
-        if let Some(seals) = self.seals.get(&id).copied() {
+        if let Some(seals) = self.seals.get(&self.canon(id)).copied() {
             let grows = off.saturating_add(data.len() as u64) > self.inode_attr(id).size;
             if seals & (crate::abi::fcntl::F_SEAL_WRITE | crate::abi::fcntl::F_SEAL_FUTURE_WRITE)
                 != 0
@@ -1186,7 +1309,7 @@ impl Vfs {
     /// `ENOSPC` when memory cannot hold the bytes.
     pub(crate) fn truncate(&mut self, id: InodeId, len: u64, now: Timespec) -> Result<(), Errno> {
         self.require_writable_mount(Vnode::Inode(id))?;
-        if let Some(seals) = self.seals.get(&id).copied() {
+        if let Some(seals) = self.seals.get(&self.canon(id)).copied() {
             let size = self.inode_attr(id).size;
             if (len < size && seals & crate::abi::fcntl::F_SEAL_SHRINK != 0)
                 || (len > size && seals & crate::abi::fcntl::F_SEAL_GROW != 0)

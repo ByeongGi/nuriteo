@@ -281,7 +281,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
     };
     // The last descriptor of the description is closed: its `flock` lock goes, and the record
     // locks it owns.
-    if let Vnode::Inode(inode) = file.kind.vnode() {
+    if let Vnode::Inode(inode) = vfs.canon_node(file.kind.vnode()) {
         let whole = vfs.locks.flock(inode, description, None);
         let records = vfs
             .locks

@@ -26,7 +26,7 @@ impl Cx<'_> {
     /// Closes a descriptor of the calling process: the process's record locks on the file go
     /// with it, whichever descriptor took them.
     fn close_entry(&mut self, entry: FdEntry) {
-        if let Vnode::Inode(inode) = entry.file.kind.vnode()
+        if let Vnode::Inode(inode) = self.vfs.canon_node(entry.file.kind.vnode())
             && self.vfs.locks.release(inode, self.pid)
         {
             self.woken.push(WaitKey::Lock(inode));
@@ -47,7 +47,7 @@ impl Cx<'_> {
             LOCK_UN => None,
             _ => return Err(Errno::EINVAL.into()),
         };
-        let Vnode::Inode(inode) = file.kind.vnode() else {
+        let Vnode::Inode(inode) = self.vfs.canon_node(file.kind.vnode()) else {
             // Nothing else can open what is not in a file system, so the lock is the caller's.
             return Ok(0);
         };
@@ -153,7 +153,7 @@ impl Cx<'_> {
         } else {
             Owner::Process(pid)
         };
-        let Vnode::Inode(inode) = file.kind.vnode() else {
+        let Vnode::Inode(inode) = self.vfs.canon_node(file.kind.vnode()) else {
             return Err(Errno::EINVAL.into());
         };
         let kind = match u32::try_from(lock.l_type) {
@@ -443,7 +443,7 @@ impl Cx<'_> {
                 .map_or(0, |owner| i64::from(owner.to))),
             FcntlCmd::SetPipeSz(size) => self.pipe_size(&raw, Some(size)),
             FcntlCmd::GetSeals => {
-                let seals = raw.kind.vnode().inode();
+                let seals = self.vfs.canon_node(raw.kind.vnode()).inode();
                 let seals = seals.and_then(|file| self.vfs.seals.get(&file));
                 seals.map(|seals| i64::from(*seals)).ok_or(Errno::EINVAL)
             }
@@ -454,7 +454,11 @@ impl Cx<'_> {
                     | fcntl::F_SEAL_WRITE
                     | fcntl::F_SEAL_FUTURE_WRITE
                     | fcntl::F_SEAL_EXEC;
-                let file = raw.kind.vnode().inode().ok_or(Errno::EINVAL)?;
+                let file = self
+                    .vfs
+                    .canon_node(raw.kind.vnode())
+                    .inode()
+                    .ok_or(Errno::EINVAL)?;
                 let Some(seals) = self.vfs.seals.get_mut(&file) else {
                     return Err(Errno::EINVAL);
                 };

@@ -168,6 +168,7 @@ impl Vfs {
         update: Update,
         new_wd: impl FnOnce() -> i32,
     ) -> Option<i32> {
+        let node = self.canon_node(node);
         let marks = self.watches.marks.entry(node).or_default();
         if let Some(mark) = marks.iter_mut().find(|mark| mark.owner.same(&owner)) {
             match update {
@@ -232,12 +233,14 @@ impl Vfs {
 
     /// An event about the entry `name` of `dir`, such as `IN_CREATE`.
     pub(super) fn notify_name(&mut self, dir: InodeId, name: &[u8], mask: u32, cookie: u32) {
+        let dir = self.canon(dir);
         self.fan_dirent(dir, name, mask);
         self.deliver(Vnode::Inode(dir), mask, cookie, Some(name), false);
     }
 
     /// An event only the node's own marks see, such as `IN_MOVE_SELF`.
     pub(super) fn notify_inode(&mut self, node: Vnode, mask: u32) {
+        let node = self.canon_node(node);
         if !self.watches.fan.is_empty() {
             self.fan_object(node, mask | self.node_isdir(node), false);
         }
@@ -251,6 +254,7 @@ impl Vfs {
         if self.watches.marks.is_empty() && self.watches.fan.is_empty() {
             return;
         }
+        let node = self.canon_node(node);
         let mask = mask | self.node_isdir(node);
         self.fan_object(node, mask, true);
         if self.watches.marks.is_empty() {
