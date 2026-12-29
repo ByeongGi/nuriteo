@@ -182,6 +182,8 @@ pub(crate) enum PidNode {
     Maps,
     /// `statm`: the memory figures in pages.
     Statm,
+    /// `comm`: the name of the process.
+    Comm,
     /// The auxiliary vector the process's runner told of.
     Auxv,
     Mounts,
@@ -199,9 +201,10 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 11] = [
+const PID_ENTRIES: [(&[u8], PidNode); 12] = [
     (b"auxv", PidNode::Auxv),
     (b"cmdline", PidNode::Cmdline),
+    (b"comm", PidNode::Comm),
     (b"cwd", PidNode::Cwd),
     (b"environ", PidNode::Environ),
     (b"exe", PidNode::Exe),
@@ -232,7 +235,7 @@ const MOUNT_OPTIONS: [(i64, &str); 4] = [
 ];
 
 /// Host facts `/proc` files and `sysinfo` report.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SystemInfo {
     pub(crate) cpus: u32,
     pub(crate) memory: u64,
@@ -241,6 +244,47 @@ pub(crate) struct SystemInfo {
     /// Monotonic time now, which starts at boot.
     pub(crate) uptime: Timespec,
     pub(crate) processes: usize,
+    /// Bytes the runners of programs hold for them.
+    pub(crate) resident: u64,
+    /// CPU time programs have used since boot.
+    pub(crate) busy: Timespec,
+    /// The load averages over one, five and fifteen minutes.
+    pub(crate) load: [f64; 3],
+    /// Threads that run a program now.
+    pub(crate) running: usize,
+    /// Threads with no call parked, those the host drives itself among them, and all threads.
+    pub(crate) awake: usize,
+    pub(crate) threads: usize,
+    /// The pid or task id given last.
+    pub(crate) last_id: u32,
+}
+
+impl SystemInfo {
+    /// Bytes neither files in memory nor programs hold.
+    pub(crate) fn free(&self) -> u64 {
+        self.memory
+            .saturating_sub(self.used)
+            .saturating_sub(self.resident)
+    }
+
+    /// `(user, idle)` in ticks, of all CPUs: what programs used and the rest of the time.
+    fn cpu_ticks(&self) -> (i64, i64) {
+        let all = ticks(self.uptime) * i64::from(self.cpus);
+        let user = ticks(self.busy).min(all);
+        (user, all - user)
+    }
+}
+
+/// A load average as `sysinfo` has it: fixed point with 16 bits of fraction.
+pub(crate) fn fixed_load(load: f64) -> u64 {
+    // A load is not negative and far below 2^48.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a small positive number"
+    )]
+    let fixed = (load * 65536.0).round() as u64;
+    fixed
 }
 
 impl ProcNode {
@@ -311,6 +355,7 @@ impl ProcNode {
                 | PidNode::Mounts
                 | PidNode::Stat
                 | PidNode::Statm
+                | PidNode::Comm
                 | PidNode::Status,
             ) => FileType::Regular,
         }
@@ -350,6 +395,7 @@ impl PidNode {
             Self::Maps => 10,
             Self::Auxv => 11,
             Self::Statm => 12,
+            Self::Comm => 13,
         }
     }
 }
@@ -392,6 +438,7 @@ impl Walker<'_> {
                 | PidNode::Mounts
                 | PidNode::Stat
                 | PidNode::Statm
+                | PidNode::Comm
                 | PidNode::Status,
             ) => 0o444,
             ProcNode::Pid(_, PidNode::Fds) => 0o500,
@@ -552,6 +599,7 @@ impl Walker<'_> {
             | PidNode::Mounts
             | PidNode::Stat
             | PidNode::Statm
+            | PidNode::Comm
             | PidNode::Status => return None,
         };
         Some(link.ok_or(Errno::ENOENT))
@@ -561,7 +609,7 @@ impl Walker<'_> {
     pub(crate) fn proc_content(&self, node: ProcNode, info: &SystemInfo) -> Vec<u8> {
         match node {
             ProcNode::Info(ProcInfo::Cpuinfo) => cpuinfo(info),
-            ProcNode::Info(ProcInfo::Loadavg) => self.loadavg(),
+            ProcNode::Info(ProcInfo::Loadavg) => loadavg(info),
             ProcNode::Info(ProcInfo::Meminfo) => meminfo(info),
             ProcNode::Info(ProcInfo::Stat) => stat(self.vfs.boot, info),
             ProcNode::Info(ProcInfo::Uptime) => uptime(info),
@@ -584,6 +632,11 @@ impl Walker<'_> {
                 };
                 match node {
                     PidNode::Cmdline => strings(&process.image.argv),
+                    PidNode::Comm => {
+                        let mut name = self.tasks.comm(process);
+                        name.push(b'\n');
+                        name
+                    }
                     PidNode::Environ if process.is_zombie() => Vec::new(),
                     PidNode::Environ => strings(&process.image.envp),
                     PidNode::Auxv if process.is_zombie() => Vec::new(),
@@ -639,20 +692,6 @@ impl Walker<'_> {
 
     /// Load averages, runnable and total threads, and the last id allocated. The kernel keeps
     /// no run-queue history, so the averages stay at zero, as `sysinfo` reports them.
-    fn loadavg(&self) -> Vec<u8> {
-        let threads = self.tasks.threads().count();
-        let running = self
-            .tasks
-            .threads()
-            .filter(|task| !task.cpu.is_parked())
-            .count();
-        format!(
-            "0.00 0.00 0.00 {running}/{threads} {}\n",
-            self.tasks.last_id()
-        )
-        .into_bytes()
-    }
-
     fn facts<'a>(&'a self, process: &'a Process, info: &SystemInfo) -> Facts<'a> {
         let leader = process
             .tasks
@@ -779,6 +818,13 @@ impl Facts<'_> {
         self.handled(|handler| matches!(handler, Handler::Catch(_)))
     }
 
+    /// The name of the process: that of its first thread.
+    fn comm(&self) -> Vec<u8> {
+        self.leader
+            .and_then(|leader| leader.comm.clone())
+            .unwrap_or_else(|| self.process.comm())
+    }
+
     /// `(VmSize, VmRSS)` in KiB; a zombie has released its memory.
     fn memory_kb(&self) -> Option<(u64, u64)> {
         (self.state != RunState::Zombie).then(|| match self.process.memory {
@@ -825,7 +871,7 @@ impl Facts<'_> {
         };
         let fields: [String; 52] = [
             process.pid.as_u32().to_string(),
-            format!("({})", String::from_utf8_lossy(&process.comm())),
+            format!("({})", String::from_utf8_lossy(&self.comm())),
             self.state.letter().to_string(),
             process.parent.as_u32().to_string(),
             process.pgid.as_u32().to_string(),
@@ -893,7 +939,7 @@ impl Facts<'_> {
         let mut line = |key: &str, value: &dyn std::fmt::Display| {
             writeln!(out, "{key}:\t{value}").expect("write to string");
         };
-        line("Name", &String::from_utf8_lossy(&process.comm()));
+        line("Name", &String::from_utf8_lossy(&self.comm()));
         line("Umask", &format!("{:04o}", process.umask.bits()));
         line(
             "State",
@@ -1035,8 +1081,20 @@ fn kib(bytes: u64) -> u64 {
     bytes / 1024
 }
 
+/// `/proc/loadavg`: the averages, the threads with no call parked of all, and the last id
+/// given. The averages count the threads of programs alone: one the host drives itself has no
+/// call parked while its client idles, which is not load.
+fn loadavg(info: &SystemInfo) -> Vec<u8> {
+    let [one, five, fifteen] = info.load;
+    format!(
+        "{one:.2} {five:.2} {fifteen:.2} {}/{} {}\n",
+        info.awake, info.threads, info.last_id
+    )
+    .into_bytes()
+}
+
 fn meminfo(info: &SystemInfo) -> Vec<u8> {
-    let free = info.memory.saturating_sub(info.used);
+    let free = info.free();
     let rows = [
         ("MemTotal:", kib(info.memory)),
         ("MemFree:", kib(free)),
@@ -1046,7 +1104,9 @@ fn meminfo(info: &SystemInfo) -> Vec<u8> {
         ("SwapCached:", 0),
         ("SwapTotal:", 0),
         ("SwapFree:", 0),
+        ("AnonPages:", kib(info.resident)),
         ("Shmem:", kib(info.used)),
+        ("SReclaimable:", 0),
     ];
     let mut out = String::new();
     for (label, value) in rows {
@@ -1108,15 +1168,23 @@ fn ticks(time: Timespec) -> i64 {
 }
 
 fn stat(boot: Timespec, info: &SystemInfo) -> Vec<u8> {
-    let idle = ticks(info.uptime);
-    let mut out = format!("cpu  0 0 0 {} 0 0 0 0 0 0\n", idle * i64::from(info.cpus));
+    // The kernel does not know which CPU ran what: each has an even share.
+    let (user, idle) = info.cpu_ticks();
+    let cpus = i64::from(info.cpus.max(1));
+    let mut out = format!("cpu  {user} 0 0 {idle} 0 0 0 0 0 0\n");
     for cpu in 0..info.cpus {
-        writeln!(out, "cpu{cpu} 0 0 0 {idle} 0 0 0 0 0 0").expect("write to string");
+        writeln!(
+            out,
+            "cpu{cpu} {} 0 0 {} 0 0 0 0 0 0",
+            user / cpus,
+            idle / cpus
+        )
+        .expect("write to string");
     }
     write!(
         out,
-        "intr 0\nctxt 0\nbtime {}\nprocesses {}\nprocs_running 1\nprocs_blocked 0\n",
-        boot.tv_sec, info.processes
+        "intr 0\nctxt 0\nbtime {}\nprocesses {}\nprocs_running {}\nprocs_blocked 0\n",
+        boot.tv_sec, info.last_id, info.running
     )
     .expect("write to string");
     out.into_bytes()
@@ -1125,7 +1193,7 @@ fn stat(boot: Timespec, info: &SystemInfo) -> Vec<u8> {
 fn uptime(info: &SystemInfo) -> Vec<u8> {
     let hundredths = |time: Timespec| (time.tv_sec, time.tv_nsec / 10_000_000);
     let (secs, frac) = hundredths(info.uptime);
-    let idle = ticks(info.uptime) * i64::from(info.cpus);
+    let (_, idle) = info.cpu_ticks();
     format!(
         "{secs}.{frac:02} {}.{:02}\n",
         idle / USER_HZ,

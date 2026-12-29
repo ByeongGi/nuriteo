@@ -8779,6 +8779,55 @@
         }
       ],
       "ret": "zero"
+    },
+    {
+      "name": "nuriteo_set_comm",
+      "nr": 32784,
+      "extension": true,
+      "status": "implemented",
+      "doc": "prctl PR_SET_NAME, whose name is in the memory of the caller: names the calling thread with the first 15 bytes of name. The name of a process, which /proc/<pid>/comm, stat and status read, is that of its first thread",
+      "args": [
+        {
+          "name": "name",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "name"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_get_comm",
+      "nr": 32785,
+      "extension": true,
+      "status": "implemented",
+      "doc": "prctl PR_GET_NAME: writes the name of the calling thread and a zero byte to buf and returns the bytes written; ERANGE when buf is too short",
+      "args": [
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "size"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        }
+      ],
+      "ret": "count"
     }
   ]
 }

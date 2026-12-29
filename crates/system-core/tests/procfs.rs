@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{Session, catch, cstr, errno, ignore, tgkill};
+use common::{Session, call, catch, cstr, errno, ignore, len, tgkill};
 use system_core::abi::{Errno, FrameBuilder, SpawnBlock, at, nr, open, signal as sig};
 use system_core::host::TestHost;
 use system_core::wait::{Slot, SysOutcome};
@@ -446,6 +446,156 @@ fn mounts_lists_the_mount_table_and_proc_mounts_links_to_it() {
     );
 }
 
+/// The image of a process that runs a program, as against one the host drives itself.
+fn program_image() -> ProcessImage {
+    ProcessImage {
+        path: b"/bin/prog".to_vec(),
+        argv: vec![b"prog".to_vec()],
+        ..ProcessImage::default()
+    }
+}
+
+#[test]
+fn the_system_counts_the_memory_and_the_time_of_programs() {
+    let mut session = Session::new();
+    let parent = Pid::from_raw(session.task.as_u32());
+    let value = |text: &str, key: &str| -> u64 {
+        let line = text.lines().find(|line| line.starts_with(key)).expect(key);
+        let number = line[key.len()..].trim().trim_end_matches(" kB");
+        number.parse().expect(line)
+    };
+    // The caller is driven by the host: nothing has run a program yet.
+    let before = text(&mut session, "/proc/stat");
+    assert!(before.starts_with("cpu  0 0 0 "), "{before}");
+    assert_eq!(value(&before, "procs_running"), 0);
+    let total = value(&text(&mut session, "/proc/meminfo"), "MemTotal:");
+    assert_eq!(
+        value(&text(&mut session, "/proc/meminfo"), "MemFree:"),
+        total
+    );
+
+    let program = session
+        .kernel
+        .create_process(parent, program_image())
+        .expect("a child");
+    let mut tell = FrameBuilder::new(nr::NURITEO_MEMORY, 1);
+    tell.arg(0, 8 << 20).arg(1, 4 << 20);
+    assert_eq!(call(&mut session.kernel, program, &tell).0, 0);
+    let meminfo = text(&mut session, "/proc/meminfo");
+    assert_eq!(value(&meminfo, "AnonPages:"), 4096);
+    assert_eq!(value(&meminfo, "MemFree:"), total - 4096);
+    assert_eq!(value(&meminfo, "MemAvailable:"), total - 4096);
+
+    // The program has no call parked: it runs while the clock goes on.
+    session.advance(5 * SEC);
+    let stat = text(&mut session, "/proc/stat");
+    let cpu: Vec<u64> = stat
+        .lines()
+        .next()
+        .expect("the cpu line")
+        .split_whitespace()
+        .skip(1)
+        .map(|field| field.parse().expect("a number"))
+        .collect();
+    let (user, idle) = (cpu[0], cpu[3]);
+    assert!((500..510).contains(&user), "{stat}");
+    assert_eq!(value(&stat, "procs_running"), 1);
+    let uptime = text(&mut session, "/proc/uptime");
+    let (up, _) = uptime.split_once(' ').expect("two numbers");
+    let up: f64 = up.parse().expect("seconds");
+    let all = f64::from(TestHost::CPUS) * up * 100.0;
+    // The two files are read one after the other, a little apart.
+    #[expect(clippy::cast_precision_loss, reason = "small counts")]
+    let counted = (user + idle) as f64;
+    assert!(counted <= all && counted > all * 0.9, "{counted} of {all}");
+    // Five seconds of one thread: the first average is 1 - e^(-5/60).
+    let loadavg = text(&mut session, "/proc/loadavg");
+    assert!(loadavg.starts_with("0.08 0.02 0.01 2/2 "), "{loadavg}");
+
+    // What a program used stays counted when it is gone.
+    let mut exit = FrameBuilder::new(nr::EXIT_GROUP, 1);
+    exit.arg(0, 0);
+    let _ = session.kernel.submit(program, Slot::Sync, exit.build());
+    let mut wait = FrameBuilder::new(nr::WAIT4, 1);
+    wait.arg(0, -1).output(1, 4).arg(2, 0);
+    let _ = session.run(&wait);
+    let after = text(&mut session, "/proc/stat");
+    let gone: u64 = after
+        .split_whitespace()
+        .nth(1)
+        .expect("user")
+        .parse()
+        .expect("a number");
+    assert!(gone >= user, "{after}");
+    assert_eq!(value(&after, "procs_running"), 0);
+    assert_eq!(value(&text(&mut session, "/proc/meminfo"), "AnonPages:"), 0);
+}
+
+#[test]
+fn a_process_is_named_as_it_was_called_and_a_thread_as_it_names_itself() {
+    let mut session = Session::new();
+    // The host's own process has no image: the name of old.
+    assert_eq!(text(&mut session, "/proc/self/comm"), "init\n");
+    let get = |session: &mut Session| {
+        let mut frame = FrameBuilder::new(nr::NURITEO_GET_COMM, 1);
+        frame.output(0, 16).arg(1, 16);
+        let (ret, mut name) = session.run(&frame);
+        name.truncate(usize::try_from(ret).expect("a count"));
+        (ret, String::from_utf8(name).expect("utf8"))
+    };
+    assert_eq!(get(&mut session), (5, "init\0".to_owned()));
+    let set = |session: &mut Session, name: &[u8]| {
+        let mut frame = FrameBuilder::new(nr::NURITEO_SET_COMM, 1);
+        frame.input(0, name).arg(1, len(name.len()));
+        session.ret(&frame)
+    };
+    assert_eq!(set(&mut session, b"a-name-of-more-than-fifteen"), 0);
+    assert_eq!(text(&mut session, "/proc/self/comm"), "a-name-of-more-\n");
+    assert_eq!(get(&mut session), (16, "a-name-of-more-\0".to_owned()));
+    // What follows a zero byte is not of the name.
+    assert_eq!(set(&mut session, b"short\0rest"), 0);
+    assert_eq!(get(&mut session).1, "short\0");
+    let me = session.task.as_u32();
+    let stat = text(&mut session, "/proc/self/stat");
+    assert!(stat.starts_with(&format!("{me} (short) ")), "{stat}");
+    let status = text(&mut session, "/proc/self/status");
+    assert!(status.starts_with("Name:\tshort\n"), "{status}");
+    // A buffer too short for the name and its zero byte.
+    let mut short = FrameBuilder::new(nr::NURITEO_GET_COMM, 1);
+    short.output(0, 5).arg(1, 5);
+    assert_eq!(session.ret(&short), errno(Errno::ERANGE));
+
+    // A thread begins with the name of the one that made it, and its own name is not the
+    // process's.
+    let thread = session
+        .kernel
+        .create_thread(session.task)
+        .expect("a thread");
+    let mut frame = FrameBuilder::new(nr::NURITEO_GET_COMM, 1);
+    frame.output(0, 16).arg(1, 16);
+    assert_eq!(
+        call(&mut session.kernel, thread, &frame).1[..6],
+        *b"short\0"
+    );
+    let mut rename = FrameBuilder::new(nr::NURITEO_SET_COMM, 1);
+    rename.input(0, b"worker").arg(1, 6);
+    assert_eq!(call(&mut session.kernel, thread, &rename).0, 0);
+    assert_eq!(
+        call(&mut session.kernel, thread, &frame).1[..7],
+        *b"worker\0"
+    );
+    assert_eq!(text(&mut session, "/proc/self/comm"), "short\n");
+
+    // A fork's child is named as the thread that forked.
+    let mut fork = FrameBuilder::new(nr::NURITEO_FORK, 1);
+    fork.arg(0, 0);
+    let child = session.ret(&fork);
+    assert_eq!(
+        text(&mut session, &format!("/proc/{child}/comm")),
+        "short\n"
+    );
+}
+
 #[test]
 fn loadavg_uptime_and_meminfo_parse_as_procps_reads_them() {
     let mut session = Session::new();
@@ -459,6 +609,10 @@ fn loadavg_uptime_and_meminfo_parse_as_procps_reads_them() {
         session.kernel.submit(sleeper, Slot::Sync, read),
         SysOutcome::Blocked
     );
+    let program = session
+        .kernel
+        .create_process(parent, program_image())
+        .expect("a child");
     let loadavg = text(&mut session, "/proc/loadavg");
     let fields: Vec<&str> = loadavg.trim_end().split(' ').collect();
     assert_eq!(fields.len(), 5, "{loadavg:?}");
@@ -470,10 +624,11 @@ fn loadavg_uptime_and_meminfo_parse_as_procps_reads_them() {
         );
     }
     assert_eq!(
-        fields[3], "1/2",
-        "the caller runs and the sleeper does not; in-kernel init has no thread"
+        fields[3], "2/3",
+        "the caller and the program have no call parked and the sleeper has; in-kernel init \
+         has no thread"
     );
-    assert_eq!(fields[4], sleeper.as_u32().to_string(), "the last pid used");
+    assert_eq!(fields[4], program.as_u32().to_string(), "the last pid used");
 
     let meminfo = text(&mut session, "/proc/meminfo");
     let keys: Vec<&str> = meminfo

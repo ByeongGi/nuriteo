@@ -45,3 +45,92 @@ impl CpuClock {
             .map_or(self.banked, |since| add(self.banked, remaining(now, since)))
     }
 }
+
+/// The load averages: how many threads ran, damped over one, five and fifteen minutes.
+///
+/// Linux counts the runnable threads every five seconds and folds the count into each average
+/// (`calc_load`). The kernel has no clock that calls it, so it folds when a thread's state
+/// changes and when the averages are read, for every five seconds gone by since it last did:
+/// between two changes the count is the same, so nothing is lost by folding late.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Load {
+    averages: [f64; 3],
+    /// The end of the last five seconds folded in.
+    at: Timespec,
+}
+
+/// `LOAD_FREQ`: the seconds between two counts.
+const LOAD_GAP: i64 = 5;
+/// The seconds each average is damped over.
+const LOAD_SPANS: [f64; 3] = [60.0, 300.0, 900.0];
+
+impl Load {
+    pub(crate) fn started(now: Timespec) -> Self {
+        Self {
+            averages: [0.0; 3],
+            at: now,
+        }
+    }
+
+    /// Whether five seconds have gone by since the last count.
+    pub(crate) fn is_due(&self, now: Timespec) -> bool {
+        now.tv_sec - self.at.tv_sec >= LOAD_GAP && remaining(now, self.at).tv_sec >= LOAD_GAP
+    }
+
+    /// Folds in `running` threads for every five seconds between the last count and `now`.
+    pub(crate) fn fold(&mut self, now: Timespec, running: usize) {
+        let counts = remaining(now, self.at).tv_sec / LOAD_GAP;
+        if counts <= 0 {
+            return;
+        }
+        self.at.tv_sec += counts * LOAD_GAP;
+        // Both are far below 2^52, where a float holds every whole number.
+        #[expect(clippy::cast_precision_loss, reason = "small counts")]
+        let (seconds, running) = ((counts * LOAD_GAP) as f64, running as f64);
+        for (average, span) in self.averages.iter_mut().zip(LOAD_SPANS) {
+            let kept = (-seconds / span).exp();
+            *average = *average * kept + running * (1.0 - kept);
+        }
+    }
+
+    /// The averages at `now`, with `running` threads since the last count.
+    pub(crate) fn averages(&self, now: Timespec, running: usize) -> [f64; 3] {
+        let mut load = *self;
+        load.fold(now, running);
+        load.averages
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(seconds: i64) -> Timespec {
+        Timespec {
+            tv_sec: seconds,
+            tv_nsec: 0,
+        }
+    }
+
+    #[test]
+    fn a_thread_that_runs_brings_the_averages_toward_one() {
+        let mut load = Load::started(at(0));
+        assert!(!load.is_due(at(4)));
+        assert!(load.is_due(at(5)));
+        load.fold(at(60), 1);
+        let [one, five, fifteen] = load.averages(at(60), 1);
+        // After a minute the one-minute average is 1 - 1/e.
+        assert!((one - 0.632).abs() < 0.001, "{one}");
+        assert!(five < one && fifteen < five);
+        // Folding once for a long while is folding every five seconds of it.
+        let mut stepped = Load::started(at(0));
+        for second in (5..=60).step_by(5) {
+            stepped.fold(at(second), 1);
+        }
+        assert!((stepped.averages(at(60), 1)[0] - one).abs() < 1e-9);
+        // Idle, it falls again; less than five seconds more change nothing.
+        let later = load.averages(at(600), 0);
+        assert!(later[0] < 0.001 && later[2] > 0.03, "{later:?}");
+        assert_eq!(load.averages(at(64), 9), load.averages(at(60), 1));
+    }
+}

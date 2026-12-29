@@ -164,6 +164,9 @@ const CLOCK_REALTIME = 0;
 const CLOCK_MONOTONIC = 1;
 const PR_GET_PDEATHSIG = 2;
 const PR_SET_NAME = 15;
+const PR_GET_NAME = 16;
+/** `TASK_COMM_LEN`: the bytes of a thread's name and its zero byte. */
+const COMM_SIZE = 16;
 const PR_SET_SECCOMP = 22;
 const SECCOMP_MODE_STRICT = 1;
 const SECCOMP_MODE_FILTER = 2;
@@ -618,7 +621,6 @@ export class ElfHost {
     );
   }
 
-  /** Says once, when the program asked to be told, that it made call `nr`, which the kernel lacks. */
   /**
    * Tells the kernel of a refusal made here, for `/proc/unsupported`: `kind` 0 is a system
    * call and 1 an `ioctl` request, and the arguments are the call's as the program gave them.
@@ -644,6 +646,7 @@ export class ElfHost {
     this.invoke(NR.nuriteo_memory, [usage[0], usage[1]]);
   }
 
+  /** Says once, when the program asked to be told, that it made call `nr`, which the kernel lacks. */
   #missing(nr: number): void {
     this.unsupported(0, nr);
     if (!this.space.reportCalls || this.#reported.has(nr)) return;
@@ -2897,7 +2900,18 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     NR.prctl,
     (host) => {
       const option = host.int(0);
-      if (option === PR_SET_NAME) return 0;
+      if (option === PR_SET_NAME) {
+        // The name is in the memory of the program: the kernel takes what comes before a zero byte.
+        const name = host.cstring(host.ptr(1)).subarray(0, COMM_SIZE);
+        return host.invoke(NR.nuriteo_set_comm, [input(name), name.length]);
+      }
+      if (option === PR_GET_NAME) {
+        const at = host.span(host.ptr(1), COMM_SIZE);
+        const name = host.take(NR.nuriteo_get_comm, [output(COMM_SIZE), COMM_SIZE]);
+        at.fill(0);
+        at.set(name);
+        return 0;
+      }
       if (option === PR_GET_PDEATHSIG) {
         // The kernel returns the signal; Linux stores it where the second argument points.
         const at = host.fields(host.ptr(1), 4);

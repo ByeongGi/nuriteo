@@ -1172,7 +1172,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 228 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 230 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1403,6 +1403,8 @@ export type Sys = {
   nuriteo_auxv(auxv: Uint8Array): void;
   nuriteo_unsupported(kind: number, number: number, args: Uint8Array): void;
   nuriteo_memory(size: number, resident: number): void;
+  nuriteo_set_comm(name: Uint8Array): void;
+  nuriteo_get_comm(size: number): Uint8Array;
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -3027,5 +3029,21 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     32783,
     (_room, [size, resident]) => [size, resident],
     () => undefined
+  ),
+  nuriteo_set_comm: spec<Sys["nuriteo_set_comm"]>(
+    32784,
+    (room, [name]) => {
+      const name_ = fitBytes(name, room);
+      return [input(name_), name_.byteLength];
+    },
+    () => undefined
+  ),
+  nuriteo_get_comm: spec<Sys["nuriteo_get_comm"]>(
+    32785,
+    (room, [size]) => {
+      const size_ = fit(size, room);
+      return [output(size_), size_];
+    },
+    (result) => written(result, 0)
   )
 };

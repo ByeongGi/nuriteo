@@ -1971,6 +1971,82 @@ static int own_memory(void) {
   return 0;
 }
 
+/* The first line of a file, without its newline. */
+static void first_line(const char *path, char *line, size_t size) {
+  line[0] = '\0';
+  FILE *file = fopen(path, "r");
+  if (file == NULL) return;
+  if (fgets(line, (int)size, file) == NULL) line[0] = '\0';
+  fclose(file);
+  line[strcspn(line, "\n")] = '\0';
+}
+
+/* A thread reads the name it began with, then names itself. */
+static void *names_itself(void *arg) {
+  char *names = arg;
+  prctl(PR_GET_NAME, names);
+  prctl(PR_SET_NAME, "a-thread");
+  prctl(PR_GET_NAME, names + 16);
+  return NULL;
+}
+
+/* The name of a thread and of a process: what exec called it, and what PR_SET_NAME makes it. */
+static int own_comm(int shown) {
+  char name[16] = "", file[64] = "", stat[256] = "";
+  if (shown) {
+    prctl(PR_GET_NAME, name);
+    first_line("/proc/self/comm", file, sizeof file);
+    printf("called by a link: %s, and its file says %s\n", name, file);
+    return 0;
+  }
+  char exe[4096];
+  ssize_t length = readlink("/proc/self/exe", exe, sizeof exe - 1);
+  if (length < 0) return 1;
+  exe[length] = '\0';
+  const char *link = "/tmp/called-by-a-long-name";
+  unlink(link);
+  if (symlink(exe, link) != 0) return 1;
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    execl(link, "another-name", "comm", "shown", (char *)NULL);
+    _exit(127);
+  }
+  waitpid(child, NULL, 0);
+  unlink(link);
+
+  int set = prctl(PR_SET_NAME, "renamed");
+  prctl(PR_GET_NAME, name);
+  first_line("/proc/self/comm", file, sizeof file);
+  first_line("/proc/self/stat", stat, sizeof stat);
+  char *open = strchr(stat, '('), *close = strrchr(stat, ')');
+  if (open != NULL && close != NULL) *close = '\0';
+  printf("PR_SET_NAME: %d, then %s; comm says %s and stat %s\n", set, name, file, open == NULL ? "?" : open + 1);
+
+  prctl(PR_SET_NAME, "a-name-of-more-than-fifteen");
+  prctl(PR_GET_NAME, name);
+  printf("a long name is cut: %s\n", name);
+
+  char names[32] = "";
+  pthread_t thread;
+  pthread_create(&thread, NULL, names_itself, names);
+  pthread_join(thread, NULL);
+  prctl(PR_GET_NAME, name);
+  first_line("/proc/self/comm", file, sizeof file);
+  printf("a thread begins as %s and names itself %s; the first is still %s, comm %s\n", names, names + 16, name, file);
+
+  fflush(stdout);
+  child = fork();
+  if (child == 0) {
+    prctl(PR_GET_NAME, name);
+    printf("a fork's child: %s\n", name);
+    fflush(stdout);
+    _exit(0);
+  }
+  waitpid(child, NULL, 0);
+  return 0;
+}
+
 static int use_limits(void) {
   struct sigaction action = {.sa_handler = on_limit};
   sigaction(SIGXFSZ, &action, NULL);
@@ -2518,6 +2594,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "seccomp") == 0) return seccomp_modes();
   if (strcmp(mode, "maps") == 0) return own_maps();
   if (strcmp(mode, "memory") == 0) return own_memory();
+  if (strcmp(mode, "comm") == 0) return own_comm(argc > 2);
   if (strcmp(mode, "unsupported") == 0) return unsupported_calls();
   if (strcmp(mode, "perf") == 0) return perf_counters();
   if (strcmp(mode, "auxv") == 0) return own_auxv();

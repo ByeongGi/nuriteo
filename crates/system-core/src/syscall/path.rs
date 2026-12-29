@@ -161,6 +161,29 @@ impl Cx<'_> {
         Ok(0)
     }
 
+    /// `nuriteo_set_comm`: `PR_SET_NAME`, which names the calling thread. Linux takes the bytes
+    /// before the first zero and silently keeps 15 of them.
+    pub(super) fn set_comm(&mut self, name: &[u8]) -> SysResult {
+        let end = name
+            .iter()
+            .position(|byte| *byte == 0)
+            .unwrap_or(name.len());
+        let name = &name[..end.min(crate::task::COMM_MAX)];
+        self.me_mut().comm = Some(name.to_vec());
+        Ok(0)
+    }
+
+    /// `nuriteo_get_comm`: `PR_GET_NAME`, the name of the calling thread and its zero byte.
+    pub(super) fn get_comm(&mut self, buf: &mut [u8]) -> SysResult {
+        let name = self.tasks.comm_of(self.task);
+        if name.len() + 1 > buf.len() {
+            return Err(Errno::ERANGE);
+        }
+        buf[..name.len()].copy_from_slice(&name);
+        buf[name.len()] = 0;
+        Ok(count(name.len() + 1))
+    }
+
     /// `nuriteo_memory`: what the caller's runner has mapped for its program.
     pub(super) fn set_memory(&mut self, size: i64, resident: i64) -> SysResult {
         let size = u64::try_from(size).map_err(|_| Errno::EINVAL)?;
