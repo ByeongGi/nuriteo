@@ -216,10 +216,19 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 | `/` | 프로젝트, `node_modules`, 홈 디렉터리, `/usr`, `/etc`, `/bin` | 영속 저장소(6.4절) |
 | `/tmp` | 임시 파일. 모드 1777 | 메모리. 부팅마다 빈다 |
 | `/dev` | `null`, `zero`, `full`, `random`, `urandom`, `tty`, `ptmx`, `pts/`, `shm/`(모드 1777), 심볼릭 링크 `fd`, `stdin`, `stdout`, `stderr` | 메모리(devtmpfs) |
-| `/proc` | `cpuinfo`, `loadavg`, `meminfo`, `stat`, `uptime`, `version`, `mounts`, `filesystems`, `unsupported`, `self`, `net/dev`, `sys/` 아래의 값들, 그리고 pid마다 `cmdline`, `auxv`, `cwd`, `environ`, `exe`, `fd`, `maps`, `mounts`, `stat`, `statm`, `status` | 합성 |
+| `/proc` | `cpuinfo`, `loadavg`, `meminfo`, `stat`, `uptime`, `version`, `mounts`, `filesystems`, `unsupported`, `self`, `net/dev`, `sys/` 아래의 값들, 그리고 pid마다 `cmdline`, `comm`, `auxv`, `cwd`, `environ`, `exe`, `fd`, `maps`, `mounts`, `stat`, `statm`, `status` | 합성 |
 | `/sys` | `devices/system/cpu/`의 `online`, `possible`, `present` | 합성(sysfs) |
 
 `/proc/unsupported`는 Linux에 없는 이 커널의 파일이다. 프로그램이 청했으나 커널에 없는 것을 프로세스별로 센다(`task/unsupported.rs`). 없는 시스템 콜(`ENOSYS`), 모르는 `ioctl` 요청, 모르는 `fcntl` 명령, 모르는 `prctl` 옵션이 대상이다. 한 줄에 pid, 프로그램 이름, 종류, 번호, 시스템 콜 이름(없으면 `-`), 횟수, 마지막 호출의 인자 여섯 개가 온다. 프로세스가 끝나도 줄은 남고, 4096줄을 넘으면 넘친 횟수만 센다. riscv64 실행기가 스스로 거절한 호출은 `nuriteo_unsupported`로 알린다.
+
+프로세스의 이름(`comm`)은 Linux처럼 `exec`가 부른 경로의 마지막 성분 15바이트다. 심볼릭 링크로 부르면 링크의 이름이고(`/bin/ps`가 busybox를 가리켜도 `ps`), `#!` 스크립트는 스크립트 파일의 이름이다. `/proc/<pid>/exe`는 실제로 실행되는 파일을 가리킨다. `PR_SET_NAME`은 부른 스레드의 이름을 바꾸고 `PR_GET_NAME`은 그것을 읽는다. 이름이 프로그램의 메모리에 있어서 riscv64 실행기가 `nuriteo_set_comm`과 `nuriteo_get_comm`으로 넘긴다. 스레드는 자기를 만든 스레드의 이름으로 시작하고, fork한 자식은 fork한 스레드의 이름을 받는다. `/proc/<pid>/comm`, `stat`, `status`의 이름은 프로세스의 첫 스레드의 것이다. `comm` 파일에 쓰는 것은 없다.
+
+시스템 전체의 값은 프로그램만 센다. 호스트가 직접 만들어 스스로 부리는 프로세스(이미지가 없다)는 클라이언트가 쉬는 동안에도 커널에 걸린 호출이 없어서 커널이 보기에는 늘 도는 것처럼 보인다. 그래서 다음 값에서는 뺀다.
+
+- `/proc/stat`의 `cpu` 줄: 사용자 시간은 프로그램들이 쓴 CPU 시간의 합이고(거둔 프로세스의 것도 남는다), 나머지가 idle이다. 어느 CPU가 돌렸는지는 모르므로 CPU마다 똑같이 나눈다. `procs_running`은 지금 도는 프로그램 스레드 수다. `/proc/uptime`의 idle도 같은 계산이다.
+- load average(`/proc/loadavg`, `sysinfo`의 `loads`): 도는 프로그램 스레드 수를 1분, 5분, 15분으로 감쇠한 평균이다. Linux는 5초마다 세는데 커널에는 주기적으로 부르는 시계가 없다. 그래서 스레드의 상태가 바뀔 때와 값을 읽을 때, 지난 5초 구간들을 한꺼번에 접는다. 두 변화 사이에는 수가 같으므로 늦게 접어도 값은 같다. 다만 호출 없이 계산만 하는 스레드가 생기거나 끝난 시점은 다음 변화 때 반영된다.
+- `/proc/loadavg`의 넷째 항목은 예외다. 걸린 호출이 없는 스레드 수와 전체 스레드 수이고, 호스트가 부리는 것도 센다.
+- `/proc/meminfo`와 `sysinfo`의 남은 메모리: 전체에서 메모리 파일시스템의 파일과, 실행기들이 알린 상주 바이트의 합(`AnonPages`)을 뺀 값이다.
 
 프로세스의 메모리 값(`stat`의 `vsize`와 `rss`, `statm`, `status`의 `Vm*`)은 실행기가 알린다. 주소 공간은 실행기의 것이어서, riscv64 실행기가 매핑이 64 KiB 넘게 달라질 때마다 `nuriteo_memory`로 매핑한 바이트와 그 가운데 예약만 한 것이 아닌 바이트를 알린다. 에뮬레이터는 페이지를 건드렸는지 세지 않으므로 접근할 수 있게 매핑한 것을 모두 상주로 본다. Linux의 RSS보다 클 수 있다. 실행기가 알리지 않는 프로그램(riscv64가 아닌 것)은 명목값(64 MiB, 16 MiB)이다.
 

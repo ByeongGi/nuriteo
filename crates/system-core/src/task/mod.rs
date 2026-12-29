@@ -86,6 +86,15 @@ pub enum ImageKind {
     Elf,
 }
 
+/// `TASK_COMM_LEN` less its zero byte: the bytes of a thread's name.
+pub(crate) const COMM_MAX: usize = 15;
+
+/// The name Linux gives what runs `path`: its last component, at most 15 bytes.
+pub(crate) fn comm_of_path(path: &[u8]) -> Vec<u8> {
+    let base = path.rsplit(|byte| *byte == b'/').next().unwrap_or(path);
+    base[..base.len().min(COMM_MAX)].to_vec()
+}
+
 /// What a new process runs: the program the runner loads and its argument and environment
 /// vectors, after `#!` lines are applied.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -405,6 +414,10 @@ pub(crate) struct Process {
     /// The bytes its runner has mapped for it, and those of them not only reserved; `None`
     /// for a program whose runner does not tell.
     pub(crate) memory: Option<(u64, u64)>,
+    /// The name its last exec gave it: the last component of the path as it was called, which
+    /// a symbolic link or a `#!` line makes differ from the file that runs. `None` for a
+    /// process the host started.
+    pub(crate) name: Option<Vec<u8>>,
     /// CPU time of the children this process waited for, and of theirs: `cutime`.
     pub(crate) children_cpu: Timespec,
     pub(crate) timers: timer::Timers,
@@ -413,12 +426,21 @@ pub(crate) struct Process {
 impl Process {
     /// The command name Linux keeps: the executable's base name, at most 15 bytes.
     pub(crate) fn comm(&self) -> Vec<u8> {
+        if let Some(name) = &self.name {
+            return name.clone();
+        }
         let path = Some(self.image.path.as_slice())
             .filter(|path| !path.is_empty())
             .or_else(|| self.image.argv.first().map(Vec::as_slice))
             .unwrap_or(b"init");
-        let base = path.rsplit(|byte| *byte == b'/').next().unwrap_or(path);
-        base[..base.len().min(15)].to_vec()
+        comm_of_path(path)
+    }
+
+    /// Whether the process runs a program. One the host made and drives itself has no image:
+    /// the kernel cannot see when such a client is idle, so the load and the CPU time of the
+    /// system leave it out.
+    pub(crate) fn runs_a_program(&self) -> bool {
+        !self.image.path.is_empty()
     }
 
     pub(crate) fn is_zombie(&self) -> bool {
@@ -447,6 +469,9 @@ pub(crate) struct Task {
     pub(crate) seccomp: seccomp::Seccomp,
     /// The Landlock layers the task restricted itself with.
     pub(crate) landlock: landlock::Domain,
+    /// The name the thread gave itself (`PR_SET_NAME`) or began with: that of the thread that
+    /// made it. `None` is the name of its process's image.
+    pub(crate) comm: Option<Vec<u8>>,
 }
 
 impl Task {
@@ -466,6 +491,7 @@ impl Task {
             sched: crate::syscall::sched::Sched::default(),
             seccomp: seccomp::Seccomp::Off,
             landlock: landlock::Domain::default(),
+            comm: None,
         }
     }
 }
@@ -477,6 +503,10 @@ pub(crate) struct Tasks {
     next: u32,
     /// What programs asked for that the kernel does not have.
     pub(crate) unsupported: unsupported::Log,
+    /// The load averages.
+    load: cpu::Load,
+    /// The CPU time of the processes that are gone: reaped, with every thread ended.
+    gone_cpu: Timespec,
 }
 
 impl Tasks {
@@ -487,6 +517,8 @@ impl Tasks {
             tasks: BTreeMap::new(),
             next: 1,
             unsupported: unsupported::Log::default(),
+            load: cpu::Load::started(start),
+            gone_cpu: Timespec::default(),
         };
         let pid = tasks.allocate();
         tasks.processes.insert(
@@ -521,6 +553,7 @@ impl Tasks {
                 ended_parks: 0,
                 auxv: Rc::from([]),
                 memory: None,
+                name: None,
                 children_cpu: Timespec::default(),
                 timers: timer::Timers::default(),
             },
@@ -537,6 +570,7 @@ impl Tasks {
     /// Adds a single-task child of `parent` in its process group and session, with its cwd,
     /// umask, user, and limits, the given descriptors, signal table, and mask.
     pub(crate) fn spawn(&mut self, parent: Pid, child: Child) -> TaskId {
+        self.count_load(child.start);
         let pid = self.allocate();
         let from = self.processes.get_mut(&parent).expect("the parent exists");
         from.children.push(pid);
@@ -575,6 +609,7 @@ impl Tasks {
             ended_parks: 0,
             auxv: child.auxv,
             memory: child.memory,
+            name: child.name,
             children_cpu: Timespec::default(),
             timers: timer::Timers::default(),
         };
@@ -588,6 +623,7 @@ impl Tasks {
 
     /// Adds a task to the process `pid` with `mask`; task ids and pids share one number space.
     pub(crate) fn add_task(&mut self, pid: Pid, mask: SigSet, now: Timespec) -> TaskId {
+        self.count_load(now);
         let id = TaskId(self.allocate().0);
         self.tasks.insert(id, Task::new(pid, mask, now));
         self.processes
@@ -601,6 +637,7 @@ impl Tasks {
     /// Removes a task, keeping its CPU time in its process; returns whether the process has no
     /// task left.
     pub(crate) fn remove_task(&mut self, task: TaskId, now: Timespec) -> bool {
+        self.count_load(now);
         let Some(removed) = self.tasks.remove(&task) else {
             return false;
         };
@@ -625,7 +662,10 @@ impl Tasks {
         number: u64,
         args: [i64; 6],
     ) {
-        let comm = self.get(pid).map(Process::comm).unwrap_or_default();
+        let comm = self
+            .get(pid)
+            .map(|process| self.comm(process))
+            .unwrap_or_default();
         let args = args.map(i64::cast_unsigned);
         self.unsupported
             .note(pid.as_u32(), &comm, kind, number, args);
@@ -655,6 +695,9 @@ impl Tasks {
     /// Drops a reaped zombie from the table and from its parent's children.
     pub(crate) fn remove(&mut self, pid: Pid) -> Option<Process> {
         let process = self.processes.remove(&pid)?;
+        if process.runs_a_program() {
+            self.gone_cpu = crate::time::add(self.gone_cpu, process.ended_cpu);
+        }
         if let Some(parent) = self.processes.get_mut(&process.parent) {
             parent.children.retain(|child| *child != pid);
         }
@@ -695,6 +738,73 @@ impl Tasks {
         self.next - 1
     }
 
+    /// How many threads run a program now: not parked, of a process that is neither stopped
+    /// nor ended.
+    pub(crate) fn running(&self) -> usize {
+        self.tasks
+            .values()
+            .filter(|task| !task.cpu.is_parked())
+            .filter_map(|task| self.get(task.pid))
+            .filter(|process| process.life == Life::Running && process.runs_a_program())
+            .count()
+    }
+
+    /// Counts the running threads into the load averages when five seconds have gone by.
+    /// Called before a thread's state changes, so the count is that of the time gone by.
+    pub(crate) fn count_load(&mut self, now: Timespec) {
+        if self.load.is_due(now) {
+            let running = self.running();
+            self.load.fold(now, running);
+        }
+    }
+
+    /// The load averages over one, five and fifteen minutes.
+    pub(crate) fn load(&self, now: Timespec) -> [f64; 3] {
+        self.load.averages(now, self.running())
+    }
+
+    /// The CPU time programs have used since boot.
+    pub(crate) fn busy(&self, now: Timespec) -> Timespec {
+        self.processes
+            .values()
+            .filter(|process| process.runs_a_program())
+            .fold(self.gone_cpu, |sum, process| {
+                crate::time::add(sum, self.cpu_time(process, now))
+            })
+    }
+
+    /// The bytes the runners of live processes hold for their programs, as they told.
+    pub(crate) fn resident(&self) -> u64 {
+        self.processes
+            .values()
+            .filter(|process| !process.is_zombie())
+            .filter_map(|process| process.memory)
+            .map(|(_, resident)| resident)
+            .sum()
+    }
+
+    /// The name of a thread: its own, or that of its process's image; at most 15 bytes.
+    pub(crate) fn comm_of(&self, task: TaskId) -> Vec<u8> {
+        let Some(entry) = self.task(task) else {
+            return Vec::new();
+        };
+        entry
+            .comm
+            .clone()
+            .or_else(|| self.get(entry.pid).map(Process::comm))
+            .unwrap_or_default()
+    }
+
+    /// The name of a process: that of its first thread.
+    pub(crate) fn comm(&self, process: &Process) -> Vec<u8> {
+        process
+            .tasks
+            .first()
+            .and_then(|task| self.task(*task))
+            .and_then(|task| task.comm.clone())
+            .unwrap_or_else(|| process.comm())
+    }
+
     /// CPU time of every thread of `process`, the ended ones included.
     pub(crate) fn cpu_time(&self, process: &Process, now: Timespec) -> Timespec {
         process
@@ -725,4 +835,6 @@ pub(crate) struct Child {
     pub(crate) auxv: Rc<[u8]>,
     /// What its runner has mapped: its parent's for a fork.
     pub(crate) memory: Option<(u64, u64)>,
+    /// The name of the process: its parent's for a fork.
+    pub(crate) name: Option<Vec<u8>>,
 }

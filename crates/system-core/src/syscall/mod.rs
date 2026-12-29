@@ -387,6 +387,8 @@ impl Cx<'_> {
             Syscall::NuriteoSeccomp(a) => cx.seccomp_check(a.data),
             Syscall::NuriteoAuxv(a) => cx.set_auxv(a.auxv),
             Syscall::NuriteoMemory(a) => cx.set_memory(a.size, a.resident),
+            Syscall::NuriteoSetComm(a) => cx.set_comm(a.name),
+            Syscall::NuriteoGetComm(a) => cx.get_comm(a.buf),
             Syscall::NuriteoUnsupported(a) => cx.unsupported(a.kind, a.number, a.args),
             Syscall::PerfEventOpen(a) => {
                 cx.perf_event_open(a.attr, a.pid, a.cpu, a.group_fd, a.flags)
@@ -514,12 +516,24 @@ impl Cx<'_> {
     }
 
     fn system_info(&self) -> SystemInfo {
+        let now = self.host.monotonic();
         SystemInfo {
             cpus: self.host.cpu_count(),
             memory: self.host.memory_bytes(),
             used: self.memory_used(),
-            uptime: self.host.monotonic(),
+            uptime: now,
             processes: self.tasks.count(),
+            resident: self.tasks.resident(),
+            busy: self.tasks.busy(now),
+            load: self.tasks.load(now),
+            running: self.tasks.running(),
+            awake: self
+                .tasks
+                .threads()
+                .filter(|task| !task.cpu.is_parked())
+                .count(),
+            threads: self.tasks.threads().count(),
+            last_id: self.tasks.last_id(),
         }
     }
 

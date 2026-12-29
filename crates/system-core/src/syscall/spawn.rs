@@ -77,6 +77,7 @@ impl Cx<'_> {
             landlock: self.me().landlock.clone(),
             auxv: std::rc::Rc::from([]),
             memory: None,
+            name: None,
         };
         let task = self.tasks.spawn(self.pid, child);
         self.vfs.acquire(cwd);
@@ -124,8 +125,8 @@ impl Cx<'_> {
         }
         let argv = request.argv.iter().map(|arg| arg.to_vec()).collect();
         let envp = request.envp.iter().map(|var| var.to_vec()).collect();
-        let (image, gained) = self.load(dirfd, path.as_bytes(), argv, envp, Unknown::Host)?;
-        self.become_image(&image, gained);
+        let (image, gained, name) = self.load(dirfd, path.as_bytes(), argv, envp, Unknown::Host)?;
+        self.become_image(&image, gained, name);
         Ok(image)
     }
 
@@ -135,7 +136,7 @@ impl Cx<'_> {
     /// The file's set-user-ID and set-group-ID bits change who it runs as, as Linux
     /// `bprm_fill_uid` has it: the effective ids become the file's, unless the process asked
     /// for no new privileges. The saved and the file system ids follow the effective ones.
-    fn become_image(&mut self, image: &ProcessImage, gained: Gained) {
+    fn become_image(&mut self, image: &ProcessImage, gained: Gained, name: Vec<u8>) {
         let fds = std::mem::take(&mut self.proc_mut().fds);
         let (kept, closed): (Vec<_>, Vec<_>) = fds
             .into_entries()
@@ -171,6 +172,12 @@ impl Cx<'_> {
         // The stack the vector was on is gone; the new image's runner tells of its own.
         process.auxv = std::rc::Rc::from([]);
         process.memory = None;
+        process.name = Some(name);
+        // The thread that goes on is named anew, as Linux `begin_new_exec` names it.
+        let main = crate::task::TaskId::main(self.pid);
+        if let Some(task) = self.tasks.task_mut(main) {
+            task.comm = None;
+        }
     }
 
     /// `nuriteo_fork`: a child that is a copy of the caller, whose runner gets `token` to
@@ -194,6 +201,8 @@ impl Cx<'_> {
             landlock: self.me().landlock.clone(),
             auxv: std::rc::Rc::clone(&parent.auxv),
             memory: parent.memory,
+            // A child is named as the thread that made it.
+            name: Some(self.tasks.comm_of(self.task)),
         };
         let task = self.tasks.spawn(self.pid, child);
         self.vfs.acquire(cwd);
@@ -225,7 +234,8 @@ impl Cx<'_> {
         }
         let argv = request.argv.iter().map(|arg| arg.to_vec()).collect();
         let envp = request.envp.iter().map(|var| var.to_vec()).collect();
-        let (image, gained) = self.load(a.dirfd, a.path.as_bytes(), argv, envp, Unknown::Refuse)?;
+        let (image, gained, name) =
+            self.load(a.dirfd, a.path.as_bytes(), argv, envp, Unknown::Refuse)?;
         let pid = self.pid;
         let main = TaskId::main(pid);
         let now = self.host.monotonic();
@@ -245,7 +255,7 @@ impl Cx<'_> {
             self.vfs.release(Vnode::Inode(file));
         }
         self.arena_settle();
-        self.become_image(&image, gained);
+        self.become_image(&image, gained, name);
         // The new runner's channel starts with no signal raised; the kernel's settle raises it again.
         self.tasks
             .task_mut(main)
@@ -311,7 +321,9 @@ impl Cx<'_> {
         mut argv: Vec<Vec<u8>>,
         envp: Vec<Vec<u8>>,
         unknown: Unknown,
-    ) -> Result<(ProcessImage, Gained), Errno> {
+    ) -> Result<(ProcessImage, Gained, Vec<u8>), Errno> {
+        // The name is of the path as it was called: a symbolic link's own, and a script's.
+        let name = crate::task::comm_of_path(path);
         let mut path = path.to_vec();
         for depth in 0..=MAX_INTERPRETERS {
             let (node, found_in) = self.locate_at(dirfd, &path, Follow::Yes)?;
@@ -365,7 +377,7 @@ impl Cx<'_> {
                 kind,
                 resume: None,
             };
-            return Ok((image, gained));
+            return Ok((image, gained, name));
         }
         unreachable!("the last depth returns ELOOP")
     }

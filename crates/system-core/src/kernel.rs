@@ -419,6 +419,7 @@ impl Kernel {
             landlock: crate::task::landlock::Domain::default(),
             auxv: std::rc::Rc::from([]),
             memory: None,
+            name: None,
         };
         let task = self.tasks.spawn(parent, child);
         self.vfs.acquire(cwd);
@@ -433,13 +434,14 @@ impl Kernel {
     pub fn create_thread(&mut self, sibling: TaskId) -> Option<TaskId> {
         let entry = self.tasks.task(sibling)?;
         let (pid, mask, seccomp) = (entry.pid, entry.mask, entry.seccomp.clone());
-        let landlock = entry.landlock.clone();
+        let (landlock, comm) = (entry.landlock.clone(), entry.comm.clone());
         let now = self.host.monotonic();
         let thread = self.tasks.add_task(pid, mask, now);
         // A thread starts under the filters and in the Landlock domain of the one that made it.
         let made = self.tasks.task_mut(thread).expect("just added");
         made.seccomp = seccomp;
         made.landlock = landlock;
+        made.comm = comm;
         Some(thread)
     }
 
@@ -622,6 +624,7 @@ impl Kernel {
     ) {
         if slot == Slot::Sync {
             let now = self.host.monotonic();
+            self.tasks.count_load(now);
             if let Some(entry) = self.tasks.task_mut(task) {
                 entry.cpu.park(now);
             }
@@ -634,6 +637,7 @@ impl Kernel {
         let parked = self.waits.take(task, slot)?;
         if slot == Slot::Sync {
             let now = self.host.monotonic();
+            self.tasks.count_load(now);
             if let Some(entry) = self.tasks.task_mut(task) {
                 entry.cpu.resume(now);
             }

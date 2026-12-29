@@ -674,6 +674,14 @@ fcntl 777 - 1 0x1 0x309 0x4
 prctl 9999 - 1 0x270f 0x1 0x2
 `;
 
+/** `threads comm`: the name of a thread and of a process. */
+const COMM = `called by a link: called-by-a-lon, and its file says called-by-a-lon
+PR_SET_NAME: 0, then renamed; comm says renamed and stat renamed
+a long name is cut: a-name-of-more-
+a thread begins as a-name-of-more- and names itself a-thread; the first is still a-name-of-more-, comm a-name-of-more-
+a fork's child: a-name-of-more-
+`;
+
 /** `threads memory`: `/proc/self/statm` follows what the process maps. */
 const MEMORY = `it has pages, and no more resident than mapped: yes
 a mapping of 8192 pages, written: size grew by them yes, resident by them yes
@@ -1016,6 +1024,11 @@ async function linuxOnly(): Promise<void> {
   console.log(
     "  ok /proc/unsupported counts the system calls, ioctl requests, fcntl commands and prctl options refused as unknown"
   );
+  assert.equal(await run("comm", []), COMM);
+  if (process.platform === "linux") {
+    assert.equal(spawnSync(fixtures.threadsNative, ["comm"], { encoding: "utf8" }).stdout, COMM, "comm on the host");
+  }
+  console.log("  ok a process is named as exec called it; PR_SET_NAME names a thread, and comm is the first one's");
   assert.equal(await run("memory", []), MEMORY);
   if (process.platform === "linux") {
     assert.equal(

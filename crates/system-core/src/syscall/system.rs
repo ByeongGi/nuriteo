@@ -183,9 +183,9 @@ impl Cx<'_> {
         let uptime = info.uptime.tv_sec + i64::from(info.uptime.tv_nsec != 0);
         Sysinfo {
             uptime,
-            loads: [0; 3],
+            loads: info.load.map(crate::vfs::fixed_load),
             totalram: info.memory,
-            freeram: info.memory.saturating_sub(info.used),
+            freeram: info.free(),
             sharedram: info.used,
             bufferram: 0,
             totalswap: 0,

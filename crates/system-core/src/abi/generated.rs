@@ -660,6 +660,10 @@ pub mod nr {
     pub const NURITEO_UNSUPPORTED: u32 = 0x800e;
     /// `nuriteo_memory` (extension).
     pub const NURITEO_MEMORY: u32 = 0x800f;
+    /// `nuriteo_set_comm` (extension).
+    pub const NURITEO_SET_COMM: u32 = 0x8010;
+    /// `nuriteo_get_comm` (extension).
+    pub const NURITEO_GET_COMM: u32 = 0x8011;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -1010,6 +1014,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_AUXV => ("nuriteo_auxv", Status::Implemented, true),
         nr::NURITEO_UNSUPPORTED => ("nuriteo_unsupported", Status::Implemented, true),
         nr::NURITEO_MEMORY => ("nuriteo_memory", Status::Implemented, true),
+        nr::NURITEO_SET_COMM => ("nuriteo_set_comm", Status::Implemented, true),
+        nr::NURITEO_GET_COMM => ("nuriteo_get_comm", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -7126,6 +7132,20 @@ pub struct NuriteoMemoryArgs {
     pub resident: i64,
 }
 
+/// Arguments of `nuriteo_set_comm`.
+#[derive(Debug)]
+pub struct NuriteoSetCommArgs<'f> {
+    /// `name` argument.
+    pub name: &'f [u8],
+}
+
+/// Arguments of `nuriteo_get_comm`.
+#[derive(Debug)]
+pub struct NuriteoGetCommArgs<'f> {
+    /// `buf` argument.
+    pub buf: &'f mut [u8],
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -7655,6 +7675,10 @@ pub enum Syscall<'f> {
     NuriteoUnsupported(NuriteoUnsupportedArgs<'f>),
     /// `nuriteo_memory` (0x800f).
     NuriteoMemory(NuriteoMemoryArgs),
+    /// `nuriteo_set_comm` (0x8010).
+    NuriteoSetComm(NuriteoSetCommArgs<'f>),
+    /// `nuriteo_get_comm` (0x8011).
+    NuriteoGetComm(NuriteoGetCommArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -7892,6 +7916,8 @@ impl Syscall<'_> {
             Self::NuriteoAuxv(_) => nr::NURITEO_AUXV,
             Self::NuriteoUnsupported(_) => nr::NURITEO_UNSUPPORTED,
             Self::NuriteoMemory(_) => nr::NURITEO_MEMORY,
+            Self::NuriteoSetComm(_) => nr::NURITEO_SET_COMM,
+            Self::NuriteoGetComm(_) => nr::NURITEO_GET_COMM,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -8945,6 +8971,12 @@ pub(super) fn decode_args<'f>(
         nr::NURITEO_MEMORY => Syscall::NuriteoMemory(NuriteoMemoryArgs {
             size: a[0],
             resident: a[1],
+        }),
+        nr::NURITEO_SET_COMM => Syscall::NuriteoSetComm(NuriteoSetCommArgs {
+            name: r.input(a[0], len(a[1]))?,
+        }),
+        nr::NURITEO_GET_COMM => Syscall::NuriteoGetComm(NuriteoGetCommArgs {
+            buf: r.output(a[0], len(a[1]))?,
         }),
         other => Syscall::Unimplemented(other),
     })
