@@ -1132,7 +1132,7 @@ export function spawnBlock(block: SpawnBlock): Uint8Array {
 }
 
 /** An `ioctl` request by name; input requests carry their argument bytes, value requests a number. */
-export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number];
+export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number] | ["PERF_EVENT_IOC_ENABLE", value: number] | ["PERF_EVENT_IOC_DISABLE", value: number] | ["PERF_EVENT_IOC_REFRESH", value: number] | ["PERF_EVENT_IOC_RESET", value: number] | ["PERF_EVENT_IOC_ID"];
 
 const IOCTL = {
   FIOCLEX: { request: 0x5451, dir: "none", size: 0 },
@@ -1158,7 +1158,12 @@ const IOCTL = {
   TIOCGPTPEER: { request: 0x5441, dir: "value", size: 0 },
   TCFLSH: { request: 0x540b, dir: "value", size: 0 },
   TCSBRK: { request: 0x5409, dir: "value", size: 0 },
-  TCXONC: { request: 0x540a, dir: "value", size: 0 }
+  TCXONC: { request: 0x540a, dir: "value", size: 0 },
+  PERF_EVENT_IOC_ENABLE: { request: 0x2400, dir: "value", size: 0 },
+  PERF_EVENT_IOC_DISABLE: { request: 0x2401, dir: "value", size: 0 },
+  PERF_EVENT_IOC_REFRESH: { request: 0x2402, dir: "value", size: 0 },
+  PERF_EVENT_IOC_RESET: { request: 0x2403, dir: "value", size: 0 },
+  PERF_EVENT_IOC_ID: { request: 0x80082407, dir: "out", size: 8 }
 } as const;
 
 function ioctlArg(request: IoctlRequest): FrameArg {
@@ -1167,7 +1172,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 225 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 226 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1362,6 +1367,7 @@ export type Sys = {
   swapon(path: Path, flags: number): void;
   swapoff(path: Path): void;
   rt_tgsigqueueinfo(tgid: number, tid: number, sig: number, info: Siginfo): void;
+  perf_event_open(attr: Uint8Array, pid: number, cpu: number, group_fd: number, flags: number): number;
   accept4(fd: number, flags: number): { readonly fd: number; readonly addr: SockAddr };
   wait4(pid: number, options: number): { readonly pid: number; readonly wstatus: number | null; readonly rusage: Rusage | null };
   prlimit64(pid: number, resource: number, new_limit: Rlimit | null): Rlimit;
@@ -2750,6 +2756,14 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [tgid, tid, sig, input(info_)];
     },
     () => undefined
+  ),
+  perf_event_open: spec<Sys["perf_event_open"]>(
+    241,
+    (room, [attr, pid, cpu, group_fd, flags]) => {
+      const attr_ = fitBytes(attr, room);
+      return [input(attr_), attr_.byteLength, pid, cpu, group_fd, flags];
+    },
+    (result) => result.value
   ),
   accept4: spec<Sys["accept4"]>(
     242,

@@ -18,7 +18,12 @@
     "spawn.SPAWN_OPEN": "NURITEO spawn block action kinds; no libc value",
     "spawn.SPAWN_CHDIR": "NURITEO spawn block action kinds; no libc value",
     "spawn.SPAWN_FCHDIR": "NURITEO spawn block action kinds; no libc value",
-    "magic.SOCKFS_MAGIC": "libc does not define it; the socket fstatfs differential script checks f_type"
+    "magic.SOCKFS_MAGIC": "libc does not define it; the socket fstatfs differential script checks f_type",
+    "ioctl.PERF_EVENT_IOC_ENABLE": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
+    "ioctl.PERF_EVENT_IOC_DISABLE": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
+    "ioctl.PERF_EVENT_IOC_REFRESH": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
+    "ioctl.PERF_EVENT_IOC_RESET": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with",
+    "ioctl.PERF_EVENT_IOC_ID": "libc does not define it; the value is linux/perf_event.h's, which the perf fixture is built with"
   },
   "frame": {
     "magic": "CCON",
@@ -376,7 +381,12 @@
       "TIOCGSID": 21545,
       "TIOCGPTN": 2147767344,
       "TIOCSPTLCK": 1074025521,
-      "TIOCGPTPEER": 21569
+      "TIOCGPTPEER": 21569,
+      "PERF_EVENT_IOC_ENABLE": 9216,
+      "PERF_EVENT_IOC_DISABLE": 9217,
+      "PERF_EVENT_IOC_REFRESH": 9218,
+      "PERF_EVENT_IOC_RESET": 9219,
+      "PERF_EVENT_IOC_ID": 2148017159
     },
     "magic": {
       "TMPFS_MAGIC": 16914836,
@@ -3018,6 +3028,25 @@
             },
             "TCXONC": {
               "dir": "value"
+            },
+            "PERF_EVENT_IOC_ENABLE": {
+              "dir": "value"
+            },
+            "PERF_EVENT_IOC_DISABLE": {
+              "dir": "value"
+            },
+            "PERF_EVENT_IOC_REFRESH": {
+              "dir": "value"
+            },
+            "PERF_EVENT_IOC_RESET": {
+              "dir": "value"
+            },
+            "PERF_EVENT_IOC_ID": {
+              "dir": "out",
+              "size": {
+                "fixed": 8
+              },
+              "written": "all"
             }
           }
         },
@@ -7423,7 +7452,45 @@
     {
       "name": "perf_event_open",
       "nr": 241,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "Software counters of one thread (PERF_TYPE_SOFTWARE): CPU_CLOCK and TASK_CLOCK count the nanoseconds it ran, CONTEXT_SWITCHES the times it parked, and the faults and migrations stay at zero. read gives the count, then the times and the id the read format asks for; the ioctls ENABLE, DISABLE, RESET and ID work. Here attr is the bytes of the struct perf_event_attr and len their length. Every other event type is ENOENT, as on a machine with no counters: instructions are counted by no one. Sampling is EOPNOTSUPP, a group or PERF_FORMAT_GROUP EINVAL, a counter of every thread (pid -1) EACCES; inherit is not followed",
+      "args": [
+        {
+          "name": "attr",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "attr"
+        },
+        {
+          "name": "pid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "cpu",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "group_fd",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "accept4",

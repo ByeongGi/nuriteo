@@ -363,6 +363,9 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - 다른 디렉터리로 옮기거나 링크하는 것은 두 디렉터리 모두에 `REFER`가 있어야 한다. `REFER`는 다루지 않는 겹도 막는다. 옮긴 자리에서 어느 겹이 원래 자리보다 더 많이 허락하게 되어도 안 된다. 이 둘은 `EXDEV`이고, 만들기나 지우기 권한이 없으면 `EACCES`가 먼저다.
   - 이미 연 디스크립터는 하던 일을 계속한다. `ftruncate`만은 열 때 `TRUNCATE`가 막혀 있었으면 그 디스크립터로도 막힌다.
   - Linux와 다른 점: riscv64 실행기는 `truncate(path)`를 열고 `ftruncate`하는 것으로 하므로 `TRUNCATE`에 더해 `WRITE_FILE`도 묻게 된다. 규칙이 가리킨 파일이 지워져도 Linux는 inode를 붙들지만 여기서는 붙들지 않는다. 지워진 파일의 규칙은 아무것도 허락하지 않게 된다.
+- `perf_event_open`: 스레드 하나의 소프트웨어 카운터다(`file/perf.rs`, `syscall/perf.rs`). 커널이 스레드에 대해 아는 것만 센다. `CPU_CLOCK`과 `TASK_CLOCK`은 스레드가 돈 시간(ns), `CONTEXT_SWITCHES`는 스레드가 멈춰 기다린 횟수이고, 페이지 폴트와 이주 같은 것은 0에 머문다. `read`는 값과 읽기 형식이 청한 시간·id를 주고, `ioctl`의 `ENABLE`, `DISABLE`, `RESET`, `ID`가 된다.
+  - 하드웨어 카운터(명령 수, 캐시 미스)는 없다. 프로그램의 프로세서는 실행기 안의 에뮬레이터여서 커널이 셀 수 없다. 카운터가 없는 Linux 기계처럼 `ENOENT`다. 추적점, 중단점도 `ENOENT`다.
+  - 표본 수집(`sample_period`)은 `EOPNOTSUPP`, 그룹과 `PERF_FORMAT_GROUP`은 `EINVAL`, 모든 스레드의 카운터(pid -1)는 `EACCES`다. `inherit`는 받되 자식을 세지 않는다. 디스크립터를 `mmap`할 수 없다.
 
 ### 6.11 System V IPC
 

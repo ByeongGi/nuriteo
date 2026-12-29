@@ -10,9 +10,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 | 받는 것 | 호출 수 |
 |---|---|
-| 커널 | 211 |
+| 커널 | 212 |
 | 실행기 | 39 |
-| 없음 | 70 |
+| 없음 | 69 |
 
 ## 시스템 콜
 
@@ -259,7 +259,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 238 | `migrate_pages` | 없음 |  |
 | 239 | `move_pages` | 없음 |  |
 | 240 | `rt_tgsigqueueinfo` | 커널 | rt_sigqueueinfo to one thread (pthread_sigqueue) |
-| 241 | `perf_event_open` | 없음 |  |
+| 241 | `perf_event_open` | 커널 | Software counters of one thread (PERF_TYPE_SOFTWARE): CPU_CLOCK and TASK_CLOCK count the nanoseconds it ran, CONTEXT_SWITCHES the times it parked, and the faults and migrations stay at zero. read gives the count, then the times and the id the read format asks for; the ioctls ENABLE, DISABLE, RESET and ID work. Here attr is the bytes of the struct perf_event_attr and len their length. Every other event type is ENOENT, as on a machine with no counters: instructions are counted by no one. Sampling is EOPNOTSUPP, a group or PERF_FORMAT_GROUP EINVAL, a counter of every thread (pid -1) EACCES; inherit is not followed |
 | 242 | `accept4` | 커널 |  |
 | 243 | `recvmmsg` | 실행기 |  |
 | 258 | `riscv_hwprobe` | 실행기 |  |
@@ -343,6 +343,6 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 실행기가 넘기는 요청이다. 그 밖의 요청은 `ENOTTY`다.
 
-`FIOCLEX`, `FIONCLEX`, `FIONBIO`, `FIOASYNC`, `FIONREAD`, `FIOQSIZE`, `TCGETS`, `TCSETS`, `TCSETSW`, `TCSETSF`, `TIOCGWINSZ`, `TIOCSWINSZ`, `TIOCGPGRP`, `TIOCSPGRP`, `TIOCGSID`, `TIOCGPTN`, `TIOCSPTLCK`, `TIOCOUTQ`, `TIOCSCTTY`, `TIOCNOTTY`, `TIOCGPTPEER`, `TCFLSH`, `TCSBRK`, `TCXONC`, `SIOCGIFNAME`, `SIOCGIFCONF`, `SIOCGIFFLAGS`, `SIOCGIFADDR`, `SIOCGIFBRDADDR`, `SIOCGIFNETMASK`, `SIOCGIFMTU`, `SIOCGIFHWADDR`, `SIOCGIFINDEX`, `SIOCGIFTXQLEN`
+`FIOCLEX`, `FIONCLEX`, `FIONBIO`, `FIOASYNC`, `FIONREAD`, `FIOQSIZE`, `TCGETS`, `TCSETS`, `TCSETSW`, `TCSETSF`, `TIOCGWINSZ`, `TIOCSWINSZ`, `TIOCGPGRP`, `TIOCSPGRP`, `TIOCGSID`, `TIOCGPTN`, `TIOCSPTLCK`, `TIOCOUTQ`, `TIOCSCTTY`, `TIOCNOTTY`, `TIOCGPTPEER`, `TCFLSH`, `TCSBRK`, `TCXONC`, `PERF_EVENT_IOC_ENABLE`, `PERF_EVENT_IOC_DISABLE`, `PERF_EVENT_IOC_REFRESH`, `PERF_EVENT_IOC_RESET`, `PERF_EVENT_IOC_ID`, `SIOCGIFNAME`, `SIOCGIFCONF`, `SIOCGIFFLAGS`, `SIOCGIFADDR`, `SIOCGIFBRDADDR`, `SIOCGIFNETMASK`, `SIOCGIFMTU`, `SIOCGIFHWADDR`, `SIOCGIFINDEX`, `SIOCGIFTXQLEN`
 
 `fcntl` 명령, `prctl` 옵션, 소켓 옵션처럼 인자로 갈리는 나머지는 이 표에 없다. 커널의 호출 표(`packages/protocol/syscall-status.md`)와 설계 문서(`docs/design/virtual-kernel.md`)가 적는다.

@@ -925,7 +925,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::MIGRATE_PAGES => ("migrate_pages", Status::Enosys, false),
         nr::MOVE_PAGES => ("move_pages", Status::Enosys, false),
         nr::RT_TGSIGQUEUEINFO => ("rt_tgsigqueueinfo", Status::Implemented, false),
-        nr::PERF_EVENT_OPEN => ("perf_event_open", Status::Enosys, false),
+        nr::PERF_EVENT_OPEN => ("perf_event_open", Status::Implemented, false),
         nr::ACCEPT4 => ("accept4", Status::Implemented, false),
         nr::RECVMMSG => ("recvmmsg", Status::Enosys, false),
         nr::WAIT4 => ("wait4", Status::Implemented, false),
@@ -1973,6 +1973,16 @@ pub mod ioctl {
     pub const TIOCSPTLCK: u32 = 1074025521;
     /// `TIOCGPTPEER`.
     pub const TIOCGPTPEER: u32 = 21569;
+    /// `PERF_EVENT_IOC_ENABLE`.
+    pub const PERF_EVENT_IOC_ENABLE: u32 = 9216;
+    /// `PERF_EVENT_IOC_DISABLE`.
+    pub const PERF_EVENT_IOC_DISABLE: u32 = 9217;
+    /// `PERF_EVENT_IOC_REFRESH`.
+    pub const PERF_EVENT_IOC_REFRESH: u32 = 9218;
+    /// `PERF_EVENT_IOC_RESET`.
+    pub const PERF_EVENT_IOC_RESET: u32 = 9219;
+    /// `PERF_EVENT_IOC_ID`.
+    pub const PERF_EVENT_IOC_ID: u32 = 2148017159;
 }
 
 /// `magic` constants.
@@ -6718,6 +6728,21 @@ pub struct RtTgsigqueueinfoArgs {
     pub info: Siginfo,
 }
 
+/// Arguments of `perf_event_open`.
+#[derive(Debug)]
+pub struct PerfEventOpenArgs<'f> {
+    /// `attr` argument.
+    pub attr: &'f [u8],
+    /// `pid` argument.
+    pub pid: i32,
+    /// `cpu` argument.
+    pub cpu: i32,
+    /// `group_fd` argument.
+    pub group_fd: i32,
+    /// `flags` argument.
+    pub flags: u32,
+}
+
 /// Arguments of `accept4`.
 #[derive(Debug)]
 pub struct Accept4Args<'f> {
@@ -7126,6 +7151,16 @@ pub enum IoctlRequest<'f> {
     Tcsbrk(i64),
     /// `TCXONC` with its argument passed by value.
     Tcxonc(i64),
+    /// `PERF_EVENT_IOC_ENABLE` with its argument passed by value.
+    PerfEventIocEnable(i64),
+    /// `PERF_EVENT_IOC_DISABLE` with its argument passed by value.
+    PerfEventIocDisable(i64),
+    /// `PERF_EVENT_IOC_REFRESH` with its argument passed by value.
+    PerfEventIocRefresh(i64),
+    /// `PERF_EVENT_IOC_RESET` with its argument passed by value.
+    PerfEventIocReset(i64),
+    /// `PERF_EVENT_IOC_ID` with its output bytes.
+    PerfEventIocId(&'f mut [u8]),
     /// A request the decoder does not know, with its raw argument.
     Other {
         /// Request number.
@@ -7522,6 +7557,8 @@ pub enum Syscall<'f> {
     Swapoff(SwapoffArgs<'f>),
     /// `rt_tgsigqueueinfo` (240).
     RtTgsigqueueinfo(RtTgsigqueueinfoArgs),
+    /// `perf_event_open` (241).
+    PerfEventOpen(PerfEventOpenArgs<'f>),
     /// `accept4` (242).
     Accept4(Accept4Args<'f>),
     /// `wait4` (260).
@@ -7789,6 +7826,7 @@ impl Syscall<'_> {
             Self::Swapon(_) => nr::SWAPON,
             Self::Swapoff(_) => nr::SWAPOFF,
             Self::RtTgsigqueueinfo(_) => nr::RT_TGSIGQUEUEINFO,
+            Self::PerfEventOpen(_) => nr::PERF_EVENT_OPEN,
             Self::Accept4(_) => nr::ACCEPT4,
             Self::Wait4(_) => nr::WAIT4,
             Self::Prlimit64(_) => nr::PRLIMIT64,
@@ -7982,6 +8020,11 @@ pub(super) fn decode_args<'f>(
                 ioctl::TCFLSH => IoctlRequest::Tcflsh(a[2]),
                 ioctl::TCSBRK => IoctlRequest::Tcsbrk(a[2]),
                 ioctl::TCXONC => IoctlRequest::Tcxonc(a[2]),
+                ioctl::PERF_EVENT_IOC_ENABLE => IoctlRequest::PerfEventIocEnable(a[2]),
+                ioctl::PERF_EVENT_IOC_DISABLE => IoctlRequest::PerfEventIocDisable(a[2]),
+                ioctl::PERF_EVENT_IOC_REFRESH => IoctlRequest::PerfEventIocRefresh(a[2]),
+                ioctl::PERF_EVENT_IOC_RESET => IoctlRequest::PerfEventIocReset(a[2]),
+                ioctl::PERF_EVENT_IOC_ID => IoctlRequest::PerfEventIocId(r.output(a[2], 8)?),
                 request => IoctlRequest::Other { request, arg: a[2] },
             },
         }),
@@ -8692,6 +8735,13 @@ pub(super) fn decode_args<'f>(
             tid: sint(a[1]),
             sig: sint(a[2]),
             info: Siginfo::decode(r.input(a[3], Siginfo::SIZE as u64)?),
+        }),
+        nr::PERF_EVENT_OPEN => Syscall::PerfEventOpen(PerfEventOpenArgs {
+            attr: r.input(a[0], len(a[1]))?,
+            pid: sint(a[2]),
+            cpu: sint(a[3]),
+            group_fd: sint(a[4]),
+            flags: uint(a[5]),
         }),
         nr::ACCEPT4 => Syscall::Accept4(Accept4Args {
             fd: Fd::from_raw(a[0]),

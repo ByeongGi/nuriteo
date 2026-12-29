@@ -376,7 +376,13 @@ impl Cx<'_> {
                     return Err(Errno::EINVAL.into());
                 }
             }
-            IoctlRequest::Fioqsize(_) | IoctlRequest::Other { .. } => {
+            IoctlRequest::Fioqsize(_)
+            | IoctlRequest::PerfEventIocEnable(_)
+            | IoctlRequest::PerfEventIocDisable(_)
+            | IoctlRequest::PerfEventIocRefresh(_)
+            | IoctlRequest::PerfEventIocReset(_)
+            | IoctlRequest::PerfEventIocId(_)
+            | IoctlRequest::Other { .. } => {
                 return Err(Errno::ENOTTY.into());
             }
             IoctlRequest::Fioclex

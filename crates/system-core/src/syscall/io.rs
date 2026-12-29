@@ -87,6 +87,7 @@ impl Cx<'_> {
             | FileKind::PidFd(_)
             | FileKind::Inotify(_)
             | FileKind::Landlock(_)
+            | FileKind::Perf(_)
             | FileKind::Socket(_) => {
                 unreachable!("pipes, eventfds, inotify, and sockets read through read_blocking")
             }
@@ -173,6 +174,7 @@ impl Cx<'_> {
             | FileKind::PidFd(_)
             | FileKind::Inotify(_)
             | FileKind::Landlock(_)
+            | FileKind::Perf(_)
             | FileKind::Socket(_)
             | FileKind::PtyMaster(..)
             | FileKind::PtySlave(..) => {
@@ -214,6 +216,7 @@ impl Cx<'_> {
                 | FileKind::Mqueue(_)
                 | FileKind::Inotify(_)
                 | FileKind::Landlock(_)
+                | FileKind::Perf(_)
                 | FileKind::TimerFd(_)
                 | FileKind::SignalFd(_)
                 | FileKind::PidFd(_)
@@ -252,6 +255,7 @@ impl Cx<'_> {
                 | FileKind::PidFd(_)
                 | FileKind::Inotify(_)
                 | FileKind::Landlock(_)
+                | FileKind::Perf(_)
                 | FileKind::Socket(_)
                 | FileKind::PtyMaster(..)
                 | FileKind::PtySlave(..),
@@ -301,6 +305,22 @@ impl Cx<'_> {
                 };
                 out.copy_from_slice(&i32::try_from(unread).unwrap_or(i32::MAX).to_le_bytes());
             }
+            IoctlRequest::PerfEventIocEnable(_) if let FileKind::Perf(counter) = &file.kind => {
+                self.perf_seen(counter).enable();
+            }
+            IoctlRequest::PerfEventIocDisable(_) if let FileKind::Perf(counter) = &file.kind => {
+                self.perf_seen(counter).disable();
+            }
+            IoctlRequest::PerfEventIocReset(_) if let FileKind::Perf(counter) = &file.kind => {
+                self.perf_seen(counter).reset();
+            }
+            IoctlRequest::PerfEventIocId(out) if let FileKind::Perf(counter) = &file.kind => {
+                out.copy_from_slice(&counter.borrow().id.to_le_bytes());
+            }
+            // A counter that takes no samples has none to be refilled.
+            IoctlRequest::PerfEventIocRefresh(_) if matches!(file.kind, FileKind::Perf(_)) => {
+                return Err(Errno::EINVAL);
+            }
             IoctlRequest::Fionread(out) if let FileKind::Inotify(inotify) = &file.kind => {
                 let pending = i32::try_from(inotify.borrow().pending()).unwrap_or(i32::MAX);
                 out.copy_from_slice(&pending.to_le_bytes());
@@ -319,6 +339,11 @@ impl Cx<'_> {
             }
             IoctlRequest::Fionread(_)
             | IoctlRequest::Fioqsize(_)
+            | IoctlRequest::PerfEventIocEnable(_)
+            | IoctlRequest::PerfEventIocDisable(_)
+            | IoctlRequest::PerfEventIocRefresh(_)
+            | IoctlRequest::PerfEventIocReset(_)
+            | IoctlRequest::PerfEventIocId(_)
             | IoctlRequest::Other { .. }
             | IoctlRequest::Tcgets(_)
             | IoctlRequest::Tcsets(_)
@@ -412,6 +437,7 @@ impl Cx<'_> {
             | FileKind::PidFd(_)
             | FileKind::Inotify(_)
             | FileKind::Landlock(_)
+            | FileKind::Perf(_)
             | FileKind::Socket(_)
             | FileKind::PtyMaster(..)
             | FileKind::PtySlave(..) => return Err(Errno::EINVAL),
