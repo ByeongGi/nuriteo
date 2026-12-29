@@ -988,6 +988,7 @@ async function linuxOnly(): Promise<void> {
     // A host whose kernel has no Landlock, or has it turned off, has nothing to compare.
     const native = spawnSync(fixtures.threadsNative, ["landlock"], { encoding: "utf8" }).stdout;
     if (native !== "no landlock\n") assert.equal(native, LANDLOCK, "landlock on the host");
+    else console.log("  -- this host has no Landlock: not compared with it");
   }
   console.log("  ok landlock: a ruleset's layers deny opening, making, removing and moving outside its rules");
   assert.equal(await run("auxv", []), AUXV);
@@ -1000,6 +1001,7 @@ async function linuxOnly(): Promise<void> {
     // A host that keeps counters from its users (perf_event_paranoid) has nothing to compare.
     const native = spawnSync(fixtures.threadsNative, ["perf"], { encoding: "utf8" }).stdout;
     if (native !== "no perf\n") assert.equal(native, PERF, "perf on the host");
+    else console.log("  -- this host lets no user open a counter: not compared with it");
   }
   console.log("  ok perf_event_open counts the time a thread runs, while enabled, and refuses what nothing counts");
   // A file of this kernel alone: there is no host to compare with.
