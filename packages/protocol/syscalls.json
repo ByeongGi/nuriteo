@@ -8634,6 +8634,30 @@
         }
       ],
       "ret": "fd"
+    },
+    {
+      "name": "nuriteo_auxv",
+      "nr": 32781,
+      "extension": true,
+      "status": "implemented",
+      "doc": "tells the kernel the auxiliary vector the caller's runner put on the stack of its program, as the 16-byte pairs of /proc/<pid>/auxv with the AT_NULL pair last; at most 1024 bytes. A fork's child has its parent's, and a new image has none until its runner tells",
+      "args": [
+        {
+          "name": "auxv",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "auxv"
+        }
+      ],
+      "ret": "zero"
     }
   ]
 }

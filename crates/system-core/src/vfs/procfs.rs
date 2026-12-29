@@ -178,6 +178,8 @@ pub(crate) enum PidNode {
     /// The address space, which the process's runner has: empty unless the process reads its
     /// own, when its runner says what it holds (`nuriteo_maps`).
     Maps,
+    /// The auxiliary vector the process's runner told of.
+    Auxv,
     Mounts,
     Stat,
     Status,
@@ -192,7 +194,8 @@ const INFOS: [(&[u8], ProcInfo); 6] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 9] = [
+const PID_ENTRIES: [(&[u8], PidNode); 10] = [
+    (b"auxv", PidNode::Auxv),
     (b"cmdline", PidNode::Cmdline),
     (b"cwd", PidNode::Cwd),
     (b"environ", PidNode::Environ),
@@ -297,6 +300,7 @@ impl ProcNode {
                 _,
                 PidNode::Cmdline
                 | PidNode::Environ
+                | PidNode::Auxv
                 | PidNode::Maps
                 | PidNode::Mounts
                 | PidNode::Stat
@@ -337,6 +341,7 @@ impl PidNode {
             Self::Mounts => 8,
             Self::Status => 9,
             Self::Maps => 10,
+            Self::Auxv => 11,
         }
     }
 }
@@ -370,7 +375,7 @@ impl Walker<'_> {
             ProcNode::SelfLink
             | ProcNode::MountsLink
             | ProcNode::Pid(_, PidNode::Cwd | PidNode::Exe) => 0o777,
-            ProcNode::Pid(_, PidNode::Environ) => 0o400,
+            ProcNode::Pid(_, PidNode::Environ | PidNode::Auxv) => 0o400,
             ProcNode::Info(_)
             | ProcNode::Pid(
                 _,
@@ -532,6 +537,7 @@ impl Walker<'_> {
             PidNode::Dir
             | PidNode::Cmdline
             | PidNode::Environ
+            | PidNode::Auxv
             | PidNode::Fds
             | PidNode::Maps
             | PidNode::Mounts
@@ -569,6 +575,8 @@ impl Walker<'_> {
                     PidNode::Cmdline => strings(&process.image.argv),
                     PidNode::Environ if process.is_zombie() => Vec::new(),
                     PidNode::Environ => strings(&process.image.envp),
+                    PidNode::Auxv if process.is_zombie() => Vec::new(),
+                    PidNode::Auxv => process.auxv.to_vec(),
                     PidNode::Stat => self.facts(process, info).stat().into_bytes(),
                     PidNode::Status => self.facts(process, info).status().into_bytes(),
                     PidNode::Dir

@@ -327,7 +327,8 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_fault": 0x8009,
   "nuriteo_netdevice": 0x800a,
   "nuriteo_seccomp": 0x800b,
-  "nuriteo_maps": 0x800c
+  "nuriteo_maps": 0x800c,
+  "nuriteo_auxv": 0x800d
 });
 
 export const ERRNO = Object.freeze({
