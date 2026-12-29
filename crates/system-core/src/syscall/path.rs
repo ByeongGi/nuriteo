@@ -315,6 +315,9 @@ impl Cx<'_> {
                     crate::vfs::NsKind::Ipc => {
                         NsFile::Ipc(self.tasks.ipc_by_ino(ino).ok_or(Errno::ENOENT)?)
                     }
+                    crate::vfs::NsKind::Mnt => {
+                        NsFile::Mnt(self.tasks.mnt_by_ino(ino).ok_or(Errno::ENOENT)?)
+                    }
                     other => NsFile::Boot(other),
                 })
             }

@@ -113,6 +113,11 @@ pub(crate) fn dispatch(
     for ended in cx.tasks.ended_ipc() {
         cx.end_ipc(ended);
     }
+    // And the mounts of a mount namespace.
+    for ended in cx.tasks.ended_mnt() {
+        let now = cx.now();
+        cx.vfs.end_namespace(ended, now);
+    }
     cx.note_pending();
     match call {
         Syscall::Openat(a) => cx.open_waiting(a),
@@ -260,6 +265,7 @@ impl Cx<'_> {
             Syscall::Getcwd(a) => cx.getcwd(a.buf),
             Syscall::Chdir(a) => cx.chdir(a.path.as_bytes()),
             Syscall::Chroot(a) => cx.chroot(a.path.as_bytes()),
+            Syscall::PivotRoot(a) => cx.pivot_root(a.new_root.as_bytes(), a.put_old.as_bytes()),
             Syscall::Mount(a) => cx.mount(&a),
             Syscall::Umount2(a) => cx.umount(a.target.as_bytes(), a.flags),
             Syscall::Fchdir(a) => cx.fchdir(a.fd),

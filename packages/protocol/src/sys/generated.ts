@@ -1172,7 +1172,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 238 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 239 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1213,6 +1213,7 @@ export type Sys = {
   linkat(olddirfd: number, oldpath: Path, newdirfd: number, newpath: Path, flags: number): void;
   umount2(target: Path, flags: number): void;
   mount(source: Path | null, target: Path, fstype: Path | null, flags: number, data: Path | null): void;
+  pivot_root(new_root: Path, put_old: Path): void;
   statfs(path: Path): Statfs;
   fstatfs(fd: number): Statfs;
   ftruncate(fd: number, length: number): void;
@@ -1714,6 +1715,15 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       const fstype_ = fstype === null ? null : cstring(fstype);
       const data_ = data === null ? null : cstring(data);
       return [source_ === null ? 0 : input(source_), input(target_), fstype_ === null ? 0 : input(fstype_), flags, data_ === null ? 0 : input(data_)];
+    },
+    () => undefined
+  ),
+  pivot_root: spec<Sys["pivot_root"]>(
+    41,
+    (_room, [new_root, put_old]) => {
+      const new_root_ = cstring(new_root);
+      const put_old_ = cstring(put_old);
+      return [input(new_root_), input(put_old_)];
     },
     () => undefined
   ),

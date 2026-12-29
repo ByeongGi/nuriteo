@@ -1218,13 +1218,15 @@ fn a_bind_mount_shows_a_directory_in_a_second_place() {
         0
     );
     assert_eq!(read_all(kernel, user, "/tmp/dst/sub/deep/inner"), "in");
-    assert_eq!(
-        umount(kernel, root, "/tmp/src/sub/deep", 0),
-        errno(Errno::EBUSY),
-        "it is mounted in another place too"
-    );
-    assert_eq!(umount(kernel, root, "/tmp/dst/sub/deep", 0), 0);
+    // Taken away from one place, it is still in the other, with its files.
     assert_eq!(umount(kernel, root, "/tmp/src/sub/deep", 0), 0);
+    assert_eq!(
+        exists(kernel, user, "/tmp/src/sub/deep/inner"),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(read_all(kernel, user, "/tmp/dst/sub/deep/inner"), "in");
+    assert_eq!(umount(kernel, root, "/tmp/dst", 0), errno(Errno::EBUSY));
+    assert_eq!(umount(kernel, root, "/tmp/dst/sub/deep", 0), 0);
     assert_eq!(umount(kernel, root, "/tmp/dst", 0), 0);
 }
 
@@ -1318,4 +1320,228 @@ fn proc_sys_and_the_devices_are_mounted_in_a_second_place_for_a_new_root() {
     assert_eq!(exists(kernel, user, "/proc/version"), 0);
     assert_eq!(exists(kernel, user, "/dev/null"), 0);
     assert_eq!(umount(kernel, root, "/proc", 0), errno(Errno::EBUSY));
+}
+
+const CLONE_NEWNS: i64 = 0x2_0000;
+
+fn link_of(kernel: &mut Kernel, task: TaskId, path: &str) -> String {
+    let mut frame = FrameBuilder::new(nr::READLINKAT, 1);
+    frame
+        .arg(0, CWD)
+        .input(1, &cstr(path))
+        .output(2, 128)
+        .arg(3, 128);
+    let (count, out) = call(kernel, task, &frame);
+    assert!(count > 0, "readlink {path}: {count}");
+    String::from_utf8(out[..usize::try_from(count).expect("a count")].to_vec()).expect("text")
+}
+
+fn root_process(kernel: &mut Kernel) -> TaskId {
+    kernel
+        .create_process_as(Pid::INIT, ProcessImage::default(), true)
+        .expect("init exists")
+}
+
+#[test]
+fn a_mount_namespace_has_mounts_of_its_own() {
+    let (mut kernel, user, root) = boot();
+    let kernel = &mut kernel;
+    for dir in ["/tmp/shared", "/tmp/mine", "/tmp/theirs"] {
+        mkdir(kernel, root, dir);
+    }
+    assert_eq!(mount(kernel, root, "/tmp/shared", "tmpfs", 0, None), 0);
+    assert_eq!(put(kernel, root, "/tmp/shared/file", "one"), 3);
+    assert_eq!(
+        raw(kernel, user, nr::UNSHARE, &[CLONE_NEWNS]),
+        errno(Errno::EPERM)
+    );
+
+    let apart = root_process(kernel);
+    assert_eq!(chdir(kernel, apart, "/tmp/shared"), 0);
+    let before = link_of(kernel, apart, "/proc/self/ns/mnt");
+    assert_eq!(before, "mnt:[4026531841]");
+    assert_eq!(raw(kernel, apart, nr::UNSHARE, &[CLONE_NEWNS]), 0);
+    let after = link_of(kernel, apart, "/proc/self/ns/mnt");
+    assert_ne!(after, before);
+    assert_eq!(link_of(kernel, root, "/proc/self/ns/mnt"), before);
+
+    // It starts with what was mounted, and is where it was; the files are the same files.
+    assert_eq!(getcwd(kernel, apart), "/tmp/shared");
+    assert_eq!(read_all(kernel, apart, "file"), "one");
+    assert_eq!(put(kernel, apart, "/tmp/shared/file", "two"), 3);
+    assert_eq!(read_all(kernel, root, "/tmp/shared/file"), "onetwo");
+    assert_eq!(
+        read_all(kernel, apart, "/proc/version"),
+        read_all(kernel, root, "/proc/version")
+    );
+    assert_eq!(exists(kernel, apart, "/dev/null"), 0);
+    assert_eq!(chdir(kernel, apart, "/"), 0);
+
+    // What is mounted in one is not in the other.
+    assert_eq!(mount(kernel, apart, "/tmp/mine", "tmpfs", 0, None), 0);
+    assert_eq!(put(kernel, apart, "/tmp/mine/inside", "x"), 1);
+    assert_eq!(
+        exists(kernel, root, "/tmp/mine/inside"),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(mount(kernel, root, "/tmp/theirs", "tmpfs", 0, None), 0);
+    assert_eq!(put(kernel, root, "/tmp/theirs/outside", "x"), 1);
+    assert_eq!(
+        exists(kernel, apart, "/tmp/theirs/outside"),
+        errno(Errno::ENOENT)
+    );
+    let (seen, outside) = (
+        read_all(kernel, apart, "/proc/mounts"),
+        read_all(kernel, root, "/proc/mounts"),
+    );
+    assert!(
+        seen.contains(" /tmp/mine ") && !seen.contains(" /tmp/theirs "),
+        "{seen}"
+    );
+    assert!(
+        outside.contains(" /tmp/theirs ") && !outside.contains(" /tmp/mine "),
+        "{outside}"
+    );
+    assert!(
+        seen.contains(" / ") && seen.contains("proc /proc proc"),
+        "{seen}"
+    );
+
+    // And what is taken away in one stays in the other: even what the kernel started with.
+    assert_eq!(umount(kernel, apart, "/tmp/shared", 0), 0);
+    assert_eq!(
+        exists(kernel, apart, "/tmp/shared/file"),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(read_all(kernel, root, "/tmp/shared/file"), "onetwo");
+    assert_eq!(umount(kernel, apart, "/proc", 0), 0);
+    assert_eq!(exists(kernel, root, "/proc/version"), 0);
+
+    // A child is in its parent's; another process goes in by the file of it.
+    let child = kernel
+        .create_process_as(
+            kernel.pid_of(apart).expect("a process"),
+            ProcessImage::default(),
+            true,
+        )
+        .expect("the parent exists");
+    assert_eq!(exists(kernel, child, "/tmp/mine/inside"), 0);
+    let joiner = root_process(kernel);
+    let path = format!("/proc/{}/ns/mnt", pid_number(kernel, child));
+    let (fd, _) = call(kernel, joiner, &openat(&path, open::O_RDONLY, 0));
+    assert!(fd >= 0, "open {path}: {fd}");
+    assert_eq!(chdir(kernel, joiner, "/tmp"), 0);
+    assert_eq!(raw(kernel, joiner, nr::SETNS, &[fd, CLONE_NEWNS]), 0);
+    assert_eq!(getcwd(kernel, joiner), "/");
+    assert_eq!(exists(kernel, joiner, "/tmp/mine/inside"), 0);
+    // This namespace has no /proc any more; from outside, the two are seen in the same one.
+    assert_eq!(exists(kernel, joiner, "/proc/self"), errno(Errno::ENOENT));
+    let path = format!("/proc/{}/ns/mnt", pid_number(kernel, joiner));
+    assert_eq!(link_of(kernel, root, &path), after);
+
+    // The processes of the namespace end, and its mounts with them; outside is as it was.
+    for task in [joiner, child, apart] {
+        let mut exit = FrameBuilder::new(nr::EXIT_GROUP, 1);
+        exit.arg(0, 0);
+        let _ = kernel.submit(task, system_core::wait::Slot::Sync, exit.build());
+    }
+    assert_eq!(read_all(kernel, root, "/tmp/shared/file"), "onetwo");
+    assert_eq!(umount(kernel, root, "/tmp/shared", 0), 0);
+    assert_eq!(umount(kernel, root, "/tmp/theirs", 0), 0);
+    assert_eq!(mount(kernel, root, "/tmp/mine", "tmpfs", 0, None), 0);
+    assert_eq!(
+        exists(kernel, root, "/tmp/mine/inside"),
+        errno(Errno::ENOENT)
+    );
+}
+
+fn pid_number(kernel: &mut Kernel, task: TaskId) -> i64 {
+    raw(kernel, task, nr::GETPID, &[])
+}
+
+fn pivot(kernel: &mut Kernel, task: TaskId, new_root: &str, put_old: &str) -> i64 {
+    let mut frame = FrameBuilder::new(nr::PIVOT_ROOT, 1);
+    frame.input(0, &cstr(new_root)).input(1, &cstr(put_old));
+    call(kernel, task, &frame).0
+}
+
+#[test]
+fn pivot_root_makes_a_mount_the_root_of_a_mount_namespace() {
+    const MS_BIND: i64 = 4096;
+    const MNT_DETACH: i64 = 2;
+    let (mut kernel, user, root) = boot();
+    let kernel = &mut kernel;
+    for dir in ["/tmp/new", "/tmp/new/old", "/tmp/new/proc", "/tmp/plain"] {
+        mkdir(kernel, root, dir);
+    }
+    assert_eq!(put(kernel, root, "/tmp/new/here", "new"), 3);
+    assert_eq!(
+        pivot(kernel, user, "/tmp/new", "/tmp/new/old"),
+        errno(Errno::EPERM)
+    );
+    assert_eq!(
+        pivot(kernel, root, "/tmp", "/tmp/new"),
+        errno(Errno::EINVAL),
+        "the namespace there is from boot keeps its root"
+    );
+
+    let apart = root_process(kernel);
+    assert_eq!(raw(kernel, apart, nr::UNSHARE, &[CLONE_NEWNS]), 0);
+    let child = kernel
+        .create_process_as(
+            kernel.pid_of(apart).expect("a process"),
+            ProcessImage::default(),
+            true,
+        )
+        .expect("the parent exists");
+    assert_eq!(
+        pivot(kernel, apart, "/tmp/new", "/tmp/new/old"),
+        errno(Errno::EINVAL),
+        "a directory that is no mount"
+    );
+    assert_eq!(
+        mount_from(kernel, apart, "/tmp/new", "/tmp/new", MS_BIND),
+        0
+    );
+    assert_eq!(
+        pivot(kernel, apart, "/tmp/new", "/tmp/plain"),
+        errno(Errno::EINVAL),
+        "the old root goes under the new one"
+    );
+    assert_eq!(
+        pivot(kernel, apart, "/tmp/new/none", "/tmp/new/old"),
+        errno(Errno::ENOENT)
+    );
+    assert_eq!(pivot(kernel, apart, "/tmp/new", "/tmp/new/old"), 0);
+
+    // The mount is the root, for every process of the namespace that had the old one; the
+    // old root is where it was put, with what was mounted in it.
+    for task in [apart, child] {
+        assert_eq!(getcwd(kernel, task), "/");
+        assert_eq!(read_all(kernel, task, "/here"), "new");
+        assert_eq!(exists(kernel, task, "/tmp"), errno(Errno::ENOENT));
+        assert_eq!(read_all(kernel, task, "/old/tmp/new/here"), "new");
+        assert_eq!(exists(kernel, task, "/old/dev/null"), 0);
+    }
+    assert_eq!(chdir(kernel, apart, "/old/.."), 0);
+    assert_eq!(getcwd(kernel, apart), "/");
+    assert_eq!(chdir(kernel, apart, ".."), 0);
+    assert_eq!(exists(kernel, apart, "here"), 0);
+    assert_eq!(mount(kernel, apart, "/proc", "proc", 0, None), 0);
+    let seen = read_all(kernel, apart, "/proc/mounts");
+    assert!(
+        seen.contains(" / ") && seen.contains(" /old ") && seen.contains(" /old/tmp "),
+        "{seen}"
+    );
+
+    // The old root is let go with all that is in it, and nothing leads out any more.
+    assert_eq!(umount(kernel, apart, "/old", MNT_DETACH), 0);
+    assert_eq!(exists(kernel, apart, "/old/tmp"), errno(Errno::ENOENT));
+    let seen = read_all(kernel, apart, "/proc/mounts");
+    assert!(!seen.contains("/old"), "{seen}");
+    assert_eq!(exists(kernel, child, "/here"), 0);
+
+    // Outside, nothing changed.
+    assert_eq!(read_all(kernel, user, "/tmp/new/here"), "new");
+    assert_eq!(exists(kernel, user, "/tmp/plain"), 0);
 }

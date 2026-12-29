@@ -733,7 +733,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::RENAMEAT => ("renameat", Status::Enosys, false),
         nr::UMOUNT2 => ("umount2", Status::Implemented, false),
         nr::MOUNT => ("mount", Status::Implemented, false),
-        nr::PIVOT_ROOT => ("pivot_root", Status::NotPlanned, false),
+        nr::PIVOT_ROOT => ("pivot_root", Status::Implemented, false),
         nr::NFSSERVCTL => ("nfsservctl", Status::Enosys, false),
         nr::STATFS => ("statfs", Status::Implemented, false),
         nr::FSTATFS => ("fstatfs", Status::Implemented, false),
@@ -5307,6 +5307,15 @@ pub struct MountArgs<'f> {
     pub data: Option<PathArg<'f>>,
 }
 
+/// Arguments of `pivot_root`.
+#[derive(Debug)]
+pub struct PivotRootArgs<'f> {
+    /// `new_root` argument.
+    pub new_root: PathArg<'f>,
+    /// `put_old` argument.
+    pub put_old: PathArg<'f>,
+}
+
 /// Arguments of `statfs`.
 #[derive(Debug)]
 pub struct StatfsArgs<'f> {
@@ -7379,6 +7388,8 @@ pub enum Syscall<'f> {
     Umount2(Umount2Args<'f>),
     /// `mount` (40).
     Mount(MountArgs<'f>),
+    /// `pivot_root` (41).
+    PivotRoot(PivotRootArgs<'f>),
     /// `statfs` (43).
     Statfs(StatfsArgs<'f>),
     /// `fstatfs` (44).
@@ -7826,6 +7837,7 @@ impl Syscall<'_> {
             Self::Linkat(_) => nr::LINKAT,
             Self::Umount2(_) => nr::UMOUNT2,
             Self::Mount(_) => nr::MOUNT,
+            Self::PivotRoot(_) => nr::PIVOT_ROOT,
             Self::Statfs(_) => nr::STATFS,
             Self::Fstatfs(_) => nr::FSTATFS,
             Self::Ftruncate(_) => nr::FTRUNCATE,
@@ -8245,6 +8257,10 @@ pub(super) fn decode_args<'f>(
             fstype: r.path_or_null(a[2])?,
             flags: a[3],
             data: r.path_or_null(a[4])?,
+        }),
+        nr::PIVOT_ROOT => Syscall::PivotRoot(PivotRootArgs {
+            new_root: r.path(a[0])?,
+            put_old: r.path(a[1])?,
         }),
         nr::STATFS => Syscall::Statfs(StatfsArgs {
             path: r.path(a[0])?,

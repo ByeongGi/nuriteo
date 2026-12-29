@@ -3333,7 +3333,22 @@
     {
       "name": "pivot_root",
       "nr": 41,
-      "status": "not_planned"
+      "status": "implemented",
+      "args": [
+        {
+          "name": "new_root",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "put_old",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "nfsservctl",
