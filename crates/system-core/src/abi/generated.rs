@@ -940,8 +940,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::PRLIMIT64 => ("prlimit64", Status::Implemented, false),
         nr::FANOTIFY_INIT => ("fanotify_init", Status::Enosys, false),
         nr::FANOTIFY_MARK => ("fanotify_mark", Status::Enosys, false),
-        nr::NAME_TO_HANDLE_AT => ("name_to_handle_at", Status::Enosys, false),
-        nr::OPEN_BY_HANDLE_AT => ("open_by_handle_at", Status::Enosys, false),
+        nr::NAME_TO_HANDLE_AT => ("name_to_handle_at", Status::Implemented, false),
+        nr::OPEN_BY_HANDLE_AT => ("open_by_handle_at", Status::Implemented, false),
         nr::CLOCK_ADJTIME => ("clock_adjtime", Status::Implemented, false),
         nr::SYNCFS => ("syncfs", Status::Implemented, false),
         nr::SETNS => ("setns", Status::NotPlanned, false),
@@ -6792,6 +6792,30 @@ pub struct Prlimit64Args<'f> {
     pub old_limit: Option<&'f mut [u8]>,
 }
 
+/// Arguments of `name_to_handle_at`.
+#[derive(Debug)]
+pub struct NameToHandleAtArgs<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `handle` argument.
+    pub handle: &'f mut [u8],
+    /// `flags` argument.
+    pub flags: u32,
+}
+
+/// Arguments of `open_by_handle_at`.
+#[derive(Debug)]
+pub struct OpenByHandleAtArgs<'f> {
+    /// `mount_fd` argument.
+    pub mount_fd: DirFd,
+    /// `handle` argument.
+    pub handle: &'f [u8],
+    /// `flags` argument.
+    pub flags: OpenFlags,
+}
+
 /// Arguments of `clock_adjtime`.
 #[derive(Debug)]
 pub struct ClockAdjtimeArgs<'f> {
@@ -7611,6 +7635,10 @@ pub enum Syscall<'f> {
     Wait4(Wait4Args<'f>),
     /// `prlimit64` (261).
     Prlimit64(Prlimit64Args<'f>),
+    /// `name_to_handle_at` (264).
+    NameToHandleAt(NameToHandleAtArgs<'f>),
+    /// `open_by_handle_at` (265).
+    OpenByHandleAt(OpenByHandleAtArgs<'f>),
     /// `clock_adjtime` (266).
     ClockAdjtime(ClockAdjtimeArgs<'f>),
     /// `syncfs` (267).
@@ -7884,6 +7912,8 @@ impl Syscall<'_> {
             Self::Accept4(_) => nr::ACCEPT4,
             Self::Wait4(_) => nr::WAIT4,
             Self::Prlimit64(_) => nr::PRLIMIT64,
+            Self::NameToHandleAt(_) => nr::NAME_TO_HANDLE_AT,
+            Self::OpenByHandleAt(_) => nr::OPEN_BY_HANDLE_AT,
             Self::ClockAdjtime(_) => nr::CLOCK_ADJTIME,
             Self::Syncfs(_) => nr::SYNCFS,
             Self::Renameat2(_) => nr::RENAMEAT2,
@@ -8817,6 +8847,17 @@ pub(super) fn decode_args<'f>(
             resource: uint(a[1]),
             new_limit: if a[2] == 0 { None } else { Some(Rlimit::decode(r.input(a[2], Rlimit::SIZE as u64)?)) },
             old_limit: if a[3] == 0 { None } else { Some(r.output(a[3], Rlimit::SIZE as u64)?) },
+        }),
+        nr::NAME_TO_HANDLE_AT => Syscall::NameToHandleAt(NameToHandleAtArgs {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path(a[1])?,
+            handle: r.output(a[2], len(a[3]))?,
+            flags: uint(a[4]),
+        }),
+        nr::OPEN_BY_HANDLE_AT => Syscall::OpenByHandleAt(OpenByHandleAtArgs {
+            mount_fd: DirFd::from_raw(a[0]),
+            handle: r.input(a[1], len(a[2]))?,
+            flags: OpenFlags::decode(a[3])?,
         }),
         nr::CLOCK_ADJTIME => Syscall::ClockAdjtime(ClockAdjtimeArgs {
             clockid: sint(a[0]),

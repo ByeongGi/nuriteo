@@ -1316,6 +1316,9 @@ static const char *named(long result) {
     case EPERM: return "EPERM";
     case ENOSPC: return "ENOSPC";
     case ESRCH: return "ESRCH";
+    case EOVERFLOW: return "EOVERFLOW";
+    case ESTALE: return "ESTALE";
+    case EOPNOTSUPP: return "EOPNOTSUPP";
     default: return strerror(errno);
   }
 }
@@ -2047,6 +2050,105 @@ static int own_comm(int shown) {
   return 0;
 }
 
+/* The handle of a path: its bytes and type in `handle`, the outcome returned. */
+static int handle_of(int dirfd, const char *path, int flags, struct file_handle *handle, int *mount) {
+  handle->handle_bytes = MAX_HANDLE_SZ;
+  return name_to_handle_at(dirfd, path, handle, mount, flags);
+}
+
+static int same_handle(const struct file_handle *a, const struct file_handle *b) {
+  return a->handle_bytes == b->handle_bytes && a->handle_type == b->handle_type &&
+         memcmp(a->f_handle, b->f_handle, a->handle_bytes) == 0;
+}
+
+/* File handles: what name_to_handle_at gives, and as root what open_by_handle_at opens. */
+static int file_handles(int as_root) {
+  union {
+    struct file_handle handle;
+    char room[sizeof(struct file_handle) + MAX_HANDLE_SZ];
+  } one, two, other, link, followed, empty, moved, short_one;
+  int mount = -1, mount_of_other = -1;
+  const char *dir = "/tmp/nuriteo-handles";
+  char path[128];
+  const char *names[] = {"one", "two", "other", "link", "moved"};
+  for (size_t index = 0; index < sizeof names / sizeof *names; index++) {
+    snprintf(path, sizeof path, "%s/%s", dir, names[index]);
+    unlink(path);
+  }
+  rmdir(dir);
+  if (mkdir(dir, 0755) != 0) return 1;
+  int at = open(dir, O_RDONLY | O_DIRECTORY);
+  int fd = openat(at, "one", O_CREAT | O_WRONLY, 0644);
+  if (write(fd, "the first\n", 10) != 10) return 1;
+  close(fd);
+  close(openat(at, "other", O_CREAT | O_WRONLY, 0644));
+  if (linkat(at, "one", at, "two", 0) != 0 || symlinkat("one", at, "link") != 0) return 1;
+
+  short_one.handle.handle_bytes = 0;
+  long result = name_to_handle_at(at, "one", &short_one.handle, &mount, 0);
+  printf("no room: %ld %s, and it is told how much: %s\n", result, named(result), short_one.handle.handle_bytes > 0 ? "yes" : "no");
+  unsigned told = short_one.handle.handle_bytes;
+  short_one.handle.handle_bytes = MAX_HANDLE_SZ + 1;
+  result = name_to_handle_at(at, "one", &short_one.handle, &mount, 0);
+  printf("more room than a handle has: %ld %s\n", result, named(result));
+  result = handle_of(at, "one", 0x8000000, &one.handle, &mount);
+  printf("an unknown flag: %ld %s\n", result, named(result));
+
+  result = handle_of(at, "one", 0, &one.handle, &mount);
+  printf("a file: %ld, of as many bytes as it was told: %s\n", result, one.handle.handle_bytes == told ? "yes" : "no");
+  handle_of(at, "two", 0, &two.handle, &mount);
+  handle_of(at, "other", 0, &other.handle, &mount_of_other);
+  handle_of(at, "link", 0, &link.handle, &mount);
+  handle_of(at, "link", AT_SYMLINK_FOLLOW, &followed.handle, &mount);
+  fd = openat(at, "one", O_RDONLY);
+  result = handle_of(fd, "", AT_EMPTY_PATH, &empty.handle, &mount);
+  close(fd);
+  printf("its other name has the same: %s; another file: %s; a link to it: %s, followed: %s; its descriptor: %ld %s\n",
+         same_handle(&one.handle, &two.handle) ? "yes" : "no", same_handle(&one.handle, &other.handle) ? "yes" : "no",
+         same_handle(&one.handle, &link.handle) ? "yes" : "no", same_handle(&one.handle, &followed.handle) ? "yes" : "no", result,
+         same_handle(&one.handle, &empty.handle) ? "yes" : "no");
+
+  /* The mount id is statx's: stx_mnt_id is at 144 of the 256 bytes. */
+  unsigned char statx_buf[256] = {0};
+  uint64_t mount_of_statx = 0;
+  if (syscall(SYS_statx, at, "one", 0, 0x1000, statx_buf) == 0) memcpy(&mount_of_statx, statx_buf + 144, 8);
+  printf("the mount id is that of statx: %s, and of a file beside it: %s\n", (uint64_t)mount == mount_of_statx ? "yes" : "no",
+         mount == mount_of_other ? "yes" : "no");
+
+  if (renameat(at, "one", at, "moved") != 0) return 1;
+  handle_of(at, "moved", 0, &moved.handle, &mount);
+  printf("renamed, it has the same: %s\n", same_handle(&one.handle, &moved.handle) ? "yes" : "no");
+
+  result = handle_of(AT_FDCWD, "/proc/self/status", 0, &empty.handle, &mount);
+  printf("a file of /proc: %ld %s\n", result, named(result));
+
+  if (!as_root) {
+    result = open_by_handle_at(at, &one.handle, O_RDONLY);
+    printf("a user opens by handle: %ld %s\n", result, named(result));
+  } else {
+    char text[32] = "";
+    fd = open_by_handle_at(at, &one.handle, O_RDONLY);
+    ssize_t count = fd < 0 ? -1 : read(fd, text, sizeof text - 1);
+    if (count > 0 && text[count - 1] == '\n') text[count - 1] = '\0';
+    printf("root opens by handle: %s, and reads: %s\n", fd >= 0 ? "ok" : "failed", text);
+    if (fd >= 0) close(fd);
+    other.handle.handle_type += 1;
+    result = open_by_handle_at(at, &other.handle, O_RDONLY);
+    printf("a handle of another kind: %ld %s\n", result, named(result));
+    unlinkat(at, "moved", 0);
+    fd = open_by_handle_at(at, &one.handle, O_RDONLY);
+    printf("one name gone, the other holds it: %s\n", fd >= 0 ? "ok" : "failed");
+    if (fd >= 0) close(fd);
+    unlinkat(at, "two", 0);
+    result = open_by_handle_at(at, &one.handle, O_RDONLY);
+    printf("every name gone: %ld %s\n", result, named(result));
+  }
+  for (size_t index = 0; index < sizeof names / sizeof *names; index++) unlinkat(at, names[index], 0);
+  close(at);
+  rmdir(dir);
+  return 0;
+}
+
 static int use_limits(void) {
   struct sigaction action = {.sa_handler = on_limit};
   sigaction(SIGXFSZ, &action, NULL);
@@ -2594,6 +2696,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "seccomp") == 0) return seccomp_modes();
   if (strcmp(mode, "maps") == 0) return own_maps();
   if (strcmp(mode, "memory") == 0) return own_memory();
+  if (strcmp(mode, "handles") == 0) return file_handles(geteuid() == 0);
   if (strcmp(mode, "comm") == 0) return own_comm(argc > 2);
   if (strcmp(mode, "unsupported") == 0) return unsupported_calls();
   if (strcmp(mode, "perf") == 0) return perf_counters();

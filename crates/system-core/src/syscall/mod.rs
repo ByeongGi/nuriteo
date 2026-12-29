@@ -6,6 +6,7 @@ mod clock;
 mod cred;
 mod fd;
 pub(crate) mod futex;
+mod handle;
 mod inotify;
 mod io;
 pub(crate) mod ipc;
@@ -387,6 +388,10 @@ impl Cx<'_> {
             Syscall::NuriteoSeccomp(a) => cx.seccomp_check(a.data),
             Syscall::NuriteoAuxv(a) => cx.set_auxv(a.auxv),
             Syscall::NuriteoMemory(a) => cx.set_memory(a.size, a.resident),
+            Syscall::NameToHandleAt(a) => {
+                cx.name_to_handle_at(a.dirfd, a.path.as_bytes(), a.handle, a.flags)
+            }
+            Syscall::OpenByHandleAt(a) => cx.open_by_handle_at(a.mount_fd, a.handle, a.flags),
             Syscall::NuriteoSetComm(a) => cx.set_comm(a.name),
             Syscall::NuriteoGetComm(a) => cx.get_comm(a.buf),
             Syscall::NuriteoUnsupported(a) => cx.unsupported(a.kind, a.number, a.args),

@@ -682,6 +682,24 @@ a thread begins as a-name-of-more- and names itself a-thread; the first is still
 a fork's child: a-name-of-more-
 `;
 
+/** `threads handles`: what `name_to_handle_at` gives, up to who may open by a handle. */
+const HANDLES = `no room: -1 EOVERFLOW, and it is told how much: yes
+more room than a handle has: -1 EINVAL
+an unknown flag: -1 EINVAL
+a file: 0, of as many bytes as it was told: yes
+its other name has the same: yes; another file: no; a link to it: no, followed: yes; its descriptor: 0 yes
+the mount id is that of statx: yes, and of a file beside it: yes
+renamed, it has the same: yes
+a file of /proc: -1 EOPNOTSUPP
+`;
+const HANDLES_OF_A_USER = `${HANDLES}a user opens by handle: -1 EPERM
+`;
+const HANDLES_OF_ROOT = `${HANDLES}root opens by handle: ok, and reads: the first
+a handle of another kind: -1 ESTALE
+one name gone, the other holds it: ok
+every name gone: -1 ESTALE
+`;
+
 /** `threads memory`: `/proc/self/statm` follows what the process maps. */
 const MEMORY = `it has pages, and no more resident than mapped: yes
 a mapping of 8192 pages, written: size grew by them yes, resident by them yes
@@ -1029,6 +1047,13 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["comm"], { encoding: "utf8" }).stdout, COMM, "comm on the host");
   }
   console.log("  ok a process is named as exec called it; PR_SET_NAME names a thread, and comm is the first one's");
+  assert.equal(await run("handles", []), HANDLES_OF_A_USER);
+  if (process.platform === "linux") {
+    const native = spawnSync(fixtures.threadsNative, ["handles"], { encoding: "utf8" }).stdout;
+    assert.equal(native, HANDLES_OF_A_USER, "handles on the host");
+  }
+  assert.equal(await run("handles", [], await asRoot(machine)), HANDLES_OF_ROOT);
+  console.log("  ok a file has one handle under every name; root opens by it until the file is gone");
   assert.equal(await run("memory", []), MEMORY);
   if (process.platform === "linux") {
     assert.equal(

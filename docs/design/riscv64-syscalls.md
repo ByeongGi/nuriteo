@@ -10,9 +10,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 | 받는 것 | 호출 수 |
 |---|---|
-| 커널 | 212 |
+| 커널 | 214 |
 | 실행기 | 39 |
-| 없음 | 69 |
+| 없음 | 67 |
 
 ## 시스템 콜
 
@@ -268,8 +268,8 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 261 | `prlimit64` | 커널 | the limits the kernel applies: RLIMIT_NOFILE, RLIMIT_NPROC, RLIMIT_SIGPENDING, RLIMIT_NICE, RLIMIT_FSIZE (SIGXFSZ and EFBIG) and RLIMIT_CPU (SIGXCPU every second past the soft limit, SIGKILL at the hard one); the ELF runner applies RLIMIT_AS and RLIMIT_DATA. The others are kept and returned |
 | 262 | `fanotify_init` | 없음 |  |
 | 263 | `fanotify_mark` | 없음 |  |
-| 264 | `name_to_handle_at` | 없음 |  |
-| 265 | `open_by_handle_at` | 없음 |  |
+| 264 | `name_to_handle_at` | 커널 | the handle of a file, which names it for open_by_handle_at whatever becomes of its names. Here handle is 20 bytes the kernel fills, and returns the count of: the mount id as statx has it, the handle type, and the 12 bytes of the handle; the caller's struct file_handle and its EOVERFLOW for one too short are its runner's. A symbolic link is not followed without AT_SYMLINK_FOLLOW. /proc, /sys and what has no inode of a stored filesystem are EOPNOTSUPP |
+| 265 | `open_by_handle_at` | 커널 | opens the file of a handle on the filesystem of mount_fd, for one with CAP_DAC_READ_SEARCH. Here handle is the handle type and the bytes of the handle, 16 bytes for one this kernel made. ESTALE for a handle of another kind or of a file that is gone |
 | 266 | `clock_adjtime` | 커널 | adjtimex for CLOCK_REALTIME |
 | 267 | `syncfs` | 커널 |  |
 | 268 | `setns` | 없음 |  |

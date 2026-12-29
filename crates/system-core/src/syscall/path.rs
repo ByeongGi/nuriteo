@@ -221,7 +221,7 @@ impl Cx<'_> {
     }
 
     /// Opens a resolved node with `flags`, as Linux `do_open` and `may_open` do.
-    fn open_node(&mut self, node: Vnode, flags: OpenFlags, created: bool) -> SysResult {
+    pub(super) fn open_node(&mut self, node: Vnode, flags: OpenFlags, created: bool) -> SysResult {
         let attr = self.walker().attr(node);
         if flags.has(open::O_DIRECTORY) && !attr.is_dir() && !flags.tmpfile() {
             return Err(Errno::ENOTDIR);
