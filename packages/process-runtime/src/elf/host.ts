@@ -163,6 +163,7 @@ const FUTEX_CLOCK_REALTIME = 256;
 const CLOCK_REALTIME = 0;
 const CLOCK_MONOTONIC = 1;
 const PR_GET_PDEATHSIG = 2;
+const PR_GET_CHILD_SUBREAPER = 37;
 const PR_SET_NAME = 15;
 const PR_GET_NAME = 16;
 /** `TASK_COMM_LEN`: the bytes of a thread's name and its zero byte. */
@@ -3019,8 +3020,8 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
         at.set(name);
         return 0;
       }
-      if (option === PR_GET_PDEATHSIG) {
-        // The kernel returns the signal; Linux stores it where the second argument points.
+      if (option === PR_GET_PDEATHSIG || option === PR_GET_CHILD_SUBREAPER) {
+        // The kernel returns the value; Linux stores it where the second argument points.
         const at = host.fields(host.ptr(1), 4);
         at.setInt32(0, host.invoke(NR.prctl, [option, 0, 0, 0, 0]), true);
         return 0;
