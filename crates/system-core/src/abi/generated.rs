@@ -1995,6 +1995,26 @@ pub mod ioctl {
     pub const PERF_EVENT_IOC_RESET: u32 = 9219;
     /// `PERF_EVENT_IOC_ID`.
     pub const PERF_EVENT_IOC_ID: u32 = 2148017159;
+    /// `LOOP_SET_FD`.
+    pub const LOOP_SET_FD: u32 = 19456;
+    /// `LOOP_CLR_FD`.
+    pub const LOOP_CLR_FD: u32 = 19457;
+    /// `LOOP_SET_STATUS64`.
+    pub const LOOP_SET_STATUS64: u32 = 19460;
+    /// `LOOP_GET_STATUS64`.
+    pub const LOOP_GET_STATUS64: u32 = 19461;
+    /// `LOOP_CONFIGURE`.
+    pub const LOOP_CONFIGURE: u32 = 19466;
+    /// `LOOP_CTL_GET_FREE`.
+    pub const LOOP_CTL_GET_FREE: u32 = 19586;
+    /// `BLKROGET`.
+    pub const BLKROGET: u32 = 4702;
+    /// `BLKGETSIZE`.
+    pub const BLKGETSIZE: u32 = 4704;
+    /// `BLKSSZGET`.
+    pub const BLKSSZGET: u32 = 4712;
+    /// `BLKGETSIZE64`.
+    pub const BLKGETSIZE64: u32 = 2148012658;
 }
 
 /// `magic` constants.
@@ -7300,6 +7320,26 @@ pub enum IoctlRequest<'f> {
     PerfEventIocReset(i64),
     /// `PERF_EVENT_IOC_ID` with its output bytes.
     PerfEventIocId(&'f mut [u8]),
+    /// `LOOP_SET_FD` with its argument passed by value.
+    LoopSetFd(i64),
+    /// `LOOP_CLR_FD`; the argument is unused.
+    LoopClrFd,
+    /// `LOOP_SET_STATUS64` with its input bytes.
+    LoopSetStatus64(&'f [u8]),
+    /// `LOOP_GET_STATUS64` with its output bytes.
+    LoopGetStatus64(&'f mut [u8]),
+    /// `LOOP_CONFIGURE` with its input bytes.
+    LoopConfigure(&'f [u8]),
+    /// `LOOP_CTL_GET_FREE`; the argument is unused.
+    LoopCtlGetFree,
+    /// `BLKROGET` with its output bytes.
+    Blkroget(&'f mut [u8]),
+    /// `BLKGETSIZE` with its output bytes.
+    Blkgetsize(&'f mut [u8]),
+    /// `BLKSSZGET` with its output bytes.
+    Blksszget(&'f mut [u8]),
+    /// `BLKGETSIZE64` with its output bytes.
+    Blkgetsize64(&'f mut [u8]),
     /// A request the decoder does not know, with its raw argument.
     Other {
         /// Request number.
@@ -8203,6 +8243,16 @@ pub(super) fn decode_args<'f>(
                 ioctl::PERF_EVENT_IOC_REFRESH => IoctlRequest::PerfEventIocRefresh(a[2]),
                 ioctl::PERF_EVENT_IOC_RESET => IoctlRequest::PerfEventIocReset(a[2]),
                 ioctl::PERF_EVENT_IOC_ID => IoctlRequest::PerfEventIocId(r.output(a[2], 8)?),
+                ioctl::LOOP_SET_FD => IoctlRequest::LoopSetFd(a[2]),
+                ioctl::LOOP_CLR_FD => IoctlRequest::LoopClrFd,
+                ioctl::LOOP_SET_STATUS64 => IoctlRequest::LoopSetStatus64(r.input(a[2], 232)?),
+                ioctl::LOOP_GET_STATUS64 => IoctlRequest::LoopGetStatus64(r.output(a[2], 232)?),
+                ioctl::LOOP_CONFIGURE => IoctlRequest::LoopConfigure(r.input(a[2], 304)?),
+                ioctl::LOOP_CTL_GET_FREE => IoctlRequest::LoopCtlGetFree,
+                ioctl::BLKROGET => IoctlRequest::Blkroget(r.output(a[2], 4)?),
+                ioctl::BLKGETSIZE => IoctlRequest::Blkgetsize(r.output(a[2], 8)?),
+                ioctl::BLKSSZGET => IoctlRequest::Blksszget(r.output(a[2], 4)?),
+                ioctl::BLKGETSIZE64 => IoctlRequest::Blkgetsize64(r.output(a[2], 8)?),
                 request => IoctlRequest::Other { request, arg: a[2] },
             },
         }),

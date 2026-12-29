@@ -29,6 +29,7 @@ pub(super) fn make(kind: FileType) -> u64 {
         FileType::Directory => access::MAKE_DIR,
         FileType::Symlink => access::MAKE_SYM,
         FileType::CharDev => access::MAKE_CHAR,
+        FileType::BlockDev => access::MAKE_BLOCK,
         FileType::Fifo => access::MAKE_FIFO,
         FileType::Socket => access::MAKE_SOCK,
         FileType::Regular | FileType::Anon => access::MAKE_REG,

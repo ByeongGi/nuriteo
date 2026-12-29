@@ -774,7 +774,10 @@ impl Walker<'_> {
             Some(FixedFile::Filesystems) => [Fs::Sysfs, Fs::Memfs(Backing::Memory), Fs::Proc]
                 .into_iter()
                 .chain([Fs::Devtmpfs, Fs::Sockfs, Fs::Pipefs])
-                .flat_map(|fs| format!("nodev\t{}\n", fs.name()).into_bytes())
+                .map(|fs| format!("nodev\t{}\n", fs.name()))
+                // The types that are on a block device.
+                .chain(["ext3", "ext2", "ext4"].map(|name| format!("\t{name}\n")))
+                .flat_map(String::into_bytes)
                 .collect(),
             Some(FixedFile::NetDev) => net_dev(),
             Some(FixedFile::NrOpen) => line(&crate::task::NR_OPEN),
@@ -1151,7 +1154,7 @@ impl Walker<'_> {
     /// with the options `statfs` reports as flags.
     fn mounts(&self) -> Vec<u8> {
         let mut out = String::new();
-        for (_, mount) in self.vfs.mounts() {
+        for (id, mount) in self.vfs.mounts() {
             // What the reader can reach: the mount its root is the root of, and the mounts on
             // directories under its root.
             let top = (mount.root == self.root).then(|| b"/".to_vec());
@@ -1177,9 +1180,11 @@ impl Walker<'_> {
                 .collect::<Vec<_>>()
                 .join(",");
             let name = mount.fs.name();
+            let source = self.vfs.source_of(id);
+            let source = String::from_utf8_lossy(&source);
             for target in targets {
                 let target = String::from_utf8_lossy(&target);
-                writeln!(out, "{name} {target} {name} {options} 0 0").expect("write to string");
+                writeln!(out, "{source} {target} {name} {options} 0 0").expect("write to string");
                 // The tree of control groups is in `/sys`, where Linux mounts a filesystem
                 // of its own; programs look for that line.
                 if mount.fs == Fs::Sysfs {

@@ -246,7 +246,17 @@ const IOCTL_SHAPES = [
   ["PERF_EVENT_IOC_DISABLE", "value", 0],
   ["PERF_EVENT_IOC_REFRESH", "value", 0],
   ["PERF_EVENT_IOC_RESET", "value", 0],
-  ["PERF_EVENT_IOC_ID", "out", 8]
+  ["PERF_EVENT_IOC_ID", "out", 8],
+  ["LOOP_SET_FD", "value", 0],
+  ["LOOP_CLR_FD", "none", 0],
+  ["LOOP_SET_STATUS64", "in", 232],
+  ["LOOP_GET_STATUS64", "out", 232],
+  ["LOOP_CONFIGURE", "in", 304],
+  ["LOOP_CTL_GET_FREE", "none", 0],
+  ["BLKROGET", "out", 4],
+  ["BLKGETSIZE", "out", 8],
+  ["BLKSSZGET", "out", 4],
+  ["BLKGETSIZE64", "out", 8]
 ] as const;
 
 const IOCTLS: ReadonlyMap<number, { readonly dir: "in" | "out" | "value" | "none"; readonly size: number }> = new Map(

@@ -13,6 +13,7 @@ mod inotify;
 mod io;
 pub(crate) mod ipc;
 mod landlock;
+mod loopdev;
 mod mount;
 mod mqueue;
 mod ns;

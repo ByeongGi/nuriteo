@@ -8,9 +8,11 @@ use super::{Cx, SysResult};
 use crate::abi::Access;
 use crate::abi::statfs;
 use crate::abi::{Errno, MountArgs};
+use crate::file::Device;
 use crate::file::FileKind;
 use crate::task::caps::cap;
-use crate::vfs::{Follow, Fs, Vfs, Vnode};
+use crate::vfs::loopdev::Image;
+use crate::vfs::{FileType, Follow, Fs, Vfs, Vnode};
 
 const MS_RDONLY: i64 = 1;
 /// `MS_RDONLY`, `MS_NOSUID`, `MS_NODEV` and `MS_NOEXEC`, which have the values of their `ST_*`.
@@ -91,6 +93,10 @@ impl Cx<'_> {
             if kept & MS_RDONLY != 0 && was & MS_RDONLY == 0 && self.written_to(target) {
                 return Err(Errno::EBUSY);
             }
+            // An image is read and not written, whatever is asked.
+            if matches!(self.vfs.mount_entry(mount).fs, Fs::Ext(_)) && kept & MS_RDONLY == 0 {
+                return Err(Errno::EROFS);
+            }
             self.vfs.set_mount_flags(mount, kept);
             return Ok(0);
         }
@@ -103,6 +109,9 @@ impl Cx<'_> {
         let fstype = a.fstype.as_ref().map_or(&b""[..], |name| name.as_bytes());
         match fstype {
             b"tmpfs" | b"ramfs" => {}
+            b"ext2" => return self.mount_image(a, target, "ext2", kept),
+            b"ext3" => return self.mount_image(a, target, "ext3", kept),
+            b"ext4" => return self.mount_image(a, target, "ext4", kept),
             // The tree of control groups is in `/sys` from boot: mounting it there is done,
             // and there is no other place for it.
             b"cgroup2" => {
@@ -137,6 +146,61 @@ impl Cx<'_> {
         let owner = (found.uid.unwrap_or(cred.uid), found.gid.unwrap_or(cred.gid));
         let now = self.now();
         self.vfs.mount_tmpfs(at, found.perm, owner, kept, now);
+        Ok(0)
+    }
+
+    /// Mounts the ext2, ext3 or ext4 filesystem in the file `source` on `target`, read-only.
+    /// Linux mounts a block device, and a file through a loop device; here the file itself may
+    /// be named too. Its bytes are read once: what is written to the file later does not show.
+    fn mount_image(
+        &mut self,
+        a: &MountArgs<'_>,
+        target: Vnode,
+        name: &'static str,
+        kept: i64,
+    ) -> SysResult {
+        // Mounted to be written, it is refused as a write-protected device is; `mount` then
+        // asks again for it read-only.
+        if kept & MS_RDONLY == 0 {
+            return Err(Errno::EACCES);
+        }
+        let source = a.source.as_ref().ok_or(Errno::EFAULT)?;
+        let source = self.resolve_at(crate::abi::DirFd::Cwd, source.as_bytes(), Follow::Yes)?;
+        let attr = self.walker().attr(source);
+        // A loop device is the file it has; one with none has no filesystem.
+        let (file, start, size, device) = match (attr.kind, source) {
+            (FileType::Regular, Vnode::Inode(file)) => (file, 0, attr.size, None),
+            (FileType::BlockDev, _) => {
+                let Device::Loop(number) = Device::for_block(attr.rdev)? else {
+                    return Err(Errno::ENXIO);
+                };
+                let (file, start, size) = self.vfs.loop_span(number).ok_or(Errno::EINVAL)?;
+                (file, start, size, Some(number))
+            }
+            _ => return Err(Errno::ENOTBLK),
+        };
+        let at = Vfs::stored(target).map_err(|_| Errno::EBUSY)?;
+        let mut bytes = vec![0; usize::try_from(size).map_err(|_| Errno::EFBIG)?];
+        let read = self.vfs.read(file, start, &mut bytes)?;
+        bytes.truncate(read);
+        let image = system_storage::ext::ExtImage::open(bytes).map_err(|err| match err {
+            system_storage::Error::Corrupt(_) => Errno::EUCLEAN,
+            _ => Errno::EINVAL,
+        })?;
+        if !image.is_of_type(name) {
+            return Err(Errno::EINVAL);
+        }
+        let now = self.now();
+        let store: Box<dyn system_storage::FileStore> = Box::new(image);
+        let mount = self.vfs.mount(at, Fs::Ext(name), 0, now, Some(store));
+        self.vfs.set_mount_flags(mount, kept);
+        let source = a
+            .source
+            .as_ref()
+            .expect("checked above")
+            .as_bytes()
+            .to_vec();
+        self.vfs.set_image(mount, Image { source, device });
         Ok(0)
     }
 

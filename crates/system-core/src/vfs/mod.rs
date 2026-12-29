@@ -6,6 +6,7 @@ pub(crate) mod cgroupfs;
 pub(crate) mod fanwatch;
 mod inode;
 pub(crate) mod locks;
+pub(crate) mod loopdev;
 mod procfs;
 mod seed;
 pub(crate) mod watch;
@@ -50,6 +51,9 @@ pub(crate) enum Backing {
     Memory,
 }
 
+/// `f_type` of ext2, ext3 and ext4.
+const EXT_SUPER_MAGIC: i64 = 0xef53;
+
 /// The filesystem a mount shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fs {
@@ -57,6 +61,9 @@ pub(crate) enum Fs {
     Memfs(Backing),
     /// `/dev`: stored like memfs, seeded with device nodes.
     Devtmpfs,
+    /// An ext2, ext3 or ext4 image, read and not written; the name is the type it was
+    /// mounted as.
+    Ext(&'static str),
     /// `/proc`: synthesized from kernel state on every lookup.
     Proc,
     /// `/sys`: the files that say how many CPUs there are.
@@ -86,6 +93,7 @@ impl Fs {
                 magic::TMPFS_MAGIC,
                 statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_RELATIME,
             ),
+            Self::Ext(_) => (EXT_SUPER_MAGIC, statfs::ST_RDONLY | statfs::ST_RELATIME),
             Self::Pipefs => (magic::PIPEFS_MAGIC, 0),
             Self::AnonInodefs => (magic::ANON_INODE_FS_MAGIC, 0),
             Self::Sockfs => (magic::SOCKFS_MAGIC, 0),
@@ -99,6 +107,7 @@ impl Fs {
             Self::Memfs(Backing::Storage) => "rootfs",
             Self::Memfs(Backing::Memory) => "tmpfs",
             Self::Devtmpfs => "devtmpfs",
+            Self::Ext(name) => name,
             Self::Proc => "proc",
             Self::Sysfs => "sysfs",
             Self::Pipefs => "pipefs",
@@ -144,6 +153,8 @@ pub(crate) struct Mount {
     added: bool,
     /// The `ST_*` flags of the mount: read-only, and what it does not let its files be.
     pub(crate) flags: i64,
+    /// The file or loop device its filesystem is in, for a filesystem in an image.
+    image: Option<loopdev::Image>,
 }
 
 /// A node of the namespace: a stored inode or a synthesized `/proc` entry.
@@ -188,6 +199,7 @@ pub(crate) enum FileType {
     Directory,
     Symlink,
     CharDev,
+    BlockDev,
     Fifo,
     Socket,
     /// The anon inode, whose mode has no file type bits.
@@ -201,6 +213,7 @@ impl FileType {
             Self::Directory => mode::S_IFDIR,
             Self::Symlink => mode::S_IFLNK,
             Self::CharDev => mode::S_IFCHR,
+            Self::BlockDev => mode::S_IFBLK,
             Self::Fifo => mode::S_IFIFO,
             Self::Socket => mode::S_IFSOCK,
             Self::Anon => 0,
@@ -213,6 +226,7 @@ impl FileType {
             Self::Directory => dirent::DT_DIR,
             Self::Symlink => dirent::DT_LNK,
             Self::CharDev => dirent::DT_CHR,
+            Self::BlockDev => dirent::DT_BLK,
             Self::Fifo => dirent::DT_FIFO,
             Self::Socket => dirent::DT_SOCK,
             Self::Anon => dirent::DT_UNKNOWN,
@@ -228,7 +242,7 @@ impl FileType {
             Stored::CharDev => Self::CharDev,
             Stored::Fifo => Self::Fifo,
             Stored::Socket => Self::Socket,
-            Stored::BlockDev => unreachable!("the kernel never creates block devices"),
+            Stored::BlockDev => Self::BlockDev,
         }
     }
 }
@@ -361,6 +375,7 @@ pub(crate) enum Kind {
     Dir,
     Symlink(Vec<u8>),
     CharDev(DevNumber),
+    BlockDev(DevNumber),
     Fifo,
     Socket,
 }
@@ -372,6 +387,7 @@ impl Kind {
             Self::Dir => NodeKind::Directory,
             Self::Symlink(target) => NodeKind::Symlink(target),
             Self::CharDev(number) => NodeKind::CharDev(number.encode()),
+            Self::BlockDev(number) => NodeKind::BlockDev(number.encode()),
             Self::Fifo => NodeKind::Fifo,
             Self::Socket => NodeKind::Socket,
         }
@@ -447,6 +463,8 @@ pub(crate) struct Vfs {
     pipefs: MountId,
     anonfs: MountId,
     sockfs: MountId,
+    /// The loop devices, each with the file it has.
+    loops: [Option<loopdev::Loop>; loopdev::LOOPS as usize],
     /// Open ptys by index, for `/dev/pts/N`.
     ptys: BTreeMap<u32, Weak<RefCell<Pty>>>,
     /// inotify watches and host subscriptions, and the events waiting for the kernel.
@@ -504,6 +522,7 @@ impl Vfs {
             pipefs: Self::ROOT_MOUNT,
             anonfs: Self::ROOT_MOUNT,
             sockfs: Self::ROOT_MOUNT,
+            loops: Default::default(),
             ptys: BTreeMap::new(),
             watches: Watches::default(),
             last_link: BTreeMap::new(),
@@ -561,6 +580,7 @@ impl Vfs {
             held: 0,
             added: false,
             flags: fs.statfs_kind().1,
+            image: None,
         });
         id
     }
@@ -673,6 +693,14 @@ impl Vfs {
                     self.set_attr(root, set, now);
                 }
                 self.acquire(Vnode::Inode(root));
+                root.mount
+            }
+            // An image is as it is: its root has the mode it was made with.
+            Fs::Ext(_) => {
+                let store = store.expect("an image is mounted from its bytes");
+                let root = self.push_stored(fs, store);
+                self.acquire(Vnode::Inode(root));
+                self.mounts[index(root.mount)].added = true;
                 root.mount
             }
             Fs::Proc => self.push_mount(fs, Vnode::Proc(ProcNode::Root), None),
@@ -909,6 +937,7 @@ impl Vfs {
             held: 0,
             added: true,
             flags,
+            image: None,
         });
         self.acquire(root);
         id
@@ -1018,6 +1047,7 @@ impl Vfs {
         if mount.added && mount.store.is_some() && !used(mount) && !bound {
             let empty = MemStore::with_root(0o755, stored_time(now));
             self.mounts[index(owner)].store = Some(Store(Box::new(empty)));
+            self.loop_unmounted(owner);
         }
     }
 
@@ -1159,6 +1189,7 @@ impl Vfs {
             FileType::Regular | FileType::Symlink => stored.size.div_ceil(4096) * 8,
             FileType::Directory
             | FileType::CharDev
+            | FileType::BlockDev
             | FileType::Fifo
             | FileType::Socket
             | FileType::Anon => 0,

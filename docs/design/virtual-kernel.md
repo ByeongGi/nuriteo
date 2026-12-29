@@ -389,6 +389,17 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
   - 지키는 제한은 `pids.max` 하나다. 그 그룹이나 위 그룹이 가득 차면 프로세스를 새로 만드는 호출이 root에게도 `EAGAIN`이고, 가득 찬 그룹으로 옮겨 가는 것도 `EAGAIN`이다. 호스트가 만드는 스레드는 세기만 하고 막지 않는다.
   - `memory.max`와 `cpu.max`는 쓴 값을 그대로 돌려줄 뿐 아무것도 막지 않는다. 프로그램의 메모리는 러너의 것이고, 그룹에 시간을 덜 주는 스케줄러가 없다. `memory.current`는 러너가 알린 상주 메모리의 합이고 `cpu.stat`은 지금 그 그룹에 있는 프로세스의 CPU 시간이다.
   - 트리는 `/sys` 안에 있다. `statfs`는 cgroup v2의 종류 번호를 내고 `/proc/mounts`에 `cgroup2` 줄이 나오며 `mount -t cgroup2`는 `/sys/fs/cgroup`에서만 성공한다(다른 자리는 `EBUSY`). `cgroup.freeze`, `cgroup.kill`, 스레드 모드, 위임(일반 사용자의 그룹), cgroup 네임스페이스, v1 계층은 없다.
+- 이미지 파일 속 파일 시스템(`system-storage/src/ext.rs`, `syscall/mount.rs`): `mount -t ext2|ext3|ext4`가 파일이나 loop 장치에 든 ext 파일 시스템을 읽기 전용으로 붙인다.
+  - 읽는 것은 슈퍼블록, 그룹 디스크립터(32바이트와 64비트용 64바이트), inode(128바이트와 그보다 큰 것의 나노초·생성 시각), 익스텐트 트리와 ext2의 직접·간접 블록 맵, 구멍, 디렉터리 항목(해시 트리 디렉터리도 항목을 차례로 읽는다), inode 안과 블록에 든 심볼릭 링크, 장치 번호다. 체크섬은 검증하지 않는다.
+  - 붙이지 않는 이미지는 `EINVAL`이다: 재생할 저널이 남은 것(`needs_recovery`), 인라인 데이터, 암호화, 대소문자 무시 디렉터리, `meta_bg`, 압축. `ext2`로는 저널과 ext4 기능이 없는 이미지만, `ext3`으로는 저널이 있고 ext4 기능이 없는 이미지만 붙는다.
+  - 쓰기는 전부 `EROFS`다. 쓰기용으로 붙이려 하면 `EACCES`라서 `mount`가 읽기 전용으로 다시 시도한다. `remount,rw`는 `EROFS`다.
+  - 이미지 바이트는 붙일 때 한 번 읽어 메모리에 둔다. 붙인 뒤 원본 파일을 고쳐도 보이지 않고, 이미지 크기만큼 메모리를 쓴다.
+  - 확장 속성, ACL, 한 파일의 다른 하드 링크 이름(`name_to_handle_at`가 쓰는 경로 복원은 찾아 들어간 이름 하나만 안다)은 읽지 않는다. squashfs, FAT, ISO 9660은 없다.
+- loop 장치(`vfs/loopdev.rs`, `syscall/loopdev.rs`): `/dev/loop0`~`/dev/loop7`은 블록 장치(7, N)이고 `/dev/loop-control`(10, 237)이 빈 장치 번호를 알려 준다. 둘 다 root만 연다.
+  - `LOOP_CTL_GET_FREE`, `LOOP_SET_FD`, `LOOP_CLR_FD`, `LOOP_SET_STATUS64`, `LOOP_GET_STATUS64`, `LOOP_CONFIGURE`와 `BLKGETSIZE64`, `BLKGETSIZE`, `BLKSSZGET`, `BLKROGET`을 받는다. busybox `mount`와 `losetup`이 이것으로 파일을 붙인다.
+  - 장치는 파일의 `lo_offset`부터 `lo_sizelimit`까지를 읽기 전용으로 보여 준다. 장치에 쓰면 `EPERM`이다(`mke2fs /dev/loop0`은 안 된다. 이미지는 파일에 직접 만든다).
+  - 붙어 있는 동안 `LOOP_CLR_FD`는 Linux처럼 자동 해제만 표시하고, 마지막 마운트가 떨어질 때 파일을 놓는다. 자동 해제는 마운트가 떨어질 때 일어난다(Linux는 장치의 마지막 `close`에도 한다).
+  - `mknod`는 이제 root에게 블록 장치 노드도 만들어 준다. 드라이버가 없는 번호를 열면 `ENXIO`다.
   - 없는 것: PID, 마운트, 네트워크, 사용자, cgroup, 시간 네임스페이스, `clone`의 `CLONE_NEW*`, `ioctl(NS_GET_*)`. 네임스페이스의 파일은 nsfs가 아니라 anon inode의 파일시스템에 있다.
 - fanotify(`file/fanotify.rs`, `vfs/fanwatch.rs`, `syscall/fanotify.rs`): 파일을 핸들로 알리는 그룹만 있다(`FAN_REPORT_FID`, `FAN_REPORT_DIR_FID`, `FAN_REPORT_NAME`). 사건에는 디스크립터가 없고(`FAN_NOFD`) `fanotify_event_info_fid` 레코드가 뒤따른다. 핸들은 `name_to_handle_at`이 주는 것과 같다.
   - 권한 없는 사용자도 이런 그룹을 만들고 파일과 디렉터리에 마크를 건다(Linux 5.13부터와 같다). 남이 한 일의 pid는 0으로 온다. 파일시스템 마크(`FAN_MARK_FILESYSTEM`), `FAN_REPORT_TID`, `FAN_UNLIMITED_QUEUE`는 `CAP_SYS_ADMIN`이 있어야 한다.
