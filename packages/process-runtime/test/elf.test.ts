@@ -423,6 +423,8 @@ no new privileges: 0, set: ok, now 1
 and not unset: EINVAL
 the signal at the parent's end: 0, set: ok, now 1, a signal there is not: EINVAL
 the child of a process that ended: told
+a subreaper: 0, set: ok, now 1
+the child of its child that ended is its own: waited for, exit 7
 `;
 
 /** `threads traps`: a fault goes to the program's handler, and ends a program that has none. */

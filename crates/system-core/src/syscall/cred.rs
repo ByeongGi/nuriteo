@@ -205,6 +205,8 @@ const PR_CAPBSET_DROP: i32 = 24;
 const PR_GET_SECCOMP: i32 = 21;
 const PR_SET_SECCOMP: i32 = 22;
 const PR_GET_SECUREBITS: i32 = 27;
+const PR_SET_CHILD_SUBREAPER: i32 = 36;
+const PR_GET_CHILD_SUBREAPER: i32 = 37;
 const PR_SET_NO_NEW_PRIVS: i32 = 38;
 const PR_GET_NO_NEW_PRIVS: i32 = 39;
 const PR_CAP_AMBIENT: i32 = 47;
@@ -289,6 +291,12 @@ impl Cx<'_> {
                 let signal = self.proc().parent_death;
                 return Ok(signal.map_or(0, |signal| i64::from(signal.number())));
             }
+            PR_SET_CHILD_SUBREAPER => {
+                self.proc_mut().subreaper = arg != 0;
+                return Ok(0);
+            }
+            // As `PR_GET_PDEATHSIG`: returned here, stored by the caller's runner.
+            PR_GET_CHILD_SUBREAPER => return Ok(i64::from(self.proc().subreaper)),
             PR_SET_DUMPABLE => {
                 self.proc_mut().dumpable = match arg {
                     0 => false,

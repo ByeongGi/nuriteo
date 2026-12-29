@@ -391,6 +391,9 @@ pub(crate) struct Process {
     pub(crate) dumpable: bool,
     /// `PR_SET_PDEATHSIG`: the signal this process gets when its parent ends.
     pub(crate) parent_death: Option<Signal>,
+    /// `PR_SET_CHILD_SUBREAPER`: the process its descendants go to when their parent ends,
+    /// in place of init.
+    pub(crate) subreaper: bool,
     /// AIO contexts by id. A fork's child has none and `execve` drops them, as Linux.
     pub(crate) aio: std::collections::BTreeMap<i64, crate::syscall::aio::AioContext>,
     pub(crate) fds: FdTable,
@@ -578,6 +581,7 @@ impl Tasks {
                 personality: 0,
                 dumpable: true,
                 parent_death: None,
+                subreaper: false,
                 aio: std::collections::BTreeMap::new(),
                 fds: FdTable::default(),
                 cred: Cred::ROOT,
@@ -633,6 +637,8 @@ impl Tasks {
             dumpable: from.dumpable,
             // A child does not inherit it.
             parent_death: None,
+            // Nor this: a child of a subreaper is not one.
+            subreaper: false,
             aio: std::collections::BTreeMap::new(),
             fds: child.fds,
             cred: match child.cred {

@@ -422,3 +422,113 @@ fn a_fault_of_the_program_is_a_signal_to_the_thread_that_made_it() {
         "{outcome:?}"
     );
 }
+
+/// `PR_SET_CHILD_SUBREAPER` and `PR_GET_CHILD_SUBREAPER`.
+const PR_SET_CHILD_SUBREAPER: i64 = 36;
+const PR_GET_CHILD_SUBREAPER: i64 = 37;
+
+#[test]
+fn a_subreaper_gets_the_descendants_whose_parent_ends_and_waits_for_them() {
+    const WNOHANG: i64 = 1;
+    let mut kernel = Kernel::new(system_core::host::TestHost::default());
+    let first = common::first(&mut kernel);
+    let fork = |kernel: &mut Kernel, of: TaskId| {
+        let pid = raw(kernel, of, nr::NURITEO_FORK, &[0]);
+        TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")))
+    };
+    let number =
+        |kernel: &Kernel, task: TaskId| i64::from(kernel.pid_of(task).expect("alive").as_u32());
+    let exit = |kernel: &mut Kernel, task: TaskId, code: i64| {
+        let mut exit = FrameBuilder::new(nr::EXIT_GROUP, 1);
+        exit.arg(0, code);
+        let _ = kernel.submit(task, system_core::wait::Slot::Sync, exit.build());
+    };
+    let wait = |kernel: &mut Kernel, task: TaskId| {
+        let mut frame = FrameBuilder::new(nr::WAIT4, 1);
+        frame.arg(0, -1).output(1, 4).arg(2, WNOHANG).arg(3, 0);
+        let (pid, status) = call(kernel, task, &frame);
+        (
+            pid,
+            i32::from_le_bytes(status[..4].try_into().expect("a status")),
+        )
+    };
+
+    // The reaper, its child, and two children of that: one alive, one that has ended.
+    let reaper = fork(&mut kernel, first);
+    assert_eq!(
+        raw(&mut kernel, reaper, nr::PRCTL, &[PR_GET_CHILD_SUBREAPER]),
+        0
+    );
+    assert_eq!(
+        raw(&mut kernel, reaper, nr::PRCTL, &[PR_SET_CHILD_SUBREAPER, 1]),
+        0
+    );
+    assert_eq!(
+        raw(&mut kernel, reaper, nr::PRCTL, &[PR_GET_CHILD_SUBREAPER]),
+        1
+    );
+    let middle = fork(&mut kernel, reaper);
+    assert_eq!(
+        raw(&mut kernel, middle, nr::PRCTL, &[PR_GET_CHILD_SUBREAPER]),
+        0,
+        "a child of a subreaper is not one"
+    );
+    let (alive, ended) = (fork(&mut kernel, middle), fork(&mut kernel, middle));
+    let (alive_pid, ended_pid, middle_pid) = (
+        number(&kernel, alive),
+        number(&kernel, ended),
+        number(&kernel, middle),
+    );
+    exit(&mut kernel, ended, 3);
+    block(&mut kernel, reaper, bit(signal::SIGCHLD));
+    assert_eq!(pending(&mut kernel, reaper), 0);
+
+    // The middle ends: its children are the reaper's, which is told of each that has ended.
+    exit(&mut kernel, middle, 0);
+    assert_eq!(
+        raw(&mut kernel, alive, nr::GETPPID, &[]),
+        number(&kernel, reaper)
+    );
+    assert_eq!(pending(&mut kernel, reaper), bit(signal::SIGCHLD));
+    let mut waited = [wait(&mut kernel, reaper), wait(&mut kernel, reaper)];
+    waited.sort_unstable();
+    let mut expected = [(ended_pid, 3 << 8), (middle_pid, 0)];
+    expected.sort_unstable();
+    assert_eq!(waited, expected);
+    assert_eq!(wait(&mut kernel, reaper).0, 0, "one child is left, alive");
+    exit(&mut kernel, alive, 5);
+    assert_eq!(wait(&mut kernel, reaper), (alive_pid, 5 << 8));
+
+    // Without one, and after it took the request back, they are init's.
+    assert_eq!(
+        raw(&mut kernel, reaper, nr::PRCTL, &[PR_SET_CHILD_SUBREAPER, 0]),
+        0
+    );
+    let middle = fork(&mut kernel, reaper);
+    let orphan = fork(&mut kernel, middle);
+    exit(&mut kernel, middle, 0);
+    assert_eq!(raw(&mut kernel, orphan, nr::GETPPID, &[]), 1);
+    // A reaper that has ended is passed over for the one above it.
+    let upper = fork(&mut kernel, first);
+    assert_eq!(
+        raw(&mut kernel, upper, nr::PRCTL, &[PR_SET_CHILD_SUBREAPER, 1]),
+        0
+    );
+    let lower = fork(&mut kernel, upper);
+    assert_eq!(
+        raw(&mut kernel, lower, nr::PRCTL, &[PR_SET_CHILD_SUBREAPER, 1]),
+        0
+    );
+    let parent = fork(&mut kernel, lower);
+    let child = fork(&mut kernel, parent);
+    exit(&mut kernel, lower, 0);
+    assert_eq!(
+        raw(&mut kernel, parent, nr::GETPPID, &[]),
+        number(&kernel, upper)
+    );
+    exit(&mut kernel, parent, 0);
+    assert_eq!(
+        raw(&mut kernel, child, nr::GETPPID, &[]),
+        number(&kernel, upper)
+    );
+}

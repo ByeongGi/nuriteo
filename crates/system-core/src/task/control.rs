@@ -600,16 +600,35 @@ impl Sys<'_> {
         self.notify_exit(pid, status);
     }
 
-    /// Hands the children of an exiting `pid` to init, which reaps zombies at once, and
-    /// hangs up process groups this orphans.
+    /// Who the children of `pid` go to when it ends: its nearest ancestor that asked for them
+    /// with `PR_SET_CHILD_SUBREAPER` and is alive, or init.
+    fn reaper_of(&self, pid: Pid) -> Pid {
+        let mut at = pid;
+        while let Some(process) = self.tasks.get(at) {
+            let up = process.parent;
+            if up == Pid::INIT || up == at {
+                break;
+            }
+            if self.tasks.live(up).is_some_and(|parent| parent.subreaper) {
+                return up;
+            }
+            at = up;
+        }
+        Pid::INIT
+    }
+
+    /// Hands the children of an exiting `pid` to its subreaper, which waits for them as for
+    /// its own, or to init, which reaps zombies at once, and hangs up process groups this
+    /// orphans.
     fn orphan_children(&mut self, pid: Pid) {
         let children =
             std::mem::take(&mut self.tasks.get_mut(pid).expect("exiting process").children);
         let father_pgid = self.pgid(pid);
         let father_uid = self.tasks.get(pid).expect("exiting process").cred.uid;
+        let reaper = self.reaper_of(pid);
         for child in children {
             let entry = self.tasks.get_mut(child).expect("children exist");
-            entry.parent = Pid::INIT;
+            entry.parent = reaper;
             let zombie = entry.is_zombie();
             let told = entry.parent_death.filter(|_| !zombie);
             let child_pgid = entry.pgid;
@@ -619,12 +638,17 @@ impl Sys<'_> {
                 self.send(Target::Process(child), signal, sent);
             }
             self.tasks
-                .get_mut(Pid::INIT)
-                .expect("init exists")
+                .get_mut(reaper)
+                .expect("the reaper lives")
                 .children
                 .push(child);
             if zombie {
-                self.tasks.remove(child);
+                // Told of it as of a child that ended just now; init keeps none.
+                let life = &self.tasks.get(child).expect("children exist").life;
+                let Life::Zombie(status) = *life else {
+                    unreachable!("checked above");
+                };
+                self.notify_exit(child, status);
                 continue;
             }
             if child_pgid != father_pgid

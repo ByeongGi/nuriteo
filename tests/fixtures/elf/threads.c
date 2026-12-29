@@ -1131,6 +1131,32 @@ static int capabilities(void) {
   char heard = '?';
   close(tell[1]);
   printf("the child of a process that ended: %s\n", read(tell[0], &heard, 1) == 1 && heard == 'd' ? "told" : "not told");
+  /* A process that asks is the parent of the descendants whose parent ends, and waits for them. */
+  int reaps = -1;
+  prctl(PR_GET_CHILD_SUBREAPER, &reaps);
+  int asked = prctl(PR_SET_CHILD_SUBREAPER, 1);
+  printf("a subreaper: %d, set: %s", reaps, failure(asked));
+  prctl(PR_GET_CHILD_SUBREAPER, &reaps);
+  printf(", now %d\n", reaps);
+  int go[2];
+  if (pipe(go) != 0) return 1;
+  pid_t reaper = getpid();
+  fflush(stdout);
+  pid_t between = fork();
+  if (between == 0) {
+    if (fork() == 0) {
+      char byte;
+      if (read(go[0], &byte, 1) != 1) _exit(9);
+      _exit(getppid() == reaper ? 7 : 8);
+    }
+    _exit(0);
+  }
+  int ended = 0;
+  waitpid(between, &ended, 0);
+  if (write(go[1], "g", 1) != 1) return 1;
+  pid_t orphan = waitpid(-1, &ended, 0);
+  printf("the child of its child that ended is its own: %s, exit %d\n", orphan > 0 && orphan != between ? "waited for" : "not there",
+         WEXITSTATUS(ended));
   return 0;
 }
 
