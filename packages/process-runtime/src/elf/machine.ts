@@ -90,6 +90,8 @@ export class Machine {
   readonly memory: WebAssembly.Memory;
   /** Where guest address 0 is in `memory`. */
   readonly base: number;
+  /** The memory processes share (elf/window.ts), on a host that gave one. */
+  readonly arena: WebAssembly.Memory | undefined;
   readonly #exports: Exports;
   /** Where this hart's registers are in `memory`. */
   readonly cpu: number;
@@ -115,7 +117,7 @@ export class Machine {
     const exports = instantiate(emulator, emulator.process, memory);
     const base = emulator.pages * WASM_PAGE;
     if (exports.rv_init(base, size) !== 1) return undefined;
-    return new Machine(exports, memory, base, size, exports.rv_cpu() >>> 0);
+    return new Machine(emulator, exports, memory, base, size, exports.rv_cpu() >>> 0);
   }
 
   /**
@@ -126,10 +128,18 @@ export class Machine {
     const exports = instantiate(emulator, emulator.thread, memory);
     // The stack grows down from under the registers.
     exports.stack.value = base + block + HART_STACK;
-    return new Machine(exports, memory, base, size, base + block + HART_STACK);
+    return new Machine(emulator, exports, memory, base, size, base + block + HART_STACK);
   }
 
-  private constructor(exports: Exports, memory: WebAssembly.Memory, base: number, size: number, cpu: number) {
+  private constructor(
+    emulator: Emulator,
+    exports: Exports,
+    memory: WebAssembly.Memory,
+    base: number,
+    size: number,
+    cpu: number
+  ) {
+    this.arena = emulator.arena;
     this.#exports = exports;
     this.memory = memory;
     this.base = base;
@@ -171,8 +181,9 @@ export class Machine {
   }
 
   /**
-   * What translated code calls for an address outside the process's own space: whether it is
-   * shared memory the process holds, a load from it and a store to it (crates/rv64-emu).
+   * What translated code calls for an address outside the process's own space, on an engine
+   * whose functions have one memory: whether it is shared memory the process holds, a load
+   * from it and a store to it (crates/rv64-emu).
    */
   get far(): {
     readonly can: WebAssembly.ExportValue;

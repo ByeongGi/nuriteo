@@ -10,19 +10,25 @@
  * faults or just does not. Every program is written over the last one,
  * which the translator must be told about.
  *
+ * Then the same with the data in memory processes share (src/elf/window.ts), over the end of a
+ * page, and the end of the pages the process holds in the place of the end of its space; by
+ * translators that reach it as a second memory and as an engine without those must.
+ *
  * Needs `pnpm build:elf-fixtures`.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
 import { requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
-import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
+import { ARENA_PAGES, compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
 import type { ElfHost } from "../src/elf/host.ts";
 import { Jit } from "../src/elf/jit.ts";
 import { CPU_STATE, EXIT, Machine } from "../src/elf/machine.ts";
 import { PAGE, Space } from "../src/elf/space.ts";
+import { WINDOW, WINDOW_SIZE } from "../src/elf/window.ts";
 
 const PROGRAMS = 400;
+const SHARED_PROGRAMS = 200;
 const LENGTH = 48;
 /** Times a program's loop runs: past what makes the translator take it, and under 2048. */
 const ROUNDS = 1200;
@@ -234,7 +240,8 @@ function bits(): bigint {
 }
 
 const fixtures = requireElfFixtures();
-const emulator = await compileEmulator(fs.readFileSync(fixtures.emulator));
+const arena = new WebAssembly.Memory({ initial: 1, maximum: ARENA_PAGES, shared: true });
+const emulator = { ...(await compileEmulator(fs.readFileSync(fixtures.emulator))), arena };
 const created = Machine.create(emulator, 1 << 24);
 assert.ok(created);
 const machine: Machine = created;
@@ -243,17 +250,29 @@ space.layout(16 * PAGE, 32 * PAGE, 64 * PAGE);
 const [code, data] = [space.map(16 * PAGE) ?? 0, space.map(DATA_BYTES) ?? 0];
 assert.ok(code !== 0 && data !== 0);
 const host = { machine, space, scratch: undefined } as unknown as ElfHost;
-/** One translator as a program has it, and one that takes every other chain as a sample, so that its units are merged. */
-const translators = [
-  Jit.create(host, emulator.maxPages),
-  Jit.create(host, emulator.maxPages, { samplePeriod: 2, patience: 0 })
-];
-assert.ok(translators[0] !== undefined && translators[1] !== undefined);
-const [plain, merging]: [Jit, Jit] = [translators[0], translators[1]];
-
-/** The bytes under the end of the address space that an access at its edge can reach. */
+/** Where the programs' data is: the bytes at `data`, and those under `end`, that an access at its edge can reach. */
+type Place = { readonly bytes: () => Uint8Array; readonly origin: number; readonly data: number; readonly end: number };
 const EDGE_BYTES = 64;
-const edge = machine.size - EDGE_BYTES;
+const OWN: Place = { bytes: () => machine.bytes, origin: 0, data, end: machine.size };
+/** Pages 1 and 2 of the window, which the process holds; the data goes from the one into the other. */
+const SHARED: Place = {
+  bytes: () => new Uint8Array(arena.buffer),
+  origin: WINDOW,
+  data: WINDOW + PAGE + PAGE / 2,
+  end: WINDOW + 3 * PAGE
+};
+
+type Translators = { readonly plain: Jit; readonly merging: Jit };
+/** One translator as a program has it, and one that takes every other chain as a sample, so that its units are merged. */
+function translators(twoMemories?: boolean): Translators {
+  const reach = twoMemories === undefined ? {} : { twoMemories };
+  const [plain, merging] = [
+    Jit.create(host, emulator.maxPages, reach),
+    Jit.create(host, emulator.maxPages, { samplePeriod: 2, patience: 0, ...reach })
+  ];
+  assert.ok(plain !== undefined && merging !== undefined);
+  return { plain, merging };
+}
 
 type Outcome = {
   readonly exit: number;
@@ -262,80 +281,96 @@ type Outcome = {
   readonly edge: Uint8Array;
 };
 
-function outcome(start: Uint8Array, memory: Uint8Array, run: () => number): Outcome {
+function outcome(place: Place, start: Uint8Array, memory: Uint8Array, run: () => number): Outcome {
+  const [at, edge] = [place.data - place.origin, place.end - place.origin - EDGE_BYTES];
   machine.state.set(start);
-  machine.bytes.set(memory, data);
-  machine.bytes.set(memory.subarray(0, EDGE_BYTES), edge);
+  place.bytes().set(memory, at);
+  place.bytes().set(memory.subarray(0, EDGE_BYTES), edge);
   let exit: number = EXIT.budget;
   for (let slices = 0; exit === EXIT.budget && slices < 100; slices += 1) exit = run();
   return {
     exit,
     state: machine.state.slice(),
-    data: machine.bytes.slice(data, data + DATA_BYTES),
-    edge: machine.bytes.slice(edge, edge + EDGE_BYTES)
+    data: place.bytes().slice(at, at + DATA_BYTES),
+    edge: place.bytes().slice(edge, edge + EDGE_BYTES)
   };
 }
 
-const exits = new Map<number, number>();
-for (let count = 0; count < PROGRAMS; count += 1) {
-  const words = program();
-  words.forEach((word, index) => machine.view.setUint32(code + index * 4, word, true));
-  // What `riscv_flush_icache` does for a program that wrote code.
-  space.invalidateCode();
-  const start = new Uint8Array(CPU_STATE.size);
-  const fields = new DataView(start.buffer);
-  for (let index = 1; index < 32; index += 1)
-    fields.setBigUint64(CPU_STATE.x + index * 8, BigInt.asUintN(64, bits()), true);
-  for (let index = 0; index < 32; index += 1) {
-    if (below(4) === 0) fields.setBigUint64(CPU_STATE.f + index * 8, BigInt.asUintN(64, bits()), true);
-    else fields.setFloat64(CPU_STATE.f + index * 8, pick(DOUBLES) * (below(2) === 0 ? 1 : next()), true);
-  }
-  fields.setBigUint64(CPU_STATE.x + DATA_REG * 8, BigInt(data), true);
-  fields.setBigUint64(CPU_STATE.x + END_REG * 8, BigInt(machine.size), true);
-  fields.setBigUint64(CPU_STATE.pc, BigInt(code), true);
-  // Most harts start as a program does, rounding to nearest even with no interest in the
-  // flags, and run translated code. One in eight starts in another rounding mode and one in
-  // eight marked as a hart that looks at its flags: the translator gives those to the interpreter.
-  const mode = below(8) === 0 ? 1 + below(4) : 0;
-  const precise = below(8) === 0 ? 1n << 32n : 0n;
-  fields.setBigUint64(CPU_STATE.fcsr, BigInt(below(32) | (mode << 5)) | precise, true);
-  const memory = Uint8Array.from({ length: DATA_BYTES }, () => below(256));
+/** Runs `programs` random programs over the data at `place` both ways, and says how that went. */
+function compare(what: string, programs: number, place: Place, { plain, merging }: Translators): void {
+  const exits = new Map<number, number>();
+  for (let count = 0; count < programs; count += 1) {
+    const words = program();
+    words.forEach((word, index) => machine.view.setUint32(code + index * 4, word, true));
+    // What `riscv_flush_icache` does for a program that wrote code.
+    space.invalidateCode();
+    const start = new Uint8Array(CPU_STATE.size);
+    const fields = new DataView(start.buffer);
+    for (let index = 1; index < 32; index += 1)
+      fields.setBigUint64(CPU_STATE.x + index * 8, BigInt.asUintN(64, bits()), true);
+    for (let index = 0; index < 32; index += 1) {
+      if (below(4) === 0) fields.setBigUint64(CPU_STATE.f + index * 8, BigInt.asUintN(64, bits()), true);
+      else fields.setFloat64(CPU_STATE.f + index * 8, pick(DOUBLES) * (below(2) === 0 ? 1 : next()), true);
+    }
+    fields.setBigUint64(CPU_STATE.x + DATA_REG * 8, BigInt(place.data), true);
+    fields.setBigUint64(CPU_STATE.x + END_REG * 8, BigInt(place.end), true);
+    fields.setBigUint64(CPU_STATE.pc, BigInt(code), true);
+    // Most harts start as a program does, rounding to nearest even with no interest in the
+    // flags, and run translated code. One in eight starts in another rounding mode and one in
+    // eight marked as a hart that looks at its flags: the translator gives those to the interpreter.
+    const mode = below(8) === 0 ? 1 + below(4) : 0;
+    const precise = below(8) === 0 ? 1n << 32n : 0n;
+    fields.setBigUint64(CPU_STATE.fcsr, BigInt(below(32) | (mode << 5)) | precise, true);
+    const memory = Uint8Array.from({ length: DATA_BYTES }, () => below(256));
 
-  const expected = outcome(start, memory, () => machine.run(1 << 16));
-  const jit = count % 2 === 0 ? plain : merging;
-  const actual = outcome(start, memory, () => jit.run(1 << 16));
-  const listing = (): string =>
-    words
-      .map((word, index) => `${(code + index * 4).toString(16)}: ${(word >>> 0).toString(16).padStart(8, "0")}`)
-      .join("\n");
-  assert.equal(actual.exit, expected.exit, `program ${count} stopped for another reason\n${listing()}`);
-  exits.set(expected.exit, (exits.get(expected.exit) ?? 0) + 1);
-  // A program that never ends is cut off after about as many instructions, not exactly as many.
-  if (expected.exit === EXIT.budget) continue;
-  for (let index = 0; index < CPU_STATE.size; index += 8) {
-    const view = (state: Uint8Array): string => new DataView(state.buffer).getBigUint64(index, true).toString(16);
-    const name =
-      index < CPU_STATE.f
-        ? `x${index / 8}`
-        : index < CPU_STATE.pc
-          ? `f${(index - CPU_STATE.f) / 8}`
-          : index === CPU_STATE.pc
-            ? "pc"
-            : "fcsr";
-    assert.equal(view(actual.state), view(expected.state), `program ${count}: ${name} differs\n${listing()}`);
+    const expected = outcome(place, start, memory, () => machine.run(1 << 16));
+    const jit = count % 2 === 0 ? plain : merging;
+    const actual = outcome(place, start, memory, () => jit.run(1 << 16));
+    const listing = (): string =>
+      words
+        .map((word, index) => `${(code + index * 4).toString(16)}: ${(word >>> 0).toString(16).padStart(8, "0")}`)
+        .join("\n");
+    assert.equal(actual.exit, expected.exit, `program ${count} stopped for another reason\n${listing()}`);
+    exits.set(expected.exit, (exits.get(expected.exit) ?? 0) + 1);
+    // A program that never ends is cut off after about as many instructions, not exactly as many.
+    if (expected.exit === EXIT.budget) continue;
+    for (let index = 0; index < CPU_STATE.size; index += 8) {
+      const view = (state: Uint8Array): string => new DataView(state.buffer).getBigUint64(index, true).toString(16);
+      const name =
+        index < CPU_STATE.f
+          ? `x${index / 8}`
+          : index < CPU_STATE.pc
+            ? `f${(index - CPU_STATE.f) / 8}`
+            : index === CPU_STATE.pc
+              ? "pc"
+              : "fcsr";
+      assert.equal(view(actual.state), view(expected.state), `program ${count}: ${name} differs\n${listing()}`);
+    }
+    assert.deepEqual(actual.data, expected.data, `program ${count}: the memory differs\n${listing()}`);
+    assert.deepEqual(actual.edge, expected.edge, `program ${count}: the end of the memory differs\n${listing()}`);
   }
-  assert.deepEqual(actual.data, expected.data, `program ${count}: the memory differs\n${listing()}`);
-  assert.deepEqual(actual.edge, expected.edge, `program ${count}: the end of the memory differs\n${listing()}`);
+
+  const units = plain.stats.units + merging.stats.units;
+  const flushes = plain.stats.flushes + merging.stats.flushes;
+  assert.ok(units >= programs / 2, `only ${units} units were translated`);
+  assert.ok(merging.stats.merges > programs / 20, `only ${merging.stats.merges} merges`);
+  assert.ok((exits.get(EXIT.ecall) ?? 0) > programs / 4, "too few programs ran to their end");
+  assert.ok((exits.get(EXIT.fault) ?? 0) > 0, "no program faulted");
+  console.log(
+    `the translator agrees with the interpreter on ${programs} random programs over ${what} ` +
+      `(${exits.get(EXIT.ecall) ?? 0} ran to the end, ${exits.get(EXIT.fault) ?? 0} faulted, ` +
+      `${exits.get(EXIT.budget) ?? 0} never ended; ${units} units, ${merging.stats.merges} merges, ${flushes} flushes)`
+  );
 }
 
-const units = plain.stats.units + merging.stats.units;
-const flushes = plain.stats.flushes + merging.stats.flushes;
-assert.ok(units >= PROGRAMS / 2, `only ${units} units were translated`);
-assert.ok(merging.stats.merges > PROGRAMS / 20, `only ${merging.stats.merges} merges`);
-assert.ok((exits.get(EXIT.ecall) ?? 0) > PROGRAMS / 4, "too few programs ran to their end");
-assert.ok((exits.get(EXIT.fault) ?? 0) > 0, "no program faulted");
-console.log(
-  `the translator agrees with the interpreter on ${PROGRAMS} random programs ` +
-    `(${exits.get(EXIT.ecall) ?? 0} ran to the end, ${exits.get(EXIT.fault) ?? 0} faulted, ` +
-    `${exits.get(EXIT.budget) ?? 0} never ended; ${units} units, ${merging.stats.merges} merges, ${flushes} flushes)`
-);
+compare("memory of their own", PROGRAMS, OWN, translators());
+
+const held = space.map(WINDOW_SIZE / PAGE / 8) ?? 0;
+assert.ok(held !== 0);
+machine.bytes[held] = 0b0110;
+assert.equal(space.adoptHeld(held), held);
+machine.share(held);
+compare("shared memory", SHARED_PROGRAMS, SHARED, translators(true));
+compare("shared memory, through calls", SHARED_PROGRAMS, SHARED, translators(false));
+// Own memory again, by code that could reach the other.
+compare("memory of their own, holding shared pages", SHARED_PROGRAMS, OWN, translators(true));

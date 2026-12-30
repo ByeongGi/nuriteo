@@ -22,7 +22,7 @@ pub use compressed::expand;
 pub use memory::{FLOOR, Fault, Memory, WINDOW, WINDOW_SIZE};
 
 use core::sync::atomic::Ordering::SeqCst;
-use core::sync::atomic::{AtomicI32, AtomicI64, AtomicU32, AtomicU64};
+use core::sync::atomic::{AtomicI32, AtomicI64, AtomicU32, AtomicU64, fence};
 
 use float::{bits_double, box_bits, box_single, double, single};
 use soft::{DOUBLE, Round, SINGLE};
@@ -361,8 +361,9 @@ impl Cpu {
                 self.pc = next;
                 return Ok(Step::Leave(Exit::Flush));
             }
-            // fence: memory is ordered already.
-            0x0f => {}
+            // fence: the accesses are the host's plain ones, which it may let others see in
+            // another order.
+            0x0f => fence(SeqCst),
             0x73 => match (insn, f3) {
                 (0x73, _) => {
                     self.pc = next;
