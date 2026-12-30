@@ -43,7 +43,7 @@ wasm에는 한 메모리의 일부를 다른 메모리에 겹쳐 놓는 방법�
 - **multi-memory가 없는 엔진.** 번역기가 처음에 엔진을 확인한다. 없으면 벗어난 주소가 공유 메모리인지 에뮬레이터에 묻고(`rv_far_can`) 함수로 읽고 쓴다(`rv_far_load`, `rv_far_store`). 함수 호출 두 번을 거친다.
 - **순서.** 게스트의 `fence`는 wasm의 `atomic.fence`다. wasm의 보통 로드와 스토어는 기계의 순서를 따르고, ARM은 다른 코어에 스토어가 뒤바뀌어 보이는 것을 허락한다. riscv64의 release 스토어와 acquire 로드는 `fence`와 보통 명령이므로, `fence`를 버리면 잠금을 푼 것이 그 안에서 쓴 값보다 먼저 보일 수 있다. 스레드 사이의 자기 메모리도 같다. `threads order`가 이것을 검사한다.
 - **시스템 콜.** 포인터 인자가 창을 가리키면 실행기가 아레나를 제자리에서 읽고 쓴다(`host.span`). `read`로 공유 버퍼에 바로 받는 것이 된다.
-- **futex.** 창 안의 futex는 아레나의 워드다. `Atomics.wait`와 `Atomics.notify`가 워커 사이에서 통하므로 한 프로세스의 `FUTEX_WAKE`가 다른 프로세스의 `FUTEX_WAIT`를 깨운다. 깨움 횟수는 아레나의 첫 페이지에 센다.
+- **futex.** 창 안의 futex는 아레나의 워드다. `Atomics.wait`와 `Atomics.notify`가 워커 사이에서 통하므로 한 프로세스의 `FUTEX_WAKE`가 다른 프로세스의 `FUTEX_WAIT`를 깨운다. 기다리는 스레드의 표(`elf/waiters.ts`)가 아레나 앞쪽에 있다. 기다리다 죽은 프로세스의 칸은 깨우는 쪽이 커널에 물어 치운다.
 
 ## 4. 파일의 페이지
 

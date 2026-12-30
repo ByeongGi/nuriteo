@@ -510,11 +510,11 @@ pub(crate) struct Vfs {
     pub(crate) log: Vec<u8>,
     /// Shared by every open file, so that its count is theirs and one more.
     files: Rc<()>,
-    /// Extended attributes, by inode and name, for as long as the inode lives.
     /// The leases of open files.
     pub(crate) leases: Vec<crate::syscall::lease::Lease>,
     /// The [`flag`]s of the inodes that have any.
     flags: BTreeMap<InodeId, u32>,
+    /// Extended attributes, by inode and name, for as long as the inode lives.
     pub(crate) xattrs: BTreeMap<InodeId, BTreeMap<Vec<u8>, Vec<u8>>>,
     /// The seals (`F_SEAL_*`) of the files `memfd_create` made; no other file has an entry.
     pub(crate) seals: BTreeMap<InodeId, u32>,
