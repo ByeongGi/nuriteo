@@ -6,6 +6,7 @@ pub(crate) mod control;
 pub(crate) mod cpu;
 pub(crate) mod landlock;
 pub(crate) mod ns;
+pub(crate) mod ptrace;
 pub(crate) mod seccomp;
 pub(crate) mod signal;
 pub(crate) mod timer;
@@ -567,6 +568,8 @@ pub(crate) struct Tasks {
     wrapped: bool,
     /// What programs asked for that the kernel does not have.
     pub(crate) unsupported: unsupported::Log,
+    /// The threads others trace.
+    pub(crate) trace: ptrace::Trace,
     /// The load averages.
     load: cpu::Load,
     /// The CPU time of the processes that are gone: reaped, with every thread ended.
@@ -598,6 +601,7 @@ impl Tasks {
             next: 1,
             wrapped: false,
             unsupported: unsupported::Log::default(),
+            trace: ptrace::Trace::default(),
             load: cpu::Load::started(start),
             gone_cpu: Timespec::default(),
             uts: ns::Uts::boot(),

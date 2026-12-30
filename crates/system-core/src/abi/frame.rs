@@ -48,6 +48,16 @@ pub(crate) fn raw_call(frame: &[u8]) -> (u32, [i64; FRAME_ARG_COUNT]) {
     (number, args)
 }
 
+/// Whether two frames hold the same call with the same input. What the output region holds, and
+/// the result, are not part of it.
+pub(crate) fn same_call(a: &[u8], b: &[u8]) -> bool {
+    let input = |frame: &[u8]| FRAME_HEADER_LENGTH + usize_at(frame, IN_LEN);
+    a.len() >= FRAME_HEADER_LENGTH
+        && a.len() == b.len()
+        && a[..RET] == b[..RET]
+        && a[IN_LEN..input(a)] == b[IN_LEN..input(b)]
+}
+
 /// Decodes a request frame, borrowing its input and output regions.
 ///
 /// # Errors

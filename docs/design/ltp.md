@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1353 |
 | 빌드한 것 | 1350 |
-| 통과 | 849 |
-| 해당 없음 | 331 |
-| 실패 | 159 |
+| 통과 | 859 |
+| 해당 없음 | 326 |
+| 실패 | 154 |
 | 견주지 않음 | 11 |
 
-해당 없는 것을 빼면 1019개 가운데 849개(83%)가 통과한다.
+해당 없는 것을 빼면 1024개 가운데 859개(84%)가 통과한다.
 
 ### 3.1 실패
 
@@ -50,7 +50,6 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 8 | `clone-kinds` | 스레드와 프로세스 사이의 `clone`(메모리나 디스크립터만 나누기), `SIGCHLD`가 아닌 종료 시그널이 없다 |
 | 8 | `locked-memory` | `mlock`한 양을 세지 않는다(`VmLck`) |
 | 7 | `futex-asleep` | futex 대기는 엔진 안(`Atomics.wait`)에 있어 커널이 자는 줄 모른다. `/proc/<pid>/stat`이 `R`이다 |
-| 6 | `ptrace` | `ptrace`가 없다 |
 | 5 | `fanotify` | fanotify의 일부가 없다 |
 | 5 | `ioctls` | 없는 `ioctl` 요청이다 |
 | 5 | `leases` | `fcntl`의 임대, `F_OWNER_EX`, `F_CREATED_QUERY`가 없다 |
@@ -68,6 +67,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 2 | `inode-flags` | 파일의 속성 플래그(immutable 등)가 없다 |
 | 2 | `text-busy` | `ETXTBSY`가 없다 |
 | 2 | `unexplained` | 원인을 아직 모른다 |
+| 1 | `ptrace` | 기계의 1번 프로세스는 커널의 것이고 프로그램이 아니라 추적할 수 없다 |
 | 1 | `argument-order` | 인자 둘이 틀렸을 때 먼저 알리는 쪽이 다르다 |
 | 1 | `holes` | 파일에 구멍을 남기지 않는다 |
 | 1 | `io-uring-buffers` | io_uring의 버퍼 등록이 없다 |
@@ -80,7 +80,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 
 | 수 | 묶음 | 이유 |
 | --: | --- | --- |
-| 83 | `na-calls` | 없는 시스템 콜이다 |
+| 78 | `na-calls` | 없는 시스템 콜이다 |
 | 68 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
 | 67 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
 | 38 | `na-architecture` | 다른 아키텍처의 것이다 |

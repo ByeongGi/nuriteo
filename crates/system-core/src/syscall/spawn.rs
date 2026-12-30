@@ -161,11 +161,16 @@ impl Cx<'_> {
         for (_, entry) in closed {
             self.release(entry);
         }
+        // Nor does it gain anything when a user who could not do as much looks into it.
+        let watched = {
+            let pid = self.pid;
+            self.sys().traced_by_a_user(pid)
+        };
         let process = self.proc_mut();
         process.fds = table;
         process.actions = process.actions.exec();
         process.timers.exec();
-        if !process.cred.caps.no_new_privs {
+        if !process.cred.caps.no_new_privs && !watched {
             process.cred.uid = gained.uid.unwrap_or(process.cred.uid);
             process.cred.gid = gained.gid.unwrap_or(process.cred.gid);
         }
@@ -244,7 +249,14 @@ impl Cx<'_> {
         (self.pid, self.task) = caller;
         let started = apart.and_then(|_| self.host.start_process(pid, image));
         match started {
-            Ok(()) => Ok(i64::from(pid.as_u32())),
+            Ok(()) => {
+                let parent = self.task;
+                self.sys().cloned(parent, task);
+                if self.tasks.trace.is_traced(task) {
+                    self.sys().settle(pid);
+                }
+                Ok(i64::from(pid.as_u32()))
+            }
             Err(errno) => {
                 self.discard_child(task, pid);
                 Err(errno)
@@ -280,9 +292,15 @@ impl Cx<'_> {
                 }
             }
             if task != main {
+                if task != self.task {
+                    self.sys().trace_ended(task, pid, ExitStatus::Exited(0));
+                }
                 self.tasks.remove_task(task, now);
             }
         }
+        let caller = self.task;
+        self.sys()
+            .execed(caller, main, image.kind == ImageKind::Elf);
         // A new program has nothing attached.
         let seconds = self.now().tv_sec;
         for file in self.ipc.detach_all(pid, seconds) {
@@ -299,6 +317,8 @@ impl Cx<'_> {
         if self.host.start_process(pid, image).is_err() {
             self.sys()
                 .exit_with(pid, ExitStatus::Exited(CANNOT_RUN), Started::No);
+        } else if self.tasks.trace.is_traced(main) {
+            self.sys().settle(pid);
         }
         Err(Stop::Replaced)
     }
