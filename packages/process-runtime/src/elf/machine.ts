@@ -128,6 +128,8 @@ export class Machine {
   readonly memory: WebAssembly.Memory;
   /** Where guest address 0 is in `memory`. */
   readonly base: number;
+  /** The memory processes share (elf/window.ts), on a host that gave one. */
+  readonly arena: WebAssembly.Memory | undefined;
   readonly #exports: Exports;
   /** Where this hart's registers are in `memory`. */
   readonly cpu: number;
@@ -156,7 +158,7 @@ export class Machine {
     if (spare < 0) throw new TypeError("the emulator's tables are larger than the room kept for them");
     if (!grown(memory, spare)) return undefined;
     const most = Math.min(Math.ceil(limit / WASM_PAGE), maxPages - own) * WASM_PAGE;
-    const machine = new Machine(exports, memory, base, most, exports.rv_cpu() >>> 0);
+    const machine = new Machine(emulator, exports, memory, base, most, exports.rv_cpu() >>> 0);
     // Refused, it grows by what the program needs and no more.
     machine.grow(Math.min(most, FIRST_SIZE));
     return machine;
@@ -170,10 +172,18 @@ export class Machine {
     const exports = instantiate(emulator, emulator.thread, memory);
     // The stack grows down from under the registers.
     exports.stack.value = base + block + HART_STACK;
-    return new Machine(exports, memory, base, limit, base + block + HART_STACK);
+    return new Machine(emulator, exports, memory, base, limit, base + block + HART_STACK);
   }
 
-  private constructor(exports: Exports, memory: WebAssembly.Memory, base: number, limit: number, cpu: number) {
+  private constructor(
+    emulator: Emulator,
+    exports: Exports,
+    memory: WebAssembly.Memory,
+    base: number,
+    limit: number,
+    cpu: number
+  ) {
+    this.arena = emulator.arena;
     this.#exports = exports;
     this.memory = memory;
     this.base = base;
@@ -252,8 +262,9 @@ export class Machine {
   }
 
   /**
-   * What translated code calls for an address outside the process's own space: whether it is
-   * shared memory the process holds, a load from it and a store to it (crates/rv64-emu).
+   * What translated code calls for an address outside the process's own space, on an engine
+   * whose functions have one memory: whether it is shared memory the process holds, a load
+   * from it and a store to it (crates/rv64-emu).
    */
   get far(): {
     readonly can: WebAssembly.ExportValue;
