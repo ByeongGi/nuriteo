@@ -98,6 +98,6 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 - **설정.** `/proc/sys`의 한도를 root가 바꾸면 그때부터 듣는다.
 - **새로 있는 것.** `kcmp`, `cachestat`, `fchmodat2`, `file_getattr`과 `file_setattr`, `vhangup`, 파일의 속성 플래그, 임대, `SCHED_DEADLINE`, `F_SETSIG`와 `F_SETOWN_EX`, `mlock`의 셈(`VmLck`, `RLIMIT_MEMLOCK`)과 `/proc/self/smaps`, `ru_maxrss`, 대기 중에 쌓이는 타이머의 넘침이다.
 
-`nftw01`은 C 라이브러리의 차이다. glibc의 `nftw`는 지나온 파일을 모두 기억해 심볼릭 링크로 다시 만난 파일을 알리지 않고, musl은 거슬러 오르는 디렉터리만 기억한다.
+`nftw01`은 C 라이브러리의 차이다. glibc의 `nftw`는 지나온 파일을 모두 기억해 심볼릭 링크로 다시 만난 파일을 알리지 않고, musl은 들어가 있는 디렉터리만 기억한다.
 
 커널에서 고친 것의 시험은 `crates/system-core/tests`(`conformance.rs`, `socket_waits.rs`, `settings.rs`, `fileattr.rs`, `leases.rs` 등)에, 실행기에서 고친 것의 일부는 `threads calls`와 `threads waits`(`tests/fixtures/elf/threads.c`)에 있다.

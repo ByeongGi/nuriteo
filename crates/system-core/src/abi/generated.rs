@@ -2607,10 +2607,10 @@ pub mod socket {
     pub const MCAST_LEAVE_GROUP: u32 = 45;
     /// `IPV6_ADDRFORM`.
     pub const IPV6_ADDRFORM: u32 = 1;
-    /// `IPV6_JOIN_GROUP`.
-    pub const IPV6_JOIN_GROUP: u32 = 20;
-    /// `IPV6_LEAVE_GROUP`.
-    pub const IPV6_LEAVE_GROUP: u32 = 21;
+    /// `IPV6_ADD_MEMBERSHIP`.
+    pub const IPV6_ADD_MEMBERSHIP: u32 = 20;
+    /// `IPV6_DROP_MEMBERSHIP`.
+    pub const IPV6_DROP_MEMBERSHIP: u32 = 21;
     /// `IPV6_RTHDR`.
     pub const IPV6_RTHDR: u32 = 57;
     /// `MSG_OOB`.

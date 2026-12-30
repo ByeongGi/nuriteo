@@ -166,15 +166,18 @@ impl Cx<'_> {
                 if let Some(result) = membership(&mut s, protocol, name, value) {
                     return result.map(|()| 0);
                 }
-                if (protocol, name) == (Level::Ipv6, so::IPV6_RTHDR) {
+                match (protocol, name) {
                     // No kind of routing header is known here, as in a kernel without them.
-                    let none = value.is_empty();
-                    return none.then_some(0).ok_or(Errno::EINVAL);
+                    (Level::Ipv6, so::IPV6_RTHDR) => {
+                        let none = value.is_empty();
+                        return none.then_some(0).ok_or(Errno::EINVAL);
+                    }
+                    (Level::Ipv6, so::IPV6_ADDRFORM) => {
+                        return to_ipv4(&mut s, int(value)?).map(|()| 0);
+                    }
+                    _ => {}
                 }
                 let value = int(value)?;
-                if (protocol, name) == (Level::Ipv6, so::IPV6_ADDRFORM) {
-                    return to_ipv4(&mut s, value).map(|()| 0);
-                }
                 let bound = s.bound;
                 let opts = &mut s.opts;
                 match (protocol, name) {
@@ -191,12 +194,12 @@ impl Cx<'_> {
                     _ => return Err(Errno::ENOPROTOOPT),
                 }
                 // What was held back goes when it is no longer to be.
-                let push = match name {
-                    so::TCP_CORK => value == 0,
-                    so::TCP_NODELAY => value != 0,
+                let push = match (protocol, name) {
+                    (Level::Tcp, so::TCP_CORK) => value == 0,
+                    (Level::Tcp, so::TCP_NODELAY) => value != 0,
                     _ => false,
                 };
-                let peer = s.peer().filter(|_| push && protocol == Level::Tcp);
+                let peer = s.peer().filter(|_| push);
                 drop(s);
                 if let Some(peer) = peer {
                     let mut p = peer.borrow_mut();
@@ -334,10 +337,10 @@ fn membership(s: &mut Socket, level: Level, name: u32, value: &[u8]) -> Option<R
     let join = match (level, name) {
         (Level::Ip | Level::Ipv6, so::MCAST_JOIN_GROUP)
         | (Level::Ip, so::IP_ADD_MEMBERSHIP)
-        | (Level::Ipv6, so::IPV6_JOIN_GROUP) => true,
+        | (Level::Ipv6, so::IPV6_ADD_MEMBERSHIP) => true,
         (Level::Ip | Level::Ipv6, so::MCAST_LEAVE_GROUP)
         | (Level::Ip, so::IP_DROP_MEMBERSHIP)
-        | (Level::Ipv6, so::IPV6_LEAVE_GROUP) => false,
+        | (Level::Ipv6, so::IPV6_DROP_MEMBERSHIP) => false,
         _ => return None,
     };
     let (index, group) = match group_asked(name, v6, value) {
@@ -388,7 +391,7 @@ fn group_asked(name: u32, v6: bool, value: &[u8]) -> Result<(u32, IpAddr), Errno
             (word(0)?, group)
         }
         // `struct ipv6_mreq`.
-        so::IPV6_JOIN_GROUP | so::IPV6_LEAVE_GROUP if v6 => {
+        so::IPV6_ADD_MEMBERSHIP | so::IPV6_DROP_MEMBERSHIP if v6 => {
             let bytes: [u8; 16] = value
                 .get(..16)
                 .ok_or(Errno::EINVAL)?
