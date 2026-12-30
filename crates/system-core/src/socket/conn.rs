@@ -131,10 +131,13 @@ pub(crate) fn close(
     }
     net.unbind(sock);
     net.unbind_unix(sock);
-    for record in sock.borrow_mut().rx.drain() {
+    let mut gone = sock.borrow_mut();
+    for record in gone.rx.drain() {
         let Record { fds, .. } = record;
         orphans.extend(fds);
     }
+    // Who waits for room to send it a datagram finds that there is nobody.
+    gone.queues.wake_all(woken);
     orphans
 }
 

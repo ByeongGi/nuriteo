@@ -435,3 +435,31 @@ fn an_ipv6_socket_with_an_ipv4_peer_becomes_an_ipv4_one() {
     assert_eq!(out[28..32], 16u32.to_le_bytes());
     assert_eq!(form(&mut session, server), errno(Errno::ENOPROTOOPT));
 }
+
+#[test]
+fn a_datagram_that_waits_for_room_fails_when_the_receiver_is_gone() {
+    let mut session = Session::new();
+    let unix = [i64::from(so::AF_UNIX), i64::from(so::SOCK_DGRAM), 0];
+    let receiver = raw(&mut session, nr::SOCKET, &unix);
+    let mut name = 1u16.to_le_bytes().to_vec();
+    name.extend_from_slice(b"/tmp/s\0");
+    let mut bind = frame(nr::BIND, &[receiver]);
+    bind.input(1, &name).arg(2, len(name.len()));
+    assert_eq!(session.ret(&bind), 0);
+
+    let sender = session.kernel.create_thread(session.task).expect("alive");
+    let fd = raw(&mut session, nr::SOCKET, &unix);
+    let mut send = send(fd, b"x", 0);
+    send.input(4, &name).arg(5, len(name.len()));
+    let parked = loop {
+        match session.kernel.submit(sender, Slot::Sync, send.build()) {
+            SysOutcome::Done(_) => {}
+            other => break other,
+        }
+    };
+    assert!(matches!(parked, SysOutcome::Blocked));
+    session.close(receiver);
+    let replies: Vec<_> = session.kernel.completions().collect();
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].ret, errno(Errno::ECONNREFUSED));
+}
