@@ -119,7 +119,8 @@ pub const FLOOR: u64 = 4096;
 #[derive(Debug)]
 pub struct Memory {
     base: *mut u8,
-    size: u64,
+    /// Read at every access and moved by the host alone, which only ever makes it larger.
+    size: AtomicU64,
     /// One bit for each page of the window: set for those the process was given. Null until
     /// it is given the first.
     held: AtomicPtr<u8>,
@@ -217,10 +218,27 @@ impl Memory {
     pub const unsafe fn new(base: *mut u8, size: u64) -> Self {
         Self {
             base,
-            size,
+            size: AtomicU64::new(size),
             held: AtomicPtr::new(null_mut()),
             guard: AtomicPtr::new(null_mut()),
         }
+    }
+
+    /// Makes the memory `size` bytes, for a program that maps more than it had. Every hart sees
+    /// it at its next access that follows, in the program's own order, the call that mapped.
+    ///
+    /// # Safety
+    ///
+    /// The bytes at `base` up to `size` must be what [`Memory::new`] asks of them, and `size`
+    /// no less than it was.
+    pub unsafe fn resize(&self, size: u64) {
+        self.size.store(size, Relaxed);
+    }
+
+    /// Where the number of bytes is kept: what a host reads that may have been told an old one.
+    #[must_use]
+    pub const fn size_cell(&self) -> &AtomicU64 {
+        &self.size
     }
 
     /// From now on bit `n` of `guard` says that page `n` of the memory may not be read.
@@ -242,7 +260,7 @@ impl Memory {
     #[allow(clippy::cast_possible_truncation)]
     pub fn probe(&self, addr: u64) -> Result<(), Fault> {
         let guard = self.guard.load(Relaxed);
-        if guard.is_null() || addr >= self.size {
+        if guard.is_null() || addr >= self.size() {
             return Ok(());
         }
         let page = addr / WINDOW_PAGE;
@@ -310,15 +328,23 @@ impl Memory {
 
     /// Bytes of address space.
     #[must_use]
-    pub const fn size(&self) -> u64 {
-        self.size
+    pub fn size(&self) -> u64 {
+        // WebAssembly has no atomic load weaker than sequentially consistent, and one of those
+        // at every access is a twentieth of the interpreter's time in a loop over memory. There
+        // a plain load does. The size is less than 4 GiB, so the half of it that changes is one
+        // word, which cannot tear. A hart that reads an old size faults, and the host tries again.
+        #[cfg(target_arch = "wasm32")]
+        // SAFETY: the word is this structure's own, and aligned.
+        return unsafe { self.size.as_ptr().read_volatile() };
+        #[cfg(not(target_arch = "wasm32"))]
+        self.size.load(Relaxed)
     }
 
     #[inline(always)]
     fn at(&self, addr: u64, len: u64) -> Result<*mut u8, Fault> {
+        let size = self.size();
         // One compare covers the null page, the end, and wrap-around.
-        if addr.wrapping_sub(FLOOR) > self.size.wrapping_sub(FLOOR + len) || self.size < FLOOR + len
-        {
+        if addr.wrapping_sub(FLOOR) > size.wrapping_sub(FLOOR + len) || size < FLOOR + len {
             return Err(Fault(addr));
         }
         // SAFETY: `addr + len <= size`, inside the allocation `new` was given.

@@ -21,26 +21,28 @@ const { at: AT, open: O, signal: SIG } = SYSCALL_FLAGS;
 const CANNOT_RUN = 126;
 const PR_GET_SECCOMP = 21;
 const READ_CHUNK = 1 << 20;
-/** Bytes of guest address space; pages are committed only as the program touches them. */
-const ADDRESS_SPACE = 1 << 30;
 /**
- * A program started with this in its environment gets that many MiB of address space, within
- * the bounds: runtimes that reserve gigabytes they may never use need more than the default.
+ * MiB of guest address space a program may have: what 32-bit memory addresses reach, less the
+ * emulator's own. There is memory only for the part a program has mapped (`Machine.grow`), so
+ * the size costs nothing by itself (docs/design/address-space.md).
  */
+const ADDRESS_SPACE_BOUNDS = { least: 64, most: 4080 };
+/** A program started with this in its environment may have that many MiB, within the bounds. */
 const ADDRESS_SPACE_VARIABLE = "NURITEO_ADDRESS_SPACE=";
-const ADDRESS_SPACE_BOUNDS = { least: 64, most: 3840 };
 
 /** The bytes of address space for a program with the environment `envp`. */
 function addressSpace(envp: readonly string[]): number {
   const asked = envp.find((entry) => entry.startsWith(ADDRESS_SPACE_VARIABLE));
-  if (asked === undefined) return ADDRESS_SPACE;
-  const text = asked.slice(ADDRESS_SPACE_VARIABLE.length);
+  const text = asked?.slice(ADDRESS_SPACE_VARIABLE.length) ?? "";
   const mib = /^\d{1,5}$/u.test(text) ? Number(text) : Number.NaN;
-  if (!(mib >= ADDRESS_SPACE_BOUNDS.least && mib <= ADDRESS_SPACE_BOUNDS.most)) return ADDRESS_SPACE;
-  return mib * (1 << 20);
+  const { least, most } = ADDRESS_SPACE_BOUNDS;
+  return (mib >= least && mib <= most ? mib : most) * (1 << 20);
 }
-/** Room the heap may grow into before the mappings start. */
-const HEAP_ROOM = 256 << 20;
+/**
+ * Room the heap may grow into before the main stack and the mappings start; the smaller ones
+ * are for a limit, or an engine, that has no room for the first.
+ */
+const HEAP_ROOMS = [256 << 20, 64 << 20, 16 << 20];
 /** Instructions between looks at the signal word. */
 const SLICE = 1 << 20;
 /** In a program's environment: it writes `translator: <n> merges` to its standard error when it exits, for a test to read. */
@@ -184,9 +186,20 @@ export const elfProgram: Program = (context: ProgramContext): number => {
   const machine =
     thread === undefined
       ? Machine.create(emulator, addressSpace(image.envp))
-      : Machine.thread(emulator, thread.memory, thread.base, thread.size, thread.block);
+      : Machine.thread(emulator, thread.memory, thread.base, thread.limit, thread.block);
   if (machine === undefined) return refuse("no memory for the program's address space");
-  const space = new Space(machine.size - PAGE, (start, end) => machine.bytes.fill(0, start, end), thread?.space);
+  const space: Space = new Space(
+    machine.limit - PAGE,
+    (start, end) => machine.bytes.fill(0, start, end),
+    thread?.space,
+    (end) => {
+      const before = machine.size;
+      if (!machine.grow(end)) return false;
+      // Translated code has the size it was made with, and leaves what is past it to the interpreter.
+      if (machine.size !== before) space.invalidateCode();
+      return true;
+    }
+  );
   const host = new ElfHost(machine, space, {
     raw,
     exit: context.exit,
@@ -244,16 +257,28 @@ export const elfProgram: Program = (context: ProgramContext): number => {
     }
     return run();
   }
-  const stackTop = machine.size - PAGE;
-  space.claim(stackTop - STACK_SIZE, stackTop);
+  let stackTop = 0;
+  /**
+   * After the program at `end`: the heap's room, the main stack, and the mappings. The stack is
+   * not at the top, as on Linux: all below it must be memory, and little of it is used.
+   */
+  const settle = (end: number): void => {
+    for (const room of HEAP_ROOMS) {
+      const top = pageUp(end + room) + STACK_SIZE;
+      if (!space.free(top - STACK_SIZE, top) || !space.claim(top - STACK_SIZE, top)) continue;
+      stackTop = top;
+      return space.layout(end, top - STACK_SIZE, top + PAGE, top);
+    }
+    throw new NotRunnable("no memory for the program's stack");
+  };
   let loaded: Loaded;
   try {
     loaded = load(
       readFile(sys, image.path),
-      machine.bytes,
+      () => machine.bytes,
       space,
       (path) => readFile(sys, path),
-      (end) => space.layout(end, end + HEAP_ROOM, pageUp(end + HEAP_ROOM))
+      settle
     );
   } catch (error) {
     if (error instanceof NotRunnable) return refuse(error.message);
@@ -272,6 +297,10 @@ const ILL_ILLOPC = 1;
 const SEGV_MAPERR = 1;
 const SEGV_ACCERR = 2;
 
+/** The last fault at a mapped page whose instruction was run again, and none. */
+type Tried = { readonly at: bigint; readonly pc: number };
+const NOT_TRIED: Tried = { at: -1n, pc: -1 };
+
 /**
  * Alternates running instructions with answering system calls and delivering signals; ends only
  * by `exit`. With `jit` the instructions run translated where they can be.
@@ -279,6 +308,7 @@ const SEGV_ACCERR = 2;
 function execute(context: ProgramContext, host: ElfHost, jit: Jit | undefined): never {
   const { signals } = context;
   const { machine } = host;
+  let tried: Tried = NOT_TRIED;
   // A new program, and the child of a traced one, may stop before the first instruction.
   if (signals.pending || host.tracing.active) host.deliverSignals();
   for (;;) {
@@ -300,7 +330,14 @@ function execute(context: ProgramContext, host: ElfHost, jit: Jit | undefined): 
       default: {
         // A page that is mapped faults only where the program may not read it (elf/guard.ts).
         const at = machine.fault;
-        const mapped = at < BigInt(machine.size) && host.space.has(Number(at), 1);
+        const mapped = at < BigInt(machine.limit) && host.space.has(Number(at), 1);
+        // Or where another thread has just grown the memory and this one still read the old size.
+        // Asking for the page took the lock that thread mapped it under, so a second try sees it.
+        if (mapped && (at !== tried.at || machine.pc !== tried.pc)) {
+          tried = { at, pc: machine.pc };
+          break;
+        }
+        tried = NOT_TRIED;
         if (!host.trap(SIG.SIGSEGV, mapped ? SEGV_ACCERR : SEGV_MAPERR, at)) throw new Killed(SIG.SIGSEGV);
         break;
       }
