@@ -480,7 +480,7 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 
 ### 6.15 ptrace
 
-`ptrace`, `process_vm_readv`, `process_vm_writev`가 있다(`syscall/ptrace.rs`, `task/ptrace.rs`, ELF 호스트의 `elf/trace.ts`). Alpine의 `strace`가 그대로 돈다. 대상은 riscv64 프로그램이다.
+`ptrace`, `process_vm_readv`, `process_vm_writev`가 있다(`syscall/ptrace.rs`, `task/ptrace.rs`, ELF 호스트의 `elf/trace.ts`). Alpine의 `strace`와 `gdb`가 그대로 돈다. 대상은 riscv64 프로그램이다.
 
 **멈추는 곳.** 커널은 프로그램의 레지스터도 메모리도 보지 못한다. 그래서 추적받는 스레드는 스스로 커널에 온다. 그 스레드의 호스트가 멈출 수 있는 자리마다 `nuriteo_trace`를 레지스터와 함께 부르고, 그 호출이 돌아올 때까지 멈춰 있다.
 
@@ -489,6 +489,18 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 - 기다리던 시스템 콜은 끊고 나와서 멈춘다. Linux 안에서처럼 `ERESTARTSYS`(512), `ERESTARTNOHAND`(514), `ERESTART_RESTARTBLOCK`(516)이 추적자에게 보이고, 스레드가 다시 가면 같은 호출을 한다. 커널이 그 호출의 상태를 들고 있으므로 남은 시간이 이어진다.
 
 **레지스터와 메모리.** 레지스터는 멈출 때 커널에 와 있어서 `GETREGSET`, `SETREGSET`, `GET_SYSCALL_INFO`는 커널이 답한다. 바뀐 레지스터는 `nuriteo_trace`의 답으로 돌아간다. 메모리는 부탁한다. `PEEKDATA`, `POKEDATA`, `process_vm_*`는 상대 스레드의 호출에 "이 주소를 읽어라(써라)"는 답을 주고, 상대의 호스트가 그 일을 한 뒤 다시 부르면 기다리던 쪽이 결과를 받는다. `process_vm_*`는 멈추지 않은 프로세스에도 되고, 이때는 상대가 명령 사이에서 잠깐 답한다. 한 번에 읽는 것은 64 KiB, 쓰는 것은 4 KiB이고 긴 것은 나누어 한다.
+
+**중단점.** 추적자가 `ebreak`나 `c.ebreak`를 코드에 쓰면(`POKETEXT`, `/proc/<pid>/mem`, `process_vm_writev`) 그 자리에 온 스레드가 `SIGTRAP`(`TRAP_BRKPT`, `si_addr`는 그 주소)으로 멈춘다. pc는 riscv64 Linux에서처럼 `ebreak`를 가리킨다. 추적자가 원래 명령을 돌려놓고 `CONT`하면 그 명령부터 돈다. 추적자가 없으면 시그널의 기본 동작이나 핸들러가 돈다.
+
+- 번역된 코드에는 추적을 위한 검사가 없다. 추적자의 쓰기는 `fence.i`와 같은 길을 간다. 호스트가 바이트를 쓴 뒤 코드의 세대(`space.changing`)를 올리고, 스레드마다 다음에 번역된 코드로 들어갈 때 제 번역을 버리고 다시 번역한다.
+- 추적자는 페이지의 보호와 관계없이 읽고 쓴다. 프로그램의 코드는 읽기 전용이기 때문이다.
+- riscv64에는 한 명령씩 가는 요청이 없으므로 gdb가 다음 명령마다 임시 중단점을 놓는다. `next`, `step`, `finish`, `watch`가 모두 이렇게 된다. 그래서 `watch`는 느리다.
+
+**`/proc/<pid>/mem`과 `maps`.** 주소 공간은 실행기에 있으므로 둘 다 실행기가 답한다. 다른 프로세스의 것은 `PEEKDATA`처럼 상대의 호스트에 부탁하고, 자기 것은 커널이 그 호출에 524를 돌려주어 부른 호스트가 직접 한다. 여는 권한은 추적할 권한과 같다(없으면 `EACCES`). 프로세스가 끝난 뒤 읽은 `mem`은 0바이트다.
+
+- 어떤 파일이 어디에 매핑되었는지는 호스트가 게스트 메모리의 표에 적는다(`elf/files.ts`). `maps`의 이름, 권한, 오프셋이 여기서 나온다. 매핑은 파일의 복사본이라 프로그램의 동작은 이 표와 무관하다. 익명 매핑은 보호가 없으므로 `rwxp`로 보인다.
+- 공유 창(`elf/window.ts`)의 매핑은 `maps`에 나오지 않는다.
+- `/proc/<pid>/task/<tid>`에도 `mem`, `maps`, `status`가 있고, 스레드 번호로 연 `/proc/<tid>`는 목록에 없지만 열린다.
 
 **요청.** `TRACEME`, `ATTACH`, `SEIZE`, `INTERRUPT`, `LISTEN`, `DETACH`, `CONT`, `SYSCALL`, `KILL`, `SETOPTIONS`, `GETEVENTMSG`, `GETSIGINFO`, `SETSIGINFO`, `GETREGSET`과 `SETREGSET`(`NT_PRSTATUS`, `NT_PRFPREG`), `PEEKTEXT`, `PEEKDATA`, `POKETEXT`, `POKEDATA`, `GET_SYSCALL_INFO`다. 옵션은 `TRACESYSGOOD`, `TRACEFORK`, `TRACEVFORK`, `TRACEVFORKDONE`, `TRACECLONE`, `TRACEEXEC`, `TRACEEXIT`, `EXITKILL`이다.
 
@@ -501,14 +513,16 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 
 - `PTRACE_SINGLESTEP`은 `EIO`다. riscv64 Linux에도 없다. `GETREGS`와 `PEEKUSER`도 `EIO`다.
 - `PTRACE_O_TRACESECCOMP`는 `EINVAL`이다. `strace --seccomp-bpf`는 필터 없이 돈다고 알리고 그대로 간다.
-- 중단점(`ebreak`)과 코어 덤프는 아직 다루지 않는다. gdb는 시험하지 않았다.
+- 코어 덤프는 아직 쓰지 않는다.
+- gdb의 `catch syscall`은 gdb가 riscv64에서 지원하지 않는다. 하드웨어 감시점도 없다.
+- 스레드 정보는 `libthread_db` 없이 본다. gdb는 스레드를 `LWP`로 부르고, 스레드 지역 변수는 읽지 못한다.
 - riscv64가 아닌 프로그램(내장 명령, Node, WASI)은 추적할 수 없다(`EPERM`).
 - 추적자는 스레드가 아니라 프로세스다. 한 프로세스의 어느 스레드나 요청할 수 있다.
 - 끊겼다 이어진 `nanosleep`은 `restart_syscall`이 아니라 제 이름으로 보인다. `epoll_pwait`처럼 Linux에서 `EINTR`이 되는 호출도 다시 한다.
 - `vfork`의 부모는 자식을 기다리지 않으므로 `VFORK_DONE`이 바로 온다.
 - `process_vm_writev`는 읽기 전용 쪽에도 쓴다.
 
-검증은 커널 테스트(`crates/system-core/tests/ptrace.rs`), 픽스처(`threads ptrace`, Linux의 출력과 비교), Alpine 루트의 `strace`(`elf-root.test.ts`: 파이프라인을 `-f`로, `-c`, 자는 프로세스에 `-p`, 호출을 실패시키는 `-e inject`), LTP의 `ptrace`와 `cma` 테스트(`docs/design/ltp.md`)다.
+검증은 커널 테스트(`crates/system-core/tests/ptrace.rs`), 픽스처(`threads ptrace`와 `threads breakpoint`, Linux의 출력과 비교), Alpine 루트의 `strace`(`elf-root.test.ts`: 파이프라인을 `-f`로, `-c`, 자는 프로세스에 `-p`, 호출을 실패시키는 `-e inject`)와 `gdb`(중단점, `bt`, 변수를 읽고 바꾸기, `next`, `step`, `finish`, 다른 스레드가 바꾸는 변수의 `watch`, 도는 프로세스에 `-p`), LTP의 `ptrace`와 `cma` 테스트(`docs/design/ltp.md`)다.
 
 ## 7. 전송
 

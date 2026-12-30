@@ -28,7 +28,7 @@ import type { SyncInvoker, Sys } from "../../../protocol/src/sys/index.ts";
 import { fork } from "./fork.ts";
 import type { Cloned } from "./fork.ts";
 import type { FileMapping } from "./files.ts";
-import { filesOf, forgetFiles, named, noteFile, protectFiles } from "./files.ts";
+import { filesOf, forgetFiles, noteFile, pathOf, protectFiles } from "./files.ts";
 import { guard, guarded, prepareGuard } from "./guard.ts";
 import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
 import { mapFar, mapShared, releaseShared, segmentAt, syncAllShared, syncShared } from "./shared.ts";
@@ -2368,10 +2368,10 @@ function mmap(host: ElfHost): number {
       host.space.unmap(at, length);
       throw error;
     }
-    const file = named(host.sys, fd);
-    if (file !== undefined) {
+    const path = pathOf(host.sys, fd);
+    if (path !== undefined) {
       const flagged = { shared: (flags & MAP_SHARED) !== 0, changed: (prot & PROT_WRITE) !== 0 };
-      noteFile(host, { ...file, start: at, end: at + pageUp(length), offset, prot: prot & PROT_ACCESS, ...flagged });
+      noteFile(host, { path, start: at, end: at + pageUp(length), offset, prot: prot & PROT_ACCESS, ...flagged });
     }
   }
   guard(host, at, length, (prot & PROT_ACCESS) === 0);
@@ -3264,6 +3264,17 @@ export function piecesOf(host: ElfHost): readonly Mapped[] {
   });
 }
 
+/** The device and inode of the file that is at `path` now; zeros when none is. */
+function identity(host: ElfHost, path: Uint8Array): { readonly dev: bigint; readonly ino: bigint } {
+  try {
+    const { st_dev: dev, st_ino: ino } = host.sys.newfstatat(AT.AT_FDCWD, path, 0);
+    return { dev, ino };
+  } catch (error) {
+    if (error instanceof SyscallError && error.constructor === SyscallError) return { dev: 0n, ino: 0n };
+    throw error;
+  }
+}
+
 /**
  * The lines of `/proc/<pid>/maps` for this process. The machine has no page protection, so what
  * is mapped is read, written and run, and only what is reserved has no access; a file is shown
@@ -3277,12 +3288,13 @@ export function mapsOf(host: ElfHost): Uint8Array {
       const line = `${range} ${reserved ? "---p" : "rwxp"} 00000000 00:00 0`;
       return name === undefined ? line : line.padEnd(MAPS_NAME_COLUMN) + name;
     }
-    const { prot, shared, offset, dev, ino, path } = file;
+    const { prot, shared, offset, path } = file;
+    const { dev, ino } = identity(host, path);
     const access = [..."rwx"].map((letter, bit) => ((prot & (1 << bit)) === 0 ? "-" : letter)).join("");
     // `dev_t` as `makedev` packs it.
     const [major, minor] = [Number((dev >> 8n) & 0xfffn), Number((dev & 0xffn) | ((dev >> 12n) & 0xfff00n))];
     const line = `${range} ${access}${shared ? "s" : "p"} ${hex(offset + start - file.start, 8)} ${hex(major, 2)}:${hex(minor, 2)} ${ino}`;
-    return `${line} `.padEnd(MAPS_NAME_COLUMN) + path;
+    return `${line} `.padEnd(MAPS_NAME_COLUMN) + new TextDecoder().decode(path);
   });
   return new TextEncoder().encode(lines.map((line) => `${line}\n`).join(""));
 }

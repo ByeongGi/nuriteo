@@ -1750,6 +1750,19 @@ static int own_maps(void) {
   printf("the program's code is there: %s\n", mapping_of((void *)own_maps) == NULL ? "no" : "yes");
   munmap(block, 1 << 20);
   printf("and gone when unmapped: %s\n", mapping_of(block + 4096) == NULL ? "yes" : "no");
+  const char *code = mapping_of((void *)own_maps);
+  printf("and named by its file: %s\n", code != NULL && strstr(code, "/threads") != NULL ? "yes" : "no");
+  int program = open("/proc/self/exe", O_RDONLY | O_CLOEXEC);
+  const long page = sysconf(_SC_PAGESIZE);
+  char *file = mmap(NULL, 3 * page, PROT_READ, MAP_PRIVATE, program, 0);
+  close(program);
+  munmap(file + page, page);
+  printf("a file it maps, but for the middle:");
+  for (int i = 0; i < 3; i++) {
+    const char *name = mapping_of(file + i * page);
+    printf(" %s", name != NULL && strstr(name, "/threads") != NULL ? "yes" : "no");
+  }
+  printf("\n");
   int fd = open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
   struct stat info;
   int stated = fstat(fd, &info);

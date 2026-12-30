@@ -808,6 +808,8 @@ const MAPS = `a local variable is in: [stack]
 a mapping it made is there: yes
 the program's code is there: yes
 and gone when unmapped: yes
+and named by its file: yes
+a file it maps, but for the middle: yes no yes
 the file: ok, a regular file yes
 for writing: EACCES
 `;
