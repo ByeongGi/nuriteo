@@ -1133,3 +1133,32 @@ fn a_file_grown_past_the_size_limit_is_a_signal_and_efbig() {
     assert_eq!(raw(&mut kernel, nr::FALLOCATE, &[fd, 0, 0, 100]), 0);
     assert_eq!(take(&mut kernel, task, signal::SIGXFSZ), None);
 }
+
+#[test]
+fn expirations_while_the_signal_waits_are_its_overrun_and_stop_at_the_largest_int() {
+    let (mut kernel, clock, task) = boot();
+    block(&mut kernel, task, signal::SIGALRM);
+    let id = create(&mut kernel, task, clock::CLOCK_MONOTONIC, None);
+    settime(&mut kernel, task, id, 0, 100 * MILLI, 100 * MILLI);
+    for _ in 0..3 {
+        clock.advance(100 * MILLI);
+        kernel.tick();
+    }
+    let overrun = |kernel: &mut Kernel| raw(kernel, task, nr::TIMER_GETOVERRUN, &[id]);
+    assert_eq!(overrun(&mut kernel), 0, "no signal was delivered");
+    let info = take(&mut kernel, task, signal::SIGALRM).expect("the timer's signal");
+    assert_eq!(info.si_uid, 2);
+    assert_eq!(overrun(&mut kernel), 2);
+
+    // Three seconds ago by the wall clock, and every nanosecond since.
+    let id = create(&mut kernel, task, clock::CLOCK_REALTIME, None);
+    clock.advance(5 * SECOND);
+    kernel.tick();
+    while take(&mut kernel, task, signal::SIGALRM).is_some() {}
+    let past = time_of(&mut kernel, task, clock::CLOCK_REALTIME) - 3 * SECOND;
+    settime(&mut kernel, task, id, timer::TIMER_ABSTIME, past, 1);
+    kernel.tick();
+    take(&mut kernel, task, signal::SIGALRM).expect("the timer's signal");
+    let overrun = raw(&mut kernel, task, nr::TIMER_GETOVERRUN, &[id]);
+    assert_eq!(overrun, i64::from(i32::MAX));
+}

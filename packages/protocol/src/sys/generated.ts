@@ -1187,7 +1187,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 251 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 254 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1278,6 +1278,8 @@ export type Sys = {
   set_tid_address(): number;
   unshare(flags: number): void;
   futex(uaddr: NuriteoFutexWord, futex_op: number, val: number, timeout: Timespec | number | null, uaddr2: NuriteoFutexWord | null, val3: number): number;
+  set_robust_list(head: number, len: number): void;
+  get_robust_list(pid: number): { readonly head: Uint8Array; readonly len: Uint8Array };
   nanosleep(req: Timespec): void;
   getitimer(which: number): Itimerval;
   setitimer(which: number, new_value: Itimerval | null): Itimerval;
@@ -1432,7 +1434,7 @@ export type Sys = {
   nuriteo_fault(signal: number, code: number, addr: number): void;
   nuriteo_netdevice(fd: number, request: number, name: Path, index: number, count: number): Uint8Array;
   nuriteo_seccomp(data: Uint8Array): number;
-  nuriteo_maps(maps: Uint8Array, cloexec: number): number;
+  nuriteo_maps(maps: Uint8Array, cloexec: number, kind: number): number;
   nuriteo_auxv(auxv: Uint8Array): void;
   nuriteo_unsupported(kind: number, number: number, args: Uint8Array): void;
   nuriteo_memory(size: number, resident: number): void;
@@ -1441,6 +1443,7 @@ export type Sys = {
   nuriteo_uring_take(fd: number, ring_addr: number, want: number, size: number, timeout: Timespec | null): Uint8Array;
   nuriteo_asleep(asleep: number): void;
   nuriteo_task(task: number): number;
+  nuriteo_locked(bytes: number, more: number): void;
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -2111,6 +2114,16 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [input(uaddr_), futex_op, val, typeof timeout_ === "number" ? timeout_ : input(timeout_), uaddr2_ === null ? 0 : input(uaddr2_), val3];
     },
     (result) => result.value
+  ),
+  set_robust_list: spec<Sys["set_robust_list"]>(
+    99,
+    (_room, [head, len]) => [head, len],
+    () => undefined
+  ),
+  get_robust_list: spec<Sys["get_robust_list"]>(
+    100,
+    (_room, [pid]) => [pid, output(8), output(8)],
+    (result) => ({ head: outputAt(result, 0).slice(), len: outputAt(result, 1).slice() })
   ),
   nanosleep: spec<Sys["nanosleep"]>(
     101,
@@ -3170,9 +3183,9 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   ),
   nuriteo_maps: spec<Sys["nuriteo_maps"]>(
     32780,
-    (room, [maps, cloexec]) => {
+    (room, [maps, cloexec, kind]) => {
       const maps_ = fitBytes(maps, room);
-      return [input(maps_), maps_.byteLength, cloexec];
+      return [input(maps_), maps_.byteLength, cloexec, kind];
     },
     (result) => result.value
   ),
@@ -3231,5 +3244,10 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     32788,
     (_room, [task]) => [task],
     (result) => result.value
+  ),
+  nuriteo_locked: spec<Sys["nuriteo_locked"]>(
+    32789,
+    (_room, [bytes, more]) => [bytes, more],
+    () => undefined
   )
 };

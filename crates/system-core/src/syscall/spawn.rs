@@ -184,6 +184,7 @@ impl Cx<'_> {
         // The stack the vector was on is gone; the new image's runner tells of its own.
         process.auxv = std::rc::Rc::from([]);
         process.memory = None;
+        process.locked = 0;
         process.name = Some(name);
         // The thread that goes on is named anew, as Linux `begin_new_exec` names it.
         let main = crate::task::TaskId::main(self.pid);

@@ -439,6 +439,12 @@ pub(crate) struct Process {
     /// The bytes its runner has mapped for it, and those of them not only reserved; `None`
     /// for a program whose runner does not tell.
     pub(crate) memory: Option<(u64, u64)>,
+    /// The most that was mapped so, which an exec does not take back (`ru_maxrss`).
+    pub(crate) max_resident: u64,
+    /// The most of any child this process waited for, and of theirs.
+    pub(crate) children_max_resident: u64,
+    /// Bytes its program has locked in memory (`VmLck`).
+    pub(crate) locked: u64,
     /// The name its last exec gave it: the last component of the path as it was called, which
     /// a symbolic link or a `#!` line makes differ from the file that runs. `None` for a
     /// process the host started.
@@ -484,6 +490,8 @@ pub(crate) struct Task {
     pub(crate) saved_mask: Option<SigSet>,
     /// A signal dequeued when it interrupted a call; the runner takes it first.
     pub(crate) committed: Option<crate::abi::Siginfo>,
+    /// Where its list of robust futexes is, for `get_robust_list`.
+    pub(crate) robust_list: i64,
     pub(crate) altstack: StackT,
     /// Whether the host was told the task has a signal for its runner.
     pub(crate) flagged: bool,
@@ -513,6 +521,7 @@ impl Task {
             pending: Pending::default(),
             saved_mask: None,
             committed: None,
+            robust_list: 0,
             altstack: StackT {
                 ss_flags: sig::SS_DISABLE.cast_signed(),
                 ..StackT::default()
@@ -664,6 +673,9 @@ impl Tasks {
                 ended_parks: 0,
                 auxv: Rc::from([]),
                 memory: None,
+                max_resident: 0,
+                children_max_resident: 0,
+                locked: 0,
                 name: None,
                 children_cpu: Timespec::default(),
                 timers: timer::Timers::default(),
@@ -798,6 +810,9 @@ impl Tasks {
             ended_parks: 0,
             auxv: child.auxv,
             memory: child.memory,
+            max_resident: child.memory.map_or(0, |(_, resident)| resident),
+            children_max_resident: 0,
+            locked: 0,
             name: child.name,
             children_cpu: Timespec::default(),
             timers: timer::Timers::default(),

@@ -315,21 +315,13 @@ impl Cx<'_> {
             .intersect(set)
             .delivery_order()
             .next()
-            .map(|signal| (signal, true))
-            .or_else(|| {
-                shared
-                    .intersect(set)
-                    .delivery_order()
-                    .next()
-                    .map(|signal| (signal, false))
-            });
-        if let Some((signal, mine)) = found {
-            let taken = if mine {
-                self.me_mut().pending.take(signal)
-            } else {
-                self.proc_mut().shared.take(signal)
-            }
-            .expect("the signal is pending");
+            .or_else(|| shared.intersect(set).delivery_order().next());
+        if let Some(signal) = found {
+            let task = self.task;
+            let taken = self
+                .sys()
+                .dequeue(task, signal)
+                .expect("the signal is pending");
             if let Some(out) = out {
                 taken.encode(out);
             }
@@ -522,12 +514,11 @@ impl Cx<'_> {
     /// before the process's.
     fn take_pending(&mut self, mask: SigSet) -> Option<Siginfo> {
         let own = self.me().pending.set().intersect(mask);
-        if let Some(signal) = own.delivery_order().next() {
-            return self.me_mut().pending.take(signal);
-        }
         let shared = self.proc().shared.set().intersect(mask);
-        let signal = shared.delivery_order().next()?;
-        self.proc_mut().shared.take(signal)
+        let mut own = own.delivery_order();
+        let signal = own.next().or_else(|| shared.delivery_order().next())?;
+        let task = self.task;
+        self.sys().dequeue(task, signal)
     }
 
     /// `read` of a signalfd: as many pending signals of its mask as the buffer holds.

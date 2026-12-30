@@ -678,6 +678,8 @@ pub mod nr {
     pub const NURITEO_ASLEEP: u32 = 0x8013;
     /// `nuriteo_task` (extension).
     pub const NURITEO_TASK: u32 = 0x8014;
+    /// `nuriteo_locked` (extension).
+    pub const NURITEO_LOCKED: u32 = 0x8015;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -805,8 +807,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SET_TID_ADDRESS => ("set_tid_address", Status::Implemented, false),
         nr::UNSHARE => ("unshare", Status::Implemented, false),
         nr::FUTEX => ("futex", Status::Implemented, false),
-        nr::SET_ROBUST_LIST => ("set_robust_list", Status::Enosys, false),
-        nr::GET_ROBUST_LIST => ("get_robust_list", Status::Enosys, false),
+        nr::SET_ROBUST_LIST => ("set_robust_list", Status::Implemented, false),
+        nr::GET_ROBUST_LIST => ("get_robust_list", Status::Implemented, false),
         nr::NANOSLEEP => ("nanosleep", Status::Implemented, false),
         nr::GETITIMER => ("getitimer", Status::Implemented, false),
         nr::SETITIMER => ("setitimer", Status::Implemented, false),
@@ -1037,6 +1039,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_URING_TAKE => ("nuriteo_uring_take", Status::Implemented, true),
         nr::NURITEO_ASLEEP => ("nuriteo_asleep", Status::Implemented, true),
         nr::NURITEO_TASK => ("nuriteo_task", Status::Implemented, true),
+        nr::NURITEO_LOCKED => ("nuriteo_locked", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -5849,6 +5852,26 @@ pub struct FutexArgs {
     pub val3: u32,
 }
 
+/// Arguments of `set_robust_list`.
+#[derive(Debug)]
+pub struct SetRobustListArgs {
+    /// `head` argument.
+    pub head: i64,
+    /// `len` argument.
+    pub len: i64,
+}
+
+/// Arguments of `get_robust_list`.
+#[derive(Debug)]
+pub struct GetRobustListArgs<'f> {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `head` argument.
+    pub head: &'f mut [u8],
+    /// `len` argument.
+    pub len: &'f mut [u8],
+}
+
 /// Arguments of `nanosleep`.
 #[derive(Debug)]
 pub struct NanosleepArgs<'f> {
@@ -7363,6 +7386,8 @@ pub struct NuriteoMapsArgs<'f> {
     pub maps: &'f [u8],
     /// `cloexec` argument.
     pub cloexec: u32,
+    /// `kind` argument.
+    pub kind: u32,
 }
 
 /// Arguments of `nuriteo_auxv`.
@@ -7433,6 +7458,15 @@ pub struct NuriteoAsleepArgs {
 pub struct NuriteoTaskArgs {
     /// `task` argument.
     pub task: i32,
+}
+
+/// Arguments of `nuriteo_locked`.
+#[derive(Debug)]
+pub struct NuriteoLockedArgs {
+    /// `bytes` argument.
+    pub bytes: i64,
+    /// `more` argument.
+    pub more: u32,
 }
 
 /// An `ioctl` request with its argument decoded by request number.
@@ -7714,6 +7748,10 @@ pub enum Syscall<'f> {
     Unshare(UnshareArgs),
     /// `futex` (98).
     Futex(FutexArgs),
+    /// `set_robust_list` (99).
+    SetRobustList(SetRobustListArgs),
+    /// `get_robust_list` (100).
+    GetRobustList(GetRobustListArgs<'f>),
     /// `nanosleep` (101).
     Nanosleep(NanosleepArgs<'f>),
     /// `getitimer` (102).
@@ -8040,6 +8078,8 @@ pub enum Syscall<'f> {
     NuriteoAsleep(NuriteoAsleepArgs),
     /// `nuriteo_task` (0x8014).
     NuriteoTask(NuriteoTaskArgs),
+    /// `nuriteo_locked` (0x8015).
+    NuriteoLocked(NuriteoLockedArgs),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -8137,6 +8177,8 @@ impl Syscall<'_> {
             Self::SetTidAddress => nr::SET_TID_ADDRESS,
             Self::Unshare(_) => nr::UNSHARE,
             Self::Futex(_) => nr::FUTEX,
+            Self::SetRobustList(_) => nr::SET_ROBUST_LIST,
+            Self::GetRobustList(_) => nr::GET_ROBUST_LIST,
             Self::Nanosleep(_) => nr::NANOSLEEP,
             Self::Getitimer(_) => nr::GETITIMER,
             Self::Setitimer(_) => nr::SETITIMER,
@@ -8300,6 +8342,7 @@ impl Syscall<'_> {
             Self::NuriteoUringTake(_) => nr::NURITEO_URING_TAKE,
             Self::NuriteoAsleep(_) => nr::NURITEO_ASLEEP,
             Self::NuriteoTask(_) => nr::NURITEO_TASK,
+            Self::NuriteoLocked(_) => nr::NURITEO_LOCKED,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -8754,6 +8797,15 @@ pub(super) fn decode_args<'f>(
             timeout: r.futex_timeout(a[1], a[3])?,
             uaddr2: r.futex_word_or_null(a[4])?,
             val3: uint(a[5]),
+        }),
+        nr::SET_ROBUST_LIST => Syscall::SetRobustList(SetRobustListArgs {
+            head: a[0],
+            len: a[1],
+        }),
+        nr::GET_ROBUST_LIST => Syscall::GetRobustList(GetRobustListArgs {
+            pid: sint(a[0]),
+            head: r.output(a[1], 8)?,
+            len: r.output(a[2], 8)?,
         }),
         nr::NANOSLEEP => Syscall::Nanosleep(NanosleepArgs {
             req: Timespec::decode(r.input(a[0], Timespec::SIZE as u64)?),
@@ -9448,6 +9500,7 @@ pub(super) fn decode_args<'f>(
         nr::NURITEO_MAPS => Syscall::NuriteoMaps(NuriteoMapsArgs {
             maps: r.input(a[0], len(a[1]))?,
             cloexec: uint(a[2]),
+            kind: uint(a[3]),
         }),
         nr::NURITEO_AUXV => Syscall::NuriteoAuxv(NuriteoAuxvArgs {
             auxv: r.input(a[0], len(a[1]))?,
@@ -9479,6 +9532,10 @@ pub(super) fn decode_args<'f>(
         }),
         nr::NURITEO_TASK => Syscall::NuriteoTask(NuriteoTaskArgs {
             task: sint(a[0]),
+        }),
+        nr::NURITEO_LOCKED => Syscall::NuriteoLocked(NuriteoLockedArgs {
+            bytes: a[0],
+            more: uint(a[1]),
         }),
         other => Syscall::Unimplemented(other),
     })

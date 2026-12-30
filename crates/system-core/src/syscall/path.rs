@@ -10,7 +10,7 @@ use crate::abi::{
     Access, AccessMode, AtFlags, Cloexec, DirFd, Errno, Fchmodat2Args, FchmodatArgs, FchownatArgs,
     Fd, LinkatArgs, MkdiratArgs, MknodatArgs, Mode, NuriteoReadfileArgs, OpenFlags, OpenatArgs,
     ReadlinkatArgs, RenameFlags, Renameat2Args, SymlinkatArgs, Timespec, UnlinkatArgs,
-    UtimensatArgs, Whiteout, at, inotify, mode, open, utime,
+    UtimensatArgs, Whiteout, at, inotify, mode, open, rlimit, utime,
 };
 use crate::file::pipe::Pipe;
 use crate::file::{Device, FileKind};
@@ -195,7 +195,24 @@ impl Cx<'_> {
         if resident > size {
             return Err(Errno::EINVAL);
         }
-        self.proc_mut().memory = Some((size, resident));
+        let process = self.proc_mut();
+        process.memory = Some((size, resident));
+        process.max_resident = process.max_resident.max(resident);
+        Ok(0)
+    }
+
+    /// `nuriteo_locked`: how much memory the caller has locked, or asks to have.
+    pub(super) fn set_locked(&mut self, bytes: i64, more: u32) -> SysResult {
+        let bytes = u64::try_from(bytes).map_err(|_| Errno::EINVAL)?;
+        if more != 0 && !self.cred().can(cap::IPC_LOCK) {
+            let limit = self.proc().limits.get(rlimit::RLIMIT_MEMLOCK);
+            match limit.expect("a known resource").rlim_cur {
+                0 => return Err(Errno::EPERM),
+                limit if bytes > limit => return Err(Errno::ENOMEM),
+                _ => {}
+            }
+        }
+        self.proc_mut().locked = bytes;
         Ok(0)
     }
 
@@ -210,9 +227,10 @@ impl Cx<'_> {
         Ok(0)
     }
 
-    /// The caller's `/proc/<pid>/maps`, open for reading, with the lines its runner wrote.
-    pub(super) fn open_maps(&mut self, maps: &[u8], cloexec: u32) -> SysResult {
-        let node = crate::vfs::ProcNode::maps_of(self.pid);
+    /// The caller's `/proc/<pid>/maps`, or with `kind` 1 its `smaps`, open for reading, with
+    /// the lines its runner wrote.
+    pub(super) fn open_maps(&mut self, maps: &[u8], cloexec: u32, kind: u32) -> SysResult {
+        let node = crate::vfs::ProcNode::maps_of(self.pid, kind != 0);
         let cloexec = if cloexec == 0 {
             Cloexec::Keep
         } else {

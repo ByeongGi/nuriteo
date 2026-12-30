@@ -315,6 +315,17 @@ impl Pending {
         }
     }
 
+    /// Counts `more` expirations of a POSIX timer to its signal, if that is pending.
+    pub(crate) fn overran(&mut self, timer: i32, more: i32) -> bool {
+        let sent = |info: &&mut Siginfo| info.si_code == sig::SI_TIMER && info.si_pid == timer;
+        let Some(info) = self.queue.iter_mut().find(sent) else {
+            return false;
+        };
+        let overrun = info.si_uid.cast_signed().saturating_add(more);
+        info.si_uid = overrun.cast_unsigned();
+        true
+    }
+
     /// Removes the first pending instance of `signal`.
     pub(crate) fn take(&mut self, signal: Signal) -> Option<Siginfo> {
         let at = self

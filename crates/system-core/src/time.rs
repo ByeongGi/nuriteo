@@ -59,6 +59,17 @@ pub(crate) fn remaining(end: Timespec, start: Timespec) -> Timespec {
     Timespec { tv_sec, tv_nsec }
 }
 
+/// `time - span`, which may be before zero.
+pub(crate) fn before(time: Timespec, span: Timespec) -> Timespec {
+    let mut tv_sec = time.tv_sec.saturating_sub(span.tv_sec);
+    let mut tv_nsec = time.tv_nsec - span.tv_nsec;
+    if tv_nsec < 0 {
+        tv_sec = tv_sec.saturating_sub(1);
+        tv_nsec += NANOS;
+    }
+    Timespec { tv_sec, tv_nsec }
+}
+
 /// Nanoseconds in `time`.
 pub(crate) fn nanos(time: Timespec) -> i128 {
     i128::from(time.tv_sec) * i128::from(NANOS) + i128::from(time.tv_nsec)

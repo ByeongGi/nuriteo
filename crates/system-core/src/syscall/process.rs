@@ -16,7 +16,44 @@ use crate::task::{ExitStatus, JobReport, Life, Pid, Process, TaskId};
 use crate::time::add;
 use crate::wait::WaitKey;
 
+/// `sizeof(struct robust_list_head)`.
+const ROBUST_HEAD: i64 = 24;
+
 impl Cx<'_> {
+    pub(super) fn set_robust_list(&mut self, head: i64, len: i64) -> SysResult {
+        if len != ROBUST_HEAD {
+            return Err(Errno::EINVAL);
+        }
+        self.me_mut().robust_list = head;
+        Ok(0)
+    }
+
+    pub(super) fn get_robust_list(
+        &mut self,
+        pid: i32,
+        head: &mut [u8],
+        len: &mut [u8],
+    ) -> SysResult {
+        let list = match u32::try_from(pid) {
+            Ok(0) => self.me().robust_list,
+            Ok(pid) => {
+                let id = self.pid_in(pid);
+                let task = self.tasks.task(TaskId::from_raw(id));
+                // The init that the kernel itself is has a process and no thread.
+                let of = task.map_or(Pid::new(id), |task| task.pid);
+                let process = self.tasks.live(of).ok_or(Errno::ESRCH)?;
+                if of != self.pid {
+                    self.may_look_into(process.cred)?;
+                }
+                task.map_or(0, |task| task.robust_list)
+            }
+            Err(_) => return Err(Errno::ESRCH),
+        };
+        head.copy_from_slice(&list.to_le_bytes());
+        len.copy_from_slice(&ROBUST_HEAD.to_le_bytes());
+        Ok(0)
+    }
+
     /// `kcmp`: whether two threads have the same of what the type says; else 1 or 2, which
     /// orders what they have. The threads of a process share all of it but their open files
     /// are told apart one by one, and no two processes share any.
@@ -336,6 +373,10 @@ impl Cx<'_> {
                         let me = self.proc_mut();
                         me.children_cpu =
                             add(me.children_cpu, add(reaped.ended_cpu, reaped.children_cpu));
+                        me.children_max_resident = me
+                            .children_max_resident
+                            .max(reaped.max_resident)
+                            .max(reaped.children_max_resident);
                     }
                     Change::Exited(status)
                 }

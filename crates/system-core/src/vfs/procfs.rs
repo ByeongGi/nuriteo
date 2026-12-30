@@ -329,6 +329,8 @@ pub(crate) enum PidNode {
     /// The address space, which the process's runner has: empty unless the process reads its
     /// own, when its runner says what it holds (`nuriteo_maps`).
     Maps,
+    /// `smaps`: the same, with what is known of each range.
+    Smaps,
     /// `statm`: the memory figures in pages.
     Statm,
     /// `comm`: the name of the process.
@@ -371,7 +373,7 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 16] = [
+const PID_ENTRIES: [(&[u8], PidNode); 17] = [
     (b"auxv", PidNode::Auxv),
     (b"cgroup", PidNode::Cgroup),
     (b"cmdline", PidNode::Cmdline),
@@ -383,6 +385,7 @@ const PID_ENTRIES: [(&[u8], PidNode); 16] = [
     (b"maps", PidNode::Maps),
     (b"mounts", PidNode::Mounts),
     (b"ns", PidNode::Ns),
+    (b"smaps", PidNode::Smaps),
     (b"stat", PidNode::Stat),
     (b"statm", PidNode::Statm),
     (b"status", PidNode::Status),
@@ -467,9 +470,14 @@ impl ProcNode {
         self == Self::Info(ProcInfo::Cpuinfo)
     }
 
-    /// `/proc/<pid>/maps`.
-    pub(crate) fn maps_of(pid: Pid) -> Self {
-        Self::Pid(pid, PidNode::Maps)
+    /// `/proc/<pid>/maps`, or `smaps`.
+    pub(crate) fn maps_of(pid: Pid, detailed: bool) -> Self {
+        let node = if detailed {
+            PidNode::Smaps
+        } else {
+            PidNode::Maps
+        };
+        Self::Pid(pid, node)
     }
 
     pub(crate) fn parent(self) -> Self {
@@ -594,6 +602,7 @@ impl ProcNode {
                 | PidNode::Environ
                 | PidNode::Auxv
                 | PidNode::Maps
+                | PidNode::Smaps
                 | PidNode::Mounts
                 | PidNode::Stat
                 | PidNode::Statm
@@ -651,6 +660,7 @@ impl PidNode {
             Self::Mounts => 8,
             Self::Status => 9,
             Self::Maps => 10,
+            Self::Smaps => 0x103,
             Self::Auxv => 11,
             Self::Statm => 12,
             Self::Comm => 13,
@@ -753,6 +763,7 @@ impl Walker<'_> {
                 _,
                 PidNode::Cmdline
                 | PidNode::Maps
+                | PidNode::Smaps
                 | PidNode::Mounts
                 | PidNode::Stat
                 | PidNode::Statm
@@ -997,6 +1008,7 @@ impl Walker<'_> {
             | PidNode::Auxv
             | PidNode::Fds
             | PidNode::Maps
+            | PidNode::Smaps
             | PidNode::Mounts
             | PidNode::Stat
             | PidNode::Statm
@@ -1083,6 +1095,7 @@ impl Walker<'_> {
                     | PidNode::Ns
                     | PidNode::NsLink(_)
                     | PidNode::Maps
+                    | PidNode::Smaps
                     | PidNode::Mounts => Vec::new(),
                 }
             }),
@@ -1450,9 +1463,9 @@ impl Facts<'_> {
             for (key, value) in [
                 ("VmPeak", size),
                 ("VmSize", size),
-                ("VmLck", 0),
+                ("VmLck", self.process.locked / 1024),
                 ("VmPin", 0),
-                ("VmHWM", rss),
+                ("VmHWM", rss.max(self.process.max_resident / 1024)),
                 ("VmRSS", rss),
                 ("RssAnon", rss),
                 ("RssFile", 0),

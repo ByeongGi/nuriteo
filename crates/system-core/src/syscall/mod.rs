@@ -465,6 +465,9 @@ impl Cx<'_> {
             Syscall::LandlockRestrictSelf(a) => cx.landlock_restrict_self(a.ruleset_fd, a.flags),
             Syscall::NuriteoSeccomp(a) => cx.seccomp_check(a.data),
             Syscall::NuriteoAuxv(a) => cx.set_auxv(a.auxv),
+            Syscall::NuriteoLocked(a) => cx.set_locked(a.bytes, a.more),
+            Syscall::SetRobustList(a) => cx.set_robust_list(a.head, a.len),
+            Syscall::GetRobustList(a) => cx.get_robust_list(a.pid, a.head, a.len),
             Syscall::NuriteoMemory(a) => cx.set_memory(a.size, a.resident),
             Syscall::FanotifyInit(a) => cx.fanotify_init(a.flags, a.event_f_flags),
             Syscall::FanotifyMark(a) => {
@@ -482,7 +485,7 @@ impl Cx<'_> {
             Syscall::PerfEventOpen(a) => {
                 cx.perf_event_open(a.attr, cx.pid_in_signed(a.pid), a.cpu, a.group_fd, a.flags)
             }
-            Syscall::NuriteoMaps(a) => cx.open_maps(a.maps, a.cloexec),
+            Syscall::NuriteoMaps(a) => cx.open_maps(a.maps, a.cloexec, a.kind),
             Syscall::NuriteoNetdevice(a) => {
                 cx.netdevice(a.fd, a.request, a.name.as_bytes(), a.index, a.out)
             }

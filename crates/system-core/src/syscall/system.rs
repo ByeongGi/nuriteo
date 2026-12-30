@@ -180,11 +180,13 @@ impl Cx<'_> {
     }
 
     /// `getrusage`. The kernel splits no system time out of the CPU clock and counts no
-    /// faults or switches: the user time is the CPU time and the rest is zero.
+    /// faults: the user time is the CPU time, `ru_maxrss` is what the runner told of, and the
+    /// rest is zero.
     pub(super) fn getrusage(&mut self, who: i32, out: &mut [u8]) -> SysResult {
         let now = self.host.monotonic();
         // `ru_nvcsw`: the times a thread gave up the CPU, which here is to wait in a call.
         const RU_NVCSW: usize = 128;
+        const RU_MAXRSS: usize = 32;
         let (used, waits) = match who {
             RUSAGE_SELF => {
                 let process = self.proc();
@@ -203,6 +205,11 @@ impl Cx<'_> {
         out[..8].copy_from_slice(&used.tv_sec.to_le_bytes());
         out[8..16].copy_from_slice(&(used.tv_nsec / 1000).to_le_bytes());
         out[RU_NVCSW..RU_NVCSW + 8].copy_from_slice(&waits.to_le_bytes());
+        let resident = match who {
+            RUSAGE_CHILDREN => self.proc().children_max_resident,
+            _ => self.proc().max_resident,
+        };
+        out[RU_MAXRSS..RU_MAXRSS + 8].copy_from_slice(&(resident / 1024).to_le_bytes());
         Ok(0)
     }
 

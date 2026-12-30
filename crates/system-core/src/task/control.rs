@@ -307,13 +307,14 @@ impl Sys<'_> {
 
     /// Removes the first pending instance of `signal` for `task`, its own before the
     /// process's.
-    fn dequeue(&mut self, task: TaskId, signal: Signal) -> Option<Siginfo> {
+    pub(crate) fn dequeue(&mut self, task: TaskId, signal: Signal) -> Option<Siginfo> {
         let entry = self.tasks.task_mut(task)?;
         let pid = entry.pid;
-        if let Some(info) = entry.pending.take(signal) {
-            return Some(info);
-        }
-        self.tasks.get_mut(pid)?.shared.take(signal)
+        let own = entry.pending.take(signal);
+        let process = self.tasks.get_mut(pid)?;
+        let info = own.or_else(|| process.shared.take(signal))?;
+        process.timers.delivered(&info);
+        Some(info)
     }
 
     /// Dequeues the signal `task` will run a handler for and keeps it for the next take, so

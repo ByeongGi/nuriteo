@@ -6,7 +6,7 @@
 mod common;
 
 use common::{Session, call, errno, openat};
-use system_core::abi::{Errno, FrameBuilder, Stat, nr, open, wait};
+use system_core::abi::{Errno, FrameBuilder, Stat, nr, open, rlimit, wait};
 use system_core::wait::{Slot, SysOutcome};
 use system_core::{Pid, ProcessImage, TaskId};
 
@@ -176,4 +176,112 @@ fn kcmp_tells_whether_two_descriptors_are_one_open_file() {
     assert_eq!(kcmp([me, me, KCMP_FILE, one, 99]), errno(Errno::EBADF));
     assert_eq!(kcmp([me, me, 99, 0, 0]), errno(Errno::EINVAL));
     assert_eq!(kcmp([me, 9999, KCMP_VM, 0, 0]), errno(Errno::ESRCH));
+}
+
+#[test]
+fn locked_memory_is_counted_and_limited_for_one_who_may_not_lock_all() {
+    let mut session = Session::new();
+    let task = session.task;
+    let locked = |session: &mut Session| {
+        let status = session.read_file("/proc/self/status").expect("status");
+        let status = String::from_utf8(status).expect("utf8");
+        let line = status.lines().find(|line| line.starts_with("VmLck:"));
+        line.expect("VmLck")
+            .split_whitespace()
+            .nth(1)
+            .map(str::to_owned)
+    };
+    let lock = |session: &mut Session, args: &[i64]| raw(session, task, nr::NURITEO_LOCKED, args);
+    assert_eq!(lock(&mut session, &[8 << 20, 1]), 0);
+    assert_eq!(locked(&mut session).as_deref(), Some("8192"));
+    let over = lock(&mut session, &[(8 << 20) + 4096, 1]);
+    assert_eq!(over, errno(Errno::ENOMEM));
+    assert_eq!(lock(&mut session, &[4096, 0]), 0);
+    assert_eq!(locked(&mut session).as_deref(), Some("4"));
+
+    let mut limit = FrameBuilder::new(nr::SETRLIMIT, 1);
+    limit
+        .arg(0, i64::from(rlimit::RLIMIT_MEMLOCK))
+        .input(1, &[0; 16]);
+    assert_eq!(session.ret(&limit), 0);
+    assert_eq!(lock(&mut session, &[4096, 1]), errno(Errno::EPERM));
+    let root = session
+        .kernel
+        .create_process_as(Pid::INIT, ProcessImage::default(), true)
+        .expect("init exists");
+    let all = raw(&mut session, root, nr::NURITEO_LOCKED, &[1 << 30, 1]);
+    assert_eq!(all, 0);
+}
+
+#[test]
+fn the_most_a_process_had_mapped_is_kept_and_passed_to_who_waits_for_it() {
+    const RUSAGE_CHILDREN: i64 = -1;
+    let mut session = Session::new();
+    let parent = session.task;
+    let maxrss = |session: &mut Session, who: i64| {
+        let mut frame = FrameBuilder::new(nr::GETRUSAGE, 1);
+        frame.arg(0, who).output(1, 144);
+        let (ret, out) = session.run(&frame);
+        assert_eq!(ret, 0);
+        i64::from_le_bytes(out[32..40].try_into().expect("eight"))
+    };
+    let child = raw(&mut session, parent, nr::NURITEO_FORK, &[0]);
+    let child = TaskId::main(Pid::from_raw(u32::try_from(child).expect("a pid")));
+    for resident in [300 << 20, 1 << 20] {
+        let told = raw(
+            &mut session,
+            child,
+            nr::NURITEO_MEMORY,
+            &[400 << 20, resident],
+        );
+        assert_eq!(told, 0);
+    }
+    session.task = child;
+    assert_eq!(maxrss(&mut session, 0), 300 << 10);
+    session.task = parent;
+    exit(&mut session, child);
+    assert_eq!(maxrss(&mut session, RUSAGE_CHILDREN), 0, "not waited for");
+    let mut reap = FrameBuilder::new(nr::WAIT4, 1);
+    reap.arg(0, -1).arg(2, 0);
+    assert_eq!(session.ret(&reap), i64::from(child.as_u32()));
+    assert_eq!(maxrss(&mut session, RUSAGE_CHILDREN), 300 << 10);
+}
+
+#[test]
+fn the_robust_list_of_another_is_for_who_may_look_into_it() {
+    let mut session = Session::new();
+    let user = session.task;
+    let mut list = |task: TaskId, pid: i64| {
+        let mut frame = FrameBuilder::new(nr::GET_ROBUST_LIST, 1);
+        frame.arg(0, pid).output(1, 8).output(2, 8);
+        let (ret, out) = call(&mut session.kernel, task, &frame);
+        if ret == 0 {
+            assert_eq!(out[8..16], 24i64.to_le_bytes());
+            i64::from_le_bytes(out[..8].try_into().expect("eight"))
+        } else {
+            ret
+        }
+    };
+    assert_eq!(list(user, 0), 0);
+    assert_eq!(list(user, 1), errno(Errno::EPERM));
+    assert_eq!(list(user, 9999), errno(Errno::ESRCH));
+    assert_eq!(
+        raw(&mut session, user, nr::SET_ROBUST_LIST, &[0x1000, 8]),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(
+        raw(&mut session, user, nr::SET_ROBUST_LIST, &[0x1000, 24]),
+        0
+    );
+    let root = session
+        .kernel
+        .create_process_as(Pid::INIT, ProcessImage::default(), true)
+        .expect("init exists");
+    let mut frame = FrameBuilder::new(nr::GET_ROBUST_LIST, 1);
+    frame
+        .arg(0, i64::from(user.as_u32()))
+        .output(1, 8)
+        .output(2, 8);
+    let (ret, out) = call(&mut session.kernel, root, &frame);
+    assert_eq!((ret, &out[..8]), (0, &0x1000i64.to_le_bytes()[..]));
 }

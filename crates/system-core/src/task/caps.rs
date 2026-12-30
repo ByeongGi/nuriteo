@@ -18,6 +18,7 @@ pub(crate) mod cap {
     pub(crate) const SETUID: u32 = 7;
     pub(crate) const SETPCAP: u32 = 8;
     pub(crate) const LINUX_IMMUTABLE: u32 = 9;
+    pub(crate) const IPC_LOCK: u32 = 14;
     pub(crate) const NET_ADMIN: u32 = 12;
     pub(crate) const IPC_OWNER: u32 = 15;
     pub(crate) const SYS_CHROOT: u32 = 18;

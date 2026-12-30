@@ -32,7 +32,7 @@ import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
 import { mapFar, mapShared, releaseShared, segmentAt, syncAllShared, syncShared } from "./shared.ts";
 import { inWindow, Window, WINDOW } from "./window.ts";
 import type { Machine } from "./machine.ts";
-import { PAGE, pageUp } from "./space.ts";
+import { PAGE, pageDown, pageUp } from "./space.ts";
 import type { Space } from "./space.ts";
 import { ANY_BIT } from "./waiters.ts";
 import type { Wait, Waiters } from "./waiters.ts";
@@ -335,7 +335,8 @@ export const ELF_IOCTLS: readonly string[] = [
 ];
 
 /** How an output is copied back: all of it, the first `ret` units, all when `ret` is positive, or in sequence up to `ret` bytes. */
-type Written = "all" | "ret" | "pos" | "seq";
+/** With "next", as many as the output after it says, which is a number. */
+type Written = "all" | "ret" | "pos" | "seq" | "next";
 type Out = { readonly addr: number; readonly length: number; readonly written: Written; readonly unit: number };
 
 /** A length: fixed, or `unit` bytes for each of what another argument counts. */
@@ -377,7 +378,7 @@ export class ElfHost {
   #trampoline = 0;
   /** Where this thread's end is announced: `set_tid_address`, or `clone`'s `CLONE_CHILD_CLEARTID`. */
   clearTid = 0;
-  /** `set_robust_list`: the head of the list of the robust futexes this thread holds, or 0. */
+  /** `set_robust_list`: the head of the list of the robust futexes this thread holds, or 0; the kernel has it too, for others. */
   robustList = 0;
   /** This thread's task id, once asked. */
   #tid = 0;
@@ -572,6 +573,12 @@ export class ElfHost {
     return this.uint(index);
   }
 
+  /** A pointer argument that may never be used: one that is no address is past all there are. */
+  anywhere(index: number): number {
+    const addr = this.machine.high(REG.a0 + index) * 2 ** 32 + this.uint(index);
+    return addr < 2 ** 32 || inWindow(addr) ? addr : WINDOW * 2;
+  }
+
   /** A pointer argument: an address of the process's space or of the memory it shares, or 0. */
   ptr(index: number): number {
     const high = this.machine.high(REG.a0 + index);
@@ -729,7 +736,11 @@ export class ElfHost {
         if (out === undefined) return;
         let length = out.length;
         if (out.written === "ret") length = Math.min(length, result.value * out.unit);
-        else if (out.written === "pos") length = result.value > 0 ? length : 0;
+        else if (out.written === "next") {
+          const said = result.outputs[index + 1];
+          if (said !== undefined)
+            length = Math.min(length, new DataView(said.buffer, said.byteOffset).getUint32(0, true));
+        } else if (out.written === "pos") length = result.value > 0 ? length : 0;
         else if (out.written === "seq") {
           length = Math.min(length, left);
           left -= length;
@@ -1539,7 +1550,7 @@ const URING_WORK = { CALL: 0, TIMEOUT: 1, POLL: 2, DONE: 3, CANCEL: 4 } as const
 const [URING_LINK, URING_QUIET] = [1, 2];
 /** In what the kernel's `io_uring_enter` returns: completions wait, and operations still run. */
 const [URING_WAITING, URING_RUNNING] = [2 ** 32, 2 ** 33];
-const WRITTEN: readonly Written[] = ["all", "ret", "pos", "seq"];
+const WRITTEN: readonly Written[] = ["all", "ret", "pos", "seq", "next"];
 /** One output in an entry's note: where it is in the frame's output and where it goes. */
 const NOTE_OUT = 28;
 
@@ -2041,13 +2052,20 @@ function sized(
   lead: (host: ElfHost, room: number) => { args: FrameArg[]; outs: Out[] }
 ): Call {
   return socketFirst((host) => {
-    const [addr, lengthAt] = [host.ptr(bufferAt), host.ptr(bufferAt + 1)];
-    const capacity = addr === 0 || lengthAt === 0 ? 0 : Math.min(host.fields(lengthAt, 4).getUint32(0, true), ROOM);
+    // What was received has an address or none, and only then is it looked at where that goes.
+    const late = nr === NR.recvfrom;
+    const [addr, lengthAt] = [late ? host.anywhere(bufferAt) : host.ptr(bufferAt), host.ptr(bufferAt + 1)];
+    const size = addr === 0 || lengthAt === 0 ? 0 : host.fields(lengthAt, 4).getInt32(0, true);
+    if (size < 0) {
+      host.descriptor(host.int(0));
+      return -ERRNO.EINVAL;
+    }
+    const capacity = Math.min(size, ROOM);
     const { args, outs } = lead(host, ROOM - capacity - 4);
     if (addr === 0 || lengthAt === 0) return host.invoke(nr, [...args, 0, 0, ...trailing(host, nr)], outs);
-    host.span(addr, capacity);
+    if (!late) host.span(addr, capacity);
     const tail: Out[] = [
-      { addr, length: capacity, written: "all", unit: 1 },
+      { addr, length: capacity, written: late ? "next" : "all", unit: 1 },
       { addr: lengthAt, length: 4, written: "all", unit: 1 }
     ];
     return host.invoke(
@@ -2317,9 +2335,42 @@ const MAP_PRIVATE = 2;
 const MAP_SHARED_VALIDATE = 3;
 const MAP_TYPE = 0xf;
 /** The flags of Linux's `LEGACY_MAP_MASK`, all that `MAP_SHARED_VALIDATE` lets through here. */
+const MAP_LOCKED = 0x2000;
 const MAP_KNOWN = 0x17f93f;
 
+/** `brk`: what the heap grows by is locked when all that is mapped is. */
+function brk(host: ElfHost): number {
+  const { space } = host;
+  const [, end] = space.breaks;
+  const [to, from] = [host.near(0), pageUp(end)];
+  const more = pageUp(to) - from;
+  if (more < 0) space.unlock(pageUp(to), -more);
+  if (more <= 0 || !space.locksNew) return space.brk(to);
+  try {
+    askLocked(host, more);
+  } catch (error) {
+    if (error instanceof SyscallError) return end;
+    throw error;
+  }
+  const at = space.brk(to);
+  if (at === to) space.lock(from, more);
+  return at;
+}
+
 function mmap(host: ElfHost): number {
+  const [length, flags] = [pageUp(host.count(1)), host.int(3)];
+  const locks = (flags & MAP_LOCKED) !== 0 || host.space.locksNew;
+  return mapLocked(host, locks ? length : 0, () => {
+    const at = mapMemory(host);
+    if (at < 0) return at;
+    // What was locked at the address is no longer there.
+    host.space.unlock(at, length);
+    if (locks) host.space.lock(at, length);
+    return at;
+  });
+}
+
+function mapMemory(host: ElfHost): number {
   const [length, prot, flags, fd, offset] = [host.count(1), host.int(2), host.int(3), host.int(4), host.long(5)];
   const fixed = (flags & (MAP_FIXED | MAP_FIXED_NOREPLACE)) !== 0;
   const anonymous = (flags & MAP_ANONYMOUS) !== 0;
@@ -2449,6 +2500,19 @@ function moveTo(host: ElfHost, old: number, oldLength: number, newLength: number
 }
 
 function mremap(host: ElfHost): number {
+  const [old, oldLength, newLength] = [host.ptr(0), pageUp(host.count(1)), pageUp(host.count(2))];
+  // A mapping that is locked is so wherever and however long it is.
+  const locked = host.space.lockedWithin(old, oldLength).length > 0;
+  return mapLocked(host, locked ? newLength - oldLength : 0, () => {
+    const at = remap(host);
+    if (at < 0 || !locked) return at;
+    host.space.unlock(old, oldLength);
+    host.space.lock(at, newLength);
+    return at;
+  });
+}
+
+function remap(host: ElfHost): number {
   const [old, oldLength, newLength, flags] = [host.ptr(0), pageUp(host.count(1)), pageUp(host.count(2)), host.int(3)];
   if (old % PAGE !== 0 || newLength === 0 || (flags & ~(MREMAP_MAYMOVE | MREMAP_FIXED)) !== 0) return -ERRNO.EINVAL;
   if ((flags & MREMAP_FIXED) !== 0) return moveTo(host, old, oldLength, newLength, flags);
@@ -2492,6 +2556,8 @@ function madvise(host: ElfHost): number {
   if (addr % PAGE !== 0 || !MADVICES.has(advice)) return -ERRNO.EINVAL;
   if (length === 0) return 0;
   if (!host.mapped(addr, length)) return -ERRNO.ENOMEM;
+  // Locked memory is not given back.
+  if (advice === MADV_DONTNEED && host.space.lockedWithin(addr, length).length > 0) return -ERRNO.EINVAL;
   // What is shared keeps what it holds, as on Linux.
   if (inWindow(addr)) return 0;
   if (advice === MADV_DONTNEED) host.bytes.fill(0, addr, addr + pageUp(length));
@@ -3325,32 +3391,62 @@ const MAPS_NAME_COLUMN = 73;
  * The lines of `/proc/<pid>/maps` for this process: the ranges it has mapped, with the heap and
  * the main thread's stack named. The machine has no page protection, so what is mapped is read,
  * written and run; what is only reserved has no access.
+ * `detailed` tells the size of each and what of it is locked, as `/proc/<pid>/smaps` does.
  */
-function mapsOf(host: ElfHost): Uint8Array {
+function mapsOf(host: ElfHost, detailed: boolean): Uint8Array {
   const [heapStart, heapEnd] = host.space.breaks;
   const stackTop = host.machine.size - PAGE;
   const named: readonly (readonly [number, number, string])[] = [
     [heapStart, heapEnd, "[heap]"],
     [stackTop - STACK_SIZE, stackTop, "[stack]"]
   ];
-  const cuts = named.flatMap(([start, end]) => [start, end]);
+  const locked = host.space.lockedWithin(0, host.machine.size);
+  const cuts = [...named, ...locked].flatMap(([start, end]) => [start, end]);
   const hex = (addr: number): string => addr.toString(16).padStart(8, "0");
   let text = "";
   for (const [start, end, reserved] of host.space.mapped) {
     // A range that holds a named one is told in pieces: the name is of its own lines.
-    const edges = [start, ...cuts.filter((cut) => cut > start && cut < end).sort((a, b) => a - b), end];
+    const edges = [start, ...new Set(cuts.filter((cut) => cut > start && cut < end).sort((a, b) => a - b)), end];
     for (let index = 0; index + 1 < edges.length; index += 1) {
       const [from, to] = [edges[index] ?? start, edges[index + 1] ?? end];
       const name = named.find(([low, high]) => from >= low && to <= high && high > low)?.[2];
       const line = `${hex(from)}-${hex(to)} ${reserved ? "---p" : "rwxp"} 00000000 00:00 0`;
       text += name === undefined ? `${line}\n` : `${line.padEnd(MAPS_NAME_COLUMN)}${name}\n`;
+      if (detailed)
+        text += mapDetails(
+          to - from,
+          reserved,
+          locked.some(([low, high]) => from >= low && to <= high)
+        );
     }
   }
   return new TextEncoder().encode(text);
 }
 
+/** What `/proc/<pid>/smaps` says of a range of `size` bytes, all of it the process's alone. */
+function mapDetails(size: number, reserved: boolean, locked: boolean): string {
+  const [all, there] = [size / 1024, reserved ? 0 : size / 1024];
+  const fields: readonly (readonly [string, number])[] = [
+    ["Size", all],
+    ["KernelPageSize", PAGE / 1024],
+    ["MMUPageSize", PAGE / 1024],
+    ["Rss", there],
+    ["Pss", there],
+    ["Shared_Clean", 0],
+    ["Shared_Dirty", 0],
+    ["Private_Clean", 0],
+    ["Private_Dirty", there],
+    ["Referenced", there],
+    ["Anonymous", there],
+    ["Swap", 0],
+    ["SwapPss", 0],
+    ["Locked", locked ? there : 0]
+  ];
+  return fields.map(([name, kb]) => `${`${name}:`.padEnd(16)}${String(kb).padStart(8)} kB\n`).join("");
+}
+
 /**
- * Opens the process's own `/proc/<pid>/maps` when `path` names it and `flags` only read: the
+ * Opens the process's own `/proc/<pid>/maps` or `smaps` when `path` names it and `flags` only read: the
  * kernel holds the file, and this runner, which has the address space, says what is in it.
  * Undefined for every other path.
  */
@@ -3358,10 +3454,12 @@ function ownMaps(host: ElfHost, path: Uint8Array, flags: number): number | undef
   if (path.length < PROC.length || PROC.some((byte, index) => path[index] !== byte)) return undefined;
   if ((flags & (O.O_ACCMODE | O.O_PATH | O.O_DIRECTORY)) !== 0) return undefined;
   const name = new TextDecoder().decode(path.subarray(0, path.length - 1));
-  const own = ["/proc/self/maps", "/proc/thread-self/maps", `/proc/${host.sys.getpid()}/maps`];
-  if (!own.includes(name)) return undefined;
-  const maps = mapsOf(host);
-  return host.invoke(NR.nuriteo_maps, [input(maps), maps.length, (flags & O.O_CLOEXEC) === 0 ? 0 : 1]);
+  const [, whose, file] = /^\/proc\/(self|thread-self|\d+)\/(s?maps)$/u.exec(name) ?? [];
+  if (whose === undefined || (/\d/u.test(whose) && whose !== String(host.sys.getpid()))) return undefined;
+  const detailed = file === "smaps";
+  const maps = mapsOf(host, detailed);
+  const cloexec = (flags & O.O_CLOEXEC) === 0 ? 0 : 1;
+  return host.invoke(NR.nuriteo_maps, [input(maps), maps.length, cloexec, detailed ? 1 : 0]);
 }
 
 /** `struct futex_waitv`: the value, the address, the flags and a word that must be zero. */
@@ -3485,17 +3583,62 @@ const vectored =
 const MLOCK_ONFAULT = 1;
 const MCL = { CURRENT: 1, FUTURE: 2, ONFAULT: 4 } as const;
 
-/** `mlock2`: memory is never paged out, so there is nothing to do for a range that is mapped. */
-function mlock2(host: ElfHost): number {
-  if ((host.int(2) & ~MLOCK_ONFAULT) !== 0) return -ERRNO.EINVAL;
-  return locks(host) ?? 0;
+/**
+ * Asks the kernel, which has the limit and the capabilities, for `more` bytes to be locked
+ * besides what is. Memory is never paged out, so to be locked is only to be counted.
+ */
+function askLocked(host: ElfHost, more: number): void {
+  if (more > 0) host.invoke(NR.nuriteo_locked, [host.space.locked + more, 1]);
 }
 
-/** `mlock` and `munlock`: memory stays where it is, so there is only the range to look at. */
-const locks: Call = (host) => {
+/** `mlock` and `mlock2` of a range. */
+function mlock(host: ElfHost): number {
   const [addr, length] = [host.place(0), host.count(1)];
-  return length === 0 || host.mapped(addr, length) ? 0 : -ERRNO.ENOMEM;
-};
+  const [from, to] = [pageDown(addr), pageUp(addr + length)];
+  const had = host.space.lockedWithin(from, to - from).reduce((sum, [start, end]) => sum + end - start, 0);
+  // Whether the program may lock anything is asked though it has all of these locked already.
+  host.invoke(NR.nuriteo_locked, [host.space.locked + (length === 0 ? 0 : to - from - had), 1]);
+  if (length === 0) return 0;
+  return host.mapped(addr, length) && host.space.lock(addr, length) ? 0 : -ERRNO.ENOMEM;
+}
+
+function mlock2(host: ElfHost): number {
+  return (host.int(2) & ~MLOCK_ONFAULT) === 0 ? mlock(host) : -ERRNO.EINVAL;
+}
+
+function munlock(host: ElfHost): number {
+  const [addr, length] = [host.place(0), host.count(1)];
+  if (length === 0) return 0;
+  host.space.unlock(addr, length);
+  return host.mapped(addr, length) ? 0 : -ERRNO.ENOMEM;
+}
+
+/**
+ * A call that maps `more` bytes: they are locked when the program asked for that, or for all
+ * it maps. Over the limit on locked memory it fails with `EAGAIN` and maps nothing.
+ */
+function mapLocked(host: ElfHost, more: number, map: () => number | undefined): number {
+  try {
+    askLocked(host, more);
+  } catch (error) {
+    if (error instanceof SyscallError && error.errno === ERRNO.ENOMEM) return -ERRNO.EAGAIN;
+    throw error;
+  }
+  return map() ?? -ERRNO.ENOMEM;
+}
+
+/** `call`, after which the kernel is told how much is locked if that changed. */
+const counted =
+  (call: Call): Call =>
+  (host) => {
+    const { space } = host;
+    const [before, asks] = [space.locked, space.locksNew];
+    try {
+      return call(host);
+    } finally {
+      if (space.locked !== before || asks) host.invoke(NR.nuriteo_locked, [space.locked, 0]);
+    }
+  };
 
 const MS = { ASYNC: 1, INVALIDATE: 2, SYNC: 4 } as const;
 
@@ -3535,7 +3678,22 @@ function readahead(host: ElfHost): number {
 function mlockall(host: ElfHost): number {
   const flags = host.int(0);
   const invalid = flags === 0 || (flags & ~(MCL.CURRENT | MCL.FUTURE | MCL.ONFAULT)) !== 0 || flags === MCL.ONFAULT;
-  return invalid ? -ERRNO.EINVAL : 0;
+  if (invalid) return -ERRNO.EINVAL;
+  // The room kept for the main stack is not all mapped on Linux, where the stack grows.
+  const stack = host.machine.size - PAGE - STACK_SIZE;
+  const now = (flags & MCL.CURRENT) === 0 ? [] : host.space.mapped.filter(([start]) => start < stack);
+  const sizes = now.map(([start, end]) => Math.min(end, stack) - start);
+  const all = sizes.reduce((sum, size) => sum + size, 0);
+  host.invoke(NR.nuriteo_locked, [Math.max(all, host.space.locked), 1]);
+  now.forEach(([start], index) => host.space.lock(start, sizes[index] ?? 0));
+  host.space.locksNew = (flags & MCL.FUTURE) !== 0;
+  return 0;
+}
+
+function munlockall(host: ElfHost): number {
+  host.space.locksNew = false;
+  host.space.unlock(0, WINDOW * 2);
+  return 0;
 }
 
 /** `mincore`: every page of a mapped range is in memory. */
@@ -4090,20 +4248,19 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [
     NR.set_robust_list,
     (host) => {
-      if (host.long(1) !== ROBUST_HEAD) return -ERRNO.EINVAL;
-      host.robustList = host.ptr(0);
+      const head = host.ptr(0);
+      host.invoke(NR.set_robust_list, [head, host.long(1)]);
+      host.robustList = head;
       return 0;
     }
   ],
   [
     NR.get_robust_list,
     (host) => {
-      // Another thread's list is its host's to know; only the caller's own is answered.
-      const pid = host.int(0);
-      if (pid !== 0 && pid !== host.tid) return -ERRNO.ESRCH;
-      const [head, length] = [host.fields(host.ptr(1), 8), host.fields(host.ptr(2), 8)];
-      head.setBigUint64(0, BigInt(host.robustList), true);
-      length.setBigUint64(0, BigInt(ROBUST_HEAD), true);
+      // Whether the thread is there and may be looked into is told before what is wrong with the memory.
+      const head = host.filled(NR.get_robust_list, [host.int(0), output(8), output(8)]);
+      host.fields(host.ptr(2), 8).setBigUint64(0, BigInt(ROBUST_HEAD), true);
+      host.span(host.ptr(1), 8).set(head);
       return 0;
     }
   ],
@@ -4332,28 +4489,29 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.clone, clone],
   [NR.execve, execve],
   [NR.execveat, execveat],
-  [NR.brk, (host) => host.space.brk(host.near(0))],
+  [NR.brk, counted(brk)],
   [
     NR.munmap,
-    (host) => {
+    counted((host) => {
       const [addr, length] = [host.place(0), host.count(1)];
       if (addr % PAGE !== 0 || length === 0) return -ERRNO.EINVAL;
       if (!inWindow(addr) && addr + length > host.machine.size) return -ERRNO.EINVAL;
       releaseShared(host, addr, length);
+      host.space.unlock(addr, length);
       if (inWindow(addr)) return host.window.unmap(addr, length);
       guard(host, addr, length, false);
       return host.space.unmap(addr, length) ? 0 : -ERRNO.ENOMEM;
-    }
+    })
   ],
-  [NR.mremap, mremap],
-  [NR.mmap, mmap],
+  [NR.mremap, counted(mremap)],
+  [NR.mmap, counted(mmap)],
   [NR.mprotect, mprotect],
   [NR.msync, msync],
-  [NR.mlock, locks],
-  [NR.munlock, locks],
-  [NR.mlock2, mlock2],
-  [NR.mlockall, mlockall],
-  [NR.munlockall, nothing],
+  [NR.mlock, counted(mlock)],
+  [NR.munlock, counted(munlock)],
+  [NR.mlock2, counted(mlock2)],
+  [NR.mlockall, counted(mlockall)],
+  [NR.munlockall, counted(munlockall)],
   [NR.mincore, mincore],
   [NR.madvise, madvise],
   [NR.fadvise64, fadvise],
