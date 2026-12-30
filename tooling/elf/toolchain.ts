@@ -316,6 +316,22 @@ const ROOT_PACKAGES = {
     file: "liburing-dev-2.6-r0.apk",
     sha256: "4763060c57f698dc362a94a1b3727c93493b15a7fad8ab54dd6d2cb39480dc52"
   },
+  libelf: {
+    file: "libelf-0.191-r0.apk",
+    sha256: "8d802ac1b3571b6331ca2c636e03da720dc820b8f30fe0f67c296838a3ec792f"
+  },
+  "musl-fts": {
+    file: "musl-fts-1.2.7-r6.apk",
+    sha256: "ba5988cf2b9bdea8d52be2d8433b493c210a5a967e191bca04e694a461ae9b0e"
+  },
+  libdw: {
+    file: "libdw-0.191-r0.apk",
+    sha256: "da79d431867b116cff2e0ad3d2b716b08f487ce86554ebba9a42ccfb76883dfc"
+  },
+  strace: {
+    file: "strace-6.9-r0.apk",
+    sha256: "1af8c4d5264c26fa5fb79f45adac5b4379c58e6a3e2fe8b4948b22ea253f75d0"
+  },
   "lua5.4-libs": {
     file: "lua5.4-libs-5.4.6-r1.apk",
     sha256: "5d614e92d026973db637122140f2400d88b0ebc9ddc8a25698a78cde0cee7eef"
@@ -588,6 +604,9 @@ export const OPENRC_PACKAGES: readonly RootPackage[] = ["libcap2", "openrc"];
 
 /** liburing with its headers, and the kernel's headers they include: what a program that uses io_uring is built against. */
 export const URING_PACKAGES: readonly RootPackage[] = ["linux-headers", "liburing", "liburing-dev"];
+
+/** strace, which shows the system calls of a program as it makes them, and what it loads. */
+export const TRACE_PACKAGES: readonly RootPackage[] = ["libbz2", "xz-libs", "libelf", "musl-fts", "libdw", "strace"];
 
 /** vim with its runtime files, and the terminal descriptions it draws by. */
 export const VIM_PACKAGES: readonly RootPackage[] = ["ncurses-terminfo-base", "libncursesw", "vim-common", "vim"];

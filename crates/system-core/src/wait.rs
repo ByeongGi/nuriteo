@@ -72,6 +72,9 @@ pub enum Resume {
     },
     /// An outbound connect was already requested from the host.
     Connecting,
+    /// The call asked the runner of another thread for something, or is the one that waits
+    /// while its thread is stopped.
+    Asked,
     /// `io_uring_enter` took the entries it was given, and waits for completions.
     Submitted {
         /// Entries taken.

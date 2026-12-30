@@ -209,7 +209,7 @@ impl Cx<'_> {
         let mut done = match self.state.resume {
             Resume::Fresh => 0,
             Resume::Written { done } => done,
-            Resume::Connecting | Resume::Submitted { .. } => {
+            Resume::Connecting | Resume::Asked | Resume::Submitted { .. } => {
                 unreachable!("ptys never connect")
             }
         };

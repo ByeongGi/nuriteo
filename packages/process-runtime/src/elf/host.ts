@@ -30,6 +30,7 @@ import type { Cloned } from "./fork.ts";
 import { guard, guarded, prepareGuard } from "./guard.ts";
 import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
 import { mapFar, mapShared, releaseShared, segmentAt, syncAllShared, syncShared } from "./shared.ts";
+import { cutShort, POINT, processVm, ptrace, RESTART, restarts, Tracing } from "./trace.ts";
 import { inWindow, Window, WINDOW } from "./window.ts";
 import type { Machine } from "./machine.ts";
 import { PAGE, pageUp } from "./space.ts";
@@ -72,6 +73,8 @@ export type ElfThread = {
   /** Where the thread writes 0 and wakes a futex when it ends (`CLONE_CHILD_CLEARTID`), or 0. */
   readonly clearTid: number;
   readonly trampoline: number;
+  /** Whether the thread that made it is traced: this one may be too. */
+  readonly traced: boolean;
   readonly started: SharedArrayBuffer;
 };
 export const ELF_THREAD = "elf-thread";
@@ -335,6 +338,12 @@ export class ElfHost {
   readonly sys: Sys;
   /** The memory this process shares with others. */
   readonly window: Window;
+  /** What this thread tells the kernel while it is traced. */
+  readonly tracing: Tracing;
+  /** How the call that is to be made again was cut short, or 0. */
+  #restart = 0;
+  /** The milliseconds a sleep or a futex wait that was cut short had left, for when it is made again. */
+  waitLeft: number | undefined;
   /** The alternate signal stack: its base, size and whether it is disabled. */
   #altstack = { sp: 0, size: 0, disabled: true };
   /** A page holding the code a handler returns to, which calls `rt_sigreturn`. */
@@ -371,6 +380,7 @@ export class ElfHost {
     this.#process = process;
     this.sys = syncSys(process.raw);
     this.window = new Window(process.arena, this);
+    this.tracing = new Tracing(this);
   }
 
   get altstack(): { readonly sp: number; readonly size: number; readonly disabled: boolean } {
@@ -482,6 +492,7 @@ export class ElfHost {
     this.machine.spawn(block, stack, (flags & CLONE_SETTLS) === 0 ? undefined : tls);
     const started = new SharedArrayBuffer(4);
     const cell = new Int32Array(started);
+    if (this.tracing.active) this.tracing.at(POINT.clone, flags);
     this.space.threads(1);
     this.#process.startThread({
       kind: ELF_THREAD,
@@ -493,6 +504,7 @@ export class ElfHost {
       setTid: [(flags & CLONE_PARENT_SETTID) === 0 ? 0 : ptid, (flags & CLONE_CHILD_SETTID) === 0 ? 0 : ctid],
       clearTid: (flags & CLONE_CHILD_CLEARTID) === 0 ? 0 : ctid,
       trampoline: this.#returnCode(),
+      traced: this.tracing.active,
       started
     });
     // The worker loads without this thread's help, so waiting here gives libc the real task id.
@@ -757,10 +769,45 @@ export class ElfHost {
     return TRAPPED;
   }
 
-  /** Runs system call `a7` and puts its result in `a0`; a call a handler interrupted is set to run again. */
+  /**
+   * Runs system call `a7` and puts its result in `a0`; a call that was cut short is set to run
+   * again. A traced thread stops before and after it, and its tracer may change the call, or
+   * have none made by making its number -1.
+   */
   syscall(): void {
+    const { machine, tracing } = this;
+    if (this.#restart === 0) this.waitLeft = undefined;
+    this.#restart = 0;
+    if (tracing.active) {
+      tracing.at(POINT.entry);
+      const nr = machine.long(REG.a7);
+      if (nr === NR.exit || nr === NR.exit_group) tracing.at(POINT.exiting, (this.int(0) & 0xff) << 8);
+      if (nr !== -1) this.#call(nr);
+    } else this.#call(machine.long(REG.a7));
+    if (!tracing.active) {
+      if (this.#restart !== 0) machine.pc -= 4;
+      return;
+    }
+    if (this.#restart === 0) {
+      tracing.at(POINT.exit);
+      return;
+    }
+    // The tracer sees what Linux has there: the number inside the kernel for a call to be made
+    // again, which only one that changes it keeps from happening.
+    const [first, shown] = [machine.x(REG.a0), BigInt(-this.#restart)];
+    machine.setNumber(REG.a0, -this.#restart);
+    tracing.at(POINT.exit);
+    if (BigInt.asIntN(64, machine.x(REG.a0)) !== shown) {
+      this.#restart = 0;
+      return;
+    }
+    machine.setX(REG.a0, first);
+    machine.pc -= 4;
+  }
+
+  /** Makes call `nr`; one that is to be made again leaves `a0` as it was, its first argument. */
+  #call(nr: number): void {
     const { machine } = this;
-    const nr = machine.long(REG.a7);
     let result: number | undefined;
     try {
       const screened = this.space.screened ? this.#screen(nr) : undefined;
@@ -774,9 +821,8 @@ export class ElfHost {
       if (MEMORY_CALLS.has(nr)) this.noteMemory();
     } catch (error) {
       if (error instanceof Fault) result = -error.errno;
-      else if (error instanceof SyscallError && error.errno === SIG.ERESTARTSYS) {
-        // `a0` still holds the first argument: back up to the `ecall`, which runs after the handler.
-        machine.pc -= 4;
+      else if (restarts(error)) {
+        this.#restart = error.errno;
         return;
       } else if (error instanceof SyscallError && error.constructor === SyscallError) result = -error.errno;
       else if (error instanceof FrameError) result = -error.errno;
@@ -790,11 +836,12 @@ export class ElfHost {
    * handler of the program runs next, with the program counter still at the instruction, so
    * that it may repair what faulted and return there, or return elsewhere. Without a handler,
    * or when the thread blocks the signal, the kernel ends the process inside the call. False
-   * when no handler took the signal.
+   * when no handler took the signal, and no tracer had the thread go on without it.
    */
   trap(signal: number, code: number, addr: bigint): boolean {
     this.invoke(NR.nuriteo_fault, [signal, code, BigInt.asIntN(64, addr)]);
-    return this.deliverSignals() !== 0;
+    const traced = this.tracing.active;
+    return this.deliverSignals() !== 0 || traced || this.tracing.active;
   }
 
   /** Whether `sp` is on the alternate signal stack. */
@@ -837,13 +884,19 @@ export class ElfHost {
     const { machine } = this;
     let taken = 0;
     for (;;) {
+      if (this.tracing.active) this.tracing.at(POINT.check);
       let frameAt = 0;
+      let owed = false;
       const signal = this.#process.raw.invoke(NR.nuriteo_sigtake, [output(TAKEN.size)], (result: CallResult) => {
         const reply = result.outputs[0];
-        if (result.value <= 0 || reply === undefined) return 0;
+        if (reply === undefined) return 0;
         const head = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
+        // No signal, but a tracer or someone who reads this memory waits for the thread.
+        if (result.value === 0) owed = head.getBigUint64(TAKEN.handler, true) !== 0n;
+        if (result.value <= 0) return 0;
         const handler = head.getBigUint64(TAKEN.handler, true);
         const flags = Number(head.getBigUint64(TAKEN.flags, true));
+        this.#endRestart(flags);
         let sp = machine.uint(REG.sp);
         if ((flags & SIG.SA_ONSTACK) !== 0 && !this.#altstack.disabled && !this.#onAltstack(sp)) {
           sp = this.#altstack.sp + this.#altstack.size;
@@ -873,9 +926,20 @@ export class ElfHost {
         machine.pc = Number(handler);
         return result.value;
       });
-      if (signal === 0) return taken;
-      taken += 1;
+      if (signal !== 0) taken += 1;
+      else if (owed) this.tracing.active = true;
+      else return taken;
     }
+  }
+
+  /** A handler with `flags` is about to run: a call it does not let run again ends with `EINTR`. */
+  #endRestart(flags: number): void {
+    const how = this.#restart;
+    this.#restart = 0;
+    if (how === 0 || how === RESTART.intr) return;
+    if (how === RESTART.sys && (flags & SIG.SA_RESTART) !== 0) return;
+    this.machine.setNumber(REG.a0, -ERRNO.EINTR);
+    this.machine.pc += 4;
   }
 
   /** `rt_sigreturn`: the registers and the mask of the frame at `sp`. */
@@ -2426,14 +2490,20 @@ function sleep(host: ElfHost, request: number, rest: number, call: (time: FrameA
   const time = timespecAt(host, request);
   if (rest === 0) return call(time);
   const fields = host.fields(request, 16);
-  const wanted = fields.getBigInt64(0, true) * NANOS + fields.getBigInt64(8, true);
+  const whole = fields.getBigInt64(0, true) * NANOS + fields.getBigInt64(8, true);
+  // One that goes on after a stop for a tracer has less to go than it asked for.
+  const wanted = host.waitLeft === undefined ? whole : BigInt(Math.round(host.waitLeft * 1e6));
+  host.waitLeft = undefined;
   const started = monotonic(host);
   try {
     return call(time);
   } catch (error) {
-    if (!(error instanceof SyscallError) || error.errno !== ERRNO.EINTR) throw error;
+    // A traced thread stops before the handler that makes it `EINTR` runs.
+    const again = error instanceof SyscallError && error.errno === RESTART.block;
+    if (!(error instanceof SyscallError) || (error.errno !== ERRNO.EINTR && !again)) throw error;
     const passed = wanted - (monotonic(host) - started);
     const left = passed > 0n ? passed : 0n;
+    if (again) host.waitLeft = Number(left) / 1e6;
     const out = host.fields(rest, 16);
     out.setBigInt64(0, left / NANOS, true);
     out.setBigInt64(8, left % NANOS, true);
@@ -2463,7 +2533,8 @@ function millisUntil(host: ElfHost, addr: number, absolute: number | undefined):
 /**
  * Futexes are words of the memory every thread of the process shares, so waiting and waking
  * are the engine's, without the kernel. A wait stops every `FUTEX_SLICE_MS` to see whether a
- * signal came; it then ends with `EINTR`, and the handler runs before the program looks again.
+ * signal came; the call is then cut short as one of the kernel's is, and made again after a
+ * handler with `SA_RESTART`, or when the thread only stopped for a tracer.
  *
  * As on Linux a wait ends by a wake, its time, or a signal, and not because the word changed:
  * a thread left waiting on a word that something else now uses stays asleep. A wake that
@@ -2507,10 +2578,15 @@ function futex(host: ElfHost): number {
   let left =
     timeout === 0
       ? Number.POSITIVE_INFINITY
-      : millisUntil(host, timeout, command === FUTEX_WAIT_BITSET ? clock : undefined);
+      : ((command === FUTEX_WAIT ? host.waitLeft : undefined) ??
+        millisUntil(host, timeout, command === FUTEX_WAIT_BITSET ? clock : undefined));
+  host.waitLeft = undefined;
   for (let expected = value, first = true; ; first = false) {
     if (left <= 0) return -ERRNO.ETIMEDOUT;
-    if (host.process.pending()) return -ERRNO.EINTR;
+    if (host.process.pending()) {
+      host.waitLeft = left;
+      return cutShort(NR.futex, timeout === 0 ? RESTART.sys : RESTART.block);
+    }
     const slice = Math.min(left, FUTEX_SLICE_MS);
     const ended = Atomics.wait(words, index, expected, slice);
     if (ended === "ok" || host.wakes(addr) !== wakes) return 0;
@@ -2551,7 +2627,8 @@ function lockPi(host: ElfHost, addr: number, wait: boolean): number {
     // The time is a point on the realtime clock.
     const left = timeout === 0 ? Number.POSITIVE_INFINITY : millisUntil(host, timeout, CLOCK_REALTIME);
     if (left <= 0) return -ERRNO.ETIMEDOUT;
-    if (host.process.pending()) return -ERRNO.EINTR;
+    // The mark of waiters stays in the word, for the call when it is made again.
+    if (host.process.pending()) return cutShort(NR.futex, RESTART.intr);
     waited = true;
     Atomics.wait(words, index, marked, Math.min(left, FUTEX_SLICE_MS));
   }
@@ -3053,6 +3130,7 @@ function cloneWith(host: ElfHost, { flags, stack, ptid, pidfd, tls, ctid }: Clon
   }
   // Memory shared with a process that is not a thread, and not for the length of a vfork.
   if ((flags & CLONE_VM) !== 0 && (flags & CLONE_VFORK) === 0) return -ERRNO.EAGAIN;
+  if (host.tracing.active) host.tracing.at(POINT.clone, flags);
   const pid = fork(host, host.sys, { flags, stack, tls, ctid: (flags & CLONE_CHILD_SETTID) === 0 ? 0 : ctid });
   if (pid > 0 && (flags & CLONE_PARENT_SETTID) !== 0) host.fields(ptid, 4).setInt32(0, pid, true);
   if (pid > 0 && (flags & CLONE_PIDFD) !== 0) {
@@ -3213,7 +3291,7 @@ function futexWaitv(host: ElfHost): number {
     const woken = waiters.findIndex(({ addr, wakes }) => host.wakes(addr) !== wakes);
     if (woken >= 0) return woken;
     if (left <= 0) return -ERRNO.ETIMEDOUT;
-    if (host.process.pending()) return -ERRNO.EINTR;
+    if (host.process.pending()) return cutShort(NR.futex_waitv, RESTART.sys);
     const slice = Math.min(left, WAITV_SLICE_MS);
     // Whatever the first word holds, this only sleeps: the counts say whether a wake came.
     Atomics.wait(first.words, first.index, Atomics.load(first.words, first.index), slice);
@@ -4164,6 +4242,9 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.munlockall, nothing],
   [NR.mincore, mincore],
   [NR.madvise, madvise],
+  [NR.ptrace, ptrace],
+  [NR.process_vm_readv, (host) => processVm(host, false)],
+  [NR.process_vm_writev, (host) => processVm(host, true)],
   [NR.fadvise64, fadvise],
   [NR.readahead, readahead],
   [NR.renameat2, pass(NR.renameat2, "i", "path", "i", "path", "u")],

@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 243 |
-| enosys | 76 |
+| implemented | 247 |
+| enosys | 73 |
 | not_planned | 6 |
 
 ## Extension calls
@@ -33,6 +33,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x8010 | `nuriteo_set_comm` | implemented | prctl PR_SET_NAME, whose name is in the memory of the caller: names the calling thread with the first 15 bytes of name. The name of a process, which /proc/<pid>/comm, stat and status read, is that of its first thread |
 | 0x8011 | `nuriteo_get_comm` | implemented | prctl PR_GET_NAME: writes the name of the calling thread and a zero byte to buf and returns the bytes written; ERANGE when buf is too short |
 | 0x8012 | `nuriteo_uring_take` | implemented | the collecting half of io_uring_enter: waits until the ring has as many completions as the low half of want says, or for the timeout, which is relative, and writes up to as many as its high half says to out, each with the output of its frame, after 12 bytes: the operations still running, the completions left, and the size the first of them needs when out was too small for it. Returns the bytes written |
+| 0x8013 | `nuriteo_trace` | implemented | what the runner of a thread others trace or read calls at the points where Linux could stop it: op says which (0 between instructions, 1 before a system call, 2 after it, 3 before it ends with value as its wait status, 4 about to clone with value as the flags, 5 the answer to a request with value as its result), state is the registers of the thread as the runner keeps them, or for op 5 the bytes read. The call waits while the thread is stopped. In its low two bits it returns what the runner does next: 0 go on, 1 read memory, 2 write memory, and then call with op 5; reply has the address and the length, and the bytes to write. Bit 2 is set when reply has registers the tracer changed, bit 3 when no one traces the thread any more. nuriteo_sigtake says that the thread has a reason to call: it returns 0 with 1 as the handler |
 
 ## Linux calls
 
@@ -155,7 +156,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 114 | `clock_getres` | implemented |
 | 115 | `clock_nanosleep` | implemented |
 | 116 | `syslog` | implemented |
-| 117 | `ptrace` | enosys |
+| 117 | `ptrace` | implemented |
 | 118 | `sched_setparam` | implemented |
 | 119 | `sched_setscheduler` | implemented |
 | 120 | `sched_getscheduler` | implemented |
@@ -292,8 +293,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 267 | `syncfs` | implemented |
 | 268 | `setns` | implemented |
 | 269 | `sendmmsg` | enosys |
-| 270 | `process_vm_readv` | enosys |
-| 271 | `process_vm_writev` | enosys |
+| 270 | `process_vm_readv` | implemented |
+| 271 | `process_vm_writev` | implemented |
 | 272 | `kcmp` | enosys |
 | 273 | `finit_module` | not_planned |
 | 274 | `sched_setattr` | enosys |

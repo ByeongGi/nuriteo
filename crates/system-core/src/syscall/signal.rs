@@ -386,6 +386,11 @@ impl Cx<'_> {
     pub(super) fn sigtake(&mut self, out: &mut [u8]) -> SysResult {
         let task = self.task;
         let Some(delivery) = self.sys().take(task) else {
+            // No signal, and a handler that no signal has: the runner is to call
+            // `nuriteo_trace`.
+            if self.sys().owes(task) {
+                out[..8].copy_from_slice(&1u64.to_le_bytes());
+            }
             return Ok(0);
         };
         NuriteoSignal {
