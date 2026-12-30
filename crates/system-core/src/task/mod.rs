@@ -7,10 +7,12 @@ pub(crate) mod cpu;
 pub(crate) mod landlock;
 pub(crate) mod ns;
 pub(crate) mod seccomp;
+pub(crate) mod settings;
 pub(crate) mod signal;
 pub(crate) mod timer;
 pub(crate) mod unsupported;
 
+use self::settings::{Setting, Settings};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -261,11 +263,6 @@ impl Cred {
 /// Default file mode creation mask, as set by common Linux login shells.
 pub(crate) const DEFAULT_UMASK: u32 = 0o022;
 
-/// Linux `fs.nr_open` default: the highest `RLIMIT_NOFILE` any process may set.
-pub(crate) const NR_OPEN: u64 = 1_048_576;
-
-/// Ids of processes and threads are below this, as a 64-bit Linux has it.
-pub(crate) const PID_MAX: u32 = 4_194_304;
 /// Where ids start again after the highest, as Linux `RESERVED_PIDS`.
 const PID_AGAIN: u32 = 300;
 
@@ -563,7 +560,10 @@ pub(crate) struct Tasks {
     processes: BTreeMap<Pid, Process>,
     tasks: BTreeMap<TaskId, Task>,
     next: u32,
-    /// Ids were given up to the highest, so one that comes next may still be in use.
+    /// The settings of the system under `/proc/sys`.
+    pub(crate) settings: Settings,
+    /// Ids were given up to the highest, or from one that was asked for, so one that comes
+    /// next may still be in use.
     wrapped: bool,
     /// What programs asked for that the kernel does not have.
     pub(crate) unsupported: unsupported::Log,
@@ -596,6 +596,7 @@ impl Tasks {
             processes: BTreeMap::new(),
             tasks: BTreeMap::new(),
             next: 1,
+            settings: Settings::default(),
             wrapped: false,
             unsupported: unsupported::Log::default(),
             load: cpu::Load::started(start),
@@ -603,6 +604,7 @@ impl Tasks {
             uts: ns::Uts::boot(),
             ipc: Rc::new(ns::IpcNs {
                 ino: crate::vfs::NsKind::Ipc.boot_ino(),
+                settings: Settings::default(),
             }),
             ipc_made: Vec::new(),
             mnt: Rc::new(ns::MntNs {
@@ -665,28 +667,72 @@ impl Tasks {
 
     /// The next id that nothing goes by: no process or thread, and no process group or session.
     fn allocate(&mut self) -> Pid {
-        while self.next < PID_MAX && self.names(self.next) {
+        let end = self.pid_max();
+        while self.next < end && self.names(self.next) {
             self.next += 1;
         }
-        if self.next >= PID_MAX {
+        if self.next >= end {
             self.next = PID_AGAIN;
+            self.wrapped = true;
             while self.names(self.next) {
                 self.next += 1;
             }
         }
         let pid = Pid(self.next);
         self.next += 1;
-        self.wrapped |= self.next >= PID_MAX;
         pid
+    }
+
+    fn pid_max(&self) -> u32 {
+        u32::try_from(self.settings.get(Setting::PidMax)).expect("within its range")
+    }
+
+    /// Whether one more thread is within `threads-max`, and there is an id for it.
+    pub(crate) fn has_room(&self) -> bool {
+        let threads = self.tasks.len();
+        if threads as u64 >= self.settings.get(Setting::ThreadsMax) {
+            return false;
+        }
+        let ids = self.pid_max() - PID_AGAIN;
+        // Three numbers at most to a process, its own, its group's and its session's: only
+        // where they could be all there are is it worth looking.
+        let most = threads + self.processes.len() * 3;
+        most < ids as usize || (PID_AGAIN..self.pid_max()).any(|id| !self.uses(id))
+    }
+
+    /// The value of a setting for the process `pid`: the system's, or of its IPC namespace.
+    pub(crate) fn setting_of(&self, pid: Pid, setting: Setting) -> u64 {
+        if setting.of_ipc() {
+            self.ipc_of(pid).settings.get(setting)
+        } else {
+            self.settings.get(setting)
+        }
+    }
+
+    /// The id given last in the PID namespace `viewer`, as `ns_last_pid` says it.
+    pub(crate) fn last_id_in(&self, viewer: &ns::PidNs) -> u32 {
+        viewer.last().unwrap_or_else(|| self.last_id())
+    }
+
+    /// Makes the next id in `viewer` the first free one after `last`.
+    pub(crate) fn set_last_id(&mut self, viewer: &ns::PidNs, last: u32) {
+        if !viewer.set_last(last) {
+            self.next = last + 1;
+            self.wrapped = true;
+        }
     }
 
     /// Whether something goes by the number `id`. Nothing does while every id is new.
     fn names(&self, id: u32) -> bool {
-        self.wrapped
-            && (self.tasks.contains_key(&TaskId(id))
-                || self.processes.values().any(|process| {
-                    process.pid.0 == id || process.pgid.0 == id || process.sid.0 == id
-                }))
+        self.wrapped && self.uses(id)
+    }
+
+    fn uses(&self, id: u32) -> bool {
+        self.tasks.contains_key(&TaskId(id))
+            || self
+                .processes
+                .values()
+                .any(|process| process.pid.0 == id || process.pgid.0 == id || process.sid.0 == id)
     }
 
     /// Adds a single-task child of `parent` in its process group and session, with its cwd,
@@ -915,6 +961,7 @@ impl Tasks {
         self.next_ns += 1;
         let made = Rc::new(ns::IpcNs {
             ino: self.next_ns - 1,
+            settings: Settings::default(),
         });
         self.ipc_made.push((made.ino, Rc::downgrade(&made)));
         made

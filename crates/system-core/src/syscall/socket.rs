@@ -14,12 +14,13 @@ use crate::socket::addr::{
     parse_v6,
 };
 use crate::socket::conn::{self, proto, v6};
-use crate::socket::net::{BindRequest, Proto, SOMAXCONN};
+use crate::socket::net::{BindRequest, Proto};
 use crate::socket::netif::{self, RELAY_V4, RELAY_V6};
 use crate::socket::{
     Domain, Kind, Link, Listener, Pending, Phase, SEND_SHUTDOWN, SHUTDOWN_MASK, Socket, SocketRef,
     Ucred,
 };
+use crate::task::settings::Setting;
 use crate::vfs::{FileType, Follow, Kind as NodeKind, MAY_WRITE, Vfs, Vnode};
 use crate::wait::{Resume, WaitKey};
 
@@ -234,7 +235,14 @@ impl Cx<'_> {
             reuseaddr: sock.opts.reuseaddr,
             reuseport: sock.opts.reuseport,
             uid: sock.cred.uid,
+            ports: self.ephemeral_ports(),
         }
+    }
+
+    /// `net.ipv4.ip_local_port_range`.
+    pub(super) fn ephemeral_ports(&self) -> (u16, u16) {
+        let port = |setting| u16::try_from(self.setting(setting)).expect("the setting is a port");
+        (port(Setting::PortFirst), port(Setting::PortLast))
     }
 
     fn bind_unix(&mut self, sock: &SocketRef, addr: &[u8]) -> SysResult {
@@ -290,10 +298,8 @@ impl Cx<'_> {
 
     pub(super) fn listen(&mut self, fd: Fd, backlog: i32) -> SysResult {
         let (_, sock) = self.socket_of(fd)?;
-        let backlog = usize::try_from(backlog)
-            .ok()
-            .filter(|backlog| *backlog <= SOMAXCONN)
-            .unwrap_or(SOMAXCONN);
+        let most = self.size_of(Setting::Somaxconn);
+        let backlog = usize::try_from(backlog).unwrap_or(usize::MAX).min(most);
         let (domain, kind, phase, bound) = {
             let s = sock.borrow();
             (

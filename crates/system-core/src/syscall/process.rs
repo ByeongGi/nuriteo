@@ -6,7 +6,8 @@ use crate::abi::{Errno, Fd, Mode, Rlimit, Rusage, Siginfo, Timespec, rlimit, wai
 use crate::file::FileKind;
 use crate::task::caps::cap;
 use crate::task::control::child_info;
-use crate::task::{ExitStatus, JobReport, Life, NR_OPEN, Pid, Process, TaskId};
+use crate::task::settings::Setting;
+use crate::task::{ExitStatus, JobReport, Life, Pid, Process, TaskId};
 use crate::time::add;
 use crate::wait::WaitKey;
 
@@ -45,6 +46,7 @@ impl Cx<'_> {
     ) -> SysResult {
         let pid = self.target(pid)?;
         let me = self.cred();
+        let nr_open = self.setting(Setting::NrOpen);
         let process = self.tasks.get_mut(pid).expect("target checked the pid");
         let current = process.limits.get(resource).ok_or(Errno::EINVAL)?;
         // Linux `check_prlimit_permission`: the limits of another process are its user's and
@@ -58,7 +60,7 @@ impl Cx<'_> {
             if new.rlim_cur > new.rlim_max {
                 return Err(Errno::EINVAL);
             }
-            if resource == rlimit::RLIMIT_NOFILE && new.rlim_max > NR_OPEN {
+            if resource == rlimit::RLIMIT_NOFILE && new.rlim_max > nr_open {
                 return Err(Errno::EPERM);
             }
             // Only root raises a hard limit.

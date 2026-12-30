@@ -435,8 +435,12 @@ impl Kernel {
     /// Adds a task (thread) to the process of `sibling` with the sibling's signal mask; it
     /// shares the descriptor table and signal handlers.
     ///
-    /// Returns `None` when `sibling` does not exist.
+    /// Returns `None` when `sibling` does not exist, and when there are as many threads as
+    /// there may be.
     pub fn create_thread(&mut self, sibling: TaskId) -> Option<TaskId> {
+        if !self.tasks.has_room() {
+            return None;
+        }
         let entry = self.tasks.task(sibling)?;
         let (pid, mask, seccomp) = (entry.pid, entry.mask, entry.seccomp.clone());
         let (landlock, comm) = (entry.landlock.clone(), entry.comm.clone());

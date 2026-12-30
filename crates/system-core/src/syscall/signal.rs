@@ -637,7 +637,7 @@ impl Cx<'_> {
             return Err(Errno::EPERM);
         }
         let file = Rc::clone(&theirs.fds.get(target)?.file);
-        let limit = self.proc().limits.nofile();
+        let limit = self.fd_limit();
         let entry = FdEntry {
             file,
             cloexec: Cloexec::Close,

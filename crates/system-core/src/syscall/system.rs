@@ -7,8 +7,10 @@ use crate::identity;
 use crate::task::Pid;
 use crate::task::caps::cap;
 use crate::task::control::Target;
+use crate::task::settings::{Setting, numbers};
 use crate::task::signal::{Signal, info};
 use crate::time::ticks;
+use crate::vfs::Change;
 
 /// Resolution of the high-resolution clocks.
 const HIGH_RES: Timespec = Timespec {
@@ -67,6 +69,48 @@ impl Cx<'_> {
         }
         self.me().uts.names.borrow_mut()[which] = name.to_vec();
         Ok(0)
+    }
+
+    /// A write to a file under `/proc/sys`: all of its values are changed, or none.
+    pub(super) fn change_setting(&mut self, change: Change, data: &[u8]) -> Result<(), Errno> {
+        match change {
+            Change::Settings(settings) => {
+                let numbers = numbers(data, settings.len())?;
+                let mut accepted = Vec::new();
+                for (setting, number) in settings.iter().zip(numbers) {
+                    accepted.push((*setting, setting.accept(number)?));
+                }
+                if let [(Setting::PortFirst, first), rest @ ..] = &accepted[..] {
+                    let last = rest.first().map(|(_, last)| *last);
+                    if *first > last.unwrap_or_else(|| self.setting(Setting::PortLast)) {
+                        return Err(Errno::EINVAL);
+                    }
+                }
+                for (setting, value) in accepted {
+                    if setting.of_ipc() {
+                        self.me().ipc.settings.set(setting, value);
+                    } else {
+                        self.tasks.settings.set(setting, value);
+                    }
+                }
+            }
+            Change::UtsName(which) => {
+                let name = data.split(|byte| matches!(byte, b'\n' | 0)).next();
+                let name = name.unwrap_or_default();
+                let name = &name[..name.len().min(NAME_MAX)];
+                self.me().uts.names.borrow_mut()[which] = name.to_vec();
+            }
+            Change::LastPid => {
+                let last = numbers(data, 1)?[0];
+                let last = u32::try_from(last).map_err(|_| Errno::EINVAL)?;
+                if u64::from(last) >= self.setting(Setting::PidMax) {
+                    return Err(Errno::EINVAL);
+                }
+                let viewer = std::rc::Rc::clone(&self.proc().pid_ns);
+                self.tasks.set_last_id(&viewer, last);
+            }
+        }
+        Ok(())
     }
 
     /// `personality`: the previous one; `0xffffffff` only asks.

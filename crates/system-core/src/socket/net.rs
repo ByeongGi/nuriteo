@@ -10,12 +10,6 @@ use super::{Link, Socket, SocketRef};
 use crate::abi::Errno;
 use crate::vfs::InodeId;
 
-/// `net.core.somaxconn`.
-pub(crate) const SOMAXCONN: usize = 4096;
-
-/// `net.ipv4.ip_local_port_range`.
-pub(crate) const EPHEMERAL: std::ops::RangeInclusive<u16> = 32_768..=60_999;
-
 /// Identifies one connection the host relays to a remote address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ConnId(pub u32);
@@ -118,6 +112,8 @@ pub(crate) struct BindRequest {
     pub(crate) reuseaddr: bool,
     pub(crate) reuseport: bool,
     pub(crate) uid: u32,
+    /// The first and the last port to pick one from, `net.ipv4.ip_local_port_range`.
+    pub(crate) ports: (u16, u16),
 }
 
 impl Net {
@@ -136,7 +132,7 @@ impl Net {
         self.live();
         let cover = Cover::new(request.addr, request.v6only);
         let port = match request.addr.port() {
-            0 => self.ephemeral(request.proto, cover)?,
+            0 => self.ephemeral(request.proto, cover, request.ports)?,
             port => {
                 if self.conflicts(request, cover, port) {
                     return Err(Errno::EADDRINUSE);
@@ -175,12 +171,17 @@ impl Net {
             })
     }
 
-    fn ephemeral(&mut self, proto: Proto, cover: Cover) -> Result<u16, Errno> {
-        let span = u32::from(EPHEMERAL.end() - EPHEMERAL.start()) + 1;
+    fn ephemeral(
+        &mut self,
+        proto: Proto,
+        cover: Cover,
+        (first, last): (u16, u16),
+    ) -> Result<u16, Errno> {
+        let span = u32::from(last - first) + 1;
         for _ in 0..span {
             self.last_ephemeral = match self.last_ephemeral {
-                port if EPHEMERAL.contains(&port) && port < *EPHEMERAL.end() => port + 1,
-                _ => *EPHEMERAL.start(),
+                port if (first..last).contains(&port) => port + 1,
+                _ => first,
             };
             let port = self.last_ephemeral;
             let taken = self.bindings.iter().any(|binding| {

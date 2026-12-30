@@ -370,7 +370,7 @@ impl Cx<'_> {
 
     fn dup_from(&mut self, fd: Fd, min: u32, cloexec: Cloexec) -> SysResult {
         let file = self.file_raw(fd)?;
-        let limit = self.proc().limits.nofile();
+        let limit = self.fd_limit();
         let new = self
             .proc_mut()
             .fds
@@ -383,7 +383,7 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         let file = self.file_raw(old)?;
-        let limit = self.proc().limits.nofile();
+        let limit = self.fd_limit();
         if let Some(replaced) =
             self.proc_mut()
                 .fds

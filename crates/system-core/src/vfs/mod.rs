@@ -22,7 +22,7 @@ use crate::file::pty::Pty;
 pub(crate) use anon::{AnonClass, AnonNode, NsKind};
 pub(crate) use cgroupfs::CgFile;
 pub(crate) use inode::{DevNumber, InodeId};
-pub(crate) use procfs::{ProcNode, SystemInfo, SysvIpc, cpuinfo_riscv64, fixed_load, uuid};
+pub(crate) use procfs::{Change, ProcNode, SystemInfo, SysvIpc, cpuinfo_riscv64, fixed_load, uuid};
 pub use seed::SeedError;
 pub(crate) use watch::{Update, Watches};
 
@@ -490,6 +490,8 @@ pub(crate) struct Vfs {
     pub(crate) clock: crate::time::WallClock,
     /// The kernel log `syslog` reads.
     pub(crate) log: Vec<u8>,
+    /// Shared by every open file, so that its count is theirs and one more.
+    files: Rc<()>,
     /// Extended attributes, by inode and name, for as long as the inode lives.
     pub(crate) xattrs: BTreeMap<InodeId, BTreeMap<Vec<u8>, Vec<u8>>>,
     /// The seals (`F_SEAL_*`) of the files `memfd_create` made; no other file has an entry.
@@ -508,6 +510,16 @@ pub(crate) const PTS_MAJOR: u32 = 136;
 const TTY_GROUP: u32 = 5;
 
 impl Vfs {
+    /// The files that are open.
+    pub(crate) fn open_files(&self) -> u64 {
+        Rc::strong_count(&self.files) as u64 - 1
+    }
+
+    /// Counts one more for as long as what is returned is kept.
+    pub(crate) fn count_file(&self) -> Rc<()> {
+        Rc::clone(&self.files)
+    }
+
     /// The mount every path starts from.
     pub(crate) const ROOT_MOUNT: MountId = MountId(0);
 
@@ -536,6 +548,7 @@ impl Vfs {
             owners: Vec::new(),
             mqueues: BTreeMap::new(),
             clock: crate::time::WallClock::default(),
+            files: Rc::new(()),
             log: format!(
                 "<5>[    0.000000] Linux version {} {}\n",
                 crate::identity::RELEASE,
@@ -1660,8 +1673,11 @@ impl Walker<'_> {
     }
 
     pub(crate) fn permits(&self, node: Vnode, want: u32) -> bool {
-        if want & MAY_WRITE != 0 && matches!(node, Vnode::Proc(proc) if proc.is_setting()) {
-            return false;
+        if want & MAY_WRITE != 0
+            && let Vnode::Proc(proc) = node
+            && proc.is_setting()
+        {
+            return self.cred.uid == 0 && proc.changes().is_some();
         }
         self.attr(node).permits(self.cred, want)
     }

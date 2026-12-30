@@ -16,6 +16,16 @@ pub(super) const RANDOM_CHUNK: usize = 65_536;
 /// all; every filesystem shares the limit so a file moves between them unchanged.
 pub(super) const MAX_FILE_BYTES: u64 = 1 << 30;
 
+/// Copies the bytes of a file that is `data` from `offset` on, and returns how many.
+fn copy_from(data: &[u8], buf: &mut [u8], offset: u64) -> usize {
+    let start = usize::try_from(offset)
+        .unwrap_or(usize::MAX)
+        .min(data.len());
+    let n = buf.len().min(data.len() - start);
+    buf[..n].copy_from_slice(&data[start..start + n]);
+    n
+}
+
 impl Cx<'_> {
     /// `read`, `readv`, `pread64`, and `preadv`: `offset` of `None` uses and advances the file
     /// offset.
@@ -63,6 +73,12 @@ impl Cx<'_> {
     fn read_at(&mut self, file: &OpenFile, buf: &mut [u8], offset: u64) -> Result<usize, Errno> {
         let data: &[u8] = match &file.kind {
             FileKind::Regular(id) => return self.vfs.read(*id, offset, buf),
+            // What a setting is now, not what it was when the file was opened.
+            FileKind::Proc(node, _) if node.is_setting() && !node.is_uuid() => {
+                let info = self.system_info();
+                let data = self.walker().proc_content(*node, &info);
+                return Ok(copy_from(&data, buf, offset));
+            }
             FileKind::Proc(_, data) => data,
             FileKind::Device(_, Device::Null) => return Ok(0),
             FileKind::Device(_, Device::Zero | Device::Full) => {
@@ -99,12 +115,7 @@ impl Cx<'_> {
                 unreachable!("pipes, eventfds, inotify, and sockets read through read_blocking")
             }
         };
-        let start = usize::try_from(offset)
-            .unwrap_or(usize::MAX)
-            .min(data.len());
-        let n = buf.len().min(data.len() - start);
-        buf[..n].copy_from_slice(&data[start..start + n]);
-        Ok(n)
+        Ok(copy_from(data, buf, offset))
     }
 
     /// Fills `buf` from the host in chunks it can serve in one call.
@@ -167,6 +178,13 @@ impl Cx<'_> {
             // take nothing.
             FileKind::Proc(crate::vfs::ProcNode::Cgroup(group, setting), _) => {
                 self.cgroup_write(group, setting, buf)?;
+                return Ok((offset + buf.len() as u64, buf.len()));
+            }
+            FileKind::Proc(node, _) if let Some(change) = node.changes() => {
+                // As Linux, only what is written at the start is a value.
+                if offset == 0 {
+                    self.change_setting(change, buf)?;
+                }
                 return Ok((offset + buf.len() as u64, buf.len()));
             }
             FileKind::Device(_, Device::Full) => return Err(Errno::ENOSPC),

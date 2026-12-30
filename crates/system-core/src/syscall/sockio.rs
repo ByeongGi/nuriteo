@@ -290,6 +290,7 @@ impl Cx<'_> {
                 reuseaddr: false,
                 reuseport: false,
                 uid: sock.borrow().cred.uid,
+                ports: self.ephemeral_ports(),
             };
             let port = self.net.bind(sock, request)?;
             let any = match domain {
@@ -742,7 +743,7 @@ impl Cx<'_> {
         let fit = (control.len() - Cmsghdr::SIZE) / 4;
         let mut fds = fds.into_iter();
         let mut installed = Vec::new();
-        let limit = self.proc().limits.nofile();
+        let limit = self.fd_limit();
         let cloexec = if cloexec {
             Cloexec::Close
         } else {

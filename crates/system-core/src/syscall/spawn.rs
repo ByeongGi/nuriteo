@@ -43,7 +43,7 @@ impl Cx<'_> {
             return Err(Errno::ENOMEM);
         }
         // The control group's limit holds root back too.
-        if !self.tasks.cgroup_has_room(self.pid) {
+        if !self.tasks.cgroup_has_room(self.pid) || !self.tasks.has_room() {
             return Err(Errno::EAGAIN);
         }
         let cred = self.cred();
@@ -306,7 +306,7 @@ impl Cx<'_> {
     fn file_action(&mut self, action: FileAction<'_>) -> Result<(), Errno> {
         match action {
             FileAction::Close(fd) => {
-                if u64::from(fd.as_u32()) >= self.proc().limits.nofile() {
+                if u64::from(fd.as_u32()) >= self.fd_limit() {
                     return Err(Errno::EBADF);
                 }
                 let _ = self.close(fd);

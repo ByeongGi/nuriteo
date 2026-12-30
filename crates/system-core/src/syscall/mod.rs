@@ -47,6 +47,7 @@ use crate::host::Host;
 use crate::kernel::Kernel;
 use crate::socket::net::Net;
 use crate::task::control::Sys;
+use crate::task::settings::Setting;
 use crate::task::{Cred, Pid, Process, Task, TaskId, Tasks};
 use crate::vfs::{Backing, Follow, Fs, Parent, SystemInfo, Vfs, Vnode, Walker};
 use crate::wait::{CallState, WaitKey, WaitQueues};
@@ -565,6 +566,26 @@ impl Cx<'_> {
             .expect("the calling process exists")
     }
 
+    /// The value of a setting under `/proc/sys`, as the calling thread is under it.
+    fn setting(&self, setting: Setting) -> u64 {
+        if setting.of_ipc() {
+            self.me().ipc.settings.get(setting)
+        } else {
+            self.tasks.settings.get(setting)
+        }
+    }
+
+    /// The same for a setting that counts things or bytes in memory.
+    fn size_of(&self, setting: Setting) -> usize {
+        usize::try_from(self.setting(setting)).unwrap_or(usize::MAX)
+    }
+
+    /// The end of the calling process's descriptors: its `RLIMIT_NOFILE` and `nr_open`.
+    fn fd_limit(&self) -> u64 {
+        let most = self.setting(Setting::NrOpen);
+        self.proc().limits.nofile().min(most)
+    }
+
     fn proc_mut(&mut self) -> &mut Process {
         self.tasks
             .get_mut(self.pid)
@@ -728,13 +749,20 @@ impl Cx<'_> {
 
     fn install(&mut self, kind: FileKind, flags: OpenFlags, cloexec: Cloexec) -> SysResult {
         let node = kind.vnode();
+        // Root goes past the limit, so that it can still raise it.
+        if self.vfs.open_files() >= self.setting(Setting::FileMax)
+            && !self.cred().can(crate::task::caps::cap::SYS_ADMIN)
+        {
+            return Err(Errno::ENFILE);
+        }
         let file = Rc::new(OpenFile {
+            _counted: self.vfs.count_file(),
             flags: Cell::new(flags),
             offset: Cell::new(0),
             no_truncate: Cell::new(false),
             kind,
         });
-        let limit = self.proc().limits.nofile();
+        let limit = self.fd_limit();
         let fd = self
             .proc_mut()
             .fds

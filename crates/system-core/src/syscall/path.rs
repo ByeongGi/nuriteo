@@ -428,8 +428,10 @@ impl Cx<'_> {
             Some(pipe) => pipe,
             None => {
                 let now = self.now();
+                let slots = self.slots_of_a_pipe()?;
                 let ino = self.vfs.new_pipe_inode(self.fs_cred(), now);
                 let mut pipe = Pipe::new(self.new_file_id(), ino);
+                pipe.set_slots(slots);
                 (pipe.readers, pipe.writers) = (0, 0);
                 let pipe = Rc::new(RefCell::new(pipe));
                 self.vfs.pipe_inode_mut(ino).pipe = Rc::downgrade(&pipe);

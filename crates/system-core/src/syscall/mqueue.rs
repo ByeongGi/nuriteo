@@ -10,13 +10,13 @@ use std::rc::Rc;
 use super::{CallResult, Cx, Stop, SysResult, count};
 use crate::abi::{Cloexec, Errno, Fd, OpenFlags, Timespec, open};
 use crate::file::mqueue::{
-    MESSAGE_SIZE, MESSAGE_SIZE_MOST, MESSAGES, MESSAGES_MOST, Mqueue, Notify, PRIORITIES, REMOVED,
-    Told, WOKEN_UP,
+    MESSAGE_SIZE_MOST, MESSAGES_MOST, Mqueue, Notify, PRIORITIES, REMOVED, Told, WOKEN_UP,
 };
 use crate::file::{FileKind, OpenFile};
 use crate::socket::Domain;
 use crate::task::caps::cap;
 use crate::task::control::Target;
+use crate::task::settings::Setting;
 use crate::task::signal::{NSIG, Signal, info};
 use crate::time;
 use crate::wait::WaitKey;
@@ -99,14 +99,25 @@ impl Cx<'_> {
             }
             None if !flags.has(open::O_CREAT) => return Err(Errno::ENOENT),
             None => {
+                let ns = self.me().ipc.ino;
+                let there = self.vfs.mqueues.keys().filter(|(of, _)| *of == ns);
+                if there.count() >= self.size_of(Setting::MqQueues) && !cred.can(cap::SYS_RESOURCE)
+                {
+                    return Err(Errno::ENOSPC);
+                }
+                let messages = self.size_of(Setting::MqMessages);
+                let message = self.size_of(Setting::MqSize);
                 let (capacity, size) = match attr {
-                    None => (MESSAGES, MESSAGE_SIZE),
+                    None => (
+                        self.size_of(Setting::MqMessagesDefault).min(messages),
+                        self.size_of(Setting::MqSizeDefault).min(message),
+                    ),
                     Some(attr) => {
                         let privileged = cred.can(cap::SYS_RESOURCE);
                         let most = if privileged {
                             (MESSAGES_MOST, MESSAGE_SIZE_MOST)
                         } else {
-                            (MESSAGES, MESSAGE_SIZE)
+                            (messages, message)
                         };
                         let asked =
                             |index| usize::try_from(long(attr, index)).ok().filter(|n| *n > 0);

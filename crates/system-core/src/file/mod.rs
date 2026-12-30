@@ -266,6 +266,8 @@ impl FileKind {
 /// An open file description; `dup` shares it, so the offset and status flags are shared.
 #[derive(Debug)]
 pub(crate) struct OpenFile {
+    /// One of the files the kernel has open, for as long as this is there.
+    pub(crate) _counted: Rc<()>,
     pub(crate) flags: Cell<OpenFlags>,
     pub(crate) offset: Cell<u64>,
     /// Set where the Landlock domain of the opener denied truncating the file: `ftruncate`
@@ -416,6 +418,12 @@ impl FdTable {
             let fd = Fd::new(u32::try_from(slot).expect("slots stay below RLIMIT_NOFILE"));
             entry.as_ref().map(|entry| (fd, entry))
         })
+    }
+
+    /// One past the highest open descriptor.
+    pub(crate) fn end(&self) -> u64 {
+        let last = self.slots.iter().rposition(Option::is_some);
+        last.map_or(0, |last| last as u64 + 1)
     }
 
     /// Every open descriptor with its entry, in ascending order, emptying the table.
