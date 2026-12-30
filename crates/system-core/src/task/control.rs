@@ -15,6 +15,15 @@ use crate::wait::{WaitKey, WaitQueues};
 use super::signal::{Action, DefaultAction, Handler, SigSet, Signal, info};
 use super::{ExitStatus, JobReport, Life, Pid, TaskId, Tasks};
 
+/// What the owner of an open file is told of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum News {
+    Input,
+    Output,
+    /// Its lease is to be given up.
+    Message,
+}
+
 /// Where a signal is sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
@@ -413,6 +422,14 @@ impl Sys<'_> {
     pub(crate) fn release(&mut self, file: Rc<OpenFile>) {
         let mut woken = Vec::new();
         let closed = file::release(file, self.vfs, &mut woken);
+        // A lease goes with the open file.
+        self.vfs.leases.retain(|lease| {
+            let kept = lease.is_of_open_file();
+            if !kept {
+                woken.push(WaitKey::Lock(lease.inode));
+            }
+            kept
+        });
         let orphans = match closed {
             file::Closed::Nothing => Vec::new(),
             file::Closed::Pty(pty) => {
@@ -464,12 +481,12 @@ impl Sys<'_> {
             .cloned()
             .collect();
         for owner in owners {
-            self.tell(&owner, reading);
+            self.tell(&owner, if reading { News::Input } else { News::Output });
         }
     }
 
-    /// Sends the owner of an open file the signal that it became ready.
-    fn tell(&mut self, owner: &Owner, reading: bool) {
+    /// Sends the owner of an open file the signal that something happened to it.
+    pub(crate) fn tell(&mut self, owner: &Owner, news: News) {
         let io = Signal::new(sig::SIGIO.cast_signed()).expect("SIGIO is a signal");
         let id = owner.to.unsigned_abs();
         let targets: Vec<(Pid, Target)> = if owner.thread {
@@ -503,9 +520,13 @@ impl Sys<'_> {
             }
             let (signal, sent) = match Signal::new(owner.signal) {
                 // A signal of the program's choice says what happened to which descriptor:
-                // `POLL_IN` or `POLL_OUT`, with the events of `poll` in `si_band`.
+                // `POLL_IN`, `POLL_OUT` or `POLL_MSG`, with the events of `poll` in `si_band`.
                 Some(signal) => {
-                    let (code, band) = if reading { (1, 0x41) } else { (2, 0x304) };
+                    let (code, band) = match news {
+                        News::Input => (1, 0x41),
+                        News::Output => (2, 0x304),
+                        News::Message => (3, 0x441),
+                    };
                     let mut sent = info(signal, code, 0, 0);
                     sent.si_pid = band;
                     sent.si_status = owner.fd;

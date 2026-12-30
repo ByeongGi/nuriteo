@@ -301,6 +301,16 @@ impl Cx<'_> {
         if flags.has(open::O_NOATIME) && !cred.owns(attr.uid) {
             return Err(Errno::EPERM);
         }
+        if let Vnode::Inode(id) = node
+            && attr.kind == FileType::Regular
+            && !created
+        {
+            let writes = want & MAY_WRITE != 0 || flags.has(open::O_TRUNC);
+            if let Some(key) = self.break_leases(id, writes, flags.has(open::O_NONBLOCK))? {
+                self.lease_wait = Some(key);
+                return Err(Errno::EINTR);
+            }
+        }
         let truncate = flags.has(open::O_TRUNC) && !created && attr.kind == FileType::Regular;
         let kind = match (attr.kind, node) {
             (FileType::Directory, _) => FileKind::Directory(node),
@@ -434,12 +444,14 @@ impl Cx<'_> {
         Ok(0)
     }
 
-    /// `openat` that waits where `open` of a named pipe waits for its other end.
+    /// `openat` that waits where `open` of a named pipe waits for its other end, or for a
+    /// lease of the file.
     pub(super) fn open_waiting(&mut self, a: OpenatArgs<'_>) -> CallResult {
         match self.openat(a) {
-            Err(errno) => match self.fifo_wait.take() {
-                Some(fifo) => Err(Stop::Block(vec![WaitKey::Fifo(fifo)])),
-                None => Err(errno.into()),
+            Err(errno) => match (self.fifo_wait.take(), self.lease_wait.take()) {
+                (Some(fifo), _) => Err(Stop::Block(vec![WaitKey::Fifo(fifo)])),
+                (None, Some(lease)) => Err(Stop::Block(vec![lease])),
+                (None, None) => Err(errno.into()),
             },
             Ok(fd) => Ok(fd),
         }

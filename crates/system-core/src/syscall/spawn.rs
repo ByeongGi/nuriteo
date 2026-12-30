@@ -43,7 +43,10 @@ impl Cx<'_> {
             return Err(Errno::ENOMEM);
         }
         // The control group's limit holds root back too.
-        if !self.tasks.cgroup_has_room(self.pid) || !self.tasks.has_room() {
+        if !self.me().sched.may_start()
+            || !self.tasks.cgroup_has_room(self.pid)
+            || !self.tasks.has_room()
+        {
             return Err(Errno::EAGAIN);
         }
         let cred = self.cred();

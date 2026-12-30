@@ -110,6 +110,10 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
         "/proc/sys/fs/inotify/max_user_watches",
         Some(FixedFile::Settings(&[Setting::InotifyWatches])),
     ),
+    (
+        "/proc/sys/fs/lease-break-time",
+        Some(FixedFile::Settings(&[Setting::LeaseBreakTime])),
+    ),
     ("/proc/sys/fs/mqueue", None),
     (
         "/proc/sys/fs/mqueue/msg_default",

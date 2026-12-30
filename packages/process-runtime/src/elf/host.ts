@@ -4012,7 +4012,13 @@ function flushIcache(host: ElfHost): number {
 }
 
 /** `struct sched_attr` as Linux first had it: what `sched_getattr` writes whatever more is asked. */
-const SCHED_ATTR = { size: 48, policy: 4, flags: 8, nice: 16, priority: 20 } as const;
+const SCHED_ATTR = { size: 48, policy: 4, flags: 8, nice: 16, priority: 20, deadline: 24 } as const;
+/** The bit of `sched_getscheduler`'s answer and the flag of `struct sched_attr` that say the same. */
+const SCHED_RESET_ON_FORK = 0x4000_0000;
+const SCHED_FLAG_RESET_ON_FORK = 1n;
+const SCHED_DEADLINE = 6;
+/** The runtime, the deadline and the period. */
+const DEADLINE_TIMES = 24;
 const PRIO_PROCESS = 0;
 /** The policies with a priority of their own, `SCHED_FIFO` and `SCHED_RR`; the others have a nice value. */
 const REAL_TIME = new Set([1, 2]);
@@ -4021,17 +4027,24 @@ const REAL_TIME = new Set([1, 2]);
 function schedGetattr(host: ElfHost): number {
   const [pid, at, size, flags] = [host.int(0), host.ptr(1), host.uint(2), host.uint(3)];
   if (at === 0 || size < SCHED_ATTR.size || size > PAGE || flags !== 0) return -ERRNO.EINVAL;
-  const policy = host.invoke(NR.sched_getscheduler, [pid]);
+  const kept = host.invoke(NR.sched_getscheduler, [pid]);
+  const policy = kept & ~SCHED_RESET_ON_FORK;
   const param = host.process.raw.invoke(NR.sched_getparam, [pid, output(4)], (result) => result.outputs[0]);
   const priority = param === undefined ? 0 : new DataView(param.buffer, param.byteOffset, 4).getInt32(0, true);
+  const times = host.process.raw.invoke(NR.nuriteo_get_deadline, [pid, output(DEADLINE_TIMES)], (result) =>
+    result.outputs[0]?.slice()
+  );
   // The call returns 20 less the nice value, so that no nice value reads as an error.
   const nice = 20 - host.invoke(NR.getpriority, [PRIO_PROCESS, pid]);
   const fields = host.fields(at, SCHED_ATTR.size);
   new Uint8Array(fields.buffer, fields.byteOffset, SCHED_ATTR.size).fill(0);
   fields.setUint32(0, SCHED_ATTR.size, true);
   fields.setUint32(SCHED_ATTR.policy, policy, true);
-  fields.setInt32(SCHED_ATTR.nice, REAL_TIME.has(policy) ? 0 : nice, true);
+  if (kept !== policy) fields.setBigUint64(SCHED_ATTR.flags, SCHED_FLAG_RESET_ON_FORK, true);
+  const hasNice = !REAL_TIME.has(policy) && policy !== SCHED_DEADLINE;
+  fields.setInt32(SCHED_ATTR.nice, hasNice ? nice : 0, true);
   fields.setUint32(SCHED_ATTR.priority, priority, true);
+  if (times !== undefined) new Uint8Array(fields.buffer, fields.byteOffset + SCHED_ATTR.deadline).set(times);
   return 0;
 }
 
@@ -4044,9 +4057,18 @@ function schedSetattr(host: ElfHost): number {
   if (size !== 0 && size < SCHED_ATTR.size) return -ERRNO.E2BIG;
   const fields = host.fields(at, SCHED_ATTR.size);
   const policy = fields.getUint32(SCHED_ATTR.policy, true);
-  // Only the flag that a child starts with the default policy is kept by no one here.
-  if (fields.getBigUint64(SCHED_ATTR.flags, true) !== 0n) return -ERRNO.EINVAL;
-  host.invoke(NR.sched_setscheduler, [pid, policy, fields.getUint32(SCHED_ATTR.priority, true)]);
+  const wants = fields.getBigUint64(SCHED_ATTR.flags, true);
+  // The others are of the time a `SCHED_DEADLINE` thread leaves or goes past, which nobody keeps here.
+  if ((wants & ~SCHED_FLAG_RESET_ON_FORK) !== 0n) return -ERRNO.EINVAL;
+  const reset = wants !== 0n;
+  const priority = fields.getUint32(SCHED_ATTR.priority, true);
+  if (policy === SCHED_DEADLINE) {
+    if (priority !== 0) return -ERRNO.EINVAL;
+    const time = (index: number) => fields.getBigInt64(SCHED_ATTR.deadline + 8 * index, true);
+    return host.invoke(NR.nuriteo_set_deadline, [pid, time(0), time(1), time(2), reset ? 1 : 0]);
+  }
+  if ((policy & SCHED_RESET_ON_FORK) !== 0) return -ERRNO.EINVAL;
+  host.invoke(NR.sched_setscheduler, [pid, reset ? policy | SCHED_RESET_ON_FORK : policy, priority]);
   if (!REAL_TIME.has(policy)) host.invoke(NR.setpriority, [PRIO_PROCESS, pid, fields.getInt32(SCHED_ATTR.nice, true)]);
   return 0;
 }

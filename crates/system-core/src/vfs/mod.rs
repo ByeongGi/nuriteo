@@ -511,6 +511,8 @@ pub(crate) struct Vfs {
     /// Shared by every open file, so that its count is theirs and one more.
     files: Rc<()>,
     /// Extended attributes, by inode and name, for as long as the inode lives.
+    /// The leases of open files.
+    pub(crate) leases: Vec<crate::syscall::lease::Lease>,
     /// The [`flag`]s of the inodes that have any.
     flags: BTreeMap<InodeId, u32>,
     pub(crate) xattrs: BTreeMap<InodeId, BTreeMap<Vec<u8>, Vec<u8>>>,
@@ -575,6 +577,7 @@ impl Vfs {
                 crate::identity::VERSION
             )
             .into_bytes(),
+            leases: Vec::new(),
             flags: BTreeMap::new(),
             xattrs: BTreeMap::new(),
             seals: BTreeMap::new(),

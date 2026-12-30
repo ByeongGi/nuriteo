@@ -409,7 +409,7 @@ impl Cx<'_> {
     }
 
     /// Whom the signals of `file` go to.
-    fn owner(&self, file: &Rc<OpenFile>) -> Option<&Owned> {
+    pub(super) fn owner(&self, file: &Rc<OpenFile>) -> Option<&Owned> {
         let of = Rc::as_ptr(file);
         self.vfs
             .owners
@@ -423,7 +423,7 @@ impl Cx<'_> {
         owners.iter_mut().find(|owner| owner.file.as_ptr() == of)
     }
 
-    fn set_owner(&mut self, fd: Fd, file: &Rc<OpenFile>, to: i32, thread: bool) {
+    pub(super) fn set_owner(&mut self, fd: Fd, file: &Rc<OpenFile>, to: i32, thread: bool) {
         let (uid, euid) = (self.cred().ruid, self.cred().uid);
         if let Some(owner) = self.owner_mut(file) {
             (owner.to, owner.thread) = (to, thread);
@@ -520,6 +520,8 @@ impl Cx<'_> {
                 Ok(0)
             }
             FcntlCmd::GetSig => Ok(i64::from(self.owner(&raw).map_or(0, |owner| owner.signal))),
+            FcntlCmd::SetLease(kind) => self.set_lease(fd, &raw, kind),
+            FcntlCmd::GetLease => Ok(self.get_lease(&raw)),
             FcntlCmd::CreatedQuery => Ok(i64::from(raw.created.get())),
             FcntlCmd::SetPipeSz(size) => self.pipe_size(&raw, Some(size)),
             FcntlCmd::GetSeals => {

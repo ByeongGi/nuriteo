@@ -14,6 +14,7 @@ mod inotify;
 mod io;
 pub(crate) mod ipc;
 mod landlock;
+pub(crate) mod lease;
 mod loopdev;
 mod mount;
 mod mqueue;
@@ -113,6 +114,7 @@ pub(crate) fn dispatch(
         state,
         woken,
         fifo_wait: None,
+        lease_wait: None,
     };
     // The objects of an IPC namespace that ended since the last call go with it.
     for ended in cx.tasks.ended_ipc() {
@@ -465,6 +467,11 @@ impl Cx<'_> {
             Syscall::LandlockRestrictSelf(a) => cx.landlock_restrict_self(a.ruleset_fd, a.flags),
             Syscall::NuriteoSeccomp(a) => cx.seccomp_check(a.data),
             Syscall::NuriteoAuxv(a) => cx.set_auxv(a.auxv),
+            Syscall::NuriteoSetDeadline(a) => {
+                let times = [a.runtime, a.deadline, a.period];
+                cx.set_deadline(cx.pid_in_signed(a.pid), times, a.reset != 0)
+            }
+            Syscall::NuriteoGetDeadline(a) => cx.get_deadline(cx.pid_in_signed(a.pid), a.out),
             Syscall::NuriteoLocked(a) => cx.set_locked(a.bytes, a.more),
             Syscall::SetRobustList(a) => cx.set_robust_list(a.head, a.len),
             Syscall::GetRobustList(a) => cx.get_robust_list(a.pid, a.head, a.len),
@@ -549,6 +556,8 @@ struct Cx<'k> {
     woken: &'k mut Vec<WaitKey>,
     /// The named pipe whose other end this call's `open` must wait for.
     fifo_wait: Option<crate::vfs::InodeId>,
+    /// What the open of a file with a lease waits for.
+    lease_wait: Option<WaitKey>,
 }
 
 impl Cx<'_> {

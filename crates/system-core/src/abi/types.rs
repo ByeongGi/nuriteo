@@ -456,6 +456,10 @@ pub enum FcntlCmd {
     SetSig(i32),
     /// `F_GETSIG`.
     GetSig,
+    /// `F_SETLEASE`: `F_RDLCK`, `F_WRLCK`, or `F_UNLCK` to give the lease up.
+    SetLease(i32),
+    /// `F_GETLEASE`.
+    GetLease,
     /// `F_CREATED_QUERY`: whether the open that made the description made the file.
     CreatedQuery,
     /// `F_SETPIPE_SZ` with the requested size in bytes.
@@ -497,6 +501,8 @@ impl FcntlCmd {
             fcntl::F_GETOWN_EX => Self::GetOwnEx,
             fcntl::F_SETSIG => Self::SetSig(low_u32(arg).cast_signed()),
             fcntl::F_GETSIG => Self::GetSig,
+            fcntl::F_SETLEASE => Self::SetLease(low_u32(arg).cast_signed()),
+            fcntl::F_GETLEASE => Self::GetLease,
             fcntl::F_CREATED_QUERY => Self::CreatedQuery,
             fcntl::F_SETPIPE_SZ => Self::SetPipeSz(low_u32(arg)),
             fcntl::F_ADD_SEALS => Self::AddSeals(low_u32(arg)),

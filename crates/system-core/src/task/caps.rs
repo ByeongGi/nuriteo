@@ -31,6 +31,7 @@ pub(crate) mod cap {
     pub(crate) const SYS_RESOURCE: u32 = 24;
     pub(crate) const SYS_TTY_CONFIG: u32 = 26;
     pub(crate) const MKNOD: u32 = 27;
+    pub(crate) const LEASE: u32 = 28;
     pub(crate) const WAKE_ALARM: u32 = 35;
     /// `CAP_LAST_CAP` of Linux 6.12: `CAP_CHECKPOINT_RESTORE`.
     pub(crate) const LAST: u32 = 40;

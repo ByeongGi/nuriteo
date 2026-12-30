@@ -260,6 +260,8 @@
       "F_SEAL_FUTURE_WRITE": 16,
       "F_SEAL_EXEC": 32,
       "F_SETSIG": 10,
+      "F_SETLEASE": 1024,
+      "F_GETLEASE": 1025,
       "F_GETSIG": 11,
       "F_SETOWN_EX": 15,
       "F_GETOWN_EX": 16,
@@ -9541,6 +9543,65 @@
           "name": "more",
           "type": "uint",
           "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_set_deadline",
+      "nr": 32790,
+      "extension": true,
+      "status": "implemented",
+      "doc": "sched_setattr with SCHED_DEADLINE: keeps the runtime, deadline and period in nanoseconds of a thread, once Linux would have found them right (EINVAL) and room on the CPUs for them (EBUSY). It is for one with CAP_SYS_NICE. reset is 1 for SCHED_FLAG_RESET_ON_FORK",
+      "args": [
+        {
+          "name": "pid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "runtime",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "deadline",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "period",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "reset",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_get_deadline",
+      "nr": 32791,
+      "extension": true,
+      "status": "implemented",
+      "doc": "the runtime, deadline and period of a SCHED_DEADLINE thread for sched_getattr; zeros for any other policy",
+      "args": [
+        {
+          "name": "pid",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "out",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 24
+          },
+          "written": "all"
         }
       ],
       "ret": "zero"

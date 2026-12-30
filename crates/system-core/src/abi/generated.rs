@@ -680,6 +680,10 @@ pub mod nr {
     pub const NURITEO_TASK: u32 = 0x8014;
     /// `nuriteo_locked` (extension).
     pub const NURITEO_LOCKED: u32 = 0x8015;
+    /// `nuriteo_set_deadline` (extension).
+    pub const NURITEO_SET_DEADLINE: u32 = 0x8016;
+    /// `nuriteo_get_deadline` (extension).
+    pub const NURITEO_GET_DEADLINE: u32 = 0x8017;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -1040,6 +1044,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_ASLEEP => ("nuriteo_asleep", Status::Implemented, true),
         nr::NURITEO_TASK => ("nuriteo_task", Status::Implemented, true),
         nr::NURITEO_LOCKED => ("nuriteo_locked", Status::Implemented, true),
+        nr::NURITEO_SET_DEADLINE => ("nuriteo_set_deadline", Status::Implemented, true),
+        nr::NURITEO_GET_DEADLINE => ("nuriteo_get_deadline", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -1733,6 +1739,10 @@ pub mod fcntl {
     pub const F_SEAL_EXEC: u32 = 32;
     /// `F_SETSIG`.
     pub const F_SETSIG: u32 = 10;
+    /// `F_SETLEASE`.
+    pub const F_SETLEASE: u32 = 1024;
+    /// `F_GETLEASE`.
+    pub const F_GETLEASE: u32 = 1025;
     /// `F_GETSIG`.
     pub const F_GETSIG: u32 = 11;
     /// `F_SETOWN_EX`.
@@ -7485,6 +7495,30 @@ pub struct NuriteoLockedArgs {
     pub more: u32,
 }
 
+/// Arguments of `nuriteo_set_deadline`.
+#[derive(Debug)]
+pub struct NuriteoSetDeadlineArgs {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `runtime` argument.
+    pub runtime: i64,
+    /// `deadline` argument.
+    pub deadline: i64,
+    /// `period` argument.
+    pub period: i64,
+    /// `reset` argument.
+    pub reset: u32,
+}
+
+/// Arguments of `nuriteo_get_deadline`.
+#[derive(Debug)]
+pub struct NuriteoGetDeadlineArgs<'f> {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `out` argument.
+    pub out: &'f mut [u8],
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -8096,6 +8130,10 @@ pub enum Syscall<'f> {
     NuriteoTask(NuriteoTaskArgs),
     /// `nuriteo_locked` (0x8015).
     NuriteoLocked(NuriteoLockedArgs),
+    /// `nuriteo_set_deadline` (0x8016).
+    NuriteoSetDeadline(NuriteoSetDeadlineArgs),
+    /// `nuriteo_get_deadline` (0x8017).
+    NuriteoGetDeadline(NuriteoGetDeadlineArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -8359,6 +8397,8 @@ impl Syscall<'_> {
             Self::NuriteoAsleep(_) => nr::NURITEO_ASLEEP,
             Self::NuriteoTask(_) => nr::NURITEO_TASK,
             Self::NuriteoLocked(_) => nr::NURITEO_LOCKED,
+            Self::NuriteoSetDeadline(_) => nr::NURITEO_SET_DEADLINE,
+            Self::NuriteoGetDeadline(_) => nr::NURITEO_GET_DEADLINE,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -9552,6 +9592,17 @@ pub(super) fn decode_args<'f>(
         nr::NURITEO_LOCKED => Syscall::NuriteoLocked(NuriteoLockedArgs {
             bytes: a[0],
             more: uint(a[1]),
+        }),
+        nr::NURITEO_SET_DEADLINE => Syscall::NuriteoSetDeadline(NuriteoSetDeadlineArgs {
+            pid: sint(a[0]),
+            runtime: a[1],
+            deadline: a[2],
+            period: a[3],
+            reset: uint(a[4]),
+        }),
+        nr::NURITEO_GET_DEADLINE => Syscall::NuriteoGetDeadline(NuriteoGetDeadlineArgs {
+            pid: sint(a[0]),
+            out: r.output(a[1], 24)?,
         }),
         other => Syscall::Unimplemented(other),
     })

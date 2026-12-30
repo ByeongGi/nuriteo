@@ -24,6 +24,8 @@ pub(crate) enum Setting {
     /// past which there is none; 0 is no limit.
     PipePagesSoft,
     PipePagesHard,
+    /// The seconds the holder of a lease has to give it up; 0 is for ever.
+    LeaseBreakTime,
     /// The events an inotify instance holds.
     InotifyEvents,
     /// The instances and the watches a user has.
@@ -75,6 +77,7 @@ impl Setting {
             Self::PipeMaxSize => (1_048_576, 4096, 1 << 31),
             Self::PipePagesSoft => (16_384, 0, INT),
             Self::PipePagesHard => (0, 0, INT),
+            Self::LeaseBreakTime => (45, 0, INT),
             Self::InotifyEvents => (16_384, 0, INT),
             Self::InotifyInstances => (128, 0, INT),
             Self::InotifyWatches => (1_048_576, 0, INT),

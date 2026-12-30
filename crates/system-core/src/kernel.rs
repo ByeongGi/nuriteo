@@ -441,12 +441,15 @@ impl Kernel {
     /// shares the descriptor table and signal handlers.
     ///
     /// Returns `None` when `sibling` does not exist, and when there are as many threads as
-    /// there may be.
+    /// there may be or the sibling may start none.
     pub fn create_thread(&mut self, sibling: TaskId) -> Option<TaskId> {
         if !self.tasks.has_room() {
             return None;
         }
         let entry = self.tasks.task(sibling)?;
+        if !entry.sched.may_start() {
+            return None;
+        }
         let (pid, mask, seccomp) = (entry.pid, entry.mask, entry.seccomp.clone());
         let (landlock, comm) = (entry.landlock.clone(), entry.comm.clone());
         let (sched, slack) = (entry.sched.inherited(), entry.slack.inherited());

@@ -6,7 +6,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 254 |
+| implemented | 256 |
 | enosys | 72 |
 | not_planned | 6 |
 
@@ -36,6 +36,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x8013 | `nuriteo_asleep` | implemented | tells the kernel that the calling thread sleeps where the kernel does not see it, in a futex wait of its runner (asleep 1), or that it runs again (0): /proc shows the state, and the sleep is no CPU time. A runner asks only for a wait that lasts |
 | 0x8014 | `nuriteo_task` | implemented | for task 0, the id of the calling thread that every PID namespace has in common; for such an id, whether that thread is still there (1) or not (0). A runner asks it of a waiter on a futex processes share that does not answer |
 | 0x8015 | `nuriteo_locked` | implemented | tells the kernel that the caller's runner has bytes of its program's memory locked (mlock), for VmLck; memory is never paged out, so to be locked is only to be counted. more is 1 when the program asked for more to be locked, which one without CAP_IPC_LOCK may do up to RLIMIT_MEMLOCK (ENOMEM), and not at all when that is 0 (EPERM) |
+| 0x8016 | `nuriteo_set_deadline` | implemented | sched_setattr with SCHED_DEADLINE: keeps the runtime, deadline and period in nanoseconds of a thread, once Linux would have found them right (EINVAL) and room on the CPUs for them (EBUSY). It is for one with CAP_SYS_NICE. reset is 1 for SCHED_FLAG_RESET_ON_FORK |
+| 0x8017 | `nuriteo_get_deadline` | implemented | the runtime, deadline and period of a SCHED_DEADLINE thread for sched_getattr; zeros for any other policy |
 
 ## Linux calls
 

@@ -524,6 +524,8 @@ fn flag_values_match_libc() {
     assert_eq!(abi::fcntl::F_SEAL_FUTURE_WRITE, libc::F_SEAL_FUTURE_WRITE as u32, "F_SEAL_FUTURE_WRITE");
     assert_eq!(abi::fcntl::F_SEAL_EXEC, libc::F_SEAL_EXEC as u32, "F_SEAL_EXEC");
     assert_eq!(abi::fcntl::F_SETSIG, libc::F_SETSIG as u32, "F_SETSIG");
+    assert_eq!(abi::fcntl::F_SETLEASE, libc::F_SETLEASE as u32, "F_SETLEASE");
+    assert_eq!(abi::fcntl::F_GETLEASE, libc::F_GETLEASE as u32, "F_GETLEASE");
     assert_eq!(abi::fcntl::F_GETSIG, libc::F_GETSIG as u32, "F_GETSIG");
     assert_eq!(abi::fcntl::F_SETOWN_EX, libc::F_SETOWN_EX as u32, "F_SETOWN_EX");
     assert_eq!(abi::fcntl::F_GETOWN_EX, libc::F_GETOWN_EX as u32, "F_GETOWN_EX");
