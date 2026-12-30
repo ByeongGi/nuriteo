@@ -368,9 +368,11 @@ impl Cx<'_> {
             if process.sid != me.sid {
                 return Err(Errno::EPERM);
             }
-            return Err(Errno::EACCES);
-        }
-        if target != self.pid {
+            // A fork's child is moved until it executes a program; a spawned one has.
+            if process.image.resume.is_none() {
+                return Err(Errno::EACCES);
+            }
+        } else if target != self.pid {
             return Err(Errno::ESRCH);
         }
         if process.sid == target {
@@ -385,7 +387,7 @@ impl Cx<'_> {
         {
             return Err(Errno::EPERM);
         }
-        self.proc_mut().pgid = pgid;
+        self.tasks.get_mut(target).ok_or(Errno::ESRCH)?.pgid = pgid;
         Ok(0)
     }
 

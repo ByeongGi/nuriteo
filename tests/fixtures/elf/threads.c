@@ -61,6 +61,7 @@
 #include <semaphore.h>
 #include <setjmp.h>
 #include <sys/ipc.h>
+#include <sys/msg.h>
 #include <sys/shm.h>
 #include <stdatomic.h>
 #include <sys/eventfd.h>
@@ -816,6 +817,45 @@ static int queued_signals(void) {
 extern char **environ;
 
 /* Calls made of ones the kernel has: preadv2, pwritev2, sendmmsg, recvmmsg, the memory locks, execveat. */
+/** What the Linux Test Project found the runner to do otherwise. */
+static void mended_calls(void) {
+  struct {
+    long type;
+    char text[1024];
+  } message = {1, ""};
+  int queue = msgget(IPC_PRIVATE, 0600);
+  int sent = 0;
+  while (sent < 1000 && msgsnd(queue, &message, sizeof message.text, IPC_NOWAIT) == 0) sent += 1;
+  int refused = errno;
+  printf("a full message queue: %s\n", sent < 1000 && refused == EAGAIN ? "EAGAIN" : "another answer");
+  msgctl(queue, IPC_RMID, NULL);
+
+  struct sigaction action = {.sa_handler = on_alarm};
+  sigaction(SIGALRM, &action, NULL);
+  struct itimerval soon = {.it_value = {.tv_usec = 50000}};
+  struct timespec asked = {30, 0}, rest = {0, 0};
+  setitimer(ITIMER_REAL, &soon, NULL);
+  errno = 0;
+  int slept = nanosleep(&asked, &rest);
+  int why = errno;
+  printf("a sleep cut short: %s, with time left: %s\n", slept < 0 && why == EINTR ? "EINTR" : "another answer",
+         rest.tv_sec >= 1 && rest.tv_sec < 30 ? "yes" : "no");
+
+  char *page = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  page[0] = 7;
+  mprotect(page, 4096, PROT_NONE);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    mprotect(page, 4096, PROT_READ);
+    _exit(page[0]);
+  }
+  int status = 0;
+  waitpid(child, &status, 0);
+  printf("a page without access in a fork's child: %d\n", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+  munmap(page, 4096);
+}
+
 static int composed_calls(void) {
   const char *path = "/tmp/threads-calls";
   int fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0600);
@@ -882,6 +922,7 @@ static int composed_calls(void) {
          failure(syscall(SYS_mlock2, page, 4096L, 0x80)));
   printf("mlockall of nothing: %s; munlockall: %s\n", failure(mlockall(0)), outcome(munlockall()));
 
+  mended_calls();
   errno = 0;
   char *said[] = {"threads", "said", "by descriptor", NULL};
   result = (int)syscall(SYS_execveat, AT_FDCWD, "", said, environ, 0);
@@ -1291,6 +1332,29 @@ static int reach_far(void) {
   limit.rlim_cur = RLIM_INFINITY;
   setrlimit(RLIMIT_AS, &limit);
   printf("with the limit gone: %s\n", mapping(mmap(NULL, 640 * mib, PROT_READ | PROT_WRITE, anonymous, -1, 0)));
+  return 0;
+}
+
+/* The calls on a reservation of 2 GiB before any of it is used, when there may be no memory for it yet. */
+static int reserve_far(void) {
+  const size_t gib = (size_t)1 << 30;
+  const int anonymous = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
+  char *at = mmap(NULL, 2 * gib, PROT_NONE, anonymous, -1, 0);
+  printf("2 GiB reserved: %s\n", mapping(at));
+  if (at == MAP_FAILED) return 1;
+  unsigned char resident[1];
+  printf("advice about its end: %s\n", outcome(madvise(at + 2 * gib - 4096, 4096, MADV_DONTNEED)));
+  printf("asked whether its end is in memory: %s\n", outcome(mincore(at + 2 * gib - 4096, 4096, resident)));
+  printf("its end protected again: %s\n", outcome(mprotect(at + 2 * gib - 4096, 4096, PROT_NONE)));
+  printf("its second half given back: %s\n", outcome(munmap(at + gib, gib)));
+  int gone = mprotect(at + gib, 4096, PROT_READ) != 0 && errno == ENOMEM;
+  printf("and gone: %s\n", gone ? "ENOMEM" : "no");
+  char *last = at + gib - 4096;
+  printf("the last page of the first made usable: %s\n", outcome(mprotect(last, 4096, PROT_READ | PROT_WRITE)));
+  int zero = last[0] == 0 && last[4095] == 0;
+  last[4095] = 7;
+  printf("it is zero, and keeps what is written: %s\n", zero && last[4095] == 7 ? "yes" : "no");
+  printf("the rest given back: %s\n", outcome(munmap(at, gib)));
   return 0;
 }
 
@@ -3340,6 +3404,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "mqueue") == 0) return message_queues();
   if (strcmp(mode, "highmem") == 0) return high_memory();
   if (strcmp(mode, "farmem") == 0) return reach_far();
+  if (strcmp(mode, "reserve") == 0) return reserve_far();
   if (strcmp(mode, "clock") == 0) return wall_clock();
   if (strcmp(mode, "aio") == 0) return async_io();
   if (strcmp(mode, "uring") == 0) return uring();

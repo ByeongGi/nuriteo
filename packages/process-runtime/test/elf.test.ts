@@ -403,6 +403,9 @@ of an address inside a page: EINVAL
 of a range with a hole: ENOMEM
 mlock2: ok, with a flag there is not: EINVAL
 mlockall of nothing: EINVAL; munlockall: ok
+a full message queue: EAGAIN
+a sleep cut short: EINTR, with time left: yes
+a page without access in a fork's child: 7
 execveat of no path: ENOENT
 with a flag there is not: EINVAL
 the new program: by descriptor
@@ -477,6 +480,18 @@ another 512 MiB: ENOMEM
 with two pieces gone: ok
 another 512 MiB: ENOMEM
 with the limit gone: ok
+`;
+
+/** `threads reserve`: the calls on address space the memory has not grown to. */
+const RESERVE = `2 GiB reserved: ok
+advice about its end: ok
+asked whether its end is in memory: ok
+its end protected again: ok
+its second half given back: ok
+and gone: ENOMEM
+the last page of the first made usable: ok
+it is zero, and keeps what is written: yes
+the rest given back: ok
 `;
 
 /** `threads mqueue`: POSIX message queues through the C library. */
@@ -1089,6 +1104,15 @@ async function linuxOnly(): Promise<void> {
     "pieces of 256 MiB mapped: 0\npages right in both threads: 0, failed calls: 0\n"
   );
   console.log("  ok memory past 1 GiB is there for every thread as it is mapped, and RLIMIT_AS bounds it");
+  assert.equal(await run("reserve", []), RESERVE);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["reserve"], { encoding: "utf8" }).stdout,
+      RESERVE,
+      "reserve on the host"
+    );
+  }
+  console.log("  ok address space the memory has not grown to is asked about, given back and made usable");
   assert.equal(await run("mqueue", []), MQUEUE);
   if (process.platform === "linux") {
     assert.equal(

@@ -17,6 +17,7 @@ pub(crate) mod cap {
     pub(crate) const SETGID: u32 = 6;
     pub(crate) const SETUID: u32 = 7;
     pub(crate) const SETPCAP: u32 = 8;
+    pub(crate) const NET_ADMIN: u32 = 12;
     pub(crate) const IPC_OWNER: u32 = 15;
     pub(crate) const SYS_CHROOT: u32 = 18;
     pub(crate) const SYS_PTRACE: u32 = 19;
@@ -27,6 +28,7 @@ pub(crate) mod cap {
     pub(crate) const SYS_NICE: u32 = 23;
     pub(crate) const SYS_RESOURCE: u32 = 24;
     pub(crate) const MKNOD: u32 = 27;
+    pub(crate) const WAKE_ALARM: u32 = 35;
     /// `CAP_LAST_CAP` of Linux 6.12: `CAP_CHECKPOINT_RESTORE`.
     pub(crate) const LAST: u32 = 40;
 }

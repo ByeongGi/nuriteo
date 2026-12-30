@@ -6,7 +6,7 @@
  * its threads by taking a page away, which each of them reads now and then with a load that
  * discards its result (HotSpot's safepoint poll). So the set is kept, and the emulator looks
  * at it for exactly those loads (`Memory::probe` of crates/rv64-emu). A load that keeps its
- * result, and every store, still goes through.
+ * result, and every store, still goes through. A system call given such a page answers `EFAULT`.
  *
  * The set is a bit for each page of the address space, in pages of the process's own memory
  * that it does not see as its own; a forked child gets a copy with the rest of the memory.
@@ -58,4 +58,15 @@ export function guard(host: ElfHost, addr: number, length: number, taken: boolea
     else Atomics.and(bytes, set + (page >>> 3), ~(1 << (page & 7)) & 0xff);
     page += 1;
   }
+}
+
+/** The first page of the `length` bytes at `addr` that the program may not read, if there is one. */
+export function guarded(host: ElfHost, addr: number, length: number): number | undefined {
+  const set = host.space.guard;
+  if (set === 0 || length <= 0) return undefined;
+  const { bytes } = host;
+  for (let page = Math.floor(addr / PAGE), last = Math.floor((addr + length - 1) / PAGE); page <= last; page += 1) {
+    if (((bytes[set + (page >>> 3)] ?? 0) & (1 << (page & 7))) !== 0) return page;
+  }
+  return undefined;
 }

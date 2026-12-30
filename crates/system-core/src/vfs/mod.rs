@@ -22,7 +22,7 @@ use crate::file::pty::Pty;
 pub(crate) use anon::{AnonClass, AnonNode, NsKind};
 pub(crate) use cgroupfs::CgFile;
 pub(crate) use inode::{DevNumber, InodeId};
-pub(crate) use procfs::{ProcNode, SystemInfo, cpuinfo_riscv64, fixed_load, uuid};
+pub(crate) use procfs::{ProcNode, SystemInfo, SysvIpc, cpuinfo_riscv64, fixed_load, uuid};
 pub use seed::SeedError;
 pub(crate) use watch::{Update, Watches};
 
@@ -89,7 +89,9 @@ impl Fs {
                 statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_NOEXEC | statfs::ST_RELATIME,
             ),
             Self::Memfs(Backing::Storage) => (magic::TMPFS_MAGIC, statfs::ST_RELATIME),
-            Self::Memfs(Backing::Memory) | Self::Devtmpfs => (
+            // The devices are there to be opened.
+            Self::Devtmpfs => (magic::TMPFS_MAGIC, statfs::ST_NOSUID | statfs::ST_RELATIME),
+            Self::Memfs(Backing::Memory) => (
                 magic::TMPFS_MAGIC,
                 statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_RELATIME,
             ),
@@ -1318,6 +1320,25 @@ impl Vfs {
         }
     }
 
+    /// The group and the mode of what `cred` makes in `parent`, as Linux `inode_init_owner` has
+    /// them. In a set-group-ID directory it is of the directory's group, and a directory there
+    /// is set-group-ID itself; a file its group can execute is that only when whoever makes
+    /// it is in the group.
+    fn group_of_new(&self, parent: InodeId, dir: bool, perm: u32, cred: Cred) -> (u32, u32) {
+        let above = self.inode_attr(parent);
+        if above.perm & mode::S_ISGID == 0 {
+            return (cred.gid, perm);
+        }
+        let perm = if dir {
+            perm | mode::S_ISGID
+        } else if perm & mode::S_ISGID != 0 && !cred.in_group(above.gid) && !cred.can(cap::FSETID) {
+            perm & !mode::S_ISGID
+        } else {
+            perm
+        };
+        (above.gid, perm)
+    }
+
     /// Adds a new inode under `parent` and returns it.
     ///
     /// # Errors
@@ -1336,11 +1357,12 @@ impl Vfs {
         } else {
             0
         };
+        let (gid, perm) = self.group_of_new(parent, kind == Kind::Dir, perm, cred);
         let node = NewInode {
             kind: kind.node(),
             perm,
             uid: cred.uid,
-            gid: cred.gid,
+            gid,
         };
         let ino = self
             .store_mut(parent.mount)
@@ -1366,11 +1388,12 @@ impl Vfs {
         linkable: bool,
         now: Timespec,
     ) -> Result<InodeId, Errno> {
+        let (gid, perm) = self.group_of_new(dir, false, perm, cred);
         let node = NewInode {
             kind: NodeKind::Regular,
             perm,
             uid: cred.uid,
-            gid: cred.gid,
+            gid,
         };
         let ino = self
             .store_mut(dir.mount)
@@ -1637,6 +1660,9 @@ impl Walker<'_> {
     }
 
     pub(crate) fn permits(&self, node: Vnode, want: u32) -> bool {
+        if want & MAY_WRITE != 0 && matches!(node, Vnode::Proc(proc) if proc.is_setting()) {
+            return false;
+        }
         self.attr(node).permits(self.cred, want)
     }
 

@@ -176,9 +176,10 @@ impl Cx<'_> {
             FileKind::Device(_, Device::Null | Device::Zero | Device::Random | Device::Urandom) => {
                 return Ok((offset + buf.len() as u64, buf.len()));
             }
+            // Root may open any of the others for writing; there is nothing to write to.
+            FileKind::Proc(..) => return Err(Errno::EIO),
             FileKind::Epoll(_) => return Err(Errno::EINVAL),
             FileKind::Directory(_)
-            | FileKind::Proc(..)
             | FileKind::Path(_)
             | FileKind::PipeRead(_)
             | FileKind::PipeWrite(_)

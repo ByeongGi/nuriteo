@@ -404,8 +404,8 @@ umount /tmp/r/pts /tmp/r/dev /tmp/r/sys /tmp/r/proc; ls /tmp/r/proc | wc -l; gre
     "5\n/\nproc /proc proc rw,nosuid,nodev,noexec,relatime 0 0\n" +
       "sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0\n" +
       "cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec,relatime 0 0\n" +
-      "devtmpfs /dev devtmpfs rw,nosuid,nodev,relatime 0 0\n" +
-      "devtmpfs /pts devtmpfs rw,nosuid,nodev,relatime 0 0\ndevices\nfs\n/bin/busybox\n0\n0\n"
+      "devtmpfs /dev devtmpfs rw,nosuid,relatime 0 0\n" +
+      "devtmpfs /pts devtmpfs rw,nosuid,relatime 0 0\ndevices\nfs\n/bin/busybox\n0\n0\n"
   );
   console.log("  ok a new root gets /proc, /sys and the devices mounted in it, and chroot runs a shell there");
 

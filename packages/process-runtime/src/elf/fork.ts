@@ -92,7 +92,7 @@ export function fork(host: ElfHost, sys: Sys, cloned: Cloned): number {
   const hadPipeSignal = (sys.rt_sigpending() & (1n << BigInt(SIG.SIGPIPE - 1))) !== 0n;
   let pid: number;
   try {
-    pid = sys.nuriteo_fork(token);
+    pid = sys.nuriteo_fork(token, cloned.flags);
   } catch (error) {
     sys.close(read);
     sys.close(write);
@@ -207,8 +207,6 @@ export function resume(host: ElfHost, sys: Sys, token: number): void {
   if (number(13) !== 0) space.adoptSharedTable(number(13));
   // The child holds the pages of the shared memory its parent held: the set is copied below too.
   if (number(14) !== 0) machine.share(space.adoptHeld(number(14)));
-  // And the pages its parent may not read, which the child may not either.
-  if (number(15) !== 0) machine.guard(space.adoptGuard(number(15)));
   const mask = fields.getBigUint64(8 + FIELDS * 8, true);
   machine.state.set(head.subarray(16 + FIELDS * 8, HEADER));
   const ranges = new DataView(take(count * 8).buffer);
@@ -224,6 +222,8 @@ export function resume(host: ElfHost, sys: Sys, token: number): void {
     if (length === 0) break;
     fill(addr, length);
   }
+  // The pages its parent may not read the child may not either, now that they are filled.
+  if (number(15) !== 0) machine.guard(space.adoptGuard(number(15)));
   // A thread of the parent may have held the table's lock when the memory was copied.
   if (space.sharedTable !== 0) Atomics.store(machine.words, space.sharedTable / 4, 0);
   sys.close(read);

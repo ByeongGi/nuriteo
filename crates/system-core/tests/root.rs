@@ -2025,17 +2025,17 @@ fn a_loop_device_shows_a_file_as_a_block_device_to_mount() {
     let mut mknod = FrameBuilder::new(nr::MKNODAT, 1);
     mknod
         .arg(0, -100)
-        .input(1, &cstr("/tmp/loop1"))
+        .input(1, &cstr("/root/loop1"))
         .arg(2, 0o060_600)
         .arg(3, (7 << 8) | 1);
     assert_eq!(call(kernel, user, &mknod).0, errno(Errno::EPERM));
     assert_eq!(call(kernel, root, &mknod).0, 0);
-    let made = stat(kernel, root, "/tmp/loop1");
+    let made = stat(kernel, root, "/root/loop1");
     assert_eq!((made.st_mode, made.st_rdev), (0o060_600, (7 << 8) | 1));
-    mknod.input(1, &cstr("/tmp/loop99")).arg(3, (7 << 8) | 99);
+    mknod.input(1, &cstr("/root/loop99")).arg(3, (7 << 8) | 99);
     assert_eq!(call(kernel, root, &mknod).0, 0);
     assert_eq!(
-        call(kernel, root, &openat("/tmp/loop99", open::O_RDONLY, 0)).0,
+        call(kernel, root, &openat("/root/loop99", open::O_RDONLY, 0)).0,
         errno(Errno::ENXIO)
     );
 
@@ -2180,7 +2180,7 @@ fn a_loop_device_shows_a_file_as_a_block_device_to_mount() {
 
     // In one request, from where in the file it starts; and taken away by hand.
     let (file, _) = call(kernel, root, &openat("/tmp/ext2.img", open::O_RDONLY, 0));
-    let (second, _) = call(kernel, root, &openat("/tmp/loop1", open::O_RDONLY, 0));
+    let (second, _) = call(kernel, root, &openat("/root/loop1", open::O_RDONLY, 0));
     let mut config = vec![0_u8; 304];
     config[..4].copy_from_slice(&u32::try_from(file).expect("a descriptor").to_le_bytes());
     config[8 + 24..8 + 32].copy_from_slice(&1024_u64.to_le_bytes());
@@ -2201,7 +2201,7 @@ fn a_loop_device_shows_a_file_as_a_block_device_to_mount() {
         "the device starts 1024 bytes in"
     );
     assert_eq!(
-        mount_image(kernel, root, "/tmp/loop1", "/tmp/disk", "ext2", MS_RDONLY),
+        mount_image(kernel, root, "/root/loop1", "/tmp/disk", "ext2", MS_RDONLY),
         errno(Errno::EINVAL),
         "from there it is no filesystem"
     );
