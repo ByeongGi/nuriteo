@@ -219,7 +219,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 | `/proc` | `cpuinfo`, `loadavg`, `meminfo`, `stat`, `uptime`, `version`, `mounts`, `filesystems`, `unsupported`, `self`, `net/dev`, `sys/` 아래의 값들, 그리고 pid마다 `cmdline`, `comm`, `auxv`, `cwd`, `environ`, `exe`, `fd`, `maps`, `mounts`, `stat`, `statm`, `status` | 합성 |
 | `/sys` | `devices/system/cpu/`의 `online`, `possible`, `present` | 합성(sysfs) |
 
-`/proc/unsupported`는 Linux에 없는 이 커널의 파일이다. 프로그램이 청했으나 커널에 없는 것을 프로세스별로 센다(`task/unsupported.rs`). 없는 시스템 콜(`ENOSYS`), 모르는 `ioctl` 요청, 모르는 `fcntl` 명령, 모르는 `prctl` 옵션이 대상이다. 한 줄에 pid, 프로그램 이름, 종류, 번호, 시스템 콜 이름(없으면 `-`), 횟수, 마지막 호출의 인자 여섯 개가 온다. 프로세스가 끝나도 줄은 남고, 4096줄을 넘으면 넘친 횟수만 센다. riscv64 실행기가 스스로 거절한 호출은 `nuriteo_unsupported`로 알린다.
+`/proc/unsupported`는 Linux에 없는 이 커널의 파일이다. 프로그램이 청했으나 커널에 없는 것을 프로세스별로 센다(`task/unsupported.rs`). 없는 시스템 콜(`ENOSYS`), 모르는 `ioctl` 요청, 모르는 `fcntl` 명령, 모르는 `prctl` 옵션이 대상이다. 한 줄에 pid, 프로그램 이름, 종류, 번호, 시스템 콜 이름(없으면 `-`), 횟수, 마지막 호출의 인자 여섯 개가 온다. 프로세스가 끝나도 줄은 남고, 4096줄을 넘으면 넘친 횟수만 센다. riscv64 실행기가 스스로 거절한 호출은 `nuriteo_unsupported`로 알린다. ELF 테스트가 실패하면 하니스(`packages/process-runtime/test/harness.ts`의 `explain`)가 이 파일을 읽어 실패 메시지에 붙인다.
 
 프로세스의 이름(`comm`)은 Linux처럼 `exec`가 부른 경로의 마지막 성분 15바이트다. 심볼릭 링크로 부르면 링크의 이름이고(`/bin/ps`가 busybox를 가리켜도 `ps`), `#!` 스크립트는 스크립트 파일의 이름이다. `/proc/<pid>/exe`는 실제로 실행되는 파일을 가리킨다. `PR_SET_NAME`은 부른 스레드의 이름을 바꾸고 `PR_GET_NAME`은 그것을 읽는다. 이름이 프로그램의 메모리에 있어서 riscv64 실행기가 `nuriteo_set_comm`과 `nuriteo_get_comm`으로 넘긴다. 스레드는 자기를 만든 스레드의 이름으로 시작하고, fork한 자식은 fork한 스레드의 이름을 받는다. `/proc/<pid>/comm`, `stat`, `status`의 이름은 프로세스의 첫 스레드의 것이다. `comm` 파일에 쓰는 것은 없다.
 

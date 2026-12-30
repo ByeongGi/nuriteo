@@ -13,11 +13,12 @@
  * emulator reads before it touches the arena and a fork copies with the rest: a program that
  * makes up an address in the window reaches nothing it was not given.
  *
- * The emulator reaches the arena through the functions of elf/far.ts, and translated code
- * through the emulator: a load or store whose address is outside the process's own space asks
- * it, once the process holds any shared page. A system call reads and writes the arena in
- * place, as it does the process's memory, and a futex in it is a word of the arena, so a wake
- * in one process ends a wait in another.
+ * The emulator reaches the arena through the functions of elf/far.ts. Translated code has it
+ * as a second memory once the process holds any shared page, and reads the same page set for
+ * an address outside the process's own space; on an engine whose functions have one memory it
+ * asks the emulator. A system call reads and writes the arena in place, as it does the
+ * process's memory, and a futex in it is a word of the arena, so a wake in one process ends a
+ * wait in another.
  */
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_NUMBERS as NR } from "../../../protocol/src/syscall-abi.ts";

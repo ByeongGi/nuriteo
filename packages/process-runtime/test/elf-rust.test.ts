@@ -12,7 +12,7 @@ import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
 import { debianRustRoot } from "../../../tooling/elf/debian.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
-import { asRoot, bootMachine, drain, installRoot, shutdown, spawn, wait, type Machine } from "./harness.ts";
+import { asRoot, bootMachine, drain, explain, installRoot, shutdown, spawn, wait, type Machine } from "./harness.ts";
 
 const { at: AT, open: O } = SYSCALL_FLAGS;
 const encoder = new TextEncoder();
@@ -175,6 +175,8 @@ try {
   console.log(
     `  ok Rust: rustc compiles and gcc links a program, cargo builds a package with a dependency and runs its tests (${Math.round(performance.now() - started)} ms)`
   );
+} catch (failure) {
+  throw await explain(machine, failure);
 } finally {
   await shutdown(machine);
 }

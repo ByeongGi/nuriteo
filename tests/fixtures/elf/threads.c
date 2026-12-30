@@ -2881,6 +2881,59 @@ static int shared_memory(void) {
   return 0;
 }
 
+/* Data and the flags that say it is stored, each on a cache line of its own. */
+enum { ORDER_CELLS = 256, ORDER_ROUNDS = 20000 };
+struct order {
+  struct { _Atomic unsigned long value; char apart[248]; } data[ORDER_CELLS], flags[ORDER_CELLS];
+};
+
+static void *publish(void *argument) {
+  struct order *all = argument;
+  for (unsigned long round = 1; round <= ORDER_ROUNDS; round += 1) {
+    for (int index = 0; index < ORDER_CELLS; index += 1) {
+      atomic_store_explicit(&all->data[index * 37 % ORDER_CELLS].value, round, memory_order_relaxed);
+      atomic_store_explicit(&all->flags[index].value, round, memory_order_release);
+    }
+  }
+  return NULL;
+}
+
+/* How often a flag was seen before the data stored ahead of it, until the last round is there. */
+static long seen_early(struct order *all) {
+  long early = 0;
+  for (unsigned long last = 0; last < ORDER_ROUNDS;) {
+    last = atomic_load(&all->flags[ORDER_CELLS - 1].value);
+    for (int index = ORDER_CELLS - 1; index >= 0; index -= 1) {
+      unsigned long flag = atomic_load_explicit(&all->flags[index].value, memory_order_acquire);
+      early += atomic_load_explicit(&all->data[index * 37 % ORDER_CELLS].value, memory_order_relaxed) < flag;
+    }
+  }
+  return early;
+}
+
+/* A store with release and a load with acquire are plain ones and a `fence` on riscv64: they keep their order. */
+static int store_order(void) {
+  const int anonymous = MAP_ANONYMOUS;
+  struct order *own = mmap(NULL, sizeof *own, PROT_READ | PROT_WRITE, MAP_PRIVATE | anonymous, -1, 0);
+  struct order *shared = mmap(NULL, sizeof *shared, PROT_READ | PROT_WRITE, MAP_SHARED | anonymous, -1, 0);
+  if (own == MAP_FAILED || shared == MAP_FAILED) return 1;
+  pthread_t thread;
+  pthread_create(&thread, NULL, publish, own);
+  long early = seen_early(own);
+  pthread_join(thread, NULL);
+  printf("flags seen before their data, by a thread: %ld\n", early);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    publish(shared);
+    _exit(0);
+  }
+  early = seen_early(shared);
+  waitpid(child, NULL, 0);
+  printf("by a process: %ld\n", early);
+  return 0;
+}
+
 /* The wall clock is an administrator's to set; anyone reads how it is kept. */
 static int wall_clock(void) {
 #ifdef __linux__
@@ -3245,6 +3298,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "aio") == 0) return async_io();
   if (strcmp(mode, "uring") == 0) return uring();
   if (strcmp(mode, "together") == 0) return shared_memory();
+  if (strcmp(mode, "order") == 0) return store_order();
   if (strcmp(mode, "said") == 0) {
     printf("the new program: %s\n", argc > 2 ? argv[2] : "");
     return 0;

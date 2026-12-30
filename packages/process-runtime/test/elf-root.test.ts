@@ -30,6 +30,7 @@ import {
   asRoot,
   bootMachine,
   drain,
+  explain,
   hostProcess,
   installRoot,
   Lines,
@@ -658,6 +659,8 @@ writes where root does: no
     "2001-02-03T04:05\n2001-02-03\n"
   );
   console.log("  ok root sets the date with date -s; a user cannot, and sees the new one");
+} catch (failure) {
+  throw await explain(machine, failure);
 } finally {
   await shutdown(machine);
 }

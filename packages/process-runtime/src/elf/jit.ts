@@ -27,20 +27,37 @@
  * - Translated code is assumed not to change. The address space counts changes to the pages
  *   code was translated from (`Space.codeGeneration`), and every unit is dropped when it moves.
  */
+import { ARENA_PAGES } from "../../../browser-host/src/kernel/cpu-emulator.ts";
 import { EXIT } from "./machine.ts";
 import type { ElfHost } from "./host.ts";
 import type { Machine } from "./machine.ts";
+import { PAGE } from "./space.ts";
 import type { Space } from "./space.ts";
+import { WINDOW, WINDOW_SIZE } from "./window.ts";
+
+/**
+ * How a unit reaches the memory processes share (elf/window.ts): not at all, in a process that
+ * holds none; as a second memory of its own; or, on an engine that has one memory to a module,
+ * through functions of the emulator.
+ */
+type Reach = "none" | "memory" | "calls";
+/** Those functions, by their index in the unit's module. */
+const FAR = { can: 0, load: 1, store: 2 } as const;
+/** The index of the shared memory in a unit's module, and the bit of an access's alignment that says an index follows. */
+const ARENA = 1;
+const INDEXED = 0x40;
 
 /** Why a unit returned: to be dispatched again at `pc`, at an `ecall`, or for the interpreter to run the instruction at `pc`. */
-/** The functions a unit imports when it may reach shared memory, by their index. */
-const FAR = { can: 0, load: 1, store: 2 } as const;
-
 const LEFT = { dispatch: 0, ecall: 1, interpret: 7, chain: 2, sample: 8 } as const;
 
 /** Offsets in the `Cpu` struct of crates/rv64-emu/src/lib.rs. */
 const CPU = { x: 0, f: 256, pc: 512, fcsr: 520, executed: 544 } as const;
 const FLOOR = 4096;
+/** What an address in the window is shifted by for the window's number, and for the page's. */
+const WINDOW_BITS = Math.log2(WINDOW_SIZE);
+const PAGE_BITS = Math.log2(PAGE);
+/** The bytes of the set of pages held, as a mask for the offset of one of its 32-bit words. */
+const HELD_WORDS = WINDOW_SIZE / PAGE / 8 - 4;
 
 /** How far from its seed a unit may reach, and how much it may hold. */
 const WINDOW_BEFORE = 8 * 1024;
@@ -238,16 +255,25 @@ class Unit {
   readonly size: number;
   touched = 0;
   written = 0;
-  /** Whether a load or store outside the process's space may be of shared memory (elf/window.ts). */
-  readonly far: boolean;
+  readonly reach: Reach;
+  /** Where the set of pages the process holds of the shared memory is (elf/window.ts), or 0. */
+  readonly held: number;
   /** Where the set of pages the program may not read is (elf/guard.ts), or 0 when it has none. */
   readonly guard: number;
 
-  constructor(starts: ReadonlyMap<number, number>, base: number, size: number, far: boolean, guard: number) {
+  constructor(
+    starts: ReadonlyMap<number, number>,
+    base: number,
+    size: number,
+    reach: Reach,
+    held: number,
+    guard: number
+  ) {
     this.starts = starts;
     this.base = base;
     this.size = size;
-    this.far = far;
+    this.reach = reach;
+    this.held = held;
     this.guard = guard;
     // And the idle loop's.
     this.count = starts.size + 1;
@@ -318,6 +344,12 @@ class Unit {
     return this;
   }
 
+  /** The same of the shared memory, whose index is the low half of an address in the window. */
+  arena(op: number): this {
+    this.code.byte(op, INDEXED).u32(ARENA).u32(0);
+    return this;
+  }
+
   /** Leaves the function with `pc` in the local and `code` for the caller. */
   leave(code: number): this {
     this.const32(code).set(L.code);
@@ -369,10 +401,10 @@ class Unit {
   }
 
   /**
-   * Leaves `rs1 + imm` in the address local and writes `near`, the access for `width` bytes
-   * there that are all inside the guest's memory. When they are not, the code written leaves
-   * the function for the interpreter, so that it reports the fault; or, in a process that
-   * holds shared memory, does `far` when the bytes are of that.
+   * Leaves `rs1 + imm` in the address local and writes the access for `width` bytes there:
+   * `near` when they are all inside the guest's memory, `far` when they are of shared memory
+   * the process holds. When they are neither, the code written leaves the function for the
+   * interpreter, so that it reports the fault.
    */
   access(
     insn: { readonly pc: number },
@@ -387,18 +419,47 @@ class Unit {
       .op(0x7d)
       .const64(this.size - FLOOR - width)
       .op(0x56);
-    if (!this.far) {
-      this.if().leaveAt(insn.pc, LEFT.interpret).end();
+    this.if();
+    if (this.reach === "none") {
+      this.leaveAt(insn.pc, LEFT.interpret).end();
       near();
       return this;
     }
-    this.if();
-    this.get(L.addr).const32(width).op(0x10, FAR.can).op(0x45);
-    this.if().leaveAt(insn.pc, LEFT.interpret).end();
+    if (this.reach === "memory") this.holds(width);
+    else this.get(L.addr).const32(width).op(0x10, FAR.can);
+    this.op(0x45).if().leaveAt(insn.pc, LEFT.interpret).end();
     far();
-    this.op(0x05);
+    this.else();
     near();
     return this.end();
+  }
+
+  /**
+   * Pushes whether the `width` bytes at the address local are on one page of the window, and
+   * the process holds it. Bytes on two pages are few, and the interpreter's. The bit is read
+   * before the address is known to be in the window: the index is of the set whatever it is.
+   */
+  holds(width: number): this {
+    this.get(L.addr)
+      .const64(WINDOW_BITS)
+      .op(0x88)
+      .const64(WINDOW / WINDOW_SIZE)
+      .op(0x51);
+    // The word of the set with the page's bit; a shift by the page's number takes it modulo 32.
+    this.at()
+      .const32(PAGE_BITS + 3)
+      .op(0x76)
+      .const32(HELD_WORDS)
+      .op(0x71)
+      .memory(0x28, this.base + this.held);
+    this.at().const32(PAGE_BITS).op(0x76).op(0x76).const32(1).op(0x71).op(0x71);
+    if (width === 1) return this;
+    return this.at()
+      .const32(PAGE - 1)
+      .op(0x71)
+      .const32(PAGE - width)
+      .op(0x4d)
+      .op(0x71);
   }
 
   /**
@@ -417,13 +478,19 @@ class Unit {
     return this.if().leaveAt(insn.pc, LEFT.interpret).end();
   }
 
-  /** Pushes what the emulator loads at the address local, as load `kind` (its `funct3`) extends it. */
+  /** Pushes what the shared memory has at the address local, as load `kind` (its `funct3`) extends it. */
   farLoad(kind: number): this {
+    if (this.reach === "memory") return this.at().arena(LOAD[kind] ?? LOAD[3]);
     return this.get(L.addr).const32(kind).op(0x10, FAR.load);
   }
 
-  /** Stores the `1 << kind` low bytes of what `value` pushes at the address local, through the emulator. */
+  /** Stores the `1 << kind` low bytes of what `value` pushes at the address local, in the shared memory. */
   farStore(kind: number, value: () => void): this {
+    if (this.reach === "memory") {
+      this.at();
+      value();
+      return this.arena(STORE[kind] ?? STORE[3]);
+    }
     this.get(L.addr).const32(kind);
     value();
     return this.op(0x10, FAR.store);
@@ -641,9 +708,12 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
       unit.end().op(0xac).setX(d);
       return true;
     }
-    // fence: memory is ordered already. fence.i is the interpreter's, which reports it.
+    // fence.i is the interpreter's, which reports it.
     case 0x0f:
-      return kind !== 1;
+      if (kind === 1) return false;
+      // The engine leaves plain accesses to the machine, and one like ARM's lets others see them in another order.
+      unit?.op(0xfe, 0x03, 0x00);
+      return true;
     case 0x07: {
       if (kind !== 2 && kind !== 3) return false;
       if (unit === undefined) return true;
@@ -858,6 +928,18 @@ function hasTailCalls(): boolean {
   return WebAssembly.validate(new Uint8Array(body));
 }
 
+/** Whether the engine lets a function use two memories. */
+function hasTwoMemories(): boolean {
+  const memory = [0x03, 1, 1];
+  const body = [0, 0x41, 0, 0x28, INDEXED, ARENA, 0, 0x0b];
+  const module = new Bytes().byte(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
+  module.section(1, new Bytes().byte(1, 0x60, 0, 1, I32));
+  module.section(3, new Bytes().byte(1, 0));
+  module.section(5, new Bytes().byte(2, ...memory, ...memory));
+  module.section(10, new Bytes().byte(1, body.length, ...body));
+  return WebAssembly.validate(module.take());
+}
+
 type IdleLoop = (turns: number) => number;
 /** Nothing in a loop, to make it count for much with the engine: it compiles a function well after so many bytes of loops. */
 const IDLE_PADDING = 1024;
@@ -886,6 +968,8 @@ export class Jit {
   readonly #space: Space;
   readonly #maxPages: number;
   readonly #chain: boolean;
+  /** How units reach shared memory, once the process holds some. */
+  readonly #reach: Reach;
   readonly #table: WebAssembly.Table;
   /** Where the lookup table is in the guest's address space. */
   readonly #cache: number;
@@ -917,13 +1001,14 @@ export class Jit {
 
   /**
    * A translator for the hart of `host`, whose memory may have `maxPages` pages; undefined when
-   * there is no room for its lookup table. `samplePeriod` and `patience` are
-   * for a test that wants units merged soon: every so many chains a sample, and no wait with 0.
+   * there is no room for its lookup table. The options are for tests. `samplePeriod` and
+   * `patience` have units merged soon: every so many chains a sample, and no wait with 0. With
+   * `twoMemories` false units reach shared memory as on an engine whose functions have one.
    */
   static create(
     host: ElfHost,
     maxPages: number,
-    options: { readonly samplePeriod?: number; readonly patience?: number } = {}
+    options: { readonly samplePeriod?: number; readonly patience?: number; readonly twoMemories?: boolean } = {}
   ): Jit | undefined {
     const cache = host.space.map(SCRATCH_BYTES);
     if (cache === undefined) return undefined;
@@ -934,7 +1019,8 @@ export class Jit {
       maxPages,
       cache,
       options.samplePeriod ?? SAMPLE_PERIOD,
-      options.patience ?? 1
+      options.patience ?? 1,
+      options.twoMemories ?? hasTwoMemories()
     );
   }
 
@@ -944,13 +1030,15 @@ export class Jit {
     maxPages: number,
     cache: number,
     period: number,
-    patience: number
+    patience: number,
+    twoMemories: boolean
   ) {
     this.#machine = machine;
     this.#space = space;
     this.#maxPages = maxPages;
     this.#cache = cache;
     this.#chain = hasTailCalls();
+    this.#reach = twoMemories && machine.arena !== undefined ? "memory" : "calls";
     this.#table = new WebAssembly.Table({ element: "anyfunc", initial: 256 });
     this.#generation = space.codeGeneration;
     this.#view = machine.view;
@@ -1287,9 +1375,10 @@ export class Jit {
   /** Makes a unit of `blocks`, which are in address order, at a slot of the table; nothing finds it yet. */
   #make(blocks: readonly Block[]): { slot: number; run: UnitFunction; bytes: number } {
     const seed = blocks[0]?.start ?? 0;
-    const { base, size } = this.#machine;
+    const { base, size, arena } = this.#machine;
+    const { held } = this.#space;
     const starts = new Map(blocks.map((block, index) => [block.start, index]));
-    const unit = new Unit(starts, base, size, this.#space.held !== 0, this.#space.guard);
+    const unit = new Unit(starts, base, size, held === 0 ? "none" : this.#reach, held, this.#space.guard);
     const slot = this.#free.pop() ?? this.#units++;
     blocks.forEach((block, index) => {
       unit.index = index;
@@ -1339,7 +1428,12 @@ export class Jit {
     let run: UnitFunction;
     try {
       const instance = new WebAssembly.Instance(new WebAssembly.Module(module), {
-        e: { m: this.#machine.memory, t: this.#table, ...this.#machine.far }
+        e: {
+          m: this.#machine.memory,
+          t: this.#table,
+          ...(unit.reach === "calls" ? this.#machine.far : {}),
+          ...(unit.reach === "memory" && arena !== undefined ? { a: arena } : {})
+        }
       });
       run = instance.exports["f"] as UnitFunction;
     } catch (error) {
@@ -1441,15 +1535,16 @@ export class Jit {
     body.byte(0x20).u32(L.code).byte(0x0b);
 
     const module = new Bytes().byte(0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00);
+    const calls = unit.reach === "calls";
     const types = new Bytes()
-      .u32(unit.far ? 4 : 1)
+      .u32(calls ? 4 : 1)
       .byte(0x60)
       .u32(3)
       .byte(I32, I32, I32)
       .u32(1)
       .byte(I32);
-    const imports = new Bytes().u32(unit.far ? 5 : 2);
-    if (unit.far) {
+    const imports = new Bytes().u32(calls ? 5 : unit.reach === "memory" ? 3 : 2);
+    if (calls) {
       // The emulator's `rv_far_can`, `rv_far_load` and `rv_far_store`, as functions 0 to 2 (`FAR`).
       types.byte(0x60).u32(2).byte(I64, I32).u32(1).byte(I32);
       types.byte(0x60).u32(2).byte(I64, I32).u32(1).byte(I64);
@@ -1464,6 +1559,8 @@ export class Jit {
     }
     module.section(1, types);
     imports.name("e").name("m").byte(0x02, 0x03).u32(1).u32(this.#maxPages);
+    // Imported after the process's own, so it is memory `ARENA`.
+    if (unit.reach === "memory") imports.name("e").name("a").byte(0x02, 0x03).u32(1).u32(ARENA_PAGES);
     imports.name("e").name("t").byte(0x01, 0x70, 0x00).u32(0);
     module.section(2, imports);
     module.section(3, new Bytes().u32(1).u32(0));
@@ -1473,7 +1570,7 @@ export class Jit {
         .u32(1)
         .name("f")
         .byte(0x00)
-        .u32(unit.far ? 3 : 0)
+        .u32(calls ? 3 : 0)
     );
     module.section(10, new Bytes().u32(1).u32(body.length).append(body));
     return module.take();

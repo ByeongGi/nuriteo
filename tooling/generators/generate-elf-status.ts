@@ -1,14 +1,17 @@
 /**
  * Writes docs/design/riscv64-syscalls.md: every system call of riscv64 Linux with whether a
  * riscv64 program can make it here. The ELF host's table of calls says which it passes on or
- * does itself; packages/protocol/syscalls.json says what the kernel does with those it has.
+ * does itself; packages/protocol/syscalls.json says what the kernel does with those it has. The
+ * options that a call takes as an argument are read from the `match` of the kernel's source that
+ * tells them apart.
  *
  * `--check` fails when the file is not what this would write.
  */
 import fs from "node:fs";
 import path from "node:path";
 
-import { ELF_CALLS, ELF_IOCTLS } from "../../packages/process-runtime/src/elf/host.ts";
+import { ELF_CALLS, ELF_IOCTLS, ELF_PRCTLS } from "../../packages/process-runtime/src/elf/host.ts";
+import { FCNTL, PRCTL, SOCKET, type Options } from "./linux-options.ts";
 
 type Entry = { readonly name: string; readonly nr: number; readonly status: string; readonly doc?: string };
 
@@ -52,7 +55,109 @@ function support(row: { readonly nr: number; readonly status: string }): string 
   return row.status === "implemented" ? "커널" : "실행기";
 }
 
+/** The source of the function that begins with `head` in a file of the kernel, without comments. */
+function kernelFunction(file: string, head: string): string {
+  const source = fs.readFileSync(path.resolve("crates/system-core/src", file), "utf8").replaceAll(/\/\/.*$/gmu, "");
+  const start = source.indexOf(head);
+  if (start < 0) throw new Error(`${file} has no \`${head}\`: tell generate-elf-status.ts where it went`);
+  // rustfmt closes a function at the indentation it began with.
+  const indent = /[ ]*$/u.exec(source.slice(0, start))?.[0] ?? "";
+  const end = source.indexOf(`\n${indent}}\n`, start);
+  return source.slice(start, end);
+}
+
+type Arm = { readonly pattern: string; readonly refusal: string | undefined };
+
+/** The arms of every `match` in `body` that take a value whatever else holds, or do something with it. */
+function arms(body: string): Arm[] {
+  // An arm of many alternatives has one on each line.
+  const lines = body.replaceAll(/\s*\n\s*\|\s/gu, " | ").matchAll(/^\s*(.+?)( if .+?)? =>(.*)$/gmu);
+  return [...lines].flatMap(([, pattern = "", guard, result = ""]) => {
+    const refusal = /^ (?:return )?Err\(Errno::(\w+)\),$/u.exec(result)?.[1];
+    // What is refused under a condition has another arm for when it does not hold.
+    return guard !== undefined && refusal !== undefined ? [] : [{ pattern, refusal }];
+  });
+}
+
+/** The names in `text` that `pattern` captures. */
+const names = (text: string, pattern: RegExp): string[] => [...text.matchAll(pattern)].map(([, name = ""]) => name);
+
+/** `found`, once it is certain that the code was read right: there is something, and Linux has all of it. */
+function known(what: string, found: Iterable<string>, options: Options): ReadonlySet<string> {
+  const set = new Set(found);
+  const strange = [...set].filter((name) => !(name in options));
+  if (set.size === 0 || strange.length > 0)
+    throw new Error(`${what} read from the kernel's source: ${strange.join(", ") || "none"}, not in linux-options.ts`);
+  return set;
+}
+
+const fcntls = known(
+  "fcntl commands",
+  [
+    ...arms(kernelFunction("abi/types.rs", "pub fn decode(cmd: i64, arg: i64)")).map(({ pattern }) => pattern),
+    // The locks, which the runner makes another call of: what is let through to the file.
+    kernelFunction("syscall/fd.rs", "pub(super) fn fcntl_lock(").split("self.file(fd)")[0] ?? ""
+  ].flatMap((text) => names(text, /fcntl::(F_\w+)/gu)),
+  FCNTL
+);
+
+/** An option is an `i32` in the kernel's source; what an option takes, an `i64`. */
+const optionNames = new Set(
+  names(fs.readFileSync(path.resolve("crates/system-core/src/syscall/cred.rs"), "utf8"), /^const (PR_\w+): i32 =/gmu)
+);
+const prctls = known(
+  "prctl options",
+  [
+    ...arms(kernelFunction("syscall/cred.rs", "pub(super) fn prctl("))
+      .flatMap(({ pattern }) => names(pattern, /\b(PR_\w+)/gu))
+      .filter((name) => optionNames.has(name)),
+    ...ELF_PRCTLS
+  ],
+  PRCTL
+);
+
+/** The level of the arms of `sockopt.rs` by the name of its `Level`; an arm without one is of the socket itself. */
+const LEVELS: Readonly<Record<string, string>> = {
+  Socket: "SOL_SOCKET",
+  Ip: "IPPROTO_IP",
+  Tcp: "IPPROTO_TCP",
+  Ipv6: "IPPROTO_IPV6"
+};
+
+/** What `call` does with each option it knows, by level and name: an errno when that is all it gives. */
+function socketOptions(call: string): ReadonlyMap<string, string> {
+  const found = new Map<string, string>();
+  for (const { pattern, refusal } of arms(kernelFunction("syscall/sockopt.rs", `pub(super) fn ${call}(`))) {
+    const level = LEVELS[/Level::(\w+)/u.exec(pattern)?.[1] ?? "Socket"] ?? "";
+    const options = names(pattern, /so::(\w+)/gu);
+    if (options.length === 0) continue;
+    for (const name of known(call, options, SOCKET[level] ?? {}))
+      found.set(`${level} ${name}`, refusal === undefined ? "커널" : `\`${refusal}\``);
+  }
+  return found;
+}
+
 const cell = (text: string | undefined): string => (text ?? "").replaceAll("|", "\\|").replaceAll("\n", " ");
+
+/** The options that `wanted` picks, each with its number, which is what `/proc/unsupported` shows. */
+const list = (options: Options, wanted: (name: string) => boolean): string =>
+  Object.entries(options)
+    .filter(([name]) => wanted(name))
+    .map(([name, number]) => `\`${name}\`(${number})`)
+    .join(", ");
+
+const [setters, getters] = [socketOptions("setsockopt"), socketOptions("getsockopt")];
+const hasOption = (level: string, name: string): boolean =>
+  setters.has(`${level} ${name}`) || getters.has(`${level} ${name}`);
+const socketRows = Object.entries(SOCKET).flatMap(([level, options]) =>
+  Object.entries(options)
+    .filter(([name]) => hasOption(level, name))
+    .map(([name, number]) => {
+      const [set, get] = [setters, getters].map((calls) => calls.get(`${level} ${name}`) ?? "없음");
+      return `| \`${level}\` | ${number} | \`${name}\` | ${set} | ${get} |`;
+    })
+);
+
 const counts = new Map<string, number>();
 for (const row of rows) counts.set(support(row), (counts.get(support(row)) ?? 0) + 1);
 
@@ -82,7 +187,39 @@ ${rows.map((row) => `| ${row.nr} | \`${row.name}\` | ${support(row)} | ${cell("d
 
 ${ELF_IOCTLS.map((name) => `\`${name}\``).join(", ")}
 
-\`fcntl\` 명령, \`prctl\` 옵션, 소켓 옵션처럼 인자로 갈리는 나머지는 이 표에 없다. 커널의 호출 표(\`packages/protocol/syscall-status.md\`)와 설계 문서(\`docs/design/virtual-kernel.md\`)가 적는다.
+## fcntl 명령
+
+커널이 아는 명령이다. 레코드 잠금(\`F_GETLK\`와 \`F_OFD_GETLK\` 따위)은 실행기가 \`nuriteo_fcntl_lock\`으로 넘긴다.
+
+${list(FCNTL, (name) => fcntls.has(name))}
+
+없는 명령이다. \`EINVAL\`이다.
+
+${list(FCNTL, (name) => !fcntls.has(name))}
+
+## prctl 옵션
+
+지원하는 옵션이다. ${ELF_PRCTLS.map((name) => `\`${name}\``).join(", ")}은 실행기가 커널의 다른 호출로 하고, 나머지는 커널의 \`prctl\`이 한다.
+
+${list(PRCTL, (name) => prctls.has(name))}
+
+없는 옵션이다. \`EINVAL\`이다. 다른 아키텍처에만 있는 옵션은 적지 않았다.
+
+${list(PRCTL, (name) => !prctls.has(name))}
+
+## 소켓 옵션
+
+커널이 아는 옵션이다. 에러 이름이 적힌 칸은 언제나 그 에러를 받고, **없음**은 \`ENOPROTOOPT\`다.
+
+| 수준 | 번호 | 이름 | \`setsockopt\` | \`getsockopt\` |
+|---|---|---|---|---|
+${socketRows.join("\n")}
+
+없는 옵션이다. 여기에 없는 수준(\`IPPROTO_UDP\` 따위)의 옵션도 모두 없다.
+
+${Object.entries(SOCKET)
+  .map(([level, options]) => `- \`${level}\`: ${list(options, (name) => !hasOption(level, name))}`)
+  .join("\n")}
 `;
 
 if (process.argv.includes("--check")) {

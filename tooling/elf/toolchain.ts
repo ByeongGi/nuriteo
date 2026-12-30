@@ -80,6 +80,8 @@ export function zig(): string {
 export type CompileOptions = {
   /** Links against the shared libc, to be loaded by the dynamic linker; the default is a static program. */
   readonly dynamic?: boolean;
+  /** More for the compiler, after the flags every program gets. */
+  readonly flags?: readonly string[];
 };
 
 /** Compiles C sources into a riscv64 Linux program at `out`. */
@@ -88,7 +90,18 @@ export function compileRiscv(sources: readonly string[], out: string, options: C
   const cache = path.join(TOOLCHAIN, "zig-cache");
   run(
     zig(),
-    ["cc", "-target", TARGET, "-O1", options.dynamic === true ? "-dynamic" : "-static", ...sources, "-lm", "-o", out],
+    [
+      "cc",
+      "-target",
+      TARGET,
+      "-O1",
+      options.dynamic === true ? "-dynamic" : "-static",
+      ...(options.flags ?? []),
+      ...sources,
+      "-lm",
+      "-o",
+      out
+    ],
     { ...process.env, ZIG_GLOBAL_CACHE_DIR: cache, ZIG_LOCAL_CACHE_DIR: cache }
   );
 }

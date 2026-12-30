@@ -19,7 +19,7 @@ import path from "node:path";
 import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { INTERPRETER, requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
-import { asRoot, bootMachine, drain, shutdown, spawn, wait } from "./harness.ts";
+import { asRoot, bootMachine, drain, explain, Lines, shutdown, spawn, wait } from "./harness.ts";
 
 const { at: AT, open: O } = SYSCALL_FLAGS;
 const encoder = new TextEncoder();
@@ -785,6 +785,11 @@ swapon: Operation not permitted
 swapoff: Operation not permitted
 `;
 
+/** `threads order`: what a store with release publishes is there for a load with acquire, on any machine. */
+const ORDER = `flags seen before their data, by a thread: 0
+by a process: 0
+`;
+
 /** `threads together`: memory a parent and the children it forks share. */
 const TOGETHER = `mmap: ok
 zeros: yes
@@ -1031,6 +1036,7 @@ async function linuxOnly(): Promise<void> {
     assert.equal(host, SCHED_ATTR, "machine on the host");
   }
   console.log("  ok sched_getattr and sched_setattr, riscv_hwprobe, and code written again and flushed runs anew");
+  assert.equal(await run("order", []), ORDER);
   assert.equal(await run("together", []), TOGETHER);
   if (process.platform === "linux") {
     assert.equal(
@@ -1141,6 +1147,7 @@ async function linuxOnly(): Promise<void> {
   console.log(
     "  ok /proc/unsupported counts the system calls, ioctl requests, fcntl commands and prctl options refused as unknown"
   );
+  await explains();
   assert.equal(await run("comm", []), COMM);
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["comm"], { encoding: "utf8" }).stdout, COMM, "comm on the host");
@@ -1194,6 +1201,40 @@ async function linuxOnly(): Promise<void> {
   console.log("  ok a call the kernel lacks is ENOSYS, and the program can be told which");
 }
 
+/** After `threads unsupported` has ended, a test that fails says what that program asked for in vain. */
+async function explains(): Promise<void> {
+  const asked =
+    / threads syscall 1023 - 2 0x9 0xa 0xb [^]* threads ioctl 0xdead - 1 [^]* threads fcntl 777 - 1 [^]* threads prctl 9999 - 1 /u;
+  const explanation = async (failing: Promise<unknown>): Promise<string> =>
+    String(
+      await explain(
+        machine,
+        await failing.then(
+          () => assert.fail("it did not fail"),
+          (failure: unknown) => failure
+        )
+      )
+    );
+
+  const child = await spawn(machine, ["threads", "missing"], { path: THREADS });
+  await drain(machine, child.stdoutFd);
+  const status = async (): Promise<void> =>
+    assert.deepEqual(await wait(machine, child.pid), { kind: "exited", code: 1 }, "how it ended");
+  const ended = await explanation(status());
+  assert.match(ended, /how it ended/u);
+  assert.match(ended, asked);
+  assert.match(ended, / threads syscall 104 kexec_load 1 /u);
+
+  // A timeout leaves the reader waiting, and the record is read all the same.
+  const [silent, writer] = await shell.pipe2(O.O_CLOEXEC);
+  const late = await explanation(new Lines(machine.reader, silent).until("a word", 50));
+  assert.match(late, /did not finish within 50 ms/u);
+  assert.match(late, asked);
+  await shell.close(writer);
+  await shell.close(silent);
+  console.log("  ok a failed expectation and a timeout say what programs asked for that the kernel does not have");
+}
+
 /**
  * Four threads that each work long enough for their translator to make its units one: the
  * result is the host's, and the process says that units were merged.
@@ -1211,6 +1252,9 @@ async function merged(): Promise<void> {
 }
 
 try {
+  // No program has run: a failure has nothing to add.
+  const plain = new Error("plain");
+  assert.equal(await explain(machine, plain), plain);
   await put(PROBE, new Uint8Array(fs.readFileSync(fixtures.probe)), 0o755);
   await put(THREADS, new Uint8Array(fs.readFileSync(fixtures.threads)), 0o755);
   await put(DYNAMIC_PROBE, new Uint8Array(fs.readFileSync(fixtures.sharedProbe)), 0o755);
@@ -1243,6 +1287,8 @@ try {
     core: false
   });
   console.log("Alpine's static busybox runs a shell script: fork, exec, pipes, a trap, a background job");
+} catch (failure) {
+  throw await explain(machine, failure);
 } finally {
   fs.rmSync(hostHome, { recursive: true });
   await shutdown(machine);
