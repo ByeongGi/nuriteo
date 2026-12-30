@@ -68,6 +68,8 @@ const MAPS: i64 = 3;
 /// runner has the memory, and does what the program asked. Linux's `ENOTSUPP`, which no program
 /// sees there either.
 const OWN_MEMORY: i64 = -524;
+/// The same of an open of `smaps`.
+const OWN_DETAILS: i64 = -525;
 
 impl Cx<'_> {
     pub(super) fn ptrace(
@@ -236,7 +238,7 @@ impl Cx<'_> {
     /// that did not gain rights as they started; `CAP_SYS_PTRACE` looks into any. Only the
     /// programs whose registers a runner of riscv64 code has can be looked into here.
     fn may_look_into(&self, pid: Pid) -> Result<(), Errno> {
-        self.may_access(pid)?;
+        self.may_access_process(pid)?;
         let target = self.tasks.live(pid).ok_or(Errno::ESRCH)?;
         if target.image.kind != ImageKind::Elf || target.tasks.is_empty() {
             return Err(Errno::EPERM);
@@ -244,7 +246,7 @@ impl Cx<'_> {
         Ok(())
     }
 
-    fn may_access(&self, pid: Pid) -> Result<(), Errno> {
+    fn may_access_process(&self, pid: Pid) -> Result<(), Errno> {
         let target = self.tasks.live(pid).ok_or(Errno::ESRCH)?;
         let (me, them) = (self.cred(), target.cred);
         let same = [them.uid, them.suid, them.ruid] == [me.ruid; 3]
@@ -256,10 +258,14 @@ impl Cx<'_> {
         Ok(())
     }
 
-    /// What `/proc/<pid>/maps` holds as the caller opens it, or `Block` until its runner said;
+    /// What `/proc/<pid>/maps`, or `smaps`, holds as the caller opens it, or `Block` until its runner said;
     /// [`OWN_MEMORY`] when that is the caller's. A process that no runner of riscv64 code runs
     /// has nothing to say.
-    pub(super) fn maps_of(&mut self, pid: Pid) -> Result<Result<Vec<u8>, i64>, Stop> {
+    pub(super) fn maps_of(
+        &mut self,
+        pid: Pid,
+        detailed: bool,
+    ) -> Result<Result<Vec<u8>, i64>, Stop> {
         let elf = |cx: &Self| {
             let target = cx.tasks.live(pid);
             target.is_some_and(|it| it.image.kind == ImageKind::Elf && !it.tasks.is_empty())
@@ -269,13 +275,13 @@ impl Cx<'_> {
             return Ok(Ok(Vec::new()));
         }
         if pid == self.pid {
-            return Ok(Err(OWN_MEMORY));
+            return Ok(Err(if detailed { OWN_DETAILS } else { OWN_MEMORY }));
         }
-        if self.state.resume != Resume::Asked && self.may_access(pid).is_err() {
+        if self.state.resume != Resume::Asked && self.may_access_process(pid).is_err() {
             return Err(Errno::EACCES.into());
         }
         let task = self.memory_host(pid, TaskId::main(pid));
-        Ok(Ok(self.asked(task, 0, MailWork::Maps)?))
+        Ok(Ok(self.asked(task, i64::from(detailed), MailWork::Maps)?))
     }
 
     /// Whether the caller may open `/proc/<pid>/mem`.
@@ -283,7 +289,7 @@ impl Cx<'_> {
         if pid == self.pid {
             return Ok(());
         }
-        self.may_access(pid).map_err(|_| Errno::EACCES)
+        self.may_access_process(pid).map_err(|_| Errno::EACCES)
     }
 
     /// The process whose memory `fd` is, when it is a `/proc/<pid>/mem`.
@@ -611,7 +617,10 @@ impl Cx<'_> {
                 say(addr, data.len(), &data);
                 Ok(WRITE)
             }
-            Next::Maps => Ok(MAPS),
+            Next::Maps { kind } => {
+                say(kind, 0, &[]);
+                Ok(MAPS)
+            }
             Next::Go { regs, traced } => {
                 if let Some(regs) = &regs {
                     say(0, regs.len(), regs);

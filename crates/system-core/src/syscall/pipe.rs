@@ -5,16 +5,56 @@ use std::rc::Rc;
 
 use super::{CallResult, Cx, Stop, SysResult, count};
 use crate::abi::{Errno, Fd, OpenFlags, PipeFlags, epoll, open};
-use crate::file::pipe::Pipe;
+use crate::file::pipe::{DEFAULT_SLOTS, FEW_SLOTS, PAGE, Pipe};
 use crate::file::{FileKind, OpenFile};
+use crate::task::caps::cap;
+use crate::task::settings::Setting;
 use crate::wait::{Resume, WaitKey};
 
 impl Cx<'_> {
+    /// The buffers of every pipe of the caller's user; 0 for root, whom no limit holds.
+    fn pipe_pages(&self) -> usize {
+        let cred = self.cred();
+        if cred.can(cap::SYS_RESOURCE) || cred.can(cap::SYS_ADMIN) {
+            return 0;
+        }
+        self.vfs.pipe_pages(cred.uid)
+    }
+
+    /// Whether `pages`, as [`Self::pipe_pages`] counts them, are more than a limit; 0 is none.
+    fn pipe_pages_past(&self, limit: Setting, pages: usize) -> bool {
+        let cred = self.cred();
+        let held = !cred.can(cap::SYS_RESOURCE) && !cred.can(cap::SYS_ADMIN);
+        let most = self.size_of(limit);
+        held && most != 0 && pages > most
+    }
+
+    /// The buffers a new pipe has, as Linux `alloc_pipe_info`: fewer for a user whose pipes
+    /// have many, or where `fs.pipe-max-size` is less.
+    pub(super) fn slots_of_a_pipe(&self) -> Result<usize, Errno> {
+        let most = self.size_of(Setting::PipeMaxSize);
+        let mut slots = DEFAULT_SLOTS;
+        if slots * PAGE > most && !self.cred().can(cap::SYS_RESOURCE) {
+            slots = most / PAGE;
+        }
+        let there = self.pipe_pages();
+        if self.pipe_pages_past(Setting::PipePagesSoft, there + slots) {
+            slots = slots.min(FEW_SLOTS);
+        }
+        if self.pipe_pages_past(Setting::PipePagesHard, there + slots) {
+            return Err(Errno::ENFILE);
+        }
+        Ok(slots)
+    }
+
     pub(super) fn pipe2(&mut self, out: &mut [u8], flags: PipeFlags) -> SysResult {
         let id = self.new_file_id();
         let now = self.now();
+        let slots = self.slots_of_a_pipe()?;
         let ino = self.vfs.new_pipe_inode(self.fs_cred(), now);
-        let pipe = Rc::new(RefCell::new(Pipe::new(id, ino)));
+        let mut pipe = Pipe::new(id, ino);
+        pipe.set_slots(slots);
+        let pipe = Rc::new(RefCell::new(pipe));
         self.vfs.pipe_inode_mut(ino).pipe = Rc::downgrade(&pipe);
         let nonblock = flags.bits() & open::O_NONBLOCK;
         let read = self.install(
@@ -280,11 +320,22 @@ impl Cx<'_> {
         else {
             return Err(Errno::EBADF);
         };
+        // What the user has in other pipes, which is asked before this one is borrowed.
+        let there = match size {
+            Some(_) => self.pipe_pages(),
+            None => 0,
+        };
         let mut pipe = pipe.borrow_mut();
         let bytes = match size {
             None => pipe.capacity(),
             Some(size) => {
-                let bytes = pipe.resize(size)?;
+                let now = pipe.slots();
+                let bytes = pipe.resize(size, |slots| {
+                    let most = self.size_of(Setting::PipeMaxSize);
+                    (slots * PAGE <= most || self.cred().can(cap::SYS_RESOURCE))
+                        && !self.pipe_pages_past(Setting::PipePagesSoft, there + slots - now)
+                        && !self.pipe_pages_past(Setting::PipePagesHard, there + slots - now)
+                })?;
                 pipe.queues.wake_writers(self.woken);
                 bytes
             }

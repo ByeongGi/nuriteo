@@ -1,9 +1,13 @@
 //! `setsockopt` and `getsockopt`: the options libuv and Node set, stored and read back with
 //! Linux's sizes and limits.
 
+use std::net::{IpAddr, Ipv4Addr};
+
 use super::{Cx, SysResult};
-use crate::abi::{Errno, Fd, Linger, SizedOut, Ucred, socket as so};
-use crate::socket::{Domain, Kind, Link, MAX_BUF, Socket};
+use crate::abi::{Errno, Fd, Linger, SizedOut, Timespec, Ucred, socket as so};
+use crate::socket::addr::{SockAddr, canonical, parse_v4, parse_v6};
+use crate::socket::netif::{INTERFACES, RELAY_INDEX};
+use crate::socket::{Domain, Kind, Link, MAX_BUF, Phase, Socket};
 use crate::task::caps::cap;
 
 /// Linux `SOCK_MIN_RCVBUF` and `SOCK_MIN_SNDBUF` on arm64.
@@ -102,7 +106,16 @@ impl Cx<'_> {
                         } else {
                             &mut opts.sndtimeo
                         };
-                        *slot = if sec < 0 { [0, 0] } else { [sec, usec] };
+                        // No time is for ever, and a negative one is not to wait at all, which
+                        // reads back as no time too.
+                        *slot = match (sec, usec) {
+                            (0, 0) => None,
+                            (..0, _) => Some(Timespec::default()),
+                            _ => Some(Timespec {
+                                tv_sec: sec,
+                                tv_nsec: usec * 1000,
+                            }),
+                        };
                         return Ok(0);
                     }
                     _ => {}
@@ -150,6 +163,20 @@ impl Cx<'_> {
             }
             protocol => {
                 protocol_level(&s, protocol, false)?;
+                if let Some(result) = membership(&mut s, protocol, name, value) {
+                    return result.map(|()| 0);
+                }
+                match (protocol, name) {
+                    // No kind of routing header is known here, as in a kernel without them.
+                    (Level::Ipv6, so::IPV6_RTHDR) => {
+                        let none = value.is_empty();
+                        return none.then_some(0).ok_or(Errno::EINVAL);
+                    }
+                    (Level::Ipv6, so::IPV6_ADDRFORM) => {
+                        return to_ipv4(&mut s, int(value)?).map(|()| 0);
+                    }
+                    _ => {}
+                }
                 let value = int(value)?;
                 let bound = s.bound;
                 let opts = &mut s.opts;
@@ -165,6 +192,20 @@ impl Cx<'_> {
                     (Level::Ipv6, so::IPV6_V6ONLY) if bound => return Err(Errno::EINVAL),
                     (Level::Ipv6, so::IPV6_V6ONLY) => opts.v6only = value != 0,
                     _ => return Err(Errno::ENOPROTOOPT),
+                }
+                // What was held back goes when it is no longer to be.
+                let push = match (protocol, name) {
+                    (Level::Tcp, so::TCP_CORK) => value == 0,
+                    (Level::Tcp, so::TCP_NODELAY) => value != 0,
+                    _ => false,
+                };
+                let peer = s.peer().filter(|_| push);
+                drop(s);
+                if let Some(peer) = peer {
+                    let mut p = peer.borrow_mut();
+                    if p.rx.release() {
+                        p.queues.wake_readers(self.woken);
+                    }
                 }
                 Ok(0)
             }
@@ -193,12 +234,14 @@ impl Cx<'_> {
                     bytes
                 }
                 so::SO_RCVTIMEO | so::SO_SNDTIMEO => {
-                    let [sec, usec] = if name == so::SO_RCVTIMEO {
+                    let time = if name == so::SO_RCVTIMEO {
                         s.opts.rcvtimeo
                     } else {
                         s.opts.sndtimeo
-                    };
-                    [sec.to_le_bytes(), usec.to_le_bytes()].concat()
+                    }
+                    .unwrap_or_default();
+                    let usec = time.tv_nsec / 1000;
+                    [time.tv_sec.to_le_bytes(), usec.to_le_bytes()].concat()
                 }
                 so::SO_PEERCRED => {
                     let cred = s.peer_cred;
@@ -261,6 +304,124 @@ impl Cx<'_> {
         out.put_min(&bytes);
         Ok(0)
     }
+}
+
+/// `IPV6_ADDRFORM`: a connected IPv6 socket whose peer is an IPv4 one becomes an IPv4 socket.
+fn to_ipv4(s: &mut Socket, family: i32) -> Result<(), Errno> {
+    if family.cast_unsigned() != so::AF_INET {
+        return Err(Errno::EINVAL);
+    }
+    let remote = s.remote.as_ref().and_then(SockAddr::inet);
+    let remote = remote.ok_or(Errno::ENOTCONN)?;
+    if s.kind == Kind::Stream && s.phase != Phase::Connected {
+        return Err(Errno::ENOTCONN);
+    }
+    if s.opts.v6only || !canonical(remote).is_ipv4() {
+        return Err(Errno::EADDRNOTAVAIL);
+    }
+    s.domain = Domain::Inet;
+    s.remote = Some(SockAddr::Inet(canonical(remote)));
+    if let Some(local) = s.local.as_ref().and_then(SockAddr::inet) {
+        s.local = Some(SockAddr::Inet(canonical(local)));
+    }
+    Ok(())
+}
+
+/// Joining and leaving multicast groups; `None` for another option. No datagram for a group
+/// comes from outside, and one sent to a group here is refused as unreachable, so that a
+/// socket is in a group is all there is to it.
+fn membership(s: &mut Socket, level: Level, name: u32, value: &[u8]) -> Option<Result<(), Errno>> {
+    /// `igmp_max_memberships`.
+    const MOST: usize = 20;
+    let v6 = level == Level::Ipv6;
+    let join = match (level, name) {
+        (Level::Ip | Level::Ipv6, so::MCAST_JOIN_GROUP)
+        | (Level::Ip, so::IP_ADD_MEMBERSHIP)
+        | (Level::Ipv6, so::IPV6_ADD_MEMBERSHIP) => true,
+        (Level::Ip | Level::Ipv6, so::MCAST_LEAVE_GROUP)
+        | (Level::Ip, so::IP_DROP_MEMBERSHIP)
+        | (Level::Ipv6, so::IPV6_DROP_MEMBERSHIP) => false,
+        _ => return None,
+    };
+    let (index, group) = match group_asked(name, v6, value) {
+        Ok(asked) => asked,
+        Err(errno) => return Some(Err(errno)),
+    };
+    let at = s.groups.iter().position(|held| *held == (index, group));
+    Some(match (join, at) {
+        (true, Some(_)) => Err(Errno::EADDRINUSE),
+        (true, None) if s.groups.len() >= MOST => Err(Errno::ENOBUFS),
+        (true, None) => {
+            s.groups.push((index, group));
+            Ok(())
+        }
+        (false, Some(at)) => {
+            s.groups.remove(at);
+            Ok(())
+        }
+        (false, None) => Err(Errno::EADDRNOTAVAIL),
+    })
+}
+
+/// The interface and the group an option names.
+fn group_asked(name: u32, v6: bool, value: &[u8]) -> Result<(u32, IpAddr), Errno> {
+    let word = |at: usize| {
+        let bytes = value.get(at..at + 4).ok_or(Errno::EINVAL)?;
+        Ok(u32::from_le_bytes(bytes.try_into().expect("4 bytes")))
+    };
+    let v4_at = |at: usize| {
+        let bytes: [u8; 4] = value
+            .get(at..at + 4)
+            .ok_or(Errno::EINVAL)?
+            .try_into()
+            .expect("4 bytes");
+        Ok::<_, Errno>(Ipv4Addr::from(bytes))
+    };
+    let (index, group) = match name {
+        // `struct group_req`: the index, padding, and a `sockaddr_storage`.
+        so::MCAST_JOIN_GROUP | so::MCAST_LEAVE_GROUP => {
+            if value.len() < 136 {
+                return Err(Errno::EINVAL);
+            }
+            let group = if v6 {
+                IpAddr::V6(*parse_v6(&value[8..])?.ip())
+            } else {
+                IpAddr::V4(*parse_v4(&value[8..])?.ip())
+            };
+            (word(0)?, group)
+        }
+        // `struct ipv6_mreq`.
+        so::IPV6_ADD_MEMBERSHIP | so::IPV6_DROP_MEMBERSHIP if v6 => {
+            let bytes: [u8; 16] = value
+                .get(..16)
+                .ok_or(Errno::EINVAL)?
+                .try_into()
+                .expect("16 bytes");
+            (word(16)?, IpAddr::V6(bytes.into()))
+        }
+        // `struct ip_mreqn`, or the shorter `struct ip_mreq`, which has the address of an
+        // interface in place of its index.
+        _ => {
+            let index = if value.len() >= 12 { word(8)? } else { 0 };
+            let address = v4_at(4)?;
+            let by_address = INTERFACES.iter().find(|known| known.v4 == address);
+            let index = match (index, by_address) {
+                (0, Some(known)) => known.index,
+                (0, None) if !address.is_unspecified() => return Err(Errno::ENODEV),
+                (index, _) => index,
+            };
+            (index, IpAddr::V4(v4_at(0)?))
+        }
+    };
+    if !group.is_multicast() {
+        return Err(Errno::EINVAL);
+    }
+    // No interface named is the one that leads outside.
+    let index = if index == 0 { RELAY_INDEX } else { index };
+    if !INTERFACES.iter().any(|known| known.index == index) {
+        return Err(Errno::ENODEV);
+    }
+    Ok((index, group))
 }
 
 /// An option value Linux accepts from 1 to `max`.

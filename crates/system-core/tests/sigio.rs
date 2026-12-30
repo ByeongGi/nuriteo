@@ -214,3 +214,95 @@ fn fioasync_is_for_files_whose_readiness_can_be_waited_for() {
         errno(Errno::ENOTTY)
     );
 }
+
+const F_SETSIG: i64 = 10;
+const F_GETSIG: i64 = 11;
+const F_SETOWN_EX: i64 = 15;
+const F_GETOWN_EX: i64 = 16;
+const OWNER_PROCESS: i64 = 1;
+const OWNER_GROUP: i64 = 2;
+
+#[test]
+fn a_signal_of_the_programs_choice_says_which_descriptor_is_ready() {
+    const POLL_IN: i32 = 1;
+    let (mut kernel, task) = common::boot_first();
+    let me = i64::from(task.as_u32());
+    let chosen = signal::SIGUSR1;
+    let mut block = FrameBuilder::new(nr::RT_SIGPROCMASK, 1);
+    block
+        .arg(0, i64::from(signal::SIG_BLOCK))
+        .input(1, &(1u64 << (chosen - 1)).to_le_bytes())
+        .arg(3, 8);
+    assert_eq!(call(&mut kernel, task, &block).0, 0);
+
+    let (reader, writer) = pipe(&mut kernel, task);
+    let mut fcntl = |cmd: i64, arg: i64| raw(&mut kernel, task, nr::FCNTL, &[reader, cmd, arg]);
+    assert_eq!(fcntl(F_GETOWN_EX, 0), 0);
+    assert_eq!(fcntl(F_SETSIG, 65), errno(Errno::EINVAL));
+    assert_eq!(fcntl(F_SETSIG, i64::from(chosen)), 0);
+    assert_eq!(fcntl(F_GETSIG, 0), i64::from(chosen));
+    assert_eq!(fcntl(F_SETOWN_EX, 3 << 32 | me), errno(Errno::EINVAL));
+    assert_eq!(
+        fcntl(F_SETOWN_EX, OWNER_PROCESS << 32 | 9999),
+        errno(Errno::ESRCH)
+    );
+    // A thread, as `F_OWNER_TID` is 0.
+    assert_eq!(fcntl(F_SETOWN_EX, me), 0);
+    assert_eq!(fcntl(F_GETOWN_EX, 0), me);
+    assert_eq!(
+        fcntl(F_GETSIG, 0),
+        i64::from(chosen),
+        "the owner changed alone"
+    );
+    assert_eq!(fcntl(F_SETFL, i64::from(open::O_ASYNC)), 0);
+    write(&mut kernel, task, writer);
+
+    let mut zero = vec![0; Timespec::SIZE];
+    Timespec::default().encode(&mut zero);
+    let mut wait = FrameBuilder::new(nr::RT_SIGTIMEDWAIT, 1);
+    wait.input(0, &(1u64 << (chosen - 1)).to_le_bytes())
+        .output(1, Siginfo::SIZE)
+        .input(2, &zero)
+        .arg(3, 8);
+    let (ret, out) = call(&mut kernel, task, &wait);
+    assert_eq!(ret, i64::from(chosen));
+    let int = |at: usize| i32::from_le_bytes(out[at..at + 4].try_into().expect("four"));
+    // `si_code`, then `si_band` and `si_fd` of the union.
+    assert_eq!((int(8), int(16)), (POLL_IN, 0x41));
+    assert_eq!(i64::from(int(24)), reader);
+}
+
+#[test]
+fn a_group_that_owns_a_file_is_given_back_as_one() {
+    let (mut kernel, task) = common::boot_first();
+    let (reader, _) = pipe(&mut kernel, task);
+    let group = raw(&mut kernel, task, nr::GETPGID, &[0]);
+    let owner = OWNER_GROUP << 32 | group;
+    assert_eq!(
+        raw(&mut kernel, task, nr::FCNTL, &[reader, F_SETOWN_EX, owner]),
+        0
+    );
+    assert_eq!(
+        raw(&mut kernel, task, nr::FCNTL, &[reader, F_GETOWN_EX, 0]),
+        owner
+    );
+    assert_eq!(
+        raw(&mut kernel, task, nr::FCNTL, &[reader, F_GETOWN]),
+        -group
+    );
+}
+
+#[test]
+fn a_description_knows_whether_its_open_made_the_file() {
+    const F_CREATED_QUERY: i64 = 1028;
+    let (mut kernel, task) = common::boot_first();
+    let flags = open::O_CREAT | open::O_RDWR;
+    for created in [1, 0] {
+        let (fd, _) = call(&mut kernel, task, &openat("/tmp/made", flags, 0o600));
+        assert!(fd >= 0);
+        assert_eq!(
+            raw(&mut kernel, task, nr::FCNTL, &[fd, F_CREATED_QUERY, 0]),
+            created
+        );
+    }
+}

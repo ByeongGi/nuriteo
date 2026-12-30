@@ -17,9 +17,9 @@ use crate::abi::inotify;
 use crate::file::inotify::Inotify;
 use crate::wait::WaitKey;
 
-/// Events an inotify instance or the host queue holds before it reports overflow, as Linux
-/// `fs.inotify.max_queued_events`.
-pub(crate) const MAX_QUEUED: usize = 16_384;
+/// Events the host queue holds before it reports overflow, as an inotify instance does at
+/// Linux's `fs.inotify.max_queued_events`.
+const MAX_QUEUED: usize = 16_384;
 
 /// Bits a mark can ask for, besides the flags that change how it reports.
 const EVENTS: u32 = inotify::IN_ALL_EVENTS;
@@ -95,11 +95,39 @@ pub(crate) struct Watches {
     pub(crate) host_ready: bool,
     /// Readable keys of inotify instances that got events, for the kernel to fire.
     pub(crate) wakes: Vec<WaitKey>,
+    /// The inotify instances there are, with the user that made each.
+    instances: Vec<(u32, Weak<RefCell<Inotify>>)>,
     /// The fanotify marks.
     pub(crate) fan: super::fanwatch::Marks,
 }
 
 impl Watches {
+    /// The inotify instances of a user.
+    pub(crate) fn instances_of(&mut self, uid: u32) -> usize {
+        self.instances
+            .retain(|(_, inotify)| inotify.strong_count() > 0);
+        self.instances.iter().filter(|(of, _)| *of == uid).count()
+    }
+
+    pub(crate) fn add_instance(&mut self, uid: u32, inotify: &Rc<RefCell<Inotify>>) {
+        self.instances.push((uid, Rc::downgrade(inotify)));
+    }
+
+    /// Whether the instances of a user have `most` watches or more.
+    pub(crate) fn has_marks(&mut self, uid: u32, most: usize) -> bool {
+        // An instance watches a node once: counting is for where that is not enough to know.
+        if self.instances_of(uid).saturating_mul(self.marks.len()) < most {
+            return false;
+        }
+        let theirs = |mark: &&Mark| {
+            self.instances.iter().any(|(of, inotify)| {
+                *of == uid
+                    && matches!(&mark.owner, Owner::Inotify(owner) if Weak::ptr_eq(owner, inotify))
+            })
+        };
+        self.marks.values().flatten().filter(theirs).count() >= most
+    }
+
     /// Takes every event queued for the host, oldest first.
     pub(crate) fn drain_host(&mut self) -> std::collections::vec_deque::Drain<'_, WatchEvent> {
         self.host.drain(..)
@@ -181,6 +209,12 @@ impl Vfs {
         let wd = new_wd();
         marks.push(Mark { owner, wd, mask });
         Some(wd)
+    }
+
+    /// Whether `owner` watches `node`.
+    pub(crate) fn has_mark(&self, node: Vnode, owner: &Owner) -> bool {
+        let marks = self.watches.marks.get(&self.canon_node(node));
+        marks.is_some_and(|marks| marks.iter().any(|mark| mark.owner.same(owner)))
     }
 
     /// Removes `owner`'s mark `wd` and reports `IN_IGNORED` for it; `false` when none exists.
@@ -297,6 +331,7 @@ impl Vfs {
             let id = InodeId { mount, ino };
             self.last_link.remove(&id);
             self.xattrs.remove(&id);
+            self.flags.remove(&id);
             self.seals.remove(&id);
             self.fifos.remove(&id);
             let node = Vnode::Inode(id);

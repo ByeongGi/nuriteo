@@ -13,7 +13,7 @@ use crate::file::{FdEntry, FileKind, OpenFile};
 use crate::task::caps::cap;
 use crate::task::control::Target;
 use crate::task::signal::{Action, SigSet, Signal, info};
-use crate::task::{Pid, TaskId};
+use crate::task::{Cred, Pid, TaskId};
 use crate::time;
 use crate::vfs::Vnode;
 use crate::wait::{Queues, WaitKey};
@@ -315,21 +315,13 @@ impl Cx<'_> {
             .intersect(set)
             .delivery_order()
             .next()
-            .map(|signal| (signal, true))
-            .or_else(|| {
-                shared
-                    .intersect(set)
-                    .delivery_order()
-                    .next()
-                    .map(|signal| (signal, false))
-            });
-        if let Some((signal, mine)) = found {
-            let taken = if mine {
-                self.me_mut().pending.take(signal)
-            } else {
-                self.proc_mut().shared.take(signal)
-            }
-            .expect("the signal is pending");
+            .or_else(|| shared.intersect(set).delivery_order().next());
+        if let Some(signal) = found {
+            let task = self.task;
+            let taken = self
+                .sys()
+                .dequeue(task, signal)
+                .expect("the signal is pending");
             if let Some(out) = out {
                 taken.encode(out);
             }
@@ -527,12 +519,11 @@ impl Cx<'_> {
     /// before the process's.
     fn take_pending(&mut self, mask: SigSet) -> Option<Siginfo> {
         let own = self.me().pending.set().intersect(mask);
-        if let Some(signal) = own.delivery_order().next() {
-            return self.me_mut().pending.take(signal);
-        }
         let shared = self.proc().shared.set().intersect(mask);
-        let signal = shared.delivery_order().next()?;
-        self.proc_mut().shared.take(signal)
+        let mut own = own.delivery_order();
+        let signal = own.next().or_else(|| shared.delivery_order().next())?;
+        let task = self.task;
+        self.sys().dequeue(task, signal)
     }
 
     /// `read` of a signalfd: as many pending signals of its mask as the buffer holds.
@@ -635,20 +626,27 @@ impl Cx<'_> {
             Some(theirs) if !ended => theirs,
             _ => return Err(Errno::ESRCH),
         };
-        let (me, them) = (self.cred(), theirs.cred);
-        if !me.can(cap::SYS_PTRACE)
-            && (me.uid != them.uid || me.uid != them.ruid || me.uid != them.suid)
-        {
-            return Err(Errno::EPERM);
-        }
+        self.may_access(theirs.cred)?;
         let file = Rc::clone(&theirs.fds.get(target)?.file);
-        let limit = self.proc().limits.nofile();
+        let limit = self.fd_limit();
         let entry = FdEntry {
             file,
             cloexec: Cloexec::Close,
         };
         let new = self.proc_mut().fds.insert_lowest(entry, 0, limit)?;
         Ok(i64::from(new.as_u32()))
+    }
+
+    /// Linux's `ptrace_may_access` of a process that runs as `them`: root, or the user it runs
+    /// as and was started as.
+    pub(super) fn may_access(&self, them: Cred) -> Result<(), Errno> {
+        let me = self.cred();
+        let same = me.uid == them.uid && me.uid == them.ruid && me.uid == them.suid;
+        if same || me.can(cap::SYS_PTRACE) {
+            Ok(())
+        } else {
+            Err(Errno::EPERM)
+        }
     }
 
     /// `pidfd_send_signal`: `kill` of the process the descriptor names, and not of whichever
@@ -672,7 +670,7 @@ impl Cx<'_> {
             }
             _ => return Err(Errno::EBADF),
         };
-        if self.tasks.get(pid).is_none() {
+        if self.tasks.get(pid).is_none() || self.outlived(&file) {
             return Err(Errno::ESRCH);
         }
         // Once it ended, its number names it only until it is waited for.

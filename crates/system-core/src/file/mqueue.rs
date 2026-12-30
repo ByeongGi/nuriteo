@@ -7,11 +7,6 @@ use crate::socket::SocketRef;
 use crate::task::{Cred, Pid, TaskId};
 use crate::wait::{FileId, Queues};
 
-/// What `mq_open` gives a queue made without attributes, and the most a process without
-/// `CAP_SYS_RESOURCE` may ask for: Linux's `msg_default`, `msg_max`, `msgsize_default` and
-/// `msgsize_max`.
-pub(crate) const MESSAGES: usize = 10;
-pub(crate) const MESSAGE_SIZE: usize = 8192;
 /// The most a queue holds whoever asks, and the largest message: Linux's hard limits.
 pub(crate) const MESSAGES_MOST: usize = 65536;
 pub(crate) const MESSAGE_SIZE_MOST: usize = 16 << 20;

@@ -7,6 +7,7 @@ use super::{CallResult, Cx, Stop, SysResult, count};
 use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, inotify, open};
 use crate::file::inotify::Inotify;
 use crate::file::{FileKind, OpenFile};
+use crate::task::settings::Setting;
 use crate::vfs::watch::inotify_owner;
 use crate::vfs::{Follow, MAY_READ, Update};
 use crate::wait::WaitKey;
@@ -27,14 +28,21 @@ impl Cx<'_> {
         if flags & !(inotify::IN_CLOEXEC | inotify::IN_NONBLOCK) != 0 {
             return Err(Errno::EINVAL);
         }
+        let uid = self.cred().uid;
+        if self.vfs.watches.instances_of(uid) >= self.size_of(Setting::InotifyInstances) {
+            return Err(Errno::EMFILE);
+        }
         let id = self.new_file_id();
+        let most = self.size_of(Setting::InotifyEvents);
+        let inotify = Rc::new(RefCell::new(Inotify::new(id, most)));
+        self.vfs.watches.add_instance(uid, &inotify);
         let cloexec = if flags & inotify::IN_CLOEXEC != 0 {
             Cloexec::Close
         } else {
             Cloexec::Keep
         };
         self.install(
-            FileKind::Inotify(Rc::new(RefCell::new(Inotify::new(id)))),
+            FileKind::Inotify(inotify),
             OpenFlags::from_bits(open::O_RDONLY | (flags & inotify::IN_NONBLOCK)),
             cloexec,
         )
@@ -70,11 +78,16 @@ impl Cx<'_> {
             Update::Replace
         };
         let kept = mask & (inotify::IN_ALL_EVENTS | inotify::IN_ONESHOT | inotify::IN_EXCL_UNLINK);
+        let uid = self.cred().uid;
+        let most = self.size_of(Setting::InotifyWatches);
+        let owner = inotify_owner(&inotify);
+        // A watch there is can be changed when there is no room for another.
+        if !self.vfs.has_mark(node, &owner) && self.vfs.watches.has_marks(uid, most) {
+            return Err(Errno::ENOSPC);
+        }
         let wd = self
             .vfs
-            .add_mark(node, inotify_owner(&inotify), kept, update, || {
-                inotify.borrow_mut().next_wd()
-            })
+            .add_mark(node, owner, kept, update, || inotify.borrow_mut().next_wd())
             .ok_or(Errno::EEXIST)?;
         Ok(i64::from(wd))
     }

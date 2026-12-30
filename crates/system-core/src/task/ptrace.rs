@@ -142,7 +142,7 @@ pub(crate) struct Mail {
 pub(crate) enum MailWork {
     Read(usize),
     Write(Vec<u8>),
-    /// The lines of its `/proc/<pid>/maps`.
+    /// The lines of its `/proc/<pid>/maps`, or of `smaps` at address 1.
     Maps,
 }
 
@@ -220,8 +220,10 @@ pub(crate) enum Next {
         addr: u64,
         data: Vec<u8>,
     },
-    /// Say what is mapped.
-    Maps,
+    /// Say what is mapped, with what `smaps` tells of it when `kind` is 1.
+    Maps {
+        kind: u64,
+    },
     /// The process ended.
     Gone,
 }
@@ -502,7 +504,7 @@ impl Sys<'_> {
                         addr: addr.wrapping_add(mail.done as u64),
                         data: mail.piece().to_vec(),
                     },
-                    MailWork::Maps => Next::Maps,
+                    MailWork::Maps => Next::Maps { kind: addr },
                 };
             }
             if desk.tracee.as_ref().is_some_and(|t| t.halt.is_some()) {

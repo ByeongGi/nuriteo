@@ -31,64 +31,53 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1353 |
 | 빌드한 것 | 1350 |
-| 통과 | 859 |
-| 해당 없음 | 326 |
-| 실패 | 154 |
+| 통과 | 918 |
+| 해당 없음 | 312 |
+| 실패 | 109 |
 | 견주지 않음 | 11 |
 
-해당 없는 것을 빼면 1024개 가운데 859개(84%)가 통과한다.
+해당 없는 것을 빼면 1038개 가운데 918개(88%)가 통과한다.
 
 ### 3.1 실패
 
 | 수 | 묶음 | 이유 |
 | --: | --- | --- |
-| 22 | `c-library` | 커널이 아니라 C 라이브러리(zig의 musl)의 답이다 |
-| 15 | `page-protection` | 에뮬레이터의 메모리에 페이지 보호가 없다. 접근할 수 없는 페이지(`PROT_NONE`)만 안다 |
-| 11 | `mapped-files` | 파일과 공유 메모리의 매핑이 실행기의 것이라 늘거나 옮겨지지 않고, `smaps`와 pagemap, `MADV_WIPEONFORK`가 없다 |
-| 10 | `settings` | `/proc/sys`의 값은 바꿀 수 없고 Linux의 일부만 있다 |
+| 23 | `c-library` | 커널이 아니라 C 라이브러리(zig의 musl)의 답이다 |
+| 13 | `page-protection` | 에뮬레이터의 메모리에 페이지 보호가 없다. 접근할 수 없는 페이지(`PROT_NONE`)만 안다 |
+| 12 | `mapped-files` | 파일과 공유 메모리의 매핑이 실행기의 것이라 늘거나 옮겨지지 않고, pagemap과 `MADV_WIPEONFORK`가 없다. `mincore`는 모든 페이지가 올라와 있다고 한다 |
 | 9 | `loop-devices` | loop 장치가 읽기 전용이고 `/sys/block`에 없다 |
 | 8 | `clone-kinds` | 스레드와 프로세스 사이의 `clone`(메모리나 디스크립터만 나누기), `SIGCHLD`가 아닌 종료 시그널이 없다 |
-| 8 | `locked-memory` | `mlock`한 양을 세지 않는다(`VmLck`) |
-| 7 | `futex-asleep` | futex 대기는 엔진 안(`Atomics.wait`)에 있어 커널이 자는 줄 모른다. `/proc/<pid>/stat`이 `R`이다 |
 | 5 | `fanotify` | fanotify의 일부가 없다 |
-| 5 | `ioctls` | 없는 `ioctl` 요청이다 |
-| 5 | `leases` | `fcntl`의 임대, `F_OWNER_EX`, `F_CREATED_QUERY`가 없다 |
+| 5 | `many-processes` | `fork`가 메모리를 복사하므로 프로세스 천 개를 30초 안에 만들지 못한다 |
 | 5 | `mounts` | `nosymfollow`, `mountinfo`, `pivot_root`의 일부가 없다 |
 | 4 | `core-dumps` | 코어 덤프가 없다 |
 | 4 | `epoll-perf` | `perf_event_open`의 디스크립터를 epoll이 보지 않고 `EPOLLEXCLUSIVE`가 차례로 깨우지 않는다 |
-| 4 | `many-processes` | `fork`가 메모리를 복사하므로 프로세스 천 개를 30초 안에 만들지 못한다 |
-| 4 | `socket-options` | IPv6와 멀티캐스트의 소켓 옵션 일부, 데이터그램의 `MSG_MORE`가 없다 |
-| 3 | `cpu-time` | 시스템 시간과 최대 메모리를 재지 않는다 |
+| 3 | `settings` | `/proc/sys`의 값이 없다. 인터페이스의 태그, 키의 한도, 콘솔에 보이는 로그의 수준으로, 커널에 따를 것이 없는 값이다 |
 | 3 | `shmat-address` | `shmat`이 프로그램이 고른 주소에 붙이지 않는다 |
-| 2 | `deadline` | `SCHED_DEADLINE`이 없다 |
-| 2 | `file-handles` | 파일 핸들의 두 경우가 다르다 |
+| 2 | `cpu-time` | 시스템 시간을 재지 않는다 |
 | 2 | `file-size` | 2 GiB를 넘는 파일을 쓰지 못한다 |
 | 2 | `fill` | 파일 시스템을 가득 채우는 테스트인데 정해진 크기가 없다 |
-| 2 | `inode-flags` | 파일의 속성 플래그(immutable 등)가 없다 |
+| 2 | `ioctls` | `PROCMAP_QUERY`(매핑의 보호와 파일을 알리는 것)와 `NS_GET_MNTNS_ID`가 없다 |
 | 2 | `text-busy` | `ETXTBSY`가 없다 |
-| 2 | `unexplained` | 원인을 아직 모른다 |
-| 1 | `ptrace` | 기계의 1번 프로세스는 커널의 것이고 프로그램이 아니라 추적할 수 없다 |
-| 1 | `argument-order` | 인자 둘이 틀렸을 때 먼저 알리는 쪽이 다르다 |
 | 1 | `holes` | 파일에 구멍을 남기지 않는다 |
 | 1 | `io-uring-buffers` | io_uring의 버퍼 등록이 없다 |
 | 1 | `modules` | 커널 모듈을 올린다 |
 | 1 | `ports` | 1024 아래 포트를 누구나 연다. 일부러 그렇다 |
-| 1 | `robust-list` | pid 1에 스레드가 없다 |
-| 1 | `timer-overrun` | 1나노초 타이머의 넘침 횟수가 최댓값에 이르지 않는다 |
+| 1 | `ptrace` | 기계의 1번 프로세스는 커널의 것이고 프로그램이 아니라 추적할 수 없다 |
 
 ### 3.2 해당 없음
 
 | 수 | 묶음 | 이유 |
 | --: | --- | --- |
-| 78 | `na-calls` | 없는 시스템 콜이다 |
+| 68 | `na-calls` | 없는 시스템 콜이다 |
 | 68 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
 | 67 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
 | 38 | `na-architecture` | 다른 아키텍처의 것이다 |
 | 31 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |
 | 25 | `na-library` | glibc나 링크하지 않는 라이브러리(libaio, libcap 등)로 쓴 것이다 |
-| 7 | `na-settings` | 없거나 쓸 수 없는 `/proc/sys` 값을 바꾼다 |
 | 7 | `na-swap` | 스왑이 없다 |
 | 5 | `na-tools` | 루트에 없는 프로그램을 부른다 |
+| 3 | `na-settings` | 없는 `/proc/sys` 값을 읽는다 |
 
 견주지 않는 11개 가운데 열은 대기가 얼마나 늦게 끝나는지를 마이크로초로 재고, 하나(`execve05`)는 프로세스 32개를 10초 안에 띄운다.
 
@@ -104,5 +93,11 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 - **타이머.** `CLOCK_REALTIME_ALARM`과 `CLOCK_BOOTTIME_ALARM`이 있다. 기계가 잠들지 않으므로 이름이 같은 보통 시계와 같게 간다.
 - **파일.** set-group-ID 디렉터리에 만든 것이 그 그룹을 물려받고, `chmod`가 그룹 밖의 사용자에게서 그 비트를 뗀다. `nodev` 마운트의 장치는 열리지 않는다. `/proc`의 파일에 쓰면 커널이 죽던 것을 고쳤다.
 - **그 밖.** `mq_notify`의 `SIGEV_THREAD`, `fork`에 준 네임스페이스 플래그, `MSG_OOB`와 `MSG_ERRQUEUE`, `SO_SNDBUFFORCE`, epoll이 epoll을 보는 깊이의 한도, `vmsplice`와 `splice`가 기다리지 말아야 할 때, `ioctl`이 틀린 디스크립터를 먼저 알리는 것이다.
+- **소켓.** `SO_RCVTIMEO`와 `SO_SNDTIMEO`가 기다리는 호출을 끝낸다. LTP는 이것을 보지 않아 커널의 시험과 `threads waits`가 본다. 시그널로 끊긴 `connect`를 다시 부르면 하던 연결을 이어 기다린다. 받는 쪽의 큐가 차서 기다리던 유닉스 데이터그램은 받는 소켓이 닫히면 `ECONNREFUSED`다. 전에는 끝없이 잤다(`sendmsg02`). `MSG_MORE`, `TCP_CORK`, 멀티캐스트 그룹, `IPV6_ADDRFORM`, `AF_UNSPEC`으로 끊기가 있다.
+- **futex.** 자는 스레드를 커널이 안다. 깨운 수와 옮긴 수가 맞고 `FUTEX_WAIT_BITSET`의 비트를 따른다.
+- **설정.** `/proc/sys`의 한도를 root가 바꾸면 그때부터 듣는다.
+- **새로 있는 것.** `kcmp`, `cachestat`, `fchmodat2`, `file_getattr`과 `file_setattr`, `vhangup`, 파일의 속성 플래그, 임대, `SCHED_DEADLINE`, `F_SETSIG`와 `F_SETOWN_EX`, `mlock`의 셈(`VmLck`, `RLIMIT_MEMLOCK`)과 `/proc/self/smaps`, `ru_maxrss`, 대기 중에 쌓이는 타이머의 넘침이다.
 
-커널에서 고친 것의 시험은 `crates/system-core/tests/conformance.rs`에, 실행기에서 고친 것의 일부는 `threads calls`(`tests/fixtures/elf/threads.c`)에 있다.
+`nftw01`은 C 라이브러리의 차이다. glibc의 `nftw`는 지나온 파일을 모두 기억해 심볼릭 링크로 다시 만난 파일을 알리지 않고, musl은 들어가 있는 디렉터리만 기억한다.
+
+커널에서 고친 것의 시험은 `crates/system-core/tests`(`conformance.rs`, `socket_waits.rs`, `settings.rs`, `fileattr.rs`, `leases.rs` 등)에, 실행기에서 고친 것의 일부는 `threads calls`와 `threads waits`(`tests/fixtures/elf/threads.c`)에 있다.

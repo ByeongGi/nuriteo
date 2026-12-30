@@ -316,7 +316,11 @@ fn syscall_numbers_match_libc() {
     assert_eq!(i64::from(nr::PROCESS_MRELEASE), libc::SYS_process_mrelease, "process_mrelease");
     assert_eq!(i64::from(nr::FUTEX_WAITV), libc::SYS_futex_waitv, "futex_waitv");
     assert_eq!(i64::from(nr::SET_MEMPOLICY_HOME_NODE), libc::SYS_set_mempolicy_home_node, "set_mempolicy_home_node");
+    assert_eq!(i64::from(nr::CACHESTAT), libc::SYS_cachestat, "cachestat");
+    assert_eq!(i64::from(nr::FCHMODAT2), libc::SYS_fchmodat2, "fchmodat2");
     assert_eq!(i64::from(nr::MSEAL), libc::SYS_mseal, "mseal");
+    assert_eq!(i64::from(nr::FILE_GETATTR), libc::SYS_file_getattr, "file_getattr");
+    assert_eq!(i64::from(nr::FILE_SETATTR), libc::SYS_file_setattr, "file_setattr");
 }
 
 #[rustfmt::skip]
@@ -519,6 +523,12 @@ fn flag_values_match_libc() {
     assert_eq!(abi::fcntl::F_SEAL_WRITE, libc::F_SEAL_WRITE as u32, "F_SEAL_WRITE");
     assert_eq!(abi::fcntl::F_SEAL_FUTURE_WRITE, libc::F_SEAL_FUTURE_WRITE as u32, "F_SEAL_FUTURE_WRITE");
     assert_eq!(abi::fcntl::F_SEAL_EXEC, libc::F_SEAL_EXEC as u32, "F_SEAL_EXEC");
+    assert_eq!(abi::fcntl::F_SETSIG, libc::F_SETSIG as u32, "F_SETSIG");
+    assert_eq!(abi::fcntl::F_SETLEASE, libc::F_SETLEASE as u32, "F_SETLEASE");
+    assert_eq!(abi::fcntl::F_GETLEASE, libc::F_GETLEASE as u32, "F_GETLEASE");
+    assert_eq!(abi::fcntl::F_GETSIG, libc::F_GETSIG as u32, "F_GETSIG");
+    assert_eq!(abi::fcntl::F_SETOWN_EX, libc::F_SETOWN_EX as u32, "F_SETOWN_EX");
+    assert_eq!(abi::fcntl::F_GETOWN_EX, libc::F_GETOWN_EX as u32, "F_GETOWN_EX");
     assert_eq!(abi::seek::SEEK_SET, libc::SEEK_SET as u32, "SEEK_SET");
     assert_eq!(abi::seek::SEEK_CUR, libc::SEEK_CUR as u32, "SEEK_CUR");
     assert_eq!(abi::seek::SEEK_END, libc::SEEK_END as u32, "SEEK_END");
@@ -863,6 +873,14 @@ fn flag_values_match_libc() {
     assert_eq!(abi::socket::IP_TOS, libc::IP_TOS as u32, "IP_TOS");
     assert_eq!(abi::socket::IP_TTL, libc::IP_TTL as u32, "IP_TTL");
     assert_eq!(abi::socket::IPV6_V6ONLY, libc::IPV6_V6ONLY as u32, "IPV6_V6ONLY");
+    assert_eq!(abi::socket::IP_ADD_MEMBERSHIP, libc::IP_ADD_MEMBERSHIP as u32, "IP_ADD_MEMBERSHIP");
+    assert_eq!(abi::socket::IP_DROP_MEMBERSHIP, libc::IP_DROP_MEMBERSHIP as u32, "IP_DROP_MEMBERSHIP");
+    assert_eq!(abi::socket::MCAST_JOIN_GROUP, libc::MCAST_JOIN_GROUP as u32, "MCAST_JOIN_GROUP");
+    assert_eq!(abi::socket::MCAST_LEAVE_GROUP, libc::MCAST_LEAVE_GROUP as u32, "MCAST_LEAVE_GROUP");
+    assert_eq!(abi::socket::IPV6_ADDRFORM, libc::IPV6_ADDRFORM as u32, "IPV6_ADDRFORM");
+    assert_eq!(abi::socket::IPV6_ADD_MEMBERSHIP, libc::IPV6_ADD_MEMBERSHIP as u32, "IPV6_ADD_MEMBERSHIP");
+    assert_eq!(abi::socket::IPV6_DROP_MEMBERSHIP, libc::IPV6_DROP_MEMBERSHIP as u32, "IPV6_DROP_MEMBERSHIP");
+    assert_eq!(abi::socket::IPV6_RTHDR, libc::IPV6_RTHDR as u32, "IPV6_RTHDR");
     assert_eq!(abi::socket::MSG_OOB, libc::MSG_OOB as u32, "MSG_OOB");
     assert_eq!(abi::socket::MSG_PEEK, libc::MSG_PEEK as u32, "MSG_PEEK");
     assert_eq!(abi::socket::MSG_DONTROUTE, libc::MSG_DONTROUTE as u32, "MSG_DONTROUTE");
