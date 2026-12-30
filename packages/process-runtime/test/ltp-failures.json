@@ -1,6 +1,7 @@
 {
   "reasons": {
     "page-protection": "the emulator's memory has no page protection: a write to a read-only page, a jump into data and an access past the end of a mapped file do not fault, and a call that is given such memory takes it. Only pages without any access are known",
+    "many-regions": "a call that maps or unmaps copies the list of the regions there are, so one that makes the 8192 there may be takes most of the 30 seconds LTP gives it: on a busy machine it does not end",
     "mapped-files": "mappings of files and of shared memory are the runner's: memory every process sees neither grows nor moves, `msync` takes no invalidation, `mincore` calls every page resident, there is no `/proc/self/smaps` or pagemap, `remap_file_pages` or `MADV_WIPEONFORK`",
     "shmat-address": "`shmat` places a segment in the window of shared memory, not at an address the program chooses",
     "futex-asleep": "a futex wait is in the engine (`Atomics.wait`), where the kernel does not see it: `/proc/<pid>/stat` says `R` of a thread that sleeps on one, and the test waits for `S`. LTP's checkpoints are futexes too",
@@ -147,7 +148,6 @@
     "msync/msync02": "mapped-files",
     "msync/msync03": "mapped-files",
     "munlockall/munlockall01": "locked-memory",
-    "munmap/munmap04": "mapped-files",
     "name_to_handle_at/name_to_handle_at03": "file-handles",
     "nftw/nftw01": "unexplained",
     "nice/nice05": "c-library",
@@ -546,6 +546,7 @@
     "epoll_wait/epoll_wait02": "timing",
     "execve/execve05": "slow-start",
     "futex/futex_wait05": "timing",
+    "munmap/munmap04": "many-regions",
     "nanosleep/nanosleep01": "timing",
     "poll/poll02": "timing",
     "prctl/prctl09": "timing",
