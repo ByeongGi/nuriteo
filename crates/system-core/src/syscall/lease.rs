@@ -72,6 +72,7 @@ impl Cx<'_> {
             return Err(Errno::EACCES);
         }
         let inode = self.vfs.canon(id);
+        self.end_overdue_leases(self.host.monotonic());
         let held = self.lease_at(file);
         if kind == Kind::None {
             self.vfs.leases.remove(held.ok_or(Errno::EAGAIN)?);
@@ -89,11 +90,12 @@ impl Cx<'_> {
         match held {
             Some(at) => {
                 let lease = &mut self.vfs.leases[at];
-                lease.kind = kind;
-                // An open that waits for it to be a read lease has what it waits for.
-                if lease.breaking.is_some_and(|(to, _)| to == kind) {
-                    lease.breaking = None;
+                // The open that waits conflicts with anything but what it asked for.
+                if lease.breaking.is_some_and(|(to, _)| to != kind) {
+                    return Err(Errno::EAGAIN);
                 }
+                lease.kind = kind;
+                lease.breaking = None;
                 self.woken.push(WaitKey::Lock(inode));
             }
             None => {
@@ -110,6 +112,18 @@ impl Cx<'_> {
             }
         }
         Ok(0)
+    }
+
+    /// Makes the leases whose holders took too long what they were to become.
+    fn end_overdue_leases(&mut self, now: Timespec) {
+        self.vfs.leases.retain_mut(|lease| match lease.breaking {
+            Some((to, Some(at))) if at <= now => {
+                lease.kind = to;
+                lease.breaking = None;
+                to != Kind::None
+            }
+            _ => true,
+        });
     }
 
     /// Whether the file is open in a way a new lease of `kind` conflicts with: for writing
@@ -155,15 +169,7 @@ impl Cx<'_> {
                 },
             )),
         };
-        // Those whose holders took too long are what they were to become.
-        self.vfs.leases.retain_mut(|lease| match lease.breaking {
-            Some((to, Some(at))) if at <= now => {
-                lease.kind = to;
-                lease.breaking = None;
-                to != Kind::None
-            }
-            _ => true,
-        });
+        self.end_overdue_leases(now);
         let mut told = Vec::new();
         let mut waits = None;
         for lease in &mut self.vfs.leases {

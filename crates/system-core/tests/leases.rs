@@ -120,6 +120,8 @@ fn an_open_waits_for_the_lease_to_be_given_up() {
     assert!(matches!(waits, SysOutcome::Blocked));
     assert!(told(&mut session));
     assert_eq!(leased(&mut session, fd), NONE);
+    // To be a read lease again is no answer to a writer.
+    assert_eq!(lease(&mut session, fd, READ), errno(Errno::EAGAIN));
     session.close(fd);
     assert!(finished(&mut session).is_some_and(|fd| fd >= 0));
 }
