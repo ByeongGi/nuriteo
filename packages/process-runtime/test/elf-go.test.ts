@@ -13,7 +13,7 @@ import { SYSCALL_FLAGS } from "../../protocol/src/syscall-abi.ts";
 import { requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
 import { alpineRoot, GO_ROOT } from "../../../tooling/elf/toolchain.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
-import { asRoot, bootMachine, drain, installRoot, shutdown, spawn, wait, type Machine } from "./harness.ts";
+import { asRoot, bootMachine, drain, explain, installRoot, shutdown, spawn, wait, type Machine } from "./harness.ts";
 
 const { at: AT, open: O } = SYSCALL_FLAGS;
 const encoder = new TextEncoder();
@@ -200,6 +200,8 @@ try {
   console.log(
     `  ok Go: the toolchain compiles the runtime and a program, the program runs its goroutines, and gofmt formats (${Math.round(performance.now() - started)} ms)`
   );
+} catch (failure) {
+  throw await explain(machine, failure);
 } finally {
   await shutdown(machine);
 }

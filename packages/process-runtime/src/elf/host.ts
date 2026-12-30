@@ -169,8 +169,6 @@ const CLOCK_REALTIME = 0;
 const CLOCK_MONOTONIC = 1;
 const PR_GET_PDEATHSIG = 2;
 const PR_GET_CHILD_SUBREAPER = 37;
-const PR_SET_NAME = 15;
-const PR_GET_NAME = 16;
 /** `TASK_COMM_LEN`: the bytes of a thread's name and its zero byte. */
 const COMM_SIZE = 16;
 const PR_SET_SECCOMP = 22;
@@ -1930,6 +1928,37 @@ function ioctl(host: ElfHost): number {
   );
 }
 
+/**
+ * The `prctl` options that are calls of their own in the kernel, whose `prctl` lacks them: the
+ * name they take or give is in the memory of the program.
+ */
+const PRCTL_CALLS: readonly (readonly [name: string, option: number, call: (host: ElfHost) => number])[] = [
+  [
+    "PR_SET_NAME",
+    15,
+    (host) => {
+      // The kernel takes what comes before a zero byte.
+      const name = host.cstring(host.ptr(1)).subarray(0, COMM_SIZE);
+      return host.invoke(NR.nuriteo_set_comm, [input(name), name.length]);
+    }
+  ],
+  [
+    "PR_GET_NAME",
+    16,
+    (host) => {
+      const at = host.span(host.ptr(1), COMM_SIZE);
+      const name = host.take(NR.nuriteo_get_comm, [output(COMM_SIZE), COMM_SIZE]);
+      at.fill(0);
+      at.set(name);
+      return 0;
+    }
+  ]
+];
+const PRCTLS = new Map(PRCTL_CALLS.map(([, option, call]) => [option, call]));
+
+/** The names of the `prctl` options done here, for the table of what is supported. */
+export const ELF_PRCTLS: readonly string[] = PRCTL_CALLS.map(([name]) => name);
+
 /** Reads `length` bytes of `fd` from `offset` into memory at `addr`; what the file does not have stays zero. */
 function loadFile(host: ElfHost, fd: number, offset: number, addr: number, length: number): void {
   for (let done = 0; done < length;) {
@@ -3585,18 +3614,8 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     NR.prctl,
     (host) => {
       const option = host.int(0);
-      if (option === PR_SET_NAME) {
-        // The name is in the memory of the program: the kernel takes what comes before a zero byte.
-        const name = host.cstring(host.ptr(1)).subarray(0, COMM_SIZE);
-        return host.invoke(NR.nuriteo_set_comm, [input(name), name.length]);
-      }
-      if (option === PR_GET_NAME) {
-        const at = host.span(host.ptr(1), COMM_SIZE);
-        const name = host.take(NR.nuriteo_get_comm, [output(COMM_SIZE), COMM_SIZE]);
-        at.fill(0);
-        at.set(name);
-        return 0;
-      }
+      const naming = PRCTLS.get(option);
+      if (naming !== undefined) return naming(host);
       if (option === PR_GET_PDEATHSIG || option === PR_GET_CHILD_SUBREAPER) {
         // The kernel returns the value; Linux stores it where the second argument points.
         const at = host.fields(host.ptr(1), 4);
