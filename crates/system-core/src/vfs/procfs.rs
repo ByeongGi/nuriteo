@@ -508,6 +508,14 @@ impl ProcNode {
         matches!(self, Self::Fixed(fixed) if fixed.path().starts_with("/proc/sys/"))
     }
 
+    /// The process it is about.
+    pub(crate) fn process(self) -> Option<Pid> {
+        match self {
+            Self::Pid(pid, _) => Some(pid),
+            _ => None,
+        }
+    }
+
     /// What a write to this file under `/proc/sys` changes; `None` for one that takes none.
     pub(crate) fn changes(self) -> Option<Change> {
         let Self::Fixed(fixed) = self else {
@@ -687,6 +695,20 @@ impl Walker<'_> {
         Rc::clone(&reader.expect("init lives").pid_ns)
     }
 
+    /// The inode number of `node`: another for each process that has an id in turn. Its number
+    /// is above the 22 bits of the id, and in the low half too: programs keep an inode in an
+    /// `int`.
+    fn proc_ino(&self, node: ProcNode) -> u64 {
+        let generation = match node {
+            ProcNode::Pid(pid, _) => self.tasks.get(pid).map_or(0, |process| process.generation),
+            _ => 0,
+        };
+        {
+            let generation = u64::from(generation & 0x1ff);
+            node.ino() ^ (generation << 54) ^ (generation << 8)
+        }
+    }
+
     fn process(&self, pid: Pid) -> Option<&Process> {
         self.tasks.get(pid)
     }
@@ -749,7 +771,7 @@ impl Walker<'_> {
             blocks: 0,
             blksize: 1024,
             rdev: DevNumber::NONE,
-            ino: node.ino(),
+            ino: self.proc_ino(node),
             mount: self.vfs.mount_of(super::Vnode::Proc(node)),
             atime: boot,
             mtime: boot,
@@ -843,7 +865,7 @@ impl Walker<'_> {
     pub(super) fn proc_list(&self, node: ProcNode) -> Vec<DirEntry> {
         let entry = |node: ProcNode| DirEntry {
             name: node.name(),
-            ino: node.ino(),
+            ino: self.proc_ino(node),
             kind: node.kind(),
         };
         match node {

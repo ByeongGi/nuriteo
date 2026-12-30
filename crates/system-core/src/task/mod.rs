@@ -371,6 +371,9 @@ impl JobReport {
 
 #[derive(Debug)]
 pub(crate) struct Process {
+    /// Which of the processes of its id it is: 0 while no id was given twice, and then a
+    /// number no other process has.
+    pub(crate) generation: u32,
     pub(crate) pid: Pid,
     pub(crate) parent: Pid,
     pub(crate) pgid: Pid,
@@ -560,6 +563,8 @@ pub(crate) struct Tasks {
     processes: BTreeMap<Pid, Process>,
     tasks: BTreeMap<TaskId, Task>,
     next: u32,
+    /// The ids given since `wrapped`, each of which something may have had before.
+    reuses: u32,
     /// The settings of the system under `/proc/sys`.
     pub(crate) settings: Settings,
     /// Ids were given up to the highest, or from one that was asked for, so one that comes
@@ -596,6 +601,7 @@ impl Tasks {
             processes: BTreeMap::new(),
             tasks: BTreeMap::new(),
             next: 1,
+            reuses: 0,
             settings: Settings::default(),
             wrapped: false,
             unsupported: unsupported::Log::default(),
@@ -620,6 +626,7 @@ impl Tasks {
         tasks.processes.insert(
             pid,
             Process {
+                generation: 0,
                 pid,
                 parent: Pid::NONE,
                 pgid: pid,
@@ -677,6 +684,9 @@ impl Tasks {
             while self.names(self.next) {
                 self.next += 1;
             }
+        }
+        if self.wrapped {
+            self.reuses += 1;
         }
         let pid = Pid(self.next);
         self.next += 1;
@@ -744,6 +754,7 @@ impl Tasks {
         from.children.push(pid);
         from.pid_ns_children.admit(pid.0);
         let process = Process {
+            generation: self.reuses,
             pid,
             parent,
             pgid: from.pgid,

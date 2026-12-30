@@ -9208,6 +9208,36 @@
       ],
       "ret": "count",
       "retName": "bytes"
+    },
+    {
+      "name": "nuriteo_asleep",
+      "nr": 32787,
+      "extension": true,
+      "status": "implemented",
+      "doc": "tells the kernel that the calling thread sleeps where the kernel does not see it, in a futex wait of its runner (asleep 1), or that it runs again (0): /proc shows the state, and the sleep is no CPU time. A runner asks only for a wait that lasts",
+      "args": [
+        {
+          "name": "asleep",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_task",
+      "nr": 32788,
+      "extension": true,
+      "status": "implemented",
+      "doc": "for task 0, the id of the calling thread that every PID namespace has in common; for such an id, whether that thread is still there (1) or not (0). A runner asks it of a waiter on a futex processes share that does not answer",
+      "args": [
+        {
+          "name": "task",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "pid"
     }
   ]
 }

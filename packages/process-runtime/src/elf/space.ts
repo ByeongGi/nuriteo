@@ -11,6 +11,7 @@
  * when one of them is mapped over, unmapped or made writable, or when the program says it
  * wrote code: every thread's translations are stale then.
  */
+import { Waiters, waitersSize } from "./waiters.ts";
 
 export const PAGE = 4096;
 
@@ -145,14 +146,11 @@ const HELD = 17;
 const GUARD = 18;
 /** Whether a thread of the process has a seccomp mode, so that calls are brought to it first. */
 const SCREENED = 19;
-/**
- * Counts of futex wakes, by address: a waiter that was between two looks at the clock when a
- * wake came finds its count changed. Addresses share counts, which wakes a waiter early at
- * worst, as a futex waiter must expect.
- */
-const WAKES = 20;
-const WAKE_COUNTS = 256;
-const RANGES = WAKES + WAKE_COUNTS;
+/** Who waits on the futexes of the process's own memory (elf/waiters.ts). */
+const WAITERS = 20;
+/** More threads than a process has, and room for some that wait on many futexes at once. */
+const WAITERS_SIZE = waitersSize(2048);
+const RANGES = WAITERS + WAITERS_SIZE;
 /**
  * Ranges each set can hold. A set this fragmented takes a program that maps thousands of
  * regions and frees every other one; `mmap` then fails with no room.
@@ -175,6 +173,8 @@ export class Space {
   readonly #limit: number;
   readonly #state: Int32Array;
   readonly #words: Uint32Array;
+  /** Who waits on the futexes of the process's own memory. */
+  readonly waiters: Waiters;
   /** Where the bits of the code pages end. */
   readonly #codeEnd: number;
   readonly #mapped = new Ranges();
@@ -194,16 +194,7 @@ export class Space {
     const buffer = state ?? new SharedArrayBuffer(this.#codeEnd * 4);
     this.#state = new Int32Array(buffer);
     this.#words = new Uint32Array(buffer);
-  }
-
-  /** How many wakes the futex at `addr`, or one that shares its count, has had. */
-  wakes(addr: number): number {
-    return Atomics.load(this.#state, WAKES + ((addr >>> 2) & (WAKE_COUNTS - 1)));
-  }
-
-  /** Counts a wake of the futex at `addr`, before its waiters are told. */
-  noteWake(addr: number): void {
-    Atomics.add(this.#state, WAKES + ((addr >>> 2) & (WAKE_COUNTS - 1)), 1);
+    this.waiters = new Waiters(() => this.#state, WAITERS, WAITERS_SIZE);
   }
 
   /** Times a translator of any thread made several translated units one. */

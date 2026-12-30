@@ -6,7 +6,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 243 |
+| implemented | 245 |
 | enosys | 76 |
 | not_planned | 6 |
 
@@ -33,6 +33,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x8010 | `nuriteo_set_comm` | implemented | prctl PR_SET_NAME, whose name is in the memory of the caller: names the calling thread with the first 15 bytes of name. The name of a process, which /proc/<pid>/comm, stat and status read, is that of its first thread |
 | 0x8011 | `nuriteo_get_comm` | implemented | prctl PR_GET_NAME: writes the name of the calling thread and a zero byte to buf and returns the bytes written; ERANGE when buf is too short |
 | 0x8012 | `nuriteo_uring_take` | implemented | the collecting half of io_uring_enter: waits until the ring has as many completions as the low half of want says, or for the timeout, which is relative, and writes up to as many as its high half says to out, each with the output of its frame, after 12 bytes: the operations still running, the completions left, and the size the first of them needs when out was too small for it. Returns the bytes written |
+| 0x8013 | `nuriteo_asleep` | implemented | tells the kernel that the calling thread sleeps where the kernel does not see it, in a futex wait of its runner (asleep 1), or that it runs again (0): /proc shows the state, and the sleep is no CPU time. A runner asks only for a wait that lasts |
+| 0x8014 | `nuriteo_task` | implemented | for task 0, the id of the calling thread that every PID namespace has in common; for such an id, whether that thread is still there (1) or not (0). A runner asks it of a waiter on a futex processes share that does not answer |
 
 ## Linux calls
 

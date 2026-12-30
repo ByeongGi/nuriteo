@@ -4,11 +4,11 @@ use super::{Cx, SysResult, count};
 use crate::abi::signal as sig;
 use crate::abi::{ClockId, Errno, Gid, Sysinfo, Timespec, Timeval, Timezone, Tms, Utsname};
 use crate::identity;
-use crate::task::Pid;
 use crate::task::caps::cap;
 use crate::task::control::Target;
 use crate::task::settings::{Setting, numbers};
 use crate::task::signal::{Signal, info};
+use crate::task::{Pid, TaskId};
 use crate::time::ticks;
 use crate::vfs::Change;
 
@@ -153,6 +153,29 @@ impl Cx<'_> {
             SYSLOG_CONSOLE_LEVEL if !(1..=8).contains(&buf.len()) => Err(Errno::EINVAL),
             SYSLOG_SIZE_BUFFER => Ok(LOG_BUFFER),
             _ => Ok(0),
+        }
+    }
+
+    /// The thread waits in its runner, or runs again: as a call that is parked, to `/proc`,
+    /// the CPU clock and the load averages.
+    pub(super) fn asleep(&mut self, asleep: bool) -> SysResult {
+        let now = self.host.monotonic();
+        self.tasks.count_load(now);
+        let clock = &mut self.me_mut().cpu;
+        if asleep {
+            clock.park(now);
+        } else {
+            clock.resume(now);
+        }
+        Ok(0)
+    }
+
+    /// The id of the calling thread, the same in every PID namespace, or whether the thread
+    /// with such an id is still there.
+    pub(super) fn task_lives(&mut self, task: i32) -> SysResult {
+        match u32::try_from(task).map_err(|_| Errno::EINVAL)? {
+            0 => Ok(i64::from(self.task.as_u32())),
+            id => Ok(i64::from(self.tasks.task(TaskId::from_raw(id)).is_some())),
         }
     }
 

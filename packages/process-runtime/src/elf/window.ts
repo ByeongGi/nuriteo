@@ -24,6 +24,7 @@ import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_NUMBERS as NR } from "../../../protocol/src/syscall-abi.ts";
 import type { ElfHost } from "./host.ts";
 import { PAGE, pageUp } from "./space.ts";
+import { Waiters } from "./waiters.ts";
 
 /** The guest address of the arena's first byte, and the bytes of it: crates/rv64-emu's `WINDOW`. */
 export const WINDOW = 2 ** 36;
@@ -33,8 +34,8 @@ export const WINDOW_HIGH = WINDOW / 2 ** 32;
 /** Bytes of the set of pages held: a bit for each page of the window. */
 const HELD_BYTES = WINDOW_SIZE / PAGE / 8;
 const WASM_PAGE = 65_536;
-/** The arena's first page is the runners': counts of futex wakes, as `Space.noteWake` keeps for the process. */
-const WAKE_COUNTS = PAGE / 4;
+/** The arena's first page is the runners': who waits on the futexes of the window. */
+const WAITERS_SIZE = PAGE / 4;
 
 /** Whether `addr` is in the window. */
 export const inWindow = (addr: number): boolean => addr >= WINDOW && addr < WINDOW + WINDOW_SIZE;
@@ -44,10 +45,13 @@ export class Window {
   readonly #host: ElfHost;
   #bytes: Uint8Array | undefined;
   #words: Int32Array | undefined;
+  /** Who waits on the futexes of the window, of any process. */
+  readonly waiters: Waiters;
 
   constructor(arena: WebAssembly.Memory | undefined, host: ElfHost) {
     this.#arena = arena;
     this.#host = host;
+    this.waiters = new Waiters(() => this.words, 0, WAITERS_SIZE, (task) => host.lives(task));
   }
 
   /** False on a host that gave no arena: nothing is shared there. */
@@ -182,14 +186,5 @@ export class Window {
     this.#mark(page, pages, false);
     this.#host.invoke(NR.nuriteo_shared_unmap, [page, pages]);
     return 0;
-  }
-
-  /** How many wakes the futex at `addr`, or one that shares its count, has had: any process's. */
-  wakes(addr: number): number {
-    return Atomics.load(this.words, ((addr - WINDOW) / 4) % WAKE_COUNTS);
-  }
-
-  noteWake(addr: number): void {
-    Atomics.add(this.words, ((addr - WINDOW) / 4) % WAKE_COUNTS, 1);
   }
 }

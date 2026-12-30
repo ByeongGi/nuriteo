@@ -667,7 +667,7 @@ impl Cx<'_> {
             }
             _ => return Err(Errno::EBADF),
         };
-        if self.tasks.get(pid).is_none() {
+        if self.tasks.get(pid).is_none() || self.outlived(&file) {
             return Err(Errno::ESRCH);
         }
         // Once it ended, its number names it only until it is waited for.

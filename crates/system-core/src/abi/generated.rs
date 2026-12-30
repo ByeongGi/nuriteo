@@ -666,6 +666,10 @@ pub mod nr {
     pub const NURITEO_GET_COMM: u32 = 0x8011;
     /// `nuriteo_uring_take` (extension).
     pub const NURITEO_URING_TAKE: u32 = 0x8012;
+    /// `nuriteo_asleep` (extension).
+    pub const NURITEO_ASLEEP: u32 = 0x8013;
+    /// `nuriteo_task` (extension).
+    pub const NURITEO_TASK: u32 = 0x8014;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -1019,6 +1023,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_SET_COMM => ("nuriteo_set_comm", Status::Implemented, true),
         nr::NURITEO_GET_COMM => ("nuriteo_get_comm", Status::Implemented, true),
         nr::NURITEO_URING_TAKE => ("nuriteo_uring_take", Status::Implemented, true),
+        nr::NURITEO_ASLEEP => ("nuriteo_asleep", Status::Implemented, true),
+        nr::NURITEO_TASK => ("nuriteo_task", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -7314,6 +7320,20 @@ pub struct NuriteoUringTakeArgs<'f> {
     pub timeout: Option<Timespec>,
 }
 
+/// Arguments of `nuriteo_asleep`.
+#[derive(Debug)]
+pub struct NuriteoAsleepArgs {
+    /// `asleep` argument.
+    pub asleep: i32,
+}
+
+/// Arguments of `nuriteo_task`.
+#[derive(Debug)]
+pub struct NuriteoTaskArgs {
+    /// `task` argument.
+    pub task: i32,
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -7893,6 +7913,10 @@ pub enum Syscall<'f> {
     NuriteoGetComm(NuriteoGetCommArgs<'f>),
     /// `nuriteo_uring_take` (0x8012).
     NuriteoUringTake(NuriteoUringTakeArgs<'f>),
+    /// `nuriteo_asleep` (0x8013).
+    NuriteoAsleep(NuriteoAsleepArgs),
+    /// `nuriteo_task` (0x8014).
+    NuriteoTask(NuriteoTaskArgs),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -8145,6 +8169,8 @@ impl Syscall<'_> {
             Self::NuriteoSetComm(_) => nr::NURITEO_SET_COMM,
             Self::NuriteoGetComm(_) => nr::NURITEO_GET_COMM,
             Self::NuriteoUringTake(_) => nr::NURITEO_URING_TAKE,
+            Self::NuriteoAsleep(_) => nr::NURITEO_ASLEEP,
+            Self::NuriteoTask(_) => nr::NURITEO_TASK,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -9280,6 +9306,12 @@ pub(super) fn decode_args<'f>(
             want: a[2],
             out: r.output(a[3], len(a[4]))?,
             timeout: if a[5] == 0 { None } else { Some(Timespec::decode(r.input(a[5], Timespec::SIZE as u64)?)) },
+        }),
+        nr::NURITEO_ASLEEP => Syscall::NuriteoAsleep(NuriteoAsleepArgs {
+            asleep: sint(a[0]),
+        }),
+        nr::NURITEO_TASK => Syscall::NuriteoTask(NuriteoTaskArgs {
+            task: sint(a[0]),
         }),
         other => Syscall::Unimplemented(other),
     })

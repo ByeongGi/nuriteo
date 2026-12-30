@@ -34,6 +34,8 @@ import { inWindow, Window, WINDOW } from "./window.ts";
 import type { Machine } from "./machine.ts";
 import { PAGE, pageUp } from "./space.ts";
 import type { Space } from "./space.ts";
+import { ANY_BIT } from "./waiters.ts";
+import type { Wait, Waiters } from "./waiters.ts";
 
 const { at: AT, open: O, signal: SIG, ioctl: IOCTL } = SYSCALL_FLAGS;
 
@@ -83,6 +85,8 @@ const THREAD_START_MS = 30_000;
  * 30 ms. A stop costs a few microseconds, a hundred times a second for each waiting thread.
  */
 const FUTEX_SLICE_MS = 10;
+/** How long a futex wait sleeps at first, before it does what a long one needs. */
+const QUICK_WAIT_MS = 2;
 
 /** A call that fails without reaching the kernel. */
 class Fault {
@@ -165,6 +169,8 @@ const ROBUST_LIMIT = 2048;
 const FUTEX_WAIT_BITSET = 9;
 const FUTEX_WAKE_BITSET = 10;
 const FUTEX_CLOCK_REALTIME = 256;
+/** What a table of waiters knows the futex at `addr` by: the window's has its own (elf/waiters.ts). */
+const futexKey = (addr: number): number => (inWindow(addr) ? addr - WINDOW : addr) | 0;
 const CLOCK_REALTIME = 0;
 const CLOCK_MONOTONIC = 1;
 const PR_GET_PDEATHSIG = 2;
@@ -345,6 +351,7 @@ export class ElfHost {
   robustList = 0;
   /** This thread's task id, once asked. */
   #tid = 0;
+  #task = 0;
   /** The calls the kernel lacks that this thread was already told of. */
   readonly #reported = new Set<number>();
   /** The block of a thread's hart, to give back when it ends; 0 for the first thread. */
@@ -406,8 +413,7 @@ export class ElfHost {
     const cell = clearTid === 0 ? undefined : this.cell(clearTid);
     if (cell !== undefined) {
       Atomics.store(cell.words, cell.index, 0);
-      this.noteWake(clearTid);
-      Atomics.notify(cell.words, cell.index, 1);
+      this.waiters(clearTid).wake(futexKey(clearTid), 1);
     }
     if (this.#process.thread) {
       // Nothing of the emulator is on the hart's stack here: `run` has returned.
@@ -459,9 +465,8 @@ export class ElfHost {
         const old = Atomics.load(words, index);
         if ((old & FUTEX_TID) !== tid) return;
         if (Atomics.compareExchange(words, index, old, (old & FUTEX_WAITERS) | FUTEX_OWNER_DIED) !== old) continue;
-        this.noteWake(addr);
         // A plain futex wakes one waiter; those of a priority-inheritance futex all look again.
-        Atomics.notify(words, index, entry % 2 === 0 ? 1 : undefined);
+        this.waiters(addr).wake(futexKey(addr), entry % 2 === 0 ? 1 : Number.POSITIVE_INFINITY);
         return;
       }
     };
@@ -574,14 +579,30 @@ export class ElfHost {
     return addr < PAGE || addr + 4 > this.machine.size ? undefined : { words: this.machine.words, index: addr / 4 };
   }
 
-  /** How many wakes the futex at `addr` has had, from this process or, in shared memory, any. */
-  wakes(addr: number): number {
-    return inWindow(addr) ? this.window.wakes(addr) : this.space.wakes(addr);
+  /** Who waits on the futex at `addr` and its like: threads of this process or, in shared memory, any. */
+  waiters(addr: number): Waiters {
+    return inWindow(addr) ? this.window.waiters : this.space.waiters;
   }
 
-  noteWake(addr: number): void {
-    if (inWindow(addr)) this.window.noteWake(addr);
-    else this.space.noteWake(addr);
+  /** This thread's id as every PID namespace has it, for the futexes processes share. */
+  get task(): number {
+    if (this.#task === 0) this.#task = this.#ask(NR.nuriteo_task, 0);
+    return this.#task;
+  }
+
+  /** Whether the thread that `task` gave as its id is still there. */
+  lives(task: number): boolean {
+    return this.#ask(NR.nuriteo_task, task) !== 0;
+  }
+
+  /** Tells the kernel that this thread sleeps where the kernel does not see it, or runs again. */
+  asleep(asleep: boolean): void {
+    this.#ask(NR.nuriteo_asleep, asleep ? 1 : 0);
+  }
+
+  /** A call of the runner's own, made at once. */
+  #ask(nr: number, arg: number): number {
+    return this.#process.raw.invoke(nr, [arg], (result) => result.value);
   }
 
   /**
@@ -2461,14 +2482,48 @@ function millisUntil(host: ElfHost, addr: number, absolute: number | undefined):
 }
 
 /**
+ * Sleeps until a wake picks one of `waits` and returns which, or the errno a futex wait ends
+ * with; the entries are given back. It stops each `slice` milliseconds to see whether a signal
+ * came. The kernel is told of a wait once `FUTEX_SLICE_MS` of it went by, and again when it
+ * ends: `/proc` then says that the thread sleeps, and its time is no CPU time. A wait that is
+ * over sooner, as most are, costs no call.
+ */
+function sleepOn(host: ElfHost, waits: readonly Wait[], time: number, slice: number): number {
+  const first = waits[0] as Wait;
+  let [left, slept, told] = [time, 0, false];
+  let ended = -ERRNO.ETIMEDOUT;
+  try {
+    while (left > 0 && !waits.some((wait) => wait.waiters.woken(wait))) {
+      if (host.process.pending()) {
+        ended = -ERRNO.EINTR;
+        break;
+      }
+      const wait = Math.min(left, slice);
+      first.waiters.sleep(first, wait);
+      left -= wait;
+      slept += wait;
+      if (slept < FUTEX_SLICE_MS || told || left <= 0 || first.waiters.woken(first)) continue;
+      host.asleep(true);
+      told = true;
+    }
+  } finally {
+    // A wake that came as the time ran out or with the signal is this wait's: it ends with that.
+    for (const [index, wait] of waits.entries()) {
+      if (wait.waiters.leave(wait) && ended < 0) ended = index;
+    }
+    if (told) host.asleep(false);
+  }
+  return ended;
+}
+
+/**
  * Futexes are words of the memory every thread of the process shares, so waiting and waking
- * are the engine's, without the kernel. A wait stops every `FUTEX_SLICE_MS` to see whether a
- * signal came; it then ends with `EINTR`, and the handler runs before the program looks again.
+ * are the engine's, without the kernel; elf/waiters.ts has who waits. A wait stops every
+ * `FUTEX_SLICE_MS` to see whether a signal came; it then ends with `EINTR`, and the handler
+ * runs before the program looks again.
  *
  * As on Linux a wait ends by a wake, its time, or a signal, and not because the word changed:
- * a thread left waiting on a word that something else now uses stays asleep. A wake that
- * comes while the waiter is between two stops is not lost: wakes are counted by address
- * (`Space.noteWake`), and the waiter looks at the count when it stops.
+ * a thread left waiting on a word that something else now uses stays asleep.
  */
 function futex(host: ElfHost): number {
   const [addr, op, value] = [host.ptr(0), host.int(1), host.int(2)];
@@ -2476,17 +2531,24 @@ function futex(host: ElfHost): number {
   if (addr % 4 !== 0) return -ERRNO.EINVAL;
   host.span(addr, 4);
   const { words, index } = host.cell(addr) ?? fail(ERRNO.EFAULT);
+  const [waiters, key] = [host.waiters(addr), futexKey(addr)];
+  // The bits a wait is for, which only the calls with a set of them say.
+  const bits = command === FUTEX_WAIT_BITSET || command === FUTEX_WAKE_BITSET ? host.int(5) : ANY_BIT;
+  if (bits === 0) return -ERRNO.EINVAL;
   if (command === FUTEX_WAKE || command === FUTEX_WAKE_BITSET) {
-    host.noteWake(addr);
-    return Atomics.notify(words, index, host.uint(2));
+    // As on Linux, the count is looked at after a waiter was woken.
+    return waiters.wake(key, Math.max(value, 1), bits);
   }
   if (command === FUTEX_REQUEUE || command === FUTEX_CMP_REQUEUE) {
-    if (value < 0 || host.int(3) < 0) return -ERRNO.EINVAL;
+    const [moves, to] = [host.int(3), host.ptr(4)];
+    if (value < 0 || moves < 0 || to % 4 !== 0) return -ERRNO.EINVAL;
+    host.span(to, 4);
     if (command === FUTEX_CMP_REQUEUE && Atomics.load(words, index) !== host.int(5)) return -ERRNO.EAGAIN;
-    // The waiters that should move to the other futex are woken instead; each finds what it
-    // waited for still held and waits again, which a futex waiter must be ready for.
-    host.noteWake(addr);
-    return Atomics.notify(words, index);
+    const woken = waiters.wake(key, value);
+    // Between a futex of the process and one that processes share nobody can be moved: those
+    // are woken, find what they waited for held, and wait again.
+    if (host.waiters(to) !== waiters) return woken + waiters.wake(key, moves);
+    return woken + waiters.move(key, futexKey(to), moves);
   }
   if (command === FUTEX_LOCK_PI || command === FUTEX_TRYLOCK_PI) return lockPi(host, addr, command === FUTEX_LOCK_PI);
   if (command === FUTEX_UNLOCK_PI) {
@@ -2494,12 +2556,11 @@ function futex(host: ElfHost): number {
     if ((old & FUTEX_TID) !== host.tid) return -ERRNO.EPERM;
     // Whoever waits takes the futex itself when it looks again, and leaves the mark of waiters on it.
     Atomics.store(words, index, 0);
-    host.noteWake(addr);
-    Atomics.notify(words, index);
+    waiters.wake(key, Number.POSITIVE_INFINITY);
     return 0;
   }
   if (command !== FUTEX_WAIT && command !== FUTEX_WAIT_BITSET) return -ERRNO.ENOSYS;
-  const wakes = host.wakes(addr);
+  // Most waits that find the word changed do at once.
   if (Atomics.load(words, index) !== value) return -ERRNO.EAGAIN;
   // FUTEX_WAIT's time is a length, FUTEX_WAIT_BITSET's a point on the clock the flag names.
   const timeout = host.ptr(3);
@@ -2508,18 +2569,27 @@ function futex(host: ElfHost): number {
     timeout === 0
       ? Number.POSITIVE_INFINITY
       : millisUntil(host, timeout, command === FUTEX_WAIT_BITSET ? clock : undefined);
-  for (let expected = value, first = true; ; first = false) {
-    if (left <= 0) return -ERRNO.ETIMEDOUT;
-    if (host.process.pending()) return -ERRNO.EINTR;
-    const slice = Math.min(left, FUTEX_SLICE_MS);
-    const ended = Atomics.wait(words, index, expected, slice);
-    if (ended === "ok" || host.wakes(addr) !== wakes) return 0;
-    // The word changed between the look at it and the wait: at the start that is `EAGAIN`.
-    if (ended === "not-equal" && first) return -ERRNO.EAGAIN;
-    if (ended === "timed-out") left -= slice;
-    // Whatever the word holds by now, the wait goes on: only a wake ends it.
-    expected = Atomics.load(words, index);
+  const wait = enter(host, addr, bits);
+  if (wait === undefined) return 0;
+  // A wake that already picked this wait is for a change it did not see.
+  if (Atomics.load(words, index) !== value) return waiters.leave(wait) ? 0 : -ERRNO.EAGAIN;
+  // Most waits are over soon, and are spared what a long one needs.
+  if (left >= FUTEX_SLICE_MS && !host.process.pending()) {
+    waiters.sleep(wait, QUICK_WAIT_MS);
+    if (waiters.done(wait)) return 0;
+    left -= QUICK_WAIT_MS;
   }
+  return Math.min(sleepOn(host, [wait], left, FUTEX_SLICE_MS), 0);
+}
+
+/**
+ * Starts to wait on the futex at `addr`. With more waiters than there is room for this only
+ * takes a moment: the program is told that it was woken, looks, and waits again.
+ */
+function enter(host: ElfHost, addr: number, bits = ANY_BIT): Wait | undefined {
+  const wait = host.waiters(addr).enter(futexKey(addr), bits, inWindow(addr) ? host.task : 0);
+  if (wait === undefined) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+  return wait;
 }
 
 /**
@@ -2550,10 +2620,15 @@ function lockPi(host: ElfHost, addr: number, wait: boolean): number {
     if (marked !== old && Atomics.compareExchange(words, index, old, marked) !== old) continue;
     // The time is a point on the realtime clock.
     const left = timeout === 0 ? Number.POSITIVE_INFINITY : millisUntil(host, timeout, CLOCK_REALTIME);
-    if (left <= 0) return -ERRNO.ETIMEDOUT;
-    if (host.process.pending()) return -ERRNO.EINTR;
+    const entry = enter(host, addr);
     waited = true;
-    Atomics.wait(words, index, marked, Math.min(left, FUTEX_SLICE_MS));
+    if (entry === undefined) continue;
+    if (Atomics.load(words, index) !== marked) {
+      entry.waiters.leave(entry);
+      continue;
+    }
+    const ended = sleepOn(host, [entry], left, FUTEX_SLICE_MS);
+    if (ended < 0) return ended;
   }
 }
 
@@ -3187,15 +3262,14 @@ const WAITV_SLICE_MS = 1;
 
 /**
  * `futex_waitv`: waits until one of several futexes is woken and returns which. A worker can
- * sleep on one address only, so this sleeps on the first for a moment at a time and looks at
- * the counts of wakes of all of them. A wake of an address that shares a count with one of
- * them ends the wait too, as a waiter must expect.
+ * sleep on one address only, so this sleeps on the entry of the first for a moment at a time
+ * and looks at all of them.
  */
 function futexWaitv(host: ElfHost): number {
   const [at, count, flags, timeout, clock] = [host.ptr(0), host.uint(1), host.uint(2), host.ptr(3), host.int(4)];
   if (flags !== 0 || at === 0 || count === 0 || count > FUTEX_WAITV.most) return -ERRNO.EINVAL;
   if (timeout !== 0 && clock !== CLOCK_REALTIME && clock !== CLOCK_MONOTONIC) return -ERRNO.EINVAL;
-  const waiters: { addr: number; value: number; wakes: number; words: Int32Array; index: number }[] = [];
+  const futexes: { addr: number; value: number; words: Int32Array; index: number }[] = [];
   for (let index = 0; index < count; index += 1) {
     const entry = host.fields(at + index * FUTEX_WAITV.size, FUTEX_WAITV.size);
     const [value, addr, how] = [entry.getBigUint64(0, true), entry.getBigUint64(8, true), entry.getUint32(16, true)];
@@ -3204,21 +3278,24 @@ function futexWaitv(host: ElfHost): number {
     if (word % 4 !== 0 || value >> 32n !== 0n) return -ERRNO.EINVAL;
     host.span(word, 4);
     const cell = host.cell(word) ?? fail(ERRNO.EFAULT);
-    waiters.push({ addr: word, value: Number(value) | 0, wakes: host.wakes(word), ...cell });
+    futexes.push({ addr: word, value: Number(value) | 0, ...cell });
   }
-  if (waiters.some(({ words, index, value }) => Atomics.load(words, index) !== value)) return -ERRNO.EAGAIN;
-  let left = timeout === 0 ? Number.POSITIVE_INFINITY : millisUntil(host, timeout, clock);
-  const first = waiters[0] as { words: Int32Array; index: number };
-  for (;;) {
-    const woken = waiters.findIndex(({ addr, wakes }) => host.wakes(addr) !== wakes);
-    if (woken >= 0) return woken;
-    if (left <= 0) return -ERRNO.ETIMEDOUT;
-    if (host.process.pending()) return -ERRNO.EINTR;
-    const slice = Math.min(left, WAITV_SLICE_MS);
-    // Whatever the first word holds, this only sleeps: the counts say whether a wake came.
-    Atomics.wait(first.words, first.index, Atomics.load(first.words, first.index), slice);
-    left -= slice;
+  const left = timeout === 0 ? Number.POSITIVE_INFINITY : millisUntil(host, timeout, clock);
+  const waits: Wait[] = [];
+  for (const { addr } of futexes) {
+    const wait = enter(host, addr);
+    if (wait !== undefined) waits.push(wait);
+    else {
+      for (const entered of waits) entered.waiters.leave(entered);
+      return 0;
+    }
   }
+  if (futexes.some(({ words, index, value }) => Atomics.load(words, index) !== value)) {
+    let woken = -ERRNO.EAGAIN;
+    for (const [index, wait] of waits.entries()) if (wait.waiters.leave(wait)) woken = index;
+    return woken;
+  }
+  return sleepOn(host, waits, left, count === 1 ? FUTEX_SLICE_MS : WAITV_SLICE_MS);
 }
 
 const text = new TextDecoder();

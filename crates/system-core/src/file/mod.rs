@@ -273,6 +273,8 @@ pub(crate) struct OpenFile {
     /// Set where the Landlock domain of the opener denied truncating the file: `ftruncate`
     /// through this description is refused, whoever holds it.
     pub(crate) no_truncate: Cell<bool>,
+    /// For a file about a process in `/proc`, which of the processes of that id it was.
+    pub(crate) generation: u32,
     pub(crate) kind: FileKind,
 }
 

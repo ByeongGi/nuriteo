@@ -2,7 +2,7 @@
 //! exit, wait, process groups, and sessions.
 
 use super::{CallResult, Cx, Stop, SysResult, count};
-use crate::abi::{Errno, Fd, Mode, Rlimit, Rusage, Siginfo, Timespec, rlimit, wait};
+use crate::abi::{Errno, Fd, Mode, Rlimit, Rusage, Siginfo, Timespec, open, rlimit, wait};
 use crate::file::FileKind;
 use crate::task::caps::cap;
 use crate::task::control::child_info;
@@ -212,18 +212,21 @@ impl Cx<'_> {
         {
             return Err(Errno::EINVAL.into());
         }
+        // A pidfd that was opened not to block does not here either.
+        let mut nonblock = false;
         let select = match u32::try_from(idtype) {
             Ok(wait::P_ALL) => Select::Any,
             Ok(wait::P_PID) if id > 0 => Select::Pid(Pid::new(id.cast_unsigned())),
             Ok(wait::P_PGID) if id == 0 => Select::Group(self.proc().pgid),
             Ok(wait::P_PGID) if id > 0 => Select::Group(Pid::new(id.cast_unsigned())),
-            Ok(wait::P_PIDFD) => match &self
-                .file(Fd::new(u32::try_from(id).map_err(|_| Errno::EBADF)?))?
-                .kind
-            {
-                FileKind::PidFd(process) => Select::Pid(process.borrow().pid),
-                _ => return Err(Errno::EBADF.into()),
-            },
+            Ok(wait::P_PIDFD) => {
+                let file = self.file(Fd::new(u32::try_from(id).map_err(|_| Errno::EBADF)?))?;
+                nonblock = file.flags.get().has(open::O_NONBLOCK);
+                match &file.kind {
+                    FileKind::PidFd(process) => Select::Pid(process.borrow().pid),
+                    _ => return Err(Errno::EBADF.into()),
+                }
+            }
             _ => return Err(Errno::EINVAL.into()),
         };
         let consume = if options & wait::WNOWAIT == 0 {
@@ -234,6 +237,7 @@ impl Cx<'_> {
         let found = match self.wait_child(select, options, consume)? {
             Some(found) => Some(found),
             None if options & wait::WNOHANG != 0 => None,
+            None if nonblock => return Err(Errno::EAGAIN.into()),
             None => return Err(Stop::Block(vec![WaitKey::ChildOf(self.pid)])),
         };
         if let Some(out) = infop {

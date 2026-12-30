@@ -462,6 +462,8 @@ impl Cx<'_> {
             }
             Syscall::OpenByHandleAt(a) => cx.open_by_handle_at(a.mount_fd, a.handle, a.flags),
             Syscall::NuriteoSetComm(a) => cx.set_comm(a.name),
+            Syscall::NuriteoAsleep(a) => cx.asleep(a.asleep != 0),
+            Syscall::NuriteoTask(a) => cx.task_lives(a.task),
             Syscall::NuriteoGetComm(a) => cx.get_comm(a.buf),
             Syscall::NuriteoUnsupported(a) => cx.unsupported(a.kind, a.number, a.args),
             Syscall::PerfEventOpen(a) => {
@@ -704,7 +706,11 @@ impl Cx<'_> {
         let DirFd::Fd(fd) = dirfd else {
             return Ok(self.proc().cwd);
         };
-        let node = self.file_raw(fd)?.kind.vnode();
+        let file = self.file_raw(fd)?;
+        if self.outlived(&file) {
+            return Err(Errno::ENOENT);
+        }
+        let node = file.kind.vnode();
         if require == Require::Directory && !self.walker().attr(node).is_dir() {
             return Err(Errno::ENOTDIR);
         }
@@ -747,6 +753,22 @@ impl Cx<'_> {
         self.resolve_at(dirfd, path, follow)
     }
 
+    /// Which of the processes of its id the one that `node` is about is; 0 for another file.
+    fn generation(&self, node: Vnode) -> u32 {
+        let about = match node {
+            Vnode::Proc(node) => node.process(),
+            _ => None,
+        };
+        about
+            .and_then(|pid| self.tasks.get(pid))
+            .map_or(0, |process| process.generation)
+    }
+
+    /// Whether `file` is about a process in `/proc` that is gone and whose id another has.
+    fn outlived(&self, file: &OpenFile) -> bool {
+        file.generation != self.generation(file.kind.vnode())
+    }
+
     fn install(&mut self, kind: FileKind, flags: OpenFlags, cloexec: Cloexec) -> SysResult {
         let node = kind.vnode();
         // Root goes past the limit, so that it can still raise it.
@@ -760,6 +782,7 @@ impl Cx<'_> {
             flags: Cell::new(flags),
             offset: Cell::new(0),
             no_truncate: Cell::new(false),
+            generation: self.generation(node),
             kind,
         });
         let limit = self.fd_limit();
