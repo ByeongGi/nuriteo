@@ -378,6 +378,11 @@ impl Cx<'_> {
     pub(super) fn sigtake(&mut self, out: &mut [u8]) -> SysResult {
         let task = self.task;
         let Some(delivery) = self.sys().take(task) else {
+            // No signal, and a handler that no signal has: the runner is to call
+            // `nuriteo_trace`.
+            if self.sys().owes(task) {
+                out[..8].copy_from_slice(&1u64.to_le_bytes());
+            }
             return Ok(0);
         };
         NuriteoSignal {
@@ -621,7 +626,7 @@ impl Cx<'_> {
             Some(theirs) if !ended => theirs,
             _ => return Err(Errno::ESRCH),
         };
-        self.may_look_into(theirs.cred)?;
+        self.may_access(theirs.cred)?;
         let file = Rc::clone(&theirs.fds.get(target)?.file);
         let limit = self.fd_limit();
         let entry = FdEntry {
@@ -634,7 +639,7 @@ impl Cx<'_> {
 
     /// Linux's `ptrace_may_access` of a process that runs as `them`: root, or the user it runs
     /// as and was started as.
-    pub(super) fn may_look_into(&self, them: Cred) -> Result<(), Errno> {
+    pub(super) fn may_access(&self, them: Cred) -> Result<(), Errno> {
         let me = self.cred();
         let same = me.uid == them.uid && me.uid == them.ruid && me.uid == them.suid;
         if same || me.can(cap::SYS_PTRACE) {

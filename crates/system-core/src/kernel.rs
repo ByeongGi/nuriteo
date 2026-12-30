@@ -158,7 +158,8 @@ impl Kernel {
             !self.waits.is_parked(task, slot),
             "{task:?} submitted to its busy {slot:?} slot"
         );
-        let outcome = match self.run(task, slot, frame, CallState::fresh()) {
+        let state = self.resumed_state(task, slot, &frame);
+        let outcome = match self.run(task, slot, frame, state) {
             Ran::Reply(reply, _) => SysOutcome::Done(reply),
             Ran::Parked => SysOutcome::Blocked,
             Ran::Gone => SysOutcome::Exited,
@@ -446,11 +447,14 @@ impl Kernel {
         if !self.tasks.has_room() {
             return None;
         }
+        let pid = self.tasks.task(sibling)?.pid;
+        // The host names the first thread; a traced one that makes a thread says so before.
+        let sibling = self.sys().cloner(pid).unwrap_or(sibling);
         let entry = self.tasks.task(sibling)?;
         if !entry.sched.may_start() {
             return None;
         }
-        let (pid, mask, seccomp) = (entry.pid, entry.mask, entry.seccomp.clone());
+        let (mask, seccomp) = (entry.mask, entry.seccomp.clone());
         let (landlock, comm) = (entry.landlock.clone(), entry.comm.clone());
         let (sched, slack) = (entry.sched.inherited(), entry.slack.inherited());
         let uts = std::rc::Rc::clone(&entry.uts);
@@ -466,6 +470,7 @@ impl Kernel {
         made.slack = slack;
         made.uts = uts;
         made.ipc = ipc;
+        self.sys().cloned(sibling, thread);
         Some(thread)
     }
 
@@ -583,6 +588,42 @@ impl Kernel {
         }
     }
 
+    /// What the call in `frame` starts from: where it was when it is one that was interrupted
+    /// for its thread to stop for a tracer. Any other call gives that one up.
+    fn resumed_state(&mut self, task: TaskId, slot: Slot, frame: &[u8]) -> CallState {
+        if self.tasks.trace.is_idle() || slot != Slot::Sync {
+            return CallState::fresh();
+        }
+        if let Some(state) = self.tasks.trace.again(task, frame) {
+            return state;
+        }
+        let number = crate::abi::raw_call(frame).0;
+        // What a runner calls between the two.
+        let between = [
+            nr::NURITEO_SIGTAKE,
+            nr::NURITEO_TRACE,
+            nr::NURITEO_SECCOMP,
+            nr::NURITEO_UNSUPPORTED,
+        ];
+        if !between.contains(&number)
+            && let Some(state) = self.tasks.trace.forsake(task)
+        {
+            self.finish_state(task, state, None);
+        }
+        CallState::fresh()
+    }
+
+    /// Whether a call that would wait is cut short for its thread to stop for a tracer or to
+    /// serve its memory.
+    fn yields(&mut self, task: TaskId, number: u32) -> bool {
+        if self.tasks.trace.is_idle() {
+            return false;
+        }
+        // The runner that fills a mapping is quick, and a stopped thread waits in the first.
+        let waits = [nr::NURITEO_TRACE, nr::NURITEO_SHARED_MAP];
+        !waits.contains(&number) && self.sys().owes(task) && self.sys().may_suspend(task)
+    }
+
     /// Runs one attempt of a call.
     ///
     /// A call that would wait while its task has a signal for a handler runs once more as
@@ -594,7 +635,8 @@ impl Kernel {
             .pid_of(task)
             .and_then(|pid| self.tasks.get(pid))
             .is_some_and(|process| process.life == Life::Stopped);
-        if stopped {
+        // A traced thread stops where its tracer sees it, and not in a call.
+        if stopped && !self.tasks.trace.is_traced(task) && !self.sys().owes(task) {
             self.park(task, slot, frame, state, Vec::new());
             return Ran::Parked;
         }
@@ -605,7 +647,37 @@ impl Kernel {
             result = self.attempt(task, &mut frame, &mut state).0;
         }
         let op = matches!(slot, Slot::Op(_));
-        if !op && matches!(result, Err(Stop::Block(_))) && self.sys().catchable(task).is_some() {
+        let asks = matches!(
+            number,
+            nr::PTRACE | nr::PROCESS_VM_READV | nr::PROCESS_VM_WRITEV | nr::NURITEO_TRACE
+        );
+        if !op && matches!(result, Err(Stop::Block(_))) && self.yields(task, number) {
+            if asks {
+                self.tasks.trace.withdraw(task);
+                state = CallState::fresh();
+            }
+            let ret = match state.resume {
+                Resume::Written { done } if done > 0 => {
+                    i64::try_from(done).expect("byte counts fit in i64")
+                }
+                Resume::Submitted { count } if count > 0 => 0,
+                // The entries of a ring are taken by now: the call is not made again.
+                _ if number == nr::NURITEO_URING_TAKE => errno_ret(Errno::EINTR),
+                _ => {
+                    let ret = self.tasks.trace.suspend(task, number, frame.clone(), state);
+                    set_frame_ret(&mut frame, ret);
+                    return Ran::Reply(Reply::new(task, slot, ret, frame), None);
+                }
+            };
+            self.finish_state(task, state, None);
+            set_frame_ret(&mut frame, ret);
+            return Ran::Reply(Reply::new(task, slot, ret, frame), None);
+        }
+        if !op
+            && !asks
+            && matches!(result, Err(Stop::Block(_)))
+            && self.sys().catchable(task).is_some()
+        {
             state.interrupted = true;
             state.parked = true;
             result = self.attempt(task, &mut frame, &mut state).0;
@@ -624,6 +696,7 @@ impl Kernel {
                 // The entries it took are taken: it returns with no completions.
                 Resume::Submitted { count } if count > 0 => 0,
                 Resume::Fresh
+                | Resume::Asked
                 | Resume::Written { .. }
                 | Resume::Connecting
                 | Resume::Submitted { .. } => {

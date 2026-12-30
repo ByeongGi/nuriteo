@@ -10,9 +10,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 | 받는 것 | 호출 수 |
 |---|---|
-| 커널 | 232 |
+| 커널 | 235 |
 | 실행기 | 37 |
-| 없음 | 53 |
+| 없음 | 50 |
 
 ## 시스템 콜
 
@@ -135,7 +135,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 114 | `clock_getres` | 커널 |  |
 | 115 | `clock_nanosleep` | 커널 |  |
 | 116 | `syslog` | 커널 | the kernel log: one line written at boot. Reading all of it and asking its size are for anyone, the rest for CAP_SYSLOG. A read that would wait for a message returns 0 |
-| 117 | `ptrace` | 없음 |  |
+| 117 | `ptrace` | 커널 | the requests of ptrace but for the ones that step the processor, which are EIO as on riscv64. data is the bytes the fourth argument points to, or its own eight bytes when it is a number (a signal, options, the word of POKEDATA); what a request gives back is written to out, and the call returns how many bytes that is. For GETREGSET and SETREGSET addr is the note type and the bytes are the register set of riscv64. A request for the memory of the traced thread waits until its runner answers it |
 | 118 | `sched_setparam` | 커널 | keeps the priority of a thread under its policy. Linux passes it in a sched_param |
 | 119 | `sched_setscheduler` | 커널 | keeps the policy and priority of a thread; real-time policies are for root. Linux passes the priority in a sched_param |
 | 120 | `sched_getscheduler` | 커널 | the policy of a thread |
@@ -274,8 +274,8 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 267 | `syncfs` | 커널 |  |
 | 268 | `setns` | 커널 | fd is a file of /proc/<pid>/ns (nstype 0 or its kind) or a pidfd (nstype the CLONE_NEW* flags to join); needs CAP_SYS_ADMIN. Joining a UTS, an IPC or a mount namespace changes the names, the IPC objects and the mounts the caller sees; joining a PID namespace, which must be the caller's own or one below it, is where its children start. The others are the ones every thread is in |
 | 269 | `sendmmsg` | 실행기 |  |
-| 270 | `process_vm_readv` | 없음 |  |
-| 271 | `process_vm_writev` | 없음 |  |
+| 270 | `process_vm_readv` | 커널 | one span of the call: reads up to len bytes at addr of the memory of process pid, fewer when what follows is not mapped, EFAULT when nothing is. The runner of that process answers, so the call waits for it; a process that runs no riscv64 program is EPERM. The caller's runner makes the lists of spans into such calls |
+| 271 | `process_vm_writev` | 커널 | one span of the call: writes up to 4096 of the bytes of data at addr of the memory of process pid, as process_vm_readv reads |
 | 272 | `kcmp` | 커널 | whether two threads have the same of what `type` says (KCMP_*): 0 for the same, else 1 or 2 for an order. KCMP_FILE compares the open files of descriptor idx1 of the one and idx2 of the other; the rest compare what threads of a process share. KCMP_EPOLL_TFD is EOPNOTSUPP, as of a kernel built without epoll's half of it |
 | 273 | `finit_module` | 없음 |  |
 | 274 | `sched_setattr` | 실행기 |  |

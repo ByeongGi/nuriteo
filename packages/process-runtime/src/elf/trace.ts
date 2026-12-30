@@ -1,0 +1,248 @@
+/**
+ * The runner's half of `ptrace`: at each point where Linux could stop a thread the runner of a
+ * traced one calls the kernel with the thread's registers, and the call returns when the thread
+ * may go on (task/ptrace.rs). The memory of the program is here and not in the kernel, so what a
+ * tracer, or `process_vm_readv`, asks of it comes as the answer of that call.
+ */
+import type { CallResult } from "../../../protocol/src/kernel-channel/client-slot.ts";
+import { input, output } from "../../../protocol/src/kernel-channel/frame.ts";
+import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
+import { ERRNO, SYSCALL_NUMBERS as NR } from "../../../protocol/src/syscall-abi.ts";
+import type { ElfHost } from "./host.ts";
+import { PAGE } from "./space.ts";
+
+/** Where the thread is, as `nuriteo_trace` takes it. */
+export const POINT = { check: 0, entry: 1, exit: 2, exiting: 3, clone: 4 } as const;
+const SERVED = 5;
+
+/** What the kernel answers: the low two bits, and the two flags above them. */
+const NEXT = { mask: 3, read: 1, write: 2, registers: 4, untraced: 8 } as const;
+/** The reply: an address and a length, and then registers or the bytes to write. */
+const REPLY = { size: 4112, length: 8, data: 16 } as const;
+const REGISTERS = 528;
+
+/**
+ * What a call that was cut short returns for the thread to stop or to run a handler, as inside
+ * Linux: the call is made again, unless a handler ran. After one, `sys` is made again when the
+ * handler has `SA_RESTART`, `intr` always, and the other two are `EINTR`.
+ */
+export const RESTART = { sys: 512, intr: 513, noHandler: 514, block: 516 } as const;
+const RESTARTS: ReadonlySet<number> = new Set(Object.values(RESTART));
+
+/** Whether `error` says that the call is to be made again. */
+export function restarts(error: unknown): error is SyscallError {
+  return error instanceof SyscallError && RESTARTS.has(error.errno);
+}
+
+/** Ends a wait of the runner's own as the kernel ends one of its. */
+export function cutShort(nr: number, how: number): never {
+  throw new SyscallError(nr, how);
+}
+
+export class Tracing {
+  readonly #host: ElfHost;
+  /** Whether the kernel is to be told of each point. */
+  active = false;
+
+  constructor(host: ElfHost) {
+    this.#host = host;
+  }
+
+  /** The thread is at `point`; returns when it may go on, with the registers its tracer left. */
+  at(point: number, value = 0): void {
+    const { machine } = this.#host;
+    let answer = this.#tell(point, value, machine.state.slice(0, REGISTERS));
+    for (;;) {
+      const { next, addr, length, data } = answer;
+      if ((next & NEXT.mask) === NEXT.read) {
+        const bytes = this.#read(addr, length);
+        answer = this.#tell(SERVED, bytes.byteLength, bytes);
+      } else if ((next & NEXT.mask) === NEXT.write) {
+        answer = this.#tell(SERVED, this.#write(addr, data.subarray(0, length)), new Uint8Array(0));
+      } else {
+        if ((next & NEXT.registers) !== 0) machine.state.set(data.subarray(0, REGISTERS));
+        if ((next & NEXT.untraced) !== 0) this.active = false;
+        return;
+      }
+    }
+  }
+
+  #tell(op: number, value: number, state: Uint8Array): Answer {
+    const args = [op, value, input(state), state.byteLength, output(REPLY.size)];
+    return this.#host.process.raw.invoke(NR.nuriteo_trace, args, (result: CallResult): Answer => {
+      const reply = result.outputs[0];
+      if (result.value === 0 || reply === undefined) return GO;
+      const head = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
+      return {
+        next: result.value,
+        addr: Number(head.getBigUint64(0, true)),
+        length: Number(head.getBigUint64(REPLY.length, true)),
+        data: reply.slice(REPLY.data)
+      };
+    });
+  }
+
+  /** The bytes at `addr`, up to the first page that is not mapped. */
+  #read(addr: number, length: number): Uint8Array {
+    const bytes = new Uint8Array(length);
+    const done = this.#pages(addr, length, (at, size) => bytes.set(this.#host.span(at, size), at - addr));
+    return bytes.subarray(0, done);
+  }
+
+  #write(addr: number, data: Uint8Array): number {
+    const host = this.#host;
+    return this.#pages(addr, data.byteLength, (at, size) => {
+      if (at < host.machine.size) host.space.changing(at, at + size);
+      host.put(at, data.subarray(at - addr, at - addr + size));
+    });
+  }
+
+  /** Runs `work` on the part of each page of a range that is mapped; how many bytes those are. */
+  #pages(addr: number, length: number, work: (at: number, size: number) => void): number {
+    let done = 0;
+    while (done < length) {
+      const at = addr + done;
+      const size = Math.min(PAGE - (at % PAGE), length - done);
+      if (!Number.isSafeInteger(at) || !this.#host.mapped(at, size)) break;
+      work(at, size);
+      done += size;
+    }
+    return done;
+  }
+}
+
+type Answer = { readonly next: number; readonly addr: number; readonly length: number; readonly data: Uint8Array };
+
+const GO: Answer = { next: 0, addr: 0, length: 0, data: new Uint8Array(0) };
+
+const REQUEST = {
+  traceme: 0,
+  peektext: 1,
+  peekdata: 2,
+  geteventmsg: 0x4201,
+  getsiginfo: 0x4202,
+  setsiginfo: 0x4203,
+  getregset: 0x4204,
+  setregset: 0x4205,
+  getSyscallInfo: 0x420e
+} as const;
+const SIGINFO = 128;
+const IOVEC = 16;
+/** Room for what a request gives back, the largest being a register set. */
+const RESULT = 512;
+
+/** `ptrace`: what the fourth argument points to becomes bytes, and what comes back is written there. */
+export function ptrace(host: ElfHost): number {
+  const [request, pid] = [host.long(0), host.int(1)];
+  const ask = (addr: number | bigint, data: Uint8Array): Uint8Array =>
+    host.take(NR.ptrace, [request, pid, addr, input(data), data.byteLength, output(RESULT)]);
+  const word = new Uint8Array(8);
+  new DataView(word.buffer).setBigUint64(0, BigInt.asUintN(64, host.machine.x(REG_DATA)), true);
+  switch (request) {
+    case REQUEST.traceme:
+      ask(0, word);
+      host.tracing.active = true;
+      return 0;
+    case REQUEST.peektext:
+    case REQUEST.peekdata:
+    case REQUEST.geteventmsg:
+    case REQUEST.getsiginfo:
+      host.put(host.ptr(3), ask(host.wide(2), word));
+      return 0;
+    case REQUEST.setsiginfo:
+      ask(host.wide(2), host.span(host.ptr(3), SIGINFO));
+      return 0;
+    case REQUEST.getregset:
+    case REQUEST.setregset: {
+      const vector = host.fields(host.ptr(3), IOVEC);
+      const at = host.address(vector.getBigUint64(0, true));
+      const length = Number(vector.getBigUint64(8, true));
+      if (request === REQUEST.setregset) {
+        ask(host.wide(2), host.span(at, Math.min(length, RESULT)).slice());
+        return 0;
+      }
+      const set = ask(host.wide(2), word);
+      const given = Math.min(length, set.byteLength);
+      host.put(at, set.subarray(0, given));
+      host.fields(host.ptr(3), IOVEC).setBigUint64(8, BigInt(given), true);
+      return 0;
+    }
+    case REQUEST.getSyscallInfo: {
+      const info = ask(host.wide(2), word);
+      host.put(host.ptr(3), info.subarray(0, Math.min(host.count(2), info.byteLength)));
+      return info.byteLength;
+    }
+    default:
+      ask(host.wide(2), word);
+      return 0;
+  }
+}
+
+/** The register of the fourth argument. */
+const REG_DATA = 13;
+
+const VECTORS = 1024;
+/** The most bytes one call of the kernel's moves. */
+const MOVES = { read: 1 << 16, write: 1 << 12 } as const;
+
+type Piece = { readonly addr: number; readonly length: number };
+
+function pieces(host: ElfHost, at: number, count: number, own: boolean): Piece[] {
+  const vectors = host.fields(at, count * IOVEC);
+  return Array.from({ length: count }, (_, index) => {
+    const base = vectors.getBigUint64(index * IOVEC, true);
+    // An address of the other process is not looked at until it is used.
+    const addr = own ? host.address(base) : Number(base);
+    const length = Number(vectors.getBigInt64(index * IOVEC + 8, true));
+    if (length < 0) throw new SyscallError(NR.process_vm_readv, ERRNO.EINVAL);
+    return { addr, length };
+  });
+}
+
+/** `process_vm_readv` and `process_vm_writev`: the two lists of spans as calls of one span each. */
+export function processVm(host: ElfHost, writes: boolean): number {
+  const [pid, count, theirCount] = [host.int(0), host.count(2), host.count(4)];
+  if (host.long(5) !== 0 || count > VECTORS || theirCount > VECTORS) return -ERRNO.EINVAL;
+  const mine = pieces(host, host.ptr(1), count, true);
+  const theirs = pieces(host, host.ptr(3), theirCount, false);
+  const own = pid === host.tid || pid === host.invoke(NR.getpid, []);
+  const move = (at: number, addr: number, length: number): number => {
+    if (own) {
+      if (!host.mapped(addr, length)) return -ERRNO.EFAULT;
+      if (writes) host.put(addr, host.span(at, length).slice());
+      else host.put(at, host.span(addr, length).slice());
+      return length;
+    }
+    if (writes) return host.invoke(NR.process_vm_writev, [pid, addr, input(host.span(at, length)), length]);
+    host.span(at, length);
+    const out = { addr: at, length, written: "ret", unit: 1 } as const;
+    return host.invoke(NR.process_vm_readv, [pid, addr, output(length), length], [out]);
+  };
+  let done = 0;
+  let [local, used] = [0, 0];
+  for (const { addr, length } of theirs) {
+    for (let from = 0; from < length;) {
+      const piece = mine[local];
+      if (piece === undefined) return done;
+      if (used === piece.length) {
+        [local, used] = [local + 1, 0];
+        continue;
+      }
+      const size = Math.min(length - from, piece.length - used, writes ? MOVES.write : MOVES.read);
+      let moved: number;
+      try {
+        moved = move(piece.addr + used, addr + from, size);
+      } catch (error) {
+        // What was moved is moved.
+        if (done > 0 && error instanceof SyscallError && error.constructor === SyscallError) return done;
+        throw error;
+      }
+      if (moved < 0) return done > 0 ? done : moved;
+      done += moved;
+      from += moved;
+      used += moved;
+      if (moved < size) return done;
+    }
+  }
+  return done;
+}

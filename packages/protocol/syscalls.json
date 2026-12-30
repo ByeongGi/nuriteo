@@ -5175,7 +5175,50 @@
     {
       "name": "ptrace",
       "nr": 117,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the requests of ptrace but for the ones that step the processor, which are EIO as on riscv64. data is the bytes the fourth argument points to, or its own eight bytes when it is a number (a signal, options, the word of POKEDATA); what a request gives back is written to out, and the call returns how many bytes that is. For GETREGSET and SETREGSET addr is the note type and the bytes are the register set of riscv64. A request for the memory of the traced thread waits until its runner answers it",
+      "args": [
+        {
+          "name": "request",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "pid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "data",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "data"
+        },
+        {
+          "name": "out",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 512
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "count",
+      "retName": "size"
     },
     {
       "name": "sched_setparam",
@@ -8050,12 +8093,69 @@
     {
       "name": "process_vm_readv",
       "nr": 270,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "one span of the call: reads up to len bytes at addr of the memory of process pid, fewer when what follows is not mapped, EFAULT when nothing is. The runner of that process answers, so the call waits for it; a process that runs no riscv64 program is EPERM. The caller's runner makes the lists of spans into such calls",
+      "args": [
+        {
+          "name": "pid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len"
+          },
+          "written": "ret"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "process_vm_writev",
       "nr": 271,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "one span of the call: writes up to 4096 of the bytes of data at addr of the memory of process pid, as process_vm_readv reads",
+      "args": [
+        {
+          "name": "pid",
+          "type": "pid",
+          "dir": "in"
+        },
+        {
+          "name": "addr",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "data",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "data"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "kcmp",
@@ -9498,8 +9598,52 @@
       "retName": "bytes"
     },
     {
-      "name": "nuriteo_asleep",
+      "name": "nuriteo_trace",
       "nr": 32787,
+      "extension": true,
+      "status": "implemented",
+      "doc": "what the runner of a thread others trace or read calls at the points where Linux could stop it: op says which (0 between instructions, 1 before a system call, 2 after it, 3 before it ends with value as its wait status, 4 about to clone with value as the flags, 5 the answer to a request with value as its result), state is the registers of the thread as the runner keeps them, or for op 5 the bytes read. The call waits while the thread is stopped. In its low two bits it returns what the runner does next: 0 go on, 1 read memory, 2 write memory, and then call with op 5; reply has the address and the length, and the bytes to write. Bit 2 is set when reply has registers the tracer changed, bit 3 when no one traces the thread any more. nuriteo_sigtake says that the thread has a reason to call: it returns 0 with 1 as the handler",
+      "args": [
+        {
+          "name": "op",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "value",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "state",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "state"
+        },
+        {
+          "name": "reply",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 4112
+          },
+          "written": "all"
+        }
+      ],
+      "ret": "count",
+      "retName": "next"
+    },
+    {
+      "name": "nuriteo_asleep",
+      "nr": 32788,
       "extension": true,
       "status": "implemented",
       "doc": "tells the kernel that the calling thread sleeps where the kernel does not see it, in a futex wait of its runner (asleep 1), or that it runs again (0): /proc shows the state, and the sleep is no CPU time. A runner asks only for a wait that lasts",
@@ -9514,7 +9658,7 @@
     },
     {
       "name": "nuriteo_task",
-      "nr": 32788,
+      "nr": 32789,
       "extension": true,
       "status": "implemented",
       "doc": "for task 0, the id of the calling thread that every PID namespace has in common; for such an id, whether that thread is still there (1) or not (0). A runner asks it of a waiter on a futex processes share that does not answer",
@@ -9529,7 +9673,7 @@
     },
     {
       "name": "nuriteo_locked",
-      "nr": 32789,
+      "nr": 32790,
       "extension": true,
       "status": "implemented",
       "doc": "tells the kernel that the caller's runner has bytes of its program's memory locked (mlock), for VmLck; memory is never paged out, so to be locked is only to be counted. more is 1 when the program asked for more to be locked, which one without CAP_IPC_LOCK may do up to RLIMIT_MEMLOCK (ENOMEM), and not at all when that is 0 (EPERM)",
@@ -9549,7 +9693,7 @@
     },
     {
       "name": "nuriteo_set_deadline",
-      "nr": 32790,
+      "nr": 32791,
       "extension": true,
       "status": "implemented",
       "doc": "sched_setattr with SCHED_DEADLINE: keeps the runtime, deadline and period in nanoseconds of a thread, once Linux would have found them right (EINVAL) and room on the CPUs for them (EBUSY). It is for one with CAP_SYS_NICE. reset is 1 for SCHED_FLAG_RESET_ON_FORK",
@@ -9584,7 +9728,7 @@
     },
     {
       "name": "nuriteo_get_deadline",
-      "nr": 32791,
+      "nr": 32792,
       "extension": true,
       "status": "implemented",
       "doc": "the runtime, deadline and period of a SCHED_DEADLINE thread for sched_getattr; zeros for any other policy",

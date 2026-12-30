@@ -480,6 +480,38 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 - 닫히면 기다리던 연산은 버려진다. 태스크가 끝나면 그 태스크가 제출한 연산도 버려진다.
 - 검증: 커널 테스트(`tests/uring.rs`), 시스템 콜을 직접 부르는 픽스처(`threads uring`, Linux의 출력과 비교), Alpine 루트에서 gcc로 liburing에 링크한 프로그램(`elf-root.test.ts`).
 
+### 6.15 ptrace
+
+`ptrace`, `process_vm_readv`, `process_vm_writev`가 있다(`syscall/ptrace.rs`, `task/ptrace.rs`, ELF 호스트의 `elf/trace.ts`). Alpine의 `strace`가 그대로 돈다. 대상은 riscv64 프로그램이다.
+
+**멈추는 곳.** 커널은 프로그램의 레지스터도 메모리도 보지 못한다. 그래서 추적받는 스레드는 스스로 커널에 온다. 그 스레드의 호스트가 멈출 수 있는 자리마다 `nuriteo_trace`를 레지스터와 함께 부르고, 그 호출이 돌아올 때까지 멈춰 있다.
+
+- 자리는 다섯이다. 명령 사이(시그널을 보는 곳), 시스템 콜에 들어갈 때, 나올 때, `exit`과 `exit_group`의 직전, `clone`과 `fork`의 직전이다. 커널이 그 자리에서 멈출지 정한다. `PTRACE_CONT`로 가는 스레드는 시스템 콜 자리에서 바로 돌아온다.
+- 추적받지 않는 스레드는 그 호출을 하지 않는다. 호스트의 깃발(`tracing.active`) 하나와 커널의 빈 표(`Tasks.trace`)를 보는 것이 비용의 전부다. 추적이 시작되면 커널이 시그널이 왔을 때와 같은 깃발을 올리고, 호스트가 `nuriteo_sigtake`에서 "추적자가 기다린다"는 답을 받아 자기 깃발을 켠다.
+- 기다리던 시스템 콜은 끊고 나와서 멈춘다. Linux 안에서처럼 `ERESTARTSYS`(512), `ERESTARTNOHAND`(514), `ERESTART_RESTARTBLOCK`(516)이 추적자에게 보이고, 스레드가 다시 가면 같은 호출을 한다. 커널이 그 호출의 상태를 들고 있으므로 남은 시간이 이어진다.
+
+**레지스터와 메모리.** 레지스터는 멈출 때 커널에 와 있어서 `GETREGSET`, `SETREGSET`, `GET_SYSCALL_INFO`는 커널이 답한다. 바뀐 레지스터는 `nuriteo_trace`의 답으로 돌아간다. 메모리는 부탁한다. `PEEKDATA`, `POKEDATA`, `process_vm_*`는 상대 스레드의 호출에 "이 주소를 읽어라(써라)"는 답을 주고, 상대의 호스트가 그 일을 한 뒤 다시 부르면 기다리던 쪽이 결과를 받는다. `process_vm_*`는 멈추지 않은 프로세스에도 되고, 이때는 상대가 명령 사이에서 잠깐 답한다. 한 번에 읽는 것은 64 KiB, 쓰는 것은 4 KiB이고 긴 것은 나누어 한다.
+
+**요청.** `TRACEME`, `ATTACH`, `SEIZE`, `INTERRUPT`, `LISTEN`, `DETACH`, `CONT`, `SYSCALL`, `KILL`, `SETOPTIONS`, `GETEVENTMSG`, `GETSIGINFO`, `SETSIGINFO`, `GETREGSET`과 `SETREGSET`(`NT_PRSTATUS`, `NT_PRFPREG`), `PEEKTEXT`, `PEEKDATA`, `POKETEXT`, `POKEDATA`, `GET_SYSCALL_INFO`다. 옵션은 `TRACESYSGOOD`, `TRACEFORK`, `TRACEVFORK`, `TRACEVFORKDONE`, `TRACECLONE`, `TRACEEXEC`, `TRACEEXIT`, `EXITKILL`이다.
+
+- 스레드마다 따로 추적받는다. 멈춤은 `wait4`와 `waitid`로 추적자에게 가고, 부모가 따로 있으면 끝난 상태는 추적자가 본 다음 부모가 받는다.
+- 추적할 수 있는 것은 같은 사용자의 프로세스이거나 `CAP_SYS_PTRACE`가 있을 때다. 멈추지 않은 스레드에 하는 요청은 `ESRCH`다. 멈춘 스레드도 `SIGKILL`에는 끝난다.
+- 추적자가 끝나면 추적은 풀리고, `EXITKILL`이 있으면 대상이 `SIGKILL`로 끝난다.
+- `/proc/<pid>/status`에 `TracerPid`와 `t (tracing stop)`이 보인다.
+
+**없는 것과 Linux와 다른 것.**
+
+- `PTRACE_SINGLESTEP`은 `EIO`다. riscv64 Linux에도 없다. `GETREGS`와 `PEEKUSER`도 `EIO`다.
+- `PTRACE_O_TRACESECCOMP`는 `EINVAL`이다. `strace --seccomp-bpf`는 필터 없이 돈다고 알리고 그대로 간다.
+- 중단점(`ebreak`)과 코어 덤프는 아직 다루지 않는다. gdb는 시험하지 않았다.
+- riscv64가 아닌 프로그램(내장 명령, Node, WASI)은 추적할 수 없다(`EPERM`).
+- 추적자는 스레드가 아니라 프로세스다. 한 프로세스의 어느 스레드나 요청할 수 있다.
+- 끊겼다 이어진 `nanosleep`은 `restart_syscall`이 아니라 제 이름으로 보인다. `epoll_pwait`처럼 Linux에서 `EINTR`이 되는 호출도 다시 한다.
+- `vfork`의 부모는 자식을 기다리지 않으므로 `VFORK_DONE`이 바로 온다.
+- `process_vm_writev`는 읽기 전용 쪽에도 쓴다.
+
+검증은 커널 테스트(`crates/system-core/tests/ptrace.rs`), 픽스처(`threads ptrace`, Linux의 출력과 비교), Alpine 루트의 `strace`(`elf-root.test.ts`: 파이프라인을 `-f`로, `-c`, 자는 프로세스에 `-p`, 호출을 실패시키는 `-e inject`), LTP의 `ptrace`와 `cma` 테스트(`docs/design/ltp.md`)다.
+
 ## 7. 전송
 
 ### 7.1 채널 배치

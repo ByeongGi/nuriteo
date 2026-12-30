@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1353 |
 | 빌드한 것 | 1350 |
-| 통과 | 908 |
-| 해당 없음 | 317 |
-| 실패 | 114 |
+| 통과 | 918 |
+| 해당 없음 | 312 |
+| 실패 | 109 |
 | 견주지 않음 | 11 |
 
-해당 없는 것을 빼면 1033개 가운데 908개(88%)가 통과한다.
+해당 없는 것을 빼면 1038개 가운데 918개(88%)가 통과한다.
 
 ### 3.1 실패
 
@@ -47,7 +47,6 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 12 | `mapped-files` | 파일과 공유 메모리의 매핑이 실행기의 것이라 늘거나 옮겨지지 않고, pagemap과 `MADV_WIPEONFORK`가 없다. `mincore`는 모든 페이지가 올라와 있다고 한다 |
 | 9 | `loop-devices` | loop 장치가 읽기 전용이고 `/sys/block`에 없다 |
 | 8 | `clone-kinds` | 스레드와 프로세스 사이의 `clone`(메모리나 디스크립터만 나누기), `SIGCHLD`가 아닌 종료 시그널이 없다 |
-| 6 | `ptrace` | `ptrace`가 없다 |
 | 5 | `fanotify` | fanotify의 일부가 없다 |
 | 5 | `many-processes` | `fork`가 메모리를 복사하므로 프로세스 천 개를 30초 안에 만들지 못한다 |
 | 5 | `mounts` | `nosymfollow`, `mountinfo`, `pivot_root`의 일부가 없다 |
@@ -64,12 +63,13 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 1 | `io-uring-buffers` | io_uring의 버퍼 등록이 없다 |
 | 1 | `modules` | 커널 모듈을 올린다 |
 | 1 | `ports` | 1024 아래 포트를 누구나 연다. 일부러 그렇다 |
+| 1 | `ptrace` | 기계의 1번 프로세스는 커널의 것이고 프로그램이 아니라 추적할 수 없다 |
 
 ### 3.2 해당 없음
 
 | 수 | 묶음 | 이유 |
 | --: | --- | --- |
-| 73 | `na-calls` | 없는 시스템 콜이다 |
+| 68 | `na-calls` | 없는 시스템 콜이다 |
 | 68 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
 | 67 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
 | 38 | `na-architecture` | 다른 아키텍처의 것이다 |

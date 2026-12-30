@@ -338,11 +338,12 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_set_comm": 0x8010,
   "nuriteo_get_comm": 0x8011,
   "nuriteo_uring_take": 0x8012,
-  "nuriteo_asleep": 0x8013,
-  "nuriteo_task": 0x8014,
-  "nuriteo_locked": 0x8015,
-  "nuriteo_set_deadline": 0x8016,
-  "nuriteo_get_deadline": 0x8017
+  "nuriteo_trace": 0x8013,
+  "nuriteo_asleep": 0x8014,
+  "nuriteo_task": 0x8015,
+  "nuriteo_locked": 0x8016,
+  "nuriteo_set_deadline": 0x8017,
+  "nuriteo_get_deadline": 0x8018
 });
 
 export const ERRNO = Object.freeze({

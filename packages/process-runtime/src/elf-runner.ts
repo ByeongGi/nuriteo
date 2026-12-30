@@ -224,6 +224,7 @@ export const elfProgram: Program = (context: ProgramContext): number => {
     const tid = sys.gettid();
     host.block = thread.block;
     host.clearTid = thread.clearTid;
+    host.tracing.active = thread.traced;
     host.trampoline = thread.trampoline;
     for (const at of thread.setTid) {
       if (at !== 0 && (at < machine.size - 4 || host.window.holds(at, 4))) host.fields(at, 4).setInt32(0, tid, true);
@@ -278,6 +279,8 @@ const SEGV_ACCERR = 2;
 function execute(context: ProgramContext, host: ElfHost, jit: Jit | undefined): never {
   const { signals } = context;
   const { machine } = host;
+  // A new program, and the child of a traced one, may stop before the first instruction.
+  if (signals.pending || host.tracing.active) host.deliverSignals();
   for (;;) {
     switch (jit === undefined ? machine.run(SLICE) : jit.run(SLICE)) {
       case EXIT.budget:
