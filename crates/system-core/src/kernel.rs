@@ -421,6 +421,8 @@ impl Kernel {
             cred: root.then_some(Cred::ROOT),
             seccomp: crate::task::seccomp::Seccomp::Off,
             landlock: crate::task::landlock::Domain::default(),
+            sched: crate::syscall::sched::Sched::default(),
+            slack: crate::task::Slack::default(),
             auxv: std::rc::Rc::from([]),
             memory: None,
             name: None,
@@ -442,6 +444,7 @@ impl Kernel {
         let entry = self.tasks.task(sibling)?;
         let (mask, seccomp) = (entry.mask, entry.seccomp.clone());
         let (landlock, comm) = (entry.landlock.clone(), entry.comm.clone());
+        let (sched, slack) = (entry.sched.inherited(), entry.slack.inherited());
         let uts = std::rc::Rc::clone(&entry.uts);
         let ipc = std::rc::Rc::clone(&entry.ipc);
         let now = self.host.monotonic();
@@ -451,6 +454,8 @@ impl Kernel {
         made.seccomp = seccomp;
         made.landlock = landlock;
         made.comm = comm;
+        made.sched = sched;
+        made.slack = slack;
         made.uts = uts;
         made.ipc = ipc;
         self.sys().cloned(sibling, thread);

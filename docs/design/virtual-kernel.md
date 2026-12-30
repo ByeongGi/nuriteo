@@ -234,7 +234,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 
 `/proc/<pid>/auxv`는 프로그램이 시작할 때 받은 보조 벡터다. 벡터는 실행기가 스택에 놓으므로, 실행기가 `nuriteo_auxv`로 그 사본을 커널에 알리고 커널이 프로세스마다 간직한다. `fork`한 자식은 부모의 것을 갖고, `execve`하면 새 이미지의 실행기가 알릴 때까지 비어 있다. 소유자만 읽는다(0400). riscv64가 아닌 프로그램은 보조 벡터가 없어 빈 파일이다.
 
-`/proc/sys`에는 커널이 실제로 따르는 값만 있고 쓸 수 없다(`vfs/procfs.rs`의 `FIXED`). `kernel/`의 `hostname`, `domainname`, `ostype`, `osrelease`, `version`, `ngroups_max`(32), `cap_last_cap`, 열 때마다 새 값을 주는 `random/uuid`, `fs/`의 `nr_open`, `pipe-max-size`, `net/core/somaxconn`, `net/ipv4/ip_local_port_range`다. `/proc/net/dev`는 두 인터페이스를 보이되 커널이 세지 않는 계수는 0이다. `/proc/filesystems`는 커널이 가진 파일 시스템 종류다. `/proc/cpuinfo`는 읽는 프로그램의 기계에 따라 다르다. riscv64 프로그램(ELF)에는 riscv64 Linux의 형식으로 에뮬레이터의 hart를 보인다(`processor`, `hart`, `isa`는 `rv64imafdc`, `mmu`는 `sv39`). 그 밖의 프로그램에는 커널이 도는 기계(WebAssembly)를 보인다. `/proc/<pid>/maps`는 프로세스가 자기 것을 열 때만 내용이 있다. 주소 공간은 커널이 아니라 실행기가 가졌기 때문이다. 프로그램이 `/proc/self/maps`(또는 자기 pid의 것)를 읽으려고 열면 실행기가 매핑된 범위를 줄로 써서 `nuriteo_maps`로 넘기고, 커널은 그 내용을 담은 그 파일을 연다. 힙은 `[heap]`, 주 스레드의 스택은 `[stack]`으로 이름 붙는다. 이 기계에는 페이지 보호가 없어서 매핑된 범위는 `rwxp`, 예약만 된 범위는 `---p`다. 파일 이름과 오프셋은 싣지 않는다. 다른 프로세스의 `maps`는 Linux의 커널 스레드처럼 빈 파일로 읽힌다. `auxv`는 없다.
+`/proc/sys`에는 커널이 실제로 따르는 값만 있고 쓸 수 없다(`vfs/procfs.rs`의 `FIXED`). `kernel/`의 `hostname`, `domainname`, `ostype`, `osrelease`, `version`, `ngroups_max`(32), `cap_last_cap`, `pid_max`, `tainted`, System V IPC의 한도(`sem`, `shmmax`, `shmall`, `shmmni`, `msgmax`, `msgmnb`, `msgmni`), 열 때마다 새 값을 주는 `random/uuid`, `fs/`의 `nr_open`, `pipe-max-size`, `net/core/somaxconn`, `net/ipv4/ip_local_port_range`다. `/proc/net/dev`는 두 인터페이스를 보이되 커널이 세지 않는 계수는 0이다. `/proc/filesystems`는 커널이 가진 파일 시스템 종류다. `/proc/cpuinfo`는 읽는 프로그램의 기계에 따라 다르다. riscv64 프로그램(ELF)에는 riscv64 Linux의 형식으로 에뮬레이터의 hart를 보인다(`processor`, `hart`, `isa`는 `rv64imafdc`, `mmu`는 `sv39`). 그 밖의 프로그램에는 커널이 도는 기계(WebAssembly)를 보인다. `/proc/<pid>/maps`는 프로세스가 자기 것을 열 때만 내용이 있다. 주소 공간은 커널이 아니라 실행기가 가졌기 때문이다. 프로그램이 `/proc/self/maps`(또는 자기 pid의 것)를 읽으려고 열면 실행기가 매핑된 범위를 줄로 써서 `nuriteo_maps`로 넘기고, 커널은 그 내용을 담은 그 파일을 연다. 힙은 `[heap]`, 주 스레드의 스택은 `[stack]`으로 이름 붙는다. 이 기계에는 페이지 보호가 없어서 매핑된 범위는 `rwxp`, 예약만 된 범위는 `---p`다. 파일 이름과 오프셋은 싣지 않는다. 다른 프로세스의 `maps`는 Linux의 커널 스레드처럼 빈 파일로 읽힌다. `auxv`는 없다.
 
 부팅이 씨앗(seed)으로 만드는 것은 `/etc`의 `passwd`, `group`, `hosts`, `hostname`, `resolv.conf`, `os-release`, `/usr/share/zoneinfo/UTC`를 가리키는 `/etc/localtime`, 그리고 `/bin`, `/usr/bin`, `/root`, `/home/user`, `/workspace`(uid 1000 소유)다(`crates/system-core/src/vfs/seed.rs`). 프로그램은 호스트가 `Kernel::install_program`으로 `/bin`과 `/usr/bin`에 둔다. 그 이름에 이미 무언가 있으면 그대로 둔다. root가 놓은 배포판의 파일이나 링크가 내장 프로그램과 이름이 같으면 디스크에 있는 것, 곧 배포판의 것이 돈다.
 
@@ -248,7 +248,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 
 bind 마운트(`MS_BIND`)는 저장소가 있는 파일 시스템의 디렉터리를 다른 디렉터리에 한 번 더 붙인다. 새 마운트는 자기 번호를 갖되 저장소는 원래 마운트의 것을 쓴다(`Vfs::bind`, `Mount.shares`). inode의 이름이 `(마운트, 번호)`이므로 같은 파일이 마운트마다 다른 이름을 갖고, 그 덕에 bind의 루트에서 `..`가 붙은 자리의 부모로 가고 `getcwd`가 걸어온 경로를 내며 읽기 전용 같은 플래그가 마운트마다 따로다(`mount -o remount,bind,ro`). `st_dev`와 `st_ino`는 양쪽이 같다. 두 마운트 사이의 `rename`과 `link`는 Linux처럼 `EXDEV`다. 파일에 딸린 커널 상태(잠금, 이름 있는 파이프, 확장 속성, seal, inotify와 fanotify 표시, Unix 소켓 이름, Landlock 규칙, 공유 메모리)는 저장소를 가진 마운트의 이름으로 맞춰(`Vfs::canon`) 어느 쪽으로 열어도 하나다. `MS_REC`는 그 아래 붙은 저장소 파일 시스템도 같은 자리에 함께 붙이고, `MS_MOVE`는 `mount`로 붙인 마운트를 다른 디렉터리로 옮긴다. 원래 마운트를 `umount2`로 떼어도 bind 마운트는 남고, 파일은 그 파일 시스템의 마지막 마운트가 떨어지고 열린 파일이 없을 때 돌려받는다(`Vfs::reclaim`). 루트가 어느 디렉터리에도 붙어 있지 않은 마운트(네임스페이스의 루트, 쓰는 중에 떼어 낸 마운트)의 루트에서 `..`는 자기 자신이다. `MNT_DETACH`는 그 안에 붙은 마운트도 함께 뗀다. 파일 하나를 파일에 붙이는 bind는 `ENOTDIR`이고, `/proc`과 `/sys`는 통째로만 bind한다(그 안의 디렉터리는 `EINVAL`).
 
-마운트는 플래그 넷을 간직한다. `MS_RDONLY`, `MS_NOSUID`, `MS_NODEV`, `MS_NOEXEC`다. `mount`로 붙인 tmpfs는 요청한 플래그만 갖고, `MS_REMOUNT`가 붙어 있는 것의 플래그를 바꾼다(`/`와 부팅 때 붙은 것도 된다). `/proc/mounts`와 `statfs`의 `f_flags`가 그 값을 보인다. 읽기 전용 마운트에서는 파일과 디렉터리를 쓰려고 여는 것, 만들기, 지우기, 이름 바꾸기, 링크, 모드와 주인과 시각과 확장 속성 바꾸기, `access(W_OK)`가 root에게도 `EROFS`다. 장치, FIFO, 소켓은 쓰려고 열 수 있다. 쓴 것이 그 파일 시스템에 남지 않기 때문이다. 쓰려고 연 파일이 있는 파일 시스템은 읽기 전용으로 바뀌지 않는다(`EBUSY`). `nosuid` 마운트의 프로그램은 set-user-ID 비트로 id를 얻지 못하고, `noexec` 마운트의 프로그램은 실행되지 않는다(`EACCES`). `nodev`는 간직하기만 한다. 장치 노드는 `/dev`에만 있다.
+마운트는 플래그 넷을 간직한다. `MS_RDONLY`, `MS_NOSUID`, `MS_NODEV`, `MS_NOEXEC`다. `mount`로 붙인 tmpfs는 요청한 플래그만 갖고, `MS_REMOUNT`가 붙어 있는 것의 플래그를 바꾼다(`/`와 부팅 때 붙은 것도 된다). `/proc/mounts`와 `statfs`의 `f_flags`가 그 값을 보인다. 읽기 전용 마운트에서는 파일과 디렉터리를 쓰려고 여는 것, 만들기, 지우기, 이름 바꾸기, 링크, 모드와 주인과 시각과 확장 속성 바꾸기, `access(W_OK)`가 root에게도 `EROFS`다. 장치, FIFO, 소켓은 쓰려고 열 수 있다. 쓴 것이 그 파일 시스템에 남지 않기 때문이다. 쓰려고 연 파일이 있는 파일 시스템은 읽기 전용으로 바뀌지 않는다(`EBUSY`). `nosuid` 마운트의 프로그램은 set-user-ID 비트로 id를 얻지 못하고, `noexec` 마운트의 프로그램은 실행되지 않는다(`EACCES`). `nodev` 마운트의 장치 노드는 열리지 않는다(`EACCES`). `/tmp`가 그렇다.
 
 파일 감시는 inotify 디스크립터다. 커널이 모든 쓰기를 보므로 편집기가 고친 파일을 개발 서버가 안다. Vite의 HMR과 Node의 `fs.watch`가 여기에 의존한다. 커널은 호스트의 감시 구독(`Kernel::watch`)도 받아 페이지 쪽 편집기 동기화에 쓴다.
 
@@ -447,7 +447,7 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
 - 권한은 큐의 모드와 소유자로 본다. 지우는 것은 소유자만 한다.
 - 가득 찬 큐에 보내거나 빈 큐에서 받으면 기다린다. 시한은 벽시계의 절대 시각이고 처음 기다릴 때 단조 시계의 시한으로 바꾼다. `O_NONBLOCK`이면 `EAGAIN`이다.
 - 디스크립터는 `poll`과 `epoll`로 기다릴 수 있고 `exec`에서 닫힌다.
-- `mq_notify`: 한 프로세스가 등록해, 빈 큐에 메시지가 오고 받으려고 기다리는 태스크가 없을 때 한 번 신호(`SI_MESGQ`, 등록한 값)를 받는다. `SIGEV_NONE`은 등록만 한다. 스레드로 알리는 `SIGEV_THREAD`는 `EINVAL`이다. 등록한 프로세스가 끝나면 등록이 없는 것으로 본다. 디스크립터를 닫는 것만으로는 등록이 풀리지 않는다.
+- `mq_notify`: 한 프로세스가 등록해, 빈 큐에 메시지가 오고 받으려고 기다리는 태스크가 없을 때 한 번 신호(`SI_MESGQ`, 등록한 값)를 받는다. `SIGEV_NONE`은 등록만 한다. `SIGEV_THREAD`는 C 라이브러리가 준 netlink 소켓에 쿠키를 보내 알리고, 스레드는 라이브러리가 만든다. 등록한 프로세스가 끝나면 등록이 없는 것으로 본다. 디스크립터를 닫는 것만으로는 등록이 풀리지 않는다.
 
 ### 6.13 Linux AIO
 
@@ -508,7 +508,7 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 - `vfork`의 부모는 자식을 기다리지 않으므로 `VFORK_DONE`이 바로 온다.
 - `process_vm_writev`는 읽기 전용 쪽에도 쓴다.
 
-검증은 커널 테스트(`crates/system-core/tests/ptrace.rs`), 픽스처(`threads ptrace`, Linux의 출력과 비교), Alpine 루트의 `strace`(`elf-root.test.ts`: 파이프라인을 `-f`로, `-c`, 자는 프로세스에 `-p`, 호출을 실패시키는 `-e inject`)다.
+검증은 커널 테스트(`crates/system-core/tests/ptrace.rs`), 픽스처(`threads ptrace`, Linux의 출력과 비교), Alpine 루트의 `strace`(`elf-root.test.ts`: 파이프라인을 `-f`로, `-c`, 자는 프로세스에 `-p`, 호출을 실패시키는 `-e inject`), LTP의 `ptrace`와 `cma` 테스트(`docs/design/ltp.md`)다.
 
 ## 7. 전송
 
@@ -1156,7 +1156,9 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 - **root가 아닌 사용자로 돌린다.** root는 권한 검사를 건너뛰어 `EACCES` 경우가 검사 없이 통과한다. 기준 기기의 보안 모듈도 결과를 바꾼다. SELinux가 켜진 VM에서 `faccessat2`의 한 조합이 달랐다.
 - **기준 파일 시스템은 tmpfs다.** 메모리 파일 시스템과 가장 가깝다. 파일 시스템마다 다른 값(`getdents64`의 순서와 `d_off`, `st_blocks`, 접근 시간, 구멍이 있는 파일의 `SEEK_DATA`)은 정규화한다. 비어 있지 않은 디렉터리로의 `rename`은 tmpfs가 `ENOTEMPTY`, overlayfs가 `EEXIST`이므로 둘을 같게 본다.
 - **환경을 고정하고 어긋나면 거부한다.** 사용자 1000:1000과 보조 그룹 없음, tmpfs 위의 작업 디렉터리, 기본값의 `net.core.{r,w}mem_{default,max}`(212992)와 `net.unix.max_dgram_qlen`(10)이다. Linux 쪽 실행기는 이 중 하나라도 다르면 대조를 거부한다(`crates/system-conformance/src/linux.rs`). 개발자와 CI가 같은 `crates/system-conformance/reference.sh`로 고정된 컨테이너(`rust:1.97.1-slim-bookworm`, podman이나 docker) 안에서 돌린다. `net.core` 값은 네트워크 네임스페이스가 호스트 값을 그대로 보이므로 CI가 호스트에서 되돌린다. 컨테이너 없이 GitHub arm64 러너에서 돌리면 ext4, 다른 uid, 보조 그룹, 늘린 소켓 버퍼 때문에 120곳이 어긋났다.
-- **대조하지 않는 것을 적어 둔다.** 깨울 수 있는 RTC가 없는 기기에서 `CLOCK_REALTIME_ALARM`의 `clock_nanosleep`은 `EOPNOTSUPP`이므로 대조하지 않는다. `kill(-1)`처럼 대조 실행이 보낼 수 없는 호출은 커널 단위 시험이 맡는다. 전송, 워커 간 경쟁, JS 실행기는 이 대조 밖이다.
+- **대조하지 않는 것을 적어 둔다.** 깨울 수 있는 RTC가 없는 기기에서 `CLOCK_REALTIME_ALARM`의 `clock_nanosleep`은 `EOPNOTSUPP`이고 이 커널에서는 `CAP_WAKE_ALARM`이 있으면 되므로 대조하지 않는다. `kill(-1)`처럼 대조 실행이 보낼 수 없는 호출은 커널 단위 시험이 맡는다. 전송, 워커 간 경쟁, JS 실행기는 이 대조 밖이다.
+
+Linux Test Project의 시스템 콜 테스트 1350개도 돌린다(`pnpm test:ltp`). 결과와 규칙은 [Linux Test Project](ltp.md)에 있다.
 
 셸과 코어 유틸리티도 Linux와 대조한다. `packages/process-runtime/test/conformance/generate.ts`가 `debian:bookworm-slim`의 dash, bash, GNU 도구에서 기대값을 기록하고, 시험이 커널 위의 결과와 비교한다.
 

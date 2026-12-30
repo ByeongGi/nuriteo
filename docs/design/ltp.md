@@ -1,0 +1,108 @@
+# Linux Test Project
+
+시스템 콜 하나하나가 Linux와 같게 동작하는지 LTP의 시스템 콜 테스트로 재는 방법과 그 결과를 적는다. riscv64 Linux 프로그램을 돌리는 실행기(`virtual-kernel-g4.md`)와 커널을 함께 잰다.
+
+## 1. 빌드와 실행
+
+```
+pnpm build:kernel-wasm
+pnpm build:elf-fixtures
+pnpm build:ltp      # tooling/elf/ltp.ts
+pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
+```
+
+- **빌드.** 고정한 릴리스(20260930)를 받아 sha256을 확인하고 zig의 C 컴파일러로 riscv64 musl 정적 프로그램을 만든다. LTP의 make는 쓰지 않는다. `configure`가 만드는 `config.h`는 한 번 만들어 `tooling/elf/ltp-config.h`로 두었고, 만든 방법이 그 파일의 머리에 있다.
+- **고르기.** LTP의 목록(`runtest/syscalls`, `runtest/syscalls-ipc`)에서 `testcases/kernel/syscalls` 아래의 것을 모두 고른다. 시그널 테스트도 들어 있다. 커널 모듈을 올리는 것과 NUMA 테스트는 디렉터리째 뺐고(`LEFT_OUT`), musl로 컴파일되지 않는 셋은 빌드하지 않는다(`NOT_BUILT`). 이름 끝이 `_16`, `_64`인 변형은 64비트에서 같은 테스트라 없다. 지원하지 않는 호출의 테스트는 빼지 않는다. 테스트가 스스로 해당 없음을 알리고, 호출이 생기면 저절로 결과가 바뀐다.
+- **환경.** 테스트마다 기계를 새로 부팅한다. 앞 테스트가 남긴 것이 뒤 테스트에 닿지 않는다. LTP가 요구하는 대로 모두 root로 돌리고, 사용자 권한이 필요한 테스트는 스스로 `nobody`가 된다. 루트에는 Alpine의 busybox, `/etc/passwd`와 `/etc/group`, 커널에 있는 기능을 적은 `ltp-kconfig`가 있다.
+- **결과.** LTP의 종료 코드로 정한다. 0은 통과, 32(`TCONF`)만 있으면 해당 없음, 나머지는 실패다. 테스트마다 출력과 끝난 방식은 `target/ltp-results.json`에 남는다.
+- **골라 돌리기.** `LTP=<정규식>`은 이름이 맞는 것만 돌리고 출력을 보이며 목록과 견주지 않는다. `LTP_SHARD=1/4`는 네 개마다 하나를 돌리고 견준다. `LTP_MACHINES`는 한꺼번에 돌리는 기계 수다.
+
+전체는 기계 여섯 대로 7분쯤 걸린다. CI의 통합 작업은 그만한 시간이 없어 네 개마다 하나(`LTP_SHARD=1/4`)를 돌린다. 전체는 개발자가 돌린다.
+
+## 2. 목록과 규칙
+
+`packages/process-runtime/test/ltp-failures.json`에 통과하지 않는 테스트가 이유와 함께 있다. `failures`는 실패하는 것, `notApplicable`은 해당 없는 것, `unsteady`는 다른 일로 바쁜 기계에서 결과가 달라져 견주지 않는 것이다. 목록과 다르게 끝난 테스트가 하나라도 있으면 시험이 실패한다. 실패로 적힌 테스트가 통과해도 그렇다.
+
+**새 호출을 구현하거나 고치면 그 호출의 LTP 테스트를 목록에서 뺀다.** 빼지 않으면 시험이 실패하므로 잊을 수 없다. CI는 넷 중 하나만 보므로 시스템 콜을 바꾼 사람은 `LTP=<호출 이름>`으로 먼저 보고 전체를 한 번 돌린다. 새로 실패하는 테스트를 목록에 넣을 때는 이유를 적는다.
+
+## 3. 결과
+
+| | 테스트 |
+| --- | --: |
+| 목록에서 고른 것 | 1353 |
+| 빌드한 것 | 1350 |
+| 통과 | 859 |
+| 해당 없음 | 326 |
+| 실패 | 154 |
+| 견주지 않음 | 11 |
+
+해당 없는 것을 빼면 1024개 가운데 859개(84%)가 통과한다.
+
+### 3.1 실패
+
+| 수 | 묶음 | 이유 |
+| --: | --- | --- |
+| 22 | `c-library` | 커널이 아니라 C 라이브러리(zig의 musl)의 답이다 |
+| 15 | `page-protection` | 에뮬레이터의 메모리에 페이지 보호가 없다. 접근할 수 없는 페이지(`PROT_NONE`)만 안다 |
+| 11 | `mapped-files` | 파일과 공유 메모리의 매핑이 실행기의 것이라 늘거나 옮겨지지 않고, `smaps`와 pagemap, `MADV_WIPEONFORK`가 없다 |
+| 10 | `settings` | `/proc/sys`의 값은 바꿀 수 없고 Linux의 일부만 있다 |
+| 9 | `loop-devices` | loop 장치가 읽기 전용이고 `/sys/block`에 없다 |
+| 8 | `clone-kinds` | 스레드와 프로세스 사이의 `clone`(메모리나 디스크립터만 나누기), `SIGCHLD`가 아닌 종료 시그널이 없다 |
+| 8 | `locked-memory` | `mlock`한 양을 세지 않는다(`VmLck`) |
+| 7 | `futex-asleep` | futex 대기는 엔진 안(`Atomics.wait`)에 있어 커널이 자는 줄 모른다. `/proc/<pid>/stat`이 `R`이다 |
+| 5 | `fanotify` | fanotify의 일부가 없다 |
+| 5 | `ioctls` | 없는 `ioctl` 요청이다 |
+| 5 | `leases` | `fcntl`의 임대, `F_OWNER_EX`, `F_CREATED_QUERY`가 없다 |
+| 5 | `mounts` | `nosymfollow`, `mountinfo`, `pivot_root`의 일부가 없다 |
+| 4 | `core-dumps` | 코어 덤프가 없다 |
+| 4 | `epoll-perf` | `perf_event_open`의 디스크립터를 epoll이 보지 않고 `EPOLLEXCLUSIVE`가 차례로 깨우지 않는다 |
+| 4 | `many-processes` | `fork`가 메모리를 복사하므로 프로세스 천 개를 30초 안에 만들지 못한다 |
+| 4 | `socket-options` | IPv6와 멀티캐스트의 소켓 옵션 일부, 데이터그램의 `MSG_MORE`가 없다 |
+| 3 | `cpu-time` | 시스템 시간과 최대 메모리를 재지 않는다 |
+| 3 | `shmat-address` | `shmat`이 프로그램이 고른 주소에 붙이지 않는다 |
+| 2 | `deadline` | `SCHED_DEADLINE`이 없다 |
+| 2 | `file-handles` | 파일 핸들의 두 경우가 다르다 |
+| 2 | `file-size` | 2 GiB를 넘는 파일을 쓰지 못한다 |
+| 2 | `fill` | 파일 시스템을 가득 채우는 테스트인데 정해진 크기가 없다 |
+| 2 | `inode-flags` | 파일의 속성 플래그(immutable 등)가 없다 |
+| 2 | `text-busy` | `ETXTBSY`가 없다 |
+| 2 | `unexplained` | 원인을 아직 모른다 |
+| 1 | `ptrace` | 기계의 1번 프로세스는 커널의 것이고 프로그램이 아니라 추적할 수 없다 |
+| 1 | `argument-order` | 인자 둘이 틀렸을 때 먼저 알리는 쪽이 다르다 |
+| 1 | `holes` | 파일에 구멍을 남기지 않는다 |
+| 1 | `io-uring-buffers` | io_uring의 버퍼 등록이 없다 |
+| 1 | `modules` | 커널 모듈을 올린다 |
+| 1 | `ports` | 1024 아래 포트를 누구나 연다. 일부러 그렇다 |
+| 1 | `robust-list` | pid 1에 스레드가 없다 |
+| 1 | `timer-overrun` | 1나노초 타이머의 넘침 횟수가 최댓값에 이르지 않는다 |
+
+### 3.2 해당 없음
+
+| 수 | 묶음 | 이유 |
+| --: | --- | --- |
+| 78 | `na-calls` | 없는 시스템 콜이다 |
+| 68 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
+| 67 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
+| 38 | `na-architecture` | 다른 아키텍처의 것이다 |
+| 31 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |
+| 25 | `na-library` | glibc나 링크하지 않는 라이브러리(libaio, libcap 등)로 쓴 것이다 |
+| 7 | `na-settings` | 없거나 쓸 수 없는 `/proc/sys` 값을 바꾼다 |
+| 7 | `na-swap` | 스왑이 없다 |
+| 5 | `na-tools` | 루트에 없는 프로그램을 부른다 |
+
+견주지 않는 11개 가운데 열은 대기가 얼마나 늦게 끝나는지를 마이크로초로 재고, 하나(`execve05`)는 프로세스 32개를 10초 안에 띄운다.
+
+## 4. 찾아서 고친 것
+
+처음 돌렸을 때 654개가 통과했다. 그 뒤에 고친 것 가운데 프로그램에 닿는 것은 이렇다.
+
+- **시그널.** `nanosleep`과 `clock_nanosleep`이 `EINTR`일 때 남은 시간을 알린다. `msgsnd`와 `msgrcv`는 `SA_RESTART`여도 다시 시작하지 않고, `accept`와 소켓의 송수신은 다시 시작한다. 스레드 번호로 `rt_sigqueueinfo`를 보낼 수 있고 `tgkill`도 `RLIMIT_SIGPENDING`을 따른다.
+- **작업 제어.** 부모가 `fork`한 자식의 프로세스 그룹을 정할 수 있다(`setpgid`). 전에는 늘 `EACCES`였다.
+- **System V IPC.** `msgsnd`가 플래그를 엉뚱한 인자에서 읽어 `IPC_NOWAIT`이 듣지 않았다.
+- **메모리.** 접근할 수 없는 페이지를 받은 호출은 `EFAULT`다. `mmap`, `mprotect`, `mremap`, `msync`, `mincore`가 인자를 Linux처럼 살핀다.
+- **스케줄링과 `prctl`.** 정책과 우선순위를 자식이 물려받고 `SCHED_RESET_ON_FORK`가 듣는다. 타이머 여유 시간, `PR_SET_THP_DISABLE`, `PR_SET_SECUREBITS`가 있다.
+- **타이머.** `CLOCK_REALTIME_ALARM`과 `CLOCK_BOOTTIME_ALARM`이 있다. 기계가 잠들지 않으므로 이름이 같은 보통 시계와 같게 간다.
+- **파일.** set-group-ID 디렉터리에 만든 것이 그 그룹을 물려받고, `chmod`가 그룹 밖의 사용자에게서 그 비트를 뗀다. `nodev` 마운트의 장치는 열리지 않는다. `/proc`의 파일에 쓰면 커널이 죽던 것을 고쳤다.
+- **그 밖.** `mq_notify`의 `SIGEV_THREAD`, `fork`에 준 네임스페이스 플래그, `MSG_OOB`와 `MSG_ERRQUEUE`, `SO_SNDBUFFORCE`, epoll이 epoll을 보는 깊이의 한도, `vmsplice`와 `splice`가 기다리지 말아야 할 때, `ioctl`이 틀린 디스크립터를 먼저 알리는 것이다.
+
+커널에서 고친 것의 시험은 `crates/system-core/tests/conformance.rs`에, 실행기에서 고친 것의 일부는 `threads calls`(`tests/fixtures/elf/threads.c`)에 있다.

@@ -202,7 +202,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 181 | `mq_unlink` | 커널 | removes the name; the queue lasts until its descriptors close |
 | 182 | `mq_timedsend` | 커널 | waits for room until the wall-clock time, unless O_NONBLOCK |
 | 183 | `mq_timedreceive` | 커널 | the oldest message of the highest priority |
-| 184 | `mq_notify` | 커널 | registers the caller to be told once of a message on the empty queue, by a signal or not at all; SIGEV_THREAD is EINVAL; no bytes for none |
+| 184 | `mq_notify` | 커널 | registers the caller to be told once of a message on the empty queue, by a signal, by a cookie on a netlink socket (SIGEV_THREAD, with the 32 bytes of the cookie after the sigevent) or not at all; no bytes for none |
 | 185 | `mq_getsetattr` | 커널 | struct mq_attr; only O_NONBLOCK changes; no bytes of newattr for none |
 | 186 | `msgget` | 커널 | a System V message queue by key, made with IPC_CREAT; IPC_PRIVATE always makes one |
 | 187 | `msgctl` | 커널 | IPC_STAT writes a msqid64_ds of 120 bytes to stat, IPC_SET reads one from set, IPC_RMID removes the queue; the argument a command does not use is ignored; IPC_INFO and MSG_INFO write a msginfo (32 bytes) and return the highest id in use; MSG_STAT and MSG_STAT_ANY are IPC_STAT that returns the id, for an index, which is an id here |
@@ -359,11 +359,11 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 지원하는 옵션이다. `PR_SET_NAME`, `PR_GET_NAME`은 실행기가 커널의 다른 호출로 하고, 나머지는 커널의 `prctl`이 한다.
 
-`PR_SET_PDEATHSIG`(1), `PR_GET_PDEATHSIG`(2), `PR_GET_DUMPABLE`(3), `PR_SET_DUMPABLE`(4), `PR_GET_KEEPCAPS`(7), `PR_SET_KEEPCAPS`(8), `PR_SET_NAME`(15), `PR_GET_NAME`(16), `PR_GET_SECCOMP`(21), `PR_SET_SECCOMP`(22), `PR_CAPBSET_READ`(23), `PR_CAPBSET_DROP`(24), `PR_GET_SECUREBITS`(27), `PR_SET_CHILD_SUBREAPER`(36), `PR_GET_CHILD_SUBREAPER`(37), `PR_SET_NO_NEW_PRIVS`(38), `PR_GET_NO_NEW_PRIVS`(39), `PR_CAP_AMBIENT`(47)
+`PR_SET_PDEATHSIG`(1), `PR_GET_PDEATHSIG`(2), `PR_GET_DUMPABLE`(3), `PR_SET_DUMPABLE`(4), `PR_GET_KEEPCAPS`(7), `PR_SET_KEEPCAPS`(8), `PR_GET_TIMING`(13), `PR_SET_TIMING`(14), `PR_SET_NAME`(15), `PR_GET_NAME`(16), `PR_GET_SECCOMP`(21), `PR_SET_SECCOMP`(22), `PR_CAPBSET_READ`(23), `PR_CAPBSET_DROP`(24), `PR_GET_SECUREBITS`(27), `PR_SET_SECUREBITS`(28), `PR_SET_TIMERSLACK`(29), `PR_GET_TIMERSLACK`(30), `PR_SET_CHILD_SUBREAPER`(36), `PR_GET_CHILD_SUBREAPER`(37), `PR_SET_NO_NEW_PRIVS`(38), `PR_GET_NO_NEW_PRIVS`(39), `PR_SET_THP_DISABLE`(41), `PR_GET_THP_DISABLE`(42), `PR_CAP_AMBIENT`(47)
 
 없는 옵션이다. `EINVAL`이다. 다른 아키텍처에만 있는 옵션은 적지 않았다.
 
-`PR_GET_TIMING`(13), `PR_SET_TIMING`(14), `PR_SET_SECUREBITS`(28), `PR_SET_TIMERSLACK`(29), `PR_GET_TIMERSLACK`(30), `PR_TASK_PERF_EVENTS_DISABLE`(31), `PR_TASK_PERF_EVENTS_ENABLE`(32), `PR_SET_MM`(35), `PR_GET_TID_ADDRESS`(40), `PR_SET_THP_DISABLE`(41), `PR_GET_THP_DISABLE`(42), `PR_GET_SPECULATION_CTRL`(52), `PR_SET_SPECULATION_CTRL`(53), `PR_SET_TAGGED_ADDR_CTRL`(55), `PR_GET_TAGGED_ADDR_CTRL`(56), `PR_SET_IO_FLUSHER`(57), `PR_GET_IO_FLUSHER`(58), `PR_SET_SYSCALL_USER_DISPATCH`(59), `PR_SCHED_CORE`(62), `PR_SET_MDWE`(65), `PR_GET_MDWE`(66), `PR_SET_MEMORY_MERGE`(67), `PR_GET_MEMORY_MERGE`(68), `PR_RISCV_V_SET_CONTROL`(69), `PR_RISCV_V_GET_CONTROL`(70), `PR_RISCV_SET_ICACHE_FLUSH_CTX`(71), `PR_GET_SHADOW_STACK_STATUS`(74), `PR_SET_SHADOW_STACK_STATUS`(75), `PR_LOCK_SHADOW_STACK_STATUS`(76), `PR_TIMER_CREATE_RESTORE_IDS`(77), `PR_FUTEX_HASH`(78), `PR_GET_AUXV`(1096112214), `PR_SET_VMA`(1398164801), `PR_SET_PTRACER`(1499557217)
+`PR_TASK_PERF_EVENTS_DISABLE`(31), `PR_TASK_PERF_EVENTS_ENABLE`(32), `PR_SET_MM`(35), `PR_GET_TID_ADDRESS`(40), `PR_GET_SPECULATION_CTRL`(52), `PR_SET_SPECULATION_CTRL`(53), `PR_SET_TAGGED_ADDR_CTRL`(55), `PR_GET_TAGGED_ADDR_CTRL`(56), `PR_SET_IO_FLUSHER`(57), `PR_GET_IO_FLUSHER`(58), `PR_SET_SYSCALL_USER_DISPATCH`(59), `PR_SCHED_CORE`(62), `PR_SET_MDWE`(65), `PR_GET_MDWE`(66), `PR_SET_MEMORY_MERGE`(67), `PR_GET_MEMORY_MERGE`(68), `PR_RISCV_V_SET_CONTROL`(69), `PR_RISCV_V_GET_CONTROL`(70), `PR_RISCV_SET_ICACHE_FLUSH_CTX`(71), `PR_GET_SHADOW_STACK_STATUS`(74), `PR_SET_SHADOW_STACK_STATUS`(75), `PR_LOCK_SHADOW_STACK_STATUS`(76), `PR_TIMER_CREATE_RESTORE_IDS`(77), `PR_FUTEX_HASH`(78), `PR_GET_AUXV`(1096112214), `PR_SET_VMA`(1398164801), `PR_SET_PTRACER`(1499557217)
 
 ## 소켓 옵션
 

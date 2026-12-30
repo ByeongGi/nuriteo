@@ -8,9 +8,10 @@ use super::cgroupfs::CgFile;
 use super::{Attr, Backing, DevNumber, DirEntry, FileType, Fs, Link, PTS_MAJOR, Walker};
 use crate::abi::{Errno, Timespec, rlimit, statfs};
 use crate::identity;
+use crate::syscall::ipc;
 use crate::task::cgroup;
 use crate::task::signal::{Handler, NSIG, SigSet, Signal};
-use crate::task::{Cred, Life, Pid, Process, Task};
+use crate::task::{Cred, Life, Pid, Process, Task, TaskId};
 
 /// A node under `/proc`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -46,8 +47,29 @@ enum FixedFile {
     Version,
     Somaxconn,
     PortRange,
+    PidMax,
+    /// Whether the kernel is in a state its makers do not vouch for: it never is.
+    Tainted,
+    InotifyQueue,
+    Msgmax,
+    Msgmnb,
+    Msgmni,
+    Sem,
+    Shmall,
+    Shmmax,
+    Shmmni,
+    /// The objects of System V IPC, which the opener lists: it has them.
+    SysvIpc(SysvIpc),
     /// The CPUs there are, as a range.
     Cpus,
+}
+
+/// The files of `/proc/sysvipc`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SysvIpc {
+    Msg,
+    Sem,
+    Shm,
 }
 
 /// The files and directories that are always there, by path; a directory has no file. Every
@@ -58,17 +80,31 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/proc/net/dev", Some(FixedFile::NetDev)),
     ("/proc/sys", None),
     ("/proc/sys/fs", None),
+    ("/proc/sys/fs/inotify", None),
+    (
+        "/proc/sys/fs/inotify/max_queued_events",
+        Some(FixedFile::InotifyQueue),
+    ),
     ("/proc/sys/fs/nr_open", Some(FixedFile::NrOpen)),
     ("/proc/sys/fs/pipe-max-size", Some(FixedFile::PipeMaxSize)),
     ("/proc/sys/kernel", None),
     ("/proc/sys/kernel/cap_last_cap", Some(FixedFile::CapLastCap)),
     ("/proc/sys/kernel/domainname", Some(FixedFile::Domainname)),
     ("/proc/sys/kernel/hostname", Some(FixedFile::Hostname)),
+    ("/proc/sys/kernel/msgmax", Some(FixedFile::Msgmax)),
+    ("/proc/sys/kernel/msgmnb", Some(FixedFile::Msgmnb)),
+    ("/proc/sys/kernel/msgmni", Some(FixedFile::Msgmni)),
     ("/proc/sys/kernel/ngroups_max", Some(FixedFile::NgroupsMax)),
     ("/proc/sys/kernel/osrelease", Some(FixedFile::Osrelease)),
     ("/proc/sys/kernel/ostype", Some(FixedFile::Ostype)),
+    ("/proc/sys/kernel/pid_max", Some(FixedFile::PidMax)),
     ("/proc/sys/kernel/random", None),
     ("/proc/sys/kernel/random/uuid", Some(FixedFile::Uuid)),
+    ("/proc/sys/kernel/sem", Some(FixedFile::Sem)),
+    ("/proc/sys/kernel/shmall", Some(FixedFile::Shmall)),
+    ("/proc/sys/kernel/shmmax", Some(FixedFile::Shmmax)),
+    ("/proc/sys/kernel/shmmni", Some(FixedFile::Shmmni)),
+    ("/proc/sys/kernel/tainted", Some(FixedFile::Tainted)),
     ("/proc/sys/kernel/version", Some(FixedFile::Version)),
     ("/proc/sys/net", None),
     ("/proc/sys/net/core", None),
@@ -78,6 +114,10 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
         "/proc/sys/net/ipv4/ip_local_port_range",
         Some(FixedFile::PortRange),
     ),
+    ("/proc/sysvipc", None),
+    ("/proc/sysvipc/msg", Some(FixedFile::SysvIpc(SysvIpc::Msg))),
+    ("/proc/sysvipc/sem", Some(FixedFile::SysvIpc(SysvIpc::Sem))),
+    ("/proc/sysvipc/shm", Some(FixedFile::SysvIpc(SysvIpc::Shm))),
     (SYS, None),
     ("/sys/devices", None),
     ("/sys/devices/system", None),
@@ -193,6 +233,8 @@ pub(crate) enum PidNode {
     Statm,
     /// `comm`: the name of the process.
     Comm,
+    /// `timerslack_ns`: how late the timers of the main thread may be.
+    Timerslack,
     /// The auxiliary vector the process's runner told of.
     Auxv,
     Mounts,
@@ -203,7 +245,21 @@ pub(crate) enum PidNode {
     Status,
     /// `cgroup`: the control group the process is in.
     Cgroup,
+    /// `task`: a directory for each thread.
+    Tasks,
+    /// A file of a thread's directory, or the directory itself.
+    Task(TaskId, TaskFile),
 }
+
+/// What is under `/proc/<pid>/task/<tid>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum TaskFile {
+    Dir,
+    Comm,
+    Stat,
+}
+
+const TASK_ENTRIES: [(&[u8], TaskFile); 2] = [(b"comm", TaskFile::Comm), (b"stat", TaskFile::Stat)];
 
 const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"cpuinfo", ProcInfo::Cpuinfo),
@@ -215,7 +271,7 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 14] = [
+const PID_ENTRIES: [(&[u8], PidNode); 16] = [
     (b"auxv", PidNode::Auxv),
     (b"cgroup", PidNode::Cgroup),
     (b"cmdline", PidNode::Cmdline),
@@ -230,6 +286,8 @@ const PID_ENTRIES: [(&[u8], PidNode); 14] = [
     (b"stat", PidNode::Stat),
     (b"statm", PidNode::Statm),
     (b"status", PidNode::Status),
+    (b"task", PidNode::Tasks),
+    (b"timerslack_ns", PidNode::Timerslack),
 ];
 
 /// Linux `USER_HZ`: the tick rate `/proc` reports times in.
@@ -323,6 +381,10 @@ impl ProcNode {
             | Self::Pid(_, PidNode::Dir) => Self::Root,
             Self::Pid(pid, PidNode::Fd(_)) => Self::Pid(pid, PidNode::Fds),
             Self::Pid(pid, PidNode::NsLink(_)) => Self::Pid(pid, PidNode::Ns),
+            Self::Pid(pid, PidNode::Task(_, TaskFile::Dir)) => Self::Pid(pid, PidNode::Tasks),
+            Self::Pid(pid, PidNode::Task(id, _)) => {
+                Self::Pid(pid, PidNode::Task(id, TaskFile::Dir))
+            }
             Self::Pid(pid, _) => Self::Pid(pid, PidNode::Dir),
             Self::Fixed(fixed) => fixed.parent(),
             // The directory above a group's is known to the table of groups; see
@@ -337,6 +399,23 @@ impl ProcNode {
     /// Whether this is the file whose content its opener makes: a random UUID.
     pub(crate) fn is_uuid(self) -> bool {
         matches!(self, Self::Fixed(fixed) if fixed.file() == Some(FixedFile::Uuid))
+    }
+
+    /// Which file of `/proc/sysvipc` this is: its opener lists what is in it.
+    pub(crate) fn sysvipc(self) -> Option<SysvIpc> {
+        match self {
+            Self::Fixed(fixed) => match fixed.file() {
+                Some(FixedFile::SysvIpc(of)) => Some(of),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether this is a setting under `/proc/sys`. The owner's mode bits hold for root too
+    /// there, and none of them lets anyone write.
+    pub(crate) fn is_setting(self) -> bool {
+        matches!(self, Self::Fixed(fixed) if fixed.path().starts_with("/proc/sys/"))
     }
 
     pub(crate) fn name(self) -> Vec<u8> {
@@ -354,6 +433,12 @@ impl ProcNode {
             Self::Pid(pid, PidNode::Dir) => pid.as_u32().to_string().into_bytes(),
             Self::Pid(_, PidNode::Fd(fd)) => fd.to_string().into_bytes(),
             Self::Pid(_, PidNode::NsLink(kind)) => kind.entry().as_bytes().to_vec(),
+            Self::Pid(_, PidNode::Task(id, TaskFile::Dir)) => id.as_u32().to_string().into_bytes(),
+            Self::Pid(_, PidNode::Task(_, file)) => TASK_ENTRIES
+                .iter()
+                .find(|(_, known)| *known == file)
+                .map(|(name, _)| name.to_vec())
+                .expect("every file of a thread is listed"),
             Self::Pid(_, node) => PID_ENTRIES
                 .iter()
                 .find(|(_, known)| *known == node)
@@ -364,9 +449,15 @@ impl ProcNode {
 
     fn kind(self) -> FileType {
         match self {
-            Self::Root | Self::Pid(_, PidNode::Dir | PidNode::Fds | PidNode::Ns) => {
-                FileType::Directory
-            }
+            Self::Root
+            | Self::Pid(
+                _,
+                PidNode::Dir
+                | PidNode::Fds
+                | PidNode::Ns
+                | PidNode::Tasks
+                | PidNode::Task(_, TaskFile::Dir),
+            ) => FileType::Directory,
             Self::Fixed(fixed) if fixed.file().is_none() => FileType::Directory,
             Self::Fixed(_) => FileType::Regular,
             Self::Cgroup(_, file) => file.kind(),
@@ -386,9 +477,19 @@ impl ProcNode {
                 | PidNode::Stat
                 | PidNode::Statm
                 | PidNode::Comm
+                | PidNode::Timerslack
                 | PidNode::Status
-                | PidNode::Cgroup,
+                | PidNode::Cgroup
+                | PidNode::Task(_, TaskFile::Comm | TaskFile::Stat),
             ) => FileType::Regular,
+        }
+    }
+
+    /// The process whose directory it is.
+    pub(crate) fn process_dir(self) -> Option<Pid> {
+        match self {
+            Self::Pid(pid, PidNode::Dir) => Some(pid),
+            _ => None,
         }
     }
 
@@ -403,6 +504,10 @@ impl ProcNode {
             Self::Pid(pid, node) => {
                 let tag = match node {
                     PidNode::Fd(fd) => 0x8000_0000 | u64::from(fd),
+                    // An id has 22 bits.
+                    PidNode::Task(id, file) => {
+                        0x4000_0000 | (file as u64) << 24 | u64::from(id.as_u32())
+                    }
                     other => 1 + other.ordinal(),
                 };
                 (u64::from(pid.as_u32()) << 32) | tag
@@ -428,8 +533,11 @@ impl PidNode {
             Self::Auxv => 11,
             Self::Statm => 12,
             Self::Comm => 13,
+            Self::Timerslack => 0x102,
             Self::Ns => 14,
             Self::Cgroup => 15,
+            Self::Tasks => 0x100,
+            Self::Task(..) => 0x101,
             Self::NsLink(kind) => 16 + kind as u64,
         }
     }
@@ -492,7 +600,10 @@ impl Walker<'_> {
         };
         let kind = node.kind();
         let perm = match node {
-            ProcNode::Root | ProcNode::Pid(_, PidNode::Dir) => 0o555,
+            ProcNode::Root
+            | ProcNode::Pid(_, PidNode::Dir | PidNode::Tasks | PidNode::Task(_, TaskFile::Dir)) => {
+                0o555
+            }
             ProcNode::Fixed(fixed) if fixed.file().is_none() => 0o555,
             ProcNode::Fixed(_) => 0o444,
             ProcNode::Cgroup(_, file) => file.perm(),
@@ -510,8 +621,10 @@ impl Walker<'_> {
                 | PidNode::Stat
                 | PidNode::Statm
                 | PidNode::Comm
+                | PidNode::Timerslack
                 | PidNode::Status
-                | PidNode::Cgroup,
+                | PidNode::Cgroup
+                | PidNode::Task(_, TaskFile::Comm | TaskFile::Stat),
             ) => 0o444,
             ProcNode::Pid(_, PidNode::Fds) => 0o500,
             ProcNode::Pid(pid, PidNode::Fd(fd)) => self.fd_link_perm(pid, fd),
@@ -598,6 +711,15 @@ impl Walker<'_> {
                 self.process(pid)?.fds.get(crate::abi::Fd::new(fd)).ok()?;
                 Some(ProcNode::Pid(pid, PidNode::Fd(fd)))
             }
+            ProcNode::Pid(pid, PidNode::Tasks) => {
+                let id = TaskId::from_raw(self.viewer().named(parse_number(name)?));
+                let found = self.process(pid)?.tasks.contains(&id);
+                found.then_some(ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Dir)))
+            }
+            ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Dir)) => TASK_ENTRIES
+                .iter()
+                .find(|(known, _)| *known == name)
+                .map(|(_, file)| ProcNode::Pid(pid, PidNode::Task(id, *file))),
             ProcNode::Fixed(fixed) if fixed.file().is_none() => {
                 if (fixed.path(), name) == CGROUP_AT {
                     return Some(ProcNode::Cgroup(cgroup::ROOT, CgFile::Dir));
@@ -656,6 +778,23 @@ impl Walker<'_> {
                         .collect()
                 })
             }
+            ProcNode::Pid(pid, PidNode::Tasks) => {
+                let viewer = self.viewer();
+                self.process(pid).map_or_else(Vec::new, |process| {
+                    process
+                        .tasks
+                        .iter()
+                        .map(|id| DirEntry {
+                            name: viewer.number(id.as_u32()).to_string().into_bytes(),
+                            ..entry(ProcNode::Pid(pid, PidNode::Task(*id, TaskFile::Dir)))
+                        })
+                        .collect()
+                })
+            }
+            ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Dir)) => TASK_ENTRIES
+                .iter()
+                .map(|(_, file)| entry(ProcNode::Pid(pid, PidNode::Task(id, *file))))
+                .collect(),
             ProcNode::Fixed(fixed) if fixed.file().is_none() => {
                 let tree = ProcNode::Cgroup(cgroup::ROOT, CgFile::Dir);
                 let tree = (fixed.path() == CGROUP_AT.0).then_some(tree);
@@ -726,7 +865,10 @@ impl Walker<'_> {
             | PidNode::Stat
             | PidNode::Statm
             | PidNode::Comm
+            | PidNode::Timerslack
             | PidNode::Cgroup
+            | PidNode::Tasks
+            | PidNode::Task(..)
             | PidNode::Status => return None,
         };
         Some(link.ok_or(Errno::ENOENT))
@@ -775,7 +917,34 @@ impl Walker<'_> {
                         let path = self.tasks.cgroups.path(process.cgroup);
                         [b"0::".as_slice(), &path, b"\n"].concat()
                     }
+                    PidNode::Timerslack => {
+                        // Of the main thread, as its `/proc/<pid>` is.
+                        let slack = self
+                            .tasks
+                            .task(TaskId::from_raw(process.pid.as_u32()))
+                            .map_or(0, |task| task.slack.current);
+                        format!("{slack}\n").into_bytes()
+                    }
+                    PidNode::Task(id, TaskFile::Comm) => {
+                        [self.tasks.comm_of(id).as_slice(), b"\n"].concat()
+                    }
+                    PidNode::Task(id, TaskFile::Stat) => match self.tasks.task(id) {
+                        Some(task) => {
+                            let mut facts = self.facts(process, info);
+                            let halted = self
+                                .tasks
+                                .trace
+                                .tracee(id)
+                                .is_some_and(|tracee| tracee.halt.is_some());
+                            facts.state = RunState::of(process, Some(task), halted);
+                            facts.leader = Some(task);
+                            facts.stat_of(id.as_u32()).into_bytes()
+                        }
+                        None => Vec::new(),
+                    },
                     PidNode::Dir
+                    | PidNode::Tasks
+                    | PidNode::Task(_, TaskFile::Dir)
                     | PidNode::Cwd
                     | PidNode::Exe
                     | PidNode::Fds
@@ -797,7 +966,7 @@ impl Walker<'_> {
         let line = |value: &dyn std::fmt::Display| format!("{value}\n").into_bytes();
         let name = |name: &[u8]| [name, b"\n"].concat();
         match fixed.file() {
-            None | Some(FixedFile::Uuid) => Vec::new(),
+            None | Some(FixedFile::Uuid | FixedFile::SysvIpc(_)) => Vec::new(),
             // The types there are to mount; none is on a block device.
             Some(FixedFile::Filesystems) => [Fs::Sysfs, Fs::Memfs(Backing::Memory), Fs::Proc]
                 .into_iter()
@@ -822,6 +991,22 @@ impl Walker<'_> {
                 let range = crate::socket::net::EPHEMERAL;
                 format!("{}\t{}\n", range.start(), range.end()).into_bytes()
             }
+            Some(FixedFile::PidMax) => line(&crate::task::PID_MAX),
+            Some(FixedFile::Tainted) => line(&0),
+            Some(FixedFile::InotifyQueue) => line(&super::watch::MAX_QUEUED),
+            Some(FixedFile::Msgmax) => line(&ipc::MSGMAX),
+            Some(FixedFile::Msgmnb) => line(&ipc::MSGMNB),
+            Some(FixedFile::Msgmni) => line(&ipc::IPCMNI),
+            Some(FixedFile::Sem) => format!(
+                "{}\t{}\t{}\t{}\n",
+                ipc::SEMMSL,
+                i64::from(ipc::IPCMNI) * i64::try_from(ipc::SEMMSL).expect("a small limit"),
+                ipc::SEMOPM,
+                ipc::IPCMNI
+            )
+            .into_bytes(),
+            Some(FixedFile::Shmall | FixedFile::Shmmax) => line(&ipc::SHMMAX),
+            Some(FixedFile::Shmmni) => line(&ipc::SHMMNI),
             Some(FixedFile::Cpus) if info.cpus <= 1 => b"0\n".to_vec(),
             Some(FixedFile::Cpus) => format!("0-{}\n", info.cpus - 1).into_bytes(),
         }
@@ -898,6 +1083,9 @@ impl RunState {
             Life::Zombie(_) => Self::Zombie,
             _ if halted => Self::Traced,
             Life::Stopped => Self::Stopped,
+            // Its runner waits for the memory of its parent: the program itself is copied, on
+            // Linux by a call that has not returned, and is at no call that waits.
+            Life::Running if process.resuming => Self::Running,
             Life::Running if leader.is_some_and(|leader| leader.cpu.is_parked()) => Self::Sleeping,
             Life::Running => Self::Running,
         }
@@ -1030,6 +1218,11 @@ impl Facts<'_> {
     /// `/proc/<pid>/stat`: the 52 fields of Linux `do_task_stat`, with zeros for what the
     /// kernel does not track. All CPU time is user time.
     fn stat(&self) -> String {
+        self.stat_of(self.process.pid.as_u32())
+    }
+
+    /// The fields of `stat` for the thread `id` of the process, whose facts these are.
+    fn stat_of(&self, id: u32) -> String {
         let process = self.process;
         let (vsize, rss) = self
             .memory_kb()
@@ -1044,7 +1237,7 @@ impl Facts<'_> {
             Life::Running | Life::Stopped => 0,
         };
         let fields: [String; 52] = [
-            self.seen(process.pid).to_string(),
+            self.viewer.number(id).to_string(),
             format!("({})", String::from_utf8_lossy(&self.comm())),
             self.state.letter().to_string(),
             self.seen(process.parent).to_string(),

@@ -6538,7 +6538,7 @@
       "name": "mq_notify",
       "nr": 184,
       "status": "implemented",
-      "doc": "registers the caller to be told once of a message on the empty queue, by a signal or not at all; SIGEV_THREAD is EINVAL; no bytes for none",
+      "doc": "registers the caller to be told once of a message on the empty queue, by a signal, by a cookie on a netlink socket (SIGEV_THREAD, with the 32 bytes of the cookie after the sigevent) or not at all; no bytes for none",
       "args": [
         {
           "name": "mqdes",
@@ -8897,10 +8897,15 @@
       "nr": 32772,
       "extension": true,
       "status": "implemented",
-      "doc": "fork for a runner that can copy its own program state: the child is a copy of the calling process (descriptors with their O_CLOEXEC ones, dispositions, mask, working directory, image) and its runner is started with the token in the image, by which the two runners agree on how the child gets the parent's memory. Returns the child pid to the parent; the child's runner resumes the program itself",
+      "doc": "fork for a runner that can copy its own program state: the child is a copy of the calling process (descriptors with their O_CLOEXEC ones, dispositions, mask, working directory, image) and its runner is started with the token in the image, by which the two runners agree on how the child gets the parent's memory. The CLONE_NEW flags among flags give the child namespaces of its own. Returns the child pid to the parent; the child's runner resumes the program itself",
       "args": [
         {
           "name": "token",
+          "type": "uint",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
           "type": "uint",
           "dir": "in"
         }

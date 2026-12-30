@@ -7214,6 +7214,8 @@ pub struct NuriteoFcntlLockArgs<'f> {
 pub struct NuriteoForkArgs {
     /// `token` argument.
     pub token: u32,
+    /// `flags` argument.
+    pub flags: u32,
 }
 
 /// Arguments of `nuriteo_exec`.
@@ -9298,6 +9300,7 @@ pub(super) fn decode_args<'f>(
         }),
         nr::NURITEO_FORK => Syscall::NuriteoFork(NuriteoForkArgs {
             token: uint(a[0]),
+            flags: uint(a[1]),
         }),
         nr::NURITEO_EXEC => Syscall::NuriteoExec(NuriteoExecArgs {
             dirfd: DirFd::from_raw(a[0]),

@@ -11,6 +11,7 @@ use crate::abi::{
 use crate::file::timerfd::TimerFd;
 use crate::file::{FileKind, OpenFile};
 use crate::task::TaskId;
+use crate::task::caps::cap;
 use crate::task::signal::Signal;
 use crate::task::timer::{Clock, Notify, Timer, TimerId};
 use crate::time;
@@ -64,11 +65,15 @@ impl Cx<'_> {
         sevp: Option<Sigevent>,
         out: &mut [u8],
     ) -> SysResult {
+        // The machine never sleeps, so a clock that would wake it is the clock it is named for.
+        let able = self.cred().can(cap::WAKE_ALARM);
         let (clock, wall) = match u32::try_from(clockid).map_err(|_| Errno::EINVAL)? {
             clock::CLOCK_REALTIME | clock::CLOCK_TAI => (Clock::Monotonic, true),
             clock::CLOCK_MONOTONIC | clock::CLOCK_BOOTTIME => (Clock::Monotonic, false),
             clock::CLOCK_PROCESS_CPUTIME_ID => (Clock::Process, false),
             clock::CLOCK_THREAD_CPUTIME_ID => (Clock::Thread(self.task), false),
+            clock::CLOCK_REALTIME_ALARM if able => (Clock::Monotonic, true),
+            clock::CLOCK_BOOTTIME_ALARM if able => (Clock::Monotonic, false),
             clock::CLOCK_REALTIME_ALARM | clock::CLOCK_BOOTTIME_ALARM => {
                 return Err(Errno::EPERM);
             }

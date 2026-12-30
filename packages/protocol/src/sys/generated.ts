@@ -1416,7 +1416,7 @@ export type Sys = {
   nuriteo_spawn(dirfd: number, path: Path, block: SpawnBlock): number;
   nuriteo_sigtake(): { readonly sig: number; readonly info: TakenSignal | null };
   nuriteo_fcntl_lock(fd: number, cmd: number, lock: Flock): Flock;
-  nuriteo_fork(token: number): number;
+  nuriteo_fork(token: number, flags: number): number;
   nuriteo_exec(dirfd: number, path: Path, block: SpawnBlock): never;
   nuriteo_shared_map(fd: number, offset: number, pages: number): number;
   nuriteo_shared_unmap(page: number, pages: number): void;
@@ -3099,7 +3099,7 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   ),
   nuriteo_fork: spec<Sys["nuriteo_fork"]>(
     32772,
-    (_room, [token]) => [token],
+    (_room, [token, flags]) => [token, flags],
     (result) => result.value
   ),
   nuriteo_exec: spec<Sys["nuriteo_exec"]>(

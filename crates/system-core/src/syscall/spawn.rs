@@ -11,7 +11,7 @@ use crate::task::caps::cap;
 use crate::task::control::Started;
 use crate::task::signal::{Action, SigSet};
 use crate::task::{Child, ExitStatus, ImageKind, Pid, ProcessImage, TaskId};
-use crate::vfs::{FileType, Follow, MAY_EXEC, Vnode};
+use crate::vfs::{FileType, Follow, MAY_EXEC, NsKind, Vnode};
 
 /// Bytes of an executable the kernel reads to classify it, as Linux `BINPRM_BUF_SIZE`.
 const HEAD: usize = 256;
@@ -85,6 +85,8 @@ impl Cx<'_> {
             cred: None,
             seccomp: self.me().seccomp.clone(),
             landlock: self.me().landlock.clone(),
+            sched: self.me().sched.inherited(),
+            slack: self.me().slack.inherited(),
             auxv: std::rc::Rc::from([]),
             memory: None,
             name: None,
@@ -196,9 +198,14 @@ impl Cx<'_> {
     }
 
     /// `nuriteo_fork`: a child that is a copy of the caller, whose runner gets `token` to
-    /// find the program state its parent's runner left for it.
-    pub(super) fn fork(&mut self, token: u32) -> SysResult {
+    /// find the program state its parent's runner left for it. The namespaces `flags` names are
+    /// the child's own.
+    pub(super) fn fork(&mut self, token: u32, flags: u32) -> SysResult {
         self.may_start_a_process()?;
+        let made = flags & super::ns::namespaces();
+        if made != 0 && !self.cred().can(cap::SYS_ADMIN) {
+            return Err(Errno::EPERM);
+        }
         let parent = self.proc();
         let (cwd, root) = (parent.cwd, parent.root);
         let image = ProcessImage {
@@ -216,17 +223,32 @@ impl Cx<'_> {
             cred: None,
             seccomp: self.me().seccomp.clone(),
             landlock: self.me().landlock.clone(),
+            sched: self.me().sched.inherited(),
+            slack: self.me().slack.inherited(),
             auxv: std::rc::Rc::clone(&parent.auxv),
             memory: parent.memory,
             // A child is named as the thread that made it.
             name: Some(self.tasks.comm_of(self.task)),
         };
+        // The child is the first of a PID namespace of its own; the parent's later children
+        // are where they would have been.
+        let children_in = std::rc::Rc::clone(&self.proc().pid_ns_children);
+        if made & NsKind::Pid.flag() != 0 {
+            self.proc_mut().pid_ns_children = self.tasks.new_pid_ns(&children_in);
+        }
         let task = self.tasks.spawn(self.pid, child);
+        self.proc_mut().pid_ns_children = children_in;
         self.vfs.acquire(cwd);
         self.vfs.acquire(root);
         let pid = Pid::new(task.as_u32());
         self.ipc.fork(self.pid, pid);
-        match self.host.start_process(pid, image) {
+        // The other namespaces it leaves as it would by itself, before it runs.
+        let caller = (self.pid, self.task);
+        (self.pid, self.task) = (pid, task);
+        let apart = self.unshare(made & !NsKind::Pid.flag());
+        (self.pid, self.task) = caller;
+        let started = apart.and_then(|_| self.host.start_process(pid, image));
+        match started {
             Ok(()) => {
                 let parent = self.task;
                 self.sys().cloned(parent, task);
@@ -368,6 +390,10 @@ impl Cx<'_> {
                 return Err(Errno::EACCES);
             }
             self.landlock(node, found_in, crate::task::landlock::access::EXECUTE)?;
+            let mount_flags = self.vfs.mount_entry(attr.mount).flags;
+            if mount_flags & crate::abi::statfs::ST_NOEXEC != 0 {
+                return Err(Errno::EACCES);
+            }
             let head = self.head(node)?;
             let kind = match classify(&head)? {
                 Format::Interpreter { interpreter, arg } => {
@@ -389,10 +415,6 @@ impl Cx<'_> {
                 Format::Other if unknown == Unknown::Refuse => return Err(Errno::ENOEXEC),
                 Format::Builtin | Format::Other => ImageKind::Script,
             };
-            let mount_flags = self.vfs.mount_entry(attr.mount).flags;
-            if mount_flags & crate::abi::statfs::ST_NOEXEC != 0 {
-                return Err(Errno::EACCES);
-            }
             let gained = if mount_flags & crate::abi::statfs::ST_NOSUID != 0 {
                 Gained::default()
             } else {

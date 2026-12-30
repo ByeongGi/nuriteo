@@ -193,7 +193,9 @@ function pieces(host: ElfHost, at: number, count: number, own: boolean): Piece[]
     const base = vectors.getBigUint64(index * IOVEC, true);
     // An address of the other process is not looked at until it is used.
     const addr = own ? host.address(base) : Number(base);
-    return { addr, length: Number(vectors.getBigUint64(index * IOVEC + 8, true)) };
+    const length = Number(vectors.getBigInt64(index * IOVEC + 8, true));
+    if (length < 0) throw new SyscallError(NR.process_vm_readv, ERRNO.EINVAL);
+    return { addr, length };
   });
 }
 

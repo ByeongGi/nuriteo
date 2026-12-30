@@ -4,6 +4,7 @@
 use super::{Cx, SysResult};
 use crate::abi::{Errno, Fd, Linger, SizedOut, Ucred, socket as so};
 use crate::socket::{Domain, Kind, Link, MAX_BUF, Socket};
+use crate::task::caps::cap;
 
 /// Linux `SOCK_MIN_RCVBUF` and `SOCK_MIN_SNDBUF` on arm64.
 const MIN_RCVBUF: u32 = 2304;
@@ -71,6 +72,7 @@ impl Cx<'_> {
         value: &[u8],
     ) -> SysResult {
         let (_, sock) = self.socket_of(fd)?;
+        let able = self.cred().can(cap::NET_ADMIN);
         let mut s = sock.borrow_mut();
         let name = name.cast_unsigned();
         match level(level_raw) {
@@ -123,6 +125,16 @@ impl Cx<'_> {
                     so::SO_SNDBUF => {
                         let value = value.cast_unsigned().min(MAX_BUF);
                         opts.sndbuf = value.saturating_mul(2).max(MIN_SNDBUF);
+                    }
+                    // As the plain ones past the limit for all, but still a size: a negative
+                    // one is none.
+                    so::SO_RCVBUFFORCE if able => {
+                        let value = value.clamp(0, i32::MAX / 2).cast_unsigned();
+                        opts.rcvbuf = (value * 2).max(MIN_RCVBUF);
+                    }
+                    so::SO_SNDBUFFORCE if able => {
+                        let value = value.clamp(0, i32::MAX / 2).cast_unsigned();
+                        opts.sndbuf = (value * 2).max(MIN_SNDBUF);
                     }
                     so::SO_RCVBUFFORCE | so::SO_SNDBUFFORCE => return Err(Errno::EPERM),
                     so::SO_RCVLOWAT => {

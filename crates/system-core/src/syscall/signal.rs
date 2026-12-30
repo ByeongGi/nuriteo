@@ -15,6 +15,7 @@ use crate::task::control::Target;
 use crate::task::signal::{Action, SigSet, Signal, info};
 use crate::task::{Pid, TaskId};
 use crate::time;
+use crate::vfs::Vnode;
 use crate::wait::{Queues, WaitKey};
 
 /// Byte offset of the `siginfo` in a `nuriteo_sigtake` output.
@@ -83,13 +84,18 @@ impl Cx<'_> {
 
     /// `rt_sigqueueinfo`: `signal` to a process with the `siginfo` the caller made.
     pub(super) fn sigqueueinfo(&mut self, pid: i32, signal: i32, sent: Siginfo) -> SysResult {
-        let pid = Pid::new(
-            u32::try_from(pid)
-                .ok()
-                .filter(|pid| *pid != 0)
+        let raw = u32::try_from(pid)
+            .ok()
+            .filter(|pid| *pid != 0)
+            .ok_or(Errno::ESRCH)?;
+        // As Linux: the id of any thread names its process.
+        let pid = match self.tasks.get(Pid::new(raw)) {
+            Some(process) => process.pid,
+            None => self
+                .tasks
+                .pid_of(TaskId::from_raw(raw))
                 .ok_or(Errno::ESRCH)?,
-        );
-        self.tasks.get(pid).ok_or(Errno::ESRCH)?;
+        };
         self.signal_process(Target::Process(pid), pid, signal, Some(sent))
     }
 
@@ -153,26 +159,26 @@ impl Cx<'_> {
             Target::Process(_) => sig::SI_USER.cast_signed(),
             Target::Task(_) => sig::SI_TKILL,
         };
-        let sent = match queued {
-            Some(sent) => {
-                // A signal that queues is refused when the receiver holds as many as the
-                // sender may queue, as Linux refuses what it cannot allocate.
-                let limit = self.proc().limits.get(rlimit::RLIMIT_SIGPENDING);
-                let held = self.tasks.get(pid).map_or(0, |process| {
-                    let tasks = process
-                        .tasks
-                        .iter()
-                        .filter_map(|task| self.tasks.task(*task));
-                    process.shared.len() + tasks.map(|task| task.pending.len()).sum::<usize>()
-                });
-                if signal.queues() && limit.is_some_and(|limit| held as u64 >= limit.rlim_cur) {
-                    return Err(Errno::EAGAIN);
-                }
-                Siginfo {
-                    si_signo: signal.raw(),
-                    ..sent
-                }
+        // A signal that queues is refused when the receiver holds as many as the sender may
+        // queue, as Linux refuses what it cannot allocate. One of `kill` is sent all the same.
+        if signal.queues() && (queued.is_some() || matches!(target, Target::Task(_))) {
+            let limit = self.proc().limits.get(rlimit::RLIMIT_SIGPENDING);
+            let held = self.tasks.get(pid).map_or(0, |process| {
+                let tasks = process
+                    .tasks
+                    .iter()
+                    .filter_map(|task| self.tasks.task(*task));
+                process.shared.len() + tasks.map(|task| task.pending.len()).sum::<usize>()
+            });
+            if limit.is_some_and(|limit| held as u64 >= limit.rlim_cur) {
+                return Err(Errno::EAGAIN);
             }
+        }
+        let sent = match queued {
+            Some(sent) => Siginfo {
+                si_signo: signal.raw(),
+                ..sent
+            },
             None => info(signal, code, self.pid.as_u32(), self.cred().ruid),
         };
         self.sys().send(target, signal, sent);
@@ -243,6 +249,7 @@ impl Cx<'_> {
         }
         if let Some(new) = new {
             self.me_mut().mask = new;
+            self.proc_mut().resuming = false;
             let pid = self.pid;
             self.sys().settle(pid);
         }
@@ -657,10 +664,17 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         let file = self.file_raw(fd)?;
-        let FileKind::PidFd(process) = &file.kind else {
-            return Err(Errno::EBADF);
+        let (pid, ended) = match &file.kind {
+            FileKind::PidFd(process) => (process.borrow().pid, process.borrow().ended),
+            // The directory of a process in `/proc` names it too.
+            FileKind::Directory(Vnode::Proc(node)) => {
+                (node.process_dir().ok_or(Errno::EBADF)?, false)
+            }
+            _ => return Err(Errno::EBADF),
         };
-        let (pid, ended) = (process.borrow().pid, process.borrow().ended);
+        if self.tasks.get(pid).is_none() {
+            return Err(Errno::ESRCH);
+        }
         // Once it ended, its number names it only until it is waited for.
         if ended && (self.tasks.get(pid).is_none() || self.tasks.live(pid).is_some()) {
             return Err(Errno::ESRCH);

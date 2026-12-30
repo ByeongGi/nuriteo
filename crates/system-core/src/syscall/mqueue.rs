@@ -10,9 +10,11 @@ use std::rc::Rc;
 use super::{CallResult, Cx, Stop, SysResult, count};
 use crate::abi::{Cloexec, Errno, Fd, OpenFlags, Timespec, open};
 use crate::file::mqueue::{
-    MESSAGE_SIZE, MESSAGE_SIZE_MOST, MESSAGES, MESSAGES_MOST, Mqueue, Notify, PRIORITIES,
+    MESSAGE_SIZE, MESSAGE_SIZE_MOST, MESSAGES, MESSAGES_MOST, Mqueue, Notify, PRIORITIES, REMOVED,
+    Told, WOKEN_UP,
 };
 use crate::file::{FileKind, OpenFile};
+use crate::socket::Domain;
 use crate::task::caps::cap;
 use crate::task::control::Target;
 use crate::task::signal::{NSIG, Signal, info};
@@ -28,6 +30,7 @@ const ATTR_SIZE: usize = 64;
 const SIGEVENT_SIZE: usize = 64;
 const SIGEV_SIGNAL: i32 = 0;
 const SIGEV_NONE: i32 = 1;
+const SIGEV_THREAD: i32 = 2;
 /// `si_code` of the signal a queue sends.
 const SI_MESGQ: i32 = -3;
 
@@ -214,10 +217,12 @@ impl Cx<'_> {
             None
         };
         drop(q);
+        if let Some(Notify { how, .. }) = &told {
+            self.mq_tell(how, WOKEN_UP);
+        }
         if let Some(Notify {
             pid,
-            signal: Some(signal),
-            value,
+            how: Told::Signal { signal, value },
         }) = told
             && let Some(signal) = Signal::new(signal)
         {
@@ -266,42 +271,68 @@ impl Cx<'_> {
     }
 
     /// `mq_notify`: one process registers to be told, once, of a message arriving on the empty
-    /// queue; with no event the caller's registration is removed. Notification by a thread
-    /// (`SIGEV_THREAD`) is not done.
+    /// queue; with no event the caller's registration is removed. For notification by a thread
+    /// (`SIGEV_THREAD`) the event is followed by the cookie its value points at, and its signal
+    /// is a netlink socket.
     pub(super) fn mq_notify(&mut self, fd: Fd, event: &[u8]) -> SysResult {
+        let (event, cookie) = event.split_at(event.len().min(SIGEVENT_SIZE));
         let event = Self::structure(event, SIGEVENT_SIZE)?;
         let (_, queue) = self.mqueue(fd)?;
         let pid = self.pid;
         let mut q = queue.borrow_mut();
         // A registration of a process that is gone is no registration.
         if q.notify
+            .as_ref()
             .is_some_and(|held| self.tasks.get(held.pid).is_none())
         {
             q.notify = None;
         }
         let Some(event) = event else {
-            if q.notify.is_some_and(|held| held.pid == pid) {
-                q.notify = None;
+            let mine = q.notify.take_if(|held| held.pid == pid);
+            drop(q);
+            if let Some(Notify { how, .. }) = mine {
+                self.mq_tell(&how, REMOVED);
             }
             return Ok(0);
         };
         let value = u64::from_le_bytes(event[..8].try_into().expect("eight bytes"));
         let number = i32::from_le_bytes(event[8..12].try_into().expect("four bytes"));
-        let signal = match i32::from_le_bytes(event[12..16].try_into().expect("four bytes")) {
-            SIGEV_NONE => None,
+        let how = match i32::from_le_bytes(event[12..16].try_into().expect("four bytes")) {
+            SIGEV_NONE => Told::Not,
             SIGEV_SIGNAL => {
                 if !(1..=NSIG.cast_signed()).contains(&number) {
                     return Err(Errno::EINVAL);
                 }
-                Some(number)
+                Told::Signal {
+                    signal: number,
+                    value,
+                }
+            }
+            SIGEV_THREAD => {
+                let cookie = cookie.try_into().map_err(|_| Errno::EINVAL)?;
+                let fd = u32::try_from(number).map_err(|_| Errno::EBADF)?;
+                let (_, sock) = self.socket_of(Fd::new(fd))?;
+                if sock.borrow().domain != Domain::Netlink {
+                    return Err(Errno::EINVAL);
+                }
+                Told::Socket { sock, cookie }
             }
             _ => return Err(Errno::EINVAL),
         };
         if q.notify.is_some() {
             return Err(Errno::EBUSY);
         }
-        q.notify = Some(Notify { pid, signal, value });
+        q.notify = Some(Notify { pid, how });
         Ok(0)
+    }
+
+    /// Tells the thread that waits for word of a queue; a signal is sent apart.
+    fn mq_tell(&mut self, how: &Told, what: u8) {
+        if let Told::Socket { sock, cookie } = how {
+            let mut cookie = cookie.to_vec();
+            cookie[31] = what;
+            self.netlink_tell(sock, cookie);
+        }
     }
 
     /// `mq_getsetattr`: the attributes, of which only `O_NONBLOCK` of the descriptor changes.

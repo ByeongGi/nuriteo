@@ -445,7 +445,7 @@ impl Cx<'_> {
             Syscall::Sigaltstack(a) => cx.sigaltstack(a.ss, a.old_ss),
             Syscall::NuriteoSigtake(a) => cx.sigtake(a.info),
             Syscall::NuriteoSpawn(a) => cx.spawn(a).map(|pid| cx.pid_ret(pid)),
-            Syscall::NuriteoFork(a) => cx.fork(a.token).map(|pid| cx.pid_ret(pid)),
+            Syscall::NuriteoFork(a) => cx.fork(a.token, a.flags).map(|pid| cx.pid_ret(pid)),
             Syscall::NuriteoSharedUnmap(a) => cx.shared_unmap(a.page, a.pages),
             Syscall::NuriteoSharedReady(a) => cx.shared_ready(a.page),
             Syscall::NuriteoFault(a) => cx.fault(a.signal, a.code, a.addr),
@@ -788,8 +788,9 @@ fn nonempty(path: &[u8]) -> Result<&[u8], Errno> {
 }
 
 /// Whether Linux restarts the call after a handler with `SA_RESTART`: it returns
-/// `-ERESTARTSYS` when interrupted. `ppoll`, `epoll_pwait`, the sleeps, and the signal waits
-/// return `EINTR` instead.
+/// `-ERESTARTSYS` when interrupted. `ppoll`, `epoll_pwait`, the sleeps, the signal waits, and
+/// the calls of System V IPC return `EINTR` instead. Linux does not restart the calls of a
+/// socket with a timeout either; the timeouts of sockets are kept here and have no effect.
 pub(crate) fn restartable(number: u32) -> bool {
     matches!(
         number,
@@ -801,10 +802,14 @@ pub(crate) fn restartable(number: u32) -> bool {
             | nr::WAITID
             | nr::IOCTL
             | nr::FUTEX
-            | nr::MSGSND
             | nr::OPENAT
             | nr::FLOCK
-            | nr::MSGRCV
+            | nr::ACCEPT
+            | nr::ACCEPT4
+            | nr::RECVFROM
+            | nr::RECVMSG
+            | nr::SENDTO
+            | nr::SENDMSG
     )
 }
 
