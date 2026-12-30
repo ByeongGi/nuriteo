@@ -13,7 +13,7 @@ use crate::vfs::{Vfs, Vnode};
 use crate::wait::{WaitKey, WaitQueues};
 
 use super::signal::{Action, DefaultAction, Handler, SigSet, Signal, info};
-use super::{ExitStatus, JobReport, Life, Pid, TaskId, Tasks};
+use super::{ExitStatus, ImageKind, JobReport, Life, Pid, TaskId, Tasks};
 
 /// Where a signal is sent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,7 +141,9 @@ impl Sys<'_> {
         } else if signal.stops() {
             self.discard(pid, SigSet::of(&[Signal::CONT]));
         }
-        if ignored && !blocked {
+        // A tracer sees even what would be dropped.
+        let traced = checked.is_some_and(|task| self.tasks.trace.is_traced(task));
+        if ignored && !blocked && !traced {
             return;
         }
         let woken = match task {
@@ -208,18 +210,13 @@ impl Sys<'_> {
                 return;
             };
             if process.life == Life::Stopped {
+                self.flag_stopped(pid);
                 return;
             }
             let Some((task, signal)) = self.next_default(pid) else {
                 break;
             };
-            // The init of a PID namespace is not ended or stopped by a signal it has no
-            // handler for, but by its own fault and by a `SIGSTOP` that got to it.
-            let shielded = process.pid_ns.init() == Some(pid.as_u32())
-                && signal != Signal::STOP
-                && !FAULTS
-                    .iter()
-                    .any(|fault| fault.cast_signed() == signal.raw());
+            let shielded = self.shielded(pid, signal);
             self.dequeue(task, signal);
             match signal.default_action() {
                 DefaultAction::Ignore | DefaultAction::Continue => {}
@@ -237,7 +234,7 @@ impl Sys<'_> {
         }
         let tasks = self.tasks.get(pid).expect("checked live").tasks.clone();
         for task in tasks {
-            let want = self.catchable(task).is_some();
+            let want = self.catchable(task).is_some() || self.owes(task);
             let entry = self.tasks.task_mut(task).expect("live tasks exist");
             if entry.flagged == want {
                 continue;
@@ -250,11 +247,45 @@ impl Sys<'_> {
         }
     }
 
+    /// Has the threads of a stopped process look at their signals, where each waits until the
+    /// process goes on: between two instructions of the program, and not in the first system
+    /// call it comes to, so that whoever begins to trace it sees that call from its start.
+    /// Only a runner of riscv64 code looks between instructions; others wait in their next call.
+    fn flag_stopped(&mut self, pid: Pid) {
+        let process = self.tasks.get(pid).expect("a stopped process");
+        if process.image.kind != ImageKind::Elf {
+            return;
+        }
+        for task in process.tasks.clone() {
+            let owed = self.owes(task);
+            let entry = self.tasks.task_mut(task).expect("live tasks exist");
+            if !std::mem::replace(&mut entry.flagged, true) {
+                self.host.signal_pending(task, true);
+            }
+            if owed {
+                self.waits.fire(WaitKey::Signal(task));
+            }
+        }
+    }
+
+    /// Whether `pid` is the init of a PID namespace, which is not ended or stopped by a signal
+    /// it has no handler for, but by its own fault and by a `SIGSTOP` that got to it.
+    pub(super) fn shielded(&self, pid: Pid, signal: Signal) -> bool {
+        self.tasks
+            .get(pid)
+            .is_some_and(|process| process.pid_ns.init() == Some(pid.as_u32()))
+            && signal != Signal::STOP
+            && !FAULTS
+                .iter()
+                .any(|fault| fault.cast_signed() == signal.raw())
+    }
+
     /// The first deliverable signal of `pid` whose action is not a handler, with the task
-    /// that takes it.
+    /// that takes it. A traced task stops for its tracer first.
     fn next_default(&self, pid: Pid) -> Option<(TaskId, Signal)> {
         let process = self.tasks.get(pid)?;
-        process.tasks.iter().find_map(|task| {
+        let own = |task: &&TaskId| !self.tasks.trace.is_traced(**task);
+        process.tasks.iter().filter(own).find_map(|task| {
             self.deliverable(*task)
                 .find(|signal| !matches!(process.actions.get(*signal).handler, Handler::Catch(_)))
                 .map(|signal| (*task, signal))
@@ -263,7 +294,7 @@ impl Sys<'_> {
 
     /// Signals `task` may take now in delivery order: its own first, then the process's when
     /// the task is the one Linux would pick for them.
-    fn deliverable(&self, task: TaskId) -> impl Iterator<Item = Signal> {
+    pub(super) fn deliverable(&self, task: TaskId) -> impl Iterator<Item = Signal> {
         let entry = self.tasks.task(task).expect("live tasks exist");
         let own = entry.pending.set().minus(entry.mask);
         let process = self
@@ -297,6 +328,10 @@ impl Sys<'_> {
         if let Some(committed) = entry.committed {
             return Signal::new(committed.si_signo);
         }
+        // What its tracer lets through is committed.
+        if self.tasks.trace.is_traced(task) {
+            return None;
+        }
         let process = self.tasks.live(entry.pid)?;
         if process.life == Life::Stopped {
             return None;
@@ -307,7 +342,7 @@ impl Sys<'_> {
 
     /// Removes the first pending instance of `signal` for `task`, its own before the
     /// process's.
-    fn dequeue(&mut self, task: TaskId, signal: Signal) -> Option<Siginfo> {
+    pub(super) fn dequeue(&mut self, task: TaskId, signal: Signal) -> Option<Siginfo> {
         let entry = self.tasks.task_mut(task)?;
         let pid = entry.pid;
         if let Some(info) = entry.pending.take(signal) {
@@ -363,11 +398,16 @@ impl Sys<'_> {
     }
 
     /// Stops `pid` for `signal` and reports it to the parent.
-    fn stop(&mut self, pid: Pid, signal: Signal) {
+    pub(super) fn stop(&mut self, pid: Pid, signal: Signal) {
+        let told = self.traced_by_parent(pid);
         let process = self.tasks.get_mut(pid).expect("stopping a live process");
         process.life = Life::Stopped;
-        process.report = Some(JobReport::Stopped(signal));
-        self.notify_job(pid, JobReport::Stopped(signal));
+        process.report = (!told).then_some(JobReport::Stopped(signal));
+        if !told {
+            self.notify_job(pid, JobReport::Stopped(signal));
+        }
+        self.trap_all(pid, Some(signal));
+        self.flag_stopped(pid);
     }
 
     /// Resumes a stopped `pid` and reports it to the parent.
@@ -385,6 +425,7 @@ impl Sys<'_> {
         for task in tasks {
             self.waits.fire(WaitKey::Signal(task));
         }
+        self.trap_all(pid, None);
         self.settle(pid);
     }
 
@@ -579,6 +620,9 @@ impl Sys<'_> {
                 self.release(pinned);
             }
         }
+        if self.tasks.get(pid).is_some_and(|it| it.tasks.len() > 1) {
+            self.trace_ended(task, pid, status);
+        }
         let now = self.host.monotonic();
         if self.tasks.remove_task(task, now) {
             self.exit(pid, status);
@@ -624,6 +668,7 @@ impl Sys<'_> {
                     self.release(pinned);
                 }
             }
+            self.trace_ended(task, pid, status);
             self.tasks.remove_task(task, now);
         }
         for inode in self.vfs.locks.release_owner(pid) {
@@ -664,6 +709,7 @@ impl Sys<'_> {
         if started == Started::Yes {
             self.host.stop_process(pid);
         }
+        self.tracer_ended(pid);
         self.orphan_children(pid);
         let parent = self.tasks.get(pid).expect("zombies stay").parent;
         if self
@@ -763,7 +809,10 @@ impl Sys<'_> {
 
     /// Reports an exit to the parent with `SIGCHLD`, reaping at once when the parent is init
     /// or ignores `SIGCHLD` or set `SA_NOCLDWAIT`.
-    fn notify_exit(&mut self, pid: Pid, status: ExitStatus) {
+    pub(super) fn notify_exit(&mut self, pid: Pid, status: ExitStatus) {
+        if self.hold_exit(pid) {
+            return;
+        }
         let process = self.tasks.get(pid).expect("exiting process");
         let (parent, uid) = (process.parent, process.cred.ruid);
         if parent == Pid::INIT {

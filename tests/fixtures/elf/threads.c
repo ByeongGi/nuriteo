@@ -16,6 +16,7 @@
  *   threads ids            the user and groups it runs as, changed as far as it may
  *   threads mutexes        a priority-inheritance mutex, and a robust one whose owner ends
  *   threads shared         what is written to a shared mapping of a file reaches the file
+ *   threads ptrace         a traced child: its calls, registers, memory, signals and fork
  */
 #ifdef __linux__
 #define _GNU_SOURCE
@@ -46,6 +47,8 @@
 #include <sys/personality.h>
 #include <sys/auxv.h>
 #include <sys/prctl.h>
+#include <sys/ptrace.h>
+#include <sys/user.h>
 #include <sys/swap.h>
 #include <sys/utsname.h>
 #include <sys/time.h>
@@ -3157,6 +3160,167 @@ static int uts_namespace(int root) {
   printf("back into the first: %ld, %s\n", result, host_now(before.nodename));
   return 0;
 }
+/* ptrace: a child whose calls, memory and signals its parent looks into and changes. */
+#ifndef PTRACE_EVENT_STOP
+#define PTRACE_EVENT_STOP 128
+#endif
+
+struct call_regs {
+  long number;
+  unsigned long args[3];
+  long result;
+};
+
+/* The registers a system call uses, which is all that differs between the machines here. */
+static int call_regs(pid_t pid, struct call_regs *call) {
+#if defined(__riscv)
+  /* pc in the place of x0, and then x1 to x31. */
+  unsigned long regs[32];
+#elif defined(__aarch64__)
+  /* x0 to x30, sp, pc and pstate. */
+  unsigned long regs[34];
+#else
+  struct user_regs_struct regs;
+#endif
+  struct iovec set = {&regs, sizeof regs};
+  if (ptrace(PTRACE_GETREGSET, pid, (void *)1, &set) != 0 || set.iov_len != sizeof regs) return -1;
+#if defined(__riscv)
+  *call = (struct call_regs){(long)regs[17], {regs[10], regs[11], regs[12]}, (long)regs[10]};
+#elif defined(__aarch64__)
+  *call = (struct call_regs){(long)regs[8], {regs[0], regs[1], regs[2]}, (long)regs[0]};
+#else
+  *call = (struct call_regs){(long)regs.orig_rax, {regs.rdi, regs.rsi, regs.rdx}, (long)regs.rax};
+#endif
+  return 0;
+}
+
+static char traced_word[16] = "before";
+static volatile int traced_signals;
+
+static void count_traced(int signal) {
+  (void)signal;
+  traced_signals += 1;
+}
+
+static void traced_child(void) {
+  signal(SIGUSR1, count_traced);
+  ptrace(PTRACE_TRACEME, 0, 0, 0);
+  raise(SIGSTOP);
+  syscall(SYS_openat, AT_FDCWD, "/no/such/file", O_RDONLY);
+  syscall(SYS_close, -1);
+  raise(SIGUSR1);
+  raise(SIGUSR2);
+  pid_t made = fork();
+  if (made == 0) _exit(7);
+  int status = 0;
+  while (waitpid(made, &status, 0) < 0 && errno == EINTR) {
+  }
+  int own = WIFEXITED(status) ? WEXITSTATUS(status) : 0;
+  _exit(own + 10 * traced_signals + (strcmp(traced_word, "after!") == 0 ? 100 : 0));
+}
+
+/* Runs `pid` to where it is about to make call `number`; the call. */
+static struct call_regs until_call(pid_t pid, long number) {
+  struct call_regs call = {-1, {0}, 0};
+  for (int entry = 1;; entry = !entry) {
+    int status = 0;
+    ptrace(PTRACE_SYSCALL, pid, 0, 0);
+    if (waitpid(pid, &status, 0) != pid || !WIFSTOPPED(status) || WSTOPSIG(status) != (SIGTRAP | 0x80)) {
+      printf("no system call: %x\n", status);
+      exit(1);
+    }
+    call_regs(pid, &call);
+    if (entry && call.number == number) return call;
+  }
+}
+
+static int stop_of(pid_t pid) {
+  int status = 0;
+  if (waitpid(pid, &status, __WALL) != pid) return -1;
+  return WIFSTOPPED(status) ? status >> 8 : -1 - status;
+}
+
+static int tracing(void) {
+  int status = 0;
+  pid_t pid = fork();
+  if (pid == 0) traced_child();
+  printf("stops itself: %d\n", stop_of(pid) == SIGSTOP);
+  long options = PTRACE_O_TRACESYSGOOD | PTRACE_O_TRACEFORK | PTRACE_O_EXITKILL;
+  printf("options: %ld\n", ptrace(PTRACE_SETOPTIONS, pid, 0, options));
+
+  struct call_regs call = until_call(pid, SYS_openat);
+  union {
+    long word;
+    char text[8];
+  } peeked;
+  errno = 0;
+  peeked.word = ptrace(PTRACE_PEEKDATA, pid, call.args[1], 0);
+  printf("opens at %d: %.8s (%d)\n", (int)call.args[0], peeked.text, errno);
+  char name[16] = "";
+  struct iovec to = {name, 14}, from = {(void *)call.args[1], 14};
+  ssize_t count = process_vm_readv(pid, &to, 1, &from, 1, 0);
+  printf("read %zd: %s\n", count, name);
+  errno = 0;
+  ptrace(PTRACE_PEEKDATA, pid, 8, 0);
+  int peek = errno;
+  from.iov_base = (void *)8;
+  count = process_vm_readv(pid, &to, 1, &from, 1, 0);
+  int read_errno = errno;
+  printf("nothing there: %d, %zd %d\n", peek == EIO, count, read_errno == EFAULT);
+  memcpy(peeked.text, "after!\0", 8);
+  printf("changed: %ld\n", ptrace(PTRACE_POKEDATA, pid, traced_word, peeked.word));
+  strcpy(name, "after");
+  struct iovec there = {traced_word, 5};
+  to.iov_len = 5;
+  count = process_vm_writev(pid, &to, 1, &there, 1, 0);
+  printf("written: %zd\n", count);
+  ptrace(PTRACE_SYSCALL, pid, 0, 0);
+  int stop = stop_of(pid);
+  call_regs(pid, &call);
+  printf("returns: %d, %ld\n", stop == (SIGTRAP | 0x80), call.result);
+  call = until_call(pid, SYS_close);
+  printf("closes: %d\n", (int)call.args[0]);
+
+  siginfo_t info;
+  ptrace(PTRACE_CONT, pid, 0, 0);
+  stop = stop_of(pid);
+  long got = ptrace(PTRACE_GETSIGINFO, pid, 0, &info);
+  printf("signal: %d, %ld %d %d\n", stop == SIGUSR1, got, info.si_signo == SIGUSR1, info.si_pid == pid);
+  ptrace(PTRACE_CONT, pid, 0, 0);
+  printf("another: %d\n", stop_of(pid) == SIGUSR2);
+  ptrace(PTRACE_CONT, pid, 0, SIGUSR1);
+
+  printf("forks: %d\n", stop_of(pid) == (SIGTRAP | PTRACE_EVENT_FORK << 8));
+  unsigned long made = 0;
+  ptrace(PTRACE_GETEVENTMSG, pid, 0, &made);
+  printf("the child stops: %d\n", stop_of((pid_t)made) == SIGSTOP);
+  ptrace(PTRACE_CONT, pid, 0, 0);
+  ptrace(PTRACE_CONT, (pid_t)made, 0, 0);
+  pid_t ended = waitpid((pid_t)made, &status, __WALL);
+  printf("the child ends: %d, %d\n", ended == (pid_t)made, WEXITSTATUS(status));
+  stop = stop_of(pid);
+  printf("told of it: %d\n", stop == SIGCHLD);
+  ptrace(PTRACE_CONT, pid, 0, SIGCHLD);
+  waitpid(pid, &status, 0);
+  printf("ends: %d, %d\n", WIFEXITED(status), WEXITSTATUS(status));
+
+  pid = fork();
+  if (pid == 0) {
+    for (;;) pause();
+  }
+  long seized = ptrace(PTRACE_SEIZE, pid, 0, 0);
+  long running = ptrace(PTRACE_CONT, pid, 0, 0);
+  printf("seized: %ld, runs: %ld %d\n", seized, running, errno == ESRCH);
+  printf("again: %ld", ptrace(PTRACE_SEIZE, pid, 0, 0));
+  printf(" %d\n", errno == EPERM);
+  long interrupted = ptrace(PTRACE_INTERRUPT, pid, 0, 0);
+  printf("interrupted: %ld, %d\n", interrupted, stop_of(pid) == (SIGTRAP | PTRACE_EVENT_STOP << 8));
+  printf("detached: %ld\n", ptrace(PTRACE_DETACH, pid, 0, 0));
+  kill(pid, SIGTERM);
+  waitpid(pid, &status, 0);
+  printf("ends by: %d\n", WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM);
+  return 0;
+}
 #endif
 
 int main(int argc, char **argv) {
@@ -3258,6 +3422,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "uring") == 0) return uring();
   if (strcmp(mode, "together") == 0) return shared_memory();
   if (strcmp(mode, "order") == 0) return store_order();
+  if (strcmp(mode, "ptrace") == 0) return tracing();
   if (strcmp(mode, "said") == 0) {
     printf("the new program: %s\n", argc > 2 ? argv[2] : "");
     return 0;

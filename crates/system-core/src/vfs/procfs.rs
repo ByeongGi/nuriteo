@@ -834,6 +834,11 @@ impl Walker<'_> {
             .tasks
             .first()
             .and_then(|task| self.tasks.task(*task));
+        let halted = self
+            .tasks
+            .trace
+            .tracee(crate::task::TaskId::main(process.pid))
+            .is_some_and(|tracee| tracee.halt.is_some());
         let now = info.uptime;
         let (tty_nr, tpgid) = process.ctty.as_ref().map_or((0, -1), |pty| {
             let pty = pty.borrow();
@@ -863,7 +868,8 @@ impl Walker<'_> {
         Facts {
             process,
             leader,
-            state: RunState::of(process, leader),
+            state: RunState::of(process, leader, halted),
+            tracer: self.tasks.tracer_of(process.pid),
             cpu: self.tasks.cpu_time(process, now),
             tty_nr,
             tpgid,
@@ -881,13 +887,16 @@ enum RunState {
     /// Waiting in a syscall, Linux's interruptible sleep.
     Sleeping,
     Stopped,
+    /// Stopped for its tracer.
+    Traced,
     Zombie,
 }
 
 impl RunState {
-    fn of(process: &Process, leader: Option<&Task>) -> Self {
+    fn of(process: &Process, leader: Option<&Task>, halted: bool) -> Self {
         match process.life {
             Life::Zombie(_) => Self::Zombie,
+            _ if halted => Self::Traced,
             Life::Stopped => Self::Stopped,
             Life::Running if leader.is_some_and(|leader| leader.cpu.is_parked()) => Self::Sleeping,
             Life::Running => Self::Running,
@@ -899,6 +908,7 @@ impl RunState {
             Self::Running => 'R',
             Self::Sleeping => 'S',
             Self::Stopped => 'T',
+            Self::Traced => 't',
             Self::Zombie => 'Z',
         }
     }
@@ -908,6 +918,7 @@ impl RunState {
             Self::Running => "running",
             Self::Sleeping => "sleeping",
             Self::Stopped => "stopped",
+            Self::Traced => "tracing stop",
             Self::Zombie => "zombie",
         }
     }
@@ -918,6 +929,7 @@ struct Facts<'a> {
     process: &'a Process,
     leader: Option<&'a Task>,
     state: RunState,
+    tracer: Option<Pid>,
     cpu: Timespec,
     tty_nr: u64,
     /// Foreground process group of the controlling terminal; -1 without one.
@@ -1111,7 +1123,10 @@ impl Facts<'_> {
         line("Ngid", &0);
         line("Pid", &pid);
         line("PPid", &self.seen(process.parent));
-        line("TracerPid", &0);
+        line(
+            "TracerPid",
+            &self.tracer.map_or(0, |tracer| self.seen(tracer)),
+        );
         let (uid, gid) = (cred.uid, cred.gid);
         line(
             "Uid",

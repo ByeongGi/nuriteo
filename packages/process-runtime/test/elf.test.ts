@@ -492,6 +492,30 @@ the descriptor still sends: ok
 closed: ok
 `;
 
+/** `threads ptrace`: a child whose calls, memory and signals its parent looks into and changes. */
+const PTRACE = `stops itself: 1
+options: 0
+opens at -100: /no/such (0)
+read 14: /no/such/file
+nothing there: 1, -1 1
+changed: 0
+written: 5
+returns: 1, -2
+closes: -1
+signal: 1, 0 1 1
+another: 1
+forks: 1
+the child stops: 1
+the child ends: 1, 7
+told of it: 1
+ends: 1, 117
+seized: 0, runs: -1 1
+again: -1 1
+interrupted: 0, 1
+detached: 0
+ends by: 1
+`;
+
 /** `threads newcalls`: clone3, openat2, futex_waitv. */
 const NEWCALLS = `clone3 made a child: yes
 its tid was stored: yes
@@ -1073,6 +1097,15 @@ async function linuxOnly(): Promise<void> {
     );
   }
   console.log("  ok POSIX message queues: priorities, limits, notification by a signal, a child by name");
+  assert.equal(await run("ptrace", []), PTRACE);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["ptrace"], { encoding: "utf8" }).stdout,
+      PTRACE,
+      "ptrace on the host"
+    );
+  }
+  console.log("  ok a parent traces its child: its calls, registers, memory, signals and forks");
   assert.equal(await run("newcalls", []), NEWCALLS);
   if (process.platform === "linux") {
     assert.equal(

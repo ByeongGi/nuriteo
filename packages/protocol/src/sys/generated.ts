@@ -1182,7 +1182,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 243 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 247 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1285,6 +1285,7 @@ export type Sys = {
   clock_getres(clockid: number): Timespec;
   clock_nanosleep(clockid: number, flags: number, req: Timespec): void;
   syslog(action: number, len: number): Uint8Array;
+  ptrace(request: number, pid: number, addr: number, data: Uint8Array): { readonly size: number; readonly out: Uint8Array };
   sched_setparam(pid: number, priority: number): void;
   sched_setscheduler(pid: number, policy: number, priority: number): void;
   sched_getscheduler(pid: number): number;
@@ -1392,6 +1393,8 @@ export type Sys = {
   clock_adjtime(clockid: number, request: Uint8Array): { readonly clock_state: number; readonly state: Uint8Array };
   syncfs(fd: number): void;
   setns(fd: number, nstype: number): void;
+  process_vm_readv(pid: number, addr: number, len: number): Uint8Array;
+  process_vm_writev(pid: number, addr: number, data: Uint8Array): number;
   renameat2(olddirfd: number, oldpath: Path, newdirfd: number, newpath: Path, flags: number): void;
   seccomp(operation: number, flags: number, args: Uint8Array): number;
   getrandom(count: number, flags: number): Uint8Array;
@@ -1428,6 +1431,7 @@ export type Sys = {
   nuriteo_set_comm(name: Uint8Array): void;
   nuriteo_get_comm(size: number): Uint8Array;
   nuriteo_uring_take(fd: number, ring_addr: number, want: number, size: number, timeout: Timespec | null): Uint8Array;
+  nuriteo_trace(op: number, value: number, state: Uint8Array): { readonly next: number; readonly reply: Uint8Array };
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -2180,6 +2184,21 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     },
     (result) => written(result, 0)
   ),
+  ptrace: spec<Sys["ptrace"]>(
+    117,
+    (room, [request, pid, addr, data]) => {
+      const data_ = fitBytes(data, room - 512);
+      return [request, pid, addr, input(data_), data_.byteLength, output(512)];
+    },
+    (result) => ({ size: result.value, out: outputAt(result, 0).slice() }),
+    {
+      index: 3,
+      rest: ([request, pid, addr, data], n) => {
+        const left = advanceBytes(data, n);
+        return left === undefined ? undefined : [request, pid, addr, left];
+      }
+    }
+  ),
   sched_setparam: spec<Sys["sched_setparam"]>(
     118,
     (_room, [pid, priority]) => [pid, priority],
@@ -2903,6 +2922,29 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (_room, [fd, nstype]) => [fd, nstype],
     () => undefined
   ),
+  process_vm_readv: spec<Sys["process_vm_readv"]>(
+    270,
+    (room, [pid, addr, len]) => {
+      const len_ = fit(len, room);
+      return [pid, addr, output(len_), len_];
+    },
+    (result) => written(result, 0)
+  ),
+  process_vm_writev: spec<Sys["process_vm_writev"]>(
+    271,
+    (room, [pid, addr, data]) => {
+      const data_ = fitBytes(data, room);
+      return [pid, addr, input(data_), data_.byteLength];
+    },
+    (result) => result.value,
+    {
+      index: 2,
+      rest: ([pid, addr, data], n) => {
+        const left = advanceBytes(data, n);
+        return left === undefined ? undefined : [pid, addr, left];
+      }
+    }
+  ),
   renameat2: spec<Sys["renameat2"]>(
     276,
     (_room, [olddirfd, oldpath, newdirfd, newpath, flags]) => {
@@ -3168,5 +3210,20 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [fd, ring_addr, want, output(size_), size_, timeout_ === null ? 0 : input(timeout_)];
     },
     (result) => written(result, 0)
+  ),
+  nuriteo_trace: spec<Sys["nuriteo_trace"]>(
+    32787,
+    (room, [op, value, state]) => {
+      const state_ = fitBytes(state, room - 4112);
+      return [op, value, input(state_), state_.byteLength, output(4112)];
+    },
+    (result) => ({ next: result.value, reply: outputAt(result, 0).slice() }),
+    {
+      index: 2,
+      rest: ([op, value, state], n) => {
+        const left = advanceBytes(state, n);
+        return left === undefined ? undefined : [op, value, left];
+      }
+    }
   )
 };

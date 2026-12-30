@@ -75,7 +75,7 @@ impl Cx<'_> {
     fn written(&self) -> usize {
         match self.state.resume {
             Resume::Written { done } => done,
-            Resume::Fresh | Resume::Connecting | Resume::Submitted { .. } => 0,
+            Resume::Fresh | Resume::Connecting | Resume::Asked | Resume::Submitted { .. } => 0,
         }
     }
 

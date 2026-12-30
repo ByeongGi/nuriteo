@@ -666,6 +666,8 @@ pub mod nr {
     pub const NURITEO_GET_COMM: u32 = 0x8011;
     /// `nuriteo_uring_take` (extension).
     pub const NURITEO_URING_TAKE: u32 = 0x8012;
+    /// `nuriteo_trace` (extension).
+    pub const NURITEO_TRACE: u32 = 0x8013;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -811,7 +813,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::CLOCK_GETRES => ("clock_getres", Status::Implemented, false),
         nr::CLOCK_NANOSLEEP => ("clock_nanosleep", Status::Implemented, false),
         nr::SYSLOG => ("syslog", Status::Implemented, false),
-        nr::PTRACE => ("ptrace", Status::Enosys, false),
+        nr::PTRACE => ("ptrace", Status::Implemented, false),
         nr::SCHED_SETPARAM => ("sched_setparam", Status::Implemented, false),
         nr::SCHED_SETSCHEDULER => ("sched_setscheduler", Status::Implemented, false),
         nr::SCHED_GETSCHEDULER => ("sched_getscheduler", Status::Implemented, false),
@@ -948,8 +950,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SYNCFS => ("syncfs", Status::Implemented, false),
         nr::SETNS => ("setns", Status::Implemented, false),
         nr::SENDMMSG => ("sendmmsg", Status::Enosys, false),
-        nr::PROCESS_VM_READV => ("process_vm_readv", Status::Enosys, false),
-        nr::PROCESS_VM_WRITEV => ("process_vm_writev", Status::Enosys, false),
+        nr::PROCESS_VM_READV => ("process_vm_readv", Status::Implemented, false),
+        nr::PROCESS_VM_WRITEV => ("process_vm_writev", Status::Implemented, false),
         nr::KCMP => ("kcmp", Status::Enosys, false),
         nr::FINIT_MODULE => ("finit_module", Status::NotPlanned, false),
         nr::SCHED_SETATTR => ("sched_setattr", Status::Enosys, false),
@@ -1019,6 +1021,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_SET_COMM => ("nuriteo_set_comm", Status::Implemented, true),
         nr::NURITEO_GET_COMM => ("nuriteo_get_comm", Status::Implemented, true),
         nr::NURITEO_URING_TAKE => ("nuriteo_uring_take", Status::Implemented, true),
+        nr::NURITEO_TRACE => ("nuriteo_trace", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -5936,6 +5939,21 @@ pub struct SyslogArgs<'f> {
     pub buf: &'f mut [u8],
 }
 
+/// Arguments of `ptrace`.
+#[derive(Debug)]
+pub struct PtraceArgs<'f> {
+    /// `request` argument.
+    pub request: i64,
+    /// `pid` argument.
+    pub pid: i32,
+    /// `addr` argument.
+    pub addr: i64,
+    /// `data` argument.
+    pub data: &'f [u8],
+    /// `out` argument.
+    pub out: &'f mut [u8],
+}
+
 /// Arguments of `sched_setparam`.
 #[derive(Debug)]
 pub struct SchedSetparamArgs {
@@ -6926,6 +6944,28 @@ pub struct SetnsArgs {
     pub nstype: u32,
 }
 
+/// Arguments of `process_vm_readv`.
+#[derive(Debug)]
+pub struct ProcessVmReadvArgs<'f> {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `addr` argument.
+    pub addr: i64,
+    /// `buf` argument.
+    pub buf: &'f mut [u8],
+}
+
+/// Arguments of `process_vm_writev`.
+#[derive(Debug)]
+pub struct ProcessVmWritevArgs<'f> {
+    /// `pid` argument.
+    pub pid: i32,
+    /// `addr` argument.
+    pub addr: i64,
+    /// `data` argument.
+    pub data: &'f [u8],
+}
+
 /// Arguments of `renameat2`.
 #[derive(Debug)]
 pub struct Renameat2Args<'f> {
@@ -7312,6 +7352,19 @@ pub struct NuriteoUringTakeArgs<'f> {
     pub timeout: Option<Timespec>,
 }
 
+/// Arguments of `nuriteo_trace`.
+#[derive(Debug)]
+pub struct NuriteoTraceArgs<'f> {
+    /// `op` argument.
+    pub op: u32,
+    /// `value` argument.
+    pub value: i64,
+    /// `state` argument.
+    pub state: &'f [u8],
+    /// `reply` argument.
+    pub reply: &'f mut [u8],
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -7605,6 +7658,8 @@ pub enum Syscall<'f> {
     ClockNanosleep(ClockNanosleepArgs<'f>),
     /// `syslog` (116).
     Syslog(SyslogArgs<'f>),
+    /// `ptrace` (117).
+    Ptrace(PtraceArgs<'f>),
     /// `sched_setparam` (118).
     SchedSetparam(SchedSetparamArgs),
     /// `sched_setscheduler` (119).
@@ -7819,6 +7874,10 @@ pub enum Syscall<'f> {
     Syncfs(SyncfsArgs),
     /// `setns` (268).
     Setns(SetnsArgs),
+    /// `process_vm_readv` (270).
+    ProcessVmReadv(ProcessVmReadvArgs<'f>),
+    /// `process_vm_writev` (271).
+    ProcessVmWritev(ProcessVmWritevArgs<'f>),
     /// `renameat2` (276).
     Renameat2(Renameat2Args<'f>),
     /// `seccomp` (277).
@@ -7891,6 +7950,8 @@ pub enum Syscall<'f> {
     NuriteoGetComm(NuriteoGetCommArgs<'f>),
     /// `nuriteo_uring_take` (0x8012).
     NuriteoUringTake(NuriteoUringTakeArgs<'f>),
+    /// `nuriteo_trace` (0x8013).
+    NuriteoTrace(NuriteoTraceArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -8000,6 +8061,7 @@ impl Syscall<'_> {
             Self::ClockGetres(_) => nr::CLOCK_GETRES,
             Self::ClockNanosleep(_) => nr::CLOCK_NANOSLEEP,
             Self::Syslog(_) => nr::SYSLOG,
+            Self::Ptrace(_) => nr::PTRACE,
             Self::SchedSetparam(_) => nr::SCHED_SETPARAM,
             Self::SchedSetscheduler(_) => nr::SCHED_SETSCHEDULER,
             Self::SchedGetscheduler(_) => nr::SCHED_GETSCHEDULER,
@@ -8107,6 +8169,8 @@ impl Syscall<'_> {
             Self::ClockAdjtime(_) => nr::CLOCK_ADJTIME,
             Self::Syncfs(_) => nr::SYNCFS,
             Self::Setns(_) => nr::SETNS,
+            Self::ProcessVmReadv(_) => nr::PROCESS_VM_READV,
+            Self::ProcessVmWritev(_) => nr::PROCESS_VM_WRITEV,
             Self::Renameat2(_) => nr::RENAMEAT2,
             Self::Seccomp(_) => nr::SECCOMP,
             Self::Getrandom(_) => nr::GETRANDOM,
@@ -8143,6 +8207,7 @@ impl Syscall<'_> {
             Self::NuriteoSetComm(_) => nr::NURITEO_SET_COMM,
             Self::NuriteoGetComm(_) => nr::NURITEO_GET_COMM,
             Self::NuriteoUringTake(_) => nr::NURITEO_URING_TAKE,
+            Self::NuriteoTrace(_) => nr::NURITEO_TRACE,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -8648,6 +8713,13 @@ pub(super) fn decode_args<'f>(
             action: sint(a[0]),
             buf: r.output(a[1], len(a[2]))?,
         }),
+        nr::PTRACE => Syscall::Ptrace(PtraceArgs {
+            request: a[0],
+            pid: sint(a[1]),
+            addr: a[2],
+            data: r.input(a[3], len(a[4]))?,
+            out: r.output(a[5], 512)?,
+        }),
         nr::SCHED_SETPARAM => Syscall::SchedSetparam(SchedSetparamArgs {
             pid: sint(a[0]),
             priority: sint(a[1]),
@@ -9103,6 +9175,16 @@ pub(super) fn decode_args<'f>(
             fd: Fd::from_raw(a[0]),
             nstype: uint(a[1]),
         }),
+        nr::PROCESS_VM_READV => Syscall::ProcessVmReadv(ProcessVmReadvArgs {
+            pid: sint(a[0]),
+            addr: a[1],
+            buf: r.output(a[2], len(a[3]))?,
+        }),
+        nr::PROCESS_VM_WRITEV => Syscall::ProcessVmWritev(ProcessVmWritevArgs {
+            pid: sint(a[0]),
+            addr: a[1],
+            data: r.input(a[2], len(a[3]))?,
+        }),
         nr::RENAMEAT2 => Syscall::Renameat2(Renameat2Args {
             olddirfd: DirFd::from_raw(a[0]),
             oldpath: r.path(a[1])?,
@@ -9277,6 +9359,12 @@ pub(super) fn decode_args<'f>(
             want: a[2],
             out: r.output(a[3], len(a[4]))?,
             timeout: if a[5] == 0 { None } else { Some(Timespec::decode(r.input(a[5], Timespec::SIZE as u64)?)) },
+        }),
+        nr::NURITEO_TRACE => Syscall::NuriteoTrace(NuriteoTraceArgs {
+            op: uint(a[0]),
+            value: a[1],
+            state: r.input(a[2], len(a[3]))?,
+            reply: r.output(a[4], 4112)?,
         }),
         other => Syscall::Unimplemented(other),
     })

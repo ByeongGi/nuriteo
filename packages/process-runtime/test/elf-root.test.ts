@@ -7,6 +7,7 @@
  * - busybox makes its own links as root, and its shell runs a pipeline of its tools.
  * - gcc compiles and links a C program, finding `cc1`, `as`, `ld`, the headers, `crt1.o` and
  *   libc by itself; make runs it from a Makefile; the result runs.
+ * - strace shows the calls of a pipeline and of a process it attaches to.
  *
  * Needs `pnpm build:elf-fixtures`.
  */
@@ -22,6 +23,7 @@ import {
   GCC_ROOT,
   GIT_PACKAGES,
   OPENRC_PACKAGES,
+  TRACE_PACKAGES,
   URING_PACKAGES,
   VIM_PACKAGES
 } from "../../../tooling/elf/toolchain.ts";
@@ -182,7 +184,8 @@ try {
     ...VIM_PACKAGES,
     ...E2FS_PACKAGES,
     ...OPENRC_PACKAGES,
-    ...URING_PACKAGES
+    ...URING_PACKAGES,
+    ...TRACE_PACKAGES
   ];
   const entries = alpineRoot(packages).filter((entry) => !LEFT_OUT.test(entry.path));
   let started = performance.now();
@@ -323,6 +326,57 @@ mount: mounting none on /mnt/a failed: No such device
     "mount: permission denied (are you root?)\n"
   );
   console.log("  ok root mounts a tmpfs with mount and takes it away with umount; a user cannot");
+
+  // strace: a pipeline with every process of it, the table of calls, and a process that sleeps.
+  started = performance.now();
+  const traced = await run(
+    machine,
+    ["sh", "-c", "cd /tmp && strace -f -o t sh -c 'echo hi | cat' && cat t && rm t"],
+    "/bin/sh"
+  );
+  assert.match(traced, /^hi\n/u);
+  const first = /^(\d+) +execve\("\/bin\/sh", \["sh", "-c", "echo hi \| cat"\], 0x[0-9a-f]+ .*\) = 0$/mu.exec(traced);
+  assert.ok(first !== null, traced);
+  assert.match(traced, /^\d+ +pipe2\(\[\d+, \d+\], 0\) += 0$/mu);
+  // A call may be in two parts, with another process's calls between them.
+  assert.match(traced, /^\d+ +execve\("\/bin\/cat", \["cat"\], 0x/mu);
+  // Two children: one writes what the other reads.
+  const writer = /^(\d+) +write\(1, "hi\\n", 3/mu.exec(traced)?.[1];
+  const reader = /^(\d+) +(?:read\(0, "hi\\n"|<\.\.\. read resumed> ?"hi\\n").* = 3$/mu.exec(traced)?.[1];
+  assert.ok(writer !== undefined && reader !== undefined, traced);
+  const all = new Set([first[1], writer, reader]);
+  assert.equal(all.size, 3, traced);
+  for (const pid of all) {
+    assert.match(traced, new RegExp(`^${pid} +\\+\\+\\+ exited with 0 \\+\\+\\+$`, "mu"));
+  }
+  const counted = await run(machine, ["sh", "-c", "strace -c ls / 2>&1"], "/bin/sh");
+  assert.match(counted, /^workspace$/mu);
+  assert.match(counted, /^ +[\d.]+ +[\d.]+ +\d+ +2 +getdents64$/mu);
+  assert.match(counted, /^100\.00 .* total$/mu);
+  // The sleep goes on after strace lets go of it, for the time it had left.
+  const attached = await run(
+    machine,
+    [
+      "sh",
+      "-c",
+      "sleep 4 & sleep 1; timeout -s INT 1 strace -o /tmp/p -p $! 2>&1; cat /tmp/p; wait $!; echo slept: $?; rm /tmp/p"
+    ],
+    "/bin/sh"
+  );
+  assert.match(attached, /^strace: Process \d+ attached\nstrace: Process \d+ detached\n/u);
+  assert.match(attached, /^(?:restart_syscall|nanosleep)\(.*<detached \.\.\.>$/mu);
+  assert.match(attached, /^slept: 0$/mu);
+  assert.equal(
+    await run(
+      machine,
+      ["sh", "-c", "strace -o /dev/null -e inject=openat:error=EACCES cat /etc/passwd 2>&1; echo $?"],
+      "/bin/sh"
+    ),
+    "cat: can't open '/etc/passwd': Permission denied\n1\n"
+  );
+  console.log(
+    `  ok strace follows a pipeline, counts calls, attaches to a process and lets go, and makes a call fail (${Math.round(performance.now() - started)} ms)`
+  );
 
   // Tools that watch files: busybox's inotifyd names each event of a directory, and tail -f
   // follows a file as it grows.

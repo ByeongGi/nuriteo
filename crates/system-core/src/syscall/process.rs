@@ -2,7 +2,7 @@
 //! exit, wait, process groups, and sessions.
 
 use super::{CallResult, Cx, Stop, SysResult, count};
-use crate::abi::{Errno, Fd, Mode, Rlimit, Rusage, Siginfo, Timespec, rlimit, wait};
+use crate::abi::{Errno, Fd, Mode, Rlimit, Rusage, Siginfo, Timespec, rlimit, signal as sig, wait};
 use crate::file::FileKind;
 use crate::task::caps::cap;
 use crate::task::control::child_info;
@@ -108,6 +108,8 @@ fn usage(cpu: Timespec) -> Rusage {
 enum Change {
     Exited(ExitStatus),
     Job(JobReport),
+    /// A traced thread stopped: the signal, with the event above it.
+    Traced(u32),
 }
 
 impl Change {
@@ -115,6 +117,7 @@ impl Change {
         match self {
             Self::Exited(status) => status.wstatus(),
             Self::Job(report) => report.wstatus(),
+            Self::Traced(code) => (code << 8 | 0x7f).cast_signed(),
         }
     }
 
@@ -122,6 +125,7 @@ impl Change {
         match self {
             Self::Exited(status) => status.child_code(),
             Self::Job(report) => report.child_code(),
+            Self::Traced(code) => (sig::CLD_TRAPPED.cast_signed(), code.cast_signed()),
         }
     }
 }
@@ -268,11 +272,19 @@ impl Cx<'_> {
             .copied()
             .filter(|child| !clone_only && self.selects(select, *child))
             .collect();
-        if eligible.is_empty() {
+        let (traces, traced) = self.wait_traced(select, options, consume);
+        if eligible.is_empty() && !traces {
             return Err(Errno::ECHILD);
+        }
+        if traced.is_some() {
+            return Ok(traced);
         }
         let now = self.host.monotonic();
         for child in eligible {
+            // Its tracer waits for the end of it first.
+            if self.tasks.trace.holds(child) {
+                continue;
+            }
             let process = self.tasks.get(child).expect("children exist");
             let cpu = add(self.tasks.cpu_time(process, now), process.children_cpu);
             let process = self.tasks.get_mut(child).expect("children exist");
@@ -313,6 +325,101 @@ impl Cx<'_> {
             }));
         }
         Ok(None)
+    }
+
+    /// Whether the caller traces what `select` names, and the first of it that stopped or
+    /// ended. A tracer is told of a stop whether it asked for stops or not.
+    fn wait_traced(
+        &mut self,
+        select: Select,
+        options: u32,
+        consume: Consume,
+    ) -> (bool, Option<Found>) {
+        let me = self.pid;
+        let now = self.host.monotonic();
+        let ended = options & wait::WEXITED != 0;
+        let mut any = false;
+        let gone = self.tasks.trace.ended.iter().position(|gone| {
+            let mine = gone.tracer == me && self.selects_thread(select, gone.task, gone.pid);
+            any |= mine;
+            mine && ended
+        });
+        if let Some(at) = gone {
+            let gone = self.tasks.trace.ended[at];
+            if consume == Consume::Yes {
+                self.tasks.trace.ended.remove(at);
+            }
+            return (
+                true,
+                Some(Found {
+                    pid: Pid::new(gone.task.as_u32()),
+                    uid: gone.uid,
+                    change: Change::Exited(gone.status),
+                    cpu: Timespec::default(),
+                }),
+            );
+        }
+        for pid in self.tasks.trace.held_for(me) {
+            if !self.selects(select, pid) {
+                continue;
+            }
+            let Some(process) = self.tasks.get(pid) else {
+                continue;
+            };
+            let Life::Zombie(status) = process.life else {
+                continue;
+            };
+            any = true;
+            if ended {
+                let found = Found {
+                    pid,
+                    uid: process.cred.uid,
+                    change: Change::Exited(status),
+                    cpu: add(self.tasks.cpu_time(process, now), process.children_cpu),
+                };
+                if consume == Consume::Yes {
+                    self.sys().unhold(pid);
+                }
+                return (true, Some(found));
+            }
+        }
+        for task in self.tasks.trace.tracees_of(me) {
+            let Some(pid) = self.tasks.pid_of(task) else {
+                continue;
+            };
+            if !self.selects_thread(select, task, pid) {
+                continue;
+            }
+            any = true;
+            let halt = self
+                .tasks
+                .trace
+                .tracee_mut(task)
+                .and_then(|tracee| tracee.halt.as_mut())
+                .filter(|halt| !halt.reported);
+            let Some(halt) = halt else {
+                continue;
+            };
+            halt.reported = consume == Consume::Yes;
+            let code = halt.code;
+            let process = self.tasks.get(pid).expect("tasks belong to processes");
+            let found = Found {
+                pid: Pid::new(task.as_u32()),
+                uid: process.cred.uid,
+                change: Change::Traced(code),
+                cpu: add(self.tasks.cpu_time(process, now), process.children_cpu),
+            };
+            return (true, Some(found));
+        }
+        (any, None)
+    }
+
+    fn selects_thread(&self, select: Select, task: TaskId, pid: Pid) -> bool {
+        match select {
+            Select::Any => true,
+            Select::Pid(named) => named.as_u32() == task.as_u32(),
+            Select::Group(_) => self.selects(select, pid),
+        }
     }
 
     fn selects(&self, select: Select, child: Pid) -> bool {

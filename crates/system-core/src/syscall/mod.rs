@@ -22,6 +22,7 @@ mod perf;
 mod pipe;
 mod poll;
 mod process;
+mod ptrace;
 pub(crate) mod sched;
 mod seccomp;
 mod signal;
@@ -173,6 +174,13 @@ pub(crate) fn dispatch(
             let id = cx.waitid_in(a.idtype, a.id);
             cx.waitid(a.idtype, id, a.infop, a.options, a.rusage)
         }
+        Syscall::Ptrace(a) => {
+            let pid = cx.pid_in_signed(a.pid);
+            cx.ptrace(a.request, pid, a.addr, a.data, a.out)
+        }
+        Syscall::ProcessVmReadv(a) => cx.process_vm_read(cx.pid_in_signed(a.pid), a.addr, a.buf),
+        Syscall::ProcessVmWritev(a) => cx.process_vm_write(cx.pid_in_signed(a.pid), a.addr, a.data),
+        Syscall::NuriteoTrace(a) => cx.trace(a.op, a.value, a.state, a.reply),
         Syscall::RtSigsuspend(a) => cx.sigsuspend(a.mask, a.sigsetsize),
         Syscall::RtSigtimedwait(a) => cx.sigtimedwait(a.set, a.info, a.timeout, a.sigsetsize),
         Syscall::Futex(a) => cx.futex(a),
@@ -474,6 +482,10 @@ impl Cx<'_> {
             Syscall::Ioctl(_)
             | Syscall::Wait4(_)
             | Syscall::Waitid(_)
+            | Syscall::Ptrace(_)
+            | Syscall::ProcessVmReadv(_)
+            | Syscall::ProcessVmWritev(_)
+            | Syscall::NuriteoTrace(_)
             | Syscall::RtSigsuspend(_)
             | Syscall::RtSigtimedwait(_)
             | Syscall::Futex(_)
