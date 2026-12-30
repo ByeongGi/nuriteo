@@ -2,6 +2,7 @@
 
 use super::{CallResult, Cx, Stop};
 use crate::abi::{Errno, Timespec, clock, timer};
+use crate::task::caps::cap;
 use crate::time;
 
 impl Cx<'_> {
@@ -21,6 +22,7 @@ impl Cx<'_> {
         req: Timespec,
         rem: Option<&mut [u8]>,
     ) -> CallResult {
+        let able = self.cred().can(cap::WAKE_ALARM);
         let wall = match u32::try_from(clock).map_err(|_| Errno::EINVAL)? {
             clock::CLOCK_REALTIME | clock::CLOCK_TAI => true,
             clock::CLOCK_MONOTONIC | clock::CLOCK_BOOTTIME | clock::CLOCK_PROCESS_CPUTIME_ID => {
@@ -30,6 +32,8 @@ impl Cx<'_> {
             | clock::CLOCK_MONOTONIC_RAW
             | clock::CLOCK_REALTIME_COARSE
             | clock::CLOCK_MONOTONIC_COARSE => return Err(Errno::EOPNOTSUPP.into()),
+            clock::CLOCK_REALTIME_ALARM if able => true,
+            clock::CLOCK_BOOTTIME_ALARM if able => false,
             clock::CLOCK_REALTIME_ALARM | clock::CLOCK_BOOTTIME_ALARM => {
                 return Err(Errno::EPERM.into());
             }

@@ -438,7 +438,7 @@ fn mounts_lists_the_mount_table_and_proc_mounts_links_to_it() {
         [
             "rootfs / rootfs rw,relatime 0 0",
             "tmpfs /tmp tmpfs rw,nosuid,nodev,relatime 0 0",
-            "devtmpfs /dev devtmpfs rw,nosuid,nodev,relatime 0 0",
+            "devtmpfs /dev devtmpfs rw,nosuid,relatime 0 0",
             "proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0",
             "sysfs /sys sysfs rw,nosuid,nodev,noexec,relatime 0 0",
             "cgroup2 /sys/fs/cgroup cgroup2 rw,nosuid,nodev,noexec,relatime 0 0",
@@ -699,10 +699,19 @@ fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
             "cap_last_cap",
             "domainname",
             "hostname",
+            "msgmax",
+            "msgmnb",
+            "msgmni",
             "ngroups_max",
             "osrelease",
             "ostype",
+            "pid_max",
             "random",
+            "sem",
+            "shmall",
+            "shmmax",
+            "shmmni",
+            "tainted",
             "version"
         ]
     );

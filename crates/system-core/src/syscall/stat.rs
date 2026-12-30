@@ -182,7 +182,14 @@ impl Cx<'_> {
         {
             return Err(Errno::EPERM);
         }
-        self.set_meta(node, mode.bits(), None, None, now);
+        // A file is not given to run as a group its owner is not in.
+        let foreign = !cred.in_group(meta.gid) && !cred.can(cap::FSETID);
+        let perm = if foreign {
+            mode.bits() & !mode::S_ISGID
+        } else {
+            mode.bits()
+        };
+        self.set_meta(node, perm, None, None, now);
         self.vfs.notify_path(node, inotify::IN_ATTRIB);
         Ok(0)
     }

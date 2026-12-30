@@ -255,7 +255,13 @@ impl Cx<'_> {
             | FileType::Anon => {}
         }
         let cred = self.fs_cred();
-        if !created && !attr.permits(cred, want) {
+        if !created && !self.walker().permits(node, want) {
+            return Err(Errno::EACCES);
+        }
+        // A device is not one where the mount says there are none.
+        if matches!(attr.kind, FileType::CharDev | FileType::BlockDev)
+            && self.vfs.mount_entry(attr.mount).flags & crate::abi::statfs::ST_NODEV != 0
+        {
             return Err(Errno::EACCES);
         }
         // A device, a FIFO or a socket of a read-only filesystem is still written to: what is
@@ -275,6 +281,9 @@ impl Cx<'_> {
                 let mut random = [0; 16];
                 self.fill_random(&mut random);
                 FileKind::Proc(proc, crate::vfs::uuid(random).into())
+            }
+            (FileType::Regular, Vnode::Proc(proc)) if let Some(of) = proc.sysvipc() => {
+                FileKind::Proc(proc, self.sysvipc(of).into())
             }
             // A riscv64 program is told of the machine it runs on, which is the emulator's.
             (FileType::Regular, Vnode::Proc(proc))

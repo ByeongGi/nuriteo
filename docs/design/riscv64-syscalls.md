@@ -202,7 +202,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 181 | `mq_unlink` | 커널 | removes the name; the queue lasts until its descriptors close |
 | 182 | `mq_timedsend` | 커널 | waits for room until the wall-clock time, unless O_NONBLOCK |
 | 183 | `mq_timedreceive` | 커널 | the oldest message of the highest priority |
-| 184 | `mq_notify` | 커널 | registers the caller to be told once of a message on the empty queue, by a signal or not at all; SIGEV_THREAD is EINVAL; no bytes for none |
+| 184 | `mq_notify` | 커널 | registers the caller to be told once of a message on the empty queue, by a signal, by a cookie on a netlink socket (SIGEV_THREAD, with the 32 bytes of the cookie after the sigevent) or not at all; no bytes for none |
 | 185 | `mq_getsetattr` | 커널 | struct mq_attr; only O_NONBLOCK changes; no bytes of newattr for none |
 | 186 | `msgget` | 커널 | a System V message queue by key, made with IPC_CREAT; IPC_PRIVATE always makes one |
 | 187 | `msgctl` | 커널 | IPC_STAT writes a msqid64_ds of 120 bytes to stat, IPC_SET reads one from set, IPC_RMID removes the queue; the argument a command does not use is ignored; IPC_INFO and MSG_INFO write a msginfo (32 bytes) and return the highest id in use; MSG_STAT and MSG_STAT_ANY are IPC_STAT that returns the id, for an index, which is an id here |

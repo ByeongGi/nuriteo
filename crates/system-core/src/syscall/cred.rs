@@ -204,7 +204,14 @@ const PR_CAPBSET_READ: i32 = 23;
 const PR_CAPBSET_DROP: i32 = 24;
 const PR_GET_SECCOMP: i32 = 21;
 const PR_SET_SECCOMP: i32 = 22;
+const PR_GET_TIMING: i32 = 13;
+const PR_SET_TIMING: i32 = 14;
 const PR_GET_SECUREBITS: i32 = 27;
+const PR_SET_SECUREBITS: i32 = 28;
+const PR_SET_TIMERSLACK: i32 = 29;
+const PR_GET_TIMERSLACK: i32 = 30;
+const PR_SET_THP_DISABLE: i32 = 41;
+const PR_GET_THP_DISABLE: i32 = 42;
 const PR_SET_CHILD_SUBREAPER: i32 = 36;
 const PR_GET_CHILD_SUBREAPER: i32 = 37;
 const PR_SET_NO_NEW_PRIVS: i32 = 38;
@@ -291,6 +298,24 @@ impl Cx<'_> {
                 let signal = self.proc().parent_death;
                 return Ok(signal.map_or(0, |signal| i64::from(signal.number())));
             }
+            PR_GET_TIMERSLACK => return Ok(self.me().slack.current),
+            PR_SET_TIMERSLACK => {
+                let slack = &mut self.me_mut().slack;
+                slack.current = if arg <= 0 { slack.reset } else { arg };
+                return Ok(0);
+            }
+            // Only statistical timing (0) was ever there.
+            PR_GET_TIMING => return Ok(0),
+            PR_SET_TIMING => return if arg == 0 { Ok(0) } else { Err(Errno::EINVAL) },
+            PR_SET_THP_DISABLE => {
+                unused(&rest)?;
+                self.proc_mut().no_huge_pages = arg != 0;
+                return Ok(0);
+            }
+            PR_GET_THP_DISABLE => {
+                unused(&args)?;
+                return Ok(i64::from(self.proc().no_huge_pages));
+            }
             PR_SET_CHILD_SUBREAPER => {
                 self.proc_mut().subreaper = arg != 0;
                 return Ok(0);
@@ -328,6 +353,8 @@ impl Cx<'_> {
                 Ok(0)
             }
             PR_GET_SECUREBITS => Ok(0),
+            PR_SET_SECUREBITS if !may_set => Err(Errno::EPERM),
+            PR_SET_SECUREBITS if arg == 0 => Ok(0),
             PR_SET_NO_NEW_PRIVS => {
                 if arg != 1 {
                     return Err(Errno::EINVAL);

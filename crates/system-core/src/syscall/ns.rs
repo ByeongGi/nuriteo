@@ -20,7 +20,7 @@ const CLONE_THREAD: u32 = 0x1_0000;
 const CLONE_SYSVSEM: u32 = 0x4_0000;
 
 /// The flags of every kind of namespace.
-fn namespaces() -> u32 {
+pub(super) fn namespaces() -> u32 {
     NsKind::ALL.iter().fold(0, |all, kind| all | kind.flag())
 }
 

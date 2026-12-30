@@ -31,7 +31,7 @@ pub(crate) const EXCLUSIVE_OK: u32 = epoll::EPOLLIN
     | epoll::EPOLLWAKEUP
     | epoll::EPOLLET
     | epoll::EPOLLEXCLUSIVE;
-/// Deepest nesting of epoll instances, as Linux `EP_MAX_NESTS`.
+/// The most epoll instances one may be nested in, as Linux `EP_MAX_NESTS`: five in a chain.
 const MAX_NESTS: u32 = 4;
 
 #[derive(Debug)]
@@ -249,6 +249,6 @@ impl Epoll {
             }
             Some(deepest)
         }
-        depth(target, this).is_none_or(|levels| levels + 1 >= MAX_NESTS)
+        depth(target, this).is_none_or(|levels| levels > MAX_NESTS)
     }
 }

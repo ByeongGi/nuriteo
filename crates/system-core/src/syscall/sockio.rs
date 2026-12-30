@@ -22,6 +22,9 @@ const SCM_MAX_FD: usize = 253;
 const UDP_MAX_V4: usize = 65_507;
 const UDP_MAX_V6: usize = 65_527;
 
+/// `MSG_ERRQUEUE`, which the C library's headers give and the protocol table does not.
+const MSG_ERRQUEUE: u32 = 0x2000;
+
 /// What a receive produced besides the bytes it copied.
 #[derive(Debug, Default)]
 pub(super) struct Received {
@@ -51,6 +54,10 @@ impl Cx<'_> {
         };
         let data = bufs.concat();
         let kind = sock.borrow().kind;
+        // Urgent data is a stream's.
+        if flags & so::MSG_OOB != 0 && kind != Kind::Stream {
+            return Err(Errno::EOPNOTSUPP.into());
+        }
         let result = match kind {
             Kind::Stream => {
                 let late = tcp.then_some(control);
@@ -345,6 +352,14 @@ impl Cx<'_> {
 
     /// A datagram of a routing socket: the kernel reads the requests in it, and what it
     /// answers is there for the socket to read. Only the kernel, port 0, is there to hear.
+    /// What the kernel itself says on a netlink socket.
+    pub(super) fn netlink_tell(&mut self, sock: &SocketRef, data: Vec<u8>) {
+        let mut s = sock.borrow_mut();
+        let kernel = SockAddr::Netlink { port: 0, groups: 0 };
+        s.rx.push(Record::new(data, Some(kernel), Vec::new()));
+        s.queues.wake_readers(self.woken);
+    }
+
     fn netlink_send(
         &mut self,
         sock: &SocketRef,
@@ -492,7 +507,20 @@ impl Cx<'_> {
     ) -> Result<Received, Stop> {
         let (file, sock) = self.socket_of(fd)?;
         let nonblock = file.flags.get().has(open::O_NONBLOCK) || flags & so::MSG_DONTWAIT != 0;
+        // There is no error queue and no urgent data to take.
+        if flags & MSG_ERRQUEUE != 0 && sock.borrow().domain != Domain::Unix {
+            return Err(Errno::EAGAIN.into());
+        }
         let kind = sock.borrow().kind;
+        if flags & so::MSG_OOB != 0 {
+            if kind == Kind::Stream {
+                return Err(Errno::EINVAL.into());
+            }
+            // A UDP socket pays the flag no attention.
+            if sock.borrow().domain == Domain::Unix {
+                return Err(Errno::EOPNOTSUPP.into());
+            }
+        }
         let result = match kind {
             Kind::Stream => self.stream_recv(&sock, bufs, flags, nonblock),
             Kind::Dgram | Kind::Seqpacket => self.message_recv(&sock, bufs, flags, nonblock),

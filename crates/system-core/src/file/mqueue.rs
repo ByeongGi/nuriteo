@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 
 use crate::abi::epoll;
+use crate::socket::SocketRef;
 use crate::task::{Cred, Pid, TaskId};
 use crate::wait::{FileId, Queues};
 
@@ -18,13 +19,27 @@ pub(crate) const MESSAGE_SIZE_MOST: usize = 16 << 20;
 pub(crate) const PRIORITIES: u32 = 32768;
 
 /// Who is told once that a message arrived on the empty queue.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub(crate) struct Notify {
     pub(crate) pid: Pid,
-    /// The signal to send, or `None` for a registration that sends nothing (`SIGEV_NONE`).
-    pub(crate) signal: Option<i32>,
-    pub(crate) value: u64,
+    pub(crate) how: Told,
 }
+
+/// How whoever registered is told.
+#[derive(Debug, Clone)]
+pub(crate) enum Told {
+    /// `SIGEV_NONE`: not at all.
+    Not,
+    /// `SIGEV_SIGNAL`: by this signal with this value.
+    Signal { signal: i32, value: u64 },
+    /// `SIGEV_THREAD`: by the cookie, on the netlink socket a thread of the C library reads.
+    /// Its last byte says what happened.
+    Socket { sock: SocketRef, cookie: [u8; 32] },
+}
+
+/// The last byte of a cookie: a message arrived, or the registration was taken back.
+pub(crate) const WOKEN_UP: u8 = 1;
+pub(crate) const REMOVED: u8 = 2;
 
 #[derive(Debug)]
 pub(crate) struct Mqueue {
