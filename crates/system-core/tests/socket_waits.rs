@@ -267,3 +267,171 @@ fn a_connect_is_restarted_and_a_wait_with_a_time_is_not() {
         errno(Errno::EINTR)
     );
 }
+
+fn send(fd: i64, data: &[u8], flags: u32) -> FrameBuilder {
+    let mut frame = frame(nr::SENDTO, &[fd]);
+    frame
+        .input(1, data)
+        .arg(2, len(data.len()))
+        .arg(3, i64::from(flags))
+        .arg(5, 0);
+    frame
+}
+
+/// What is there to read now.
+fn there(session: &mut Session, fd: i64) -> Vec<u8> {
+    let (n, out) = session.run(&recv(fd, 64, so::MSG_DONTWAIT));
+    match usize::try_from(n) {
+        Ok(n) => out[..n].to_vec(),
+        Err(_) => {
+            assert_eq!(n, errno(Errno::EAGAIN));
+            Vec::new()
+        }
+    }
+}
+
+fn set_int(session: &mut Session, fd: i64, level: u32, option: u32, value: i32) -> i64 {
+    let mut set = frame(nr::SETSOCKOPT, &[fd, i64::from(level), i64::from(option)]);
+    set.input(3, &value.to_le_bytes()).arg(4, 4);
+    session.ret(&set)
+}
+
+/// A TCP connection of the loopback: its two ends.
+fn connection(session: &mut Session, port: u16) -> (i64, i64) {
+    let tcp = [i64::from(so::AF_INET), i64::from(so::SOCK_STREAM), 0];
+    let listener = raw(session, nr::SOCKET, &tcp);
+    assert_eq!(session.ret(&with_port(nr::BIND, listener, port)), 0);
+    assert_eq!(raw(session, nr::LISTEN, &[listener, 4]), 0);
+    let client = raw(session, nr::SOCKET, &tcp);
+    assert_eq!(session.ret(&with_port(nr::CONNECT, client, port)), 0);
+    let mut accept = frame(nr::ACCEPT4, &[listener]);
+    accept.arg(3, 0);
+    let server = session.ret(&accept);
+    assert!(server >= 0, "{server}");
+    session.close(listener);
+    (client, server)
+}
+
+#[test]
+fn what_is_sent_with_more_to_come_goes_with_the_rest_or_after_a_while() {
+    let mut session = Session::new();
+    let (client, server) = connection(&mut session, 4100);
+    assert_eq!(session.ret(&send(client, b"one ", so::MSG_MORE)), 4);
+    assert_eq!(there(&mut session, server), b"");
+    assert_eq!(session.ret(&send(client, b"two", 0)), 3);
+    assert_eq!(there(&mut session, server), b"one two");
+
+    assert_eq!(session.ret(&send(client, b"late", so::MSG_MORE)), 4);
+    session.advance(150 * MS);
+    session.kernel.tick();
+    assert_eq!(there(&mut session, server), b"");
+    session.advance(60 * MS);
+    session.kernel.tick();
+    assert_eq!(there(&mut session, server), b"late");
+
+    // `TCP_CORK` is the same for every send, until it is taken off.
+    let cork = |session: &mut Session, on| {
+        assert_eq!(
+            set_int(session, client, so::IPPROTO_TCP, so::TCP_CORK, on),
+            0
+        );
+    };
+    cork(&mut session, 1);
+    assert_eq!(session.ret(&write(client, b"corked")), 6);
+    assert_eq!(there(&mut session, server), b"");
+    cork(&mut session, 0);
+    assert_eq!(there(&mut session, server), b"corked");
+
+    // The end of the stream comes after all that was sent.
+    assert_eq!(session.ret(&send(client, b"last", so::MSG_MORE)), 4);
+    session.close(client);
+    assert_eq!(there(&mut session, server), b"last");
+    assert_eq!(session.ret(&recv(server, 8, 0)), 0);
+}
+
+#[test]
+fn a_datagram_is_all_that_was_sent_with_more_to_come() {
+    let mut session = Session::new();
+    let udp = [i64::from(so::AF_INET), i64::from(so::SOCK_DGRAM), 0];
+    let receiver = raw(&mut session, nr::SOCKET, &udp);
+    assert_eq!(session.ret(&with_port(nr::BIND, receiver, 4101)), 0);
+    let sender = raw(&mut session, nr::SOCKET, &udp);
+    assert_eq!(session.ret(&with_port(nr::CONNECT, sender, 4101)), 0);
+    assert_eq!(session.ret(&send(sender, b"one ", so::MSG_MORE)), 4);
+    assert_eq!(session.ret(&send(sender, b"two ", so::MSG_MORE)), 4);
+    session.advance(1000 * MS);
+    session.kernel.tick();
+    assert_eq!(there(&mut session, receiver), b"");
+    assert_eq!(session.ret(&send(sender, b"three", 0)), 5);
+    assert_eq!(there(&mut session, receiver), b"one two three");
+}
+
+#[test]
+fn a_connection_is_undone_and_the_socket_used_again() {
+    let mut session = Session::new();
+    let (client, server) = connection(&mut session, 4102);
+    let mut undo = frame(nr::CONNECT, &[server]);
+    undo.input(1, &[0; 16]).arg(2, 16);
+    assert_eq!(session.ret(&undo), 0);
+    assert_eq!(session.ret(&recv(client, 8, 0)), errno(Errno::ECONNRESET));
+    let nothing = session.ret(&send(server, b"x", so::MSG_NOSIGNAL));
+    assert_eq!(nothing, errno(Errno::EPIPE));
+    assert_eq!(session.ret(&with_port(nr::BIND, server, 4103)), 0);
+    assert_eq!(raw(&mut session, nr::LISTEN, &[server, 1]), 0);
+}
+
+#[test]
+fn a_socket_joins_a_group_once_and_leaves_what_it_joined() {
+    let mut session = Session::new();
+    let (tcp, _) = connection(&mut session, 4104);
+    let mut group = |name: u32, index: u32, address: [u8; 4]| {
+        let mut request = [0; 136];
+        request[..4].copy_from_slice(&index.to_le_bytes());
+        request[8..10].copy_from_slice(&2u16.to_le_bytes());
+        request[12..16].copy_from_slice(&address);
+        let mut set = frame(
+            nr::SETSOCKOPT,
+            &[tcp, i64::from(so::IPPROTO_IP), i64::from(name)],
+        );
+        set.input(3, &request).arg(4, 136);
+        session.ret(&set)
+    };
+    let (join, leave) = (so::MCAST_JOIN_GROUP, so::MCAST_LEAVE_GROUP);
+    let all = [224, 0, 0, 100];
+    assert_eq!(group(leave, 1, all), errno(Errno::EADDRNOTAVAIL));
+    assert_eq!(group(join, 1, all), 0);
+    assert_eq!(group(join, 1, all), errno(Errno::EADDRINUSE));
+    assert_eq!(group(join, 9, all), errno(Errno::ENODEV));
+    assert_eq!(group(join, 1, [10, 0, 0, 1]), errno(Errno::EINVAL));
+    assert_eq!(group(leave, 1, all), 0);
+}
+
+#[test]
+fn an_ipv6_socket_with_an_ipv4_peer_becomes_an_ipv4_one() {
+    let mut session = Session::new();
+    let v6 = [i64::from(so::AF_INET6), i64::from(so::SOCK_STREAM), 0];
+    let listener = raw(&mut session, nr::SOCKET, &v6);
+    let form =
+        |session: &mut Session, fd| set_int(session, fd, so::IPPROTO_IPV6, so::IPV6_ADDRFORM, 2);
+    assert_eq!(form(&mut session, listener), errno(Errno::ENOTCONN));
+    let mut any = vec![0; 28];
+    any[..2].copy_from_slice(&10u16.to_le_bytes());
+    any[2..4].copy_from_slice(&4105u16.to_be_bytes());
+    let mut bind = frame(nr::BIND, &[listener]);
+    bind.input(1, &any).arg(2, 28);
+    assert_eq!(session.ret(&bind), 0);
+    assert_eq!(raw(&mut session, nr::LISTEN, &[listener, 4]), 0);
+    let v4 = [i64::from(so::AF_INET), i64::from(so::SOCK_STREAM), 0];
+    let client = raw(&mut session, nr::SOCKET, &v4);
+    assert_eq!(session.ret(&with_port(nr::CONNECT, client, 4105)), 0);
+    let server = raw(&mut session, nr::ACCEPT4, &[listener]);
+    assert_eq!(form(&mut session, server), 0);
+    let mut name = frame(nr::GETPEERNAME, &[server]);
+    name.output(1, 28).inout(2, &28u32.to_le_bytes());
+    let (ret, out) = session.run(&name);
+    assert_eq!(ret, 0);
+    assert_eq!(out[..2], 2u16.to_le_bytes());
+    assert_eq!(out[4..8], [127, 0, 0, 1]);
+    assert_eq!(out[28..32], 16u32.to_le_bytes());
+    assert_eq!(form(&mut session, server), errno(Errno::ENOPROTOOPT));
+}

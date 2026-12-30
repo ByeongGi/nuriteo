@@ -433,15 +433,49 @@ impl Cx<'_> {
         result
     }
 
-    /// `connect` with `AF_UNSPEC`: a datagram socket forgets its peer; a stream socket that is
-    /// not connected succeeds without change.
+    /// `connect` with `AF_UNSPEC`: the socket has no peer any more.
     fn disconnect(&mut self, sock: &SocketRef) -> SysResult {
-        let mut s = sock.borrow_mut();
-        if s.kind == Kind::Dgram {
+        if sock.borrow().kind == Kind::Stream {
+            self.disconnect_tcp(sock);
+        } else {
+            let mut s = sock.borrow_mut();
             s.remote = None;
             s.link = Link::Closed;
         }
         Ok(0)
+    }
+
+    /// Linux `tcp_disconnect`: a listener stops listening and a connection is reset, and the
+    /// socket is as new but for the port that `bind` gave it.
+    fn disconnect_tcp(&mut self, sock: &SocketRef) {
+        if sock.borrow().listening() {
+            for file in self.stop_listener(sock) {
+                self.sys().release(file);
+            }
+        }
+        let link = std::mem::replace(&mut sock.borrow_mut().link, Link::Closed);
+        match link {
+            Link::Peer(peer) => {
+                if let Some(peer) = peer.upgrade().filter(|peer| !Rc::ptr_eq(peer, sock)) {
+                    conn::reset(&mut peer.borrow_mut(), self.woken);
+                }
+            }
+            Link::Remote(id) | Link::Pending(Pending::Relay(id)) => {
+                self.net.relays.remove(&id);
+                self.host.net_reset(id);
+            }
+            Link::Pending(Pending::Listener(_)) | Link::Closed | Link::Listen(_) => {}
+        }
+        self.release_port(sock);
+        self.reset_source(sock);
+        let mut s = sock.borrow_mut();
+        s.phase = Phase::Unconnected;
+        s.remote = None;
+        s.shutdown = 0;
+        s.fin_received = false;
+        s.relay_blocked = false;
+        s.rx.drain();
+        s.queues.wake_all(self.woken);
     }
 
     fn connect_tcp(&mut self, sock: &SocketRef, addr: &[u8], nonblock: bool) -> CallResult {

@@ -7,8 +7,9 @@ use std::rc::{Rc, Weak};
 
 use super::addr::{SockAddr, UnixAddr, canonical};
 use super::{Link, Socket, SocketRef};
-use crate::abi::Errno;
+use crate::abi::{Errno, Timespec};
 use crate::vfs::InodeId;
+use crate::wait::WaitKey;
 
 /// Identifies one connection the host relays to a remote address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -96,6 +97,8 @@ pub(crate) struct Net {
     last_autobind: u32,
     pub(crate) relays: BTreeMap<ConnId, Relay>,
     last_conn: u32,
+    /// The sockets for which a peer holds bytes back, and when they get them all the same.
+    held: Vec<(Weak<std::cell::RefCell<Socket>>, Timespec)>,
 }
 
 /// Whether two bindings on one port answer for a common address.
@@ -199,6 +202,34 @@ impl Net {
         let target = Rc::downgrade(sock);
         self.bindings.retain(|binding| {
             !Weak::ptr_eq(&binding.sock, &target) && binding.sock.strong_count() > 0
+        });
+    }
+
+    /// Notes that bytes are held back from `sock` until `at`.
+    pub(crate) fn hold(&mut self, sock: &SocketRef, at: Timespec) {
+        let of = Rc::as_ptr(sock);
+        self.held.retain(|(held, _)| held.as_ptr() != of);
+        self.held.push((Rc::downgrade(sock), at));
+    }
+
+    /// When the first bytes held back are due.
+    pub(crate) fn held_until(&self) -> Option<Timespec> {
+        self.held.iter().map(|(_, at)| *at).min()
+    }
+
+    /// Lets through what was held back for as long as Linux holds it.
+    pub(crate) fn release_held(&mut self, now: Timespec, woken: &mut Vec<WaitKey>) {
+        self.held.retain(|(sock, at)| {
+            if *at > now {
+                return true;
+            }
+            if let Some(sock) = sock.upgrade() {
+                let mut s = sock.borrow_mut();
+                if s.rx.release() {
+                    s.queues.wake_readers(woken);
+                }
+            }
+            false
         });
     }
 

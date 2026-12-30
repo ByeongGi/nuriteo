@@ -188,6 +188,11 @@ impl Kernel {
         for key in woken {
             self.sys().wake(key);
         }
+        let mut woken = Vec::new();
+        self.net.release_held(now, &mut woken);
+        for key in woken {
+            self.sys().wake(key);
+        }
         if self.upkeep.is_some_and(|at| at <= now) {
             self.upkeep = match self.vfs.maintain() {
                 Ok(true) => Some(crate::time::add(now, UPKEEP_GAP)),
@@ -310,7 +315,7 @@ impl Kernel {
             return data.len();
         };
         let mut s = sock.borrow_mut();
-        let room = (s.opts.rcvbuf as usize).saturating_sub(s.rx.bytes());
+        let room = (s.opts.rcvbuf as usize).saturating_sub(s.rx.taken());
         let n = room.min(data.len());
         if n < data.len() {
             s.relay_blocked = true;
@@ -981,6 +986,7 @@ impl Kernel {
             self.upkeep,
             timers,
             timerfds,
+            self.net.held_until(),
         ]
         .into_iter()
         .flatten()

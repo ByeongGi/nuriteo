@@ -226,6 +226,11 @@ pub(crate) struct Socket {
     pub(crate) bound: bool,
     /// The port came from `bind`, so a failed connect keeps it (`SOCK_BINDPORT_LOCK`).
     pub(crate) port_locked: bool,
+    /// The multicast groups it joined, by interface. A connection a listener accepts starts
+    /// with none.
+    pub(crate) groups: Vec<(u32, std::net::IpAddr)>,
+    /// A datagram begun with `MSG_MORE`: where it goes, and what is in it so far.
+    pub(crate) begun: Option<(std::net::SocketAddr, Vec<u8>)>,
 }
 
 impl Socket {
@@ -258,6 +263,8 @@ impl Socket {
             fin_received: false,
             bound: false,
             port_locked: false,
+            groups: Vec::new(),
+            begun: None,
         }
     }
 
@@ -289,7 +296,7 @@ impl Socket {
         } else {
             peer.opts.rcvbuf
         } as usize;
-        limit.saturating_sub(peer.rx.bytes())
+        limit.saturating_sub(peer.rx.taken())
     }
 
     /// Readiness as epoll bits.

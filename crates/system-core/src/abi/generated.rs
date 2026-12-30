@@ -2587,6 +2587,22 @@ pub mod socket {
     pub const IP_TTL: u32 = 2;
     /// `IPV6_V6ONLY`.
     pub const IPV6_V6ONLY: u32 = 26;
+    /// `IP_ADD_MEMBERSHIP`.
+    pub const IP_ADD_MEMBERSHIP: u32 = 35;
+    /// `IP_DROP_MEMBERSHIP`.
+    pub const IP_DROP_MEMBERSHIP: u32 = 36;
+    /// `MCAST_JOIN_GROUP`.
+    pub const MCAST_JOIN_GROUP: u32 = 42;
+    /// `MCAST_LEAVE_GROUP`.
+    pub const MCAST_LEAVE_GROUP: u32 = 45;
+    /// `IPV6_ADDRFORM`.
+    pub const IPV6_ADDRFORM: u32 = 1;
+    /// `IPV6_JOIN_GROUP`.
+    pub const IPV6_JOIN_GROUP: u32 = 20;
+    /// `IPV6_LEAVE_GROUP`.
+    pub const IPV6_LEAVE_GROUP: u32 = 21;
+    /// `IPV6_RTHDR`.
+    pub const IPV6_RTHDR: u32 = 57;
     /// `MSG_OOB`.
     pub const MSG_OOB: u32 = 1;
     /// `MSG_PEEK`.
