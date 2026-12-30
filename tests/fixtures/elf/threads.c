@@ -56,6 +56,7 @@
 #include <sys/timerfd.h>
 #include <sys/timex.h>
 #include <linux/aio_abi.h>
+#include <linux/futex.h>
 #include <linux/io_uring.h>
 #include <sys/un.h>
 #include <semaphore.h>
@@ -1060,6 +1061,124 @@ struct attr_of_thread {
   unsigned long long runtime, deadline, period;
 };
 
+static long long waited_from(const struct timespec *start) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (now.tv_sec - start->tv_sec) * 1000LL + (now.tv_nsec - start->tv_nsec) / 1000000;
+}
+
+static int wait_word, other_word;
+static int waiter_ids[4];
+
+static long word_call(int *word, int op, unsigned value, unsigned long more, int *second, unsigned last) {
+  return syscall(SYS_futex, word, op, value, more, second, last);
+}
+
+/* Sleeps on the word for its own bit alone, until it is woken. */
+static void *sleeps_for_a_bit(void *given) {
+  int index = (int)(intptr_t)given;
+  __atomic_store_n(&waiter_ids[index], (int)syscall(SYS_gettid), __ATOMIC_SEQ_CST);
+  return (void *)word_call(&wait_word, FUTEX_WAIT_BITSET_PRIVATE, 0, 0, NULL, 1u << index);
+}
+
+/* The state /proc has of a thread, once it is the one waited for or ten seconds went by. */
+static char state_of(int *id, char wanted) {
+  char state = '?';
+  for (int tries = 0; tries < 1000 && state != wanted; tries += 1) {
+    usleep(10000);
+    int thread = __atomic_load_n(id, __ATOMIC_SEQ_CST);
+    if (thread == 0) continue;
+    char path[64], line[256] = "";
+    snprintf(path, sizeof path, "/proc/self/task/%d/stat", thread);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) continue;
+    if (read(fd, line, sizeof line - 1) < 0) line[0] = 0;
+    close(fd);
+    char *name_end = strrchr(line, ')');
+    if (name_end != NULL && name_end[1] != 0) state = name_end[2];
+  }
+  return state;
+}
+
+/* How long a call on a socket waits, who sleeps on a futex, and an open that a lease holds up. */
+static int waits(void) {
+  int pair[2];
+  char bytes[4096] = "";
+  struct timeval limit = {0, 50000};
+  struct timespec start;
+  socketpair(AF_UNIX, SOCK_STREAM, 0, pair);
+  int set = setsockopt(pair[0], SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+  setsockopt(pair[0], SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
+  clock_gettime(CLOCK_MONOTONIC, &start);
+  long result = recv(pair[0], bytes, sizeof bytes, 0);
+  int why = errno;
+  long long took = waited_from(&start);
+  printf("SO_RCVTIMEO: %s, recv: %ld %s, not before its time: %s\n", outcome(set), result, strerror(why),
+         took >= 45 ? "yes" : "no");
+  clock_gettime(CLOCK_MONOTONIC, &start);
+  result = read(pair[0], bytes, sizeof bytes);
+  why = errno;
+  took = waited_from(&start);
+  printf("read: %ld %s, not before its time: %s\n", result, strerror(why), took >= 45 ? "yes" : "no");
+  do result = send(pair[0], bytes, sizeof bytes, 0);
+  while (result > 0);
+  why = errno;
+  printf("SO_SNDTIMEO, send to one that does not read: %ld %s\n", result, strerror(why));
+  close(pair[0]);
+  close(pair[1]);
+
+  pthread_t threads[4];
+  void *answers[4];
+  for (int index = 0; index < 4; index += 1)
+    pthread_create(&threads[index], NULL, sleeps_for_a_bit, (void *)(intptr_t)index);
+  char states[5] = "";
+  for (int index = 0; index < 4; index += 1) states[index] = state_of(&waiter_ids[index], 'S');
+  printf("four threads that sleep on a futex: %s\n", states);
+  long other_bit = word_call(&wait_word, FUTEX_WAKE_BITSET_PRIVATE, 4, 0, NULL, 1u << 9);
+  long one_bit = word_call(&wait_word, FUTEX_WAKE_BITSET_PRIVATE, 4, 0, NULL, 1u << 2);
+  long moved = word_call(&wait_word, FUTEX_CMP_REQUEUE_PRIVATE, 1, 1, &other_word, 0);
+  printf("woken for a bit nobody has: %ld, for one that one has: %ld, one woken and one moved: %ld\n", other_bit,
+         one_bit, moved);
+  long there = word_call(&other_word, FUTEX_WAKE_PRIVATE, 4, 0, NULL, 0);
+  long left = word_call(&wait_word, FUTEX_WAKE_PRIVATE, 4, 0, NULL, 0);
+  for (int index = 0; index < 4; index += 1) pthread_join(threads[index], &answers[index]);
+  printf("woken where it was moved to: %ld, where the last was: %ld, then nobody: %ld\n", there, left,
+         word_call(&wait_word, FUTEX_WAKE_PRIVATE, 4, 0, NULL, 0));
+
+  const char *path = "/tmp/threads-waits";
+  int writer = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  int refused = fcntl(writer, F_SETLEASE, F_RDLCK);
+  printf("a read lease of a file open for writing: %s\n", outcome(refused));
+  close(writer);
+  int fd = open(path, O_RDONLY);
+  sigset_t io;
+  sigemptyset(&io);
+  sigaddset(&io, SIGIO);
+  sigprocmask(SIG_BLOCK, &io, NULL);
+  int given = fcntl(fd, F_SETLEASE, F_RDLCK);
+  printf("of one that is not: %s, it is F_RDLCK: %s\n", outcome(given), fcntl(fd, F_GETLEASE) == F_RDLCK ? "yes" : "no");
+  int opened = open(path, O_WRONLY | O_NONBLOCK);
+  why = errno;
+  struct timespec ten = {10, 0};
+  int told = sigtimedwait(&io, NULL, &ten);
+  printf("an open for writing that does not wait: %d %s, its holder was told: %s\n", opened, strerror(why),
+         told == SIGIO ? "yes" : "no");
+  pid_t child = fork();
+  if (child == 0) {
+    close(fd);
+    _exit(open(path, O_WRONLY) >= 0 ? 0 : 1);
+  }
+  usleep(100000);
+  int status = -1;
+  pid_t early = waitpid(child, &status, WNOHANG);
+  int let_go = fcntl(fd, F_SETLEASE, F_UNLCK);
+  waitpid(child, &status, 0);
+  printf("one that waits is not done: %s, the lease given up: %s, then it is: %s\n", early == 0 ? "yes" : "no",
+         outcome(let_go), status == 0 ? "yes" : "no");
+  close(fd);
+  unlink(path);
+  return 0;
+}
 /* What only a riscv64 program asks, and the scheduling calls that take a structure. */
 static int of_the_machine(void) {
   struct attr_of_thread attr;
@@ -3274,6 +3393,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "calls") == 0) return composed_calls();
   if (strcmp(mode, "caps") == 0) return capabilities();
   if (strcmp(mode, "traps") == 0) return traps();
+  if (strcmp(mode, "waits") == 0) return waits();
   if (strcmp(mode, "machine") == 0) return of_the_machine();
   if (strcmp(mode, "sigio") == 0) return signal_driven();
   if (strcmp(mode, "admin") == 0) return administration();
