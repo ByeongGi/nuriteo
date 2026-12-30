@@ -782,6 +782,11 @@ swapon: Operation not permitted
 swapoff: Operation not permitted
 `;
 
+/** `threads order`: what a store with release publishes is there for a load with acquire, on any machine. */
+const ORDER = `flags seen before their data, by a thread: 0
+by a process: 0
+`;
+
 /** `threads together`: memory a parent and the children it forks share. */
 const TOGETHER = `mmap: ok
 zeros: yes
@@ -1028,6 +1033,7 @@ async function linuxOnly(): Promise<void> {
     assert.equal(host, SCHED_ATTR, "machine on the host");
   }
   console.log("  ok sched_getattr and sched_setattr, riscv_hwprobe, and code written again and flushed runs anew");
+  assert.equal(await run("order", []), ORDER);
   assert.equal(await run("together", []), TOGETHER);
   if (process.platform === "linux") {
     assert.equal(
