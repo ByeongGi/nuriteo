@@ -166,6 +166,9 @@ pub(crate) struct CallState {
     pub(crate) parked: bool,
     /// The call replaced the signal mask until it returns, as `ppoll` with a mask does.
     pub(crate) temp_mask: bool,
+    /// The deadline is the timeout of a socket, which Linux does not begin again after a
+    /// handler: the interrupted call is `EINTR` whatever the handler asked for.
+    pub(crate) socket_timeout: bool,
     /// Input bytes a waiting terminal read last saw, to restart its `VTIME` timer on new input.
     pub(crate) seen: usize,
     /// The futex queue entry of a waiting `futex` call.
@@ -183,6 +186,7 @@ impl CallState {
             interrupted: false,
             parked: false,
             temp_mask: false,
+            socket_timeout: false,
             seen: 0,
             futex: None,
             op: None,

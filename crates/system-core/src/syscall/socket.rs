@@ -6,7 +6,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::rc::Rc;
 
 use super::{CallResult, Cx, Stop, SysResult, count};
-use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, SizedOut, open, socket as so};
+use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, SizedOut, Timespec, open, socket as so};
 use crate::file::{FileKind, OpenFile};
 use crate::host::PortEvent;
 use crate::socket::addr::{
@@ -394,6 +394,36 @@ impl Cx<'_> {
         if matches!(result, Err(Stop::Block(_))) {
             self.pin(fd, &file);
         }
+        // The connection goes on being made when the time is up, and the errno says whether
+        // this call began it or one before. A Unix socket that found no room began none.
+        let late = match domain {
+            Domain::Unix | Domain::Netlink => Errno::EAGAIN,
+            Domain::Inet | Domain::Inet6 if self.state.resume == Resume::Connecting => {
+                Errno::EINPROGRESS
+            }
+            Domain::Inet | Domain::Inet6 => Errno::EALREADY,
+        };
+        let limit = sock.borrow().opts.sndtimeo;
+        self.socket_wait(result, limit, late)
+    }
+
+    /// The wait of a call on a socket with the timeout `limit`: it goes on until the time is
+    /// up, and fails with `late` then. What a ring does for a task has no such timeout, as on
+    /// Linux, where it does not wait in the call.
+    pub(super) fn socket_wait<T>(
+        &mut self,
+        result: Result<T, Stop>,
+        limit: Option<Timespec>,
+        late: Errno,
+    ) -> Result<T, Stop> {
+        if !matches!(result, Err(Stop::Block(_))) || limit.is_none() || self.state.op.is_some() {
+            return result;
+        }
+        self.deadline(limit);
+        self.state.socket_timeout = true;
+        if self.expired() {
+            return Err(late.into());
+        }
         result
     }
 
@@ -470,6 +500,7 @@ impl Cx<'_> {
             if nonblock {
                 return Err(Errno::EINPROGRESS.into());
             }
+            self.state.resume = Resume::Connecting;
             return Err(Stop::Block(vec![WaitKey::Writable(s.queues.id)]));
         }
         let server = self.spawn_child(&listener.borrow());
@@ -697,9 +728,11 @@ impl Cx<'_> {
                 return Err(Errno::EAGAIN.into());
             }
             self.pin(fd, &file);
-            return Err(Stop::Block(vec![WaitKey::Readable(
-                sock.borrow().queues.id,
-            )]));
+            let (key, limit) = {
+                let s = sock.borrow();
+                (WaitKey::Readable(s.queues.id), s.opts.rcvtimeo)
+            };
+            return self.socket_wait(Err(Stop::Block(vec![key])), limit, Errno::EAGAIN);
         };
         sock.borrow_mut().queues.wake_writers(self.woken);
         self.admit(&sock);

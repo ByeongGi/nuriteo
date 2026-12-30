@@ -17,7 +17,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
-use crate::abi::{Errno, epoll, socket};
+use crate::abi::{Errno, Timespec, epoll, socket};
 use crate::wait::{FileId, Queues};
 use addr::SockAddr;
 use net::ConnId;
@@ -150,8 +150,10 @@ pub(crate) struct Options {
     pub(crate) rcvlowat: u32,
     /// `SO_LINGER`: on, and seconds.
     pub(crate) linger: (bool, u32),
-    pub(crate) rcvtimeo: [i64; 2],
-    pub(crate) sndtimeo: [i64; 2],
+    /// `SO_RCVTIMEO`: how long `recv` and `accept` wait; `None` is for ever.
+    pub(crate) rcvtimeo: Option<Timespec>,
+    /// `SO_SNDTIMEO`, for `send` and `connect`.
+    pub(crate) sndtimeo: Option<Timespec>,
     pub(crate) priority: u32,
     pub(crate) nodelay: bool,
     pub(crate) cork: bool,
@@ -177,8 +179,8 @@ impl Options {
             sndbuf: if tcp { TCP_SNDBUF } else { DEFAULT_BUF },
             rcvlowat: 1,
             linger: (false, 0),
-            rcvtimeo: [0; 2],
-            sndtimeo: [0; 2],
+            rcvtimeo: None,
+            sndtimeo: None,
             priority: 0,
             nodelay: false,
             cork: false,

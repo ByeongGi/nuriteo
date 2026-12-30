@@ -777,8 +777,9 @@ fn nonempty(path: &[u8]) -> Result<&[u8], Errno> {
 
 /// Whether Linux restarts the call after a handler with `SA_RESTART`: it returns
 /// `-ERESTARTSYS` when interrupted. `ppoll`, `epoll_pwait`, the sleeps, the signal waits, and
-/// the calls of System V IPC return `EINTR` instead. Linux does not restart the calls of a
-/// socket with a timeout either; the timeouts of sockets are kept here and have no effect.
+/// the calls of System V IPC return `EINTR` instead, and so do the calls of a socket while its
+/// timeout runs (`CallState::socket_timeout`). A `connect` that begins again finds the socket
+/// connecting and waits on.
 pub(crate) fn restartable(number: u32) -> bool {
     matches!(
         number,
@@ -794,6 +795,7 @@ pub(crate) fn restartable(number: u32) -> bool {
             | nr::FLOCK
             | nr::ACCEPT
             | nr::ACCEPT4
+            | nr::CONNECT
             | nr::RECVFROM
             | nr::RECVMSG
             | nr::SENDTO

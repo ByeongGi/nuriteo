@@ -69,7 +69,11 @@ impl Cx<'_> {
         if matches!(result, Err(Stop::Block(_))) {
             self.pin(fd, &file);
         }
-        result
+        let limit = sock.borrow().opts.sndtimeo;
+        match self.socket_wait(result, limit, Errno::EAGAIN) {
+            Err(Stop::Fail(Errno::EAGAIN)) if self.written() > 0 => Ok(count(self.written())),
+            other => other,
+        }
     }
 
     fn epipe(&mut self, flags: u32) -> Stop {
@@ -528,7 +532,14 @@ impl Cx<'_> {
         if matches!(result, Err(Stop::Block(_))) {
             self.pin(fd, &file);
         }
-        result
+        let limit = sock.borrow().opts.rcvtimeo;
+        match self.socket_wait(result, limit, Errno::EAGAIN) {
+            Err(Stop::Fail(Errno::EAGAIN)) if self.written() > 0 => Ok(Received {
+                ret: count(self.written()),
+                ..Received::default()
+            }),
+            other => other,
+        }
     }
 
     fn stream_recv(

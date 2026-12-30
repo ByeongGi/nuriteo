@@ -2,7 +2,7 @@
 //! Linux's sizes and limits.
 
 use super::{Cx, SysResult};
-use crate::abi::{Errno, Fd, Linger, SizedOut, Ucred, socket as so};
+use crate::abi::{Errno, Fd, Linger, SizedOut, Timespec, Ucred, socket as so};
 use crate::socket::{Domain, Kind, Link, MAX_BUF, Socket};
 use crate::task::caps::cap;
 
@@ -102,7 +102,16 @@ impl Cx<'_> {
                         } else {
                             &mut opts.sndtimeo
                         };
-                        *slot = if sec < 0 { [0, 0] } else { [sec, usec] };
+                        // No time is for ever, and a negative one is not to wait at all, which
+                        // reads back as no time too.
+                        *slot = match (sec, usec) {
+                            (0, 0) => None,
+                            (..0, _) => Some(Timespec::default()),
+                            _ => Some(Timespec {
+                                tv_sec: sec,
+                                tv_nsec: usec * 1000,
+                            }),
+                        };
                         return Ok(0);
                     }
                     _ => {}
@@ -193,12 +202,14 @@ impl Cx<'_> {
                     bytes
                 }
                 so::SO_RCVTIMEO | so::SO_SNDTIMEO => {
-                    let [sec, usec] = if name == so::SO_RCVTIMEO {
+                    let time = if name == so::SO_RCVTIMEO {
                         s.opts.rcvtimeo
                     } else {
                         s.opts.sndtimeo
-                    };
-                    [sec.to_le_bytes(), usec.to_le_bytes()].concat()
+                    }
+                    .unwrap_or_default();
+                    let usec = time.tv_nsec / 1000;
+                    [time.tv_sec.to_le_bytes(), usec.to_le_bytes()].concat()
                 }
                 so::SO_PEERCRED => {
                     let cred = s.peer_cred;

@@ -616,6 +616,7 @@ impl Kernel {
                 | Resume::Connecting
                 | Resume::Submitted { .. } => {
                     let restarts = syscall::restartable(number)
+                        && !state.socket_timeout
                         && self
                             .sys()
                             .commit(task)
