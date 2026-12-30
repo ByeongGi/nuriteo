@@ -239,7 +239,7 @@ const created = Machine.create(emulator, 1 << 24);
 assert.ok(created);
 const machine: Machine = created;
 const space = new Space(machine.size - PAGE, (start, end) => machine.bytes.fill(0, start, end));
-space.layout(16 * PAGE, 32 * PAGE, 64 * PAGE);
+space.layout(16 * PAGE, 32 * PAGE, 64 * PAGE, 0);
 const [code, data] = [space.map(16 * PAGE) ?? 0, space.map(DATA_BYTES) ?? 0];
 assert.ok(code !== 0 && data !== 0);
 const host = { machine, space, scratch: undefined } as unknown as ElfHost;

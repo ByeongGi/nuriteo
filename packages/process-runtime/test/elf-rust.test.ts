@@ -26,7 +26,6 @@ const ENV = [
   "HOME=/home/user",
   "TMPDIR=/tmp",
   "LANG=C.UTF-8",
-  "NURITEO_ADDRESS_SPACE=3840",
   "CARGO_HOME=/tmp/cargo",
   "CARGO_NET_OFFLINE=true",
   "CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_GNU_LINKER=gcc"

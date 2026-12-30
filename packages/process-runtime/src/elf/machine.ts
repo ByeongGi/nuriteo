@@ -17,8 +17,16 @@ const CPU = { x: 0, f: 256, pc: 512, fcsr: 520, fault: 528, reservation: 536, ex
 
 const WASM_PAGE = 65_536;
 const TWO_32 = 2 ** 32;
-/** Room for the emulator's own allocations, which it makes once, past the guest's space. */
+/** Room for the emulator's own allocations, which it makes once, before the guest's space. */
 const SPARE_PAGES = 16;
+/**
+ * What a process's address space is made at first, when it may be as large: an engine on Windows
+ * takes every byte a memory has from what the machine can promise, used or not (docs/design/
+ * address-space.md). It holds a small program, its heap's room, its stack and its libraries.
+ */
+const FIRST_SIZE = 384 << 20;
+/** An engine that cannot reserve this many pages for a memory is not asked for fewer. */
+const LEAST_PAGES = 1024;
 /**
  * What a thread's instance runs on: the emulator's stack, with the hart's registers above it.
  * The interpreter's frames are shallow; this is many times what they need.
@@ -30,6 +38,8 @@ export const HART_BLOCK = HART_STACK + 4096;
 type Exports = {
   readonly rv_init: (base: number, size: number) => number;
   readonly rv_cpu: () => number;
+  readonly rv_size: () => number;
+  readonly rv_resize: (size: number) => number;
   readonly rv_window: (held: number) => number;
   readonly rv_guard: (guard: number) => number;
   readonly rv_far_can: WebAssembly.ExportValue;
@@ -60,6 +70,8 @@ function instantiate(emulator: Emulator, module: WebAssembly.Module, memory: Web
     typeof runWatched !== "function" ||
     typeof expand !== "function" ||
     typeof window !== "function" ||
+    typeof exports["rv_size"] !== "function" ||
+    typeof exports["rv_resize"] !== "function" ||
     typeof exports["rv_guard"] !== "function" ||
     typeof exports["rv_far_can"] !== "function" ||
     typeof exports["rv_far_load"] !== "function" ||
@@ -72,6 +84,8 @@ function instantiate(emulator: Emulator, module: WebAssembly.Module, memory: Web
     rv_init: init as Exports["rv_init"],
     rv_cpu: cpu as Exports["rv_cpu"],
     rv_window: window as Exports["rv_window"],
+    rv_size: exports["rv_size"] as Exports["rv_size"],
+    rv_resize: exports["rv_resize"] as Exports["rv_resize"],
     rv_guard: exports["rv_guard"] as Exports["rv_guard"],
     rv_far_can: exports["rv_far_can"],
     rv_far_load: exports["rv_far_load"],
@@ -83,9 +97,33 @@ function instantiate(emulator: Emulator, module: WebAssembly.Module, memory: Web
   };
 }
 
+/**
+ * A shared memory of `pages` pages that may grow to `most`, or to half of that and so on where
+ * the engine cannot reserve so much; undefined when it has none to give.
+ */
+function reserve(pages: number, most: number): { memory: WebAssembly.Memory; maxPages: number } | undefined {
+  for (let maxPages = most; maxPages >= Math.max(pages, LEAST_PAGES); maxPages = Math.floor(maxPages / 2)) {
+    try {
+      return { memory: new WebAssembly.Memory({ initial: pages, maximum: maxPages, shared: true }), maxPages };
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+    }
+  }
+  return undefined;
+}
+
+/** Grows `memory` by `pages`; false when the engine refuses. */
+function grown(memory: WebAssembly.Memory, pages: number): boolean {
+  try {
+    memory.grow(pages);
+    return true;
+  } catch (error) {
+    if (error instanceof RangeError) return false;
+    throw error;
+  }
+}
+
 export class Machine {
-  /** Bytes of guest address space. */
-  readonly size: number;
   /** The memory every hart of the process runs on. */
   readonly memory: WebAssembly.Memory;
   /** Where guest address 0 is in `memory`. */
@@ -93,48 +131,91 @@ export class Machine {
   readonly #exports: Exports;
   /** Where this hart's registers are in `memory`. */
   readonly cpu: number;
+  #limit: number;
+  /** The word the emulator has the size in, which every thread of the process reads. */
+  readonly #extent: Int32Array;
+  readonly #regs: DataView;
   #bytes: Uint8Array | undefined;
   #view: DataView | undefined;
-  #regs: DataView | undefined;
   #words: Int32Array | undefined;
 
   /**
-   * A machine with `size` bytes of zeroed address space, for a process's first thread; undefined
-   * when the memory cannot be had.
+   * A machine for a process's first thread, whose zeroed address space may grow to `limit`
+   * bytes, or to less where the engine cannot reserve them; undefined when it can have no memory.
    */
-  static create(emulator: Emulator, size: number): Machine | undefined {
-    const pages = emulator.pages + Math.ceil(size / WASM_PAGE);
-    if (pages + SPARE_PAGES > emulator.maxPages) return undefined;
-    let memory: WebAssembly.Memory;
-    try {
-      memory = new WebAssembly.Memory({ initial: pages, maximum: emulator.maxPages, shared: true });
-    } catch (error) {
-      if (error instanceof RangeError) return undefined;
-      throw error;
-    }
+  static create(emulator: Emulator, limit: number): Machine | undefined {
+    const own = emulator.pages + SPARE_PAGES;
+    // The emulator's tables go right after its own pages, so that the guest's space is last and can grow.
+    const reserved = reserve(emulator.pages, emulator.maxPages);
+    if (reserved === undefined) return undefined;
+    const { memory, maxPages } = reserved;
     const exports = instantiate(emulator, emulator.process, memory);
-    const base = emulator.pages * WASM_PAGE;
-    if (exports.rv_init(base, size) !== 1) return undefined;
-    return new Machine(exports, memory, base, size, exports.rv_cpu() >>> 0);
+    const base = own * WASM_PAGE;
+    if (exports.rv_init(base, 0) !== 1) return undefined;
+    const spare = own - memory.buffer.byteLength / WASM_PAGE;
+    if (spare < 0) throw new TypeError("the emulator's tables are larger than the room kept for them");
+    if (!grown(memory, spare)) return undefined;
+    const most = Math.min(Math.ceil(limit / WASM_PAGE), maxPages - own) * WASM_PAGE;
+    const machine = new Machine(exports, memory, base, most, exports.rv_cpu() >>> 0);
+    // Refused, it grows by what the program needs and no more.
+    machine.grow(Math.min(most, FIRST_SIZE));
+    return machine;
   }
 
   /**
    * A machine for a later thread of the process whose first thread made `memory`: the hart whose
    * block of `HART_BLOCK` bytes is at guest address `block`, which `spawn` filled.
    */
-  static thread(emulator: Emulator, memory: WebAssembly.Memory, base: number, size: number, block: number): Machine {
+  static thread(emulator: Emulator, memory: WebAssembly.Memory, base: number, limit: number, block: number): Machine {
     const exports = instantiate(emulator, emulator.thread, memory);
     // The stack grows down from under the registers.
     exports.stack.value = base + block + HART_STACK;
-    return new Machine(exports, memory, base, size, base + block + HART_STACK);
+    return new Machine(exports, memory, base, limit, base + block + HART_STACK);
   }
 
-  private constructor(exports: Exports, memory: WebAssembly.Memory, base: number, size: number, cpu: number) {
+  private constructor(exports: Exports, memory: WebAssembly.Memory, base: number, limit: number, cpu: number) {
     this.#exports = exports;
     this.memory = memory;
     this.base = base;
-    this.size = size;
+    this.#limit = limit;
     this.cpu = cpu;
+    this.#extent = new Int32Array(memory.buffer, exports.rv_size() >>> 0, 1);
+    // The buffer of a shared memory stays good when the memory grows: it is only shorter than the next.
+    this.#regs = new DataView(this.#buffer(cpu + CPU.size), cpu, CPU.size);
+  }
+
+  /** Bytes of guest address space there are now: what is past them faults until `grow`. */
+  get size(): number {
+    return Atomics.load(this.#extent, 0) >>> 0;
+  }
+
+  /** Bytes of guest address space there may be. */
+  get limit(): number {
+    return this.#limit;
+  }
+
+  /** Makes the limit no more than `limit`: a forked child has its parent's. */
+  restrict(limit: number): void {
+    this.#limit = Math.min(this.#limit, limit);
+  }
+
+  /**
+   * Sees to it that the address space has the bytes up to `end`; false when it may not or the
+   * engine refuses. It doubles, so that a program that maps much grows it a few times and not
+   * at every mapping. One thread of the process at a time calls this (`Space`'s lock).
+   */
+  grow(end: number): boolean {
+    const { size } = this;
+    if (end <= size) return true;
+    if (end > this.#limit) return false;
+    const needed = Math.ceil(end / WASM_PAGE) * WASM_PAGE;
+    const generous = Math.max(needed, Math.min(size * 2, this.#limit));
+    for (const target of new Set([generous, needed])) {
+      if (!grown(this.memory, (target - size) / WASM_PAGE)) continue;
+      this.#exports.rv_resize(target);
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -143,8 +224,8 @@ export class Machine {
    * thread pointer it was given.
    */
   spawn(block: number, stack: number, tls: number | undefined): void {
-    const { buffer } = this.memory;
     const at = this.base + block + HART_STACK;
+    const buffer = this.#buffer(at + CPU.size);
     new Uint8Array(buffer, at, CPU.size).set(new Uint8Array(buffer, this.cpu, CPU.size));
     const regs = new DataView(buffer, at, CPU.size);
     regs.setBigUint64(CPU.x + REG.a0 * 8, 0n, true);
@@ -183,14 +264,24 @@ export class Machine {
     return { can, load, store };
   }
 
-  /** A memory that grew has a new buffer; the emulator grows it once, for its own tables. */
+  /**
+   * The memory's buffer, with at least `end` bytes. When another thread grew the memory the
+   * engine tells this one a moment later, and until then its buffer is the one before; growing
+   * by nothing makes it look.
+   */
+  #buffer(end: number): ArrayBufferLike {
+    if (this.memory.buffer.byteLength < end) this.memory.grow(0);
+    return this.memory.buffer;
+  }
+
+  /** The views of an address space that grew, in this thread or another, are made again. */
   #refresh(): void {
-    const { buffer } = this.memory;
-    if (this.#bytes?.buffer === buffer) return;
-    this.#bytes = new Uint8Array(buffer, this.base, this.size);
-    this.#view = new DataView(buffer, this.base, this.size);
-    this.#regs = new DataView(buffer, this.cpu, CPU.size);
-    this.#words = new Int32Array(buffer, this.base, this.size / 4);
+    const { size } = this;
+    if (this.#bytes?.byteLength === size) return;
+    const buffer = this.#buffer(this.base + size);
+    this.#bytes = new Uint8Array(buffer, this.base, size);
+    this.#view = new DataView(buffer, this.base, size);
+    this.#words = new Int32Array(buffer, this.base, size / 4);
   }
 
   /** The address space as 32-bit words, for futexes: a word's index is its address over 4. */
@@ -199,7 +290,7 @@ export class Machine {
     return this.#words as Int32Array;
   }
 
-  /** The whole address space, indexed by guest address. */
+  /** The address space there is now, indexed by guest address. */
   get bytes(): Uint8Array {
     this.#refresh();
     return this.#bytes as Uint8Array;
@@ -211,8 +302,7 @@ export class Machine {
   }
 
   get #registers(): DataView {
-    this.#refresh();
-    return this.#regs as DataView;
+    return this.#regs;
   }
 
   /** Runs up to `budget` instructions; returns an `EXIT` code, which is never `EXIT.jump` or `EXIT.hot`. */
@@ -303,8 +393,7 @@ export class Machine {
 
   /** `x1` to `x31`, `f0` to `f31`, `pc` and `fcsr`, as the bytes a signal frame or a fork carries. */
   get state(): Uint8Array {
-    this.#refresh();
-    return new Uint8Array(this.memory.buffer, this.cpu, CPU.fcsr + 8);
+    return new Uint8Array(this.#regs.buffer, this.cpu, CPU.fcsr + 8);
   }
 }
 

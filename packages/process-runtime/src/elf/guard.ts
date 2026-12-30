@@ -23,7 +23,7 @@ import { inWindow } from "./window.ts";
 export function prepareGuard(host: ElfHost): number | undefined {
   const { space, machine } = host;
   if (space.guard !== 0) return space.guard;
-  const bytes = pageUp(Math.ceil(machine.size / PAGE / 8));
+  const bytes = pageUp(Math.ceil(machine.limit / PAGE / 8));
   const set = space.map(bytes);
   if (set === undefined) return undefined;
   if (space.adoptGuard(set) !== set) space.unmap(set, bytes);
@@ -45,7 +45,7 @@ export function guard(host: ElfHost, addr: number, length: number, taken: boolea
   if (set === undefined || set === 0) return;
   const { bytes } = host;
   const first = Math.floor(addr / PAGE);
-  const end = Math.min(Math.ceil((addr + length) / PAGE), Math.floor(host.machine.size / PAGE));
+  const end = Math.min(Math.ceil((addr + length) / PAGE), Math.floor(host.machine.limit / PAGE));
   for (let page = first; page < end;) {
     // Whole bytes of the set at once where the range covers them: a reservation is many pages.
     if (page % 8 === 0 && end - page >= 8) {

@@ -1,7 +1,7 @@
 //! The exports of the WebAssembly build: one machine per memory, one hart per instance.
 //!
-//! The module imports its memory, which the host makes large enough for the guest's address
-//! space after the module's own pages. The process's first instance calls [`rv_init`] once with
+//! The module imports its memory, which the host makes large enough for the module's own pages
+//! and the guest's address space after them, and grows as the program maps more ([`rv_resize`]). The process's first instance calls [`rv_init`] once with
 //! where that space is, lays the program out in it, fills the registers through the pointer
 //! [`rv_cpu`] returns, and then alternates [`rv_run`] with answering what it returned for.
 //!
@@ -39,6 +39,35 @@ pub extern "C" fn rv_init(base: u32, size: u32) -> u32 {
     machine.memory = Some(unsafe { Memory::new(base as *mut u8, u64::from(size)) });
     machine.tables = Some(Tables::new());
     1
+}
+
+/// Makes the guest's address space `size` bytes, which the host has just grown the memory for.
+/// Returns 1, or 0 before [`rv_init`].
+///
+/// # Safety
+///
+/// The memory must have `size` bytes after the `base` that [`rv_init`] was given, and `size`
+/// must be no less than it was.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rv_resize(size: u32) -> u32 {
+    // SAFETY: after `rv_init` the memory is only read; what this sets is atomic.
+    let Some(memory) = (unsafe { &*addr_of!(MACHINE.memory) }) else {
+        return 0;
+    };
+    // SAFETY: the caller's contract.
+    unsafe { memory.resize(u64::from(size)) };
+    1
+}
+
+/// Where the bytes of address space are counted, or null before [`rv_init`]: a host thread reads
+/// it to learn that another one grew the memory.
+#[unsafe(no_mangle)]
+pub extern "C" fn rv_size() -> *const u64 {
+    // SAFETY: after `rv_init` the memory is only read.
+    let memory = unsafe { &*addr_of!(MACHINE.memory) };
+    memory.as_ref().map_or(core::ptr::null(), |memory| {
+        memory.size_cell().as_ptr().cast_const()
+    })
 }
 
 /// From now on the byte at `held` and those after it say which pages of the memory processes

@@ -64,7 +64,7 @@ export type ElfThread = {
   readonly kind: typeof ELF_THREAD;
   readonly memory: WebAssembly.Memory;
   readonly base: number;
-  readonly size: number;
+  readonly limit: number;
   readonly space: SharedArrayBuffer;
   readonly block: number;
   /** Where the thread writes its id before it runs (`CLONE_PARENT_SETTID`, `CLONE_CHILD_SETTID`), or 0. */
@@ -484,7 +484,7 @@ export class ElfHost {
       kind: ELF_THREAD,
       memory: this.machine.memory,
       base: this.machine.base,
-      size: this.machine.size,
+      limit: this.machine.limit,
       space: this.space.state,
       block,
       setTid: [(flags & CLONE_PARENT_SETTID) === 0 ? 0 : ptid, (flags & CLONE_CHILD_SETTID) === 0 ? 0 : ctid],
@@ -1995,7 +1995,7 @@ function mmap(host: ElfHost): number {
   if (fixed && host.machine.high(REG.a0) !== 0) return -ERRNO.ENOMEM;
   const hint = fixed ? host.uint(0) : 0;
   if (length === 0 || offset % PAGE !== 0) return -ERRNO.EINVAL;
-  if (length > host.bytes.byteLength) return -ERRNO.ENOMEM;
+  if (length > host.machine.limit) return -ERRNO.ENOMEM;
   const anonymous = (flags & MAP_ANONYMOUS) !== 0;
   if (!anonymous && !fixed && (flags & MAP_SHARED) !== 0) {
     const ring = mapRing(host, fd, offset, length);
@@ -2079,9 +2079,9 @@ function limited(call: Call, limitAt?: number): Call {
 function mprotect(host: ElfHost): number {
   const [addr, length, prot] = [host.ptr(0), host.count(1), host.int(2)];
   if (inWindow(addr)) return host.window.holds(addr, length) ? 0 : -ERRNO.ENOMEM;
+  if (prot !== 0 && !host.space.access(addr, length)) return -ERRNO.ENOMEM;
   guard(host, addr, length, (prot & PROT_ACCESS) === 0);
   if ((prot & PROT_WRITE) !== 0) host.space.changing(addr, addr + pageUp(length));
-  if (prot !== 0) host.space.access(addr, length);
   return 0;
 }
 
@@ -2120,7 +2120,8 @@ function madvise(host: ElfHost): number {
   const [addr, length, advice] = [host.ptr(0), host.count(1), host.int(2)];
   // What is shared keeps what it holds, as on Linux.
   if (inWindow(addr)) return 0;
-  if (advice === MADV_DONTNEED && host.space.has(addr, length)) host.span(addr, length).fill(0);
+  // What is only reserved may be past the memory there is, where there is nothing to clear.
+  if (advice === MADV_DONTNEED && host.space.has(addr, length)) host.bytes.fill(0, addr, addr + length);
   return 0;
 }
 
@@ -2789,8 +2790,7 @@ const MAPS_NAME_COLUMN = 73;
  * written and run; what is only reserved has no access.
  */
 function mapsOf(host: ElfHost): Uint8Array {
-  const [heapStart, heapEnd] = host.space.breaks;
-  const stackTop = host.machine.size - PAGE;
+  const [heapStart, heapEnd, , , stackTop] = host.space.breaks;
   const named: readonly (readonly [number, number, string])[] = [
     [heapStart, heapEnd, "[heap]"],
     [stackTop - STACK_SIZE, stackTop, "[stack]"]

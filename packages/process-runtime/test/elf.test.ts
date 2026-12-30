@@ -454,7 +454,7 @@ a child that blocks it: ended by SIGSEGV
 and the program goes on
 `;
 
-/** `threads highmem` with 3840 MiB of address space, and with the 1 GiB a program has unless it asks. */
+/** `threads highmem` in the address space a program has, and in 1 GiB of it. */
 const HIGHMEM = `2.5 GiB reserved: ok
 a page made usable: ok
 a page made usable: ok
@@ -466,6 +466,17 @@ the child saw it all: yes
 the parent keeps its own: page 2
 unmapped: ok
 3 GiB in one piece: ok
+`;
+
+/** `threads farmem`: 2 GiB mapped for use while two threads run, a fork of that, and `RLIMIT_AS`. */
+const FARMEM = `pieces of 256 MiB mapped: 8
+pages right in both threads: 32, failed calls: 0
+a child has them too: yes
+a limit of 2300 MiB: ok
+another 512 MiB: ENOMEM
+with two pieces gone: ok
+another 512 MiB: ENOMEM
+with the limit gone: ok
 `;
 
 /** `threads mqueue`: POSIX message queues through the C library. */
@@ -1048,8 +1059,8 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["admin"], { encoding: "utf8" }).stdout, ADMIN, "admin on the host");
   }
   console.log("  ok the names of the system, the execution domain, the filesystem user, the kernel log, usage, swap");
-  assert.equal(await run("highmem", ["NURITEO_ADDRESS_SPACE=3840"]), HIGHMEM);
-  assert.equal(await run("highmem", []), "2.5 GiB reserved: ENOMEM\n");
+  assert.equal(await run("highmem", []), HIGHMEM);
+  assert.equal(await run("highmem", ["NURITEO_ADDRESS_SPACE=1024"]), "2.5 GiB reserved: ENOMEM\n");
   if (process.platform === "linux") {
     assert.equal(
       spawnSync(fixtures.threadsNative, ["highmem"], { encoding: "utf8" }).stdout,
@@ -1057,7 +1068,21 @@ async function linuxOnly(): Promise<void> {
       "highmem on the host"
     );
   }
-  console.log("  ok a program that asks has 3.75 GiB of address space: reserved, used in pieces, kept over a fork");
+  console.log("  ok a program has nearly 4 GiB of address space: reserved, used in pieces, kept over a fork");
+  assert.equal(await run("farmem", []), FARMEM);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["farmem"], { encoding: "utf8" }).stdout,
+      FARMEM,
+      "farmem on the host"
+    );
+  }
+  // The room for the heap is smaller where there is less in all, and a thread still starts.
+  assert.equal(
+    await run("farmem", ["NURITEO_ADDRESS_SPACE=512"]),
+    "pieces of 256 MiB mapped: 0\npages right in both threads: 0, failed calls: 0\n"
+  );
+  console.log("  ok memory past 1 GiB is there for every thread as it is mapped, and RLIMIT_AS bounds it");
   assert.equal(await run("mqueue", []), MQUEUE);
   if (process.platform === "linux") {
     assert.equal(

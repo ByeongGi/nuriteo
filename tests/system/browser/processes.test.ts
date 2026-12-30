@@ -382,6 +382,7 @@ try {
         // Long enough for the translators of four threads to merge their units, which the process reports.
         await install("/elf-threads.wasm", "/home/user/rv/threads");
         elfRuns.push(await capture("/home/user/rv/threads", ["threads", "work"], ["NURITEO_TRANSLATOR_REPORT=1"]));
+        elfRuns.push(await capture("/home/user/rv/threads", ["threads", "farmem"], []));
       }
       const snapshot = await client.processes();
       kernelWorker.terminate();
@@ -531,7 +532,7 @@ try {
     for (const run of result.rustRuns) assert.deepEqual(run.status, { kind: "exited", code: 0 });
   }
   if (elf !== undefined) {
-    const [script, dynamic, threads, work] = result.elfRuns;
+    const [script, dynamic, threads, work, far] = result.elfRuns;
     const sorted = `${Array.from({ length: 2000 }, (_, index) => 2000 - index).join(" ")} `;
     const digest = crypto.createHash("md5").update(sorted).digest("hex");
     assert.equal(
@@ -553,6 +554,13 @@ try {
     assert.ok(Number(report[1]) > 0, "no translated units were merged in Chrome");
     assert.deepEqual(work?.status, { kind: "exited", code: 0 });
     console.log(`riscv64 threads merged their translated units in Chrome (${report[1]} merges)`);
+    // The memory grew while a second thread used it, which its engine is told of by an interrupt.
+    assert.match(
+      far?.text ?? "",
+      /^pieces of 256 MiB mapped: 8\npages right in both threads: 32, failed calls: 0\na child has them too: yes\n/u,
+      "a riscv64 program's memory grows past 1 GiB in Chrome"
+    );
+    assert.deepEqual(far?.status, { kind: "exited", code: 0 });
   }
   assert.deepEqual(
     result.snapshot.processes.map((process) => process.runner),
