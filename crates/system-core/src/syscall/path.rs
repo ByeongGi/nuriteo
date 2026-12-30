@@ -7,10 +7,10 @@ use super::{
     CallResult, Cx, Require, Stop, SysResult, count, follow_unless, nonempty, readfile_flags,
 };
 use crate::abi::{
-    Access, AccessMode, AtFlags, Cloexec, DirFd, Errno, FchmodatArgs, FchownatArgs, Fd, LinkatArgs,
-    MkdiratArgs, MknodatArgs, Mode, NuriteoReadfileArgs, OpenFlags, OpenatArgs, ReadlinkatArgs,
-    RenameFlags, Renameat2Args, SymlinkatArgs, Timespec, UnlinkatArgs, UtimensatArgs, Whiteout, at,
-    inotify, mode, open, utime,
+    Access, AccessMode, AtFlags, Cloexec, DirFd, Errno, Fchmodat2Args, FchmodatArgs, FchownatArgs,
+    Fd, LinkatArgs, MkdiratArgs, MknodatArgs, Mode, NuriteoReadfileArgs, OpenFlags, OpenatArgs,
+    ReadlinkatArgs, RenameFlags, Renameat2Args, SymlinkatArgs, Timespec, UnlinkatArgs,
+    UtimensatArgs, Whiteout, at, inotify, mode, open, utime,
 };
 use crate::file::pipe::Pipe;
 use crate::file::{Device, FileKind};
@@ -18,7 +18,7 @@ use crate::task::caps::cap;
 use crate::task::landlock::access;
 use crate::vfs::{
     AnonNode, DevNumber, FileType, Follow, InodeId, Kind, Last, Link, MAY_EXEC, MAY_READ,
-    MAY_WRITE, Vfs, Vnode,
+    MAY_WRITE, Vfs, Vnode, flag,
 };
 
 use crate::wait::WaitKey;
@@ -103,6 +103,10 @@ impl Cx<'_> {
         };
         self.landlock_open(node, found_in, flags)?;
         let fd = self.open_node(node, flags, created)?;
+        if created {
+            let fd = Fd::new(u32::try_from(fd).expect("a descriptor"));
+            self.file_raw(fd)?.created.set(true);
+        }
         // What may not truncate the file by its name may not through the descriptor either.
         if self.landlock_denied(node, found_in, access::TRUNCATE) != 0 {
             let fd = Fd::new(u32::try_from(fd).expect("a descriptor"));
@@ -269,6 +273,12 @@ impl Cx<'_> {
         let kept_there = matches!(attr.kind, FileType::Regular | FileType::Directory);
         if kept_there && (want & MAY_WRITE != 0 || flags.has(open::O_TRUNC)) {
             self.vfs.require_writable_mount(node)?;
+        }
+        if want & MAY_WRITE != 0 && !created {
+            self.vfs.require_unflagged(node, flag::IMMUTABLE)?;
+            if !flags.has(open::O_APPEND) || flags.has(open::O_TRUNC) {
+                self.vfs.require_unflagged(node, flag::APPEND)?;
+            }
         }
         if flags.has(open::O_NOATIME) && !cred.owns(attr.uid) {
             return Err(Errno::EPERM);
@@ -801,6 +811,8 @@ impl Cx<'_> {
         if attr.is_dir() {
             return Err(Errno::EPERM);
         }
+        self.vfs
+            .require_unflagged(source, flag::IMMUTABLE | flag::APPEND)?;
         let dir = Vfs::stored(parent.dir)?;
         let source = source.inode().ok_or(Errno::EPERM)?;
         let now = self.now();
@@ -838,6 +850,7 @@ impl Cx<'_> {
                 );
                 if kept_there && mode.bits() & MAY_WRITE != 0 {
                     self.vfs.require_writable_mount(node)?;
+                    self.vfs.require_unflagged(node, flag::IMMUTABLE)?;
                 }
                 if self.walker().permits(node, mode.bits()) {
                     Ok(0)
@@ -851,6 +864,21 @@ impl Cx<'_> {
 
     pub(super) fn fchmodat(&mut self, a: FchmodatArgs<'_>) -> SysResult {
         let node = self.resolve_at(a.dirfd, a.path.as_bytes(), Follow::Yes)?;
+        self.chmod_node(node, a.mode)
+    }
+
+    /// `fchmodat2`: `fchmodat` that can take a descriptor alone, and not follow a link. The
+    /// mode of a link itself is not kept.
+    pub(super) fn fchmodat2(&mut self, a: Fchmodat2Args<'_>) -> SysResult {
+        let node = self.resolve_or_empty(
+            a.dirfd,
+            a.path.as_bytes(),
+            a.flags.has(at::AT_EMPTY_PATH),
+            follow_unless(a.flags.has(at::AT_SYMLINK_NOFOLLOW)),
+        )?;
+        if self.walker().attr(node).kind == FileType::Symlink {
+            return Err(Errno::EOPNOTSUPP);
+        }
         self.chmod_node(node, a.mode)
     }
 
@@ -888,6 +916,10 @@ impl Cx<'_> {
         }
         if matches!(node, Vnode::Inode(_)) {
             self.vfs.require_writable_mount(node)?;
+            // Of an append-only file the times may only become now.
+            let against = if times.is_some() { flag::APPEND } else { 0 };
+            self.vfs
+                .require_unflagged(node, flag::IMMUTABLE | against)?;
         }
         let walker = self.walker();
         let owner = self.fs_cred().owns(walker.attr(node).uid);

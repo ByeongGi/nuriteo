@@ -314,7 +314,11 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "process_mrelease": 448,
   "futex_waitv": 449,
   "set_mempolicy_home_node": 450,
+  "cachestat": 451,
+  "fchmodat2": 452,
   "mseal": 462,
+  "file_getattr": 468,
+  "file_setattr": 469,
   "nuriteo_readfile": 0x8000,
   "nuriteo_spawn": 0x8001,
   "nuriteo_sigtake": 0x8002,
@@ -538,7 +542,12 @@ export const SYSCALL_FLAGS = Object.freeze({
     "F_SEAL_GROW": 4,
     "F_SEAL_WRITE": 8,
     "F_SEAL_FUTURE_WRITE": 16,
-    "F_SEAL_EXEC": 32
+    "F_SEAL_EXEC": 32,
+    "F_SETSIG": 10,
+    "F_GETSIG": 11,
+    "F_SETOWN_EX": 15,
+    "F_GETOWN_EX": 16,
+    "F_CREATED_QUERY": 1028
   }),
   "seek": Object.freeze({
     "SEEK_SET": 0,
@@ -692,7 +701,12 @@ export const SYSCALL_FLAGS = Object.freeze({
     "BLKROGET": 4702,
     "BLKGETSIZE": 4704,
     "BLKSSZGET": 4712,
-    "BLKGETSIZE64": 2148012658
+    "BLKGETSIZE64": 2148012658,
+    "FS_IOC_GETFLAGS": 2148034049,
+    "FS_IOC_SETFLAGS": 1074292226,
+    "FS_IOC_FSGETXATTR": 2149341215,
+    "FS_IOC_FSSETXATTR": 1075599392,
+    "RNDGETENTCNT": 2147766784
   }),
   "magic": Object.freeze({
     "TMPFS_MAGIC": 16914836,

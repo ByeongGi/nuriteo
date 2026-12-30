@@ -5,9 +5,11 @@
 mod common;
 
 use common::{Session, cstr, errno};
-use system_core::abi::{Errno, FrameBuilder, SpawnBlock, Termios, at, ioctl, nr, open, termios};
+use system_core::abi::{
+    Errno, FrameBuilder, SpawnBlock, Termios, at, ioctl, nr, open, signal, termios,
+};
 use system_core::host::TestHost;
-use system_core::{Pid, TaskId};
+use system_core::{Pid, ProcessImage, TaskId};
 
 fn write(session: &mut Session, fd: i64, data: &[u8]) -> i64 {
     let mut frame = FrameBuilder::new(nr::WRITE, 1);
@@ -149,4 +151,38 @@ fn closing_the_master_hangs_up_the_session_and_removes_the_node() {
         1,
         "SIGHUP killed the session leader"
     );
+}
+
+#[test]
+fn vhangup_ends_what_is_open_on_the_terminal_and_leaves_it_to_open_again() {
+    let mut session = Session::new();
+    let vhangup = FrameBuilder::new(nr::VHANGUP, 1);
+    assert_eq!(
+        session.ret(&vhangup),
+        errno(Errno::EPERM),
+        "only root hangs up"
+    );
+    session.task = session
+        .kernel
+        .create_process_as(Pid::INIT, ProcessImage::default(), true)
+        .expect("init exists");
+    let setsid = FrameBuilder::new(nr::SETSID, 1);
+    assert!(session.ret(&setsid) > 0);
+    // The leader of the session does not end by the signal it is sent.
+    common::ignore(&mut session.kernel, session.task, signal::SIGHUP);
+    assert_eq!(session.ret(&vhangup), 0, "there is no terminal");
+
+    let (master, slave) = openpty(&mut session);
+    assert_eq!(ioctl_int(&mut session, slave, ioctl::TIOCSCTTY, 0), 0);
+    assert_eq!(write(&mut session, master, b"typed\r"), 6);
+    assert_eq!(session.ret(&vhangup), 0);
+    assert_eq!(read(&mut session, slave, 8), (0, vec![]));
+    assert_eq!(write(&mut session, slave, b"x"), errno(Errno::EIO));
+    let no_tty = session.open("/dev/tty", open::O_RDWR);
+    assert_eq!(no_tty, errno(Errno::ENXIO));
+
+    let again = session.open("/dev/pts/0", open::O_RDWR | open::O_NOCTTY);
+    assert!(again >= 0, "{again}");
+    assert_eq!(write(&mut session, master, b"new\r"), 4);
+    assert_eq!(read(&mut session, again, 8), (4, b"new\n".to_vec()));
 }

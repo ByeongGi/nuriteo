@@ -626,8 +626,16 @@ pub mod nr {
     pub const FUTEX_WAITV: u32 = 449;
     /// `set_mempolicy_home_node`.
     pub const SET_MEMPOLICY_HOME_NODE: u32 = 450;
+    /// `cachestat`.
+    pub const CACHESTAT: u32 = 451;
+    /// `fchmodat2`.
+    pub const FCHMODAT2: u32 = 452;
     /// `mseal`.
     pub const MSEAL: u32 = 462;
+    /// `file_getattr`.
+    pub const FILE_GETATTR: u32 = 468;
+    /// `file_setattr`.
+    pub const FILE_SETATTR: u32 = 469;
     /// `nuriteo_readfile` (extension).
     pub const NURITEO_READFILE: u32 = 0x8000;
     /// `nuriteo_spawn` (extension).
@@ -756,7 +764,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::FCHOWN => ("fchown", Status::Implemented, false),
         nr::OPENAT => ("openat", Status::Implemented, false),
         nr::CLOSE => ("close", Status::Implemented, false),
-        nr::VHANGUP => ("vhangup", Status::Enosys, false),
+        nr::VHANGUP => ("vhangup", Status::Implemented, false),
         nr::PIPE2 => ("pipe2", Status::Implemented, false),
         nr::QUOTACTL => ("quotactl", Status::Enosys, false),
         nr::GETDENTS64 => ("getdents64", Status::Implemented, false),
@@ -954,7 +962,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SENDMMSG => ("sendmmsg", Status::Enosys, false),
         nr::PROCESS_VM_READV => ("process_vm_readv", Status::Enosys, false),
         nr::PROCESS_VM_WRITEV => ("process_vm_writev", Status::Enosys, false),
-        nr::KCMP => ("kcmp", Status::Enosys, false),
+        nr::KCMP => ("kcmp", Status::Implemented, false),
         nr::FINIT_MODULE => ("finit_module", Status::NotPlanned, false),
         nr::SCHED_SETATTR => ("sched_setattr", Status::Enosys, false),
         nr::SCHED_GETATTR => ("sched_getattr", Status::Enosys, false),
@@ -1003,7 +1011,11 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::PROCESS_MRELEASE => ("process_mrelease", Status::Enosys, false),
         nr::FUTEX_WAITV => ("futex_waitv", Status::Enosys, false),
         nr::SET_MEMPOLICY_HOME_NODE => ("set_mempolicy_home_node", Status::Enosys, false),
+        nr::CACHESTAT => ("cachestat", Status::Implemented, false),
+        nr::FCHMODAT2 => ("fchmodat2", Status::Implemented, false),
         nr::MSEAL => ("mseal", Status::Enosys, false),
+        nr::FILE_GETATTR => ("file_getattr", Status::Implemented, false),
+        nr::FILE_SETATTR => ("file_setattr", Status::Implemented, false),
         nr::NURITEO_READFILE => ("nuriteo_readfile", Status::Implemented, true),
         nr::NURITEO_SPAWN => ("nuriteo_spawn", Status::Implemented, true),
         nr::NURITEO_SIGTAKE => ("nuriteo_sigtake", Status::Implemented, true),
@@ -1716,6 +1728,16 @@ pub mod fcntl {
     pub const F_SEAL_FUTURE_WRITE: u32 = 16;
     /// `F_SEAL_EXEC`.
     pub const F_SEAL_EXEC: u32 = 32;
+    /// `F_SETSIG`.
+    pub const F_SETSIG: u32 = 10;
+    /// `F_GETSIG`.
+    pub const F_GETSIG: u32 = 11;
+    /// `F_SETOWN_EX`.
+    pub const F_SETOWN_EX: u32 = 15;
+    /// `F_GETOWN_EX`.
+    pub const F_GETOWN_EX: u32 = 16;
+    /// `F_CREATED_QUERY`.
+    pub const F_CREATED_QUERY: u32 = 1028;
 }
 
 /// `seek` constants.
@@ -2024,6 +2046,16 @@ pub mod ioctl {
     pub const BLKSSZGET: u32 = 4712;
     /// `BLKGETSIZE64`.
     pub const BLKGETSIZE64: u32 = 2148012658;
+    /// `FS_IOC_GETFLAGS`.
+    pub const FS_IOC_GETFLAGS: u32 = 2148034049;
+    /// `FS_IOC_SETFLAGS`.
+    pub const FS_IOC_SETFLAGS: u32 = 1074292226;
+    /// `FS_IOC_FSGETXATTR`.
+    pub const FS_IOC_FSGETXATTR: u32 = 2149341215;
+    /// `FS_IOC_FSSETXATTR`.
+    pub const FS_IOC_FSSETXATTR: u32 = 1075599392;
+    /// `RNDGETENTCNT`.
+    pub const RNDGETENTCNT: u32 = 2147766784;
 }
 
 /// `magic` constants.
@@ -6932,6 +6964,21 @@ pub struct SetnsArgs {
     pub nstype: u32,
 }
 
+/// Arguments of `kcmp`.
+#[derive(Debug)]
+pub struct KcmpArgs {
+    /// `pid1` argument.
+    pub pid1: i32,
+    /// `pid2` argument.
+    pub pid2: i32,
+    /// `type` argument.
+    pub r#type: i32,
+    /// `idx1` argument.
+    pub idx1: i32,
+    /// `idx2` argument.
+    pub idx2: i32,
+}
+
 /// Arguments of `renameat2`.
 #[derive(Debug)]
 pub struct Renameat2Args<'f> {
@@ -7127,6 +7174,60 @@ pub struct LandlockRestrictSelfArgs {
     pub ruleset_fd: Fd,
     /// `flags` argument.
     pub flags: u32,
+}
+
+/// Arguments of `cachestat`.
+#[derive(Debug)]
+pub struct CachestatArgs<'f> {
+    /// `fd` argument.
+    pub fd: Fd,
+    /// `off` argument.
+    pub off: i64,
+    /// `len` argument.
+    pub len: i64,
+    /// `cstat` argument.
+    pub cstat: &'f mut [u8],
+    /// `flags` argument.
+    pub flags: u32,
+}
+
+/// Arguments of `fchmodat2`.
+#[derive(Debug)]
+pub struct Fchmodat2Args<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `mode` argument.
+    pub mode: Mode,
+    /// `flags` argument.
+    pub flags: AtFlags,
+}
+
+/// Arguments of `file_getattr`.
+#[derive(Debug)]
+pub struct FileGetattrArgs<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: Option<PathArg<'f>>,
+    /// `attr` argument.
+    pub attr: &'f mut [u8],
+    /// `at_flags` argument.
+    pub at_flags: AtFlags,
+}
+
+/// Arguments of `file_setattr`.
+#[derive(Debug)]
+pub struct FileSetattrArgs<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: Option<PathArg<'f>>,
+    /// `attr` argument.
+    pub attr: &'f [u8],
+    /// `at_flags` argument.
+    pub at_flags: AtFlags,
 }
 
 /// Arguments of `nuriteo_readfile`.
@@ -7415,6 +7516,16 @@ pub enum IoctlRequest<'f> {
     Blksszget(&'f mut [u8]),
     /// `BLKGETSIZE64` with its output bytes.
     Blkgetsize64(&'f mut [u8]),
+    /// `FS_IOC_GETFLAGS` with its output bytes.
+    FsIocGetflags(&'f mut [u8]),
+    /// `FS_IOC_SETFLAGS` with its input bytes.
+    FsIocSetflags(&'f [u8]),
+    /// `FS_IOC_FSGETXATTR` with its output bytes.
+    FsIocFsgetxattr(&'f mut [u8]),
+    /// `FS_IOC_FSSETXATTR` with its input bytes.
+    FsIocFssetxattr(&'f [u8]),
+    /// `RNDGETENTCNT` with its output bytes.
+    Rndgetentcnt(&'f mut [u8]),
     /// A request the decoder does not know, with its raw argument.
     Other {
         /// Request number.
@@ -7533,6 +7644,8 @@ pub enum Syscall<'f> {
     Openat(OpenatArgs<'f>),
     /// `close` (57).
     Close(CloseArgs),
+    /// `vhangup` (58).
+    Vhangup,
     /// `pipe2` (59).
     Pipe2(Pipe2Args<'f>),
     /// `getdents64` (61).
@@ -7841,6 +7954,8 @@ pub enum Syscall<'f> {
     Syncfs(SyncfsArgs),
     /// `setns` (268).
     Setns(SetnsArgs),
+    /// `kcmp` (272).
+    Kcmp(KcmpArgs),
     /// `renameat2` (276).
     Renameat2(Renameat2Args<'f>),
     /// `seccomp` (277).
@@ -7875,6 +7990,14 @@ pub enum Syscall<'f> {
     LandlockAddRule(LandlockAddRuleArgs<'f>),
     /// `landlock_restrict_self` (446).
     LandlockRestrictSelf(LandlockRestrictSelfArgs),
+    /// `cachestat` (451).
+    Cachestat(CachestatArgs<'f>),
+    /// `fchmodat2` (452).
+    Fchmodat2(Fchmodat2Args<'f>),
+    /// `file_getattr` (468).
+    FileGetattr(FileGetattrArgs<'f>),
+    /// `file_setattr` (469).
+    FileSetattr(FileSetattrArgs<'f>),
     /// `nuriteo_readfile` (0x8000).
     NuriteoReadfile(NuriteoReadfileArgs<'f>),
     /// `nuriteo_spawn` (0x8001).
@@ -7979,6 +8102,7 @@ impl Syscall<'_> {
             Self::Fchown(_) => nr::FCHOWN,
             Self::Openat(_) => nr::OPENAT,
             Self::Close(_) => nr::CLOSE,
+            Self::Vhangup => nr::VHANGUP,
             Self::Pipe2(_) => nr::PIPE2,
             Self::Getdents64(_) => nr::GETDENTS64,
             Self::Lseek(_) => nr::LSEEK,
@@ -8133,6 +8257,7 @@ impl Syscall<'_> {
             Self::ClockAdjtime(_) => nr::CLOCK_ADJTIME,
             Self::Syncfs(_) => nr::SYNCFS,
             Self::Setns(_) => nr::SETNS,
+            Self::Kcmp(_) => nr::KCMP,
             Self::Renameat2(_) => nr::RENAMEAT2,
             Self::Seccomp(_) => nr::SECCOMP,
             Self::Getrandom(_) => nr::GETRANDOM,
@@ -8150,6 +8275,10 @@ impl Syscall<'_> {
             Self::LandlockCreateRuleset(_) => nr::LANDLOCK_CREATE_RULESET,
             Self::LandlockAddRule(_) => nr::LANDLOCK_ADD_RULE,
             Self::LandlockRestrictSelf(_) => nr::LANDLOCK_RESTRICT_SELF,
+            Self::Cachestat(_) => nr::CACHESTAT,
+            Self::Fchmodat2(_) => nr::FCHMODAT2,
+            Self::FileGetattr(_) => nr::FILE_GETATTR,
+            Self::FileSetattr(_) => nr::FILE_SETATTR,
             Self::NuriteoReadfile(_) => nr::NURITEO_READFILE,
             Self::NuriteoSpawn(_) => nr::NURITEO_SPAWN,
             Self::NuriteoSigtake(_) => nr::NURITEO_SIGTAKE,
@@ -8346,6 +8475,11 @@ pub(super) fn decode_args<'f>(
                 ioctl::BLKGETSIZE => IoctlRequest::Blkgetsize(r.output(a[2], 8)?),
                 ioctl::BLKSSZGET => IoctlRequest::Blksszget(r.output(a[2], 4)?),
                 ioctl::BLKGETSIZE64 => IoctlRequest::Blkgetsize64(r.output(a[2], 8)?),
+                ioctl::FS_IOC_GETFLAGS => IoctlRequest::FsIocGetflags(r.output(a[2], 4)?),
+                ioctl::FS_IOC_SETFLAGS => IoctlRequest::FsIocSetflags(r.input(a[2], 4)?),
+                ioctl::FS_IOC_FSGETXATTR => IoctlRequest::FsIocFsgetxattr(r.output(a[2], 28)?),
+                ioctl::FS_IOC_FSSETXATTR => IoctlRequest::FsIocFssetxattr(r.input(a[2], 28)?),
+                ioctl::RNDGETENTCNT => IoctlRequest::Rndgetentcnt(r.output(a[2], 4)?),
                 request => IoctlRequest::Other { request, arg: a[2] },
             },
         }),
@@ -8467,6 +8601,7 @@ pub(super) fn decode_args<'f>(
         nr::CLOSE => Syscall::Close(CloseArgs {
             fd: Fd::from_raw(a[0]),
         }),
+        nr::VHANGUP => Syscall::Vhangup,
         nr::PIPE2 => Syscall::Pipe2(Pipe2Args {
             pipefd: r.output(a[0], 8)?,
             flags: PipeFlags::decode(a[1])?,
@@ -9131,6 +9266,13 @@ pub(super) fn decode_args<'f>(
             fd: Fd::from_raw(a[0]),
             nstype: uint(a[1]),
         }),
+        nr::KCMP => Syscall::Kcmp(KcmpArgs {
+            pid1: sint(a[0]),
+            pid2: sint(a[1]),
+            r#type: sint(a[2]),
+            idx1: sint(a[3]),
+            idx2: sint(a[4]),
+        }),
         nr::RENAMEAT2 => Syscall::Renameat2(Renameat2Args {
             olddirfd: DirFd::from_raw(a[0]),
             oldpath: r.path(a[1])?,
@@ -9220,6 +9362,31 @@ pub(super) fn decode_args<'f>(
         nr::LANDLOCK_RESTRICT_SELF => Syscall::LandlockRestrictSelf(LandlockRestrictSelfArgs {
             ruleset_fd: Fd::from_raw(a[0]),
             flags: uint(a[1]),
+        }),
+        nr::CACHESTAT => Syscall::Cachestat(CachestatArgs {
+            fd: Fd::from_raw(a[0]),
+            off: a[1],
+            len: a[2],
+            cstat: r.output(a[3], 40)?,
+            flags: uint(a[4]),
+        }),
+        nr::FCHMODAT2 => Syscall::Fchmodat2(Fchmodat2Args {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path(a[1])?,
+            mode: Mode::from_raw(a[2]),
+            flags: AtFlags::decode(a[3], at::AT_SYMLINK_NOFOLLOW | at::AT_EMPTY_PATH)?,
+        }),
+        nr::FILE_GETATTR => Syscall::FileGetattr(FileGetattrArgs {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path_or_null(a[1])?,
+            attr: r.output(a[2], 24)?,
+            at_flags: AtFlags::decode(a[3], at::AT_SYMLINK_NOFOLLOW | at::AT_EMPTY_PATH)?,
+        }),
+        nr::FILE_SETATTR => Syscall::FileSetattr(FileSetattrArgs {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path_or_null(a[1])?,
+            attr: r.input(a[2], len(a[3]))?,
+            at_flags: AtFlags::decode(a[4], at::AT_SYMLINK_NOFOLLOW | at::AT_EMPTY_PATH)?,
         }),
         nr::NURITEO_READFILE => Syscall::NuriteoReadfile(NuriteoReadfileArgs {
             dirfd: DirFd::from_raw(a[0]),

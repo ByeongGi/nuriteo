@@ -7,6 +7,7 @@ mod clock;
 mod cred;
 mod fanotify;
 mod fd;
+mod fileattr;
 pub(crate) mod futex;
 mod handle;
 mod inotify;
@@ -41,7 +42,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::abi::nr;
-use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, Syscall, Timespec, open};
+use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, PathArg, Syscall, Timespec, open};
 use crate::file::{FdEntry, FileKind, OpenFile};
 use crate::host::Host;
 use crate::kernel::Kernel;
@@ -304,6 +305,18 @@ impl Cx<'_> {
             }
             Syscall::Fchmod(a) => cx.fchmod(a.fd, a.mode),
             Syscall::Fchmodat(a) => cx.fchmodat(a),
+            Syscall::Fchmodat2(a) => cx.fchmodat2(a),
+            Syscall::FileGetattr(a) => {
+                let path = a.path.as_ref().map(PathArg::as_bytes);
+                cx.file_getattr(a.dirfd, path, a.attr, a.at_flags)
+            }
+            Syscall::FileSetattr(a) => {
+                let path = a.path.as_ref().map(PathArg::as_bytes);
+                cx.file_setattr(a.dirfd, path, a.attr, a.at_flags)
+            }
+            Syscall::Cachestat(a) => cx.cachestat(a),
+            Syscall::Kcmp(a) => cx.kcmp(&a),
+            Syscall::Vhangup => cx.vhangup(),
             Syscall::Fchown(a) => cx.fchown(a.fd, a.owner, a.group),
             Syscall::Fchownat(a) => cx.fchownat(a),
             Syscall::Utimensat(a) => cx.utimensat(a),
@@ -782,6 +795,7 @@ impl Cx<'_> {
             flags: Cell::new(flags),
             offset: Cell::new(0),
             no_truncate: Cell::new(false),
+            created: Cell::new(false),
             generation: self.generation(node),
             kind,
         });

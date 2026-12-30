@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 245 |
-| enosys | 76 |
+| implemented | 251 |
+| enosys | 74 |
 | not_planned | 6 |
 
 ## Extension calls
@@ -98,7 +98,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 55 | `fchown` | implemented |
 | 56 | `openat` | implemented |
 | 57 | `close` | implemented |
-| 58 | `vhangup` | enosys |
+| 58 | `vhangup` | implemented |
 | 59 | `pipe2` | implemented |
 | 60 | `quotactl` | enosys |
 | 61 | `getdents64` | implemented |
@@ -296,7 +296,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 269 | `sendmmsg` | enosys |
 | 270 | `process_vm_readv` | enosys |
 | 271 | `process_vm_writev` | enosys |
-| 272 | `kcmp` | enosys |
+| 272 | `kcmp` | implemented |
 | 273 | `finit_module` | not_planned |
 | 274 | `sched_setattr` | enosys |
 | 275 | `sched_getattr` | enosys |
@@ -345,4 +345,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 448 | `process_mrelease` | enosys |
 | 449 | `futex_waitv` | enosys |
 | 450 | `set_mempolicy_home_node` | enosys |
+| 451 | `cachestat` | implemented |
+| 452 | `fchmodat2` | implemented |
 | 462 | `mseal` | enosys |
+| 468 | `file_getattr` | implemented |
+| 469 | `file_setattr` | implemented |

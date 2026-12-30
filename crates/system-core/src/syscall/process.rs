@@ -1,8 +1,13 @@
 //! Handlers for per-process state and lifecycle: working directory, umask, limits, affinity,
 //! exit, wait, process groups, and sessions.
 
+use std::cmp::Ordering;
+use std::rc::Rc;
+
 use super::{CallResult, Cx, Stop, SysResult, count};
-use crate::abi::{Errno, Fd, Mode, Rlimit, Rusage, Siginfo, Timespec, open, rlimit, wait};
+use crate::abi::{
+    Errno, Fd, KcmpArgs, Mode, Rlimit, Rusage, Siginfo, Timespec, open, rlimit, wait,
+};
 use crate::file::FileKind;
 use crate::task::caps::cap;
 use crate::task::control::child_info;
@@ -12,6 +17,47 @@ use crate::time::add;
 use crate::wait::WaitKey;
 
 impl Cx<'_> {
+    /// `kcmp`: whether two threads have the same of what the type says; else 1 or 2, which
+    /// orders what they have. The threads of a process share all of it but their open files
+    /// are told apart one by one, and no two processes share any.
+    pub(super) fn kcmp(&mut self, a: &KcmpArgs) -> SysResult {
+        const KCMP_FILE: i32 = 0;
+        const KCMP_VM: i32 = 1;
+        const KCMP_SYSVSEM: i32 = 6;
+        const KCMP_EPOLL_TFD: i32 = 7;
+        let process = |number: i32| {
+            let id = u32::try_from(number).ok().filter(|id| *id > 0);
+            let id = id.map(|id| TaskId::from_raw(self.pid_in(id)));
+            let pid = id.and_then(|id| self.tasks.pid_of(id));
+            pid.and_then(|pid| self.tasks.live(pid)).ok_or(Errno::ESRCH)
+        };
+        let (one, other) = (process(a.pid1)?, process(a.pid2)?);
+        self.may_look_into(one.cred)?;
+        self.may_look_into(other.cred)?;
+        let (one, other) = match a.r#type {
+            KCMP_FILE => {
+                let file = |process: &Process, index: i32| {
+                    let fd = u32::try_from(index).map_err(|_| Errno::EBADF)?;
+                    Ok(Rc::as_ptr(&process.fds.get(Fd::new(fd))?.file).addr())
+                };
+                (file(one, a.idx1)?, file(other, a.idx2)?)
+            }
+            KCMP_EPOLL_TFD => return Err(Errno::EOPNOTSUPP),
+            KCMP_VM..=KCMP_SYSVSEM => {
+                let of = |process: &Process| {
+                    usize::try_from(process.pid.as_u32()).expect("ids are small")
+                };
+                (of(one), of(other))
+            }
+            _ => return Err(Errno::EINVAL),
+        };
+        Ok(match one.cmp(&other) {
+            Ordering::Equal => 0,
+            Ordering::Less => 1,
+            Ordering::Greater => 2,
+        })
+    }
+
     pub(super) fn getcwd(&mut self, buf: &mut [u8]) -> SysResult {
         let path = self.walker().path_of(self.proc().cwd)?;
         if path.len() + 1 > buf.len() {

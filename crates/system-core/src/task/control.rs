@@ -9,7 +9,7 @@ use crate::file::{self, OpenFile};
 use crate::host::Host;
 use crate::socket::{self, net::Net};
 use crate::syscall::ipc::Ipc;
-use crate::vfs::{Vfs, Vnode};
+use crate::vfs::{Owner, Vfs, Vnode};
 use crate::wait::{WaitKey, WaitQueues};
 
 use super::signal::{Action, DefaultAction, Handler, SigSet, Signal, info};
@@ -450,45 +450,75 @@ impl Sys<'_> {
         self.vfs
             .owners
             .retain(|owner| owner.file.strong_count() > 0);
-        let owners: Vec<(i32, u32, u32)> = self
+        let owners: Vec<Owner> = self
             .vfs
             .owners
             .iter()
             .filter(|owner| {
-                owner.file.upgrade().is_some_and(|file| {
-                    file.flags.get().has(open::O_ASYNC) && file.kind.hears(id, reading)
-                })
+                owner.to != 0
+                    && owner.file.upgrade().is_some_and(|file| {
+                        file.flags.get().has(open::O_ASYNC) && file.kind.hears(id, reading)
+                    })
             })
-            .map(|owner| (owner.to, owner.uid, owner.euid))
+            .cloned()
             .collect();
-        let io = Signal::new(sig::SIGIO.cast_signed()).expect("SIGIO is a signal");
-        for (to, uid, euid) in owners {
-            let target = Pid::new(to.unsigned_abs());
-            let members = if to > 0 {
-                vec![target]
-            } else {
-                self.tasks.group(target)
-            };
-            for pid in members {
-                // As Linux's `sigio_perm`: root's files signal anyone, others their own user's.
-                let permitted = self.tasks.get(pid).is_some_and(|process| {
-                    let cred = &process.cred;
-                    euid == 0
-                        || [uid, euid]
-                            .iter()
-                            .any(|id| *id == cred.ruid || *id == cred.suid)
-                });
-                if permitted {
-                    let sent = info(io, sig::SI_KERNEL.cast_signed(), 0, 0);
-                    self.send(Target::Process(pid), io, sent);
-                }
-            }
+        for owner in owners {
+            self.tell(&owner, reading);
         }
     }
 
-    /// Linux `tty_vhangup` of a slave whose master closed: the session loses its terminal and
+    /// Sends the owner of an open file the signal that it became ready.
+    fn tell(&mut self, owner: &Owner, reading: bool) {
+        let io = Signal::new(sig::SIGIO.cast_signed()).expect("SIGIO is a signal");
+        let id = owner.to.unsigned_abs();
+        let targets: Vec<(Pid, Target)> = if owner.thread {
+            let task = TaskId::from_raw(id);
+            let pid = self.tasks.pid_of(task);
+            pid.map(|pid| (pid, Target::Task(task)))
+                .into_iter()
+                .collect()
+        } else {
+            let members = if owner.to > 0 {
+                vec![Pid::new(id)]
+            } else {
+                self.tasks.group(Pid::new(id))
+            };
+            members
+                .into_iter()
+                .map(|pid| (pid, Target::Process(pid)))
+                .collect()
+        };
+        for (pid, target) in targets {
+            // As Linux's `sigio_perm`: root's files signal anyone, others their own user's.
+            let permitted = self.tasks.get(pid).is_some_and(|process| {
+                let cred = &process.cred;
+                owner.euid == 0
+                    || [owner.uid, owner.euid]
+                        .iter()
+                        .any(|id| *id == cred.ruid || *id == cred.suid)
+            });
+            if !permitted {
+                continue;
+            }
+            let (signal, sent) = match Signal::new(owner.signal) {
+                // A signal of the program's choice says what happened to which descriptor:
+                // `POLL_IN` or `POLL_OUT`, with the events of `poll` in `si_band`.
+                Some(signal) => {
+                    let (code, band) = if reading { (1, 0x41) } else { (2, 0x304) };
+                    let mut sent = info(signal, code, 0, 0);
+                    sent.si_pid = band;
+                    sent.si_status = owner.fd;
+                    (signal, sent)
+                }
+                None => (io, info(io, sig::SI_KERNEL.cast_signed(), 0, 0)),
+            };
+            self.send(target, signal, sent);
+        }
+    }
+
+    /// Linux `tty_vhangup` of a slave whose master closed, or by `vhangup`: the session loses its terminal and
     /// its leader gets `SIGHUP` and `SIGCONT`, and remembers the foreground group for its exit.
-    fn hangup(&mut self, pty: &Rc<RefCell<Pty>>) {
+    pub(crate) fn hangup(&mut self, pty: &Rc<RefCell<Pty>>) {
         let (Some(sid), foreground) = ({
             let inner = pty.borrow();
             (inner.session, inner.pgrp)

@@ -38,6 +38,8 @@ enum FixedFile {
     NgroupsMax,
     Osrelease,
     Ostype,
+    /// The bits of the random pool, which is always full.
+    Entropy,
     /// A new random UUID at every open, which the opener makes: it has the host's randomness.
     Uuid,
     Version,
@@ -162,6 +164,11 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
         Some(FixedFile::Settings(&[Setting::PidMax])),
     ),
     ("/proc/sys/kernel/random", None),
+    (
+        "/proc/sys/kernel/random/entropy_avail",
+        Some(FixedFile::Entropy),
+    ),
+    ("/proc/sys/kernel/random/poolsize", Some(FixedFile::Entropy)),
     ("/proc/sys/kernel/random/uuid", Some(FixedFile::Uuid)),
     (
         "/proc/sys/kernel/sem",
@@ -217,6 +224,9 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/sys/devices/system/cpu/present", Some(FixedFile::Cpus)),
     ("/sys/fs", None),
 ];
+
+/// The size of Linux's random pool in bits.
+pub(crate) const ENTROPY_BITS: i32 = 256;
 
 /// The directory the tree of control groups is in, and its name there.
 const CGROUP_AT: (&str, &[u8]) = ("/sys/fs", b"cgroup");
@@ -1113,6 +1123,7 @@ impl Walker<'_> {
                 line(&format!("{}	0	{most}", self.vfs.open_files()))
             }
             Some(FixedFile::NsLastPid) => line(&self.tasks.last_id_in(&self.viewer())),
+            Some(FixedFile::Entropy) => line(&ENTROPY_BITS),
             Some(FixedFile::CapLastCap) => line(&crate::task::caps::cap::LAST),
             Some(FixedFile::NgroupsMax) => line(&crate::task::Groups::MAX),
             Some(FixedFile::Osrelease) => line(&identity::RELEASE),

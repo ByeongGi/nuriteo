@@ -22,7 +22,9 @@ use crate::file::pty::Pty;
 pub(crate) use anon::{AnonClass, AnonNode, NsKind};
 pub(crate) use cgroupfs::CgFile;
 pub(crate) use inode::{DevNumber, InodeId};
-pub(crate) use procfs::{Change, ProcNode, SystemInfo, SysvIpc, cpuinfo_riscv64, fixed_load, uuid};
+pub(crate) use procfs::{
+    Change, ENTROPY_BITS, ProcNode, SystemInfo, SysvIpc, cpuinfo_riscv64, fixed_load, uuid,
+};
 pub use seed::SeedError;
 pub(crate) use watch::{Update, Watches};
 
@@ -37,6 +39,16 @@ pub(crate) const MAX_SYMLINKS: u32 = 40;
 pub(crate) const MAY_EXEC: u32 = 1;
 pub(crate) const MAY_WRITE: u32 = 2;
 pub(crate) const MAY_READ: u32 = 4;
+
+/// The flags of an inode (`FS_*_FL`).
+pub(crate) mod flag {
+    /// Nothing about the file changes, nor does it gain or lose a name.
+    pub(crate) const IMMUTABLE: u32 = 0x10;
+    /// The file only grows; a directory only gains names.
+    pub(crate) const APPEND: u32 = 0x20;
+    pub(crate) const NODUMP: u32 = 0x40;
+    pub(crate) const NOATIME: u32 = 0x80;
+}
 
 /// Identifies one entry of the mount table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -443,11 +455,17 @@ fn kernel_time(time: system_storage::Timespec) -> Timespec {
 }
 
 /// Whom `SIGIO` of an open file goes to, and on whose behalf.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(crate) struct Owner {
     pub(crate) file: std::rc::Weak<crate::file::OpenFile>,
-    /// A process, or as a negative number a process group.
+    /// A process, or as a negative number a process group; 0 is nobody.
     pub(crate) to: i32,
+    /// Whether `to` is a thread, which alone is told (`F_SETOWN_EX` with `F_OWNER_TID`).
+    pub(crate) thread: bool,
+    /// The signal in place of `SIGIO` (`F_SETSIG`), which then says of which descriptor it
+    /// is; 0 is `SIGIO`, which says nothing.
+    pub(crate) signal: i32,
+    pub(crate) fd: i32,
     /// The real and effective user of the process that named the owner: the signal reaches
     /// only processes that user could signal.
     pub(crate) uid: u32,
@@ -493,6 +511,8 @@ pub(crate) struct Vfs {
     /// Shared by every open file, so that its count is theirs and one more.
     files: Rc<()>,
     /// Extended attributes, by inode and name, for as long as the inode lives.
+    /// The [`flag`]s of the inodes that have any.
+    flags: BTreeMap<InodeId, u32>,
     pub(crate) xattrs: BTreeMap<InodeId, BTreeMap<Vec<u8>, Vec<u8>>>,
     /// The seals (`F_SEAL_*`) of the files `memfd_create` made; no other file has an entry.
     pub(crate) seals: BTreeMap<InodeId, u32>,
@@ -555,6 +575,7 @@ impl Vfs {
                 crate::identity::VERSION
             )
             .into_bytes(),
+            flags: BTreeMap::new(),
             xattrs: BTreeMap::new(),
             seals: BTreeMap::new(),
             timerfds: crate::file::timerfd::TimerFds::default(),
@@ -1604,6 +1625,28 @@ impl Vfs {
             .map_err(store_errno)
     }
 
+    /// The [`flag`]s of `id`.
+    pub(crate) fn flags(&self, id: InodeId) -> u32 {
+        self.flags.get(&self.canon(id)).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn set_flags(&mut self, id: InodeId, flags: u32) {
+        let id = self.canon(id);
+        if flags == 0 {
+            self.flags.remove(&id);
+        } else {
+            self.flags.insert(id, flags);
+        }
+    }
+
+    /// Refuses a change of `node` that one of the flags `against` forbids, root's too.
+    pub(crate) fn require_unflagged(&self, node: Vnode, against: u32) -> Result<(), Errno> {
+        match node {
+            Vnode::Inode(id) if self.flags(id) & against != 0 => Err(Errno::EPERM),
+            _ => Ok(()),
+        }
+    }
+
     /// Changes the attributes `set` names and stamps `ctime`.
     pub(crate) fn set_attr(&mut self, id: InodeId, set: SetAttr, now: Timespec) {
         self.store_mut(id.mount)
@@ -1696,12 +1739,16 @@ impl Walker<'_> {
             return Err(Errno::ENOENT);
         }
         self.vfs.require_writable_mount(dir)?;
+        self.vfs.require_unflagged(dir, flag::IMMUTABLE)?;
         self.require(dir, MAY_WRITE | MAY_EXEC)
     }
 
     /// Enforces the sticky-directory rule: only the owner of the entry or the directory may remove it.
     pub(crate) fn require_may_delete(&self, dir: Vnode, victim: Vnode) -> Result<(), Errno> {
         self.require_dir_writable(dir)?;
+        self.vfs.require_unflagged(dir, flag::APPEND)?;
+        self.vfs
+            .require_unflagged(victim, flag::IMMUTABLE | flag::APPEND)?;
         let dir = self.attr(dir);
         if dir.perm & mode::S_ISVTX != 0
             && !self.cred.owns(dir.uid)

@@ -135,7 +135,7 @@ fn a_directory_of_proc_is_not_the_next_process_with_the_id() {
     let second = inode(&mut session, new);
     assert_ne!(first, second);
     // Programs keep it in an `int`.
-    assert_ne!(first as u32, second as u32);
+    assert_ne!(first.to_le_bytes()[..4], second.to_le_bytes()[..4]);
     let gone = errno(Errno::ESRCH);
     assert_eq!(
         raw(&mut session, root, nr::PIDFD_SEND_SIGNAL, &[old, 0, 0, 0]),
@@ -148,4 +148,32 @@ fn a_directory_of_proc_is_not_the_next_process_with_the_id() {
     let mut stat = openat("stat", open::O_RDONLY, 0);
     stat.arg(0, old);
     assert_eq!(session.ret(&stat), errno(Errno::ENOENT));
+}
+
+#[test]
+fn kcmp_tells_whether_two_descriptors_are_one_open_file() {
+    const KCMP_FILE: i64 = 0;
+    const KCMP_VM: i64 = 1;
+    let mut session = Session::new();
+    let task = session.task;
+    let me = i64::from(task.as_u32());
+    let other = session
+        .kernel
+        .create_process(Pid::INIT, ProcessImage::default())
+        .expect("init exists");
+    let them = i64::from(other.as_u32());
+    let one = session.open("/dev/null", open::O_RDONLY);
+    let two = session.open("/dev/null", open::O_RDONLY);
+    let copy = raw(&mut session, task, nr::DUP, &[one]);
+
+    let mut kcmp = |args: [i64; 5]| raw(&mut session, task, nr::KCMP, &args);
+    assert_eq!(kcmp([me, me, KCMP_FILE, one, copy]), 0);
+    let order = kcmp([me, me, KCMP_FILE, one, two]);
+    assert!(order == 1 || order == 2, "{order}");
+    assert_eq!(kcmp([me, me, KCMP_FILE, two, one]), 3 - order);
+    assert_eq!(kcmp([me, me, KCMP_VM, 0, 0]), 0);
+    assert_ne!(kcmp([me, them, KCMP_VM, 0, 0]), 0);
+    assert_eq!(kcmp([me, me, KCMP_FILE, one, 99]), errno(Errno::EBADF));
+    assert_eq!(kcmp([me, me, 99, 0, 0]), errno(Errno::EINVAL));
+    assert_eq!(kcmp([me, 9999, KCMP_VM, 0, 0]), errno(Errno::ESRCH));
 }

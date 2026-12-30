@@ -316,7 +316,11 @@ fn syscall_numbers_match_libc() {
     assert_eq!(i64::from(nr::PROCESS_MRELEASE), libc::SYS_process_mrelease, "process_mrelease");
     assert_eq!(i64::from(nr::FUTEX_WAITV), libc::SYS_futex_waitv, "futex_waitv");
     assert_eq!(i64::from(nr::SET_MEMPOLICY_HOME_NODE), libc::SYS_set_mempolicy_home_node, "set_mempolicy_home_node");
+    assert_eq!(i64::from(nr::CACHESTAT), libc::SYS_cachestat, "cachestat");
+    assert_eq!(i64::from(nr::FCHMODAT2), libc::SYS_fchmodat2, "fchmodat2");
     assert_eq!(i64::from(nr::MSEAL), libc::SYS_mseal, "mseal");
+    assert_eq!(i64::from(nr::FILE_GETATTR), libc::SYS_file_getattr, "file_getattr");
+    assert_eq!(i64::from(nr::FILE_SETATTR), libc::SYS_file_setattr, "file_setattr");
 }
 
 #[rustfmt::skip]
@@ -519,6 +523,10 @@ fn flag_values_match_libc() {
     assert_eq!(abi::fcntl::F_SEAL_WRITE, libc::F_SEAL_WRITE as u32, "F_SEAL_WRITE");
     assert_eq!(abi::fcntl::F_SEAL_FUTURE_WRITE, libc::F_SEAL_FUTURE_WRITE as u32, "F_SEAL_FUTURE_WRITE");
     assert_eq!(abi::fcntl::F_SEAL_EXEC, libc::F_SEAL_EXEC as u32, "F_SEAL_EXEC");
+    assert_eq!(abi::fcntl::F_SETSIG, libc::F_SETSIG as u32, "F_SETSIG");
+    assert_eq!(abi::fcntl::F_GETSIG, libc::F_GETSIG as u32, "F_GETSIG");
+    assert_eq!(abi::fcntl::F_SETOWN_EX, libc::F_SETOWN_EX as u32, "F_SETOWN_EX");
+    assert_eq!(abi::fcntl::F_GETOWN_EX, libc::F_GETOWN_EX as u32, "F_GETOWN_EX");
     assert_eq!(abi::seek::SEEK_SET, libc::SEEK_SET as u32, "SEEK_SET");
     assert_eq!(abi::seek::SEEK_CUR, libc::SEEK_CUR as u32, "SEEK_CUR");
     assert_eq!(abi::seek::SEEK_END, libc::SEEK_END as u32, "SEEK_END");

@@ -135,6 +135,8 @@ function openFlagsOut(flags: number): number {
 
 const F_GETFL = 3;
 const F_SETFL = 4;
+const F_SETOWN_EX = 15;
+const F_GETOWN_EX = 16;
 const F_GETLK = 5;
 const F_SETLKW = 7;
 /** The record locks an open file description owns: `F_OFD_GETLK` to `F_OFD_SETLKW`. */
@@ -269,7 +271,12 @@ const IOCTL_SHAPES = [
   ["BLKROGET", "out", 4],
   ["BLKGETSIZE", "out", 8],
   ["BLKSSZGET", "out", 4],
-  ["BLKGETSIZE64", "out", 8]
+  ["BLKGETSIZE64", "out", 8],
+  ["FS_IOC_GETFLAGS", "out", 4],
+  ["FS_IOC_SETFLAGS", "in", 4],
+  ["FS_IOC_FSGETXATTR", "out", 28],
+  ["FS_IOC_FSSETXATTR", "in", 28],
+  ["RNDGETENTCNT", "out", 4]
 ] as const;
 
 const IOCTLS: ReadonlyMap<number, { readonly dir: "in" | "out" | "value" | "none"; readonly size: number }> = new Map(
@@ -294,6 +301,8 @@ const NETDEVICE = {
   SIOCGIFTXQLEN: 0x8942
 } as const;
 const NETDEVICES: ReadonlySet<number> = new Set(Object.values(NETDEVICE));
+/** Nothing here changes an interface; the argument is looked at first, as on Linux. */
+const SIOCSIFFLAGS = 0x8914;
 /** `struct ifreq`: a name of `IFNAMSIZ` bytes and a union, whose first word is the index. */
 const IFREQ = { size: 40, name: 16 } as const;
 /** `struct ifconf`: the bytes of room, and after padding the address of the room. */
@@ -301,8 +310,29 @@ const IFCONF = { size: 16, length: 0, buffer: 8 } as const;
 /** More interfaces than a machine here has. */
 const IFREQS = 16;
 
+/**
+ * The requests for the terminal settings in the `struct termio` of System V, whose flags are
+ * the low halves of those of `struct termios` and which has fewer special characters.
+ */
+const TERMIO = {
+  TCGETA: 0x5405,
+  TCSETA: 0x5406,
+  TCSETAW: 0x5407,
+  TCSETAF: 0x5408
+} as const;
+const TERMIOS: ReadonlySet<number> = new Set(Object.values(TERMIO));
+const TERMIO_SIZE = 18;
+const TERMIOS_SIZE = 36;
+/** Where the line discipline is in each; the special characters, 8 of them, follow it. */
+const TERMIO_LINE = 8;
+const TERMIOS_LINE = 16;
+
 /** The names of the `ioctl` requests a program can make, for the table of what is supported. */
-export const ELF_IOCTLS: readonly string[] = [...IOCTL_SHAPES.map(([name]) => name), ...Object.keys(NETDEVICE)];
+export const ELF_IOCTLS: readonly string[] = [
+  ...IOCTL_SHAPES.map(([name]) => name),
+  ...Object.keys(NETDEVICE),
+  ...Object.keys(TERMIO)
+];
 
 /** How an output is copied back: all of it, the first `ret` units, all when `ret` is positive, or in sequence up to `ret` bytes. */
 type Written = "all" | "ret" | "pos" | "seq";
@@ -715,6 +745,11 @@ export class ElfHost {
     return this.#process.raw.invoke(nr, args, (result: CallResult) =>
       (result.outputs[0] ?? new Uint8Array(0)).slice(0, Math.max(result.value, 0))
     );
+  }
+
+  /** Runs a call that fills its first output, whatever it returns, and returns that. */
+  filled(nr: number, args: readonly FrameArg[]): Uint8Array {
+    return this.#process.raw.invoke(nr, args, (result: CallResult) => (result.outputs[0] ?? new Uint8Array(0)).slice());
   }
 
   /**
@@ -2063,6 +2098,18 @@ function fcntl(host: ElfHost): number {
       [{ addr: at, length: cmd === F_GETLK || cmd === F_OFD_GETLK ? FLOCK_SIZE : 0, written: "all", unit: 1 }]
     );
   }
+  if (cmd === F_SETOWN_EX || cmd === F_GETOWN_EX) {
+    // The kernel has the kind of the owner above its id, in one number.
+    const owner = host.fields(host.ptr(2), 8);
+    if (cmd === F_SETOWN_EX) {
+      const packed = (BigInt(owner.getInt32(0, true)) << 32n) | BigInt(owner.getUint32(4, true));
+      return host.invoke(NR.fcntl, [fd, cmd, packed]);
+    }
+    const held = host.invoke(NR.fcntl, [fd, cmd, 0]);
+    owner.setInt32(0, Math.floor(held / 2 ** 32), true);
+    owner.setInt32(4, held % 2 ** 32, true);
+    return 0;
+  }
   if (cmd === F_SETFL) return host.invoke(NR.fcntl, [fd, cmd, openFlagsIn(host.int(2))]);
   const result = host.invoke(NR.fcntl, [fd, cmd, host.wide(2)]);
   return cmd === F_GETFL ? openFlagsOut(result) : result;
@@ -2158,9 +2205,28 @@ function getcwd(host: ElfHost): number {
   return path.length;
 }
 
+/** `TCGETA` and the `TCSETA` requests: `TCGETS` and `TCSETS` by the smaller structure. */
+function termio(host: ElfHost, fd: number, request: number): number {
+  const at = host.ptr(2);
+  const termios = host.filled(NR.ioctl, [fd, IOCTL.TCGETS >>> 0, output(TERMIOS_SIZE)]);
+  const [old, now] = [host.fields(at, TERMIO_SIZE), new DataView(termios.buffer)];
+  const bytes = host.span(at, TERMIO_SIZE);
+  if (request === TERMIO.TCGETA) {
+    for (let flag = 0; flag < 4; flag += 1) old.setUint16(flag * 2, now.getUint32(flag * 4, true) & 0xffff, true);
+    bytes.set(termios.subarray(TERMIOS_LINE, TERMIOS_LINE + TERMIO_SIZE - TERMIO_LINE - 1), TERMIO_LINE);
+    return 0;
+  }
+  for (let flag = 0; flag < 4; flag += 1) now.setUint16(flag * 4, old.getUint16(flag * 2, true), true);
+  termios.set(bytes.subarray(TERMIO_LINE, TERMIO_SIZE - 1), TERMIOS_LINE);
+  // The three ways to set them are in the same order.
+  return host.invoke(NR.ioctl, [fd, (IOCTL.TCSETS >>> 0) + request - TERMIO.TCSETA, input(termios)]);
+}
+
 function ioctl(host: ElfHost): number {
   const [fd, request] = [host.int(0), host.uint(1)];
+  if (request === SIOCSIFFLAGS) host.span(host.ptr(2), IFREQ.size);
   if (NETDEVICES.has(request)) return netdevice(host, fd, request);
+  if (TERMIOS.has(request)) return termio(host, fd, request);
   if (request === LOOP_STATUS.set || request === LOOP_STATUS.get) return loopStatus(host, fd, request);
   const shape = IOCTLS.get(request);
   if (shape === undefined) {
@@ -2976,6 +3042,49 @@ function openByHandleAt(host: ElfHost): number {
   // The type and the handle follow the length.
   const handle = host.span(at + 4, 4 + length);
   return host.invoke(NR.open_by_handle_at, [host.int(0), input(handle), handle.length, openFlagsIn(host.int(2))]);
+}
+
+/** `sizeof(struct file_attr)`, of the first version of it and the only one. */
+const FILE_ATTR = 24;
+
+/**
+ * `file_getattr` and `file_setattr`: a `struct file_attr` that is longer than the kernel's is
+ * one of a later Linux, whose other fields must be zero in what is set and are zero in what is
+ * said.
+ */
+const fileAttr =
+  (nr: number): Call =>
+  (host) => {
+    const [at, size, flags] = [host.ptr(2), host.count(3), host.int(4)];
+    if ((flags & ~(AT.AT_SYMLINK_NOFOLLOW | AT.AT_EMPTY_PATH)) !== 0) return -ERRNO.EINVAL;
+    if (size > PAGE) return -ERRNO.E2BIG;
+    if (size < FILE_ATTR) return -ERRNO.EINVAL;
+    const name = host.ptr(1);
+    const path = name === 0 ? 0 : input(host.cstring(name));
+    if (nr === NR.file_setattr) {
+      const attr = host.span(at, size);
+      if (attr.subarray(FILE_ATTR).some((byte) => byte !== 0)) return -ERRNO.E2BIG;
+      return host.invoke(NR.file_setattr, [host.int(0), path, input(attr.subarray(0, FILE_ATTR)), FILE_ATTR, flags]);
+    }
+    const attr = host.filled(NR.file_getattr, [host.int(0), path, output(FILE_ATTR), flags]);
+    const out = host.span(at, size);
+    out.fill(0);
+    out.set(attr);
+    return 0;
+  };
+
+/** `cachestat`: the `struct cachestat_range`, an offset and a length, goes by value. */
+function cachestat(host: ElfHost): number {
+  const [fd, out] = [host.int(0), host.ptr(2)];
+  host.descriptor(fd);
+  const range = host.fields(host.ptr(1), 16);
+  const [from, length] = [range.getBigInt64(0, true), range.getBigInt64(8, true)];
+  host.span(out, 40);
+  return host.invoke(
+    NR.cachestat,
+    [fd, from, length, output(40), host.uint(3)],
+    [{ addr: out, length: 40, written: "all", unit: 1 }]
+  );
 }
 
 function nameOfSystem(nr: number): Call {
@@ -3870,6 +3979,12 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.fchdir, pass(NR.fchdir, "i")],
   [NR.fchmod, pass(NR.fchmod, "i", "u")],
   [NR.fchmodat, pass(NR.fchmodat, "i", "path", "u")],
+  [NR.fchmodat2, pass(NR.fchmodat2, "i", "path", "u", "i")],
+  [NR.file_getattr, fileAttr(NR.file_getattr)],
+  [NR.file_setattr, fileAttr(NR.file_setattr)],
+  [NR.cachestat, cachestat],
+  [NR.kcmp, pass(NR.kcmp, "i", "i", "i", "i", "i")],
+  [NR.vhangup, pass(NR.vhangup)],
   [NR.fchownat, pass(NR.fchownat, "i", "path", "u", "u", "i")],
   [NR.fchown, pass(NR.fchown, "i", "u", "u")],
   [

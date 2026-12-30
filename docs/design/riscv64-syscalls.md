@@ -10,9 +10,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 | 받는 것 | 호출 수 |
 |---|---|
-| 커널 | 224 |
+| 커널 | 230 |
 | 실행기 | 39 |
-| 없음 | 57 |
+| 없음 | 53 |
 
 ## 시스템 콜
 
@@ -76,7 +76,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 55 | `fchown` | 커널 |  |
 | 56 | `openat` | 커널 |  |
 | 57 | `close` | 커널 |  |
-| 58 | `vhangup` | 없음 |  |
+| 58 | `vhangup` | 커널 |  |
 | 59 | `pipe2` | 커널 |  |
 | 60 | `quotactl` | 없음 |  |
 | 61 | `getdents64` | 커널 |  |
@@ -276,7 +276,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 269 | `sendmmsg` | 실행기 |  |
 | 270 | `process_vm_readv` | 없음 |  |
 | 271 | `process_vm_writev` | 없음 |  |
-| 272 | `kcmp` | 없음 |  |
+| 272 | `kcmp` | 커널 | whether two threads have the same of what `type` says (KCMP_*): 0 for the same, else 1 or 2 for an order. KCMP_FILE compares the open files of descriptor idx1 of the one and idx2 of the other; the rest compare what threads of a process share. KCMP_EPOLL_TFD is EOPNOTSUPP, as of a kernel built without epoll's half of it |
 | 273 | `finit_module` | 없음 |  |
 | 274 | `sched_setattr` | 실행기 |  |
 | 275 | `sched_getattr` | 실행기 |  |
@@ -326,8 +326,8 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 448 | `process_mrelease` | 없음 |  |
 | 449 | `futex_waitv` | 실행기 |  |
 | 450 | `set_mempolicy_home_node` | 없음 |  |
-| 451 | `cachestat` | 없음 |  |
-| 452 | `fchmodat2` | 없음 |  |
+| 451 | `cachestat` | 커널 | how many pages of a range of a file are in memory: here all it has, since the kernel keeps files there. The range is by value, not in a struct cachestat_range |
+| 452 | `fchmodat2` | 커널 |  |
 | 453 | `map_shadow_stack` | 없음 |  |
 | 454 | `futex_wake` | 없음 |  |
 | 455 | `futex_wait` | 없음 |  |
@@ -338,22 +338,24 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 460 | `lsm_set_self_attr` | 없음 |  |
 | 461 | `lsm_list_modules` | 없음 |  |
 | 462 | `mseal` | 없음 |  |
+| 468 | `file_getattr` | 커널 | the struct file_attr of a file: its FS_XFLAG_* flags. The size of the caller's struct is its runner's matter |
+| 469 | `file_setattr` | 커널 | sets the FS_XFLAG_* flags of a file: IMMUTABLE, APPEND, NODUMP and NOATIME, as tmpfs has. An extent size or a project is EOPNOTSUPP |
 
 ## ioctl 요청
 
 실행기가 넘기는 요청이다. 그 밖의 요청은 `ENOTTY`다.
 
-`FIOCLEX`, `FIONCLEX`, `FIONBIO`, `FIOASYNC`, `FIONREAD`, `FIOQSIZE`, `TCGETS`, `TCSETS`, `TCSETSW`, `TCSETSF`, `TIOCGWINSZ`, `TIOCSWINSZ`, `TIOCGPGRP`, `TIOCSPGRP`, `TIOCGSID`, `TIOCGPTN`, `TIOCSPTLCK`, `TIOCOUTQ`, `TIOCSCTTY`, `TIOCNOTTY`, `TIOCGPTPEER`, `TCFLSH`, `TCSBRK`, `TCXONC`, `PERF_EVENT_IOC_ENABLE`, `PERF_EVENT_IOC_DISABLE`, `PERF_EVENT_IOC_REFRESH`, `PERF_EVENT_IOC_RESET`, `PERF_EVENT_IOC_ID`, `LOOP_SET_FD`, `LOOP_CLR_FD`, `LOOP_SET_STATUS64`, `LOOP_GET_STATUS64`, `LOOP_CONFIGURE`, `LOOP_CTL_GET_FREE`, `BLKROGET`, `BLKGETSIZE`, `BLKSSZGET`, `BLKGETSIZE64`, `SIOCGIFNAME`, `SIOCGIFCONF`, `SIOCGIFFLAGS`, `SIOCGIFADDR`, `SIOCGIFBRDADDR`, `SIOCGIFNETMASK`, `SIOCGIFMTU`, `SIOCGIFHWADDR`, `SIOCGIFINDEX`, `SIOCGIFTXQLEN`
+`FIOCLEX`, `FIONCLEX`, `FIONBIO`, `FIOASYNC`, `FIONREAD`, `FIOQSIZE`, `TCGETS`, `TCSETS`, `TCSETSW`, `TCSETSF`, `TIOCGWINSZ`, `TIOCSWINSZ`, `TIOCGPGRP`, `TIOCSPGRP`, `TIOCGSID`, `TIOCGPTN`, `TIOCSPTLCK`, `TIOCOUTQ`, `TIOCSCTTY`, `TIOCNOTTY`, `TIOCGPTPEER`, `TCFLSH`, `TCSBRK`, `TCXONC`, `PERF_EVENT_IOC_ENABLE`, `PERF_EVENT_IOC_DISABLE`, `PERF_EVENT_IOC_REFRESH`, `PERF_EVENT_IOC_RESET`, `PERF_EVENT_IOC_ID`, `LOOP_SET_FD`, `LOOP_CLR_FD`, `LOOP_SET_STATUS64`, `LOOP_GET_STATUS64`, `LOOP_CONFIGURE`, `LOOP_CTL_GET_FREE`, `BLKROGET`, `BLKGETSIZE`, `BLKSSZGET`, `BLKGETSIZE64`, `FS_IOC_GETFLAGS`, `FS_IOC_SETFLAGS`, `FS_IOC_FSGETXATTR`, `FS_IOC_FSSETXATTR`, `RNDGETENTCNT`, `SIOCGIFNAME`, `SIOCGIFCONF`, `SIOCGIFFLAGS`, `SIOCGIFADDR`, `SIOCGIFBRDADDR`, `SIOCGIFNETMASK`, `SIOCGIFMTU`, `SIOCGIFHWADDR`, `SIOCGIFINDEX`, `SIOCGIFTXQLEN`, `TCGETA`, `TCSETA`, `TCSETAW`, `TCSETAF`
 
 ## fcntl 명령
 
 커널이 아는 명령이다. 레코드 잠금(`F_GETLK`와 `F_OFD_GETLK` 따위)은 실행기가 `nuriteo_fcntl_lock`으로 넘긴다.
 
-`F_DUPFD`(0), `F_GETFD`(1), `F_SETFD`(2), `F_GETFL`(3), `F_SETFL`(4), `F_GETLK`(5), `F_SETLK`(6), `F_SETLKW`(7), `F_SETOWN`(8), `F_GETOWN`(9), `F_OFD_GETLK`(36), `F_OFD_SETLK`(37), `F_OFD_SETLKW`(38), `F_DUPFD_CLOEXEC`(1030), `F_SETPIPE_SZ`(1031), `F_GETPIPE_SZ`(1032), `F_ADD_SEALS`(1033), `F_GET_SEALS`(1034)
+`F_DUPFD`(0), `F_GETFD`(1), `F_SETFD`(2), `F_GETFL`(3), `F_SETFL`(4), `F_GETLK`(5), `F_SETLK`(6), `F_SETLKW`(7), `F_SETOWN`(8), `F_GETOWN`(9), `F_SETSIG`(10), `F_GETSIG`(11), `F_SETOWN_EX`(15), `F_GETOWN_EX`(16), `F_OFD_GETLK`(36), `F_OFD_SETLK`(37), `F_OFD_SETLKW`(38), `F_CREATED_QUERY`(1028), `F_DUPFD_CLOEXEC`(1030), `F_SETPIPE_SZ`(1031), `F_GETPIPE_SZ`(1032), `F_ADD_SEALS`(1033), `F_GET_SEALS`(1034)
 
 없는 명령이다. `EINVAL`이다.
 
-`F_SETSIG`(10), `F_GETSIG`(11), `F_SETOWN_EX`(15), `F_GETOWN_EX`(16), `F_GETOWNER_UIDS`(17), `F_SETLEASE`(1024), `F_GETLEASE`(1025), `F_NOTIFY`(1026), `F_DUPFD_QUERY`(1027), `F_CREATED_QUERY`(1028), `F_CANCELLK`(1029), `F_GET_RW_HINT`(1035), `F_SET_RW_HINT`(1036), `F_GET_FILE_RW_HINT`(1037), `F_SET_FILE_RW_HINT`(1038), `F_GETDELEG`(1039), `F_SETDELEG`(1040)
+`F_GETOWNER_UIDS`(17), `F_SETLEASE`(1024), `F_GETLEASE`(1025), `F_NOTIFY`(1026), `F_DUPFD_QUERY`(1027), `F_CANCELLK`(1029), `F_GET_RW_HINT`(1035), `F_SET_RW_HINT`(1036), `F_GET_FILE_RW_HINT`(1037), `F_SET_FILE_RW_HINT`(1038), `F_GETDELEG`(1039), `F_SETDELEG`(1040)
 
 ## prctl 옵션
 

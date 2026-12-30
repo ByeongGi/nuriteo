@@ -51,7 +51,12 @@ export class Window {
   constructor(arena: WebAssembly.Memory | undefined, host: ElfHost) {
     this.#arena = arena;
     this.#host = host;
-    this.waiters = new Waiters(() => this.words, 0, WAITERS_SIZE, (task) => host.lives(task));
+    this.waiters = new Waiters(
+      () => this.words,
+      0,
+      WAITERS_SIZE,
+      (task) => host.lives(task)
+    );
   }
 
   /** False on a host that gave no arena: nothing is shared there. */

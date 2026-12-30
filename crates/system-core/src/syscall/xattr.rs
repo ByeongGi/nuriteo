@@ -9,7 +9,7 @@ use super::{Cx, Follow, SysResult, count};
 use crate::abi::{DirFd, Errno, Fd, inotify};
 use crate::storage::SetAttr;
 use crate::task::caps::cap;
-use crate::vfs::{FileType, InodeId, MAY_READ, MAY_WRITE, Vnode};
+use crate::vfs::{FileType, InodeId, MAY_READ, MAY_WRITE, Vnode, flag};
 
 const XATTR_CREATE: i32 = 1;
 const XATTR_REPLACE: i32 = 2;
@@ -76,6 +76,8 @@ impl Cx<'_> {
     /// Whether the caller may change the attribute `name` of `id`.
     fn may_set_xattr(&self, id: InodeId, name: &[u8]) -> Result<(), Errno> {
         self.vfs.require_writable_mount(Vnode::Inode(id))?;
+        self.vfs
+            .require_unflagged(Vnode::Inode(id), flag::IMMUTABLE | flag::APPEND)?;
         let cred = self.fs_cred();
         let attr = self.vfs.inode_attr(id);
         match space(name)? {

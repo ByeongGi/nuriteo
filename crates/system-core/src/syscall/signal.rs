@@ -13,7 +13,7 @@ use crate::file::{FdEntry, FileKind, OpenFile};
 use crate::task::caps::cap;
 use crate::task::control::Target;
 use crate::task::signal::{Action, SigSet, Signal, info};
-use crate::task::{Pid, TaskId};
+use crate::task::{Cred, Pid, TaskId};
 use crate::time;
 use crate::vfs::Vnode;
 use crate::wait::{Queues, WaitKey};
@@ -630,12 +630,7 @@ impl Cx<'_> {
             Some(theirs) if !ended => theirs,
             _ => return Err(Errno::ESRCH),
         };
-        let (me, them) = (self.cred(), theirs.cred);
-        if !me.can(cap::SYS_PTRACE)
-            && (me.uid != them.uid || me.uid != them.ruid || me.uid != them.suid)
-        {
-            return Err(Errno::EPERM);
-        }
+        self.may_look_into(theirs.cred)?;
         let file = Rc::clone(&theirs.fds.get(target)?.file);
         let limit = self.fd_limit();
         let entry = FdEntry {
@@ -644,6 +639,18 @@ impl Cx<'_> {
         };
         let new = self.proc_mut().fds.insert_lowest(entry, 0, limit)?;
         Ok(i64::from(new.as_u32()))
+    }
+
+    /// Linux's `ptrace_may_access` of a process that runs as `them`: root, or the user it runs
+    /// as and was started as.
+    pub(super) fn may_look_into(&self, them: Cred) -> Result<(), Errno> {
+        let me = self.cred();
+        let same = me.uid == them.uid && me.uid == them.ruid && me.uid == them.suid;
+        if same || me.can(cap::SYS_PTRACE) {
+            Ok(())
+        } else {
+            Err(Errno::EPERM)
+        }
     }
 
     /// `pidfd_send_signal`: `kill` of the process the descriptor names, and not of whichever

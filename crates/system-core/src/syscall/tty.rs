@@ -10,6 +10,7 @@ use crate::abi::{
 };
 use crate::file::pty::{Pty, SlaveRead};
 use crate::file::{FileKind, OpenFile};
+use crate::task::caps::cap;
 use crate::task::signal::{Handler, Signal};
 use crate::time;
 use crate::vfs::{DevNumber, InodeId, PTS_MAJOR};
@@ -40,7 +41,7 @@ impl Cx<'_> {
                     .map(|pty| FileKind::PtyMaster(pty, node))
             }
             (TTYAUX_MAJOR, 0) => match self.proc().ctty.clone() {
-                Some(pty) => open_slave(&pty).map(|()| FileKind::PtySlave(pty, node)),
+                Some(pty) => open_slave(&pty).map(|()| slave(pty, node)),
                 None => Err(Errno::ENXIO),
             },
             (PTS_MAJOR, index) => match self.vfs.pty(index) {
@@ -48,12 +49,32 @@ impl Cx<'_> {
                     if !flags.has(open::O_NOCTTY) {
                         self.acquire_ctty(&pty);
                     }
-                    FileKind::PtySlave(pty, node)
+                    slave(pty, node)
                 }),
                 None => Err(Errno::EIO),
             },
             _ => return None,
         })
+    }
+
+    /// `vhangup`: the caller's controlling terminal is hung up. Who has it open finds its end
+    /// there; its session has no terminal any more, and one can be made of it again.
+    pub(super) fn vhangup(&mut self) -> SysResult {
+        if !self.cred().can(cap::SYS_TTY_CONFIG) {
+            return Err(Errno::EPERM);
+        }
+        let Some(pty) = self.proc().ctty.clone() else {
+            return Ok(0);
+        };
+        let mut inner = pty.borrow_mut();
+        inner.hangups += 1;
+        inner.flush_input();
+        inner.slave_closed = true;
+        inner.master_queues.wake_all(self.woken);
+        inner.slave_queues.wake_all(self.woken);
+        drop(inner);
+        self.sys().hangup(&pty);
+        Ok(0)
     }
 
     /// Makes `pty` the controlling terminal of a session leader that has none, as Linux
@@ -135,7 +156,10 @@ impl Cx<'_> {
                 }
                 WaitKey::Readable(inner.master_queues.id)
             }
-            FileKind::PtySlave(pty, _) => {
+            FileKind::PtySlave(pty, _, opened) => {
+                if pty.borrow().lost(*opened) {
+                    return Ok(0);
+                }
                 self.check_change(pty, Signal::TTIN)?;
                 let key = WaitKey::Readable(pty.borrow().slave_queues.id);
                 if let Some(data) = self.slave_read(pty, want)? {
@@ -157,9 +181,6 @@ impl Cx<'_> {
     /// What a slave read returns now: data, end of file as empty data, or `None` to wait.
     fn slave_read(&mut self, pty: &Rc<RefCell<Pty>>, want: usize) -> Result<Option<Vec<u8>>, Stop> {
         let mut inner = pty.borrow_mut();
-        if inner.hung_up {
-            return Ok(Some(Vec::new()));
-        }
         if inner.termios.c_lflag & t::ICANON != 0 {
             return Ok(match inner.read_line(want) {
                 SlaveRead::Data(data) => Some(data),
@@ -195,16 +216,14 @@ impl Cx<'_> {
         let data = bufs.concat();
         let (pty, master) = match &file.kind {
             FileKind::PtyMaster(pty, _) => (Rc::clone(pty), true),
-            FileKind::PtySlave(pty, _) => (Rc::clone(pty), false),
-            _ => unreachable!("only pty ends reach tty_write"),
-        };
-        if !master {
-            if pty.borrow().hung_up {
+            FileKind::PtySlave(pty, _, opened) if pty.borrow().lost(*opened) => {
                 return Err(Errno::EIO.into());
             }
-            if pty.borrow().termios.c_lflag & t::TOSTOP != 0 {
-                self.check_change(&pty, Signal::TTOU)?;
-            }
+            FileKind::PtySlave(pty, ..) => (Rc::clone(pty), false),
+            _ => unreachable!("only pty ends reach tty_write"),
+        };
+        if !master && pty.borrow().termios.c_lflag & t::TOSTOP != 0 {
+            self.check_change(&pty, Signal::TTOU)?;
         }
         let mut done = match self.state.resume {
             Resume::Fresh => 0,
@@ -260,10 +279,12 @@ impl Cx<'_> {
     ) -> CallResult {
         let (pty, master) = match &file.kind {
             FileKind::PtyMaster(pty, _) => (Rc::clone(pty), true),
-            FileKind::PtySlave(pty, _) => (Rc::clone(pty), false),
+            FileKind::PtySlave(pty, ..) => (Rc::clone(pty), false),
             _ => unreachable!("only pty ends reach tty_ioctl"),
         };
-        if !master && pty.borrow().hung_up {
+        if let FileKind::PtySlave(_, _, opened) = &file.kind
+            && pty.borrow().lost(*opened)
+        {
             return Err(if matches!(request, IoctlRequest::Tiocspgrp(_)) {
                 Errno::ENOTTY
             } else {
@@ -394,6 +415,11 @@ impl Cx<'_> {
             | IoctlRequest::Blkgetsize(_)
             | IoctlRequest::Blksszget(_)
             | IoctlRequest::Blkgetsize64(_)
+            | IoctlRequest::Rndgetentcnt(_)
+            | IoctlRequest::FsIocGetflags(_)
+            | IoctlRequest::FsIocSetflags(_)
+            | IoctlRequest::FsIocFsgetxattr(_)
+            | IoctlRequest::FsIocFssetxattr(_)
             | IoctlRequest::Other { .. } => {
                 return Err(Errno::ENOTTY.into());
             }
@@ -462,8 +488,13 @@ impl Cx<'_> {
         };
         let kept = OpenFlags::from_bits(flags.bits() & !OpenFlags::OPEN_ONLY);
         let inode = pty.borrow().slave_inode;
-        self.install(FileKind::PtySlave(Rc::clone(pty), inode), kept, cloexec)
+        self.install(slave(Rc::clone(pty), inode), kept, cloexec)
     }
+}
+
+fn slave(pty: Rc<RefCell<Pty>>, inode: InodeId) -> FileKind {
+    let hangups = pty.borrow().hangups;
+    FileKind::PtySlave(pty, inode, hangups)
 }
 
 /// Counts a new slave description, refusing a locked or hung-up pty as Linux `pty_open`.

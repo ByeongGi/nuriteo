@@ -241,11 +241,17 @@ struct Segment {
     changed: i64,
 }
 
+const SHM_HUGETLB: i32 = 0o4000;
+
 /// The System V objects of the kernel.
 #[derive(Debug, Default)]
 pub(crate) struct Ipc {
     queues: BTreeMap<i32, Queue>,
     sets: BTreeMap<i32, Set>,
+    /// The sets that have a key, by namespace and key.
+    set_keys: BTreeMap<(u64, i32), i32>,
+    /// How many sets there are in a namespace, and how many semaphores in them.
+    set_totals: BTreeMap<u64, (usize, usize)>,
     segments: BTreeMap<i32, Segment>,
     /// The memory processes share, by page.
     pub(crate) arena: super::arena::Arena,
@@ -260,6 +266,39 @@ impl Ipc {
         let id = self.next;
         self.next += 1;
         id
+    }
+
+    /// Adds a set. There may be tens of thousands, so nothing that makes one looks at all.
+    fn add_set(&mut self, set: Set) -> i32 {
+        let id = self.id();
+        let (ns, key) = (set.perm.ns, set.perm.key);
+        if key != 0 {
+            self.set_keys.insert((ns, key), id);
+        }
+        let totals = self.set_totals.entry(ns).or_default();
+        totals.0 += 1;
+        totals.1 += set.semaphores.len();
+        self.sets.insert(id, set);
+        id
+    }
+
+    /// Removes a set, and what is to be undone in it.
+    fn remove_set(&mut self, id: i32) {
+        let Some(set) = self.sets.remove(&id) else {
+            return;
+        };
+        let (ns, key) = (set.perm.ns, set.perm.key);
+        if key != 0 {
+            self.set_keys.remove(&(ns, key));
+        }
+        if let Some(totals) = self.set_totals.get_mut(&ns) {
+            totals.0 -= 1;
+            totals.1 -= set.semaphores.len();
+            if totals.0 == 0 {
+                self.set_totals.remove(&ns);
+            }
+        }
+        self.undo.retain(|(_, set, _), _| *set != id);
     }
 
     /// Ends every attachment of `pid` to a segment, as its end and its `execve` do. Returns
@@ -380,8 +419,7 @@ impl Cx<'_> {
             self.woken.push(WaitKey::Ipc(id));
         }
         for id in sets {
-            self.ipc.sets.remove(&id);
-            self.ipc.undo.retain(|(_, set, _), _| *set != id);
+            self.ipc.remove_set(id);
             self.woken.push(WaitKey::Ipc(id));
         }
         for segment in self
@@ -631,12 +669,8 @@ impl Cx<'_> {
         let ns = self.ipc_ns();
         let cred = self.cred();
         let asked = usize::try_from(a.nsems).map_err(|_| Errno::EINVAL)?;
-        let found = self
-            .ipc
-            .sets
-            .iter()
-            .find(|(_, set)| set.perm.key == a.key && set.perm.ns == ns)
-            .map(|(id, set)| (*id, set.perm));
+        let found = self.ipc.set_keys.get(&(ns, a.key));
+        let found = found.map(|id| (*id, self.ipc.sets[id].perm));
         if let Some(id) = find(found, a.key, a.semflg, cred)? {
             if asked > self.ipc.sets[&id].semaphores.len() {
                 return Err(Errno::EINVAL);
@@ -646,26 +680,20 @@ impl Cx<'_> {
         if asked == 0 || asked > self.size_of(Setting::SemMsl) {
             return Err(Errno::EINVAL);
         }
-        let (mut sets, mut semaphores) = (0, asked);
-        for set in self.ipc.sets.values().filter(|set| set.perm.ns == ns) {
-            sets += 1;
-            semaphores += set.semaphores.len();
-        }
-        if sets >= self.size_of(Setting::SemMni) || semaphores > self.size_of(Setting::SemMns) {
+        let (sets, semaphores) = self.ipc.set_totals.get(&ns).copied().unwrap_or_default();
+        if sets >= self.size_of(Setting::SemMni)
+            || semaphores + asked > self.size_of(Setting::SemMns)
+        {
             return Err(Errno::ENOSPC);
         }
-        let id = self.ipc.id();
         let now = self.seconds();
-        self.ipc.sets.insert(
-            id,
-            Set {
-                perm: Perm::new(ns, a.key, cred, a.semflg),
-                semaphores: vec![Semaphore::default(); asked],
-                operated: 0,
-                changed: now,
-                waiting: Vec::new(),
-            },
-        );
+        let id = self.ipc.add_set(Set {
+            perm: Perm::new(ns, a.key, cred, a.semflg),
+            semaphores: vec![Semaphore::default(); asked],
+            operated: 0,
+            changed: now,
+            waiting: Vec::new(),
+        });
         Ok(i64::from(id))
     }
 
@@ -893,8 +921,7 @@ impl Cx<'_> {
                 if !set.perm.owned_by(cred) {
                     return Err(Errno::EPERM);
                 }
-                self.ipc.sets.remove(&a.semid);
-                self.ipc.undo.retain(|(_, id, _), _| *id != a.semid);
+                self.ipc.remove_set(a.semid);
                 self.woken.push(WaitKey::Ipc(a.semid));
             }
             _ => return Err(Errno::EINVAL),
@@ -935,6 +962,10 @@ impl Cx<'_> {
             return Ok(i64::from(id));
         }
         if size == 0 || size > super::io::MAX_FILE_BYTES || size > self.setting(Setting::ShmMax) {
+            return Err(Errno::EINVAL);
+        }
+        // There are no huge pages: a kernel built without them says so.
+        if a.shmflg & SHM_HUGETLB != 0 {
             return Err(Errno::EINVAL);
         }
         let (mut segments, mut pages) = (0, size.div_ceil(4096));

@@ -105,7 +105,8 @@ pub(crate) enum FileKind {
     /// A pty master, opened through the `/dev/ptmx` inode.
     PtyMaster(Rc<RefCell<Pty>>, InodeId),
     /// A pty slave, opened through `/dev/pts/N` or `/dev/tty`.
-    PtySlave(Rc<RefCell<Pty>>, InodeId),
+    /// The last is how often the terminal was hung up when it was opened.
+    PtySlave(Rc<RefCell<Pty>>, InodeId, u32),
 }
 
 impl FileKind {
@@ -114,7 +115,7 @@ impl FileKind {
             Self::Regular(id)
             | Self::Device(id, _)
             | Self::PtyMaster(_, id)
-            | Self::PtySlave(_, id) => Vnode::Inode(*id),
+            | Self::PtySlave(_, id, _) => Vnode::Inode(*id),
             Self::Directory(node) | Self::Path(node) => *node,
             Self::Proc(node, _) => Vnode::Proc(*node),
             Self::PipeRead(pipe) | Self::PipeWrite(pipe) | Self::PipeBoth(pipe) => {
@@ -155,7 +156,7 @@ impl FileKind {
             Self::Ring(ring) => ring.borrow().poll(),
             Self::Socket(sock) => sock.borrow().poll(),
             Self::PtyMaster(pty, _) => pty.borrow().master_poll(),
-            Self::PtySlave(pty, _) => pty.borrow().slave_poll(),
+            Self::PtySlave(pty, _, opened) => pty.borrow().slave_poll(*opened),
             Self::Epoll(epoll) if epoll.borrow().ready() => bits::EPOLLIN | bits::EPOLLRDNORM,
             Self::Epoll(_) => 0,
             Self::Regular(_)
@@ -224,7 +225,7 @@ impl FileKind {
             Self::Socket(sock) => Some(sock.borrow().queues),
             Self::Epoll(epoll) => Some(epoll.borrow().queues),
             Self::PtyMaster(pty, _) => Some(pty.borrow().master_queues),
-            Self::PtySlave(pty, _) => Some(pty.borrow().slave_queues),
+            Self::PtySlave(pty, ..) => Some(pty.borrow().slave_queues),
             Self::Regular(_)
             | Self::Directory(_)
             | Self::Device(..)
@@ -273,6 +274,8 @@ pub(crate) struct OpenFile {
     /// Set where the Landlock domain of the opener denied truncating the file: `ftruncate`
     /// through this description is refused, whoever holds it.
     pub(crate) no_truncate: Cell<bool>,
+    /// Whether the `open` that made the description made the file too.
+    pub(crate) created: Cell<bool>,
     /// For a file about a process in `/proc`, which of the processes of that id it was.
     pub(crate) generation: u32,
     pub(crate) kind: FileKind,
@@ -352,7 +355,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
                 closed = Closed::Pty(Rc::clone(pty));
             }
         }
-        FileKind::PtySlave(pty, _) => {
+        FileKind::PtySlave(pty, ..) => {
             let mut inner = pty.borrow_mut();
             inner.slaves -= 1;
             if inner.slaves == 0 {

@@ -33,7 +33,13 @@
     "ioctl.BLKROGET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
     "ioctl.BLKGETSIZE": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
     "ioctl.BLKSSZGET": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
-    "ioctl.BLKGETSIZE64": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with"
+    "ioctl.BLKGETSIZE64": "libc does not define it; the value is linux/loop.h's and linux/fs.h's, which busybox mount is built with",
+    "ioctl.FS_IOC_GETFLAGS": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
+    "ioctl.FS_IOC_SETFLAGS": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
+    "ioctl.FS_IOC_FSGETXATTR": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
+    "ioctl.FS_IOC_FSSETXATTR": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
+    "ioctl.RNDGETENTCNT": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
+    "fcntl.F_CREATED_QUERY": "libc does not define it; the value is linux/fcntl.h's"
   },
   "frame": {
     "magic": "CCON",
@@ -252,7 +258,12 @@
       "F_SEAL_GROW": 4,
       "F_SEAL_WRITE": 8,
       "F_SEAL_FUTURE_WRITE": 16,
-      "F_SEAL_EXEC": 32
+      "F_SEAL_EXEC": 32,
+      "F_SETSIG": 10,
+      "F_GETSIG": 11,
+      "F_SETOWN_EX": 15,
+      "F_GETOWN_EX": 16,
+      "F_CREATED_QUERY": 1028
     },
     "seek": {
       "SEEK_SET": 0,
@@ -406,7 +417,12 @@
       "BLKROGET": 4702,
       "BLKGETSIZE": 4704,
       "BLKSSZGET": 4712,
-      "BLKGETSIZE64": 2148012658
+      "BLKGETSIZE64": 2148012658,
+      "FS_IOC_GETFLAGS": 2148034049,
+      "FS_IOC_SETFLAGS": 1074292226,
+      "FS_IOC_FSGETXATTR": 2149341215,
+      "FS_IOC_FSSETXATTR": 1075599392,
+      "RNDGETENTCNT": 2147766784
     },
     "magic": {
       "TMPFS_MAGIC": 16914836,
@@ -3119,6 +3135,39 @@
                 "fixed": 8
               },
               "written": "all"
+            },
+            "FS_IOC_GETFLAGS": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "FS_IOC_SETFLAGS": {
+              "dir": "in",
+              "size": {
+                "fixed": 4
+              }
+            },
+            "FS_IOC_FSGETXATTR": {
+              "dir": "out",
+              "size": {
+                "fixed": 28
+              },
+              "written": "all"
+            },
+            "FS_IOC_FSSETXATTR": {
+              "dir": "in",
+              "size": {
+                "fixed": 28
+              }
+            },
+            "RNDGETENTCNT": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
             }
           }
         },
@@ -3739,7 +3788,9 @@
     {
       "name": "vhangup",
       "nr": 58,
-      "status": "enosys"
+      "status": "implemented",
+      "args": [],
+      "ret": "zero"
     },
     {
       "name": "pipe2",
@@ -7958,7 +8009,36 @@
     {
       "name": "kcmp",
       "nr": 272,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "whether two threads have the same of what `type` says (KCMP_*): 0 for the same, else 1 or 2 for an order. KCMP_FILE compares the open files of descriptor idx1 of the one and idx2 of the other; the rest compare what threads of a process share. KCMP_EPOLL_TFD is EOPNOTSUPP, as of a kernel built without epoll's half of it",
+      "args": [
+        {
+          "name": "pid1",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "pid2",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "type",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "idx1",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "idx2",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "finit_module",
@@ -8640,9 +8720,161 @@
       "status": "enosys"
     },
     {
+      "name": "cachestat",
+      "nr": 451,
+      "status": "implemented",
+      "doc": "how many pages of a range of a file are in memory: here all it has, since the kernel keeps files there. The range is by value, not in a struct cachestat_range",
+      "args": [
+        {
+          "name": "fd",
+          "type": "fd",
+          "dir": "in"
+        },
+        {
+          "name": "off",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "len",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "cstat",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 40
+          },
+          "written": "all"
+        },
+        {
+          "name": "flags",
+          "type": "uint",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "fchmodat2",
+      "nr": 452,
+      "status": "implemented",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "mode",
+          "type": "mode",
+          "dir": "in"
+        },
+        {
+          "name": "flags",
+          "type": "at_flags",
+          "dir": "in",
+          "allow": [
+            "AT_SYMLINK_NOFOLLOW",
+            "AT_EMPTY_PATH"
+          ]
+        }
+      ],
+      "ret": "zero"
+    },
+    {
       "name": "mseal",
       "nr": 462,
       "status": "enosys"
+    },
+    {
+      "name": "file_getattr",
+      "nr": 468,
+      "status": "implemented",
+      "doc": "the struct file_attr of a file: its FS_XFLAG_* flags. The size of the caller's struct is its runner's matter",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path_or_null",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "attr",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "fixed": 24
+          },
+          "written": "all"
+        },
+        {
+          "name": "at_flags",
+          "type": "at_flags",
+          "dir": "in",
+          "allow": [
+            "AT_SYMLINK_NOFOLLOW",
+            "AT_EMPTY_PATH"
+          ]
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "file_setattr",
+      "nr": 469,
+      "status": "implemented",
+      "doc": "sets the FS_XFLAG_* flags of a file: IMMUTABLE, APPEND, NODUMP and NOATIME, as tmpfs has. An extent size or a project is EOPNOTSUPP",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path_or_null",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "attr",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "size"
+          }
+        },
+        {
+          "name": "size",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "attr"
+        },
+        {
+          "name": "at_flags",
+          "type": "at_flags",
+          "dir": "in",
+          "allow": [
+            "AT_SYMLINK_NOFOLLOW",
+            "AT_EMPTY_PATH"
+          ]
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "nuriteo_readfile",

@@ -331,6 +331,7 @@ impl Vfs {
             let id = InodeId { mount, ino };
             self.last_link.remove(&id);
             self.xattrs.remove(&id);
+            self.flags.remove(&id);
             self.seals.remove(&id);
             self.fifos.remove(&id);
             let node = Vnode::Inode(id);

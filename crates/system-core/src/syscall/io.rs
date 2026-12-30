@@ -3,7 +3,9 @@
 use std::rc::Rc;
 
 use super::{CallResult, Cx, SysResult, count};
-use crate::abi::{Cloexec, Errno, Fd, IoctlRequest, OpenFlags, Whence, inotify, open};
+use crate::abi::{
+    CachestatArgs, Cloexec, Errno, Fd, IoctlRequest, OpenFlags, Whence, inotify, open,
+};
 use crate::file::{Device, FileKind, OpenFile};
 use crate::vfs::{Backing, FileType, Fs, Vnode};
 
@@ -393,6 +395,25 @@ impl Cx<'_> {
             IoctlRequest::Blkroget(out) if Self::loop_of(&file).is_some() => {
                 out.copy_from_slice(&1_i32.to_le_bytes());
             }
+            IoctlRequest::FsIocGetflags(out) => {
+                let flags = self.inode_flags(file.kind.vnode())?;
+                out.copy_from_slice(&flags.to_le_bytes());
+            }
+            IoctlRequest::FsIocSetflags(flags) => {
+                return self.set_inode_flags(file.kind.vnode(), int(flags).cast_unsigned());
+            }
+            IoctlRequest::FsIocFsgetxattr(out) => self.fsxattr(file.kind.vnode(), out)?,
+            IoctlRequest::FsIocFssetxattr(attr) => {
+                return self.set_fsxattr(file.kind.vnode(), attr);
+            }
+            IoctlRequest::Rndgetentcnt(out)
+                if matches!(
+                    file.kind,
+                    FileKind::Device(_, Device::Random | Device::Urandom)
+                ) =>
+            {
+                out.copy_from_slice(&crate::vfs::ENTROPY_BITS.to_le_bytes());
+            }
             IoctlRequest::PerfEventIocEnable(_) if let FileKind::Perf(counter) = &file.kind => {
                 self.perf_seen(counter).enable();
             }
@@ -446,6 +467,7 @@ impl Cx<'_> {
             | IoctlRequest::Blkgetsize(_)
             | IoctlRequest::Blksszget(_)
             | IoctlRequest::Blkgetsize64(_)
+            | IoctlRequest::Rndgetentcnt(_)
             | IoctlRequest::Other { .. }
             | IoctlRequest::Tcgets(_)
             | IoctlRequest::Tcsets(_)
@@ -494,6 +516,31 @@ impl Cx<'_> {
             return self.tty_ioctl(&file, request);
         }
         Ok(self.ioctl(fd, request)?)
+    }
+
+    /// `cachestat`: the pages of a range of a file, all of which are in memory. Those of the
+    /// stored filesystem that `fsync` would write are not counted apart: none is known dirty.
+    pub(super) fn cachestat(&mut self, a: CachestatArgs<'_>) -> SysResult {
+        const PAGE: u64 = 4096;
+        let file = self.file(a.fd)?;
+        if a.flags != 0 {
+            return Err(Errno::EINVAL);
+        }
+        let attr = self.walker().attr(file.kind.vnode());
+        let pages = match file.kind {
+            FileKind::Regular(_) => attr.size.div_ceil(PAGE),
+            FileKind::Directory(_) => 0,
+            _ => return Err(Errno::EOPNOTSUPP),
+        };
+        let (off, len) = (a.off.cast_unsigned(), a.len.cast_unsigned());
+        // No length is up to the end.
+        let end = match len {
+            0 => pages,
+            len => off.saturating_add(len).div_ceil(PAGE).min(pages),
+        };
+        a.cstat.fill(0);
+        a.cstat[..8].copy_from_slice(&end.saturating_sub(off / PAGE).to_le_bytes());
+        Ok(0)
     }
 
     /// `sync_file_range`: Linux's checks, and nothing more. The call promises no durability,
