@@ -31,7 +31,7 @@ impl Cx<'_> {
     /// `io_setup`: a context for `capacity` events under `id`, the address of the page the
     /// host mapped for it. Linux's id is an address too, which libaio reads.
     pub(super) fn io_setup(&mut self, capacity: u32, id: i64) -> SysResult {
-        if capacity == 0 || id == 0 {
+        if capacity == 0 || capacity as usize > (1 << 28) / EVENT || id == 0 {
             return Err(Errno::EINVAL);
         }
         if capacity > MAX_EVENTS {

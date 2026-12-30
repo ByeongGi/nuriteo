@@ -617,24 +617,25 @@ pub enum ClockId {
 }
 
 impl ClockId {
-    /// Parses a clock id; the alarm clocks fail as on a Linux machine without an RTC.
+    /// Parses a clock id; the clocks that wake the machine are the ones they are named for, as
+    /// the machine never sleeps.
     ///
     /// # Errors
     ///
-    /// `EINVAL` for unknown ids, the alarm clocks, and per-process CPU clock encodings.
+    /// `EINVAL` for unknown ids and per-process CPU clock encodings.
     pub fn decode(raw: i64) -> Result<Self, Errno> {
         let Ok(id) = u32::try_from(low_i32(raw)) else {
             return Err(Errno::EINVAL);
         };
         Ok(match id {
-            clock::CLOCK_REALTIME => Self::Realtime,
+            clock::CLOCK_REALTIME | clock::CLOCK_REALTIME_ALARM => Self::Realtime,
             clock::CLOCK_MONOTONIC => Self::Monotonic,
             clock::CLOCK_PROCESS_CPUTIME_ID => Self::ProcessCputime,
             clock::CLOCK_THREAD_CPUTIME_ID => Self::ThreadCputime,
             clock::CLOCK_MONOTONIC_RAW => Self::MonotonicRaw,
             clock::CLOCK_REALTIME_COARSE => Self::RealtimeCoarse,
             clock::CLOCK_MONOTONIC_COARSE => Self::MonotonicCoarse,
-            clock::CLOCK_BOOTTIME => Self::Boottime,
+            clock::CLOCK_BOOTTIME | clock::CLOCK_BOOTTIME_ALARM => Self::Boottime,
             clock::CLOCK_TAI => Self::Tai,
             _ => return Err(Errno::EINVAL),
         })

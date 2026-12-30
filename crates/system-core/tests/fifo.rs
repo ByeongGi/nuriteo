@@ -176,36 +176,63 @@ fn mknodat_makes_files_and_for_root_devices() {
     // Device 1:3 is the null device.
     let null = (1 << 8) | 3;
     assert_eq!(
-        mknod(&mut kernel, user, "/tmp/null", S_IFCHR | 0o666, null),
+        mknod(&mut kernel, user, "/home/user/null", S_IFCHR | 0o666, null),
         errno(Errno::EPERM)
     );
     assert_eq!(
-        mknod(&mut kernel, root, "/tmp/null", S_IFCHR | 0o666, null),
+        mknod(&mut kernel, root, "/home/user/null", S_IFCHR | 0o666, null),
         0
     );
-    assert_eq!(kind(&mut kernel, user, "/tmp/null"), 0o020_000);
+    assert_eq!(kind(&mut kernel, user, "/home/user/null"), 0o020_000);
     // The umask left it 0644: root writes to it, a user only reads.
-    let fd = call(&mut kernel, root, &openat("/tmp/null", open::O_RDWR, 0)).0;
+    let fd = call(
+        &mut kernel,
+        root,
+        &openat("/home/user/null", open::O_RDWR, 0),
+    )
+    .0;
     assert!(fd >= 0, "{fd}");
     assert_eq!(write(&mut kernel, root, fd, b"gone"), 4);
     assert_eq!(done(kernel.submit(root, Slot::Sync, read(fd))).ret, 0);
     assert_eq!(
-        call(&mut kernel, user, &openat("/tmp/null", open::O_RDWR, 0)).0,
+        call(
+            &mut kernel,
+            user,
+            &openat("/home/user/null", open::O_RDWR, 0)
+        )
+        .0,
         errno(Errno::EACCES)
     );
     // A block device is root's to make too; one with no driver is not opened.
     assert_eq!(
-        mknod(&mut kernel, user, "/tmp/disk", S_IFBLK | 0o600, 0),
+        mknod(&mut kernel, user, "/home/user/disk", S_IFBLK | 0o600, 0),
         errno(Errno::EPERM)
     );
-    assert_eq!(mknod(&mut kernel, root, "/tmp/disk", S_IFBLK | 0o600, 0), 0);
-    assert_eq!(kind(&mut kernel, user, "/tmp/disk"), 0o060_000);
     assert_eq!(
-        call(&mut kernel, root, &openat("/tmp/disk", open::O_RDONLY, 0)).0,
+        mknod(&mut kernel, root, "/home/user/disk", S_IFBLK | 0o600, 0),
+        0
+    );
+    assert_eq!(kind(&mut kernel, user, "/home/user/disk"), 0o060_000);
+    assert_eq!(
+        call(
+            &mut kernel,
+            root,
+            &openat("/home/user/disk", open::O_RDONLY, 0)
+        )
+        .0,
         errno(Errno::ENXIO)
     );
     assert_eq!(
         mknod(&mut kernel, user, "/tmp/missing/node", S_IFIFO | 0o600, 0),
         errno(Errno::ENOENT)
+    );
+    // `/tmp` is mounted to have no devices: one is made there and not opened.
+    assert_eq!(
+        mknod(&mut kernel, root, "/tmp/null", S_IFCHR | 0o666, null),
+        0
+    );
+    assert_eq!(
+        call(&mut kernel, root, &openat("/tmp/null", open::O_RDWR, 0)).0,
+        errno(Errno::EACCES)
     );
 }

@@ -61,6 +61,7 @@
 #include <semaphore.h>
 #include <setjmp.h>
 #include <sys/ipc.h>
+#include <sys/msg.h>
 #include <sys/shm.h>
 #include <stdatomic.h>
 #include <sys/eventfd.h>
@@ -816,6 +817,45 @@ static int queued_signals(void) {
 extern char **environ;
 
 /* Calls made of ones the kernel has: preadv2, pwritev2, sendmmsg, recvmmsg, the memory locks, execveat. */
+/** What the Linux Test Project found the runner to do otherwise. */
+static void mended_calls(void) {
+  struct {
+    long type;
+    char text[1024];
+  } message = {1, ""};
+  int queue = msgget(IPC_PRIVATE, 0600);
+  int sent = 0;
+  while (sent < 1000 && msgsnd(queue, &message, sizeof message.text, IPC_NOWAIT) == 0) sent += 1;
+  int refused = errno;
+  printf("a full message queue: %s\n", sent < 1000 && refused == EAGAIN ? "EAGAIN" : "another answer");
+  msgctl(queue, IPC_RMID, NULL);
+
+  struct sigaction action = {.sa_handler = on_alarm};
+  sigaction(SIGALRM, &action, NULL);
+  struct itimerval soon = {.it_value = {.tv_usec = 50000}};
+  struct timespec asked = {30, 0}, rest = {0, 0};
+  setitimer(ITIMER_REAL, &soon, NULL);
+  errno = 0;
+  int slept = nanosleep(&asked, &rest);
+  int why = errno;
+  printf("a sleep cut short: %s, with time left: %s\n", slept < 0 && why == EINTR ? "EINTR" : "another answer",
+         rest.tv_sec >= 1 && rest.tv_sec < 30 ? "yes" : "no");
+
+  char *page = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  page[0] = 7;
+  mprotect(page, 4096, PROT_NONE);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    mprotect(page, 4096, PROT_READ);
+    _exit(page[0]);
+  }
+  int status = 0;
+  waitpid(child, &status, 0);
+  printf("a page without access in a fork's child: %d\n", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+  munmap(page, 4096);
+}
+
 static int composed_calls(void) {
   const char *path = "/tmp/threads-calls";
   int fd = open(path, O_CREAT | O_TRUNC | O_RDWR, 0600);
@@ -882,6 +922,7 @@ static int composed_calls(void) {
          failure(syscall(SYS_mlock2, page, 4096L, 0x80)));
   printf("mlockall of nothing: %s; munlockall: %s\n", failure(mlockall(0)), outcome(munlockall()));
 
+  mended_calls();
   errno = 0;
   char *said[] = {"threads", "said", "by descriptor", NULL};
   result = (int)syscall(SYS_execveat, AT_FDCWD, "", said, environ, 0);

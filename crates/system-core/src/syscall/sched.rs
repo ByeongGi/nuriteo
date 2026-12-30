@@ -43,6 +43,28 @@ pub(crate) struct Sched {
     pub(crate) priority: i32,
     /// The CPUs the task asked to run on, as a bit set; `None` is all of them.
     pub(crate) affinity: Option<Vec<u8>>,
+    /// `SCHED_RESET_ON_FORK`: what the task starts is scheduled as any other.
+    pub(crate) reset: bool,
+}
+
+impl Sched {
+    /// How a process or thread that the task starts is scheduled.
+    pub(crate) fn inherited(&self) -> Self {
+        if !self.reset {
+            return self.clone();
+        }
+        let (policy, priority) = if realtime(self.policy) {
+            (SCHED_OTHER, 0)
+        } else {
+            (self.policy, self.priority)
+        };
+        Self {
+            policy,
+            priority,
+            affinity: self.affinity.clone(),
+            reset: false,
+        }
+    }
 }
 
 fn realtime(policy: u32) -> bool {
@@ -207,7 +229,7 @@ impl Cx<'_> {
         }
     }
 
-    fn set_schedule(&mut self, task: TaskId, policy: u32, priority: i32) -> SysResult {
+    fn set_schedule(&mut self, task: TaskId, policy: u32, priority: i32, reset: bool) -> SysResult {
         let valid = match policy {
             SCHED_OTHER | SCHED_BATCH | SCHED_IDLE => priority == 0,
             SCHED_FIFO | SCHED_RR => (1..=RT_PRIORITY_MAX).contains(&priority),
@@ -221,12 +243,17 @@ impl Cx<'_> {
         if realtime(policy) && !self.cred().can(cap::SYS_NICE) {
             return Err(Errno::EPERM);
         }
+        let able = self.cred().can(cap::SYS_NICE);
         let sched = &mut self
             .tasks
             .task_mut(task)
             .expect("found by sched_task")
             .sched;
-        (sched.policy, sched.priority) = (policy, priority);
+        // Only a privileged task takes the flag back.
+        if sched.reset && !reset && !able {
+            return Err(Errno::EPERM);
+        }
+        (sched.policy, sched.priority, sched.reset) = (policy, priority, reset);
         Ok(0)
     }
 
@@ -235,11 +262,9 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         let task = self.sched_task(pid)?;
-        self.set_schedule(
-            task,
-            policy.cast_unsigned() & !SCHED_RESET_ON_FORK,
-            priority,
-        )
+        let policy = policy.cast_unsigned();
+        let reset = policy & SCHED_RESET_ON_FORK != 0;
+        self.set_schedule(task, policy & !SCHED_RESET_ON_FORK, priority, reset)
     }
 
     pub(super) fn sched_setparam(&mut self, pid: i32, priority: i32) -> SysResult {
@@ -247,8 +272,9 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         let task = self.sched_task(pid)?;
-        let policy = self.tasks.task(task).expect("found").sched.policy;
-        self.set_schedule(task, policy, priority)
+        let sched = &self.tasks.task(task).expect("found").sched;
+        let (policy, reset) = (sched.policy, sched.reset);
+        self.set_schedule(task, policy, priority, reset)
     }
 
     pub(super) fn sched_getscheduler(&mut self, pid: i32) -> SysResult {
@@ -256,9 +282,9 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         let task = self.sched_task(pid)?;
-        Ok(i64::from(
-            self.tasks.task(task).expect("found").sched.policy,
-        ))
+        let sched = &self.tasks.task(task).expect("found").sched;
+        let reset = if sched.reset { SCHED_RESET_ON_FORK } else { 0 };
+        Ok(i64::from(sched.policy | reset))
     }
 
     pub(super) fn sched_getparam(&mut self, pid: i32, out: &mut [u8]) -> SysResult {
@@ -283,8 +309,13 @@ impl Cx<'_> {
         if pid < 0 {
             return Err(Errno::EINVAL);
         }
-        self.sched_task(pid)?;
-        RR_INTERVAL.encode(out);
+        let task = self.sched_task(pid)?;
+        // A `SCHED_FIFO` task has no slice: it runs until it waits.
+        let interval = match self.tasks.task(task).expect("found").sched.policy {
+            SCHED_FIFO => Timespec::default(),
+            _ => RR_INTERVAL,
+        };
+        interval.encode(out);
         Ok(0)
     }
 

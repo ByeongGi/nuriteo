@@ -264,6 +264,11 @@ pub(crate) const DEFAULT_UMASK: u32 = 0o022;
 /// Linux `fs.nr_open` default: the highest `RLIMIT_NOFILE` any process may set.
 pub(crate) const NR_OPEN: u64 = 1_048_576;
 
+/// Ids of processes and threads are below this, as a 64-bit Linux has it.
+pub(crate) const PID_MAX: u32 = 4_194_304;
+/// Where ids start again after the highest, as Linux `RESERVED_PIDS`.
+const PID_AGAIN: u32 = 300;
+
 /// Resource limits of one process, indexed by `RLIMIT_*`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Limits([Rlimit; rlimit::RLIM_NLIMITS as usize]);
@@ -398,6 +403,11 @@ pub(crate) struct Process {
     /// `PR_SET_CHILD_SUBREAPER`: the process its descendants go to when their parent ends,
     /// in place of init.
     pub(crate) subreaper: bool,
+    /// Whether it is the child of a fork whose runner has yet to take the program's state: it
+    /// restores the signal mask when it has.
+    pub(crate) resuming: bool,
+    /// `PR_SET_THP_DISABLE`: kept, inherited and reported. There are no huge pages.
+    pub(crate) no_huge_pages: bool,
     /// AIO contexts by id. A fork's child has none and `execve` drops them, as Linux.
     pub(crate) aio: std::collections::BTreeMap<i64, crate::syscall::aio::AioContext>,
     pub(crate) fds: FdTable,
@@ -480,6 +490,8 @@ pub(crate) struct Task {
     pub(crate) cpu: CpuClock,
     /// The policy, priority and CPUs the task asked for.
     pub(crate) sched: crate::syscall::sched::Sched,
+    /// The timer slack the task asked for.
+    pub(crate) slack: Slack,
     /// What the task's system calls go through.
     pub(crate) seccomp: seccomp::Seccomp,
     /// The Landlock layers the task restricted itself with.
@@ -508,6 +520,7 @@ impl Task {
             flagged: false,
             cpu: CpuClock::started(now),
             sched: crate::syscall::sched::Sched::default(),
+            slack: Slack::default(),
             seccomp: seccomp::Seccomp::Off,
             landlock: landlock::Domain::default(),
             comm: None,
@@ -517,11 +530,41 @@ impl Task {
     }
 }
 
+/// `PR_SET_TIMERSLACK`: how late a timer of the task may be, in nanoseconds. Kept and reported;
+/// the host's timers are later than that whatever is asked.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Slack {
+    pub(crate) current: i64,
+    /// What setting 0 goes back to: the current value of the task that made this one.
+    pub(crate) reset: i64,
+}
+
+impl Default for Slack {
+    fn default() -> Self {
+        Self {
+            current: 50_000,
+            reset: 50_000,
+        }
+    }
+}
+
+impl Slack {
+    /// The slack of what the task starts.
+    pub(crate) const fn inherited(self) -> Self {
+        Self {
+            current: self.current,
+            reset: self.current,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct Tasks {
     processes: BTreeMap<Pid, Process>,
     tasks: BTreeMap<TaskId, Task>,
     next: u32,
+    /// Ids were given up to the highest, so one that comes next may still be in use.
+    wrapped: bool,
     /// What programs asked for that the kernel does not have.
     pub(crate) unsupported: unsupported::Log,
     /// The load averages.
@@ -553,6 +596,7 @@ impl Tasks {
             processes: BTreeMap::new(),
             tasks: BTreeMap::new(),
             next: 1,
+            wrapped: false,
             unsupported: unsupported::Log::default(),
             load: cpu::Load::started(start),
             gone_cpu: Timespec::default(),
@@ -591,6 +635,8 @@ impl Tasks {
                 dumpable: true,
                 parent_death: None,
                 subreaper: false,
+                no_huge_pages: false,
+                resuming: false,
                 aio: std::collections::BTreeMap::new(),
                 fds: FdTable::default(),
                 cred: Cred::ROOT,
@@ -617,10 +663,30 @@ impl Tasks {
         tasks
     }
 
+    /// The next id that nothing goes by: no process or thread, and no process group or session.
     fn allocate(&mut self) -> Pid {
+        while self.next < PID_MAX && self.names(self.next) {
+            self.next += 1;
+        }
+        if self.next >= PID_MAX {
+            self.next = PID_AGAIN;
+            while self.names(self.next) {
+                self.next += 1;
+            }
+        }
         let pid = Pid(self.next);
         self.next += 1;
+        self.wrapped |= self.next >= PID_MAX;
         pid
+    }
+
+    /// Whether something goes by the number `id`. Nothing does while every id is new.
+    fn names(&self, id: u32) -> bool {
+        self.wrapped
+            && (self.tasks.contains_key(&TaskId(id))
+                || self.processes.values().any(|process| {
+                    process.pid.0 == id || process.pgid.0 == id || process.sid.0 == id
+                }))
     }
 
     /// Adds a single-task child of `parent` in its process group and session, with its cwd,
@@ -651,6 +717,8 @@ impl Tasks {
             parent_death: None,
             // Nor this: a child of a subreaper is not one.
             subreaper: false,
+            no_huge_pages: from.no_huge_pages,
+            resuming: child.image.resume.is_some(),
             aio: std::collections::BTreeMap::new(),
             fds: child.fds,
             cred: match child.cred {
@@ -681,6 +749,8 @@ impl Tasks {
         let mut first = Task::new(pid, child.mask, child.start, child.uts, child.ipc);
         first.seccomp = child.seccomp;
         first.landlock = child.landlock;
+        first.sched = child.sched;
+        first.slack = child.slack;
         self.tasks.insert(TaskId(pid.0), first);
         TaskId(pid.0)
     }
@@ -1112,6 +1182,10 @@ pub(crate) struct Child {
     pub(crate) seccomp: seccomp::Seccomp,
     /// The Landlock domain of the thread that starts it.
     pub(crate) landlock: landlock::Domain,
+    /// How it is scheduled, from the thread that starts it.
+    pub(crate) sched: crate::syscall::sched::Sched,
+    /// Its timer slack, likewise.
+    pub(crate) slack: Slack,
     /// The auxiliary vector of the image: its parent's for a fork, none for a new image.
     pub(crate) auxv: Rc<[u8]>,
     /// What its runner has mapped: its parent's for a fork.

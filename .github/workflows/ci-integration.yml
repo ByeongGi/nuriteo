@@ -96,6 +96,12 @@ jobs:
           path: target/elf-toolchain/libc-test
           key: libc-test-${{ hashFiles('tooling/elf/libc-test.ts') }}
       - run: pnpm build:libc-test
+      # The system call tests of the Linux Test Project at a pinned release, built for riscv64.
+      - uses: actions/cache@v4
+        with:
+          path: target/elf-toolchain/ltp
+          key: ltp-${{ hashFiles('tooling/elf/ltp.ts', 'tooling/elf/ltp-config.h', 'tooling/elf/toolchain.ts') }}
+      - run: pnpm build:ltp
       - run: pnpm test:processes-chrome
       - run: pnpm test:shell-chrome
       - run: pnpm test:network-chrome
@@ -144,6 +150,10 @@ jobs:
       - run: pnpm test:elf-glibc
       - run: pnpm test:elf-rust
       - run: pnpm test:libc-test
+      # Every fourth test: all of them take a machine to themselves for too long for this job.
+      - run: pnpm test:ltp
+        env:
+          LTP_SHARD: 1/4
       - run: pnpm build:wasi-ripgrep
       - run: pnpm test:wasi-ripgrep
       - run: pnpm test:kernel-terminal-chrome

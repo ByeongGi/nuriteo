@@ -403,6 +403,9 @@ of an address inside a page: EINVAL
 of a range with a hole: ENOMEM
 mlock2: ok, with a flag there is not: EINVAL
 mlockall of nothing: EINVAL; munlockall: ok
+a full message queue: EAGAIN
+a sleep cut short: EINTR, with time left: yes
+a page without access in a fork's child: 7
 execveat of no path: ENOENT
 with a flag there is not: EINVAL
 the new program: by descriptor

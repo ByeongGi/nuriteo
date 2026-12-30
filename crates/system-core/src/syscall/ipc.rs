@@ -24,7 +24,7 @@ use crate::abi::{
 use crate::file::FileKind;
 use crate::task::caps::cap;
 use crate::task::{Cred, Pid, TaskId};
-use crate::vfs::{Follow, InodeId, Vnode};
+use crate::vfs::{Follow, InodeId, SysvIpc, Vnode};
 use crate::wait::WaitKey;
 
 const IPC_CREAT: i32 = 0o1000;
@@ -53,10 +53,10 @@ const SHM_STAT: i32 = 13;
 const SHM_INFO: i32 = 14;
 const SHM_STAT_ANY: i32 = 15;
 /// The most objects of a kind Linux allows by default (`MSGMNI`, `SEMMNI`), and segments.
-const IPCMNI: i32 = 32000;
-const SHMMNI: u64 = 4096;
+pub(crate) const IPCMNI: i32 = 32000;
+pub(crate) const SHMMNI: u64 = 4096;
 /// The most bytes of a segment and of all, as Linux's default.
-const SHMMAX: u64 = u64::MAX - (1 << 24);
+pub(crate) const SHMMAX: u64 = u64::MAX - (1 << 24);
 const GETPID: i32 = 11;
 const GETVAL: i32 = 12;
 const GETALL: i32 = 13;
@@ -67,17 +67,19 @@ const SETALL: i32 = 17;
 const SHM_LOCK: i32 = 11;
 const SHM_UNLOCK: i32 = 12;
 const SHM_RDONLY: i32 = 0o10000;
+/// The bit of a segment's mode that says `SHM_LOCK` was asked.
+const SHM_LOCKED: u32 = 0o2000;
 
 /// The longest text of a message.
-const MSGMAX: usize = 8192;
+pub(crate) const MSGMAX: usize = 8192;
 /// The bytes a queue holds unless root raises it.
-const MSGMNB: usize = 16384;
+pub(crate) const MSGMNB: usize = 16384;
 /// The most semaphores of a set.
-const SEMMSL: usize = 256;
+pub(crate) const SEMMSL: usize = 256;
 /// The highest value of a semaphore.
 const SEMVMX: i32 = 32767;
 /// The most operations of one `semop`.
-const SEMOPM: usize = 500;
+pub(crate) const SEMOPM: usize = 500;
 
 const READ: u32 = 0o4;
 const WRITE: u32 = 0o2;
@@ -165,7 +167,7 @@ impl Perm {
         };
         self.uid = field(1);
         self.gid = field(2);
-        self.mode = field(5) & 0o777;
+        self.mode = field(5) & 0o777 | self.mode & SHM_LOCKED;
     }
 }
 
@@ -1099,13 +1101,90 @@ impl Cx<'_> {
                     self.vfs.release(Vnode::Inode(file));
                 }
             }
+            // Memory is never paged out; the mark is there to be read.
             SHM_LOCK | SHM_UNLOCK => {
                 if !segment.perm.owned_by(cred) {
                     return Err(Errno::EPERM);
+                }
+                segment.perm.mode &= !SHM_LOCKED;
+                if a.cmd == SHM_LOCK {
+                    segment.perm.mode |= SHM_LOCKED;
                 }
             }
             _ => return Err(Errno::EINVAL),
         }
         Ok(0)
+    }
+}
+
+impl Cx<'_> {
+    /// A file of `/proc/sysvipc`: the objects of the caller's IPC namespace, a line each, with
+    /// the columns of Linux.
+    pub(super) fn sysvipc(&self, of: SysvIpc) -> Vec<u8> {
+        let ns = self.ipc_ns();
+        let viewer = &self.proc().pid_ns;
+        let mut out = match of {
+            SysvIpc::Msg => "       key      msqid perms      cbytes       qnum lspid lrpid   uid   gid  cuid  cgid      stime      rtime      ctime\n",
+            SysvIpc::Sem => "       key      semid perms      nsems   uid   gid  cuid  cgid      otime      ctime\n",
+            SysvIpc::Shm => "       key      shmid perms                  size  cpid  lpid nattch   uid   gid  cuid  cgid      atime      dtime      ctime                   rss                  swap\n",
+        }
+        .to_string();
+        let head = |id: i32, perm: &Perm| format!("{:>10} {id:>10}  {:>4o}", perm.key, perm.mode);
+        let owners = |perm: &Perm| {
+            format!(
+                "{:>5} {:>5} {:>5} {:>5}",
+                perm.uid, perm.gid, perm.cuid, perm.cgid
+            )
+        };
+        match of {
+            SysvIpc::Msg => {
+                for (id, queue) in self.ipc.queues.iter().filter(|(_, it)| it.perm.ns == ns) {
+                    out += &format!(
+                        "{}  {:>10} {:>10} {:>5} {:>5} {} {:>10} {:>10} {:>10}\n",
+                        head(*id, &queue.perm),
+                        queue.bytes,
+                        queue.messages.len(),
+                        viewer.number(queue.sender),
+                        viewer.number(queue.receiver),
+                        owners(&queue.perm),
+                        queue.sent,
+                        queue.received,
+                        queue.changed
+                    );
+                }
+            }
+            SysvIpc::Sem => {
+                for (id, set) in self.ipc.sets.iter().filter(|(_, it)| it.perm.ns == ns) {
+                    out += &format!(
+                        "{} {:>10} {} {:>10} {:>10}\n",
+                        head(*id, &set.perm),
+                        set.semaphores.len(),
+                        owners(&set.perm),
+                        set.operated,
+                        set.changed
+                    );
+                }
+            }
+            SysvIpc::Shm => {
+                for (id, segment) in self.ipc.segments.iter().filter(|(_, it)| it.perm.ns == ns) {
+                    // Every page of a segment is in memory from the start.
+                    let resident = segment.size.next_multiple_of(4096);
+                    out += &format!(
+                        "{} {:>21} {:>5} {:>5}  {:>5} {} {:>10} {:>10} {:>10} {resident:>21} {:>21}\n",
+                        head(*id, &segment.perm),
+                        segment.size,
+                        viewer.number(segment.creator),
+                        viewer.number(segment.last),
+                        segment.attached.values().sum::<u32>(),
+                        owners(&segment.perm),
+                        segment.attached_at,
+                        segment.detached_at,
+                        segment.changed,
+                        0
+                    );
+                }
+            }
+        }
+        out.into_bytes()
     }
 }
