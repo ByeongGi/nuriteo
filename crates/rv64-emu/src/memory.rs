@@ -329,6 +329,14 @@ impl Memory {
     /// Bytes of address space.
     #[must_use]
     pub fn size(&self) -> u64 {
+        // WebAssembly has no atomic load weaker than sequentially consistent, and one of those
+        // at every access is a twentieth of the interpreter's time in a loop over memory. There
+        // a plain load does. The size is less than 4 GiB, so the half of it that changes is one
+        // word, which cannot tear. A hart that reads an old size faults, and the host tries again.
+        #[cfg(target_arch = "wasm32")]
+        // SAFETY: the word is this structure's own, and aligned.
+        return unsafe { self.size.as_ptr().read_volatile() };
+        #[cfg(not(target_arch = "wasm32"))]
         self.size.load(Relaxed)
     }
 

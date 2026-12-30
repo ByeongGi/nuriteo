@@ -296,6 +296,10 @@ const ILL_ILLOPC = 1;
 const SEGV_MAPERR = 1;
 const SEGV_ACCERR = 2;
 
+/** The last fault at a mapped page whose instruction was run again, and none. */
+type Tried = { readonly at: bigint; readonly pc: number };
+const NOT_TRIED: Tried = { at: -1n, pc: -1 };
+
 /**
  * Alternates running instructions with answering system calls and delivering signals; ends only
  * by `exit`. With `jit` the instructions run translated where they can be.
@@ -303,6 +307,7 @@ const SEGV_ACCERR = 2;
 function execute(context: ProgramContext, host: ElfHost, jit: Jit | undefined): never {
   const { signals } = context;
   const { machine } = host;
+  let tried: Tried = NOT_TRIED;
   for (;;) {
     switch (jit === undefined ? machine.run(SLICE) : jit.run(SLICE)) {
       case EXIT.budget:
@@ -323,6 +328,13 @@ function execute(context: ProgramContext, host: ElfHost, jit: Jit | undefined): 
         // A page that is mapped faults only where the program may not read it (elf/guard.ts).
         const at = machine.fault;
         const mapped = at < BigInt(machine.limit) && host.space.has(Number(at), 1);
+        // Or where another thread has just grown the memory and this one still read the old size.
+        // Asking for the page took the lock that thread mapped it under, so a second try sees it.
+        if (mapped && (at !== tried.at || machine.pc !== tried.pc)) {
+          tried = { at, pc: machine.pc };
+          break;
+        }
+        tried = NOT_TRIED;
         if (!host.trap(SIG.SIGSEGV, mapped ? SEGV_ACCERR : SEGV_MAPERR, at)) throw new Killed(SIG.SIGSEGV);
         break;
       }
