@@ -1,9 +1,12 @@
 //! `ptrace`, `process_vm_readv` and `process_vm_writev`, and the call a runner makes for them.
 
 use super::{CallResult, Cx, Stop, SysResult};
-use crate::abi::{Errno, Siginfo};
+use crate::abi::{Errno, Fd, Siginfo};
+use crate::file::FileKind;
 use crate::task::caps::cap;
-use crate::task::ptrace::{Cause, MailWork, Next, READ_MAX, REGS, Run, WRITE_MAX, event, option};
+use crate::task::ptrace::{
+    ANSWER_MAX, Cause, MailWork, Next, READ_MAX, REGS, Run, WRITE_MAX, event, option,
+};
 use crate::task::signal::{NSIG, Signal};
 use crate::task::{ExitStatus, ImageKind, Pid, TaskId};
 use crate::wait::Resume;
@@ -59,6 +62,12 @@ const REPLY_HEAD: usize = 16;
 
 /// The answers of a runner to its mail.
 const SERVED: u32 = 5;
+const MAPS: i64 = 3;
+
+/// What a call about the caller's own memory through `/proc/<pid>/mem` or `maps` returns: its
+/// runner has the memory, and does what the program asked. Linux's `ENOTSUPP`, which no program
+/// sees there either.
+const OWN_MEMORY: i64 = -524;
 
 impl Cx<'_> {
     pub(super) fn ptrace(
@@ -227,6 +236,15 @@ impl Cx<'_> {
     /// that did not gain rights as they started; `CAP_SYS_PTRACE` looks into any. Only the
     /// programs whose registers a runner of riscv64 code has can be looked into here.
     fn may_look_into(&self, pid: Pid) -> Result<(), Errno> {
+        self.may_access(pid)?;
+        let target = self.tasks.live(pid).ok_or(Errno::ESRCH)?;
+        if target.image.kind != ImageKind::Elf || target.tasks.is_empty() {
+            return Err(Errno::EPERM);
+        }
+        Ok(())
+    }
+
+    fn may_access(&self, pid: Pid) -> Result<(), Errno> {
         let target = self.tasks.live(pid).ok_or(Errno::ESRCH)?;
         let (me, them) = (self.cred(), target.cred);
         let same = [them.uid, them.suid, them.ruid] == [me.ruid; 3]
@@ -235,10 +253,147 @@ impl Cx<'_> {
         if !same && !me.can(cap::SYS_PTRACE) {
             return Err(Errno::EPERM);
         }
-        if target.image.kind != ImageKind::Elf || target.tasks.is_empty() {
-            return Err(Errno::EPERM);
-        }
         Ok(())
+    }
+
+    /// What `/proc/<pid>/maps` holds as the caller opens it, or `Block` until its runner said;
+    /// [`OWN_MEMORY`] when that is the caller's. A process that no runner of riscv64 code runs
+    /// has nothing to say.
+    pub(super) fn maps_of(&mut self, pid: Pid) -> Result<Result<Vec<u8>, i64>, Stop> {
+        let elf = |cx: &Self| {
+            let target = cx.tasks.live(pid);
+            target.is_some_and(|it| it.image.kind == ImageKind::Elf && !it.tasks.is_empty())
+        };
+        // The runner is not in a call an io_uring makes.
+        if !elf(self) || self.state.op.is_some() {
+            return Ok(Ok(Vec::new()));
+        }
+        if pid == self.pid {
+            return Ok(Err(OWN_MEMORY));
+        }
+        if self.state.resume != Resume::Asked && self.may_access(pid).is_err() {
+            return Err(Errno::EACCES.into());
+        }
+        let task = self.memory_host(pid, TaskId::main(pid));
+        Ok(Ok(self.asked(task, 0, MailWork::Maps)?))
+    }
+
+    /// Whether the caller may open `/proc/<pid>/mem`.
+    pub(super) fn may_open_memory(&self, pid: Pid) -> Result<(), Errno> {
+        if pid == self.pid {
+            return Ok(());
+        }
+        self.may_access(pid).map_err(|_| Errno::EACCES)
+    }
+
+    /// The process whose memory `fd` is, when it is a `/proc/<pid>/mem`.
+    pub(super) fn memory_behind(&self, fd: Fd) -> Option<Pid> {
+        match &self.proc().fds.get(fd).ok()?.file.kind {
+            FileKind::Proc(node, _) => node.memory(),
+            _ => None,
+        }
+    }
+
+    /// A read of `/proc/<pid>/mem` at `offset`, or at the position of the file: what is mapped
+    /// there, from where the access of a tracer goes too.
+    pub(super) fn read_memory(
+        &mut self,
+        fd: Fd,
+        pid: Pid,
+        bufs: &mut [&mut [u8]],
+        offset: Option<i64>,
+    ) -> CallResult {
+        let file = self.file(fd)?;
+        if !file.access().readable() {
+            return Err(Errno::EBADF.into());
+        }
+        let len = bufs.iter().map(|buf| buf.len()).sum::<usize>();
+        let work = MailWork::Read(len.min(READ_MAX));
+        let at = match self.memory_at(&file, pid, len, offset)? {
+            Ok(at) => at,
+            Err(ret) => return Ok(ret),
+        };
+        let task = self.memory_host(pid, TaskId::main(pid));
+        let mut data = &self.asked(task, at, work)?[..];
+        let done = data.len();
+        for buf in bufs {
+            let n = buf.len().min(data.len());
+            buf[..n].copy_from_slice(&data[..n]);
+            data = &data[n..];
+        }
+        self.moved_memory(&file, pid, done, offset)
+    }
+
+    /// The same for a write, which the protection of the pages does not keep off.
+    pub(super) fn write_memory(
+        &mut self,
+        fd: Fd,
+        pid: Pid,
+        bufs: &[&[u8]],
+        offset: Option<i64>,
+    ) -> CallResult {
+        let file = self.file(fd)?;
+        if !file.access().writable() {
+            return Err(Errno::EBADF.into());
+        }
+        let len = bufs.iter().map(|buf| buf.len()).sum::<usize>();
+        let at = match self.memory_at(&file, pid, len, offset)? {
+            Ok(at) => at,
+            Err(ret) => return Ok(ret),
+        };
+        let task = self.memory_host(pid, TaskId::main(pid));
+        let done = self.asked(task, at, MailWork::Write(bufs.concat()))?.len();
+        self.moved_memory(&file, pid, done, offset)
+    }
+
+    /// Where in the memory of `pid` a transfer of `len` bytes begins, or what the call returns
+    /// without one.
+    fn memory_at(
+        &self,
+        file: &crate::file::OpenFile,
+        pid: Pid,
+        len: usize,
+        offset: Option<i64>,
+    ) -> Result<Result<i64, i64>, Errno> {
+        if offset.is_some_and(|offset| offset < 0) {
+            return Err(Errno::EINVAL);
+        }
+        if pid == self.pid {
+            return Ok(Err(match self.proc().image.kind {
+                ImageKind::Elf if self.state.op.is_none() => OWN_MEMORY,
+                _ => return Err(Errno::EIO),
+            }));
+        }
+        // Its memory went with it.
+        let Some(target) = self.tasks.live(pid) else {
+            return Ok(Err(0));
+        };
+        if target.image.kind != ImageKind::Elf || target.tasks.is_empty() {
+            return Err(Errno::EIO);
+        }
+        if len == 0 {
+            return Ok(Err(0));
+        }
+        Ok(Ok(offset.unwrap_or_else(|| file.offset.get().cast_signed())))
+    }
+
+    fn moved_memory(
+        &self,
+        file: &crate::file::OpenFile,
+        pid: Pid,
+        done: usize,
+        offset: Option<i64>,
+    ) -> CallResult {
+        if done == 0 {
+            return match self.tasks.live(pid) {
+                Some(_) => Err(Errno::EIO.into()),
+                None => Ok(0),
+            };
+        }
+        if offset.is_none() {
+            file.offset.set(file.offset.get() + done as u64);
+        }
+        Ok(super::count(done))
     }
 
     /// Asks the runner of `task` for `work` at `addr`, and waits for what came of it.
@@ -283,8 +438,7 @@ impl Cx<'_> {
         Ok(super::count(written.len()))
     }
 
-    /// The thread whose runner reaches the memory of `pid` first: the one named when it is
-    /// stopped, else one that is not busy with what must not be cut short.
+    /// The thread to ask for the memory of the process `pid` is a thread of.
     fn process_vm(&mut self, pid: i32) -> Result<TaskId, Errno> {
         let named = u32::try_from(pid)
             .map(TaskId::from_raw)
@@ -297,6 +451,12 @@ impl Cx<'_> {
         if pid == self.pid {
             return Err(Errno::EPERM);
         }
+        Ok(self.memory_host(pid, named))
+    }
+
+    /// The thread of `pid` whose runner reaches its memory first: `named` when it is stopped,
+    /// else one that is not busy with what must not be cut short.
+    fn memory_host(&mut self, pid: Pid, named: TaskId) -> TaskId {
         let halted = |task: &TaskId| {
             self.tasks
                 .trace
@@ -304,18 +464,21 @@ impl Cx<'_> {
                 .is_some_and(|tracee| tracee.halt.is_some())
         };
         if halted(&named) {
-            return Ok(named);
+            return named;
         }
-        let threads = self.tasks.get(pid).ok_or(Errno::ESRCH)?.tasks.clone();
+        let threads = self
+            .tasks
+            .get(pid)
+            .map_or_else(Vec::new, |process| process.tasks.clone());
         if let Some(task) = threads.iter().find(|task| halted(task)) {
-            return Ok(*task);
+            return *task;
         }
         let sys = self.sys();
-        Ok(threads
+        threads
             .iter()
             .copied()
             .find(|task| sys.may_suspend(*task))
-            .unwrap_or(named))
+            .unwrap_or(named)
     }
 
     fn get_regs(&self, task: TaskId, set: i64, out: &mut [u8]) -> SysResult {
@@ -417,7 +580,7 @@ impl Cx<'_> {
         if self.state.resume != Resume::Asked {
             if op == SERVED {
                 // What it wrote is only counted.
-                let done = usize::try_from(value).unwrap_or(0).min(READ_MAX);
+                let done = usize::try_from(value).unwrap_or(0).min(ANSWER_MAX);
                 let data = if state.is_empty() {
                     vec![0; done]
                 } else {
@@ -448,6 +611,7 @@ impl Cx<'_> {
                 say(addr, data.len(), &data);
                 Ok(WRITE)
             }
+            Next::Maps => Ok(MAPS),
             Next::Go { regs, traced } => {
                 if let Some(regs) = &regs {
                     say(0, regs.len(), regs);

@@ -47,8 +47,11 @@ pub(crate) mod event {
 pub(crate) const REGS: usize = 528;
 /// The most bytes one request reads.
 pub(crate) const READ_MAX: usize = 1 << 16;
-/// The most bytes one request writes: what the reply of `nuriteo_trace` has room for.
+/// The most bytes a runner is given to write at once: what the reply of `nuriteo_trace` has room
+/// for. A longer request goes to it in pieces.
 pub(crate) const WRITE_MAX: usize = 4096;
+/// The most bytes a runner answers with: the lines of `/proc/<pid>/maps` can be many.
+pub(crate) const ANSWER_MAX: usize = 1 << 19;
 
 /// What an interrupted call returns for its runner to start it again: with a handler that has
 /// `SA_RESTART` or none, only without a handler, and the same for a sleep, which goes on with
@@ -131,12 +134,26 @@ pub(crate) struct Mail {
     pub(crate) work: MailWork,
     /// Its runner has it.
     sent: bool,
+    /// Bytes of a write that are written.
+    done: usize,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum MailWork {
     Read(usize),
     Write(Vec<u8>),
+    /// The lines of its `/proc/<pid>/maps`.
+    Maps,
+}
+
+impl Mail {
+    /// The piece of a write its runner is at.
+    fn piece(&self) -> &[u8] {
+        match &self.work {
+            MailWork::Write(data) => &data[self.done..data.len().min(self.done + WRITE_MAX)],
+            MailWork::Read(_) | MailWork::Maps => &[],
+        }
+    }
 }
 
 /// A call that was interrupted for the thread to stop, and goes on where it was when its runner
@@ -203,6 +220,8 @@ pub(crate) enum Next {
         addr: u64,
         data: Vec<u8>,
     },
+    /// Say what is mapped.
+    Maps,
     /// The process ended.
     Gone,
 }
@@ -384,6 +403,7 @@ impl Sys<'_> {
                 addr,
                 work,
                 sent: false,
+                done: 0,
             });
         self.nudge(task);
     }
@@ -402,8 +422,17 @@ impl Sys<'_> {
         let Some(desk) = self.tasks.trace.desk_mut(task) else {
             return;
         };
-        if desk.mail.front().is_none_or(|mail| !mail.sent) {
+        let Some(mail) = desk.mail.front_mut().filter(|mail| mail.sent) else {
             return;
+        };
+        let mut data = data;
+        if let MailWork::Write(all) = &mail.work {
+            let whole = data.len() == mail.piece().len();
+            mail.done += data.len();
+            if whole && mail.done < all.len() {
+                return;
+            }
+            data = vec![0; mail.done];
         }
         let mail = desk.mail.pop_front().expect("checked above");
         self.reply_to(mail.from, data);
@@ -425,7 +454,7 @@ impl Sys<'_> {
         desk.dirty = false;
         // One held back from before the thread replaced its image has no runner to serve it.
         for mail in &mut desk.mail {
-            mail.sent = false;
+            (mail.sent, mail.done) = (false, 0);
         }
         match op {
             1 => desk.steps.push_back(Step::Entry),
@@ -469,10 +498,11 @@ impl Sys<'_> {
                 let addr = mail.addr;
                 return match &mail.work {
                     MailWork::Read(len) => Next::Read { addr, len: *len },
-                    MailWork::Write(data) => Next::Write {
-                        addr,
-                        data: data.clone(),
+                    MailWork::Write(_) => Next::Write {
+                        addr: addr.wrapping_add(mail.done as u64),
+                        data: mail.piece().to_vec(),
                     },
+                    MailWork::Maps => Next::Maps,
                 };
             }
             if desk.tracee.as_ref().is_some_and(|t| t.halt.is_some()) {

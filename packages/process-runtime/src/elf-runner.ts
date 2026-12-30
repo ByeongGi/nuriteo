@@ -13,6 +13,8 @@ import { load, NotRunnable } from "./elf/image.ts";
 import { Jit } from "./elf/jit.ts";
 import type { Loaded } from "./elf/image.ts";
 import { EXIT, Machine, REG } from "./elf/machine.ts";
+import { named, noteFile } from "./elf/files.ts";
+import type { Named } from "./elf/files.ts";
 import { PAGE, pageUp, Space } from "./elf/space.ts";
 
 const { at: AT, open: O, signal: SIG } = SYSCALL_FLAGS;
@@ -77,7 +79,8 @@ const PLATFORM = "riscv64";
 
 const encoder = new TextEncoder();
 
-function readFile(sys: Sys, path: string | Uint8Array): Uint8Array {
+/** The bytes of the file at `path`; `found` is told which file that is. */
+function readFile(sys: Sys, path: string | Uint8Array, found: (file: Named | undefined) => void): Uint8Array {
   const fd = sys.openat(AT.AT_FDCWD, path, O.O_RDONLY | O.O_CLOEXEC, 0);
   try {
     const chunks: Uint8Array[] = [];
@@ -92,6 +95,7 @@ function readFile(sys: Sys, path: string | Uint8Array): Uint8Array {
       bytes.set(chunk, at);
       at += chunk.byteLength;
     }
+    found(named(sys, fd));
     return bytes;
   } finally {
     sys.close(fd);
@@ -247,12 +251,15 @@ export const elfProgram: Program = (context: ProgramContext): number => {
   const stackTop = machine.size - PAGE;
   space.claim(stackTop - STACK_SIZE, stackTop);
   let loaded: Loaded;
+  // The program's file, and then its interpreter's.
+  const files: (Named | undefined)[] = [];
+  const note = (file: Named | undefined): number => files.push(file);
   try {
     loaded = load(
-      readFile(sys, image.path),
+      readFile(sys, image.path, note),
       machine.bytes,
       space,
-      (path) => readFile(sys, path),
+      (path) => readFile(sys, path, note),
       (end) => space.layout(end, end + HEAP_ROOM, pageUp(end + HEAP_ROOM))
     );
   } catch (error) {
@@ -261,6 +268,11 @@ export const elfProgram: Program = (context: ProgramContext): number => {
     throw error;
   }
   machine.setNumber(REG.sp, startStack(machine, stackTop, image.argv, image.envp, loaded, sys, image.path));
+  [loaded.program, loaded.interpreter].forEach((parts, index) => {
+    const file = files[index];
+    if (file === undefined) return;
+    for (const part of parts) noteFile(host, { ...file, ...part, shared: false, changed: (part.prot & 2) !== 0 });
+  });
   host.noteMemory();
   machine.pc = loaded.entry;
   return run();

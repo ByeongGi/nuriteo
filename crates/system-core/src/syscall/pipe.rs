@@ -69,6 +69,9 @@ impl Cx<'_> {
                 }
                 return self.tty_read(fd, &file, bufs);
             }
+            FileKind::Proc(node, _) if let Some(pid) = node.memory() => {
+                return self.read_memory(fd, pid, bufs, None);
+            }
             _ => return Ok(self.readv(fd, bufs, None)?),
         };
         let want: usize = bufs.iter().map(|buf| buf.len()).sum();
@@ -128,6 +131,9 @@ impl Cx<'_> {
                     return Ok(0);
                 }
                 return self.tty_write(fd, &file, bufs);
+            }
+            FileKind::Proc(node, _) if let Some(pid) = node.memory() => {
+                return self.write_memory(fd, pid, bufs, None);
             }
             _ => return Ok(self.writev(fd, bufs, None)?),
         };

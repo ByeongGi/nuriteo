@@ -8,6 +8,8 @@
  * - gcc compiles and links a C program, finding `cc1`, `as`, `ld`, the headers, `crt1.o` and
  *   libc by itself; make runs it from a Makefile; the result runs.
  * - strace shows the calls of a pipeline and of a process it attaches to.
+ * - gdb stops a program at a breakpoint, looks at it, changes a variable, steps, watches a
+ *   variable another thread changes, and attaches to a program that runs.
  *
  * Needs `pnpm build:elf-fixtures`.
  */
@@ -19,6 +21,7 @@ import { requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
 import { Winsize } from "../../protocol/src/sys/index.ts";
 import {
   alpineRoot,
+  DEBUG_PACKAGES,
   E2FS_PACKAGES,
   GCC_ROOT,
   GIT_PACKAGES,
@@ -47,7 +50,7 @@ const encoder = new TextEncoder();
 const ENV = ["PATH=/usr/local/bin:/usr/bin:/bin", "HOME=/home/user", "TMPDIR=/tmp"];
 
 /** What gcc does not need to compile C: the link-time optimizer, plugin headers, and manual pages. */
-const LEFT_OUT = /(^|\/)(lto1|lto-dump)$|\/plugin\/|^usr\/share\/(?!(git-core|vim|terminfo)(\/|$))/u;
+const LEFT_OUT = /(^|\/)(lto1|lto-dump)$|\/plugin\/|^usr\/share\/(?!(git-core|vim|terminfo|gdb)(\/|$))/u;
 
 /** Says who runs it and whether its C library trusts the environment. */
 const WHO = `#include <stdio.h>
@@ -163,6 +166,45 @@ const GIT_OUTPUT = [
   ""
 ].join("\n");
 
+/** What gdb debugs; the test names lines of it. */
+const DEBUGGED = `#include <stdio.h>
+int total = 3;
+int scale(int value) {
+  int x = value * 2;
+  int y = x + 1;
+  return x * 10 + y - y;
+}
+int main(void) {
+  int first = scale(total);
+  printf("first %d\\n", first);
+  return 0;
+}
+`;
+
+const WATCHED = `#include <pthread.h>
+#include <stdio.h>
+#include <unistd.h>
+int shared;
+volatile int spins;
+void *loop(void *arg) {
+  int mine = 0;
+  for (int i = 0; i < 3; i++) mine += i;
+  shared = mine;
+  return arg;
+}
+int main(int argc, char **argv) {
+  while (argc > 1) {
+    spins++;
+  }
+  shared = 1;
+  pthread_t thread;
+  pthread_create(&thread, 0, loop, 0);
+  pthread_join(thread, 0);
+  printf("shared %d\\n", shared);
+  return 0;
+}
+`;
+
 const fixtures = requireElfFixtures();
 const rv64 = await compileEmulator(fs.readFileSync(fixtures.emulator));
 // No built-in programs: every program of this machine is the distribution's.
@@ -185,7 +227,8 @@ try {
     ...E2FS_PACKAGES,
     ...OPENRC_PACKAGES,
     ...URING_PACKAGES,
-    ...TRACE_PACKAGES
+    ...TRACE_PACKAGES,
+    ...DEBUG_PACKAGES
   ];
   const entries = alpineRoot(packages).filter((entry) => !LEFT_OUT.test(entry.path));
   let started = performance.now();
@@ -376,6 +419,74 @@ mount: mounting none on /mnt/a failed: No such device
   );
   console.log(
     `  ok strace follows a pipeline, counts calls, attaches to a process and lets go, and makes a call fail (${Math.round(performance.now() - started)} ms)`
+  );
+
+  // gdb: a breakpoint, what is there, a variable changed, and the program run on from it.
+  started = performance.now();
+  const gdb = async (program: string, ...commands: readonly string[]): Promise<string> =>
+    run(machine, ["gdb", "-nx", "-q", "-batch", ...commands.flatMap((it) => ["-ex", it]), program], "/usr/bin/gdb");
+  for (const [name, content] of [
+    ["debugged.c", DEBUGGED],
+    ["watched.c", WATCHED]
+  ] as const) {
+    const fd = await shell.openat(AT.AT_FDCWD, `/tmp/${name}`, O.O_WRONLY | O.O_CREAT | O.O_TRUNC | O.O_CLOEXEC, 0o644);
+    await shell.write(fd, encoder.encode(content));
+    await shell.close(fd);
+  }
+  await run(
+    machine,
+    ["sh", "-c", "cd /tmp && gcc -g -O0 -o debugged debugged.c && gcc -g -O0 -o watched watched.c"],
+    "/bin/sh"
+  );
+  // gdb's scripts are compiled at its start unless that is kept beside them, which root can do.
+  await run(root, ["gdb", "-nx", "-q", "-batch"], "/usr/bin/gdb");
+  const session = await gdb(
+    "/tmp/debugged",
+    "break scale",
+    "run",
+    "bt",
+    "info registers pc",
+    "print x = 0",
+    "next",
+    "print x",
+    "set var x=7",
+    "step",
+    "finish",
+    "continue"
+  );
+  for (const expected of [
+    /^Breakpoint 1, scale \(value=3\) at debugged\.c:4$/mu,
+    /^#0 +scale \(value=3\) at debugged\.c:4\n#1 +0x[0-9a-f]+ in main \(\) at debugged\.c:9$/mu,
+    /^pc +0x[0-9a-f]+\t0x[0-9a-f]+ <scale\+\d+>$/mu,
+    /^\$1 = 0\n5\t +int y = x \+ 1;\n\$2 = 6\n6\t +return x \* 10 \+ y - y;$/mu,
+    /^Value returned is \$3 = 70$/mu,
+    // The variable it changed is what the program computed with.
+    /^first 70\n\[Inferior 1 \(process \d+\) exited normally\]$/mu
+  ]) {
+    assert.match(session, expected);
+  }
+  // A watchpoint is a step at a time here, in the thread that comes to the breakpoint.
+  const watched = await gdb("/tmp/watched", "break loop", "run", "watch shared", "continue", "bt 1", "continue");
+  assert.match(watched, /^Thread 2 "watched" hit Breakpoint 1, loop \(arg=0x0\) at watched\.c:7$/mu);
+  assert.match(watched, /hit Watchpoint 2: shared\n\nOld value = 1\nNew value = 3\n/u);
+  assert.match(watched, /^#0 +loop \(arg=0x0\) at watched\.c:10$/mu);
+  assert.match(watched, /^shared 3$/mu);
+  // A program that computes without a system call is stopped, and goes on when gdb is gone.
+  const attachedTo = await run(
+    machine,
+    [
+      "sh",
+      "-c",
+      `cd /tmp && { ./watched on & } && sleep 1
+gdb -nx -q -batch -p $! -ex 'print spins > 0' -ex 'set var argc=1' -ex detach 2>&1; wait $!; echo ended $?; rm debugged* watched*`
+    ],
+    "/bin/sh"
+  );
+  assert.match(attachedTo, /^\$1 = 1$/mu);
+  assert.match(attachedTo, /^shared 3$/mu);
+  assert.match(attachedTo, /^ended 0$/mu);
+  console.log(
+    `  ok gdb breaks, steps, changes a variable, watches one in a thread and attaches (${Math.round(performance.now() - started)} ms)`
   );
 
   // Tools that watch files: busybox's inotifyd names each event of a directory, and tail -f

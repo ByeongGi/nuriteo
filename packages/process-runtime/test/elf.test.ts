@@ -519,6 +519,29 @@ detached: 0
 ends by: 1
 `;
 
+/** `threads breakpoint`: a child stops where its parent planted breakpoints in its code. */
+const BREAKPOINT = `stops itself: 1
+code: 1
+planted: 0
+only there: 1
+hit: 1, says so: 1
+called with: 1
+floating-point registers: 0 0
+taken away: 0
+memory read: 8 1
+memory written: 1
+nothing there: -1 1
+hit: 1, says so: 1
+called with: 1
+restored: 8, now at 1
+ends: 1, 29
+its memory is gone: 0
+with no tracer it ends: 1
+or a handler runs: 5
+its own: 8 7
+its own code: 4 1
+`;
+
 /** `threads newcalls`: clone3, openat2, futex_waitv. */
 const NEWCALLS = `clone3 made a child: yes
 its tid was stored: yes
@@ -1109,6 +1132,15 @@ async function linuxOnly(): Promise<void> {
     );
   }
   console.log("  ok a parent traces its child: its calls, registers, memory, signals and forks");
+  assert.equal(await run("breakpoint", []), BREAKPOINT);
+  if (process.platform === "linux") {
+    assert.equal(
+      spawnSync(fixtures.threadsNative, ["breakpoint"], { encoding: "utf8" }).stdout,
+      BREAKPOINT,
+      "breakpoint on the host"
+    );
+  }
+  console.log("  ok and plants breakpoints in its code, by ptrace and through /proc/<pid>/mem");
   assert.equal(await run("newcalls", []), NEWCALLS);
   if (process.platform === "linux") {
     assert.equal(

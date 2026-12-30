@@ -27,10 +27,12 @@ import { syncSys } from "../../../protocol/src/sys/index.ts";
 import type { SyncInvoker, Sys } from "../../../protocol/src/sys/index.ts";
 import { fork } from "./fork.ts";
 import type { Cloned } from "./fork.ts";
+import type { FileMapping } from "./files.ts";
+import { filesOf, forgetFiles, named, noteFile, protectFiles } from "./files.ts";
 import { guard, guarded, prepareGuard } from "./guard.ts";
 import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
 import { mapFar, mapShared, releaseShared, segmentAt, syncAllShared, syncShared } from "./shared.ts";
-import { cutShort, POINT, processVm, ptrace, RESTART, restarts, Tracing } from "./trace.ts";
+import { cutShort, OWN_MEMORY, ownMemory, POINT, processVm, ptrace, RESTART, restarts, Tracing } from "./trace.ts";
 import { inWindow, Window, WINDOW } from "./window.ts";
 import type { Machine } from "./machine.ts";
 import { PAGE, pageUp } from "./space.ts";
@@ -805,6 +807,16 @@ export class ElfHost {
     machine.pc -= 4;
   }
 
+  /** Runs `call`; what is about the program's own memory the kernel gives back to be done here. */
+  #make(call: Call, nr: number): number | undefined {
+    try {
+      return call(this);
+    } catch (error) {
+      if (!(error instanceof SyscallError) || error.errno !== OWN_MEMORY) throw error;
+      return ownMemory(this, nr);
+    }
+  }
+
   /** Makes call `nr`; one that is to be made again leaves `a0` as it was, its first argument. */
   #call(nr: number): void {
     const { machine } = this;
@@ -817,7 +829,7 @@ export class ElfHost {
       else if (call === undefined) {
         this.#missing(nr);
         result = -ERRNO.ENOSYS;
-      } else result = call(this);
+      } else result = this.#make(call, nr);
       if (MEMORY_CALLS.has(nr)) this.noteMemory();
     } catch (error) {
       if (error instanceof Fault) result = -error.errno;
@@ -2338,6 +2350,7 @@ function mmap(host: ElfHost): number {
     if ((flags & MAP_FIXED_NOREPLACE) !== 0 && !host.space.free(hint, hint + pageUp(length))) return -ERRNO.EEXIST;
     releaseShared(host, hint, length);
     if (!host.space.mapAt(hint, length, reserved)) return -ERRNO.ENOMEM;
+    forgetFiles(host, hint, length);
     at = hint;
   } else at = host.space.map(length, 0, reserved);
   if (at === undefined) return -ERRNO.ENOMEM;
@@ -2354,6 +2367,11 @@ function mmap(host: ElfHost): number {
     } catch (error) {
       host.space.unmap(at, length);
       throw error;
+    }
+    const file = named(host.sys, fd);
+    if (file !== undefined) {
+      const flagged = { shared: (flags & MAP_SHARED) !== 0, changed: (prot & PROT_WRITE) !== 0 };
+      noteFile(host, { ...file, start: at, end: at + pageUp(length), offset, prot: prot & PROT_ACCESS, ...flagged });
     }
   }
   guard(host, at, length, (prot & PROT_ACCESS) === 0);
@@ -2402,6 +2420,7 @@ function mprotect(host: ElfHost): number {
   guard(host, addr, length, (prot & PROT_ACCESS) === 0);
   if ((prot & PROT_WRITE) !== 0) host.space.changing(addr, addr + pageUp(length));
   if (prot !== 0) host.space.access(addr, length);
+  protectFiles(host, addr, length, prot & PROT_ACCESS);
   return 0;
 }
 
@@ -2421,6 +2440,8 @@ function moveTo(host: ElfHost, old: number, oldLength: number, newLength: number
   guard(host, target, newLength, false);
   host.bytes.copyWithin(target, old, old + Math.min(oldLength, newLength));
   guard(host, old, oldLength, false);
+  forgetFiles(host, target, newLength);
+  forgetFiles(host, old, oldLength);
   host.space.unmap(old, oldLength);
   return target;
 }
@@ -2444,6 +2465,7 @@ function mremap(host: ElfHost): number {
   releaseShared(host, old, oldLength);
   if (newLength <= oldLength) {
     guard(host, old + newLength, oldLength - newLength, false);
+    forgetFiles(host, old + newLength, oldLength - newLength);
     host.space.unmap(old + newLength, oldLength - newLength);
     return old;
   }
@@ -2455,6 +2477,7 @@ function mremap(host: ElfHost): number {
   if (at === undefined) return -ERRNO.ENOMEM;
   host.bytes.copyWithin(at, old, old + oldLength);
   guard(host, old, oldLength, false);
+  forgetFiles(host, old, oldLength);
   host.space.unmap(old, oldLength);
   return at;
 }
@@ -3206,56 +3229,68 @@ function openat2(host: ElfHost): number {
   const path = input(host.cstring(host.ptr(1)));
   if ((Number(resolve) & RESOLVE.cached) !== 0) return -ERRNO.EAGAIN;
   if (resolve !== 0n) return -ERRNO.ENOSYS;
-  const own = ownMaps(host, path.bytes, openFlagsIn(wanted));
-  if (own !== undefined) return own;
   return host.invoke(NR.openat, [host.int(0), path, openFlagsIn(wanted), Number(mode)]);
 }
 
-const PROC = new TextEncoder().encode("/proc/");
 /** Where the name of a mapping starts in a line of `/proc/<pid>/maps`. */
 const MAPS_NAME_COLUMN = 73;
 
-/**
- * The lines of `/proc/<pid>/maps` for this process: the ranges it has mapped, with the heap and
- * the main thread's stack named. The machine has no page protection, so what is mapped is read,
- * written and run; what is only reserved has no access.
- */
-function mapsOf(host: ElfHost): Uint8Array {
+/** A piece of the address space with one name, as a line of `/proc/<pid>/maps` has it. */
+export type Mapped = {
+  readonly start: number;
+  readonly end: number;
+  readonly reserved: boolean;
+  readonly name: "[heap]" | "[stack]" | undefined;
+  readonly file: FileMapping | undefined;
+};
+
+/** What this process has mapped, by address: a range is told in pieces, each of one file, one name, or neither. */
+export function piecesOf(host: ElfHost): readonly Mapped[] {
   const [heapStart, heapEnd] = host.space.breaks;
   const stackTop = host.machine.size - PAGE;
-  const named: readonly (readonly [number, number, string])[] = [
-    [heapStart, heapEnd, "[heap]"],
-    [stackTop - STACK_SIZE, stackTop, "[stack]"]
-  ];
-  const cuts = named.flatMap(([start, end]) => [start, end]);
-  const hex = (addr: number): string => addr.toString(16).padStart(8, "0");
-  let text = "";
-  for (const [start, end, reserved] of host.space.mapped) {
-    // A range that holds a named one is told in pieces: the name is of its own lines.
-    const edges = [start, ...cuts.filter((cut) => cut > start && cut < end).sort((a, b) => a - b), end];
-    for (let index = 0; index + 1 < edges.length; index += 1) {
-      const [from, to] = [edges[index] ?? start, edges[index + 1] ?? end];
-      const name = named.find(([low, high]) => from >= low && to <= high && high > low)?.[2];
-      const line = `${hex(from)}-${hex(to)} ${reserved ? "---p" : "rwxp"} 00000000 00:00 0`;
-      text += name === undefined ? `${line}\n` : `${line.padEnd(MAPS_NAME_COLUMN)}${name}\n`;
-    }
-  }
-  return new TextEncoder().encode(text);
+  const names = [
+    { start: heapStart, end: heapEnd, name: "[heap]" },
+    { start: stackTop - STACK_SIZE, end: stackTop, name: "[stack]" }
+  ] as const;
+  const files = filesOf(host);
+  const cuts = [...names, ...files].flatMap(({ start, end }) => [start, end]).sort((a, b) => a - b);
+  return host.space.mapped.flatMap(([start, end, reserved]) => {
+    const edges = [...new Set([start, ...cuts.filter((cut) => cut > start && cut < end), end])];
+    return edges.slice(1).map((to, index): Mapped => {
+      const from = edges[index] ?? start;
+      const holds = (range: { start: number; end: number }): boolean => from >= range.start && to <= range.end;
+      return { start: from, end: to, reserved, name: names.find(holds)?.name, file: files.find(holds) };
+    });
+  });
 }
 
 /**
- * Opens the process's own `/proc/<pid>/maps` when `path` names it and `flags` only read: the
- * kernel holds the file, and this runner, which has the address space, says what is in it.
- * Undefined for every other path.
+ * The lines of `/proc/<pid>/maps` for this process. The machine has no page protection, so what
+ * is mapped is read, written and run, and only what is reserved has no access; a file is shown
+ * with the access the program asked for.
  */
-function ownMaps(host: ElfHost, path: Uint8Array, flags: number): number | undefined {
-  if (path.length < PROC.length || PROC.some((byte, index) => path[index] !== byte)) return undefined;
-  if ((flags & (O.O_ACCMODE | O.O_PATH | O.O_DIRECTORY)) !== 0) return undefined;
-  const name = new TextDecoder().decode(path.subarray(0, path.length - 1));
-  const own = ["/proc/self/maps", "/proc/thread-self/maps", `/proc/${host.sys.getpid()}/maps`];
-  if (!own.includes(name)) return undefined;
+export function mapsOf(host: ElfHost): Uint8Array {
+  const hex = (value: number, width: number): string => value.toString(16).padStart(width, "0");
+  const lines = piecesOf(host).map(({ start, end, reserved, name, file }) => {
+    const range = `${hex(start, 8)}-${hex(end, 8)}`;
+    if (file === undefined) {
+      const line = `${range} ${reserved ? "---p" : "rwxp"} 00000000 00:00 0`;
+      return name === undefined ? line : line.padEnd(MAPS_NAME_COLUMN) + name;
+    }
+    const { prot, shared, offset, dev, ino, path } = file;
+    const access = [..."rwx"].map((letter, bit) => ((prot & (1 << bit)) === 0 ? "-" : letter)).join("");
+    // `dev_t` as `makedev` packs it.
+    const [major, minor] = [Number((dev >> 8n) & 0xfffn), Number((dev & 0xffn) | ((dev >> 12n) & 0xfff00n))];
+    const line = `${range} ${access}${shared ? "s" : "p"} ${hex(offset + start - file.start, 8)} ${hex(major, 2)}:${hex(minor, 2)} ${ino}`;
+    return `${line} `.padEnd(MAPS_NAME_COLUMN) + path;
+  });
+  return new TextEncoder().encode(lines.map((line) => `${line}\n`).join(""));
+}
+
+/** Opens the process's own `/proc/<pid>/maps`: the kernel holds the file, and this runner says what is in it. */
+export function openMaps(host: ElfHost, cloexec: boolean): number {
   const maps = mapsOf(host);
-  return host.invoke(NR.nuriteo_maps, [input(maps), maps.length, (flags & O.O_CLOEXEC) === 0 ? 0 : 1]);
+  return host.invoke(NR.nuriteo_maps, [input(maps), maps.length, cloexec ? 1 : 0]);
 }
 
 /** `struct futex_waitv`: the value, the address, the flags and a word that must be zero. */
@@ -3876,9 +3911,8 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [
     NR.openat,
     (host) => {
-      const path = host.cstring(host.ptr(1));
-      const flags = openFlagsIn(host.int(2));
-      return ownMaps(host, path, flags) ?? host.invoke(NR.openat, [host.int(0), input(path), flags, host.uint(3)]);
+      const path = input(host.cstring(host.ptr(1)));
+      return host.invoke(NR.openat, [host.int(0), path, openFlagsIn(host.int(2)), host.uint(3)]);
     }
   ],
   [NR.close, pass(NR.close, "i")],
@@ -4228,7 +4262,9 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
       releaseShared(host, addr, length);
       if (inWindow(addr)) return host.window.unmap(addr, length);
       guard(host, addr, length, false);
-      return host.space.unmap(addr, length) ? 0 : -ERRNO.ENOMEM;
+      if (!host.space.unmap(addr, length)) return -ERRNO.ENOMEM;
+      forgetFiles(host, addr, length);
+      return 0;
     }
   ],
   [NR.mremap, mremap],

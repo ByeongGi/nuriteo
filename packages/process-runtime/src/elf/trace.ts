@@ -7,16 +7,20 @@
 import type { CallResult } from "../../../protocol/src/kernel-channel/client-slot.ts";
 import { input, output } from "../../../protocol/src/kernel-channel/frame.ts";
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
-import { ERRNO, SYSCALL_NUMBERS as NR } from "../../../protocol/src/syscall-abi.ts";
+import { ERRNO, SYSCALL_FLAGS, SYSCALL_NUMBERS as NR } from "../../../protocol/src/syscall-abi.ts";
+import { changedFiles } from "./files.ts";
+import { mapsOf, openMaps } from "./host.ts";
 import type { ElfHost } from "./host.ts";
 import { PAGE } from "./space.ts";
+
+const { open: O } = SYSCALL_FLAGS;
 
 /** Where the thread is, as `nuriteo_trace` takes it. */
 export const POINT = { check: 0, entry: 1, exit: 2, exiting: 3, clone: 4 } as const;
 const SERVED = 5;
 
 /** What the kernel answers: the low two bits, and the two flags above them. */
-const NEXT = { mask: 3, read: 1, write: 2, registers: 4, untraced: 8 } as const;
+const NEXT = { mask: 3, read: 1, write: 2, maps: 3, registers: 4, untraced: 8 } as const;
 /** The reply: an address and a length, and then registers or the bytes to write. */
 const REPLY = { size: 4112, length: 8, data: 16 } as const;
 const REGISTERS = 528;
@@ -55,10 +59,13 @@ export class Tracing {
     for (;;) {
       const { next, addr, length, data } = answer;
       if ((next & NEXT.mask) === NEXT.read) {
-        const bytes = this.#read(addr, length);
+        const bytes = this.peek(addr, length);
         answer = this.#tell(SERVED, bytes.byteLength, bytes);
       } else if ((next & NEXT.mask) === NEXT.write) {
-        answer = this.#tell(SERVED, this.#write(addr, data.subarray(0, length)), new Uint8Array(0));
+        answer = this.#tell(SERVED, this.poke(addr, data.subarray(0, length)), new Uint8Array(0));
+      } else if ((next & NEXT.mask) === NEXT.maps) {
+        const lines = mapsOf(this.#host);
+        answer = this.#tell(SERVED, lines.byteLength, lines);
       } else {
         if ((next & NEXT.registers) !== 0) machine.state.set(data.subarray(0, REGISTERS));
         if ((next & NEXT.untraced) !== 0) this.active = false;
@@ -83,18 +90,31 @@ export class Tracing {
   }
 
   /** The bytes at `addr`, up to the first page that is not mapped. */
-  #read(addr: number, length: number): Uint8Array {
+  peek(addr: number, length: number): Uint8Array {
     const bytes = new Uint8Array(length);
-    const done = this.#pages(addr, length, (at, size) => bytes.set(this.#host.span(at, size), at - addr));
+    const done = this.#pages(addr, length, (at, size) => bytes.set(this.#held(at, size), at - addr));
     return bytes.subarray(0, done);
   }
 
-  #write(addr: number, data: Uint8Array): number {
+  /**
+   * Writes at `addr`, up to the first page that is not mapped, and returns how many bytes: also
+   * where the program may not, as a tracer that plants a breakpoint must. Code that was
+   * translated from the pages is translated again, by every thread.
+   */
+  poke(addr: number, data: Uint8Array): number {
     const host = this.#host;
+    changedFiles(host, addr, data.byteLength);
     return this.#pages(addr, data.byteLength, (at, size) => {
+      this.#held(at, size).set(data.subarray(at - addr, at - addr + size));
+      // After the bytes are there: a thread that looks between the two translates them once more.
       if (at < host.machine.size) host.space.changing(at, at + size);
-      host.put(at, data.subarray(at - addr, at - addr + size));
     });
+  }
+
+  /** Mapped memory as it is, also where the program has no access: that does not keep a tracer off. */
+  #held(at: number, size: number): Uint8Array {
+    const { bytes, window } = this.#host;
+    return at < bytes.byteLength ? bytes.subarray(at, at + size) : (window.span(at, size) ?? new Uint8Array(size));
   }
 
   /** Runs `work` on the part of each page of a range that is mapped; how many bytes those are. */
@@ -162,6 +182,8 @@ export function ptrace(host: ElfHost): number {
         return 0;
       }
       const set = ask(host.wide(2), word);
+      // In whole registers: gdb asks for sizes that are not to learn how wide the registers are.
+      if (length % 8 !== 0) return -ERRNO.EINVAL;
       const given = Math.min(length, set.byteLength);
       host.put(at, set.subarray(0, given));
       host.fields(host.ptr(3), IOVEC).setBigUint64(8, BigInt(given), true);
@@ -180,6 +202,51 @@ export function ptrace(host: ElfHost): number {
 
 /** The register of the fourth argument. */
 const REG_DATA = 13;
+
+/**
+ * What the kernel answers to a call that is about the caller's own memory through its
+ * `/proc/<pid>/mem` or `maps` (syscall/ptrace.rs): the memory is here.
+ */
+export const OWN_MEMORY = 524;
+
+const SEEK = { set: 0, current: 1 } as const;
+const POSITIONED: ReadonlySet<number> = new Set([
+  NR.pread64,
+  NR.pwrite64,
+  NR.preadv,
+  NR.pwritev,
+  NR.preadv2,
+  NR.pwritev2
+]);
+const WRITES: ReadonlySet<number> = new Set([NR.write, NR.writev, NR.pwrite64, NR.pwritev, NR.pwritev2]);
+const PLAIN: ReadonlySet<number> = new Set([NR.read, NR.write, NR.pread64, NR.pwrite64]);
+
+/** Does such a call: opens `maps`, or moves bytes between a buffer and the place in memory the file is at. */
+export function ownMemory(host: ElfHost, nr: number): number {
+  if (nr === NR.openat) return openMaps(host, (host.int(2) & O.O_CLOEXEC) !== 0);
+  if (nr === NR.openat2) return openMaps(host, (host.fields(host.ptr(2), 8).getInt32(0, true) & O.O_CLOEXEC) !== 0);
+  const writes = WRITES.has(nr);
+  // A copy between descriptors, which has no use here.
+  if (!writes && !PLAIN.has(nr) && !POSITIONED.has(nr) && nr !== NR.readv) return -ERRNO.EIO;
+  const fd = host.int(0);
+  const wanted = PLAIN.has(nr)
+    ? [{ addr: host.ptr(1), length: host.count(2) }]
+    : pieces(host, host.ptr(1), host.count(2), true);
+  const given = POSITIONED.has(nr) ? host.long(3) : -1;
+  const from = given < 0 ? host.invoke(NR.lseek, [fd, 0, SEEK.current]) : given;
+  let done = 0;
+  for (const { addr, length } of wanted) {
+    const span = host.span(addr, length);
+    const bytes = writes ? undefined : host.tracing.peek(from + done, length);
+    if (bytes !== undefined) span.set(bytes);
+    const moved = bytes?.byteLength ?? host.tracing.poke(from + done, span.slice());
+    done += moved;
+    if (moved < length) break;
+  }
+  if (done === 0) return wanted.every(({ length }) => length === 0) ? 0 : -ERRNO.EIO;
+  if (given < 0) host.invoke(NR.lseek, [fd, from + done, SEEK.set]);
+  return done;
+}
 
 const VECTORS = 1024;
 /** The most bytes one call of the kernel's moves. */

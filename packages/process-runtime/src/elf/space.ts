@@ -145,12 +145,14 @@ const HELD = 17;
 const GUARD = 18;
 /** Whether a thread of the process has a seccomp mode, so that calls are brought to it first. */
 const SCREENED = 19;
+/** Where the table of the files mapped is (elf/files.ts), or 0 before the first. */
+const FILES = 20;
 /**
  * Counts of futex wakes, by address: a waiter that was between two looks at the clock when a
  * wake came finds its count changed. Addresses share counts, which wakes a waiter early at
  * worst, as a futex waiter must expect.
  */
-const WAKES = 20;
+const WAKES = 21;
 const WAKE_COUNTS = 256;
 const RANGES = WAKES + WAKE_COUNTS;
 /**
@@ -276,6 +278,17 @@ export class Space {
   adoptGuard(set: number): number {
     const had = Atomics.compareExchange(this.#words, GUARD, 0, set);
     return had === 0 ? set : had;
+  }
+
+  /** Where the table of the files mapped is, or 0 when none is. */
+  get fileTable(): number {
+    return Atomics.load(this.#words, FILES);
+  }
+
+  /** Makes the pages at `table` the table unless a thread already made one, and returns the table. */
+  adoptFileTable(table: number): number {
+    const had = Atomics.compareExchange(this.#words, FILES, 0, table);
+    return had === 0 ? table : had;
   }
 
   /** Moves when translated code may no longer be what the memory holds. */

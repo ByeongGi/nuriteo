@@ -16,7 +16,7 @@ const { open: O, signal: SIG } = SYSCALL_FLAGS;
 
 const MAGIC = 0x4b52_4f46;
 /** The numbers of the header, eight bytes each, after the magic and the range count. */
-const FIELDS = 15;
+const FIELDS = 16;
 const HEADER = 8 + FIELDS * 8 + 8 + CPU_STATE.size;
 const CHUNK = 1 << 19;
 const EVERY_SIGNAL = (1n << 64n) - 1n;
@@ -119,7 +119,8 @@ export function fork(host: ElfHost, sys: Sys, cloned: Cloned): number {
     disabled ? 1 : 0,
     space.sharedTable,
     space.held,
-    space.guard
+    space.guard,
+    space.fileTable
   ];
   numbers.forEach((value, index) => fields.setBigUint64(8 + index * 8, BigInt(value), true));
   fields.setBigUint64(8 + FIELDS * 8, mask, true);
@@ -220,8 +221,12 @@ export function resume(host: ElfHost, sys: Sys, token: number): void {
   }
   // The pages its parent may not read the child may not either, now that they are filled.
   if (number(14) !== 0) machine.guard(space.adoptGuard(number(14)));
-  // A thread of the parent may have held the table's lock when the memory was copied.
-  if (space.sharedTable !== 0) Atomics.store(machine.words, space.sharedTable / 4, 0);
+  // And the table of the files mapped, which came with the memory.
+  if (number(15) !== 0) space.adoptFileTable(number(15));
+  // A thread of the parent may have held a table's lock when the memory was copied.
+  for (const table of [space.sharedTable, space.fileTable]) {
+    if (table !== 0) Atomics.store(machine.words, table / 4, 0);
+  }
   sys.close(read);
   host.cloneChild({ flags, stack, tls, ctid }, sys.gettid());
   sys.rt_sigprocmask(SIG.SIG_SETMASK, mask);
