@@ -131,24 +131,52 @@ export async function installRoot(shell: AsyncSys, entries: readonly RootEntry[]
   }
 }
 
-/** What the kernel logged that programs asked for and it does not have, as the machine was shut down. */
-let unsupported = "";
-process.on("exit", (code) => {
-  if (code !== 0 && unsupported !== "")
-    console.error(`\n/proc/unsupported, what programs asked for that the kernel does not have:\n${unsupported}`);
-});
+/** Title of `/proc/unsupported` where a failure shows it. */
+const ASKED = "/proc/unsupported, what programs asked for that the kernel does not have:";
 
 /**
- * Stops the machine. What `/proc/unsupported` holds is kept, and printed if the test fails: a
- * call the kernel does not have is the first place to look.
+ * What `/proc/unsupported` holds, of processes that are gone too. It is read on the shell's own
+ * channel: after a timeout `reader` still waits for what never came.
  */
-export async function shutdown(machine: Machine): Promise<void> {
+async function unsupportedLog({ shell }: Machine): Promise<string> {
   // A kernel that no longer answers has nothing to say; the failure itself is what is reported.
   const log = (async () => {
-    const fd = await machine.shell.openat(AT.AT_FDCWD, "/proc/unsupported", O.O_RDONLY, 0);
-    return drain(machine, fd);
+    const fd = await shell.openat(AT.AT_FDCWD, "/proc/unsupported", O.O_RDONLY | O.O_CLOEXEC, 0);
+    // A decoder of its own: the shared one may be in the middle of what a program printed.
+    const [own, chunks] = [new TextDecoder(), [] as string[]];
+    for (let chunk = await shell.read(fd, 65_536); chunk.byteLength > 0; chunk = await shell.read(fd, 65_536))
+      chunks.push(own.decode(chunk, { stream: true }));
+    await shell.close(fd);
+    return chunks.join("") + own.decode();
   })().catch(() => "");
-  unsupported += await Promise.race([log, new Promise<string>((resolve) => setTimeout(resolve, 2_000, "").unref())]);
+  return Promise.race([log, new Promise<string>((resolve) => setTimeout(resolve, 2_000, "").unref())]);
+}
+
+/** Machines whose failure has been explained: what they logged is in its message. */
+const explained = new WeakSet<KernelWorkerClient>();
+
+/**
+ * The error to throw for `failure`, a failed expectation or a timeout of a test on `machine`: it
+ * also says what programs asked for that the kernel does not have, the first place to look. With
+ * nothing of the kind it is `failure` as it was.
+ */
+export async function explain(machine: Machine, failure: unknown): Promise<unknown> {
+  const log = await unsupportedLog(machine);
+  if (log === "") return failure;
+  explained.add(machine.client);
+  const message = failure instanceof Error ? failure.message : String(failure);
+  return new Error(`${message}\n\n${ASKED}\n${log}`, { cause: failure });
+}
+
+/** What the machines shut down had logged, for a test that does not `explain` its failure. */
+let unsupported = "";
+process.on("exit", (code) => {
+  if (code !== 0 && unsupported !== "") console.error(`\n${ASKED}\n${unsupported}`);
+});
+
+/** Stops the machine. What `/proc/unsupported` holds is kept, and printed if the test fails. */
+export async function shutdown(machine: Machine): Promise<void> {
+  if (!explained.has(machine.client)) unsupported += await unsupportedLog(machine);
   await machine.client.stop();
   await machine.worker.terminate();
 }
