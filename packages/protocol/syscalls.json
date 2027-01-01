@@ -3580,7 +3580,21 @@
     {
       "name": "truncate",
       "nr": 45,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "by path, without opening the file: nobody who watches it is told of an open",
+      "args": [
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in"
+        },
+        {
+          "name": "length",
+          "type": "off",
+          "dir": "in"
+        }
+      ],
+      "ret": "zero"
     },
     {
       "name": "ftruncate",
@@ -8036,7 +8050,7 @@
       "name": "fanotify_init",
       "nr": 262,
       "status": "implemented",
-      "doc": "a fanotify group that reports files by their handles: FAN_REPORT_FID, FAN_REPORT_DIR_FID and FAN_REPORT_NAME, with FAN_REPORT_TID, FAN_UNLIMITED_QUEUE and FAN_UNLIMITED_MARKS for one with CAP_SYS_ADMIN. A group that reports descriptors, which only one with CAP_SYS_ADMIN may make, is ENOSYS; the classes of permission events, FAN_REPORT_PIDFD and FAN_REPORT_TARGET_FID are EINVAL",
+      "doc": "a fanotify group. One that reports files by their handles (FAN_REPORT_FID, FAN_REPORT_DIR_FID, FAN_REPORT_NAME) is for anybody; one that is given descriptors, the classes of permission events (FAN_CLASS_CONTENT, FAN_CLASS_PRE_CONTENT), FAN_REPORT_TID, FAN_REPORT_PIDFD, FAN_UNLIMITED_QUEUE and FAN_UNLIMITED_MARKS are for one with CAP_SYS_ADMIN. FAN_ENABLE_AUDIT, FAN_REPORT_TARGET_FID, FAN_REPORT_FD_ERROR, and FAN_REPORT_PIDFD with FAN_REPORT_TID are EINVAL",
       "args": [
         {
           "name": "flags",
@@ -8055,7 +8069,7 @@
       "name": "fanotify_mark",
       "nr": 263,
       "status": "implemented",
-      "doc": "adds to, takes from or flushes the marks of a fanotify group: on a file or directory, or with FAN_MARK_FILESYSTEM on a filesystem for one with CAP_SYS_ADMIN. A mount mark is EINVAL, as are FAN_MARK_IGNORE, FAN_MARK_EVICTABLE, FAN_RENAME, FAN_FS_ERROR and the permission events",
+      "doc": "adds to, takes from or flushes the marks of a fanotify group: on a file or directory, or for one with CAP_SYS_ADMIN on a mount (FAN_MARK_MOUNT) or a filesystem (FAN_MARK_FILESYSTEM). FAN_OPEN_PERM, FAN_ACCESS_PERM and FAN_OPEN_EXEC_PERM have the call wait for the group's answer. FAN_MARK_IGNORE, FAN_MARK_EVICTABLE, FAN_RENAME, FAN_FS_ERROR and FAN_PRE_ACCESS are EINVAL",
       "args": [
         {
           "name": "fanotify_fd",

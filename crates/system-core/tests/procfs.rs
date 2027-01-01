@@ -5,7 +5,7 @@
 
 mod common;
 
-use common::{Session, call, catch, cstr, errno, ignore, len, tgkill};
+use common::{Session, begin, call, catch, cstr, errno, ignore, len, tgkill};
 use system_core::abi::{Errno, FrameBuilder, SpawnBlock, at, nr, open, signal as sig};
 use system_core::host::TestHost;
 use system_core::wait::{Slot, SysOutcome};
@@ -173,6 +173,13 @@ fn stat_counts_cpu_time_only_while_the_main_thread_is_not_parked() {
     );
     assert_eq!(fresh.cpu(), 0);
 
+    session.advance(SEC);
+    assert_eq!(
+        StatLine::read(&mut session, pid).cpu(),
+        0,
+        "its runner starts"
+    );
+    begin(&mut session.kernel, child);
     session.advance(2 * SEC);
     let (read, write_end) = pipe_read(&mut session.kernel, child);
     assert_eq!(
@@ -231,6 +238,8 @@ fn stat_adds_the_cpu_time_of_waited_children_and_counts_threads() {
     let line = StatLine::read(&mut session, pid);
     assert_eq!(line.int(20), 2, "num_threads");
     assert_eq!(value(&status(&mut session, pid), "Threads"), "2");
+    begin(&mut session.kernel, child);
+    begin(&mut session.kernel, thread);
     session.advance(SEC);
     let mut exit = FrameBuilder::new(nr::EXIT_GROUP, 1);
     exit.arg(0, 0);

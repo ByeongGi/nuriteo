@@ -2,19 +2,24 @@
 //!
 //! As Linux `fanotify_group_event_mask` and `fanotify_alloc_event` do: a group has one event
 //! for what happened, whether its mark on the file, its mark on the directory
-//! (`FAN_EVENT_ON_CHILD`) or its mark on the filesystem asked for it, with the bits those marks
-//! ask for and none their ignore masks hide. What the event says of the file is by the flags
-//! the group was made with.
+//! (`FAN_EVENT_ON_CHILD`), its mark on the mount or its mark on the filesystem asked for it,
+//! with the bits those marks ask for and none their ignore masks hide. What the event says of
+//! the file is by the flags the group was made with.
+//!
+//! What is done to an open file has the mount the file was opened by: a group that is given
+//! descriptors, and a mark on a mount, know of nothing else.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::rc::{Rc, Weak};
 
 use super::{InodeId, MountId, Vfs, Vnode};
 use crate::abi::Errno;
 use crate::file::fanotify::{
-    Event, Fanotify, Fid, Info, ONDIR, REPORT_DIR_FID, REPORT_FID, REPORT_NAME,
+    Ask, Event, Fanotify, Fid, Info, ONDIR, PERMS, REPORT_DIR_FID, REPORT_FID, REPORT_NAME,
 };
+use crate::vfs::FileType;
+use crate::wait::FileId;
 
 /// `FAN_EVENT_ON_CHILD`: a mark on a directory asks for the events of what is in it.
 pub(crate) const ON_CHILD: u32 = 0x0800_0000;
@@ -24,11 +29,52 @@ const MODIFY: u32 = 0x2;
 /// `FAN_DELETE`.
 const DIRENT: u32 = 0x40 | 0x80 | 0x100 | 0x200;
 
+/// `FAN_MARK_IGNORED_SURV_MODIFY`, as a mark that has it is shown.
+const SURVIVES: u32 = 0x40;
+
 /// What a mark is on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
-    Inode(InodeId),
+    Node(Vnode),
+    Mount(MountId),
     Filesystem(MountId),
+}
+
+/// The marks of one kind: what `FAN_MARK_FLUSH` removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scope {
+    Nodes,
+    Mounts,
+    Filesystems,
+}
+
+/// What the permission events of one call came to, over the attempts of it.
+#[derive(Debug, Default)]
+pub(crate) struct Permits {
+    /// What was allowed by every group that was to be asked.
+    granted: Vec<(Vnode, u32)>,
+    /// The groups still to ask of what is being asked now, and for which of its bits.
+    asking: Option<VecDeque<(Weak<RefCell<Fanotify>>, u32)>>,
+    /// The answer that is waited for.
+    waiting: Option<Ask>,
+    /// The files the call made: when it runs again they are its own, and not found there.
+    pub(crate) made: Vec<Vnode>,
+}
+
+impl Permits {
+    /// Whether the call waits for an answer.
+    pub(crate) fn is_waiting(&self) -> bool {
+        self.waiting.is_some()
+    }
+}
+
+/// What came of asking whether something may be done.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Permit {
+    Allowed,
+    Denied,
+    /// The answer is not there yet.
+    Waits(FileId),
 }
 
 #[derive(Debug, Clone)]
@@ -42,11 +88,23 @@ struct Mark {
     survives: bool,
 }
 
+/// A mark as `/proc/<pid>/fdinfo` shows it.
+#[derive(Debug)]
+pub(super) struct Listed {
+    pub(super) target: Target,
+    pub(super) flags: u32,
+    pub(super) mask: u32,
+    pub(super) ignore: u32,
+}
+
 /// Every fanotify mark, and who is doing what the namespace is told of.
 #[derive(Debug, Default)]
 pub(crate) struct Marks {
-    inodes: BTreeMap<InodeId, Vec<Mark>>,
+    nodes: BTreeMap<Vnode, Vec<Mark>>,
+    mounts: BTreeMap<MountId, Vec<Mark>>,
     filesystems: BTreeMap<MountId, Vec<Mark>>,
+    /// Whether a mark asks for a permission event: without one nothing has to be asked.
+    asks: bool,
     /// The process and the thread of the call under way; zero for what the host does.
     pub(crate) actor: (u32, u32),
 }
@@ -60,19 +118,31 @@ struct Hit {
 
 impl Marks {
     pub(super) fn is_empty(&self) -> bool {
-        self.inodes.is_empty() && self.filesystems.is_empty()
+        self.nodes.is_empty() && self.mounts.is_empty() && self.filesystems.is_empty()
+    }
+
+    /// Whether some group is to be asked before a file is opened or read.
+    pub(crate) fn asks(&self) -> bool {
+        self.asks
     }
 
     fn list(&mut self, target: Target) -> &mut Vec<Mark> {
         match target {
-            Target::Inode(id) => self.inodes.entry(id).or_default(),
+            Target::Node(node) => self.nodes.entry(node).or_default(),
+            Target::Mount(mount) => self.mounts.entry(mount).or_default(),
             Target::Filesystem(mount) => self.filesystems.entry(mount).or_default(),
         }
     }
 
     fn prune(&mut self) {
-        self.inodes.retain(|_, marks| !marks.is_empty());
+        self.nodes.retain(|_, marks| !marks.is_empty());
+        self.mounts.retain(|_, marks| !marks.is_empty());
         self.filesystems.retain(|_, marks| !marks.is_empty());
+        self.asks = (self.nodes.values())
+            .chain(self.mounts.values())
+            .chain(self.filesystems.values())
+            .flatten()
+            .any(|mark| mark.mask & PERMS != 0);
     }
 
     /// Adds `mask` to what the group's mark on `target` asks for, or to what it ignores.
@@ -104,6 +174,7 @@ impl Marks {
             mark.survives = survives;
         } else {
             mark.mask |= mask;
+            self.asks |= mask & PERMS != 0;
         }
     }
 
@@ -141,33 +212,85 @@ impl Marks {
         found.map(|_| ()).ok_or(Errno::ENOENT)
     }
 
-    /// `FAN_MARK_FLUSH`: removes the group's marks on files, or those on filesystems.
-    pub(crate) fn flush(&mut self, group: &Rc<RefCell<Fanotify>>, filesystems: bool) {
+    /// `FAN_MARK_FLUSH`: removes the group's marks of one kind.
+    pub(crate) fn flush(&mut self, group: &Rc<RefCell<Fanotify>>, scope: Scope) {
         let weak = Rc::downgrade(group);
         let keep = |mark: &Mark| !Weak::ptr_eq(&mark.group, &weak);
-        if filesystems {
-            self.filesystems
-                .values_mut()
-                .for_each(|marks| marks.retain(keep));
-        } else {
-            self.inodes
-                .values_mut()
-                .for_each(|marks| marks.retain(keep));
+        match scope {
+            Scope::Nodes => (self.nodes.values_mut()).for_each(|marks| marks.retain(keep)),
+            Scope::Mounts => (self.mounts.values_mut()).for_each(|marks| marks.retain(keep)),
+            Scope::Filesystems => {
+                (self.filesystems.values_mut()).for_each(|marks| marks.retain(keep));
+            }
         }
         self.prune();
     }
 
+    /// The marks of `group`, those on files before those on mounts and on filesystems.
+    pub(super) fn marks_of(&self, group: &Rc<RefCell<Fanotify>>) -> Vec<Listed> {
+        let weak = Rc::downgrade(group);
+        let listed = |target: Target, marks: &[Mark]| {
+            let mark = marks.iter().find(|mark| Weak::ptr_eq(&mark.group, &weak))?;
+            Some(Listed {
+                target,
+                flags: if mark.survives { SURVIVES } else { 0 },
+                mask: mark.mask,
+                ignore: mark.ignore,
+            })
+        };
+        let nodes = (self.nodes.iter()).filter_map(|(at, marks)| listed(Target::Node(*at), marks));
+        let mounts =
+            (self.mounts.iter()).filter_map(|(at, marks)| listed(Target::Mount(*at), marks));
+        let filesystems = (self.filesystems.iter())
+            .filter_map(|(at, marks)| listed(Target::Filesystem(*at), marks));
+        nodes.chain(mounts).chain(filesystems).collect()
+    }
+
+    /// A file that is written is no longer what an ignore mask was put on, by whichever mark
+    /// the writing is told through.
+    fn forget_ignored(
+        &mut self,
+        own: Vnode,
+        parent: Option<InodeId>,
+        reached: Option<MountId>,
+        filesystem: MountId,
+    ) {
+        let forget = |marks: &mut Vec<Mark>, asked: u32| {
+            for mark in marks {
+                if !mark.survives && mark.mask & asked == asked {
+                    mark.ignore = 0;
+                }
+            }
+        };
+        if let Some(marks) = self.nodes.get_mut(&own) {
+            forget(marks, 0);
+        }
+        if let Some(marks) = parent.and_then(|id| self.nodes.get_mut(&Vnode::Inode(id))) {
+            forget(marks, ON_CHILD);
+        }
+        if let Some(marks) = reached.and_then(|mount| self.mounts.get_mut(&mount)) {
+            forget(marks, 0);
+        }
+        if let Some(marks) = self.filesystems.get_mut(&filesystem) {
+            forget(marks, 0);
+        }
+    }
+
     /// What each group asks of `event` on a file: by its mark on the file, on `parent` with
-    /// `FAN_EVENT_ON_CHILD`, and on the filesystem. An event of a directory is for marks with
-    /// `FAN_ONDIR`.
+    /// `FAN_EVENT_ON_CHILD`, on the mount it was `reached` by, and on the filesystem. An event
+    /// of a directory is for marks with `FAN_ONDIR`.
     fn hits(
         &mut self,
-        own: Option<InodeId>,
+        own: Vnode,
         parent: Option<InodeId>,
-        mount: MountId,
+        reached: Option<MountId>,
+        filesystem: MountId,
         event: u32,
         ondir: bool,
     ) -> Vec<Hit> {
+        if event & MODIFY != 0 {
+            self.forget_ignored(own, parent, reached, filesystem);
+        }
         let mut hits: Vec<Hit> = Vec::new();
         let mut add = |mark: &Mark, through_child: bool| {
             let Some(group) = mark.group.upgrade() else {
@@ -189,30 +312,25 @@ impl Marks {
                 }),
             }
         };
-        for mark in own
-            .and_then(|id| self.inodes.get(&id))
-            .into_iter()
-            .flatten()
-        {
+        for mark in self.nodes.get(&own).into_iter().flatten() {
             add(mark, false);
         }
         for mark in parent
-            .and_then(|id| self.inodes.get(&id))
+            .and_then(|id| self.nodes.get(&Vnode::Inode(id)))
             .into_iter()
             .flatten()
         {
             add(mark, true);
         }
-        for mark in self.filesystems.get(&mount).into_iter().flatten() {
+        for mark in reached
+            .and_then(|mount| self.mounts.get(&mount))
+            .into_iter()
+            .flatten()
+        {
             add(mark, false);
         }
-        // A file that is written is no longer what an ignore mask was put on.
-        if event & MODIFY != 0
-            && let Some(marks) = own.and_then(|id| self.inodes.get_mut(&id))
-        {
-            for mark in marks.iter_mut().filter(|mark| !mark.survives) {
-                mark.ignore = 0;
-            }
+        for mark in self.filesystems.get(&filesystem).into_iter().flatten() {
+            add(mark, false);
         }
         hits.retain(|hit| hit.bits & !hit.ignore != 0);
         hits
@@ -220,7 +338,7 @@ impl Marks {
 }
 
 impl Vfs {
-    fn fid(&self, id: InodeId) -> Fid {
+    pub(super) fn fid(&self, id: InodeId) -> Fid {
         let dev = self.mount_entry(id.mount).dev.encode();
         Fid {
             fsid: [i32::try_from(dev).expect("small device numbers"), 0],
@@ -228,21 +346,62 @@ impl Vfs {
         }
     }
 
-    fn fan_send(&mut self, hits: Vec<Hit>, ondir: bool, infos: impl Fn(u32) -> Option<Vec<Info>>) {
+    /// Whether a descriptor of `node` can be given to a group: Linux gives those of files and
+    /// directories alone.
+    fn is_given(&self, node: Vnode) -> bool {
+        match node {
+            Vnode::Inode(id) => {
+                self.exists(id)
+                    && matches!(
+                        self.inode_attr(id).kind,
+                        FileType::Regular | FileType::Directory
+                    )
+            }
+            Vnode::Proc(..) => true,
+            Vnode::Anon(_) => false,
+        }
+    }
+
+    /// Tells the groups of `hits`: those that name files by handles with the records of
+    /// `infos`, and the others with `file`, when a descriptor of it can be given.
+    fn fan_send(
+        &mut self,
+        hits: Vec<Hit>,
+        ondir: bool,
+        file: Option<Vnode>,
+        infos: impl Fn(u32) -> Option<Vec<Info>>,
+    ) {
         let (pid, tid) = self.watches.fan.actor;
         for hit in hits {
-            let report = hit.group.borrow().report;
-            let Some(infos) = infos(report) else {
-                continue;
+            let (report, handles) = {
+                let group = hit.group.borrow();
+                (group.report, group.names_handles())
             };
-            let mask = (hit.bits & !hit.ignore & !ON_CHILD) | if ondir { ONDIR } else { 0 };
+            let bits = hit.bits & !hit.ignore & !ON_CHILD;
+            // That it is a directory is told where the descriptor does not tell it.
+            let (mask, file, infos) = if handles {
+                let Some(infos) = infos(report) else {
+                    continue;
+                };
+                (bits | if ondir { ONDIR } else { 0 }, None, infos)
+            } else {
+                let Some(file) = file else {
+                    continue;
+                };
+                (bits & !ONDIR, Some(file), Vec::new())
+            };
             let event = Event {
                 mask,
                 pid,
                 tid,
                 infos,
+                file,
+                ask: None,
             };
-            hit.group.borrow_mut().push(event, &mut self.watches.wakes);
+            let queued = hit.group.borrow_mut().push(event, &mut self.watches.wakes);
+            if let (true, Some(file)) = (queued, file) {
+                self.acquire(file);
+            }
         }
     }
 
@@ -253,12 +412,16 @@ impl Vfs {
             return;
         }
         let ondir = mask & ONDIR != 0;
-        let hits = self
-            .watches
-            .fan
-            .hits(Some(dir), None, dir.mount, mask & DIRENT, ondir);
+        let hits = self.watches.fan.hits(
+            Vnode::Inode(dir),
+            None,
+            None,
+            dir.mount,
+            mask & DIRENT,
+            ondir,
+        );
         let fid = self.fid(dir);
-        self.fan_send(hits, ondir, |report| {
+        self.fan_send(hits, ondir, None, |report| {
             Some(vec![if report & REPORT_NAME != 0 {
                 Info::DfidName(fid, name.to_vec())
             } else if report & REPORT_DIR_FID != 0 {
@@ -271,38 +434,127 @@ impl Vfs {
 
     /// An event of the file `node` itself. With `through_parent` the event came by a name: the
     /// directory naming the file is asked too, and a group that reports directories is told
-    /// of it and the name, whichever of its marks asked.
-    pub(super) fn fan_object(&mut self, node: Vnode, mask: u32, through_parent: bool) {
+    /// of it and the name, whichever of its marks asked. What was done to an open file has the
+    /// file as `opened`, in the mount it was opened by.
+    pub(super) fn fan_object(
+        &mut self,
+        node: Vnode,
+        opened: Option<Vnode>,
+        mask: u32,
+        through_parent: bool,
+    ) {
         if self.watches.fan.is_empty() {
             return;
         }
-        let Vnode::Inode(id) = node else {
-            return;
-        };
         let ondir = mask & ONDIR != 0;
-        let link = if through_parent && self.exists(id) {
-            self.links(id).into_iter().next()
-        } else {
-            None
-        };
+        let link = self.named(node).filter(|_| through_parent);
         let parent = link.as_ref().map(|(dir, _)| *dir);
+        let reached = opened.map(|opened| self.mount_of(opened));
+        let filesystem = self.mount_of(node);
         let hits = self
             .watches
             .fan
-            .hits(Some(id), parent, id.mount, mask & !DIRENT, ondir);
+            .hits(node, parent, reached, filesystem, mask & !DIRENT, ondir);
         if hits.is_empty() {
             return;
         }
-        let own = self.fid(id);
+        let own = node.inode().map(|id| self.fid(id));
         let named = link.map(|(dir, name)| (self.fid(dir), name));
-        self.fan_send(hits, ondir, |report| {
-            infos(report, own, named.as_ref(), ondir)
+        let given = opened.filter(|opened| self.is_given(*opened));
+        self.fan_send(hits, ondir, given, |report| {
+            infos(report, own?, named.as_ref(), ondir)
         });
+    }
+
+    /// The directory that names `node`, and the name in it.
+    fn named(&self, node: Vnode) -> Option<(InodeId, Vec<u8>)> {
+        let id = node.inode().filter(|id| self.exists(*id))?;
+        let links = self.links(id);
+        // One that was removed while the file is open still says where it was.
+        (links.into_iter().next()).or_else(|| self.last_link.get(&id).cloned())
+    }
+
+    /// Asks the groups with a mark for the permission event `perm` whether the file `opened`
+    /// may be opened or read: one after the other, those that see a file before it has its
+    /// content (`FAN_CLASS_PRE_CONTENT`) first. `state` is what the call that wants it was
+    /// told before.
+    pub(crate) fn permit(
+        &mut self,
+        opened: Vnode,
+        perm: u32,
+        state: &mut Permits,
+        mut new_id: impl FnMut() -> FileId,
+    ) -> Permit {
+        if let Some(ask) = &state.waiting {
+            match ask.answer.get() {
+                None => return Permit::Waits(ask.id),
+                Some(allowed) => {
+                    state.waiting = None;
+                    if !allowed {
+                        return Permit::Denied;
+                    }
+                }
+            }
+        }
+        if state.granted.contains(&(opened, perm)) {
+            return Permit::Allowed;
+        }
+        let mut asking = match state.asking.take() {
+            Some(asking) => asking,
+            None => self.questions_of(opened, perm),
+        };
+        let (pid, tid) = self.watches.fan.actor;
+        while let Some((group, mask)) = asking.pop_front() {
+            // A group that closed meanwhile has nothing against it.
+            let Some(group) = group.upgrade() else {
+                continue;
+            };
+            let ask = Ask::new(new_id());
+            let event = Event {
+                mask,
+                pid,
+                tid,
+                infos: Vec::new(),
+                file: Some(opened),
+                ask: Some(ask.clone()),
+            };
+            // Nor one whose queue is full, as on Linux.
+            if group.borrow_mut().push(event, &mut self.watches.wakes) {
+                self.acquire(opened);
+                let id = ask.id;
+                state.waiting = Some(ask);
+                state.asking = Some(asking);
+                return Permit::Waits(id);
+            }
+        }
+        state.granted.push((opened, perm));
+        Permit::Allowed
+    }
+
+    /// The groups to ask for `perm` of `opened`, in the order they are asked in.
+    fn questions_of(
+        &mut self,
+        opened: Vnode,
+        perm: u32,
+    ) -> VecDeque<(Weak<RefCell<Fanotify>>, u32)> {
+        if !self.is_given(opened) {
+            return VecDeque::new();
+        }
+        let node = self.canon_node(opened);
+        let ondir = self.node_isdir(node) != 0;
+        let parent = self.named(node).map(|(dir, _)| dir);
+        let reached = Some(self.mount_of(opened));
+        let filesystem = self.mount_of(node);
+        let mut hits = (self.watches.fan).hits(node, parent, reached, filesystem, perm, ondir);
+        hits.sort_by_key(|hit| std::cmp::Reverse(hit.group.borrow().class));
+        hits.into_iter()
+            .map(|hit| (Rc::downgrade(&hit.group), hit.bits & !hit.ignore))
+            .collect()
     }
 
     /// The marks on an inode that is gone go with it.
     pub(super) fn fan_gone(&mut self, id: InodeId) {
-        self.watches.fan.inodes.remove(&id);
+        self.watches.fan.nodes.remove(&Vnode::Inode(id));
     }
 }
 

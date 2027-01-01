@@ -340,6 +340,7 @@ fn times_counts_ticks_since_boot_and_the_cpu_time_of_waited_children() {
         .kernel
         .create_process(parent, ProcessImage::default())
         .expect("live parent");
+    common::begin(&mut session.kernel, child);
     session.advance(1_500_000_000);
     let mut exit = FrameBuilder::new(nr::EXIT_GROUP, 1);
     exit.arg(0, 0);
@@ -362,7 +363,13 @@ fn times_counts_ticks_since_boot_and_the_cpu_time_of_waited_children() {
         field(0),
         field(8)
     );
-    assert!(usage[16..].iter().all(|byte| *byte == 0));
+    assert!(
+        field(16) == 0 && (1..100).contains(&field(24)),
+        "all it did in the kernel was to exit: {}.{:06}",
+        field(16),
+        field(24)
+    );
+    assert!(usage[32..].iter().all(|byte| *byte == 0));
     let (_, waited) = times(&mut session);
     assert_eq!(waited.tms_cutime, 150, "the child's time ends at its exit");
     assert_eq!(waited.tms_cstime, 0);
@@ -373,6 +380,65 @@ fn times_counts_ticks_since_boot_and_the_cpu_time_of_waited_children() {
         session.ret(&null) >= later,
         "a null buffer still returns the ticks"
     );
+}
+
+#[test]
+fn time_in_the_kernel_is_system_time_everywhere_it_is_told() {
+    let mut session = Session::new();
+    let mut ask = FrameBuilder::new(nr::GETPPID, 1);
+    ask.arg(0, 0);
+    session.ret(&ask);
+    session.advance(1_000_000_000);
+    // The clock of the test moves by a microsecond each time it is read, which a call does as
+    // it begins and as it ends.
+    for _ in 0..50_000 {
+        session.ret(&ask);
+    }
+    let (_, now) = times(&mut session);
+    assert!(
+        (100..=105).contains(&now.tms_utime) && now.tms_stime >= 5,
+        "{now:?}"
+    );
+
+    let usage = |session: &mut Session, who: i64| {
+        let mut frame = FrameBuilder::new(nr::GETRUSAGE, 1);
+        frame.arg(0, who).output(1, 144);
+        let (ret, out) = session.run(&frame);
+        assert_eq!(ret, 0);
+        let field = |at: usize| i64::from_le_bytes(out[at..at + 8].try_into().expect("8 bytes"));
+        (
+            field(0) * 1_000_000 + field(8),
+            field(16) * 1_000_000 + field(24),
+        )
+    };
+    let (user, system) = usage(&mut session, 0);
+    let (thread_user, thread_system) = usage(&mut session, 1);
+    assert!((system / 10_000 - now.tms_stime).abs() <= 1, "{system} µs");
+    assert!(thread_user - user < 100 && thread_system - system < 100);
+    let mut clock = FrameBuilder::new(nr::CLOCK_GETTIME, 1);
+    clock.arg(0, 2).output(1, Timespec::SIZE);
+    let (_, out) = session.run(&clock);
+    let total = Timespec::decode(&out);
+    let total = total.tv_sec * 1_000_000 + total.tv_nsec / 1000;
+    assert!(
+        (0..100).contains(&(total - user - system)),
+        "the CPU clock has both: {total}, {user} and {system}"
+    );
+
+    let pid = session.task.as_u32();
+    let stat = session
+        .read_file(&format!("/proc/{pid}/stat"))
+        .expect("the process");
+    let stat = String::from_utf8(stat).expect("text");
+    let fields: Vec<&str> = stat
+        .rsplit(')')
+        .next()
+        .expect("fields")
+        .split(' ')
+        .collect();
+    let ticks = |at: usize| fields[at - 2].parse::<i64>().expect("a number");
+    assert!((ticks(14) - now.tms_utime).abs() <= 1, "{stat}");
+    assert!((ticks(15) - now.tms_stime).abs() <= 1, "{stat}");
 }
 
 #[test]

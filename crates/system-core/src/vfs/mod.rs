@@ -4,6 +4,7 @@
 mod anon;
 pub(crate) mod cgroupfs;
 pub(crate) mod fanwatch;
+mod fdinfo;
 mod inode;
 pub(crate) mod locks;
 pub(crate) mod loopdev;
@@ -540,6 +541,9 @@ pub(crate) struct Vfs {
     /// The entry each inode that lost its last name while held had last; events on it still
     /// name that entry, as a Linux dentry keeps its parent after unlink.
     last_link: BTreeMap<InodeId, (InodeId, Vec<u8>)>,
+    /// The directories that have no name any more and are still held: what becomes of them is
+    /// told as of a directory.
+    gone_dirs: BTreeSet<InodeId>,
     /// The names `memfd_create` was given for the files it made.
     pub(crate) memfds: BTreeMap<InodeId, Vec<u8>>,
     /// POSIX record locks, by inode.
@@ -617,6 +621,7 @@ impl Vfs {
             watches: Watches::default(),
             uring: crate::file::uring::Deferred::default(),
             last_link: BTreeMap::new(),
+            gone_dirs: BTreeSet::new(),
             memfds: BTreeMap::new(),
             locks: locks::Locks::default(),
             fifos: BTreeMap::new(),
@@ -797,7 +802,7 @@ impl Vfs {
                     .store_mut(id.mount)
                     .release(id.ino)
                     .expect("a released inode was held");
-                self.reap(self.owner(id.mount), freed);
+                self.reap(id.mount, freed);
                 self.let_go(id.mount);
             }
             Vnode::Anon(anon) => self.release_anon(anon),
@@ -1056,6 +1061,9 @@ impl Vfs {
         }
         .map_err(store_errno)?;
         self.remember_last_link(id, (parent, name));
+        if isdir != 0 {
+            self.gone_dirs.insert(self.canon(id));
+        }
         if isdir == 0 {
             self.notify_inode(Vnode::Inode(id), inotify::IN_ATTRIB);
         }
@@ -1096,8 +1104,11 @@ impl Vfs {
                 stored_time(now),
             )
             .map_err(store_errno)?;
-        if let Some((target, _)) = target {
+        if let Some((target, isdir)) = target {
             self.remember_last_link(target, (new_parent, &new_name));
+            if isdir != 0 {
+                self.gone_dirs.insert(self.canon(target));
+            }
         }
         self.notify_move(id, (old_parent, old_name), (new_parent, &new_name));
         if let Some((target, isdir)) = target {

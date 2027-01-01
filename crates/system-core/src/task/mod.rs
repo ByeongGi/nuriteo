@@ -29,7 +29,7 @@ use crate::file::FdTable;
 use crate::file::pty::Pty;
 use crate::socket::netif::NetNs;
 use crate::vfs::{NsKind, Vnode};
-use cpu::CpuClock;
+use cpu::{CpuClock, CpuTime};
 use ns::NsFile;
 use signal::{Actions, Pending, SigSet, Signal};
 use userns::{IdKind, UserNsRef};
@@ -518,7 +518,7 @@ pub(crate) struct Process {
     /// `tty_old_pgrp`, which gets `SIGHUP` and `SIGCONT` when the leader exits.
     pub(crate) tty_old_pgrp: Option<Pid>,
     /// CPU time of the threads that ended.
-    pub(crate) ended_cpu: Timespec,
+    pub(crate) ended_cpu: CpuTime,
     /// Times its ended threads parked.
     pub(crate) ended_parks: u64,
     /// The auxiliary vector its runner gave its program, as `/proc/<pid>/auxv` reads.
@@ -537,7 +537,7 @@ pub(crate) struct Process {
     /// process the host started.
     pub(crate) name: Option<Vec<u8>>,
     /// CPU time of the children this process waited for, and of theirs: `cutime`.
-    pub(crate) children_cpu: Timespec,
+    pub(crate) children_cpu: CpuTime,
     pub(crate) timers: timer::Timers,
 }
 
@@ -637,7 +637,7 @@ pub(crate) struct Task {
 }
 
 impl Task {
-    fn new(pid: Pid, mask: SigSet, now: Timespec, ns: ns::Spaces) -> Self {
+    fn new(pid: Pid, mask: SigSet, ns: ns::Spaces) -> Self {
         Self {
             pid,
             mask,
@@ -653,7 +653,7 @@ impl Task {
             raised: false,
             fence: None,
             asleep: false,
-            cpu: CpuClock::started(now),
+            cpu: CpuClock::new(),
             sched: crate::syscall::sched::Sched::default(),
             slack: Slack::default(),
             seccomp: seccomp::Seccomp::Off,
@@ -719,7 +719,7 @@ pub(crate) struct Tasks {
     /// The load averages.
     load: cpu::Load,
     /// The CPU time of the processes that are gone: reaped, with every thread ended.
-    gone_cpu: Timespec,
+    gone_cpu: CpuTime,
     /// The namespaces there are from boot.
     spaces: ns::Spaces,
     /// The namespaces made since, by kind and who made them: as many as `/proc/sys/user`
@@ -770,7 +770,7 @@ impl Tasks {
             unsupported: unsupported::Log::default(),
             trace: ptrace::Trace::default(),
             load: cpu::Load::started(start),
-            gone_cpu: Timespec::default(),
+            gone_cpu: CpuTime::default(),
             spaces: ns::Spaces::boot(),
             ns_made: Vec::new(),
             ipc_made: Vec::new(),
@@ -834,7 +834,7 @@ impl Tasks {
                 shared: Pending::default(),
                 ctty: None,
                 tty_old_pgrp: None,
-                ended_cpu: Timespec::default(),
+                ended_cpu: CpuTime::default(),
                 ended_parks: 0,
                 auxv: Rc::from([]),
                 memory: None,
@@ -842,7 +842,7 @@ impl Tasks {
                 children_max_resident: 0,
                 locked: 0,
                 name: None,
-                children_cpu: Timespec::default(),
+                children_cpu: CpuTime::default(),
                 timers: timer::Timers::default(),
             },
         );
@@ -996,7 +996,7 @@ impl Tasks {
             shared: Pending::default(),
             ctty: from.ctty.clone(),
             tty_old_pgrp: None,
-            ended_cpu: Timespec::default(),
+            ended_cpu: CpuTime::default(),
             ended_parks: 0,
             auxv: child.auxv,
             memory: child.memory,
@@ -1004,14 +1004,14 @@ impl Tasks {
             children_max_resident: 0,
             locked: 0,
             name: child.name,
-            children_cpu: Timespec::default(),
+            children_cpu: CpuTime::default(),
             timers: timer::Timers::default(),
         };
         if timer::cpu_limit(&process).is_some() {
             self.timed.insert(pid);
         }
         self.processes.insert(pid, process);
-        let mut first = Task::new(pid, child.mask, child.start, child.ns);
+        let mut first = Task::new(pid, child.mask, child.ns);
         first.seccomp = child.seccomp;
         first.landlock = child.landlock;
         first.keys = child.keys;
@@ -1029,7 +1029,7 @@ impl Tasks {
             process.pid_ns.admit(id.0, &[]);
         }
         let spaces = self.spaces_of(pid).clone();
-        self.tasks.insert(id, Task::new(pid, mask, now, spaces));
+        self.tasks.insert(id, Task::new(pid, mask, spaces));
         self.processes
             .get_mut(&pid)
             .expect("the process exists")
@@ -1048,7 +1048,7 @@ impl Tasks {
         let process = self
             .get_mut(removed.pid)
             .expect("tasks belong to processes");
-        process.ended_cpu = crate::time::add(process.ended_cpu, removed.cpu.used(now));
+        process.ended_cpu = process.ended_cpu.plus(removed.cpu.used(now));
         process.ended_parks += removed.cpu.parks;
         process.tasks.retain(|other| *other != task);
         process.tasks.is_empty()
@@ -1101,7 +1101,7 @@ impl Tasks {
         let process = self.processes.remove(&pid)?;
         self.timed.remove(&pid);
         if process.runs_a_program() {
-            self.gone_cpu = crate::time::add(self.gone_cpu, process.ended_cpu);
+            self.gone_cpu = self.gone_cpu.plus(process.ended_cpu);
         }
         if let Some(parent) = self.processes.get_mut(&process.parent) {
             parent.children.retain(|child| *child != pid);
@@ -1379,12 +1379,12 @@ impl Tasks {
     }
 
     /// The CPU time programs have used since boot.
-    pub(crate) fn busy(&self, now: Timespec) -> Timespec {
+    pub(crate) fn busy(&self, now: Timespec) -> CpuTime {
         self.processes
             .values()
             .filter(|process| process.runs_a_program())
             .fold(self.gone_cpu, |sum, process| {
-                crate::time::add(sum, self.cpu_time(process, now))
+                sum.plus(self.cpu_time(process, now))
             })
     }
 
@@ -1482,10 +1482,10 @@ impl Tasks {
     }
 
     /// The CPU time of the processes now in the group and the groups below it.
-    pub(crate) fn cgroup_cpu(&self, id: u32, now: Timespec) -> Timespec {
+    pub(crate) fn cgroup_cpu(&self, id: u32, now: Timespec) -> CpuTime {
         self.under_cgroup(id)
-            .fold(Timespec::default(), |sum, process| {
-                crate::time::add(sum, self.cpu_time(process, now))
+            .fold(CpuTime::default(), |sum, process| {
+                sum.plus(self.cpu_time(process, now))
             })
     }
 
@@ -1505,14 +1505,12 @@ impl Tasks {
     }
 
     /// CPU time of every thread of `process`, the ended ones included.
-    pub(crate) fn cpu_time(&self, process: &Process, now: Timespec) -> Timespec {
+    pub(crate) fn cpu_time(&self, process: &Process, now: Timespec) -> CpuTime {
         process
             .tasks
             .iter()
             .filter_map(|task| self.task(*task))
-            .fold(process.ended_cpu, |sum, task| {
-                crate::time::add(sum, task.cpu.used(now))
-            })
+            .fold(process.ended_cpu, |sum, task| sum.plus(task.cpu.used(now)))
     }
 }
 

@@ -3,6 +3,7 @@
 //! See [`crate::task::cgroup`] for what a group is and which of its limits are kept.
 
 use super::{DirEntry, FileType, ProcNode, Walker};
+use crate::abi::Timespec;
 use crate::task::cgroup::{CONTROLLERS, ROOT};
 
 /// A directory of a group, or one of the files in it.
@@ -177,8 +178,10 @@ impl Walker<'_> {
             CgFile::CpuMax => format!("{} {}\n", max(found.cpu_max.0), found.cpu_max.1),
             CgFile::CpuStat => {
                 let used = self.tasks.cgroup_cpu(group, now);
-                let usec = used.tv_sec * 1_000_000 + used.tv_nsec / 1000;
-                format!("usage_usec {usec}\nuser_usec {usec}\nsystem_usec 0\n")
+                let usec = |time: Timespec| time.tv_sec * 1_000_000 + time.tv_nsec / 1000;
+                let (user, system) = (usec(used.user()), usec(used.system));
+                let all = user + system;
+                format!("usage_usec {all}\nuser_usec {user}\nsystem_usec {system}\n")
             }
             CgFile::MemoryCurrent => format!("{}\n", self.tasks.cgroup_memory(group)),
             CgFile::MemoryMax => max(found.memory_max) + "\n",
