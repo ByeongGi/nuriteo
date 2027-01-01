@@ -3955,7 +3955,8 @@ static int async_io(void) {
   got = syscall(SYS_io_pgetevents, context, 1, 4, events, &second, &keep);
   printf("after %ld byte: %ld, data %llu, readable: %s\n", wrote, got, (unsigned long long)events[0].data,
          (events[0].res & POLLIN) ? "yes" : "no");
-  printf("the other cancelled: %s\n", outcome((int)syscall(SYS_io_cancel, context, &polls[1], events)));
+  int cancelled = (int)syscall(SYS_io_cancel, context, &polls[1], events);
+  printf("the other cancelled: %s\n", cancelled == -1 && errno == EINPROGRESS ? "in progress" : "not in progress");
   got = syscall(SYS_io_getevents, context, 1, 4, events, &second);
   printf("its event: %ld, data %llu, result %lld\n", got, (unsigned long long)events[0].data, (long long)events[0].res);
   printf("io_destroy: %s\n", outcome((int)syscall(SYS_io_destroy, context)));

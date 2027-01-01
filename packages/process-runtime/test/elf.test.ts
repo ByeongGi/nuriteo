@@ -1315,7 +1315,7 @@ io_cancel of what is done: Invalid argument
 two polls submitted: 2
 neither done: 0
 after 1 byte: 1, data 10, readable: yes
-the other cancelled: Operation in progress
+the other cancelled: in progress
 its event: 1, data 11, result 0
 io_destroy: ok
 again: Invalid argument
