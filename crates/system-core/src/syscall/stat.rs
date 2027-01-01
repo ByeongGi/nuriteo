@@ -7,7 +7,7 @@ use crate::abi::{
 };
 use crate::task::caps::cap;
 use crate::task::cgroup::Owner;
-use crate::vfs::{AnonNode, Follow, Fs, ProcNode, Vnode, flag};
+use crate::vfs::{AnonNode, Follow, Fs, MountId, ProcNode, Vnode, flag};
 
 /// Ownership and mode of a node, as `chmod` and `chown` check them.
 #[derive(Clone, Copy)]
@@ -153,17 +153,13 @@ impl Cx<'_> {
         let (blocks, used_blocks, files, used_files) = match mount.fs {
             Fs::Proc | Fs::Sysfs | Fs::Cgroup2 | Fs::Mqueue => (0, 0, 0, 0),
             Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => (0, 0, 0, 0),
+            Fs::Memfs(_) | Fs::Devtmpfs => return self.statfs_memory(id, f_type, fsid, sealed),
             // The room is that of the layer that is written.
             Fs::Overlay => {
                 let base = self.vfs.overlay_base(id).expect("an overlay has a layer");
                 let base = self.statfs_node(Vnode::Inode(base));
                 let (used, files) = (base.f_blocks - base.f_bfree, base.f_files - base.f_ffree);
                 (base.f_blocks, used, base.f_files, files)
-            }
-            Fs::Memfs(_) | Fs::Devtmpfs => {
-                let blocks = self.host.memory_bytes() / 2 / PAGE;
-                let used = self.vfs.used_bytes(id).div_ceil(PAGE);
-                (blocks, used, blocks, self.vfs.inode_count(id))
             }
             // An image is full: what it holds is all it will hold.
             Fs::Ext(_) | Fs::Squashfs => {
@@ -184,6 +180,42 @@ impl Cx<'_> {
             f_namelen: 255,
             f_frsize: PAGE.cast_signed(),
             f_flags: mount.flags | sealed | ST_VALID,
+        }
+    }
+
+    /// Of a filesystem in memory, or of the one the host stores, whose end the kernel does not
+    /// know and which is as large as the memory.
+    fn statfs_memory(&self, id: MountId, f_type: i64, fsid: [i32; 2], sealed: i64) -> Statfs {
+        let usual = self.vfs.memory.limits();
+        let limits = self.vfs.limits(id);
+        let of = limits.unwrap_or(usual);
+        let used = self.vfs.used_bytes(id).div_ceil(PAGE);
+        let inodes = self.vfs.inode_count(id);
+        let pool = &self.vfs.memory.pool;
+        // No more is free than there is memory for, whatever the limit: the others may have it.
+        let most = if limits.is_some() {
+            pool.left() / PAGE
+        } else {
+            u64::MAX
+        };
+        // The root of a machine without storage has all there is. As on Linux, a tmpfs without
+        // a limit says nothing.
+        let root = id == crate::vfs::Vfs::ROOT_MOUNT;
+        let whole = if root { pool.most() / PAGE } else { 0 };
+        let (blocks, files) = (of.blocks.unwrap_or(whole), of.inodes.unwrap_or(whole));
+        let free = blocks.saturating_sub(used).min(most);
+        Statfs {
+            f_type,
+            f_bsize: PAGE.cast_signed(),
+            f_blocks: blocks,
+            f_bfree: free,
+            f_bavail: free,
+            f_files: files,
+            f_ffree: files.saturating_sub(inodes),
+            f_fsid: fsid,
+            f_namelen: 255,
+            f_frsize: PAGE.cast_signed(),
+            f_flags: self.vfs.mount_entry(id).flags | sealed | ST_VALID,
         }
     }
 

@@ -47,6 +47,7 @@ mod fs;
 #[cfg(target_arch = "wasm32")]
 mod host_device;
 mod mem;
+mod pool;
 mod record;
 pub mod squash;
 mod store;
@@ -55,10 +56,11 @@ mod tree;
 pub use codec::{crc32c, crc32c_append};
 pub use device::{CHUNK, Device, DeviceError, MemDevice};
 pub use fs::{
-    Attr, BLOCK, DirEntry, Error, FileKind, FileStore, Ino, Maintenance, NewInode, NodeKind,
-    RenameMode, Seek, SetAttr, Timespec, Usage, Xattrs,
+    Attr, BLOCK, DirEntry, Error, FileKind, FileStore, Ino, Limits, Maintenance, NewInode,
+    NodeKind, RenameMode, Seek, SetAttr, Timespec, Usage, Xattrs,
 };
 #[cfg(target_arch = "wasm32")]
 pub use host_device::HostDevice;
-pub use mem::MemStore;
+pub use mem::{INLINE_SYMLINK, MemStore};
+pub use pool::{Held, Pool};
 pub use store::{FORMAT_VERSION, Policy, Stats, Store};

@@ -14,7 +14,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
-use system_storage::{FileStore, Ino, MemStore, SetAttr};
+use system_storage::{FileStore, Held, Ino, Limits, MemStore, SetAttr};
 
 use super::{
     Backing, CgFile, DevNumber, Fs, InodeId, MountId, ProcNode, Store, Vfs, Vnode, index, procfs,
@@ -76,6 +76,10 @@ pub(crate) struct Mount {
     sealed: bool,
     /// Of the owner: the loop device its filesystem is in.
     pub(super) device: Option<u32>,
+    /// Of the owner: the memory the image that is its filesystem takes.
+    image: Option<Held>,
+    /// Of the owner of a tmpfs: the mode, the user and the group its root was made with.
+    pub(crate) made: Option<(u32, u32, u32)>,
     /// Of the owner of a `/proc`.
     view: ProcView,
     /// Of the owner of an overlay, in place of a store: the layers it shows.
@@ -160,6 +164,8 @@ impl Vfs {
             source: fs.name().as_bytes().into(),
             sealed: false,
             device: None,
+            image: None,
+            made: None,
             view: ProcView::default(),
             overlay: None,
         });
@@ -180,7 +186,8 @@ impl Vfs {
     }
 
     /// A mount of a new filesystem whose inodes are in `store`, in no place yet.
-    pub(crate) fn stored_fs(&mut self, fs: Fs, store: Box<dyn FileStore>) -> MountId {
+    pub(crate) fn stored_fs(&mut self, fs: Fs, mut store: Box<dyn FileStore>) -> MountId {
+        store.share(&self.memory.pool);
         let root = |mount| {
             Vnode::Inode(InodeId {
                 mount,
@@ -191,10 +198,18 @@ impl Vfs {
     }
 
     /// A mount of a new filesystem in memory, in no place yet: its root has mode `perm` and
-    /// belongs to `uid` and `gid`.
-    pub(crate) fn tmpfs(&mut self, perm: u32, (uid, gid): (u32, u32), now: Timespec) -> MountId {
-        let store = MemStore::with_root(perm, stored_time(now));
+    /// belongs to `uid` and `gid`, and it holds what `limits` lets it.
+    pub(crate) fn tmpfs(
+        &mut self,
+        perm: u32,
+        (uid, gid): (u32, u32),
+        limits: Limits,
+        now: Timespec,
+    ) -> MountId {
+        let mut store = MemStore::with_root(perm, stored_time(now));
+        store.set_limits(limits).expect("it is empty");
         let mount = self.stored_fs(Fs::Memfs(Backing::Memory), Box::new(store));
+        self.mount_mut(mount).made = Some((perm, uid, gid));
         let owner = SetAttr {
             uid: Some(uid),
             gid: Some(gid),
@@ -248,9 +263,15 @@ impl Vfs {
     ) {
         let made = match fs {
             Fs::Memfs(_) | Fs::Devtmpfs => {
-                let store =
+                let mut store =
                     store.unwrap_or_else(|| Box::new(MemStore::with_root(perm, stored_time(now))));
+                // One on a device has no limit to set.
+                if store.limits().is_some() {
+                    let limits = self.memory.limits();
+                    store.set_limits(limits).expect("it is empty");
+                }
                 let mount = self.stored_fs(fs, store);
+                self.mount_mut(mount).made = Some((perm, 0, 0));
                 let ino = Ino::ROOT;
                 let root = InodeId { mount, ino };
                 if self.inode_attr(root).perm != perm {
@@ -282,6 +303,11 @@ impl Vfs {
             }
         };
         self.attach(made, at);
+    }
+
+    /// The filesystem of the new mount `id` is an image that takes `held`.
+    pub(crate) fn hold_image(&mut self, id: MountId, held: Held) {
+        self.mount_mut(id).image = Some(held);
     }
 
     /// Says what the mount `id` was mounted from and with which flags.
@@ -1124,7 +1150,12 @@ impl Vfs {
         }
         if self.mount_ref(owner).store.is_some() {
             let empty = MemStore::with_root(0o755, stored_time(self.boot));
-            self.mount_mut(owner).store = Some(Store(Box::new(empty)));
+            let mount = self.mount_mut(owner);
+            (mount.store, mount.image) = (Some(Store(Box::new(empty))), None);
+            // What the kernel keeps beside the files went with them.
+            self.xattrs.retain(|id, _| id.mount != owner);
+            self.flags.retain(|id, _| id.mount != owner);
+            self.last_link.retain(|id, _| id.mount != owner);
             self.loop_unmounted(owner);
         } else if let Vnode::Proc(_, ProcNode::Queues(ns)) = self.mount_ref(owner).root
             && self.ended_queues.contains(&ns)

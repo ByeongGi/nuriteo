@@ -162,6 +162,14 @@ impl Host for WasmHost {
         unsafe { imports::memory_bytes() }
     }
 
+    fn kernel_bytes(&self) -> u64 {
+        crate::heap::MOST
+    }
+
+    fn low_memory(&mut self) -> bool {
+        crate::heap::is_low()
+    }
+
     /// The host must not call back into the module from this import: the kernel is mid-call.
     fn start_process(&mut self, pid: Pid, image: ProcessImage) -> Result<(), Errno> {
         let bytes = encode_image(&image);

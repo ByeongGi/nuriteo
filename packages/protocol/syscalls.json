@@ -3471,7 +3471,7 @@
       "name": "mount",
       "nr": 40,
       "status": "implemented",
-      "doc": "by a process with CAP_SYS_ADMIN over its mount namespace: a filesystem of a type the kernel knows, a bind mount, a move, other flags for what is mounted (MS_REMOUNT), or how mounting spreads (MS_SHARED, MS_SLAVE, MS_PRIVATE, MS_UNBINDABLE). The size of a tmpfs is not limited. An unknown type is ENODEV",
+      "doc": "by a process with CAP_SYS_ADMIN over its mount namespace: a filesystem of a type the kernel knows, a bind mount, a move, other flags for what is mounted (MS_REMOUNT), or how mounting spreads (MS_SHARED, MS_SLAVE, MS_PRIVATE, MS_UNBINDABLE). size, nr_blocks and nr_inodes limit a tmpfs, half the memory by default; quotas are EINVAL. An unknown type is ENODEV",
       "args": [
         {
           "name": "source",
@@ -3618,7 +3618,7 @@
       "name": "fallocate",
       "nr": 47,
       "status": "implemented",
-      "doc": "mode 0 grows the file to offset + len and takes the room, which FALLOC_FL_KEEP_SIZE takes past the end too; the stored filesystem reserves nothing; FALLOC_FL_PUNCH_HOLE gives the blocks back, FALLOC_FL_ZERO_RANGE leaves room that reads as zeros; other modes are EOPNOTSUPP, as on tmpfs",
+      "doc": "mode 0 grows the file to offset + len and takes the room, which FALLOC_FL_KEEP_SIZE takes past the end too; the stored filesystem reserves nothing; FALLOC_FL_PUNCH_HOLE gives the blocks back, FALLOC_FL_ZERO_RANGE leaves room that reads as zeros; ENOSPC where a filesystem in memory is full; other modes are EOPNOTSUPP, as on tmpfs",
       "args": [
         {
           "name": "fd",
