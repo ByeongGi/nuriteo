@@ -135,10 +135,10 @@ static int timers(void) {
   timer_settime(timer, 0, &every, NULL);
   sigprocmask(SIG_SETMASK, &old, NULL);
   /* Counted from here: on a busy machine some came before, each at the return from the last one's handler. */
-  const int before = fired;
+  const int earlier = fired;
   volatile unsigned long spun = 0;
   do spun += 1;
-  while (fired < before + 3);
+  while (fired < earlier + 3);
   sigprocmask(SIG_BLOCK, &blocked, NULL);
   printf("interval: fired three times while computing %d, overrun %d\n", spun > 0, timer_getoverrun(timer) >= 0);
   printf("delete %d\n", timer_delete(timer));
