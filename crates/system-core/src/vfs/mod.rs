@@ -18,7 +18,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
 
-use system_storage::{FileStore, Ino, NewInode, NodeKind, RenameMode, Seek, SetAttr};
+use system_storage::{
+    FileStore, INLINE_SYMLINK, Ino, Limits, NewInode, NodeKind, Pool, RenameMode, Seek, SetAttr,
+};
 
 use crate::file::pty::Pty;
 
@@ -161,6 +163,35 @@ impl Fs {
             Self::Pipefs => "pipefs",
             Self::AnonInodefs => "anon_inodefs",
             Self::Sockfs => "sockfs",
+        }
+    }
+}
+
+/// The memory there is for what filesystems hold in it.
+#[derive(Debug, Clone)]
+pub(crate) struct Memory {
+    /// What all of them have between them. The kernel keeps the rest for itself: a program that
+    /// fills a filesystem must leave it enough to delete the file again.
+    pub(crate) pool: Pool,
+    /// Blocks, and inodes, a tmpfs has when its options do not say, as on Linux: half the
+    /// pages of the machine.
+    pub(crate) half: u64,
+}
+
+impl Memory {
+    /// For a machine with `machine` bytes, `kernel` of which the kernel can have.
+    pub(crate) fn of(machine: u64, kernel: u64) -> Self {
+        Self {
+            pool: Pool::new(kernel.min(machine) / 4 * 3),
+            half: machine / 2 / system_storage::BLOCK,
+        }
+    }
+
+    /// The limits of a tmpfs without options.
+    pub(crate) fn limits(&self) -> Limits {
+        Limits {
+            blocks: Some(self.half),
+            inodes: Some(self.half),
         }
     }
 }
@@ -499,10 +530,6 @@ fn stored_time(time: Timespec) -> system_storage::Timespec {
     }
 }
 
-/// Target length from which tmpfs keeps a symlink in a page of its own instead of the inode
-/// (`SHORT_SYMLINK_LEN` counts the terminating NUL), so shorter targets report no blocks.
-const INLINE_SYMLINK: u64 = 128;
-
 fn kernel_time(time: system_storage::Timespec) -> Timespec {
     Timespec {
         tv_sec: time.sec,
@@ -585,6 +612,10 @@ pub(crate) struct Vfs {
     flags: BTreeMap<InodeId, u32>,
     /// Extended attributes, by inode and name, for as long as the inode lives.
     pub(crate) xattrs: BTreeMap<InodeId, BTreeMap<Vec<u8>, Vec<u8>>>,
+    pub(crate) memory: Memory,
+    /// The filesystem, which is mounted nowhere, of the files `memfd_create` and `shmget` make.
+    /// As on Linux it has no limit of its own.
+    pub(crate) shm: InodeId,
     /// The seals (`F_SEAL_*`) of the files `memfd_create` made; no other file has an entry.
     pub(crate) seals: BTreeMap<InodeId, u32>,
     /// How many open file descriptions write to each file.
@@ -619,6 +650,7 @@ impl Vfs {
         now: Timespec,
         root: Box<dyn FileStore>,
         tmp: Box<dyn FileStore>,
+        memory: Memory,
     ) -> Result<Self, SeedError> {
         let mut vfs = Self {
             mounts: Vec::new(),
@@ -654,6 +686,11 @@ impl Vfs {
             leases: Vec::new(),
             flags: BTreeMap::new(),
             xattrs: BTreeMap::new(),
+            memory,
+            shm: InodeId {
+                mount: Self::ROOT_MOUNT,
+                ino: Ino::ROOT,
+            },
             seals: BTreeMap::new(),
             writers: BTreeMap::new(),
             timerfds: crate::file::timerfd::TimerFds::default(),
@@ -666,6 +703,7 @@ impl Vfs {
         vfs.pipefs = vfs.push_mount(Fs::Pipefs, root, None, None);
         vfs.anonfs = vfs.push_mount(Fs::AnonInodefs, root, None, None);
         vfs.sockfs = vfs.push_mount(Fs::Sockfs, root, None, None);
+        vfs.shm.mount = vfs.tmpfs(0o1777, (0, 0), Limits::default(), now);
         vfs.booted = true;
         Ok(vfs)
     }
@@ -1213,6 +1251,21 @@ impl Vfs {
             .map_err(store_errno)
     }
 
+    /// How many of `len` bytes at `off` there is room to write.
+    ///
+    /// # Errors
+    /// `ENOSPC` when there is none for the first.
+    pub(crate) fn room(&self, id: InodeId, off: u64, len: usize) -> Result<usize, Errno> {
+        if let Some(overlay) = self.overlay(id.mount) {
+            let real = Self::overlay_real(&overlay, id).ok_or(Errno::ESTALE)?;
+            return self.room(real, off, len);
+        }
+        match self.store(id.mount).room(id.ino, off, len) {
+            Ok(0) if len > 0 => Err(Errno::ENOSPC),
+            room => room.map_err(store_errno),
+        }
+    }
+
     /// A file was opened for writing.
     pub(crate) fn write_began(&mut self, id: InodeId) {
         *self.writers.entry(self.canon(id)).or_default() += 1;
@@ -1439,6 +1492,73 @@ impl Vfs {
         image.unwrap_or_default()
     }
 
+    /// Gives the file `id` the extended attribute `name`, in place of one of that name.
+    ///
+    /// # Errors
+    /// `ENOSPC` when there is no room for it.
+    pub(super) fn keep_xattr(
+        &mut self,
+        id: InodeId,
+        name: &[u8],
+        value: &[u8],
+    ) -> Result<(), Errno> {
+        let held = self.xattrs.get(&id).and_then(|all| all.get(name));
+        let old = held.map_or(0, |value| xattr_bytes(name, value));
+        let new = xattr_bytes(name, value);
+        self.store_mut(id.mount)
+            .note_xattrs(old, new)
+            .map_err(store_errno)?;
+        let all = self.xattrs.entry(id).or_default();
+        all.insert(name.to_vec(), value.to_vec());
+        Ok(())
+    }
+
+    /// Takes the extended attribute `name` from the file `id`; returns whether it had it.
+    pub(super) fn drop_xattr(&mut self, id: InodeId, name: &[u8]) -> bool {
+        let Some(all) = self.xattrs.get_mut(&id) else {
+            return false;
+        };
+        let Some(value) = all.remove(name) else {
+            return false;
+        };
+        if all.is_empty() {
+            self.xattrs.remove(&id);
+        }
+        self.free_xattrs(id, xattr_bytes(name, &value));
+        true
+    }
+
+    fn free_xattrs(&mut self, id: InodeId, bytes: u64) {
+        self.store_mut(id.mount)
+            .note_xattrs(bytes, 0)
+            .expect("there is always room for less");
+    }
+
+    /// The file `id` is gone, and its extended attributes with it.
+    fn forget_xattrs(&mut self, id: InodeId) {
+        // A file of an overlay never has any here: they are its layers'.
+        let Some(all) = self.xattrs.remove(&id) else {
+            return;
+        };
+        let bytes = all.iter().map(|(name, value)| xattr_bytes(name, value));
+        self.free_xattrs(id, bytes.sum());
+    }
+
+    /// What the filesystem of `mount` holds at most, for one in memory.
+    pub(crate) fn limits(&self, mount: MountId) -> Option<Limits> {
+        self.store(mount).limits()
+    }
+
+    /// Sets what the filesystem of `mount` holds at most.
+    ///
+    /// # Errors
+    /// `EINVAL` when it holds more, or had no limit.
+    pub(crate) fn set_limits(&mut self, mount: MountId, limits: Limits) -> Result<(), Errno> {
+        self.store_mut(mount)
+            .set_limits(limits)
+            .map_err(store_errno)
+    }
+
     /// Inodes of one mount.
     pub(crate) fn inode_count(&self, mount: MountId) -> u64 {
         self.store(mount).usage().inodes
@@ -1468,6 +1588,13 @@ impl Vfs {
     fn persistent(&mut self) -> &mut dyn FileStore {
         self.store_mut(Self::ROOT_MOUNT)
     }
+}
+
+/// The bytes an extended attribute is counted as: itself and its place among the others, about
+/// what Linux `simple_xattr_space` has.
+fn xattr_bytes(name: &[u8], value: &[u8]) -> u64 {
+    const PLACE: usize = 64;
+    (PLACE + name.len() + value.len()) as u64
 }
 
 fn index(id: MountId) -> usize {
@@ -1946,8 +2073,9 @@ mod tests {
     };
 
     fn boot() -> Vfs {
-        Vfs::new(NOW, Box::new(MemStore::new()), Box::new(MemStore::new()))
-            .expect("seeding memory succeeds")
+        let memory = Memory::of(1 << 30, 1 << 30);
+        let (root, tmp) = (MemStore::new(), MemStore::new());
+        Vfs::new(NOW, Box::new(root), Box::new(tmp), memory).expect("seeding memory succeeds")
     }
 
     fn root(vfs: &Vfs) -> InodeId {

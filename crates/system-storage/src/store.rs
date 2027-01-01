@@ -8,6 +8,7 @@ use crate::fs::{
     Attr, BLOCK, DirEntry, Error, FileKind, FileStore, Ino, Maintenance, NewInode, NodeKind,
     RenameMode, Seek, SetAttr, Timespec, Usage,
 };
+use crate::pool::{Held, Pool};
 use crate::record::{self, DataState, Extent, Move, Parsed, Pos, Record, get_extents, put_extents};
 use crate::tree::{Body, Content, Dir, Inode, Meta, MetaOp, Tree};
 
@@ -24,6 +25,11 @@ const CKPT_MAGIC: &[u8; 8] = b"VKCKPT\0\0";
 const CKPT_HEADER: usize = 28;
 const PACK_MAGIC: &[u8; 8] = b"VKPACK\0\0";
 const PACK_HEADER: u64 = 16;
+
+/// What the index takes of the memory for an inode with its name, and for an extent of a file,
+/// of which the list has room for as many again. Generous: a checkpoint is written from memory.
+const INODE: u64 = 1024;
+const EXTENT: u64 = 64;
 
 fn ckpt_name(generation: u64) -> String {
     format!("ckpt-{generation}")
@@ -361,8 +367,35 @@ fn pack_header(id: u32) -> Vec<u8> {
     w.buf
 }
 
-fn encode_checkpoint(generation: u64, image: &Image) -> Vec<u8> {
+/// No fewer bytes than the checkpoint of `image` has.
+fn checkpoint_bound(image: &Image) -> usize {
+    let inodes: usize = image
+        .tree
+        .inodes
+        .values()
+        .map(|inode| {
+            128 + match &inode.body {
+                Body::File(data) => data.extents.len() * 32,
+                Body::Dir(dir) => dir.entries.keys().map(|name| name.len() + 16).sum(),
+                Body::Symlink(target) => target.len(),
+                Body::Special(..) => 0,
+            }
+        })
+        .sum();
+    let snapshots: usize = image
+        .snapshots
+        .iter()
+        .map(|(name, snapshot)| name.len() + 32 + snapshot.packs.len() * 4)
+        .sum();
+    128 + inodes + image.packs.len() * 16 + snapshots
+}
+
+/// The checkpoint of `image`; [`Error::NoSpace`] when there is no memory for it in one piece.
+fn encode_checkpoint(generation: u64, image: &Image) -> Result<Vec<u8>, Error> {
     let mut w = Writer::default();
+    w.buf
+        .try_reserve_exact(checkpoint_bound(image))
+        .map_err(|_| Error::NoSpace)?;
     w.buf.extend_from_slice(CKPT_MAGIC);
     w.u32(FORMAT_VERSION);
     w.u64(generation);
@@ -436,7 +469,7 @@ fn encode_checkpoint(generation: u64, image: &Image) -> Vec<u8> {
     w.buf[20..28].copy_from_slice(&body_len.to_le_bytes());
     let crc = crc32c(&w.buf);
     w.u32(crc);
-    w.buf
+    Ok(w.buf)
 }
 
 fn decode_checkpoint(bytes: &[u8], generation: u64) -> Result<Image, Error> {
@@ -614,9 +647,53 @@ pub struct Store<D: Device> {
     active: u32,
     dirty_data: BTreeSet<Ino>,
     dirty_since: Option<u64>,
+    /// The extents of all files.
+    extents: u64,
+    /// The memory the index takes, all of which is in it.
+    index: Held,
+}
+
+/// The extents of a file; none of anything else.
+fn extents(inode: &Inode<FileData>) -> u64 {
+    match &inode.body {
+        Body::File(data) => data.extents.len() as u64,
+        _ => 0,
+    }
 }
 
 impl<D: Device> Store<D> {
+    /// Counts the memory of the index as it is now.
+    fn weigh(&mut self) {
+        let inodes = self.image.tree.inodes.len() as u64;
+        self.index.set(inodes * INODE + self.extents * EXTENT);
+    }
+
+    /// [`Error::NoSpace`] when the index has no room for another inode, or name of one.
+    fn room_for_inode(&self) -> Result<(), Error> {
+        if self.index.has_room(INODE) {
+            Ok(())
+        } else {
+            Err(Error::NoSpace)
+        }
+    }
+
+    /// Changes the extents of `ino` by `change` and forgets those that are no longer.
+    fn change_extents(
+        &mut self,
+        ino: Ino,
+        now: Timespec,
+        change: impl FnOnce(&mut FileData) -> Vec<Extent>,
+    ) -> Result<(), Error> {
+        let data = self.image.tree.file_mut(ino, now)?;
+        let before = data.extents.len() as u64;
+        let dropped = change(data);
+        self.extents = self.extents - before + data.extents.len() as u64;
+        self.forget_extents(&dropped);
+        self.dirty_data.insert(ino);
+        self.weigh();
+        Ok(())
+    }
+
     /// Opens the store on `dev`, formatting an empty device and recovering after a crash.
     ///
     /// # Errors
@@ -690,6 +767,8 @@ impl<D: Device> Store<D> {
             active: 0,
             dirty_data: BTreeSet::new(),
             dirty_since: None,
+            extents: 0,
+            index: Held::default(),
         };
         for s in store.image.snapshots.values() {
             for name in [ckpt_name(s.at.generation), journal_name(s.at.generation)] {
@@ -698,6 +777,8 @@ impl<D: Device> Store<D> {
                 }
             }
         }
+        store.extents = store.image.tree.inodes.values().map(extents).sum();
+        store.weigh();
         store.collect_garbage()?;
         store.active = store
             .image
@@ -727,7 +808,7 @@ impl<D: Device> Store<D> {
         for name in names {
             dev.remove(name)?;
         }
-        let ckpt = encode_checkpoint(1, &image);
+        let ckpt = encode_checkpoint(1, &image)?;
         write_all(&mut dev, &ckpt_name(1), 0, &ckpt)?;
         dev.flush(&ckpt_name(1))?;
         write_all(&mut dev, &journal_name(1), 0, &journal_header(1))?;
@@ -737,7 +818,7 @@ impl<D: Device> Store<D> {
             generation: 1,
         };
         write_super(&mut dev, sup)?;
-        Ok(Self {
+        let mut store = Self {
             dev: ReadCache::new(dev),
             policy,
             image,
@@ -749,7 +830,11 @@ impl<D: Device> Store<D> {
             active: 1,
             dirty_data: BTreeSet::new(),
             dirty_since: None,
-        })
+            extents: 0,
+            index: Held::default(),
+        };
+        store.weigh();
+        Ok(store)
     }
 
     /// The device, for inspection.
@@ -858,15 +943,18 @@ impl<D: Device> Store<D> {
     }
 
     fn forget_inodes(&mut self, freed: Vec<(Ino, Inode<FileData>)>) -> Vec<Ino> {
-        freed
+        let freed = freed
             .into_iter()
             .map(|(ino, inode)| {
+                self.extents -= extents(&inode);
                 if let Body::File(data) = inode.body {
                     self.forget_extents(&data.extents);
                 }
                 ino
             })
-            .collect()
+            .collect();
+        self.weigh();
+        freed
     }
 
     fn emit_data(&mut self) {
@@ -949,7 +1037,7 @@ impl<D: Device> Store<D> {
         let generation = self.generation + 1;
         let ckpt = ckpt_name(generation);
         let journal = journal_name(generation);
-        let image = encode_checkpoint(generation, &self.image);
+        let image = encode_checkpoint(generation, &self.image)?;
         self.dev.truncate(&ckpt, 0)?;
         write_all(&mut self.dev, &ckpt, 0, &image)?;
         self.dev.flush(&ckpt)?;
@@ -1040,6 +1128,9 @@ impl<D: Device> Store<D> {
             }
             let record = Record::MovePack { from, moves };
             self.image.apply(&record)?;
+            // An extent that moved can come to be in two.
+            self.extents = self.image.tree.inodes.values().map(extents).sum();
+            self.weigh();
             self.log(&record);
         }
         self.image.recompute_live();
@@ -1215,6 +1306,7 @@ impl<D: Device> FileStore for Store<D> {
         node: NewInode,
         now: Timespec,
     ) -> Result<Ino, Error> {
+        self.room_for_inode()?;
         let ino = Ino(self.image.tree.next_ino);
         self.meta(MetaOp::Create {
             parent,
@@ -1233,8 +1325,10 @@ impl<D: Device> FileStore for Store<D> {
         linkable: bool,
         now: Timespec,
     ) -> Result<Ino, Error> {
+        self.room_for_inode()?;
         let ino = Ino(self.image.tree.next_ino);
         self.image.tree.tmpfile(dir, ino, &node, linkable, now)?;
+        self.weigh();
         Ok(ino)
     }
 
@@ -1242,6 +1336,7 @@ impl<D: Device> FileStore for Store<D> {
     /// created at its birth time under its first name, then restores the link's times on the
     /// directory and the inode; its data follows.
     fn link(&mut self, parent: Ino, name: &[u8], ino: Ino, now: Timespec) -> Result<(), Error> {
+        self.room_for_inode()?;
         let op = MetaOp::Link {
             parent,
             name: name.to_vec(),
@@ -1337,18 +1432,22 @@ impl<D: Device> FileStore for Store<D> {
             return Ok(());
         }
         off.checked_add(data.len() as u64).ok_or(Error::Invalid)?;
+        // The extents of a file are in one piece of memory, and there need not be one that large.
+        let pack = self.policy.pack_cap.saturating_sub(PACK_HEADER).max(1);
+        let most = data.len() as u64 / pack + 4;
+        if !self.index.has_room(most * EXTENT) {
+            return Err(Error::NoSpace);
+        }
+        if let Some(Body::File(file)) = self.image.tree.inodes.get_mut(&ino).map(|i| &mut i.body) {
+            let most = usize::try_from(most).map_err(|_| Error::NoSpace)?;
+            file.extents.try_reserve(most).map_err(|_| Error::NoSpace)?;
+        }
         let placed = self.append(off, data)?;
-        let dropped = self.image.tree.file_mut(ino, now)?.overwrite(&placed);
-        self.forget_extents(&dropped);
-        self.dirty_data.insert(ino);
-        Ok(())
+        self.change_extents(ino, now, |file| file.overwrite(&placed))
     }
 
     fn truncate(&mut self, ino: Ino, len: u64, now: Timespec) -> Result<(), Error> {
-        let dropped = self.image.tree.file_mut(ino, now)?.truncate(len);
-        self.forget_extents(&dropped);
-        self.dirty_data.insert(ino);
-        Ok(())
+        self.change_extents(ino, now, |file| file.truncate(len))
     }
 
     fn stored(&self, ino: Ino) -> Result<u64, Error> {
@@ -1376,10 +1475,7 @@ impl<D: Device> FileStore for Store<D> {
                 self.write(ino, from, &zeros, now)?;
             }
         }
-        let dropped = self.image.tree.file_mut(ino, now)?.remove(first, last);
-        self.forget_extents(&dropped);
-        self.dirty_data.insert(ino);
-        Ok(())
+        self.change_extents(ino, now, |file| file.remove(first, last))
     }
 
     fn retain(&mut self, ino: Ino) -> Result<(), Error> {
@@ -1389,6 +1485,10 @@ impl<D: Device> FileStore for Store<D> {
     fn release(&mut self, ino: Ino) -> Result<Vec<Ino>, Error> {
         let freed = self.image.tree.release(ino)?;
         Ok(self.forget_inodes(freed))
+    }
+
+    fn share(&mut self, pool: &Pool) {
+        self.index.share(pool);
     }
 
     fn usage(&self) -> Usage {

@@ -282,7 +282,9 @@ impl Cx<'_> {
             return Err(Errno::EFBIG);
         }
         let room = usize::try_from(MAX_FILE_BYTES.min(limit) - start).unwrap_or(usize::MAX);
-        let buf = &buf[..buf.len().min(room)];
+        // What fits in a full filesystem is written, and the next write fails.
+        let room = self.vfs.room(id, start, buf.len().min(room))?;
+        let buf = &buf[..room];
         self.vfs.write(id, start, buf, now)?;
         self.drop_file_privilege(id);
         Ok((start + buf.len() as u64, buf.len()))

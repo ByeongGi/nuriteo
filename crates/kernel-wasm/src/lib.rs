@@ -12,11 +12,10 @@
 //! (see `system_storage::HostDevice`): one module, so file bytes cross into the worker only at
 //! the device call.
 
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub mod driver;
+mod heap;
 pub mod host;
 
 use driver::{Driver, Outcome};
@@ -30,34 +29,6 @@ use system_core::storage::{Error as StoreError, Policy, Store};
 type BootDevice = system_core::storage::HostDevice;
 #[cfg(not(target_arch = "wasm32"))]
 type BootDevice = system_core::storage::MemDevice;
-
-/// Counts live heap bytes, so the host can measure what the store's index costs.
-struct CountingAllocator;
-
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-
-// SAFETY: forwards to the system allocator and only adds bookkeeping.
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        LIVE.fetch_add(layout.size(), Ordering::Relaxed);
-        // SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
-        // SAFETY: `ptr` came from `alloc` with this layout.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        LIVE.fetch_add(new_size, Ordering::Relaxed);
-        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
-        // SAFETY: the caller upholds `GlobalAlloc::realloc`'s contract.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 /// How [`kernel_boot`] ended; any status but [`BootStatus::Booted`] leaves its message in
 /// [`kernel_scratch`], [`kernel_scratch_len`] bytes long, and no kernel.
@@ -206,7 +177,7 @@ pub extern "C" fn kernel_sync() -> i32 {
 #[must_use]
 #[unsafe(no_mangle)]
 pub extern "C" fn kernel_heap_bytes() -> u32 {
-    count(LIVE.load(Ordering::Relaxed))
+    count(heap::live())
 }
 
 /// Byte length of the scratch buffer's current contents.

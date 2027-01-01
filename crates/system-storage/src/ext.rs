@@ -424,7 +424,12 @@ impl ExtImage {
         Ok(want)
     }
 
+    /// All of a directory or a symbolic link, which have no holes: one that says it is larger
+    /// than the image is not taken at its word.
     fn all(&self, inode: &Inode) -> Result<Vec<u8>, Error> {
+        if inode.size > self.data.len() as u64 {
+            return Err(corrupt("a size"));
+        }
         let mut data = vec![0; usize::try_from(inode.size).map_err(|_| corrupt("a size"))?];
         self.read_inode(inode, 0, &mut data)?;
         Ok(data)

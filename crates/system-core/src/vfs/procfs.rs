@@ -2424,7 +2424,7 @@ impl Walker<'_> {
                     spreads,
                     fstype: mount.fs.name(),
                     source: escaped(&mount.source),
-                    of_all: sealed.to_owned() + &self.proc_options(id),
+                    of_all: sealed.to_owned() + &self.proc_options(id) + &self.tmpfs_options(id),
                 })
             })
             .collect()
@@ -2501,6 +2501,39 @@ impl Walker<'_> {
         }
         if self.vfs.mount_ref(id).fs == super::Fs::Cgroup2 && self.tasks.cgroups.ns_delegate {
             out.push_str(",nsdelegate");
+        }
+        out
+    }
+
+    /// What the options of a tmpfs say that is not so without any, as Linux
+    /// `shmem_show_options`.
+    fn tmpfs_options(&self, id: MountId) -> String {
+        let owner = self.vfs.mount_entry(self.vfs.owner(id));
+        let mut out = String::new();
+        let Some((perm, uid, gid)) = owner.made else {
+            return out;
+        };
+        let Some(limits) = self.vfs.limits(id) else {
+            return out;
+        };
+        let usual = self.vfs.memory.limits();
+        if limits.blocks != usual.blocks {
+            let kib = limits.blocks.unwrap_or(0) * (system_storage::BLOCK / 1024);
+            write!(out, ",size={kib}k").expect("write to string");
+        }
+        if limits.inodes != usual.inodes {
+            let inodes = limits.inodes.unwrap_or(0);
+            write!(out, ",nr_inodes={inodes}").expect("write to string");
+        }
+        if perm != 0o1777 && owner.fs != Fs::Devtmpfs {
+            write!(out, ",mode={perm:03o}").expect("write to string");
+        }
+        let space = &self.cred.user_ns;
+        if uid != 0 {
+            write!(out, ",uid={}", space.uid(uid)).expect("write to string");
+        }
+        if gid != 0 {
+            write!(out, ",gid={}", space.gid(gid)).expect("write to string");
         }
         out
     }

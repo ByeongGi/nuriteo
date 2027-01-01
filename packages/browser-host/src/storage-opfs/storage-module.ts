@@ -63,13 +63,21 @@ function guarded<T extends number | bigint>(
   }
 }
 
+/**
+ * An address in a module's memory, or a number of bytes of it. An `i32` comes to JavaScript with
+ * a sign, so without this what lies above 2 GiB has a negative address.
+ */
+export function unsigned(value: number): number {
+  return value >>> 0;
+}
+
 /** The `storage_device` import module a wasm store calls `device` through; `onError` sees each failure before it becomes an error code. */
 export function deviceImports(
   device: StorageDevice,
   memory: () => WebAssembly.Memory,
   onError: (error: unknown) => void
 ): WebAssembly.ModuleImports {
-  const bytes = (ptr: number, len: number) => new Uint8Array(memory().buffer, ptr, len);
+  const bytes = (ptr: number, len: number) => new Uint8Array(memory().buffer, unsigned(ptr), len);
   const name = (ptr: number, len: number) => decoder.decode(bytes(ptr, len));
   const code = (call: () => number) => guarded((c) => c, onError, call);
   const done = (call: () => void) =>
@@ -133,7 +141,7 @@ export class StorageStore {
   }
 
   get heapBytes(): number {
-    return this.exports.st_heap_bytes();
+    return unsigned(this.exports.st_heap_bytes());
   }
 
   open(packCap = 0): void {
@@ -190,7 +198,7 @@ export class StorageStore {
   }
 
   private args(first: Uint8Array, rest: Uint8Array = new Uint8Array(0)): number {
-    const ptr = this.exports.st_buffer(first.length + rest.length);
+    const ptr = unsigned(this.exports.st_buffer(first.length + rest.length));
     const view = new Uint8Array(this.exports.memory.buffer, ptr, first.length + rest.length);
     view.set(first);
     view.set(rest, first.length);
@@ -198,7 +206,7 @@ export class StorageStore {
   }
 
   private buffer(len = this.exports.st_buffer_len()): Uint8Array {
-    return new Uint8Array(this.exports.memory.buffer, this.exports.st_buffer(0), len);
+    return new Uint8Array(this.exports.memory.buffer, unsigned(this.exports.st_buffer(0)), len);
   }
 
   private text(): string {

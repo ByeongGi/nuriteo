@@ -1031,3 +1031,26 @@ fn holes_are_the_layers_and_stay_in_a_copy() {
     assert_eq!(m.raw(nr::FALLOCATE, &[fd, KEEP_SIZE, 0, 8192]), 0);
     assert_eq!(size(&mut m, "/o/u/far"), (FAR + 4, 24));
 }
+
+#[test]
+fn a_file_is_not_copied_into_a_full_layer() {
+    let mut m = Machine::new();
+    let root = m.root;
+    m.put("/o/l1/big", &"x".repeat(100_000));
+    m.put("/o/l1/small", "small");
+    assert_eq!(
+        m.mount_as(root, ["none", "/o/u", "tmpfs"], 0, "size=64k"),
+        0
+    );
+    m.dirs(&["/o/u/u", "/o/u/w"]);
+    assert_eq!(
+        m.overlay("lowerdir=/o/l1,upperdir=/o/u/u,workdir=/o/u/w"),
+        0
+    );
+    assert_eq!(m.open("/o/m/big", open::O_WRONLY), errno(Errno::ENOSPC));
+    assert!(!m.has("/o/u/u/big"));
+    // What was copied of it is given back, and there is room for a small one.
+    let fd = m.open("/o/m/small", open::O_WRONLY);
+    assert!(fd >= 0);
+    assert!(m.has("/o/u/u/small"));
+}

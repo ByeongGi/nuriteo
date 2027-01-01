@@ -502,9 +502,7 @@ impl Vfs {
             return Err(Errno::EIO);
         }
         let name = [overlay.prefix, name].concat();
-        let all = self.xattrs.entry(self.canon(real)).or_default();
-        all.insert(name, value.to_vec());
-        Ok(())
+        self.keep_xattr(self.canon(real), &name, value)
     }
 
     fn is_opaque(&self, overlay: &Overlay, real: InodeId) -> bool {
@@ -1049,8 +1047,8 @@ impl Vfs {
             .into_iter()
             .filter(|(name, _)| overlay.unescaped(name.clone()).is_some())
             .collect();
-        if !kept.is_empty() {
-            self.xattrs.insert(self.canon(real), kept);
+        for (name, value) in &kept {
+            self.keep_xattr(self.canon(real), name, value)?;
         }
         if attr.is_dir() || attr.nlink == 1 {
             self.mark_origin(overlay, real, lower);
@@ -1490,17 +1488,11 @@ impl Vfs {
             None => (self.canon(id), name.to_vec()),
         };
         let id = self.canon(id);
-        let all = self.xattrs.entry(id).or_default();
         match value {
-            Some(value) => {
-                all.insert(name, value.to_vec());
-            }
+            Some(value) => self.keep_xattr(id, &name, value)?,
             None => {
-                all.remove(&name);
+                self.drop_xattr(id, &name);
             }
-        }
-        if all.is_empty() {
-            self.xattrs.remove(&id);
         }
         Ok(())
     }
