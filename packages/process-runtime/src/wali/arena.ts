@@ -7,6 +7,7 @@ const WASM_PAGE = 65_536;
 
 /** The wasm memory the arena lives in; lengths and addresses are in bytes. */
 export type ArenaMemory = {
+  /** The size now, what other threads grew it by included; the other methods reach that far from then on. */
   size(): number;
   /** Grows by `pages` wasm pages; false when the memory is at its limit. */
   grow(pages: number): boolean;
@@ -79,6 +80,8 @@ export class Arena {
     while (Atomics.compareExchange(this.#state, LOCK, 0, 1) !== 0) Atomics.wait(this.#state, LOCK, 1, 10);
     try {
       const words = this.#words;
+      // Pages that other threads grew the memory by may be zeroed or moved below.
+      this.#memory.size();
       this.#top = words[TOP] ?? 0;
       this.#high = words[HIGH] ?? 0;
       this.#seen = words[SEEN] ?? 0;
