@@ -9,6 +9,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use crate::network_gateway::GatewayConfig;
 use crate::save::CleanupWorkerPolicy;
 pub use instance_settings::{
     BootstrapSettingOrigin, INSTANCE_SETTING_DEFINITIONS, INSTANCE_SETTING_REGISTRY_VERSION,
@@ -26,6 +27,8 @@ pub struct Config {
     pub server: ServerConfig,
     pub public: PublicConfig,
     pub cleanup: CleanupConfig,
+    /// Absent unless the operator turned the network gateway on.
+    pub network_gateway: Option<GatewayConfig>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

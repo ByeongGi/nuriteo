@@ -617,3 +617,78 @@ fn strict_registry_accepts_backup_and_isolated_restore_inputs() {
 
     assert!(report.warnings.is_empty());
 }
+
+#[test]
+fn network_gateway_is_off_unless_enabled_with_a_rule() {
+    const URL: (&str, &str) = (EXTERNAL_URL, "http://127.0.0.1:3000");
+    let load = |entries: &[(&str, &str)]| {
+        let entries: Vec<_> = [URL].iter().chain(entries).copied().collect();
+        load(&entries, &TestFiles::default()).map(|report| report.config.network_gateway)
+    };
+    assert_eq!(load(&[]).unwrap(), None);
+    assert_eq!(
+        load(&[(NETWORK_GATEWAY_ALLOW, "public:443")]).unwrap(),
+        None
+    );
+    let invalid = |entries: &[(&str, &str)]| match load(entries).unwrap_err() {
+        ConfigError::Invalid { name, .. } => name,
+        other => panic!("unexpected error {other}"),
+    };
+    assert_eq!(
+        invalid(&[(NETWORK_GATEWAY_ENABLED, "true")]),
+        NETWORK_GATEWAY_ALLOW
+    );
+    assert_eq!(
+        invalid(&[(NETWORK_GATEWAY_ALLOW, "public:443, everything")]),
+        NETWORK_GATEWAY_ALLOW,
+        "a mistake shows while the gateway is off"
+    );
+    assert_eq!(
+        invalid(&[(NETWORK_GATEWAY_DENY, "0.0.0.0/0:*")]),
+        NETWORK_GATEWAY_DENY
+    );
+    assert_eq!(
+        invalid(&[(NETWORK_GATEWAY_CONNECTIONS, "0")]),
+        NETWORK_GATEWAY_CONNECTIONS
+    );
+    let gateway = load(&[
+        (NETWORK_GATEWAY_ENABLED, "true"),
+        (NETWORK_GATEWAY_ALLOW, "public:443, *.example.com:80"),
+        (NETWORK_GATEWAY_DENY, "evil.example:*"),
+        (NETWORK_GATEWAY_CONNECTIONS, "8"),
+        (NETWORK_GATEWAY_HOURLY_MIB, "2"),
+    ])
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        gateway.policy,
+        crate::network_gateway::Policy::parse(
+            ["public:443", "*.example.com:80"],
+            ["evil.example:*"]
+        )
+        .unwrap()
+    );
+    assert_eq!(gateway.limits.connections_per_user, 8);
+    assert_eq!(gateway.limits.bytes_per_hour, 2 * 1024 * 1024);
+}
+
+#[test]
+fn network_gateway_reads_its_rules_from_toml() {
+    let files = TestFiles(BTreeMap::from([(
+        "/etc/nuriteo.toml".to_owned(),
+        b"[network_gateway]\nenabled = true\nallow = [\"public:443\", \"10.0.0.0/8:22\"]\n"
+            .to_vec(),
+    )]));
+    let report = load(
+        &[
+            (EXTERNAL_URL, "http://127.0.0.1:3000"),
+            (CONFIG_FILE, "/etc/nuriteo.toml"),
+        ],
+        &files,
+    )
+    .unwrap();
+    assert_eq!(
+        report.config.network_gateway.unwrap().policy,
+        crate::network_gateway::Policy::parse(["public:443", "10.0.0.0/8:22"], []).unwrap()
+    );
+}
