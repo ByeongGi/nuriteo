@@ -12,7 +12,7 @@ mod seed;
 pub(crate) mod watch;
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
 
 use system_storage::{FileStore, Ino, MemStore, NewInode, NodeKind, RenameMode, SetAttr};
@@ -65,6 +65,7 @@ pub(crate) enum Backing {
 
 /// `f_type` of ext2, ext3 and ext4.
 const EXT_SUPER_MAGIC: i64 = 0xef53;
+const MQUEUE_MAGIC: i64 = 0x1980_0202;
 
 /// The filesystem a mount shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +81,8 @@ pub(crate) enum Fs {
     Proc,
     /// `/sys`: the files that say how many CPUs there are.
     Sysfs,
+    /// The POSIX message queues of an IPC namespace, where `mount` puts them.
+    Mqueue,
     /// pipefs: the inodes of pipes; never mounted on a path.
     Pipefs,
     /// anon_inodefs: the inode epoll and eventfd files share; never mounted on a path.
@@ -100,6 +103,7 @@ impl Fs {
                 magic::SYSFS_MAGIC,
                 statfs::ST_NOSUID | statfs::ST_NODEV | statfs::ST_NOEXEC | statfs::ST_RELATIME,
             ),
+            Self::Mqueue => (MQUEUE_MAGIC, statfs::ST_RELATIME),
             Self::Memfs(Backing::Storage) => (magic::TMPFS_MAGIC, statfs::ST_RELATIME),
             // The devices are there to be opened.
             Self::Devtmpfs => (magic::TMPFS_MAGIC, statfs::ST_NOSUID | statfs::ST_RELATIME),
@@ -124,6 +128,7 @@ impl Fs {
             Self::Ext(name) => name,
             Self::Proc => "proc",
             Self::Sysfs => "sysfs",
+            Self::Mqueue => "mqueue",
             Self::Pipefs => "pipefs",
             Self::AnonInodefs => "anon_inodefs",
             Self::Sockfs => "sockfs",
@@ -165,6 +170,9 @@ pub(crate) struct Mount {
     held: u64,
     /// Whether `mount` put it there after the kernel started; only such a mount is taken away.
     added: bool,
+    /// Whether it came from a mount namespace of more privilege than the one it is in: its
+    /// flags are not loosened there.
+    pub(crate) foreign: bool,
     /// The `ST_*` flags of the mount: read-only, and what it does not let its files be.
     pub(crate) flags: i64,
     /// The file or loop device its filesystem is in, for a filesystem in an image.
@@ -290,14 +298,15 @@ impl Attr {
     /// Whether `cred` may do `want`. `CAP_DAC_OVERRIDE` reads and writes anything, searches
     /// any directory, and executes a file that anyone may execute; `CAP_DAC_READ_SEARCH`
     /// reads anything and searches any directory.
-    pub(crate) fn permits(&self, cred: Cred, want: u32) -> bool {
-        if cred.can(cap::DAC_OVERRIDE)
+    pub(crate) fn permits(&self, cred: &Cred, want: u32) -> bool {
+        let can = |cap| cred.can_over(self.uid, self.gid, cap);
+        if can(cap::DAC_OVERRIDE)
             && (want & MAY_EXEC == 0 || self.is_dir() || self.perm & 0o111 != 0)
         {
             return true;
         }
         let searches = if self.is_dir() { MAY_EXEC } else { 0 };
-        if cred.can(cap::DAC_READ_SEARCH) && want & !(MAY_READ | searches) == 0 {
+        if can(cap::DAC_READ_SEARCH) && want & !(MAY_READ | searches) == 0 {
             return true;
         }
         let granted = if cred.uid == self.uid {
@@ -477,6 +486,8 @@ pub(crate) struct Vfs {
     mounts: Vec<Mount>,
     /// Mountpoint directories and the mount covering each.
     covered: BTreeMap<InodeId, MountId>,
+    /// The mountpoints whose mounts stay: a copy made for less privileged eyes.
+    locked: BTreeSet<InodeId>,
     /// Wall-clock time the kernel booted.
     pub(crate) boot: Timespec,
     anon: anon::AnonInodes,
@@ -503,6 +514,8 @@ pub(crate) struct Vfs {
     pub(crate) owners: Vec<Owner>,
     /// The POSIX message queues by name.
     /// The POSIX message queues, by the IPC namespace they are in and their name.
+    /// The IPC namespaces that ended while their message queues are mounted.
+    pub(crate) ended_queues: BTreeSet<u64>,
     pub(crate) mqueues: BTreeMap<(u64, Vec<u8>), Rc<RefCell<crate::file::mqueue::Mqueue>>>,
     /// The wall clock as programs set it.
     pub(crate) clock: crate::time::WallClock,
@@ -555,6 +568,7 @@ impl Vfs {
         let mut vfs = Self {
             mounts: Vec::new(),
             covered: BTreeMap::new(),
+            locked: BTreeSet::new(),
             boot: now,
             anon: anon::AnonInodes::default(),
             pipefs: Self::ROOT_MOUNT,
@@ -568,6 +582,7 @@ impl Vfs {
             locks: locks::Locks::default(),
             fifos: BTreeMap::new(),
             owners: Vec::new(),
+            ended_queues: BTreeSet::new(),
             mqueues: BTreeMap::new(),
             clock: crate::time::WallClock::default(),
             files: Rc::new(()),
@@ -621,6 +636,7 @@ impl Vfs {
             top_of: None,
             held: 0,
             added: false,
+            foreign: false,
             flags: fs.statfs_kind().1,
             image: None,
         });
@@ -688,6 +704,9 @@ impl Vfs {
         let Some(at) = self.covers(root) else {
             return Err(Errno::EINVAL);
         };
+        if self.is_locked(at) {
+            return Err(Errno::EINVAL);
+        }
         let id = self.mount_of(root);
         let mount = &self.mounts[index(id)];
         // The mount's own hold on its root is the one that is always there.
@@ -750,8 +769,8 @@ impl Vfs {
                 let root = ProcNode::Fixed(procfs::Fixed::sys_root());
                 self.push_mount(fs, Vnode::Proc(root), None)
             }
-            Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => {
-                unreachable!("pseudo filesystems have no mountpoint")
+            Fs::Mqueue | Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => {
+                unreachable!("not mounted this way")
             }
         };
         self.acquire(Vnode::Inode(at));
@@ -767,7 +786,7 @@ impl Vfs {
     /// The errno creating the node failed with.
     pub(crate) fn new_pty(
         &mut self,
-        cred: Cred,
+        cred: &Cred,
         now: Timespec,
         build: impl FnOnce(u32, InodeId) -> Pty,
     ) -> Result<Rc<RefCell<Pty>>, Errno> {
@@ -777,7 +796,7 @@ impl Vfs {
         let (dir, _) = seed::parent(self, "/dev/pts/x")?;
         let owner = Cred {
             gid: TTY_GROUP,
-            ..cred
+            ..cred.clone()
         };
         let number = DevNumber {
             major: PTS_MAJOR,
@@ -788,7 +807,7 @@ impl Vfs {
             index.to_string().into_bytes(),
             Kind::CharDev(number),
             0o620,
-            owner,
+            &owner,
             now,
         )?;
         let pty = Rc::new(RefCell::new(build(index, node)));
@@ -836,7 +855,7 @@ impl Vfs {
             .mounts
             .iter()
             .position(|mount| mount.fs == fs)
-            .expect("/proc and /sys are mounted at boot");
+            .expect("each is made at boot");
         MountId(u32::try_from(index).expect("few mounts"))
     }
 
@@ -846,7 +865,12 @@ impl Vfs {
             Vnode::Proc(ProcNode::Fixed(fixed)) if fixed.in_sys() => {
                 self.synthesized_mount(Fs::Sysfs)
             }
-            Vnode::Proc(ProcNode::Cgroup(..)) => self.synthesized_mount(Fs::Sysfs),
+            Vnode::Proc(ProcNode::Cgroup(..) | ProcNode::Interface(..)) => {
+                self.synthesized_mount(Fs::Sysfs)
+            }
+            Vnode::Proc(ProcNode::Queues(ns) | ProcNode::Queue(ns, _)) => self
+                .queues_mount(ns)
+                .expect("the directory is reached through its mount"),
             Vnode::Proc(_) => self.synthesized_mount(Fs::Proc),
             Vnode::Anon(AnonNode::Pipe(_)) => self.pipefs,
             Vnode::Anon(AnonNode::Socket(_)) => self.sockfs,
@@ -858,20 +882,65 @@ impl Vfs {
         self.covered.contains_key(&id)
     }
 
-    /// Returns the root of the mount covering `node`, or `node` when nothing covers it.
+    /// Returns the root of the mount covering `node`, the last one where mounts are stacked, or
+    /// `node` when nothing covers it.
     fn cross(&self, node: Vnode) -> Vnode {
-        match node {
-            Vnode::Inode(id) => self
-                .covered
-                .get(&id)
-                .map_or(node, |mount| self.mounts[index(*mount)].root),
-            Vnode::Proc(_) | Vnode::Anon(_) => node,
+        let mut at = node;
+        while let Vnode::Inode(id) = at
+            && let Some(mount) = self.covered.get(&id)
+        {
+            at = self.mounts[index(*mount)].root;
         }
+        at
+    }
+
+    /// The mount of the message queues of the IPC namespace `ns`, made when they were first
+    /// mounted.
+    fn queues_mount(&self, ns: u64) -> Option<MountId> {
+        let root = Vnode::Proc(ProcNode::Queues(ns));
+        self.mounts()
+            .find(|(_, mount)| mount.root == root)
+            .map(|(id, _)| id)
+    }
+
+    /// Mounts the message queues of the IPC namespace `ns` on the directory `at`.
+    pub(crate) fn mount_queues(&mut self, ns: u64, at: InodeId) {
+        let id = self.queues_mount(ns).unwrap_or_else(|| {
+            self.push_mount(Fs::Mqueue, Vnode::Proc(ProcNode::Queues(ns)), None);
+            self.queues_mount(ns).expect("made just now")
+        });
+        self.mount_at_too(id, at);
+    }
+
+    /// The IPC namespace `ns` ended: its queues go, or where they are mounted stay to be seen
+    /// until they are not, and no more are made.
+    pub(crate) fn end_queues(&mut self, ns: u64) {
+        let mounted = self
+            .queues_mount(ns)
+            .is_some_and(|id| !self.mounts[index(id)].also.is_empty());
+        if mounted {
+            self.ended_queues.insert(ns);
+        } else {
+            self.ended_queues.remove(&ns);
+            self.mqueues.retain(|(of, _), _| *of != ns);
+        }
+    }
+
+    /// The mounts with no inodes of their own: `/proc`, `/sys` and those of message queues.
+    fn synthesized(&self) -> Vec<MountId> {
+        self.mounts()
+            .filter(|(_, mount)| matches!(mount.root, Vnode::Proc(_)))
+            .map(|(id, _)| id)
+            .collect()
     }
 
     /// Mounts `/proc` or `/sys` (`fs`) on the directory `at` as well.
     pub(crate) fn mount_also(&mut self, fs: Fs, at: InodeId) {
-        let id = self.synthesized_mount(fs);
+        self.mount_at_too(self.synthesized_mount(fs), at);
+    }
+
+    /// Shows the mount `id`, which has no inodes of its own, on the directory `at` as well.
+    pub(crate) fn mount_at_too(&mut self, id: MountId, at: InodeId) {
         self.acquire(Vnode::Inode(at));
         self.covered.insert(at, id);
         self.mounts[index(id)].also.push(at);
@@ -890,7 +959,36 @@ impl Vfs {
         also.remove(found);
         self.covered.remove(&at);
         self.release(Vnode::Inode(at));
+        if let Vnode::Proc(ProcNode::Queues(ns)) = self.mounts[index(id)].root
+            && self.ended_queues.contains(&ns)
+        {
+            self.end_queues(ns);
+        }
         true
+    }
+
+    /// The number the mount `id` goes by in `/proc/<pid>/mountinfo` and for `statx`. There is no
+    /// 0, and 1 is what the root of everything is on.
+    pub(crate) fn mount_number(id: MountId) -> u64 {
+        u64::from(id.0) + 2
+    }
+
+    /// The path of `root`, the root of a mount, in the filesystem it is a directory of.
+    pub(crate) fn root_in_store(&self, root: Vnode) -> Vec<u8> {
+        let mut names = Vec::new();
+        let mut at = root.inode();
+        while let Some(id) = at
+            && id.ino != Ino::ROOT
+            && let Some((parent, name)) = self.links(id).into_iter().next()
+        {
+            names.push(name);
+            at = Some(parent);
+        }
+        if names.is_empty() {
+            return b"/".to_vec();
+        }
+        let parts = names.iter().rev();
+        parts.flat_map(|name| [b"/", &name[..]].concat()).collect()
     }
 
     /// Every directory the mount whose root is `node` is on, the first one first; none for a
@@ -960,7 +1058,7 @@ impl Vfs {
     /// A mount of the directory `source` that is on no directory.
     fn bind_apart(&mut self, source: InodeId) -> MountId {
         let from = &self.mounts[index(source.mount)];
-        let (fs, dev, flags) = (from.fs, from.dev, from.flags);
+        let (fs, dev, flags, foreign) = (from.fs, from.dev, from.flags, from.foreign);
         let shares = Some(self.owner(source.mount));
         let id = MountId(u32::try_from(self.mounts.len()).expect("few mounts"));
         let root = Vnode::Inode(InodeId {
@@ -978,6 +1076,7 @@ impl Vfs {
             top_of: None,
             held: 0,
             added: true,
+            foreign,
             flags,
             image: None,
         });
@@ -988,13 +1087,20 @@ impl Vfs {
     /// A copy of the mounts of a namespace, for the new mount namespace `ns`: a mount of the
     /// root directory `root`, and of everything mounted under it. Each mount that has a copy
     /// is returned with the copy, the root first.
-    pub(crate) fn copy_namespace(&mut self, root: InodeId, ns: u64) -> Vec<(MountId, MountId)> {
+    ///
+    /// With `lock` the new namespace is one of less privilege: what is mounted in it stays
+    /// where it is, as it may hide what is under it.
+    pub(crate) fn copy_namespace(
+        &mut self,
+        root: InodeId,
+        ns: u64,
+        lock: bool,
+    ) -> Vec<(MountId, MountId)> {
         let top = self.bind_apart(root);
         self.mounts[index(top)].top_of = Some(ns);
         let copies = self.bind_below(root, top);
         // `/proc` and `/sys` are where they were.
-        for fs in [Fs::Proc, Fs::Sysfs] {
-            let id = self.synthesized_mount(fs);
+        for id in self.synthesized() {
             let mount = &self.mounts[index(id)];
             let points: Vec<InodeId> = mount
                 .mountpoint
@@ -1004,8 +1110,8 @@ impl Vfs {
                 .collect();
             for point in points {
                 if let Some((_, copy)) = copies.iter().find(|(copied, _)| *copied == point.mount) {
-                    self.mount_also(
-                        fs,
+                    self.mount_at_too(
+                        id,
                         InodeId {
                             mount: *copy,
                             ino: point.ino,
@@ -1014,7 +1120,24 @@ impl Vfs {
                 }
             }
         }
+        if lock {
+            let made: Vec<MountId> = copies.iter().map(|(_, copy)| *copy).collect();
+            for id in &made {
+                self.mounts[index(*id)].foreign = true;
+            }
+            let points = self
+                .covered
+                .keys()
+                .filter(|point| made.contains(&point.mount));
+            let points: Vec<InodeId> = points.copied().collect();
+            self.locked.extend(points);
+        }
         copies
+    }
+
+    /// Whether what is mounted on the directory `at` has to stay there.
+    pub(crate) fn is_locked(&self, at: InodeId) -> bool {
+        self.locked.contains(&at)
     }
 
     /// The mounts that are in the tree of the mount `top`: itself and those mounted in it.
@@ -1052,8 +1175,7 @@ impl Vfs {
     /// Takes the mounts of `tree` away from the directories they are on, and `/proc` and
     /// `/sys` from the directories of those mounts. `tree` is as [`Vfs::tree`] gives it.
     fn detach(&mut self, tree: Vec<MountId>, now: Timespec) {
-        for fs in [Fs::Proc, Fs::Sysfs] {
-            let id = self.synthesized_mount(fs);
+        for id in self.synthesized() {
             let points = self.mounts[index(id)].also.clone();
             for point in points
                 .into_iter()
@@ -1062,6 +1184,7 @@ impl Vfs {
                 self.unmount_also(point);
             }
         }
+        self.locked.retain(|point| !tree.contains(&point.mount));
         // The deepest first, so that each is in use by nothing when its turn comes.
         for id in tree.into_iter().rev() {
             let mount = &mut self.mounts[index(id)];
@@ -1108,6 +1231,9 @@ impl Vfs {
     ) -> Result<(), Errno> {
         let (old, new) = (self.mount_of(old_root), self.mount_of(new_root));
         let at = self.covers(new_root).ok_or(Errno::EINVAL)?;
+        if self.is_locked(at) {
+            return Err(Errno::EINVAL);
+        }
         if self.mounts[index(old)].top_of != Some(ns) || self.mounts[index(old)].root != old_root {
             return Err(Errno::EINVAL);
         }
@@ -1130,7 +1256,8 @@ impl Vfs {
     }
 
     /// [`Vfs::bind`], and the stored filesystems mounted under `source` bound at the same
-    /// places under `at`, as `MS_REC` asks. `/proc` and `/sys` are not: they are mounted once.
+    /// places under `at`, as `MS_REC` asks. `/proc` and `/sys` are not: each is one mount with
+    /// one set of flags, and who binds a tree makes the copy read-only next.
     pub(crate) fn bind_tree(&mut self, source: InodeId, at: InodeId) {
         let top = self.bind(source, at);
         self.bind_below(source, top);
@@ -1185,6 +1312,9 @@ impl Vfs {
     /// that mount.
     pub(crate) fn move_mount(&mut self, root: Vnode, at: InodeId) -> Result<(), Errno> {
         let old = self.covers(root).ok_or(Errno::EINVAL)?;
+        if self.is_locked(old) {
+            return Err(Errno::EINVAL);
+        }
         let id = self.mount_of(root);
         if !self.mounts[index(id)].added || at.mount == id {
             return Err(Errno::EINVAL);
@@ -1295,14 +1425,21 @@ impl Vfs {
         node.inode().ok_or(Errno::EACCES)
     }
 
-    pub(crate) fn mem_parent(&self, dir: InodeId) -> InodeId {
-        InodeId {
-            mount: dir.mount,
-            ino: self
-                .store(dir.mount)
-                .parent(dir.ino)
-                .expect("mem_parent takes a directory"),
+    /// The directory above `node`: `..` of a directory, and for a file, which another may be
+    /// mounted on, the first one that has a name for it.
+    pub(crate) fn mem_parent(&self, node: InodeId) -> InodeId {
+        if let Ok(ino) = self.store(node.mount).parent(node.ino) {
+            let mount = node.mount;
+            return InodeId { mount, ino };
         }
+        let named = self.links(node).into_iter().next();
+        named.map_or_else(
+            || InodeId {
+                mount: node.mount,
+                ino: Ino::ROOT,
+            },
+            |(dir, _)| dir,
+        )
     }
 
     pub(crate) fn entry(&self, dir: InodeId, name: &[u8]) -> Option<InodeId> {
@@ -1361,14 +1498,17 @@ impl Vfs {
     /// them. In a set-group-ID directory it is of the directory's group, and a directory there
     /// is set-group-ID itself; a file its group can execute is that only when whoever makes
     /// it is in the group.
-    fn group_of_new(&self, parent: InodeId, dir: bool, perm: u32, cred: Cred) -> (u32, u32) {
+    fn group_of_new(&self, parent: InodeId, dir: bool, perm: u32, cred: &Cred) -> (u32, u32) {
         let above = self.inode_attr(parent);
         if above.perm & mode::S_ISGID == 0 {
             return (cred.gid, perm);
         }
         let perm = if dir {
             perm | mode::S_ISGID
-        } else if perm & mode::S_ISGID != 0 && !cred.in_group(above.gid) && !cred.can(cap::FSETID) {
+        } else if perm & mode::S_ISGID != 0
+            && !cred.in_group(above.gid)
+            && !cred.can_over(above.uid, above.gid, cap::FSETID)
+        {
             perm & !mode::S_ISGID
         } else {
             perm
@@ -1386,7 +1526,7 @@ impl Vfs {
         name: Vec<u8>,
         kind: Kind,
         perm: u32,
-        cred: Cred,
+        cred: &Cred,
         now: Timespec,
     ) -> Result<InodeId, Errno> {
         let isdir = if kind == Kind::Dir {
@@ -1421,7 +1561,7 @@ impl Vfs {
         &mut self,
         dir: InodeId,
         perm: u32,
-        cred: Cred,
+        cred: &Cred,
         linkable: bool,
         now: Timespec,
     ) -> Result<InodeId, Errno> {
@@ -1699,7 +1839,7 @@ fn index(id: MountId) -> usize {
 
 /// Read-only view for resolving paths as one process: the namespace plus the process table
 /// that `/proc` shows.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Walker<'a> {
     pub(crate) vfs: &'a Vfs,
     pub(crate) tasks: &'a Tasks,
@@ -1723,9 +1863,11 @@ impl Walker<'_> {
             && let Vnode::Proc(proc) = node
             && proc.is_setting()
         {
-            return self.cred.uid == 0 && proc.changes().is_some();
+            return Some(self.cred.uid) == self.cred.root()
+                && self.owns_setting(proc)
+                && proc.changes().is_some();
         }
-        self.attr(node).permits(self.cred, want)
+        self.attr(node).permits(&self.cred, want)
     }
 
     fn require(&self, node: Vnode, want: u32) -> Result<(), Errno> {
@@ -1790,7 +1932,7 @@ impl Walker<'_> {
     }
 
     /// Whether `node` is at or below the root of this walk.
-    pub(super) fn is_inside(&self, node: Vnode) -> bool {
+    pub(crate) fn is_inside(&self, node: Vnode) -> bool {
         let mut at = node;
         loop {
             if at == self.root {
@@ -2081,7 +2223,7 @@ mod tests {
                 b"f".to_vec(),
                 Kind::File,
                 0o644,
-                Cred::USER,
+                &Cred::USER,
                 NOW,
             )
             .unwrap();
@@ -2096,10 +2238,17 @@ mod tests {
     fn removed_directory_keeps_its_parent_until_freed() {
         let mut vfs = boot();
         let outer = vfs
-            .create(root(&vfs), b"a".to_vec(), Kind::Dir, 0o755, Cred::USER, NOW)
+            .create(
+                root(&vfs),
+                b"a".to_vec(),
+                Kind::Dir,
+                0o755,
+                &Cred::USER,
+                NOW,
+            )
             .unwrap();
         let inner = vfs
-            .create(outer, b"b".to_vec(), Kind::Dir, 0o755, Cred::USER, NOW)
+            .create(outer, b"b".to_vec(), Kind::Dir, 0o755, &Cred::USER, NOW)
             .unwrap();
         vfs.acquire(Vnode::Inode(inner));
         vfs.remove_entry(outer, b"b", NOW).unwrap();

@@ -7,6 +7,7 @@
 use super::{Cx, SysResult, count};
 use crate::abi::{Errno, Timespec, rlimit};
 use crate::task::caps::cap;
+use crate::task::userns::IdKind;
 use crate::task::{Pid, TaskId};
 
 const PRIO_PROCESS: i32 = 0;
@@ -135,7 +136,14 @@ impl Cx<'_> {
                 .tasks
                 .group(if who == 0 { me.pgid } else { Pid::new(who) }),
             PRIO_USER => {
-                let uid = if who == 0 { me.cred.uid } else { who };
+                let uid = if who == 0 {
+                    me.cred.uid
+                } else {
+                    me.cred
+                        .user_ns
+                        .known(IdKind::User, who)
+                        .ok_or(Errno::EINVAL)?
+                };
                 self.tasks
                     .processes()
                     .filter(|process| process.cred.uid == uid && !process.is_zombie())
@@ -187,8 +195,11 @@ impl Cx<'_> {
             let Some(process) = self.tasks.get_mut(pid) else {
                 continue;
             };
-            let theirs = process.cred;
-            if !me.can(cap::SYS_NICE) && me.uid != theirs.uid && me.uid != theirs.ruid {
+            let theirs = &process.cred;
+            if !me.can_in(&theirs.user_ns, cap::SYS_NICE)
+                && me.uid != theirs.uid
+                && me.uid != theirs.ruid
+            {
                 return Err(Errno::EPERM);
             }
             process.ioprio = kept;
@@ -236,8 +247,11 @@ impl Cx<'_> {
             let Some(process) = self.tasks.get_mut(pid) else {
                 continue;
             };
-            let theirs = process.cred;
-            if !me.can(cap::SYS_NICE) && me.uid != theirs.uid && me.uid != theirs.ruid {
+            let theirs = &process.cred;
+            if !me.can_in(&theirs.user_ns, cap::SYS_NICE)
+                && me.uid != theirs.uid
+                && me.uid != theirs.ruid
+            {
                 result = Err(Errno::EPERM);
             } else if !me.can(cap::SYS_NICE) && nice < process.nice && nice < floor {
                 result = Err(Errno::EACCES);
@@ -267,9 +281,12 @@ impl Cx<'_> {
             .tasks
             .pid_of(task)
             .and_then(|pid| self.tasks.get(pid))
-            .map(|process| process.cred)
+            .map(|process| &process.cred)
             .ok_or(Errno::ESRCH)?;
-        if me.can(cap::SYS_NICE) || me.uid == theirs.uid || me.uid == theirs.ruid {
+        if me.can_in(&theirs.user_ns, cap::SYS_NICE)
+            || me.uid == theirs.uid
+            || me.uid == theirs.ruid
+        {
             Ok(())
         } else {
             Err(Errno::EPERM)

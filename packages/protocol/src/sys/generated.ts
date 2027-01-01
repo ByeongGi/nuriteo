@@ -1132,7 +1132,7 @@ export function spawnBlock(block: SpawnBlock): Uint8Array {
 }
 
 /** An `ioctl` request by name; input requests carry their argument bytes, value requests a number. */
-export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number] | ["PERF_EVENT_IOC_ENABLE", value: number] | ["PERF_EVENT_IOC_DISABLE", value: number] | ["PERF_EVENT_IOC_REFRESH", value: number] | ["PERF_EVENT_IOC_RESET", value: number] | ["PERF_EVENT_IOC_ID"] | ["LOOP_SET_FD", value: number] | ["LOOP_CLR_FD"] | ["LOOP_SET_STATUS64", arg: Uint8Array] | ["LOOP_GET_STATUS64"] | ["LOOP_CONFIGURE", arg: Uint8Array] | ["LOOP_CTL_GET_FREE"] | ["BLKROGET"] | ["BLKGETSIZE"] | ["BLKSSZGET"] | ["BLKGETSIZE64"] | ["FS_IOC_GETFLAGS"] | ["FS_IOC_SETFLAGS", arg: Uint8Array] | ["FS_IOC_FSGETXATTR"] | ["FS_IOC_FSSETXATTR", arg: Uint8Array] | ["RNDGETENTCNT"];
+export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number] | ["PERF_EVENT_IOC_ENABLE", value: number] | ["PERF_EVENT_IOC_DISABLE", value: number] | ["PERF_EVENT_IOC_REFRESH", value: number] | ["PERF_EVENT_IOC_RESET", value: number] | ["PERF_EVENT_IOC_ID"] | ["LOOP_SET_FD", value: number] | ["LOOP_CLR_FD"] | ["LOOP_SET_STATUS64", arg: Uint8Array] | ["LOOP_GET_STATUS64"] | ["LOOP_CONFIGURE", arg: Uint8Array] | ["LOOP_CTL_GET_FREE"] | ["BLKROGET"] | ["BLKGETSIZE"] | ["BLKSSZGET"] | ["BLKGETSIZE64"] | ["FS_IOC_GETFLAGS"] | ["FS_IOC_SETFLAGS", arg: Uint8Array] | ["FS_IOC_FSGETXATTR"] | ["FS_IOC_FSSETXATTR", arg: Uint8Array] | ["RNDGETENTCNT"] | ["NS_GET_USERNS"] | ["NS_GET_PARENT"] | ["NS_GET_NSTYPE"] | ["NS_GET_OWNER_UID"];
 
 const IOCTL = {
   FIOCLEX: { request: 0x5451, dir: "none", size: 0 },
@@ -1178,7 +1178,11 @@ const IOCTL = {
   FS_IOC_SETFLAGS: { request: 0x40086602, dir: "in", size: 4 },
   FS_IOC_FSGETXATTR: { request: 0x801c581f, dir: "out", size: 28 },
   FS_IOC_FSSETXATTR: { request: 0x401c5820, dir: "in", size: 28 },
-  RNDGETENTCNT: { request: 0x80045200, dir: "out", size: 4 }
+  RNDGETENTCNT: { request: 0x80045200, dir: "out", size: 4 },
+  NS_GET_USERNS: { request: 0xb701, dir: "none", size: 0 },
+  NS_GET_PARENT: { request: 0xb702, dir: "none", size: 0 },
+  NS_GET_NSTYPE: { request: 0xb703, dir: "none", size: 0 },
+  NS_GET_OWNER_UID: { request: 0xb704, dir: "out", size: 4 }
 } as const;
 
 function ioctlArg(request: IoctlRequest): FrameArg {
@@ -1429,7 +1433,7 @@ export type Sys = {
   nuriteo_spawn(dirfd: number, path: Path, block: SpawnBlock): number;
   nuriteo_sigtake(): { readonly sig: number; readonly info: TakenSignal | null };
   nuriteo_fcntl_lock(fd: number, cmd: number, lock: Flock): Flock;
-  nuriteo_fork(token: number, flags: number): number;
+  nuriteo_fork(token: number, flags: number, signal: number, cgroup: number, tids: Uint8Array): number;
   nuriteo_exec(dirfd: number, path: Path, block: SpawnBlock): never;
   nuriteo_shared_map(fd: number, offset: number, pages: number): number;
   nuriteo_shared_unmap(page: number, pages: number): void;
@@ -3168,7 +3172,10 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   ),
   nuriteo_fork: spec<Sys["nuriteo_fork"]>(
     32772,
-    (_room, [token, flags]) => [token, flags],
+    (room, [token, flags, signal, cgroup, tids]) => {
+      const tids_ = fitBytes(tids, room);
+      return [token, flags, signal, cgroup, input(tids_), tids_.byteLength];
+    },
     (result) => result.value
   ),
   nuriteo_exec: spec<Sys["nuriteo_exec"]>(

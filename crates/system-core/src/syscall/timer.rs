@@ -113,6 +113,7 @@ impl Cx<'_> {
         };
         let timer = Timer {
             wall,
+            ahead: self.ahead_of(clockid),
             ..Timer::new(clock, notify)
         };
         self.proc_mut().timers.insert(TimerId::Posix(id), timer);
@@ -135,7 +136,9 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         let absolute = how.cast_unsigned() & flags::TIMER_ABSTIME != 0;
-        let Timer { clock, wall, .. } = *self.proc().timers.get(id).expect("found above");
+        let Timer {
+            clock, wall, ahead, ..
+        } = *self.proc().timers.get(id).expect("found above");
         let expiry = if value == Timespec::default() {
             None
         } else if !absolute {
@@ -149,7 +152,7 @@ impl Cx<'_> {
                 late,
             ))
         } else {
-            Some(value)
+            Some(time::before(value, ahead))
         };
         let timer = self.proc_mut().timers.get_mut(id).expect("found above");
         timer.expiry = expiry;
@@ -229,7 +232,9 @@ impl Cx<'_> {
             clock::CLOCK_MONOTONIC | clock::CLOCK_BOOTTIME => false,
             _ => return Err(Errno::EINVAL),
         };
-        let timer = Rc::new(RefCell::new(TimerFd::new(self.new_file_id(), wall)));
+        let mut timer = TimerFd::new(self.new_file_id(), wall);
+        timer.ahead = self.ahead_of(clock);
+        let timer = Rc::new(RefCell::new(timer));
         self.vfs.timerfds.add(&timer);
         let cloexec = if flags & TFD_CLOEXEC != 0 {
             Cloexec::Close
@@ -280,7 +285,7 @@ impl Cx<'_> {
         } else if timer.wall {
             Some(time::add(now, time::remaining(value, self.now())))
         } else {
-            Some(value)
+            Some(time::before(value, timer.ahead))
         };
         timer.interval = interval;
         timer.count = 0;

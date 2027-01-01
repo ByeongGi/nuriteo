@@ -173,17 +173,6 @@ pub(crate) fn parse_unix(bytes: &[u8]) -> Result<UnixTarget, Errno> {
     })
 }
 
-/// Whether `ip` names this machine: the IPv4 loopback network, the IPv6 loopback, and the
-/// IPv4-mapped forms of the IPv4 loopback.
-pub(crate) fn is_loopback(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(ip) => ip.is_loopback(),
-        IpAddr::V6(ip) => {
-            ip.is_loopback() || ip.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
-        }
-    }
-}
-
 /// Folds an IPv4-mapped IPv6 address to IPv4, so both families compare alike.
 pub(crate) fn canonical(addr: SocketAddr) -> SocketAddr {
     match addr {
@@ -222,6 +211,5 @@ mod tests {
         assert_eq!(v6.len(), SockaddrIn6::SIZE);
         assert_eq!(&v6[8..24], &Ipv4Addr::LOCALHOST.to_ipv6_mapped().octets());
         assert_eq!(addr.encode(false)[2..8], [0, 80, 127, 0, 0, 1]);
-        assert!(is_loopback("::ffff:127.0.0.2".parse().expect("valid")));
     }
 }

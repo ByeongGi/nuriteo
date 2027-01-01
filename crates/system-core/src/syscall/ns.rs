@@ -1,16 +1,16 @@
 //! `unshare` and `setns`.
 //!
-//! A UTS, an IPC, a mount and a PID namespace are made; see [`crate::task::ns`]. A kernel built without a kind of
-//! namespace answers `EINVAL` to the flag that makes one, and so does this.
+//! Every kind of namespace is made; see [`crate::task::ns`] and [`crate::task::userns`].
 
 use std::rc::Rc;
 
 use super::{Cx, SysResult};
-use crate::abi::{DirFd, Errno, Fd};
+use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, open};
 use crate::file::FileKind;
 use crate::task::caps::cap;
 use crate::task::ns::NsFile;
 use crate::task::settings::Setting;
+use crate::task::{Cred, Pid};
 use crate::vfs::{Follow, InodeId, MountId, NsKind, Vfs, Vnode};
 
 const CLONE_VM: u32 = 0x100;
@@ -35,11 +35,9 @@ impl Cx<'_> {
         // What the threads of a process share cannot be taken apart: for the memory, the
         // handlers and the group that is Linux, and here the descriptors and the working
         // directory are the process's too, and with the directory the mount namespace.
-        let apart = flags & (shared | NsKind::Mnt.flag() | NsKind::Pid.flag()) != 0;
+        let of_all = [NsKind::Mnt, NsKind::Pid, NsKind::User].map(NsKind::flag);
+        let apart = flags & of_all.into_iter().fold(shared, |all, flag| all | flag) != 0;
         if apart && self.proc().tasks.len() > 1 {
-            return Err(Errno::EINVAL);
-        }
-        if flags & NsKind::User.flag() != 0 {
             return Err(Errno::EINVAL);
         }
         // The copy of the descriptors would not fit in a table that ends sooner now.
@@ -47,69 +45,88 @@ impl Cx<'_> {
         if flags & CLONE_FILES != 0 && self.proc().fds.end() > most {
             return Err(Errno::EMFILE);
         }
-        let made = flags & namespaces();
-        if made != 0 {
-            if !self.cred().can(cap::SYS_ADMIN) {
-                return Err(Errno::EPERM);
-            }
-            let kinds = [NsKind::Uts, NsKind::Ipc, NsKind::Mnt, NsKind::Pid];
-            if made & !kinds.iter().fold(0, |all, kind| all | kind.flag()) != 0 {
+        let made = |kind: NsKind| flags & kind.flag() != 0;
+        if flags & namespaces() == 0 {
+            return Ok(0);
+        }
+        // The user namespace comes first: the others belong to it, and who made it may make
+        // them whoever it was before.
+        let mut cred = self.cred().clone();
+        if made(NsKind::User) {
+            cred = self.in_a_new_user_ns()?;
+        }
+        if flags & namespaces() & !NsKind::User.flag() != 0 && !cred.can_here(cap::SYS_ADMIN) {
+            return Err(Errno::EPERM);
+        }
+        // All of them are made before any is entered: one that cannot be leaves the caller
+        // where it was.
+        let mut spaces = self.me().ns.clone();
+        // A PID namespace is for the children the process has from now on: it stays in its
+        // own, and names another for them once.
+        let children = if made(NsKind::Pid) {
+            let own = Rc::clone(&self.proc().pid_ns);
+            if self.proc().pid_ns_children.ino != own.ino {
                 return Err(Errno::EINVAL);
             }
-            // A PID namespace is for the children the process has from now on: it stays in
-            // its own, and names another for them once.
-            if made & NsKind::Pid.flag() != 0 {
-                let own = Rc::clone(&self.proc().pid_ns);
-                if self.proc().pid_ns_children.ino != own.ino {
-                    return Err(Errno::EINVAL);
-                }
-                self.proc_mut().pid_ns_children = self.tasks.new_pid_ns(&own);
-            }
-            if made & NsKind::Mnt.flag() != 0 {
-                self.unshare_mounts()?;
-            }
-            if made & NsKind::Uts.flag() != 0 {
-                let old = Rc::clone(&self.me().uts);
-                self.me_mut().uts = self.tasks.new_uts(&old);
-            }
-            // A new IPC namespace is empty. What the thread attached stays attached, as on
-            // Linux, and the adjustments its `SEM_UNDO` left are taken back when it ends.
-            if made & NsKind::Ipc.flag() != 0 {
-                self.me_mut().ipc = self.tasks.new_ipc();
-            }
+            Some(self.tasks.new_pid_ns(&cred, &own)?)
+        } else {
+            None
+        };
+        if made(NsKind::Uts) {
+            spaces.uts = self.tasks.new_uts(&cred, &spaces.uts)?;
         }
+        // A new IPC namespace is empty. What the thread attached stays attached, as on Linux,
+        // and the adjustments its `SEM_UNDO` left are taken back when it ends.
+        if made(NsKind::Ipc) {
+            spaces.ipc = self.tasks.new_ipc(&cred)?;
+        }
+        if made(NsKind::Net) {
+            spaces.net = self.tasks.new_net(&cred)?;
+        }
+        if made(NsKind::Cgroup) {
+            let root = self.proc().cgroup;
+            spaces.cgroup = self.tasks.new_cgroup_ns(&cred, root)?;
+        }
+        // As the PID namespace, a time namespace is for the children.
+        if made(NsKind::Time) {
+            spaces.time_children = self.tasks.new_time(&cred, &spaces.time_children)?;
+        }
+        if made(NsKind::Mnt) {
+            self.unshare_mounts(&cred)?;
+        }
+        self.me_mut().ns = spaces;
+        if let Some(children) = children {
+            self.proc_mut().pid_ns_children = children;
+        }
+        self.proc_mut().cred = cred;
         Ok(0)
+    }
+
+    /// The credentials of the caller once it is in a user namespace of its own.
+    ///
+    /// # Errors
+    /// `EPERM` for a caller whose root is not that of its mount namespace, which it could
+    /// leave otherwise, and what [`crate::task::userns::UserNsRef::child`] fails with.
+    pub(super) fn in_a_new_user_ns(&mut self) -> Result<Cred, Errno> {
+        if self.proc().root != self.proc().mnt.root.get() {
+            return Err(Errno::EPERM);
+        }
+        let mut cred = self.cred().clone();
+        let made = self.tasks.new_user(&cred)?;
+        cred.enter(made);
+        Ok(cred)
     }
 
     /// `setns`: with a file of a namespace, into that one; with a pidfd, into the namespaces
     /// of the process that the flags name.
     pub(super) fn setns(&mut self, fd: Fd, nstype: u32) -> SysResult {
         let file = self.file(fd)?;
-        let mut mnt = None;
-        let mut pid_ns = None;
-        let (uts, ipc) = match &file.kind {
+        let to = match &file.kind {
             FileKind::Ns(ns) => {
                 if nstype != 0 && nstype != ns.kind().flag() {
                     return Err(Errno::EINVAL);
                 }
-                if !self.cred().can(cap::SYS_ADMIN) {
-                    return Err(Errno::EPERM);
-                }
-                match ns {
-                    NsFile::Uts(uts) => (Some(Rc::clone(uts)), None),
-                    NsFile::Ipc(ipc) => (None, Some(Rc::clone(ipc))),
-                    NsFile::Mnt(to) => {
-                        mnt = Some(Rc::clone(to));
-                        (None, None)
-                    }
-                    NsFile::Pid(to) => {
-                        pid_ns = Some(Rc::clone(to));
-                        (None, None)
-                    }
-                    // Linux lets no one into the user namespace it is in.
-                    NsFile::Boot(NsKind::User) => return Err(Errno::EINVAL),
-                    NsFile::Boot(_) => (None, None),
-                }
+                vec![ns.clone()]
             }
             FileKind::PidFd(process) => {
                 if nstype == 0 || nstype & !namespaces() != 0 {
@@ -119,59 +136,113 @@ impl Cx<'_> {
                 if self.tasks.live(pid).is_none() {
                     return Err(Errno::ESRCH);
                 }
-                if !self.cred().can(cap::SYS_ADMIN) {
-                    return Err(Errno::EPERM);
-                }
-                if nstype & NsKind::User.flag() != 0 {
-                    return Err(Errno::EINVAL);
-                }
-                if nstype & NsKind::Mnt.flag() != 0 {
-                    mnt = self.tasks.get(pid).map(|process| Rc::clone(&process.mnt));
-                }
-                if nstype & NsKind::Pid.flag() != 0 {
-                    pid_ns = self
-                        .tasks
-                        .get(pid)
-                        .map(|process| Rc::clone(&process.pid_ns));
-                }
-                (
-                    (nstype & NsKind::Uts.flag() != 0).then(|| self.tasks.uts_of(pid)),
-                    (nstype & NsKind::Ipc.flag() != 0).then(|| self.tasks.ipc_of(pid)),
-                )
+                // Linux asks for the right to look into the process as well.
+                let them = self.tasks.get(pid).expect("it is live").cred.clone();
+                self.may_access(&them)?;
+                self.namespaces_of(pid, nstype)
             }
             _ => return Err(Errno::EINVAL),
         };
-        // Into a PID namespace go the children the process has from now on, and only into
-        // its own or one under it: there is no way up.
-        if let Some(to) = &pid_ns
-            && (!self.proc().pid_ns.holds(to) || to.ended())
-        {
-            return Err(Errno::EINVAL);
-        }
-        if let Some(to) = pid_ns {
-            self.proc_mut().pid_ns_children = to;
-        }
-        if let Some(uts) = uts {
-            self.me_mut().uts = uts;
-        }
-        if let Some(ipc) = ipc {
-            self.me_mut().ipc = ipc;
-        }
-        // Into a mount namespace: the root and the working directory become its root, as on
-        // Linux, which asks for the right to `chroot` too.
-        if let Some(mnt) = mnt {
-            if !self.cred().can(cap::SYS_CHROOT) {
-                return Err(Errno::EPERM);
+        // Each is checked before any is entered, by what the caller may do once it is in the
+        // user namespace among them, which is the first.
+        let mut cred = self.cred().clone();
+        for ns in &to {
+            self.may_enter(&cred, ns)?;
+            if let NsFile::User(user) = ns {
+                cred.enter(user.clone());
             }
-            if self.proc().tasks.len() > 1 {
-                return Err(Errno::EINVAL);
+        }
+        for ns in to {
+            match ns {
+                NsFile::User(_) => self.proc_mut().cred = cred.clone(),
+                NsFile::Uts(uts) => self.me_mut().ns.uts = uts,
+                NsFile::Ipc(ipc) => self.me_mut().ns.ipc = ipc,
+                NsFile::Net(net) => self.me_mut().ns.net = net,
+                NsFile::Cgroup(cgroup) => self.me_mut().ns.cgroup = cgroup,
+                NsFile::Time(time) => {
+                    time.entered.set(true);
+                    let spaces = &mut self.me_mut().ns;
+                    spaces.time_children = Rc::clone(&time);
+                    spaces.time = time;
+                }
+                NsFile::Pid(pid_ns) => self.proc_mut().pid_ns_children = pid_ns,
+                // The root and the working directory become the root of the namespace.
+                NsFile::Mnt(mnt) => {
+                    let root = mnt.root.get();
+                    self.set_root(root);
+                    self.set_cwd(root);
+                    self.proc_mut().mnt = mnt;
+                }
             }
-            let root = mnt.root.get();
-            self.set_root(root);
-            self.set_cwd(root);
-            self.proc_mut().mnt = mnt;
         }
         Ok(0)
+    }
+
+    /// A descriptor of the namespace `ns`, which a request on the file of another found: one
+    /// that is not in those the caller is in, or under them, is not shown to it.
+    pub(super) fn open_ns(&mut self, ns: NsFile) -> SysResult {
+        let seen = match &ns {
+            NsFile::User(user) => self.cred().user_ns.holds(user),
+            NsFile::Pid(pid) => self.proc().pid_ns.holds(pid),
+            _ => true,
+        };
+        if !seen {
+            return Err(Errno::EPERM);
+        }
+        self.install(
+            FileKind::Ns(ns),
+            OpenFlags::from_bits(open::O_RDONLY),
+            Cloexec::Close,
+        )
+    }
+
+    /// The namespaces of the kinds `flags` names that the process `pid` is in, the user
+    /// namespace first.
+    fn namespaces_of(&self, pid: Pid, flags: u32) -> Vec<NsFile> {
+        let process = self.tasks.get(pid).expect("the caller found it");
+        let spaces = self.tasks.spaces_of(pid);
+        [
+            NsFile::User(process.cred.user_ns.clone()),
+            NsFile::Uts(Rc::clone(&spaces.uts)),
+            NsFile::Ipc(Rc::clone(&spaces.ipc)),
+            NsFile::Net(Rc::clone(&spaces.net)),
+            NsFile::Cgroup(Rc::clone(&spaces.cgroup)),
+            NsFile::Time(Rc::clone(&spaces.time)),
+            NsFile::Pid(Rc::clone(&process.pid_ns)),
+            NsFile::Mnt(Rc::clone(&process.mnt)),
+        ]
+        .into_iter()
+        .filter(|ns| flags & ns.kind().flag() != 0)
+        .collect()
+    }
+
+    /// Whether the caller, once it has `cred`, may enter `ns`: it takes `CAP_SYS_ADMIN` over
+    /// the namespace and where the caller is.
+    fn may_enter(&self, cred: &Cred, ns: &NsFile) -> Result<(), Errno> {
+        let alone = self.proc().tasks.len() == 1;
+        if let NsFile::User(user) = ns {
+            // Not the one it is in: that would give back capabilities it gave up.
+            if *user == cred.user_ns || !alone {
+                return Err(Errno::EINVAL);
+            }
+            return if cred.can_in(user, cap::SYS_ADMIN) {
+                Ok(())
+            } else {
+                Err(Errno::EPERM)
+            };
+        }
+        if !cred.can_in(&ns.owner(), cap::SYS_ADMIN) || !cred.can_here(cap::SYS_ADMIN) {
+            return Err(Errno::EPERM);
+        }
+        match ns {
+            // Into a PID namespace go the children the process has from now on, and only into
+            // its own or one under it: there is no way up.
+            NsFile::Pid(to) if !self.proc().pid_ns.holds(to) || to.ended() => Err(Errno::EINVAL),
+            NsFile::Mnt(_) if !cred.can_here(cap::SYS_CHROOT) => Err(Errno::EPERM),
+            NsFile::Mnt(_) if !alone => Err(Errno::EINVAL),
+            NsFile::Time(_) if !alone => Err(Errno::EUSERS),
+            _ => Ok(()),
+        }
     }
 
     /// The number the caller knows the process or thread `pid` by: its number in the caller's
@@ -228,11 +299,12 @@ impl Cx<'_> {
 
     /// A mount namespace of the caller's own: a copy of every mount of the one it is in.
     /// What is mounted or taken away in one is not in the other from then on.
-    fn unshare_mounts(&mut self) -> Result<(), Errno> {
+    fn unshare_mounts(&mut self, cred: &Cred) -> Result<(), Errno> {
         let old = self.proc().mnt.root.get();
         let from = Vfs::stored(old).map_err(|_| Errno::EINVAL)?;
-        let made = self.tasks.new_mnt(old);
-        let copies = self.vfs.copy_namespace(from, made.ino);
+        let lock = self.proc().mnt.owner != cred.user_ns;
+        let made = self.tasks.new_mnt(cred, old)?;
+        let copies = self.vfs.copy_namespace(from, made.ino, lock);
         let copy_of = |node: Vnode| match node {
             Vnode::Inode(id) => Vnode::Inode(copied(&copies, id)),
             Vnode::Proc(_) | Vnode::Anon(_) => node,
@@ -251,7 +323,7 @@ impl Cx<'_> {
     /// the new one. Linux does it in the namespace there is from boot too; here that one keeps
     /// its root, which the kernel's own files are named from.
     pub(super) fn pivot_root(&mut self, new_root: &[u8], put_old: &[u8]) -> SysResult {
-        if !self.cred().can(cap::SYS_ADMIN) {
+        if !self.cred().can_in(&self.proc().mnt.owner, cap::SYS_ADMIN) {
             return Err(Errno::EPERM);
         }
         let new = self.resolve_at(DirFd::Cwd, new_root, Follow::Yes)?;
@@ -270,10 +342,8 @@ impl Cx<'_> {
         if self.vfs.mount_of(new) == self.vfs.mount_of(old) {
             return Err(Errno::EBUSY);
         }
-        // Linux stacks the old root on the new one when the two are the same directory.
-        if put == new {
-            return Err(Errno::EINVAL);
-        }
+        // Where the two are one directory, as `pivot_root(".", ".")` names them, the old root
+        // is stacked on the new one: whoever is in it takes it away with `umount2(".")`.
         let mut at = put;
         while at != new {
             let up = walker.parent_of(at);

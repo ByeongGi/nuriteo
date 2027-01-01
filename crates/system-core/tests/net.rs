@@ -409,6 +409,32 @@ fn datagrams_beyond_the_receive_buffer_are_lost() {
     assert_eq!(kept, 3, "212992 bytes hold three of them");
 }
 
+#[test]
+fn what_is_outside_is_reached_from_the_first_network_namespace_alone() {
+    const CLONE_NEWUSER: i64 = 0x1000_0000;
+    const CLONE_NEWNET: i64 = 0x4000_0000;
+    let mut rig = Rig::new();
+    rig.notices.route();
+    let server = addr("10.0.2.3:53");
+    let before = rig.socket(so::AF_INET, so::SOCK_DGRAM);
+    let mut unshare = FrameBuilder::new(nr::UNSHARE, 1);
+    unshare.arg(0, CLONE_NEWUSER | CLONE_NEWNET);
+    assert_eq!(rig.ret(&unshare), 0);
+    let inside = rig.socket(so::AF_INET, so::SOCK_DGRAM);
+    assert_eq!(rig.addr_call(nr::BIND, inside, addr("0.0.0.0:5353")), 0);
+    assert_eq!(
+        send_to(&mut rig, inside, b"query", server),
+        errno(Errno::ENETUNREACH)
+    );
+    rig.kernel.net_datagram(5353, server, b"stray");
+    assert_eq!(receive(&mut rig, inside).0, errno(Errno::EAGAIN));
+    // The socket made before is where it was.
+    assert_eq!(send_to(&mut rig, before, b"query", server), 5);
+    let port = rig.notices.datagrams()[0].0;
+    rig.kernel.net_datagram(port, server, b"answer");
+    assert_eq!(receive(&mut rig, before).1, b"answer");
+}
+
 fn accept_from(rig: &mut Rig, listener: i64) -> (i64, Vec<u8>) {
     let mut accept = FrameBuilder::new(nr::ACCEPT4, 1);
     accept
@@ -733,7 +759,8 @@ fn a_socket_tells_the_interfaces_by_ioctl() {
         ask(&mut rig, fd, SIOCGIFADDR, "wlan0", 40).0,
         errno(Errno::ENODEV)
     );
-    assert_eq!(ask(&mut rig, fd, 0x8914, "lo", 40).0, errno(Errno::ENOTTY));
+    // To change one is for the administrator of the network.
+    assert_eq!(ask(&mut rig, fd, 0x8914, "lo", 40).0, errno(Errno::EPERM));
     assert_eq!(
         ask(&mut rig, 99, SIOCGIFADDR, "lo", 40).0,
         errno(Errno::EBADF)

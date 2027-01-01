@@ -483,11 +483,17 @@ try {
   await start(BROKEN);
   await broken.waitForSelector("#t", { timeout: 60_000 });
   assert.equal(await broken.textContent("#t"), `hello from port ${BROKEN}`);
-  assert.equal(
-    await broken.evaluate(() => sessionStorage.getItem("vk-preview-retries")),
-    null,
-    "a guest page clears the retry count"
-  );
+  // The preview client clears the count, and as a module script it runs only after the page is parsed.
+  const cleared = await broken
+    .waitForFunction(() => sessionStorage.getItem("vk-preview-retries") === null, undefined, {
+      polling: 50,
+      timeout: 30_000
+    })
+    .then(
+      () => true,
+      () => false
+    );
+  assert.ok(cleared, "a guest page clears the retry count");
   check(
     "a navigation whose response breaks gets a page that retries with a growing delay, and the frame shows the server that replaces the broken one without a manual reload"
   );

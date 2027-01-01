@@ -118,15 +118,21 @@ impl Cgroups {
         self.up_from(id).contains(&ancestor)
     }
 
-    /// The path of a group from the root of the tree, as `/proc/<pid>/cgroup` shows it.
-    pub(crate) fn path(&self, id: u32) -> Vec<u8> {
+    /// The path of a group from the group `root`, as `/proc/<pid>/cgroup` shows it to a reader
+    /// whose cgroup namespace begins there: a group that is not under it is reached by `..`.
+    pub(crate) fn path(&self, id: u32, root: u32) -> Vec<u8> {
+        let above = self.up_from(root);
         let chain = self.up_from(id);
-        let names: Vec<&[u8]> = chain
+        let common = above.iter().position(|at| chain.contains(at));
+        let common = common.unwrap_or(above.len() - 1);
+        let ups = vec![b"..".as_slice(); common];
+        let shared = above[common];
+        let down: Vec<&[u8]> = chain
             .iter()
-            .rev()
-            .filter(|at| **at != ROOT)
+            .take_while(|at| **at != shared)
             .filter_map(|at| self.groups.get(at).map(|group| group.name.as_slice()))
             .collect();
+        let names: Vec<&[u8]> = ups.into_iter().chain(down.into_iter().rev()).collect();
         if names.is_empty() {
             return b"/".to_vec();
         }

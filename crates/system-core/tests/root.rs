@@ -389,10 +389,10 @@ fn the_process_limit_stops_a_users_fork_and_not_roots() {
         assert_eq!(call(&mut kernel, task, &limit).0, 0);
     }
     assert_eq!(
-        raw(&mut kernel, user, nr::NURITEO_FORK, &[0]),
+        raw(&mut kernel, user, nr::NURITEO_FORK, &[0, 0, 17]),
         errno(Errno::EAGAIN)
     );
-    assert!(raw(&mut kernel, root, nr::NURITEO_FORK, &[0]) > 0);
+    assert!(raw(&mut kernel, root, nr::NURITEO_FORK, &[0, 0, 17]) > 0);
 }
 
 fn chroot(kernel: &mut Kernel, task: TaskId, path: &str) -> i64 {
@@ -473,7 +473,7 @@ fn chroot_makes_a_directory_the_root_of_a_process_and_its_children() {
     assert_eq!(getcwd(&mut kernel, root), "/");
 
     // A child starts where its parent is.
-    let pid = raw(&mut kernel, root, nr::NURITEO_FORK, &[0]);
+    let pid = raw(&mut kernel, root, nr::NURITEO_FORK, &[0, 0, 17]);
     let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
     assert_eq!(exists(&mut kernel, child, "/inside"), 0);
     assert_eq!(
@@ -1675,7 +1675,7 @@ fn control_groups_are_directories_under_sys_fs_cgroup() {
         "1\n"
     );
     assert!(!read_all(kernel, user, "/sys/fs/cgroup/cgroup.procs").contains(&format!("{me}\n")));
-    let pid = raw(kernel, root, nr::NURITEO_FORK, &[0]);
+    let pid = raw(kernel, root, nr::NURITEO_FORK, &[0, 0, 17]);
     let child = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
     assert_eq!(read_all(kernel, child, "/proc/self/cgroup"), "0::/job\n");
     assert_eq!(
@@ -1691,7 +1691,7 @@ fn control_groups_are_directories_under_sys_fs_cgroup() {
     assert_eq!(set(kernel, root, "/sys/fs/cgroup/job/pids.max", "2\n"), 2);
     assert_eq!(read_all(kernel, user, "/sys/fs/cgroup/job/pids.max"), "2\n");
     assert_eq!(
-        raw(kernel, root, nr::NURITEO_FORK, &[0]),
+        raw(kernel, root, nr::NURITEO_FORK, &[0, 0, 17]),
         errno(Errno::EAGAIN)
     );
     assert_eq!(
@@ -1707,7 +1707,7 @@ fn control_groups_are_directories_under_sys_fs_cgroup() {
         "2\n"
     );
     assert_eq!(
-        raw(kernel, child, nr::NURITEO_FORK, &[0]),
+        raw(kernel, child, nr::NURITEO_FORK, &[0, 0, 17]),
         errno(Errno::EAGAIN)
     );
     let outside = root_process(kernel);
@@ -1717,7 +1717,7 @@ fn control_groups_are_directories_under_sys_fs_cgroup() {
         "no room to move in"
     );
     assert_eq!(set(kernel, root, "/sys/fs/cgroup/job/pids.max", "max"), 3);
-    assert!(raw(kernel, child, nr::NURITEO_FORK, &[0]) > 0);
+    assert!(raw(kernel, child, nr::NURITEO_FORK, &[0, 0, 17]) > 0);
 
     // The other limits are kept as they are written.
     assert_eq!(

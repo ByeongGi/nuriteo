@@ -114,7 +114,7 @@ impl Rig {
     }
 
     fn fork(&mut self, parent: TaskId) -> TaskId {
-        let pid = self.raw(parent, nr::NURITEO_FORK, &[0]);
+        let pid = self.raw(parent, nr::NURITEO_FORK, &[0, 0, 17]);
         assert!(pid > 0, "fork: {pid}");
         task(pid)
     }

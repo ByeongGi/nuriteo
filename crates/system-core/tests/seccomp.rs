@@ -316,7 +316,7 @@ fn what_a_thread_starts_inherits_its_filters() {
     assert_eq!(asks(&mut kernel, thread, nr::GETPID), i64::from(ERRNO | 13));
 
     let mut fork = FrameBuilder::new(nr::NURITEO_FORK, 1);
-    fork.arg(0, 0);
+    fork.arg(0, 0).arg(2, 17);
     let child = call(&mut kernel, task, &fork).0;
     assert!(child > 0, "fork: {child}");
     let child = TaskId::from_raw(u32::try_from(child).expect("a pid"));

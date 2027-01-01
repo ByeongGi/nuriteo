@@ -29,7 +29,9 @@ const CGROUP2_SUPER_MAGIC: i64 = 0x6367_7270;
 impl Cx<'_> {
     pub(super) fn stat_node(&self, node: Vnode) -> Stat {
         let attr = self.walker().attr(node);
-        attr.stat(self.vfs.mount_entry(attr.mount).dev)
+        let mut stat = attr.stat(self.vfs.mount_entry(attr.mount).dev);
+        (stat.st_uid, stat.st_gid) = (self.uid_out(attr.uid), self.gid_out(attr.gid));
+        stat
     }
 
     pub(super) fn newfstatat(&mut self, a: NewfstatatArgs<'_>) -> SysResult {
@@ -96,8 +98,8 @@ impl Cx<'_> {
             stx_blksize: attr.blksize,
             stx_attributes: attributes,
             stx_nlink: attr.nlink,
-            stx_uid: attr.uid,
-            stx_gid: attr.gid,
+            stx_uid: self.uid_out(attr.uid),
+            stx_gid: self.gid_out(attr.gid),
             stx_mode: u16::try_from(attr.kind.mode() | attr.perm).expect("modes fit in u16"),
             stx_ino: attr.ino,
             stx_size: attr.size,
@@ -115,7 +117,7 @@ impl Cx<'_> {
             stx_rdev_minor: attr.rdev.minor,
             stx_dev_major: mount.dev.major,
             stx_dev_minor: mount.dev.minor,
-            stx_mnt_id: u64::from(mount.dev.minor),
+            stx_mnt_id: crate::vfs::Vfs::mount_number(attr.mount),
             stx_dio_mem_align: 0,
             stx_dio_offset_align: 0,
         }
@@ -143,7 +145,9 @@ impl Cx<'_> {
             _ => f_type,
         };
         let (blocks, used_blocks, files, used_files) = match mount.fs {
-            Fs::Proc | Fs::Sysfs | Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => (0, 0, 0, 0),
+            Fs::Proc | Fs::Sysfs | Fs::Mqueue | Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => {
+                (0, 0, 0, 0)
+            }
             Fs::Memfs(_) | Fs::Devtmpfs => {
                 let blocks = self.host.memory_bytes() / 2 / PAGE;
                 let used = self.vfs.used_bytes(id).div_ceil(PAGE);
@@ -187,7 +191,7 @@ impl Cx<'_> {
             return Err(Errno::EPERM);
         }
         // A file is not given to run as a group its owner is not in.
-        let foreign = !cred.in_group(meta.gid) && !cred.can(cap::FSETID);
+        let foreign = !cred.in_group(meta.gid) && !cred.can_over(meta.uid, meta.gid, cap::FSETID);
         let perm = if foreign {
             mode.bits() & !mode::S_ISGID
         } else {
@@ -204,11 +208,12 @@ impl Cx<'_> {
         owner: Option<u32>,
         group: Option<u32>,
     ) -> SysResult {
+        let (owner, group) = (self.uid_in(owner)?, self.gid_in(group)?);
         let now = self.now();
         let cred = self.fs_cred();
         let meta = self.meta(node)?;
         // Root gives a file to anyone; an owner keeps it and moves it among its own groups.
-        let root = cred.can(cap::CHOWN);
+        let root = cred.can_over(meta.uid, meta.gid, cap::CHOWN);
         let is_owner = cred.owns(meta.uid);
         if owner.is_some_and(|uid| !root && (!is_owner || uid != meta.uid)) {
             return Err(Errno::EPERM);
@@ -273,13 +278,14 @@ impl Cx<'_> {
     /// has it: the set-user-ID bit goes, and the set-group-ID bit of a file its group can
     /// execute. A process with `CAP_FSETID` leaves them.
     pub(super) fn drop_file_privilege(&mut self, file: crate::vfs::InodeId) {
-        let perm = self.vfs.inode_attr(file).perm;
+        let attr = self.vfs.inode_attr(file);
+        let perm = attr.perm;
         let group = mode::S_ISGID | 0o010;
         let mut kept = perm & !mode::S_ISUID;
         if perm & group == group {
             kept &= !mode::S_ISGID;
         }
-        if kept == perm || self.fs_cred().can(cap::FSETID) {
+        if kept == perm || self.fs_cred().can_over(attr.uid, attr.gid, cap::FSETID) {
             return;
         }
         let now = self.now();

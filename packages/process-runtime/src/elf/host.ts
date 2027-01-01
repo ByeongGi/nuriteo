@@ -25,7 +25,7 @@ import type { CallResult } from "../../../protocol/src/kernel-channel/client-slo
 import { ERRNO, SYSCALL_FLAGS, SYSCALL_NUMBERS as NR } from "../../../protocol/src/syscall-abi.ts";
 import { syncSys } from "../../../protocol/src/sys/index.ts";
 import type { SyncInvoker, Sys } from "../../../protocol/src/sys/index.ts";
-import { fork } from "./fork.ts";
+import { fork, type ChildAsked } from "./fork.ts";
 import type { Cloned } from "./fork.ts";
 import type { FileMapping } from "./files.ts";
 import { filesOf, forgetFiles, noteFile, pathOf, protectFiles } from "./files.ts";
@@ -235,6 +235,19 @@ const CLONE_SETTLS = 0x8_0000;
 const CLONE_PARENT_SETTID = 0x10_0000;
 const CLONE_CHILD_CLEARTID = 0x20_0000;
 const CLONE_CHILD_SETTID = 0x100_0000;
+const CLONE_PARENT = 0x8000;
+const CLONE_DETACHED = 0x40_0000;
+/** The low byte of `clone`'s flags: the signal the parent is sent when the child ends. */
+const CSIGNAL = 0xff;
+/** One of `clone3` only: in the flags of `clone` it is part of the signal. */
+const CLONE_NEWTIME = 0x80;
+/** CLONE_NEWNS, NEWCGROUP, NEWUTS, NEWIPC, NEWUSER, NEWPID and NEWNET, and the one for time. */
+const CLONE_NAMESPACES = CLONE_NEWNS | 0x7e00_0000 | CLONE_NEWTIME;
+/** Those of `clone3` past the 32 bits of `clone`, which bit operations do not see. */
+const CLONE_CLEAR_SIGHAND = 2 ** 32;
+const CLONE_INTO_CGROUP = 2 ** 33;
+const CLONE3_FLAGS = 1n << 34n;
+const NO_TIDS = new Uint8Array(0);
 /** Strings an `execve` may pass, as Linux's `MAX_ARG_STRINGS` bounds them far above any real use. */
 const MAX_STRINGS = 1 << 16;
 
@@ -290,6 +303,10 @@ const IOCTL_SHAPES = [
   ["BLKGETSIZE", "out", 8],
   ["BLKSSZGET", "out", 4],
   ["BLKGETSIZE64", "out", 8],
+  ["NS_GET_USERNS", "none", 0],
+  ["NS_GET_PARENT", "none", 0],
+  ["NS_GET_NSTYPE", "none", 0],
+  ["NS_GET_OWNER_UID", "out", 4],
   ["FS_IOC_GETFLAGS", "out", 4],
   ["FS_IOC_SETFLAGS", "in", 4],
   ["FS_IOC_FSGETXATTR", "out", 28],
@@ -302,27 +319,33 @@ const IOCTLS: ReadonlyMap<number, { readonly dir: "in" | "out" | "value" | "none
 );
 
 /**
- * The `SIOCGIF` requests of a socket. Their argument is a `struct ifreq` the kernel reads the
- * interface from and writes its answer to, or for `SIOCGIFCONF` a `struct ifconf` that points
- * at room for one `ifreq` an interface.
+ * The `SIOCGIF` and `SIOCSIF` requests of a socket. Their argument is a `struct ifreq` the
+ * kernel reads the interface from, with what to set, and writes its answer to, or for
+ * `SIOCGIFCONF` a `struct ifconf` that points at room for one `ifreq` an interface.
  */
 const NETDEVICE = {
   SIOCGIFNAME: 0x8910,
   SIOCGIFCONF: 0x8912,
   SIOCGIFFLAGS: 0x8913,
+  SIOCSIFFLAGS: 0x8914,
   SIOCGIFADDR: 0x8915,
+  SIOCSIFADDR: 0x8916,
   SIOCGIFBRDADDR: 0x8919,
   SIOCGIFNETMASK: 0x891b,
+  SIOCSIFNETMASK: 0x891c,
   SIOCGIFMTU: 0x8921,
+  SIOCSIFMTU: 0x8922,
   SIOCGIFHWADDR: 0x8927,
   SIOCGIFINDEX: 0x8933,
-  SIOCGIFTXQLEN: 0x8942
+  SIOCGIFTXQLEN: 0x8942,
+  SIOCSIFTXQLEN: 0x8943
 } as const;
 const NETDEVICES: ReadonlySet<number> = new Set(Object.values(NETDEVICE));
-/** Nothing here changes an interface; the argument is looked at first, as on Linux. */
-const SIOCSIFFLAGS = 0x8914;
-/** `struct ifreq`: a name of `IFNAMSIZ` bytes and a union, whose first word is the index. */
-const IFREQ = { size: 40, name: 16 } as const;
+/**
+ * `struct ifreq`: a name of `IFNAMSIZ` bytes and a union, whose first word is the index, or for
+ * a `struct sockaddr_in` has the IPv4 address after it.
+ */
+const IFREQ = { size: 40, name: 16, address: 20 } as const;
 /** `struct ifconf`: the bytes of room, and after padding the address of the room. */
 const IFCONF = { size: 16, length: 0, buffer: 8 } as const;
 /** More interfaces than a machine here has. */
@@ -2223,7 +2246,7 @@ function fcntl(host: ElfHost): number {
   return cmd === F_GETFL ? openFlagsOut(result) : result;
 }
 
-/** A `SIOCGIF` request: `nuriteo_netdevice` with the interface the `ifreq` names. */
+/** A `SIOCGIF` or `SIOCSIF` request: `nuriteo_netdevice` with the interface the `ifreq` names. */
 function netdevice(host: ElfHost, fd: number, request: number): number {
   const at = host.ptr(2);
   if (request === NETDEVICE.SIOCGIFCONF) {
@@ -2244,10 +2267,16 @@ function netdevice(host: ElfHost, fd: number, request: number): number {
   const end = ifreq.subarray(0, IFREQ.name).indexOf(0);
   const name = new Uint8Array((end < 0 ? IFREQ.name : end) + 1);
   name.set(ifreq.subarray(0, name.length - 1));
-  const index = host.fields(at, IFREQ.size).getUint32(IFREQ.name, true);
+  const fields = host.fields(at, IFREQ.size);
+  const addressed = request === NETDEVICE.SIOCSIFADDR || request === NETDEVICE.SIOCSIFNETMASK;
+  // The flags are 16 bits, and what is after them is not theirs.
+  const value =
+    request === NETDEVICE.SIOCSIFFLAGS
+      ? fields.getUint16(IFREQ.name, true)
+      : fields.getUint32(addressed ? IFREQ.address : IFREQ.name, true);
   host.invoke(
     NR.nuriteo_netdevice,
-    [fd, request, input(name), index, output(IFREQ.size), IFREQ.size],
+    [fd, request, input(name), value, output(IFREQ.size), IFREQ.size],
     [{ addr: at, length: IFREQ.size, written: "ret", unit: 1 }]
   );
   return 0;
@@ -2332,7 +2361,6 @@ function termio(host: ElfHost, fd: number, request: number): number {
 
 function ioctl(host: ElfHost): number {
   const [fd, request] = [host.int(0), host.uint(1)];
-  if (request === SIOCSIFFLAGS) host.span(host.ptr(2), IFREQ.size);
   if (NETDEVICES.has(request)) return netdevice(host, fd, request);
   if (TERMIOS.has(request)) return termio(host, fd, request);
   if (request === LOOP_STATUS.set || request === LOOP_STATUS.get) return loopStatus(host, fd, request);
@@ -3394,7 +3422,10 @@ function clone(host: ElfHost): number {
   const ptid = wanted(CLONE_PARENT_SETTID | CLONE_PIDFD, 2);
   if ((flags & CLONE_PIDFD) !== 0 && (flags & CLONE_PARENT_SETTID) !== 0) return -ERRNO.EINVAL;
   return cloneWith(host, {
-    flags,
+    flags: (flags & ~CSIGNAL) >>> 0,
+    signal: flags & CSIGNAL,
+    cgroup: -1,
+    tids: NO_TIDS,
     stack: host.ptr(1),
     ptid: (flags & CLONE_PARENT_SETTID) === 0 ? 0 : ptid,
     pidfd: (flags & CLONE_PIDFD) === 0 ? 0 : ptid,
@@ -3403,9 +3434,8 @@ function clone(host: ElfHost): number {
   });
 }
 
-/** What `clone` and `clone3` ask for: the flags with the exit signal, and where things go. */
-type CloneRequest = {
-  readonly flags: number;
+/** What `clone` and `clone3` ask for: the flags, how the child is made, and where things go. */
+type CloneRequest = ChildAsked & {
   readonly stack: number;
   readonly ptid: number;
   readonly pidfd: number;
@@ -3413,7 +3443,8 @@ type CloneRequest = {
   readonly ctid: number;
 };
 
-function cloneWith(host: ElfHost, { flags, stack, ptid, pidfd, tls, ctid }: CloneRequest): number {
+function cloneWith(host: ElfHost, request: CloneRequest): number {
+  const { flags, signal, stack, ptid, pidfd, tls, ctid } = request;
   // The handlers are in the memory, and a thread shares them; a mount namespace of its own
   // has directories that the parent's are not.
   const both = (one: number, other: number): boolean => (flags & one) !== 0 && (flags & other) !== 0;
@@ -3427,12 +3458,16 @@ function cloneWith(host: ElfHost, { flags, stack, ptid, pidfd, tls, ctid }: Clon
     // A thread shares the memory, the files and the handlers, or it is not one; and no
     // descriptor names a thread.
     if ((flags & CLONE_VM) === 0 || stack === 0 || (flags & CLONE_PIDFD) !== 0) return -ERRNO.EINVAL;
+    // Nor are its namespaces other than those of the thread that makes it, which for the PID
+    // and the user one Linux refuses too.
+    if ((flags & CLONE_NAMESPACES) !== 0) return -ERRNO.EINVAL;
     return host.startThread(flags, stack, ptid, tls, ctid);
   }
   // Memory shared with a process that is not a thread, and not for the length of a vfork.
   if ((flags & CLONE_VM) !== 0 && (flags & CLONE_VFORK) === 0) return -ERRNO.EAGAIN;
-  if (host.tracing.active) host.tracing.at(POINT.clone, flags);
-  const pid = fork(host, host.sys, { flags, stack, tls, ctid: (flags & CLONE_CHILD_SETTID) === 0 ? 0 : ctid });
+  // A tracer is told by the signal too: a child that sends SIGCHLD is a fork.
+  if (host.tracing.active) host.tracing.at(POINT.clone, (flags | signal) >>> 0);
+  const pid = fork(host, host.sys, { ...request, ctid: (flags & CLONE_CHILD_SETTID) === 0 ? 0 : ctid });
   if (pid > 0 && (flags & CLONE_PARENT_SETTID) !== 0) host.fields(ptid, 4).setInt32(0, pid, true);
   if (pid > 0 && (flags & CLONE_PIDFD) !== 0) {
     host.fields(pidfd, 4).setInt32(0, host.invoke(NR.pidfd_open, [pid, 0]), true);
@@ -3442,7 +3477,10 @@ function cloneWith(host: ElfHost, { flags, stack, ptid, pidfd, tls, ctid }: Clon
 
 /** `struct clone_args`: eight fields at first, eleven by now, each 8 bytes. */
 const CLONE_ARGS = { first: 64, known: 88 };
-const CSIGNAL = 0xff;
+/** More of them than this no PID namespace is under. */
+const MAX_PID_NS_LEVEL = 32;
+/** The signals there are are numbered up to this. */
+const LAST_SIGNAL = 64n;
 
 /** A structure the program sizes itself: bytes past what is known here must be zero (`E2BIG`). */
 function versioned(host: ElfHost, at: number, size: number, first: number, known: number): DataView {
@@ -3463,21 +3501,32 @@ function low(fields: DataView, at: number): number {
 
 /**
  * `clone3`: `clone` with its arguments in a structure, the exit signal apart from the flags,
- * and the stack given by its lowest address and size. Choosing the child's pid (`set_tid`) and
- * its cgroup are not done.
+ * and the stack given by its lowest address and size. It can also choose the child's numbers
+ * (`set_tid`) and its control group.
  */
 function clone3(host: ElfHost): number {
   const fields = versioned(host, host.ptr(0), host.count(1), CLONE_ARGS.first, CLONE_ARGS.known);
   const [flags, signal] = [fields.getBigUint64(0, true), fields.getBigUint64(32, true)];
-  if (flags >> 32n !== 0n || (Number(flags) & CSIGNAL) !== 0 || signal > BigInt(CSIGNAL)) return -ERRNO.EINVAL;
+  const wanted = Number(flags);
+  if (flags >= CLONE3_FLAGS || (wanted & (CLONE_DETACHED | (CSIGNAL & ~CLONE_NEWTIME))) !== 0) return -ERRNO.EINVAL;
+  if (signal > LAST_SIGNAL) return -ERRNO.EINVAL;
   const [stack, stackSize] = [low(fields, 40), low(fields, 48)];
   if ((stack === 0) !== (stackSize === 0)) return -ERRNO.EINVAL;
-  // set_tid and its size, then the cgroup.
-  if (fields.getBigUint64(64, true) !== 0n || fields.getBigUint64(72, true) !== 0n) return -ERRNO.EPERM;
-  const wanted = Number(flags);
-  if ((wanted & CLONE_THREAD) !== 0 && signal !== 0n) return -ERRNO.EINVAL;
+  const [tids, levels, cgroup] = [low(fields, 64), low(fields, 72), fields.getBigUint64(80, true)];
+  if (levels > MAX_PID_NS_LEVEL || (tids === 0) !== (levels === 0)) return -ERRNO.EINVAL;
+  const grouped = wanted >= CLONE_INTO_CGROUP;
+  if (grouped && (cgroup > 0x7fff_ffffn || host.count(1) < CLONE_ARGS.known)) return -ERRNO.EINVAL;
+  // Who ends with what its parent ends with has no signal of its own to send.
+  if ((wanted & (CLONE_THREAD | CLONE_PARENT)) !== 0 && signal !== 0n) return -ERRNO.EINVAL;
+  // Handlers are shared or cleared, not both.
+  if ((wanted & CLONE_SIGHAND) !== 0 && Math.floor(wanted / CLONE_CLEAR_SIGHAND) % 2 === 1) return -ERRNO.EINVAL;
+  // The number of a thread is the kernel's to choose here.
+  if ((wanted & CLONE_THREAD) !== 0 && (levels !== 0 || grouped)) return -ERRNO.EINVAL;
   return cloneWith(host, {
-    flags: (wanted | Number(signal)) >>> 0,
+    flags: wanted,
+    signal: Number(signal),
+    cgroup: grouped ? Number(cgroup) : -1,
+    tids: levels === 0 ? NO_TIDS : host.span(tids, levels * 4).slice(),
     stack: stack + stackSize,
     pidfd: low(fields, 8),
     ctid: low(fields, 16),

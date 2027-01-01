@@ -75,7 +75,7 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         let cred = self.cred();
-        if !cred.caps.no_new_privs && !cred.can(cap::SYS_ADMIN) {
+        if !cred.caps.no_new_privs && !cred.can_here(cap::SYS_ADMIN) {
             return Err(Errno::EACCES);
         }
         let mine = self.me().seccomp.clone();
