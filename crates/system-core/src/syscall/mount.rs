@@ -7,10 +7,13 @@
 
 use super::{Cx, SysResult};
 use crate::abi::{Access, DirFd, Errno, MountArgs, statfs};
+use crate::file::fscontext::Asked;
 use crate::file::{Device, FileKind};
 use crate::task::caps::cap;
 use crate::task::userns::UserNsRef;
-use crate::vfs::{CgFile, FileType, Follow, Fs, MountId, ProcNode, ProcView, Propagation, Vnode};
+use crate::vfs::{
+    CgFile, FileType, Follow, Fs, MountId, ProcNode, ProcView, Propagation, Vfs, Vnode,
+};
 
 const MS_RDONLY: i64 = 1;
 /// `MS_RDONLY`, `MS_NOSUID`, `MS_NODEV` and `MS_NOEXEC`, which have the values of their `ST_*`.
@@ -24,10 +27,10 @@ const MS_BIND: i64 = 4096;
 const MS_MOVE: i64 = 8192;
 const MS_REC: i64 = 16384;
 const MS_SILENT: i64 = 32768;
-const MS_UNBINDABLE: i64 = 1 << 17;
-const MS_PRIVATE: i64 = 1 << 18;
-const MS_SLAVE: i64 = 1 << 19;
-const MS_SHARED: i64 = 1 << 20;
+pub(super) const MS_UNBINDABLE: i64 = 1 << 17;
+pub(super) const MS_PRIVATE: i64 = 1 << 18;
+pub(super) const MS_SLAVE: i64 = 1 << 19;
+pub(super) const MS_SHARED: i64 = 1 << 20;
 const MS_PROPAGATION: i64 = MS_UNBINDABLE | MS_PRIVATE | MS_SLAVE | MS_SHARED;
 const MS_RELATIME: i64 = 1 << 21;
 const MS_STRICTATIME: i64 = 1 << 24;
@@ -43,6 +46,21 @@ const MNT_DETACH: i32 = 2;
 const MNT_EXPIRE: i32 = 4;
 const UMOUNT_NOFOLLOW: i32 = 8;
 
+/// The types of filesystem there are to be mounted.
+pub(super) const TYPES: [&[u8]; 11] = [
+    b"tmpfs",
+    b"ramfs",
+    b"ext2",
+    b"ext3",
+    b"ext4",
+    b"proc",
+    b"sysfs",
+    b"cgroup2",
+    b"mqueue",
+    b"devtmpfs",
+    b"devpts",
+];
+
 /// The `ST_*` flags of a mount made with `flags`.
 fn mount_flags(flags: i64) -> i64 {
     let mut kept = flags & (MS_KEPT | MS_NODIRATIME);
@@ -57,29 +75,16 @@ fn mount_flags(flags: i64) -> i64 {
     }
 }
 
-/// What a filesystem is asked to be: by the arguments of `mount`, or by what `fsconfig` set.
-#[derive(Debug, Clone, Default)]
-pub(super) struct Asked {
-    pub(super) fstype: Vec<u8>,
-    pub(super) source: Option<Vec<u8>>,
-    /// The options, each a name and what follows `=`.
-    pub(super) options: Vec<(Vec<u8>, Vec<u8>)>,
-    pub(super) read_only: bool,
-}
-
-impl Asked {
-    /// Adds the options of `data`, `name=value` or `name` with commas between.
-    fn add(&mut self, data: &[u8]) {
-        let options = data.split(|byte| *byte == b',');
-        for option in options.filter(|option| !option.is_empty()) {
-            let mut parts = option.splitn(2, |byte| *byte == b'=');
-            let name = parts.next().unwrap_or_default().to_vec();
-            let value = parts.next().unwrap_or_default().to_vec();
-            self.options.push((name, value));
-        }
+/// Adds the options of `data`, `name=value` or `name` with commas between.
+fn add_options(asked: &mut Asked, data: &[u8]) {
+    let options = data.split(|byte| *byte == b',');
+    for option in options.filter(|option| !option.is_empty()) {
+        let mut parts = option.splitn(2, |byte| *byte == b'=');
+        let name = parts.next().unwrap_or_default().to_vec();
+        let value = parts.next().unwrap_or_default().to_vec();
+        asked.options.push((name, value));
     }
 }
-
 /// What the options of a tmpfs say of its root; the default is a directory anyone may use.
 struct Options {
     perm: u32,
@@ -158,6 +163,8 @@ impl Cx<'_> {
             let source = self.resolve_at(DirFd::Cwd, source.as_bytes(), Follow::Yes)?;
             return self.move_to(source, target);
         }
+        // What is mounted on the root of the caller does not show in its path.
+        let target = self.vfs.cross(target);
         self.require_here(target)?;
         if !self.walker().attr(target).is_dir() {
             return Err(Errno::ENOTDIR);
@@ -172,8 +179,14 @@ impl Cx<'_> {
             options: Vec::new(),
             read_only: flags & MS_RDONLY != 0,
         };
-        asked.add(data);
-        let made = self.make_filesystem(&asked, mount_flags(flags))?;
+        add_options(&mut asked, data);
+        let kept = mount_flags(flags);
+        let made = self.make_filesystem(&asked, kept)?;
+        let fs = self.vfs.mount_entry(made).fs;
+        if let Err(errno) = self.may_show(fs, kept) {
+            self.vfs.discard(made);
+            return Err(errno);
+        }
         self.put(made, target)
     }
 
@@ -238,10 +251,8 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         let mount = self.vfs.mount_of(target);
-        let (was, fs, foreign) = {
-            let entry = self.vfs.mount_entry(mount);
-            (entry.flags, entry.fs, entry.foreign)
-        };
+        let entry = self.vfs.mount_entry(mount);
+        let (was, foreign) = (entry.flags, entry.foreign);
         let mut kept = mount_flags(flags);
         // When the times of access are kept stays as it is unless it is asked for.
         if flags & (MS_NOATIME | MS_NODIRATIME | MS_RELATIME | MS_STRICTATIME) == 0 {
@@ -259,38 +270,56 @@ impl Cx<'_> {
             return Err(Errno::EPERM);
         }
         if !here {
-            // An image is read and not written, whatever is asked.
-            if matches!(fs, Fs::Ext(_)) && !seals {
-                return Err(Errno::EROFS);
-            }
-            let mut asked = Asked::default();
-            asked.add(data);
-            self.reconfigure(mount, &asked)?;
-            self.vfs.seal(mount, seals);
+            let mut asked = Asked {
+                read_only: seals,
+                ..Asked::default()
+            };
+            add_options(&mut asked, data);
+            self.reseal(mount, &asked)?;
         }
         self.vfs.set_mount_flags(mount, kept);
         Ok(0)
     }
 
-    /// Gives the filesystem of the mount `id` the options `asked` names.
-    pub(super) fn reconfigure(&mut self, id: MountId, asked: &Asked) -> Result<(), Errno> {
-        match self.vfs.mount_entry(id).fs {
-            Fs::Memfs(_) => {
-                options(asked)?;
-            }
-            Fs::Proc => {
-                let view = self.proc_view(self.vfs.view(id).clone(), asked)?;
-                self.vfs.set_view(id, view);
-            }
-            _ => {}
+    /// Gives the filesystem of the mount `id` the options of `asked`, and makes it read-only,
+    /// or writable, wherever it is.
+    pub(super) fn reseal(&mut self, id: MountId, asked: &Asked) -> Result<(), Errno> {
+        let entry = self.vfs.mount_entry(id);
+        // What came from a namespace above is not the caller's.
+        if entry.foreign {
+            return Err(Errno::EPERM);
         }
+        // An image is read and not written, whatever is asked.
+        if matches!(entry.fs, Fs::Ext(_)) && !asked.read_only {
+            return Err(Errno::EROFS);
+        }
+        let sealed = self.vfs.is_sealed(id);
+        if asked.read_only && !sealed && self.written_to(id, true) {
+            return Err(Errno::EBUSY);
+        }
+        if entry.fs == Fs::Proc {
+            let view = self.proc_view(self.vfs.view(id).clone(), asked)?;
+            self.vfs.set_view(id, view);
+        } else {
+            self.check_options(asked)?;
+        }
+        self.vfs.seal(id, asked.read_only);
         Ok(())
+    }
+
+    /// `EINVAL` for options the type of filesystem does not have.
+    pub(super) fn check_options(&self, asked: &Asked) -> Result<(), Errno> {
+        match &asked.fstype[..] {
+            b"tmpfs" | b"ramfs" => options(asked).map(|_| ()),
+            b"proc" => self.proc_view(ProcView::default(), asked).map(|_| ()),
+            _ => Ok(()),
+        }
     }
 
     /// A mount of the filesystem `asked` describes, with the `ST_*` flags `flags`, which is in
     /// no place yet.
     pub(super) fn make_filesystem(&mut self, asked: &Asked, flags: i64) -> Result<MountId, Errno> {
-        self.may_mount(&asked.fstype, flags)?;
+        self.may_mount(&asked.fstype)?;
         let proc = self.proc();
         let made = match &asked.fstype[..] {
             b"tmpfs" | b"ramfs" => {
@@ -365,7 +394,7 @@ impl Cx<'_> {
     /// Whether the caller may mount a filesystem of the type `fstype`, besides having the
     /// right to change what is mounted: one that shows a namespace takes the right over that
     /// one, and one that reads what it is given, as an image, over the machine.
-    fn may_mount(&self, fstype: &[u8], flags: i64) -> Result<(), Errno> {
+    fn may_mount(&self, fstype: &[u8]) -> Result<(), Errno> {
         let spaces = &self.me().ns;
         let of = match fstype {
             b"proc" => self.proc().pid_ns.owner.clone(),
@@ -375,19 +404,19 @@ impl Cx<'_> {
             b"ext2" | b"ext3" | b"ext4" | b"devtmpfs" => UserNsRef::BOOT,
             _ => return Ok(()),
         };
-        let cred = self.cred();
-        if !cred.can_in(&of, cap::SYS_ADMIN) {
-            return Err(Errno::EPERM);
+        if self.cred().can_in(&of, cap::SYS_ADMIN) {
+            Ok(())
+        } else {
+            Err(Errno::EPERM)
         }
-        // Who has no right over the machine gets no `/proc` or `/sys` that shows what was
-        // hidden in the one there is.
-        let fs = match fstype {
-            b"proc" => Fs::Proc,
-            b"sysfs" => Fs::Sysfs,
-            _ => return Ok(()),
-        };
-        let mnt = self.proc().mnt.ino;
-        if !cred.user_ns.is_boot() && !self.vfs.shows_all_of(fs, mnt, flags) {
+    }
+
+    /// Whether a new mount of `fs` with the `ST_*` flags `flags` may be where the caller is:
+    /// who has no right over the machine gets no `/proc` or `/sys` that shows what was hidden
+    /// in the one there is.
+    pub(super) fn may_show(&self, fs: Fs, flags: i64) -> Result<(), Errno> {
+        let hides = matches!(fs, Fs::Proc | Fs::Sysfs) && !self.cred().user_ns.is_boot();
+        if hides && !self.vfs.shows_all_of(fs, self.proc().mnt.ino, flags) {
             return Err(Errno::EPERM);
         }
         Ok(())
@@ -437,7 +466,10 @@ impl Cx<'_> {
     fn bind_mount(&mut self, a: &MountArgs<'_>, target: Vnode, below: bool) -> SysResult {
         let source = a.source.as_ref().ok_or(Errno::EFAULT)?;
         let source = self.resolve_at(DirFd::Cwd, source.as_bytes(), Follow::Yes)?;
-        self.require_here(source)?;
+        if !self.vfs.is_in_a_tree(source) {
+            self.require_here(source)?;
+        }
+        let target = self.vfs.cross(target);
         self.require_here(target)?;
         self.require_alike(source, target)?;
         Self::require_place(target)?;
@@ -459,6 +491,12 @@ impl Cx<'_> {
     /// `MS_MOVE`: the mount at `source`, or the tree of its own whose root it is, goes to
     /// `target`.
     pub(super) fn move_to(&mut self, source: Vnode, target: Vnode) -> SysResult {
+        let target = self.vfs.cross(target);
+        self.move_onto(source, target)
+    }
+
+    /// [`Cx::move_to`] the node `target`, under what is mounted there.
+    pub(super) fn move_onto(&mut self, source: Vnode, target: Vnode) -> SysResult {
         if self.vfs.apart(source).is_none() {
             self.require_here(source)?;
         }
@@ -513,7 +551,21 @@ impl Cx<'_> {
             return Err(Errno::EAGAIN);
         }
         self.require_here(root)?;
-        self.vfs.unmount(root, flags & MNT_DETACH != 0)?;
+        let lazy = flags & MNT_DETACH != 0;
+        // The root of the caller stays; what Linux does is to make it read-only.
+        if root == self.proc().root && self.vfs.is_mount_root(root) && !lazy {
+            let id = self.vfs.mount_of(root);
+            if self.vfs.owner(id) == Vfs::ROOT_MOUNT {
+                return Err(Errno::EBUSY);
+            }
+            let asked = Asked {
+                read_only: true,
+                ..Asked::default()
+            };
+            self.reseal(id, &asked)?;
+            return Ok(0);
+        }
+        self.vfs.unmount(root, lazy)?;
         Ok(0)
     }
 }

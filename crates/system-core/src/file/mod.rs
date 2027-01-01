@@ -3,6 +3,7 @@
 pub(crate) mod epoll;
 pub(crate) mod eventfd;
 pub(crate) mod fanotify;
+pub(crate) mod fscontext;
 pub(crate) mod inotify;
 pub(crate) mod mqueue;
 pub(crate) mod perf;
@@ -99,6 +100,8 @@ pub(crate) enum FileKind {
     Ring(Rc<RefCell<uring::Ring>>),
     /// A Landlock ruleset being filled.
     Landlock(Rc<RefCell<crate::task::landlock::Ruleset>>),
+    /// A filesystem that `fsopen` makes or `fspick` changes.
+    FsContext(Rc<RefCell<fscontext::FsContext>>),
     /// A namespace, opened through `/proc/<pid>/ns`.
     Ns(crate::task::ns::NsFile),
     Socket(SocketRef),
@@ -129,6 +132,7 @@ impl FileKind {
             Self::PidFd(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Pidfd)),
             Self::Inotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Inotify)),
             Self::Fanotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Fanotify)),
+            Self::FsContext(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Fscontext)),
             Self::Landlock(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Landlock)),
             Self::Ns(ns) => Vnode::Anon(AnonNode::Ns(ns.kind(), ns.ino())),
             Self::Perf(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Perf)),
@@ -164,6 +168,7 @@ impl FileKind {
             | Self::Device(..)
             | Self::Proc(..)
             | Self::Landlock(_)
+            | Self::FsContext(_)
             | Self::Ns(_)
             | Self::Perf(_)
             | Self::Path(_) => ALWAYS_READY,
@@ -231,6 +236,7 @@ impl FileKind {
             | Self::Device(..)
             | Self::Proc(..)
             | Self::Landlock(_)
+            | Self::FsContext(_)
             | Self::Ns(_)
             | Self::Perf(_)
             | Self::Path(_) => None,
@@ -254,6 +260,7 @@ impl FileKind {
                 | Self::Inotify(_)
                 | Self::Fanotify(_)
                 | Self::Landlock(_)
+                | Self::FsContext(_)
                 | Self::Ns(_)
                 | Self::Perf(_)
                 | Self::Ring(_)
@@ -276,6 +283,9 @@ pub(crate) struct OpenFile {
     pub(crate) no_truncate: Cell<bool>,
     /// Whether the `open` that made the description made the file too.
     pub(crate) created: Cell<bool>,
+    /// For a descriptor of a tree of mounts of its own, the number of that: unless it was
+    /// mounted somewhere, it goes with the description.
+    pub(crate) tree: Cell<Option<u64>>,
     /// For a file about a process in `/proc`, which of the processes of that id it was.
     pub(crate) generation: u32,
     pub(crate) kind: FileKind,
@@ -371,6 +381,11 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         FileKind::Socket(sock) => closed = Closed::Socket(Rc::clone(sock)),
         // What it still runs is given up, once the call that closed it returned.
         FileKind::Ring(ring) => vfs.uring.closed.push(Rc::clone(ring)),
+        FileKind::FsContext(context) => match context.borrow().phase {
+            fscontext::Phase::Made(mount) => vfs.discard(mount),
+            fscontext::Phase::Picked(root) => vfs.release(root),
+            fscontext::Phase::Asking | fscontext::Phase::Done => {}
+        },
         FileKind::Regular(_)
         | FileKind::Directory(_)
         | FileKind::Device(..)
@@ -387,6 +402,9 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         | FileKind::PidFd(_) => {}
     }
     vfs.release(file.kind.vnode());
+    if let Some(tree) = file.tree.get() {
+        vfs.end_namespace(tree);
+    }
     closed
 }
 

@@ -2071,8 +2071,7 @@ impl Walker<'_> {
                 }
                 if let Some(master) = mount.master {
                     write!(spreads, " master:{master}").expect("write to string");
-                    let reached = |mount: &Mount| here(mount) && from.place_of(mount).is_some();
-                    let from = self.vfs.dominating(id, reached);
+                    let from = from.takes_from(id, process.mnt.ino);
                     if let Some(from) = from.filter(|from| *from != master) {
                         write!(spreads, " propagate_from:{from}").expect("write to string");
                     }
@@ -2095,6 +2094,13 @@ impl Walker<'_> {
                 })
             })
             .collect()
+    }
+
+    /// The nearest group above the mount `id`, a slave, that has a mount of the namespace `ns`
+    /// under the root of the reader.
+    pub(crate) fn takes_from(&self, id: MountId, ns: u64) -> Option<u32> {
+        let reached = |mount: &Mount| mount.ns == Some(ns) && self.place_of(mount).is_some();
+        self.vfs.dominating(id, reached)
     }
 
     /// Where the reader finds a mount: the path of the node it is on, or `/` for the mount its
@@ -2140,7 +2146,7 @@ impl Walker<'_> {
     }
 
     /// The options of a `/proc`, each after a comma.
-    fn proc_options(&self, id: MountId) -> String {
+    pub(crate) fn proc_options(&self, id: MountId) -> String {
         let view = self.vfs.view(id);
         let mut out = String::new();
         if view.gid != 0 {
