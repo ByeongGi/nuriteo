@@ -222,8 +222,8 @@ oom_kill 1
 oom_group_kill 0
 44999850000
 ends with 0
-throttled 1
 a tenth 1
+throttled 1
 `;
 
 /** A user without any rights: root in a user namespace, and there over what is made in it. */
