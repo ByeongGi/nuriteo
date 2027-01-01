@@ -290,6 +290,11 @@ fn index(signal: Signal) -> usize {
     usize::try_from(signal.0 - 1).expect("signals are at most 64")
 }
 
+/// Whether POSIX timer `timer` sent it: its id lies where `kill`'s pid does.
+pub(super) fn is_of_timer(info: &Siginfo, timer: i32) -> bool {
+    info.si_code == sig::SI_TIMER && info.si_pid == timer
+}
+
 /// Signals sent but not delivered, with the `siginfo` of each instance.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Pending {
@@ -318,13 +323,17 @@ impl Pending {
 
     /// Counts `more` expirations of a POSIX timer to its signal, if that is pending.
     pub(crate) fn overran(&mut self, timer: i32, more: i32) -> bool {
-        let sent = |info: &&mut Siginfo| info.si_code == sig::SI_TIMER && info.si_pid == timer;
-        let Some(info) = self.queue.iter_mut().find(sent) else {
+        let Some(info) = self.queue.iter_mut().find(|info| is_of_timer(info, timer)) else {
             return false;
         };
         let overrun = info.si_uid.cast_signed().saturating_add(more);
         info.si_uid = overrun.cast_unsigned();
         true
+    }
+
+    /// Drops the signal of POSIX timer `timer`.
+    pub(super) fn forget_timer(&mut self, timer: i32) {
+        self.queue.retain(|info| !is_of_timer(info, timer));
     }
 
     /// Removes the first pending instance of `signal`.

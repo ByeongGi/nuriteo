@@ -21,7 +21,7 @@ pub(crate) mod userns;
 
 use self::settings::{Setting, Settings};
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use self::caps::{Caps, cap};
@@ -710,6 +710,10 @@ impl Slack {
 pub(crate) struct Tasks {
     processes: BTreeMap<Pid, Process>,
     tasks: BTreeMap<TaskId, Task>,
+    /// The processes that had a timer or a limit on their CPU time since they were made. The
+    /// kernel looks for the next of them to be due after every call, which has to cost nothing
+    /// for the many that never had one.
+    timed: BTreeSet<Pid>,
     next: u32,
     /// The ids given since `wrapped`, each of which something may have had before.
     reuses: u32,
@@ -754,6 +758,7 @@ impl Tasks {
         let mut tasks = Self {
             processes: BTreeMap::new(),
             tasks: BTreeMap::new(),
+            timed: BTreeSet::new(),
             next: 1,
             reuses: 0,
             settings: Settings::default(),
@@ -1003,6 +1008,9 @@ impl Tasks {
             children_cpu: Timespec::default(),
             timers: timer::Timers::default(),
         };
+        if timer::cpu_limit(&process).is_some() {
+            self.timed.insert(pid);
+        }
         self.processes.insert(pid, process);
         let mut first = Task::new(pid, child.mask, child.start, child.ns);
         first.seccomp = child.seccomp;
@@ -1094,6 +1102,7 @@ impl Tasks {
     /// Drops a reaped zombie from the table and from its parent's children.
     pub(crate) fn remove(&mut self, pid: Pid) -> Option<Process> {
         let process = self.processes.remove(&pid)?;
+        self.timed.remove(&pid);
         if process.runs_a_program() {
             self.gone_cpu = crate::time::add(self.gone_cpu, process.ended_cpu);
         }
