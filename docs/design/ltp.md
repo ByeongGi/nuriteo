@@ -33,8 +33,8 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 빌드한 것 | 1350 |
 | 통과 | 918 |
 | 해당 없음 | 312 |
-| 실패 | 109 |
-| 견주지 않음 | 11 |
+| 실패 | 108 |
+| 견주지 않음 | 12 |
 
 해당 없는 것을 빼면 1038개 가운데 918개(88%)가 통과한다.
 
@@ -44,7 +44,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --: | --- | --- |
 | 23 | `c-library` | 커널이 아니라 C 라이브러리(zig의 musl)의 답이다 |
 | 13 | `page-protection` | 에뮬레이터의 메모리에 페이지 보호가 없다. 접근할 수 없는 페이지(`PROT_NONE`)만 안다 |
-| 12 | `mapped-files` | 파일과 공유 메모리의 매핑이 실행기의 것이라 늘거나 옮겨지지 않고, pagemap과 `MADV_WIPEONFORK`가 없다. `mincore`는 모든 페이지가 올라와 있다고 한다 |
+| 11 | `mapped-files` | 파일과 공유 메모리의 매핑이 실행기의 것이라 늘거나 옮겨지지 않고, pagemap과 `MADV_WIPEONFORK`가 없다. `mincore`는 모든 페이지가 올라와 있다고 한다 |
 | 9 | `loop-devices` | loop 장치가 읽기 전용이고 `/sys/block`에 없다 |
 | 8 | `clone-kinds` | 스레드와 프로세스 사이의 `clone`(메모리나 디스크립터만 나누기), `SIGCHLD`가 아닌 종료 시그널이 없다 |
 | 5 | `fanotify` | fanotify의 일부가 없다 |
@@ -79,7 +79,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 5 | `na-tools` | 루트에 없는 프로그램을 부른다 |
 | 3 | `na-settings` | 없는 `/proc/sys` 값을 읽는다 |
 
-견주지 않는 11개 가운데 열은 대기가 얼마나 늦게 끝나는지를 마이크로초로 재고, 하나(`execve05`)는 프로세스 32개를 10초 안에 띄운다.
+견주지 않는 12개 가운데 열은 대기가 얼마나 늦게 끝나는지를 마이크로초로 재고, 하나(`execve05`)는 프로세스 32개를 10초 안에 띄우고, 하나(`munmap04`)는 매핑 8192개를 만드느라 30초를 거의 다 쓴다.
 
 ## 4. 찾아서 고친 것
 

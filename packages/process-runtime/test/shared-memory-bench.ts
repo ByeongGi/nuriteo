@@ -55,7 +55,7 @@ async function start(root: string, emulator: Emulator, program: Uint8Array, shar
   const machine = Machine.create(emulator, ADDRESS_SPACE);
   if (machine === undefined) throw new Error("no memory for a machine");
   const space = new Space(machine.size - PAGE, (from, to) => machine.bytes.fill(0, from, to));
-  space.layout(16 << 20, 17 << 20, 18 << 20);
+  space.layout(16 << 20, 17 << 20, 18 << 20, 0);
   const header = new DataView(program.buffer, program.byteOffset, program.byteLength);
   const segments = Number(header.getBigUint64(32, true));
   for (let index = 0; index < header.getUint16(56, true); index += 1) {

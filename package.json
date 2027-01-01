@@ -125,7 +125,7 @@
     "build:elf-fixtures": "node tests/fixtures/elf/build.ts",
     "build:libc-test": "node tooling/elf/libc-test.ts",
     "build:ltp": "node tooling/elf/ltp.ts",
-    "test:elf": "node packages/process-runtime/test/elf.test.ts",
+    "test:elf": "node packages/process-runtime/test/elf-space.test.ts && node packages/process-runtime/test/elf.test.ts",
     "test:elf-jit": "node packages/process-runtime/test/elf-jit.test.ts",
     "test:elf-root": "node packages/process-runtime/test/elf-root.test.ts",
     "test:elf-runtimes": "node packages/process-runtime/test/elf-runtimes.test.ts",

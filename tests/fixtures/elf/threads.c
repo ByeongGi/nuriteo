@@ -1371,6 +1371,115 @@ static int high_memory(void) {
   return 0;
 }
 
+/* What `reach_far` gives its other thread to do, one address after the other, and when it is done. */
+static struct {
+  sem_t given, done;
+  uint32_t *volatile word;
+  int pipe[2];
+  int wrong;
+} reaching;
+
+/* Uses each word by loads, stores and atomics, and through the kernel, as soon as it is mapped. */
+static void *reach(void *unused) {
+  (void)unused;
+  for (;;) {
+    sem_wait(&reaching.given);
+    uint32_t *word = reaching.word;
+    if (word == NULL) return NULL;
+    word[1] = word[0] + 1;
+    __atomic_fetch_add(&word[1], 1, __ATOMIC_SEQ_CST);
+    if (write(reaching.pipe[1], word, 8) != 8 || read(reaching.pipe[0], word + 2, 8) != 8) reaching.wrong++;
+    sem_post(&reaching.done);
+  }
+}
+
+/*
+ * More than 1 GiB mapped for use, a piece at a time, with one page in 64 MiB touched: by this
+ * thread, by one that was there before the memory was, and by a forked child. Then a limit.
+ */
+static int reach_far(void) {
+  const size_t mib = (size_t)1 << 20, piece = 256 * mib, step = 64 * mib;
+  const int anonymous = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
+  char *pieces[8];
+  pthread_t thread;
+  sem_init(&reaching.given, 0, 0);
+  sem_init(&reaching.done, 0, 0);
+  if (pipe(reaching.pipe) != 0) return 1;
+  pthread_create(&thread, NULL, reach, NULL);
+  int mapped = 0, right = 0;
+  for (int i = 0; i < 8; i++) {
+    pieces[i] = mmap(NULL, piece, PROT_READ | PROT_WRITE, anonymous, -1, 0);
+    if (pieces[i] == MAP_FAILED) break;
+    mapped++;
+    for (size_t at = 0; at < piece; at += step) {
+      uint32_t *word = (uint32_t *)(pieces[i] + at + step - 4096);
+      word[0] = (uint32_t)(i * 1000 + at / step);
+      reaching.word = word;
+      sem_post(&reaching.given);
+      sem_wait(&reaching.done);
+      right += word[1] == word[0] + 2 && word[2] == word[0] && word[3] == word[1];
+    }
+  }
+  reaching.word = NULL;
+  sem_post(&reaching.given);
+  pthread_join(thread, NULL);
+  printf("pieces of 256 MiB mapped: %d\n", mapped);
+  printf("pages right in both threads: %d, failed calls: %d\n", right, reaching.wrong);
+  if (mapped < 8) return 0;
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    int same = 1;
+    for (int i = 0; i < 8; i++) {
+      for (size_t at = 0; at < piece; at += step) {
+        const uint32_t *word = (const uint32_t *)(pieces[i] + at + step - 4096);
+        same = same && word[0] == (uint32_t)(i * 1000 + at / step) && word[1] == word[0] + 2;
+      }
+    }
+    _exit(same ? 0 : 1);
+  }
+  int status = 0;
+  waitpid(child, &status, 0);
+  printf("a child has them too: %s\n", WIFEXITED(status) && WEXITSTATUS(status) == 0 ? "yes" : "no");
+
+  struct rlimit limit = {.rlim_cur = 2300 * mib, .rlim_max = RLIM_INFINITY};
+  printf("a limit of 2300 MiB: %s\n", outcome(setrlimit(RLIMIT_AS, &limit)));
+  printf("another 512 MiB: %s\n", mapping(mmap(NULL, 512 * mib, PROT_READ | PROT_WRITE, anonymous, -1, 0)));
+  munmap(pieces[7], piece);
+  munmap(pieces[6], piece);
+  /* Not where the two were: this machine clears what is mapped again. */
+  void *reserved = mmap(NULL, 512 * mib + 4096, PROT_NONE, anonymous, -1, 0);
+  printf("with two pieces gone: %s\n", mapping(reserved));
+  printf("another 512 MiB: %s\n", mapping(mmap(NULL, 512 * mib, PROT_READ | PROT_WRITE, anonymous, -1, 0)));
+  limit.rlim_cur = RLIM_INFINITY;
+  setrlimit(RLIMIT_AS, &limit);
+  printf("with the limit gone: %s\n", mapping(mmap(NULL, 640 * mib, PROT_READ | PROT_WRITE, anonymous, -1, 0)));
+  return 0;
+}
+
+/* The calls on a reservation of 2 GiB before any of it is used, when there may be no memory for it yet. */
+static int reserve_far(void) {
+  const size_t gib = (size_t)1 << 30;
+  const int anonymous = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
+  char *at = mmap(NULL, 2 * gib, PROT_NONE, anonymous, -1, 0);
+  printf("2 GiB reserved: %s\n", mapping(at));
+  if (at == MAP_FAILED) return 1;
+  unsigned char resident[1];
+  printf("advice about its end: %s\n", outcome(madvise(at + 2 * gib - 4096, 4096, MADV_DONTNEED)));
+  printf("asked whether its end is in memory: %s\n", outcome(mincore(at + 2 * gib - 4096, 4096, resident)));
+  printf("its end protected again: %s\n", outcome(mprotect(at + 2 * gib - 4096, 4096, PROT_NONE)));
+  printf("its second half given back: %s\n", outcome(munmap(at + gib, gib)));
+  int gone = mprotect(at + gib, 4096, PROT_READ) != 0 && errno == ENOMEM;
+  printf("and gone: %s\n", gone ? "ENOMEM" : "no");
+  char *last = at + gib - 4096;
+  printf("the last page of the first made usable: %s\n", outcome(mprotect(last, 4096, PROT_READ | PROT_WRITE)));
+  int zero = last[0] == 0 && last[4095] == 0;
+  last[4095] = 7;
+  printf("it is zero, and keeps what is written: %s\n", zero && last[4095] == 7 ? "yes" : "no");
+  printf("the rest given back: %s\n", outcome(munmap(at, gib)));
+  return 0;
+}
+
 static volatile sig_atomic_t queue_code, queue_value;
 
 static void on_queue(int number, siginfo_t *info, void *context) {
@@ -3578,6 +3687,8 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "newcalls") == 0) return newer_calls();
   if (strcmp(mode, "mqueue") == 0) return message_queues();
   if (strcmp(mode, "highmem") == 0) return high_memory();
+  if (strcmp(mode, "farmem") == 0) return reach_far();
+  if (strcmp(mode, "reserve") == 0) return reserve_far();
   if (strcmp(mode, "clock") == 0) return wall_clock();
   if (strcmp(mode, "aio") == 0) return async_io();
   if (strcmp(mode, "uring") == 0) return uring();

@@ -67,7 +67,7 @@ export type ElfThread = {
   readonly kind: typeof ELF_THREAD;
   readonly memory: WebAssembly.Memory;
   readonly base: number;
-  readonly size: number;
+  readonly limit: number;
   readonly space: SharedArrayBuffer;
   readonly block: number;
   /** Where the thread writes its id before it runs (`CLONE_PARENT_SETTID`, `CLONE_CHILD_SETTID`), or 0. */
@@ -534,7 +534,7 @@ export class ElfHost {
       kind: ELF_THREAD,
       memory: this.machine.memory,
       base: this.machine.base,
-      size: this.machine.size,
+      limit: this.machine.limit,
       space: this.space.state,
       block,
       setTid: [(flags & CLONE_PARENT_SETTID) === 0 ? 0 : ptid, (flags & CLONE_CHILD_SETTID) === 0 ? 0 : ctid],
@@ -613,7 +613,7 @@ export class ElfHost {
   /** Whether the program has the `length` bytes at `addr` mapped. */
   mapped(addr: number, length: number): boolean {
     if (inWindow(addr)) return this.window.holds(addr, length);
-    return addr >= PAGE && addr + length <= this.machine.size && this.space.has(addr, length);
+    return addr >= PAGE && addr + length <= this.machine.limit && this.space.has(addr, length);
   }
 
   /**
@@ -2449,7 +2449,7 @@ function mapMemory(host: ElfHost): number {
   // A file is mapped only when it can be read, and shared for writing when it can be written too.
   if (access === O_WRONLY) return -ERRNO.EACCES;
   if (access === O_RDONLY && (flags & MAP_SHARED) !== 0 && (prot & PROT_WRITE) !== 0) return -ERRNO.EACCES;
-  if (length > host.bytes.byteLength) return -ERRNO.ENOMEM;
+  if (length > host.machine.limit) return -ERRNO.ENOMEM;
   if (!anonymous && !fixed && (flags & MAP_SHARED) !== 0) {
     const ring = mapRing(host, fd, offset, length);
     if (ring !== undefined) return ring;
@@ -2537,9 +2537,9 @@ function mprotect(host: ElfHost): number {
   if (length === 0) return 0;
   if (inWindow(addr)) return host.window.holds(addr, length) ? 0 : -ERRNO.ENOMEM;
   if (!host.mapped(addr, length)) return -ERRNO.ENOMEM;
+  if (prot !== 0 && !host.space.access(addr, length)) return -ERRNO.ENOMEM;
   guard(host, addr, length, (prot & PROT_ACCESS) === 0);
   if ((prot & PROT_WRITE) !== 0) host.space.changing(addr, addr + pageUp(length));
-  if (prot !== 0) host.space.access(addr, length);
   return 0;
 }
 
@@ -2549,7 +2549,7 @@ const MREMAP_FIXED = 2;
 function moveTo(host: ElfHost, old: number, oldLength: number, newLength: number, flags: number): number {
   const target = host.place(4);
   if ((flags & MREMAP_MAYMOVE) === 0 || target % PAGE !== 0) return -ERRNO.EINVAL;
-  if (target + newLength > host.machine.size) return -ERRNO.EINVAL;
+  if (target + newLength > host.machine.limit) return -ERRNO.EINVAL;
   if (target < old + oldLength && old < target + newLength) return -ERRNO.EINVAL;
   if (inWindow(old)) return -ERRNO.EINVAL;
   if (!host.space.has(old, oldLength)) return -ERRNO.EFAULT;
@@ -2624,6 +2624,7 @@ function madvise(host: ElfHost): number {
   if (advice === MADV_DONTNEED && host.space.lockedWithin(addr, length).length > 0) return -ERRNO.EINVAL;
   // What is shared keeps what it holds, as on Linux.
   if (inWindow(addr)) return 0;
+  // What is only reserved may be past the memory there is, where there is nothing to clear.
   if (advice === MADV_DONTNEED) host.bytes.fill(0, addr, addr + pageUp(length));
   return 0;
 }
@@ -3479,13 +3480,12 @@ const MAPS_NAME_COLUMN = 73;
  * `detailed` tells the size of each and what of it is locked, as `/proc/<pid>/smaps` does.
  */
 function mapsOf(host: ElfHost, detailed: boolean): Uint8Array {
-  const [heapStart, heapEnd] = host.space.breaks;
-  const stackTop = host.machine.size - PAGE;
+  const [heapStart, heapEnd, , , stackTop] = host.space.breaks;
   const named: readonly (readonly [number, number, string])[] = [
     [heapStart, heapEnd, "[heap]"],
     [stackTop - STACK_SIZE, stackTop, "[stack]"]
   ];
-  const locked = host.space.lockedWithin(0, host.machine.size);
+  const locked = host.space.lockedWithin(0, 2 ** 32);
   const cuts = [...named, ...locked].flatMap(([start, end]) => [start, end]);
   const hex = (addr: number): string => addr.toString(16).padStart(8, "0");
   let text = "";
@@ -3767,12 +3767,15 @@ function mlockall(host: ElfHost): number {
   const invalid = flags === 0 || (flags & ~(MCL.CURRENT | MCL.FUTURE | MCL.ONFAULT)) !== 0 || flags === MCL.ONFAULT;
   if (invalid) return -ERRNO.EINVAL;
   // The room kept for the main stack is not all mapped on Linux, where the stack grows.
-  const stack = host.machine.size - PAGE - STACK_SIZE;
-  const now = (flags & MCL.CURRENT) === 0 ? [] : host.space.mapped.filter(([start]) => start < stack);
-  const sizes = now.map(([start, end]) => Math.min(end, stack) - start);
-  const all = sizes.reduce((sum, size) => sum + size, 0);
+  const stackTop = host.space.breaks[4];
+  const stack = stackTop - STACK_SIZE;
+  const mapped = (flags & MCL.CURRENT) === 0 ? [] : host.space.mapped;
+  const now = mapped
+    .flatMap(([start, end]) => [[start, Math.min(end, stack)] as const, [Math.max(start, stackTop), end] as const])
+    .filter(([start, end]) => start < end);
+  const all = now.reduce((sum, [start, end]) => sum + end - start, 0);
   host.invoke(NR.nuriteo_locked, [Math.max(all, host.space.locked), 1]);
-  now.forEach(([start], index) => host.space.lock(start, sizes[index] ?? 0));
+  for (const [start, end] of now) host.space.lock(start, end - start);
   host.space.locksNew = (flags & MCL.FUTURE) !== 0;
   return 0;
 }
@@ -3789,7 +3792,7 @@ function mincore(host: ElfHost): number {
   if (addr % PAGE !== 0) return -ERRNO.EINVAL;
   if (length === 0) return 0;
   const vector = host.ptr(2);
-  if (addr + length > host.machine.size && !inWindow(addr)) return -ERRNO.ENOMEM;
+  if (addr + length > host.machine.limit && !inWindow(addr)) return -ERRNO.ENOMEM;
   const pages = pageUp(length) / PAGE;
   if (!host.mapped(addr, length)) return -ERRNO.ENOMEM;
   if (!host.mapped(vector, pages)) return -ERRNO.EFAULT;
@@ -4604,7 +4607,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     counted((host) => {
       const [addr, length] = [host.place(0), host.count(1)];
       if (addr % PAGE !== 0 || length === 0) return -ERRNO.EINVAL;
-      if (!inWindow(addr) && addr + length > host.machine.size) return -ERRNO.EINVAL;
+      if (!inWindow(addr) && addr + length > host.machine.limit) return -ERRNO.EINVAL;
       releaseShared(host, addr, length);
       host.space.unlock(addr, length);
       if (inWindow(addr)) return host.window.unmap(addr, length);
