@@ -1262,9 +1262,9 @@ by their places, and past the buffer:
 read: "registered"
 opened into a place, read and closed:
   9: 0
-  10: 8
+  10: 6
   11: 0
-read: threads
+read: Linux
 a ring of buffers: 0
   12: 3, buffer 40, more
   12: 3, buffer 41, more

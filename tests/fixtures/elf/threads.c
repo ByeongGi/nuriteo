@@ -3728,7 +3728,7 @@ static int rings_more(void) {
 
   // A file opened into a place has no descriptor; it is read there, and closed there.
   sqe = ring_sqe(&ring, IORING_OP_OPENAT, AT_FDCWD, 9);
-  sqe->addr = (uint64_t)(uintptr_t) "/proc/self/comm";
+  sqe->addr = (uint64_t)(uintptr_t) "/proc/sys/kernel/ostype";
   sqe->open_flags = O_RDONLY;
   sqe->file_index = 3;
   sqe->flags = IOSQE_IO_LINK;
@@ -3860,9 +3860,12 @@ static int rings_more(void) {
   printf("heard of only when it fails:\n");
   ring_results(&ring);
 
-  printf("let go: files %d, buffers %d, again %s\n", ring_register(&ring, IORING_UNREGISTER_FILES, NULL, 0),
-         ring_register(&ring, IORING_UNREGISTER_BUFFERS, NULL, 0),
-         ring_register(&ring, IORING_UNREGISTER_BUFFERS, NULL, 0) < 0 && errno == ENXIO ? "ENXIO" : "?");
+  int files_gone = ring_register(&ring, IORING_UNREGISTER_FILES, NULL, 0);
+  int buffers_gone = ring_register(&ring, IORING_UNREGISTER_BUFFERS, NULL, 0);
+  int buffers_again = ring_register(&ring, IORING_UNREGISTER_BUFFERS, NULL, 0);
+  int why_not = errno;
+  printf("let go: files %d, buffers %d, again %s\n", files_gone, buffers_gone,
+         buffers_again < 0 && why_not == ENXIO ? "ENXIO" : "?");
   return 0;
 }
 
