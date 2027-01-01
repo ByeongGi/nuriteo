@@ -5,12 +5,13 @@ use std::rc::Rc;
 
 use super::{
     CallResult, Cx, Require, Stop, SysResult, count, follow_unless, nonempty, readfile_flags,
+    writefile_flags,
 };
 use crate::abi::{
     Access, AccessMode, AtFlags, Cloexec, DirFd, Errno, Fchmodat2Args, FchmodatArgs, FchownatArgs,
-    Fd, LinkatArgs, MkdiratArgs, MknodatArgs, Mode, NuriteoReadfileArgs, OpenFlags, OpenatArgs,
-    ReadlinkatArgs, RenameFlags, Renameat2Args, SymlinkatArgs, Timespec, UnlinkatArgs,
-    UtimensatArgs, Whiteout, at, inotify, mode, open, rlimit, utime,
+    Fd, LinkatArgs, MkdiratArgs, MknodatArgs, Mode, NuriteoReadfileArgs, NuriteoWritefileArgs,
+    OpenFlags, OpenatArgs, ReadlinkatArgs, RenameFlags, Renameat2Args, SymlinkatArgs, Timespec,
+    UnlinkatArgs, UtimensatArgs, Whiteout, at, inotify, mode, open, rlimit, utime,
 };
 use crate::file::pipe::Pipe;
 use crate::file::{Device, FileKind};
@@ -438,6 +439,25 @@ impl Cx<'_> {
             }
             Ok(count(total))
         });
+        self.close(fd)?;
+        result
+    }
+
+    /// `nuriteo_writefile`: `openat(O_WRONLY | O_CREAT | O_CLOEXEC)`, with `O_TRUNC` for the piece
+    /// at the start, `pwrite64`, then `close`. A watcher's queue has one `IN_MODIFY` of it: the
+    /// two changes are equal events with no read between them.
+    pub(super) fn writefile(&mut self, a: NuriteoWritefileArgs<'_>) -> SysResult {
+        if a.offset < 0 {
+            return Err(Errno::EINVAL);
+        }
+        let fd = self.openat(OpenatArgs {
+            dirfd: a.dirfd,
+            path: a.path,
+            flags: writefile_flags(a.offset == 0),
+            mode: a.mode,
+        })?;
+        let fd = Fd::from_raw(fd);
+        let result = self.writev(fd, &[a.buf], Some(a.offset));
         self.close(fd)?;
         result
     }

@@ -696,6 +696,8 @@ pub mod nr {
     pub const NURITEO_CORE: u32 = 0x8019;
     /// `nuriteo_program` (extension).
     pub const NURITEO_PROGRAM: u32 = 0x801a;
+    /// `nuriteo_writefile` (extension).
+    pub const NURITEO_WRITEFILE: u32 = 0x801b;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -1064,6 +1066,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_GET_DEADLINE => ("nuriteo_get_deadline", Status::Implemented, true),
         nr::NURITEO_CORE => ("nuriteo_core", Status::Implemented, true),
         nr::NURITEO_PROGRAM => ("nuriteo_program", Status::Implemented, true),
+        nr::NURITEO_WRITEFILE => ("nuriteo_writefile", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -7761,6 +7764,21 @@ pub struct NuriteoCoreArgs<'f> {
     pub buf: &'f mut [u8],
 }
 
+/// Arguments of `nuriteo_writefile`.
+#[derive(Debug)]
+pub struct NuriteoWritefileArgs<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `mode` argument.
+    pub mode: Mode,
+    /// `buf` argument.
+    pub buf: &'f [u8],
+    /// `offset` argument.
+    pub offset: i64,
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -8420,6 +8438,8 @@ pub enum Syscall<'f> {
     NuriteoCore(NuriteoCoreArgs<'f>),
     /// `nuriteo_program` (0x801a).
     NuriteoProgram,
+    /// `nuriteo_writefile` (0x801b).
+    NuriteoWritefile(NuriteoWritefileArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -8702,6 +8722,7 @@ impl Syscall<'_> {
             Self::NuriteoGetDeadline(_) => nr::NURITEO_GET_DEADLINE,
             Self::NuriteoCore(_) => nr::NURITEO_CORE,
             Self::NuriteoProgram => nr::NURITEO_PROGRAM,
+            Self::NuriteoWritefile(_) => nr::NURITEO_WRITEFILE,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -10007,6 +10028,13 @@ pub(super) fn decode_args<'f>(
             buf: r.output(a[0], len(a[1]))?,
         }),
         nr::NURITEO_PROGRAM => Syscall::NuriteoProgram,
+        nr::NURITEO_WRITEFILE => Syscall::NuriteoWritefile(NuriteoWritefileArgs {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path(a[1])?,
+            mode: Mode::from_raw(a[2]),
+            buf: r.input(a[3], len(a[4]))?,
+            offset: a[5],
+        }),
         other => Syscall::Unimplemented(other),
     })
 }

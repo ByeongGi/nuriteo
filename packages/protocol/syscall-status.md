@@ -6,7 +6,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 273 |
+| implemented | 274 |
 | enosys | 61 |
 | not_planned | 6 |
 
@@ -41,6 +41,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x8018 | `nuriteo_get_deadline` | implemented | the runtime, deadline and period of a SCHED_DEADLINE thread for sched_getattr; zeros for any other policy |
 | 0x8019 | `nuriteo_core` | implemented | makes the file of the core of the calling process, which nuriteo_trace told to write one: named by /proc/sys/kernel/core_pattern, in the place of one that is there. buf gets the descriptor of the file, RLIMIT_CORE and /proc/<pid>/coredump_filter, 8 bytes each, and then the ELF notes the kernel knows: the registers of every thread that came to nuriteo_trace, the process, the signal and the auxiliary vector. ERANGE, with nothing made, when they do not fit. The runner writes the file and calls nuriteo_trace with op 6 |
 | 0x801a | `nuriteo_program` | implemented | opens the program the calling process was started with, or executed last, for reading and with O_CLOEXEC: the file itself, whatever became of its name and whether or not its user may read it, which is how the runner of a new image loads it. ENOENT for a process whose program is no file |
+| 0x801b | `nuriteo_writefile` | implemented | openat(dirfd, path, O_WRONLY | O_CREAT | O_CLOEXEC, mode), with O_TRUNC when offset is 0, + pwrite64 at offset + close, in one round trip: no process sees the file between the truncation and the write, and one that watches it with inotify is told of one change. Returns the bytes written; what one call did not carry goes at its offset in the next |
 
 ## Linux calls
 
