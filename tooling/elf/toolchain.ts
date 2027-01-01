@@ -786,6 +786,19 @@ const ROOT_PACKAGES = {
   tree: {
     file: "tree-2.1.1-r0.apk",
     sha256: "c3db04c8f4d375594c49eaafd8300d4f945f0319890210d6bd474a103c330031"
+  },
+  "inotify-tools-libs": {
+    file: "inotify-tools-libs-4.23.9.0-r0.apk",
+    sha256: "44ecb7b92047f036220dce724de490e2520c233ac0c3d6a9a51b4c262cfa89ab"
+  },
+  "inotify-tools": {
+    file: "inotify-tools-4.23.9.0-r0.apk",
+    sha256: "a657c82bcc9b10b0bdc4f22975454fb72307b7865a7ba04a6d57a7de8835aa5e"
+  },
+  entr: {
+    file: "entr-5.5-r0.apk",
+    sha256: "727be17a8be30dad86f7f5a088fef85b87e810e623beb5e3309f24d6095990e6",
+    community: true
   }
 } as const;
 
@@ -899,6 +912,9 @@ export const OPENRC_PACKAGES: readonly RootPackage[] = ["libcap2", "openrc"];
 
 /** liburing with its headers, and the kernel's headers they include: what a program that uses io_uring is built against. */
 export const URING_PACKAGES: readonly RootPackage[] = ["linux-headers", "liburing", "liburing-dev"];
+
+/** What watches files: `inotifywait` and `fsnotifywait` of inotify-tools, and entr, which runs a command when one changes. */
+export const WATCH_PACKAGES: readonly RootPackage[] = ["inotify-tools-libs", "inotify-tools", "entr"];
 
 /** strace, which shows the system calls of a program as it makes them, and what it loads. */
 export const TRACE_PACKAGES: readonly RootPackage[] = ["libbz2", "xz-libs", "libelf", "musl-fts", "libdw", "strace"];

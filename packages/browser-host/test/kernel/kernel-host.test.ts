@@ -197,18 +197,20 @@ async function sleepingThreads(sys: Sys): Promise<number> {
   }
 
   const huge = await main.openat(AT.AT_FDCWD, "/workspace/huge", O.O_CREAT | O.O_RDWR, 0o644);
-  await assert.rejects(
-    main.ftruncate(huge, 2 ** 31),
-    (error) => error instanceof SyscallError && !(error instanceof KernelDiedError) && error.errno === ERRNO.EFBIG
-  );
-  await assert.rejects(
-    main.pwrite64(huge, new Uint8Array(8), 2 ** 31),
-    (error) => error instanceof SyscallError && error.errno === ERRNO.EFBIG
-  );
+  const tooLarge = (error: unknown): boolean =>
+    error instanceof SyscallError && !(error instanceof KernelDiedError) && error.errno === ERRNO.EFBIG;
+  const most = 2 ** 53 - 4096;
+  await assert.rejects(main.ftruncate(huge, most + 1), tooLarge);
+  await assert.rejects(main.pwrite64(huge, new Uint8Array(8), most), tooLarge);
+  await main.pwrite64(huge, new TextEncoder().encode("far"), 5 * 2 ** 30);
+  const far = await main.fstat(huge);
+  assert.deepEqual([far.st_size, far.st_blocks], [5 * 2 ** 30 + 3, 8], "only what was written is stored");
+  await main.ftruncate(huge, most);
+  assert.equal((await main.fstat(huge)).st_size, most, "the longest file is told exactly");
   await main.ftruncate(huge, 1 << 20);
-  assert.equal((await main.fstat(huge)).st_size, 1 << 20, "a file within the limit grows and the kernel keeps serving");
+  assert.equal((await main.fstat(huge)).st_size, 1 << 20, "and the kernel keeps serving");
   await main.close(huge);
-  check("ftruncate and pwrite past the 1 GiB file limit fail with EFBIG instead of killing the kernel");
+  check("a file past 4 GiB stores what was written, and one past the longest is EFBIG");
   await Promise.all([guest, reader, writer].map((done) => done.terminate()));
   await shutdown(kernel);
 }

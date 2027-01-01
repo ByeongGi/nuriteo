@@ -162,6 +162,7 @@ impl Cx<'_> {
         let pipe = match &file.kind {
             FileKind::PipeWrite(pipe) | FileKind::PipeBoth(pipe) => pipe,
             FileKind::EventFd(eventfd) => return self.eventfd_write(fd, &file, eventfd, bufs),
+            FileKind::Fanotify(group) => return Ok(self.fanotify_write(group, bufs)?),
             FileKind::TimerFd(_)
             | FileKind::UserFault(_)
             | FileKind::SignalFd(_)

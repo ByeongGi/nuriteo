@@ -4,6 +4,7 @@
 mod anon;
 pub(crate) mod cgroupfs;
 pub(crate) mod fanwatch;
+mod fdinfo;
 mod inode;
 pub(crate) mod locks;
 pub(crate) mod loopdev;
@@ -17,7 +18,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
 
-use system_storage::{FileStore, Ino, NewInode, NodeKind, RenameMode, SetAttr};
+use system_storage::{FileStore, Ino, NewInode, NodeKind, RenameMode, Seek, SetAttr};
 
 use crate::file::pty::Pty;
 
@@ -287,7 +288,8 @@ pub(crate) struct Attr {
     pub(crate) gid: u32,
     pub(crate) nlink: u32,
     pub(crate) size: u64,
-    /// Allocated 512-byte blocks.
+    /// Allocated 512-byte blocks: [`Walker::attr_with_blocks`] counts them, and elsewhere
+    /// there are 0, as a file with holes has to be walked for them.
     pub(crate) blocks: u64,
     pub(crate) blksize: u32,
     pub(crate) rdev: DevNumber,
@@ -554,6 +556,9 @@ pub(crate) struct Vfs {
     /// The entry each inode that lost its last name while held had last; events on it still
     /// name that entry, as a Linux dentry keeps its parent after unlink.
     last_link: BTreeMap<InodeId, (InodeId, Vec<u8>)>,
+    /// The directories that have no name any more and are still held: what becomes of them is
+    /// told as of a directory.
+    gone_dirs: BTreeSet<InodeId>,
     /// The names `memfd_create` was given for the files it made.
     pub(crate) memfds: BTreeMap<InodeId, Vec<u8>>,
     /// POSIX record locks, by inode.
@@ -631,6 +636,7 @@ impl Vfs {
             watches: Watches::default(),
             uring: crate::file::uring::Deferred::default(),
             last_link: BTreeMap::new(),
+            gone_dirs: BTreeSet::new(),
             memfds: BTreeMap::new(),
             locks: locks::Locks::default(),
             fifos: BTreeMap::new(),
@@ -757,16 +763,6 @@ impl Vfs {
         }
         let stored = self.store(id.mount).attr(id.ino).ok()?;
         let kind = FileType::stored(stored.kind);
-        let blocks = match kind {
-            FileType::Symlink if stored.size < INLINE_SYMLINK => 0,
-            FileType::Regular | FileType::Symlink => stored.size.div_ceil(4096) * 8,
-            FileType::Directory
-            | FileType::CharDev
-            | FileType::BlockDev
-            | FileType::Fifo
-            | FileType::Socket
-            | FileType::Anon => 0,
-        };
         Some(Attr {
             kind,
             perm: stored.perm,
@@ -774,7 +770,7 @@ impl Vfs {
             gid: stored.gid,
             nlink: stored.nlink,
             size: stored.size,
-            blocks,
+            blocks: 0,
             blksize: 4096,
             rdev: DevNumber::decode(stored.rdev),
             ino: id.as_u64(),
@@ -821,7 +817,7 @@ impl Vfs {
                     .store_mut(id.mount)
                     .release(id.ino)
                     .expect("a released inode was held");
-                self.reap(self.owner(id.mount), freed);
+                self.reap(id.mount, freed);
                 self.let_go(id.mount);
             }
             Vnode::Anon(anon) => self.release_anon(anon),
@@ -1080,6 +1076,9 @@ impl Vfs {
         }
         .map_err(store_errno)?;
         self.remember_last_link(id, (parent, name));
+        if isdir != 0 {
+            self.gone_dirs.insert(self.canon(id));
+        }
         if isdir == 0 {
             self.notify_inode(Vnode::Inode(id), inotify::IN_ATTRIB);
         }
@@ -1120,8 +1119,11 @@ impl Vfs {
                 stored_time(now),
             )
             .map_err(store_errno)?;
-        if let Some((target, _)) = target {
+        if let Some((target, isdir)) = target {
             self.remember_last_link(target, (new_parent, &new_name));
+            if isdir != 0 {
+                self.gone_dirs.insert(self.canon(target));
+            }
         }
         self.notify_move(id, (old_parent, old_name), (new_parent, &new_name));
         if let Some((target, isdir)) = target {
@@ -1254,6 +1256,87 @@ impl Vfs {
                 .map_err(store_errno)?;
         }
         Ok(length)
+    }
+
+    /// The 512-byte blocks that are stored of a file or a symlink; nothing else has any.
+    fn blocks(&self, id: InodeId, attr: &Attr) -> u64 {
+        if let Some(overlay) = self.overlay(id.mount) {
+            return Self::overlay_real(&overlay, id).map_or(0, |real| self.blocks(real, attr));
+        }
+        match attr.kind {
+            FileType::Regular => self.store(id.mount).stored(id.ino).unwrap_or(0) / 512,
+            FileType::Symlink if attr.size >= INLINE_SYMLINK => attr.size.div_ceil(4096) * 8,
+            _ => 0,
+        }
+    }
+
+    /// Where the data, or the hole, of a file at or after `off` starts.
+    ///
+    /// # Errors
+    /// `ENXIO` when `off` is not inside the file, or no data follows it.
+    pub(crate) fn seek(&self, id: InodeId, off: u64, what: Seek) -> Result<u64, Errno> {
+        if let Some(overlay) = self.overlay(id.mount) {
+            let real = Self::overlay_real(&overlay, id).ok_or(Errno::ESTALE)?;
+            return self.seek(real, off, what);
+        }
+        self.store(id.mount)
+            .seek(id.ino, off, what)
+            .map_err(store_errno)?
+            .ok_or(Errno::ENXIO)
+    }
+
+    /// Makes a hole of `len` bytes at `off`, and stamps `mtime` and `ctime`.
+    ///
+    /// # Errors
+    /// `EPERM` for a sealed file, `EIO` when the device fails.
+    pub(crate) fn punch(
+        &mut self,
+        id: InodeId,
+        off: u64,
+        len: u64,
+        now: Timespec,
+    ) -> Result<(), Errno> {
+        use crate::abi::fcntl::{F_SEAL_FUTURE_WRITE, F_SEAL_WRITE};
+        self.require_writable_mount(Vnode::Inode(id))?;
+        let seals = self.seals.get(&self.canon(id)).copied().unwrap_or(0);
+        if seals & (F_SEAL_WRITE | F_SEAL_FUTURE_WRITE) != 0 {
+            return Err(Errno::EPERM);
+        }
+        if let Some(overlay) = self.overlay(id.mount) {
+            let real = self.raise(&overlay, id.ino, now)?;
+            return self.punch(real, off, len, now);
+        }
+        self.store_mut(id.mount)
+            .punch(id.ino, off, len, stored_time(now))
+            .map_err(store_errno)
+    }
+
+    /// Takes the room of `len` bytes at `off`, for a file that is to grow up to them or, with
+    /// `keep_size`, stays as long as it is.
+    ///
+    /// # Errors
+    /// `EPERM` for a file sealed against growing, `ENOSPC` when there is no room.
+    pub(crate) fn reserve(
+        &mut self,
+        id: InodeId,
+        off: u64,
+        len: u64,
+        keep_size: bool,
+        now: Timespec,
+    ) -> Result<(), Errno> {
+        self.require_writable_mount(Vnode::Inode(id))?;
+        let seals = self.seals.get(&self.canon(id)).copied().unwrap_or(0);
+        let grows = !keep_size && off.saturating_add(len) > self.inode_attr(id).size;
+        if grows && seals & crate::abi::fcntl::F_SEAL_GROW != 0 {
+            return Err(Errno::EPERM);
+        }
+        if let Some(overlay) = self.overlay(id.mount) {
+            let real = self.raise(&overlay, id.ino, now)?;
+            return self.reserve(real, off, len, keep_size, now);
+        }
+        self.store_mut(id.mount)
+            .reserve(id.ino, off, len)
+            .map_err(store_errno)
     }
 
     /// Cuts or zero-extends a file to `len` bytes and stamps `mtime` and `ctime`.
@@ -1412,6 +1495,15 @@ impl Walker<'_> {
             Vnode::Proc(mount, node) => self.proc_attr(mount, node),
             Vnode::Anon(node) => self.vfs.anon_attr(node),
         }
+    }
+
+    /// [`Self::attr`] with the blocks that `stat` shows.
+    pub(crate) fn attr_with_blocks(&self, node: Vnode) -> Attr {
+        let mut attr = self.attr(node);
+        if let Vnode::Inode(id) = node {
+            attr.blocks = self.vfs.blocks(id, &attr);
+        }
+        attr
     }
 
     pub(crate) fn permits(&self, node: Vnode, want: u32) -> bool {

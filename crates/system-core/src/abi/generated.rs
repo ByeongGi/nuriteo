@@ -793,7 +793,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NFSSERVCTL => ("nfsservctl", Status::Enosys, false),
         nr::STATFS => ("statfs", Status::Implemented, false),
         nr::FSTATFS => ("fstatfs", Status::Implemented, false),
-        nr::TRUNCATE => ("truncate", Status::Enosys, false),
+        nr::TRUNCATE => ("truncate", Status::Implemented, false),
         nr::FTRUNCATE => ("ftruncate", Status::Implemented, false),
         nr::FALLOCATE => ("fallocate", Status::Implemented, false),
         nr::FACCESSAT => ("faccessat", Status::Implemented, false),
@@ -5500,6 +5500,15 @@ pub struct FstatfsArgs<'f> {
     pub buf: &'f mut [u8],
 }
 
+/// Arguments of `truncate`.
+#[derive(Debug)]
+pub struct TruncateArgs<'f> {
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `length` argument.
+    pub length: i64,
+}
+
 /// Arguments of `ftruncate`.
 #[derive(Debug)]
 pub struct FtruncateArgs {
@@ -8195,6 +8204,8 @@ pub enum Syscall<'f> {
     Statfs(StatfsArgs<'f>),
     /// `fstatfs` (44).
     Fstatfs(FstatfsArgs<'f>),
+    /// `truncate` (45).
+    Truncate(TruncateArgs<'f>),
     /// `ftruncate` (46).
     Ftruncate(FtruncateArgs),
     /// `fallocate` (47).
@@ -8745,6 +8756,7 @@ impl Syscall<'_> {
             Self::PivotRoot(_) => nr::PIVOT_ROOT,
             Self::Statfs(_) => nr::STATFS,
             Self::Fstatfs(_) => nr::FSTATFS,
+            Self::Truncate(_) => nr::TRUNCATE,
             Self::Ftruncate(_) => nr::FTRUNCATE,
             Self::Fallocate(_) => nr::FALLOCATE,
             Self::Faccessat(_) => nr::FACCESSAT,
@@ -9247,6 +9259,10 @@ pub(super) fn decode_args<'f>(
         nr::FSTATFS => Syscall::Fstatfs(FstatfsArgs {
             fd: Fd::from_raw(a[0]),
             buf: r.output(a[1], Statfs::SIZE as u64)?,
+        }),
+        nr::TRUNCATE => Syscall::Truncate(TruncateArgs {
+            path: r.path(a[0])?,
+            length: a[1],
         }),
         nr::FTRUNCATE => Syscall::Ftruncate(FtruncateArgs {
             fd: Fd::from_raw(a[0]),

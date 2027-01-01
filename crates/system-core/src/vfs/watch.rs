@@ -14,6 +14,8 @@ use system_storage::Ino;
 
 use super::{InodeId, MountId, Vfs, Vnode};
 use crate::abi::inotify;
+use crate::file::OpenFile;
+use crate::file::fanotify::OPEN_EXEC;
 use crate::file::inotify::Inotify;
 use crate::wait::WaitKey;
 
@@ -126,6 +128,15 @@ impl Watches {
             })
         };
         self.marks.values().flatten().filter(theirs).count() >= most
+    }
+
+    /// The marks of `owner`: the node of each, its descriptor and what it asks for.
+    pub(super) fn marks_of(&self, owner: &Owner) -> Vec<(Vnode, i32, u32)> {
+        let listed = |(node, marks): (&Vnode, &Vec<Mark>)| {
+            let mark = marks.iter().find(|mark| mark.owner.same(owner))?;
+            Some((*node, mark.wd, mark.mask))
+        };
+        self.marks.iter().filter_map(listed).collect()
     }
 
     /// Takes every event queued for the host, oldest first.
@@ -258,7 +269,7 @@ impl Vfs {
         }
     }
 
-    fn node_isdir(&self, node: Vnode) -> u32 {
+    pub(super) fn node_isdir(&self, node: Vnode) -> u32 {
         match node {
             Vnode::Inode(id) if self.exists(id) => self.isdir(id),
             Vnode::Inode(_) | Vnode::Proc(..) | Vnode::Anon(_) => 0,
@@ -276,21 +287,41 @@ impl Vfs {
     pub(super) fn notify_inode(&mut self, node: Vnode, mask: u32) {
         let node = self.canon_node(node);
         if !self.watches.fan.is_empty() {
-            self.fan_object(node, mask | self.node_isdir(node), false);
+            self.fan_object(node, None, mask | self.node_isdir(node), false);
         }
         self.deliver(node, mask, 0, None, false);
     }
 
-    /// An event about a node reached through a path or an open file, such as `IN_MODIFY`: the
-    /// marks of each directory naming it see it with the name, then its own marks.
+    /// What was done to an open file, such as `IN_ACCESS`. Of a file that a fanotify group was
+    /// given with an event nobody is told: the group would tell itself.
+    pub(crate) fn notify_file(&mut self, file: &OpenFile, mask: u32) {
+        if !file.quiet {
+            self.notify_opened(file.kind.vnode(), mask);
+        }
+    }
+
+    /// The same of a file the kernel opened itself, by the name `node` it opened.
+    pub(crate) fn notify_opened(&mut self, node: Vnode, mask: u32) {
+        self.notify(node, Some(node), mask);
+    }
+
+    /// An event about a node reached through a path, such as `IN_ATTRIB`.
     pub(crate) fn notify_path(&mut self, node: Vnode, mask: u32) {
+        self.notify(node, None, mask);
+    }
+
+    /// The marks of each directory naming the node see the event with the name, then its own
+    /// marks.
+    fn notify(&mut self, node: Vnode, opened: Option<Vnode>, mask: u32) {
         // Nobody watches: the usual case, and this is on the way of every read and write.
         if self.watches.marks.is_empty() && self.watches.fan.is_empty() {
             return;
         }
         let node = self.canon_node(node);
         let mask = mask | self.node_isdir(node);
-        self.fan_object(node, mask, true);
+        self.fan_object(node, opened, mask, true);
+        // inotify has no such event.
+        let mask = mask & !OPEN_EXEC;
         if self.watches.marks.is_empty() {
             return;
         }
@@ -341,6 +372,8 @@ impl Vfs {
     /// Reports inodes freed since the last call: `IN_DELETE_SELF`, then `IN_IGNORED` as their
     /// marks go away.
     pub(super) fn reap(&mut self, mount: MountId, freed: Vec<Ino>) {
+        // What is kept of a file is kept under the mount that owns its filesystem.
+        let mount = self.owner(mount);
         for ino in freed {
             let id = InodeId { mount, ino };
             self.last_link.remove(&id);
@@ -350,7 +383,12 @@ impl Vfs {
             self.seals.remove(&id);
             self.fifos.remove(&id);
             let node = Vnode::Inode(id);
-            self.fan_object(node, inotify::IN_DELETE_SELF, false);
+            let isdir = if self.gone_dirs.remove(&id) {
+                inotify::IN_ISDIR
+            } else {
+                0
+            };
+            self.fan_object(node, None, inotify::IN_DELETE_SELF | isdir, false);
             self.fan_gone(id);
             if !self.watches.marks.contains_key(&node) {
                 continue;

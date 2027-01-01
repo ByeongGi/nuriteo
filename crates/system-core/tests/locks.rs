@@ -308,7 +308,7 @@ fn size(kernel: &mut Kernel, task: TaskId, fd: i64) -> i64 {
 }
 
 #[test]
-fn fallocate_grows_a_file_and_writes_zeros_and_reserves_nothing() {
+fn fallocate_grows_a_file_and_makes_holes_and_zeros() {
     const KEEP_SIZE: i64 = 1;
     const PUNCH_HOLE: i64 = 2;
     const ZERO_RANGE: i64 = 0x10;
@@ -360,8 +360,19 @@ fn fallocate_grows_a_file_and_writes_zeros_and_reserves_nothing() {
         errno(Errno::EOPNOTSUPP),
         "a hole keeps the size"
     );
+    for mode in [8, 0x20] {
+        assert_eq!(
+            simple(&mut kernel, a, nr::FALLOCATE, &[fd, mode, 0, 4096]),
+            errno(Errno::EOPNOTSUPP),
+            "what follows is not moved, as on a tmpfs"
+        );
+    }
     assert_eq!(
         simple(&mut kernel, a, nr::FALLOCATE, &[fd, 0, 0, 1 << 40]),
+        errno(Errno::ENOSPC)
+    );
+    assert_eq!(
+        simple(&mut kernel, a, nr::FALLOCATE, &[fd, 0, 1, i64::MAX]),
         errno(Errno::EFBIG)
     );
     let (reader, _) = call(&mut kernel, a, &openat(PATH, open::O_RDONLY, 0));

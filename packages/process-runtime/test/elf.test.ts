@@ -508,6 +508,45 @@ in a child: ok
 rounds in which neither thread saw the other: 0
 `;
 
+/** `threads holes`: files with holes, and offsets past what 31 and 32 bits count. */
+const HOLES = `nothing: 0 bytes, 0 blocks, then ENXIO
+no data: ENXIO, no hole: ENXIO
+past 4 GiB: 4
+two ends: 5368717416 bytes, 16 blocks, 0-4096 5368717312-5368717416 then ENXIO
+from the hole, data: 5368717312, hole: 3221225472, in the data, data: 5368717319, hole: 5368717416, at the end: ENXIO, before the start: ENXIO
+read across: 6 ..tail----------
+position: 5368717402, on by 10: 5368717412, read: 4 tail, write: 4, then at 5368717420, 3 GiB back from the end: 2147491948
+pwritev: 4, over 2 GiB: 4 abcd
+and the middle: 5368717420 bytes, 32 blocks, 0-4096 2147479552-2147487744 5368717312-5368717420 then ENXIO
+mapped: tailmore, privately: tailmore
+before its end, read: 6 ilmore
+stored, read: 6 mapped
+copy_file_range: 8, from 5368717420, to 6442450952
+sendfile: 4, from 5368717416, at 7516192772
+splice: 4 and 4, to 9663676418
+they hold: tailmoretailmore
+the copy: 9663676418 bytes, 32 blocks, 6442450944-6442455040 7516192768-7516196864 9663672320-9663676418 then ENXIO
+six pages: 24576 bytes, 48 blocks, 0-24576 then ENXIO
+a hole of a page and its edges: 0
+with a hole: 24576 bytes, 40 blocks, 0-4096 8192-24576 then ENXIO
+the edges: x..x
+a hole past the end: 0
+without its last: 24576 bytes, 32 blocks, 0-4096 8192-20480 then ENXIO
+room past the end: 0
+with room: 24576 bytes, 64 blocks, 0-4096 8192-20480 then ENXIO
+the size it has: 0
+without what is past it: 24576 bytes, 48 blocks, 0-4096 8192-20480 then ENXIO
+room and size: 0
+a page longer: 28672 bytes, 56 blocks, 0-4096 8192-20480 then ENXIO
+shorter: 0, and longer: 0
+a hole at the end: 4294967297 bytes, 8 blocks, 0-4096 then ENXIO
+nothing that is moved: EOPNOTSUPP, EOPNOTSUPP, a hole that changes the size: EOPNOTSUPP
+sealed, room: EPERM, a hole: 0, sealed again: EPERM
+room past the last offset: EFBIG, before the first: EINVAL, a size below none: EINVAL
+up to the limit: 4, signals 0, at it: EFBIG, signals 1, a size past it: EFBIG, signals 2, room past it: EFBIG, signals 3, the size it is: 0
+at the limit: 4294967306 bytes, 8 blocks, 4294967296-4294967306 then ENXIO
+`;
+
 /** `threads userfault`: pages a thread puts in place when another misses them. */
 const USERFAULTS = `a request before UFFDIO_API: EINVAL, another version: EINVAL, this one: ok, again: EINVAL, of another file: ENOTTY
 to watch with no mode: EINVAL, what is not mapped: EINVAL, memory: ok, to put a page where none is watched: ENOENT
@@ -897,6 +936,51 @@ the child gone, the parent in it yet: both
 back into the first: 0, as before
 `;
 
+/** `threads fanotify-root`: what groups that are given descriptors are told and asked, as root. */
+const FANOTIFY_OF_ROOT = `FAN_CLASS_NOTIF: 0 made
+both classes: -1 EINVAL
+FAN_CLASS_CONTENT that reports handles: -1 EINVAL
+names, without handles: -1 EINVAL
+a question, of one that is only told: -1 EINVAL
+a question about /proc: -1 EINVAL
+a mark: 0
+read: ACCESS|CLOSE_NOWRITE|OPEN file by me;
+written: MODIFY|OPEN file by me;
+cut, which is done to no open file: nothing
+one descriptor of two closed: nothing
+the other: CLOSE_WRITE file by me;
+the directory, without FAN_ONDIR: nothing
+FAN_ONDIR: 0 added
+and with it: CLOSE_NOWRITE|OPEN nuriteo-given by me;
+O_PATH opens nothing: nothing
+flushed: nothing
+a mark on a mount: 0
+ignored: nothing
+until it is written: CLOSE_WRITE file by me;
+run: OPEN|OPEN_EXEC program by another;
+opened: OPEN program by me;
+no: OPEN_PERM file by another;
+no: EPERM
+yes: OPEN_PERM file by another;
+yes: done
+a read, no: ACCESS_PERM file by another;
+a read, no: EPERM
+a read, yes: ACCESS_PERM file by another;
+a read, yes: done
+a file made with no permissions: OPEN_PERM made by another;
+a file made with no permissions: done
+a program, no: OPEN_EXEC_PERM program by another;
+a program, no: EPERM
+a program, yes: OPEN_EXEC_PERM program by another;
+a program, yes: done
+an answer nobody asked for: -1 ENOENT
+neither yes nor no: -1 EINVAL
+half an answer: -1 EINVAL
+killed while it waits: 9
+its question: nothing
+the group closes: 0
+`;
+
 /** `threads fanotify`: what a user's fanotify group is told of a directory it marks. */
 const FANOTIFY = `a group that reports descriptors, for a user: -1 EPERM
 names without the directory's handle: -1 EINVAL
@@ -1180,6 +1264,24 @@ again: Invalid argument
 events of no context: Invalid argument
 `;
 
+/** `threads cputimes`: the time in the kernel apart from the rest, wherever it is told. */
+const CPU_TIMES = `the kernel worked: yes
+times has both: 1 1
+and they are getrusage's: 1 1
+the sum is the CPU clock: 1
+the one thread has all of it: 1 1
+/proc/self/stat too: 1 1
+/proc/stat has them among the rest: 1 1
+another thread's is the process's: 1, not this one's: 1
+no child yet: 0 0
+the child: 0, and its times: 1 1
+its SIGCHLD says them: 1 1
+times of children: 1 1
+getrusage of children: 1 1
+the virtual timer counts user time: 1, the profiling one both: 1
+both run out: 1 1
+`;
+
 /** `threads clock`: the wall clock is root's to set; `elf-root.test.ts` sets it. */
 const CLOCK = `clock_settime: Operation not permitted
 to no time at all: Invalid argument
@@ -1342,7 +1444,8 @@ async function linuxOnly(): Promise<void> {
   for (const [mode, expected] of [
     ["seal", SEALED],
     ["barrier", BARRIERS],
-    ["userfault", USERFAULTS]
+    ["userfault", USERFAULTS],
+    ["holes", HOLES]
   ] as const) {
     assert.equal(await run(mode, []), expected);
     if (process.platform !== "linux") continue;
@@ -1352,6 +1455,7 @@ async function linuxOnly(): Promise<void> {
   console.log(
     "  ok sealed mappings stay, a thread has the others take a fence, and one puts in place what another misses"
   );
+  console.log("  ok holes of files take no room, and offsets go past 4 GiB in every call that has one");
   assert.equal(await run("machine", []), MACHINE);
   if (process.platform === "linux") {
     const host = spawnSync(fixtures.threadsNative, ["machine"], { encoding: "utf8" }).stdout;
@@ -1380,6 +1484,12 @@ async function linuxOnly(): Promise<void> {
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["clock"], { encoding: "utf8" }).stdout, CLOCK, "clock on the host");
   }
+  assert.equal(await run("cputimes", []), CPU_TIMES);
+  if (process.platform === "linux") {
+    const host = spawnSync(fixtures.threadsNative, ["cputimes"], { encoding: "utf8" });
+    assert.equal(host.stdout, CPU_TIMES, "cputimes on the host");
+  }
+  console.log("  ok time in the kernel is system time, and the virtual timer leaves it out");
   assert.equal(await run("admin", []), ADMIN);
   if (process.platform === "linux") {
     assert.equal(spawnSync(fixtures.threadsNative, ["admin"], { encoding: "utf8" }).stdout, ADMIN, "admin on the host");
@@ -1548,6 +1658,12 @@ async function linuxOnly(): Promise<void> {
   console.log(
     "  ok fanotify tells a user of what is made, written, renamed and removed in a directory, by handle and name"
   );
+  assert.equal(await run("fanotify-root", [], await asRoot(machine)), FANOTIFY_OF_ROOT);
+  if (process.platform === "linux" && process.getuid?.() === 0) {
+    const native = spawnSync(fixtures.threadsNative, ["fanotify-root"], { encoding: "utf8" }).stdout;
+    assert.equal(native, FANOTIFY_OF_ROOT, "fanotify as root on the host");
+  }
+  console.log("  ok root is given descriptors of what is opened, read and run, and says whether it may be");
   assert.equal(await run("keys", []), KEYS);
   if (process.platform === "linux") {
     const native = spawnSync(fixtures.threadsNative, ["keys"], { encoding: "utf8" }).stdout;

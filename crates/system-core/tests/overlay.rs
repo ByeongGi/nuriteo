@@ -974,3 +974,38 @@ fn it_goes_with_all_it_held() {
     assert_eq!(m.overlay(USUAL), 0);
     assert_eq!(m.names("/o/m"), "");
 }
+
+#[test]
+fn holes_are_the_layers_and_stay_in_a_copy() {
+    const FAR: i64 = 1 << 40;
+    const SEEK_DATA: i64 = 3;
+    const KEEP_SIZE: i64 = 1;
+    const PUNCH_HOLE: i64 = 2;
+    let mut m = Machine::new();
+    m.put("/o/l1/far", "head");
+    let lower = m.open("/o/l1/far", open::O_WRONLY);
+    let mut frame = FrameBuilder::new(nr::PWRITE64, 1);
+    frame.arg(0, lower).input(1, b"tail").arg(2, 4).arg(3, FAR);
+    assert_eq!(call(&mut m.kernel, m.root, &frame).0, 4);
+    assert_eq!(m.raw(nr::CLOSE, &[lower]), 0);
+    assert_eq!(m.overlay(USUAL), 0);
+    assert_eq!(m.stat("/o/m/far").st_blocks, 16);
+
+    // Opened to write it is copied, which would not end if the hole were read.
+    let fd = m.open("/o/m/far", open::O_RDWR);
+    assert!(fd >= 0, "open: {fd}");
+    let size = |m: &mut Machine, path: &str| {
+        let stat = m.stat(path);
+        (stat.st_size, stat.st_blocks)
+    };
+    for path in ["/o/u/far", "/o/m/far"] {
+        assert_eq!(size(&mut m, path), (FAR + 4, 16), "{path}");
+    }
+    assert_eq!(m.raw(nr::LSEEK, &[fd, 4096, SEEK_DATA]), FAR);
+    let punch = [fd, PUNCH_HOLE | KEEP_SIZE, 0, 4096];
+    assert_eq!(m.raw(nr::FALLOCATE, &punch), 0);
+    assert_eq!(size(&mut m, "/o/m/far"), (FAR + 4, 8));
+    assert_eq!(size(&mut m, "/o/l1/far"), (FAR + 4, 16));
+    assert_eq!(m.raw(nr::FALLOCATE, &[fd, KEEP_SIZE, 0, 8192]), 0);
+    assert_eq!(size(&mut m, "/o/u/far"), (FAR + 4, 24));
+}
