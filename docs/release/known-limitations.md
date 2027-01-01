@@ -97,6 +97,7 @@ Realtime collaboration (`docs/design/realtime-collaboration.md`) shares the text
 Network gateway (`docs/design/network.md`) lets programs in the virtual kernel reach servers outside the browser. It is off by default. Limits:
 
 - An operator turns it on and names what it may reach; the Helm chart has no values for it yet, and its NetworkPolicy also has to let Core out.
+- The Studio does not ship `curl`, `git`, `pip` or `apk`, and its terminal cannot become root, so a user cannot run `apk add` there yet.
 - Connections leave from the server's IP address, shared by every user. Allowed destinations can receive anything a project holds.
 - Host rules are enforced by address, so names that share a CDN address are reachable together.
 - The Node.js layer still resolves names to its own stand-in addresses: Node programs reach outside servers by name only through the npm and fonts relay, not the gateway.

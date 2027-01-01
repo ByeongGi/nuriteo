@@ -219,7 +219,7 @@ Deployment files live in the same bucket as Project content, under `site-deploym
 
 ## Network gateway
 
-Programs in the Studio's virtual kernel (`curl`, `git`, `pip`, `apk`) can reach servers outside the browser through Core. It is off until `compose.network-gateway.yaml` is added, and then reaches only what `NURITEO_NETWORK_GATEWAY_ALLOW` names:
+Linux programs in the Studio's virtual kernel can reach servers outside the browser through Core. The Studio does not ship `curl`, `git`, `pip` or `apk` itself. It is off until `compose.network-gateway.yaml` is added, and then reaches only what `NURITEO_NETWORK_GATEWAY_ALLOW` names:
 
 ```sh
 NURITEO_NETWORK_GATEWAY_ALLOW="github.com:443, pypi.org:443, files.pythonhosted.org:443"

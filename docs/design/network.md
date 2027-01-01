@@ -8,7 +8,7 @@
 - npm 레지스트리와 Google Fonts로의 HTTP는 브라우저의 `fetch`로 나간다([가상 커널 설계](virtual-kernel.md) 9.1절).
 - 그 밖의 연결은 되지 않는다. `/etc/resolv.conf`는 아무도 듣지 않는 `127.0.0.1`을 가리키고, 이름 찾기는 바로 실패한다.
 
-게이트웨이가 켜지면 `curl`, `wget`, `git`, `pip` 같은 프로그램이 고치지 않은 채로 바깥 서버와 말한다.
+게이트웨이가 켜지면 `curl`, `wget`, `git`, `pip` 같은 프로그램이 고치지 않은 채로 바깥 서버와 말한다. 이 프로그램들은 Studio에 들어 있지 않다. 시험은 호스트가 root로 Alpine의 파일을 놓고 돌린다.
 
 ## 2. 구조
 
@@ -191,5 +191,6 @@ Compose에서는 `compose.network-gateway.yaml`을 덧붙인다. `compose.yaml`�
 
 - 바깥에서 게스트로 들어오는 연결, ICMP(`ping`), 원시 소켓, 멀티캐스트, UDP 브로드캐스트.
 - 이름 서버의 `MX`, `TXT`, `SRV` 같은 다른 종류.
+- Studio 터미널에서 치는 `apk add`. 터미널은 uid 1000이고 root가 될 길이 없으며, `apk`와 그 기본 파일이 Studio에 들어 있지 않다.
 - 여러 Core 프로세스 사이에서 나누는 상한.
 - Helm 차트의 설정 값.
