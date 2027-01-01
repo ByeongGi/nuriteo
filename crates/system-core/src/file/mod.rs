@@ -80,7 +80,9 @@ pub(crate) enum FileKind {
     Proc(MountId, ProcNode, Rc<[u8]>),
     /// An `O_PATH` descriptor: usable as a `dirfd` and for metadata, not for I/O.
     Path(Vnode),
-    PipeRead(Rc<RefCell<Pipe>>),
+    /// The read end of a pipe. For one of a named pipe that had no writer when it was opened,
+    /// how many writers there had been.
+    PipeRead(Rc<RefCell<Pipe>>, Option<u32>),
     PipeWrite(Rc<RefCell<Pipe>>),
     /// A named pipe opened `O_RDWR`: both ends in one description.
     PipeBoth(Rc<RefCell<Pipe>>),
@@ -102,6 +104,8 @@ pub(crate) enum FileKind {
     Landlock(Rc<RefCell<crate::task::landlock::Ruleset>>),
     /// A filesystem that `fsopen` makes or `fspick` changes.
     FsContext(Rc<RefCell<fscontext::FsContext>>),
+    /// A program `bpf` loaded.
+    Program(Rc<crate::task::device::Program>),
     /// A namespace, opened through `/proc/<pid>/ns`.
     Ns(crate::task::ns::NsFile),
     Socket(SocketRef),
@@ -121,7 +125,7 @@ impl FileKind {
             | Self::PtySlave(_, id, _) => Vnode::Inode(*id),
             Self::Directory(node) | Self::Path(node) => *node,
             Self::Proc(mount, node, _) => Vnode::Proc(*mount, *node),
-            Self::PipeRead(pipe) | Self::PipeWrite(pipe) | Self::PipeBoth(pipe) => {
+            Self::PipeRead(pipe, _) | Self::PipeWrite(pipe) | Self::PipeBoth(pipe) => {
                 Vnode::Anon(AnonNode::Pipe(pipe.borrow().ino))
             }
             Self::Epoll(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Eventpoll)),
@@ -133,6 +137,7 @@ impl FileKind {
             Self::Inotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Inotify)),
             Self::Fanotify(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Fanotify)),
             Self::FsContext(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Fscontext)),
+            Self::Program(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Program)),
             Self::Landlock(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Landlock)),
             Self::Ns(ns) => Vnode::Anon(AnonNode::Ns(ns.kind(), ns.ino())),
             Self::Perf(_) => Vnode::Anon(AnonNode::Inode(AnonClass::Perf)),
@@ -144,7 +149,16 @@ impl FileKind {
     /// Readiness as epoll bits: the one answer `ppoll`, epoll, and blocking reads share.
     pub(crate) fn poll(&self) -> u32 {
         match self {
-            Self::PipeRead(pipe) => pipe.borrow().poll(End::Read),
+            Self::PipeRead(pipe, before) => {
+                let pipe = pipe.borrow();
+                let events = pipe.poll(End::Read);
+                // Nobody hung up who was never there.
+                if *before == Some(pipe.opened) {
+                    events & !bits::EPOLLHUP
+                } else {
+                    events
+                }
+            }
             Self::PipeWrite(pipe) => pipe.borrow().poll(End::Write),
             Self::PipeBoth(pipe) => {
                 let pipe = pipe.borrow();
@@ -169,6 +183,7 @@ impl FileKind {
             | Self::Proc(..)
             | Self::Landlock(_)
             | Self::FsContext(_)
+            | Self::Program(_)
             | Self::Ns(_)
             | Self::Perf(_)
             | Self::Path(_) => ALWAYS_READY,
@@ -202,7 +217,7 @@ impl FileKind {
     /// file: the reading end of a pipe has none from the writers' side, nor the other way.
     pub(crate) fn hears(&self, id: crate::wait::FileId, reading: bool) -> bool {
         let listens = match self {
-            Self::PipeRead(_) => reading,
+            Self::PipeRead(..) => reading,
             Self::PipeWrite(_) => !reading,
             _ => true,
         };
@@ -216,7 +231,7 @@ impl FileKind {
 
     fn queues(&self) -> Option<Queues> {
         match self {
-            Self::PipeRead(pipe) | Self::PipeWrite(pipe) | Self::PipeBoth(pipe) => {
+            Self::PipeRead(pipe, _) | Self::PipeWrite(pipe) | Self::PipeBoth(pipe) => {
                 Some(pipe.borrow().queues)
             }
             Self::EventFd(eventfd) => Some(eventfd.borrow().queues),
@@ -237,6 +252,7 @@ impl FileKind {
             | Self::Proc(..)
             | Self::Landlock(_)
             | Self::FsContext(_)
+            | Self::Program(_)
             | Self::Ns(_)
             | Self::Perf(_)
             | Self::Path(_) => None,
@@ -248,7 +264,7 @@ impl FileKind {
     pub(crate) fn seekable(&self) -> bool {
         !matches!(
             self,
-            Self::PipeRead(_)
+            Self::PipeRead(..)
                 | Self::PipeWrite(_)
                 | Self::PipeBoth(_)
                 | Self::Epoll(_)
@@ -261,6 +277,7 @@ impl FileKind {
                 | Self::Fanotify(_)
                 | Self::Landlock(_)
                 | Self::FsContext(_)
+                | Self::Program(_)
                 | Self::Ns(_)
                 | Self::Perf(_)
                 | Self::Ring(_)
@@ -339,7 +356,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
     }
     let mut closed = Closed::Nothing;
     match &file.kind {
-        FileKind::PipeRead(pipe) => {
+        FileKind::PipeRead(pipe, _) => {
             let mut pipe = pipe.borrow_mut();
             pipe.readers -= 1;
             pipe.queues.wake_all(woken);
@@ -397,6 +414,7 @@ pub(crate) fn release(file: Rc<OpenFile>, vfs: &mut Vfs, woken: &mut Vec<WaitKey
         | FileKind::TimerFd(_)
         | FileKind::SignalFd(_)
         | FileKind::Landlock(_)
+        | FileKind::Program(_)
         | FileKind::Ns(_)
         | FileKind::Perf(_)
         | FileKind::PidFd(_) => {}

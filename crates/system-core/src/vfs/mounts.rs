@@ -268,7 +268,7 @@ impl Vfs {
                 let root = ProcNode::Cgroup(crate::task::cgroup::ROOT, CgFile::Dir);
                 self.synthesized(fs, root)
             }
-            Fs::Ext(_) | Fs::Mqueue | Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => {
+            Fs::Ext(_) | Fs::Squashfs | Fs::Mqueue | Fs::Pipefs | Fs::AnonInodefs | Fs::Sockfs => {
                 unreachable!("not there from boot")
             }
         };

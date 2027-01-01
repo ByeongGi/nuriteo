@@ -4,11 +4,11 @@
 
 mod common;
 
-use common::errno;
+use common::{call, errno};
 use system_core::abi::{Errno, FrameBuilder, Timespec, clock, nr, signal, timer};
 use system_core::host::{TestClock, TestHost};
 use system_core::wait::{Reply, Slot, SysOutcome};
-use system_core::{Kernel, TaskId};
+use system_core::{Kernel, ProcessImage, TaskId};
 
 const SECOND: i64 = 1_000_000_000;
 
@@ -236,4 +236,37 @@ fn submitting_to_a_busy_slot_is_a_host_bug() {
     let (mut kernel, _, task) = boot();
     kernel.submit(task, Slot::Sync, nanosleep(SECOND));
     kernel.submit(task, Slot::Sync, nanosleep(SECOND));
+}
+
+/// Its time was kept as the next one to wake at, and the sleeps of all others never ended.
+#[test]
+fn a_sleeper_that_is_stopped_does_not_hold_up_the_others() {
+    let (mut kernel, clock, one) = boot();
+    let parent = kernel.pid_of(one).expect("alive");
+    let other = kernel
+        .create_process(parent, ProcessImage::default())
+        .expect("a child");
+    let sleep = |kernel: &mut Kernel, task, nanos: i64| {
+        let outcome = kernel.submit(task, Slot::Sync, nanosleep(nanos));
+        assert_eq!(outcome, SysOutcome::Blocked);
+    };
+    let pid = i64::from(kernel.pid_of(other).expect("alive").as_u32());
+    let send = |kernel: &mut Kernel, signal: u32| {
+        let mut frame = FrameBuilder::new(nr::KILL, 1);
+        frame.arg(0, pid).arg(1, i64::from(signal));
+        assert_eq!(call(kernel, one, &frame).0, 0);
+    };
+    sleep(&mut kernel, other, 1_000_000);
+    send(&mut kernel, signal::SIGSTOP);
+    clock.advance(2_000_000);
+    kernel.tick();
+    sleep(&mut kernel, one, 5_000_000);
+    let wake = clock.wake_request().expect("the kernel asked for a wakeup");
+    clock.advance_to(wake);
+    kernel.tick();
+    let replies: Vec<_> = kernel.completions().map(|reply| reply.task).collect();
+    assert_eq!(replies, [one]);
+    send(&mut kernel, signal::SIGCONT);
+    let replies: Vec<_> = kernel.completions().map(|reply| reply.task).collect();
+    assert_eq!(replies, [other], "its own is over when it goes on");
 }

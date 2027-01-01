@@ -147,13 +147,8 @@ impl Cx<'_> {
             Space::User if !self.walker().permits(node, MAY_READ) => return Err(Errno::EACCES),
             _ => {}
         }
-        let value = self
-            .vfs
-            .xattrs
-            .get(&id)
-            .and_then(|all| all.get(name))
-            .ok_or(Errno::ENODATA)?;
-        report(value, out)
+        let all = self.vfs.xattrs_of(id);
+        report(all.get(name).ok_or(Errno::ENODATA)?, out)
     }
 
     /// The names of the attributes, each ended by a NUL; a user is not shown `trusted.*`.
@@ -161,15 +156,9 @@ impl Cx<'_> {
         let root = self.cred().can(cap::SYS_ADMIN);
         let mut names = Vec::new();
         if let Vnode::Inode(id) = node {
-            for name in self
-                .vfs
-                .xattrs
-                .get(&id)
-                .into_iter()
-                .flat_map(|all| all.keys())
-            {
+            for name in self.vfs.xattrs_of(id).into_keys() {
                 if root || !name.starts_with(b"trusted.") {
-                    names.extend_from_slice(name);
+                    names.extend_from_slice(&name);
                     names.push(0);
                 }
             }

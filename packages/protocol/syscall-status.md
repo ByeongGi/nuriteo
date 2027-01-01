@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 277 |
-| enosys | 59 |
+| implemented | 278 |
+| enosys | 58 |
 | not_planned | 6 |
 
 ## Extension calls
@@ -312,7 +312,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 277 | `seccomp` | implemented |
 | 278 | `getrandom` | implemented |
 | 279 | `memfd_create` | implemented |
-| 280 | `bpf` | enosys |
+| 280 | `bpf` | implemented |
 | 281 | `execveat` | enosys |
 | 282 | `userfaultfd` | enosys |
 | 283 | `membarrier` | enosys |

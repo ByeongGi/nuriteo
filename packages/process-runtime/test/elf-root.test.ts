@@ -11,6 +11,7 @@
  * - gdb stops a program at a breakpoint, looks at it, changes a variable, steps, watches a
  *   variable another thread changes, attaches to a program that runs, and reads a core dump.
  * - unshare, nsenter, ip and bubblewrap make containers: a user's own, and root's with a network.
+ * - crun runs an OCI bundle, for root and for a user, and sees to one that goes on by itself.
  *
  * Needs `pnpm build:elf-fixtures`.
  */
@@ -22,12 +23,14 @@ import { requireElfFixtures } from "../../../tests/fixtures/elf/build.ts";
 import { Winsize } from "../../protocol/src/sys/index.ts";
 import {
   alpineRoot,
+  CONTAINER_PACKAGES,
   DEBUG_PACKAGES,
   E2FS_PACKAGES,
   GCC_ROOT,
   GIT_PACKAGES,
   NAMESPACE_PACKAGES,
   OPENRC_PACKAGES,
+  SQUASHFS_PACKAGES,
   TRACE_PACKAGES,
   URING_PACKAGES,
   VIM_PACKAGES
@@ -85,6 +88,77 @@ chmod 4755 /tmp/who
  */
 const NAMESPACE_BIN = "opt/namespaces";
 const NAMESPACE_PROGRAM = /^(usr\/bin\/(unshare|nsenter|bwrap)|bin\/(mount|umount|findmnt)|sbin\/ip)$/u;
+
+/** Runs a program on a terminal of its own and prints what comes from there. */
+const ON_A_TERMINAL = `#include <pty.h>
+#include <stdio.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+  int fd, status;
+  pid_t pid = forkpty(&fd, NULL, NULL, NULL);
+  if (pid == 0) {
+    execvp(argv[1], argv + 1);
+    _exit(127);
+  }
+  char buf[512];
+  for (ssize_t n; (n = read(fd, buf, sizeof buf)) > 0;) fwrite(buf, 1, n, stdout);
+  waitpid(pid, &status, 0);
+  return WEXITSTATUS(status);
+}
+`;
+
+/** An OCI bundle of busybox, with what `crun spec` says of a container but for the command. */
+const BUNDLE = `exec 2>&1; C="crun --root $B-run"
+mkdir -p $B/rootfs/bin $B/rootfs/lib $B/rootfs/proc $B/rootfs/sys $B/rootfs/dev; cd $B
+cp /bin/busybox rootfs/bin; cp /lib/ld-musl-riscv64.so.1 rootfs/lib
+for p in sh id cat mknod head wc hostname touch tty echo sleep; do ln -s busybox rootfs/bin/$p; done
+ln -s ld-musl-riscv64.so.1 rootfs/lib/libc.musl-riscv64.so.1
+crun spec $SPEC; mv config.json spec.json
+entry() { sed "s/\\"terminal\\": true/\\"terminal\\": $2/; s#\\"sh\\"#\\"sh\\", \\"-c\\", \\"$1\\"#" spec.json > config.json; }
+entry 'id -u; hostname; echo pid $$ of /proc/[0-9]*; cat /proc/self/cgroup; mknod /dev/disk b 259 0; head -c3 /dev/zero | wc -c; touch /new; exit 3' false
+$C run one; echo "ended: $?"
+entry 'tty; cat /etc/passwd || echo none' true
+/tmp/on-a-terminal $C run two | tr -d '\\r' | sed 's#pts/[0-9]*#pts/N#'
+`;
+const BUNDLE_OUTPUT = `0
+crun
+pid 1 of /proc/1
+0::/
+mknod: /dev/disk: Operation not permitted
+3
+touch: /new: Read-only file system
+ended: 3
+/dev/pts/N
+cat: can't open '/etc/passwd': No such file or directory
+none
+`;
+
+/** What root does with a container that goes on by itself, and with the control group it is in. */
+const MANAGED = `entry 'while :; do echo >> /dev/shm/n; sleep 0.05; done' false
+status() { $C state two | grep -o '"status": "[a-z]*"'; }
+count() { wc -l < /proc/$P/root/dev/shm/n; }
+passes() { for t in $(seq 100); do N=$(count 2> /dev/null); test "\${N:-0}" -gt "$1" && return; sleep 0.05; done; echo "stays at $1"; }
+$C create two; status; P=$(cat /sys/fs/cgroup/two/cgroup.procs); $C start two; passes 2; status
+$C exec two sh -c 'echo "in $(hostname), with 1 $(cat /proc/1/comm)"'
+$C pause two; status; grep frozen /sys/fs/cgroup/two/cgroup.events; a=$(count); sleep 0.4; test "$(count)" = "$a" && echo held
+$C resume two; passes $a; status; $C update --pids-limit 10 two; cat /sys/fs/cgroup/two/pids.max
+$C kill two KILL; while test -d /proc/$P/root/dev; do sleep 0.05; done; status; $C delete two; $C list | wc -l
+ls -d /sys/fs/cgroup/two; true
+`;
+const MANAGED_OUTPUT = `"status": "created"
+"status": "running"
+in crun, with 1 sh
+"status": "paused"
+frozen 1
+held
+"status": "running"
+10
+"status": "stopped"
+1
+ls: /sys/fs/cgroup/two: No such file or directory
+`;
 
 /** A user without any rights: root in a user namespace, and there over what is made in it. */
 const ROOTLESS = `exec 2>&1
@@ -348,7 +422,9 @@ try {
     ...OPENRC_PACKAGES,
     ...URING_PACKAGES,
     ...TRACE_PACKAGES,
-    ...DEBUG_PACKAGES
+    ...DEBUG_PACKAGES,
+    ...SQUASHFS_PACKAGES,
+    ...CONTAINER_PACKAGES
   ];
   const entries = [
     ...alpineRoot(packages).filter((entry) => !LEFT_OUT.test(entry.path)),
@@ -827,6 +903,25 @@ mount -t ext2 -o ro /tmp/e4.img /mnt/img; ls /mnt/img | wc -l; losetup -a | wc -
   );
   console.log("  ok mke2fs makes ext4 and ext2 images, and mount shows each through a loop device, read-only");
 
+  // The same with a squashfs, the image a distribution is often shipped as, of each compression
+  // that is read; of another mount says so.
+  const SQUASHED = `export PATH=$PATH:/sbin:/usr/sbin; echo more > /tmp/tree/more; chmod 4750 /tmp/tree/hello
+for c in gzip zstd lz4 xz; do
+  mksquashfs /tmp/tree /tmp/$c.img -comp $c -quiet -no-progress > /dev/null 2>&1
+  mount -t squashfs -o loop,ro /tmp/$c.img /mnt/img || continue
+  ls /mnt/img | xargs; cat /mnt/img/link; md5sum < /mnt/img/sub/nums; stat -c '%a %s' /mnt/img/hello
+  grep /mnt/img /proc/mounts; echo x > /mnt/img/new; umount /mnt/img
+done; losetup -a | wc -l; true
+`;
+  const squashed =
+    "hello link more sub\nhello\ne071f707df7bbeee2a6a1eb48011ddd0  -\n4750 6\n" +
+    "/dev/loop0 /mnt/img squashfs ro,relatime 0 0\nsh: can't create /mnt/img/new: Read-only file system\n";
+  assert.equal(
+    await run(root, ["sh", "-c", SQUASHED], "/bin/sh"),
+    `${squashed.repeat(3)}mount: mounting /dev/loop0 on /mnt/img failed: Invalid argument\n0\n`
+  );
+  console.log("  ok mksquashfs makes images with gzip, zstd and lz4, and mount shows each, read-only");
+
   // ipcs lists what System V IPC holds, by the commands that walk every object; a new IPC
   // namespace has none of it, and ipcrm removes by key.
   // A PID namespace: the shell in it is pid 1 and sees only what is in it, and busybox's init
@@ -1005,6 +1100,19 @@ writes where root does: no
 `
   );
   console.log("  ok a set-user-ID program runs as root for a user, and not from a nosuid mount");
+
+  // A container runtime: crun makes what it makes for podman of a bundle, for root with a control
+  // group and a program that says which devices it may use, and for a user without.
+  started = performance.now();
+  const terminalProgram = `cat > /tmp/pty.c <<'EOF'\n${ON_A_TERMINAL}EOF\ngcc -o /tmp/on-a-terminal /tmp/pty.c`;
+  await run(root, ["sh", "-c", terminalProgram], "/bin/sh");
+  const managed = `B=/tmp/bundle; SPEC=\n${BUNDLE}${MANAGED}`;
+  assert.equal(await run(root, ["sh", "-c", managed], "/bin/sh"), BUNDLE_OUTPUT + MANAGED_OUTPUT);
+  const rootless = `B=/tmp/mine; SPEC=--rootless\n${BUNDLE}`;
+  assert.equal(await run(machine, ["sh", "-c", rootless], "/bin/sh"), BUNDLE_OUTPUT);
+  console.log(
+    `  ok crun runs a bundle for root and for a user, on a terminal too; starts, enters, pauses and ends one (${Math.round(performance.now() - started)} ms)`
+  );
 
   started = performance.now();
   assert.equal(await run(machine, ["sh", "-c", ROOTLESS], "/bin/sh"), ROOTLESS_OUTPUT);

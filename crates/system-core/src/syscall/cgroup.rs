@@ -2,9 +2,11 @@
 //! the settings written to a group's files. See [`crate::task::cgroup`].
 
 use super::{Cx, SysResult};
-use crate::abi::Errno;
+use crate::abi::{Errno, signal as sig};
 use crate::task::Pid;
 use crate::task::cgroup::{CONTROLLERS, ROOT};
+use crate::task::control::Target;
+use crate::task::signal::{Signal, info};
 use crate::vfs::{CgFile, MAY_EXEC, MAY_WRITE, Vnode};
 
 /// A limit as it is written: a number, or `max` for none.
@@ -80,6 +82,7 @@ impl Cx<'_> {
                     return Err(Errno::EAGAIN);
                 }
                 self.tasks.get_mut(pid).ok_or(Errno::ESRCH)?.cgroup = group;
+                self.sys().follow_group(pid);
             }
             CgFile::SubtreeControl => {
                 let mut bits = self
@@ -100,6 +103,25 @@ impl Cx<'_> {
                     bits = if on { bits | bit } else { bits & !bit };
                 }
                 self.group_mut(group)?.subtree = bits;
+            }
+            CgFile::Freeze => {
+                self.group_mut(group)?.frozen = match first {
+                    "0" => false,
+                    "1" => true,
+                    _ => return Err(Errno::ERANGE),
+                };
+                for pid in self.tasks.pids_under_cgroup(group) {
+                    self.sys().follow_group(pid);
+                }
+            }
+            CgFile::Kill => {
+                if first != "1" {
+                    return Err(Errno::ERANGE);
+                }
+                for pid in self.tasks.pids_under_cgroup(group) {
+                    let sent = info(Signal::KILL, sig::SI_KERNEL.cast_signed(), 0, 0);
+                    self.sys().send(Target::Process(pid), Signal::KILL, sent);
+                }
             }
             CgFile::PidsMax => self.group_mut(group)?.pids_max = limit(first)?,
             CgFile::MemoryMax => self.group_mut(group)?.memory_max = limit(first)?,

@@ -992,7 +992,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::SECCOMP => ("seccomp", Status::Implemented, false),
         nr::GETRANDOM => ("getrandom", Status::Implemented, false),
         nr::MEMFD_CREATE => ("memfd_create", Status::Implemented, false),
-        nr::BPF => ("bpf", Status::Enosys, false),
+        nr::BPF => ("bpf", Status::Implemented, false),
         nr::EXECVEAT => ("execveat", Status::Enosys, false),
         nr::USERFAULTFD => ("userfaultfd", Status::Enosys, false),
         nr::MEMBARRIER => ("membarrier", Status::Enosys, false),
@@ -7194,6 +7194,19 @@ pub struct MemfdCreateArgs<'f> {
     pub flags: u32,
 }
 
+/// Arguments of `bpf`.
+#[derive(Debug)]
+pub struct BpfArgs<'f> {
+    /// `cmd` argument.
+    pub cmd: u32,
+    /// `kind` argument.
+    pub kind: u32,
+    /// `data` argument.
+    pub data: &'f [u8],
+    /// `index` argument.
+    pub index: u32,
+}
+
 /// Arguments of `statx`.
 #[derive(Debug)]
 pub struct StatxArgs<'f> {
@@ -8368,6 +8381,8 @@ pub enum Syscall<'f> {
     Getrandom(GetrandomArgs<'f>),
     /// `memfd_create` (279).
     MemfdCreate(MemfdCreateArgs<'f>),
+    /// `bpf` (280).
+    Bpf(BpfArgs<'f>),
     /// `statx` (291).
     Statx(StatxArgs<'f>),
     /// `pidfd_send_signal` (424).
@@ -8710,6 +8725,7 @@ impl Syscall<'_> {
             Self::Seccomp(_) => nr::SECCOMP,
             Self::Getrandom(_) => nr::GETRANDOM,
             Self::MemfdCreate(_) => nr::MEMFD_CREATE,
+            Self::Bpf(_) => nr::BPF,
             Self::Statx(_) => nr::STATX,
             Self::PidfdSendSignal(_) => nr::PIDFD_SEND_SIGNAL,
             Self::IoUringSetup(_) => nr::IO_URING_SETUP,
@@ -9808,6 +9824,12 @@ pub(super) fn decode_args<'f>(
         nr::MEMFD_CREATE => Syscall::MemfdCreate(MemfdCreateArgs {
             name: r.path(a[0])?,
             flags: uint(a[1]),
+        }),
+        nr::BPF => Syscall::Bpf(BpfArgs {
+            cmd: uint(a[0]),
+            kind: uint(a[1]),
+            data: r.input(a[2], len(a[3]))?,
+            index: uint(a[4]),
         }),
         nr::STATX => Syscall::Statx(StatxArgs {
             dirfd: DirFd::from_raw(a[0]),
