@@ -3574,7 +3574,7 @@ function mapDetails(size: number, reserved: boolean, locked: boolean): string {
  */
 export function mapsOf(host: ElfHost, detailed: boolean): Uint8Array {
   const hex = (value: number, width: number): string => value.toString(16).padStart(width, "0");
-  const locked = detailed ? host.space.lockedWithin(0, 2 ** 32) : [];
+  const locked = host.space.lockedWithin(0, 2 ** 32);
   const line = ({ start, end, reserved, name, file }: Mapped): string => {
     const range = `${hex(start, 8)}-${hex(end, 8)}`;
     if (file === undefined) {

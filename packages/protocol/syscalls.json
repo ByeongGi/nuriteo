@@ -39,7 +39,15 @@
     "ioctl.FS_IOC_FSGETXATTR": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
     "ioctl.FS_IOC_FSSETXATTR": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
     "ioctl.RNDGETENTCNT": "libc does not define it for every target; the value is linux/fs.h's or linux/random.h's",
-    "fcntl.F_CREATED_QUERY": "libc does not define it; the value is linux/fcntl.h's"
+    "fcntl.F_CREATED_QUERY": "libc does not define it; the value is linux/fcntl.h's",
+    "fcntl.F_GETOWN_EX": "libc does not define it for Linux with glibc; the value is that of the uapi headers",
+    "fcntl.F_GETSIG": "libc does not define it for Linux with glibc; the value is that of the uapi headers",
+    "fcntl.F_SETOWN_EX": "libc does not define it for Linux with glibc; the value is that of the uapi headers",
+    "fcntl.F_SETSIG": "libc does not define it for Linux with glibc; the value is that of the uapi headers",
+    "syscall.cachestat": "newer than the calls libc knows for aarch64; the LTP programs call it by this number",
+    "syscall.fchmodat2": "newer than the calls libc knows for aarch64; the LTP programs call it by this number",
+    "syscall.file_getattr": "newer than the calls libc knows for aarch64; the LTP programs call it by this number",
+    "syscall.file_setattr": "newer than the calls libc knows for aarch64; the LTP programs call it by this number"
   },
   "frame": {
     "magic": "CCON",
