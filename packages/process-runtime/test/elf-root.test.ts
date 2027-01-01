@@ -24,6 +24,7 @@ import { Winsize } from "../../protocol/src/sys/index.ts";
 import {
   alpineRoot,
   CONTAINER_PACKAGES,
+  COREUTILS_PACKAGES,
   DEBUG_PACKAGES,
   E2FS_PACKAGES,
   GCC_ROOT,
@@ -33,7 +34,8 @@ import {
   SQUASHFS_PACKAGES,
   TRACE_PACKAGES,
   URING_PACKAGES,
-  VIM_PACKAGES
+  VIM_PACKAGES,
+  WATCH_PACKAGES
 } from "../../../tooling/elf/toolchain.ts";
 import { compileEmulator } from "../../browser-host/src/kernel/cpu-emulator.ts";
 import {
@@ -431,7 +433,8 @@ try {
     ...TRACE_PACKAGES,
     ...DEBUG_PACKAGES,
     ...SQUASHFS_PACKAGES,
-    ...CONTAINER_PACKAGES
+    ...CONTAINER_PACKAGES,
+    ...WATCH_PACKAGES
   ];
   const entries = [
     ...alpineRoot(packages).filter((entry) => !LEFT_OUT.test(entry.path)),
@@ -441,7 +444,12 @@ try {
       if (/^(usr\/lib\/libmnl|lib\/lib(mount|smartcols))/u.test(entry.path)) return [entry];
       if (!NAMESPACE_PROGRAM.test(entry.path)) return [];
       return [{ ...entry, path: `${NAMESPACE_BIN}/${entry.path.split("/").at(-1)}` }];
-    })
+    }),
+    // The one program of GNU coreutils: its names are left to busybox's.
+    ...alpineRoot(COREUTILS_PACKAGES).filter(
+      (entry) =>
+        entry.path.startsWith("lib/") || entry.path.startsWith("usr/lib/") || entry.path === "usr/bin/coreutils"
+    )
   ];
   let started = performance.now();
   await installRoot(root.shell, entries);
@@ -756,6 +764,95 @@ second
 `
   );
   console.log("  ok inotifyd tells of a file made, written, renamed and removed; tail -f follows a file");
+
+  // What a developer has watch a tree: inotifywait, fsnotifywait, which asks fanotify, entr,
+  // which runs make again when a source changes, and the tail of GNU coreutils on a log that is
+  // rotated. What they say is what they say on Linux.
+  const WATCHERS = `mkdir -p /tmp/w/tree/sub && cd /tmp/w
+ready() { n=0; until grep -q "$1" "$2" || [ $n = 200 ]; do sleep 0.1; n=$((n+1)); done; }
+echo "-- inotifywait"
+inotifywait -m -r --format '%w%f %e' tree > seen 2>&1 & W=$!
+ready established seen
+echo a > tree/one; sleep 0.5
+mv tree/one tree/sub/two; cat tree/sub/two > /dev/null; chmod 600 tree/sub/two; sleep 0.5
+mkdir tree/new; sleep 1; echo b > tree/new/three; sleep 1
+kill $W; wait $W 2> /dev/null; grep -v '^\\[fid' seen
+echo "-- until something happens"
+(sleep 1; echo > tree/late) & inotifywait -q -e create tree; wait
+inotifywait -q -t 1 -e create tree; echo "status $?"
+echo "-- fsnotifywait"
+fsnotifywait -m --format '%w%f %e' -e create -e move -e close_write tree > seen 2>&1 & W=$!
+ready established seen
+echo a > tree/four; mkdir tree/dir; mv tree/four tree/five; sleep 1
+kill $W; wait $W 2> /dev/null; grep -v '^\\[fid' seen
+echo "-- entr"
+printf 'out: in\\n\\t@cp in out; echo made from $$(cat in)\\n' > Makefile
+echo first > in
+(echo in | entr -n make > built 2>&1 & echo $! > pid); ready first built
+sleep 1.1; echo second > in; ready second built; kill $(cat pid); cat built
+echo "-- tail"
+echo one > log
+(coreutils --coreutils-prog=tail -F log > followed 2>&1 & echo $! > pid); ready one followed
+echo two >> log; ready two followed; mv log log.1; ready inaccessible followed; echo three > log; ready three followed
+echo four >> log; ready four followed
+kill $(cat pid); cat followed
+echo "-- tail of busybox"
+(busybox tail -f log > followed 2>&1 & echo $! > pid); ready four followed
+echo five >> log; ready five followed; kill $(cat pid); cat followed
+`;
+  assert.equal(
+    await run(root, ["sh", "-c", WATCHERS], "/bin/sh"),
+    `-- inotifywait
+Setting up watches.  Beware: since -r was given, this may take a while!
+Watches established.
+tree/one CREATE
+tree/one OPEN
+tree/one MODIFY
+tree/one CLOSE_WRITE,CLOSE
+tree/one MOVED_FROM
+tree/sub/two MOVED_TO
+tree/sub/two OPEN
+tree/sub/two ACCESS
+tree/sub/two CLOSE_NOWRITE,CLOSE
+tree/sub/two ATTRIB
+tree/new CREATE,ISDIR
+tree/new OPEN,ISDIR
+tree/new ACCESS,ISDIR
+tree/new CLOSE_NOWRITE,CLOSE,ISDIR
+tree/new/three CREATE
+tree/new/three OPEN
+tree/new/three MODIFY
+tree/new/three CLOSE_WRITE,CLOSE
+-- until something happens
+tree/ CREATE late
+status 2
+-- fsnotifywait
+Setting up watches.
+Watches established.
+/tmp/w/tree/four CREATE
+/tmp/w/tree/four CLOSE_WRITE,CLOSE
+/tmp/w/tree/dir CREATE,ISDIR
+/tmp/w/tree/four MOVED_FROM
+/tmp/w/tree/five MOVED_TO
+-- entr
+made from first
+made from second
+-- tail
+one
+two
+coreutils: 'log' has become inaccessible: No such file or directory
+coreutils: 'log' has appeared;  following new file
+three
+four
+-- tail of busybox
+three
+four
+five
+`
+  );
+  console.log(
+    "  ok inotifywait, fsnotifywait, entr with make and tail, GNU's and busybox's, tell of the same as on Linux"
+  );
 
   // What ps, top and free read: a process is named as it was called, a link of busybox by the
   // link and a script by its file, and the memory programs hold is counted as used.

@@ -214,6 +214,9 @@ fn a_program_is_not_written_while_it_runs_nor_run_while_it_is_written() {
         open(&mut kernel, task, "/tmp/it", open::O_RDONLY | open::O_TRUNC),
         busy
     );
+    let mut truncate = FrameBuilder::new(nr::TRUNCATE, 1);
+    truncate.input(0, &cstr("/tmp/it")).arg(1, 0);
+    assert_eq!(call(&mut kernel, task, &truncate).0, busy);
     assert!(open(&mut kernel, task, "/tmp/it", open::O_RDONLY) >= 0);
     let mut frame = FrameBuilder::new(nr::EXIT_GROUP, 1);
     frame.arg(0, 0);

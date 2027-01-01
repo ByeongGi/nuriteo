@@ -79,7 +79,7 @@ impl Cx<'_> {
             file.offset.set(start + total as u64);
         }
         if total > 0 {
-            self.vfs.notify_path(file.kind.vnode(), inotify::IN_ACCESS);
+            self.vfs.notify_file(&file, inotify::IN_ACCESS);
         }
         // At its end too, where nothing is read.
         if let FileKind::Regular(id) = file.kind {
@@ -193,7 +193,7 @@ impl Cx<'_> {
             file.offset.set(position);
         }
         if total > 0 {
-            self.vfs.notify_path(file.kind.vnode(), inotify::IN_MODIFY);
+            self.vfs.notify_file(&file, inotify::IN_MODIFY);
         }
         Ok(count(total))
     }

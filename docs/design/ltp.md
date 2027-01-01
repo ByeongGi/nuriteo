@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1416 |
 | 빌드한 것 | 1413 |
-| 통과 | 1090 |
-| 해당 없음 | 243 |
-| 실패 | 63 |
+| 통과 | 1104 |
+| 해당 없음 | 233 |
+| 실패 | 59 |
 | 견주지 않음 | 17 |
 
-해당 없는 것을 빼면 1170개 가운데 1090개(93%)가 통과한다.
+해당 없는 것을 빼면 1180개 가운데 1104개(94%)가 통과한다.
 
 ### 3.1 실패
 
@@ -45,7 +45,6 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 24 | `c-library` | 커널이 아니라 C 라이브러리(zig의 musl)의 답이다 |
 | 9 | `loop-devices` | loop 장치가 읽기 전용이고 `/sys/block`에 없다 |
 | 4 | `clone-kinds` | 스레드가 아닌 프로세스끼리 메모리를 나누는 `clone`(`CLONE_VM`)이 없고, I/O 문맥과 `SEM_UNDO`도 나누지 않는다 |
-| 4 | `fanotify` | fanotify의 일부가 없다 |
 | 5 | `many-processes` | `fork`가 메모리를 복사하므로 프로세스 천 개를 30초 안에 만들지 못한다 |
 | 4 | `epoll-perf` | `perf_event_open`의 디스크립터를 epoll이 보지 않고 `EPOLLEXCLUSIVE`가 차례로 깨우지 않는다 |
 | 2 | `settings` | `/proc/sys`의 값이 없다. 인터페이스의 태그와 콘솔에 보이는 로그의 수준으로, 커널에 따를 것이 없는 값이다 |
@@ -66,9 +65,9 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --: | --- | --- |
 | 9 | `na-calls` | 없는 시스템 콜이다 |
 | 67 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
-| 48 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
+| 39 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
 | 39 | `na-architecture` | 다른 아키텍처의 것이다 |
-| 39 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |
+| 38 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |
 | 27 | `na-library` | glibc나 링크하지 않는 라이브러리(libaio, libcap 등)로 쓴 것이다 |
 | 7 | `na-swap` | 스왑이 없다 |
 | 5 | `na-tools` | 루트에 없는 프로그램을 부른다 |

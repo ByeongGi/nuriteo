@@ -748,11 +748,13 @@ impl Kernel {
             || number == nr::NURITEO_USERFAULT_WAIT
                 && crate::abi::raw_call(&frame).1[USERFAULT_INSIDE] != 0;
         let op = matches!(slot, Slot::Op(_)) || steady;
+        // A call that a fanotify group is asked about is ended by nothing but a kill.
+        let held = state.awaits_permit();
         let asks = matches!(
             number,
             nr::PTRACE | nr::PROCESS_VM_READV | nr::PROCESS_VM_WRITEV | nr::NURITEO_TRACE
         ) || state.resume == Resume::Asked;
-        if !op && matches!(result, Err(Stop::Block(_))) && self.yields(task, number) {
+        if !op && !held && matches!(result, Err(Stop::Block(_))) && self.yields(task, number) {
             if asks {
                 self.tasks.trace.withdraw(task);
                 state = CallState::fresh();
@@ -776,6 +778,7 @@ impl Kernel {
         }
         if !op
             && !asks
+            && !held
             && matches!(result, Err(Stop::Block(_)))
             && self.sys().catchable(task).is_some()
         {

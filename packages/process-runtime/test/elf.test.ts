@@ -936,6 +936,51 @@ the child gone, the parent in it yet: both
 back into the first: 0, as before
 `;
 
+/** `threads fanotify-root`: what groups that are given descriptors are told and asked, as root. */
+const FANOTIFY_OF_ROOT = `FAN_CLASS_NOTIF: 0 made
+both classes: -1 EINVAL
+FAN_CLASS_CONTENT that reports handles: -1 EINVAL
+names, without handles: -1 EINVAL
+a question, of one that is only told: -1 EINVAL
+a question about /proc: -1 EINVAL
+a mark: 0
+read: ACCESS|CLOSE_NOWRITE|OPEN file by me;
+written: MODIFY|OPEN file by me;
+cut, which is done to no open file: nothing
+one descriptor of two closed: nothing
+the other: CLOSE_WRITE file by me;
+the directory, without FAN_ONDIR: nothing
+FAN_ONDIR: 0 added
+and with it: CLOSE_NOWRITE|OPEN nuriteo-given by me;
+O_PATH opens nothing: nothing
+flushed: nothing
+a mark on a mount: 0
+ignored: nothing
+until it is written: CLOSE_WRITE file by me;
+run: OPEN|OPEN_EXEC program by another;
+opened: OPEN program by me;
+no: OPEN_PERM file by another;
+no: EPERM
+yes: OPEN_PERM file by another;
+yes: done
+a read, no: ACCESS_PERM file by another;
+a read, no: EPERM
+a read, yes: ACCESS_PERM file by another;
+a read, yes: done
+a file made with no permissions: OPEN_PERM made by another;
+a file made with no permissions: done
+a program, no: OPEN_EXEC_PERM program by another;
+a program, no: EPERM
+a program, yes: OPEN_EXEC_PERM program by another;
+a program, yes: done
+an answer nobody asked for: -1 ENOENT
+neither yes nor no: -1 EINVAL
+half an answer: -1 EINVAL
+killed while it waits: 9
+its question: nothing
+the group closes: 0
+`;
+
 /** `threads fanotify`: what a user's fanotify group is told of a directory it marks. */
 const FANOTIFY = `a group that reports descriptors, for a user: -1 EPERM
 names without the directory's handle: -1 EINVAL
@@ -1613,6 +1658,12 @@ async function linuxOnly(): Promise<void> {
   console.log(
     "  ok fanotify tells a user of what is made, written, renamed and removed in a directory, by handle and name"
   );
+  assert.equal(await run("fanotify-root", [], await asRoot(machine)), FANOTIFY_OF_ROOT);
+  if (process.platform === "linux" && process.getuid?.() === 0) {
+    const native = spawnSync(fixtures.threadsNative, ["fanotify-root"], { encoding: "utf8" }).stdout;
+    assert.equal(native, FANOTIFY_OF_ROOT, "fanotify as root on the host");
+  }
+  console.log("  ok root is given descriptors of what is opened, read and run, and says whether it may be");
   assert.equal(await run("keys", []), KEYS);
   if (process.platform === "linux") {
     const native = spawnSync(fixtures.threadsNative, ["keys"], { encoding: "utf8" }).stdout;
