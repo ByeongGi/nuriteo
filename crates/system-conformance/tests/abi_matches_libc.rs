@@ -577,6 +577,7 @@ fn flag_values_match_libc() {
     assert_eq!(abi::statx::STATX_ATTR_APPEND, libc::STATX_ATTR_APPEND as u32, "STATX_ATTR_APPEND");
     assert_eq!(abi::statx::STATX_ATTR_NODUMP, libc::STATX_ATTR_NODUMP as u32, "STATX_ATTR_NODUMP");
     assert_eq!(abi::statx::STATX_ATTR_MOUNT_ROOT, libc::STATX_ATTR_MOUNT_ROOT as u32, "STATX_ATTR_MOUNT_ROOT");
+    assert_eq!(abi::statx::STATX_MNT_ID_UNIQUE, libc::STATX_MNT_ID_UNIQUE as u32, "STATX_MNT_ID_UNIQUE");
     assert_eq!(abi::clock::CLOCK_REALTIME, libc::CLOCK_REALTIME as u32, "CLOCK_REALTIME");
     assert_eq!(abi::clock::CLOCK_MONOTONIC, libc::CLOCK_MONOTONIC as u32, "CLOCK_MONOTONIC");
     assert_eq!(abi::clock::CLOCK_PROCESS_CPUTIME_ID, libc::CLOCK_PROCESS_CPUTIME_ID as u32, "CLOCK_PROCESS_CPUTIME_ID");
@@ -637,6 +638,7 @@ fn flag_values_match_libc() {
     assert_eq!(abi::ioctl::NS_GET_PARENT, libc::NS_GET_PARENT as u32, "NS_GET_PARENT");
     assert_eq!(abi::ioctl::NS_GET_NSTYPE, libc::NS_GET_NSTYPE as u32, "NS_GET_NSTYPE");
     assert_eq!(abi::ioctl::NS_GET_OWNER_UID, libc::NS_GET_OWNER_UID as u32, "NS_GET_OWNER_UID");
+    assert_eq!(abi::ioctl::NS_GET_MNTNS_ID, libc::NS_GET_MNTNS_ID as u32, "NS_GET_MNTNS_ID");
     assert_eq!(abi::magic::TMPFS_MAGIC, libc::TMPFS_MAGIC as i64, "TMPFS_MAGIC");
     assert_eq!(abi::magic::PROC_SUPER_MAGIC, libc::PROC_SUPER_MAGIC as i64, "PROC_SUPER_MAGIC");
     assert_eq!(abi::magic::SYSFS_MAGIC, libc::SYSFS_MAGIC as i64, "SYSFS_MAGIC");

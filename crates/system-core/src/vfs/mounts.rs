@@ -112,7 +112,7 @@ enum Kin {
 }
 
 /// The numbers of the trees that are of no namespace, which is more than any namespace has.
-const FIRST_APART: u64 = 1 << 40;
+pub(super) const FIRST_APART: u64 = 1 << 40;
 
 impl Vfs {
     /// The mount every path starts from.
@@ -406,12 +406,22 @@ impl Vfs {
 
     /// Returns the root of the mount covering `node`, the last one where mounts are stacked, or
     /// `node` when nothing covers it.
-    pub(super) fn cross(&self, node: Vnode) -> Vnode {
+    pub(crate) fn cross(&self, node: Vnode) -> Vnode {
         let mut at = node;
         while let Some(mount) = self.covered.get(&at) {
             at = self.mount_ref(*mount).root;
         }
         at
+    }
+
+    /// What the ids that `statx` gives for `STATX_MNT_ID_UNIQUE` are more than the others. A
+    /// number of a mount is not used again here, so there is nothing else to tell them apart.
+    pub(crate) const UNIQUE: u64 = 1 << 31;
+
+    /// The mount with the unique id `id`, which there may not be.
+    pub(crate) fn mount_numbered(id: u64) -> Option<MountId> {
+        let number = id.checked_sub(Self::UNIQUE + 2)?;
+        u32::try_from(number).ok().map(MountId)
     }
 
     /// The number the mount `id` goes by in `/proc/<pid>/mountinfo` and for `statx`. There is no
@@ -686,6 +696,67 @@ impl Vfs {
             let point = self.cross(self.mount_ref(top).root);
             self.connect(over, point);
         }
+    }
+
+    /// Keeps the tree `top`, which is on nothing, as one of its own, and returns its number.
+    pub(crate) fn keep_apart(&mut self, top: MountId, owner: UserNsRef) -> u64 {
+        // A number is not used again: who made a tree may ask for its end after it was moved.
+        let number = self.next_apart;
+        self.next_apart += 1;
+        self.trees.insert(number, Tree { top, owner });
+        for id in self.tree(top) {
+            self.mount_mut(id).ns = Some(number);
+        }
+        number
+    }
+
+    /// Whether `node` is in a tree of its own, of no namespace.
+    pub(crate) fn is_in_a_tree(&self, node: Vnode) -> bool {
+        let ns = self.mount_ref(self.mount_of(node)).ns;
+        ns.is_some_and(|ns| ns >= FIRST_APART)
+    }
+
+    /// The user namespace the mount namespace `ns` belongs to.
+    pub(crate) fn owner_of_ns(&self, ns: u64) -> Option<UserNsRef> {
+        let tree = self.trees.get(&ns).filter(|_| ns < FIRST_APART)?;
+        Some(tree.owner.clone())
+    }
+
+    /// The root of the mount namespace `ns`.
+    pub(crate) fn root_of_ns(&self, ns: u64) -> Option<Vnode> {
+        let tree = self.trees.get(&ns)?;
+        Some(self.mount_ref(tree.top).root)
+    }
+
+    /// `MOVE_MOUNT_SET_GROUP`: the mount at `to` spreads as the one at `from` does.
+    ///
+    /// # Errors
+    /// `EINVAL` when the two are not mounts of one filesystem, of which `from` shows all that
+    /// `to` does, when `from` is private or `to` is not, and when something that has to stay
+    /// is in `from`.
+    pub(crate) fn join_group(&mut self, from: Vnode, to: Vnode) -> Result<(), Errno> {
+        let (source, target) = (self.mount_of(from), self.mount_of(to));
+        let (a, b) = (self.mount_ref(source), self.mount_ref(target));
+        let private = |mount: &Mount| mount.group.is_none() && mount.master.is_none();
+        let wrong = !self.is_mount_root(from)
+            || !self.is_mount_root(to)
+            || a.ns.is_none()
+            || self.owner(source) != self.owner(target)
+            || self.node_in(b.root, source).is_none()
+            || private(a)
+            || !private(b)
+            || self
+                .on(source)
+                .iter()
+                .any(|(_, id)| self.mount_ref(*id).locked);
+        if wrong {
+            return Err(Errno::EINVAL);
+        }
+        let (group, master) = (a.group, a.master);
+        let mount = self.mount_mut(target);
+        (mount.group, mount.master) = (group, master);
+        mount.unbindable = false;
+        Ok(())
     }
 
     /// The number of the tree of its own that `node` is the root of, when it is.

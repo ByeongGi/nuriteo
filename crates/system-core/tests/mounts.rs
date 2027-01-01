@@ -481,3 +481,288 @@ fn the_program_of_a_process_is_the_file_whatever_its_name_is() {
     }
     assert_eq!(m.link(root, "/proc/self/root").as_deref(), Ok("/"));
 }
+
+const AT_RECURSIVE: i64 = 0x8000;
+const OPEN_TREE_CLONE: i64 = 1;
+const MOVE_MOUNT_F_EMPTY_PATH: i64 = 4;
+const MOVE_MOUNT_SET_GROUP: i64 = 0x100;
+const MOVE_MOUNT_BENEATH: i64 = 0x200;
+const SET_FLAG: i64 = 0;
+const SET_STRING: i64 = 1;
+const CMD_CREATE: i64 = 6;
+const CMD_RECONFIGURE: i64 = 7;
+const ATTR_RDONLY: u64 = 1;
+const ATTR_NOEXEC: u64 = 8;
+
+impl Machine {
+    fn fsopen(&mut self, task: TaskId, fs: &str) -> i64 {
+        let mut frame = FrameBuilder::new(nr::FSOPEN, 1);
+        frame.input(0, &cstr(fs));
+        call(&mut self.kernel, task, &frame).0
+    }
+
+    fn fsconfig(&mut self, task: TaskId, fd: i64, cmd: i64, key: &str, value: &str) -> i64 {
+        let mut frame = FrameBuilder::new(nr::FSCONFIG, 1);
+        frame.arg(0, fd).arg(1, cmd);
+        if !key.is_empty() {
+            frame.input(2, &cstr(key));
+        }
+        if !value.is_empty() {
+            frame.input(3, &cstr(value));
+        }
+        call(&mut self.kernel, task, &frame).0
+    }
+
+    /// A mount of a new filesystem, in no place.
+    fn made(&mut self, fs: &str, options: &[(&str, &str)], attrs: u64) -> i64 {
+        let root = self.root;
+        let fd = self.fsopen(root, fs);
+        assert!(fd >= 0, "fsopen {fs}: {fd}");
+        for (key, value) in options {
+            assert_eq!(self.fsconfig(root, fd, SET_STRING, key, value), 0, "{key}");
+        }
+        assert_eq!(self.fsconfig(root, fd, CMD_CREATE, "", ""), 0);
+        let mount = self.raw(root, nr::FSMOUNT, &[fd, 0, attrs.cast_signed()]);
+        assert!(mount >= 0, "fsmount: {mount}");
+        self.raw(root, nr::CLOSE, &[fd]);
+        mount
+    }
+
+    fn move_mount(&mut self, from: (i64, &str), to: &str, flags: i64) -> i64 {
+        let root = self.root;
+        let mut frame = FrameBuilder::new(nr::MOVE_MOUNT, 1);
+        frame
+            .arg(0, from.0)
+            .input(1, &cstr(from.1))
+            .arg(2, CWD)
+            .input(3, &cstr(to))
+            .arg(4, flags);
+        call(&mut self.kernel, root, &frame).0
+    }
+
+    fn setattr(&mut self, path: &str, flags: i64, words: [u64; 4]) -> i64 {
+        let root = self.root;
+        let attr: Vec<u8> = words.iter().flat_map(|word| word.to_le_bytes()).collect();
+        let mut frame = FrameBuilder::new(nr::MOUNT_SETATTR, 1);
+        frame
+            .arg(0, CWD)
+            .input(1, &cstr(path))
+            .arg(2, flags)
+            .input(3, &attr)
+            .arg(4, 32);
+        call(&mut self.kernel, root, &frame).0
+    }
+
+    /// The unique ids of the mounts below the one `id`.
+    fn listed(&mut self, task: TaskId, id: i64) -> Result<Vec<u64>, i64> {
+        let mut frame = FrameBuilder::new(nr::LISTMOUNT, 1);
+        frame.arg(0, id).output(3, 1024).arg(4, 1024);
+        let (ret, out) = call(&mut self.kernel, task, &frame);
+        if ret < 0 {
+            return Err(ret);
+        }
+        let ids = out[..usize::try_from(ret).expect("a length")]
+            .as_chunks::<8>()
+            .0;
+        Ok(ids.iter().map(|id| u64::from_le_bytes(*id)).collect())
+    }
+}
+
+#[test]
+fn a_filesystem_is_made_step_by_step_and_mounted_where_it_is_put() {
+    let mut m = Machine::new();
+    let root = m.root;
+    m.dirs(&["/mnt"]);
+    assert_eq!(m.fsopen(root, "nofs"), errno(Errno::ENODEV));
+    let fd = m.fsopen(root, "tmpfs");
+    assert_eq!(
+        m.raw(root, nr::FSMOUNT, &[fd, 0, 0]),
+        errno(Errno::EINVAL),
+        "it is not made yet"
+    );
+    assert_eq!(
+        m.fsconfig(root, fd, SET_FLAG, "nonsense", ""),
+        errno(Errno::EINVAL)
+    );
+    let mut message = FrameBuilder::new(nr::READ, 1);
+    message.arg(0, fd).output(1, 100).arg(2, 100);
+    let (ret, why) = call(&mut m.kernel, root, &message);
+    assert!(ret > 0, "it says why: {ret}");
+    assert!(why.starts_with(b"e tmpfs: Unknown parameter 'nonsense'"));
+    let (ret, _) = call(&mut m.kernel, root, &message);
+    assert_eq!(ret, errno(Errno::ENODATA), "once");
+    assert_eq!(m.fsconfig(root, fd, SET_STRING, "mode", "0700"), 0);
+    assert_eq!(m.fsconfig(root, fd, SET_STRING, "source", "scratch"), 0);
+    assert_eq!(
+        m.fsconfig(root, fd, SET_STRING, "source", "again"),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(m.fsconfig(root, fd, CMD_CREATE, "", ""), 0);
+    assert_eq!(
+        m.fsconfig(root, fd, CMD_CREATE, "", ""),
+        errno(Errno::EBUSY)
+    );
+    let mount = m.raw(root, nr::FSMOUNT, &[fd, 0, ATTR_NOEXEC.cast_signed()]);
+    assert!(mount >= 0);
+    assert_eq!(m.raw(root, nr::FSMOUNT, &[fd, 0, 0]), errno(Errno::EBUSY));
+    assert!(
+        !m.read(root, "/proc/self/mounts").contains("scratch"),
+        "it is nowhere"
+    );
+    assert_eq!(
+        m.move_mount((mount, ""), "/mnt", MOVE_MOUNT_F_EMPTY_PATH),
+        0
+    );
+    let mounts = m.read(root, "/proc/self/mounts");
+    let line = mounts.lines().find(|line| line.starts_with("scratch "));
+    assert!(line.is_some_and(|line| line.contains("noexec")), "{mounts}");
+    // It stays when the descriptor goes.
+    m.raw(root, nr::CLOSE, &[mount]);
+    assert!(m.put(root, "/mnt/file", "there") >= 0);
+
+    let mut pick = FrameBuilder::new(nr::FSPICK, 1);
+    pick.arg(0, CWD).input(1, &cstr("/mnt")).arg(2, 0);
+    let picked = call(&mut m.kernel, root, &pick).0;
+    assert!(picked >= 0);
+    assert_eq!(m.fsconfig(root, picked, SET_FLAG, "ro", ""), 0);
+    assert_eq!(m.fsconfig(root, picked, CMD_RECONFIGURE, "", ""), 0);
+    assert_eq!(m.put(root, "/mnt/file", "no"), errno(Errno::EROFS));
+}
+
+#[test]
+fn a_tree_that_is_put_nowhere_goes_with_its_descriptor() {
+    let mut m = Machine::new();
+    let root = m.root;
+    m.dirs(&["/a", "/b"]);
+    m.mount("a", "/a", "tmpfs", 0);
+    m.dirs(&["/a/in"]);
+    m.mount("in", "/a/in", "tmpfs", 0);
+    assert!(m.put(root, "/a/in/file", "deep") >= 0);
+
+    assert_eq!(
+        m.path(root, nr::OPEN_TREE, "/a", &[AT_RECURSIVE]),
+        errno(Errno::EINVAL)
+    );
+    let whole = m.path(root, nr::OPEN_TREE, "/a", &[OPEN_TREE_CLONE | AT_RECURSIVE]);
+    assert!(whole >= 0);
+    // What is in it is reached through the descriptor, in no namespace.
+    assert_eq!(
+        m.read(root, &format!("/proc/self/fd/{whole}/in/file")),
+        "deep"
+    );
+    assert_eq!(m.move_mount((whole, ""), "/b", MOVE_MOUNT_F_EMPTY_PATH), 0);
+    assert_eq!(m.read(root, "/b/in/file"), "deep");
+    assert_eq!(m.raw(root, nr::CLOSE, &[whole]), 0);
+    assert!(m.has(root, "/b/in/file"), "it was put somewhere");
+
+    let one = m.path(root, nr::OPEN_TREE, "/a", &[OPEN_TREE_CLONE]);
+    assert!(one >= 0);
+    assert!(!m.has(root, &format!("/proc/self/fd/{one}/in/file")));
+    assert_eq!(m.raw(root, nr::CLOSE, &[one]), 0);
+    m.umount("/a/in");
+    m.umount("/a");
+    // A tmpfs that was made and never put anywhere ends too.
+    let lost = m.made("tmpfs", &[], 0);
+    assert_eq!(m.raw(root, nr::CLOSE, &[lost]), 0);
+}
+
+#[test]
+fn a_mount_goes_beneath_another_and_joins_its_group() {
+    let mut m = Machine::new();
+    let root = m.root;
+    m.dirs(&["/a", "/b"]);
+    m.mount("top", "/a", "tmpfs", 0);
+    assert!(m.put(root, "/a/top", "") >= 0);
+    let below = m.made("tmpfs", &[("source", "below")], 0);
+    let flags = MOVE_MOUNT_F_EMPTY_PATH | MOVE_MOUNT_BENEATH;
+    assert_eq!(m.move_mount((below, ""), "/b", flags), errno(Errno::EINVAL));
+    assert_eq!(m.move_mount((below, ""), "/a", flags), 0);
+    assert!(m.has(root, "/a/top"));
+    m.umount("/a");
+    assert!(!m.has(root, "/a/top"), "the other one shows");
+    assert!(m.read(root, "/proc/self/mounts").contains("below /a "));
+
+    m.mount("none", "/a", "", MS_SHARED);
+    m.mount("/a", "/b", "", MS_BIND);
+    m.mount("none", "/b", "", MS_PRIVATE);
+    assert_eq!(m.move_mount((CWD, "/a"), "/b", MOVE_MOUNT_SET_GROUP), 0);
+    assert_eq!(m.spreads(root, "/a"), m.spreads(root, "/b"));
+}
+
+#[test]
+fn the_attributes_of_a_tree_change_together_or_not_at_all() {
+    let mut m = Machine::new();
+    let root = m.root;
+    m.dirs(&["/a"]);
+    m.mount("a", "/a", "tmpfs", 0);
+    m.dirs(&["/a/in"]);
+    m.mount("in", "/a/in", "tmpfs", 0);
+    assert!(m.put(root, "/a/in/file", "x") >= 0);
+
+    assert_eq!(
+        m.setattr("/a", 0, [0x10_0000, 0, 0, 0]),
+        errno(Errno::EINVAL)
+    );
+    assert_eq!(m.setattr("/a", 0, [0x10, 0, 0, 0]), errno(Errno::EINVAL));
+    assert_eq!(m.setattr("/a", 0, [0; 4]), 0);
+    assert_eq!(
+        m.setattr("/a/in/file", 0, [ATTR_RDONLY, 0, 0, 0]),
+        errno(Errno::EINVAL)
+    );
+    let written = m.open(root, "/a/in/file", open::O_WRONLY);
+    assert!(written >= 0);
+    let read_only = [ATTR_RDONLY, 0, 0, 0];
+    assert_eq!(
+        m.setattr("/a", AT_RECURSIVE, read_only),
+        errno(Errno::EBUSY)
+    );
+    assert!(m.put(root, "/a/file", "x") >= 0, "neither changed");
+    m.raw(root, nr::CLOSE, &[written]);
+    assert_eq!(m.setattr("/a", AT_RECURSIVE, read_only), 0);
+    assert_eq!(m.put(root, "/a/file", "x"), errno(Errno::EROFS));
+    assert_eq!(m.put(root, "/a/in/file", "x"), errno(Errno::EROFS));
+    let shared = [0, ATTR_RDONLY, MS_SHARED.cast_unsigned(), 0];
+    assert_eq!(m.setattr("/a", 0, shared), 0);
+    assert!(m.put(root, "/a/file", "x") >= 0);
+    assert!(
+        m.spreads(root, "/a")
+            .is_some_and(|how| how.contains("shared"))
+    );
+    assert_eq!(m.put(root, "/a/in/file", "x"), errno(Errno::EROFS));
+}
+
+#[test]
+fn mounts_are_told_of_by_ids_that_are_not_used_again() {
+    let mut m = Machine::new();
+    let root = m.root;
+    m.dirs(&["/a"]);
+    let before = m.listed(root, -1).expect("the mounts");
+    m.mount("here", "/a", "tmpfs", MS_RDONLY);
+    let after = m.listed(root, -1).expect("the mounts");
+    assert_eq!(after.len(), before.len() + 1);
+    let id = *after.last().expect("the new one");
+    assert!(!before.contains(&id));
+    assert_eq!(m.listed(root, id.cast_signed()), Ok(Vec::new()));
+    assert_eq!(m.listed(root, 7), Err(errno(Errno::EINVAL)));
+
+    let stat = |m: &mut Machine, mask: i64, room: usize| {
+        let mut frame = FrameBuilder::new(nr::STATMOUNT, 1);
+        frame
+            .arg(0, id.cast_signed())
+            .arg(1, mask)
+            .output(3, room)
+            .arg(4, len(room));
+        call(&mut m.kernel, root, &frame)
+    };
+    let (ret, out) = stat(&mut m, 0x32, 1024);
+    let told = &out[..usize::try_from(ret).expect("a length")];
+    let word = |at: usize| u64::from_le_bytes(told[at..at + 8].try_into().expect("eight"));
+    assert_eq!(word(8), 0x32, "the type, the place and the basics");
+    assert_eq!(word(40), id);
+    assert_eq!(word(64) & ATTR_RDONLY, ATTR_RDONLY);
+    assert_eq!(&told[512..], b"tmpfs\0/a\0");
+    assert_eq!(stat(&mut m, 0x32, 516).0, errno(Errno::EOVERFLOW));
+    assert_eq!(stat(&mut m, 2, 64).0, 64, "as much as there is room for");
+    m.umount("/a");
+    assert_eq!(stat(&mut m, 2, 512).0, errno(Errno::ENOENT));
+}

@@ -480,6 +480,8 @@ pub(crate) struct Vfs {
     covered: BTreeMap<Vnode, MountId>,
     /// The trees of mounts, by the number of the mount namespace.
     trees: BTreeMap<u64, mounts::Tree>,
+    /// The number the next tree of its own gets.
+    next_apart: u64,
     /// Whether what the kernel starts with is there.
     booted: bool,
     /// Wall-clock time the kernel booted.
@@ -562,6 +564,7 @@ impl Vfs {
             mounts: Vec::new(),
             covered: BTreeMap::new(),
             trees: BTreeMap::new(),
+            next_apart: mounts::FIRST_APART,
             booted: false,
             boot: now,
             anon: anon::AnonInodes::default(),

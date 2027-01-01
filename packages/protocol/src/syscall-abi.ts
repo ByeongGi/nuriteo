@@ -316,7 +316,10 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "set_mempolicy_home_node": 450,
   "cachestat": 451,
   "fchmodat2": 452,
+  "statmount": 457,
+  "listmount": 458,
   "mseal": 462,
+  "open_tree_attr": 467,
   "file_getattr": 468,
   "file_setattr": 469,
   "nuriteo_readfile": 0x8000,
@@ -627,7 +630,8 @@ export const SYSCALL_FLAGS = Object.freeze({
     "STATX_ATTR_IMMUTABLE": 16,
     "STATX_ATTR_APPEND": 32,
     "STATX_ATTR_NODUMP": 64,
-    "STATX_ATTR_MOUNT_ROOT": 8192
+    "STATX_ATTR_MOUNT_ROOT": 8192,
+    "STATX_MNT_ID_UNIQUE": 16384
   }),
   "clock": Object.freeze({
     "CLOCK_REALTIME": 0,
@@ -718,7 +722,8 @@ export const SYSCALL_FLAGS = Object.freeze({
     "NS_GET_USERNS": 46849,
     "NS_GET_PARENT": 46850,
     "NS_GET_NSTYPE": 46851,
-    "NS_GET_OWNER_UID": 46852
+    "NS_GET_OWNER_UID": 46852,
+    "NS_GET_MNTNS_ID": 2148054789
   }),
   "magic": Object.freeze({
     "TMPFS_MAGIC": 16914836,

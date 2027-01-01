@@ -757,6 +757,21 @@ test $(wc -c < /proc/meminfo) -gt 0 && echo whole; findmnt -n -l -o TARGET,FSROO
   );
   console.log("  ok what is mounted spreads to peers and slaves, and /proc is bound with what is on it");
 
+  // util-linux mounts with the calls that work on descriptors, as strace sees: the options of the
+  // filesystem go to fsconfig and those of the mount to mount_setattr, which it first asks for
+  // with nothing to change, and a bind is a cloned tree.
+  const STEPS = `export PATH=/${NAMESPACE_BIN}:$PATH; mkdir -p /tmp/n/a /tmp/n/b; cd /tmp/n
+calls() { strace -f -qq -o t -e trace=fsopen,fsconfig,fsmount,open_tree,move_mount,mount_setattr,mount "$@"; sed 's/^[0-9]* *//; s/(.*) *= */ /; s/^\\([a-z_]* [0-9]\\).*/\\1/' t | cut -d' ' -f1 | uniq | xargs; }
+calls mount -t tmpfs -o nosuid,mode=700 scratch a; stat -c %a a; grep -c "^scratch /tmp/n/a tmpfs rw,nosuid" /proc/mounts
+echo in > a/f; calls mount --bind -o ro a b; cat b/f; echo no 2> /dev/null > b/f || echo "read-only"
+mount -t tmpfs -o nonsense=1 scratch b 2> /dev/null || echo refused; umount b a; cd /; rm -r /tmp/n; true
+`;
+  assert.equal(
+    await run(root, ["sh", "-c", STEPS], "/bin/sh"),
+    "fsopen mount_setattr fsconfig fsmount mount_setattr move_mount\n700\n1\nopen_tree mount_setattr move_mount\nin\nread-only\nrefused\n"
+  );
+  console.log("  ok mount makes a filesystem step by step and binds a cloned tree, as strace shows");
+
   // A mount namespace as a container runtime makes one: what a shell mounts after unshare -m
   // is its own, pivot_root makes a directory its root, and the old root is let go.
   const CONTAINED = `mkdir -p /tmp/c/bin /tmp/c/lib /tmp/c/proc /tmp/c/old /tmp/seen
