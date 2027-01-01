@@ -21,7 +21,7 @@ use crate::socket::{Link, Pending, Phase, SHUTDOWN_MASK, Socket, conn};
 use crate::syscall::{self, Stop};
 use crate::task::control::{Started, Sys};
 use crate::task::signal::{Actions, SigSet, Signal};
-use crate::task::{Child, Cred, ExitStatus, Life, Pid, ProcessImage, TaskId, Tasks};
+use crate::task::{Birth, Child, Cred, ExitStatus, Life, Pid, ProcessImage, TaskId, Tasks};
 use crate::vfs::watch::{Owner, WatchEvent, WatchId};
 use crate::vfs::{Follow, Kind, NsKind, SeedError, Update, Vfs, Vnode, Walker};
 use crate::wait::WaitKey;
@@ -425,6 +425,7 @@ impl Kernel {
         let (cwd, root_dir) = (from.cwd, from.root);
         let child = Child {
             image,
+            birth: Birth::default(),
             ns: self.tasks.spaces_of(parent).of_child(),
             fds: FdTable::default(),
             actions: Actions::default(),

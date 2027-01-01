@@ -563,8 +563,8 @@ impl Cx<'_> {
         // Its pid as the sender knows it, which is how it goes to the receiver: one in
         // another PID namespace is not given the number it knows the sender by.
         if claimed.pid.cast_unsigned() != self.pid_out(own.pid)
-            || claimed.uid != own.uid
-            || claimed.gid != own.gid
+            || claimed.uid != self.uid_out(own.uid)
+            || claimed.gid != self.gid_out(own.gid)
         {
             return Err(Errno::EPERM);
         }

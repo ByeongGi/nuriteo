@@ -29,7 +29,9 @@ const CGROUP2_SUPER_MAGIC: i64 = 0x6367_7270;
 impl Cx<'_> {
     pub(super) fn stat_node(&self, node: Vnode) -> Stat {
         let attr = self.walker().attr(node);
-        attr.stat(self.vfs.mount_entry(attr.mount).dev)
+        let mut stat = attr.stat(self.vfs.mount_entry(attr.mount).dev);
+        (stat.st_uid, stat.st_gid) = (self.uid_out(attr.uid), self.gid_out(attr.gid));
+        stat
     }
 
     pub(super) fn newfstatat(&mut self, a: NewfstatatArgs<'_>) -> SysResult {
@@ -96,8 +98,8 @@ impl Cx<'_> {
             stx_blksize: attr.blksize,
             stx_attributes: attributes,
             stx_nlink: attr.nlink,
-            stx_uid: attr.uid,
-            stx_gid: attr.gid,
+            stx_uid: self.uid_out(attr.uid),
+            stx_gid: self.gid_out(attr.gid),
             stx_mode: u16::try_from(attr.kind.mode() | attr.perm).expect("modes fit in u16"),
             stx_ino: attr.ino,
             stx_size: attr.size,
@@ -204,6 +206,7 @@ impl Cx<'_> {
         owner: Option<u32>,
         group: Option<u32>,
     ) -> SysResult {
+        let (owner, group) = (self.uid_in(owner)?, self.gid_in(group)?);
         let now = self.now();
         let cred = self.fs_cred();
         let meta = self.meta(node)?;

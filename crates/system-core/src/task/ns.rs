@@ -237,16 +237,23 @@ impl PidNs {
     }
 
     /// Numbers a new process or thread, `pid` to the kernel, here and in every namespace
-    /// above. The first in a namespace is its init.
-    pub(crate) fn admit(&self, pid: u32) {
+    /// above: by the numbers of `asked`, its own namespace's first, and where there are no
+    /// more by the next one. The first in a namespace is its init.
+    pub(crate) fn admit(&self, pid: u32, asked: &[u32]) {
+        let mut asked = asked.iter().copied();
         let mut at = Some(self);
         let mut own = true;
         while let Some(ns) = at.filter(|ns| !ns.is_boot()) {
-            let mut number = ns.next.get();
-            while ns.known.borrow().contains_key(&number) {
-                number += 1;
-            }
-            ns.next.set(number + 1);
+            let number = asked.next().unwrap_or_else(|| {
+                let mut number = ns.next.get();
+                while ns.known.borrow().contains_key(&number) {
+                    number += 1;
+                }
+                ns.next.set(number + 1);
+                number
+            });
+            // The next is after the init even when that asked for its number.
+            ns.next.set(ns.next.get().max(2));
             ns.known.borrow_mut().insert(number, pid);
             ns.numbered.borrow_mut().insert(pid, number);
             if own && number == 1 {
@@ -255,6 +262,11 @@ impl PidNs {
             own = false;
             at = ns.parent.as_deref();
         }
+    }
+
+    /// Whether the number `number` is of a process or a thread here.
+    pub(crate) fn has(&self, number: u32) -> bool {
+        self.known.borrow().contains_key(&number)
     }
 
     /// The init of the namespace, as the kernel knows it; `None` for the namespace from

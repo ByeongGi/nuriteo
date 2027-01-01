@@ -12,6 +12,7 @@ use crate::file::FileKind;
 use crate::task::caps::cap;
 use crate::task::control::child_info;
 use crate::task::settings::Setting;
+use crate::task::signal::Signal;
 use crate::task::{ExitStatus, JobReport, Life, Pid, Process, TaskId};
 use crate::time::add;
 use crate::wait::WaitKey;
@@ -332,6 +333,7 @@ impl Cx<'_> {
                 let (code, status) = found.change.child_code();
                 let mut info = child_info(found.pid, found.uid, code, status);
                 info.si_pid = self.pid_out(found.pid.as_u32()).cast_signed();
+                info.si_uid = self.uid_out(found.uid);
                 info
             });
             info.encode(out);
@@ -352,14 +354,20 @@ impl Cx<'_> {
         options: u32,
         consume: Consume,
     ) -> Result<Option<Found>, Errno> {
-        let clone_only =
-            options & wait::__WCLONE.cast_unsigned() != 0 && options & wait::__WALL == 0;
+        // Of the children that send another signal than SIGCHLD with `__WCLONE`, of the others
+        // without, and of both with `__WALL`.
+        let all = options & wait::__WALL != 0;
+        let clones = options & wait::__WCLONE.cast_unsigned() != 0;
+        let wanted = |child: Pid| {
+            let process = self.tasks.get(child).expect("children exist");
+            all || clones == (process.exit_signal != Some(Signal::CHLD))
+        };
         let eligible: Vec<Pid> = self
             .proc()
             .children
             .iter()
             .copied()
-            .filter(|child| !clone_only && self.selects(select, *child))
+            .filter(|child| wanted(*child) && self.selects(select, *child))
             .collect();
         let (traces, traced) = self.wait_traced(select, options, consume);
         if eligible.is_empty() && !traces {

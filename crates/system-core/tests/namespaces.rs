@@ -139,14 +139,10 @@ fn a_new_uts_namespace_has_names_of_its_own() {
     let kernel = &mut session.kernel;
     let outside = host(kernel, me);
 
-    // What a user may not, and what the kernel has not.
+    // What a user may not, and what is no namespace.
     assert_eq!(
         raw(kernel, me, nr::UNSHARE, &[CLONE_NEWUTS]),
         errno(Errno::EPERM)
-    );
-    assert_eq!(
-        raw(kernel, me, nr::UNSHARE, &[CLONE_NEWUSER]),
-        errno(Errno::EINVAL)
     );
     assert_eq!(raw(kernel, me, nr::UNSHARE, &[1]), errno(Errno::EINVAL));
     assert_eq!(raw(kernel, me, nr::UNSHARE, &[0]), 0);
@@ -154,10 +150,6 @@ fn a_new_uts_namespace_has_names_of_its_own() {
 
     let first = root(&mut session);
     let kernel = &mut session.kernel;
-    assert_eq!(
-        raw(kernel, first, nr::UNSHARE, &[CLONE_NEWUTS | CLONE_NEWNET]),
-        errno(Errno::EINVAL)
-    );
     assert_eq!(raw(kernel, first, nr::UNSHARE, &[CLONE_NEWUTS]), 0);
     assert_eq!(host(kernel, first), outside, "it starts with the names");
     assert_eq!(set_host(kernel, first, "inner"), 0);
@@ -400,7 +392,7 @@ fn contents(kernel: &mut Kernel, task: TaskId, path: &str) -> String {
 /// Forks `of`; returns the child and the pid the parent was given. `outside` is a process
 /// of the namespace from boot, which sees every process: the child is the newest it sees.
 fn fork(kernel: &mut Kernel, of: TaskId, outside: TaskId) -> (TaskId, i64) {
-    let returned = raw(kernel, of, nr::NURITEO_FORK, &[0]);
+    let returned = raw(kernel, of, nr::NURITEO_FORK, &[0, 0, 17]);
     assert!(returned > 0, "fork: {returned}");
     let made = *processes(kernel, outside)
         .last()
@@ -589,11 +581,11 @@ fn a_new_pid_namespace_numbers_its_processes_from_one_and_ends_with_its_init() {
     assert!(kernel.pid_of(third).is_none() && kernel.pid_of(joined).is_none());
     assert_eq!(wait(kernel, first), (init_outside, 3 << 8));
     assert_eq!(
-        raw(kernel, first, nr::NURITEO_FORK, &[0]),
+        raw(kernel, first, nr::NURITEO_FORK, &[0, 0, 17]),
         errno(Errno::ENOMEM)
     );
     assert_eq!(
-        raw(kernel, other, nr::NURITEO_FORK, &[0]),
+        raw(kernel, other, nr::NURITEO_FORK, &[0, 0, 17]),
         errno(Errno::ENOMEM)
     );
     let (waited, status) = wait(kernel, other);

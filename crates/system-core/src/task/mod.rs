@@ -451,6 +451,9 @@ pub(crate) struct Process {
     pub(crate) pid_ns_children: Rc<ns::PidNs>,
     /// The control group it is in.
     pub(crate) cgroup: u32,
+    /// The signal its parent is sent when it ends; `None` for nothing. A child of another
+    /// signal than `SIGCHLD` is waited for with `__WCLONE` or `__WALL` only.
+    pub(crate) exit_signal: Option<Signal>,
     pub(crate) umask: Mode,
     /// The nice value, -20 to 19: kept and reported, with no effect on scheduling.
     pub(crate) nice: i32,
@@ -707,6 +710,7 @@ impl Tasks {
                 pid_ns: Rc::clone(&tasks.pid_ns),
                 pid_ns_children: Rc::clone(&tasks.pid_ns),
                 cgroup: cgroup::ROOT,
+                exit_signal: Some(Signal::CHLD),
                 umask: Mode::new(DEFAULT_UMASK),
                 nice: 0,
                 ioprio: 0,
@@ -806,7 +810,7 @@ impl Tasks {
     }
 
     /// Whether something goes by the number `id`. Nothing does while every id is new.
-    fn names(&self, id: u32) -> bool {
+    pub(crate) fn names(&self, id: u32) -> bool {
         self.wrapped && self.uses(id)
     }
 
@@ -820,12 +824,20 @@ impl Tasks {
 
     /// Adds a single-task child of `parent` in its process group and session, with its cwd,
     /// umask, user, and limits, the given descriptors, signal table, and mask.
-    pub(crate) fn spawn(&mut self, parent: Pid, child: Child) -> TaskId {
+    ///
+    /// What the child's [`Birth`] says of it is as `clone3` asked; the numbers it asked for
+    /// are free.
+    pub(crate) fn spawn(&mut self, maker: Pid, child: Child) -> TaskId {
         self.count_load(child.start);
-        let pid = self.allocate();
-        let from = self.processes.get_mut(&parent).expect("the parent exists");
-        from.children.push(pid);
-        from.pid_ns_children.admit(pid.0);
+        let birth = child.birth;
+        let parent = birth.parent.unwrap_or(maker);
+        let from = self.processes.get(&maker).expect("the maker exists");
+        let asked = birth.tids.get(from.pid_ns_children.depth()).copied();
+        let pid = asked.map_or_else(|| self.allocate(), Pid);
+        let up = self.processes.get_mut(&parent).expect("the parent exists");
+        up.children.push(pid);
+        let from = self.processes.get(&maker).expect("the maker exists");
+        from.pid_ns_children.admit(pid.0, &birth.tids);
         let process = Process {
             generation: self.reuses,
             pid,
@@ -837,7 +849,8 @@ impl Tasks {
             mnt: Rc::clone(&from.mnt),
             pid_ns: Rc::clone(&from.pid_ns_children),
             pid_ns_children: Rc::clone(&from.pid_ns_children),
-            cgroup: from.cgroup,
+            cgroup: birth.cgroup.unwrap_or(from.cgroup),
+            exit_signal: birth.signal,
             umask: from.umask,
             nice: from.nice,
             ioprio: from.ioprio,
@@ -893,7 +906,7 @@ impl Tasks {
         self.count_load(now);
         let id = TaskId(self.allocate().0);
         if let Some(process) = self.processes.get(&pid) {
-            process.pid_ns.admit(id.0);
+            process.pid_ns.admit(id.0, &[]);
         }
         let spaces = self.spaces_of(pid).clone();
         self.tasks.insert(id, Task::new(pid, mask, now, spaces));
@@ -1352,10 +1365,13 @@ impl Tasks {
     /// Whether the group of `pid` and every group above it has room for one more task, by
     /// its `pids.max`.
     pub(crate) fn cgroup_has_room(&self, pid: Pid) -> bool {
-        let Some(process) = self.get(pid) else {
-            return true;
-        };
-        self.cgroups.up_from(process.cgroup).into_iter().all(|id| {
+        self.get(pid)
+            .is_none_or(|process| self.group_has_room(process.cgroup))
+    }
+
+    /// Whether one more thread is within the limits of the control group and those above it.
+    pub(crate) fn group_has_room(&self, group: u32) -> bool {
+        self.cgroups.up_from(group).into_iter().all(|id| {
             let limit = self.cgroups.get(id).and_then(|group| group.pids_max);
             limit.is_none_or(|limit| self.cgroup_tasks(id) < limit)
         })
@@ -1373,10 +1389,35 @@ impl Tasks {
     }
 }
 
+/// What `clone3` may say of the process it makes, and `fork` does not.
+#[derive(Debug, Clone)]
+pub(crate) struct Birth {
+    /// The signal its parent is sent when it ends; `None` for nothing.
+    pub(crate) signal: Option<Signal>,
+    /// Its parent, when that is not who makes it.
+    pub(crate) parent: Option<Pid>,
+    /// Its control group, when that is not the one of who makes it.
+    pub(crate) cgroup: Option<u32>,
+    /// The numbers it gets in its PID namespace and the ones above it, as far as there are.
+    pub(crate) tids: Vec<u32>,
+}
+
+impl Default for Birth {
+    fn default() -> Self {
+        Self {
+            signal: Some(Signal::CHLD),
+            parent: None,
+            cgroup: None,
+            tids: Vec::new(),
+        }
+    }
+}
+
 /// What a new child starts with besides what it inherits from its parent.
 #[derive(Debug)]
 pub(crate) struct Child {
     pub(crate) image: ProcessImage,
+    pub(crate) birth: Birth,
     /// The namespaces it starts in, from those of the thread that starts it.
     pub(crate) ns: ns::Spaces,
     pub(crate) fds: FdTable,

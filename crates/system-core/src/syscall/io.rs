@@ -7,6 +7,7 @@ use crate::abi::{
     CachestatArgs, Cloexec, Errno, Fd, IoctlRequest, OpenFlags, Whence, inotify, open,
 };
 use crate::file::{Device, FileKind, OpenFile};
+use crate::task::ns::NsFile;
 use crate::vfs::{Backing, FileType, Fs, Vnode};
 
 /// Largest chunk the host fills per `random` call; browsers cap `getRandomValues` at 64 KiB.
@@ -364,6 +365,30 @@ impl Cx<'_> {
                 };
                 out.copy_from_slice(&i32::try_from(unread).unwrap_or(i32::MAX).to_le_bytes());
             }
+            IoctlRequest::NsGetUserns if let FileKind::Ns(ns) = &file.kind => {
+                let owner = match ns {
+                    NsFile::User(user) => user.parent().cloned().ok_or(Errno::EPERM)?,
+                    _ => ns.owner(),
+                };
+                return self.open_ns(NsFile::User(owner));
+            }
+            IoctlRequest::NsGetParent if let FileKind::Ns(ns) = &file.kind => {
+                let parent = match ns {
+                    NsFile::User(user) => user.parent().cloned().map(NsFile::User),
+                    NsFile::Pid(pid) => pid.parent.clone().map(NsFile::Pid),
+                    _ => return Err(Errno::EINVAL),
+                };
+                return self.open_ns(parent.ok_or(Errno::EPERM)?);
+            }
+            IoctlRequest::NsGetNstype if let FileKind::Ns(ns) = &file.kind => {
+                return Ok(i64::from(ns.kind().flag()));
+            }
+            IoctlRequest::NsGetOwnerUid(out) if let FileKind::Ns(ns) = &file.kind => {
+                let NsFile::User(user) = ns else {
+                    return Err(Errno::EINVAL);
+                };
+                out.copy_from_slice(&self.uid_out(user.owner()).to_le_bytes());
+            }
             IoctlRequest::LoopCtlGetFree
                 if matches!(file.kind, FileKind::Device(_, Device::LoopControl)) =>
             {
@@ -466,6 +491,10 @@ impl Cx<'_> {
             | IoctlRequest::LoopConfigure(_)
             | IoctlRequest::LoopCtlGetFree
             | IoctlRequest::Blkroget(_)
+            | IoctlRequest::NsGetUserns
+            | IoctlRequest::NsGetParent
+            | IoctlRequest::NsGetNstype
+            | IoctlRequest::NsGetOwnerUid(_)
             | IoctlRequest::Blkgetsize(_)
             | IoctlRequest::Blksszget(_)
             | IoctlRequest::Blkgetsize64(_)

@@ -630,7 +630,8 @@ fn a_socket_tells_the_interfaces_by_ioctl() {
         ask(&mut rig, fd, SIOCGIFADDR, "wlan0", 40).0,
         errno(Errno::ENODEV)
     );
-    assert_eq!(ask(&mut rig, fd, 0x8914, "lo", 40).0, errno(Errno::ENOTTY));
+    // To change one is for the administrator of the network.
+    assert_eq!(ask(&mut rig, fd, 0x8914, "lo", 40).0, errno(Errno::EPERM));
     assert_eq!(
         ask(&mut rig, 99, SIOCGIFADDR, "lo", 40).0,
         errno(Errno::EBADF)

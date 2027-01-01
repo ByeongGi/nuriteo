@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use super::{Cx, SysResult, count};
+use crate::abi::clock;
 use crate::abi::signal as sig;
 use crate::abi::{ClockId, Errno, Gid, Sysinfo, Timespec, Timeval, Timezone, Tms, Utsname};
 use crate::identity;
@@ -12,7 +13,7 @@ use crate::task::settings::{Setting, numbers};
 use crate::task::signal::{Signal, info};
 use crate::task::userns::{IdKind, UserNsRef};
 use crate::task::{Pid, TaskId};
-use crate::time::ticks;
+use crate::time::{add, ticks};
 use crate::vfs::Change;
 
 /// Resolution of the high-resolution clocks.
@@ -348,7 +349,8 @@ impl Cx<'_> {
 
     pub(super) fn sysinfo(&mut self, out: &mut [u8]) -> SysResult {
         let info = self.system_info();
-        let uptime = info.uptime.tv_sec + i64::from(info.uptime.tv_nsec != 0);
+        let up = add(info.uptime, self.ahead(ClockId::Boottime));
+        let uptime = up.tv_sec + i64::from(up.tv_nsec != 0);
         Sysinfo {
             uptime,
             loads: info.load.map(crate::vfs::fixed_load),
@@ -373,13 +375,34 @@ impl Cx<'_> {
         Ok(count(buf.len()))
     }
 
+    /// How far the caller's time namespace has the clock ahead of the machine's.
+    pub(super) fn ahead(&self, clock: ClockId) -> Timespec {
+        let ns = &self.me().ns.time;
+        match clock {
+            ClockId::Boottime => ns.boottime.get(),
+            ClockId::Monotonic | ClockId::MonotonicRaw | ClockId::MonotonicCoarse => {
+                ns.monotonic.get()
+            }
+            _ => Timespec::default(),
+        }
+    }
+
+    /// [`Cx::ahead`] of the clock with the number `clock`, for a time on it.
+    pub(super) fn ahead_of(&self, clock: i32) -> Timespec {
+        match clock.cast_unsigned() {
+            clock::CLOCK_MONOTONIC => self.ahead(ClockId::Monotonic),
+            clock::CLOCK_BOOTTIME | clock::CLOCK_BOOTTIME_ALARM => self.ahead(ClockId::Boottime),
+            _ => Timespec::default(),
+        }
+    }
+
     fn clock(&self, clock: ClockId) -> Timespec {
         match clock {
             ClockId::Realtime | ClockId::RealtimeCoarse | ClockId::Tai => self.now(),
             ClockId::Monotonic
             | ClockId::MonotonicRaw
             | ClockId::MonotonicCoarse
-            | ClockId::Boottime => self.host.monotonic(),
+            | ClockId::Boottime => add(self.host.monotonic(), self.ahead(clock)),
             ClockId::ProcessCputime => self.tasks.cpu_time(self.proc(), self.host.monotonic()),
             ClockId::ThreadCputime => self.me().cpu.used(self.host.monotonic()),
         }
@@ -403,7 +426,10 @@ impl Cx<'_> {
     }
 
     pub(super) fn getgroups(&mut self, size: i32, list: &mut [u8]) -> SysResult {
-        getgroups(self.cred().groups.as_slice(), size, list)
+        let cred = self.cred();
+        let groups = cred.groups.as_slice().iter();
+        let groups: Vec<u32> = groups.map(|gid| self.gid_out(*gid)).collect();
+        getgroups(&groups, size, list)
     }
 
     pub(super) fn clock_gettime(&mut self, clock: ClockId, out: &mut [u8]) -> SysResult {

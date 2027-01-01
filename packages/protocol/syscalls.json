@@ -432,7 +432,11 @@
       "FS_IOC_SETFLAGS": 1074292226,
       "FS_IOC_FSGETXATTR": 2149341215,
       "FS_IOC_FSSETXATTR": 1075599392,
-      "RNDGETENTCNT": 2147766784
+      "RNDGETENTCNT": 2147766784,
+      "NS_GET_USERNS": 46849,
+      "NS_GET_PARENT": 46850,
+      "NS_GET_NSTYPE": 46851,
+      "NS_GET_OWNER_UID": 46852
     },
     "magic": {
       "TMPFS_MAGIC": 16914836,
@@ -3181,6 +3185,16 @@
               }
             },
             "RNDGETENTCNT": {
+              "dir": "out",
+              "size": {
+                "fixed": 4
+              },
+              "written": "all"
+            },
+            "NS_GET_USERNS": null,
+            "NS_GET_PARENT": null,
+            "NS_GET_NSTYPE": null,
+            "NS_GET_OWNER_UID": {
               "dir": "out",
               "size": {
                 "fixed": 4
@@ -9188,7 +9202,7 @@
       "nr": 32772,
       "extension": true,
       "status": "implemented",
-      "doc": "fork for a runner that can copy its own program state: the child is a copy of the calling process (descriptors with their O_CLOEXEC ones, dispositions, mask, working directory, image) and its runner is started with the token in the image, by which the two runners agree on how the child gets the parent's memory. The CLONE_NEW flags among flags give the child namespaces of its own. Returns the child pid to the parent; the child's runner resumes the program itself",
+      "doc": "fork for a runner that can copy its own program state: the child is a copy of the calling process (descriptors with their O_CLOEXEC ones, dispositions, mask, working directory, image) and its runner is started with the token in the image, by which the two runners agree on how the child gets the parent's memory. flags are those of clone3 that the kernel carries out: the CLONE_NEW flags give the child namespaces of its own, CLONE_PARENT the parent of the caller, CLONE_CLEAR_SIGHAND default signal handlers, and CLONE_INTO_CGROUP the control group whose directory cgroup is open on. signal is what the parent is sent when the child ends, 0 for nothing. tids are the numbers the child gets, four bytes each, in its PID namespace and the ones above. Returns the child pid to the caller; the child's runner resumes the program itself",
       "args": [
         {
           "name": "token",
@@ -9197,8 +9211,32 @@
         },
         {
           "name": "flags",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "signal",
           "type": "uint",
           "dir": "in"
+        },
+        {
+          "name": "cgroup",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "tids",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "count"
+          }
+        },
+        {
+          "name": "count",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "tids"
         }
       ],
       "ret": "pid"
@@ -9328,7 +9366,7 @@
       "nr": 32778,
       "extension": true,
       "status": "implemented",
-      "doc": "the SIOCGIF requests of ioctl on a socket, whose argument is a struct ifreq read and written; here the interface is named by name, or for SIOCGIFNAME by index. SIOCGIFNAME, SIOCGIFFLAGS, SIOCGIFADDR, SIOCGIFBRDADDR, SIOCGIFNETMASK, SIOCGIFMTU, SIOCGIFHWADDR, SIOCGIFINDEX and SIOCGIFTXQLEN write the ifreq to out, and SIOCGIFCONF one ifreq for every interface with its IPv4 address. Returns the bytes written, which are whole ifreqs and as many as out holds. The interfaces are lo and eth0, the host's relay",
+      "doc": "the SIOCGIF and SIOCSIF requests of ioctl on a socket, whose argument is a struct ifreq read and written; here the interface is named by name, or for SIOCGIFNAME by index, which for a SIOCSIF request is the value to set: the flags, the MTU, the queue length, or the IPv4 address as it lies in memory. SIOCGIFNAME, SIOCGIFFLAGS, SIOCGIFADDR, SIOCGIFBRDADDR, SIOCGIFNETMASK, SIOCGIFMTU, SIOCGIFHWADDR, SIOCGIFINDEX and SIOCGIFTXQLEN write the ifreq to out, and SIOCGIFCONF one ifreq for every interface with its IPv4 address. Returns the bytes written, which are whole ifreqs and as many as out holds. The interfaces are those of the network namespace of the socket: in the one from boot lo and eth0, the host's relay",
       "args": [
         {
           "name": "fd",

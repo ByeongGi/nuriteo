@@ -8,6 +8,7 @@ use super::{Cx, SysResult};
 use crate::abi::Errno;
 use crate::task::caps::cap;
 use crate::task::signal::Signal;
+use crate::task::userns::IdKind;
 use crate::task::{Groups, Pid};
 
 /// The real, effective, and saved id of a user or of a group.
@@ -89,27 +90,75 @@ impl Ids {
 type Change<'a> = &'a dyn Fn(Ids, bool) -> Result<Ids, Errno>;
 
 impl Cx<'_> {
+    /// The kernel's number of the user the caller names `uid`; `None`, for no change, is
+    /// itself.
+    ///
+    /// # Errors
+    /// `EINVAL` for an id its user namespace has no place for.
+    pub(super) fn uid_in(&self, uid: Option<u32>) -> Result<Option<u32>, Errno> {
+        let known = |id| self.cred().user_ns.known(IdKind::User, id);
+        uid.map(|id| known(id).ok_or(Errno::EINVAL)).transpose()
+    }
+
+    /// [`Cx::uid_in`] for a group.
+    pub(super) fn gid_in(&self, gid: Option<u32>) -> Result<Option<u32>, Errno> {
+        let known = |id| self.cred().user_ns.known(IdKind::Group, id);
+        gid.map(|id| known(id).ok_or(Errno::EINVAL)).transpose()
+    }
+
+    fn uids_in<const N: usize>(&self, ids: [Option<u32>; N]) -> Result<[Option<u32>; N], Errno> {
+        let mut known = ids;
+        for id in &mut known {
+            *id = self.uid_in(*id)?;
+        }
+        Ok(known)
+    }
+
+    fn gids_in<const N: usize>(&self, ids: [Option<u32>; N]) -> Result<[Option<u32>; N], Errno> {
+        let mut known = ids;
+        for id in &mut known {
+            *id = self.gid_in(*id)?;
+        }
+        Ok(known)
+    }
+
+    /// What the caller calls the user the kernel numbers `uid`.
+    pub(super) fn uid_out(&self, uid: u32) -> u32 {
+        self.cred().user_ns.uid(uid)
+    }
+
+    /// [`Cx::uid_out`] for a group.
+    pub(super) fn gid_out(&self, gid: u32) -> u32 {
+        self.cred().user_ns.gid(gid)
+    }
+
     /// `setfsuid`: the previous filesystem user, whether or not `uid` could replace it. It
     /// can when it is one of the ids the process has, or with `CAP_SETUID`.
     pub(super) fn setfsuid(&mut self, uid: u32) -> SysResult {
+        let asked = self.cred().user_ns.known(IdKind::User, uid);
         let cred = &mut self.proc_mut().cred;
         let old = cred.fsuid;
-        let has = [cred.ruid, cred.uid, cred.suid, old].contains(&uid);
-        if uid != u32::MAX && (has || cred.can_here(cap::SETUID)) {
-            cred.fsuid = uid;
+        if let Some(uid) = asked {
+            let has = [cred.ruid, cred.uid, cred.suid, old].contains(&uid);
+            if has || cred.can_here(cap::SETUID) {
+                cred.fsuid = uid;
+            }
         }
-        Ok(i64::from(old))
+        Ok(i64::from(self.uid_out(old)))
     }
 
     /// `setfsgid`, as [`Cx::setfsuid`] for the group.
     pub(super) fn setfsgid(&mut self, gid: u32) -> SysResult {
+        let asked = self.cred().user_ns.known(IdKind::Group, gid);
         let cred = &mut self.proc_mut().cred;
         let old = cred.fsgid;
-        let has = [cred.rgid, cred.gid, cred.sgid, old].contains(&gid);
-        if gid != u32::MAX && (has || cred.can_here(cap::SETGID)) {
-            cred.fsgid = gid;
+        if let Some(gid) = asked {
+            let has = [cred.rgid, cred.gid, cred.sgid, old].contains(&gid);
+            if has || cred.can_here(cap::SETGID) {
+                cred.fsgid = gid;
+            }
         }
-        Ok(i64::from(old))
+        Ok(i64::from(self.gid_out(old)))
     }
 
     fn change_user(&mut self, change: Change<'_>) -> SysResult {
@@ -144,51 +193,68 @@ impl Cx<'_> {
     }
 
     pub(super) fn setuid(&mut self, uid: Option<u32>) -> SysResult {
+        let uid = self.uid_in(uid)?;
         self.change_user(&|ids, root| ids.set(uid, root))
     }
 
     pub(super) fn setgid(&mut self, gid: Option<u32>) -> SysResult {
+        let gid = self.gid_in(gid)?;
         self.change_group(&|ids, root| ids.set(gid, root))
     }
 
     pub(super) fn setreuid(&mut self, real: Option<u32>, effective: Option<u32>) -> SysResult {
+        let [real, effective] = self.uids_in([real, effective])?;
         self.change_user(&|ids, root| ids.set_re(real, effective, root))
     }
 
     pub(super) fn setregid(&mut self, real: Option<u32>, effective: Option<u32>) -> SysResult {
+        let [real, effective] = self.gids_in([real, effective])?;
         self.change_group(&|ids, root| ids.set_re(real, effective, root))
     }
 
     pub(super) fn setresuid(&mut self, ids: [Option<u32>; 3]) -> SysResult {
+        let ids = self.uids_in(ids)?;
         self.change_user(&|old, root| old.set_res(ids, root))
     }
 
     pub(super) fn setresgid(&mut self, ids: [Option<u32>; 3]) -> SysResult {
+        let ids = self.gids_in(ids)?;
         self.change_group(&|old, root| old.set_res(ids, root))
     }
 
     pub(super) fn getresuid(&mut self, out: [&mut [u8]; 3]) -> SysResult {
         let cred = self.cred();
-        put(out, [cred.ruid, cred.uid, cred.suid])
+        put(
+            out,
+            [cred.ruid, cred.uid, cred.suid].map(|id| cred.user_ns.uid(id)),
+        )
     }
 
     pub(super) fn getresgid(&mut self, out: [&mut [u8]; 3]) -> SysResult {
         let cred = self.cred();
-        put(out, [cred.rgid, cred.gid, cred.sgid])
+        put(
+            out,
+            [cred.rgid, cred.gid, cred.sgid].map(|id| cred.user_ns.gid(id)),
+        )
     }
 
-    /// Replaces the supplementary groups, which only root may do. More than [`Groups::MAX`]
+    /// Replaces the supplementary groups, which only root may do, and in a user namespace
+    /// only once it has groups and while `/proc/<pid>/setgroups` allows it. More than [`Groups::MAX`]
     /// is `EINVAL`, as more than `NGROUPS_MAX` is on Linux; the limit here is lower.
     pub(super) fn setgroups(&mut self, size: i32, list: &[u8]) -> SysResult {
-        if !self.cred().can(cap::SETGID) {
+        let users = self.cred().user_ns.clone();
+        let may = users.has_groups() && users.may_setgroups();
+        if !may || !self.cred().can_here(cap::SETGID) {
             return Err(Errno::EPERM);
         }
         let ids = list
             .chunks_exact(4)
-            .map(|id| u32::from_le_bytes(id.try_into().expect("four bytes")));
+            .map(|id| u32::from_le_bytes(id.try_into().expect("four bytes")))
+            .map(|id| users.known(IdKind::Group, id).ok_or(Errno::EINVAL))
+            .collect::<Result<Vec<u32>, Errno>>()?;
         let groups = usize::try_from(size)
             .ok()
-            .and_then(|_| Groups::new(ids))
+            .and_then(|_| Groups::new(ids.into_iter()))
             .ok_or(Errno::EINVAL)?;
         self.proc_mut().cred.groups = groups;
         Ok(0)

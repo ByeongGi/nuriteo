@@ -12,7 +12,7 @@ mod seed;
 pub(crate) mod watch;
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::{Rc, Weak};
 
 use system_storage::{FileStore, Ino, MemStore, NewInode, NodeKind, RenameMode, SetAttr};
@@ -165,6 +165,9 @@ pub(crate) struct Mount {
     held: u64,
     /// Whether `mount` put it there after the kernel started; only such a mount is taken away.
     added: bool,
+    /// Whether it came from a mount namespace of more privilege than the one it is in: its
+    /// flags are not loosened there.
+    pub(crate) foreign: bool,
     /// The `ST_*` flags of the mount: read-only, and what it does not let its files be.
     pub(crate) flags: i64,
     /// The file or loop device its filesystem is in, for a filesystem in an image.
@@ -478,6 +481,8 @@ pub(crate) struct Vfs {
     mounts: Vec<Mount>,
     /// Mountpoint directories and the mount covering each.
     covered: BTreeMap<InodeId, MountId>,
+    /// The mountpoints whose mounts stay: a copy made for less privileged eyes.
+    locked: BTreeSet<InodeId>,
     /// Wall-clock time the kernel booted.
     pub(crate) boot: Timespec,
     anon: anon::AnonInodes,
@@ -556,6 +561,7 @@ impl Vfs {
         let mut vfs = Self {
             mounts: Vec::new(),
             covered: BTreeMap::new(),
+            locked: BTreeSet::new(),
             boot: now,
             anon: anon::AnonInodes::default(),
             pipefs: Self::ROOT_MOUNT,
@@ -622,6 +628,7 @@ impl Vfs {
             top_of: None,
             held: 0,
             added: false,
+            foreign: false,
             flags: fs.statfs_kind().1,
             image: None,
         });
@@ -689,6 +696,9 @@ impl Vfs {
         let Some(at) = self.covers(root) else {
             return Err(Errno::EINVAL);
         };
+        if self.is_locked(at) {
+            return Err(Errno::EINVAL);
+        }
         let id = self.mount_of(root);
         let mount = &self.mounts[index(id)];
         // The mount's own hold on its root is the one that is always there.
@@ -963,7 +973,7 @@ impl Vfs {
     /// A mount of the directory `source` that is on no directory.
     fn bind_apart(&mut self, source: InodeId) -> MountId {
         let from = &self.mounts[index(source.mount)];
-        let (fs, dev, flags) = (from.fs, from.dev, from.flags);
+        let (fs, dev, flags, foreign) = (from.fs, from.dev, from.flags, from.foreign);
         let shares = Some(self.owner(source.mount));
         let id = MountId(u32::try_from(self.mounts.len()).expect("few mounts"));
         let root = Vnode::Inode(InodeId {
@@ -981,6 +991,7 @@ impl Vfs {
             top_of: None,
             held: 0,
             added: true,
+            foreign,
             flags,
             image: None,
         });
@@ -991,7 +1002,15 @@ impl Vfs {
     /// A copy of the mounts of a namespace, for the new mount namespace `ns`: a mount of the
     /// root directory `root`, and of everything mounted under it. Each mount that has a copy
     /// is returned with the copy, the root first.
-    pub(crate) fn copy_namespace(&mut self, root: InodeId, ns: u64) -> Vec<(MountId, MountId)> {
+    ///
+    /// With `lock` the new namespace is one of less privilege: what is mounted in it stays
+    /// where it is, as it may hide what is under it.
+    pub(crate) fn copy_namespace(
+        &mut self,
+        root: InodeId,
+        ns: u64,
+        lock: bool,
+    ) -> Vec<(MountId, MountId)> {
         let top = self.bind_apart(root);
         self.mounts[index(top)].top_of = Some(ns);
         let copies = self.bind_below(root, top);
@@ -1017,7 +1036,24 @@ impl Vfs {
                 }
             }
         }
+        if lock {
+            let made: Vec<MountId> = copies.iter().map(|(_, copy)| *copy).collect();
+            for id in &made {
+                self.mounts[index(*id)].foreign = true;
+            }
+            let points = self
+                .covered
+                .keys()
+                .filter(|point| made.contains(&point.mount));
+            let points: Vec<InodeId> = points.copied().collect();
+            self.locked.extend(points);
+        }
         copies
+    }
+
+    /// Whether what is mounted on the directory `at` has to stay there.
+    pub(crate) fn is_locked(&self, at: InodeId) -> bool {
+        self.locked.contains(&at)
     }
 
     /// The mounts that are in the tree of the mount `top`: itself and those mounted in it.
@@ -1065,6 +1101,7 @@ impl Vfs {
                 self.unmount_also(point);
             }
         }
+        self.locked.retain(|point| !tree.contains(&point.mount));
         // The deepest first, so that each is in use by nothing when its turn comes.
         for id in tree.into_iter().rev() {
             let mount = &mut self.mounts[index(id)];
@@ -1111,6 +1148,9 @@ impl Vfs {
     ) -> Result<(), Errno> {
         let (old, new) = (self.mount_of(old_root), self.mount_of(new_root));
         let at = self.covers(new_root).ok_or(Errno::EINVAL)?;
+        if self.is_locked(at) {
+            return Err(Errno::EINVAL);
+        }
         if self.mounts[index(old)].top_of != Some(ns) || self.mounts[index(old)].root != old_root {
             return Err(Errno::EINVAL);
         }
@@ -1188,6 +1228,9 @@ impl Vfs {
     /// that mount.
     pub(crate) fn move_mount(&mut self, root: Vnode, at: InodeId) -> Result<(), Errno> {
         let old = self.covers(root).ok_or(Errno::EINVAL)?;
+        if self.is_locked(old) {
+            return Err(Errno::EINVAL);
+        }
         let id = self.mount_of(root);
         if !self.mounts[index(id)].added || at.mount == id {
             return Err(Errno::EINVAL);

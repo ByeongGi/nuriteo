@@ -633,6 +633,10 @@ fn flag_values_match_libc() {
     assert_eq!(abi::ioctl::TIOCGPTN, libc::TIOCGPTN as u32, "TIOCGPTN");
     assert_eq!(abi::ioctl::TIOCSPTLCK, libc::TIOCSPTLCK as u32, "TIOCSPTLCK");
     assert_eq!(abi::ioctl::TIOCGPTPEER, libc::TIOCGPTPEER as u32, "TIOCGPTPEER");
+    assert_eq!(abi::ioctl::NS_GET_USERNS, libc::NS_GET_USERNS as u32, "NS_GET_USERNS");
+    assert_eq!(abi::ioctl::NS_GET_PARENT, libc::NS_GET_PARENT as u32, "NS_GET_PARENT");
+    assert_eq!(abi::ioctl::NS_GET_NSTYPE, libc::NS_GET_NSTYPE as u32, "NS_GET_NSTYPE");
+    assert_eq!(abi::ioctl::NS_GET_OWNER_UID, libc::NS_GET_OWNER_UID as u32, "NS_GET_OWNER_UID");
     assert_eq!(abi::magic::TMPFS_MAGIC, libc::TMPFS_MAGIC as i64, "TMPFS_MAGIC");
     assert_eq!(abi::magic::PROC_SUPER_MAGIC, libc::PROC_SUPER_MAGIC as i64, "PROC_SUPER_MAGIC");
     assert_eq!(abi::magic::SYSFS_MAGIC, libc::SYSFS_MAGIC as i64, "SYSFS_MAGIC");

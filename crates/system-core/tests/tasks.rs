@@ -75,7 +75,7 @@ fn a_thread_is_known_by_its_id_while_it_is_there() {
     let task = session.task;
     let id = raw(&mut session, task, nr::NURITEO_TASK, &[0]);
     assert_eq!(id, i64::from(task.as_u32()));
-    let child = raw(&mut session, task, nr::NURITEO_FORK, &[0]);
+    let child = raw(&mut session, task, nr::NURITEO_FORK, &[0, 0, 17]);
     assert_eq!(raw(&mut session, task, nr::NURITEO_TASK, &[child]), 1);
     let gone = TaskId::main(Pid::from_raw(u32::try_from(child).expect("a pid")));
     exit(&mut session, gone);
@@ -88,7 +88,7 @@ fn a_thread_is_known_by_its_id_while_it_is_there() {
 fn waiting_on_a_pidfd_that_does_not_block_is_an_error() {
     let mut session = Session::new();
     let task = session.task;
-    let child = raw(&mut session, task, nr::NURITEO_FORK, &[0]);
+    let child = raw(&mut session, task, nr::NURITEO_FORK, &[0, 0, 17]);
     let nonblock = i64::from(open::O_NONBLOCK);
     let fd = raw(&mut session, task, nr::PIDFD_OPEN, &[child, nonblock]);
     assert!(fd >= 0, "{fd}");
@@ -115,7 +115,7 @@ fn a_directory_of_proc_is_not_the_next_process_with_the_id() {
         assert_eq!(ret, 0);
         u64::from_le_bytes(out[8..16].try_into().expect("eight"))
     };
-    let child = raw(&mut session, root, nr::NURITEO_FORK, &[0]);
+    let child = raw(&mut session, root, nr::NURITEO_FORK, &[0, 0, 17]);
     let path = format!("/proc/{child}");
     let old = session.open(&path, open::O_DIRECTORY);
     let first = inode(&mut session, old);
@@ -129,7 +129,10 @@ fn a_directory_of_proc_is_not_the_next_process_with_the_id() {
         "/proc/sys/kernel/ns_last_pid",
         (child - 1).to_string().as_bytes(),
     );
-    assert_eq!(raw(&mut session, root, nr::NURITEO_FORK, &[0]), child);
+    assert_eq!(
+        raw(&mut session, root, nr::NURITEO_FORK, &[0, 0, 17]),
+        child
+    );
 
     let new = session.open(&path, open::O_DIRECTORY);
     let second = inode(&mut session, new);
@@ -225,7 +228,7 @@ fn the_most_a_process_had_mapped_is_kept_and_passed_to_who_waits_for_it() {
         assert_eq!(ret, 0);
         i64::from_le_bytes(out[32..40].try_into().expect("eight"))
     };
-    let child = raw(&mut session, parent, nr::NURITEO_FORK, &[0]);
+    let child = raw(&mut session, parent, nr::NURITEO_FORK, &[0, 0, 17]);
     let child = TaskId::main(Pid::from_raw(u32::try_from(child).expect("a pid")));
     for resident in [300 << 20, 1 << 20] {
         let told = raw(

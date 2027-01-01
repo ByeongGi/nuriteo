@@ -308,7 +308,7 @@ fn a_process_is_told_of_its_parents_end_when_it_asked() {
     let mut kernel = Kernel::new(system_core::host::TestHost::default());
     let parent = common::first(&mut kernel);
     let fork = |kernel: &mut Kernel| {
-        let pid = raw(kernel, parent, nr::NURITEO_FORK, &[0]);
+        let pid = raw(kernel, parent, nr::NURITEO_FORK, &[0, 0, 17]);
         TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")))
     };
     let (asked, silent) = (fork(&mut kernel), fork(&mut kernel));
@@ -327,7 +327,7 @@ fn a_process_is_told_of_its_parents_end_when_it_asked() {
         usr1
     );
     // A child of the one that asked did not ask.
-    let pid = raw(&mut kernel, asked, nr::NURITEO_FORK, &[0]);
+    let pid = raw(&mut kernel, asked, nr::NURITEO_FORK, &[0, 0, 17]);
     let grandchild = TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")));
     assert_eq!(
         raw(&mut kernel, grandchild, nr::PRCTL, &[PR_GET_PDEATHSIG]),
@@ -433,7 +433,7 @@ fn a_subreaper_gets_the_descendants_whose_parent_ends_and_waits_for_them() {
     let mut kernel = Kernel::new(system_core::host::TestHost::default());
     let first = common::first(&mut kernel);
     let fork = |kernel: &mut Kernel, of: TaskId| {
-        let pid = raw(kernel, of, nr::NURITEO_FORK, &[0]);
+        let pid = raw(kernel, of, nr::NURITEO_FORK, &[0, 0, 17]);
         TaskId::main(Pid::from_raw(u32::try_from(pid).expect("a pid")))
     };
     let number =

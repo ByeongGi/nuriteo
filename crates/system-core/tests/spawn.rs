@@ -212,7 +212,7 @@ fn a_runner_that_vanishes_leaves_a_zombie_killed_by_sigkill() {
 
 fn fork(session: &mut Session, token: u32) -> i64 {
     let mut frame = FrameBuilder::new(nr::NURITEO_FORK, 1);
-    frame.arg(0, i64::from(token));
+    frame.arg(0, i64::from(token)).arg(2, 17);
     session.ret(&frame)
 }
 

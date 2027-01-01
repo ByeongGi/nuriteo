@@ -2072,6 +2072,14 @@ pub mod ioctl {
     pub const FS_IOC_FSSETXATTR: u32 = 1075599392;
     /// `RNDGETENTCNT`.
     pub const RNDGETENTCNT: u32 = 2147766784;
+    /// `NS_GET_USERNS`.
+    pub const NS_GET_USERNS: u32 = 46849;
+    /// `NS_GET_PARENT`.
+    pub const NS_GET_PARENT: u32 = 46850;
+    /// `NS_GET_NSTYPE`.
+    pub const NS_GET_NSTYPE: u32 = 46851;
+    /// `NS_GET_OWNER_UID`.
+    pub const NS_GET_OWNER_UID: u32 = 46852;
 }
 
 /// `magic` constants.
@@ -7367,11 +7375,17 @@ pub struct NuriteoFcntlLockArgs<'f> {
 
 /// Arguments of `nuriteo_fork`.
 #[derive(Debug)]
-pub struct NuriteoForkArgs {
+pub struct NuriteoForkArgs<'f> {
     /// `token` argument.
     pub token: u32,
     /// `flags` argument.
-    pub flags: u32,
+    pub flags: i64,
+    /// `signal` argument.
+    pub signal: u32,
+    /// `cgroup` argument.
+    pub cgroup: i32,
+    /// `tids` argument.
+    pub tids: &'f [u8],
 }
 
 /// Arguments of `nuriteo_exec`.
@@ -7663,6 +7677,14 @@ pub enum IoctlRequest<'f> {
     FsIocFssetxattr(&'f [u8]),
     /// `RNDGETENTCNT` with its output bytes.
     Rndgetentcnt(&'f mut [u8]),
+    /// `NS_GET_USERNS`; the argument is unused.
+    NsGetUserns,
+    /// `NS_GET_PARENT`; the argument is unused.
+    NsGetParent,
+    /// `NS_GET_NSTYPE`; the argument is unused.
+    NsGetNstype,
+    /// `NS_GET_OWNER_UID` with its output bytes.
+    NsGetOwnerUid(&'f mut [u8]),
     /// A request the decoder does not know, with its raw argument.
     Other {
         /// Request number.
@@ -8154,7 +8176,7 @@ pub enum Syscall<'f> {
     /// `nuriteo_fcntl_lock` (0x8003).
     NuriteoFcntlLock(NuriteoFcntlLockArgs<'f>),
     /// `nuriteo_fork` (0x8004).
-    NuriteoFork(NuriteoForkArgs),
+    NuriteoFork(NuriteoForkArgs<'f>),
     /// `nuriteo_exec` (0x8005).
     NuriteoExec(NuriteoExecArgs<'f>),
     /// `nuriteo_shared_map` (0x8006).
@@ -8644,6 +8666,10 @@ pub(super) fn decode_args<'f>(
                 ioctl::FS_IOC_FSGETXATTR => IoctlRequest::FsIocFsgetxattr(r.output(a[2], 28)?),
                 ioctl::FS_IOC_FSSETXATTR => IoctlRequest::FsIocFssetxattr(r.input(a[2], 28)?),
                 ioctl::RNDGETENTCNT => IoctlRequest::Rndgetentcnt(r.output(a[2], 4)?),
+                ioctl::NS_GET_USERNS => IoctlRequest::NsGetUserns,
+                ioctl::NS_GET_PARENT => IoctlRequest::NsGetParent,
+                ioctl::NS_GET_NSTYPE => IoctlRequest::NsGetNstype,
+                ioctl::NS_GET_OWNER_UID => IoctlRequest::NsGetOwnerUid(r.output(a[2], 4)?),
                 request => IoctlRequest::Other { request, arg: a[2] },
             },
         }),
@@ -9601,7 +9627,10 @@ pub(super) fn decode_args<'f>(
         }),
         nr::NURITEO_FORK => Syscall::NuriteoFork(NuriteoForkArgs {
             token: uint(a[0]),
-            flags: uint(a[1]),
+            flags: a[1],
+            signal: uint(a[2]),
+            cgroup: sint(a[3]),
+            tids: r.input(a[4], len(a[5]))?,
         }),
         nr::NURITEO_EXEC => Syscall::NuriteoExec(NuriteoExecArgs {
             dirfd: DirFd::from_raw(a[0]),

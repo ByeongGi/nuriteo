@@ -76,7 +76,7 @@ impl Cx<'_> {
         value: &[u8],
     ) -> SysResult {
         let (_, sock) = self.socket_of(fd)?;
-        let able = self.cred().can(cap::NET_ADMIN);
+        let able = self.cred().can_in(&sock.borrow().ns.owner, cap::NET_ADMIN);
         let mut s = sock.borrow_mut();
         let name = name.cast_unsigned();
         match level(level_raw) {
@@ -248,8 +248,8 @@ impl Cx<'_> {
                     let mut bytes = vec![0; Ucred::SIZE];
                     Ucred {
                         pid: cred.map_or(0, |cred| self.pid_out(cred.pid).cast_signed()),
-                        uid: cred.map_or(NO_ID, |cred| cred.uid),
-                        gid: cred.map_or(NO_ID, |cred| cred.gid),
+                        uid: cred.map_or(NO_ID, |cred| self.uid_out(cred.uid)),
+                        gid: cred.map_or(NO_ID, |cred| self.gid_out(cred.gid)),
                     }
                     .encode(&mut bytes);
                     bytes

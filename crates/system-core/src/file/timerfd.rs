@@ -28,6 +28,8 @@ pub(crate) struct TimerFd {
     pub(crate) queues: Queues,
     /// Made on a wall clock: an absolute time it is set to is a wall time.
     pub(crate) wall: bool,
+    /// How far its clock was ahead of the machine's where it was made: a time namespace says.
+    pub(crate) ahead: Timespec,
     /// The time between expirations; zero for a timer that expires once.
     pub(crate) interval: Timespec,
     /// When it next expires, in monotonic time; `None` while disarmed.
@@ -47,6 +49,7 @@ impl TimerFd {
         Self {
             queues: Queues::new(id),
             wall,
+            ahead: Timespec::default(),
             interval: Timespec::default(),
             expiry: None,
             count: 0,

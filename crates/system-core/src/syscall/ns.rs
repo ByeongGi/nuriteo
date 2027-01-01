@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 use super::{Cx, SysResult};
-use crate::abi::{DirFd, Errno, Fd};
+use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, open};
 use crate::file::FileKind;
 use crate::task::caps::cap;
 use crate::task::ns::NsFile;
@@ -178,6 +178,24 @@ impl Cx<'_> {
         Ok(0)
     }
 
+    /// A descriptor of the namespace `ns`, which a request on the file of another found: one
+    /// that is not in those the caller is in, or under them, is not shown to it.
+    pub(super) fn open_ns(&mut self, ns: NsFile) -> SysResult {
+        let seen = match &ns {
+            NsFile::User(user) => self.cred().user_ns.holds(user),
+            NsFile::Pid(pid) => self.proc().pid_ns.holds(pid),
+            _ => true,
+        };
+        if !seen {
+            return Err(Errno::EPERM);
+        }
+        self.install(
+            FileKind::Ns(ns),
+            OpenFlags::from_bits(open::O_RDONLY),
+            Cloexec::Close,
+        )
+    }
+
     /// The namespaces of the kinds `flags` names that the process `pid` is in, the user
     /// namespace first.
     fn namespaces_of(&self, pid: Pid, flags: u32) -> Vec<NsFile> {
@@ -284,8 +302,9 @@ impl Cx<'_> {
     fn unshare_mounts(&mut self, cred: &Cred) -> Result<(), Errno> {
         let old = self.proc().mnt.root.get();
         let from = Vfs::stored(old).map_err(|_| Errno::EINVAL)?;
+        let lock = self.proc().mnt.owner != cred.user_ns;
         let made = self.tasks.new_mnt(cred, old)?;
-        let copies = self.vfs.copy_namespace(from, made.ino);
+        let copies = self.vfs.copy_namespace(from, made.ino, lock);
         let copy_of = |node: Vnode| match node {
             Vnode::Inode(id) => Vnode::Inode(copied(&copies, id)),
             Vnode::Proc(_) | Vnode::Anon(_) => node,

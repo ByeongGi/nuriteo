@@ -12,6 +12,7 @@ use crate::task::settings::Setting;
 use crate::task::signal::{Handler, NSIG, SigSet, Signal};
 use crate::task::userns::IdKind;
 use crate::task::{Cred, Life, Pid, Process, Task, TaskId};
+use crate::time::add;
 
 /// A node under `/proc`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1214,7 +1215,10 @@ impl Walker<'_> {
             ProcNode::Info(ProcInfo::Loadavg) => loadavg(info),
             ProcNode::Info(ProcInfo::Meminfo) => meminfo(info),
             ProcNode::Info(ProcInfo::Stat) => stat(self.vfs.boot, info),
-            ProcNode::Info(ProcInfo::Uptime) => uptime(info),
+            ProcNode::Info(ProcInfo::Uptime) => {
+                let ahead = self.tasks.spaces_of(self.pid).time.boottime.get();
+                uptime(info, ahead)
+            }
             ProcNode::Info(ProcInfo::Unsupported) => self.tasks.unsupported.render(),
             ProcNode::Info(ProcInfo::Version) => format!(
                 "Linux version {} ({}@{}) {}\n",
@@ -1426,6 +1430,7 @@ impl Walker<'_> {
             cpus: info.cpus,
             viewer: self.viewer(),
             users: self.cred.user_ns.clone(),
+            ahead: self.tasks.spaces_of(self.pid).time.boottime.get(),
         }
     }
 }
@@ -1494,6 +1499,8 @@ struct Facts<'a> {
     viewer: Rc<crate::task::ns::PidNs>,
     /// And the user namespace, by whose the users are.
     users: crate::task::userns::UserNsRef,
+    /// And the time namespace, whose clock since boot is this far ahead.
+    ahead: Timespec,
 }
 
 impl Facts<'_> {
@@ -1625,7 +1632,7 @@ impl Facts<'_> {
             "0".to_string(),
             self.threads().to_string(),
             "0".to_string(),
-            ticks(process.start).to_string(),
+            ticks(add(process.start, self.ahead)).to_string(),
             vsize.to_string(),
             rss.to_string(),
             rsslim.to_string(),
@@ -1936,9 +1943,9 @@ fn stat(boot: Timespec, info: &SystemInfo) -> Vec<u8> {
     out.into_bytes()
 }
 
-fn uptime(info: &SystemInfo) -> Vec<u8> {
+fn uptime(info: &SystemInfo, ahead: Timespec) -> Vec<u8> {
     let hundredths = |time: Timespec| (time.tv_sec, time.tv_nsec / 10_000_000);
-    let (secs, frac) = hundredths(info.uptime);
+    let (secs, frac) = hundredths(add(info.uptime, ahead));
     let (_, idle) = info.cpu_ticks();
     format!(
         "{secs}.{frac:02} {}.{:02}\n",

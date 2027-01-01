@@ -132,6 +132,10 @@ impl Sys<'_> {
             let sender = process.pid_ns.number(info.si_pid.cast_unsigned());
             info.si_pid = sender.cast_signed();
         }
+        // And its user, by the name it has in the user namespace of that one.
+        if names_sender(signal, &info) {
+            info.si_uid = process.cred.user_ns.uid(info.si_uid);
+        }
         if signal == Signal::KILL {
             self.exit(pid, ExitStatus::Signaled(signal));
             return;
@@ -823,6 +827,8 @@ impl Sys<'_> {
         for child in children {
             let entry = self.tasks.get_mut(child).expect("children exist");
             entry.parent = reaper;
+            // Whatever it was to send, its new parent waits for it as for any child.
+            entry.exit_signal = Some(Signal::CHLD);
             let zombie = entry.is_zombie();
             let told = entry.parent_death.filter(|_| !zombie);
             let child_pgid = entry.pgid;
@@ -859,14 +865,15 @@ impl Sys<'_> {
         }
     }
 
-    /// Reports an exit to the parent with `SIGCHLD`, reaping at once when the parent is init
-    /// or ignores `SIGCHLD` or set `SA_NOCLDWAIT`.
+    /// Reports an exit to the parent with the signal the child was made to send, reaping at
+    /// once when the parent is init, or for `SIGCHLD` ignores it or set `SA_NOCLDWAIT`.
     pub(super) fn notify_exit(&mut self, pid: Pid, status: ExitStatus) {
         if self.hold_exit(pid) {
             return;
         }
         let process = self.tasks.get(pid).expect("exiting process");
         let (parent, uid) = (process.parent, process.cred.ruid);
+        let signal = process.exit_signal;
         if parent == Pid::INIT {
             self.tasks.remove(pid);
             return;
@@ -875,14 +882,15 @@ impl Sys<'_> {
             return;
         };
         let action = parent_process.actions.get(Signal::CHLD);
-        let autoreap = action.handler == Handler::Ignore || action.has(sig::SA_NOCLDWAIT);
-        if action.handler != Handler::Ignore {
+        let autoreap = signal == Some(Signal::CHLD)
+            && (action.handler == Handler::Ignore || action.has(sig::SA_NOCLDWAIT));
+        if let Some(signal) = signal
+            && (signal != Signal::CHLD || action.handler != Handler::Ignore)
+        {
             let (code, status) = status.child_code();
-            self.send(
-                Target::Process(parent),
-                Signal::CHLD,
-                child_info(pid, uid, code, status),
-            );
+            let mut sent = child_info(pid, uid, code, status);
+            sent.si_signo = signal.number().cast_signed();
+            self.send(Target::Process(parent), signal, sent);
         }
         if autoreap {
             self.tasks.remove(pid);

@@ -49,7 +49,7 @@ impl Cx<'_> {
             let target = if wall {
                 time::add(now, time::remaining(req, self.now()))
             } else {
-                req
+                time::before(req, self.ahead_of(clock))
             };
             self.state.deadline = Some(target);
         }

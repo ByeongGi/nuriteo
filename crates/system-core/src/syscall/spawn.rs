@@ -2,16 +2,18 @@
 
 use super::{CallResult, Cx, Stop, SysResult};
 use crate::abi::{
-    Cloexec, DirFd, Errno, FileAction, NuriteoExecArgs, NuriteoSpawnArgs, OpenatArgs, PathArg,
-    SpawnRequest, rlimit,
+    Cloexec, DirFd, Errno, Fd, FileAction, NuriteoExecArgs, NuriteoForkArgs, NuriteoSpawnArgs,
+    OpenatArgs, PathArg, SpawnRequest, rlimit,
 };
-use crate::file::FdTable;
+use crate::file::{FdTable, FileKind};
 use crate::kernel::PROGRAM_PLACEHOLDER;
 use crate::task::caps::cap;
 use crate::task::control::Started;
-use crate::task::signal::{Action, SigSet};
-use crate::task::{Child, ExitStatus, ImageKind, Pid, ProcessImage, TaskId};
-use crate::vfs::{FileType, Follow, MAY_EXEC, NsKind, Vnode};
+use crate::task::settings::Setting;
+use crate::task::signal::{Action, SigSet, Signal};
+use crate::task::userns::IdKind;
+use crate::task::{Birth, Child, ExitStatus, ImageKind, Pid, ProcessImage, TaskId};
+use crate::vfs::{CgFile, FileType, Follow, MAY_EXEC, MAY_WRITE, NsKind, ProcNode, Vnode};
 
 /// Bytes of an executable the kernel reads to classify it, as Linux `BINPRM_BUF_SIZE`.
 const HEAD: usize = 256;
@@ -32,6 +34,17 @@ enum Format {
     Builtin,
     /// No format the kernel knows: the host runs it by path or refuses with `ENOEXEC`.
     Other,
+}
+
+const CLONE_FS: u32 = 0x200;
+const CLONE_PARENT: u32 = 0x8000;
+const CLONE_SYSVSEM: u32 = 0x4_0000;
+const CLONE_CLEAR_SIGHAND: u64 = 1 << 32;
+const CLONE_INTO_CGROUP: u64 = 1 << 33;
+
+/// The flags `clone` has, of those of `clone3`.
+fn low_half(flags: u64) -> u32 {
+    u32::try_from(flags & u64::from(u32::MAX)).expect("masked")
 }
 
 impl Cx<'_> {
@@ -79,6 +92,7 @@ impl Cx<'_> {
         let (cwd, root) = (parent.cwd, parent.root);
         let child = Child {
             image: ProcessImage::default(),
+            birth: Birth::default(),
             ns: self.me().ns.of_child(),
             fds: parent.fds.clone(),
             actions: parent.actions.clone(),
@@ -172,6 +186,8 @@ impl Cx<'_> {
         process.fds = table;
         process.actions = process.actions.exec();
         process.timers.exec();
+        // Whatever `clone` chose, a program that was started tells of its end by `SIGCHLD`.
+        process.exit_signal = Some(Signal::CHLD);
         if !process.cred.caps.no_new_privs && !watched {
             process.cred.uid = gained.uid.unwrap_or(process.cred.uid);
             process.cred.gid = gained.gid.unwrap_or(process.cred.gid);
@@ -202,11 +218,23 @@ impl Cx<'_> {
     }
 
     /// `nuriteo_fork`: a child that is a copy of the caller, whose runner gets `token` to
-    /// find the program state its parent's runner left for it. The namespaces `flags` names are
-    /// the child's own.
-    pub(super) fn fork(&mut self, token: u32, flags: u32) -> SysResult {
+    /// find the program state its parent's runner left for it. The namespaces the flags name
+    /// are the child's own.
+    pub(super) fn fork(&mut self, a: &NuriteoForkArgs<'_>) -> SysResult {
+        let flags = a.flags.cast_unsigned();
+        let made = low_half(flags) & super::ns::namespaces();
+        // A user namespace keeps its root and working directory to itself, as does a mount
+        // namespace, and what is in an IPC namespace is of no use outside it.
+        let low = low_half(flags);
+        let both = |one: u32, other: u32| low & one != 0 && low & other != 0;
+        if both(CLONE_FS, NsKind::User.flag() | NsKind::Mnt.flag())
+            || both(CLONE_SYSVSEM, NsKind::Ipc.flag())
+            || both(CLONE_PARENT, NsKind::Pid.flag())
+        {
+            return Err(Errno::EINVAL);
+        }
+        let birth = self.birth(a)?;
         self.may_start_a_process()?;
-        let made = flags & super::ns::namespaces();
         let has = |kind: NsKind| made & kind.flag() != 0;
         // The user namespace comes first: the others belong to it.
         let cred = if has(NsKind::User) {
@@ -220,14 +248,19 @@ impl Cx<'_> {
         let parent = self.proc();
         let (cwd, root) = (parent.cwd, parent.root);
         let image = ProcessImage {
-            resume: Some(token),
+            resume: Some(a.token),
             ..parent.image.clone()
         };
         let child = Child {
             image: image.clone(),
+            birth,
             ns: self.me().ns.of_child(),
             fds: parent.fds.clone(),
-            actions: parent.actions.clone(),
+            actions: if flags & CLONE_CLEAR_SIGHAND == 0 {
+                parent.actions.clone()
+            } else {
+                parent.actions.exec()
+            },
             mask: self.me().mask,
             start: self.host.monotonic(),
             cred: Some(cred.clone()),
@@ -282,6 +315,88 @@ impl Cx<'_> {
                 Err(errno)
             }
         }
+    }
+
+    /// What the flags and the other arguments of [`Cx::fork`] say of the child itself.
+    fn birth(&self, a: &NuriteoForkArgs<'_>) -> Result<Birth, Errno> {
+        let flags = a.flags.cast_unsigned();
+        let mut birth = Birth {
+            signal: i32::try_from(a.signal).ok().and_then(Signal::new),
+            ..Birth::default()
+        };
+        if low_half(flags) & CLONE_PARENT != 0 {
+            // The init of a PID namespace has no siblings: its parent is outside.
+            if self.proc().pid_ns.init() == Some(self.pid.as_u32()) {
+                return Err(Errno::EINVAL);
+            }
+            birth.parent = Some(self.proc().parent);
+            birth.signal = self.proc().exit_signal;
+        }
+        if flags & CLONE_INTO_CGROUP != 0 {
+            let fd = u32::try_from(a.cgroup).map_err(|_| Errno::EBADF)?;
+            let file = self.file_raw(Fd::new(fd))?;
+            let (FileKind::Directory(Vnode::Proc(ProcNode::Cgroup(group, CgFile::Dir)))
+            | FileKind::Path(Vnode::Proc(ProcNode::Cgroup(group, CgFile::Dir)))) = file.kind
+            else {
+                return Err(Errno::EBADF);
+            };
+            if self.tasks.cgroups.get(group).is_none() {
+                return Err(Errno::ENODEV);
+            }
+            let list = Vnode::Proc(ProcNode::Cgroup(group, CgFile::Procs));
+            if !self.walker().permits(list, MAY_WRITE) {
+                return Err(Errno::EACCES);
+            }
+            if !self.tasks.group_has_room(group) {
+                return Err(Errno::EAGAIN);
+            }
+            birth.cgroup = Some(group);
+        }
+        birth.tids = self.numbers_asked(a)?;
+        Ok(birth)
+    }
+
+    /// The numbers `clone3` asks for with `set_tid`: in the PID namespace of the child first,
+    /// then in those above it.
+    fn numbers_asked(&self, a: &NuriteoForkArgs<'_>) -> Result<Vec<u32>, Errno> {
+        let asked: Vec<u32> = a
+            .tids
+            .chunks_exact(4)
+            .map(|tid| u32::from_le_bytes(tid.try_into().expect("four bytes")))
+            .collect();
+        let children = &self.proc().pid_ns_children;
+        let made = low_half(a.flags.cast_unsigned()) & NsKind::Pid.flag() != 0;
+        let mut above = Some(children);
+        let most = self.setting(Setting::PidMax);
+        for (level, tid) in asked.iter().enumerate() {
+            if *tid == 0 || u64::from(*tid) >= most {
+                return Err(Errno::EINVAL);
+            }
+            // The namespace that is made has nothing in it, and its first process is 1. Its
+            // owner is who may make it.
+            if level == 0 && made {
+                if *tid != 1 {
+                    return Err(Errno::EINVAL);
+                }
+                continue;
+            }
+            let ns = above.ok_or(Errno::EINVAL)?;
+            let may = [cap::CHECKPOINT_RESTORE, cap::SYS_ADMIN];
+            if !may.iter().any(|cap| self.cred().can_in(&ns.owner, *cap)) {
+                return Err(Errno::EPERM);
+            }
+            if ns.is_boot() {
+                if self.tasks.names(*tid) {
+                    return Err(Errno::EEXIST);
+                }
+            } else if ns.has(*tid) {
+                return Err(Errno::EEXIST);
+            } else if ns.init().is_none() && *tid != 1 {
+                return Err(Errno::EINVAL);
+            }
+            above = ns.parent.as_ref();
+        }
+        Ok(asked)
     }
 
     /// `nuriteo_exec`: the calling process becomes the program at `path`. Its other threads
@@ -435,7 +550,11 @@ impl Cx<'_> {
                 Format::Other if unknown == Unknown::Refuse => return Err(Errno::ENOEXEC),
                 Format::Builtin | Format::Other => ImageKind::Script,
             };
-            let gained = if mount_flags & crate::abi::statfs::ST_NOSUID != 0 {
+            // Nor are ids gained that the user namespace has no name for.
+            let users = &self.cred().user_ns;
+            let named = users.show(IdKind::User, attr.uid).is_some()
+                && users.show(IdKind::Group, attr.gid).is_some();
+            let gained = if mount_flags & crate::abi::statfs::ST_NOSUID != 0 || !named {
                 Gained::default()
             } else {
                 let group = crate::abi::mode::S_ISGID | 0o010;

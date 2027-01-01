@@ -412,6 +412,10 @@ impl Cx<'_> {
             | IoctlRequest::LoopConfigure(_)
             | IoctlRequest::LoopCtlGetFree
             | IoctlRequest::Blkroget(_)
+            | IoctlRequest::NsGetUserns
+            | IoctlRequest::NsGetParent
+            | IoctlRequest::NsGetNstype
+            | IoctlRequest::NsGetOwnerUid(_)
             | IoctlRequest::Blkgetsize(_)
             | IoctlRequest::Blksszget(_)
             | IoctlRequest::Blkgetsize64(_)
