@@ -36,6 +36,8 @@ pub(crate) enum Setting {
     /// The ports given to a socket that asks for none.
     PortFirst,
     PortLast,
+    /// Whether the name of a core gets the pid of its process when `core_pattern` has it not.
+    CoreUsesPid,
     /// The longest message, the bytes of a new queue, and the most queues.
     MsgMax,
     MsgMnb,
@@ -84,6 +86,7 @@ impl Setting {
             Self::Somaxconn => (4096, 0, INT),
             Self::PortFirst => (32_768, 1, 65_535),
             Self::PortLast => (60_999, 1, 65_535),
+            Self::CoreUsesPid => (0, 0, INT),
             // The runners have room for a text of this many bytes.
             Self::MsgMax => (8192, 0, 8192),
             Self::MsgMnb => (16_384, 0, INT),

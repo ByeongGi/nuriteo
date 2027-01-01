@@ -32,7 +32,18 @@ import { filesOf, forgetFiles, noteFile, pathOf, protectFiles } from "./files.ts
 import { guard, guarded, prepareGuard } from "./guard.ts";
 import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
 import { mapFar, mapShared, releaseShared, segmentAt, syncAllShared, syncShared } from "./shared.ts";
-import { cutShort, OWN_DETAILS, OWN_MEMORY, ownMemory, POINT, processVm, ptrace, RESTART, restarts, Tracing } from "./trace.ts";
+import {
+  cutShort,
+  OWN_DETAILS,
+  OWN_MEMORY,
+  ownMemory,
+  POINT,
+  processVm,
+  ptrace,
+  RESTART,
+  restarts,
+  Tracing
+} from "./trace.ts";
 import { inWindow, Window, WINDOW } from "./window.ts";
 import type { Machine } from "./machine.ts";
 import { PAGE, pageDown, pageUp } from "./space.ts";

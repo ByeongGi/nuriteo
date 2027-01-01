@@ -686,6 +686,8 @@ pub mod nr {
     pub const NURITEO_SET_DEADLINE: u32 = 0x8017;
     /// `nuriteo_get_deadline` (extension).
     pub const NURITEO_GET_DEADLINE: u32 = 0x8018;
+    /// `nuriteo_core` (extension).
+    pub const NURITEO_CORE: u32 = 0x8019;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -1049,6 +1051,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_LOCKED => ("nuriteo_locked", Status::Implemented, true),
         nr::NURITEO_SET_DEADLINE => ("nuriteo_set_deadline", Status::Implemented, true),
         nr::NURITEO_GET_DEADLINE => ("nuriteo_get_deadline", Status::Implemented, true),
+        nr::NURITEO_CORE => ("nuriteo_core", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -7572,6 +7575,13 @@ pub struct NuriteoGetDeadlineArgs<'f> {
     pub out: &'f mut [u8],
 }
 
+/// Arguments of `nuriteo_core`.
+#[derive(Debug)]
+pub struct NuriteoCoreArgs<'f> {
+    /// `buf` argument.
+    pub buf: &'f mut [u8],
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -8195,6 +8205,8 @@ pub enum Syscall<'f> {
     NuriteoSetDeadline(NuriteoSetDeadlineArgs),
     /// `nuriteo_get_deadline` (0x8018).
     NuriteoGetDeadline(NuriteoGetDeadlineArgs<'f>),
+    /// `nuriteo_core` (0x8019).
+    NuriteoCore(NuriteoCoreArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -8464,6 +8476,7 @@ impl Syscall<'_> {
             Self::NuriteoLocked(_) => nr::NURITEO_LOCKED,
             Self::NuriteoSetDeadline(_) => nr::NURITEO_SET_DEADLINE,
             Self::NuriteoGetDeadline(_) => nr::NURITEO_GET_DEADLINE,
+            Self::NuriteoCore(_) => nr::NURITEO_CORE,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -9691,6 +9704,9 @@ pub(super) fn decode_args<'f>(
         nr::NURITEO_GET_DEADLINE => Syscall::NuriteoGetDeadline(NuriteoGetDeadlineArgs {
             pid: sint(a[0]),
             out: r.output(a[1], 24)?,
+        }),
+        nr::NURITEO_CORE => Syscall::NuriteoCore(NuriteoCoreArgs {
+            buf: r.output(a[0], len(a[1]))?,
         }),
         other => Syscall::Unimplemented(other),
     })

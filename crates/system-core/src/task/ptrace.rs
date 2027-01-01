@@ -179,6 +179,12 @@ pub(crate) struct Desk {
     suspended: Option<Suspended>,
     /// The flags of the `clone` it is about to make.
     cloning: Option<u32>,
+    /// Its process ends when its core is written.
+    called: bool,
+    /// Its runner is in `nuriteo_trace`: the thread does nothing.
+    here: bool,
+    /// The signal its tracer let through that ends its process.
+    fatal: Option<Siginfo>,
 }
 
 /// A thread that ended before its process did and whose tracer has not waited for it.
@@ -220,6 +226,8 @@ pub(crate) enum Next {
         addr: u64,
         data: Vec<u8>,
     },
+    /// Write the core of the process.
+    Dump,
     /// Say what is mapped, with what `smaps` tells of it when `kind` is 1.
     Maps {
         kind: u64,
@@ -228,7 +236,26 @@ pub(crate) enum Next {
     Gone,
 }
 
+impl Desk {
+    /// Whether its registers are known and stay as they are.
+    pub(crate) fn is_here(&self) -> bool {
+        self.here && !self.regs.is_empty()
+    }
+}
+
 impl Trace {
+    /// Has `task` come with its registers.
+    pub(crate) fn call_in(&mut self, task: TaskId) {
+        self.desks.entry(task).or_default().called = true;
+    }
+
+    /// The runner of `task` came to `nuriteo_trace`, or leaves it.
+    pub(crate) fn set_here(&mut self, task: TaskId, here: bool) {
+        if let Some(desk) = self.desks.get_mut(&task) {
+            desk.here = here;
+        }
+    }
+
     pub(crate) fn is_idle(&self) -> bool {
         self.desks.is_empty()
     }
@@ -294,6 +321,7 @@ impl Trace {
     fn tidy(&mut self, task: TaskId) {
         if self.desks.get(&task).is_some_and(|desk| {
             desk.tracee.is_none()
+                && !desk.called
                 && desk.mail.is_empty()
                 && desk.steps.is_empty()
                 && desk.resumed.is_none()
@@ -379,6 +407,7 @@ impl Sys<'_> {
             return false;
         };
         !desk.mail.is_empty()
+            || self.tasks.dump_of(task).is_some()
             || desk.tracee.as_ref().is_some_and(|tracee| tracee.trap)
             || desk.tracee.is_some()
                 && (!desk.steps.is_empty() || self.deliverable(task).next().is_some())
@@ -507,6 +536,14 @@ impl Sys<'_> {
                     MailWork::Maps => Next::Maps { kind: addr },
                 };
             }
+            if self.tasks.dump_of(task).is_some() {
+                return if self.all_in(task) {
+                    Next::Dump
+                } else {
+                    Next::Wait
+                };
+            }
+            let desk = self.tasks.trace.desk_mut(task).expect("found above");
             if desk.tracee.as_ref().is_some_and(|t| t.halt.is_some()) {
                 return Next::Wait;
             }
@@ -529,8 +566,14 @@ impl Sys<'_> {
 
     fn step(&mut self, task: TaskId, step: Step) {
         if let Step::Die(signal) = step {
+            let fatal = self
+                .tasks
+                .trace
+                .desk_mut(task)
+                .and_then(|desk| desk.fatal.take());
+            let sent = fatal.unwrap_or_else(|| info(signal, 0, 0, 0));
             if let Some(pid) = self.tasks.pid_of(task) {
-                self.exit(pid, ExitStatus::Signaled(signal));
+                self.die(pid, task, signal, sent);
             }
             return;
         }
@@ -725,6 +768,9 @@ impl Sys<'_> {
                 DefaultAction::Stop => self.stop(pid, signal),
                 DefaultAction::Terminate | DefaultAction::Core => {
                     self.push_front(task, Step::Die(signal));
+                    if let Some(desk) = self.tasks.trace.desk_mut(task) {
+                        desk.fatal = Some(sent);
+                    }
                     let asked = self
                         .tasks
                         .trace

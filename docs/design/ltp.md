@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1353 |
 | 빌드한 것 | 1350 |
-| 통과 | 918 |
+| 통과 | 922 |
 | 해당 없음 | 312 |
-| 실패 | 109 |
+| 실패 | 105 |
 | 견주지 않음 | 11 |
 
-해당 없는 것을 빼면 1038개 가운데 918개(88%)가 통과한다.
+해당 없는 것을 빼면 1038개 가운데 922개(89%)가 통과한다.
 
 ### 3.1 실패
 
@@ -50,7 +50,6 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 5 | `fanotify` | fanotify의 일부가 없다 |
 | 5 | `many-processes` | `fork`가 메모리를 복사하므로 프로세스 천 개를 30초 안에 만들지 못한다 |
 | 5 | `mounts` | `nosymfollow`, `mountinfo`, `pivot_root`의 일부가 없다 |
-| 4 | `core-dumps` | 코어 덤프가 없다 |
 | 4 | `epoll-perf` | `perf_event_open`의 디스크립터를 epoll이 보지 않고 `EPOLLEXCLUSIVE`가 차례로 깨우지 않는다 |
 | 3 | `settings` | `/proc/sys`의 값이 없다. 인터페이스의 태그, 키의 한도, 콘솔에 보이는 로그의 수준으로, 커널에 따를 것이 없는 값이다 |
 | 3 | `shmat-address` | `shmat`이 프로그램이 고른 주소에 붙이지 않는다 |

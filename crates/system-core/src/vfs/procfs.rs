@@ -49,6 +49,8 @@ enum FixedFile {
     Settings(&'static [Setting]),
     /// The open files, 0, and the most there may be.
     FileNr,
+    /// What the file of a core dump is called.
+    CorePattern,
     /// The id given last, which can be set for the next to follow.
     NsLastPid,
     /// Whether the kernel is in a state its makers do not vouch for: it never is.
@@ -64,6 +66,7 @@ enum FixedFile {
 pub(crate) enum Change {
     Settings(&'static [Setting]),
     UtsName(usize),
+    CorePattern,
     LastPid,
 }
 
@@ -145,6 +148,14 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ),
     ("/proc/sys/kernel", None),
     ("/proc/sys/kernel/cap_last_cap", Some(FixedFile::CapLastCap)),
+    (
+        "/proc/sys/kernel/core_pattern",
+        Some(FixedFile::CorePattern),
+    ),
+    (
+        "/proc/sys/kernel/core_uses_pid",
+        Some(FixedFile::Settings(&[Setting::CoreUsesPid])),
+    ),
     ("/proc/sys/kernel/domainname", Some(FixedFile::UtsName(1))),
     ("/proc/sys/kernel/hostname", Some(FixedFile::UtsName(0))),
     (
@@ -580,6 +591,7 @@ impl ProcNode {
         match fixed.file()? {
             FixedFile::Settings(settings) => Some(Change::Settings(settings)),
             FixedFile::UtsName(which) => Some(Change::UtsName(which)),
+            FixedFile::CorePattern => Some(Change::CorePattern),
             FixedFile::NsLastPid => Some(Change::LastPid),
             _ => None,
         }
@@ -1180,6 +1192,7 @@ impl Walker<'_> {
             Some(FixedFile::UtsName(which)) => {
                 name(&self.tasks.uts_of(self.pid).names.borrow()[which])
             }
+            Some(FixedFile::CorePattern) => name(&self.tasks.core_pattern.get()),
             Some(FixedFile::FileNr) => {
                 let most = self.tasks.settings.get(Setting::FileMax);
                 line(&format!("{}	0	{most}", self.vfs.open_files()))
@@ -1567,7 +1580,7 @@ impl Facts<'_> {
             ] {
                 line(key, &kb(value));
             }
-            line("CoreDumping", &0);
+            line("CoreDumping", &u8::from(process.dump.is_some()));
             line("THP_enabled", &0);
         }
         let sigpending = process

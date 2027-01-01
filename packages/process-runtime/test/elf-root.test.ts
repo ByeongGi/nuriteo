@@ -9,7 +9,7 @@
  *   libc by itself; make runs it from a Makefile; the result runs.
  * - strace shows the calls of a pipeline and of a process it attaches to.
  * - gdb stops a program at a breakpoint, looks at it, changes a variable, steps, watches a
- *   variable another thread changes, and attaches to a program that runs.
+ *   variable another thread changes, attaches to a program that runs, and reads a core dump.
  *
  * Needs `pnpm build:elf-fixtures`.
  */
@@ -202,6 +202,28 @@ int main(int argc, char **argv) {
   pthread_join(thread, 0);
   printf("shared %d\\n", shared);
   return 0;
+}
+`;
+
+/** Ends by its own fault three calls deep, while another thread waits. */
+const CRASHES = `#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+int global = 41;
+static void *idle(void *arg) { pause(); return arg; }
+int deep(int level, int *where) {
+  char *heap = malloc(100);
+  sprintf(heap, "level %d", level);
+  if (level == 0) *where = 1;
+  return deep(level - 1, where) + 1;
+}
+int main(void) {
+  pthread_t thread;
+  pthread_create(&thread, 0, idle, 0);
+  usleep(100000);
+  global++;
+  return deep(2, (int *)0x40);
 }
 `;
 
@@ -487,6 +509,41 @@ gdb -nx -q -batch -p $! -ex 'print spins > 0' -ex 'set var argc=1' -ex detach 2>
   assert.match(attachedTo, /^ended 0$/mu);
   console.log(
     `  ok gdb breaks, steps, changes a variable, watches one in a thread and attaches (${Math.round(performance.now() - started)} ms)`
+  );
+
+  // A core dump: none by the default limit, and with one what gdb reads the end from.
+  started = performance.now();
+  const source = await shell.openat(AT.AT_FDCWD, "/tmp/crashes.c", O.O_WRONLY | O.O_CREAT | O.O_CLOEXEC, 0o644);
+  await shell.write(source, encoder.encode(CRASHES));
+  await shell.close(source);
+  const crashed = await run(
+    machine,
+    [
+      "sh",
+      "-c",
+      `mkdir /tmp/crashed && cd /tmp/crashed && gcc -g -O0 -o crashes ../crashes.c
+./crashes 2>&1; echo "status $?"; ls; ulimit -c unlimited; ./crashes 2>&1; echo "status $?"; ls
+gdb -nx -q -batch -ex bt -ex 'print $_siginfo._sifields._sigfault.si_addr' -ex 'print heap' -ex 'print global' -ex 'info threads' ./crashes core 2>&1
+cd /tmp; rm -r crashed crashes.c`
+    ],
+    "/bin/sh"
+  );
+  assert.ok(
+    crashed.startsWith(
+      "Segmentation fault\nstatus 139\ncrashes\nSegmentation fault (core dumped)\nstatus 139\ncore\ncrashes\n"
+    ),
+    crashed
+  );
+  for (const expected of [
+    /^Program terminated with signal SIGSEGV, Segmentation fault\.$/mu,
+    /^#0 +0x[0-9a-f]+ in deep \(level=0, where=0x40\) at \.\.\/crashes\.c:10\n#1 .* in deep \(level=1, .*\n#2 .* in deep \(level=2, .*\n#3 .* in main \(\) at \.\.\/crashes\.c:18$/mu,
+    /^\$1 = \(void \*\) 0x40\n\$2 = 0x[0-9a-f]+ "level 0"\n\$3 = 42$/mu,
+    /^\* 1 +LWP \d+ .* in deep .*\n +2 +LWP \d+ /mu
+  ]) {
+    assert.match(crashed, expected);
+  }
+  console.log(
+    `  ok a program that crashes leaves a core, from which gdb shows where and why (${Math.round(performance.now() - started)} ms)`
   );
 
   // Tools that watch files: busybox's inotifyd names each event of a directory, and tail -f

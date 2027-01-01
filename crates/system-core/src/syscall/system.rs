@@ -100,6 +100,7 @@ impl Cx<'_> {
                 let name = &name[..name.len().min(NAME_MAX)];
                 self.me().uts.names.borrow_mut()[which] = name.to_vec();
             }
+            Change::CorePattern => self.tasks.core_pattern.set(data),
             Change::LastPid => {
                 let last = numbers(data, 1)?[0];
                 let last = u32::try_from(last).map_err(|_| Errno::EINVAL)?;
