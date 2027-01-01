@@ -5,6 +5,10 @@
  */
 import { ARENA_PAGES, type Emulator } from "../../../browser-host/src/kernel/cpu-emulator.ts";
 import { farImports } from "./far.ts";
+import { PAGE } from "./page.ts";
+import { Rights, TABLES, tablesAt } from "./rights.ts";
+import type { Tables } from "./rights.ts";
+import { WINDOW_SIZE } from "./window.ts";
 
 /** Why `run` returned; the codes of `Exit` in crates/rv64-emu/src/lib.rs. */
 export const EXIT = { budget: 0, ecall: 1, break: 2, illegal: 3, fault: 4, flush: 5, jump: 6, hot: 7 } as const;
@@ -19,6 +23,15 @@ const WASM_PAGE = 65_536;
 const TWO_32 = 2 ** 32;
 /** Room for the emulator's own allocations, which it makes once, before the guest's space. */
 const SPARE_PAGES = 16;
+/**
+ * What is between the emulator's pages and the guest's space: the rights of each page the space
+ * and the window may have and the kinds of the same (elf/rights.ts), and a page for the size.
+ * Only what of it is used takes memory.
+ */
+const OWN_PAGES = TWO_32 / PAGE;
+const WINDOW_PAGES = WINDOW_SIZE / PAGE;
+const TABLE_BYTES = (OWN_PAGES + WINDOW_PAGES) * TABLES.length;
+const TABLE_PAGES = TABLE_BYTES / WASM_PAGE + 1;
 /**
  * What a process's address space is made at first, when it may be as large: an engine on Windows
  * takes every byte a memory has from what the machine can promise, used or not (docs/design/
@@ -36,12 +49,8 @@ const HART_STACK = 192 * 1024;
 export const HART_BLOCK = HART_STACK + 4096;
 
 type Exports = {
-  readonly rv_init: (base: number, size: number) => number;
+  readonly rv_init: (base: number, own: number, window: number) => number;
   readonly rv_cpu: () => number;
-  readonly rv_size: () => number;
-  readonly rv_resize: (size: number) => number;
-  readonly rv_window: (held: number) => number;
-  readonly rv_guard: (guard: number) => number;
   readonly rv_far_can: WebAssembly.ExportValue;
   readonly rv_far_load: WebAssembly.ExportValue;
   readonly rv_far_store: WebAssembly.ExportValue;
@@ -61,7 +70,7 @@ type Exports = {
 function instantiate(emulator: Emulator, module: WebAssembly.Module, memory: WebAssembly.Memory): Exports {
   const far = farImports(emulator.arena, ARENA_PAGES);
   const { exports } = new WebAssembly.Instance(module, { env: { memory }, far });
-  const { rv_init: init, rv_cpu: cpu, rv_run: run, __stack_pointer: stack, rv_window: window } = exports;
+  const { rv_init: init, rv_cpu: cpu, rv_run: run, __stack_pointer: stack } = exports;
   const { rv_run_watched: runWatched, rv_expand: expand } = exports;
   if (
     typeof init !== "function" ||
@@ -69,10 +78,6 @@ function instantiate(emulator: Emulator, module: WebAssembly.Module, memory: Web
     typeof run !== "function" ||
     typeof runWatched !== "function" ||
     typeof expand !== "function" ||
-    typeof window !== "function" ||
-    typeof exports["rv_size"] !== "function" ||
-    typeof exports["rv_resize"] !== "function" ||
-    typeof exports["rv_guard"] !== "function" ||
     typeof exports["rv_far_can"] !== "function" ||
     typeof exports["rv_far_load"] !== "function" ||
     typeof exports["rv_far_store"] !== "function" ||
@@ -83,10 +88,6 @@ function instantiate(emulator: Emulator, module: WebAssembly.Module, memory: Web
   return {
     rv_init: init as Exports["rv_init"],
     rv_cpu: cpu as Exports["rv_cpu"],
-    rv_window: window as Exports["rv_window"],
-    rv_size: exports["rv_size"] as Exports["rv_size"],
-    rv_resize: exports["rv_resize"] as Exports["rv_resize"],
-    rv_guard: exports["rv_guard"] as Exports["rv_guard"],
     rv_far_can: exports["rv_far_can"],
     rv_far_load: exports["rv_far_load"],
     rv_far_store: exports["rv_far_store"],
@@ -123,6 +124,12 @@ function grown(memory: WebAssembly.Memory, pages: number): boolean {
   }
 }
 
+/** The tables of a process whose guest's space is at `base`: right before it, with the page of the size between. */
+function tablesUnder(base: number): Machine["tables"] {
+  const at = base - TABLE_PAGES * WASM_PAGE;
+  return { own: tablesAt(at, OWN_PAGES), window: tablesAt(at + OWN_PAGES * TABLES.length, WINDOW_PAGES) };
+}
+
 export class Machine {
   /** The memory every hart of the process runs on. */
   readonly memory: WebAssembly.Memory;
@@ -133,8 +140,13 @@ export class Machine {
   readonly #exports: Exports;
   /** Where this hart's registers are in `memory`. */
   readonly cpu: number;
+  /** What the program may do with each page of its own, and of the memory processes share. */
+  readonly rights: Rights;
+  readonly windowRights: Rights;
+  /** Where the bytes of the two are in `memory`, for translated code. */
+  readonly tables: { readonly own: Tables; readonly window: Tables };
   #limit: number;
-  /** The word the emulator has the size in, which every thread of the process reads. */
+  /** The word with the size, which every thread of the process reads. */
   readonly #extent: Int32Array;
   readonly #regs: DataView;
   #bytes: Uint8Array | undefined;
@@ -146,17 +158,19 @@ export class Machine {
    * bytes, or to less where the engine cannot reserve them; undefined when it can have no memory.
    */
   static create(emulator: Emulator, limit: number): Machine | undefined {
-    const own = emulator.pages + SPARE_PAGES;
-    // The emulator's tables go right after its own pages, so that the guest's space is last and can grow.
+    const used = emulator.pages + SPARE_PAGES;
+    const own = used + TABLE_PAGES;
+    // All that is the emulator's and the runner's goes first, so that the guest's space is last and can grow.
     const reserved = reserve(emulator.pages, emulator.maxPages);
     if (reserved === undefined) return undefined;
     const { memory, maxPages } = reserved;
     const exports = instantiate(emulator, emulator.process, memory);
     const base = own * WASM_PAGE;
-    if (exports.rv_init(base, 0) !== 1) return undefined;
-    const spare = own - memory.buffer.byteLength / WASM_PAGE;
-    if (spare < 0) throw new TypeError("the emulator's tables are larger than the room kept for them");
-    if (!grown(memory, spare)) return undefined;
+    const { own: table, window } = tablesUnder(base);
+    if (exports.rv_init(base, table.all, window.all) !== 1) return undefined;
+    const taken = memory.buffer.byteLength / WASM_PAGE;
+    if (taken > used) throw new TypeError("the emulator's tables are larger than the room kept for them");
+    if (!grown(memory, own - taken)) return undefined;
     const most = Math.min(Math.ceil(limit / WASM_PAGE), maxPages - own) * WASM_PAGE;
     const machine = new Machine(emulator, exports, memory, base, most, exports.rv_cpu() >>> 0);
     // Refused, it grows by what the program needs and no more.
@@ -189,12 +203,15 @@ export class Machine {
     this.base = base;
     this.#limit = limit;
     this.cpu = cpu;
-    this.#extent = new Int32Array(memory.buffer, exports.rv_size() >>> 0, 1);
+    this.tables = tablesUnder(base);
+    this.rights = new Rights(memory.buffer, this.tables.own, OWN_PAGES);
+    this.windowRights = new Rights(memory.buffer, this.tables.window, WINDOW_PAGES);
+    this.#extent = new Int32Array(memory.buffer, base - WASM_PAGE, 1);
     // The buffer of a shared memory stays good when the memory grows: it is only shorter than the next.
     this.#regs = new DataView(this.#buffer(cpu + CPU.size), cpu, CPU.size);
   }
 
-  /** Bytes of guest address space there are now: what is past them faults until `grow`. */
+  /** Bytes of guest address space there is memory for now; nothing past them may be given any right until `grow`. */
   get size(): number {
     return Atomics.load(this.#extent, 0) >>> 0;
   }
@@ -222,7 +239,7 @@ export class Machine {
     const generous = Math.max(needed, Math.min(size * 2, this.#limit));
     for (const target of new Set([generous, needed])) {
       if (!grown(this.memory, (target - size) / WASM_PAGE)) continue;
-      this.#exports.rv_resize(target);
+      Atomics.store(this.#extent, 0, target);
       return true;
     }
     return false;
@@ -246,24 +263,8 @@ export class Machine {
   }
 
   /**
-   * From now on the bytes at guest address `held` say which pages of the memory processes share
-   * (elf/window.ts) this one holds; every thread of the process reads them.
-   */
-  share(held: number): void {
-    this.#exports.rv_window(this.base + held);
-  }
-
-  /**
-   * From now on the bytes at guest address `set` say which pages the program may not read
-   * (elf/guard.ts); every thread of the process reads them.
-   */
-  guard(set: number): void {
-    this.#exports.rv_guard(this.base + set);
-  }
-
-  /**
    * What translated code calls for an address outside the process's own space, on an engine
-   * whose functions have one memory: whether it is shared memory the process holds, a load
+   * whose functions have one memory: whether it is shared memory the program may use, a load
    * from it and a store to it (crates/rv64-emu).
    */
   get far(): {

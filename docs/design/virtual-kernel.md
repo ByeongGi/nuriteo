@@ -511,16 +511,16 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 
 **레지스터와 메모리.** 레지스터는 멈출 때 커널에 와 있어서 `GETREGSET`, `SETREGSET`, `GET_SYSCALL_INFO`는 커널이 답한다. 바뀐 레지스터는 `nuriteo_trace`의 답으로 돌아간다. 메모리는 부탁한다. `PEEKDATA`, `POKEDATA`, `process_vm_*`는 상대 스레드의 호출에 "이 주소를 읽어라(써라)"는 답을 주고, 상대의 호스트가 그 일을 한 뒤 다시 부르면 기다리던 쪽이 결과를 받는다. `process_vm_*`는 멈추지 않은 프로세스에도 되고, 이때는 상대가 명령 사이에서 잠깐 답한다. 한 번에 읽는 것은 64 KiB, 쓰는 것은 4 KiB이고 긴 것은 나누어 한다.
 
-**중단점.** 추적자가 `ebreak`나 `c.ebreak`를 코드에 쓰면(`POKETEXT`, `/proc/<pid>/mem`, `process_vm_writev`) 그 자리에 온 스레드가 `SIGTRAP`(`TRAP_BRKPT`, `si_addr`는 그 주소)으로 멈춘다. pc는 riscv64 Linux에서처럼 `ebreak`를 가리킨다. 추적자가 원래 명령을 돌려놓고 `CONT`하면 그 명령부터 돈다. 추적자가 없으면 시그널의 기본 동작이나 핸들러가 돈다.
+**중단점.** 추적자가 `ebreak`나 `c.ebreak`를 코드에 쓰면(`POKETEXT`, `/proc/<pid>/mem`) 그 자리에 온 스레드가 `SIGTRAP`(`TRAP_BRKPT`, `si_addr`는 그 주소)으로 멈춘다. pc는 riscv64 Linux에서처럼 `ebreak`를 가리킨다. 추적자가 원래 명령을 돌려놓고 `CONT`하면 그 명령부터 돈다. 추적자가 없으면 시그널의 기본 동작이나 핸들러가 돈다.
 
 - 번역된 코드에는 추적을 위한 검사가 없다. 추적자의 쓰기는 `fence.i`와 같은 길을 간다. 호스트가 바이트를 쓴 뒤 코드의 세대(`space.changing`)를 올리고, 스레드마다 다음에 번역된 코드로 들어갈 때 제 번역을 버리고 다시 번역한다.
-- 추적자는 페이지의 보호와 관계없이 읽고 쓴다. 프로그램의 코드는 읽기 전용이기 때문이다.
+- 추적자는 페이지의 보호와 관계없이 읽고 쓴다. 프로그램의 코드는 읽기 전용이기 때문이다. `process_vm_readv`와 `process_vm_writev`는 Linux처럼 상대 프로그램에 허락된 것만 한다.
 - riscv64에는 한 명령씩 가는 요청이 없으므로 gdb가 다음 명령마다 임시 중단점을 놓는다. `next`, `step`, `finish`, `watch`가 모두 이렇게 된다. 그래서 `watch`는 느리다.
 
 **`/proc/<pid>/mem`과 `maps`.** 주소 공간은 실행기에 있으므로 둘 다 실행기가 답한다. 다른 프로세스의 것은 `PEEKDATA`처럼 상대의 호스트에 부탁하고, 자기 것은 커널이 그 호출에 524를 돌려주어 부른 호스트가 직접 한다. 여는 권한은 추적할 권한과 같다(없으면 `EACCES`). 프로세스가 끝난 뒤 읽은 `mem`은 0바이트다.
 
-- 어떤 파일이 어디에 매핑되었는지는 호스트가 게스트 메모리의 표에 적는다(`elf/files.ts`). `maps`의 이름, 권한, 오프셋이 여기서 나온다. 매핑은 파일의 복사본이라 프로그램의 동작은 이 표와 무관하다. 익명 매핑은 보호가 없으므로 `rwxp`로 보인다.
-- 공유 창(`elf/window.ts`)의 매핑은 `maps`에 나오지 않는다.
+- 어떤 파일이 어디에 매핑되었는지는 호스트가 게스트 메모리의 표에 적는다(`elf/files.ts`). `maps`의 이름, 권한, 오프셋이 여기서 나온다. 매핑은 파일의 복사본이라 프로그램의 동작은 이 표와 무관하다. 권한은 페이지마다 적혀 있는 것이다(`elf/rights.ts`).
+- 공유 창(`elf/window.ts`)의 매핑은 `s`로 보이고, 실행기가 디스크립터를 쥔 파일의 것에는 이름이 있다.
 - `/proc/<pid>/task/<tid>`에도 `mem`, `maps`, `status`가 있고, 스레드 번호로 연 `/proc/<tid>`는 목록에 없지만 열린다.
 
 **요청.** `TRACEME`, `ATTACH`, `SEIZE`, `INTERRUPT`, `LISTEN`, `DETACH`, `CONT`, `SYSCALL`, `KILL`, `SETOPTIONS`, `GETEVENTMSG`, `GETSIGINFO`, `SETSIGINFO`, `GETREGSET`과 `SETREGSET`(`NT_PRSTATUS`, `NT_PRFPREG`), `PEEKTEXT`, `PEEKDATA`, `POKETEXT`, `POKEDATA`, `GET_SYSCALL_INFO`다. 옵션은 `TRACESYSGOOD`, `TRACEFORK`, `TRACEVFORK`, `TRACEVFORKDONE`, `TRACECLONE`, `TRACEEXEC`, `TRACEEXIT`, `EXITKILL`이다.
@@ -549,7 +549,6 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 - 추적자는 스레드가 아니라 프로세스다. 한 프로세스의 어느 스레드나 요청할 수 있다.
 - 끊겼다 이어진 `nanosleep`은 `restart_syscall`이 아니라 제 이름으로 보인다. `epoll_pwait`처럼 Linux에서 `EINTR`이 되는 호출도 다시 한다.
 - `vfork`의 부모는 자식을 기다리지 않으므로 `VFORK_DONE`이 바로 온다.
-- `process_vm_writev`는 읽기 전용 쪽에도 쓴다.
 
 검증은 커널 테스트(`crates/system-core/tests/ptrace.rs`, `coredump.rs`), 픽스처(`threads ptrace`와 `threads breakpoint`, Linux의 출력과 비교), Alpine 루트의 `strace`(`elf-root.test.ts`: 파이프라인을 `-f`로, `-c`, 자는 프로세스에 `-p`, 호출을 실패시키는 `-e inject`)와 `gdb`(중단점, `bt`, 변수를 읽고 바꾸기, `next`, `step`, `finish`, 다른 스레드가 바꾸는 변수의 `watch`, 도는 프로세스에 `-p`, 코어 덤프의 `bt`), LTP의 `ptrace`와 `cma` 테스트(`docs/design/ltp.md`)다.
 
@@ -1295,7 +1294,7 @@ Linux Test Project의 시스템 콜 테스트 1350개도 돌린다(`pnpm test:lt
 
 - `fork`, `clone`, `execve`가 없다. 프로세스는 `nuriteo_spawn`으로만 만든다. `fork`에 의존하는 JS 도구는 동작하지 않는다.
 - 커널에 없는 호출은 `ENOSYS`다. 커널의 목록은 `packages/protocol/syscall-status.md`에 있다. `sendfile`, `splice`, `copy_file_range`, `pselect6`처럼 ELF 실행기가 커널 호출로 만들어 주는 것은 그 표에서 `ENOSYS`이고 riscv64 프로그램에만 있다(6.3절).
-- wasm 실행기는 WASI preview 1 명령과 WALI 프로그램을 돌린다. WASI에는 작업 디렉터리, 프로세스 생성, 시그널 처리기, 소켓이 없다. WALI 쪽은 `posix_spawn`과 `vfork` 식 `fork`+`exec`로 자식을 만들고 git이 호스트와 같고(`pnpm test:wali-git`) Rust 프로그램도 돈다(`pnpm test:wali-rust`). 스레드가 있다. 일반 `fork`와 `epoll`이 아직 없다([G3 계획](virtual-kernel-g3.md) 4절, 5절). ELF 실행기는 riscv64 바이너리를 해석기로 돌린다. 진짜 `fork`와 `execve`, 스레드가 있다. 페이지 보호와 JIT는 없다([G4 계획](virtual-kernel-g4.md) 6절).
+- wasm 실행기는 WASI preview 1 명령과 WALI 프로그램을 돌린다. WASI에는 작업 디렉터리, 프로세스 생성, 시그널 처리기, 소켓이 없다. WALI 쪽은 `posix_spawn`과 `vfork` 식 `fork`+`exec`로 자식을 만들고 git이 호스트와 같고(`pnpm test:wali-git`) Rust 프로그램도 돈다(`pnpm test:wali-rust`). 스레드가 있다. 일반 `fork`와 `epoll`이 아직 없다([G3 계획](virtual-kernel-g3.md) 4절, 5절). ELF 실행기는 riscv64 바이너리를 해석기로 돌린다. 진짜 `fork`와 `execve`, 스레드가 있다. 번역기와 페이지 보호가 있다([G4 계획](virtual-kernel-g4.md) 6절, [주소 공간](address-space.md) 8절).
 - POSIX 타이머(`timer_create` 계열)와 간격 타이머(`setitimer`, `getitimer`)가 있다. 타이머는 단조 시계나 CPU 시간으로 간다. 벽시계로 만든 타이머의 절대 시각은 설정할 때 단조 시각으로 바꿔 둔다. 넘침(`timer_getoverrun`, `si_overrun`)은 시그널이 대기 중인 동안 다시 만료된 횟수까지 센다. `ITIMER_VIRTUAL`은 사용자 시간으로, `ITIMER_PROF`는 둘을 합한 시간으로 간다.
 - 시스템 시간은 커널이 그 스레드의 호출을 처리한 시간이다. 호출을 받은 때부터 처리와 뒷정리를 마친 때까지 재고, 호출이 깨운 다른 호출을 이어서 처리한 시간도 깨운 쪽에 붙는다. 호출 안에서 기다리는 동안은 어느 시간도 가지 않는다. 스레드의 CPU 시간은 그 실행기가 처음 호출할 때부터 잰다(`execve`로 실행기가 바뀌면 새 실행기의 첫 호출부터). 그전은 호스트가 워커를 띄우는 시간이고 프로그램이 한 일이 아니다. 나머지 실행 시간이 사용자 시간이므로 둘의 합은 늘 CPU 시계와 같다. 호출을 커널 워커로 옮기는 시간과 실행기가 커널에 묻지 않고 답하는 호출(퓨텍스 등)의 시간은 사용자 시간으로 남는다. 깨어난 호출을 마저 처리하는 시간은 기다리던 스레드에는 사용자 시간으로 잡힌다. `times`, `getrusage`, `wait4`, `SIGCHLD`의 `si_utime`과 `si_stime`, `/proc/<pid>/stat`, `/proc/stat`, `cpu.stat`이 모두 이 값에서 나온다.
 - 시스템 콜 없이 도는 JS 무한 루프는 `SIGINT`를 받지 못한다. `SIGKILL`만 끝낸다.

@@ -5,7 +5,7 @@ use crate::abi::{Errno, Fd, Siginfo};
 use crate::file::FileKind;
 use crate::task::caps::cap;
 use crate::task::ptrace::{
-    ANSWER_MAX, Cause, MailWork, Next, READ_MAX, REGS, Run, WRITE_MAX, event, option,
+    ANSWER_MAX, Cause, MailWork, Next, READ_MAX, REGS, Reach, Run, WRITE_MAX, event, option,
 };
 use crate::task::signal::{NSIG, Signal};
 use crate::task::{ExitStatus, ImageKind, Pid, TaskId};
@@ -67,6 +67,15 @@ const DUMPED: u32 = 6;
 const MAPS: i64 = 3;
 /// Beside the first two bits, which say nothing then.
 const DUMP: i64 = 16;
+/// Beside a read or a write: only what the process itself may read, or write.
+const ALLOWED: i64 = 32;
+
+const fn allowed(reach: Reach) -> i64 {
+    match reach {
+        Reach::Mapped => 0,
+        Reach::Allowed => ALLOWED,
+    }
+}
 
 /// What a call about the caller's own memory through `/proc/<pid>/mem` or `maps` returns: its
 /// runner has the memory, and does what the program asked. Linux's `ENOTSUPP`, which no program
@@ -194,7 +203,7 @@ impl Cx<'_> {
             request::SETREGSET => Ok(self.set_regs(task, addr, data)?),
             request::GET_SYSCALL_INFO => Ok(self.syscall_info(task, halt.cause, out)),
             request::PEEKTEXT | request::PEEKDATA => {
-                let read = self.asked(task, addr, MailWork::Read(8))?;
+                let read = self.asked(task, addr, MailWork::Read(8, Reach::Mapped))?;
                 if read.len() != 8 {
                     return Err(Errno::EIO.into());
                 }
@@ -203,7 +212,7 @@ impl Cx<'_> {
             }
             request::POKETEXT | request::POKEDATA => {
                 let word = word().to_le_bytes().to_vec();
-                let written = self.asked(task, addr, MailWork::Write(word))?;
+                let written = self.asked(task, addr, MailWork::Write(word, Reach::Mapped))?;
                 if written.len() != 8 {
                     return Err(Errno::EIO.into());
                 }
@@ -321,7 +330,7 @@ impl Cx<'_> {
             return Err(Errno::EBADF.into());
         }
         let len = bufs.iter().map(|buf| buf.len()).sum::<usize>();
-        let work = MailWork::Read(len.min(READ_MAX));
+        let work = MailWork::Read(len.min(READ_MAX), Reach::Mapped);
         let at = match self.memory_at(&file, pid, len, offset)? {
             Ok(at) => at,
             Err(ret) => return Ok(ret),
@@ -355,7 +364,9 @@ impl Cx<'_> {
             Err(ret) => return Ok(ret),
         };
         let task = self.memory_host(pid, TaskId::main(pid));
-        let done = self.asked(task, at, MailWork::Write(bufs.concat()))?.len();
+        let done = self
+            .asked(task, at, MailWork::Write(bufs.concat(), Reach::Mapped))?
+            .len();
         self.moved_memory(&file, pid, done, offset)
     }
 
@@ -430,7 +441,7 @@ impl Cx<'_> {
             return Ok(0);
         }
         let len = buf.len().min(READ_MAX);
-        let read = self.asked(task, addr, MailWork::Read(len))?;
+        let read = self.asked(task, addr, MailWork::Read(len, Reach::Allowed))?;
         if read.is_empty() {
             return Err(Errno::EFAULT.into());
         }
@@ -444,7 +455,7 @@ impl Cx<'_> {
             return Ok(0);
         }
         let data = &data[..data.len().min(WRITE_MAX)];
-        let written = self.asked(task, addr, MailWork::Write(data.to_vec()))?;
+        let written = self.asked(task, addr, MailWork::Write(data.to_vec(), Reach::Allowed))?;
         if written.is_empty() {
             return Err(Errno::EFAULT.into());
         }
@@ -634,13 +645,13 @@ impl Cx<'_> {
             Next::Dump => Ok(DUMP),
             // Nobody reads the answer.
             Next::Gone => Ok(GO),
-            Next::Read { addr, len } => {
+            Next::Read { addr, len, reach } => {
                 say(addr, len, &[]);
-                Ok(READ)
+                Ok(READ | allowed(reach))
             }
-            Next::Write { addr, data } => {
+            Next::Write { addr, data, reach } => {
                 say(addr, data.len(), &data);
-                Ok(WRITE)
+                Ok(WRITE | allowed(reach))
             }
             Next::Maps { kind } => {
                 say(kind, 0, &[]);

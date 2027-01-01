@@ -1,21 +1,49 @@
-//! The guest's address space: one flat span whose first page is never mapped, and past it a
-//! window on the memory that processes share.
+//! The guest's address space: one flat span, and past it a window on the memory that processes
+//! share. For every page of both there is a byte that says what the program may do there
+//! ([`access`]), which the host keeps and every access looks at before it does anything.
 //!
 //! The span is the process's own. What a program shares with other processes is in another
 //! memory, which this code reaches only through the functions of [`far`]: the host's, over a
 //! memory every process of the machine has. A guest address from [`WINDOW`] on is an offset
-//! into that memory, and the host says page by page which of it the process was given.
+//! into that memory.
 
-use core::ptr::null_mut;
-use core::sync::atomic::Ordering::Relaxed;
-use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64};
+use core::sync::atomic::{AtomicU32, AtomicU64};
 
 /// The guest address of the first byte of the shared memory.
 pub const WINDOW: u64 = 1 << 36;
 /// Bytes of the shared memory.
 pub const WINDOW_SIZE: u64 = 1 << 30;
-/// Bytes of a page of the shared memory: what the host gives a process, or does not.
-const WINDOW_PAGE: u64 = 4096;
+/// Bytes of a page: what the host gives a program access to, or does not.
+pub const PAGE: u64 = 4096;
+/// Pages a process's own space may have, which are all that 32 bits address.
+pub const OWN_PAGES: usize = 1 << 20;
+/// Pages of the shared memory.
+pub const WINDOW_PAGES: usize = (WINDOW_SIZE / PAGE) as usize;
+
+/// What the byte of a page says.
+pub mod access {
+    /// The page may be read.
+    pub const READ: u8 = 1;
+    /// It may be written.
+    pub const WRITE: u8 = 2;
+    /// Instructions may be fetched from it.
+    pub const EXEC: u8 = 4;
+    /// It and the page after it may be read: an access that starts here may run on.
+    pub const READ_ON: u8 = 8;
+    /// It and the page after it may be written.
+    pub const WRITE_ON: u8 = 16;
+
+    /// Makes `what` of [`READ`], [`WRITE`] and [`EXEC`] the access to `pages` of `table`, as a
+    /// host does, and keeps the two other bits right there and on the page before.
+    pub fn set(table: &mut [u8], pages: core::ops::Range<usize>, what: u8) {
+        table[pages.clone()].fill(what);
+        for page in pages.start.saturating_sub(1)..pages.end {
+            let here = table[page] & (READ | WRITE | EXEC);
+            let after = table.get(page + 1).copied().unwrap_or(0);
+            table[page] = here | ((here & after & (READ | WRITE)) << 3);
+        }
+    }
+}
 
 /// The shared memory by offset, on a host that runs this as WebAssembly: its imports.
 #[cfg(target_arch = "wasm32")]
@@ -111,21 +139,14 @@ pub(crate) mod far {
     }
 }
 
-/// The lowest address a guest may touch; below it is the null page.
-pub const FLOOR: u64 = 4096;
-
-/// Guest memory as `[0, size)` of host bytes at `base`. Addresses under [`FLOOR`] and past the
-/// end fault; the host's `mmap` decides which of the rest the program was given.
+/// Guest memory: host bytes at `base`, of which the program reaches the pages it was given.
 #[derive(Debug)]
 pub struct Memory {
     base: *mut u8,
-    /// Read at every access and moved by the host alone, which only ever makes it larger.
-    size: AtomicU64,
-    /// One bit for each page of the window: set for those the process was given. Null until
-    /// it is given the first.
-    held: AtomicPtr<u8>,
-    /// A bit for each page of the memory: set when the program may not read the page.
-    guard: AtomicPtr<u8>,
+    /// What the program may do with each of the [`OWN_PAGES`] pages at `base`.
+    own: *const u8,
+    /// The same for the [`WINDOW_PAGES`] of the window.
+    window: *const u8,
 }
 
 /// A word of the shared memory an atomic instruction is for.
@@ -185,192 +206,202 @@ macro_rules! access {
         #[inline(always)]
         #[allow(clippy::cast_possible_truncation)]
         pub fn $read(&self, addr: u64) -> Result<$ty, Fault> {
-            let Ok(at) = self.at(addr, size_of::<$ty>() as u64) else {
-                return Ok(far::$load(self.far(addr, size_of::<$ty>() as u64)?) as $ty);
-            };
-            // SAFETY: `at` checked that the span lies inside the allocation; the read is unaligned.
-            Ok(<$ty>::from_le(unsafe { at.cast::<$ty>().read_unaligned() }))
+            match self.at::<{ access::READ }>(addr, size_of::<$ty>() as u64)? {
+                // SAFETY: the host gave the program these bytes; the read is unaligned.
+                Place::Own(at) => Ok(<$ty>::from_le(unsafe { at.cast::<$ty>().read_unaligned() })),
+                Place::Far(at) => Ok(far::$load(at) as $ty),
+            }
         }
 
-        /// Writes a little-endian value, or faults.
+        /// Writes a little-endian value, or faults with nothing written.
         #[inline(always)]
         pub fn $write(&self, addr: u64, value: $ty) -> Result<(), Fault> {
-            let Ok(at) = self.at(addr, size_of::<$ty>() as u64) else {
-                far::$store(self.far(addr, size_of::<$ty>() as u64)?, value.into());
-                return Ok(());
-            };
-            // SAFETY: as for the read; the memory is the guest's alone, with no Rust references into it.
-            unsafe { at.cast::<$ty>().write_unaligned(value.to_le()) };
+            match self.at::<{ access::WRITE }>(addr, size_of::<$ty>() as u64)? {
+                // SAFETY: as for the read; the memory is the guest's alone, with no Rust references into it.
+                Place::Own(at) => unsafe { at.cast::<$ty>().write_unaligned(value.to_le()) },
+                Place::Far(at) => far::$store(at, value.into()),
+            }
             Ok(())
         }
     };
 }
 
+/// Where the bytes of an access are: in the process's own memory, or at an offset of the shared one.
+enum Place {
+    Own(*mut u8),
+    Far(u32),
+}
+
+/// The byte of page `page` of a table.
+///
+/// # Safety
+///
+/// The table must have that page.
+#[inline(always)]
+unsafe fn flags(table: *const u8, page: usize) -> u8 {
+    // Another thread's `mprotect` may change it meanwhile. WebAssembly has no atomic load weaker
+    // than sequentially consistent, which would cost the interpreter a twentieth of its time;
+    // a byte cannot tear, and what orders it is the system call that changed it.
+    // SAFETY: the caller's contract.
+    unsafe { table.add(page).read_volatile() }
+}
+
 impl Memory {
-    /// Guest memory over `size` bytes at `base`.
+    /// Guest memory at `base`, of which `own` says page by page what the program may do with it,
+    /// and `window` the same of the shared memory (see [`access`]).
     ///
     /// # Safety
     ///
-    /// `base` must point at `size` readable and writable bytes that outlive the value and that
-    /// nothing else reads or writes through a Rust reference while it is used. `base` must be
-    /// aligned to 8 bytes for the atomic instructions.
+    /// `own` must point at [`OWN_PAGES`] bytes and `window` at [`WINDOW_PAGES`], readable for as
+    /// long as the value is used. The bytes at `base` of every page that `own` gives any access
+    /// to must be readable and writable while it does, and nothing else may read or write them
+    /// through a Rust reference. `base` must be aligned to 8 bytes for the atomic instructions.
     #[must_use]
-    pub const unsafe fn new(base: *mut u8, size: u64) -> Self {
-        Self {
-            base,
-            size: AtomicU64::new(size),
-            held: AtomicPtr::new(null_mut()),
-            guard: AtomicPtr::new(null_mut()),
-        }
+    pub const unsafe fn new(base: *mut u8, own: *const u8, window: *const u8) -> Self {
+        Self { base, own, window }
     }
 
-    /// Makes the memory `size` bytes, for a program that maps more than it had. Every hart sees
-    /// it at its next access that follows, in the program's own order, the call that mapped.
-    ///
-    /// # Safety
-    ///
-    /// The bytes at `base` up to `size` must be what [`Memory::new`] asks of them, and `size`
-    /// no less than it was.
-    pub unsafe fn resize(&self, size: u64) {
-        self.size.store(size, Relaxed);
-    }
-
-    /// Where the number of bytes is kept: what a host reads that may have been told an old one.
-    #[must_use]
-    pub const fn size_cell(&self) -> &AtomicU64 {
-        &self.size
-    }
-
-    /// From now on bit `n` of `guard` says that page `n` of the memory may not be read.
-    ///
-    /// # Safety
-    ///
-    /// `guard` must point at a bit for every page of the memory, readable for as long as the
-    /// value is used. The host may change them meanwhile.
-    pub unsafe fn guard(&self, guard: *mut u8) {
-        self.guard.store(guard, Relaxed);
-    }
-
-    /// What a load does whose result goes nowhere: it is there for the fault alone, as the
-    /// poll of a runtime that stops its threads by taking a page away. The memory has no page
-    /// protection of its own, so only such a load looks whether the page may be read; a load
-    /// that keeps its result reads the page whatever the program made of it.
-    #[cold]
-    #[inline(never)]
-    #[allow(clippy::cast_possible_truncation)]
-    pub fn probe(&self, addr: u64) -> Result<(), Fault> {
-        let guard = self.guard.load(Relaxed);
-        if guard.is_null() || addr >= self.size() {
-            return Ok(());
-        }
-        let page = addr / WINDOW_PAGE;
-        // SAFETY: `guard` was given a bit for every page below `size`.
-        let bits = unsafe { guard.add((page / 8) as usize).read() };
-        if bits & (1 << (page % 8)) == 0 {
-            Ok(())
-        } else {
-            Err(Fault(addr))
-        }
-    }
-
-    /// From now on `held` says which pages of the window the process was given: bit `n` of it
-    /// for page `n`.
-    ///
-    /// # Safety
-    ///
-    /// `held` must point at a bit for every page of the window, readable for as long as the
-    /// value is used. The host may change them meanwhile.
-    pub unsafe fn share(&self, held: *mut u8) {
-        self.held.store(held, Relaxed);
-    }
-
-    /// Where in the shared memory the `len` bytes at `addr` are, when the process was given
-    /// every page of them.
-    #[cold]
-    #[inline(never)]
-    #[allow(clippy::cast_possible_truncation)]
-    fn far(&self, addr: u64, len: u64) -> Result<u32, Fault> {
-        let offset = addr.wrapping_sub(WINDOW);
-        let held = self.held.load(Relaxed);
-        if held.is_null() || offset >= WINDOW_SIZE || WINDOW_SIZE - offset < len {
-            return Err(Fault(addr));
-        }
-        // An access is at most eight bytes: on one page, or on two that follow each other.
-        for page in [offset / WINDOW_PAGE, (offset + len - 1) / WINDOW_PAGE] {
-            // SAFETY: `share` was given a bit for every page of the window.
-            let bits = unsafe { held.add((page / 8) as usize).read() };
-            if bits & (1 << (page % 8)) == 0 {
-                return Err(Fault(addr));
+    /// The `len` bytes at `addr`, at most a page of them, when the program may do with them all
+    /// what `NEED` says, one of the bits of [`access`].
+    #[inline(always)]
+    fn at<const NEED: u8>(&self, addr: u64, len: u64) -> Result<Place, Fault> {
+        let page = addr / PAGE;
+        if page < OWN_PAGES as u64 {
+            // The bit that covers the next page too, where there may be one.
+            let bit = if len == 1 { NEED } else { NEED << 3 };
+            // SAFETY: `own` has every such page.
+            if unsafe { flags(self.own, page as usize) } & bit != 0 {
+                // SAFETY: the host gave the program these bytes.
+                return Ok(Place::Own(unsafe { self.base.add(addr as usize) }));
             }
         }
-        Ok(offset as u32)
+        self.edge(addr, len, NEED)
     }
 
-    /// Whether the `len` bytes at `addr`, at most eight, are of the shared memory and the
-    /// process was given them.
+    /// As [`Self::at`], for what its one look does not settle: the last page of a run of them,
+    /// the shared memory, and the faults.
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::cast_possible_truncation)]
+    fn edge(&self, addr: u64, len: u64, need: u8) -> Result<Place, Fault> {
+        let (table, pages, start) = if addr >= WINDOW {
+            (self.window, WINDOW_PAGES as u64, addr - WINDOW)
+        } else {
+            (self.own, OWN_PAGES as u64, addr)
+        };
+        let (first, last) = (start / PAGE, (start + (len - 1)) / PAGE);
+        for page in [first, last] {
+            // SAFETY: the table has `pages` of them.
+            if page >= pages || unsafe { flags(table, page as usize) } & need == 0 {
+                // The first byte that is not there: of a later page, its start.
+                let skipped = if page == first {
+                    0
+                } else {
+                    page * PAGE - start
+                };
+                return Err(Fault(addr + skipped));
+            }
+        }
+        Ok(if addr >= WINDOW {
+            Place::Far(start as u32)
+        } else {
+            // SAFETY: the host gave the program these bytes.
+            Place::Own(unsafe { self.base.add(addr as usize) })
+        })
+    }
+
+    /// Whether the `len` bytes at `addr`, at most a page of them, are of the shared memory and
+    /// the program may read them, or `write` them.
     #[must_use]
-    pub fn shares(&self, addr: u64, len: u64) -> bool {
-        self.far(addr, len).is_ok()
+    pub fn shares(&self, addr: u64, len: u64, write: bool) -> bool {
+        let need = if write { access::WRITE } else { access::READ };
+        matches!(self.edge(addr, len, need), Ok(Place::Far(_)))
+    }
+
+    /// The instruction at `pc`, or its low half when that is one: what is above a 16-bit
+    /// instruction is not part of it. `pc` is even.
+    #[inline(always)]
+    pub fn fetch(&self, pc: u64) -> Result<u32, Fault> {
+        let page = pc / PAGE;
+        // SAFETY: `own` has every such page.
+        if page < OWN_PAGES as u64
+            && pc % PAGE <= PAGE - 4
+            && unsafe { flags(self.own, page as usize) } & access::EXEC != 0
+        {
+            // SAFETY: the host gave the program these bytes, all on one page.
+            return Ok(u32::from_le(unsafe {
+                self.base.add(pc as usize).cast::<u32>().read_unaligned()
+            }));
+        }
+        self.fetch_edge(pc)
+    }
+
+    /// As [`Self::fetch`], for an instruction in shared memory or at the end of a page. One of
+    /// 32 bits may have its second half on the next, and the fault is then at that half.
+    #[cold]
+    #[inline(never)]
+    fn fetch_edge(&self, pc: u64) -> Result<u32, Fault> {
+        let half = |at: u64| {
+            Ok(match self.edge(at, 2, access::EXEC)? {
+                // SAFETY: the host gave the program these bytes.
+                Place::Own(at) => {
+                    u32::from(u16::from_le(unsafe { at.cast::<u16>().read_unaligned() }))
+                }
+                Place::Far(at) => far::load16(at),
+            })
+        };
+        let low = half(pc)?;
+        Ok(if low & 3 == 3 {
+            low | half(pc + 2)? << 16
+        } else {
+            low
+        })
     }
 
     /// The word of the shared memory at `addr` for an atomic instruction, 64 bits `wide` or
-    /// 32; an unaligned address faults.
-    pub fn far_cell(&self, addr: u64, wide: bool) -> Result<FarCell, Fault> {
+    /// 32, that only reads it or `write`s; an unaligned address faults.
+    pub fn far_cell(&self, addr: u64, wide: bool, write: bool) -> Result<FarCell, Fault> {
         let len = if wide { 8 } else { 4 };
         if !addr.is_multiple_of(len) {
             return Err(Fault(addr));
         }
-        Ok(FarCell {
-            at: self.far(addr, len)?,
-            wide,
-        })
+        match self.edge(addr, len, if write { access::WRITE } else { access::READ })? {
+            Place::Far(at) => Ok(FarCell { at, wide }),
+            Place::Own(_) => Err(Fault(addr)),
+        }
     }
 
-    /// Bytes of address space.
-    #[must_use]
-    pub fn size(&self) -> u64 {
-        // WebAssembly has no atomic load weaker than sequentially consistent, and one of those
-        // at every access is a twentieth of the interpreter's time in a loop over memory. There
-        // a plain load does. The size is less than 4 GiB, so the half of it that changes is one
-        // word, which cannot tear. A hart that reads an old size faults, and the host tries again.
-        #[cfg(target_arch = "wasm32")]
-        // SAFETY: the word is this structure's own, and aligned.
-        return unsafe { self.size.as_ptr().read_volatile() };
-        #[cfg(not(target_arch = "wasm32"))]
-        self.size.load(Relaxed)
-    }
-
+    /// The `len` bytes at `addr` for an atomic instruction that only reads them or `write`s.
     #[inline(always)]
-    fn at(&self, addr: u64, len: u64) -> Result<*mut u8, Fault> {
-        let size = self.size();
-        // One compare covers the null page, the end, and wrap-around.
-        if addr.wrapping_sub(FLOOR) > size.wrapping_sub(FLOOR + len) || size < FLOOR + len {
+    fn cell(&self, addr: u64, len: u64, write: bool) -> Result<*mut u8, Fault> {
+        if !addr.is_multiple_of(len) {
             return Err(Fault(addr));
         }
-        // SAFETY: `addr + len <= size`, inside the allocation `new` was given.
+        // Aligned, it is on one page: the bit for that page alone is enough.
+        let need = if write { access::WRITE } else { access::READ };
+        let page = addr / PAGE;
+        // SAFETY: `own` has every such page.
+        if page >= OWN_PAGES as u64 || unsafe { flags(self.own, page as usize) } & need == 0 {
+            return Err(Fault(addr));
+        }
+        // SAFETY: the host gave the program these bytes.
         Ok(unsafe { self.base.add(addr as usize) })
     }
 
-    /// The 32-bit word at `addr` for an atomic instruction; an unaligned address faults, as the
-    /// A extension lets it.
+    /// The 32-bit word at `addr` for an atomic instruction that only reads it (`lr`) or `write`s;
+    /// an unaligned address faults, as the A extension lets it.
     #[inline(always)]
-    pub fn atomic32(&self, addr: u64) -> Result<&AtomicU32, Fault> {
-        if !addr.is_multiple_of(4) {
-            return Err(Fault(addr));
-        }
-        // SAFETY: inside the allocation and aligned; the guest's memory is only ever read and
-        // written through raw pointers and atomics, which may race.
-        Ok(unsafe { &*self.at(addr, 4)?.cast() })
+    pub fn atomic32(&self, addr: u64, write: bool) -> Result<&AtomicU32, Fault> {
+        // SAFETY: inside the guest's memory and aligned; that is only ever read and written
+        // through raw pointers and atomics, which may race.
+        Ok(unsafe { &*self.cell(addr, 4, write)?.cast() })
     }
 
     /// The 64-bit word at `addr` for an atomic instruction.
     #[inline(always)]
-    pub fn atomic64(&self, addr: u64) -> Result<&AtomicU64, Fault> {
-        if !addr.is_multiple_of(8) {
-            return Err(Fault(addr));
-        }
+    pub fn atomic64(&self, addr: u64, write: bool) -> Result<&AtomicU64, Fault> {
         // SAFETY: as for `atomic32`.
-        Ok(unsafe { &*self.at(addr, 8)?.cast() })
+        Ok(unsafe { &*self.cell(addr, 8, write)?.cast() })
     }
 
     access!(read8, write8, u8, load8, store8);
@@ -384,48 +415,135 @@ mod tests {
     use super::*;
     use crate::{Cpu, Exit, Tables};
 
-    const PAGE: u64 = WINDOW_PAGE;
     const CODE: u64 = 0x1000;
 
-    #[test]
-    fn only_a_load_that_discards_its_result_looks_at_the_pages_taken_away() {
-        let mut own = vec![0u64; 0x800];
-        // Page 2 may not be read.
-        let mut taken = [0b0100u8];
-        // SAFETY: `own` outlives `memory`.
-        let memory = unsafe { Memory::new(own.as_mut_ptr().cast(), 0x4000) };
-        let at = 2 * PAGE + 16;
-        assert_eq!(memory.probe(at), Ok(()), "before any page is taken away");
-        // SAFETY: lives to the end of the test, and has a bit for each of the four pages.
-        unsafe { memory.guard(taken.as_mut_ptr()) };
-        assert_eq!(memory.probe(at), Err(Fault(at)));
-        assert_eq!(memory.probe(PAGE + 16), Ok(()));
-        assert_eq!(
-            memory.probe(0x4000),
-            Ok(()),
-            "past the end is the load's to fault at"
-        );
-        // A load that keeps its result, and a store, go through.
-        assert_eq!(memory.write64(at, 7), Ok(()));
-        assert_eq!(memory.read64(at), Ok(7));
+    /// Tables that give no access to anything.
+    fn tables() -> (Vec<u8>, Vec<u8>) {
+        (vec![0; OWN_PAGES], vec![0; WINDOW_PAGES])
+    }
 
-        // `lwu zero, 16(a0)` faults at the page; `lwu a1, 16(a0)` reads it.
-        let tables = Tables::new();
-        let mut cpu = Cpu::default();
-        memory.write32(CODE, 0x0105_6003).expect("code");
-        memory.write32(CODE + 4, 0x0105_6583).expect("code");
+    const RW: u8 = access::READ | access::WRITE;
+
+    #[test]
+    fn an_access_is_made_whole_or_not_at_all() {
+        let mut own = vec![0u64; 0x1000];
+        let (mut pages, window) = tables();
+        // Page 1 is written, 2 only read, 3 written, 4 nothing, 5 only run, 6 written.
+        for (page, what) in [
+            (1, RW),
+            (2, access::READ),
+            (3, RW),
+            (5, access::EXEC),
+            (6, RW),
+        ] {
+            access::set(&mut pages, page..page + 1, what);
+        }
+        // SAFETY: all three outlive `memory`, and the tables are changed no more.
+        let memory =
+            unsafe { Memory::new(own.as_mut_ptr().cast(), pages.as_ptr(), window.as_ptr()) };
+        assert_eq!(memory.read8(8), Err(Fault(8)), "the null page");
+        assert_eq!(memory.write64(PAGE + 8, 7), Ok(()));
+        assert_eq!(
+            memory.write8(2 * PAGE - 1, 7),
+            Ok(()),
+            "the last byte of it"
+        );
+        assert_eq!(memory.read64(2 * PAGE - 4), Ok(7 << 24), "on into the next");
+        // A store across the boundary is at fault where the second page starts, and stores nothing.
+        assert_eq!(memory.write64(2 * PAGE - 4, u64::MAX), Err(Fault(2 * PAGE)));
+        assert_eq!(memory.read64(2 * PAGE - 4), Ok(7 << 24));
+        assert_eq!(memory.write16(2 * PAGE + 2, 1), Err(Fault(2 * PAGE + 2)));
+        // And one that starts on the page it may not write is at fault at its own address.
+        assert_eq!(memory.write32(3 * PAGE - 2, 1), Err(Fault(3 * PAGE - 2)));
+        assert_eq!(memory.write64(4 * PAGE - 8, 1), Ok(()));
+        assert_eq!(memory.read32(4 * PAGE - 1), Err(Fault(4 * PAGE)));
+        assert_eq!(
+            memory.read8(5 * PAGE),
+            Err(Fault(5 * PAGE)),
+            "what is only run is not read"
+        );
+        for addr in [
+            7 * PAGE,
+            OWN_PAGES as u64 * PAGE,
+            OWN_PAGES as u64 * PAGE - 4,
+            WINDOW - 4,
+            u64::MAX - 3,
+        ] {
+            assert_eq!(memory.read64(addr), Err(Fault(addr)));
+            assert_eq!(memory.write64(addr, 0), Err(Fault(addr)));
+        }
+        assert!(memory.atomic64(2 * PAGE, false).is_ok());
+        assert_eq!(memory.atomic64(2 * PAGE, true).err(), Some(Fault(2 * PAGE)));
+        assert_eq!(memory.atomic32(PAGE + 2, true).err(), Some(Fault(PAGE + 2)));
+    }
+
+    #[test]
+    fn an_instruction_is_fetched_only_where_it_may_run() {
+        let mut own = vec![0u64; 0x1000];
+        let (mut pages, window) = tables();
+        access::set(&mut pages, 1..4, RW);
+        // SAFETY: all three outlive `memory`; `pages` is changed only between runs, as by a host.
+        let memory =
+            unsafe { Memory::new(own.as_mut_ptr().cast(), pages.as_ptr(), window.as_ptr()) };
+        // `addi a0, a0, 1` across the end of page 1, and a `c.addi a0, 1` at the end of page 2.
+        memory.write32(2 * PAGE - 2, 0x0015_0513).expect("code");
+        memory.write16(3 * PAGE - 2, 0x0505).expect("code");
+        let decoded = Tables::new();
+        let run = |pc: u64| {
+            let mut cpu = Cpu::new();
+            cpu.pc = pc;
+            let exit = cpu.run(&memory, &decoded, 1);
+            (exit, cpu.pc, cpu.fault, cpu.x[10])
+        };
+        let mut give = |page: usize, what: u8| access::set(&mut pages, page..page + 1, what);
+        let split = 2 * PAGE - 2;
+        assert_eq!(run(split), (Exit::Fault, split, split, 0));
+        give(1, access::EXEC);
+        // The half that is missing is where the fault is, with the program counter at the start.
+        assert_eq!(run(split), (Exit::Fault, split, 2 * PAGE, 0));
+        give(2, access::READ | access::EXEC);
+        assert_eq!(run(split), (Exit::Budget, split + 4, 0, 1));
+        // A short instruction asks nothing of the page after it.
+        let last = 3 * PAGE - 2;
+        assert_eq!(run(last), (Exit::Budget, last + 2, 0, 1));
+        assert_eq!(run(last + 2), (Exit::Fault, last + 2, last + 2, 0));
+    }
+
+    #[test]
+    fn an_atomic_instruction_that_may_not_store_changes_nothing() {
+        let mut own = vec![0u64; 0x1000];
+        let (mut pages, window) = tables();
+        access::set(&mut pages, 1..4, RW);
+        access::set(&mut pages, 1..2, access::READ | access::EXEC);
+        access::set(&mut pages, 2..3, access::READ);
+        own[2 * PAGE as usize / 8] = 41;
+        // lr.d x4,(x1); amoadd.d x3,x2,(x1); sc.d x5,x2,(x1)
+        for (index, word) in [0x1000_b22f_u32, 0x0020_b1af, 0x1820_b2af]
+            .iter()
+            .enumerate()
+        {
+            let at = own.as_mut_ptr().cast::<u32>();
+            // SAFETY: inside the allocation.
+            unsafe { at.add(PAGE as usize / 4 + index).write(word.to_le()) };
+        }
+        // SAFETY: all three outlive `memory`.
+        let memory =
+            unsafe { Memory::new(own.as_mut_ptr().cast(), pages.as_ptr(), window.as_ptr()) };
+        let decoded = Tables::new();
+        let mut cpu = Cpu::new();
         cpu.pc = CODE;
-        cpu.x[10] = 2 * PAGE;
-        assert_eq!(cpu.run(&memory, &tables, 2), Exit::Fault);
-        assert_eq!((cpu.pc, cpu.fault), (CODE, at));
-        cpu.pc = CODE + 4;
-        assert_eq!(cpu.run(&memory, &tables, 1), Exit::Budget);
-        assert_eq!(cpu.x[11], 7);
-        // Given back: the bit the machine looks at is cleared in place.
-        // SAFETY: the pointer `guard` was given, still live.
-        unsafe { taken.as_mut_ptr().write(0) };
-        cpu.pc = CODE;
-        assert_eq!(cpu.run(&memory, &tables, 1), Exit::Budget);
+        cpu.x[1] = 2 * PAGE;
+        cpu.x[2] = 1;
+        assert_eq!(cpu.run(&memory, &decoded, 100), Exit::Fault);
+        assert_eq!(
+            (cpu.pc, cpu.fault, cpu.x[3], cpu.x[4]),
+            (CODE + 4, 2 * PAGE, 0, 41)
+        );
+        // Given what it lacks, the same instruction runs, and its `sc` finds the word changed.
+        access::set(&mut pages, 2..3, RW);
+        assert_eq!(cpu.run(&memory, &decoded, 2), Exit::Budget);
+        assert_eq!((cpu.x[3], cpu.x[5]), (41, 1));
+        assert_eq!(memory.read64(2 * PAGE), Ok(42));
     }
 
     /// One test, since the shared memory of a test run is one.
@@ -433,17 +551,17 @@ mod tests {
     fn the_window_reaches_only_the_pages_the_process_holds() {
         let mut own = vec![0u64; 0x800];
         let mut arena = vec![0u64; 4 * PAGE as usize / 8];
-        // Pages 1 and 2 of the window are held; 0 and 3 are not.
-        let mut held = [0b0110u8];
-        // SAFETY: `own` outlives `memory`.
-        let memory = unsafe { Memory::new(own.as_mut_ptr().cast(), 0x4000) };
+        let (mut pages, mut window) = tables();
+        access::set(&mut pages, 1..4, RW | access::EXEC);
+        // SAFETY: `own` and both tables outlive `memory`; they change only between accesses.
+        let memory =
+            unsafe { Memory::new(own.as_mut_ptr().cast(), pages.as_ptr(), window.as_ptr()) };
         let at = WINDOW + PAGE + 8;
         assert_eq!(memory.read64(at), Err(Fault(at)), "before any page is held");
-        // SAFETY: both live to the end of the test, and the bits cover the pages of `arena`.
-        unsafe {
-            far::set(arena.as_mut_ptr().cast());
-            memory.share(held.as_mut_ptr());
-        }
+        // Pages 1 and 2 of the window are held; 0 and 3 are not.
+        access::set(&mut window, 1..3, RW);
+        // SAFETY: it lives to the end of the test and has every page the table gives access to.
+        unsafe { far::set(arena.as_mut_ptr().cast()) };
         assert_eq!(memory.write64(at, 0x1122_3344_5566_7788), Ok(()));
         assert_eq!(memory.read64(at), Ok(0x1122_3344_5566_7788));
         assert_eq!(memory.read8(at + 1), Ok(0x77));
@@ -455,7 +573,7 @@ mod tests {
         assert_eq!(memory.write64(across, u64::MAX), Ok(()));
         assert_eq!(memory.read64(across), Ok(u64::MAX));
         let out = WINDOW + 3 * PAGE - 3;
-        assert_eq!(memory.write64(out, 1), Err(Fault(out)));
+        assert_eq!(memory.write64(out, 1), Err(Fault(out + 3)));
         assert_eq!(memory.read8(WINDOW), Err(Fault(WINDOW)));
         assert_eq!(
             memory.read8(WINDOW + 3 * PAGE),
@@ -463,7 +581,10 @@ mod tests {
         );
         let end = WINDOW + WINDOW_SIZE;
         assert_eq!(memory.read8(end), Err(Fault(end)));
-        assert_eq!(memory.far_cell(at + 2, false).err(), Some(Fault(at + 2)));
+        assert_eq!(
+            memory.far_cell(at + 2, false, true).err(),
+            Some(Fault(at + 2))
+        );
 
         // amoadd.w x3,x2,(x1); lr.d x4,(x1); sc.d x5,x2,(x1); amominu.d x6,x2,(x1); ecall
         let amo = |funct5: u32, rs2: u32, wide: u32, rd: u32| {
@@ -498,5 +619,17 @@ mod tests {
         cpu.x[1] = WINDOW + 3 * PAGE;
         assert_eq!(cpu.run(&memory, &Tables::new(), 100), Exit::Fault);
         assert_eq!(cpu.fault, WINDOW + 3 * PAGE);
+
+        // A page of it that is only read: a load goes through, and nothing that stores does.
+        access::set(&mut window, 1..2, access::READ);
+        assert_eq!(memory.read64(word), Ok(5));
+        assert_eq!(memory.write8(word, 1), Err(Fault(word)));
+        assert!(memory.shares(word, 8, false) && !memory.shares(word, 8, true));
+        assert!(memory.far_cell(word, true, false).is_ok());
+        cpu.pc = CODE;
+        cpu.x[1] = word;
+        assert_eq!(cpu.run(&memory, &Tables::new(), 100), Exit::Fault);
+        assert_eq!((cpu.pc, cpu.fault), (CODE, word));
+        assert_eq!(memory.read64(word), Ok(5));
     }
 }

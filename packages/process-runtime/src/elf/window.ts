@@ -9,13 +9,13 @@
  *
  * The kernel says which pages of the arena are whose (`nuriteo_shared_map`); it gives a forked
  * child what its parent held and takes back what a process that ended held. Which pages this
- * process holds is also in a page set of its own memory, a bit for each page, which the
- * emulator reads before it touches the arena and a fork copies with the rest: a program that
- * makes up an address in the window reaches nothing it was not given.
+ * process holds, and what the program may do with each, is also in a table of its own memory
+ * (elf/rights.ts), which the emulator reads before it touches the arena: a program that makes
+ * up an address in the window reaches nothing it was not given.
  *
  * The emulator reaches the arena through the functions of elf/far.ts. Translated code has it
- * as a second memory once the process holds any shared page, and reads the same page set for
- * an address outside the process's own space; on an engine whose functions have one memory it
+ * as a second memory once the process holds any shared page, and reads the same table for an
+ * address outside the process's own space; on an engine whose functions have one memory it
  * asks the emulator. A system call reads and writes the arena in place, as it does the
  * process's memory, and a futex in it is a word of the arena, so a wake in one process ends a
  * wait in another.
@@ -23,7 +23,8 @@
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_NUMBERS as NR } from "../../../protocol/src/syscall-abi.ts";
 import type { ElfHost } from "./host.ts";
-import { PAGE, pageUp } from "./space.ts";
+import { PAGE, pageUp } from "./page.ts";
+import { KIND, PROT } from "./rights.ts";
 import { Waiters } from "./waiters.ts";
 
 /** The guest address of the arena's first byte, and the bytes of it: crates/rv64-emu's `WINDOW`. */
@@ -31,8 +32,6 @@ export const WINDOW = 2 ** 36;
 export const WINDOW_SIZE = 2 ** 30;
 /** The high half of every address in the window. */
 export const WINDOW_HIGH = WINDOW / 2 ** 32;
-/** Bytes of the set of pages held: a bit for each page of the window. */
-const HELD_BYTES = WINDOW_SIZE / PAGE / 8;
 const WASM_PAGE = 65_536;
 /** The arena's first page is the runners': who waits on the futexes of the window. */
 const WAITERS_SIZE = PAGE / 4;
@@ -81,51 +80,66 @@ export class Window {
     return this.#words ?? new Int32Array(0);
   }
 
-  /** Whether the process holds every page of the `length` bytes at `addr`. */
-  holds(addr: number, length: number): boolean {
-    const held = this.#host.space.held;
-    if (held === 0 || !inWindow(addr) || length < 0 || addr - WINDOW + length > WINDOW_SIZE) return false;
-    const { bytes } = this.#host.machine;
-    const [first, last] = [
-      Math.floor((addr - WINDOW) / PAGE),
-      Math.floor((addr - WINDOW + Math.max(length, 1) - 1) / PAGE)
-    ];
-    for (let page = first; page <= last; page += 1) {
-      if (((bytes[held + (page >>> 3)] ?? 0) & (1 << (page & 7))) === 0) return false;
-    }
-    return true;
+  /** The pages `[first, end)` the `length` bytes at `addr` are on; undefined when they are not all in the window. */
+  #pages(addr: number, length: number): readonly [number, number] | undefined {
+    if (!inWindow(addr) || length < 0 || addr - WINDOW + length > WINDOW_SIZE) return undefined;
+    const at = addr - WINDOW;
+    return [Math.floor(at / PAGE), Math.floor((at + Math.max(length, 1) - 1) / PAGE) + 1];
   }
 
-  /** The `length` bytes at `addr`, when the process holds them all. */
-  span(addr: number, length: number): Uint8Array | undefined {
+  /** Whether the process holds every page of the `length` bytes at `addr`, whatever it may do with them. */
+  holds(addr: number, length: number): boolean {
+    const pages = this.#pages(addr, length);
+    if (pages === undefined) return false;
+    return this.#host.machine.windowRights.runs(...pages).every(([, , kind]) => (kind & KIND.held) !== 0);
+  }
+
+  /** The `length` bytes at `addr`, when the process holds them all; the program need not have any right to them. */
+  held(addr: number, length: number): Uint8Array | undefined {
     if (!this.holds(addr, length)) return undefined;
     const { bytes } = this;
     const at = addr - WINDOW;
     return at + length > bytes.byteLength ? undefined : bytes.subarray(at, at + length);
   }
 
-  #mark(page: number, pages: number, held: boolean): void {
-    const { bytes } = this.#host.machine;
-    const set = this.#host.space.held;
-    for (let at = page; at < page + pages; at += 1) {
-      if (held) Atomics.or(bytes, set + (at >>> 3), 1 << (at & 7));
-      else Atomics.and(bytes, set + (at >>> 3), ~(1 << (at & 7)) & 0xff);
-    }
+  /** `mprotect` of pages the process holds. */
+  protect(addr: number, length: number, prot: number): void {
+    const pages = this.#pages(addr, length);
+    if (pages === undefined) return;
+    this.#host.space.exclusive(() => this.#host.machine.windowRights.protect(...pages, prot));
   }
 
-  /** The set of pages held, made at the first mapping; false when there is no room for it. */
-  #prepare(): boolean {
+  /** Puts `mark` of `KIND` on pages the process holds, or with `on` false takes it off. */
+  mark(addr: number, length: number, mark: number, on: boolean): void {
+    const pages = this.#pages(addr, length);
+    if (pages === undefined || length <= 0) return;
+    this.#host.space.exclusive(() => this.#host.machine.windowRights.mark(...pages, mark, on));
+  }
+
+  /** The pages the process holds, in runs of one kind (elf/rights.ts), by their offsets in the window. */
+  get kinds(): readonly (readonly [start: number, end: number, kind: number])[] {
+    if (!this.#host.space.shares) return [];
+    const { windowRights } = this.#host.machine;
+    return windowRights
+      .runs(0, windowRights.pages)
+      .filter(([, , kind]) => kind !== 0)
+      .map(([from, to, kind]) => [from * PAGE, to * PAGE, kind] as const);
+  }
+
+  /** The process holds the pages from `start` to `end` of the window, as its parent did. */
+  adopt(start: number, end: number, kind: number): void {
     const { space, machine } = this.#host;
-    if (space.held !== 0) return true;
-    const set = space.map(HELD_BYTES);
-    if (set === undefined) return false;
-    if (space.adoptHeld(set) !== set) space.unmap(set, HELD_BYTES);
-    else {
-      machine.share(set);
-      // What is translated from now on reaches the window without the interpreter.
-      space.invalidateCode();
-    }
-    return true;
+    space.exclusive(() => machine.windowRights.set(start / PAGE, end / PAGE, kind));
+    space.noteShares();
+  }
+
+  /** The program holds the pages and may read and write them, or holds them no more. */
+  #give(page: number, pages: number, held: boolean): void {
+    const { space, machine } = this.#host;
+    const kind = held ? KIND.held | PROT.read | PROT.write : 0;
+    space.exclusive(() => machine.windowRights.set(page, page + pages, kind));
+    // What is translated from now on reaches the window without the interpreter.
+    if (held) space.noteShares();
   }
 
   /**
@@ -135,7 +149,7 @@ export class Window {
    */
   #take(fd: number, offset: number, pages: number): { readonly addr: number; readonly fill: boolean } | number {
     const arena = this.#arena;
-    if (arena === undefined || pages > WINDOW_SIZE / PAGE || !this.#prepare()) return -ERRNO.ENOMEM;
+    if (arena === undefined || pages > WINDOW_SIZE / PAGE) return -ERRNO.ENOMEM;
     let got: number;
     try {
       got = this.#host.invoke(NR.nuriteo_shared_map, [fd, offset, pages]);
@@ -157,7 +171,7 @@ export class Window {
       return -ERRNO.ENOMEM;
     }
     if (clear) this.bytes.fill(0, page * PAGE, end);
-    this.#mark(page, pages, true);
+    this.#give(page, pages, true);
     return { addr: WINDOW + page * PAGE, fill };
   }
 
@@ -186,9 +200,9 @@ export class Window {
     if (addr % PAGE !== 0 || !inWindow(addr)) return -ERRNO.EINVAL;
     const page = (addr - WINDOW) / PAGE;
     const pages = Math.min(pageUp(length) / PAGE, WINDOW_SIZE / PAGE - page);
-    if (this.#host.space.held === 0 || pages === 0 || page === 0) return 0;
+    if (!this.#host.space.shares || pages === 0 || page === 0) return 0;
     // The program loses the pages before they can be anyone else's.
-    this.#mark(page, pages, false);
+    this.#give(page, pages, false);
     this.#host.invoke(NR.nuriteo_shared_unmap, [page, pages]);
     return 0;
   }

@@ -16,7 +16,6 @@ import { inWindow } from "./window.ts";
 
 const { at: AT } = SYSCALL_FLAGS;
 const PATH_MAX = 4096;
-const PROT_WRITE = 2;
 
 /** Pages read from a file. */
 export type FileMapping = {
@@ -26,7 +25,6 @@ export type FileMapping = {
   readonly path: Uint8Array;
   /** Where in the file `start` is. */
   readonly offset: number;
-  readonly prot: number;
   /** `MAP_SHARED`. */
   readonly shared: boolean;
   /** The program or a tracer may have changed it: it is no longer what the file holds. */
@@ -43,7 +41,7 @@ const HIGH = 16;
 const FIRST = 32;
 /** More than any program here maps; one past them has no name. */
 const ENTRIES = 1024;
-/** Of a mapping: its two addresses, the offset in the file, where its path is and how long, `PROT_*`, and flags. */
+/** Of a mapping: its two addresses, the offset in the file, where its path is and how long, and flags; each starts a multiple of 8. */
 const ENTRY = 32;
 const PATHS = FIRST + ENTRIES * ENTRY;
 const SHARED = 1;
@@ -63,13 +61,12 @@ function read(host: ElfHost, table: number, index: number): FileMapping {
   const { view, bytes } = host;
   const at = table + FIRST + index * ENTRY;
   const path = table + PATHS + view.getUint32(at + 16, true);
-  const flags = view.getUint32(at + 28, true);
+  const flags = view.getUint32(at + 24, true);
   return {
     start: view.getUint32(at, true),
     end: view.getUint32(at + 4, true),
     offset: view.getFloat64(at + 8, true),
     path: bytes.slice(path, path + view.getUint32(at + 20, true)),
-    prot: view.getUint32(at + 24, true),
     shared: (flags & SHARED) !== 0,
     changed: (flags & CHANGED) !== 0
   };
@@ -103,8 +100,7 @@ function append(host: ElfHost, table: number, mapping: FileMapping): boolean {
   view.setFloat64(at + 8, mapping.offset, true);
   view.setUint32(at + 16, path, true);
   view.setUint32(at + 20, mapping.path.byteLength, true);
-  view.setUint32(at + 24, mapping.prot, true);
-  view.setUint32(at + 28, (mapping.shared ? SHARED : 0) | (mapping.changed ? CHANGED : 0), true);
+  view.setUint32(at + 24, (mapping.shared ? SHARED : 0) | (mapping.changed ? CHANGED : 0), true);
   const [low, high] =
     count === 0 ? [mapping.start, mapping.end] : [LOW, HIGH].map((it) => view.getUint32(table + it, true));
   view.setUint32(table + LOW, Math.min(low ?? 0, mapping.start), true);
@@ -219,12 +215,7 @@ export function forgetFiles(host: ElfHost, addr: number, length: number): void {
   change(host, addr, length, () => undefined);
 }
 
-/** `mprotect` of a range. */
-export function protectFiles(host: ElfHost, addr: number, length: number, prot: number): void {
-  change(host, addr, length, (part) => ({ ...part, prot, changed: part.changed || (prot & PROT_WRITE) !== 0 }));
-}
-
-/** A tracer wrote to a range, whatever its protection. */
+/** The program may write to a range from now on, or a tracer did, whatever its protection. */
 export function changedFiles(host: ElfHost, addr: number, length: number): void {
   change(host, addr - (addr % PAGE), length + (addr % PAGE), (part) => ({ ...part, changed: true }));
 }

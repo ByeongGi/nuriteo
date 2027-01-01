@@ -18,6 +18,7 @@
  *   threads shared         what is written to a shared mapping of a file reaches the file
  *   threads ptrace         a traced child: its calls, registers, memory, signals and fork
  *   threads breakpoint     a traced child stops at breakpoints its parent plants in its code
+ *   threads protect        pages that may be read, written or run, and the faults where they may not
  */
 #ifdef __linux__
 #define _GNU_SOURCE
@@ -4192,6 +4193,320 @@ static int breakpoints(void) {
   close(memory);
   return 0;
 }
+/*
+ * What a program may do with each of its pages. The handler allows what was refused and
+ * returns, and the instruction is made again from the start.
+ */
+static volatile long told_at;
+static volatile int told_code, told_signal, told_times;
+static char *volatile allowed_page;
+static volatile int allowed_as;
+
+static void allows(int signal, siginfo_t *info, void *context) {
+  (void)context;
+  told_at = (long)info->si_addr;
+  told_code = info->si_code;
+  told_signal = signal;
+  told_times += 1;
+  if (allowed_page == NULL || told_times > 9) _exit(99);
+  mprotect(allowed_page, 4096, allowed_as);
+}
+
+static const char *told_as(void) {
+  if (told_signal == SIGSEGV && told_code == SEGV_ACCERR) return "SEGV_ACCERR";
+  if (told_signal == SIGSEGV && told_code == SEGV_MAPERR) return "SEGV_MAPERR";
+  if (told_signal == SIGBUS && told_code == BUS_ADRERR) return "BUS_ADRERR";
+  return "something else";
+}
+
+/* `page` is `now` from here on, and `then` once the handler ran. */
+static void guards(char *page, int now, int then) {
+  mprotect(page, 4096, now);
+  allowed_page = page;
+  allowed_as = then;
+  told_times = 0;
+}
+
+static const int may_read = PROT_READ, may_write = PROT_READ | PROT_WRITE, may_run = PROT_READ | PROT_EXEC;
+
+static char *anonymous(int pages, int prot) {
+  return mmap(NULL, pages * 4096, prot, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+}
+
+/* How a child that does `work` with `page` ends. */
+static const char *ends_by(void (*work)(char *), char *page) {
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    signal(SIGSEGV, SIG_DFL);
+    signal(SIGBUS, SIG_DFL);
+    work(page);
+    _exit(0);
+  }
+  int status;
+  waitpid(child, &status, 0);
+  if (!WIFSIGNALED(status)) return "it does not";
+  return WTERMSIG(status) == SIGSEGV ? "SIGSEGV" : WTERMSIG(status) == SIGBUS ? "SIGBUS" : "another signal";
+}
+
+static void stores_to(char *page) { *(volatile char *)page = 1; }
+
+__attribute__((noinline)) static long descends(long depth) {
+  volatile char room[1024];
+  room[depth % 1024] = (char)depth;
+  return depth < 0 ? room[7] : descends(depth + 1) + room[3];
+}
+
+static void runs_out(char *page) { *(volatile long *)page = descends(1); }
+
+/* A thread whose stack runs out finds the guard below it, on another stack. */
+static char *stack_low;
+static sigjmp_buf out_of_stack;
+
+static void ran_out(int signal, siginfo_t *info, void *context) {
+  (void)signal, (void)context;
+  told_at = (long)info->si_addr;
+  told_code = info->si_code;
+  siglongjmp(out_of_stack, 1);
+}
+
+static void *fills_its_stack(void *arg) {
+  static char other[65536];
+  stack_t stack = {.ss_sp = other, .ss_size = sizeof other};
+  struct sigaction act = {.sa_sigaction = ran_out, .sa_flags = SA_SIGINFO | SA_ONSTACK}, old;
+  pthread_attr_t attr;
+  size_t size;
+  void *low;
+  pthread_getattr_np(pthread_self(), &attr);
+  pthread_attr_getstack(&attr, &low, &size);
+  pthread_attr_destroy(&attr);
+  stack_low = low;
+  sigemptyset(&act.sa_mask);
+  sigaltstack(&stack, NULL);
+  sigaction(SIGSEGV, &act, &old);
+  if (sigsetjmp(out_of_stack, 1) == 0) *(volatile long *)arg = descends(1);
+  sigaction(SIGSEGV, &old, NULL);
+  stack.ss_flags = SS_DISABLE;
+  sigaltstack(&stack, NULL);
+  return NULL;
+}
+
+/* A function that does nothing and returns, as bytes. */
+#if defined(__riscv)
+static const uint32_t returns[] = {0x00008067};
+#elif defined(__aarch64__)
+static const uint32_t returns[] = {0xd65f03c0};
+#else
+static const uint32_t returns[] = {0xc3c3c3c3};
+#endif
+
+static const char *errno_of(long result) {
+  if (result >= 0) return "ok";
+  switch (errno) {
+    case EFAULT: return "EFAULT";
+    case EINVAL: return "EINVAL";
+    case ENOMEM: return "ENOMEM";
+    case EACCES: return "EACCES";
+    default: return "another error";
+  }
+}
+
+/* The access a line of /proc/self/maps says `page` has, until the next question. */
+static const char *shown_as(const char *page) {
+  static char found[5];
+  char line[512];
+  FILE *maps = fopen("/proc/self/maps", "r");
+  strcpy(found, "none");
+  while (maps != NULL && fgets(line, sizeof line, maps) != NULL) {
+    unsigned long from, to;
+    char access[5];
+    if (sscanf(line, "%lx-%lx %4s", &from, &to, access) != 3) continue;
+    if ((unsigned long)page >= from && (unsigned long)page < to) strcpy(found, access);
+  }
+  if (maps != NULL) fclose(maps);
+  return found;
+}
+
+static int protect(void) {
+  struct sigaction act = {.sa_sigaction = allows, .sa_flags = SA_SIGINFO};
+  sigemptyset(&act.sa_mask);
+  sigaction(SIGSEGV, &act, NULL);
+  sigaction(SIGBUS, &act, NULL);
+  char *page = anonymous(4, may_write);
+  long result;
+
+  /* Each width of store, load and atomic instruction. */
+  guards(page, may_read, may_write);
+  *(volatile int *)(page + 12) = 7;
+  printf("a store to a page that is only read: %s at byte %ld, and once it is allowed the page holds %d\n", told_as(),
+         told_at - (long)page, *(volatile int *)(page + 12));
+  int times = 0;
+  guards(page, may_read, may_write);
+  *(volatile char *)(page + 1) = 1;
+  times += told_times;
+  guards(page, may_read, may_write);
+  *(volatile short *)(page + 2) = 2;
+  times += told_times;
+  guards(page, may_read, may_write);
+  *(volatile long *)(page + 16) = 3;
+  times += told_times;
+  guards(page, may_read, may_write);
+  *(volatile float *)(page + 24) = 4;
+  times += told_times;
+  guards(page, may_read, may_write);
+  *(volatile double *)(page + 32) = 5;
+  times += told_times;
+  printf("of 1, 2 and 8 bytes, a float and a double: %d faults, %d %d %ld %g %g\n", times, page[1],
+         *(short *)(page + 2), *(long *)(page + 16), *(float *)(page + 24), *(double *)(page + 32));
+  guards(page, may_read, may_write);
+  int had = atomic_fetch_add((_Atomic int *)(page + 12), 10);
+  printf("an atomic addition: %d fault, it was %d and is %d\n", told_times, had, *(volatile int *)(page + 12));
+  long expected = 3;
+  guards(page, may_read, may_write);
+  int swapped = atomic_compare_exchange_strong((_Atomic long *)(page + 16), &expected, 30);
+  printf("an atomic exchange: %d fault, done: %d, now %ld\n", told_times, swapped, *(volatile long *)(page + 16));
+  guards(page, PROT_NONE, may_read);
+  int held = *(volatile int *)(page + 12);
+  printf("a load of a page with no access: %s at byte %ld, and it still holds %d\n", told_as(), told_at - (long)page,
+         held);
+  guards(page, PROT_NONE, may_read);
+  double wide = *(volatile double *)(page + 32);
+  printf("of a double: %d fault, %g\n", told_times, wide);
+  guards(page, PROT_WRITE, may_read);
+  held = *(volatile int *)(page + 12);
+  printf("a page that may be written may be read: %d faults, %d\n", told_times, held);
+
+  /* One access over the end of a page, the next of which is another thing. */
+  guards(page + 4096, may_read, may_write);
+  mprotect(page, 4096, may_write);
+  long both = 0x1122334455667788;
+  memset(page + 4088, 0, 16);
+  guards(page + 4096, may_read, may_write);
+  *(volatile long __attribute__((aligned(1))) *)(page + 4092) = both;
+  long is;
+  memcpy(&is, page + 4092, 8);
+  printf("a store over the end of a page into one that is only read: %d fault, in the second: %s, whole: %s\n",
+         told_times, told_at >= (long)page + 4096 ? "yes" : "no", is == both ? "yes" : "no");
+
+  /* A loop that ran long before its page was taken. */
+  long sum = 0;
+  told_times = 0;
+  for (int round = 0; round < 200000; round += 1) {
+    if (round == 150000) guards(page, may_read, may_write);
+    *(volatile long *)(page + 64 + round % 8 * 8) = round;
+    sum += *(volatile long *)(page + 64 + round % 8 * 8);
+  }
+  printf("in a loop: %d fault, and the sum is %s\n", told_times, sum == 19999900000 ? "right" : "wrong");
+
+  /* Instructions. */
+  memcpy(page + 8192, returns, sizeof returns);
+  __builtin___clear_cache(page + 8192, page + 8192 + sizeof returns);
+  void (*function)(void) = (void (*)(void))(page + 8192);
+  guards(page + 8192, may_write, may_run);
+  function();
+  printf("a call into a page that is not for running: %s at byte %ld, and then it returned\n", told_as(),
+         told_at - (long)page - 8192);
+  mprotect(page + 8192, 4096, may_read);
+  guards(page + 8192, may_read, may_run);
+  for (int round = 0; round < 50000; round += 1) {
+    function();
+    if (round == 40000) mprotect(page + 8192, 4096, may_read);
+  }
+  printf("taken from a function that ran often: %d faults\n", told_times);
+
+  /* What ends a program. */
+  static const char literal[] = "text";
+  printf("a child that stores to a constant: %s\n", ends_by(stores_to, (char *)literal));
+  mprotect(page, 4096, may_read);
+  printf("to a page its parent made only readable: %s\n", ends_by(stores_to, page));
+  printf("whose stack runs out: %s\n", ends_by(runs_out, page + 4096));
+  pthread_t thread;
+  pthread_create(&thread, NULL, fills_its_stack, page + 4096);
+  pthread_join(thread, NULL);
+  /* Not the code: a guard of glibc's is a mapping with no access or, since 2.42, MADV_GUARD_INSTALL's. */
+  printf("a thread whose stack runs out: a fault below its stack: %s\n",
+         told_at < (long)stack_low && told_at >= (long)stack_low - 4096 ? "yes" : "no");
+
+  /* Calls with memory the program may not use so. */
+  int fd = open("/dev/zero", O_RDONLY);
+  result = read(fd, page, 16);
+  printf("read into a page that is only read: %s\n", errno_of(result));
+  mprotect(page, 4096, PROT_NONE);
+  result = read(fd, page, 16);
+  printf("into one with no access: %s", errno_of(result));
+  int pipe_[2];
+  if (pipe(pipe_) != 0) return 1;
+  result = write(pipe_[1], page, 16);
+  printf(", a write from it: %s", errno_of(result));
+  result = open(page, O_RDONLY);
+  printf(", a name there: %s\n", errno_of(result));
+  mprotect(page, 4096, may_read);
+  struct iovec from = {(char *)literal, 4}, to = {page, 4};
+  result = process_vm_writev(getpid(), &from, 1, &to, 1, 0);
+  printf("process_vm_writev to a page that is only read: %s\n", errno_of(result));
+  int memory = open("/proc/self/mem", O_RDWR);
+  result = pwrite(memory, "done", 4, (off_t)(long)page);
+  printf("/proc/self/mem does: %ld, %.4s\n", result, page);
+  close(memory);
+
+  /* mprotect itself, and what the address space looks like. */
+  /* A C library may round the address, so the kernel is asked itself. */
+  result = syscall(SYS_mprotect, page + 1, 4096, may_read);
+  printf("mprotect of no page's start: %s", errno_of(result));
+  result = mprotect(page, 4096, 0x40);
+  printf(", of no such access: %s", errno_of(result));
+  munmap(page + 12288, 4096);
+  result = mprotect(page + 8192, 8192, may_read);
+  printf(", of what is not all mapped: %s\n", errno_of(result));
+  mprotect(page + 4096, 4096, may_write);
+  mprotect(page + 8192, 4096, may_run);
+  printf("in /proc/self/maps: %s", shown_as(page));
+  printf(" %s", shown_as(page + 4096));
+  printf(" %s", shown_as(page + 8192));
+  printf(" %s", shown_as(page + 12288));
+  /* Some linkers put constants beside the code, where they may be run. */
+  printf(", a constant may be written: %s", shown_as(literal)[1] == 'w' ? "yes" : "no");
+  printf(", code %s", shown_as((const char *)protect));
+  printf(", the stack %s\n", shown_as((const char *)&result));
+  char *moved = mremap(page, 4096, 8 * 4096, MREMAP_MAYMOVE);
+  guards(moved, may_read, may_write);
+  moved[1] = 1;
+  printf("moved by mremap and longer: still only read: %s\n", told_times == 1 ? "yes" : "no");
+  result = read(fd, moved + 4096, 16);
+  printf("and so is what was added: %s\n", errno_of(result));
+
+  /* A file shorter than its mapping. */
+  char name[] = "/tmp/protect-XXXXXX";
+  int file = mkstemp(name);
+  if (write(file, "abc", 3) != 3) return 1;
+  char *of_file = mmap(NULL, 3 * 4096, may_write, MAP_SHARED, file, 0);
+  printf("after the end of a file, on its last page: %d", of_file[4095]);
+  printf(", on the next: %s\n", ends_by(stores_to, of_file + 4096));
+  if (ftruncate(file, 2 * 4096) != 0) return 1;
+  of_file[4096] = 9;
+  printf("the file made longer: %d", of_file[4096]);
+  printf(", and no further: %s\n", ends_by(stores_to, of_file + 8192));
+  int reads = open(name, O_RDONLY);
+  char *seen = mmap(NULL, 4096, may_read, MAP_SHARED, reads, 0);
+  result = mprotect(seen, 4096, may_write);
+  printf("a shared mapping of a file open for reading, made writable: %s\n", errno_of(result));
+  seen = mmap(NULL, 4096, may_read, MAP_PRIVATE, reads, 0);
+  result = mprotect(seen, 4096, may_write);
+  printf("a private one: %s\n", errno_of(result));
+  unlink(name);
+
+  /* A mapping that grows down. */
+  char *room = anonymous(1024, PROT_NONE);
+  munmap(room, 1024 * 4096);
+  char *grows = mmap(room + 1020 * 4096, 4096, may_write,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_GROWSDOWN | MAP_FIXED, -1, 0);
+  told_times = 0;
+  allowed_page = NULL;
+  for (int below = 1; below <= 64; below += 1) grows[-below * 4096] = 1;
+  printf("a mapping that grows down: %d faults\n", told_times);
+  return 0;
+}
+
 #endif
 
 int main(int argc, char **argv) {
@@ -4268,6 +4583,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "calls") == 0) return composed_calls();
   if (strcmp(mode, "caps") == 0) return capabilities();
   if (strcmp(mode, "traps") == 0) return traps();
+  if (strcmp(mode, "protect") == 0) return protect();
   if (strcmp(mode, "waits") == 0) return waits();
   if (strcmp(mode, "machine") == 0) return of_the_machine();
   if (strcmp(mode, "sigio") == 0) return signal_driven();
