@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1416 |
 | 빌드한 것 | 1413 |
-| 통과 | 1127 |
-| 해당 없음 | 202 |
-| 실패 | 67 |
+| 통과 | 1131 |
+| 해당 없음 | 200 |
+| 실패 | 65 |
 | 견주지 않음 | 17 |
 
-해당 없는 것을 빼면 1211개 가운데 1127개(93%)가 통과한다.
+해당 없는 것을 빼면 1213개 가운데 1131개(93%)가 통과한다.
 
 ### 3.1 실패
 
@@ -45,7 +45,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 24 | `c-library` | 커널이 아니라 C 라이브러리(zig의 musl)의 답이다 |
 | 9 | `loop-devices` | loop 장치가 읽기 전용이고 `/sys/block`에 없다 |
 | 4 | `clone-kinds` | 스레드가 아닌 프로세스끼리 메모리를 나누는 `clone`(`CLONE_VM`)이 없고, I/O 문맥과 `SEM_UNDO`도 나누지 않는다 |
-| 3 | `fanotify` | fanotify의 일부가 없다 |
+| 1 | `fanotify` | 한 사용자의 fanotify 그룹과 표시의 수를 막지 않는다(`max_user_groups`) |
 | 5 | `many-processes` | `fork`가 메모리를 복사하므로 프로세스 천 개를 30초 안에 만들지 못한다 |
 | 3 | `device-tmpfs` | 장치의 파일 시스템으로 준 tmpfs가 장치에 아무것도 남기지 않는다. 다시 붙이면 비어 있고, 같은 것을 두 번 붙일 수 있고, 블록의 크기가 `/tmp`와 같다 |
 | 4 | `epoll-perf` | `perf_event_open`의 디스크립터를 epoll이 보지 않고 `EPOLLEXCLUSIVE`가 차례로 깨우지 않는다 |
@@ -68,7 +68,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 수 | 묶음 | 이유 |
 | --: | --- | --- |
 | 9 | `na-calls` | 없는 시스템 콜이다 |
-| 35 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
+| 33 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
 | 39 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
 | 39 | `na-architecture` | 다른 아키텍처의 것이다 |
 | 39 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |

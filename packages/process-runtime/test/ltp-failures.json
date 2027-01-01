@@ -32,7 +32,7 @@
     "every-pid": "asks twice for each of the 4194304 pids there may be, which takes longer than 30 seconds",
     "untouched-pages": "whether a page was touched is not known: one that holds only zeros is told as never touched, and a page that is locked as there, so that `MLOCK_ONFAULT` locks as `mlock` does",
     "long-race": "looks for a race for at least 40 seconds, which is all the time a test is given",
-    "fanotify": "placeholder"
+    "fanotify": "the fanotify groups and marks of a user have no limit: `/proc/sys/fs/fanotify/max_user_groups` is not kept"
   },
   "failures": {
     "bind/bind02": "ports",
