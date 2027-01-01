@@ -219,4 +219,9 @@ fn cachestat_counts_the_pages_of_a_range() {
     assert_eq!(pages(4096, 4096), 1);
     assert_eq!(pages(4095, 2), 2);
     assert_eq!(pages(len(1 << 20), 0), 0);
+    let event = session.ret(FrameBuilder::new(nr::EVENTFD2, 1).arg(0, 0).arg(1, 0));
+    let mut frame = FrameBuilder::new(nr::CACHESTAT, 1);
+    frame.arg(0, event).output(3, 40);
+    let (ret, out) = session.run(&frame);
+    assert_eq!((ret, &out[..8]), (0, &[0; 8][..]), "no file, no pages");
 }

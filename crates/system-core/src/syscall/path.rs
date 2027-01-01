@@ -357,6 +357,10 @@ impl Cx<'_> {
                 return Err(Errno::EINTR);
             }
         }
+        self.vfs.require_followed(node)?;
+        if kept_there && want & MAY_WRITE != 0 && !created {
+            self.copy_up(node)?;
+        }
         let truncate = flags.has(open::O_TRUNC) && !created && attr.kind == FileType::Regular;
         let kind = match (attr.kind, node) {
             (FileType::Directory, _) => FileKind::Directory(node),
@@ -666,7 +670,8 @@ impl Cx<'_> {
             0 | mode::S_IFREG => Kind::File,
             mode::S_IFIFO => Kind::Fifo,
             mode::S_IFSOCK => Kind::Socket,
-            mode::S_IFCHR if cred.can(cap::MKNOD) => {
+            // Anyone may make what overlayfs reads as a name that is gone.
+            mode::S_IFCHR if a.dev == 0 || cred.can(cap::MKNOD) => {
                 Kind::CharDev(DevNumber::decode(u64::from(a.dev)))
             }
             mode::S_IFBLK if cred.can(cap::MKNOD) => {
@@ -881,6 +886,11 @@ impl Cx<'_> {
         {
             return Err(Errno::ENOTEMPTY);
         }
+        let leaves = RenameFlags::Replace(Whiteout::Leave);
+        let leaves = a.flags == leaves || a.flags == RenameFlags::NoReplace(Whiteout::Leave);
+        if leaves && self.vfs.overlay(old_dir.mount).is_some() {
+            return Err(Errno::EINVAL);
+        }
         let (old_name, new_name) = (old_name.to_vec(), new_name.to_vec());
         let now = self.now();
         let cred = self.fs_cred();
@@ -1082,6 +1092,10 @@ impl Cx<'_> {
         let follow = follow_unless(a.flags.has(at::AT_SYMLINK_NOFOLLOW));
         let node = match a.path {
             None if a.dirfd == DirFd::Cwd => return Err(Errno::EFAULT),
+            // Flags are for a name, and there is none.
+            None if a.flags.has(at::AT_SYMLINK_NOFOLLOW) || a.flags.has(at::AT_EMPTY_PATH) => {
+                return Err(Errno::EINVAL);
+            }
             None => self.dirfd_node(a.dirfd, Require::Any)?,
             Some(path) => self.resolve_or_empty(
                 a.dirfd,
@@ -1127,6 +1141,7 @@ impl Cx<'_> {
             mtime: mtime.map(stored),
             ..crate::storage::SetAttr::default()
         };
+        self.vfs.copy_up(id, now)?;
         self.vfs.set_attr(id, set, now);
         let mask = match (atime.is_some(), mtime.is_some()) {
             (true, true) => inotify::IN_ATTRIB,

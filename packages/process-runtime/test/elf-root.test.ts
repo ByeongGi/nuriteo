@@ -24,11 +24,11 @@ import { Winsize } from "../../protocol/src/sys/index.ts";
 import {
   alpineRoot,
   CONTAINER_PACKAGES,
-  COREUTILS_PACKAGES,
   DEBUG_PACKAGES,
   E2FS_PACKAGES,
   GCC_ROOT,
   GIT_PACKAGES,
+  GNU_PACKAGES,
   NAMESPACE_PACKAGES,
   OPENRC_PACKAGES,
   SQUASHFS_PACKAGES,
@@ -89,6 +89,8 @@ chmod 4755 /tmp/who
  * `unshare`, an `nsenter` and an `ip` too, and the other steps are of its programs.
  */
 const NAMESPACE_BIN = "opt/namespaces";
+/** Where GNU's coreutils and tar are, beside those of busybox that the other steps use. */
+const GNU_BIN = "opt/gnu";
 const NAMESPACE_PROGRAM = /^(usr\/bin\/(unshare|nsenter|bwrap)|bin\/(mount|umount|findmnt)|sbin\/ip)$/u;
 
 /** Runs a program on a terminal of its own and prints what comes from there. */
@@ -256,6 +258,73 @@ nsenter -t $there -n sh -c 'ip addr add 10.9.0.2/24 dev inner; ip link set inner
 ${connect("10.9.0.2 80")}
 kill $there; wait
 ls /sys/class/net | xargs
+`;
+
+/**
+ * Two layers of an image, packed and unpacked by tar with a whiteout and an opaque directory in
+ * the upper one, and util-linux's mount to put them together; then files are changed, removed
+ * and moved, and what the upper layer holds is looked at. Linux prints the same.
+ */
+const LAYERS = `export PATH=/${GNU_BIN}:/${NAMESPACE_BIN}:$PATH; exec 2>&1; set -e; mkdir /tmp/ov; cd /tmp/ov
+mkdir -p make/1/etc/conf.d make/1/bin make/1/opt make/2/etc/conf.d make/2/opt one two up work all
+echo one > make/1/etc/name; echo a > make/1/etc/conf.d/a; echo old > make/1/opt/old; echo tool > make/1/bin/tool
+chmod 4755 make/1/bin/tool; ln make/1/bin/tool make/1/bin/again; ln -s name make/1/etc/link; chown 12:34 make/1/opt
+echo b > make/2/etc/conf.d/b; mknod make/2/etc/name c 0 0; echo new > make/2/opt/new
+setfattr -n trusted.overlay.opaque -v y make/2/opt
+T="tar --xattrs --xattrs-include=trusted.*"; $T -C make/1 -c . | $T -C one -xp; $T -C make/2 -c . | $T -C two -xp
+stat -c '%F %t:%T' two/etc/name; mount -t overlay overlay -o lowerdir=two:one all
+find all | sort | xargs; cat all/etc/link || true; touch all/x || true; umount all
+mount -t overlay overlay -o lowerdir=two:one,upperdir=up,workdir=work all
+stat -f -c %T all; findmnt -n -o FSTYPE,SOURCE /tmp/ov/all
+echo three > all/etc/name; cat all/etc/link; echo more >> all/bin/tool; stat -c '%a %h %n' all/bin/tool all/bin/again; cat all/bin/again
+rm -r all/etc/conf.d; mkdir all/etc/conf.d; ls -A all/etc/conf.d | wc -l
+mv all/opt all/moved; ls all/moved; stat -c %u:%g one/opt; ls all
+cp -a all/etc all/copy; diff -r all/etc all/copy && echo same; ln all/etc/name all/hard; stat -c %h all/hard
+find up | sort | xargs stat -c '%F %n'
+umount all; find one two -type f | sort | xargs; cat one/bin/tool
+mount -t overlay overlay -o lowerdir=two:one,upperdir=up,workdir=work all; cat all/etc/name; ls all all/moved | xargs; umount all
+mount -t overlay overlay -o lowerdir=nowhere:one all || echo refused
+cd /; rm -r /tmp/ov
+`;
+const LAYERS_OUTPUT = `character special file 0:0
+all all/bin all/bin/again all/bin/tool all/etc all/etc/conf.d all/etc/conf.d/a all/etc/conf.d/b all/etc/link all/opt all/opt/new
+cat: all/etc/link: No such file or directory
+touch: cannot touch 'all/x': Read-only file system
+overlayfs
+overlay overlay
+three
+4755 1 all/bin/tool
+4755 2 all/bin/again
+tool
+0
+new
+12:34
+bin
+etc
+moved
+same
+2
+directory up
+directory up/bin
+regular file up/bin/tool
+directory up/copy
+directory up/copy/conf.d
+symbolic link up/copy/link
+regular file up/copy/name
+directory up/etc
+directory up/etc/conf.d
+regular file up/etc/name
+regular file up/hard
+directory up/moved
+regular file up/moved/new
+character special file up/opt
+one/bin/again one/bin/tool one/etc/conf.d/a one/etc/name one/opt/old two/etc/conf.d/b two/opt/new
+tool
+three
+all: bin copy etc hard moved all/moved: new
+mount: /tmp/ov/all: special device overlay does not exist.
+       dmesg(1) may have more information after failed mount system call.
+refused
 `;
 
 const HELLO = `#include <math.h>
@@ -445,11 +514,13 @@ try {
       if (!NAMESPACE_PROGRAM.test(entry.path)) return [];
       return [{ ...entry, path: `${NAMESPACE_BIN}/${entry.path.split("/").at(-1)}` }];
     }),
-    // The one program of GNU coreutils: its names are left to busybox's.
-    ...alpineRoot(COREUTILS_PACKAGES).filter(
-      (entry) =>
-        entry.path.startsWith("lib/") || entry.path.startsWith("usr/lib/") || entry.path === "usr/bin/coreutils"
-    )
+    { kind: "dir", path: GNU_BIN, mode: 0o755 } as const,
+    ...alpineRoot(GNU_PACKAGES).flatMap((entry) => {
+      if (/^(usr\/)?lib\//u.test(entry.path)) return [entry];
+      if (!/^(usr\/)?s?bin\//u.test(entry.path) || entry.path === "usr/bin/tar") return [];
+      const path = `${GNU_BIN}/${entry.path.split("/").at(-1)}`;
+      return [entry.kind === "symlink" ? { ...entry, path, target: "coreutils" } : { ...entry, path }];
+    })
   ];
   let started = performance.now();
   await installRoot(root.shell, entries);
@@ -792,7 +863,7 @@ echo first > in
 sleep 1.1; echo second > in; ready second built; kill $(cat pid); cat built
 echo "-- tail"
 echo one > log
-(coreutils --coreutils-prog=tail -F log > followed 2>&1 & echo $! > pid); ready one followed
+(PATH=/${GNU_BIN}:$PATH coreutils --coreutils-prog=tail -F log > followed 2>&1 & echo $! > pid); ready one followed
 echo two >> log; ready two followed; mv log log.1; ready inaccessible followed; echo three > log; ready three followed
 echo four >> log; ready four followed
 kill $(cat pid); cat followed
@@ -1025,6 +1096,12 @@ done; losetup -a | wc -l; true
     `${squashed.repeat(3)}mount: mounting /dev/loop0 on /mnt/img failed: Invalid argument\n0\n`
   );
   console.log("  ok mksquashfs makes images with gzip, zstd and lz4, and mount shows each, read-only");
+
+  started = performance.now();
+  assert.equal(await run(root, ["sh", "-c", LAYERS], "/bin/sh"), LAYERS_OUTPUT);
+  console.log(
+    `  ok layers that tar unpacked are mounted as an overlay, and its changes are as Linux stores them (${Math.round(performance.now() - started)} ms)`
+  );
 
   // ipcs lists what System V IPC holds, by the commands that walk every object; a new IPC
   // namespace has none of it, and ipcrm removes by key.

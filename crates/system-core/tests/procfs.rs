@@ -750,7 +750,7 @@ fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
     );
     assert_eq!(
         text(&mut session, "/proc/filesystems"),
-        "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tcgroup2\nnodev\tdevtmpfs\nnodev\tsockfs\nnodev\tpipefs\nnodev\tmqueue\n\text3\n\text2\n\text4\n\tsquashfs\n"
+        "nodev\tsysfs\nnodev\ttmpfs\nnodev\tproc\nnodev\tcgroup2\nnodev\tdevtmpfs\nnodev\tsockfs\nnodev\tpipefs\nnodev\tmqueue\nnodev\toverlay\n\text3\n\text2\n\text4\n\tsquashfs\n"
     );
     // The interfaces a routing socket tells of, with counters nobody keeps.
     let devices = text(&mut session, "/proc/net/dev");
