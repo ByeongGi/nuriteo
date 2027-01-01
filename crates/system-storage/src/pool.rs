@@ -81,10 +81,32 @@ impl Pool {
 }
 
 /// Bytes taken from a [`Pool`], which go back to it when this is dropped.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Held {
     pool: Pool,
     bytes: u64,
+}
+
+impl Held {
+    /// Takes the same from `pool` instead, whether it is left there or not.
+    pub(crate) fn share(&mut self, pool: &Pool) {
+        let bytes = self.bytes;
+        self.set(0);
+        self.pool = pool.clone();
+        self.set(bytes);
+    }
+
+    /// Whether `bytes` more can be taken.
+    pub(crate) fn has_room(&self, bytes: u64) -> bool {
+        self.pool.left() >= bytes
+    }
+
+    /// Holds `bytes`, which are in memory already, in place of what it held.
+    pub(crate) fn set(&mut self, bytes: u64) {
+        self.pool.give(self.bytes);
+        self.pool.note(bytes);
+        self.bytes = bytes;
+    }
 }
 
 impl Drop for Held {

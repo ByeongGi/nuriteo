@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1416 |
 | 빌드한 것 | 1413 |
-| 통과 | 1089 |
+| 통과 | 1091 |
 | 해당 없음 | 243 |
-| 실패 | 64 |
+| 실패 | 62 |
 | 견주지 않음 | 17 |
 
-해당 없는 것을 빼면 1170개 가운데 1089개(93%)가 통과한다.
+해당 없는 것을 빼면 1170개 가운데 1091개(93%)가 통과한다.
 
 ### 3.1 실패
 
@@ -52,7 +52,6 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 1 | `untouched-pages` | 페이지를 건드렸는지 모른다. `MLOCK_ONFAULT`가 `mlock`과 같다([주소 공간](address-space.md) 9.5) |
 | 1 | `long-race` | 경쟁을 40초 넘게 찾는 테스트인데 테스트 하나에 주는 시간이 40초다 |
 | 1 | `cpu-time` | 시스템 시간을 재지 않는다 |
-| 2 | `fill` | 파일 시스템을 가득 채우는 테스트인데 정해진 크기가 없다 |
 | 1 | `ioctls` | `PROCMAP_QUERY`(매핑의 보호와 파일을 알리는 것)가 없다 |
 | 1 | `every-pid` | 있을 수 있는 pid 4194304개를 두 번씩 물어 30초를 넘긴다 |
 | 1 | `io-uring-buffers` | io_uring의 버퍼 등록이 없다 |
@@ -88,6 +87,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 - **매핑한 파일.** 매핑한 뒤 짧아진 파일의 페이지는 `SIGBUS`다. 공유 매핑이 늘고 옮겨지고 `remap_file_pages`가 있다. 매핑된 memfd의 `F_SEAL_WRITE`는 `EBUSY`이고, 실행 중인 파일을 쓰거나 쓰고 있는 파일을 실행하면 `ETXTBSY`다. `msync(MS_INVALIDATE)`, `SHM_RND`, `SHM_REMAP`, `/proc/self/pagemap`이 있다([주소 공간](address-space.md) 9절).
 - **스케줄링과 `prctl`.** 정책과 우선순위를 자식이 물려받고 `SCHED_RESET_ON_FORK`가 듣는다. 타이머 여유 시간, `PR_SET_THP_DISABLE`, `PR_SET_SECUREBITS`가 있다.
 - **타이머.** `CLOCK_REALTIME_ALARM`과 `CLOCK_BOOTTIME_ALARM`이 있다. 기계가 잠들지 않으므로 이름이 같은 보통 시계와 같게 간다.
+- **가득 찬 파일 시스템.** 메모리에 있는 파일 시스템에 크기가 있고 넘으면 `ENOSPC`다. 전에는 커널이 죽었다([설계](virtual-kernel.md) 6.3절).
 - **파일.** set-group-ID 디렉터리에 만든 것이 그 그룹을 물려받고, `chmod`가 그룹 밖의 사용자에게서 그 비트를 뗀다. `nodev` 마운트의 장치는 열리지 않는다. `/proc`의 파일에 쓰면 커널이 죽던 것을 고쳤다.
 - **그 밖.** `mq_notify`의 `SIGEV_THREAD`, `fork`에 준 네임스페이스 플래그, `MSG_OOB`와 `MSG_ERRQUEUE`, `SO_SNDBUFFORCE`, epoll이 epoll을 보는 깊이의 한도, `vmsplice`와 `splice`가 기다리지 말아야 할 때, `ioctl`이 틀린 디스크립터를 먼저 알리는 것이다.
 - **소켓.** `SO_RCVTIMEO`와 `SO_SNDTIMEO`가 기다리는 호출을 끝낸다. LTP는 이것을 보지 않아 커널의 시험과 `threads waits`가 본다. 시그널로 끊긴 `connect`를 다시 부르면 하던 연결을 이어 기다린다. 받는 쪽의 큐가 차서 기다리던 유닉스 데이터그램은 받는 소켓이 닫히면 `ECONNREFUSED`다. 전에는 끝없이 잤다(`sendmsg02`). `MSG_MORE`, `TCP_CORK`, 멀티캐스트 그룹, `IPV6_ADDRFORM`, `AF_UNSPEC`으로 끊기가 있다.
