@@ -72,7 +72,7 @@ export default async function WorkspaceProjectStudioPage({ params }: Props) {
 async function virtualKernelProps(
   userId: () => Promise<string>,
   projectId: string
-): Promise<{ readonly virtualKernel?: { readonly runtimeOrigin?: string } }> {
+): Promise<{ readonly virtualKernel?: { readonly runtimeOrigin?: string; readonly networkGateway?: boolean } }> {
   if (process.env.NURITEO_VIRTUAL_KERNEL !== "1") return {};
   const setup = virtualKernelSetup();
   if (setup.status === "misconfigured") {
@@ -82,7 +82,9 @@ async function virtualKernelProps(
   if (setup.status !== "ready") return { virtualKernel: {} };
   return {
     virtualKernel: {
-      runtimeOrigin: runtimeOrigin(setup.origin, await runtimeHostLabel(setup.signingKey, await userId(), projectId))
+      runtimeOrigin: runtimeOrigin(setup.origin, await runtimeHostLabel(setup.signingKey, await userId(), projectId)),
+      // Core reads the same variable and decides; this only spares the kernel a way that is not there.
+      networkGateway: process.env.NURITEO_NETWORK_GATEWAY_ENABLED?.toLowerCase() === "true"
     }
   };
 }

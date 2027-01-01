@@ -81,6 +81,7 @@ await import("./runtime/workspace-start.test.ts");
 await import("./runtime/runtime-assets.test.ts");
 await import("./runtime/kernel-workspace-sync.test.ts");
 await import("./runtime/kernel-frame-protocol.test.ts");
+await import("./runtime/network-bridge.test.ts");
 await import("./runtime/runtime-origin-config.test.ts");
 await import("./runtime/kernel-preview-state.test.ts");
 await import("./runtime/kernel-starter.test.ts");

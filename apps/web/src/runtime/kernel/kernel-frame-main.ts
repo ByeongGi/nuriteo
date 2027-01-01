@@ -131,7 +131,8 @@ class Session {
         const workbench = await KernelWorkbench.open({
           assets,
           storage: request.storage === "persistent" ? { kind: "opfs", project: request.project } : { kind: "memory" },
-          ...(request.packageCache === undefined ? {} : { packageCache: request.packageCache })
+          ...(request.packageCache === undefined ? {} : { packageCache: request.packageCache }),
+          ...(request.gateway === undefined ? {} : { gateway: request.gateway })
         });
         this.#workbench = workbench;
         void workbench.died.then((message) => this.#post({ kind: "died", message: message.slice(0, 4000) }));

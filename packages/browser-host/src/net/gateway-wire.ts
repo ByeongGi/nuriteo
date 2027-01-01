@@ -22,6 +22,8 @@ export const GATEWAY_DOWN = "down";
 export const RESOLVER_ADDRESS = "10.0.2.3";
 /** A datagram with its address is at most this long after the header. */
 const MAX_BODY = GATEWAY_CHUNK + 32;
+/** The longest frame, its kind and id included. */
+export const MAX_FRAME = 5 + MAX_BODY;
 
 const KIND = Object.freeze({
   open: 1,
