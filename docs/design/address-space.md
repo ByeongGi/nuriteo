@@ -348,7 +348,7 @@ node packages/process-runtime/test/shared-memory-bench.ts <다른 체크아웃>
 
 - **다른 프로세스의 요청.** 디스크립터를 `fork`나 `SCM_RIGHTS`로 받은 프로세스도 모든 요청을 한다. 메모리는 그 주인의 실행기만 만지므로 커널이 요청을 주인의 스레드 하나에 넘기고(`nuriteo_userfault_ask`, `nuriteo_trace`) 답을 돌려준다. `ptrace`로 메모리를 읽는 길과 같다. 페이지를 기다리는 스레드도, 시스템 콜 도중에 기다리는 스레드도 그 일을 하므로 스레드가 하나인 프로그램도 된다. `UFFDIO_COPY`는 페이지마다 한 번 오간다. 메모리가 없어졌으면(끝났거나 `execve`했으면) `ESRCH`다.
 - **사건.** `EVENT_FORK`, `EVENT_REMAP`, `EVENT_REMOVE`, `EVENT_UNMAP`을 청했으면 그 일을 한 스레드는 누가 소식을 읽을 때까지 기다린다. 읽지 않은 사건이 있는 동안 페이지를 놓는 요청은 `EAGAIN`이다. `fork`의 소식을 읽으면 자식의 메모리를 위한 새 디스크립터를 받고, 자식은 부모의 가드를 물려받는다. `EVENT_FORK`에는 Linux처럼 `CAP_SYS_PTRACE`가 있어야 한다.
-- **공유 메모리.** 이름 없는 공유 메모리, memfd, tmpfs의 파일, System V 세그먼트를 등록한다. 가드는 프로세스마다 따로이고 내용은 함께이므로, 빠진 페이지를 건드렸을 때 다른 프로세스가 쓴 것이 있으면 기다리지 않는다. `MODE_MINOR`는 그때 기다리게 하고 `UFFDIO_CONTINUE`가 쓰게 한다.
+- **공유 메모리.** 이름 없는 공유 메모리, memfd, tmpfs의 파일, System V 세그먼트를 등록한다. 가드는 프로세스마다 따로이고 내용은 함께이므로, 빠진 페이지를 건드렸을 때 다른 프로세스가 쓴 것이 있으면 기다리지 않는다. `MODE_MINOR`는 그때 기다리게 하고 `UFFDIO_CONTINUE`가 쓰게 한다. 기다리기 전과 `UFFDIO_CONTINUE`에서 그 페이지를 파일에서 다시 읽으므로(`refreshPage`, `elf/shared.ts`), 파일에 `write`한 것과 한 프로세스의 다른 매핑에 쓴 것도 보인다. 읽은 것은 워드마다 견주어 그 사이에 쓴 것이 없는 자리에만 놓는다.
 - **쓴 페이지 찾기.** `WP_ASYNC`면 막은 페이지에 처음 쓸 때 아무도 기다리지 않고 가드만 없어진다. `/proc/self/pagemap`의 `PAGEMAP_SCAN`이 가드가 없는 페이지를 쓴 것으로 알리고, `PM_SCAN_WP_MATCHING`이면 다시 막는다(`elf/pagemap.ts`). 먼저 막고 10.2의 장벽을 지난 뒤에 살피므로 그 사이의 쓰기를 놓치지 않는다.
 
 `UFFDIO_API`가 알리는 기능은 huge page의 둘(`MISSING_HUGETLBFS`, `MINOR_HUGETLBFS`)을 뺀 전부다. 다른 비트를 청하면 기능이 없는 Linux처럼 `EINVAL`이다.
@@ -357,7 +357,6 @@ node packages/process-runtime/test/shared-memory-bench.ts <다른 체크아웃>
 
 - **건드렸는지 모른다.** 0만 든 페이지를 빠진 것으로 본다. 0을 써 둔 페이지도 그렇고, 공유 메모리에서 다른 프로세스가 0을 써 둔 페이지도 그렇다(`UFFDIO_CONTINUE`는 `EFAULT`). 알려면 스토어마다 표시해야 한다. 건드린 적 없는 페이지도 `WRITEPROTECT`가 막는다(`WP_UNPOPULATED`를 청한 것과 같다).
 - **다른 프로세스가 페이지를 없애는 것.** 공유 메모리의 한 페이지를 다른 프로세스가 `MADV_REMOVE`로 비워도, 이미 쓰고 있던 프로세스는 기다리지 않고 0을 읽는다. 가드는 제 프로세스의 것만 바꿀 수 있다.
-- **한 프로세스가 같은 파일을 두 번 매핑한 것.** 두 번째 매핑은 사본이라([공유 메모리](shared-memory.md) 6절) 한쪽에 쓴 것이 다른 쪽에서 `UFFDIO_CONTINUE`할 페이지가 되지 않는다. 다른 프로세스가 쓰면 된다.
 - **남의 `pagemap`의 `PAGEMAP_SCAN`은 `EIO`다.** 그 파일을 읽는 것과 같다. `PAGE_IS_SWAPPED`, `PAGE_IS_HUGE`, `PAGE_IS_PFNZERO`, `PAGE_IS_SOFT_DIRTY`는 늘 없다.
 - **쓰기 보호가 있다.** 6.12의 riscv64에는 `PAGEFAULT_FLAG_WP`가 없다. 여기서는 다른 아키텍처와 같이 있다.
 

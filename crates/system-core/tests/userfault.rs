@@ -254,6 +254,18 @@ fn a_child_has_a_file_of_its_own_for_who_follows_its_parent() {
     // The one that forked waits until somebody read of it.
     let waits = rig.submit(rig.main, nr::NURITEO_USERFAULT, &[EVERY, SETTLED, 0, 0, 0]);
     assert_eq!(waits, None);
+    // With no room for the descriptor it is still to be read.
+    let files = |soft: u64| {
+        let mut limit = FrameBuilder::new(nr::PRLIMIT64, 1);
+        let value = [soft.to_le_bytes(), 4096_u64.to_le_bytes()].concat();
+        limit.arg(0, 0).arg(1, 7).input(2, &value).output(3, 16);
+        limit
+    };
+    assert_eq!(common::call(&mut rig.kernel, follower, &files(1)).0, 0);
+    let (ret, _) = common::call(&mut rig.kernel, follower, &read);
+    assert_eq!(ret, errno(Errno::EMFILE));
+    assert_eq!(rig.replies(), []);
+    assert_eq!(common::call(&mut rig.kernel, follower, &files(1024)).0, 0);
     let (ret, out) = common::call(&mut rig.kernel, follower, &read);
     assert_eq!((ret, out[0]), (32, 0x13));
     assert_eq!(rig.replies(), [(rig.main, 0)]);

@@ -404,8 +404,14 @@ impl Cx<'_> {
             let child = match &event {
                 Event::Fork(theirs) => match self.userfault_of_child(theirs) {
                     Ok(fd) => u32::try_from(fd).unwrap_or(0),
-                    Err(errno) if told.is_empty() => return Err(errno.into()),
-                    Err(_) => break,
+                    Err(errno) => {
+                        // Who forked waits until it was read.
+                        of.borrow_mut().put_back(task, event);
+                        if told.is_empty() {
+                            return Err(errno.into());
+                        }
+                        break;
+                    }
                 },
                 _ => 0,
             };

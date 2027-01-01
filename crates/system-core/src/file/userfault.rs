@@ -176,6 +176,11 @@ impl UserFault {
         self.events.pop_front()
     }
 
+    /// It could not be read after all.
+    pub(crate) fn put_back(&mut self, task: TaskId, event: Event) {
+        self.events.push_front((task, event));
+    }
+
     pub(crate) fn event_message(event: &Event, child: u32) -> [u8; MESSAGE] {
         event.message(child)
     }

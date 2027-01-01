@@ -18,7 +18,7 @@ import { dirty } from "./fork.ts";
 import { filesOf } from "./files.ts";
 import type { ElfHost } from "./host.ts";
 import { PAGE, pageUp } from "./page.ts";
-import { fileBehind } from "./shared.ts";
+import { fileBehind, refreshPage } from "./shared.ts";
 import { GUARD, KIND, PROT, RIGHT } from "./rights.ts";
 import type { Rights } from "./rights.ts";
 import { inWindow, WINDOW, WINDOW_SIZE } from "./window.ts";
@@ -138,6 +138,7 @@ export function awaitPage(host: ElfHost, addr: number, right: number, inside: bo
     const guarded = writes && (guards & GUARD.protected) !== 0;
     // The page was put there just now, unless it is not for the page that the access failed.
     if ((guards & GUARD.absent) === 0 && !guarded) return inside || !host.misaligned(addr);
+    if ((guards & GUARD.absent) !== 0 && isShared(host, at)) refreshPage(host, at);
     const how = (guards & GUARD.absent) === 0 ? FLAG.protected : isShared(host, at) && holds(host, at) ? FLAG.minor : 0;
     const flags = (writes ? FLAG.write : 0) | how;
     let answer: number;
@@ -483,6 +484,7 @@ function resume(host: ElfHost, fd: number, fields: DataView): number {
   const protects = (mode & CONTINUE_PROTECTED) !== 0n;
   return place(host, fd, range, (mode & DONTWAKE) !== 0n, told, (at) => {
     if (!isShared(host, at)) return -ERRNO.EINVAL;
+    if ((guardsAt(host, at) & GUARD.absent) !== 0) refreshPage(host, at);
     if (!holds(host, at)) return -ERRNO.EFAULT;
     return host.space.exclusive(() => {
       if ((guardsAt(host, at) & GUARD.absent) === 0) return -ERRNO.EEXIST;

@@ -562,6 +562,8 @@ watched: ok
 shared: fault 0 at 0, it holds f, and where the child wrote c
 watched: ok
 to go on with: fault 4 at 1, a page nobody wrote: EFAULT, this one: 1, again: File exists, it holds m
+read only: ok, fault 4 at 1, it holds Z
+by another mapping: fault 4 at 1, it holds ST
 watched: ok
 written: ok 0-8 3, up to 8
 since: ok, up to 8

@@ -5904,6 +5904,61 @@ static void watch_shared(void) {
   munmap(watched, PAGES * PAGE_BYTES);
 }
 
+/* What is only read of a file, which another writes before the page is there. */
+static void *write_first(void *file) {
+  struct uffd_msg message;
+  next_message(faults_fd, &message);
+  char text[64];
+  event_of(&message, seen_events[0], sizeof text);
+  pwrite(*(int *)file, "Z", 1, PAGE_BYTES);
+  go_on_with(1);
+  return NULL;
+}
+
+/* Another mapping of the same file in the process. */
+static void *write_beside(void *other) {
+  struct uffd_msg message;
+  next_message(faults_fd, &message);
+  event_of(&message, seen_events[0], sizeof seen_events[0]);
+  ((char *)other)[PAGE_BYTES + 1] = 'T';
+  go_on_with(1);
+  return NULL;
+}
+
+static void watch_one_of_two(void) {
+  int fd = syscall(SYS_memfd_create, "twice", 0);
+  ftruncate(fd, PAGES * PAGE_BYTES);
+  watched = mmap(NULL, PAGES * PAGE_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  char *other = mmap(NULL, PAGES * PAGE_BYTES, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  faults_fd = open_faults(UFFD_FEATURE_MINOR_SHMEM);
+  watch(0, PAGES, UFFDIO_REGISTER_MODE_MINOR);
+  other[PAGE_BYTES] = 'S';
+  pthread_t writes;
+  pthread_create(&writes, NULL, write_beside, other);
+  char first = watched[PAGE_BYTES];
+  pthread_join(writes, NULL);
+  printf("by another mapping: %s, it holds %c%c\n", seen_events[0], first, watched[PAGE_BYTES + 1]);
+  close(faults_fd), close(fd);
+  munmap(watched, PAGES * PAGE_BYTES);
+  munmap(other, PAGES * PAGE_BYTES);
+}
+
+static void watch_read_only(void) {
+  int fd = syscall(SYS_memfd_create, "read", 0);
+  ftruncate(fd, PAGES * PAGE_BYTES);
+  watched = mmap(NULL, PAGES * PAGE_BYTES, PROT_READ, MAP_SHARED, fd, 0);
+  faults_fd = open_faults(UFFD_FEATURE_MINOR_SHMEM);
+  printf("read only: %s", named(watch(0, PAGES, UFFDIO_REGISTER_MODE_MINOR)));
+  pwrite(fd, "A", 1, PAGE_BYTES);
+  pthread_t writes;
+  pthread_create(&writes, NULL, write_first, &fd);
+  char there = watched[PAGE_BYTES];
+  pthread_join(writes, NULL);
+  printf(", %s, it holds %c\n", seen_events[0], there);
+  close(faults_fd), close(fd);
+  munmap(watched, PAGES * PAGE_BYTES);
+}
+
 struct scan {
   unsigned long long size, flags, start, end, walk_end, vec, vec_len, max_pages, inverted, mask, anyof, told;
 };
@@ -5982,8 +6037,8 @@ static void wait_in_a_call(void) {
 
 /* All of it, or with a number one part. */
 static int user_follows(const char *which) {
-  void (*const parts[])(void) = {see_from_outside, tell_of_events, tell_of_parts, follow_fork, watch_shared, find_writes, wait_in_a_call};
-  for (int part = 0; part < 7; part++) {
+  void (*const parts[])(void) = {see_from_outside, tell_of_events, tell_of_parts, follow_fork, watch_shared, watch_read_only, watch_one_of_two, find_writes, wait_in_a_call};
+  for (int part = 0; part < 9; part++) {
     if (which == NULL || atoi(which) == part) parts[part]();
     fflush(stdout);
   }

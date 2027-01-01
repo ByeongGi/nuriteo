@@ -291,7 +291,6 @@
     "sysfs/sysfs03": "na-architecture",
     "sysfs/sysfs04": "na-architecture",
     "sysfs/sysfs05": "na-architecture",
-    "userfaultfd/userfaultfd07": "na-features",
     "userns/userns01": "na-library",
     "userns/userns06": "na-library",
     "ustat/ustat01": "na-architecture",
