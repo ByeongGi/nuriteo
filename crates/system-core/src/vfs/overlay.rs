@@ -893,6 +893,9 @@ impl Vfs {
             return;
         }
         overlay.nodes.borrow_mut().forget(id.ino);
+        if node.dir {
+            self.gone_dirs.insert(self.canon(id));
+        }
         self.reap(self.owner(id.mount), vec![id.ino]);
     }
 
