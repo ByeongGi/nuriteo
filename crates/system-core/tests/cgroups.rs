@@ -206,7 +206,7 @@ impl Machine {
         frame.output(0, 256);
         let (ret, out) = call(&mut self.kernel, task, &frame);
         assert!(NuriteoSignal::SIZE <= out.len());
-        ret == 0 && out[..8] == 2_u64.to_le_bytes()
+        ret == 0 && out[..8] == 4_u64.to_le_bytes()
     }
 
     fn runs(&mut self, task: TaskId) -> bool {

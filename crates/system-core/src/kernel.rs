@@ -483,6 +483,7 @@ impl Kernel {
             birth: Birth::default(),
             ns: self.tasks.spaces_of(parent).of_child(),
             fds: FdTable::default(),
+            maps: crate::task::mappings::Mappings::default(),
             joins: None,
             shares_place: false,
             actions: Actions::default(),

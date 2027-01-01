@@ -13,28 +13,32 @@
  * and then two processes see each other's changes only through the file.
  *
  * What Linux does that this does not: what another process writes to the file with `write`
- * never shows in a mapping already made, and a process killed by a signal writes nothing
- * back, so what was stored to a mapping is lost when every process that had it was killed.
+ * shows in a mapping already made only after `msync` with `MS_INVALIDATE`, and a process killed
+ * by a signal writes nothing back, so what was stored to a mapping is lost when every process
+ * that had it was killed.
  *
  * The table of mappings is in a page of the guest's memory that the program was not told of,
- * so every thread has it and a forked child gets its own. Each mapping holds a descriptor of
- * its file, a duplicate the program does not know: one that closes every descriptor it has
- * closes these, and then nothing is written back.
+ * so every thread has it and a forked child gets its own. The kernel has the file of each
+ * (`nuriteo_mapped`), and reads and writes it by the address it is mapped at, so a mapping
+ * outlasts the descriptor it was made from.
  *
  * A System V shared memory segment is such a mapping of the file the kernel keeps for it
- * (`shmat`). A segment attached read-only is in the table too, with no descriptor, so that
- * `shmdt` finds it.
+ * (`shmat`). A segment attached read-only is in the table too, with no copy, so that `shmdt`
+ * finds it.
  */
 import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
-import { ERRNO, SYSCALL_FLAGS } from "../../../protocol/src/syscall-abi.ts";
+import { input } from "../../../protocol/src/kernel-channel/frame.ts";
+import { ERRNO, SYSCALL_FLAGS, SYSCALL_NUMBERS as NR } from "../../../protocol/src/syscall-abi.ts";
+import { MAPPED, filesOf, tellMapped } from "./files.ts";
 import type { ElfHost } from "./host.ts";
+import { KIND } from "./rights.ts";
 import { PAGE, pageUp } from "./space.ts";
-import { WINDOW } from "./window.ts";
+import { FILE_BEHIND, WINDOW, inWindow } from "./window.ts";
 
 const { fcntl: F, open: O } = SYSCALL_FLAGS;
 
 /**
- * The table: a lock, then entries of the address, length, descriptor, copy, file offset,
+ * The table: a lock, then entries of the address, length, whether it is written back, copy, file offset,
  * segment, and whether the two addresses are of the memory processes share, counted from its
  * start.
  */
@@ -42,16 +46,16 @@ const LOCK = 0;
 const FIRST = 32;
 const ENTRY = 32;
 const ENTRIES = (PAGE - FIRST) / ENTRY;
-/** Where the duplicates are put, away from the numbers a program expects to get. */
-const DESCRIPTORS_FROM = 512;
+/** What is read of a file at a time to look for what changed. */
+const CHUNK = 64 * PAGE;
 
 type Entry = {
   readonly at: number;
   addr: number;
   length: number;
-  /** The duplicate descriptor, or -1 for a mapping that is not written back. */
-  fd: number;
-  /** Where the copy is, or 0 with no descriptor. */
+  /** Whether what the program stores goes back to the file. */
+  writable: boolean;
+  /** Where the copy is, or 0 when nothing is written back. */
   copy: number;
   offset: number;
   /** The id of the System V segment attached here, or -1. */
@@ -94,7 +98,7 @@ function withTable<T>(
         at,
         addr: view.getUint32(at, true) + (far ? WINDOW : 0),
         length: view.getUint32(at + 4, true),
-        fd: view.getInt32(at + 8, true),
+        writable: view.getUint32(at + 8, true) !== 0,
         copy: far && copy !== 0 ? copy + WINDOW : copy,
         offset: Number(view.getBigUint64(at + 16, true)),
         segment: view.getInt32(at + 24, true) - 1,
@@ -110,7 +114,7 @@ function withTable<T>(
       const base = entry.far && entry.length !== 0 ? WINDOW : 0;
       view.setUint32(entry.at, entry.addr - base, true);
       view.setUint32(entry.at + 4, entry.length, true);
-      view.setInt32(entry.at + 8, entry.fd, true);
+      view.setUint32(entry.at + 8, entry.writable ? 1 : 0, true);
       view.setUint32(entry.at + 12, entry.copy === 0 ? 0 : entry.copy - base, true);
       view.setBigUint64(entry.at + 16, BigInt(entry.offset), true);
       view.setInt32(entry.at + 24, entry.segment + 1, true);
@@ -123,33 +127,70 @@ function withTable<T>(
   }
 }
 
+/** Whether the page at `addr` is past the end of the file it maps, as far as this process was told. */
+function lost(host: ElfHost, addr: number): boolean {
+  const { machine } = host;
+  const kind = inWindow(addr) ? machine.windowRights.kind((addr - WINDOW) / PAGE) : machine.rights.kind(addr / PAGE);
+  return (kind & KIND.pastEnd) !== 0;
+}
+
+/** The page at `page` of the mapping and its copy, in the process's memory or in the one processes share. */
+function pagesOf(host: ElfHost, entry: Entry, page: number): readonly [now: Uint8Array, was: Uint8Array] {
+  const [bytes, base] = entry.far ? [host.window.bytes, WINDOW] : [host.bytes, 0];
+  const [now, was] = [page - base, entry.copy - base + page - entry.addr];
+  return [bytes.subarray(now, now + PAGE), bytes.subarray(was, was + PAGE)];
+}
+
+const same = (a: Uint8Array, b: Uint8Array): boolean => a.every((byte, index) => byte === b[index]);
+
 /** Writes the pages of `[start, end)` that changed since they were read or last written, up to the file's end. */
 function write(host: ElfHost, entry: Entry, start: number, end: number): void {
-  if (entry.fd < 0) return;
-  // The mapping and its copy, in the process's memory or in the one processes share.
-  const [bytes, base] = entry.far ? [host.window.bytes, WINDOW] : [host.bytes, 0];
-  const size = quiet(() => host.sys.fstat(entry.fd).st_size);
-  if (size === undefined) return;
+  if (!entry.writable) return;
   for (let page = start; page < end; page += PAGE) {
-    const delta = page - entry.addr;
-    const length = Math.min(PAGE, end - page, size - (entry.offset + delta));
-    if (length <= 0) return;
-    const [now, was] = [
-      bytes.subarray(page - base, page - base + length),
-      bytes.subarray(entry.copy - base + delta, entry.copy - base + delta + length)
-    ];
-    if (now.every((byte, index) => byte === was[index])) continue;
+    const [now, was] = pagesOf(host, entry, page);
+    if (same(now, was) || lost(host, page)) continue;
     // A copy: the kernel is given bytes that no thread changes meanwhile.
     const data = now.slice();
-    if (quiet(() => host.sys.pwrite64(entry.fd, data, entry.offset + delta)) === undefined) return;
+    const args = [page, input(data), data.byteLength];
+    const wrote = quiet(() => host.process.raw.invoke(NR.nuriteo_map_write, args, (result) => result.value));
+    if (wrote === undefined) return;
     was.set(data);
+    // The file ends here.
+    if (wrote < PAGE) return;
   }
 }
 
+/** What a shared mapping is besides its file and where it is. */
+export type SharedKind = {
+  /** The id of the System V segment the file is. */
+  readonly segment?: number;
+  /** Whether what the program stores goes back to the file; a segment attached read-only is only recorded. */
+  readonly writable?: boolean;
+  /** An address the file is mapped at, to have that one in place of a descriptor. */
+  readonly behind?: number;
+  /** Where in the memory processes share it is to be. */
+  readonly at?: number;
+};
+
+/** Puts a mapping in the table; false when there is no room. */
+function record(host: ElfHost, entry: Omit<Entry, "at">): boolean {
+  return (
+    withTable(host, true, (_entries, free) => {
+      const found = free();
+      if (found === undefined) return false;
+      Object.assign(found, entry);
+      return true;
+    }) === true
+  );
+}
+
+/** Whether `fd` may be mapped shared for writing: as on Linux, when it is open for reading and writing. */
+const writes = (host: ElfHost, fd: number): boolean => (host.sys.fcntl(fd, F.F_GETFL, 0) & O.O_ACCMODE) === O.O_RDWR;
+
 /**
- * Makes the `length` bytes at `addr`, just read from `fd` at `offset`, a shared mapping of
- * that file; 0, or the error `mmap` fails with. `segment` is the id of the System V segment
- * the file is, and a segment attached read-only (`writable` false) is only recorded.
+ * Makes the `length` bytes at `addr`, just mapped in the process's own memory, a shared mapping
+ * of `fd` from `offset`, and has `fill` read the file there. Returns how many bytes of it the
+ * file has, or the negative errno `mmap` fails with.
  */
 export function mapShared(
   host: ElfHost,
@@ -157,40 +198,31 @@ export function mapShared(
   offset: number,
   addr: number,
   length: number,
-  segment = -1,
-  writable = true
+  fill: (addr: number) => void,
+  { segment = -1, writable = true, behind }: SharedKind = {}
 ): number {
   const size = pageUp(length);
-  const add = (kept: number, copy: number): boolean =>
-    withTable(host, true, (_entries, free) => {
-      const entry = free();
-      if (entry === undefined) return false;
-      Object.assign(entry, { addr, length: size, fd: kept, copy, offset, segment, far: false });
-      return true;
-    }) === true;
-  if (!writable) return add(-1, 0) ? 0 : -ERRNO.ENOMEM;
-  // As on Linux, the file must be open for reading and writing.
-  if ((host.sys.fcntl(fd, F.F_GETFL, 0) & O.O_ACCMODE) !== O.O_RDWR) return -ERRNO.EACCES;
-  const copy = host.space.map(size);
+  if (writable && behind === undefined && !writes(host, fd)) return -ERRNO.EACCES;
+  const copy = writable ? host.space.map(size) : 0;
   if (copy === undefined) return -ERRNO.ENOMEM;
-  const kept =
-    quiet(() => host.sys.fcntl(fd, F.F_DUPFD_CLOEXEC, DESCRIPTORS_FROM)) ??
-    quiet(() => host.sys.fcntl(fd, F.F_DUPFD_CLOEXEC, 0));
-  if (kept === undefined || !add(kept, copy)) {
-    if (kept !== undefined) quiet(() => host.sys.close(kept));
-    host.space.unmap(copy, size);
-    return -ERRNO.ENOMEM;
+  const source = behind === undefined ? fd : FILE_BEHIND;
+  const kind = writable ? MAPPED.writable : MAPPED.readOnly;
+  const there = tellMapped(host, source, offset, addr, size, kind, behind) ?? -ERRNO.ENODEV;
+  if (there >= 0) {
+    fill(addr);
+    if (copy !== 0) host.bytes.copyWithin(copy, addr, addr + size);
+    if (record(host, { addr, length: size, writable, copy, offset, segment, far: false })) return there;
+    host.sys.nuriteo_mapped(-1, addr, size, 0, MAPPED.nothing, 0);
   }
-  host.bytes.copyWithin(copy, addr, addr + size);
-  return 0;
+  if (copy !== 0) host.space.unmap(copy, size);
+  return there < 0 ? there : -ERRNO.ENOMEM;
 }
 
 /**
  * Maps `length` bytes of `fd` from `offset` in the memory processes share, where every process
- * that maps them finds the same pages: their address, a negative errno, or undefined when
- * they cannot be there and the caller maps them in the process's own memory. `fill` reads the
- * file to an address, for the first process to map it. `segment` and `writable` are as for
- * `mapShared`.
+ * that maps them finds the same pages: their address and how many bytes of them the file has, a
+ * negative errno, or undefined when they cannot be there and the caller maps them in the
+ * process's own memory. `fill` reads the file to an address, for the first process to map it.
  */
 export function mapFar(
   host: ElfHost,
@@ -198,47 +230,37 @@ export function mapFar(
   offset: number,
   length: number,
   fill: (addr: number) => void,
-  segment = -1,
-  writable = true
-): number | undefined {
+  { segment = -1, writable = true, behind, at }: SharedKind = {}
+): { readonly addr: number; readonly there: number } | number | undefined {
   if (!host.window.available) return undefined;
-  if (writable && (host.sys.fcntl(fd, F.F_GETFL, 0) & O.O_ACCMODE) !== O.O_RDWR) return -ERRNO.EACCES;
+  if (writable && behind === undefined && !writes(host, fd)) return -ERRNO.EACCES;
   const size = pageUp(length);
-  const got = host.window.mapFile(fd, offset, size);
+  const got = host.window.mapFile(fd, offset, size, {
+    ...(at === undefined ? {} : { at }),
+    ...(behind === undefined ? {} : { behind })
+  });
   if (typeof got === "number") return undefined;
-  const { addr } = got;
-  // What the file held is after the mapping: pages the program was not given.
-  const copy = addr + size;
-  let kept: number | undefined;
+  const { addr, copy } = got;
+  let failed = -ERRNO.ENOMEM;
   try {
-    if (got.fill) {
-      fill(addr);
-      const bytes = host.window.bytes;
-      bytes.copyWithin(copy - WINDOW, addr - WINDOW, addr - WINDOW + size);
-      host.window.ready(addr);
-    }
-    if (writable) {
-      kept =
-        quiet(() => host.sys.fcntl(fd, F.F_DUPFD_CLOEXEC, DESCRIPTORS_FROM)) ??
-        quiet(() => host.sys.fcntl(fd, F.F_DUPFD_CLOEXEC, 0));
-    }
-    const descriptor = kept ?? -1;
-    const added =
-      (!writable || kept !== undefined) &&
-      withTable(host, true, (_entries, free) => {
-        const entry = free();
-        if (entry === undefined) return false;
-        Object.assign(entry, { addr, length: size, fd: descriptor, copy, offset, segment, far: true });
-        return true;
-      }) === true;
-    if (added) return addr;
+    const source = behind === undefined ? fd : FILE_BEHIND;
+    const kind = writable ? MAPPED.writable : MAPPED.readOnly;
+    const there = tellMapped(host, source, offset, addr, size, kind, behind) ?? -ERRNO.ENODEV;
+    if (there >= 0) {
+      if (got.fill) {
+        fill(addr);
+        host.window.bytes.copyWithin(copy - WINDOW, addr - WINDOW, addr - WINDOW + size);
+        host.window.ready(addr);
+      }
+      const entry = { addr, length: size, writable, copy: writable ? copy : 0, offset, segment, far: true };
+      if (record(host, entry)) return { addr, there };
+    } else failed = there;
   } catch (error) {
     host.window.unmap(addr, size);
     throw error;
   }
-  if (kept !== undefined) quiet(() => host.sys.close(kept));
   host.window.unmap(addr, size);
-  return -ERRNO.ENOMEM;
+  return failed;
 }
 
 /** The System V segment attached at `addr` and the length of the attachment, for `shmdt`. */
@@ -250,20 +272,55 @@ export function segmentAt(host: ElfHost, addr: number): { readonly id: number; r
 }
 
 /**
- * The file a shared mapping around `addr` goes back to: the addresses of the mapping, where in
- * the file it starts, the descriptor, and where the copy of what was read is, or 0. Undefined
- * when there is none the runner has a descriptor of.
+ * The shared mapping around `addr` that is written back to its file: its addresses, where in
+ * the file it starts, and where the copy of what was read is. Undefined when there is none.
  */
 export function fileBehind(
   host: ElfHost,
   addr: number
-): { start: number; end: number; offset: number; fd: number; copy: number } | undefined {
+): { start: number; end: number; offset: number; copy: number; segment: number } | undefined {
   return withTable(host, false, (entries) => {
-    const entry = entries.find((other) => addr >= other.addr && addr < other.addr + other.length && other.fd >= 0);
+    const entry = entries.find((other) => addr >= other.addr && addr < other.addr + other.length && other.writable);
     if (entry === undefined) return undefined;
-    const { addr: start, length, offset, fd, copy } = entry;
-    return { start, end: start + length, offset, fd, copy };
+    const { addr: start, length, offset, copy, segment } = entry;
+    return { start, end: start + length, offset, copy, segment };
   });
+}
+
+/** `msync` with `MS_INVALIDATE`: what the file holds now shows in the mappings in `[addr, addr + length)`. */
+export function refreshShared(host: ElfHost, addr: number, length: number): void {
+  const end = addr + pageUp(length);
+  /** Calls `put` with each page of the file mapped in `[from, to)`, filled up with zeros. */
+  const each = (from: number, to: number, put: (page: number, data: Uint8Array) => void): void => {
+    for (let at = from; at < to; at += CHUNK) {
+      const held = quiet(() => host.sys.nuriteo_map_read(at, Math.min(CHUNK, to - at)));
+      if (held === undefined || held.byteLength === 0) return;
+      const pages = new Uint8Array(pageUp(held.byteLength));
+      pages.set(held);
+      for (let done = 0; done < pages.byteLength; done += PAGE) {
+        if (!lost(host, at + done)) put(at + done, pages.subarray(done, done + PAGE));
+      }
+    }
+  };
+  withTable(host, false, (entries) => {
+    for (const entry of entries) {
+      if (!entry.writable) continue;
+      const [from, to] = [Math.max(addr, entry.addr), Math.min(end, entry.addr + entry.length)];
+      each(from, to, (page, data) => {
+        const [now, was] = pagesOf(host, entry, page);
+        // What the program stored was just written back: the file is the newer wherever they differ.
+        if (same(data, was)) return;
+        now.set(data);
+        was.set(data);
+      });
+    }
+  });
+  if (inWindow(addr)) return;
+  for (const { start, end: last, shared, changed } of filesOf(host)) {
+    // One that may be written is in the table above.
+    if (!shared || changed) continue;
+    each(Math.max(addr, start), Math.min(end, last), (page, data) => host.held(page, PAGE).set(data));
+  }
 }
 
 /** `msync`: writes back what changed in `[addr, addr + length)`. */
@@ -286,36 +343,41 @@ export function syncAllShared(host: ElfHost): void {
 
 /**
  * `[addr, addr + length)` is about to be unmapped or mapped over: what changed there is
- * written back, and the mappings lose that part. A mapping cut in two is given up whole.
+ * written back, and the mappings lose that part. Of one cut in two both ends stay, unless the
+ * table has no room for another.
  */
 export function releaseShared(host: ElfHost, addr: number, length: number): void {
   const end = addr + pageUp(length);
   const freed: [number, number][] = [];
-  withTable(host, false, (entries) => {
+  withTable(host, false, (entries, free) => {
     for (const entry of entries) {
       const last = entry.addr + entry.length;
       const [from, to] = [Math.max(addr, entry.addr), Math.min(end, last)];
       if (from >= to) continue;
-      const inside = from > entry.addr && to < last;
-      write(host, entry, inside ? entry.addr : from, inside ? last : to);
+      const other = from > entry.addr && to < last ? free() : undefined;
+      const gone = from > entry.addr && to < last && other === undefined;
+      write(host, entry, gone ? entry.addr : from, gone ? last : to);
       // A copy in the memory processes share goes with the pages, which the kernel takes back.
-      const kept = entry.copy !== 0 && !entry.far;
-      if (inside || (from === entry.addr && to === last)) {
-        if (entry.fd >= 0) quiet(() => host.sys.close(entry.fd));
-        if (kept) freed.push([entry.copy, entry.length]);
+      const lose = (start: number, stop: number): void => {
+        if (entry.copy !== 0 && !entry.far) freed.push([entry.copy + start - entry.addr, stop - start]);
+      };
+      const tail = {
+        ...entry,
+        addr: to,
+        length: last - to,
+        copy: entry.copy === 0 ? 0 : entry.copy + to - entry.addr,
+        offset: entry.offset + to - entry.addr
+      };
+      if (gone || (from === entry.addr && to === last)) {
+        lose(entry.addr, last);
         entry.length = 0;
       } else if (from === entry.addr) {
-        const cut = to - entry.addr;
-        if (kept) freed.push([entry.copy, cut]);
-        Object.assign(entry, {
-          addr: to,
-          length: entry.length - cut,
-          copy: entry.copy === 0 ? 0 : entry.copy + cut,
-          offset: entry.offset + cut
-        });
+        lose(from, to);
+        Object.assign(entry, tail);
       } else {
-        if (kept) freed.push([entry.copy + (from - entry.addr), last - from]);
+        lose(from, to);
         entry.length = from - entry.addr;
+        if (other !== undefined) Object.assign(other, { ...tail, at: other.at });
       }
     }
   });

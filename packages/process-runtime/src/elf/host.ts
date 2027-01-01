@@ -28,14 +28,24 @@ import type { SyncInvoker, Sys } from "../../../protocol/src/sys/index.ts";
 import { dirty, fork, type ChildAsked } from "./fork.ts";
 import type { Cloned } from "./fork.ts";
 import type { FileMapping } from "./files.ts";
-import { changedFiles, filesOf, forgetFiles, noteFile, pathOf } from "./files.ts";
+import { MAPPED, changedFiles, filesOf, forgetFiles, noteFile, pathOf, tellMapped } from "./files.ts";
 import { CPU_STATE, HART_BLOCK, REG } from "./machine.ts";
 import { KIND, PROT, RIGHT } from "./rights.ts";
-import { fileBehind, mapFar, mapShared, releaseShared, segmentAt, syncAllShared, syncShared } from "./shared.ts";
+import {
+  fileBehind,
+  mapFar,
+  mapShared,
+  refreshShared,
+  releaseShared,
+  segmentAt,
+  syncAllShared,
+  syncShared
+} from "./shared.ts";
 import {
   cutShort,
   OWN_DETAILS,
   OWN_MEMORY,
+  OWN_PAGES,
   ownMemory,
   POINT,
   processVm,
@@ -44,7 +54,7 @@ import {
   restarts,
   Tracing
 } from "./trace.ts";
-import { inWindow, Window, WINDOW } from "./window.ts";
+import { FILE_BEHIND, inWindow, Window, WINDOW, WINDOW_SIZE } from "./window.ts";
 import type { Machine } from "./machine.ts";
 import { PAGE, pageDown, pageUp } from "./space.ts";
 import type { Space } from "./space.ts";
@@ -118,6 +128,8 @@ const fail = (errno: number): never => {
 
 /** Bytes one frame carries; buffers are cut to what is left of it. */
 const ROOM = 1 << 19;
+/** The most one call moves (`MAX_RW_COUNT`). */
+const COUNT_MAX = 0x7fff_f000;
 const PATH_MAX = 4096;
 const IOV_MAX = 1024;
 const IOVEC_SIZE = 16;
@@ -270,6 +282,8 @@ const KERNEL_SIGACTION = 32;
 const SIGINFO_SIZE = 128;
 const UC = { stack: 16, sigmask: 40, regs: 176, fp: 432, size: 960 } as const;
 const FRAME_SIZE = SIGINFO_SIZE + UC.size;
+/** What the handler says when `nuriteo_sigtake` has no signal. */
+const OWED = { trace: 1, cut: 2, count: 4 } as const;
 /** `nuriteo_sigtake`'s reply: the handler, its flags and the mask to restore, then the siginfo. */
 const TAKEN = { handler: 0, flags: 8, mask: 16, info: 32, size: 160 } as const;
 
@@ -997,8 +1011,8 @@ export class ElfHost {
       return call(this);
     } catch (error) {
       if (!(error instanceof SyscallError)) throw error;
-      if (error.errno !== OWN_MEMORY && error.errno !== OWN_DETAILS) throw error;
-      return ownMemory(this, nr, error.errno === OWN_DETAILS);
+      if (![OWN_MEMORY, OWN_DETAILS, OWN_PAGES].includes(error.errno)) throw error;
+      return ownMemory(this, nr, error.errno);
     }
   }
 
@@ -1083,13 +1097,13 @@ export class ElfHost {
     for (;;) {
       if (this.tracing.active) this.tracing.at(POINT.check);
       let frameAt = 0;
-      let [owed, framed]: [number, boolean] = [OWED.nothing, true];
+      let [owed, framed] = [0, true];
       const signal = this.#process.raw.invoke(NR.nuriteo_sigtake, [output(TAKEN.size)], (result: CallResult) => {
         const reply = result.outputs[0];
         if (reply === undefined) return 0;
         const head = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
-        // No signal, but a tracer or someone who reads this memory waits for the thread, or the
-        // kernel for what it uses.
+        // No signal, but a tracer or someone who reads this memory waits for the thread, a file
+        // that is mapped was made shorter, or the kernel asks what the program uses.
         if (result.value === 0) owed = Number(head.getBigUint64(TAKEN.handler, true));
         if (result.value <= 0) return 0;
         const handler = head.getBigUint64(TAKEN.handler, true);
@@ -1130,9 +1144,10 @@ export class ElfHost {
       });
       if (!framed) this.#unframed(signal);
       else if (signal !== 0) taken += 1;
-      else if (owed === OWED.count) this.#countMemory();
-      else if (owed !== OWED.nothing) this.tracing.active = true;
-      else return taken;
+      else if (owed === 0) return taken;
+      if ((owed & OWED.cut) !== 0) loseFiles(this);
+      if ((owed & OWED.trace) !== 0) this.tracing.active = true;
+      if ((owed & OWED.count) !== 0) this.#countMemory();
     }
   }
 
@@ -1359,6 +1374,40 @@ const data = (arg: number): Kind => ({ in: { arg } });
 const sockaddr = (arg: number): { readonly in: Size } => ({ in: { arg, most: SOCKADDR_ROOM } });
 const SIGMASK: Kind = { in: SIGSET_SIZE, nullable: true };
 const TIMESPEC: Kind = { in: 16, nullable: true };
+
+/**
+ * A read of more than a frame holds: of a regular file it goes on until it has all there is, as
+ * on Linux, where only the end of the file cuts one short. Of anything else what one frame
+ * brought is what was there to read.
+ */
+function readAll(nr: number, positioned: boolean): Call {
+  const first = positioned ? pass(nr, "i", buffer(2), "u", "l") : pass(nr, "i", buffer(2), "u");
+  return (host) => {
+    const [fd, addr, count] = [host.int(0), host.ptr(1), Math.min(host.count(2), COUNT_MAX)];
+    let done = first(host) ?? 0;
+    if (done < ROOM || count <= ROOM || (host.sys.fstat(fd).st_mode & S_IFMT) !== S_IFREG) return done;
+    while (done < count) {
+      const want = host.reach(addr + done, Math.min(count - done, ROOM), RIGHT.write);
+      if (want === 0) break;
+      const at = positioned ? [host.long(3) + done] : [];
+      let got: number;
+      try {
+        got = host.invoke(
+          nr,
+          [fd, output(want), want, ...at],
+          [{ addr: addr + done, length: want, written: "ret", unit: 1 }]
+        );
+      } catch (error) {
+        // An error after the first frame ends the read with the bytes already there.
+        if (error instanceof SyscallError && error.constructor === SyscallError) break;
+        throw error;
+      }
+      done += got;
+      if (got < want) break;
+    }
+    return done;
+  };
+}
 
 /** A write goes out in as many frames as it takes, stopping at the first one the kernel cut short. */
 function writeAll(nr: number, positioned: boolean): Call {
@@ -2561,12 +2610,28 @@ function loadFile(host: ElfHost, fd: number, offset: number, addr: number, lengt
   return length;
 }
 
-/** Marks the pages of a mapping of `fd` at `addr` that are past the end of the file, which begin after `read` bytes. */
-function markPastEnd(host: ElfHost, fd: number, addr: number, length: number, read: number): void {
-  const [from, end] = [addr + pageUp(read), addr + pageUp(length)];
-  // A device has no end, and what Linux does with one that does is its own affair.
-  if (from >= end || (host.sys.fstat(fd).st_mode & S_IFMT) !== S_IFREG) return;
-  markPages(host, from, end - from, KIND.pastEnd, true);
+/**
+ * Reads the file mapped at `addr`, which the kernel was told of (elf/files.ts), into the
+ * `length` bytes there, and returns how many it has; the rest stays as it is.
+ */
+function loadMapped(host: ElfHost, addr: number, length: number): number {
+  for (let done = 0; done < length;) {
+    const want = Math.min(length - done, ROOM);
+    const got = host.invoke(
+      NR.nuriteo_map_read,
+      [addr + done, output(want), want],
+      [{ addr: addr + done, length: want, written: "ret", unit: 1, filling: true }]
+    );
+    if (got === 0) return done;
+    done += got;
+  }
+  return length;
+}
+
+/** Marks the pages of a mapping at `addr` that are past the end of its file, which has `there` bytes of it. */
+function markPastEnd(host: ElfHost, addr: number, length: number, there: number): void {
+  const [from, end] = [addr + pageUp(there), addr + pageUp(length)];
+  if (from < end) markPages(host, from, end - from, KIND.pastEnd, true);
 }
 
 const markPages = (host: ElfHost, addr: number, length: number, mark: number, on: boolean): void =>
@@ -2578,39 +2643,101 @@ const markPages = (host: ElfHost, addr: number, length: number, mark: number, on
  * are read and this is true.
  */
 function followFile(host: ElfHost, page: number): boolean {
-  const own = fileBehind(host, page);
-  const named = own === undefined ? filesOf(host).find(({ start, end }) => page >= start && page < end) : undefined;
-  let fd = own?.fd ?? -1;
   try {
-    // Of a mapping that is only read there is no descriptor; a file that lost its name is not found.
-    if (named !== undefined) fd = host.sys.openat(AT.AT_FDCWD, named.path, O.O_RDONLY | O.O_CLOEXEC, 0);
-    if (fd < 0) return false;
-    const { start, end, offset } = own ?? named ?? { start: page, end: page, offset: 0 };
-    const last = Math.min(end, start + pageUp(Math.max(0, host.sys.fstat(fd).st_size - offset)));
-    if (page >= last) return false;
-    const fresh = new Uint8Array(PAGE);
-    for (let at = page; at < last; at += PAGE) {
-      const held = host.held(at, PAGE);
-      // Another process may have stored to a page both have since.
-      if (held.some((byte) => byte !== 0)) continue;
-      const bytes = host.sys.pread64(fd, PAGE, offset + at - start);
-      fresh.fill(0);
-      fresh.set(bytes);
-      held.set(fresh);
-      // The copy is no memory of the program's: of shared memory the process does not hold its pages.
-      if (own !== undefined && own.copy !== 0) {
-        const copy = own.copy + at - start;
-        if (inWindow(copy)) host.window.bytes.set(fresh, copy - WINDOW);
-        else host.bytes.set(fresh, copy);
-      }
-    }
-    markPages(host, page, last - page, KIND.pastEnd, false);
-    return true;
+    return inWindow(page) ? followShared(host, page) : followOwn(host, page);
   } catch (error) {
+    // No file is mapped there as far as the kernel knows: what it does not follow does not grow.
     if (error instanceof SyscallError && error.constructor === SyscallError) return false;
     throw error;
-  } finally {
-    if (named !== undefined && fd >= 0) host.sys.close(fd);
+  }
+}
+
+/** `followFile` in the memory processes share, where one of them reads the file for all. */
+function followShared(host: ElfHost, page: number): boolean {
+  const got = host.window.refill(page);
+  if (got === undefined) return false;
+  const { end, from } = got;
+  if (from !== undefined) {
+    const { bytes } = host.window;
+    const behind = fileBehind(host, page);
+    try {
+      for (let at = from; at < end; at += ROOM) {
+        const length = Math.min(ROOM, end - at);
+        // Another thread may unmap it meanwhile, and then the file is not found there.
+        const held = host.sys.nuriteo_map_read(at, length);
+        const to = at - WINDOW;
+        bytes.fill(0, to, to + length);
+        bytes.set(held, to);
+        if (behind !== undefined) bytes.copyWithin(behind.copy - WINDOW + at - behind.start, to, to + length);
+      }
+    } finally {
+      host.window.ready(from);
+    }
+  }
+  host.window.mark(page, end - page, KIND.pastEnd, false);
+  return true;
+}
+
+/** `followFile` in the process's own memory. */
+function followOwn(host: ElfHost, page: number): boolean {
+  const end = host.space.lostFrom(page);
+  const behind = fileBehind(host, page);
+  for (let at = page; at < end;) {
+    const held = host.sys.nuriteo_map_read(at, Math.min(ROOM, end - at));
+    for (let done = 0; done < held.byteLength; done += PAGE) {
+      const data = held.subarray(done, done + PAGE);
+      const start = at + done;
+      host.space.gainPage(start, () => {
+        const copies = behind === undefined ? [start] : [start, behind.copy + start - behind.start];
+        for (const copy of copies) {
+          host.bytes.fill(0, copy, copy + PAGE);
+          host.bytes.set(data, copy);
+        }
+      });
+    }
+    if (held.byteLength < PAGE || held.byteLength % PAGE !== 0) return at > page || held.byteLength > 0;
+    at += held.byteLength;
+  }
+  return true;
+}
+
+/** The bytes of one record of `nuriteo_map_cuts`, and how many are asked for at once. */
+const CUT = 24;
+const CUTS = 64;
+
+/**
+ * Files the program has mapped were made shorter: the rest of the last page each still has is
+ * zeros, and the pages past that are past the end of the file, as when they were mapped so.
+ */
+function loseFiles(host: ElfHost): void {
+  const records = host.sys.nuriteo_map_cuts(CUT * CUTS);
+  const fields = new DataView(records.buffer, records.byteOffset, records.byteLength);
+  const [table, kept] = [filesOf(host), new Map<number, number>()];
+  for (let at = 0; at < records.byteLength; at += CUT) {
+    const [tail, start, end] = [0, 8, 16].map((field) => Number(fields.getBigUint64(at + field, true))) as [
+      number,
+      number,
+      number
+    ];
+    if (inWindow(tail)) {
+      if (start > tail) kept.set(tail, start);
+      host.window.mark(start, end - start, KIND.pastEnd, true);
+      continue;
+    }
+    // A page of a private mapping that the program stored to is its own, and keeps what it has.
+    // Which those are is not known, so it is so for every one that it may store to.
+    const file = table.find((other) => tail >= other.start && tail < other.end);
+    if (start > tail && (file === undefined || file.shared || !file.changed)) kept.set(tail, start);
+    host.space.losePages(start, end);
+  }
+  for (const [tail, start] of kept) {
+    if (!host.mapped(tail, start - tail)) continue;
+    host.held(tail, start - tail).fill(0);
+    const behind = fileBehind(host, tail);
+    if (behind === undefined) continue;
+    const copy = behind.copy + tail - behind.start;
+    const [bytes, base] = inWindow(copy) ? [host.window.bytes, WINDOW] : [host.bytes, 0];
+    bytes.fill(0, copy - base, copy - base + start - tail);
   }
 }
 
@@ -2674,7 +2801,8 @@ function mapMemory(host: ElfHost): number {
   const anonymous = (flags & MAP_ANONYMOUS) !== 0;
   const access = anonymous ? undefined : host.descriptor(fd) & O_ACCMODE;
   // Without MAP_FIXED the address is a hint, which may be anywhere in 64 bits and is not taken.
-  if (fixed && host.machine.high(REG.a0) !== 0) return -ERRNO.ENOMEM;
+  if (fixed && host.machine.high(REG.a0) !== 0 && !inWindow(host.place(0))) return -ERRNO.ENOMEM;
+  if (fixed && host.uint(0) % PAGE !== 0) return -ERRNO.EINVAL;
   const hint = fixed ? host.uint(0) : 0;
   if (length === 0 || offset % PAGE !== 0) return -ERRNO.EINVAL;
   const type = flags & MAP_TYPE;
@@ -2699,24 +2827,32 @@ function mapMemory(host: ElfHost): number {
   const shared = !anonymous && sharing && access === O.O_RDWR && !sealed;
   // Address space kept for later: nothing is written there until `mprotect` gives access.
   const reserved = anonymous && (prot & PROT.all) === 0;
+  // At an address in the window, which the program got there by a shared mapping of it, there is
+  // only what is shared.
+  const chosen = fixed ? host.place(0) : 0;
+  const far = inWindow(chosen);
+  if (far && (!sharing || (flags & MAP_FIXED_NOREPLACE) !== 0)) return -ERRNO.ENOMEM;
   // Shared with no file: what a forked child shares with its parent (elf/window.ts). At an
-  // address the program chose it is the process's own, and a child gets a copy.
-  if (anonymous && sharing && !fixed && !reserved && host.window.available) {
-    const far = host.window.map(length);
-    if (far >= 0) host.window.protect(far, length, prot & PROT.all);
-    return far;
+  // address the program chose outside the window it is the process's own, and a child gets a copy.
+  if (anonymous && sharing && (far || (!fixed && !reserved)) && host.window.available) {
+    if (far) releaseWindow(host, chosen, length);
+    const at = host.window.map(length, { at: chosen });
+    if (at >= 0) host.window.protect(at, length, prot & PROT.all);
+    return at;
   }
   // A file mapped shared for writing is there too, with every process that maps it.
-  if (shared && !fixed) {
-    const fill = (addr: number): void => void loadFile(host, fd, offset, addr, length);
-    const far = mapFar(host, fd, offset, length, fill);
-    if (far !== undefined) {
-      if (far < 0) return far;
-      host.window.protect(far, length, prot & PROT.all);
-      markPastEnd(host, fd, far, length, Math.max(0, host.sys.fstat(fd).st_size - offset));
-      return far;
+  if (shared && (far || !fixed)) {
+    if (far) releaseWindow(host, chosen, length);
+    const fill = (addr: number): void => void loadMapped(host, addr, length);
+    const got = mapFar(host, fd, offset, length, fill, { at: chosen });
+    if (typeof got === "number") return got;
+    if (got !== undefined) {
+      host.window.protect(got.addr, length, prot & PROT.all);
+      markPastEnd(host, got.addr, length, got.there);
+      return got.addr;
     }
   }
+  if (far) return -ERRNO.ENOMEM;
   let at: number | undefined;
   if (fixed) {
     if ((flags & MAP_FIXED_NOREPLACE) !== 0 && !host.space.free(hint, hint + pageUp(length))) return -ERRNO.EEXIST;
@@ -2727,29 +2863,45 @@ function mapMemory(host: ElfHost): number {
   } else at = host.space.map(length, 0, reserved);
   if (at === undefined) return -ERRNO.ENOMEM;
   if (!anonymous) {
-    let read: number;
+    const start = at;
+    const load = (addr: number): void => void loadMapped(host, addr, length);
+    let there: number | undefined;
     try {
-      read = loadFile(host, fd, offset, at, length);
-      const failed = shared ? mapShared(host, fd, offset, at, length) : 0;
-      if (failed !== 0) {
-        host.space.unmap(at, length);
-        return failed;
+      if (shared) there = mapShared(host, fd, offset, start, length, load);
+      else {
+        there = tellMapped(host, fd, offset, start, length, sharing ? MAPPED.readOnly : MAPPED.private);
+        if (there === undefined) {
+          const read = loadFile(host, fd, offset, start, length);
+          // A device has no end, and what Linux does with one that does is its own affair.
+          there = (host.sys.fstat(fd).st_mode & S_IFMT) === S_IFREG ? read : length;
+        } else if (there > 0) load(start);
       }
     } catch (error) {
-      host.space.unmap(at, length);
+      host.space.unmap(start, length);
+      host.sys.nuriteo_mapped(-1, start, pageUp(length), 0, MAPPED.nothing, 0);
       throw error;
     }
+    if (there < 0) {
+      host.space.unmap(start, length);
+      return there;
+    }
     const path = pathOf(host.sys, fd);
-    if (path !== undefined)
-      noteFile(host, { path, start: at, end: at + pageUp(length), offset, shared: sharing, changed: writes });
-    markPastEnd(host, fd, at, length, read);
-    if (sharing && !shared) host.space.mark(at, length, KIND.readOnly, true);
+    if (path === undefined) host.space.noteFilesLost();
+    else noteFile(host, { path, start, end: start + pageUp(length), offset, shared: sharing, changed: writes });
+    markPastEnd(host, start, length, there);
+    if (sharing && !shared) host.space.mark(start, length, KIND.readOnly, true);
   }
   if (growsDown) host.space.mark(at, length, KIND.growsDown, true);
   if (sharing) host.space.mark(at, length, KIND.shared, true);
   // Only now that the file is there may anything use it.
   host.space.protect(at, length, prot & PROT.all);
   return at;
+}
+
+/** What is mapped of the window at `addr` goes: what changed is written back first. */
+function releaseWindow(host: ElfHost, addr: number, length: number): number {
+  releaseShared(host, addr, length);
+  return host.window.unmap(addr, length);
 }
 
 const RLIMIT_DATA = 2;
@@ -2827,23 +2979,116 @@ function protectAs(host: ElfHost, old: number, oldLength: number, at: number, ne
   host.space.assign(end, at + newLength, kind);
 }
 
+/**
+ * Maps the shared file mapping around `old` at `old + from` on, `length` bytes of it, anew: at
+ * `target`, or with 0 where there is room. What the program stored is in the file by then, and
+ * the old mapping stays until the caller lets go of it. Returns the address or a negative errno,
+ * or undefined when no such mapping is there.
+ */
+function mapAgain(host: ElfHost, old: number, length: number, target: number, offset?: number): number | undefined {
+  const behind = fileBehind(host, old);
+  if (behind === undefined) return undefined;
+  syncShared(host, behind.start, behind.end - behind.start);
+  const from = offset ?? behind.offset + old - behind.start;
+  const rights = inWindow(old) ? host.window.kindAt(old) : (host.space.kinds(old, old + PAGE)[0]?.[2] ?? 0);
+  const fill = (addr: number): void => void loadMapped(host, addr, length);
+  const kind = { behind: old, segment: behind.segment };
+  const finish = (at: number, there: number): number => {
+    (inWindow(at) ? host.window : host.space).protect(at, length, rights & PROT.all);
+    markPastEnd(host, at, length, there);
+    return at;
+  };
+  if (target === 0 || inWindow(target)) {
+    const far = mapFar(host, -1, from, length, fill, { ...kind, at: target });
+    if (far !== undefined) return typeof far === "number" ? far : finish(far.addr, far.there);
+    // A segment that another process has too is not taken away from it.
+    if (target !== 0 || behind.segment >= 0) return -ERRNO.ENOMEM;
+  }
+  const at = target === 0 ? host.space.map(length) : host.space.mapAt(target, length) ? target : undefined;
+  if (at === undefined) return -ERRNO.ENOMEM;
+  const there = mapShared(host, -1, from, at, length, fill, kind);
+  if (there < 0) {
+    host.space.unmap(at, length);
+    return there;
+  }
+  const path = host.sys.nuriteo_map_path(at, PATH_MAX);
+  noteFile(host, { path, start: at, end: at + length, offset: from, shared: true, changed: true });
+  host.space.mark(at, length, KIND.shared, true);
+  return finish(at, there);
+}
+
+/** Lets go of `length` bytes at `addr`, wherever they are. */
+function letGo(host: ElfHost, addr: number, length: number): void {
+  if (inWindow(addr)) {
+    releaseWindow(host, addr, length);
+    return;
+  }
+  releaseShared(host, addr, length);
+  host.space.unmap(addr, length);
+  forgetFiles(host, addr, length);
+}
+
+/** The files mapped at the `oldLength` bytes at `old` are so at `at` too, where the first `newLength` of them went. */
+function moveFiles(host: ElfHost, old: number, oldLength: number, at: number, newLength: number): void {
+  const end = old + Math.min(oldLength, newLength);
+  for (const file of filesOf(host)) {
+    const [from, to] = [Math.max(file.start, old), Math.min(file.end, end)];
+    // One that is shared for writing was mapped anew.
+    if (from >= to) continue;
+    const offset = file.offset + from - file.start;
+    const [start, kind] = [at + from - old, file.shared ? MAPPED.readOnly : MAPPED.private];
+    tellMapped(host, FILE_BEHIND, offset, start, to - from, kind, from);
+    noteFile(host, { ...file, start, end: start + to - from, offset });
+  }
+}
+
 /** `mremap` to the address of its fifth argument, over whatever is mapped there. */
 function moveTo(host: ElfHost, old: number, oldLength: number, newLength: number, flags: number): number {
   const target = host.place(4);
   if ((flags & MREMAP_MAYMOVE) === 0 || target % PAGE !== 0) return -ERRNO.EINVAL;
-  if (target + newLength > host.machine.limit) return -ERRNO.EINVAL;
+  const far = inWindow(target);
+  if (far ? target + newLength > WINDOW + WINDOW_SIZE : target + newLength > host.machine.limit) return -ERRNO.EINVAL;
   if (target < old + oldLength && old < target + newLength) return -ERRNO.EINVAL;
-  if (inWindow(old)) return -ERRNO.EINVAL;
-  if (!host.space.has(old, oldLength)) return -ERRNO.EFAULT;
-  releaseShared(host, old, oldLength);
+  if (!host.mapped(old, oldLength)) return -ERRNO.EFAULT;
+  if (fileBehind(host, old) !== undefined) {
+    letGo(host, target, newLength);
+    const at = mapAgain(host, old, newLength, target) ?? -ERRNO.EINVAL;
+    if (at >= 0) letGo(host, old, oldLength);
+    return at;
+  }
+  if (inWindow(old) && far) {
+    letGo(host, target, newLength);
+    return moveShared(host, old, oldLength, newLength, target);
+  }
+  // Memory with no file is shared at the addresses of the window, or is the process's alone.
+  if (inWindow(old) || far) return -ERRNO.EINVAL;
   releaseShared(host, target, newLength);
   if (!host.space.mapAt(target, newLength)) return -ERRNO.ENOMEM;
   host.bytes.copyWithin(target, old, old + Math.min(oldLength, newLength));
   protectAs(host, old, oldLength, target, newLength);
   forgetFiles(host, target, newLength);
+  moveFiles(host, old, oldLength, target, newLength);
   forgetFiles(host, old, oldLength);
   host.space.unmap(old, oldLength);
   return target;
+}
+
+/**
+ * Shared memory with no file moves to `target`, or with 0 to where there is room, when no other
+ * process has it: one that has goes on with the old pages. What it is longer by is past the end
+ * of it, as on Linux.
+ */
+function moveShared(host: ElfHost, old: number, oldLength: number, newLength: number, target: number): number {
+  const kind = host.window.kindAt(old);
+  const at = host.window.map(newLength, { at: target, behind: old });
+  if (at < 0) return -ERRNO.ENOMEM;
+  const { bytes } = host.window;
+  const kept = Math.min(oldLength, newLength);
+  bytes.copyWithin(at - WINDOW, old - WINDOW, old - WINDOW + kept);
+  host.window.protect(at, newLength, kind & PROT.all);
+  markPastEnd(host, at, newLength, kept);
+  host.window.unmap(old, oldLength);
+  return at;
 }
 
 function mremap(host: ElfHost): number {
@@ -2866,24 +3111,22 @@ function remap(host: ElfHost): number {
   const [old, oldLength, newLength, flags] = [host.ptr(0), pageUp(host.count(1)), pageUp(host.count(2)), host.int(3)];
   if (old % PAGE !== 0 || newLength === 0 || (flags & ~(MREMAP_MAYMOVE | MREMAP_FIXED)) !== 0) return -ERRNO.EINVAL;
   if ((flags & MREMAP_FIXED) !== 0) return moveTo(host, old, oldLength, newLength, flags);
-  if (inWindow(old)) {
-    // Shared memory stays where every process that has it finds it: it shrinks, and no more.
-    if (!host.window.holds(old, oldLength)) return -ERRNO.EFAULT;
-    if (newLength > oldLength) return -ERRNO.ENOMEM;
-    if (newLength < oldLength) {
-      releaseShared(host, old + newLength, oldLength - newLength);
-      host.window.unmap(old + newLength, oldLength - newLength);
-    }
-    return old;
-  }
-  if (!host.space.has(old, oldLength)) return -ERRNO.EFAULT;
-  // A shared file mapping that is resized or moved is written back and is the program's own from then on.
-  releaseShared(host, old, oldLength);
+  if (!host.mapped(old, Math.max(oldLength, 1))) return -ERRNO.EFAULT;
+  // With no length a mapping of a shared file is made once more, and nothing else is.
+  if (oldLength === 0 && fileBehind(host, old) === undefined) return -ERRNO.EINVAL;
   if (newLength <= oldLength) {
-    forgetFiles(host, old + newLength, oldLength - newLength);
-    host.space.unmap(old + newLength, oldLength - newLength);
+    if (newLength < oldLength) letGo(host, old + newLength, oldLength - newLength);
     return old;
   }
+  const movable = (flags & MREMAP_MAYMOVE) !== 0;
+  if (fileBehind(host, old) !== undefined) {
+    // The pages of a file are as many as were mapped at once: a longer mapping is another one.
+    if (!movable) return -ERRNO.ENOMEM;
+    const at = mapAgain(host, old, newLength, 0) ?? -ERRNO.ENOMEM;
+    if (at >= 0) letGo(host, old, oldLength);
+    return at;
+  }
+  if (inWindow(old)) return movable ? moveShared(host, old, oldLength, newLength, 0) : -ERRNO.ENOMEM;
   if (host.space.free(old + oldLength, old + newLength) && host.space.mapAt(old + oldLength, newLength - oldLength)) {
     protectAs(host, old, oldLength, old, newLength);
     return old;
@@ -2893,9 +3136,35 @@ function remap(host: ElfHost): number {
   if (at === undefined) return -ERRNO.ENOMEM;
   host.bytes.copyWithin(at, old, old + oldLength);
   protectAs(host, old, oldLength, at, newLength);
+  moveFiles(host, old, oldLength, at, newLength);
   forgetFiles(host, old, oldLength);
   host.space.unmap(old, oldLength);
   return at;
+}
+
+/**
+ * `remap_file_pages`: the pages at an address show another part of the file that is mapped
+ * shared there. Linux too does it by mapping that part anew.
+ */
+function remapFilePages(host: ElfHost): number {
+  const [start, size, offset] = [pageDown(host.place(0)), pageDown(host.count(1)), host.long(3)];
+  if (host.long(2) !== 0) return -ERRNO.EINVAL;
+  if (size === 0 || offset < 0 || offset * PAGE + size > Number.MAX_SAFE_INTEGER) return -ERRNO.EINVAL;
+  const behind = host.mapped(start, size) ? fileBehind(host, start) : undefined;
+  if (behind === undefined || behind.segment >= 0) return -ERRNO.EINVAL;
+  // All of it is of the one file.
+  for (let at = behind.end; at < start + size;) {
+    const next = fileBehind(host, at);
+    if (next === undefined) return -ERRNO.EINVAL;
+    at = next.end;
+  }
+  // Mapped elsewhere first: the file is found by where it is mapped.
+  const beside = mapAgain(host, start, size, 0, offset * PAGE) ?? -ERRNO.EINVAL;
+  if (beside < 0) return beside;
+  letGo(host, start, size);
+  const at = mapAgain(host, beside, size, start) ?? -ERRNO.EINVAL;
+  letGo(host, beside, size);
+  return Math.min(at, 0);
 }
 
 /** The advice Linux knows when it is built without merging equal pages. */
@@ -3448,9 +3717,6 @@ const MEMORY_CALLS: ReadonlySet<number> = new Set([NR.brk, NR.mmap, NR.munmap, N
 const MEMORY_STEP = 64 * 1024;
 /** What is said to be used when that was not counted. */
 const NOT_COUNTED = -1;
-
-/** What `nuriteo_sigtake` has in place of a handler when there is no signal. */
-const OWED = { nothing: 0, trace: 1, count: 2 } as const;
 
 /** The longest `struct landlock_ruleset_attr` taken: a page, as Linux takes. */
 const LANDLOCK_ATTR_MAX = 4096;
@@ -4120,7 +4386,7 @@ function sharedPiecesOf(host: ElfHost): readonly Mapped[] {
   return host.window.kinds.map(([from, to, kind]) => {
     const [start, end] = [from + WINDOW, to + WINDOW];
     const behind = fileBehind(host, start);
-    const path = behind === undefined ? undefined : pathOf(host.sys, behind.fd);
+    const path = behind === undefined ? undefined : host.sys.nuriteo_map_path(start, PATH_MAX);
     const file =
       behind === undefined || path === undefined
         ? undefined
@@ -4389,6 +4655,7 @@ function msync(host: ElfHost): number {
   if (length === 0) return 0;
   if ((flags & MS.INVALIDATE) !== 0 && host.space.lockedWithin(addr, length).length > 0) return -ERRNO.EBUSY;
   syncShared(host, addr, length);
+  if ((flags & MS.INVALIDATE) !== 0) refreshShared(host, addr, length);
   return host.mapped(addr, length) ? 0 : -ERRNO.ENOMEM;
 }
 
@@ -4440,7 +4707,27 @@ function munlockall(host: ElfHost): number {
   return 0;
 }
 
-/** `mincore`: every page of a mapped range is in memory. */
+/**
+ * Which of the pages from `addr` to `end`, all of them mapped, are in memory. Only a page of no
+ * file that holds nothing but zeros and is not locked is told as one that was never touched,
+ * which is what it mostly is.
+ */
+function presence(host: ElfHost, addr: number, end: number): (page: number) => "file" | "memory" | undefined {
+  const files = inWindow(addr) ? [] : filesOf(host);
+  const locked = host.space.lockedWithin(addr, end - addr);
+  return (page) => {
+    const file = inWindow(page)
+      ? fileBehind(host, page) !== undefined
+      : files.some(({ start, end: last }) => page >= start && page < last);
+    if (file) return "file";
+    if (locked.some(([from, to]) => page >= from && page < to)) return "memory";
+    // What is only reserved may be past the memory there is.
+    const held = inWindow(page) ? host.held(page, PAGE) : host.bytes.subarray(page, page + PAGE);
+    return held.every((byte) => byte === 0) ? undefined : "memory";
+  };
+}
+
+/** `mincore`: which pages of a mapped range are in memory. */
 function mincore(host: ElfHost): number {
   const [addr, length] = [host.ptr(0), host.count(1)];
   if (addr % PAGE !== 0) return -ERRNO.EINVAL;
@@ -4449,8 +4736,34 @@ function mincore(host: ElfHost): number {
   if (addr + length > host.machine.limit && !inWindow(addr)) return -ERRNO.ENOMEM;
   const pages = pageUp(length) / PAGE;
   if (!host.mapped(addr, length)) return -ERRNO.ENOMEM;
-  host.span(vector, pages, RIGHT.write).fill(1);
+  const there = host.span(vector, pages, RIGHT.write);
+  const at = presence(host, addr, addr + pages * PAGE);
+  for (let index = 0; index < pages; index += 1) there[index] = at(addr + index * PAGE) === undefined ? 0 : 1;
   return 0;
+}
+
+/** An entry of `/proc/<pid>/pagemap`, its bits for a page that is there and one of a file or shared, and how many there are. */
+const PAGEMAP_ENTRY = 8;
+const PAGEMAP = { present: 1n << 63n, file: 1n << 61n, entries: 2 ** 38 / PAGE } as const;
+
+/**
+ * The `length` bytes at `from` of `/proc/<pid>/pagemap`. The number of the frame a page is in is
+ * 0, as for who may not know it. What is not whole entries is refused.
+ */
+export function pagesOf(host: ElfHost, from: number, length: number): Uint8Array {
+  if (from % PAGEMAP_ENTRY !== 0 || length % PAGEMAP_ENTRY !== 0) throw new SyscallError(NR.read, ERRNO.EINVAL);
+  const first = from / PAGEMAP_ENTRY;
+  const count = Math.max(0, Math.min(length / PAGEMAP_ENTRY, PAGEMAP.entries - first));
+  const entries = new DataView(new ArrayBuffer(count * PAGEMAP_ENTRY));
+  for (let index = 0; index < count; index += 1) {
+    const page = (first + index) * PAGE;
+    if (!host.mapped(page, PAGE)) continue;
+    const held = presence(host, page, page + PAGE)(page);
+    if (held === undefined) continue;
+    const file = held === "file" || inWindow(page);
+    entries.setBigUint64(index * PAGEMAP_ENTRY, PAGEMAP.present | (file ? PAGEMAP.file : 0n), true);
+  }
+  return new Uint8Array(entries.buffer);
 }
 
 /** The versions of the capability calls: the first has one 32-bit set of each kind, the others two. */
@@ -4598,13 +4911,11 @@ function control(host: ElfHost, nr: number, size: number, written: ReadonlyMap<n
   return host.invoke(nr, [host.int(0), command, input(set), set.byteLength, output(size)], outs);
 }
 
-/** Where `shmat` puts a segment of `length` bytes, or the error. */
-function attachAt(host: ElfHost, addr: number, flags: number, length: number): number {
-  const remaps = (flags & IPC.SHM_REMAP) !== 0;
-  if (addr === 0 && !remaps) return host.space.map(length) ?? -ERRNO.ENOMEM;
-  if (addr === 0 || addr % PAGE !== 0 || inWindow(addr)) return -ERRNO.EINVAL;
+/** Where in the process's own memory `shmat` puts a segment of `length` bytes, or the error. */
+function attachAt(host: ElfHost, addr: number, remaps: boolean, length: number): number {
+  if (addr === 0) return host.space.map(length) ?? -ERRNO.ENOMEM;
   if (!remaps && !host.space.free(addr, addr + length)) return -ERRNO.EINVAL;
-  releaseShared(host, addr, length);
+  letGo(host, addr, length);
   return host.space.mapAt(addr, length) ? addr : -ERRNO.ENOMEM;
 }
 
@@ -4615,39 +4926,41 @@ function attachAt(host: ElfHost, addr: number, flags: number, length: number): n
 function shmat(host: ElfHost): number {
   const [id, asked, flags] = [host.int(0), host.place(1), host.int(2)];
   const hint = (flags & IPC.SHM_RND) === 0 ? asked : pageDown(asked);
+  const remaps = (flags & IPC.SHM_REMAP) !== 0;
+  if (hint % PAGE !== 0 || (hint === 0 && (asked !== 0 || remaps))) return -ERRNO.EINVAL;
   const fd = host.invoke(NR.shmat, [id, flags & IPC.SHM_RDONLY]);
   if (fd < 0) return fd;
   let result = -ERRNO.ENOMEM;
   try {
     // What this process changed in its other attachments is in the file before it is read.
     syncAllShared(host);
-    const size = host.sys.fstat(fd).st_size;
-    const length = pageUp(size);
+    const length = pageUp(host.sys.fstat(fd).st_size);
     const writable = (flags & IPC.SHM_RDONLY) === 0;
     const prot = PROT.read | (writable ? PROT.write : 0) | ((flags & IPC.SHM_EXEC) === 0 ? 0 : PROT.exec);
-    // Where the runner chooses the address, every process attached finds the same pages.
-    const unsaid = hint === 0 && (flags & IPC.SHM_REMAP) === 0;
-    const far =
-      unsaid || (inWindow(hint) && hint % PAGE === 0)
-        ? mapFar(host, fd, 0, length, (addr) => void loadFile(host, fd, 0, addr, size), id, writable)
-        : undefined;
-    // A segment is at one address in every process, so one of those may be asked for only as that.
-    if (far !== undefined && far >= 0 && !unsaid && far !== hint) {
-      releaseShared(host, far, length);
-      host.window.unmap(far, length);
-      return (result = -ERRNO.EINVAL);
+    const fill = (addr: number): void => void loadMapped(host, addr, length);
+    const kind = { segment: id, writable };
+    const inside = inWindow(hint);
+    if (inside) {
+      if (!remaps && !host.window.vacant(hint, length)) return (result = -ERRNO.EINVAL);
+      releaseWindow(host, hint, length);
     }
-    const at = far ?? attachAt(host, hint, flags, length);
-    result = at;
-    if (far === undefined && at >= 0) {
-      loadFile(host, fd, 0, at, size);
-      const failed = mapShared(host, fd, 0, at, length, id, writable);
-      if (failed !== 0) {
-        host.space.unmap(at, length);
-        result = failed;
-      }
+    // In the window every process attached finds the same pages, and so at one address.
+    const far = hint === 0 || inside ? mapFar(host, fd, 0, length, fill, { ...kind, at: hint }) : undefined;
+    if (typeof far === "number") return (result = far);
+    if (far !== undefined) {
+      host.window.protect(far.addr, length, prot);
+      return (result = far.addr);
     }
-    if (result >= 0) (far === undefined ? host.space : host.window).protect(result, length, prot);
+    if (inside) return (result = -ERRNO.EINVAL);
+    const at = attachAt(host, hint, remaps, length);
+    if (at < 0) return (result = at);
+    const there = mapShared(host, fd, 0, at, length, fill, kind);
+    if (there < 0) host.space.unmap(at, length);
+    else {
+      host.space.noteFilesLost();
+      host.space.protect(at, length, prot);
+    }
+    result = there < 0 ? there : at;
   } finally {
     host.invoke(NR.close, [fd]);
     if (result < 0) host.invoke(NR.shmdt, [id]);
@@ -4660,9 +4973,7 @@ function shmdt(host: ElfHost): number {
   const addr = host.ptr(0);
   const attached = segmentAt(host, addr);
   if (attached === undefined) return -ERRNO.EINVAL;
-  releaseShared(host, addr, attached.length);
-  if (inWindow(addr)) host.window.unmap(addr, attached.length);
-  else host.space.unmap(addr, attached.length);
+  letGo(host, addr, attached.length);
   return host.invoke(NR.shmdt, [attached.id]);
 }
 
@@ -4977,11 +5288,11 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   ],
   [NR.getdents64, pass(NR.getdents64, "i", buffer(2), "u")],
   [NR.lseek, pass(NR.lseek, "i", "l", "i")],
-  [NR.read, pass(NR.read, "i", buffer(2), "u")],
+  [NR.read, readAll(NR.read, false)],
   [NR.write, writeAll(NR.write, false)],
   [NR.readv, pass(NR.readv, "i", { iov: "out", count: 2 }, "i")],
   [NR.writev, pass(NR.writev, "i", { iov: "in", count: 2 }, "i")],
-  [NR.pread64, pass(NR.pread64, "i", buffer(2), "u", "l")],
+  [NR.pread64, readAll(NR.pread64, true)],
   [NR.pwrite64, writeAll(NR.pwrite64, true)],
   [NR.preadv, pass(NR.preadv, "i", { iov: "out", count: 2 }, "i", "l")],
   [NR.pwritev, pass(NR.pwritev, "i", { iov: "in", count: 2 }, "i", "l")],
@@ -5301,6 +5612,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.mremap, counted(mremap)],
   [NR.mmap, counted(mmap)],
   [NR.mprotect, mprotect],
+  [NR.remap_file_pages, counted(remapFilePages)],
   [NR.msync, msync],
   [NR.mlock, counted(mlock)],
   [NR.munlock, counted(munlock)],
