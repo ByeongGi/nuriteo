@@ -10,7 +10,7 @@ import { SyscallError } from "../../../protocol/src/kernel-channel/index.ts";
 import { ERRNO, SYSCALL_FLAGS, SYSCALL_NUMBERS as NR } from "../../../protocol/src/syscall-abi.ts";
 import { writeCore } from "./core.ts";
 import { changedFiles } from "./files.ts";
-import { mapsOf, openMaps } from "./host.ts";
+import { mapsOf, openMaps, pagesOf } from "./host.ts";
 import type { ElfHost } from "./host.ts";
 import { RIGHT } from "./rights.ts";
 import { PAGE } from "./space.ts";
@@ -215,6 +215,8 @@ const REG_DATA = 13;
 export const OWN_MEMORY = 524;
 /** The same for an open of `smaps`. */
 export const OWN_DETAILS = 525;
+/** And for a read of `pagemap`. */
+export const OWN_PAGES = 526;
 
 const SEEK = { set: 0, current: 1 } as const;
 const POSITIONED: ReadonlySet<number> = new Set([
@@ -228,8 +230,12 @@ const POSITIONED: ReadonlySet<number> = new Set([
 const WRITES: ReadonlySet<number> = new Set([NR.write, NR.writev, NR.pwrite64, NR.pwritev, NR.pwritev2]);
 const PLAIN: ReadonlySet<number> = new Set([NR.read, NR.write, NR.pread64, NR.pwrite64]);
 
-/** Does such a call: opens `maps`, or `smaps` when `detailed`, or moves bytes between a buffer and the place in memory the file is at. */
-export function ownMemory(host: ElfHost, nr: number, detailed: boolean): number {
+/**
+ * Does such a call, which the kernel answered with `what`: opens `maps` or `smaps`, reads
+ * `pagemap`, or moves bytes between a buffer and the place in memory the file is at.
+ */
+export function ownMemory(host: ElfHost, nr: number, what: number): number {
+  const detailed = what === OWN_DETAILS;
   if (nr === NR.openat) return openMaps(host, (host.int(2) & O.O_CLOEXEC) !== 0, detailed);
   if (nr === NR.openat2)
     return openMaps(host, (host.fields(host.ptr(2), 8).getInt32(0, true) & O.O_CLOEXEC) !== 0, detailed);
@@ -245,13 +251,15 @@ export function ownMemory(host: ElfHost, nr: number, detailed: boolean): number 
   let done = 0;
   for (const { addr, length } of wanted) {
     const span = host.span(addr, length, writes ? RIGHT.read : RIGHT.write);
-    const bytes = writes ? undefined : host.tracing.peek(from + done, length);
+    const peek = what === OWN_PAGES ? pagesOf(host, from + done, length) : undefined;
+    const bytes = writes ? undefined : (peek ?? host.tracing.peek(from + done, length));
     if (bytes !== undefined) span.set(bytes);
     const moved = bytes?.byteLength ?? host.tracing.poke(from + done, span.slice());
     done += moved;
     if (moved < length) break;
   }
-  if (done === 0) return wanted.every(({ length }) => length === 0) ? 0 : -ERRNO.EIO;
+  // `pagemap` has an end, where memory has none that is read.
+  if (done === 0) return what === OWN_PAGES || wanted.every(({ length }) => length === 0) ? 0 : -ERRNO.EIO;
   if (given < 0) host.invoke(NR.lseek, [fd, from + done, SEEK.set]);
   return done;
 }

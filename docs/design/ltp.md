@@ -31,31 +31,30 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1416 |
 | 빌드한 것 | 1413 |
-| 통과 | 1066 |
-| 해당 없음 | 255 |
-| 실패 | 78 |
+| 통과 | 1079 |
+| 해당 없음 | 253 |
+| 실패 | 67 |
 | 견주지 않음 | 14 |
 
-해당 없는 것을 빼면 1158개 가운데 1066개(92%)가 통과한다.
+해당 없는 것을 빼면 1160개 가운데 1079개(93%)가 통과한다.
 
 ### 3.1 실패
 
 | 수 | 묶음 | 이유 |
 | --: | --- | --- |
 | 24 | `c-library` | 커널이 아니라 C 라이브러리(zig의 musl)의 답이다 |
-| 10 | `mapped-files` | 파일과 공유 메모리의 매핑이 실행기의 것이다. 늘거나 옮겨지지 않고, `msync`가 파일을 다시 읽지 않고, 매핑한 뒤 짧아진 파일을 모르고, 커널은 봉인하려는 파일이 매핑되어 있는 것을 모른다. pagemap과 `remap_file_pages`가 없고 `mincore`는 모든 페이지가 올라와 있다고 한다 |
 | 9 | `loop-devices` | loop 장치가 읽기 전용이고 `/sys/block`에 없다 |
 | 4 | `clone-kinds` | 스레드가 아닌 프로세스끼리 메모리를 나누는 `clone`(`CLONE_VM`)이 없고, I/O 문맥과 `SEM_UNDO`도 나누지 않는다 |
 | 4 | `fanotify` | fanotify의 일부가 없다 |
 | 5 | `many-processes` | `fork`가 메모리를 복사하므로 프로세스 천 개를 30초 안에 만들지 못한다 |
 | 4 | `epoll-perf` | `perf_event_open`의 디스크립터를 epoll이 보지 않고 `EPOLLEXCLUSIVE`가 차례로 깨우지 않는다 |
 | 2 | `settings` | `/proc/sys`의 값이 없다. 인터페이스의 태그와 콘솔에 보이는 로그의 수준으로, 커널에 따를 것이 없는 값이다 |
-| 1 | `shmat-address` | 세그먼트는 모든 프로세스에서 공유 창의 한 주소에 있다. `shmat`이 창 안의 다른 주소에는 붙이지 않는다 |
+| 1 | `untouched-pages` | 페이지를 건드렸는지 모른다. `MLOCK_ONFAULT`가 `mlock`과 같다([주소 공간](address-space.md) 9.5) |
+| 1 | `long-race` | 경쟁을 40초 넘게 찾는 테스트인데 테스트 하나에 주는 시간이 40초다 |
 | 1 | `cpu-time` | 시스템 시간을 재지 않는다 |
 | 2 | `file-size` | 2 GiB를 넘는 파일을 쓰지 못한다 |
 | 2 | `fill` | 파일 시스템을 가득 채우는 테스트인데 정해진 크기가 없다 |
 | 1 | `ioctls` | `PROCMAP_QUERY`(매핑의 보호와 파일을 알리는 것)가 없다 |
-| 2 | `text-busy` | `ETXTBSY`가 없다 |
 | 1 | `every-pid` | 있을 수 있는 pid 4194304개를 두 번씩 물어 30초를 넘긴다 |
 | 1 | `holes` | 파일에 구멍을 남기지 않는다 |
 | 1 | `io-uring-buffers` | io_uring의 버퍼 등록이 없다 |
@@ -68,7 +67,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 
 | 수 | 묶음 | 이유 |
 | --: | --- | --- |
-| 19 | `na-calls` | 없는 시스템 콜이다 |
+| 17 | `na-calls` | 없는 시스템 콜이다 |
 | 68 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
 | 51 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
 | 38 | `na-architecture` | 다른 아키텍처의 것이다 |
@@ -88,6 +87,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 - **작업 제어.** 부모가 `fork`한 자식의 프로세스 그룹을 정할 수 있다(`setpgid`). 전에는 늘 `EACCES`였다.
 - **System V IPC.** `msgsnd`가 플래그를 엉뚱한 인자에서 읽어 `IPC_NOWAIT`이 듣지 않았다.
 - **메모리.** 페이지마다 읽기, 쓰기, 실행 권한을 지킨다([주소 공간](address-space.md) 8절). 권한이 없는 메모리를 받은 호출은 `EFAULT`이고, Linux가 디스크립터나 개수를 먼저 보는 호출은 그것을 먼저 알린다. `MADV_WIPEONFORK`가 있다. `mmap`, `mprotect`, `mremap`, `msync`, `mincore`가 인자를 Linux처럼 살핀다.
+- **매핑한 파일.** 매핑한 뒤 짧아진 파일의 페이지는 `SIGBUS`다. 공유 매핑이 늘고 옮겨지고 `remap_file_pages`가 있다. 매핑된 memfd의 `F_SEAL_WRITE`는 `EBUSY`이고, 실행 중인 파일을 쓰거나 쓰고 있는 파일을 실행하면 `ETXTBSY`다. `msync(MS_INVALIDATE)`, `SHM_RND`, `SHM_REMAP`, `/proc/self/pagemap`이 있다([주소 공간](address-space.md) 9절).
 - **스케줄링과 `prctl`.** 정책과 우선순위를 자식이 물려받고 `SCHED_RESET_ON_FORK`가 듣는다. 타이머 여유 시간, `PR_SET_THP_DISABLE`, `PR_SET_SECUREBITS`가 있다.
 - **타이머.** `CLOCK_REALTIME_ALARM`과 `CLOCK_BOOTTIME_ALARM`이 있다. 기계가 잠들지 않으므로 이름이 같은 보통 시계와 같게 간다.
 - **파일.** set-group-ID 디렉터리에 만든 것이 그 그룹을 물려받고, `chmod`가 그룹 밖의 사용자에게서 그 비트를 뗀다. `nodev` 마운트의 장치는 열리지 않는다. `/proc`의 파일에 쓰면 커널이 죽던 것을 고쳤다.

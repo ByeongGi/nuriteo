@@ -9,6 +9,7 @@ use crate::file::{FdTable, FileKind};
 use crate::kernel::PROGRAM_PLACEHOLDER;
 use crate::task::caps::cap;
 use crate::task::control::Started;
+use crate::task::mappings::Mappings;
 use crate::task::settings::Setting;
 use crate::task::signal::{Action, SigSet, Signal};
 use crate::task::userns::IdKind;
@@ -97,6 +98,7 @@ impl Cx<'_> {
             birth: Birth::default(),
             ns: self.me().ns.of_child(),
             fds: parent.fds.copy(),
+            maps: Mappings::default(),
             actions: parent.actions.clone(),
             mask: self.me().mask,
             start: self.host.monotonic(),
@@ -297,6 +299,7 @@ impl Cx<'_> {
             birth,
             ns: self.me().ns.of_child(),
             fds: parent.fds.copy(),
+            maps: parent.maps.clone(),
             actions: if flags & CLONE_CLEAR_SIGHAND == 0 {
                 parent.actions.clone()
             } else {
@@ -354,7 +357,7 @@ impl Cx<'_> {
             Ok(()) => {
                 let parent = self.task;
                 self.sys().cloned(parent, task);
-                if self.tasks.trace.is_traced(task) {
+                if self.tasks.trace.is_traced(task) || self.proc().maps.is_cut() {
                     self.sys().settle(pid);
                 }
                 Ok(i64::from(pid.as_u32()))
@@ -484,7 +487,8 @@ impl Cx<'_> {
         let caller = self.task;
         self.sys()
             .execed(caller, main, loaded.image.kind == ImageKind::Elf);
-        // A new program has nothing attached.
+        // A new program has nothing attached, nor mapped.
+        self.forget_mappings(0, u64::MAX);
         let seconds = self.now().tv_sec;
         for file in self.ipc.detach_all(pid, seconds) {
             self.vfs.release(Vnode::Inode(file));
@@ -492,10 +496,8 @@ impl Cx<'_> {
         self.arena_settle();
         let image = self.become_image(loaded);
         // The new runner's channel starts with no signal raised; the kernel's settle raises it again.
-        self.tasks
-            .task_mut(main)
-            .expect("the main task stays")
-            .flagged = false;
+        let entry = self.tasks.task_mut(main).expect("the main task stays");
+        (entry.flagged, entry.raised) = (false, false);
         self.host.stop_process(pid);
         if self.host.start_process(pid, image).is_err() {
             self.sys()
@@ -576,6 +578,13 @@ impl Cx<'_> {
             let mount_flags = self.vfs.mount_entry(attr.mount).flags;
             if mount_flags & crate::abi::statfs::ST_NOEXEC != 0 {
                 return Err(Errno::EACCES);
+            }
+            // One that is open for writing may change under the program: Linux took this check
+            // out in 6.11 and put it back in 6.12.2.
+            if let Vnode::Inode(id) = node
+                && self.vfs.is_written(id)
+            {
+                return Err(Errno::ETXTBSY);
             }
             let head = self.head(node)?;
             let kind = match classify(&head)? {
@@ -658,6 +667,10 @@ impl Cx<'_> {
         drop(process.joins.take());
         let fds = std::mem::take(&mut process.fds);
         let (left, exe) = (process.leave_place(), process.exe.take());
+        let maps = std::mem::take(&mut process.maps);
+        for file in maps.into_files() {
+            self.sys().release(file);
+        }
         if let Some(exe) = exe {
             self.vfs.release(exe);
         }
