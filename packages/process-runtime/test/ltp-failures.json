@@ -44,7 +44,6 @@
     "copy_file_range/copy_file_range02": "copy-range",
     "epoll_ctl/epoll_ctl06": "epoll-perf",
     "epoll_pwait/epoll_pwait06": "epoll-perf",
-    "epoll_wait/epoll_wait10": "epoll-perf",
     "epoll_wait/epoll_wait16": "epoll-perf",
     "fadvise/posix_fadvise02": "c-library",
     "fadvise/posix_fadvise03": "c-library",

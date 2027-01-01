@@ -145,6 +145,10 @@ pub(crate) struct Handed {
     pub(crate) pidfd: i32,
 }
 
+/// How far back in the queue an event looks for one to merge into: Linux looks at 128 of those
+/// that have the same hash.
+const MERGE_MOST: usize = 1024;
+
 #[derive(Debug)]
 pub(crate) struct Fanotify {
     pub(crate) queues: Queues,
@@ -190,9 +194,10 @@ impl Fanotify {
         self.report & REPORT_HANDLES != 0
     }
 
-    /// Queues `event`, and says whether it is in the queue now. One about the same file by the same process as a queued one merges its
-    /// mask into it, unless one is of a directory and the other not, as Linux
-    /// `fanotify_merge` does; a full queue takes one `FAN_Q_OVERFLOW` and drops the rest.
+    /// Queues `event`, and says whether it is in the queue now. One about the same file by the
+    /// same process as one of the last queued merges its mask into it, unless one is of a
+    /// directory and the other not, as Linux `fanotify_merge` does; a full queue takes one
+    /// `FAN_Q_OVERFLOW` and drops the rest.
     pub(crate) fn push(&mut self, event: Event, wakes: &mut Vec<WaitKey>) -> bool {
         let same = |queued: &&mut Event| {
             queued.infos == event.infos
@@ -203,7 +208,7 @@ impl Fanotify {
                 && queued.mask != Q_OVERFLOW
         };
         if event.ask.is_none()
-            && let Some(queued) = self.events.iter_mut().rev().find(same)
+            && let Some(queued) = self.events.iter_mut().rev().take(MERGE_MOST).find(same)
         {
             queued.mask |= event.mask;
             return false;
