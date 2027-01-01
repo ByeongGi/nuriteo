@@ -1,6 +1,5 @@
 {
   "reasons": {
-    "many-regions": "a call that maps or unmaps copies the list of the regions there are, so one that makes the 8192 there may be takes most of the 30 seconds LTP gives it: on a busy machine it does not end",
     "c-library": "the C library's answer, without the kernel: musl 1.2.5 as zig builds it. `posix_fadvise` returns -1, `sigtimedwait` begins again after a signal, the `sched_*` calls it does not have, `fchmod` and `chmod` through `/proc/self/fd`, `readlink` with no room, `realpath` of an unreachable directory, `sbrk`, `pathconf`, `gethostname`, `mq_notify`, `sendmsg` and `recvmmsg`, which use addresses of nothing themselves, `mq_open` of an empty name, `nftw` that reports a file again by another link",
     "ptrace": "pid 1 of the machine is the kernel's own and no program: it cannot be traced",
     "loop-devices": "loop devices are read-only and are not in `/sys/block`: a test that prepares a filesystem on one cannot",
@@ -18,6 +17,8 @@
     "io-uring-buffers": "io_uring registers no buffers",
     "modules": "the test loads a kernel module",
     "timing": "measures how late a wait ends, or how far two readings of a clock are apart, in microseconds: it passes on a machine that does nothing else",
+    "forks-in-time": "has so long for processes it forks, each of which is a worker to start here: 200 ms for one and its wait of 40 ms (`timerfd04`), 30 seconds for two rows of fifty beside two that compute (`waitpid10`), and 40 for eight to a processor that never wait and 15 seconds of sleep (`sendmsg02`)",
+    "late-delete": "sets a timer of 50 ms that repeats, takes two of its signals and deletes it: when a busy machine holds it up for as long, the third has run the handler by then and passes for the first one of the next timer",
     "slow-start": "starts 32 processes at once and gives them ten seconds: enough on a machine that does little else",
     "na-options": "the kernel's configuration (`ltp-kconfig`) says it does not have the option the test is about",
     "na-filesystems": "needs a filesystem that is made and written on a device: ext2, ext4, xfs, btrfs, hugetlbfs, or one that is not tmpfs",
@@ -366,11 +367,14 @@
     "execve/execve05": "slow-start",
     "futex/futex_wait05": "timing",
     "getrusage/getrusage04": "timing",
-    "munmap/munmap04": "many-regions",
     "nanosleep/nanosleep01": "timing",
     "poll/poll02": "timing",
     "prctl/prctl09": "timing",
     "pselect/pselect01": "timing",
-    "select/select02": "timing"
+    "select/select02": "timing",
+    "sendmsg/sendmsg02": "forks-in-time",
+    "timer_settime/timer_settime01": "late-delete",
+    "timerfd/timerfd04": "forks-in-time",
+    "waitpid/waitpid10": "forks-in-time"
   }
 }

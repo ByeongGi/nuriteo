@@ -417,6 +417,7 @@ impl Cx<'_> {
             Syscall::ClockGetres(a) => cx.clock_getres(a.clockid, a.res),
             Syscall::Gettimeofday(a) => cx.gettimeofday(a.tv, a.tz),
             Syscall::NuriteoReadfile(a) => cx.readfile(a),
+            Syscall::NuriteoWritefile(a) => cx.writefile(a),
             Syscall::Pipe2(a) => cx.pipe2(a.pipefd, a.flags),
             Syscall::Eventfd2(a) => cx.eventfd2(a.initval, a.flags),
             Syscall::MqOpen(a) => cx.mq_open(a.name.as_bytes(), a.oflag, a.mode, a.attr),
@@ -638,6 +639,14 @@ impl Cx<'_> {
     /// The wall clock, as programs set it.
     fn now(&self) -> Timespec {
         self.vfs.clock.at(self.host.now())
+    }
+
+    /// The monotonic time at which the wall clock reads `at`, or now if it did. The wall clock
+    /// is read first: what passes between the two readings makes a wait that much late, and a
+    /// wait may end late but never before its time.
+    fn wall_deadline(&self, at: Timespec) -> Timespec {
+        let left = crate::time::remaining(at, self.now());
+        crate::time::add(self.host.monotonic(), left)
     }
 
     fn sys(&mut self) -> Sys<'_> {
@@ -962,6 +971,15 @@ fn count(n: usize) -> i64 {
 
 fn follow_unless(nofollow: bool) -> Follow {
     if nofollow { Follow::No } else { Follow::Yes }
+}
+
+/// How `nuriteo_writefile` opens its file: what was in it goes with the first of its pieces.
+fn writefile_flags(first: bool) -> OpenFlags {
+    let truncate = if first { open::O_TRUNC } else { 0 };
+    OpenFlags::decode(i64::from(
+        open::O_WRONLY | open::O_CREAT | open::O_CLOEXEC | truncate,
+    ))
+    .expect("O_WRONLY with O_CREAT, O_CLOEXEC and O_TRUNC is valid")
 }
 
 /// `O_RDONLY | O_CLOEXEC`: how `nuriteo_readfile` opens its file.
