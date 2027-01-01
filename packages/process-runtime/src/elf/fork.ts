@@ -17,7 +17,7 @@ const { open: O, signal: SIG } = SYSCALL_FLAGS;
 
 const MAGIC = 0x4b52_4f46;
 /** The numbers of the header, eight bytes each, after the magic and the range count. */
-const FIELDS = 16;
+const FIELDS = 17;
 const HEADER = 8 + FIELDS * 8 + 8 + CPU_STATE.size;
 const CHUNK = 1 << 19;
 const EVERY_SIGNAL = (1n << 64n) - 1n;
@@ -148,7 +148,8 @@ export function fork(host: ElfHost, sys: Sys, cloned: ChildAsked & Cloned): numb
     disabled ? 1 : 0,
     space.sharedTable,
     machine.limit,
-    space.fileTable
+    space.fileTable,
+    space.filesLost ? 1 : 0
   ];
   numbers.forEach((value, index) => fields.setBigUint64(8 + index * 8, BigInt(value), true));
   fields.setBigUint64(8 + FIELDS * 8, mask, true);
@@ -263,6 +264,7 @@ export function resume(host: ElfHost, sys: Sys, token: number): void {
   for (const [start, end, kind] of kinds) space.assign(start, end, kind);
   // And the table of the files mapped, which came with the memory.
   if (number(15) !== 0) space.adoptFileTable(number(15));
+  if (number(16) !== 0) space.noteFilesLost();
   // A thread of the parent may have held a table's lock when the memory was copied.
   for (const table of [space.sharedTable, space.fileTable]) {
     if (table !== 0) Atomics.store(machine.words, table / 4, 0);

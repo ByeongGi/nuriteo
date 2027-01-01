@@ -1192,7 +1192,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 279 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 285 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1450,7 +1450,7 @@ export type Sys = {
   nuriteo_fcntl_lock(fd: number, cmd: number, lock: Flock): Flock;
   nuriteo_fork(token: number, flags: number, signal: number, cgroup: number, tids: Uint8Array): number;
   nuriteo_exec(dirfd: number, path: Path, block: SpawnBlock): never;
-  nuriteo_shared_map(fd: number, offset: number, pages: number): number;
+  nuriteo_shared_map(fd: number, offset: number, pages: number, at: number, behind: number): number;
   nuriteo_shared_unmap(page: number, pages: number): void;
   nuriteo_shared_ready(page: number): void;
   nuriteo_fault(signal: number, code: number, addr: number): void;
@@ -1471,6 +1471,12 @@ export type Sys = {
   nuriteo_get_deadline(pid: number): Uint8Array;
   nuriteo_core(len: number): Uint8Array;
   nuriteo_program(): number;
+  nuriteo_shared_refill(page: number): number;
+  nuriteo_mapped(fd: number, addr: number, length: number, offset: number, kind: number, behind: number): number;
+  nuriteo_map_read(addr: number, len: number): Uint8Array;
+  nuriteo_map_write(addr: number, data: Uint8Array): number;
+  nuriteo_map_path(addr: number, len: number): Uint8Array;
+  nuriteo_map_cuts(len: number): Uint8Array;
   nuriteo_keyctl_get(option: number, key: number): { readonly length: number; readonly buf: Uint8Array };
   nuriteo_key_data(data: Uint8Array): void;
   nuriteo_writefile(dirfd: number, path: Path, mode: number, buf: Uint8Array, offset: number): number;
@@ -3341,7 +3347,7 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   ),
   nuriteo_shared_map: spec<Sys["nuriteo_shared_map"]>(
     32774,
-    (_room, [fd, offset, pages]) => [fd, offset, pages],
+    (_room, [fd, offset, pages, at, behind]) => [fd, offset, pages, at, behind],
     (result) => result.value
   ),
   nuriteo_shared_unmap: spec<Sys["nuriteo_shared_unmap"]>(
@@ -3490,6 +3496,55 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (_room) => [],
     (result) => result.value
   ),
+  nuriteo_shared_refill: spec<Sys["nuriteo_shared_refill"]>(
+    32797,
+    (_room, [page]) => [page],
+    (result) => result.value
+  ),
+  nuriteo_mapped: spec<Sys["nuriteo_mapped"]>(
+    32798,
+    (_room, [fd, addr, length, offset, kind, behind]) => [fd, addr, length, offset, kind, behind],
+    (result) => result.value
+  ),
+  nuriteo_map_read: spec<Sys["nuriteo_map_read"]>(
+    32799,
+    (room, [addr, len]) => {
+      const len_ = fit(len, room);
+      return [addr, output(len_), len_];
+    },
+    (result) => written(result, 0)
+  ),
+  nuriteo_map_write: spec<Sys["nuriteo_map_write"]>(
+    32800,
+    (room, [addr, data]) => {
+      const data_ = fitBytes(data, room);
+      return [addr, input(data_), data_.byteLength];
+    },
+    (result) => result.value,
+    {
+      index: 1,
+      rest: ([addr, data], n) => {
+        const left = advanceBytes(data, n);
+        return left === undefined ? undefined : [addr, left];
+      }
+    }
+  ),
+  nuriteo_map_path: spec<Sys["nuriteo_map_path"]>(
+    32801,
+    (room, [addr, len]) => {
+      const len_ = fit(len, room);
+      return [addr, output(len_), len_];
+    },
+    (result) => written(result, 0)
+  ),
+  nuriteo_map_cuts: spec<Sys["nuriteo_map_cuts"]>(
+    32802,
+    (room, [len]) => {
+      const len_ = fit(len, room);
+      return [output(len_), len_];
+    },
+    (result) => written(result, 0)
+  ),
   nuriteo_keyctl_get: spec<Sys["nuriteo_keyctl_get"]>(
     32795,
     (_room, [option, key]) => [option, key, output(1048575), 1048575],
@@ -3504,7 +3559,7 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     () => undefined
   ),
   nuriteo_writefile: spec<Sys["nuriteo_writefile"]>(
-    32797,
+    32803,
     (room, [dirfd, path, mode, buf, offset]) => {
       const path_ = cstring(path);
       const buf_ = fitBytes(buf, room - path_.byteLength);
