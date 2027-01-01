@@ -1,4 +1,5 @@
 /** Loading a riscv64 Linux ELF executable, and its interpreter if it names one, into a `Space`. */
+import { PROT } from "./rights.ts";
 import { PAGE, pageDown, pageUp } from "./space.ts";
 import type { Space } from "./space.ts";
 
@@ -11,6 +12,8 @@ const ET_DYN = 3;
 const PT_LOAD = 1;
 const PT_INTERP = 3;
 const PT_PHDR = 6;
+const PT_GNU_STACK = 0x6474_e551;
+const PF_X = 1;
 /** Where a position-independent executable goes; fixed-address ones link at 0x10000. */
 const PIE_BASE = 0x20_0000;
 
@@ -34,12 +37,12 @@ export type Loaded = {
   readonly interpreter: readonly Part[];
 };
 
-/** Pages read from a file: the address, the end, where in the file they are from, and their `PROT_*`. */
+/** Pages read from a file: the address, the end, where in the file they are from, and whether the program may write them. */
 export type Part = {
   readonly start: number;
   readonly end: number;
   readonly offset: number;
-  readonly prot: number;
+  readonly writable: boolean;
 };
 
 type Header = {
@@ -145,13 +148,25 @@ function place(
     if (filesz > memsz || offset + filesz > file.byteLength) throw new NotRunnable("truncated segment");
     bytes.set(file.subarray(offset, offset + filesz), vaddr + bias);
   }
+  // Between the segments nothing is mapped; of two on one page the later one's access counts.
+  const ordered = [...loads].sort((one, other) => one.vaddr - other.vaddr);
+  let mapped = low;
+  for (const { flags, vaddr, filesz, memsz } of ordered) {
+    const [start, end] = [pageDown(vaddr), pageUp(vaddr + memsz)];
+    if (start > mapped) space.unmap(mapped + bias, start - mapped);
+    mapped = Math.max(mapped, end);
+    const [prot, full] = [protection(flags), pageUp(vaddr + filesz)];
+    space.protect(start + bias, full - start, prot);
+    // The pages that are zeros alone are as the heap's are.
+    if (end > full) space.protect(full + bias, end - full, prot | PROT.read | PROT.write);
+  }
   const files = loads
     .filter(({ filesz }) => filesz > 0)
     .map(({ offset, vaddr, filesz, flags }) => ({
       start: pageDown(vaddr + bias),
       end: pageUp(vaddr + bias + filesz),
       offset: pageDown(offset),
-      prot: protection(flags)
+      writable: (protection(flags) & PROT.write) !== 0
     }));
   return { bias, header: head, parts, end: high + bias, files };
 }
@@ -168,18 +183,22 @@ function interpreterOf(file: Uint8Array, parts: readonly Segment[]): Uint8Array 
 /**
  * Loads `file` and the interpreter it asks for, which `read` fetches by path. The program goes
  * first so a fixed-address one gets its addresses; the interpreter goes wherever `mmap` would
- * put it once `settle` has set the layout from the program's end.
+ * put it once `settle` has set the layout from the program's end, and whether its stack is to
+ * be run, which only a program that says so gets.
  */
 export function load(
   file: Uint8Array,
   memory: () => Uint8Array,
   space: Space,
   read: (path: Uint8Array) => Uint8Array,
-  settle: (end: number) => void
+  settle: (end: number, runsStack: boolean) => void
 ): Loaded {
   const program = place(file, memory, space, () => PIE_BASE);
-  settle(program.end);
   const { bias, header: head, parts } = program;
+  settle(
+    program.end,
+    parts.some(({ type, flags }) => type === PT_GNU_STACK && (flags & PF_X) !== 0)
+  );
   const table = parts.find(({ type }) => type === PT_PHDR);
   const holder = parts.find(
     ({ type, offset, filesz }) => type === PT_LOAD && offset <= head.phoff && head.phoff < offset + filesz

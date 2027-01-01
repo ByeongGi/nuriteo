@@ -3,7 +3,7 @@
  *
  * The interpreter (crates/rv64-emu) decodes every instruction every time. Here a region of the
  * program is decoded once into one wasm function: the registers are locals, a branch is a wasm
- * branch, and a load is a bounds check and a load. An instruction this file has no translation
+ * branch, and a load is a look at what the program may do with the page and a load. An instruction this file has no translation
  * for leaves the function, the interpreter runs that one, and the function is entered again
  * after it; so anything the interpreter runs, a translated program runs too, and gives the
  * same result.
@@ -31,6 +31,8 @@ import { ARENA_PAGES } from "../../../browser-host/src/kernel/cpu-emulator.ts";
 import { EXIT } from "./machine.ts";
 import type { ElfHost } from "./host.ts";
 import type { Machine } from "./machine.ts";
+import { RIGHT } from "./rights.ts";
+import type { Tables } from "./rights.ts";
 import { PAGE } from "./space.ts";
 import type { Space } from "./space.ts";
 import { WINDOW, WINDOW_SIZE } from "./window.ts";
@@ -48,16 +50,13 @@ const ARENA = 1;
 const INDEXED = 0x40;
 
 /** Why a unit returned: to be dispatched again at `pc`, at an `ecall`, or for the interpreter to run the instruction at `pc`. */
-const LEFT = { dispatch: 0, ecall: 1, interpret: 7, chain: 2, sample: 8 } as const;
+const LEFT = { interpret: 0, ecall: 1, chain: 2, dispatch: 3, sample: 8 } as const;
 
 /** Offsets in the `Cpu` struct of crates/rv64-emu/src/lib.rs. */
 const CPU = { x: 0, f: 256, pc: 512, fcsr: 520, executed: 544 } as const;
-const FLOOR = 4096;
-/** What an address in the window is shifted by for the window's number, and for the page's. */
-const WINDOW_BITS = Math.log2(WINDOW_SIZE);
 const PAGE_BITS = Math.log2(PAGE);
-/** The bytes of the set of pages held, as a mask for the offset of one of its 32-bit words. */
-const HELD_WORDS = WINDOW_SIZE / PAGE / 8 - 4;
+/** All bits of an address but those that number its page in the 4 GiB a process's own space may have. */
+const IN_PAGE = ~0xffff_f000n;
 
 /** How far from its seed a unit may reach, and how much it may hold. */
 const WINDOW_BEFORE = 8 * 1024;
@@ -147,7 +146,9 @@ const L = {
   wa: 42,
   wb: 43,
   slot: 44,
-  fa: 45
+  fa: 45,
+  /** And from here one for each group of accesses in a block that may be to shared memory. */
+  near: 46
 } as const;
 
 /** Bytes of a module being written. */
@@ -252,29 +253,20 @@ class Unit {
   count = 0;
   readonly starts: ReadonlyMap<number, number>;
   readonly base: number;
-  readonly size: number;
   touched = 0;
   written = 0;
   readonly reach: Reach;
-  /** Where the set of pages the process holds of the shared memory is (elf/window.ts), or 0. */
-  readonly held: number;
-  /** Where the set of pages the program may not read is (elf/guard.ts), or 0 when it has none. */
-  readonly guard: number;
+  /** Where the rights of the process's own pages and of the window's are in the memory. */
+  readonly tables: Machine["tables"];
+  /** The access of the instruction being written, when it is one, and how many groups a block has at most. */
+  here: Access | undefined;
+  groups = 0;
 
-  constructor(
-    starts: ReadonlyMap<number, number>,
-    base: number,
-    size: number,
-    reach: Reach,
-    held: number,
-    guard: number
-  ) {
+  constructor(starts: ReadonlyMap<number, number>, machine: Machine, reach: Reach) {
     this.starts = starts;
-    this.base = base;
-    this.size = size;
+    this.base = machine.base;
     this.reach = reach;
-    this.held = held;
-    this.guard = guard;
+    this.tables = machine.tables;
     // And the idle loop's.
     this.count = starts.size + 1;
   }
@@ -329,6 +321,17 @@ class Unit {
     return this.op(0x04, type);
   }
 
+  block(): this {
+    this.depth += 1;
+    return this.op(0x02, VOID);
+  }
+
+  /** Goes to the end of the block `out` blocks out, or with `conditional` when what is popped is not zero. */
+  br(out: number, conditional = false): this {
+    this.code.byte(conditional ? 0x0d : 0x0c).u32(out);
+    return this;
+  }
+
   else(): this {
     return this.op(0x05);
   }
@@ -352,7 +355,8 @@ class Unit {
 
   /** Leaves the function with `pc` in the local and `code` for the caller. */
   leave(code: number): this {
-    this.const32(code).set(L.code);
+    // What the local is from the start needs no saying, and is the most frequent way out to be written.
+    if (code !== LEFT.interpret) this.const32(code).set(L.code);
     // Past the blocks still open, the dispatch loop, and out of the exit block.
     this.code.byte(0x0c).u32(this.count - 1 - this.index + this.depth + 1);
     return this;
@@ -400,82 +404,99 @@ class Unit {
     return this.end().leave(LEFT.chain);
   }
 
+  get #access(): Access {
+    if (this.here === undefined) throw new Error("this instruction is no access");
+    return this.here;
+  }
+
   /**
-   * Leaves `rs1 + imm` in the address local and writes the access for `width` bytes there:
-   * `near` when they are all inside the guest's memory, `far` when they are of shared memory
-   * the process holds. When they are neither, the code written leaves the function for the
-   * interpreter, so that it reports the fault.
+   * Writes a load or store: `near` in the process's own memory, `far` in shared memory. Before
+   * the first access of a group it writes the look at the rights of the pages the group is on,
+   * and when the program lacks one the code leaves for the interpreter with nothing of the group
+   * done, which then does what may be done and reports the fault.
    */
-  access(
-    insn: { readonly pc: number },
-    base: number,
-    offset: number,
-    width: number,
-    near: () => void,
-    far: () => void
-  ): this {
-    this.x(base).const64(offset).op(0x7c).tee(L.addr);
-    this.const64(FLOOR)
-      .op(0x7d)
-      .const64(this.size - FLOOR - width)
-      .op(0x56);
-    this.if();
+  access(insn: { readonly pc: number }, near: () => void, far: () => void): this {
+    const access = this.#access;
+    const { group } = access;
+    if (group.first === insn.pc) this.#look(insn, access);
     if (this.reach === "none") {
-      this.leaveAt(insn.pc, LEFT.interpret).end();
       near();
       return this;
     }
-    if (this.reach === "memory") this.holds(width);
-    else this.get(L.addr).const32(width).op(0x10, FAR.can);
-    this.op(0x45).if().leaveAt(insn.pc, LEFT.interpret).end();
-    far();
-    this.else();
+    this.get(L.near + group.index).if();
     near();
+    this.else();
+    far();
     return this.end();
   }
 
   /**
-   * Pushes whether the `width` bytes at the address local are on one page of the window, and
-   * the process holds it. Bytes on two pages are few, and the interpreter's. The bit is read
-   * before the address is known to be in the window: the index is of the set whatever it is.
+   * The look at the pages of the group whose first access is `access`. Nearly always the group
+   * is in the process's own memory and one byte settles it, that of its first page in the table
+   * for what the group does (`Tables`).
    */
-  holds(width: number): this {
-    this.get(L.addr)
-      .const64(WINDOW_BITS)
-      .op(0x88)
-      .const64(WINDOW / WINDOW_SIZE)
-      .op(0x51);
-    // The word of the set with the page's bit; a shift by the page's number takes it modulo 32.
-    this.at()
-      .const32(PAGE_BITS + 3)
-      .op(0x76)
-      .const32(HELD_WORDS)
-      .op(0x71)
-      .memory(0x28, this.base + this.held);
-    this.at().const32(PAGE_BITS).op(0x76).op(0x76).const32(1).op(0x71).op(0x71);
-    if (width === 1) return this;
-    return this.at()
-      .const32(PAGE - 1)
-      .op(0x71)
-      .const32(PAGE - width)
-      .op(0x4d)
-      .op(0x71);
+  #look(insn: { readonly pc: number }, { base, delta, group }: Access): void {
+    const span = group.high - group.low;
+    const { own, window } = this.tables;
+    const from = group.low - delta;
+    this.block();
+    this.x(base);
+    if (from !== 0) this.const64(from).op(0x7c);
+    this.set(L.addr);
+    if (this.reach === "none") this.#may(own, group.writes, span);
+    else {
+      this.const32(1).set(L.near + group.index);
+      this.#may(own, group.writes, span);
+      this.const32(0).set(L.near + group.index);
+      if (this.reach === "memory") {
+        this.get(L.addr).const64(WINDOW).op(0x7d).set(L.addr);
+        // The tables of the window are as long as it is, and an index is of 32 bits whatever the address.
+        this.get(L.addr).const64(WINDOW_SIZE).op(0x54).if();
+        this.#may(window, group.writes, span, 1);
+        this.end();
+      } else
+        this.get(L.addr)
+          .const32(span)
+          .const32(group.writes ? 1 : 0)
+          .op(0x10, FAR.can)
+          .br(0, true);
+    }
+    this.leaveAt(insn.pc, LEFT.interpret).end();
   }
 
   /**
-   * What a load that discards its result is for: leaves for the interpreter, which faults, when
-   * the page at the address local is one the program may not read. Nothing when it has none.
+   * Goes `out` blocks out when the program may do with the `span` bytes at the address local what
+   * `tables` says. The byte of the first page is how many pages from it on have the right, and
+   * has to be more than the number of the page the last byte is on, counted from there. That
+   * number is taken of the address with the page's own bits out but those above 32 left in, so
+   * an address past the process's space makes it larger than any.
    */
-  probe(insn: { readonly pc: number }): this {
-    if (this.guard === 0) return this;
-    // The byte of the set with the page's bit, then the bit.
-    this.get(L.addr)
-      .const64(15)
-      .op(0x88)
-      .op(0xa7)
-      .memory(0x2d, this.base + this.guard);
-    this.get(L.addr).const64(12).op(0x88).op(0xa7).const32(7).op(0x71).op(0x76).const32(1).op(0x71);
-    return this.if().leaveAt(insn.pc, LEFT.interpret).end();
+  #may(tables: Tables, writes: boolean, span: number, out = 0): void {
+    const table = writes ? (span === 1 ? tables.write : tables.writeRun) : span === 1 ? tables.read : tables.readRun;
+    this.at().const32(PAGE_BITS).op(0x76).memory(0x31, table);
+    this.get(L.addr);
+    if (span === 1) this.const64(32);
+    else
+      this.const64(IN_PAGE)
+        .op(0x83)
+        .const64(span - 1)
+        .op(0x7c)
+        .const64(PAGE_BITS);
+    this.op(0x88).op(0x56).br(out, true);
+  }
+
+  /** Pushes the address of the access for the process's own memory: `memory` adds `offset`. */
+  near(): { readonly offset: number } {
+    const access = this.#access;
+    // The address is in the process's memory, far from where 32 bits wrap, so the register's low half will do.
+    this.x(access.base).op(0xa7);
+    return { offset: this.base + access.offset };
+  }
+
+  /** Leaves the address of the access in the address local, for one to shared memory. */
+  place(): this {
+    const access = this.#access;
+    return this.x(access.base).const64(access.offset).op(0x7c).set(L.addr);
   }
 
   /** Pushes what the shared memory has at the address local, as load `kind` (its `funct3`) extends it. */
@@ -496,7 +517,7 @@ class Unit {
     return this.op(0x10, FAR.store);
   }
 
-  /** Pushes the guest address in the address local as a memory index; `memory` adds the base. */
+  /** Pushes the guest address in the address local as an index of 32 bits. */
   at(): this {
     return this.get(L.addr).op(0xa7);
   }
@@ -519,9 +540,8 @@ class Unit {
 }
 
 const BOX = 0xffff_ffff_0000_0000n;
-/** The wasm instructions of the loads and stores by `funct3`, and the bytes the loads read. */
+/** The wasm instructions of the loads and stores by `funct3`. */
 const LOAD = [0x30, 0x32, 0x34, 0x29, 0x31, 0x33, 0x35] as const;
-const LOAD_WIDTH = [1, 2, 4, 8, 1, 2, 4] as const;
 const STORE = [0x3c, 0x3d, 0x3e, 0x37] as const;
 /** The OP instructions that are one wasm instruction or two, by `funct7 << 4 | funct3`. */
 const OP_SIMPLE: Readonly<Record<number, readonly number[]>> = {
@@ -566,11 +586,8 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
       if (unit === undefined) return true;
       unit.access(
         at,
-        a,
-        immI(insn),
-        LOAD_WIDTH[kind] ?? 8,
-        () => (d === 0 ? unit.probe(at) : unit).at().memory(load, unit.base).setX(d),
-        () => unit.farLoad(kind).setX(d)
+        () => unit.memory(load, unit.near().offset).setX(d),
+        () => unit.place().farLoad(kind).setX(d)
       );
       return true;
     }
@@ -580,11 +597,11 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
       if (unit === undefined) return true;
       unit.access(
         at,
-        a,
-        immS(insn),
-        1 << kind,
-        () => unit.at().x(b).memory(store, unit.base),
-        () => unit.farStore(kind, () => unit.x(b))
+        () => {
+          const { offset } = unit.near();
+          unit.x(b).memory(store, offset);
+        },
+        () => unit.place().farStore(kind, () => unit.x(b))
       );
       return true;
     }
@@ -719,18 +736,18 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
       if (unit === undefined) return true;
       unit.access(
         at,
-        a,
-        immI(insn),
-        kind === 2 ? 4 : 8,
         () => {
-          unit.get(L.cpu).at();
-          if (kind === 2) unit.memory(0x35, unit.base).const64(BOX).op(0x84);
-          else unit.memory(0x29, unit.base);
+          const { offset } = unit.get(L.cpu).near();
+          if (kind === 2) unit.memory(0x35, offset).const64(BOX).op(0x84);
+          else unit.memory(0x29, offset);
           unit.memory(0x37, CPU.f + d * 8);
         },
         () => {
           // A single is loaded as 32 bits with no sign and boxed, a double as it is.
-          unit.get(L.cpu).farLoad(kind === 2 ? 6 : 3);
+          unit
+            .place()
+            .get(L.cpu)
+            .farLoad(kind === 2 ? 6 : 3);
           if (kind === 2) unit.const64(BOX).op(0x84);
           unit.memory(0x37, CPU.f + d * 8);
         }
@@ -742,14 +759,11 @@ function plain(unit: Unit | undefined, at: { readonly pc: number; readonly insn:
       if (unit === undefined) return true;
       unit.access(
         at,
-        a,
-        immS(insn),
-        kind === 2 ? 4 : 8,
         () => {
-          unit.at().f(b);
-          unit.memory(kind === 2 ? 0x3e : 0x37, unit.base);
+          const { offset } = unit.near();
+          unit.f(b).memory(kind === 2 ? 0x3e : 0x37, offset);
         },
-        () => unit.farStore(kind, () => unit.f(b))
+        () => unit.place().farStore(kind, () => unit.f(b))
       );
       return true;
     }
@@ -877,6 +891,92 @@ function kindOf(at: { readonly pc: number; readonly insn: number }): Kind {
     default:
       return plain(undefined, at) ? "plain" : "interpret";
   }
+}
+
+/** Accesses to the same few bytes: the rights of their pages are looked at once, before the first. */
+type Group = {
+  /** Where the first is, and the group's number in its block. */
+  readonly first: number;
+  readonly index: number;
+  /** The bytes the group is on, from and to, as distances from what its base register was worth at first. */
+  low: number;
+  high: number;
+  writes: boolean;
+};
+/** A load or store: its base register, which has moved by `delta` since the group's count starts, and the offset from it. */
+type Access = { readonly base: number; readonly offset: number; readonly delta: number; readonly group: Group };
+
+/** What each register is worth where `groupsOf` is: some value, named by a number, and a distance from it. */
+const VALUES = new Int32Array(32);
+const DELTAS = new Int32Array(32);
+
+/**
+ * The loads and stores of a block by their addresses, in groups. Code mostly reads and writes
+ * fields of one object and slots of one frame, one after another, and a register that only had
+ * constants added to it is at a known distance from where it was. All of a block runs when its
+ * first instruction does, so what a group comes to needs one look: at its first and last byte,
+ * which are on all of its pages when it is no longer than one. A page whose rights another
+ * thread changes meanwhile is as if that thread had come a few instructions later; where the
+ * program makes sure of an order between the two, with a `fence`, no group goes on past it.
+ */
+function groupsOf(instructions: readonly Instruction[]): {
+  accesses: readonly (Access | undefined)[];
+  count: number;
+} {
+  const accesses: (Access | undefined)[] = [];
+  const [values, deltas] = [VALUES, DELTAS];
+  for (let register = 0; register < 32; register += 1) {
+    values[register] = register;
+    deltas[register] = 0;
+  }
+  let fresh = 32;
+  /** The groups that go on, each by what its base was worth; `from` is where those after the last `fence` start. */
+  const [named, open]: [number[], Group[]] = [[], []];
+  let from = 0;
+  let count = 0;
+  for (let place = 0; place < instructions.length; place += 1) {
+    const { pc, insn } = instructions[place] as Instruction;
+    const code = opcode(insn);
+    const stores = code === 0x23 || code === 0x27;
+    if (stores || code === 0x03 || code === 0x07) {
+      const base = rs1(insn);
+      const offset = stores ? immS(insn) : immI(insn);
+      const value = values[base] ?? base;
+      const delta = deltas[base] ?? 0;
+      const low = delta + offset;
+      const high = low + (1 << (f3(insn) & 3));
+      let going = open.length - 1;
+      while (going >= from && named[going] !== value) going -= 1;
+      let group = going < from ? undefined : open[going];
+      if (group === undefined || Math.max(group.high, high) - Math.min(group.low, low) > PAGE) {
+        group = { first: pc, index: count, low, high, writes: stores };
+        count += 1;
+        named.push(value);
+        open.push(group);
+      } else {
+        if (low < group.low) group.low = low;
+        if (high > group.high) group.high = high;
+        if (stores) group.writes = true;
+      }
+      accesses[place] = { base, offset, delta, group };
+      if (code !== 0x03) continue;
+    }
+    if (code === 0x0f) from = open.length;
+    const written = rd(insn);
+    if (written === 0) continue;
+    // A register that is another with a constant added, or the same (`add` to the zero register).
+    const added = code === 0x13 && f3(insn) === 0;
+    if (added || (code === 0x33 && f3(insn) === 0 && f7(insn) === 0 && rs1(insn) === 0)) {
+      const source = added ? rs1(insn) : rs2(insn);
+      deltas[written] = (deltas[source] ?? 0) + (added ? immI(insn) : 0);
+      values[written] = values[source] ?? source;
+    } else {
+      deltas[written] = 0;
+      values[written] = fresh;
+      fresh += 1;
+    }
+  }
+  return { accesses, count };
 }
 
 const BRANCH = [0x51, 0x52, 0, 0, 0x53, 0x59, 0x54, 0x5a] as const;
@@ -1144,9 +1244,11 @@ export class Jit {
     const known = this.#decoded.get(pc);
     if (known !== undefined) return known;
     const view = this.#view;
-    if (pc < FLOOR || pc % 2 !== 0 || pc + 4 > view.byteLength) return undefined;
+    if (pc % 2 !== 0 || pc + 4 > view.byteLength) return undefined;
     const low = view.getUint16(pc, true);
     const length = (low & 3) === 3 ? 4 : 2;
+    // Left to the interpreter, which faults there. When a page is run no longer, all is translated anew.
+    if (this.#machine.rights.lacking(pc, length, RIGHT.exec) !== undefined) return undefined;
     const insn = length === 4 ? view.getUint32(pc, true) | 0 : this.#machine.expand(low) | 0;
     if (insn === 0) return undefined;
     const at: Instruction = { pc, insn, length, kind: kindOf({ pc, insn }) };
@@ -1164,7 +1266,7 @@ export class Jit {
 
   /** The blocks reachable from `seed` by direct branches inside the window, in address order. */
   #discover(seed: number): Block[] {
-    const [low, high] = [Math.max(FLOOR, seed - WINDOW_BEFORE), seed + WINDOW_AFTER];
+    const [low, high] = [seed - WINDOW_BEFORE, seed + WINDOW_AFTER];
     const starts = new Set<number>();
     const work = [seed];
     let instructions = 0;
@@ -1375,20 +1477,22 @@ export class Jit {
   /** Makes a unit of `blocks`, which are in address order, at a slot of the table; nothing finds it yet. */
   #make(blocks: readonly Block[]): { slot: number; run: UnitFunction; bytes: number } {
     const seed = blocks[0]?.start ?? 0;
-    const { base, size, arena } = this.#machine;
-    const { held } = this.#space;
+    const { base, arena } = this.#machine;
     const starts = new Map(blocks.map((block, index) => [block.start, index]));
-    const unit = new Unit(starts, base, size, held === 0 ? "none" : this.#reach, held, this.#space.guard);
+    const unit = new Unit(starts, this.#machine, this.#space.shares ? this.#reach : "none");
     const slot = this.#free.pop() ?? this.#units++;
     blocks.forEach((block, index) => {
       unit.index = index;
       unit.depth = 0;
+      const { accesses, count } = groupsOf(block.instructions);
+      unit.groups = Math.max(unit.groups, count);
       // The end of this block's wrapper: its code starts here.
       unit.op(0x0b);
       unit.get(L.count).const32(block.instructions.length).op(0x6a).set(L.count);
       let open = true;
-      for (const at of block.instructions) {
+      for (const [place, at] of block.instructions.entries()) {
         const { insn, pc } = at;
+        unit.here = accesses[place];
         const next = pc + at.length;
         const { kind } = at;
         if (kind === "plain") {
@@ -1451,8 +1555,9 @@ export class Jit {
   /** The module around a unit's code: the registers in, the dispatch, and the registers out. */
   #assemble(unit: Unit, count: number, slot: number): Uint8Array<ArrayBuffer> {
     const body = new Bytes();
-    // Locals: 31 registers and 6 temporaries of 64 bits, 5 of 32 bits, one double.
-    body.u32(3).u32(37).byte(I64).u32(5).byte(I32).u32(1).byte(F64);
+    // Locals: 31 registers and 6 temporaries of 64 bits, 5 of 32 bits, one double, and the groups'.
+    const groups = unit.reach === "none" ? 0 : unit.groups;
+    body.u32(4).u32(37).byte(I64).u32(5).byte(I32).u32(1).byte(F64).u32(groups).byte(I32);
     const registers = [...Array.from({ length: 31 }, (_, index) => index + 1)].filter(
       (reg) => (unit.touched & (1 << reg)) !== 0
     );
@@ -1546,7 +1651,7 @@ export class Jit {
     const imports = new Bytes().u32(calls ? 5 : unit.reach === "memory" ? 3 : 2);
     if (calls) {
       // The emulator's `rv_far_can`, `rv_far_load` and `rv_far_store`, as functions 0 to 2 (`FAR`).
-      types.byte(0x60).u32(2).byte(I64, I32).u32(1).byte(I32);
+      types.byte(0x60).u32(3).byte(I64, I32, I32).u32(1).byte(I32);
       types.byte(0x60).u32(2).byte(I64, I32).u32(1).byte(I64);
       types.byte(0x60).u32(3).byte(I64, I32, I64).u32(0);
       ["can", "load", "store"].forEach((name, index) =>

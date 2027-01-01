@@ -470,6 +470,37 @@ a child that blocks it: ended by SIGSEGV
 and the program goes on
 `;
 
+/** `threads protect`: what a program may do with each of its pages, and how it learns what it may not. */
+const PROTECT = `a store to a page that is only read: SEGV_ACCERR at byte 12, and once it is allowed the page holds 7
+of 1, 2 and 8 bytes, a float and a double: 5 faults, 1 2 3 4 5
+an atomic addition: 1 fault, it was 7 and is 17
+an atomic exchange: 1 fault, done: 1, now 30
+a load of a page with no access: SEGV_ACCERR at byte 12, and it still holds 17
+of a double: 1 fault, 5
+a page that may be written may be read: 0 faults, 17
+a store over the end of a page into one that is only read: 1 fault, in the second: yes, whole: yes
+in a loop: 1 fault, and the sum is right
+a call into a page that is not for running: SEGV_ACCERR at byte 0, and then it returned
+taken from a function that ran often: 2 faults
+a child that stores to a constant: SIGSEGV
+to a page its parent made only readable: SIGSEGV
+whose stack runs out: SIGSEGV
+a thread whose stack runs out: a fault below its stack: yes
+read into a page that is only read: EFAULT
+into one with no access: EFAULT, a write from it: EFAULT, a name there: EFAULT
+process_vm_writev to a page that is only read: EFAULT
+/proc/self/mem does: 4, done
+mprotect of no page's start: EINVAL, of no such access: EINVAL, of what is not all mapped: ENOMEM
+in /proc/self/maps: r--p rw-p r-xp none, a constant may be written: no, code r-xp, the stack rw-p
+moved by mremap and longer: still only read: yes
+and so is what was added: EFAULT
+after the end of a file, on its last page: 0, on the next: SIGBUS
+the file made longer: 9, and no further: SIGBUS
+a shared mapping of a file open for reading, made writable: EACCES
+a private one: ok
+a mapping that grows down: 0 faults
+`;
+
 /** `threads highmem` in the address space a program has, and in 1 GiB of it. */
 const HIGHMEM = `2.5 GiB reserved: ok
 a page made usable: ok
@@ -1115,6 +1146,14 @@ async function linuxOnly(): Promise<void> {
     assert.equal(spawnSync(fixtures.threadsNative, ["traps"], { encoding: "utf8" }).stdout, TRAPS, "traps on the host");
   }
   console.log("  ok a fault goes to the program's handler with its address, and ends a program without one");
+  assert.equal(await run("protect", []), PROTECT);
+  if (process.platform === "linux") {
+    const host = spawnSync(fixtures.threadsNative, ["protect"], { encoding: "utf8" }).stdout;
+    assert.equal(host, PROTECT, "protect on the host");
+  }
+  console.log(
+    "  ok a page is read, written and run only as it may be, and a refused instruction is made again once it may"
+  );
   assert.equal(await run("machine", []), MACHINE);
   if (process.platform === "linux") {
     const host = spawnSync(fixtures.threadsNative, ["machine"], { encoding: "utf8" }).stdout;

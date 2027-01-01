@@ -31,27 +31,26 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1416 |
 | 빌드한 것 | 1413 |
-| 통과 | 1021 |
+| 통과 | 1036 |
 | 해당 없음 | 284 |
-| 실패 | 94 |
+| 실패 | 79 |
 | 견주지 않음 | 14 |
 
-해당 없는 것을 빼면 1129개 가운데 1021개(90%)가 통과한다.
+해당 없는 것을 빼면 1129개 가운데 1036개(92%)가 통과한다.
 
 ### 3.1 실패
 
 | 수 | 묶음 | 이유 |
 | --: | --- | --- |
-| 23 | `c-library` | 커널이 아니라 C 라이브러리(zig의 musl)의 답이다 |
-| 13 | `page-protection` | 에뮬레이터의 메모리에 페이지 보호가 없다. 접근할 수 없는 페이지(`PROT_NONE`)만 안다 |
-| 11 | `mapped-files` | 파일과 공유 메모리의 매핑이 실행기의 것이라 늘거나 옮겨지지 않고, pagemap과 `MADV_WIPEONFORK`가 없다. `mincore`는 모든 페이지가 올라와 있다고 한다 |
+| 24 | `c-library` | 커널이 아니라 C 라이브러리(zig의 musl)의 답이다 |
+| 10 | `mapped-files` | 파일과 공유 메모리의 매핑이 실행기의 것이다. 늘거나 옮겨지지 않고, `msync`가 파일을 다시 읽지 않고, 매핑한 뒤 짧아진 파일을 모르고, 커널은 봉인하려는 파일이 매핑되어 있는 것을 모른다. pagemap과 `remap_file_pages`가 없고 `mincore`는 모든 페이지가 올라와 있다고 한다 |
 | 9 | `loop-devices` | loop 장치가 읽기 전용이고 `/sys/block`에 없다 |
 | 4 | `clone-kinds` | 스레드가 아닌 프로세스끼리 메모리를 나누는 `clone`(`CLONE_VM`)이 없고, I/O 문맥과 `SEM_UNDO`도 나누지 않는다 |
 | 4 | `fanotify` | fanotify의 일부가 없다 |
 | 5 | `many-processes` | `fork`가 메모리를 복사하므로 프로세스 천 개를 30초 안에 만들지 못한다 |
 | 4 | `epoll-perf` | `perf_event_open`의 디스크립터를 epoll이 보지 않고 `EPOLLEXCLUSIVE`가 차례로 깨우지 않는다 |
 | 3 | `settings` | `/proc/sys`의 값이 없다. 인터페이스의 태그, 키의 한도, 콘솔에 보이는 로그의 수준으로, 커널에 따를 것이 없는 값이다 |
-| 3 | `shmat-address` | `shmat`이 프로그램이 고른 주소에 붙이지 않는다 |
+| 1 | `shmat-address` | 세그먼트는 모든 프로세스에서 공유 창의 한 주소에 있다. `shmat`이 창 안의 다른 주소에는 붙이지 않는다 |
 | 1 | `cpu-time` | 시스템 시간을 재지 않는다 |
 | 2 | `file-size` | 2 GiB를 넘는 파일을 쓰지 못한다 |
 | 2 | `fill` | 파일 시스템을 가득 채우는 테스트인데 정해진 크기가 없다 |
@@ -88,7 +87,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 - **시그널.** `nanosleep`과 `clock_nanosleep`이 `EINTR`일 때 남은 시간을 알린다. `msgsnd`와 `msgrcv`는 `SA_RESTART`여도 다시 시작하지 않고, `accept`와 소켓의 송수신은 다시 시작한다. 스레드 번호로 `rt_sigqueueinfo`를 보낼 수 있고 `tgkill`도 `RLIMIT_SIGPENDING`을 따른다.
 - **작업 제어.** 부모가 `fork`한 자식의 프로세스 그룹을 정할 수 있다(`setpgid`). 전에는 늘 `EACCES`였다.
 - **System V IPC.** `msgsnd`가 플래그를 엉뚱한 인자에서 읽어 `IPC_NOWAIT`이 듣지 않았다.
-- **메모리.** 접근할 수 없는 페이지를 받은 호출은 `EFAULT`다. `mmap`, `mprotect`, `mremap`, `msync`, `mincore`가 인자를 Linux처럼 살핀다.
+- **메모리.** 페이지마다 읽기, 쓰기, 실행 권한을 지킨다([주소 공간](address-space.md) 8절). 권한이 없는 메모리를 받은 호출은 `EFAULT`이고, Linux가 디스크립터나 개수를 먼저 보는 호출은 그것을 먼저 알린다. `MADV_WIPEONFORK`가 있다. `mmap`, `mprotect`, `mremap`, `msync`, `mincore`가 인자를 Linux처럼 살핀다.
 - **스케줄링과 `prctl`.** 정책과 우선순위를 자식이 물려받고 `SCHED_RESET_ON_FORK`가 듣는다. 타이머 여유 시간, `PR_SET_THP_DISABLE`, `PR_SET_SECUREBITS`가 있다.
 - **타이머.** `CLOCK_REALTIME_ALARM`과 `CLOCK_BOOTTIME_ALARM`이 있다. 기계가 잠들지 않으므로 이름이 같은 보통 시계와 같게 간다.
 - **파일.** set-group-ID 디렉터리에 만든 것이 그 그룹을 물려받고, `chmod`가 그룹 밖의 사용자에게서 그 비트를 뗀다. `nodev` 마운트의 장치는 열리지 않는다. `/proc`의 파일에 쓰면 커널이 죽던 것을 고쳤다.

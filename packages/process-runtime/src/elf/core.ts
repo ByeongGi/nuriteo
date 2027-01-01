@@ -25,10 +25,6 @@ const MAGIC = 0x464c_457f;
 const PT = { load: 1, note: 4 } as const;
 /** `NT_FILE`: the files that were mapped, and where. */
 const NT_FILE = 0x4649_4c45;
-/** `PROT_WRITE`. */
-const WRITE = 2;
-/** `PF_R | PF_W | PF_X`. */
-const ALL = 7;
 /** What the kernel puts before its notes: the descriptor of the file, `RLIMIT_CORE` and the filter. */
 const HEAD = 24;
 /** `MMF_DUMP_*` as bits of `coredump_filter`. */
@@ -122,11 +118,8 @@ function write(host: ElfHost, fd: number, limit: number, filter: number, known: 
 
 const source = (bytes: Uint8Array): readonly [ReturnType<typeof input>, number] => [input(bytes), bytes.byteLength];
 
-const flagsOf = ({ reserved, file }: Mapped): number => {
-  if (reserved) return 0;
-  if (file === undefined) return ALL;
-  return ((file.prot & 1) << 2) | (file.prot & 2) | ((file.prot & 4) >> 2);
-};
+/** `PROT_*` as `PF_*`, the same three bits in the other order. */
+const flagsOf = ({ prot }: Mapped): number => ((prot & 1) << 2) | (prot & 2) | ((prot & 4) >> 2);
 
 /** How many bytes of a mapping are in the core, from its start. */
 function heldOf(host: ElfHost, { start, end, reserved, file }: Mapped, filter: number): number {
@@ -134,8 +127,7 @@ function heldOf(host: ElfHost, { start, end, reserved, file }: Mapped, filter: n
   if (reserved) return 0;
   if (file === undefined) return wants(FILTER.own) ? end - start : 0;
   if (file.shared) return wants(FILTER.sharedFile) ? end - start : 0;
-  const changed = file.changed || (file.prot & WRITE) !== 0;
-  if (wants(FILTER.file) || (changed && wants(FILTER.own))) return end - start;
+  if (wants(FILTER.file) || (file.changed && wants(FILTER.own))) return end - start;
   const first = wants(FILTER.elfHeader) && file.offset === 0 && start === file.start;
   return first && host.view.getUint32(start, true) === MAGIC ? PAGE : 0;
 }

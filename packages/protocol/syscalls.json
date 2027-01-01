@@ -8133,7 +8133,7 @@
       "name": "process_vm_readv",
       "nr": 270,
       "status": "implemented",
-      "doc": "one span of the call: reads up to len bytes at addr of the memory of process pid, fewer when what follows is not mapped, EFAULT when nothing is. The runner of that process answers, so the call waits for it; a process that runs no riscv64 program is EPERM. The caller's runner makes the lists of spans into such calls",
+      "doc": "one span of the call: reads up to len bytes at addr of the memory of process pid, fewer when what follows is not mapped or the process may not read it, EFAULT when nothing is. The runner of that process answers, so the call waits for it; a process that runs no riscv64 program is EPERM. The caller's runner makes the lists of spans into such calls",
       "args": [
         {
           "name": "pid",
@@ -8167,7 +8167,7 @@
       "name": "process_vm_writev",
       "nr": 271,
       "status": "implemented",
-      "doc": "one span of the call: writes up to 4096 of the bytes of data at addr of the memory of process pid, as process_vm_readv reads",
+      "doc": "one span of the call: writes up to 4096 of the bytes of data at addr of the memory of process pid, where that process may write, as process_vm_readv reads",
       "args": [
         {
           "name": "pid",
@@ -9962,7 +9962,7 @@
       "nr": 32787,
       "extension": true,
       "status": "implemented",
-      "doc": "what the runner of a thread others trace or read calls at the points where Linux could stop it: op says which (0 between instructions, 1 before a system call, 2 after it, 3 before it ends with value as its wait status, 4 about to clone with value as the flags, 5 the answer to a request with value as its result, 6 the core was written when value is 1, or could not be), state is the registers of the thread as the runner keeps them, or for op 5 the bytes read. The call waits while the thread is stopped. In its low two bits it returns what the runner does next: 0 go on, 1 read memory, 2 write memory, 3 write the lines of /proc/<pid>/maps, or of smaps when the address in reply is 1, and then call with op 5; reply has the address and the length, and the bytes to write. With bit 4 alone it writes the core of the process (nuriteo_core), whose other threads wait, and then calls with op 6. Bit 2 is set when reply has registers the tracer changed, bit 3 when no one traces the thread any more. nuriteo_sigtake says that the thread has a reason to call: it returns 0 with 1 as the handler",
+      "doc": "what the runner of a thread others trace or read calls at the points where Linux could stop it: op says which (0 between instructions, 1 before a system call, 2 after it, 3 before it ends with value as its wait status, 4 about to clone with value as the flags, 5 the answer to a request with value as its result, 6 the core was written when value is 1, or could not be), state is the registers of the thread as the runner keeps them, or for op 5 the bytes read. The call waits while the thread is stopped. In its low two bits it returns what the runner does next: 0 go on, 1 read memory, 2 write memory, 3 write the lines of /proc/<pid>/maps, or of smaps when the address in reply is 1, and then call with op 5; reply has the address and the length, and the bytes to write. With bit 5 set a read or write reaches only what the program itself may read or write, as process_vm_readv and process_vm_writev do, and without it all that is mapped. With bit 4 alone it writes the core of the process (nuriteo_core), whose other threads wait, and then calls with op 6. Bit 2 is set when reply has registers the tracer changed, bit 3 when no one traces the thread any more. nuriteo_sigtake says that the thread has a reason to call: it returns 0 with 1 as the handler",
       "args": [
         {
           "name": "op",
