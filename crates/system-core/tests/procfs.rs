@@ -704,6 +704,7 @@ fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
             "core_uses_pid",
             "domainname",
             "hostname",
+            "keys",
             "msgmax",
             "msgmnb",
             "msgmni",
