@@ -6,7 +6,7 @@
 use std::io::Write;
 use std::time::Instant;
 
-use rv64_emu::{Cpu, Exit, Memory, Tables};
+use rv64_emu::{Cpu, Exit, Memory, OWN_PAGES, PAGE, Tables, WINDOW_PAGES, access};
 
 const SIZE: usize = 1 << 30;
 const STACK_TOP: u64 = 0x3000_0000;
@@ -25,8 +25,12 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let image = std::fs::read(&args[0]).expect("the program is readable");
     let mut backing = vec![0u8; SIZE];
-    // SAFETY: `backing` outlives `memory` and is touched only through it and `guest` below, never at once.
-    let memory = unsafe { Memory::new(backing.as_mut_ptr(), SIZE as u64) };
+    // Everything but the null page is read, written and run.
+    let (mut own, window) = (vec![0; OWN_PAGES], vec![0; WINDOW_PAGES]);
+    let all = access::READ | access::WRITE | access::EXEC;
+    access::set(&mut own, 1..SIZE / PAGE as usize, all);
+    // SAFETY: the tables outlive `memory` too. `backing` outlives `memory` and is touched only through it and `guest` below, never at once.
+    let memory = unsafe { Memory::new(backing.as_mut_ptr(), own.as_ptr(), window.as_ptr()) };
     let guest = backing.as_mut_ptr();
     let copy_in = |addr: u64, bytes: &[u8]| {
         // SAFETY: the loader and the calls below stay inside the gigabyte.

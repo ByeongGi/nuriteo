@@ -10,6 +10,9 @@
  * faults or just does not. Every program is written over the last one,
  * which the translator must be told about.
  *
+ * Each runs once more when its code is translated, over two pages of which it may do only some
+ * things, and must fault at the same instruction and address with the same done before it.
+ *
  * Then the same with the data in memory processes share (src/elf/window.ts), over the end of a
  * page, and the end of the pages the process holds in the place of the end of its space; by
  * translators that reach it as a second memory and as an engine without those must.
@@ -24,8 +27,10 @@ import { ARENA_PAGES, compileEmulator } from "../../browser-host/src/kernel/cpu-
 import type { ElfHost } from "../src/elf/host.ts";
 import { Jit } from "../src/elf/jit.ts";
 import { CPU_STATE, EXIT, Machine } from "../src/elf/machine.ts";
+import { KIND, PROT } from "../src/elf/rights.ts";
+import type { Rights } from "../src/elf/rights.ts";
 import { PAGE, Space } from "../src/elf/space.ts";
-import { WINDOW, WINDOW_SIZE } from "../src/elf/window.ts";
+import { WINDOW } from "../src/elf/window.ts";
 
 const PROGRAMS = 400;
 const SHARED_PROGRAMS = 200;
@@ -245,22 +250,47 @@ const emulator = { ...(await compileEmulator(fs.readFileSync(fixtures.emulator))
 const created = Machine.create(emulator, 1 << 24);
 assert.ok(created);
 const machine: Machine = created;
-const space = new Space(machine.size - PAGE, (start, end) => machine.bytes.fill(0, start, end));
+const space = new Space(machine.size - PAGE, {
+  rights: machine.rights,
+  zero: (start, end) => machine.bytes.fill(0, start, end),
+  grow: (end) => machine.grow(end)
+});
 space.layout(16 * PAGE, 32 * PAGE, 64 * PAGE, 0);
-const [code, data] = [space.map(16 * PAGE) ?? 0, space.map(DATA_BYTES) ?? 0];
-assert.ok(code !== 0 && data !== 0);
+const BOTH = PROT.read | PROT.write;
+const [code, pages] = [space.map(16 * PAGE) ?? 0, space.map(2 * PAGE) ?? 0];
+assert.ok(code !== 0 && pages !== 0);
+space.protect(code, 16 * PAGE, PROT.all);
+machine.rights.set(machine.size / PAGE - 1, machine.size / PAGE, BOTH);
 const host = { machine, space, scratch: undefined } as unknown as ElfHost;
-/** Where the programs' data is: the bytes at `data`, and those under `end`, that an access at its edge can reach. */
-type Place = { readonly bytes: () => Uint8Array; readonly origin: number; readonly data: number; readonly end: number };
+/**
+ * Where the programs' data is: the bytes at `data`, from the middle of one page to that of the
+ * next, and those under `end`, that an access at its edge can reach. `rights` are of its pages.
+ */
+type Place = {
+  readonly bytes: () => Uint8Array;
+  readonly origin: number;
+  readonly data: number;
+  readonly end: number;
+  readonly rights: Rights;
+};
 const EDGE_BYTES = 64;
-const OWN: Place = { bytes: () => machine.bytes, origin: 0, data, end: machine.size };
+const OWN: Place = {
+  bytes: () => machine.bytes,
+  origin: 0,
+  data: pages + PAGE / 2,
+  end: machine.size,
+  rights: machine.rights
+};
 /** Pages 1 and 2 of the window, which the process holds; the data goes from the one into the other. */
 const SHARED: Place = {
   bytes: () => new Uint8Array(arena.buffer),
   origin: WINDOW,
   data: WINDOW + PAGE + PAGE / 2,
-  end: WINDOW + 3 * PAGE
+  end: WINDOW + 3 * PAGE,
+  rights: machine.windowRights
 };
+/** What the two pages of the data may be: mostly what a program stores to, and every other kind. */
+const KINDS = [BOTH, BOTH, BOTH, PROT.read, PROT.read, PROT.write, PROT.exec, PROT.read | PROT.exec, 0];
 
 type Translators = { readonly plain: Jit; readonly merging: Jit };
 /** One translator as a program has it, and one that takes every other chain as a sample, so that its units are merged. */
@@ -276,6 +306,8 @@ function translators(twoMemories?: boolean): Translators {
 
 type Outcome = {
   readonly exit: number;
+  /** Of a fault, its address. */
+  readonly fault: bigint;
   readonly state: Uint8Array;
   readonly data: Uint8Array;
   readonly edge: Uint8Array;
@@ -290,20 +322,34 @@ function outcome(place: Place, start: Uint8Array, memory: Uint8Array, run: () =>
   for (let slices = 0; exit === EXIT.budget && slices < 100; slices += 1) exit = run();
   return {
     exit,
+    fault: exit === EXIT.fault ? machine.fault : 0n,
     state: machine.state.slice(),
     data: place.bytes().slice(at, at + DATA_BYTES),
     edge: place.bytes().slice(edge, edge + EDGE_BYTES)
   };
 }
 
-/** Runs `programs` random programs over the data at `place` both ways, and says how that went. */
+/**
+ * Runs `programs` random programs over the data at `place` both ways, and says how that went:
+ * first with data they may read and write, and then once more, the code translated by now, with
+ * pages that each may be of any kind.
+ */
 function compare(what: string, programs: number, place: Place, { plain, merging }: Translators): void {
   const exits = new Map<number, number>();
-  for (let count = 0; count < programs; count += 1) {
-    const words = program();
-    words.forEach((word, index) => machine.view.setUint32(code + index * 4, word, true));
-    // What `riscv_flush_icache` does for a program that wrote code.
-    space.invalidateCode();
+  const first = (place.data - place.origin - PAGE / 2) / PAGE;
+  let words: number[] = [];
+  let kinds: readonly [number, number] = [BOTH, BOTH];
+  let refused = 0;
+  for (let count = 0; count < programs * 2; count += 1) {
+    const again = count % 2 === 1;
+    if (!again) {
+      words = program();
+      words.forEach((word, index) => machine.view.setUint32(code + index * 4, word, true));
+      // What `riscv_flush_icache` does for a program that wrote code.
+      space.invalidateCode();
+    }
+    kinds = again ? [pick(KINDS), pick(KINDS)] : [BOTH, BOTH];
+    kinds.forEach((kind, index) => place.rights.protect(first + index, first + index + 1, kind));
     const start = new Uint8Array(CPU_STATE.size);
     const fields = new DataView(start.buffer);
     for (let index = 1; index < 32; index += 1)
@@ -324,14 +370,17 @@ function compare(what: string, programs: number, place: Place, { plain, merging 
     const memory = Uint8Array.from({ length: DATA_BYTES }, () => below(256));
 
     const expected = outcome(place, start, memory, () => machine.run(1 << 16));
-    const jit = count % 2 === 0 ? plain : merging;
+    const jit = count % 4 < 2 ? plain : merging;
     const actual = outcome(place, start, memory, () => jit.run(1 << 16));
     const listing = (): string =>
       words
         .map((word, index) => `${(code + index * 4).toString(16)}: ${(word >>> 0).toString(16).padStart(8, "0")}`)
-        .join("\n");
+        .join("\n")
+        .concat(`\nthe pages are ${kinds.join(" and ")}`);
     assert.equal(actual.exit, expected.exit, `program ${count} stopped for another reason\n${listing()}`);
-    exits.set(expected.exit, (exits.get(expected.exit) ?? 0) + 1);
+    assert.equal(actual.fault, expected.fault, `program ${count} faulted elsewhere\n${listing()}`);
+    if (!again) exits.set(expected.exit, (exits.get(expected.exit) ?? 0) + 1);
+    else if (expected.exit === EXIT.fault) refused += 1;
     // A program that never ends is cut off after about as many instructions, not exactly as many.
     if (expected.exit === EXIT.budget) continue;
     for (let index = 0; index < CPU_STATE.size; index += 8) {
@@ -356,21 +405,54 @@ function compare(what: string, programs: number, place: Place, { plain, merging 
   assert.ok(merging.stats.merges > programs / 20, `only ${merging.stats.merges} merges`);
   assert.ok((exits.get(EXIT.ecall) ?? 0) > programs / 4, "too few programs ran to their end");
   assert.ok((exits.get(EXIT.fault) ?? 0) > 0, "no program faulted");
+  assert.ok(refused > programs / 4, `only ${refused} programs met a page they may not use`);
   console.log(
     `the translator agrees with the interpreter on ${programs} random programs over ${what} ` +
       `(${exits.get(EXIT.ecall) ?? 0} ran to the end, ${exits.get(EXIT.fault) ?? 0} faulted, ` +
-      `${exits.get(EXIT.budget) ?? 0} never ended; ${units} units, ${merging.stats.merges} merges, ${flushes} flushes)`
+      `${exits.get(EXIT.budget) ?? 0} never ended; ${refused} faulted at protected pages; ${units} units, ${merging.stats.merges} merges, ${flushes} flushes)`
   );
 }
 
 compare("memory of their own", PROGRAMS, OWN, translators());
 
-const held = space.map(WINDOW_SIZE / PAGE / 8) ?? 0;
-assert.ok(held !== 0);
-machine.bytes[held] = 0b0110;
-assert.equal(space.adoptHeld(held), held);
-machine.share(held);
+machine.windowRights.set(1, 3, BOTH | KIND.held);
+space.noteShares();
 compare("shared memory", SHARED_PROGRAMS, SHARED, translators(true));
 compare("shared memory, through calls", SHARED_PROGRAMS, SHARED, translators(false));
 // Own memory again, by code that could reach the other.
 compare("memory of their own, holding shared pages", SHARED_PROGRAMS, OWN, translators(true));
+
+// A page that may no longer be run: the code translated from it is not run either, and it and
+// an instruction that goes on into such a page fault where the fetch does.
+{
+  const { plain } = translators();
+  const add = 0x0015_0513; // addi a0, a0, 1
+  const last = code + PAGE - 2;
+  for (let at = code; at < last - 2; at += 4) machine.view.setUint32(at, add, true);
+  machine.view.setUint16(last - 2, 0x0001, true); // c.nop
+  machine.view.setUint32(last, add, true);
+  space.invalidateCode();
+  const run = (jit: boolean): readonly [exit: number, pc: number, fault: bigint] => {
+    machine.pc = code;
+    let exit: number = EXIT.budget;
+    while (exit === EXIT.budget) exit = jit ? plain.run(1 << 16) : machine.run(1 << 16);
+    return [exit, machine.pc, machine.fault];
+  };
+  for (const [prot, at, fault] of [
+    [PROT.read, last, code + PAGE],
+    [PROT.exec, code + 2 * PAGE, code + 2 * PAGE]
+  ] as const) {
+    machine.view.setUint32(code + PAGE + 2, add, true);
+    for (let next = code + PAGE + 2; next < code + 2 * PAGE - 2; next += 4) machine.view.setUint32(next, add, true);
+    machine.view.setUint16(code + 2 * PAGE - 2, 0x0001, true);
+    space.protect(code + PAGE, PAGE, prot);
+    space.protect(code + 2 * PAGE, PAGE, PROT.read);
+    for (let times = 0; times < 100; times += 1) {
+      assert.deepEqual(run(true), [EXIT.fault, at, BigInt(fault)]);
+      assert.deepEqual(run(false), [EXIT.fault, at, BigInt(fault)]);
+    }
+  }
+  space.protect(code, PAGE, PROT.read | PROT.write);
+  assert.deepEqual(run(true), [EXIT.fault, code, BigInt(code)]);
+  console.log("code is run only where the program may run it");
+}

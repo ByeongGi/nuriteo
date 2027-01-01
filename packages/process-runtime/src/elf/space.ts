@@ -1,7 +1,8 @@
 /**
- * Which pages of the guest's address space are mapped. The emulator's memory is one flat span
- * with no page protection, so this decides only where `mmap` and `brk` put things and what an
- * unmapped page reads as once it is mapped again: zero.
+ * Which pages of the guest's address space are mapped, where `mmap` and `brk` put things, and
+ * what the program may do with them (elf/rights.ts). A page is zeros when it is mapped, and the
+ * program may do nothing with it until `protect`: what the runner keeps in pages of its own
+ * there stays out of the program's reach.
  *
  * Every thread of a process has its own `Space` over the one memory, so the state is in a
  * shared buffer: each public method takes the lock, loads a working copy, works on it and
@@ -11,17 +12,12 @@
  * when one of them is mapped over, unmapped or made writable, or when the program says it
  * wrote code: every thread's translations are stale then.
  */
+import { PAGE, pageDown, pageUp } from "./page.ts";
+import { KIND, PROT } from "./rights.ts";
+import type { Rights } from "./rights.ts";
 import { Waiters, waitersSize } from "./waiters.ts";
 
-export const PAGE = 4096;
-
-export function pageDown(value: number): number {
-  return value - (value % PAGE);
-}
-
-export function pageUp(value: number): number {
-  return pageDown(value + PAGE - 1);
-}
+export { PAGE, pageDown, pageUp } from "./page.ts";
 
 /** Disjoint half-open ranges, sorted. */
 class Ranges {
@@ -140,10 +136,8 @@ const AS_LIMIT = 13;
 const DATA_LIMIT = 14;
 const UNCOUNTED = 15;
 const RESERVED_COUNT = 16;
-/** Where the set of pages held of the memory processes share is (elf/window.ts), or 0 before the first. */
-const HELD = 17;
-/** Where the set of pages the program may not read is (elf/guard.ts), or 0 before the first. */
-const GUARD = 18;
+/** Whether the process was ever given pages of the memory processes share (elf/window.ts). */
+const SHARES = 17;
 /** Whether a thread of the process has a seccomp mode, so that calls are brought to it first. */
 const SCREENED = 19;
 /** The address past the main thread's stack. */
@@ -185,9 +179,18 @@ class Fragmented extends Error {}
 /** Where the heap starts, ends and must end, where mappings start, and where the main stack ends. */
 export type Breaks = readonly [heapStart: number, heapEnd: number, heapLimit: number, arena: number, stackTop: number];
 
+/** The memory a space is over. */
+export type SpaceMemory = {
+  /** What the program may do with each page. */
+  readonly rights: Rights;
+  /** Clears what there is memory for; nothing else is asked. */
+  zero(start: number, end: number): void;
+  /** Sees to memory up to an address before anything there is used, and says whether there is any; what is only reserved needs none. */
+  grow(end: number): boolean;
+};
+
 export class Space {
-  readonly #zero: (start: number, end: number) => void;
-  readonly #grow: (end: number) => boolean;
+  readonly #memory: SpaceMemory;
   #limit: number;
   readonly #state: Int32Array;
   readonly #words: Uint32Array;
@@ -206,20 +209,10 @@ export class Space {
   #heapLimit = 0;
   #arena = 0;
 
-  /**
-   * A new space of at most `limit` bytes, or with `state` the space another thread made. `grow`
-   * is asked for the memory up to an address before anything there is used, and says whether
-   * there is any; what is only reserved needs none. `zero` is asked only for what there is.
-   */
-  constructor(
-    limit: number,
-    zero: (start: number, end: number) => void,
-    state?: SharedArrayBuffer,
-    grow: (end: number) => boolean = () => true
-  ) {
+  /** A new space of at most `limit` bytes over `memory`, or with `state` the space another thread made. */
+  constructor(limit: number, memory: SpaceMemory, state?: SharedArrayBuffer) {
     this.#limit = limit;
-    this.#zero = zero;
-    this.#grow = grow;
+    this.#memory = memory;
     this.#codeEnd = CODE + Math.ceil((limit + PAGE) / PAGE / 32);
     const buffer = state ?? new SharedArrayBuffer(this.#codeEnd * 4);
     this.#state = new Int32Array(buffer);
@@ -277,26 +270,14 @@ export class Space {
     return had === 0 ? page : had;
   }
 
-  /** Where the set of pages held of the shared memory is, or 0 when none was mapped. */
-  get held(): number {
-    return Atomics.load(this.#words, HELD);
+  /** Whether the process holds pages of the shared memory, or did. */
+  get shares(): boolean {
+    return Atomics.load(this.#words, SHARES) !== 0;
   }
 
-  /** Makes the pages at `set` the set unless a thread already made one, and returns the set. */
-  adoptHeld(set: number): number {
-    const had = Atomics.compareExchange(this.#words, HELD, 0, set);
-    return had === 0 ? set : had;
-  }
-
-  /** Where the set of pages the program may not read is, or 0 when it has taken none away. */
-  get guard(): number {
-    return Atomics.load(this.#words, GUARD);
-  }
-
-  /** Makes the pages at `set` the set unless a thread already made one, and returns the set. */
-  adoptGuard(set: number): number {
-    const had = Atomics.compareExchange(this.#words, GUARD, 0, set);
-    return had === 0 ? set : had;
+  /** The process holds pages of the shared memory from now on: code that can reach them is translated anew. */
+  noteShares(): void {
+    if (Atomics.exchange(this.#words, SHARES, 1) === 0) this.invalidateCode();
   }
 
   /** Where the table of the files mapped is, or 0 when none is. */
@@ -351,9 +332,23 @@ export class Space {
     return this.#state.buffer as SharedArrayBuffer;
   }
 
+  /** Runs `work` while no other thread changes what is mapped or what the program may do with it. */
+  exclusive<T>(work: () => T): T {
+    while (Atomics.compareExchange(this.#state, LOCK, 0, 1) !== 0) Atomics.wait(this.#state, LOCK, 1, 10);
+    try {
+      return work();
+    } finally {
+      Atomics.store(this.#state, LOCK, 0);
+      Atomics.notify(this.#state, LOCK, 1);
+    }
+  }
+
   /** Runs `work` on the shared state with the lock held; a result that does not fit is undone. */
   #locked<T>(work: () => T, full: T): T {
-    while (Atomics.compareExchange(this.#state, LOCK, 0, 1) !== 0) Atomics.wait(this.#state, LOCK, 1, 10);
+    return this.exclusive(() => this.#loaded(work, full));
+  }
+
+  #loaded<T>(work: () => T, full: T): T {
     try {
       const words = this.#words;
       this.#heapStart = words[HEAP_START] ?? 0;
@@ -378,9 +373,6 @@ export class Space {
     } catch (error) {
       if (error instanceof Fragmented) return full;
       throw error;
-    } finally {
-      Atomics.store(this.#state, LOCK, 0);
-      Atomics.notify(this.#state, LOCK, 1);
     }
   }
 
@@ -530,6 +522,78 @@ export class Space {
     this.#limit = Math.min(this.#limit, limit);
   }
 
+  /** Makes the pages of `[start, end)` of `kind`, with the lock held. */
+  #rights(start: number, end: number, kind: number): void {
+    this.#memory.rights.set(pageDown(start) / PAGE, pageUp(end) / PAGE, kind);
+  }
+
+  /**
+   * The program may do what `prot` (`PROT_*`) says with the pages of `[addr, addr + length)`,
+   * which are mapped and, for it to say anything, not only reserved. What was translated from
+   * them is stale when they are written, or no longer run.
+   */
+  protect(addr: number, length: number, prot: number): void {
+    const [first, end] = [pageDown(addr) / PAGE, pageUp(addr + length) / PAGE];
+    this.exclusive(() => this.#memory.rights.protect(first, end, prot));
+    if ((prot & PROT.write) !== 0 || (prot & PROT.exec) === 0) this.changing(addr, addr + length);
+  }
+
+  /** Puts `mark` of `KIND` on the pages of `[addr, addr + length)`, or with `on` false takes it off. */
+  mark(addr: number, length: number, mark: number, on: boolean): void {
+    const [first, end] = [pageDown(addr) / PAGE, pageUp(addr + length) / PAGE];
+    this.exclusive(() => this.#memory.rights.mark(first, end, mark, on));
+  }
+
+  /** Makes the pages of `[start, end)`, which are mapped and new, of `kind`: `PROT_*` and marks of `KIND`. */
+  assign(start: number, end: number, kind: number): void {
+    if (start < end) this.exclusive(() => this.#rights(start, end, kind));
+  }
+
+  /** Where the mapping around `addr` that grows down starts, or undefined when it is not one. */
+  growsFrom(addr: number): number | undefined {
+    return this.exclusive(() => {
+      const { rights } = this.#memory;
+      const grows = (page: number): boolean => (rights.kind(page) & KIND.growsDown) !== 0;
+      let page = pageDown(addr) / PAGE;
+      if (!grows(page)) return undefined;
+      while (grows(page - 1)) page -= 1;
+      return page * PAGE;
+    });
+  }
+
+  /** The pages of `[start, end)` in runs of one kind: what the program may do there, and marks of `KIND`. */
+  kinds(start: number, end: number): (readonly [start: number, end: number, kind: number])[] {
+    const { rights } = this.#memory;
+    return rights.runs(start / PAGE, end / PAGE).map(([from, to, kind]) => [from * PAGE, to * PAGE, kind] as const);
+  }
+
+  /**
+   * The program touched `addr`, where nothing is mapped. When the next mapping up is one that
+   * grows down to what is touched, it does, and this is true: when what is below leaves it a gap
+   * and it gets no larger than `most`.
+   */
+  growDown(addr: number, most: number, gap: number): boolean {
+    const grown = this.#locked(() => {
+      const start = pageDown(addr);
+      const next = this.#mapped.spans.find(([from]) => from > start);
+      if (next === undefined || start < PAGE) return undefined;
+      const { rights } = this.#memory;
+      const kind = rights.kind(next[0] / PAGE);
+      if ((kind & KIND.growsDown) === 0) return undefined;
+      let end = next[0];
+      while (end < next[1] && end - start <= most && (rights.kind(end / PAGE) & KIND.growsDown) !== 0) end += PAGE;
+      if (end - start > most || !this.#room(next[0] - start)) return undefined;
+      // What is right below may be mapped with no access: that is a gap the program left itself.
+      const below = this.#mapped.within(Math.max(0, start - gap), start).at(-1);
+      const last = below === undefined ? 0 : rights.kind(below[1] / PAGE - 1);
+      if ((last & PROT.all) !== 0 && (last & KIND.growsDown) === 0) return undefined;
+      if (!this.#fresh(start, next[0])) return undefined;
+      this.#rights(start, next[0], kind);
+      return true;
+    }, undefined);
+    return grown === true;
+  }
+
   /**
    * The program made `[addr, addr + length)` accessible: it may hold anything from now on. False
    * when it was only reserved and there is no memory for it.
@@ -539,7 +603,7 @@ export class Space {
       const [start, end] = [pageDown(addr), pageUp(addr + length)];
       const last = this.#reserved.within(start, end).at(-1);
       if (last === undefined) return true;
-      if (!this.#grow(last[1])) return false;
+      if (!this.#memory.grow(last[1])) return false;
       this.#reserved.remove(start, end);
       return true;
     }, false);
@@ -553,7 +617,7 @@ export class Space {
   claim(start: number, end: number, reserved = false): boolean {
     return this.#locked(() => {
       const [from, to] = [pageDown(start), pageUp(end)];
-      if (!reserved && !this.#grow(to)) return false;
+      if (!reserved && !this.#memory.grow(to)) return false;
       this.#mapped.add(from, to);
       this.#used.add(from, to);
       if (reserved) this.#reserved.add(from, to);
@@ -599,10 +663,12 @@ export class Space {
         if (data !== 0 && (target - this.#heapStart) / PAGE > data - 1) return this.#heapEnd;
         if (!this.#mapped.free(from, target) || !this.#room(target - from)) return this.#heapEnd;
         if (!this.#fresh(from, target)) return this.#heapEnd;
+        this.#rights(from, target, PROT.read | PROT.write);
       } else if (target < from) {
-        this.changing(target, from);
         this.#mapped.remove(target, from);
         this.#reserved.remove(target, from);
+        this.#rights(target, from, 0);
+        this.changing(target, from);
         this.#forget(target, from);
       }
       this.#heapEnd = to;
@@ -610,10 +676,12 @@ export class Space {
     }, before);
   }
 
-  /** Maps `[start, end)` as zeros; false, with nothing changed, when there is no memory for it. */
+  /** Maps `[start, end)` as zeros the program may not touch yet; false, with nothing changed, when there is no memory for it. */
   #fresh(start: number, end: number, reserved = false): boolean {
-    if (!reserved && !this.#grow(end)) return false;
-    for (const [from, to] of this.#used.within(start, end)) this.#zero(from, to);
+    if (!reserved && !this.#memory.grow(end)) return false;
+    for (const [from, to] of this.#used.within(start, end)) this.#memory.zero(from, to);
+    this.#rights(start, end, 0);
+    this.changing(start, end);
     this.#forget(start, end);
     this.#mapped.add(start, end);
     this.#used.add(start, end);
@@ -648,7 +716,6 @@ export class Space {
       let covered = 0;
       for (const [from, to] of this.#mapped.within(addr, end)) covered += to - from;
       if (!this.#room(end - addr - covered)) return false;
-      this.changing(addr, end);
       return this.#fresh(addr, end, reserved);
     }, false);
   }
@@ -656,9 +723,10 @@ export class Space {
   /** False when the hole would split the mapped ranges into more than the state holds. */
   unmap(addr: number, length: number): boolean {
     return this.#locked(() => {
-      this.changing(addr, addr + pageUp(length));
       this.#mapped.remove(addr, addr + pageUp(length));
       this.#reserved.remove(addr, addr + pageUp(length));
+      this.#rights(addr, Math.min(addr + pageUp(length), this.#limit), 0);
+      this.changing(addr, addr + pageUp(length));
       this.#forget(addr, addr + pageUp(length));
       return true;
     }, false);

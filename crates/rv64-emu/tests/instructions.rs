@@ -1,7 +1,7 @@
 //! Instructions whose results the ISA spells out and a compiler rarely produces on purpose:
 //! division edge cases, conversions out of range, NaN boxing, atomics, and the ways out of `run`.
 
-use rv64_emu::{Cpu, Exit, Memory, PRECISE, Tables};
+use rv64_emu::{Cpu, Exit, Memory, OWN_PAGES, PAGE, PRECISE, Tables, WINDOW_PAGES, access};
 
 const CODE: u64 = 0x1_0000;
 const DATA: u64 = 0x2_0000;
@@ -21,6 +21,14 @@ const OP_32: u32 = 0x3b;
 const OP_FP: u32 = 0x53;
 const AMO: u32 = 0x2f;
 
+/// The tables of a program that may do anything with its first `SIZE` bytes but the null page.
+fn everything() -> (Vec<u8>, Vec<u8>) {
+    let mut own = vec![0; OWN_PAGES];
+    let all = access::READ | access::WRITE | access::EXEC;
+    access::set(&mut own, 1..SIZE / PAGE as usize, all);
+    (own, vec![0; WINDOW_PAGES])
+}
+
 /// Runs `program` followed by an `ecall`, with `setup` applied to the registers first.
 fn run(program: &[u32], setup: impl FnOnce(&mut Cpu)) -> (Cpu, Vec<u8>, Exit) {
     let mut backing = vec![0u8; SIZE];
@@ -28,8 +36,9 @@ fn run(program: &[u32], setup: impl FnOnce(&mut Cpu)) -> (Cpu, Vec<u8>, Exit) {
         let at = CODE as usize + index * 4;
         backing[at..at + 4].copy_from_slice(&word.to_le_bytes());
     }
-    // SAFETY: `backing` outlives `memory`, and is read again only after the run.
-    let memory = unsafe { Memory::new(backing.as_mut_ptr(), SIZE as u64) };
+    let (own, window) = everything();
+    // SAFETY: `own` and `window` outlive `memory` too. `backing` outlives `memory`, and is read again only after the run.
+    let memory = unsafe { Memory::new(backing.as_mut_ptr(), own.as_ptr(), window.as_ptr()) };
     let mut cpu = Cpu::new();
     cpu.pc = CODE;
     setup(&mut cpu);
@@ -272,7 +281,8 @@ fn the_ways_out_of_run() {
     assert_eq!((exit, cpu.fault, cpu.pc), (Exit::Fault, 8, CODE));
     // sd past the end.
     let (cpu, _, exit) = run(&[0x0020_b023], |cpu| cpu.x[1] = SIZE as u64 - 4);
-    assert_eq!((exit, cpu.fault), (Exit::Fault, SIZE as u64 - 4));
+    // The fault is at the first byte that is not there.
+    assert_eq!((exit, cpu.fault), (Exit::Fault, SIZE as u64));
     // A jump to nowhere faults at the fetch.
     let (cpu, _, exit) = run(&[i(0, 1, 0, 0, 0x67)], |cpu| cpu.x[1] = 1 << 40);
     assert_eq!((exit, cpu.fault), (Exit::Fault, 1 << 40));
@@ -313,8 +323,9 @@ fn harts_on_threads_share_the_memory() {
                 .write(word.to_le())
         };
     }
-    // SAFETY: `backing` outlives the threads, which touch it only through the harts.
-    let memory = unsafe { Memory::new(bytes, SIZE as u64) };
+    let (own, window) = everything();
+    // SAFETY: `own` and `window` outlive `memory` too. `backing` outlives the threads, which touch it only through the harts.
+    let memory = unsafe { Memory::new(bytes, own.as_ptr(), window.as_ptr()) };
     let tables = Tables::new();
     std::thread::scope(|scope| {
         for _ in 0..4 {
@@ -357,8 +368,9 @@ fn a_watcher_sees_every_jump_and_taken_branch_and_may_stop_the_run() {
         let at = CODE as usize + index * 4;
         backing[at..at + 4].copy_from_slice(&word.to_le_bytes());
     }
-    // SAFETY: `backing` outlives `memory` and nothing else touches it during the runs.
-    let memory = unsafe { Memory::new(backing.as_mut_ptr(), SIZE as u64) };
+    let (own, window) = everything();
+    // SAFETY: `own` and `window` outlive `memory` too. `backing` outlives `memory` and nothing else touches it during the runs.
+    let memory = unsafe { Memory::new(backing.as_mut_ptr(), own.as_ptr(), window.as_ptr()) };
     let tables = Tables::new();
 
     let mut cpu = Cpu::new();
