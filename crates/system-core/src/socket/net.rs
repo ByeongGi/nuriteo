@@ -7,14 +7,9 @@ use std::rc::{Rc, Weak};
 
 use super::addr::{SockAddr, UnixAddr, canonical};
 use super::{Link, Socket, SocketRef};
-use crate::abi::Errno;
+use crate::abi::{Errno, Timespec};
 use crate::vfs::InodeId;
-
-/// `net.core.somaxconn`.
-pub(crate) const SOMAXCONN: usize = 4096;
-
-/// `net.ipv4.ip_local_port_range`.
-pub(crate) const EPHEMERAL: std::ops::RangeInclusive<u16> = 32_768..=60_999;
+use crate::wait::WaitKey;
 
 /// Identifies one connection the host relays to a remote address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -102,6 +97,8 @@ pub(crate) struct Net {
     last_autobind: u32,
     pub(crate) relays: BTreeMap<ConnId, Relay>,
     last_conn: u32,
+    /// The sockets for which a peer holds bytes back, and when they get them all the same.
+    held: Vec<(Weak<std::cell::RefCell<Socket>>, Timespec)>,
 }
 
 /// Whether two bindings on one port answer for a common address.
@@ -118,6 +115,8 @@ pub(crate) struct BindRequest {
     pub(crate) reuseaddr: bool,
     pub(crate) reuseport: bool,
     pub(crate) uid: u32,
+    /// The first and the last port to pick one from, `net.ipv4.ip_local_port_range`.
+    pub(crate) ports: (u16, u16),
 }
 
 impl Net {
@@ -136,7 +135,7 @@ impl Net {
         self.live();
         let cover = Cover::new(request.addr, request.v6only);
         let port = match request.addr.port() {
-            0 => self.ephemeral(request.proto, cover)?,
+            0 => self.ephemeral(request.proto, cover, request.ports)?,
             port => {
                 if self.conflicts(request, cover, port) {
                     return Err(Errno::EADDRINUSE);
@@ -175,12 +174,17 @@ impl Net {
             })
     }
 
-    fn ephemeral(&mut self, proto: Proto, cover: Cover) -> Result<u16, Errno> {
-        let span = u32::from(EPHEMERAL.end() - EPHEMERAL.start()) + 1;
+    fn ephemeral(
+        &mut self,
+        proto: Proto,
+        cover: Cover,
+        (first, last): (u16, u16),
+    ) -> Result<u16, Errno> {
+        let span = u32::from(last - first) + 1;
         for _ in 0..span {
             self.last_ephemeral = match self.last_ephemeral {
-                port if EPHEMERAL.contains(&port) && port < *EPHEMERAL.end() => port + 1,
-                _ => *EPHEMERAL.start(),
+                port if (first..last).contains(&port) => port + 1,
+                _ => first,
             };
             let port = self.last_ephemeral;
             let taken = self.bindings.iter().any(|binding| {
@@ -198,6 +202,34 @@ impl Net {
         let target = Rc::downgrade(sock);
         self.bindings.retain(|binding| {
             !Weak::ptr_eq(&binding.sock, &target) && binding.sock.strong_count() > 0
+        });
+    }
+
+    /// Notes that bytes are held back from `sock` until `at`.
+    pub(crate) fn hold(&mut self, sock: &SocketRef, at: Timespec) {
+        let of = Rc::as_ptr(sock);
+        self.held.retain(|(held, _)| held.as_ptr() != of);
+        self.held.push((Rc::downgrade(sock), at));
+    }
+
+    /// When the first bytes held back are due.
+    pub(crate) fn held_until(&self) -> Option<Timespec> {
+        self.held.iter().map(|(_, at)| *at).min()
+    }
+
+    /// Lets through what was held back for as long as Linux holds it.
+    pub(crate) fn release_held(&mut self, now: Timespec, woken: &mut Vec<WaitKey>) {
+        self.held.retain(|(sock, at)| {
+            if *at > now {
+                return true;
+            }
+            if let Some(sock) = sock.upgrade() {
+                let mut s = sock.borrow_mut();
+                if s.rx.release() {
+                    s.queues.wake_readers(woken);
+                }
+            }
+            false
         });
     }
 

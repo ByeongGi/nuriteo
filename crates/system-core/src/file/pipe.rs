@@ -11,9 +11,10 @@ use crate::wait::{FileId, Queues};
 /// Bytes in one pipe buffer: a page.
 pub(crate) const PAGE: usize = 4096;
 /// Buffers in a new pipe: 64 KiB.
-const DEFAULT_SLOTS: usize = 16;
-/// Linux `fs.pipe-max-size` default: the largest size an unprivileged `F_SETPIPE_SZ` may set.
-pub(crate) const MAX_SIZE: u64 = 1_048_576;
+pub(crate) const DEFAULT_SLOTS: usize = 16;
+/// The buffers of a new pipe of a user whose pipes have as many as they may, as Linux
+/// `PIPE_MIN_DEF_BUFFERS`.
+pub(crate) const FEW_SLOTS: usize = 2;
 
 /// One page of pipe data; the unread bytes are `page[start..]`.
 #[derive(Debug)]
@@ -52,6 +53,15 @@ impl Pipe {
             readers: 1,
             writers: 1,
         }
+    }
+
+    pub(crate) fn slots(&self) -> usize {
+        self.slots
+    }
+
+    /// Gives a new pipe `slots` buffers.
+    pub(crate) fn set_slots(&mut self, slots: usize) {
+        self.slots = slots;
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -167,17 +177,21 @@ impl Pipe {
     ///
     /// # Errors
     ///
-    /// `EINVAL` above 2 GiB, `EPERM` above `fs.pipe-max-size`, and `EBUSY` when the pipe
-    /// holds more buffers than the new size has slots.
-    pub(crate) fn resize(&mut self, size: u32) -> Result<usize, Errno> {
+    /// `EINVAL` above 2 GiB, `EPERM` when `may_grow` refuses the number of buffers, which it
+    /// is asked for more than there are, and `EBUSY` when the pipe holds more buffers than
+    /// the new size has slots.
+    pub(crate) fn resize(
+        &mut self,
+        size: u32,
+        may_grow: impl FnOnce(usize) -> bool,
+    ) -> Result<usize, Errno> {
         if size > 1 << 31 {
             return Err(Errno::EINVAL);
         }
-        let bytes = u64::from(size).max(PAGE as u64).next_power_of_two();
-        if bytes > MAX_SIZE {
+        let slots = (size as usize).div_ceil(PAGE).max(1).next_power_of_two();
+        if slots > self.slots && !may_grow(slots) {
             return Err(Errno::EPERM);
         }
-        let slots = usize::try_from(bytes).expect("at most 1 MiB") / PAGE;
         if slots < self.bufs.len() {
             return Err(Errno::EBUSY);
         }
@@ -231,10 +245,11 @@ mod tests {
     #[test]
     fn resize_rounds_to_powers_of_two_pages() {
         let mut pipe = pipe();
-        assert_eq!(pipe.resize(0), Ok(PAGE));
-        assert_eq!(pipe.resize(5 * 4096), Ok(8 * PAGE));
-        assert_eq!(pipe.resize(2 << 20), Err(Errno::EPERM));
+        let below = |slots| slots <= 256;
+        assert_eq!(pipe.resize(0, below), Ok(PAGE));
+        assert_eq!(pipe.resize(5 * 4096, below), Ok(8 * PAGE));
+        assert_eq!(pipe.resize(2 << 20, below), Err(Errno::EPERM));
         pipe.fill(&[1; 3 * PAGE], false);
-        assert_eq!(pipe.resize(4096), Err(Errno::EBUSY));
+        assert_eq!(pipe.resize(4096, below), Err(Errno::EBUSY));
     }
 }

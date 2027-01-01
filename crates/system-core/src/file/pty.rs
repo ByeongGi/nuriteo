@@ -54,6 +54,9 @@ pub(crate) struct Pty {
     pub(crate) slave_closed: bool,
     /// The master closed: slave descriptions read end of file and fail writes with `EIO`.
     pub(crate) hung_up: bool,
+    /// How often `vhangup` hung the slave up: what was opened before is as after `hung_up`,
+    /// and what is opened after is a terminal again.
+    pub(crate) hangups: u32,
     pub(crate) session: Option<Pid>,
     pub(crate) pgrp: Option<Pid>,
     lines: VecDeque<Line>,
@@ -77,6 +80,7 @@ impl Pty {
             slaves: 0,
             slave_closed: false,
             hung_up: false,
+            hangups: 0,
             session: None,
             pgrp: None,
             lines: VecDeque::new(),
@@ -124,9 +128,14 @@ impl Pty {
         events
     }
 
+    /// Whether a slave opened after `opened` hangups has no terminal any more.
+    pub(crate) fn lost(&self, opened: u32) -> bool {
+        self.hung_up || self.hangups != opened
+    }
+
     /// Readiness of the slave as epoll bits; `VMIN` counts when `VTIME` is 0, as in `n_tty_poll`.
-    pub(crate) fn slave_poll(&self) -> u32 {
-        if self.hung_up {
+    pub(crate) fn slave_poll(&self, opened: u32) -> u32 {
+        if self.lost(opened) {
             return epoll::EPOLLIN
                 | epoll::EPOLLOUT
                 | epoll::EPOLLERR

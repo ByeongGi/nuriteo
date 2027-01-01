@@ -95,7 +95,7 @@ pub(crate) struct Timer {
     pub(crate) expiry: Option<Timespec>,
     /// Set to an absolute wall time: it moves when the wall clock is set.
     pub(crate) absolute: bool,
-    /// Expirations the last signal stood for besides the first: `timer_getoverrun`.
+    /// Expirations the last signal delivered stood for besides the first: `timer_getoverrun`.
     pub(crate) overrun: i32,
 }
 
@@ -157,6 +157,15 @@ impl Timers {
 
     pub(crate) fn get_mut(&mut self, id: TimerId) -> Option<&mut Timer> {
         self.timers.get_mut(&id)
+    }
+
+    /// A signal was taken: of a timer, it says what `timer_getoverrun` returns from now on.
+    pub(crate) fn delivered(&mut self, info: &Siginfo) {
+        if info.si_code == sig::SI_TIMER
+            && let Some(timer) = self.get_mut(TimerId::Posix(info.si_pid))
+        {
+            timer.overrun = info.si_uid.cast_signed();
+        }
     }
 
     pub(crate) fn insert(&mut self, id: TimerId, timer: Timer) {
@@ -312,8 +321,7 @@ impl Tasks {
             let Some(count) = timer.expire(read) else {
                 continue;
             };
-            let overrun = i32::try_from(count - 1).unwrap_or(i32::MAX);
-            timer.overrun = overrun;
+            let expired = i32::try_from(count).unwrap_or(i32::MAX);
             match timer.notify {
                 Notify::None => {}
                 Notify::Interval(signal) => signals.push((
@@ -329,13 +337,22 @@ impl Tasks {
                     let TimerId::Posix(number) = id else {
                         continue;
                     };
+                    // While its last signal is pending the timer sends no other: that one
+                    // stands for these expirations too.
+                    let pending = match task {
+                        Some(task) => self.task_mut(task).map(|task| &mut task.pending),
+                        None => self.get_mut(pid).map(|process| &mut process.shared),
+                    };
+                    if pending.is_some_and(|pending| pending.overran(number, expired)) {
+                        continue;
+                    }
                     // `si_tid`, `si_overrun` and `si_value` lie where `kill`'s pid, uid and
                     // status do.
                     let sent = Siginfo {
                         si_signo: signal.raw(),
                         si_code: sig::SI_TIMER,
                         si_pid: number,
-                        si_uid: overrun.cast_unsigned(),
+                        si_uid: i32::try_from(count - 1).unwrap_or(i32::MAX).cast_unsigned(),
                         si_status: (value & 0xffff_ffff) as u32 as i32,
                         si_value_high: (value >> 32) as u32 as i32,
                         ..Siginfo::default()

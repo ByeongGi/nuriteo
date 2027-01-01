@@ -313,3 +313,56 @@ fn an_io_priority_is_kept_and_the_real_time_class_is_for_root() {
     assert_eq!(set(&mut kernel, root, WHO_PROCESS, me, 0), 0);
     assert_eq!(get(&mut kernel, user, WHO_PROCESS, 0), 0);
 }
+
+fn deadline(kernel: &mut Kernel, task: TaskId, times: [i64; 3], reset: i64) -> i64 {
+    let [runtime, deadline, period] = times;
+    let args = [0, runtime, deadline, period, reset];
+    raw(kernel, task, nr::NURITEO_SET_DEADLINE, &args)
+}
+
+#[test]
+fn a_task_with_a_deadline_is_given_no_more_than_the_cpus_have() {
+    const MS: i64 = 1_000_000;
+    let (mut kernel, user, root) = boot();
+    let ask = [10 * MS, 30 * MS, 0];
+    assert_eq!(deadline(&mut kernel, user, ask, 0), errno(Errno::EPERM));
+    for wrong in [
+        [30 * MS, 10 * MS, 30 * MS],
+        [1000, 30 * MS, 30 * MS],
+        [10 * MS, 30 * MS, 20 * MS],
+        [2000, 50_000, 50_000],
+        [10 * MS, 0, 0],
+    ] {
+        assert_eq!(deadline(&mut kernel, root, wrong, 0), errno(Errno::EINVAL));
+    }
+    assert_eq!(deadline(&mut kernel, root, ask, 0), 0);
+    assert_eq!(raw(&mut kernel, root, nr::SCHED_GETSCHEDULER, &[0]), 6);
+    let mut get = FrameBuilder::new(nr::NURITEO_GET_DEADLINE, 1);
+    get.arg(0, 0).output(1, 24);
+    let (ret, times) = call(&mut kernel, root, &get);
+    let times: Vec<i64> = times
+        .chunks_exact(8)
+        .map(|time| i64::from_le_bytes(time.try_into().expect("eight bytes")))
+        .collect();
+    assert_eq!((ret, times), (0, vec![10 * MS, 30 * MS, 30 * MS]));
+
+    // It starts another only when that one is scheduled as any other.
+    assert!(kernel.create_thread(root).is_none());
+    assert_eq!(deadline(&mut kernel, root, ask, 1), 0);
+    let mut others = Vec::new();
+    let refused = loop {
+        let other = kernel.create_thread(root).expect("it may");
+        assert_eq!(raw(&mut kernel, other, nr::SCHED_GETSCHEDULER, &[0]), 0);
+        match deadline(&mut kernel, other, [30 * MS, 30 * MS, 0], 0) {
+            0 => others.push(other),
+            refused => break refused,
+        }
+    };
+    assert_eq!(refused, errno(Errno::EBUSY));
+    // With no deadline any more, its time is there for another.
+    if let Some(other) = others.pop() {
+        let args = [0, SCHED_BATCH, 0];
+        assert_eq!(raw(&mut kernel, other, nr::SCHED_SETSCHEDULER, &args), 0);
+        assert_eq!(deadline(&mut kernel, other, [30 * MS, 30 * MS, 0], 0), 0);
+    }
+}

@@ -6,7 +6,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
 use std::rc::Rc;
 
 use super::{CallResult, Cx, Stop, SysResult, count};
-use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, SizedOut, open, socket as so};
+use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, SizedOut, Timespec, open, socket as so};
 use crate::file::{FileKind, OpenFile};
 use crate::host::PortEvent;
 use crate::socket::addr::{
@@ -14,12 +14,13 @@ use crate::socket::addr::{
     parse_v6,
 };
 use crate::socket::conn::{self, proto, v6};
-use crate::socket::net::{BindRequest, Proto, SOMAXCONN};
+use crate::socket::net::{BindRequest, Proto};
 use crate::socket::netif::{self, RELAY_V4, RELAY_V6};
 use crate::socket::{
     Domain, Kind, Link, Listener, Pending, Phase, SEND_SHUTDOWN, SHUTDOWN_MASK, Socket, SocketRef,
     Ucred,
 };
+use crate::task::settings::Setting;
 use crate::vfs::{FileType, Follow, Kind as NodeKind, MAY_WRITE, Vfs, Vnode};
 use crate::wait::{Resume, WaitKey};
 
@@ -234,7 +235,14 @@ impl Cx<'_> {
             reuseaddr: sock.opts.reuseaddr,
             reuseport: sock.opts.reuseport,
             uid: sock.cred.uid,
+            ports: self.ephemeral_ports(),
         }
+    }
+
+    /// `net.ipv4.ip_local_port_range`.
+    pub(super) fn ephemeral_ports(&self) -> (u16, u16) {
+        let port = |setting| u16::try_from(self.setting(setting)).expect("the setting is a port");
+        (port(Setting::PortFirst), port(Setting::PortLast))
     }
 
     fn bind_unix(&mut self, sock: &SocketRef, addr: &[u8]) -> SysResult {
@@ -290,10 +298,8 @@ impl Cx<'_> {
 
     pub(super) fn listen(&mut self, fd: Fd, backlog: i32) -> SysResult {
         let (_, sock) = self.socket_of(fd)?;
-        let backlog = usize::try_from(backlog)
-            .ok()
-            .filter(|backlog| *backlog <= SOMAXCONN)
-            .unwrap_or(SOMAXCONN);
+        let most = self.size_of(Setting::Somaxconn);
+        let backlog = usize::try_from(backlog).unwrap_or(usize::MAX).min(most);
         let (domain, kind, phase, bound) = {
             let s = sock.borrow();
             (
@@ -394,18 +400,82 @@ impl Cx<'_> {
         if matches!(result, Err(Stop::Block(_))) {
             self.pin(fd, &file);
         }
+        // The connection goes on being made when the time is up, and the errno says whether
+        // this call began it or one before. A Unix socket that found no room began none.
+        let late = match domain {
+            Domain::Unix | Domain::Netlink => Errno::EAGAIN,
+            Domain::Inet | Domain::Inet6 if self.state.resume == Resume::Connecting => {
+                Errno::EINPROGRESS
+            }
+            Domain::Inet | Domain::Inet6 => Errno::EALREADY,
+        };
+        let limit = sock.borrow().opts.sndtimeo;
+        self.socket_wait(result, limit, late)
+    }
+
+    /// The wait of a call on a socket with the timeout `limit`: it goes on until the time is
+    /// up, and fails with `late` then. What a ring does for a task has no such timeout, as on
+    /// Linux, where it does not wait in the call.
+    pub(super) fn socket_wait<T>(
+        &mut self,
+        result: Result<T, Stop>,
+        limit: Option<Timespec>,
+        late: Errno,
+    ) -> Result<T, Stop> {
+        if !matches!(result, Err(Stop::Block(_))) || limit.is_none() || self.state.op.is_some() {
+            return result;
+        }
+        self.deadline(limit);
+        self.state.socket_timeout = true;
+        if self.expired() {
+            return Err(late.into());
+        }
         result
     }
 
-    /// `connect` with `AF_UNSPEC`: a datagram socket forgets its peer; a stream socket that is
-    /// not connected succeeds without change.
+    /// `connect` with `AF_UNSPEC`: the socket has no peer any more.
     fn disconnect(&mut self, sock: &SocketRef) -> SysResult {
-        let mut s = sock.borrow_mut();
-        if s.kind == Kind::Dgram {
+        if sock.borrow().kind == Kind::Stream {
+            self.disconnect_tcp(sock);
+        } else {
+            let mut s = sock.borrow_mut();
             s.remote = None;
             s.link = Link::Closed;
         }
         Ok(0)
+    }
+
+    /// Linux `tcp_disconnect`: a listener stops listening and a connection is reset, and the
+    /// socket is as new but for the port that `bind` gave it.
+    fn disconnect_tcp(&mut self, sock: &SocketRef) {
+        if sock.borrow().listening() {
+            for file in self.stop_listener(sock) {
+                self.sys().release(file);
+            }
+        }
+        let link = std::mem::replace(&mut sock.borrow_mut().link, Link::Closed);
+        match link {
+            Link::Peer(peer) => {
+                if let Some(peer) = peer.upgrade().filter(|peer| !Rc::ptr_eq(peer, sock)) {
+                    conn::reset(&mut peer.borrow_mut(), self.woken);
+                }
+            }
+            Link::Remote(id) | Link::Pending(Pending::Relay(id)) => {
+                self.net.relays.remove(&id);
+                self.host.net_reset(id);
+            }
+            Link::Pending(Pending::Listener(_)) | Link::Closed | Link::Listen(_) => {}
+        }
+        self.release_port(sock);
+        self.reset_source(sock);
+        let mut s = sock.borrow_mut();
+        s.phase = Phase::Unconnected;
+        s.remote = None;
+        s.shutdown = 0;
+        s.fin_received = false;
+        s.relay_blocked = false;
+        s.rx.drain();
+        s.queues.wake_all(self.woken);
     }
 
     fn connect_tcp(&mut self, sock: &SocketRef, addr: &[u8], nonblock: bool) -> CallResult {
@@ -470,6 +540,7 @@ impl Cx<'_> {
             if nonblock {
                 return Err(Errno::EINPROGRESS.into());
             }
+            self.state.resume = Resume::Connecting;
             return Err(Stop::Block(vec![WaitKey::Writable(s.queues.id)]));
         }
         let server = self.spawn_child(&listener.borrow());
@@ -697,9 +768,11 @@ impl Cx<'_> {
                 return Err(Errno::EAGAIN.into());
             }
             self.pin(fd, &file);
-            return Err(Stop::Block(vec![WaitKey::Readable(
-                sock.borrow().queues.id,
-            )]));
+            let (key, limit) = {
+                let s = sock.borrow();
+                (WaitKey::Readable(s.queues.id), s.opts.rcvtimeo)
+            };
+            return self.socket_wait(Err(Stop::Block(vec![key])), limit, Errno::EAGAIN);
         };
         sock.borrow_mut().queues.wake_writers(self.woken);
         self.admit(&sock);

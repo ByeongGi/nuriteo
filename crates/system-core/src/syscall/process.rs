@@ -1,16 +1,100 @@
 //! Handlers for per-process state and lifecycle: working directory, umask, limits, affinity,
 //! exit, wait, process groups, and sessions.
 
+use std::cmp::Ordering;
+use std::rc::Rc;
+
 use super::{CallResult, Cx, Stop, SysResult, count};
-use crate::abi::{Errno, Fd, Mode, Rlimit, Rusage, Siginfo, Timespec, rlimit, signal as sig, wait};
+use crate::abi::{
+    Errno, Fd, KcmpArgs, Mode, Rlimit, Rusage, Siginfo, Timespec, open, rlimit, signal as sig, wait,
+};
 use crate::file::FileKind;
 use crate::task::caps::cap;
 use crate::task::control::child_info;
-use crate::task::{ExitStatus, JobReport, Life, NR_OPEN, Pid, Process, TaskId};
+use crate::task::settings::Setting;
+use crate::task::{ExitStatus, JobReport, Life, Pid, Process, TaskId};
 use crate::time::add;
 use crate::wait::WaitKey;
 
+/// `sizeof(struct robust_list_head)`.
+const ROBUST_HEAD: i64 = 24;
+
 impl Cx<'_> {
+    pub(super) fn set_robust_list(&mut self, head: i64, len: i64) -> SysResult {
+        if len != ROBUST_HEAD {
+            return Err(Errno::EINVAL);
+        }
+        self.me_mut().robust_list = head;
+        Ok(0)
+    }
+
+    pub(super) fn get_robust_list(
+        &mut self,
+        pid: i32,
+        head: &mut [u8],
+        len: &mut [u8],
+    ) -> SysResult {
+        let list = match u32::try_from(pid) {
+            Ok(0) => self.me().robust_list,
+            Ok(pid) => {
+                let id = self.pid_in(pid);
+                let task = self.tasks.task(TaskId::from_raw(id));
+                // The init that the kernel itself is has a process and no thread.
+                let of = task.map_or(Pid::new(id), |task| task.pid);
+                let process = self.tasks.live(of).ok_or(Errno::ESRCH)?;
+                if of != self.pid {
+                    self.may_access(process.cred)?;
+                }
+                task.map_or(0, |task| task.robust_list)
+            }
+            Err(_) => return Err(Errno::ESRCH),
+        };
+        head.copy_from_slice(&list.to_le_bytes());
+        len.copy_from_slice(&ROBUST_HEAD.to_le_bytes());
+        Ok(0)
+    }
+
+    /// `kcmp`: whether two threads have the same of what the type says; else 1 or 2, which
+    /// orders what they have. The threads of a process share all of it but their open files
+    /// are told apart one by one, and no two processes share any.
+    pub(super) fn kcmp(&mut self, a: &KcmpArgs) -> SysResult {
+        const KCMP_FILE: i32 = 0;
+        const KCMP_VM: i32 = 1;
+        const KCMP_SYSVSEM: i32 = 6;
+        const KCMP_EPOLL_TFD: i32 = 7;
+        let process = |number: i32| {
+            let id = u32::try_from(number).ok().filter(|id| *id > 0);
+            let id = id.map(|id| TaskId::from_raw(self.pid_in(id)));
+            let pid = id.and_then(|id| self.tasks.pid_of(id));
+            pid.and_then(|pid| self.tasks.live(pid)).ok_or(Errno::ESRCH)
+        };
+        let (one, other) = (process(a.pid1)?, process(a.pid2)?);
+        self.may_access(one.cred)?;
+        self.may_access(other.cred)?;
+        let (one, other) = match a.r#type {
+            KCMP_FILE => {
+                let file = |process: &Process, index: i32| {
+                    let fd = u32::try_from(index).map_err(|_| Errno::EBADF)?;
+                    Ok(Rc::as_ptr(&process.fds.get(Fd::new(fd))?.file).addr())
+                };
+                (file(one, a.idx1)?, file(other, a.idx2)?)
+            }
+            KCMP_EPOLL_TFD => return Err(Errno::EOPNOTSUPP),
+            KCMP_VM..=KCMP_SYSVSEM => {
+                let of = |process: &Process| {
+                    usize::try_from(process.pid.as_u32()).expect("ids are small")
+                };
+                (of(one), of(other))
+            }
+            _ => return Err(Errno::EINVAL),
+        };
+        Ok(match one.cmp(&other) {
+            Ordering::Equal => 0,
+            Ordering::Less => 1,
+            Ordering::Greater => 2,
+        })
+    }
+
     pub(super) fn getcwd(&mut self, buf: &mut [u8]) -> SysResult {
         let path = self.walker().path_of(self.proc().cwd)?;
         if path.len() + 1 > buf.len() {
@@ -45,6 +129,7 @@ impl Cx<'_> {
     ) -> SysResult {
         let pid = self.target(pid)?;
         let me = self.cred();
+        let nr_open = self.setting(Setting::NrOpen);
         let process = self.tasks.get_mut(pid).expect("target checked the pid");
         let current = process.limits.get(resource).ok_or(Errno::EINVAL)?;
         // Linux `check_prlimit_permission`: the limits of another process are its user's and
@@ -58,7 +143,7 @@ impl Cx<'_> {
             if new.rlim_cur > new.rlim_max {
                 return Err(Errno::EINVAL);
             }
-            if resource == rlimit::RLIMIT_NOFILE && new.rlim_max > NR_OPEN {
+            if resource == rlimit::RLIMIT_NOFILE && new.rlim_max > nr_open {
                 return Err(Errno::EPERM);
             }
             // Only root raises a hard limit.
@@ -214,18 +299,21 @@ impl Cx<'_> {
         {
             return Err(Errno::EINVAL.into());
         }
+        // A pidfd that was opened not to block does not here either.
+        let mut nonblock = false;
         let select = match u32::try_from(idtype) {
             Ok(wait::P_ALL) => Select::Any,
             Ok(wait::P_PID) if id > 0 => Select::Pid(Pid::new(id.cast_unsigned())),
             Ok(wait::P_PGID) if id == 0 => Select::Group(self.proc().pgid),
             Ok(wait::P_PGID) if id > 0 => Select::Group(Pid::new(id.cast_unsigned())),
-            Ok(wait::P_PIDFD) => match &self
-                .file(Fd::new(u32::try_from(id).map_err(|_| Errno::EBADF)?))?
-                .kind
-            {
-                FileKind::PidFd(process) => Select::Pid(process.borrow().pid),
-                _ => return Err(Errno::EBADF.into()),
-            },
+            Ok(wait::P_PIDFD) => {
+                let file = self.file(Fd::new(u32::try_from(id).map_err(|_| Errno::EBADF)?))?;
+                nonblock = file.flags.get().has(open::O_NONBLOCK);
+                match &file.kind {
+                    FileKind::PidFd(process) => Select::Pid(process.borrow().pid),
+                    _ => return Err(Errno::EBADF.into()),
+                }
+            }
             _ => return Err(Errno::EINVAL.into()),
         };
         let consume = if options & wait::WNOWAIT == 0 {
@@ -236,6 +324,7 @@ impl Cx<'_> {
         let found = match self.wait_child(select, options, consume)? {
             Some(found) => Some(found),
             None if options & wait::WNOHANG != 0 => None,
+            None if nonblock => return Err(Errno::EAGAIN.into()),
             None => return Err(Stop::Block(vec![WaitKey::ChildOf(self.pid)])),
         };
         if let Some(out) = infop {
@@ -296,6 +385,10 @@ impl Cx<'_> {
                         let me = self.proc_mut();
                         me.children_cpu =
                             add(me.children_cpu, add(reaped.ended_cpu, reaped.children_cpu));
+                        me.children_max_resident = me
+                            .children_max_resident
+                            .max(reaped.max_resident)
+                            .max(reaped.children_max_resident);
                     }
                     Change::Exited(status)
                 }

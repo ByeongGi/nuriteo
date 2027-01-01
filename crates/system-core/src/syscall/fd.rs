@@ -5,11 +5,19 @@ use crate::abi::{
     Cloexec, CloseRangeFlags, Errno, FcntlCmd, Fd, Flock, LinuxDirent64, Mode, OpenFlags, fcntl,
     inotify, seek,
 };
-use crate::file::{FdEntry, FileKind};
+use crate::file::{FdEntry, FileKind, OpenFile};
+use crate::task::signal::Signal;
+use crate::task::{Pid, TaskId};
+use crate::vfs::Owner as Owned;
 use crate::vfs::locks::{LockKind, Owner, Span};
-use crate::vfs::{MAY_EXEC, Vnode};
+use crate::vfs::{MAY_EXEC, Vnode, flag};
 use crate::wait::WaitKey;
 use std::rc::Rc;
+
+/// `F_OWNER_TID`, `F_OWNER_PID` and `F_OWNER_PGRP`.
+const OWNER_THREAD: u32 = 0;
+const OWNER_PROCESS: u32 = 1;
+const OWNER_GROUP: u32 = 2;
 
 /// A constant of `struct flock`'s 16-bit fields.
 fn short(value: u32) -> i16 {
@@ -93,6 +101,10 @@ impl Cx<'_> {
             mode if mode == PUNCH_HOLE | KEEP_SIZE || mode == ZERO_RANGE | KEEP_SIZE => true,
             _ => return Err(Errno::EOPNOTSUPP),
         };
+        // An append-only file keeps what it has.
+        let against = if zero { flag::APPEND } else { 0 };
+        self.vfs
+            .require_unflagged(Vnode::Inode(id), flag::IMMUTABLE | against)?;
         let (start, len) = (offset.cast_unsigned(), len.cast_unsigned());
         let end = start.checked_add(len).ok_or(Errno::EFBIG)?;
         if end > super::io::MAX_FILE_BYTES {
@@ -321,6 +333,8 @@ impl Cx<'_> {
         if file.no_truncate.get() {
             return Err(Errno::EACCES);
         }
+        self.vfs
+            .require_unflagged(Vnode::Inode(id), flag::IMMUTABLE | flag::APPEND)?;
         if length > self.vfs.inode_attr(id).size && length > self.file_size_limit() {
             return Err(self.past_file_size_limit());
         }
@@ -370,7 +384,7 @@ impl Cx<'_> {
 
     fn dup_from(&mut self, fd: Fd, min: u32, cloexec: Cloexec) -> SysResult {
         let file = self.file_raw(fd)?;
-        let limit = self.proc().limits.nofile();
+        let limit = self.fd_limit();
         let new = self
             .proc_mut()
             .fds
@@ -383,7 +397,7 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         let file = self.file_raw(old)?;
-        let limit = self.proc().limits.nofile();
+        let limit = self.fd_limit();
         if let Some(replaced) =
             self.proc_mut()
                 .fds
@@ -392,6 +406,42 @@ impl Cx<'_> {
             self.close_entry(replaced);
         }
         Ok(i64::from(new.as_u32()))
+    }
+
+    /// Whom the signals of `file` go to.
+    pub(super) fn owner(&self, file: &Rc<OpenFile>) -> Option<&Owned> {
+        let of = Rc::as_ptr(file);
+        self.vfs
+            .owners
+            .iter()
+            .find(|owner| owner.file.as_ptr() == of)
+    }
+
+    fn owner_mut(&mut self, file: &Rc<OpenFile>) -> Option<&mut Owned> {
+        let of = Rc::as_ptr(file);
+        let owners = &mut self.vfs.owners;
+        owners.iter_mut().find(|owner| owner.file.as_ptr() == of)
+    }
+
+    pub(super) fn set_owner(&mut self, fd: Fd, file: &Rc<OpenFile>, to: i32, thread: bool) {
+        let (uid, euid) = (self.cred().ruid, self.cred().uid);
+        if let Some(owner) = self.owner_mut(file) {
+            (owner.to, owner.thread) = (to, thread);
+            (owner.uid, owner.euid) = (uid, euid);
+            return;
+        }
+        self.vfs
+            .owners
+            .retain(|owner| owner.file.strong_count() > 0);
+        self.vfs.owners.push(Owned {
+            file: Rc::downgrade(file),
+            to,
+            thread,
+            signal: 0,
+            fd: i32::try_from(fd.as_u32()).unwrap_or(-1),
+            uid,
+            euid,
+        });
     }
 
     pub(super) fn fcntl(&mut self, fd: Fd, cmd: FcntlCmd) -> SysResult {
@@ -412,38 +462,67 @@ impl Cx<'_> {
             FcntlCmd::GetFl => Ok(i64::from(raw.flags.get().bits())),
             FcntlCmd::GetPipeSz => self.pipe_size(&raw, None),
             FcntlCmd::SetOwn(to) => {
-                let (uid, euid) = (self.cred().ruid, self.cred().uid);
-                let owners = &mut self.vfs.owners;
-                owners.retain(|owner| {
-                    owner
-                        .file
-                        .upgrade()
-                        .is_some_and(|file| !Rc::ptr_eq(&file, &raw))
-                });
                 // A process, or a process group when negative, by the caller's numbers.
                 let to = self.pid_in_signed(to);
-                let owners = &mut self.vfs.owners;
-                if to != 0 {
-                    owners.push(crate::vfs::Owner {
-                        file: Rc::downgrade(&raw),
-                        to,
-                        uid,
-                        euid,
-                    });
-                }
+                self.set_owner(fd, &raw, to, false);
                 Ok(0)
             }
             FcntlCmd::GetOwn => {
-                let owner = self.vfs.owners.iter().find(|owner| {
-                    owner
-                        .file
-                        .upgrade()
-                        .is_some_and(|file| Rc::ptr_eq(&file, &raw))
-                });
-                let to = owner.map_or(0, |owner| owner.to);
+                let to = self.owner(&raw).map_or(0, |owner| owner.to);
                 let seen = self.pid_out(to.unsigned_abs()).cast_signed();
                 Ok(i64::from(if to < 0 { -seen } else { seen }))
             }
+            FcntlCmd::SetOwnEx { kind, id } => {
+                if kind > OWNER_GROUP || id < 0 {
+                    return Err(Errno::EINVAL);
+                }
+                let to = self.pid_in(id.cast_unsigned());
+                let there = match kind {
+                    _ if to == 0 => true,
+                    OWNER_THREAD => self.tasks.task(TaskId::from_raw(to)).is_some(),
+                    OWNER_GROUP => !self.tasks.group(Pid::new(to)).is_empty(),
+                    _ => self.tasks.get(Pid::new(to)).is_some(),
+                };
+                if !there {
+                    return Err(Errno::ESRCH);
+                }
+                let to = to.cast_signed();
+                let to = if kind == OWNER_GROUP { -to } else { to };
+                self.set_owner(fd, &raw, to, kind == OWNER_THREAD);
+                Ok(0)
+            }
+            FcntlCmd::GetOwnEx => {
+                let (to, thread) = self
+                    .owner(&raw)
+                    .map_or((0, false), |owner| (owner.to, owner.thread));
+                let kind = match to {
+                    // As Linux has it of a file with no owner.
+                    0 => OWNER_THREAD,
+                    _ if thread => OWNER_THREAD,
+                    to if to < 0 => OWNER_GROUP,
+                    _ => OWNER_PROCESS,
+                };
+                Ok(i64::from(kind) << 32 | i64::from(self.pid_out(to.unsigned_abs())))
+            }
+            FcntlCmd::SetSig(signal) => {
+                if signal != 0 {
+                    Signal::new(signal).ok_or(Errno::EINVAL)?;
+                }
+                let held = self.owner(&raw).map(|owner| (owner.to, owner.thread));
+                let (to, thread) = held.unwrap_or((0, false));
+                if held.is_none() {
+                    self.set_owner(fd, &raw, to, thread);
+                }
+                if let Some(owner) = self.owner_mut(&raw) {
+                    owner.signal = signal;
+                    owner.fd = i32::try_from(fd.as_u32()).unwrap_or(-1);
+                }
+                Ok(0)
+            }
+            FcntlCmd::GetSig => Ok(i64::from(self.owner(&raw).map_or(0, |owner| owner.signal))),
+            FcntlCmd::SetLease(kind) => self.set_lease(fd, &raw, kind),
+            FcntlCmd::GetLease => Ok(self.get_lease(&raw)),
+            FcntlCmd::CreatedQuery => Ok(i64::from(raw.created.get())),
             FcntlCmd::SetPipeSz(size) => self.pipe_size(&raw, Some(size)),
             FcntlCmd::GetSeals => {
                 let seals = self.vfs.canon_node(raw.kind.vnode()).inode();
@@ -476,6 +555,10 @@ impl Cx<'_> {
             }
             FcntlCmd::SetFl(requested) => {
                 let current = raw.flags.get().bits();
+                let appends = crate::abi::open::O_APPEND;
+                if current & !requested & appends != 0 {
+                    self.vfs.require_unflagged(raw.kind.vnode(), flag::APPEND)?;
+                }
                 let adding_noatime = requested & !current & crate::abi::open::O_NOATIME != 0;
                 let adding_direct = requested & !current & crate::abi::open::O_DIRECT != 0;
                 if adding_direct

@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use crate::abi::{Errno, InotifyEvent, epoll, inotify};
-use crate::vfs::watch::{Event, MAX_QUEUED};
+use crate::vfs::watch::Event;
 use crate::wait::{FileId, Queues, WaitKey};
 
 #[derive(Debug)]
@@ -12,14 +12,18 @@ pub(crate) struct Inotify {
     events: VecDeque<Event>,
     /// The last descriptor handed out; Linux allocates them cyclically from 1.
     last_wd: i32,
+    /// The events it holds before it reports overflow: `fs.inotify.max_queued_events` as it
+    /// was when the instance was made.
+    most: usize,
 }
 
 impl Inotify {
-    pub(crate) fn new(id: FileId) -> Self {
+    pub(crate) fn new(id: FileId, most: usize) -> Self {
         Self {
             queues: Queues::new(id),
             events: VecDeque::new(),
             last_wd: 0,
+            most,
         }
     }
 
@@ -32,7 +36,7 @@ impl Inotify {
     /// Queues `event`: one identical to the last queued event merges into it, and a full queue
     /// takes one `IN_Q_OVERFLOW` and drops the rest, as Linux `fsnotify_add_event` does.
     pub(crate) fn push(&mut self, event: Event, wakes: &mut Vec<WaitKey>) {
-        if self.events.len() >= MAX_QUEUED {
+        if self.events.len() >= self.most {
             if self
                 .events
                 .iter()
@@ -126,6 +130,8 @@ fn encode(event: &Event, record: &mut [u8]) {
 mod tests {
     use super::*;
 
+    const QUEUED: usize = 16;
+
     fn event(wd: i32, mask: u32, name: Option<&[u8]>) -> Event {
         Event {
             wd,
@@ -137,7 +143,7 @@ mod tests {
 
     #[test]
     fn identical_consecutive_events_merge() {
-        let mut queue = Inotify::new(FileId(1));
+        let mut queue = Inotify::new(FileId(1), QUEUED);
         let mut wakes = Vec::new();
         queue.push(event(1, inotify::IN_MODIFY, Some(b"f")), &mut wakes);
         queue.push(event(1, inotify::IN_MODIFY, Some(b"f")), &mut wakes);
@@ -149,9 +155,9 @@ mod tests {
 
     #[test]
     fn a_full_queue_reports_one_overflow() {
-        let mut queue = Inotify::new(FileId(1));
+        let mut queue = Inotify::new(FileId(1), QUEUED);
         let mut wakes = Vec::new();
-        for index in 0..MAX_QUEUED + 5 {
+        for index in 0..QUEUED + 5 {
             let mask = if index % 2 == 0 {
                 inotify::IN_MODIFY
             } else {
@@ -159,7 +165,7 @@ mod tests {
             };
             queue.push(event(1, mask, None), &mut wakes);
         }
-        assert_eq!(queue.events.len(), MAX_QUEUED + 1);
+        assert_eq!(queue.events.len(), QUEUED + 1);
         assert_eq!(
             queue.events.back().map(|e| e.mask),
             Some(inotify::IN_Q_OVERFLOW)
@@ -168,7 +174,7 @@ mod tests {
 
     #[test]
     fn names_pad_to_the_header_size_and_a_short_buffer_fails() {
-        let mut queue = Inotify::new(FileId(1));
+        let mut queue = Inotify::new(FileId(1), QUEUED);
         queue.push(event(3, inotify::IN_CREATE, Some(b"abc")), &mut Vec::new());
         assert_eq!(queue.pending(), 32);
         assert_eq!(queue.read(&mut [0; 31]), Err(Errno::EINVAL));

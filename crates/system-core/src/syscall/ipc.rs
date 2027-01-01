@@ -9,7 +9,7 @@
 //! maps no memory, so `shmat` here counts the attachment and hands the runner a descriptor of
 //! that file, which the runner maps as it maps any file; `shmdt` takes the segment's id.
 //!
-//! What differs from Linux: a semaphore set has at most [`SEMMSL`] semaphores, `MSG_COPY` and
+//! What differs from Linux: a semaphore set has at most 256 semaphores, and `MSG_COPY`
 //! is not there. An object is in the IPC namespace of the
 //! thread that made it; ids are not used twice across namespaces, where Linux counts them
 //! in each.
@@ -23,6 +23,7 @@ use crate::abi::{
 };
 use crate::file::FileKind;
 use crate::task::caps::cap;
+use crate::task::settings::Setting;
 use crate::task::{Cred, Pid, TaskId};
 use crate::vfs::{Follow, InodeId, SysvIpc, Vnode};
 use crate::wait::WaitKey;
@@ -52,11 +53,6 @@ const SEM_STAT_ANY: i32 = 20;
 const SHM_STAT: i32 = 13;
 const SHM_INFO: i32 = 14;
 const SHM_STAT_ANY: i32 = 15;
-/// The most objects of a kind Linux allows by default (`MSGMNI`, `SEMMNI`), and segments.
-pub(crate) const IPCMNI: i32 = 32000;
-pub(crate) const SHMMNI: u64 = 4096;
-/// The most bytes of a segment and of all, as Linux's default.
-pub(crate) const SHMMAX: u64 = u64::MAX - (1 << 24);
 const GETPID: i32 = 11;
 const GETVAL: i32 = 12;
 const GETALL: i32 = 13;
@@ -70,16 +66,8 @@ const SHM_RDONLY: i32 = 0o10000;
 /// The bit of a segment's mode that says `SHM_LOCK` was asked.
 const SHM_LOCKED: u32 = 0o2000;
 
-/// The longest text of a message.
-pub(crate) const MSGMAX: usize = 8192;
-/// The bytes a queue holds unless root raises it.
-pub(crate) const MSGMNB: usize = 16384;
-/// The most semaphores of a set.
-pub(crate) const SEMMSL: usize = 256;
 /// The highest value of a semaphore.
 const SEMVMX: i32 = 32767;
-/// The most operations of one `semop`.
-pub(crate) const SEMOPM: usize = 500;
 
 const READ: u32 = 0o4;
 const WRITE: u32 = 0o2;
@@ -253,11 +241,17 @@ struct Segment {
     changed: i64,
 }
 
+const SHM_HUGETLB: i32 = 0o4000;
+
 /// The System V objects of the kernel.
 #[derive(Debug, Default)]
 pub(crate) struct Ipc {
     queues: BTreeMap<i32, Queue>,
     sets: BTreeMap<i32, Set>,
+    /// The sets that have a key, by namespace and key.
+    set_keys: BTreeMap<(u64, i32), i32>,
+    /// How many sets there are in a namespace, and how many semaphores in them.
+    set_totals: BTreeMap<u64, (usize, usize)>,
     segments: BTreeMap<i32, Segment>,
     /// The memory processes share, by page.
     pub(crate) arena: super::arena::Arena,
@@ -272,6 +266,39 @@ impl Ipc {
         let id = self.next;
         self.next += 1;
         id
+    }
+
+    /// Adds a set. There may be tens of thousands, so nothing that makes one looks at all.
+    fn add_set(&mut self, set: Set) -> i32 {
+        let id = self.id();
+        let (ns, key) = (set.perm.ns, set.perm.key);
+        if key != 0 {
+            self.set_keys.insert((ns, key), id);
+        }
+        let totals = self.set_totals.entry(ns).or_default();
+        totals.0 += 1;
+        totals.1 += set.semaphores.len();
+        self.sets.insert(id, set);
+        id
+    }
+
+    /// Removes a set, and what is to be undone in it.
+    fn remove_set(&mut self, id: i32) {
+        let Some(set) = self.sets.remove(&id) else {
+            return;
+        };
+        let (ns, key) = (set.perm.ns, set.perm.key);
+        if key != 0 {
+            self.set_keys.remove(&(ns, key));
+        }
+        if let Some(totals) = self.set_totals.get_mut(&ns) {
+            totals.0 -= 1;
+            totals.1 -= set.semaphores.len();
+            if totals.0 == 0 {
+                self.set_totals.remove(&ns);
+            }
+        }
+        self.undo.retain(|(_, set, _), _| *set != id);
     }
 
     /// Ends every attachment of `pid` to a segment, as its end and its `execve` do. Returns
@@ -392,8 +419,7 @@ impl Cx<'_> {
             self.woken.push(WaitKey::Ipc(id));
         }
         for id in sets {
-            self.ipc.sets.remove(&id);
-            self.ipc.undo.retain(|(_, set, _), _| *set != id);
+            self.ipc.remove_set(id);
             self.woken.push(WaitKey::Ipc(id));
         }
         for segment in self
@@ -436,6 +462,11 @@ impl Cx<'_> {
         if let Some(id) = find(found, a.key, a.msgflg, cred)? {
             return Ok(i64::from(id));
         }
+        let there = self.ipc.queues.values().filter(|queue| queue.perm.ns == ns);
+        if there.count() >= self.size_of(Setting::MsgMni) {
+            return Err(Errno::ENOSPC);
+        }
+        let limit = self.size_of(Setting::MsgMnb);
         let id = self.ipc.id();
         let now = self.seconds();
         self.ipc.queues.insert(
@@ -444,7 +475,7 @@ impl Cx<'_> {
                 perm: Perm::new(ns, a.key, cred, a.msgflg),
                 messages: VecDeque::new(),
                 bytes: 0,
-                limit: MSGMNB,
+                limit,
                 sent: 0,
                 received: 0,
                 changed: now,
@@ -456,7 +487,7 @@ impl Cx<'_> {
     }
 
     pub(super) fn msgsnd(&mut self, a: MsgsndArgs<'_>) -> CallResult {
-        if a.mtype < 1 || a.mtext.len() > MSGMAX {
+        if a.mtype < 1 || a.mtext.len() > self.size_of(Setting::MsgMax) {
             return Err(Errno::EINVAL.into());
         }
         let (cred, pid, now, gone) = (self.cred(), self.pid, self.seconds(), self.gone());
@@ -552,6 +583,9 @@ impl Cx<'_> {
                     .iter()
                     .filter(|(_, queue)| queue.perm.ns == ns)
             };
+            let limit = |setting| int(self.size_of(setting));
+            let max = limit(Setting::MsgMax);
+            let (mnb, mni) = (limit(Setting::MsgMnb), limit(Setting::MsgMni));
             // `struct msginfo`: msgpool, msgmap, msgmax, msgmnb, msgmni, msgssz, msgtql, and a
             // short. `MSG_INFO` has the queues, the messages and their bytes in three of them.
             let (pool, map, tql) = if a.cmd == MSG_INFO {
@@ -561,19 +595,16 @@ impl Cx<'_> {
                     int(mine().map(|(_, queue)| queue.bytes).sum()),
                 )
             } else {
-                (
-                    int(MSGMNB) / 1024 * (IPCMNI / 1024),
-                    int(MSGMNB),
-                    int(MSGMNB),
-                )
+                ((mnb / 1024).saturating_mul(mni / 1024), mnb, mnb)
             };
-            let limits = [pool, map, int(MSGMAX), int(MSGMNB), IPCMNI, 16, tql];
+            let limits = [pool, map, max, mnb, mni, 16, tql];
             a.stat.fill(0);
             put_ints(a.stat, &limits);
             a.stat[28..30].copy_from_slice(&u16::MAX.to_le_bytes());
             return Ok(i64::from(mine().map(|(id, _)| *id).max().unwrap_or(0)));
         }
         let viewer = std::rc::Rc::clone(&self.proc().pid_ns);
+        let most = self.size_of(Setting::MsgMnb);
         let queue = self
             .ipc
             .queues
@@ -614,7 +645,7 @@ impl Cx<'_> {
                         .expect("eight bytes"),
                 );
                 let limit = usize::try_from(limit).map_err(|_| Errno::EINVAL)?;
-                if limit > MSGMNB && !cred.can(cap::SYS_RESOURCE) {
+                if limit > most && !cred.can(cap::SYS_RESOURCE) {
                     return Err(Errno::EPERM);
                 }
                 queue.perm.set(a.set);
@@ -638,33 +669,31 @@ impl Cx<'_> {
         let ns = self.ipc_ns();
         let cred = self.cred();
         let asked = usize::try_from(a.nsems).map_err(|_| Errno::EINVAL)?;
-        let found = self
-            .ipc
-            .sets
-            .iter()
-            .find(|(_, set)| set.perm.key == a.key && set.perm.ns == ns)
-            .map(|(id, set)| (*id, set.perm));
+        let found = self.ipc.set_keys.get(&(ns, a.key));
+        let found = found.map(|id| (*id, self.ipc.sets[id].perm));
         if let Some(id) = find(found, a.key, a.semflg, cred)? {
             if asked > self.ipc.sets[&id].semaphores.len() {
                 return Err(Errno::EINVAL);
             }
             return Ok(i64::from(id));
         }
-        if asked == 0 || asked > SEMMSL {
+        if asked == 0 || asked > self.size_of(Setting::SemMsl) {
             return Err(Errno::EINVAL);
         }
-        let id = self.ipc.id();
+        let (sets, semaphores) = self.ipc.set_totals.get(&ns).copied().unwrap_or_default();
+        if sets >= self.size_of(Setting::SemMni)
+            || semaphores + asked > self.size_of(Setting::SemMns)
+        {
+            return Err(Errno::ENOSPC);
+        }
         let now = self.seconds();
-        self.ipc.sets.insert(
-            id,
-            Set {
-                perm: Perm::new(ns, a.key, cred, a.semflg),
-                semaphores: vec![Semaphore::default(); asked],
-                operated: 0,
-                changed: now,
-                waiting: Vec::new(),
-            },
-        );
+        let id = self.ipc.add_set(Set {
+            perm: Perm::new(ns, a.key, cred, a.semflg),
+            semaphores: vec![Semaphore::default(); asked],
+            operated: 0,
+            changed: now,
+            waiting: Vec::new(),
+        });
         Ok(i64::from(id))
     }
 
@@ -690,7 +719,7 @@ impl Cx<'_> {
         if operations.is_empty() || !sops.len().is_multiple_of(SEMBUF_SIZE) {
             return Err(Errno::EINVAL.into());
         }
-        if operations.len() > SEMOPM {
+        if operations.len() > self.size_of(Setting::SemOpm) {
             return Err(Errno::E2BIG.into());
         }
         let (cred, pid, task, now, gone) = (
@@ -783,7 +812,9 @@ impl Cx<'_> {
             // `struct seminfo`: semmap, semmni, semmns, semmnu, semmsl, semopm, semume, semusz,
             // semvmx, semaem. `SEM_INFO` has the sets and the semaphores in use in the last
             // but two and the last.
-            let all = IPCMNI.saturating_mul(int(SEMMSL));
+            let limit = |setting| int(self.size_of(setting));
+            let (all, mni) = (limit(Setting::SemMns), limit(Setting::SemMni));
+            let (msl, opm) = (limit(Setting::SemMsl), limit(Setting::SemOpm));
             let (usz, aem) = if a.cmd == SEM_INFO {
                 (
                     int(mine().count()),
@@ -792,18 +823,7 @@ impl Cx<'_> {
             } else {
                 (20, SEMVMX)
             };
-            let limits = [
-                all,
-                IPCMNI,
-                all,
-                all,
-                int(SEMMSL),
-                int(SEMOPM),
-                int(SEMOPM),
-                usz,
-                SEMVMX,
-                aem,
-            ];
+            let limits = [all, mni, all, all, msl, opm, opm, usz, SEMVMX, aem];
             put_ints(a.out, &limits);
             return Ok(i64::from(mine().map(|(id, _)| *id).max().unwrap_or(0)));
         }
@@ -901,8 +921,7 @@ impl Cx<'_> {
                 if !set.perm.owned_by(cred) {
                     return Err(Errno::EPERM);
                 }
-                self.ipc.sets.remove(&a.semid);
-                self.ipc.undo.retain(|(_, id, _), _| *id != a.semid);
+                self.ipc.remove_set(a.semid);
                 self.woken.push(WaitKey::Ipc(a.semid));
             }
             _ => return Err(Errno::EINVAL),
@@ -942,8 +961,25 @@ impl Cx<'_> {
             }
             return Ok(i64::from(id));
         }
-        if size == 0 || size > super::io::MAX_FILE_BYTES {
+        if size == 0 || size > super::io::MAX_FILE_BYTES || size > self.setting(Setting::ShmMax) {
             return Err(Errno::EINVAL);
+        }
+        // There are no huge pages: a kernel built without them says so.
+        if a.shmflg & SHM_HUGETLB != 0 {
+            return Err(Errno::EINVAL);
+        }
+        let (mut segments, mut pages) = (0, size.div_ceil(4096));
+        for segment in self
+            .ipc
+            .segments
+            .values()
+            .filter(|found| found.perm.ns == ns)
+        {
+            segments += 1;
+            pages += segment.size.div_ceil(4096);
+        }
+        if segments >= self.size_of(Setting::ShmMni) || pages > self.setting(Setting::ShmAll) {
+            return Err(Errno::ENOSPC);
         }
         let now = self.now();
         let file = self.memory_file(0o600, Cred::ROOT)?;
@@ -1043,7 +1079,9 @@ impl Cx<'_> {
                 [mine().count() as u64, pages, pages, 0, 0]
             } else {
                 // `struct shminfo64`: shmmax, shmmin, shmmni, shmseg, shmall.
-                [SHMMAX, 1, SHMMNI, SHMMNI, SHMMAX]
+                let most = self.setting(Setting::ShmMni);
+                let [max, all] = [Setting::ShmMax, Setting::ShmAll].map(|of| self.setting(of));
+                [max, 1, most, most, all]
             };
             for (field, value) in a.stat.chunks_exact_mut(8).zip(fields) {
                 field.copy_from_slice(&value.to_le_bytes());

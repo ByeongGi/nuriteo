@@ -11,6 +11,7 @@
  * when one of them is mapped over, unmapped or made writable, or when the program says it
  * wrote code: every thread's translations are stale then.
  */
+import { Waiters, waitersSize } from "./waiters.ts";
 
 export const PAGE = 4096;
 
@@ -147,16 +148,17 @@ const GUARD = 18;
 const SCREENED = 19;
 /** The address past the main thread's stack. */
 const STACK_TOP = 20;
+/** How many ranges of pages are locked, how many pages they are, and whether new ones are too. */
+const LOCKED_COUNT = 21;
+const LOCKED_PAGES = 22;
+const LOCK_NEW = 23;
 /** Where the table of the files mapped is (elf/files.ts), or 0 before the first. */
-const FILES = 21;
-/**
- * Counts of futex wakes, by address: a waiter that was between two looks at the clock when a
- * wake came finds its count changed. Addresses share counts, which wakes a waiter early at
- * worst, as a futex waiter must expect.
- */
-const WAKES = 22;
-const WAKE_COUNTS = 256;
-const RANGES = WAKES + WAKE_COUNTS;
+const FILES = 24;
+/** Who waits on the futexes of the process's own memory (elf/waiters.ts). */
+const WAITERS = 25;
+/** More threads than a process has, and room for some that wait on many futexes at once. */
+const WAITERS_SIZE = waitersSize(2048);
+const RANGES = WAITERS + WAITERS_SIZE;
 /**
  * Ranges each set can hold. A set this fragmented takes a program that maps thousands of
  * regions and frees every other one; `mmap` then fails with no room.
@@ -168,8 +170,10 @@ const USED = RANGES + RANGE_LIMIT * 2;
  * keeps for later. Nothing can have been written there, so a fork has nothing to look for.
  */
 const RESERVED = USED + RANGE_LIMIT * 2;
+/** Locked in memory (`mlock`), by page number: shared memory is past what a word can address. */
+const LOCKED = RESERVED + RANGE_LIMIT * 2;
 /** One bit a page, after the ranges: the pages code was translated from. */
-const CODE = RESERVED + RANGE_LIMIT * 2;
+const CODE = LOCKED + RANGE_LIMIT * 2;
 
 /** Thrown inside a locked method when the result would not fit the shared state. */
 class Fragmented extends Error {}
@@ -183,12 +187,15 @@ export class Space {
   #limit: number;
   readonly #state: Int32Array;
   readonly #words: Uint32Array;
+  /** Who waits on the futexes of the process's own memory. */
+  readonly waiters: Waiters;
   /** Where the bits of the code pages end. */
   readonly #codeEnd: number;
   readonly #mapped = new Ranges();
   /** Pages that were ever mapped: only they can hold anything but zeros. */
   readonly #used = new Ranges();
   readonly #reserved = new Ranges();
+  readonly #lockedPages = new Ranges();
   #heapStart = 0;
   #heapEnd = 0;
   #heapLimit = 0;
@@ -212,16 +219,7 @@ export class Space {
     const buffer = state ?? new SharedArrayBuffer(this.#codeEnd * 4);
     this.#state = new Int32Array(buffer);
     this.#words = new Uint32Array(buffer);
-  }
-
-  /** How many wakes the futex at `addr`, or one that shares its count, has had. */
-  wakes(addr: number): number {
-    return Atomics.load(this.#state, WAKES + ((addr >>> 2) & (WAKE_COUNTS - 1)));
-  }
-
-  /** Counts a wake of the futex at `addr`, before its waiters are told. */
-  noteWake(addr: number): void {
-    Atomics.add(this.#state, WAKES + ((addr >>> 2) & (WAKE_COUNTS - 1)), 1);
+    this.waiters = new Waiters(() => this.#state, WAITERS, WAITERS_SIZE);
   }
 
   /** Times a translator of any thread made several translated units one. */
@@ -399,6 +397,59 @@ export class Space {
     let mapped = 0;
     for (const [start, end] of this.#mapped.spans) mapped += end - start;
     return mapped / PAGE - (this.#words[UNCOUNTED] ?? 0) + bytes / PAGE <= limit - 1;
+  }
+
+  /** The bytes locked in memory. */
+  get locked(): number {
+    return Atomics.load(this.#words, LOCKED_PAGES) * PAGE;
+  }
+
+  /** Whether what is mapped from now on is locked (`MCL_FUTURE`). */
+  get locksNew(): boolean {
+    return Atomics.load(this.#words, LOCK_NEW) !== 0;
+  }
+
+  set locksNew(value: boolean) {
+    Atomics.store(this.#words, LOCK_NEW, value ? 1 : 0);
+  }
+
+  /** Runs `work` on the set of locked pages. */
+  #onLocked<T>(work: (pages: Ranges) => T, full: T): T {
+    return this.#locked(() => {
+      const [pages, words] = [this.#lockedPages, this.#words];
+      pages.load(words, LOCKED, words[LOCKED_COUNT] ?? 0);
+      const result = work(pages);
+      if (pages.length > RANGE_LIMIT) throw new Fragmented();
+      words[LOCKED_COUNT] = pages.store(words, LOCKED);
+      words[LOCKED_PAGES] = pages.spans.reduce((sum, [start, end]) => sum + end - start, 0);
+      return result;
+    }, full);
+  }
+
+  /** Locks the pages of `[addr, addr + length)`; false when the set would be too fragmented. */
+  lock(addr: number, length: number): boolean {
+    return this.#onLocked((pages) => {
+      pages.add(pageDown(addr) / PAGE, pageUp(addr + length) / PAGE);
+      return true;
+    }, false);
+  }
+
+  /** The pages of `[addr, addr + length)` are not locked, if they were. */
+  unlock(addr: number, length: number): void {
+    if (this.locked === 0) return;
+    this.#onLocked((pages) => pages.remove(pageDown(addr) / PAGE, pageUp(addr + length) / PAGE), undefined);
+  }
+
+  /** The locked parts of `[addr, addr + length)`. */
+  lockedWithin(addr: number, length: number): readonly (readonly [number, number])[] {
+    if (this.locked === 0) return [];
+    return this.#onLocked(
+      (pages) =>
+        pages
+          .within(pageDown(addr) / PAGE, pageUp(addr + length) / PAGE)
+          .map(([start, end]) => [start * PAGE, end * PAGE] as const),
+      []
+    );
   }
 
   /** Counts a thread started besides the first, or one that ended; returns how many there are now. */

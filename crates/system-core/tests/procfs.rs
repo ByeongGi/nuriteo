@@ -703,6 +703,7 @@ fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
             "msgmnb",
             "msgmni",
             "ngroups_max",
+            "ns_last_pid",
             "osrelease",
             "ostype",
             "pid_max",
@@ -712,6 +713,7 @@ fn the_files_that_are_always_there_say_what_the_kernel_goes_by() {
             "shmmax",
             "shmmni",
             "tainted",
+            "threads-max",
             "version"
         ]
     );

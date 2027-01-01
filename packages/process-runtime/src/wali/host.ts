@@ -111,6 +111,8 @@ function openFlagsOut(flags: number): number {
 
 const F_GETFL = 3;
 const F_SETFL = 4;
+const F_SETOWN_EX = 15;
+const F_GETOWN_EX = 16;
 const F_GETLK = 5;
 const F_SETLKW = 7;
 /** `struct flock`: two shorts, then 64-bit start and length, then the pid. */
@@ -755,6 +757,8 @@ const CALLS: Readonly<Record<string, Call>> = {
       host.put(arg, new Uint8Array(fields.buffer));
       return 0;
     }
+    // These take a pointer too, where the kernel's have the owner in the number.
+    if (cmd === F_SETOWN_EX || cmd === F_GETOWN_EX) return -ERRNO.EINVAL;
     const result = host.sys.fcntl(fd, cmd, arg);
     return cmd === F_GETFL ? openFlagsOut(result) : result;
   },

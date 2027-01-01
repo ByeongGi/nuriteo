@@ -1132,7 +1132,7 @@ export function spawnBlock(block: SpawnBlock): Uint8Array {
 }
 
 /** An `ioctl` request by name; input requests carry their argument bytes, value requests a number. */
-export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number] | ["PERF_EVENT_IOC_ENABLE", value: number] | ["PERF_EVENT_IOC_DISABLE", value: number] | ["PERF_EVENT_IOC_REFRESH", value: number] | ["PERF_EVENT_IOC_RESET", value: number] | ["PERF_EVENT_IOC_ID"] | ["LOOP_SET_FD", value: number] | ["LOOP_CLR_FD"] | ["LOOP_SET_STATUS64", arg: Uint8Array] | ["LOOP_GET_STATUS64"] | ["LOOP_CONFIGURE", arg: Uint8Array] | ["LOOP_CTL_GET_FREE"] | ["BLKROGET"] | ["BLKGETSIZE"] | ["BLKSSZGET"] | ["BLKGETSIZE64"];
+export type IoctlRequest = ["FIOCLEX"] | ["FIONCLEX"] | ["FIONBIO", arg: Uint8Array] | ["FIOASYNC", arg: Uint8Array] | ["FIONREAD"] | ["FIOQSIZE"] | ["TCGETS"] | ["TCSETS", arg: Uint8Array] | ["TCSETSW", arg: Uint8Array] | ["TCSETSF", arg: Uint8Array] | ["TIOCGWINSZ"] | ["TIOCSWINSZ", arg: Uint8Array] | ["TIOCGPGRP"] | ["TIOCSPGRP", arg: Uint8Array] | ["TIOCGSID"] | ["TIOCGPTN"] | ["TIOCSPTLCK", arg: Uint8Array] | ["TIOCOUTQ"] | ["TIOCSCTTY", value: number] | ["TIOCNOTTY"] | ["TIOCGPTPEER", value: number] | ["TCFLSH", value: number] | ["TCSBRK", value: number] | ["TCXONC", value: number] | ["PERF_EVENT_IOC_ENABLE", value: number] | ["PERF_EVENT_IOC_DISABLE", value: number] | ["PERF_EVENT_IOC_REFRESH", value: number] | ["PERF_EVENT_IOC_RESET", value: number] | ["PERF_EVENT_IOC_ID"] | ["LOOP_SET_FD", value: number] | ["LOOP_CLR_FD"] | ["LOOP_SET_STATUS64", arg: Uint8Array] | ["LOOP_GET_STATUS64"] | ["LOOP_CONFIGURE", arg: Uint8Array] | ["LOOP_CTL_GET_FREE"] | ["BLKROGET"] | ["BLKGETSIZE"] | ["BLKSSZGET"] | ["BLKGETSIZE64"] | ["FS_IOC_GETFLAGS"] | ["FS_IOC_SETFLAGS", arg: Uint8Array] | ["FS_IOC_FSGETXATTR"] | ["FS_IOC_FSSETXATTR", arg: Uint8Array] | ["RNDGETENTCNT"];
 
 const IOCTL = {
   FIOCLEX: { request: 0x5451, dir: "none", size: 0 },
@@ -1173,7 +1173,12 @@ const IOCTL = {
   BLKROGET: { request: 0x125e, dir: "out", size: 4 },
   BLKGETSIZE: { request: 0x1260, dir: "out", size: 8 },
   BLKSSZGET: { request: 0x1268, dir: "out", size: 4 },
-  BLKGETSIZE64: { request: 0x80081272, dir: "out", size: 8 }
+  BLKGETSIZE64: { request: 0x80081272, dir: "out", size: 8 },
+  FS_IOC_GETFLAGS: { request: 0x80086601, dir: "out", size: 4 },
+  FS_IOC_SETFLAGS: { request: 0x40086602, dir: "in", size: 4 },
+  FS_IOC_FSGETXATTR: { request: 0x801c581f, dir: "out", size: 28 },
+  FS_IOC_FSSETXATTR: { request: 0x401c5820, dir: "in", size: 28 },
+  RNDGETENTCNT: { request: 0x80045200, dir: "out", size: 4 }
 } as const;
 
 function ioctlArg(request: IoctlRequest): FrameArg {
@@ -1182,7 +1187,7 @@ function ioctlArg(request: IoctlRequest): FrameArg {
   return shape.dir === "out" ? output(shape.size) : 0;
 }
 
-/** The 247 implemented syscalls, named as in Linux, with typed arguments and results. */
+/** The 260 implemented syscalls, named as in Linux, with typed arguments and results. */
 export type Sys = {
   io_setup(nr_events: number, id: number): void;
   io_destroy(ctx_id: number): void;
@@ -1238,6 +1243,7 @@ export type Sys = {
   fchown(fd: number, owner: number, group: number): void;
   openat(dirfd: number, path: Path, flags: number, mode: number): number;
   close(fd: number): void;
+  vhangup(): void;
   pipe2(flags: number): [number, number];
   getdents64(fd: number, count: number): LinuxDirent64[];
   lseek(fd: number, offset: number, whence: number): number;
@@ -1272,6 +1278,8 @@ export type Sys = {
   set_tid_address(): number;
   unshare(flags: number): void;
   futex(uaddr: NuriteoFutexWord, futex_op: number, val: number, timeout: Timespec | number | null, uaddr2: NuriteoFutexWord | null, val3: number): number;
+  set_robust_list(head: number, len: number): void;
+  get_robust_list(pid: number): { readonly head: Uint8Array; readonly len: Uint8Array };
   nanosleep(req: Timespec): void;
   getitimer(which: number): Itimerval;
   setitimer(which: number, new_value: Itimerval | null): Itimerval;
@@ -1395,6 +1403,7 @@ export type Sys = {
   setns(fd: number, nstype: number): void;
   process_vm_readv(pid: number, addr: number, len: number): Uint8Array;
   process_vm_writev(pid: number, addr: number, data: Uint8Array): number;
+  kcmp(pid1: number, pid2: number, type: number, idx1: number, idx2: number): number;
   renameat2(olddirfd: number, oldpath: Path, newdirfd: number, newpath: Path, flags: number): void;
   seccomp(operation: number, flags: number, args: Uint8Array): number;
   getrandom(count: number, flags: number): Uint8Array;
@@ -1412,6 +1421,10 @@ export type Sys = {
   landlock_create_ruleset(attr: Uint8Array, flags: number): number;
   landlock_add_rule(ruleset_fd: number, rule_type: number, attr: Uint8Array, flags: number): void;
   landlock_restrict_self(ruleset_fd: number, flags: number): void;
+  cachestat(fd: number, off: number, len: number, flags: number): Uint8Array;
+  fchmodat2(dirfd: number, path: Path, mode: number, flags: number): void;
+  file_getattr(dirfd: number, path: Path | null, at_flags: number): Uint8Array;
+  file_setattr(dirfd: number, path: Path | null, attr: Uint8Array, at_flags: number): void;
   nuriteo_readfile(dirfd: number, path: Path, flags: number, bufsize: number): { readonly statbuf: Stat; readonly buf: Uint8Array };
   nuriteo_spawn(dirfd: number, path: Path, block: SpawnBlock): number;
   nuriteo_sigtake(): { readonly sig: number; readonly info: TakenSignal | null };
@@ -1424,7 +1437,7 @@ export type Sys = {
   nuriteo_fault(signal: number, code: number, addr: number): void;
   nuriteo_netdevice(fd: number, request: number, name: Path, index: number, count: number): Uint8Array;
   nuriteo_seccomp(data: Uint8Array): number;
-  nuriteo_maps(maps: Uint8Array, cloexec: number): number;
+  nuriteo_maps(maps: Uint8Array, cloexec: number, kind: number): number;
   nuriteo_auxv(auxv: Uint8Array): void;
   nuriteo_unsupported(kind: number, number: number, args: Uint8Array): void;
   nuriteo_memory(size: number, resident: number): void;
@@ -1432,6 +1445,11 @@ export type Sys = {
   nuriteo_get_comm(size: number): Uint8Array;
   nuriteo_uring_take(fd: number, ring_addr: number, want: number, size: number, timeout: Timespec | null): Uint8Array;
   nuriteo_trace(op: number, value: number, state: Uint8Array): { readonly next: number; readonly reply: Uint8Array };
+  nuriteo_asleep(asleep: number): void;
+  nuriteo_task(task: number): number;
+  nuriteo_locked(bytes: number, more: number): void;
+  nuriteo_set_deadline(pid: number, runtime: number, deadline: number, period: number, reset: number): void;
+  nuriteo_get_deadline(pid: number): Uint8Array;
 };
 
 export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
@@ -1836,6 +1854,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (_room, [fd]) => [fd],
     () => undefined
   ),
+  vhangup: spec<Sys["vhangup"]>(
+    58,
+    (_room) => [],
+    () => undefined
+  ),
   pipe2: spec<Sys["pipe2"]>(
     59,
     (_room, [flags]) => [output(8), flags],
@@ -2097,6 +2120,16 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       return [input(uaddr_), futex_op, val, typeof timeout_ === "number" ? timeout_ : input(timeout_), uaddr2_ === null ? 0 : input(uaddr2_), val3];
     },
     (result) => result.value
+  ),
+  set_robust_list: spec<Sys["set_robust_list"]>(
+    99,
+    (_room, [head, len]) => [head, len],
+    () => undefined
+  ),
+  get_robust_list: spec<Sys["get_robust_list"]>(
+    100,
+    (_room, [pid]) => [pid, output(8), output(8)],
+    (result) => ({ head: outputAt(result, 0).slice(), len: outputAt(result, 1).slice() })
   ),
   nanosleep: spec<Sys["nanosleep"]>(
     101,
@@ -2945,6 +2978,11 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
       }
     }
   ),
+  kcmp: spec<Sys["kcmp"]>(
+    272,
+    (_room, [pid1, pid2, type, idx1, idx2]) => [pid1, pid2, type, idx1, idx2],
+    (result) => result.value
+  ),
   renameat2: spec<Sys["renameat2"]>(
     276,
     (_room, [olddirfd, oldpath, newdirfd, newpath, flags]) => {
@@ -3066,6 +3104,36 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
     (_room, [ruleset_fd, flags]) => [ruleset_fd, flags],
     () => undefined
   ),
+  cachestat: spec<Sys["cachestat"]>(
+    451,
+    (_room, [fd, off, len, flags]) => [fd, off, len, output(40), flags],
+    (result) => outputAt(result, 0).slice()
+  ),
+  fchmodat2: spec<Sys["fchmodat2"]>(
+    452,
+    (_room, [dirfd, path, mode, flags]) => {
+      const path_ = cstring(path);
+      return [dirfd, input(path_), mode, flags];
+    },
+    () => undefined
+  ),
+  file_getattr: spec<Sys["file_getattr"]>(
+    468,
+    (_room, [dirfd, path, at_flags]) => {
+      const path_ = path === null ? null : cstring(path);
+      return [dirfd, path_ === null ? 0 : input(path_), output(24), at_flags];
+    },
+    (result) => outputAt(result, 0).slice()
+  ),
+  file_setattr: spec<Sys["file_setattr"]>(
+    469,
+    (room, [dirfd, path, attr, at_flags]) => {
+      const path_ = path === null ? null : cstring(path);
+      const attr_ = fitBytes(attr, room - (path_?.byteLength ?? 0));
+      return [dirfd, path_ === null ? 0 : input(path_), input(attr_), attr_.byteLength, at_flags];
+    },
+    () => undefined
+  ),
   nuriteo_readfile: spec<Sys["nuriteo_readfile"]>(
     32768,
     (room, [dirfd, path, flags, bufsize]) => {
@@ -3159,9 +3227,9 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
   ),
   nuriteo_maps: spec<Sys["nuriteo_maps"]>(
     32780,
-    (room, [maps, cloexec]) => {
+    (room, [maps, cloexec, kind]) => {
       const maps_ = fitBytes(maps, room);
-      return [input(maps_), maps_.byteLength, cloexec];
+      return [input(maps_), maps_.byteLength, cloexec, kind];
     },
     (result) => result.value
   ),
@@ -3225,5 +3293,30 @@ export const SYSCALLS: { readonly [K in keyof Sys]: CallSpec } = {
         return left === undefined ? undefined : [op, value, left];
       }
     }
+  ),
+  nuriteo_asleep: spec<Sys["nuriteo_asleep"]>(
+    32788,
+    (_room, [asleep]) => [asleep],
+    () => undefined
+  ),
+  nuriteo_task: spec<Sys["nuriteo_task"]>(
+    32789,
+    (_room, [task]) => [task],
+    (result) => result.value
+  ),
+  nuriteo_locked: spec<Sys["nuriteo_locked"]>(
+    32790,
+    (_room, [bytes, more]) => [bytes, more],
+    () => undefined
+  ),
+  nuriteo_set_deadline: spec<Sys["nuriteo_set_deadline"]>(
+    32791,
+    (_room, [pid, runtime, deadline, period, reset]) => [pid, runtime, deadline, period, reset],
+    () => undefined
+  ),
+  nuriteo_get_deadline: spec<Sys["nuriteo_get_deadline"]>(
+    32792,
+    (_room, [pid]) => [pid, output(24)],
+    (result) => outputAt(result, 0).slice()
   )
 };

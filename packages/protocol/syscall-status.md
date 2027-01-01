@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 247 |
-| enosys | 73 |
+| implemented | 260 |
+| enosys | 69 |
 | not_planned | 6 |
 
 ## Extension calls
@@ -26,14 +26,19 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 0x8009 | `nuriteo_fault` | implemented | the calling thread ran an instruction that faults: sends it signal (SIGILL, SIGTRAP, SIGBUS, SIGFPE or SIGSEGV) with si_code code and si_addr addr, as the kernel of a machine does at a trap. A handler takes it at the next nuriteo_sigtake; the process ends by the signal when it has none, or when it blocks or ignores the signal |
 | 0x800a | `nuriteo_netdevice` | implemented | the SIOCGIF requests of ioctl on a socket, whose argument is a struct ifreq read and written; here the interface is named by name, or for SIOCGIFNAME by index. SIOCGIFNAME, SIOCGIFFLAGS, SIOCGIFADDR, SIOCGIFBRDADDR, SIOCGIFNETMASK, SIOCGIFMTU, SIOCGIFHWADDR, SIOCGIFINDEX and SIOCGIFTXQLEN write the ifreq to out, and SIOCGIFCONF one ifreq for every interface with its IPv4 address. Returns the bytes written, which are whole ifreqs and as many as out holds. The interfaces are lo and eth0, the host's relay |
 | 0x800b | `nuriteo_seccomp` | implemented | what the caller's seccomp mode says of a system call it is about to make: data is its struct seccomp_data (nr, arch, instruction_pointer, args), 64 bytes. Returns the verdict as SECCOMP_RET_*: ALLOW to make the call, ERRNO with the errno to return in its place, or TRAP after the thread was sent SIGSYS. A call that TRACE or USER_NOTIF would hand to a tracer is ERRNO with ENOSYS, as without a tracer. A verdict that kills, or a call strict mode forbids, ends the thread or the process inside this call |
-| 0x800c | `nuriteo_maps` | implemented | opens the caller's /proc/<pid>/maps for reading with maps as what it holds: the address space of a process is its runner's, so the runner writes the lines when the process opens its own file. cloexec is 1 for O_CLOEXEC. An open of its own maps, and a read or write of its own /proc/<pid>/mem, is refused with 524 so that the runner does it; for those of another process the kernel asks that one's runner (nuriteo_trace) |
+| 0x800c | `nuriteo_maps` | implemented | opens the caller's /proc/<pid>/maps for reading with maps as what it holds: the address space of a process is its runner's, so the runner writes the lines when the process opens its own file. cloexec is 1 for O_CLOEXEC, and kind 1 for /proc/<pid>/smaps in its place, which tells more of each range. An open of its own maps, and a read or write of its own /proc/<pid>/mem, is refused with 524 (525 for smaps) so that the runner does it; for those of another process the kernel asks that one's runner (nuriteo_trace) |
 | 0x800d | `nuriteo_auxv` | implemented | tells the kernel the auxiliary vector the caller's runner put on the stack of its program, as the 16-byte pairs of /proc/<pid>/auxv with the AT_NULL pair last; at most 1024 bytes. A fork's child has its parent's, and a new image has none until its runner tells |
 | 0x800e | `nuriteo_unsupported` | implemented | counts a refusal the caller's runner made on its own, for /proc/unsupported: kind is 0 for a system call, 1 for an ioctl request, 2 for a fcntl command and 3 for a prctl option, number is which, and args is the six 8-byte arguments of the call. The kernel counts by itself what it refuses |
 | 0x800f | `nuriteo_memory` | implemented | tells the kernel how much the caller's runner has mapped for its program, for /proc/<pid>/stat, statm and status: size is the bytes of address space mapped, resident those of it that are not only reserved. A fork's child has its parent's figures, and a new image the nominal ones until its runner tells |
 | 0x8010 | `nuriteo_set_comm` | implemented | prctl PR_SET_NAME, whose name is in the memory of the caller: names the calling thread with the first 15 bytes of name. The name of a process, which /proc/<pid>/comm, stat and status read, is that of its first thread |
 | 0x8011 | `nuriteo_get_comm` | implemented | prctl PR_GET_NAME: writes the name of the calling thread and a zero byte to buf and returns the bytes written; ERANGE when buf is too short |
 | 0x8012 | `nuriteo_uring_take` | implemented | the collecting half of io_uring_enter: waits until the ring has as many completions as the low half of want says, or for the timeout, which is relative, and writes up to as many as its high half says to out, each with the output of its frame, after 12 bytes: the operations still running, the completions left, and the size the first of them needs when out was too small for it. Returns the bytes written |
-| 0x8013 | `nuriteo_trace` | implemented | what the runner of a thread others trace or read calls at the points where Linux could stop it: op says which (0 between instructions, 1 before a system call, 2 after it, 3 before it ends with value as its wait status, 4 about to clone with value as the flags, 5 the answer to a request with value as its result), state is the registers of the thread as the runner keeps them, or for op 5 the bytes read. The call waits while the thread is stopped. In its low two bits it returns what the runner does next: 0 go on, 1 read memory, 2 write memory, 3 write the lines of /proc/<pid>/maps, and then call with op 5; reply has the address and the length, and the bytes to write. Bit 2 is set when reply has registers the tracer changed, bit 3 when no one traces the thread any more. nuriteo_sigtake says that the thread has a reason to call: it returns 0 with 1 as the handler |
+| 0x8013 | `nuriteo_trace` | implemented | what the runner of a thread others trace or read calls at the points where Linux could stop it: op says which (0 between instructions, 1 before a system call, 2 after it, 3 before it ends with value as its wait status, 4 about to clone with value as the flags, 5 the answer to a request with value as its result), state is the registers of the thread as the runner keeps them, or for op 5 the bytes read. The call waits while the thread is stopped. In its low two bits it returns what the runner does next: 0 go on, 1 read memory, 2 write memory, 3 write the lines of /proc/<pid>/maps, or of smaps when the address in reply is 1, and then call with op 5; reply has the address and the length, and the bytes to write. Bit 2 is set when reply has registers the tracer changed, bit 3 when no one traces the thread any more. nuriteo_sigtake says that the thread has a reason to call: it returns 0 with 1 as the handler |
+| 0x8014 | `nuriteo_asleep` | implemented | tells the kernel that the calling thread sleeps where the kernel does not see it, in a futex wait of its runner (asleep 1), or that it runs again (0): /proc shows the state, and the sleep is no CPU time. A runner asks only for a wait that lasts |
+| 0x8015 | `nuriteo_task` | implemented | for task 0, the id of the calling thread that every PID namespace has in common; for such an id, whether that thread is still there (1) or not (0). A runner asks it of a waiter on a futex processes share that does not answer |
+| 0x8016 | `nuriteo_locked` | implemented | tells the kernel that the caller's runner has bytes of its program's memory locked (mlock), for VmLck; memory is never paged out, so to be locked is only to be counted. more is 1 when the program asked for more to be locked, which one without CAP_IPC_LOCK may do up to RLIMIT_MEMLOCK (ENOMEM), and not at all when that is 0 (EPERM) |
+| 0x8017 | `nuriteo_set_deadline` | implemented | sched_setattr with SCHED_DEADLINE: keeps the runtime, deadline and period in nanoseconds of a thread, once Linux would have found them right (EINVAL) and room on the CPUs for them (EBUSY). It is for one with CAP_SYS_NICE. reset is 1 for SCHED_FLAG_RESET_ON_FORK |
+| 0x8018 | `nuriteo_get_deadline` | implemented | the runtime, deadline and period of a SCHED_DEADLINE thread for sched_getattr; zeros for any other policy |
 
 ## Linux calls
 
@@ -97,7 +102,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 55 | `fchown` | implemented |
 | 56 | `openat` | implemented |
 | 57 | `close` | implemented |
-| 58 | `vhangup` | enosys |
+| 58 | `vhangup` | implemented |
 | 59 | `pipe2` | implemented |
 | 60 | `quotactl` | enosys |
 | 61 | `getdents64` | implemented |
@@ -138,8 +143,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 96 | `set_tid_address` | implemented |
 | 97 | `unshare` | implemented |
 | 98 | `futex` | implemented |
-| 99 | `set_robust_list` | enosys |
-| 100 | `get_robust_list` | enosys |
+| 99 | `set_robust_list` | implemented |
+| 100 | `get_robust_list` | implemented |
 | 101 | `nanosleep` | implemented |
 | 102 | `getitimer` | implemented |
 | 103 | `setitimer` | implemented |
@@ -295,7 +300,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 269 | `sendmmsg` | enosys |
 | 270 | `process_vm_readv` | implemented |
 | 271 | `process_vm_writev` | implemented |
-| 272 | `kcmp` | enosys |
+| 272 | `kcmp` | implemented |
 | 273 | `finit_module` | not_planned |
 | 274 | `sched_setattr` | enosys |
 | 275 | `sched_getattr` | enosys |
@@ -344,4 +349,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 448 | `process_mrelease` | enosys |
 | 449 | `futex_waitv` | enosys |
 | 450 | `set_mempolicy_home_node` | enosys |
+| 451 | `cachestat` | implemented |
+| 452 | `fchmodat2` | implemented |
 | 462 | `mseal` | enosys |
+| 468 | `file_getattr` | implemented |
+| 469 | `file_setattr` | implemented |

@@ -6,7 +6,7 @@ use crate::abi::{
     mode, statx,
 };
 use crate::task::caps::cap;
-use crate::vfs::{AnonNode, Follow, Fs, Vnode};
+use crate::vfs::{AnonNode, Follow, Fs, Vnode, flag};
 
 /// Ownership and mode of a node, as `chmod` and `chown` check them.
 #[derive(Clone, Copy)]
@@ -68,11 +68,15 @@ impl Cx<'_> {
                 statx::STATX_ATTR_APPEND | statx::STATX_ATTR_IMMUTABLE | statx::STATX_ATTR_NODUMP,
             );
         }
-        let attributes = if mount.root == node {
+        let mut attributes = if mount.root == node {
             u64::from(statx::STATX_ATTR_MOUNT_ROOT)
         } else {
             0
         };
+        // `STATX_ATTR_*` are the inode flags of the same names.
+        attributes |= u64::from(
+            self.inode_flags(node).unwrap_or(0) & (flag::IMMUTABLE | flag::APPEND | flag::NODUMP),
+        );
         let stamp = |time: Timespec| {
             (
                 time.tv_sec,
@@ -236,6 +240,8 @@ impl Cx<'_> {
     fn meta(&self, node: Vnode) -> Result<Meta, Errno> {
         if matches!(node, Vnode::Inode(_)) {
             self.vfs.require_writable_mount(node)?;
+            self.vfs
+                .require_unflagged(node, flag::IMMUTABLE | flag::APPEND)?;
         }
         let (uid, gid, perm, dir) = match node {
             Vnode::Inode(id) => {

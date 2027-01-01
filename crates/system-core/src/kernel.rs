@@ -189,6 +189,11 @@ impl Kernel {
         for key in woken {
             self.sys().wake(key);
         }
+        let mut woken = Vec::new();
+        self.net.release_held(now, &mut woken);
+        for key in woken {
+            self.sys().wake(key);
+        }
         if self.upkeep.is_some_and(|at| at <= now) {
             self.upkeep = match self.vfs.maintain() {
                 Ok(true) => Some(crate::time::add(now, UPKEEP_GAP)),
@@ -311,7 +316,7 @@ impl Kernel {
             return data.len();
         };
         let mut s = sock.borrow_mut();
-        let room = (s.opts.rcvbuf as usize).saturating_sub(s.rx.bytes());
+        let room = (s.opts.rcvbuf as usize).saturating_sub(s.rx.taken());
         let n = room.min(data.len());
         if n < data.len() {
             s.relay_blocked = true;
@@ -436,12 +441,19 @@ impl Kernel {
     /// Adds a task (thread) to the process of `sibling` with the sibling's signal mask; it
     /// shares the descriptor table and signal handlers.
     ///
-    /// Returns `None` when `sibling` does not exist.
+    /// Returns `None` when `sibling` does not exist, and when there are as many threads as
+    /// there may be or the sibling may start none.
     pub fn create_thread(&mut self, sibling: TaskId) -> Option<TaskId> {
+        if !self.tasks.has_room() {
+            return None;
+        }
         let pid = self.tasks.task(sibling)?.pid;
         // The host names the first thread; a traced one that makes a thread says so before.
         let sibling = self.sys().cloner(pid).unwrap_or(sibling);
         let entry = self.tasks.task(sibling)?;
+        if !entry.sched.may_start() {
+            return None;
+        }
         let (mask, seccomp) = (entry.mask, entry.seccomp.clone());
         let (landlock, comm) = (entry.landlock.clone(), entry.comm.clone());
         let (sched, slack) = (entry.sched.inherited(), entry.slack.inherited());
@@ -689,6 +701,7 @@ impl Kernel {
                 | Resume::Connecting
                 | Resume::Submitted { .. } => {
                     let restarts = syscall::restartable(number)
+                        && !state.socket_timeout
                         && self
                             .sys()
                             .commit(task)
@@ -1049,6 +1062,7 @@ impl Kernel {
             self.upkeep,
             timers,
             timerfds,
+            self.net.held_until(),
         ]
         .into_iter()
         .flatten()

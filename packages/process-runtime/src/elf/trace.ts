@@ -65,7 +65,7 @@ export class Tracing {
       } else if ((next & NEXT.mask) === NEXT.write) {
         answer = this.#tell(SERVED, this.poke(addr, data.subarray(0, length)), new Uint8Array(0));
       } else if ((next & NEXT.mask) === NEXT.maps) {
-        const lines = mapsOf(this.#host);
+        const lines = mapsOf(this.#host, addr === 1);
         answer = this.#tell(SERVED, lines.byteLength, lines);
       } else {
         if ((next & NEXT.registers) !== 0) machine.state.set(data.subarray(0, REGISTERS));
@@ -211,6 +211,8 @@ const REG_DATA = 13;
  * `/proc/<pid>/mem` or `maps` (syscall/ptrace.rs): the memory is here.
  */
 export const OWN_MEMORY = 524;
+/** The same for an open of `smaps`. */
+export const OWN_DETAILS = 525;
 
 const SEEK = { set: 0, current: 1 } as const;
 const POSITIONED: ReadonlySet<number> = new Set([
@@ -224,10 +226,11 @@ const POSITIONED: ReadonlySet<number> = new Set([
 const WRITES: ReadonlySet<number> = new Set([NR.write, NR.writev, NR.pwrite64, NR.pwritev, NR.pwritev2]);
 const PLAIN: ReadonlySet<number> = new Set([NR.read, NR.write, NR.pread64, NR.pwrite64]);
 
-/** Does such a call: opens `maps`, or moves bytes between a buffer and the place in memory the file is at. */
-export function ownMemory(host: ElfHost, nr: number): number {
-  if (nr === NR.openat) return openMaps(host, (host.int(2) & O.O_CLOEXEC) !== 0);
-  if (nr === NR.openat2) return openMaps(host, (host.fields(host.ptr(2), 8).getInt32(0, true) & O.O_CLOEXEC) !== 0);
+/** Does such a call: opens `maps`, or `smaps` when `detailed`, or moves bytes between a buffer and the place in memory the file is at. */
+export function ownMemory(host: ElfHost, nr: number, detailed: boolean): number {
+  if (nr === NR.openat) return openMaps(host, (host.int(2) & O.O_CLOEXEC) !== 0, detailed);
+  if (nr === NR.openat2)
+    return openMaps(host, (host.fields(host.ptr(2), 8).getInt32(0, true) & O.O_CLOEXEC) !== 0, detailed);
   const writes = WRITES.has(nr);
   // A copy between descriptors, which has no use here.
   if (!writes && !PLAIN.has(nr) && !POSITIONED.has(nr) && nr !== NR.readv) return -ERRNO.EIO;
