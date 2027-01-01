@@ -317,15 +317,19 @@ export class KernelWorkbench {
     }
   }
 
-  /** Writes the whole file, creating missing parent directories; `mode` applies to a new file. */
+  /**
+   * Writes the whole file, creating missing parent directories; `mode` applies to a new file.
+   *
+   * One kernel call truncates it and writes its first MiB, so a watcher hears of one change and
+   * finds the new text. With a call for each, a watcher that looked between the two read an empty
+   * file, and one that drops what follows closely on a change, as chokidar does, kept that.
+   */
   async writeFile(path: string, bytes: Uint8Array, mode = 0o644): Promise<void> {
     await this.makeDirectory(path.slice(0, path.lastIndexOf("/")));
-    const fd = await this.#sys.openat(AT.AT_FDCWD, path, O.O_CREAT | O.O_WRONLY | O.O_TRUNC | O.O_CLOEXEC, mode);
-    try {
-      for (let done = 0; done < bytes.byteLength;) done += await this.#sys.write(fd, bytes.subarray(done));
-    } finally {
-      await this.#sys.close(fd);
-    }
+    let done = 0;
+    do {
+      done += await this.#sys.nuriteo_writefile(AT.AT_FDCWD, path, mode, bytes.subarray(done), done);
+    } while (done < bytes.byteLength);
   }
 
   /** `mkdir -p`. */

@@ -215,6 +215,13 @@ read-only
 /proc/1 /proc/2
 `;
 
+/**
+ * Connects with nc as soon as the other side, which was just started, listens. A busy machine
+ * takes longer than any fixed sleep, and a server nobody came to would wait for ever.
+ */
+const connect = (to: string): string =>
+  `n=0; until nc ${to} < /dev/null 2> /dev/null; do n=$((n + 1)); [ $n -lt 200 ] || break; sleep 0.1; done`;
+
 /** A network namespace: its loopback is down at first, and its servers are its own. */
 const OWN_NETWORK = `exec 2>&1
 PATH=/${NAMESPACE_BIN}:$PATH
@@ -225,7 +232,7 @@ unshare -Urn sh -c '
   (echo from inside | nc -l -p 7000 -s 127.0.0.1) &
   sleep 0.5; touch /tmp/listening
   while [ ! -e /tmp/asked ]; do sleep 0.1; done
-  nc 127.0.0.1 7000 < /dev/null; wait' &
+  ${connect("127.0.0.1 7000")}; wait' &
 while [ ! -e /tmp/listening ]; do sleep 0.1; done
 nc -w 1 127.0.0.1 7000 < /dev/null 2> /dev/null || echo "not reached from outside"
 touch /tmp/asked; wait; rm /tmp/listening /tmp/asked
@@ -247,7 +254,7 @@ ip link set inner netns $there
 ip addr add 10.9.0.1/24 dev outer; ip link set outer up
 nsenter -t $there -n sh -c 'ip addr add 10.9.0.2/24 dev inner; ip link set inner up; ls /sys/class/net | xargs'
 (nsenter -t $there -n sh -c 'echo over the pair | nc -l -p 80') &
-sleep 0.5; nc 10.9.0.2 80 < /dev/null
+${connect("10.9.0.2 80")}
 kill $there; wait
 ls /sys/class/net | xargs
 `;

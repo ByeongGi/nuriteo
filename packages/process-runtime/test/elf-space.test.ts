@@ -165,4 +165,72 @@ refusing(Number.MAX_SAFE_INTEGER, 100 * MIB, () => {
 // And one that has no shared memory for it at all.
 refusing(0, 0, () => assert.equal(Machine.create(emulator, LIMIT), undefined));
 
+{
+  // Two threads of a process, each with its own copy of the ranges, against a plain set of pages.
+  const PAGES = 64;
+  const BASE = 16 * MIB;
+  const { machine, space: first } = make(LIMIT);
+  const memory = { rights: machine.rights, zero: () => undefined, grow: () => true };
+  const threads = [first, new Space(machine.limit - PAGE, memory, first.state)] as const;
+  const model = new Map<number, boolean>();
+  let seed = 7;
+  const below = (most: number): number => {
+    seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0;
+    return (seed >>> 8) % most;
+  };
+  for (let round = 0; round < 4000; round += 1) {
+    const space = threads[below(2)] ?? first;
+    const from = below(PAGES);
+    const count = 1 + below(Math.min(6, PAGES - from));
+    const [addr, length] = [BASE + from * PAGE, count * PAGE];
+    const pages = Array.from({ length: count }, (_, index) => from + index);
+    const reserved = below(2) === 0;
+    switch (below(3)) {
+      case 0:
+        assert.equal(
+          space.free(addr, addr + length),
+          pages.every((page) => !model.has(page))
+        );
+        assert.ok(space.mapAt(addr, length, reserved));
+        for (const page of pages) model.set(page, reserved);
+        break;
+      case 1:
+        assert.ok(space.unmap(addr, length));
+        for (const page of pages) model.delete(page);
+        break;
+      default:
+        assert.equal(
+          space.has(addr, length),
+          pages.every((page) => model.has(page))
+        );
+        assert.ok(space.access(addr, length));
+        for (const page of pages) if (model.has(page)) model.set(page, false);
+    }
+    const seen = (threads[below(2)] ?? first).mapped.flatMap(([start, end, kept]) =>
+      Array.from({ length: (end - start) / PAGE }, (_, index) => `${(start - BASE) / PAGE + index} ${kept}`)
+    );
+    assert.deepEqual(
+      seen,
+      [...model].sort(([a], [b]) => a - b).map(([page, kept]) => `${page} ${kept}`),
+      `round ${round}`
+    );
+  }
+  console.log("threads that map and unmap by turns see one address space");
+}
+
+{
+  // As many regions as there may be: a hole in one is refused and changes nothing.
+  const { space } = make(LIMIT);
+  const at = (region: number): number => 64 * MIB + region * 4 * PAGE;
+  let regions = 0;
+  while (space.mapAt(at(regions), 3 * PAGE, true)) regions += 1;
+  assert.equal(space.mapped.length, regions);
+  assert.ok(!space.unmap(at(2) + PAGE, PAGE));
+  assert.ok(space.has(at(2), 3 * PAGE));
+  assert.ok(space.unmap(at(2), 3 * PAGE));
+  assert.ok(space.mapAt(at(2), 3 * PAGE, true));
+  assert.equal(space.mapped.length, regions);
+  console.log(`a space holds ${regions} regions, and what would make one more is undone`);
+}
+
 console.log("a program's memory grows as it maps, and an engine that refuses some of it leaves the program less");
