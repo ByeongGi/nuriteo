@@ -123,6 +123,8 @@ const IOV_MAX = 1024;
 const IOVEC_SIZE = 16;
 const SIGSET_SIZE = 8;
 const SOCKADDR_ROOM = 128;
+const POLLFD_SIZE = 8;
+const RLIMIT_NOFILE = 7;
 const MSGHDR_SIZE = 56;
 const UTS_FIELD = 65;
 const RUSAGE_SIZE = 144;
@@ -396,8 +398,8 @@ type Out = {
   readonly filling?: true;
 };
 
-/** A length: fixed, or `unit` bytes for each of what another argument counts. */
-type Size = number | { readonly arg: number; readonly unit?: number };
+/** A length: fixed, or `unit` bytes for each of what another argument counts, which is `EINVAL` above `most`. */
+type Size = number | { readonly arg: number; readonly unit?: number; readonly most?: number };
 
 /**
  * What an argument is. `i`, `u` and `l` are an `int`, an `unsigned` and a `long`; a path is a C
@@ -1253,6 +1255,7 @@ function forwarded(nr: number, kinds: readonly Kind[]): Call {
     const lengthOf = (size: Size): number => {
       if (typeof size === "number") return size;
       const unit = size.unit ?? 1;
+      if (size.most !== undefined && host.count(size.arg) > size.most) return fail(ERRNO.EINVAL);
       // A negative `int` is no count: the kernel is given it as it is, with no room.
       if (kinds[size.arg] === "i" && host.int(size.arg) < 0) return 0;
       const count = Math.min(counts.get(size.arg) ?? host.count(size.arg), Math.floor(room / unit));
@@ -1334,6 +1337,8 @@ function forwarded(nr: number, kinds: readonly Kind[]): Call {
 
 const buffer = (arg: number): Kind => ({ out: { arg }, written: "ret" });
 const data = (arg: number): Kind => ({ in: { arg } });
+/** A socket address, whose length is looked at before its bytes are. */
+const sockaddr = (arg: number): { readonly in: Size } => ({ in: { arg, most: SOCKADDR_ROOM } });
 const SIGMASK: Kind = { in: SIGSET_SIZE, nullable: true };
 const TIMESPEC: Kind = { in: 16, nullable: true };
 
@@ -2479,8 +2484,8 @@ function ioctl(host: ElfHost): number {
   if (shape.dir === "none") return host.invoke(NR.ioctl, [fd, request, 0]);
   if (shape.dir === "value") return host.invoke(NR.ioctl, [fd, request, host.wide(2)]);
   const at = host.ptr(2);
-  const bytes = host.span(at, shape.size, shape.dir === "in" ? RIGHT.read : RIGHT.write);
-  if (shape.dir === "in") return host.invoke(NR.ioctl, [fd, request, input(bytes)]);
+  if (shape.dir === "in") return host.invoke(NR.ioctl, [fd, request, input(host.span(at, shape.size))]);
+  // A file that knows no such request is `ENOTTY` wherever the answer was to go, which is looked at last.
   return host.invoke(
     NR.ioctl,
     [fd, request, output(shape.size)],
@@ -3150,6 +3155,19 @@ function sigaction(host: ElfHost): number {
     }
     return result.value;
   });
+}
+
+const pollAll = pass(NR.ppoll, { inout: { arg: 1, unit: POLLFD_SIZE } }, "u", TIMESPEC, SIGMASK, "u");
+
+/** `ppoll`: more descriptors than the process may open are `EINVAL`, wherever they are said to be. */
+function ppoll(host: ElfHost): number | undefined {
+  const count = host.count(1);
+  // Only asked when it matters: the kernel looks itself at a list that is there.
+  if (!host.allows(host.ptr(0), count * POLLFD_SIZE, RIGHT.write)) {
+    const limit = host.filled(NR.prlimit64, [0, RLIMIT_NOFILE, 0, output(16)]);
+    if (BigInt(count) > new DataView(limit.buffer).getBigUint64(0, true)) return -ERRNO.EINVAL;
+  }
+  return pollAll(host);
 }
 
 /** `pselect6` as the `ppoll` it is: the kernel has only the latter. */
@@ -4683,7 +4701,7 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
     )
   ],
   [NR.pselect6, pselect],
-  [NR.ppoll, pass(NR.ppoll, { inout: { arg: 1, unit: 8 } }, "u", TIMESPEC, SIGMASK, "u")],
+  [NR.ppoll, ppoll],
   [NR.readlinkat, pass(NR.readlinkat, "i", "path", buffer(3), "u")],
   [NR.newfstatat, pass(NR.newfstatat, "i", "path", { out: 128 }, "i")],
   [NR.fstat, pass(NR.fstat, "i", { out: 128 })],
@@ -4933,14 +4951,14 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.sysinfo, pass(NR.sysinfo, { out: 112 })],
   [NR.socket, pass(NR.socket, "i", "i", "i")],
   [NR.socketpair, pass(NR.socketpair, "i", "i", "i", { out: 8 })],
-  [NR.bind, pass(NR.bind, "i", data(2), "u")],
+  [NR.bind, pass(NR.bind, "i", sockaddr(2), "u")],
   [NR.listen, pass(NR.listen, "i", "i")],
   [NR.accept, sized(NR.accept, 1, fdOnly)],
   [NR.accept4, sized(NR.accept4, 1, fdOnly)],
-  [NR.connect, pass(NR.connect, "i", data(2), "u")],
+  [NR.connect, pass(NR.connect, "i", sockaddr(2), "u")],
   [NR.getsockname, sized(NR.getsockname, 1, fdOnly)],
   [NR.getpeername, sized(NR.getpeername, 1, fdOnly)],
-  [NR.sendto, pass(NR.sendto, "i", data(2), "u", "u", { in: { arg: 5 }, nullable: true }, "u")],
+  [NR.sendto, pass(NR.sendto, "i", data(2), "u", "u", { ...sockaddr(5), nullable: true }, "u")],
   [
     NR.recvfrom,
     sized(NR.recvfrom, 4, (host, room) => {
