@@ -7600,17 +7600,117 @@
     {
       "name": "add_key",
       "nr": 217,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "types user, logon, keyring and big_key (ENODEV for any other). A payload too long for a frame with the names begins with what nuriteo_key_data brought",
+      "args": [
+        {
+          "name": "type",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "description",
+          "type": "path_or_null",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "payload",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "plen"
+          }
+        },
+        {
+          "name": "plen",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "payload"
+        },
+        {
+          "name": "ringid",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "request_key",
       "nr": 218,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "finds a key in the keyrings of the caller. There is no helper to make one that is not there: with callout information the request is remembered as a negative key for 60 seconds and is ENOENT, and ENOKEY from then on",
+      "args": [
+        {
+          "name": "type",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "description",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "callout",
+          "type": "path_or_null",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "dest",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "keyctl",
       "nr": 219,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "what Linux has pointers for comes in data: the payload, the name of a session (arg2 is 1 when there is one), the type and the description of a search apart by a NUL, the type and the rule of KEYCTL_RESTRICT_KEYRING (arg3 has bit 0 and bit 1 when there is the one and the other), and the flags of KEYCTL_MOVE. An option that fills a buffer returns the length of what nuriteo_keyctl_get gives. No key is ever to be instantiated (EPERM); Diffie-Hellman, operations on public keys and KEYCTL_WATCH_KEY are EOPNOTSUPP",
+      "args": [
+        {
+          "name": "option",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "arg2",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "arg3",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "arg4",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "data",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "data"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "clone",
@@ -10222,7 +10322,7 @@
     },
     {
       "name": "nuriteo_shared_refill",
-      "nr": 32795,
+      "nr": 32797,
       "extension": true,
       "status": "implemented",
       "doc": "the caller's program reached for page, which was past the end of the file whose pages it holds: 0 when it still is, else the page past the last the file reaches now, and 2^20 times the first page that the caller is to fill from the file and call nuriteo_shared_ready for, or 0 for none. Waits while another process fills them",
@@ -10237,7 +10337,7 @@
     },
     {
       "name": "nuriteo_mapped",
-      "nr": 32796,
+      "nr": 32798,
       "extension": true,
       "status": "implemented",
       "doc": "tells the kernel that the caller's runner has mapped the file fd from offset at addr, or with fd -2 the file that is mapped at behind. kind is 1 for a private mapping, 2 for a shared one the program can never write, 3 for a shared one it may, and 0 when no file is mapped there any more. The file stays open while it is mapped; ENODEV for one that is not regular, which is not followed. Returns how many bytes of the mapping the file has",
@@ -10277,7 +10377,7 @@
     },
     {
       "name": "nuriteo_map_read",
-      "nr": 32797,
+      "nr": 32799,
       "extension": true,
       "status": "implemented",
       "doc": "reads the file the caller has mapped at addr, from where addr is in it, up to the end of the mapping",
@@ -10307,7 +10407,7 @@
     },
     {
       "name": "nuriteo_map_write",
-      "nr": 32798,
+      "nr": 32800,
       "extension": true,
       "status": "implemented",
       "doc": "writes what the caller's program stored at addr to the file it has mapped shared there; what is past the end of the file is not written",
@@ -10336,7 +10436,7 @@
     },
     {
       "name": "nuriteo_map_path",
-      "nr": 32799,
+      "nr": 32801,
       "extension": true,
       "status": "implemented",
       "doc": "the name of the file the caller has mapped at addr, as /proc/<pid>/maps shows it",
@@ -10366,7 +10466,7 @@
     },
     {
       "name": "nuriteo_map_cuts",
-      "nr": 32800,
+      "nr": 32802,
       "extension": true,
       "status": "implemented",
       "doc": "the mappings of the caller whose files were made shorter since it last asked, each as three 64-bit addresses: from where to clear the last page the file has, where the pages past its end begin, and where the mapping ends. nuriteo_sigtake says with a 2 in the handler of no signal that there are any. Returns the bytes written",
@@ -10392,7 +10492,7 @@
     },
     {
       "name": "nuriteo_barrier",
-      "nr": 32801,
+      "nr": 32803,
       "extension": true,
       "status": "implemented",
       "doc": "returns when every other thread of the process that ran program code has come out of it once: what one of them was in the middle of when the call was made is done by then",
@@ -10401,7 +10501,7 @@
     },
     {
       "name": "nuriteo_userfault",
-      "nr": 32802,
+      "nr": 32804,
       "extension": true,
       "status": "implemented",
       "doc": "what an ioctl of the userfaultfd fd does in the kernel, as op says: 0 begins with the features in arg and returns all there are, 1 registers length bytes of the caller's memory from start in the modes in arg, 2 takes them out, 3 says whether all of them are registered in the modes in arg (ENOENT), 4 wakes the threads that wait for a page of them, arg being the caller's count of pages it put there. With an fd of -1 op 2 is for every userfaultfd of the process, as the memory is unmapped. ESRCH when the memory the file is for is not the caller's",
@@ -10436,7 +10536,7 @@
     },
     {
       "name": "nuriteo_userfault_wait",
-      "nr": 32803,
+      "nr": 32805,
       "extension": true,
       "status": "implemented",
       "doc": "the caller's program reached for addr, whose page is missing or protected against writing, with the UFFD_PAGEFAULT_FLAG_* in flags: tells the userfaultfd of the range and waits until the page is put there. seen is the count of nuriteo_userfault when the page was looked at. With inside it is a system call that reached for it. 0 when the access is to be made again, 1 when no userfaultfd has the range any more, and 2 when it is to fail with SIGBUS",
@@ -10463,6 +10563,67 @@
         }
       ],
       "ret": "count"
+    },
+    {
+      "name": "nuriteo_keyctl_get",
+      "nr": 32795,
+      "extension": true,
+      "status": "implemented",
+      "doc": "what KEYCTL_DESCRIBE, KEYCTL_READ, KEYCTL_GET_SECURITY and KEYCTL_CAPABILITIES put in their buffer, as much of it as buf has room for; returns the length of all of it",
+      "args": [
+        {
+          "name": "option",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "key",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len",
+            "max": 1048575
+          },
+          "written": "all"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        }
+      ],
+      "ret": "count",
+      "retName": "length"
+    },
+    {
+      "name": "nuriteo_key_data",
+      "nr": 32796,
+      "extension": true,
+      "status": "implemented",
+      "doc": "keeps the beginning of a payload for the next add_key of the calling thread, which brings the rest: with its names a payload of nearly 1 MiB does not fit in a frame",
+      "args": [
+        {
+          "name": "data",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "data"
+        }
+      ],
+      "ret": "zero"
     }
   ]
 }

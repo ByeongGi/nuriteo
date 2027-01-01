@@ -697,23 +697,27 @@ pub mod nr {
     /// `nuriteo_program` (extension).
     pub const NURITEO_PROGRAM: u32 = 0x801a;
     /// `nuriteo_shared_refill` (extension).
-    pub const NURITEO_SHARED_REFILL: u32 = 0x801b;
+    pub const NURITEO_SHARED_REFILL: u32 = 0x801d;
     /// `nuriteo_mapped` (extension).
-    pub const NURITEO_MAPPED: u32 = 0x801c;
+    pub const NURITEO_MAPPED: u32 = 0x801e;
     /// `nuriteo_map_read` (extension).
-    pub const NURITEO_MAP_READ: u32 = 0x801d;
+    pub const NURITEO_MAP_READ: u32 = 0x801f;
     /// `nuriteo_map_write` (extension).
-    pub const NURITEO_MAP_WRITE: u32 = 0x801e;
+    pub const NURITEO_MAP_WRITE: u32 = 0x8020;
     /// `nuriteo_map_path` (extension).
-    pub const NURITEO_MAP_PATH: u32 = 0x801f;
+    pub const NURITEO_MAP_PATH: u32 = 0x8021;
     /// `nuriteo_map_cuts` (extension).
-    pub const NURITEO_MAP_CUTS: u32 = 0x8020;
+    pub const NURITEO_MAP_CUTS: u32 = 0x8022;
     /// `nuriteo_barrier` (extension).
-    pub const NURITEO_BARRIER: u32 = 0x8021;
+    pub const NURITEO_BARRIER: u32 = 0x8023;
     /// `nuriteo_userfault` (extension).
-    pub const NURITEO_USERFAULT: u32 = 0x8022;
+    pub const NURITEO_USERFAULT: u32 = 0x8024;
     /// `nuriteo_userfault_wait` (extension).
-    pub const NURITEO_USERFAULT_WAIT: u32 = 0x8023;
+    pub const NURITEO_USERFAULT_WAIT: u32 = 0x8025;
+    /// `nuriteo_keyctl_get` (extension).
+    pub const NURITEO_KEYCTL_GET: u32 = 0x801b;
+    /// `nuriteo_key_data` (extension).
+    pub const NURITEO_KEY_DATA: u32 = 0x801c;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -959,9 +963,9 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::BRK => ("brk", Status::Enosys, false),
         nr::MUNMAP => ("munmap", Status::Enosys, false),
         nr::MREMAP => ("mremap", Status::Enosys, false),
-        nr::ADD_KEY => ("add_key", Status::Enosys, false),
-        nr::REQUEST_KEY => ("request_key", Status::Enosys, false),
-        nr::KEYCTL => ("keyctl", Status::Enosys, false),
+        nr::ADD_KEY => ("add_key", Status::Implemented, false),
+        nr::REQUEST_KEY => ("request_key", Status::Implemented, false),
+        nr::KEYCTL => ("keyctl", Status::Implemented, false),
         nr::CLONE => ("clone", Status::Enosys, false),
         nr::EXECVE => ("execve", Status::Enosys, false),
         nr::MMAP => ("mmap", Status::Enosys, false),
@@ -1091,6 +1095,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_BARRIER => ("nuriteo_barrier", Status::Implemented, true),
         nr::NURITEO_USERFAULT => ("nuriteo_userfault", Status::Implemented, true),
         nr::NURITEO_USERFAULT_WAIT => ("nuriteo_userfault_wait", Status::Implemented, true),
+        nr::NURITEO_KEYCTL_GET => ("nuriteo_keyctl_get", Status::Implemented, true),
+        nr::NURITEO_KEY_DATA => ("nuriteo_key_data", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -6939,6 +6945,47 @@ pub struct RecvmsgArgs<'f> {
     pub flags: u32,
 }
 
+/// Arguments of `add_key`.
+#[derive(Debug)]
+pub struct AddKeyArgs<'f> {
+    /// `type` argument.
+    pub r#type: PathArg<'f>,
+    /// `description` argument.
+    pub description: Option<PathArg<'f>>,
+    /// `payload` argument.
+    pub payload: &'f [u8],
+    /// `ringid` argument.
+    pub ringid: i32,
+}
+
+/// Arguments of `request_key`.
+#[derive(Debug)]
+pub struct RequestKeyArgs<'f> {
+    /// `type` argument.
+    pub r#type: PathArg<'f>,
+    /// `description` argument.
+    pub description: PathArg<'f>,
+    /// `callout` argument.
+    pub callout: Option<PathArg<'f>>,
+    /// `dest` argument.
+    pub dest: i32,
+}
+
+/// Arguments of `keyctl`.
+#[derive(Debug)]
+pub struct KeyctlArgs<'f> {
+    /// `option` argument.
+    pub option: i32,
+    /// `arg2` argument.
+    pub arg2: i64,
+    /// `arg3` argument.
+    pub arg3: i64,
+    /// `arg4` argument.
+    pub arg4: i64,
+    /// `data` argument.
+    pub data: &'f [u8],
+}
+
 /// Arguments of `swapon`.
 #[derive(Debug)]
 pub struct SwaponArgs<'f> {
@@ -7898,6 +7945,24 @@ pub struct NuriteoUserfaultWaitArgs {
     pub inside: u32,
 }
 
+/// Arguments of `nuriteo_keyctl_get`.
+#[derive(Debug)]
+pub struct NuriteoKeyctlGetArgs<'f> {
+    /// `option` argument.
+    pub option: i32,
+    /// `key` argument.
+    pub key: i32,
+    /// `buf` argument.
+    pub buf: &'f mut [u8],
+}
+
+/// Arguments of `nuriteo_key_data`.
+#[derive(Debug)]
+pub struct NuriteoKeyDataArgs<'f> {
+    /// `data` argument.
+    pub data: &'f [u8],
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -8407,6 +8472,12 @@ pub enum Syscall<'f> {
     Sendmsg(SendmsgArgs<'f>),
     /// `recvmsg` (212).
     Recvmsg(RecvmsgArgs<'f>),
+    /// `add_key` (217).
+    AddKey(AddKeyArgs<'f>),
+    /// `request_key` (218).
+    RequestKey(RequestKeyArgs<'f>),
+    /// `keyctl` (219).
+    Keyctl(KeyctlArgs<'f>),
     /// `swapon` (224).
     Swapon(SwaponArgs<'f>),
     /// `swapoff` (225).
@@ -8563,24 +8634,28 @@ pub enum Syscall<'f> {
     NuriteoCore(NuriteoCoreArgs<'f>),
     /// `nuriteo_program` (0x801a).
     NuriteoProgram,
-    /// `nuriteo_shared_refill` (0x801b).
+    /// `nuriteo_shared_refill` (0x801d).
     NuriteoSharedRefill(NuriteoSharedRefillArgs),
-    /// `nuriteo_mapped` (0x801c).
+    /// `nuriteo_mapped` (0x801e).
     NuriteoMapped(NuriteoMappedArgs),
-    /// `nuriteo_map_read` (0x801d).
+    /// `nuriteo_map_read` (0x801f).
     NuriteoMapRead(NuriteoMapReadArgs<'f>),
-    /// `nuriteo_map_write` (0x801e).
+    /// `nuriteo_map_write` (0x8020).
     NuriteoMapWrite(NuriteoMapWriteArgs<'f>),
-    /// `nuriteo_map_path` (0x801f).
+    /// `nuriteo_map_path` (0x8021).
     NuriteoMapPath(NuriteoMapPathArgs<'f>),
-    /// `nuriteo_map_cuts` (0x8020).
+    /// `nuriteo_map_cuts` (0x8022).
     NuriteoMapCuts(NuriteoMapCutsArgs<'f>),
-    /// `nuriteo_barrier` (0x8021).
+    /// `nuriteo_barrier` (0x8023).
     NuriteoBarrier,
-    /// `nuriteo_userfault` (0x8022).
+    /// `nuriteo_userfault` (0x8024).
     NuriteoUserfault(NuriteoUserfaultArgs),
-    /// `nuriteo_userfault_wait` (0x8023).
+    /// `nuriteo_userfault_wait` (0x8025).
     NuriteoUserfaultWait(NuriteoUserfaultWaitArgs),
+    /// `nuriteo_keyctl_get` (0x801b).
+    NuriteoKeyctlGet(NuriteoKeyctlGetArgs<'f>),
+    /// `nuriteo_key_data` (0x801c).
+    NuriteoKeyData(NuriteoKeyDataArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -8787,6 +8862,9 @@ impl Syscall<'_> {
             Self::Shutdown(_) => nr::SHUTDOWN,
             Self::Sendmsg(_) => nr::SENDMSG,
             Self::Recvmsg(_) => nr::RECVMSG,
+            Self::AddKey(_) => nr::ADD_KEY,
+            Self::RequestKey(_) => nr::REQUEST_KEY,
+            Self::Keyctl(_) => nr::KEYCTL,
             Self::Swapon(_) => nr::SWAPON,
             Self::Swapoff(_) => nr::SWAPOFF,
             Self::RtTgsigqueueinfo(_) => nr::RT_TGSIGQUEUEINFO,
@@ -8874,6 +8952,8 @@ impl Syscall<'_> {
             Self::NuriteoBarrier => nr::NURITEO_BARRIER,
             Self::NuriteoUserfault(_) => nr::NURITEO_USERFAULT,
             Self::NuriteoUserfaultWait(_) => nr::NURITEO_USERFAULT_WAIT,
+            Self::NuriteoKeyctlGet(_) => nr::NURITEO_KEYCTL_GET,
+            Self::NuriteoKeyData(_) => nr::NURITEO_KEY_DATA,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -9791,6 +9871,25 @@ pub(super) fn decode_args<'f>(
             msg: r.msghdr_out(a[1])?,
             flags: uint(a[2]),
         }),
+        nr::ADD_KEY => Syscall::AddKey(AddKeyArgs {
+            r#type: r.path(a[0])?,
+            description: r.path_or_null(a[1])?,
+            payload: r.input(a[2], len(a[3]))?,
+            ringid: sint(a[4]),
+        }),
+        nr::REQUEST_KEY => Syscall::RequestKey(RequestKeyArgs {
+            r#type: r.path(a[0])?,
+            description: r.path(a[1])?,
+            callout: r.path_or_null(a[2])?,
+            dest: sint(a[3]),
+        }),
+        nr::KEYCTL => Syscall::Keyctl(KeyctlArgs {
+            option: sint(a[0]),
+            arg2: a[1],
+            arg3: a[2],
+            arg4: a[3],
+            data: r.input(a[4], len(a[5]))?,
+        }),
         nr::SWAPON => Syscall::Swapon(SwaponArgs {
             path: r.path(a[0])?,
             flags: sint(a[1]),
@@ -10229,6 +10328,14 @@ pub(super) fn decode_args<'f>(
             flags: uint(a[1]),
             seen: a[2],
             inside: uint(a[3]),
+        }),
+        nr::NURITEO_KEYCTL_GET => Syscall::NuriteoKeyctlGet(NuriteoKeyctlGetArgs {
+            option: sint(a[0]),
+            key: sint(a[1]),
+            buf: r.output(a[2], len(a[3]).min(1048575))?,
+        }),
+        nr::NURITEO_KEY_DATA => Syscall::NuriteoKeyData(NuriteoKeyDataArgs {
+            data: r.input(a[0], len(a[1]))?,
         }),
         other => Syscall::Unimplemented(other),
     })

@@ -349,15 +349,17 @@ export const SYSCALL_NUMBERS = Object.freeze({
   "nuriteo_get_deadline": 0x8018,
   "nuriteo_core": 0x8019,
   "nuriteo_program": 0x801a,
-  "nuriteo_shared_refill": 0x801b,
-  "nuriteo_mapped": 0x801c,
-  "nuriteo_map_read": 0x801d,
-  "nuriteo_map_write": 0x801e,
-  "nuriteo_map_path": 0x801f,
-  "nuriteo_map_cuts": 0x8020,
-  "nuriteo_barrier": 0x8021,
-  "nuriteo_userfault": 0x8022,
-  "nuriteo_userfault_wait": 0x8023
+  "nuriteo_shared_refill": 0x801d,
+  "nuriteo_mapped": 0x801e,
+  "nuriteo_map_read": 0x801f,
+  "nuriteo_map_write": 0x8020,
+  "nuriteo_map_path": 0x8021,
+  "nuriteo_map_cuts": 0x8022,
+  "nuriteo_barrier": 0x8023,
+  "nuriteo_userfault": 0x8024,
+  "nuriteo_userfault_wait": 0x8025,
+  "nuriteo_keyctl_get": 0x801b,
+  "nuriteo_key_data": 0x801c
 });
 
 export const ERRNO = Object.freeze({

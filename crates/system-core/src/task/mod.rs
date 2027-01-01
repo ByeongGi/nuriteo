@@ -6,6 +6,7 @@ pub(crate) mod control;
 pub(crate) mod coredump;
 pub(crate) mod cpu;
 pub(crate) mod device;
+pub(crate) mod keys;
 pub(crate) mod landlock;
 pub(crate) mod mappings;
 pub(crate) mod ns;
@@ -626,6 +627,8 @@ pub(crate) struct Task {
     pub(crate) seccomp: seccomp::Seccomp,
     /// The Landlock layers the task restricted itself with.
     pub(crate) landlock: landlock::Domain,
+    /// Its keyrings.
+    pub(crate) keys: keys::Rings,
     /// The name the thread gave itself (`PR_SET_NAME`) or began with: that of the thread that
     /// made it. `None` is the name of its process's image.
     pub(crate) comm: Option<Vec<u8>>,
@@ -655,6 +658,7 @@ impl Task {
             slack: Slack::default(),
             seccomp: seccomp::Seccomp::Off,
             landlock: landlock::Domain::default(),
+            keys: keys::Rings::default(),
             comm: None,
             ns,
         }
@@ -699,6 +703,8 @@ pub(crate) struct Tasks {
     /// The settings of the system under `/proc/sys`.
     pub(crate) settings: Settings,
     pub(crate) core_pattern: coredump::Pattern,
+    /// The keys there are.
+    pub(crate) keys: keys::Keys,
     /// Ids were given up to the highest, or from one that was asked for, so one that comes
     /// next may still be in use.
     wrapped: bool,
@@ -754,6 +760,7 @@ impl Tasks {
             reuses: 0,
             settings: Settings::default(),
             core_pattern: coredump::Pattern::default(),
+            keys: keys::Keys::default(),
             wrapped: false,
             unsupported: unsupported::Log::default(),
             trace: ptrace::Trace::default(),
@@ -999,6 +1006,7 @@ impl Tasks {
         let mut first = Task::new(pid, child.mask, child.start, child.ns);
         first.seccomp = child.seccomp;
         first.landlock = child.landlock;
+        first.keys = child.keys;
         first.sched = child.sched;
         first.slack = child.slack;
         self.tasks.insert(TaskId(pid.0), first);
@@ -1551,6 +1559,8 @@ pub(crate) struct Child {
     pub(crate) seccomp: seccomp::Seccomp,
     /// The Landlock domain of the thread that starts it.
     pub(crate) landlock: landlock::Domain,
+    /// The session keyring of the thread that starts it.
+    pub(crate) keys: keys::Rings,
     /// How it is scheduled, from the thread that starts it.
     pub(crate) sched: crate::syscall::sched::Sched,
     /// Its timer slack, likewise.
