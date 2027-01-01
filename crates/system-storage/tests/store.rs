@@ -6,7 +6,7 @@ mod common;
 use common::digest;
 use system_storage::{
     Device, Error, FORMAT_VERSION, FileStore, Ino, MemDevice, MemStore, NewInode, NodeKind, Policy,
-    RenameMode, Store, Timespec, crc32c,
+    Pool, RenameMode, Store, Timespec, crc32c,
 };
 
 fn t(sec: i64) -> Timespec {
@@ -445,4 +445,38 @@ fn clone_copies_a_snapshot_into_an_independent_store() {
         store.lookup(src, b"alias.ts").is_err(),
         "the source kept its own changes"
     );
+}
+
+#[test]
+fn the_index_of_a_store_takes_memory_from_the_pool() {
+    let mut store = Store::open(MemDevice::new(), small()).unwrap();
+    let pool = Pool::new(4096);
+    store.share(&pool);
+    assert_eq!(pool.left(), 3072);
+    let a = store.create(Ino::ROOT, b"a", file(), t(1)).unwrap();
+    store.create(Ino::ROOT, b"b", file(), t(1)).unwrap();
+    // Every second byte: nothing of it is next to another.
+    let mut written = 0;
+    let full = loop {
+        match store.write(a, written * 2, b"x", t(2)) {
+            Ok(()) => written += 1,
+            Err(error) => break error,
+        }
+    };
+    assert_eq!(full, Error::NoSpace);
+    assert!((8..=16).contains(&written), "{written}");
+    let none = store.create(Ino::ROOT, b"c", file(), t(3));
+    assert_eq!(none, Err(Error::NoSpace));
+    store.checkpoint().unwrap();
+    store.compact().unwrap();
+    store.truncate(a, 0, t(4)).unwrap();
+    assert_eq!(pool.left(), 1024);
+    store.create(Ino::ROOT, b"c", file(), t(5)).unwrap();
+    assert_eq!(pool.left(), 0);
+    for name in [b"a", b"b", b"c"] {
+        store.unlink(Ino::ROOT, name, t(6)).unwrap();
+    }
+    assert_eq!(pool.left(), 3072);
+    drop(store);
+    assert_eq!(pool.left(), 4096);
 }

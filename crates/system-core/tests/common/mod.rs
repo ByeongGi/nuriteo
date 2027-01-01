@@ -151,6 +151,46 @@ impl Host for RecordingHost {
     }
 }
 
+/// A [`TestHost`] with `memory` bytes, whose kernel is short of memory while `low` is set.
+pub struct SmallHost {
+    pub inner: TestHost,
+    pub memory: u64,
+    pub low: Rc<Cell<bool>>,
+}
+
+impl Host for SmallHost {
+    fn now(&self) -> Timespec {
+        self.inner.now()
+    }
+    fn monotonic(&self) -> Timespec {
+        self.inner.monotonic()
+    }
+    fn random(&mut self, buf: &mut [u8]) {
+        self.inner.random(buf);
+    }
+    fn wake_at(&mut self, deadline: Timespec) {
+        self.inner.wake_at(deadline);
+    }
+    fn cpu_count(&self) -> u32 {
+        self.inner.cpu_count()
+    }
+    fn memory_bytes(&self) -> u64 {
+        self.memory
+    }
+    fn low_memory(&mut self) -> bool {
+        self.low.get()
+    }
+    fn start_process(&mut self, pid: Pid, image: ProcessImage) -> Result<(), Errno> {
+        self.inner.start_process(pid, image)
+    }
+    fn stop_process(&mut self, pid: Pid) {
+        self.inner.stop_process(pid);
+    }
+    fn signal_pending(&mut self, task: TaskId, pending: bool) {
+        self.inner.signal_pending(task, pending);
+    }
+}
+
 /// A device that outlives the kernel using it, so a test can reopen what a kernel left, and
 /// that fails every call once told to.
 #[derive(Debug, Clone, Default)]
