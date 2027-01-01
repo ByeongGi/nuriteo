@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1416 |
 | 빌드한 것 | 1413 |
-| 통과 | 1085 |
-| 해당 없음 | 244 |
-| 실패 | 67 |
+| 통과 | 1089 |
+| 해당 없음 | 243 |
+| 실패 | 64 |
 | 견주지 않음 | 17 |
 
-해당 없는 것을 빼면 1169개 가운데 1085개(93%)가 통과한다.
+해당 없는 것을 빼면 1170개 가운데 1089개(93%)가 통과한다.
 
 ### 3.1 실패
 
@@ -52,11 +52,9 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 1 | `untouched-pages` | 페이지를 건드렸는지 모른다. `MLOCK_ONFAULT`가 `mlock`과 같다([주소 공간](address-space.md) 9.5) |
 | 1 | `long-race` | 경쟁을 40초 넘게 찾는 테스트인데 테스트 하나에 주는 시간이 40초다 |
 | 1 | `cpu-time` | 시스템 시간을 재지 않는다 |
-| 2 | `file-size` | 2 GiB를 넘는 파일을 쓰지 못한다 |
 | 2 | `fill` | 파일 시스템을 가득 채우는 테스트인데 정해진 크기가 없다 |
 | 1 | `ioctls` | `PROCMAP_QUERY`(매핑의 보호와 파일을 알리는 것)가 없다 |
 | 1 | `every-pid` | 있을 수 있는 pid 4194304개를 두 번씩 물어 30초를 넘긴다 |
-| 1 | `holes` | 파일에 구멍을 남기지 않는다 |
 | 1 | `io-uring-buffers` | io_uring의 버퍼 등록이 없다 |
 | 1 | `modules` | 커널 모듈을 올린다 |
 | 1 | `ports` | 1024 아래 포트를 누구나 연다. 일부러 그렇다 |
@@ -68,7 +66,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 수 | 묶음 | 이유 |
 | --: | --- | --- |
 | 9 | `na-calls` | 없는 시스템 콜이다 |
-| 68 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
+| 67 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
 | 48 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
 | 39 | `na-architecture` | 다른 아키텍처의 것이다 |
 | 39 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |

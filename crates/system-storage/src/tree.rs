@@ -6,6 +6,10 @@ use crate::fs::{
 
 pub(crate) trait Content: Default {
     fn size(&self) -> u64;
+    /// The bytes that are stored, which are fewer where the file has holes.
+    fn stored(&self) -> u64 {
+        self.size()
+    }
 }
 
 impl Content for Vec<u8> {
@@ -280,7 +284,7 @@ impl<C: Content> Tree<C> {
                 .inodes
                 .values()
                 .map(|inode| match &inode.body {
-                    Body::File(data) => data.size(),
+                    Body::File(data) => data.stored(),
                     Body::Symlink(target) => target.len() as u64,
                     Body::Dir(_) | Body::Special(..) => 0,
                 })
@@ -320,6 +324,14 @@ impl<C: Content> Tree<C> {
 
     pub(crate) fn file(&self, ino: Ino) -> Result<&C, Error> {
         match &self.get(ino)?.body {
+            Body::File(data) => Ok(data),
+            _ => Err(Error::IsDir),
+        }
+    }
+
+    /// A file's contents, for what is not a change of them.
+    pub(crate) fn contents_mut(&mut self, ino: Ino) -> Result<&mut C, Error> {
+        match &mut self.get_mut(ino)?.body {
             Body::File(data) => Ok(data),
             _ => Err(Error::IsDir),
         }

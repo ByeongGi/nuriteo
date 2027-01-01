@@ -65,6 +65,7 @@
 #include <sys/timerfd.h>
 #include <sys/timex.h>
 #include <linux/aio_abi.h>
+#include <linux/falloc.h>
 #include <linux/futex.h>
 #include <linux/io_uring.h>
 #include <linux/keyctl.h>
@@ -4845,6 +4846,190 @@ static int user_faults(void) {
   return 0;
 }
 
+#define GIB (1LL << 30)
+
+/* What a call says: what it returns, or the name of the error, of those that files have. */
+static const char *result_of(long long result) {
+  static char text[8][32];
+  static int turn;
+  char *out = text[turn++ % 8];
+  if (result >= 0) snprintf(out, 32, "%lld", result);
+  else if (errno == ENXIO) return "ENXIO";
+  else if (errno == EFBIG) return "EFBIG";
+  else if (errno == EINVAL) return "EINVAL";
+  else if (errno == EOPNOTSUPP) return "EOPNOTSUPP";
+  else if (errno == EPERM) return "EPERM";
+  else snprintf(out, 32, "errno %d", errno);
+  return out;
+}
+
+/* The size of a file, its blocks of 512 bytes, and where the data and the holes in it start. */
+static void layout(const char *what, int fd) {
+  struct stat status;
+  fstat(fd, &status);
+  printf("%s: %lld bytes, %lld blocks,", what, (long long)status.st_size, (long long)status.st_blocks);
+  off_t at = 0;
+  for (;;) {
+    off_t data = lseek(fd, at, SEEK_DATA);
+    if (data < 0) break;
+    at = lseek(fd, data, SEEK_HOLE);
+    printf(" %lld-%lld", (long long)data, (long long)at);
+  }
+  printf(" then %s\n", result_of(-1));
+}
+
+static volatile sig_atomic_t too_long;
+static void file_too_long(int signal) {
+  (void)signal;
+  too_long++;
+}
+
+/* Files with holes, and offsets past what 31 and 32 bits count. */
+static int holes(void) {
+  const char *path = "/dev/shm/threads-holes";
+  const int punch = FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE;
+  const off_t far = 5 * GIB + 8192;
+  char text[32];
+  int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) return 1;
+  layout("nothing", fd);
+  printf("no data: %s", result_of(lseek(fd, 0, SEEK_DATA)));
+  printf(", no hole: %s\n", result_of(lseek(fd, 0, SEEK_HOLE)));
+  pwrite(fd, "head", 4, 0);
+  printf("past 4 GiB: %s\n", result_of(pwrite(fd, "tail", 4, far + 100)));
+  layout("two ends", fd);
+  printf("from the hole, data: %s", result_of(lseek(fd, 3 * GIB, SEEK_DATA)));
+  printf(", hole: %s", result_of(lseek(fd, 3 * GIB, SEEK_HOLE)));
+  printf(", in the data, data: %s", result_of(lseek(fd, far + 7, SEEK_DATA)));
+  printf(", hole: %s", result_of(lseek(fd, far + 7, SEEK_HOLE)));
+  printf(", at the end: %s", result_of(lseek(fd, far + 104, SEEK_HOLE)));
+  printf(", before the start: %s\n", result_of(lseek(fd, -1, SEEK_DATA)));
+  memset(text, '-', sizeof text);
+  printf("read across: %s", result_of(pread(fd, text, 16, far + 98)));
+  for (int at = 0; at < 16; at++) if (text[at] == 0) text[at] = '.';
+  printf(" %.16s\n", text);
+
+  /* The position of a descriptor. */
+  printf("position: %s", result_of(lseek(fd, far + 90, SEEK_SET)));
+  printf(", on by 10: %s", result_of(lseek(fd, 10, SEEK_CUR)));
+  printf(", read: %s", result_of(read(fd, text, 4)));
+  printf(" %.4s", text);
+  printf(", write: %s", result_of(write(fd, "more", 4)));
+  printf(", then at %s", result_of(lseek(fd, 0, SEEK_CUR)));
+  printf(", 3 GiB back from the end: %s\n", result_of(lseek(fd, -3 * GIB, SEEK_END)));
+  struct iovec parts[2] = {{"ab", 2}, {"cd", 2}};
+  printf("pwritev: %s", result_of(pwritev(fd, parts, 2, 2 * GIB - 2)));
+  memset(text, 0, sizeof text);
+  printf(", over 2 GiB: %s", result_of(pread(fd, text, 4, 2 * GIB - 2)));
+  printf(" %s\n", text);
+  layout("and the middle", fd);
+
+  /* Mapped from past 4 GiB, and written through the mapping. */
+  char *map = mmap(NULL, 8192, PROT_READ | PROT_WRITE, MAP_SHARED, fd, far);
+  char *own = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE, fd, far);
+  if (map == MAP_FAILED || own == MAP_FAILED) return 1;
+  printf("mapped: %.8s, privately: %.8s\n", map + 100, own + 100);
+  memcpy(map + 200, "mapped", 6);
+  msync(map, 8192, MS_SYNC);
+  memset(text, 0, sizeof text);
+  printf("before its end, read: %s", result_of(pread(fd, text, 6, far + 102)));
+  printf(" %s\n", text);
+  ftruncate(fd, far + 4096);
+  memcpy(map + 200, "mapped", 6);
+  msync(map, 8192, MS_SYNC);
+  memset(text, 0, sizeof text);
+  printf("stored, read: %s", result_of(pread(fd, text, 6, far + 200)));
+  printf(" %s\n", text);
+  munmap(map, 8192);
+  munmap(own, 4096);
+
+  /* Copies between descriptors. */
+  const char *second = "/dev/shm/threads-holes-copy";
+  int other = open(second, O_RDWR | O_CREAT | O_TRUNC, 0600);
+  off_t from = far + 100, to = 6 * GIB;
+  printf("copy_file_range: %s", result_of(copy_file_range(fd, &from, other, &to, 8, 0)));
+  printf(", from %s", result_of(from));
+  printf(", to %s\n", result_of(to));
+  from = far + 100;
+  lseek(other, 7 * GIB, SEEK_SET);
+  printf("sendfile: %s", result_of(sendfile(other, fd, &from, 4)));
+  printf(", from %s", result_of(from));
+  printf(", at %s\n", result_of(lseek(other, 0, SEEK_CUR)));
+  int ends[2];
+  if (pipe(ends) != 0) return 1;
+  from = 6 * GIB + 4;
+  printf("splice: %s", result_of(splice(other, &from, ends[1], NULL, 4, 0)));
+  to = 9 * GIB - 2;
+  printf(" and %s", result_of(splice(ends[0], NULL, other, &to, 4, 0)));
+  printf(", to %s\n", result_of(to));
+  memset(text, 0, sizeof text);
+  pread(other, text, 8, 6 * GIB);
+  pread(other, text + 8, 4, 7 * GIB);
+  pread(other, text + 12, 4, 9 * GIB - 2);
+  printf("they hold: %s\n", text);
+  layout("the copy", other);
+  close(other);
+  unlink(second);
+
+  /* Holes that are made, and room that is taken. */
+  char page[4096];
+  memset(page, 'x', sizeof page);
+  other = memfd_create("other", MFD_ALLOW_SEALING);
+  for (int at = 0; at < 6; at++) pwrite(other, page, sizeof page, at * 4096);
+  layout("six pages", other);
+  printf("a hole of a page and its edges: %s\n", result_of(fallocate(other, punch, 4000, 4096 + 96 + 10)));
+  layout("with a hole", other);
+  printf("the edges: ");
+  for (off_t at = 3999; at <= 8202; at += at == 4000 ? 4201 : 1) {
+    char byte;
+    pread(other, &byte, 1, at);
+    printf("%c", byte == 0 ? '.' : byte);
+  }
+  printf("\na hole past the end: %s\n", result_of(fallocate(other, punch, 5 * 4096, GIB)));
+  layout("without its last", other);
+  printf("room past the end: %s\n", result_of(fallocate(other, FALLOC_FL_KEEP_SIZE, 0, 8 * 4096)));
+  layout("with room", other);
+  printf("the size it has: %s\n", result_of(ftruncate(other, 6 * 4096)));
+  layout("without what is past it", other);
+  printf("room and size: %s\n", result_of(fallocate(other, 0, 6 * 4096, 4096)));
+  layout("a page longer", other);
+  printf("shorter: %s", result_of(ftruncate(other, 100)));
+  printf(", and longer: %s\n", result_of(ftruncate(other, 4 * GIB + 1)));
+  layout("a hole at the end", other);
+  printf("nothing that is moved: %s", result_of(fallocate(other, FALLOC_FL_COLLAPSE_RANGE, 0, 4096)));
+  printf(", %s", result_of(fallocate(other, FALLOC_FL_INSERT_RANGE, 0, 4096)));
+  printf(", a hole that changes the size: %s\n", result_of(fallocate(other, FALLOC_FL_PUNCH_HOLE, 0, 4096)));
+  fcntl(other, F_ADD_SEALS, F_SEAL_GROW);
+  printf("sealed, room: %s", result_of(fallocate(other, 0, 4 * GIB, 4096)));
+  printf(", a hole: %s", result_of(fallocate(other, punch, 0, 4096)));
+  fcntl(other, F_ADD_SEALS, F_SEAL_WRITE);
+  printf(", sealed again: %s\n", result_of(fallocate(other, punch, 0, 4096)));
+  close(other);
+
+  /* The longest a file is, and the limit of the process. */
+  const off_t most = INT64_MAX;
+  printf("room past the last offset: %s", result_of(fallocate(fd, 0, most, 1)));
+  printf(", before the first: %s", result_of(pwrite(fd, "x", 1, -1)));
+  printf(", a size below none: %s\n", result_of(ftruncate(fd, -1)));
+  struct sigaction catch = {.sa_handler = file_too_long};
+  sigaction(SIGXFSZ, &catch, NULL);
+  struct rlimit limit = {4 * GIB + 10, RLIM_INFINITY};
+  setrlimit(RLIMIT_FSIZE, &limit);
+  ftruncate(fd, 0);
+  printf("up to the limit: %s", result_of(pwrite(fd, "0123456789", 10, 4 * GIB + 6)));
+  printf(", signals %d", too_long);
+  printf(", at it: %s", result_of(pwrite(fd, "x", 1, 4 * GIB + 10)));
+  printf(", signals %d", too_long);
+  printf(", a size past it: %s", result_of(truncate(path, 4 * GIB + 11)));
+  printf(", signals %d", too_long);
+  printf(", room past it: %s", result_of(fallocate(fd, 0, 4 * GIB, 11)));
+  printf(", signals %d", too_long);
+  printf(", the size it is: %s\n", result_of(truncate(path, 4 * GIB + 10)));
+  layout("at the limit", fd);
+  close(fd);
+  unlink(path);
+  return 0;
+}
 #endif
 
 int main(int argc, char **argv) {
@@ -4926,6 +5111,7 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "seal") == 0) return seals();
   if (strcmp(mode, "barrier") == 0) return barriers();
   if (strcmp(mode, "userfault") == 0) return user_faults();
+  if (strcmp(mode, "holes") == 0) return holes();
   if (strcmp(mode, "waits") == 0) return waits();
   if (strcmp(mode, "machine") == 0) return of_the_machine();
   if (strcmp(mode, "sigio") == 0) return signal_driven();
