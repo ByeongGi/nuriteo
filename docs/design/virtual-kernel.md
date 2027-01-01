@@ -1238,7 +1238,7 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 - **환경을 고정하고 어긋나면 거부한다.** 사용자 1000:1000과 보조 그룹 없음, tmpfs 위의 작업 디렉터리, 기본값의 `net.core.{r,w}mem_{default,max}`(212992)와 `net.unix.max_dgram_qlen`(10)이다. Linux 쪽 실행기는 이 중 하나라도 다르면 대조를 거부한다(`crates/system-conformance/src/linux.rs`). 개발자와 CI가 같은 `crates/system-conformance/reference.sh`로 고정된 컨테이너(`rust:1.97.1-slim-bookworm`, podman이나 docker) 안에서 돌린다. `net.core` 값은 네트워크 네임스페이스가 호스트 값을 그대로 보이므로 CI가 호스트에서 되돌린다. 컨테이너 없이 GitHub arm64 러너에서 돌리면 ext4, 다른 uid, 보조 그룹, 늘린 소켓 버퍼 때문에 120곳이 어긋났다.
 - **대조하지 않는 것을 적어 둔다.** 깨울 수 있는 RTC가 없는 기기에서 `CLOCK_REALTIME_ALARM`의 `clock_nanosleep`은 `EOPNOTSUPP`이고 이 커널에서는 `CAP_WAKE_ALARM`이 있으면 되므로 대조하지 않는다. `kill(-1)`처럼 대조 실행이 보낼 수 없는 호출은 커널 단위 시험이 맡는다. 전송, 워커 간 경쟁, JS 실행기는 이 대조 밖이다.
 
-Linux Test Project의 시스템 콜 테스트 1350개도 돌린다(`pnpm test:ltp`). 결과와 규칙은 [Linux Test Project](ltp.md)에 있다.
+Linux Test Project의 시스템 콜, 컨테이너, 제어 그룹 테스트 1420개도 돌린다(`pnpm test:ltp`). 결과와 규칙은 [Linux Test Project](ltp.md)에 있다.
 
 셸과 코어 유틸리티도 Linux와 대조한다. `packages/process-runtime/test/conformance/generate.ts`가 `debian:bookworm-slim`의 dash, bash, GNU 도구에서 기대값을 기록하고, 시험이 커널 위의 결과와 비교한다.
 
