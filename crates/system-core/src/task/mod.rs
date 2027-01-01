@@ -290,6 +290,7 @@ impl Cred {
             effective: caps::ALL,
             inheritable: 0,
             bounding: caps::ALL,
+            ambient: 0,
             keep: false,
             ..self.caps
         };

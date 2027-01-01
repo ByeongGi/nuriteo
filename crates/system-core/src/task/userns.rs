@@ -174,6 +174,18 @@ impl UserNsRef {
         self.show(IdKind::Group, id).unwrap_or(OVERFLOW)
     }
 
+    /// Whether the user the kernel numbers `id` is root here or in a namespace above.
+    pub(crate) fn has_root(&self, id: u32) -> bool {
+        let mut at = Some(self);
+        while let Some(ns) = at {
+            if ns.show(IdKind::User, id) == Some(0) {
+                return true;
+            }
+            at = ns.parent();
+        }
+        false
+    }
+
     /// Whether this is `other` or one `other` was made under.
     pub(crate) fn holds(&self, other: &Self) -> bool {
         let mut at = Some(other);

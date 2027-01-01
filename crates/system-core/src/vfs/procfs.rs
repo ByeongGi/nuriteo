@@ -2112,7 +2112,7 @@ impl Facts<'_> {
         line("CapPrm", &hex(caps.permitted));
         line("CapEff", &hex(caps.effective));
         line("CapBnd", &hex(caps.bounding));
-        line("CapAmb", &hex(0));
+        line("CapAmb", &hex(caps.ambient));
         line("NoNewPrivs", &u8::from(caps.no_new_privs));
         let seccomp = self.leader.map(|leader| &leader.seccomp);
         line("Seccomp", &seccomp.map_or(0, |seccomp| seccomp.mode()));

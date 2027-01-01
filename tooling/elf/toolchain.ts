@@ -124,7 +124,14 @@ function apkMember(apk: Uint8Array, member: string): Uint8Array {
 /** One entry of a package's files: what to make at `path`, which starts at the root without a slash. */
 export type RootEntry =
   | { readonly kind: "dir"; readonly path: string; readonly mode: number }
-  | { readonly kind: "file"; readonly path: string; readonly mode: number; readonly bytes: Uint8Array }
+  | {
+      readonly kind: "file";
+      readonly path: string;
+      readonly mode: number;
+      readonly bytes: Uint8Array;
+      /** Its attribute `security.capability`. */
+      readonly capability?: Uint8Array;
+    }
   | { readonly kind: "symlink"; readonly path: string; readonly target: string }
   /** A hard link to `target`, another path of the same package. */
   | { readonly kind: "link"; readonly path: string; readonly target: string };
@@ -133,16 +140,27 @@ const text = new TextDecoder();
 const field = (header: Uint8Array, at: number, length: number): string =>
   text.decode(header.subarray(at, at + length)).replace(/\0.*$/su, "");
 
+/** The name a pax header has the capabilities of a file under. */
+const CAPABILITY = "SCHILY.xattr.security.capability";
+
+interface Pax extends Map<string, string | Uint8Array> {
+  get(key: typeof CAPABILITY): Uint8Array | undefined;
+  get(key: string): string | undefined;
+}
+
 /** The records of a pax extended header: `length key=value\n`, one after another. */
-function paxRecords(bytes: Uint8Array): Map<string, string> {
-  const records = new Map<string, string>();
+function paxRecords(bytes: Uint8Array): Pax {
+  const records: Pax = new Map();
   for (let at = 0; at < bytes.byteLength;) {
     const space = bytes.indexOf(0x20, at);
     const length = Number(text.decode(bytes.subarray(at, space)));
     if (space < 0 || !Number.isInteger(length) || length <= 0) break;
     const record = text.decode(bytes.subarray(space + 1, at + length - 1));
     const equals = record.indexOf("=");
-    records.set(record.slice(0, equals), record.slice(equals + 1));
+    const key = record.slice(0, equals);
+    // The value of an attribute is bytes, and no text.
+    if (key === CAPABILITY) records.set(key, bytes.slice(space + 1 + key.length + 1, at + length - 1));
+    else records.set(key, record.slice(equals + 1));
     at += length;
   }
   return records;
@@ -166,7 +184,7 @@ const fromRoot = (name: string): string => name.replace(/^(\.\/)+/u, "").replace
  */
 export function tarEntries(tar: Uint8Array): RootEntry[] {
   const entries: RootEntry[] = [];
-  let pax = new Map<string, string>();
+  let pax: Pax = new Map();
   for (let at = 0; at + 512 <= tar.byteLength;) {
     const header = tar.subarray(at, at + 512);
     at += 512;
@@ -187,6 +205,7 @@ export function tarEntries(tar: Uint8Array): RootEntry[] {
     const prefix = field(header, 345, 155);
     const named = pax.get("path") ?? (prefix === "" ? field(header, 0, 100) : `${prefix}/${field(header, 0, 100)}`);
     const target = pax.get("linkpath") ?? field(header, 157, 100);
+    const capability = pax.get(CAPABILITY);
     pax = new Map();
     const path_ = fromRoot(named);
     if (path_ === "" || path_.startsWith(".")) continue;
@@ -194,7 +213,8 @@ export function tarEntries(tar: Uint8Array): RootEntry[] {
     if (type === "5") entries.push({ kind: "dir", path: path_, mode });
     else if (type === "2") entries.push({ kind: "symlink", path: path_, target });
     else if (type === "1") entries.push({ kind: "link", path: path_, target: fromRoot(target) });
-    else if (type === "0" || type === "\0") entries.push({ kind: "file", path: path_, mode, bytes: body });
+    else if (type === "0" || type === "\0")
+      entries.push({ kind: "file", path: path_, mode, bytes: body, ...(capability && { capability }) });
     else throw new Error(`${path_} is a tar entry of type ${JSON.stringify(type)}`);
   }
   return entries;

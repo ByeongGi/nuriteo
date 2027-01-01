@@ -7,7 +7,7 @@ use crate::abi::{
 };
 use crate::file::{FdTable, FileKind};
 use crate::kernel::PROGRAM_PLACEHOLDER;
-use crate::task::caps::cap;
+use crate::task::caps::{Exec, FileCaps, cap};
 use crate::task::control::Started;
 use crate::task::settings::Setting;
 use crate::task::signal::{Action, SigSet, Signal};
@@ -226,20 +226,25 @@ impl Cx<'_> {
         process.timers.exec();
         // Whatever `clone` chose, a program that was started tells of its end by `SIGCHLD`.
         process.exit_signal = Some(Signal::CHLD);
-        if !process.cred.caps.no_new_privs && !watched {
+        let gains_nothing = process.cred.caps.no_new_privs || watched;
+        if !gains_nothing {
             process.cred.uid = gained.uid.unwrap_or(process.cred.uid);
             process.cred.gid = gained.gid.unwrap_or(process.cred.gid);
         }
         (process.cred.suid, process.cred.sgid) = (process.cred.uid, process.cred.gid);
-        process.cred.caps =
-            process
-                .cred
-                .caps
-                .after_exec(process.cred.root(), process.cred.ruid, process.cred.uid);
-        // A program that runs as someone other than who started it is not for that user to
-        // look into: Linux `suid_dumpable` 0.
-        process.dumpable =
-            (process.cred.uid, process.cred.gid) == (process.cred.ruid, process.cred.rgid);
+        let (cred, held) = (&process.cred, process.cred.caps.permitted);
+        let set_id = (cred.uid, cred.gid) != (cred.ruid, cred.rgid);
+        let who = Exec {
+            root: cred.root(),
+            real: cred.ruid,
+            effective: cred.uid,
+            set_id,
+            gains_nothing,
+        };
+        process.cred.caps = cred.caps.after_exec(&who, gained.caps);
+        // A program that runs as someone other than who started it, or may do more, is not for
+        // that user to look into: Linux `suid_dumpable` 0.
+        process.dumpable = !set_id && process.cred.caps.permitted & !held == 0;
         process.aio.clear();
         (process.cred.fsuid, process.cred.fsgid) = (process.cred.uid, process.cred.gid);
         process.image = image.clone();
@@ -627,7 +632,19 @@ impl Cx<'_> {
                 Gained {
                     uid: (attr.perm & crate::abi::mode::S_ISUID != 0).then_some(attr.uid),
                     gid: (attr.perm & group == group).then_some(attr.gid),
+                    caps: None,
                 }
+            };
+            let caps = self.cred().caps;
+            let given = (mount_flags & crate::abi::statfs::ST_NOSUID == 0)
+                .then(|| self.file_caps(node))
+                .flatten();
+            if given.is_some_and(|given| caps.falls_short(given)) {
+                return Err(Errno::EPERM);
+            }
+            let gained = Gained {
+                caps: given,
+                ..gained
             };
             // The host finds its own programs by the name. One that was reached through a mount that
             // is taken away again, as a container runtime reaches itself, has the name it has
@@ -653,6 +670,17 @@ impl Cx<'_> {
             });
         }
         unreachable!("the last depth returns ELOOP")
+    }
+
+    /// The capabilities the file gives the caller, where its user namespace is the one they
+    /// count in or under it.
+    fn file_caps(&self, node: Vnode) -> Option<FileCaps> {
+        let Vnode::Inode(id) = node else {
+            return None;
+        };
+        let value = self.vfs.file_caps(id)?;
+        let caps = FileCaps::decode(&value)?;
+        self.cred().user_ns.has_root(caps.root).then_some(caps)
     }
 
     /// The first bytes of a regular file.
@@ -697,6 +725,8 @@ impl Cx<'_> {
 struct Gained {
     uid: Option<u32>,
     gid: Option<u32>,
+    /// What its attribute `security.capability` gives.
+    caps: Option<FileCaps>,
 }
 
 /// What [`Cx::load`] found a process is to run.

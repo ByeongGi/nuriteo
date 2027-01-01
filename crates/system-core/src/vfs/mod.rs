@@ -1286,6 +1286,16 @@ impl Vfs {
         self.store(mount).usage().bytes
     }
 
+    /// The attribute that says which capabilities the file gives to who runs it.
+    pub(crate) fn file_caps(&self, id: InodeId) -> Option<Vec<u8>> {
+        // Most files have no attributes at all, and this is asked with every write.
+        let name = crate::task::caps::FileCaps::NAME;
+        if let Some(own) = self.xattrs.get(&id) {
+            return own.get(name).cloned();
+        }
+        self.xattrs_of(id).remove(name)
+    }
+
     /// The extended attributes of the file `id`.
     pub(crate) fn xattrs_of(&self, id: InodeId) -> BTreeMap<Vec<u8>, Vec<u8>> {
         if let Some(overlay) = self.overlay(id.mount) {
