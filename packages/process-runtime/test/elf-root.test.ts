@@ -755,7 +755,7 @@ second
   const LOOK = `sleep 30 & sleep 1
 ps -o stat,comm | grep -c '^S  *sleep$'; cat /proc/$!/comm; kill $!
 printf '#!/bin/sh\\nread name < /proc/$$/comm; echo $name\\n' > /tmp/a-script; chmod +x /tmp/a-script; /tmp/a-script
-free | awk '/^Mem:/ { print ($3 > 0 && $2 == $3 + $4) ? "counted" : "not counted" }'
+free | awk '/^Mem:/ { print ($3 > 0 && $6 > 0 && $2 == $3 + $4 + $6) ? "counted" : "not counted" }'
 top -b -n 1 | grep -c '^CPU:'; awk '{ print NF }' /proc/loadavg
 `;
   assert.equal(await run(machine, ["sh", "-c", LOOK], "/bin/sh"), "1\nsleep\na-script\ncounted\n1\n5\n");

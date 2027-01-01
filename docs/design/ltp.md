@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1416 |
 | 빌드한 것 | 1413 |
-| 통과 | 1091 |
-| 해당 없음 | 244 |
+| 통과 | 1092 |
+| 해당 없음 | 243 |
 | 실패 | 64 |
 | 견주지 않음 | 14 |
 
-해당 없는 것을 빼면 1169개 가운데 1091개(93%)가 통과한다.
+해당 없는 것을 빼면 1170개 가운데 1092개(93%)가 통과한다.
 
 ### 3.1 실패
 
@@ -66,7 +66,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 수 | 묶음 | 이유 |
 | --: | --- | --- |
 | 9 | `na-calls` | 없는 시스템 콜이다 |
-| 68 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
+| 67 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
 | 48 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
 | 39 | `na-architecture` | 다른 아키텍처의 것이다 |
 | 39 | `na-features` | 호출의 일부나 프로토콜, 장치가 없다고 스스로 알아낸다 |

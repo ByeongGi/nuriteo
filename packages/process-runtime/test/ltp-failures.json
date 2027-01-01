@@ -219,7 +219,6 @@
     "listmount/listmount01": "na-filesystems",
     "listmount/listmount02": "na-filesystems",
     "listxattr/listxattr04": "na-library",
-    "lseek/lseek11": "na-filesystems",
     "lsm/lsm_get_self_attr01": "na-features",
     "lsm/lsm_get_self_attr02": "na-features",
     "lsm/lsm_get_self_attr03": "na-features",
