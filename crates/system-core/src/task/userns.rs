@@ -212,9 +212,9 @@ impl UserNsRef {
     /// Writes `/proc/<pid>/setgroups`: `deny` only before the groups are mapped, and `allow`
     /// only while nobody denied it.
     pub(crate) fn set_setgroups(&self, text: &[u8]) -> Result<(), Errno> {
-        let allow = match text.trim_ascii_end() {
-            b"allow" => true,
-            b"deny" => false,
+        let allow = match written(text)?.trim_ascii_end() {
+            "allow" => true,
+            "deny" => false,
             _ => return Err(Errno::EINVAL),
         };
         let Some(ns) = &self.0 else {
@@ -307,9 +307,16 @@ impl UserNsRef {
     }
 }
 
+/// What is written to a file of a namespace, which Linux reads as C does a string: up to the
+/// first zero byte. runc writes its maps with the zero they end in.
+pub(crate) fn written(data: &[u8]) -> Result<&str, Errno> {
+    let text = data.split(|byte| *byte == 0).next().unwrap_or_default();
+    std::str::from_utf8(text).map_err(|_| Errno::EINVAL)
+}
+
 /// Reads the lines of a map: three numbers each, in runs that share no id on either side.
 fn parse(text: &[u8]) -> Result<Vec<Extent>, Errno> {
-    let text = std::str::from_utf8(text).map_err(|_| Errno::EINVAL)?;
+    let text = written(text)?;
     let mut extents: Vec<Extent> = Vec::new();
     for line in text.trim_end_matches('\n').split('\n') {
         let mut fields = line.split_ascii_whitespace().map(str::parse::<u32>);

@@ -24,6 +24,8 @@ pub(crate) enum ProcNode {
     Root,
     /// `/proc/self`, a symlink to the caller's pid.
     SelfLink,
+    /// `/proc/thread-self`, a symlink to the calling thread's directory.
+    ThreadSelfLink,
     /// `/proc/mounts`, a symlink to `self/mounts`.
     MountsLink,
     Info(ProcInfo),
@@ -597,6 +599,9 @@ const PID_ENTRIES: [(&[u8], PidNode); 28] = [
     (b"uid_map", PidNode::UidMap),
 ];
 
+/// The links to who reads them, which are in every `/proc`.
+const OWN_LINKS: [ProcNode; 2] = [ProcNode::SelfLink, ProcNode::ThreadSelfLink];
+
 /// `hidepid=invisible`: a process that is hidden is not there by name.
 const HIDE_NAMES: u8 = 2;
 /// `hidepid=ptraceable`: nor for the group of `gid`.
@@ -718,6 +723,7 @@ impl ProcNode {
         match self {
             Self::Root
             | Self::SelfLink
+            | Self::ThreadSelfLink
             | Self::MountsLink
             | Self::Info(_)
             | Self::Pid(_, PidNode::Dir) => Self::Root,
@@ -826,6 +832,7 @@ impl ProcNode {
         match self {
             Self::Root => Vec::new(),
             Self::SelfLink => b"self".to_vec(),
+            Self::ThreadSelfLink => b"thread-self".to_vec(),
             Self::MountsLink => b"mounts".to_vec(),
             Self::Info(info) => INFOS
                 .iter()
@@ -874,6 +881,7 @@ impl ProcNode {
             Self::Interface(_, 0) | Self::Queues(_) => FileType::Directory,
             Self::Interface(..) | Self::Queue(..) => FileType::Regular,
             Self::SelfLink
+            | Self::ThreadSelfLink
             | Self::MountsLink
             | Self::Pid(
                 _,
@@ -926,6 +934,7 @@ impl ProcNode {
         match self {
             Self::Root => 1,
             Self::SelfLink => 2,
+            Self::ThreadSelfLink => 0x800,
             Self::MountsLink => 3,
             Self::Info(info) => 4 + info as u64,
             Self::Fixed(fixed) => 0x1000 + u64::from(fixed.0),
@@ -1129,6 +1138,7 @@ impl Walker<'_> {
             }
             ProcNode::Root
             | ProcNode::SelfLink
+            | ProcNode::ThreadSelfLink
             | ProcNode::MountsLink
             | ProcNode::Info(_)
             | ProcNode::Fixed(_)
@@ -1159,6 +1169,7 @@ impl Walker<'_> {
                 | PidNode::TimensOffsets,
             ) => 0o644,
             ProcNode::SelfLink
+            | ProcNode::ThreadSelfLink
             | ProcNode::MountsLink
             | ProcNode::Pid(
                 _,
@@ -1247,6 +1258,9 @@ impl Walker<'_> {
                 if name == b"self" {
                     return Some(ProcNode::SelfLink);
                 }
+                if name == b"thread-self" {
+                    return Some(ProcNode::ThreadSelfLink);
+                }
                 if !self.vfs.view(mount).pids_only {
                     if name == b"mounts" {
                         return Some(ProcNode::MountsLink);
@@ -1328,6 +1342,7 @@ impl Walker<'_> {
             }
             ProcNode::Cgroup(..) | ProcNode::Interface(..) | ProcNode::Queue(..) => None,
             ProcNode::SelfLink
+            | ProcNode::ThreadSelfLink
             | ProcNode::MountsLink
             | ProcNode::Info(_)
             | ProcNode::Pid(_, _)
@@ -1342,11 +1357,12 @@ impl Walker<'_> {
             kind: node.kind(),
         };
         match node {
-            ProcNode::Root => [ProcNode::SelfLink, ProcNode::MountsLink]
+            ProcNode::Root => OWN_LINKS
                 .into_iter()
+                .chain([ProcNode::MountsLink])
                 .chain(INFOS.iter().map(|(_, info)| ProcNode::Info(*info)))
                 .chain(Fixed::children(PROC).map(ProcNode::Fixed))
-                .filter(|node| *node == ProcNode::SelfLink || !self.vfs.view(mount).pids_only)
+                .filter(|node| OWN_LINKS.contains(node) || !self.vfs.view(mount).pids_only)
                 .map(entry)
                 .chain({
                     let viewer = self.viewer(mount);
@@ -1439,6 +1455,7 @@ impl Walker<'_> {
             }
             ProcNode::Cgroup(..) | ProcNode::Interface(..) | ProcNode::Queue(..) => Vec::new(),
             ProcNode::SelfLink
+            | ProcNode::ThreadSelfLink
             | ProcNode::MountsLink
             | ProcNode::Info(_)
             | ProcNode::Pid(_, _)
@@ -1456,6 +1473,16 @@ impl Walker<'_> {
                         Err(Errno::ENOENT)
                     } else {
                         Ok(Link::Path(own.to_string().into_bytes()))
+                    })
+                }
+                ProcNode::ThreadSelfLink => {
+                    let viewer = self.viewer(mount);
+                    let [pid, task] =
+                        [self.pid.as_u32(), self.task.as_u32()].map(|id| viewer.number(id));
+                    Some(if pid == 0 {
+                        Err(Errno::ENOENT)
+                    } else {
+                        Ok(Link::Path(format!("{pid}/task/{task}").into_bytes()))
                     })
                 }
                 ProcNode::MountsLink => Some(Ok(Link::Path(b"self/mounts".to_vec()))),
@@ -1716,9 +1743,11 @@ impl Walker<'_> {
             ProcNode::Queue(_, id) => self
                 .queue(id)
                 .map_or_else(Vec::new, |(_, queue)| queue.borrow().status(&self.reader())),
-            ProcNode::Queues(_) | ProcNode::Root | ProcNode::SelfLink | ProcNode::MountsLink => {
-                Vec::new()
-            }
+            ProcNode::Queues(_)
+            | ProcNode::Root
+            | ProcNode::SelfLink
+            | ProcNode::ThreadSelfLink
+            | ProcNode::MountsLink => Vec::new(),
         }
     }
 

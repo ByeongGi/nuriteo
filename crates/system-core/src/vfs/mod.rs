@@ -34,7 +34,7 @@ pub(crate) use watch::{Update, Watches};
 
 use crate::abi::{Errno, Stat, Timespec, dirent, inotify, limits, magic, mode, statfs};
 use crate::task::caps::cap;
-use crate::task::{Cred, Pid, Tasks};
+use crate::task::{Cred, Pid, TaskId, Tasks};
 
 /// Symlinks followed during one resolution before `ELOOP`, as in Linux `MAXSYMLINKS`.
 pub(crate) const MAX_SYMLINKS: u32 = 40;
@@ -1350,6 +1350,7 @@ pub(crate) struct Walker<'a> {
     pub(crate) vfs: &'a Vfs,
     pub(crate) tasks: &'a Tasks,
     pub(crate) pid: Pid,
+    pub(crate) task: TaskId,
     pub(crate) cred: Cred,
     /// Where `/` is for the process: `..` does not go above it.
     pub(crate) root: Vnode,

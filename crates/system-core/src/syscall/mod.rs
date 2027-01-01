@@ -731,6 +731,7 @@ impl Cx<'_> {
             vfs: self.vfs,
             tasks: self.tasks,
             pid: self.pid,
+            task: self.task,
             cred: self.fs_cred(),
             root: match self.scope.beneath {
                 Some(dir) if self.scope.in_root => dir,

@@ -180,7 +180,7 @@ impl Cx<'_> {
     fn set_clocks(&self, pid: Pid, data: &[u8]) -> Result<(), Errno> {
         self.tasks.live(pid).ok_or(Errno::ESRCH)?;
         let ns = Rc::clone(&self.tasks.spaces_of(pid).time_children);
-        let text = std::str::from_utf8(data).map_err(|_| Errno::EINVAL)?;
+        let text = crate::task::userns::written(data)?;
         let mut asked = Vec::new();
         for line in text.trim_end_matches('\n').split('\n') {
             let fields: Vec<&str> = line.split_ascii_whitespace().collect();

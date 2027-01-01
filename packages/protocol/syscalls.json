@@ -4744,7 +4744,7 @@
       "name": "unshare",
       "nr": 97,
       "status": "implemented",
-      "doc": "Every CLONE_NEW* flag. CLONE_NEWUSER takes no right and comes first; the others take CAP_SYS_ADMIN in the caller's user namespace. A new UTS namespace has the names of the old, an IPC namespace is empty, a mount namespace is a copy of the mounts, a network namespace has a loopback that is down, and a cgroup namespace has the caller's group as its root. After CLONE_NEWPID (once, in a process of one thread) and CLONE_NEWTIME the children start in the new one. CLONE_FS, CLONE_FILES and the flags of what threads share do nothing in a process of one thread and are EINVAL in one of several",
+      "doc": "Every CLONE_NEW* flag. CLONE_NEWUSER takes no right and comes first; the others take CAP_SYS_ADMIN in the caller's user namespace. A new UTS namespace has the names of the old, an IPC namespace is empty, a mount namespace is a copy of the mounts, a network namespace has a loopback that is down, and a cgroup namespace has the caller's group as its root. After CLONE_NEWPID (once, in a process of one thread) and CLONE_NEWTIME the children start in the new one. CLONE_FS and CLONE_NEWNS give the calling thread directories and mounts of its own. CLONE_FILES and the flags of what threads share do nothing in a process of one thread and are EINVAL in one of several",
       "args": [
         {
           "name": "flags",
@@ -6301,7 +6301,7 @@
       "name": "prctl",
       "nr": 167,
       "status": "implemented",
-      "doc": "PR_SET_PDEATHSIG, PR_GET_PDEATHSIG (returned, not stored), PR_GET_DUMPABLE, PR_SET_DUMPABLE, PR_GET_KEEPCAPS, PR_SET_KEEPCAPS, PR_CAPBSET_READ, PR_CAPBSET_DROP, PR_GET_SECUREBITS, PR_GET_SECCOMP, PR_SET_SECCOMP (strict mode; a filter goes through seccomp), PR_SET_CHILD_SUBREAPER, PR_GET_CHILD_SUBREAPER (returned, not stored), PR_SET_NO_NEW_PRIVS, PR_GET_NO_NEW_PRIVS, PR_CAP_AMBIENT (there is no ambient set); other options are EINVAL",
+      "doc": "PR_SET_PDEATHSIG, PR_GET_PDEATHSIG (returned, not stored), PR_GET_DUMPABLE, PR_SET_DUMPABLE, PR_GET_KEEPCAPS, PR_SET_KEEPCAPS, PR_CAPBSET_READ, PR_CAPBSET_DROP, PR_GET_SECUREBITS, PR_GET_SECCOMP, PR_SET_SECCOMP (strict mode; a filter goes through seccomp), PR_SET_CHILD_SUBREAPER, PR_GET_CHILD_SUBREAPER (returned, not stored), PR_SET_NO_NEW_PRIVS, PR_GET_NO_NEW_PRIVS, PR_CAP_AMBIENT; other options are EINVAL",
       "args": [
         {
           "name": "option",
@@ -8465,7 +8465,7 @@
       "name": "bpf",
       "nr": 280,
       "status": "implemented",
-      "doc": "BPF_PROG_LOAD of a BPF_PROG_TYPE_CGROUP_DEVICE program, BPF_PROG_ATTACH, BPF_PROG_DETACH and BPF_PROG_QUERY of BPF_CGROUP_DEVICE, and BPF_PROG_GET_FD_BY_ID; ENOSYS for the other commands. Here kind is the type of the program to load and data its instructions, and for the other commands data is the first 20 bytes of union bpf_attr. BPF_PROG_QUERY returns the number of programs with their flags in the high half for an index of 0, and the id of the program with that index, counted from 1, for another",
+      "doc": "BPF_PROG_LOAD of a BPF_PROG_TYPE_CGROUP_DEVICE or BPF_PROG_TYPE_CGROUP_SKB program (the second is attached nowhere: EOPNOTSUPP), BPF_PROG_ATTACH, BPF_PROG_DETACH and BPF_PROG_QUERY of BPF_CGROUP_DEVICE, and BPF_PROG_GET_FD_BY_ID; ENOSYS for the other commands. Here kind is the type of the program to load and data its instructions, and for the other commands data is the first 20 bytes of union bpf_attr. BPF_PROG_QUERY returns the number of programs with their flags in the high half for an index of 0, and the id of the program with that index, counted from 1, for another",
       "args": [
         {
           "name": "cmd",
