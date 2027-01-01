@@ -6,7 +6,8 @@
  *
  * Every thread of a process has its own `Space` over the one memory, so the state is in a
  * shared buffer: each public method takes the lock, loads a working copy, works on it and
- * stores it back.
+ * stores it back. The ranges, of which there may be thousands, are loaded only when another
+ * thread changed them, and stored from the first that differs.
  *
  * It also keeps which pages a translator made code from (elf/jit.ts), and a count that moves
  * when one of them is mapped over, unmapped or made writable, or when the program says it
@@ -19,67 +20,124 @@ import { Waiters, waitersSize } from "./waiters.ts";
 
 export { PAGE, pageDown, pageUp } from "./page.ts";
 
-/** Disjoint half-open ranges, sorted. */
+type Span = readonly [start: number, end: number];
+
+/** Disjoint half-open ranges, sorted, none touching the next. */
 class Ranges {
-  readonly #spans: [start: number, end: number][] = [];
+  readonly #spans: Span[] = [];
+  /** What the ranges cover together. */
+  #size = 0;
+  /** Whether the set is not what was loaded or stored last. */
+  #changed = false;
+  /** How many ranges that had, and how many of its first and of its last are still there. */
+  #stored = 0;
+  #first = 0;
+  #last = 0;
 
   /** Replaces the set with the `count` ranges in `words` from `at`. */
   load(words: Uint32Array, at: number, count: number): void {
     this.#spans.length = 0;
+    this.#size = 0;
     for (let index = 0; index < count; index += 1) {
-      this.#spans.push([words[at + index * 2] ?? 0, words[at + index * 2 + 1] ?? 0]);
+      const [start, end] = [words[at + index * 2] ?? 0, words[at + index * 2 + 1] ?? 0];
+      this.#spans.push([start, end]);
+      this.#size += end - start;
     }
+    this.#same();
   }
 
-  /** Writes the set to `words` from `at` and returns how many ranges it has. */
+  /** Writes what changed to `words`, where the set is from `at`, and returns how many ranges there are. */
   store(words: Uint32Array, at: number): number {
-    this.#spans.forEach(([start, end], index) => {
+    if (!this.#changed) return this.#stored;
+    const count = this.#spans.length;
+    const moved = count - this.#last;
+    // The ranges past the change are all there, and only move.
+    words.copyWithin(at + moved * 2, at + (this.#stored - this.#last) * 2, at + this.#stored * 2);
+    for (let index = this.#first; index < moved; index += 1) {
+      const [start, end] = this.#spans[index] as Span;
       words[at + index * 2] = start;
       words[at + index * 2 + 1] = end;
-    });
-    return this.#spans.length;
+    }
+    this.#same();
+    return count;
+  }
+
+  #same(): void {
+    this.#changed = false;
+    this.#stored = this.#spans.length;
+    this.#first = this.#stored;
+    this.#last = this.#stored;
+  }
+
+  get changed(): boolean {
+    return this.#changed;
+  }
+
+  /** What the ranges cover together. */
+  get size(): number {
+    return this.#size;
   }
 
   get length(): number {
     return this.#spans.length;
   }
 
+  /** The index of the first range that ends at `addr` or past it. */
+  #reaching(addr: number): number {
+    let [low, high] = [0, this.#spans.length];
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if ((this.#spans[middle] as Span)[1] < addr) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  }
+
+  /** Puts `spans` in the place of `count` ranges from `at`. */
+  #replace(at: number, count: number, ...spans: readonly Span[]): void {
+    const past = this.#spans.length - at - count;
+    for (const [start, end] of this.#spans.splice(at, count, ...spans)) this.#size -= end - start;
+    for (const [start, end] of spans) this.#size += end - start;
+    this.#changed = true;
+    this.#first = Math.min(this.#first, at);
+    this.#last = Math.min(this.#last, past);
+  }
+
   add(start: number, end: number): void {
     if (start >= end) return;
-    const spans = this.#spans;
-    let at = 0;
-    while (at < spans.length && (spans[at] as [number, number])[1] < start) at += 1;
+    const at = this.#reaching(start);
     let [from, to] = [start, end];
     let last = at;
-    while (last < spans.length && (spans[last] as [number, number])[0] <= end) {
-      const [spanStart, spanEnd] = spans[last] as [number, number];
-      from = Math.min(from, spanStart);
-      to = Math.max(to, spanEnd);
+    for (let span = this.#spans[last]; span !== undefined && span[0] <= end; span = this.#spans[last]) {
+      from = Math.min(from, span[0]);
+      to = Math.max(to, span[1]);
       last += 1;
     }
-    spans.splice(at, last - at, [from, to]);
+    const only = last === at + 1 ? this.#spans[at] : undefined;
+    if (only === undefined || only[0] !== from || only[1] !== to) this.#replace(at, last - at, [from, to]);
   }
 
   remove(start: number, end: number): void {
     if (start >= end) return;
-    const kept: [number, number][] = [];
-    for (const [spanStart, spanEnd] of this.#spans) {
-      if (spanEnd <= start || spanStart >= end) kept.push([spanStart, spanEnd]);
-      else {
-        if (spanStart < start) kept.push([spanStart, start]);
-        if (spanEnd > end) kept.push([end, spanEnd]);
-      }
+    // One that ends at `start` has nothing to lose.
+    const at = this.#reaching(start + 1);
+    const kept: Span[] = [];
+    let last = at;
+    for (let span = this.#spans[last]; span !== undefined && span[0] < end; span = this.#spans[last]) {
+      if (span[0] < start) kept.push([span[0], start]);
+      if (span[1] > end) kept.push([end, span[1]]);
+      last += 1;
     }
-    this.#spans.splice(0, this.#spans.length, ...kept);
+    if (last > at) this.#replace(at, last - at, ...kept);
   }
 
   /** The parts of `[start, end)` that are in the set. */
   within(start: number, end: number): [number, number][] {
     const parts: [number, number][] = [];
-    for (const [spanStart, spanEnd] of this.#spans) {
-      if (spanEnd <= start) continue;
-      if (spanStart >= end) break;
-      parts.push([Math.max(spanStart, start), Math.min(spanEnd, end)]);
+    let index = this.#reaching(start + 1);
+    for (let span = this.#spans[index]; span !== undefined && span[0] < end; span = this.#spans[index]) {
+      parts.push([Math.max(span[0], start), Math.min(span[1], end)]);
+      index += 1;
     }
     return parts;
   }
@@ -100,10 +158,10 @@ class Ranges {
   /** The lowest gap of `length` bytes inside `[from, to)`. */
   gap(length: number, from: number, to: number): number | undefined {
     let at = from;
-    for (const [spanStart, spanEnd] of this.#spans) {
-      if (spanEnd <= at) continue;
+    for (let index = this.#reaching(from + 1); index < this.#spans.length; index += 1) {
+      const [spanStart, spanEnd] = this.#spans[index] as Span;
       if (spanStart - at >= length) break;
-      at = Math.max(at, spanEnd);
+      at = spanEnd;
     }
     return at + length <= to ? at : undefined;
   }
@@ -138,6 +196,8 @@ const UNCOUNTED = 15;
 const RESERVED_COUNT = 16;
 /** Whether the process was ever given pages of the memory processes share (elf/window.ts). */
 const SHARES = 17;
+/** Moves when the mapped, the used or the reserved ranges change: a thread's copy of them is good until then. */
+const VERSION = 18;
 /** Whether a thread of the process has a seccomp mode, so that calls are brought to it first. */
 const SCREENED = 19;
 /** The address past the main thread's stack. */
@@ -204,6 +264,8 @@ export class Space {
   readonly #reserved = new Ranges();
   readonly #lockedPages = new Ranges();
   readonly #hidden = new Ranges();
+  /** The `VERSION` the three sets above are of; undefined when they are of none. */
+  #version: number | undefined;
   #heapStart = 0;
   #heapEnd = 0;
   #heapLimit = 0;
@@ -355,9 +417,14 @@ export class Space {
       this.#heapEnd = words[HEAP_END] ?? 0;
       this.#heapLimit = words[HEAP_LIMIT] ?? 0;
       this.#arena = words[ARENA] ?? 0;
-      this.#mapped.load(words, RANGES, words[MAPPED_COUNT] ?? 0);
-      this.#used.load(words, USED, words[USED_COUNT] ?? 0);
-      this.#reserved.load(words, RESERVED, words[RESERVED_COUNT] ?? 0);
+      const version = words[VERSION] ?? 0;
+      if (this.#version !== version) {
+        this.#mapped.load(words, RANGES, words[MAPPED_COUNT] ?? 0);
+        this.#used.load(words, USED, words[USED_COUNT] ?? 0);
+        this.#reserved.load(words, RESERVED, words[RESERVED_COUNT] ?? 0);
+      }
+      // Until the work is stored the copy is of no version: one that is undone is loaded again.
+      this.#version = undefined;
       const result = work();
       if (Math.max(this.#mapped.length, this.#used.length, this.#reserved.length) > RANGE_LIMIT) {
         throw new Fragmented();
@@ -366,9 +433,11 @@ export class Space {
       words[HEAP_END] = this.#heapEnd;
       words[HEAP_LIMIT] = this.#heapLimit;
       words[ARENA] = this.#arena;
+      if (this.#mapped.changed || this.#used.changed || this.#reserved.changed) words[VERSION] = version + 1;
       words[MAPPED_COUNT] = this.#mapped.store(words, RANGES);
       words[USED_COUNT] = this.#used.store(words, USED);
       words[RESERVED_COUNT] = this.#reserved.store(words, RESERVED);
+      this.#version = words[VERSION];
       return result;
     } catch (error) {
       if (error instanceof Fragmented) return full;
@@ -391,9 +460,7 @@ export class Space {
   #room(bytes: number): boolean {
     const limit = this.#words[AS_LIMIT] ?? 0;
     if (limit === 0 || bytes <= 0) return true;
-    let mapped = 0;
-    for (const [start, end] of this.#mapped.spans) mapped += end - start;
-    return mapped / PAGE - (this.#words[UNCOUNTED] ?? 0) + bytes / PAGE <= limit - 1;
+    return this.#mapped.size / PAGE - (this.#words[UNCOUNTED] ?? 0) + bytes / PAGE <= limit - 1;
   }
 
   /** The bytes locked in memory. */
@@ -418,7 +485,7 @@ export class Space {
       const result = work(pages);
       if (pages.length > RANGE_LIMIT) throw new Fragmented();
       words[LOCKED_COUNT] = pages.store(words, LOCKED);
-      words[LOCKED_PAGES] = pages.spans.reduce((sum, [start, end]) => sum + end - start, 0);
+      words[LOCKED_PAGES] = pages.size;
       return result;
     }, full);
   }
@@ -489,15 +556,9 @@ export class Space {
 
   /** The bytes mapped, and those of them that are not only reserved. */
   get usage(): readonly [number, number] {
-    return this.#locked(
-      () => {
-        let [mapped, reserved] = [0, 0];
-        for (const [start, end] of this.#mapped.spans) mapped += end - start;
-        for (const [start, end] of this.#reserved.spans) reserved += end - start;
-        return [mapped, Math.max(0, mapped - reserved)] as const;
-      },
-      [0, 0] as const
-    );
+    return this.#locked(() => [this.#mapped.size, Math.max(0, this.#mapped.size - this.#reserved.size)] as const, [
+      0, 0
+    ] as const);
   }
 
   /** The mapped ranges, for a fork to copy: each with whether it is only reserved. */
