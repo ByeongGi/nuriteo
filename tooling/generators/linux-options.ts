@@ -114,7 +114,6 @@ export const SOCKET: Readonly<Record<string, Options>> = {
     SO_KEEPALIVE: 9,
     SO_OOBINLINE: 10,
     SO_NO_CHECK: 11,
-    SO_NO_CHECK: 11,
     SO_PRIORITY: 12,
     SO_LINGER: 13,
     SO_BSDCOMPAT: 14,

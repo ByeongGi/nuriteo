@@ -939,7 +939,8 @@ impl Vfs {
         self.mount_at_too(self.synthesized_mount(fs), at);
     }
 
-    fn mount_at_too(&mut self, id: MountId, at: InodeId) {
+    /// Shows the mount `id`, which has no inodes of its own, on the directory `at` as well.
+    pub(crate) fn mount_at_too(&mut self, id: MountId, at: InodeId) {
         self.acquire(Vnode::Inode(at));
         self.covered.insert(at, id);
         self.mounts[index(id)].also.push(at);
@@ -1255,7 +1256,8 @@ impl Vfs {
     }
 
     /// [`Vfs::bind`], and the stored filesystems mounted under `source` bound at the same
-    /// places under `at`, as `MS_REC` asks. `/proc` and `/sys` are not: they are mounted once.
+    /// places under `at`, as `MS_REC` asks. `/proc` and `/sys` are not: each is one mount with
+    /// one set of flags, and who binds a tree makes the copy read-only next.
     pub(crate) fn bind_tree(&mut self, source: InodeId, at: InodeId) {
         let top = self.bind(source, at);
         self.bind_below(source, top);

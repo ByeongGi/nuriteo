@@ -276,8 +276,7 @@ impl Cx<'_> {
             if !self.vfs.is_mount_root(source) {
                 return Err(Errno::EINVAL);
             }
-            let fs = self.vfs.mount_entry(self.vfs.mount_of(source)).fs;
-            self.vfs.mount_also(fs, at);
+            self.vfs.mount_at_too(self.vfs.mount_of(source), at);
             return Ok(0);
         }
         let source = Vfs::stored(source).map_err(|_| Errno::EINVAL)?;
