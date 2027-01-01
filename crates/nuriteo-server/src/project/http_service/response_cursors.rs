@@ -88,17 +88,24 @@ impl Runtime {
         &self,
         request: BrowserRequestHeaders<'_>,
     ) -> Result<BrowserIdentity, ProjectHttpError> {
+        self.identify(request, SessionUse::Renew).await
+    }
+
+    pub(super) async fn identify(
+        &self,
+        request: BrowserRequestHeaders<'_>,
+        session_use: SessionUse,
+    ) -> Result<BrowserIdentity, ProjectHttpError> {
         let token = self
             .cookies
             .validate(request)
             .map_err(map_browser_error)?
             .into_session_token();
-        let fields = self
-            .sessions
-            .authenticate(&token)
-            .await
-            .map_err(map_session_error)?
-            .into_fields();
+        let session = match session_use {
+            SessionUse::Renew => self.sessions.authenticate(&token).await,
+            SessionUse::Check => self.sessions.validate(&token).await,
+        };
+        let fields = session.map_err(map_session_error)?.into_fields();
         let mut connection = self
             .pool
             .acquire()

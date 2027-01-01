@@ -12,7 +12,14 @@ import { MessageChannel } from "node:worker_threads";
 import { ERRNO } from "../../../protocol/src/syscall-abi.ts";
 import { answer, parseQuery } from "../../src/net/dns.ts";
 import { GatewayRelay } from "../../src/net/gateway-relay.ts";
-import { isPublicIp, mayResolve, mayReveal, parseGatewayPolicy, refuses } from "../../src/net/gateway-policy.ts";
+import {
+  hostName,
+  isPublicIp,
+  mayResolve,
+  mayReveal,
+  parseGatewayPolicy,
+  refuses
+} from "../../src/net/gateway-policy.ts";
 import {
   decodeFrame,
   encodeFrame,
@@ -34,12 +41,13 @@ const unhex = (text: string): Uint8Array => new Uint8Array(Buffer.from(text, "he
 
 type Rules = { readonly allow: string[]; readonly deny?: string[] };
 const policies = fixture("policy.json") as {
-  rules: { valid: string[]; invalid: string[] };
+  rules: { valid: string[]; invalid: string[]; tooWide: string[] };
   public: { yes: string[]; no: string[] };
   connect: (Rules & {
     what: string;
     address: string;
     port: number;
+    udp?: boolean;
     names?: string[];
     own?: boolean;
     refusal: string | null;
@@ -50,12 +58,21 @@ const policies = fixture("policy.json") as {
 for (const rule of policies.rules.valid) parseGatewayPolicy({ allow: [rule] });
 for (const rule of policies.rules.invalid)
   assert.throws(() => parseGatewayPolicy({ allow: [rule] }), TypeError, `${JSON.stringify(rule)} must not parse`);
+for (const rule of policies.rules.tooWide) {
+  assert.throws(() => parseGatewayPolicy({ allow: [rule] }), /also opens/u, `${rule} opens a special range`);
+  parseGatewayPolicy({ allow: [], deny: [rule] });
+}
 for (const address of policies.public.yes) assert.equal(isPublicIp(ip(address)), true, `${address} is public`);
 for (const address of policies.public.no) assert.equal(isPublicIp(ip(address)), false, `${address} is not public`);
-for (const { what, address, port, names = [], own = false, refusal, ...rules } of policies.connect)
-  assert.equal(refuses(parseGatewayPolicy(rules), ip(address), port, names, own) ?? null, refusal, what);
-for (const { name, asks, ...rules } of policies.resolve)
-  assert.equal(mayResolve(parseGatewayPolicy(rules), name), asks, `${name} under ${JSON.stringify(rules)}`);
+for (const { what, address, port, udp = false, names = [], own = false, refusal, ...rules } of policies.connect) {
+  const refused = refuses(parseGatewayPolicy(rules), udp ? "udp" : "tcp", ip(address), port, names, own);
+  assert.equal(refused ?? null, refusal, what);
+}
+for (const { name, asks, ...rules } of policies.resolve) {
+  const host = hostName(name);
+  const asked = host !== undefined && mayResolve(parseGatewayPolicy(rules), host);
+  assert.equal(asked, asks, `${name} under ${JSON.stringify(rules)}`);
+}
 for (const { address, shown, ...rules } of policies.reveal)
   assert.equal(mayReveal(parseGatewayPolicy(rules), ip(address)), shown, `${address} under ${JSON.stringify(rules)}`);
 console.log("  ok policy: rules, public addresses, connections, lookups");

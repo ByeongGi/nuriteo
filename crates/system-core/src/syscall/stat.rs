@@ -55,6 +55,12 @@ impl Cx<'_> {
         let stored = matches!(mount.fs, Fs::Memfs(_) | Fs::Devtmpfs | Fs::Ext(_));
         let requested = a.mask.bits();
         let mut mask = statx::STATX_BASIC_STATS | statx::STATX_MNT_ID;
+        // Either of the two ids, in the one field there is.
+        let mut number = crate::vfs::Vfs::mount_number(attr.mount);
+        if requested & statx::STATX_MNT_ID_UNIQUE != 0 {
+            number += crate::vfs::Vfs::UNIQUE;
+            mask = mask & !statx::STATX_MNT_ID | statx::STATX_MNT_ID_UNIQUE;
+        }
         if stored && requested & statx::STATX_BTIME != 0 {
             mask |= statx::STATX_BTIME;
         }
@@ -114,7 +120,7 @@ impl Cx<'_> {
             stx_rdev_minor: attr.rdev.minor,
             stx_dev_major: mount.dev.major,
             stx_dev_minor: mount.dev.minor,
-            stx_mnt_id: crate::vfs::Vfs::mount_number(attr.mount),
+            stx_mnt_id: number,
             stx_dio_mem_align: 0,
             stx_dio_offset_align: 0,
         }

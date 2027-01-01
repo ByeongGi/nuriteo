@@ -213,9 +213,9 @@ pub(crate) use history::{
     RecoveryCheckpointListView, RecoveryCheckpointView, SaveProjectContext,
 };
 pub(crate) use lifecycle::{ProjectAccessTokenIdentity, ProjectListView, ProjectView};
-pub(crate) use network::NetworkSession;
+pub(crate) use network::{NetworkEvent, NetworkSession};
 pub(crate) use project_api::*;
-pub(crate) use realtime::RealtimeGrant;
+pub(crate) use realtime::{RealtimeGrant, SessionUse};
 pub(crate) use response_cursors::*;
 pub(crate) use roles::{
     ProjectRoleListView, ProjectRoleMutationView, ProjectRoleView, RoleOperation,

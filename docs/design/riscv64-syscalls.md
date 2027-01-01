@@ -10,9 +10,9 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 | 받는 것 | 호출 수 |
 |---|---|
-| 커널 | 235 |
+| 커널 | 245 |
 | 실행기 | 37 |
-| 없음 | 50 |
+| 없음 | 41 |
 
 ## 시스템 콜
 
@@ -58,7 +58,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 37 | `linkat` | 커널 |  |
 | 38 | `renameat` | 없음 |  |
 | 39 | `umount2` | 커널 | by a process with CAP_SYS_ADMIN: takes away a filesystem that mount put there. EBUSY while a file of it is open or a process is in it, unless MNT_DETACH, and for the filesystems the kernel started with; EINVAL for what is no mount |
-| 40 | `mount` | 커널 | by a process with CAP_SYS_ADMIN: a new tmpfs (or ramfs) on a directory, with mode, uid and gid from the options; its size is not limited. MS_RDONLY, MS_NOSUID, MS_NODEV and MS_NOEXEC are kept and MS_REMOUNT changes them: a read-only mount refuses every change with EROFS, and does not become one (EBUSY) while a file of it is open for writing. A change of propagation succeeds. A second proc, sysfs, devtmpfs or devpts is EBUSY, a bind mount and a move EINVAL, another type ENODEV |
+| 40 | `mount` | 커널 | by a process with CAP_SYS_ADMIN over its mount namespace: a filesystem of a type the kernel knows, a bind mount, a move, other flags for what is mounted (MS_REMOUNT), or how mounting spreads (MS_SHARED, MS_SLAVE, MS_PRIVATE, MS_UNBINDABLE). The size of a tmpfs is not limited. An unknown type is ENODEV |
 | 41 | `pivot_root` | 커널 |  |
 | 42 | `nfsservctl` | 없음 |  |
 | 43 | `statfs` | 커널 |  |
@@ -303,12 +303,12 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 425 | `io_uring_setup` | 커널 | a ring of sq_entries submissions and cq_entries completions, powers of two, whose memory the caller mapped at ring_addr and sqes_addr of the program: the kernel only remembers the addresses, for whoever uses the descriptor next. The descriptor is close-on-exec |
 | 426 | `io_uring_enter` | 커널 | the submitting half: given is the submitted entries, each the frame of the call that does its work, and ring_addr the address the caller has for the rings (ESTALE when it is not the ring's). They are started before it returns. Returns how many were taken, with bit 32 set when completions wait and bit 33 when operations still run |
 | 427 | `io_uring_register` | 커널 | IORING_REGISTER_EVENTFD (and _ASYNC) with the eventfd as value, IORING_UNREGISTER_EVENTFD; 0x100, 0x101 and 0x102 answer where the rings and the entries are mapped and how many there are. The rest is EINVAL |
-| 428 | `open_tree` | 없음 |  |
-| 429 | `move_mount` | 없음 |  |
-| 430 | `fsopen` | 없음 |  |
-| 431 | `fsconfig` | 없음 |  |
-| 432 | `fsmount` | 없음 |  |
-| 433 | `fspick` | 없음 |  |
+| 428 | `open_tree` | 커널 | an O_PATH descriptor of path, or with OPEN_TREE_CLONE of a copy of the mount there (AT_RECURSIVE: and of those in it) that is in no namespace until move_mount puts it somewhere, and goes with the descriptor otherwise |
+| 429 | `move_mount` | 커널 | puts a mount, or a tree open_tree or fsmount made, on another place; with MOVE_MOUNT_BENEATH under the mount that is there, and with MOVE_MOUNT_SET_GROUP into its peer group |
+| 430 | `fsopen` | 커널 | a filesystem of one of the types mount knows, to be made by fsconfig; reading the descriptor gives what went wrong in words |
+| 431 | `fsconfig` | 커널 | one parameter of a filesystem, or FSCONFIG_CMD_CREATE and FSCONFIG_CMD_RECONFIGURE. Here value is a string for every command; no filesystem takes a binary, a path or a descriptor |
+| 432 | `fsmount` | 커널 | a mount of the filesystem fsconfig made, in no namespace until move_mount puts it somewhere |
+| 433 | `fspick` | 커널 | the filesystem mounted at path, for fsconfig to change |
 | 434 | `pidfd_open` | 커널 | a descriptor of a process, readable to poll once the process has ended; PIDFD_NONBLOCK |
 | 435 | `clone3` | 실행기 |  |
 | 436 | `close_range` | 커널 |  |
@@ -317,7 +317,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 439 | `faccessat2` | 커널 |  |
 | 440 | `process_madvise` | 없음 |  |
 | 441 | `epoll_pwait2` | 커널 |  |
-| 442 | `mount_setattr` | 없음 |  |
+| 442 | `mount_setattr` | 커널 | sets and clears the attributes of a mount, and its propagation; with AT_RECURSIVE of those in it too, all or none. MOUNT_ATTR_IDMAP is EINVAL |
 | 443 | `quotactl_fd` | 없음 |  |
 | 444 | `landlock_create_ruleset` | 커널 | A ruleset of file accesses (LANDLOCK_ACCESS_FS_* of ABI 3: through REFER and TRUNCATE), or with LANDLOCK_CREATE_RULESET_VERSION and no attr the ABI version, 3. Here attr is the bytes of the struct landlock_ruleset_attr and size their length; a longer struct of a later ABI is taken when its other fields are zero, else E2BIG. There are no network rules, device ioctl right or scopes |
 | 445 | `landlock_add_rule` | 커널 | LANDLOCK_RULE_PATH_BENEATH: allows accesses on the file or directory of parent_fd and beneath it. Here attr is the 12 bytes of the struct landlock_path_beneath_attr and len their length. Any other rule type is EINVAL |
@@ -332,12 +332,13 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 | 454 | `futex_wake` | 없음 |  |
 | 455 | `futex_wait` | 없음 |  |
 | 456 | `futex_requeue` | 없음 |  |
-| 457 | `statmount` | 없음 |  |
-| 458 | `listmount` | 없음 |  |
+| 457 | `statmount` | 커널 | what is asked of the mount with a unique id, as a struct statmount and its strings. Here the fields of the struct mnt_id_req are arguments, and the return value the bytes written, where Linux returns 0 |
+| 458 | `listmount` | 커널 | the unique ids of the mounts below one, 8 bytes each. Here the fields of the struct mnt_id_req are arguments, and bufsize and the return value count bytes |
 | 459 | `lsm_get_self_attr` | 없음 |  |
 | 460 | `lsm_set_self_attr` | 없음 |  |
 | 461 | `lsm_list_modules` | 없음 |  |
 | 462 | `mseal` | 없음 |  |
+| 467 | `open_tree_attr` | 커널 | open_tree, and mount_setattr on what it opened |
 | 468 | `file_getattr` | 커널 | the struct file_attr of a file: its FS_XFLAG_* flags. The size of the caller's struct is its runner's matter |
 | 469 | `file_setattr` | 커널 | sets the FS_XFLAG_* flags of a file: IMMUTABLE, APPEND, NODUMP and NOATIME, as tmpfs has. An extent size or a project is EOPNOTSUPP |
 
@@ -345,7 +346,7 @@ riscv64 리눅스 프로그램이 부르는 시스템 콜마다 여기서 무엇
 
 실행기가 넘기는 요청이다. 그 밖의 요청은 `ENOTTY`다.
 
-`FIOCLEX`, `FIONCLEX`, `FIONBIO`, `FIOASYNC`, `FIONREAD`, `FIOQSIZE`, `TCGETS`, `TCSETS`, `TCSETSW`, `TCSETSF`, `TIOCGWINSZ`, `TIOCSWINSZ`, `TIOCGPGRP`, `TIOCSPGRP`, `TIOCGSID`, `TIOCGPTN`, `TIOCSPTLCK`, `TIOCOUTQ`, `TIOCSCTTY`, `TIOCNOTTY`, `TIOCGPTPEER`, `TCFLSH`, `TCSBRK`, `TCXONC`, `PERF_EVENT_IOC_ENABLE`, `PERF_EVENT_IOC_DISABLE`, `PERF_EVENT_IOC_REFRESH`, `PERF_EVENT_IOC_RESET`, `PERF_EVENT_IOC_ID`, `LOOP_SET_FD`, `LOOP_CLR_FD`, `LOOP_SET_STATUS64`, `LOOP_GET_STATUS64`, `LOOP_CONFIGURE`, `LOOP_CTL_GET_FREE`, `BLKROGET`, `BLKGETSIZE`, `BLKSSZGET`, `BLKGETSIZE64`, `NS_GET_USERNS`, `NS_GET_PARENT`, `NS_GET_NSTYPE`, `NS_GET_OWNER_UID`, `FS_IOC_GETFLAGS`, `FS_IOC_SETFLAGS`, `FS_IOC_FSGETXATTR`, `FS_IOC_FSSETXATTR`, `RNDGETENTCNT`, `SIOCGIFNAME`, `SIOCGIFCONF`, `SIOCGIFFLAGS`, `SIOCSIFFLAGS`, `SIOCGIFADDR`, `SIOCSIFADDR`, `SIOCGIFBRDADDR`, `SIOCGIFNETMASK`, `SIOCSIFNETMASK`, `SIOCGIFMTU`, `SIOCSIFMTU`, `SIOCGIFHWADDR`, `SIOCGIFINDEX`, `SIOCGIFTXQLEN`, `SIOCSIFTXQLEN`, `TCGETA`, `TCSETA`, `TCSETAW`, `TCSETAF`
+`FIOCLEX`, `FIONCLEX`, `FIONBIO`, `FIOASYNC`, `FIONREAD`, `FIOQSIZE`, `TCGETS`, `TCSETS`, `TCSETSW`, `TCSETSF`, `TIOCGWINSZ`, `TIOCSWINSZ`, `TIOCGPGRP`, `TIOCSPGRP`, `TIOCGSID`, `TIOCGPTN`, `TIOCSPTLCK`, `TIOCOUTQ`, `TIOCSCTTY`, `TIOCNOTTY`, `TIOCGPTPEER`, `TCFLSH`, `TCSBRK`, `TCXONC`, `PERF_EVENT_IOC_ENABLE`, `PERF_EVENT_IOC_DISABLE`, `PERF_EVENT_IOC_REFRESH`, `PERF_EVENT_IOC_RESET`, `PERF_EVENT_IOC_ID`, `LOOP_SET_FD`, `LOOP_CLR_FD`, `LOOP_SET_STATUS64`, `LOOP_GET_STATUS64`, `LOOP_CONFIGURE`, `LOOP_CTL_GET_FREE`, `BLKROGET`, `BLKGETSIZE`, `BLKSSZGET`, `BLKGETSIZE64`, `NS_GET_USERNS`, `NS_GET_PARENT`, `NS_GET_NSTYPE`, `NS_GET_OWNER_UID`, `NS_GET_MNTNS_ID`, `FS_IOC_GETFLAGS`, `FS_IOC_SETFLAGS`, `FS_IOC_FSGETXATTR`, `FS_IOC_FSSETXATTR`, `RNDGETENTCNT`, `SIOCGIFNAME`, `SIOCGIFCONF`, `SIOCGIFFLAGS`, `SIOCSIFFLAGS`, `SIOCGIFADDR`, `SIOCSIFADDR`, `SIOCGIFBRDADDR`, `SIOCGIFNETMASK`, `SIOCSIFNETMASK`, `SIOCGIFMTU`, `SIOCSIFMTU`, `SIOCGIFHWADDR`, `SIOCGIFINDEX`, `SIOCGIFTXQLEN`, `SIOCSIFTXQLEN`, `TCGETA`, `TCSETA`, `TCSETAW`, `TCSETAF`
 
 ## fcntl 명령
 

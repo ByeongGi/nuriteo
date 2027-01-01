@@ -721,12 +721,14 @@ impl Sys<'_> {
             _ => status,
         };
         let tasks = std::mem::take(&mut process.tasks);
+        // A table it was to share may be left to it alone.
+        let joined = process.joins.take();
         let fds = std::mem::take(&mut process.fds);
         process.life = Life::Zombie(status);
         process.report = None;
         process.shared = super::signal::Pending::default();
         process.timers.clear();
-        let (cwd, root) = (process.cwd, process.root);
+        let left = process.leave_place();
         let exe = process.exe.take();
         let now = self.host.monotonic();
         self.vfs.forget_process(pid);
@@ -761,14 +763,16 @@ impl Sys<'_> {
         for key in woken {
             self.wake(key);
         }
-        for (_, entry) in fds.into_entries() {
+        let joined = joined.map_or_else(Vec::new, crate::file::FdTable::into_entries);
+        for (_, entry) in fds.into_entries().into_iter().chain(joined) {
             self.release(entry.file);
         }
         if let Some(exe) = exe {
             self.vfs.release(exe);
         }
-        self.vfs.release(cwd);
-        self.vfs.release(root);
+        for dir in left.into_iter().flatten() {
+            self.vfs.release(dir);
+        }
         if self
             .tasks
             .get(pid)

@@ -249,7 +249,7 @@ impl Cx<'_> {
         }
         if let Some(new) = new {
             self.me_mut().mask = new;
-            self.proc_mut().resuming = false;
+            self.resumed();
             let pid = self.pid;
             self.sys().settle(pid);
         }
@@ -629,7 +629,7 @@ impl Cx<'_> {
             _ => return Err(Errno::ESRCH),
         };
         self.may_access(&theirs.cred)?;
-        let file = Rc::clone(&theirs.fds.get(target)?.file);
+        let file = theirs.fds.get(target)?.file;
         let limit = self.fd_limit();
         let entry = FdEntry {
             file,

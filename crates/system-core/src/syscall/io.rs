@@ -125,6 +125,7 @@ impl Cx<'_> {
             | FileKind::Inotify(_)
             | FileKind::Fanotify(_)
             | FileKind::Landlock(_)
+            | FileKind::FsContext(_)
             | FileKind::Ns(_)
             | FileKind::Perf(_)
             | FileKind::Ring(_)
@@ -227,6 +228,7 @@ impl Cx<'_> {
             | FileKind::Inotify(_)
             | FileKind::Fanotify(_)
             | FileKind::Landlock(_)
+            | FileKind::FsContext(_)
             | FileKind::Ns(_)
             | FileKind::Perf(_)
             | FileKind::Ring(_)
@@ -272,6 +274,7 @@ impl Cx<'_> {
                 | FileKind::Inotify(_)
                 | FileKind::Fanotify(_)
                 | FileKind::Landlock(_)
+                | FileKind::FsContext(_)
                 | FileKind::Ns(_)
                 | FileKind::Perf(_)
                 | FileKind::Ring(_)
@@ -320,6 +323,7 @@ impl Cx<'_> {
                 | FileKind::Inotify(_)
                 | FileKind::Fanotify(_)
                 | FileKind::Landlock(_)
+                | FileKind::FsContext(_)
                 | FileKind::Ns(_)
                 | FileKind::Perf(_)
                 | FileKind::Ring(_)
@@ -343,8 +347,8 @@ impl Cx<'_> {
             self.tasks.note_unsupported(self.pid, kind, request, args);
         }
         match request {
-            IoctlRequest::Fioclex => self.proc_mut().fds.get_mut(fd)?.cloexec = Cloexec::Close,
-            IoctlRequest::Fionclex => self.proc_mut().fds.get_mut(fd)?.cloexec = Cloexec::Keep,
+            IoctlRequest::Fioclex => self.proc().fds.set_cloexec(fd, Cloexec::Close)?,
+            IoctlRequest::Fionclex => self.proc().fds.set_cloexec(fd, Cloexec::Keep)?,
             IoctlRequest::Fionbio(arg) => set_flag(&file, open::O_NONBLOCK, int(arg) != 0),
             IoctlRequest::Fioasync(arg) => {
                 let on = int(arg) != 0;
@@ -394,6 +398,12 @@ impl Cx<'_> {
             }
             IoctlRequest::NsGetNstype if let FileKind::Ns(ns) = &file.kind => {
                 return Ok(i64::from(ns.kind().flag()));
+            }
+            IoctlRequest::NsGetMntnsId(out) if let FileKind::Ns(ns) = &file.kind => {
+                if ns.kind() != crate::vfs::NsKind::Mnt {
+                    return Err(Errno::EINVAL);
+                }
+                out.copy_from_slice(&ns.ino().to_le_bytes());
             }
             IoctlRequest::NsGetOwnerUid(out) if let FileKind::Ns(ns) = &file.kind => {
                 let NsFile::User(user) = ns else {
@@ -507,6 +517,7 @@ impl Cx<'_> {
             | IoctlRequest::NsGetParent
             | IoctlRequest::NsGetNstype
             | IoctlRequest::NsGetOwnerUid(_)
+            | IoctlRequest::NsGetMntnsId(_)
             | IoctlRequest::Blkgetsize(_)
             | IoctlRequest::Blksszget(_)
             | IoctlRequest::Blkgetsize64(_)
@@ -630,6 +641,7 @@ impl Cx<'_> {
             | FileKind::Inotify(_)
             | FileKind::Fanotify(_)
             | FileKind::Landlock(_)
+            | FileKind::FsContext(_)
             | FileKind::Ns(_)
             | FileKind::Perf(_)
             | FileKind::Ring(_)

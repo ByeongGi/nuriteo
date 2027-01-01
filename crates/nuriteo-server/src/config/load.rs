@@ -213,22 +213,21 @@ fn load_network_gateway(
         .and_then(|value| validation::boolean(NETWORK_GATEWAY_ENABLED, &value))?;
     let rules = |name| {
         let text = optional(values, file, name)?.unwrap_or_default();
-        let rules: Vec<String> = text
+        Ok(text
             .split([',', ' ', '\n'])
             .filter(|rule| !rule.is_empty())
             .map(str::to_owned)
-            .collect();
-        Policy::parse(rules.iter().map(String::as_str), []).map_err(|_| {
-            ConfigError::invalid(
-                name,
-                "has a rule that is not target:ports, such as public:443, *.example.com:443, \
-                 192.168.1.0/24:5432 or [fd00::/8]:22",
-            )
-        })?;
-        Ok(rules)
+            .collect::<Vec<String>>())
     };
     let allow = rules(NETWORK_GATEWAY_ALLOW)?;
     let deny = rules(NETWORK_GATEWAY_DENY)?;
+    let invalid = |name| move |rule| ConfigError::NetworkRule { name, rule };
+    Policy::parse([], deny.iter().map(String::as_str)).map_err(invalid(NETWORK_GATEWAY_DENY))?;
+    let policy = Policy::parse(
+        allow.iter().map(String::as_str),
+        deny.iter().map(String::as_str),
+    )
+    .map_err(invalid(NETWORK_GATEWAY_ALLOW))?;
     let number = |name, default, maximum| {
         resolve(values, file, name, default)
             .and_then(|value| validation::bounded_u64(name, &value, 1, maximum))
@@ -244,11 +243,6 @@ fn load_network_gateway(
             "must allow something when the network gateway is enabled",
         ));
     }
-    let policy = Policy::parse(
-        allow.iter().map(String::as_str),
-        deny.iter().map(String::as_str),
-    )
-    .map_err(|_| ConfigError::invalid(NETWORK_GATEWAY_ALLOW, "has an invalid rule"))?;
     Ok(Some(GatewayConfig {
         policy,
         limits: GatewayLimits {

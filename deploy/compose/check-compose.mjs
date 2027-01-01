@@ -12,6 +12,7 @@ const browserAcceptance = fs.readFileSync("deploy/compose/relay-save-resume-brow
 validate(compose, external, init, acceptance, browserAcceptance);
 verifyDriftDetection();
 validateVirtualKernel(compose, fs.readFileSync("deploy/compose/compose.virtual-kernel.yaml", "utf8"));
+validateNetworkGateway(compose, fs.readFileSync("deploy/compose/compose.network-gateway.yaml", "utf8"));
 validateDevStackKernel(fs.readFileSync("deploy/compose/dev-stack.sh", "utf8"));
 console.log("compose relay contract ok (private bundled storage, direct external preflight, ordered one-shots)");
 
@@ -370,6 +371,24 @@ function validateVirtualKernel(source, overlay) {
     serviceBlock(source, "core"),
     /runtime_signing_key/u,
     "Core must not receive the runtime signing key"
+  );
+}
+
+/**
+ * The network gateway is an overlay too. That it passes every setting Core has is held by Core's own
+ * test, the_compose_overlay_passes_every_network_gateway_setting.
+ */
+function validateNetworkGateway(source, overlay) {
+  assert.doesNotMatch(source, /NETWORK_GATEWAY/u, "compose.yaml must leave the network gateway off");
+  assert.match(
+    overlay,
+    /^    ulimits:\n      nofile:\n        soft: 65536\n        hard: 65536$/mu,
+    "the gateway's connections need descriptors"
+  );
+  assert.doesNotMatch(
+    overlay,
+    /\$\{NURITEO_NETWORK_GATEWAY_\w+:?-/u,
+    "a default would hide a setting that is not made"
   );
 }
 

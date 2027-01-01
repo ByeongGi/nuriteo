@@ -12,16 +12,21 @@ use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::routing::get;
 use bytes::Bytes;
+use futures_util::stream::SplitStream;
 use futures_util::{SinkExt, StreamExt};
 use tokio::sync::mpsc;
-use tokio::time::{Instant, MissedTickBehavior, interval_at, timeout};
+use tokio::time::{Instant, MissedTickBehavior, interval_at, sleep, sleep_until, timeout};
 
 use crate::http::{HttpError, RequestId};
 use crate::identity::BrowserMethod;
-use crate::network_gateway::{Admission, MAX_FRAME, NetworkGateway, Session};
+use crate::network_gateway::{
+    Admission, GatewayLimits, LiveReport, MAX_FRAME, NetworkGateway, Report, Session,
+};
 
 use super::http_routes::{BrowserHeaders, map_error, parse_owner, parse_project_id, validation};
-use super::http_service::{NetworkSession, ProjectHttpError, ProjectHttpService};
+use super::http_service::{
+    NetworkEvent, NetworkSession, ProjectHttpError, ProjectHttpService, SessionUse,
+};
 use super::realtime::Credentials;
 use super::{ProjectId, ProjectOwner};
 
@@ -37,8 +42,11 @@ const SILENCE: Duration = Duration::from_secs(60);
 /// A page that takes no reply for this long is gone too.
 const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 const CLOSE_GRACE: Duration = Duration::from_secs(2);
-/// Access checks may fail this many times in a row (database restart) before the session ends.
-const MAX_TRANSIENT_CHECK_FAILURES: u32 = 3;
+/// Between tries of an access check that could not be made.
+const CHECK_RETRY: Duration = Duration::from_secs(2);
+/// How often the record of a session's end is tried, and how long after one that failed.
+const AUDIT_TRIES: u32 = 4;
+const AUDIT_RETRY: Duration = Duration::from_secs(2);
 
 pub(crate) fn router(service: ProjectHttpService) -> Router {
     Router::new()
@@ -61,7 +69,12 @@ async fn connect(
     let project_id = parse_project_id(&project_id, &request_id, NETWORK)?;
     let browser = BrowserHeaders::read(&headers, &request_id, NETWORK)?;
     let grant = service
-        .realtime_grant(browser.request(BrowserMethod::Get), owner, project_id)
+        .realtime_grant(
+            browser.request(BrowserMethod::Get),
+            SessionUse::Renew,
+            owner,
+            project_id,
+        )
         .await
         .map_err(refuse)?;
     if !grant.can_edit {
@@ -79,7 +92,7 @@ async fn connect(
     };
     // A session that cannot be recorded does not begin.
     service
-        .audit_network(&session, None)
+        .audit_network(&session, NetworkEvent::Opened)
         .await
         .map_err(refuse)?;
     let connection = Connection {
@@ -94,6 +107,9 @@ async fn connect(
         .on_upgrade(move |websocket| serve(websocket, connection, gateway, admission)))
 }
 
+/// Why the gateway closes a session: the WebSocket's close code and its text.
+type CloseReason = (u16, &'static str);
+
 struct Connection {
     service: ProjectHttpService,
     owner: ProjectOwner,
@@ -104,7 +120,7 @@ struct Connection {
 impl Connection {
     /// Whether the user may still use the gateway, or the close code that says why not; `None` for
     /// a check that could not be made.
-    async fn check(&self) -> Option<Result<(), (u16, &'static str)>> {
+    async fn check(&self) -> Option<Result<(), CloseReason>> {
         let project_id: ProjectId = self.session.project_id;
         match self
             .credentials
@@ -122,6 +138,75 @@ impl Connection {
             Err(_) => None,
         }
     }
+
+    /// Ends when the user may no longer use the gateway, or when nobody has been able to tell for
+    /// the limits' `recheck_grace`.
+    async fn revoked(&self, limits: &GatewayLimits) -> CloseReason {
+        loop {
+            sleep(limits.recheck_interval).await;
+            let unknown = async {
+                loop {
+                    if let Some(answer) = self.check().await {
+                        return answer;
+                    }
+                    sleep(CHECK_RETRY.min(limits.recheck_grace)).await;
+                }
+            };
+            match timeout(limits.recheck_grace, unknown).await {
+                Ok(Ok(())) => {}
+                Ok(Err(reason)) => return reason,
+                Err(_) => return (1011, "access check unavailable"),
+            }
+        }
+    }
+
+    /// Records what the session did so far, for as long as it lasts.
+    async fn record(&self, limits: &GatewayLimits, report: &LiveReport) {
+        let mut recorded = Report::default();
+        loop {
+            sleep(limits.audit_interval).await;
+            let report = report.read();
+            if report == recorded {
+                continue;
+            }
+            match self
+                .service
+                .audit_network(&self.session, NetworkEvent::Active(&report))
+                .await
+            {
+                Ok(()) => recorded = report,
+                Err(error) => self.unrecorded(&report, &error),
+            }
+        }
+    }
+
+    async fn record_end(&self, report: &Report) {
+        for tried in 1.. {
+            let Err(error) = self
+                .service
+                .audit_network(&self.session, NetworkEvent::Closed(report))
+                .await
+            else {
+                return;
+            };
+            if tried == AUDIT_TRIES {
+                return self.unrecorded(report, &error);
+            }
+            sleep(AUDIT_RETRY).await;
+        }
+    }
+
+    /// The server's log has what the audit log could not take.
+    fn unrecorded(&self, report: &Report, error: &ProjectHttpError) {
+        tracing::error!(
+            event_name = "network_gateway.audit_failed",
+            session = self.session.id,
+            user = %self.session.user_id,
+            ?report,
+            %error,
+            "could not record a network gateway session"
+        );
+    }
 }
 
 async fn serve(
@@ -130,7 +215,7 @@ async fn serve(
     gateway: Arc<NetworkGateway>,
     admission: Admission,
 ) {
-    let recheck = gateway.limits().recheck_interval;
+    let limits = *gateway.limits();
     let (replies, mut to_write) = mpsc::channel::<Bytes>(REPLIES);
     let (mut sink, mut stream) = websocket.split();
     let (close, mut closing) = mpsc::channel::<Message>(1);
@@ -157,48 +242,18 @@ async fn serve(
         let _ = timeout(CLOSE_GRACE, sink.close()).await;
     });
     let mut session = Session::open(gateway, admission, replies, &connection.session.id).await;
-    let mut recheck = interval_at(Instant::now() + recheck, recheck);
-    recheck.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut last_seen = Instant::now();
-    let mut failed_checks = 0;
-    let reason = loop {
-        tokio::select! {
-            incoming = stream.next() => {
-                let Some(Ok(message)) = incoming else { break None };
-                last_seen = Instant::now();
-                match message {
-                    Message::Binary(frame) => {
-                        if session.receive(&frame).await.is_err() {
-                            break Some((1008, "protocol violation"));
-                        }
-                    }
-                    Message::Text(_) => break Some((1008, "protocol violation")),
-                    Message::Ping(_) | Message::Pong(_) => {}
-                    Message::Close(_) => break None,
-                }
-            }
-            () = session.settle() => {}
-            _ = recheck.tick() => {
-                if last_seen.elapsed() > SILENCE {
-                    break Some((1001, "idle"));
-                }
-                match connection.check().await {
-                    Some(Ok(())) => failed_checks = 0,
-                    Some(Err(reason)) => break Some(reason),
-                    None => {
-                        failed_checks += 1;
-                        if failed_checks >= MAX_TRANSIENT_CHECK_FAILURES {
-                            break Some((1011, "access check unavailable"));
-                        }
-                    }
-                }
-            }
-            _ = &mut writer => break None,
-        }
-    };
     let report = session.report();
+    // Side by side with the frames and not between them: a page that takes no replies holds up its
+    // frames, and must not hold up losing its access.
+    let reason = tokio::select! {
+        reason = connection.revoked(&limits) => Some(reason),
+        reason = relay(&mut stream, &mut session) => reason,
+        () = connection.record(&limits, &report) => None,
+        _ = &mut writer => None,
+    };
     // Ends every connection before the page hears that the session is over.
     drop(session);
+    let report = report.read();
     if let Some((code, reason)) = reason {
         let message = Message::Close(Some(CloseFrame {
             code,
@@ -210,20 +265,30 @@ async fn serve(
     if !writer.is_finished() && timeout(CLOSE_GRACE * 2, &mut writer).await.is_err() {
         writer.abort();
     }
-    if let Err(error) = connection
-        .service
-        .audit_network(&connection.session, Some(&report))
-        .await
-    {
-        tracing::error!(
-            event_name = "network_gateway.audit_failed",
-            session = connection.session.id,
-            connections = report.connections,
-            refusals = report.refusals,
-            sent = report.sent,
-            received = report.received,
-            %error,
-            "could not record the end of a network gateway session"
-        );
+    connection.record_end(&report).await;
+}
+
+/// Passes the page's frames to the session until either is done; `None` when the page left.
+async fn relay(stream: &mut SplitStream<WebSocket>, session: &mut Session) -> Option<CloseReason> {
+    let mut last_seen = Instant::now();
+    loop {
+        tokio::select! {
+            incoming = stream.next() => {
+                let Some(Ok(message)) = incoming else { return None };
+                last_seen = Instant::now();
+                match message {
+                    Message::Binary(frame) => {
+                        if session.receive(&frame).await.is_err() {
+                            return Some((1008, "protocol violation"));
+                        }
+                    }
+                    Message::Text(_) => return Some((1008, "protocol violation")),
+                    Message::Ping(_) | Message::Pong(_) => {}
+                    Message::Close(_) => return None,
+                }
+            }
+            () = session.settle() => {}
+            () = sleep_until(last_seen + SILENCE) => return Some((1001, "idle")),
+        }
     }
 }

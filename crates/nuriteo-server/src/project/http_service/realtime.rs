@@ -22,6 +22,15 @@ pub(crate) struct RealtimeGrant {
     pub(crate) can_edit: bool,
 }
 
+/// Whether looking at a Session counts as the user's use of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionUse {
+    /// A request of the user: the Session's idle time starts again.
+    Renew,
+    /// A timer's check of an open connection, which an unattended tab has too.
+    Check,
+}
+
 impl ProjectHttpService {
     /// Replaces the realtime limits; tests shorten the intervals with it.
     pub fn with_realtime_limits(
@@ -48,6 +57,7 @@ impl ProjectHttpService {
     pub(crate) async fn realtime_grant(
         &self,
         request: BrowserRequestHeaders<'_>,
+        session_use: SessionUse,
         owner: ProjectOwner,
         project_id: ProjectId,
     ) -> Result<RealtimeGrant, ProjectHttpError> {
@@ -57,7 +67,7 @@ impl ProjectHttpService {
             .validate_unauthenticated_origin(request.origins)
             .map_err(map_browser_error)?;
         tokio_time::timeout(runtime.operation_timeout, async {
-            let identity = runtime.authenticate(request).await?;
+            let identity = runtime.identify(request, session_use).await?;
             runtime
                 .visible_project(&identity, owner, project_id)
                 .await?;

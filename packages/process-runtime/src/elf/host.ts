@@ -318,6 +318,7 @@ const IOCTL_SHAPES = [
   ["NS_GET_PARENT", "none", 0],
   ["NS_GET_NSTYPE", "none", 0],
   ["NS_GET_OWNER_UID", "out", 4],
+  ["NS_GET_MNTNS_ID", "out", 8],
   ["FS_IOC_GETFLAGS", "out", 4],
   ["FS_IOC_SETFLAGS", "in", 4],
   ["FS_IOC_FSGETXATTR", "out", 28],
@@ -3446,6 +3447,96 @@ function landlockCreateRuleset(host: ElfHost): number {
   return host.invoke(NR.landlock_create_ruleset, [input(attr), attr.length, flags]);
 }
 
+const FSCONFIG_SET_BINARY = 2;
+/** The most bytes of a binary parameter of a filesystem. */
+const FSCONFIG_BINARY_MAX = 1024 * 1024;
+
+/** `fsconfig(fd, cmd, key, value, aux)`: a binary value is read, and the kernel told that there is one. */
+function fsconfig(host: ElfHost): number {
+  const [cmd, aux] = [host.uint(1), host.int(4)];
+  const text = (index: number): FrameArg => {
+    const addr = host.ptr(index);
+    return addr === 0 ? 0 : input(host.cstring(addr));
+  };
+  let value: FrameArg = 0;
+  if (cmd !== FSCONFIG_SET_BINARY) value = text(3);
+  else if (host.ptr(3) !== 0 && aux > 0 && aux <= FSCONFIG_BINARY_MAX) {
+    host.span(host.ptr(3), aux);
+    value = input(new Uint8Array(1));
+  }
+  return host.invoke(NR.fsconfig, [host.int(0), cmd, text(2), value, aux]);
+}
+
+/** The `struct mount_attr` that arguments 3 and 4 tell of. */
+function mountAttr(host: ElfHost): Uint8Array {
+  const size = host.long(4);
+  return size > PAGE ? fail(ERRNO.E2BIG) : host.span(host.ptr(3), size);
+}
+
+/** `mount_setattr(dirfd, path, flags, attr, size)`. */
+function mountSetattr(host: ElfHost): number {
+  const attr = mountAttr(host);
+  const path = input(host.cstring(host.ptr(1)));
+  return host.invoke(NR.mount_setattr, [host.int(0), path, host.uint(2), input(attr), attr.length]);
+}
+
+/** `open_tree_attr(dirfd, path, flags, attr, size)`, which without `attr` is `open_tree`. */
+function openTreeAttr(host: ElfHost): number {
+  const path = input(host.cstring(host.ptr(1)));
+  if (host.ptr(3) === 0) {
+    if (host.long(4) !== 0) return fail(ERRNO.EINVAL);
+    return host.invoke(NR.open_tree, [host.int(0), path, host.uint(2)]);
+  }
+  const attr = mountAttr(host);
+  return host.invoke(NR.open_tree_attr, [host.int(0), path, host.uint(2), input(attr), attr.length]);
+}
+
+/** The sizes of the first `struct mnt_id_req` and of the one known here. */
+const MNT_ID_REQ_VER0 = 24;
+const MNT_ID_REQ = 32;
+/** The most ids `listmount` is asked for at once. */
+const LISTMOUNT_MAX = 1_000_000;
+
+/** The mount, the parameter and the mount namespace of the `struct mnt_id_req` at argument 0. */
+function mountRequest(host: ElfHost): bigint[] {
+  const addr = host.ptr(0);
+  const size = host.fields(addr, 4).getUint32(0, true);
+  if (size > PAGE) return fail(ERRNO.E2BIG);
+  if (size < MNT_ID_REQ_VER0) return fail(ERRNO.EINVAL);
+  const given = host.span(addr, size);
+  // What a later kernel knows of must ask for nothing.
+  if (given.subarray(MNT_ID_REQ).some((byte) => byte !== 0)) return fail(ERRNO.E2BIG);
+  const known = new Uint8Array(MNT_ID_REQ);
+  known.set(given.subarray(0, MNT_ID_REQ));
+  const fields = new DataView(known.buffer);
+  if (fields.getUint32(4, true) !== 0) return fail(ERRNO.EINVAL);
+  return [8, 16, 24].map((at) => fields.getBigInt64(at, true));
+}
+
+/** `statmount(req, buf, bufsize, flags)`: the kernel returns how much of the struct there is. */
+function statmount(host: ElfHost): number {
+  const flags = host.uint(3);
+  if (flags !== 0) return fail(ERRNO.EINVAL);
+  const request = mountRequest(host);
+  const size = Math.min(host.count(2), ROOM);
+  const told = host.take(NR.statmount, [...request, output(size), size, flags]);
+  host.put(host.ptr(1), told);
+  return 0;
+}
+
+/** `listmount(req, mnt_ids, nr_mnt_ids, flags)`: the kernel counts bytes, and the program ids. */
+function listmount(host: ElfHost): number {
+  const [count, flags] = [host.count(2), host.uint(3)];
+  if (count > LISTMOUNT_MAX) return fail(ERRNO.EOVERFLOW);
+  const size = Math.min(count * 8, ROOM);
+  // The flags are looked at before the request is.
+  const request = flags > 1 ? [-1, 0, 0] : mountRequest(host);
+  host.span(host.ptr(1), count * 8, RIGHT.write);
+  const ids = host.take(NR.listmount, [...request, output(size), size, flags]);
+  host.put(host.ptr(1), ids);
+  return ids.length / 8;
+}
+
 /** `landlock_add_rule(ruleset_fd, rule_type, rule_attr, flags)`: a rule on a file hierarchy. */
 function landlockAddRule(host: ElfHost): number {
   const type = host.uint(1);
@@ -4626,6 +4717,16 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.pivot_root, pass(NR.pivot_root, "path", "path")],
   [NR.mount, pass(NR.mount, "path?", "path", "path?", "l", "path?")],
   [NR.umount2, pass(NR.umount2, "path", "i")],
+  [NR.open_tree, pass(NR.open_tree, "i", "path", "u")],
+  [NR.open_tree_attr, openTreeAttr],
+  [NR.move_mount, pass(NR.move_mount, "i", "path", "i", "path", "u")],
+  [NR.fsopen, pass(NR.fsopen, "path", "u")],
+  [NR.fsconfig, fsconfig],
+  [NR.fsmount, pass(NR.fsmount, "i", "u", "u")],
+  [NR.fspick, pass(NR.fspick, "i", "path", "u")],
+  [NR.mount_setattr, mountSetattr],
+  [NR.statmount, statmount],
+  [NR.listmount, listmount],
   [NR.fchdir, pass(NR.fchdir, "i")],
   [NR.fchmod, pass(NR.fchmod, "i", "u")],
   [NR.fchmodat, pass(NR.fchmodat, "i", "path", "u")],

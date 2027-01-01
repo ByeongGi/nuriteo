@@ -6,8 +6,8 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 
 | Status | Count |
 |---|---|
-| implemented | 262 |
-| enosys | 69 |
+| implemented | 272 |
+| enosys | 62 |
 | not_planned | 6 |
 
 ## Extension calls
@@ -328,12 +328,12 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 425 | `io_uring_setup` | implemented |
 | 426 | `io_uring_enter` | implemented |
 | 427 | `io_uring_register` | implemented |
-| 428 | `open_tree` | enosys |
-| 429 | `move_mount` | enosys |
-| 430 | `fsopen` | enosys |
-| 431 | `fsconfig` | enosys |
-| 432 | `fsmount` | enosys |
-| 433 | `fspick` | enosys |
+| 428 | `open_tree` | implemented |
+| 429 | `move_mount` | implemented |
+| 430 | `fsopen` | implemented |
+| 431 | `fsconfig` | implemented |
+| 432 | `fsmount` | implemented |
+| 433 | `fspick` | implemented |
 | 434 | `pidfd_open` | implemented |
 | 435 | `clone3` | enosys |
 | 436 | `close_range` | implemented |
@@ -342,7 +342,7 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 439 | `faccessat2` | implemented |
 | 440 | `process_madvise` | enosys |
 | 441 | `epoll_pwait2` | implemented |
-| 442 | `mount_setattr` | enosys |
+| 442 | `mount_setattr` | implemented |
 | 443 | `quotactl_fd` | enosys |
 | 444 | `landlock_create_ruleset` | implemented |
 | 445 | `landlock_add_rule` | implemented |
@@ -353,6 +353,9 @@ The virtual kernel follows the aarch64 Linux syscall table. Calls that are not i
 | 450 | `set_mempolicy_home_node` | enosys |
 | 451 | `cachestat` | implemented |
 | 452 | `fchmodat2` | implemented |
+| 457 | `statmount` | implemented |
+| 458 | `listmount` | implemented |
 | 462 | `mseal` | enosys |
+| 467 | `open_tree_attr` | implemented |
 | 468 | `file_getattr` | implemented |
 | 469 | `file_setattr` | implemented |

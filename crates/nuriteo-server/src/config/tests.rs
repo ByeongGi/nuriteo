@@ -631,7 +631,7 @@ fn network_gateway_is_off_unless_enabled_with_a_rule() {
         None
     );
     let invalid = |entries: &[(&str, &str)]| match load(entries).unwrap_err() {
-        ConfigError::Invalid { name, .. } => name,
+        ConfigError::Invalid { name, .. } | ConfigError::NetworkRule { name, .. } => name,
         other => panic!("unexpected error {other}"),
     };
     assert_eq!(
@@ -691,4 +691,57 @@ fn network_gateway_reads_its_rules_from_toml() {
         report.config.network_gateway.unwrap().policy,
         crate::network_gateway::Policy::parse(["public:443", "10.0.0.0/8:22"], []).unwrap()
     );
+}
+
+#[test]
+fn a_refused_network_rule_is_named_with_the_reason() {
+    let message = |name, rules| {
+        load(
+            &[(EXTERNAL_URL, "http://127.0.0.1:3000"), (name, rules)],
+            &TestFiles::default(),
+        )
+        .unwrap_err()
+        .to_string()
+    };
+    let wide = message(NETWORK_GATEWAY_ALLOW, "public:443, 169.0.0.0/8:80");
+    for part in [NETWORK_GATEWAY_ALLOW, "169.0.0.0/8:80", "169.254.0.0/16"] {
+        assert!(wide.contains(part), "{part} in {wide}");
+    }
+    let mistyped = message(NETWORK_GATEWAY_DENY, "evil.example");
+    assert!(mistyped.contains(NETWORK_GATEWAY_DENY) && mistyped.contains("\"evil.example\""));
+}
+
+/// Compose passes Core no variable it does not name, so one that is missing from the overlay is a
+/// setting, such as a denial, that the operator made and that does nothing.
+#[test]
+fn the_compose_overlay_passes_every_network_gateway_setting() {
+    let overlay = include_str!("../../../../deploy/compose/compose.network-gateway.yaml");
+    let (core, _) = overlay
+        .split_once("\n  core:\n")
+        .unwrap()
+        .1
+        .split_once("\n  web:\n")
+        .unwrap();
+    let settings: Vec<&str> = CONFIG_FIELDS
+        .iter()
+        .map(|field| field.environment)
+        .filter(|name| name.starts_with("NURITEO_NETWORK_GATEWAY_"))
+        .collect();
+    assert_eq!(settings.len(), 5);
+    for name in settings {
+        let value = core
+            .lines()
+            .find_map(|line| line.trim().strip_prefix(name)?.strip_prefix(':'))
+            .unwrap_or_else(|| panic!("the overlay does not pass {name}"))
+            .trim();
+        match name {
+            NETWORK_GATEWAY_ENABLED => assert_eq!(value, "\"true\""),
+            NETWORK_GATEWAY_ALLOW => {
+                assert!(value.starts_with("${NURITEO_NETWORK_GATEWAY_ALLOW:?"))
+            }
+            // Without a value Compose passes what is set and nothing otherwise; `${NAME:-}` would
+            // pass an empty value, which Core refuses.
+            _ => assert_eq!(value, "", "{name}"),
+        }
+    }
 }

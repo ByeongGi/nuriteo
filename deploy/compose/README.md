@@ -226,7 +226,9 @@ NURITEO_NETWORK_GATEWAY_ALLOW="github.com:443, pypi.org:443, files.pythonhosted.
 docker compose -f compose.yaml -f compose.network-gateway.yaml up --detach
 ```
 
-Users with the write role on a project then open connections from this server's network position. Private, loopback, link-local and cloud metadata addresses stay closed unless a rule names their CIDR block. Keep a firewall in front of anything Core must not reach. Rules, limits, logs and the threat model are in [`docs/design/network.md`](../../docs/design/network.md).
+Users with the write role on a project then open connections from this server's network position. Every user with the write role on any project can use it; there is no separate permission. Private, loopback, link-local and cloud metadata addresses stay closed unless a rule names their CIDR block, and Core's own addresses unless a rule names that very address. `NURITEO_NETWORK_GATEWAY_DENY`, `NURITEO_NETWORK_GATEWAY_CONNECTIONS` and `NURITEO_NETWORK_GATEWAY_HOURLY_MIB` are passed on when set; leave them out, not empty, otherwise. Core logs the rules in force at startup as `network_gateway.enabled`. Denying a host name does not stop a connection to its address; deny the address block for that. Core must be able to resolve the host of `NURITEO_EXTERNAL_URL`: until it has, only rules that name one exact address open anything.
+
+Keep a firewall in front of anything Core must not reach. Rules, limits, logs and the threat model are in [`docs/design/network.md`](../../docs/design/network.md).
 
 ## Startup lifecycle
 

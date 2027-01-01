@@ -291,7 +291,7 @@ impl Cx<'_> {
                     return Err(Errno::EINVAL);
                 }
                 let dir = Vfs::stored(parent.dir)?;
-                let perm = 0o777 & !self.proc().umask.bits();
+                let perm = 0o777 & !self.proc().place.umask.get().bits();
                 let now = self.now();
                 let cred = self.fs_cred();
                 let inode =

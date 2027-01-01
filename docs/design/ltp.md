@@ -31,12 +31,12 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | --- | --: |
 | 목록에서 고른 것 | 1416 |
 | 빌드한 것 | 1413 |
-| 통과 | 1013 |
-| 해당 없음 | 305 |
-| 실패 | 81 |
+| 통과 | 1036 |
+| 해당 없음 | 284 |
+| 실패 | 79 |
 | 견주지 않음 | 14 |
 
-해당 없는 것을 빼면 1108개 가운데 1013개(91%)가 통과한다.
+해당 없는 것을 빼면 1129개 가운데 1036개(92%)가 통과한다.
 
 ### 3.1 실패
 
@@ -45,7 +45,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 24 | `c-library` | 커널이 아니라 C 라이브러리(zig의 musl)의 답이다 |
 | 10 | `mapped-files` | 파일과 공유 메모리의 매핑이 실행기의 것이다. 늘거나 옮겨지지 않고, `msync`가 파일을 다시 읽지 않고, 매핑한 뒤 짧아진 파일을 모르고, 커널은 봉인하려는 파일이 매핑되어 있는 것을 모른다. pagemap과 `remap_file_pages`가 없고 `mincore`는 모든 페이지가 올라와 있다고 한다 |
 | 9 | `loop-devices` | loop 장치가 읽기 전용이고 `/sys/block`에 없다 |
-| 5 | `clone-kinds` | 스레드와 프로세스 사이의 `clone`(메모리나 디스크립터, 작업 디렉터리만 나누기)이 없다 |
+| 4 | `clone-kinds` | 스레드가 아닌 프로세스끼리 메모리를 나누는 `clone`(`CLONE_VM`)이 없고, I/O 문맥과 `SEM_UNDO`도 나누지 않는다 |
 | 4 | `fanotify` | fanotify의 일부가 없다 |
 | 5 | `many-processes` | `fork`가 메모리를 복사하므로 프로세스 천 개를 30초 안에 만들지 못한다 |
 | 4 | `epoll-perf` | `perf_event_open`의 디스크립터를 epoll이 보지 않고 `EPOLLEXCLUSIVE`가 차례로 깨우지 않는다 |
@@ -54,7 +54,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 | 1 | `cpu-time` | 시스템 시간을 재지 않는다 |
 | 2 | `file-size` | 2 GiB를 넘는 파일을 쓰지 못한다 |
 | 2 | `fill` | 파일 시스템을 가득 채우는 테스트인데 정해진 크기가 없다 |
-| 2 | `ioctls` | `PROCMAP_QUERY`(매핑의 보호와 파일을 알리는 것)와 `NS_GET_MNTNS_ID`가 없다 |
+| 1 | `ioctls` | `PROCMAP_QUERY`(매핑의 보호와 파일을 알리는 것)가 없다 |
 | 2 | `text-busy` | `ETXTBSY`가 없다 |
 | 1 | `every-pid` | 있을 수 있는 pid 4194304개를 두 번씩 물어 30초를 넘긴다 |
 | 1 | `holes` | 파일에 구멍을 남기지 않는다 |
@@ -68,7 +68,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 
 | 수 | 묶음 | 이유 |
 | --: | --- | --- |
-| 69 | `na-calls` | 없는 시스템 콜이다 |
+| 48 | `na-calls` | 없는 시스템 콜이다 |
 | 68 | `na-filesystems` | ext4, xfs처럼 장치에 만들어 쓰는 파일 시스템이 있어야 한다 |
 | 51 | `na-options` | 커널 설정(`ltp-kconfig`)에 없는 기능이다 |
 | 38 | `na-architecture` | 다른 아키텍처의 것이다 |
@@ -95,7 +95,7 @@ pnpm test:ltp       # packages/process-runtime/test/ltp.test.ts
 - **소켓.** `SO_RCVTIMEO`와 `SO_SNDTIMEO`가 기다리는 호출을 끝낸다. LTP는 이것을 보지 않아 커널의 시험과 `threads waits`가 본다. 시그널로 끊긴 `connect`를 다시 부르면 하던 연결을 이어 기다린다. 받는 쪽의 큐가 차서 기다리던 유닉스 데이터그램은 받는 소켓이 닫히면 `ECONNREFUSED`다. 전에는 끝없이 잤다(`sendmsg02`). `MSG_MORE`, `TCP_CORK`, 멀티캐스트 그룹, `IPV6_ADDRFORM`, `AF_UNSPEC`으로 끊기가 있다.
 - **futex.** 자는 스레드를 커널이 안다. 깨운 수와 옮긴 수가 맞고 `FUTEX_WAIT_BITSET`의 비트를 따른다.
 - **네임스페이스.** 사용자, 네트워크, cgroup, 시간 네임스페이스와 `clone`, `clone3`의 `CLONE_NEW*`, 종료 신호, `CLONE_PARENT`가 생겼다. 붙인 `mqueue`는 붙인 쪽의 IPC 네임스페이스를 보이고, 사용자 네임스페이스는 Linux와 같은 깊이까지 들어간다.
-- **마운트.** 마운트가 전파되고(shared, slave, unbindable), `nosymfollow`와 접근 시각의 플래그가 듣고, `pivot_root`가 인자를 Linux처럼 살핀다.
+- **마운트.** 디스크립터로 다루는 마운트 호출과 `statmount`, `listmount`가 있고, 마운트가 전파되고(shared, slave, unbindable), `nosymfollow`와 접근 시각의 플래그가 듣고, `pivot_root`가 인자를 Linux처럼 살핀다.
 - **설정.** `/proc/sys`의 한도를 root가 바꾸면 그때부터 듣는다.
 - **새로 있는 것.** `kcmp`, `cachestat`, `fchmodat2`, `file_getattr`과 `file_setattr`, `vhangup`, 파일의 속성 플래그, 임대, `SCHED_DEADLINE`, `F_SETSIG`와 `F_SETOWN_EX`, `mlock`의 셈(`VmLck`, `RLIMIT_MEMLOCK`)과 `/proc/self/smaps`, `ru_maxrss`, 대기 중에 쌓이는 타이머의 넘침이다.
 
