@@ -112,6 +112,8 @@ pub enum WaitKey {
     Lock(InodeId),
     /// A process opened the named pipe, or began to wait in its open.
     Fifo(InodeId),
+    /// A fanotify group answered whether the call may go on.
+    Answer(FileId),
     /// The System V queue or semaphore set with this id changed or was removed.
     Ipc(i32),
 }
@@ -178,6 +180,8 @@ pub(crate) struct CallState {
     pub(crate) futex: Option<u64>,
     /// The io_uring operation the call is, in a [`Slot::Op`].
     pub(crate) op: Option<Box<crate::file::uring::Op>>,
+    /// What fanotify groups were asked for the call.
+    pub(crate) permits: crate::vfs::fanwatch::Permits,
 }
 
 impl CallState {
@@ -193,6 +197,7 @@ impl CallState {
             seen: 0,
             futex: None,
             op: None,
+            permits: crate::vfs::fanwatch::Permits::default(),
         }
     }
 }

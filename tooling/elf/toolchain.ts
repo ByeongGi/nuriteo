@@ -676,6 +676,31 @@ const ROOT_PACKAGES = {
   tree: {
     file: "tree-2.1.1-r0.apk",
     sha256: "c3db04c8f4d375594c49eaafd8300d4f945f0319890210d6bd474a103c330031"
+  },
+  "inotify-tools-libs": {
+    file: "inotify-tools-libs-4.23.9.0-r0.apk",
+    sha256: "44ecb7b92047f036220dce724de490e2520c233ac0c3d6a9a51b4c262cfa89ab"
+  },
+  "inotify-tools": {
+    file: "inotify-tools-4.23.9.0-r0.apk",
+    sha256: "a657c82bcc9b10b0bdc4f22975454fb72307b7865a7ba04a6d57a7de8835aa5e"
+  },
+  entr: {
+    file: "entr-5.5-r0.apk",
+    sha256: "727be17a8be30dad86f7f5a088fef85b87e810e623beb5e3309f24d6095990e6",
+    community: true
+  },
+  libacl: {
+    file: "libacl-2.3.2-r0.apk",
+    sha256: "8aa7187f5b1b726792e69555c106d3049bf046cd21489c5bff590095216d391a"
+  },
+  libattr: {
+    file: "libattr-2.5.2-r0.apk",
+    sha256: "1515c0c49429ae02ba53cf33ef408ff7929b64450fecbb599acc415c38bbe1fd"
+  },
+  coreutils: {
+    file: "coreutils-9.5-r2.apk",
+    sha256: "11c46c96c6ac58e4f8cc79d8674e1c58044407307f79a611a65fd351fa8c5bcc"
   }
 } as const;
 
@@ -729,6 +754,19 @@ export const OPENRC_PACKAGES: readonly RootPackage[] = ["libcap2", "openrc"];
 
 /** liburing with its headers, and the kernel's headers they include: what a program that uses io_uring is built against. */
 export const URING_PACKAGES: readonly RootPackage[] = ["linux-headers", "liburing", "liburing-dev"];
+
+/** What watches files: `inotifywait` and `fsnotifywait` of inotify-tools, and entr, which runs a command when one changes. */
+export const WATCH_PACKAGES: readonly RootPackage[] = ["inotify-tools-libs", "inotify-tools", "entr"];
+
+/** GNU coreutils and what it loads, `libcrypto3` among it. */
+export const COREUTILS_PACKAGES: readonly RootPackage[] = [
+  "libattr",
+  "libacl",
+  "libcrypto3",
+  "skalibs",
+  "utmps-libs",
+  "coreutils"
+];
 
 /** strace, which shows the system calls of a program as it makes them, and what it loads. */
 export const TRACE_PACKAGES: readonly RootPackage[] = ["libbz2", "xz-libs", "libelf", "musl-fts", "libdw", "strace"];

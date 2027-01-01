@@ -2759,6 +2759,237 @@ static int use_fanotify(void) {
   return 0;
 }
 
+/* The events of a group that is given descriptors, each as its mask, the name of the file, and who
+   did it. Every question is answered with `answer`. Returns how many there were. */
+static int given_events(int fan, const char *after, uint32_t answer) {
+  static const struct {
+    unsigned bit;
+    const char *name;
+  } bits[] = {{0x1, "ACCESS"}, {0x2, "MODIFY"}, {0x8, "CLOSE_WRITE"}, {0x10, "CLOSE_NOWRITE"}, {0x20, "OPEN"}, {0x1000, "OPEN_EXEC"},
+              {0x10000, "OPEN_PERM"}, {0x20000, "ACCESS_PERM"}, {0x40000, "OPEN_EXEC_PERM"}, {0x40000000, "ONDIR"}};
+  char buffer[4096] __attribute__((aligned(8)));
+  int seen = 0;
+  printf("%s:", after);
+  for (;;) {
+    ssize_t count = read(fan, buffer, sizeof buffer);
+    if (count <= 0) break;
+    const struct fanotify_event_metadata *event = (const void *)buffer;
+    for (; FAN_EVENT_OK(event, count); event = FAN_EVENT_NEXT(event, count)) {
+      const char *between = " ";
+      for (size_t index = 0; index < sizeof bits / sizeof *bits; index++) {
+        if (!(event->mask & bits[index].bit)) continue;
+        printf("%s%s", between, bits[index].name);
+        between = "|";
+      }
+      char link[64], name[256];
+      snprintf(link, sizeof link, "/proc/self/fd/%d", event->fd);
+      ssize_t length = event->fd < 0 ? 0 : readlink(link, name, sizeof name - 1);
+      name[length < 0 ? 0 : length] = 0;
+      const char *last = strrchr(name, '/');
+      printf(" %s by %s;", last == NULL ? "nothing" : last + 1, event->pid == getpid() ? "me" : "another");
+      if (event->mask & (0x10000 | 0x20000 | 0x40000)) {
+        struct fanotify_response response = {.fd = event->fd, .response = answer};
+        if (write(fan, &response, sizeof response) != sizeof response) printf(" not answered;");
+      }
+      if (event->fd >= 0) close(event->fd);
+      seen++;
+    }
+  }
+  if (seen == 0) printf(" nothing");
+  printf("\n");
+  return seen;
+}
+
+/* Runs `work` in a child while the group is asked, and says what the child got. */
+static void while_asked(int fan, const char *what, uint32_t answer, int (*work)(const char *), const char *path) {
+  int result[2];
+  if (pipe(result) != 0) exit(1);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) {
+    int got = work(path);
+    if (write(result[1], &got, sizeof got) != sizeof got) _exit(1);
+    _exit(0);
+  }
+  close(result[1]);
+  for (;;) {
+    struct pollfd polled[] = {{.fd = fan, .events = POLLIN}, {.fd = result[0], .events = POLLIN}};
+    poll(polled, 2, -1);
+    if (polled[0].revents & POLLIN) given_events(fan, what, answer);
+    else if (polled[1].revents != 0) break;
+  }
+  int got = -1;
+  if (read(result[0], &got, sizeof got) != sizeof got) got = -1;
+  close(result[0]);
+  waitpid(child, NULL, 0);
+  printf("%s: %s\n", what, got == 0 ? "done" : got == EPERM ? "EPERM" : got == EACCES ? "EACCES" : "?");
+}
+
+static int open_only(const char *path) {
+  int fd = open(path, O_RDONLY);
+  return fd < 0 ? errno : 0;
+}
+
+static int open_and_read(const char *path) {
+  char byte;
+  int fd = open(path, O_RDONLY);
+  return fd < 0 || read(fd, &byte, 1) < 0 ? errno : 0;
+}
+
+static int make_it(const char *path) {
+  int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0);
+  return fd < 0 ? errno : 0;
+}
+
+static int run_it(const char *path) {
+  pid_t child = fork();
+  if (child == 0) {
+    execl(path, path, "nothing-to-do", (char *)NULL);
+    _exit(errno);
+  }
+  int status;
+  waitpid(child, &status, 0);
+  return WEXITSTATUS(status);
+}
+
+/* fanotify as root has it: groups that are given descriptors, marks on mounts, and questions. */
+static int use_fanotify_as_root(void) {
+  const char *dir = "/tmp/nuriteo-given", *file = "/tmp/nuriteo-given/file", *made = "/tmp/nuriteo-given/made", *program = "/tmp/nuriteo-given/program";
+  mkdir(dir, 0755);
+  unlink(made);
+  unlink(program);
+  int fd = open(file, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+  if (write(fd, "what is in it", 13) != 13) return 1;
+  close(fd);
+  struct {
+    const char *name;
+    unsigned flags;
+  } groups[] = {{"FAN_CLASS_NOTIF", 0}, {"both classes", 0xc}, {"FAN_CLASS_CONTENT that reports handles", 0x4 | 0x200}};
+  for (size_t index = 0; index < sizeof groups / sizeof *groups; index++) {
+    long result = fanotify_init(groups[index].flags, O_RDONLY);
+    printf("%s: %ld %s\n", groups[index].name, result < 0 ? result : 0, result < 0 ? named(result) : "made");
+    if (result >= 0) close((int)result);
+  }
+  int fan = fanotify_init(FAN_NONBLOCK | FAN_CLOEXEC, O_RDWR | O_CLOEXEC);
+  int asks = fanotify_init(FAN_NONBLOCK | FAN_CLOEXEC | FAN_CLASS_CONTENT, O_RDONLY | O_CLOEXEC);
+  if (fan < 0 || asks < 0) return 1;
+  long result = fanotify_mark(fan, FAN_MARK_ADD, 0x100, AT_FDCWD, dir);
+  printf("names, without handles: %ld %s\n", result, named(result));
+  result = fanotify_mark(fan, FAN_MARK_ADD, FAN_OPEN_PERM, AT_FDCWD, file);
+  printf("a question, of one that is only told: %ld %s\n", result, named(result));
+  result = fanotify_mark(asks, FAN_MARK_ADD, FAN_OPEN_PERM, AT_FDCWD, "/proc/version");
+  printf("a question about /proc: %ld %s\n", result, named(result));
+
+  uint64_t all = FAN_ACCESS | FAN_MODIFY | FAN_CLOSE | FAN_OPEN | 0x1000 | FAN_EVENT_ON_CHILD;
+  result = fanotify_mark(fan, FAN_MARK_ADD, all, AT_FDCWD, dir);
+  printf("a mark: %ld\n", result);
+  char byte;
+  fd = open(file, O_RDONLY);
+  if (read(fd, &byte, 1) != 1) return 1;
+  close(fd);
+  given_events(fan, "read", 0);
+  fd = open(file, O_RDWR);
+  if (write(fd, "W", 1) != 1) return 1;
+  given_events(fan, "written", 0);
+  if (truncate(file, 5) != 0 || ftruncate(fd, 4) != 0) return 1;
+  given_events(fan, "cut, which is done to no open file", 0);
+  int again = dup(fd);
+  close(fd);
+  given_events(fan, "one descriptor of two closed", 0);
+  close(again);
+  given_events(fan, "the other", 0);
+  close(open(dir, O_RDONLY | O_DIRECTORY));
+  given_events(fan, "the directory, without FAN_ONDIR", 0);
+  result = fanotify_mark(fan, FAN_MARK_ADD | FAN_MARK_ONLYDIR, FAN_ONDIR, AT_FDCWD, dir);
+  printf("FAN_ONDIR: %ld %s\n", result, result < 0 ? named(result) : "added");
+  close(open(dir, O_RDONLY | O_DIRECTORY));
+  given_events(fan, "and with it", 0);
+  close(open(file, O_PATH));
+  given_events(fan, "O_PATH opens nothing", 0);
+  fanotify_mark(fan, FAN_MARK_FLUSH, 0, AT_FDCWD, dir);
+  close(open(file, O_RDONLY));
+  given_events(fan, "flushed", 0);
+
+  result = fanotify_mark(fan, FAN_MARK_ADD | FAN_MARK_MOUNT, FAN_CLOSE_WRITE, AT_FDCWD, "/tmp");
+  printf("a mark on a mount: %ld\n", result);
+  result = fanotify_mark(fan, FAN_MARK_ADD | FAN_MARK_MOUNT | FAN_MARK_IGNORED_MASK, FAN_CLOSE_WRITE, AT_FDCWD, "/tmp");
+  close(open(file, O_RDWR));
+  given_events(fan, "ignored", 0);
+  fd = open(file, O_RDWR);
+  if (write(fd, "W", 1) != 1) return 1;
+  close(fd);
+  given_events(fan, "until it is written", 0);
+  fanotify_mark(fan, FAN_MARK_FLUSH | FAN_MARK_MOUNT, 0, AT_FDCWD, "/tmp");
+
+  /* A copy of this program. */
+  int from = open("/proc/self/exe", O_RDONLY);
+  fd = open(program, O_CREAT | O_WRONLY, 0755);
+  static char block[65536];
+  for (ssize_t count; (count = read(from, block, sizeof block)) > 0;) {
+    if (write(fd, block, (size_t)count) != count) return 1;
+  }
+  close(fd);
+  close(from);
+  fanotify_mark(fan, FAN_MARK_ADD, FAN_OPEN | 0x1000, AT_FDCWD, program);
+  run_it(program);
+  given_events(fan, "run", 0);
+  close(open(program, O_RDONLY));
+  given_events(fan, "opened", 0);
+  close(fan);
+
+  fanotify_mark(asks, FAN_MARK_ADD, FAN_OPEN_PERM, AT_FDCWD, file);
+  while_asked(asks, "no", FAN_DENY, open_only, file);
+  while_asked(asks, "yes", FAN_ALLOW, open_only, file);
+  fanotify_mark(asks, FAN_MARK_REMOVE, FAN_OPEN_PERM, AT_FDCWD, file);
+  fanotify_mark(asks, FAN_MARK_ADD, FAN_ACCESS_PERM, AT_FDCWD, file);
+  while_asked(asks, "a read, no", FAN_DENY, open_and_read, file);
+  while_asked(asks, "a read, yes", FAN_ALLOW, open_and_read, file);
+  fanotify_mark(asks, FAN_MARK_REMOVE, FAN_ACCESS_PERM, AT_FDCWD, file);
+  fanotify_mark(asks, FAN_MARK_ADD, FAN_OPEN_PERM | FAN_EVENT_ON_CHILD, AT_FDCWD, dir);
+  while_asked(asks, "a file made with no permissions", FAN_ALLOW, make_it, made);
+  fanotify_mark(asks, FAN_MARK_FLUSH, 0, AT_FDCWD, dir);
+  fanotify_mark(asks, FAN_MARK_ADD, 0x40000, AT_FDCWD, program);
+  while_asked(asks, "a program, no", FAN_DENY, run_it, program);
+  while_asked(asks, "a program, yes", FAN_ALLOW, run_it, program);
+
+  /* Answers to nothing. */
+  struct fanotify_response response = {.fd = 99, .response = FAN_ALLOW};
+  result = write(asks, &response, sizeof response);
+  printf("an answer nobody asked for: %ld %s\n", result, named(result));
+  response.response = 7;
+  result = write(asks, &response, sizeof response);
+  printf("neither yes nor no: %ld %s\n", result, named(result));
+  result = write(asks, &response, 4);
+  printf("half an answer: %ld %s\n", result, named(result));
+
+  /* One that is asked and killed asks no more; a group that closes has nothing against it. */
+  fanotify_mark(asks, FAN_MARK_ADD, FAN_OPEN_PERM, AT_FDCWD, file);
+  fflush(stdout);
+  pid_t child = fork();
+  if (child == 0) _exit(open_only(file));
+  struct pollfd polled = {.fd = asks, .events = POLLIN};
+  poll(&polled, 1, -1);
+  kill(child, SIGKILL);
+  int status;
+  waitpid(child, &status, 0);
+  printf("killed while it waits: %d\n", WIFSIGNALED(status) ? WTERMSIG(status) : -1);
+  given_events(asks, "its question", FAN_ALLOW);
+  child = fork();
+  if (child == 0) {
+    close(asks);
+    _exit(open_only(file));
+  }
+  poll(&polled, 1, -1);
+  close(asks);
+  waitpid(child, &status, 0);
+  printf("the group closes: %d\n", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+  unlink(program);
+  unlink(made);
+  unlink(file);
+  rmdir(dir);
+  return 0;
+}
+
 /* The calls on keys, which libkeyutils wraps and libc does not. */
 static long key_call(int operation, long second, long third, long fourth, long fifth) {
   return syscall(SYS_keyctl, operation, second, third, fourth, fifth);
@@ -4595,6 +4826,8 @@ int main(int argc, char **argv) {
   if (strcmp(mode, "maps") == 0) return own_maps();
   if (strcmp(mode, "memory") == 0) return own_memory();
   if (strcmp(mode, "fanotify") == 0) return use_fanotify();
+  if (strcmp(mode, "fanotify-root") == 0) return use_fanotify_as_root();
+  if (strcmp(mode, "nothing-to-do") == 0) return 0;
   if (strcmp(mode, "keys") == 0) return keyrings(argc > 2 ? argv[2] : NULL);
   if (strcmp(mode, "handles") == 0) return file_handles(geteuid() == 0);
   if (strcmp(mode, "uts") == 0) return uts_namespace(geteuid() == 0);

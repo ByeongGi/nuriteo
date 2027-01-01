@@ -449,6 +449,9 @@ pub(crate) enum PidNode {
     Exe,
     Fds,
     Fd(u32),
+    /// `fdinfo`: a file about each descriptor.
+    FdInfos,
+    FdInfo(u32),
     /// The address space, which the process's runner has: empty unless the process reads its
     /// own, when its runner says what it holds (`nuriteo_maps`).
     Maps,
@@ -518,7 +521,7 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 26] = [
+const PID_ENTRIES: [(&[u8], PidNode); 27] = [
     (b"auxv", PidNode::Auxv),
     (b"cgroup", PidNode::Cgroup),
     (b"cmdline", PidNode::Cmdline),
@@ -528,6 +531,7 @@ const PID_ENTRIES: [(&[u8], PidNode); 26] = [
     (b"environ", PidNode::Environ),
     (b"exe", PidNode::Exe),
     (b"fd", PidNode::Fds),
+    (b"fdinfo", PidNode::FdInfos),
     (b"gid_map", PidNode::GidMap),
     (b"maps", PidNode::Maps),
     (b"mem", PidNode::Mem),
@@ -674,6 +678,7 @@ impl ProcNode {
             | Self::Info(_)
             | Self::Pid(_, PidNode::Dir) => Self::Root,
             Self::Pid(pid, PidNode::Fd(_)) => Self::Pid(pid, PidNode::Fds),
+            Self::Pid(pid, PidNode::FdInfo(_)) => Self::Pid(pid, PidNode::FdInfos),
             Self::Pid(pid, PidNode::NsLink(_)) => Self::Pid(pid, PidNode::Ns),
             Self::Pid(pid, PidNode::Task(_, TaskFile::Dir)) => Self::Pid(pid, PidNode::Tasks),
             Self::Pid(pid, PidNode::Task(id, _)) => {
@@ -785,7 +790,7 @@ impl ProcNode {
             Self::Interface(_, 0) | Self::Queues(_) | Self::Queue(..) => Vec::new(),
             Self::Interface(_, file) => INTERFACE_FILES[usize::from(file) - 1].as_bytes().to_vec(),
             Self::Pid(pid, PidNode::Dir) => pid.as_u32().to_string().into_bytes(),
-            Self::Pid(_, PidNode::Fd(fd)) => fd.to_string().into_bytes(),
+            Self::Pid(_, PidNode::Fd(fd) | PidNode::FdInfo(fd)) => fd.to_string().into_bytes(),
             Self::Pid(_, PidNode::NsLink(kind)) => kind.entry().as_bytes().to_vec(),
             Self::Pid(_, PidNode::Task(id, TaskFile::Dir)) => id.as_u32().to_string().into_bytes(),
             Self::Pid(_, PidNode::Task(_, file)) => TASK_ENTRIES
@@ -808,6 +813,7 @@ impl ProcNode {
                 _,
                 PidNode::Dir
                 | PidNode::Fds
+                | PidNode::FdInfos
                 | PidNode::Ns
                 | PidNode::Tasks
                 | PidNode::Task(_, TaskFile::Dir),
@@ -839,6 +845,7 @@ impl ProcNode {
                 | PidNode::Comm
                 | PidNode::Timerslack
                 | PidNode::CoredumpFilter
+                | PidNode::FdInfo(_)
                 | PidNode::Status
                 | PidNode::Cgroup
                 | PidNode::UidMap
@@ -873,6 +880,8 @@ impl ProcNode {
             Self::Pid(pid, node) => {
                 let tag = match node {
                     PidNode::Fd(fd) => 0x8000_0000 | u64::from(fd),
+                    // A descriptor is below a million.
+                    PidNode::FdInfo(fd) => 0xc000_0000 | u64::from(fd),
                     // An id has 22 bits.
                     PidNode::Task(id, file) => {
                         0x4000_0000 | (file as u64) << 24 | u64::from(id.as_u32())
@@ -894,6 +903,8 @@ impl PidNode {
             Self::Exe => 3,
             Self::Fds => 4,
             Self::Fd(_) => 5,
+            Self::FdInfos => 0x10a,
+            Self::FdInfo(_) => 0x10b,
             Self::Stat => 6,
             Self::Environ => 7,
             Self::Mounts => 8,
@@ -963,7 +974,7 @@ impl Walker<'_> {
 
     /// The PID namespace whose processes the `/proc` that `mount` is one of shows, each by its
     /// number there: that of whoever mounted it.
-    fn viewer(&self, mount: MountId) -> Rc<PidNs> {
+    pub(super) fn viewer(&self, mount: MountId) -> Rc<PidNs> {
         let of = self.vfs.view(mount).pid_ns.clone();
         of.unwrap_or_else(|| Rc::clone(&self.tasks.get(Pid::INIT).expect("init lives").pid_ns))
     }
@@ -1110,6 +1121,14 @@ impl Walker<'_> {
             ) => 0o444,
             ProcNode::Pid(_, PidNode::CoredumpFilter) => 0o644,
             ProcNode::Pid(_, PidNode::Fds) => 0o500,
+            // For those who may look into the process, whoever that is.
+            ProcNode::Pid(pid, PidNode::FdInfos | PidNode::FdInfo(_))
+                if !(self.process(pid)).is_some_and(|process| self.may_look_into(process)) =>
+            {
+                0
+            }
+            ProcNode::Pid(_, PidNode::FdInfos) => 0o555,
+            ProcNode::Pid(_, PidNode::FdInfo(_)) => 0o444,
             ProcNode::Pid(pid, PidNode::Fd(fd)) => self.fd_link_perm(pid, fd),
         };
         let boot = self.vfs.boot;
@@ -1210,6 +1229,11 @@ impl Walker<'_> {
                 self.process(pid)?.fds.get(crate::abi::Fd::new(fd)).ok()?;
                 Some(ProcNode::Pid(pid, PidNode::Fd(fd)))
             }
+            ProcNode::Pid(pid, PidNode::FdInfos) => {
+                let fd = parse_number(name)?;
+                self.process(pid)?.fds.get(crate::abi::Fd::new(fd)).ok()?;
+                Some(ProcNode::Pid(pid, PidNode::FdInfo(fd)))
+            }
             ProcNode::Pid(pid, PidNode::Tasks) => {
                 let id = TaskId::from_raw(self.viewer(mount).named(parse_number(name)?));
                 let found = self.process(pid)?.tasks.contains(&id);
@@ -1288,13 +1312,17 @@ impl Walker<'_> {
                 .into_iter()
                 .map(|kind| entry(ProcNode::Pid(pid, PidNode::NsLink(kind))))
                 .collect(),
-            ProcNode::Pid(pid, PidNode::Fds) => {
+            ProcNode::Pid(pid, node @ (PidNode::Fds | PidNode::FdInfos)) => {
+                let about = match node {
+                    PidNode::Fds => PidNode::Fd,
+                    _ => PidNode::FdInfo,
+                };
                 self.process(pid).map_or_else(Vec::new, |process| {
                     process
                         .fds
                         .entries()
                         .iter()
-                        .map(|(fd, _)| entry(ProcNode::Pid(pid, PidNode::Fd(fd.as_u32()))))
+                        .map(|(fd, _)| entry(ProcNode::Pid(pid, about(fd.as_u32()))))
                         .collect()
                 })
             }
@@ -1434,6 +1462,8 @@ impl Walker<'_> {
             | PidNode::Environ
             | PidNode::Auxv
             | PidNode::Fds
+            | PidNode::FdInfos
+            | PidNode::FdInfo(_)
             | PidNode::Maps
             | PidNode::Mem
             | PidNode::Smaps
@@ -1539,6 +1569,7 @@ impl Walker<'_> {
                     PidNode::CoredumpFilter => {
                         format!("{:08x}\n", process.core_filter).into_bytes()
                     }
+                    PidNode::FdInfo(fd) => self.fdinfo(mount, pid, fd),
                     PidNode::Timerslack => {
                         // Of the main thread, as its `/proc/<pid>` is.
                         let slack = self
@@ -1567,6 +1598,7 @@ impl Walker<'_> {
                     | PidNode::Root
                     | PidNode::Exe
                     | PidNode::Fds
+                    | PidNode::FdInfos
                     | PidNode::Fd(_)
                     | PidNode::Ns
                     | PidNode::NsLink(_)

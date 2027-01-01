@@ -1,10 +1,12 @@
 //! `nuriteo_spawn`: `posix_spawn` semantics in one call, and the executable formats it loads.
 
 use super::{CallResult, Cx, Stop, SysResult};
+use crate::abi::inotify;
 use crate::abi::{
     Cloexec, DirFd, Errno, Fd, FileAction, NuriteoExecArgs, NuriteoForkArgs, NuriteoSpawnArgs,
     OpenatArgs, PathArg, SpawnRequest, rlimit,
 };
+use crate::file::fanotify::OPEN_EXEC;
 use crate::file::{FdTable, FileKind};
 use crate::kernel::PROGRAM_PLACEHOLDER;
 use crate::task::caps::cap;
@@ -559,6 +561,7 @@ impl Cx<'_> {
         envp: Vec<Vec<u8>>,
         unknown: Unknown,
     ) -> Result<Loaded, Errno> {
+        let mut scripts = Vec::new();
         // The name is of the path as it was called: a symbolic link's own, and a script's.
         let name = crate::task::comm_of_path(path);
         let mut path = path.to_vec();
@@ -577,6 +580,7 @@ impl Cx<'_> {
             if mount_flags & crate::abi::statfs::ST_NOEXEC != 0 {
                 return Err(Errno::EACCES);
             }
+            self.permit_run(node)?;
             let head = self.head(node)?;
             let kind = match classify(&head)? {
                 Format::Interpreter { interpreter, arg } => {
@@ -591,6 +595,7 @@ impl Cx<'_> {
                         .collect();
                     path = interpreter;
                     dirfd = DirFd::Cwd;
+                    scripts.push(node);
                     continue;
                 }
                 Format::Wasm => ImageKind::Wasm,
@@ -598,6 +603,17 @@ impl Cx<'_> {
                 Format::Other if unknown == Unknown::Refuse => return Err(Errno::ENOEXEC),
                 Format::Builtin | Format::Other => ImageKind::Script,
             };
+            // The kernel opened each script to read its first line. The program itself is
+            // opened by who runs it.
+            for script in &scripts {
+                for event in [
+                    inotify::IN_OPEN | OPEN_EXEC,
+                    inotify::IN_ACCESS,
+                    inotify::IN_CLOSE_NOWRITE,
+                ] {
+                    self.vfs.notify_opened(*script, event);
+                }
+            }
             // Nor are ids gained that the user namespace has no name for.
             let users = &self.cred().user_ns;
             let named = users.show(IdKind::User, attr.uid).is_some()

@@ -529,6 +529,20 @@ try {
     `  ok Node.js: V8, hashes, gzip, files, children, a worker thread, HTTP over loopback, streams, a watched directory (${Math.round(performance.now() - started)} ms)`
   );
 
+  // A build tool's watch mode, by the watcher of Node's own: it runs the program again when the
+  // file changes.
+  started = performance.now();
+  const WATCHED = `said() { n=0; until grep -q "$1" watched.out || [ $n = 600 ]; do sleep 0.1; n=$((n+1)); done; }
+echo 'console.log("made first")' > watched.js
+node --watch watched.js > watched.out 2>&1 & said 'made first'; said Completed
+echo 'console.log("made second")' > watched.js; said 'made second'
+kill $!; grep '^made' watched.out
+`;
+  assert.equal(await run(machine, ["sh", "-c", WATCHED], "/bin/sh"), "made first\nmade second\n");
+  console.log(
+    `  ok node --watch runs a program again when its file changes (${Math.round(performance.now() - started)} ms)`
+  );
+
   started = performance.now();
   assert.equal(await run(machine, ["qjs", "quick.js"], "/usr/bin/qjs"), QUICKJS_OUTPUT);
   console.log(

@@ -5,32 +5,41 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::{CallResult, Cx, Require, Stop, SysResult, count};
+use super::{CallResult, Cx, Opens, Require, Stop, SysResult, count};
 use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, PathArg, open};
-use crate::file::fanotify::{Fanotify, ONDIR, REPORT_DIR_FID, REPORT_FID, REPORT_NAME, REPORT_TID};
+use crate::file::fanotify::{
+    self, ACCESS_PERM, Event, Fanotify, Handed, NO_FD, ONDIR, OPEN_EXEC, OPEN_EXEC_PERM, OPEN_PERM,
+    PERMS, REPORT_DIR_FID, REPORT_FID, REPORT_NAME, REPORT_PIDFD, REPORT_TID,
+};
 use crate::file::{FileKind, OpenFile};
 use crate::task::caps::cap;
-use crate::vfs::fanwatch::{ON_CHILD, Target};
+use crate::vfs::fanwatch::{ON_CHILD, Permit, Scope, Target};
 use crate::vfs::{Follow, MAY_READ, Vnode};
 use crate::wait::WaitKey;
 
 /// `fanotify_init` flags.
 const CLOEXEC: u32 = 0x1;
 const NONBLOCK: u32 = 0x2;
+const CLASS_CONTENT: u32 = 0x4;
+const CLASS_PRE_CONTENT: u32 = 0x8;
+const CLASSES: u32 = CLASS_CONTENT | CLASS_PRE_CONTENT;
 const UNLIMITED_QUEUE: u32 = 0x10;
 const UNLIMITED_MARKS: u32 = 0x20;
-/// The flags of a group this kernel makes; the classes of permission events,
-/// `FAN_ENABLE_AUDIT`, `FAN_REPORT_PIDFD` and `FAN_REPORT_TARGET_FID` are not among them.
+/// The flags of a group this kernel makes; `FAN_ENABLE_AUDIT` and `FAN_REPORT_TARGET_FID` are
+/// not among them.
 const INIT_FLAGS: u32 = CLOEXEC
     | NONBLOCK
+    | CLASSES
     | UNLIMITED_QUEUE
     | UNLIMITED_MARKS
     | REPORT_TID
+    | REPORT_PIDFD
     | REPORT_FID
     | REPORT_DIR_FID
     | REPORT_NAME;
 /// `FANOTIFY_ADMIN_INIT_FLAGS`: what only one with `CAP_SYS_ADMIN` asks for.
-const ADMIN_FLAGS: u32 = 0x4 | 0x8 | 0x40 | 0x80 | UNLIMITED_QUEUE | UNLIMITED_MARKS | REPORT_TID;
+const ADMIN_FLAGS: u32 =
+    CLASSES | 0x40 | REPORT_PIDFD | UNLIMITED_QUEUE | UNLIMITED_MARKS | REPORT_TID;
 
 /// `fanotify_mark` flags.
 const MARK_ADD: u32 = 0x1;
@@ -55,9 +64,12 @@ const MARK_FLAGS: u32 = MARK_ADD
     | MARK_FLUSH
     | MARK_FILESYSTEM;
 
-/// The events a mark asks for: `FAN_ACCESS` to `FAN_MOVE_SELF`, and `FAN_OPEN_EXEC`, which
-/// nothing here reports.
-const EVENTS: u32 = 0xfff | 0x1000;
+/// The events a mark asks for: `FAN_ACCESS` to `FAN_MOVE_SELF`, `FAN_OPEN_EXEC`, and those
+/// that ask for permission.
+const EVENTS: u32 = 0xfff | OPEN_EXEC | PERMS;
+/// Those of an open file, which a descriptor can be given of: `FAN_ACCESS`, `FAN_MODIFY`, the
+/// two of closing, `FAN_OPEN`, and as above.
+const FD_EVENTS: u32 = 0x1 | 0x2 | 0x8 | 0x10 | 0x20 | OPEN_EXEC | PERMS;
 
 impl Cx<'_> {
     pub(super) fn fanotify_init(&mut self, flags: u32, event_f_flags: u32) -> SysResult {
@@ -70,6 +82,10 @@ impl Cx<'_> {
         if flags & !INIT_FLAGS != 0 {
             return Err(Errno::EINVAL);
         }
+        // Who did it is told as a process or as a thread.
+        if flags & REPORT_PIDFD != 0 && flags & REPORT_TID != 0 {
+            return Err(Errno::EINVAL);
+        }
         let known = open::O_ACCMODE
             | open::O_APPEND
             | open::O_NONBLOCK
@@ -80,21 +96,23 @@ impl Cx<'_> {
         if event_f_flags & !known != 0 || event_f_flags & open::O_ACCMODE == open::O_ACCMODE {
             return Err(Errno::EINVAL);
         }
+        let class = flags & CLASSES;
+        if class == CLASSES || (fid_mode && class != 0) {
+            return Err(Errno::EINVAL);
+        }
         if reports & REPORT_NAME != 0 && reports & REPORT_DIR_FID == 0 {
             return Err(Errno::EINVAL);
         }
-        if !fid_mode {
-            // A group whose events carry open descriptors: not here, and a program that finds
-            // the call missing does without it.
-            return Err(Errno::ENOSYS);
-        }
         let id = self.new_file_id();
-        let group = Fanotify::new(
+        let mut group = Fanotify::new(
             id,
-            flags & (reports | REPORT_TID),
+            flags & (reports | REPORT_TID | REPORT_PIDFD),
             !admin,
             flags & UNLIMITED_QUEUE != 0,
         );
+        group.opens = event_f_flags;
+        group.made = flags & !(CLOEXEC | NONBLOCK);
+        group.class = class;
         let cloexec = if flags & CLOEXEC == 0 {
             Cloexec::Keep
         } else {
@@ -158,13 +176,25 @@ impl Cx<'_> {
         if kind != 0 && (!self.cred().can(cap::SYS_ADMIN) || group.borrow().unprivileged) {
             return Err(Errno::EPERM);
         }
-        // An event with no path to tell which mount it came by is not for a mount mark; and a
-        // mount mark needs the mount a file was reached by, which the kernel does not keep.
-        if kind == MARK_MOUNT {
+        let (class, handles) = {
+            let group = group.borrow();
+            (group.class, group.names_handles())
+        };
+        if mask & PERMS != 0 && class == 0 {
+            return Err(Errno::EINVAL);
+        }
+        // What is done to a name and not to an open file has no descriptor to give, nor a mount
+        // it came by.
+        if mask & !(FD_EVENTS | ONDIR | ON_CHILD) != 0 && (!handles || kind == MARK_MOUNT) {
             return Err(Errno::EINVAL);
         }
         if command == MARK_FLUSH {
-            self.vfs.watches.fan.flush(&group, kind == MARK_FILESYSTEM);
+            let scope = match kind {
+                MARK_MOUNT => Scope::Mounts,
+                MARK_FILESYSTEM => Scope::Filesystems,
+                _ => Scope::Nodes,
+            };
+            self.vfs.watches.fan.flush(&group, scope);
             return Ok(0);
         }
         let follow = if flags & MARK_DONT_FOLLOW == 0 {
@@ -183,14 +213,27 @@ impl Cx<'_> {
         if !walker.permits(node, MAY_READ) {
             return Err(Errno::EACCES);
         }
-        // A file with no handle: `/proc` and `/sys` have no filesystem id (`ENODEV`).
-        let Vnode::Inode(id) = node else {
-            return Err(Errno::ENODEV);
-        };
-        let target = if kind == MARK_FILESYSTEM {
-            Target::Filesystem(self.vfs.owner(id.mount))
-        } else {
-            Target::Inode(self.vfs.canon(id))
+        let directory = walker.attr(node).is_dir();
+        if node.inode().is_none() && command == MARK_ADD {
+            // The kernel would wait for an answer about a file it makes up as it is read.
+            if mask & PERMS != 0 {
+                return Err(Errno::EINVAL);
+            }
+            // The mount of the pipes and the sockets is the kernel's own.
+            if kind != 0 && matches!(node, Vnode::Anon(_)) {
+                return Err(Errno::EINVAL);
+            }
+            // A file with no handle: `/proc` and `/sys` have no filesystem id.
+            if handles {
+                return Err(Errno::ENODEV);
+            }
+        }
+        let mount = self.vfs.mount_of(node);
+        let (target, mask) = match kind {
+            MARK_FILESYSTEM => (Target::Filesystem(self.vfs.owner(mount)), mask),
+            MARK_MOUNT => (Target::Mount(mount), mask & !ON_CHILD),
+            _ if directory => (Target::Node(self.vfs.canon_node(node)), mask),
+            _ => (Target::Node(self.vfs.canon_node(node)), mask & !ON_CHILD),
         };
         let marks = &mut self.vfs.watches.fan;
         if command == MARK_ADD {
@@ -214,29 +257,165 @@ impl Cx<'_> {
         if bufs.is_empty() {
             return Ok(0);
         }
-        let mut queue = group.borrow_mut();
-        if queue.is_empty() {
+        if group.borrow().poll() == 0 {
             if file.flags.get().has(open::O_NONBLOCK) {
                 return Err(Errno::EAGAIN.into());
             }
-            let key = WaitKey::Readable(queue.queues.id);
-            drop(queue);
+            let key = WaitKey::Readable(group.borrow().queues.id);
             self.pin(fd, file);
             return Err(Stop::Block(vec![key]));
         }
-        let reader = self.pid.as_u32();
-        let viewer = Rc::clone(&self.proc().pid_ns);
         let mut total = 0;
         for buf in bufs.iter_mut() {
-            if queue.is_empty() {
-                break;
-            }
-            match queue.read(buf, reader, |pid| viewer.number(pid)) {
-                Ok(n) => total += n,
-                Err(errno) if total == 0 => return Err(errno.into()),
-                Err(_) => break,
+            let mut used = 0;
+            loop {
+                let mut dropped = Vec::new();
+                let taken = group.borrow_mut().take(buf.len() - used, &mut dropped);
+                for node in dropped {
+                    self.vfs.release(node);
+                }
+                let (event, len) = match taken {
+                    Ok(Some(taken)) => taken,
+                    Ok(None) => break,
+                    Err(errno) if total == 0 => return Err(errno.into()),
+                    Err(_) => break,
+                };
+                let record = &mut buf[used..used + len];
+                match self.hand_event(group, event, record) {
+                    Ok(()) => {}
+                    Err(errno) if total == 0 => return Err(errno.into()),
+                    Err(_) => return Ok(count(total)),
+                }
+                used += len;
+                total += len;
             }
         }
         Ok(count(total))
+    }
+
+    /// Writes an event to `record` as the caller reads it, with its file opened for the caller.
+    /// What is asked about a file that cannot be opened is denied.
+    fn hand_event(
+        &mut self,
+        group: &Rc<RefCell<Fanotify>>,
+        event: Event,
+        record: &mut [u8],
+    ) -> Result<(), Errno> {
+        /// `FAN_EPIDFD`: there is a process, and no descriptor of it.
+        const NO_PIDFD: i32 = -2;
+        let (opens, report) = {
+            let group = group.borrow();
+            (group.opens, group.report)
+        };
+        let node = event.file;
+        let mut handed = Handed {
+            file: NO_FD,
+            pidfd: NO_FD,
+        };
+        if let Some(node) = node {
+            self.opens = Opens::ForEvent;
+            let opened = self.open_node(node, OpenFlags::from_bits(opens), true);
+            self.opens = Opens::Plainly;
+            match opened {
+                Ok(fd) => handed.file = i32::try_from(fd).expect("a descriptor"),
+                Err(errno) => {
+                    fanotify::deny(&event, self.woken);
+                    self.vfs.release(node);
+                    return Err(errno);
+                }
+            }
+        }
+        let viewer = Rc::clone(&self.proc().pid_ns);
+        // Of a process the reader does not see there is no descriptor for it either.
+        if report & REPORT_PIDFD != 0 && viewer.number(event.pid) != 0 {
+            handed.pidfd = match self.pidfd_open(event.pid.cast_signed(), 0) {
+                Ok(fd) => i32::try_from(fd).expect("a descriptor"),
+                Err(Errno::ESRCH) => NO_FD,
+                Err(_) => NO_PIDFD,
+            };
+        }
+        let reader = self.pid.as_u32();
+        let seen = |pid| viewer.number(pid);
+        group.borrow_mut().hand(event, handed, reader, seen, record);
+        if let Some(node) = node {
+            self.vfs.release(node);
+        }
+        Ok(())
+    }
+
+    /// `write` to a fanotify group: the answer to what it was asked.
+    pub(super) fn fanotify_write(
+        &mut self,
+        group: &Rc<RefCell<Fanotify>>,
+        bufs: &[&[u8]],
+    ) -> SysResult {
+        let bytes = bufs.concat();
+        group.borrow_mut().answer(&bytes, self.woken)?;
+        Ok(count(bytes.len()))
+    }
+
+    /// Asks whether `node` may be opened, for what [`Cx::opens`] says. `EINTR` with
+    /// [`Cx::open_wait`] set when the answer has to be waited for, and `EPERM` when it is no.
+    pub(super) fn permit_open(&mut self, node: Vnode) -> Result<(), Errno> {
+        if self.opens == Opens::ForEvent {
+            return Ok(());
+        }
+        self.permit(node, OPEN_PERM)?;
+        if self.opens == Opens::ToRead {
+            self.permit(node, ACCESS_PERM)?;
+        }
+        Ok(())
+    }
+
+    /// Asks whether the program `node` may be opened to be run, as [`Cx::permit_open`] does.
+    pub(super) fn permit_run(&mut self, node: Vnode) -> Result<(), Errno> {
+        self.permit(node, OPEN_EXEC_PERM)?;
+        self.permit(node, OPEN_PERM)
+    }
+
+    fn permit(&mut self, node: Vnode, perm: u32) -> Result<(), Errno> {
+        // A call that waited goes on by its answer, whatever became of the marks.
+        if !self.vfs.watches.fan.asks() && !self.state.permits.is_waiting() {
+            return Ok(());
+        }
+        let next = &mut *self.next_id;
+        let new_id = || {
+            let id = crate::wait::FileId(*next);
+            *next += 1;
+            id
+        };
+        match (self.vfs).permit(node, perm, &mut self.state.permits, new_id) {
+            Permit::Allowed => Ok(()),
+            Permit::Denied => Err(Errno::EPERM),
+            Permit::Waits(id) => {
+                self.open_wait = Some(vec![WaitKey::Answer(id)]);
+                Err(Errno::EINTR)
+            }
+        }
+    }
+
+    /// Asks whether the file of `fd` may be read, when that is a file or a directory the call
+    /// could read.
+    pub(super) fn permit_read(&mut self, fd: Fd) -> Result<(), Stop> {
+        let Ok(file) = self.file(fd) else {
+            return Ok(());
+        };
+        if file.quiet || !file.access().readable() {
+            return Ok(());
+        }
+        let asked = self.permit(file.kind.vnode(), ACCESS_PERM);
+        if self.state.permits.is_waiting() {
+            self.pin(fd, &file);
+        }
+        self.or_asked(asked.map(|()| 0).map_err(Stop::Fail))
+            .map(|_| ())
+    }
+
+    /// `done`, or the wait for the answer of a fanotify group when that is what ended the call.
+    pub(super) fn or_asked(&mut self, done: CallResult) -> CallResult {
+        match self.open_wait.take() {
+            Some(keys) if self.state.permits.is_waiting() => Err(Stop::Block(keys)),
+            _ => done,
+        }
     }
 }

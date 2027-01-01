@@ -10,7 +10,7 @@ use crate::task::signal::Signal;
 use crate::task::{Pid, TaskId};
 use crate::vfs::Owner as Owned;
 use crate::vfs::locks::{LockKind, Owner, Span};
-use crate::vfs::{MAY_EXEC, Vnode, flag};
+use crate::vfs::{InodeId, MAY_EXEC, Vnode, flag};
 use crate::wait::WaitKey;
 use std::rc::Rc;
 
@@ -123,8 +123,7 @@ impl Cx<'_> {
             self.vfs.truncate(id, end, now)?;
         }
         if zero || (mode & KEEP_SIZE == 0 && end > size) {
-            self.vfs
-                .notify_path(Vnode::Inode(id), crate::abi::inotify::IN_MODIFY);
+            self.vfs.notify_file(&file, crate::abi::inotify::IN_MODIFY);
         }
         Ok(0)
     }
@@ -319,7 +318,7 @@ impl Cx<'_> {
         if written == 0 && position < entries.len() {
             return Err(Errno::EINVAL);
         }
-        self.vfs.notify_path(dir, inotify::IN_ACCESS);
+        self.vfs.notify_file(&file, inotify::IN_ACCESS);
         if let Vnode::Inode(id) = dir {
             self.accessed(&file, id);
         }
@@ -339,6 +338,11 @@ impl Cx<'_> {
         if file.no_truncate.get() {
             return Err(Errno::EACCES);
         }
+        self.cut(id, length)
+    }
+
+    /// Gives the file `id` the size `length`, for a caller who may.
+    pub(super) fn cut(&mut self, id: InodeId, length: u64) -> SysResult {
         self.vfs
             .require_unflagged(Vnode::Inode(id), flag::IMMUTABLE | flag::APPEND)?;
         if length > self.vfs.inode_attr(id).size && length > self.file_size_limit() {
