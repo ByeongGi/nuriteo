@@ -152,7 +152,11 @@ console.log("  ok names: answers, one too long, no such name, a failure, what is
     port1 as never
   );
   const resolver = { family: "inet", address: RESOLVER_ADDRESS, port: 53 } as const;
-  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 20));
+  // Waits for what is to come, however slow the machine; the assertions after it say what is missing.
+  const until = async (done: () => boolean): Promise<void> => {
+    for (const end = Date.now() + 10_000; !done() && Date.now() < end;)
+      await new Promise((resolve) => setTimeout(resolve, 1));
+  };
   // Names of bytes that are no host name would grow past a frame as text; the guest hears there is none.
   const wild = Buffer.concat([
     unhex("abcd01000001000000000000"),
@@ -163,7 +167,8 @@ console.log("  ok names: answers, one too long, no such name, a failure, what is
   relay.datagram(4000, resolver, query("Example.COM", 1));
   relay.datagram(4000, resolver, query("example.com", 28));
   relay.connect(7, { family: "inet", address: "1.2.3.4", port: 80 });
-  await settle();
+  // Frames keep their order, so nothing else was sent before the last of these.
+  await until(() => frames.length >= 2 && answers.length >= 1);
   assert.deepEqual(
     frames.map((frame) => [frame.kind, frame.id]),
     [
@@ -175,7 +180,7 @@ console.log("  ok names: answers, one too long, no such name, a failure, what is
   assert.equal(answers.length, 1);
   assert.equal((answers[0]?.[3] ?? 0) & 15, 3);
   port2.postMessage(GATEWAY_DOWN);
-  await settle();
+  await until(() => answers.length >= 3);
   assert.equal(answers.length, 3);
   assert.ok(
     answers.slice(1).every((reply) => ((reply[3] ?? 0) & 15) === 2),
