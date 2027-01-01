@@ -408,7 +408,10 @@ fn a_program_may_change_an_address_and_no_more_of_its_context() {
         &write(8, 0x7b)
     ));
     assert!(!loads(Kind::Sock, &write(4, 0x63)));
-    assert_eq!(Kind::new(8, 0), Err(Errno::EINVAL), "cgroup_skb");
+    let packets = Kind::new(8, 0).expect("a type");
+    assert!(loads(packets, &[mov(0, 1), EXIT]));
+    let looks = [insn(0x61, 2, 1, 0, 0), mov(0, 1), EXIT];
+    assert!(!loads(packets, &looks), "there is none");
     assert_eq!(Kind::new(2, 0), Err(Errno::EINVAL), "kprobe");
 }
 

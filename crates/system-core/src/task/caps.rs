@@ -4,7 +4,7 @@
 //! whose effective user is root has them all until it gives some up with `capset`, and one
 //! that leaves root for good loses them, as on Linux. The sets belong to the process: a
 //! thread that changes them changes them for all its threads, where Linux keeps them per
-//! thread. There are no file capabilities and no ambient set.
+//! thread. A file gives capabilities to who runs it with its attribute `security.capability`.
 
 /// The capabilities the kernel asks for, by their Linux numbers.
 pub(crate) mod cap {
@@ -32,6 +32,7 @@ pub(crate) mod cap {
     pub(crate) const SYS_TTY_CONFIG: u32 = 26;
     pub(crate) const MKNOD: u32 = 27;
     pub(crate) const LEASE: u32 = 28;
+    pub(crate) const SETFCAP: u32 = 31;
     pub(crate) const WAKE_ALARM: u32 = 35;
     pub(crate) const PERFMON: u32 = 38;
     pub(crate) const BPF: u32 = 39;
@@ -54,6 +55,9 @@ pub(crate) struct Caps {
     pub(crate) inheritable: u64,
     /// What an `execve` as root may give back.
     pub(crate) bounding: u64,
+    /// What it has after an `execve` of a program that gives nothing, whoever it is: always
+    /// part of the permitted and of the inheritable set.
+    pub(crate) ambient: u64,
     /// `PR_SET_KEEPCAPS`: the permitted set outlives leaving root.
     pub(crate) keep: bool,
     /// `PR_SET_NO_NEW_PRIVS`: the set-user-ID and set-group-ID bits of what it executes do
@@ -70,6 +74,7 @@ impl Caps {
             effective: held,
             inheritable: 0,
             bounding: ALL,
+            ambient: 0,
             keep: false,
             no_new_privs: false,
         }
@@ -86,6 +91,7 @@ impl Caps {
                 self.permitted = 0;
             }
             self.effective = 0;
+            self.ambient = 0;
         }
         if is_root(&old[1]) && !is_root(&new[1]) {
             self.effective = 0;
@@ -96,26 +102,50 @@ impl Caps {
         self
     }
 
-    /// The sets of the program an `execve` starts, with no file capabilities: root gets what
-    /// the bounding set allows and what it inherits, anyone else nothing. `root` is as for
-    /// [`Self::after_setuid`].
+    /// The sets of the program an `execve` starts, as Linux `cap_bprm_creds_from_file`: what
+    /// the file gives, within the bounding set, and what the file lets it inherit. Root gets
+    /// what a file that gives everything would give. `who` has the user it runs as from then on.
     #[must_use]
-    pub(crate) fn after_exec(self, root: Option<u32>, real: u32, effective: u32) -> Self {
-        let permitted = if Some(real) == root || Some(effective) == root {
-            self.bounding | self.inheritable
-        } else {
-            0
+    pub(crate) fn after_exec(self, who: &Exec, file: Option<FileCaps>) -> Self {
+        let is_root = |id: u32| Some(id) == who.root;
+        // A set-user-ID program of root's that says which capabilities it needs gets those.
+        let by_file = file.is_some() && is_root(who.effective) && !is_root(who.real);
+        let (mut permitted, mut raised) = match file {
+            Some(file) => (self.given(file), file.effective),
+            None => (0, false),
         };
+        if !by_file {
+            if is_root(who.real) || is_root(who.effective) {
+                permitted = self.bounding | self.inheritable;
+            }
+            raised |= is_root(who.effective);
+        }
+        if who.gains_nothing {
+            permitted &= self.permitted;
+        }
+        let ambient = if file.is_some() || who.set_id {
+            0
+        } else {
+            self.ambient
+        };
+        permitted |= ambient;
         Self {
             permitted,
-            effective: if Some(effective) == root {
-                permitted
-            } else {
-                0
-            },
+            effective: if raised { permitted } else { ambient },
+            ambient,
             keep: false,
             ..self
         }
+    }
+
+    const fn given(self, file: FileCaps) -> u64 {
+        (self.bounding & file.permitted) | (self.inheritable & file.inheritable)
+    }
+
+    /// Whether the program, which does not look at what it has, would run without something
+    /// it needs: it is not started then.
+    pub(crate) const fn falls_short(self, file: FileCaps) -> bool {
+        file.effective && file.permitted & !self.given(file) != 0
     }
 
     /// `capset`: nothing is gained. The permitted set only shrinks, the effective set stays
@@ -135,14 +165,183 @@ impl Caps {
             permitted,
             effective,
             inheritable,
+            ambient: self.ambient & permitted & inheritable,
             ..self
         })
+    }
+}
+
+/// Who a program that an `execve` starts runs as.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Exec {
+    /// The user that is root in the process's user namespace, if one is.
+    pub(crate) root: Option<u32>,
+    pub(crate) real: u32,
+    pub(crate) effective: u32,
+    /// The effective user or group is not the real one.
+    pub(crate) set_id: bool,
+    /// It gets nothing its caller had not: `PR_SET_NO_NEW_PRIVS`, or someone watches it.
+    pub(crate) gains_nothing: bool,
+}
+
+/// The capabilities a file gives: its attribute `security.capability`, which Linux calls
+/// `struct vfs_ns_cap_data`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FileCaps {
+    pub(crate) permitted: u64,
+    pub(crate) inheritable: u64,
+    /// They are raised for a program that does not do it by itself.
+    pub(crate) effective: bool,
+    /// The user that is root in the user namespace they count in and below, by the kernel's
+    /// number.
+    pub(crate) root: u32,
+}
+
+impl FileCaps {
+    /// The attribute's name.
+    pub(crate) const NAME: &[u8] = b"security.capability";
+
+    const REVISION: u32 = 0xff00_0000;
+    const V1: u32 = 0x0100_0000;
+    const V2: u32 = 0x0200_0000;
+    const V3: u32 = 0x0300_0000;
+    const EFFECTIVE: u32 = 1;
+
+    /// The attribute's value as Linux reads it: of revision 1 with 32 capabilities, 2 with
+    /// 64, or 3, which has the root user as well. `None` for what is none of them.
+    pub(crate) fn decode(value: &[u8]) -> Option<Self> {
+        let (words, []) = value.as_chunks::<4>() else {
+            return None;
+        };
+        let words: Vec<u32> = words.iter().map(|word| u32::from_le_bytes(*word)).collect();
+        let (magic, sets) = words.split_first()?;
+        let (permitted, inheritable, root) = match (magic & Self::REVISION, sets) {
+            (Self::V1, &[permitted, inheritable]) => ([permitted, 0], [inheritable, 0], 0),
+            (Self::V2, &[p0, i0, p1, i1]) => ([p0, p1], [i0, i1], 0),
+            (Self::V3, &[p0, i0, p1, i1, root]) => ([p0, p1], [i0, i1], root),
+            _ => return None,
+        };
+        let wide = |[low, high]: [u32; 2]| (u64::from(high) << 32 | u64::from(low)) & ALL;
+        Some(Self {
+            permitted: wide(permitted),
+            inheritable: wide(inheritable),
+            effective: magic & Self::EFFECTIVE != 0,
+            root,
+        })
+    }
+
+    /// The value with another root, `None` for the root of who reads it.
+    pub(crate) fn for_root(value: &[u8], root: Option<u32>) -> Vec<u8> {
+        let flags = u32::from_le_bytes([value[0], value[1], value[2], value[3]]) & !Self::REVISION;
+        let magic = flags | if root.is_some() { Self::V3 } else { Self::V2 };
+        let mut out = magic.to_le_bytes().to_vec();
+        out.extend_from_slice(&value[4..20]);
+        out.extend(root.into_iter().flat_map(u32::to_le_bytes));
+        out
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn as_user(real: u32, effective: u32) -> Exec {
+        Exec {
+            root: Some(0),
+            real,
+            effective,
+            set_id: real != effective,
+            gains_nothing: false,
+        }
+    }
+
+    #[test]
+    fn a_file_gives_capabilities_to_who_runs_it() {
+        let (one, other) = (1 << cap::SETUID, 1 << cap::MKNOD);
+        let file = FileCaps {
+            permitted: one,
+            inheritable: other,
+            effective: true,
+            root: 0,
+        };
+        let user = Caps::of(1000);
+        let run = user.after_exec(&as_user(1000, 1000), Some(file));
+        assert_eq!((run.permitted, run.effective), (one, one));
+        let quiet = FileCaps {
+            effective: false,
+            ..file
+        };
+        let run = user.after_exec(&as_user(1000, 1000), Some(quiet));
+        assert_eq!((run.permitted, run.effective), (one, 0));
+        let heir = Caps {
+            inheritable: other,
+            ..user
+        };
+        let run = heir.after_exec(&as_user(1000, 1000), Some(file));
+        assert_eq!(run.permitted, one | other);
+        // Nobody gains by it who asked not to, and the bounding set holds.
+        let held = Exec {
+            gains_nothing: true,
+            ..as_user(1000, 1000)
+        };
+        assert_eq!(user.after_exec(&held, Some(file)).permitted, 0);
+        let bounded = Caps {
+            bounding: ALL & !one,
+            ..user
+        };
+        assert!(bounded.falls_short(file) && !bounded.falls_short(quiet));
+        // Root has everything whatever the file says, but not by the set-user-ID bit of one
+        // that says what it needs.
+        assert_eq!(
+            Caps::of(0)
+                .after_exec(&as_user(0, 0), Some(quiet))
+                .effective,
+            ALL
+        );
+        assert_eq!(
+            user.after_exec(&as_user(1000, 0), Some(file)).effective,
+            one
+        );
+        assert_eq!(user.after_exec(&as_user(1000, 0), None).effective, ALL);
+    }
+
+    #[test]
+    fn the_ambient_set_outlives_an_exec_and_not_a_program_that_gives() {
+        let one = 1 << cap::SETUID;
+        let caps = Caps {
+            permitted: one,
+            inheritable: one,
+            ambient: one,
+            ..Caps::of(1000)
+        };
+        let run = caps.after_exec(&as_user(1000, 1000), None);
+        assert_eq!((run.permitted, run.effective, run.ambient), (one, one, one));
+        let file = FileCaps {
+            permitted: 0,
+            inheritable: 0,
+            effective: false,
+            root: 0,
+        };
+        assert_eq!(caps.after_exec(&as_user(1000, 1000), Some(file)).ambient, 0);
+        assert_eq!(caps.set(0, one, 0).expect("less").ambient, 0);
+    }
+
+    #[test]
+    fn the_attribute_of_a_file_is_read_in_all_its_revisions() {
+        let two = [
+            1, 0, 0, 2, 0x80, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+        ];
+        let caps = FileCaps::decode(&two).expect("revision 2");
+        assert_eq!(caps.permitted, 1 << 32 | 1 << cap::SETUID);
+        assert!(caps.effective);
+        let three = FileCaps::for_root(&two, Some(1000));
+        assert_eq!(three.len(), 24);
+        let read = FileCaps::decode(&three).expect("revision 3");
+        assert_eq!(read, FileCaps { root: 1000, ..caps });
+        assert_eq!(FileCaps::for_root(&three, None), two);
+        assert_eq!(FileCaps::decode(&two[..12]), None);
+        assert_eq!(FileCaps::decode(&[]), None);
+    }
 
     #[test]
     fn leaving_root_for_good_gives_up_everything_and_a_visit_only_the_effective_set() {
@@ -182,17 +381,20 @@ mod tests {
     fn an_exec_as_root_gets_back_what_the_bounding_set_allows() {
         let one = 1 << cap::CHOWN;
         let dropped = Caps::of(0).set(one, one, 0).expect("allowed");
-        assert_eq!(dropped.after_exec(Some(0), 0, 0).effective, ALL);
+        assert_eq!(dropped.after_exec(&as_user(0, 0), None).effective, ALL);
         let bounded = Caps {
             bounding: ALL & !(1 << cap::MKNOD),
             ..dropped
         };
         assert_eq!(
-            bounded.after_exec(Some(0), 0, 0).effective,
+            bounded.after_exec(&as_user(0, 0), None).effective,
             ALL & !(1 << cap::MKNOD)
         );
-        assert_eq!(Caps::of(0).after_exec(Some(0), 1000, 1000).permitted, 0);
-        let visiting = Caps::of(0).after_exec(Some(0), 0, 1000);
+        assert_eq!(
+            Caps::of(0).after_exec(&as_user(1000, 1000), None).permitted,
+            0
+        );
+        let visiting = Caps::of(0).after_exec(&as_user(0, 1000), None);
         assert_eq!((visiting.permitted, visiting.effective), (ALL, 0));
     }
 }

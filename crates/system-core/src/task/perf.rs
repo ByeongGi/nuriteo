@@ -416,12 +416,15 @@ impl Sys<'_> {
         };
         let node = file.kind.vnode();
         let process = self.tasks.get(pid).expect("a process of its thread");
+        let apart = self.tasks.task(task).and_then(|it| it.apart.as_ref());
         let walker = crate::vfs::Walker {
             vfs: self.vfs,
             tasks: self.tasks,
             pid,
+            task,
             cred: process.cred.clone(),
-            root: process.root(),
+            root: apart.map_or_else(|| process.root(), |apart| apart.place.root.get()),
+            scope: crate::vfs::Scope::default(),
         };
         let path = walker.shown_path(node);
         let attr = walker.attr(node);

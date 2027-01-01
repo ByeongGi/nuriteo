@@ -783,6 +783,64 @@ fn a_set_user_id_program_runs_as_the_owner_of_its_file() {
 }
 
 #[test]
+fn a_file_gives_capabilities_to_who_runs_it_until_it_is_written() {
+    const WASM: &[u8] = b"\0asm\x01\0\0\0";
+    const PR_GET_DUMPABLE: i64 = 3;
+    const CAP_SETUID: u32 = 7;
+    const ATTRIBUTE: &str = "security.capability";
+    let (mut kernel, user, root) = boot();
+    let kernel = &mut kernel;
+    // Revision 2, effective: what `setcap cap_setuid=ep` writes.
+    let mut value = [0; 20];
+    value[..4].copy_from_slice(&0x0200_0001_u32.to_le_bytes());
+    value[4..8].copy_from_slice(&(1_u32 << CAP_SETUID).to_le_bytes());
+    let set = |kernel: &mut Kernel, task, path: &str| {
+        let mut frame = FrameBuilder::new(nr::SETXATTR, 1);
+        frame
+            .input(0, &cstr(path))
+            .input(1, &cstr(ATTRIBUTE))
+            .input(2, &value)
+            .arg(3, common::len(value.len()))
+            .arg(4, 0);
+        call(kernel, task, &frame).0
+    };
+    let has = |kernel: &mut Kernel, path: &str| {
+        let mut frame = FrameBuilder::new(nr::GETXATTR, 1);
+        frame
+            .input(0, &cstr(path))
+            .input(1, &cstr(ATTRIBUTE))
+            .output(2, 64)
+            .arg(3, 64);
+        call(kernel, user, &frame).0 >= 0
+    };
+    let [uid, _, _] = three(kernel, user, nr::GETRESUID);
+    for path in ["/gives", "/tmp/gives", "/kept"] {
+        program(kernel, root, path, WASM, [0, 0], 0o755);
+        assert_eq!(set(kernel, user, path), errno(Errno::EPERM));
+        assert_eq!(set(kernel, root, path), 0);
+    }
+
+    // The program is the user's, and may become anyone.
+    let child = run(kernel, user, "/gives");
+    assert_eq!(three(kernel, child, nr::GETRESUID), [uid; 3]);
+    assert!(read_all(kernel, child, "/proc/self/status").contains("CapEff:\t0000000000000080\n"));
+    assert_eq!(raw(kernel, child, nr::PRCTL, &[PR_GET_DUMPABLE]), 0);
+    assert_eq!(raw(kernel, child, nr::SETUID, &[0]), 0);
+    // Not from a mount that is `nosuid`, as /tmp is.
+    let child = run(kernel, user, "/tmp/gives");
+    assert_eq!(raw(kernel, child, nr::SETUID, &[0]), errno(Errno::EPERM));
+
+    // Who changes the file or whose it is takes them from it.
+    assert!(has(kernel, "/kept"));
+    let owner = [i64::from(uid), 0, 0];
+    assert_eq!(path_call(kernel, root, nr::FCHOWNAT, "/kept", &owner), 0);
+    assert!(!has(kernel, "/kept"));
+    assert_eq!(set(kernel, root, "/kept"), 0);
+    assert_eq!(write(kernel, user, "/kept", 0o755), 0);
+    assert!(!has(kernel, "/kept"));
+}
+
+#[test]
 fn writing_a_file_takes_its_set_id_bits_unless_root_writes() {
     let (mut kernel, user, root) = boot();
     let [uid, _, _] = three(&mut kernel, user, nr::GETRESUID);
@@ -1933,6 +1991,7 @@ fn a_program_says_which_devices_a_control_group_may_use() {
     const DETACH: i64 = 9;
     const BY_ID: i64 = 13;
     const QUERY: i64 = 16;
+    const CGROUP_SKB: u8 = 8;
     const CGROUP_DEVICE: u8 = 15;
     const MULTI: i64 = 2;
     const REPLACE: i64 = 4;
@@ -1976,6 +2035,16 @@ fn a_program_says_which_devices_a_control_group_may_use() {
     let mut read = FrameBuilder::new(nr::READ, 1);
     read.arg(0, no_zero).output(1, 8).arg(2, 8);
     assert_eq!(call(kernel, root, &read).0, errno(Errno::EINVAL));
+
+    // A program that sees packets is loaded, and attached nowhere.
+    let all = [[0xb7, 0, 0, 0, 1, 0, 0, 0], [0x95, 0, 0, 0, 0, 0, 0, 0]].concat();
+    let packets = bpf_load(kernel, root, CGROUP_SKB, 0, &all);
+    assert!(packets > no_full);
+    for (to, refused) in [(0, Errno::EOPNOTSUPP), (6, Errno::EINVAL)] {
+        let attach = words([group, packets, to, 0, 0]);
+        let answer = bpf(kernel, root, ATTACH, &attach, 0);
+        assert_eq!(answer, errno(refused), "{to}");
+    }
 
     let attach = words([group, no_zero, 6, MULTI, 0]);
     assert_eq!(bpf(kernel, root, ATTACH, &attach, 0), 0);

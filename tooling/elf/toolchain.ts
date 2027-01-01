@@ -135,7 +135,14 @@ function apkMember(apk: Uint8Array, member: string): Uint8Array {
 /** One entry of a package's files: what to make at `path`, which starts at the root without a slash. */
 export type RootEntry =
   | { readonly kind: "dir"; readonly path: string; readonly mode: number }
-  | { readonly kind: "file"; readonly path: string; readonly mode: number; readonly bytes: Uint8Array }
+  | {
+      readonly kind: "file";
+      readonly path: string;
+      readonly mode: number;
+      readonly bytes: Uint8Array;
+      /** Its attribute `security.capability`. */
+      readonly capability?: Uint8Array;
+    }
   | { readonly kind: "symlink"; readonly path: string; readonly target: string }
   /** A hard link to `target`, another path of the same package. */
   | { readonly kind: "link"; readonly path: string; readonly target: string };
@@ -144,16 +151,27 @@ const text = new TextDecoder();
 const field = (header: Uint8Array, at: number, length: number): string =>
   text.decode(header.subarray(at, at + length)).replace(/\0.*$/su, "");
 
+/** The name a pax header has the capabilities of a file under. */
+const CAPABILITY = "SCHILY.xattr.security.capability";
+
+interface Pax extends Map<string, string | Uint8Array> {
+  get(key: typeof CAPABILITY): Uint8Array | undefined;
+  get(key: string): string | undefined;
+}
+
 /** The records of a pax extended header: `length key=value\n`, one after another. */
-function paxRecords(bytes: Uint8Array): Map<string, string> {
-  const records = new Map<string, string>();
+function paxRecords(bytes: Uint8Array): Pax {
+  const records: Pax = new Map();
   for (let at = 0; at < bytes.byteLength;) {
     const space = bytes.indexOf(0x20, at);
     const length = Number(text.decode(bytes.subarray(at, space)));
     if (space < 0 || !Number.isInteger(length) || length <= 0) break;
     const record = text.decode(bytes.subarray(space + 1, at + length - 1));
     const equals = record.indexOf("=");
-    records.set(record.slice(0, equals), record.slice(equals + 1));
+    const key = record.slice(0, equals);
+    // The value of an attribute is bytes, and no text.
+    if (key === CAPABILITY) records.set(key, bytes.slice(space + 1 + key.length + 1, at + length - 1));
+    else records.set(key, record.slice(equals + 1));
     at += length;
   }
   return records;
@@ -177,7 +195,7 @@ const fromRoot = (name: string): string => name.replace(/^(\.\/)+/u, "").replace
  */
 export function tarEntries(tar: Uint8Array): RootEntry[] {
   const entries: RootEntry[] = [];
-  let pax = new Map<string, string>();
+  let pax: Pax = new Map();
   for (let at = 0; at + 512 <= tar.byteLength;) {
     const header = tar.subarray(at, at + 512);
     at += 512;
@@ -198,6 +216,7 @@ export function tarEntries(tar: Uint8Array): RootEntry[] {
     const prefix = field(header, 345, 155);
     const named = pax.get("path") ?? (prefix === "" ? field(header, 0, 100) : `${prefix}/${field(header, 0, 100)}`);
     const target = pax.get("linkpath") ?? field(header, 157, 100);
+    const capability = pax.get(CAPABILITY);
     pax = new Map();
     const path_ = fromRoot(named);
     if (path_ === "" || path_.startsWith(".")) continue;
@@ -205,7 +224,8 @@ export function tarEntries(tar: Uint8Array): RootEntry[] {
     if (type === "5") entries.push({ kind: "dir", path: path_, mode });
     else if (type === "2") entries.push({ kind: "symlink", path: path_, target });
     else if (type === "1") entries.push({ kind: "link", path: path_, target: fromRoot(target) });
-    else if (type === "0" || type === "\0") entries.push({ kind: "file", path: path_, mode, bytes: body });
+    else if (type === "0" || type === "\0")
+      entries.push({ kind: "file", path: path_, mode, bytes: body, ...(capability && { capability }) });
     else throw new Error(`${path_} is a tar entry of type ${JSON.stringify(type)}`);
   }
   return entries;
@@ -728,6 +748,82 @@ const ROOT_PACKAGES = {
     file: "apk-tools-2.14.15-r0.apk",
     sha256: "619244b6ae6265a41a348fef4e4080de41a723a06040121fa882c82c9af50f26"
   },
+  libintl: {
+    file: "libintl-0.22.5-r0.apk",
+    sha256: "8c5fdccb7da8696f8a98900ac4879df1a19662d93b0cf93fe037aed6f59c3edb"
+  },
+  glib: {
+    file: "glib-2.80.5-r0.apk",
+    sha256: "e8839b9a9078f4d84d3d9524bc6e8436aaf4c6d614666a67cce15b3ad586655e"
+  },
+  conmon: {
+    file: "conmon-2.1.12-r0.apk",
+    sha256: "a5c2c80359a5bb885a5051ba28d2f48e1663dc9e7171177d2bd9ff600e0168d6",
+    community: true
+  },
+  libmd: {
+    file: "libmd-1.1.0-r0.apk",
+    sha256: "379937a8dd189a801f0e08c4e7e0cd362ce707c31c08af9e5ec969311654fc59"
+  },
+  libbsd: {
+    file: "libbsd-0.12.2-r0.apk",
+    sha256: "91b787a3f644b1cf6d25486585bfd051719527e1ce1011cd55cdb8cb459a7fcf"
+  },
+  "linux-pam": {
+    file: "linux-pam-1.6.0-r0.apk",
+    sha256: "b77eafab6342903f07981b15e20421d574585ca81f7df1c4439cb76a24792e0b"
+  },
+  "shadow-libs": {
+    file: "shadow-libs-4.15.1-r0.apk",
+    sha256: "a4727c0873109f9dfeba7ae052d86ca8af0acee1826e7f0f25874edff0514a53",
+    community: true
+  },
+  "shadow-subids": {
+    file: "shadow-subids-4.15.1-r0.apk",
+    sha256: "73127e8be810d1f0b36793b65405aa86b40034a298414ea20992e92ef0c2e9f3",
+    community: true
+  },
+  "containers-common": {
+    file: "containers-common-0.60.4-r0.apk",
+    sha256: "1493abf9e37ef6ea58a0e9796369e871a4b74fcd0ea159c9983ecae09f0b9356",
+    community: true
+  },
+  netavark: {
+    file: "netavark-1.12.2-r0.apk",
+    sha256: "8aed603b62ce8aafce5fba7214397248343c259925c217c17016012a311cbcf8",
+    community: true
+  },
+  "libgpg-error": {
+    file: "libgpg-error-1.49-r0.apk",
+    sha256: "c69b6a415b6b2f1b81ba0ffa64b5f3a436e357c3eb46a2c349d6b52719693a82"
+  },
+  libassuan: {
+    file: "libassuan-2.5.7-r0.apk",
+    sha256: "e763920f6c8b2efcbee1fd409dfe2af8b1d8d2eda545d616b71642df7759d898"
+  },
+  gpgme: {
+    file: "gpgme-1.23.2-r1.apk",
+    sha256: "7a398cf4bf1f2e6f25c6119b648a7299d2cfa6eea0ce01b48a7f04800a8f1ef3",
+    community: true
+  },
+  podman: {
+    file: "podman-5.2.5-r0.apk",
+    sha256: "9b564e633db297537654968b61288a3d5b5ae923378abb501811fec4ced95a30",
+    community: true
+  },
+  "libcap-ng": {
+    file: "libcap-ng-0.8.5-r0.apk",
+    sha256: "8bef0ad631d3b42d64b5526928d7785a3d894e684d39fb475521438fcbd1b057"
+  },
+  setpriv: {
+    file: "setpriv-2.40.1-r1.apk",
+    sha256: "9ba0e187f38088a95ca820b4132e6dad0556b7b5f2a468812c14ba1946f027b0"
+  },
+  runc: {
+    file: "runc-1.1.14-r0.apk",
+    sha256: "d3a592615d3b61be98aa1866e441b89052a234ef5b29e82eddcbc3d6046beea2",
+    community: true
+  },
   less: {
     file: "less-643-r2.apk",
     sha256: "76b694230ab55226cc7107e8b1db19f362283ac57b6f217354eab92a53699673"
@@ -810,6 +906,54 @@ export const CONTAINER_PACKAGES: readonly RootPackage[] = ["libseccomp", "yajl",
 
 /** `keyctl`, and `request-key`, which makes the keys programs ask for. */
 export const KEY_PACKAGES: readonly RootPackage[] = ["keyutils-libs", "keyutils"];
+
+/** A root with crun and runc, and `setfattr`, which an overlay of image layers needs. */
+export const RUNTIMES_ROOT: readonly RootPackage[] = [
+  "musl",
+  "busybox",
+  "busybox-binsh",
+  "libcap2",
+  "libseccomp",
+  "yajl",
+  "crun",
+  "runc",
+  "libattr",
+  "attr"
+];
+
+/**
+ * podman on top of `RUNTIMES_ROOT`, with what it loads and calls. It does not start without
+ * netavark, which makes networks, whether or not a container has one; the rest of what Alpine
+ * lists for networks and signatures is left out.
+ */
+export const PODMAN_PACKAGES: readonly RootPackage[] = [
+  "libffi",
+  "libintl",
+  "libeconf",
+  "libblkid",
+  "libmount",
+  "pcre2",
+  "zlib",
+  "glib",
+  "conmon",
+  "libmd",
+  "libbsd",
+  "skalibs",
+  "utmps-libs",
+  "linux-pam",
+  "shadow-libs",
+  "shadow-subids",
+  "containers-common",
+  "libgcc",
+  "netavark",
+  "libgpg-error",
+  "libassuan",
+  "gpgme",
+  "sqlite-libs",
+  "podman",
+  "libcap-ng",
+  "setpriv"
+];
 
 /** OpenRC, the service manager Alpine boots with: `openrc`, `rc-service`, `rc-update`, `rc-status`. */
 export const OPENRC_PACKAGES: readonly RootPackage[] = ["libcap2", "openrc"];

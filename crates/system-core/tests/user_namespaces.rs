@@ -171,7 +171,12 @@ fn a_user_is_root_in_a_namespace_of_its_own_and_nowhere_else() {
     let eperm = errno(Errno::EPERM);
     assert_eq!(write(kernel, me, "/proc/self/uid_map", "0 0 1"), eperm);
     assert_eq!(write(kernel, me, "/proc/self/gid_map", &map(own.1)), eperm);
-    assert!(write(kernel, me, "/proc/self/uid_map", &map(own.0)) > 0);
+    // What follows a zero byte is not read, and runc ends its maps with one.
+    let ended = format!("{}\n\0", map(own.0));
+    assert_eq!(
+        write(kernel, me, "/proc/self/uid_map", &ended),
+        len(ended.len())
+    );
     assert_eq!(write(kernel, me, "/proc/self/uid_map", &map(own.0)), eperm);
     assert_eq!(write(kernel, me, "/proc/self/setgroups", "deny"), 4);
     assert!(write(kernel, me, "/proc/self/gid_map", &map(own.1)) > 0);
@@ -799,4 +804,38 @@ fn message_queues_are_files_where_they_are_mounted() {
         errno(Errno::ENOENT)
     );
     assert_eq!(umount(kernel, admin, "/dev/mqueue", 0), 0);
+}
+
+#[test]
+fn the_groups_that_may_ping_are_those_of_the_network_namespace() {
+    const FILE: &str = "/proc/sys/net/ipv4/ping_group_range";
+    const SOCK_DGRAM: i64 = 2;
+    const IPPROTO_ICMP: i64 = 1;
+    let mut session = Session::new();
+    let me = session.task;
+    let root = root(&mut session);
+    let kernel = &mut session.kernel;
+    let gid = ids(kernel, me).1;
+    let ping = |kernel: &mut Kernel, task| {
+        raw(
+            kernel,
+            task,
+            nr::SOCKET,
+            &[AF_INET, SOCK_DGRAM, IPPROTO_ICMP],
+        )
+    };
+    assert_eq!(read(kernel, me, FILE), "1\t0\n");
+    assert_eq!(ping(kernel, me), errno(Errno::EACCES));
+    assert_eq!(write(kernel, me, FILE, "0 0"), errno(Errno::EACCES));
+    // The sockets are not there, which one who may have them learns.
+    assert!(write(kernel, root, FILE, &format!("{gid} {gid}")) > 0);
+    assert_eq!(ping(kernel, me), errno(Errno::EPROTONOSUPPORT));
+    assert_eq!(ping(kernel, root), errno(Errno::EACCES));
+    // Another network has its own, which the root of its user namespace sets by its own ids.
+    rootless(kernel, me, CLONE_NEWNET);
+    assert_eq!(read(kernel, me, FILE), "65534\t65534\n");
+    assert!(write(kernel, me, FILE, "0 0") > 0);
+    assert_eq!(read(kernel, me, FILE), "0\t0\n");
+    assert_eq!(ping(kernel, me), errno(Errno::EPROTONOSUPPORT));
+    assert_eq!(read(kernel, root, FILE), format!("{gid}\t{gid}\n"));
 }

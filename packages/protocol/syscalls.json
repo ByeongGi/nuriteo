@@ -4784,7 +4784,7 @@
       "name": "unshare",
       "nr": 97,
       "status": "implemented",
-      "doc": "Every CLONE_NEW* flag. CLONE_NEWUSER takes no right and comes first; the others take CAP_SYS_ADMIN in the caller's user namespace. A new UTS namespace has the names of the old, an IPC namespace is empty, a mount namespace is a copy of the mounts, a network namespace has a loopback that is down, and a cgroup namespace has the caller's group as its root. After CLONE_NEWPID (once, in a process of one thread) and CLONE_NEWTIME the children start in the new one. CLONE_FS, CLONE_FILES and the flags of what threads share do nothing in a process of one thread and are EINVAL in one of several",
+      "doc": "Every CLONE_NEW* flag. CLONE_NEWUSER takes no right and comes first; the others take CAP_SYS_ADMIN in the caller's user namespace. A new UTS namespace has the names of the old, an IPC namespace is empty, a mount namespace is a copy of the mounts, a network namespace has a loopback that is down, and a cgroup namespace has the caller's group as its root. After CLONE_NEWPID (once, in a process of one thread) and CLONE_NEWTIME the children start in the new one. CLONE_FS and CLONE_NEWNS give the calling thread directories and mounts of its own. CLONE_FILES and the flags of what threads share do nothing in a process of one thread and are EINVAL in one of several",
       "args": [
         {
           "name": "flags",
@@ -6341,7 +6341,7 @@
       "name": "prctl",
       "nr": 167,
       "status": "implemented",
-      "doc": "PR_SET_PDEATHSIG, PR_GET_PDEATHSIG (returned, not stored), PR_GET_DUMPABLE, PR_SET_DUMPABLE, PR_GET_KEEPCAPS, PR_SET_KEEPCAPS, PR_CAPBSET_READ, PR_CAPBSET_DROP, PR_GET_SECUREBITS, PR_GET_SECCOMP, PR_SET_SECCOMP (strict mode; a filter goes through seccomp), PR_SET_CHILD_SUBREAPER, PR_GET_CHILD_SUBREAPER (returned, not stored), PR_SET_NO_NEW_PRIVS, PR_GET_NO_NEW_PRIVS, PR_CAP_AMBIENT (there is no ambient set); other options are EINVAL",
+      "doc": "PR_SET_PDEATHSIG, PR_GET_PDEATHSIG (returned, not stored), PR_GET_DUMPABLE, PR_SET_DUMPABLE, PR_GET_KEEPCAPS, PR_SET_KEEPCAPS, PR_CAPBSET_READ, PR_CAPBSET_DROP, PR_GET_SECUREBITS, PR_GET_SECCOMP, PR_SET_SECCOMP (strict mode; a filter goes through seccomp), PR_SET_CHILD_SUBREAPER, PR_GET_CHILD_SUBREAPER (returned, not stored), PR_SET_NO_NEW_PRIVS, PR_GET_NO_NEW_PRIVS, PR_CAP_AMBIENT; other options are EINVAL",
       "args": [
         {
           "name": "option",
@@ -8505,7 +8505,7 @@
       "name": "bpf",
       "nr": 280,
       "status": "implemented",
-      "doc": "Programs are verified, then run by an interpreter: SOCKET_FILTER (SO_ATTACH_BPF on sockets for datagrams and Unix sockets), CGROUP_DEVICE, CGROUP_SOCK (creation) and CGROUP_SOCK_ADDR (bind, connect, and sendmsg of UDP). Maps are HASH, ARRAY, PERCPU_HASH and PERCPU_ARRAY. Every other type of program and map, BTF, links, batches and iterators are EINVAL, as in a kernel built without them; unprivileged users get EPERM. The commands on programs, maps and files of a bpf filesystem that crates/system-core/src/syscall/bpf.rs lists; EINVAL for the others. data is the first 160 bytes of union bpf_attr and after them what it points to: for BPF_PROG_LOAD 128 bytes of the licence and the instructions, for the commands on an element of a map the key and the value, for BPF_PROG_TEST_RUN the packet, for BPF_OBJ_PIN and BPF_OBJ_GET the path. What goes back besides a number is got with nuriteo_bpf_reply. For the commands on an element an index of 1 asks how long a key is, and above the low 16 bits how long the value. BPF_PROG_QUERY returns the number of programs with their flags in the high half for an index of 0, and the id of the program with that index, counted from 1, for another. The commands that look for the next id return it",
+      "doc": "Programs are verified, then run by an interpreter: SOCKET_FILTER (SO_ATTACH_BPF on sockets for datagrams and Unix sockets), CGROUP_DEVICE, CGROUP_SOCK (creation) and CGROUP_SOCK_ADDR (bind, connect, and sendmsg of UDP). CGROUP_SKB is loaded and attached nowhere (EOPNOTSUPP). Maps are HASH, ARRAY, PERCPU_HASH and PERCPU_ARRAY. Every other type of program and map, BTF, links, batches and iterators are EINVAL, as in a kernel built without them; unprivileged users get EPERM. The commands on programs, maps and files of a bpf filesystem that crates/system-core/src/syscall/bpf.rs lists; EINVAL for the others. data is the first 160 bytes of union bpf_attr and after them what it points to: for BPF_PROG_LOAD 128 bytes of the licence and the instructions, for the commands on an element of a map the key and the value, for BPF_PROG_TEST_RUN the packet, for BPF_OBJ_PIN and BPF_OBJ_GET the path. What goes back besides a number is got with nuriteo_bpf_reply. For the commands on an element an index of 1 asks how long a key is, and above the low 16 bits how long the value. BPF_PROG_QUERY returns the number of programs with their flags in the high half for an index of 0, and the id of the program with that index, counted from 1, for another. The commands that look for the next id return it",
       "args": [
         {
           "name": "cmd",
@@ -9008,7 +9008,37 @@
     {
       "name": "openat2",
       "nr": 437,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "the fields of struct open_how are the arguments: flags, mode and RESOLVE_NO_XDEV, _NO_MAGICLINKS, _NO_SYMLINKS, _BENEATH or _IN_ROOT. RESOLVE_CACHED is answered by the caller with EAGAIN, as by a kernel that would have to wait",
+      "args": [
+        {
+          "name": "dirfd",
+          "type": "dirfd",
+          "dir": "in"
+        },
+        {
+          "name": "path",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "flags",
+          "type": "open_flags",
+          "dir": "in"
+        },
+        {
+          "name": "mode",
+          "type": "mode",
+          "dir": "in"
+        },
+        {
+          "name": "resolve",
+          "type": "long",
+          "dir": "in"
+        }
+      ],
+      "ret": "fd"
     },
     {
       "name": "pidfd_getfd",

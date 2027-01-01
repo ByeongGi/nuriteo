@@ -1053,7 +1053,7 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::PIDFD_OPEN => ("pidfd_open", Status::Implemented, false),
         nr::CLONE3 => ("clone3", Status::Enosys, false),
         nr::CLOSE_RANGE => ("close_range", Status::Implemented, false),
-        nr::OPENAT2 => ("openat2", Status::Enosys, false),
+        nr::OPENAT2 => ("openat2", Status::Implemented, false),
         nr::PIDFD_GETFD => ("pidfd_getfd", Status::Implemented, false),
         nr::FACCESSAT2 => ("faccessat2", Status::Implemented, false),
         nr::PROCESS_MADVISE => ("process_madvise", Status::Enosys, false),
@@ -7452,6 +7452,21 @@ pub struct CloseRangeArgs {
     pub flags: CloseRangeFlags,
 }
 
+/// Arguments of `openat2`.
+#[derive(Debug)]
+pub struct Openat2Args<'f> {
+    /// `dirfd` argument.
+    pub dirfd: DirFd,
+    /// `path` argument.
+    pub path: PathArg<'f>,
+    /// `flags` argument.
+    pub flags: OpenFlags,
+    /// `mode` argument.
+    pub mode: Mode,
+    /// `resolve` argument.
+    pub resolve: i64,
+}
+
 /// Arguments of `pidfd_getfd`.
 #[derive(Debug)]
 pub struct PidfdGetfdArgs {
@@ -8695,6 +8710,8 @@ pub enum Syscall<'f> {
     PidfdOpen(PidfdOpenArgs),
     /// `close_range` (436).
     CloseRange(CloseRangeArgs),
+    /// `openat2` (437).
+    Openat2(Openat2Args<'f>),
     /// `pidfd_getfd` (438).
     PidfdGetfd(PidfdGetfdArgs),
     /// `faccessat2` (439).
@@ -9062,6 +9079,7 @@ impl Syscall<'_> {
             Self::Fspick(_) => nr::FSPICK,
             Self::PidfdOpen(_) => nr::PIDFD_OPEN,
             Self::CloseRange(_) => nr::CLOSE_RANGE,
+            Self::Openat2(_) => nr::OPENAT2,
             Self::PidfdGetfd(_) => nr::PIDFD_GETFD,
             Self::Faccessat2(_) => nr::FACCESSAT2,
             Self::EpollPwait2(_) => nr::EPOLL_PWAIT2,
@@ -10256,6 +10274,13 @@ pub(super) fn decode_args<'f>(
             first: uint(a[0]),
             last: uint(a[1]),
             flags: CloseRangeFlags::decode(a[2])?,
+        }),
+        nr::OPENAT2 => Syscall::Openat2(Openat2Args {
+            dirfd: DirFd::from_raw(a[0]),
+            path: r.path(a[1])?,
+            flags: OpenFlags::decode(a[2])?,
+            mode: Mode::from_raw(a[3]),
+            resolve: a[4],
         }),
         nr::PIDFD_GETFD => Syscall::PidfdGetfd(PidfdGetfdArgs {
             pidfd: Fd::from_raw(a[0]),
