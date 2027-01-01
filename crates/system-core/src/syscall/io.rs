@@ -76,7 +76,9 @@ impl Cx<'_> {
         let data: &[u8] = match &file.kind {
             FileKind::Regular(id) => return self.vfs.read(*id, offset, buf),
             // What a setting is now, not what it was when the file was opened.
-            FileKind::Proc(node, _) if node.is_setting() && !node.is_uuid() => {
+            FileKind::Proc(node, _)
+                if node.is_setting() && !node.is_uuid() || node.changes().is_some() =>
+            {
                 let info = self.system_info();
                 let data = self.walker().proc_content(*node, &info);
                 return Ok(copy_from(&data, buf, offset));

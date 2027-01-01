@@ -95,7 +95,7 @@ impl Cx<'_> {
         let cred = &mut self.proc_mut().cred;
         let old = cred.fsuid;
         let has = [cred.ruid, cred.uid, cred.suid, old].contains(&uid);
-        if uid != u32::MAX && (has || cred.can(cap::SETUID)) {
+        if uid != u32::MAX && (has || cred.can_here(cap::SETUID)) {
             cred.fsuid = uid;
         }
         Ok(i64::from(old))
@@ -106,7 +106,7 @@ impl Cx<'_> {
         let cred = &mut self.proc_mut().cred;
         let old = cred.fsgid;
         let has = [cred.rgid, cred.gid, cred.sgid, old].contains(&gid);
-        if gid != u32::MAX && (has || cred.can(cap::SETGID)) {
+        if gid != u32::MAX && (has || cred.can_here(cap::SETGID)) {
             cred.fsgid = gid;
         }
         Ok(i64::from(old))
@@ -119,10 +119,11 @@ impl Cx<'_> {
             effective: cred.uid,
             saved: cred.suid,
         };
-        let new = change(old, cred.can(cap::SETUID))?;
+        let new = change(old, cred.can_here(cap::SETUID))?;
         (cred.ruid, cred.uid, cred.suid) = (new.real, new.effective, new.saved);
         cred.fsuid = new.effective;
         cred.caps = cred.caps.after_setuid(
+            cred.root(),
             [old.real, old.effective, old.saved],
             [new.real, new.effective, new.saved],
         );
@@ -136,7 +137,7 @@ impl Cx<'_> {
             effective: cred.gid,
             saved: cred.sgid,
         };
-        let new = change(old, cred.can(cap::SETGID))?;
+        let new = change(old, cred.can_here(cap::SETGID))?;
         (cred.rgid, cred.gid, cred.sgid) = (new.real, new.effective, new.saved);
         cred.fsgid = new.effective;
         Ok(0)
@@ -332,7 +333,7 @@ impl Cx<'_> {
             }
             _ => {}
         }
-        let may_set = self.cred().can(cap::SETPCAP);
+        let may_set = self.cred().can_here(cap::SETPCAP);
         let caps = &mut self.proc_mut().cred.caps;
         match option {
             PR_GET_KEEPCAPS => Ok(i64::from(caps.keep)),

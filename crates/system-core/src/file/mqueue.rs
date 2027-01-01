@@ -56,7 +56,7 @@ impl Mqueue {
         id: FileId,
         capacity: usize,
         message_size: usize,
-        cred: Cred,
+        cred: &Cred,
         mode: u32,
     ) -> Self {
         Self {
@@ -81,8 +81,8 @@ impl Mqueue {
     }
 
     /// Whether `cred` may open the queue for reading and for writing, by its mode.
-    pub(crate) fn permits(&self, cred: Cred, read: bool, write: bool) -> bool {
-        if cred.can(crate::task::caps::cap::DAC_OVERRIDE) {
+    pub(crate) fn permits(&self, cred: &Cred, read: bool, write: bool) -> bool {
+        if cred.can_over(self.uid, self.gid, crate::task::caps::cap::DAC_OVERRIDE) {
             return true;
         }
         let shift = if cred.uid == self.uid {

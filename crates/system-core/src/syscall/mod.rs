@@ -608,7 +608,7 @@ impl Cx<'_> {
     /// The value of a setting under `/proc/sys`, as the calling thread is under it.
     fn setting(&self, setting: Setting) -> u64 {
         if setting.of_ipc() {
-            self.me().ipc.settings.get(setting)
+            self.me().ns.ipc.settings.get(setting)
         } else {
             self.tasks.settings.get(setting)
         }
@@ -632,7 +632,7 @@ impl Cx<'_> {
     }
 
     fn cred(&self) -> Cred {
-        self.proc().cred
+        self.proc().cred.clone()
     }
 
     /// The credentials file access is checked with; see [`Cred::for_files`].

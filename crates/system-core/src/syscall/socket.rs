@@ -10,16 +10,16 @@ use crate::abi::{Cloexec, DirFd, Errno, Fd, OpenFlags, SizedOut, Timespec, open,
 use crate::file::{FileKind, OpenFile};
 use crate::host::PortEvent;
 use crate::socket::addr::{
-    SockAddr, UnixAddr, UnixTarget, canonical, family_of, is_loopback, parse_unix, parse_v4,
-    parse_v6,
+    SockAddr, UnixAddr, UnixTarget, canonical, family_of, parse_unix, parse_v4, parse_v6,
 };
 use crate::socket::conn::{self, proto, v6};
 use crate::socket::net::{BindRequest, Proto};
-use crate::socket::netif::{self, RELAY_V4, RELAY_V6};
+use crate::socket::netif::{self, RELAY_V4, RELAY_V6, Route};
 use crate::socket::{
     Domain, Kind, Link, Listener, Pending, Phase, SEND_SHUTDOWN, SHUTDOWN_MASK, Socket, SocketRef,
     Ucred,
 };
+use crate::task::caps::cap;
 use crate::task::settings::Setting;
 use crate::vfs::{FileType, Follow, Kind as NodeKind, MAY_WRITE, Vfs, Vnode};
 use crate::wait::{Resume, WaitKey};
@@ -52,10 +52,16 @@ impl Cx<'_> {
     fn new_socket(&mut self, domain: Domain, kind: Kind, protocol: u32) -> SocketRef {
         let id = self.new_file_id();
         let now = self.now();
-        let ino = self.vfs.new_socket_inode(self.fs_cred(), now);
+        let ino = self.vfs.new_socket_inode(&self.fs_cred(), now);
         let ucred = self.ucred();
         Rc::new(RefCell::new(Socket::new(
-            id, ino, domain, kind, protocol, ucred,
+            id,
+            ino,
+            domain,
+            kind,
+            protocol,
+            ucred,
+            Rc::clone(&self.me().ns.net),
         )))
     }
 
@@ -66,6 +72,7 @@ impl Cx<'_> {
             let mut c = child.borrow_mut();
             c.opts = listener.opts;
             c.cred = listener.cred;
+            c.ns = Rc::clone(&listener.ns);
             c.local.clone_from(&listener.local);
         }
         child
@@ -204,6 +211,10 @@ impl Cx<'_> {
             }
             Domain::Inet | Domain::Inet6 => {
                 let addr = bind_addr(domain, addr, sock.borrow().opts.v6only)?;
+                let any = addr.ip().is_unspecified() || mapped_any(addr.ip());
+                if !any && !sock.borrow().ns.has(canonical(addr).ip()) {
+                    return Err(Errno::EADDRNOTAVAIL);
+                }
                 self.bind_inet(&sock, addr)?;
                 sock.borrow_mut().port_locked = true;
                 Ok(0)
@@ -229,6 +240,7 @@ impl Cx<'_> {
 
     fn bind_request(&self, sock: &Socket, addr: SocketAddr) -> BindRequest {
         BindRequest {
+            ns: sock.ns.ino,
             proto: proto(sock),
             addr,
             v6only: sock.opts.v6only,
@@ -284,7 +296,7 @@ impl Cx<'_> {
                 let cred = self.fs_cred();
                 let inode =
                     self.vfs
-                        .create(dir, name.to_vec(), NodeKind::Socket, perm, cred, now)?;
+                        .create(dir, name.to_vec(), NodeKind::Socket, perm, &cred, now)?;
                 // One name, by whichever mount of its filesystem it is reached.
                 self.net.bind_unix_path(self.vfs.canon(inode), sock);
                 let mut s = sock.borrow_mut();
@@ -348,7 +360,10 @@ impl Cx<'_> {
             backlog,
             ..Listener::default()
         });
-        if let Some(addr) = s.local.as_ref().and_then(SockAddr::inet) {
+        // What listens in another namespace is not reached from the host.
+        if let Some(addr) = s.local.as_ref().and_then(SockAddr::inet)
+            && s.ns.is_boot()
+        {
             self.host.port_event(PortEvent {
                 addr,
                 pid: self.pid,
@@ -366,7 +381,7 @@ impl Cx<'_> {
             return false;
         };
         self.net
-            .listeners()
+            .listeners(s.ns.ino)
             .into_iter()
             .filter(|(_, other)| !Rc::ptr_eq(other, sock))
             .any(|(bound, other)| {
@@ -504,11 +519,16 @@ impl Cx<'_> {
         let domain = sock.borrow().domain;
         let dest = connect_addr(domain, addr, sock.borrow().opts.v6only)?;
         let dest = loopback_default(dest);
-        if !is_loopback(dest.ip()) {
-            return self.connect_relay(sock, dest, nonblock);
-        }
-        self.source_bind(sock, dest)?;
-        let listener = self.net.find(Proto::Tcp, dest, |other| other.listening());
+        let from = Rc::clone(&sock.borrow().ns);
+        let (ns, source) = match from.route(canonical(dest).ip())? {
+            Route::Outside => return self.connect_relay(sock, dest, nonblock),
+            Route::Here(source) => (from, source),
+            Route::There(ns, source) => (ns, source),
+        };
+        self.source_bind(sock, source)?;
+        let listener = self
+            .net
+            .find(ns.ino, Proto::Tcp, dest, |other| other.listening());
         {
             let mut s = sock.borrow_mut();
             s.remote = Some(SockAddr::Inet(dest));
@@ -606,15 +626,11 @@ impl Cx<'_> {
         }
     }
 
-    /// Binds the source of a connection to `dest` if the socket has no port yet, and names
-    /// the loopback address it will use.
-    fn source_bind(&mut self, sock: &SocketRef, dest: SocketAddr) -> Result<(), Errno> {
+    /// Binds the source of a connection if the socket has no port yet, and names the address
+    /// it will use: `source`, unless it is bound to another.
+    fn source_bind(&mut self, sock: &SocketRef, source: IpAddr) -> Result<(), Errno> {
         let local = sock.borrow().local.as_ref().and_then(SockAddr::inet);
-        let source_ip = match (canonical(dest).ip(), sock.borrow().domain) {
-            (IpAddr::V4(_), Domain::Inet6) => IpAddr::V6(Ipv4Addr::LOCALHOST.to_ipv6_mapped()),
-            (IpAddr::V4(_), _) => IpAddr::V4(Ipv4Addr::LOCALHOST),
-            (IpAddr::V6(_), _) => IpAddr::V6(Ipv6Addr::LOCALHOST),
-        };
+        let source_ip = as_named(source, sock.borrow().domain);
         match local.filter(|_| sock.borrow().bound) {
             Some(local) => {
                 let ip = if local.ip().is_unspecified() {
@@ -662,10 +678,12 @@ impl Cx<'_> {
     fn connect_udp(&mut self, sock: &SocketRef, addr: &[u8]) -> SysResult {
         let domain = sock.borrow().domain;
         let dest = loopback_default(connect_addr(domain, addr, sock.borrow().opts.v6only)?);
-        if !is_loopback(dest.ip()) {
+        let ns = Rc::clone(&sock.borrow().ns);
+        let (Route::Here(source) | Route::There(_, source)) = ns.route(canonical(dest).ip())?
+        else {
             return Err(Errno::ENETUNREACH);
-        }
-        self.source_bind(sock, dest)?;
+        };
+        self.source_bind(sock, source)?;
         let mut s = sock.borrow_mut();
         s.remote = Some(SockAddr::Inet(dest));
         s.error = None;
@@ -694,7 +712,8 @@ impl Cx<'_> {
             }
             UnixAddr::Abstract(_) | UnixAddr::Unnamed => None,
         };
-        let target = self.net.unix(inode, &name).ok_or(Errno::ECONNREFUSED)?;
+        let ns = self.me().ns.net.ino;
+        let target = self.net.unix(ns, inode, &name).ok_or(Errno::ECONNREFUSED)?;
         Ok((target, name))
     }
 
@@ -944,7 +963,7 @@ impl Cx<'_> {
         0
     }
 
-    /// `nuriteo_netdevice`: a `SIOCGIF` request of `ioctl`, which any socket takes.
+    /// `nuriteo_netdevice`: a `SIOCGIF` or `SIOCSIF` request of `ioctl`, which any socket takes.
     pub(super) fn netdevice(
         &mut self,
         fd: Fd,
@@ -953,11 +972,13 @@ impl Cx<'_> {
         index: u32,
         out: &mut [u8],
     ) -> SysResult {
-        self.socket_of(fd).map_err(|errno| match errno {
+        let (_, sock) = self.socket_of(fd).map_err(|errno| match errno {
             Errno::ENOTSOCK => Errno::ENOTTY,
             other => other,
         })?;
-        let answer = netif::request(request, name, index)?;
+        let ns = Rc::clone(&sock.borrow().ns);
+        let able = self.cred().can_in(&ns.owner, cap::NET_ADMIN);
+        let answer = netif::request(&ns, request, name, index, able)?;
         let whole = out.len().min(answer.len()) / netif::IFREQ * netif::IFREQ;
         out[..whole].copy_from_slice(&answer[..whole]);
         Ok(count(whole))
@@ -991,6 +1012,14 @@ impl Cx<'_> {
     }
 }
 
+/// The address `ip` as a socket of `domain` names it: an IPv6 one maps what is IPv4.
+pub(super) fn as_named(ip: IpAddr, domain: Domain) -> IpAddr {
+    match ip {
+        IpAddr::V4(ip) if domain == Domain::Inet6 => IpAddr::V6(ip.to_ipv6_mapped()),
+        ip => ip,
+    }
+}
+
 /// A `sockaddr_nl`, as `netlink_bind` and `netlink_connect` check one.
 pub(super) fn netlink_addr(bytes: &[u8]) -> Result<SockAddr, Errno> {
     if bytes.len() < SOCKADDR_NL || family_of(bytes) != Some(so::AF_NETLINK) {
@@ -1018,8 +1047,8 @@ fn unbound(domain: Domain) -> SockAddr {
     }
 }
 
-/// The address `bind` takes, as `inet_bind_sk` and `inet6_bind_sk` check it: only local
-/// addresses, and IPv4-mapped ones only on dual-stack sockets.
+/// The address `bind` takes, as `inet_bind_sk` and `inet6_bind_sk` check its form: an
+/// IPv4-mapped one only on a dual-stack socket.
 fn bind_addr(domain: Domain, bytes: &[u8], v6only: bool) -> Result<SocketAddr, Errno> {
     let addr = match domain {
         Domain::Inet => {
@@ -1043,9 +1072,6 @@ fn bind_addr(domain: Domain, bytes: &[u8], v6only: bool) -> Result<SocketAddr, E
         }
         Domain::Unix | Domain::Netlink => unreachable!("these sockets bind by name"),
     };
-    if !addr.ip().is_unspecified() && !is_loopback(addr.ip()) && !mapped_any(addr.ip()) {
-        return Err(Errno::EADDRNOTAVAIL);
-    }
     Ok(addr)
 }
 

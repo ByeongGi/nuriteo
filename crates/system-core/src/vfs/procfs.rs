@@ -8,9 +8,9 @@ use super::cgroupfs::CgFile;
 use super::{Attr, Backing, DevNumber, DirEntry, FileType, Fs, Link, PTS_MAJOR, Walker};
 use crate::abi::{Errno, Timespec, rlimit, statfs};
 use crate::identity;
-use crate::task::cgroup;
 use crate::task::settings::Setting;
 use crate::task::signal::{Handler, NSIG, SigSet, Signal};
+use crate::task::userns::IdKind;
 use crate::task::{Cred, Life, Pid, Process, Task, TaskId};
 
 /// A node under `/proc`.
@@ -27,6 +27,9 @@ pub(crate) enum ProcNode {
     Fixed(Fixed),
     /// A directory or a file of a control group, under `/sys/fs/cgroup`.
     Cgroup(u32, CgFile),
+    /// The directory of a network interface of the reader's namespace under
+    /// `/sys/class/net`, by its index, for 0; and the files in it from 1.
+    Interface(u32, u8),
 }
 
 /// What a file that is always there says.
@@ -52,6 +55,7 @@ enum FixedFile {
     /// The id given last, which can be set for the next to follow.
     NsLastPid,
     /// Whether the kernel is in a state its makers do not vouch for: it never is.
+    Overflow,
     Tainted,
     /// The objects of System V IPC, which the opener lists: it has them.
     SysvIpc(SysvIpc),
@@ -59,12 +63,17 @@ enum FixedFile {
     Cpus,
 }
 
-/// What a file under `/proc/sys` that can be written changes.
+/// What a file under `/proc` that can be written changes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Change {
     Settings(&'static [Setting]),
     UtsName(usize),
     LastPid,
+    /// A map of the user namespace of a process, and whether `setgroups` is allowed there.
+    IdMap(Pid, IdKind),
+    Setgroups(Pid),
+    /// The clocks of the time namespace the children of a process start in.
+    Clocks(Pid),
 }
 
 /// The files of `/proc/sysvipc`.
@@ -163,6 +172,8 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
     ("/proc/sys/kernel/ns_last_pid", Some(FixedFile::NsLastPid)),
     ("/proc/sys/kernel/osrelease", Some(FixedFile::Osrelease)),
     ("/proc/sys/kernel/ostype", Some(FixedFile::Ostype)),
+    ("/proc/sys/kernel/overflowgid", Some(FixedFile::Overflow)),
+    ("/proc/sys/kernel/overflowuid", Some(FixedFile::Overflow)),
     (
         "/proc/sys/kernel/pid_max",
         Some(FixedFile::Settings(&[Setting::PidMax])),
@@ -215,11 +226,46 @@ const FIXED: &[(&str, Option<FixedFile>)] = &[
             Setting::PortLast,
         ])),
     ),
+    ("/proc/sys/user", None),
+    (
+        "/proc/sys/user/max_cgroup_namespaces",
+        Some(FixedFile::Settings(&[Setting::MaxCgroupNs])),
+    ),
+    (
+        "/proc/sys/user/max_ipc_namespaces",
+        Some(FixedFile::Settings(&[Setting::MaxIpcNs])),
+    ),
+    (
+        "/proc/sys/user/max_mnt_namespaces",
+        Some(FixedFile::Settings(&[Setting::MaxMntNs])),
+    ),
+    (
+        "/proc/sys/user/max_net_namespaces",
+        Some(FixedFile::Settings(&[Setting::MaxNetNs])),
+    ),
+    (
+        "/proc/sys/user/max_pid_namespaces",
+        Some(FixedFile::Settings(&[Setting::MaxPidNs])),
+    ),
+    (
+        "/proc/sys/user/max_time_namespaces",
+        Some(FixedFile::Settings(&[Setting::MaxTimeNs])),
+    ),
+    (
+        "/proc/sys/user/max_user_namespaces",
+        Some(FixedFile::Settings(&[Setting::MaxUserNs])),
+    ),
+    (
+        "/proc/sys/user/max_uts_namespaces",
+        Some(FixedFile::Settings(&[Setting::MaxUtsNs])),
+    ),
     ("/proc/sysvipc", None),
     ("/proc/sysvipc/msg", Some(FixedFile::SysvIpc(SysvIpc::Msg))),
     ("/proc/sysvipc/sem", Some(FixedFile::SysvIpc(SysvIpc::Sem))),
     ("/proc/sysvipc/shm", Some(FixedFile::SysvIpc(SysvIpc::Shm))),
     (SYS, None),
+    ("/sys/class", None),
+    (NET_AT, None),
     ("/sys/devices", None),
     ("/sys/devices/system", None),
     ("/sys/devices/system/cpu", None),
@@ -234,6 +280,22 @@ pub(crate) const ENTROPY_BITS: i32 = 256;
 
 /// The directory the tree of control groups is in, and its name there.
 const CGROUP_AT: (&str, &[u8]) = ("/sys/fs", b"cgroup");
+
+/// The directory of the network interfaces, and what there is to read of each.
+const NET_AT: &str = "/sys/class/net";
+const INTERFACE_FILES: [&str; 11] = [
+    "address",
+    "broadcast",
+    "carrier",
+    "flags",
+    "ifindex",
+    "iflink",
+    "mtu",
+    "operstate",
+    "tx_queue_len",
+    "type",
+    "uevent",
+];
 
 const PROC: &str = "/proc";
 const SYS: &str = "/sys";
@@ -351,6 +413,14 @@ pub(crate) enum PidNode {
     Status,
     /// `cgroup`: the control group the process is in.
     Cgroup,
+    /// The maps of the user namespace the process is in, and whether `setgroups` is allowed
+    /// there.
+    UidMap,
+    GidMap,
+    ProjidMap,
+    Setgroups,
+    /// `timens_offsets`: the clocks of the time namespace its children start in.
+    TimensOffsets,
     /// `task`: a directory for each thread.
     Tasks,
     /// A file of a thread's directory, or the directory itself.
@@ -377,7 +447,7 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 17] = [
+const PID_ENTRIES: [(&[u8], PidNode); 22] = [
     (b"auxv", PidNode::Auxv),
     (b"cgroup", PidNode::Cgroup),
     (b"cmdline", PidNode::Cmdline),
@@ -386,15 +456,20 @@ const PID_ENTRIES: [(&[u8], PidNode); 17] = [
     (b"environ", PidNode::Environ),
     (b"exe", PidNode::Exe),
     (b"fd", PidNode::Fds),
+    (b"gid_map", PidNode::GidMap),
     (b"maps", PidNode::Maps),
     (b"mounts", PidNode::Mounts),
     (b"ns", PidNode::Ns),
+    (b"projid_map", PidNode::ProjidMap),
+    (b"setgroups", PidNode::Setgroups),
     (b"smaps", PidNode::Smaps),
     (b"stat", PidNode::Stat),
     (b"statm", PidNode::Statm),
     (b"status", PidNode::Status),
     (b"task", PidNode::Tasks),
+    (b"timens_offsets", PidNode::TimensOffsets),
     (b"timerslack_ns", PidNode::Timerslack),
+    (b"uid_map", PidNode::UidMap),
 ];
 
 /// Linux `USER_HZ`: the tick rate `/proc` reports times in.
@@ -505,6 +580,8 @@ impl ProcNode {
                 Self::Fixed(Fixed::at(CGROUP_AT.0).expect("it is listed"))
             }
             Self::Cgroup(group, _) => Self::Cgroup(group, CgFile::Dir),
+            Self::Interface(_, 0) => Self::Fixed(Fixed::at(NET_AT).expect("it is listed")),
+            Self::Interface(index, _) => Self::Interface(index, 0),
         }
     }
 
@@ -538,8 +615,15 @@ impl ProcNode {
         }
     }
 
-    /// What a write to this file under `/proc/sys` changes; `None` for one that takes none.
+    /// What a write to this file changes; `None` for one that takes none.
     pub(crate) fn changes(self) -> Option<Change> {
+        match self {
+            Self::Pid(pid, PidNode::UidMap) => return Some(Change::IdMap(pid, IdKind::User)),
+            Self::Pid(pid, PidNode::GidMap) => return Some(Change::IdMap(pid, IdKind::Group)),
+            Self::Pid(pid, PidNode::Setgroups) => return Some(Change::Setgroups(pid)),
+            Self::Pid(pid, PidNode::TimensOffsets) => return Some(Change::Clocks(pid)),
+            _ => {}
+        }
         let Self::Fixed(fixed) = self else {
             return None;
         };
@@ -563,6 +647,9 @@ impl ProcNode {
                 .expect("every info file is listed"),
             Self::Fixed(fixed) => Fixed::split(fixed.path()).1.as_bytes().to_vec(),
             Self::Cgroup(_, file) => file.name().as_bytes().to_vec(),
+            // The name of its directory is known to its namespace; see [`Walker::proc_name`].
+            Self::Interface(_, 0) => Vec::new(),
+            Self::Interface(_, file) => INTERFACE_FILES[usize::from(file) - 1].as_bytes().to_vec(),
             Self::Pid(pid, PidNode::Dir) => pid.as_u32().to_string().into_bytes(),
             Self::Pid(_, PidNode::Fd(fd)) => fd.to_string().into_bytes(),
             Self::Pid(_, PidNode::NsLink(kind)) => kind.entry().as_bytes().to_vec(),
@@ -594,6 +681,8 @@ impl ProcNode {
             Self::Fixed(fixed) if fixed.file().is_none() => FileType::Directory,
             Self::Fixed(_) => FileType::Regular,
             Self::Cgroup(_, file) => file.kind(),
+            Self::Interface(_, 0) => FileType::Directory,
+            Self::Interface(..) => FileType::Regular,
             Self::SelfLink
             | Self::MountsLink
             | Self::Pid(_, PidNode::Cwd | PidNode::Exe | PidNode::Fd(_) | PidNode::NsLink(_)) => {
@@ -614,6 +703,11 @@ impl ProcNode {
                 | PidNode::Timerslack
                 | PidNode::Status
                 | PidNode::Cgroup
+                | PidNode::UidMap
+                | PidNode::GidMap
+                | PidNode::ProjidMap
+                | PidNode::Setgroups
+                | PidNode::TimensOffsets
                 | PidNode::Task(_, TaskFile::Comm | TaskFile::Stat),
             ) => FileType::Regular,
         }
@@ -634,6 +728,7 @@ impl ProcNode {
             Self::MountsLink => 3,
             Self::Info(info) => 4 + info as u64,
             Self::Fixed(fixed) => 0x1000 + u64::from(fixed.0),
+            Self::Interface(index, file) => 0x1000_0000 + (u64::from(index) << 8) + u64::from(file),
             Self::Cgroup(group, file) => 0x2000_0000 + (u64::from(group) << 8) + file.ordinal(),
             Self::Pid(pid, node) => {
                 let tag = match node {
@@ -671,6 +766,11 @@ impl PidNode {
             Self::Timerslack => 0x102,
             Self::Ns => 14,
             Self::Cgroup => 15,
+            Self::UidMap => 0x104,
+            Self::GidMap => 0x105,
+            Self::ProjidMap => 0x106,
+            Self::Setgroups => 0x107,
+            Self::TimensOffsets => 0x108,
             Self::Tasks => 0x100,
             Self::Task(..) => 0x101,
             Self::NsLink(kind) => 16 + kind as u64,
@@ -700,6 +800,12 @@ impl Walker<'_> {
     pub(super) fn proc_name(&self, node: ProcNode) -> Vec<u8> {
         match node {
             ProcNode::Cgroup(group, CgFile::Dir) => self.cg_name(group),
+            ProcNode::Interface(index, 0) => self
+                .own_net()
+                .interfaces()
+                .iter()
+                .find(|known| known.index == index)
+                .map_or_else(Vec::new, |known| known.name.clone().into_bytes()),
             // A process by the number the reader knows it by.
             ProcNode::Pid(pid, PidNode::Dir) => {
                 self.viewer().number(pid.as_u32()).to_string().into_bytes()
@@ -717,6 +823,26 @@ impl Walker<'_> {
             .get(self.pid)
             .or_else(|| self.tasks.get(Pid::INIT));
         Rc::clone(&reader.expect("init lives").pid_ns)
+    }
+
+    /// The network namespace of the reader, whose interfaces `/proc/net` and `/sys/class/net`
+    /// show.
+    fn own_net(&self) -> Rc<crate::socket::netif::NetNs> {
+        Rc::clone(&self.tasks.spaces_of(self.pid).net)
+    }
+
+    /// Whether the reader is in a namespace that the value under `/proc/sys` is of, or above
+    /// it, so that its root may change it: one of the IPC namespace, or the last pid of the
+    /// PID namespace. The other values are the machine's.
+    pub(super) fn owns_setting(&self, node: ProcNode) -> bool {
+        let of = match node.changes() {
+            Some(Change::Settings(settings)) if settings.iter().all(|one| one.of_ipc()) => {
+                self.tasks.spaces_of(self.pid).ipc.owner.clone()
+            }
+            Some(Change::LastPid) => self.viewer().owner.clone(),
+            _ => crate::task::userns::UserNsRef::BOOT,
+        };
+        self.cred.user_ns.holds(&of)
     }
 
     /// The inode number of `node`: another for each process that has an id in turn. Its number
@@ -739,12 +865,15 @@ impl Walker<'_> {
 
     pub(super) fn proc_attr(&self, node: ProcNode) -> Attr {
         let owner = match node {
-            ProcNode::Pid(pid, _) => self.process(pid).map_or(Cred::ROOT, |process| process.cred),
+            ProcNode::Pid(pid, _) => self
+                .process(pid)
+                .map_or(Cred::ROOT, |process| process.cred.clone()),
             ProcNode::Root
             | ProcNode::SelfLink
             | ProcNode::MountsLink
             | ProcNode::Info(_)
             | ProcNode::Fixed(_)
+            | ProcNode::Interface(..)
             | ProcNode::Cgroup(..) => Cred::ROOT,
         };
         let kind = node.kind();
@@ -757,6 +886,16 @@ impl Walker<'_> {
             ProcNode::Fixed(_) if node.changes().is_some() => 0o644,
             ProcNode::Fixed(_) => 0o444,
             ProcNode::Cgroup(_, file) => file.perm(),
+            ProcNode::Interface(_, 0) => 0o755,
+            ProcNode::Interface(..) => 0o444,
+            ProcNode::Pid(
+                _,
+                PidNode::UidMap
+                | PidNode::GidMap
+                | PidNode::ProjidMap
+                | PidNode::Setgroups
+                | PidNode::TimensOffsets,
+            ) => 0o644,
             ProcNode::SelfLink
             | ProcNode::MountsLink
             | ProcNode::Pid(_, PidNode::Cwd | PidNode::Exe | PidNode::NsLink(_)) => 0o777,
@@ -873,12 +1012,25 @@ impl Walker<'_> {
                 .map(|(_, file)| ProcNode::Pid(pid, PidNode::Task(id, *file))),
             ProcNode::Fixed(fixed) if fixed.file().is_none() => {
                 if (fixed.path(), name) == CGROUP_AT {
-                    return Some(ProcNode::Cgroup(cgroup::ROOT, CgFile::Dir));
+                    return Some(ProcNode::Cgroup(self.cg_root(), CgFile::Dir));
+                }
+                if fixed.path() == NET_AT {
+                    let interfaces = self.own_net().interfaces();
+                    let found = interfaces
+                        .iter()
+                        .find(|interface| interface.name.as_bytes() == name)?;
+                    return Some(ProcNode::Interface(found.index, 0));
                 }
                 Fixed::child(fixed.path(), name).map(ProcNode::Fixed)
             }
             ProcNode::Cgroup(group, CgFile::Dir) => self.cg_entry(group, name),
-            ProcNode::Cgroup(..) => None,
+            ProcNode::Interface(index, 0) => {
+                let file = INTERFACE_FILES
+                    .iter()
+                    .position(|known| known.as_bytes() == name)?;
+                Some(ProcNode::Interface(index, file as u8 + 1))
+            }
+            ProcNode::Cgroup(..) | ProcNode::Interface(..) => None,
             ProcNode::SelfLink
             | ProcNode::MountsLink
             | ProcNode::Info(_)
@@ -947,16 +1099,32 @@ impl Walker<'_> {
                 .map(|(_, file)| entry(ProcNode::Pid(pid, PidNode::Task(id, *file))))
                 .collect(),
             ProcNode::Fixed(fixed) if fixed.file().is_none() => {
-                let tree = ProcNode::Cgroup(cgroup::ROOT, CgFile::Dir);
+                let tree = ProcNode::Cgroup(self.cg_root(), CgFile::Dir);
                 let tree = (fixed.path() == CGROUP_AT.0).then_some(tree);
+                let interfaces = if fixed.path() == NET_AT {
+                    self.own_net().interfaces()
+                } else {
+                    Vec::new()
+                };
+                let interfaces: Vec<DirEntry> = interfaces
+                    .iter()
+                    .map(|interface| DirEntry {
+                        name: interface.name.clone().into_bytes(),
+                        ..entry(ProcNode::Interface(interface.index, 0))
+                    })
+                    .collect();
                 Fixed::children(fixed.path())
                     .map(ProcNode::Fixed)
                     .chain(tree)
                     .map(entry)
+                    .chain(interfaces)
                     .collect()
             }
             ProcNode::Cgroup(group, CgFile::Dir) => self.cg_list(group),
-            ProcNode::Cgroup(..) => Vec::new(),
+            ProcNode::Interface(index, 0) => (1..=INTERFACE_FILES.len())
+                .map(|file| entry(ProcNode::Interface(index, file as u8)))
+                .collect(),
+            ProcNode::Cgroup(..) | ProcNode::Interface(..) => Vec::new(),
             ProcNode::SelfLink
             | ProcNode::MountsLink
             | ProcNode::Info(_)
@@ -977,6 +1145,7 @@ impl Walker<'_> {
                 | ProcNode::Info(_)
                 | ProcNode::Pid(_, _)
                 | ProcNode::Fixed(_)
+                | ProcNode::Interface(..)
                 | ProcNode::Cgroup(..) => None,
             };
         };
@@ -992,19 +1161,26 @@ impl Walker<'_> {
                 .and_then(|process| process.fds.get(crate::abi::Fd::new(fd)).ok())
                 .map(|entry| Link::Jump(entry.file.kind.vnode())),
             // A process that ended is in no namespace.
-            PidNode::NsLink(kind) => process.filter(|process| !process.is_zombie()).map(|_| {
-                let ino = match kind {
-                    super::NsKind::Uts => self.tasks.uts_of(pid).ino,
-                    super::NsKind::Ipc => self.tasks.ipc_of(pid).ino,
-                    super::NsKind::Mnt => self.process(pid).map_or(0, |process| process.mnt.ino),
-                    super::NsKind::Pid => self.process(pid).map_or(0, |process| process.pid_ns.ino),
-                    super::NsKind::PidForChildren => self
-                        .process(pid)
-                        .map_or(0, |process| process.pid_ns_children.ino),
-                    other => other.boot_ino(),
-                };
-                Link::Jump(super::Vnode::Anon(super::AnonNode::Ns(kind.of(), ino)))
-            }),
+            PidNode::NsLink(kind) => {
+                process
+                    .filter(|process| !process.is_zombie())
+                    .map(|process| {
+                        let spaces = self.tasks.spaces_of(pid);
+                        let ino = match kind {
+                            super::NsKind::Uts => spaces.uts.ino,
+                            super::NsKind::Ipc => spaces.ipc.ino,
+                            super::NsKind::Net => spaces.net.ino,
+                            super::NsKind::Cgroup => spaces.cgroup.ino,
+                            super::NsKind::Time => spaces.time.ino,
+                            super::NsKind::TimeForChildren => spaces.time_children.ino,
+                            super::NsKind::Mnt => process.mnt.ino,
+                            super::NsKind::Pid => process.pid_ns.ino,
+                            super::NsKind::PidForChildren => process.pid_ns_children.ino,
+                            super::NsKind::User => process.cred.user_ns.ino(),
+                        };
+                        Link::Jump(super::Vnode::Anon(super::AnonNode::Ns(kind.of(), ino)))
+                    })
+            }
             PidNode::Dir
             | PidNode::Ns
             | PidNode::Cmdline
@@ -1021,6 +1197,11 @@ impl Walker<'_> {
             | PidNode::Cgroup
             | PidNode::Tasks
             | PidNode::Task(..)
+            | PidNode::UidMap
+            | PidNode::GidMap
+            | PidNode::ProjidMap
+            | PidNode::Setgroups
+            | PidNode::TimensOffsets
             | PidNode::Status => return None,
         };
         Some(link.ok_or(Errno::ENOENT))
@@ -1066,8 +1247,34 @@ impl Walker<'_> {
                     PidNode::Statm => self.facts(process, info).statm().into_bytes(),
                     PidNode::Status => self.facts(process, info).status().into_bytes(),
                     PidNode::Cgroup => {
-                        let path = self.tasks.cgroups.path(process.cgroup);
+                        let path = self.tasks.cgroups.path(process.cgroup, self.cg_root());
                         [b"0::".as_slice(), &path, b"\n"].concat()
+                    }
+                    PidNode::UidMap => {
+                        let of = &process.cred.user_ns;
+                        of.map_text(IdKind::User, &self.cred.user_ns).into_bytes()
+                    }
+                    PidNode::GidMap => {
+                        let of = &process.cred.user_ns;
+                        of.map_text(IdKind::Group, &self.cred.user_ns).into_bytes()
+                    }
+                    // No file here is of a project.
+                    PidNode::ProjidMap if process.cred.user_ns.is_boot() => {
+                        b"         0          0 4294967295\n".to_vec()
+                    }
+                    PidNode::ProjidMap => Vec::new(),
+                    PidNode::Setgroups if process.cred.user_ns.may_setgroups() => {
+                        b"allow\n".to_vec()
+                    }
+                    PidNode::Setgroups => b"deny\n".to_vec(),
+                    PidNode::TimensOffsets => {
+                        let ns = &self.tasks.spaces_of(pid).time_children;
+                        let line = |name: &str, by: Timespec| {
+                            format!("{name:<10} {:>10} {:>9}\n", by.tv_sec, by.tv_nsec)
+                        };
+                        let lines = line("monotonic", ns.monotonic.get())
+                            + &line("boottime", ns.boottime.get());
+                        lines.into_bytes()
                     }
                     PidNode::Timerslack => {
                         // Of the main thread, as its `/proc/<pid>` is.
@@ -1110,6 +1317,17 @@ impl Walker<'_> {
             }),
             ProcNode::Fixed(fixed) => self.fixed_content(fixed, info),
             ProcNode::Cgroup(group, file) => self.cg_content(group, file, info.uptime),
+            ProcNode::Interface(index, file) => {
+                let interfaces = self.own_net().interfaces();
+                let found = interfaces.iter().find(|known| known.index == index);
+                let name = usize::from(file)
+                    .checked_sub(1)
+                    .map(|at| INTERFACE_FILES[at]);
+                found
+                    .zip(name)
+                    .and_then(|(found, name)| found.attribute(name))
+                    .map_or_else(Vec::new, |text| (text + "\n").into_bytes())
+            }
             ProcNode::Root | ProcNode::SelfLink | ProcNode::MountsLink => Vec::new(),
         }
     }
@@ -1129,7 +1347,7 @@ impl Walker<'_> {
                 .chain(["ext3", "ext2", "ext4"].map(|name| format!("\t{name}\n")))
                 .flat_map(String::into_bytes)
                 .collect(),
-            Some(FixedFile::NetDev) => net_dev(),
+            Some(FixedFile::NetDev) => net_dev(&self.own_net()),
             Some(FixedFile::Settings(settings)) => {
                 let values: Vec<String> = settings
                     .iter()
@@ -1138,7 +1356,7 @@ impl Walker<'_> {
                 line(&values.join("	"))
             }
             Some(FixedFile::UtsName(which)) => {
-                name(&self.tasks.uts_of(self.pid).names.borrow()[which])
+                name(&self.tasks.spaces_of(self.pid).uts.names.borrow()[which])
             }
             Some(FixedFile::FileNr) => {
                 let most = self.tasks.settings.get(Setting::FileMax);
@@ -1151,6 +1369,7 @@ impl Walker<'_> {
             Some(FixedFile::Osrelease) => line(&identity::RELEASE),
             Some(FixedFile::Ostype) => line(&identity::SYSNAME),
             Some(FixedFile::Version) => line(&identity::VERSION),
+            Some(FixedFile::Overflow) => line(&crate::task::userns::OVERFLOW),
             Some(FixedFile::Tainted) => line(&0),
             Some(FixedFile::Cpus) if info.cpus <= 1 => b"0\n".to_vec(),
             Some(FixedFile::Cpus) => format!("0-{}\n", info.cpus - 1).into_bytes(),
@@ -1206,6 +1425,7 @@ impl Walker<'_> {
             queued,
             cpus: info.cpus,
             viewer: self.viewer(),
+            users: self.cred.user_ns.clone(),
         }
     }
 }
@@ -1272,6 +1492,8 @@ struct Facts<'a> {
     cpus: u32,
     /// The PID namespace of the reader, by whose numbers the processes are named.
     viewer: Rc<crate::task::ns::PidNs>,
+    /// And the user namespace, by whose the users are.
+    users: crate::task::userns::UserNsRef,
 }
 
 impl Facts<'_> {
@@ -1445,7 +1667,7 @@ impl Facts<'_> {
     fn status(&self) -> String {
         let process = self.process;
         let pid = self.seen(process.pid);
-        let cred = process.cred;
+        let cred = &process.cred;
         let caps = cred.caps;
         let mut out = String::new();
         let mut line = |key: &str, value: &dyn std::fmt::Display| {
@@ -1465,17 +1687,15 @@ impl Facts<'_> {
             "TracerPid",
             &self.tracer.map_or(0, |tracer| self.seen(tracer)),
         );
-        let (uid, gid) = (cred.uid, cred.gid);
-        line(
-            "Uid",
-            &format!("{}\t{uid}\t{}\t{uid}", cred.ruid, cred.suid),
-        );
-        line(
-            "Gid",
-            &format!("{}\t{gid}\t{}\t{gid}", cred.rgid, cred.sgid),
-        );
+        let uids = [cred.ruid, cred.uid, cred.suid, cred.fsuid];
+        let gids = [cred.rgid, cred.gid, cred.sgid, cred.fsgid];
+        let uids = uids.map(|id| self.users.uid(id).to_string());
+        let gids = gids.map(|id| self.users.gid(id).to_string());
+        line("Uid", &uids.join("\t"));
+        line("Gid", &gids.join("\t"));
         line("FDSize", &self.fd_size());
-        let groups: Vec<String> = cred.groups.as_slice().iter().map(u32::to_string).collect();
+        let groups = cred.groups.as_slice().iter();
+        let groups: Vec<String> = groups.map(|id| self.users.gid(*id).to_string()).collect();
         line("Groups", &format!("{} ", groups.join(" ")));
         line("NStgid", &self.nested(process.pid));
         line("NSpid", &self.nested(process.pid));
@@ -1642,13 +1862,13 @@ fn meminfo(info: &SystemInfo) -> Vec<u8> {
 }
 
 /// `/proc/net/dev`: the interfaces and their counters, which the kernel does not keep.
-fn net_dev() -> Vec<u8> {
+fn net_dev(ns: &crate::socket::netif::NetNs) -> Vec<u8> {
     let mut out = String::from(
         "Inter-|   Receive                                                |  Transmit\n \
          face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs \
          drop fifo colls carrier compressed\n",
     );
-    for interface in &crate::socket::netif::INTERFACES {
+    for interface in ns.interfaces() {
         writeln!(
             out,
             "{:>6}: {:7} {:7} {:4} {:4} {:4} {:5} {:10} {:9} {:8} {:7} {:4} {:4} {:4} {:5} {:7} {:10}",

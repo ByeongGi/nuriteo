@@ -187,7 +187,7 @@ impl Cx<'_> {
             return Err(Errno::EPERM);
         }
         // A file is not given to run as a group its owner is not in.
-        let foreign = !cred.in_group(meta.gid) && !cred.can(cap::FSETID);
+        let foreign = !cred.in_group(meta.gid) && !cred.can_over(meta.uid, meta.gid, cap::FSETID);
         let perm = if foreign {
             mode.bits() & !mode::S_ISGID
         } else {
@@ -208,7 +208,7 @@ impl Cx<'_> {
         let cred = self.fs_cred();
         let meta = self.meta(node)?;
         // Root gives a file to anyone; an owner keeps it and moves it among its own groups.
-        let root = cred.can(cap::CHOWN);
+        let root = cred.can_over(meta.uid, meta.gid, cap::CHOWN);
         let is_owner = cred.owns(meta.uid);
         if owner.is_some_and(|uid| !root && (!is_owner || uid != meta.uid)) {
             return Err(Errno::EPERM);
@@ -273,13 +273,14 @@ impl Cx<'_> {
     /// has it: the set-user-ID bit goes, and the set-group-ID bit of a file its group can
     /// execute. A process with `CAP_FSETID` leaves them.
     pub(super) fn drop_file_privilege(&mut self, file: crate::vfs::InodeId) {
-        let perm = self.vfs.inode_attr(file).perm;
+        let attr = self.vfs.inode_attr(file);
+        let perm = attr.perm;
         let group = mode::S_ISGID | 0o010;
         let mut kept = perm & !mode::S_ISUID;
         if perm & group == group {
             kept &= !mode::S_ISGID;
         }
-        if kept == perm || self.fs_cred().can(cap::FSETID) {
+        if kept == perm || self.fs_cred().can_over(attr.uid, attr.gid, cap::FSETID) {
             return;
         }
         let now = self.now();

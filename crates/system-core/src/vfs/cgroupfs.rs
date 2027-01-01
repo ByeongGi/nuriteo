@@ -85,6 +85,12 @@ impl Walker<'_> {
         self.tasks.cgroups.get(group).is_some()
     }
 
+    /// The group that is the root of the tree for the reader: that of its cgroup namespace.
+    /// Linux shows the one of whoever mounted the tree; here there is one mount for all.
+    pub(super) fn cg_root(&self) -> u32 {
+        self.tasks.spaces_of(self.pid).cgroup.root
+    }
+
     pub(super) fn cg_entry(&self, group: u32, name: &[u8]) -> Option<ProcNode> {
         if !self.cg_exists(group) {
             return None;
@@ -120,7 +126,7 @@ impl Walker<'_> {
     /// The name of a group's directory in the one above it.
     pub(super) fn cg_name(&self, group: u32) -> Vec<u8> {
         match self.tasks.cgroups.get(group) {
-            Some(found) if group != ROOT => found.name.clone(),
+            Some(found) if group != self.cg_root() => found.name.clone(),
             _ => b"cgroup".to_vec(),
         }
     }
@@ -128,7 +134,8 @@ impl Walker<'_> {
     /// The directory above the directory of `group`; `None` for the root of the tree.
     pub(super) fn cg_parent(&self, group: u32) -> Option<ProcNode> {
         let found = self.tasks.cgroups.get(group)?;
-        (group != ROOT).then_some(ProcNode::Cgroup(found.parent, CgFile::Dir))
+        (group != ROOT && group != self.cg_root())
+            .then_some(ProcNode::Cgroup(found.parent, CgFile::Dir))
     }
 
     pub(super) fn cg_content(

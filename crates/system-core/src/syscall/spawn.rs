@@ -79,8 +79,7 @@ impl Cx<'_> {
         let (cwd, root) = (parent.cwd, parent.root);
         let child = Child {
             image: ProcessImage::default(),
-            uts: std::rc::Rc::clone(&self.me().uts),
-            ipc: std::rc::Rc::clone(&self.me().ipc),
+            ns: self.me().ns.of_child(),
             fds: parent.fds.clone(),
             actions: parent.actions.clone(),
             mask: self.me().mask,
@@ -178,10 +177,11 @@ impl Cx<'_> {
             process.cred.gid = gained.gid.unwrap_or(process.cred.gid);
         }
         (process.cred.suid, process.cred.sgid) = (process.cred.uid, process.cred.gid);
-        process.cred.caps = process
-            .cred
-            .caps
-            .after_exec(process.cred.ruid, process.cred.uid);
+        process.cred.caps =
+            process
+                .cred
+                .caps
+                .after_exec(process.cred.root(), process.cred.ruid, process.cred.uid);
         // A program that runs as someone other than who started it is not for that user to
         // look into: Linux `suid_dumpable` 0.
         process.dumpable =
@@ -207,7 +207,14 @@ impl Cx<'_> {
     pub(super) fn fork(&mut self, token: u32, flags: u32) -> SysResult {
         self.may_start_a_process()?;
         let made = flags & super::ns::namespaces();
-        if made != 0 && !self.cred().can(cap::SYS_ADMIN) {
+        let has = |kind: NsKind| made & kind.flag() != 0;
+        // The user namespace comes first: the others belong to it.
+        let cred = if has(NsKind::User) {
+            self.in_a_new_user_ns()?
+        } else {
+            self.cred().clone()
+        };
+        if made & !NsKind::User.flag() != 0 && !cred.can_here(cap::SYS_ADMIN) {
             return Err(Errno::EPERM);
         }
         let parent = self.proc();
@@ -218,13 +225,12 @@ impl Cx<'_> {
         };
         let child = Child {
             image: image.clone(),
-            uts: std::rc::Rc::clone(&self.me().uts),
-            ipc: std::rc::Rc::clone(&self.me().ipc),
+            ns: self.me().ns.of_child(),
             fds: parent.fds.clone(),
             actions: parent.actions.clone(),
             mask: self.me().mask,
             start: self.host.monotonic(),
-            cred: None,
+            cred: Some(cred.clone()),
             seccomp: self.me().seccomp.clone(),
             landlock: self.me().landlock.clone(),
             sched: self.me().sched.inherited(),
@@ -237,8 +243,13 @@ impl Cx<'_> {
         // The child is the first of a PID namespace of its own; the parent's later children
         // are where they would have been.
         let children_in = std::rc::Rc::clone(&self.proc().pid_ns_children);
-        if made & NsKind::Pid.flag() != 0 {
-            self.proc_mut().pid_ns_children = self.tasks.new_pid_ns(&children_in);
+        if has(NsKind::Pid) {
+            // Linux makes none for the child of a process that named another for its children.
+            if children_in.ino != self.proc().pid_ns.ino {
+                return Err(Errno::EINVAL);
+            }
+            let own = self.tasks.new_pid_ns(&cred, &children_in)?;
+            self.proc_mut().pid_ns_children = own;
         }
         let task = self.tasks.spawn(self.pid, child);
         self.proc_mut().pid_ns_children = children_in;
@@ -249,7 +260,12 @@ impl Cx<'_> {
         // The other namespaces it leaves as it would by itself, before it runs.
         let caller = (self.pid, self.task);
         (self.pid, self.task) = (pid, task);
-        let apart = self.unshare(made & !NsKind::Pid.flag());
+        let apart = self.unshare(made & !(NsKind::Pid.flag() | NsKind::User.flag()));
+        // Made for it, and it is in it from the start.
+        if has(NsKind::Time) && apart.is_ok() {
+            let spaces = self.me().ns.of_child();
+            self.me_mut().ns = spaces;
+        }
         (self.pid, self.task) = caller;
         let started = apart.and_then(|_| self.host.start_process(pid, image));
         match started {

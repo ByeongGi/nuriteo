@@ -144,7 +144,9 @@ pub(crate) fn close(
 /// Reports that a listener stopped, for the preview.
 pub(crate) fn stop_listening(sock: &SocketRef, host: &mut dyn Host) {
     let s = sock.borrow();
-    if let Some(addr) = s.local.as_ref().and_then(super::addr::SockAddr::inet) {
+    if let Some(addr) = s.local.as_ref().and_then(super::addr::SockAddr::inet)
+        && s.ns.is_boot()
+    {
         host.port_event(PortEvent {
             addr,
             pid: Pid::from_raw(s.cred.pid),

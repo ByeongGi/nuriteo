@@ -87,19 +87,19 @@ impl Cx<'_> {
             open::O_RDWR => (true, true),
             _ => return Err(Errno::EINVAL),
         };
-        let queue = match self.vfs.mqueues.get(&(self.me().ipc.ino, name.to_vec())) {
+        let queue = match self.vfs.mqueues.get(&(self.me().ns.ipc.ino, name.to_vec())) {
             Some(_) if flags.has(open::O_CREAT) && flags.has(open::O_EXCL) => {
                 return Err(Errno::EEXIST);
             }
             Some(queue) => {
-                if !queue.borrow().permits(cred, read, write) {
+                if !queue.borrow().permits(&cred, read, write) {
                     return Err(Errno::EACCES);
                 }
                 Rc::clone(queue)
             }
             None if !flags.has(open::O_CREAT) => return Err(Errno::ENOENT),
             None => {
-                let ns = self.me().ipc.ino;
+                let ns = self.me().ns.ipc.ino;
                 let there = self.vfs.mqueues.keys().filter(|(of, _)| *of == ns);
                 if there.count() >= self.size_of(Setting::MqQueues) && !cred.can(cap::SYS_RESOURCE)
                 {
@@ -133,10 +133,10 @@ impl Cx<'_> {
                 };
                 let id = self.new_file_id();
                 let mode = mode & 0o777 & !self.proc().umask.bits();
-                let queue = Rc::new(RefCell::new(Mqueue::new(id, capacity, size, cred, mode)));
+                let queue = Rc::new(RefCell::new(Mqueue::new(id, capacity, size, &cred, mode)));
                 self.vfs
                     .mqueues
-                    .insert((self.me().ipc.ino, name.to_vec()), Rc::clone(&queue));
+                    .insert((self.me().ns.ipc.ino, name.to_vec()), Rc::clone(&queue));
                 queue
             }
         };
@@ -155,7 +155,7 @@ impl Cx<'_> {
             return Err(Errno::ENAMETOOLONG);
         }
         let cred = self.fs_cred();
-        let named = (self.me().ipc.ino, name.to_vec());
+        let named = (self.me().ns.ipc.ino, name.to_vec());
         let queue = self.vfs.mqueues.get(&named).ok_or(Errno::ENOENT)?;
         if !cred.owns(queue.borrow().uid) {
             return Err(Errno::EACCES);

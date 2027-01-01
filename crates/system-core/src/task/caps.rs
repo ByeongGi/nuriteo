@@ -73,36 +73,43 @@ impl Caps {
     }
 
     /// The sets after the user ids changed from `old` to `new`, each real, effective, saved:
-    /// Linux `cap_task_fix_setuid`.
+    /// Linux `cap_task_fix_setuid`. `root` is the user that is root in the process's user
+    /// namespace, if one is.
     #[must_use]
-    pub(crate) fn after_setuid(mut self, old: [u32; 3], new: [u32; 3]) -> Self {
-        if old.contains(&0) && !new.contains(&0) {
+    pub(crate) fn after_setuid(mut self, root: Option<u32>, old: [u32; 3], new: [u32; 3]) -> Self {
+        let is_root = |id: &u32| Some(*id) == root;
+        if old.iter().any(is_root) && !new.iter().any(is_root) {
             if !self.keep {
                 self.permitted = 0;
             }
             self.effective = 0;
         }
-        if old[1] == 0 && new[1] != 0 {
+        if is_root(&old[1]) && !is_root(&new[1]) {
             self.effective = 0;
         }
-        if old[1] != 0 && new[1] == 0 {
+        if !is_root(&old[1]) && is_root(&new[1]) {
             self.effective = self.permitted;
         }
         self
     }
 
     /// The sets of the program an `execve` starts, with no file capabilities: root gets what
-    /// the bounding set allows and what it inherits, anyone else nothing.
+    /// the bounding set allows and what it inherits, anyone else nothing. `root` is as for
+    /// [`Self::after_setuid`].
     #[must_use]
-    pub(crate) fn after_exec(self, real: u32, effective: u32) -> Self {
-        let permitted = if real == 0 || effective == 0 {
+    pub(crate) fn after_exec(self, root: Option<u32>, real: u32, effective: u32) -> Self {
+        let permitted = if Some(real) == root || Some(effective) == root {
             self.bounding | self.inheritable
         } else {
             0
         };
         Self {
             permitted,
-            effective: if effective == 0 { permitted } else { 0 },
+            effective: if Some(effective) == root {
+                permitted
+            } else {
+                0
+            },
             keep: false,
             ..self
         }
@@ -137,13 +144,13 @@ mod tests {
     #[test]
     fn leaving_root_for_good_gives_up_everything_and_a_visit_only_the_effective_set() {
         let root = Caps::of(0);
-        let visiting = root.after_setuid([0, 0, 0], [0, 1000, 0]);
+        let visiting = root.after_setuid(Some(0), [0, 0, 0], [0, 1000, 0]);
         assert_eq!((visiting.permitted, visiting.effective), (ALL, 0));
-        let back = visiting.after_setuid([0, 1000, 0], [0, 0, 0]);
+        let back = visiting.after_setuid(Some(0), [0, 1000, 0], [0, 0, 0]);
         assert_eq!(back.effective, ALL);
-        let gone = root.after_setuid([0, 0, 0], [1000, 1000, 1000]);
+        let gone = root.after_setuid(Some(0), [0, 0, 0], [1000, 1000, 1000]);
         assert_eq!((gone.permitted, gone.effective), (0, 0));
-        let kept = Caps { keep: true, ..root }.after_setuid([0, 0, 0], [1000, 1000, 1000]);
+        let kept = Caps { keep: true, ..root }.after_setuid(Some(0), [0, 0, 0], [1000, 1000, 1000]);
         assert_eq!((kept.permitted, kept.effective), (ALL, 0));
     }
 
@@ -172,14 +179,17 @@ mod tests {
     fn an_exec_as_root_gets_back_what_the_bounding_set_allows() {
         let one = 1 << cap::CHOWN;
         let dropped = Caps::of(0).set(one, one, 0).expect("allowed");
-        assert_eq!(dropped.after_exec(0, 0).effective, ALL);
+        assert_eq!(dropped.after_exec(Some(0), 0, 0).effective, ALL);
         let bounded = Caps {
             bounding: ALL & !(1 << cap::MKNOD),
             ..dropped
         };
-        assert_eq!(bounded.after_exec(0, 0).effective, ALL & !(1 << cap::MKNOD));
-        assert_eq!(Caps::of(0).after_exec(1000, 1000).permitted, 0);
-        let visiting = Caps::of(0).after_exec(0, 1000);
+        assert_eq!(
+            bounded.after_exec(Some(0), 0, 0).effective,
+            ALL & !(1 << cap::MKNOD)
+        );
+        assert_eq!(Caps::of(0).after_exec(Some(0), 1000, 1000).permitted, 0);
+        let visiting = Caps::of(0).after_exec(Some(0), 0, 1000);
         assert_eq!((visiting.permitted, visiting.effective), (ALL, 0));
     }
 }

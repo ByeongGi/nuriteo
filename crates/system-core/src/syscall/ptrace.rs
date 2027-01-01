@@ -228,11 +228,14 @@ impl Cx<'_> {
     /// programs whose registers a runner of riscv64 code has can be looked into here.
     fn may_look_into(&self, pid: Pid) -> Result<(), Errno> {
         let target = self.tasks.live(pid).ok_or(Errno::ESRCH)?;
-        let (me, them) = (self.cred(), target.cred);
+        let (me, them) = (self.cred(), &target.cred);
+        // As Linux `cap_ptrace_access_check` has it, one's own user is not enough for a process
+        // in another user namespace or with capabilities the caller lacks.
+        let no_more = me.user_ns == them.user_ns && them.caps.permitted & !me.caps.permitted == 0;
         let same = [them.uid, them.suid, them.ruid] == [me.ruid; 3]
             && [them.gid, them.sgid, them.rgid] == [me.rgid; 3]
             && target.dumpable;
-        if !same && !me.can(cap::SYS_PTRACE) {
+        if !(same && no_more) && !me.can_in(&them.user_ns, cap::SYS_PTRACE) {
             return Err(Errno::EPERM);
         }
         if target.image.kind != ImageKind::Elf || target.tasks.is_empty() {

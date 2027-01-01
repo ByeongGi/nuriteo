@@ -23,7 +23,7 @@ use crate::task::control::{Started, Sys};
 use crate::task::signal::{Actions, SigSet, Signal};
 use crate::task::{Child, Cred, ExitStatus, Life, Pid, ProcessImage, TaskId, Tasks};
 use crate::vfs::watch::{Owner, WatchEvent, WatchId};
-use crate::vfs::{Follow, Kind, SeedError, Update, Vfs, Vnode, Walker};
+use crate::vfs::{Follow, Kind, NsKind, SeedError, Update, Vfs, Vnode, Walker};
 use crate::wait::WaitKey;
 use crate::wait::{CallState, Parked, Reply, Resume, Slot, SysOutcome, WaitQueues};
 
@@ -346,7 +346,7 @@ impl Kernel {
     pub fn net_accept(&mut self, dest: SocketAddr, peer: SocketAddr) -> Result<ConnId, Errno> {
         let listener = self
             .net
-            .find(Proto::Tcp, dest, Socket::listening)
+            .find(NsKind::Net.boot_ino(), Proto::Tcp, dest, Socket::listening)
             .ok_or(Errno::ECONNREFUSED)?;
         if matches!(&listener.borrow().link, Link::Listen(queue) if queue.full()) {
             return Err(Errno::EAGAIN);
@@ -357,8 +357,16 @@ impl Kernel {
             let l = listener.borrow();
             let cred = Cred::of(l.cred.uid, l.cred.gid);
             let now = self.vfs.clock.at(self.host.now());
-            let ino = self.vfs.new_socket_inode(cred, now);
-            let mut server = Socket::new(id, ino, l.domain, l.kind, l.protocol, l.cred);
+            let ino = self.vfs.new_socket_inode(&cred, now);
+            let mut server = Socket::new(
+                id,
+                ino,
+                l.domain,
+                l.kind,
+                l.protocol,
+                l.cred,
+                Rc::clone(&l.ns),
+            );
             server.opts = l.opts;
             server.local = Some(SockAddr::Inet(dest));
             server.remote = Some(SockAddr::Inet(peer));
@@ -385,7 +393,7 @@ impl Kernel {
     /// Every TCP socket listening now, as the port events reported them.
     pub fn listeners(&self) -> Vec<PortEvent> {
         self.net
-            .listeners()
+            .listeners(NsKind::Net.boot_ino())
             .into_iter()
             .map(|(addr, sock)| PortEvent {
                 addr,
@@ -417,8 +425,7 @@ impl Kernel {
         let (cwd, root_dir) = (from.cwd, from.root);
         let child = Child {
             image,
-            uts: self.tasks.uts_of(parent),
-            ipc: self.tasks.ipc_of(parent),
+            ns: self.tasks.spaces_of(parent).of_child(),
             fds: FdTable::default(),
             actions: Actions::default(),
             mask: SigSet::EMPTY,
@@ -457,8 +464,7 @@ impl Kernel {
         let (mask, seccomp) = (entry.mask, entry.seccomp.clone());
         let (landlock, comm) = (entry.landlock.clone(), entry.comm.clone());
         let (sched, slack) = (entry.sched.inherited(), entry.slack.inherited());
-        let uts = std::rc::Rc::clone(&entry.uts);
-        let ipc = std::rc::Rc::clone(&entry.ipc);
+        let spaces = entry.ns.clone();
         let now = self.host.monotonic();
         let thread = self.tasks.add_task(pid, mask, now);
         // A thread starts under the filters and in the Landlock domain of the one that made it.
@@ -468,8 +474,7 @@ impl Kernel {
         made.comm = comm;
         made.sched = sched;
         made.slack = slack;
-        made.uts = uts;
-        made.ipc = ipc;
+        made.ns = spaces;
         self.sys().cloned(sibling, thread);
         Some(thread)
     }
@@ -498,7 +503,7 @@ impl Kernel {
             vfs: &self.vfs,
             tasks: &self.tasks,
             pid: Pid::INIT,
-            cred: self.tasks.get(Pid::INIT).expect("init lives").cred,
+            cred: self.tasks.get(Pid::INIT).expect("init lives").cred.clone(),
             root: self.vfs.root(),
         };
         let mut hops = 0;
@@ -563,7 +568,7 @@ impl Kernel {
         let now = self.vfs.clock.at(self.host.now());
         let id = self
             .vfs
-            .create(parent, name.to_vec(), Kind::File, 0o755, Cred::ROOT, now)?;
+            .create(parent, name.to_vec(), Kind::File, 0o755, &Cred::ROOT, now)?;
         self.vfs.write(id, 0, PROGRAM_PLACEHOLDER, now)?;
         // The host does this, not a process.
         self.vfs.watches.fan.actor = (0, 0);

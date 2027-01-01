@@ -45,7 +45,7 @@ impl Cx<'_> {
             let perm = a.mode.bits() & !self.proc().umask.bits();
             let linkable = !flags.has(open::O_EXCL);
             let now = self.now();
-            let id = Vnode::Inode(self.vfs.tmpfile(dir, perm, cred, linkable, now)?);
+            let id = Vnode::Inode(self.vfs.tmpfile(dir, perm, &cred, linkable, now)?);
             let opened = self
                 .landlock_open(id, Some(above), flags)
                 .and_then(|()| self.open_node(id, flags, true));
@@ -96,7 +96,7 @@ impl Cx<'_> {
                     let perm = a.mode.bits() & !self.proc().umask.bits();
                     let name = name.to_vec();
                     let now = self.now();
-                    let id = self.vfs.create(dir, name, Kind::File, perm, cred, now)?;
+                    let id = self.vfs.create(dir, name, Kind::File, perm, &cred, now)?;
                     break (Vnode::Inode(id), Some(parent.dir), true);
                 }
             }
@@ -132,7 +132,7 @@ impl Cx<'_> {
             0o777
         };
         let cred = self.fs_cred();
-        let file = self.memory_file(perm, cred)?;
+        let file = self.memory_file(perm, &cred)?;
         // A file that was not made to be sealed is sealed against seals from the start; one
         // made without execute bits keeps them off.
         let seals = match flags & (MFD_ALLOW_SEALING | MFD_NOEXEC_SEAL) {
@@ -357,23 +357,8 @@ impl Cx<'_> {
                 }
             }
             (FileType::Regular, Vnode::Anon(AnonNode::Ns(kind, ino))) => {
-                use crate::task::ns::NsFile;
-                FileKind::Ns(match kind {
-                    // No thread is in it any more, and the link was of a file open on it.
-                    crate::vfs::NsKind::Uts => {
-                        NsFile::Uts(self.tasks.uts_by_ino(ino).ok_or(Errno::ENOENT)?)
-                    }
-                    crate::vfs::NsKind::Ipc => {
-                        NsFile::Ipc(self.tasks.ipc_by_ino(ino).ok_or(Errno::ENOENT)?)
-                    }
-                    crate::vfs::NsKind::Mnt => {
-                        NsFile::Mnt(self.tasks.mnt_by_ino(ino).ok_or(Errno::ENOENT)?)
-                    }
-                    crate::vfs::NsKind::Pid => {
-                        NsFile::Pid(self.tasks.pid_ns_by_ino(ino).ok_or(Errno::ENOENT)?)
-                    }
-                    other => NsFile::Boot(other),
-                })
+                // No thread is in it any more, and the link was of a file open on it.
+                FileKind::Ns(self.tasks.ns_by_ino(kind, ino).ok_or(Errno::ENOENT)?)
             }
             (FileType::Anon | FileType::Socket, _) => return Err(Errno::ENXIO),
             (FileType::CharDev | FileType::BlockDev, Vnode::Proc(_))
@@ -440,7 +425,7 @@ impl Cx<'_> {
         let perm = a.mode.bits() & 0o1777 & !self.proc().umask.bits();
         let name = name.to_vec();
         let now = self.now();
-        self.vfs.create(dir, name, Kind::Dir, perm, cred, now)?;
+        self.vfs.create(dir, name, Kind::Dir, perm, &cred, now)?;
         Ok(0)
     }
 
@@ -469,7 +454,7 @@ impl Cx<'_> {
             None => {
                 let now = self.now();
                 let slots = self.slots_of_a_pipe()?;
-                let ino = self.vfs.new_pipe_inode(self.fs_cred(), now);
+                let ino = self.vfs.new_pipe_inode(&self.fs_cred(), now);
                 let mut pipe = Pipe::new(self.new_file_id(), ino);
                 pipe.set_slots(slots);
                 (pipe.readers, pipe.writers) = (0, 0);
@@ -561,7 +546,7 @@ impl Cx<'_> {
         let perm = a.mode & 0o7777 & !self.proc().umask.bits();
         let name = name.to_vec();
         let now = self.now();
-        let id = self.vfs.create(dir, name, kind, perm, cred, now)?;
+        let id = self.vfs.create(dir, name, kind, perm, &cred, now)?;
         // A named pipe that had this inode before it is not this one.
         let id = self.vfs.canon(id);
         self.vfs.fifos.remove(&id);
@@ -743,7 +728,7 @@ impl Cx<'_> {
                     .rename(old_dir, &old_name, new_dir, new_name, now)?;
                 if whiteout == Whiteout::Leave {
                     let kind = Kind::CharDev(DevNumber::NONE);
-                    self.vfs.create(old_dir, old_name, kind, 0, cred, now)?;
+                    self.vfs.create(old_dir, old_name, kind, 0, &cred, now)?;
                 }
             }
         }
@@ -760,7 +745,7 @@ impl Cx<'_> {
         let dir = Vfs::stored(parent.dir)?;
         let now = self.now();
         self.vfs
-            .create(dir, name, Kind::Symlink(target), 0o777, cred, now)?;
+            .create(dir, name, Kind::Symlink(target), 0o777, &cred, now)?;
         Ok(0)
     }
 
@@ -1012,7 +997,7 @@ impl Cx<'_> {
         if !walker.permits(node, MAY_EXEC) {
             return Err(Errno::EACCES);
         }
-        if !self.cred().can(cap::SYS_CHROOT) {
+        if !self.cred().can_here(cap::SYS_CHROOT) {
             return Err(Errno::EPERM);
         }
         self.set_root(node);

@@ -290,14 +290,15 @@ impl Attr {
     /// Whether `cred` may do `want`. `CAP_DAC_OVERRIDE` reads and writes anything, searches
     /// any directory, and executes a file that anyone may execute; `CAP_DAC_READ_SEARCH`
     /// reads anything and searches any directory.
-    pub(crate) fn permits(&self, cred: Cred, want: u32) -> bool {
-        if cred.can(cap::DAC_OVERRIDE)
+    pub(crate) fn permits(&self, cred: &Cred, want: u32) -> bool {
+        let can = |cap| cred.can_over(self.uid, self.gid, cap);
+        if can(cap::DAC_OVERRIDE)
             && (want & MAY_EXEC == 0 || self.is_dir() || self.perm & 0o111 != 0)
         {
             return true;
         }
         let searches = if self.is_dir() { MAY_EXEC } else { 0 };
-        if cred.can(cap::DAC_READ_SEARCH) && want & !(MAY_READ | searches) == 0 {
+        if can(cap::DAC_READ_SEARCH) && want & !(MAY_READ | searches) == 0 {
             return true;
         }
         let granted = if cred.uid == self.uid {
@@ -767,7 +768,7 @@ impl Vfs {
     /// The errno creating the node failed with.
     pub(crate) fn new_pty(
         &mut self,
-        cred: Cred,
+        cred: &Cred,
         now: Timespec,
         build: impl FnOnce(u32, InodeId) -> Pty,
     ) -> Result<Rc<RefCell<Pty>>, Errno> {
@@ -777,7 +778,7 @@ impl Vfs {
         let (dir, _) = seed::parent(self, "/dev/pts/x")?;
         let owner = Cred {
             gid: TTY_GROUP,
-            ..cred
+            ..cred.clone()
         };
         let number = DevNumber {
             major: PTS_MAJOR,
@@ -788,7 +789,7 @@ impl Vfs {
             index.to_string().into_bytes(),
             Kind::CharDev(number),
             0o620,
-            owner,
+            &owner,
             now,
         )?;
         let pty = Rc::new(RefCell::new(build(index, node)));
@@ -846,7 +847,9 @@ impl Vfs {
             Vnode::Proc(ProcNode::Fixed(fixed)) if fixed.in_sys() => {
                 self.synthesized_mount(Fs::Sysfs)
             }
-            Vnode::Proc(ProcNode::Cgroup(..)) => self.synthesized_mount(Fs::Sysfs),
+            Vnode::Proc(ProcNode::Cgroup(..) | ProcNode::Interface(..)) => {
+                self.synthesized_mount(Fs::Sysfs)
+            }
             Vnode::Proc(_) => self.synthesized_mount(Fs::Proc),
             Vnode::Anon(AnonNode::Pipe(_)) => self.pipefs,
             Vnode::Anon(AnonNode::Socket(_)) => self.sockfs,
@@ -1361,14 +1364,17 @@ impl Vfs {
     /// them. In a set-group-ID directory it is of the directory's group, and a directory there
     /// is set-group-ID itself; a file its group can execute is that only when whoever makes
     /// it is in the group.
-    fn group_of_new(&self, parent: InodeId, dir: bool, perm: u32, cred: Cred) -> (u32, u32) {
+    fn group_of_new(&self, parent: InodeId, dir: bool, perm: u32, cred: &Cred) -> (u32, u32) {
         let above = self.inode_attr(parent);
         if above.perm & mode::S_ISGID == 0 {
             return (cred.gid, perm);
         }
         let perm = if dir {
             perm | mode::S_ISGID
-        } else if perm & mode::S_ISGID != 0 && !cred.in_group(above.gid) && !cred.can(cap::FSETID) {
+        } else if perm & mode::S_ISGID != 0
+            && !cred.in_group(above.gid)
+            && !cred.can_over(above.uid, above.gid, cap::FSETID)
+        {
             perm & !mode::S_ISGID
         } else {
             perm
@@ -1386,7 +1392,7 @@ impl Vfs {
         name: Vec<u8>,
         kind: Kind,
         perm: u32,
-        cred: Cred,
+        cred: &Cred,
         now: Timespec,
     ) -> Result<InodeId, Errno> {
         let isdir = if kind == Kind::Dir {
@@ -1421,7 +1427,7 @@ impl Vfs {
         &mut self,
         dir: InodeId,
         perm: u32,
-        cred: Cred,
+        cred: &Cred,
         linkable: bool,
         now: Timespec,
     ) -> Result<InodeId, Errno> {
@@ -1699,7 +1705,7 @@ fn index(id: MountId) -> usize {
 
 /// Read-only view for resolving paths as one process: the namespace plus the process table
 /// that `/proc` shows.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Walker<'a> {
     pub(crate) vfs: &'a Vfs,
     pub(crate) tasks: &'a Tasks,
@@ -1723,9 +1729,11 @@ impl Walker<'_> {
             && let Vnode::Proc(proc) = node
             && proc.is_setting()
         {
-            return self.cred.uid == 0 && proc.changes().is_some();
+            return Some(self.cred.uid) == self.cred.root()
+                && self.owns_setting(proc)
+                && proc.changes().is_some();
         }
-        self.attr(node).permits(self.cred, want)
+        self.attr(node).permits(&self.cred, want)
     }
 
     fn require(&self, node: Vnode, want: u32) -> Result<(), Errno> {
@@ -2081,7 +2089,7 @@ mod tests {
                 b"f".to_vec(),
                 Kind::File,
                 0o644,
-                Cred::USER,
+                &Cred::USER,
                 NOW,
             )
             .unwrap();
@@ -2096,10 +2104,17 @@ mod tests {
     fn removed_directory_keeps_its_parent_until_freed() {
         let mut vfs = boot();
         let outer = vfs
-            .create(root(&vfs), b"a".to_vec(), Kind::Dir, 0o755, Cred::USER, NOW)
+            .create(
+                root(&vfs),
+                b"a".to_vec(),
+                Kind::Dir,
+                0o755,
+                &Cred::USER,
+                NOW,
+            )
             .unwrap();
         let inner = vfs
-            .create(outer, b"b".to_vec(), Kind::Dir, 0o755, Cred::USER, NOW)
+            .create(outer, b"b".to_vec(), Kind::Dir, 0o755, &Cred::USER, NOW)
             .unwrap();
         vfs.acquire(Vnode::Inode(inner));
         vfs.remove_entry(outer, b"b", NOW).unwrap();

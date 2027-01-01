@@ -43,7 +43,7 @@ impl Cx<'_> {
                 let of = task.map_or(Pid::new(id), |task| task.pid);
                 let process = self.tasks.live(of).ok_or(Errno::ESRCH)?;
                 if of != self.pid {
-                    self.may_access(process.cred)?;
+                    self.may_access(&process.cred)?;
                 }
                 task.map_or(0, |task| task.robust_list)
             }
@@ -69,8 +69,8 @@ impl Cx<'_> {
             pid.and_then(|pid| self.tasks.live(pid)).ok_or(Errno::ESRCH)
         };
         let (one, other) = (process(a.pid1)?, process(a.pid2)?);
-        self.may_access(one.cred)?;
-        self.may_access(other.cred)?;
+        self.may_access(&one.cred)?;
+        self.may_access(&other.cred)?;
         let (one, other) = match a.r#type {
             KCMP_FILE => {
                 let file = |process: &Process, index: i32| {
@@ -134,9 +134,9 @@ impl Cx<'_> {
         let current = process.limits.get(resource).ok_or(Errno::EINVAL)?;
         // Linux `check_prlimit_permission`: the limits of another process are its user's and
         // root's to see and to set.
-        let theirs = process.cred;
+        let theirs = &process.cred;
         let same_user = [theirs.uid, theirs.ruid, theirs.suid] == [me.ruid; 3];
-        if pid != self.pid && !me.can(cap::SYS_RESOURCE) && !same_user {
+        if pid != self.pid && !me.can_in(&theirs.user_ns, cap::SYS_RESOURCE) && !same_user {
             return Err(Errno::EPERM);
         }
         if let Some(new) = new {

@@ -1,20 +1,23 @@
 //! Namespaces.
 //!
-//! Four kinds can be made anew: the UTS namespace, which holds the host and domain names, the
-//! IPC namespace, which holds the System V objects and the POSIX message queues, the mount
-//! namespace, which holds what is mounted where, and the PID namespace, which numbers the
-//! processes in it from 1. A thread is in one UTS and one IPC namespace,
-//! as on Linux, and what it makes starts in the same; the mount namespace is the process's,
-//! as its root and working directory are. The others are the ones there are from boot, which
-//! every thread is in: `/proc/<pid>/ns` shows them and `setns` joins them, which changes
-//! nothing.
+//! Every kind Linux has can be made anew: the UTS namespace holds the host and domain names,
+//! the IPC namespace the System V objects and the POSIX message queues, the network namespace
+//! the interfaces, ports and abstract Unix names, the cgroup namespace where the tree of
+//! control groups seems to begin, the time namespace how far two clocks are from the
+//! machine's, the mount namespace what is mounted where, and the PID namespace numbers the
+//! processes in it from 1. The user namespace has a module of its own, [`super::userns`], and
+//! every other namespace belongs to one. A thread is in one of each, as on Linux, and what it
+//! makes starts in the same; the mount, PID and user namespaces are the process's here.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
+use crate::abi::Timespec;
 use crate::identity;
+use crate::socket::netif::NetNs;
 use crate::task::settings::Settings;
+use crate::task::userns::UserNsRef;
 use crate::vfs::{NsKind, Vnode};
 
 /// The first inode number of a namespace made after boot. Linux numbers them from
@@ -25,6 +28,8 @@ pub(crate) const FIRST_MADE: u64 = 0xf000_0100;
 #[derive(Debug)]
 pub(crate) struct Uts {
     pub(crate) ino: u64,
+    /// The user namespace it belongs to, as every namespace has one.
+    pub(crate) owner: UserNsRef,
     /// The host name and the domain name.
     pub(crate) names: RefCell<[Vec<u8>; 2]>,
 }
@@ -34,6 +39,7 @@ impl Uts {
     pub(crate) fn boot() -> Rc<Self> {
         Rc::new(Self {
             ino: NsKind::Uts.boot_ino(),
+            owner: UserNsRef::BOOT,
             names: RefCell::new([
                 identity::NODENAME.as_bytes().to_vec(),
                 identity::DOMAINNAME.as_bytes().to_vec(),
@@ -42,9 +48,10 @@ impl Uts {
     }
 
     /// A new namespace that starts with the names of this one.
-    pub(crate) fn copy(&self, ino: u64) -> Rc<Self> {
+    pub(crate) fn copy(&self, ino: u64, owner: UserNsRef) -> Rc<Self> {
         Rc::new(Self {
             ino,
+            owner,
             names: RefCell::new(self.names.borrow().clone()),
         })
     }
@@ -55,6 +62,7 @@ impl Uts {
 #[derive(Debug)]
 pub(crate) struct IpcNs {
     pub(crate) ino: u64,
+    pub(crate) owner: UserNsRef,
     /// What `/proc/sys` says of its objects, at first what it says at boot.
     pub(crate) settings: Settings,
 }
@@ -64,9 +72,84 @@ pub(crate) struct IpcNs {
 #[derive(Debug)]
 pub(crate) struct MntNs {
     pub(crate) ino: u64,
+    pub(crate) owner: UserNsRef,
     /// The root directory of the root mount; `pivot_root` changes it.
     pub(crate) root: Cell<Vnode>,
 }
+
+/// A cgroup namespace: the control group its maker was in, which seems the root of the tree to
+/// those in it.
+#[derive(Debug)]
+pub(crate) struct CgroupNs {
+    pub(crate) ino: u64,
+    pub(crate) owner: UserNsRef,
+    pub(crate) root: u32,
+}
+
+/// A time namespace: how far its monotonic clock and its clock of the time since boot are from
+/// the machine's. They may be set until a process is in it.
+#[derive(Debug)]
+pub(crate) struct TimeNs {
+    pub(crate) ino: u64,
+    pub(crate) owner: UserNsRef,
+    pub(crate) monotonic: Cell<Timespec>,
+    pub(crate) boottime: Cell<Timespec>,
+    /// Whether a process is or was in it.
+    pub(crate) entered: Cell<bool>,
+}
+
+/// The namespaces a thread is in, but for those its process has.
+#[derive(Debug, Clone)]
+pub(crate) struct Spaces {
+    pub(crate) uts: Rc<Uts>,
+    pub(crate) ipc: Rc<IpcNs>,
+    pub(crate) net: Rc<NetNs>,
+    pub(crate) cgroup: Rc<CgroupNs>,
+    pub(crate) time: Rc<TimeNs>,
+    /// The time namespace its children start in.
+    pub(crate) time_children: Rc<TimeNs>,
+}
+
+impl Spaces {
+    /// The namespaces there are from boot.
+    pub(crate) fn boot() -> Self {
+        let time = Rc::new(TimeNs {
+            ino: NsKind::Time.boot_ino(),
+            owner: UserNsRef::BOOT,
+            monotonic: Cell::default(),
+            boottime: Cell::default(),
+            entered: Cell::new(true),
+        });
+        Self {
+            uts: Uts::boot(),
+            ipc: Rc::new(IpcNs {
+                ino: NsKind::Ipc.boot_ino(),
+                owner: UserNsRef::BOOT,
+                settings: Settings::default(),
+            }),
+            net: NetNs::boot(),
+            cgroup: Rc::new(CgroupNs {
+                ino: NsKind::Cgroup.boot_ino(),
+                owner: UserNsRef::BOOT,
+                root: super::cgroup::ROOT,
+            }),
+            time_children: Rc::clone(&time),
+            time,
+        }
+    }
+
+    /// The spaces of a child: it is in the time namespace its maker named for children.
+    pub(crate) fn of_child(&self) -> Self {
+        self.time_children.entered.set(true);
+        Self {
+            time: Rc::clone(&self.time_children),
+            ..self.clone()
+        }
+    }
+}
+
+/// How deep PID namespaces nest, as Linux `MAX_PID_NS_LEVEL`.
+pub(crate) const PID_DEPTH: usize = 32;
 
 /// A number no process has: what a pid that names nothing in a namespace stands for.
 pub(crate) const NOWHERE: u32 = i32::MAX.cast_unsigned();
@@ -79,6 +162,7 @@ pub(crate) const NOWHERE: u32 = i32::MAX.cast_unsigned();
 #[derive(Debug)]
 pub(crate) struct PidNs {
     pub(crate) ino: u64,
+    pub(crate) owner: UserNsRef,
     /// The namespace it was made in; `None` for the one from boot.
     pub(crate) parent: Option<Rc<PidNs>>,
     /// The number the kernel knows each by, by the number here.
@@ -94,13 +178,14 @@ pub(crate) struct PidNs {
 impl PidNs {
     /// The namespace there is from boot.
     pub(crate) fn boot() -> Rc<Self> {
-        Self::made(NsKind::Pid.boot_ino(), None)
+        Self::made(NsKind::Pid.boot_ino(), None, UserNsRef::BOOT)
     }
 
     /// A new namespace under `parent`, with nothing in it.
-    pub(crate) fn made(ino: u64, parent: Option<Rc<Self>>) -> Rc<Self> {
+    pub(crate) fn made(ino: u64, parent: Option<Rc<Self>>, owner: UserNsRef) -> Rc<Self> {
         Rc::new(Self {
             ino,
+            owner,
             parent,
             known: RefCell::default(),
             numbered: RefCell::default(),
@@ -108,6 +193,11 @@ impl PidNs {
             init: Cell::new(0),
             ended: Cell::new(false),
         })
+    }
+
+    /// How many namespaces are above it.
+    pub(crate) fn depth(&self) -> usize {
+        std::iter::successors(self.parent.as_deref(), |ns| ns.parent.as_deref()).count()
     }
 
     /// The number given last here; `None` in the namespace from boot, which the table of
@@ -203,8 +293,10 @@ pub(crate) enum NsFile {
     Ipc(Rc<IpcNs>),
     Mnt(Rc<MntNs>),
     Pid(Rc<PidNs>),
-    /// One of the namespaces there are from boot.
-    Boot(NsKind),
+    Net(Rc<NetNs>),
+    Cgroup(Rc<CgroupNs>),
+    Time(Rc<TimeNs>),
+    User(UserNsRef),
 }
 
 impl NsFile {
@@ -214,7 +306,10 @@ impl NsFile {
             Self::Ipc(_) => NsKind::Ipc,
             Self::Mnt(_) => NsKind::Mnt,
             Self::Pid(_) => NsKind::Pid,
-            Self::Boot(kind) => kind.of(),
+            Self::Net(_) => NsKind::Net,
+            Self::Cgroup(_) => NsKind::Cgroup,
+            Self::Time(_) => NsKind::Time,
+            Self::User(_) => NsKind::User,
         }
     }
 
@@ -224,7 +319,25 @@ impl NsFile {
             Self::Ipc(ipc) => ipc.ino,
             Self::Mnt(mnt) => mnt.ino,
             Self::Pid(pid) => pid.ino,
-            Self::Boot(kind) => kind.boot_ino(),
+            Self::Net(net) => net.ino,
+            Self::Cgroup(cgroup) => cgroup.ino,
+            Self::Time(time) => time.ino,
+            Self::User(user) => user.ino(),
+        }
+    }
+
+    /// The user namespace it belongs to: for a user namespace, its parent, or itself for the
+    /// one from boot.
+    pub(crate) fn owner(&self) -> UserNsRef {
+        match self {
+            Self::Uts(uts) => uts.owner.clone(),
+            Self::Ipc(ipc) => ipc.owner.clone(),
+            Self::Mnt(mnt) => mnt.owner.clone(),
+            Self::Pid(pid) => pid.owner.clone(),
+            Self::Net(net) => net.owner.clone(),
+            Self::Cgroup(cgroup) => cgroup.owner.clone(),
+            Self::Time(time) => time.owner.clone(),
+            Self::User(user) => user.parent().cloned().unwrap_or_default(),
         }
     }
 }
