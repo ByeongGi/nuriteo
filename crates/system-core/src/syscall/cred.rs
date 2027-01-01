@@ -144,6 +144,7 @@ impl Cx<'_> {
                 cred.fsuid = uid;
             }
         }
+        self.own_thread_rings();
         Ok(i64::from(self.uid_out(old)))
     }
 
@@ -158,6 +159,7 @@ impl Cx<'_> {
                 cred.fsgid = gid;
             }
         }
+        self.own_thread_rings();
         Ok(i64::from(self.gid_out(old)))
     }
 
@@ -176,6 +178,7 @@ impl Cx<'_> {
             [old.real, old.effective, old.saved],
             [new.real, new.effective, new.saved],
         );
+        self.own_thread_rings();
         Ok(0)
     }
 
@@ -189,6 +192,7 @@ impl Cx<'_> {
         let new = change(old, cred.can_here(cap::SETGID))?;
         (cred.rgid, cred.gid, cred.sgid) = (new.real, new.effective, new.saved);
         cred.fsgid = new.effective;
+        self.own_thread_rings();
         Ok(0)
     }
 

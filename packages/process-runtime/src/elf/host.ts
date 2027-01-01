@@ -3473,6 +3473,136 @@ function landlockCreateRuleset(host: ElfHost): number {
   return host.invoke(NR.landlock_create_ruleset, [input(attr), attr.length, flags]);
 }
 
+/** The longest name of a type of keys with its NUL, and the longest payload of a key. */
+const KEY_TYPE = 32;
+const KEY_PAYLOAD = (1 << 20) - 1;
+const KEYCTL = {
+  JOIN_SESSION_KEYRING: 1,
+  UPDATE: 2,
+  DESCRIBE: 6,
+  SEARCH: 10,
+  READ: 11,
+  INSTANTIATE: 12,
+  GET_SECURITY: 17,
+  RESTRICT_KEYRING: 29,
+  MOVE: 30,
+  CAPABILITIES: 31
+};
+
+/** A string of a call on keys, with its NUL: one of `limit` bytes or more is `EINVAL`. */
+function keyString(host: ElfHost, addr: number, limit = PATH_MAX): Uint8Array {
+  let text: Uint8Array;
+  try {
+    text = host.cstring(addr);
+  } catch (error) {
+    throw error instanceof Fault && error.errno === ERRNO.ENAMETOOLONG ? new Fault(ERRNO.EINVAL) : error;
+  }
+  return text.length > limit ? fail(ERRNO.EINVAL) : text;
+}
+
+/** `add_key(type, description, payload, plen, ringid)`. */
+function addKey(host: ElfHost): number {
+  const length = host.count(3);
+  if (length > KEY_PAYLOAD) return fail(ERRNO.EINVAL);
+  const type = keyString(host, host.ptr(0), KEY_TYPE);
+  const name = host.ptr(1);
+  const description = name === 0 ? 0 : input(keyString(host, name));
+  let payload = length === 0 ? new Uint8Array(0) : host.span(host.ptr(2), length);
+  if (length > ROOM) {
+    host.invoke(NR.nuriteo_key_data, [input(payload.subarray(0, ROOM)), ROOM]);
+    payload = payload.subarray(ROOM);
+  }
+  return host.invoke(NR.add_key, [input(type), description, input(payload), payload.length, host.int(4)]);
+}
+
+/** `request_key(type, description, callout_info, dest_keyring)`. */
+function requestKey(host: ElfHost): number {
+  const type = keyString(host, host.ptr(0), KEY_TYPE);
+  const description = keyString(host, host.ptr(1));
+  const info = host.ptr(2);
+  const callout = info === 0 ? 0 : input(keyString(host, info));
+  return host.invoke(NR.request_key, [input(type), input(description), callout, host.int(3)]);
+}
+
+/**
+ * `keyctl(operation, ...)`. What an operation points to goes to the kernel as one run of bytes,
+ * and what it fills in comes back from `nuriteo_keyctl_get`.
+ */
+function keyctl(host: ElfHost): number {
+  const operation = host.int(0);
+  const call = (third: number, fourth: number, data: Uint8Array): number =>
+    host.invoke(NR.keyctl, [operation, host.int(1), third, fourth, input(data), data.length]);
+  const strings = (...parts: readonly Uint8Array[]): Uint8Array => {
+    const joined = new Uint8Array(parts.reduce((length, part) => length + part.length, 0));
+    let at = 0;
+    for (const part of parts) {
+      joined.set(part, at);
+      at += part.length;
+    }
+    // The last is as long as it is.
+    return joined.subarray(0, Math.max(joined.length - 1, 0));
+  };
+  switch (operation) {
+    case KEYCTL.JOIN_SESSION_KEYRING: {
+      const name = host.ptr(1);
+      const text = name === 0 ? new Uint8Array(0) : strings(keyString(host, name));
+      return host.invoke(NR.keyctl, [operation, name === 0 ? 0 : 1, 0, 0, input(text), text.length]);
+    }
+    case KEYCTL.UPDATE: {
+      const length = host.count(3);
+      if (length > PAGE) return fail(ERRNO.EINVAL);
+      return call(0, 0, length === 0 ? new Uint8Array(0) : host.span(host.ptr(2), length));
+    }
+    case KEYCTL.SEARCH: {
+      const type = keyString(host, host.ptr(2), KEY_TYPE);
+      return call(host.int(4), 0, strings(type, keyString(host, host.ptr(3))));
+    }
+    case KEYCTL.INSTANTIATE:
+      return host.count(3) > KEY_PAYLOAD ? fail(ERRNO.EINVAL) : call(0, 0, new Uint8Array(0));
+    case KEYCTL.RESTRICT_KEYRING: {
+      const [type, rule] = [host.ptr(2), host.ptr(3)];
+      const given = (type === 0 ? 0 : 1) | (rule === 0 ? 0 : 2);
+      if (given !== 3) return call(given, 0, new Uint8Array(0));
+      return call(given, 0, strings(keyString(host, type, KEY_TYPE), keyString(host, rule)));
+    }
+    case KEYCTL.MOVE: {
+      const flags = new Uint8Array(4);
+      new DataView(flags.buffer).setUint32(0, host.uint(4), true);
+      return call(host.int(2), host.int(3), flags);
+    }
+    case KEYCTL.DESCRIBE:
+    case KEYCTL.READ:
+    case KEYCTL.GET_SECURITY:
+      return keyctlGet(host, operation, host.int(1), host.ptr(2), host.count(3));
+    case KEYCTL.CAPABILITIES:
+      return keyctlGet(host, operation, 0, host.ptr(1), host.count(2));
+    default:
+      return call(host.int(2), host.int(3), new Uint8Array(0));
+  }
+}
+
+/** What `operation` says of a key into the `size` bytes at `addr`; returns how long it is. */
+function keyctlGet(host: ElfHost, operation: number, key: number, addr: number, size: number): number {
+  const room = addr === 0 ? 0 : Math.min(size, KEY_PAYLOAD);
+  const { length, text } = host.process.raw.invoke(
+    NR.nuriteo_keyctl_get,
+    [operation, key, output(room), room],
+    ({ value, outputs: [bytes] }) => ({
+      length: value,
+      text: bytes?.slice(0, Math.max(value, 0)) ?? new Uint8Array(0)
+    })
+  );
+  if (room === 0) return length;
+  // A description or a payload comes whole or not at all.
+  const whole = operation === KEYCTL.DESCRIBE || operation === KEYCTL.READ;
+  if (length <= room || !whole) host.put(addr, text);
+  // And a program newer than the kernel finds no capability where the kernel has no word of it.
+  if (operation === KEYCTL.CAPABILITIES && room > length) {
+    host.put(addr + length, new Uint8Array(room - length));
+  }
+  return length;
+}
+
 const FSCONFIG_SET_BINARY = 2;
 /** The most bytes of a binary parameter of a filesystem. */
 const FSCONFIG_BINARY_MAX = 1024 * 1024;
@@ -5091,6 +5221,9 @@ const CALLS: ReadonlyMap<number, Call> = new Map<number, Call>([
   [NR.perf_event_open, perfEventOpen],
   [NR.landlock_create_ruleset, landlockCreateRuleset],
   [NR.landlock_add_rule, landlockAddRule],
+  [NR.add_key, addKey],
+  [NR.request_key, requestKey],
+  [NR.keyctl, keyctl],
   [NR.landlock_restrict_self, pass(NR.landlock_restrict_self, "i", "u")],
   [NR.unshare, pass(NR.unshare, "u")],
   [NR.setns, pass(NR.setns, "i", "u")],

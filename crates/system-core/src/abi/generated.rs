@@ -696,6 +696,10 @@ pub mod nr {
     pub const NURITEO_CORE: u32 = 0x8019;
     /// `nuriteo_program` (extension).
     pub const NURITEO_PROGRAM: u32 = 0x801a;
+    /// `nuriteo_keyctl_get` (extension).
+    pub const NURITEO_KEYCTL_GET: u32 = 0x801b;
+    /// `nuriteo_key_data` (extension).
+    pub const NURITEO_KEY_DATA: u32 = 0x801c;
 }
 
 /// Implementation status of a syscall in the virtual kernel.
@@ -941,9 +945,9 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::BRK => ("brk", Status::Enosys, false),
         nr::MUNMAP => ("munmap", Status::Enosys, false),
         nr::MREMAP => ("mremap", Status::Enosys, false),
-        nr::ADD_KEY => ("add_key", Status::Enosys, false),
-        nr::REQUEST_KEY => ("request_key", Status::Enosys, false),
-        nr::KEYCTL => ("keyctl", Status::Enosys, false),
+        nr::ADD_KEY => ("add_key", Status::Implemented, false),
+        nr::REQUEST_KEY => ("request_key", Status::Implemented, false),
+        nr::KEYCTL => ("keyctl", Status::Implemented, false),
         nr::CLONE => ("clone", Status::Enosys, false),
         nr::EXECVE => ("execve", Status::Enosys, false),
         nr::MMAP => ("mmap", Status::Enosys, false),
@@ -1064,6 +1068,8 @@ pub fn syscall_info(number: u32) -> Option<SyscallInfo> {
         nr::NURITEO_GET_DEADLINE => ("nuriteo_get_deadline", Status::Implemented, true),
         nr::NURITEO_CORE => ("nuriteo_core", Status::Implemented, true),
         nr::NURITEO_PROGRAM => ("nuriteo_program", Status::Implemented, true),
+        nr::NURITEO_KEYCTL_GET => ("nuriteo_keyctl_get", Status::Implemented, true),
+        nr::NURITEO_KEY_DATA => ("nuriteo_key_data", Status::Implemented, true),
         _ => return None,
     };
     Some(SyscallInfo { name, status, extension })
@@ -6910,6 +6916,47 @@ pub struct RecvmsgArgs<'f> {
     pub flags: u32,
 }
 
+/// Arguments of `add_key`.
+#[derive(Debug)]
+pub struct AddKeyArgs<'f> {
+    /// `type` argument.
+    pub r#type: PathArg<'f>,
+    /// `description` argument.
+    pub description: Option<PathArg<'f>>,
+    /// `payload` argument.
+    pub payload: &'f [u8],
+    /// `ringid` argument.
+    pub ringid: i32,
+}
+
+/// Arguments of `request_key`.
+#[derive(Debug)]
+pub struct RequestKeyArgs<'f> {
+    /// `type` argument.
+    pub r#type: PathArg<'f>,
+    /// `description` argument.
+    pub description: PathArg<'f>,
+    /// `callout` argument.
+    pub callout: Option<PathArg<'f>>,
+    /// `dest` argument.
+    pub dest: i32,
+}
+
+/// Arguments of `keyctl`.
+#[derive(Debug)]
+pub struct KeyctlArgs<'f> {
+    /// `option` argument.
+    pub option: i32,
+    /// `arg2` argument.
+    pub arg2: i64,
+    /// `arg3` argument.
+    pub arg3: i64,
+    /// `arg4` argument.
+    pub arg4: i64,
+    /// `data` argument.
+    pub data: &'f [u8],
+}
+
 /// Arguments of `swapon`.
 #[derive(Debug)]
 pub struct SwaponArgs<'f> {
@@ -7763,6 +7810,24 @@ pub struct NuriteoCoreArgs<'f> {
     pub buf: &'f mut [u8],
 }
 
+/// Arguments of `nuriteo_keyctl_get`.
+#[derive(Debug)]
+pub struct NuriteoKeyctlGetArgs<'f> {
+    /// `option` argument.
+    pub option: i32,
+    /// `key` argument.
+    pub key: i32,
+    /// `buf` argument.
+    pub buf: &'f mut [u8],
+}
+
+/// Arguments of `nuriteo_key_data`.
+#[derive(Debug)]
+pub struct NuriteoKeyDataArgs<'f> {
+    /// `data` argument.
+    pub data: &'f [u8],
+}
+
 /// An `ioctl` request with its argument decoded by request number.
 #[derive(Debug)]
 pub enum IoctlRequest<'f> {
@@ -8270,6 +8335,12 @@ pub enum Syscall<'f> {
     Sendmsg(SendmsgArgs<'f>),
     /// `recvmsg` (212).
     Recvmsg(RecvmsgArgs<'f>),
+    /// `add_key` (217).
+    AddKey(AddKeyArgs<'f>),
+    /// `request_key` (218).
+    RequestKey(RequestKeyArgs<'f>),
+    /// `keyctl` (219).
+    Keyctl(KeyctlArgs<'f>),
     /// `swapon` (224).
     Swapon(SwaponArgs<'f>),
     /// `swapoff` (225).
@@ -8422,6 +8493,10 @@ pub enum Syscall<'f> {
     NuriteoCore(NuriteoCoreArgs<'f>),
     /// `nuriteo_program` (0x801a).
     NuriteoProgram,
+    /// `nuriteo_keyctl_get` (0x801b).
+    NuriteoKeyctlGet(NuriteoKeyctlGetArgs<'f>),
+    /// `nuriteo_key_data` (0x801c).
+    NuriteoKeyData(NuriteoKeyDataArgs<'f>),
     /// A syscall the kernel does not implement; it returns `ENOSYS`.
     Unimplemented(u32),
 }
@@ -8628,6 +8703,9 @@ impl Syscall<'_> {
             Self::Shutdown(_) => nr::SHUTDOWN,
             Self::Sendmsg(_) => nr::SENDMSG,
             Self::Recvmsg(_) => nr::RECVMSG,
+            Self::AddKey(_) => nr::ADD_KEY,
+            Self::RequestKey(_) => nr::REQUEST_KEY,
+            Self::Keyctl(_) => nr::KEYCTL,
             Self::Swapon(_) => nr::SWAPON,
             Self::Swapoff(_) => nr::SWAPOFF,
             Self::RtTgsigqueueinfo(_) => nr::RT_TGSIGQUEUEINFO,
@@ -8704,6 +8782,8 @@ impl Syscall<'_> {
             Self::NuriteoGetDeadline(_) => nr::NURITEO_GET_DEADLINE,
             Self::NuriteoCore(_) => nr::NURITEO_CORE,
             Self::NuriteoProgram => nr::NURITEO_PROGRAM,
+            Self::NuriteoKeyctlGet(_) => nr::NURITEO_KEYCTL_GET,
+            Self::NuriteoKeyData(_) => nr::NURITEO_KEY_DATA,
             Self::Unimplemented(number) => *number,
         }
     }
@@ -9620,6 +9700,25 @@ pub(super) fn decode_args<'f>(
             msg: r.msghdr_out(a[1])?,
             flags: uint(a[2]),
         }),
+        nr::ADD_KEY => Syscall::AddKey(AddKeyArgs {
+            r#type: r.path(a[0])?,
+            description: r.path_or_null(a[1])?,
+            payload: r.input(a[2], len(a[3]))?,
+            ringid: sint(a[4]),
+        }),
+        nr::REQUEST_KEY => Syscall::RequestKey(RequestKeyArgs {
+            r#type: r.path(a[0])?,
+            description: r.path(a[1])?,
+            callout: r.path_or_null(a[2])?,
+            dest: sint(a[3]),
+        }),
+        nr::KEYCTL => Syscall::Keyctl(KeyctlArgs {
+            option: sint(a[0]),
+            arg2: a[1],
+            arg3: a[2],
+            arg4: a[3],
+            data: r.input(a[4], len(a[5]))?,
+        }),
         nr::SWAPON => Syscall::Swapon(SwaponArgs {
             path: r.path(a[0])?,
             flags: sint(a[1]),
@@ -10010,6 +10109,14 @@ pub(super) fn decode_args<'f>(
             buf: r.output(a[0], len(a[1]))?,
         }),
         nr::NURITEO_PROGRAM => Syscall::NuriteoProgram,
+        nr::NURITEO_KEYCTL_GET => Syscall::NuriteoKeyctlGet(NuriteoKeyctlGetArgs {
+            option: sint(a[0]),
+            key: sint(a[1]),
+            buf: r.output(a[2], len(a[3]).min(1048575))?,
+        }),
+        nr::NURITEO_KEY_DATA => Syscall::NuriteoKeyData(NuriteoKeyDataArgs {
+            data: r.input(a[0], len(a[1]))?,
+        }),
         other => Syscall::Unimplemented(other),
     })
 }
