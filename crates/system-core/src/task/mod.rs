@@ -1151,18 +1151,28 @@ impl Tasks {
             .map_or(&self.spaces, |task| &task.ns)
     }
 
-    /// Where the first thread of a process is, which the process is said to be.
-    fn first_apart(&self, process: &Process) -> Option<&Apart> {
-        self.task(*process.tasks.first()?)?.apart.as_ref()
+    /// Where a thread of a process is: the first when none is named, which is where the
+    /// process is said to be.
+    fn apart_of(&self, process: &Process, thread: Option<TaskId>) -> Option<&Apart> {
+        let thread = thread.or_else(|| process.tasks.first().copied())?;
+        self.task(thread)?.apart.as_ref()
     }
 
-    pub(crate) fn place_of<'a>(&'a self, process: &'a Process) -> &'a Rc<Place> {
-        let apart = self.first_apart(process);
+    pub(crate) fn place_of<'a>(
+        &'a self,
+        process: &'a Process,
+        thread: Option<TaskId>,
+    ) -> &'a Rc<Place> {
+        let apart = self.apart_of(process, thread);
         apart.map_or(&process.place, |apart| &apart.place)
     }
 
-    pub(crate) fn mnt_of<'a>(&'a self, process: &'a Process) -> &'a Rc<ns::MntNs> {
-        let apart = self.first_apart(process);
+    pub(crate) fn mnt_of<'a>(
+        &'a self,
+        process: &'a Process,
+        thread: Option<TaskId>,
+    ) -> &'a Rc<ns::MntNs> {
+        let apart = self.apart_of(process, thread);
         apart.map_or(&process.mnt, |apart| &apart.mnt)
     }
 

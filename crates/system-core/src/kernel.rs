@@ -523,7 +523,8 @@ impl Kernel {
             self.sys().refuse_task(full);
             return None;
         }
-        // The host names the first thread; a traced one that makes a thread says so before.
+        // A host may name the first thread whoever it is; a traced one that makes a thread says
+        // so before.
         let sibling = self.sys().cloner(pid).unwrap_or(sibling);
         let entry = self.tasks.task(sibling)?;
         if !entry.sched.may_start() {

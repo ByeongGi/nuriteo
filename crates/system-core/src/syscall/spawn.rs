@@ -483,6 +483,11 @@ impl Cx<'_> {
         let pid = self.pid;
         let main = TaskId::main(pid);
         let now = self.host.monotonic();
+        // The thread that goes on has the first one's id and is otherwise the caller.
+        let me = self.me();
+        let (mask, ns) = (me.mask, me.ns.clone());
+        let (seccomp, landlock) = (me.seccomp.clone(), me.landlock.clone());
+        let (sched, slack) = (me.sched.clone(), me.slack);
         // The process is from here on where the thread is that goes on.
         if let Some(apart) = self.me_mut().apart.take() {
             let process = self.proc_mut();
@@ -507,6 +512,11 @@ impl Cx<'_> {
         let caller = self.task;
         self.sys()
             .execed(caller, main, loaded.image.kind == ImageKind::Elf);
+        self.task = main;
+        let me = self.me_mut();
+        (me.mask, me.ns) = (mask, ns);
+        (me.seccomp, me.landlock) = (seccomp, landlock);
+        (me.sched, me.slack) = (sched, slack);
         // A new program has nothing attached.
         let seconds = self.now().tv_sec;
         for file in self.ipc.detach_all(pid, seconds) {

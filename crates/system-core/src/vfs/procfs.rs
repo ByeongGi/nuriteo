@@ -515,12 +515,43 @@ pub(crate) enum TaskFile {
     Mem,
     Stat,
     Status,
+    /// Where the thread is and the namespaces it is in, which its siblings need not share.
+    Cwd,
+    Root,
+    Mounts,
+    MountInfo,
+    Ns,
+    NsLink(super::NsKind),
 }
 
-const TASK_ENTRIES: [(&[u8], TaskFile); 5] = [
+impl TaskFile {
+    fn ordinal(self) -> u64 {
+        match self {
+            Self::Dir => 0,
+            Self::Comm => 1,
+            Self::Maps => 2,
+            Self::Mem => 3,
+            Self::Stat => 4,
+            Self::Status => 5,
+            Self::Cwd => 6,
+            Self::Root => 7,
+            Self::Mounts => 8,
+            Self::MountInfo => 9,
+            Self::Ns => 10,
+            Self::NsLink(kind) => 16 + kind as u64,
+        }
+    }
+}
+
+const TASK_ENTRIES: [(&[u8], TaskFile); 10] = [
     (b"comm", TaskFile::Comm),
+    (b"cwd", TaskFile::Cwd),
     (b"maps", TaskFile::Maps),
     (b"mem", TaskFile::Mem),
+    (b"mountinfo", TaskFile::MountInfo),
+    (b"mounts", TaskFile::Mounts),
+    (b"ns", TaskFile::Ns),
+    (b"root", TaskFile::Root),
     (b"stat", TaskFile::Stat),
     (b"status", TaskFile::Status),
 ];
@@ -693,6 +724,9 @@ impl ProcNode {
             Self::Pid(pid, PidNode::Fd(_)) => Self::Pid(pid, PidNode::Fds),
             Self::Pid(pid, PidNode::NsLink(_)) => Self::Pid(pid, PidNode::Ns),
             Self::Pid(pid, PidNode::Task(_, TaskFile::Dir)) => Self::Pid(pid, PidNode::Tasks),
+            Self::Pid(pid, PidNode::Task(id, TaskFile::NsLink(_))) => {
+                Self::Pid(pid, PidNode::Task(id, TaskFile::Ns))
+            }
             Self::Pid(pid, PidNode::Task(id, _)) => {
                 Self::Pid(pid, PidNode::Task(id, TaskFile::Dir))
             }
@@ -806,7 +840,9 @@ impl ProcNode {
             Self::Interface(_, file) => INTERFACE_FILES[usize::from(file) - 1].as_bytes().to_vec(),
             Self::Pid(pid, PidNode::Dir) => pid.as_u32().to_string().into_bytes(),
             Self::Pid(_, PidNode::Fd(fd)) => fd.to_string().into_bytes(),
-            Self::Pid(_, PidNode::NsLink(kind)) => kind.entry().as_bytes().to_vec(),
+            Self::Pid(_, PidNode::NsLink(kind) | PidNode::Task(_, TaskFile::NsLink(kind))) => {
+                kind.entry().as_bytes().to_vec()
+            }
             Self::Pid(_, PidNode::Task(id, TaskFile::Dir)) => id.as_u32().to_string().into_bytes(),
             Self::Pid(_, PidNode::Task(_, file)) => TASK_ENTRIES
                 .iter()
@@ -830,7 +866,7 @@ impl ProcNode {
                 | PidNode::Fds
                 | PidNode::Ns
                 | PidNode::Tasks
-                | PidNode::Task(_, TaskFile::Dir),
+                | PidNode::Task(_, TaskFile::Dir | TaskFile::Ns),
             ) => FileType::Directory,
             Self::Fixed(fixed) if fixed.file().is_none() => FileType::Directory,
             Self::Fixed(_) => FileType::Regular,
@@ -841,7 +877,12 @@ impl ProcNode {
             | Self::MountsLink
             | Self::Pid(
                 _,
-                PidNode::Cwd | PidNode::Root | PidNode::Exe | PidNode::Fd(_) | PidNode::NsLink(_),
+                PidNode::Cwd
+                | PidNode::Root
+                | PidNode::Exe
+                | PidNode::Fd(_)
+                | PidNode::NsLink(_)
+                | PidNode::Task(_, TaskFile::Cwd | TaskFile::Root | TaskFile::NsLink(_)),
             ) => FileType::Symlink,
             Self::Info(_)
             | Self::Pid(
@@ -897,7 +938,7 @@ impl ProcNode {
                     PidNode::Fd(fd) => 0x8000_0000 | u64::from(fd),
                     // An id has 22 bits.
                     PidNode::Task(id, file) => {
-                        0x4000_0000 | (file as u64) << 24 | u64::from(id.as_u32())
+                        0x4000_0000 | file.ordinal() << 24 | u64::from(id.as_u32())
                     }
                     other => 1 + other.ordinal(),
                 };
@@ -1119,10 +1160,15 @@ impl Walker<'_> {
             ) => 0o644,
             ProcNode::SelfLink
             | ProcNode::MountsLink
-            | ProcNode::Pid(_, PidNode::Cwd | PidNode::Root | PidNode::Exe | PidNode::NsLink(_)) => {
-                0o777
-            }
-            ProcNode::Pid(_, PidNode::Ns) => 0o511,
+            | ProcNode::Pid(
+                _,
+                PidNode::Cwd
+                | PidNode::Root
+                | PidNode::Exe
+                | PidNode::NsLink(_)
+                | PidNode::Task(_, TaskFile::Cwd | TaskFile::Root | TaskFile::NsLink(_)),
+            ) => 0o777,
+            ProcNode::Pid(_, PidNode::Ns | PidNode::Task(_, TaskFile::Ns)) => 0o511,
             ProcNode::Pid(_, PidNode::Environ | PidNode::Auxv) => 0o400,
             ProcNode::Pid(_, PidNode::Mem | PidNode::Task(_, TaskFile::Mem)) => 0o600,
             ProcNode::Info(_)
@@ -1249,6 +1295,10 @@ impl Walker<'_> {
                 let found = self.process(pid)?.tasks.contains(&id);
                 found.then_some(ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Dir)))
             }
+            ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Ns)) => super::NsKind::ALL
+                .into_iter()
+                .find(|kind| kind.entry().as_bytes() == name)
+                .map(|kind| ProcNode::Pid(pid, PidNode::Task(id, TaskFile::NsLink(kind)))),
             ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Dir)) => TASK_ENTRIES
                 .iter()
                 .find(|(known, _)| *known == name)
@@ -1317,6 +1367,11 @@ impl Walker<'_> {
             ProcNode::Pid(pid, PidNode::Dir) => PID_ENTRIES
                 .iter()
                 .map(|(_, node)| entry(ProcNode::Pid(pid, *node)))
+                .collect(),
+            ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Ns)) => super::NsKind::ALL
+                .into_iter()
+                .map(|kind| PidNode::Task(id, TaskFile::NsLink(kind)))
+                .map(|node| entry(ProcNode::Pid(pid, node)))
                 .collect(),
             ProcNode::Pid(pid, PidNode::Ns) => super::NsKind::ALL
                 .into_iter()
@@ -1415,6 +1470,14 @@ impl Walker<'_> {
             };
         };
         let process = self.process(pid);
+        // A link of one thread is the same link of the process, but for whose place it is.
+        let (thread, entry) = match entry {
+            PidNode::Task(id, TaskFile::Cwd) => (Some(id), PidNode::Cwd),
+            PidNode::Task(id, TaskFile::Root) => (Some(id), PidNode::Root),
+            PidNode::Task(id, TaskFile::NsLink(kind)) => (Some(id), PidNode::NsLink(kind)),
+            entry => (None, entry),
+        };
+        let process = process.filter(|_| thread.is_none_or(|id| self.tasks.task(id).is_some()));
         // Where another process is, what it runs and what it has open is for who may look into
         // it.
         let guarded = matches!(
@@ -1427,10 +1490,10 @@ impl Walker<'_> {
         let link = match entry {
             PidNode::Cwd => process
                 .filter(|process| !process.is_zombie())
-                .map(|process| Link::Jump(self.tasks.place_of(process).cwd.get())),
+                .map(|process| Link::Jump(self.tasks.place_of(process, thread).cwd.get())),
             PidNode::Root => process
                 .filter(|process| !process.is_zombie())
-                .map(|process| Link::Jump(self.tasks.place_of(process).root.get())),
+                .map(|process| Link::Jump(self.tasks.place_of(process, thread).root.get())),
             // The file itself. A program of the host's is none, and has a name only.
             PidNode::Exe => process
                 .filter(|process| !process.is_zombie() && !process.image.path.is_empty())
@@ -1446,7 +1509,9 @@ impl Walker<'_> {
                 process
                     .filter(|process| !process.is_zombie())
                     .map(|process| {
-                        let spaces = self.tasks.spaces_of(pid);
+                        let task = thread.and_then(|id| self.tasks.task(id));
+                        let spaces =
+                            task.map_or_else(|| self.tasks.spaces_of(pid), |task| &task.ns);
                         let ino = match kind {
                             super::NsKind::Uts => spaces.uts.ino,
                             super::NsKind::Ipc => spaces.ipc.ino,
@@ -1454,7 +1519,7 @@ impl Walker<'_> {
                             super::NsKind::Cgroup => spaces.cgroup.ino,
                             super::NsKind::Time => spaces.time.ino,
                             super::NsKind::TimeForChildren => spaces.time_children.ino,
-                            super::NsKind::Mnt => self.tasks.mnt_of(process).ino,
+                            super::NsKind::Mnt => self.tasks.mnt_of(process, thread).ino,
                             super::NsKind::Pid => process.pid_ns.ino,
                             super::NsKind::PidForChildren => process.pid_ns_children.ino,
                             super::NsKind::User => process.cred.user_ns.ino(),
@@ -1518,8 +1583,12 @@ impl Walker<'_> {
                 identity::VERSION
             )
             .into_bytes(),
-            ProcNode::Pid(pid, PidNode::Mounts) => self.mounts(pid),
-            ProcNode::Pid(pid, PidNode::MountInfo) => self.mountinfo(pid),
+            ProcNode::Pid(pid, PidNode::Mounts) => self.mounts(pid, None),
+            ProcNode::Pid(pid, PidNode::MountInfo) => self.mountinfo(pid, None),
+            ProcNode::Pid(pid, PidNode::Task(id, TaskFile::Mounts)) => self.mounts(pid, Some(id)),
+            ProcNode::Pid(pid, PidNode::Task(id, TaskFile::MountInfo)) => {
+                self.mountinfo(pid, Some(id))
+            }
             ProcNode::Pid(pid, node) => self.process(pid).map_or_else(Vec::new, |process| {
                 let strings = |strings: &[Vec<u8>]| -> Vec<u8> {
                     strings
@@ -1605,7 +1674,18 @@ impl Walker<'_> {
                     }
                     PidNode::Dir
                     | PidNode::Tasks
-                    | PidNode::Task(_, TaskFile::Dir | TaskFile::Maps | TaskFile::Mem)
+                    | PidNode::Task(
+                        _,
+                        TaskFile::Dir
+                        | TaskFile::Maps
+                        | TaskFile::Mem
+                        | TaskFile::Cwd
+                        | TaskFile::Root
+                        | TaskFile::Mounts
+                        | TaskFile::MountInfo
+                        | TaskFile::Ns
+                        | TaskFile::NsLink(_),
+                    )
                     | PidNode::Cwd
                     | PidNode::Root
                     | PidNode::Exe
@@ -2147,15 +2227,15 @@ impl Facts<'_> {
 impl Walker<'_> {
     /// The mounts of the namespace of the process `pid` that it can reach, in the order they
     /// were made: the mount its root is the root of, and those on nodes under its root.
-    fn mount_table(&self, pid: Pid) -> Vec<MountLine> {
+    fn mount_table(&self, pid: Pid, thread: Option<TaskId>) -> Vec<MountLine> {
         let Some(process) = self.process(pid).filter(|process| !process.is_zombie()) else {
             return Vec::new();
         };
         let from = Walker {
-            root: self.tasks.place_of(process).root.get(),
+            root: self.tasks.place_of(process, thread).root.get(),
             ..self.clone()
         };
-        let ns = self.tasks.mnt_of(process).ino;
+        let ns = self.tasks.mnt_of(process, thread).ino;
         let here = |mount: &Mount| mount.ns == Some(ns);
         let mounts = self.vfs.mounts().filter(|(_, mount)| here(mount));
         mounts
@@ -2281,9 +2361,9 @@ impl Walker<'_> {
 
     /// The mount table, one `source target type options 0 0` line per mount, with the options
     /// `statfs` reports as flags.
-    fn mounts(&self, pid: Pid) -> Vec<u8> {
+    fn mounts(&self, pid: Pid, thread: Option<TaskId>) -> Vec<u8> {
         let mut out = String::new();
-        for line in self.mount_table(pid) {
+        for line in self.mount_table(pid, thread) {
             let (source, target, fstype) = (line.source, line.target, line.fstype);
             // One that is read-only either way is told to be.
             let options = match line.of_all.strip_prefix("ro") {
@@ -2297,9 +2377,9 @@ impl Walker<'_> {
 
     /// The mount table with the number of each mount and of the one it is on, its device, the
     /// directory of its filesystem that is its root, and how mounting spreads to and from it.
-    fn mountinfo(&self, pid: Pid) -> Vec<u8> {
+    fn mountinfo(&self, pid: Pid, thread: Option<TaskId>) -> Vec<u8> {
         let mut out = String::new();
-        for line in self.mount_table(pid) {
+        for line in self.mount_table(pid, thread) {
             writeln!(
                 out,
                 "{} {} {}:{} {} {} {}{} - {} {} {}",

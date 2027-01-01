@@ -6,6 +6,7 @@ mod common;
 
 use common::{Session, call, cstr, errno, len, openat};
 use system_core::abi::{Errno, FrameBuilder, at, nr, open};
+use system_core::wait::Slot;
 use system_core::{Kernel, Pid, ProcessImage, TaskId};
 
 const CLONE_FILES: i64 = 0x400;
@@ -655,4 +656,77 @@ fn the_init_of_a_pid_namespace_keeps_what_it_blocks_and_reboot_ends_the_namespac
         exit(kernel, parent, 0);
         let _ = wait(kernel, first);
     }
+}
+
+const CLONE_FS: i64 = 0x200;
+const CLONE_NEWNS: i64 = 0x2_0000;
+
+fn named(kernel: &mut Kernel, task: TaskId, number: u32, path: &str) -> i64 {
+    let mut frame = FrameBuilder::new(number, 1);
+    frame.input(0, &cstr(path));
+    call(kernel, task, &frame).0
+}
+
+fn mount_tmpfs(kernel: &mut Kernel, task: TaskId, target: &str) -> i64 {
+    let mut frame = FrameBuilder::new(nr::MOUNT, 1);
+    frame
+        .input(0, &cstr("none"))
+        .input(1, &cstr(target))
+        .input(2, &cstr("tmpfs"))
+        .arg(3, 0);
+    call(kernel, task, &frame).0
+}
+
+fn is_there(kernel: &mut Kernel, task: TaskId, path: &str) -> bool {
+    let fd = call(kernel, task, &openat(path, 0, 0)).0;
+    if fd >= 0 {
+        raw(kernel, task, nr::CLOSE, &[fd]);
+    }
+    fd >= 0
+}
+
+#[test]
+fn a_thread_leaves_the_directories_and_the_mounts_of_its_siblings() {
+    let mut session = Session::new();
+    let main = root(&mut session);
+    let kernel = &mut session.kernel;
+    let thread = kernel.create_thread(main).expect("it runs");
+    let of = |task: TaskId, entry: &str| format!("/proc/self/task/{}/{entry}", task.as_u32());
+
+    // Entering a mount namespace takes a place of one's own.
+    let ns = call(kernel, thread, &openat("/proc/self/ns/mnt", 0, 0)).0;
+    let enter = [ns, CLONE_NEWNS];
+    let refused = raw(kernel, thread, nr::SETNS, &enter);
+    assert_eq!(refused, errno(Errno::EINVAL));
+    assert_eq!(raw(kernel, thread, nr::UNSHARE, &[CLONE_FS]), 0);
+    assert_eq!(named(kernel, thread, nr::CHDIR, "/tmp"), 0);
+    assert_eq!(link(kernel, thread, &of(thread, "cwd")), "/tmp");
+    assert_eq!(link(kernel, main, "/proc/self/cwd"), "/");
+    assert_eq!(raw(kernel, thread, nr::SETNS, &enter), 0);
+
+    assert_eq!(raw(kernel, thread, nr::UNSHARE, &[CLONE_NEWNS]), 0);
+    let mut mkdir = FrameBuilder::new(nr::MKDIRAT, 1);
+    mkdir
+        .arg(0, i64::from(at::AT_FDCWD))
+        .input(1, &cstr("/tmp/m"))
+        .arg(2, 0o755);
+    assert_eq!(call(kernel, thread, &mkdir).0, 0);
+    assert_eq!(mount_tmpfs(kernel, thread, "/tmp/m"), 0);
+    let file = openat("/tmp/m/in", open::O_CREAT, 0o600);
+    assert!(call(kernel, thread, &file).0 >= 0);
+    assert!(!is_there(kernel, main, "/tmp/m/in"));
+    let own = link(kernel, thread, &of(thread, "ns/mnt"));
+    assert_ne!(own, link(kernel, thread, "/proc/self/ns/mnt"));
+
+    // A thread it makes is where it is, and may leave it there.
+    let other = kernel.create_thread(thread).expect("it runs");
+    assert!(is_there(kernel, other, "/tmp/m/in"));
+    assert_eq!(link(kernel, main, &of(other, "ns/mnt")), own);
+    let mut exit = FrameBuilder::new(nr::EXIT, 1);
+    exit.arg(0, 0);
+    let _ = kernel.submit(thread, Slot::Sync, exit.build());
+    assert!(is_there(kernel, other, "/tmp/m/in"));
+    // What others share with their siblings they keep.
+    let user = raw(kernel, other, nr::UNSHARE, &[CLONE_NEWUSER]);
+    assert_eq!(user, errno(Errno::EINVAL));
 }

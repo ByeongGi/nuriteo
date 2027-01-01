@@ -178,7 +178,9 @@ class ProcessWorkers {
   #open(parent: HostedWorker, id: number, payload: unknown, ports: readonly Transferable[], lasting: boolean): void {
     let opened;
     try {
-      opened = this.#hooks.openThread();
+      // The new thread starts with what the one that makes it has: its namespaces, its filters.
+      const maker = [...this.#threads].find((thread) => thread.worker === parent);
+      opened = this.#hooks.openThread(maker?.opened.task);
     } catch (error) {
       parent.post(
         {

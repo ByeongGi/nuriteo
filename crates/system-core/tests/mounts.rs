@@ -766,3 +766,44 @@ fn mounts_are_told_of_by_ids_that_are_not_used_again() {
     m.umount("/a");
     assert_eq!(stat(&mut m, 2, 512).0, errno(Errno::ENOENT));
 }
+
+#[test]
+fn a_program_that_a_thread_starts_is_where_the_thread_was() {
+    const CLONE_NEWNS: i64 = 0x2_0000;
+    let mut m = Machine::new();
+    let root = m.root;
+    assert!(m.put(root, "/tmp/it", "\x7fELF\x02\x01\x01 it") > 0);
+    for turn in 0..2 {
+        let thread = m.kernel.create_thread(root).expect("it runs");
+        assert_eq!(m.raw(thread, nr::UNSHARE, &[CLONE_NEWNS]), 0);
+        if turn == 1 {
+            // The first thread is somewhere of its own as well.
+            assert_eq!(m.raw(root, nr::UNSHARE, &[CLONE_NEWNS]), 0);
+        }
+        let mut chdir = FrameBuilder::new(nr::CHDIR, 1);
+        chdir.input(0, &cstr("/tmp"));
+        assert_eq!(call(&mut m.kernel, thread, &chdir).0, 0);
+        assert_eq!(m.exec(thread, "/tmp/it"), None);
+        assert_eq!(m.link(root, "/proc/self/cwd").as_deref(), Ok("/tmp"));
+        chdir = FrameBuilder::new(nr::CHDIR, 1);
+        chdir.input(0, &cstr("/"));
+        assert_eq!(call(&mut m.kernel, root, &chdir).0, 0);
+    }
+}
+
+#[test]
+fn any_thread_starts_a_program_and_goes_on_as_the_first() {
+    const CLONE_NEWUTS: i64 = 0x0400_0000;
+    let mut m = Machine::new();
+    let root = m.root;
+    assert!(m.put(root, "/tmp/it", "\x7fELF\x02\x01\x01 it") > 0);
+    let thread = m.kernel.create_thread(root).expect("it runs");
+    assert_eq!(m.raw(thread, nr::UNSHARE, &[CLONE_NEWUTS]), 0);
+    let task = thread.as_u32();
+    let own = m.link(root, "/proc/self/ns/uts").expect("it is there");
+    assert_eq!(m.exec(thread, "/tmp/it"), None);
+    assert_eq!(m.link(root, "/proc/self/exe").as_deref(), Ok("/tmp/it"));
+    assert_ne!(m.link(root, "/proc/self/ns/uts"), Ok(own));
+    assert_eq!(m.raw(root, nr::GETTID, &[]), i64::from(root.as_u32()));
+    assert!(m.link(root, &format!("/proc/self/task/{task}")).is_err());
+}

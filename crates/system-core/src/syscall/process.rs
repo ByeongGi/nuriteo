@@ -86,7 +86,7 @@ impl Cx<'_> {
             KCMP_EPOLL_TFD => return Err(Errno::EOPNOTSUPP),
             KCMP_FILES => (one.fds.id(), other.fds.id()),
             KCMP_FS => {
-                let of = |process: &Process| Rc::as_ptr(self.tasks.place_of(process)).addr();
+                let of = |process: &Process| Rc::as_ptr(self.tasks.place_of(process, None)).addr();
                 (of(one), of(other))
             }
             KCMP_VM..=KCMP_SYSVSEM => {

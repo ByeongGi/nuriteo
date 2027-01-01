@@ -261,7 +261,7 @@ impl Cx<'_> {
             NsFile::Cgroup(Rc::clone(&spaces.cgroup)),
             NsFile::Time(Rc::clone(&spaces.time)),
             NsFile::Pid(Rc::clone(&process.pid_ns)),
-            NsFile::Mnt(Rc::clone(self.tasks.mnt_of(process))),
+            NsFile::Mnt(Rc::clone(self.tasks.mnt_of(process, None))),
         ]
         .into_iter()
         .filter(|ns| flags & ns.kind().flag() != 0)
