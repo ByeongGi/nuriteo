@@ -435,11 +435,12 @@ impl Vfs {
     /// An event of the file `node` itself. With `through_parent` the event came by a name: the
     /// directory naming the file is asked too, and a group that reports directories is told
     /// of it and the name, whichever of its marks asked. What was done to an open file has the
-    /// file as `opened`, in the mount it was opened by.
+    /// file as `opened`, and was `reached` by a mount.
     pub(super) fn fan_object(
         &mut self,
         node: Vnode,
         opened: Option<Vnode>,
+        reached: Option<MountId>,
         mask: u32,
         through_parent: bool,
     ) {
@@ -449,7 +450,6 @@ impl Vfs {
         let ondir = mask & ONDIR != 0;
         let link = self.named(node).filter(|_| through_parent);
         let parent = link.as_ref().map(|(dir, _)| *dir);
-        let reached = opened.map(|opened| self.mount_of(opened));
         let filesystem = self.mount_of(node);
         let hits = self
             .watches
