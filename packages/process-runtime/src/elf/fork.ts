@@ -48,7 +48,7 @@ function writeAll(sys: Sys, fd: number, bytes: Uint8Array): void {
 }
 
 /** The runs of pages in `[start, end)` that hold anything but zeros. */
-function* dirty(memory: Uint8Array, start: number, end: number): Generator<[number, number]> {
+export function* dirty(memory: Uint8Array, start: number, end: number): Generator<[number, number]> {
   const words = new Uint32Array(memory.buffer, memory.byteOffset + start, (end - start) / 4);
   let run = -1;
   for (let page = 0; page * WORDS_PER_PAGE < words.length; page += 1) {

@@ -10,6 +10,7 @@ use crate::abi::{Access, DirFd, Errno, MountArgs, statfs};
 use crate::file::fscontext::Asked;
 use crate::file::{Device, FileKind};
 use crate::task::caps::cap;
+use crate::task::cgroup::ROOT;
 use crate::task::userns::UserNsRef;
 use crate::vfs::{
     CgFile, FileType, Follow, Fs, MountId, ProcNode, ProcView, Propagation, Vfs, Vnode,
@@ -356,6 +357,7 @@ impl Cx<'_> {
             b"overlay" => self.overlay(asked)?,
             b"sysfs" => self.vfs.synthesized(Fs::Sysfs, ProcNode::sys_root()),
             b"cgroup2" => {
+                self.cgroup_options(asked)?;
                 let root = ProcNode::Cgroup(self.me().ns.cgroup.root, CgFile::Dir);
                 self.vfs.synthesized(Fs::Cgroup2, root)
             }
@@ -402,6 +404,24 @@ impl Cx<'_> {
             }
         }
         Ok(view)
+    }
+
+    /// What a mount of the control groups asks for. It is about all of them, and only the
+    /// namespace the machine began with has a say; in another the options change nothing, and
+    /// `memory_recursiveprot` is about protection nothing here needs.
+    fn cgroup_options(&mut self, asked: &Asked) -> Result<(), Errno> {
+        let mut delegate = false;
+        for (name, value) in &asked.options {
+            match (&name[..], &value[..]) {
+                (b"nsdelegate", b"") => delegate = true,
+                (b"memory_recursiveprot" | b"favordynmods", b"") => {}
+                _ => return Err(Errno::EINVAL),
+            }
+        }
+        if self.me().ns.cgroup.owner == UserNsRef::BOOT && self.me().ns.cgroup.root == ROOT {
+            self.tasks.cgroups.ns_delegate = delegate;
+        }
+        Ok(())
     }
 
     /// Whether the caller may mount a filesystem of the type `fstype`, besides having the

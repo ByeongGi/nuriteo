@@ -25,7 +25,7 @@ import type { CallResult } from "../../../protocol/src/kernel-channel/client-slo
 import { ERRNO, SYSCALL_FLAGS, SYSCALL_NUMBERS as NR } from "../../../protocol/src/syscall-abi.ts";
 import { syncSys } from "../../../protocol/src/sys/index.ts";
 import type { SyncInvoker, Sys } from "../../../protocol/src/sys/index.ts";
-import { fork, type ChildAsked } from "./fork.ts";
+import { dirty, fork, type ChildAsked } from "./fork.ts";
 import type { Cloned } from "./fork.ts";
 import type { FileMapping } from "./files.ts";
 import { changedFiles, filesOf, forgetFiles, noteFile, pathOf } from "./files.ts";
@@ -901,7 +901,22 @@ export class ElfHost {
     const usage = this.space.usage;
     if (Math.abs(usage[0] - this.#told[0]) < MEMORY_STEP && Math.abs(usage[1] - this.#told[1]) < MEMORY_STEP) return;
     this.#told = usage;
-    this.invoke(NR.nuriteo_memory, [usage[0], usage[1]]);
+    this.invoke(NR.nuriteo_memory, [usage[0], usage[1], NOT_COUNTED]);
+  }
+
+  /**
+   * Tells the kernel how much of that the program uses, for the limit of its control group: the
+   * pages that hold something. One that was only read, or written with zeros, looks as if it
+   * had not been touched, and is not counted.
+   */
+  #countMemory(): void {
+    let touched = 0;
+    for (const [start, end, reserved] of this.space.mapped) {
+      if (reserved) continue;
+      for (const [from, to] of dirty(this.machine.bytes, start, end)) touched += to - from;
+    }
+    this.#told = this.space.usage;
+    this.invoke(NR.nuriteo_memory, [this.#told[0], this.#told[1], touched]);
   }
 
   /** Says once, when the program asked to be told, that it made call `nr`, which the kernel lacks. */
@@ -1068,13 +1083,14 @@ export class ElfHost {
     for (;;) {
       if (this.tracing.active) this.tracing.at(POINT.check);
       let frameAt = 0;
-      let [owed, framed] = [false, true];
+      let [owed, framed]: [number, boolean] = [OWED.nothing, true];
       const signal = this.#process.raw.invoke(NR.nuriteo_sigtake, [output(TAKEN.size)], (result: CallResult) => {
         const reply = result.outputs[0];
         if (reply === undefined) return 0;
         const head = new DataView(reply.buffer, reply.byteOffset, reply.byteLength);
-        // No signal, but a tracer or someone who reads this memory waits for the thread.
-        if (result.value === 0) owed = head.getBigUint64(TAKEN.handler, true) !== 0n;
+        // No signal, but a tracer or someone who reads this memory waits for the thread, or the
+        // kernel for what it uses.
+        if (result.value === 0) owed = Number(head.getBigUint64(TAKEN.handler, true));
         if (result.value <= 0) return 0;
         const handler = head.getBigUint64(TAKEN.handler, true);
         const flags = Number(head.getBigUint64(TAKEN.flags, true));
@@ -1114,7 +1130,8 @@ export class ElfHost {
       });
       if (!framed) this.#unframed(signal);
       else if (signal !== 0) taken += 1;
-      else if (owed) this.tracing.active = true;
+      else if (owed === OWED.count) this.#countMemory();
+      else if (owed !== OWED.nothing) this.tracing.active = true;
       else return taken;
     }
   }
@@ -3429,6 +3446,11 @@ function perfEventOpen(host: ElfHost): number {
 /** The calls that change how much is mapped, and the change the kernel is told of. */
 const MEMORY_CALLS: ReadonlySet<number> = new Set([NR.brk, NR.mmap, NR.munmap, NR.mremap, NR.mprotect]);
 const MEMORY_STEP = 64 * 1024;
+/** What is said to be used when that was not counted. */
+const NOT_COUNTED = -1;
+
+/** What `nuriteo_sigtake` has in place of a handler when there is no signal. */
+const OWED = { nothing: 0, trace: 1, count: 2 } as const;
 
 /** The longest `struct landlock_ruleset_attr` taken: a page, as Linux takes. */
 const LANDLOCK_ATTR_MAX = 4096;

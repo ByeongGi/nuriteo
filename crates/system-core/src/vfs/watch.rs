@@ -309,6 +309,20 @@ impl Vfs {
         }
     }
 
+    /// Reports that `file` of the control group `id` says something else now, in whichever
+    /// mount of the groups it is watched.
+    pub(crate) fn notify_group(&mut self, id: u32, file: super::CgFile) {
+        let changed = super::ProcNode::Cgroup(id, file);
+        let marks = self.watches.marks.keys();
+        let watched: Vec<Vnode> = marks
+            .filter(|node| matches!(node, Vnode::Proc(_, node) if *node == changed))
+            .copied()
+            .collect();
+        for node in watched {
+            self.deliver(node, inotify::IN_MODIFY, 0, None, false);
+        }
+    }
+
     /// Stamps a change of `id`'s data and reports `IN_MODIFY`.
     /// `IN_MOVED_FROM` and `IN_MOVED_TO` with one fresh cookie.
     pub(super) fn notify_move(

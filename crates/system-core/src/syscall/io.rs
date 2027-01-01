@@ -195,8 +195,9 @@ impl Cx<'_> {
             FileKind::Regular(id) => id,
             // A file of a control group takes a setting; the others of `/proc` and `/sys`
             // take nothing.
-            FileKind::Proc(_, crate::vfs::ProcNode::Cgroup(group, setting), _) => {
-                self.cgroup_write(group, setting, buf)?;
+            FileKind::Proc(mount, crate::vfs::ProcNode::Cgroup(group, setting), _) => {
+                let opener = file.opener.as_deref().ok_or(Errno::EBADF)?;
+                self.cgroup_write(mount, (group, setting), opener, buf)?;
                 return Ok((offset + buf.len() as u64, buf.len()));
             }
             FileKind::Proc(_, node, _) if let Some(change) = node.changes() => {

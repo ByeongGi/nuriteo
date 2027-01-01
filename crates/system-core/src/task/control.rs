@@ -250,7 +250,8 @@ impl Sys<'_> {
         }
         let tasks = self.tasks.get(pid).expect("checked live").tasks.clone();
         for task in tasks {
-            let want = self.catchable(task).is_some() || self.owes(task);
+            let counts = self.tasks.task(task).is_some_and(|entry| entry.counts);
+            let want = counts || self.catchable(task).is_some() || self.owes(task);
             let entry = self.tasks.task_mut(task).expect("live tasks exist");
             if entry.flagged == want {
                 continue;
@@ -268,7 +269,7 @@ impl Sys<'_> {
         let Some(process) = self.tasks.live(pid) else {
             return;
         };
-        let frozen = self.tasks.cgroups.is_frozen(process.cgroup);
+        let frozen = self.tasks.cgroups.holds(process.cgroup);
         if process.frozen == frozen {
             return;
         }
@@ -760,6 +761,10 @@ impl Sys<'_> {
             }
             self.trace_ended(task, pid, status);
             self.tasks.remove_task(task, now);
+        }
+        self.tasks.leave_cpu(pid, now);
+        if let Some(group) = self.tasks.get(pid).map(|process| process.cgroup) {
+            self.group_changed(group);
         }
         for inode in self.vfs.locks.release_owner(pid) {
             self.waits.fire(WaitKey::Lock(inode));

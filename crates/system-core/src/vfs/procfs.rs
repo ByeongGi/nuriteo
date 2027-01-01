@@ -85,6 +85,8 @@ pub(crate) enum Change {
     CorePattern,
     /// `coredump_filter` of a process.
     CoreFilter(Pid),
+    /// How soon the process ends when memory runs out.
+    OomAdj(Pid),
     LastPid,
     DropCaches,
     /// A map of the user namespace of a process, and whether `setgroups` is allowed there.
@@ -436,6 +438,10 @@ pub(crate) enum PidNode {
     Comm,
     /// `coredump_filter`: which memory a core dump has.
     CoredumpFilter,
+    /// `oom_score`: which process ends first when its control group is out of memory.
+    OomScore,
+    /// `oom_score_adj`: what is added to that, from -1000 (never) to 1000.
+    OomScoreAdj,
     /// `timerslack_ns`: how late the timers of the main thread may be.
     Timerslack,
     /// The auxiliary vector the process's runner told of.
@@ -492,12 +498,14 @@ const INFOS: [(&[u8], ProcInfo); 7] = [
     (b"version", ProcInfo::Version),
 ];
 
-const PID_ENTRIES: [(&[u8], PidNode); 26] = [
+const PID_ENTRIES: [(&[u8], PidNode); 28] = [
     (b"auxv", PidNode::Auxv),
     (b"cgroup", PidNode::Cgroup),
     (b"cmdline", PidNode::Cmdline),
     (b"comm", PidNode::Comm),
     (b"coredump_filter", PidNode::CoredumpFilter),
+    (b"oom_score", PidNode::OomScore),
+    (b"oom_score_adj", PidNode::OomScoreAdj),
     (b"cwd", PidNode::Cwd),
     (b"environ", PidNode::Environ),
     (b"exe", PidNode::Exe),
@@ -713,6 +721,7 @@ impl ProcNode {
         let fixed = match self {
             Self::Fixed(fixed) => fixed,
             Self::Pid(pid, PidNode::CoredumpFilter) => return Some(Change::CoreFilter(pid)),
+            Self::Pid(pid, PidNode::OomScoreAdj) => return Some(Change::OomAdj(pid)),
             Self::Pid(pid, PidNode::UidMap) => return Some(Change::IdMap(pid, IdKind::User)),
             Self::Pid(pid, PidNode::GidMap) => return Some(Change::IdMap(pid, IdKind::Group)),
             Self::Pid(pid, PidNode::Setgroups) => return Some(Change::Setgroups(pid)),
@@ -800,6 +809,8 @@ impl ProcNode {
                 | PidNode::Comm
                 | PidNode::Timerslack
                 | PidNode::CoredumpFilter
+                | PidNode::OomScore
+                | PidNode::OomScoreAdj
                 | PidNode::Status
                 | PidNode::Cgroup
                 | PidNode::UidMap
@@ -868,6 +879,8 @@ impl PidNode {
             Self::Timerslack => 0x102,
             Self::Mem => 0x104,
             Self::CoredumpFilter => 0x105,
+            Self::OomScore => 0x10d,
+            Self::OomScoreAdj => 0x10e,
             Self::Ns => 14,
             Self::Cgroup => 15,
             Self::UidMap => 0x10a,
@@ -1014,14 +1027,21 @@ impl Walker<'_> {
                     ..Cred::ROOT
                 }
             }),
+            ProcNode::Cgroup(group, file) => {
+                let owner = self.cg_owner(group, file);
+                Cred {
+                    uid: owner.uid,
+                    gid: owner.gid,
+                    ..Cred::ROOT
+                }
+            }
             ProcNode::Root
             | ProcNode::SelfLink
             | ProcNode::MountsLink
             | ProcNode::Info(_)
             | ProcNode::Fixed(_)
             | ProcNode::Interface(..)
-            | ProcNode::Queues(_)
-            | ProcNode::Cgroup(..) => Cred::ROOT,
+            | ProcNode::Queues(_) => Cred::ROOT,
         };
         let kind = node.kind();
         let perm = match node {
@@ -1033,7 +1053,7 @@ impl Walker<'_> {
             ProcNode::Fixed(_) if node.changes() == Some(Change::DropCaches) => 0o200,
             ProcNode::Fixed(_) if node.changes().is_some() => 0o644,
             ProcNode::Fixed(_) => 0o444,
-            ProcNode::Cgroup(_, file) => file.perm(),
+            ProcNode::Cgroup(group, file) => self.cg_owner(group, file).perm,
             ProcNode::Interface(_, 0) => 0o755,
             ProcNode::Queues(_) => 0o1777,
             ProcNode::Queue(_, id) => self.queue(id).map_or(0, |(_, queue)| queue.borrow().mode),
@@ -1063,6 +1083,7 @@ impl Walker<'_> {
                 | PidNode::Mounts
                 | PidNode::MountInfo
                 | PidNode::Stat
+                | PidNode::OomScore
                 | PidNode::Statm
                 | PidNode::Comm
                 | PidNode::Timerslack
@@ -1070,7 +1091,7 @@ impl Walker<'_> {
                 | PidNode::Cgroup
                 | PidNode::Task(..),
             ) => 0o444,
-            ProcNode::Pid(_, PidNode::CoredumpFilter) => 0o644,
+            ProcNode::Pid(_, PidNode::CoredumpFilter | PidNode::OomScoreAdj) => 0o644,
             ProcNode::Pid(_, PidNode::Fds) => 0o500,
             ProcNode::Pid(pid, PidNode::Fd(fd)) => self.fd_link_perm(pid, fd),
         };
@@ -1406,6 +1427,8 @@ impl Walker<'_> {
             | PidNode::Comm
             | PidNode::Timerslack
             | PidNode::CoredumpFilter
+            | PidNode::OomScore
+            | PidNode::OomScoreAdj
             | PidNode::Cgroup
             | PidNode::Tasks
             | PidNode::Task(..)
@@ -1501,6 +1524,13 @@ impl Walker<'_> {
                     PidNode::CoredumpFilter => {
                         format!("{:08x}\n", process.core_filter).into_bytes()
                     }
+                    PidNode::OomScore => {
+                        // As Linux shows it: of what the machine has, from 0 to 2000.
+                        let part = self.tasks.badness(process.pid, info.memory);
+                        let shown = (1000 + part).clamp(0, 2000) * 2 / 3;
+                        format!("{shown}\n").into_bytes()
+                    }
+                    PidNode::OomScoreAdj => format!("{}\n", process.oom_adj.0).into_bytes(),
                     PidNode::Timerslack => {
                         // Of the main thread, as its `/proc/<pid>` is.
                         let slack = self
@@ -2180,6 +2210,9 @@ impl Walker<'_> {
         }
         if let Some(overlay) = self.vfs.overlay(id) {
             out.push_str(&overlay.shown);
+        }
+        if self.vfs.mount_ref(id).fs == super::Fs::Cgroup2 && self.tasks.cgroups.ns_delegate {
+            out.push_str(",nsdelegate");
         }
         out
     }

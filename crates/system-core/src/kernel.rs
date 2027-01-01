@@ -182,6 +182,12 @@ impl Kernel {
         self.waits.expire(now);
         let mut signals = self.tasks.expire_timers(now);
         signals.extend(self.tasks.expire_cpu_limits(now));
+        for group in self.tasks.run_groups(now) {
+            for pid in self.tasks.pids_under_cgroup(group) {
+                self.sys().follow_group(pid);
+            }
+        }
+        self.sys().recount(now);
         for (target, signal, info) in signals {
             self.sys().send(target, signal, info);
         }
@@ -504,12 +510,16 @@ impl Kernel {
     /// shares the descriptor table and signal handlers.
     ///
     /// Returns `None` when `sibling` does not exist, and when there are as many threads as
-    /// there may be or the sibling may start none.
+    /// there may be, its control group is full, or the sibling may start none.
     pub fn create_thread(&mut self, sibling: TaskId) -> Option<TaskId> {
         if !self.tasks.has_room() {
             return None;
         }
         let pid = self.tasks.task(sibling)?.pid;
+        if let Some(full) = self.tasks.full_cgroup(pid) {
+            self.sys().refuse_task(full);
+            return None;
+        }
         // The host names the first thread; a traced one that makes a thread says so before.
         let sibling = self.sys().cloner(pid).unwrap_or(sibling);
         let entry = self.tasks.task(sibling)?;
@@ -661,6 +671,7 @@ impl Kernel {
         // What a runner calls between the two.
         let between = [
             nr::NURITEO_SIGTAKE,
+            nr::NURITEO_MEMORY,
             nr::NURITEO_TRACE,
             nr::NURITEO_SECCOMP,
             nr::NURITEO_UNSUPPORTED,
@@ -673,15 +684,18 @@ impl Kernel {
         CallState::fresh()
     }
 
-    /// Whether a call that would wait is cut short for its thread to stop for a tracer or to
-    /// serve its memory.
+    /// Whether a call that would wait is cut short for its thread to stop for a tracer, to
+    /// serve its memory, or to count it.
     fn yields(&mut self, task: TaskId, number: u32) -> bool {
-        if self.tasks.trace.is_idle() {
+        let counts = self.tasks.task(task).is_some_and(|entry| entry.counts);
+        if self.tasks.trace.is_idle() && !counts {
             return false;
         }
         // The runner that fills a mapping is quick, and a stopped thread waits in the first.
         let waits = [nr::NURITEO_TRACE, nr::NURITEO_SHARED_MAP];
-        !waits.contains(&number) && self.sys().owes(task) && self.sys().may_suspend(task)
+        !waits.contains(&number)
+            && (counts || self.sys().owes(task))
+            && self.sys().may_suspend(task)
     }
 
     /// Runs one attempt of a call.
@@ -1116,7 +1130,11 @@ impl Kernel {
             self.upkeep = Some(crate::time::add(self.host.monotonic(), COMMIT_INTERVAL));
         }
         let now = self.host.monotonic();
-        let timers = [self.tasks.timer_wake(now), self.tasks.cpu_limit_wake(now)];
+        let timers = [
+            self.tasks.timer_wake(now),
+            self.tasks.cpu_limit_wake(now),
+            self.tasks.groups_wake(now),
+        ];
         let timers = timers.into_iter().flatten().min();
         let timerfds = self.vfs.timerfds.next();
         let next = [

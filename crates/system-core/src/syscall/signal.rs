@@ -380,11 +380,19 @@ impl Cx<'_> {
         let dumping = self.tasks.dump_of(task).is_some();
         let taken = if dumping { None } else { self.sys().take(task) };
         let Some(delivery) = taken else {
-            // No signal, and a handler that no signal has: the runner is to call
-            // `nuriteo_trace`.
-            if self.sys().owes(task) {
-                out[..8].copy_from_slice(&1u64.to_le_bytes());
-            }
+            // No signal, and a handler that no signal has: the runner is to count its memory
+            // first, or to call `nuriteo_trace`.
+            // What is in the region is from before, and would be taken for either.
+            let counts = self.tasks.task_mut(task).map(|entry| &mut entry.counts);
+            let owed: u64 = if counts.is_some_and(std::mem::take) {
+                // It was told: unless something else is there for it, it need not ask again.
+                let pid = self.pid;
+                self.sys().settle(pid);
+                2
+            } else {
+                u64::from(self.sys().owes(task))
+            };
+            out[..8].copy_from_slice(&owed.to_le_bytes());
             return Ok(0);
         };
         NuriteoSignal {

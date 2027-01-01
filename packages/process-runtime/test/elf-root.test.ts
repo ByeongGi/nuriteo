@@ -163,6 +163,69 @@ held
 ls: /sys/fs/cgroup/two: No such file or directory
 `;
 
+/** Hands a part of the control groups to the user whose shell is in /tmp/shell, as an administrator does. */
+const DELEGATED = `G=/sys/fs/cgroup; echo "+cpu +memory +pids" > $G/cgroup.subtree_control
+while ! test -s /tmp/shell; do sleep 0.05; done; read P OWNER < /tmp/shell
+mkdir $G/user $G/user/shell; chown $OWNER $G/user $G/user/cgroup.procs $G/user/cgroup.subtree_control $G/user/shell $G/user/shell/cgroup.procs
+echo $P > $G/user/shell/cgroup.procs
+`;
+
+/** What the user does with a container there: its limits, and holding it. */
+const ROOTLESS_MANAGED = `G=/sys/fs/cgroup/user; echo $$ $(id -u) > /tmp/shell
+while test "$(cat /proc/self/cgroup)" = 0::/; do sleep 0.05; done; cat /proc/self/cgroup
+echo "+cpu +memory +pids" > $G/cgroup.subtree_control; echo 1 > $G/pids.max
+entry 'while :; do echo >> /dev/shm/n; sleep 0.05; done' false
+LIMITS='"cgroupsPath": "/user/box", "resources": { "pids": { "limit": 5 }, "memory": { "limit": 33554432 }, "cpu": { "quota": 50000, "period": 100000 } }'
+sed -i "s#\"linux\": {#\"linux\": { $LIMITS,#" config.json
+status() { $C state two | grep -o '"status": "[a-z]*"'; }
+count() { wc -l < /proc/$P/root/dev/shm/n; }
+passes() { for t in $(seq 100); do N=$(count 2> /dev/null); test "\${N:-0}" -gt "$1" && return; sleep 0.05; done; echo "stays at $1"; }
+$C create two; P=$(cat $G/box/cgroup.procs); $C start two; passes 2; status
+(cd $G/box; grep . pids.max memory.max cpu.max)
+$C pause two; status; a=$(count); sleep 0.4; test "$(count)" = "$a" && echo held
+$C resume two; passes $a; status
+$C exec two sh -c 'for i in 1 2 3 4 5 6; do sleep 1 & done; wait'; cat $G/box/pids.events
+$C kill two KILL; while test -d /proc/$P/root/dev; do sleep 0.05; done; status; $C delete two
+ls $G | grep -c box; true
+`;
+const ROOTLESS_MANAGED_OUTPUT = `0::/user/shell
+sh: can't create /sys/fs/cgroup/user/pids.max: Permission denied
+"status": "running"
+pids.max:5
+memory.max:33554432
+cpu.max:50000 100000
+"status": "paused"
+held
+"status": "running"
+sh: can't fork: Resource temporarily unavailable
+max 1
+"status": "stopped"
+0
+`;
+
+/** Limits that hold a program back: memory it may not use, and time it does not get. */
+const HELD_BACK = `cd /sys/fs/cgroup; echo "+cpu +memory +pids" > cgroup.subtree_control; mkdir mem cpu; echo 24M > mem/memory.max
+within() { sh -c 'echo $$ > '$1'/cgroup.procs; exec awk "$1"' x "$2"; echo "ends with $?"; }
+within mem 'BEGIN { print length(sprintf("%1000000s", "x")) }'
+within mem 'BEGIN { s = "x"; while (length(s) < 200000000) s = s s; print length(s) }'
+grep oom mem/memory.events; echo "10000 100000" > cpu/cpu.max
+within cpu 'BEGIN { for (i = 0; i < 300000; i++) n += i; print n }'
+awk '/^nr_throttled/ { print "throttled", ($2 > 0) } /^usage/ { used = $2 } /^nr_periods/ { print "a tenth", (used < ($2 + 2) * 20000) }' cpu/cpu.stat
+rmdir mem cpu
+`;
+const HELD_BACK_OUTPUT = `1000000
+ends with 0
+Killed
+ends with 137
+oom 1
+oom_kill 1
+oom_group_kill 0
+44999850000
+ends with 0
+throttled 1
+a tenth 1
+`;
+
 /** A user without any rights: root in a user namespace, and there over what is made in it. */
 const ROOTLESS = `exec 2>&1
 PATH=/${NAMESPACE_BIN}:$PATH
@@ -957,6 +1020,8 @@ grep populated job/cgroup.events; rmdir job; ls | grep -c job; grep -c "^cgroup2
       "populated 1\nsh: can't fork: Resource temporarily unavailable\npopulated 0\n0\n1\n"
   );
   console.log("  ok a control group is made with mkdir, takes a shell in, and stops the fork over pids.max");
+  assert.equal(await run(root, ["sh", "-c", HELD_BACK], "/bin/sh"), HELD_BACK_OUTPUT);
+  console.log("  ok a program over memory.max is killed, and one over cpu.max waits for its next period");
 
   // A filesystem in a file: mke2fs of e2fsprogs makes an ext4 and an ext2 image of a tree, and
   // mount puts each on a directory through a loop device, read-only, which umount frees. An
@@ -1191,10 +1256,14 @@ writes where root does: no
   await run(root, ["sh", "-c", terminalProgram], "/bin/sh");
   const managed = `B=/tmp/bundle; SPEC=\n${BUNDLE}${MANAGED}`;
   assert.equal(await run(root, ["sh", "-c", managed], "/bin/sh"), BUNDLE_OUTPUT + MANAGED_OUTPUT);
-  const rootless = `B=/tmp/mine; SPEC=--rootless\n${BUNDLE}`;
-  assert.equal(await run(machine, ["sh", "-c", rootless], "/bin/sh"), BUNDLE_OUTPUT);
+  const rootless = `B=/tmp/mine; SPEC=--rootless\n${BUNDLE}${ROOTLESS_MANAGED}`;
+  const [, unprivileged] = await Promise.all([
+    run(root, ["sh", "-c", DELEGATED], "/bin/sh"),
+    run(machine, ["sh", "-c", rootless], "/bin/sh")
+  ]);
+  assert.equal(unprivileged, BUNDLE_OUTPUT + ROOTLESS_MANAGED_OUTPUT);
   console.log(
-    `  ok crun runs a bundle for root and for a user, on a terminal too; starts, enters, pauses and ends one (${Math.round(performance.now() - started)} ms)`
+    `  ok crun runs a bundle for root and for a user, on a terminal too; starts, enters, limits, pauses and ends one (${Math.round(performance.now() - started)} ms)`
   );
 
   started = performance.now();
