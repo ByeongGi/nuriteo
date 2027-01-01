@@ -262,11 +262,17 @@ bind 마운트(`MS_BIND`)는 파일 시스템의 디렉터리를 다른 디렉�
 
 파일 감시는 inotify 디스크립터다. 커널이 모든 쓰기를 보므로 편집기가 고친 파일을 개발 서버가 안다. Vite의 HMR과 Node의 `fs.watch`가 여기에 의존한다. 커널은 호스트의 감시 구독(`Kernel::watch`)도 받아 페이지 쪽 편집기 동기화에 쓴다.
 
-한 파일은 1 GiB까지 자란다. 그보다 크게 쓰면 `EFBIG`이다. 파일 내용이 wasm32 메모리(최대 4 GiB) 안에 있기 때문이다(`syscall/io.rs`).
+**구멍과 큰 파일.** 파일은 쓴 블록(4096바이트)만 차지한다. 쓰지 않은 자리는 0으로 읽히는 구멍이고, `SEEK_DATA`와 `SEEK_HOLE`이 그 경계를 알리며 `st_blocks`는 저장한 블록만 센다.
+
+- 한 파일은 2^53에서 4096바이트를 뺀 크기까지다. 그보다 길게 만들면 `EFBIG`, 그 너머로 `lseek`하면 `EINVAL`이다. Linux의 tmpfs는 2^63-1까지지만 호스트의 수가 배정밀도라 그 위의 크기와 오프셋을 정확히 말하지 못한다. 오프셋이 있는 모든 호출(`read`, `pwrite`, `mmap`, `ftruncate`, `sendfile`, `copy_file_range`, `splice`)이 4 GiB 너머에서도 같다. `RLIMIT_FSIZE`도 그렇다.
+- 메모리에 있는 파일 시스템(`MemStore`)은 내용을 256 KiB 조각으로 나누고, 조각마다 처음 저장한 페이지부터 마지막 페이지까지만 갖는다. 한 파일이 차지하는 메모리는 1 GiB까지이고 넘으면 `ENOSPC`다. 커널의 메모리는 wasm32라 모두 합해 4 GiB뿐이다.
+- `/`의 저장소(`Store`)는 전부터 내용을 익스텐트로 적었으므로 형식이 바뀌지 않았다. 구멍은 익스텐트가 없는 자리이고, 이미 있는 파일은 그대로 읽힌다. `st_blocks`는 한 바이트라도 저장한 블록의 수다.
+- 이미지를 마운트한 ext와 squashfs는 구멍을 알리지 않는다. 파일 전체가 데이터이고 `st_blocks`는 크기에서 온다.
+- 루프 장치의 이미지는 통째로 메모리에 읽으므로 1 GiB까지만 마운트된다(`EFBIG`).
 
 파일 잠금은 두 가지이고 서로를 보지 않는다. `fcntl`의 레코드 잠금은 프로세스가 가진 바이트 범위이고, `flock`은 열린 파일 기술(open file description)이 가진 파일 전체의 잠금이다. `dup`과 `fork`로 생긴 디스크립터는 `flock` 잠금을 함께 갖고, 마지막 디스크립터가 닫힐 때 풀린다(`vfs/locks.rs`). `F_OFD_SETLK` 계열은 레코드 잠금과 같은 바이트 범위 잠금인데 주인이 열린 파일 기술이다. 같은 프로세스의 다른 기술이나 그 프로세스의 레코드 잠금과도 부딪히고, 기술의 마지막 디스크립터가 닫힐 때 풀리며, `F_GETLK`은 그런 잠금의 `l_pid`를 -1로 알린다. 교착 검사는 프로세스가 주인인 잠금끼리만 한다.
 
-`fallocate`는 공간을 예약하지 않는다. 모드 0은 파일을 `offset + len`까지 늘리고, `FALLOC_FL_KEEP_SIZE`만 주면 아무 일도 하지 않으며, `FALLOC_FL_PUNCH_HOLE`과 `FALLOC_FL_ZERO_RANGE`는 0을 쓴다. 나머지 모드는 `EOPNOTSUPP`이다.
+`fallocate`는 메모리에 있는 파일이면 자리를 잡는다. 잡은 자리는 `st_blocks`에 들고, Linux의 tmpfs처럼 쓰기 전까지는 `SEEK_HOLE`에 구멍으로 보인다. `/`에서는 자리를 잡지 않는다. 저장소는 덮어쓰는 내용도 새 자리에 쓰므로 미리 잡아 둘 자리가 없다. 그래서 `fallocate`가 성공한 뒤의 쓰기도 `ENOSPC`가 될 수 있다. `FALLOC_FL_PUNCH_HOLE`은 온전히 들어가는 블록을 버리고 양 끝은 0으로 쓴다. `FALLOC_FL_ZERO_RANGE`는 구멍을 내고 자리를 잡는다. Linux의 tmpfs에는 없고 ext4에는 있는 모드다. 뒤의 바이트를 옮기는 `FALLOC_FL_COLLAPSE_RANGE`와 `FALLOC_FL_INSERT_RANGE`는 tmpfs처럼 `EOPNOTSUPP`이다.
 
 `sendfile`, `copy_file_range`, `splice`는 커널 호출이 아니라 ELF 실행기가 읽기와 쓰기로 옮긴다(`elf/host.ts`). 위치가 있는 쪽은 쓴 만큼만 위치를 옮기므로 오류나 가득 찬 목적지에서 잃는 바이트가 없다. `tee`와 `vmsplice`는 없다.
 
@@ -274,7 +280,7 @@ bind 마운트(`MS_BIND`)는 파일 시스템의 디렉터리를 다른 디렉�
 
 ### 6.4 영속 저장소
 
-커널이 마운트하는 파일 시스템은 `system_storage::FileStore` 트레이트 하나다(`crates/system-storage/src/fs.rs`). `/`는 `Store`이고 `/tmp`와 `/dev`는 `MemStore`다. 경로 해석, 권한 검사, `st_blocks`와 `st_dev` 계산, inotify 전달은 커널에 남는다. 시스템 콜은 백엔드를 묻지 않는다.
+커널이 마운트하는 파일 시스템은 `system_storage::FileStore` 트레이트 하나다(`crates/system-storage/src/fs.rs`). `/`는 `Store`이고 `/tmp`와 `/dev`는 `MemStore`다. 경로 해석, 권한 검사, `st_dev` 계산, inotify 전달은 커널에 남는다. 저장한 블록의 수, 구멍의 자리, 구멍 내기는 백엔드가 안다(`stored`, `seek`, `punch`, `reserve`). 시스템 콜은 백엔드를 묻지 않는다.
 
 **배치는 로그 구조다.** 파일 내용은 큰 팩 파일 몇 개에 이어 쓰고, inode 표와 디렉터리는 메모리에 두며 변경을 저널에 기록한다. `npm install`은 작은 파일 수만 개를 쓰는데, 이를 OPFS 파일 수만 개가 아니라 순차 쓰기로 바꾸기 위해서다. P2 실험(Chrome 158, 실제 패키지 저장소의 크기 분포로 파일 2만 개, 355 MB)에서 팩에 이어 쓰기는 0.19초, 파일마다 OPFS 파일을 두는 방식은 6.3~9.7초였다. 전부 읽기는 0.05초와 4.3~8.2초였다. 파일마다 두는 방식은 파일당 핸들 열기 0.3~0.5 ms가 한계였다.
 
@@ -553,7 +559,7 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 - `SIGKILL`은 덤프를 기다리지 않는다. 5초 안에 오지 않는 스레드와 끊을 수 없는 일(`fork`)을 하는 스레드는 빼고 쓴다.
 - 이름은 `/proc/sys/kernel/core_pattern`(기본값 `core`)과 `core_uses_pid`를 따른다. `%p %P %i %I %u %g %d %s %t %h %e %f %E %c %%`를 안다. 파일은 프로세스의 권한으로 만들고, 있던 것은 지우고 새로 만든다.
 - 노트는 스레드마다 `NT_PRSTATUS`와 `NT_FPREGSET`, 그리고 `NT_PRPSINFO`, `NT_SIGINFO`, `NT_AUXV`, `NT_FILE`이다. 무엇을 쓸지는 `/proc/<pid>/coredump_filter`가 정하고, 기본값(`0x33`)이면 프로세스의 메모리만 쓴다. 바꾸지 않은 파일 매핑은 주소만 남고 디버거가 `NT_FILE`의 파일에서 읽는다. 프로그램이 `MADV_DONTDUMP`로 뺀 메모리(비밀 키 따위)는 내용이 들어가지 않고, `fork`한 자식에서도 그렇다.
-- 0인 페이지는 구멍이다. `/tmp`처럼 메모리에 있는 파일 시스템은 구멍을 두지 않으므로, 4 MiB가 넘게 이어지는 0은 주소만 남긴다. Linux의 코어에서는 0으로 읽히는 자리다.
+- 0인 페이지는 파일의 구멍이다. 코어의 크기에는 들고 자리는 차지하지 않는다.
 - `core_pattern`이 `|`로 시작하면(프로그램에 넘기는 것) 코어를 남기지 않는다. 다른 프로세스와 나누는 메모리(`elf/window.ts`)도 들어가지 않는다. Linux의 기본값은 이름 없는 공유 메모리를 넣는다. riscv64가 아닌 프로그램은 코어를 남기지 않는다.
 
 **없는 것과 Linux와 다른 것.**
@@ -1184,7 +1190,7 @@ Chrome, 6라운드 교대, 중앙값과 범위. 커밋 `c0de19ca` 시점의 측�
 - **리눅스 프로그램.** riscv64 프로그램의 메모리는 384 MiB로 시작해 4 GiB 가까이까지 자란다. Windows의 엔진은 메모리의 처음 크기를 모두 커밋한다([주소 공간](address-space.md)).
 - **닫힌 채널.** `SharedArrayBuffer`는 V8의 수집 압력에 세지 않으므로 커널 호스트가 수집을 재촉한다(8.2절).
 - **파일 메타데이터.** inode 표와 디렉터리는 메모리에 있다. 대가로 `stat`이 저장소에 가지 않는다. 파일 10만 개에서 수십 MB로 본다(추론).
-- **파일 크기.** 한 파일은 1 GiB까지다(6.3절).
+- **파일 크기.** 메모리에 있는 한 파일이 차지하는 것은 1 GiB까지다. 구멍은 차지하지 않는다(6.3절).
 - **렌더러의 예약 한도.** Chrome 렌더러 프로세스 하나가 예약할 수 있는 주소 공간은 약 1 TiB이고, 그 프로세스의 모든 워커가 나눠 쓴다. wasm32 메모리는 `maximum`을 작게 줘도, 공유 메모리로 만들어도 하나당 약 8 GiB를 예약한다(한 페이지에서 124개까지 만들어졌다). 크기가 늘어나는 `SharedArrayBuffer`는 `maxByteLength`만큼 예약한다. 한도를 넘으면 새 버퍼 생성이 `RangeError: Array buffer allocation failed`로 실패하고, 실제로는 새 스레드의 포트 수신함에서 먼저 드러난다. 그래서 런타임당 wasm 인스턴스 수가 설계 제약이다. `node-native.wasm`을 바인딩들이 공유하고, 동적 `import(`가 없는 소스에는 모듈 렉서를 만들지 않는다. 이 변경 뒤 webpack Next 여정의 예약 최고점은 약 284 GiB에서 188 GiB로 줄었다(할당 프로브로 측정).
 - **워커와 런타임의 단위 비용.** 인스펙터를 붙이지 않고 잰 주 렌더러 `phys_footprint` 증가분으로, Chrome의 빈 워커가 약 1 MiB, 번들만 실은 풀 워커가 약 5 MiB, 유휴 `node` 프로세스가 약 16 MiB, `worker_threads` 스레드가 약 20 MiB다. Playwright는 워커마다 인스펙터를 붙여 1.4~3.4 MiB를 더하므로, 시험 하네스로 잰 값은 그만큼 크다.
 - **막힌 스레드는 메모리를 돌려주지 않는다.** 유휴 프로세스의 힙은 수십 초에 걸쳐 줄지만, `Atomics.wait`에 막힌 스레드는 그대로다. V8의 메모리 축소가 그 스레드의 이벤트 루프에서 돌기 때문으로 본다(추론).
@@ -1314,7 +1320,7 @@ Linux Test Project의 시스템 콜 테스트 1350개도 돌린다(`pnpm test:lt
 - wasm 실행기는 WASI preview 1 명령과 WALI 프로그램을 돌린다. WASI에는 작업 디렉터리, 프로세스 생성, 시그널 처리기, 소켓이 없다. WALI 쪽은 `posix_spawn`과 `vfork` 식 `fork`+`exec`로 자식을 만들고 git이 호스트와 같고(`pnpm test:wali-git`) Rust 프로그램도 돈다(`pnpm test:wali-rust`). 스레드가 있다. 일반 `fork`와 `epoll`이 아직 없다([G3 계획](virtual-kernel-g3.md) 4절, 5절). ELF 실행기는 riscv64 바이너리를 해석기로 돌린다. 진짜 `fork`와 `execve`, 스레드가 있다. 번역기와 페이지 보호가 있다([G4 계획](virtual-kernel-g4.md) 6절, [주소 공간](address-space.md) 8절).
 - POSIX 타이머(`timer_create` 계열)와 간격 타이머(`setitimer`, `getitimer`)가 있다. 타이머는 단조 시계나 CPU 시간으로 간다. 벽시계로 만든 타이머의 절대 시각은 설정할 때 단조 시각으로 바꿔 둔다. 넘침(`timer_getoverrun`, `si_overrun`)은 시그널이 대기 중인 동안 다시 만료된 횟수까지 센다. 리눅스와 다른 점은 하나다. 커널이 사용자 시간과 시스템 시간을 가르지 않아 `ITIMER_VIRTUAL`과 `ITIMER_PROF`가 같은 CPU 시간으로 간다.
 - 시스템 콜 없이 도는 JS 무한 루프는 `SIGINT`를 받지 못한다. `SIGKILL`만 끝낸다.
-- 한 파일은 1 GiB까지다.
+- 메모리에 있는 파일 시스템에는 정해진 크기가 없다. 커널의 메모리 4 GiB를 파일로 다 채우면 `ENOSPC`가 아니라 커널이 멈춘다.
 - 한 프로젝트는 한 탭에서만 열린다. 두 번째 탭은 `held-elsewhere`를 받는다.
 - 커밋 간격(1초) 사이에 탭이 죽으면 그 구간의 변경을 잃는다. 형식 판이 바뀌면 자동 이전 없이 부팅이 실패한다.
 - 실행 중인 프로세스는 스냅샷할 수 없다.

@@ -3,6 +3,8 @@
 use std::rc::Rc;
 
 use super::{CallResult, Cx, SysResult, count};
+use system_storage::Seek;
+
 use crate::abi::{
     CachestatArgs, Cloexec, Errno, Fd, IoctlRequest, OpenFlags, Whence, inotify, open,
 };
@@ -13,11 +15,19 @@ use crate::vfs::{Backing, FileType, Fs, Vnode};
 /// Largest chunk the host fills per `random` call; browsers cap `getRandomValues` at 64 KiB.
 pub(super) const RANDOM_CHUNK: usize = 65_536;
 
-/// The largest regular file, as the filesystem's `s_maxbytes`: past it `ftruncate` fails and
-/// a write stops with `EFBIG`, as Linux treats a filesystem with a smaller maximum. `/tmp`
-/// holds file bytes dense in the kernel's memory, which a 32-bit wasm module caps at 4 GiB in
-/// all; every filesystem shares the limit so a file moves between them unchanged.
-pub(super) const MAX_FILE_BYTES: u64 = 1 << 30;
+/// The largest regular file, as a filesystem's `s_maxbytes`: no position is past it, `ftruncate`
+/// to more fails and a write stops there, with `EFBIG`. It is the last whole block below 2^53,
+/// up to which the hosts, whose numbers are doubles, tell every size and offset exactly.
+pub(super) const MAX_FILE_BYTES: u64 = (1 << 53) - 4096;
+
+/// Refuses an offset from which `length` bytes go past what an offset can be.
+fn require_range(offset: u64, length: usize) -> Result<(), Errno> {
+    let end = offset.checked_add(length as u64);
+    match end.map(i64::try_from) {
+        Some(Ok(_)) => Ok(()),
+        _ => Err(Errno::EINVAL),
+    }
+}
 
 /// Copies the bytes of a file that is `data` from `offset` on, and returns how many.
 fn copy_from(data: &[u8], buf: &mut [u8], offset: u64) -> usize {
@@ -52,6 +62,7 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         let start = offset.unwrap_or_else(|| file.offset.get());
+        require_range(start, bufs.iter().map(|buf| buf.len()).sum())?;
         let mut total = 0;
         for buf in bufs.iter_mut() {
             let n = match self.read_at(&file, buf, start + total as u64) {
@@ -164,6 +175,7 @@ impl Cx<'_> {
             return Err(Errno::EINVAL);
         }
         let mut position = offset.unwrap_or_else(|| file.offset.get());
+        require_range(position, bufs.iter().map(|buf| buf.len()).sum())?;
         let mut total = 0;
         for buf in bufs {
             let written;
@@ -264,7 +276,7 @@ impl Cx<'_> {
         if start >= MAX_FILE_BYTES {
             return Err(Errno::EFBIG);
         }
-        let room = usize::try_from(MAX_FILE_BYTES.min(limit) - start).expect("fits usize");
+        let room = usize::try_from(MAX_FILE_BYTES.min(limit) - start).unwrap_or(usize::MAX);
         let buf = &buf[..buf.len().min(room)];
         self.vfs.write(id, start, buf, now)?;
         self.drop_file_privilege(id);
@@ -316,9 +328,14 @@ impl Cx<'_> {
                 let size = i64::try_from(self.vfs.inode_attr(*id).size).expect("sizes fit in i64");
                 match whence {
                     Whence::End => size.checked_add(offset),
-                    Whence::Data if (0..size).contains(&offset) => Some(offset),
-                    Whence::Hole if (0..size).contains(&offset) => Some(size),
-                    Whence::Data | Whence::Hole => return Err(Errno::ENXIO),
+                    Whence::Data | Whence::Hole => {
+                        let from = u64::try_from(offset).map_err(|_| Errno::ENXIO)?;
+                        let what = match whence {
+                            Whence::Data => Seek::Data,
+                            _ => Seek::Hole,
+                        };
+                        Some(self.vfs.seek(*id, from, what)?.cast_signed())
+                    }
                     Whence::Set | Whence::Cur => unreachable!("handled above"),
                 }
             }
@@ -349,6 +366,9 @@ impl Cx<'_> {
             ) => unreachable!("checked by seekable"),
         };
         let target = target.filter(|target| *target >= 0).ok_or(Errno::EINVAL)?;
+        if matches!(file.kind, FileKind::Regular(_)) && target.cast_unsigned() > MAX_FILE_BYTES {
+            return Err(Errno::EINVAL);
+        }
         file.offset.set(target.cast_unsigned());
         Ok(target)
     }
@@ -517,6 +537,7 @@ impl Cx<'_> {
                     FileType::Regular | FileType::Directory | FileType::Symlink
                 ) =>
             {
+                let attr = self.walker().attr_with_blocks(file.kind.vnode());
                 out.copy_from_slice(&(attr.blocks * 512).to_le_bytes());
             }
             IoctlRequest::Fionread(_)
