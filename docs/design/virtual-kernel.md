@@ -381,7 +381,7 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
 - `reboot`: `CAP_SYS_BOOT`이 있는 프로세스가 Linux의 매직 넘버와 함께 부른다. 권한을 먼저 보고(`EPERM`) 매직 넘버와 명령을 본다(`EINVAL`). 재시작, 정지, 전원 끄기는 Linux가 컨테이너 안에서 하듯 모든 프로세스를 `SIGKILL`로 끝낸다. 부른 프로세스도 끝난다. 커널의 init(pid 1)은 남고, 다시 시작하는 일은 호스트의 몫이다. Ctrl-Alt-Del 설정(`CAD_ON`, `CAD_OFF`)은 받고 아무 일도 하지 않는다. `KEXEC`과 `SW_SUSPEND`는 `EINVAL`이다.
 - init: pid 1은 커널이 가진 프로세스이고 프로그램이 아니다. 부모를 잃은 프로세스는 init의 자식이 되고, 그렇게 끝난 프로세스는 기다리는 이 없이 곧 사라진다. init은 시그널로 끝나지 않는다.
   - `prctl(PR_SET_CHILD_SUBREAPER)`를 부른 프로세스는 자손의 고아를 init 대신 물려받는다. 끝나는 프로세스의 조상 가운데 가장 가까운, 살아 있는 subreaper가 새 부모다. 이미 끝난 자식도 넘어가서 `SIGCHLD`가 가고 `wait4`로 거둔다. 설정은 `fork`로 물려지지 않고 `execve`를 넘어 남는다. tini 같은 컨테이너 init과 서비스 관리자가 쓰는 방식이다.
-- 키링(`add_key`, `request_key`, `keyctl`), 쿼터(`quotactl`, `quotactl_fd`), NUMA(`mbind`, `get_mempolicy`, `set_mempolicy`, `migrate_pages`, `move_pages`) 호출은 `ENOSYS`이다. 그 기능 없이(`CONFIG_KEYS`, `CONFIG_QUOTA`, `CONFIG_NUMA`) 빌드한 Linux가 내는 값이고, 프로그램은 이 값을 보고 기능 없이 간다.
+- 쿼터(`quotactl`, `quotactl_fd`), NUMA(`mbind`, `get_mempolicy`, `set_mempolicy`, `migrate_pages`, `move_pages`) 호출은 `ENOSYS`이다. 그 기능 없이(`CONFIG_QUOTA`, `CONFIG_NUMA`) 빌드한 Linux가 내는 값이고, 프로그램은 이 값을 보고 기능 없이 간다.
 - `rseq`, `membarrier`: `ENOSYS`이다. 등록만 받는 `rseq`는 두지 않는다. `rseq`를 믿는 프로그램은 같은 CPU 번호를 받은 스레드가 동시에 돌지 않고 선점되면 커널이 임계 구간을 되돌린다고 여기는데, 스레드는 호스트의 워커여서 커널이 그 둘을 지킬 수 없다. `membarrier`도 다른 워커에 메모리 장벽을 강제할 방법이 없다. `ENOSYS`는 그 기능 없이 빌드한 Linux의 값이어서 glibc는 `rseq` 없이 가고 musl은 `membarrier` 대신 시그널로 스레드를 맞춘다.
 - 프로세스에 온 시그널은 그것을 막지 않은 스레드가 받는다. 주 스레드가 막지 않았으면 주 스레드이고, 아니면 막지 않은 첫 스레드다(`task/control.rs`의 `picks`). 모두가 막았으면 프로세스에 남아 있다가 마스크를 푼 스레드나 `sigtimedwait`로 기다리는 스레드가 가져간다.
 - seccomp: 스레드가 자기 호출에 거는 제한이다(`task/seccomp.rs`, `syscall/seccomp.rs`). 모드와 필터는 커널이 스레드마다 간직하고, 스레드가 만드는 스레드와 프로세스가 물려받으며 `execve`를 넘어 남는다. 한번 건 것은 풀 수 없다.
@@ -555,6 +555,19 @@ Linux에서는 프로그램과 커널이 메모리의 고리 둘을 함께 본�
 - `vfork`의 부모는 자식을 기다리지 않으므로 `VFORK_DONE`이 바로 온다.
 
 검증은 커널 테스트(`crates/system-core/tests/ptrace.rs`, `coredump.rs`), 픽스처(`threads ptrace`와 `threads breakpoint`, Linux의 출력과 비교), Alpine 루트의 `strace`(`elf-root.test.ts`: 파이프라인을 `-f`로, `-c`, 자는 프로세스에 `-p`, 호출을 실패시키는 `-e inject`)와 `gdb`(중단점, `bt`, 변수를 읽고 바꾸기, `next`, `step`, `finish`, 다른 스레드가 바꾸는 변수의 `watch`, 도는 프로세스에 `-p`, 코어 덤프의 `bt`), LTP의 `ptrace`와 `cma` 테스트(`docs/design/ltp.md`)다.
+
+### 6.16 키와 키링
+
+`add_key`, `request_key`, `keyctl`은 Linux `security/keys`의 규칙을 따른다. 키와 키링은 `task/keys.rs`에, 호출하는 쪽이 무엇을 할 수 있는지는 `syscall/keys.rs`에 있다. 답은 실제 커널에서 같은 프로그램(`threads keys`)을 돌려 맞추었다.
+
+- **종류.** `user`, `logon`, `keyring`, `big_key`가 있다. 다른 종류는 `add_key`에서 `ENODEV`, 찾을 때는 `ENOKEY`다. `big_key`는 1 MiB에서 한 바이트 모자라는 데까지 담고, Linux와 달리 늘 메모리에 있다. 이름과 함께 프레임 하나에 들지 않는 내용은 `nuriteo_key_data`가 앞부분을 먼저 나른다.
+- **소유.** 키는 그것을 가리키는 키링과 스레드가 잡고 있고 마지막 것이 놓으면 사라진다. 키링은 서로를 돌아 가리킬 수 없어(`EDEADLK`) 세는 것으로 충분하다.
+- **키링.** 스레드, 프로세스, 세션, 사용자, 사용자 세션, 오래 남는(persistent) 키링이 있다. 스레드가 만드는 스레드는 프로세스와 세션의 것을 함께 쓰고, 만든 쪽에 스레드 키링이 있으면 자기 것을 새로 받는다. `fork`와 `execve`는 세션만 넘긴다. 파일 시스템 사용자(`fsuid`)가 바뀌면 스레드 키링의 주인도 바뀐다. 사용자의 키링은 사용자 네임스페이스마다 따로 있고, 이름으로 들어가는 세션도 그 네임스페이스 안에서만 찾는다.
+- **권한.** 가진 이, 주인, 그룹, 나머지의 비트를 Linux처럼 본다. 가졌다는 것은 자기 키링에서 찾아갈 수 있다는 뜻이고, 여섯 단계 아래까지 찾는다. 번호는 부른 쪽의 사용자 네임스페이스에서 본 것이다.
+- **없는 키를 청하면.** Linux는 `/sbin/request-key`를 띄워 키를 만들게 한다. 커널이 프로그램을 띄우는 일은 여기 없으므로 그 프로그램이 없는 Linux와 같이 답한다. 처음에는 `ENOENT`이고, 60초 동안 없는 키로 기억해 그동안은 `ENOKEY`다. 그래서 키를 만들 권한(`KEYCTL_ASSUME_AUTHORITY`)을 얻는 이가 없고 `KEYCTL_INSTANTIATE`, `KEYCTL_NEGATE`, `KEYCTL_REJECT`는 늘 `EPERM`이다.
+- **끝.** 만료되거나 취소된 키는 `/proc/sys/kernel/keys/gc_delay`초 뒤에 키링에서 빠진다. 따로 도는 것이 없어 키를 다루는 다음 호출이 뺀다. 무효로 한 키는 바로 빠진다.
+- **한도.** 사용자마다 키의 수와 바이트를 세고 `maxkeys`, `maxbytes`, `root_maxkeys`, `root_maxbytes`를 넘으면 `EDQUOT`이다. `/proc/keys`는 읽는 이가 볼 수 있는 키를, `/proc/key-users`는 사용자마다의 합을 보인다.
+- **없는 것.** `KEYCTL_DH_COMPUTE`, 공개 키 연산(`KEYCTL_PKEY_*`), `KEYCTL_WATCH_KEY`는 그 기능 없이 빌드한 Linux처럼 `EOPNOTSUPP`이고 `KEYCTL_CAPABILITIES`에도 없다. `asymmetric`, `encrypted`, `trusted` 종류가 없고, 규칙으로 제한하는 키링(`KEYCTL_RESTRICT_KEYRING`에 종류를 준 것)은 규칙을 가진 종류가 없어 `ENOENT`다. 아무것도 더 받지 않게 하는 제한은 있다.
 
 ## 7. 전송
 

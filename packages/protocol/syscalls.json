@@ -7595,17 +7595,117 @@
     {
       "name": "add_key",
       "nr": 217,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "types user, logon, keyring and big_key (ENODEV for any other). A payload too long for a frame with the names begins with what nuriteo_key_data brought",
+      "args": [
+        {
+          "name": "type",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "description",
+          "type": "path_or_null",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "payload",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "plen"
+          }
+        },
+        {
+          "name": "plen",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "payload"
+        },
+        {
+          "name": "ringid",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "request_key",
       "nr": 218,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "finds a key in the keyrings of the caller. There is no helper to make one that is not there: with callout information the request is remembered as a negative key for 60 seconds and is ENOENT, and ENOKEY from then on",
+      "args": [
+        {
+          "name": "type",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "description",
+          "type": "path",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "callout",
+          "type": "path_or_null",
+          "dir": "in",
+          "size": "nul"
+        },
+        {
+          "name": "dest",
+          "type": "int",
+          "dir": "in"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "keyctl",
       "nr": 219,
-      "status": "enosys"
+      "status": "implemented",
+      "doc": "what Linux has pointers for comes in data: the payload, the name of a session (arg2 is 1 when there is one), the type and the description of a search apart by a NUL, the type and the rule of KEYCTL_RESTRICT_KEYRING (arg3 has bit 0 and bit 1 when there is the one and the other), and the flags of KEYCTL_MOVE. An option that fills a buffer returns the length of what nuriteo_keyctl_get gives. No key is ever to be instantiated (EPERM); Diffie-Hellman, operations on public keys and KEYCTL_WATCH_KEY are EOPNOTSUPP",
+      "args": [
+        {
+          "name": "option",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "arg2",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "arg3",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "arg4",
+          "type": "long",
+          "dir": "in"
+        },
+        {
+          "name": "data",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "data"
+        }
+      ],
+      "ret": "count"
     },
     {
       "name": "clone",
@@ -10178,8 +10278,69 @@
       "ret": "fd"
     },
     {
-      "name": "nuriteo_writefile",
+      "name": "nuriteo_keyctl_get",
       "nr": 32795,
+      "extension": true,
+      "status": "implemented",
+      "doc": "what KEYCTL_DESCRIBE, KEYCTL_READ, KEYCTL_GET_SECURITY and KEYCTL_CAPABILITIES put in their buffer, as much of it as buf has room for; returns the length of all of it",
+      "args": [
+        {
+          "name": "option",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "key",
+          "type": "int",
+          "dir": "in"
+        },
+        {
+          "name": "buf",
+          "type": "bytes",
+          "dir": "out",
+          "size": {
+            "arg": "len",
+            "max": 1048575
+          },
+          "written": "all"
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "buf"
+        }
+      ],
+      "ret": "count",
+      "retName": "length"
+    },
+    {
+      "name": "nuriteo_key_data",
+      "nr": 32796,
+      "extension": true,
+      "status": "implemented",
+      "doc": "keeps the beginning of a payload for the next add_key of the calling thread, which brings the rest: with its names a payload of nearly 1 MiB does not fit in a frame",
+      "args": [
+        {
+          "name": "data",
+          "type": "bytes",
+          "dir": "in",
+          "size": {
+            "arg": "len"
+          }
+        },
+        {
+          "name": "len",
+          "type": "size",
+          "dir": "in",
+          "sizeOf": "data"
+        }
+      ],
+      "ret": "zero"
+    },
+    {
+      "name": "nuriteo_writefile",
+      "nr": 32797,
       "extension": true,
       "status": "implemented",
       "doc": "openat(dirfd, path, O_WRONLY | O_CREAT | O_CLOEXEC, mode), with O_TRUNC when offset is 0, + pwrite64 at offset + close, in one round trip: no process sees the file between the truncation and the write, and one that watches it with inotify is told of one change. Returns the bytes written; what one call did not carry goes at its offset in the next",
