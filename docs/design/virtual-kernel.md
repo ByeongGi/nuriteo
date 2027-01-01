@@ -127,7 +127,7 @@ OS 규칙은 `system-core` 한 곳에만 있다. 나머지 계층은 그 규칙�
 - **번호.** Linux의 범용 시스템 콜 표(aarch64가 쓰는 표)를 쓴다. `openat`, `read`, `epoll_pwait` 같은 호출이 그 표의 번호 그대로다.
 - **구조체.** `stat`, `dirent64`, `termios`, `sockaddr`, `epoll_event`, `timespec` 등의 바이트 배치가 aarch64 Linux와 같다. 기준은 Linux 커널 헤더다. `crates/system-conformance/tests/abi_matches_libc.rs`가 `libc` 크레이트의 aarch64 Linux 정의와 하나씩 대조한다. libc와 커널의 값이 다르면 커널을 따른다. `O_LARGEFILE`이 그런 예다.
 - **오류.** 반환값이 음수이면 `-errno`이고 값은 Linux와 같다. 처리기가 `Errno`를 직접 돌려준다.
-- **확장.** Linux에 없는 호출은 `0x8000`부터 둔다. `nuriteo_readfile`(`openat`, `fstat`, `read`, `close`를 한 번의 왕복으로), `nuriteo_spawn`(8.2절), `nuriteo_sigtake`(8.4절), `nuriteo_fcntl_lock`(`fcntl`의 레코드 잠금 세 명령. `struct flock`을 값으로 받는다), `nuriteo_fork`와 `nuriteo_exec`(CPU 번역기 안의 프로그램이 부르는 `fork`와 `execve`. [G4 계획](virtual-kernel-g4.md) 4절), `nuriteo_shared_map`, `nuriteo_shared_ready`, `nuriteo_shared_unmap`(프로세스들이 함께 보는 메모리의 페이지를 받고, 파일에서 채웠다고 알리고, 놓는다. [공유 메모리](shared-memory.md)), `nuriteo_fault`(CPU 번역기 안의 프로그램이 폴트를 냈을 때 그 스레드에 `SIGSEGV`, `SIGILL`, `SIGTRAP` 같은 시그널을 주소와 함께 보낸다), `nuriteo_netdevice`(소켓의 `SIOCGIF` 계열 `ioctl`. `struct ifreq`를 읽고 쓰는 인자 대신 인터페이스 이름을 받고 `ifreq`를 돌려준다) 열하나다.
+- **확장.** Linux에 없는 호출은 `0x8000`부터 둔다. `nuriteo_readfile`(`openat`, `fstat`, `read`, `close`를 한 번의 왕복으로), `nuriteo_spawn`(8.2절), `nuriteo_sigtake`(8.4절), `nuriteo_fcntl_lock`(`fcntl`의 레코드 잠금 세 명령. `struct flock`을 값으로 받는다), `nuriteo_fork`와 `nuriteo_exec`(CPU 번역기 안의 프로그램이 부르는 `fork`와 `execve`. [G4 계획](virtual-kernel-g4.md) 4절), `nuriteo_shared_map`, `nuriteo_shared_ready`, `nuriteo_shared_refill`, `nuriteo_shared_unmap`(프로세스들이 함께 보는 메모리의 페이지를 받고, 파일에서 채웠다고 알리고, 길어진 파일의 것을 묻고, 놓는다. [공유 메모리](shared-memory.md)), `nuriteo_mapped`, `nuriteo_map_read`, `nuriteo_map_write`, `nuriteo_map_path`, `nuriteo_map_cuts`(파일을 매핑했다고 알리고, 매핑한 주소로 그 파일을 읽고 쓰고 이름을 묻고, 짧아진 것을 듣는다. [주소 공간](address-space.md) 9절), `nuriteo_fault`(CPU 번역기 안의 프로그램이 폴트를 냈을 때 그 스레드에 `SIGSEGV`, `SIGILL`, `SIGTRAP` 같은 시그널을 주소와 함께 보낸다), `nuriteo_netdevice`(소켓의 `SIOCGIF` 계열 `ioctl`. `struct ifreq`를 읽고 쓰는 인자 대신 인터페이스 이름을 받고 `ifreq`를 돌려준다)가 있다.
 
 **플랫폼 정체성은 ABI와 따로 정한다.** 구조체 배치는 aarch64이지만 Node가 보고하는 아키텍처는 `wasm32`다. 이 값들은 실제 npm과 Vite로 정했다(P6 실험, 호스트 Node 24.17과 npm 11.13).
 
@@ -203,7 +203,7 @@ timerfd는 만료 횟수를 읽는 타이머다. 타이머가 스스로 돌지�
 
 이름 있는 파이프(`mknodat`의 `S_IFIFO`)는 열려 있는 동안만 파이프 객체를 가진다. 읽는 쪽의 `open`은 쓰는 쪽을, 쓰는 쪽의 `open`은 읽는 쪽을 기다리는데, 서로 상대가 기다리는 것을 상대가 있는 것으로 쳐서 두 `open`이 함께 끝난다. `O_NONBLOCK`으로 읽기는 바로 열리고 쓰기는 읽는 쪽이 없으면 `ENXIO`이며, `O_RDWR`은 양 끝을 한 번에 연다. 쓰는 쪽이 아직 없을 때 `O_NONBLOCK`으로 연 읽는 쪽은 `poll`에 `POLLHUP`을 보이지 않는다: 있던 적 없는 쪽은 끊긴 것이 아니다. 그래서 `openat`은 기다릴 수 있는 호출이다. 열린 FIFO의 `fstat`은 파일 시스템의 inode가 아니라 파이프의 것을 보고한다. `mknodat`은 일반 파일, FIFO, 소켓 노드를 만들고 문자 장치는 root만 만든다.
 
-`memfd_create`는 `/dev/shm`의 파일 시스템에 이름 없는 파일을 만들어 연다. 이름은 `/proc/<pid>/fd`의 링크가 `/memfd:이름 (deleted)`로 보인다. `MFD_ALLOW_SEALING`이나 `MFD_NOEXEC_SEAL`로 만든 파일은 `fcntl`의 `F_ADD_SEALS`로 봉인한다. `F_SEAL_SHRINK`와 `F_SEAL_GROW`는 크기를 줄이거나 늘리는 `ftruncate`, `fallocate`, 끝을 넘는 쓰기를, `F_SEAL_WRITE`와 `F_SEAL_FUTURE_WRITE`는 쓰기와 쓰기 가능한 공유 매핑을, `F_SEAL_EXEC`는 실행 비트를 바꾸는 `fchmod`를 `EPERM`으로 막고, `F_SEAL_SEAL`은 봉인을 더 못 하게 한다. 그렇게 만들지 않은 파일은 처음부터 `F_SEAL_SEAL`이다. Linux와 다른 점이 하나 있다. 이미 있는 쓰기 가능한 공유 매핑은 커널이 모르므로 `F_SEAL_WRITE`가 `EBUSY`를 내지 않는다.
+`memfd_create`는 `/dev/shm`의 파일 시스템에 이름 없는 파일을 만들어 연다. 이름은 `/proc/<pid>/fd`의 링크가 `/memfd:이름 (deleted)`로 보인다. `MFD_ALLOW_SEALING`이나 `MFD_NOEXEC_SEAL`로 만든 파일은 `fcntl`의 `F_ADD_SEALS`로 봉인한다. `F_SEAL_SHRINK`와 `F_SEAL_GROW`는 크기를 줄이거나 늘리는 `ftruncate`, `fallocate`, 끝을 넘는 쓰기를, `F_SEAL_WRITE`와 `F_SEAL_FUTURE_WRITE`는 쓰기와 쓰기 가능한 공유 매핑을, `F_SEAL_EXEC`는 실행 비트를 바꾸는 `fchmod`를 `EPERM`으로 막고, `F_SEAL_SEAL`은 봉인을 더 못 하게 한다. 그렇게 만들지 않은 파일은 처음부터 `F_SEAL_SEAL`이다. 쓰기 가능한 공유 매핑이 어느 프로세스에든 있으면 `F_SEAL_WRITE`는 `EBUSY`다. 실행할 수 있는 파일의 `F_SEAL_EXEC`는 쓰기와 크기의 봉인을 함께 건다.
 
 종류를 트레이트 객체가 아니라 열거형으로 둔다. 종류가 커널 안의 닫힌 집합이고, `read`, `write`, `poll`, `ioctl`, `close`가 그 열거형에 대한 한 번의 분기가 되기 때문이다.
 
@@ -270,7 +270,7 @@ bind 마운트(`MS_BIND`)는 파일 시스템의 디렉터리를 다른 디렉�
 
 `sendfile`, `copy_file_range`, `splice`는 커널 호출이 아니라 ELF 실행기가 읽기와 쓰기로 옮긴다(`elf/host.ts`). 위치가 있는 쪽은 쓴 만큼만 위치를 옮기므로 오류나 가득 찬 목적지에서 잃는 바이트가 없다. `tee`와 `vmsplice`는 없다.
 
-같은 식으로 실행기가 커널에 있는 호출로 만드는 것이 더 있다. `preadv2`와 `pwritev2`는 오프셋이 -1이면 파일 위치에서, 아니면 그 오프셋에서 읽고 쓴다. 장치를 기다리는 일이 없으므로 `RWF_DSYNC`, `RWF_SYNC`, `RWF_HIPRI`는 받기만 하고, `RWF_NOWAIT`와 `RWF_APPEND`는 `EOPNOTSUPP`이다. `sendmmsg`와 `recvmmsg`는 메시지마다 `sendmsg`와 `recvmsg`를 부르고, 하나라도 오간 뒤의 오류는 오간 수로 끝난다. `execveat`은 디렉터리 아래의 경로를 실행하고, `AT_EMPTY_PATH`(`fexecve`)는 `/proc/self/fd/N`으로 연 파일 자체를 실행한다. 메모리는 디스크로 내려가지 않으므로 `mlock2`, `mlockall`, `munlockall`은 인자만 검사하고, `mincore`는 매핑된 범위의 모든 페이지가 메모리에 있다고 답한다. 이 호출들은 WALI 프로그램에는 없다.
+같은 식으로 실행기가 커널에 있는 호출로 만드는 것이 더 있다. `preadv2`와 `pwritev2`는 오프셋이 -1이면 파일 위치에서, 아니면 그 오프셋에서 읽고 쓴다. 장치를 기다리는 일이 없으므로 `RWF_DSYNC`, `RWF_SYNC`, `RWF_HIPRI`는 받기만 하고, `RWF_NOWAIT`와 `RWF_APPEND`는 `EOPNOTSUPP`이다. `sendmmsg`와 `recvmmsg`는 메시지마다 `sendmsg`와 `recvmsg`를 부르고, 하나라도 오간 뒤의 오류는 오간 수로 끝난다. `execveat`은 디렉터리 아래의 경로를 실행하고, `AT_EMPTY_PATH`(`fexecve`)는 `/proc/self/fd/N`으로 연 파일 자체를 실행한다. 메모리는 디스크로 내려가지 않으므로 `mlock2`, `mlockall`, `munlockall`은 인자만 검사하고, `mincore`는 0만 든 이름 없는 페이지를 건드리지 않은 것으로 보고 없다고 답하고, 나머지는 있다고 답한다. 이 호출들은 WALI 프로그램에는 없다.
 
 ### 6.4 영속 저장소
 
@@ -467,7 +467,7 @@ Linux와 다른 점은 셋이다. id와 능력은 스레드가 아니라 프로�
 
 기다림은 다른 호출과 같다. 큐가 찼거나, 찾는 종류의 메시지가 없거나, 세마포어가 모자라면 호출은 객체의 대기 키(`WaitKey::Ipc`)에 걸리고, 객체가 바뀔 때마다 처음부터 다시 돈다. `semop`의 연산들은 모두 될 때만 한꺼번에 일어난다. 객체를 지우면 기다리던 호출이 `EIDRM`으로 끝난다. `SEM_UNDO`로 한 연산은 프로세스가 끝날 때 되돌린다.
 
-공유 메모리 세그먼트는 `/dev/shm`의 파일 시스템에 만든 이름 없는 파일이다. 커널은 메모리를 매핑하지 않으므로 `shmat`은 붙은 수를 세고 그 파일의 디스크립터를 돌려주며, 실행기가 공유 파일 매핑과 같은 방법으로 매핑한다(`elf/shared.ts`). 같은 세그먼트에 붙은 프로세스들은 같은 페이지를 받아 서로의 변경을 바로 본다([공유 메모리](shared-memory.md)). 주소를 주고 붙인 세그먼트는 프로세스 자신의 사본이고, 그때는 `shmdt`, `msync`, 종료로 파일에 써진 뒤에야 다른 프로세스가 본다. `IPC_RMID`로 지운 세그먼트는 마지막으로 붙은 프로세스가 떼거나 끝날 때 사라진다.
+공유 메모리 세그먼트는 `/dev/shm`의 파일 시스템에 만든 이름 없는 파일이다. 커널은 메모리를 매핑하지 않으므로 `shmat`은 붙은 수를 세고 그 파일의 디스크립터를 돌려주며, 실행기가 공유 파일 매핑과 같은 방법으로 매핑한다(`elf/shared.ts`). 같은 세그먼트에 붙은 프로세스들은 같은 페이지를 받아 서로의 변경을 바로 본다([공유 메모리](shared-memory.md)). 공유 창 밖의 주소를 주고 붙인 세그먼트는 프로세스 자신의 사본이고, 그때는 `shmdt`, `msync`, 종료로 파일에 써진 뒤에야 다른 프로세스가 본다. `IPC_RMID`로 지운 세그먼트는 마지막으로 붙은 프로세스가 떼거나 끝날 때 사라진다.
 
 프레임은 리눅스의 인자와 조금 다르다. 메시지의 종류와 본문을 따로 받고(리눅스는 `long` 뒤에 본문이 붙은 한 덩이다), `msgctl`, `semctl`, `shmctl`은 읽을 것과 쓸 것을 다른 인자로 받는다. `shmat`은 주소 대신 디스크립터를 돌려주고 `shmdt`는 주소 대신 id를 받는다. ELF 실행기가 리눅스의 모양에서 옮긴다.
 

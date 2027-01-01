@@ -319,6 +319,12 @@ impl Cx<'_> {
         if flags.has(open::O_NOATIME) && !cred.owns(attr.uid) {
             return Err(Errno::EPERM);
         }
+        // A program that runs is not written to. Linux took this out in 6.11 and put it back in
+        // 6.12.2.
+        let writes = attr.kind == FileType::Regular && want & MAY_WRITE != 0;
+        if writes && self.is_executed(node) {
+            return Err(Errno::ETXTBSY);
+        }
         if let Vnode::Inode(id) = node
             && attr.kind == FileType::Regular
             && !created
@@ -364,6 +370,10 @@ impl Cx<'_> {
             }
             (FileType::Regular, Vnode::Proc(at, proc)) if let Some(pid) = proc.memory() => {
                 self.may_open_memory(pid)?;
+                // Only a process's own runner tells of its pages.
+                if proc.is_pagemap() && pid != self.pid {
+                    return Err(Errno::EACCES);
+                }
                 FileKind::Proc(at, proc, Vec::new().into())
             }
             // A riscv64 program is told of the machine it runs on, which is the emulator's.
@@ -414,10 +424,18 @@ impl Cx<'_> {
             }
         };
         let fd = self.install(kind, kept, cloexec)?;
+        if let Vnode::Inode(id) = node
+            && writes
+            && !self.vfs.memfds.contains_key(&id)
+            && let Ok(file) = self.file(crate::abi::Fd::from_raw(fd))
+            && file.access().writable()
+        {
+            file.writes.set(true);
+            self.vfs.write_began(id);
+        }
         self.vfs.notify_path(node, inotify::IN_OPEN);
         if let (true, Vnode::Inode(id)) = (truncate, node) {
-            let now = self.now();
-            self.vfs.truncate(id, 0, now)?;
+            self.resize(id, 0)?;
             self.drop_file_privilege(id);
             self.vfs.notify_path(node, inotify::IN_MODIFY);
         }

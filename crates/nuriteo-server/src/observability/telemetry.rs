@@ -622,7 +622,8 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream};
     use std::path::Path;
-    use std::sync::{Arc, Mutex};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
     use std::thread;
     use std::time::Instant;
 
@@ -632,6 +633,13 @@ mod tests {
     use tracing_subscriber::layer::SubscriberExt as _;
 
     static EXPORT_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    /// The tests that export run one at a time; one that failed does not fail the next.
+    fn export_alone() -> MutexGuard<'static, ()> {
+        EXPORT_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
 
     #[derive(Default)]
     struct TestEnvironment(BTreeMap<OsString, OsString>);
@@ -710,19 +718,24 @@ mod tests {
 
     #[test]
     fn actual_http_export_is_bounded_redacted_and_flushes_on_shutdown() {
-        let _serial = EXPORT_TEST_LOCK.lock().unwrap();
+        let _serial = export_alone();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let captured = Arc::new(Mutex::new(Vec::new()));
         let server_capture = Arc::clone(&captured);
-        let server = thread::spawn(move || collect_three_signals(listener, server_capture));
+        let flushed = Arc::new(AtomicBool::new(false));
+        let server_flushed = Arc::clone(&flushed);
+        let server =
+            thread::spawn(move || collect_until(&listener, &server_flushed, &server_capture));
         let config = TelemetryConfig {
             traces: true,
             metrics: true,
             logs: true,
             endpoint: Some(format!("http://{address}")),
             protocol: OtlpProtocol::HttpProtobuf,
-            timeout: Duration::from_millis(500),
+            // An export that runs out of time is dropped, so a busy machine needs the time
+            // the server itself gives one.
+            timeout: TelemetryConfig::default().timeout,
             queue_size: 64,
             batch_size: 16,
             trace_sample_ratio: 1.0,
@@ -751,6 +764,7 @@ mod tests {
         });
 
         providers.shutdown();
+        flushed.store(true, Ordering::Release);
         server.join().unwrap();
         let requests = captured.lock().unwrap();
         for path in ["/v1/traces", "/v1/metrics", "/v1/logs"] {
@@ -776,7 +790,7 @@ mod tests {
 
     #[test]
     fn collector_outage_does_not_block_beyond_the_shutdown_budget() {
-        let _serial = EXPORT_TEST_LOCK.lock().unwrap();
+        let _serial = export_alone();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         drop(listener);
@@ -804,12 +818,20 @@ mod tests {
         body: Vec<u8>,
     }
 
-    fn collect_three_signals(listener: TcpListener, captured: Arc<Mutex<Vec<CapturedRequest>>>) {
+    /// Answers every request until the exporters have shut down: none is made after that.
+    fn collect_until(
+        listener: &TcpListener,
+        flushed: &AtomicBool,
+        captured: &Mutex<Vec<CapturedRequest>>,
+    ) {
         listener.set_nonblocking(true).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(8);
-        while Instant::now() < deadline {
+        loop {
+            // Read before the accept, so that a request made until then is still found.
+            let last = flushed.load(Ordering::Acquire);
             match listener.accept() {
                 Ok((mut stream, _)) => {
+                    // macOS hands the listener's mode on to what it accepts.
+                    stream.set_nonblocking(false).unwrap();
                     if let Some(request) = read_request(&mut stream) {
                         captured.lock().unwrap().push(request);
                     }
@@ -818,25 +840,16 @@ mod tests {
                             b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
                         )
                         .unwrap();
-                    if captured
-                        .lock()
-                        .unwrap()
-                        .iter()
-                        .map(|request| request.path.as_str())
-                        .collect::<std::collections::BTreeSet<_>>()
-                        .len()
-                        >= 3
-                    {
-                        return;
-                    }
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    if last {
+                        return;
+                    }
                     thread::sleep(Duration::from_millis(10));
                 }
                 Err(error) => panic!("collector accept failed: {error}"),
             }
         }
-        panic!("collector did not receive all three signals");
     }
 
     fn read_request(stream: &mut TcpStream) -> Option<CapturedRequest> {
