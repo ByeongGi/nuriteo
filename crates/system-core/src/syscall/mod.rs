@@ -627,6 +627,14 @@ impl Cx<'_> {
         self.vfs.clock.at(self.host.now())
     }
 
+    /// The monotonic time at which the wall clock reads `at`, or now if it did. The wall clock
+    /// is read first: what passes between the two readings makes a wait that much late, and a
+    /// wait may end late but never before its time.
+    fn wall_deadline(&self, at: Timespec) -> Timespec {
+        let left = crate::time::remaining(at, self.now());
+        crate::time::add(self.host.monotonic(), left)
+    }
+
     fn sys(&mut self) -> Sys<'_> {
         Sys {
             tasks: self.tasks,
